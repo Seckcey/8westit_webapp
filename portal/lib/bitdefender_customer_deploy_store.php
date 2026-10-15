@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__ . '/bitdefender_customer_deployment.php';
+require_once __DIR__ . '/customer_benefit_protection.php';
 
 function bd_customer_storage_ready(PDO $pdo): bool
 {
@@ -104,13 +105,17 @@ function bd_customer_validate_job(PDO $pdo, array $deployment, array $raw, bool 
     if (!is_array($payload) || !mp_security_gateway_keys_exact($payload, ['deployment_id', 'package_ref', 'ticket'])
         || $payload['deployment_id'] !== (int)$deployment['id'] || $payload['package_ref'] !== $deployment['package_ref']
         || !is_string($payload['ticket']) || !hash_equals((string)$wire['ticket_hash'], bd_deploy_ticket_hash($payload['ticket']))) return ['ok' => false, 'error' => 'customer_request_changed'];
+    // A benefit-backed job also keeps its original intent and current physical alias. The agent
+    // payload above stays exactly three keys; nothing new reaches the agent.
+    $benefit = mp_cbp_job_binding($pdo, $deployment, $lock);
+    if ($benefit === false) return ['ok' => false, 'error' => 'customer_request_changed'];
     $response = $read === null ? bd_customer_read($slug, $receipt['binding']['customer_id'], 'packages', $raw)
         : $read($slug, $receipt['binding']['customer_id']);
     if (($response['ok'] ?? false) !== true) return ['ok' => false, 'error' => 'customer_evidence_unavailable', 'retryable' => true];
     if (!bd_customer_binding_same($receipt['binding'], $response['binding'] ?? [])) return ['ok' => false, 'error' => 'customer_mapping_changed'];
     foreach ($response['data'] as $package) {
         if ($package['package_ref'] === $deployment['package_ref'] && $package['facts_hash'] === $receipt['package']['facts_hash']
-            && $package['modules'] === $receipt['package']['modules'] && $package['removes_competitors'] === $deployment['removes_competitors']) return ['ok' => true, 'receipt' => $receipt, 'actor' => $actor];
+            && $package['modules'] === $receipt['package']['modules'] && $package['removes_competitors'] === $deployment['removes_competitors']) return ['ok' => true, 'receipt' => $receipt, 'actor' => $actor, 'benefit' => $benefit];
     }
     return ['ok' => false, 'error' => 'customer_package_changed'];
 }

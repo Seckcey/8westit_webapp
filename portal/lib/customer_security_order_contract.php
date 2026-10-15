@@ -8,6 +8,15 @@ const MP_CSO_OFFER = 'secure-plus-v1';
 const MP_CSO_CM_PATH = '/api/integrations/milepost/customer-orders';
 const MP_CSO_STAGES = ['approved','company_creating','company_created','company_ready','package_creating',
     'package_created','ready','unknown','rejected','needs_review'];
+// Coastmark's closed 24-field H10 claim assertion, in its fixed order (ASSERTION_FIELDS).
+const MP_CSO_ASSERTION_FIELDS = ['version','issuer','audience','purpose','key_id','tenant_key','customer_id','identity_tenant_slug',
+    'allocation_id','allocation_request_key','allocation_revision','claim_state','protection_resource_id','resource_evidence_revision',
+    'agent_id','device_identity_sha256','benefit_source','order_reference','order_request_key','receipt_sha256','issued_at','expires_at',
+    'nonce','signature'];
+// Coastmark's closed 12-field association (ASSOCIATION_FIELDS), in its fixed order.
+const MP_CSO_ASSOCIATION_FIELDS = ['association_reference','association_request_key','order_reference','order_request_key','receipt_sha256',
+    'allocation_id','allocation_request_key','allocation_revision','protection_resource_id','resource_evidence_revision',
+    'claim_assertion_sha256','created_at'];
 
 function mp_cso_hex(mixed $value, int $length=64): bool
 { return is_string($value) && strlen($value)===$length && preg_match('/^[a-f0-9]+$/D',$value)===1; }
@@ -69,6 +78,34 @@ function mp_cso_config(?array $raw=null): array
     return ['enabled'=>true,'tenant_key'=>'8west','gateway'=>$gateway,'coastmark'=>$coastmark];
 }
 
+const MP_CSO_PHYSICAL_CONTRACT = 'milepost-commercial-physical-sidecar-v1';
+
+/** The separately authenticated physical sidecar channel. OFF (null) unless explicitly enabled;
+ * its key must differ from the commercial Gateway, Coastmark, portal and staff secrets, and from the
+ * benefit bridge, benefit Gateway and member-selector keys as the actual bytes each channel uses. */
+function mp_cso_physical_config(array $config,?array $raw=null): ?array
+{
+    $raw ??= (array)(cfg('customer_security_orders',[])['physical_binding']??[]);
+    if (($raw['enabled']??false)!==true) return null;
+    $keyId=$raw['key_id']??null; $secret=$raw['secret']??null;
+    if (!is_string($keyId) || preg_match('/^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/D',$keyId)!==1 || $keyId===$config['gateway']['key_id']
+        || !is_string($secret) || strlen($secret)<32 || strlen($secret)>256 || preg_match('/[\x00-\x20\x7f]/',$secret)
+        || hash_equals($config['gateway']['secret'],$secret) || hash_equals($config['coastmark']['secret'],$secret)) mp_cso_fail('orders_unavailable',503);
+    $prior=[cfg('customer_portal',[])['secret']??''];
+    foreach ((array)cfg('security_gateway',[]) as $key=>$value) if (str_contains((string)$key,'secret') && is_string($value)) $prior[]=$value;
+    foreach ($prior as $old) if ($old!=='' && hash_equals($old,$secret)) mp_cso_fail('orders_unavailable',503);
+    // This raw key against the configured benefit and selector material: the benefit Gateway keys with its raw
+    // literal; the bridge and the selector key with their hex decoding, so their literals and decoded bytes count.
+    $protection=(array)cfg('customer_protection',[]);
+    $benefit=[(string)(((array)($protection['gateway']??[]))['secret']??'')];
+    foreach ([(string)($protection['bridge_key']??''),(string)(((array)cfg('customer_member_selection',[]))['hmac_secret']??'')] as $hex) {
+        $benefit[]=$hex;
+        if (preg_match('/^[a-f0-9]{64}$/D',$hex)===1) $benefit[]=(string)hex2bin($hex);
+    }
+    foreach ($benefit as $old) if ($old!=='' && hash_equals($old,$secret)) mp_cso_fail('orders_unavailable',503);
+    return ['origin'=>$config['gateway']['origin'],'key_id'=>$keyId,'secret'=>$secret];
+}
+
 /** Scope is derived from the authenticated customer binding and current agent. */
 function mp_cso_scope(array $scope,array $agent): array
 {
@@ -91,16 +128,18 @@ function mp_cso_request(array $config,string $service,string $action,array $scop
 {
     if (($scope['tenant_key']??'')!=='8west' || !mp_security_gateway_reference_valid($scope['customer_id']??null,'customer')) mp_cso_fail();
     $stamp=(string)time(); $nonce=bin2hex(random_bytes(16));
-    if ($service==='coastmark' && in_array($action,['quote','accept','status','resolve'],true)) {
-        $keys=match($action) {'quote'=>['request_key','offer_code','fulfillment_spec_sha256'],'accept'=>['request_key','reference','quote_hash'],'status'=>['reference'],'resolve'=>['request_key']};
+    if ($service==='coastmark' && in_array($action,['quote','accept','status','resolve','associate'],true)) {
+        $keys=match($action) {'quote'=>['request_key','offer_code','fulfillment_spec_sha256'],'accept'=>['request_key','reference','quote_hash'],'status'=>['reference'],'resolve'=>['request_key'],
+            'associate'=>['association_request_key','order_reference','order_request_key','receipt_sha256','claim_assertion']};
         if (!suite_revocation_exact_keys($input,$keys)) mp_cso_fail('invalid_request',400);
         $path=MP_CSO_CM_PATH;
-        $body=json_encode(['version'=>1,'action'=>$action,'scope'=>$scope,'input'=>$input],JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);
+        // Only the association is version 2 (exact ENVELOPE/INPUT); every existing action keeps version 1.
+        $body=json_encode(['version'=>$action==='associate'?2:1,'action'=>$action,'scope'=>$scope,'input'=>$input],JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);
         $preimage="milepost-customer-orders-v1\nPOST\n".$path."\n".$stamp."\n".$nonce."\n".hash('sha256',$body);
         $headers=['X-Order-Timestamp: '.$stamp,'X-Order-Nonce: '.$nonce,
             'X-Order-Signature: '.hash_hmac('sha256',$preimage,$config[$service]['secret'])];
         $limit=4096;
-    } elseif ($service==='gateway' && in_array($action,['plan','fulfill','status','validate-installation','installation-evidence','installation-link','replan','authorize-existing','activation-status'],true)) {
+    } elseif ($service==='gateway' && in_array($action,['plan','fulfill','status','validate-installation','installation-evidence','installation-link','replan','authorize-existing','activation-status','association-assertion'],true)) {
         if (!suite_revocation_exact_keys($input,$action==='plan'?[]:['plan_reference','receipt'])) mp_cso_fail('invalid_request',400);
         $path='/v1/tenants/8west/customers/'.$scope['customer_id'].'/security-orders/'.$action;
         $body=json_encode(['scope'=>$scope]+$input,JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);
@@ -204,4 +243,38 @@ function mp_cso_operation(array $r,string $orderRef): array
     if (isset($o['error_code']) && !in_array($o['error_code'],['creation_outcome_unknown','provider_rejected_creation','company_name_exists','package_name_exists'],true)) mp_cso_fail();
     if ($o['stage']==='ready' && (!isset($o['company_ref'],$o['package_ref'],$o['package_facts_hash']))) mp_cso_fail();
     return $o;
+}
+
+/** A canonical positive decimal string no larger than $max: no sign, leading zero, fraction or overflow. */
+function mp_cso_canonical_decimal(mixed $value,string $max): bool
+{
+    return is_string($value) && preg_match('/^[1-9][0-9]*$/D',$value)===1
+        && (strlen($value)<strlen($max) || (strlen($value)===strlen($max) && strcmp($value,$max)<=0));
+}
+
+/**
+ * Coastmark's associate answer for ONE original association key: the exact six-key response,
+ * the exact 12-field association with decimal-string revisions and an int64 UNIX-second
+ * created_at, and the ORIGINAL signed order. The order is validated by the same receipt helper
+ * as status and must then equal, byte for byte, the receipt status returned in this call: an
+ * unchanged receipt hash alone is not the original order. claim_assertion_sha256 is
+ * Coastmark's FIRST accepted assertion; it is only shape-checked here, and the finalizer
+ * resolves it to the retained original. A refusal leaves the caller's association pending.
+ */
+function mp_cso_association_answer(array $answer,array $receipt,array $quote,array $expected): array
+{
+    $d=$answer['association']??null;
+    if (!suite_revocation_exact_keys($answer,['ok','version','state','association','order','fulfillment_authorized']) || $answer['ok']!==true
+        || $answer['version']!==2 || $answer['state']!=='associated' || $answer['fulfillment_authorized']!==false
+        || !is_array($answer['order']) || !is_array($d) || array_keys($d)!==MP_CSO_ASSOCIATION_FIELDS) mp_cso_fail();
+    $order=mp_cso_receipt(['ok'=>true,'state'=>'accepted','order'=>$answer['order'],'fulfillment_authorized'=>false],$quote,$receipt['reference']);
+    if ($order!==$receipt || $answer['order']!==$receipt) mp_cso_fail();
+    foreach (['association_reference','association_request_key','order_reference','order_request_key','allocation_id',
+        'allocation_request_key','protection_resource_id'] as $field) if (!mp_cso_hex($d[$field],32)) mp_cso_fail();
+    if (!mp_cso_hex($d['receipt_sha256']) || !mp_cso_hex($d['claim_assertion_sha256'])
+        || !mp_cso_canonical_decimal($d['allocation_revision'],'18446744073709551615')
+        || !mp_cso_canonical_decimal($d['resource_evidence_revision'],'18446744073709551615')
+        || !mp_cso_canonical_decimal($d['created_at'],(string)PHP_INT_MAX)) mp_cso_fail();
+    foreach ($expected as $field=>$value) if ($d[$field]!==$value) mp_cso_fail();
+    return $d;
 }

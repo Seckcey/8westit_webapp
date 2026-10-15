@@ -688,6 +688,36 @@ if [[ "$selection" == "customer_security_orders" ]]; then
   [[ "${MP_MIGRATION_SERVER_TOOLING_CONFIRMATION:-}" == "$expected_tooling_phrase" ]]     || { echo "REFUSED: sync and hash-check the Customer security orders server migration tools for the exact target SHA first"; exit 1; }
   echo "server migration tooling sync attestation accepted"
 fi
+if [[ "$selection" == "customer_benefit_protection" ]]; then
+  [[ "${MP_MIGRATION_TARGET_SHA:-}" =~ ^[0-9a-f]{40}$ ]]     || { echo "REFUSED: Customer benefit protection migration requires the exact target SHA for server-tool verification"; exit 1; }
+  expected_tooling_phrase="SYNCED MILEPOST CUSTOMER BENEFIT PROTECTION TOOLS FOR ${MP_MIGRATION_TARGET_SHA}"
+  [[ "${MP_MIGRATION_SERVER_TOOLING_CONFIRMATION:-}" == "$expected_tooling_phrase" ]]     || { echo "REFUSED: sync and hash-check the Customer benefit protection server migration tools for the exact target SHA first"; exit 1; }
+  echo "server migration tooling sync attestation accepted"
+fi
+if [[ "$selection" == "customer_security_order_associations" ]]; then
+  [[ "${MP_MIGRATION_TARGET_SHA:-}" =~ ^[0-9a-f]{40}$ ]]     || { echo "REFUSED: Customer security order associations migration requires the exact target SHA for server-tool verification"; exit 1; }
+  expected_tooling_phrase="SYNCED MILEPOST CUSTOMER SECURITY ORDER ASSOCIATIONS TOOLS FOR ${MP_MIGRATION_TARGET_SHA}"
+  [[ "${MP_MIGRATION_SERVER_TOOLING_CONFIRMATION:-}" == "$expected_tooling_phrase" ]]     || { echo "REFUSED: sync and hash-check the Customer security order associations server migration tools for the exact target SHA first"; exit 1; }
+  echo "server migration tooling sync attestation accepted"
+fi
+if [[ "$selection" == "customer_protection_replacements" ]]; then
+  [[ "${MP_MIGRATION_TARGET_SHA:-}" =~ ^[0-9a-f]{40}$ ]]     || { echo "REFUSED: Customer protection replacements migration requires the exact target SHA for server-tool verification"; exit 1; }
+  expected_tooling_phrase="SYNCED MILEPOST CUSTOMER PROTECTION REPLACEMENTS TOOLS FOR ${MP_MIGRATION_TARGET_SHA}"
+  [[ "${MP_MIGRATION_SERVER_TOOLING_CONFIRMATION:-}" == "$expected_tooling_phrase" ]]     || { echo "REFUSED: sync and hash-check the Customer protection replacements server migration tools for the exact target SHA first"; exit 1; }
+  echo "server migration tooling sync attestation accepted"
+fi
+if [[ "$selection" == "customer_benefit_employee_attributions" ]]; then
+  [[ "${MP_MIGRATION_TARGET_SHA:-}" =~ ^[0-9a-f]{40}$ ]]     || { echo "REFUSED: Customer benefit employee attributions migration requires the exact target SHA for server-tool verification"; exit 1; }
+  expected_tooling_phrase="SYNCED MILEPOST CUSTOMER BENEFIT EMPLOYEE ATTRIBUTIONS TOOLS FOR ${MP_MIGRATION_TARGET_SHA}"
+  [[ "${MP_MIGRATION_SERVER_TOOLING_CONFIRMATION:-}" == "$expected_tooling_phrase" ]]     || { echo "REFUSED: sync and hash-check the Customer benefit employee attributions server migration tools for the exact target SHA first"; exit 1; }
+  echo "server migration tooling sync attestation accepted"
+fi
+if [[ "$selection" == "customer_protection_replacement_prepares" ]]; then
+  [[ "${MP_MIGRATION_TARGET_SHA:-}" =~ ^[0-9a-f]{40}$ ]]     || { echo "REFUSED: Customer protection replacement prepares migration requires the exact target SHA for server-tool verification"; exit 1; }
+  expected_tooling_phrase="SYNCED MILEPOST CUSTOMER PROTECTION REPLACEMENT PREPARES TOOLS FOR ${MP_MIGRATION_TARGET_SHA}"
+  [[ "${MP_MIGRATION_SERVER_TOOLING_CONFIRMATION:-}" == "$expected_tooling_phrase" ]]     || { echo "REFUSED: sync and hash-check the Customer protection replacement prepares server migration tools for the exact target SHA first"; exit 1; }
+  echo "server migration tooling sync attestation accepted"
+fi
 
 if [[ "$selection" == "repair_reconciliation" ]]; then
   [[ "${MP_MIGRATION_TARGET_SHA:-}" =~ ^[0-9a-f]{40}$ ]]     || { echo "REFUSED: Repair reconciliation migration requires the exact target SHA for server-tool verification"; exit 1; }
@@ -913,6 +943,21 @@ if [[ "$MP_MIGRATION_MODE" == "apply" ]]; then
       ;;
     customer_security_orders)
       [[ "${MP_MIGRATION_CONFIRMATION:-}" == "APPLY MILEPOST CUSTOMER SECURITY ORDERS MIGRATION" ]]         || { echo "REFUSED: migration apply requires the exact phrase 'APPLY MILEPOST CUSTOMER SECURITY ORDERS MIGRATION'"; exit 1; }
+      ;;
+    customer_benefit_protection)
+      [[ "${MP_MIGRATION_CONFIRMATION:-}" == "APPLY MILEPOST CUSTOMER BENEFIT PROTECTION MIGRATION" ]]         || { echo "REFUSED: migration apply requires the exact phrase 'APPLY MILEPOST CUSTOMER BENEFIT PROTECTION MIGRATION'"; exit 1; }
+      ;;
+    customer_security_order_associations)
+      [[ "${MP_MIGRATION_CONFIRMATION:-}" == "APPLY MILEPOST CUSTOMER SECURITY ORDER ASSOCIATIONS MIGRATION" ]]         || { echo "REFUSED: migration apply requires the exact phrase 'APPLY MILEPOST CUSTOMER SECURITY ORDER ASSOCIATIONS MIGRATION'"; exit 1; }
+      ;;
+    customer_protection_replacements)
+      [[ "${MP_MIGRATION_CONFIRMATION:-}" == "APPLY MILEPOST CUSTOMER PROTECTION REPLACEMENTS MIGRATION" ]]         || { echo "REFUSED: migration apply requires the exact phrase 'APPLY MILEPOST CUSTOMER PROTECTION REPLACEMENTS MIGRATION'"; exit 1; }
+      ;;
+    customer_benefit_employee_attributions)
+      [[ "${MP_MIGRATION_CONFIRMATION:-}" == "APPLY MILEPOST CUSTOMER BENEFIT EMPLOYEE ATTRIBUTIONS MIGRATION" ]]         || { echo "REFUSED: migration apply requires the exact phrase 'APPLY MILEPOST CUSTOMER BENEFIT EMPLOYEE ATTRIBUTIONS MIGRATION'"; exit 1; }
+      ;;
+    customer_protection_replacement_prepares)
+      [[ "${MP_MIGRATION_CONFIRMATION:-}" == "APPLY MILEPOST CUSTOMER PROTECTION REPLACEMENT PREPARES MIGRATION" ]]         || { echo "REFUSED: migration apply requires the exact phrase 'APPLY MILEPOST CUSTOMER PROTECTION REPLACEMENT PREPARES MIGRATION'"; exit 1; }
       ;;
     repair_reconciliation)
       [[ "${MP_MIGRATION_CONFIRMATION:-}" == "APPLY MILEPOST REPAIR RECONCILIATION MIGRATION" ]]         || { echo "REFUSED: migration apply requires the exact phrase 'APPLY MILEPOST REPAIR RECONCILIATION MIGRATION'"; exit 1; }

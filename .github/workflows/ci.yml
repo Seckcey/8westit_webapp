@@ -383,6 +383,10 @@ jobs:
           php portal/tests/alert_ignore_test.php
           php portal/tests/bitdefender_provisioning_test.php
           php portal/tests/bitdefender_customer_deployment_test.php
+          php portal/tests/customer_benefit_protection_test.php
+          php portal/tests/customer_protection_replacements_test.php
+          php portal/tests/customer_protection_replacement_prepare_test.php
+          php portal/tests/customer_benefit_employee_attribution_test.php
           php tools/deploy/tests/bitdefender_customer_deployments_verifier_test.php
           php portal/tests/bitdefender_workspace_store_test.php
 
@@ -420,6 +424,11 @@ jobs:
           php tools/deploy/tests/customer_portal_enrollments_verifier_test.php
           php tools/deploy/tests/customer_device_operations_verifier_test.php
           php tools/deploy/tests/customer_security_orders_verifier_test.php
+          php tools/deploy/tests/customer_benefit_protection_verifier_test.php
+          php tools/deploy/tests/customer_security_order_associations_verifier_test.php
+          php tools/deploy/tests/customer_protection_replacements_verifier_test.php
+          php tools/deploy/tests/customer_benefit_employee_attributions_verifier_test.php
+          php tools/deploy/tests/customer_protection_replacement_prepares_verifier_test.php
           php portal/tests/customer_security_order_contract_test.php
 
       - name: Run macOS Remote In readiness tests (PHP, DB-free)
@@ -664,9 +673,10 @@ jobs:
     needs: scope
     if: ${{ needs.scope.outputs.portal == 'true' }}
     runs-on: ubuntu-24.04
-    # The protected migration suites exceed ten minutes on hosted MySQL.
+    # The protected migration suites exceed ten minutes on hosted MySQL. CI run 38664019450 was cancelled at the
+    # previous 15-minute limit while its isolation assertions were still passing.
     # This bounds the complete job; individual lifecycle deadlines are unchanged.
-    timeout-minutes: 15
+    timeout-minutes: 30
     services:
       mysql:
         image: mirror.gcr.io/library/mysql:8.0.46@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b
@@ -780,6 +790,9 @@ jobs:
           MILEPOST_TEST_LEGACY_PORTAL="$legacy_root/portal" php portal/tests/customer_workspace_mysql_test.php
           MILEPOST_TEST_LEGACY_PORTAL="$legacy_root/portal" php portal/tests/customer_workspace_restore_test.php
           php portal/tests/customer_security_orders_mysql_test.php
+          php portal/tests/customer_protection_replacements_mysql_test.php
+          php portal/tests/customer_protection_replacement_prepare_mysql_test.php
+          php portal/tests/customer_benefit_employee_attribution_mysql_test.php
           php portal/tests/customer_access_security_mysql_test.php
           php portal/tests/endpoint_shell_policy_test.php
           php portal/tests/endpoint_terminal_policy_test.php
@@ -1205,6 +1218,9 @@ jobs:
           NODE_PATH="$playwright_root/node_modules" \
             PLAYWRIGHT_BROWSERS_PATH="$browsers_root" \
             node portal/tests/customer_operations_browser_test.mjs
+          NODE_PATH="$playwright_root/node_modules" \
+            PLAYWRIGHT_BROWSERS_PATH="$browsers_root" \
+            node portal/tests/customer_protection_replacement_browser_test.mjs
 
   ci-gate:
     name: ci-gate

@@ -735,6 +735,42 @@ return [
         'deploy_hmac_secret' => '', // protected config.php only; third separate 32-256 byte secret
     ],
 
+    // --- Included Windows protection for ID customers (T04 P6) ---
+    // NEW-ADMISSION SWITCH — DEFAULT OFF. 'enabled' governs only NEW benefit-backed requests: while it is
+    // anything but exactly true, the reviewed install page records no new benefit request and the Security
+    // Gateway bridge refuses every 'start'. It never hides, frees or deletes what already exists.
+    // 'bridge_key' is the dedicated key with which the Security Gateway resolves and reads requests that were
+    // ALREADY recorded, by their original key. It stays in use while 'enabled' is false, so begun or unknown
+    // work can still be reconciled; empty makes the bridge unavailable. Generate with: openssl rand -hex 32
+    // 'gateway' is Milepost's own Security Gateway `customer-allocations` identity (that one scope, exactly
+    // the 8west tenant), used only while 'enabled' is true. Never reuse customer_portal, security_gateway,
+    // customer_security_orders or any other secret. Real values belong only in the protected config.php;
+    // see docs/customer-benefit-protection.md. Enabling is a separately approved release.
+    // 'replacement_enabled' — DEFAULT OFF — separately admits NEW replacement preparation: proposing that a
+    // customer's included protection move to another computer, its INSTALL and the replacement's first-link
+    // re-check. It needs 'enabled', the bridge key and the gateway identity. Finishing or reading back an
+    // already started replacement needs only the bridge key and the gateway identity.
+    'customer_protection' => [
+        'enabled'    => false,
+        'bridge_key' => '', // 64 lowercase hex; protected config.php only
+        'gateway'    => ['origin' => '', 'key_id' => '', 'secret' => ''], // origin: absolute HTTPS, host only
+        'replacement_enabled' => false,
+    ],
+
+    // --- SBE employee attribution: the private ID member-selection reader (joint v2 SBE) ---
+    // DEFAULT OFF. While 'enabled' is anything but exactly true, the customer portal's
+    // employee_protection_choices and employee_protection_request actions are unavailable; recorded
+    // employee requests stay readable through employee_protection_status. 'origin' is the ID origin
+    // (absolute HTTPS, host only). 'hmac_secret' is the dedicated key of ID's customer_member_selection_service,
+    // shared with ID only, never with Safeharbor, and never a reuse of customer_portal, customer_protection,
+    // security_gateway or customer_security_orders material. Real values belong only in the protected
+    // config.php; see docs/customer-benefit-protection.md. Enabling is a separately approved release.
+    'customer_member_selection' => [
+        'enabled'     => false,
+        'origin'      => '',
+        'hmac_secret' => '', // 64 lowercase hex; protected config.php only
+    ],
+
     // ── Multi-tenancy model (Phase 7). READ BY lib/tenancy.php tenant_mode(). ──────────────────
     // The schema, tenant-aware auth/enrollment/service/RT paths, explicit SQL predicates and the
     // two-tenant leak drill are implemented; production now runs 'pool'. This sample deliberately

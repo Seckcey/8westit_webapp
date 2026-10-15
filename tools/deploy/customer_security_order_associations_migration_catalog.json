@@ -1,0 +1,312 @@
+{
+    "tables": {
+        "customer_security_order_associations": {
+            "exists": true,
+            "meta": {
+                "engine": "innodb",
+                "collation": "utf8mb4_0900_ai_ci"
+            },
+            "columns": {
+                "id": {
+                    "type": "bigint unsigned",
+                    "nullable": false,
+                    "default": null,
+                    "extra": "auto_increment",
+                    "collation": ""
+                },
+                "tenant_id": {
+                    "type": "int unsigned",
+                    "nullable": false,
+                    "default": null,
+                    "extra": "",
+                    "collation": ""
+                },
+                "client_id": {
+                    "type": "int unsigned",
+                    "nullable": false,
+                    "default": null,
+                    "extra": "",
+                    "collation": ""
+                },
+                "root_order_id": {
+                    "type": "bigint unsigned",
+                    "nullable": false,
+                    "default": null,
+                    "extra": "",
+                    "collation": ""
+                },
+                "commercial_reference": {
+                    "type": "char(32)",
+                    "nullable": false,
+                    "default": null,
+                    "extra": "",
+                    "collation": "ascii_bin"
+                },
+                "allocation_id": {
+                    "type": "char(32)",
+                    "nullable": false,
+                    "default": null,
+                    "extra": "",
+                    "collation": "ascii_bin"
+                },
+                "association_request_key": {
+                    "type": "char(32)",
+                    "nullable": false,
+                    "default": null,
+                    "extra": "",
+                    "collation": "ascii_bin"
+                },
+                "state": {
+                    "type": "varchar(16)",
+                    "nullable": false,
+                    "default": null,
+                    "extra": "",
+                    "collation": "ascii_bin"
+                },
+                "association_reference": {
+                    "type": "char(32)",
+                    "nullable": true,
+                    "default": null,
+                    "extra": "",
+                    "collation": "ascii_bin"
+                },
+                "claim_assertion_sha256": {
+                    "type": "char(64)",
+                    "nullable": true,
+                    "default": null,
+                    "extra": "",
+                    "collation": "ascii_bin"
+                },
+                "created_at": {
+                    "type": "datetime",
+                    "nullable": false,
+                    "default": null,
+                    "extra": "",
+                    "collation": ""
+                },
+                "associated_at": {
+                    "type": "datetime",
+                    "nullable": true,
+                    "default": null,
+                    "extra": "",
+                    "collation": ""
+                }
+            },
+            "indexes": {
+                "PRIMARY": {
+                    "unique": true,
+                    "type": "BTREE",
+                    "visible": true,
+                    "columns": [
+                        "id"
+                    ]
+                },
+                "fk_csoa_client": {
+                    "unique": false,
+                    "type": "BTREE",
+                    "visible": true,
+                    "columns": [
+                        "client_id"
+                    ]
+                },
+                "fk_csoa_root": {
+                    "unique": false,
+                    "type": "BTREE",
+                    "visible": true,
+                    "columns": [
+                        "root_order_id"
+                    ]
+                },
+                "uq_csoa_order": {
+                    "unique": true,
+                    "type": "BTREE",
+                    "visible": true,
+                    "columns": [
+                        "tenant_id",
+                        "commercial_reference"
+                    ]
+                },
+                "uq_csoa_reference": {
+                    "unique": true,
+                    "type": "BTREE",
+                    "visible": true,
+                    "columns": [
+                        "association_reference"
+                    ]
+                },
+                "uq_csoa_request_key": {
+                    "unique": true,
+                    "type": "BTREE",
+                    "visible": true,
+                    "columns": [
+                        "association_request_key"
+                    ]
+                }
+            },
+            "foreign_keys": {
+                "fk_csoa_client": {
+                    "columns": [
+                        "client_id"
+                    ],
+                    "referenced_schema": "@schema@",
+                    "referenced_table": "clients",
+                    "referenced_columns": [
+                        "id"
+                    ],
+                    "update_rule": "NO ACTION",
+                    "delete_rule": "RESTRICT"
+                },
+                "fk_csoa_root": {
+                    "columns": [
+                        "root_order_id"
+                    ],
+                    "referenced_schema": "@schema@",
+                    "referenced_table": "customer_security_orders",
+                    "referenced_columns": [
+                        "id"
+                    ],
+                    "update_rule": "NO ACTION",
+                    "delete_rule": "RESTRICT"
+                },
+                "fk_csoa_tenant": {
+                    "columns": [
+                        "tenant_id"
+                    ],
+                    "referenced_schema": "@schema@",
+                    "referenced_table": "tenants",
+                    "referenced_columns": [
+                        "id"
+                    ],
+                    "update_rule": "NO ACTION",
+                    "delete_rule": "RESTRICT"
+                }
+            },
+            "checks": {
+                "ck_csoa_state": {
+                    "enforced": true,
+                    "clause": "(((`state` = _ascii\\'pending\\') and (`association_reference` is null) and (`claim_assertion_sha256` is null) and (`associated_at` is null)) or ((`state` = _ascii\\'associated\\') and (`association_reference` is not null) and (`claim_assertion_sha256` is not null) and (`associated_at` is not null)))"
+                }
+            },
+            "triggers": [],
+            "generated": []
+        },
+        "customer_security_order_association_assertions": {
+            "exists": true,
+            "meta": {
+                "engine": "innodb",
+                "collation": "utf8mb4_0900_ai_ci"
+            },
+            "columns": {
+                "id": {
+                    "type": "bigint unsigned",
+                    "nullable": false,
+                    "default": null,
+                    "extra": "auto_increment",
+                    "collation": ""
+                },
+                "tenant_id": {
+                    "type": "int unsigned",
+                    "nullable": false,
+                    "default": null,
+                    "extra": "",
+                    "collation": ""
+                },
+                "association_id": {
+                    "type": "bigint unsigned",
+                    "nullable": false,
+                    "default": null,
+                    "extra": "",
+                    "collation": ""
+                },
+                "assertion_sha256": {
+                    "type": "char(64)",
+                    "nullable": false,
+                    "default": null,
+                    "extra": "",
+                    "collation": "ascii_bin"
+                },
+                "assertion_json": {
+                    "type": "varchar(2048)",
+                    "nullable": false,
+                    "default": null,
+                    "extra": "",
+                    "collation": "ascii_bin"
+                },
+                "created_at": {
+                    "type": "datetime",
+                    "nullable": false,
+                    "default": null,
+                    "extra": "",
+                    "collation": ""
+                }
+            },
+            "indexes": {
+                "PRIMARY": {
+                    "unique": true,
+                    "type": "BTREE",
+                    "visible": true,
+                    "columns": [
+                        "id"
+                    ]
+                },
+                "fk_csoaa_association": {
+                    "unique": false,
+                    "type": "BTREE",
+                    "visible": true,
+                    "columns": [
+                        "association_id"
+                    ]
+                },
+                "ix_csoaa_association": {
+                    "unique": false,
+                    "type": "BTREE",
+                    "visible": true,
+                    "columns": [
+                        "tenant_id",
+                        "association_id",
+                        "id"
+                    ]
+                },
+                "uq_csoaa_assertion": {
+                    "unique": true,
+                    "type": "BTREE",
+                    "visible": true,
+                    "columns": [
+                        "tenant_id",
+                        "assertion_sha256"
+                    ]
+                }
+            },
+            "foreign_keys": {
+                "fk_csoaa_association": {
+                    "columns": [
+                        "association_id"
+                    ],
+                    "referenced_schema": "@schema@",
+                    "referenced_table": "customer_security_order_associations",
+                    "referenced_columns": [
+                        "id"
+                    ],
+                    "update_rule": "NO ACTION",
+                    "delete_rule": "RESTRICT"
+                },
+                "fk_csoaa_tenant": {
+                    "columns": [
+                        "tenant_id"
+                    ],
+                    "referenced_schema": "@schema@",
+                    "referenced_table": "tenants",
+                    "referenced_columns": [
+                        "id"
+                    ],
+                    "update_rule": "NO ACTION",
+                    "delete_rule": "RESTRICT"
+                }
+            },
+            "checks": [],
+            "triggers": [],
+            "generated": []
+        }
+    },
+    "triggers": []
+}

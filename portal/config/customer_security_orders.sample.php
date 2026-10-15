@@ -6,4 +6,5 @@ return ['customer_security_orders'=>[
     'tenant_key'=>'8west',
     'gateway'=>['origin'=>'','key_id'=>'milepost-customer-orders','secret'=>''],
     'coastmark'=>['origin'=>'','secret'=>''],
+    'physical_binding'=>['enabled'=>false,'key_id'=>'milepost-customer-physical-sidecar','secret'=>''],
 ]];

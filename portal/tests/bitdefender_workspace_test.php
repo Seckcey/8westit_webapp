@@ -137,4 +137,32 @@ $directoryModel['visibleEndpoints'] = [['milepost_linked' => true, 'milepost_age
     'endpoint_ref' => $refA, 'protection_state' => 'agent_current', 'detail_state' => 'stale']];
 ob_start(); mp_bd_workspace_render($directoryModel); $html = (string)ob_get_clean();
 bd_workspace_check(str_contains($html, 'Report is out of date') && !str_contains($html, 'Security software current'), 'computer table cannot relabel stale details as current protection');
+
+// The actual replacement section: three named POST forms only, a blank OLD choice, no form while off.
+if (!function_exists('csrf_token')) { function csrf_token(): string { return str_repeat('a', 64); } }
+$replacementContext = ['may_request' => true, 'packages' => [['package_ref' => 'pkg_' . str_repeat('c', 32), 'name' => '<b>AV</b>']]];
+$replacementModel = ['installationReview' => str_repeat('b', 48), 'installationReplacement' => ['enabled' => true, 'step' => null,
+    'candidates' => [['agent_id' => 11, 'name' => '<script>old</script>']]]];
+$render = static function (array $model, array $context): string { ob_start(); bd_customer_replacement_render($model, $context); return (string)ob_get_clean(); };
+$html = $render($replacementModel, $replacementContext);
+bd_workspace_check(substr_count($html, 'method="post"') === 1 && str_contains($html, 'name="action" value="replacement_propose"')
+    && str_contains($html, '<option value="" selected>Choose the computer this one replaces</option>') && str_contains($html, 'name="replaces_agent_id" required')
+    && str_contains($html, '&lt;script&gt;old&lt;/script&gt;') && !str_contains($html, '<script>old</script>'),
+    'the proposal form starts with a blank OLD choice and escapes computer names');
+foreach (['proposed' => 'replacement_install', 'prepared' => 'replacement_install', 'job_created' => 'replacement_finalize'] as $state => $action) {
+    $model = $replacementModel; $model['installationReplacement']['step'] = ['step_ref' => str_repeat('6', 32), 'state' => $state, 'from_agent_id' => 11];
+    $html = $render($model, $replacementContext);
+    bd_workspace_check(substr_count($html, 'method="post"') === 1 && str_contains($html, 'name="action" value="' . $action . '"')
+        && str_contains($html, 'name="step_ref" value="' . str_repeat('6', 32) . '"') && !str_contains($html, 'replacement_propose'),
+        'a ' . $state . ' step offers exactly its next named action');
+}
+foreach (['completed', 'withdrawn'] as $state) {
+    $model = $replacementModel; $model['installationReplacement']['step'] = ['step_ref' => str_repeat('6', 32), 'state' => $state, 'from_agent_id' => 11];
+    bd_workspace_check(!str_contains($render($model, $replacementContext), 'method="post"'), 'a ' . $state . ' step offers no action');
+}
+$model = $replacementModel; $model['installationReplacement']['enabled'] = false; $model['installationReplacement']['step'] = ['step_ref' => str_repeat('6', 32),
+    'state' => 'proposed', 'from_agent_id' => 11];
+bd_workspace_check(!str_contains($render($model, $replacementContext), 'replacement_install'), 'replacement admission off: no INSTALL form for a recorded step');
+$model['installationReplacement']['step'] = null;
+bd_workspace_check($render($model, $replacementContext) === '', 'replacement admission off and no step: no section at all');
 echo "BITDEFENDER WORKSPACE TESTS PASSED ($passed checks)\n";

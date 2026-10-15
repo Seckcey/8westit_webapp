@@ -23,6 +23,10 @@ function order_race(array $device,array $approval,string $action,?array $competi
         $fixture['responses']['activation-status']=['state'=>'not_activated','operation'=>null];
         $fixture['responses']['authorize-existing']=['operation'=>json_decode($prior,true)];
     }
+    if($action==='associate') {
+        // Each contender relays its own freshly signed envelope; Coastmark answers both with its one original association.
+        $fixture['responses']=$competing['responses']+$fixture['responses'];$fixture['slots']=$competing['slots'];
+    }
     if($action==='link') {
         $job=$p->query('SELECT * FROM jobs WHERE agent_id='.(int)$device['id'])->fetch(PDO::FETCH_ASSOC);
         $fixture['job_id']=(int)$job['id'];$payload=json_decode($job['payload'],true);
@@ -55,6 +59,41 @@ function order_race(array $device,array $approval,string $action,?array $competi
         }
         $workers=[];return $results;
     }finally{foreach($workers as [$process,$pipes]){if(is_resource($process))proc_terminate($process);foreach($pipes as $pipe)if(is_resource($pipe))fclose($pipe);if(is_resource($process))proc_close($process);}}
+}
+// One benefit start in its own PHP process and MySQL connection while the independent $holder keeps the given rows
+// locked (A105). Its wait on $table must be observed in performance_schema; the rows are released only once the clock
+// has passed $deadline. Returns the contender's answer and when its wait was first observed.
+function order_held_start(PDO $holder,array $locks,string $table,string $body,int $deadline):array {
+    global $p,$root,$schema;
+    file_put_contents($root.'/config/config.php',"<?php\nreturn ".var_export($GLOBALS['CONFIG'],true).';');
+    file_put_contents($root.'/race.json',json_encode(['body'=>$body],JSON_THROW_ON_ERROR));
+    if(is_file($root.'/race-ready-1'))unlink($root.'/race-ready-1');
+    $waits=$p->prepare('SELECT COUNT(*) FROM performance_schema.data_lock_waits waits
+        JOIN performance_schema.data_locks requested ON requested.ENGINE_LOCK_ID=waits.REQUESTING_ENGINE_LOCK_ID
+        WHERE requested.OBJECT_SCHEMA=? AND requested.OBJECT_NAME=?');
+    $process=null;$pipes=[];$holder->beginTransaction();
+    try {
+        foreach($locks as [$sql,$args]){$q=$holder->prepare($sql);$q->execute($args);if($q->fetchAll()===[])throw new RuntimeException('Held row missing');}
+        $process=proc_open([PHP_BINARY,__DIR__.'/customer_security_order_race_worker.php',$root,'benefit-start','1'],
+            [0=>['pipe','r'],1=>['pipe','w'],2=>['pipe','w']],$pipes);
+        if(!is_resource($process))throw new RuntimeException('Cannot launch benefit start');
+        fclose($pipes[0]);$limit=microtime(true)+10;
+        do {
+            if(!proc_get_status($process)['running'])throw new RuntimeException('Benefit start exited before waiting: '.stream_get_contents($pipes[1]).' '.stream_get_contents($pipes[2]));
+            if(microtime(true)>$limit)throw new RuntimeException('Benefit start never waited on '.$table);
+            usleep(20000);$waits->execute([$schema,$table]);
+        } while((int)$waits->fetchColumn()<1);
+        $observed=time();
+        while(time()<=$deadline)usleep(50000);
+        $holder->rollBack();
+        $stdout=stream_get_contents($pipes[1]);$stderr=stream_get_contents($pipes[2]);fclose($pipes[1]);fclose($pipes[2]);
+        $code=proc_close($process);$process=null;
+        if($code!==0)throw new RuntimeException('Benefit start failed: '.$stderr);
+        return ['observed'=>$observed]+json_decode($stdout,true,16,JSON_THROW_ON_ERROR);
+    }finally{
+        if($holder->inTransaction())$holder->rollBack();
+        if(is_resource($process)){proc_terminate($process);foreach($pipes as $pipe)if(is_resource($pipe))fclose($pipe);proc_close($process);}
+    }
 }
 [$raceDevice,$raceApproval]=order_ready_fixture();
 $results=order_race($raceDevice,$raceApproval,'install');

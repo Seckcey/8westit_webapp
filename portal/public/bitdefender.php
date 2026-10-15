@@ -44,14 +44,16 @@ if (isset($query['agent_id'])) {
     $installationAgent = $st->fetch() ?: null;
     if ($installationAgent === null) { http_response_code(404); exit('Unavailable'); }
 }
-$installationPost = $method === 'POST' && ($_POST['action'] ?? '') === 'install_computer';
+// The three named replacement forms are installation posts of this computer too (admin or tech).
+$replacementPost = $method === 'POST' && in_array($_POST['action'] ?? '', MP_CPRP_ACTIONS, true);
+$installationPost = $method === 'POST' && (($_POST['action'] ?? '') === 'install_computer' || $replacementPost);
 // Validate role, owned client and CSRF before any provider read or mapping request.
 if ($method === 'POST') {
     session_start_secure();
     if (!in_array($user['role'] ?? '', $installationPost ? ['admin', 'tech'] : ['admin'], true) || $client === null || $query['tab'] !== 'computers'
         || (!$installationPost && !mp_bd_customer_form_valid($_POST, $_SESSION))
         || ($installationPost && ($installationAgent === null
-            || !bd_customer_install_form_valid($_POST, $_SESSION)))) {
+            || !($replacementPost ? mp_cprp_form_valid($_POST, $_SESSION) : bd_customer_install_form_valid($_POST, $_SESSION))))) {
         http_response_code(403); exit('Unavailable');
     }
     csrf_check();
@@ -91,7 +93,8 @@ if ($canProvision) {
 }
 if ($installationPost) {
     $_SESSION['bd_install_notice'] = ['tenant' => $tenantId, 'client' => $clientId, 'agent' => (int)$installationAgent['id'],
-        'flash' => bd_deploy_handle_request(db(), $installationAgent, $user, $_POST, $rawConfig)];
+        'flash' => $replacementPost ? mp_cprp_handle_post(db(), $installationAgent, $user, $_POST, $rawConfig)
+            : bd_deploy_handle_request(db(), $installationAgent, $user, $_POST, $rawConfig)];
     header('Location: ' . bd_customer_install_url($clientId, (int)$installationAgent['id']), true, 303); exit;
 }
 if ($method === 'POST') {
@@ -165,13 +168,15 @@ if ($query['tab'] === 'deployments') {
         $ledgerAvailable = false;
     }
 }
-$installationContext = null; $installationReview = null; $installationFlash = null;
+$installationContext = null; $installationReview = null; $installationFlash = null; $installationReplacement = null;
 if ($installationAgent !== null) {
     $installationContext = bd_deploy_page_context(db(), $installationAgent, $user, $rawConfig);
     if (($installationContext['may_request'] ?? false) && ($installationContext['customer'] ?? null) !== null) {
         $installationReview = bd_customer_review($_SESSION, $installationContext['customer']['owner'],
             $installationContext['customer']['binding'], $installationContext['packages']);
     }
+    // Store reads only: no Gateway or provider call happens while rendering the replacement section.
+    if (($installationContext['customer'] ?? null) !== null) $installationReplacement = mp_cprp_view(db(), $installationAgent);
     $notice = $_SESSION['bd_install_notice'] ?? [];
     if (($notice['tenant'] ?? null) === $tenantId && ($notice['client'] ?? null) === $clientId
         && ($notice['agent'] ?? null) === (int)$installationAgent['id']) { $installationFlash = $notice['flash']; unset($_SESSION['bd_install_notice']); }
@@ -180,7 +185,7 @@ $model = compact('query', 'clientId', 'client', 'clients', 'clientNames', 'visib
     'visibleEndpoints', 'summary', 'connected', 'packages', 'deployEnabled', 'deployments',
     'ledgerAvailable', 'agentLimitReached', 'customerVisible', 'customerCanMap', 'customerCatalogue',
     'customerError', 'customerNotice', 'customerInventory', 'installationAgent', 'installationContext', 'installationReview', 'installationFlash',
-    'canProvision','provisionNotice','provisionOperations');
+    'installationReplacement', 'canProvision','provisionNotice','provisionOperations');
 layout_header('Bitdefender', $user, false);
 mp_bd_workspace_render($model);
 layout_footer();

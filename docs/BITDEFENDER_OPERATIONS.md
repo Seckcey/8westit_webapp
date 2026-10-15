@@ -84,6 +84,28 @@ still needing setup in the September 14 nine-client directory.
    receipt is not current health; licensing, signatures, updates and MDR activation need their own
    provider evidence. Do not reinstall an enrolled endpoint to hide an alert or an unknown result.
 
+## Move included protection to a replacement computer (source only, default off)
+
+Only a customer's included protection moves, and only when `customer_protection.replacement_enabled`
+is on. Work from the NEW computer's installation page; the old computer keeps its history.
+
+1. **Record replacement.** The customer has stated in the portal that the new computer is a different
+   computer. Choose the computer it replaces (the choice starts blank), review the package and type
+   `INSTALL BITDEFENDER`. This records the request only: nothing is installed or sent.
+2. Remove Bitdefender from the old computer through the normal provider process.
+3. **Install moved protection.** Only the staff member who recorded this replacement can perform this
+   step; another administrator or technician cannot install that recorded step on their behalf. Type
+   `INSTALL BITDEFENDER` again. Milepost asks the Security Gateway first. If Bitdefender still shows the
+   old computer installed or licensed, or cannot confirm it within
+   30 seconds, nothing is created; try again after it is removed. Otherwise the new computer's one job is
+   created for the same protection. Its first download link is checked the same way once more.
+4. **Finish replacement** after the new computer shows installed, licensed and current protection.
+   The Gateway checks both computers again; until it proves the move, nothing moves and the request can
+   be finished later with the same request.
+
+A newer request replaces an uninstalled one; one with its installation must be finished first. A
+protection with an earlier immediate replacement record is not continued here.
+
 ## Troubleshooting and rollback
 
 | Symptom | Next action |

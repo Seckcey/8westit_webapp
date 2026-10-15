@@ -499,6 +499,66 @@ MPM_SIZE_BYTES_CUSTOMER_SECURITY_ORDERS="15071"
 MPM_MAX_BYTES_CUSTOMER_SECURITY_ORDERS="65536"
 MPM_TABLE_CUSTOMER_SECURITY_ORDERS="customer_security_orders"
 
+# T04 P6 benefit protection: six additive tenant-owned tables (owner requests, permanent physical
+# bindings, enrollment aliases, untrusted observations, retained intents, append-only history) and their
+# retention guards. Inserts no rows; creates no job, request, key or activation. The payload starts at its
+# marker, so its executable-section pin equals its full-file pin.
+MPM_ID_CUSTOMER_BENEFIT_PROTECTION="customer_benefit_protection"
+MPM_REPO_PATH_CUSTOMER_BENEFIT_PROTECTION="portal/db/migrations/2026-10-15_customer_benefit_protection.sql"
+MPM_FULL_SHA256_CUSTOMER_BENEFIT_PROTECTION="f9c55cacbfaa7ace82e0b6fed36e2f52945db3faa4526c7da9423704a25ca830"
+MPM_EXEC_SHA256_CUSTOMER_BENEFIT_PROTECTION="f9c55cacbfaa7ace82e0b6fed36e2f52945db3faa4526c7da9423704a25ca830"
+MPM_MODE_CUSTOMER_BENEFIT_PROTECTION="100644"
+MPM_SIZE_BYTES_CUSTOMER_BENEFIT_PROTECTION="17909"
+MPM_MAX_BYTES_CUSTOMER_BENEFIT_PROTECTION="65536"
+MPM_TABLE_CUSTOMER_BENEFIT_PROTECTION="customer_benefit_owner_requests"
+
+# T04 P6 commercial association: one key per original order plus its append-only retained assertions.
+# Requires the exact order ledger; inserts no rows and sends nothing.
+MPM_ID_CUSTOMER_SECURITY_ORDER_ASSOCIATIONS="customer_security_order_associations"
+MPM_REPO_PATH_CUSTOMER_SECURITY_ORDER_ASSOCIATIONS="portal/db/migrations/2026-10-18_customer_security_order_associations.sql"
+MPM_FULL_SHA256_CUSTOMER_SECURITY_ORDER_ASSOCIATIONS="ec0f67858f582e26e2e519815707210eaff0ea5401f6a22ba840591cffbb36db"
+MPM_EXEC_SHA256_CUSTOMER_SECURITY_ORDER_ASSOCIATIONS="ec0f67858f582e26e2e519815707210eaff0ea5401f6a22ba840591cffbb36db"
+MPM_MODE_CUSTOMER_SECURITY_ORDER_ASSOCIATIONS="100644"
+MPM_SIZE_BYTES_CUSTOMER_SECURITY_ORDER_ASSOCIATIONS="2900"
+MPM_MAX_BYTES_CUSTOMER_SECURITY_ORDER_ASSOCIATIONS="65536"
+MPM_TABLE_CUSTOMER_SECURITY_ORDER_ASSOCIATIONS="customer_security_order_associations"
+
+# T04 P6 original-unit replacement: immutable relationships of an ORIGINAL benefit intent to the selected
+# NEW intent of the same unit, plus their append-only history. Requires the exact benefit ledger; inserts
+# no rows, creates no job and sends nothing.
+MPM_ID_CUSTOMER_PROTECTION_REPLACEMENTS="customer_protection_replacements"
+MPM_REPO_PATH_CUSTOMER_PROTECTION_REPLACEMENTS="portal/db/migrations/2026-10-19_customer_protection_replacements.sql"
+MPM_FULL_SHA256_CUSTOMER_PROTECTION_REPLACEMENTS="78e40e147f82fcc3a1e230af265c9e7af22e1e0b35f501d734b218094a0c5e5a"
+MPM_EXEC_SHA256_CUSTOMER_PROTECTION_REPLACEMENTS="78e40e147f82fcc3a1e230af265c9e7af22e1e0b35f501d734b218094a0c5e5a"
+MPM_MODE_CUSTOMER_PROTECTION_REPLACEMENTS="100644"
+MPM_SIZE_BYTES_CUSTOMER_PROTECTION_REPLACEMENTS="7398"
+MPM_MAX_BYTES_CUSTOMER_PROTECTION_REPLACEMENTS="65536"
+MPM_TABLE_CUSTOMER_PROTECTION_REPLACEMENTS="customer_protection_replacements"
+
+# Joint v2 SBE employee attribution: one immutable row beside an existing owner request, keeping the
+# requesting owner/admin and the ID-verified selected employee apart. Requires the exact benefit ledger;
+# inserts no rows, creates no job and sends nothing.
+MPM_ID_CUSTOMER_BENEFIT_EMPLOYEE_ATTRIBUTIONS="customer_benefit_employee_attributions"
+MPM_REPO_PATH_CUSTOMER_BENEFIT_EMPLOYEE_ATTRIBUTIONS="portal/db/migrations/2026-10-20_customer_benefit_employee_attributions.sql"
+MPM_FULL_SHA256_CUSTOMER_BENEFIT_EMPLOYEE_ATTRIBUTIONS="010786bc93048bbc29719f919efc05e687da1ce1b9590a3fb69e88f2c0850a4b"
+MPM_EXEC_SHA256_CUSTOMER_BENEFIT_EMPLOYEE_ATTRIBUTIONS="010786bc93048bbc29719f919efc05e687da1ce1b9590a3fb69e88f2c0850a4b"
+MPM_MODE_CUSTOMER_BENEFIT_EMPLOYEE_ATTRIBUTIONS="100644"
+MPM_SIZE_BYTES_CUSTOMER_BENEFIT_EMPLOYEE_ATTRIBUTIONS="5501"
+MPM_MAX_BYTES_CUSTOMER_BENEFIT_EMPLOYEE_ATTRIBUTIONS="65536"
+MPM_TABLE_CUSTOMER_BENEFIT_EMPLOYEE_ATTRIBUTIONS="customer_benefit_employee_attributions"
+
+# T04 A127 conserved-unit replacement preparation: immutable steps, immutable head revisions and the
+# append-only step history. Requires the exact benefit ledger and the deployment ledger; inserts no rows,
+# creates no job and sends nothing.
+MPM_ID_CUSTOMER_PROTECTION_REPLACEMENT_PREPARES="customer_protection_replacement_prepares"
+MPM_REPO_PATH_CUSTOMER_PROTECTION_REPLACEMENT_PREPARES="portal/db/migrations/2026-10-21_customer_protection_replacement_prepares.sql"
+MPM_FULL_SHA256_CUSTOMER_PROTECTION_REPLACEMENT_PREPARES="4186eba7d167a6b41bfe9c8fe9eecf961ea8dfacfe0873632cf3d234796d3c58"
+MPM_EXEC_SHA256_CUSTOMER_PROTECTION_REPLACEMENT_PREPARES="4186eba7d167a6b41bfe9c8fe9eecf961ea8dfacfe0873632cf3d234796d3c58"
+MPM_MODE_CUSTOMER_PROTECTION_REPLACEMENT_PREPARES="100644"
+MPM_SIZE_BYTES_CUSTOMER_PROTECTION_REPLACEMENT_PREPARES="11089"
+MPM_MAX_BYTES_CUSTOMER_PROTECTION_REPLACEMENT_PREPARES="65536"
+MPM_TABLE_CUSTOMER_PROTECTION_REPLACEMENT_PREPARES="customer_protection_replacement_steps"
+
 MPM_ID_REPAIR_RECONCILIATION="repair_reconciliation"
 MPM_REPO_PATH_REPAIR_RECONCILIATION="portal/db/migrations/2026-09-17_repair_reconciliation.sql"
 MPM_FULL_SHA256_REPAIR_RECONCILIATION="51f434427989a12b8ce58a9102dfb0e76f9f6a9a8e19c5029da2aaa5215dcc0a"
@@ -592,7 +652,7 @@ MPM_TABLE_UNIFI_ACCOUNT_SITES="unifi_accounts"
 
 # mpm_is_known_id <id> — succeed ONLY for an allow-listed identifier. Never expands or evals input.
 mpm_is_known_id() {
-  [[ "${1:-}" == "$MPM_ID_PHASE4A4" || "${1:-}" == "$MPM_ID_PHASE4A8" || "${1:-}" == "$MPM_ID_PHASE6_1C" || "${1:-}" == "$MPM_ID_PHASE6_1C_JE" || "${1:-}" == "$MPM_ID_PHASE7_T2" || "${1:-}" == "$MPM_ID_PHASE7_T6" || "${1:-}" == "$MPM_ID_TENANT_PROVISION" || "${1:-}" == "$MPM_ID_ONBOARDING_TUTORIAL" || "${1:-}" == "$MPM_ID_PHASE3_PATCHING" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_CLIENT" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_HEALTH" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_ALERTS" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_INTERFACES" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_LLDP" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_IFH" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_NRULES" || "${1:-}" == "$MPM_ID_SELF_HEALING_V2" || "${1:-}" == "$MPM_ID_SCRIPT_CATALOG_PROVENANCE" || "${1:-}" == "$MPM_ID_SCRIPT_COMMUNITY_FOUNDATION" || "${1:-}" == "$MPM_ID_SCRIPT_COMMUNITY_MINE_INDEX" || "${1:-}" == "$MPM_ID_SMARTER_ALERTS" || "${1:-}" == "$MPM_ID_MANAGED_CUSTOMER_OUTBOX" || "${1:-}" == "$MPM_ID_MANAGED_CUSTOMER_IDENTITY_OUTBOX" || "${1:-}" == "$MPM_ID_MANAGED_PROVIDERS" || "${1:-}" == "$MPM_ID_BUSINESS_SIGNUPS" || "${1:-}" == "$MPM_ID_WESTY_FAILURE_OUTBOX" || "${1:-}" == "$MPM_ID_WESTY_DIAGNOSTICS" || "${1:-}" == "$MPM_ID_WESTY_DIAG_FOLLOWUPS" || "${1:-}" == "$MPM_ID_WESTY_ALERT_WORKFLOWS" || "${1:-}" == "$MPM_ID_BITDEFENDER_DEPLOYMENTS" || "${1:-}" == "$MPM_ID_BITDEFENDER_CUSTOMER_DEPLOYMENTS" || "${1:-}" == "$MPM_ID_REPAIR_EXECUTION" || "${1:-}" == "$MPM_ID_WESTY_ALERT_QUEUE" || "${1:-}" == "$MPM_ID_WESTY_CAPABILITY_POLICY" || "${1:-}" == "$MPM_ID_ENDPOINT_TERMINAL" || "${1:-}" == "$MPM_ID_ENDPOINT_SHELL" || "${1:-}" == "$MPM_ID_DESKTOP_SESSIONS" || "${1:-}" == "$MPM_ID_CUSTOMER_PORTAL_ENROLLMENTS" || "${1:-}" == "$MPM_ID_CUSTOMER_DEVICE_OPERATIONS" || "${1:-}" == "$MPM_ID_CUSTOMER_WORKSPACE" || "${1:-}" == "$MPM_ID_CUSTOMER_SECURITY_ORDERS" || "${1:-}" == "$MPM_ID_REPAIR_RECONCILIATION" || "${1:-}" == "$MPM_ID_CENTRAL_DEVICES" || "${1:-}" == "$MPM_ID_ALERT_IGNORES" || "${1:-}" == "$MPM_ID_ANDROID_DEVICE_MANAGEMENT" || "${1:-}" == "$MPM_ID_NATIVE_AGENT_OPERATIONS" || "${1:-}" == "$MPM_ID_AGENT_UPDATE_POLICY" || "${1:-}" == "$MPM_ID_ANDROID_DEVICE_OPERATIONS" || "${1:-}" == "$MPM_ID_UNIFI_NETWORK" || "${1:-}" == "$MPM_ID_UNIFI_ACCOUNT_SITES" || "${1:-}" == "$MPM_ID_TENANT_BRANDING" ]]
+  [[ "${1:-}" == "$MPM_ID_PHASE4A4" || "${1:-}" == "$MPM_ID_PHASE4A8" || "${1:-}" == "$MPM_ID_PHASE6_1C" || "${1:-}" == "$MPM_ID_PHASE6_1C_JE" || "${1:-}" == "$MPM_ID_PHASE7_T2" || "${1:-}" == "$MPM_ID_PHASE7_T6" || "${1:-}" == "$MPM_ID_TENANT_PROVISION" || "${1:-}" == "$MPM_ID_ONBOARDING_TUTORIAL" || "${1:-}" == "$MPM_ID_PHASE3_PATCHING" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_CLIENT" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_HEALTH" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_ALERTS" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_INTERFACES" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_LLDP" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_IFH" || "${1:-}" == "$MPM_ID_PHASE7_3_SNMP_NRULES" || "${1:-}" == "$MPM_ID_SELF_HEALING_V2" || "${1:-}" == "$MPM_ID_SCRIPT_CATALOG_PROVENANCE" || "${1:-}" == "$MPM_ID_SCRIPT_COMMUNITY_FOUNDATION" || "${1:-}" == "$MPM_ID_SCRIPT_COMMUNITY_MINE_INDEX" || "${1:-}" == "$MPM_ID_SMARTER_ALERTS" || "${1:-}" == "$MPM_ID_MANAGED_CUSTOMER_OUTBOX" || "${1:-}" == "$MPM_ID_MANAGED_CUSTOMER_IDENTITY_OUTBOX" || "${1:-}" == "$MPM_ID_MANAGED_PROVIDERS" || "${1:-}" == "$MPM_ID_BUSINESS_SIGNUPS" || "${1:-}" == "$MPM_ID_WESTY_FAILURE_OUTBOX" || "${1:-}" == "$MPM_ID_WESTY_DIAGNOSTICS" || "${1:-}" == "$MPM_ID_WESTY_DIAG_FOLLOWUPS" || "${1:-}" == "$MPM_ID_WESTY_ALERT_WORKFLOWS" || "${1:-}" == "$MPM_ID_BITDEFENDER_DEPLOYMENTS" || "${1:-}" == "$MPM_ID_BITDEFENDER_CUSTOMER_DEPLOYMENTS" || "${1:-}" == "$MPM_ID_REPAIR_EXECUTION" || "${1:-}" == "$MPM_ID_WESTY_ALERT_QUEUE" || "${1:-}" == "$MPM_ID_WESTY_CAPABILITY_POLICY" || "${1:-}" == "$MPM_ID_ENDPOINT_TERMINAL" || "${1:-}" == "$MPM_ID_ENDPOINT_SHELL" || "${1:-}" == "$MPM_ID_DESKTOP_SESSIONS" || "${1:-}" == "$MPM_ID_CUSTOMER_PORTAL_ENROLLMENTS" || "${1:-}" == "$MPM_ID_CUSTOMER_DEVICE_OPERATIONS" || "${1:-}" == "$MPM_ID_CUSTOMER_WORKSPACE" || "${1:-}" == "$MPM_ID_CUSTOMER_SECURITY_ORDERS" || "${1:-}" == "$MPM_ID_REPAIR_RECONCILIATION" || "${1:-}" == "$MPM_ID_CENTRAL_DEVICES" || "${1:-}" == "$MPM_ID_ALERT_IGNORES" || "${1:-}" == "$MPM_ID_ANDROID_DEVICE_MANAGEMENT" || "${1:-}" == "$MPM_ID_NATIVE_AGENT_OPERATIONS" || "${1:-}" == "$MPM_ID_AGENT_UPDATE_POLICY" || "${1:-}" == "$MPM_ID_ANDROID_DEVICE_OPERATIONS" || "${1:-}" == "$MPM_ID_UNIFI_NETWORK" || "${1:-}" == "$MPM_ID_UNIFI_ACCOUNT_SITES" || "${1:-}" == "$MPM_ID_TENANT_BRANDING" || "${1:-}" == "$MPM_ID_CUSTOMER_BENEFIT_PROTECTION" || "${1:-}" == "$MPM_ID_CUSTOMER_SECURITY_ORDER_ASSOCIATIONS" || "${1:-}" == "$MPM_ID_CUSTOMER_PROTECTION_REPLACEMENTS" || "${1:-}" == "$MPM_ID_CUSTOMER_BENEFIT_EMPLOYEE_ATTRIBUTIONS" || "${1:-}" == "$MPM_ID_CUSTOMER_PROTECTION_REPLACEMENT_PREPARES" ]]
 }
 
 # mpm_field <id> <field> — echo a pinned value for a KNOWN id. field ∈ {path,full_sha256,exec_sha256,mode,
@@ -757,6 +817,21 @@ mpm_field() {
   elif [[ "$id" == "$MPM_ID_UNIFI_ACCOUNT_SITES" ]]; then
     path="$MPM_REPO_PATH_UNIFI_ACCOUNT_SITES"; full="$MPM_FULL_SHA256_UNIFI_ACCOUNT_SITES"; esha="$MPM_EXEC_SHA256_UNIFI_ACCOUNT_SITES"
     mode="$MPM_MODE_UNIFI_ACCOUNT_SITES"; cap="$MPM_MAX_BYTES_UNIFI_ACCOUNT_SITES"; table="$MPM_TABLE_UNIFI_ACCOUNT_SITES"
+  elif [[ "$id" == "$MPM_ID_CUSTOMER_BENEFIT_PROTECTION" ]]; then
+    path="$MPM_REPO_PATH_CUSTOMER_BENEFIT_PROTECTION"; full="$MPM_FULL_SHA256_CUSTOMER_BENEFIT_PROTECTION"; esha="$MPM_EXEC_SHA256_CUSTOMER_BENEFIT_PROTECTION"
+    mode="$MPM_MODE_CUSTOMER_BENEFIT_PROTECTION"; cap="$MPM_MAX_BYTES_CUSTOMER_BENEFIT_PROTECTION"; table="$MPM_TABLE_CUSTOMER_BENEFIT_PROTECTION"
+  elif [[ "$id" == "$MPM_ID_CUSTOMER_SECURITY_ORDER_ASSOCIATIONS" ]]; then
+    path="$MPM_REPO_PATH_CUSTOMER_SECURITY_ORDER_ASSOCIATIONS"; full="$MPM_FULL_SHA256_CUSTOMER_SECURITY_ORDER_ASSOCIATIONS"; esha="$MPM_EXEC_SHA256_CUSTOMER_SECURITY_ORDER_ASSOCIATIONS"
+    mode="$MPM_MODE_CUSTOMER_SECURITY_ORDER_ASSOCIATIONS"; cap="$MPM_MAX_BYTES_CUSTOMER_SECURITY_ORDER_ASSOCIATIONS"; table="$MPM_TABLE_CUSTOMER_SECURITY_ORDER_ASSOCIATIONS"
+  elif [[ "$id" == "$MPM_ID_CUSTOMER_PROTECTION_REPLACEMENTS" ]]; then
+    path="$MPM_REPO_PATH_CUSTOMER_PROTECTION_REPLACEMENTS"; full="$MPM_FULL_SHA256_CUSTOMER_PROTECTION_REPLACEMENTS"; esha="$MPM_EXEC_SHA256_CUSTOMER_PROTECTION_REPLACEMENTS"
+    mode="$MPM_MODE_CUSTOMER_PROTECTION_REPLACEMENTS"; cap="$MPM_MAX_BYTES_CUSTOMER_PROTECTION_REPLACEMENTS"; table="$MPM_TABLE_CUSTOMER_PROTECTION_REPLACEMENTS"
+  elif [[ "$id" == "$MPM_ID_CUSTOMER_BENEFIT_EMPLOYEE_ATTRIBUTIONS" ]]; then
+    path="$MPM_REPO_PATH_CUSTOMER_BENEFIT_EMPLOYEE_ATTRIBUTIONS"; full="$MPM_FULL_SHA256_CUSTOMER_BENEFIT_EMPLOYEE_ATTRIBUTIONS"; esha="$MPM_EXEC_SHA256_CUSTOMER_BENEFIT_EMPLOYEE_ATTRIBUTIONS"
+    mode="$MPM_MODE_CUSTOMER_BENEFIT_EMPLOYEE_ATTRIBUTIONS"; cap="$MPM_MAX_BYTES_CUSTOMER_BENEFIT_EMPLOYEE_ATTRIBUTIONS"; table="$MPM_TABLE_CUSTOMER_BENEFIT_EMPLOYEE_ATTRIBUTIONS"
+  elif [[ "$id" == "$MPM_ID_CUSTOMER_PROTECTION_REPLACEMENT_PREPARES" ]]; then
+    path="$MPM_REPO_PATH_CUSTOMER_PROTECTION_REPLACEMENT_PREPARES"; full="$MPM_FULL_SHA256_CUSTOMER_PROTECTION_REPLACEMENT_PREPARES"; esha="$MPM_EXEC_SHA256_CUSTOMER_PROTECTION_REPLACEMENT_PREPARES"
+    mode="$MPM_MODE_CUSTOMER_PROTECTION_REPLACEMENT_PREPARES"; cap="$MPM_MAX_BYTES_CUSTOMER_PROTECTION_REPLACEMENT_PREPARES"; table="$MPM_TABLE_CUSTOMER_PROTECTION_REPLACEMENT_PREPARES"
   else
     # Every allow-listed id has an EXPLICIT branch above. A trailing catch-all branch used to resolve to
     # the last entry's pins, so adding an id to mpm_is_known_id while forgetting it here would have
@@ -849,6 +924,15 @@ mpm_migration_entry_ok() {
   local baseunifi baseunifiaccount
   baseunifi="$(basename "$MPM_REPO_PATH_UNIFI_NETWORK")"
   baseunifiaccount="$(basename "$MPM_REPO_PATH_UNIFI_ACCOUNT_SITES")"
+  local basebenefitprotection baseorderassociations
+  basebenefitprotection="$(basename "$MPM_REPO_PATH_CUSTOMER_BENEFIT_PROTECTION")"
+  baseorderassociations="$(basename "$MPM_REPO_PATH_CUSTOMER_SECURITY_ORDER_ASSOCIATIONS")"
+  local baseprotectionreplacements
+  baseprotectionreplacements="$(basename "$MPM_REPO_PATH_CUSTOMER_PROTECTION_REPLACEMENTS")"
+  local baseemployeeattributions
+  baseemployeeattributions="$(basename "$MPM_REPO_PATH_CUSTOMER_BENEFIT_EMPLOYEE_ATTRIBUTIONS")"
+  local basereplacementprepares
+  basereplacementprepares="$(basename "$MPM_REPO_PATH_CUSTOMER_PROTECTION_REPLACEMENT_PREPARES")"
   [[ -n "$n" ]] || return 1
   [[ "$n" != /* ]] || return 1          # no absolute
   [[ "$n" != *\\* ]] || return 1        # no backslash / escaped control char
@@ -860,7 +944,7 @@ mpm_migration_entry_ok() {
   fi
   case "$n" in
     manifests/migration-metadata.json) return 0 ;;
-    migration/*) [[ "$n" == "migration/$basebusinesssignups" || "$n" == "migration/$basemanagedproviders" || "$n" == "migration/$base4" || "$n" == "migration/$base8" || "$n" == "migration/$base61c" || "$n" == "migration/$base61cje" || "$n" == "migration/$base7t2" || "$n" == "migration/$base7t6" || "$n" == "migration/$baseprov" || "$n" == "migration/$baseonboard" || "$n" == "migration/$basepatch" || "$n" == "migration/$basesnmp" || "$n" == "migration/$basesnmpclient" || "$n" == "migration/$basesnmphealth" || "$n" == "migration/$basesnmpalerts" || "$n" == "migration/$basesnmpinterfaces" || "$n" == "migration/$basesnmplldp" || "$n" == "migration/$basesnmpifh" || "$n" == "migration/$basesnmpnrules" || "$n" == "migration/$baseselfhealing" || "$n" == "migration/$basecatalogprovenance" || "$n" == "migration/$basecommunity" || "$n" == "migration/$basemineindex" || "$n" == "migration/$basesmarteralerts" || "$n" == "migration/$basemanagedcustomer" || "$n" == "migration/$basemanagedcustomeridentity" || "$n" == "migration/$basewestyfailure" || "$n" == "migration/$basewestydiag" || "$n" == "migration/$basewestydiagfollowups" || "$n" == "migration/$basewestyworkflows" || "$n" == "migration/$basebitdefenderdeploy" || "$n" == "migration/$basebitdefendercustomer" || "$n" == "migration/$baserepair" || "$n" == "migration/$basewestyqueue" || "$n" == "migration/$basewestypolicy" || "$n" == "migration/$baseterminal" || "$n" == "migration/$baseshell" || "$n" == "migration/$basedesktop" || "$n" == "migration/$basecustomerenrollments" || "$n" == "migration/$basecustomeroperations" || "$n" == "migration/$basecustomerworkspace" || "$n" == "migration/$basecustomersecurity" || "$n" == "migration/$basereconciliation" || "$n" == "migration/$baseignores" || "$n" == "migration/$basecentral" || "$n" == "migration/$baseandroid" || "$n" == "migration/$basenativeops" || "$n" == "migration/$baseupdatepolicy" || "$n" == "migration/$baseandroidops" || "$n" == "migration/$baseunifi" || "$n" == "migration/$baseunifiaccount" || "$n" == "migration/$basebranding" ]] && return 0; return 1 ;;
+    migration/*) [[ "$n" == "migration/$basebusinesssignups" || "$n" == "migration/$basemanagedproviders" || "$n" == "migration/$base4" || "$n" == "migration/$base8" || "$n" == "migration/$base61c" || "$n" == "migration/$base61cje" || "$n" == "migration/$base7t2" || "$n" == "migration/$base7t6" || "$n" == "migration/$baseprov" || "$n" == "migration/$baseonboard" || "$n" == "migration/$basepatch" || "$n" == "migration/$basesnmp" || "$n" == "migration/$basesnmpclient" || "$n" == "migration/$basesnmphealth" || "$n" == "migration/$basesnmpalerts" || "$n" == "migration/$basesnmpinterfaces" || "$n" == "migration/$basesnmplldp" || "$n" == "migration/$basesnmpifh" || "$n" == "migration/$basesnmpnrules" || "$n" == "migration/$baseselfhealing" || "$n" == "migration/$basecatalogprovenance" || "$n" == "migration/$basecommunity" || "$n" == "migration/$basemineindex" || "$n" == "migration/$basesmarteralerts" || "$n" == "migration/$basemanagedcustomer" || "$n" == "migration/$basemanagedcustomeridentity" || "$n" == "migration/$basewestyfailure" || "$n" == "migration/$basewestydiag" || "$n" == "migration/$basewestydiagfollowups" || "$n" == "migration/$basewestyworkflows" || "$n" == "migration/$basebitdefenderdeploy" || "$n" == "migration/$basebitdefendercustomer" || "$n" == "migration/$baserepair" || "$n" == "migration/$basewestyqueue" || "$n" == "migration/$basewestypolicy" || "$n" == "migration/$baseterminal" || "$n" == "migration/$baseshell" || "$n" == "migration/$basedesktop" || "$n" == "migration/$basecustomerenrollments" || "$n" == "migration/$basecustomeroperations" || "$n" == "migration/$basecustomerworkspace" || "$n" == "migration/$basecustomersecurity" || "$n" == "migration/$basereconciliation" || "$n" == "migration/$baseignores" || "$n" == "migration/$basecentral" || "$n" == "migration/$baseandroid" || "$n" == "migration/$basenativeops" || "$n" == "migration/$baseupdatepolicy" || "$n" == "migration/$baseandroidops" || "$n" == "migration/$baseunifi" || "$n" == "migration/$baseunifiaccount" || "$n" == "migration/$basebranding" || "$n" == "migration/$basebenefitprotection" || "$n" == "migration/$baseorderassociations" || "$n" == "migration/$baseprotectionreplacements" || "$n" == "migration/$baseemployeeattributions" || "$n" == "migration/$basereplacementprepares" ]] && return 0; return 1 ;;
     *) return 1 ;;
   esac
 }
@@ -921,6 +1005,11 @@ mpm_id_for_basename() {
   if [[ "$b" == "$(basename "$MPM_REPO_PATH_ANDROID_DEVICE_OPERATIONS")" ]]; then printf '%s\n' "$MPM_ID_ANDROID_DEVICE_OPERATIONS"; return 0; fi
   if [[ "$b" == "$(basename "$MPM_REPO_PATH_UNIFI_NETWORK")" ]]; then printf '%s\n' "$MPM_ID_UNIFI_NETWORK"; return 0; fi
   if [[ "$b" == "$(basename "$MPM_REPO_PATH_UNIFI_ACCOUNT_SITES")" ]]; then printf '%s\n' "$MPM_ID_UNIFI_ACCOUNT_SITES"; return 0; fi
+  if [[ "$b" == "$(basename "$MPM_REPO_PATH_CUSTOMER_BENEFIT_PROTECTION")" ]]; then printf '%s\n' "$MPM_ID_CUSTOMER_BENEFIT_PROTECTION"; return 0; fi
+  if [[ "$b" == "$(basename "$MPM_REPO_PATH_CUSTOMER_SECURITY_ORDER_ASSOCIATIONS")" ]]; then printf '%s\n' "$MPM_ID_CUSTOMER_SECURITY_ORDER_ASSOCIATIONS"; return 0; fi
+  if [[ "$b" == "$(basename "$MPM_REPO_PATH_CUSTOMER_PROTECTION_REPLACEMENTS")" ]]; then printf '%s\n' "$MPM_ID_CUSTOMER_PROTECTION_REPLACEMENTS"; return 0; fi
+  if [[ "$b" == "$(basename "$MPM_REPO_PATH_CUSTOMER_BENEFIT_EMPLOYEE_ATTRIBUTIONS")" ]]; then printf '%s\n' "$MPM_ID_CUSTOMER_BENEFIT_EMPLOYEE_ATTRIBUTIONS"; return 0; fi
+  if [[ "$b" == "$(basename "$MPM_REPO_PATH_CUSTOMER_PROTECTION_REPLACEMENT_PREPARES")" ]]; then printf '%s\n' "$MPM_ID_CUSTOMER_PROTECTION_REPLACEMENT_PREPARES"; return 0; fi
 
   return 1
 }
@@ -1016,6 +1105,21 @@ mpm_verify_file() {
   fi
   if [[ "$id" == "$MPM_ID_CUSTOMER_SECURITY_ORDERS" && "$size" != "$MPM_SIZE_BYTES_CUSTOMER_SECURITY_ORDERS" ]]; then
     mp_die "migration payload size does not match the pinned ${MPM_SIZE_BYTES_CUSTOMER_SECURITY_ORDERS}-byte blob: refused"
+  fi
+  if [[ "$id" == "$MPM_ID_CUSTOMER_BENEFIT_PROTECTION" && "$size" != "$MPM_SIZE_BYTES_CUSTOMER_BENEFIT_PROTECTION" ]]; then
+    mp_die "migration payload size does not match the pinned ${MPM_SIZE_BYTES_CUSTOMER_BENEFIT_PROTECTION}-byte blob: refused"
+  fi
+  if [[ "$id" == "$MPM_ID_CUSTOMER_SECURITY_ORDER_ASSOCIATIONS" && "$size" != "$MPM_SIZE_BYTES_CUSTOMER_SECURITY_ORDER_ASSOCIATIONS" ]]; then
+    mp_die "migration payload size does not match the pinned ${MPM_SIZE_BYTES_CUSTOMER_SECURITY_ORDER_ASSOCIATIONS}-byte blob: refused"
+  fi
+  if [[ "$id" == "$MPM_ID_CUSTOMER_PROTECTION_REPLACEMENTS" && "$size" != "$MPM_SIZE_BYTES_CUSTOMER_PROTECTION_REPLACEMENTS" ]]; then
+    mp_die "migration payload size does not match the pinned ${MPM_SIZE_BYTES_CUSTOMER_PROTECTION_REPLACEMENTS}-byte blob: refused"
+  fi
+  if [[ "$id" == "$MPM_ID_CUSTOMER_BENEFIT_EMPLOYEE_ATTRIBUTIONS" && "$size" != "$MPM_SIZE_BYTES_CUSTOMER_BENEFIT_EMPLOYEE_ATTRIBUTIONS" ]]; then
+    mp_die "migration payload size does not match the pinned ${MPM_SIZE_BYTES_CUSTOMER_BENEFIT_EMPLOYEE_ATTRIBUTIONS}-byte blob: refused"
+  fi
+  if [[ "$id" == "$MPM_ID_CUSTOMER_PROTECTION_REPLACEMENT_PREPARES" && "$size" != "$MPM_SIZE_BYTES_CUSTOMER_PROTECTION_REPLACEMENT_PREPARES" ]]; then
+    mp_die "migration payload size does not match the pinned ${MPM_SIZE_BYTES_CUSTOMER_PROTECTION_REPLACEMENT_PREPARES}-byte blob: refused"
   fi
   if [[ "$id" == "$MPM_ID_REPAIR_RECONCILIATION" && "$size" != "$MPM_SIZE_BYTES_REPAIR_RECONCILIATION" ]]; then
     mp_die "migration payload size does not match the pinned ${MPM_SIZE_BYTES_REPAIR_RECONCILIATION}-byte blob: refused"

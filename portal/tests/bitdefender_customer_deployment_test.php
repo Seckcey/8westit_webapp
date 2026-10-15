@@ -55,6 +55,12 @@ $badPost=$post;$badPost['confirm']=[];
 customer_check(!bd_customer_install_form_valid($badPost,['csrf'=>$post['csrf']]),'non-scalar confirmation refused before provider read');
 $badPost=$post;$badPost['customer_id']=$uuid;
 customer_check(!bd_customer_install_form_valid($badPost,['csrf'=>$post['csrf']]),'browser cannot override customer identity');
+// A replacement is never an ordinary install: the install form cannot carry one, and its own forms are separate.
+$badPost=$post;$badPost['replaces_agent_id']='12';
+customer_check(!bd_customer_install_form_valid($badPost,['csrf'=>$post['csrf']]),'the install form cannot name a replaced computer');
+$proposal=['csrf'=>$post['csrf'],'action'=>'replacement_propose','review_token'=>$token,'package_ref'=>$package['package_ref'],'confirm'=>'INSTALL BITDEFENDER','replaces_agent_id'=>'12'];
+customer_check(mp_cprp_form_valid($proposal,['csrf'=>$post['csrf']]) && !bd_customer_install_form_valid($proposal,['csrf'=>$post['csrf']])
+    && !mp_cprp_form_valid($post,['csrf'=>$post['csrf']]),'the replacement proposal and the install form never validate as each other');
 $changed=$package; $changed['facts_hash']=str_repeat('b',64);
 customer_check(bd_customer_review_selection($session,$token,$owner,$binding,$changed)===null,'changed package requires fresh review');
 customer_check(bd_customer_review_selection($session,$token,bd_customer_agent_owner($pdo,12),$binding,$package)===null,'review cannot move to another client computer');

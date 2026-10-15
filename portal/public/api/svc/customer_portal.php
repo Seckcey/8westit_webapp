@@ -5,6 +5,7 @@ require_once __DIR__ . '/../../../lib/tenancy.php';
 require_once __DIR__ . '/../../../lib/customer_portal.php';
 require_once __DIR__ . '/../../../lib/customer_device_operations.php';
 require_once __DIR__ . '/../../../lib/customer_security_installations.php';
+require_once __DIR__ . '/../../../lib/customer_benefit_protection.php';
 header('Cache-Control: no-store, private');
 header('Referrer-Policy: no-referrer');
 header('Content-Type: application/json');
@@ -38,7 +39,11 @@ try {
             'operation_cancel' => mp_co_cancel(db(), $config, $request['scope'], $request['input'], time()),
             'security_orders','security_review','security_accept','security_continue','security_install','security_refresh'
                 => mp_cso_dispatch(db(),$scope,$request['action'],$request['input']),
-            default => mp_cp_enrollment_action(db(), $config, $request['scope'], $request['action'], $request['input']['reference'], time()),
+            'protection_request' => mp_cbp_owner_request(db(), $config, $request['scope'], $request['input'], time()),
+            'employee_protection_choices' => mp_cbea_choices(db(), $config, $request['scope'], $request['input'], time()),
+            'employee_protection_request' => mp_cbea_request(db(), $config, $request['scope'], $request['input'], time()),
+            'employee_protection_status' => mp_cbea_status(db(), $config, $request['scope'], $request['input']),
+            default =>mp_cp_enrollment_action(db(), $config, $request['scope'], $request['action'], $request['input']['reference'], time()),
         };
     });
     if (mp_cp_binding(db(), $config, $request['scope']) !== $scope) throw new CustomerPortalRefused('customer_unavailable');

@@ -49,6 +49,70 @@ function bd_customer_install_render(array $m): void
           </form>
         <?php endif; ?>
         <?php if ($receipt !== null): ?><p><a href="agent.php?id=<?= (int)$agent['id'] ?>&amp;tab=actions#bitdefender-deploy">View receipt history and provider matching</a></p><?php endif; ?>
+        <?php bd_customer_replacement_render($m, $context); ?>
+      <?php endif; ?>
+    </section>
+    <?php
+}
+
+/**
+ * The replacement section: move a customer's included protection from another computer to this one.
+ * Three named POST forms only (record, install, finish); reloading the page performs none of them.
+ */
+function bd_customer_replacement_render(array $m, array $context): void
+{
+    $replacement = $m['installationReplacement'] ?? null;
+    if ($replacement === null || ($replacement['step'] === null && (!$replacement['enabled'] || $replacement['candidates'] === []))) return;
+    $step = $replacement['step'];
+    ?>
+    <section id="client-replacement" class="bd-package" aria-labelledby="client-replacement-title">
+      <h3 id="client-replacement-title">Replacement computer</h3>
+      <p class="bd-help">The customer's included protection moves to this computer only after Bitdefender shows it is no longer installed or licensed on the old computer, and this computer is protected. Nothing moves when the replacement is recorded.</p>
+      <?php if ($step !== null): ?>
+        <p role="status"><?= e(match ($step['state']) {
+            'proposed', 'prepared' => 'Replacement recorded. Not installed yet.',
+            'job_created' => 'Installation started for the moved protection. Finish the replacement once this computer is protected.',
+            'completed' => 'Replacement finished. The protection belongs to this computer.',
+            default => 'This replacement was withdrawn by a newer one. Nothing was installed for it.',
+        }) ?></p>
+        <?php if (in_array($step['state'], ['proposed', 'prepared'], true) && $replacement['enabled']): ?>
+          <form method="post">
+            <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
+            <input type="hidden" name="action" value="replacement_install">
+            <input type="hidden" name="step_ref" value="<?= e($step['step_ref']) ?>">
+            <p>Milepost first asks the Security Gateway to confirm the old computer no longer has the protection. Only then is the installation created.</p>
+            <label for="bd-replacement-install-confirm">Type <strong>INSTALL BITDEFENDER</strong> to install the moved protection on this computer.</label>
+            <input id="bd-replacement-install-confirm" name="confirm" autocomplete="off" required>
+            <button type="submit" class="btn-primary">Install moved protection</button>
+          </form>
+        <?php elseif ($step['state'] === 'job_created'): ?>
+          <form method="post">
+            <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
+            <input type="hidden" name="action" value="replacement_finalize">
+            <input type="hidden" name="step_ref" value="<?= e($step['step_ref']) ?>">
+            <button type="submit" class="btn-primary">Finish replacement</button>
+          </form>
+        <?php endif; ?>
+      <?php elseif ($context['may_request'] && !empty($m['installationReview'])): ?>
+        <form method="post">
+          <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
+          <input type="hidden" name="action" value="replacement_propose">
+          <input type="hidden" name="review_token" value="<?= e($m['installationReview']) ?>">
+          <label for="bd-replacement-old">Computer this one replaces</label>
+          <select id="bd-replacement-old" name="replaces_agent_id" required>
+            <option value="" selected>Choose the computer this one replaces</option>
+            <?php foreach ($replacement['candidates'] as $candidate): ?>
+              <option value="<?= (int)$candidate['agent_id'] ?>"><?= e($candidate['name']) ?></option>
+            <?php endforeach; ?>
+          </select>
+          <fieldset><legend>Package for the replacement</legend>
+          <?php foreach ($context['packages'] as $package): ?>
+            <label><input type="radio" name="package_ref" value="<?= e($package['package_ref']) ?>" required> <?= e($package['name']) ?></label>
+          <?php endforeach; ?></fieldset>
+          <label for="bd-replacement-confirm">Type <strong>INSTALL BITDEFENDER</strong> to record this replacement.</label>
+          <input id="bd-replacement-confirm" name="confirm" autocomplete="off" required>
+          <button type="submit">Record replacement</button>
+        </form>
       <?php endif; ?>
     </section>
     <?php
