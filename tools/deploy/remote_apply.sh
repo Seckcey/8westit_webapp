@@ -43,7 +43,9 @@
 #                  other leaf is preserved (HOLD). Only the temp siblings this operation journaled before creating
 #                  them are removed. A directory it created is removed only while it is still exactly the one
 #                  journaled at its creation (identity, type, uid/gid/mode), unchanged and empty; any other
-#                  directory, or one without that record, is preserved (HOLD). The state is never rewritten.
+#                  directory, or one without that record, is preserved (HOLD). Before any leaf or directory is
+#                  decided or acted on, its parent chain must be physical (no symlinked component, canonically
+#                  inside the portal root); otherwise it is preserved (HOLD). The state is never rewritten.
 #
 # NEVER edits config.php, enables a flag, runs SQL/migrations, uploads installers, or touches endpoints.
 set -Eeuo pipefail
@@ -284,6 +286,7 @@ cold_phase() {
   # "dir<TAB>path<TAB>dev:inode<TAB>type<TAB>uid:gid<TAB>mode" and the inverse's own "removed<TAB>path" (before rmdir).
   local temps="$COLD_WINDOW_SLOT/op-temps.list"
   local path sha size mode live op uid gid perms dperms cfg src rc=0 d t ident last kind recorded state target seen
+  local rootcanon
   local -a created=()
   case "$MODE" in
     cold-prepare)
@@ -399,8 +402,16 @@ cold_phase() {
         [[ "$(mp_read_state_file "$MP_STATE_FILE")" == "$MP_COLD_EXPECTED_CURRENT" ]] \
           || mp_die "the state already advanced; the cold inverse never rewrites a committed state"
       fi
+      rootcanon="$(mp_canon "$MP_PORTAL_ROOT")"
       while IFS=$'\t' read -r op path sha uid gid mode; do
         live="$MP_PORTAL_ROOT/$path"
+        # First its physical ancestor chain: a parent moved and replaced by a symlink (or one resolving outside the
+        # portal root) can still show the same leaf, so nothing is decided or done through it. It is preserved (HOLD).
+        if mp_live_has_symlinked_component "$MP_PORTAL_ROOT" "$(dirname -- "$path")" \
+           || ! mp_path_under "$(mp_canon "$(dirname -- "$live")")" "$rootcanon"; then
+          mp_err "leaf $path has a symlinked or escaping ancestor; it is preserved for the owner, with that ancestor"
+          rc=2; continue
+        fi
         # The leaf's last record decides: none (never reached: only its exact prior state is accepted, and it is left
         # as it is), the apply's after-state (exactly the installed target, or a deleted leaf still absent) or this
         # inverse's own earlier effect. Anything else is a later or foreign change and is preserved (HOLD).
@@ -471,7 +482,8 @@ cold_phase() {
       # A created directory (deepest first): its last record decides. None and absent (never created) or this
       # inverse's own earlier removal and absent: nothing to do. Its creation record: removed only while it is still
       # exactly that directory (identity, type, uid:gid, mode), empty and unchanged across a re-stat. Anything else
-      # (replaced, drifted, holding data, a creation without its record, recorded but gone) is preserved (HOLD).
+      # (replaced, drifted, holding data, a creation without its record, recorded but gone) is preserved (HOLD), and so
+      # is one whose parent chain is not physical (checked first, as for a leaf).
       if [[ -f "$dirs" ]]; then
         mapfile -t created < <(tac -- "$dirs")   # read first: the inverse appends its own records to this file
         for d in "${created[@]}"; do
@@ -481,7 +493,10 @@ cold_phase() {
             END { print r }' "$dirs")"
           kind="${last%%$'\t'*}"; recorded="${last#*$'\t'}"
           state=held
-          if [[ ! -e "$live" && ! -L "$live" ]]; then
+          if mp_live_has_symlinked_component "$MP_PORTAL_ROOT" "$(dirname -- "$d")" \
+             || ! mp_path_under "$(mp_canon "$(dirname -- "$live")")" "$rootcanon"; then
+            state=ancestor
+          elif [[ ! -e "$live" && ! -L "$live" ]]; then
             [[ "$kind" == dir ]] || state=done
           elif [[ "$kind" == dir && -d "$live" && ! -L "$live" ]]; then
             seen="$(stat -c $'%d:%i\t%F\t%u:%g\t%a\t%h %s %Y %Z' -- "$live")" || seen=""
@@ -491,7 +506,10 @@ cold_phase() {
               if rmdir -- "$live" 2>/dev/null; then state=done; fi
             fi
           fi
-          if [[ "$state" == held ]]; then
+          if [[ "$state" == ancestor ]]; then
+            mp_err "created directory $d has a symlinked or escaping ancestor; it is preserved for the owner, with that ancestor"
+            rc=2
+          elif [[ "$state" == held ]]; then
             mp_err "created directory $d is not exactly the empty directory this operation created and journaled; it is preserved for the owner"
             rc=2
           fi

@@ -613,6 +613,55 @@ case "$SCEN" in
       [[ -f "$LIVE/cron/d.php" && "$(stat -c %a "$LIVE/cron/d.php")" == 644 ]] || fail "$change: the deleted leaf is not exactly its prior state"
       [[ "$(cat "$STATE")" == "$C0" ]] || fail "$change: the inverse touched the state"
     done
+    # A substituted ancestor: a directory is moved (same filesystem, so every inode is kept) and replaced by a symlink to
+    # its new location, so the leaf or directory under it still matches its journaled identity, bytes and metadata.
+    # Nothing is decided or done through it: the entries under it HOLD (2), named, the moved tree and the symlink stay
+    # exactly as they are, and every other entry is still inverted exactly. A C3 release (C2 plus a replaced
+    # resources/c.txt and lib/m/k/h.php) makes apply also create the nested lib/m/k. A replaced leaf's parent existed
+    # before the apply, so the restore case moves a pre-existing parent; the other two move an operation-created one.
+    ( cd "$REPO" && mkdir -p portal/lib/m/k && printf 'resource c v3\n' > portal/resources/c.txt \
+      && printf '<?php\n// new lib h\n' > portal/lib/m/k/h.php && git add -A && git commit -q -m c3 ) || fail "c3 commit failed"
+    C3="$(cd "$REPO" && git rev-parse HEAD)"; COLD_TARGET="$C3"
+    build "$C0" "$C3" "$WORK/rel-anc" || fail "c3 build failed"
+    moved_state() { find "$moved" -exec stat -c '%n %F %i %u:%g %a %s %h' {} + | sort; find "$moved" -type f -exec sha256sum {} + | sort; }
+    for change in anc-created-leaf anc-replaced-leaf anc-nested-dir; do
+      populate_live_from "$C0"; printf '%s\n' "$C0" > "$STATE"
+      remove_approved_temp_tree "$COLD_SLOT" || fail "$change: could not reset the cold slot"
+      mkdir -m 0700 "$COLD_SLOT"; cp "$WORK/rel-anc/milepost-release.tar.gz" "$COLD_SLOT/artifact"
+      cold prepare >/dev/null 2>&1 || fail "$change: prepare failed"; cold_carrier_join
+      cold apply >/dev/null 2>&1 || fail "$change: apply failed"
+      grep -qxF "dir"$'\t'"lib/m/k"$'\t'"$(stat -c $'%d:%i\t%F\t%u:%g\t%a' -- "$LIVE/lib/m/k")" "$COLD_SLOT/created-dirs.list" \
+        || fail "$change: the nested created directory lib/m/k was not journaled"
+      prior_b="$(sha256sum "$COLD_SLOT/recovery/public/b.php" | awk '{print $1}')"
+      prior_c="$(sha256sum "$COLD_SLOT/recovery/resources/c.txt" | awk '{print $1}')"
+      case "$change" in
+        anc-created-leaf) anc=public/n
+          named=("leaf public/n/f.php has a symlinked or escaping ancestor" "created directory public/n is not exactly") ;;
+        anc-replaced-leaf) anc=resources
+          named=("leaf resources/c.txt has a symlinked or escaping ancestor") ;;
+        anc-nested-dir) anc=lib/m
+          named=("leaf lib/m/g.php has a symlinked or escaping ancestor" "leaf lib/m/k/h.php has a symlinked or escaping ancestor"
+            "created directory lib/m/k has a symlinked or escaping ancestor" "created directory lib/m is not exactly") ;;
+      esac
+      moved="$WORK/moved/${anc//\//-}"; mkdir -p "$WORK/moved"
+      mv -- "$LIVE/$anc" "$moved" && ln -s -- "$moved" "$LIVE/$anc" || fail "$change: could not substitute $anc"
+      later="$(moved_state)"
+      out="$(cold inverse 2>&1)"; rc=$?
+      [[ "$rc" -eq 2 ]] || fail "$change: expected HOLD status 2, got $rc: $out"
+      for n in "${named[@]}"; do echo "$out" | grep -qF "$n" || fail "$change: not named ($n): $out"; done
+      [[ "$(moved_state)" == "$later" ]] || fail "$change: the moved $anc or its contents changed"
+      [[ -L "$LIVE/$anc" && "$(readlink -- "$LIVE/$anc")" == "$moved" ]] || fail "$change: the substituted $anc symlink was not kept"
+      [[ "$(sha256sum "$LIVE/public/b.php" | awk '{print $1}'):$(stat -c %a "$LIVE/public/b.php")" == "$prior_b:644" ]] \
+        || fail "$change: the replaced leaf public/b.php is not exactly its prior state"
+      [[ "$anc" == resources ]] || [[ "$(sha256sum "$LIVE/resources/c.txt" | awk '{print $1}'):$(stat -c %a "$LIVE/resources/c.txt")" == "$prior_c:644" ]] \
+        || fail "$change: the replaced leaf resources/c.txt is not exactly its prior state"
+      [[ ! -e "$LIVE/public/e.php" ]] || fail "$change: the created leaf survived"
+      [[ -f "$LIVE/cron/d.php" && "$(stat -c %a "$LIVE/cron/d.php")" == 644 ]] || fail "$change: the deleted leaf is not exactly its prior state"
+      [[ "$anc" == public/n ]] || [[ ! -e "$LIVE/public/n" && ! -L "$LIVE/public/n" ]] || fail "$change: the created public/n was not removed"
+      [[ "$anc" == lib/m ]] || [[ ! -e "$LIVE/lib/m" && ! -L "$LIVE/lib/m" ]] || fail "$change: the created lib/m was not removed"
+      [[ "$(cat "$STATE")" == "$C0" ]] || fail "$change: the inverse touched the state"
+      rm -f -- "$LIVE/$anc"; remove_approved_temp_tree "$WORK/moved" || fail "$change: could not remove the moved fixture"
+    done
     pass ;;
 
   cold_adapter_refusals)
