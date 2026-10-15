@@ -93,8 +93,10 @@ is on. Work from the NEW computer's installation page; the old computer keeps it
    computer. Choose the computer it replaces (the choice starts blank), review the package and type
    `INSTALL BITDEFENDER`. This records the request only: nothing is installed or sent.
 2. Remove Bitdefender from the old computer through the normal provider process.
-3. **Install moved protection.** Type `INSTALL BITDEFENDER` again. Milepost asks the Security Gateway
-   first. If Bitdefender still shows the old computer installed or licensed, or cannot confirm it within
+3. **Install moved protection.** Only the staff member who recorded this replacement can perform this
+   step; another administrator or technician cannot install that recorded step on their behalf. Type
+   `INSTALL BITDEFENDER` again. Milepost asks the Security Gateway first. If Bitdefender still shows the
+   old computer installed or licensed, or cannot confirm it within
    30 seconds, nothing is created; try again after it is removed. Otherwise the new computer's one job is
    created for the same protection. Its first download link is checked the same way once more.
 4. **Finish replacement** after the new computer shows installed, licensed and current protection.

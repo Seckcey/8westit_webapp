@@ -145,8 +145,10 @@ CSRF-checked; reloading the page does none of them):
    computer it replaces (the choice starts blank) and types `INSTALL BITDEFENDER`. Milepost records the
    new computer's intent with the unchanged install seam and one immutable step
    (`customer_protection_replacement_steps`). It creates no job and calls nothing.
-2. **Install moved protection** (`replacement_install`, `INSTALL BITDEFENDER` again). Outside every
-   lock, Milepost reads back the current leaf's allocation revision (`/reconcile`) and asks the Gateway
+2. **Install moved protection** (`replacement_install`, `INSTALL BITDEFENDER` again). Only the staff
+   member who recorded this replacement can perform this step; another operator does not inherit that
+   staff member's installation authority. Outside every lock, Milepost reads back the current leaf's
+   allocation revision (`/reconcile`) and asks the Gateway
    to prepare (`/replacement-prepare`). The Gateway reads the OLD computer's CURRENT supplier state and
    answers only when it shows explicit `managedWithBest=false`, explicit `licensed=6` and no installed
    product, read within 30 seconds. Milepost verifies the grant's MAC under the existing bridge key
