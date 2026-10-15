@@ -547,6 +547,72 @@ case "$SCEN" in
         || fail "$change: the deleted leaf is not exactly its prior state"
       [[ "$(cat "$STATE")" == "$C0" ]] || fail "$change: the inverse touched the state"
     done
+    # Created directories: a C2 release (C1 plus lib/m/g.php and public/n/f.php) makes apply create lib/m and public/n.
+    # A directory is removed only while it is exactly the one journaled at its creation (identity, type, uid:gid,
+    # mode), unchanged and empty; otherwise it is preserved as a HOLD (2) and every other entry is still inverted
+    # exactly. This nonroot stand-in cannot chown, so the uid/gid cases make the JOURNALED owner differ instead.
+    ( cd "$REPO" && mkdir -p portal/lib/m portal/public/n && printf '<?php\n// new lib g\n' > portal/lib/m/g.php \
+      && printf '<?php\n// new public f\n' > portal/public/n/f.php && git add -A && git commit -q -m c2 ) || fail "c2 commit failed"
+    C2="$(cd "$REPO" && git rev-parse HEAD)"; COLD_TARGET="$C2"
+    build "$C0" "$C2" "$WORK/rel-dirs" || fail "c2 build failed"
+    # The directory's later state: type, inode, owner, mode and its entries other than the applied leaf the inverse
+    # still removes (or, for a file, its bytes).
+    dir_state() { stat -c '%F %i %u:%g %a' -- "$LIVE/$dir"; find "$LIVE/$dir" -mindepth 1 ! -path "$LIVE/public/n/f.php" | sort
+      cat -- "$LIVE/$dir" 2>/dev/null; }
+    for change in dir-exact dir-hold-identity dir-hold-type dir-hold-uid dir-hold-gid dir-hold-mode dir-hold-nonempty \
+        dir-hold-unproven; do
+      populate_live_from "$C0"; printf '%s\n' "$C0" > "$STATE"
+      remove_approved_temp_tree "$COLD_SLOT" || fail "$change: could not reset the cold slot"
+      mkdir -m 0700 "$COLD_SLOT"; cp "$WORK/rel-dirs/milepost-release.tar.gz" "$COLD_SLOT/artifact"
+      cold prepare >/dev/null 2>&1 || fail "$change: prepare failed"; cold_carrier_join
+      cold apply >/dev/null 2>&1 || fail "$change: apply failed"
+      prior_b="$(sha256sum "$COLD_SLOT/recovery/public/b.php" | awk '{print $1}')"
+      for d in lib/m public/n; do
+        grep -qxF "$d" "$COLD_SLOT/created-dirs.list" || fail "$change: $d was not journaled before its creation"
+        grep -qxF "dir"$'\t'"$d"$'\t'"$(stat -c $'%d:%i\t%F\t%u:%g\t%a' -- "$LIVE/$d")" "$COLD_SLOT/created-dirs.list" \
+          || fail "$change: the identity, type, owner and mode of the created $d were not journaled"
+      done
+      dir=public/n
+      case "$change" in
+        dir-exact) dir="" ;;
+        dir-hold-identity)   # the same owner and mode, another directory: the owner moved the applied leaf into it
+          mv -- "$LIVE/$dir" "$LIVE/$dir.old"; mkdir -m "$(stat -c %a "$LIVE/$dir.old")" -- "$LIVE/$dir"
+          mv -- "$LIVE/$dir.old/f.php" "$LIVE/$dir/f.php"; rmdir -- "$LIVE/$dir.old" ;;
+        dir-hold-type) rm -f -- "$LIVE/$dir/f.php"; rmdir -- "$LIVE/$dir"; printf 'owner file\n' > "$LIVE/$dir" ;;
+        dir-hold-uid|dir-hold-gid)
+          awk -F'\t' -v OFS='\t' -v d="$dir" -v c="$change" '$1 == "dir" && $2 == d { split($5, o, ":")
+            $5 = (c == "dir-hold-uid") ? (o[1] + 1) ":" o[2] : o[1] ":" (o[2] + 1) } 1' "$COLD_SLOT/created-dirs.list" > "$WORK/dirs.edit" \
+            && cat -- "$WORK/dirs.edit" > "$COLD_SLOT/created-dirs.list" || fail "$change: could not set the journaled owner" ;;
+        dir-hold-mode) chmod 0700 "$LIVE/$dir" ;;
+        dir-hold-nonempty) printf 'owner data\n' > "$LIVE/$dir/owner.txt" ;;
+        dir-hold-unproven)   # a crash between the creation and its record: the path is journaled, the proof is not
+          grep -v "^dir"$'\t'"$dir"$'\t' "$COLD_SLOT/created-dirs.list" > "$WORK/dirs.edit"
+          cat -- "$WORK/dirs.edit" > "$COLD_SLOT/created-dirs.list" ;;
+      esac
+      [[ -z "$dir" ]] || later="$(dir_state)"
+      out="$(cold inverse 2>&1)"; rc=$?
+      if [[ -z "$dir" ]]; then
+        [[ "$rc" -eq 0 ]] || fail "$change: expected an exact inverse, got $rc: $out"
+        [[ ! -e "$LIVE/lib/m" && ! -e "$LIVE/public/n" ]] || fail "$change: an own unchanged empty directory was not removed"
+        grep -qxF "removed"$'\t'"public/n" "$COLD_SLOT/created-dirs.list" || fail "$change: the removal was not journaled"
+        out="$(cold inverse 2>&1)" || fail "$change: a repeated inverse did not verify its own removals: $out"
+      else
+        [[ "$rc" -eq 2 ]] || fail "$change: expected HOLD status 2, got $rc: $out"
+        echo "$out" | grep -qF "created directory $dir is not exactly the empty directory" || fail "$change: $dir not named: $out"
+        [[ "$(dir_state)" == "$later" ]] || fail "$change: the later state of $dir was not preserved exactly"
+        if [[ "$change" == dir-hold-type ]]; then
+          echo "$out" | grep -qF "leaf public/n/f.php is not this operation's applied after-state" || fail "$change: the gone leaf not named: $out"
+        else
+          [[ ! -e "$LIVE/public/n/f.php" ]] || fail "$change: the unchanged created leaf in $dir was not removed"
+        fi
+      fi
+      [[ ! -e "$LIVE/lib/m" ]] || fail "$change: the unchanged created directory lib/m was not removed"
+      [[ "$(sha256sum "$LIVE/public/b.php" | awk '{print $1}'):$(stat -c %a "$LIVE/public/b.php")" == "$prior_b:644" ]] \
+        || fail "$change: the replaced leaf is not exactly its prior state"
+      [[ ! -e "$LIVE/public/e.php" ]] || fail "$change: the created leaf survived"
+      [[ -f "$LIVE/cron/d.php" && "$(stat -c %a "$LIVE/cron/d.php")" == 644 ]] || fail "$change: the deleted leaf is not exactly its prior state"
+      [[ "$(cat "$STATE")" == "$C0" ]] || fail "$change: the inverse touched the state"
+    done
     pass ;;
 
   cold_adapter_refusals)

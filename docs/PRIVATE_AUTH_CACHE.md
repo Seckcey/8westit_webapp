@@ -112,7 +112,10 @@ hot graceful reload for recovery. R2 selects instead:
   single-link file, the target owner/group/mode and the installed identity; a
   deleted leaf still absent). A leaf the apply never reached keeps its verified
   prior state and is not rewritten. Any other later or foreign change is
-  preserved as a HOLD, never overwritten or removed. There is no automatic
+  preserved as a HOLD, never overwritten or removed. A Milepost source
+  directory the apply created is removed only while it is still exactly the
+  directory journaled at its creation (identity, type, owner/group/mode),
+  unchanged and empty; otherwise it is preserved as a HOLD. There is no automatic
   rollback under a running new generation and no hot graceful-reload recovery.
 - **Monotonic cache truth survives.** Inverse never resets the v2 revocation
   latch, rewinds a cache to an older snapshot, deletes `/var/cache/8west/<app>`

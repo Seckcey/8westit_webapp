@@ -676,9 +676,11 @@ mp_cold_validate_inverse_map() { # <inverse.tsv> <plan.tsv>
   [[ -z "$(cut -f2 "$inv" | LC_ALL=C sort | uniq -d)" ]] || mp_die "the cold inverse map repeats a path"
 }
 
-# Create each missing parent directory of <rel> with the target contract, recording it for the inverse.
+# Create each missing parent directory of <rel> with the target contract, recording it for the inverse: its path
+# BEFORE it exists, then "dir<TAB>path<TAB>dev:inode<TAB>type<TAB>uid:gid<TAB>mode" as observed right after its
+# creation, before anything is placed in it. The inverse removes only that exact directory.
 mp_cold_make_parents() { # <root> <rel> <created-list> <owner> <group> <dir-perms>
-  local root="$1" rel="$2" list="$3" owner="$4" group="$5" perms="$6" cur="$1" comp
+  local root="$1" rel="$2" list="$3" owner="$4" group="$5" perms="$6" cur="$1" comp created
   local -a parts=()
   IFS=/ read -ra parts <<<"$(dirname -- "$rel")"
   for comp in "${parts[@]}"; do
@@ -686,8 +688,11 @@ mp_cold_make_parents() { # <root> <rel> <created-list> <owner> <group> <dir-perm
     cur="$cur/$comp"
     if [[ -L "$cur" ]]; then mp_die "live parent is a symlink: $cur"; fi
     if [[ ! -e "$cur" ]]; then
+      printf '%s\n' "${cur#"$root"/}" >> "$list" || mp_die "cold directory journal could not be written for $cur"
       install -d -o "$owner" -g "$group" -m "0$perms" -- "$cur" || mp_die "cannot create $cur"
-      printf '%s\n' "${cur#"$root"/}" >> "$list"
+      [[ -d "$cur" && ! -L "$cur" ]] || mp_die "live parent is not a directory: $cur"
+      created="$(stat -c $'%d:%i\t%F\t%u:%g\t%a' -- "$cur")" || mp_die "created directory identity unreadable: $cur"
+      printf 'dir\t%s\t%s\n' "${cur#"$root"/}" "$created" >> "$list" || mp_die "cold directory journal could not be written for $cur"
     fi
     [[ -d "$cur" ]] || mp_die "live parent is not a directory: $cur"
   done

@@ -41,7 +41,9 @@
 #                  journaled (bytes, regular single-link file, target owner/group/mode, installed identity; a
 #                  deleted leaf still absent); a leaf the apply never reached keeps its verified prior state; any
 #                  other leaf is preserved (HOLD). Only the temp siblings this operation journaled before creating
-#                  them are removed. The state is never rewritten.
+#                  them are removed. A directory it created is removed only while it is still exactly the one
+#                  journaled at its creation (identity, type, uid/gid/mode), unchanged and empty; any other
+#                  directory, or one without that record, is preserved (HOLD). The state is never rewritten.
 #
 # NEVER edits config.php, enables a flag, runs SQL/migrations, uploads installers, or touches endpoints.
 set -Eeuo pipefail
@@ -278,8 +280,11 @@ cold_phase() {
   # removes exactly those and never a foreign or unknown *.mp-tmp.* leaf. Each leaf effect is journaled here too,
   # BEFORE the rename or removal that makes it live: "leaf<TAB>path<TAB>dev:inode|deleted" from the apply and
   # "inverse<TAB>path<TAB>dev:inode|removed" from the inverse. A leaf without a record was never reached.
+  # created-dirs.list holds each directory path the apply creates (before it exists), its creation record
+  # "dir<TAB>path<TAB>dev:inode<TAB>type<TAB>uid:gid<TAB>mode" and the inverse's own "removed<TAB>path" (before rmdir).
   local temps="$COLD_WINDOW_SLOT/op-temps.list"
-  local path sha size mode live op uid gid perms dperms cfg src rc=0 d t ident last kind recorded state target
+  local path sha size mode live op uid gid perms dperms cfg src rc=0 d t ident last kind recorded state target seen
+  local -a created=()
   case "$MODE" in
     cold-prepare)
       [[ ! -e "$plan" ]] || mp_die "cold prepare already ran for this operation; it is never replayed"
@@ -463,11 +468,34 @@ cold_phase() {
           fi
         done < "$temps"
       fi
+      # A created directory (deepest first): its last record decides. None and absent (never created) or this
+      # inverse's own earlier removal and absent: nothing to do. Its creation record: removed only while it is still
+      # exactly that directory (identity, type, uid:gid, mode), empty and unchanged across a re-stat. Anything else
+      # (replaced, drifted, holding data, a creation without its record, recorded but gone) is preserved (HOLD).
       if [[ -f "$dirs" ]]; then
-        while IFS= read -r d; do
-          [[ -n "$d" ]] || continue
-          rmdir -- "$MP_PORTAL_ROOT/$d" 2>/dev/null || { mp_err "created directory $d now holds data; preserved"; rc=2; }
-        done < <(tac -- "$dirs")
+        mapfile -t created < <(tac -- "$dirs")   # read first: the inverse appends its own records to this file
+        for d in "${created[@]}"; do
+          [[ -n "$d" && "$d" != *$'\t'* ]] || continue   # a record, never a directory path
+          live="$MP_PORTAL_ROOT/$d"
+          last="$(DIR="$d" awk -F'\t' '($1 == "dir" || $1 == "removed") && $2 == ENVIRON["DIR"] { r = $1 "\t" $3 "\t" $4 "\t" $5 "\t" $6 }
+            END { print r }' "$dirs")"
+          kind="${last%%$'\t'*}"; recorded="${last#*$'\t'}"
+          state=held
+          if [[ ! -e "$live" && ! -L "$live" ]]; then
+            [[ "$kind" == dir ]] || state=done
+          elif [[ "$kind" == dir && -d "$live" && ! -L "$live" ]]; then
+            seen="$(stat -c $'%d:%i\t%F\t%u:%g\t%a\t%h %s %Y %Z' -- "$live")" || seen=""
+            if [[ -n "$seen" && "${seen%$'\t'*}" == "$recorded" && -z "$(find "$live" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null)" \
+                  && "$(stat -c $'%d:%i\t%F\t%u:%g\t%a\t%h %s %Y %Z' -- "$live" 2>/dev/null)" == "$seen" ]]; then
+              printf 'removed\t%s\n' "$d" >> "$dirs" || mp_die "cold directory journal could not be written for $d"
+              if rmdir -- "$live" 2>/dev/null; then state=done; fi
+            fi
+          fi
+          if [[ "$state" == held ]]; then
+            mp_err "created directory $d is not exactly the empty directory this operation created and journaled; it is preserved for the owner"
+            rc=2
+          fi
+        done
       fi
       while IFS= read -r -d '' d; do
         t="${d#"$MP_PORTAL_ROOT"/}"

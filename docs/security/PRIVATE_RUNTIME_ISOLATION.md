@@ -158,7 +158,11 @@ root carrier is ID's `deploy/cold_window.py`, installed by root as `/usr/local/l
   while it is still exactly that applied after-state: the target bytes, a regular single-link file with the
   target contract owner/group/mode and the journaled identity, or a deleted leaf still absent. A leaf the apply
   never reached keeps its verified prior state and is not rewritten. Any other later or foreign change is
-  preserved and HOLDs (status 2). It never rewrites a committed state. The archive covers source only:
+  preserved and HOLDs (status 2). A directory `cold-apply` creates is journaled before it exists and, right
+  after its creation, with its observed dev/inode, type, uid/gid and mode; `cold-inverse` removes it only while
+  it is still exactly that directory, unchanged across a re-stat and empty. A replaced, drifted or non-empty
+  directory, or one without its creation record, is preserved and HOLDs (status 2). It never rewrites a
+  committed state. The archive covers source only:
   `tools/deploy/` and host control files outside it need their own exact selected inverse entry or recorded
   prior absence. The deployed marker is
   `a0`; `ae0` shares the portal tree but is never called deployed from source equality.
