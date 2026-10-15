@@ -37,7 +37,8 @@
 #                  metadata contract; no runtime reload, acceptance probe, state write or lock release.
 #   cold-commit  — after the carrier's acceptance: receipt and atomic state advance.
 #   cold-inverse — the carrier's independent cold inverse: accepted-current-source leaves with their exact prior
-#                  owner/group/mode, created leaves removed only when unchanged. The state is never rewritten.
+#                  owner/group/mode, created leaves removed only when unchanged, and only the temp siblings this
+#                  operation journaled before creating them. The state is never rewritten.
 #
 # NEVER edits config.php, enables a flag, runs SQL/migrations, uploads installers, or touches endpoints.
 set -Eeuo pipefail
@@ -259,7 +260,10 @@ cold_gates() { # the ordinary deploy gates, under the carrier's tokens instead o
 cold_phase() {
   local plan="$COLD_WINDOW_SLOT/plan.tsv" inverse="$COLD_WINDOW_SLOT/inverse.tsv" prepared="$COLD_WINDOW_SLOT/prepare.env"
   local applied="$COLD_WINDOW_SLOT/apply.done" dirs="$COLD_WINDOW_SLOT/created-dirs.list"
-  local path sha size mode live op uid gid perms dperms cfg src rc=0 d
+  # Every temp sibling a cold phase creates is journaled here (portal-relative) BEFORE it exists, so the inverse
+  # removes exactly those and never a foreign or unknown *.mp-tmp.* leaf.
+  local temps="$COLD_WINDOW_SLOT/op-temps.list"
+  local path sha size mode live op uid gid perms dperms cfg src rc=0 d t
   case "$MODE" in
     cold-prepare)
       [[ ! -e "$plan" ]] || mp_die "cold prepare already ran for this operation; it is never replayed"
@@ -313,6 +317,7 @@ cold_phase() {
         mp_cold_make_parents "$MP_PORTAL_ROOT" "$path" "$dirs" "$MP_COLD_CODE_OWNER" "$MP_COLD_CODE_GROUP" "$dperms"
         perms="$(mp_contract_file_perms "$MP_COLD_TARGET_CONTRACT" "$mode")"
         CUR_TMP="$live.mp-tmp.$$"
+        printf '%s\n' "$path.mp-tmp.$$" >> "$temps" || mp_die "cold temp journal could not be written for $path"
         install -o "$MP_COLD_CODE_OWNER" -g "$MP_COLD_CODE_GROUP" -m "0$perms" -- "$FILES/$path" "$CUR_TMP" \
           || mp_die "cold install failed for $path"
         mv -f -- "$CUR_TMP" "$live" || mp_die "cold rename-into-place failed for $path"
@@ -377,6 +382,7 @@ cold_phase() {
           [[ -f "$src" && ! -L "$src" && "$(mp_sha256 "$src")" == "$sha" ]] || mp_die "accepted-source leaf $path is missing or changed"
           live="$(mp_safe_live_target "$MP_PORTAL_ROOT" "$path")"
           CUR_TMP="$live.mp-tmp.$$"
+          printf '%s\n' "$path.mp-tmp.$$" >> "$temps" || mp_die "cold temp journal could not be written for $path"
           install -o "$uid" -g "$gid" -m "$mode" -- "$src" "$CUR_TMP" || mp_die "cold inverse install failed for $path"
           mv -f -- "$CUR_TMP" "$live" || mp_die "cold inverse rename failed for $path"
           CUR_TMP=""
@@ -391,13 +397,32 @@ cold_phase() {
           fi
         fi
       done < "$inverse"
+      # Only the temp siblings this operation journaled, and only as safe regular files inside the portal root
+      # (before the created directories, so an own leftover temp never keeps one of them alive).
+      if [[ -e "$temps" || -L "$temps" ]]; then
+        [[ -f "$temps" && ! -L "$temps" ]] || mp_die "the cold temp journal is not a regular file"
+        while IFS= read -r t; do
+          [[ -n "$t" ]] || continue
+          [[ -e "$MP_PORTAL_ROOT/$t" || -L "$MP_PORTAL_ROOT/$t" ]] || continue
+          if live="$(mp_safe_live_target "$MP_PORTAL_ROOT" "$t" 2>/dev/null)" && [[ -f "$live" && ! -L "$live" ]]; then
+            rm -f -- "$live" || mp_die "cold inverse could not remove its own temp $t"
+          else
+            mp_err "journaled temp $t is not a safe regular file inside the portal root; preserved for the owner"
+            rc=2
+          fi
+        done < "$temps"
+      fi
       if [[ -f "$dirs" ]]; then
         while IFS= read -r d; do
           [[ -n "$d" ]] || continue
           rmdir -- "$MP_PORTAL_ROOT/$d" 2>/dev/null || { mp_err "created directory $d now holds data; preserved"; rc=2; }
         done < <(tac -- "$dirs")
       fi
-      while IFS= read -r -d '' d; do rm -f -- "$d"; done < <(find "$MP_PORTAL_ROOT" -name '*.mp-tmp.*' -print0 2>/dev/null || true)
+      while IFS= read -r -d '' d; do
+        t="${d#"$MP_PORTAL_ROOT"/}"
+        grep -qxF -- "$t" "$temps" 2>/dev/null && continue
+        mp_log "temp $t was not created by this operation (foreign or unknown); preserved"
+      done < <(find "$MP_PORTAL_ROOT" -name '*.mp-tmp.*' -print0 2>/dev/null || true)
       cfg="$(sed -n 's/^config_sha256=//p' "$prepared")"
       [[ "$(mp_sha256 "$CONFIG_PHP")" == "$cfg" ]] || mp_die "config.php changed during the cold window"
       mp_log "COLD INVERSE $([[ $rc == 0 ]] && echo OK || echo HOLD): previous source leaves and metadata restored; state untouched"

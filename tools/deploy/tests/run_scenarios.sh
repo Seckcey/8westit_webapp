@@ -457,8 +457,22 @@ case "$SCEN" in
     cfg_before="$(sha256sum "$LIVE/config/config.php" | awk '{print $1}')"
     cold prepare >/dev/null 2>&1 || fail "prepare failed"; cold_carrier_join
     cold apply >/dev/null 2>&1 || fail "apply failed"
+    grep -qE '^public/b\.php\.mp-tmp\.[0-9]+$' "$COLD_SLOT/op-temps.list" \
+      || fail "cold apply did not journal its temp sibling before creating it"
     printf 'data written by the candidate runtime\n' > "$LIVE/resources/new-data.txt"
+    # An operation temp an interrupted install would leave (journaled), and foreign/unknown temps it never created:
+    # beside an operation leaf (another pid), in a data area and in the config area.
+    own_tmp="$(head -n 1 "$COLD_SLOT/op-temps.list")"
+    printf 'partial install\n' > "$LIVE/$own_tmp"
+    for f in public/b.php.mp-tmp.1 resources/x.mp-tmp.999 config/config.php.mp-tmp.4242; do
+      printf 'foreign %s\n' "$f" > "$LIVE/$f"
+    done
     out="$(cold inverse 2>&1)" || fail "cold inverse failed: $out"
+    [[ ! -e "$LIVE/$own_tmp" ]] || fail "the inverse left its own journaled temp $own_tmp"
+    for f in public/b.php.mp-tmp.1 resources/x.mp-tmp.999 config/config.php.mp-tmp.4242; do
+      [[ "$(cat "$LIVE/$f" 2>/dev/null)" == "foreign $f" ]] || fail "the inverse removed or changed foreign temp $f"
+      echo "$out" | grep -qF "temp $f was not created by this operation" || fail "foreign temp $f not reported: $out"
+    done
     [[ "$(sha256sum "$LIVE/public/b.php" | awk '{print $1}'):$(stat -c %a "$LIVE/public/b.php")" == "$b_before" ]] \
       || fail "replaced leaf not restored with its exact prior bytes and mode"
     [[ -f "$LIVE/cron/d.php" && "$(stat -c %a "$LIVE/cron/d.php")" == 644 ]] || fail "deleted leaf not restored exactly"
