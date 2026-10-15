@@ -569,6 +569,131 @@ mp_lock_release() { # <lockdir> <token>
 }
 
 # ===================================================================================================
+# R2 cold window — the root carrier's Milepost adapter contract (remote_apply.sh cold-* phases only)
+# ===================================================================================================
+# The root carrier (ID deploy/cold_window.py, installed by root at /usr/local/libexec/8west/cold-window) runs
+# the root-installed copies of remote_apply.sh/lib.sh from MP_COLD_ADAPTER_DIR with fixed, server-pinned values
+# from its root-owned profile. A deploy-owned receiver.conf or the SSH environment can never select a cold
+# phase, path, metadata contract or recovery input: the receiver clears every cold name and only execs the fixed
+# sudo entry, and the ordinary audit/adopt/deploy modes refuse any inherited cold value.
+MP_COLD_ADAPTER_DIR="/usr/local/libexec/8west/cold-window.d/milepost"
+MP_COLD_STATE_ROOT="/var/lib/8west-cold-window"
+
+# Server-pinned file and directory metadata contracts. legacy: the exact Git permission bits (644/755) with
+# 755 directories. fpm: the dedicated-runtime contract mpdeploy:eightwest-milepost, 0640 files (0750 for Git
+# 100755) and 0750 directories. Both refuse group/other write. Owner/group come from the carrier profile.
+mp_contract_file_perms() { # <legacy|fpm> <git-mode>
+  case "${1:-}:${2:-}" in
+    legacy:100644) printf '644\n' ;;
+    legacy:100755) printf '755\n' ;;
+    fpm:100644)    printf '640\n' ;;
+    fpm:100755)    printf '750\n' ;;
+    *) mp_die "unsupported metadata contract '${1:-}' for git mode '${2:-}'" ;;
+  esac
+}
+mp_contract_dir_perms() { # <legacy|fpm>
+  case "${1:-}" in
+    legacy) printf '755\n' ;;
+    fpm)    printf '750\n' ;;
+    *) mp_die "unsupported metadata contract '${1:-}'" ;;
+  esac
+}
+
+# Live baseline mode check: in a cold phase against the CURRENT server-pinned contract (a tree already moved to
+# the fpm contract carries 0640, not Git 644); on the ordinary path the exact Git mode, unchanged.
+mp_live_mode_matches() { # <file> <git-mode>
+  if [[ -n "${MP_COLD_CURRENT_CONTRACT:-}" ]]; then
+    [[ "$(mp_file_mode "$1")" == "$(mp_contract_file_perms "$MP_COLD_CURRENT_CONTRACT" "$2")" ]]
+  else
+    mp_mode_matches "$1" "$2"
+  fi
+}
+
+# True when <path> is a physical directory owned by <uid> without group/other write.
+mp_cold_private_dir() { # <path> <uid> [exact-mode]
+  local p="$1" uid="$2" want="${3:-}" m
+  [[ -d "$p" && ! -L "$p" ]] || return 1
+  [[ "$(stat -c '%u' -- "$p" 2>/dev/null)" == "$uid" ]] || return 1
+  m="$(stat -c '%a' -- "$p" 2>/dev/null)" || return 1
+  (( (8#$m & 8#022) == 0 )) || return 1
+  [[ -z "$want" || "$m" == "$want" ]]
+}
+
+# Refuse unless this process is the carrier's child: real root, the root-installed adapter directory, the
+# root-only operation slot under the carrier state root and that slot's artifact. The harness-only test root
+# (MP_COLD_TEST_ROOT) is honored only for a non-root caller and maps the same checks onto its own uid.
+mp_cold_require_carrier() { # <script-dir> <archive>
+  local here="$1" archive="$2" root="$MP_COLD_STATE_ROOT" adapter="$MP_COLD_ADAPTER_DIR" uid=0
+  if [[ -n "${MP_COLD_TEST_ROOT:-}" ]]; then
+    (( EUID != 0 )) || mp_die "the cold test root is never honored for real root"
+    [[ "$MP_COLD_TEST_ROOT" == /* && "${MP_COLD_TEST_ROOT##*/}" == mp-cold-test.* ]] || mp_die "invalid cold test root"
+    uid="$(id -u)"
+    mp_cold_private_dir "$MP_COLD_TEST_ROOT" "$uid" 700 || mp_die "the cold test root is not this user's private directory"
+    root="$MP_COLD_TEST_ROOT/var/lib/8west-cold-window"; adapter="$here"
+  else
+    (( EUID == 0 )) || mp_die "cold phases run only as the root carrier's child"
+    [[ "$here" == "$adapter" ]] || mp_die "cold phases run only from the root-installed adapter directory"
+  fi
+  mp_cold_private_dir "$adapter" "$uid" || mp_die "the cold adapter directory is not protected"
+  [[ "${COLD_WINDOW_OPERATION:-}" =~ ^[0-9a-f]{32}$ ]] || mp_die "missing cold operation id"
+  [[ "${COLD_WINDOW_SLOT:-}" == "$root/$COLD_WINDOW_OPERATION/milepost" ]] || mp_die "the cold slot is not the carrier slot"
+  mp_cold_private_dir "$COLD_WINDOW_SLOT" "$uid" 700 || mp_die "the cold slot is not root-only"
+  [[ "$archive" == "$COLD_WINDOW_SLOT/artifact" && -f "$archive" && ! -L "$archive" ]] || mp_die "the cold artifact is not the slot artifact"
+  mp_is_sha "${MP_COLD_TARGET_SHA:-}" && mp_is_sha "${MP_COLD_EXPECTED_CURRENT:-}" || mp_die "missing permit-bound target/expected_current"
+  [[ -n "${MP_COLD_LOCK_TOKEN:-}" && -n "${MP_COLD_PILOT_TOKEN:-}" ]] || mp_die "missing carrier lock tokens"
+  mp_contract_dir_perms "${MP_COLD_CURRENT_CONTRACT:-}" >/dev/null
+  mp_contract_dir_perms "${MP_COLD_TARGET_CONTRACT:-}" >/dev/null
+  [[ "${MP_COLD_CODE_OWNER:-}" =~ ^[a-z_][a-z0-9_-]*$ && "${MP_COLD_CODE_GROUP:-}" =~ ^[a-z_][a-z0-9_-]*$ ]] \
+    || mp_die "missing server-pinned code owner/group"
+}
+
+# The carrier took the existing mkdir+owner token lock; a cold phase only verifies it and never releases it.
+mp_cold_verify_token() { # <lockdir> <token>
+  local lock="$1" token="$2"
+  [[ -n "$token" && -d "$lock" && ! -L "$lock" && -f "$lock/owner" && ! -L "$lock/owner" ]] \
+    || mp_die "cold token lock is not held: $lock"
+  [[ "$(cat -- "$lock/owner" 2>/dev/null)" == "$token" ]] || mp_die "cold token lock is held by another owner: $lock"
+}
+
+# The carrier's inverse map must cover EXACTLY the planned leaves: every replaced/deleted leaf has an accepted-source
+# restore row with its live baseline digest and exact prior uid/gid/mode; every created leaf has a remove row.
+mp_cold_validate_inverse_map() { # <inverse.tsv> <plan.tsv>
+  local inv="$1" plan="$2" op path sha uid gid mode extra want got
+  [[ -f "$inv" && ! -L "$inv" && -f "$plan" && ! -L "$plan" ]] || mp_die "the cold inverse map or plan is missing"
+  while IFS=$'\t' read -r op path sha uid gid mode extra; do
+    [[ -z "$extra" ]] || mp_die "inverse row has too many fields"
+    mp_approot_path_is_safe "$path" || mp_die "unsafe inverse path: '$path'"
+    [[ "$sha" =~ ^[0-9a-f]{64}$ ]] || mp_die "bad inverse sha for '$path'"
+    case "$op" in
+      restore) [[ "$uid" =~ ^[0-9]+$ && "$gid" =~ ^[0-9]+$ && "$mode" =~ ^0[0-7]{3}$ ]] || mp_die "bad prior metadata for '$path'" ;;
+      remove)  [[ "$uid:$gid:$mode" == "-:-:-" ]] || mp_die "a remove row carries metadata: '$path'" ;;
+      *) mp_die "unknown inverse operation '$op'" ;;
+    esac
+  done < "$inv"
+  want="$(awk -F'\t' '$1=="replace"||$1=="delete"{print "restore\t"$2"\t"$3} $1=="create"{print "remove\t"$2"\t"$3}' "$plan" | LC_ALL=C sort)"
+  got="$(cut -f1-3 "$inv" | LC_ALL=C sort)"
+  [[ "$want" == "$got" ]] || mp_die "the cold inverse map does not cover exactly the planned leaves"
+  [[ -z "$(cut -f2 "$inv" | LC_ALL=C sort | uniq -d)" ]] || mp_die "the cold inverse map repeats a path"
+}
+
+# Create each missing parent directory of <rel> with the target contract, recording it for the inverse.
+mp_cold_make_parents() { # <root> <rel> <created-list> <owner> <group> <dir-perms>
+  local root="$1" rel="$2" list="$3" owner="$4" group="$5" perms="$6" cur="$1" comp
+  local -a parts=()
+  IFS=/ read -ra parts <<<"$(dirname -- "$rel")"
+  for comp in "${parts[@]}"; do
+    [[ -n "$comp" && "$comp" != "." ]] || continue
+    cur="$cur/$comp"
+    if [[ -L "$cur" ]]; then mp_die "live parent is a symlink: $cur"; fi
+    if [[ ! -e "$cur" ]]; then
+      install -d -o "$owner" -g "$group" -m "0$perms" -- "$cur" || mp_die "cannot create $cur"
+      printf '%s\n' "${cur#"$root"/}" >> "$list"
+    fi
+    [[ -d "$cur" ]] || mp_die "live parent is not a directory: $cur"
+  done
+}
+
+# ===================================================================================================
 # C8 — acceptance URL validation
 # ===================================================================================================
 

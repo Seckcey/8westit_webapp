@@ -30,6 +30,15 @@
 #            secret-free discrepancy report and writes nothing. It never reconciles, deletes, or deploys.
 #   deploy — applies the delta; bootstraps state only when the live tree matches the baseline exactly.
 #
+# COLD PHASES (R2; only the root cold-window carrier, from its root-installed copy, inside its custody):
+#   cold-prepare — the same archive/metadata/state/baseline/pilot gates under the carrier's token locks; writes
+#                  the exact replace/create/delete plan. No mutation, no backup copy.
+#   cold-apply   — after the carrier's cold closure: the exact changed leaves with the server-pinned target
+#                  metadata contract; no runtime reload, acceptance probe, state write or lock release.
+#   cold-commit  — after the carrier's acceptance: receipt and atomic state advance.
+#   cold-inverse — the carrier's independent cold inverse: accepted-current-source leaves with their exact prior
+#                  owner/group/mode, created leaves removed only when unchanged. The state is never rewritten.
+#
 # NEVER edits config.php, enables a flag, runs SQL/migrations, uploads installers, or touches endpoints.
 set -Eeuo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -37,8 +46,17 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$HERE/lib.sh"
 
 MODE="${1:-}"; ARCHIVE="${2:-}"
-case "$MODE" in audit|adopt|deploy) : ;; *) mp_die "mode must be audit, adopt, or deploy (got '$MODE')" ;; esac
+COLD=0
+case "$MODE" in
+  audit|adopt|deploy)
+    # The ordinary path never inherits a cold-window contract, slot or test root.
+    [[ -z "${MP_COLD_CURRENT_CONTRACT:-}${MP_COLD_TARGET_CONTRACT:-}${COLD_WINDOW_SLOT:-}${MP_COLD_TEST_ROOT:-}" ]] \
+      || mp_die "cold-window values are refused on the ordinary path" ;;
+  cold-prepare|cold-apply|cold-commit|cold-inverse) COLD=1 ;;
+  *) mp_die "mode must be audit, adopt, deploy, or a carrier cold-* phase (got '$MODE')" ;;
+esac
 [[ -f "$ARCHIVE" ]] || mp_die "archive not found: $ARCHIVE"
+if (( COLD )); then mp_cold_require_carrier "$HERE" "$ARCHIVE"; fi
 : "${MP_PORTAL_ROOT:?MP_PORTAL_ROOT required}"
 : "${MP_DOCROOT:?MP_DOCROOT required}"
 : "${MP_BACKUP_ROOT:?MP_BACKUP_ROOT required}"
@@ -70,7 +88,7 @@ mp_path_under "$(mp_canon "$MP_SNMP_HEALTH_PILOT_OPERATION_LOCK")" "$(mp_canon "
   && mp_die "SNMP pilot operation lock resolves inside the application root; refusing"
 
 # --- C1/C11: inspect + safely extract the archive (both modes) ------------------------------------
-STAGING="$(mktemp -d)"
+if (( COLD )); then STAGING="$(mktemp -d "$COLD_WINDOW_SLOT/staging.XXXXXX")"; else STAGING="$(mktemp -d)"; fi
 CLEANUP_DIRS=("$STAGING")     # the LOCK is NOT in here (C16: only its owner may remove it)
 LOCK_HELD=0
 LOCK_TOKEN=""
@@ -142,7 +160,7 @@ compare_baseline_to_live() {
     elif [[ ! -f "$live" ]]; then mp_log "SPECIAL    $path (not a regular file)"; MP_DISC=$((MP_DISC+1));
     elif mp_is_hardlinked "$live"; then mp_log "SPECIAL    $path (hard-linked, link count > 1)"; MP_DISC=$((MP_DISC+1));
     elif [[ "$(mp_sha256 "$live")" != "$sha" ]]; then mp_log "MISMATCH   $path"; MP_DISC=$((MP_DISC+1));
-    elif ! mp_mode_matches "$live" "$mode"; then mp_log "MISMATCH   $path (mode $(mp_file_mode "$live") != $(mp_mode_perms "$mode"))"; MP_DISC=$((MP_DISC+1));
+    elif ! mp_live_mode_matches "$live" "$mode"; then mp_log "MISMATCH   $path (mode $(mp_file_mode "$live") != $(mp_mode_perms "$mode"))"; MP_DISC=$((MP_DISC+1));
     fi
   done < "$BASELINE"
   for d in lib public resources cron; do
@@ -213,6 +231,187 @@ snapshot_config_under_lock() {
   [[ -L "$CONFIG_PHP" ]] && mp_die "config.php is a symlink; refusing"
   CONFIG_SHA_BEFORE="$(mp_sha256 "$CONFIG_PHP")"
 }
+
+# =========================== COLD (root carrier phases; R2) ========================================
+# Fixed local phases inside the carrier's custody. No phase creates a backup copy, reloads a runtime, runs the
+# acceptance probe, releases the carrier's token locks, or restores automatically on an error or signal: an
+# unexpected failure leaves the exact partial state for the carrier to record as HOLD/UNKNOWN. The inverse source
+# is the pinned accepted CURRENT source the carrier joined leaf-by-leaf to this live baseline.
+cold_gates() { # the ordinary deploy gates, under the carrier's tokens instead of new locks
+  mp_cold_verify_token "$MP_LOCK_FILE" "$MP_COLD_LOCK_TOKEN"
+  mp_cold_verify_token "$MP_SNMP_HEALTH_PILOT_OPERATION_LOCK" "$MP_COLD_PILOT_TOKEN"
+  if [[ -e "$MP_SNMP_HEALTH_PILOT_STOP_MARKER" || -L "$MP_SNMP_HEALTH_PILOT_STOP_MARKER" ]]; then
+    mp_die "cold refused: SNMP health pilot stop is in progress"
+  fi
+  if [[ -e "$MP_SNMP_HEALTH_PILOT_WINDOW" || -L "$MP_SNMP_HEALTH_PILOT_WINDOW" ]]; then
+    mp_die "cold refused: SNMP health pilot window is present"
+  fi
+  [[ -f "$CONFIG_PHP" && ! -L "$CONFIG_PHP" ]] || mp_die "production config.php is missing or a symlink"
+  [[ "$TGT_SHA" == "$MP_COLD_TARGET_SHA" && "$CUR_SHA" == "$MP_COLD_EXPECTED_CURRENT" ]] \
+    || mp_die "cold refused: release metadata is not the permit-bound target/expected_current"
+  if [[ -f "$MP_STATE_FILE" ]]; then
+    [[ "$(mp_read_state_file "$MP_STATE_FILE")" == "$CUR_SHA" ]] || mp_die "cold refused: state != expected_current ($CUR_SHA)"
+  fi
+  compare_baseline_to_live
+  [[ "$MP_DISC" -eq 0 ]] || mp_die "cold refused: the live tree drifted from the expected_current baseline ($MP_DISC discrepancies)"
+}
+
+cold_phase() {
+  local plan="$COLD_WINDOW_SLOT/plan.tsv" inverse="$COLD_WINDOW_SLOT/inverse.tsv" prepared="$COLD_WINDOW_SLOT/prepare.env"
+  local applied="$COLD_WINDOW_SLOT/apply.done" dirs="$COLD_WINDOW_SLOT/created-dirs.list"
+  local path sha size mode live op uid gid perms dperms cfg src rc=0 d
+  case "$MODE" in
+    cold-prepare)
+      [[ ! -e "$plan" ]] || mp_die "cold prepare already ran for this operation; it is never replayed"
+      cold_gates
+      while IFS=$'\t' read -r path _sha _size _mode; do
+        [[ "$path" == *.php ]] || continue
+        "$MP_PHP" -l "$FILES/$path" >/dev/null 2>&1 || mp_die "php -l failed for changed file: $path"
+      done < "$CHANGED"
+      : > "$plan.tmp"
+      while IFS=$'\t' read -r path sha _size _mode; do
+        [[ -n "$path" ]] || continue
+        live="$(mp_safe_live_target "$MP_PORTAL_ROOT" "$path")"
+        if [[ -f "$live" ]]; then
+          printf 'replace\t%s\t%s\n' "$path" "$(mp_sha256 "$live")" >> "$plan.tmp"
+        else
+          printf 'create\t%s\t%s\n' "$path" "$sha" >> "$plan.tmp"
+        fi
+      done < "$CHANGED"
+      while IFS= read -r path; do
+        [[ -n "$path" ]] || continue
+        live="$(mp_safe_live_target "$MP_PORTAL_ROOT" "$path")"
+        if [[ -f "$live" ]]; then
+          printf 'delete\t%s\t%s\n' "$path" "$(mp_sha256 "$live")" >> "$plan.tmp"
+        fi
+      done < "$DELETIONS"
+      chmod 0600 -- "$plan.tmp" || mp_die "cold plan could not be protected"
+      mv -f -- "$plan.tmp" "$plan" || mp_die "cold plan could not be committed"
+      printf 'config_sha256=%s\nstate_existed=%s\ntarget=%s\nexpected_current=%s\n' "$(mp_sha256 "$CONFIG_PHP")" \
+        "$([[ -f "$MP_STATE_FILE" ]] && echo 1 || echo 0)" "$TGT_SHA" "$CUR_SHA" > "$prepared"
+      mp_log "COLD PREPARE OK: $(wc -l < "$plan" | tr -d ' ') planned leaves; no mutation, no backup copy"
+      ;;
+    cold-apply)
+      [[ -f "$prepared" && -f "$plan" ]] || mp_die "cold apply without a prepared plan"
+      [[ ! -e "$applied" ]] || mp_die "cold apply already ran for this operation; it is never replayed"
+      cold_gates
+      mp_cold_validate_inverse_map "$inverse" "$plan"
+      cfg="$(sed -n 's/^config_sha256=//p' "$prepared")"
+      [[ "$(mp_sha256 "$CONFIG_PHP")" == "$cfg" ]] || mp_die "config.php changed since cold prepare"
+      while IFS=$'\t' read -r op path sha; do
+        live="$MP_PORTAL_ROOT/$path"
+        case "$op" in
+          replace|delete) [[ -f "$live" && ! -L "$live" && "$(mp_sha256 "$live")" == "$sha" ]] || mp_die "cold apply: $path changed since prepare" ;;
+          create) [[ ! -e "$live" && ! -L "$live" ]] || mp_die "cold apply: $path appeared since prepare" ;;
+        esac
+      done < "$plan"
+      : > "$dirs"
+      dperms="$(mp_contract_dir_perms "$MP_COLD_TARGET_CONTRACT")"
+      while IFS=$'\t' read -r path sha size mode; do
+        [[ -n "$path" ]] || continue
+        live="$(mp_safe_live_target "$MP_PORTAL_ROOT" "$path")"
+        mp_cold_make_parents "$MP_PORTAL_ROOT" "$path" "$dirs" "$MP_COLD_CODE_OWNER" "$MP_COLD_CODE_GROUP" "$dperms"
+        perms="$(mp_contract_file_perms "$MP_COLD_TARGET_CONTRACT" "$mode")"
+        CUR_TMP="$live.mp-tmp.$$"
+        install -o "$MP_COLD_CODE_OWNER" -g "$MP_COLD_CODE_GROUP" -m "0$perms" -- "$FILES/$path" "$CUR_TMP" \
+          || mp_die "cold install failed for $path"
+        mv -f -- "$CUR_TMP" "$live" || mp_die "cold rename-into-place failed for $path"
+        CUR_TMP=""
+        [[ "$(mp_sha256 "$live")" == "$sha" ]] || mp_die "cold post-write sha mismatch for $path"
+        [[ "$(mp_file_mode "$live")" == "$perms" ]] || mp_die "cold post-write mode mismatch for $path"
+        ! mp_is_hardlinked "$live" || mp_die "cold written file is unexpectedly hard-linked: $path"
+      done < "$CHANGED"
+      while IFS= read -r path; do
+        [[ -n "$path" ]] || continue
+        rm -f -- "$MP_PORTAL_ROOT/$path" || mp_die "cold deletion failed for $path"
+      done < "$DELETIONS"
+      [[ "$(mp_sha256 "$CONFIG_PHP")" == "$cfg" ]] || mp_die "config.php changed during cold apply"
+      printf 'applied_utc=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$applied"
+      mp_log "COLD APPLY OK: target $TGT_SHA leaves in place; no reload, acceptance or state change"
+      ;;
+    cold-commit)
+      [[ -f "$applied" ]] || mp_die "cold commit without a completed apply"
+      mp_cold_verify_token "$MP_LOCK_FILE" "$MP_COLD_LOCK_TOKEN"
+      mp_cold_verify_token "$MP_SNMP_HEALTH_PILOT_OPERATION_LOCK" "$MP_COLD_PILOT_TOKEN"
+      [[ "$TGT_SHA" == "$MP_COLD_TARGET_SHA" ]] || mp_die "cold commit: target differs from the permit"
+      cfg="$(sed -n 's/^config_sha256=//p' "$prepared")"
+      [[ "$(mp_sha256 "$CONFIG_PHP")" == "$cfg" ]] || mp_die "config.php changed before cold commit"
+      while IFS=$'\t' read -r path sha size mode; do
+        [[ -n "$path" ]] || continue
+        live="$MP_PORTAL_ROOT/$path"
+        [[ -f "$live" && ! -L "$live" && "$(mp_sha256 "$live")" == "$sha" ]] || mp_die "cold commit: $path is not the target leaf"
+      done < "$CHANGED"
+      while IFS= read -r path; do
+        [[ -n "$path" ]] || continue
+        [[ ! -e "$MP_PORTAL_ROOT/$path" && ! -L "$MP_PORTAL_ROOT/$path" ]] || mp_die "cold commit: deleted $path is present"
+      done < "$DELETIONS"
+      if [[ -f "$MP_STATE_FILE" ]]; then
+        [[ "$(mp_read_state_file "$MP_STATE_FILE")" == "$CUR_SHA" ]] || mp_die "cold commit: state changed since prepare"
+      fi
+      RECEIPT="$MP_BACKUP_ROOT/milepost-cold-receipt-$(date -u +%Y%m%dT%H%M%SZ)-$COLD_WINDOW_OPERATION-$TGT_SHA.json"
+      [[ ! -e "$RECEIPT" ]] || mp_die "cold receipt already exists"
+      printf '{ "kind": "milepost-cold-deploy-receipt", "operationId": "%s", "targetSha": "%s", "expectedCurrentSha": "%s", "committedAtUtc": "%s", "changed": %s, "deleted": %s, "configSha256": "%s" }\n' \
+        "$COLD_WINDOW_OPERATION" "$TGT_SHA" "$CUR_SHA" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$CHANGED_N" "$DELETED_N" "$cfg" > "$RECEIPT.mp-tmp.$$"
+      mv -f -- "$RECEIPT.mp-tmp.$$" "$RECEIPT"
+      STATE_TMP="$MP_STATE_FILE.mp-tmp.$$"
+      printf '%s\n' "$TGT_SHA" > "$STATE_TMP"
+      chown --reference="$(dirname -- "$MP_STATE_FILE")" -- "$STATE_TMP" 2>/dev/null || true
+      chmod 0644 -- "$STATE_TMP"
+      mv -f -- "$STATE_TMP" "$MP_STATE_FILE"
+      [[ "$(mp_read_state_file "$MP_STATE_FILE")" == "$TGT_SHA" ]] || mp_die "cold commit: state did not verify as $TGT_SHA"
+      mp_log "COLD COMMIT OK: state=$TGT_SHA receipt=$RECEIPT (token locks stay with the carrier)"
+      ;;
+    cold-inverse)
+      mp_cold_verify_token "$MP_LOCK_FILE" "$MP_COLD_LOCK_TOKEN"
+      mp_cold_verify_token "$MP_SNMP_HEALTH_PILOT_OPERATION_LOCK" "$MP_COLD_PILOT_TOKEN"
+      [[ -f "$prepared" && -f "$plan" ]] || mp_die "cold inverse without a prepared plan"
+      mp_cold_validate_inverse_map "$inverse" "$plan"
+      if [[ -f "$MP_STATE_FILE" ]]; then
+        [[ "$(mp_read_state_file "$MP_STATE_FILE")" == "$MP_COLD_EXPECTED_CURRENT" ]] \
+          || mp_die "the state already advanced; the cold inverse never rewrites a committed state"
+      fi
+      while IFS=$'\t' read -r op path sha uid gid mode; do
+        live="$MP_PORTAL_ROOT/$path"
+        if [[ "$op" == restore ]]; then
+          src="$COLD_WINDOW_SLOT/recovery/$path"
+          [[ -f "$src" && ! -L "$src" && "$(mp_sha256 "$src")" == "$sha" ]] || mp_die "accepted-source leaf $path is missing or changed"
+          live="$(mp_safe_live_target "$MP_PORTAL_ROOT" "$path")"
+          CUR_TMP="$live.mp-tmp.$$"
+          install -o "$uid" -g "$gid" -m "$mode" -- "$src" "$CUR_TMP" || mp_die "cold inverse install failed for $path"
+          mv -f -- "$CUR_TMP" "$live" || mp_die "cold inverse rename failed for $path"
+          CUR_TMP=""
+          [[ "$(mp_sha256 "$live")" == "$sha" && "$(stat -c '%u:%g' -- "$live")" == "$uid:$gid" \
+             && "$(mp_file_mode "$live")" == "${mode#0}" ]] || mp_die "cold inverse did not restore $path exactly"
+        elif [[ -e "$live" || -L "$live" ]]; then
+          if [[ -f "$live" && ! -L "$live" && "$(mp_sha256 "$live")" == "$sha" ]]; then
+            rm -f -- "$live" || mp_die "cold inverse could not remove created $path"
+          else
+            mp_err "created leaf $path changed after apply; it is preserved for the owner"
+            rc=2
+          fi
+        fi
+      done < "$inverse"
+      if [[ -f "$dirs" ]]; then
+        while IFS= read -r d; do
+          [[ -n "$d" ]] || continue
+          rmdir -- "$MP_PORTAL_ROOT/$d" 2>/dev/null || { mp_err "created directory $d now holds data; preserved"; rc=2; }
+        done < <(tac -- "$dirs")
+      fi
+      while IFS= read -r -d '' d; do rm -f -- "$d"; done < <(find "$MP_PORTAL_ROOT" -name '*.mp-tmp.*' -print0 2>/dev/null || true)
+      cfg="$(sed -n 's/^config_sha256=//p' "$prepared")"
+      [[ "$(mp_sha256 "$CONFIG_PHP")" == "$cfg" ]] || mp_die "config.php changed during the cold window"
+      mp_log "COLD INVERSE $([[ $rc == 0 ]] && echo OK || echo HOLD): previous source leaves and metadata restored; state untouched"
+      ;;
+  esac
+  return "$rc"
+}
+
+# Called directly (never inside || or if) so errexit stays active for every step; a non-zero return (2 = a
+# preserved changed leaf during the inverse) ends the process with that status.
+if (( COLD )); then
+  cold_phase
+  exit 0
+fi
 
 # =========================== AUDIT (read-only) ====================================================
 if [[ "$MODE" == "audit" ]]; then

@@ -372,7 +372,141 @@ run_ssh_setup() { # <port> [key-validation-status] [known-host-status]
     MILEPOST_SSH_PORT="$port" MILEPOST_SSH_USER="deploy" bash "$DEPLOY/ssh_setup.sh"
 }
 
+# ---------------------------------------------------------------------------------------------- #
+# R2 cold-window adapter fixtures. The harness stands in for the root carrier: a private MP_COLD_TEST_ROOT
+# (this user, 0700) instead of root, the carrier's two existing token locks, and the carrier's leaf join (the
+# C0 accepted source joined to the live baseline, with the exact prior uid/gid/mode) written as inverse.tsv.
+# Real root ownership, the installed carrier and Linux metadata are later finite-stage/owner proof, not this.
+# ---------------------------------------------------------------------------------------------- #
+COLD_OP="cccccccccccccccccccccccccccccccc"
+cold_setup() {
+  setup_common
+  O="$WORK/rel"; build "$C0" "$C1" "$O" || fail "build failed"
+  printf '%s\n' "$C0" > "$STATE"
+  COLD_TEST_ROOT="$WORK/mp-cold-test.harness"; mkdir -m 0700 "$COLD_TEST_ROOT"
+  COLD_ADAPTER="$WORK/cold-adapter"; mkdir -m 0755 "$COLD_ADAPTER"
+  cp "$DEPLOY/lib.sh" "$DEPLOY/remote_apply.sh" "$DEPLOY/validate_release_metadata.php" "$COLD_ADAPTER/"
+  COLD_SLOT="$COLD_TEST_ROOT/var/lib/8west-cold-window/$COLD_OP/milepost"
+  mkdir -p "$COLD_SLOT"; chmod 0700 "$COLD_SLOT"
+  cp "$O/milepost-release.tar.gz" "$COLD_SLOT/artifact"
+  COLD_LOCK="$BACKUP/.mp-deploy.lock"; COLD_PILOT="$WORK/.snmp-health-pilot-operation.lock"
+  mkdir "$COLD_LOCK" "$COLD_PILOT"
+  printf 'cold-token-a\n' > "$COLD_LOCK/owner"; printf 'cold-token-b\n' > "$COLD_PILOT/owner"
+}
+cold() { # <prepare|apply|commit|inverse>
+  local test_root="$COLD_TEST_ROOT"
+  [[ -z "${COLD_NO_TEST_ROOT:-}" ]] || test_root=""
+  TMPDIR="$RTMP" MP_PORTAL_ROOT="$LIVE" MP_DOCROOT="$DOCROOT" MP_BACKUP_ROOT="$BACKUP" MP_STATE_FILE="$STATE" \
+  MP_BASE_URL="https://milepost.invalid" MP_PHP="php" MP_COLD_TEST_ROOT="$test_root" \
+  COLD_WINDOW_OPERATION="$COLD_OP" COLD_WINDOW_SLOT="$COLD_SLOT" \
+  MP_COLD_LOCK_TOKEN="${COLD_TOKEN_A:-cold-token-a}" MP_COLD_PILOT_TOKEN="cold-token-b" \
+  MP_COLD_TARGET_SHA="${COLD_TARGET:-$C1}" MP_COLD_EXPECTED_CURRENT="$C0" \
+  MP_COLD_CURRENT_CONTRACT=legacy MP_COLD_TARGET_CONTRACT=fpm \
+  MP_COLD_CODE_OWNER="$(id -un)" MP_COLD_CODE_GROUP="$(id -gn)" \
+    bash "$COLD_ADAPTER/remote_apply.sh" "cold-$1" "$COLD_SLOT/artifact"
+}
+cold_carrier_join() { # the carrier's leaf join: accepted C0 bytes + exact prior physical metadata
+  local op path sha
+  : > "$COLD_SLOT/inverse.tsv"
+  while IFS=$'\t' read -r op path sha; do
+    case "$op" in
+      replace|delete)
+        mkdir -p "$COLD_SLOT/recovery/$(dirname "$path")"
+        ( cd "$REPO" && git show "$C0:portal/$path" ) > "$COLD_SLOT/recovery/$path"
+        [[ "$(sha256sum "$COLD_SLOT/recovery/$path" | awk '{print $1}')" == "$sha" ]] || fail "accepted source does not join live $path"
+        printf 'restore\t%s\t%s\t%s\t%s\t0%s\n' "$path" "$sha" "$(stat -c %u "$LIVE/$path")" \
+          "$(stat -c %g "$LIVE/$path")" "$(stat -c %a "$LIVE/$path")" >> "$COLD_SLOT/inverse.tsv" ;;
+      create) printf 'remove\t%s\t%s\t-\t-\t-\n' "$path" "$sha" >> "$COLD_SLOT/inverse.tsv" ;;
+    esac
+  done < "$COLD_SLOT/plan.tsv"
+}
+cold_requires_linux() { perms_enforced && command -v stat >/dev/null && stat -c %a "$WORK" >/dev/null 2>&1 \
+  || skip_pass "cold adapter metadata needs Linux permission bits and GNU stat"; }
+
 case "$SCEN" in
+
+  # ---------------------------------------------------------------------------------------------- #
+  # R2 cold window: fixed carrier phases, exact plan/inverse coverage, no backup copy, no lock release.
+  # ---------------------------------------------------------------------------------------------- #
+  cold_adapter_full_cycle)
+    cold_setup; cold_requires_linux
+    out="$(cold prepare 2>&1)" || fail "cold prepare failed: $out"
+    grep -q $'^replace\tpublic/b.php\t' "$COLD_SLOT/plan.tsv" || fail "plan lacks the replaced leaf"
+    grep -q $'^create\tpublic/e.php\t' "$COLD_SLOT/plan.tsv" || fail "plan lacks the created leaf"
+    grep -q $'^delete\tcron/d.php\t' "$COLD_SLOT/plan.tsv" || fail "plan lacks the deleted leaf"
+    grep -q MODIFIED "$LIVE/public/b.php" && fail "cold prepare mutated the live tree"
+    cold_carrier_join
+    out="$(cold apply 2>&1)" || fail "cold apply failed: $out"
+    grep -q MODIFIED "$LIVE/public/b.php" || fail "changed leaf not applied"
+    [[ -f "$LIVE/public/e.php" && ! -e "$LIVE/cron/d.php" ]] || fail "created/deleted leaves wrong"
+    [[ "$(stat -c %a "$LIVE/public/b.php"):$(stat -c %a "$LIVE/public/e.php")" == "640:640" ]] \
+      || fail "the fpm target contract (0640) was not applied to touched leaves"
+    [[ "$(cat "$STATE")" == "$C0" ]] || fail "cold apply advanced the state before acceptance"
+    out="$(cold commit 2>&1)" || fail "cold commit failed: $out"
+    [[ "$(cat "$STATE")" == "$C1" ]] || fail "cold commit did not advance the state"
+    ls "$BACKUP"/milepost-cold-receipt-*-"$COLD_OP"-"$C1".json >/dev/null 2>&1 || fail "no cold receipt"
+    ls -d "$BACKUP"/milepost-backup-* >/dev/null 2>&1 && fail "a new pre-update backup copy appeared"
+    [[ "$(cat "$COLD_LOCK/owner"):$(cat "$COLD_PILOT/owner")" == "cold-token-a:cold-token-b" ]] \
+      || fail "the adapter released or changed the carrier's token locks"
+    find "$LIVE" -name '*.mp-tmp.*' | grep -q . && fail "temp sibling left behind"
+    pass ;;
+
+  cold_adapter_inverse_restores_exact)
+    cold_setup; cold_requires_linux
+    b_before="$(sha256sum "$LIVE/public/b.php" | awk '{print $1}'):$(stat -c %a "$LIVE/public/b.php")"
+    cfg_before="$(sha256sum "$LIVE/config/config.php" | awk '{print $1}')"
+    cold prepare >/dev/null 2>&1 || fail "prepare failed"; cold_carrier_join
+    cold apply >/dev/null 2>&1 || fail "apply failed"
+    printf 'data written by the candidate runtime\n' > "$LIVE/resources/new-data.txt"
+    out="$(cold inverse 2>&1)" || fail "cold inverse failed: $out"
+    [[ "$(sha256sum "$LIVE/public/b.php" | awk '{print $1}'):$(stat -c %a "$LIVE/public/b.php")" == "$b_before" ]] \
+      || fail "replaced leaf not restored with its exact prior bytes and mode"
+    [[ -f "$LIVE/cron/d.php" && "$(stat -c %a "$LIVE/cron/d.php")" == 644 ]] || fail "deleted leaf not restored exactly"
+    [[ ! -e "$LIVE/public/e.php" ]] || fail "created leaf survived the inverse"
+    [[ -f "$LIVE/resources/new-data.txt" ]] || fail "the inverse removed data it did not create"
+    [[ "$(cat "$STATE")" == "$C0" ]] || fail "the inverse touched the state"
+    [[ "$(sha256sum "$LIVE/config/config.php" | awk '{print $1}')" == "$cfg_before" ]] || fail "config changed"
+    pass ;;
+
+  cold_adapter_inverse_preserves_changed_created_leaf)
+    cold_setup; cold_requires_linux
+    cold prepare >/dev/null 2>&1 || fail "prepare failed"; cold_carrier_join
+    cold apply >/dev/null 2>&1 || fail "apply failed"
+    printf '// later owner edit\n' >> "$LIVE/public/e.php"
+    if out="$(cold inverse 2>&1)"; then fail "inverse claimed success over a changed created leaf: $out"; else rc=$?; fi
+    [[ "$rc" -eq 2 ]] || fail "expected HOLD status 2, got $rc: $out"
+    grep -q 'later owner edit' "$LIVE/public/e.php" || fail "a changed created leaf was deleted"
+    grep -q MODIFIED "$LIVE/public/b.php" && fail "the replaced leaf was not restored"
+    pass ;;
+
+  cold_adapter_refusals)
+    cold_setup; cold_requires_linux
+    out="$(MP_COLD_CURRENT_CONTRACT=legacy apply deploy "$O/milepost-release.tar.gz" 2>&1)" \
+      && fail "the ordinary path accepted an inherited cold contract"
+    echo "$out" | grep -q "refused on the ordinary path" || fail "wrong ordinary refusal: $out"
+    out="$(COLD_NO_TEST_ROOT=1 cold prepare 2>&1)" && fail "a cold phase ran outside the carrier"
+    echo "$out" | grep -qE "root carrier's child" || fail "wrong outside-carrier refusal: $out"
+    out="$(COLD_TOKEN_A=someone-else cold prepare 2>&1)" && fail "a foreign token lock was accepted"
+    echo "$out" | grep -q "held by another owner" || fail "wrong token refusal: $out"
+    out="$(COLD_TARGET="$C0" cold prepare 2>&1)" && fail "a release outside the permit target was accepted"
+    echo "$out" | grep -q "permit-bound target" || fail "wrong target refusal: $out"
+    [[ ! -e "$COLD_SLOT/plan.tsv" ]] || fail "a refused prepare left a plan"
+    cold prepare >/dev/null 2>&1 || fail "prepare failed"
+    out="$(cold prepare 2>&1)" && fail "cold prepare was replayed"
+    out="$(cold apply 2>&1)" && fail "cold apply ran without the carrier's inverse map"
+    echo "$out" | grep -q "inverse map" || fail "wrong missing-map refusal: $out"
+    cold_carrier_join
+    printf 'restore\tlib/a.php\t%s\t0\t0\t0644\n' "$(sha256sum "$LIVE/lib/a.php" | awk '{print $1}')" >> "$COLD_SLOT/inverse.tsv"
+    out="$(cold apply 2>&1)" && fail "an inverse map with an unplanned leaf was accepted"
+    echo "$out" | grep -q "cover exactly" || fail "wrong coverage refusal: $out"
+    cold_carrier_join
+    printf 'DRIFT\n' >> "$LIVE/lib/a.php"
+    out="$(cold apply 2>&1)" && fail "cold apply ran over a drifted baseline"
+    echo "$out" | grep -qE "drifted|discrepanc" || fail "wrong drift refusal: $out"
+    grep -q MODIFIED "$LIVE/public/b.php" && fail "a refused cold apply mutated the live tree"
+    out="$(cold commit 2>&1)" && fail "cold commit ran without an apply"
+    [[ "$(cat "$STATE")" == "$C0" ]] || fail "a refused phase changed the state"
+    pass ;;
 
   # ---------------------------------------------------------------------------------------------- #
   # Harness self-protection: canonical cleanup, exact status preservation, and fail-closed setup.

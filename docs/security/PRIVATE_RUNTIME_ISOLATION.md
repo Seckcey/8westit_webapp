@@ -1,0 +1,267 @@
+# Private runtime isolation — offline candidate (T-20261013-05)
+
+**What this is:** a deterministic, offline renderer plus templates that turn one reviewed input file into
+candidate configuration for a dedicated Milepost PHP runtime. **What this is not:** an installed
+configuration, a measured production identity, or evidence that Milepost is isolated. Nothing here
+creates accounts, changes permissions, starts or reloads a service, edits cron, or deploys. Every
+output carries `certified: false` and a list of unmet compatibility facts that only a separate,
+owner-approved live acceptance can close.
+
+Source: [`tools/deploy/runtime-isolation/render.mjs`](../../tools/deploy/runtime-isolation/render.mjs),
+its [`templates/`](../../tools/deploy/runtime-isolation/templates/), and the guard tests in
+[`tests/repo/runtime_isolation.test.js`](../../tests/repo/runtime_isolation.test.js).
+
+## The boundary it encodes
+
+Different directory names under one shared web UID do not isolate apps. The candidate therefore
+requires all of the following and refuses any input that contradicts them:
+
+| Concern | Contract |
+|---|---|
+| Runtime identity | Dedicated `eightwest-milepost` user and private group with a non-root, non-overflow, non-frontend UID/GID; no supplementary groups. No sibling app may share its UID or GID. |
+| Frontend | Apache (`www-data`) belongs to no app group. A `mod_php` frontend fails the boundary, because any PHP running as the web UID can reach every app socket. |
+| Application code | `/srv/8west/apps/milepost/current` is `mpdeploy:eightwest-milepost`, directories `0750`, files `0640`: readable by the runtime, never writable by it, never owned by it, never world-readable. The DocumentRoot is exactly its `/public` child. |
+| State outside code | Deploy state and backups stay at `/srv/8west/apps/milepost/deploy-state`, outside the application root. |
+| Private directories | `/var/lib/8west-php/milepost` with `sessions/` and `tmp/` children, and `/var/cache/8west/milepost`, each `eightwest-milepost:eightwest-milepost 0700`. Never under `/tmp`, `/var/tmp`, `/dev/shm` or the code tree. |
+| FPM socket | One Unix socket `/run/8west-php-milepost/fpm.sock`, `root:www-data 0660`, in a `root:www-data 0710` directory. No TCP listener and no listen ACL options (they override owner/group/mode). The socket group is never the app group or a sibling group, so neither app workers nor siblings can connect. |
+| Handlers | Both `support.8westit.com` vhosts (80 and 443) route PHP only through this socket. Another root sent to this socket is refused; a static or proxy-only root gets PHP-source denial, not just a removed handler. |
+| Cron/CLI | Every script in `portal/cron/` is either routed to `eightwest-milepost` or explicitly listed as unrouted with a reason (root controller, operator CLI, wrapper-only, retired, unverified). An unaccounted script is an error, not a silent gap. |
+| Config and issuer reads | `config/config.php` is `mpdeploy:eightwest-milepost 0640`, outside the DocumentRoot, and never readable by the frontend group. The suite JWKS and revocation cache reads must be accounted for and stay **held** with the cache change. |
+
+## Running it
+
+```bash
+node tools/deploy/runtime-isolation/render.mjs --input INPUT.json --check
+node tools/deploy/runtime-isolation/render.mjs --input INPUT.json --output /some/new/directory
+```
+
+`--check` validates and prints a summary without writing. `--output` requires a **new** directory
+outside this repository; an existing path is never overwritten or adopted. Exit `0` renders, `2` refuses
+with every reason listed as `code: detail`, `64` is a usage error. The input must be a regular file (not
+a symlink) and may not repeat a JSON key.
+
+The input schema is closed (`eightwest-runtime-isolation-input-v1`): unknown keys, missing keys, wrong
+types and out-of-contract values are refused. Order-insensitive lists are canonicalized, so an equivalent
+input in a different order renders identical bytes, and every artifact carries the input digest. An
+optional `observed` list holds a read-only metadata snapshot of the target host; any configured path that
+traverses an observed symlink is refused, and every path without an observation is reported as unmeasured.
+
+Outputs:
+
+- `pool-milepost.conf` — a one-pool FPM master configuration with private session/upload/temp paths.
+- `apache-milepost.conf` — an insert for the reviewed vhosts, not a complete vhost.
+- `provision-private-dirs-milepost.sh` — **verify-only by default**. It refuses to create anything
+  when the identity checks fail, never adopts or re-modes an existing path, and contains no service,
+  package, account, ACL or permission-change command. Running it is a separate live step. See
+  [Private-directory creation and its race](#private-directory-creation-and-its-race) for how
+  `--apply-missing` creates absent private directories.
+- Its `verify_code_tree` check covers **every** entry under the application root, not only the root:
+  one filesystem (an entry on another device is a mismatch, because `find -xdev` would not descend it);
+  only directories and regular files (no symlinks, FIFOs, sockets or devices); every entry owned by
+  `mpdeploy` and grouped to `eightwest-milepost`; directories exactly `0750` and files exactly `0640`.
+  It does **not** read extended ACLs and prints an `UNVERIFIED` line saying so, because the receiver's
+  public-only frontend ACL contract is still open. A file that must be executed directly would break the
+  `0640` contract.
+- `cron-milepost.env` — an `/etc/cron.d` candidate with `TMPDIR` set to the private temp directory.
+- `facts.json` and `manifest.json` — open facts and per-artifact digests.
+
+## Private-directory creation and its race
+
+The private directories form two trees: `/var/lib/8west-php/milepost` with `sessions/` and `tmp/`, and
+`/var/cache/8west/milepost`. The renderer refuses any private directory that is neither a tree top
+directly under a root ancestor nor a direct child of one. `--apply-missing` creates an absent tree in an
+order the app UID cannot race:
+
+1. Every ancestor up to `/` must be a physical, root-owned directory without group or other write. A
+   symlinked, app-owned, group-writable or sticky world-writable ancestor such as `/tmp` refuses before
+   anything is created.
+2. The top is created `root:root 0700`, so only root can enter it.
+3. Its children are created `eightwest-milepost 0700` inside it.
+4. Only then is the top handed to `eightwest-milepost 0700` by a second `install -d` on the directory
+   this run created.
+
+If the top already exists app-owned, `--apply-missing` **refuses** to create a missing `sessions/` or
+`tmp/`. The app UID could swap that path between the absence check and the creation, and no later check
+can undo what root did to a swapped target. Create such a child by a reviewed per-path step while the
+app identity is quiesced. A failed check after root-only creation leaves the top `root:root 0700` for
+review, which fails closed.
+
+Unsupported prerequisites, which the script does not enforce:
+
+- no other root process, package script or mount changes these paths during the run;
+- the app UID holds no capabilities (`CAP_DAC_OVERRIDE`, `CAP_FOWNER`, `CAP_CHOWN`) and has no
+  root-equivalent helper.
+
+Checks of paths that already exist under an app-owned directory are a point-in-time read only, because
+the app can change its own tree afterwards.
+
+## Open runtime facts (never closed by generation)
+
+Each render lists these, plus input-specific ones (unverified siblings, unexamined handlers, unrouted
+cron scripts, held config reads, unmeasured or mismatched paths):
+
+- UID/GID values are prospective inputs, not measured identities.
+- One root FPM master per app with empty `opcache.preload`/`opcache.file_cache`; separate opcache and
+  PrivateTmp lifetimes must be proven on the target host.
+- Crafted FastCGI requests (sibling `SCRIPT_FILENAME`, `PHP_VALUE`, `PHP_ADMIN_VALUE`) must prove that
+  siblings and app workers cannot use the socket. A refused HTTP route is not an IPC test.
+- `mod_php` can be disabled only after every vhost, alias, CLI and cron path has moved.
+- The merged Apache configuration and real requests must be validated.
+- Sessions migrate only with app-specific provenance or a bounded reauthentication.
+- Pointing Milepost at its private cache is part of the held cache/config change.
+- PHP-FPM reads `portal/public/.user.ini` (mod_php does not), so its migrated external-log value
+  becomes effective under FPM and must be re-verified.
+- `portal/lib/native_update.php`, the desktop-cleanup units/tmpfiles and the `portal/cron` header
+  comments still name `www-data`; the live `/etc/cron.d/milepost` entries must be re-inventoried.
+- Code ownership and frontend public-only ACLs belong to the protected receiver; that contract is a
+  separate reviewed rollout gate.
+- Metadata-preserving rollback must be rehearsed.
+- The R2 cold window (`cold.first-transition`, `cold.fpm-process-control`, `cold.accepted-source-inverse`,
+  `milepost.cold-receiver`, `milepost.cold-metadata-contract`) is described below; none of it is installed or
+  exercised on the target.
+
+## R2 cold window: first transition and every later FPM release
+
+The Root-selected R2 contract replaces the earlier first-transition assumptions (universal zero work before
+the first signal, an nft admission seal, a 120-second whole attempt, a new pre-update backup copy). The one
+root carrier is ID's `deploy/cold_window.py`, installed by root as `/usr/local/libexec/8west/cold-window`.
+
+- **Entry.** The forced-command key accepts the exact literals `milepost-cold-deploy` (release archive on
+  stdin) and `milepost-cold-status`. `receiver.sh` handles them before it reads `lib.sh`, the deploy-owned
+  `receiver.conf`, stdin, or creates a temp directory or cleanup trap, and only execs
+  `sudo -n /usr/local/libexec/8west/cold-window enter|status milepost`. The carrier authenticates `mpdeploy`,
+  binds the root permit (artifact digest/size, target, `expected_current`, the accepted current source, the
+  selected metadata entries) and reports its terminal receipt. Client/SSH timeouts never stop it.
+- **One operation.** 7200 seconds from the first host effect: 15 minutes to bind custody, adopt the
+  maintenance generation and stop the cron dispatcher; 45 for the captured Apache generation, helpers and
+  running scoped jobs to finish naturally; 90 for apply, candidate start, loopback acceptance, public
+  reselection and commit; 90-120 reserved for the independent inverse; 120 is terminal EXPIRED. There is no
+  extension, retry or reset, and a busy request at 45 minutes is a HOLD, never a kill.
+- **Adoption and closure.** Two planned same-parent pidfd `USR1` reloads (each with a loaded-policy receipt),
+  natural retirement of the finite captured set, one `WINCH`, full cgroup/listener closure. Cron receives one
+  `TERM` to its dispatcher only; running jobs survive; skipped calendar ticks are recorded, never replayed.
+- **MP adapter phases.** The carrier runs its root-installed copy of `remote_apply.sh` in fixed phases:
+  `cold-prepare` (the ordinary archive, metadata, state, baseline and SNMP-pilot gates under the carrier's two
+  token locks; writes the replace/create/delete plan; no mutation and no backup copy), `cold-apply` (after
+  closure; touched leaves only, with the server-pinned target contract — fpm: `mpdeploy:eightwest-milepost`,
+  0640 files, 0750 for Git 100755 and new directories; the baseline is compared under the CURRENT contract),
+  `cold-commit` (receipt and state only after the carrier's acceptance) and `cold-inverse`. No cold phase
+  reloads a runtime, runs the HTTPS probe, releases the carrier's locks or restores automatically on an error
+  or signal.
+- **Accepted current source inverse.** The carrier pins the accepted CURRENT source tar
+  `v2-mp-a0-current-source-inverse-20261015.tar` (19169280 bytes, `e9364bc2…`) and its
+  `root-current-source-inverse-v1` sidecar (136513 bytes, `2a9b8133…`; source `a0c709ba…:portal`, tree
+  `f8ff7fd2…`, scope `lib public resources cron`). It validates every member, joins each replaced/deleted
+  leaf to the live baseline and records the exact prior owner/group/mode. `cold-inverse` restores exactly
+  those leaves, removes a created leaf only when it is still the applied bytes (otherwise HOLD, preserved), and
+  never rewrites a committed state. The archive covers source only: `tools/deploy/` and host control files
+  outside it need their own exact selected inverse entry or recorded prior absence. The deployed marker is
+  `a0`; `ae0` shares the portal tree but is never called deployed from source equality.
+- **Ordinary path.** `milepost-deploy`, `adopt`, migrations and the incident recovery refuse on a host with a
+  dedicated Milepost FPM runtime (`8west-php-milepost.service`, `/etc/8west/php/milepost.conf`,
+  `/run/8west-php-milepost`) or an unfinished cold-window operation; `remote_apply.sh` refuses any inherited
+  cold value on its ordinary modes; the legacy backup/rollback behavior is unchanged everywhere else.
+
+After acceptance, a separately identified post-update capture is an owner operation. Linux metadata,
+actual root ownership and the installed carrier are later owner/finite-stage proof; the source scenarios
+(`cold_adapter_*`, run on Linux CI from `tests/repo/runtime_isolation.test.js`) use a private non-root test
+root that stands in for the carrier.
+
+## SNMP controller runtime group — source ACK, not cutover readiness
+
+**Not on this cold-current-base branch.** The six-path SNMP port below belongs to the frozen runtime donor
+(`d0111e41`); it is outside the 10-path R2 envelope and is not imported here. The section is kept as the
+donor's record. On that donor branch the Milepost owner gave a **source-only** ACK for one coherent six-path
+port; the SNMP controller's config, state and Stop checks there require the dedicated `eightwest-milepost`
+group, with no fallback to `www-data`:
+
+- `portal/cron/snmp_health_pilot.php`, `portal/lib/snmp_health_pilot_stop.php` and
+  `portal/tests/snmp_health_pilot_controller_test.php`: the C copy-ports, byte-identical to the source
+  owner's isolated copies.
+- `portal/lib/snmp_health_pilot.php`: the reader (`snmp_health_pilot_window_load`) and its doc comment,
+  so the collector reads exactly what the controller writes.
+- `tests/repo/snmp_foundation.test.js`: the matching ownership assertion.
+- `docs/SNMP_HEALTH_PILOT_CONTROLLER.md`: the two ownership statements.
+
+The exact-metadata checks, Stop, unknown-history handling, cross-deploy operation locks and
+root-controller authority are otherwise unchanged. `portal/tests/snmp_health_pilot_test.php` uses
+`gid 33` only in a same-metadata comparison fixture and stays as it is.
+
+**This is not cutover readiness.** The live principal, config, state and Stop parent still use
+`www-data`, and these checks fail closed. Shipped against that host, they would refuse the config,
+refuse the window state and refuse the Stop-marker parent. So these hunks must **not** be merged into a
+normal whole-portal release while any of those still use `www-data`. Before a coordinated cutover:
+
+1. Finish or drain the existing pilot, or stop it, under its **original** runtime and metadata.
+2. Preserve the Stop markers and operation locks.
+3. Reconcile every writer and reader: the root controller, the collector, the Stop readers and config
+   access.
+4. Move the host group, the `/srv/8west/apps/milepost` parent and the existing state and config metadata
+   in one reviewed step.
+5. Rehearse a metadata-preserving rollback.
+6. Verify under the dedicated synthetic or runtime identity.
+
+A rendered group name or a passing source test does not prove any of these steps.
+
+## Tests
+
+`node --test "tests/repo/*.test.js"` includes the renderer guard. It covers malicious path, UID, socket,
+owner and mode inputs; symlinks (observed and local) and broad roots; same-UID, sibling and frontend
+exposure; immutable source (repository bytes unchanged, new output directory only, no output inside the
+repository); deterministic and order-independent output; handler, cron and config omissions; the closed
+schema and duplicate keys; and the CLI exit contract. These are source tests, not runtime evidence.
+
+The `verify_code_tree` fixtures extract the rendered shell functions and run them with `bash` against
+synthetic trees: one compliant tree, and negative trees with world-traversable, group-writable,
+owner-only and setgid descendant directories, world-readable, group-writable and executable files, a
+symlink and a FIFO. Foreign-group cases need a supplementary group, and foreign-owner and sibling-owned
+cases need root; without those, the test prints a diagnostic and runs only the remaining cases. On
+non-Linux hosts the whole fixture test is **skipped**. A skipped or partial run proves nothing about tree
+metadata. The filesystem-boundary check and ACLs have no fixture.
+
+The private-tree race fixtures also run the rendered shell functions. They intercept every
+`/usr/bin/install` call and, immediately before it, act as the app UID through `setpriv` to swap each
+target for a symlink to a root-owned sentinel directory. The cases are:
+
+- a naive check-then-install control, which shows that the attack window and the hook are real;
+- a fresh tree, where every swap must be blocked and the final metadata exact;
+- a childless tree;
+- verify mode, which creates nothing;
+- an existing app-owned top, which must refuse and leave the planted symlink unfollowed;
+- app-owned, sticky world-writable, group-writable and symlinked ancestors.
+
+They run only as root on Linux with `setpriv`. Otherwise the test is **skipped**, which proves nothing
+about the race.
+
+Owner Linux checks, in a synthetic isolated environment with unique resources:
+
+1. Run the rendered `provision-private-dirs-milepost.sh` in verify mode, then with `--apply-missing`,
+   against synthetic accounts and an empty synthetic root. Confirm that it creates only absent private
+   trees, and that it refuses existing mismatched or symlinked paths and a missing child under an
+   existing app-owned top. Also run `bash -n` on it.
+2. `php-fpm8.3 -t` against the rendered pool, then a dedicated master: the frontend user connects,
+   `eightwest-milepost` workers and sibling UIDs cannot, including crafted FastCGI requests.
+3. `apache2ctl -t` with the insert in a synthetic vhost; `.php` executes through FPM, files beside the
+   DocumentRoot are denied, PHP source is never served from a static root.
+4. `node --test tests/repo/runtime_isolation.test.js` on Linux, once as an ordinary user with a
+   supplementary group and once as root with util-linux `setpriv`, so that every metadata and
+   private-tree race fixture runs. Then run the rendered
+   `verify_code_tree` against a synthetic tree on a second mounted filesystem.
+5. On the donor branch only: `php portal/tests/snmp_health_pilot_controller_test.php` and
+   `php portal/tests/snmp_health_pilot_test.php` for the six-path SNMP port.
+6. The `cold_adapter_*` scenarios of `tools/deploy/tests/run_scenarios.sh` on Linux (with PHP for the
+   release metadata validator), then the exact-package finite guest stage for the real carrier.
+
+## Provenance
+
+The SNMP inputs are the source owner's isolated runtime copies recorded in the C runtime custody report
+of October 13, 2026 (milepost-runtime checkout, base `054210ee`). Those three files, and the three
+companion paths, have no intervening change on these lines between that base and the donor branch's base
+(`da0c6ab4`). The renderer, templates, tests and this document were new for that task.
+
+This cold-current-base branch (base `ae0b278c`, task run 19) starts the renderer, its four templates, the
+renderer test and this document from the donor `d0111e41` bytes and adds only the R2 hunks: the explicit
+`process_control_timeout = 0` warning in `app-pool.conf.tpl`, the uncertified R2 facts, their assertions and
+the cold-window sections. `apache-site.conf.tpl`, `cron.env.tpl` and `provision-private-dirs.sh.tpl` are
+retained unchanged donor leaves the renderer needs. A copied candidate is new proof, not the historical
+accepted artifact.
