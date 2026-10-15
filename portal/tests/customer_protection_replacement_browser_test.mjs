@@ -118,7 +118,17 @@ try {
     await tab.getByRole('alert').filter({hasText:'now belongs to this computer'}).waitFor({state:'visible',timeout:5000});
     assert.ok(await tab.getByRole('status').filter({hasText:'Replacement finished.'}).isVisible());
     assert.equal(await tab.locator('form').count(),0,'a finished step offers no action');
-    assert.ok(await tab.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'the replacement section fits the viewport');
+    // Diagnostic only: the same predicate, and on failure the measured widths and the first 10 offending elements
+    // (identifiers, bounds and text LENGTH, never text), each placed as #posts, inside #client-replacement or elsewhere.
+    const fit=await tab.evaluate(()=>{
+      const offenders=[...document.querySelectorAll('*')].filter(el=>el.getBoundingClientRect().right>innerWidth+1||el.scrollWidth>el.clientWidth+1);
+      return {fits:document.documentElement.scrollWidth<=innerWidth+1,innerWidth,clientWidth:document.documentElement.clientWidth,
+        scrollWidth:document.documentElement.scrollWidth,offenderCount:offenders.length,offenders:offenders.slice(0,10).map(el=>{const r=el.getBoundingClientRect();
+          return {tag:el.tagName.toLowerCase(),id:el.id.slice(0,40),className:(el.getAttribute('class')||'').slice(0,80),left:Math.round(r.left),right:Math.round(r.right),
+            width:Math.round(r.width),scrollWidth:el.scrollWidth,clientWidth:el.clientWidth,textLength:(el.textContent||'').length,
+            where:el.id==='posts'?'#posts':el.closest('#client-replacement')?'inside #client-replacement':'elsewhere'};})};
+    });
+    assert.ok(fit.fits,'the replacement section fits the viewport; measured '+JSON.stringify({width,...fit}));
     await tab.screenshot({path:path.join(shots,'replacement-finished-'+width+'.png'),fullPage:true});
     // The server refuses a wrong CSRF token, another role and an action of another form. The role and action cases
     // carry this session's VALID token, so each is refused by its own check; the accepted control is the same request.
