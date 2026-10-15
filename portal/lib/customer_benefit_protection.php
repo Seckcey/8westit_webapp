@@ -22,6 +22,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/tenancy.php';
 require_once __DIR__ . '/security_gateway.php';
 require_once __DIR__ . '/customer_protection_replacements.php';
+require_once __DIR__ . '/customer_protection_replacement_prepare.php';
 require_once __DIR__ . '/customer_benefit_employee_attribution.php';
 
 const MP_CBP_BINDING_NAMESPACE = 'milepost-physical-binding-v1';
@@ -46,6 +47,9 @@ const MP_CBP_ACTION_KEYS = [
         'intent_revision'],
     // Read-only: one original-unit relationship of the ORIGINAL key to the NEW computer's binding digest.
     'replacement-read' => ['version', 'action', 'tenant_key', 'customer_id', 'allocation_request_key', 'new_device_identity_sha256'],
+    // Read-only: one replacement step of the unit named by its ROOT original key (W1 R45.4).
+    'replacement-prepare-read' => ['version', 'action', 'tenant_key', 'customer_id', 'allocation_request_key', 'relationship_ref'],
+    'replacement-read-v2' => ['version', 'action', 'tenant_key', 'customer_id', 'allocation_request_key', 'relationship_ref'],
 ];
 
 final class MpCbpRefused extends RuntimeException
@@ -61,8 +65,9 @@ final class MpCbpRefused extends RuntimeException
  *  - the bridge ('bridge_key'): the Gateway's authenticated resolve/read of requests ALREADY
  *    recorded, by their original key. It stays usable while admission is off, so begun or unknown
  *    work can still be reconciled; '' leaves the bridge unavailable.
- * 'gateway' is Milepost's own customer-allocations identity, used only by admission. Neither key
- * may reuse the customer portal, reader/deployer or customer-order material, or the public fixture.
+ * 'gateway' is Milepost's own customer-allocations identity, used by admission and by replacement
+ * finalization. Neither key may reuse the customer portal, reader/deployer or customer-order material,
+ * or the public fixture. 'replacement_enabled' is read by mp_cprp_replacement_enabled().
  *
  * @return array{admission:bool,bridge_key:?string,gateway:?array{origin:string,key_id:string,secret:string}}
  */
@@ -768,6 +773,10 @@ function mp_cbp_bridge_request(string $body): array
         || preg_match('/^[a-f0-9]{64}$/D', $r['new_device_identity_sha256']) !== 1)) {
         throw new MpCbpRefused('invalid_request', 400);
     }
+    if (in_array($r['action'], ['replacement-prepare-read', 'replacement-read-v2'], true)
+        && (!is_string($r['relationship_ref']) || preg_match('/^[a-f0-9]{32}$/D', $r['relationship_ref']) !== 1)) {
+        throw new MpCbpRefused('invalid_request', 400);
+    }
     return $r;
 }
 
@@ -801,6 +810,8 @@ function mp_cbp_projection(array $row, ?array $deployment): array
  * for every recorded request by its original key, with admission on or off. start is a NEW
  * effect: refused while admission is off, and nothing is created. replacement-read reads one
  * original-unit relationship of this original key, with admission on or off, and writes nothing.
+ * replacement-prepare-read and replacement-read-v2 read one replacement step of the unit whose ROOT
+ * original key this is, with admission on or off, and write nothing.
  */
 function mp_cbp_bridge_dispatch(PDO $pdo, array $r, int $now, bool $admission): array
 {
@@ -812,6 +823,8 @@ function mp_cbp_bridge_dispatch(PDO $pdo, array $r, int $now, bool $admission): 
         'read' => mp_cbp_bridge_read($pdo, $row, $r, $now),
         'start' => $admission ? mp_cbp_bridge_start($pdo, $row, $r, $now) : throw new MpCbpRefused('new_admission_off'),
         'replacement-read' => mp_cpr_bridge_read($pdo, $row, $r),
+        'replacement-prepare-read' => mp_cprp_bridge_read($pdo, $row, $r, false),
+        'replacement-read-v2' => mp_cprp_bridge_read($pdo, $row, $r, true),
     };
 }
 

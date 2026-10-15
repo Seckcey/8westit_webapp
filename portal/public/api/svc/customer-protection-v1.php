@@ -1,10 +1,11 @@
 <?php
 /**
  * Closed Gateway → Milepost customer protection bridge: resolve | read | start one retained intent
- * by its ORIGINAL allocation key, or replacement-read its one original-unit relationship, under one
- * dedicated HMAC key. No browser, customer login, agent, staff session or arbitrary action. Never
- * returns a ticket, private link, supplier ID or key. resolve, read and replacement-read stay
- * available while new admission is off; start does not.
+ * by its ORIGINAL allocation key, replacement-read its one legacy original-unit relationship, or
+ * replacement-prepare-read | replacement-read-v2 one replacement step of the unit whose ROOT key it
+ * is, under one dedicated HMAC key. No browser, customer login, agent, staff session or arbitrary
+ * action. Never returns a ticket, private link, supplier ID or key. Every read stays available while
+ * new admission is off; start does not.
  */
 declare(strict_types=1);
 require_once __DIR__ . '/../../../lib/bootstrap.php';

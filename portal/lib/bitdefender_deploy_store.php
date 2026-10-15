@@ -733,14 +733,16 @@ function bd_deploy_handle_request(
             return ['err', mp_cbp_reason_text($e->reason)];
         }
         if ($benefit !== null) {
-            // A replacement names the customer computer it replaces; Milepost derives that computer's
-            // original unit from stored rows and creates this computer's one job for it, never a new unit.
+            // A replacement is only ever the staff proposal of the replacement section: it names the
+            // customer computer it replaces and records this computer's request and the step, with no
+            // job. The job needs a fresh Gateway grant later (replacement_install); a direct request is refused.
             $replaces = $post['replaces_agent_id'] ?? null;
+            if ($replaces !== null && ($post['action'] ?? null) !== 'replacement_propose') return ['err', mp_cpr_reason_text('replacement_requires_preparation')];
             [$level, $message, $intentId] = $replaces === null
                 ? mp_cbp_handle_request($pdo, $benefit, $agentRow, $user, $context['customer'], $chosen, $review)
-                : mp_cpr_handle_request($pdo, $benefit, $agentRow, $user, $context['customer'], $chosen, $review, $replaces);
+                : mp_cprp_handle_propose($pdo, $benefit, $agentRow, $user, $context['customer'], $chosen, $review, $replaces);
             if ($intentId !== null) {
-                audit((int)$user['id'], (int)$agentRow['id'], $replaces === null ? 'bitdefender_benefit_request' : 'bitdefender_benefit_replacement',
+                audit((int)$user['id'], (int)$agentRow['id'], $replaces === null ? 'bitdefender_benefit_request' : 'bitdefender_benefit_replacement_proposal',
                     'intent=' . $intentId . ' package=' . $packageRef . ' removes_competitors=' . (string)$chosen['removes_competitors']);
             }
             return [$level, $message];

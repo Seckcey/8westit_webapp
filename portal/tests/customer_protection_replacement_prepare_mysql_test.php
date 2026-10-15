@@ -1,0 +1,288 @@
+<?php
+/** Real MySQL conserved-unit replacement preparation: the protected applier, the staff paths, the bridge reads and an independent connection. */
+declare(strict_types=1);
+define('WESTY_QUEUE_TEST_BOOTSTRAP',true);
+require __DIR__.'/repair_execution_mysql_test.php';
+$p->exec("UPDATE tenants SET slug='8west' WHERE id=1");
+$p->exec("ALTER TABLE clients ADD name VARCHAR(128) DEFAULT 'Synthetic business',ADD notes TEXT");
+$p->exec('ALTER TABLE agents ADD agent_uid CHAR(36),ADD hostname VARCHAR(128) DEFAULT "Synthetic computer",ADD display_name VARCHAR(128) DEFAULT "",ADD enrolled_at DATETIME NULL');
+$p->exec('CREATE TABLE managed_customer_identity_bindings (tenant_id INT UNSIGNED,suite_customer_id CHAR(36),identity_tenant_slug VARCHAR(63))');
+$p->prepare('INSERT INTO managed_customer_identity_bindings VALUES(1,?,?)')->execute([$customer,'alpha']);
+$p->exec(file_get_contents(__DIR__.'/../db/migrations/2026-10-02_westy_alert_queue.sql'));
+$p->exec(file_get_contents(__DIR__.'/../db/migrations/2026-09-11_bitdefender_deployments.sql'));
+require_once __DIR__.'/../../tools/deploy/customer_protection_replacements_migration_contract.php';
+require_once __DIR__.'/../../tools/deploy/customer_protection_replacement_prepares_migration_contract.php';
+cso_apply_statements($p,$schema,cso_split_statements(cso_exec_section(file_get_contents(__DIR__.'/../db/migrations/2026-10-03_customer_security_orders.sql'))));
+$p->exec(file_get_contents(__DIR__.'/../db/migrations/2026-09-14_bitdefender_customer_deployments.sql'));
+cbpm_apply_statements($p,$schema,cso_split_statements(cso_exec_section(file_get_contents(__DIR__.'/../db/migrations/2026-10-15_customer_benefit_protection.sql'))));
+cprm_apply_statements($p,$schema,cso_split_statements(cso_exec_section(file_get_contents(__DIR__.'/../db/migrations/2026-10-19_customer_protection_replacements.sql'))));
+$prepMigration=file_get_contents(__DIR__.'/../db/migrations/2026-10-21_customer_protection_replacement_prepares.sql');
+$prepStatements=cso_split_statements(cso_exec_section($prepMigration));
+// The catalog is hand-PREDICTED; this mode measures the actual MySQL 8.0.46 objects for the owner.
+if(getenv('MILEPOST_TEST_EXPORT_REPLACEMENT_PREPARES_CATALOG')==='YES') {
+    foreach($prepStatements as $statement)$p->exec($statement);
+    $catalog=['tables'=>[],'triggers'=>cprpm_trigger_signature($p,$schema)];
+    foreach(MP_CPRPM_TABLES as $table)$catalog['tables'][$table]=cso_table_signature($p,$schema,$table);
+    file_put_contents('/tmp/customer_protection_replacement_prepares_migration_catalog.json',str_replace($schema,'@schema@',json_encode($catalog,JSON_PRETTY_PRINT|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR))."\n");
+    exit(0);
+}
+
+// 1. The protected migration: exact bytes, pristine S0, partial-DDL refusal, advisory lock, S2, drift.
+check(cprpm_payload_errors($prepMigration,true)===[],'protected replacement prepare SQL has its exact bytes and shape');
+check(cprpm_migration_snapshot($p,$schema)['recovery_state']==='S0','pristine schema admitted on the exact benefit ledger');
+$p->exec($prepStatements[2]);
+check(cprpm_migration_snapshot($p,$schema)['recovery_state']==='DRIFT' && denied(fn()=>cprpm_apply_statements($p,$schema,$prepStatements)),
+    'partial DDL refuses automatic resume');
+$p->exec('DROP TABLE customer_protection_replacement_steps');
+check(cprpm_migration_lock($p) && !cprpm_migration_lock($other),'the advisory lock serializes appliers');
+cprpm_migration_unlock($p);
+$applied=cprpm_apply_statements($p,$schema,$prepStatements);
+check($applied['post']['schema_ok'] && $applied['post']['row_count']===0,'the actual protected applier installs three exact empty tables and six guards (catalog PREDICTED)');
+check(denied(fn()=>cprpm_apply_statements($p,$schema,$prepStatements)),'unreceipted S2 cannot silently replay');
+$p->exec('CREATE TRIGGER cprse_test_extra BEFORE INSERT ON customer_protection_replacement_step_events FOR EACH ROW SET @cprse_extra=1');
+check(cprpm_migration_snapshot($p,$schema)['recovery_state']==='DRIFT','an extra guard on the step history is drift');
+$p->exec('DROP TRIGGER cprse_test_extra');
+check(cprpm_migration_snapshot($p,$schema)['schema_ok'],'exact schema restored in the disposable fixture');
+foreach(MP_CPRPM_TABLES as $table) {
+    check(in_array($table,tenant_scoped_tables(),true) && denied(fn()=>tenant_query($p,'SELECT COUNT(*) FROM '.$table,[])),
+        'tenant scoped and an unscoped read is refused at the seam: '.$table);
+}
+
+// 2. Canonical fixtures: the actual owner requests, intents, physical bindings and the Gateway's typed start.
+require_once $root.'/lib/bitdefender_deploy_store.php';
+$bridgeKeyHex=str_repeat('ab',32); $bridgeKey=(string)hex2bin($bridgeKeyHex);
+$GLOBALS['CONFIG']['customer_protection']=['enabled'=>true,'bridge_key'=>$bridgeKeyHex,'replacement_enabled'=>true,
+    'gateway'=>['origin'=>'https://gateway.example.test','key_id'=>'milepost-customer-allocations','secret'=>str_repeat('k',40)]];
+$benefitCustomer=['binding'=>['tenant'=>'8west','customer_id'=>$customer,'company_ref'=>'cmp_'.str_repeat('a',32),'mapping_revision'=>1],'client_id'=>1];
+$s=['tenant_id'=>1,'client_id'=>1,'provider_slug'=>'8west','customer_id'=>$customer,'identity_tenant_slug'=>'alpha',
+    'subject'=>'t10u12','session_version'=>'1.1','role'=>'client_owner'];
+$authorized=static function(array $principal):void {};
+$package=bd_customer_package(['package_ref'=>'pkg_'.str_repeat('b',32),'name'=>'8 West protection','description'=>'Synthetic package',
+    'platform'=>'windows','modules'=>['antimalware'=>'enabled','edr_sensor'=>'disabled','advanced_threat_control'=>'disabled',
+        'advanced_anti_exploit'=>'disabled','network_attack_defense'=>'disabled','firewall'=>'disabled','content_control'=>'disabled',
+        'device_control'=>'disabled'],'removes_competitors'=>'unknown','warnings'=>[],'observed_at'=>gmdate('c'),'facts_hash'=>str_repeat('c',64)]);
+check($package!==null,'the synthetic reviewed package is a valid customer package');
+$device=static function()use($p,$s):array {
+    static $next=3;$id=$next++;
+    $p->prepare("INSERT INTO agents (id,tenant_id,client_id,agent_uid,os_name,capabilities_json,agent_version,last_seen_at,presence,enrolled_at)
+        VALUES(?,1,1,?,'Windows 11','[\"bitdefender_install\"]','1.25.2',UTC_TIMESTAMP(),'online',UTC_TIMESTAMP())")
+        ->execute([$id,sprintf('22222222-2222-4222-8222-%012d',$id)]);
+    $agent=$p->query('SELECT * FROM agents WHERE id='.$id)->fetch(PDO::FETCH_ASSOC);
+    $p->beginTransaction();
+    try { mp_cbp_record_owner_request($p,$s,$agent,'new_computer',null,bin2hex(random_bytes(16)),time());$p->commit(); }
+    catch(Throwable $e){ if($p->inTransaction())$p->rollBack();throw $e; }
+    return $agent;
+};
+$review=static fn(int $for=900):array=>['expires'=>time()+$for,'idempotency_key'=>'bdc-'.bin2hex(random_bytes(16)),'correlation_id'=>mp_security_gateway_intent_id('corr')];
+$context=static fn(array $agent):array=>mp_cbp_context($p,$agent,$benefitCustomer,$authorized);
+$intentRow=static fn(string $id):array=>$p->query('SELECT * FROM customer_benefit_protection_intents WHERE intent_id='.$p->quote($id))->fetch(PDO::FETCH_ASSOC);
+$intentOf=static fn(array $agent):array=>$p->query('SELECT * FROM customer_benefit_protection_intents WHERE agent_id='.(int)$agent['id'].' ORDER BY created_at DESC, intent_id LIMIT 1')->fetch(PDO::FETCH_ASSOC);
+// One started ORIGINAL unit: the canonical intent and the Gateway's typed start under its committing lease.
+$originalUnit=static function()use($p,$device,$context,$benefitCustomer,$package,$review,$intentRow,$customer):array {
+    $agent=$device();
+    $intent=mp_cbp_record_intent($p,$context($agent),$agent,['id'=>1],$benefitCustomer,$package,$review(),time());
+    $start=json_encode(['version'=>1,'action'=>'start','tenant_key'=>'8west','customer_id'=>$customer,'allocation_request_key'=>$intent['allocation_request_key'],
+        'allocation_id'=>bin2hex(random_bytes(16)),'protection_resource_id'=>bin2hex(random_bytes(16)),'device_identity_sha256'=>$intent['device_identity_sha256'],
+        'request_sha256'=>$intent['request_sha256'],'allocation_revision'=>'2','lease_expires_at'=>time()+120,'intent_revision'=>(string)$intent['intent_revision']],
+        JSON_UNESCAPED_SLASHES);
+    mp_cbp_bridge_dispatch($p,mp_cbp_bridge_request($start),time(),true);
+    return [$agent,$intentRow((string)$intent['intent_id'])];
+};
+$propose=static fn(array $newAgent,mixed $replaces):array=>mp_cprp_handle_propose($p,$context($newAgent),$newAgent,['id'=>1],$benefitCustomer,$package,$review(),$replaces);
+$count=static fn(string $table):int=>(int)$p->query('SELECT COUNT(*) FROM '.$table)->fetchColumn();
+$jobs=static fn(array $agent):int=>(int)$p->query('SELECT COUNT(*) FROM jobs WHERE agent_id='.(int)$agent['id'])->fetchColumn();
+$latestStep=static fn(array $newAgent):array=>$p->query('SELECT * FROM customer_protection_replacement_steps WHERE new_agent_id='.(int)$newAgent['id'].' ORDER BY id DESC LIMIT 1')->fetch(PDO::FETCH_ASSOC);
+
+// The synthetic Security Gateway: the reconcile, prepare and finalize routes over a fake transport. It
+// reads each step back through the REAL bridge (replacement-prepare-read / replacement-read-v2) and
+// signs with the bridge key, exactly as the Gateway composition does; nothing here is a real supplier.
+$gw=['revision'=>[],'prepare'=>200,'grant'=>null,'calls'=>[],'commit'=>null];
+$transport=static function(string $url,array $headers,int $timeout,int $max,string $method,string $body)use(&$gw,$p,$customer,$bridgeKey):array {
+    $gw['calls'][]=$method.' '.parse_url($url,PHP_URL_PATH);
+    $in=json_decode($body,true);
+    check(str_starts_with($url,'https://gateway.example.test/v1/tenants/8west/customers/'.$customer.'/') && $method==='POST'
+        && in_array('X-8West-Key-Id: milepost-customer-allocations',$headers,true),'every Gateway call is Milepost\'s own signed customer-allocations POST');
+    preg_match('#/allocations/([a-f0-9]{32})/([a-z-]+)$#',(string)parse_url($url,PHP_URL_PATH),$m);
+    $view=static fn(string $id,string $state,string $revision,string $key,string $resource):array=>['allocation_id'=>$id,'canonical_allocation_request_key'=>$key,
+        'allocation_revision'=>$revision,'state'=>$state,'allocation_unit'=>'household_device','offer_key'=>'home_family_care_2','authority_basis'=>'trial',
+        'lease_expires_at'=>time()+60,'protection_resource_id'=>$resource];
+    if($m[2]==='reconcile'){
+        $gw['revision'][$m[1]]??='2';
+        $resource=(string)$p->query('SELECT protection_resource_id FROM customer_protection_replacement_steps WHERE from_allocation_id='.$p->quote($m[1]).' ORDER BY id DESC LIMIT 1')->fetchColumn();
+        return ['status'=>200,'error'=>'','headers'=>[],'body'=>json_encode(['allocation_request_key'=>$in['allocation_request_key'],
+            'allocation'=>$view($m[1],'active',$gw['revision'][$m[1]],$in['allocation_request_key'],$resource)],JSON_UNESCAPED_SLASHES)];
+    }
+    $rootKey=(string)$p->query('SELECT root_request_key FROM customer_protection_replacement_steps WHERE step_request_key='.$p->quote($in['request_key']))->fetchColumn();
+    $stepId=(string)$p->query('SELECT step_id FROM customer_protection_replacement_steps WHERE step_request_key='.$p->quote($in['request_key']))->fetchColumn();
+    if($m[2]==='replacement-prepare'){
+        if($gw['prepare']!==200)return ['status'=>$gw['prepare'],'error'=>'','headers'=>[],'body'=>'{"error":"refused"}'];
+        $read=mp_cbp_bridge_dispatch($p,mp_cbp_bridge_request(json_encode(['version'=>1,'action'=>'replacement-prepare-read','tenant_key'=>'8west',
+            'customer_id'=>$customer,'allocation_request_key'=>$rootKey,'relationship_ref'=>$in['relationship_ref']],JSON_UNESCAPED_SLASHES)),time(),false);
+        $v=$read['step'];$observed=time();
+        $grant=['version'=>1,'aud'=>'milepost-replacement-start','purpose'=>'customer-protection-replacement-prepare','tenant_key'=>'8west',
+            'customer_id'=>$customer,'identity_tenant'=>$v['identity_tenant'],'member_subject'=>$v['member_subject'],'root_allocation_id'=>$v['root_allocation_id'],
+            'root_intent_id'=>$v['root_intent_id'],'root_request_key'=>$v['root_request_key'],'protection_resource_id'=>$v['protection_resource_id'],
+            'current_allocation_id'=>$m[1],'current_allocation_revision'=>$in['current_revision'],'from_intent_id'=>$v['from_intent_id'],
+            'old_device_identity_sha256'=>$v['from_device_identity_sha256'],'new_intent_id'=>$v['new_intent_id'],'new_device_identity_sha256'=>$v['new_device_identity_sha256'],
+            'relationship_ref'=>$v['step_id'],'relationship_revision'=>$v['head_revision'],'scope_sha256'=>$v['scope_sha256'],'package_ref'=>$v['package_ref'],
+            'package_facts_sha256'=>$v['package_facts_hash'],'review_reference'=>$v['review_reference'],'requested_by'=>$v['requested_by'],
+            'requester_role'=>$v['requester_role'],'authority_basis'=>'trial','authority_reference'=>str_repeat('a',32),'authority_revision'=>'1',
+            'lease_expires_at'=>$observed+60,'old_evidence_revision'=>(string)(count($gw['calls'])+1),'old_evidence_sha256'=>hash('sha256',$v['step_id'].count($gw['calls'])),
+            'observed_at'=>$observed,'expires_at'=>$observed+25];
+        foreach(($gw['grant']??[]) as $k=>$value)$grant[$k]=$value;
+        $bytes=json_encode($grant,JSON_UNESCAPED_SLASHES);
+        return ['status'=>200,'error'=>'','body'=>$bytes,'headers'=>['x-8w-replacement-prepare-signature'=>mp_cprp_mac($bridgeKey,MP_CPRP_PREPARE_CONTEXT,$bytes)]];
+    }
+    // replacements: finalize the step from its v2 read and sign the result.
+    $read=mp_cbp_bridge_dispatch($p,mp_cbp_bridge_request(json_encode(['version'=>1,'action'=>'replacement-read-v2','tenant_key'=>'8west',
+        'customer_id'=>$customer,'allocation_request_key'=>$rootKey,'relationship_ref'=>$stepId],JSON_UNESCAPED_SLASHES)),time(),false);
+    check($read['step']['state']==='job_created' && $read['job']!==null && $in['old_revision']===$gw['revision'][$m[1]],
+        'finalization reads the step, its consumed grant and the leaf revision the job was prepared at');
+    $gw['commit']??=bin2hex(random_bytes(16));
+    $bytes=json_encode(['replacement_request_key'=>$in['request_key'],
+        'old_allocation'=>$view($m[1],'replaced','3',$read['step']['root_request_key'],$read['step']['protection_resource_id']),
+        'allocation'=>$view($gw['commit'],'active','3',$in['request_key'],$read['step']['protection_resource_id'])],JSON_UNESCAPED_SLASHES);
+    return ['status'=>200,'error'=>'','body'=>$bytes,'headers'=>['x-8w-replacement-commit-signature'=>mp_cprp_mac($bridgeKey,MP_CPRP_COMMIT_CONTEXT,$bytes)]];
+};
+
+[$agentA,$rootA]=$originalUnit();
+check($rootA['disposition']==='job_created' && $rootA['allocation_id']!==null,'the ROOT unit was started by the Gateway\'s typed start on computer A');
+
+// 3. Record: one NEW intent and one immutable step, no job and no Gateway call.
+$agentB=$device();
+[$level,$message,$intentB]=$propose($agentB,(string)$agentA['id']);
+$stepB=$latestStep($agentB);
+check($level==='ok' && $intentB!==null && $jobs($agentB)===0 && $gw['calls']===[],'the proposal records the request only: no job and no Gateway call: '.$message);
+check($stepB['from_intent_id']===$rootA['intent_id'] && $stepB['root_intent_id']===$rootA['intent_id'] && $stepB['from_allocation_id']===$rootA['allocation_id']
+    && $stepB['predecessor_step_id']===null && (int)$stepB['head_revision']===1 && $stepB['review_reference']===$intentRow((string)$intentB)['confirmation_receipt_ref']
+    && $stepB['scope_sha256']===mp_cprp_scope_sha256($stepB),'the first step moves the ROOT unit from its own leaf');
+$head=mp_cprp_head($p,(string)$rootA['protection_resource_id']);
+check((int)$head['head_revision']===1 && $head['pending_step_id']===$stepB['step_id'] && $head['current_intent_id']===$rootA['intent_id'],'head revision 1 names the pending step');
+
+// 4. INSTALL refusals create nothing.
+$gw['prepare']=409;
+[$level]=mp_cprp_handle_install($p,$agentB,['id'=>1],$stepB['step_id'],$transport);
+check($level==='err' && $jobs($agentB)===0 && mp_cprp_state(mp_cprp_events($p,$stepB['step_id']))==='proposed','an OLD computer not proved free grants nothing and creates no job');
+$gw['prepare']=200;$gw['grant']=['current_allocation_revision'=>'9'];
+[$level]=mp_cprp_handle_install($p,$agentB,['id'=>1],$stepB['step_id'],$transport);
+check($level==='err' && $jobs($agentB)===0,'a grant for another leaf revision is never consumed');
+$gw['grant']=['expires_at'=>time()-1,'observed_at'=>time()-20];
+[$level]=mp_cprp_handle_install($p,$agentB,['id'=>1],$stepB['step_id'],$transport);
+check($level==='err' && $jobs($agentB)===0,'an expired grant is never consumed');
+$gw['grant']=null;
+[$level]=mp_cprp_handle_install($p,$agentA,['id'=>1],$stepB['step_id'],$transport);
+check($level==='err' && $jobs($agentA)===1,'a step is installed only from its own NEW computer');
+$GLOBALS['CONFIG']['customer_protection']['replacement_enabled']=false;
+[$level]=mp_cprp_handle_install($p,$agentB,['id'=>1],$stepB['step_id'],$transport);
+$GLOBALS['CONFIG']['customer_protection']['replacement_enabled']=true;
+check($level==='err' && $jobs($agentB)===0,'replacement admission off: no INSTALL');
+
+// 5. INSTALL: a fresh grant, then the one canonical job for the CURRENT leaf's allocation and the ROOT resource.
+$gw['calls']=[];
+[$level,$message]=mp_cprp_handle_install($p,$agentB,['id'=>1],$stepB['step_id'],$transport);
+$events=mp_cprp_events($p,$stepB['step_id']);
+$newB=$intentRow((string)$intentB);
+check($level==='ok' && $jobs($agentB)===1 && array_column($events,'event_kind')===['proposed','prepared','job_created'],'one job after the fresh grant: '.$message);
+check($gw['calls']===['POST /v1/tenants/8west/customers/'.$customer.'/allocations/'.$rootA['allocation_id'].'/reconcile',
+    'POST /v1/tenants/8west/customers/'.$customer.'/allocations/'.$rootA['allocation_id'].'/replacement-prepare'],'INSTALL reads back the leaf, then prepares, nothing else');
+check($newB['disposition']==='job_created' && $newB['allocation_id']===$rootA['allocation_id'] && $newB['protection_resource_id']===$rootA['protection_resource_id'],
+    'the NEW job carries the current leaf allocation and the ROOT resource, never a new unit');
+check($events[2]['current_allocation_revision']==='2' && (int)$events[2]['expires_at']-(int)$events[2]['observed_at']<=30 && (int)$events[2]['deployment_id']===(int)$newB['deployment_id'],
+    'the consumed grant digests, leaf revision and window are retained with the job');
+[$level]=mp_cprp_handle_install($p,$agentB,['id'=>1],$stepB['step_id'],$transport);
+check($level==='err' && $jobs($agentB)===1,'a second INSTALL of the same step creates nothing');
+
+// 6. The first link: a fresh grant outside the locks, rechecked under the handoff transaction.
+$deploymentB=bd_deploy_by_id($p,(int)$newB['deployment_id']);
+$link=mp_cprp_link_prepare($p,mp_cprp_link_step($p,$deploymentB),$transport);
+$p->beginTransaction(); mp_cprp_link_recheck($p,$link); $p->commit();
+check(array_column(mp_cprp_events($p,$stepB['step_id']),'event_kind')===['proposed','prepared','job_created','link_prepared'],'the first link records its own fresh grant');
+check(denied(fn()=>mp_cprp_link_prepare($p,mp_cprp_link_step($p,$deploymentB),$transport)),'only the first link is re-prepared');
+check(mp_cprp_link_step($p,bd_deploy_by_id($p,(int)$rootA['deployment_id']))===null,'any other deployment is not a replacement job');
+
+// 7. Finish: the signed Gateway result moves the unit; the head now names B's intent and the successor.
+[$level,$message]=mp_cprp_handle_finalize($p,$agentB,['id'=>1],$stepB['step_id'],$transport);
+$head=mp_cprp_head($p,(string)$rootA['protection_resource_id']);
+$successorB=$gw['commit'];
+check($level==='ok' && mp_cprp_state(mp_cprp_events($p,$stepB['step_id']))==='completed' && (int)$head['head_revision']===2
+    && $head['current_intent_id']===$newB['intent_id'] && $head['current_allocation_id']===$successorB && $head['pending_step_id']===null
+    && $head['completed_step_id']===$stepB['step_id'],'the signed commit moves the same unit to B: '.$message);
+[$level]=mp_cprp_handle_finalize($p,$agentB,['id'=>1],$stepB['step_id'],$transport);
+check($level==='ok' && $count('customer_protection_replacement_heads')===2,'finishing again changes nothing');
+
+// 8. A → B → C: the next transfer moves the SAME unit from its current leaf; a job-less pending step is withdrawn.
+$gw['commit']=null;
+$agentC=$device(); $agentD=$device();
+[$level]=$propose($agentC,(string)$agentB['id']);
+$stepC=$latestStep($agentC);
+check($level==='ok' && $stepC['predecessor_step_id']===$stepB['step_id'] && $stepC['from_intent_id']===$newB['intent_id']
+    && $stepC['from_allocation_id']===$successorB && $stepC['root_request_key']===$rootA['allocation_request_key'] && (int)$stepC['head_revision']===3,
+    'the second step moves the unit from B with the root unchanged');
+[$level]=$propose($agentC,(string)$agentA['id']);
+check($level==='err' && $count('customer_protection_replacement_steps')===2,'a computer that no longer holds the current leaf has nothing to move');
+[$level]=$propose($agentD,(string)$agentB['id']);
+$stepD=$latestStep($agentD);
+check($level==='ok' && mp_cprp_state(mp_cprp_events($p,$stepC['step_id']))==='withdrawn' && mp_cprp_head($p,(string)$rootA['protection_resource_id'])['pending_step_id']===$stepD['step_id'],
+    'a newer proposal withdraws the job-less pending step');
+[$level]=mp_cprp_handle_install($p,$agentC,['id'=>1],$stepC['step_id'],$transport);
+check($level==='err' && $jobs($agentC)===0,'a withdrawn step is never installed');
+[$level]=mp_cprp_handle_install($p,$agentD,['id'=>1],$stepD['step_id'],$transport);
+check($level==='ok' && $jobs($agentD)===1 && $intentOf($agentD)['allocation_id']===$successorB,'D\'s job carries B\'s successor allocation (the current leaf)');
+$agentE=$device();
+[$level]=$propose($agentE,(string)$agentB['id']);
+check($level==='err' && $jobs($agentE)===0 && $latestStep($agentE)===false,'a pending step with its job blocks any other proposal');
+[$level]=mp_cprp_handle_finalize($p,$agentD,['id'=>1],$stepD['step_id'],$transport);
+$head=mp_cprp_head($p,(string)$rootA['protection_resource_id']);
+check($level==='ok' && $head['current_intent_id']===$intentOf($agentD)['intent_id'] && $head['root_intent_id']===$rootA['intent_id'] && (int)$head['head_revision']===5,
+    'the unit moved B → D; the root and every revision are retained');
+$v2=mp_cbp_bridge_dispatch($p,mp_cbp_bridge_request(json_encode(['version'=>1,'action'=>'replacement-read-v2','tenant_key'=>'8west','customer_id'=>$customer,
+    'allocation_request_key'=>$rootA['allocation_request_key'],'relationship_ref'=>$stepB['step_id']],JSON_UNESCAPED_SLASHES)),time(),false);
+check($v2['step']['state']==='completed' && $v2['completion']['allocation_id']===$successorB,'the completed first step still reads back by the root key, admission off');
+
+// 9. A unit with a legacy immediate relationship is never adopted.
+[$agentF,$rootF]=$originalUnit(); $agentG=$device();
+$legacyIntent=mp_cbp_record_intent($p,$context($agentG),$agentG,['id'=>1],$benefitCustomer,$package,$review(),time());
+$p->prepare("INSERT INTO customer_protection_replacements (replacement_id,tenant_id,tenant_key,client_id,customer_id,identity_tenant,member_subject,
+    replacement_request_key,original_intent_id,original_request_key,original_allocation_id,original_protection_resource_id,old_physical_binding_id,
+    old_physical_binding_revision,old_device_identity_sha256,old_agent_id,old_deployment_id,new_intent_id,new_physical_binding_id,new_physical_binding_revision,
+    new_device_identity_sha256,new_agent_id,company_ref,mapping_revision,package_ref,package_facts_hash,confirmation_receipt_ref,requested_by,requester_role,
+    scope_sha256,relationship_revision,created_at)
+    SELECT ?,o.tenant_id,'8west',o.client_id,o.customer_id,o.identity_tenant,o.member_subject,?,o.intent_id,o.allocation_request_key,o.allocation_id,
+    o.protection_resource_id,o.physical_binding_id,o.physical_binding_revision,o.device_identity_sha256,o.agent_id,o.deployment_id,n.intent_id,
+    n.physical_binding_id,n.physical_binding_revision,n.device_identity_sha256,n.agent_id,o.company_ref,1,n.package_ref,n.package_facts_hash,
+    n.confirmation_receipt_ref,1,'admin',?,1,UTC_TIMESTAMP() FROM customer_benefit_protection_intents o JOIN customer_benefit_protection_intents n
+    ON n.intent_id=? WHERE o.intent_id=?")->execute([bin2hex(random_bytes(16)),bin2hex(random_bytes(16)),str_repeat('f',64),$legacyIntent['intent_id'],$rootF['intent_id']]);
+$agentH=$device();
+[$level]=$propose($agentH,(string)$agentF['id']);
+check($level==='err' && $latestStep($agentH)===false && mp_cprp_head($p,(string)$rootF['protection_resource_id'])===null,'a legacy relationship is history, never adopted');
+
+// 10. The immediate replacement path (relationship and job in one step, no current check) no longer exists.
+check(!function_exists('mp_cpr_handle_request') && !function_exists('mp_cpr_record') && !function_exists('mp_cpr_original_intent'),
+    'the immediate replacement path no longer exists');
+
+// 11. An independent connection: a held ROOT unit makes a proposal wait and write nothing; retained rows cannot change.
+[$agentJ,$rootJ]=$originalUnit(); $agentK=$device();
+$other->beginTransaction();
+$other->prepare('SELECT intent_id FROM customer_benefit_protection_intents WHERE tenant_id=1 AND intent_id=? FOR UPDATE')->execute([$rootJ['intent_id']]);
+$p->exec('SET innodb_lock_wait_timeout=1');
+[$level]=$propose($agentK,(string)$agentJ['id']);
+$p->exec('SET innodb_lock_wait_timeout=50');
+$other->rollBack();
+check($level==='err' && mp_cprp_head($p,(string)$rootJ['protection_resource_id'])===null,'while another connection holds the root unit the proposal writes no step');
+$agentL=$device();
+[$level]=$propose($agentL,(string)$agentJ['id']);
+check($level==='ok' && (int)mp_cprp_head($p,(string)$rootJ['protection_resource_id'])['head_revision']===1,'after the holder releases it, exactly one step and head revision');
+check(denied(fn()=>$other->exec("INSERT INTO customer_protection_replacement_heads (tenant_id,tenant_key,client_id,customer_id,protection_resource_id,head_revision,
+    root_intent_id,root_request_key,root_allocation_id,current_intent_id,current_allocation_id,created_at) SELECT tenant_id,tenant_key,client_id,customer_id,
+    protection_resource_id,head_revision,root_intent_id,root_request_key,root_allocation_id,current_intent_id,current_allocation_id,created_at
+    FROM customer_protection_replacement_heads WHERE protection_resource_id=".$other->quote($rootJ['protection_resource_id']))),
+    'a second head at the same revision (a lost compare-and-set) is refused');
+foreach(['UPDATE customer_protection_replacement_steps SET requested_by=2','DELETE FROM customer_protection_replacement_steps',
+    'UPDATE customer_protection_replacement_heads SET head_revision=head_revision+10','DELETE FROM customer_protection_replacement_heads',
+    'UPDATE customer_protection_replacement_step_events SET grant_sha256=NULL','DELETE FROM customer_protection_replacement_step_events'] as $statement) {
+    check(denied(fn()=>$other->exec($statement)),'retained replacement facts cannot change: '.$statement);
+}
+check(denied(fn()=>$other->exec("INSERT INTO customer_protection_replacement_step_events (tenant_id,step_id,event_kind,created_at)
+    VALUES (1,".$other->quote($stepD['step_id']).",'job_created',UTC_TIMESTAMP())")),'a job event without its consumed grant is refused by the schema');
+unset($GLOBALS['CONFIG']['customer_protection']);
+echo "PASS customer protection replacement prepare MySQL: $pass assertions\n";

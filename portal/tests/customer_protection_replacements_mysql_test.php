@@ -1,5 +1,5 @@
 <?php
-/** Real MySQL original-unit replacement relationships: the protected applier, canonical intents and an independent connection. */
+/** Real MySQL original-unit replacement relationships (legacy history): the protected applier, retained rows, their read-back and an independent connection. */
 declare(strict_types=1);
 define('WESTY_QUEUE_TEST_BOOTSTRAP',true);
 require __DIR__.'/repair_execution_mysql_test.php';
@@ -88,41 +88,29 @@ $originalUnit=static function()use($p,$replacementDevice,$context,$benefitCustom
     mp_cbp_bridge_dispatch($p,mp_cbp_bridge_request($start),time(),true);
     return [$agent,$intentRow((string)$intent['intent_id'])];
 };
-// [relationships, history rows, deployments of the agent, jobs of the agent]
-$effects=static function(array $agent)use($p):array {
-    $id=(int)$agent['id'];
-    return [(int)$p->query('SELECT COUNT(*) FROM customer_protection_replacements')->fetchColumn(),
-        (int)$p->query('SELECT COUNT(*) FROM customer_protection_replacement_events')->fetchColumn(),
-        (int)$p->query("SELECT COUNT(*) FROM bitdefender_deployments WHERE agent_id=$id")->fetchColumn(),
-        (int)$p->query("SELECT COUNT(*) FROM jobs WHERE agent_id=$id")->fetchColumn()];
-};
+// A retained relationship exactly as the removed immediate path once wrote it (history, never a new write path).
+$legacy=static fn(string $original,string $new)=>$p->prepare("INSERT INTO customer_protection_replacements (replacement_id,tenant_id,tenant_key,client_id,customer_id,
+    identity_tenant,member_subject,replacement_request_key,original_intent_id,original_request_key,original_allocation_id,original_protection_resource_id,
+    old_physical_binding_id,old_physical_binding_revision,old_device_identity_sha256,old_agent_id,old_deployment_id,new_intent_id,new_physical_binding_id,
+    new_physical_binding_revision,new_device_identity_sha256,new_agent_id,company_ref,mapping_revision,package_ref,package_facts_hash,confirmation_receipt_ref,
+    requested_by,requester_role,scope_sha256,relationship_revision,created_at)
+    SELECT ?,o.tenant_id,'8west',o.client_id,o.customer_id,o.identity_tenant,o.member_subject,?,o.intent_id,o.allocation_request_key,o.allocation_id,
+    o.protection_resource_id,o.physical_binding_id,o.physical_binding_revision,o.device_identity_sha256,o.agent_id,o.deployment_id,n.intent_id,
+    n.physical_binding_id,n.physical_binding_revision,n.device_identity_sha256,n.agent_id,o.company_ref,1,n.package_ref,n.package_facts_hash,
+    n.confirmation_receipt_ref,1,'admin',?,1,UTC_TIMESTAMP() FROM customer_benefit_protection_intents o JOIN customer_benefit_protection_intents n
+    ON n.intent_id=? WHERE o.intent_id=?")->execute([bin2hex(random_bytes(16)),bin2hex(random_bytes(16)),hash('sha256',$original.$new),$new,$original]);
 
+// 3. The immediate path is gone: no relationship or job is recorded by this library any more.
+check(!function_exists('mp_cpr_record') && !function_exists('mp_cpr_handle_request') && !function_exists('mp_cpr_original_intent'),
+    'the legacy immediate path (relationship and job together, without a current check of the old computer) no longer exists');
+check(str_contains(mp_cpr_reason_text('replacement_requires_preparation'),'Nothing was sent'),'a direct replacement request is refused with a plain explanation');
+
+// 4. replacement-read: a retained relationship reads back closed and read-only, by the original key and the new binding digest.
 [$oldAgent,$original]=$originalUnit();
-check($original['disposition']==='job_created' && $original['allocation_id']!==null && $original['deployment_id']!==null,
-    'the ORIGINAL unit was started by the Gateway\'s typed start on its own computer');
-$originalRevision=(string)$original['intent_revision'];
-
-// 3. The positive replacement: ONE relationship and ONE job for the ORIGINAL unit, no Gateway call or new unit.
-$newAgent=$replacementDevice();$newReview=$review();
-check($effects($newAgent)===[0,0,0,0],'nothing exists for the replacement computer before its reviewed INSTALL');
-[$level,$message,$newIntentId]=mp_cpr_handle_request($p,$context($newAgent),$newAgent,['id'=>1],$benefitCustomer,$package,$newReview,(string)$oldAgent['id']);
-$new=$intentRow((string)$newIntentId);
-$relationship=$p->query('SELECT * FROM customer_protection_replacements')->fetch(PDO::FETCH_ASSOC);
-check($level==='ok' && $effects($newAgent)===[1,1,1,1],'one relationship, its history row and one canonical job for the replacement computer: '.$message);
-check($new['disposition']==='job_created' && $new['allocation_id']===$original['allocation_id'] && $new['protection_resource_id']===$original['protection_resource_id']
-    && $new['gateway_outcome']==='pending' && $new['physical_binding_id']!==$original['physical_binding_id'],
-    'the NEW intent carries the ORIGINAL allocation and resource on its own physical binding, never a new unit or Gateway outcome');
-check($relationship['original_intent_id']===$original['intent_id'] && $relationship['new_intent_id']===$new['intent_id']
-    && $relationship['original_request_key']===$original['allocation_request_key'] && (int)$relationship['old_deployment_id']===(int)$original['deployment_id']
-    && $relationship['new_device_identity_sha256']===$new['device_identity_sha256'] && $relationship['requester_role']==='admin'
-    && $relationship['confirmation_receipt_ref']===$newReview['idempotency_key'] && (int)$relationship['relationship_revision']===1,
-    'the relationship binds the stored original and new facts and the actual requester and review');
-check((string)$intentRow((string)$original['intent_id'])['intent_revision']===$originalRevision && $effects($oldAgent)[2]===1,
-    'the ORIGINAL intent and its one job are unchanged');
-[$level]=mp_cpr_handle_request($p,$context($newAgent),$newAgent,['id'=>1],$benefitCustomer,$package,$newReview,(string)$oldAgent['id']);
-check($level==='ok' && $effects($newAgent)===[1,1,1,1],'the same review replays: no second relationship or job');
-
-// 4. replacement-read: closed, read-only, by the original key and the new binding digest.
+$newAgent=$replacementDevice();
+$new=mp_cbp_record_intent($p,$context($newAgent),$newAgent,['id'=>1],$benefitCustomer,$package,$review(),time());
+$legacy((string)$original['intent_id'],(string)$new['intent_id']);
+check((int)$p->query('SELECT COUNT(*) FROM customer_protection_replacement_events')->fetchColumn()===1,'the retained relationship has its trigger-written history row');
 $read=static fn(string $device):string=>json_encode(['version'=>1,'action'=>'replacement-read','tenant_key'=>'8west','customer_id'=>$customer,
     'allocation_request_key'=>$original['allocation_request_key'],'new_device_identity_sha256'=>$device],JSON_UNESCAPED_SLASHES);
 $events=(int)$p->query('SELECT COUNT(*) FROM customer_benefit_protection_events')->fetchColumn();
@@ -130,65 +118,23 @@ $projection=mp_cbp_bridge_dispatch($p,mp_cbp_bridge_request($read($new['device_i
 check(array_keys($projection)===['replacement_id','replacement_request_key','relationship_revision','identity_tenant','member_subject','company_ref',
     'mapping_revision','original','replacement','created_at'] && $projection['relationship_revision']==='1'
     && $projection['original']['intent_id']===$original['intent_id'] && $projection['replacement']['intent_id']===$new['intent_id']
-    && $projection['replacement']['allocation_id']===$original['allocation_id'] && $projection['original']['deployment']!==null,
+    && $projection['original']['deployment']!==null && $projection['replacement']['disposition']==='recorded',
     'replacement-read returns the closed relationship with both closed intent projections, admission off');
-check((int)$p->query('SELECT COUNT(*) FROM customer_benefit_protection_events')->fetchColumn()===$events && $effects($newAgent)===[1,1,1,1],
-    'replacement-read writes nothing');
+check((int)$p->query('SELECT COUNT(*) FROM customer_benefit_protection_events')->fetchColumn()===$events
+    && (int)$p->query('SELECT COUNT(*) FROM jobs WHERE agent_id='.(int)$newAgent['id'])->fetchColumn()===0,'replacement-read writes nothing and creates no job');
 check(denied(fn()=>mp_cbp_bridge_dispatch($p,mp_cbp_bridge_request($read(str_repeat('9',64))),time(),true)),
     'another new computer has no relationship: definitive not found');
 
-// 5. Every missing or conflicting fact: refused with ZERO relationship, job or start.
+// 5. An independent connection: one relationship per original intent; retained rows cannot change.
 $third=$replacementDevice();
-[$level]=mp_cpr_handle_request($p,$context($third),$third,['id'=>1],$benefitCustomer,$package,$review(),(string)$oldAgent['id']);
-check($level==='err' && $effects($third)===[1,1,0,0],'the original unit already has its replacement: a second one is refused');
-[$level]=mp_cpr_handle_request($p,$context($third),$third,['id'=>1],$benefitCustomer,$package,$review(),(string)$newAgent['id']);
-check($level==='err' && $effects($third)===[1,1,0,0],'a replacement\'s own intent is never replaced again in this slice');
-[$level]=mp_cpr_handle_request($p,$context($third),$third,['id'=>1],$benefitCustomer,$package,$review(),(string)$third['id']);
-check($level==='err' && $effects($third)===[1,1,0,0],'a computer cannot replace itself');
-$unstarted=$replacementDevice();
-mp_cbp_record_intent($p,$context($unstarted),$unstarted,['id'=>1],$benefitCustomer,$package,$review(),time());
-[$level]=mp_cpr_handle_request($p,$context($third),$third,['id'=>1],$benefitCustomer,$package,$review(),(string)$unstarted['id']);
-check($level==='err' && $effects($third)===[1,1,0,0],'a computer without a started original unit has nothing to move');
-foreach(['0','-1','abc',' 5',(string)PHP_INT_MAX,7] as $bad) {
-    [$level]=mp_cpr_handle_request($p,$context($third),$third,['id'=>1],$benefitCustomer,$package,$review(),$bad);
-    check($level==='err' && $effects($third)===[1,1,0,0],'a malformed replaced computer is refused: '.var_export($bad,true));
-}
-[$oldAgent2,$original2]=$originalUnit();
-$p->exec('UPDATE users SET is_active=0 WHERE id=1');
-[$level]=mp_cpr_handle_request($p,$context($third),$third,['id'=>1],$benefitCustomer,$package,$review(),(string)$oldAgent2['id']);
-$p->exec('UPDATE users SET is_active=1 WHERE id=1');
-check($level==='err' && $effects($third)===[1,1,0,0],'a requester who is no longer an active admin or tech creates nothing');
-[$level]=mp_cpr_handle_request($p,$context($third),$third,['id'=>1],$benefitCustomer,$package,$review(1),(string)$oldAgent2['id']);
-check($level==='err' && $effects($third)===[1,1,0,0],'a review that ends before the job rolls the relationship back with it');
-
-// 6. An independent connection: the ORIGINAL unit held by another writer fails closed; retained rows cannot change.
-$other->beginTransaction();
-$other->prepare('SELECT intent_id FROM customer_benefit_protection_intents WHERE tenant_id=1 AND intent_id=? FOR UPDATE')->execute([$original2['intent_id']]);
-$p->exec('SET innodb_lock_wait_timeout=1');
-[$level]=mp_cpr_handle_request($p,$context($third),$third,['id'=>1],$benefitCustomer,$package,$review(),(string)$oldAgent2['id']);
-$p->exec('SET innodb_lock_wait_timeout=50');
-$other->rollBack();
-check($level==='err' && $effects($third)===[1,1,0,0],'while another connection holds the original unit the replacement waits and writes nothing');
-[$level]=mp_cpr_handle_request($p,$context($third),$third,['id'=>1],$benefitCustomer,$package,$review(),(string)$oldAgent2['id']);
-check($level==='ok' && $effects($third)===[2,2,1,1],'after the holder releases it, exactly one relationship and job are created');
-$second=$p->query("SELECT * FROM customer_protection_replacements WHERE original_intent_id=".$p->quote($original2['intent_id']))->fetch(PDO::FETCH_ASSOC);
-$copy=static fn(string $newIntent,string $device):string=>"INSERT INTO customer_protection_replacements
-    (replacement_id,tenant_id,tenant_key,client_id,customer_id,identity_tenant,member_subject,replacement_request_key,original_intent_id,original_request_key,
-     original_allocation_id,original_protection_resource_id,old_physical_binding_id,old_physical_binding_revision,old_device_identity_sha256,old_agent_id,
-     old_deployment_id,new_intent_id,new_physical_binding_id,new_physical_binding_revision,new_device_identity_sha256,new_agent_id,company_ref,mapping_revision,
-     package_ref,package_facts_hash,confirmation_receipt_ref,requested_by,requester_role,scope_sha256,relationship_revision,created_at)
-    SELECT '".bin2hex(random_bytes(16))."',tenant_id,tenant_key,client_id,customer_id,identity_tenant,member_subject,'".bin2hex(random_bytes(16))."',
-     original_intent_id,original_request_key,original_allocation_id,original_protection_resource_id,old_physical_binding_id,old_physical_binding_revision,
-     old_device_identity_sha256,old_agent_id,old_deployment_id,".$other->quote($newIntent).",new_physical_binding_id,new_physical_binding_revision,
-     ".$other->quote($device).",new_agent_id,company_ref,mapping_revision,package_ref,package_facts_hash,confirmation_receipt_ref,requested_by,requester_role,
-     scope_sha256,relationship_revision,created_at FROM customer_protection_replacements WHERE replacement_id=".$other->quote($second['replacement_id']);
-$unstartedIntent=$p->query('SELECT intent_id,device_identity_sha256 FROM customer_benefit_protection_intents WHERE agent_id='.(int)$unstarted['id'])->fetch(PDO::FETCH_ASSOC);
-check(denied(fn()=>$other->exec($copy($unstartedIntent['intent_id'],$unstartedIntent['device_identity_sha256']))),
-    'another connection cannot add a second relationship for the same original unit');
+$thirdIntent=mp_cbp_record_intent($p,$context($third),$third,['id'=>1],$benefitCustomer,$package,$review(),time());
+check(denied(fn()=>$legacy((string)$original['intent_id'],(string)$thirdIntent['intent_id'])),'a second relationship for the same original intent is refused');
 foreach(['UPDATE customer_protection_replacements SET requested_by=2','DELETE FROM customer_protection_replacements',
     'UPDATE customer_protection_replacement_events SET relationship_revision=2','DELETE FROM customer_protection_replacement_events'] as $statement) {
     check(denied(fn()=>$other->exec($statement)),'retained relationship facts cannot change: '.$statement);
 }
-check($effects($third)===[2,2,1,1] && $effects($oldAgent2)[2]===1,'ONE relationship per original unit and its history are retained');
+check((int)$p->query('SELECT COUNT(*) FROM customer_protection_replacements')->fetchColumn()===1
+    && (int)$p->query('SELECT COUNT(*) FROM jobs WHERE agent_id='.(int)$oldAgent['id'])->fetchColumn()===1,
+    'ONE relationship per original unit and its history are retained; the original job is unchanged');
 unset($GLOBALS['CONFIG']['customer_protection']);
 echo "PASS customer protection replacements MySQL: $pass assertions\n";

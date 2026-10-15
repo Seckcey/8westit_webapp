@@ -746,10 +746,15 @@ return [
     // the 8west tenant), used only while 'enabled' is true. Never reuse customer_portal, security_gateway,
     // customer_security_orders or any other secret. Real values belong only in the protected config.php;
     // see docs/customer-benefit-protection.md. Enabling is a separately approved release.
+    // 'replacement_enabled' — DEFAULT OFF — separately admits NEW replacement preparation: proposing that a
+    // customer's included protection move to another computer, its INSTALL and the replacement's first-link
+    // re-check. It needs 'enabled', the bridge key and the gateway identity. Finishing or reading back an
+    // already started replacement needs only the bridge key and the gateway identity.
     'customer_protection' => [
         'enabled'    => false,
         'bridge_key' => '', // 64 lowercase hex; protected config.php only
         'gateway'    => ['origin' => '', 'key_id' => '', 'secret' => ''], // origin: absolute HTTPS, host only
+        'replacement_enabled' => false,
     ],
 
     // --- SBE employee attribution: the private ID member-selection reader (joint v2 SBE) ---

@@ -113,7 +113,15 @@ if ($action === 'link') {
         AND agent_id = :agent AND ticket_hash = :ticket AND link_delivered_at IS NULL AND state IN (\'authorized\',\'link_acquired\')');
     $ticketCheck->execute(['tenant' => tenant_require(), 'id' => $deploymentId, 'agent' => $agentId, 'ticket' => bd_deploy_ticket_hash($ticket)]);
     if (!$ticketCheck->fetchColumn()) json_err('Not found', 404);
-    $result = $validation['receipt'] !== null ? bd_customer_installation_link($deployment, $validation['receipt'], $rawConfig, $validation['actor']) : mp_security_gateway_installation_link(
+    // A replacement job's first link needs a fresh Gateway grant for the same step, read after the
+    // agent's wait and outside every lock: the old computer must still show no installed or licensed
+    // protection. A refusal or unknown outcome delivers nothing and leaves the job retryable.
+    $replacementLink = null;
+    try {
+        $replacementStep = mp_cprp_link_step($pdo, $deployment);
+        if ($replacementStep !== null) $replacementLink = mp_cprp_link_prepare($pdo, $replacementStep);
+    } catch (Throwable) { json_err('Deployment authorization unavailable', 409); }
+    $result =$validation['receipt'] !== null ? bd_customer_installation_link($deployment, $validation['receipt'], $rawConfig, $validation['actor']) : mp_security_gateway_installation_link(
         $tenantSlug,
         (string)$deployment['package_ref'],
         $validation['actor'],
@@ -136,6 +144,8 @@ if ($action === 'link') {
             && ($owner === null || !bd_customer_owner_matches($owner, $validation['receipt'], $tenantSlug)))) throw new RuntimeException('Ownership changed');
         // The benefit intent and physical alias are rechecked after the provider wait, under these locks.
         if (($validation['benefit'] ?? null) !== null && mp_cbp_job_binding($pdo, $deployment, true) !== $validation['benefit']) throw new RuntimeException('Benefit binding changed');
+        // The same step, its same job and an unexpired grant, rechecked under these locks.
+        if ($replacementLink !== null) mp_cprp_link_recheck($pdo, $replacementLink);
         bd_deploy_mark_link_issued($pdo, $deploymentId);
         if (!bd_deploy_consume_ticket($pdo, $deploymentId, $agentId, $ticket)) throw new RuntimeException('Ticket unavailable');
         $pdo->commit();

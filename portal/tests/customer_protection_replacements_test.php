@@ -1,8 +1,9 @@
 <?php
 declare(strict_types=1);
-/* T04 P6 original-unit replacement relationships, DB-free plus an SQLite fixture of the read-only
-   bridge read. The recording path, its locks, the protected migration and the independent
-   connection run on MySQL in customer_protection_replacements_mysql_test.php. */
+/* T04 P6 original-unit replacement relationships, now legacy history only: DB-free plus an SQLite
+   fixture of the read-only bridge read. The protected migration, the retained rows and the
+   independent connection run on MySQL in customer_protection_replacements_mysql_test.php; the
+   prepared replacement path is customer_protection_replacement_prepare_test.php. */
 define('MP_BOOTSTRAP_THROW_ON_MISSING_CONFIG', true);
 try { require_once __DIR__ . '/../lib/tenancy.php'; } catch (RuntimeException $e) {
     if ($e->getMessage() !== 'configuration unavailable') throw $e;
@@ -52,15 +53,19 @@ foreach (['intent_id' => str_repeat('6', 32), 'physical_binding_id' => str_repea
     replacement_check(mp_cpr_scope_sha256($original, [$field => $value] + $new) !== $scope, 'a changed new fact changes the scope: ' . $field);
 }
 
-// 3. Plain-language refusals; everything else falls back to the benefit texts.
-foreach (['replacement_unavailable', 'replacement_not_included', 'replacement_original_unavailable', 'replacement_exists', 'replacement_changed',
-    'replacement_same_computer', 'replacement_member_changed'] as $reason) {
+// 3. The immediate path (relationship and job together, without a current check of the old computer) is gone.
+replacement_check(!function_exists('mp_cpr_record') && !function_exists('mp_cpr_handle_request') && !function_exists('mp_cpr_original_intent'),
+    'no relationship or job can be recorded by the legacy path');
+
+// 4. Plain-language refusals; everything else falls back to the benefit texts.
+foreach (['replacement_unavailable', 'replacement_not_included', 'replacement_requires_preparation', 'replacement_original_unavailable',
+    'replacement_exists', 'replacement_changed', 'replacement_same_computer', 'replacement_member_changed'] as $reason) {
     replacement_check(str_contains(mp_cpr_reason_text($reason), 'Nothing was sent') && !str_contains(mp_cpr_reason_text($reason), $reason),
         'a replacement refusal is explained without its code: ' . $reason);
 }
 replacement_check(mp_cpr_reason_text('new_admission_off') === mp_cbp_reason_text('new_admission_off'), 'other refusals keep the benefit text');
 
-// 4. SQLite fixture of the read-only bridge read: the closed projection, and not_found for anything else.
+// 5. SQLite fixture of the read-only bridge read of a retained relationship: the closed projection, and not_found for anything else.
 class ReplacementFixturePDO extends PDO {
     public function prepare(string $query, array $options = []): PDOStatement|false {
         return parent::prepare(str_replace([' FOR UPDATE', ' FOR SHARE'], '', $query), $options);

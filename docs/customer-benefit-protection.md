@@ -14,8 +14,10 @@ Milepost loads only `config/config.php` (copied from `config/config.sample.php`)
 - `bridge_key` is the dedicated key with which the Security Gateway resolves and reads requests
   that were already recorded, by their original key. It stays in use while `enabled` is false, so
   begun or unknown work can still be reconciled. Empty makes the bridge unavailable.
-- `gateway` is Milepost's own Security Gateway `customer-allocations` identity, used only while
-  `enabled` is true.
+- `gateway` is Milepost's own Security Gateway `customer-allocations` identity, used while
+  `enabled` is true and to finish an already started replacement.
+- `replacement_enabled` (default `false`) separately admits NEW replacement preparation: recording
+  a replacement, its INSTALL and the replacement's first-link check. It also needs `enabled`.
 Real values are protected runtime configuration and never reuse another channel's secret.
 
 A separate `customer_member_selection` block (`enabled`, `origin`, `hmac_secret`) is the private ID
@@ -130,40 +132,52 @@ A new agent UID, a GUID change, serial shape/match/hash, endpoint disappearance 
 attestation, not hardware proof. A computer whose binding already carries a live Secure Plus
 commercial order is refused (`commercial_protection_exists`); nothing is written.
 
-## Replacing a computer (source only)
-A started original unit can move to a replacement computer only through the same reviewed install:
-- The customer's owner or administrator first states that the new computer is a different computer.
-- A current tenant admin or technician reviews that new computer's package, types
-  `INSTALL BITDEFENDER`, and names the computer it replaces (`replaces_agent_id`).
-- Milepost derives that computer's single started ORIGINAL intent from stored rows. It records the
-  new computer's intent with the unchanged install seam.
-- In one transaction it then writes an immutable `customer_protection_replacements` row and its
-  history row, and creates the new computer's one canonical job. The job carries the ORIGINAL
-  allocation and resource.
+## Replacing a computer (source only, default off)
+One protection unit keeps its ROOT (the original intent, its original allocation key and allocation)
+for life. Its CURRENT leaf is the intent and Gateway allocation holding it now. A replacement moves the
+unit from that leaf to a new computer, without a new unit, allocation, license or purchase, in three
+named staff actions on the new computer's installation page (`bitdefender.php`, admin or technician,
+CSRF-checked; reloading the page does none of them):
+1. **Record replacement** (`replacement_propose`). The customer's owner or administrator has stated
+   that the new computer is a different computer. The staff member reviews its package, chooses the
+   computer it replaces (the choice starts blank) and types `INSTALL BITDEFENDER`. Milepost records the
+   new computer's intent with the unchanged install seam and one immutable step
+   (`customer_protection_replacement_steps`). It creates no job and calls nothing.
+2. **Install moved protection** (`replacement_install`, `INSTALL BITDEFENDER` again). Outside every
+   lock, Milepost reads back the current leaf's allocation revision (`/reconcile`) and asks the Gateway
+   to prepare (`/replacement-prepare`). The Gateway reads the OLD computer's CURRENT supplier state and
+   answers only when it shows explicit `managedWithBest=false`, explicit `licensed=6` and no installed
+   product, read within 30 seconds. Milepost verifies the grant's MAC under the existing bridge key
+   (`milepost-protection-replacement-prepare-v1`) and binds it to the step. Then, under the unit's
+   root-intent lock, it creates the new computer's one canonical job for the CURRENT leaf's
+   allocation and the ROOT resource. The job's lease is the grant's expiry, and the existing start
+   checks run after their locks.
+3. **Finish replacement** (`replacement_finalize`). The Gateway finalizes (`/replacements`) from a
+   fresh OLD-computer read and the new computer's installed, licensed and current protection. Milepost
+   verifies the signed result (`milepost-protection-replacement-commit-v1`) and records the completion.
+   A new head revision then names the new computer as the current leaf.
 
-No Gateway allocation, provider start, purchase or end fact is made. The existing start checks
-(admission, intent, alias, review window) run after their locks. A refusal writes no relationship
-and no job.
+Before the job's first installation link, `bd_install.php` asks for one more fresh grant for the same
+step, outside every lock, and rechecks the step and the grant under the handoff locks. A refusal
+delivers nothing and the job stays retryable.
 
-- One relationship per original intent and per new intent. A replacement's own intent is not
-  replaced again in this slice.
-- The relationship must keep the same customer, ID tenant, member and company mapping, on a
-  different physical binding.
-- Admission off, another provider tenant or a customer without an ID tenant binding refuses a
-  replacement request; it is never silently treated as an ordinary install.
+- One pending step per unit. A newer proposal withdraws a pending step that has no job yet; a step
+  with its job blocks any other until it is finished.
+- Repeated replacements (A to B to C) move the same unit from its current leaf. The root and every
+  step, event and head revision are retained.
+- A unit with a legacy `customer_protection_replacements` relationship is not adopted
+  (`replacement_legacy_history`). That table stays readable over `replacement-read`, and the earlier
+  immediate path is removed: a direct replacement request is refused.
+- Admission off, `replacement_enabled` off, another provider tenant or a customer without an ID
+  tenant binding refuses a replacement request; it is never silently treated as an ordinary install.
 
-The Gateway reads the relationship back over the bridge (`replacement-read`: original key plus the
-new binding digest, read-only, available with admission off). The unit moves only when the Gateway
-proves two things from a CURRENT authenticated supplier read:
-- the old computer's endpoint reports explicit `managedWithBest=false` and explicit `licensed=6`;
-- the new computer is installed, licensed and current.
+The Gateway reads steps back over the bridge (`replacement-prepare-read` and `replacement-read-v2`:
+the ROOT original key plus the step reference, read-only, available with admission off). Anything
+missing, filtered, refused, stale or conflicting leaves the unit where it is. A supplier read time is
+not an uninstall time.
 
-That read time is not an uninstall time. Anything missing, filtered, refused, stale or conflicting
-leaves the unit where it is, and both histories are kept.
-
-None of this is live acceptance. The staff page that renders the replacement choice is not part of
-this source slice. Whether the supplier returns that combination for a real uninstalled endpoint is
-unverified.
+None of this is live acceptance. Whether the supplier returns that combination for a real uninstalled
+endpoint is unverified.
 
 ## Admission off and unknown results
 With admission off, the Gateway can still resolve and read every recorded request by its original
@@ -207,12 +221,20 @@ These schemas ship only through the fixed protected migration catalog, after a v
   (`MILEPOST_TEST_EXPORT_ATTRIBUTION_CATALOG=YES` with
   `portal/tests/customer_benefit_employee_attribution_mysql_test.php`), and it matched byte for byte, so
   it was not repinned.
+- `customer_protection_replacement_prepares`
+  (`portal/db/migrations/2026-10-21_customer_protection_replacement_prepares.sql`), confirmation
+  `APPLY MILEPOST CUSTOMER PROTECTION REPLACEMENT PREPARES MIGRATION`. It requires the exact benefit
+  schema and the deployment ledger. Its catalog is hand-PREDICTED and flagged until the owner measures it
+  on MySQL 8.0.46 (`MILEPOST_TEST_EXPORT_REPLACEMENT_PREPARES_CATALOG=YES` with
+  `portal/tests/customer_protection_replacement_prepare_mysql_test.php`).
 Each applier admits only pristine S0 or the exact S2 schema pinned by its catalog; any partial or
 drifted state is refused for manual review, never replayed. Applying any of them is a separate
 protected production decision; none enables anything.
 
 ## Rollback
 Turn admission off. Rows are retained (triggers refuse deletes and rewrites); turning off is
-containment, not license cancellation or software removal. For SBE attribution, stop the Safeharbor
+containment, not license cancellation or software removal. Turning `replacement_enabled` off stops
+new replacement steps, INSTALLs and first-link checks; started steps can still be finished and read
+back, and every step, event and head revision is retained. For SBE attribution, stop the Safeharbor
 employee actions first, then turn `customer_member_selection` off: no new selection or attribution
 is made, and recorded attributions stay readable through `employee_protection_status`.
