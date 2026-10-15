@@ -165,7 +165,8 @@ root carrier is ID's `deploy/cold_window.py`, installed by root as `/usr/local/l
 After acceptance, a separately identified post-update capture is an owner operation. Linux metadata,
 actual root ownership and the installed carrier are later owner/finite-stage proof; the source scenarios
 (`cold_adapter_*`, run on Linux CI from `tests/repo/runtime_isolation.test.js`) use a private non-root test
-root that stands in for the carrier.
+root that stands in for the carrier. `lib.sh` refuses that test root for EUID 0, and that production refusal is
+never relaxed, so the test routes by identity (see Tests below).
 
 ## SNMP controller runtime group — source ACK, not cutover readiness
 
@@ -251,6 +252,18 @@ Owner Linux checks, in a synthetic isolated environment with unique resources:
    `php portal/tests/snmp_health_pilot_test.php` for the six-path SNMP port.
 6. The `cold_adapter_*` scenarios of `tools/deploy/tests/run_scenarios.sh` on Linux (with PHP for the
    release metadata validator), then the exact-package finite guest stage for the real carrier.
+
+Cold scenario lanes in step 4 (identity-aware; the EUID 0 refusal of `MP_COLD_TEST_ROOT` is unchanged):
+
+| Lane | The four synthetic `cold_adapter_*` stand-ins | Root refusal check |
+|---|---|---|
+| non-Linux | skipped (proves nothing) | skipped |
+| Linux, ordinary user | run as that user with its private 0700 test root; a `PASS (… enforced on Linux CI)` skip line FAILS the test | skipped (root lane only) |
+| Linux, root | run NONROOT as uid 65534 (`nobody`) through `setpriv --reuid=65534 --regid=65534 --clear-groups`, with `TMPDIR=/tmp`; a missing `setpriv`, an unresolvable identity or a checkout that identity cannot read FAILS the test | `cold_adapter_root_refuses_test_root` runs as real root and must see "the cold test root is never honored for real root" |
+
+Both Linux lanes prove the same synthetic apply/state/token/inverse/config/refusal behavior with a nonroot
+carrier stand-in. Neither proves installed root ownership, ACLs, FPM process control or the 7200-second
+operation; those stay with the finite guest stage and the owners.
 
 ## Provenance
 

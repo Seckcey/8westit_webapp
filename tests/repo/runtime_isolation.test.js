@@ -173,19 +173,45 @@ test('R2 cold facts stay open and the pool states FPM process control truthfully
 // The R2 cold-window adapter phases (tools/deploy/remote_apply.sh cold-*) and their metadata contract are
 // exercised by fixed harness scenarios. They need Linux permission bits, GNU stat/install and PHP for the
 // release metadata validator, so they run on the Linux CI runner and are an explicit skip elsewhere.
+// The harness stands in for the carrier with a private MP_COLD_TEST_ROOT, which the adapter (correctly) refuses for
+// EUID 0. Identity-aware lanes: as an ordinary user they run as that user; in the documented ROOT lane the same four
+// synthetic stand-ins run NONROOT as `nobody` through util-linux setpriv (a missing setpriv, identity or readable
+// checkout FAILS here, never skips), and one more root-only scenario proves real root still refuses the test root.
+// Neither lane proves installed root ownership, ACLs, FPM or the 7200-second operation.
 const COLD_SCENARIOS = ['cold_adapter_full_cycle', 'cold_adapter_inverse_restores_exact',
   'cold_adapter_inverse_preserves_changed_created_leaf', 'cold_adapter_refusals'];
+const HARNESS = path.join(REPO_ROOT, 'tools/deploy/tests/run_scenarios.sh');
+const SETPRIV = '/usr/bin/setpriv';
+const NOBODY = 65534;
+const rootLane = process.platform === 'linux' && process.getuid() === 0;
+const asNobody = [`--reuid=${NOBODY}`, `--regid=${NOBODY}`, '--clear-groups', '--'];
+function runScenario(scenario, { nonroot }) {
+  const env = nonroot ? { ...process.env, TMPDIR: '/tmp', HOME: '/nonexistent' } : process.env;
+  const [program, args] = nonroot ? [SETPRIV, [...asNobody, 'bash', HARNESS, scenario]] : ['bash', [HARNESS, scenario]];
+  try {
+    return execFileSync(program, args, { cwd: REPO_ROOT, encoding: 'utf8', timeout: 120000, env });
+  } catch (e) {
+    return assert.fail(`scenario ${scenario} failed (exit ${e.status}):\n${e.stdout || ''}\n${e.stderr || ''}`);
+  }
+}
 for (const scenario of COLD_SCENARIOS) {
-  test(`cold window adapter: ${scenario}`, { skip: process.platform !== 'linux' && 'Linux only: cold adapter metadata cannot be proven on this host' }, () => {
-    let out = '';
-    try {
-      out = execFileSync('bash', ['tools/deploy/tests/run_scenarios.sh', scenario], { cwd: REPO_ROOT, encoding: 'utf8', timeout: 120000 });
-    } catch (e) {
-      assert.fail(`scenario ${scenario} failed (exit ${e.status}):\n${e.stdout || ''}\n${e.stderr || ''}`);
+  test(`cold window adapter: ${scenario}`, { skip: process.platform !== 'linux' && 'Linux only: cold adapter metadata cannot be proven on this host' }, (t) => {
+    if (rootLane) {
+      assert.ok(fs.existsSync(SETPRIV), 'root lane: util-linux setpriv is required to run the nonroot stand-in; a missing one is not a pass');
+      for (const probe of [['id', '-un'], ['id', '-gn'], ['test', '-r', HARNESS]]) {
+        assert.doesNotThrow(() => execFileSync(SETPRIV, [...asNobody, ...probe], { stdio: 'ignore' }),
+          `root lane: the nonroot identity ${NOBODY} must resolve and read the checkout (${probe.join(' ')})`);
+      }
+      t.diagnostic(`root lane: running the synthetic nonroot carrier stand-in as uid ${NOBODY} via setpriv`);
     }
-    assert.match(out, new RegExp(`SCENARIO ${scenario}: PASS`));
+    const out = runScenario(scenario, { nonroot: rootLane });
+    assert.match(out, new RegExp(`^SCENARIO ${scenario}: PASS$`, 'm'), 'a skip-as-pass line is not a pass here');
   });
 }
+test('cold window adapter: real root never honors the harness test root (root lane)', { skip: !rootLane && 'root lane only: this proves the EUID 0 refusal; it is run by the documented root invocation' }, () => {
+  const out = runScenario('cold_adapter_root_refuses_test_root', { nonroot: false });
+  assert.match(out, /^SCENARIO cold_adapter_root_refuses_test_root: PASS$/m);
+});
 
 test('rendering is deterministic and independent of input ordering', async () => {
   const { renderArtifacts } = await load();

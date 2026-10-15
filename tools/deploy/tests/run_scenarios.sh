@@ -377,6 +377,8 @@ run_ssh_setup() { # <port> [key-validation-status] [known-host-status]
 # (this user, 0700) instead of root, the carrier's two existing token locks, and the carrier's leaf join (the
 # C0 accepted source joined to the live baseline, with the exact prior uid/gid/mode) written as inverse.tsv.
 # Real root ownership, the installed carrier and Linux metadata are later finite-stage/owner proof, not this.
+# Lanes: lib.sh refuses MP_COLD_TEST_ROOT for EUID 0, so these stand-ins run NONROOT (the root test lane runs them
+# as an unprivileged identity); cold_adapter_root_refuses_test_root is the root lane's own refusal check.
 # ---------------------------------------------------------------------------------------------- #
 COLD_OP="cccccccccccccccccccccccccccccccc"
 cold_setup() {
@@ -519,6 +521,17 @@ case "$SCEN" in
     echo "$out" | grep -qE "drifted|discrepanc" || fail "wrong drift refusal: $out"
     grep -q MODIFIED "$LIVE/public/b.php" && fail "a refused cold apply mutated the live tree"
     out="$(cold commit 2>&1)" && fail "cold commit ran without an apply"
+    [[ "$(cat "$STATE")" == "$C0" ]] || fail "a refused phase changed the state"
+    pass ;;
+
+  cold_adapter_root_refuses_test_root)
+    # The root lane's own check: real root never honors the harness-only test root (lib.sh). It is a FAIL, never a
+    # skip-as-pass, anywhere else; the four synthetic stand-ins above run nonroot even in the root lane.
+    (( EUID == 0 )) || fail "this scenario proves the EUID 0 refusal and runs only as real root (the root lane)"
+    cold_setup
+    out="$(cold prepare 2>&1)" && fail "real root honored the harness test root: $out"
+    echo "$out" | grep -q "never honored for real root" || fail "wrong root refusal: $out"
+    [[ ! -e "$COLD_SLOT/plan.tsv" ]] || fail "a refused prepare left a plan"
     [[ "$(cat "$STATE")" == "$C0" ]] || fail "a refused phase changed the state"
     pass ;;
 
