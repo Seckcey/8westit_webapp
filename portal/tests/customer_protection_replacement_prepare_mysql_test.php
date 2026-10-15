@@ -53,6 +53,8 @@ require_once $root.'/lib/bitdefender_deploy_store.php';
 $bridgeKeyHex=str_repeat('ab',32); $bridgeKey=(string)hex2bin($bridgeKeyHex);
 $GLOBALS['CONFIG']['customer_protection']=['enabled'=>true,'bridge_key'=>$bridgeKeyHex,'replacement_enabled'=>true,
     'gateway'=>['origin'=>'https://gateway.example.test','key_id'=>'milepost-customer-allocations','secret'=>str_repeat('k',40)]];
+// A second current admin of the same tenant: a different staff member, never the proposer's authority.
+$p->exec("INSERT INTO users VALUES (2,1,1,'admin','auto')");
 $benefitCustomer=['binding'=>['tenant'=>'8west','customer_id'=>$customer,'company_ref'=>'cmp_'.str_repeat('a',32),'mapping_revision'=>1],'client_id'=>1];
 $s=['tenant_id'=>1,'client_id'=>1,'provider_slug'=>'8west','customer_id'=>$customer,'identity_tenant_slug'=>'alpha',
     'subject'=>'t10u12','session_version'=>'1.1','role'=>'client_owner'];
@@ -177,12 +179,47 @@ $GLOBALS['CONFIG']['customer_protection']['replacement_enabled']=false;
 $GLOBALS['CONFIG']['customer_protection']['replacement_enabled']=true;
 check($level==='err' && $jobs($agentB)===0,'replacement admission off: no INSTALL');
 
-// 5. INSTALL: a fresh grant, then the one canonical job for the CURRENT leaf's allocation and the ROOT resource.
+// One actual requester: B never submits A's step, and the SAME caller is locked again after the Gateway waits.
 $gw['calls']=[];
-[$level,$message]=mp_cprp_handle_install($p,$agentB,['id'=>1],$stepB['step_id'],$transport);
+[$level,$message]=mp_cprp_handle_install($p,$agentB,['id'=>2],$stepB['step_id'],$transport);
+check($level==='err' && $message===mp_cprp_reason_text('replacement_other_requester') && $gw['calls']===[] && $jobs($agentB)===0
+    && mp_cprp_state(mp_cprp_events($p,$stepB['step_id']))==='proposed','A proposes and B submits: refused before any Gateway call, no job');
+// Each wait below is the injected Gateway prepare call: the change lands after the grant, before the locked write.
+$during=static fn(callable $change):callable=>static function(string $url,array $headers,int $timeout,int $max,string $method,string $body)use($transport,$change):array {
+    $r=$transport($url,$headers,$timeout,$max,$method,$body);
+    if(str_ends_with((string)parse_url($url,PHP_URL_PATH),'/replacement-prepare'))$change();
+    return $r;
+};
+$deployments=$count('bitdefender_deployments');
+foreach(["UPDATE users SET is_active=0 WHERE id=1"=>'revoked',"UPDATE users SET role='viewer' WHERE id=1"=>'demoted'] as $change=>$label) {
+    [$level,$message]=mp_cprp_handle_install($p,$agentB,['id'=>1],$stepB['step_id'],$during(static fn()=>$other->exec($change)));
+    $p->exec("UPDATE users SET is_active=1,role='admin' WHERE id=1");
+    check($level==='err' && $message===mp_cprp_reason_text('customer_authorization_changed') && $jobs($agentB)===0 && $count('bitdefender_deployments')===$deployments
+        && mp_cprp_state(mp_cprp_events($p,$stepB['step_id']))==='proposed' && $intentRow((string)$intentB)['disposition']==='recorded',
+        'the same INSTALL caller '.$label.' during the Gateway wait: no deployment, job or installation handoff');
+}
+// Replacement admission switched off through the supported configuration seam during the same wait: no new effect.
+[$level,$message]=mp_cprp_handle_install($p,$agentB,['id'=>1],$stepB['step_id'],
+    $during(static function():void { $GLOBALS['CONFIG']['customer_protection']['replacement_enabled']=false; }));
+$GLOBALS['CONFIG']['customer_protection']['replacement_enabled']=true;
+check($level==='err' && $message===mp_cprp_reason_text('replacement_not_admitted') && $jobs($agentB)===0 && $count('bitdefender_deployments')===$deployments
+    && mp_cprp_state(mp_cprp_events($p,$stepB['step_id']))==='proposed','replacement admission off during the INSTALL wait: no job, deployment or event');
+
+// 5. INSTALL: a fresh grant, then the one canonical job for the CURRENT leaf's allocation and the ROOT resource.
+// Through the real form dispatch: the exact typed confirmation comes before any Gateway call.
+$gw['calls']=[];
+$installForm=['csrf'=>str_repeat('a',64),'action'=>'replacement_install','step_ref'=>$stepB['step_id'],'confirm'=>'install'];
+[$level,$message]=mp_cprp_handle_post($p,$agentB,['id'=>1],$installForm,null,$transport);
+check($level==='err' && $gw['calls']===[] && $jobs($agentB)===0,'INSTALL without the exact typed confirmation calls nothing: '.$message);
+$audits=$count('audit_log');
+[$level,$message]=mp_cprp_handle_post($p,$agentB,['id'=>1],['confirm'=>bd_deploy_confirmation()]+$installForm,null,$transport);
 $events=mp_cprp_events($p,$stepB['step_id']);
 $newB=$intentRow((string)$intentB);
 check($level==='ok' && $jobs($agentB)===1 && array_column($events,'event_kind')===['proposed','prepared','job_created'],'one job after the fresh grant: '.$message);
+$installAudit=$p->query('SELECT user_id,action FROM audit_log ORDER BY id DESC LIMIT 1')->fetch(PDO::FETCH_ASSOC);
+check((int)bd_deploy_by_id($p,(int)$newB['deployment_id'])['requested_by']===1 && array_map('intval',array_column(array_slice($events,1),'actor_user_id'))===[1,1]
+    && $count('audit_log')===$audits+1 && (int)$installAudit['user_id']===1 && $installAudit['action']==='bitdefender_benefit_replacement_install',
+    'the same requester A names both events, the job\'s deployment (replayed at the first link) and the INSTALL audit');
 check($gw['calls']===['POST /v1/tenants/8west/customers/'.$customer.'/allocations/'.$rootA['allocation_id'].'/reconcile',
     'POST /v1/tenants/8west/customers/'.$customer.'/allocations/'.$rootA['allocation_id'].'/replacement-prepare'],'INSTALL reads back the leaf, then prepares, nothing else');
 check($newB['disposition']==='job_created' && $newB['allocation_id']===$rootA['allocation_id'] && $newB['protection_resource_id']===$rootA['protection_resource_id'],
@@ -194,6 +231,13 @@ check($level==='err' && $jobs($agentB)===1,'a second INSTALL of the same step cr
 
 // 6. The first link: a fresh grant outside the locks, rechecked under the handoff transaction.
 $deploymentB=bd_deploy_by_id($p,(int)$newB['deployment_id']);
+// Replacement admission switched off during the link's Gateway wait: the handoff recheck refuses, nothing is linked.
+$link=mp_cprp_link_prepare($p,mp_cprp_link_step($p,$deploymentB),
+    $during(static function():void { $GLOBALS['CONFIG']['customer_protection']['replacement_enabled']=false; }));
+$p->beginTransaction(); $refused=denied(fn()=>mp_cprp_link_recheck($p,$link)); $p->rollBack();
+$GLOBALS['CONFIG']['customer_protection']['replacement_enabled']=true;
+check($refused && array_column(mp_cprp_events($p,$stepB['step_id']),'event_kind')===['proposed','prepared','job_created']
+    && bd_deploy_by_id($p,(int)$newB['deployment_id'])['link_delivered_at']===null,'replacement admission off during the first link\'s wait: no link_prepared and no handoff');
 $link=mp_cprp_link_prepare($p,mp_cprp_link_step($p,$deploymentB),$transport);
 $p->beginTransaction(); mp_cprp_link_recheck($p,$link); $p->commit();
 check(array_column(mp_cprp_events($p,$stepB['step_id']),'event_kind')===['proposed','prepared','job_created','link_prepared'],'the first link records its own fresh grant');
@@ -231,13 +275,16 @@ check($level==='ok' && $jobs($agentD)===1 && $intentOf($agentD)['allocation_id']
 $agentE=$device();
 [$level]=$propose($agentE,(string)$agentB['id']);
 check($level==='err' && $jobs($agentE)===0 && $latestStep($agentE)===false,'a pending step with its job blocks any other proposal');
+// The begun step D is finished and read back with replacement admission off: OFF stops only NEW effects.
+$GLOBALS['CONFIG']['customer_protection']['replacement_enabled']=false;
 [$level]=mp_cprp_handle_finalize($p,$agentD,['id'=>1],$stepD['step_id'],$transport);
 $head=mp_cprp_head($p,(string)$rootA['protection_resource_id']);
 check($level==='ok' && $head['current_intent_id']===$intentOf($agentD)['intent_id'] && $head['root_intent_id']===$rootA['intent_id'] && (int)$head['head_revision']===5,
-    'the unit moved B → D; the root and every revision are retained');
+    'the unit moved B → D with replacement admission off; the root and every revision are retained');
 $v2=mp_cbp_bridge_dispatch($p,mp_cbp_bridge_request(json_encode(['version'=>1,'action'=>'replacement-read-v2','tenant_key'=>'8west','customer_id'=>$customer,
     'allocation_request_key'=>$rootA['allocation_request_key'],'relationship_ref'=>$stepB['step_id']],JSON_UNESCAPED_SLASHES)),time(),false);
-check($v2['step']['state']==='completed' && $v2['completion']['allocation_id']===$successorB,'the completed first step still reads back by the root key, admission off');
+$GLOBALS['CONFIG']['customer_protection']['replacement_enabled']=true;
+check($v2['step']['state']==='completed' && $v2['completion']['allocation_id']===$successorB,'the completed first step still reads back by the root key, replacement admission off');
 
 // 9. A unit with a legacy immediate relationship is never adopted.
 [$agentF,$rootF]=$originalUnit(); $agentG=$device();
@@ -284,5 +331,43 @@ foreach(['UPDATE customer_protection_replacement_steps SET requested_by=2','DELE
 }
 check(denied(fn()=>$other->exec("INSERT INTO customer_protection_replacement_step_events (tenant_id,step_id,event_kind,created_at)
     VALUES (1,".$other->quote($stepD['step_id']).",'job_created',UTC_TIMESTAMP())")),'a job event without its consumed grant is refused by the schema');
+
+// 12. The locked proposal record rechecks replacement admission: switched off after the outer check, no step is written.
+[$agentM,$rootM]=$originalUnit(); $agentN=$device(); $ctxN=$context($agentN);
+$leafM=mp_cprp_leaf_intent($p,$ctxN,(int)$agentM['id']);
+$intentN=mp_cbp_record_intent($p,$ctxN,$agentN,['id'=>1],$benefitCustomer,$package,$review(),time());
+$GLOBALS['CONFIG']['customer_protection']['replacement_enabled']=false;
+$refused=denied(fn()=>mp_cprp_record_step($p,$ctxN,$leafM,$intentN,['id'=>1],time()));
+$GLOBALS['CONFIG']['customer_protection']['replacement_enabled']=true;
+check($refused && $latestStep($agentN)===false && mp_cprp_head($p,(string)$rootM['protection_resource_id'])===null,
+    'replacement admission off before the locked proposal record: no step and no head revision');
+$stepN=mp_cprp_record_step($p,$ctxN,$leafM,$intentN,['id'=>1],time());
+check($stepN['new_intent_id']===$intentN['intent_id'] && (int)mp_cprp_head($p,(string)$rootM['protection_resource_id'])['head_revision']===1,
+    'the same record with replacement admission on writes one step and head revision');
+
+// 13. The proof CHECKs are NULL-total (MySQL accepts a CHECK that is UNKNOWN). Each refusal leaves every other field valid.
+$deploymentD=(int)$intentOf($agentD)['deployment_id'];
+$grantProof=['current_allocation_revision'=>'2','grant_sha256'=>str_repeat('a',64),'old_evidence_revision'=>'1','old_evidence_sha256'=>str_repeat('b',64),
+    'observed_at'=>1700000010,'expires_at'=>1700000040];
+$jobProof=$grantProof+['deployment_id'=>$deploymentD];
+$completionProof=['allocation_id'=>str_repeat('c',32),'allocation_revision'=>'3','commit_sha256'=>str_repeat('d',64)];
+$eventAccepted=static function(string $kind,array $facts)use($other,$stepD):bool {
+    $row=['tenant_id'=>1,'step_id'=>$stepD['step_id'],'event_kind'=>$kind]+$facts+['created_at'=>gmdate('Y-m-d H:i:s')];
+    $other->beginTransaction();
+    try {
+        $other->prepare('INSERT INTO customer_protection_replacement_step_events ('.implode(',',array_keys($row)).') VALUES ('
+            .implode(',',array_fill(0,count($row),'?')).')')->execute(array_values($row));
+        return true;
+    } catch(PDOException) { return false; } finally { $other->rollBack(); }
+};
+check($eventAccepted('proposed',[]) && $eventAccepted('withdrawn',[]) && $eventAccepted('prepared',$grantProof) && $eventAccepted('job_created',$jobProof)
+    && $eventAccepted('link_prepared',$jobProof) && $eventAccepted('completed',$completionProof),'every valid proof and non-proof event shape is accepted');
+check(!$eventAccepted('completed',[]),'a completed event with all proof missing is refused');
+foreach(array_keys($completionProof) as $field) check(!$eventAccepted('completed',[$field=>null]+$completionProof),'a completed event without '.$field.' is refused');
+foreach(['prepared'=>$grantProof,'job_created'=>$jobProof,'link_prepared'=>$jobProof] as $kind=>$proof) {
+    check(!$eventAccepted($kind,array_intersect_key($proof,['deployment_id'=>true])),'a '.$kind.' event with all grant proof missing is refused');
+    foreach(array_keys($grantProof) as $field) check(!$eventAccepted($kind,[$field=>null]+$proof),'a '.$kind.' event with a partial grant (no '.$field.') is refused');
+}
+check(array_column(mp_cprp_events($p,$stepD['step_id']),'event_kind')===['proposed','prepared','job_created','completed'],'the probes left the history unchanged');
 unset($GLOBALS['CONFIG']['customer_protection']);
 echo "PASS customer protection replacement prepare MySQL: $pass assertions\n";

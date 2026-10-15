@@ -120,12 +120,14 @@ CREATE TABLE IF NOT EXISTS customer_protection_replacement_step_events (
   CONSTRAINT fk_cprse_step FOREIGN KEY (step_id) REFERENCES customer_protection_replacement_steps(step_id) ON DELETE RESTRICT,
   CONSTRAINT fk_cprse_deployment FOREIGN KEY (deployment_id) REFERENCES bitdefender_deployments(id) ON DELETE RESTRICT,
   CONSTRAINT ck_cprse_grant CHECK ((event_kind IN ('prepared','job_created','link_prepared')) = (grant_sha256 IS NOT NULL
-    AND old_evidence_revision REGEXP '^[1-9][0-9]{0,19}$' AND old_evidence_sha256 REGEXP '^[a-f0-9]{64}$'
-    AND current_allocation_revision REGEXP '^[1-9][0-9]{0,19}$' AND observed_at IS NOT NULL AND expires_at > observed_at
-    AND expires_at <= observed_at + 30)),
+    AND old_evidence_revision IS NOT NULL AND old_evidence_revision REGEXP '^[1-9][0-9]{0,19}$'
+    AND old_evidence_sha256 IS NOT NULL AND old_evidence_sha256 REGEXP '^[a-f0-9]{64}$'
+    AND current_allocation_revision IS NOT NULL AND current_allocation_revision REGEXP '^[1-9][0-9]{0,19}$'
+    AND observed_at IS NOT NULL AND expires_at IS NOT NULL AND expires_at > observed_at AND expires_at <= observed_at + 30)),
   CONSTRAINT ck_cprse_job CHECK ((event_kind IN ('job_created','link_prepared')) = (deployment_id IS NOT NULL)),
-  CONSTRAINT ck_cprse_completion CHECK ((event_kind = 'completed') = (allocation_id REGEXP '^[a-f0-9]{32}$'
-    AND allocation_revision REGEXP '^[1-9][0-9]{0,19}$' AND commit_sha256 REGEXP '^[a-f0-9]{64}$'))
+  CONSTRAINT ck_cprse_completion CHECK ((event_kind = 'completed') = (allocation_id IS NOT NULL AND allocation_id REGEXP '^[a-f0-9]{32}$'
+    AND allocation_revision IS NOT NULL AND allocation_revision REGEXP '^[1-9][0-9]{0,19}$'
+    AND commit_sha256 IS NOT NULL AND commit_sha256 REGEXP '^[a-f0-9]{64}$'))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 DELIMITER $$

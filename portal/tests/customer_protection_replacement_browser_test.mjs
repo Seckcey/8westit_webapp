@@ -111,26 +111,35 @@ try {
     await tab.getByRole('alert').filter({hasText:'installation on this computer was started'}).waitFor({state:'visible',timeout:5000});
     assert.ok(await tab.getByRole('status').filter({hasText:'Installation started for the moved protection'}).isVisible());
     assert.equal(await tab.getByRole('button',{name:'Install moved protection'}).count(),0,'a step with its job offers no second INSTALL');
+    // This session's real CSRF token, as the page rendered it: the role and action refusals below must not rest on CSRF.
+    const csrf=await tab.locator('input[name="csrf"]').first().inputValue();
+    assert.match(csrf,/^[a-f0-9]{64}$/,'the page carries the session CSRF token');
     await tab.getByRole('button',{name:'Finish replacement'}).click();
     await tab.getByRole('alert').filter({hasText:'now belongs to this computer'}).waitFor({state:'visible',timeout:5000});
     assert.ok(await tab.getByRole('status').filter({hasText:'Replacement finished.'}).isVisible());
     assert.equal(await tab.locator('form').count(),0,'a finished step offers no action');
     assert.ok(await tab.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'the replacement section fits the viewport');
     await tab.screenshot({path:path.join(shots,'replacement-finished-'+width+'.png'),fullPage:true});
-    // The server refuses a wrong CSRF token, another role and an action of another form.
+    // The server refuses a wrong CSRF token, another role and an action of another form. The role and action cases
+    // carry this session's VALID token, so each is refused by its own check; the accepted control is the same request.
+    const accepted='replacement_propose,replacement_install,replacement_install,replacement_finalize';
+    const finish={csrf,action:'replacement_finalize',step_ref:'6'.repeat(32)};
     for(const [form,headers,label] of [
-      [{csrf:'0'.repeat(64),action:'replacement_finalize',step_ref:'6'.repeat(32)},{},'a wrong CSRF token'],
-      [{csrf:'0'.repeat(64),action:'replacement_finalize',step_ref:'6'.repeat(32)},{'X-Fixture-Role':'viewer'},'a viewer'],
-      [{csrf:'0'.repeat(64),action:'install_computer',step_ref:'6'.repeat(32)},{},'another action'],
+      [{...finish,csrf:'0'.repeat(64)},{},'a wrong CSRF token'],
+      [finish,{'X-Fixture-Role':'viewer'},'a viewer with a valid CSRF token'],
+      [{...finish,action:'install_computer'},{},'another action with a valid CSRF token'],
     ]) {
       assert.equal((await context.request.post(base+'/replacement.php',{form,headers,maxRedirects:0})).status(),403,'refused: '+label);
     }
-    assert.equal(await tab.reload().then(()=>tab.locator('#posts').innerText()),'replacement_propose,replacement_install,replacement_install,replacement_finalize',
-      'only the accepted named actions were recorded');
+    assert.equal(await tab.reload().then(()=>tab.locator('#posts').innerText()),accepted,'the refusals recorded nothing');
+    assert.equal((await context.request.post(base+'/replacement.php',{form:finish,headers:{'X-Fixture-Role':'tech'},maxRedirects:0})).status(),303,
+      'accepted control: the same valid-CSRF request from a technician passes the form check');
+    assert.equal(await tab.reload().then(()=>tab.locator('#posts').innerText()),accepted+',replacement_finalize',
+      'only the accepted named actions were recorded, the control exactly once');
     await context.close();
   }
   assert.deepEqual(errors,[]); assert.doesNotMatch(stderr,/PHP (?:Warning|Fatal error|Deprecated)/);
-  console.log('PASS customer protection replacement browser: blank OLD choice, three named actions, PRG, typed confirmations, CSRF and role refusal at 1440px and 390px; screenshots '+shots);
+  console.log('PASS customer protection replacement browser: blank OLD choice, three named actions, PRG, typed confirmations, CSRF refusal, role and action refusal under a valid session CSRF token, accepted control at 1440px and 390px (synthetic page, not public/bitdefender.php); screenshots '+shots);
 } finally {
   if(browser)await browser.close(); if(server){server.kill();await new Promise(resolve=>server.once('exit',resolve));}
   const actual=await realpath(root); assert.ok(actual.startsWith(parent+path.sep)); await rm(actual,{recursive:true,force:true});

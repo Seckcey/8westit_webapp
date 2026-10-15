@@ -6,15 +6,15 @@ const MP_CPRPM_MIGRATION_ID='customer_protection_replacement_prepares';
 const MP_CPRPM_MIGRATION_REPO_PATH='portal/db/migrations/2026-10-21_customer_protection_replacement_prepares.sql';
 const MP_CPRPM_MIGRATION_START_MARKER='SET NAMES utf8mb4;';
 // The payload begins at its start marker, so the executable section is the whole file.
-const MP_CPRPM_MIGRATION_FULL_SHA256='02a7fed05fbf527007ed6f597ecda3cbf49a8a0c802774c44e61ab540da53369';
-const MP_CPRPM_MIGRATION_EXEC_SHA256='02a7fed05fbf527007ed6f597ecda3cbf49a8a0c802774c44e61ab540da53369';
+const MP_CPRPM_MIGRATION_FULL_SHA256='4186eba7d167a6b41bfe9c8fe9eecf961ea8dfacfe0873632cf3d234796d3c58';
+const MP_CPRPM_MIGRATION_EXEC_SHA256='4186eba7d167a6b41bfe9c8fe9eecf961ea8dfacfe0873632cf3d234796d3c58';
 const MP_CPRPM_MIGRATION_MODE='100644';
-const MP_CPRPM_MIGRATION_SIZE_BYTES=10840;
+const MP_CPRPM_MIGRATION_SIZE_BYTES=11089;
 const MP_CPRPM_MIGRATION_MAX_BYTES=65536;
 // PREDICTED and FLAGGED: hand-written from the payload and the measured conventions of the earlier
 // catalogs, never measured here. The owner measures it on MySQL 8.0.46 S2
 // (MILEPOST_TEST_EXPORT_REPLACEMENT_PREPARES_CATALOG=YES) and replaces bytes and pin if they differ.
-const MP_CPRPM_CATALOG_SHA256='2dc72d37d1f18fd545f29c8576561993c26ef5e982c7a739ccad713e97841acc';
+const MP_CPRPM_CATALOG_SHA256='3b1aa902616b91e91fdb64e38d7ad8fdfb3c41bc2a1118d3afe77983d7ca1ff4';
 const MP_CPRPM_MIGRATION_LOCK='milepost:migration:customer_protection_replacement_prepares';
 const MP_CPRPM_APPLY_CONFIRMATION='APPLY MILEPOST CUSTOMER PROTECTION REPLACEMENT PREPARES MIGRATION';
 const MP_CPRPM_TOOL_SYNC_CONFIRMATION_PREFIX='SYNCED MILEPOST CUSTOMER PROTECTION REPLACEMENT PREPARES TOOLS FOR ';

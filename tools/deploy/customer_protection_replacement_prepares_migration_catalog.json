@@ -881,11 +881,11 @@
             "checks": {
                 "ck_cprse_completion": {
                     "enforced": true,
-                    "clause": "((`event_kind` = _utf8mb4\\'completed\\') = (regexp_like(`allocation_id`,_utf8mb4\\'^[a-f0-9]{32}$\\') and regexp_like(`allocation_revision`,_utf8mb4\\'^[1-9][0-9]{0,19}$\\') and regexp_like(`commit_sha256`,_utf8mb4\\'^[a-f0-9]{64}$\\')))"
+                    "clause": "((`event_kind` = _utf8mb4\\'completed\\') = ((`allocation_id` is not null) and regexp_like(`allocation_id`,_utf8mb4\\'^[a-f0-9]{32}$\\') and (`allocation_revision` is not null) and regexp_like(`allocation_revision`,_utf8mb4\\'^[1-9][0-9]{0,19}$\\') and (`commit_sha256` is not null) and regexp_like(`commit_sha256`,_utf8mb4\\'^[a-f0-9]{64}$\\')))"
                 },
                 "ck_cprse_grant": {
                     "enforced": true,
-                    "clause": "((`event_kind` in (_utf8mb4\\'prepared\\',_utf8mb4\\'job_created\\',_utf8mb4\\'link_prepared\\')) = ((`grant_sha256` is not null) and regexp_like(`old_evidence_revision`,_utf8mb4\\'^[1-9][0-9]{0,19}$\\') and regexp_like(`old_evidence_sha256`,_utf8mb4\\'^[a-f0-9]{64}$\\') and regexp_like(`current_allocation_revision`,_utf8mb4\\'^[1-9][0-9]{0,19}$\\') and (`observed_at` is not null) and (`expires_at` > `observed_at`) and (`expires_at` <= (`observed_at` + 30))))"
+                    "clause": "((`event_kind` in (_utf8mb4\\'prepared\\',_utf8mb4\\'job_created\\',_utf8mb4\\'link_prepared\\')) = ((`grant_sha256` is not null) and (`old_evidence_revision` is not null) and regexp_like(`old_evidence_revision`,_utf8mb4\\'^[1-9][0-9]{0,19}$\\') and (`old_evidence_sha256` is not null) and regexp_like(`old_evidence_sha256`,_utf8mb4\\'^[a-f0-9]{64}$\\') and (`current_allocation_revision` is not null) and regexp_like(`current_allocation_revision`,_utf8mb4\\'^[1-9][0-9]{0,19}$\\') and (`observed_at` is not null) and (`expires_at` is not null) and (`expires_at` > `observed_at`) and (`expires_at` <= (`observed_at` + 30))))"
                 },
                 "ck_cprse_job": {
                     "enforced": true,

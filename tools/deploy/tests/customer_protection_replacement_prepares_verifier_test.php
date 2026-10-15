@@ -14,6 +14,12 @@ prepares_migration_check(cprpm_payload_errors(str_replace('UNIQUE KEY uq_cprh_re
 prepares_migration_check(cprpm_payload_errors(str_replace('expires_at <= observed_at + 30','expires_at <= observed_at + 300',$sql),true)!==[],
     'a longer grant window is refused');
 prepares_migration_check(cprpm_payload_errors(str_replace("MESSAGE_TEXT='Replacement steps are immutable'","MESSAGE_TEXT='mutable'",$sql),true)!==[],'changed guard refused');
+// MySQL accepts a CHECK that is UNKNOWN: every nullable proof term carries its own NOT NULL guard, so a missing proof is FALSE.
+$nullGuards=['AND old_evidence_revision IS NOT NULL '=>'','AND old_evidence_sha256 IS NOT NULL '=>'','AND current_allocation_revision IS NOT NULL '=>'',
+    'AND expires_at IS NOT NULL '=>'','(allocation_id IS NOT NULL AND '=>'(','AND allocation_revision IS NOT NULL '=>'','AND commit_sha256 IS NOT NULL '=>''];
+foreach($nullGuards as $guard=>$without){
+    prepares_migration_check(substr_count($sql,$guard)===1 && cprpm_payload_errors(str_replace($guard,$without,$sql),true)!==[],'a removed NULL guard is refused: '.$guard);
+}
 prepares_migration_check(MP_CPRPM_MIGRATION_EXEC_SHA256===MP_CPRPM_MIGRATION_FULL_SHA256 && str_starts_with($sql,MP_CPRPM_MIGRATION_START_MARKER),
     'the payload starts at its marker, so it is its own executable section');
 prepares_migration_check(!str_contains($sql,'-- ') && substr_count($sql,'/*')===2 && substr_count($sql,'*/')===2,'block comments only');
@@ -46,6 +52,11 @@ prepares_migration_check(str_starts_with($events['columns']['event_kind']['type'
     && isset($events['checks']['ck_cprse_grant'],$events['checks']['ck_cprse_job'],$events['checks']['ck_cprse_completion'])
     && str_contains($events['checks']['ck_cprse_grant']['clause'],'(`observed_at` + 30)'),
     'the closed event vocabulary and the 30 s consumed-grant window pinned');
+foreach(['ck_cprse_grant'=>['grant_sha256','old_evidence_revision','old_evidence_sha256','current_allocation_revision','observed_at','expires_at'],
+    'ck_cprse_completion'=>['allocation_id','allocation_revision','commit_sha256']] as $check=>$columns){
+    foreach($columns as $column)prepares_migration_check(str_contains($events['checks'][$check]['clause'],'(`'.$column.'` is not null)'),
+        'the NULL-total proof guard is pinned: '.$check.' '.$column);
+}
 // Every pinned guard body is exactly the payload's own trigger text: the catalog cannot pin a weaker guard.
 foreach(array_slice($s,2+count(MP_CPRPM_TABLES)) as $statement){
     prepares_migration_check(preg_match('/^CREATE TRIGGER ([a-z_]+) (BEFORE|AFTER) (INSERT|UPDATE|DELETE) ON ([a-z_]+) FOR EACH ROW\s+(.*)$/s',$statement,$m)===1,'guard shape '.$statement);

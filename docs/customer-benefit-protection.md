@@ -135,8 +135,10 @@ commercial order is refused (`commercial_protection_exists`); nothing is written
 ## Replacing a computer (source only, default off)
 One protection unit keeps its ROOT (the original intent, its original allocation key and allocation)
 for life. Its CURRENT leaf is the intent and Gateway allocation holding it now. A replacement moves the
-unit from that leaf to a new computer, without a new unit, allocation, license or purchase, in three
-named staff actions on the new computer's installation page (`bitdefender.php`, admin or technician,
+unit from that leaf to a new computer in three named staff actions. The protection unit, and so the
+capacity it uses, is conserved: no second unit, license or purchase is created. The Gateway does record
+a successor allocation for the same unit when the move finishes, and the old allocation is retained as
+replaced. The three actions are on the new computer's installation page (`bitdefender.php`, admin or technician,
 CSRF-checked; reloading the page does none of them):
 1. **Record replacement** (`replacement_propose`). The customer's owner or administrator has stated
    that the new computer is a different computer. The staff member reviews its package, chooses the
