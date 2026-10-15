@@ -179,7 +179,7 @@ test('R2 cold facts stay open and the pool states FPM process control truthfully
 // checkout FAILS here, never skips), and one more root-only scenario proves real root still refuses the test root.
 // Neither lane proves installed root ownership, ACLs, FPM or the 7200-second operation.
 const COLD_SCENARIOS = ['cold_adapter_full_cycle', 'cold_adapter_inverse_restores_exact',
-  'cold_adapter_inverse_preserves_changed_created_leaf', 'cold_adapter_refusals'];
+  'cold_adapter_inverse_verifies_after_state', 'cold_adapter_refusals'];
 const HARNESS = path.join(REPO_ROOT, 'tools/deploy/tests/run_scenarios.sh');
 const SETPRIV = '/usr/bin/setpriv';
 const NOBODY = 65534;

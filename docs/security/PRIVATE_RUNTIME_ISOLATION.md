@@ -152,10 +152,15 @@ root carrier is ID's `deploy/cold_window.py`, installed by root as `/usr/local/l
   `v2-mp-a0-current-source-inverse-20261015.tar` (19169280 bytes, `e9364bc2…`) and its
   `root-current-source-inverse-v1` sidecar (136513 bytes, `2a9b8133…`; source `a0c709ba…:portal`, tree
   `f8ff7fd2…`, scope `lib public resources cron`). It validates every member, joins each replaced/deleted
-  leaf to the live baseline and records the exact prior owner/group/mode. `cold-inverse` restores exactly
-  those leaves, removes a created leaf only when it is still the applied bytes (otherwise HOLD, preserved), and
-  never rewrites a committed state. The archive covers source only: `tools/deploy/` and host control files
-  outside it need their own exact selected inverse entry or recorded prior absence. The deployed marker is
+  leaf to the live baseline and records the exact prior owner/group/mode. `cold-apply` journals each leaf
+  effect before it goes live (the installed dev/inode before the rename, a deletion before the removal).
+  `cold-inverse` restores a leaf with its exact prior bytes and owner/group/mode, or removes a created leaf, only
+  while it is still exactly that applied after-state: the target bytes, a regular single-link file with the
+  target contract owner/group/mode and the journaled identity, or a deleted leaf still absent. A leaf the apply
+  never reached keeps its verified prior state and is not rewritten. Any other later or foreign change is
+  preserved and HOLDs (status 2). It never rewrites a committed state. The archive covers source only:
+  `tools/deploy/` and host control files outside it need their own exact selected inverse entry or recorded
+  prior absence. The deployed marker is
   `a0`; `ae0` shares the portal tree but is never called deployed from source equality.
 - **Ordinary path.** `milepost-deploy`, `adopt`, migrations and the incident recovery refuse on a host with a
   dedicated Milepost FPM runtime (`8west-php-milepost.service`, `/etc/8west/php/milepost.conf`,

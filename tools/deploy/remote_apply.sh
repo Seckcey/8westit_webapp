@@ -36,9 +36,12 @@
 #   cold-apply   — after the carrier's cold closure: the exact changed leaves with the server-pinned target
 #                  metadata contract; no runtime reload, acceptance probe, state write or lock release.
 #   cold-commit  — after the carrier's acceptance: receipt and atomic state advance.
-#   cold-inverse — the carrier's independent cold inverse: accepted-current-source leaves with their exact prior
-#                  owner/group/mode, created leaves removed only when unchanged, and only the temp siblings this
-#                  operation journaled before creating them. The state is never rewritten.
+#   cold-inverse — the carrier's independent cold inverse: a leaf is restored (accepted current source, exact prior
+#                  owner/group/mode) or removed only while it is still exactly the after-state this operation
+#                  journaled (bytes, regular single-link file, target owner/group/mode, installed identity; a
+#                  deleted leaf still absent); a leaf the apply never reached keeps its verified prior state; any
+#                  other leaf is preserved (HOLD). Only the temp siblings this operation journaled before creating
+#                  them are removed. The state is never rewritten.
 #
 # NEVER edits config.php, enables a flag, runs SQL/migrations, uploads installers, or touches endpoints.
 set -Eeuo pipefail
@@ -257,13 +260,26 @@ cold_gates() { # the ordinary deploy gates, under the carrier's tokens instead o
   [[ "$MP_DISC" -eq 0 ]] || mp_die "cold refused: the live tree drifted from the expected_current baseline ($MP_DISC discrepancies)"
 }
 
+# True when <file> is exactly one regular, single-link leaf with these bytes, owner:group (numeric ids or names) and
+# permission bits and, when given, this physical dev:inode identity, unchanged while it was read.
+cold_leaf_is() { # <file> <sha256> <owner:group> <perms> [dev:inode]
+  local f="$1" seen id links ids names perms
+  [[ -f "$f" && ! -L "$f" ]] || return 1
+  seen="$(stat -c '%d:%i %h %u:%g %U:%G %a %s %Z' -- "$f")" || return 1
+  read -r id links ids names perms _ <<<"$seen"
+  [[ "$links" == 1 && ( "$ids" == "$3" || "$names" == "$3" ) && "$perms" == "$4" && ( -z "${5:-}" || "$id" == "$5" ) ]] \
+    && [[ "$(mp_sha256 "$f")" == "$2" && "$(stat -c '%d:%i %h %u:%g %U:%G %a %s %Z' -- "$f")" == "$seen" ]]
+}
+
 cold_phase() {
   local plan="$COLD_WINDOW_SLOT/plan.tsv" inverse="$COLD_WINDOW_SLOT/inverse.tsv" prepared="$COLD_WINDOW_SLOT/prepare.env"
   local applied="$COLD_WINDOW_SLOT/apply.done" dirs="$COLD_WINDOW_SLOT/created-dirs.list"
   # Every temp sibling a cold phase creates is journaled here (portal-relative) BEFORE it exists, so the inverse
-  # removes exactly those and never a foreign or unknown *.mp-tmp.* leaf.
+  # removes exactly those and never a foreign or unknown *.mp-tmp.* leaf. Each leaf effect is journaled here too,
+  # BEFORE the rename or removal that makes it live: "leaf<TAB>path<TAB>dev:inode|deleted" from the apply and
+  # "inverse<TAB>path<TAB>dev:inode|removed" from the inverse. A leaf without a record was never reached.
   local temps="$COLD_WINDOW_SLOT/op-temps.list"
-  local path sha size mode live op uid gid perms dperms cfg src rc=0 d t
+  local path sha size mode live op uid gid perms dperms cfg src rc=0 d t ident last kind recorded state target
   case "$MODE" in
     cold-prepare)
       [[ ! -e "$plan" ]] || mp_die "cold prepare already ran for this operation; it is never replayed"
@@ -320,6 +336,8 @@ cold_phase() {
         printf '%s\n' "$path.mp-tmp.$$" >> "$temps" || mp_die "cold temp journal could not be written for $path"
         install -o "$MP_COLD_CODE_OWNER" -g "$MP_COLD_CODE_GROUP" -m "0$perms" -- "$FILES/$path" "$CUR_TMP" \
           || mp_die "cold install failed for $path"
+        ident="$(stat -c '%d:%i' -- "$CUR_TMP")" || mp_die "cold install identity unreadable for $path"
+        printf 'leaf\t%s\t%s\n' "$path" "$ident" >> "$temps" || mp_die "cold leaf journal could not be written for $path"
         mv -f -- "$CUR_TMP" "$live" || mp_die "cold rename-into-place failed for $path"
         CUR_TMP=""
         [[ "$(mp_sha256 "$live")" == "$sha" ]] || mp_die "cold post-write sha mismatch for $path"
@@ -328,6 +346,7 @@ cold_phase() {
       done < "$CHANGED"
       while IFS= read -r path; do
         [[ -n "$path" ]] || continue
+        printf 'leaf\t%s\tdeleted\n' "$path" >> "$temps" || mp_die "cold leaf journal could not be written for $path"
         rm -f -- "$MP_PORTAL_ROOT/$path" || mp_die "cold deletion failed for $path"
       done < "$DELETIONS"
       [[ "$(mp_sha256 "$CONFIG_PHP")" == "$cfg" ]] || mp_die "config.php changed during cold apply"
@@ -377,6 +396,40 @@ cold_phase() {
       fi
       while IFS=$'\t' read -r op path sha uid gid mode; do
         live="$MP_PORTAL_ROOT/$path"
+        # The leaf's last record decides: none (never reached: only its exact prior state is accepted, and it is left
+        # as it is), the apply's after-state (exactly the installed target, or a deleted leaf still absent) or this
+        # inverse's own earlier effect. Anything else is a later or foreign change and is preserved (HOLD).
+        last="$(LEAF="$path" awk -F'\t' '($1 == "leaf" || $1 == "inverse") && $2 == ENVIRON["LEAF"] { r = $1 "\t" $3 }
+          END { print r }' "$temps" 2>/dev/null || true)"
+        kind="${last%%$'\t'*}"; recorded="${last#*$'\t'}"
+        state=held
+        case "$op:$kind" in
+          restore:)
+            if cold_leaf_is "$live" "$sha" "$uid:$gid" "${mode#0}"; then state=done; fi ;;
+          remove:)
+            if [[ ! -e "$live" && ! -L "$live" ]]; then state=done; fi ;;
+          restore:inverse)
+            if cold_leaf_is "$live" "$sha" "$uid:$gid" "${mode#0}" "$recorded"; then state=done; fi ;;
+          remove:inverse)
+            if [[ "$recorded" == removed && ! -e "$live" && ! -L "$live" ]]; then state=done; fi ;;
+          restore:leaf|remove:leaf)
+            if [[ "$recorded" == deleted ]]; then
+              if [[ "$op" == restore && ! -e "$live" && ! -L "$live" ]]; then state=applied; fi
+            else
+              target="$(LEAF="$path" awk -F'\t' '$1 == ENVIRON["LEAF"] { print $2 " " $4; exit }' "$CHANGED")"
+              if [[ "$recorded" =~ ^[0-9]+:[0-9]+$ && -n "$target" ]] \
+                 && cold_leaf_is "$live" "${target% *}" "$MP_COLD_CODE_OWNER:$MP_COLD_CODE_GROUP" \
+                      "$(mp_contract_file_perms "$MP_COLD_TARGET_CONTRACT" "${target#* }")" "$recorded"; then
+                state=applied
+              fi
+            fi ;;
+        esac
+        case "$state" in
+          done) continue ;;
+          held)
+            mp_err "leaf $path is not this operation's applied after-state or its untouched prior state; it is preserved for the owner"
+            rc=2; continue ;;
+        esac
         if [[ "$op" == restore ]]; then
           src="$COLD_WINDOW_SLOT/recovery/$path"
           [[ -f "$src" && ! -L "$src" && "$(mp_sha256 "$src")" == "$sha" ]] || mp_die "accepted-source leaf $path is missing or changed"
@@ -384,17 +437,15 @@ cold_phase() {
           CUR_TMP="$live.mp-tmp.$$"
           printf '%s\n' "$path.mp-tmp.$$" >> "$temps" || mp_die "cold temp journal could not be written for $path"
           install -o "$uid" -g "$gid" -m "$mode" -- "$src" "$CUR_TMP" || mp_die "cold inverse install failed for $path"
+          ident="$(stat -c '%d:%i' -- "$CUR_TMP")" || mp_die "cold inverse identity unreadable for $path"
+          printf 'inverse\t%s\t%s\n' "$path" "$ident" >> "$temps" || mp_die "cold leaf journal could not be written for $path"
           mv -f -- "$CUR_TMP" "$live" || mp_die "cold inverse rename failed for $path"
           CUR_TMP=""
           [[ "$(mp_sha256 "$live")" == "$sha" && "$(stat -c '%u:%g' -- "$live")" == "$uid:$gid" \
              && "$(mp_file_mode "$live")" == "${mode#0}" ]] || mp_die "cold inverse did not restore $path exactly"
-        elif [[ -e "$live" || -L "$live" ]]; then
-          if [[ -f "$live" && ! -L "$live" && "$(mp_sha256 "$live")" == "$sha" ]]; then
-            rm -f -- "$live" || mp_die "cold inverse could not remove created $path"
-          else
-            mp_err "created leaf $path changed after apply; it is preserved for the owner"
-            rc=2
-          fi
+        else
+          printf 'inverse\t%s\tremoved\n' "$path" >> "$temps" || mp_die "cold leaf journal could not be written for $path"
+          rm -f -- "$live" || mp_die "cold inverse could not remove created $path"
         fi
       done < "$inverse"
       # Only the temp siblings this operation journaled, and only as safe regular files inside the portal root
@@ -402,7 +453,7 @@ cold_phase() {
       if [[ -e "$temps" || -L "$temps" ]]; then
         [[ -f "$temps" && ! -L "$temps" ]] || mp_die "the cold temp journal is not a regular file"
         while IFS= read -r t; do
-          [[ -n "$t" ]] || continue
+          [[ -n "$t" && "$t" != *$'\t'* ]] || continue   # a leaf record, never a temp path
           [[ -e "$MP_PORTAL_ROOT/$t" || -L "$MP_PORTAL_ROOT/$t" ]] || continue
           if live="$(mp_safe_live_target "$MP_PORTAL_ROOT" "$t" 2>/dev/null)" && [[ -f "$live" && ! -L "$live" ]]; then
             rm -f -- "$live" || mp_die "cold inverse could not remove its own temp $t"

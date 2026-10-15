@@ -106,8 +106,13 @@ hot graceful reload for recovery. R2 selects instead:
 - **Independent cold inverse.** Inverse is the preselected explicit branch only:
   before the 90-minute gate, the new runtime is first re-selected into
   maintenance and its own captured generation retired and closed; then the
-  exact source leaves and selected entries are reversed with before/after
-  conditions, and the previous runtime starts cold. There is no automatic
+  source leaves and selected entries are reversed, and the previous runtime
+  starts cold. A Milepost source leaf is restored or removed only while it is
+  still exactly the after-state this operation journaled (bytes, a regular
+  single-link file, the target owner/group/mode and the installed identity; a
+  deleted leaf still absent). A leaf the apply never reached keeps its verified
+  prior state and is not rewritten. Any other later or foreign change is
+  preserved as a HOLD, never overwritten or removed. There is no automatic
   rollback under a running new generation and no hot graceful-reload recovery.
 - **Monotonic cache truth survives.** Inverse never resets the v2 revocation
   latch, rewinds a cache to an older snapshot, deletes `/var/cache/8west/<app>`

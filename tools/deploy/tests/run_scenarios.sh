@@ -461,6 +461,9 @@ case "$SCEN" in
     cold apply >/dev/null 2>&1 || fail "apply failed"
     grep -qE '^public/b\.php\.mp-tmp\.[0-9]+$' "$COLD_SLOT/op-temps.list" \
       || fail "cold apply did not journal its temp sibling before creating it"
+    grep -qxF "leaf"$'\t'"public/b.php"$'\t'"$(stat -c %d:%i "$LIVE/public/b.php")" "$COLD_SLOT/op-temps.list" \
+      || fail "cold apply did not journal the installed identity of the replaced leaf"
+    grep -qxF "leaf"$'\t'"cron/d.php"$'\t'"deleted" "$COLD_SLOT/op-temps.list" || fail "cold apply did not journal its deletion"
     printf 'data written by the candidate runtime\n' > "$LIVE/resources/new-data.txt"
     # An operation temp an interrupted install would leave (journaled), and foreign/unknown temps it never created:
     # beside an operation leaf (another pid), in a data area and in the config area.
@@ -484,15 +487,66 @@ case "$SCEN" in
     [[ "$(sha256sum "$LIVE/config/config.php" | awk '{print $1}')" == "$cfg_before" ]] || fail "config changed"
     pass ;;
 
-  cold_adapter_inverse_preserves_changed_created_leaf)
+  cold_adapter_inverse_verifies_after_state)
+    # The inverse acts on a leaf only while it is exactly this operation's journaled after-state (or its own earlier
+    # effect). A leaf the apply never reached keeps its verified prior state and is not rewritten. Any later or
+    # foreign change is preserved as a HOLD (2), and the other leaves are still inverted exactly. One fixture, reset
+    # in place for each case.
     cold_setup; cold_requires_linux
-    cold prepare >/dev/null 2>&1 || fail "prepare failed"; cold_carrier_join
-    cold apply >/dev/null 2>&1 || fail "apply failed"
-    printf '// later owner edit\n' >> "$LIVE/public/e.php"
-    if out="$(cold inverse 2>&1)"; then fail "inverse claimed success over a changed created leaf: $out"; else rc=$?; fi
-    [[ "$rc" -eq 2 ]] || fail "expected HOLD status 2, got $rc: $out"
-    grep -q 'later owner edit' "$LIVE/public/e.php" || fail "a changed created leaf was deleted"
-    grep -q MODIFIED "$LIVE/public/b.php" && fail "the replaced leaf was not restored"
+    for change in not-started partial-unreached rerun hold-partial-delete hold-unreached-mode hold-unreached-foreign \
+        hold-created-bytes hold-created-mode hold-replaced-prior-bytes hold-replaced-mode hold-replaced-identity \
+        hold-replaced-link hold-replaced-type hold-deleted-recreated; do
+      populate_live_from "$C0"; printf '%s\n' "$C0" > "$STATE"
+      remove_approved_temp_tree "$COLD_SLOT" || fail "$change: could not reset the cold slot"
+      mkdir -m 0700 "$COLD_SLOT"; cp "$O/milepost-release.tar.gz" "$COLD_SLOT/artifact"
+      cold prepare >/dev/null 2>&1 || fail "$change: prepare failed"; cold_carrier_join
+      prior_b="$(sha256sum "$COLD_SLOT/recovery/public/b.php" | awk '{print $1}')"
+      case "$change" in
+        not-started|hold-unreached-*) ;;
+        partial-unreached)   # the first install fails: no leaf is reached
+          chmod 0555 "$LIVE/public"; cold apply >/dev/null 2>&1 && fail "$change: apply did not fail"; chmod 0755 "$LIVE/public" ;;
+        hold-partial-delete) # both installs land, the journaled deletion does not: no after-proof for cron/d.php
+          chmod 0555 "$LIVE/cron"; cold apply >/dev/null 2>&1 && fail "$change: apply did not fail"; chmod 0755 "$LIVE/cron" ;;
+        *) cold apply >/dev/null 2>&1 || fail "$change: apply failed" ;;
+      esac
+      leaf=""
+      case "$change" in
+        rerun) out="$(cold inverse 2>&1)" || fail "$change: the first inverse failed: $out" ;;
+        hold-partial-delete) leaf=cron/d.php ;;
+        hold-unreached-mode) leaf=public/b.php; chmod 0600 "$LIVE/$leaf" ;;
+        hold-unreached-foreign) leaf=public/e.php; printf 'foreign\n' > "$LIVE/$leaf" ;;
+        hold-created-bytes) leaf=public/e.php; printf '// later owner edit\n' >> "$LIVE/$leaf" ;;
+        hold-created-mode) leaf=public/e.php; chmod 0600 "$LIVE/$leaf" ;;
+        hold-replaced-prior-bytes) leaf=public/b.php; cat -- "$COLD_SLOT/recovery/$leaf" > "$LIVE/$leaf" ;;
+        hold-replaced-mode) leaf=public/b.php; chmod 0600 "$LIVE/$leaf" ;;
+        hold-replaced-identity) leaf=public/b.php; cp -p -- "$LIVE/$leaf" "$LIVE/$leaf.owner"; mv -f -- "$LIVE/$leaf.owner" "$LIVE/$leaf" ;;
+        hold-replaced-link) leaf=public/b.php; ln -- "$LIVE/$leaf" "$LIVE/resources/b.link" ;;
+        hold-replaced-type) leaf=public/b.php; rm -f -- "$LIVE/$leaf"; mkdir -- "$LIVE/$leaf" ;;
+        hold-deleted-recreated) leaf=cron/d.php; printf '<?php\n// recreated by the owner\n' > "$LIVE/$leaf" ;;
+      esac
+      kept="$(stat -c '%i' "$LIVE/public/b.php" "$LIVE/cron/d.php" 2>/dev/null)"
+      [[ -z "$leaf" ]] || later="$(stat -c '%F %i %h %a' -- "$LIVE/$leaf"; cat -- "$LIVE/$leaf" 2>/dev/null)"
+      out="$(cold inverse 2>&1)"; rc=$?
+      if [[ -z "$leaf" ]]; then
+        [[ "$rc" -eq 0 ]] || fail "$change: expected an exact inverse, got $rc: $out"
+        [[ "$change" == rerun || "$change" == not-started || "$change" == partial-unreached ]] || fail "unknown case $change"
+        [[ "$(stat -c '%i' "$LIVE/public/b.php" "$LIVE/cron/d.php" 2>/dev/null)" == "$kept" ]] \
+          || fail "$change: an untouched or already inverted leaf was rewritten"
+      else
+        [[ "$rc" -eq 2 ]] || fail "$change: expected HOLD status 2, got $rc: $out"
+        echo "$out" | grep -qF "leaf $leaf is not this operation's applied after-state" || fail "$change: $leaf not named: $out"
+        [[ "$(stat -c '%F %i %h %a' -- "$LIVE/$leaf"; cat -- "$LIVE/$leaf" 2>/dev/null)" == "$later" ]] \
+          || fail "$change: the later state of $leaf was not preserved exactly"
+      fi
+      if [[ "$leaf" != public/b.php ]]; then
+        [[ "$(sha256sum "$LIVE/public/b.php" | awk '{print $1}'):$(stat -c %a "$LIVE/public/b.php")" == "$prior_b:644" ]] \
+          || fail "$change: the replaced leaf is not exactly its prior state"
+      fi
+      [[ "$leaf" == public/e.php || ! -e "$LIVE/public/e.php" ]] || fail "$change: the created leaf survived"
+      [[ "$leaf" == cron/d.php ]] || [[ -f "$LIVE/cron/d.php" && "$(stat -c %a "$LIVE/cron/d.php")" == 644 ]] \
+        || fail "$change: the deleted leaf is not exactly its prior state"
+      [[ "$(cat "$STATE")" == "$C0" ]] || fail "$change: the inverse touched the state"
+    done
     pass ;;
 
   cold_adapter_refusals)
