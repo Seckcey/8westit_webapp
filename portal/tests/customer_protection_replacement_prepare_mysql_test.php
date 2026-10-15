@@ -264,10 +264,10 @@ check($level==='ok' && $stepC['predecessor_step_id']===$stepB['step_id'] && $ste
     'the second step moves the unit from B with the root unchanged');
 [$level]=$propose($agentC,(string)$agentA['id']);
 check($level==='err' && $count('customer_protection_replacement_steps')===2,'a computer that no longer holds the current leaf has nothing to move');
-[$level]=$propose($agentD,(string)$agentB['id']);
+[$level,$message]=$propose($agentD,(string)$agentB['id']);
 $stepD=$latestStep($agentD);
 check($level==='ok' && mp_cprp_state(mp_cprp_events($p,$stepC['step_id']))==='withdrawn' && mp_cprp_head($p,(string)$rootA['protection_resource_id'])['pending_step_id']===$stepD['step_id'],
-    'a newer proposal withdraws the job-less pending step');
+    'a newer proposal withdraws the job-less pending step: '.$message);
 [$level]=mp_cprp_handle_install($p,$agentC,['id'=>1],$stepC['step_id'],$transport);
 check($level==='err' && $jobs($agentC)===0,'a withdrawn step is never installed');
 [$level]=mp_cprp_handle_install($p,$agentD,['id'=>1],$stepD['step_id'],$transport);
