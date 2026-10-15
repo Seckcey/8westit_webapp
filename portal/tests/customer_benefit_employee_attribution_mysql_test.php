@@ -169,14 +169,54 @@ function cbea_finish(array $child): array
     if (proc_close($proc) !== 0 || $err !== '') throw new RuntimeException('fixture process failed: ' . substr($err . $out, 0, 500));
     return $out === '' ? [] : json_decode(trim($out), true, 32, JSON_THROW_ON_ERROR);
 }
-/** Observed through an independent connection: some transaction is blocked on a row lock. */
-function cbea_waiting(PDO $observer): bool
+/** Deterministic readiness, then the exact contention, observed through an independent connection. The status child
+    first reports its own CONNECTION_ID(); then EVERY lock wait in this schema must be that connection's WAITING record
+    lock on a tenants row, blocked by the same row's lock GRANTED to the writer's connection (A166). An unrelated wait
+    is never accepted, and the deadline only bounds the polling. On no observation the rest is a diagnostic only. */
+function cbea_waiting(PDO $observer, string $schema, int $writer, array $child): array
 {
-    for ($i = 0; $i < 200; $i++) {
-        if ((int)$observer->query("SELECT COUNT(*) FROM information_schema.INNODB_TRX WHERE trx_state = 'LOCK WAIT'")->fetchColumn() > 0) return true;
-        usleep(50000);
+    $seen = ['exact' => false, 'writer' => $writer, 'waiter' => null, 'ready' => null, 'waits' => [], 'running' => true];
+    try {
+        $seen['ready'] = fgets($child[1][1]);
+        if (!is_string($seen['ready']) || preg_match('/^connection ([1-9][0-9]*)\n$/D', $seen['ready'], $m) !== 1 || (int)$m[1] === $writer) return $seen;
+        $seen['waiter'] = (int)$m[1];
+        $waits = $observer->prepare('SELECT waiter.PROCESSLIST_ID AS waiter, holder.PROCESSLIST_ID AS holder, requested.OBJECT_SCHEMA AS requested_schema,
+            requested.OBJECT_NAME AS requested_table, requested.LOCK_TYPE AS requested_type, requested.LOCK_STATUS AS requested_status,
+            requested.LOCK_DATA AS requested_row, granted.OBJECT_SCHEMA AS granted_schema, granted.OBJECT_NAME AS granted_table,
+            granted.LOCK_STATUS AS granted_status, granted.LOCK_DATA AS granted_row
+            FROM performance_schema.data_lock_waits w
+            JOIN performance_schema.data_locks requested ON requested.ENGINE_LOCK_ID = w.REQUESTING_ENGINE_LOCK_ID
+            JOIN performance_schema.data_locks granted ON granted.ENGINE_LOCK_ID = w.BLOCKING_ENGINE_LOCK_ID
+            LEFT JOIN performance_schema.threads waiter ON waiter.THREAD_ID = w.REQUESTING_THREAD_ID
+            LEFT JOIN performance_schema.threads holder ON holder.THREAD_ID = w.BLOCKING_THREAD_ID
+            WHERE requested.OBJECT_SCHEMA = ? OR granted.OBJECT_SCHEMA = ?');
+        $deadline = microtime(true) + 10;
+        do {
+            $waits->execute([$schema, $schema]);
+            $seen['waits'] = $waits->fetchAll();
+            $exact = $seen['waits'] !== [];
+            foreach ($seen['waits'] as $w) {
+                $exact = $exact && (int)$w['waiter'] === $seen['waiter'] && (int)$w['holder'] === $writer
+                    && $w['requested_schema'] === $schema && $w['granted_schema'] === $schema && $w['requested_table'] === 'tenants'
+                    && $w['granted_table'] === 'tenants' && $w['requested_type'] === 'RECORD' && $w['requested_status'] === 'WAITING'
+                    && $w['granted_status'] === 'GRANTED' && $w['requested_row'] !== null && $w['requested_row'] === $w['granted_row'];
+            }
+            if ($exact) return ['exact' => true] + $seen;
+            $process = proc_get_status($child[0]);
+            $seen['running'] = $process['running'] ? true : $process['exitcode'];
+            if (!$process['running']) break;
+            usleep(20000);
+        } while (microtime(true) < $deadline);
+        $threads = $observer->prepare('SELECT PROCESSLIST_ID, PROCESSLIST_STATE, PROCESSLIST_INFO FROM performance_schema.threads WHERE PROCESSLIST_ID IN (?, ?)');
+        $threads->execute([$seen['waiter'], $writer]);
+        $seen['threads'] = $threads->fetchAll();
+        $trx = $observer->prepare('SELECT trx_mysql_thread_id, trx_state FROM information_schema.INNODB_TRX WHERE trx_mysql_thread_id IN (?, ?)');
+        $trx->execute([$seen['waiter'], $writer]);
+        $seen['innodb_trx'] = $trx->fetchAll();
+    } catch (Throwable $e) {
+        $seen['error'] = $e->getMessage();
     }
-    return false;
+    return $seen;
 }
 
 // 1. The protected migration: the exact benefit ledger first, then pristine S0, partial DDL, lock, S2, replay and drift.
@@ -291,6 +331,11 @@ if ($a['mode'] === 'hold') {
     exit(0);
 }
 $config = mp_cp_config(cfg('customer_portal'));
+if ($a['mode'] === 'status') {
+    // Readiness for the observer: this child's own connection, reported before its first lock.
+    echo 'connection ' . db()->query('SELECT CONNECTION_ID()')->fetchColumn() . "\n";
+    fflush(STDOUT);
+}
 try {
     $result = $a['mode'] === 'status' ? mp_cbea_status(db(), $config, $a['scope'], $a['input'])
         : mp_cbea_request(db(), $config, $a['scope'], $a['input'], time(),
@@ -505,23 +550,32 @@ cbea_finish($holder);
 $p->exec('UPDATE agents SET client_id = 10 WHERE id = 306');
 
 // 11. The status readback waits for an in-flight first write: commit gives its receipt, rollback gives absence.
+//     The wait is observed by identity: the status child's own connection against the writer's ($p) connection.
+$writer = (int)$p->query('SELECT CONNECTION_ID()')->fetchColumn();
 $hInput = $five(310, str_repeat('5', 32), $pick(310, 42));
-$waiter = null; $observed = false;
-$receiptH = $request($hInput, [], static function () use (&$waiter, &$observed, $runner, $scope, $hInput, $other): void {
+$waiter = null; $observed = ['exact' => false];
+$receiptH = $request($hInput, [], static function () use (&$waiter, &$observed, $runner, $scope, $hInput, $other, $schema, $writer): void {
     $waiter = cbea_spawn($runner, ['mode' => 'status', 'scope' => $scope, 'input' => $hInput]);
-    $observed = cbea_waiting($other);
+    $observed = cbea_waiting($other, $schema, $writer, $waiter);
 });
-cbea_check($observed && cbea_finish($waiter) === ['ok' => true, 'result' => $receiptH] && $receiptH['state'] === 'recorded',
+cbea_check($observed['exact'], 'the status child alone waits on a tenant row lock granted to the in-flight writer before its commit: '
+    . json_encode($observed, JSON_INVALID_UTF8_SUBSTITUTE | JSON_PARTIAL_OUTPUT_ON_ERROR));
+cbea_check($observed['exact'] && cbea_finish($waiter) === ['ok' => true, 'result' => $receiptH] && $receiptH['state'] === 'recorded',
     'a readback observed waiting on the in-flight first write returns exactly its receipt after the commit');
 $iInput = $five(311, str_repeat('6', 32), $pick(311, 43));
 $before = $effects();
-$waiter = null; $observed = false;
-cbea_check(cbea_denied(fn() => $request($iInput, [], static function () use (&$waiter, &$observed, $runner, $scope, $iInput, $other): void {
+$waiter = null; $observed = ['exact' => false];
+// Bound here, not inside the arrow function below: an arrow function captures by value, so a closure created inside
+// it would bind its own copies and never hand the child or the observation back to this scope.
+$failAfterWrites = static function () use (&$waiter, &$observed, $runner, $scope, $iInput, $other, $schema, $writer): void {
     $waiter = cbea_spawn($runner, ['mode' => 'status', 'scope' => $scope, 'input' => $iInput]);
-    $observed = cbea_waiting($other);
+    $observed = cbea_waiting($other, $schema, $writer, $waiter);
     throw new RuntimeException('synthetic failure after every write');
-})), 'the first write fails after all of its writes');
-cbea_check($observed && cbea_finish($waiter) === ['ok' => true, 'result' => ['reference' => null, 'computer' => 'new_computer', 'state' => 'absent']]
+};
+cbea_check(cbea_denied(fn() => $request($iInput, [], $failAfterWrites)), 'the first write fails after all of its writes');
+cbea_check($observed['exact'], 'the status child alone waits on a tenant row lock granted to the in-flight writer before its rollback: '
+    . json_encode($observed, JSON_INVALID_UTF8_SUBSTITUTE | JSON_PARTIAL_OUTPUT_ON_ERROR));
+cbea_check($observed['exact'] && cbea_finish($waiter) === ['ok' => true, 'result' => ['reference' => null, 'computer' => 'new_computer', 'state' => 'absent']]
     && $effects() === $before, 'a readback observed waiting on it proves authoritative absence after the rollback; nothing was written');
 
 // 12. Independent processes contend on one first write: one attribution and one receipt, or one winner and a conflict.
