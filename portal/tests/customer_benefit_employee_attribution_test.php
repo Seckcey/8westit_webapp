@@ -94,12 +94,15 @@ foreach (['the customer portal secret' => ['customer_portal' => ['secret' => $g]
     'a Security Gateway secret' => ['security_gateway' => ['deploy_hmac_secret' => $g]],
     'the order Gateway secret' => ['customer_security_orders' => ['gateway' => ['secret' => $g]]],
     'the order Coastmark secret' => ['customer_security_orders' => ['coastmark' => ['secret' => $g]]],
+    'the order physical sidecar secret' => ['customer_security_orders' => ['physical_binding' => ['secret' => $g]]],
     'a hex prior that decodes to the new literal' => ['customer_protection' => ['gateway' => ['secret' => bin2hex(bin2hex($g))]] + $saved['customer_protection']],
 ] as $name => $change) {
     $CONFIG = array_replace($saved, $change, ['customer_member_selection' => $reader]);
     attribution_refused(fn() => mp_cbea_config(), 'employee_selection_unavailable', 503, 'equal key bytes under another literal are refused: ' . $name);
 }
 foreach (['a distinct new key beside a raw g prior' => [['customer_protection' => ['gateway' => ['secret' => $g]] + $saved['customer_protection']],
+        str_repeat('68', 32), str_repeat('h', 32)],
+    'a distinct new key beside a raw g physical sidecar secret' => [['customer_security_orders' => ['physical_binding' => ['secret' => $g]]],
         str_repeat('68', 32), str_repeat('h', 32)],
     'a raw G prior (other bytes) beside the hex of g' => [['customer_protection' => ['gateway' => ['secret' => str_repeat('G', 32)]] + $saved['customer_protection']],
         bin2hex($g), $g]] as $name => [$change, $hex, $bytes]) {

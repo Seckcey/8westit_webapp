@@ -95,7 +95,8 @@ function mp_cbea_config(?array $raw = null): array
         if (str_contains((string)$name, 'secret') && is_string($value)) $prior[] = $value;
     }
     $orders = (array)cfg('customer_security_orders', []);
-    foreach (['gateway', 'coastmark'] as $service) $prior[] = (string)(((array)($orders[$service] ?? []))['secret'] ?? '');
+    // physical_binding is the order physical sidecar's existing raw HMAC key (mp_cso_physical_config).
+    foreach (['gateway', 'coastmark', 'physical_binding'] as $service) $prior[] = (string)(((array)($orders[$service] ?? []))['secret'] ?? '');
     $key = (string)hex2bin($secret);
     foreach ($prior as $value) {
         if ($value === '') continue;
