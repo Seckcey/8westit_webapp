@@ -256,7 +256,7 @@ check($level==='ok' && $count('customer_protection_replacement_heads')===2,'fini
 
 // 8. A → B → C: the next transfer moves the SAME unit from its current leaf; a job-less pending step is withdrawn.
 $gw['commit']=null;
-$agentC=$device(); $agentD=$device();
+$agentC=$device();
 [$level]=$propose($agentC,(string)$agentB['id']);
 $stepC=$latestStep($agentC);
 check($level==='ok' && $stepC['predecessor_step_id']===$stepB['step_id'] && $stepC['from_intent_id']===$newB['intent_id']
@@ -264,6 +264,7 @@ check($level==='ok' && $stepC['predecessor_step_id']===$stepB['step_id'] && $ste
     'the second step moves the unit from B with the root unchanged');
 [$level]=$propose($agentC,(string)$agentA['id']);
 check($level==='err' && $count('customer_protection_replacement_steps')===2,'a computer that no longer holds the current leaf has nothing to move');
+$agentD=$device();
 [$level,$message]=$propose($agentD,(string)$agentB['id']);
 $stepD=$latestStep($agentD);
 check($level==='ok' && mp_cprp_state(mp_cprp_events($p,$stepC['step_id']))==='withdrawn' && mp_cprp_head($p,(string)$rootA['protection_resource_id'])['pending_step_id']===$stepD['step_id'],
