@@ -673,9 +673,10 @@ jobs:
     needs: scope
     if: ${{ needs.scope.outputs.portal == 'true' }}
     runs-on: ubuntu-24.04
-    # The protected migration suites exceed ten minutes on hosted MySQL.
+    # The protected migration suites exceed ten minutes on hosted MySQL. CI run 38664019450 was cancelled at the
+    # previous 15-minute limit while its isolation assertions were still passing.
     # This bounds the complete job; individual lifecycle deadlines are unchanged.
-    timeout-minutes: 15
+    timeout-minutes: 30
     services:
       mysql:
         image: mirror.gcr.io/library/mysql:8.0.46@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b

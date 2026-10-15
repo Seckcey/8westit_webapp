@@ -81,7 +81,8 @@ function mp_cso_config(?array $raw=null): array
 const MP_CSO_PHYSICAL_CONTRACT = 'milepost-commercial-physical-sidecar-v1';
 
 /** The separately authenticated physical sidecar channel. OFF (null) unless explicitly enabled;
- * its key must differ from the commercial Gateway, Coastmark, portal and staff secrets. */
+ * its key must differ from the commercial Gateway, Coastmark, portal and staff secrets, and from the
+ * benefit bridge, benefit Gateway and member-selector keys as the actual bytes each channel uses. */
 function mp_cso_physical_config(array $config,?array $raw=null): ?array
 {
     $raw ??= (array)(cfg('customer_security_orders',[])['physical_binding']??[]);
@@ -93,6 +94,15 @@ function mp_cso_physical_config(array $config,?array $raw=null): ?array
     $prior=[cfg('customer_portal',[])['secret']??''];
     foreach ((array)cfg('security_gateway',[]) as $key=>$value) if (str_contains((string)$key,'secret') && is_string($value)) $prior[]=$value;
     foreach ($prior as $old) if ($old!=='' && hash_equals($old,$secret)) mp_cso_fail('orders_unavailable',503);
+    // This raw key against the configured benefit and selector material: the benefit Gateway keys with its raw
+    // literal; the bridge and the selector key with their hex decoding, so their literals and decoded bytes count.
+    $protection=(array)cfg('customer_protection',[]);
+    $benefit=[(string)(((array)($protection['gateway']??[]))['secret']??'')];
+    foreach ([(string)($protection['bridge_key']??''),(string)(((array)cfg('customer_member_selection',[]))['hmac_secret']??'')] as $hex) {
+        $benefit[]=$hex;
+        if (preg_match('/^[a-f0-9]{64}$/D',$hex)===1) $benefit[]=(string)hex2bin($hex);
+    }
+    foreach ($benefit as $old) if ($old!=='' && hash_equals($old,$secret)) mp_cso_fail('orders_unavailable',503);
     return ['origin'=>$config['gateway']['origin'],'key_id'=>$keyId,'secret'=>$secret];
 }
 

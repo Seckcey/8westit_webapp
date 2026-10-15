@@ -102,6 +102,45 @@ benefit_refused(fn() => mp_cbp_config(['enabled' => true, 'bridge_key' => str_re
 benefit_refused(fn() => mp_cbp_config(['enabled' => false, 'bridge_key' => MP_CBP_FIXTURE_KEY]), 'protection_unavailable', 'the public P3 key is never a configured key');
 benefit_refused(fn() => mp_cbp_config(['enabled' => false, 'gateway' => ['origin' => 'http://gateway.example.invalid', 'key_id' => 'k', 'secret' => str_repeat('g', 40)]]),
     'protection_unavailable', 'a non-https Gateway identity is refused');
+// The actual key bytes per channel (A175). PUBLIC derived fixture: the bridge keys with its hex decoding and every
+// other channel with its raw literal, so a bridge '67' x 32 and a raw 'g' x 32 are one HMAC key under two literals.
+$rawG = str_repeat('g', 32);
+$bridgeG = ['enabled' => false, 'bridge_key' => bin2hex($rawG)];
+$ownGateway = static fn(string $secret): array => ['origin' => 'https://gateway.example.invalid', 'key_id' => 'milepost-customer-allocations', 'secret' => $secret];
+benefit_check(bin2hex($rawG) === str_repeat('67', 32) && mp_cbp_config($bridgeG)['bridge_key'] === $rawG && !hash_equals($rawG, bin2hex($rawG)),
+    'the public fixture: the bridge 67 x 32 keys with the 32 g bytes while the literals differ');
+$saved = $CONFIG;
+foreach (['the reader secret' => [['security_gateway' => ['hmac_secret' => $rawG]], $bridgeG],
+    'the reader secret, with admission on' => [['security_gateway' => ['hmac_secret' => $rawG]], ['enabled' => true, 'gateway' => $ownGateway(str_repeat('h', 40))] + $bridgeG],
+    'the order physical sidecar secret' => [['customer_security_orders' => ['physical_binding' => ['secret' => $rawG]]], $bridgeG],
+    'the commercial Gateway secret' => [['customer_security_orders' => ['gateway' => ['secret' => $rawG]]], $bridgeG],
+    'the Coastmark secret' => [['customer_security_orders' => ['coastmark' => ['secret' => $rawG]]], $bridgeG],
+    'the customer portal secret' => [['customer_portal' => ['secret' => $rawG]], $bridgeG],
+    'its own benefit Gateway secret' => [[], ['gateway' => $ownGateway($rawG)] + $bridgeG],
+    'a raw benefit Gateway secret equal to the physical sidecar secret' => [['customer_security_orders' => ['physical_binding' => ['secret' => $rawG]]],
+        ['enabled' => false, 'gateway' => $ownGateway($rawG)]],
+] as $name => [$change, $raw]) {
+    $CONFIG = array_replace($saved, $change);
+    benefit_refused(fn() => mp_cbp_config($raw), 'protection_unavailable', 'equal actual key bytes are refused: ' . $name);
+}
+$CONFIG = array_replace($saved, ['customer_portal' => ['secret' => str_repeat('G', 32)], 'security_gateway' => ['hmac_secret' => str_repeat('G', 32)],
+    'customer_security_orders' => ['gateway' => ['secret' => str_repeat('G', 32)], 'coastmark' => ['secret' => str_repeat('G', 32)],
+        'physical_binding' => ['secret' => str_repeat('h', 32)]]]);
+benefit_check(mp_cbp_config(['enabled' => true, 'gateway' => $ownGateway(str_repeat('h', 40))] + $bridgeG)
+    === ['admission' => true, 'bridge_key' => $rawG, 'gateway' => $ownGateway(str_repeat('h', 40))],
+    'the valid DISTINCT positive: raw G priors, a raw h sidecar and an h Gateway beside the decoded g bridge');
+$CONFIG = array_replace($saved, ['security_gateway' => ['hmac_secret' => str_repeat('6A', 32)]]);
+benefit_check(mp_cbp_config(['enabled' => false, 'bridge_key' => str_repeat('6a', 32)])['bridge_key'] === str_repeat('j', 32),
+    'a hex-looking RAW prior is used raw, never decoded: 6A x 32 beside a bridge decoding to j x 32 is distinct');
+$CONFIG = array_replace($saved, ['security_gateway' => ['hmac_secret' => str_repeat('ab', 32)]]);
+benefit_refused(fn() => mp_cbp_config(['enabled' => false, 'bridge_key' => str_repeat('ab', 32)]), 'protection_unavailable', 'the existing literal refusal stays');
+$CONFIG = array_replace($saved, ['customer_portal' => ['secret' => $rawG], 'security_gateway' => ['hmac_secret' => $rawG],
+    'customer_security_orders' => ['gateway' => ['secret' => $rawG], 'coastmark' => ['secret' => $rawG], 'physical_binding' => ['secret' => $rawG]]]);
+benefit_check(mp_cbp_config(['enabled' => false]) === ['admission' => false, 'bridge_key' => null, 'gateway' => null],
+    'absent bridge and Gateway keys beside raw g priors configure nothing and refuse nothing');
+benefit_check(mp_cbp_config(['enabled' => false, 'bridge_key' => str_repeat('68', 32)]) === ['admission' => false, 'bridge_key' => str_repeat('h', 32), 'gateway' => null],
+    'admission off keeps a DISTINCT bridge key (decoded h) usable beside raw g priors');
+$CONFIG = $saved;
 
 // 4. Fixture: the 8west tenant, an ID-bound household client and seven computers. There is NO
 //    customer_device_access table: attribution never depends on device-access invitations.

@@ -212,8 +212,10 @@ These schemas ship only through the fixed protected migration catalog, after a v
 - `customer_protection_replacements`
   (`portal/db/migrations/2026-10-19_customer_protection_replacements.sql`), confirmation
   `APPLY MILEPOST CUSTOMER PROTECTION REPLACEMENTS MIGRATION`. It requires the exact benefit schema.
-  Its catalog is hand-predicted until the owner measures it on MySQL 8.0.46
-  (`MILEPOST_TEST_EXPORT_REPLACEMENT_CATALOG=YES` with `portal/tests/customer_protection_replacements_mysql_test.php`).
+  Its catalog was hand-predicted. The owner then measured it on MySQL 8.0.46
+  (`MILEPOST_TEST_EXPORT_REPLACEMENT_CATALOG=YES` with `portal/tests/customer_protection_replacements_mysql_test.php`):
+  the export and the byte compare both exited 0, and the committed catalog (Git blob `5f1155c3`) matched byte for byte,
+  so it was not repinned.
 - `customer_benefit_employee_attributions`
   (`portal/db/migrations/2026-10-20_customer_benefit_employee_attributions.sql`), confirmation
   `APPLY MILEPOST CUSTOMER BENEFIT EMPLOYEE ATTRIBUTIONS MIGRATION`. It requires the exact benefit

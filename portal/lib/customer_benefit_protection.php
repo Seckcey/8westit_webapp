@@ -66,8 +66,9 @@ final class MpCbpRefused extends RuntimeException
  *    recorded, by their original key. It stays usable while admission is off, so begun or unknown
  *    work can still be reconciled; '' leaves the bridge unavailable.
  * 'gateway' is Milepost's own customer-allocations identity, used by admission and by replacement
- * finalization. Neither key may reuse the customer portal, reader/deployer or customer-order material,
- * or the public fixture. 'replacement_enabled' is read by mp_cprp_replacement_enabled().
+ * finalization. Neither key may reuse the customer portal, reader/deployer or customer-order (including
+ * its physical sidecar) material, or the public fixture: compared as literals and as the actual key bytes
+ * each channel uses. 'replacement_enabled' is read by mp_cprp_replacement_enabled().
  *
  * @return array{admission:bool,bridge_key:?string,gateway:?array{origin:string,key_id:string,secret:string}}
  */
@@ -91,19 +92,22 @@ function mp_cbp_config(?array $raw = null): array
             || array_diff(array_keys($parts), ['scheme', 'host']) !== []
             || !is_string($gateway['key_id'] ?? null) || preg_match('/^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/D', $gateway['key_id']) !== 1
             || !is_string($gateway['secret'] ?? null) || strlen($gateway['secret']) < 32 || strlen($gateway['secret']) > 256
-            || preg_match('/[\x00-\x20\x7f]/', $gateway['secret']) === 1 || ($key !== '' && hash_equals($key, $gateway['secret']))) {
+            || preg_match('/[\x00-\x20\x7f]/', $gateway['secret']) === 1 || ($key !== '' && hash_equals($key, $gateway['secret']))
+            || ($out['bridge_key'] !== null && hash_equals($out['bridge_key'], $gateway['secret']))) {
             throw $refused();
         }
         $out['gateway'] = ['origin' => (string)$origin, 'key_id' => $gateway['key_id'], 'secret' => $gateway['secret']];
     }
-    // Neither new key may reuse the customer portal, reader/deployer or customer-order material.
+    // Neither new key may reuse the customer portal, reader/deployer, customer-order or order physical sidecar
+    // material. Those channels and the Gateway identity key with their raw literals; the bridge keys with its
+    // decoded bytes, so its literal and its actual key bytes are both compared. A raw value is never decoded.
     $prior = [(string)(((array)cfg('customer_portal', []))['secret'] ?? '')];
     foreach ((array)cfg('security_gateway', []) as $name => $value) {
         if (str_contains((string)$name, 'secret') && is_string($value)) $prior[] = $value;
     }
     $orders = (array)cfg('customer_security_orders', []);
-    foreach (['gateway', 'coastmark'] as $service) $prior[] = (string)(((array)($orders[$service] ?? []))['secret'] ?? '');
-    foreach ($prior as $secret) foreach ([$key, $out['gateway']['secret'] ?? ''] as $new) {
+    foreach (['gateway', 'coastmark', 'physical_binding'] as $service) $prior[] = (string)(((array)($orders[$service] ?? []))['secret'] ?? '');
+    foreach ($prior as $secret) foreach ([$key, $out['bridge_key'] ?? '', $out['gateway']['secret'] ?? ''] as $new) {
         if ($secret !== '' && $new !== '' && hash_equals($secret, $new)) throw $refused();
     }
     $out['admission'] = ($raw['enabled'] ?? false) === true;

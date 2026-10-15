@@ -135,6 +135,25 @@ foreach([
     'malformed key id'=>['key_id'=>'bad key'],
 ] as $name=>$change) refused(fn()=>mp_cso_physical_config($valid,$change+$physical),'physical sidecar refuses the '.$name);
 unset($config['security_gateway']);
+// A175 reverse comparison: the raw physical key against the configured benefit and selector material, as the actual
+// bytes each channel keys with. PUBLIC fixture: a bridge or selector '67' x 32 keys with the same 32 g bytes as a raw g key.
+$physicalG=['secret'=>str_repeat('g',32)]+$physical;
+foreach([
+    'benefit bridge key'=>['customer_protection'=>['bridge_key'=>str_repeat('67',32)]],
+    'benefit Gateway secret'=>['customer_protection'=>['gateway'=>['secret'=>str_repeat('g',32)]]],
+    'member selector key'=>['customer_member_selection'=>['enabled'=>true,'hmac_secret'=>str_repeat('67',32)]],
+] as $name=>$change){
+    $config=array_replace($config,$change);
+    refused(fn()=>mp_cso_physical_config($valid,$physicalG),'physical sidecar refuses the equal actual key bytes of the '.$name);
+    check(mp_cso_physical_config($valid,['enabled'=>false]+$physicalG)===null && mp_cso_physical_config($valid,[])===null,'physical sidecar OFF or absent stays null beside the '.$name);
+    foreach(['h'=>str_repeat('h',32),'G'=>str_repeat('G',32)] as $letter=>$secret) {
+        check(mp_cso_physical_config($valid,['secret'=>$secret]+$physical)===['origin'=>$valid['gateway']['origin'],'key_id'=>$physical['key_id'],'secret'=>$secret],
+            'a DISTINCT raw '.$letter.' physical key is accepted beside the '.$name);
+    }
+    unset($config[array_key_first($change)]);
+}
+check(mp_cso_physical_config($valid,$physicalG)===['origin'=>$valid['gateway']['origin'],'key_id'=>$physical['key_id'],'secret'=>str_repeat('g',32)],
+    'without configured benefit or selector material the same raw g physical key is accepted');
 // P6 M4 (R18.4/R22): the closed Coastmark association answer, the version-2 associate body, old actions unchanged.
 $association=['association_reference'=>str_repeat('9',32),'association_request_key'=>str_repeat('e',32),'order_reference'=>$receipt['reference'],
     'order_request_key'=>str_repeat('f',32),'receipt_sha256'=>$receipt['receipt_sha256'],'allocation_id'=>str_repeat('1',32),
