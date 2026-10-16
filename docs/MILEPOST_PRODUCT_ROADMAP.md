@@ -19,7 +19,7 @@
 > passed selected CI run `38849603247`; combined source and required PR/main checks
 > remain separately attributable. One joined Coastline qualification must prove
 > the actual package/profile, runtime identities, FPM/IPC and cache boundaries,
-> forward transition and compatible inverse before integration and runtime release.
+> forward transition and compatible inverse before merging to main and runtime release.
 > No production package, identity, handler, cron, configuration or database change
 > is claimed by this source record. Provider/customer acceptance remains separate.
 

@@ -221,7 +221,7 @@ absent, malformed or mixed record refuses and has no default.
   - Real Linux proof of the `getfacl -ncp -- /proc/self/fd/3` descriptor binding, the kernel ACL xattr
     writes and mount-time resolution of the `eightwest-milepost` uid/gid names.
   - Real UID/ACL/IPC/forward/inverse qualification of the joined route.
-  - Joined qualification of Safeharbor's reader counterpart (source `1afb8a99`, PR #238, selected CI
+  - Joined qualification of Safeharbor's reader counterpart (source `1afb8a99`, [Safeharbor PR #238](https://github.com/Seckcey/8_west_helpdesk/pull/238), selected CI
     `38863119848` passed all nine jobs; this is component evidence, not the joined runtime result).
   - The directory ACL read relies on a trusted root namespace and a serialized carrier transition. It is
     not a directory-descriptor or malicious-root ABA proof.
