@@ -1,10 +1,16 @@
 # Milepost — Authoritative Product Roadmap
 
-> **October 15 Suite v2.1 runtime/cache candidate — production pending:** the
+> **October 16 Suite v2.1 runtime/cache candidate — production pending:** the
 > [offline renderer and cold adapter](security/PRIVATE_RUNTIME_ISOLATION.md) are
 > composed on main `6b1ce9601e661d8741dab8ce173708c43cc13489`, preserving its
 > protected tooling and faster CI. The candidate includes the reviewed private
 > cache source and same-author four-file shell corrections from `71464d9a`.
+> Reviewed native source `d95cd3c1` adds the complete SNMP group port, protected
+> runtime selection, both cleanup producer UID/GID pairs and exact peer-read ACLs.
+> Local checks passed 124 native-operation checks and 36 selected repository
+> tests; eight Linux/root-only cases were explicitly skipped. A separate Coastline
+> copy passed all 19 Python cleanup tests with POSIX ACLs and no skips. These are
+> component results; no guest or production transition was executed by them.
 > The earlier isolated Coastline run on `15c09ff6` passed all five
 > selected cold-adapter tests (no failures or skips) and all three shell syntax
 > checks; all 1,821 exported source entries matched before and after. Qualification

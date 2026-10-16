@@ -38,7 +38,7 @@ function snmp_health_pilot_directory_sync(string$directory,?callable$syncer=null
 function snmp_health_pilot_stop_parent_identity():array
 {
     if(!function_exists('posix_getgrnam'))throw new RuntimeException('runtime group unavailable');
-    $group=posix_getgrnam('www-data');if(!is_array($group)||!isset($group['gid']))throw new RuntimeException('runtime group unavailable');
+    $group=posix_getgrnam('eightwest-milepost');if(!is_array($group)||!isset($group['gid']))throw new RuntimeException('runtime group unavailable');
     $parent=dirname(MP_SNMP_HEALTH_PILOT_STOP_MARKER_PATH);clearstatcache(true,$parent);$st=@lstat($parent);
     if(is_link($parent)||!is_array($st)||(($st['mode']??0)&0170000)!==0040000||(int)$st['uid']!==0
         ||(int)$st['gid']!==(int)$group['gid']||(($st['mode']??0)&0777)!==0755)

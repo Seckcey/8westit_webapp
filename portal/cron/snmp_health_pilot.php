@@ -23,7 +23,7 @@ const MP_SNMP_HEALTH_PILOT_RECEIPT_DIR='/srv/8west/apps/milepost/deploy-state/sn
 const MP_SNMP_HEALTH_PILOT_TIMER='milepost-snmp-health-pilot-autostop.timer';
 const MP_SNMP_HEALTH_PILOT_SERVICE='milepost-snmp-health-pilot-autostop.service';
 if(!defined('MP_SNMP_HEALTH_PILOT_CONFIG_OWNER'))define('MP_SNMP_HEALTH_PILOT_CONFIG_OWNER','mpdeploy');
-if(!defined('MP_SNMP_HEALTH_PILOT_CONFIG_GROUP'))define('MP_SNMP_HEALTH_PILOT_CONFIG_GROUP','www-data');
+if(!defined('MP_SNMP_HEALTH_PILOT_CONFIG_GROUP'))define('MP_SNMP_HEALTH_PILOT_CONFIG_GROUP','eightwest-milepost');
 if(!defined('MP_SNMP_HEALTH_PILOT_CONFIG_MODE'))define('MP_SNMP_HEALTH_PILOT_CONFIG_MODE',0640);
 if(!defined('MP_SNMP_HEALTH_PILOT_CONFIG_DIR_MODE'))define('MP_SNMP_HEALTH_PILOT_CONFIG_DIR_MODE',0750);
 
@@ -118,7 +118,7 @@ function snmp_health_pilot_state_parent():int
 {
     if(!function_exists('posix_getgrnam')||!function_exists('posix_geteuid')||posix_geteuid()!==0)
         throw new RuntimeException('root execution required');
-    $group=posix_getgrnam('www-data');if(!is_array($group)||!isset($group['gid']))throw new RuntimeException('runtime group unavailable');
+    $group=posix_getgrnam('eightwest-milepost');if(!is_array($group)||!isset($group['gid']))throw new RuntimeException('runtime group unavailable');
     $gid=(int)$group['gid'];
     clearstatcache(true,MP_SNMP_HEALTH_PILOT_STATE_PARENT);$st=@lstat(MP_SNMP_HEALTH_PILOT_STATE_PARENT);
     if(is_link(MP_SNMP_HEALTH_PILOT_STATE_PARENT)||!is_array($st)||(($st['mode']??0)&0170000)!==0040000
@@ -184,7 +184,7 @@ function snmp_health_pilot_state_remove():void
         clearstatcache(true,$path);if(!file_exists($path)&&!is_link($path))return;
     }
     if(is_link($path)||!function_exists('posix_getgrnam'))throw new RuntimeException('state removal refused');
-    $group=posix_getgrnam('www-data');$st=@lstat($path);
+    $group=posix_getgrnam('eightwest-milepost');$st=@lstat($path);
     if(!is_array($group)||!isset($group['gid'])||!is_array($st)||(($st['mode']??0)&0170000)!==0100000
         ||(int)$st['uid']!==0||(int)$st['gid']!==(int)$group['gid']||(($st['mode']??0)&0777)!==0640)
         throw new RuntimeException('state removal refused');
@@ -201,7 +201,7 @@ function snmp_health_pilot_receipt(array$receipt):void
     snmp_health_pilot_fixed_json_write(MP_SNMP_HEALTH_PILOT_RECEIPT_DIR.'/'.$name,$receipt,0600,0,0,false);
 }
 
-/** @return array<string,int|string> exact mpdeploy:www-data 0640 config snapshot under its 0750 directory */
+/** @return array<string,int|string> exact mpdeploy:eightwest-milepost 0640 config snapshot under its 0750 directory */
 function snmp_health_pilot_config_snapshot():array
 {
     $path=MP_SNMP_HEALTH_PILOT_CONFIG;$parent=dirname($path);$identity=snmp_health_pilot_config_identity();

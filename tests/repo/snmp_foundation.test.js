@@ -295,7 +295,7 @@ test('isolated SNMP DB fixtures copy the complete health runtime dependency clos
 
 test('bounded health pilot has a persistent hard deadline plus verified cleanup', () => {
   assert.match(healthPilot, /snmp-health-pilot-window\.json/);
-  assert.match(healthPilot, /root:www-data 0640 under root:www-data 0755/);
+  assert.match(healthPilot, /root:eightwest-milepost 0640 under root:eightwest-milepost 0755/);
   assert.match(healthPilot, /snmp_health_pilot_window_load/);
   assert.match(helper, /snmp_health_pilot_stop_marker_present\(\)/);
   assert.match(helper, /snmp_foundation_effective_gates\([\s\S]*\$stopRequested,\$windowReady/);

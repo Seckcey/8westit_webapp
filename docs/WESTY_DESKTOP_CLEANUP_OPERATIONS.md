@@ -31,6 +31,60 @@ or permission. A healthy receipt cannot grant identity, consent or task authorit
 The two readers intentionally share one fixed host path; a future split-host
 deployment needs a separately reviewed readiness design.
 
+## Runtime identity selection
+
+Owners come only from the fixed, non-secret record
+`/etc/8west/php/runtime-identities.json` (schema
+`8west-selected-runtime-identities-v1`, exactly `milepost` and `safeharbor`, each
+exactly `mode`/`user`/`group`/`uid`/`gid`, one mode for both). Legacy is
+`www-data`/`www-data`/33/33 for both apps, even when the dedicated accounts exist.
+Isolated is `eightwest-milepost` and `eightwest-safeharbor` with their actual
+resolved non-root, non-33 primary pairs, distinct from each other. Nothing is
+inferred from account, pool, key or file existence; an absent, malformed or mixed
+record refuses (readiness unavailable, runner exit 1). The reader and the runner
+each require their own effective UID and GID to equal their app's selected pair.
+
+`portal/lib/private_runtime_identity.php` reads the record through one open
+descriptor, with lstat/fstat identity checks before and after. The leaf is
+`root:root 0644`, base ACL only, one link, 1 to 4096 bytes; `/etc/8west/php` is
+`root:root 0755`, base ACL only. `/etc/8west` stays `root:root 0750` with one added
+named `--x` traversal entry per selected UID (one `user:33:--x` entry in legacy),
+no default ACL and no non-root write. Additional root-installed numeric named-user
+read/traverse entries (`r--`, `--x` or `r-x`) are permitted; named groups and write
+entries are refused. ID's carrier records the exact full ACL and its inverse,
+including the inquiry-mail worker's separately required `--x` entry. `/` and
+`/etc` must be physical, root-owned, non-writable by other users and base-ACL-only.
+The record parser validates bytes without consulting accounts. The selection
+entry then verifies both already-selected isolated account primary UID/GID pairs
+against NSS; this validation never chooses a mode or supplies a fallback.
+
+| | Legacy | Isolated |
+|---|---|---|
+| Job directory | owner 33:33, `0700`, no extended ACL | own app UID/GID, exactly `user::rwx,user:<peer UID>:--x,group::---,mask::--x,other::---` (`0710`) |
+| `status.json` | owner 33:33, `0600` | own app UID/GID, exactly `user::rw-,user:<peer UID>:r--,group::---,mask::r--,other::---` (`0640`) |
+| `previous.json`, `run.lock` | `0600` | `0600`, no ACL |
+
+The isolated mode alone is never enough; the exact ACL is checked too. The peer
+gets no shared writable group, no payload access and no directory listing. The
+runner validates its selected identity first. It writes and fsyncs the complete
+`status.json` content, then sets the exact peer ACL, then renames atomically.
+Interrupted `next.json` handling removes only this job's own private file or the
+exact isolated status shape. PHP reads ACLs only by the fixed argument array
+`/usr/bin/getfacl -ncp -- /proc/self/fd/3`, with the open receipt bound as
+descriptor 3, bounded output and time, and exit 0 required. The directory ACL is
+a fixed-literal-path read between two lstat checks. It relies on the physical,
+root-owned, non-writable `/run/8west-desktop-cleanup` parent. This is a
+trusted-root-namespace, serialized-carrier-transition assumption, not a
+directory-descriptor or malicious-root ABA proof. Real Linux proof of the
+getfacl binding is still required separately.
+
+The shared receipt root is exactly physical `root:root 0755` with a base ACL.
+Read leaves retain full descriptor/name checks, including size and times.
+Directory checks retain device/inode, owner pair, type, mode, link count and
+exact ACL; they ignore directory size and times changed by normal receipt
+rotation. Temporary legacy PHP test fixtures are a separate hermetic seam;
+production always uses the fixed root and its full ACL checks.
+
 ## Installation prerequisites and files
 
 Only the agreed release owner performs these steps on the verified Milepost EC2
@@ -41,14 +95,28 @@ the complete backend and endpoint acceptance checks pass. Existing freeze profil
 must include these timers and service instances before future protected windows;
 do not run cleanup concurrently with a database freeze/backup/migration.
 
-`tools/deploy/desktop-cleanup/` contains the deployment-owned files. Verify local
-`www-data` is UID/GID 33, Python 3, PHP, systemd, and kernel `tmpfs noswap` support.
-The approved mount is exactly `/run/8west-westy-milepost`, size 16 MiB, mode 0700,
-UID/GID 33, with `rw,nosuid,nodev,noexec,noswap`. Do not change global tmpfs/swap or
-silently drop unsupported flags. Inspect existing mount/unit ownership before
-installation; never replace a conflicting mount or unmount live payloads.
+`tools/deploy/desktop-cleanup/` contains the deployment-owned files. Verify Python 3,
+PHP, systemd, and kernel `tmpfs noswap` support. The approved mount is exactly
+`/run/8west-westy-milepost`, size 16 MiB, mode 0700, with
+`rw,nosuid,nodev,noexec,noswap`. Do not change global tmpfs/swap or silently drop
+unsupported flags. Inspect existing mount/unit ownership before installation;
+never replace a conflicting mount or unmount live payloads.
 
-From the reviewed repository root, during the authorized window:
+The base `8west-desktop-cleanup@.service` keeps the legacy `www-data` identity.
+`8west-desktop-cleanup.conf`, `westy-transient.mount.in` (owner
+`eightwest-milepost`, a name that `mount` must resolve; unproven on the target) and
+the two per-instance `8west-desktop-cleanup@{milepost,safeharbor}.service.d/identity.conf`
+drop-ins are **isolated cutover candidates**. They are installed only at the actual
+cutover, together with the isolated selector record, never early and never as part
+of an ordinary whole-portal release. A legacy installation uses the legacy
+`www-data` 33/33 tmpfiles and mount bytes from the prior source revision. ID owns
+the active tmpfs root's metadata transition and its inverse; this runbook never
+stops, unmounts, recreates or copies that payload storage.
+
+From the reviewed repository root, during the authorized window. The tmpfiles and
+mount lines below take the candidate bytes that match the installed selector
+record's mode. Only an isolated cutover also installs each instance's
+`identity.conf` drop-in under `/etc/systemd/system/8west-desktop-cleanup@<job>.service.d/`.
 
 ```bash
 sudo install -d -o root -g root -m 0755 /usr/local/lib/8west-desktop-cleanup
@@ -73,8 +141,9 @@ across boots, while payload bytes and receipts under `/run` do not. Reboot testi
 is a separate acceptance step, not permission to reboot production now.
 
 The root-owned wrapper accepts only `milepost` or `safeharbor` and invokes a fixed
-PHP command under `/srv/8west/apps/<app>/current/cron/`. The service runs as
-`www-data`, never root. Both timers run every minute; Safeharbor has no dependency
+PHP command under `/srv/8west/apps/<app>/current/cron/`. The service runs as the
+selected app identity (`www-data` in legacy, each instance's own account through its
+cutover drop-in in isolated mode), never root. Both timers run every minute; Safeharbor has no dependency
 on the Milepost mount and continues erasing expired handoffs/bindings when that
 mount fails. Do not install duplicate direct cron entries. A full bounded batch
 is a failure signal from the existing prune command, even if some rows were erased.
@@ -92,13 +161,17 @@ sudo -u www-data php -r 'require "/srv/8west/apps/safeharbor/current/lib/desktop
 sudo journalctl -u 8west-desktop-cleanup@milepost.service -u 8west-desktop-cleanup@safeharbor.service -n 30 --no-pager
 ```
 
+In isolated mode, run each reader as its own selected account (`eightwest-milepost`,
+`eightwest-safeharbor`) instead of `www-data`.
+
 Require two real successful timer completions per job and both readers ready.
 Capture only the unit/mount properties and metadata receipts as release evidence.
 Exercise missing/stale/failed/full-batch refusal and Stop using synthetic staging
 fixtures; never manufacture production failure or health by editing receipts.
 
-Each job owns a 0700 directory beneath `/run/8west-desktop-cleanup`; its 0600
-`status.json` contains only schema version, fixed job name, boot ID, start/end
+Each job owns a directory beneath `/run/8west-desktop-cleanup` (legacy 0700, isolated
+0710 with the exact peer ACL above); its `status.json` (legacy 0600, isolated 0640
+with the exact peer ACL) contains only schema version, fixed job name, boot ID, start/end
 epoch seconds, actual child exit code, capped success count and health boolean.
 `previous.json` retains one preceding receipt; atomic `next.json` is bounded to
 1 KiB and replaced under a nonblocking per-job lock. There is no growing receipt
@@ -137,4 +210,8 @@ Focused checks: `python3 -B tools/deploy/desktop-cleanup/test_cleanup.py`,
 `php app/tests/desktop_cleanup_readiness_test.php`. Linux tests cover real locks,
 private file modes, symlink/hardlink rejection, stale/failure recovery and bounded
 rotation; admission tests preserve Stop/state/result without connecting a DB.
-These checks do not claim live installation or Windows acceptance.
+The runner tests also cover isolated receipts, using the kernel ACL xattr on the
+test user's own files. They skip on a filesystem without POSIX ACLs. The PHP tests
+cover the selector record validator and isolated refusals. A positive isolated PHP
+read needs root-owned fixtures and real `getfacl`, so it is not covered.
+These checks do not claim live installation, real UID/ACL proof or Windows acceptance.
