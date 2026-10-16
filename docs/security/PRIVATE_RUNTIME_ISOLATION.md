@@ -148,7 +148,8 @@ root carrier is ID's `deploy/cold_window.py`, installed by root as `/usr/local/l
   `cold-commit` (receipt and state only after the carrier's acceptance) and `cold-inverse`. No cold phase
   reloads a runtime, runs the HTTPS probe, releases the carrier's locks or restores automatically on an error
   or signal.
-- **Accepted current source inverse.** The carrier pins the accepted CURRENT source tar
+- **Accepted current source inverse.** The carrier must pin the actual accepted CURRENT
+  source tar and sidecar at execution. The historical `a0` preparation pinned
   `v2-mp-a0-current-source-inverse-20261015.tar` (19169280 bytes, `e9364bc2…`) and its
   `root-current-source-inverse-v1` sidecar (136513 bytes, `2a9b8133…`; source `a0c709ba…:portal`, tree
   `f8ff7fd2…`, scope `lib public resources cron`). It validates every member, joins each replaced/deleted
@@ -168,8 +169,9 @@ root carrier is ID's `deploy/cold_window.py`, installed by root as `/usr/local/l
   untouched. It never rewrites a
   committed state. The archive covers source only:
   `tools/deploy/` and host control files outside it need their own exact selected inverse entry or recorded
-  prior absence. The deployed marker is
-  `a0`; `ae0` shares the portal tree but is never called deployed from source equality.
+  prior absence. That historical deployed marker was `a0`; `ae0` shared its portal
+  tree but was never called deployed from source equality. These historical artifact
+  pins cannot substitute for the current operation's verified running-source inverse.
 - **Ordinary path.** `milepost-deploy`, `adopt`, migrations and the incident recovery refuse on a host with a
   dedicated Milepost FPM runtime (`8west-php-milepost.service`, `/etc/8west/php/milepost.conf`,
   `/run/8west-php-milepost`) or an unfinished cold-window operation; `remote_apply.sh` refuses any inherited

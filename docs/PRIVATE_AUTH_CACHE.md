@@ -108,7 +108,7 @@ Superseded: the earlier text asked for a new root-only pre-update backup and a
 hot graceful reload for recovery. R2 selects instead:
 
 - **Source inverse from the accepted CURRENT source.** The carrier pins the
-  accepted current source tar and sidecar (Milepost `a0c709ba…:portal`),
+  source tar and sidecar for the actual accepted running release at execution,
   validates every member, joins each leaf the release replaces or deletes to the
   live baseline and records its exact prior owner/group/mode. No new
   discretionary pre-update copy is taken; Git/tar modes are never treated as

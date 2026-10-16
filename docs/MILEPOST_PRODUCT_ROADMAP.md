@@ -1,19 +1,21 @@
 # Milepost — Authoritative Product Roadmap
 
-> **October 15 private-runtime source qualification — production pending:** the
+> **October 15 Suite v2.1 runtime/cache candidate — production pending:** the
 > [offline renderer and cold adapter](security/PRIVATE_RUNTIME_ISOLATION.md) are
-> being integrated from qualified source `15c09ff61ed6306b87a0eb464abbc2bf66a7355a`
-> onto current main `5e00b133c66c8fa86dc378422286956f814e82c6`, preserving its
-> protected SQL and catalogue tooling. The isolated Coastline run passed all five
+> composed on main `6b1ce9601e661d8741dab8ce173708c43cc13489`, preserving its
+> protected tooling and faster CI. The candidate includes the reviewed private
+> cache source and same-author four-file shell corrections from `71464d9a`.
+> The earlier isolated Coastline run on `15c09ff6` passed all five
 > selected cold-adapter tests (no failures or skips) and all three shell syntax
 > checks; all 1,821 exported source entries matched before and after. Qualification
 > receipt SHA-256: `75b28a9b37c32e880c62efb3d913b1f9a28a0c4929c95f0c94e1cbba688b0e66`.
-> These are synthetic Linux results, not installed runtime acceptance. Final-head
-> PR/main CI remains a publication gate. No FPM package, runtime identity, Apache
-> handler, cron, configuration, database or production release is changed here.
-> Package/startup proof, installed-profile review, final-main staging and Frankie's
-> separate DDL approval remain release gates; the private-cache source lane is
-> separate and is not imported by this integration.
+> Those results remain historical synthetic evidence. Cache component `d6bcf80e`
+> passed selected CI run `38849603247`; combined source and required PR/main checks
+> remain separately attributable. One joined Coastline qualification must prove
+> the actual package/profile, runtime identities, FPM/IPC and cache boundaries,
+> forward transition and compatible inverse before integration and runtime release.
+> No production package, identity, handler, cron, configuration or database change
+> is claimed by this source record. Provider/customer acceptance remains separate.
 
 > **October 14 original inactive-event recovery:** the existing operator sent
 > original outbox 14 / event `a634b21e-aa6a-4519-8d61-c55356e2c176` once at
