@@ -97,13 +97,47 @@ native_check($selectorRecord($legacyRecord+['default'=>'legacy'])===null&&$selec
     &&$selectorRecord(array_replace_recursive($legacyRecord,['apps'=>['milepost'=>['pool'=>'www']]]))===null,'selector refuses extra or missing keys and apps');
 native_check(private_runtime_identity_record('{"schema":"x",'.substr(json_encode($legacyRecord),1))===null&&private_runtime_identity_record('[]')===null
     &&private_runtime_identity_record('')===null&&private_runtime_identity_record(json_encode($legacyRecord).str_repeat(' ',4096))===null,'selector refuses duplicate keys, non-objects, empty and oversized records');
+native_check(private_runtime_identity_record(str_replace('"schema"','"s\\u0063hema"',json_encode($legacyRecord)))===['mode'=>'legacy','apps'=>['milepost'=>$legacyApp,'safeharbor'=>$legacyApp]],'valid JSON key escaping keeps the selector meaning');
+// MP's reproduced bypass: escaped "schema" plus a first milepost "uid":0 duplicate before "uid":33.
+$escapedDuplicate=preg_replace('/"uid":33/','"uid":0,"uid":33',str_replace('"schema"','"s\\u0063hema"',json_encode($legacyRecord)),1);
+native_check(is_string($escapedDuplicate)&&str_starts_with($escapedDuplicate,'{"s\\u0063hema":')&&substr_count($escapedDuplicate,'"uid":')===3
+    &&preg_match_all('/"[a-z_]+"\s*:/',$escapedDuplicate)===14,'the escaped duplicate fixture is the reproduced case the old literal count missed');
+native_check(private_runtime_identity_record($escapedDuplicate)===null,'an escaped key cannot hide a duplicate uid from the property count');
+native_check(private_runtime_identity_record(str_replace('"gid":33','"g\\u0069d":33,"gid":33',json_encode($legacyRecord)))===null,'an escaped duplicate key name refuses');
 foreach(['root'=>0,'frontend'=>33] as $name=>$uid) {
     native_check($selectorRecord(array_replace_recursive($isolatedRecord,['apps'=>['milepost'=>['uid'=>$uid]]]))===null,'isolated selector refuses a '.$name.' UID');
 }
 native_check($selectorRecord(array_replace_recursive($isolatedRecord,['apps'=>['safeharbor'=>['user'=>'eightwest-milepost','group'=>'eightwest-milepost']]]))===null,'isolated selector refuses a swapped or shared account');
+native_check($selectorRecord(array_replace_recursive($isolatedRecord,['apps'=>['safeharbor'=>['gid'=>1601]]]))===null,'isolated selector refuses a shared primary GID');
+$planned=$selectorRecord($isolatedRecord);
+native_check($planned===['mode'=>'isolated','apps'=>$isolatedRecord['apps']],'the hermetic parser returns planned isolated pairs without any account lookup');
+native_check(private_runtime_identity_accounts($selectorRecord($legacyRecord)),'legacy selection needs no account lookup');
 if (!function_exists('posix_getpwnam') || posix_getpwnam('eightwest-milepost')===false) {
-    native_check($selectorRecord($isolatedRecord)===null,'isolated selector requires the actual resolved dedicated accounts, never a planned UID');
+    native_check(!private_runtime_identity_accounts($planned),'planned isolated pairs are never account proof: absent dedicated accounts refuse');
 }
+$identitySource=(string)file_get_contents(__DIR__.'/../lib/private_runtime_identity.php');
+$parserStart=strpos($identitySource,'function private_runtime_identity_record(');$parserEnd=strpos($identitySource,'function private_runtime_identity_accounts(');
+$parserSource=is_int($parserStart)&&is_int($parserEnd)?substr($identitySource,$parserStart,$parserEnd-$parserStart):'';
+native_check($parserSource!==''&&!str_contains($parserSource,'posix_')&&!str_contains($parserSource,'stat(')&&!str_contains($parserSource,'fopen(')
+    &&str_contains($identitySource,'if($selection===null||!private_runtime_identity_accounts($selection))return null;'),'the record parser is bytes-only; the selection proves actual accounts right after it');
+$topAcl=static fn(array $named):array=>['user::rwx',...$named,'group::r-x','mask::r-x','other::---'];
+native_check(private_runtime_identity_top_acl($topAcl(['user:33:--x']),[33,33])&&private_runtime_identity_top_acl($topAcl(['user:1601:--x','user:1602:--x']),[1601,1602]),'/etc/8west admits the selected app traversal entries');
+native_check(private_runtime_identity_top_acl($topAcl(['user:33:--x','user:44:--x','user:45:r--','user:46:r-x']),[33,33])
+    &&private_runtime_identity_top_acl($topAcl(['user:1601:--x','user:1602:--x','user:1605:--x']),[1601,1602]),'/etc/8west admits additional root-installed numeric read/traverse users');
+foreach(['-wx','rwx','rw-','-w-','---'] as $perms) native_check(!private_runtime_identity_top_acl($topAcl(['user:33:--x','user:44:'.$perms]),[33,33]),'/etc/8west refuses an additional user with '.$perms);
+foreach(['r--','r-x'] as $perms) native_check(!private_runtime_identity_top_acl($topAcl(['user:33:'.$perms]),[33,33]),'/etc/8west keeps a selected app traversal-only, not '.$perms);
+foreach([
+    'a missing selected app'=>[$topAcl(['user:1601:--x','user:1605:--x']),[1601,1602]],
+    'a named group'=>[['user::rwx','user:33:--x','group::r-x','group:44:--x','mask::r-x','other::---'],[33]],
+    'a default entry'=>[[...$topAcl(['user:33:--x']),'default:user::rwx','default:group::r-x','default:other::---'],[33]],
+    'a duplicate user'=>[$topAcl(['user:33:--x','user:33:--x']),[33]], 'unordered users'=>[$topAcl(['user:44:--x','user:33:--x']),[33]],
+    'a root named user'=>[$topAcl(['user:0:--x','user:33:--x']),[33]], 'group write'=>[['user::rwx','user:33:--x','group::rwx','mask::rwx','other::---'],[33]],
+    'other access'=>[['user::rwx','user:33:--x','group::r-x','mask::r-x','other::--x'],[33]], 'base-only rows'=>[['user::rwx','group::r-x','other::---'],[33]],
+    'no ACL'=>[null,[33]],
+] as $name=>[$acl,$selected]) native_check(!private_runtime_identity_top_acl($acl,$selected),'/etc/8west refuses '.$name);
+native_check(private_runtime_acl_base(0040755)===['user::rwx','group::r-x','other::r-x']&&private_runtime_acl_base(0100600)===['user::rw-','group::---','other::---'],'base-only ACL rows follow the mode bits');
+native_check(str_contains($identitySource,"\$chain=['/','/etc',\$top,\$php];")&&str_contains($identitySource,"foreach(['/','/etc',\$php] as \$dir)if(private_runtime_acl(\$dir)!==private_runtime_acl_base(\$before[\$dir]['mode']))return null;"),
+    'the fixed selector ancestor chain includes / and /etc, base-only');
 $nativeUpdateSource=(string)file_get_contents(__DIR__.'/../lib/native_update.php');
 native_check(!str_contains($nativeUpdateSource,"posix_getpwnam('www-data')")&&str_contains($nativeUpdateSource,"private_runtime_identity_selection()['apps']['milepost'] ?? null")
     &&str_contains($nativeUpdateSource,'$allowed = $rootStaging ? [$runtimeOwner] : array_merge($allowed, [$runtimeOwner]);')&&str_contains($nativeUpdateSource,'$allowed = [];'),

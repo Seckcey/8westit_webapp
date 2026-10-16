@@ -10,8 +10,11 @@ const PRIVATE_RUNTIME_IDENTITY_RECORD='/etc/8west/php/runtime-identities.json';
 const PRIVATE_RUNTIME_IDENTITY_SCHEMA='8west-selected-runtime-identities-v1';
 const PRIVATE_RUNTIME_IDENTITY_ACCOUNTS=['milepost'=>'eightwest-milepost','safeharbor'=>'eightwest-safeharbor'];
 /** Directory ACLs are read by these literal paths only: a traversal-only peer cannot open them for reading. */
-const PRIVATE_RUNTIME_ACL_DIRECTORIES=['/etc/8west','/etc/8west/php',
+const PRIVATE_RUNTIME_ACL_DIRECTORIES=['/','/etc','/etc/8west','/etc/8west/php','/run/8west-desktop-cleanup',
     '/run/8west-desktop-cleanup/milepost','/run/8west-desktop-cleanup/safeharbor'];
+/** Physical directory identity; directory size and times are not stable facts. A read leaf adds them. */
+const PRIVATE_RUNTIME_DIRECTORY_STAT=['dev','ino','mode','uid','gid','nlink'];
+const PRIVATE_RUNTIME_LEAF_STAT=['dev','ino','mode','uid','gid','nlink','size','mtime','ctime'];
 
 /**
  * Run only the fixed literal /usr/bin/getfacl -ncp, without a shell or caller input, bounded in output and
@@ -65,16 +68,47 @@ function private_runtime_identity_keys($value,array $expected):bool
     return $actual===$expected;
 }
 
+/** The base-only ACL rows getfacl prints for a mode: no named, mask or default entry. */
+function private_runtime_acl_base(int $mode):array
+{
+    $perms=static fn(int $bits):string=>(($bits&4)?'r':'-').(($bits&2)?'w':'-').(($bits&1)?'x':'-');
+    return ['user::'.$perms(($mode>>6)&7),'group::'.$perms(($mode>>3)&7),'other::'.$perms($mode&7)];
+}
+
 /**
- * Validate the record bytes. Legacy is exactly www-data/www-data/33/33 for both apps even when the dedicated
- * accounts exist; isolated is the fixed account names with their actual resolved non-root, non-33 primary
- * pairs, distinct between the apps. Both modes must match. Takes no path and selects no owner by itself.
+ * Root's /etc/8west policy: exact base rows, every selected app UID exactly --x, and any further root-installed
+ * numeric named-USER read/traverse grant (r--, --x or r-x). Never a write, named group, default or other row.
+ * @param list<string>|null $acl getfacl rows; named users are ascending and unique by kernel ACL order
+ * @param list<int> $selected
+ */
+function private_runtime_identity_top_acl(?array $acl,array $selected):bool
+{
+    if($acl===null||count($acl)<5||$acl[0]!=='user::rwx'||array_slice($acl,-3)!==['group::r-x','mask::r-x','other::---'])return false;
+    $named=[];$last=0;
+    foreach(array_slice($acl,1,-3) as $row){
+        if(preg_match('/\Auser:([1-9][0-9]{0,9}):(r--|--x|r-x)\z/D',$row,$m)!==1||(int)$m[1]<=$last)return false;
+        $last=(int)$m[1];$named[$last]=$m[2];
+    }
+    foreach($selected as $uid)if(($named[$uid]??null)!=='--x')return false;
+    return true;
+}
+
+/**
+ * Validate the record bytes only: no account, file or other live lookup. Legacy is exactly www-data/www-data/33/33
+ * for both apps; isolated is the fixed account names with planned non-root, non-33 pairs, distinct between the
+ * apps. Both modes must match. Takes no path and selects no owner by itself. An isolated result is planned data
+ * until private_runtime_identity_accounts() proves the actual accounts.
  * @return array{mode:string,apps:array<string,array{mode:string,user:string,group:string,uid:int,gid:int}>}|null
  */
 function private_runtime_identity_record(string $wire):?array
 {
-    if($wire===''||strlen($wire)>4096||preg_match_all('/"[a-z_]+"\s*:/',$wire)!==14)return null;
+    if($wire===''||strlen($wire)>4096)return null;
     try{$r=json_decode($wire,true,4,JSON_THROW_ON_ERROR);}catch(Throwable){return null;}
+    // Count every property token, escaped names included, consuming value strings too, so a duplicate key cannot
+    // disappear through json_decode's last-wins decode. The closed shape has exactly 14 properties.
+    if(preg_match_all('/"(?:[^"\\\\]|\\\\.)*"(\s*:)?/s',$wire,$tokens,PREG_SET_ORDER)===false)return null;
+    $properties=0;foreach($tokens as $token)if(isset($token[1])&&trim($token[1])===':')$properties++;
+    if($properties!==14)return null;
     if(!private_runtime_identity_keys($r,['schema','apps'])||$r['schema']!==PRIVATE_RUNTIME_IDENTITY_SCHEMA
         ||!private_runtime_identity_keys($r['apps'],array_keys(PRIVATE_RUNTIME_IDENTITY_ACCOUNTS)))return null;
     $mode=null;$apps=[];
@@ -86,11 +120,7 @@ function private_runtime_identity_record(string $wire):?array
         if($mode==='legacy'){
             if($e['user']!=='www-data'||$e['group']!=='www-data'||$e['uid']!==33||$e['gid']!==33)return null;
         }elseif($mode==='isolated'){
-            if($e['user']!==$account||$e['group']!==$account||$e['uid']<=0||$e['gid']<=0||$e['uid']===33||$e['gid']===33
-                ||!function_exists('posix_getpwnam')||!function_exists('posix_getgrnam'))return null;
-            $user=posix_getpwnam($account);$group=posix_getgrnam($account);
-            if(!is_array($user)||!is_array($group)||($user['uid']??null)!==$e['uid']||($user['gid']??null)!==$e['gid']
-                ||($group['gid']??null)!==$e['gid'])return null;
+            if($e['user']!==$account||$e['group']!==$account||$e['uid']<=0||$e['gid']<=0||$e['uid']===33||$e['gid']===33)return null;
         }else return null;
         $apps[$app]=$e;
     }
@@ -100,20 +130,41 @@ function private_runtime_identity_record(string $wire):?array
 }
 
 /**
- * Read the fixed record through one verified descriptor. /etc/8west stays root:root 0750 with exactly one
- * added named --x traversal entry per selected app UID (one entry when both are legacy 33) and no default
- * ACL; php/ is root:root 0755 base-only; the leaf is root:root 0644 base-only, nlink 1, 1..4096 bytes.
+ * Actual account proof for an already-parsed record: each isolated app's fixed account must resolve to exactly
+ * its recorded primary UID/GID, and its group to that GID. Legacy needs no lookup. NSS never selects a mode or an
+ * owner and supplies no fallback; an absent account refuses.
+ */
+function private_runtime_identity_accounts(array $selection):bool
+{
+    if($selection['mode']==='legacy')return true;
+    if(!function_exists('posix_getpwnam')||!function_exists('posix_getgrnam'))return false;
+    foreach(PRIVATE_RUNTIME_IDENTITY_ACCOUNTS as $app=>$account){
+        $e=$selection['apps'][$app];$user=posix_getpwnam($account);$group=posix_getgrnam($account);
+        if(!is_array($user)||!is_array($group)||($user['uid']??null)!==$e['uid']||($user['gid']??null)!==$e['gid']
+            ||($group['gid']??null)!==$e['gid'])return false;
+    }
+    return true;
+}
+
+/**
+ * Read the fixed record through one verified descriptor. The fixed chain /, /etc, /etc/8west, /etc/8west/php is
+ * physical, root-owned and not group/other writable. / and /etc are base-only (no named, mask or default entry).
+ * /etc/8west is root:root 0750 under root's policy (private_runtime_identity_top_acl); php/ is root:root 0755
+ * base-only; the leaf is root:root 0644 base-only, nlink 1, 1..4096 bytes, and unchanged across the read on both
+ * its descriptor and its name. Directories compare physical identity only. A trusted-root-namespace,
+ * serialized-transition assumption, not a malicious-root ABA or directory-descriptor proof.
  */
 function private_runtime_identity_selection():?array
 {
     if(PHP_OS_FAMILY!=='Linux')return null;
-    $path=PRIVATE_RUNTIME_IDENTITY_RECORD;$php=dirname($path);$top=dirname($php);
-    $directory=['dev','ino','mode','uid','gid'];$leaf=[...$directory,'nlink','size','mtime','ctime'];
-    clearstatcache(true);$before=[$top=>@lstat($top),$php=>@lstat($php),$path=>@lstat($path)];
-    foreach([$top=>0750,$php=>0755] as $dir=>$mode){
+    $path=PRIVATE_RUNTIME_IDENTITY_RECORD;$php=dirname($path);$top=dirname($php);$chain=['/','/etc',$top,$php];
+    $directory=PRIVATE_RUNTIME_DIRECTORY_STAT;$leaf=PRIVATE_RUNTIME_LEAF_STAT;
+    clearstatcache(true);$before=[];foreach([...$chain,$path] as $p)$before[$p]=@lstat($p);
+    foreach($chain as $dir){
         $st=$before[$dir];
-        if(!is_array($st)||($st['mode']&0170000)!==0040000||($st['mode']&07777)!==$mode||$st['uid']!==0||$st['gid']!==0)return null;
+        if(!is_array($st)||($st['mode']&0170000)!==0040000||$st['uid']!==0||($st['mode']&0022)!==0||realpath($dir)!==$dir)return null;
     }
+    foreach([$top=>0750,$php=>0755] as $dir=>$mode)if(($before[$dir]['mode']&07777)!==$mode||$before[$dir]['gid']!==0)return null;
     if(!is_array($before[$path])||($before[$path]['mode']&0170000)!==0100000||realpath($path)!==$path)return null;
     $fd=@fopen($path,'rb');if($fd===false)return null;
     try{
@@ -121,18 +172,17 @@ function private_runtime_identity_selection():?array
         if(!private_runtime_identity_same($stat,$before[$path],$leaf)||($stat['mode']&07777)!==0644
             ||$stat['uid']!==0||$stat['gid']!==0||$stat['nlink']!==1||$stat['size']<1||$stat['size']>4096
             ||private_runtime_acl($fd)!==['user::rw-','group::r--','other::r--'])return null;
-        $wire=stream_get_contents($fd,4097);
-        if(!is_string($wire)||strlen($wire)!==$stat['size']||!private_runtime_identity_same(fstat($fd),$stat,$leaf))return null;
+        $wire=stream_get_contents($fd,4097);clearstatcache(true);
+        if(!is_string($wire)||strlen($wire)!==$stat['size']||!private_runtime_identity_same(fstat($fd),$stat,$leaf)
+            ||!private_runtime_identity_same(@lstat($path),$stat,$leaf))return null;
     }finally{fclose($fd);}
     $selection=private_runtime_identity_record($wire);
-    if($selection===null)return null;
-    $named=array_values(array_unique([$selection['apps']['milepost']['uid'],$selection['apps']['safeharbor']['uid']]));sort($named);
-    $traversal=['user::rwx'];foreach($named as $uid)$traversal[]='user:'.$uid.':--x';
-    array_push($traversal,'group::r-x','mask::r-x','other::---');
-    if(private_runtime_acl($top)!==$traversal||private_runtime_acl($php)!==['user::rwx','group::r-x','other::r-x'])return null;
+    if($selection===null||!private_runtime_identity_accounts($selection))return null;
+    foreach(['/','/etc',$php] as $dir)if(private_runtime_acl($dir)!==private_runtime_acl_base($before[$dir]['mode']))return null;
+    if(!private_runtime_identity_top_acl(private_runtime_acl($top),[$selection['apps']['milepost']['uid'],$selection['apps']['safeharbor']['uid']]))return null;
     clearstatcache(true);
-    if(!private_runtime_identity_same(@lstat($top),$before[$top],$directory)||!private_runtime_identity_same(@lstat($php),$before[$php],$directory)
-        ||!private_runtime_identity_same(@lstat($path),$before[$path],$leaf))return null;
+    foreach($chain as $dir)if(!private_runtime_identity_same(@lstat($dir),$before[$dir],$directory))return null;
+    if(!private_runtime_identity_same(@lstat($path),$before[$path],$leaf))return null;
     return $selection;
 }
 

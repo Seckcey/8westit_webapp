@@ -18,12 +18,16 @@ if(function_exists('posix_geteuid')){
     $dir=sys_get_temp_dir().'/desktop-cleanup-test-'.bin2hex(random_bytes(8));mkdir($dir,0700);
     try{
         foreach(['milepost','safeharbor'] as $job){mkdir($dir.'/'.$job,0700);file_put_contents($dir.'/'.$job.'/status.json',json_encode(array_replace($r,['job'=>$job])));chmod($dir.'/'.$job.'/status.json',0600);}
-        $legacy=['milepost'=>posix_geteuid(),'safeharbor'=>posix_geteuid()];
+        $own=['uid'=>posix_geteuid(),'gid'=>posix_getegid()];
+        $legacy=['milepost'=>$own,'safeharbor'=>$own];
         $ready=static fn()=>desktop_cleanup_receipts_ready($dir,1002,$boot,$legacy);
         cr_check($ready(),'both actual files accepted');
-        cr_check(!desktop_cleanup_receipts_ready($dir,1002,$boot,['milepost'=>posix_geteuid(),'safeharbor'=>posix_geteuid()+1]),'receipt not owned by its selected owner refuses');
-        cr_check(!desktop_cleanup_receipts_ready($dir,1002,$boot,['milepost'=>posix_geteuid()]),'missing selected owner refuses');
-        cr_check(!desktop_cleanup_receipts_ready($dir,1002,$boot,['milepost'=>posix_geteuid(),'safeharbor'=>posix_geteuid()+1],true),'isolated refuses any parent but the fixed root-owned one');
+        cr_check(!desktop_cleanup_receipts_ready($dir,1002,$boot,['milepost'=>$own,'safeharbor'=>['uid'=>$own['uid']+1,'gid'=>$own['gid']]]),'receipt not owned by its selected UID refuses');
+        cr_check(!desktop_cleanup_receipts_ready($dir,1002,$boot,['milepost'=>$own,'safeharbor'=>['uid'=>$own['uid'],'gid'=>$own['gid']+1]]),'receipt not owned by its selected GID refuses');
+        cr_check(!desktop_cleanup_receipts_ready($dir,1002,$boot,['milepost'=>$own,'safeharbor'=>$own['uid']]),'a UID without its selected GID refuses');
+        cr_check(!desktop_cleanup_receipts_ready($dir,1002,$boot,['milepost'=>$own]),'missing selected owner refuses');
+        cr_check(!desktop_cleanup_receipts_ready($dir,1002,$boot,['milepost'=>$own,'safeharbor'=>['uid'=>$own['uid']+1,'gid'=>$own['gid']+1]],true),'isolated refuses any parent but the fixed root-owned one');
+        cr_check(desktop_cleanup_parent_exact($dir)===null,'a fixture parent is never the exact shared root');
         $file=$dir.'/safeharbor/status.json';
         chmod($file,0644);cr_check(!$ready(),'public receipt refuses');chmod($file,0600);
         file_put_contents($file,'{bad');cr_check(!$ready(),'malformed refuses');
@@ -43,6 +47,15 @@ if(function_exists('posix_geteuid')){
 cr_check(private_runtime_acl(sys_get_temp_dir())===null&&private_runtime_acl('/run/8west-desktop-cleanup/../milepost')===null,'caller path never reaches getfacl');
 $readinessSource=(string)file_get_contents(__DIR__.'/../lib/private_runtime_identity.php');
 cr_check(str_contains($readinessSource,"proc_open(['/usr/bin/getfacl','-ncp','--',\$path]")&&str_contains($readinessSource,"\$spec[3]=\$target;\$path='/proc/self/fd/3';"),'getfacl is the fixed literal argument array bound to descriptor 3');
+$readerSource=(string)file_get_contents(__DIR__.'/../lib/desktop_cleanup_readiness.php');
+cr_check(str_contains($readerSource,"(\$st['mode']&07777)!==0755||\$st['uid']!==0||\$st['gid']!==0")&&str_contains($readerSource,'private_runtime_acl($directory)!==private_runtime_acl_base(0755)')
+    &&str_contains($readerSource,'return !$fixed||private_runtime_identity_same(desktop_cleanup_parent_exact($directory),$root,$same);'),'the shared root is exact physical root:root 0755 base-only, before and after');
+cr_check(str_contains($readerSource,"(\$fixed&&private_runtime_acl(\$dir)!==\$dirAcl)")&&str_contains($readerSource,"(\$fixed&&private_runtime_acl(\$fd)!==\$fileAcl)")
+    &&str_contains($readerSource,':private_runtime_acl_base(0700);')&&str_contains($readerSource,':private_runtime_acl_base(0600);'),'fixed-root legacy directories and receipts refuse any extended or default ACL');
+cr_check(str_contains($readerSource,"!private_runtime_identity_same(fstat(\$fd),\$stat,\$leaf)")&&str_contains($readerSource,"!private_runtime_identity_same(@lstat(\$file),\$stat,\$leaf)")
+    &&str_contains($readerSource,"if(!private_runtime_identity_same(@lstat(\$dir),\$dirBefore,\$same)||(\$fixed&&private_runtime_acl(\$dir)!==\$dirAcl))return false;")
+    &&PRIVATE_RUNTIME_LEAF_STAT===[...PRIVATE_RUNTIME_DIRECTORY_STAT,'size','mtime','ctime']&&!array_intersect(['size','mtime','ctime'],PRIVATE_RUNTIME_DIRECTORY_STAT),
+    'a read receipt is unchanged in size and times on its descriptor and name; a directory compares identity and ACL only');
 require_once __DIR__.'/../lib/desktop_http.php';
 // CI/dev only: no installed cleanup receipts, selector record, database or application bootstrap.
 cr_check(private_runtime_identity_selection()===null,'test host has no protected runtime identity selector');
