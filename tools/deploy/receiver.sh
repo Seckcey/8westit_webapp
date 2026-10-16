@@ -30,7 +30,8 @@ MP_COLD_VARS=(
   MP_COLD_LOCK_TOKEN MP_COLD_PILOT_TOKEN MP_COLD_TARGET_SHA MP_COLD_EXPECTED_CURRENT MP_COLD_TEST_ROOT
   COLD_WINDOW_SLOT COLD_WINDOW_OPERATION
 )
-for _v in "${MP_CONFIG_VARS[@]}" "${MP_COLD_VARS[@]}"; do unset "$_v" 2>/dev/null || true; done
+for _v in "${MP_CONFIG_VARS[@]}"; do unset "$_v" 2>/dev/null || true; done
+for _v in "${MP_COLD_VARS[@]}"; do unset "$_v" 2>/dev/null || true; done
 
 # R2 cold branch: the one fixed root entry, an exact literal that is root-installed and sudo-pinned. It runs
 # BEFORE lib.sh or the deploy-owned receiver.conf is read and before any receiver temp directory, cleanup trap or

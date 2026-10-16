@@ -422,8 +422,11 @@ cold_carrier_join() { # the carrier's leaf join: accepted C0 bytes + exact prior
     esac
   done < "$COLD_SLOT/plan.tsv"
 }
-cold_requires_linux() { perms_enforced && command -v stat >/dev/null && stat -c %a "$WORK" >/dev/null 2>&1 \
-  || skip_pass "cold adapter metadata needs Linux permission bits and GNU stat"; }
+cold_requires_linux() {
+  if perms_enforced && command -v stat >/dev/null && stat -c %a "$WORK" >/dev/null 2>&1; then :; else
+    skip_pass "cold adapter metadata needs Linux permission bits and GNU stat"
+  fi
+}
 
 case "$SCEN" in
 
@@ -580,9 +583,11 @@ case "$SCEN" in
           mv -- "$LIVE/$dir.old/f.php" "$LIVE/$dir/f.php"; rmdir -- "$LIVE/$dir.old" ;;
         dir-hold-type) rm -f -- "$LIVE/$dir/f.php"; rmdir -- "$LIVE/$dir"; printf 'owner file\n' > "$LIVE/$dir" ;;
         dir-hold-uid|dir-hold-gid)
-          awk -F'\t' -v OFS='\t' -v d="$dir" -v c="$change" '$1 == "dir" && $2 == d { split($5, o, ":")
+          if awk -F'\t' -v OFS='\t' -v d="$dir" -v c="$change" '$1 == "dir" && $2 == d { split($5, o, ":")
             $5 = (c == "dir-hold-uid") ? (o[1] + 1) ":" o[2] : o[1] ":" (o[2] + 1) } 1' "$COLD_SLOT/created-dirs.list" > "$WORK/dirs.edit" \
-            && cat -- "$WORK/dirs.edit" > "$COLD_SLOT/created-dirs.list" || fail "$change: could not set the journaled owner" ;;
+            && cat -- "$WORK/dirs.edit" > "$COLD_SLOT/created-dirs.list"; then :; else
+            fail "$change: could not set the journaled owner"
+          fi ;;
         dir-hold-mode) chmod 0700 "$LIVE/$dir" ;;
         dir-hold-nonempty) printf 'owner data\n' > "$LIVE/$dir/owner.txt" ;;
         dir-hold-unproven)   # a crash between the creation and its record: the path is journaled, the proof is not
@@ -644,7 +649,7 @@ case "$SCEN" in
             "created directory lib/m/k has a symlinked or escaping ancestor" "created directory lib/m is not exactly") ;;
       esac
       moved="$WORK/moved/${anc//\//-}"; mkdir -p "$WORK/moved"
-      mv -- "$LIVE/$anc" "$moved" && ln -s -- "$moved" "$LIVE/$anc" || fail "$change: could not substitute $anc"
+      if mv -- "$LIVE/$anc" "$moved" && ln -s -- "$moved" "$LIVE/$anc"; then :; else fail "$change: could not substitute $anc"; fi
       later="$(moved_state)"
       out="$(cold inverse 2>&1)"; rc=$?
       [[ "$rc" -eq 2 ]] || fail "$change: expected HOLD status 2, got $rc: $out"

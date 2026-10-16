@@ -421,13 +421,13 @@ cold_phase() {
         state=held
         case "$op:$kind" in
           restore:)
-            if cold_leaf_is "$live" "$sha" "$uid:$gid" "${mode#0}"; then state=done; fi ;;
+            if cold_leaf_is "$live" "$sha" "$uid:$gid" "${mode#0}"; then state='done'; fi ;;
           remove:)
-            if [[ ! -e "$live" && ! -L "$live" ]]; then state=done; fi ;;
+            if [[ ! -e "$live" && ! -L "$live" ]]; then state='done'; fi ;;
           restore:inverse)
-            if cold_leaf_is "$live" "$sha" "$uid:$gid" "${mode#0}" "$recorded"; then state=done; fi ;;
+            if cold_leaf_is "$live" "$sha" "$uid:$gid" "${mode#0}" "$recorded"; then state='done'; fi ;;
           remove:inverse)
-            if [[ "$recorded" == removed && ! -e "$live" && ! -L "$live" ]]; then state=done; fi ;;
+            if [[ "$recorded" == removed && ! -e "$live" && ! -L "$live" ]]; then state='done'; fi ;;
           restore:leaf|remove:leaf)
             if [[ "$recorded" == deleted ]]; then
               if [[ "$op" == restore && ! -e "$live" && ! -L "$live" ]]; then state=applied; fi
@@ -497,13 +497,13 @@ cold_phase() {
              || ! mp_path_under "$(mp_canon "$(dirname -- "$live")")" "$rootcanon"; then
             state=ancestor
           elif [[ ! -e "$live" && ! -L "$live" ]]; then
-            [[ "$kind" == dir ]] || state=done
+            [[ "$kind" == dir ]] || state='done'
           elif [[ "$kind" == dir && -d "$live" && ! -L "$live" ]]; then
             seen="$(stat -c $'%d:%i\t%F\t%u:%g\t%a\t%h %s %Y %Z' -- "$live")" || seen=""
             if [[ -n "$seen" && "${seen%$'\t'*}" == "$recorded" && -z "$(find "$live" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null)" \
                   && "$(stat -c $'%d:%i\t%F\t%u:%g\t%a\t%h %s %Y %Z' -- "$live" 2>/dev/null)" == "$seen" ]]; then
               printf 'removed\t%s\n' "$d" >> "$dirs" || mp_die "cold directory journal could not be written for $d"
-              if rmdir -- "$live" 2>/dev/null; then state=done; fi
+              if rmdir -- "$live" 2>/dev/null; then state='done'; fi
             fi
           fi
           if [[ "$state" == ancestor ]]; then

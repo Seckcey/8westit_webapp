@@ -639,7 +639,9 @@ mp_cold_require_carrier() { # <script-dir> <archive>
   [[ "${COLD_WINDOW_SLOT:-}" == "$root/$COLD_WINDOW_OPERATION/milepost" ]] || mp_die "the cold slot is not the carrier slot"
   mp_cold_private_dir "$COLD_WINDOW_SLOT" "$uid" 700 || mp_die "the cold slot is not root-only"
   [[ "$archive" == "$COLD_WINDOW_SLOT/artifact" && -f "$archive" && ! -L "$archive" ]] || mp_die "the cold artifact is not the slot artifact"
-  mp_is_sha "${MP_COLD_TARGET_SHA:-}" && mp_is_sha "${MP_COLD_EXPECTED_CURRENT:-}" || mp_die "missing permit-bound target/expected_current"
+  if mp_is_sha "${MP_COLD_TARGET_SHA:-}" && mp_is_sha "${MP_COLD_EXPECTED_CURRENT:-}"; then :; else
+    mp_die "missing permit-bound target/expected_current"
+  fi
   [[ -n "${MP_COLD_LOCK_TOKEN:-}" && -n "${MP_COLD_PILOT_TOKEN:-}" ]] || mp_die "missing carrier lock tokens"
   mp_contract_dir_perms "${MP_COLD_CURRENT_CONTRACT:-}" >/dev/null
   mp_contract_dir_perms "${MP_COLD_TARGET_CONTRACT:-}" >/dev/null
