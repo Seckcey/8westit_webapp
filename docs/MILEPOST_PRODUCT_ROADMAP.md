@@ -17,9 +17,24 @@
 > receipt SHA-256: `75b28a9b37c32e880c62efb3d913b1f9a28a0c4929c95f0c94e1cbba688b0e66`.
 > Those results remain historical synthetic evidence. Cache component `d6bcf80e`
 > passed selected CI run `38849603247`; combined source and required PR/main checks
-> remain separately attributable. One joined Coastline qualification must prove
-> the actual package/profile, runtime identities, FPM/IPC and cache boundaries,
-> forward transition and compatible inverse before merging to main and runtime release.
+> remain separately attributable. PR #724 head `09e5c2ad` passed all 14 selected
+> Milepost CI jobs in run `38868797337`. The later joined guest run 123 ended
+> **FAIL**, with two failures retained (reported summary `536/3/0/2`); it is not
+> a clean runtime qualification. The Website `/` probe reached a static route,
+> so an absent on-demand PHP worker was expected; a later actual PHP request
+> supplied positive private-UID evidence. ID's session file was `1603:1603 0600`,
+> but its Secure-cookie fixture used plain HTTP, leaving the exact cookie
+> rejection unknown. The mailbox unit's `226/NAMESPACE` failure identified an
+> absent denied directory; the release owner must create that empty directory
+> as root `0700` only if absent before the actual release.
+> The release lead authorized normal source integration using existing CI,
+> documentation, review and branch gates, with these limits recorded. No new
+> fixture campaign or factory execution is required for that integration.
+> Production remains pending the existing coordinated package/runtime procedure,
+> compatible inverse and actual HTTPS acceptance. ID owns the release sequence;
+> its public package step must reach known terminal, dormant and reaped state
+> and release custody before the private cold-window entry. Milepost does not
+> deploy this source independently through the ordinary portal path.
 > No production package, identity, handler, cron, configuration or database change
 > is claimed by this source record. Provider/customer acceptance remains separate.
 
@@ -107,7 +122,7 @@ The operational Bitdefender scope includes customer creation and mapping, packag
 status. Status prose does not live in `CLAUDE.md` (which holds only permanent rules and gates); it lives
 here, with evidence. When a phase's status changes, update this document.
 
-Last revised: 2026-10-15 Pacific.
+Last revised: 2026-10-16 Pacific.
 
 ### October 7 pre-marketing work
 

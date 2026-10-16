@@ -11,6 +11,33 @@ Source: [`tools/deploy/runtime-isolation/render.mjs`](../../tools/deploy/runtime
 its [`templates/`](../../tools/deploy/runtime-isolation/templates/), and the guard tests in
 [`tests/repo/runtime_isolation.test.js`](../../tests/repo/runtime_isolation.test.js).
 
+## October 16 integration and release boundary
+
+PR #724 head `09e5c2ad` passed all 14 selected Milepost CI jobs in run
+`38868797337`. Its application and deployment-tool bytes equal reviewed source
+`d95cd3c1`; the later MySQL fixture correction only copies the required runtime
+identity helper. Joined guest run 123 remains **FAIL**, with two failures and
+the reported summary `536/3/0/2` preserved. It is not a clean qualification:
+
+- Website `/` is static, so the probe's absent on-demand PHP worker was expected;
+  a later actual PHP request supplied positive private-UID evidence.
+- ID's session file was `1603:1603 0600`; Secure-cookie behavior on the fixture's
+  plain HTTP transport leaves the exact rejection unknown. Production uses the
+  established HTTPS acceptance path.
+- The mailbox unit failed `226/NAMESPACE` because a denied directory was absent.
+  Before release, the actual owner must create that empty root-owned `0700`
+  directory only if absent, preserving any existing path for its normal checks.
+
+The release lead authorized ordinary source integration with existing CI,
+documentation, review and branch rules. No new test campaign, helper or factory
+execution is required. The procedures and tests below document existing source
+contracts and evidence boundaries; they do not assign another qualification run.
+Actual production package/runtime transition, compatible inverse and HTTPS
+acceptance remain with ID's sole release sequence. The public package operation
+must be terminal, dormant and reaped, with custody released, before private
+cold-window entry. Milepost must not independently deploy these group/cache/
+selector changes through the ordinary portal release path.
+
 ## The boundary it encodes
 
 Different directory names under one shared web UID do not isolate apps. The candidate therefore

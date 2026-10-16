@@ -13,9 +13,21 @@ The four authentication/cache/revocation libraries retain the original reviewed
 Git bytes; current application dependencies and the faster CI remain present.
 Original source worktrees and historical receipts stay immutable.
 
-Qualify the reviewed immutable candidate with the joined runtime route before
-integration, then bind the merged result through normal exact-head main CI and
-unchanged executable bytes. Component history and green source CI do not prove
+Source integration follows normal exact-head CI, documentation, review and branch
+gates, binding the merged result to the reviewed executable bytes. The release
+lead's October 16 minimum-release direction retains joined guest run 123 as
+failed evidence, not a clean qualification, and does not require a new fixture
+campaign or factory execution to merge. Its reported summary was `536/3/0/2`,
+with two failures retained. The static Website probe did not require an
+on-demand PHP worker; later PHP private-UID evidence was positive. ID's session
+file had the expected `1603:1603 0600` metadata, while Secure-cookie behavior
+over the fixture's plain HTTP transport remains unqualified. The mailbox
+`226/NAMESPACE` result requires the release owner to create the missing empty
+denied directory as root `0700` only if absent.
+
+ID owns the actual coordinated release and existing HTTPS acceptance. Its public
+package operation precedes private cold-window entry and must be terminal,
+dormant and reaped with custody released first. Component history and green source CI do not prove
 private-root provisioning, effective runtime identities, FPM/IPC separation,
 compatible rollback, or production acceptance. Those runtime gates remain open
 until the package's actual execution and verification.
@@ -225,8 +237,10 @@ subsequently approved SDK pin fixture.
 - v7 archive SHA-256: `a6db0f8cc6d0b50519633e2e6866a41f32430c4b52955d8d47e4720b0b6911a2`.
 - v7 receipt SHA-256: `e8f07ed112f7de24ec7040120269f78d31a57189f5443c46c86c2d75e55d401b`.
 
-Still pending: full CI at the final frozen heads, reviewed all-PHP process/IPC
-migration and package/rollback proof, production cache provisioning, per-app
-source deployment and live acceptance. The optional Safeharbor Apache stream
-fixture must also perform cache refreshes as its assigned runtime UID after
-its ownership handoff; the current hosted lane exercises ordinary PHP mode.
+PR #724 head `09e5c2ad` passed all 14 selected Milepost CI jobs in run
+`38868797337`; the merged head still requires its normal push CI. Production
+cache provisioning, coordinated source/runtime transition, compatible inverse
+and live HTTPS acceptance remain pending with ID's release sequence. No product
+cookie, security or idle-worker behavior change is justified by the retained
+fixture limits. The optional Safeharbor Apache stream fixture's assigned-UID
+refresh coverage remains a recorded limit, not a new release test assignment.
