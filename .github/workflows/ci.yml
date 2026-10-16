@@ -54,9 +54,15 @@ jobs:
           node tools/ci/plan.js
 
   repo-guards:
-    name: Repository guards
+    name: Repository guard shard ${{ matrix.shard }}
     needs: scope
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        shard: [1, 2, 3]
     env:
+      REPO_SHARD: ${{ matrix.shard }}
       MILEPOST_CI_PLAN: ${{ needs.scope.outputs.plan }}
     runs-on: ubuntu-24.04
     # Full protected-migration coverage now exceeds ten minutes on hosted runners.
@@ -74,7 +80,7 @@ jobs:
           node-version: '22'
 
       - name: Set up Go for the macOS agent
-        if: ${{ needs.scope.outputs.mac == 'true' }}
+        if: ${{ needs.scope.outputs.mac == 'true' && matrix.shard == 1 }}
         uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version: '1.26.5'
@@ -82,7 +88,7 @@ jobs:
           cache-dependency-path: agent-mac/go.mod
 
       - name: Run macOS agent checks
-        if: ${{ needs.scope.outputs.mac == 'true' }}
+        if: ${{ needs.scope.outputs.mac == 'true' && matrix.shard == 1 }}
         shell: bash
         run: |
           set -euo pipefail
@@ -98,7 +104,14 @@ jobs:
         run: |
           set -euo pipefail
           node --version
-          node --test "tests/repo/*.test.js"
+          # Node partitions the complete expanded file list; no test body is changed.
+          # Missing partition input conservatively runs the original complete command.
+          if [ -z "${REPO_SHARD:-}" ]; then
+            node --test "tests/repo/*.test.js"
+          else
+            case "$REPO_SHARD" in 1|2|3) ;; *) exit 1 ;; esac
+            node --test --test-shard="$REPO_SHARD/3" "tests/repo/*.test.js"
+          fi
 
   agent-macos-native:
     name: macOS agent native tests
@@ -669,13 +682,19 @@ jobs:
           php portal/tests/customer_mobile_test.php
 
   portal-db-tenancy:
-    name: Two-tenant DB isolation suite
+    name: DB isolation group ${{ matrix.group }}
     needs: scope
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        group: [foundation, customer, desktop, operations]
+    env:
+      MILEPOST_DB_GROUP: ${{ matrix.group }}
     if: ${{ needs.scope.outputs.portal == 'true' }}
     runs-on: ubuntu-24.04
-    # The protected migration suites exceed ten minutes on hosted MySQL. CI run 38664019450 was cancelled at the
-    # previous 15-minute limit while its isolation assertions were still passing.
-    # This bounds the complete job; individual lifecycle deadlines are unchanged.
+    # Each matrix job owns its runner, MySQL service, scratch databases and tmpfs.
+    # Existing per-test deadlines and the complete-job ceiling are unchanged.
     timeout-minutes: 30
     services:
       mysql:
@@ -701,6 +720,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          case "$MILEPOST_DB_GROUP" in foundation|customer|desktop|operations) ;; *) exit 1 ;; esac
           php -v
           php -r 'exit((version_compare(PHP_VERSION, "8.3", ">=") && version_compare(PHP_VERSION, "8.4", "<")) ? 0 : 1);'
 
@@ -710,6 +730,7 @@ jobs:
           CUSTOMER_SIGNUP_TEST_DSN: mysql:host=127.0.0.1;port=3306;dbname=signup_test_milepost;charset=utf8mb4
           CUSTOMER_SIGNUP_TEST_PASS: milepost-ci-throwaway
         run: |
+          if [ "$MILEPOST_DB_GROUP" != foundation ]; then exit 0; fi
           bash tools/deploy/tests/business_customer_signup_migration_test.sh
           mysql --protocol=tcp -h 127.0.0.1 -uroot -pmilepost-ci-throwaway -e 'CREATE DATABASE signup_test_milepost CHARACTER SET utf8mb4 COLLATE utf8mb4_bin'
           sudo --preserve-env=CUSTOMER_SIGNUP_TEST_DSN,CUSTOMER_SIGNUP_TEST_PASS php portal/tests/customer_signup_db_test.php
@@ -724,6 +745,7 @@ jobs:
           MILEPOST_TEST_DB_NAME: milepost_mobile_test
           MILEPOST_TEST_DB_ALLOW_DROP: 'YES'
         run: |
+          if [ "$MILEPOST_DB_GROUP" != foundation ]; then exit 0; fi
           set -euo pipefail
           php portal/tests/customer_mobile_test.php
 
@@ -738,6 +760,7 @@ jobs:
           MILEPOST_TEST_DB_ALLOW_DROP: 'YES'
         run: |
           set -euo pipefail
+          if [ "$MILEPOST_DB_GROUP" = foundation ]; then
           php portal/tests/remote_readiness_db_test.php
           php portal/tests/tenancy_db_test.php
           php portal/tests/android_management_mysql_test.php
@@ -769,6 +792,8 @@ jobs:
           php portal/tests/customer_portal_mysql_test.php
           php portal/tests/customer_device_access_mysql_test.php
           php portal/tests/installer_enrollment_mysql_test.php
+          fi
+          if [ "$MILEPOST_DB_GROUP" = customer ]; then
           # Exercise customer authority against the actual pre-feature rollback runtime.
           git cat-file -e d72fd0a8ca4bed8868e7ac6c11f075b9b2da944f^{commit}
           legacy_root="$(mktemp -d)"
@@ -797,6 +822,8 @@ jobs:
           php portal/tests/endpoint_shell_policy_test.php
           php portal/tests/endpoint_terminal_policy_test.php
           php portal/tests/endpoint_terminal_material_test.php
+          fi
+          if [ "$MILEPOST_DB_GROUP" = desktop ]; then
           sudo install -d -m 0700 /run/8west-westy-test
           # Each independent synthetic process gets an empty, genuine no-swap tmpfs.
           trap 'if mountpoint -q /run/8west-westy-test; then sudo umount /run/8west-westy-test; fi' EXIT
@@ -807,6 +834,8 @@ jobs:
             sudo umount /run/8west-westy-test
           done
           trap - EXIT
+          fi
+          if [ "$MILEPOST_DB_GROUP" = operations ]; then
           php portal/tests/customer_monitoring_mysql_test.php
           php portal/tests/alert_lifecycle_mysql_test.php
           php portal/tests/repair_execution_mysql_test.php
@@ -838,6 +867,8 @@ jobs:
           php portal/tests/snmp_network_alerts_db_test.php
           php portal/tests/snmp_interfaces_db_test.php
           php portal/tests/snmp_lldp_topology_db_test.php
+          fi
+          if [ "$MILEPOST_DB_GROUP" != foundation ]; then exit 0; fi
           php portal/tests/linux_inventory_db_test.php
 
   agent-linux:
@@ -1222,11 +1253,65 @@ jobs:
             PLAYWRIGHT_BROWSERS_PATH="$browsers_root" \
             node portal/tests/customer_protection_replacement_browser_test.mjs
 
+  repo-guards-status:
+    name: Repository guards
+    needs: [scope, repo-guards]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Require the complete partition result
+        env:
+          CI_NEEDS: ${{ toJSON(needs) }}
+        run: |
+          set -euo pipefail
+          node <<'NODE'
+          const needs = JSON.parse(process.env.CI_NEEDS);
+          const plan = JSON.parse(needs.scope?.outputs?.plan || 'null');
+          const scopes = ['portal', 'windows', 'mac', 'linux', 'realtime', 'deploy'];
+          if (needs.scope?.result !== 'success' || plan?.version !== 1 ||
+              !/^[0-9a-f]{40}$/.test(plan.sha || '') || plan.sha !== process.env.GITHUB_SHA ||
+              scopes.some(scope => typeof plan[scope] !== 'boolean')) throw new Error('Invalid CI selection');
+          if (Object.keys(needs).sort().join() !== 'repo-guards,scope') throw new Error('Unexpected partition job set');
+          const result = needs['repo-guards']?.result;
+          if (result !== 'success' && !(result === 'skipped' && false)) {
+            throw new Error('Incomplete partition result: ' + result);
+          }
+          NODE
+
+  portal-db-tenancy-status:
+    name: Two-tenant DB isolation suite
+    needs: [scope, portal-db-tenancy]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Require the complete partition result
+        env:
+          CI_NEEDS: ${{ toJSON(needs) }}
+        run: |
+          set -euo pipefail
+          node <<'NODE'
+          const needs = JSON.parse(process.env.CI_NEEDS);
+          const plan = JSON.parse(needs.scope?.outputs?.plan || 'null');
+          const scopes = ['portal', 'windows', 'mac', 'linux', 'realtime', 'deploy'];
+          if (needs.scope?.result !== 'success' || plan?.version !== 1 ||
+              !/^[0-9a-f]{40}$/.test(plan.sha || '') || plan.sha !== process.env.GITHUB_SHA ||
+              scopes.some(scope => typeof plan[scope] !== 'boolean')) throw new Error('Invalid CI selection');
+          if (Object.keys(needs).sort().join() !== 'portal-db-tenancy,scope') throw new Error('Unexpected partition job set');
+          const result = needs['portal-db-tenancy']?.result;
+          if (result !== 'success' && !(result === 'skipped' && plan.portal === false)) {
+            throw new Error('Incomplete partition result: ' + result);
+          }
+          NODE
+
   ci-gate:
     name: ci-gate
     runs-on: ubuntu-24.04
     timeout-minutes: 5
-    needs: [scope, repo-guards, agent-macos-native, shellcheck, realtime-backend, php-lint, portal-db-tenancy, agent-linux, agent-windows, windows-conpty, authenticode-readiness, onboarding-browser]
+    needs: [scope, repo-guards-status, portal-db-tenancy-status, repo-guards, agent-macos-native, shellcheck, realtime-backend, php-lint, portal-db-tenancy, agent-linux, agent-windows, windows-conpty, authenticode-readiness, onboarding-browser]
     if: ${{ always() }}
     permissions: {}
     steps:
@@ -1246,6 +1331,8 @@ jobs:
           const deferred = process.env.GITHUB_EVENT_NAME === 'pull_request';
           const required = {
             'scope': true,
+            'repo-guards-status': true,
+            'portal-db-tenancy-status': true,
             'repo-guards': true,
             'shellcheck': true,
             'realtime-backend': plan.realtime,
