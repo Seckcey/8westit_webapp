@@ -12,6 +12,31 @@ The final `ci-gate` checks every declared job, the exact commit and every select
 
 Go setup caches module downloads and content-addressed compiler outputs using the pinned toolchain and each module's go.mod. Tests execute each time, with result caching disabled by `-count=1`; native race proofs also execute each time. The realtime npm cache stores downloaded packages, followed by `npm ci --ignore-scripts`. Signing-readiness and production signing still use clean artifacts and their existing verification.
 
+## Parallel checks (October 15, 2026)
+
+Repository guards use Node 22's built-in `--test-shard=1/3`, `2/3`, and `3/3` over the same quoted `tests/repo/*.test.js` glob. The three jobs execute every file once. Tests, scenario loops, assertions and the existing component selector retain their behavior. The first file, `agent_mac.test.js`, belongs to shard 1; that shard retains pinned Go setup, formatting, both Darwin cross-builds, vet and uncached unit tests. Missing shard input falls back to the complete original command; an invalid nonempty shard fails. No sharding option is inherited by child processes through `NODE_OPTIONS`.
+
+The MySQL job has four independent matrix groups, each with its own hosted runner, digest-pinned MySQL service, databases and filesystem. Port 3306 and existing scratch database names are local to each runner. Commands stay sequential within each group:
+
+| Group | Original command coverage and retained dependencies |
+|---|---|
+| `foundation` | Restricted-account signup and real-MySQL mobile checks; remote readiness and tenancy; native operations, branding and update policy; Bitdefender, self-healing, script community and managed identity migrations/runtime; enrollment and installer checks. The final Linux inventory write-fence test consumes this group's tenancy fixture. |
+| `customer` | The complete three-archive legacy-runtime sequence, exported access environment, both collation iterations and workspace restore; customer security orders, replacements, employee attribution, access security and terminal policy/material checks. |
+| `desktop` | The complete seven-suite desktop loop, including a fresh genuine no-swap tmpfs per process and the original mount/unmount failure cleanup. |
+| `operations` | Monitoring, alert lifecycle, repair, alert queue, capability and desktop/shell/terminal migrations, recurring patching, and all network/SNMP migration/runtime checks. |
+
+`fail-fast: false` lets all sibling partitions finish even when one fails. Repository and DB parallelism are capped at three and four jobs respectively. The stable **Repository guards** and **Two-tenant DB isolation suite** checks aggregate their complete matrices. Both validate the exact-commit selection plan and reject failed, cancelled, missing or unexplained-skipped results. The DB aggregate accepts a skipped matrix only when portal checks were not selected. `ci-gate` requires both aggregates and both original matrix results, alongside every other existing check.
+
+`tests/repo/ci_partitions.test.js` pins the complete original DB command sequences from source `1829790`, including loop bodies and environment/cleanup dependencies. It rejects omissions, duplicates, changed sequences and incomplete group lists. It also runs the actual Node shard command against lightweight fixtures named after every current repository test, proving a disjoint complete file set and the Go test's shard placement, and executes the aggregate scripts against success and hostile result inputs. The existing workflow safety and selector tests remain; the workflow test's expected-job fixture includes both added aggregates. No existing test body or assertion was removed or rewritten.
+
+### Measurement boundary
+
+The pre-change [PR run 38810237993](https://github.com/Seckcey/8westit_webapp/actions/runs/38810237993) completed in 15m41s. Repository guards took 8m57s (8m47s test command); the DB job took 15m22s (14m37s main test command). Its initial runner queue was about two seconds per job. The DB job's remaining 45 seconds included service startup, checkout, PHP verification, signup/mobile tests and cleanup. These are distinct from the main command duration.
+
+Based on that run's timestamps, partitioning targets approximately 7–9 minutes for equivalent selected PR checks, subject to runner availability and per-run variation; this is an estimate until the new candidate runs. The single protected-migration Node test file remains sequential, so file sharding cannot divide its own scenario loop. Main additionally executes the existing selected native/browser proofs; PR timing does not establish main timing. Record each actual run's queue, service/setup, test execution, cleanup and retry attempt separately during integration. Exact PR-head and merged-main CI remain required; this CI-only change needs no application deployment.
+
+Website CI has a no-change disposition: the supplied measurement was 11 seconds overall and seven seconds for its job. Adding parallelism there offers no material benefit. This work changes no website repository, required-check rule, application, deployment/signing workflow, production configuration or credential. Held runtime/private-auth work retains its ownership and normal test selection.
+
 Release closeout data lives in `tests/repo/production_evidence.json`, separate from shared test logic. Update its current SHA and historical evidence together with the existing roadmap and deployment record after accepting a release. The existing documentation truth guards remain mandatory. This evidence is descriptive; it is never used as the planner's trusted CI baseline.
 
 Before this change, main run 33949506789 took 8m05s. Repository guards alone took 7m57s: about 71s for macOS Go checks and 388s for repository tests, including 285.57s of migration scenarios and 62.00s of deployment scenarios. Deployment run 33948245029 took 32s, and signing run 33848504197 took 1m31s. The optimization targets unnecessary CI work rather than removing those release safeguards. Changes to this workflow and its selection policy intentionally run the full suite; use a later ordinary component or documentation change to measure the faster path.

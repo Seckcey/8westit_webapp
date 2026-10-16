@@ -238,6 +238,8 @@ const DEFERRED_ON_PULL_REQUEST = Object.freeze([
 
 const CI_GATE_RESULTS = Object.freeze([
   ['scope', 'R_SCOPE'],
+  ['repo-guards-status', 'R_REPO_GUARDS_STATUS'],
+  ['portal-db-tenancy-status', 'R_PORTAL_DB_STATUS'],
   ['repo-guards', 'R_REPO_GUARDS'],
   ['agent-macos-native', 'R_AGENT_MACOS'],
   ['shellcheck', 'R_SHELLCHECK'],
