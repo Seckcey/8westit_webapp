@@ -8,6 +8,7 @@ require_once __DIR__ . '/../lib/suite_revocation.php';
 
 $PASS = 0;
 $FAIL = 0;
+$SKIP = 0;
 function rv_check(string $name, bool $condition): void
 {
     global $PASS, $FAIL;
@@ -18,6 +19,27 @@ function rv_check(string $name, bool $condition): void
     }
     $FAIL++;
     echo "FAIL  $name\n";
+}
+
+function rv_skip(string $name, string $reason): void
+{
+    global $SKIP;
+    $SKIP++;
+    echo " SKIP $name: $reason\n";
+}
+
+/** Observe identity, permissions and content without following a symlink. */
+function rv_artifact_state(string $path): ?array
+{
+    clearstatcache(true, $path);
+    $stat = @lstat($path);
+    if (!is_array($stat)) return null;
+    $state = array_intersect_key($stat, array_flip(['dev', 'ino', 'mode', 'uid', 'gid', 'nlink', 'size']));
+    $type = $stat['mode'] & 0170000;
+    if ($type === 0100000) $state['sha256'] = hash_file('sha256', $path);
+    if ($type === 0120000) $state['target'] = readlink($path);
+    if ($type === 0040000) $state['entries'] = scandir($path);
+    return $state;
 }
 
 /** @return array{status:int,body:string,headers:list<string>} */
@@ -65,8 +87,10 @@ $subject = 't2u9';
 $otherSubject = 't2u10';
 $cachePaths = [];
 $newCache = static function () use (&$cachePaths): string {
-    $path = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'milepost-suite-revocation-test-'
-        . getmypid() . '-' . bin2hex(random_bytes(5)) . '.json';
+    $directory = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'milepost-suite-revocation-test-'
+        . getmypid() . '-' . bin2hex(random_bytes(5));
+    if (!mkdir($directory, 0700)) throw new RuntimeException('Private test cache unavailable');
+    $path = $directory . '/snapshot.json';
     $cachePaths[] = $path;
     return $path;
 };
@@ -75,6 +99,7 @@ register_shutdown_function(static function () use (&$cachePaths): void {
         @unlink($path);
         @unlink($path . '.lock');
         foreach (glob($path . '.*.tmp') ?: [] as $temp) @unlink($temp);
+        @rmdir(dirname($path));
     }
 });
 
@@ -426,6 +451,85 @@ rv_check('an unwritable cache fails closed for malformed v2 and the later legacy
     && $blockedLegacyRollback === ['status' => 'invalid', 'reason' => 'cache_persistence_failed']);
 @unlink($blockedCacheParent);
 
+echo "== Lock trust before any persistence ==\n";
+$lockResponse = rv_response($versionedPayload, $secret);
+$rejectUnsafeLock = static function (string $name, string $path, array $watchedPaths) use ($secret, $now, $lockResponse): void {
+    $before = array_map('rv_artifact_state', $watchedPaths);
+    $fetched = 0;
+    $result = suite_revocation_current(
+        rv_config($path, $secret),
+        static function (string $url) use (&$fetched, $lockResponse): array {
+            $fetched++;
+            return $lockResponse;
+        },
+        $now,
+    );
+    rv_check($name . ': valid signed fetch cannot authorize unsafe persistence',
+        $fetched === 1 && $result === ['status' => 'invalid', 'reason' => 'cache_persistence_failed']);
+    rv_check($name . ': target contents, inode, ownership, permissions and directory entries unchanged',
+        array_map('rv_artifact_state', $watchedPaths) === $before);
+    clearstatcache(true, $path);
+    rv_check($name . ': no cache artifact created', @lstat($path) === false);
+};
+$seedLock = static function (string $path, int $mode = 0600): void {
+    $sentinel = 'lock-target-must-not-change';
+    if (file_put_contents($path, $sentinel) !== strlen($sentinel) || !chmod($path, $mode)) {
+        throw new RuntimeException('Could not seed lock boundary fixture');
+    }
+};
+foreach ([0755, 0770, 0777] as $mode) {
+    $unsafeRootCache = $newCache();
+    if (!chmod(dirname($unsafeRootCache), $mode)) throw new RuntimeException('Could not set unsafe root mode');
+    $rejectUnsafeLock('unsafe cache root ' . decoct($mode), $unsafeRootCache, [dirname($unsafeRootCache)]);
+}
+$unsafeModeCache = $newCache();
+$seedLock($unsafeModeCache . '.lock', 0644);
+$rejectUnsafeLock('unsafe lock mode', $unsafeModeCache, [dirname($unsafeModeCache), $unsafeModeCache . '.lock']);
+
+foreach (['symlink', 'link'] as $linkFunction) {
+    if (!function_exists($linkFunction)) {
+        for ($check = 0; $check < 3; $check++) rv_skip($linkFunction . ' lock check ' . ($check + 1), 'filesystem link facility unavailable');
+        continue;
+    }
+    $linkedCache = $newCache();
+    $outsideTarget = $newCache();
+    $seedLock($outsideTarget);
+    if (!$linkFunction($outsideTarget, $linkedCache . '.lock')) {
+        throw new RuntimeException('Could not create ' . $linkFunction . ' fixture');
+    }
+    $rejectUnsafeLock($linkFunction . ' lock', $linkedCache, [
+        dirname($linkedCache), $linkedCache . '.lock', dirname($outsideTarget), $outsideTarget,
+    ]);
+}
+
+if (function_exists('posix_geteuid') && posix_geteuid() === 0 && function_exists('chown')) {
+    $unownedCache = $newCache();
+    $seedLock($unownedCache . '.lock');
+    if (!chown($unownedCache . '.lock', 65534)) throw new RuntimeException('Could not seed another UID lock');
+    $rejectUnsafeLock('another UID lock', $unownedCache, [dirname($unownedCache), $unownedCache . '.lock']);
+} else {
+    for ($check = 0; $check < 3; $check++) rv_skip('another UID lock check ' . ($check + 1), 'requires root and POSIX ownership facilities');
+}
+
+$ownedLockCache = $newCache();
+$seedLock($ownedLockCache . '.lock');
+$ownedLockBefore = rv_artifact_state($ownedLockCache . '.lock');
+$ownedLockConfig = rv_config($ownedLockCache, $secret);
+$ownedLockResult = suite_revocation_current($ownedLockConfig, static fn(string $url): array => $lockResponse, $now);
+rv_check('an existing owned 0600 lock permits a valid signed fetch and retains its identity and contents',
+    $ownedLockResult['status'] === 'ok' && $ownedLockResult['snapshot']['mode'] === 'versioned'
+    && suite_revocation_cache_saw_versioned_contract($ownedLockCache, $secret)
+    && rv_artifact_state($ownedLockCache . '.lock') === $ownedLockBefore);
+$ownedLockRollback = suite_revocation_current(
+    $ownedLockConfig,
+    static fn(string $url): array => rv_response($legacyPayload, $secret),
+    $now + SUITE_REVOCATION_REFRESH_SECONDS + 1,
+);
+rv_check('the validated owned lock preserves the one-way v2 latch',
+    $ownedLockRollback === ['status' => 'invalid', 'reason' => 'authorization_contract_downgrade']
+    && suite_revocation_cache_saw_versioned_contract($ownedLockCache, $secret)
+    && rv_artifact_state($ownedLockCache . '.lock') === $ownedLockBefore);
+
 echo "== Signed cache availability boundary ==\n";
 $cache = $newCache();
 $config = rv_config($cache, $secret);
@@ -588,4 +692,4 @@ if ($FAIL > 0) {
     echo "SUITE REVOCATION TESTS FAILED: $FAIL of " . ($PASS + $FAIL) . " checks failed.\n";
     exit(1);
 }
-echo "SUITE REVOCATION TESTS PASSED: all $PASS checks passed.\n";
+echo "SUITE REVOCATION TESTS PASSED: $PASS passed, $FAIL failed, $SKIP explicitly skipped.\n";
