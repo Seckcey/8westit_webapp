@@ -587,6 +587,12 @@ $tenantDb->prepare('INSERT INTO users
     ]);
 
 $CONFIG['tenancy'] = ['mode' => 'pool'];
+$privateRevocationDirectory = sys_get_temp_dir() . '/milepost-suite-sso-email-' . getmypid() . '-' . bin2hex(random_bytes(4));
+if (!mkdir($privateRevocationDirectory, 0700)) throw new RuntimeException('Private fixture cache unavailable');
+register_shutdown_function(static function () use ($privateRevocationDirectory): void {
+    foreach (glob($privateRevocationDirectory . '/*') ?: [] as $file) @unlink($file);
+    @rmdir($privateRevocationDirectory);
+});
 $CONFIG['suite_sso'] = [
     'enabled' => true,
     'cookie_name' => 'ewid_test',
@@ -594,8 +600,7 @@ $CONFIG['suite_sso'] = [
     'authorization_feed_secret' => $secret,
     'issuer' => $iss,
     'mfa_policy_mode' => 'off',
-    'revocation_cache_path' => sys_get_temp_dir() . DIRECTORY_SEPARATOR
-        . 'milepost-suite-sso-email-' . getmypid() . '-' . bin2hex(random_bytes(4)) . '.json',
+    'revocation_cache_path' => $privateRevocationDirectory . '/snapshot.json',
 ];
 $authAudit = [];
 $auditSink = static function ($userId, $agentId, string $action, string $detail) use (&$authAudit): void {

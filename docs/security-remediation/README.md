@@ -7,14 +7,18 @@ conditional finding is not a fixed finding. Runtime observations are point in
 time; an absent seeded account or stopped tunnel does not remove the need to
 prevent recurrence.
 
-The first release candidate removes public operational artifacts and prevents
-their reintroduction. [Containment and recovery](public-operations-containment.md)
-includes a narrow reversible web-server block. It does not require app downtime,
-database changes or an agent update. The coordinator reviews and applies all
-production/shared-state changes; this branch is source and test preparation.
+PR609 removed public operational artifacts and prevents their reintroduction.
+The coordinator deployed and verified release `054210ee` on October 7 UTC;
+the narrow reversible web-server block remains in place. The ledger records
+the source, CI, runtime and recovery evidence for M19-03. [Containment and
+recovery](public-operations-containment.md) describes the operational procedure.
+There were no database changes or agent updates. The coordinator reviews and
+applies all production/shared-state changes.
 
-Next comes isolated PHP identities and private validated JWKS/revocation cache
-roots, then tenant-bound alert intake and browser/companion authority. Key
+The [private-cache source candidate](../PRIVATE_AUTH_CACHE.md) has component
+evidence and is awaiting full CI and coordinated runtime isolation/deployment.
+Next comes isolated PHP identities, then tenant-bound alert intake and
+browser/companion authority. Key
 rotation follows isolation; endpoint token/password rotation follows protected
 installation and compatible device upgrades. Consumer compatibility precedes
 issuer changes. Preserve explicit agent holds and unknown in-flight work.
