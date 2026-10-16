@@ -115,16 +115,41 @@ function policy_approved_consumer_source(
     );
 }
 
-policy_approved_consumer_source(
-    __DIR__ . '/../lib/auth.php',
-    54_644,
-    '1b32e02c437dcb999b26f3a66184f50c6f6af65d9cffbd0174df86a124f22c76',
-);
-policy_approved_consumer_source(
-    __DIR__ . '/../lib/suite_revocation.php',
-    23995,
-    'bd19420386355b98576554163079f5e8bc60e9e8ee0976b725cf068e48170941',
-);
+$approvedConsumerSources = [
+    [__DIR__ . '/../lib/auth.php', 53958,
+        '6a81fe3ca4d6c3745afffc4c2e05dc01294577269c7868ecb914da365523f987'],
+    [__DIR__ . '/../lib/suite_revocation.php', 23776,
+        'f7db2e8c68bf5132505a0e0122a4b1f04b3e78cbef9de8fe182f2be3299f0d87'],
+];
+$transportFixture = sys_get_temp_dir() . '/milepost-policy-source-' . bin2hex(random_bytes(12));
+policy_check(mkdir($transportFixture, 0700), 'private source fixture could not be created');
+$transportPath = $transportFixture . '/source.php';
+try {
+    foreach ($approvedConsumerSources as [$sourcePath, $canonicalBytes, $canonicalSha256]) {
+        policy_approved_consumer_source($sourcePath, $canonicalBytes, $canonicalSha256);
+        $canonical = str_replace("\r\n", "\n", (string) file_get_contents($sourcePath));
+        foreach ([$canonical, str_replace("\n", "\r\n", $canonical)] as $transportBytes) {
+            policy_check(file_put_contents($transportPath, $transportBytes) === strlen($transportBytes),
+                'transport source fixture could not be written');
+            policy_approved_consumer_source($transportPath, $canonicalBytes, $canonicalSha256);
+        }
+        $tampered = $canonical . 'x';
+        policy_check(file_put_contents($transportPath, $tampered) === strlen($tampered),
+            'tampered source fixture could not be written');
+        $rejected = false;
+        try {
+            policy_approved_consumer_source($transportPath, $canonicalBytes, $canonicalSha256);
+        } catch (RuntimeException $exception) {
+            $rejected = $exception->getMessage()
+                === 'known Windows consumer fixture did not normalize to the approved canonical identity';
+        }
+        policy_check($rejected, 'an appended source byte bypassed the fixed canonical identity');
+    }
+} finally {
+    if (is_file($transportPath)) unlink($transportPath);
+    rmdir($transportFixture);
+}
+echo "approved source transport: 6 LF/CRLF/tamper checks passed\n";
 
 $deploymentDocPath = dirname(__DIR__, 2) . '/docs/deployment/ID_SSO_HANDOFF_READINESS_2026_08_29.md';
 $deploymentDoc = file_get_contents($deploymentDocPath);

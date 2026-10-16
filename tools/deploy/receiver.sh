@@ -24,7 +24,25 @@ MP_CONFIG_VARS=(
   MP_MAX_FILE_BYTES MP_MAX_TOTAL_BYTES MP_MAX_MANIFEST_BYTES
   MP_ARCHIVE_HARD_CEILING MP_TEST_HTTP_CHECK MP_HTTP_CHECK
 )
+# R2 cold-window values belong only to the root carrier's own environment. The deploy account can never set them.
+MP_COLD_VARS=(
+  MP_COLD_CURRENT_CONTRACT MP_COLD_TARGET_CONTRACT MP_COLD_CODE_OWNER MP_COLD_CODE_GROUP
+  MP_COLD_LOCK_TOKEN MP_COLD_PILOT_TOKEN MP_COLD_TARGET_SHA MP_COLD_EXPECTED_CURRENT MP_COLD_TEST_ROOT
+  COLD_WINDOW_SLOT COLD_WINDOW_OPERATION
+)
 for _v in "${MP_CONFIG_VARS[@]}"; do unset "$_v" 2>/dev/null || true; done
+for _v in "${MP_COLD_VARS[@]}"; do unset "$_v" 2>/dev/null || true; done
+
+# R2 cold branch: the one fixed root entry, an exact literal that is root-installed and sudo-pinned. It runs
+# BEFORE lib.sh or the deploy-owned receiver.conf is read and before any receiver temp directory, cleanup trap or
+# stdin read: the release archive on stdin goes unread to the carrier, which binds it to the root permit
+# (caller, digest, size, revision), stages it under its own custody and reports the terminal receipt. Nothing in
+# receiver.conf or the SSH environment can name another program, selector or argument.
+readonly MP_COLD_ENTRY="/usr/local/libexec/8west/cold-window"
+case "${SSH_ORIGINAL_COMMAND:-}" in
+  milepost-cold-deploy) exec /usr/bin/sudo -n "$MP_COLD_ENTRY" enter milepost ;;
+  milepost-cold-status) exec /usr/bin/sudo -n "$MP_COLD_ENTRY" status milepost ;;
+esac
 
 # shellcheck source=tools/deploy/lib.sh
 source "$HERE/lib.sh"
@@ -36,8 +54,9 @@ CONF="$HERE/receiver.conf"
 source "$CONF"
 
 # Re-prohibit the test-only acceptance override even if the conf tried to set it: production acceptance is
-# the built-in HTTPS probe only.
+# the built-in HTTPS probe only. A deploy-owned conf is never root authority, so every cold name is cleared again.
 unset MP_TEST_HTTP_CHECK MP_HTTP_CHECK 2>/dev/null || true
+for _v in "${MP_COLD_VARS[@]}"; do unset "$_v" 2>/dev/null || true; done
 
 # Explicitly EXPORT the approved values so remote_apply.sh inherits them. The five roots are required; the
 # optional caps + MP_LOCK_FILE/MP_PHP/MP_ACCEPT_PATH are exported only when the conf set them (an omitted
@@ -66,8 +85,20 @@ case "$cmd" in
   milepost-migrate-audit) RUNNER=migrate; MODE=audit ;;
   milepost-migrate)       RUNNER=migrate; MODE=apply ;;
   milepost-migrate-recover-29515119556) RUNNER=recover; MODE=recover ;;
-  *) echo "rejected: this key permits only 'milepost-audit', 'milepost-adopt', 'milepost-deploy', 'milepost-migrate-audit', 'milepost-migrate', and 'milepost-migrate-recover-29515119556'" >&2; exit 2 ;;
+  *) echo "rejected: this key permits only 'milepost-audit', 'milepost-adopt', 'milepost-deploy', 'milepost-migrate-audit', 'milepost-migrate', 'milepost-migrate-recover-29515119556', 'milepost-cold-deploy' and 'milepost-cold-status'" >&2; exit 2 ;;
 esac
+
+# The ordinary (hot, mod_php) path never mutates a host that has a dedicated Milepost FPM runtime or an
+# unfinished cold-window operation: such a host is changed only inside the cold carrier's custody.
+if [[ "$MODE" == deploy || "$MODE" == adopt || "$RUNNER" == migrate || "$RUNNER" == recover ]]; then
+  for _p in /etc/systemd/system/8west-php-milepost.service /etc/8west/php/milepost.conf /run/8west-php-milepost \
+            /var/lib/8west-cold-window/milepost.active /var/lib/8west-cold-window/suite.active; do
+    if [[ -e "$_p" || -L "$_p" ]]; then
+      echo "rejected: $_p exists; this host is deployed only through 'milepost-cold-deploy'" >&2
+      exit 2
+    fi
+  done
+fi
 
 # Read the release archive from stdin into a PRIVATE, permission-restricted temp dir (never a client name).
 # The EXIT trap removes ALL of it. We must NOT `exec` away — that would replace the process and skip this

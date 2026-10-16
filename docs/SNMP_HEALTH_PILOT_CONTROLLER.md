@@ -22,7 +22,7 @@ off until an owner runs the exact start command.
   false, `interfaces_enabled` must be absent or exactly false, and the credential key must already
   be ready. Interface collection has its own later approval and cannot hitchhike on a health-pilot
   start. The controller accepts only the reviewed
-  `mpdeploy:www-data` config directory (`0750`) and regular, single-link config file (`0640`).
+  `mpdeploy:eightwest-milepost` config directory (`0750`) and regular, single-link config file (`0640`).
   Secret-bearing bytes are staged as `0600`; immediately before publication, the controller verifies
   that the directory, original file identity, ownership, mode, link count, size, and content hash have
   not changed.
@@ -48,7 +48,7 @@ inventory, creates no new work, and makes a retry idempotent.
 
 Start accepts only 24, 48, or 72 hours. Before anything is enabled, it atomically writes the
 secret-free window to `/srv/8west/apps/milepost/snmp-health-pilot-window.json`. The file must be a
-regular, non-symlink root:www-data `0640` file under the root:www-data `0755` Milepost directory.
+regular, non-symlink root:eightwest-milepost `0640` file under the root:eightwest-milepost `0755` Milepost directory.
 Its target records pin the reviewed non-secret credential ID, SNMPv3 security and algorithm choices,
 and polling interval; they never contain a username, password, encrypted secret, or credential key.
 

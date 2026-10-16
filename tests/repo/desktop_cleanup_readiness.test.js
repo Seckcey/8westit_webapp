@@ -27,6 +27,24 @@ test('service setup has fixed user, bounded execution, independent timers and no
   assert.match(unit,/User=www-data/);assert.match(unit,/TimeoutStartSec=45s/);
   assert.doesNotMatch(unit,/Requires=.*mount|RequiresMountsFor|OnFailure=|Restart=/);
   for(const job of ['milepost','safeharbor'])assert.match(read(dir+`8west-desktop-cleanup-${job}.timer`),new RegExp(`Unit=8west-desktop-cleanup@${job}.service`));
-  assert.match(read(dir+'westy-transient.mount.in'),/noswap,size=16M,mode=0700,uid=33,gid=33/);
+  assert.match(read(dir+'westy-transient.mount.in'),/noswap,size=16M,mode=0700,uid=eightwest-milepost,gid=eightwest-milepost/);
   assert.doesNotMatch(read(dir+'cleanup.py'),/import (requests|boto3)|smtp|https:\/\//);
+});
+test('isolated cutover binds each instance to its own fixed account and grants the peer only the known receipt', () => {
+  const dir='tools/deploy/desktop-cleanup/';
+  const peer={milepost:'safeharbor',safeharbor:'milepost'};
+  for(const job of ['milepost','safeharbor']){
+    const body=read(dir+`8west-desktop-cleanup@${job}.service.d/identity.conf`).split('\n').filter(line=>line&&!line.startsWith('#'));
+    assert.deepEqual(body,['[Service]',`User=eightwest-${job}`,`Group=eightwest-${job}`]);
+    const tmpfiles=read(dir+'8west-desktop-cleanup.conf');
+    assert.ok(tmpfiles.includes(`d /run/8west-desktop-cleanup/${job} 0710 eightwest-${job} eightwest-${job} -\n`));
+    assert.ok(tmpfiles.includes(`a /run/8west-desktop-cleanup/${job} - - - - u::rwx,u:eightwest-${peer[job]}:--x,g::---,m::--x,o::---\n`));
+  }
+  assert.doesNotMatch(read(dir+'8west-desktop-cleanup.conf'),/www-data|default:|\bd:/);
+  const runner=read(dir+'cleanup.py');
+  assert.match(runner,/SELECTOR = Path\('\/etc\/8west\/php\/runtime-identities\.json'\)/);
+  assert.match(runner,/peer_acl\(6, peer, 4\)/);assert.match(runner,/peer_acl\(7, peer, 1\)/);
+  const reader=read('portal/lib/desktop_cleanup_readiness.php');
+  assert.match(reader,/'user:'\.\$peer\.':--x'/);assert.match(reader,/'user:'\.\$peer\.':r--'/);
+  assert.doesNotMatch(reader,/posix_geteuid\(\)\)/);
 });

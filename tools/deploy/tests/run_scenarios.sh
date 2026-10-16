@@ -372,7 +372,342 @@ run_ssh_setup() { # <port> [key-validation-status] [known-host-status]
     MILEPOST_SSH_PORT="$port" MILEPOST_SSH_USER="deploy" bash "$DEPLOY/ssh_setup.sh"
 }
 
+# ---------------------------------------------------------------------------------------------- #
+# R2 cold-window adapter fixtures. The harness stands in for the root carrier: a private MP_COLD_TEST_ROOT
+# (this user, 0700) instead of root, the carrier's two existing token locks, and the carrier's leaf join (the
+# C0 accepted source joined to the live baseline, with the exact prior uid/gid/mode) written as inverse.tsv.
+# Real root ownership, the installed carrier and Linux metadata are later finite-stage/owner proof, not this.
+# Lanes: lib.sh refuses MP_COLD_TEST_ROOT for EUID 0, so these stand-ins run NONROOT (the root test lane runs them
+# as an unprivileged identity); cold_adapter_root_refuses_test_root is the root lane's own refusal check.
+# ---------------------------------------------------------------------------------------------- #
+COLD_OP="cccccccccccccccccccccccccccccccc"
+cold_setup() {
+  setup_common
+  O="$WORK/rel"; build "$C0" "$C1" "$O" || fail "build failed"
+  printf '%s\n' "$C0" > "$STATE"
+  COLD_TEST_ROOT="$WORK/mp-cold-test.harness"; mkdir -m 0700 "$COLD_TEST_ROOT"
+  COLD_ADAPTER="$WORK/cold-adapter"; mkdir -m 0755 "$COLD_ADAPTER"
+  cp "$DEPLOY/lib.sh" "$DEPLOY/remote_apply.sh" "$DEPLOY/validate_release_metadata.php" "$COLD_ADAPTER/"
+  COLD_SLOT="$COLD_TEST_ROOT/var/lib/8west-cold-window/$COLD_OP/milepost"
+  mkdir -p "$COLD_SLOT"; chmod 0700 "$COLD_SLOT"
+  cp "$O/milepost-release.tar.gz" "$COLD_SLOT/artifact"
+  COLD_LOCK="$BACKUP/.mp-deploy.lock"; COLD_PILOT="$WORK/.snmp-health-pilot-operation.lock"
+  mkdir "$COLD_LOCK" "$COLD_PILOT"
+  printf 'cold-token-a\n' > "$COLD_LOCK/owner"; printf 'cold-token-b\n' > "$COLD_PILOT/owner"
+}
+cold() { # <prepare|apply|commit|inverse>
+  local test_root="$COLD_TEST_ROOT"
+  [[ -z "${COLD_NO_TEST_ROOT:-}" ]] || test_root=""
+  TMPDIR="$RTMP" MP_PORTAL_ROOT="$LIVE" MP_DOCROOT="$DOCROOT" MP_BACKUP_ROOT="$BACKUP" MP_STATE_FILE="$STATE" \
+  MP_BASE_URL="https://milepost.invalid" MP_PHP="php" MP_COLD_TEST_ROOT="$test_root" \
+  COLD_WINDOW_OPERATION="$COLD_OP" COLD_WINDOW_SLOT="$COLD_SLOT" \
+  MP_COLD_LOCK_TOKEN="${COLD_TOKEN_A:-cold-token-a}" MP_COLD_PILOT_TOKEN="cold-token-b" \
+  MP_COLD_TARGET_SHA="${COLD_TARGET:-$C1}" MP_COLD_EXPECTED_CURRENT="$C0" \
+  MP_COLD_CURRENT_CONTRACT=legacy MP_COLD_TARGET_CONTRACT=fpm \
+  MP_COLD_CODE_OWNER="$(id -un)" MP_COLD_CODE_GROUP="$(id -gn)" \
+    bash "$COLD_ADAPTER/remote_apply.sh" "cold-$1" "$COLD_SLOT/artifact"
+}
+cold_carrier_join() { # the carrier's leaf join: accepted C0 bytes + exact prior physical metadata
+  local op path sha
+  : > "$COLD_SLOT/inverse.tsv"
+  while IFS=$'\t' read -r op path sha; do
+    case "$op" in
+      replace|delete)
+        mkdir -p "$COLD_SLOT/recovery/$(dirname "$path")"
+        ( cd "$REPO" && git show "$C0:portal/$path" ) > "$COLD_SLOT/recovery/$path"
+        [[ "$(sha256sum "$COLD_SLOT/recovery/$path" | awk '{print $1}')" == "$sha" ]] || fail "accepted source does not join live $path"
+        printf 'restore\t%s\t%s\t%s\t%s\t0%s\n' "$path" "$sha" "$(stat -c %u "$LIVE/$path")" \
+          "$(stat -c %g "$LIVE/$path")" "$(stat -c %a "$LIVE/$path")" >> "$COLD_SLOT/inverse.tsv" ;;
+      create) printf 'remove\t%s\t%s\t-\t-\t-\n' "$path" "$sha" >> "$COLD_SLOT/inverse.tsv" ;;
+    esac
+  done < "$COLD_SLOT/plan.tsv"
+}
+cold_requires_linux() {
+  if perms_enforced && command -v stat >/dev/null && stat -c %a "$WORK" >/dev/null 2>&1; then :; else
+    skip_pass "cold adapter metadata needs Linux permission bits and GNU stat"
+  fi
+}
+
 case "$SCEN" in
+
+  # ---------------------------------------------------------------------------------------------- #
+  # R2 cold window: fixed carrier phases, exact plan/inverse coverage, no backup copy, no lock release.
+  # ---------------------------------------------------------------------------------------------- #
+  cold_adapter_full_cycle)
+    cold_setup; cold_requires_linux
+    out="$(cold prepare 2>&1)" || fail "cold prepare failed: $out"
+    grep -q $'^replace\tpublic/b.php\t' "$COLD_SLOT/plan.tsv" || fail "plan lacks the replaced leaf"
+    grep -q $'^create\tpublic/e.php\t' "$COLD_SLOT/plan.tsv" || fail "plan lacks the created leaf"
+    grep -q $'^delete\tcron/d.php\t' "$COLD_SLOT/plan.tsv" || fail "plan lacks the deleted leaf"
+    grep -q MODIFIED "$LIVE/public/b.php" && fail "cold prepare mutated the live tree"
+    cold_carrier_join
+    out="$(cold apply 2>&1)" || fail "cold apply failed: $out"
+    grep -q MODIFIED "$LIVE/public/b.php" || fail "changed leaf not applied"
+    [[ -f "$LIVE/public/e.php" && ! -e "$LIVE/cron/d.php" ]] || fail "created/deleted leaves wrong"
+    [[ "$(stat -c %a "$LIVE/public/b.php"):$(stat -c %a "$LIVE/public/e.php")" == "640:640" ]] \
+      || fail "the fpm target contract (0640) was not applied to touched leaves"
+    [[ "$(cat "$STATE")" == "$C0" ]] || fail "cold apply advanced the state before acceptance"
+    out="$(cold commit 2>&1)" || fail "cold commit failed: $out"
+    [[ "$(cat "$STATE")" == "$C1" ]] || fail "cold commit did not advance the state"
+    ls "$BACKUP"/milepost-cold-receipt-*-"$COLD_OP"-"$C1".json >/dev/null 2>&1 || fail "no cold receipt"
+    ls -d "$BACKUP"/milepost-backup-* >/dev/null 2>&1 && fail "a new pre-update backup copy appeared"
+    [[ "$(cat "$COLD_LOCK/owner"):$(cat "$COLD_PILOT/owner")" == "cold-token-a:cold-token-b" ]] \
+      || fail "the adapter released or changed the carrier's token locks"
+    find "$LIVE" -name '*.mp-tmp.*' | grep -q . && fail "temp sibling left behind"
+    pass ;;
+
+  cold_adapter_inverse_restores_exact)
+    cold_setup; cold_requires_linux
+    b_before="$(sha256sum "$LIVE/public/b.php" | awk '{print $1}'):$(stat -c %a "$LIVE/public/b.php")"
+    cfg_before="$(sha256sum "$LIVE/config/config.php" | awk '{print $1}')"
+    cold prepare >/dev/null 2>&1 || fail "prepare failed"; cold_carrier_join
+    cold apply >/dev/null 2>&1 || fail "apply failed"
+    grep -qE '^public/b\.php\.mp-tmp\.[0-9]+$' "$COLD_SLOT/op-temps.list" \
+      || fail "cold apply did not journal its temp sibling before creating it"
+    grep -qxF "leaf"$'\t'"public/b.php"$'\t'"$(stat -c %d:%i "$LIVE/public/b.php")" "$COLD_SLOT/op-temps.list" \
+      || fail "cold apply did not journal the installed identity of the replaced leaf"
+    grep -qxF "leaf"$'\t'"cron/d.php"$'\t'"deleted" "$COLD_SLOT/op-temps.list" || fail "cold apply did not journal its deletion"
+    printf 'data written by the candidate runtime\n' > "$LIVE/resources/new-data.txt"
+    # An operation temp an interrupted install would leave (journaled), and foreign/unknown temps it never created:
+    # beside an operation leaf (another pid), in a data area and in the config area.
+    own_tmp="$(head -n 1 "$COLD_SLOT/op-temps.list")"
+    printf 'partial install\n' > "$LIVE/$own_tmp"
+    for f in public/b.php.mp-tmp.1 resources/x.mp-tmp.999 config/config.php.mp-tmp.4242; do
+      printf 'foreign %s\n' "$f" > "$LIVE/$f"
+    done
+    out="$(cold inverse 2>&1)" || fail "cold inverse failed: $out"
+    [[ ! -e "$LIVE/$own_tmp" ]] || fail "the inverse left its own journaled temp $own_tmp"
+    for f in public/b.php.mp-tmp.1 resources/x.mp-tmp.999 config/config.php.mp-tmp.4242; do
+      [[ "$(cat "$LIVE/$f" 2>/dev/null)" == "foreign $f" ]] || fail "the inverse removed or changed foreign temp $f"
+      echo "$out" | grep -qF "temp $f was not created by this operation" || fail "foreign temp $f not reported: $out"
+    done
+    [[ "$(sha256sum "$LIVE/public/b.php" | awk '{print $1}'):$(stat -c %a "$LIVE/public/b.php")" == "$b_before" ]] \
+      || fail "replaced leaf not restored with its exact prior bytes and mode"
+    [[ -f "$LIVE/cron/d.php" && "$(stat -c %a "$LIVE/cron/d.php")" == 644 ]] || fail "deleted leaf not restored exactly"
+    [[ ! -e "$LIVE/public/e.php" ]] || fail "created leaf survived the inverse"
+    [[ -f "$LIVE/resources/new-data.txt" ]] || fail "the inverse removed data it did not create"
+    [[ "$(cat "$STATE")" == "$C0" ]] || fail "the inverse touched the state"
+    [[ "$(sha256sum "$LIVE/config/config.php" | awk '{print $1}')" == "$cfg_before" ]] || fail "config changed"
+    pass ;;
+
+  cold_adapter_inverse_verifies_after_state)
+    # The inverse acts on a leaf only while it is exactly this operation's journaled after-state (or its own earlier
+    # effect). A leaf the apply never reached keeps its verified prior state and is not rewritten. Any later or
+    # foreign change is preserved as a HOLD (2), and the other leaves are still inverted exactly. One fixture, reset
+    # in place for each case.
+    cold_setup; cold_requires_linux
+    for change in not-started partial-unreached rerun hold-partial-delete hold-unreached-mode hold-unreached-foreign \
+        hold-created-bytes hold-created-mode hold-replaced-prior-bytes hold-replaced-mode hold-replaced-identity \
+        hold-replaced-link hold-replaced-type hold-deleted-recreated; do
+      populate_live_from "$C0"; printf '%s\n' "$C0" > "$STATE"
+      remove_approved_temp_tree "$COLD_SLOT" || fail "$change: could not reset the cold slot"
+      mkdir -m 0700 "$COLD_SLOT"; cp "$O/milepost-release.tar.gz" "$COLD_SLOT/artifact"
+      cold prepare >/dev/null 2>&1 || fail "$change: prepare failed"; cold_carrier_join
+      prior_b="$(sha256sum "$COLD_SLOT/recovery/public/b.php" | awk '{print $1}')"
+      case "$change" in
+        not-started|hold-unreached-*) ;;
+        partial-unreached)   # the first install fails: no leaf is reached
+          chmod 0555 "$LIVE/public"; cold apply >/dev/null 2>&1 && fail "$change: apply did not fail"; chmod 0755 "$LIVE/public" ;;
+        hold-partial-delete) # both installs land, the journaled deletion does not: no after-proof for cron/d.php
+          chmod 0555 "$LIVE/cron"; cold apply >/dev/null 2>&1 && fail "$change: apply did not fail"; chmod 0755 "$LIVE/cron" ;;
+        *) cold apply >/dev/null 2>&1 || fail "$change: apply failed" ;;
+      esac
+      leaf=""
+      case "$change" in
+        rerun) out="$(cold inverse 2>&1)" || fail "$change: the first inverse failed: $out" ;;
+        hold-partial-delete) leaf=cron/d.php ;;
+        hold-unreached-mode) leaf=public/b.php; chmod 0600 "$LIVE/$leaf" ;;
+        hold-unreached-foreign) leaf=public/e.php; printf 'foreign\n' > "$LIVE/$leaf" ;;
+        hold-created-bytes) leaf=public/e.php; printf '// later owner edit\n' >> "$LIVE/$leaf" ;;
+        hold-created-mode) leaf=public/e.php; chmod 0600 "$LIVE/$leaf" ;;
+        hold-replaced-prior-bytes) leaf=public/b.php; cat -- "$COLD_SLOT/recovery/$leaf" > "$LIVE/$leaf" ;;
+        hold-replaced-mode) leaf=public/b.php; chmod 0600 "$LIVE/$leaf" ;;
+        hold-replaced-identity) leaf=public/b.php; cp -p -- "$LIVE/$leaf" "$LIVE/$leaf.owner"; mv -f -- "$LIVE/$leaf.owner" "$LIVE/$leaf" ;;
+        hold-replaced-link) leaf=public/b.php; ln -- "$LIVE/$leaf" "$LIVE/resources/b.link" ;;
+        hold-replaced-type) leaf=public/b.php; rm -f -- "$LIVE/$leaf"; mkdir -- "$LIVE/$leaf" ;;
+        hold-deleted-recreated) leaf=cron/d.php; printf '<?php\n// recreated by the owner\n' > "$LIVE/$leaf" ;;
+      esac
+      kept="$(stat -c '%i' "$LIVE/public/b.php" "$LIVE/cron/d.php" 2>/dev/null)"
+      [[ -z "$leaf" ]] || later="$(stat -c '%F %i %h %a' -- "$LIVE/$leaf"; cat -- "$LIVE/$leaf" 2>/dev/null)"
+      out="$(cold inverse 2>&1)"; rc=$?
+      if [[ -z "$leaf" ]]; then
+        [[ "$rc" -eq 0 ]] || fail "$change: expected an exact inverse, got $rc: $out"
+        [[ "$change" == rerun || "$change" == not-started || "$change" == partial-unreached ]] || fail "unknown case $change"
+        [[ "$(stat -c '%i' "$LIVE/public/b.php" "$LIVE/cron/d.php" 2>/dev/null)" == "$kept" ]] \
+          || fail "$change: an untouched or already inverted leaf was rewritten"
+      else
+        [[ "$rc" -eq 2 ]] || fail "$change: expected HOLD status 2, got $rc: $out"
+        echo "$out" | grep -qF "leaf $leaf is not this operation's applied after-state" || fail "$change: $leaf not named: $out"
+        [[ "$(stat -c '%F %i %h %a' -- "$LIVE/$leaf"; cat -- "$LIVE/$leaf" 2>/dev/null)" == "$later" ]] \
+          || fail "$change: the later state of $leaf was not preserved exactly"
+      fi
+      if [[ "$leaf" != public/b.php ]]; then
+        [[ "$(sha256sum "$LIVE/public/b.php" | awk '{print $1}'):$(stat -c %a "$LIVE/public/b.php")" == "$prior_b:644" ]] \
+          || fail "$change: the replaced leaf is not exactly its prior state"
+      fi
+      [[ "$leaf" == public/e.php || ! -e "$LIVE/public/e.php" ]] || fail "$change: the created leaf survived"
+      [[ "$leaf" == cron/d.php ]] || [[ -f "$LIVE/cron/d.php" && "$(stat -c %a "$LIVE/cron/d.php")" == 644 ]] \
+        || fail "$change: the deleted leaf is not exactly its prior state"
+      [[ "$(cat "$STATE")" == "$C0" ]] || fail "$change: the inverse touched the state"
+    done
+    # Created directories: a C2 release (C1 plus lib/m/g.php and public/n/f.php) makes apply create lib/m and public/n.
+    # A directory is removed only while it is exactly the one journaled at its creation (identity, type, uid:gid,
+    # mode), unchanged and empty; otherwise it is preserved as a HOLD (2) and every other entry is still inverted
+    # exactly. This nonroot stand-in cannot chown, so the uid/gid cases make the JOURNALED owner differ instead.
+    ( cd "$REPO" && mkdir -p portal/lib/m portal/public/n && printf '<?php\n// new lib g\n' > portal/lib/m/g.php \
+      && printf '<?php\n// new public f\n' > portal/public/n/f.php && git add -A && git commit -q -m c2 ) || fail "c2 commit failed"
+    C2="$(cd "$REPO" && git rev-parse HEAD)"; COLD_TARGET="$C2"
+    build "$C0" "$C2" "$WORK/rel-dirs" || fail "c2 build failed"
+    # The directory's later state: type, inode, owner, mode and its entries other than the applied leaf the inverse
+    # still removes (or, for a file, its bytes).
+    dir_state() { stat -c '%F %i %u:%g %a' -- "$LIVE/$dir"; find "$LIVE/$dir" -mindepth 1 ! -path "$LIVE/public/n/f.php" | sort
+      cat -- "$LIVE/$dir" 2>/dev/null; }
+    for change in dir-exact dir-hold-identity dir-hold-type dir-hold-uid dir-hold-gid dir-hold-mode dir-hold-nonempty \
+        dir-hold-unproven; do
+      populate_live_from "$C0"; printf '%s\n' "$C0" > "$STATE"
+      remove_approved_temp_tree "$COLD_SLOT" || fail "$change: could not reset the cold slot"
+      mkdir -m 0700 "$COLD_SLOT"; cp "$WORK/rel-dirs/milepost-release.tar.gz" "$COLD_SLOT/artifact"
+      cold prepare >/dev/null 2>&1 || fail "$change: prepare failed"; cold_carrier_join
+      cold apply >/dev/null 2>&1 || fail "$change: apply failed"
+      prior_b="$(sha256sum "$COLD_SLOT/recovery/public/b.php" | awk '{print $1}')"
+      for d in lib/m public/n; do
+        grep -qxF "$d" "$COLD_SLOT/created-dirs.list" || fail "$change: $d was not journaled before its creation"
+        grep -qxF "dir"$'\t'"$d"$'\t'"$(stat -c $'%d:%i\t%F\t%u:%g\t%a' -- "$LIVE/$d")" "$COLD_SLOT/created-dirs.list" \
+          || fail "$change: the identity, type, owner and mode of the created $d were not journaled"
+      done
+      dir=public/n
+      case "$change" in
+        dir-exact) dir="" ;;
+        dir-hold-identity)   # the same owner and mode, another directory: the owner moved the applied leaf into it
+          mv -- "$LIVE/$dir" "$LIVE/$dir.old"; mkdir -m "$(stat -c %a "$LIVE/$dir.old")" -- "$LIVE/$dir"
+          mv -- "$LIVE/$dir.old/f.php" "$LIVE/$dir/f.php"; rmdir -- "$LIVE/$dir.old" ;;
+        dir-hold-type) rm -f -- "$LIVE/$dir/f.php"; rmdir -- "$LIVE/$dir"; printf 'owner file\n' > "$LIVE/$dir" ;;
+        dir-hold-uid|dir-hold-gid)
+          if awk -F'\t' -v OFS='\t' -v d="$dir" -v c="$change" '$1 == "dir" && $2 == d { split($5, o, ":")
+            $5 = (c == "dir-hold-uid") ? (o[1] + 1) ":" o[2] : o[1] ":" (o[2] + 1) } 1' "$COLD_SLOT/created-dirs.list" > "$WORK/dirs.edit" \
+            && cat -- "$WORK/dirs.edit" > "$COLD_SLOT/created-dirs.list"; then :; else
+            fail "$change: could not set the journaled owner"
+          fi ;;
+        dir-hold-mode) chmod 0700 "$LIVE/$dir" ;;
+        dir-hold-nonempty) printf 'owner data\n' > "$LIVE/$dir/owner.txt" ;;
+        dir-hold-unproven)   # a crash between the creation and its record: the path is journaled, the proof is not
+          grep -v "^dir"$'\t'"$dir"$'\t' "$COLD_SLOT/created-dirs.list" > "$WORK/dirs.edit"
+          cat -- "$WORK/dirs.edit" > "$COLD_SLOT/created-dirs.list" ;;
+      esac
+      [[ -z "$dir" ]] || later="$(dir_state)"
+      out="$(cold inverse 2>&1)"; rc=$?
+      if [[ -z "$dir" ]]; then
+        [[ "$rc" -eq 0 ]] || fail "$change: expected an exact inverse, got $rc: $out"
+        [[ ! -e "$LIVE/lib/m" && ! -e "$LIVE/public/n" ]] || fail "$change: an own unchanged empty directory was not removed"
+        grep -qxF "removed"$'\t'"public/n" "$COLD_SLOT/created-dirs.list" || fail "$change: the removal was not journaled"
+        out="$(cold inverse 2>&1)" || fail "$change: a repeated inverse did not verify its own removals: $out"
+      else
+        [[ "$rc" -eq 2 ]] || fail "$change: expected HOLD status 2, got $rc: $out"
+        echo "$out" | grep -qF "created directory $dir is not exactly the empty directory" || fail "$change: $dir not named: $out"
+        [[ "$(dir_state)" == "$later" ]] || fail "$change: the later state of $dir was not preserved exactly"
+        if [[ "$change" == dir-hold-type ]]; then
+          echo "$out" | grep -qF "leaf public/n/f.php is not this operation's applied after-state" || fail "$change: the gone leaf not named: $out"
+        else
+          [[ ! -e "$LIVE/public/n/f.php" ]] || fail "$change: the unchanged created leaf in $dir was not removed"
+        fi
+      fi
+      [[ ! -e "$LIVE/lib/m" ]] || fail "$change: the unchanged created directory lib/m was not removed"
+      [[ "$(sha256sum "$LIVE/public/b.php" | awk '{print $1}'):$(stat -c %a "$LIVE/public/b.php")" == "$prior_b:644" ]] \
+        || fail "$change: the replaced leaf is not exactly its prior state"
+      [[ ! -e "$LIVE/public/e.php" ]] || fail "$change: the created leaf survived"
+      [[ -f "$LIVE/cron/d.php" && "$(stat -c %a "$LIVE/cron/d.php")" == 644 ]] || fail "$change: the deleted leaf is not exactly its prior state"
+      [[ "$(cat "$STATE")" == "$C0" ]] || fail "$change: the inverse touched the state"
+    done
+    # A substituted ancestor: a directory is moved (same filesystem, so every inode is kept) and replaced by a symlink to
+    # its new location, so the leaf or directory under it still matches its journaled identity, bytes and metadata.
+    # Nothing is decided or done through it: the entries under it HOLD (2), named, the moved tree and the symlink stay
+    # exactly as they are, and every other entry is still inverted exactly. A C3 release (C2 plus a replaced
+    # resources/c.txt and lib/m/k/h.php) makes apply also create the nested lib/m/k. A replaced leaf's parent existed
+    # before the apply, so the restore case moves a pre-existing parent; the other two move an operation-created one.
+    ( cd "$REPO" && mkdir -p portal/lib/m/k && printf 'resource c v3\n' > portal/resources/c.txt \
+      && printf '<?php\n// new lib h\n' > portal/lib/m/k/h.php && git add -A && git commit -q -m c3 ) || fail "c3 commit failed"
+    C3="$(cd "$REPO" && git rev-parse HEAD)"; COLD_TARGET="$C3"
+    build "$C0" "$C3" "$WORK/rel-anc" || fail "c3 build failed"
+    moved_state() { find "$moved" -exec stat -c '%n %F %i %u:%g %a %s %h' {} + | sort; find "$moved" -type f -exec sha256sum {} + | sort; }
+    for change in anc-created-leaf anc-replaced-leaf anc-nested-dir; do
+      populate_live_from "$C0"; printf '%s\n' "$C0" > "$STATE"
+      remove_approved_temp_tree "$COLD_SLOT" || fail "$change: could not reset the cold slot"
+      mkdir -m 0700 "$COLD_SLOT"; cp "$WORK/rel-anc/milepost-release.tar.gz" "$COLD_SLOT/artifact"
+      cold prepare >/dev/null 2>&1 || fail "$change: prepare failed"; cold_carrier_join
+      cold apply >/dev/null 2>&1 || fail "$change: apply failed"
+      grep -qxF "dir"$'\t'"lib/m/k"$'\t'"$(stat -c $'%d:%i\t%F\t%u:%g\t%a' -- "$LIVE/lib/m/k")" "$COLD_SLOT/created-dirs.list" \
+        || fail "$change: the nested created directory lib/m/k was not journaled"
+      prior_b="$(sha256sum "$COLD_SLOT/recovery/public/b.php" | awk '{print $1}')"
+      prior_c="$(sha256sum "$COLD_SLOT/recovery/resources/c.txt" | awk '{print $1}')"
+      case "$change" in
+        anc-created-leaf) anc=public/n
+          named=("leaf public/n/f.php has a symlinked or escaping ancestor" "created directory public/n is not exactly") ;;
+        anc-replaced-leaf) anc=resources
+          named=("leaf resources/c.txt has a symlinked or escaping ancestor") ;;
+        anc-nested-dir) anc=lib/m
+          named=("leaf lib/m/g.php has a symlinked or escaping ancestor" "leaf lib/m/k/h.php has a symlinked or escaping ancestor"
+            "created directory lib/m/k has a symlinked or escaping ancestor" "created directory lib/m is not exactly") ;;
+      esac
+      moved="$WORK/moved/${anc//\//-}"; mkdir -p "$WORK/moved"
+      if mv -- "$LIVE/$anc" "$moved" && ln -s -- "$moved" "$LIVE/$anc"; then :; else fail "$change: could not substitute $anc"; fi
+      later="$(moved_state)"
+      out="$(cold inverse 2>&1)"; rc=$?
+      [[ "$rc" -eq 2 ]] || fail "$change: expected HOLD status 2, got $rc: $out"
+      for n in "${named[@]}"; do echo "$out" | grep -qF "$n" || fail "$change: not named ($n): $out"; done
+      [[ "$(moved_state)" == "$later" ]] || fail "$change: the moved $anc or its contents changed"
+      [[ -L "$LIVE/$anc" && "$(readlink -- "$LIVE/$anc")" == "$moved" ]] || fail "$change: the substituted $anc symlink was not kept"
+      [[ "$(sha256sum "$LIVE/public/b.php" | awk '{print $1}'):$(stat -c %a "$LIVE/public/b.php")" == "$prior_b:644" ]] \
+        || fail "$change: the replaced leaf public/b.php is not exactly its prior state"
+      [[ "$anc" == resources ]] || [[ "$(sha256sum "$LIVE/resources/c.txt" | awk '{print $1}'):$(stat -c %a "$LIVE/resources/c.txt")" == "$prior_c:644" ]] \
+        || fail "$change: the replaced leaf resources/c.txt is not exactly its prior state"
+      [[ ! -e "$LIVE/public/e.php" ]] || fail "$change: the created leaf survived"
+      [[ -f "$LIVE/cron/d.php" && "$(stat -c %a "$LIVE/cron/d.php")" == 644 ]] || fail "$change: the deleted leaf is not exactly its prior state"
+      [[ "$anc" == public/n ]] || [[ ! -e "$LIVE/public/n" && ! -L "$LIVE/public/n" ]] || fail "$change: the created public/n was not removed"
+      [[ "$anc" == lib/m ]] || [[ ! -e "$LIVE/lib/m" && ! -L "$LIVE/lib/m" ]] || fail "$change: the created lib/m was not removed"
+      [[ "$(cat "$STATE")" == "$C0" ]] || fail "$change: the inverse touched the state"
+      rm -f -- "$LIVE/$anc"; remove_approved_temp_tree "$WORK/moved" || fail "$change: could not remove the moved fixture"
+    done
+    pass ;;
+
+  cold_adapter_refusals)
+    cold_setup; cold_requires_linux
+    out="$(MP_COLD_CURRENT_CONTRACT=legacy apply deploy "$O/milepost-release.tar.gz" 2>&1)" \
+      && fail "the ordinary path accepted an inherited cold contract"
+    echo "$out" | grep -q "refused on the ordinary path" || fail "wrong ordinary refusal: $out"
+    out="$(COLD_NO_TEST_ROOT=1 cold prepare 2>&1)" && fail "a cold phase ran outside the carrier"
+    echo "$out" | grep -qE "root carrier's child" || fail "wrong outside-carrier refusal: $out"
+    out="$(COLD_TOKEN_A=someone-else cold prepare 2>&1)" && fail "a foreign token lock was accepted"
+    echo "$out" | grep -q "held by another owner" || fail "wrong token refusal: $out"
+    out="$(COLD_TARGET="$C0" cold prepare 2>&1)" && fail "a release outside the permit target was accepted"
+    echo "$out" | grep -q "permit-bound target" || fail "wrong target refusal: $out"
+    [[ ! -e "$COLD_SLOT/plan.tsv" ]] || fail "a refused prepare left a plan"
+    cold prepare >/dev/null 2>&1 || fail "prepare failed"
+    out="$(cold prepare 2>&1)" && fail "cold prepare was replayed"
+    out="$(cold apply 2>&1)" && fail "cold apply ran without the carrier's inverse map"
+    echo "$out" | grep -q "inverse map" || fail "wrong missing-map refusal: $out"
+    cold_carrier_join
+    printf 'restore\tlib/a.php\t%s\t0\t0\t0644\n' "$(sha256sum "$LIVE/lib/a.php" | awk '{print $1}')" >> "$COLD_SLOT/inverse.tsv"
+    out="$(cold apply 2>&1)" && fail "an inverse map with an unplanned leaf was accepted"
+    echo "$out" | grep -q "cover exactly" || fail "wrong coverage refusal: $out"
+    cold_carrier_join
+    printf 'DRIFT\n' >> "$LIVE/lib/a.php"
+    out="$(cold apply 2>&1)" && fail "cold apply ran over a drifted baseline"
+    echo "$out" | grep -qE "drifted|discrepanc" || fail "wrong drift refusal: $out"
+    grep -q MODIFIED "$LIVE/public/b.php" && fail "a refused cold apply mutated the live tree"
+    out="$(cold commit 2>&1)" && fail "cold commit ran without an apply"
+    [[ "$(cat "$STATE")" == "$C0" ]] || fail "a refused phase changed the state"
+    pass ;;
+
+  cold_adapter_root_refuses_test_root)
+    # The root lane's own check: real root never honors the harness-only test root (lib.sh). It is a FAIL, never a
+    # skip-as-pass, anywhere else; the four synthetic stand-ins above run nonroot even in the root lane.
+    (( EUID == 0 )) || fail "this scenario proves the EUID 0 refusal and runs only as real root (the root lane)"
+    cold_setup
+    out="$(cold prepare 2>&1)" && fail "real root honored the harness test root: $out"
+    echo "$out" | grep -q "never honored for real root" || fail "wrong root refusal: $out"
+    [[ ! -e "$COLD_SLOT/plan.tsv" ]] || fail "a refused prepare left a plan"
+    [[ "$(cat "$STATE")" == "$C0" ]] || fail "a refused phase changed the state"
+    pass ;;
 
   # ---------------------------------------------------------------------------------------------- #
   # Harness self-protection: canonical cleanup, exact status preservation, and fail-closed setup.

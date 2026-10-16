@@ -4,7 +4,7 @@ declare(strict_types=1);
 if (PHP_SAPI !== 'cli') exit(1);
 $root = sys_get_temp_dir().'/mp-customer-metadata-'.bin2hex(random_bytes(8));
 $files = ['auth.php','bootstrap.php','tenancy.php','client_dashboard.php','suite_preferences.php','suite_revocation.php',
-    'managed_customer.php','managed_customer_identity.php','managed_customer_identity_v2.php','suite_managed_provider.php','suite_customer_metadata.php'];
+    'managed_customer.php','managed_customer_identity.php','managed_customer_identity_v2.php','suite_managed_provider.php','suite_customer_metadata.php','private_file_cache.php','trusted_jwks.php'];
 mkdir($root.'/lib', 0700, true); mkdir($root.'/config', 0700);
 register_shutdown_function(static function () use ($root, $files): void {
     foreach ($files as $file) @unlink($root.'/lib/'.$file);

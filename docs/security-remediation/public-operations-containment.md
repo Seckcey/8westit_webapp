@@ -77,5 +77,20 @@ jobs 401, Safeharbor portal 302 and ID 302. Protected evidence and rollback:
 The first attempt targeted an available HTTPS template rather than the distinct
 loaded regular file. Its failed public-route check triggered a complete config
 rollback before the corrected application. This is why loaded-path resolution
-is required above. Source removal and release guards still need normal review,
-merge and deployment; the containment receipt is not that source-release proof.
+is required above. This initial containment receipt is separate from the
+subsequent source-release proof below.
+
+On October 7 UTC, the coordinator normally merged PR609 and deployed
+`054210ee23b012eebfc807793c1643bba8faf363` on the same verified host after main
+CI `37573518670` and mobile CI `37573518674` passed. The source release deleted
+exactly the two exposed files, changed no other application file and verified
+all 437 remaining source hashes, modes, sizes and link counts. The protected
+receiver helper SHA-256 is
+`e70b79e1094ffe197b16108a6c428d6d22baf215f922927af0771d6372c80117`.
+The retained deny block returned 403 for GET/HEAD on all four HTTPS routes;
+ordinary route statuses remained as above. Protected release evidence:
+`/var/lib/8west-release-evidence/security609-054210ee-20261007`.
+Canonical source backup:
+`/srv/8west/apps/milepost/deploy-state/backups/milepost-backup-20261007T050510Z-054210ee23b012eebfc807793c1643bba8faf363.ZEMcjT`.
+M19-03 is closed with source and live verification; M19-02 live tunnel/network
+posture remains a separate open finding.

@@ -4,7 +4,7 @@ declare(strict_types=1);
 if (PHP_SAPI!=='cli') { http_response_code(404); exit; }
 if (!in_array('sqlite',PDO::getAvailableDrivers(),true)) { fwrite(STDERR,"Feedback scope checks require SQLite.\n"); exit(2); }
 $root=sys_get_temp_dir().DIRECTORY_SEPARATOR.'mp-feedback-scope-'.bin2hex(random_bytes(8));
-$files=['auth.php','bootstrap.php','tenancy.php','client_dashboard.php','suite_preferences.php','suite_revocation.php','westy_feedback.php'];
+$files=['auth.php','bootstrap.php','tenancy.php','client_dashboard.php','suite_preferences.php','suite_revocation.php','westy_feedback.php','private_file_cache.php','trusted_jwks.php'];
 if (!mkdir($root.'/lib',0700,true) || !mkdir($root.'/config',0700)) exit(2);
 register_shutdown_function(static function() use ($root,$files): void {
     foreach ($files as $file) @unlink($root.'/lib/'.$file);

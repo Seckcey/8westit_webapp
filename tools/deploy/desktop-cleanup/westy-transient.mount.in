@@ -5,7 +5,7 @@ Description=Private non-swappable Westy observation storage
 What=tmpfs
 Where=/run/8west-westy-milepost
 Type=tmpfs
-Options=rw,nosuid,nodev,noexec,noswap,size=16M,mode=0700,uid=33,gid=33
+Options=rw,nosuid,nodev,noexec,noswap,size=16M,mode=0700,uid=eightwest-milepost,gid=eightwest-milepost
 DirectoryMode=0700
 
 [Install]
