@@ -18,8 +18,12 @@ if(function_exists('posix_geteuid')){
     $dir=sys_get_temp_dir().'/desktop-cleanup-test-'.bin2hex(random_bytes(8));mkdir($dir,0700);
     try{
         foreach(['milepost','safeharbor'] as $job){mkdir($dir.'/'.$job,0700);file_put_contents($dir.'/'.$job.'/status.json',json_encode(array_replace($r,['job'=>$job])));chmod($dir.'/'.$job.'/status.json',0600);}
-        $ready=static fn()=>desktop_cleanup_receipts_ready($dir,1002,$boot,posix_geteuid());
+        $legacy=['milepost'=>posix_geteuid(),'safeharbor'=>posix_geteuid()];
+        $ready=static fn()=>desktop_cleanup_receipts_ready($dir,1002,$boot,$legacy);
         cr_check($ready(),'both actual files accepted');
+        cr_check(!desktop_cleanup_receipts_ready($dir,1002,$boot,['milepost'=>posix_geteuid(),'safeharbor'=>posix_geteuid()+1]),'receipt not owned by its selected owner refuses');
+        cr_check(!desktop_cleanup_receipts_ready($dir,1002,$boot,['milepost'=>posix_geteuid()]),'missing selected owner refuses');
+        cr_check(!desktop_cleanup_receipts_ready($dir,1002,$boot,['milepost'=>posix_geteuid(),'safeharbor'=>posix_geteuid()+1],true),'isolated refuses any parent but the fixed root-owned one');
         $file=$dir.'/safeharbor/status.json';
         chmod($file,0644);cr_check(!$ready(),'public receipt refuses');chmod($file,0600);
         file_put_contents($file,'{bad');cr_check(!$ready(),'malformed refuses');
@@ -35,8 +39,13 @@ if(function_exists('posix_geteuid')){
         if(file_exists($dir.'/saved'))unlink($dir.'/saved');rmdir($dir);
     }
 }
+// The ACL reader takes only an open stream or a fixed literal directory, never a caller path.
+cr_check(private_runtime_acl(sys_get_temp_dir())===null&&private_runtime_acl('/run/8west-desktop-cleanup/../milepost')===null,'caller path never reaches getfacl');
+$readinessSource=(string)file_get_contents(__DIR__.'/../lib/private_runtime_identity.php');
+cr_check(str_contains($readinessSource,"proc_open(['/usr/bin/getfacl','-ncp','--',\$path]")&&str_contains($readinessSource,"\$spec[3]=\$target;\$path='/proc/self/fd/3';"),'getfacl is the fixed literal argument array bound to descriptor 3');
 require_once __DIR__.'/../lib/desktop_http.php';
-// CI/dev only: no installed cleanup receipts, database or application bootstrap.
+// CI/dev only: no installed cleanup receipts, selector record, database or application bootstrap.
+cr_check(private_runtime_identity_selection()===null,'test host has no protected runtime identity selector');
 cr_check(!desktop_cleanup_available(),'test host has no live cleanup authority');
 foreach(['pair','start','bind','consent','poll','lease','observe','observation','action'] as $operation){
     try{desktop_http_cleanup_gate($operation);throw new RuntimeException('admission unexpectedly allowed');}

@@ -63,15 +63,19 @@ snmp_controller_t('a config-kill failure cannot prevent the independent window k
  $order===['config','window']&&!$fallback['polling_off']&&$fallback['active_window_removed']
  &&$fallback['failures']===['polling_gate']);
 
-$identity=['uid'=>1001,'gid'=>33];
-$configDir=['dev'=>1,'ino'=>2,'uid'=>1001,'gid'=>33,'mode'=>0040750];
-$configFile=['dev'=>1,'ino'=>3,'uid'=>1001,'gid'=>33,'mode'=>0100640,'nlink'=>1,'size'=>9,'mtime'=>10,'ctime'=>11];
+snmp_controller_t('config reader uses the dedicated runtime group without a shared-frontend fallback',
+ MP_SNMP_HEALTH_PILOT_CONFIG_GROUP==='eightwest-milepost');
+$identity=['uid'=>1001,'gid'=>1601];
+$configDir=['dev'=>1,'ino'=>2,'uid'=>1001,'gid'=>1601,'mode'=>0040750];
+$configFile=['dev'=>1,'ino'=>3,'uid'=>1001,'gid'=>1601,'mode'=>0100640,'nlink'=>1,'size'=>9,'mtime'=>10,'ctime'=>11];
 snmp_controller_t('config metadata accepts only the reviewed deployment identity and exact modes',
  snmp_health_pilot_config_directory_exact($configDir,$identity)
  &&!snmp_health_pilot_config_directory_exact(array_replace($configDir,['uid'=>0]),$identity)
+ &&!snmp_health_pilot_config_directory_exact(array_replace($configDir,['gid'=>33]),$identity)
  &&!snmp_health_pilot_config_directory_exact(array_replace($configDir,['mode'=>0040755]),$identity)
  &&snmp_health_pilot_config_file_exact($configFile,$identity)
  &&!snmp_health_pilot_config_file_exact(array_replace($configFile,['uid'=>0]),$identity)
+ &&!snmp_health_pilot_config_file_exact(array_replace($configFile,['gid'=>33]),$identity)
  &&!snmp_health_pilot_config_file_exact(array_replace($configFile,['mode'=>0100600]),$identity)
  &&!snmp_health_pilot_config_file_exact(array_replace($configFile,['nlink'=>2]),$identity));
 $snapshot=['dir_dev'=>1,'dir_ino'=>2,'dir_uid'=>1001,'dir_gid'=>33,'dir_mode'=>0750,

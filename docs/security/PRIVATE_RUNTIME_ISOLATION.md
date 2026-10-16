@@ -111,8 +111,10 @@ cron scripts, held config reads, unmeasured or mismatched paths):
 - Pointing Milepost at its private cache is part of the held cache/config change.
 - PHP-FPM reads `portal/public/.user.ini` (mod_php does not), so its migrated external-log value
   becomes effective under FPM and must be re-verified.
-- `portal/lib/native_update.php`, the desktop-cleanup units/tmpfiles and the `portal/cron` header
-  comments still name `www-data`; the live `/etc/cron.d/milepost` entries must be re-inventoried.
+- `portal/lib/native_update.php` (root key owner) and the desktop-cleanup reader/runner take their
+  identities only from the fixed selector record described below. The desktop-cleanup tmpfiles, mount
+  and per-instance drop-ins are isolated cutover candidates. The `portal/cron` header comments still
+  name `www-data`, and the live `/etc/cron.d/milepost` entries must be re-inventoried.
 - Code ownership and frontend public-only ACLs belong to the protected receiver; that contract is a
   separate reviewed rollout gate.
 - Metadata-preserving rollback must be rehearsed.
@@ -183,13 +185,47 @@ actual root ownership and the installed carrier are later owner/finite-stage pro
 root that stands in for the carrier. `lib.sh` refuses that test root for EUID 0, and that production refusal is
 never relaxed, so the test routes by identity (see Tests below).
 
+## Runtime identity selector — source contract, not installed
+
+One fixed, non-secret host record, `/etc/8west/php/runtime-identities.json`, selects the PHP runtime
+identities. Its schema is `8west-selected-runtime-identities-v1`, with root keys exactly `schema`/`apps`,
+apps exactly `milepost`/`safeharbor`, and each app exactly `mode`/`user`/`group`/`uid`/`gid`. Both apps
+have the same mode. Legacy is `www-data`/`www-data`/33/33 for both apps, even when the dedicated accounts
+exist. Isolated is `eightwest-milepost`/`eightwest-safeharbor` with their actual resolved non-root, non-33
+primary pairs, distinct from each other. Nothing is inferred from account, pool, key or file existence. An
+absent, malformed or mixed record refuses and has no default.
+
+- **Metadata.** The leaf is `root:root 0644`, base ACL only, one link, 1-4096 bytes. `/etc/8west/php` is
+  `root:root 0755`, base ACL only. `/etc/8west` stays `root:root 0750`, with one added named `--x`
+  traversal entry per selected UID (a single `user:33:--x` in legacy), no default ACL and no other named
+  entry. `portal/lib/private_runtime_identity.php` and `tools/deploy/desktop-cleanup/cleanup.py` check all
+  of it. They read the leaf through one open descriptor, with identity checks before and after.
+- **Ownership.** ID's carrier owns the record's installation, prior absence and inverse, together with
+  its `php/` ancestor and the traversal entry. This source only consumes them. The record is installed
+  before any reader of it; the inverse quiesces those readers before it removes the record.
+- **Consumers.**
+  - As root, `mp_native_release_key_bytes` accepts only the selected Milepost owner: staging exactly that
+    owner, non-staging signing root or that owner. Without a usable record it accepts no owner.
+    `tools/native-release/prepare-config.php` reaches this through its existing calls. There is no caller
+    argument or test override. The non-root runtime path is unchanged.
+  - The desktop-cleanup reader and runner require their own effective UID/GID to equal their selected
+    pair. They check legacy `0700`/`0600` receipts, or isolated exact peer ACLs (see
+    [`WESTY_DESKTOP_CLEANUP_OPERATIONS.md`](../WESTY_DESKTOP_CLEANUP_OPERATIONS.md)).
+- **Open gaps.**
+  - Real Linux proof of the `getfacl -ncp -- /proc/self/fd/3` descriptor binding, the kernel ACL xattr
+    writes and mount-time resolution of the `eightwest-milepost` uid/gid names.
+  - Real UID/ACL/IPC/forward/inverse qualification of the joined route.
+  - Safeharbor's own reader counterpart (another repository).
+  - The directory ACL read relies on a trusted root namespace and a serialized carrier transition. It is
+    not a directory-descriptor or malicious-root ABA proof.
+
 ## SNMP controller runtime group — source ACK, not cutover readiness
 
-**Not on this cold-current-base branch.** The six-path SNMP port below belongs to the frozen runtime donor
-(`d0111e41`); it is outside the 10-path R2 envelope and is not imported here. The section is kept as the
-donor's record. On that donor branch the Milepost owner gave a **source-only** ACK for one coherent six-path
-port; the SNMP controller's config, state and Stop checks there require the dedicated `eightwest-milepost`
-group, with no fallback to `www-data`:
+**On this runtime-joined branch.** The six-path SNMP port below is applied here byte-identically to the
+frozen runtime donor's port commit `b469fda9` (on donor `d0111e41`): this branch's six pre-images equaled
+that commit's pre-images. The Milepost owner gave a **source-only** ACK for one coherent six-path port.
+The SNMP controller's config, state and Stop checks require the dedicated `eightwest-milepost` group, with
+no fallback to `www-data`, and are an unconditional, isolated-group-only cutover port:
 
 - `portal/cron/snmp_health_pilot.php`, `portal/lib/snmp_health_pilot_stop.php` and
   `portal/tests/snmp_health_pilot_controller_test.php`: the C copy-ports, byte-identical to the source
@@ -263,7 +299,7 @@ Owner Linux checks, in a synthetic isolated environment with unique resources:
    supplementary group and once as root with util-linux `setpriv`, so that every metadata and
    private-tree race fixture runs. Then run the rendered
    `verify_code_tree` against a synthetic tree on a second mounted filesystem.
-5. On the donor branch only: `php portal/tests/snmp_health_pilot_controller_test.php` and
+5. On the donor branch and this runtime-joined branch: `php portal/tests/snmp_health_pilot_controller_test.php` and
    `php portal/tests/snmp_health_pilot_test.php` for the six-path SNMP port.
 6. The `cold_adapter_*` scenarios of `tools/deploy/tests/run_scenarios.sh` on Linux (with PHP for the
    release metadata validator), then the exact-package finite guest stage for the real carrier.

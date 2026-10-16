@@ -77,6 +77,38 @@ if (function_exists('sodium_crypto_sign_keypair')) {
         native_refuses(fn()=>mp_native_release_sign($manifest,['update_signing_key_file'=>$keyPath,'update_public_key'=>base64_encode(random_bytes(32))],$root.'/portal'),'changed trust key refused');
     } finally { sodium_memzero($secret); sodium_memzero($pair); unlink($keyPath); rmdir($root.'/portal'); rmdir($root); }
 }
+$legacyApp=['mode'=>'legacy','user'=>'www-data','group'=>'www-data','uid'=>33,'gid'=>33];
+$legacyRecord=['schema'=>'8west-selected-runtime-identities-v1','apps'=>['milepost'=>$legacyApp,'safeharbor'=>$legacyApp]];
+$isolatedRecord=['schema'=>'8west-selected-runtime-identities-v1','apps'=>[
+    'milepost'=>['mode'=>'isolated','user'=>'eightwest-milepost','group'=>'eightwest-milepost','uid'=>1601,'gid'=>1601],
+    'safeharbor'=>['mode'=>'isolated','user'=>'eightwest-safeharbor','group'=>'eightwest-safeharbor','uid'=>1602,'gid'=>1602]]];
+$selectorRecord=static fn(array $r):?array=>private_runtime_identity_record(json_encode($r));
+native_check($selectorRecord($legacyRecord)===['mode'=>'legacy','apps'=>['milepost'=>$legacyApp,'safeharbor'=>$legacyApp]],'legacy selector is exactly www-data 33/33 for both apps and consults no account');
+foreach([
+    'mixed modes'=>['apps','safeharbor','mode','isolated'], 'legacy dedicated name'=>['apps','milepost','user','eightwest-milepost'],
+    'legacy dedicated uid'=>['apps','milepost','uid',1601], 'string uid'=>['apps','safeharbor','uid','33'],
+    'unknown mode'=>['apps','milepost','mode','shared'], 'wrong schema'=>['schema',null,null,'8west-selected-runtime-identities-v2'],
+] as $name=>[$a,$b,$c,$value]) {
+    $changed=$legacyRecord; if ($b===null) $changed[$a]=$value; else $changed[$a][$b][$c]=$value;
+    native_check($selectorRecord($changed)===null,'selector refuses '.$name);
+}
+native_check($selectorRecord($legacyRecord+['default'=>'legacy'])===null&&$selectorRecord(['schema'=>$legacyRecord['schema'],'apps'=>$legacyRecord['apps']+['id'=>$legacyApp]])===null
+    &&$selectorRecord(['schema'=>$legacyRecord['schema'],'apps'=>['milepost'=>$legacyApp]])===null
+    &&$selectorRecord(array_replace_recursive($legacyRecord,['apps'=>['milepost'=>['pool'=>'www']]]))===null,'selector refuses extra or missing keys and apps');
+native_check(private_runtime_identity_record('{"schema":"x",'.substr(json_encode($legacyRecord),1))===null&&private_runtime_identity_record('[]')===null
+    &&private_runtime_identity_record('')===null&&private_runtime_identity_record(json_encode($legacyRecord).str_repeat(' ',4096))===null,'selector refuses duplicate keys, non-objects, empty and oversized records');
+foreach(['root'=>0,'frontend'=>33] as $name=>$uid) {
+    native_check($selectorRecord(array_replace_recursive($isolatedRecord,['apps'=>['milepost'=>['uid'=>$uid]]]))===null,'isolated selector refuses a '.$name.' UID');
+}
+native_check($selectorRecord(array_replace_recursive($isolatedRecord,['apps'=>['safeharbor'=>['user'=>'eightwest-milepost','group'=>'eightwest-milepost']]]))===null,'isolated selector refuses a swapped or shared account');
+if (!function_exists('posix_getpwnam') || posix_getpwnam('eightwest-milepost')===false) {
+    native_check($selectorRecord($isolatedRecord)===null,'isolated selector requires the actual resolved dedicated accounts, never a planned UID');
+}
+$nativeUpdateSource=(string)file_get_contents(__DIR__.'/../lib/native_update.php');
+native_check(!str_contains($nativeUpdateSource,"posix_getpwnam('www-data')")&&str_contains($nativeUpdateSource,"private_runtime_identity_selection()['apps']['milepost'] ?? null")
+    &&str_contains($nativeUpdateSource,'$allowed = $rootStaging ? [$runtimeOwner] : array_merge($allowed, [$runtimeOwner]);')&&str_contains($nativeUpdateSource,'$allowed = [];'),
+    'root key owner comes only from the protected selector: staging exactly that owner, non-staging root or that owner, unusable selector refuses all');
+native_check(private_runtime_identity_selection()===null,'test host has no protected runtime identity selector');
 $health = mp_native_westy_health_evidence(['received_at'=>'2026-09-24 10:30:00','data'=>[
     'cpu'=>['logical_count'=>4,'utilization_pct'=>19.5,'note'=>'secret'],
     'services'=>['failed_count'=>0,'failed_units'=>['private-customer.service']],

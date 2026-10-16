@@ -2,6 +2,7 @@
 /** Authenticated release authority for native agents; independent from Windows MSI updates. */
 declare(strict_types=1);
 require_once __DIR__ . '/native_contract.php';
+require_once __DIR__ . '/private_runtime_identity.php';
 
 function mp_native_release_manifest(array $release, string $platform, string $arch, int $now): array
 {
@@ -47,9 +48,12 @@ function mp_native_release_open(array $release, string $installerRoot): mixed
  * Read the Ed25519 authority through one verified descriptor.
  *
  * On Unix the key must be exactly 0600 and owned by an approved PHP identity. Runtime signing accepts
- * the current service identity; a root staging command requires www-data ownership when that production
- * identity exists. This proves the staged path remains readable by production PHP without accepting an
- * arbitrary local user's private file.
+ * the current service identity. As root, the expected owner is only the Milepost pair selected by the
+ * protected /etc/8west/php/runtime-identities.json record (legacy www-data 33/33 or the isolated
+ * eightwest-milepost pair), never mere account presence: root staging requires exactly that owner, root
+ * non-staging signing accepts root or that owner, and an absent, malformed or mixed record refuses every
+ * owner. This proves the staged path remains readable by production PHP without accepting an arbitrary
+ * local user's private file.
  */
 function mp_native_release_key_bytes(string $path, string $portalRoot, bool $rootStaging = false): string
 {
@@ -77,11 +81,13 @@ function mp_native_release_key_bytes(string $path, string $portalRoot, bool $roo
                 if (is_array($process) && isset($process['uid'], $process['gid'])) { $euid=(int)$process['uid']; $egid=(int)$process['gid']; }
             }
             $allowed = is_int($euid) && is_int($egid) ? [[$euid, $egid]] : [];
-            if ($euid === 0 && function_exists('posix_getpwnam')) {
-                $runtime = posix_getpwnam('www-data');
-                if (is_array($runtime) && isset($runtime['uid'], $runtime['gid'])) {
-                    $runtimeOwner = [(int)$runtime['uid'], (int)$runtime['gid']];
+            if ($euid === 0) {
+                $runtime = private_runtime_identity_selection()['apps']['milepost'] ?? null;
+                if (is_array($runtime)) {
+                    $runtimeOwner = [$runtime['uid'], $runtime['gid']];
                     $allowed = $rootStaging ? [$runtimeOwner] : array_merge($allowed, [$runtimeOwner]);
+                } else {
+                    $allowed = [];
                 }
             }
             if (($stat['mode'] & 0777) !== 0600 || !in_array([(int)$stat['uid'], (int)$stat['gid']], $allowed, true)) {

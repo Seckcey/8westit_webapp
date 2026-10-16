@@ -341,7 +341,7 @@ function snmp_health_pilot_state_file_unchanged($opened,$after):bool
     return true;
 }
 
-/** Read only the fixed persistent state file, requiring root:www-data 0640 under root:www-data 0755. */
+/** Read only the fixed persistent state file, requiring root:eightwest-milepost 0640 under root:eightwest-milepost 0755. */
 function snmp_health_pilot_window_load(?DateTimeImmutable$now=null,bool$allowExpired=false,
     ?string$operationLockToken=null):?array
 {
@@ -349,7 +349,7 @@ function snmp_health_pilot_window_load(?DateTimeImmutable$now=null,bool$allowExp
     if(!$lockOwned&&snmp_health_pilot_stop_marker_present())return null;
     $path=MP_SNMP_HEALTH_PILOT_STATE_PATH;$parent=dirname($path);
     if(is_link($parent)||is_link($path)||!function_exists('posix_getgrnam'))return null;
-    $group=posix_getgrnam('www-data');if(!is_array($group)||!isset($group['gid']))return null;$gid=(int)$group['gid'];
+    $group=posix_getgrnam('eightwest-milepost');if(!is_array($group)||!isset($group['gid']))return null;$gid=(int)$group['gid'];
     $dir=@lstat($parent);$before=@lstat($path);
     if(!is_array($dir)||!is_array($before)||(($dir['mode']??0)&0170000)!==0040000
         ||(($before['mode']??0)&0170000)!==0100000||(int)$dir['uid']!==0||(int)$before['uid']!==0
