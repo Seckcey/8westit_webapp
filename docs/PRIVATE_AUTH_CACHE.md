@@ -5,6 +5,21 @@ S01-01, I06-05) and prepares the cache side of G02. It is not proof of productio
 isolation. No key, password, token, user record or live configuration changes
 are part of the source patch. The coordinator owns integration and release.
 
+## Suite v2.1 composition (October 15, 2026)
+
+The runtime/cache/mail package composes the original `712b36ab` cache source
+with the accepted `394e9a08` fixture-copy corrections on main `6b1ce960`.
+The four authentication/cache/revocation libraries retain the original reviewed
+Git bytes; current application dependencies and the faster CI remain present.
+Original source worktrees and historical receipts stay immutable.
+
+Qualify the reviewed immutable candidate with the joined runtime route before
+integration, then bind the merged result through normal exact-head main CI and
+unchanged executable bytes. Component history and green source CI do not prove
+private-root provisioning, effective runtime identities, FPM/IPC separation,
+compatible rollback, or production acceptance. Those runtime gates remain open
+until the package's actual execution and verification.
+
 ## Trust contract
 
 JWKS are fetched only over validated HTTPS from the configured issuer's origin,
