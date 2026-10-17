@@ -1,9 +1,56 @@
-# Private authentication caches: source candidate and release contract
+# Private authentication caches: source and release contract
 
-This source candidate addresses the cache primitives in audit G01 (M01-01,
+This source change addresses the cache primitives in audit G01 (M01-01,
 S01-01, I06-05) and prepares the cache side of G02. It is not proof of production
 isolation. No key, password, token, user record or live configuration changes
 are part of the source patch. The coordinator owns integration and release.
+
+## October 16, 19:07 Pacific: normal runtime accepted
+
+ID's minimal existing role/metadata corrections resolved the three producer
+failures through natural schedules: two successful cleanup runs each reached
+the existing `healthy=true` rule; onboarding completed with exit `0` and
+`Result=success`. There were no source changes or manual job runs. Current
+receipt SHA-256 is `9ade6e3e29d31b70536dcea0c2e35340570a09ec9ea5074d7082e92f08f6b3e1`.
+Runtime `09e5c2ad` and canonical `UNKNOWN` are unchanged; Frankie's
+provider/customer acceptance remains pending. The original snapshot below and
+its failure evidence remain retained; see the linked release addendum.
+
+## October 16, 19:01 Pacific deployment snapshot: three failed producers
+
+The existing E1 package prerequisite completed: the exact reviewed FPM package
+was configured, stock FPM stayed masked and dormant, its stock pool was parked,
+and the owned temporary policy and suite lock were released before ID's private
+operation. ID's final native receipt records four active private PHP-FPM
+runtimes, matching-role `0700` cache/session directories and five passing real
+public HTTPS checks with their expected markers. Both application commit
+commands returned `0`; cron and the six prior timers were restored. Safeharbor's
+report schedule is active with the new release binding and original delivery
+evidence. All nineteen locks were released, the native caller exited `0` and
+was reaped, and custody closed at 19:01:05 Pacific.
+
+Resumed Milepost cleanup, Safeharbor cleanup and suite-onboarding jobs returned
+exit `1`; their causes and pre-existing-versus-regression status are unqualified.
+No forced replay was performed. A91 attempt 1 remains `3 / base_mode`; separately
+authorized attempt 2 returned `0 / worker_read=1`, and the intended Website
+processor completed normally as UID/GID `1605`. No further private installer
+invocation or investigation read/hash, or fresh validation mail/canary/report,
+is claimed. Passing web checks do not make the overall
+release fully healthy.
+
+Milepost's committed runtime is `09e5c2ad`, with executable material equal to
+merged main `71335650`; [main CI 38982557194](https://github.com/Seckcey/8westit_webapp/actions/runs/38982557194)
+passed all twenty jobs. The one-release publication-method exception approved
+by Frankie used the existing direct-root cold route, not a GitHub deployment
+workflow. The canonical controller's `UNKNOWN` remains unchanged; manual
+continuation is recorded separately for operation `fe6a424b14cc46c19f2d796b9d81aa3a`.
+ID's final `manual-forward-release.json` SHA-256 is
+`4e3dd4f740fe4245debfa8aa8225d6517c8ba55f539f2ef72cf8d3305f8b9392`.
+See the [PR #724 release closeout](https://github.com/Seckcey/8westit_webapp/pull/724#issuecomment-6228278589).
+Accepted-source/inverse recovery inputs remain retained; no production rollback
+is claimed. This does not close historical guest failures or substitute for
+Frankie's pending provider/customer acceptance, which is not a new agent test gate.
+The component and candidate sections below retain their original evidence scope.
 
 ## Suite v2.1 composition (October 15, 2026)
 

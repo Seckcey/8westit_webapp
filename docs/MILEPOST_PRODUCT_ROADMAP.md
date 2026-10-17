@@ -1,5 +1,71 @@
 # Milepost — Authoritative Product Roadmap
 
+> **October 16, 19:07 Pacific — deployed; normal runtime accepted; provider/customer acceptance pending:**
+> ID corrected only the stale existing cleanup User/Group, tmpfiles/fixed-receipt
+> ownership and eleven known onboarding `runuser` role bindings under stock
+> locks. No source change or manual job run was performed. Both cleanup jobs
+> then completed two natural scheduled runs with exit `0`, `Result=success` and
+> `healthy=true` under the existing two-success rule. Onboarding also completed
+> naturally with exit `0` and `Result=success`. The three earlier failures below
+> remain retained; the before capture had no prior `Result`, so they are not
+> labeled pre-existing. Correction callers and locks are closed.
+> Current receipt SHA-256:
+> `9ade6e3e29d31b70536dcea0c2e35340570a09ec9ea5074d7082e92f08f6b3e1`.
+> Runtime `09e5c2ad`, the passing web acceptance, original recovery inputs and
+> canonical `UNKNOWN` are unchanged. Frankie owns pending provider/customer
+> acceptance. The [release closeout and addendum](https://github.com/Seckcey/8westit_webapp/pull/724#issuecomment-6228278589)
+> link the original deployment snapshot and genuine scheduled recovery.
+
+> **October 16, 19:01 Pacific deployment snapshot — three failed producers:** ID's final
+> manual-forward receipt records all four private PHP-FPM runtimes active and
+> all five existing real public HTTPS checks passing with their expected markers
+> at 18:59:05 Pacific. Application APPLY work, the manual Website current-link
+> flip and its twelve rows, and both application commit commands completed.
+> Milepost committed runtime `09e5c2ad` at 18:58:34 Pacific. Cron and the six
+> previously active timers were restored; Safeharbor's reporting schedule is
+> active with its new release/artifact/config binding and unchanged original
+> delivery evidence. Missed ticks were not replayed; no new canary email or
+> report was sent.
+>
+> Three resumed jobs returned exit `1`: `8west-desktop-cleanup@milepost.service`,
+> `8west-desktop-cleanup@safeharbor.service` and `8west-suite-onboarding.service`.
+> Their causes and pre-existing-versus-regression status remain unqualified;
+> native failures are retained, with no forced replay. Passing web routes do not
+> make the overall outcome fully healthy. The intended Website processor ran
+> normally as UID/GID `1605`; A91 attempt 1 remains `rc=3 / base_mode`, while the
+> separately authorized attempt 2 returned `rc=0 / worker_read=1`. No additional
+> private installer invocation or investigation read/hash is claimed.
+>
+> Original custody exited naturally. The same-owner successor acquired and
+> released all nineteen genuine locks; both application commits returned `0`,
+> and its native caller exited `0` and was reaped. Final custody closed at
+> 19:01:05 Pacific, with no ongoing release lock or caller. Accepted-source
+> archives, inverse metadata and the original Website same-filesystem retained
+> link remain available; this is preservation, not a claim that rollback ran.
+> ID's `manual-forward-release.json` receipt SHA-256 is
+> `4e3dd4f740fe4245debfa8aa8225d6517c8ba55f539f2ef72cf8d3305f8b9392`.
+> The [PR #724 release closeout](https://github.com/Seckcey/8westit_webapp/pull/724#issuecomment-6228278589)
+> records the native handoff and outstanding producer disposition.
+>
+> Milepost's committed runtime remains `09e5c2adbc5699c484bd8d2b20351fb9ef633b15`.
+> PR [#724](https://github.com/Seckcey/8westit_webapp/pull/724) merged as
+> `71335650da824d131928211adff015b75cbfc448`; its application, deployment-tool,
+> test and CI bytes equal the retained candidate. All twenty main CI jobs passed
+> in [38982557194](https://github.com/Seckcey/8westit_webapp/actions/runs/38982557194).
+> This does not label `71335650` as the deployed runtime revision.
+>
+> Frankie explicitly approved a **one-release-only** exception to the protected
+> GitHub publication method: the existing direct-root canonical entry and Milepost
+> cold adapter may publish the reviewed package. No GitHub deployment workflow ran
+> for this publication. The canonical controller's `UNKNOWN` result remains
+> unchanged; the actual manual continuation and its native results are separate
+> evidence for operation `fe6a424b14cc46c19f2d796b9d81aa3a`. Website's private
+> HTTP `301` remains unqualified; its two actual HTTPS routes passed `200` with
+> markers. The generic cross-filesystem current-link flip defect is a known
+> follow-up, with no source fix or additional test cycle in this closeout.
+> Provider/customer acceptance remains **pending with Frankie** and is not a new
+> agent test gate. The candidate and failed guest records below remain historical.
+
 > **October 16 Suite v2.1 runtime/cache candidate — production pending:** the
 > [offline renderer and cold adapter](security/PRIVATE_RUNTIME_ISOLATION.md) are
 > composed on main `6b1ce9601e661d8741dab8ce173708c43cc13489`, preserving its
