@@ -11,7 +11,20 @@ Source: [`tools/deploy/runtime-isolation/render.mjs`](../../tools/deploy/runtime
 its [`templates/`](../../tools/deploy/runtime-isolation/templates/), and the guard tests in
 [`tests/repo/runtime_isolation.test.js`](../../tests/repo/runtime_isolation.test.js).
 
-## October 16 actual release: deployed with three failed producers
+## October 16, 19:07 Pacific: normal runtime accepted
+
+ID corrected only existing stale producer role/configuration and fixed-receipt
+metadata under stock locks. Both cleanup jobs then completed two natural
+scheduled successes and reached `healthy=true` under the existing rule;
+onboarding completed naturally with exit `0` and `Result=success`. No source
+change or manual job run occurred, and correction callers/locks are closed.
+Current receipt SHA-256 is `9ade6e3e29d31b70536dcea0c2e35340570a09ec9ea5074d7082e92f08f6b3e1`.
+The initial failures below remain retained; the before capture had no prior
+`Result`, so no pre-existing-failure claim is made. Runtime `09e5c2ad`, accepted
+web routes, recovery inputs and canonical `UNKNOWN` are unchanged. Provider/
+customer acceptance remains pending with Frankie; see the linked release addendum.
+
+## October 16, 19:01 Pacific deployment snapshot: three failed producers
 
 ID's final native receipt records all four private FPM runtimes active, all
 application APPLY work complete, the manual Website current-link flip and its

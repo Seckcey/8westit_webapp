@@ -5,7 +5,18 @@ S01-01, I06-05) and prepares the cache side of G02. It is not proof of productio
 isolation. No key, password, token, user record or live configuration changes
 are part of the source patch. The coordinator owns integration and release.
 
-## October 16 production result: deployed with three failed producers
+## October 16, 19:07 Pacific: normal runtime accepted
+
+ID's minimal existing role/metadata corrections resolved the three producer
+failures through natural schedules: two successful cleanup runs each reached
+the existing `healthy=true` rule; onboarding completed with exit `0` and
+`Result=success`. There were no source changes or manual job runs. Current
+receipt SHA-256 is `9ade6e3e29d31b70536dcea0c2e35340570a09ec9ea5074d7082e92f08f6b3e1`.
+Runtime `09e5c2ad` and canonical `UNKNOWN` are unchanged; Frankie's
+provider/customer acceptance remains pending. The original snapshot below and
+its failure evidence remain retained; see the linked release addendum.
+
+## October 16, 19:01 Pacific deployment snapshot: three failed producers
 
 The existing E1 package prerequisite completed: the exact reviewed FPM package
 was configured, stock FPM stayed masked and dormant, its stock pool was parked,

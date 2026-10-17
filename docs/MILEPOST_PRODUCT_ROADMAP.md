@@ -1,6 +1,22 @@
 # Milepost — Authoritative Product Roadmap
 
-> **October 16 Suite v2.1 — deployed with three failed producers:** ID's final
+> **October 16, 19:07 Pacific — deployed; normal runtime accepted; provider/customer acceptance pending:**
+> ID corrected only the stale existing cleanup User/Group, tmpfiles/fixed-receipt
+> ownership and eleven known onboarding `runuser` role bindings under stock
+> locks. No source change or manual job run was performed. Both cleanup jobs
+> then completed two natural scheduled runs with exit `0`, `Result=success` and
+> `healthy=true` under the existing two-success rule. Onboarding also completed
+> naturally with exit `0` and `Result=success`. The three earlier failures below
+> remain retained; the before capture had no prior `Result`, so they are not
+> labeled pre-existing. Correction callers and locks are closed.
+> Current receipt SHA-256:
+> `9ade6e3e29d31b70536dcea0c2e35340570a09ec9ea5074d7082e92f08f6b3e1`.
+> Runtime `09e5c2ad`, the passing web acceptance, original recovery inputs and
+> canonical `UNKNOWN` are unchanged. Frankie owns pending provider/customer
+> acceptance. The [release closeout and addendum](https://github.com/Seckcey/8westit_webapp/pull/724#issuecomment-6228278589)
+> link the original deployment snapshot and genuine scheduled recovery.
+
+> **October 16, 19:01 Pacific deployment snapshot — three failed producers:** ID's final
 > manual-forward receipt records all four private PHP-FPM runtimes active and
 > all five existing real public HTTPS checks passing with their expected markers
 > at 18:59:05 Pacific. Application APPLY work, the manual Website current-link
