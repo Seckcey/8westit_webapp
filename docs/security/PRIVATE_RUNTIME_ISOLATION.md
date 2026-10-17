@@ -1,8 +1,8 @@
-# Private runtime isolation — offline candidate (T-20261013-05)
+# Private runtime isolation — renderer and release record (T-20261013-05)
 
 **What this is:** a deterministic, offline renderer plus templates that turn one reviewed input file into
-candidate configuration for a dedicated Milepost PHP runtime. **What this is not:** an installed
-configuration, a measured production identity, or evidence that Milepost is isolated. Nothing here
+candidate configuration for a dedicated Milepost PHP runtime. The renderer alone is not an installed
+configuration, a measured production identity, or evidence that Milepost is isolated. The renderer never
 creates accounts, changes permissions, starts or reloads a service, edits cron, or deploys. Every
 output carries `certified: false` and a list of unmet compatibility facts that only a separate,
 owner-approved live acceptance can close.
@@ -10,6 +10,59 @@ owner-approved live acceptance can close.
 Source: [`tools/deploy/runtime-isolation/render.mjs`](../../tools/deploy/runtime-isolation/render.mjs),
 its [`templates/`](../../tools/deploy/runtime-isolation/templates/), and the guard tests in
 [`tests/repo/runtime_isolation.test.js`](../../tests/repo/runtime_isolation.test.js).
+
+## October 16 actual release: deployed with three failed producers
+
+ID's final native receipt records all four private FPM runtimes active, all
+application APPLY work complete, the manual Website current-link flip and its
+twelve rows complete, and five real public HTTPS acceptance checks passing
+with their expected markers at 18:59:05 Pacific. Both application commit
+commands returned `0`; cron and the six prior timers were restored. Safeharbor's
+report schedule is active with its new release/artifact/config binding and
+unchanged original delivery evidence. Missed ticks were not replayed; no new
+canary or report was sent. Original custody exited naturally; the same-owner
+successor released all nineteen locks, its native caller exited `0` and was reaped, and final
+custody closed at 19:01:05 Pacific.
+
+Three resumed jobs returned exit `1`: `8west-desktop-cleanup@milepost.service`,
+`8west-desktop-cleanup@safeharbor.service` and `8west-suite-onboarding.service`.
+Cause and pre-existing-versus-regression status remain unqualified, with no
+forced replay. The intended Website processor completed normally as UID/GID
+`1605`; A91 attempt 1 remains `3 / base_mode`, while the separately authorized
+attempt 2 returned `0 / worker_read=1`. There was no further private installer
+invocation or investigation read/hash. Passing HTTPS routes do not establish healthy
+background work or complete the overall release.
+
+Milepost's committed runtime remains `09e5c2adbc5699c484bd8d2b20351fb9ef633b15`,
+whose application and deployment-tool material equals merged main
+`71335650da824d131928211adff015b75cbfc448`. [Main CI 38982557194](https://github.com/Seckcey/8westit_webapp/actions/runs/38982557194)
+passed all twenty jobs. Do not call `71335650` the deployed runtime revision.
+
+Frankie approved a one-release-only exception for the existing direct-root
+canonical entry and Milepost `cold-prepare` / `cold-apply` / `cold-commit` adapter
+route instead of the protected GitHub publication workflow. No such workflow
+ran for this publication. The controller's `UNKNOWN` remains the recorded
+controller result; the manual continuation is separate evidence and must not
+be relabeled as a successful canonical controller run. The generic
+cross-filesystem current-link flip defect remains a known follow-up, with no
+fix or extra test cycle here. Website's private HTTP `301` is not a passing
+result; its two real HTTPS routes passed `200` with markers. Frankie's
+provider/customer acceptance remains pending and does not assign a new agent
+test gate.
+
+Final receipt: ID's `manual-forward-release.json`, operation
+`fe6a424b14cc46c19f2d796b9d81aa3a`, SHA-256
+`4e3dd4f740fe4245debfa8aa8225d6517c8ba55f539f2ef72cf8d3305f8b9392`.
+The [PR #724 release closeout](https://github.com/Seckcey/8westit_webapp/pull/724#issuecomment-6228278589)
+records the final native handoff.
+The original journal/T0/deadline and canonical `UNKNOWN` are unchanged.
+Accepted-source recovery archives, inverse metadata, ID's retained tree and
+Website's root-protected same-filesystem `current.before` link are preserved.
+No production inverse is claimed by these forward results.
+
+The source contracts, candidate gates and failed guest evidence below are
+historical to their stated stages. The renderer still emits uncertified output;
+runtime observations do not change that source contract.
 
 ## October 16 integration and release boundary
 
