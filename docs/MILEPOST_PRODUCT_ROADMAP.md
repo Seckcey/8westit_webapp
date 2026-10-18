@@ -199,7 +199,7 @@ policy, chat-only Mac pairing, companion app and installer bundling are on branc
 `claude/vigilant-albattani-ujtmbz` with unit, database and repository tests; Safeharbor's Mac guidance is
 on its branch of the same name. Nothing is merged, signed, published or deployed, and no Mac runs this
 code yet. Remaining before customer use: merge and protected portal release, signed and notarized 0.6.0
-agent and companion builds, a companion step in the protected Mac release pipeline, physical-Mac lab
+agent and companion builds published through the protected Mac release tools, physical-Mac lab
 evidence, and Frankie's client-by-client rollout approval. Details:
 [Remote In M2](MACOS_REMOTE_IN_M2.md) and [Westy Companion for Mac](MACOS_WESTY_COMPANION.md).
 

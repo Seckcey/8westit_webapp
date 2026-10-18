@@ -1,5 +1,5 @@
 <?php
-/** Closed manifest and production-config transition helper for macOS agent 0.6.0. */
+/** Closed manifest and production-config transition helper for macOS agent 0.6.0 (+ optional Westy Companion). */
 declare(strict_types=1);
 
 function fail_release(string $message): never
@@ -86,6 +86,43 @@ function load_manifest(string $bundleDir, string $expectedCommit): array
     return $manifest;
 }
 
+/**
+ * Optional Westy Companion manifest beside the agent manifest. Absent means an agent-only release that
+ * leaves the configured companion pin untouched. Present, it must be the exact reviewed 0.1.0 release
+ * built from the same combined source commit; validate-bundle.sh separately proves the zip bytes.
+ */
+function load_companion(string $dir, string $expectedCommit): ?array
+{
+    $path = $dir . '/westy-companion-release.json';
+    if (!file_exists($path) && !is_link($path)) return null;
+    $companion = read_json($path, 'companion manifest');
+    exact_keys($companion, ['kind', 'schemaVersion', 'sourceCommit', 'companionVersion', 'bundleIdentifier',
+        'teamIdentifier', 'file', 'sha256', 'bytes'], 'companion manifest');
+    if (($companion['kind'] ?? null) !== 'westy-companion-mac-release'
+        || ($companion['schemaVersion'] ?? null) !== '1.0.0') {
+        fail_release('companion manifest kind or schema version is unsupported');
+    }
+    if (($companion['sourceCommit'] ?? null) !== $expectedCommit) {
+        fail_release('companion manifest source commit does not match the combined release');
+    }
+    if (($companion['companionVersion'] ?? null) !== '0.1.0'
+        || ($companion['bundleIdentifier'] ?? null) !== 'com.8westit.westy-companion'
+        || ($companion['file'] ?? null) !== 'westy-companion.zip') {
+        fail_release('companion manifest identity must be Westy Companion 0.1.0');
+    }
+    if (!is_string($companion['teamIdentifier'] ?? null)
+        || preg_match('/^[A-Z0-9]{10}$/D', $companion['teamIdentifier']) !== 1) {
+        fail_release('companion manifest has an invalid Team ID');
+    }
+    if (!is_string($companion['sha256'] ?? null) || preg_match('/^[0-9a-f]{64}$/D', $companion['sha256']) !== 1) {
+        fail_release('companion manifest has an invalid SHA-256');
+    }
+    if (!is_int($companion['bytes'] ?? null) || $companion['bytes'] < 1 || $companion['bytes'] > 209715200) {
+        fail_release('companion manifest has an invalid byte size');
+    }
+    return $companion;
+}
+
 function load_config(string $path, string $label): array
 {
     regular_file($path, $label);
@@ -103,7 +140,7 @@ function load_config(string $path, string $label): array
     return $value;
 }
 
-function pinned_config(array $base, array $manifest): array
+function pinned_config(array $base, array $manifest, ?array $companion = null): array
 {
     if (!array_key_exists('mac_agent', $base) || !is_array($base['mac_agent'])) {
         fail_release('base config mac_agent must already be an array');
@@ -116,6 +153,7 @@ function pinned_config(array $base, array $manifest): array
     $result = $base;
     $result['mac_agent']['sha256_amd64'] = $artifacts['amd64']['sha256'];
     $result['mac_agent']['sha256_arm64'] = $artifacts['arm64']['sha256'];
+    if ($companion !== null) $result['mac_agent']['companion_sha256'] = $companion['sha256'];
     return $result;
 }
 
@@ -131,9 +169,9 @@ function write_config(string $path, array $config): void
     if (!@chmod($path, 0600)) fail_release('could not make the staged config private');
 }
 
-function assert_config_transition(array $base, array $staged, array $manifest): void
+function assert_config_transition(array $base, array $staged, array $manifest, ?array $companion): void
 {
-    if ($staged !== pinned_config($base, $manifest)) {
+    if ($staged !== pinned_config($base, $manifest, $companion)) {
         fail_release('staged config changes values outside the reviewed mac_agent pins');
     }
 }
@@ -155,21 +193,29 @@ if ($command === 'inspect-manifest') {
             (string)$artifact['bytes'], $artifact['format'], $artifact['cpu'],
         ]) . "\n");
     }
+    $companion = load_companion(rtrim($argv[2], '/\\'), $argv[3]);
+    if ($companion !== null) {
+        fwrite(STDOUT, implode("\t", [
+            'companion', $companion['file'], $companion['sha256'], (string)$companion['bytes'], $companion['teamIdentifier'],
+        ]) . "\n");
+    }
     exit(0);
 }
 if ($command === 'render-config') {
     if (count($argv) !== 6) usage();
     $manifest = load_manifest(rtrim($argv[2], '/\\'), $argv[3]);
+    $companion = load_companion(rtrim($argv[2], '/\\'), $argv[3]);
     $base = load_config($argv[4], 'base config');
-    write_config($argv[5], pinned_config($base, $manifest));
+    write_config($argv[5], pinned_config($base, $manifest, $companion));
     exit(0);
 }
 if ($command === 'check-config') {
     if (count($argv) !== 7) usage();
     $manifest = load_manifest(rtrim($argv[2], '/\\'), $argv[3]);
+    $companion = load_companion(rtrim($argv[2], '/\\'), $argv[3]);
     $base = load_config($argv[4], 'base config');
     $staged = load_config($argv[5], 'staged config');
-    assert_config_transition($base, $staged, $manifest);
+    assert_config_transition($base, $staged, $manifest, $companion);
     $baseHash = strtolower((string)hash_file('sha256', $argv[4]));
     $stagedHash = strtolower((string)hash_file('sha256', $argv[5]));
     if ($argv[6] !== '-' && $argv[6] !== $baseHash) fail_release('base config hash changed since staging');

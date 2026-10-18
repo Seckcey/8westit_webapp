@@ -262,3 +262,136 @@ test('publisher keeps Mac enabled, writes service-readable binaries, and refuses
     assert.equal(fs.existsSync(path.join(stalePortal, 'installers')), false,
       'stale config refusal must happen before placing either binary');
   });
+
+/* ── Optional Westy Companion zip: same commit, exact identity, published before its pin. ───────────── */
+function addCompanion(bundle, options = {}) {
+  const zip = path.join(bundle, 'westy-companion.zip');
+  fs.writeFileSync(zip, Buffer.concat([Buffer.from(options.magic || 'PK\x03\x04', 'binary'), crypto.randomBytes(64)]));
+  const manifest = {
+    kind: 'westy-companion-mac-release',
+    schemaVersion: '1.0.0',
+    sourceCommit: options.commit || COMMIT,
+    companionVersion: '0.1.0',
+    bundleIdentifier: 'com.8westit.westy-companion',
+    teamIdentifier: 'ABCDE12345',
+    file: 'westy-companion.zip',
+    sha256: sha256(zip),
+    bytes: fs.statSync(zip).size,
+  };
+  fs.writeFileSync(path.join(bundle, 'westy-companion-release.json'), `${JSON.stringify(manifest, null, 2)}\n`);
+  return manifest;
+}
+
+test('config renderer pins a bundled companion and leaves the pin alone for agent-only releases', (t) => {
+  if (!commandAvailable('php', ['--version'])) return t.skip('PHP CLI unavailable');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'milepost-mac-companion-config-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const bundle = path.join(root, 'bundle');
+  fs.mkdirSync(bundle);
+  for (const arch of ['amd64', 'arm64']) fs.writeFileSync(path.join(bundle, `milepost-agent-${arch}`), `${arch} fixture`);
+  makeManifest(bundle, ['amd64', 'arm64'].map((arch) => ({ arch, file: path.join(bundle, `milepost-agent-${arch}`) })));
+  const base = makeConfig(root, true);
+  const pinOf = (file) => {
+    const probe = run('php', ['-r', '$c=include $argv[1];echo json_encode($c["mac_agent"]["companion_sha256"]??null);', file]);
+    assert.equal(probe.status, 0, probe.stdout + probe.stderr);
+    return JSON.parse(probe.stdout);
+  };
+  const agentOnly = path.join(root, 'agent-only.php');
+  let result = run('php', [path.join(TOOLS, 'release.php'), 'render-config', bundle, COMMIT, base, agentOnly]);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.equal(pinOf(agentOnly), null, 'an agent-only release never invents or clears a companion pin');
+
+  const companion = addCompanion(bundle);
+  const staged = path.join(root, 'with-companion.php');
+  result = run('php', [path.join(TOOLS, 'release.php'), 'render-config', bundle, COMMIT, base, staged]);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.equal(pinOf(staged), companion.sha256);
+  result = run('php', [path.join(TOOLS, 'release.php'), 'check-config', bundle, COMMIT, base, staged, '-']);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  result = run('php', [path.join(TOOLS, 'release.php'), 'check-config', bundle, COMMIT, base, agentOnly, '-']);
+  assert.notEqual(result.status, 0, 'a staged config that omits the bundled companion pin is refused');
+
+  for (const [field, value] of [['sourceCommit', 'f'.repeat(40)], ['companionVersion', '0.2.0'],
+    ['bundleIdentifier', 'com.example.other'], ['teamIdentifier', 'bad'], ['extra', true]]) {
+    const changed = { ...companion, [field]: value };
+    fs.writeFileSync(path.join(bundle, 'westy-companion-release.json'), JSON.stringify(changed));
+    const out = path.join(root, `refused-${field}.php`);
+    result = run('php', [path.join(TOOLS, 'release.php'), 'render-config', bundle, COMMIT, base, out]);
+    assert.notEqual(result.status, 0, `companion manifest with a changed ${field} is refused`);
+    assert.equal(fs.existsSync(out), false);
+  }
+});
+
+test('bundle validator proves the companion zip and refuses a half or altered companion',
+  { skip: !haveMacTools && 'Linux bash/Go/PHP tools unavailable' }, (t) => {
+    const validator = path.join(TOOLS, 'validate-bundle.sh');
+    const good = makeBundle(t);
+    addCompanion(good);
+    let result = run('bash', [validator, good, COMMIT]);
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+
+    const corrupt = makeBundle(t);
+    addCompanion(corrupt);
+    fs.appendFileSync(path.join(corrupt, 'westy-companion.zip'), 'x');
+    result = run('bash', [validator, corrupt, COMMIT]);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /companion zip size mismatch|companion zip SHA-256 mismatch/);
+
+    const notZip = makeBundle(t);
+    addCompanion(notZip, { magic: 'MZ\x00\x00' });
+    result = run('bash', [validator, notZip, COMMIT]);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /companion file is not a zip archive/);
+
+    const manifestOnly = makeBundle(t);
+    addCompanion(manifestOnly);
+    fs.rmSync(path.join(manifestOnly, 'westy-companion.zip'));
+    result = run('bash', [validator, manifestOnly, COMMIT]);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /companion zip is missing or unsafe/);
+
+    const zipOnly = makeBundle(t);
+    addCompanion(zipOnly);
+    fs.rmSync(path.join(zipOnly, 'westy-companion-release.json'));
+    result = run('bash', [validator, zipOnly, COMMIT]);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /unexpected top-level entries/);
+  });
+
+test('publisher places the companion zip before the config that pins it',
+  { skip: !haveMacTools && 'Linux bash/Go/PHP tools unavailable' }, (t) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'milepost-mac-companion-publish-'));
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    const bundle = makeBundle(t);
+    const companion = addCompanion(bundle);
+    const portal = path.join(root, 'portal');
+    const backup = path.join(root, 'backups');
+    const stage = path.join(root, 'stage');
+    const shaFile = path.join(root, 'current-sha');
+    fs.mkdirSync(path.join(portal, 'config'), { recursive: true });
+    fs.mkdirSync(backup);
+    fs.renameSync(makeConfig(path.join(portal, 'config'), true), path.join(portal, 'config', 'config.php'));
+    fs.writeFileSync(shaFile, `${COMMIT}\n`);
+    let result = run('bash', [path.join(TOOLS, 'prepare-stage.sh'), bundle, path.join(portal, 'config', 'config.php'), COMMIT, stage]);
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    assert.match(fs.readFileSync(path.join(stage, 'stage-metadata'), 'utf8'), /^companion_manifest_sha256=[0-9a-f]{64}$/m);
+    result = run('bash', [path.join(TOOLS, 'publish-stage.sh'), stage, portal, backup, shaFile, COMMIT,
+      path.join(root, 'production-operation.lock')]);
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    const live = path.join(portal, 'installers', 'mac', 'westy-companion.zip');
+    assert.equal(sha256(live), companion.sha256);
+    assert.equal(fs.statSync(live).mode & 0o777, 0o644);
+    const probe = run('php', ['-r', '$c=include $argv[1];echo json_encode($c["mac_agent"]);', path.join(portal, 'config', 'config.php')]);
+    assert.equal(probe.status, 0, probe.stdout + probe.stderr);
+    const mac = JSON.parse(probe.stdout);
+    assert.equal(mac.companion_sha256, companion.sha256);
+    assert.equal(mac.future_key, 'preserve-me');
+    const backupName = fs.readdirSync(backup).find((name) => name.startsWith('mac-agent-'));
+    const receipt = fs.readFileSync(path.join(backup, backupName, 'publish-receipt'), 'utf8');
+    assert.match(receipt, new RegExp(`^companion_sha256=${companion.sha256}$`, 'm'));
+    assert.ok(fs.existsSync(path.join(backup, backupName, 'westy-companion-release.json')));
+    const publish = read('tools/mac-release/publish-stage.sh');
+    const companionMove = publish.indexOf('mv -fT -- "$tmp_companion" "$live_companion"');
+    const configMove = publish.indexOf('"$tmp_config" "$live_config"');
+    assert.ok(companionMove > 0 && configMove > companionMove, 'the companion zip exists before its pin is published');
+  });

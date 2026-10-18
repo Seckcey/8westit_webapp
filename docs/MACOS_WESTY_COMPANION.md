@@ -2,8 +2,8 @@
 
 **Status (2026-10-18): implemented in code on branch `claude/vigilant-albattani-ujtmbz`. The core is
 unit-tested on Linux; the macOS app compiles and is tested in CI's native macOS job. Not merged,
-signed, notarized, released, deployed, or used on a physical Mac.** Bundling is off until an operator
-pins a reviewed zip; no Mac receives the companion before then.
+signed, notarized, released, deployed, or used on a physical Mac.** Bundling is off until a reviewed zip
+is published through the protected Mac release tools; no Mac receives the companion before then.
 
 Westy Companion for Mac is a menu-bar app installed with the Milepost agent. Version 0.1 does two
 things: **chat with Westy** (the Safeharbor workspace for this Mac) and **remote support setup**
@@ -59,16 +59,18 @@ in the app's own website data so the person stays signed in between launches.
    "Developer ID Application: 8 West Ventures, LLC (TEAMID)" <notarytool-profile>` builds from the reviewed
    commit, signs with the hardened runtime, notarizes, staples, and writes `westy-companion.zip` plus
    `westy-companion-release.json`. Keep `notarization-receipt.private.json` private.
-3. **Bundle:** place `westy-companion.zip` in the portal's `installers/mac/` and set
-   `mac_agent.companion_sha256` to its digest. The hosted installer then downloads it with the install
-   ticket, verifies the digest, bundle identity and version, `codesign --verify --strict --deep` and
-   Gatekeeper, copies it to `/Applications`, installs the LaunchAgent, and starts it for the console user.
-   A companion failure never rolls back or blocks the agent.
-4. **Manual or MDM:** `sudo agent-mac/companion/install-companion.sh --zip <zip> --sha256 <digest>` runs
+3. **Bundle through the protected Mac release:** build the companion from the same commit as the
+   agent, copy `westy-companion.zip` and `westy-companion-release.json` into the signed agent bundle, then
+   run the usual `prepare-stage.sh` and `publish-stage.sh`. `validate-bundle.sh` proves the zip's size,
+   digest and zip signature against its manifest and commit; `release.php` sets
+   `mac_agent.companion_sha256`; the publisher backs up any previous zip and places the new one after
+   both binaries and before the config rename. An agent-only bundle leaves the existing pin untouched.
+4. **Install:** the hosted installer downloads the zip with the install ticket, verifies the digest,
+   bundle identity and version, `codesign --verify --strict --deep` and Gatekeeper, copies it to
+   `/Applications`, installs the LaunchAgent, and starts it for the console user. A companion failure
+   never rolls back or blocks the agent.
+5. **Manual or MDM:** `sudo agent-mac/companion/install-companion.sh --zip <zip> --sha256 <digest>` runs
    the identical routine.
-
-The protected Mac release pipeline does not yet stage or publish the companion zip or its pin; adding it
-is a follow-up. Until then, placing the zip and pin is a separate operator step that Frankie approves.
 
 ## Uninstall
 
@@ -77,6 +79,6 @@ bundle ID matches, and removes the socket directory.
 
 ## Not done yet
 
-- Signing, notarization, release-pipeline staging and a first install on a physical Mac.
+- Signing, notarization, a first protected publication, and a first install on a physical Mac.
 - Verifying on real macOS 12-15 that the socket identity check, sign-in handoff and presence behave as
   the tests expect.

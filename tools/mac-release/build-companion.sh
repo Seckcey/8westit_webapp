@@ -72,5 +72,5 @@ cat > "$OUT/westy-companion-release.json" <<JSON
 }
 JSON
 echo "mac-release: Westy Companion signed, notarized and stapled (Team ID $team_id)"
-echo "mac-release: place westy-companion.zip in installers/mac out-of-band and pin mac_agent.companion_sha256 = $sha"
+echo "mac-release: copy westy-companion.zip and westy-companion-release.json into the signed agent bundle before prepare-stage.sh (digest $sha)"
 echo "mac-release: keep notarization-receipt.private.json private; it is not part of the release"

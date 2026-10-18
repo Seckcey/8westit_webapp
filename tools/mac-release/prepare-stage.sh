@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Prepare a private combined-release stage with both binaries and an already-enabled config copy.
+# A bundle that also carries the reviewed Westy Companion zip stages it and its manifest beside them.
 set -euo pipefail
 umask 077
 export LC_ALL=C
@@ -23,6 +24,13 @@ mkdir -m 0750 -- "$STAGE/installers/mac"
 install -m 0644 -- "$BUNDLE/milepost-agent-amd64" "$STAGE/installers/mac/milepost-agent-amd64"
 install -m 0644 -- "$BUNDLE/milepost-agent-arm64" "$STAGE/installers/mac/milepost-agent-arm64"
 install -m 0644 -- "$BUNDLE/mac-agent-release.json" "$STAGE/mac-agent-release.json"
+companion_manifest_sha='none'
+if [[ -f "$BUNDLE/westy-companion-release.json" ]]; then
+  # validate-bundle.sh already proved both companion files against each other and the commit.
+  install -m 0644 -- "$BUNDLE/westy-companion.zip" "$STAGE/installers/mac/westy-companion.zip"
+  install -m 0644 -- "$BUNDLE/westy-companion-release.json" "$STAGE/westy-companion-release.json"
+  companion_manifest_sha="$(sha256sum "$STAGE/westy-companion-release.json" | awk '{print tolower($1)}')"
+fi
 php "$HERE/release.php" render-config "$BUNDLE" "$SOURCE_COMMIT" "$BASE_CONFIG" "$STAGE/config/config.php"
 
 config_report="$(php "$HERE/release.php" check-config "$STAGE" "$SOURCE_COMMIT" \
@@ -35,6 +43,7 @@ source_commit=$SOURCE_COMMIT
 base_config_sha256=$base_sha
 staged_config_sha256=$staged_sha
 release_manifest_sha256=$manifest_sha
+companion_manifest_sha256=$companion_manifest_sha
 EOF
 chmod 0600 "$STAGE/stage-metadata" "$STAGE/config/config.php"
 

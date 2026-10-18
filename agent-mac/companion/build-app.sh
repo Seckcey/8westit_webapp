@@ -33,7 +33,7 @@ APP="$OUT/Westy Companion.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 lipo -create -output "$APP/Contents/MacOS/WestyCompanion" "${slices[@]}"
 chmod 0755 "$APP/Contents/MacOS/WestyCompanion"
-lipo -verify_arch "$APP/Contents/MacOS/WestyCompanion" arm64 x86_64
+lipo "$APP/Contents/MacOS/WestyCompanion" -verify_arch arm64 x86_64
 install -m 0644 "$HERE/Resources/Info.plist" "$APP/Contents/Info.plist"
 plutil -lint "$APP/Contents/Info.plist" >/dev/null
 printf 'APPL????' > "$APP/Contents/PkgInfo"

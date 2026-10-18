@@ -73,7 +73,7 @@ return [
         // Generate with: shasum -a 256 milepost-agent-arm64 (and milepost-agent-amd64).
         'sha256_arm64'   => '',
         'sha256_amd64'   => '',
-        // OPTIONAL Westy Companion zip pin; empty = agent only (docs/MACOS_WESTY_COMPANION.md).
+        // OPTIONAL Westy Companion zip pin, set by tools/mac-release; empty = agent only.
         'companion_sha256' => '',
     ],
 
