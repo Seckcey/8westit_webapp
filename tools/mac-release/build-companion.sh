@@ -1,9 +1,10 @@
 #!/bin/bash
-# Run only on a controlled Mac signing host. Builds Westy Companion for Mac 0.1 from the reviewed source
-# commit, signs it with Developer ID (hardened runtime), notarizes and staples it, then writes the
-# westy-companion.zip that installers/mac expects plus a public manifest and a private receipt.
-# The repository stores no Apple credentials; this path is unsupported unless the operator supplies a
-# real Developer ID Application identity and an existing notarytool keychain profile on that host.
+# Run on a controlled Mac with the Xcode command-line tools. Builds Westy Companion for Mac 0.1 from the
+# reviewed source commit and writes the westy-companion.zip that installers/mac expects plus a public
+# manifest. With no identity it is ad-hoc signed, like the agent binaries; installers trust it through
+# the release pin. With a Developer ID Application identity and a notarytool keychain profile it is
+# also signed with the hardened runtime, notarized and stapled, and a private receipt is written.
+# The repository stores no Apple credentials.
 set -euo pipefail
 umask 022
 export LC_ALL=C
@@ -14,15 +15,16 @@ SOURCE_COMMIT="${1:-}"
 OUT="${2:-}"
 IDENTITY="${3:-}"
 KEYCHAIN_PROFILE="${4:-}"
-[[ -n "$SOURCE_COMMIT" && -n "$OUT" && -n "$IDENTITY" && -n "$KEYCHAIN_PROFILE" ]] || {
-  echo 'usage: build-companion.sh <source-commit> <new-output-dir> <Developer-ID-Application-identity> <notarytool-keychain-profile>' >&2
-  echo 'mac-release: Apple signing is unsupported without operator-supplied credentials; none are stored in this repository' >&2
+[[ -n "$SOURCE_COMMIT" && -n "$OUT" && ( -z "$IDENTITY" || -n "$KEYCHAIN_PROFILE" ) ]] || {
+  echo 'usage: build-companion.sh <source-commit> <new-output-dir> [<Developer-ID-Application-identity> <notarytool-keychain-profile>]' >&2
   exit 2
 }
 [[ "$(uname -s)" == Darwin ]] || { echo 'mac-release: building Westy Companion requires macOS' >&2; exit 1; }
 [[ "$SOURCE_COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo 'mac-release: invalid source commit' >&2; exit 1; }
 [[ ! -e "$OUT" && ! -L "$OUT" ]] || { echo 'mac-release: output path must not already exist' >&2; exit 1; }
-case "$IDENTITY" in 'Developer ID Application:'*) ;; *) echo 'mac-release: a Developer ID Application identity is required' >&2; exit 1;; esac
+if [[ -n "$IDENTITY" ]]; then
+  case "$IDENTITY" in 'Developer ID Application:'*) ;; *) echo 'mac-release: the identity must be a Developer ID Application identity' >&2; exit 1;; esac
+fi
 for command in codesign ditto git plutil shasum spctl stat xcrun; do
   command -v "$command" >/dev/null 2>&1 || { echo "mac-release: $command is required" >&2; exit 1; }
 done
@@ -38,22 +40,28 @@ mkdir -m 0755 -- "$OUT"
 "$ROOT/agent-mac/companion/build-app.sh" "$OUT/unsigned"
 APP="$OUT/Westy Companion.app"
 ditto "$OUT/unsigned/Westy Companion.app" "$APP"
-codesign --force --options runtime --timestamp --sign "$IDENTITY" "$APP"
-codesign --verify --strict --deep --verbose=2 "$APP"
+if [[ -z "$IDENTITY" ]]; then
+  codesign --force --deep --sign - "$APP"
+  codesign --verify --strict --deep --verbose=2 "$APP"
+  team_id=ad-hoc
+else
+  codesign --force --options runtime --timestamp --sign "$IDENTITY" "$APP"
+  codesign --verify --strict --deep --verbose=2 "$APP"
 
-WORK="$(mktemp -d)"
-trap 'rm -rf "$WORK"' EXIT
-ditto -c -k --keepParent "$APP" "$WORK/notarize.zip"
-RECEIPT="$OUT/notarization-receipt.private.json"
-xcrun notarytool submit "$WORK/notarize.zip" --keychain-profile "$KEYCHAIN_PROFILE" --wait --output-format json > "$RECEIPT"
-chmod 0600 "$RECEIPT"
-[[ "$(plutil -extract status raw "$RECEIPT")" == Accepted ]] \
-  || { echo 'mac-release: Apple notarization was not accepted; inspect the private receipt/log' >&2; exit 1; }
-xcrun stapler staple "$APP"
-xcrun stapler validate "$APP"
-spctl --assess --type execute --verbose=2 "$APP"
-team_id="$(codesign -dvv "$APP" 2>&1 | awk -F= '$1 == "TeamIdentifier" {print $2}')"
-[[ "$team_id" =~ ^[A-Z0-9]{10}$ ]] || { echo 'mac-release: signed app has no Team ID' >&2; exit 1; }
+  WORK="$(mktemp -d)"
+  trap 'rm -rf "$WORK"' EXIT
+  ditto -c -k --keepParent "$APP" "$WORK/notarize.zip"
+  RECEIPT="$OUT/notarization-receipt.private.json"
+  xcrun notarytool submit "$WORK/notarize.zip" --keychain-profile "$KEYCHAIN_PROFILE" --wait --output-format json > "$RECEIPT"
+  chmod 0600 "$RECEIPT"
+  [[ "$(plutil -extract status raw "$RECEIPT")" == Accepted ]] \
+    || { echo 'mac-release: Apple notarization was not accepted; inspect the private receipt/log' >&2; exit 1; }
+  xcrun stapler staple "$APP"
+  xcrun stapler validate "$APP"
+  spctl --assess --type execute --verbose=2 "$APP"
+  team_id="$(codesign -dvv "$APP" 2>&1 | awk -F= '$1 == "TeamIdentifier" {print $2}')"
+  [[ "$team_id" =~ ^[A-Z0-9]{10}$ ]] || { echo 'mac-release: signed app has no Team ID' >&2; exit 1; }
+fi
 
 ditto -c -k --sequesterRsrc --keepParent "$APP" "$OUT/westy-companion.zip"
 sha="$(shasum -a 256 "$OUT/westy-companion.zip" | awk '{print tolower($1)}')"
@@ -71,6 +79,10 @@ cat > "$OUT/westy-companion-release.json" <<JSON
   "bytes": $bytes
 }
 JSON
-echo "mac-release: Westy Companion signed, notarized and stapled (Team ID $team_id)"
-echo "mac-release: copy westy-companion.zip and westy-companion-release.json into the signed agent bundle before prepare-stage.sh (digest $sha)"
-echo "mac-release: keep notarization-receipt.private.json private; it is not part of the release"
+if [[ "$team_id" == ad-hoc ]]; then
+  echo "mac-release: Westy Companion built and ad-hoc signed (not notarized)"
+else
+  echo "mac-release: Westy Companion signed, notarized and stapled (Team ID $team_id)"
+  echo "mac-release: keep notarization-receipt.private.json private; it is not part of the release"
+fi
+echo "mac-release: copy westy-companion.zip and westy-companion-release.json into the agent bundle before prepare-stage.sh (digest $sha)"

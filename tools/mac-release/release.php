@@ -111,7 +111,7 @@ function load_companion(string $dir, string $expectedCommit): ?array
         fail_release('companion manifest identity must be Westy Companion 0.1.0');
     }
     if (!is_string($companion['teamIdentifier'] ?? null)
-        || preg_match('/^[A-Z0-9]{10}$/D', $companion['teamIdentifier']) !== 1) {
+        || preg_match('/^(?:[A-Z0-9]{10}|ad-hoc)$/D', $companion['teamIdentifier']) !== 1) {
         fail_release('companion manifest has an invalid Team ID');
     }
     if (!is_string($companion['sha256'] ?? null) || preg_match('/^[0-9a-f]{64}$/D', $companion['sha256']) !== 1) {

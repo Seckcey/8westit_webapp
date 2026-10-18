@@ -29,7 +29,7 @@ for record in "${records[@]}"; do
   if [[ "$record" == companion$'\t'* ]]; then
     IFS=$'\t' read -r _ companion_file companion_sha companion_bytes companion_team companion_extra <<<"$record"
     [[ "$companion_seen" == 0 && "$companion_file" == westy-companion.zip && -z "${companion_extra:-}" \
-        && "$companion_sha" =~ ^[0-9a-f]{64}$ && "$companion_team" =~ ^[A-Z0-9]{10}$ ]] \
+        && "$companion_sha" =~ ^[0-9a-f]{64}$ && "$companion_team" =~ ^([A-Z0-9]{10}|ad-hoc)$ ]] \
       || { echo 'mac-release: invalid companion record' >&2; exit 1; }
     companion_seen=1
     zip="$BUNDLE/westy-companion.zip"

@@ -317,7 +317,8 @@ rm -f "$LEGACY_BIN"
 SUCCESS=1
 # The agent is committed. Westy Companion is optional and can never roll the agent back.
 #WESTY-COMPANION-INSTALL-BEGIN
-# Westy Companion for Mac: verify the pinned, notarized app and start it at every user's login.
+# Westy Companion for Mac: verify the pinned app and start it at every user's login. The release pin
+# and a valid code signature are required; notarization is optional, as for the agent itself.
 # Optional: any failure leaves the agent installed and reports why the companion was skipped.
 install_westy_companion() {
   local zip="$1" expected="$2" work="$3"
@@ -334,7 +335,7 @@ install_westy_companion() {
   version="$(/usr/bin/plutil -extract CFBundleShortVersionString raw "$staged/Contents/Info.plist")" || return 1
   if [ "$identifier" != "$label" ] || [ "$version" != "0.1.0" ]; then echo "Westy Companion bundle identity is unexpected." >&2; return 1; fi
   /usr/bin/codesign --verify --strict --deep "$staged" || { echo "Westy Companion signature verification failed." >&2; return 1; }
-  /usr/sbin/spctl --assess --type execute "$staged" >/dev/null 2>&1 || { echo "Gatekeeper did not accept Westy Companion." >&2; return 1; }
+  /usr/sbin/spctl --assess --type execute "$staged" >/dev/null 2>&1 || echo "Westy Companion is not notarized; installing it on its release pin and code signature."
   if [ -e "$app" ] || [ -L "$app" ]; then
     if [ -L "$app" ] || [ "$(/usr/bin/plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist" 2>/dev/null)" != "$label" ]; then
       echo "Another item already uses the Westy Companion name; it was left untouched." >&2; return 1
