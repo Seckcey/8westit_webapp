@@ -132,10 +132,10 @@ test('the worker wiring advertises, applies, and re-applies the directive every 
 test('the Mac agent remains outside 6.1a while its later M1 remote capability stays explicit', () => {
   const MACMAIN = readN('agent-mac/main.go');
   const MACPORTAL = readN('agent-mac/portal.go');
-  assert.match(MACMAIN, /const agentVersion = "0\.5\.0"/, 'the Mac health build is pinned at 0.5.0');
+  assert.match(MACMAIN, /const agentVersion = "0\.6\.0"/, 'the Mac health build is pinned at 0.6.0');
   assert.ok(!MACMAIN.includes('av_posture') && !MACPORTAL.includes('av_posture'),
     'no av_posture surface on the Mac agent');
-  assert.match(MACPORTAL, /var advertisedCapabilities = \[\]string\{"heartbeat_presence", "inventory", "macos_rustdesk_remote_in", "macos_host_health"\}/,
+  assert.match(MACPORTAL, /var advertisedCapabilities = \[\]string\{"heartbeat_presence", "inventory", "macos_rustdesk_remote_in", "macos_host_health",\s*"macos_rustdesk_managed_credential", "macos_rustdesk_attended"\}/,
     'the Mac advertised set includes its remote and host-health capabilities, never AV posture');
 });
 

@@ -1,11 +1,15 @@
-# Milepost macOS agent 0.5.0 — native operations, telemetry, health, and Remote In pilot
+# Milepost macOS agent 0.6.0 — native operations, telemetry, health, Remote In, and Westy Companion
 
 A lightweight macOS endpoint agent that makes a Mac **appear on the Milepost dashboard** (online/offline,
 OS, IP, hardware, logged-in user), uploads a hardware/software **inventory** snapshot with bounded
 read-only **host health**, and prepares
 **RustDesk Remote In** through the existing 8 West relay. It speaks the same `enroll`, `heartbeat`, and
-`inventory` API family as the Windows agent. Normal Mac Remote In remains withheld until the centralized
-readiness policy has both current local facts and a matching successful operator receipt.
+`inventory` API family as the Windows agent. Unattended Mac Remote In remains withheld until the
+centralized readiness policy has both current local facts and a matching successful operator receipt.
+0.6.0 adds a **managed unattended password**, **attended** Remote In (the person at the Mac clicks
+Accept), and the local pairing broker for the bundled **Westy Companion** for Mac (chat and remote
+support setup only). See [MACOS_REMOTE_IN_M2.md](../docs/MACOS_REMOTE_IN_M2.md) and
+[MACOS_WESTY_COMPANION.md](../docs/MACOS_WESTY_COMPANION.md).
 
 **In scope:** enroll, heartbeat, inventory, bounded macOS host health, native operational telemetry,
 durable native jobs with an isolated script identity, constrained locally allowlisted root operations,
@@ -16,7 +20,7 @@ privacy grants. See [MACOS_AGENT_OPERATIONS.md](../docs/MACOS_AGENT_OPERATIONS.m
 
 ## What it reports
 - **enroll** → `{enrollment_key, agent_uid (UUID), hostname, os_name:"macOS", os_version, agent_version}`; stores the returned bearer token and the RustDesk relay host/key from the response.
-- **heartbeat** (every ~60s, `Authorization: Bearer`) → `{last_user, local_ip, agent_version, rustdesk_id, rustdesk_pass, rustdesk_version, rustdesk_status}`. `rustdesk_status.remote` is the bounded `milepost.remote_endpoint.v1` report. The historical `rustdesk_pass` key is always empty on Mac 0.4.0 and newer, and older plaintext state is removed on startup. Public IP is derived server-side.
+- **heartbeat** (every ~60s, `Authorization: Bearer`) → `{last_user, local_ip, agent_version, rustdesk_id, rustdesk_pass, rustdesk_version, rustdesk_status}`. `rustdesk_status.remote` is the bounded `milepost.remote_endpoint.v1` report. On 0.6.0 `rustdesk_pass` carries only a managed password this agent has just applied, beside a same-heartbeat `agent_managed` readiness fact, and only until the portal echoes its one-way digest; it is otherwise empty, and older plaintext state is removed on startup. Public IP is derived server-side.
 - **inventory** (every ~30 min) → `system{manufacturer,model,serial,ram_gb,os,os_build,uptime}`, `cpu{name,cores}`, `disks[]`, `network[]`, `software[]`, plus the closed `macos_health` object documented in [MACOS_HOST_HEALTH.md](../docs/MACOS_HOST_HEALTH.md).
 
 Host health is independent of RustDesk and Remote In readiness. It reports bounded uptime, load, memory,
@@ -44,10 +48,27 @@ serving-context configuration/credential/ID presence, and TCP reachability to re
 `21117`. Heartbeat only copies the worker's cached snapshot, and the five-minute provisioning path runs as
 serialized background work so it cannot hold presence hostage.
 
-The agent does not put an unattended password in command arguments, heartbeat fields, status, or logs. An
-administrator sets the permanent password locally in RustDesk and records it through Milepost's protected
-admin workflow. Both RustDesk's local encrypted password and salt must be present. Their values are used
-only as private HMAC inputs and never treated as proof of a successful operator session.
+**Managed unattended password (0.6.0).** When the portal accepts the `macos_rustdesk_managed_credential`
+capability, the agent generates a random 32-character password and applies it with RustDesk 1.4.8's
+root-only `--password` command. That command line is briefly visible to root and to endpoint-security
+tools that record process arguments; the founder accepted this exposure on 2026-10-18 (the Windows agent
+has the same property). The password is never written to the agent's state, status, or logs. It travels
+once in the authenticated heartbeat's `rustdesk_pass` field, and only until the portal returns its
+one-way digest; the agent keeps only a non-reversible fingerprint. A failed apply is retried at most
+every ten minutes, never restarts RustDesk, and an administrator reset rotates it. Older agents keep the
+M1 workflow, in which an administrator sets the password locally in RustDesk and records it through
+Milepost's protected admin form. Both RustDesk's local encrypted password and salt must be present.
+Their values are used only as private HMAC inputs and never treated as proof of a successful operator
+session.
+
+**Attended Remote In (0.6.0).** RustDesk's default approval mode lets the person at the Mac click Accept.
+The agent reports whether that click approval is allowed (`approval`) and whether the permanent password
+is enabled (`permanent_password`); the portal offers an attended connection whenever the current setup
+facts pass, without a stored password or a prior test receipt.
+
+**Verification lifetime.** A successful unattended test stays valid until the Mac's remote setup
+generation changes (artifact, relay, ID, credential, approval or verification options, or agent token),
+for at most 30 days; `remote_access.mac_verification_max_age_hours` can shorten it.
 
 Apple privacy consent is not asserted by the daemon. Public preflight APIs describe the calling process,
 not RustDesk, and managed profiles do not justify a blanket promise that all current/future macOS releases
@@ -76,6 +97,9 @@ or agent token generation. No console user means no ID query: root identity is n
 | `/Library/Application Support/8WestIT/Agent/config.json` | portal URL + enrollment key (root-only, `0600`) |
 | `/Library/Application Support/8WestIT/Agent/state.json` | agent UUID, bearer token, and bounded active/ever-managed UID ownership ledgers (root-only, `0600`) |
 | `/Library/Logs/8WestIT/agent.log` | logs |
+| `/var/run/com.8westit.agent/westy.sock` | 0.6.0 local Westy Companion broker socket in a root-owned `0755` directory (recreated at each start; reset at boot) |
+| `/Applications/Westy Companion.app` | optional bundled companion (installed only when its notarized zip is pinned) |
+| `/Library/LaunchAgents/com.8westit.westy-companion.plist` | starts the companion in each GUI login session (`root:wheel`, `0644`) |
 
 ## Build
 Requires the Go toolchain (`brew install go` or the official installer). From `agent-mac/`:
@@ -145,7 +169,11 @@ app, user identity, comments, NAT state, or any unrelated preference.
 - Relay configuration is never authorization: if the portal bearer token is absent after startup,
   revocation, or failed re-enrollment, normal RustDesk provisioning is denied at scheduling,
   coordinator, and worker boundaries. Exact endpoint-disable work remains allowed.
-- The Milepost agent hosts no server and opens no listening ports. Native jobs arrive only through outbound HTTPS polling; it makes outbound HTTPS calls to the portal and
+- There is no server on any network port: the agent opens no listening TCP or UDP port. Its only
+  listener is the 0.6.0 local Unix socket for Westy Companion, which serves only the current console
+  user (kernel-attested UID and login session) and only two requests: mint one chat-only pairing through
+  `/api/desktop_pair.php`, or read enum-only RustDesk setup facts. The agent bearer token never crosses
+  it. Native jobs arrive only through outbound HTTPS polling; it makes outbound HTTPS calls to the portal and
   bounded TCP reachability checks to the configured relay on `21116`/`21117`. Inventory and readiness
   observation are bounded; the trusted per-user RustDesk `--get-id` call may initialize RustDesk's own
   ID/salt on first use. Provisioning remains a serialized, watchdog-bounded background path.
@@ -157,8 +185,9 @@ app, user identity, comments, NAT state, or any unrelated preference.
   The installer-time one-shot uses a temporary watcher with the same monotonic fail-closed posture; any
   observed edge disables the endpoint, republishes blocked readiness, and fails until a stable retry.
 - RustDesk command output and config reads are size-bounded. Config reads reject symlinks and special
-  files; no global process search/kill, `sudo open`, runtime service script, or plaintext password argument
-  is used.
+  files; no global process search/kill, `sudo open`, or runtime service script is used. The only password
+  argument is the managed unattended password passed to RustDesk's root-only `--password` command
+  described above.
 - The embedded launchd definitions are attributed to the RustDesk 1.4.8 sources beside the templates.
   Upstream's tag identifies its license as AGPLv3; third-party notice/license review remains an explicit
   distribution gate rather than a conclusion made by this pilot.
@@ -166,11 +195,15 @@ app, user identity, comments, NAT state, or any unrelated preference.
 ## Tests
 `go test ./...` covers the portal payloads, bounded health commands and parsers, explicit health unknowns/timeouts, exact launchd templates/plans, artifact-validation plan and
 actual architecture fold, TOML preservation/injection defense, bounded/special-file-safe reads, relay
-rotation epochs, password-plus-salt generation, nonblocking serialized provisioning, and inventory parsers.
-The suite has no Mac dependency and runs on any OS. CI also vets and cross-builds Darwin arm64 and amd64.
+rotation epochs, password-plus-salt generation, nonblocking serialized provisioning, the managed
+credential handoff, the companion broker's kernel peer check and reply allowlist, and inventory parsers.
+The suite has no Mac dependency and runs on any OS; the darwin-only socket tests run in CI's native
+macOS job, which also builds and tests Westy Companion (`agent-mac/companion`). CI vets and cross-builds
+Darwin arm64 and amd64.
 
 ## Pilot boundary
-This build supplies M1 readiness infrastructure, not proof of production-ready unattended Mac support.
+This build supplies M1 readiness infrastructure plus the 0.6.0 managed-credential, attended, and Westy
+Companion code, not proof of production-ready unattended Mac support.
 The Apple-silicon/Intel, current/N-1 macOS, user-switch, lock, logout, reboot, permission-revocation,
 network-failure, secret-inspection, and rollback matrix still requires real lab evidence before customer
 rollout. If Jamf is later selected, its packaging/profile behavior needs its own separate validation.

@@ -24,8 +24,8 @@ case "$IDENTITY" in 'Developer ID Application:'*) ;; *) echo 'mac-release: a Dev
 
 source_commit="$(plutil -extract sourceCommit raw "$UNSIGNED/mac-agent-release.json")"
 [[ "$source_commit" =~ ^[0-9a-f]{40}$ ]] || { echo 'mac-release: invalid source commit' >&2; exit 1; }
-[[ "$(plutil -extract agentVersion raw "$UNSIGNED/mac-agent-release.json")" == 0.5.0 ]] \
-  || { echo 'mac-release: expected agent 0.5.0 bundle' >&2; exit 1; }
+[[ "$(plutil -extract agentVersion raw "$UNSIGNED/mac-agent-release.json")" == 0.6.0 ]] \
+  || { echo 'mac-release: expected agent 0.6.0 bundle' >&2; exit 1; }
 
 mkdir -m 0700 "$SIGNED"
 for arch in amd64 arm64; do
@@ -34,7 +34,7 @@ for arch in amd64 arm64; do
   codesign --verify --strict --verbose=2 "$SIGNED/milepost-agent-$arch"
 done
 
-archive="$(mktemp -d)/milepost-agent-0.5.0.zip"
+archive="$(mktemp -d)/milepost-agent-0.6.0.zip"
 cleanup() { rm -rf "$(dirname "$archive")"; }
 trap cleanup EXIT
 ditto -c -k --sequesterRsrc "$SIGNED" "$archive"
@@ -51,7 +51,7 @@ cat > "$SIGNED/mac-agent-release.json" <<JSON
   "kind": "milepost-mac-agent-release",
   "schemaVersion": "1.0.0",
   "sourceCommit": "$source_commit",
-  "agentVersion": "0.5.0",
+  "agentVersion": "0.6.0",
   "artifacts": [
     {"architecture":"amd64","file":"milepost-agent-amd64","format":"mach-o-64","cpu":"x86_64","sha256":"$sha_amd64","bytes":$bytes_amd64},
     {"architecture":"arm64","file":"milepost-agent-arm64","format":"mach-o-64","cpu":"arm64","sha256":"$sha_arm64","bytes":$bytes_arm64}

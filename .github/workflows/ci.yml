@@ -118,7 +118,7 @@ jobs:
     needs: scope
     if: ${{ github.event_name != 'pull_request' && needs.scope.outputs.mac == 'true' }}
     runs-on: macos-15
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - name: Checkout
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
@@ -146,6 +146,26 @@ jobs:
           go test -race -c -o "$RUNNER_TEMP/milepost-agent-race.test" .
           sudo -n "$RUNNER_TEMP/milepost-agent-race.test" -test.count=1 -test.timeout=240s
           CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o "$RUNNER_TEMP/milepost-agent" .
+
+      - name: Build and test Westy Companion for Mac
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd agent-mac/companion
+          swift --version
+          swift test --scratch-path "$RUNNER_TEMP/westy-companion-test" 2>&1 | tee "$RUNNER_TEMP/westy-companion-test.log"
+          ./build-app.sh "$RUNNER_TEMP/westy-companion-dist" 2>&1 | tee "$RUNNER_TEMP/westy-companion-build.log"
+          # An Objective-C delegate method that only "nearly matches" is never called, so a
+          # navigation or permission guard would silently stop applying.
+          if grep -q 'nearly matches' "$RUNNER_TEMP/westy-companion-test.log" "$RUNNER_TEMP/westy-companion-build.log"; then
+            echo 'Westy Companion has a delegate method that does not match its protocol requirement'
+            exit 1
+          fi
+          app="$RUNNER_TEMP/westy-companion-dist/Westy Companion.app"
+          lipo "$app/Contents/MacOS/WestyCompanion" -verify_arch arm64 x86_64
+          test "$(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist")" = com.8westit.westy-companion
+          test "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" = 0.1.0
+          test -s "$app/Contents/Resources/AppIcon.icns"
 
   shellcheck:
     name: ShellCheck 0.11.0
@@ -218,6 +238,8 @@ jobs:
             'agent-linux/scripts/package-deb.sh'
             'agent-linux/scripts/uninstall.sh'
             'agent-mac/build.sh'
+            'agent-mac/companion/build-app.sh'
+            'agent-mac/companion/install-companion.sh'
             'agent-mac/install.sh'
             'agent-mac/uninstall.sh'
             'tools/deploy/build_migration.sh'
@@ -251,6 +273,7 @@ jobs:
             'tools/linux-release/validate-bundle.sh'
             'tools/linux-release/validate-stage.sh'
             'tools/mac-release/apple-sign-notarize.sh'
+            'tools/mac-release/build-companion.sh'
             'tools/mac-release/build-release.sh'
             'tools/mac-release/prepare-stage.sh'
             'tools/mac-release/publish-stage.sh'

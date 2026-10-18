@@ -29,6 +29,8 @@ if (!is_array($macCfg) || empty($macCfg['enabled'])) { mac_fail(404); }
 $pinArm64 = mp_mac_binary_sha256($macCfg, 'arm64');
 $pinAMD64 = mp_mac_binary_sha256($macCfg, 'amd64');
 $pinsReady = $pinArm64 !== null && $pinAMD64 !== null;
+// Optional: Westy Companion is bundled only when its reviewed zip digest is pinned.
+$pinCompanion = mp_mac_companion_sha256($macCfg);
 $nativeManagement = cfg('native_agent_management');
 $updatePublicKey = is_array($nativeManagement) && is_string($nativeManagement['update_public_key'] ?? null)
     ? trim((string)$nativeManagement['update_public_key']) : '';
@@ -47,10 +49,11 @@ if (!id_portal_url_is_cmd_safe($baseUrl)) {
 
 $deliveryCfg = id_delivery_config(cfg('installer_delivery'));
 
-/* Modes 2 + 3: ticket-authenticated binary or enrollment key. */
+/* Modes 2-4: ticket-authenticated binary, enrollment key, or optional Westy Companion zip. */
 $wantBin = isset($_GET['bin']);
 $wantKey = isset($_GET['key']);
-if ($wantBin || $wantKey) {
+$wantCompanion = isset($_GET['companion']);
+if ($wantBin || $wantKey || $wantCompanion) {
     $ticket = id_extract_install_ticket($_SERVER);
     if ($ticket === null) { mac_fail(404); }
     $rowId = id_verify_install_ticket($subkey, $ticket, time());
@@ -63,6 +66,41 @@ if ($wantBin || $wantKey) {
     if (!$pinsReady) {
         http_response_code(503);
         exit('Mac agent delivery is not configured with reviewed binary digests.');
+    }
+
+    if ($wantCompanion) {
+        // One fixed file name and its own pin; an unpinned companion does not exist.
+        if ((string)$_GET['companion'] !== '1' || $pinCompanion === null) { mac_fail(404); }
+        $path = APP_ROOT . '/installers/mac/westy-companion.zip';
+        $real = realpath($path);
+        $baseDir = realpath(APP_ROOT . '/installers/mac');
+        $basePrefix = $baseDir === false ? '' : rtrim($baseDir, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR;
+        if ($real === false || $basePrefix === '' || strpos($real, $basePrefix) !== 0 || !is_file($real)) {
+            http_response_code(503);
+            exit('Westy Companion is not available yet. (Admin: place westy-companion.zip in installers/mac.)');
+        }
+        $handle = @fopen($real, 'rb');
+        if ($handle === false) {
+            http_response_code(503);
+            exit('Westy Companion is not readable.');
+        }
+        $stat = fstat($handle);
+        $hash = hash_init('sha256');
+        $hashed = hash_update_stream($hash, $handle);
+        $actual = hash_final($hash);
+        if ($hashed === false || !is_array($stat) || (int)($stat['size'] ?? 0) <= 0
+            || !hash_equals((string)$pinCompanion, $actual) || rewind($handle) === false) {
+            fclose($handle);
+            http_response_code(503);
+            exit('Westy Companion failed integrity verification.');
+        }
+        foreach (id_no_store_headers() as $h) { header($h); }
+        header('Content-Type: application/zip');
+        header('Content-Disposition: attachment; filename="westy-companion.zip"');
+        header('Content-Length: ' . (string)$stat['size']);
+        fpassthru($handle);
+        fclose($handle);
+        exit;
     }
 
     if ($wantBin) {
@@ -142,7 +180,8 @@ try {
         $ticket,
         (string)$pinArm64,
         (string)$pinAMD64,
-        $updatePublicKey
+        $updatePublicKey,
+        (string)($pinCompanion ?? '')
     );
 } catch (Throwable $e) {
     error_log('Mac installer rendering failed.');

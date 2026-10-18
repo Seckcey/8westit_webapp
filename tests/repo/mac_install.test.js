@@ -76,9 +76,9 @@ test('served 0.5 installer is root-gated, integrity-pinned, isolated, and recove
     'root daemon must live below a root-owned non-writable runtime directory');
   assert.ok(installer.includes('<string>/Library/Application Support/8WestIT/AgentRuntime/milepost-agent</string>'),
     'LaunchDaemon must execute the protected runtime path');
-  assert.ok(installer.includes('EXPECTED_VERSION="0.5.0"')
+  assert.ok(installer.includes('EXPECTED_VERSION="0.6.0"')
     && installer.includes('milepost-agent (macOS) ${EXPECTED_VERSION}'));
-  assert.match(installer, /0\.5\.0 — native operations and telemetry/);
+  assert.match(installer, /0\.6\.0 — native operations, managed Remote In, and Westy Companion/);
   assert.match(installer, /\/Users\/_milepostjobs UserShell \/usr\/bin\/false/,
     'the installer must create the native command identity as a non-login account');
   assert.match(installer, /milepost\.macos_operations_policy\.v1[^\n]*"service_labels":\[\],"allow_reboot":true/,

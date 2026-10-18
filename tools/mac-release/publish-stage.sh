@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Publish a validated stage after the matching protected portal release. Binaries move first; config last.
+# Publish a validated stage after the matching protected portal release. Binaries (and a staged Westy
+# Companion zip) move first; config last.
 set -euo pipefail
 umask 077
 export LC_ALL=C
@@ -61,8 +62,11 @@ mkdir "$lock" 2>/dev/null || { echo 'mac-release: another production operation i
 tmp_amd64="$PORTAL_ROOT/installers/mac/.milepost-agent-amd64.$$"
 tmp_arm64="$PORTAL_ROOT/installers/mac/.milepost-agent-arm64.$$"
 tmp_config="$PORTAL_ROOT/config/.config.php.mac-release.$$"
+tmp_companion="$PORTAL_ROOT/installers/mac/.westy-companion.zip.$$"
+companion_staged=0
+[[ ! -f "$STAGE/westy-companion-release.json" ]] || companion_staged=1
 cleanup() {
-  rm -f -- "$tmp_amd64" "$tmp_arm64" "$tmp_config" 2>/dev/null || true
+  rm -f -- "$tmp_amd64" "$tmp_arm64" "$tmp_config" "$tmp_companion" 2>/dev/null || true
   rmdir "$lock" 2>/dev/null || true
 }
 trap cleanup EXIT
@@ -83,7 +87,8 @@ install -d -m 0755 -- "$PORTAL_ROOT/installers/mac"
   || { echo 'mac-release: installer directories are not service-traversable' >&2; exit 1; }
 for target in \
   "$PORTAL_ROOT/installers/mac/milepost-agent-amd64" \
-  "$PORTAL_ROOT/installers/mac/milepost-agent-arm64"; do
+  "$PORTAL_ROOT/installers/mac/milepost-agent-arm64" \
+  "$PORTAL_ROOT/installers/mac/westy-companion.zip"; do
   [[ ! -L "$target" && ( ! -e "$target" || -f "$target" ) ]] \
     || { echo "mac-release: unsafe live binary target: $target" >&2; exit 1; }
 done
@@ -98,29 +103,40 @@ for arch in amd64 arm64; do
 done
 install -m 0600 -- "$STAGE/stage-metadata" "$backup/stage-metadata"
 install -m 0600 -- "$STAGE/mac-agent-release.json" "$backup/mac-agent-release.json"
+live_companion="$PORTAL_ROOT/installers/mac/westy-companion.zip"
+if [[ "$companion_staged" == 1 ]]; then
+  [[ ! -f "$live_companion" ]] || install -m 0644 -- "$live_companion" "$backup/westy-companion.zip"
+  install -m 0600 -- "$STAGE/westy-companion-release.json" "$backup/westy-companion-release.json"
+fi
 
 install -m 0644 -- "$STAGE/installers/mac/milepost-agent-amd64" "$tmp_amd64"
 install -m 0644 -- "$STAGE/installers/mac/milepost-agent-arm64" "$tmp_arm64"
 install -m "$(stat -c '%a' -- "$live_config")" -- "$STAGE/config/config.php" "$tmp_config"
 chown --reference="$live_config" -- "$tmp_amd64" "$tmp_arm64" "$tmp_config"
+if [[ "$companion_staged" == 1 ]]; then
+  install -m 0644 -- "$STAGE/installers/mac/westy-companion.zip" "$tmp_companion"
+  chown --reference="$live_config" -- "$tmp_companion"
+fi
 
 # A coordinated config/deploy change after preparation must fail before any live rename.
 require_deployed_sha
 "$HERE/validate-stage.sh" "$STAGE" "$live_config" "$SOURCE_COMMIT" >/dev/null
 mv -fT -- "$tmp_amd64" "$PORTAL_ROOT/installers/mac/milepost-agent-amd64"
 mv -fT -- "$tmp_arm64" "$PORTAL_ROOT/installers/mac/milepost-agent-arm64"
+[[ "$companion_staged" != 1 ]] || mv -fT -- "$tmp_companion" "$live_companion"
 # Atomic config rename is deliberately last: the endpoint cannot advertise new pins before both binaries exist.
 mv -fT -- "$tmp_config" "$live_config"
 
 php "$HERE/release.php" check-config "$STAGE" "$SOURCE_COMMIT" "$backup/config.php" "$live_config" - >/dev/null
 cat > "$backup/publish-receipt" <<EOF
 source_commit=$SOURCE_COMMIT
-agent_version=0.5.0
+agent_version=0.6.0
 published_at_utc=$stamp
 config_sha256=$(sha256sum "$live_config" | awk '{print tolower($1)}')
 amd64_sha256=$(sha256sum "$PORTAL_ROOT/installers/mac/milepost-agent-amd64" | awk '{print tolower($1)}')
 arm64_sha256=$(sha256sum "$PORTAL_ROOT/installers/mac/milepost-agent-arm64" | awk '{print tolower($1)}')
+companion_sha256=$(if [[ "$companion_staged" == 1 ]]; then sha256sum "$live_companion" | awk '{print tolower($1)}'; else echo none; fi)
 EOF
 chmod 0600 "$backup/publish-receipt"
-echo "mac-release: published both macOS 0.5.0 binaries for $SOURCE_COMMIT"
+echo "mac-release: published both macOS 0.6.0 binaries for $SOURCE_COMMIT"
 echo "mac-release: rollback material: $backup"

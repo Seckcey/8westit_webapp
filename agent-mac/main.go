@@ -20,7 +20,7 @@ import (
 )
 
 // agentVersion is reported to the portal (agents.agent_version, <=32 chars). Bump on release.
-const agentVersion = "0.5.0"
+const agentVersion = "0.6.0"
 
 const (
 	inventoryInterval   = 30 * time.Minute
@@ -194,7 +194,8 @@ func (t *remoteInputTracker) updateForConsole(st state, consoleUID int) (remoteP
 	if consoleUID <= 0 {
 		consoleUID = 0
 	}
-	next := remoteProbeInput{Token: st.Token, RelayHost: st.RelayHost, RelayKey: st.RelayKey, ConsoleUID: consoleUID}
+	next := remoteProbeInput{Token: st.Token, RelayHost: st.RelayHost, RelayKey: st.RelayKey, ConsoleUID: consoleUID,
+		CredentialFingerprint: st.RustDeskCredentialFingerprint, CredentialUID: st.RustDeskCredentialUID}
 	consoleChanged := t.initialized && consoleUID != t.lastConsoleUID
 	changed := !t.initialized || next.Token != t.last.Token || next.RelayHost != t.last.RelayHost ||
 		next.RelayKey != t.last.RelayKey || consoleUID != t.lastConsoleUID
@@ -298,6 +299,9 @@ type rdProvisionInput struct {
 	Binding remoteProbeInput
 	State   state
 	Disable bool
+	// CredentialOnly reconciles the managed unattended password against the already running serving
+	// session without stopping, rewriting, or restarting RustDesk. Normal passes reconcile it too.
+	CredentialOnly bool
 }
 
 type rdProvisionResult struct {
@@ -305,6 +309,11 @@ type rdProvisionResult struct {
 	State    state
 	Report   rdReport
 	TimedOut bool
+	// AppliedCredential is a password RustDesk just accepted. It lives only in process memory until the
+	// portal acknowledges its digest; it is never persisted or logged.
+	AppliedCredential string
+	// CredentialOnly results carry no new artifact observation; the current version report is kept.
+	CredentialOnly bool
 }
 
 type rdProvisionFunc func(context.Context, rdProvisionInput) rdProvisionResult
@@ -319,14 +328,19 @@ type rdProvisionCoordinator struct {
 	cleanup   rdCommandRunner
 	results   chan rdProvisionResult
 
-	mu             sync.Mutex
-	running        bool
-	active         remoteProbeInput
-	activeDisable  bool
-	activeDone     chan struct{}
-	cancelActive   context.CancelFunc
-	pendingDisable *rdProvisionInput
-	pendingNormal  *rdProvisionInput
+	mu                   sync.Mutex
+	running              bool
+	active               remoteProbeInput
+	activeDisable        bool
+	activeCredentialOnly bool
+	activeDone           chan struct{}
+	cancelActive         context.CancelFunc
+	pendingDisable       *rdProvisionInput
+	pendingNormal        *rdProvisionInput
+	// Lowest priority: queued only behind no other work and subsumed by any normal pass.
+	pendingCredential *rdProvisionInput
+	// The only in-memory copy of a freshly applied managed password, until the portal echoes it.
+	credential rdCredentialHandoff
 	// A console transition is a persistent authorization barrier, not an edge-triggered
 	// cancellation. The supervisor advances this private epoch before doing any local cleanup.
 	// Normal work is discarded until the main loop acknowledges the exact latest epoch after a
@@ -372,7 +386,7 @@ func (c *rdProvisionCoordinator) requestMode(binding remoteProbeInput, st state,
 		return false
 	}
 	if c.running {
-		if c.active == binding && c.activeDisable == disable {
+		if c.active == binding && c.activeDisable == disable && !c.activeCredentialOnly {
 			return true
 		}
 		// Policy/revocation supersession cancels an old normal side-effecting context, not just its
@@ -384,12 +398,14 @@ func (c *rdProvisionCoordinator) requestMode(binding remoteProbeInput, st state,
 			// Anything queued before an authorization-closing disable belongs to the old policy
 			// generation. A later successfully enrolled request may enqueue a new normal explicitly.
 			c.pendingNormal = nil
+			c.pendingCredential = nil
 			c.pendingDisable = &copy
 			if !c.activeDisable && c.cancelActive != nil {
 				c.cancelActive()
 			}
 		} else {
 			c.pendingNormal = &copy
+			c.pendingCredential = nil
 			// A normal policy change may supersede only another normal pass. It never
 			// cancels or replaces an active/pending revocation barrier.
 			if !c.activeDisable && c.pendingDisable == nil && c.cancelActive != nil {
@@ -402,10 +418,34 @@ func (c *rdProvisionCoordinator) requestMode(binding remoteProbeInput, st state,
 	return true
 }
 
+// requestCredential queues credential-only reconciliation. It never cancels other work, never crosses
+// a console barrier or a missing bearer, and is absorbed by any active or pending normal pass.
+func (c *rdProvisionCoordinator) requestCredential(binding remoteProbeInput, st state) bool {
+	in := rdProvisionInput{Binding: binding, State: st, CredentialOnly: true}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if binding.Token == "" || st.Token == "" || c.consoleBarrierActive {
+		return false
+	}
+	if c.running {
+		if c.active == binding && !c.activeDisable {
+			return true
+		}
+		if c.pendingDisable == nil && c.pendingNormal == nil {
+			copy := in
+			c.pendingCredential = &copy
+		}
+		return true
+	}
+	c.startLocked(in)
+	return true
+}
+
 func (c *rdProvisionCoordinator) startLocked(in rdProvisionInput) {
 	c.running = true
 	c.active = in.Binding
 	c.activeDisable = in.Disable
+	c.activeCredentialOnly = in.CredentialOnly
 	done := make(chan struct{})
 	c.activeDone = done
 	workCtx, cancel := context.WithTimeout(c.ctx, c.timeout)
@@ -439,14 +479,21 @@ func (c *rdProvisionCoordinator) startLocked(in rdProvisionInput) {
 		} else if c.pendingNormal != nil && !c.consoleBarrierActive {
 			next := *c.pendingNormal
 			c.pendingNormal = nil
+			c.pendingCredential = nil
+			c.startLocked(next)
+		} else if c.pendingCredential != nil && !c.consoleBarrierActive {
+			next := *c.pendingCredential
+			c.pendingCredential = nil
 			c.startLocked(next)
 		} else {
 			// A barrier discards, rather than defers, any stale normal generation. The exact event
 			// handler queues a fresh binding only after its epoch-specific absence proof is accepted.
 			c.pendingNormal = nil
+			c.pendingCredential = nil
 			c.running = false
 			c.active = remoteProbeInput{}
 			c.activeDisable = false
+			c.activeCredentialOnly = false
 			c.activeDone = nil
 		}
 		c.mu.Unlock()
@@ -463,6 +510,8 @@ func (c *rdProvisionCoordinator) raiseConsoleTransition() (uint64, <-chan struct
 	c.consoleBarrierEpoch++
 	c.consoleBarrierActive = true
 	c.pendingNormal = nil
+	c.pendingCredential = nil
+	c.credential.pending = ""
 	if !c.running {
 		done := make(chan struct{})
 		close(done)
@@ -472,6 +521,43 @@ func (c *rdProvisionCoordinator) raiseConsoleTransition() (uint64, <-chan struct
 		c.cancelActive()
 	}
 	return c.consoleBarrierEpoch, c.activeDone
+}
+
+// holdCredential keeps a freshly applied password for the heartbeat handoff. A console edge drops it:
+// it belonged to the previous serving user and the agent rotates for the new one.
+func (c *rdProvisionCoordinator) holdCredential(password string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.consoleBarrierActive {
+		c.credential.pending = password
+	}
+}
+
+func (c *rdProvisionCoordinator) offerCredential(remote *remoteEndpointReport) string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.consoleBarrierActive {
+		return ""
+	}
+	return c.credential.offer(remote)
+}
+
+func (c *rdProvisionCoordinator) observeCredentialAck(st *state, ack rdCredentialAck) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.credential.observe(st, ack)
+}
+
+// managedCredentialWanted is pure scheduling: rotate on request, or when the healthy serving session's
+// RustDesk no longer holds the credential this agent applied.
+func managedCredentialWanted(st state, remote *remoteEndpointReport) bool {
+	if st.RustDeskCredentialRotate {
+		return true
+	}
+	return remote != nil && remote.Runtime.SessionServer == "running" &&
+		remote.Configuration.ServingContext == "console_user" &&
+		remote.Configuration.Relay == "match" &&
+		(remote.Configuration.Credential == "configured_unbound" || remote.Configuration.Credential == "missing")
 }
 
 // releaseConsoleTransition accepts only the current barrier epoch. A stale completion is harmless:
@@ -508,8 +594,20 @@ func runRDProvision(ctx context.Context, in rdProvisionInput) rdProvisionResult 
 	p := &rdProvisioner{
 		relayHost: stCopy.RelayHost, relayKey: stCopy.RelayKey, expectedConsoleUID: in.Binding.ConsoleUID, st: &stCopy,
 	}
+	if in.CredentialOnly {
+		// No stop, config write, bootstrap, or restart: an active remote session continues.
+		p.defaults()
+		applied := rdReconcileManagedCredential(ctx, &stCopy, in.Binding, rdCredentialDeps{})
+		return rdProvisionResult{Binding: in.Binding, State: stCopy, Report: rdReport{Status: p.statusBlob()},
+			AppliedCredential: applied, CredentialOnly: true}
+	}
 	report := p.ensure(ctx)
-	return rdProvisionResult{Binding: in.Binding, State: stCopy, Report: report}
+	applied := ""
+	if stCopy.RustDeskProvisionStatus == "ok" {
+		applied = rdReconcileManagedCredential(ctx, &stCopy, in.Binding, rdCredentialDeps{})
+		report.Status = p.statusBlob()
+	}
+	return rdProvisionResult{Binding: in.Binding, State: stCopy, Report: report, AppliedCredential: applied}
 }
 
 func applyProvisionResult(current remoteProbeInput, st *state, rd *rdReport, result rdProvisionResult) bool {
@@ -523,6 +621,20 @@ func applyProvisionResult(current remoteProbeInput, st *state, rd *rdReport, res
 	st.RustDeskManagedUIDs = append([]int(nil), result.State.RustDeskManagedUIDs...)
 	st.RustDeskActiveUIDs = append([]int(nil), result.State.RustDeskActiveUIDs...)
 	st.RustDeskUIDLedger = result.State.RustDeskUIDLedger
+	st.RustDeskCredentialUID = result.State.RustDeskCredentialUID
+	st.RustDeskCredentialFingerprint = result.State.RustDeskCredentialFingerprint
+	st.RustDeskCredentialDigest = result.State.RustDeskCredentialDigest
+	st.RustDeskCredentialAppliedAt = result.State.RustDeskCredentialAppliedAt
+	st.RustDeskCredentialAttemptAt = result.State.RustDeskCredentialAttemptAt
+	st.RustDeskCredentialStatus = result.State.RustDeskCredentialStatus
+	st.RustDeskCredentialDetail = result.State.RustDeskCredentialDetail
+	st.RustDeskCredentialAt = result.State.RustDeskCredentialAt
+	if result.AppliedCredential != "" {
+		st.RustDeskCredentialRotate = false
+	}
+	if result.CredentialOnly {
+		result.Report.Version = rd.Version
+	}
 	*rd = result.Report
 	return true
 }
@@ -596,6 +708,10 @@ func runLoop(cli *client, cfg config, st state) {
 	supervisor := newConsoleSupervisor(ctx, initialConsole, consoleWatchCadence, currentConsoleSession,
 		provision, rdRunContext, st)
 	go supervisor.run()
+
+	// The optional Westy Companion broker binds before the first heartbeat so that heartbeat can
+	// already advertise it. Its failure never blocks presence, provisioning, or native work.
+	startWestyBroker(ctx, cli, cfg.PortalURL, probe)
 
 	rd := rdReport{Status: map[string]any{}}
 	runCycleForSupervisorEpoch(cli, cfg, &st, initialConsole, true, &rd, true,
@@ -806,8 +922,12 @@ func runCycleForSupervisorTransition(cli *client, cfg config, st *state, console
 			consoleTransition = startConsoleTransition(st, provision, provision.cleanup)
 		}
 	}
-	status, response, err := cli.heartbeat(console.User, primaryLocalIP(), agentVersion,
-		reportWithRemote(*rd, remote))
+	primary := reportWithRemote(*rd, remote)
+	if !consoleChanged {
+		primary.ManagedCredential = provision.offerCredential(remote)
+	}
+	status, response, err := cli.heartbeat(console.User, primaryLocalIP(), agentVersion, primary)
+	primary.ManagedCredential = ""
 	consoleClosureReady := true
 	if consoleTransition != nil {
 		closureResult := <-consoleTransition.Done
@@ -867,6 +987,7 @@ func runCycleForSupervisorTransition(cli *client, cfg config, st *state, console
 		if response.PendingJobs > 0 {
 			log.Printf("heartbeat ok (%d native job(s) pending; worker polls independently)", response.PendingJobs)
 		}
+		provision.observeCredentialAck(st, response.RustDeskCredential)
 	}
 
 	applied := false
@@ -880,6 +1001,10 @@ func runCycleForSupervisorTransition(cli *client, cfg config, st *state, console
 			log.Printf("discarded RustDesk provisioning result for superseded policy generation")
 			continue
 		}
+		if result.AppliedCredential != "" {
+			provision.holdCredential(result.AppliedCredential)
+			log.Printf("managed RustDesk unattended password applied; awaiting portal acknowledgement")
+		}
 		applied = true
 		if result.TimedOut {
 			log.Printf("RustDesk provisioning exceeded %s and was cancelled", rdProvisionTimeout)
@@ -891,8 +1016,14 @@ func runCycleForSupervisorTransition(cli *client, cfg config, st *state, console
 	if applied {
 		// The primary heartbeat above never waited for provisioning. This bounded follow-up avoids an
 		// extra minute of status lag while still ingesting a policy rotation in its response.
-		followStatus, followResponse, followErr := cli.heartbeat(console.User, primaryLocalIP(), agentVersion,
-			reportWithRemote(*rd, probe.snapshot()))
+		followSnapshot := probe.snapshot()
+		follow := reportWithRemote(*rd, followSnapshot)
+		follow.ManagedCredential = provision.offerCredential(followSnapshot)
+		followStatus, followResponse, followErr := cli.heartbeat(console.User, primaryLocalIP(), agentVersion, follow)
+		follow.ManagedCredential = ""
+		if followErr == nil && followStatus == http.StatusOK {
+			provision.observeCredentialAck(st, followResponse.RustDeskCredential)
+		}
 		if followErr != nil || followStatus != http.StatusOK {
 			log.Printf("post-provision heartbeat: status=%d err=%v", followStatus, followErr)
 		} else if applyRelayRotation(st, followResponse.RustDesk) {
@@ -905,9 +1036,16 @@ func runCycleForSupervisorTransition(cli *client, cfg config, st *state, console
 			relayChanged = true
 		}
 	}
-	if allowProvision && consoleClosureReady && (doProvision || relayChanged || inputChanged || remoteNeedsReconcile) {
+	normalProvision := allowProvision && consoleClosureReady &&
+		(doProvision || relayChanged || inputChanged || remoteNeedsReconcile)
+	if normalProvision {
 		current = tracker.update(*st)
 		requestProvisionWithRecordedUID(st, current, provision)
+	} else if allowProvision && consoleClosureReady && managedCredentialWanted(*st, probe.snapshot()) &&
+		rdCredentialRetryAllowed(*st, time.Now()) {
+		// Credential-only work never restarts RustDesk, so an active session is not interrupted.
+		current = tracker.update(*st)
+		provision.requestCredential(current, *st)
 	}
 
 	if doInventory {

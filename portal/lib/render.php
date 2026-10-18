@@ -93,6 +93,9 @@ function render_agent_operator_action(array $agent, bool $online, ?array $receip
     $remote = mp_remote_access_decision($agent, $receipt, $online);
     if (!empty($remote['launch_allowed'])) {
         ?><a class="btn-sm btn-primary" href="remote.php?id=<?= $agentId ?>" title="Connect to this computer's screen.">Connect</a><?php
+    } elseif (mp_agent_platform($agent) === 'macos' && !empty($remote['attended_launch_allowed'])) {
+        // Attended only: the remote page withholds every credential and the person at the Mac accepts.
+        ?><a class="btn-sm btn-primary" href="remote.php?id=<?= $agentId ?>" title="Connect with the person at this Mac. They click Accept in RustDesk.">Connect</a><?php
     } elseif (mp_agent_platform($agent) === 'macos'
         && (($remote['state'] ?? 'blocked') === 'verification_required'
             || !empty($remote['credential_entry_allowed']))) {

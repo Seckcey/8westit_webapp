@@ -644,6 +644,8 @@ $render_pagehead = function () use ($online, $agent, $id, $wolMac, $wolSender, $
     <?php endif; ?>
     <?php if (!empty($remoteDecision['launch_allowed'])): ?>
       <a class="btn-primary ep-button ep-button-primary" href="remote.php?id=<?= $id ?>" title="Connect to this computer's screen.">Connect to computer</a>
+    <?php elseif ($agentPlatform === 'macos' && !empty($remoteDecision['attended_launch_allowed'])): ?>
+      <a class="btn-primary ep-button ep-button-primary" href="remote.php?id=<?= $id ?>" title="Connect with the person at this Mac. They click Accept in RustDesk.">Connect (attended)</a>
     <?php elseif ($agentPlatform === 'macos'
         && (($remoteDecision['state'] ?? 'blocked') === 'verification_required'
             || !empty($remoteDecision['credential_entry_allowed']))): ?>
@@ -961,14 +963,22 @@ $render_system = function () use ($au, $online, $agent, $id, $curVer, $auEnabled
       <div class="alert alert-warning">Remote-access configuration: <?= e($w) ?></div>
     <?php endforeach; ?>
     <?php if ($agentPlatform === 'macos' && empty($remoteDecision['launch_allowed'])): ?>
-      <div class="alert alert-warning">
-        <b>Mac Remote In is withheld.</b> Milepost has not verified every required local fact and the
-        current endpoint generation.
+      <div class="alert <?= !empty($remoteDecision['attended_launch_allowed']) ? 'alert-info' : 'alert-warning' ?>">
+        <?php if (!empty($remoteDecision['attended_launch_allowed'])): ?>
+          <b>Attended Remote In is available.</b> The person at the Mac clicks Accept in RustDesk.
+          Unattended access is still withheld:
+        <?php else: ?>
+          <b>Mac Remote In is withheld.</b> Milepost has not verified every required local fact and the
+          current endpoint generation.
+        <?php endif; ?>
         <?php if (!empty($remoteDecision['reason_codes'])): ?>
           <ul><?php foreach ((array)$remoteDecision['reason_codes'] as $reasonCode): ?>
             <li><?= e(mp_remote_reason_text((string)$reasonCode)) ?></li>
           <?php endforeach; ?></ul>
         <?php endif; ?>
+        <?php foreach (mp_remote_mac_setup_hints($rdStatus) as $setupHint): ?>
+          <p class="small"><b>Mac setup:</b> <?= e($setupHint) ?></p>
+        <?php endforeach; ?>
         <a href="remote.php?id=<?= $id ?>">Open the safe setup checklist</a>.
       </div>
     <?php elseif ($agentPlatform === 'windows' && empty($remoteDecision['launch_allowed'])): ?>
@@ -1028,7 +1038,21 @@ $render_system = function () use ($au, $online, $agent, $id, $curVer, $auEnabled
           <?php if ($canRdUpdate): ?><span class="tag tag-queued">pinned target <?= e($rdTarget) ?></span><?php endif; ?>
         </dd>
         <dt>Remote credential</dt><dd>
-          <?php if ($rdProv === 'ok' && (!$isWindows || $rdCredentialCurrent)): ?>
+          <?php if ($agentPlatform === 'macos'): // Presence only; the value is never rendered here. ?>
+            <?php if (!empty($remoteDecision['credential_managed'])): ?>
+              <?php if (mp_remote_credential_present($agent)): ?>
+                managed automatically <span class="muted small">(stored after this Mac confirmed RustDesk accepted it)</span>
+              <?php elseif (($rdStatus['credential_status'] ?? '') === 'failed'): ?>
+                <span class="tag tag-error">automatic setup failed; retrying</span>
+              <?php else: ?>
+                <span class="muted small">waiting for this Mac to set and report it</span>
+              <?php endif; ?>
+            <?php elseif (mp_remote_credential_present($agent)): ?>
+              recorded by an administrator <span class="muted small">(agent 0.6.0 sets it automatically)</span>
+            <?php else: ?>
+              <span class="muted small">not recorded</span>
+            <?php endif; ?>
+          <?php elseif ($rdProv === 'ok' && (!$isWindows || $rdCredentialCurrent)): ?>
             verified applied <span class="muted small"><?= e((string)($rdStatus['provision_at'] ?? '')) ?></span>
           <?php elseif ($rdProv === 'ok'): ?>
             <span class="tag tag-error">not confirmed in the current heartbeat</span>

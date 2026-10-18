@@ -71,7 +71,10 @@ function desktop_service_dispatch(PDO $pdo,array $request,?callable $reviewProvi
     return desktop_transaction($pdo,static function()use($pdo,$scope,$binding,$action,$input,$config,$review):array{
         // Always lock the agent before its session, including the native side.
         $unlocked=desktop_session($pdo,(string)$input['session_id'],$binding['tenant_id'],$binding['client_id'],false);
-        desktop_agent($pdo,$binding['tenant_id'],(int)$unlocked['agent_id']);
+        $deviceAgent=desktop_agent($pdo,$binding['tenant_id'],(int)$unlocked['agent_id'],true,true);
+        // A Mac pairing is chat-only: Safeharbor may bind, read, renew or stop it, never start work.
+        if(mp_agent_platform($deviceAgent)==='macos'&&!in_array($action,['bind','state','renew','stop'],true))
+            throw new DesktopRefused('unsupported_platform',409);
         $session=desktop_session($pdo,$unlocked['session_id'],$binding['tenant_id'],$binding['client_id']);
         if($action==='bind'){
             // Pairing also checks the current actor, customer assignment and policy

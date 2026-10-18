@@ -51,6 +51,20 @@ type state struct {
 	RustDeskManagedUIDs     []int  `json:"rustdesk_managed_uids,omitempty"` // durable cleanup ownership; never pruned
 	RustDeskActiveUIDs      []int  `json:"rustdesk_active_uids,omitempty"`  // possibly loaded jobs; pruned only after verified absence
 	RustDeskUIDLedger       int    `json:"rustdesk_uid_ledger,omitempty"`
+
+	// Mac 0.6.0 managed unattended credential. The password itself is never persisted: only a
+	// fingerprint of RustDesk's stored credential, the serving UID it belongs to, and the one-way
+	// digest the portal must echo back (see rustdesk_credential.go).
+	RustDeskCredentialUID         int    `json:"rustdesk_credential_uid,omitempty"`
+	RustDeskCredentialFingerprint string `json:"rustdesk_credential_fingerprint,omitempty"`
+	RustDeskCredentialDigest      string `json:"rustdesk_credential_digest,omitempty"`
+	RustDeskCredentialAppliedAt   string `json:"rustdesk_credential_applied_at,omitempty"`
+	RustDeskCredentialAttemptAt   string `json:"rustdesk_credential_attempt_at,omitempty"`
+	RustDeskCredentialStatus      string `json:"rustdesk_credential_status,omitempty"`
+	RustDeskCredentialDetail      string `json:"rustdesk_credential_detail,omitempty"`
+	RustDeskCredentialAt          string `json:"rustdesk_credential_at,omitempty"`
+	// A portal acknowledgement that does not match asks for a fresh password. In memory only.
+	RustDeskCredentialRotate bool `json:"-"`
 }
 
 const (

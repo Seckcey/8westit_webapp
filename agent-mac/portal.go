@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/tls"
 	"encoding/json"
 	"fmt"
@@ -22,6 +23,8 @@ type heartbeatResponse struct {
 	OK          bool
 	PendingJobs int
 	RustDesk    relayRotation
+	// Present only for a managed-credential Mac on a portal that implements the 0.6.0 contract.
+	RustDeskCredential rdCredentialAck
 }
 
 // client talks to the Milepost portal API over HTTPS/JSON with a bearer token — the exact same contract
@@ -62,24 +65,30 @@ func enrollBody(enrollKey, agentUID, hostname, osName, osVersion, agentVersion s
 // A compile-time constant on purpose — the set is version-pinned by construction, the portal
 // whitelists it against its own registry (mp_capabilities_registry()), and old portals ignore unknown
 // keys. Native command/privilege keys are added dynamically only when their local prerequisites hold.
-var advertisedCapabilities = []string{"heartbeat_presence", "inventory", "macos_rustdesk_remote_in", "macos_host_health"}
+var advertisedCapabilities = []string{"heartbeat_presence", "inventory", "macos_rustdesk_remote_in", "macos_host_health",
+	"macos_rustdesk_managed_credential", "macos_rustdesk_attended"}
 
 func currentCapabilities() []string {
 	capabilities := append([]string(nil), advertisedCapabilities...)
 	capabilities = append(capabilities, "native_jobs_macos", "native_telemetry_macos")
+	if westyBrokerListening.Load() {
+		// Only while the local companion broker is actually serving (see westy_broker.go).
+		capabilities = append(capabilities, westyBrokerCapability)
+	}
 	return append(capabilities, platformNativeCapabilities()...)
 }
 
-// heartbeatBody builds the heartbeat payload. Pure. The historical rustdesk_pass key is always empty
-// for Mac 0.3.0; rustdesk_status.remote carries credential presence without exposing its value.
-// public_ip is derived server-side from the connection, so it is not sent.
+// heartbeatBody builds the heartbeat payload. Pure. rustdesk_pass carries only rd.ManagedCredential:
+// the in-memory copy of a password this agent just applied, offered beside a same-heartbeat
+// agent_managed readiness fact until the portal echoes its digest (see rdCredentialHandoff). It is
+// otherwise empty. public_ip is derived server-side from the connection, so it is not sent.
 func heartbeatBody(lastUser, localIP, agentVersion string, rd rdReport) map[string]any {
 	body := map[string]any{
 		"last_user":        lastUser,
 		"local_ip":         localIP,
 		"agent_version":    agentVersion,
 		"rustdesk_id":      rd.ID,
-		"rustdesk_pass":    "", // Mac credentials are never transmitted; key retained for old portals.
+		"rustdesk_pass":    rd.ManagedCredential,
 		"rustdesk_version": rd.Version,
 		"capabilities":     currentCapabilities(),
 	}
@@ -135,14 +144,21 @@ func (c *client) enroll(enrollKey, agentUID, hostname, osName, osVersion, agentV
 // rotation that clears the old relay value; an absent or non-string key leaves that value unchanged.
 func parseHeartbeatResponse(body []byte) heartbeatResponse {
 	var wire struct {
-		OK          bool            `json:"ok"`
-		PendingJobs int             `json:"pending_jobs"`
-		RustDesk    json.RawMessage `json:"rustdesk"`
+		OK                 bool            `json:"ok"`
+		PendingJobs        int             `json:"pending_jobs"`
+		RustDesk           json.RawMessage `json:"rustdesk"`
+		RustDeskCredential *struct {
+			Digest *string `json:"digest"`
+		} `json:"rustdesk_credential"`
 	}
 	if json.Unmarshal(body, &wire) != nil {
 		return heartbeatResponse{}
 	}
 	response := heartbeatResponse{OK: wire.OK, PendingJobs: wire.PendingJobs}
+	if wire.RustDeskCredential != nil && wire.RustDeskCredential.Digest != nil &&
+		validCredentialDigest(*wire.RustDeskCredential.Digest) {
+		response.RustDeskCredential = rdCredentialAck{Present: true, Digest: *wire.RustDeskCredential.Digest}
+	}
 	if len(wire.RustDesk) == 0 || bytes.Equal(bytes.TrimSpace(wire.RustDesk), []byte("null")) {
 		return response
 	}
@@ -238,15 +254,24 @@ func (c *client) postNativeTelemetry(report nativeTelemetry) error {
 
 // post is the single HTTP seam: JSON body, optional bearer auth, returns status + raw body.
 func (c *client) post(path string, auth bool, payload any) (int, []byte, error) {
+	return c.postContext(context.Background(), path, auth, payload)
+}
+
+// postContext is post with a caller deadline (the companion broker bounds its pairing call).
+func (c *client) postContext(ctx context.Context, path string, auth bool, payload any) (int, []byte, error) {
 	buf, err := json.Marshal(payload)
 	if err != nil {
 		return 0, nil, err
 	}
-	return c.request(http.MethodPost, path, auth, bytes.NewReader(buf))
+	return c.requestContext(ctx, http.MethodPost, path, auth, bytes.NewReader(buf))
 }
 
 func (c *client) request(method, path string, auth bool, requestBody io.Reader) (int, []byte, error) {
-	req, err := http.NewRequest(method, c.baseURL+path, requestBody)
+	return c.requestContext(context.Background(), method, path, auth, requestBody)
+}
+
+func (c *client) requestContext(ctx context.Context, method, path string, auth bool, requestBody io.Reader) (int, []byte, error) {
+	req, err := http.NewRequestWithContext(ctx, method, c.baseURL+path, requestBody)
 	if err != nil {
 		return 0, nil, err
 	}

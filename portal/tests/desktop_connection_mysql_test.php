@@ -98,4 +98,5 @@ $p->prepare('UPDATE desktop_interactive_sessions SET expires_at=UTC_TIMESTAMP()-
 dx_check(dx_denied(fn()=>$shellSvc('renew',$renew))&&dx_denied(fn()=>$shellNative('connection',['version'=>1])),'expired pairing cannot be revived or resolved through the capability registry');
 dx_check(dx_denied(fn()=>$shellSvc('state',['session_id'=>$sid])),
     'expired pairing cannot supply a local computer default');
+require __DIR__.'/desktop_mac_companion_mysql_cases.php';
 echo "PASS $checks connection renewal and runtime-admission database assertions\n";
