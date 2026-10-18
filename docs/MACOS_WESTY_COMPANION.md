@@ -56,10 +56,12 @@ in the app's own website data so the person stays signed in between launches.
 
 1. **Unsigned build (any Mac with Xcode tools):** `agent-mac/companion/build-app.sh <new-dir>` builds a
    universal app and generates its icon from `agent/WestyDesktop/Branding/westy-1.png`.
-2. **Release (controlled signing Mac):** `tools/mac-release/build-companion.sh <commit> <new-dir>
-   "Developer ID Application: 8 West Ventures, LLC (TEAMID)" <notarytool-profile>` builds from the reviewed
-   commit, signs with the hardened runtime, notarizes, staples, and writes `westy-companion.zip` plus
-   `westy-companion-release.json`. Keep `notarization-receipt.private.json` private.
+2. **Release (any controlled Mac with Xcode tools):** `tools/mac-release/build-companion.sh <commit>
+   <new-dir>` builds from the reviewed commit, ad-hoc signs the app like the agent binaries, and writes
+   `westy-companion.zip` plus `westy-companion-release.json` (`teamIdentifier: "ad-hoc"`). No Apple
+   account is needed. Optionally add `"Developer ID Application: 8 West Ventures, LLC (TEAMID)"
+   <notarytool-profile>` to sign with the hardened runtime, notarize and staple; then keep
+   `notarization-receipt.private.json` private.
 3. **Bundle through the protected Mac release:** build the companion from the same commit as the
    agent, copy `westy-companion.zip` and `westy-companion-release.json` into the signed agent bundle, then
    run the usual `prepare-stage.sh` and `publish-stage.sh`. `validate-bundle.sh` proves the zip's size,
@@ -67,7 +69,8 @@ in the app's own website data so the person stays signed in between launches.
    `mac_agent.companion_sha256`; the publisher backs up any previous zip and places the new one after
    both binaries and before the config rename. An agent-only bundle leaves the existing pin untouched.
 4. **Install:** the hosted installer downloads the zip with the install ticket, verifies the digest,
-   bundle identity and version, `codesign --verify --strict --deep` and Gatekeeper, copies it to
+   bundle identity and version and `codesign --verify --strict --deep` (Gatekeeper approval is reported
+   but not required; the release pin is the trust anchor, as for the agent), copies it to
    `/Applications`, installs the LaunchAgent, and starts it for the console user. A companion failure
    never rolls back or blocks the agent.
 5. **Manual or MDM:** `sudo agent-mac/companion/install-companion.sh --zip <zip> --sha256 <digest>` runs
@@ -80,6 +83,7 @@ bundle ID matches, and removes the socket directory.
 
 ## Not done yet
 
-- Signing, notarization, a first protected publication, and a first install on a physical Mac.
+- A first build and protected publication, and a first install on a physical Mac. Approved for all
+  clients by Frankie on 2026-10-18.
 - Verifying on real macOS 12-15 that the socket identity check, sign-in handoff and presence behave as
   the tests expect.

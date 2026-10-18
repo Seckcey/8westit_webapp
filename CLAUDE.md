@@ -346,7 +346,13 @@ DB-credential change must be coordinated with Mission Control). Scope, history a
 - **Single-developer repo.** Branch off `main`; commit; open a PR. Once implementation is authorized,
   commit and push the scoped work, then use the safe-deployment rule below for routine release completion.
   End commit messages with a `Co-Authored-By: Claude …` line.
-- **Kill-switches are the safety model.** Advanced subsystems ship behind DEFAULT-OFF `config.php` switches
+- **New features launch ENABLED (founder rule, Frankie, 2026-10-18).** A new feature ships turned on by
+  default. It may have an operator kill-switch so it can be turned OFF, but it must not need a switch flip,
+  config edit or separate approval to start working once its release is approved. The switches listed in
+  the next item are older surfaces; this rule does not flip them, and turning any of them on is still
+  its own release. The automation rule below is unchanged: an individual schedule or automation a person
+  creates still saves OFF.
+- **Kill-switches are the safety model for older subsystems.** These shipped behind DEFAULT-OFF `config.php` switches
   (`alerts.enabled`, `patch.enabled`, `winget.enabled`, `automation.enabled`, `automation.scheduled_enabled`,
   `ai.enabled`, `tools.enabled`, `terminal.enabled`, `agent_update.enabled`, `realtime.enabled`).
   **Code presence ≠ running feature.** **Flipping a switch is a release** — it ships a previously-unreviewed
@@ -399,12 +405,12 @@ DB-credential change must be coordinated with Mission Control). Scope, history a
 Authenticode-signed** under `CN=8 West Ventures, LLC` (Azure Trusted Signing, HSM-held key), delivered via
 the Phase 1D immutable path — verified end-to-end by a founder dogfood enrollment.
 
-**FOUNDER RULING (Frankie, 2026-08-10): the gate is now OPEN — but expansion is CLIENT-BY-CLIENT, and
-each client needs its own explicit approval.** The opening condition (the Phase 7 T-SR adversarial leak
-drills passing) was met: the drill returned GO and its remediation is deployed. **This is not a blanket
-unlock.** Rolling the agent out to a client that Frankie has not specifically approved is still forbidden —
-ask for that client by name; never infer permission from a previous approval, and never read the absence of
-a refusal as an approval. Authenticode signing stays MANDATORY for every release (§3): **signing is
+**FOUNDER RULING (Frankie, 2026-08-10): the gate is OPEN.** The opening condition (the Phase 7 T-SR
+adversarial leak drills passing) was met: the drill returned GO and its remediation is deployed.
+**FOUNDER RULING (Frankie, 2026-10-18): Frankie may approve a release for named clients or for all
+clients at once.** An approval covers only the release and clients it names; never infer permission from
+an approval for a different release, and never read the absence of a refusal as an approval. Recorded:
+Mac agent 0.6.0 with Westy Companion for Mac 0.1 is approved for all clients (2026-10-18). Authenticode signing stays MANDATORY for every release (§3): **signing is
 necessary and still not sufficient.** D8 (signing the PowerShell scripts the agent executes) remains
 deferred. Requirements, the ruling in full, and what it does *not* authorize:
 [`docs/security/AUTHENTICODE_WIDER_ROLLOUT_GATE.md`](docs/security/AUTHENTICODE_WIDER_ROLLOUT_GATE.md).

@@ -1,9 +1,11 @@
 # Authenticode — Wider-Rollout Gate
 
-**Current authority (Frankie, 2026-08-10): the rollout gate is OPEN client-by-client only. Frankie
-must explicitly approve each named client; approval for one client grants nothing for another.**
-Production signing and immutable delivery are live, but signing proves artifact identity—it never
-authorizes distribution. The complete ruling and limits are in §4.
+**Current authority (Frankie, 2026-10-18): Frankie may approve a rollout for one named client, several
+named clients, or all clients at once. An approval covers exactly the release and clients it names.**
+Recorded approval: Mac agent 0.6.0 with Westy Companion for Mac 0.1 is approved for **all clients**
+(Frankie, 2026-10-18). This supersedes the client-by-client-only limit of the 2026-08-10 ruling in §4;
+the rest of that ruling stands. Production signing and immutable delivery are live, but signing proves
+artifact identity—it never authorizes distribution. Absence of a refusal is still not an approval.
 
 **Produced:** 2026-07-12, Phase 1A. Baseline commit `5a468f5`.
 
@@ -166,7 +168,18 @@ narrow, and it **ends at the first non-8-West endpoint.**
 
 ---
 
-## 4. Current founder ruling — OPEN client-by-client; signing is not rollout authorization
+## 4. Founder rulings — signing is not rollout authorization
+
+> ## ✅ FOUNDER RULING (Frankie, 2026-10-18): ALL-CLIENT APPROVALS ARE ALLOWED.
+>
+> Frankie may now approve a rollout for all clients at once, as well as for one or several named
+> clients. Each approval covers only the release it names. The first such approval: **Mac agent 0.6.0
+> with Westy Companion for Mac 0.1, all clients.** This replaces the "one client at a time" and "no
+> blanket unlock" limits in the 2026-08-10 ruling below. Everything else in that ruling stands: the
+> §3 Authenticode requirements, absence of a refusal is not approval, and signing never authorizes
+> distribution by itself.
+
+The 2026-08-10 ruling follows; its client-by-client limits are superseded as stated above.
 
 > ## ✅ FOUNDER RULING (Frankie, 2026-08-10): THE GATE IS **OPEN** — client-by-client.
 >
@@ -283,8 +296,9 @@ wider rollout.**
 
 ## 5. Summary
 
-- **The gate is OPEN client-by-client, not fleet-wide.** Frankie must name and approve each client;
-  absence of a refusal is not approval, and precedent for one client grants nothing for another.
+- **The gate is OPEN; Frankie approves each release for named clients or for all clients (2026-10-18).**
+  Mac agent 0.6.0 with Westy Companion is approved for all clients. Absence of a refusal is not
+  approval, and an approval for one release grants nothing for another.
 - **Production installers and the agent service binary are Authenticode-signed** under
   `CN=8 West Ventures, LLC`, timestamped, and delivered through the immutable path. Every future
   first-party release must continue to satisfy §3.

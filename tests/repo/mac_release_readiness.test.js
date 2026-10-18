@@ -311,6 +311,12 @@ test('config renderer pins a bundled companion and leaves the pin alone for agen
   result = run('php', [path.join(TOOLS, 'release.php'), 'check-config', bundle, COMMIT, base, agentOnly, '-']);
   assert.notEqual(result.status, 0, 'a staged config that omits the bundled companion pin is refused');
 
+  fs.writeFileSync(path.join(bundle, 'westy-companion-release.json'), JSON.stringify({ ...companion, teamIdentifier: 'ad-hoc' }));
+  const adHoc = path.join(root, 'ad-hoc.php');
+  result = run('php', [path.join(TOOLS, 'release.php'), 'render-config', bundle, COMMIT, base, adHoc]);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.equal(pinOf(adHoc), companion.sha256, 'an ad-hoc signed companion is pinned like a notarized one');
+
   for (const [field, value] of [['sourceCommit', 'f'.repeat(40)], ['companionVersion', '0.2.0'],
     ['bundleIdentifier', 'com.example.other'], ['teamIdentifier', 'bad'], ['extra', true]]) {
     const changed = { ...companion, [field]: value };

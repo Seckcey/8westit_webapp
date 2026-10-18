@@ -33,6 +33,10 @@ test('hosted and manual installers run one identical, verify-first companion rou
     'spctl --assess --type execute "$staged"', '/usr/bin/ditto "$staged" "$app"'].map((needle) => routine.indexOf(needle));
   assert.ok(order.every((at, i) => at >= 0 && (i === 0 || at > order[i - 1])),
     'digest, unpack, identity, signature and Gatekeeper checks must all precede the copy into Applications');
+  assert.match(routine, /codesign --verify --strict --deep "\$staged" \|\| \{[^}]*return 1; \}/,
+    'an invalid code signature still refuses the companion');
+  const gatekeeper = routine.split('\n').find((line) => line.includes('spctl --assess'));
+  assert.doesNotMatch(gatekeeper, /return 1/, 'a companion that is not notarized installs on its release pin');
   assert.match(routine, /"\$version" != "0\.1\.0"/);
   assert.match(routine, /Another item already uses the Westy Companion name; it was left untouched/,
     'an unrelated app with the same name is never replaced');
