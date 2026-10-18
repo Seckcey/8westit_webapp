@@ -200,7 +200,8 @@ release tooling merged to `main` on 2026-10-18 as `43b502d81271b2974c25becfb8887
 ([PR #728](https://github.com/Seckcey/8westit_webapp/pull/728)). On head `249e5f6` the PR run
 [39116720670](https://github.com/Seckcey/8westit_webapp/actions/runs/39116720670) and a full manual run
 [39116722356](https://github.com/Seckcey/8westit_webapp/actions/runs/39116722356) passed, including the
-native macOS job that builds and tests Westy Companion.
+native macOS job that builds and tests Westy Companion, and push-to-`main` CI
+[39119817883](https://github.com/Seckcey/8westit_webapp/actions/runs/39119817883) passed on the merge commit.
 Safeharbor's Mac guidance merged as `53c9fbb` ([Seckcey/8_west_helpdesk#242](https://github.com/Seckcey/8_west_helpdesk/pull/242)).
 Nothing is deployed: no protected portal release ran, Safeharbor is not deployed, nothing is signed or
 published, and no Mac runs this code. Remaining before customer use: a protected portal release and a
