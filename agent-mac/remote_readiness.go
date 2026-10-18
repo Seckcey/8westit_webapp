@@ -75,6 +75,10 @@ type remoteConfigurationReport struct {
 	Relay          string `json:"relay"`
 	StopService    string `json:"stop_service"`
 	Credential     string `json:"credential"`
+	// 0.6.0: the serving user's RustDesk approval and verification options. Attended Remote In needs
+	// click approval; unattended Remote In needs the permanent password to be enabled.
+	Approval          string `json:"approval"`
+	PermanentPassword string `json:"permanent_password"`
 }
 
 type remoteIdentityReport struct {
@@ -123,9 +127,15 @@ type remoteProbeFacts struct {
 	ExpectedRelayHost      string
 	ExpectedRelayKey       string
 	StopService            string
+	ApproveMode            string
+	VerificationMethod     string
 	CredentialKnown        bool
 	EncryptedCredential    string
 	CredentialSalt         string
+	// The storage fingerprint and serving UID recorded right after this agent's own verified
+	// password application. A match means RustDesk still holds the managed credential.
+	ManagedCredentialFingerprint string
+	ManagedCredentialUID         int
 
 	DeviceIDKnown   bool
 	DeviceID        string
@@ -141,6 +151,9 @@ type remoteProbeInput struct {
 	RelayKey   string
 	ConsoleUID int
 	Epoch      uint64
+	// One-way evidence of the managed credential this agent applied (never the password itself).
+	CredentialFingerprint string
+	CredentialUID         int
 }
 
 // remoteProbeCache keeps heartbeat work O(1). Probes publish complete immutable snapshots; reading a
@@ -247,6 +260,7 @@ func foldRemoteFacts(f remoteProbeFacts, observedAt time.Time) remoteEndpointRep
 		Runtime: remoteRuntimeReport{MachineService: "unknown", SessionKind: "unknown", SessionServer: "unknown"},
 		Configuration: remoteConfigurationReport{
 			ServingContext: "unknown", Relay: "unknown", StopService: "unknown", Credential: "unknown",
+			Approval: "unknown", PermanentPassword: "unknown",
 		},
 		Identity: remoteIdentityReport{DeviceID: "unknown"},
 		Network:  remoteNetworkReport{Rendezvous: "unknown", Relay: "unknown"},
@@ -310,13 +324,23 @@ func foldRemoteFacts(f remoteProbeFacts, observedAt time.Time) remoteEndpointRep
 			rep.Configuration.Relay = "mismatch"
 		}
 		rep.Configuration.StopService = stopServiceState(f.StopService)
+		rep.Configuration.Approval = approvalState(f.ApproveMode)
+		rep.Configuration.PermanentPassword = permanentPasswordState(f.VerificationMethod)
 	}
 	if f.CredentialKnown {
 		// A local encrypted value proves only configuration. Receipt verification is portal-owned;
-		// the agent must never claim verified_generation.
-		rep.Configuration.Credential = boolState(
-			f.EncryptedCredential != "" && f.CredentialSalt != "",
-			"configured_unbound", "missing")
+		// the agent must never claim verified_generation. agent_managed says only that RustDesk
+		// still holds the exact storage this agent recorded after its own verified application.
+		switch {
+		case f.EncryptedCredential == "" || f.CredentialSalt == "":
+			rep.Configuration.Credential = "missing"
+		case f.ManagedCredentialFingerprint != "" && f.ManagedCredentialUID > 0 &&
+			f.ManagedCredentialUID == f.ConsoleUID &&
+			rdCredentialStorageFingerprint(f.EncryptedCredential, f.CredentialSalt) == f.ManagedCredentialFingerprint:
+			rep.Configuration.Credential = "agent_managed"
+		default:
+			rep.Configuration.Credential = "configured_unbound"
+		}
 	}
 	if f.RendezvousKnown {
 		rep.Network.Rendezvous = boolState(f.RendezvousUp, "reachable", "unreachable")
@@ -390,6 +414,22 @@ func relayConfigMatches(f remoteProbeFacts) bool {
 		f.ActualRelayKey == f.ExpectedRelayKey && f.ActualAPIServer == ""
 }
 
+// approvalState mirrors RustDesk's own parse: only the exact value "password" refuses click approval.
+func approvalState(value string) string {
+	if value == "password" {
+		return "password_only"
+	}
+	return "click_allowed"
+}
+
+// permanentPasswordState mirrors RustDesk: only "use-temporary-password" disables the permanent one.
+func permanentPasswordState(value string) string {
+	if value == "use-temporary-password" {
+		return "disabled"
+	}
+	return "allowed"
+}
+
 func stopServiceState(value string) string {
 	switch strings.ToLower(strings.TrimSpace(value)) {
 	case "", "n", "no", "false", "0":
@@ -408,7 +448,7 @@ func remoteGeneration(f remoteProbeFacts) string {
 		strconv.FormatBool(f.MachineServiceKnown), strconv.FormatBool(f.MachineServiceUp),
 		strconv.FormatBool(f.SessionServerKnown), strconv.FormatBool(f.SessionServerUp), f.ExpectedRelayHost,
 		f.ExpectedRelayKey, f.ActualRendezvous, f.ActualCustomRendezvous, f.ActualRelay, f.ActualRelayKey,
-		f.ActualAPIServer, f.StopService,
+		f.ActualAPIServer, f.StopService, f.ApproveMode, f.VerificationMethod,
 		f.ConsoleUser, strconv.Itoa(f.ConsoleUID), f.DeviceID, f.EncryptedCredential, f.CredentialSalt,
 	}
 	for _, part := range parts {
@@ -437,6 +477,7 @@ func transitioningRemoteEndpoint(in remoteProbeInput, observedAt time.Time) remo
 func probeRemoteFacts(ctx context.Context, in remoteProbeInput) remoteProbeFacts {
 	f := remoteProbeFacts{
 		Token: in.Token, ExpectedRelayHost: in.RelayHost, ExpectedRelayKey: in.RelayKey, ConsoleUID: in.ConsoleUID,
+		ManagedCredentialFingerprint: in.CredentialFingerprint, ManagedCredentialUID: in.CredentialUID,
 	}
 	evidence := rdInspectArtifact(ctx, rustDeskApp, remoteRun)
 	f.InstalledKnown = evidence.PresentKnown
@@ -579,6 +620,8 @@ func probeServingConfigurationWithRead(ctx context.Context, f *remoteProbeFacts,
 			f.ActualRelayKey, _ = rdTomlValueInSection(text, "options", "key")
 			f.ActualAPIServer, _ = rdTomlValueInSection(text, "options", "api-server")
 			f.StopService, _ = rdTomlValueInSection(text, "options", "stop-service")
+			f.ApproveMode, _ = rdTomlValueInSection(text, "options", "approve-mode")
+			f.VerificationMethod, _ = rdTomlValueInSection(text, "options", "verification-method")
 		}
 	} else if err == nil {
 		f.RelayConfigKnown = true

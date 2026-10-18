@@ -1,6 +1,7 @@
 #!/bin/bash
-# Milepost macOS agent uninstaller. Removes the Milepost daemon/binary/state and the two launchd
-# definitions installed by M1. It preserves RustDesk.app and unrelated preferences, but removes the
+# Milepost macOS agent uninstaller. Removes the Milepost daemon/binary/state, the two launchd
+# definitions installed by M1, and the bundled Westy Companion app, login item and local socket
+# directory (0.6.0). It preserves RustDesk.app and unrelated preferences, but removes the
 # narrowly managed relay fields plus password/salt that could recreate Milepost's unattended path.
 # Unsupported/unsafe configuration aborts before Milepost ownership evidence is deleted.
 # Logs under /Library/Logs/8WestIT are left in place unless --purge-logs is given.
@@ -26,6 +27,10 @@ RD_AGENT_LABEL="com.carriez.RustDesk_server"
 RD_DAEMON_PLIST="/Library/LaunchDaemons/${RD_DAEMON_LABEL}.plist"
 RD_AGENT_PLIST="$RUNTIME_DIR/${RD_AGENT_LABEL}.plist"
 RD_VENDOR_GLOBAL_AGENT="/Library/LaunchAgents/${RD_AGENT_LABEL}.plist"
+COMPANION_LABEL="com.8westit.westy-companion"
+COMPANION_APP="/Applications/Westy Companion.app"
+COMPANION_PLIST="/Library/LaunchAgents/${COMPANION_LABEL}.plist"
+WESTY_SOCKET_DIR="/var/run/com.8westit.agent"
 
 if [ "$(id -u)" != "0" ]; then
   echo "This uninstaller must run as root (use sudo)." >&2
@@ -148,6 +153,20 @@ if ! "$BIN_DEST" --internal-rustdesk-scrub-access "${SCRUB_UIDS[@]}"; then
   exit 1
 fi
 
+# Westy Companion: stop it in every login session, then remove only this product's own app bundle.
+CONSOLE_UID="$(/usr/bin/stat -f '%u' /dev/console 2>/dev/null || true)"
+case "$CONSOLE_UID" in
+  ''|*[!0-9]*) ;;
+  *) launchctl bootout "gui/$CONSOLE_UID/$COMPANION_LABEL" 2>/dev/null || true ;;
+esac
+/usr/bin/pkill -x WestyCompanion 2>/dev/null || true
+rm -f "$COMPANION_PLIST"
+if [ -d "$COMPANION_APP" ] && [ ! -L "$COMPANION_APP" ] \
+  && [ "$(/usr/bin/plutil -extract CFBundleIdentifier raw "$COMPANION_APP/Contents/Info.plist" 2>/dev/null)" = "$COMPANION_LABEL" ]; then
+  rm -rf "$COMPANION_APP"
+fi
+rm -rf "$WESTY_SOCKET_DIR"
+
 rm -f "$RD_AGENT_PLIST"
 rm -f "$RD_DAEMON_PLIST"
 rm -f "$PLIST_DEST"
@@ -161,6 +180,6 @@ rm -rf "$UPDATE_DIR"
 if [ "$PURGE_LOGS" = "1" ]; then
   rm -rf "$LOG_DIR"
 fi
-echo "==> Removed Milepost and its RustDesk launchd jobs/access fields."
+echo "==> Removed Milepost, Westy Companion, and Milepost's RustDesk launchd jobs/access fields."
 echo "    RustDesk.app and unrelated RustDesk preferences were preserved."
 echo "    The device row remains on the portal; archive it there if desired."

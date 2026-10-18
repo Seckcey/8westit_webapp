@@ -106,6 +106,8 @@ type rdReport struct {
 	ID      string
 	Version string
 	Status  map[string]any
+	// ManagedCredential is set only for one outgoing heartbeat from rdCredentialHandoff.offer.
+	ManagedCredential string
 }
 
 type rdCommandRunner func(context.Context, time.Duration, string, ...string) (string, error)
@@ -1207,15 +1209,18 @@ func boolError(ok bool, message string) error {
 
 func (p *rdProvisioner) statusBlob() map[string]any {
 	return map[string]any{
-		"installed":        p.installed(),
-		"provision_status": p.st.RustDeskProvisionStatus,
-		"provision_detail": p.st.RustDeskProvisionDetail,
-		"provision_at":     p.st.RustDeskProvisionAt,
-		"update_status":    "",
-		"update_detail":    "",
-		"update_at":        "",
+		"installed":         p.installed(),
+		"provision_status":  p.st.RustDeskProvisionStatus,
+		"provision_detail":  p.st.RustDeskProvisionDetail,
+		"provision_at":      p.st.RustDeskProvisionAt,
+		"update_status":     "",
+		"update_detail":     "",
+		"update_at":         "",
+		"credential_status": p.st.RustDeskCredentialStatus,
+		"credential_detail": p.st.RustDeskCredentialDetail,
+		"credential_at":     p.st.RustDeskCredentialAt,
 		"config_warnings": []string{
-			"macOS privacy consent is not asserted locally; a matching controlled-session receipt remains required",
+			"macOS privacy consent for RustDesk is not checked locally: Screen Recording and Accessibility must be allowed on the Mac (Westy Companion > Remote support setup); unattended use needs one controlled test",
 		},
 	}
 }

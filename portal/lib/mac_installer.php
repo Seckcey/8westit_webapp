@@ -19,6 +19,15 @@ function mp_mac_binary_sha256(array $config, string $architecture): ?string
     return preg_match('/^[a-f0-9]{64}$/D', $digest) === 1 ? $digest : null;
 }
 
+/** The optional Westy Companion zip digest, or null when the companion is not bundled. */
+function mp_mac_companion_sha256(array $config): ?string
+{
+    $raw = $config['companion_sha256'] ?? null;
+    if (!is_string($raw)) return null;
+    $digest = strtolower(trim($raw));
+    return preg_match('/^[a-f0-9]{64}$/D', $digest) === 1 ? $digest : null;
+}
+
 /**
  * Render the exact root-run installer delivered after share-token authorization.
  *
@@ -32,7 +41,8 @@ function mp_mac_installer_script(
     string $ticket,
     string $shaArm64,
     string $shaAMD64,
-    string $updatePublicKey = ''
+    string $updatePublicKey = '',
+    string $companionSha = ''
 ): string {
     if (!id_portal_url_is_cmd_safe($baseUrl)) {
         throw new InvalidArgumentException('unsupported Mac installer base URL');
@@ -45,6 +55,9 @@ function mp_mac_installer_script(
             throw new InvalidArgumentException('unexpected Mac agent digest shape');
         }
     }
+    if ($companionSha !== '' && preg_match('/^[a-f0-9]{64}$/D', $companionSha) !== 1) {
+        throw new InvalidArgumentException('unexpected Westy Companion digest shape');
+    }
     if ($updatePublicKey !== '') {
         $decodedKey = base64_decode($updatePublicKey, true);
         if (!is_string($decodedKey) || strlen($decodedKey) !== 32
@@ -55,7 +68,7 @@ function mp_mac_installer_script(
 
     $template = <<<'BASH'
 #!/bin/bash
-# Milepost macOS agent installer (0.5.0 — native operations and telemetry).
+# Milepost macOS agent installer (0.6.0 — native operations, managed Remote In, and Westy Companion).
 # Delivered by mac-install.php. The enrollment key is fetched over a short-lived, ticket-authed
 # request and written only to a root-only config — it is never in this URL.
 set -euo pipefail
@@ -63,10 +76,11 @@ PATH='/usr/bin:/bin:/usr/sbin:/sbin'; export PATH
 
 BASE='__MP_BASE_URL__'
 TICKET='__MP_INSTALL_TICKET__'
-EXPECTED_VERSION="0.5.0"
+EXPECTED_VERSION="0.6.0"
 EXPECTED_SHA_ARM64="__MP_SHA_ARM64__"
 EXPECTED_SHA_AMD64="__MP_SHA_AMD64__"
 UPDATE_PUBLIC_KEY="__MP_UPDATE_PUBLIC_KEY__"
+EXPECTED_COMPANION_SHA="__MP_COMPANION_SHA__"
 LABEL="com.8westit.agent"
 WATCHDOG_LABEL="com.8westit.agent-update-watchdog"
 RUNTIME_DIR="/Library/Application Support/8WestIT/AgentRuntime"
@@ -87,6 +101,7 @@ ticket_curl() {
 header = "Authorization: Milepost-Install ${TICKET}"
 CURLCFG
 }
+
 
 if [ "$(id -u)" != "0" ]; then
   echo "This installer must run as root. Re-run:" >&2
@@ -300,6 +315,84 @@ fi
 [ "$("$WATCHDOG_BIN" -version)" = "milepost-agent (macOS) ${EXPECTED_VERSION}" ] || exit 1
 rm -f "$LEGACY_BIN"
 SUCCESS=1
+# The agent is committed. Westy Companion is optional and can never roll the agent back.
+#WESTY-COMPANION-INSTALL-BEGIN
+# Westy Companion for Mac: verify the pinned, notarized app and start it at every user's login.
+# Optional: any failure leaves the agent installed and reports why the companion was skipped.
+install_westy_companion() {
+  local zip="$1" expected="$2" work="$3"
+  local app="/Applications/Westy Companion.app" label="com.8westit.westy-companion"
+  local plist="/Library/LaunchAgents/com.8westit.westy-companion.plist"
+  local staged actual identifier version console_uid
+  actual="$(/usr/bin/shasum -a 256 "$zip" | /usr/bin/awk '{print tolower($1)}')" || return 1
+  if [ "$actual" != "$expected" ]; then echo "Westy Companion integrity verification failed." >&2; return 1; fi
+  /bin/mkdir -m 0700 "$work/westy-companion" || return 1
+  /usr/bin/ditto -x -k "$zip" "$work/westy-companion" || return 1
+  staged="$work/westy-companion/Westy Companion.app"
+  if [ ! -d "$staged" ] || [ -L "$staged" ]; then echo "Westy Companion archive is malformed." >&2; return 1; fi
+  identifier="$(/usr/bin/plutil -extract CFBundleIdentifier raw "$staged/Contents/Info.plist")" || return 1
+  version="$(/usr/bin/plutil -extract CFBundleShortVersionString raw "$staged/Contents/Info.plist")" || return 1
+  if [ "$identifier" != "$label" ] || [ "$version" != "0.1.0" ]; then echo "Westy Companion bundle identity is unexpected." >&2; return 1; fi
+  /usr/bin/codesign --verify --strict --deep "$staged" || { echo "Westy Companion signature verification failed." >&2; return 1; }
+  /usr/sbin/spctl --assess --type execute "$staged" >/dev/null 2>&1 || { echo "Gatekeeper did not accept Westy Companion." >&2; return 1; }
+  if [ -e "$app" ] || [ -L "$app" ]; then
+    if [ -L "$app" ] || [ "$(/usr/bin/plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist" 2>/dev/null)" != "$label" ]; then
+      echo "Another item already uses the Westy Companion name; it was left untouched." >&2; return 1
+    fi
+    /bin/mv "$app" "$work/westy-companion-previous.app" || return 1
+  fi
+  if ! /usr/bin/ditto "$staged" "$app" || ! /usr/sbin/chown -R root:wheel "$app" || ! /bin/chmod -R u+rwX,go+rX,go-w "$app"; then
+    /bin/rm -rf "$app"
+    if [ -d "$work/westy-companion-previous.app" ]; then /bin/mv "$work/westy-companion-previous.app" "$app"; fi
+    echo "Westy Companion could not be copied into Applications." >&2; return 1
+  fi
+  /bin/cat > "$work/westy-companion.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.8westit.westy-companion</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/Applications/Westy Companion.app/Contents/MacOS/WestyCompanion</string>
+    </array>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>LimitLoadToSessionType</key>
+    <string>Aqua</string>
+    <key>ProcessType</key>
+    <string>Interactive</string>
+    <key>AssociatedBundleIdentifiers</key>
+    <string>com.8westit.westy-companion</string>
+</dict>
+</plist>
+PLIST
+  install -o root -g wheel -m 0644 "$work/westy-companion.plist" "$plist" || return 1
+  # Start it now for the person at the console; every other user gets it at their next login.
+  console_uid="$(/usr/bin/stat -f '%u' /dev/console 2>/dev/null || true)"
+  case "$console_uid" in
+    ''|*[!0-9]*) ;;
+    *)
+      if [ "$console_uid" -ge 501 ]; then
+        /bin/launchctl bootout "gui/${console_uid}/${label}" >/dev/null 2>&1 || true
+        /bin/launchctl bootstrap "gui/${console_uid}" "$plist" >/dev/null 2>&1 || true
+      fi
+      ;;
+  esac
+  return 0
+}
+#WESTY-COMPANION-INSTALL-END
+COMPANION_NOTE=""
+if [ -n "$EXPECTED_COMPANION_SHA" ]; then
+  echo "==> Installing Westy Companion"
+  if ticket_curl -fsSL "${BASE}/mac-install.php?companion=1" -o "$TMP/westy-companion.zip" \
+    && install_westy_companion "$TMP/westy-companion.zip" "$EXPECTED_COMPANION_SHA" "$TMP"; then
+    COMPANION_NOTE="==> Westy Companion is in the menu bar (it also starts at each login)."
+  else
+    COMPANION_NOTE="Westy Companion was not installed. The agent is unaffected; contact 8 West IT."
+  fi
+fi
 if [ "$ENROLLED" = "1" ]; then
   echo "==> Done. This Mac appears on your Milepost dashboard within ~1 minute."
 elif [ -n "$STATE_SHA" ]; then
@@ -307,6 +400,7 @@ elif [ -n "$STATE_SHA" ]; then
 else
   echo "==> Installed. Enrollment is pending; the daemon is running and will retry."
 fi
+if [ -n "$COMPANION_NOTE" ]; then echo "$COMPANION_NOTE"; fi
 BASH;
 
     $replacements = [
@@ -315,6 +409,7 @@ BASH;
         '__MP_SHA_ARM64__' => $shaArm64,
         '__MP_SHA_AMD64__' => $shaAMD64,
         '__MP_UPDATE_PUBLIC_KEY__' => $updatePublicKey,
+        '__MP_COMPANION_SHA__' => $companionSha,
     ];
     foreach ($replacements as $placeholder => $_) {
         if (substr_count($template, $placeholder) !== 1) {

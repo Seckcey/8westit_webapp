@@ -1,5 +1,5 @@
 #!/bin/bash
-# Milepost macOS agent 0.5.0 source-tree installer.
+# Milepost macOS agent 0.6.0 source-tree installer.
 #
 # Usage (as root):
 #   sudo ./install.sh --portal https://support.8westit.com --key-stdin [--bin ./dist/milepost-agent]
@@ -117,8 +117,8 @@ if [ -z "$BIN_SRC" ] || [ ! -f "$BIN_SRC" ]; then
   echo "Agent binary not found. Build it first (see build.sh) or pass --bin <path>." >&2
   exit 1
 fi
-if [ "$("$BIN_SRC" -version)" != "milepost-agent (macOS) 0.5.0" ]; then
-  echo "Agent binary is not the reviewed macOS 0.5.0 build." >&2
+if [ "$("$BIN_SRC" -version)" != "milepost-agent (macOS) 0.6.0" ]; then
+  echo "Agent binary is not the reviewed macOS 0.6.0 build." >&2
   exit 1
 fi
 

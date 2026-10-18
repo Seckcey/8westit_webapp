@@ -1,6 +1,6 @@
 'use strict';
 
-/** macOS 0.5.0 release bundle and combined-publication guards. */
+/** macOS 0.6.0 release bundle and combined-publication guards. */
 const test = require('node:test');
 const assert = require('node:assert');
 const crypto = require('node:crypto');
@@ -64,7 +64,7 @@ function makeManifest(bundle, artifacts) {
     kind: 'milepost-mac-agent-release',
     schemaVersion: '1.0.0',
     sourceCommit: COMMIT,
-    agentVersion: '0.5.0',
+    agentVersion: '0.6.0',
     artifacts: artifacts.map(({ arch, file, cpu = arch === 'amd64' ? 'x86_64' : 'arm64' }) => ({
       architecture: arch,
       file: `milepost-agent-${arch}`,
@@ -106,7 +106,7 @@ test('release tooling is source-bound and publishes both raw binaries before the
   assert.match(build, /-buildvcs=true/);
   assert.match(build, /vcs\.revision=[^\n]*SOURCE_COMMIT/);
   assert.match(build, /vcs\.modified=false/);
-  assert.match(build, /agentVersion = "0\\\.5\\\.0"/);
+  assert.match(build, /agentVersion = "0\\\.6\\\.0"/);
 
   const signing = read('tools/mac-release/apple-sign-notarize.sh');
   assert.match(signing, /repository stores no Apple credentials/);
@@ -130,9 +130,9 @@ test('release tooling is source-bound and publishes both raw binaries before the
   assert.match(publish, /validate-stage\.sh[\s\S]*mkdir "\$lock"/);
 });
 
-test('hosted 0.5.0 installer preserves enrolled identity and has rollback gates', () => {
+test('hosted 0.6.0 installer preserves enrolled identity and has rollback gates', () => {
   const installer = read('portal/lib/mac_installer.php');
-  assert.match(installer, /EXPECTED_VERSION="0\.5\.0"/);
+  assert.match(installer, /EXPECTED_VERSION="0\.6\.0"/);
   assert.match(installer, /HAD_CONFIG=0[\s\S]*old-config/);
   assert.match(installer, /STATE_SHA=[\s\S]*state\.json/);
   assert.match(installer, /if \[ "\$HAD_CONFIG" != 1 \]; then[\s\S]*config\.json/);

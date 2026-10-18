@@ -191,4 +191,44 @@ $p->exec('ALTER TABLE agents RENAME COLUMN update_held TO update_held_missing');
 $r=au_heartbeat(4,'1.20.0');au_check(($r['ok']??false)&&!isset($r['update']),'missing policy storage affects updates only');
 $p->exec('ALTER TABLE agents RENAME COLUMN update_held_missing TO update_held');
 au_check(aup_snapshot($p,$schema)['schema_ok'],'recovery verifies exact schema with real persisted holds and receipts');
+
+// Mac 0.6.0 managed unattended credential through the actual heartbeat endpoint.
+$insert->execute([210,1,10,sprintf('00000000-0000-4000-8000-%012d',210),hash('sha256','synthetic-token-210'),'Synthetic-210','macOS','0.6.0']);
+function au_mac_report(string $credential):array{
+    return ['schema'=>'milepost.remote_endpoint.v1','provider'=>'rustdesk','observed_at'=>gmdate('Y-m-d\TH:i:s\Z'),
+        'generation'=>str_repeat('c',32),
+        'artifact'=>['installed'=>'present','architecture'=>'arm64','version'=>'match','bundle_id'=>'match','team_id'=>'match','signature'=>'valid','gatekeeper'=>'accepted'],
+        'runtime'=>['machine_service'=>'running','session_kind'=>'console_user','session_server'=>'running'],
+        'configuration'=>['serving_context'=>'console_user','relay'=>'match','stop_service'=>'clear','credential'=>$credential,'approval'=>'click_allowed','permanent_password'=>'allowed'],
+        'identity'=>['device_id'=>'present','device_id_binding'=>hash('sha256','123456789')],
+        'network'=>['rendezvous'=>'reachable','relay'=>'reachable']];
+}
+$macCaps=['heartbeat_presence','inventory','macos_rustdesk_remote_in','macos_rustdesk_managed_credential','macos_rustdesk_attended'];
+$macHeartbeat=static function(string $pass,string $credential,?array $caps=null,string $version='0.6.0')use($macCaps):array{
+    $r=au_page('api/heartbeat.php',['method'=>'POST','auth'=>'synthetic-token-210'],['agent_version'=>$version,
+        'capabilities'=>$caps??$macCaps,'rustdesk_id'=>'123456789','rustdesk_pass'=>$pass,'rustdesk_version'=>'1.4.8',
+        'rustdesk_status'=>['installed'=>true,'remote'=>au_mac_report($credential)]]);
+    if(!is_array($r))throw new RuntimeException('Mac heartbeat not JSON');return$r;
+};
+$managedPass=str_repeat('Mp7',10);$macDigest=hash('sha256',"milepost.macos.rustdesk.credential.v1\0".$managedPass);
+$rotations=static fn():int=>(int)$p->query("SELECT COUNT(*) FROM audit_log WHERE agent_id=210 AND action='remote_credential_rotated'")->fetchColumn();
+$r=$macHeartbeat($managedPass,'configured_unbound');
+au_check(au_agent(210)['rustdesk_pass']===''&&($r['rustdesk_credential']['digest']??null)==='','Mac password without a same-heartbeat agent_managed fact is discarded; the empty digest requests re-application');
+$r=$macHeartbeat($managedPass,'agent_managed');
+au_check(au_agent(210)['rustdesk_pass']===$managedPass&&($r['rustdesk_credential']['digest']??'')===$macDigest
+    &&!str_contains((string)json_encode($r),$managedPass),'actual heartbeat stores an agent-applied credential and acknowledges only its digest');
+au_check($rotations()===1&&!str_contains((string)$p->query("SELECT GROUP_CONCAT(detail) FROM audit_log WHERE agent_id=210")->fetchColumn(),$managedPass),'first managed credential writes one value-free rotation audit');
+$r=$macHeartbeat('','agent_managed');
+au_check(au_agent(210)['rustdesk_pass']===$managedPass&&($r['rustdesk_credential']['digest']??'')===$macDigest,'an empty follow-up keeps the stored credential and repeats its digest');
+$macHeartbeat($managedPass,'agent_managed');
+au_check($rotations()===1,'idempotent re-delivery writes no second rotation audit');
+$macHeartbeat('Typed value with spaces!','agent_managed');
+au_check(au_agent(210)['rustdesk_pass']===$managedPass,'a value outside the generated grammar is discarded');
+$r=$macHeartbeat(str_repeat('Zz9',10),'agent_managed',array_values(array_diff($macCaps,['macos_rustdesk_managed_credential'])));
+au_check(au_agent(210)['rustdesk_pass']===$managedPass&&!isset($r['rustdesk_credential']),'a build without the managed capability cannot deliver a credential or receive a digest');
+$r=$macHeartbeat(str_repeat('Zz9',10),'agent_managed',null,'0.5.0');
+au_check(au_agent(210)['rustdesk_pass']===$managedPass&&!isset($r['rustdesk_credential']),'an older Mac build advertising the capability cannot deliver a credential');
+$p->exec("UPDATE agents SET rustdesk_pass='' WHERE id=210");
+$r=$macHeartbeat('','agent_managed');
+au_check(($r['rustdesk_credential']['digest']??null)==='','after an administrator reset the agent receives an empty digest and rotates');
 echo "Agent update policy MySQL: $checks checks passed\n";

@@ -21,13 +21,15 @@ function desktop_native_dispatch(PDO $pdo,string $capability,array $request): ar
     $initial=desktop_native_session($pdo,$capability,$request['pairing_id']);tenant_bind((int)$initial['tenant_id']);
     $clockRequested=$request['operation']==='poll'&&desktop_keys($request['data'],['clock_version'])&&$request['data']['clock_version']===1;
     $reply=desktop_transaction($pdo,static function()use($pdo,$initial,$request,$clockRequested):array{
-        $agent=desktop_agent($pdo,(int)$initial['tenant_id'],(int)$initial['agent_id']);
+        $agent=desktop_agent($pdo,(int)$initial['tenant_id'],(int)$initial['agent_id'],true,true);
         $row=desktop_session($pdo,$initial['session_id'],(int)$initial['tenant_id'],(int)$initial['client_id']);
         if(!hash_equals($initial['native_capability_hash'],$row['native_capability_hash']))throw new DesktopRefused('unauthorized',401);
         if((int)$agent['client_id']!==(int)$row['client_id'])throw new DesktopRefused('device_reassigned',403);
         if(strtotime($row['expires_at'].' UTC')<=time()||in_array($row['state'],['revoked','expired'],true))
             return ['ok'=>true,'state'=>'revoked'];
         $op=$request['operation'];$data=$request['data'];
+        // Westy Companion for Mac 0.1 is chat-only: presence is its only native operation.
+        if(mp_agent_platform($agent)==='macos'&&$op!=='connection')throw new DesktopRefused('unsupported_platform',409);
         if($op==='cua_ready'){
             if(!desktop_keys($data,['version'])||$data['version']!==MP_CUA_CONTRACT)throw new DesktopRefused('invalid_request',400);
             if(!desktop_cua_available($pdo,$row))desktop_event($pdo,$row,'cua_ready',['version'=>MP_CUA_CONTRACT]);

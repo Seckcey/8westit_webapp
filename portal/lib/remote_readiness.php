@@ -13,11 +13,20 @@ require_once __DIR__ . '/capabilities.php';
 const MP_REMOTE_SCHEMA = 'milepost.remote_endpoint.v1';
 const MP_REMOTE_PROVIDER = 'rustdesk';
 const MP_REMOTE_MAC_CAPABILITY = 'macos_rustdesk_remote_in';
+// Mac 0.6.0 sets RustDesk's permanent password itself and reports it once over the authenticated
+// heartbeat. Attended launches need no stored credential: the person at the Mac clicks Accept.
+const MP_REMOTE_MAC_MANAGED_CREDENTIAL_CAPABILITY = 'macos_rustdesk_managed_credential';
+const MP_REMOTE_MAC_ATTENDED_CAPABILITY = 'macos_rustdesk_attended';
 const MP_REMOTE_RECEIPT_ACTION = 'remote_verification_receipt';
 const MP_REMOTE_REPORT_MAX_BYTES = 2048;
 const MP_REMOTE_STATUS_MAX_BYTES = 4000;
-const MP_REMOTE_RECEIPT_TTL_SECONDS = 86400;
+// Founder decision 2026-10-18: a matching success stays valid until the endpoint generation changes,
+// for at most 30 days. Configuration may shorten (never extend) it; see mp_remote_receipt_ttl_seconds().
+const MP_REMOTE_RECEIPT_TTL_SECONDS = 2592000;
+const MP_REMOTE_RECEIPT_TTL_MAX_HOURS = 720;
 const MP_REMOTE_WINDOWS_READINESS_CONTRACT = 'windows_private_relay_v3';
+// The agent proves a managed credential reached the portal by comparing this one-way digest.
+const MP_REMOTE_MAC_CREDENTIAL_DIGEST_CONTEXT = "milepost.macos.rustdesk.credential.v1\0";
 
 /** @return array<string, array<string, array<int, string>>> */
 function mp_remote_report_enums(): array
@@ -41,7 +50,7 @@ function mp_remote_report_enums(): array
             'serving_context' => ['console_user', 'none', 'unknown'],
             'relay' => ['match', 'mismatch', 'missing', 'unknown'],
             'stop_service' => ['clear', 'set', 'unknown'],
-            'credential' => ['configured_unbound', 'verified_generation', 'missing', 'unknown'],
+            'credential' => ['configured_unbound', 'verified_generation', 'agent_managed', 'missing', 'unknown'],
         ],
         'identity' => [
             'device_id' => ['present', 'missing', 'invalid', 'not_applicable', 'unknown'],
@@ -51,6 +60,112 @@ function mp_remote_report_enums(): array
             'relay' => ['reachable', 'unreachable', 'unknown'],
         ],
     ];
+}
+
+/**
+ * Mac 0.6.0 adds two configuration facts read from the serving user's RustDesk options. Earlier
+ * agents omit both; a report carrying either must carry both.
+ *
+ * @return array<string, array<int, string>>
+ */
+function mp_remote_report_configuration_extension(): array
+{
+    return [
+        'approval' => ['click_allowed', 'password_only', 'unknown'],
+        'permanent_password' => ['allowed', 'disabled', 'unknown'],
+    ];
+}
+
+/** Closed managed-credential outcome vocabulary; anything else is stored as ''. @param mixed $value */
+function mp_remote_credential_status_token($value): string
+{
+    return is_string($value) && in_array($value, ['applied', 'pending', 'failed'], true) ? $value : '';
+}
+
+/** @param mixed $value */
+function mp_remote_credential_detail_token($value): string
+{
+    $allowed = [
+        'password_set', 'awaiting_session_server', 'rustdesk_refused', 'rustdesk_unavailable',
+        'storage_unchanged', 'console_changed', 'artifact_untrusted', 'rotation_requested',
+    ];
+    return is_string($value) && in_array($value, $allowed, true) ? $value : '';
+}
+
+/**
+ * Exact grammar of an agent-generated Mac credential. Manual credentials keep their own 8-128
+ * printable rule in remote.php; a heartbeat may never deliver anything outside this alphabet.
+ */
+function mp_remote_mac_managed_password_valid(string $password): bool
+{
+    return preg_match('/\A[A-Za-z0-9]{24,64}\z/D', $password) === 1;
+}
+
+/** One-way, domain-separated digest the agent compares with its own copy. '' means none stored. */
+function mp_remote_mac_credential_digest(string $storedPassword): string
+{
+    return $storedPassword === '' ? '' : hash('sha256', MP_REMOTE_MAC_CREDENTIAL_DIGEST_CONTEXT . $storedPassword);
+}
+
+/**
+ * Verification lifetime. The default and hard maximum are 30 days; remote_access.
+ * mac_verification_max_age_hours (1-720) may shorten it, for example back to 24.
+ *
+ * @param mixed $configuredHours
+ */
+function mp_remote_receipt_ttl_from_hours($configuredHours): int
+{
+    if (is_int($configuredHours) && $configuredHours >= 1 && $configuredHours <= MP_REMOTE_RECEIPT_TTL_MAX_HOURS) {
+        return $configuredHours * 3600;
+    }
+    return MP_REMOTE_RECEIPT_TTL_SECONDS;
+}
+
+function mp_remote_receipt_ttl_seconds(): int
+{
+    $hours = null;
+    if (function_exists('cfg')) {
+        $settings = cfg('remote_access', []);
+        if (is_array($settings)) $hours = $settings['mac_verification_max_age_hours'] ?? null;
+    }
+    return mp_remote_receipt_ttl_from_hours($hours);
+}
+
+/**
+ * The agent owns the unattended password; the manual capture form never applies. The registry
+ * check also enforces the capability's stable 0.6.0 version floor.
+ */
+function mp_remote_mac_credential_managed(array $agent): bool
+{
+    return mp_agent_platform($agent) === 'macos'
+        && mp_agent_supports_capability($agent, MP_REMOTE_MAC_MANAGED_CREDENTIAL_CAPABILITY);
+}
+
+/**
+ * Mac heartbeat credential intake. A managed build delivers the password it applied only while the
+ * same heartbeat's sanitized readiness report states RustDesk now holds exactly that agent-applied
+ * credential. Any other Mac value is discarded, so the stored copy and its verification are untouched.
+ * A new password always changes RustDesk's local storage and therefore the endpoint generation, so a
+ * rotated credential can never inherit an earlier success receipt.
+ *
+ * @param array $agentSnapshot the authenticated row overlaid with this heartbeat's version/capabilities
+ * @param mixed $rawStatus the untrusted rustdesk_status root from this heartbeat
+ */
+function mp_remote_mac_heartbeat_credential(
+    array $agentSnapshot,
+    string $reported,
+    $rawStatus,
+    string $rustdeskId,
+    int $receivedAt
+): string {
+    if ($reported === '' || !mp_remote_mac_credential_managed($agentSnapshot)
+        || !mp_remote_mac_managed_password_valid($reported)
+        || !is_array($rawStatus) || array_is_list($rawStatus) || !array_key_exists('remote', $rawStatus)) {
+        return '';
+    }
+    $remote = mp_remote_report_sanitize($rawStatus['remote'], $rustdeskId, $receivedAt);
+    return $remote !== null && ($remote['configuration']['credential'] ?? '') === 'agent_managed'
+        ? $reported : '';
 }
 
 /** @param array<int, string> $expected */
@@ -134,6 +249,14 @@ function mp_remote_agent_report_parse($value): ?array
         if ($section === 'identity' && is_array($rawSection)
             && array_key_exists('device_id_binding', $rawSection)) {
             $expectedFields[] = 'device_id_binding';
+        }
+        if ($section === 'configuration' && is_array($rawSection)) {
+            $extension = mp_remote_report_configuration_extension();
+            if (array_intersect(array_keys($extension), array_keys($rawSection)) !== []) {
+                // All-or-nothing: a partial extension is malformed rather than silently defaulted.
+                $expectedFields = array_merge($expectedFields, array_keys($extension));
+                $fields = $fields + $extension;
+            }
         }
         if (!is_array($rawSection) || !mp_remote_exact_keys($rawSection, $expectedFields)) return null;
         $cleanSection = [];
@@ -224,6 +347,10 @@ function mp_remote_status_sanitize(
         'update_status' => $string($status['update_status'] ?? '', 32),
         'update_detail' => $string($status['update_detail'] ?? '', 300),
         'update_at' => $string($status['update_at'] ?? '', 40),
+        // Mac 0.6.0 managed unattended credential outcome: fixed tokens only, never the value.
+        'credential_status' => mp_remote_credential_status_token($status['credential_status'] ?? null),
+        'credential_detail' => mp_remote_credential_detail_token($status['credential_detail'] ?? null),
+        'credential_at' => $string($status['credential_at'] ?? '', 40),
         'config_warnings' => $warnings,
         // Server-owned facts: these bind the Windows status and ID to this exact heartbeat.
         // An older stored ID therefore cannot remain launchable after the endpoint stops
@@ -254,7 +381,8 @@ function mp_remote_status_sanitize(
     // unless the runtime JSON encoder itself fails.
     return '{"installed":false,"exe_path":"","service":"","readiness_contract":"","provision_status":"",'
         . '"provision_detail":"","provision_at":"","update_status":"",'
-        . '"update_detail":"","update_at":"","config_warnings":[],'
+        . '"update_detail":"","update_at":"","credential_status":"","credential_detail":"",'
+        . '"credential_at":"","config_warnings":[],'
         . '"status_received_at":"","id_present":false,"device_id_binding":"",'
         . '"credential_present_current_heartbeat":false}';
 }
@@ -397,20 +525,26 @@ function mp_remote_reason_texts(): array
         'remote_report_stale' => 'The remote-readiness report is stale.',
         'remote_report_from_future' => 'The remote-readiness report time is invalid.',
         'device_id_binding_mismatch' => 'The reported remote identity does not match this device.',
-        'artifact_missing' => 'RustDesk is not installed.',
+        'artifact_missing' => 'RustDesk is not installed. The Milepost agent installs the approved version automatically while someone is signed in at the Mac.',
         'artifact_architecture_unknown' => 'The installed RustDesk architecture is not verified.',
-        'artifact_version_mismatch' => 'The installed RustDesk version does not match the approved version.',
+        'artifact_version_mismatch' => 'The installed RustDesk version does not match the approved version. Remove the other RustDesk copy from /Applications so Milepost can install the approved one.',
         'artifact_bundle_mismatch' => 'The RustDesk bundle identity is not verified.',
         'artifact_team_mismatch' => 'The RustDesk vendor identity is not verified.',
         'artifact_signature_invalid' => 'The RustDesk signature is not valid.',
         'artifact_gatekeeper_rejected' => 'macOS has not accepted the RustDesk application.',
-        'machine_service_not_running' => 'The RustDesk machine service is not running.',
-        'console_session_missing' => 'No supported console-user session is active.',
-        'session_server_not_running' => 'The RustDesk user-session server is not running.',
+        'machine_service_not_running' => 'The RustDesk machine service is not running. Milepost restarts it automatically; check the Mac setup status on the device page.',
+        'console_session_missing' => 'No one is signed in at this Mac. Mac Remote In works only while a user is signed in.',
+        'session_server_not_running' => 'The RustDesk user-session server is not running. Milepost restarts it automatically while someone is signed in.',
         'serving_context_mismatch' => 'RustDesk is not running in the supported user context.',
         'relay_configuration_mismatch' => 'The configured RustDesk relay does not match Milepost policy.',
         'stop_service_set' => 'RustDesk is configured to stop its background service.',
         'local_credential_not_ready' => 'The Mac has not confirmed a configured unattended credential.',
+        'managed_credential_pending' => 'Milepost is setting this Mac’s unattended password automatically. Wait for the next check-in.',
+        'portal_credential_pending' => 'This Mac has not reported its automatically managed unattended password yet. Wait for the next check-in.',
+        'permanent_password_disabled' => 'RustDesk on this Mac accepts only one-time passwords, so unattended access cannot work. In RustDesk Settings → Security, allow the permanent password.',
+        'attended_capability_missing' => 'This Mac needs Milepost agent 0.6.0 or newer for attended (click to accept) connections.',
+        'attended_click_approval_disabled' => 'RustDesk on this Mac accepts only password logins, so the person at the Mac cannot click Accept. In RustDesk Settings → Security, allow accepting sessions by click.',
+        'attended_approval_unknown' => 'This Mac has not reported whether RustDesk allows click-to-accept sessions. Wait for the next check-in.',
         'reported_device_id_missing' => 'The serving RustDesk process did not report a valid device ID.',
         'rendezvous_unreachable' => 'The RustDesk rendezvous service is unreachable.',
         'relay_unreachable' => 'The RustDesk relay service is unreachable.',
@@ -429,7 +563,59 @@ function mp_remote_reason_text(string $code): string
     return mp_remote_reason_texts()[$code] ?? 'Remote access is not ready.';
 }
 
-/** @param array<int, string> $reasons */
+/**
+ * Plain fix steps for the Mac agent's fixed provisioning and managed-credential tokens. Unknown or
+ * free-form text is never rendered; a successful/idle state yields no hint.
+ *
+ * @param array<string, mixed>|null $status sanitized rustdesk_status root
+ * @return array<int, string>
+ */
+function mp_remote_mac_setup_hints(?array $status): array
+{
+    if ($status === null) return [];
+    $provision = [
+        'no_eligible_console' => 'RustDesk stays off while no one is signed in at the Mac. It starts automatically at the next sign-in.',
+        'serving_context_changed' => 'The signed-in user changed, so Milepost is setting RustDesk up for the new user. This finishes within a few minutes.',
+        'console_transition_disabled' => 'The signed-in user changed, so Milepost is setting RustDesk up for the new user. This finishes within a few minutes.',
+        'startup_console_mismatch_disabled' => 'The signed-in user changed while the agent restarted. Milepost sets RustDesk up again automatically.',
+        'pre_network_endpoint_disabled' => 'Milepost turned RustDesk off while the agent restarted and sets it up again automatically.',
+        'install_failed' => 'RustDesk could not be downloaded or installed. Check the Mac’s internet access; Milepost retries automatically.',
+        'artifact_untrusted' => 'The RustDesk app in /Applications is not the approved, signed version. Delete /Applications/RustDesk.app and Milepost reinstalls the approved one.',
+        'global_agent_conflict' => 'An old RustDesk login item (/Library/LaunchAgents/com.carriez.RustDesk_server.plist) blocks setup. An administrator must remove that file and restart the Mac.',
+        'relay_configuration_invalid' => 'Milepost’s RustDesk relay settings are missing or invalid. An administrator must check the relay configuration.',
+        'relay_config_failed' => 'Milepost could not write RustDesk’s network settings. It retries automatically; reinstall the Milepost agent if this persists.',
+        'service_setup_failed' => 'RustDesk’s background services could not be started. Restart the Mac; Milepost retries afterwards.',
+        'disable_transition_failed' => 'RustDesk’s background services could not be stopped cleanly. Restart the Mac; Milepost retries afterwards.',
+        'managed_session_not_recorded' => 'Milepost found inconsistent RustDesk session records and turned remote access off for safety. Restart the Mac; reinstall the agent if this persists.',
+        'managed_session_ledger_invalid' => 'Milepost found inconsistent RustDesk session records and turned remote access off for safety. Restart the Mac; reinstall the agent if this persists.',
+        'previous_session_stop_failed' => 'A previous user’s RustDesk session could not be stopped. Restart the Mac; Milepost retries afterwards.',
+        'portal_token_revoked' => 'This Mac’s Milepost sign-in was revoked, so remote access stays off until it enrolls again.',
+        'authorization_unavailable' => 'This Mac is re-enrolling with Milepost, so remote access stays off until it checks in again.',
+    ];
+    $credential = [
+        'awaiting_session_server' => 'Waiting for RustDesk to start for the signed-in user before setting the unattended password.',
+        'rustdesk_refused' => 'RustDesk refused the automatic unattended password. Check RustDesk Settings → Security allows a permanent password; Milepost retries automatically.',
+        'rustdesk_unavailable' => 'RustDesk was not reachable to set the unattended password. Milepost retries automatically.',
+        'storage_unchanged' => 'RustDesk reported success but its stored password did not change. Milepost retries automatically.',
+        'console_changed' => 'The signed-in user changed while the unattended password was being set. Milepost retries for the new user.',
+        'artifact_untrusted' => 'The unattended password was not set because the RustDesk app failed its integrity checks.',
+    ];
+    $hints = [];
+    if (($status['provision_status'] ?? '') === 'error') {
+        $hint = $provision[(string)($status['provision_detail'] ?? '')] ?? null;
+        if ($hint !== null) $hints[] = $hint;
+    }
+    if (in_array($status['credential_status'] ?? '', ['pending', 'failed'], true)) {
+        $hint = $credential[(string)($status['credential_detail'] ?? '')] ?? null;
+        if ($hint !== null) $hints[] = $hint;
+    }
+    return array_values(array_unique($hints));
+}
+
+/**
+ * @param array<int, string> $reasons
+ * @param array{allowed?:bool,reasons?:array<int,string>,managed?:bool} $mac Mac-only attended/managed facts
+ */
 function mp_remote_decision_result(
     string $state,
     bool $endpointLaunchable,
@@ -438,8 +624,10 @@ function mp_remote_decision_result(
     bool $credentialAllowed,
     bool $credentialEntryAllowed,
     array $reasons,
-    string $generation
+    string $generation,
+    array $mac = []
 ): array {
+    $attendedAllowed = ($mac['allowed'] ?? false) === true;
     return [
         'state' => $state,
         'endpoint_launchable' => $endpointLaunchable,
@@ -449,6 +637,11 @@ function mp_remote_decision_result(
         'credential_entry_allowed' => $credentialEntryAllowed,
         'reason_codes' => array_values(array_unique($reasons)),
         'generation' => $generation,
+        // Attended Remote In never discloses a stored credential: the person at the Mac must click
+        // Accept in RustDesk. It is decided independently of the unattended receipt.
+        'attended_launch_allowed' => $attendedAllowed,
+        'attended_reason_codes' => $attendedAllowed ? [] : array_values(array_unique($mac['reasons'] ?? [])),
+        'credential_managed' => ($mac['managed'] ?? false) === true,
     ];
 }
 
@@ -655,6 +848,10 @@ function mp_remote_access_decision(
     }
 
     $reasons = [];
+    $unattendedReasons = [];
+    $attendedReasons = [];
+    $managed = mp_remote_mac_credential_managed($agent);
+    $attendedCapable = mp_agent_supports_capability($agent, MP_REMOTE_MAC_ATTENDED_CAPABILITY);
     if (!mp_agent_supports_capability($agent, MP_REMOTE_MAC_CAPABILITY)) $reasons[] = 'remote_capability_missing';
     if (!mp_remote_mac_version_supported($agent)) $reasons[] = 'agent_version_unsupported';
     if (!$isOnline) $reasons[] = 'agent_offline';
@@ -713,6 +910,7 @@ function mp_remote_access_decision(
             $reasons[] = 'device_id_binding_mismatch';
         }
 
+        // Facts every Mac launch needs, attended or unattended.
         $facts = [
             'artifact_missing' => ($remote['artifact']['installed'] ?? '') === 'present',
             'artifact_architecture_unknown' => in_array($remote['artifact']['architecture'] ?? '', ['arm64', 'x86_64'], true),
@@ -727,25 +925,56 @@ function mp_remote_access_decision(
             'serving_context_mismatch' => ($remote['configuration']['serving_context'] ?? '') === 'console_user',
             'relay_configuration_mismatch' => ($remote['configuration']['relay'] ?? '') === 'match',
             'stop_service_set' => ($remote['configuration']['stop_service'] ?? '') === 'clear',
-            'local_credential_not_ready' => in_array($remote['configuration']['credential'] ?? '',
-                ['configured_unbound', 'verified_generation'], true),
             'reported_device_id_missing' => ($remote['identity']['device_id'] ?? '') === 'present',
             'rendezvous_unreachable' => ($remote['network']['rendezvous'] ?? '') === 'reachable',
             'relay_unreachable' => ($remote['network']['relay'] ?? '') === 'reachable',
         ];
         foreach ($facts as $reason => $passes) if (!$passes) $reasons[] = $reason;
+
+        // Unattended-only: a usable permanent credential. A managed build must report the exact
+        // credential it applied; an operator-set local password means its own copy is pending.
+        $credential = (string)($remote['configuration']['credential'] ?? '');
+        if (!in_array($credential, ['configured_unbound', 'verified_generation', 'agent_managed'], true)) {
+            $unattendedReasons[] = $managed ? 'managed_credential_pending' : 'local_credential_not_ready';
+        } elseif ($managed && $credential !== 'agent_managed') {
+            $unattendedReasons[] = 'managed_credential_pending';
+        }
+        $optionsReported = array_key_exists('approval', $remote['configuration']);
+        if ($optionsReported && ($remote['configuration']['permanent_password'] ?? '') === 'disabled') {
+            $unattendedReasons[] = 'permanent_password_disabled';
+        }
+        // Attended-only: RustDesk must let the person at the Mac accept by click.
+        $approval = $optionsReported ? (string)($remote['configuration']['approval'] ?? '') : '';
+        if ($approval === 'password_only') {
+            $attendedReasons[] = 'attended_click_approval_disabled';
+        } elseif ($approval !== 'click_allowed') {
+            $attendedReasons[] = 'attended_approval_unknown';
+        }
     }
 
-    $localReasons = array_values(array_unique($reasons));
+    $sharedReasons = array_values(array_unique($reasons));
+    if (!$attendedCapable) $attendedReasons = ['attended_capability_missing'];
+    $mac = [
+        'allowed' => $sharedReasons === [] && $attendedReasons === [],
+        'reasons' => array_merge($sharedReasons, $attendedReasons),
+        'managed' => $managed,
+    ];
+
+    $localReasons = array_values(array_unique(array_merge($sharedReasons, $unattendedReasons)));
     if (!$credentialPresent) {
-        $reasons[] = 'portal_credential_missing';
+        if ($managed) {
+            // The agent reports its own credential over the authenticated heartbeat. There is no
+            // manual capture path that could diverge from the password RustDesk actually holds.
+            return mp_remote_decision_result('blocked', false, false, false, false, false,
+                array_merge($localReasons, ['portal_credential_pending']), $generation, $mac);
+        }
         $entryAllowed = $localReasons === [];
         return mp_remote_decision_result('blocked', false, false, false, false, $entryAllowed,
-            $reasons, $generation);
+            array_merge($localReasons, ['portal_credential_missing']), $generation, $mac);
     }
     if ($localReasons !== []) {
         return mp_remote_decision_result('blocked', false, false, false, false, false,
-            $localReasons, $generation);
+            $localReasons, $generation, $mac);
     }
 
     $receiptReason = 'verification_receipt_missing';
@@ -757,13 +986,14 @@ function mp_remote_access_decision(
         } elseif (!hash_equals($generation, (string)$parsed['generation'])) {
             $receiptReason = 'verification_receipt_generation_mismatch';
         } elseif ((int)$parsed['created_at_unix'] > $now + 300
-            || ($now - (int)$parsed['created_at_unix']) > MP_REMOTE_RECEIPT_TTL_SECONDS) {
+            || ($now - (int)$parsed['created_at_unix']) > mp_remote_receipt_ttl_seconds()) {
             $receiptReason = 'verification_receipt_stale';
         } elseif (($parsed['outcome'] ?? '') === 'failed') {
             $receiptReason = 'last_session_failed';
-            $entryAllowed = true;
+            // Only an operator-held credential can be mistyped; a managed one is never re-entered.
+            $entryAllowed = !$managed;
         } elseif (($parsed['outcome'] ?? '') === 'success') {
-            return mp_remote_decision_result('ready', true, true, true, true, false, [], $generation);
+            return mp_remote_decision_result('ready', true, true, true, true, false, [], $generation, $mac);
         } else {
             $receiptReason = 'verification_receipt_malformed';
         }
@@ -771,5 +1001,5 @@ function mp_remote_access_decision(
     // Credential disclosure is limited to the explicit controlled-test response while verification
     // is pending. Normal launch remains withheld until a matching success receipt exists.
     return mp_remote_decision_result('verification_required', true, true, false, true, $entryAllowed,
-        [$receiptReason], $generation);
+        [$receiptReason], $generation, $mac);
 }

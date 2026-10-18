@@ -47,13 +47,48 @@ test('agent-mac go vet + go test pass', { skip: !selected('mac') && 'macOS agent
   }
 });
 
-/* ── 2. Only the six reviewed portal endpoints are called. ───────────────────────────────────────── */
-test('the agent calls exactly the six reviewed native Mac endpoints', () => {
+/* ── 2. Only the seven reviewed portal endpoints are called. ─────────────────────────────────────── */
+test('the agent calls exactly the seven reviewed native Mac endpoints', () => {
   const src = fs.readdirSync(MAC).filter((f) => f.endsWith('.go')).map(readMac).join('\n');
   const paths = [...src.matchAll(/\/api\/([a-z_]+)\.php/g)].map((m) => m[1]);
   const uniq = [...new Set(paths)].sort();
-  assert.deepEqual(uniq, ['enroll', 'heartbeat', 'inventory', 'jobs', 'native_telemetry', 'native_update'],
-    `agent must hit only the six reviewed endpoints, saw: ${uniq.join(', ')}`);
+  assert.deepEqual(uniq, ['desktop_native', 'desktop_pair', 'enroll', 'heartbeat', 'inventory', 'jobs', 'native_telemetry', 'native_update'],
+    `agent must hit only the seven reviewed endpoints (plus the companion's validated native path), saw: ${uniq.join(', ')}`);
+  // 0.6.0 Westy Companion broker: the agent itself calls only desktop_pair. desktop_native is the
+  // companion's endpoint, which the broker validates in the pairing reply and never calls.
+  const runtime = fs.readdirSync(MAC).filter((f) => f.endsWith('.go') && !f.endsWith('_test.go')).map(readMac).join('\n');
+  const broker = readMac('westy_broker.go');
+  assert.equal((runtime.match(/\/api\/desktop_native\.php/g) || []).length, 1,
+    'desktop_native must appear in runtime code only as the validated companion path');
+  assert.match(broker, /westyNativePath\s*=\s*"\/api\/desktop_native\.php"/);
+  assert.equal((runtime.match(/\/api\/desktop_pair\.php/g) || []).length, 1, 'desktop_pair has exactly one runtime caller');
+  assert.match(broker, /cli\.postContext\(ctx, "\/api\/desktop_pair\.php", true, westyPairBody\(peer\)\)/,
+    'the broker sends only the fixed Mac pairing identity to desktop_pair');
+});
+
+/* ── 2b. The Westy Companion broker is local, console-user-only, and chat-only. ──────────────────── */
+test('the Westy Companion broker is a local console-user socket with an exact pairing allowlist', () => {
+  const broker = readMac('westy_broker.go');
+  const darwin = readMac('westy_broker_darwin.go');
+  const runtime = fs.readdirSync(MAC).filter((f) => f.endsWith('.go') && !f.endsWith('_test.go')).map(readMac).join('\n');
+  // The only listener in the agent is this Unix socket; there is no network server.
+  assert.deepEqual([...runtime.matchAll(/net\.Listen[A-Za-z]*\(/g)].map((m) => m[0]), ['net.ListenUnix(']);
+  assert.match(darwin, /net\.ListenUnix\("unix"/);
+  assert.match(broker, /westyBrokerSocketDir\s*=\s*"\/var\/run\/com\.8westit\.agent"/);
+  assert.match(darwin, /os\.Mkdir\(dir, 0o755\)[\s\S]*st\.Uid != 0[\s\S]*os\.Chmod\(path, 0o666\)/,
+    'the socket lives in a root-owned 0755 directory');
+  // Kernel peer identity (connect-time xucred + audit token) must match the console user.
+  assert.match(darwin, /westyLocalPeerCred\s*=\s*0x001/);
+  assert.match(darwin, /westyLocalPeerToken\s*=\s*0x006/);
+  assert.match(broker, /if cred\[0\] != 0 \|\| token\[1\] != uid \|\| token\[3\] != uid/);
+  assert.match(broker, /peer\.UID != b\.deps\.consoleUID\(\)[\s\S]*writer != peer[\s\S]*peer\.UID != b\.deps\.consoleUID\(\)/,
+    'the console user is checked on connect, after the request, and again before replying');
+  // Exactly two requests, and the pairing reply is an exact allowlist.
+  assert.match(broker, /action != "pair" && action != "remote_status"/);
+  assert.match(broker, /allowed := map\[string\]bool\{"ok": true, "reason": true, "contract": true, "pairing_id": true,\s*"native_capability": true, "native_url": true, "portal_url": true, "expires_at": true\}/);
+  assert.match(broker, /strings\.EqualFold\(parsed\.Host, portal\.Host\)/, 'the native endpoint is pinned to the agent portal origin');
+  // The bearer token never leaves the agent through the broker.
+  assert.doesNotMatch(broker, /bearerToken\(|\.token\b|Authorization/);
 });
 
 /* ── 3. Native execution is closed, durable, bounded, and isolated. ──────────────────────────────── */
@@ -118,15 +153,29 @@ test('RustDesk provisioning is exact, pinned, and password-free', () => {
   assert.ok(rd.includes('sha256 mismatch') && rd.includes('refusing to install'),
     'a hash mismatch must refuse the install');
   assert.ok(!/codesign\s+.*-s|productsign/.test(rd), 'never re-sign the third-party binary');
-  // Password discipline: the protected portal workflow owns the operator credential. The Mac agent
-  // reports only bounded readiness facts and keeps the historical password field empty.
+  // Password discipline (founder decision 2026-10-18): Mac 0.6.0 sets RustDesk's permanent password
+  // itself, as the Windows agent does. The value reaches exactly one direct, unlogged RustDesk call, is
+  // never persisted, and rides the heartbeat only as the in-memory handoff awaiting the portal digest.
   const hb = readMac('portal.go');
-  const body = hb.slice(hb.indexOf('func heartbeatBody'), hb.indexOf('func heartbeatBody') + 900);
+  const body = hb.slice(hb.indexOf('func heartbeatBody'), hb.indexOf('func heartbeatBody') + 1100);
   assert.ok(body.includes('rustdesk_id') && body.includes('rustdesk_status'),
     'M1 heartbeat must carry the ID and bounded readiness status');
-  assert.match(body, /["']rustdesk_pass["']\s*:\s*["']["']/,
-    'Mac heartbeat must keep the legacy rustdesk_pass field explicitly empty');
-  assert.ok(!/--password\b/.test(all), 'the Mac agent must never pass the unattended password on argv');
+  assert.match(body, /["']rustdesk_pass["']\s*:\s*rd\.ManagedCredential,/,
+    'Mac heartbeat may carry only the offered managed credential');
+  const credential = readMac('rustdesk_credential.go');
+  const runtime = fs.readdirSync(MAC).filter((f) => f.endsWith('.go') && !f.endsWith('_test.go'))
+    .map(readMac).join('\n');
+  assert.equal((runtime.match(/"--password"/g) || []).length, 1,
+    'the unattended password may reach exactly one RustDesk argument list');
+  assert.match(credential, /exec\.CommandContext\(commandCtx, rustDeskBin, "--password", password\)/,
+    'the only password call executes the trusted binary directly');
+  assert.doesNotMatch(credential, /\/bin\/sh|\blog\./, 'the credential path never uses a shell or logs');
+  assert.match(credential, /func \(h \*rdCredentialHandoff\) offer[\s\S]*remote\.Configuration\.Credential != "agent_managed"/,
+    'the pending value is offered only beside a same-heartbeat agent_managed fact');
+  const config = readMac('config.go');
+  assert.match(config, /RustDeskCredentialRotate bool `json:"-"`/, 'the rotation request is never persisted');
+  assert.doesNotMatch(config, /json:"rustdesk_credential_(?:pending|value|password)/,
+    'state must never persist a managed password');
   assert.ok(!body.includes('public_ip'), 'public_ip is server-derived — never sent');
 });
 
@@ -198,9 +247,10 @@ test('Mac runtime remains independent of Windows, realtime, DB, and SNMP impleme
 });
 
 /* ── 7. Doc honesty. ──────────────────────────────────────────────────────────────────────────────── */
-test('the README is honest about 0.5 operations and remaining physical Mac acceptance', () => {
+test('the README is honest about 0.6 operations and remaining physical Mac acceptance', () => {
   const r = readMac('README.md').toLowerCase().replace(/\s+/g, ' '); // collapse line-wraps
-  for (const phrase of ['0.5.0', 'native operations', 'durable native jobs', 'isolated script identity',
+  for (const phrase of ['0.6.0', 'native operations', 'managed unattended password', 'attended',
+    'westy companion', 'durable native jobs', 'isolated script identity',
     'constrained locally allowlisted root operations', 'independent recovery watchdog', 'no server',
     'matching successful operator receipt', "apple's privacy grants", 'real lab evidence']) {
     assert.ok(r.includes(phrase), `README should state "${phrase}"`);

@@ -71,3 +71,8 @@ releases/
 # commit would publish console logs and page snapshots to the DocumentRoot. Only the .log files were
 # covered by *.log; the .yml page dumps were not.
 portal/public/.playwright-mcp/
+
+# Westy Companion for Mac: SwiftPM scratch and local app builds
+agent-mac/companion/.build/
+agent-mac/companion/.swiftpm/
+agent-mac/companion/dist/

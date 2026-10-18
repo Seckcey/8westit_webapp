@@ -780,11 +780,105 @@ m1_db_ok(strpos($repairRequiredWindows, 'administrator must use Repair remote ac
     && strpos($repairRequiredWindows, 'rustdesk://') === false,
     'repair_required produces explicit administrator guidance without exposing the handoff');
 
+echo "== Mac 0.6.0 attended launch and managed unattended credential ==\n";
+$m2Status = static function (string $rustDeskId, string $agentGeneration, string $observed,
+    string $credential = 'agent_managed', string $approval = 'click_allowed'): string {
+    $status = json_decode(m1_db_remote_status($rustDeskId, $agentGeneration, $observed), true);
+    $status['remote']['configuration']['credential'] = $credential;
+    $status['remote']['configuration']['approval'] = $approval;
+    $status['remote']['configuration']['permanent_password'] = 'allowed';
+    return (string)json_encode($status, JSON_UNESCAPED_SLASHES);
+};
+$managedId = 'MAC ID/1050';
+$managedPassword = implode('', ['Mgd', 'Rust', 'Desk', 'Pass', 'Word', '2026', 'Oct', '18']);
+$agentInsert->execute([
+    105, 1, 101, 'm2-mac-managed', 'MAC-M2', 'Managed Mac', 'macOS 26.1', '0.6.0',
+    '["macos_rustdesk_remote_in","macos_rustdesk_managed_credential","macos_rustdesk_attended"]', $managedId, '',
+    $m2Status($managedId, '55555555555555555555555555555555', $observedAt), $lastSeenAt, 0,
+]);
+$managedHtml = m1_db_route($runner, $target, [
+    'method' => 'GET', 'get' => ['id' => 105], 'session' => $techSession,
+], 'managed Mac technician GET');
+m1_db_ok(strpos($managedHtml, 'Start attended connection') !== false
+    && strpos($managedHtml, 'has not reported its automatically managed unattended password') !== false
+    && strpos($managedHtml, 'id="remote-password"') === false
+    && strpos($managedHtml, $managedId) === false && strpos($managedHtml, 'rustdesk://') === false,
+    'managed Mac GET offers attended launch, waits for the agent credential, and stays secret-free');
+$managedAdminHtml = m1_db_route($runner, $target, [
+    'method' => 'GET', 'get' => ['id' => 105], 'session' => $adminSession,
+], 'managed Mac administrator GET');
+m1_db_ok(strpos($managedAdminHtml, 'id="remote-password"') === false
+    && strpos($managedAdminHtml, 'Milepost sets this Mac’s RustDesk password automatically') !== false,
+    'managed Mac never offers administrators a manual credential form');
+m1_db_route($runner, $target, [
+    'method' => 'POST', 'get' => ['id' => 105], 'session' => $adminSession,
+    'post' => ['csrf' => 'm1-csrf-token', 'action' => 'record_credential', 'password' => $initialPassword],
+], 'managed Mac manual credential POST');
+m1_db_ok($storedPassword(105) === '' && $auditCount('remote_credential_recorded', 105) === 0,
+    'a typed credential cannot replace the agent-managed one');
+$badCsrfAttended = m1_db_route($runner, $target, [
+    'method' => 'POST', 'get' => ['id' => 105], 'session' => $techSession,
+    'post' => ['csrf' => 'wrong-token', 'action' => 'attended_launch'],
+], 'invalid-CSRF attended POST');
+m1_db_ok(strpos($badCsrfAttended, 'Invalid CSRF token') !== false && $auditCount('remote_open', 105) === 0,
+    'invalid CSRF is refused before an attended launch is audited');
+$attendedOut = m1_db_route($runner, $target, [
+    'method' => 'POST', 'get' => ['id' => 105], 'session' => $techSession,
+    'post' => ['csrf' => 'm1-csrf-token', 'action' => 'attended_launch'],
+], 'technician attended POST');
+m1_db_ok(strpos($attendedOut, $managedId) !== false
+    && strpos($attendedOut, 'rustdesk://' . rawurlencode($managedId)) !== false
+    && strpos($attendedOut, 'click <b>Accept</b>') !== false
+    && strpos($attendedOut, 'Password (unattended)') === false
+    && strpos($attendedOut, $initialPassword) === false,
+    'technician attended handoff carries only the device ID and launch link');
+$attendedAudit = $pdo->query("SELECT detail FROM audit_log WHERE agent_id = 105 AND action = 'remote_open'")->fetchAll();
+m1_db_ok(count($attendedAudit) === 1
+    && (string)$attendedAudit[0]['detail'] === 'provider=rustdesk mode=attended_user source=operator',
+    'attended launch writes one fixed attended audit event');
+$setManagedStatus = $pdo->prepare('UPDATE agents SET rustdesk_status_json = ? WHERE id = 105');
+$setManagedStatus->execute([$m2Status($managedId, '55555555555555555555555555555555', $observedAt,
+    'agent_managed', 'password_only')]);
+m1_db_route($runner, $target, [
+    'method' => 'POST', 'get' => ['id' => 105], 'session' => $techSession,
+    'post' => ['csrf' => 'm1-csrf-token', 'action' => 'attended_launch'],
+], 'password-only attended POST');
+m1_db_ok($auditCount('remote_open', 105) === 1,
+    'attended launch is refused when RustDesk on the Mac accepts only passwords');
+$setManagedStatus->execute([$m2Status($managedId, '55555555555555555555555555555555', $observedAt)]);
+$pdo->prepare('UPDATE agents SET rustdesk_pass = ? WHERE id = 105')->execute([$managedPassword]);
+$crossAttended = m1_db_route($runner, $target, [
+    'method' => 'POST', 'get' => ['id' => 201], 'session' => $techSession,
+    'post' => ['csrf' => 'm1-csrf-token', 'action' => 'attended_launch'],
+], 'cross-tenant attended POST');
+m1_db_ok(strpos($crossAttended, $crossId) === false && strpos($crossAttended, 'rustdesk://') === false
+    && $auditCount('remote_open', 201) === 0,
+    'an attended launch cannot reach another tenant’s Mac');
+m1_db_route($runner, $target, [
+    'method' => 'POST', 'get' => ['id' => 105], 'session' => $techSession,
+    'post' => ['csrf' => 'm1-csrf-token', 'action' => 'reset_managed_credential'],
+], 'technician managed reset POST');
+m1_db_ok($storedPassword(105) === $managedPassword && $auditCount('remote_credential_reset', 105) === 0,
+    'a technician cannot reset the managed credential');
+$managedTestHtml = m1_db_route($runner, $target, [
+    'method' => 'GET', 'get' => ['id' => 105], 'session' => $adminSession,
+], 'managed Mac pending-verification GET');
+m1_db_ok(strpos($managedTestHtml, 'Start controlled test') !== false
+    && strpos($managedTestHtml, 'Reset unattended password') !== false
+    && strpos($managedTestHtml, $managedPassword) === false,
+    'a reported managed credential reaches controlled verification without being displayed');
+m1_db_route($runner, $target, [
+    'method' => 'POST', 'get' => ['id' => 105], 'session' => $adminSession,
+    'post' => ['csrf' => 'm1-csrf-token', 'action' => 'reset_managed_credential'],
+], 'administrator managed reset POST');
+m1_db_ok($storedPassword(105) === '' && $auditCount('remote_credential_reset', 105) === 1,
+    'an administrator reset clears only the stored copy so the agent rotates a fresh password');
+
 echo "== audit secrecy and attribution ==\n";
 $auditRows = $pdo->query('SELECT tenant_id,user_id,agent_id,action,detail FROM audit_log ORDER BY id')->fetchAll();
 $auditDetails = implode("\n", array_map(static fn(array $row): string => (string)$row['detail'], $auditRows));
 $secretNeedles = [
-    $macId, $initialPassword, $replacementPassword,
+    $macId, $initialPassword, $replacementPassword, $managedId, $managedPassword, rawurlencode($managedId),
     $crossId, $crossPassword, $archivedId, $archivedPassword,
     $linuxId, $linuxPassword, $windowsId, $windowsPassword,
     rawurlencode($macId), rawurlencode($crossId), rawurlencode($archivedId),
@@ -800,8 +894,11 @@ $auditGrammarClean = true;
 foreach ($auditRows as $row) {
     $action = (string)$row['action'];
     $detail = (string)$row['detail'];
-    if (in_array($action, ['remote_credential_recorded', 'remote_credential_replaced', 'remote_open'], true)) {
+    if (in_array($action, ['remote_credential_recorded', 'remote_credential_replaced', 'remote_credential_reset'], true)) {
         $valid = $detail === 'provider=rustdesk mode=unattended_user source=operator';
+    } elseif ($action === 'remote_open') {
+        $valid = in_array($detail, ['provider=rustdesk mode=unattended_user source=operator',
+            'provider=rustdesk mode=attended_user source=operator'], true);
     } elseif ($action === 'remote_test_launch') {
         $valid = preg_match('/^provider=rustdesk mode=unattended_user generation=[a-f0-9]{32} source=operator$/D', $detail) === 1;
     } elseif ($action === 'remote_verification_receipt') {

@@ -115,12 +115,12 @@ mv -fT -- "$tmp_config" "$live_config"
 php "$HERE/release.php" check-config "$STAGE" "$SOURCE_COMMIT" "$backup/config.php" "$live_config" - >/dev/null
 cat > "$backup/publish-receipt" <<EOF
 source_commit=$SOURCE_COMMIT
-agent_version=0.5.0
+agent_version=0.6.0
 published_at_utc=$stamp
 config_sha256=$(sha256sum "$live_config" | awk '{print tolower($1)}')
 amd64_sha256=$(sha256sum "$PORTAL_ROOT/installers/mac/milepost-agent-amd64" | awk '{print tolower($1)}')
 arm64_sha256=$(sha256sum "$PORTAL_ROOT/installers/mac/milepost-agent-arm64" | awk '{print tolower($1)}')
 EOF
 chmod 0600 "$backup/publish-receipt"
-echo "mac-release: published both macOS 0.5.0 binaries for $SOURCE_COMMIT"
+echo "mac-release: published both macOS 0.6.0 binaries for $SOURCE_COMMIT"
 echo "mac-release: rollback material: $backup"

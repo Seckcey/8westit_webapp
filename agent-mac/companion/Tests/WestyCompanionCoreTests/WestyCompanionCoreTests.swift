@@ -1,0 +1,179 @@
+import Foundation
+import XCTest
+@testable import WestyCompanionCore
+
+final class WestyCompanionCoreTests: XCTestCase {
+    let now: Int64 = 1_800_000_000
+    let id = String(repeating: "a", count: 32)
+
+    func pairingFields() -> [String: Any] {
+        ["ok": true, "contract": "westy-desktop-v1", "pairing_id": id, "native_capability": String(repeating: "b", count: 64),
+         "native_url": "https://support.8westit.com/api/desktop_native.php",
+         "portal_url": "https://safeharbor.8westit.com/portal/desktop.php?pair=" + id, "expires_at": now + 1800]
+    }
+
+    func json(_ object: Any) -> Data { try! JSONSerialization.data(withJSONObject: object) }
+
+    func testBrokerRequestsAreExactLines() {
+        XCTAssertEqual(String(data: BrokerAction.pair.requestLine, encoding: .utf8),
+                       "{\"contract\":\"westy-desktop-v1\",\"action\":\"pair\"}\n")
+        XCTAssertEqual(String(data: BrokerAction.remoteStatus.requestLine, encoding: .utf8),
+                       "{\"contract\":\"westy-desktop-v1\",\"action\":\"remote_status\"}\n")
+    }
+
+    func testValidPairingIsAccepted() throws {
+        guard case .paired(let pairing) = try PairingReplyParser.parse(json(pairingFields()), now: now) else {
+            return XCTFail("valid pairing refused")
+        }
+        XCTAssertEqual(pairing.pairingID, id)
+        XCTAssertEqual(pairing.portalOrigin, "https://safeharbor.8westit.com")
+        XCTAssertEqual(pairing.nativeURL.absoluteString, "https://support.8westit.com/api/desktop_native.php")
+        XCTAssertEqual(pairing.expiresAt, now + 1800)
+    }
+
+    func testInvalidPairingsAreRejected() {
+        let mutations: [String: (inout [String: Any]) -> Void] = [
+            "unknown key": { $0["token"] = "agent bearer" },
+            "reason beside success": { $0["reason"] = "x" },
+            "string ok": { $0["ok"] = "true" },
+            "numeric ok": { $0["ok"] = 1 },
+            "wrong contract": { $0["contract"] = "westy-desktop-v2" },
+            "uppercase id": { $0["pairing_id"] = String(repeating: "A", count: 32) },
+            "unicode id": { $0["pairing_id"] = String(repeating: "a", count: 31) + "\u{0301}" },
+            "short capability": { $0["native_capability"] = String(repeating: "b", count: 63) },
+            "native over http": { $0["native_url"] = "http://support.8westit.com/api/desktop_native.php" },
+            "native other path": { $0["native_url"] = "https://support.8westit.com/api/heartbeat.php" },
+            "native query": { $0["native_url"] = "https://support.8westit.com/api/desktop_native.php?x=1" },
+            "native port": { $0["native_url"] = "https://support.8westit.com:444/api/desktop_native.php" },
+            "native userinfo": { $0["native_url"] = "https://u:p@support.8westit.com/api/desktop_native.php" },
+            "portal other pair": { $0["portal_url"] = "https://safeharbor.8westit.com/portal/desktop.php?pair=" + String(repeating: "c", count: 32) },
+            "portal extra query": { $0["portal_url"] = "https://safeharbor.8westit.com/portal/desktop.php?pair=\(self.id)&next=x" },
+            "portal fragment": { $0["portal_url"] = "https://safeharbor.8westit.com/portal/desktop.php?pair=\(self.id)#x" },
+            "portal encoded path": { $0["portal_url"] = "https://safeharbor.8westit.com/portal/desktop%2Ephp?pair=\(self.id)" },
+            "portal whitespace": { $0["portal_url"] = " https://safeharbor.8westit.com/portal/desktop.php?pair=\(self.id)" },
+            "expired": { $0["expires_at"] = self.now },
+            "beyond the hour": { $0["expires_at"] = self.now + 3601 },
+            "fractional expiry": { $0["expires_at"] = Double(self.now) + 1.5 },
+            "missing capability": { $0.removeValue(forKey: "native_capability") },
+        ]
+        for (name, mutate) in mutations {
+            var fields = pairingFields()
+            mutate(&fields)
+            XCTAssertThrowsError(try PairingReplyParser.parse(json(fields), now: now), name)
+        }
+        XCTAssertThrowsError(try PairingReplyParser.parse(Data("[]".utf8), now: now))
+        XCTAssertThrowsError(try PairingReplyParser.parse(Data(), now: now))
+        XCTAssertThrowsError(try PairingReplyParser.parse(Data(repeating: 32, count: WestyContract.maxBrokerReply + 1), now: now))
+    }
+
+    func testRefusalsCarryOnlyFixedReasons() throws {
+        XCTAssertEqual(try PairingReplyParser.parse(json(["ok": false, "reason": "rate_limit"]), now: now), .refused("rate_limit"))
+        XCTAssertEqual(try PairingReplyParser.parse(json(["ok": false, "reason": "<b>raw</b>"]), now: now), .refused("pairing_unavailable"))
+        XCTAssertEqual(try PairingReplyParser.parse(json(["ok": false]), now: now), .refused("pairing_unavailable"))
+        XCTAssertTrue(WestyContract.isReason("device_unavailable"))
+        XCTAssertFalse(WestyContract.isReason("Device"))
+        XCTAssertFalse(WestyContract.isReason(String(repeating: "a", count: 49)))
+    }
+
+    func testRemoteStatusParsing() throws {
+        let body = json(["ok": true, "remote": ["installed": "present", "machine_service": "running", "session_server": "not_running",
+                                                "approval": "click_allowed", "device_id": "1234567890"]])
+        guard case .status(let status) = try RemoteStatusParser.parse(body) else { return XCTFail("status refused") }
+        XCTAssertEqual(status.installed, .present)
+        XCTAssertEqual(status.sessionServer, .notRunning)
+        XCTAssertEqual(status.approval, .clickAllowed)
+        XCTAssertEqual(status.displayID, "1 234 567 890")
+        XCTAssertEqual(RemoteStatus(installed: .present, machineService: .running, sessionServer: .running, approval: .unknown,
+                                    deviceID: "123456789").displayID, "123 456 789")
+        let novel = json(["ok": true, "remote": ["installed": "maybe", "machine_service": "x", "session_server": "y",
+                                                 "approval": "z", "device_id": ""]])
+        XCTAssertEqual(try RemoteStatusParser.parse(novel), .status(.unknown))
+        XCTAssertEqual(try RemoteStatusParser.parse(json(["ok": false, "reason": "rate_limit"])), .refused("rate_limit"))
+        for invalid: Any in [
+            ["ok": true],
+            ["ok": true, "remote": ["installed": "present", "machine_service": "running", "session_server": "running",
+                                    "approval": "unknown", "device_id": "12ab"]],
+            ["ok": true, "remote": ["installed": "present", "machine_service": "running", "session_server": "running",
+                                    "approval": "unknown", "device_id": "", "credential": "x"]],
+            ["ok": true, "extra": 1],
+        ] {
+            XCTAssertThrowsError(try RemoteStatusParser.parse(json(invalid)))
+        }
+    }
+
+    func testPresenceOutcomes() {
+        let lease: [String: Any] = ["version": 1, "pairing_id": id, "expires_at": now + 600, "server_unix_ms": now * 1000]
+        XCTAssertEqual(NativePresence.outcome(status: 200, body: json(["ok": true, "state": "paired", "connection": lease]), pairingID: id, now: now),
+                       .alive(state: "paired", expiresAt: now + 600))
+        XCTAssertEqual(NativePresence.outcome(status: 200, body: json(["ok": true, "state": "pairing", "connection": lease]), pairingID: id, now: now),
+                       .alive(state: "pairing", expiresAt: now + 600))
+        XCTAssertEqual(NativePresence.outcome(status: 200, body: json(["ok": true, "state": "revoked"]), pairingID: id, now: now), .ended("revoked"))
+        XCTAssertEqual(NativePresence.outcome(status: 409, body: json(["ok": false, "reason": "unsupported_platform"]), pairingID: id, now: now),
+                       .ended("unsupported_platform"))
+        XCTAssertEqual(NativePresence.outcome(status: 401, body: Data("<html>".utf8), pairingID: id, now: now), .ended("connection_invalid"))
+        XCTAssertEqual(NativePresence.outcome(status: 503, body: Data(), pairingID: id, now: now), .temporaryFailure)
+        XCTAssertEqual(NativePresence.outcome(status: 429, body: Data(), pairingID: id, now: now), .temporaryFailure)
+        XCTAssertEqual(NativePresence.outcome(status: 0, body: Data(), pairingID: id, now: now), .temporaryFailure)
+        var other = lease
+        other["pairing_id"] = String(repeating: "c", count: 32)
+        XCTAssertEqual(NativePresence.outcome(status: 200, body: json(["ok": true, "state": "paired", "connection": other]), pairingID: id, now: now),
+                       .ended("connection_invalid"))
+        XCTAssertEqual(NativePresence.outcome(status: 200, body: json(["ok": true, "state": "active", "connection": lease]), pairingID: id, now: now),
+                       .ended("connection_invalid"), "a Mac pairing can never be an active computer-control task")
+        XCTAssertEqual(String(data: NativePresence.requestBody(pairingID: id), encoding: .utf8),
+                       "{\"contract\":\"westy-desktop-v1\",\"pairing_id\":\"\(id)\",\"operation\":\"connection\",\"data\":{\"version\":1}}")
+    }
+
+    func testNavigationStaysOnSafeharbor() {
+        let policy = NavigationPolicy(portalURL: URL(string: "https://safeharbor.8westit.com/portal/desktop.php?pair=" + id)!)!
+        let same = URL(string: "https://SAFEHARBOR.8westit.com/portal/westy.php")!
+        let other = URL(string: "https://identity.8westit.com/login")!
+        XCTAssertEqual(policy.decide(same, mainFrame: true, newWindow: false, userClicked: false), .allow)
+        XCTAssertEqual(policy.decide(same, mainFrame: false, newWindow: false, userClicked: false), .deny, "subframes are refused")
+        XCTAssertEqual(policy.decide(other, mainFrame: true, newWindow: false, userClicked: false), .deny)
+        XCTAssertEqual(policy.decide(other, mainFrame: true, newWindow: false, userClicked: true), .openInBrowser(other))
+        XCTAssertEqual(policy.decide(same, mainFrame: true, newWindow: true, userClicked: true), .openInBrowser(same))
+        XCTAssertEqual(policy.decide(other, mainFrame: true, newWindow: true, userClicked: false), .deny, "scripts cannot open windows")
+        XCTAssertEqual(policy.decide(URL(string: "http://safeharbor.8westit.com/portal/")!, mainFrame: true, newWindow: false, userClicked: true), .deny)
+        XCTAssertEqual(policy.decide(URL(string: "file:///etc/passwd")!, mainFrame: true, newWindow: false, userClicked: true), .deny)
+        XCTAssertEqual(policy.decide(URL(string: "rustdesk://123")!, mainFrame: true, newWindow: true, userClicked: true), .deny)
+        XCTAssertNil(NavigationPolicy(portalURL: URL(string: "http://safeharbor.8westit.com/")!))
+        XCTAssertEqual(HelpLink.url(origin: "https://safeharbor.8westit.com")?.absoluteString, "https://safeharbor.8westit.com/portal/new.php")
+        XCTAssertNil(HelpLink.url(origin: "https://safeharbor.8westit.com/evil?x"))
+    }
+
+    func testBrokerTrustRequiresRoot() {
+        XCTAssertTrue(BrokerTrust.trustsDirectory(FileFacts(kind: .directory, ownerUID: 0, permissions: 0o755)))
+        XCTAssertFalse(BrokerTrust.trustsDirectory(FileFacts(kind: .directory, ownerUID: 0, permissions: 0o775)))
+        XCTAssertFalse(BrokerTrust.trustsDirectory(FileFacts(kind: .directory, ownerUID: 501, permissions: 0o755)))
+        XCTAssertFalse(BrokerTrust.trustsDirectory(FileFacts(kind: .symlink, ownerUID: 0, permissions: 0o755)))
+        XCTAssertTrue(BrokerTrust.trustsSocket(FileFacts(kind: .socket, ownerUID: 0, permissions: 0o666)))
+        XCTAssertFalse(BrokerTrust.trustsSocket(FileFacts(kind: .socket, ownerUID: 501, permissions: 0o666)))
+        XCTAssertFalse(BrokerTrust.trustsSocket(FileFacts(kind: .other, ownerUID: 0, permissions: 0o666)))
+        XCTAssertTrue(BrokerTrust.trustsListener(credVersion: 0, credUID: 0))
+        XCTAssertFalse(BrokerTrust.trustsListener(credVersion: 0, credUID: 501))
+        XCTAssertFalse(BrokerTrust.trustsListener(credVersion: 1, credUID: 0))
+    }
+
+    func testSetupGuideIsPlainAndHonest() {
+        let ready = RemoteStatus(installed: .present, machineService: .running, sessionServer: .running, approval: .clickAllowed, deviceID: "123456789")
+        let steps = SetupGuide.steps(for: ready)
+        XCTAssertEqual(steps.map(\.state), [.done, .done, .check, .check, .done])
+        XCTAssertEqual(steps.compactMap(\.action), [.openScreenRecording, .openAccessibility],
+                       "Apple's privacy grants are always the person's own check")
+        let stopped = RemoteStatus(installed: .present, machineService: .running, sessionServer: .notRunning, approval: .unknown, deviceID: "")
+        XCTAssertEqual(SetupGuide.steps(for: stopped)[1].action, .openRustDesk)
+        XCTAssertEqual(SetupGuide.steps(for: .unknown).first?.state, .unknown)
+        let missing = RemoteStatus(installed: .missing, machineService: .unknown, sessionServer: .unknown, approval: .unknown, deviceID: "")
+        XCTAssertEqual(SetupGuide.steps(for: missing).first?.state, .needed)
+    }
+
+    func testBackoffAndMessages() {
+        XCTAssertEqual(PairingBackoff.delay(afterFailures: 0), 0)
+        XCTAssertEqual(PairingBackoff.delay(afterFailures: 1), 5)
+        XCTAssertEqual(PairingBackoff.delay(afterFailures: 3), 20)
+        XCTAssertEqual(PairingBackoff.delay(afterFailures: 50), 300)
+        XCTAssertTrue(CompanionMessage.text(for: "agent_unavailable").contains("Milepost agent"))
+        XCTAssertFalse(CompanionMessage.text(for: "anything_else").isEmpty)
+    }
+}

@@ -450,9 +450,17 @@ rr_check(str_contains($heartbeat, "array_key_exists('rustdesk_status', \$in)")
     && str_contains($heartbeat, "\$rdPass !== ''")
     && str_contains($helper, "unset(\$clean['remote'])"),
     'G3 heartbeat binds current credential proof while preserving only absent legacy status and closing malformed reports');
-rr_check(str_contains($heartbeat, "if (mp_agent_platform(\$agent) === 'macos') \$rdPass = '';")
-    && str_contains($heartbeat, 'Windows keeps its legacy path'),
-    'G3b untrusted Mac heartbeats cannot overwrite the portal-administered credential');
+rr_check(str_contains($heartbeat, "if (\$macHeartbeat) \$rdPass = '';")
+    && str_contains($heartbeat, 'Windows keeps its legacy path')
+    && str_contains($heartbeat, 'mp_remote_mac_heartbeat_credential($macManagedSnapshot, $macReportedPass,')
+    && str_contains($heartbeat, "\$macManagedSnapshot['agent_version'] = \$ver;")
+    && preg_match('/\$macReportedPass = \'\';\s*\/\/ Set only by the committed write/', $heartbeat) === 1,
+    'G3b Mac heartbeats discard every credential except the exact same-heartbeat managed contract');
+rr_check(str_contains($heartbeat, "'remote_credential_rotated'")
+    && str_contains($heartbeat, "is_string(\$macStoredCredential)")
+    && str_contains($heartbeat, "mp_remote_mac_credential_digest(\$macStoredCredential)")
+    && !preg_match('/\$resp\[[^\]]*\]\s*=\s*[^;]*\$rdPass/', $heartbeat),
+    'G3c a managed Mac receives only a one-way digest of the committed stored value, never the value');
 rr_check(str_contains($heartbeat, "'provider=rustdesk change=device_id'")
     && !str_contains($heartbeat, 'old=') && !str_contains($heartbeat, 'new='),
     'G4 RustDesk identity-change audit uses fixed hash-free detail and never concatenates IDs');
@@ -461,6 +469,160 @@ rr_check(str_contains($enroll, 'capabilities_json=NULL, rustdesk_status_json=NUL
 rr_check(substr_count($helper, 'tenant_id=?') >= 2 && str_contains($helper, 'MAX(id) AS latest_id')
     && str_contains($helper, 'LIMIT') === false,
     'G6 batch receipt reader scopes both query layers to one tenant and chooses latest IDs');
+
+/* ── M2 (Mac 0.6.0): managed credential, attended launch, and the 30-day verification window. ── */
+function rr_v6_report(int $observedAt, string $credential = 'agent_managed', string $approval = 'click_allowed',
+    string $permanent = 'allowed', string $deviceId = '123456789'): array
+{
+    $report = rr_report($observedAt, $deviceId);
+    $report['configuration']['credential'] = $credential;
+    $report['configuration']['approval'] = $approval;
+    $report['configuration']['permanent_password'] = $permanent;
+    return $report;
+}
+function rr_v6_mac(int $now, array $remote, bool $credential = true, string $version = '0.6.0'): array
+{
+    $mac = rr_mac($now, $remote, $credential);
+    $mac['agent_version'] = $version;
+    $mac['capabilities_json'] = json_encode(['heartbeat_presence', 'inventory', 'macos_rustdesk_remote_in',
+        'macos_rustdesk_managed_credential', 'macos_rustdesk_attended']);
+    return $mac;
+}
+
+$v6Stored = mp_remote_report_sanitize(rr_v6_report($now - 10), $id, $now - 5);
+rr_check(is_array($v6Stored) && ($v6Stored['configuration']['approval'] ?? '') === 'click_allowed'
+    && ($v6Stored['configuration']['permanent_password'] ?? '') === 'allowed'
+    && ($v6Stored['configuration']['credential'] ?? '') === 'agent_managed',
+    'M2-A1 the 0.6.0 configuration extension and agent_managed credential sanitize');
+$partial = rr_v6_report($now - 10); unset($partial['configuration']['permanent_password']);
+$badApproval = rr_v6_report($now - 10, approval: 'always');
+$badPermanent = rr_v6_report($now - 10, permanent: 'sometimes');
+rr_check(mp_remote_report_sanitize($partial, $id, $now) === null
+    && mp_remote_report_sanitize($badApproval, $id, $now) === null
+    && mp_remote_report_sanitize($badPermanent, $id, $now) === null,
+    'M2-A2 a partial or invented configuration extension is malformed, never defaulted');
+rr_check(is_array(mp_remote_stored_report_parse($v6Stored)) && is_array(mp_remote_stored_report_parse($stored)),
+    'M2-A3 stored v1 and extended reports both parse');
+
+$v6Mac = rr_v6_mac($now, $v6Stored);
+$v6Pending = mp_remote_access_decision($v6Mac, null, null, $now);
+rr_check($v6Pending['state'] === 'verification_required' && $v6Pending['credential_managed']
+    && $v6Pending['attended_launch_allowed'] && $v6Pending['attended_reason_codes'] === []
+    && !$v6Pending['credential_entry_allowed'],
+    'M2-B1 a healthy managed Mac offers attended launch and an unattended controlled test, never manual entry');
+$v6NoPortal = mp_remote_access_decision(rr_v6_mac($now, $v6Stored, false), null, null, $now);
+rr_check($v6NoPortal['state'] === 'blocked' && !$v6NoPortal['credential_entry_allowed']
+    && $v6NoPortal['reason_codes'] === ['portal_credential_pending']
+    && $v6NoPortal['attended_launch_allowed'],
+    'M2-B2 before the agent reports its credential, unattended waits while attended stays available');
+$v6Operator = mp_remote_report_sanitize(rr_v6_report($now - 10, 'configured_unbound'), $id, $now - 5);
+$v6OperatorDecision = mp_remote_access_decision(rr_v6_mac($now, $v6Operator ?? []), null, null, $now);
+rr_check($v6OperatorDecision['state'] === 'blocked'
+    && $v6OperatorDecision['reason_codes'] === ['managed_credential_pending']
+    && $v6OperatorDecision['attended_launch_allowed'],
+    'M2-B3 a locally retyped password on a managed Mac is pending re-application, not launchable');
+$v6Generation = mp_remote_authorization_generation($v6Stored ?? []);
+$v6Failed = mp_remote_access_decision($v6Mac, rr_receipt($now - 2, $v6Generation, 'failed'), null, $now);
+rr_check($v6Failed['state'] === 'verification_required' && $v6Failed['reason_codes'] === ['last_session_failed']
+    && !$v6Failed['credential_entry_allowed'],
+    'M2-B4 a failed test of a managed credential never opens manual replacement');
+$v6Ready = mp_remote_access_decision($v6Mac, rr_receipt($now - 2, $v6Generation), null, $now);
+rr_check($v6Ready['state'] === 'ready' && $v6Ready['launch_allowed'] && $v6Ready['attended_launch_allowed'],
+    'M2-B5 a matching success receipt makes the managed Mac unattended-ready');
+
+$v6Disabled = mp_remote_report_sanitize(rr_v6_report($now - 10, permanent: 'disabled'), $id, $now - 5);
+$v6DisabledDecision = mp_remote_access_decision(rr_v6_mac($now, $v6Disabled ?? []), null, null, $now);
+rr_check($v6DisabledDecision['state'] === 'blocked'
+    && $v6DisabledDecision['reason_codes'] === ['permanent_password_disabled']
+    && $v6DisabledDecision['attended_launch_allowed'],
+    'M2-C1 one-time-password-only RustDesk blocks unattended access but not attended help');
+$v6PasswordOnly = mp_remote_report_sanitize(rr_v6_report($now - 10, approval: 'password_only'), $id, $now - 5);
+$v6PasswordOnlyDecision = mp_remote_access_decision(rr_v6_mac($now, $v6PasswordOnly ?? []), null, null, $now);
+rr_check(!$v6PasswordOnlyDecision['attended_launch_allowed']
+    && $v6PasswordOnlyDecision['attended_reason_codes'] === ['attended_click_approval_disabled']
+    && $v6PasswordOnlyDecision['state'] === 'verification_required',
+    'M2-C2 password-only approval blocks attended launch while unattended verification is unaffected');
+$v6UnknownApproval = mp_remote_report_sanitize(rr_v6_report($now - 10, approval: 'unknown'), $id, $now - 5);
+rr_check(mp_remote_access_decision(rr_v6_mac($now, $v6UnknownApproval ?? []), null, null, $now)['attended_reason_codes']
+    === ['attended_approval_unknown'], 'M2-C3 an unobserved approval mode never allows attended launch');
+$v6NoExtension = rr_v6_mac($now, $stored);
+rr_check(mp_remote_access_decision($v6NoExtension, null, null, $now)['attended_reason_codes']
+    === ['attended_approval_unknown'], 'M2-C4 a report without the option facts never allows attended launch');
+$v5Attended = mp_remote_access_decision($mac, null, null, $now);
+rr_check(!$v5Attended['attended_launch_allowed'] && $v5Attended['attended_reason_codes'] === ['attended_capability_missing']
+    && !$v5Attended['credential_managed'],
+    'M2-C5 an earlier Mac build is neither attended-capable nor credential-managed');
+$v6Forged = rr_v6_mac($now, $v6Stored, true, '0.5.9');
+$v6ForgedDecision = mp_remote_access_decision($v6Forged, null, null, $now);
+rr_check(!$v6ForgedDecision['attended_launch_allowed'] && !$v6ForgedDecision['credential_managed']
+    && $v6ForgedDecision['attended_reason_codes'] === ['attended_capability_missing'],
+    'M2-C6 0.6.0 capabilities advertised by an older version are not honored');
+$v6Offline = rr_v6_mac($now, $v6Stored); $v6Offline['last_seen_at'] = gmdate('Y-m-d H:i:s', $now - 1000);
+$v6OfflineDecision = mp_remote_access_decision($v6Offline, null, null, $now);
+rr_check(!$v6OfflineDecision['attended_launch_allowed']
+    && in_array('agent_offline', $v6OfflineDecision['attended_reason_codes'], true),
+    'M2-C7 attended launch needs every shared endpoint fact, including presence');
+$v6NoSession = rr_v6_report($now - 10);
+$v6NoSession['runtime']['session_server'] = 'not_running';
+$v6NoSessionDecision = mp_remote_access_decision(
+    rr_v6_mac($now, mp_remote_report_sanitize($v6NoSession, $id, $now - 5) ?? []), null, null, $now);
+rr_check(!$v6NoSessionDecision['attended_launch_allowed']
+    && in_array('session_server_not_running', $v6NoSessionDecision['attended_reason_codes'], true),
+    'M2-C8 attended launch is refused while the user-session server is down');
+$windowsAttended = mp_remote_access_decision(rr_windows($now), null, null, $now);
+rr_check(!$windowsAttended['attended_launch_allowed'] && !$windowsAttended['credential_managed'],
+    'M2-C9 Windows keeps its existing direct flow with no attended Mac path');
+
+rr_check(MP_REMOTE_RECEIPT_TTL_SECONDS === 30 * 86400
+    && mp_remote_receipt_ttl_from_hours(null) === 30 * 86400
+    && mp_remote_receipt_ttl_from_hours(24) === 86400
+    && mp_remote_receipt_ttl_from_hours(720) === 30 * 86400
+    && mp_remote_receipt_ttl_from_hours(721) === 30 * 86400
+    && mp_remote_receipt_ttl_from_hours(0) === 30 * 86400
+    && mp_remote_receipt_ttl_from_hours('24') === 30 * 86400,
+    'M2-D1 verification lasts 30 days by default; configuration may only shorten it to whole hours');
+$dayOld = rr_receipt($now - 86400 - 60, $authorizationGeneration);
+rr_check(mp_remote_access_decision($mac, $dayOld, null, $now)['state'] === 'ready',
+    'M2-D2 a matching success older than one day remains valid inside the 30-day window');
+$monthOld = rr_receipt($now - 30 * 86400 - 60, $authorizationGeneration);
+rr_check(mp_remote_access_decision($mac, $monthOld, null, $now)['reason_codes'] === ['verification_receipt_stale'],
+    'M2-D3 a success older than 30 days expires');
+
+$validPassword = str_repeat('Ab3', 10);
+$heartbeatStatus = ['installed' => true, 'remote' => rr_v6_report($now - 10)];
+rr_check(mp_remote_mac_heartbeat_credential($v6Mac, $validPassword, $heartbeatStatus, $id, $now) === $validPassword,
+    'M2-E1 a managed Mac delivers its generated credential beside a same-heartbeat agent_managed fact');
+$operatorStatus = ['remote' => rr_v6_report($now - 10, 'configured_unbound')];
+rr_check(mp_remote_mac_heartbeat_credential($v6Mac, $validPassword, $operatorStatus, $id, $now) === ''
+    && mp_remote_mac_heartbeat_credential($v6Mac, $validPassword, ['installed' => true], $id, $now) === ''
+    && mp_remote_mac_heartbeat_credential($v6Mac, $validPassword, null, $id, $now) === ''
+    && mp_remote_mac_heartbeat_credential($v6Mac, 'short1', $heartbeatStatus, $id, $now) === ''
+    && mp_remote_mac_heartbeat_credential($v6Mac, str_repeat('a', 30) . '!', $heartbeatStatus, $id, $now) === ''
+    && mp_remote_mac_heartbeat_credential($mac, $validPassword, $heartbeatStatus, $id, $now) === ''
+    && mp_remote_mac_heartbeat_credential($v6Mac, $validPassword, $heartbeatStatus, '', $now) === '',
+    'M2-E2 every other Mac credential report is discarded');
+rr_check(mp_remote_mac_credential_digest('') === ''
+    && mp_remote_mac_credential_digest($validPassword)
+        === hash('sha256', "milepost.macos.rustdesk.credential.v1\0" . $validPassword)
+    && mp_remote_mac_credential_digest($validPassword) !== hash('sha256', $validPassword),
+    'M2-E3 the acknowledgement digest is domain separated and empty when nothing is stored');
+$credentialRoot = json_decode(mp_remote_status_sanitize([
+    'credential_status' => 'failed', 'credential_detail' => 'rustdesk_refused', 'credential_at' => '2026-10-18T10:00:00Z',
+], $id, $now), true);
+$inventedCredentialRoot = json_decode(mp_remote_status_sanitize([
+    'credential_status' => 'secret-value', 'credential_detail' => 'raw output',
+], $id, $now), true);
+rr_check(($credentialRoot['credential_status'] ?? '') === 'failed'
+    && ($credentialRoot['credential_detail'] ?? '') === 'rustdesk_refused'
+    && ($inventedCredentialRoot['credential_status'] ?? null) === ''
+    && ($inventedCredentialRoot['credential_detail'] ?? null) === '',
+    'M2-E4 credential outcomes are fixed tokens; anything else is stored empty');
+rr_check(mp_remote_mac_setup_hints(['provision_status' => 'error', 'provision_detail' => 'global_agent_conflict']) !== []
+    && mp_remote_mac_setup_hints(['provision_status' => 'error', 'provision_detail' => 'DO_NOT_RENDER']) === []
+    && mp_remote_mac_setup_hints(['provision_status' => 'ok', 'provision_detail' => 'local_prerequisites_applied']) === []
+    && mp_remote_mac_setup_hints(['credential_status' => 'failed', 'credential_detail' => 'rustdesk_refused']) !== []
+    && mp_remote_mac_setup_hints(null) === [],
+    'M2-E5 Mac setup hints render only for fixed failure tokens');
 
 echo "\n" . ($fails === 0 ? "REMOTE READINESS TESTS PASSED" : "REMOTE READINESS TESTS FAILED")
     . " ($passes pass, $fails fail)\n";

@@ -50,7 +50,7 @@ test('the hermetic capability suite passes', (t) => {
   assert.match(stdout, /PHASE 6 R3 CAPABILITY TESTS PASSED/, stdout);
 });
 
-test('the registry is the closed universe: 37 rows, one planned zero-support row, exactly 27 recorded minimums', () => {
+test('the registry is the closed universe: 40 rows, one planned zero-support row, exactly 30 recorded minimums', () => {
   const rows = LIB.match(/=> \['label' =>/g) || [];
   // 6.1b b1: count moved 14 -> 15 (sensor_rw_canary); b2 moved its min null -> 1.12.0.
   // 6.2b: count moved 15 -> 16 (sensor_usb_storage); min moved 5 -> 6 (1.15.0 recorded).
@@ -63,7 +63,9 @@ test('the registry is the closed universe: 37 rows, one planned zero-support row
   // Bitdefender 2D adds bitdefender_install (25 -> 26), min 15 -> 16 (1.25.0 = the first build
   // shipping the compiled installer, docs/PHASE_6_1F_BITDEFENDER_PHASE_2D_DEPLOYMENT.md). It is a
   // dedicated capability precisely so no generic execution capability can satisfy the job.
-  assert.equal(rows.length, 37, `registry must hold exactly 37 capability rows (found ${rows.length})`);
+  // Mac 0.6.0 adds managed credential, attended Remote In, and Westy Companion pairing (37 -> 40),
+  // min 27 -> 30, each Mac-only at 0.6.0 so no Windows or Linux job can inherit them.
+  assert.equal(rows.length, 40, `registry must hold exactly 40 capability rows (found ${rows.length})`);
   assert.match(LIB, /'sensor_script_signals' => \['label' => '[^']*\(6\.1, planned\)'/,
     'the planned Phase 6.1 sensor row must ship in the registry (the zero-support honesty proof)');
   assert.match(LIB, /'snmp_collector'\s+=> \['label' => '[^']*\(7\.3\)'[^\n]*'min_version' => '1\.17\.0'/,
@@ -82,7 +84,11 @@ test('the registry is the closed universe: 37 rows, one planned zero-support row
   assert.match(LIB, /'action_host_isolate' => \['label' => '[^']*\(6\.1c\)'/,
     'the 6.1c governed-isolation row must ship in the registry');
   const mins = LIB.match(/'min_version' => '[^']+'/g) || [];
-  assert.equal(mins.length, 27, `exactly the twenty-seven code-documented minimums may be recorded (found ${mins.length})`);
+  assert.equal(mins.length, 30, `exactly the thirty code-documented minimums may be recorded (found ${mins.length})`);
+  for (const key of ['macos_rustdesk_managed_credential', 'macos_rustdesk_attended', 'macos_westy_companion']) {
+    assert.match(LIB, new RegExp(`'${key}' => \\[[^\\n]*'platforms' => \\['macos'\\][^\\n]*'min_version' => '0\\.6\\.0'`),
+      `${key} is a Mac-only 0.6.0 capability`);
+  }
   assert.match(LIB, /'terminal' => \['label' => '[^']*\(6\.4\)', 'platforms' => \['windows'\], 'min_version' => '1\.24\.0'\]/,
     'the 6.4 terminal row records its 1.24.0 minimum (= the first build shipping TerminalManager), Windows-only');
   assert.match(LIB, /'rustdesk_remote_in'\s+=> \[[^\n]*'min_version' => '1\.6\.0'/,
@@ -185,12 +191,12 @@ test('the Windows agent advertises a compile-time constant set and the harness p
   assert.match(HARNESS, /!caps\.Contains\("sensor_script_signals"\)/, 'the harness must pin the honesty exclusion');
 });
 
-test('the Mac 0.5.0 agent advertises health independently of its remote-readiness surface', () => {
-  assert.match(MACPORTAL, /var advertisedCapabilities = \[\]string\{"heartbeat_presence", "inventory", "macos_rustdesk_remote_in", "macos_host_health"\}/,
+test('the Mac 0.6.0 agent advertises health independently of its remote-readiness surface', () => {
+  assert.match(MACPORTAL, /var advertisedCapabilities = \[\]string\{"heartbeat_presence", "inventory", "macos_rustdesk_remote_in", "macos_host_health",\s*"macos_rustdesk_managed_credential", "macos_rustdesk_attended"\}/,
     'the Mac advertised set includes health separately from remote readiness');
   assert.match(MACPORTAL, /"capabilities":\s+currentCapabilities\(\),/,
     'the Mac heartbeat body must carry the advertised set');
-  assert.match(MACMAIN, /const agentVersion = "0\.5\.0"/, 'the Mac health build is 0.5.0');
+  assert.match(MACMAIN, /const agentVersion = "0\.6\.0"/, 'the Mac health build is 0.6.0');
   assert.match(MACTEST, /b\["capabilities"\]\.\(\[\]string\)/, 'the Mac test must assert the heartbeat key');
 });
 

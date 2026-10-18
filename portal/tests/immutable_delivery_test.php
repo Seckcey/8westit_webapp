@@ -419,6 +419,32 @@ foreach ([
 }
 t('Mac installer renderer rejects unsafe URL, ticket, and digest inputs', $macRejectsUnsafe);
 
+/* Westy Companion for Mac is bundled only behind its own exact digest pin. */
+$companionSha = str_repeat('c', 64);
+$withCompanion = mp_mac_installer_script('https://portal.example/milepost', $macTicket, $macArmSha, $macAMD64Sha, '', $companionSha);
+t('Mac installer pins the bundled companion digest when configured',
+    strpos($withCompanion, 'EXPECTED_COMPANION_SHA="' . $companionSha . '"') !== false
+    && strpos($withCompanion, '__MP_') === false);
+t('Mac installer leaves the companion out by default',
+    strpos($macScript, 'EXPECTED_COMPANION_SHA=""') !== false);
+t('Mac installer installs the companion only after the agent is committed',
+    strpos($withCompanion, 'SUCCESS=1') < strpos($withCompanion, 'install_westy_companion "$TMP/westy-companion.zip"'));
+$companionRejectsUnsafe = true;
+foreach ([strtoupper($companionSha), str_repeat('c', 63), $companionSha . "\n", 'x'] as $unsafeCompanion) {
+    try {
+        mp_mac_installer_script('https://portal.example', $macTicket, $macArmSha, $macAMD64Sha, '', $unsafeCompanion);
+        $companionRejectsUnsafe = false;
+    } catch (InvalidArgumentException $e) {
+        // Expected: only an exact lowercase SHA-256 may enter root-run text.
+    }
+}
+t('Mac installer renderer rejects a malformed companion digest', $companionRejectsUnsafe);
+t('Companion digest config accepts canonical SHA-256 only',
+    mp_mac_companion_sha256(['companion_sha256' => strtoupper($companionSha)]) === $companionSha
+    && mp_mac_companion_sha256(['companion_sha256' => '']) === null
+    && mp_mac_companion_sha256(['companion_sha256' => 'bad']) === null
+    && mp_mac_companion_sha256([]) === null);
+
 $threwMeta = false;
 try { id_render_bootstrap_cmd($realPs1, 'https://h/a&b', $ticket); } catch (Throwable $e) { $threwMeta = true; }
 t('CMD rendering refuses a portal URL with CMD metacharacters', $threwMeta);

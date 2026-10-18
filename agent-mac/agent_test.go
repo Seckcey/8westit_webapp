@@ -64,9 +64,10 @@ func TestHeartbeatBodyCarriesRustDesk(t *testing.T) {
 	// The heartbeat advertises the installed native job journal and telemetry loops. Platform-specific
 	// command and privilege capabilities are added only when their local prerequisites are present.
 	caps, ok := b["capabilities"].([]string)
-	if !ok || len(caps) < 6 || caps[0] != "heartbeat_presence" || caps[1] != "inventory" ||
+	if !ok || len(caps) < 8 || caps[0] != "heartbeat_presence" || caps[1] != "inventory" ||
 		caps[2] != "macos_rustdesk_remote_in" || caps[3] != "macos_host_health" ||
-		caps[4] != "native_jobs_macos" || caps[5] != "native_telemetry_macos" {
+		caps[4] != "macos_rustdesk_managed_credential" || caps[5] != "macos_rustdesk_attended" ||
+		caps[6] != "native_jobs_macos" || caps[7] != "native_telemetry_macos" {
 		t.Fatalf("capabilities wrong: %+v", b["capabilities"])
 	}
 	for _, c := range caps {
@@ -82,8 +83,8 @@ func TestHeartbeatBodyCarriesRustDesk(t *testing.T) {
 }
 
 func TestMacOSHostHealthReleaseVersion(t *testing.T) {
-	if agentVersion != "0.5.0" {
-		t.Fatalf("native macOS operations require agent 0.5.0, got %q", agentVersion)
+	if agentVersion != "0.6.0" {
+		t.Fatalf("managed Mac Remote In and Westy Companion pairing require agent 0.6.0, got %q", agentVersion)
 	}
 }
 

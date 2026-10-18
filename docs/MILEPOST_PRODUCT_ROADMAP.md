@@ -188,7 +188,20 @@ The operational Bitdefender scope includes customer creation and mapping, packag
 status. Status prose does not live in `CLAUDE.md` (which holds only permanent rules and gates); it lives
 here, with evidence. When a phase's status changes, update this document.
 
-Last revised: 2026-10-16 Pacific.
+Last revised: 2026-10-18 Pacific.
+
+### Mac Remote In M2 and Westy Companion for Mac — implemented in code; not merged or released
+
+Frankie's 2026-10-18 decisions: finish RustDesk for Macs, let the agent set the unattended password
+automatically, keep a successful unattended test valid until the Mac's setup changes for up to 30 days,
+and bundle a chat-and-remote-setup Westy Companion with the Mac agent. The Mac agent 0.6.0 code, portal
+policy, chat-only Mac pairing, companion app and installer bundling are on branch
+`claude/vigilant-albattani-ujtmbz` with unit, database and repository tests; Safeharbor's Mac guidance is
+on its branch of the same name. Nothing is merged, signed, published or deployed, and no Mac runs this
+code yet. Remaining before customer use: merge and protected portal release, signed and notarized 0.6.0
+agent and companion builds, a companion step in the protected Mac release pipeline, physical-Mac lab
+evidence, and Frankie's client-by-client rollout approval. Details:
+[Remote In M2](MACOS_REMOTE_IN_M2.md) and [Westy Companion for Mac](MACOS_WESTY_COMPANION.md).
 
 ### October 7 pre-marketing work
 

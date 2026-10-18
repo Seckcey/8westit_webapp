@@ -1,0 +1,82 @@
+# Westy Companion for Mac 0.1
+
+**Status (2026-10-18): implemented in code on branch `claude/vigilant-albattani-ujtmbz`. The core is
+unit-tested on Linux; the macOS app compiles and is tested in CI's native macOS job. Not merged,
+signed, notarized, released, deployed, or used on a physical Mac.** Bundling is off until an operator
+pins a reviewed zip; no Mac receives the companion before then.
+
+Westy Companion for Mac is a menu-bar app installed with the Milepost agent. Version 0.1 does two
+things: **chat with Westy** (the Safeharbor workspace for this Mac) and **remote support setup**
+(RustDesk ID plus the Apple steps the person must complete). It does not see the screen, move the
+mouse, type, or run commands. Those Westy computer tools remain Windows-only.
+
+## How it fits together
+
+| Part | Role |
+|---|---|
+| `/Applications/Westy Companion.app` | Menu-bar app (`com.8westit.westy-companion`, `LSUIElement`), macOS 12+, universal. |
+| `/Library/LaunchAgents/com.8westit.westy-companion.plist` | Starts it in each GUI (`Aqua`) login session. The person can quit it; it returns at the next login. |
+| Agent 0.6.0 broker, `/var/run/com.8westit.agent/westy.sock` | Root agent's local socket. Mints pairings and reports RustDesk setup facts. |
+| `POST /api/desktop_pair.php` | Agent-authenticated pairing (existing `westy-desktop-v1` contract, Mac identity). |
+| `POST /api/desktop_native.php` | The companion's presence (`connection`) with its per-pairing capability. |
+| Safeharbor `/portal/desktop.php?pair=…` | The chat workspace inside the app window. Sign-in happens in the person's own browser. |
+
+### Pairing and identity
+
+- The companion never holds the agent bearer token. It asks the root agent over the Unix socket.
+- The agent reads the caller's identity from the kernel, not from the request: `LOCAL_PEERCRED` (captured
+  at connect) gives the UID and `LOCAL_PEERTOKEN` the audit session. Both must name the current console
+  user, on connect, after the request arrives, and again before the reply is written.
+- The portal records the pairing as `macos-uid-<uid>` / `macos-session-<asid>-uid-<uid>` so it can never
+  be read as a Windows SID. Re-pairing from the same login replaces the earlier pairing.
+- The companion trusts the socket only when its directory and the socket are root-owned, and checks that
+  the listener's own `LOCAL_PEERCRED` is root.
+- There is no code-signature check of the companion process (the agent is built without cgo). That is
+  acceptable only because a Mac pairing carries no execution authority. Any future Mac computer tool
+  must add a signed-peer check first.
+
+### Chat-only on the portal
+
+For a Mac agent, Milepost admits a pairing only for a stable 0.6.0+ build advertising
+`macos_westy_companion`, and only these operations: native `connection`, and Safeharbor `bind`, `state`,
+`renew` and `stop`. Every other native operation and every screen, control, shell and terminal action is
+refused (`unsupported_platform` or `device_unavailable`), and no task, action or execution row can be
+created. Losing eligibility (downgrade, reassignment) ends presence and state too. Safeharbor's Westy
+instructions tell the model not to call Windows-only tools on a Mac.
+
+### The chat window
+
+A WKWebView locked to the exact Safeharbor origin from the pairing: no native script bridge, no
+downloads, camera or microphone, no subframe or script-opened navigation. A link the person clicks to
+another site, including 8 West ID sign-in, opens in their default browser. The Safeharbor session is kept
+in the app's own website data so the person stays signed in between launches.
+
+## Build, sign and bundle
+
+1. **Unsigned build (any Mac with Xcode tools):** `agent-mac/companion/build-app.sh <new-dir>` builds a
+   universal app and generates its icon from `agent/WestyDesktop/Branding/westy-1.png`.
+2. **Release (controlled signing Mac):** `tools/mac-release/build-companion.sh <commit> <new-dir>
+   "Developer ID Application: 8 West Ventures, LLC (TEAMID)" <notarytool-profile>` builds from the reviewed
+   commit, signs with the hardened runtime, notarizes, staples, and writes `westy-companion.zip` plus
+   `westy-companion-release.json`. Keep `notarization-receipt.private.json` private.
+3. **Bundle:** place `westy-companion.zip` in the portal's `installers/mac/` and set
+   `mac_agent.companion_sha256` to its digest. The hosted installer then downloads it with the install
+   ticket, verifies the digest, bundle identity and version, `codesign --verify --strict --deep` and
+   Gatekeeper, copies it to `/Applications`, installs the LaunchAgent, and starts it for the console user.
+   A companion failure never rolls back or blocks the agent.
+4. **Manual or MDM:** `sudo agent-mac/companion/install-companion.sh --zip <zip> --sha256 <digest>` runs
+   the identical routine.
+
+The protected Mac release pipeline does not yet stage or publish the companion zip or its pin; adding it
+is a follow-up. Until then, placing the zip and pin is a separate operator step that Frankie approves.
+
+## Uninstall
+
+`agent-mac/uninstall.sh` stops the companion, removes the LaunchAgent, removes the app only when its
+bundle ID matches, and removes the socket directory.
+
+## Not done yet
+
+- Signing, notarization, release-pipeline staging and a first install on a physical Mac.
+- Verifying on real macOS 12-15 that the socket identity check, sign-in handoff and presence behave as
+  the tests expect.

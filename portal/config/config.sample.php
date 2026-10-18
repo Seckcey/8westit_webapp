@@ -73,6 +73,14 @@ return [
         // Generate with: shasum -a 256 milepost-agent-arm64 (and milepost-agent-amd64).
         'sha256_arm64'   => '',
         'sha256_amd64'   => '',
+        // OPTIONAL Westy Companion zip pin; empty = agent only (docs/MACOS_WESTY_COMPANION.md).
+        'companion_sha256' => '',
+    ],
+
+    // Mac Remote In verification lifetime. A successful unattended test keeps a Mac enabled until its
+    // remote setup changes, for at most 30 days (720 hours). Set 1-720 to shorten it (24 = one day).
+    'remote_access' => [
+        'mac_verification_max_age_hours' => 720,
     ],
 
     // HARD KILL-SWITCH — DEFAULT OFF. Linux L1 provides heartbeat, bounded inventory, and read-only

@@ -8,8 +8,10 @@
  * Returns: { ok, pending_jobs }
  *
  * rustdesk_pass semantics (reliability fix): the Windows agent sends it only after a
- * verified apply, while macOS M1 ignores this untrusted field and uses the protected
- * portal-admin workflow. The CASE guard below keeps the stored value — so a failed
+ * verified apply. macOS ignores this untrusted field (the protected portal-admin workflow owns
+ * the credential) except for a Mac 0.6.0 managed-credential build, whose generated value is
+ * accepted only beside a same-heartbeat agent_managed readiness fact and acknowledged with a
+ * one-way digest (rustdesk_credential.digest). The CASE guard below keeps the stored value — so a failed
  * provisioning can never overwrite a working credential. A server-owned boolean in
  * the sanitized status records whether THIS heartbeat supplied a verified credential;
  * historical storage is never accepted as current-heartbeat proof. rustdesk_version /
@@ -63,10 +65,12 @@ $rdPass   = mb_substr(trim((string)($in['rustdesk_pass'] ?? '')), 0, 128);
 $rdVer    = mb_substr(trim((string)($in['rustdesk_version'] ?? '')), 0, 32);
 $publicIp = client_ip(); // trust the connection's source IP, not the body
 
-// Mac credentials enter only through remote.php's locked, CSRF-protected admin workflow.
-// The heartbeat payload is untrusted; accepting a Mac password here could silently replace a
-// verified credential while leaving its success receipt valid. Windows keeps its legacy path.
-if (mp_agent_platform($agent) === 'macos') $rdPass = '';
+// Mac credentials enter only through remote.php's locked, CSRF-protected admin workflow, or through
+// the exact Mac 0.6.0 managed-credential contract evaluated below with this heartbeat's own
+// readiness report. Every other Mac value is discarded here. Windows keeps its legacy path.
+$macHeartbeat = mp_agent_platform($agent) === 'macos';
+$macReportedPass = $macHeartbeat ? $rdPass : '';
+if ($macHeartbeat) $rdPass = '';
 
 // Agent capability advertisement (Phase 6 readiness R3): whitelist-sanitize against the known
 // registry and re-encode canonically (unknown/invented keys never reach storage). '' = not
@@ -112,6 +116,20 @@ if ($rdId !== ''
 // server-owned non-ready receipt. That prevents an old ready=true receipt from remaining launchable
 // while this same endpoint advances last_seen with a blank/missing current credential.
 require_once __DIR__ . '/../../lib/remote_readiness.php';
+$heartbeatReceivedAt = time();
+// Judge Mac 0.6.0 capability from this heartbeat's own version/capability report: that is the
+// build which generated and applied the credential now being delivered.
+$macManagedSnapshot = $agent;
+$macManagedSnapshot['agent_version'] = $ver;
+if ($capJson !== '') $macManagedSnapshot['capabilities_json'] = $capJson;
+$macManagedCredential = $macHeartbeat && mp_remote_mac_credential_managed($macManagedSnapshot);
+if ($macManagedCredential) {
+    $rdPass = mp_remote_mac_heartbeat_credential($macManagedSnapshot, $macReportedPass,
+        $in['rustdesk_status'] ?? null, $rdId, $heartbeatReceivedAt);
+}
+$macReportedPass = '';
+// Set only by the committed write below; null means no ack may be sent for this heartbeat.
+$macStoredCredential = null;
 $rdStatus = '';
 $rdStatusReported = array_key_exists('rustdesk_status', $in);
 $windowsV3Heartbeat = mp_agent_platform($agent) === 'windows'
@@ -121,7 +139,7 @@ if ($rdStatusReported || $windowsV3Heartbeat) {
     $rdStatus = mp_remote_status_sanitize(
         $rdStatusReported ? $in['rustdesk_status'] : [],
         $rdId,
-        time(),
+        $heartbeatReceivedAt,
         $rdPass !== ''
     );
 }
@@ -136,17 +154,21 @@ try {
         $heartbeatTenantId,
         static function (PDO $transactionPdo) use (
             $agent, $heartbeatTenantId, $lastUser, $publicIp, $localIp, $ver,
-            $rdId, $rdPass, $rdVer, $rdStatus, $capJson, $iso, $isoEvent
+            $rdId, $rdPass, $rdVer, $rdStatus, $capJson, $iso, $isoEvent, $macManagedCredential,
+            &$macStoredCredential
         ): void {
+            // The same locked ownership read supplies the prior stored credential (Mac 0.6.0 rotation audit).
             $owner = $transactionPdo->prepare(
-                'SELECT id FROM agents
+                'SELECT id, rustdesk_pass FROM agents
                   WHERE id = ? AND tenant_id = ? AND is_archived = 0 AND auth_token_hash = ? FOR UPDATE'
             );
+            $ownerRow = false;
             if (!$owner instanceof PDOStatement
                 || $owner->execute([(int)$agent['id'], $heartbeatTenantId, (string)$agent['auth_token_hash']]) !== true
-                || $owner->fetchColumn() === false) {
+                || ($ownerRow = $owner->fetch(PDO::FETCH_ASSOC)) === false) {
                 throw new TenantLifecycleInvalid('heartbeat agent ownership changed');
             }
+            $priorMacCredential = (string)($ownerRow['rustdesk_pass'] ?? '');
 
             try {
                 $stmt = $transactionPdo->prepare(
@@ -181,6 +203,17 @@ try {
                     $lastUser, $publicIp, $localIp, $ver, $rdId, $rdId, $rdPass, $rdPass,
                     (int)$agent['id'], $heartbeatTenantId,
                 ]);
+            }
+
+            if ($macManagedCredential) {
+                // The CASE guard above keeps the prior value when no credential was accepted.
+                $macStoredCredential = $rdPass !== '' ? $rdPass : $priorMacCredential;
+                if ($rdPass !== '' && !hash_equals($priorMacCredential, $rdPass)) {
+                    // Fixed, value-free detail. remote.php refuses to record a test result that
+                    // predates this rotation, and the new storage changes the endpoint generation.
+                    audit(null, (int)$agent['id'], 'remote_credential_rotated',
+                        'provider=rustdesk mode=unattended_user source=agent');
+                }
             }
 
             // Keep the event under the same ownership lock. Otherwise a heartbeat admitted just
@@ -236,6 +269,13 @@ $resp['rustdesk'] = [
     'relay_host' => $rd['relay_host'] ?? '',
     'relay_key'  => $rd['relay_key'] ?? '',
 ];
+// Mac 0.6.0 compares this one-way digest with the password it applied. A match lets it forget its
+// in-memory copy; '' or a different digest makes it rotate to a fresh password. The value itself
+// is never echoed. Older agents and other platforms never receive this key.
+if ($macManagedCredential && is_string($macStoredCredential)) {
+    $resp['rustdesk_credential'] = ['digest' => mp_remote_mac_credential_digest($macStoredCredential)];
+}
+$macStoredCredential = null;
 // Advertise the real-time WS endpoint so already-fielded agents can upgrade without an MSI
 // change. Old agents ignore this unknown key (spec §7.1).
 $ws = rt_agent_ws_url();

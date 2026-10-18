@@ -39,7 +39,8 @@ const MP_EVENT_JOB_SEV = ['error' => 'critical', 'expired' => 'critical', 'done'
 /** The ONLY audit_log actions that surface on the timeline (each safe-formatted, never raw detail). */
 const MP_EVENT_AUDIT_KEEP = [
     'update_agent_version', 'archive', 'remote_open', 'remote_test_launch',
-    'remote_credential_recorded', 'remote_credential_replaced', 'remote_verification_receipt',
+    'remote_credential_recorded', 'remote_credential_replaced', 'remote_credential_rotated',
+    'remote_credential_reset', 'remote_verification_receipt',
     'enroll', 'agent_update', 'tool_action_denied',
 ];
 
@@ -177,6 +178,10 @@ function mp_event_from_audit(array $r): array
             break;
         case 'remote_open':
             $title = 'Remote session opened'; $icon = 'remote';   // RustDesk id intentionally masked
+            if (preg_match('/(?:^| )mode=attended_user(?: |$)/', $raw) === 1) {
+                $title = 'Attended remote session opened';
+                $detail = 'The person at the computer had to accept in RustDesk.';
+            }
             break;
         case 'remote_test_launch':
             $title = 'Remote verification test opened'; $icon = 'remote';
@@ -186,6 +191,14 @@ function mp_event_from_audit(array $r): array
             break;
         case 'remote_credential_replaced':
             $title = 'Remote credential replaced'; $icon = 'remote';
+            break;
+        case 'remote_credential_rotated':
+            $title = 'Unattended password set automatically'; $icon = 'remote';
+            $detail = 'A new controlled test is required.';
+            break;
+        case 'remote_credential_reset':
+            $title = 'Unattended password reset'; $icon = 'remote'; $sev = 'warning';
+            $detail = 'The computer sets and reports a new one.';
             break;
         case 'remote_verification_receipt':
             $icon = 'remote';
