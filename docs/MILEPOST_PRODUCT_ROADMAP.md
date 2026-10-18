@@ -190,17 +190,24 @@ here, with evidence. When a phase's status changes, update this document.
 
 Last revised: 2026-10-18 Pacific.
 
-### Mac Remote In M2 and Westy Companion for Mac — implemented in code; not merged or released
+### Mac Remote In M2 and Westy Companion for Mac — merged; not deployed or released
 
 Frankie's 2026-10-18 decisions: finish RustDesk for Macs, let the agent set the unattended password
 automatically, keep a successful unattended test valid until the Mac's setup changes for up to 30 days,
-and bundle a chat-and-remote-setup Westy Companion with the Mac agent. The Mac agent 0.6.0 code, portal
-policy, chat-only Mac pairing, companion app and installer bundling are on branch
-`claude/vigilant-albattani-ujtmbz` with unit, database and repository tests; Safeharbor's Mac guidance is
-on its branch of the same name. Nothing is merged, signed, published or deployed, and no Mac runs this
-code yet. Remaining before customer use: merge and protected portal release, signed and notarized 0.6.0
-agent and companion builds published through the protected Mac release tools, physical-Mac lab
-evidence, and Frankie's client-by-client rollout approval. Details:
+and bundle a chat-and-remote-setup Westy Companion with the Mac agent. With Frankie's approval the Mac
+agent 0.6.0 code, portal policy, chat-only Mac pairing, companion app, installer bundling and companion
+release tooling merged to `main` on 2026-10-18 as `43b502d81271b2974c25becfb88872edecc27503`
+([PR #728](https://github.com/Seckcey/8westit_webapp/pull/728)). On head `249e5f6` the PR run
+[39116720670](https://github.com/Seckcey/8westit_webapp/actions/runs/39116720670) and a full manual run
+[39116722356](https://github.com/Seckcey/8westit_webapp/actions/runs/39116722356) passed, including the
+native macOS job that builds and tests Westy Companion, and push-to-`main` CI
+[39119817883](https://github.com/Seckcey/8westit_webapp/actions/runs/39119817883) passed on the merge commit.
+Safeharbor's Mac guidance merged as `53c9fbb` ([Seckcey/8_west_helpdesk#242](https://github.com/Seckcey/8_west_helpdesk/pull/242)).
+Nothing is deployed: no protected portal release ran, Safeharbor is not deployed, nothing is signed or
+published, and no Mac runs this code. Remaining before customer use: a protected portal release and a
+Safeharbor deployment, signed and notarized 0.6.0 agent and companion builds published through the
+protected Mac release tools, physical-Mac lab evidence, and Frankie's client-by-client rollout
+approval. Details:
 [Remote In M2](MACOS_REMOTE_IN_M2.md) and [Westy Companion for Mac](MACOS_WESTY_COMPANION.md).
 
 ### October 7 pre-marketing work

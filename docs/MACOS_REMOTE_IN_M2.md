@@ -1,7 +1,8 @@
 # macOS Remote In M2 — managed password, attended connections, 30-day verification
 
-**Status (2026-10-18): implemented in code on branch `claude/vigilant-albattani-ujtmbz` with unit,
-database and repository tests. Not merged, released, deployed, or verified on a physical Mac.** No
+**Status (2026-10-18): merged to `main` as `43b502d`
+([PR #728](https://github.com/Seckcey/8westit_webapp/pull/728)) after green CI. Not deployed to
+production, not released for any Mac, and not verified on a physical Mac.** No
 database migration is added. The Mac agent must still be built, signed, notarized and published as
 0.6.0 through [`tools/mac-release/`](../tools/mac-release/) before any Mac runs this code, and rolling it
 to a client still needs Frankie's client-by-client approval.

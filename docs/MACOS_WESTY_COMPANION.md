@@ -1,8 +1,9 @@
 # Westy Companion for Mac 0.1
 
-**Status (2026-10-18): implemented in code on branch `claude/vigilant-albattani-ujtmbz`. The core is
-unit-tested on Linux; the macOS app compiles and is tested in CI's native macOS job. Not merged,
-signed, notarized, released, deployed, or used on a physical Mac.** Bundling is off until a reviewed zip
+**Status (2026-10-18): merged to `main` as `43b502d`
+([PR #728](https://github.com/Seckcey/8westit_webapp/pull/728)); CI's native macOS job builds the
+universal app and runs its tests. Not signed, notarized, released, deployed, or used on a physical
+Mac.** Bundling is off until a reviewed zip
 is published through the protected Mac release tools; no Mac receives the companion before then.
 
 Westy Companion for Mac is a menu-bar app installed with the Milepost agent. Version 0.1 does two
