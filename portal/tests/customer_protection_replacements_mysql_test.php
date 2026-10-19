@@ -1,5 +1,5 @@
 <?php
-/** Real MySQL original-unit replacement relationships (legacy history): the protected applier, retained rows, their read-back and an independent connection. */
+/** Real MySQL original-unit replacement relationships (legacy history): the plain-SQL migration, retained rows, their read-back and an independent connection. */
 declare(strict_types=1);
 define('WESTY_QUEUE_TEST_BOOTSTRAP',true);
 require __DIR__.'/repair_execution_mysql_test.php';
@@ -10,42 +10,17 @@ $p->exec('CREATE TABLE managed_customer_identity_bindings (tenant_id INT UNSIGNE
 $p->prepare('INSERT INTO managed_customer_identity_bindings VALUES(1,?,?)')->execute([$customer,'alpha']);
 $p->exec(file_get_contents(__DIR__.'/../db/migrations/2026-10-02_westy_alert_queue.sql'));
 $p->exec(file_get_contents(__DIR__.'/../db/migrations/2026-09-11_bitdefender_deployments.sql'));
-require_once __DIR__.'/../../tools/deploy/customer_protection_replacements_migration_contract.php';
-cso_apply_statements($p,$schema,cso_split_statements(cso_exec_section(file_get_contents(__DIR__.'/../db/migrations/2026-10-03_customer_security_orders.sql'))));
+require_once __DIR__.'/sql_file.php';
+mp_test_execute_sql_file($p,mp_test_migration('2026-10-03_customer_security_orders.sql'));
 $p->exec(file_get_contents(__DIR__.'/../db/migrations/2026-09-14_bitdefender_customer_deployments.sql'));
-cbpm_apply_statements($p,$schema,cso_split_statements(cso_exec_section(file_get_contents(__DIR__.'/../db/migrations/2026-10-15_customer_benefit_protection.sql'))));
-$cprMigration=file_get_contents(__DIR__.'/../db/migrations/2026-10-19_customer_protection_replacements.sql');
-$cprStatements=cso_split_statements(cso_exec_section($cprMigration));
-// The catalog is hand-predicted; this mode measures the actual MySQL 8.0.46 objects for the owner (A110/A113).
-if(getenv('MILEPOST_TEST_EXPORT_REPLACEMENT_CATALOG')==='YES') {
-    foreach($cprStatements as $statement)$p->exec($statement);
-    $catalog=['tables'=>[],'triggers'=>cprm_trigger_signature($p,$schema)];
-    foreach(MP_CPRM_TABLES as $table)$catalog['tables'][$table]=cso_table_signature($p,$schema,$table);
-    file_put_contents('/tmp/customer_protection_replacements_migration_catalog.json',str_replace($schema,'@schema@',json_encode($catalog,JSON_PRETTY_PRINT|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR))."\n");
-    exit(0);
-}
+mp_test_execute_sql_file($p,mp_test_migration('2026-10-15_customer_benefit_protection.sql'));
 
-// 1. The protected migration: exact bytes, pristine S0, partial-DDL refusal, advisory lock, S2, drift.
-check(cprm_payload_errors($cprMigration,true)===[],'protected replacement SQL has its exact bytes and shape');
-check(cprm_migration_snapshot($p,$schema)['recovery_state']==='S0','pristine replacement schema admitted on the exact benefit ledger');
-$p->exec($cprStatements[2]);
-check(cprm_migration_snapshot($p,$schema)['recovery_state']==='DRIFT' && denied(fn()=>cprm_apply_statements($p,$schema,$cprStatements)),
-    'partial replacement DDL refuses automatic resume');
-$p->exec('DROP TABLE customer_protection_replacements');
-check(cprm_migration_lock($p) && !cprm_migration_lock($other),'the replacement migration advisory lock serializes appliers');
-cprm_migration_unlock($p);
-$applied=cprm_apply_statements($p,$schema,$cprStatements);
-check($applied['post']['schema_ok'] && $applied['post']['row_count']===0,'the actual protected applier installs both exact empty objects and five guards');
-check(denied(fn()=>cprm_apply_statements($p,$schema,$cprStatements)),'unreceipted replacement S2 cannot silently replay');
-$retained=null;foreach($cprStatements as $statement)if(str_starts_with($statement,'CREATE TRIGGER cpr_retained '))$retained=$statement;
-$p->exec('DROP TRIGGER cpr_retained');
-$p->exec(str_replace("SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Original-unit replacement relationships are retained'",'SET @cpr_weakened=1',$retained));
-check(cprm_migration_snapshot($p,$schema)['recovery_state']==='DRIFT','a same-name weakened retention guard is drift');
-$p->exec('DROP TRIGGER cpr_retained');$p->exec($retained);
-$p->exec('CREATE TRIGGER cpr_test_extra BEFORE INSERT ON customer_protection_replacement_events FOR EACH ROW SET @cpr_extra=1');
-check(cprm_migration_snapshot($p,$schema)['recovery_state']==='DRIFT','an extra guard on the history is drift');
-$p->exec('DROP TRIGGER cpr_test_extra');
-check(cprm_migration_snapshot($p,$schema)['schema_ok'],'exact replacement schema restored in the disposable fixture');
+// 1. The replacement migration as plain SQL: both empty objects, their five guards and tenant scope.
+mp_test_execute_sql_file($p,mp_test_migration('2026-10-19_customer_protection_replacements.sql'));
+check((int)$p->query('SELECT (SELECT COUNT(*) FROM customer_protection_replacements)+(SELECT COUNT(*) FROM customer_protection_replacement_events)')->fetchColumn()===0,
+    'the replacement migration installs both objects empty');
+$found=$p->query("SELECT trigger_name FROM information_schema.triggers WHERE trigger_schema=DATABASE() AND event_object_table IN ('customer_protection_replacements','customer_protection_replacement_events')")->fetchAll(PDO::FETCH_COLUMN);sort($found);
+check($found===['cpr_immutable','cpr_insert_event','cpr_retained','cpre_append_only','cpre_retained'],'the replacement migration installs exactly its five guards');
 check(in_array('customer_protection_replacements',tenant_scoped_tables(),true) && in_array('customer_protection_replacement_events',tenant_scoped_tables(),true)
     && denied(fn()=>tenant_query($p,'SELECT COUNT(*) FROM customer_protection_replacements',[])),
     'both replacement tables are tenant scoped and an unscoped read is refused at the seam');

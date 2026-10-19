@@ -19,9 +19,7 @@ try{
  $pdo->exec('CREATE TABLE clients(id INT UNSIGNED NOT NULL,tenant_id INT UNSIGNED NOT NULL,PRIMARY KEY(id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin');
  $pdo->exec('CREATE TABLE sites(id INT UNSIGNED NOT NULL,client_id INT UNSIGNED NOT NULL,PRIMARY KEY(id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin');
  $pdo->exec("CREATE TABLE agents(id INT UNSIGNED NOT NULL,tenant_id INT UNSIGNED NOT NULL,client_id INT UNSIGNED NULL,site_id INT UNSIGNED NULL,is_archived TINYINT(1) NOT NULL DEFAULT 0,os_name VARCHAR(128) NOT NULL DEFAULT '',agent_version VARCHAR(32) NOT NULL DEFAULT '',last_seen_at DATETIME NULL,capabilities_json TEXT NULL,PRIMARY KEY(id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin");
- define('MP_SNMP_APPLIER_PURE_TESTS',true);require_once dirname(__DIR__,2).'/tools/deploy/apply_snmp_foundation_migration.php';
- $sql=file_get_contents(dirname(__DIR__).'/db/migrations/2026-08-13_phase7_3_snmp_foundation.sql');if(!is_string($sql))throw new RuntimeException('migration missing');
- $statements=mp_snmp_split_statements(mp_snmp_exec_section(str_replace(["\r\n","\r"],"\n",$sql)));foreach($statements as$statement)$pdo->exec($statement);
+ require_once __DIR__.'/sql_file.php';mp_test_execute_sql_file($pdo,mp_test_migration('2026-08-13_phase7_3_snmp_foundation.sql'));
  if(!@mkdir($root.'/portal/lib',0700,true)||!@mkdir($root.'/portal/config',0700,true))throw new RuntimeException('fixture mkdir failed');$portal=dirname(__DIR__);
  foreach(['bootstrap.php','snmp_foundation.php','tenancy.php','capabilities.php','snmp_collector_contract.php','snmp_polling.php']as$file)if(!@copy($portal.'/lib/'.$file,$root.'/portal/lib/'.$file))throw new RuntimeException("copy failed: $file");
  $master=str_repeat('M',32);$settings=['discovery_enabled'=>true,'polling_enabled'=>true,'allow_v2c'=>false,'max_profile_hosts'=>4096,'collector_lease_sec'=>180,'collector_stale_after_sec'=>180,'credential_master_key_b64'=>base64_encode($master)];

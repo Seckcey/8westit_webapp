@@ -6,10 +6,6 @@ require __DIR__.'/customer_access_fixture.php';
 require $root.'/lib/customer_access_operator.php';
 $before=(int)$p->query('SELECT COUNT(*) FROM customer_device_operations')->fetchColumn();
 ca_install($p);
-if(getenv('MILEPOST_TEST_EXPORT_ACCESS_CATALOG')==='YES'){
-    require __DIR__.'/../../tools/deploy/customer_subject_access_migration_contract.php';
-    file_put_contents('/tmp/customer_subject_access_catalog.json',str_replace($schema,'@schema@',json_encode(csa_actual($p,$schema),JSON_PRETTY_PRINT|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR))."\n");exit;
-}
 check((int)$p->query('SELECT COUNT(*) FROM customer_subject_access')->fetchColumn()===0,'migration grants no customer access');
 check((int)$p->query('SELECT COUNT(*) FROM customer_device_operations WHERE customer_access_json IS NULL')->fetchColumn()===$before,'migration preserves all legacy receipts without inferred membership');
 co_feed();tenant_bind(1);

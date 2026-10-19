@@ -120,8 +120,8 @@ remove a delivered command's uncertainty or roll back shared tenancy mode.
 
 ## Validation
 
-`customer_device_operations_mysql_test.php` runs the real protected migration,
-schema-drift and prior-data preservation checks, signed service HTTP, canonical
+`customer_device_operations_mysql_test.php` runs the real migration SQL, its
+CHECK-guard and prior-data preservation checks, signed service HTTP, canonical
 job insertion, actual agent polling/result handlers and the actual reconciliation
 cron on disposable Coastline MySQL. It covers role/customer substitution, replay,
 exact approval, stale observations, revocation, maintenance/isolation, unknown

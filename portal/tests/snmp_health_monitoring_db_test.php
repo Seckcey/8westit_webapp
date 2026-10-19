@@ -169,8 +169,7 @@ try {
         PRIMARY KEY(id)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin");
 
-    define('MP_SNMP_APPLIER_PURE_TESTS', true);
-    require_once dirname(__DIR__, 2) . '/tools/deploy/apply_snmp_foundation_migration.php';
+    require_once __DIR__ . '/sql_file.php';
     foreach ([
         dirname(__DIR__) . '/db/migrations/2026-08-13_phase7_3_snmp_foundation.sql',
         dirname(__DIR__) . '/db/migrations/2026-08-14_phase7_3_snmp_health_monitoring.sql',
@@ -178,11 +177,7 @@ try {
         dirname(__DIR__) . '/db/migrations/2026-08-14_phase7_3_snmp_network_alerts.sql',
         dirname(__DIR__) . '/db/migrations/2026-08-15_phase7_3_snmp_lldp_topology.sql',
     ] as $migrationPath) {
-        $sql = file_get_contents($migrationPath);
-        if (!is_string($sql)) throw new RuntimeException('SNMP migration fixture is unreadable');
-        $normalized = str_replace(["\r\n", "\r"], "\n", $sql);
-        $statements = mp_snmp_split_statements(mp_snmp_exec_section($normalized));
-        foreach ($statements as $statement) $pdo->exec($statement);
+        mp_test_execute_sql_file($pdo, $migrationPath);
     }
 
     if (!@mkdir($fixtureRoot . '/portal/lib', 0700, true)

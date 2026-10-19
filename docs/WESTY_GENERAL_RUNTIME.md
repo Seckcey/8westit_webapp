@@ -349,7 +349,7 @@ never a desktop session or executor identity. Both the real peer and marker must
 be fresh within 15 seconds, and customer projections require the matching live
 actor pairing. User and SYSTEM capability are independent. Missing, false, stale
 or revoked evidence cannot advertise support; false or an older poll without the
-field deletes the marker. This adds no DDL or migration catalog change.
+field deletes the marker. This adds no DDL or migration.
 
 Queue admission refuses unsupported TTY before creating an action or paid review.
 Prepared review and claim recheck support. At start, the authenticated native

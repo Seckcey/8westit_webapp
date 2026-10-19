@@ -96,8 +96,7 @@ try {
         site_id INT UNSIGNED NULL,is_archived TINYINT(1) NOT NULL DEFAULT 0,
         PRIMARY KEY(id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin");
 
-    define('MP_SNMP_APPLIER_PURE_TESTS', true);
-    require_once dirname(__DIR__, 2) . '/tools/deploy/apply_snmp_foundation_migration.php';
+    require_once __DIR__ . '/sql_file.php';
     foreach ([
         dirname(__DIR__) . '/db/migrations/2026-08-13_phase7_3_snmp_foundation.sql',
         dirname(__DIR__) . '/db/migrations/2026-08-14_phase7_3_snmp_health_monitoring.sql',
@@ -105,11 +104,7 @@ try {
         dirname(__DIR__) . '/db/migrations/2026-08-14_phase7_3_snmp_interfaces.sql',
         dirname(__DIR__) . '/db/migrations/2026-08-15_phase7_3_snmp_lldp_topology.sql',
     ] as $path) {
-        $sql = file_get_contents($path);
-        if (!is_string($sql)) throw new RuntimeException('migration unreadable');
-        foreach (mp_snmp_split_statements(mp_snmp_exec_section(str_replace(["\r\n","\r"], "\n", $sql))) as $statement) {
-            $pdo->exec($statement);
-        }
+        mp_test_execute_sql_file($pdo, $path);
     }
 
     if (!mkdir($tmp . '/portal/lib', 0700, true) || !mkdir($tmp . '/portal/config', 0700, true)) {

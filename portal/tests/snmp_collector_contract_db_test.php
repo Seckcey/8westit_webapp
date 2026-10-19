@@ -40,15 +40,8 @@ try{
         is_archived TINYINT(1) NOT NULL DEFAULT 0,os_name VARCHAR(128) NOT NULL DEFAULT '',last_seen_at DATETIME NULL,
         agent_version VARCHAR(32) NOT NULL DEFAULT '',capabilities_json TEXT NULL,PRIMARY KEY(id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin");
 
-    define('MP_SNMP_APPLIER_PURE_TESTS',true);
-    require_once dirname(__DIR__,2).'/tools/deploy/apply_snmp_foundation_migration.php';
-    $migration=file_get_contents(dirname(__DIR__).'/db/migrations/2026-08-13_phase7_3_snmp_foundation.sql');
-    if(!is_string($migration))throw new RuntimeException('migration unreadable');
-    $statements=mp_snmp_split_statements(mp_snmp_exec_section(str_replace(["\r\n","\r"],"\n",$migration)));
-    snmp_contract_db_t('protected payload parser admits exactly the pinned eight-statement shape',mp_snmp_payload_shape_valid($statements));
-    foreach($statements as $statement)$pdo->exec($statement);
-    $snapshot=mp_snmp_snapshot($pdo,$schema);
-    snmp_contract_db_t('protected verifier accepts the exact six-table post-state',!empty($snapshot['schema_ok'])&&empty($snapshot['drift'])&&(int)$snapshot['row_count']===0);
+    require_once __DIR__.'/sql_file.php';
+    mp_test_execute_sql_file($pdo,mp_test_migration('2026-08-13_phase7_3_snmp_foundation.sql'));
 
     if(!@mkdir($root.'/portal/lib',0700,true)||!@mkdir($root.'/portal/config',0700,true))throw new RuntimeException('fixture mkdir failed');
     $portal=dirname(__DIR__);
@@ -191,9 +184,6 @@ try{
     snmp_contract_db_t('partial success resets retry backoff and restores discovery cadence',
         !snmp_collector_profile_due($pdo,1,100,360,new DateTimeImmutable('2026-08-14 00:35:59',new DateTimeZone('UTC')))
         && snmp_collector_profile_due($pdo,1,100,360,new DateTimeImmutable('2026-08-14 00:36:00',new DateTimeZone('UTC'))));
-
-    $afterRows=mp_snmp_snapshot($pdo,$schema);
-    snmp_contract_db_t('protected verifier accepts exact schema after legitimate runtime rows exist',!empty($afterRows['schema_ok'])&&empty($afterRows['drift']));
 }catch(Throwable$e){fwrite(STDERR,'SNMP collector DB test error: '.$e->getMessage()."\n");$fails++;}
 finally{if(isset($admin)&&$admin instanceof PDO){try{$admin->exec("DROP DATABASE IF EXISTS $quoted");}catch(Throwable$e){$fails++;}}}
 echo "ALL $passes CHECKS PASSED; FAIL=$fails\n";exit($fails===0?0:1);

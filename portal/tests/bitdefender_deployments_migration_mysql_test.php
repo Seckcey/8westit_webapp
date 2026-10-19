@@ -2,23 +2,22 @@
 /**
  * EXECUTED proof of the Bitdefender Phase 2D migration against a real MySQL 8 server.
  *
- * This test exists because of what happened on 2026-09-12: the DB-free verifier, the repo guards,
+ * This test exists because of what happened on 2026-09-12: the DB-free checks, the repo guards,
  * the two-tenant fixture (which creates its own minimal tables) and the audit-mode plan were all
  * green, and the first production apply still failed — `job_id BIGINT UNSIGNED` referenced
  * `jobs.id INT UNSIGNED`, and MySQL requires an exact type match for a foreign key. No test had
  * ever EXECUTED the real DDL against parent tables of the real types.
  *
  * So this one does: it creates the four parent tables with their LIVE production column types
- * (all `id INT UNSIGNED AUTO_INCREMENT`, measured 2026-09-12), a `jobs.job_type` at the exact
- * PRE-migration ENUM, runs the real migration file's executable section statement by statement,
- * and then holds the migration to the same post-state contract the production applier enforces:
- * exact S1 and zero rows.
+ * (all `id INT UNSIGNED AUTO_INCREMENT`, measured 2026-09-12), brings `jobs.job_type` to its
+ * PRE-migration ENUM with the previous plain-SQL migration, runs the real migration file the way
+ * `deploy.sh --migrate` does, and then checks the resulting tables, keys and ENUM.
  *
  * Connection env is the same as tenancy_db_test.php. Uses its own scratch schema and drops it.
  */
 declare(strict_types=1);
 
-require_once __DIR__ . '/../../tools/deploy/bitdefender_deployments_migration_contract.php';
+require_once __DIR__ . '/sql_file.php';
 
 $passes = 0;
 $failures = 0;
@@ -70,40 +69,33 @@ $pdo->exec("CREATE TABLE users (id INT UNSIGNED NOT NULL AUTO_INCREMENT, email V
 $pdo->exec("CREATE TABLE agents (id INT UNSIGNED NOT NULL AUTO_INCREMENT, tenant_id INT UNSIGNED NOT NULL DEFAULT 1,
     hostname VARCHAR(255) NOT NULL DEFAULT '', PRIMARY KEY (id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
 $pdo->exec("CREATE TABLE jobs (id INT UNSIGNED NOT NULL AUTO_INCREMENT, agent_id INT UNSIGNED NOT NULL,
-    job_type " . MP_BDD_PREVIOUS_JOB_TYPE . " NOT NULL DEFAULT 'powershell',
+    job_type VARCHAR(32) NOT NULL DEFAULT 'powershell',
     payload TEXT NULL, status VARCHAR(16) NOT NULL DEFAULT 'queued',
     PRIMARY KEY (id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+// The last migration before this one that set jobs.job_type gives the pre-migration ENUM.
+mp_test_execute_sql_file($pdo, mp_test_migration('2026-08-01_phase6_1c_jobs_enum.sql'));
+$jobTypes = static function () use ($pdo): array {
+    $type = (string)$pdo->query("SELECT COLUMN_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE()
+        AND TABLE_NAME = 'jobs' AND COLUMN_NAME = 'job_type'")->fetchColumn();
+    preg_match_all("/'((?:[^']|'')*)'/", $type, $match);
+    return $match[1];
+};
+$previousJobTypes = $jobTypes();
+bdm_check(count($previousJobTypes) === 16 && !in_array('bitdefender_install', $previousJobTypes, true),
+    'jobs.job_type starts at the sixteen-value pre-migration ENUM');
 
-$pre = bdd_migration_snapshot($pdo, $schema);
-bdm_check($pre['recovery_state'] === 'S0', 'a schema with the real parents and the pre-migration ENUM is pristine S0');
-bdm_check($pre['prerequisites_ok'] === true, 'all four foreign-key parents are present');
-bdm_check($pre['job_type_widened'] === false, 'jobs.job_type starts at the pre-migration ENUM');
-
-/* ── execute the REAL migration file, exactly as the applier would ─────────────────────────── */
-$root = dirname(__DIR__, 2);
-$sql = str_replace(["\r\n", "\r"], "\n", (string)file_get_contents($root . '/' . MP_BDD_MIGRATION_REPO_PATH));
-bdm_check(bdd_payload_errors($sql, true) === [], 'the file on disk still matches every pinned checksum and the shape contract');
-
-$applied = null;
+/* ── execute the REAL migration file, exactly as deploy.sh --migrate would ─────────────────── */
 $error = '';
 try {
-    $applied = bdd_apply_statements($pdo, $schema, bdd_split_statements(bdd_exec_section($sql)));
+    mp_test_execute_sql_file($pdo, mp_test_migration('2026-09-11_bitdefender_deployments.sql'));
 } catch (Throwable $e) {
     $error = get_class($e) . ': ' . $e->getMessage();
 }
-bdm_check($applied !== null, 'the real DDL executes against real parent types without error' . ($error !== '' ? " — $error" : ''));
-
-if ($applied !== null) {
-    bdm_check(($applied['resumed_from'] ?? '') === 'S0', 'the applier saw S0 before applying');
-    bdm_check(($applied['post']['recovery_state'] ?? '') === 'S1', 'post-apply state is exact S1');
-    bdm_check(($applied['post']['row_count'] ?? -1) === 0, 'the migration seeded nothing');
-}
-
-$verdict = bdd_verify_post_state($pdo, $schema);
-bdm_check($verdict['ok'] === true, 'both tables and the widened ENUM match the contract exactly'
-    . ($verdict['ok'] ? '' : ' — ' . implode('; ', $verdict['errors'])));
-bdm_check(bdd_job_type_definition($pdo, $schema) === strtolower(MP_BDD_EXPECTED_JOB_TYPE),
-    'jobs.job_type is the exact seventeen-value ENUM, appended not reordered');
+bdm_check($error === '', 'the real DDL executes against real parent types without error' . ($error !== '' ? " — $error" : ''));
+bdm_check((int)$pdo->query('SELECT (SELECT COUNT(*) FROM bitdefender_deployments) + (SELECT COUNT(*) FROM bitdefender_deployment_events)')->fetchColumn() === 0,
+    'the migration seeded nothing');
+bdm_check($jobTypes() === array_merge($previousJobTypes, ['bitdefender_install']),
+    'jobs.job_type is the seventeen-value ENUM, bitdefender_install appended and nothing reordered');
 
 /* ── the foreign keys really bind to the real parents ──────────────────────────────────────── */
 $fkTargets = $pdo->query("SELECT CONSTRAINT_NAME, REFERENCED_TABLE_NAME FROM information_schema.KEY_COLUMN_USAGE
@@ -145,12 +137,6 @@ $pdo->exec("INSERT INTO jobs (agent_id, job_type) VALUES (41, 'bitdefender_insta
 $pdo->exec("INSERT INTO jobs (agent_id, job_type) VALUES (41, 'host_isolate_lift')");
 bdm_check((int)$pdo->query("SELECT COUNT(*) FROM jobs WHERE job_type IN ('bitdefender_install','host_isolate_lift')")->fetchColumn() === 2,
     'the widened ENUM stores the new job type and still stores the last pre-existing one');
-
-/* ── idempotent re-apply is refused as existing final schema, not re-run ───────────────────── */
-$again = '';
-try { bdd_apply_statements($pdo, $schema, bdd_split_statements(bdd_exec_section($sql))); }
-catch (Throwable $e) { $again = $e->getMessage(); }
-bdm_check($again === 'existing final schema', 'a second apply on S1 is refused as existing final schema');
 
 $admin->exec("DROP DATABASE IF EXISTS `$schema`");
 

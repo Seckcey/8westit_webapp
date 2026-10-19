@@ -24,5 +24,4 @@ test('customer mode requires customer storage and both scoped catalogues before 
   assert.match(source, /bd_customer_storage_ready\(\$pdo\)/);
   assert.match(source, /bd_customer_binding_same\(\$catalogue\['binding'\] \?\? \[\], \$inventory\['binding'\] \?\? \[\]\)/);
   assert.match(execFileSync('php', ['portal/tests/bitdefender_customer_deployment_test.php'], {encoding:'utf8'}), /BITDEFENDER CUSTOMER DEPLOYMENT TESTS PASSED/);
-  assert.match(execFileSync('php', ['tools/deploy/tests/bitdefender_customer_deployments_verifier_test.php'], {encoding:'utf8'}), /BITDEFENDER CUSTOMER MIGRATION VERIFIER PASSED/);
 });

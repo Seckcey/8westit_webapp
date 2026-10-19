@@ -104,21 +104,14 @@ verification secret is never placed in Milepost. Preserve all four independent
 service gates. Coastmark needs exactly one existing active customer billing
 mapping; this flow cannot create a financial identity.
 
-## Protected migration and release
+## Migration and release
 
-The 2026-10-03_customer_security_orders.sql selection adds three tables and seven
-rollback-runtime guards. Existing tenant/client/agent/job tables and the legacy
-Bitdefender deployment ledger are prerequisites. Use the established protected
-deployment procedure with selection **customer_security_orders** and its dedicated
-apply_customer_security_orders_migration.php verifier/applier.
-
-The contract pins full/executable SQL, manifest size, table metadata, columns,
-indexes, foreign keys, checks, generated expressions and trigger bodies.
-Only pristine **S0** can apply. Partial DDL or weakened same-name guards become
-**DRIFT** and stop. Exact **S2** requires the matching protected receipt for
-recovery; unreceipted replay is refused. Backup/checksum/restore proof,
-source-bound package, operator-tool attestation, advisory/release locks and
-receipt gates remain required.
+`portal/db/migrations/2026-10-03_customer_security_orders.sql` adds three tables
+and seven rollback-runtime guards. Existing tenant/client/agent/job tables and the
+legacy Bitdefender deployment ledger are prerequisites. Apply it as plain SQL with
+`bash deploy/deploy.sh --migrate portal/db/migrations/2026-10-03_customer_security_orders.sql`;
+the script backs up the database first. If a run stops part way, check which
+tables and triggers exist before running anything again.
 
 The generated active-agent key and shared device lock serialize customer, legacy
 staff and generic script/native paths. Triggers stop rollback runtimes from
@@ -130,11 +123,11 @@ receipts to unblock execution.
 The commercial owner key remains unique to the original local intent; successor
 rows refer to that same commercial order. Self-referencing keys and immutable
 lineage/supersession guards preserve the complete consent chain. These definitions
-are part of the protected SQL and exact schema catalogue, not a follow-up runtime
-migration or a cleanup of prior receipts.
+are part of the migration SQL itself, not a follow-up runtime migration or a
+cleanup of prior receipts.
 
 The release owner reviews all four exact candidates, source drift, configuration
-prerequisites and migration receipts before assigning a production window.
+prerequisites and the migration SQL before assigning a production window.
 No announcement, bulk activation, live commercial order, invoice/payment,
 provider provisioning or agent installation is a source-validation smoke test.
 Real customer acceptance remains distinct from automated fixtures.
@@ -143,14 +136,11 @@ Real customer acceptance remains distinct from automated fixtures.
 
 The PHP contract shares the exact synthetic Coastmark/Gateway receipt fixture.
 The real MySQL test exercises production authority/ledger helpers and the
-protected applier in a disposable database, replacing only remote services.
-Coverage includes partial DDL, drift, old-runtime fences, acceptance recovery,
+migration SQL in a disposable database, replacing only remote services.
+Coverage includes the installed tables and guard triggers, old-runtime fences, acceptance recovery,
 reassignment/revocation, competing PHP installers/ticket requests, private-data
 exclusion, ambiguous matching and separate protection/MDR evidence.
 
 Run the customer_security_order_contract_test.php and
-customer_security_orders_mysql_test.php portal tests, the deploy
-customer_security_orders_verifier_test.php, and the repository
-customer_security_orders.test.js with their disposable DB environment.
-The repository guard packages exact Git HEAD and audits the real migration
-entry point without a production database connection.
+customer_security_orders_mysql_test.php portal tests with their disposable DB
+environment.

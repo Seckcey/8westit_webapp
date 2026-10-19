@@ -95,18 +95,11 @@ cp_check(mp_cp_request($body)['scope']===$scope,'exact contract validates');
 cp_check(cp_denied(static fn()=>mp_cp_request(str_replace('"after":0','"after":0,"client_id":11',$body))),'browser scope injection is refused');
 cp_check(!mp_cp_storage_ready($p),'new storage initially absent');
 $migration=file_get_contents(__DIR__.'/../db/migrations/2026-10-03_customer_portal_enrollments.sql');
-require __DIR__.'/../../tools/deploy/customer_portal_enrollments_migration_contract.php';
-cp_check(cpe_migration_snapshot($p,$schema)['recovery_state']==='S0','protected migration sees pristine prerequisites');
-$applied=cpe_apply_statements($p,$schema,cpe_split_statements(cpe_exec_section($migration)));
-cp_check($applied['post']['schema_ok'] && $applied['post']['row_count']===0,'protected apply verifies exact empty table including CHECK expressions');
-try {cpe_apply_statements($p,$schema,cpe_split_statements(cpe_exec_section($migration))); $refused=false;}
-catch(UnexpectedValueException $e){$refused=$e->getMessage()==='existing final schema';}
-cp_check($refused,'protected reapply requires existing release receipt');
-$p->exec('ALTER TABLE customer_portal_enrollments DROP CHECK ck_cpe_expiry, ADD CONSTRAINT ck_cpe_expiry CHECK (expires_at > created_at)');
-cp_check(cpe_migration_snapshot($p,$schema)['drift'],'weakened expiry expression is detected as drift');
-$p->exec('ALTER TABLE customer_portal_enrollments DROP CHECK ck_cpe_expiry, ADD CONSTRAINT ck_cpe_expiry CHECK (expires_at > created_at AND TIMESTAMPDIFF(SECOND, created_at, expires_at) <= 14400)');
-$restored=cpe_migration_snapshot($p,$schema);
-cp_check($restored['schema_ok'],'exact expiry restored: '.json_encode(['snapshot'=>$restored,'checks'=>cpe_table_signature($p,$schema)['checks']]));
+require_once __DIR__.'/sql_file.php';
+mp_test_execute_sql_file($p,mp_test_migration('2026-10-03_customer_portal_enrollments.sql'));
+cp_check((int)$p->query('SELECT COUNT(*) FROM customer_portal_enrollments')->fetchColumn()===0,'migration creates an empty enrollment table');
+$expiry=preg_replace('/[\s`]+/','',strtolower((string)$p->query("SELECT check_clause FROM information_schema.check_constraints WHERE constraint_schema=DATABASE() AND constraint_name='ck_cpe_expiry'")->fetchColumn()));
+cp_check(str_contains($expiry,'timestampdiff(second,created_at,expires_at)<=14400'),'enrollment links expire within four hours');
 $p->exec($migration);
 cp_check(mp_cp_storage_ready($p),'actual migration and replay succeed');
 foreach(['enrollment_download','enrollment_revoke'] as $action) {

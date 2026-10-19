@@ -2,11 +2,12 @@
 
 **Status: implemented in code and merged on GitHub through
 `2470415280e8eda2638d62c5a9ad17ca2d7fe36a` via PR #384. Importing adds inert library rows only; it activates nothing.**
-The built-in provenance foundation adds a separately protected, additive database migration
+The built-in provenance foundation adds an additive database migration
 (`portal/db/migrations/2026-08-21_script_catalog_provenance.sql`) for three nullable `scripts` fields:
-the stable catalog key, exact catalog revision, and import timestamp. The checksum-pinned contract,
-exact verifier, advisory-locking protected applier, and migration-first release plumbing are implemented.
-Protected database-only run `32554130808` applied the migration after verifying the Self-Healing prerequisite
+the stable catalog key, exact catalog revision, and import timestamp. It ships as plain SQL, applied with
+`bash deploy/deploy.sh --migrate <file>` after the Self-Healing v2 file.
+Database-only run `32554130808` (the old protected path, removed on 2026-10-19) applied the migration in
+production after verifying the Self-Healing prerequisite
 and a logical backup, then proved exact schema, zero provenanced rows, no backfill, and a successful receipt.
 The application portal was dark-deployed at `17b8fadf7eb1f468b7e9760aa32a488c36686b3e` through protected run
 `32556446765`; zero-delta post-audit `32556536097` accepted it with every new switch still off. On 2026-08-22
@@ -137,13 +138,9 @@ An imported script is inert library content:
 - `tests/repo/script_catalog.test.js` — repo guard: runs the PHP test in CI, pins the import-only SQL
   surface, the lib's purity (one parameterized-PDO function, no `db()`), the page's admin-first /
   CSRF / single-action / PRG shape, the unchanged hub POST action set, and this document's honesty.
-- `tools/deploy/tests/script_catalog_provenance_verifier_test.php` — DB-free contract proof for the
-  checksum-pinned payload, exact MySQL metadata signature, protected-object drift classification,
-  prerequisite audit, and exact fresh/final idempotency decisions for the single atomic ALTER.
-- `tools/deploy/tests/script_catalog_provenance_migration_db_test.php` — real throwaway MySQL 8.0.46
-  proof that the production contract preserves every existing script value, performs no provenance
-  backfill, audits the production-shaped base, applies/idempotently rechecks the exact schema, refuses
-  a concurrent advisory lock holder, and fails closed on protected-object drift.
+- `portal/tests/script_catalog_provenance_mysql_test.php` — real throwaway MySQL 8.0.46 proof that
+  the migration preserves every existing script value, performs no provenance backfill, and that the
+  new CHECKs and column sizes reject partial, malformed or global-row provenance.
 
 ## Community sharing track
 

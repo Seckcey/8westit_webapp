@@ -2,19 +2,15 @@
 /** Extends the real signed HTTP / polling / lease / rollback suite on disposable MySQL. */
 declare(strict_types=1);
 require __DIR__.'/customer_device_operations_mysql_test.php';
-require __DIR__.'/../../tools/deploy/customer_workspace_migration_contract.php';
+require_once __DIR__.'/sql_file.php';
 $workspaceReceipts=[];
-$sql=file_get_contents(__DIR__.'/../db/migrations/2026-10-04_customer_workspace_recipes.sql');
-check(cw_snapshot($p,$schema)['state']==='ready','workspace requires exact predecessor schema');
-check(denied(static fn()=>cw_apply($p,$schema,$sql."\n")),'workspace rejects payload drift');
 $before=$p->query('SELECT * FROM customer_device_operations ORDER BY id')->fetchAll();
-$applied=cw_apply($p,$schema,$sql);
-check($applied['after']['state']==='applied'&&$before===$p->query('SELECT * FROM customer_device_operations ORDER BY id')->fetchAll(),'atomic constraint expansion preserves every existing receipt');
-check(denied(static fn()=>cw_apply($p,$schema,$sql)),'workspace replay refuses without original protected receipt');
-$p->exec('ALTER TABLE customer_device_operations DROP CHECK ck_cdo_expiry,ADD CONSTRAINT ck_cdo_expiry CHECK(expires_at>created_at)');
-check(cw_snapshot($p,$schema)['state']==='drift','workspace still detects weakened original expiry guard');
-$p->exec('ALTER TABLE customer_device_operations DROP CHECK ck_cdo_expiry,ADD CONSTRAINT ck_cdo_expiry CHECK(expires_at>created_at AND TIMESTAMPDIFF(SECOND,created_at,expires_at)<=600)');
-check(cw_snapshot($p,$schema)['state']==='applied','exact expiry restored');
+mp_test_execute_sql_file($p,mp_test_migration('2026-10-04_customer_workspace_recipes.sql'));
+// MySQL shows quotes inside CHECK_CLAUSE as \'; drop the backslashes along with spacing and backticks.
+$guard=static fn(string $name):string=>preg_replace('/[\s`\\\\]+/','',strtolower((string)$p->query("SELECT check_clause FROM information_schema.check_constraints WHERE constraint_schema=DATABASE() AND constraint_name='".$name."'")->fetchColumn()));
+check(str_contains($guard('ck_cdo_recipe'),"'temp_preview'")&&str_contains($guard('ck_cdo_recipe'),"'temp_cleanup'")&&str_contains($guard('ck_cdo_recipe'),"'temp_verify'")
+    &&$before===$p->query('SELECT * FROM customer_device_operations ORDER BY id')->fetchAll(),'atomic constraint expansion preserves every existing receipt');
+check(str_contains($guard('ck_cdo_expiry'),'timestampdiff(second,created_at,expires_at)<=600'),'workspace keeps the original ten-minute approval cap');
 copy(__DIR__.'/../resources/customer_system_temp.ps1',$root.'/resources/customer_system_temp.ps1');
 // The preceding suite intentionally fills the hourly window. Move only its
 // synthetic timestamps together; the new scenarios still enforce production caps.

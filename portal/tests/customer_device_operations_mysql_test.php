@@ -9,27 +9,19 @@ $p->exec("ALTER TABLE clients ADD name VARCHAR(128) DEFAULT 'Synthetic business'
 $p->exec("ALTER TABLE agents ADD auth_token_hash CHAR(64),ADD hostname VARCHAR(128) DEFAULT 'Synthetic computer',ADD display_name VARCHAR(128) DEFAULT '',ADD heartbeat_secs INT DEFAULT 60");
 $p->exec('CREATE TABLE managed_customer_identity_bindings (tenant_id INT UNSIGNED,suite_customer_id CHAR(36),identity_tenant_slug VARCHAR(63))');
 $p->prepare('INSERT INTO managed_customer_identity_bindings VALUES(1,?,?)')->execute([$customer,'alpha']);
-require __DIR__.'/../../tools/deploy/customer_device_operations_migration_contract.php';
-$migration=file_get_contents(__DIR__.'/../db/migrations/2026-10-03_customer_device_operations.sql');
-check(cdo_payload_errors($migration,true)===[],'operation migration exact SQL pins hold');
+require_once __DIR__.'/sql_file.php';
 $beforeMigration=[];
 foreach(['tenants','clients','agents','jobs','repair_executions'] as $table) {
     $beforeMigration[$table]=$p->query('SELECT * FROM '.$table.' ORDER BY '.($table==='repair_executions'?'job_id':'id'))->fetchAll();
 }
-check(cdo_migration_snapshot($p,$schema)['recovery_state']==='S0','operation migration requires pristine prerequisites');
-$statements=cdo_split_statements(cdo_exec_section($migration));
-$applied=cdo_apply_statements($p,$schema,$statements);
-check($applied['post']['schema_ok']&&$applied['post']['row_count']===0,'operation migration verifies exact empty schema and CHECK expressions');
-try {cdo_apply_statements($p,$schema,$statements);$refused=false;}
-catch(UnexpectedValueException $e){$refused=$e->getMessage()==='existing final schema';}
-check($refused,'operation protected replay requires an existing receipt');
-$p->exec('ALTER TABLE customer_device_operations DROP CHECK ck_cdo_expiry, ADD CONSTRAINT ck_cdo_expiry CHECK (expires_at > created_at)');
-check(cdo_migration_snapshot($p,$schema)['drift'],'weakened operation approval lifetime is schema drift');
-try {cdo_apply_statements($p,$schema,$statements);$refused=false;}
-catch(UnexpectedValueException $e){$refused=$e->getMessage()==='existing object drift';}
-check($refused,'operation migration refuses a drifted existing table');
-$p->exec('ALTER TABLE customer_device_operations DROP CHECK ck_cdo_expiry, ADD CONSTRAINT ck_cdo_expiry CHECK (expires_at > created_at AND TIMESTAMPDIFF(SECOND, created_at, expires_at) <= 600)');
-check(cdo_migration_snapshot($p,$schema)['schema_ok'],'exact operation lifetime restores catalog match');
+mp_test_execute_sql_file($p,mp_test_migration('2026-10-03_customer_device_operations.sql'));
+check((int)$p->query('SELECT COUNT(*) FROM customer_device_operations')->fetchColumn()===0,'operation migration creates an empty table');
+$operationChecks=[];
+foreach($p->query("SELECT tc.constraint_name,cc.check_clause FROM information_schema.table_constraints tc JOIN information_schema.check_constraints cc ON cc.constraint_schema=tc.constraint_schema AND cc.constraint_name=tc.constraint_name WHERE tc.table_schema=DATABASE() AND tc.table_name='customer_device_operations' AND tc.constraint_type='CHECK'")->fetchAll(PDO::FETCH_NUM) as [$name,$clause])
+    $operationChecks[$name]=preg_replace('/[\s`]+/','',strtolower((string)$clause));
+ksort($operationChecks);
+check(array_keys($operationChecks)===['ck_cdo_basis','ck_cdo_expiry','ck_cdo_recipe','ck_cdo_role','ck_cdo_state','ck_cdo_step'],'operation migration installs every CHECK guard');
+check(str_contains($operationChecks['ck_cdo_expiry'],'timestampdiff(second,created_at,expires_at)<=600'),'operation approval lifetime is capped at ten minutes');
 foreach($beforeMigration as $table=>$rows) {
     check($p->query('SELECT * FROM '.$table.' ORDER BY '.($table==='repair_executions'?'job_id':'id'))->fetchAll()===$rows,'operation migration preserves '.$table.' data');
 }

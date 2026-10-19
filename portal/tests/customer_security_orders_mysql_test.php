@@ -10,33 +10,15 @@ $p->exec('CREATE TABLE managed_customer_identity_bindings (tenant_id INT UNSIGNE
 $p->prepare('INSERT INTO managed_customer_identity_bindings VALUES(1,?,?)')->execute([$customer,'alpha']);
 $p->exec(file_get_contents(__DIR__.'/../db/migrations/2026-10-02_westy_alert_queue.sql'));
 $p->exec(file_get_contents(__DIR__.'/../db/migrations/2026-09-11_bitdefender_deployments.sql'));
+require_once __DIR__.'/sql_file.php';
 $sql=file_get_contents(__DIR__.'/../db/migrations/2026-10-03_customer_security_orders.sql');
-require_once __DIR__.'/../../tools/deploy/customer_security_orders_migration_contract.php';
-$statements=cso_split_statements(cso_exec_section($sql));
-if(getenv('MILEPOST_TEST_EXPORT_ORDER_CATALOG')==='YES') {
-    foreach($statements as $statement)$p->exec($statement);
-    $catalog=['tables'=>[],'triggers'=>cso_trigger_signature($p,$schema)];
-    foreach(MP_CSO_TABLES as $table)$catalog['tables'][$table]=cso_table_signature($p,$schema,$table);
-    file_put_contents('/tmp/customer_security_orders_migration_catalog.json',str_replace($schema,'@schema@',json_encode($catalog,JSON_PRETTY_PRINT|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR))."\n");
-    exit(0);
-}
-check(cso_payload_errors($sql,true)===[],'protected SQL exact bytes and shape');
-check(cso_migration_snapshot($p,$schema)['recovery_state']==='S0','pristine order schema admitted');
-$p->exec($statements[2]);
-check(cso_migration_snapshot($p,$schema)['recovery_state']==='DRIFT' && denied(fn()=>cso_apply_statements($p,$schema,$statements)),
-    'partial order DDL refuses automatic resume');
-$p->exec('DROP TABLE customer_security_orders');
-check(cso_migration_lock($p) && !cso_migration_lock($other),'protected order migration advisory lock serializes appliers');
-cso_migration_unlock($p);
-$applied=cso_apply_statements($p,$schema,$statements);
-check($applied['post']['schema_ok'] && $applied['post']['row_count']===0,'actual protected applier installs all exact empty objects');
-check(denied(fn()=>cso_apply_statements($p,$schema,$statements)),'unreceipted S2 cannot silently replay');
-$p->exec('DROP TRIGGER cso_guard_customer_job_update');
-$weakened=str_replace("SET NEW.output='Customer installation result is recorded in its protected receipt.';",'SET NEW.output=NEW.output;',$statements[11]);
-$p->exec($weakened);
-check(cso_migration_snapshot($p,$schema)['recovery_state']==='DRIFT','same-name weakened output trigger detected');
-$p->exec('DROP TRIGGER cso_guard_customer_job_update');$p->exec($statements[11]);
-check(cso_migration_snapshot($p,$schema)['schema_ok'],'exact trigger restored in disposable fixture');
+$statements=mp_test_sql_statements($sql);
+mp_test_execute_sql($p,$sql);
+check((int)$p->query('SELECT (SELECT COUNT(*) FROM customer_security_orders)+(SELECT COUNT(*) FROM customer_security_installations)+(SELECT COUNT(*) FROM customer_security_agent_locks)')->fetchColumn()===0,
+    'order migration creates empty order tables');
+$found=$p->query("SELECT trigger_name FROM information_schema.triggers WHERE trigger_schema=DATABASE() AND trigger_name LIKE 'cso\\_guard\\_%'")->fetchAll(PDO::FETCH_COLUMN);sort($found);
+check($found===['cso_guard_customer_install_insert','cso_guard_customer_job_insert','cso_guard_customer_job_update','cso_guard_installation_facts',
+    'cso_guard_legacy_install_insert','cso_guard_legacy_install_update','cso_guard_order_facts'],'order migration installs every guard trigger');
 $GLOBALS['CONFIG']['customer_portal']=['enabled'=>true,'secret'=>str_repeat('e',64),'provider_slugs'=>['8west']];
 $GLOBALS['CONFIG']['customer_security_orders']=['enabled'=>true,'tenant_key'=>'8west',
     'gateway'=>['origin'=>'https://gateway.example.test','key_id'=>'orders','secret'=>str_repeat('g',64)],
@@ -227,59 +209,25 @@ require __DIR__.'/customer_security_order_recovery_scenarios.php';
 // P6 (A58/A62/A65/A66/A73; proposals R15.4, R18.4, R20.3, R22): the sidecar wait re-runs the existing current checks
 // before every new effect; an unknown or refused Coastmark answer keeps ONE original association key; the finalizer
 // records only the durable original answer and Coastmark's FIRST accepted assertion.
-// The suites above made most of this client's 20 reviews per hour. Age their synthetic rows by two hours with the
-// same drop and exact restore of a guard trigger that this file performs at its top.
+// The suites above made most of this client's 20 reviews per hour. Age their synthetic rows by two hours by
+// briefly dropping the order guard trigger and then restoring its exact statement from the migration file.
 $orderGuard=null;foreach($statements as $statement)if(str_contains($statement,'TRIGGER IF NOT EXISTS cso_guard_order_facts '))$orderGuard=$statement;
 check(is_string($orderGuard),'exact order guard statement found');
 $p->exec('DROP TRIGGER cso_guard_order_facts');
 $p->exec('UPDATE customer_security_orders SET created_at=created_at-INTERVAL 2 HOUR,expires_at=expires_at-INTERVAL 2 HOUR WHERE tenant_id=1 AND client_id=1');
 $p->exec($orderGuard);
-check(cso_migration_snapshot($p,$schema)['schema_ok'],'exact order guard restored after aging the earlier synthetic orders');
-// Both P6 payloads through their actual protected appliers, as the order payload at the top of this file. The
-// association ledger names its original order row, so it requires the exact order ledger restored just above.
-require_once __DIR__.'/../../tools/deploy/customer_benefit_protection_migration_contract.php';
-require_once __DIR__.'/../../tools/deploy/customer_security_order_associations_migration_contract.php';
-$cbpMigration=file_get_contents(__DIR__.'/../db/migrations/2026-10-15_customer_benefit_protection.sql');
-$csoaMigration=file_get_contents(__DIR__.'/../db/migrations/2026-10-18_customer_security_order_associations.sql');
-$cbpStatements=cso_split_statements(cso_exec_section($cbpMigration));$csoaStatements=csoa_split_statements(cso_exec_section($csoaMigration));
-if(getenv('MILEPOST_TEST_EXPORT_PROTECTION_CATALOGS')==='YES') {
-    foreach([...$cbpStatements,...$csoaStatements] as $statement)$p->exec($statement);
-    foreach(['customer_benefit_protection'=>[MP_CBPM_TABLES,cbpm_trigger_signature($p,$schema)],
-        'customer_security_order_associations'=>[MP_CSOA_TABLES,csoa_trigger_signature($p,$schema)]] as $id=>[$tables,$triggers]) {
-        $catalog=['tables'=>[],'triggers'=>$triggers];
-        foreach($tables as $table)$catalog['tables'][$table]=cso_table_signature($p,$schema,$table);
-        file_put_contents('/tmp/'.$id.'_migration_catalog.json',str_replace($schema,'@schema@',json_encode($catalog,JSON_PRETTY_PRINT|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR))."\n");
-    }
-    exit(0);
-}
-check(cbpm_payload_errors($cbpMigration,true)===[] && csoa_payload_errors($csoaMigration,true)===[],'both protected P6 payloads have their exact bytes and shape');
-check(cbpm_migration_snapshot($p,$schema)['recovery_state']==='S0' && csoa_migration_snapshot($p,$schema)['recovery_state']==='S0','pristine P6 schemas admitted');
-$p->exec('DROP TRIGGER cso_guard_order_facts');
-check(!csoa_migration_snapshot($p,$schema)['prerequisites_ok'] && denied(fn()=>csoa_apply_statements($p,$schema,$csoaStatements)),
-    'the association ledger refuses a weakened order ledger');
-$p->exec($orderGuard);
-$p->exec($cbpStatements[2]);$p->exec($csoaStatements[2]);
-check(cbpm_migration_snapshot($p,$schema)['recovery_state']==='DRIFT' && denied(fn()=>cbpm_apply_statements($p,$schema,$cbpStatements))
-    && csoa_migration_snapshot($p,$schema)['recovery_state']==='DRIFT' && denied(fn()=>csoa_apply_statements($p,$schema,$csoaStatements)),
-    'partial P6 DDL refuses automatic resume');
-$p->exec('DROP TABLE customer_benefit_owner_requests');$p->exec('DROP TABLE customer_security_order_associations');
-check(cbpm_migration_lock($p) && !cbpm_migration_lock($other) && csoa_migration_lock($p) && !csoa_migration_lock($other),
-    'each protected P6 migration advisory lock serializes its appliers');
-cbpm_migration_unlock($p);csoa_migration_unlock($p);
-$cbpApplied=cbpm_apply_statements($p,$schema,$cbpStatements);$csoaApplied=csoa_apply_statements($p,$schema,$csoaStatements);
-check($cbpApplied['post']['schema_ok'] && $cbpApplied['post']['row_count']===0 && $csoaApplied['post']['schema_ok'] && $csoaApplied['post']['row_count']===0,
-    'actual protected P6 appliers install all exact empty objects');
-check(denied(fn()=>cbpm_apply_statements($p,$schema,$cbpStatements)) && denied(fn()=>csoa_apply_statements($p,$schema,$csoaStatements)),
-    'unreceipted P6 S2 cannot silently replay');
-$cborRetained=null;foreach($cbpStatements as $statement)if(str_starts_with($statement,'CREATE TRIGGER cbor_retained '))$cborRetained=$statement;
-$p->exec('DROP TRIGGER cbor_retained');
-$p->exec(str_replace("SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Owner protection requests are retained'",'SET @cbor_weakened=1',$cborRetained));
-check(cbpm_migration_snapshot($p,$schema)['recovery_state']==='DRIFT','same-name weakened retention trigger detected');
-$p->exec('DROP TRIGGER cbor_retained');$p->exec($cborRetained);
-$p->exec('CREATE TRIGGER csoa_test_extra BEFORE DELETE ON customer_security_order_association_assertions FOR EACH ROW SET @csoa_extra=1');
-check(csoa_migration_snapshot($p,$schema)['recovery_state']==='DRIFT','any trigger on the association ledger is drift');
-$p->exec('DROP TRIGGER csoa_test_extra');
-check(cbpm_migration_snapshot($p,$schema)['schema_ok'] && csoa_migration_snapshot($p,$schema)['schema_ok'],'exact P6 schemas restored in disposable fixture');
+check((int)$p->query("SELECT COUNT(*) FROM information_schema.triggers WHERE trigger_schema=DATABASE() AND trigger_name='cso_guard_order_facts'")->fetchColumn()===1,'order guard restored after aging the earlier synthetic orders');
+// Both P6 migrations as plain SQL. The association ledger names its original order row, so it requires the
+// order ledger restored just above.
+mp_test_execute_sql_file($p,mp_test_migration('2026-10-15_customer_benefit_protection.sql'));
+mp_test_execute_sql_file($p,mp_test_migration('2026-10-18_customer_security_order_associations.sql'));
+$p6Rows=0;foreach(['customer_benefit_owner_requests','customer_physical_bindings','customer_physical_binding_aliases','customer_physical_observations',
+    'customer_benefit_protection_intents','customer_benefit_protection_events','customer_security_order_associations','customer_security_order_association_assertions'] as $table)
+    $p6Rows+=(int)$p->query('SELECT COUNT(*) FROM '.$table)->fetchColumn();
+check($p6Rows===0,'both P6 migrations create empty tables');
+$found=$p->query("SELECT trigger_name FROM information_schema.triggers WHERE trigger_schema=DATABASE() AND event_object_table IN ('customer_benefit_owner_requests','customer_physical_bindings','customer_physical_binding_aliases','customer_physical_observations','customer_benefit_protection_intents','customer_benefit_protection_events')")->fetchAll(PDO::FETCH_COLUMN);sort($found);
+check($found===['cbor_retained','cbor_supersede_only','cbpe_append_only','cbpe_retained','cbpi_facts_immutable','cbpi_insert_event','cbpi_retained','cbpi_update_event','cpb_immutable','cpb_retained','cpba_retained','cpba_supersede_only','cpo_append_only','cpo_retained'],
+    'benefit protection migration installs every retention and immutability guard');
 $s=['tenant_id'=>1,'client_id'=>1,'provider_slug'=>'8west','customer_id'=>$customer,'identity_tenant_slug'=>'alpha',
     'subject'=>'t10u12','session_version'=>'1.1','role'=>'client_owner'];
 order_feed();tenant_bind(1);$remote->after=null;$remote->billing=true;unset($remote->expires);

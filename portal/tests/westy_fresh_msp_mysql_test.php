@@ -6,7 +6,7 @@ define('WESTY_REAL_TENANT_AI_TEST',true);
 define('WESTY_POLICY_TEST_BOOTSTRAP',true);
 require __DIR__.'/westy_alert_queue_mysql_test.php';
 require $root.'/lib/westy_automatic_queue.php';
-require __DIR__.'/../../tools/deploy/westy_capability_policy_migration_contract.php';
+require_once __DIR__.'/sql_file.php';
 function fresh_ai(array $state):void{
     $path='/fixture-state/state.json';$next=$path.'.next';
     if(file_put_contents($next,json_encode($state,JSON_THROW_ON_ERROR))===false||!rename($next,$path))throw new RuntimeException('Fixture state unavailable');
@@ -31,7 +31,7 @@ $GLOBALS['CONFIG']['westy_workflow']['tenant_slugs']=[];
 $GLOBALS['CONFIG']['westy_workflow']['customer_ids']=[];
 $GLOBALS['CONFIG']['westy_workflow']['agent_ids']=[];
 $GLOBALS['CONFIG']['westy_workflow']['auto_start']=[];
-wcp_apply($p,$schema,file_get_contents(__DIR__.'/../db/migrations/2026-10-04_westy_tenant_policies.sql'));
+mp_test_execute_sql_file($p,mp_test_migration('2026-10-04_westy_tenant_policies.sql'));
 $p->exec("UPDATE alerts SET status='resolved' WHERE id<>100");
 check((int)$p->query("SELECT COUNT(*) FROM automation_approval_decisions WHERE subject_type='assistant'")->fetchColumn()===0,'fresh MSP has no seeded assistant decision');
 check(westy_policy_read($p)['revision']===0&&westy_permission_level($p,1)==='auto','fresh installed defaults resolve unaudited ask without a settings save');

@@ -24,7 +24,7 @@ installation and compatible device upgrades. Consumer compatibility precedes
 issuer changes. Preserve explicit agent holds and unknown in-flight work.
 
 The existing endpoint worker retains terminal, desktop, queue, native/runtime,
-installer and protected migration ownership. Handoffs must name exact files
+installer and migration ownership. Handoffs must name exact files
 and hunks before overlapping edits. All container tests run in isolated
 Coastline task projects after acquiring the actual agreed test lock; none run
 on the Windows desktop. The release owner verifies backups, rollback, exact

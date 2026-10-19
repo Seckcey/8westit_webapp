@@ -33,12 +33,9 @@ const rel = {
   reviewIntentProof: 'portal/tests/script_community_review_token_test.php',
   runtimeDb: 'portal/tests/script_community_runtime_db_test.php',
   migration: 'portal/db/migrations/2026-08-21_script_community_foundation.sql',
-  db: 'tools/deploy/tests/script_community_foundation_migration_db_test.php',
+  db: 'portal/tests/script_community_foundation_mysql_test.php',
   mineMigration: 'portal/db/migrations/2026-08-21_script_community_mine_index.sql',
-  mineContract: 'tools/deploy/script_community_mine_index_migration_contract.php',
-  mineApplier: 'tools/deploy/apply_script_community_mine_index_migration.php',
-  mineVerifier: 'tools/deploy/tests/script_community_mine_index_verifier_test.php',
-  mineDb: 'tools/deploy/tests/script_community_mine_index_migration_db_test.php',
+  mineDb: 'portal/tests/script_community_mine_index_mysql_test.php',
 };
 
 const communityMutationApis = [
@@ -655,33 +652,6 @@ test('the separate Mine index payload is one exact online additive ALTER with no
   assert.doesNotMatch(sql,
     /^\s*(?:INSERT|UPDATE|DELETE|REPLACE|TRUNCATE|LOAD|CREATE|DROP|RENAME)\b/im,
     'the Mine index payload must not mutate data or create/drop/rename another object');
-
-  const contract = read(rel.mineContract);
-  assert.match(contract, /const MP_SCMI_MIGRATION_ID = 'script_community_mine_index';/,
-    'the protected artifact must pin the Mine migration identity');
-  assert.match(contract,
-    /const MP_SCMI_MIGRATION_REPO_PATH = 'portal\/db\/migrations\/2026-08-21_script_community_mine_index\.sql';/,
-    'the protected artifact must pin the sole Mine migration path');
-  assert.match(contract, /const MP_SCMI_INDEX = 'idx_scriptcommunitypub_publisher_id';/,
-    'the protected artifact must pin the exact index name');
-  assert.match(contract, /const MP_SCMI_LOCK_WAIT_SECONDS = 5;/,
-    'the protected artifact must pin a short metadata-lock wait');
-  assert.match(read(rel.mineApplier),
-    /require_once __DIR__ \. '\/script_community_mine_index_migration_contract\.php';/,
-    'the protected applier must load the pinned Mine contract');
-  assert.match(contract,
-    /function scmi_bound_metadata_lock_wait\(PDO \$pdo\): void[\s\S]*SET SESSION lock_wait_timeout = ' \. MP_SCMI_LOCK_WAIT_SECONDS/,
-    'the sole contract must expose the pinned metadata-lock session guard');
-  assert.match(read(rel.mineApplier),
-    /scmi_bound_metadata_lock_wait\(\$pdo\);/,
-    'every applier connection must bound metadata-lock waits before introspection');
-  assert.match(contract,
-    /function scmi_migration_snapshot\(PDO \$pdo, string \$schema\): array[\s\S]*scmi_bound_metadata_lock_wait\(\$pdo\);[\s\S]*scfm_require_schema_trigger_privilege/,
-    'standalone snapshot callers must be bounded before their first metadata read');
-  const lockSessionAt = contract.indexOf('$pdo->exec($statements[2]);');
-  const preflightAt = contract.indexOf('$pre = scmi_migration_snapshot($pdo, $schema);');
-  assert.ok(lockSessionAt >= 0 && preflightAt >= 0 && lockSessionAt < preflightAt,
-    'direct contract callers must establish the bounded session before preflight reads');
 });
 
 test('Mine uses the exact tenant-leading unsigned keyset queries matched by the new index', () => {
@@ -709,7 +679,7 @@ test('Mine uses the exact tenant-leading unsigned keyset queries matched by the 
     /9223372036854775808/,
     /SELECT @@SESSION\.lock_wait_timeout/,
     /\$timeoutDriverCode === 1205/,
-    /\$blockedState\['recovery_state'\] \?\? null\) === 'I0'/,
+    /\$blockedRows === \$beforePublications/,
     /FORCE INDEX \(idx_scriptcommunitypub_publisher_id\)/,
     /stripos\(\$extra, 'filesort'\) === false/,
   ]) assert.match(dbProof, proof, `the real-MySQL proof must retain ${proof}`);

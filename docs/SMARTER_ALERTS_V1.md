@@ -20,8 +20,8 @@ named-device sensor acceptance remains open.**
   deliveries while the mute is active, and each dispatcher checks the current mute state again under lock.
 - Workflow rows are tenant-owned. Alert ownership and technician ownership are checked before every write.
 - Assignment and mute actions use the existing audit log.
-- The portal tolerates a missing workflow table during a rolling release, but the protected first-release
-  gate requires the checksum-pinned migration before the release can finish.
+- The portal tolerates a missing workflow table during a rolling release, but the release is not finished
+  until its migration has been applied with `deploy.sh --migrate`.
 - Event Log read failures emit no made-up sample. Scans are limited to two logs and 2,048 recent entries per
   log. Process policy is limited to 32 sanitized executable names.
 

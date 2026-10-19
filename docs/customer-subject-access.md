@@ -26,89 +26,32 @@ client_viewer, and this release does not redesign employee permissions.
 Private conversation keys include subject and permission reference/generation.
 Restoring access cannot revive earlier chats, tool intents, handoffs or approvals.
 
-## Executable migration packet
+## Migration
 
-Use the reviewed candidate checkout containing:
+`portal/db/migrations/2026-10-06_customer_subject_access.sql` is additive DDL only. It grants no access and
+rewrites no existing receipt data. It needs the workspace successor,
+`2026-10-04_customer_workspace_recipes.sql` (its temporary-file recipes and cancellation CHECK clauses), first.
+Both new access tables explicitly use utf8mb4_unicode_ci; identifier columns keep their explicit ascii_bin
+collation. Neither table inherits a database default.
 
-- portal/db/migrations/2026-10-06_customer_subject_access.sql
-- tools/deploy/apply_customer_subject_access_migration.php
-- tools/deploy/customer_subject_access_migration_contract.php
-- tools/deploy/customer_subject_access_migration_catalog.json
-- Existing customer_security_orders_migration_contract.php and its
-  westy_diagnostics_migration_contract.php dependency.
+Under the release owner's release lock and a quiet application window, apply it as plain SQL:
 
-The executor pins SQL/catalog hashes and checks server UUID, database, columns,
-indexes, foreign keys, CHECK expressions and trigger bodies, including the existing
-commercial fact guard. It takes the MySQL named lock
-milepost:migration:customer_subject_access and refuses schema drift. Its payload
-is additive DDL only. It grants no access and rewrites no existing receipt data.
-The prerequisite is the exact existing workspace successor from
-2026-10-04_customer_workspace_recipes.sql, including its temporary-file recipes
-and cancellation CHECK clauses. The access executor refuses the older schema
-and any other drift; it does not apply that prerequisite itself. Migration tests
-preserve both original operation history and an existing temporary-file receipt.
-Both new access tables explicitly use utf8mb4_unicode_ci; identifier columns keep
-their explicit ascii_bin collation. Neither table inherits a database default.
+    bash deploy/deploy.sh --migrate portal/db/migrations/2026-10-06_customer_subject_access.sql
 
-### Recovery from the first collation stop
+The script backs up the database first. Rollout and grants wait until the whole file has run.
 
-The initial package at 54c95f3 used SQL SHA256
-0f4678466e1200c10c6958134b69c9db5044cde2ee5565cc5720e82e1b65d430 and catalog
-0455724aae08cbcf4ed5504a446e464c5f059e459f51c74793449c5b1c19fce8. Its CREATE
-statements inherited the database default, while its catalog expected
-utf8mb4_0900_ai_ci. Under a utf8mb4_unicode_ci database, the first empty access
-table was created and the exact post-statement verification stopped. The retained
-receipt can therefore show only verified statements 1 and 2 even though CREATE
-statement 3 executed. No membership or application release had been applied.
+MySQL DDL is not transactional, and this file's CREATE statements have no `IF NOT EXISTS`. If a run stops part
+way (the first package at 54c95f3 stopped after creating only the empty `customer_subject_access` table), do
+not run the whole file again. Check which tables, columns and triggers exist, confirm the new tables hold no
+rows, and run only the missing statements in file order. Never drop a table that holds rows.
 
-Retain that original receipt and package unchanged. The revised pinned catalog
-recognizes this exact empty table as prefix 3; it does not accept arbitrary
-collation drift. Under the established release lock and verified backup, use the
-revised plan command below and review the actual target, historical row counts,
-new SQL/catalog hashes and completed_statements=3. Use that freshly reviewed hash
-and a new private receipt path for apply. Only statements 4 through 16 remain;
-there is no DROP, recreation or collation conversion of the existing access
-table. The old plan hash cannot authorize this revised package. Verify the final
-schema before deploying either application or applying the separate grant.
-
-Tests execute the original byte-pinned CLI to reproduce the actual failure,
-then execute the revised CLI to resume under both utf8mb4_unicode_ci and
-utf8mb4_0900_ai_ci database defaults. Both new tables retain the explicit intended
-collation; legacy and temporary-file receipt fields and the old failure receipt
-remain unchanged.
-
-The release owner first holds the established release lock, reconciles the running
-and proposed source, verifies a restorable backup and quiet application window,
-and confirms the actual portal root/database. This packet does not add a selector
-to the normal deployment workflow or authorize a deployment.
-
-From the candidate checkout, set MP_PORTAL_ROOT to the verified portal directory:
-
-    php tools/deploy/apply_customer_subject_access_migration.php \
-      --portal-root="$MP_PORTAL_ROOT" --mode=plan
-
-Review the target, row counts, statement count and hashes. Apply the exact current
-plan with a new absolute receipt path in an existing private directory:
-
-    php tools/deploy/apply_customer_subject_access_migration.php \
-      --portal-root="$MP_PORTAL_ROOT" --mode=apply \
-      --plan="$REVIEWED_MIGRATION_PLAN_SHA256" \
-      --receipt="$PRIVATE_RECEIPT_DIRECTORY/customer-access-apply.jsonl"
-    php tools/deploy/apply_customer_subject_access_migration.php \
-      --portal-root="$MP_PORTAL_ROOT" --mode=verify
-
-The 0600 receipt is flushed to disk before and after DDL steps. MySQL DDL is not
-transactional. An interruption preserves the partial schema and receipt. Run plan
-again: only an exact recognized prefix with no access rows or membership receipts
-can resume, with a fresh reviewed hash and a new receipt file. Unknown drift is
-refused; nothing is dropped or overwritten. Rollout/grants wait for complete=true.
-Earlier individual receipt-schema verifiers will see the new columns/guards as
-drift; this successor catalog verifies the extended tables.
+Tests apply the file under both utf8mb4_unicode_ci and utf8mb4_0900_ai_ci database defaults. Both new tables
+keep the explicit collation, and legacy and temporary-file receipt fields stay unchanged.
 
 ## Release and grant sequence
 
-1. Pass both repositories' checks and coordinator review. Validate the packet on
-   MySQL 8.0.46, including interruption/resume and existing data preservation.
+1. Pass both repositories' checks and coordinator review. Validate the migration on
+   MySQL 8.0.46, including existing data preservation.
 2. Apply and verify the schema under the release owner's control. Deploy Milepost
    before the matching Safeharbor discovery/session code.
 3. Verify the dedicated bridge and active customer mapping. No ID schema, role,

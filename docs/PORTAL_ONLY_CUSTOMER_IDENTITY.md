@@ -76,7 +76,7 @@ its own v4 guard/routine rollback boundary documented in
 
 ## Checks
 
-`python3 tools/deploy/build_portal_identity_migration.py --check` verifies generated SQL.
+The migration SQL is committed as plain SQL; its old generator was removed on 2026-10-19.
 The operator SQLite suite checks explicit mode/confirmation/replay/rename and ambiguous
 options. The MySQL lifecycle suite tests actual upgrade/replay, retained old bytes, interrupted
 guard replacement, schema 3 rename/delete and restricted sender delivery. Its optional

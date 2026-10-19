@@ -1,0 +1,63 @@
+<?php
+/** MySQL 8 execution proof for the default-off SNMP LLDP topology schema. Throwaway DB only. */
+declare(strict_types=1);
+if(PHP_SAPI!=='cli'){http_response_code(404);exit;}
+$host=(string)(getenv('MILEPOST_TEST_DB_HOST')?:'');$port=(int)(getenv('MILEPOST_TEST_DB_PORT')?:3306);
+$user=(string)(getenv('MILEPOST_TEST_DB_USER')?:'');$pass=(string)(getenv('MILEPOST_TEST_DB_PASS')?:'');
+$base=(string)(getenv('MILEPOST_TEST_DB_NAME')?:'');$allowDrop=(string)(getenv('MILEPOST_TEST_DB_ALLOW_DROP')?:'');
+if($host===''||$user===''||$base===''||$allowDrop!=='YES'
+    ||preg_match('/^[a-zA-Z0-9_]*test[a-zA-Z0-9_]*$/i',$base)!==1){
+    fwrite(STDERR,"SNMP LLDP migration DB test requires the explicit throwaway test DB environment\n");exit(2);
+}
+$schema=$base.'_snmp_lldp_migration';if(preg_match('/^[a-zA-Z0-9_]+$/',$schema)!==1||strlen($schema)>64)exit(2);
+$quoted='`'.$schema.'`';$dsn="mysql:host=$host;port=$port;charset=utf8mb4";$passes=0;$fails=0;
+function snmp_lldp_mig_db_t(string$name,bool$ok):void{global$passes,$fails;if($ok){$passes++;echo"ok $name\n";}else{$fails++;echo"FAIL $name\n";}}
+function snmp_lldp_mig_db_rejects(callable$fn):bool{try{$fn();}catch(Throwable$e){return true;}return false;}
+require_once __DIR__.'/sql_file.php';
+
+try{
+    $opts=[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC,
+        PDO::ATTR_CASE=>PDO::CASE_LOWER,PDO::ATTR_EMULATE_PREPARES=>false];
+    $admin=new PDO($dsn,$user,$pass,$opts);$admin->exec("DROP DATABASE IF EXISTS $quoted");
+    $admin->exec("CREATE DATABASE $quoted CHARACTER SET utf8mb4 COLLATE utf8mb4_bin");
+    $pdo=new PDO($dsn.';dbname='.$schema,$user,$pass,$opts);$pdo->exec("SET time_zone = '+00:00'");
+    $pdo->exec('CREATE TABLE tenants(id INT UNSIGNED NOT NULL,PRIMARY KEY(id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin');
+    $pdo->exec('CREATE TABLE users(id INT UNSIGNED NOT NULL,tenant_id INT UNSIGNED NOT NULL,PRIMARY KEY(id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin');
+    $pdo->exec('CREATE TABLE clients(id INT UNSIGNED NOT NULL,tenant_id INT UNSIGNED NOT NULL,PRIMARY KEY(id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin');
+    $pdo->exec('CREATE TABLE sites(id INT UNSIGNED NOT NULL,client_id INT UNSIGNED NOT NULL,PRIMARY KEY(id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin');
+    $pdo->exec('CREATE TABLE agents(id INT UNSIGNED NOT NULL,tenant_id INT UNSIGNED NOT NULL,client_id INT UNSIGNED NULL,PRIMARY KEY(id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin');
+    foreach(['2026-08-13_phase7_3_snmp_foundation.sql','2026-08-14_phase7_3_snmp_health_monitoring.sql',
+        '2026-08-15_phase7_3_snmp_lldp_topology.sql']as$file)mp_test_execute_sql_file($pdo,mp_test_migration($file));
+    foreach(['network_lldp_runs','network_lldp_neighbors']as$table){
+        snmp_lldp_mig_db_t("$table starts empty",(int)$pdo->query("SELECT COUNT(*) FROM `$table`")->fetchColumn()===0);
+        $nullable=$pdo->query('SELECT is_nullable FROM information_schema.columns WHERE table_schema='.$pdo->quote($schema)
+            .' AND table_name='.$pdo->quote($table)." AND column_name='tenant_id'")->fetchColumn();
+        snmp_lldp_mig_db_t("$table requires direct tenant_id",$nullable==='NO');
+    }
+
+    $pdo->exec('INSERT INTO tenants(id)VALUES(1)');
+    $pdo->exec('INSERT INTO clients(id,tenant_id)VALUES(11,1)');
+    $pdo->exec('INSERT INTO agents(id,tenant_id,client_id)VALUES(101,1,11)');
+    $pdo->exec("INSERT INTO network_credentials
+      (id,tenant_id,client_id,label,protocol_version,security_level,username,auth_protocol,privacy_protocol,secret_enc,key_version,is_active)
+      VALUES(10,1,11,'fixture','v3','auth_priv','u','sha256','aes128',REPEAT(0x41,29),1,1)");
+    $pdo->exec("INSERT INTO network_scan_profiles
+      (id,tenant_id,client_id,credential_id,name,cidrs_json,protocol_policy,max_hosts,is_enabled)
+      VALUES(100,1,11,10,'fixture',JSON_ARRAY('192.168.0.51/32'),'v3_only',1,1)");
+    $pdo->exec("INSERT INTO network_devices
+      (id,tenant_id,client_id,discovery_profile_id,durable_key,identity_source,device_status)
+      VALUES(1000,1,11,100,'".str_repeat('a',64)."','provisional_ip','discovered')");
+    $at='2026-08-15 12:00:00';$good=$pdo->prepare("INSERT INTO network_lldp_runs
+      (tenant_id,profile_id,device_id,collector_agent_id,lease_generation,run_status,neighbor_count,
+       sys_uptime_ticks,remote_table_change_ticks,local_chassis_subtype,local_chassis_id_hex,report_hash,
+       scheduled_at,started_at,observed_at,finished_at)
+      VALUES(1,100,1000,101,1,'completed',0,1,1,4,'aabbccddeeff',?,?,?,?,?)");
+    $good->execute([str_repeat('b',64),$at,$at,$at,$at]);
+    snmp_lldp_mig_db_t('schema accepts a truthful completed zero-neighbor snapshot',(int)$pdo->lastInsertId()>0);
+    snmp_lldp_mig_db_t('schema rejects a completed row missing its mandatory LLDP evidence',snmp_lldp_mig_db_rejects(
+        static fn()=>$pdo->exec("INSERT INTO network_lldp_runs
+          (tenant_id,profile_id,device_id,collector_agent_id,lease_generation,run_status,scheduled_at,started_at,finished_at)
+          VALUES(1,100,1000,101,2,'completed','$at','$at','$at')")));
+}catch(Throwable$e){$fails++;fwrite(STDERR,'SNMP LLDP migration DB test error: '.$e->getMessage()."\n");}
+finally{try{if(isset($admin))$admin->exec("DROP DATABASE IF EXISTS $quoted");}catch(Throwable$ignored){}}
+echo"ALL $passes CHECKS PASSED; FAIL=$fails\n";exit($fails===0?0:1);

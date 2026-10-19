@@ -17,12 +17,3 @@ test('both new browser writes require POST, login, CSRF and a selected tenant',(
   for(const check of ['require_login()','csrf_check()','tenant_require()','POST']) assert.ok(source.includes(check),`${route}: ${check}`);
  }
 });
-
-test('Ignore migration pins reject altered payloads',()=>{
- const output=execFileSync('php',['-r',`require 'tools/deploy/alert_ignores_migration_contract.php';
- $sql=ai_normalize_sql(file_get_contents(MP_AI_MIGRATION_REPO_PATH));
- if(ai_payload_errors($sql,true)!==[]) exit(1);
- if(ai_payload_errors($sql."\\nDROP TABLE alerts;",true)===[]) exit(2);
- echo 'pins verified';`],{cwd:REPO_ROOT,encoding:'utf8'});
- assert.match(output,/pins verified/);
-});

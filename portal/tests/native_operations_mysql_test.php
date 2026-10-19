@@ -1,15 +1,15 @@
 <?php
-/** MySQL 8 proof for native migration recovery states and customer-bound runtime receipts. */
+/** MySQL 8 proof for the native migration and customer-bound runtime receipts. */
 declare(strict_types=1);
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
-require_once dirname(__DIR__, 2) . '/tools/deploy/apply_native_agent_operations_migration.php';
+require_once __DIR__ . '/sql_file.php';
 
 $host=(string)(getenv('MILEPOST_TEST_DB_HOST')?:'');$port=(int)(getenv('MILEPOST_TEST_DB_PORT')?:3306);
 $user=(string)(getenv('MILEPOST_TEST_DB_USER')?:'');$pass=(string)(getenv('MILEPOST_TEST_DB_PASS')?:'');
 $base=(string)(getenv('MILEPOST_TEST_DB_NAME')?:'');$allow=(string)(getenv('MILEPOST_TEST_DB_ALLOW_DROP')?:'');
 if($host===''||$user===''||$allow!=='YES'||preg_match('/^[A-Za-z0-9_]*test[A-Za-z0-9_]*$/D',$base)!==1){fwrite(STDERR,"Native operations MySQL test requires an explicit throwaway test database\n");exit(2);}
-$suffix=bin2hex(random_bytes(3));$schema=$base.'_native_'.$suffix;$drift=$base.'_native_drift_'.$suffix;
-foreach([$schema,$drift]as$name)if(strlen($name)>64||preg_match('/^[A-Za-z0-9_]+$/D',$name)!==1)exit(2);
+$suffix=bin2hex(random_bytes(3));$schema=$base.'_native_'.$suffix;
+if(strlen($schema)>64||preg_match('/^[A-Za-z0-9_]+$/D',$schema)!==1)exit(2);
 $opts=[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC,PDO::ATTR_CASE=>PDO::CASE_LOWER,PDO::ATTR_EMULATE_PREPARES=>false];
 $dsn="mysql:host=$host;port=$port;charset=utf8mb4";$admin=new PDO($dsn,$user,$pass,$opts);$root='';$checks=0;
 function nmt_check(bool$ok,string$name):void{global$checks;if(!$ok)throw new RuntimeException('FAIL '.$name);$checks++;echo"ok   $name\n";}
@@ -31,15 +31,12 @@ function nmt_lock_claim(PDO$p,array$agent,array$job):bool{
 }
 
 try{
-    foreach([$schema,$drift]as$name){$admin->exec("DROP DATABASE IF EXISTS `$name`");$admin->exec("CREATE DATABASE `$name` CHARACTER SET utf8mb4 COLLATE utf8mb4_bin");}
+    $admin->exec("DROP DATABASE IF EXISTS `$schema`");$admin->exec("CREATE DATABASE `$schema` CHARACTER SET utf8mb4 COLLATE utf8mb4_bin");
     $pdo=new PDO($dsn.';dbname='.$schema,$user,$pass,$opts);$pdo->exec("SET time_zone='+00:00'");nmt_prerequisites($pdo);
-    $migration=file_get_contents(dirname(__DIR__).'/db/migrations/2026-09-24_native_agent_operations.sql');if(!is_string($migration))throw new RuntimeException('Native migration unavailable.');$statements=native_mig_payload($migration);
-    $before=native_mig_snapshot($pdo,$schema);nmt_check($before['recovery_state']==='S0'&&$before['prerequisites_ok'],'protected native applier recognizes pristine S0');foreach($statements as$sql)$pdo->exec($sql);$after=native_mig_snapshot($pdo,$schema);if($after['recovery_state']!=='S2'||!$after['schema_ok']||$after['row_count']!==0)throw new RuntimeException('FAIL protected native applier verifies exact empty S2: '.json_encode($after,JSON_UNESCAPED_SLASHES));nmt_check(true,'protected native applier verifies exact empty S2');
+    mp_test_execute_sql_file($pdo,mp_test_migration('2026-09-24_native_agent_operations.sql'));
+    $jobType=(string)$pdo->query("SELECT column_type FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='jobs' AND column_name='job_type'")->fetchColumn();nmt_check($jobType==="enum('powershell','cmd','restart','message','rustdesk_refresh','patch_scan','patch_install','patch_rollback','winget_scan','winget_install','rustdesk_update','lan_scan','wol_send','lan_deploy','host_isolate','host_isolate_lift','bitdefender_install','linux_operation','macos_operation')",'native migration appends the Linux and macOS job types');
+    nmt_check((int)$pdo->query('SELECT (SELECT COUNT(*) FROM native_job_requests)+(SELECT COUNT(*) FROM native_telemetry_latest)')->fetchColumn()===0,'native migration creates empty tables');
     $fkCount=(int)$pdo->query("SELECT COUNT(*) FROM information_schema.referential_constraints WHERE constraint_schema=".$pdo->quote($schema)." AND table_name IN ('native_job_requests','native_telemetry_latest')")->fetchColumn();nmt_check($fkCount===8,'native tables expose all tenant, customer, agent, user, and job ownership foreign keys');
-
-    $pdo->exec('ALTER TABLE native_job_requests ADD KEY ix_unexpected(operation)');nmt_check(native_mig_snapshot($pdo,$schema)['recovery_state']==='DRIFT','protected native applier rejects unexpected index drift');$pdo->exec('ALTER TABLE native_job_requests DROP INDEX ix_unexpected');nmt_check(native_mig_snapshot($pdo,$schema)['recovery_state']==='S2','native index contract restores to exact S2');
-
-    $bad=new PDO($dsn.';dbname='.$drift,$user,$pass,$opts);nmt_prerequisites($bad);$bad->exec('CREATE TABLE native_job_requests(id BIGINT UNSIGNED PRIMARY KEY) ENGINE=InnoDB');foreach($statements as$sql)$bad->exec($sql);nmt_check(native_mig_snapshot($bad,$drift)['recovery_state']==='DRIFT','protected native applier detects partial pre-existing DDL');
 
     $root=sys_get_temp_dir().DIRECTORY_SEPARATOR.'mp-native-mysql-'.$suffix;mkdir($root.DIRECTORY_SEPARATOR.'lib',0700,true);mkdir($root.DIRECTORY_SEPARATOR.'config',0700,true);
     foreach(['bootstrap.php','tenancy.php','capabilities.php','native_contract.php','native_management.php','native_auto_update.php','native_update.php','private_runtime_identity.php','update_policy.php','update.php','native_telemetry.php','native_view.php','jobs.php','rustdesk.php','repair_execution.php','westy_alert_queue.php','westy_queue_policy.php']as$file)if(!copy(dirname(__DIR__).'/lib/'.$file,$root.'/lib/'.$file))throw new RuntimeException('Fixture copy failed.');
@@ -82,7 +79,7 @@ SQL;
     $trend->execute([2,11]);nmt_check($trend->fetchAll()===[],'native trend read refuses a cross-tenant device lookup');
 } finally {
     if(function_exists('db')){try{if(db()->inTransaction())db()->rollBack();}catch(Throwable$ignored){}}
-    foreach([$schema,$drift]as$name){try{$admin->exec("DROP DATABASE IF EXISTS `$name`");}catch(Throwable$ignored){}}
+    try{$admin->exec("DROP DATABASE IF EXISTS `$schema`");}catch(Throwable$ignored){}
     if($root!==''&&is_dir($root)){$it=new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root,FilesystemIterator::SKIP_DOTS),RecursiveIteratorIterator::CHILD_FIRST);foreach($it as$f){if($f->isDir())@rmdir($f->getPathname());else@unlink($f->getPathname());}@rmdir($root);}
 }
 echo"ALL $checks CHECKS PASSED\n";
