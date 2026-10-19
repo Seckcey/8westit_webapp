@@ -33,7 +33,6 @@ const HARNESS = readN('agent/EightWestAgent.Tests/Program.cs');
 const MACPORTAL = readN('agent-mac/portal.go');
 const MACMAIN = readN('agent-mac/main.go');
 const MACTEST = readN('agent-mac/agent_test.go');
-const SPEC = readN('docs/PHASE_6_R3_CAPABILITY_VISIBILITY.md');
 
 test('the hermetic capability suite passes', (t) => {
   let stdout;
@@ -200,9 +199,3 @@ test('the Mac 0.6.0 agent advertises health independently of its remote-readines
   assert.match(MACTEST, /b\["capabilities"\]\.\(\[\]string\)/, 'the Mac test must assert the heartbeat key');
 });
 
-test('the spec records the doctrine (constant set, receipt sanitize, zero-support honesty)', () => {
-  for (const phrase of [/compile-time constant/i, /whitelist/i, /never hidden/i,
-    /job contract consumes the registry as authorization/i, /founder-gated/i]) {
-    assert.match(SPEC, phrase, `spec doctrine missing: ${phrase}`);
-  }
-});

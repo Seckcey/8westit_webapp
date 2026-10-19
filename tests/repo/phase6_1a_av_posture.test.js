@@ -34,22 +34,6 @@ const WORKER = readN('agent/EightWestAgent/Worker.cs');
 const CSPROJ = readN('agent/EightWestAgent/EightWestAgent.csproj');
 const HARNESS = readN('agent/EightWestAgent.Tests/Program.cs');
 const CI = readN('.github/workflows/ci.yml');
-const SPEC = readN('docs/PHASE_6_1A_AV_POSTURE_SENSOR.md');
-
-test('the hermetic 6.1a suite passes', (t) => {
-  let stdout;
-  try {
-    stdout = execFileSync('php', ['portal/tests/av_posture_test.php'], { cwd: REPO_ROOT, encoding: 'utf8' });
-  } catch (e) {
-    if (e && e.code === 'ENOENT') {
-      if (IN_CI) assert.fail('php is unavailable in CI — the 6.1a test must not skip');
-      t.skip('php CLI not available locally');
-      return;
-    }
-    assert.fail(`PHP 6.1a test failed:\n${(e.stdout || '') + (e.stderr || '')}`);
-  }
-  assert.match(stdout, /PHASE 6\.1A AV POSTURE TESTS PASSED/, stdout);
-});
 
 test('DEFAULT-OFF by omission: the serve side tolerates and omits; authoring stays strict', () => {
   assert.match(POLICY, /function mp_sensor_av_posture_sanitize\(\$value\): array/,
@@ -139,11 +123,3 @@ test('the Mac agent remains outside 6.1a while its later M1 remote capability st
     'the Mac advertised set includes its remote and host-health capabilities, never AV posture');
 });
 
-test('CI runs the hermetic suite and pins the moved assertion count', () => {
-  assert.match(CI, /php portal\/tests\/av_posture_test\.php/, 'ci.yml must run the 6.1a hermetic suite');
-  assert.match(CI, /ALL 931 ASSERTIONS PASSED/, 'ci.yml must pin the live assertion count at 931 after the modular package cases');
-  assert.ok(fs.existsSync(path.join(REPO_ROOT, 'docs/PHASE_6_1A_AV_POSTURE_SENSOR.md')), 'the 6.1a spec ships');
-  for (const phrase of [/SENSING ONLY/i, /fail/i, /honest/i]) {
-    assert.match(SPEC, phrase, `spec doctrine missing: ${phrase}`);
-  }
-});

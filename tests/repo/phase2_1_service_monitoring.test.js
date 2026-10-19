@@ -72,8 +72,3 @@ test('authoring is strict, the allowlist is lockstep, and the alert defaults are
   assert.match(ALERTS, /'svc_running' => 'Service'/, 'the alert label must be human ("Service <name>")');
 });
 
-test('the CI harness pin moved with the new assertions (no silent coverage loss)', () => {
-  assert.match(CI, /ALL 931 ASSERTIONS PASSED/, 'ci.yml must pin the live count at 931 after the modular package cases');
-  assert.match(HARNESS, /ServiceWatch\.ParseNames/, 'the harness must exercise ServiceWatch');
-  assert.match(HARNESS, /capped at MaxServices \(32\)/, 'the harness must prove the cap');
-});

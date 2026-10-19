@@ -190,18 +190,18 @@ Follow **`relay/README.md`** — spin up a $5 VPS, run `docker compose up -d`, o
 
 ## Continuous integration
 
-Every pull request and every push to `main` runs **[Milepost CI](.github/workflows/ci.yml)**.
-The [change planner](tools/ci/plan.js) selects the affected application and deployment checks;
-repository guards and ShellCheck always run. Pull requests run selected application checks, while
-native agent/package, Authenticode and onboarding-browser checks run when selected on `main`.
-Main compares against the last successful ancestor CI so changes from a failed or cancelled run
-remain covered; a manual workflow run selects all components.
+Every pull request and every push to `main` runs all five jobs of
+**[Milepost CI](.github/workflows/ci.yml)**: the repository guards (secret scan, tenant-isolation
+scanners and the safety checks around them), the PHP tests, the MySQL tests (two-tenant isolation and
+the other database suites, on one throwaway in-memory MySQL), ShellCheck, and the real-time backend
+tests. The platform checks have their own workflows and run when their files change:
+[Windows agent](.github/workflows/windows-agent.yml), [macOS agent](.github/workflows/macos-agent.yml),
+[Linux agent](.github/workflows/linux-agent.yml) and [portal browser tests](.github/workflows/browser.yml).
 
-Selected Windows verification includes an **Authenticode readiness** job that signs and verifies
-the agent and a Lite MSI with a **disposable self-signed certificate** (no production certificate,
-nothing published), checks that byte-patching a signed MSI breaks its signature, and runs the
-immutable installer bootstrap tests. The final `ci-gate` requires every selected job to succeed
-and accepts skipped jobs only when the verified plan does not require them.
+The Windows workflow includes an **Authenticode readiness** job that signs and verifies the agent and
+a Lite MSI with a **disposable self-signed certificate** (no production certificate, nothing
+published), checks that byte-patching a signed MSI breaks its signature, and runs the immutable
+installer bootstrap tests.
 
 **Immutable enrollment delivery (Phase 1D)** supplies the production installation path that delivers the
 agent MSI **byte-for-byte unmodified**: a deployment-share token → a short-lived install ticket → a
@@ -233,9 +233,7 @@ profile and credentials are never stored in this repository. Full release and ac
 
 **CI is test-only.** It references no repository or environment secret, runs only on GitHub-hosted runners
 with a read-only token, and contains no deployment step — **passing CI does not authorize deployment, and
-merging is not deployment.** Design,
-rationale, exact commands, and what is deliberately excluded (anything needing a database, credentials, a
-live server, or Mission Control): **[`docs/PHASE_1B_CI_BASELINE.md`](docs/PHASE_1B_CI_BASELINE.md)**.
+merging is not deployment.**
 
 **Production deployment is a separate, manual workflow** (Phase 1E,
 [`.github/workflows/deploy-production.yml`](.github/workflows/deploy-production.yml)): `workflow_dispatch`

@@ -22,7 +22,6 @@ const RETIRE = read('portal/lib/snmp_network_alerts.php');
 const ROLLUP = read('portal/cron/snmp_health_rollup.php');
 const PAGE = read('portal/public/network_integrations.php');
 const PRESENT = read('portal/lib/snmp_client_presentation.php');
-const CI = read('.github/workflows/ci.yml');
 
 test('LLDP is a separate exact-version capability and exact default-off gate', () => {
   assert.match(LIB, /MP_SNMP_LLDP_REPORT_KIND = 'milepost-snmp-lldp-report-v1'/);
@@ -135,12 +134,3 @@ test('presentation is read-only, per-device, and truthfully distinguishes unreso
   assert.doesNotMatch(PAGE, /\b(?:INSERT|UPDATE|DELETE)\s+(?:INTO\s+)?network_lldp/i);
 });
 
-test('CI executes LLDP pure, runtime DB, verifier, migration DB, and Windows harness coverage', () => {
-  for (const command of [
-    'php portal/tests/snmp_lldp_topology_test.php',
-    'php portal/tests/snmp_lldp_topology_db_test.php',
-    'php tools/deploy/tests/snmp_lldp_topology_verifier_test.php',
-    'php tools/deploy/tests/snmp_lldp_topology_migration_db_test.php',
-  ]) assert.ok(CI.includes(command), `CI is missing ${command}`);
-  assert.match(CI, /ALL 931 ASSERTIONS PASSED/);
-});

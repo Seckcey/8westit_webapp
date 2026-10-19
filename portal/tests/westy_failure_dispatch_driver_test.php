@@ -106,9 +106,5 @@ westy_driver_check($invalid['status'] === 1
     && !str_contains($invalid['output'], 'Westy failure dispatch: sent='),
     'non-conserving result fails closed without a success receipt');
 
-$workflow = (string)file_get_contents($repoRoot . '/.github/workflows/ci.yml');
-westy_driver_check(str_contains($workflow, 'php portal/tests/westy_failure_dispatch_driver_test.php'),
-    'driver contract is wired into CI');
-
 echo "\n$passes passed, $failures failed\n";
 exit($failures === 0 ? 0 : 1);

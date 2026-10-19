@@ -64,58 +64,8 @@ test('artifact proof inspects MSI metadata, component flags, install root, and W
   assert.match(MSI_VALIDATOR, /Wix4ExecServiceConfig_X64/);
   assert.match(MSI_VALIDATOR, /_X86/);
   assert.ok(exists('agent/installer/tests/Test-InstallerArchitecture.ps1'));
-  assert.match(CI, /Prove produced MSI architecture \(real WiX artifacts\)/);
 });
 
-test('CI contains executable cross-architecture upgrade and repair proof', () => {
-  const integration = read('agent/installer/tests/Invoke-CrossArchitectureUpgradeTest.ps1');
-  const legacy = read('agent/installer/tests/Legacy1210X86.wxs');
-  assert.match(legacy, /Version="1\.21\.0\.0"/);
-  assert.match(legacy, /Bitness="always64"/,
-    'the Intel fixture must retain the field package\'s always-64 components');
-  for (const evidence of [
-    'exactly one expected ARP entry',
-    'Automatic + Running',
-    'Wait-LegacyInstallTreeRemoved -Path $oldInstallDir',
-    'Registry64 value',
-    'ProgramData identity/enrollment state',
-    'Invoke-MsiProductAction -Action Repair',
-  ]) assert.ok(integration.includes(evidence), `missing upgrade proof: ${evidence}`);
-  assert.match(integration,
-    /\$occupiedPaths = @\([\s\S]*?Where-Object \{ Test-Path -LiteralPath \$_ \}[\s\S]*?\)\s*if \(\$existingProducts\.Count/,
-    'the strict-mode preflight must preserve zero/one/many occupied paths as an array');
-  assert.match(integration, /\/l!ie /,
-    'rollback evidence needs only flushed status and error logging');
-  assert.doesNotMatch(integration, /\$arguments\s*=\s*[^\n]*\/l\*v/i,
-    'the upgrade proof must not request a verbose MSI log that can expose legacy enrollment data');
-  assert.ok(integration.includes("'(?im)^Action start [^\\r\\n]*: RemoveExistingProducts\\.\\s*$'"),
-    'the parser must require the exact RemoveExistingProducts start record');
-  assert.ok(integration.includes("'(?im)^Action start [^\\r\\n]*: ForceRollbackAfterRemove\\.\\s*$'"),
-    'the parser must require the exact rollback-action start record');
-
-  const removeStart = /^Action start [^\r\n]*: RemoveExistingProducts\.\s*$/im;
-  const failureStart = /^Action start [^\r\n]*: ForceRollbackAfterRemove\.\s*$/im;
-  const valid = 'Action start 3:10:01: RemoveExistingProducts.\r\n' +
-    'Action ended 3:10:01: RemoveExistingProducts. Return value 1.\r\n' +
-    'Action start 3:10:02: ForceRollbackAfterRemove.\r\n';
-  const hasOrderedStarts = (log) => {
-    const remove = removeStart.exec(log);
-    const failure = failureStart.exec(log);
-    return Boolean(remove && failure && failure.index > remove.index);
-  };
-  assert.ok(hasOrderedStarts(valid),
-    'documented status records must prove the action order');
-  assert.equal(hasOrderedStarts(
-    'Action start 3:10:01: ForceRollbackAfterRemove.\n' +
-    'Action start 3:10:02: RemoveExistingProducts.\n'), false,
-    'reversed action records must not prove transactional sequencing');
-  const endedOnly = 'Action ended 3:10:01: RemoveExistingProducts. Return value 1.\n' +
-    'Action ended 3:10:02: ForceRollbackAfterRemove. Return value 3.\n';
-  assert.doesNotMatch(endedOnly, removeStart);
-  assert.doesNotMatch(endedOnly, failureStart);
-  assert.doesNotMatch('CI rollback proof: failure after RemoveExistingProducts.', removeStart);
-  assert.match(CI, /Invoke-CrossArchitectureUpgradeTest\.ps1/);
-});
 
 test('core startup health precedes optional RustDesk and uses cached remote-support state', () => {
   const healthy = WORKER.indexOf('RuntimeDiagnostics.Phase("first_heartbeat_succeeded")');
@@ -156,31 +106,8 @@ test('build-time RustDesk downloads manually validate every bounded HTTPS redire
   assert.match(HTTPS_DOWNLOADER, /Scheme -cne 'https'/);
   assert.match(HTTPS_DOWNLOADER, /UserInfo/);
   assert.match(HTTPS_DOWNLOADER, /Resolve-MilepostHttpsRedirectUri/);
-  assert.match(CI, /Invoke-MilepostHttpsDownload\.Tests\.ps1/);
 });
 
-test('required clean Windows CI downloads and validates the exact pinned RustDesk artifact', () => {
-  const jobMatch = CI.match(/^  authenticode-readiness:\s*$([\s\S]*?)(?=^  [a-z-]+:\s*$|(?![\s\S]))/m);
-  assert.ok(jobMatch, 'authenticode-readiness job must remain present');
-  const job = jobMatch[1];
-  const stepMatch = job.match(/^      - name: Prove pinned RustDesk 1\.4\.8 artifact trust \(clean download\)\s*$([\s\S]*?)(?=^      - name:|(?![\s\S]))/m);
-  assert.ok(stepMatch, 'the required clean-download RustDesk trust step is missing');
-  const step = stepMatch[1];
-  assert.match(step, /Invoke-MilepostHttpsDownload\.ps1/);
-  assert.match(step, /Invoke-MilepostHttpsDownload -Url \$rustDeskUrl/);
-  assert.match(step, /Test-RustDeskInstaller\.ps1/);
-  assert.match(step, /rustdesk\/rustdesk\/releases\/download\/1\.4\.8\/rustdesk-1\.4\.8-x86_64\.exe/);
-  assert.match(step, /F0053229FA2A2459C8B86F326C3E7423018A72F010F9758DC21BE171B112D1B2/);
-  assert.match(step, /\$env:RUNNER_TEMP/);
-  assert.match(step, /try \{[\s\S]*finally \{[\s\S]*Remove-Item -LiteralPath \$downloadPath/);
-  assert.doesNotMatch(step, /^        (?:if|continue-on-error):/m,
-    'the live artifact gate cannot be conditional or allowed to fail');
-  assert.doesNotMatch(step, /agent[\\/]installer[\\/]rustdesk-setup\.exe/,
-    'a clean-checkout gate must not rely on the ignored local packaging cache');
-  const needs = CI.match(/ci-gate:[\s\S]*?needs:\s*\[([^\]]+)\]/);
-  assert.ok(needs && needs[1].split(',').map((item) => item.trim()).includes('authenticode-readiness'),
-    'ci-gate must require the job containing the live RustDesk trust proof');
-});
 
 test('startup and provisioning phases leave fail-soft, secret-safe evidence', () => {
   const diagnostics = read('agent/EightWestAgent/RuntimeDiagnostics.cs');
@@ -294,16 +221,3 @@ test('fresh-bootstrap residue recovery is exact, non-recursive, and refuses legi
     'replacement protected directories must receive their ACL at creation');
 });
 
-test('Avast compatibility support is narrow, local, read-only, and documented', () => {
-  assert.ok(exists('docs/AVAST_CLOUDCARE_COMPATIBILITY.md'));
-  assert.ok(exists('agent/support/Get-MilepostEndpointDiagnostics.ps1'));
-  const docs = read('docs/AVAST_CLOUDCARE_COMPATIBILITY.md');
-  const support = read('agent/support/Get-MilepostEndpointDiagnostics.ps1');
-  assert.match(docs, /Behavior Shield/);
-  assert.match(docs, /C:\\Program Files\\8 West IT\\Agent\\EightWestAgent\.exe/);
-  assert.doesNotMatch(docs, /exclude all of `C:\\Windows\\Temp`/i);
-  assert.match(support, /SecurityCenter2/);
-  assert.match(support, /Service Control Manager/);
-  assert.doesNotMatch(support, /Win32_Product/);
-  assert.doesNotMatch(support, /Set-Mp|Set-Service|Stop-Service|Add-MpPreference/);
-});

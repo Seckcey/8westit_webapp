@@ -19,7 +19,6 @@ const stripPhp = (s) => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g
 const RAW = readN('portal/public/patches_export.php');
 const SRC = stripPhp(RAW);
 const PAGE = readN('portal/public/patches.php');
-const DOC = readN('docs/contracts/CONTROL_PLANE_API_V1.md');
 
 test('the export follows the session auth contract and is read-only aggregates', () => {
   assert.match(SRC, /if \(!current_user\(\)\) json_err\('Unauthorized', 401\)/, 'session-JSON 401 contract');
@@ -42,5 +41,4 @@ test('emission is fputcsv-only with a safe download disposition', () => {
 
 test('the Updates page links the export and the contract inventories it', () => {
   assert.match(PAGE, /href="patches_export\.php"/, 'the Updates page must link the export');
-  assert.match(DOC, /\| `patches_export\.php` \| session-json-read \|/, 'the API contract must inventory the endpoint');
 });

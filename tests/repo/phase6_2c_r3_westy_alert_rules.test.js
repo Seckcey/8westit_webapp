@@ -163,13 +163,3 @@ test('6.2b/6.2c doctrine is intact', () => {
     'the bubble JS still calls exactly the two endpoints');
 });
 
-test('the hermetic suite covers alert rules and stays CI-wired', () => {
-  const suite = read('portal/tests/westy_drafts_test.php');
-  assert.match(suite, /valid_alert_rule/, 'the alert-rule fixture exists');
-  assert.match(suite, /ALERT RULE DRAFTING/, 'the grounding block is unit-tested');
-  assert.match(suite, /invented metric key is refused/, 'the allowlist refusal is unit-tested');
-  assert.match(suite, /anti-smuggling gate/, 'the operational-key refusal is unit-tested');
-  assert.match(suite, /metric allowlist mirrors alert_default_thresholds/, 'the vocabulary parity is unit-tested');
-  const ci = read('.github/workflows/ci.yml');
-  assert.match(ci, /php portal\/tests\/westy_drafts_test\.php/, 'the suite runs in CI');
-});

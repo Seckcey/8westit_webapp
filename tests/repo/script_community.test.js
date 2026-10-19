@@ -777,30 +777,6 @@ test('approval and self-healing fail closed on forged community provenance', () 
   assert.match(approval, /community_contract/, 'community fingerprints need a distinct contract marker');
 });
 
-test('CI runs the pure, audit, schema, and runtime proofs exactly once', () => {
-  const ci = read('.github/workflows/ci.yml');
-  for (const command of [
-    'php portal/tests/script_community_test.php',
-    'php portal/tests/script_library_surface_test.php',
-    'php portal/tests/script_library_controller_test.php',
-    'php portal/tests/script_library_publish_review_controller_test.php',
-    'php portal/tests/script_library_import_controller_test.php',
-    'php portal/tests/script_library_management_controller_test.php',
-    'php portal/tests/script_library_upgrade_review_controller_test.php',
-    'php portal/tests/script_community_import_session_test.php',
-    'php portal/tests/script_community_management_session_test.php',
-    'php portal/tests/script_community_review_token_test.php',
-    'php portal/tests/script_risk_declaration_test.php',
-    'php portal/tests/audit_write_test.php',
-    'php tools/deploy/tests/script_community_foundation_migration_db_test.php',
-    'php tools/deploy/tests/script_community_mine_index_verifier_test.php',
-    'php tools/deploy/tests/script_community_mine_index_migration_db_test.php',
-    'php portal/tests/script_community_runtime_db_test.php',
-  ]) {
-    assert.equal(ci.split('\n').filter((line) => line.trim() === command).length, 1,
-      `${command} must run exactly once`);
-  }
-});
 
 test('the handoff is honest about the application release, live gates, database foundation, and containment', () => {
   const doc = read(rel.doc).toLowerCase().replace(/\s+/g, ' ');

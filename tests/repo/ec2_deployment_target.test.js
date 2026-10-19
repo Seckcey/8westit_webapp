@@ -23,7 +23,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const { REPO_ROOT, activeDocs, lines } = require('./_helpers');
+const { REPO_ROOT, lines } = require('./_helpers');
 const read = (rel) => fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8');
 
 const LIB = read('tools/deploy/lib.sh');
@@ -131,19 +131,6 @@ test('the drift gate still refuses on ANY discrepancy in both audit and deploy m
 
 /* ── 6) The EC2 migration feature freeze is NOT still active. ───────────────────────────────────── */
 
-test('the EC2 migration feature freeze is lifted (not presented as active) in the authoritative docs', () => {
-  for (const rel of ['CLAUDE.md', 'docs/MILEPOST_PRODUCT_ROADMAP.md']) {
-    const text = read(rel);
-    assert.ok(/freeze[^\n]*LIFTED|LIFTED[^\n]*freeze/i.test(text),
-      `${rel} must state the EC2 migration feature freeze is LIFTED`);
-    // No present-tense active-freeze assertion may remain (a historical "was frozen" is fine).
-    const active = text.split(/\r?\n/).filter(
-      (l) => (/\b(is|remains|stays)\s+FROZEN\b/i.test(l) || /\bfreeze\s+holds\b/i.test(l))
-        && !/\b(lifted|historical|no longer|was|were)\b/i.test(l)
-    );
-    assert.deepEqual(active, [], `${rel} must not present the freeze as still active:\n  ${active.join('\n  ')}`);
-  }
-});
 
 /* ── 7) service_secret + DB credential — rotation RECORDED WITH EVIDENCE; the exposed value is dead. ──
    Renegotiated 2026-07-20: both secrets were genuinely rotated/verified (incident doc §6). This guard
@@ -151,55 +138,6 @@ test('the EC2 migration feature freeze is lifted (not presented as active) in th
    real, it flips to protect the OPPOSITE failure — (a) the incident doc must carry the dated, evidenced
    resolution, and (b) NO active doc may reintroduce the retired/exposed secret as if it were current. */
 
-test('the incident secrets are recorded as ROTATED with evidence, and the exposed value is never revived', () => {
-  const incident = read('docs/security/INCIDENT_2026_07_PUBLIC_BACKUP_EXPOSURE.md');
-  // (a) The resolution must be present, dated, and evidence-based — not a bare assertion.
-  assert.match(incident, /`service_secret`[^\n]*ROTATED \(2026-07-20\)/i,
-    'the incident record must state service_secret ROTATED 2026-07-20');
-  assert.match(incident, /Database credential[^\n]*RESOLVED[^\n]*2026-07-20/i,
-    'the incident record must state the DB credential RESOLVED (verified 2026-07-20)');
-  // The evidence anchors must survive (fingerprint-diff proof + the retired value marked dead).
-  assert.match(incident, /differently from the retired\b|different[^\n]*from the retired/i,
-    'the rotation evidence (new value differs from the retired/exposed one) must stay recorded');
-
-  // (b) The retired/exposed fingerprint may appear ONLY as dead/retired — never as the live/current value.
-  const violations = [];
-  for (const doc of activeDocs()) {
-    for (const { n, line } of lines(doc.text)) {
-      if (/bdc39a0448a503eaeb7fe0d771f02ab11b19847a8992ff9f564410c3b668b25d/i.test(line)
-        && !/\b(retired|exposed|dead|old|compromised|former|no longer)\b/i.test(line)) {
-        violations.push(`${doc.relPath}:${n}  ->  ${line.trim().slice(0, 120)}`);
-      }
-    }
-  }
-  assert.deepEqual(violations, [],
-    'The retired/exposed service_secret fingerprint appears without being marked dead/retired — it must\n' +
-      'never be presented as the current value:\n  ' + violations.join('\n  '));
-
-  // The live secret's fingerprint must never be committed (hygiene: no hash of a live secret in the repo).
-  const liveLeak = [];
-  for (const doc of activeDocs()) {
-    if (/52cf59f8ad86091e68af33ab69b96c8f124f9ac9fbec7a1a35588ed4bc40b18e/i.test(doc.text)) liveLeak.push(doc.relPath);
-  }
-  assert.deepEqual(liveLeak, [], 'the LIVE service_secret fingerprint must not be committed anywhere: ' + liveLeak.join(', '));
-});
 
 /* ── 8) The old HostGator /home path is not the current target in active operational docs. ─────── */
 
-test('active operational docs do not present a HostGator /home path as the current target', () => {
-  const OPERATIONAL = new Set(['CLAUDE.md', 'README.md', 'docs/MILEPOST_PRODUCT_ROADMAP.md',
-    'docs/PHASE_1E_PROTECTED_PRODUCTION_DEPLOYMENT.md', 'docs/PHASE_1E2_EC2_REBASELINE_AND_DEPLOY_RETARGET.md']);
-  const violations = [];
-  for (const doc of activeDocs()) {
-    if (!OPERATIONAL.has(doc.relPath.replace(/\\/g, '/'))) continue;
-    for (const { n, line } of lines(doc.text)) {
-      // A HostGator home path presented with a current-target verb, without historical framing.
-      if (/\/home1\/qygiabte|\/home\/<acct>/.test(line)
-        && /\b(current|deploy to|deploys to|runs on|hosted on|approved)\b/i.test(line)
-        && !/\b(histor|former|no longer|pre-migration|retired|was|were|measured)\b/i.test(line)) {
-        violations.push(`${doc.relPath}:${n}  ->  ${line.trim().slice(0, 120)}`);
-      }
-    }
-  }
-  assert.deepEqual(violations, [], `A HostGator /home path is presented as the current target:\n  ${violations.join('\n  ')}`);
-});

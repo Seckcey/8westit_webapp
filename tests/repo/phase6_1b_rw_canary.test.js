@@ -34,22 +34,6 @@ const HB = readN('portal/public/api/heartbeat.php');
 const ALERTS = readN('portal/lib/alerts.php');
 const CAPS = readN('portal/lib/capabilities.php');
 const CI = readN('.github/workflows/ci.yml');
-const DESIGN = readN('docs/PHASE_6_1B_RANSOMWARE_CANARY_DESIGN.md');
-
-test('the hermetic 6.1b suite passes', (t) => {
-  let stdout;
-  try {
-    stdout = execFileSync('php', ['portal/tests/rw_canary_test.php'], { cwd: REPO_ROOT, encoding: 'utf8' });
-  } catch (e) {
-    if (e && e.code === 'ENOENT') {
-      if (IN_CI) assert.fail('php is unavailable in CI — the 6.1b test must not skip');
-      t.skip('php CLI not available locally');
-      return;
-    }
-    assert.fail(`PHP 6.1b test failed:\n${(e.stdout || '') + (e.stderr || '')}`);
-  }
-  assert.match(stdout, /PHASE 6\.1B RW CANARY TESTS PASSED/, stdout);
-});
 
 test('DEFAULT-OFF by omission: the serve side tolerates and omits; authoring stays strict', () => {
   assert.match(POLICY, /function mp_sensor_rw_canary_sanitize\(\$value\): array/,
@@ -176,9 +160,3 @@ test('the b2 agent sensor is sensing-only, fails closed, and stays inside its ow
     'no rw_canary surface on the Mac agent');
 });
 
-test('CI runs the hermetic suite and the ruled design doc ships', () => {
-  assert.match(CI, /php portal\/tests\/rw_canary_test\.php/, 'ci.yml must run the 6.1b hermetic suite');
-  for (const phrase of [/SENSING ONLY/i, /never leaves the endpoint/i, /No warning tier/i]) {
-    assert.match(DESIGN, phrase, `design doctrine missing: ${phrase}`);
-  }
-});

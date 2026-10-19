@@ -20,7 +20,6 @@ const DATA_RAW = readN('portal/public/palette_data.php');
 const DATA = stripPhp(DATA_RAW);   // pins are about CODE — the docblock legitimately names the forbidden words
 const APPJS = readN('portal/public/assets/js/app.js');
 const CSS = readN('portal/public/assets/css/app.css');
-const DOC = readN('docs/contracts/CONTROL_PLANE_API_V1.md');
 
 test('palette_data.php is a labels-only, read-only session-JSON endpoint with server-side admin gating', () => {
   assert.match(DATA, /if \(!\$u\) json_err\('Unauthorized', 401\)/, 'session-JSON 401 contract');
@@ -35,9 +34,6 @@ test('palette_data.php is a labels-only, read-only session-JSON endpoint with se
                            /payload/i, /output/i, /token/i, /rustdesk_pass/i, /body/i]) {
     assert.doesNotMatch(DATA, forbidden, `palette_data.php must not touch ${forbidden} — labels only`);
   }
-  assert.match(DOC, /\| `palette_data\.php` \| session-json-read \|/, 'the API contract must inventory the endpoint');
-  assert.match(DOC, /\| `script_library\.php` \| session-page-admin \|/,
-    'the API contract must inventory the admin-only Script Library page');
 });
 
 test('the palette front-end is keyboard-first and injection-safe', () => {

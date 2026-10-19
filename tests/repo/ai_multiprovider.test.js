@@ -33,7 +33,6 @@ const LIB = readN('portal/lib/ai.php');
 const PAGE = readN('portal/public/automation_assistant.php');
 const ENDPOINT = readN('portal/public/assistant_action.php');
 const PHP_TEST = 'portal/tests/ai_multiprovider_test.php';
-const DOC = 'docs/AI_ASSISTANT_MULTIPROVIDER.md';
 
 /* ── 1. Hermetic PHP proof. ───────────────────────────────────────────────────────────────────────── */
 test('the multi-provider PHP test passes', (t) => {
@@ -112,11 +111,3 @@ test('the assistant page renders the catalog but never an API key', () => {
 });
 
 /* ── 6. Doc honesty. ──────────────────────────────────────────────────────────────────────────────── */
-test('the increment doc is honest about the gate and that nothing auto-runs', () => {
-  assert.ok(fs.existsSync(path.join(REPO_ROOT, DOC)), `${DOC} must exist`);
-  const doc = readN(DOC).toLowerCase();
-  for (const phrase of ['default-off', 'nothing auto-runs', 'server-side only', 'ai_review_status']) {
-    assert.ok(doc.includes(phrase), `the doc must state "${phrase}"`);
-  }
-  assert.ok(!/[0-9a-f]{64}/.test(doc), 'the doc must contain no secret-shaped strings');
-});

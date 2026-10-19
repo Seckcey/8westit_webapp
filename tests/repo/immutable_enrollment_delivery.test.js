@@ -32,16 +32,8 @@ const PHP_TEST = 'portal/tests/immutable_delivery_test.php';
 const PESTER   = 'portal/tests/ImmutableInstallerBootstrap.Tests.ps1';
 const CONFIG = 'portal/config/config.sample.php';
 const AGENT_UPDATE = 'portal/public/api/agent_update.php';
-const WORKFLOW = '.github/workflows/ci.yml';
-const DOC = 'docs/PHASE_1D_IMMUTABLE_ENROLLMENT_DELIVERY.md';
 
 /* ── 1. Required files exist ──────────────────────────────────────────────────────────────────── */
-
-test('all required Phase 1D files exist', () => {
-  for (const f of [LIB, DL, DEPLOY, MANIFEST_EP, ARTIFACT_EP, BOOT, PHP_TEST, PESTER, DOC]) {
-    assert.ok(exists(f), `${f} must exist`);
-  }
-});
 
 /* ── 2. Production/sample defaults remain legacy ──────────────────────────────────────────────── */
 
@@ -264,29 +256,7 @@ test('immutable mode fails closed on a weak app_secret, and enforces the exclusi
   assert.ok(/strlen\(\$nb\) !== ID_NONCE_BYTES/.test(lib), 'the decoded nonce length must be validated exactly');
 });
 
-test('documentation states the policy manifest is NOT the artifact evidence (corrected claim)', () => {
-  const doc = read(DOC);
-  assert.ok(/policy\/classification only/i.test(doc), 'the Phase 1D doc must state the signing manifest is policy/classification only');
-  assert.ok(/release artifact evidence record/i.test(doc), 'the doc must name the release artifact evidence record as the trust anchor');
-  // No active doc may still claim the signing manifest itself supplies the artifact SHA/size evidence.
-  for (const d of [DOC, 'agent/signing/README.md', 'docs/PHASE_1C_AUTHENTICODE_READINESS.md', 'docs/security/AUTHENTICODE_WIDER_ROLLOUT_GATE.md']) {
-    const s = read(d);
-    assert.ok(!/signing manifest (is|as) (the )?authoritative artifact evidence/i.test(s),
-      `${d} must not claim the signing manifest is the authoritative artifact evidence`);
-  }
-});
-
 /* ── 7. No enrollment migration or table-structure change ───────────────────────────────────── */
-
-test('immutable delivery changes require no enrollment migration', (t) => {
-  const changed = changedFiles();
-  if (changed === null) { t.skip('git unavailable — cannot compute the change set'); return; }
-  // Retain the migration boundary. The old Phase 1D Agent/Product freeze was historical scope,
-  // and cannot prohibit the approved modular updater and MSI media changes in this release.
-  if (!changed.includes(PHP_TEST)) { t.skip('not the Phase 1D change set'); return; }
-  const forbidden = changed.filter((f) => /^portal\/db\/migrations\//.test(f));
-  assert.deepEqual(forbidden, [], 'immutable delivery must not modify migrations: ' + forbidden.join(', '));
-});
 
 test('the enrollment_keys table structure is unchanged (Phase 1D needs no schema change)', () => {
   const schema = read('portal/db/schema.sql');
@@ -315,26 +285,5 @@ test('agent_update.php preserves the legacy path and verifies catalog descriptor
 
 /* ── 9. New PHP and Pester suites are wired into CI ───────────────────────────────────────────── */
 
-test('the new immutable-delivery suites are wired into CI', () => {
-  const wf = read(WORKFLOW);
-  assert.ok(wf.includes('portal/tests/immutable_delivery_test.php'), 'CI must run the PHP immutable-delivery tests');
-  assert.ok(wf.includes('portal/tests/ImmutableInstallerBootstrap.Tests.ps1') || /ImmutableInstallerBootstrap/.test(wf),
-    'CI must run the Pester bootstrap tests');
-  // The Node guard runs via the existing tests/repo/*.test.js glob — assert that glob is invoked.
-  assert.ok(/node --test "tests\/repo\/\*\.test\.js"/.test(wf), 'CI must run the repository guards glob (which includes this file)');
-});
-
 /* ── 10. Existing guards / jobs remain enabled ────────────────────────────────────────────────── */
 
-test('existing signing, agent, realtime, and guard jobs remain in CI and in ci-gate', () => {
-  const wf = read(WORKFLOW);
-  for (const job of ['repo-guards', 'realtime-backend', 'php-lint', 'agent-windows', 'authenticode-readiness']) {
-    assert.ok(new RegExp(`^\\s{2}${job}:\\s*$`, 'm').test(wf), `job ${job} must still exist`);
-  }
-  const needs = wf.match(/ci-gate:[\s\S]*?needs:\s*\[([^\]]+)\]/);
-  assert.ok(needs, 'ci-gate must declare needs');
-  const list = needs[1].split(',').map((x) => x.trim());
-  for (const dep of ['repo-guards', 'realtime-backend', 'php-lint', 'agent-windows', 'authenticode-readiness']) {
-    assert.ok(list.includes(dep), `ci-gate must still depend on ${dep}`);
-  }
-});

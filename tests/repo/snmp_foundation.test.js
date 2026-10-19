@@ -34,9 +34,6 @@ const worker = read('agent/EightWestAgent/Worker.cs');
 const agentProject = read('agent/EightWestAgent/EightWestAgent.csproj');
 const agentCollector = read('agent/EightWestAgent/SnmpCollector.cs');
 const installer = read('agent/installer/Product.wxs');
-const workflow = read('.github/workflows/ci.yml');
-const design = read('docs/PHASE_7_3_SNMP_FOUNDATION.md');
-const alertCanary = read('docs/deployment/SNMP_ALERT_CANARY_2026_08_16.md');
 const collectorDbTest = read('portal/tests/snmp_collector_contract_db_test.php');
 const clientSecretsDbTest = read('portal/tests/snmp_client_secrets_db_test.php');
 
@@ -261,31 +258,6 @@ test('owner provisioner is no-echo, exact-scope, encrypted, and disabled by cons
   assert.match(provisioning, /VALUES \(\?,\?,\?,'primary',1,0\)/);
 });
 
-test('CI executes discovery, health, and availability pure/DB contracts plus the repository guard', () => {
-  assert.match(workflow, /php portal\/tests\/snmp_foundation_test\.php/);
-  assert.match(workflow, /php portal\/tests\/snmp_collector_contract_test\.php/);
-  assert.match(workflow, /php portal\/tests\/snmp_polling_test\.php/);
-  assert.match(workflow, /php portal\/tests\/snmp_health_monitoring_test\.php/);
-  assert.match(workflow, /php portal\/tests\/snmp_health_assignment_test\.php/);
-  assert.match(workflow, /php portal\/tests\/snmp_health_pilot_test\.php/);
-  assert.match(workflow, /php portal\/tests\/snmp_health_pilot_controller_test\.php/);
-  assert.match(workflow, /php portal\/tests\/snmp_provisioning_test\.php/);
-  assert.match(workflow, /php tools\/deploy\/tests\/snmp_foundation_migration_db_test\.php/);
-  assert.match(workflow, /php portal\/tests\/snmp_collector_contract_db_test\.php/);
-  assert.match(workflow, /php portal\/tests\/snmp_polling_db_test\.php/);
-  assert.match(workflow, /php tools\/deploy\/tests\/snmp_health_monitoring_migration_db_test\.php/);
-  assert.match(workflow, /php tools\/deploy\/tests\/snmp_network_alerts_migration_db_test\.php/);
-  assert.match(workflow, /php tools\/deploy\/tests\/snmp_interfaces_verifier_test\.php/);
-  assert.match(workflow, /php tools\/deploy\/tests\/snmp_interfaces_migration_db_test\.php/);
-  assert.match(workflow, /php portal\/tests\/snmp_health_monitoring_db_test\.php/);
-  assert.match(workflow, /php portal\/tests\/snmp_health_rollup_db_test\.php/);
-  assert.match(workflow, /php portal\/tests\/snmp_health_pilot_db_test\.php/);
-  assert.match(workflow, /php portal\/tests\/snmp_network_alerts_test\.php/);
-  assert.match(workflow, /php portal\/tests\/snmp_network_alerts_db_test\.php/);
-  assert.match(workflow, /php portal\/tests\/snmp_provisioning_db_test\.php/);
-  assert.match(workflow, /node --test "tests\/repo\/\*\.test\.js"/);
-});
-
 test('isolated SNMP DB fixtures copy the complete health runtime dependency closure', () => {
   assert.match(collectorDbTest, /'snmp_network_alerts\.php'[\s\S]*'snmp_health_monitoring\.php'/);
   assert.match(collectorDbTest, /require_once \$root\.'\/portal\/lib\/snmp_health_assignment\.php'/);
@@ -345,57 +317,3 @@ test('pilot controller is exact-scope, gate-first, compensating and secret-free'
   assert.doesNotMatch(healthPilot, /SELECT[^;]*secret_enc/i);
 });
 
-test('design record separates deployed default-off monitoring from bounded acceptance evidence', () => {
-  assert.match(design, /Production status:[\s\S]*recurring-health, availability-alert, current-interface,[\s\S]*LLDP,[\s\S]*interface-history[\s\S]*c6716ea5c4b8907b105325adb30681dfcaa0a7f1/i);
-  assert.match(design, /Agent 1\.21\.0 is signed,[\s\S]*published with `fleet_wide=false`[\s\S]*only to RPM-DC1/i);
-  assert.match(design, /two-device history canary[\s\S]*72 immutable rows[\s\S]*baseline-to-current/i);
-  assert.match(design, /Current release boundary \(deployed, default-off\):[\s\S]*separate exact-device `lldp_poll`/i);
-  assert.match(design, /protected two-table schema[\s\S]*agent 1\.20\.0 capability/i);
-  assert.match(design, /lldp_topology_enabled` defaults false/i);
-  assert.match(design, /LLDP merge\/CI[\s\S]*protected audit and migration[\s\S]*agent 1\.20\.0 signing\/publication[\s\S]*bounded RPM LLDP canary[\s\S]*availability-alert state-machine canary are complete/i);
-  assert.match(design, /recurring-health migration adds five empty, directly tenant-owned tables/i);
-  assert.match(design, /availability-alert migration adds three empty, directly tenant-owned tables/i);
-  assert.match(design, /three-miss[\s\S]*unreachable[\s\S]*fresh successful health report/i);
-  assert.match(design, /availability-alert state-machine canary[\s\S]*quiet through two misses[\s\S]*third[\s\S]*signed-in acknowledgement[\s\S]*first-fresh-success recovery/i);
-  assert.match(design,
-    /dedicated[\s\S]*exact-mailbox Exchange Application RBAC app[\s\S]*CRITICAL and RESOLVED[\s\S]*provider-traced as delivered/i);
-  assert.match(design, /existing Alerts and NOC pages/i);
-  assert.match(design, /existing `alerts_dispatch\.php`/i);
-  assert.match(design, /no new endpoint directive, agent operation, job, automation, service ticket, SNMP socket, or cron/i);
-  assert.match(design, /interface_poll[\s\S]*one exact saved non-retired device[\s\S]*1–256 interfaces/i);
-  assert.match(design, /learning[\s\S]*current[\s\S]*reset[\s\S]*unavailable/i);
-  assert.match(design, /never summed because physical ports, VLANs, bonds, tunnels/i);
-  assert.match(design, /lldp_poll[\s\S]*one exact saved non-retired SNMPv3 device[\s\S]*256 neighbors/i);
-  assert.match(design, /never assumes[\s\S]*lldpRemLocalPortNum == ifIndex/i);
-  assert.match(design, /Retire saved device[\s\S]*exact tenant\/client\/device[\s\S]*There is no unretire[\s\S]*activation action/i);
-  assert.match(design, /production credential master key is configured/i);
-  assert.match(design, /release is preserved outside the application and served-installer trees/i);
-  assert.match(design, /only RPM-DC1 received 1\.17\.1/i);
-  assert.match(design, /192\.168\.0\.1\/32/);
-  assert.match(design, /failed\/timeout/);
-  assert.match(design, /attempted 1, reachable 0, identified 0/i);
-  assert.match(design, /discovery, health,[\s\S]*interface, LLDP, and v2c gate[\s\S]*returned off/i);
-  assert.match(design, /Signing run `31736381658`[\s\S]*independently[\s\S]*verified the 1\.17\.1 EXE and both MSIs/i);
-  assert.match(design, /Gates 1–5 and the bounded diagnostic-classification canary were complete at that point/i);
-  assert.match(design, /two RPM access points respond to bounded SNMPv3 discovery/i);
-  assert.match(design, /broader vendor and[\s\S]*device-family acceptance remains open/i);
-  assert.match(design, /checksum-pinned protected migration catalog entry\/applier/i);
-  assert.match(design,
-    /Deployed and accepted default-off:[\s\S]*typed exact-interface network rules[\s\S]*fresh-evidence[\s\S]*every policy and runtime gate is back off/i);
-  assert.match(design, /Still required[\s\S]*representative SNMPv3 vendors[\s\S]*richer inventory and authenticated traps/i);
-});
-
-test('production alert closeout preserves skipped rows and records fresh dispatcher acceptance', () => {
-  assert.match(alertCanary, /portal[\s\S]*75861577fd0713cf229b166b07140ec06fbee67a/i);
-  assert.match(alertCanary, /poll run 607[\s\S]*first miss[\s\S]*poll run 609[\s\S]*second miss[\s\S]*poll run 612[\s\S]*third miss/i);
-  assert.match(alertCanary, /alert 1[\s\S]*ACKNOWLEDGED[\s\S]*poll run 617[\s\S]*resolution_reason=recovered/i);
-  assert.match(alertCanary, /open delivery four times[\s\S]*recovery delivery once[\s\S]*MailboxNotEnabledForRESTAPI/i);
-  assert.match(alertCanary, /zero pending network-alert deliveries[\s\S]*every SNMP[\s\S]*runtime gate off/i);
-  assert.match(alertCanary, /milepost@8westit\.com[\s\S]*Application Mail\.Send[\s\S]*no configured Entra API[\s\S]*HTTP 403[\s\S]*\/email_test\.php[\s\S]*Delivered/i);
-  assert.match(alertCanary,
-    /Alert 2[\s\S]*delivery 3 was accepted exactly once[\s\S]*poll run 630[\s\S]*delivery 4 was accepted exactly once/i);
-  assert.match(alertCanary,
-    /2a83e2e83f1ae289dc07257c37980e3fd0b85e7c1ec85e976b5ce4aa2e1d1deb[\s\S]*message trace[\s\S]*pending/i);
-  assert.match(alertCanary, /does not retroactively turn the first canary's skipped deliveries into sent/i);
-  assert.doesNotMatch(alertCanary, /auth_secret|privacy_secret|client_secret|smtp_password/i);
-});

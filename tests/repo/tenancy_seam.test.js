@@ -384,9 +384,3 @@ test('the ledger contains no stale entries', () => {
 
 /* ── 4) Orphan guard. ──────────────────────────────────────────────────────────────────────────── */
 
-test('CI actually executes the tenancy suite', () => {
-  const ci = readN('.github/workflows/ci.yml');
-  assert.match(ci, /php\s+portal\/tests\/tenancy_test\.php/,
-    'ci.yml must run portal/tests/tenancy_test.php — a suite CI never invokes cannot fail, so it '
-    + 'guards nothing');
-});

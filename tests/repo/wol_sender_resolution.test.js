@@ -134,9 +134,3 @@ test('a Wake verdict requires a confirmed successful job finish', () => {
     'the page must pass the successful-finish evidence into the verdict');
 });
 
-test('CI actually executes both LAN suites (not orphans)', () => {
-  assert.match(CI, /php\s+portal\/tests\/lan_discovery_test\.php/,
-    'ci.yml must run portal/tests/lan_discovery_test.php — a suite CI never invokes cannot fail');
-  assert.match(CI, /php\s+portal\/tests\/lan_deploy_test\.php/,
-    'ci.yml must run portal/tests/lan_deploy_test.php — it was fatal partway through and nothing noticed');
-});

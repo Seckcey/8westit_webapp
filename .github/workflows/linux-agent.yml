@@ -1,0 +1,86 @@
+# Linux agent and its Debian packages. Runs when their files change.
+name: Linux agent
+on:
+  pull_request:
+    paths:
+      - agent-linux/**
+      - .github/workflows/linux-agent.yml
+  push:
+    branches:
+      - main
+    paths:
+      - agent-linux/**
+      - .github/workflows/linux-agent.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  agent-linux:
+    name: Linux agent native tests + packages
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Set up pinned Go
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version: 1.26.5
+          cache: true
+          cache-dependency-path: agent-linux/go.mod
+      - name: Verify formatting and executable packaging scripts
+        shell: bash
+        run: |
+          set -euo pipefail
+          # dpkg runs these directly, so git must store them as executable.
+          git ls-files --stage -- 'agent-linux/packaging/*' 'agent-linux/scripts/*.sh' ':(exclude)agent-linux/packaging/*.json' \
+            | awk '$1 != "100755" { print "not executable in git: " $4; bad = 1 } END { exit bad }'
+          go version
+          unformatted=$(gofmt -l agent-linux)
+          if [ -n "$unformatted" ]; then
+            echo 'Unformatted Linux Go source:'
+            printf '%s\n' "$unformatted"
+            exit 1
+          fi
+      - name: Run native vet, unit, and race suites
+        shell: bash
+        working-directory: agent-linux
+        run: |
+          set -euo pipefail
+          go vet ./...
+          go test -count=1 -timeout=2m ./...
+          go test -race -count=1 -timeout=3m ./...
+      - name: Verify root-owned helper runtime initialization
+        shell: bash
+        working-directory: agent-linux
+        run: |
+          set -euo pipefail
+          sudo "$(command -v go)" test -count=1 -timeout=30s ./cmd/milepost-helper -run '^(TestPrepareRuntimeDirectory|TestHelperCommand)'
+      - name: Cross-build and inspect both Debian packages
+        shell: bash
+        working-directory: agent-linux
+        run: |
+          set -euo pipefail
+          ./scripts/build.sh all
+          ./scripts/package-deb.sh amd64 0.2.4-1
+          ./scripts/package-deb.sh arm64 0.2.4-1
+          for architecture in amd64 arm64; do
+            package="dist/milepost-agent_0.2.4-1_${architecture}.deb"
+            test -s "$package"
+            test "$(dpkg-deb --field "$package" Package)" = 'milepost-agent'
+            test "$(dpkg-deb --field "$package" Version)" = '0.2.4-1'
+            test "$(dpkg-deb --field "$package" Architecture)" = "$architecture"
+            contents=$(dpkg-deb --contents "$package")
+            grep -Eq ' \./usr/lib/milepost-agent/milepost-agent$' <<< "$contents"
+            grep -Eq ' \./lib/systemd/system/milepost-agent.service$' <<< "$contents"
+            if grep -Eq ' \./etc/milepost-agent/config\.json$' <<< "$contents"; then
+              echo 'Package must not own the endpoint identity configuration.'
+              exit 1
+            fi
+          done

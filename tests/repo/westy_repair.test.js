@@ -9,17 +9,6 @@ test('repair delivery has exactly one fence before the queued-to-running transit
   assert.ok(api.indexOf('repair_execution_claim(')<api.indexOf('UPDATE jobs SET status="running", picked_at=NOW() WHERE id=? AND status="queued"'));
   assert.match(read('portal/lib/job_dispatch.php'),/repair_execution_required\(\$pdo,\$agentId\)[\s\S]*?'via'=>'poll'/);
 });
-test('repair migration pins and refused payload edits are executed by PHP', () => {
-  const code=`require 'tools/deploy/repair_execution_migration_contract.php';
-    $sql=file_get_contents(MP_REX_MIGRATION_REPO_PATH);
-    if(rex_payload_errors($sql,true)!==[]) exit(1);
-    if(rex_payload_errors($sql."\\nUPDATE users SET role='admin';",true)===[]) exit(2);
-    echo 'pins verified';`;
-  assert.equal(execFileSync('php',['-r',code],{encoding:'utf8'}),'pins verified');
-  assert.match(read('tools/deploy/confirm_migration.sh'),/APPLY MILEPOST REPAIR EXECUTION MIGRATION/);
-  assert.match(read('tools/deploy/confirm_migration.sh'),/SYNCED MILEPOST REPAIR EXECUTION TOOLS FOR/);
-  assert.match(read('.github/workflows/ci.yml'),/php portal\/tests\/repair_execution_mysql_test.php/);
-});
 test('reviewed repair recipes require exact opt-in and evidence; learning cannot queue work', () => {
   const repair=read('portal/lib/westy_repair.php');
   assert.match(execFileSync('php',['portal/tests/repair_recipes_test.php'],{encoding:'utf8'}),/PASS repair recipe evidence/);

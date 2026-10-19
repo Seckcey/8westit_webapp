@@ -23,9 +23,6 @@ const rollup = read('portal/cron/snmp_health_rollup.php');
 const css = read('portal/public/assets/css/app.css');
 const render = read('portal/lib/render.php');
 const tenancy = read('portal/lib/tenancy.php');
-const design = read('docs/PHASE_7_3_SNMP_FOUNDATION.md');
-const roadmap = read('docs/MILEPOST_PRODUCT_ROADMAP.md');
-const controlPlane = read('docs/contracts/CONTROL_PLANE_API_V1.md');
 const interfaceMigration = read('portal/db/migrations/2026-08-14_phase7_3_snmp_interfaces.sql');
 const interfaceHistoryMigration = read('portal/db/migrations/2026-08-16_phase7_3_snmp_interface_history.sql');
 const interfaceCollector = read('agent/EightWestAgent/SnmpInterfacePolling.cs');
@@ -97,13 +94,6 @@ test('current rates require exact per-interface discontinuity evidence end to en
   assert.match(interfaceMigration, /counter_discontinuity_ticks\s+BIGINT UNSIGNED NULL/);
   assert.match(interfaceMigration,
     /rate_state = 'current'[\s\S]*counter_discontinuity_ticks IS NOT NULL[\s\S]*in_bps IS NOT NULL/);
-  assert.match(design, /RFC 2863[\s\S]*ifCounterDiscontinuityTime/);
-  assert.match(controlPlane,
-    /ifCounterDiscontinuityTime[\s\S]*cannot produce a current rate/);
-  assert.match(controlPlane,
-    /Counter32 `ifInDiscards`[\s\S]*Counter32 regression is unavailable rather than a guessed wrap/);
-  assert.match(controlPlane,
-    /`interface_poll` carries one exact saved non-retired device[\s\S]*256-interface and 60-second limits/);
 });
 
 test('all four interface snapshot and history tables are in the direct-tenant closed world', () => {
@@ -225,18 +215,3 @@ test('pilot stop serializes tenant and exact profiles before cancelling shared-l
     'stop refuses partial profile ownership before any cancellation');
 });
 
-test('design and roadmap record the default-off accepted interface-history release', () => {
-  assert.match(design, /network_snmp\.interfaces_enabled` gate with no activation control/i);
-  assert.match(design, /Rates are stored and shown per direction and per interface only/i);
-  assert.match(design, /never summed because physical ports, VLANs, bonds, tunnels/i);
-  assert.match(design, /protected interface migrations and initial 1\.19\.0 runtime shipped with `interfaces_enabled=false`/i);
-  assert.match(design, /Agent 1\.20\.0[\s\S]*superseded it only on the exact RPM collector/i);
-  assert.match(design, /Agent 1\.21\.0[\s\S]*superseded 1\.20\.0 on that same exact collector/i);
-  assert.match(roadmap, /Agent 1\.21\.0 is signed,[\s\S]*immutable-published with[\s\S]*`fleet_wide=false`[\s\S]*installed only on RPM-DC1/i);
-  assert.match(roadmap, /history canary[\s\S]*72 exact[\s\S]*interface samples[\s\S]*every SNMP gate[\s\S]*off\/quiet state/i);
-  assert.match(roadmap, /LLDP boundary remains default-off[\s\S]*There is no activation UI/i);
-  assert.match(design, /Agent 1\.21\.0[\s\S]*ifInDiscards[\s\S]*milepost-snmp-interface-report-v2/);
-  assert.match(design, /2\/90\/730 days/);
-  assert.match(roadmap,
-    /Agent 1\.21\.0 adds fixed per-interface error\/discard counters[\s\S]*bounded hour\/day rollups[\s\S]*lazy per-interface charts/i);
-});

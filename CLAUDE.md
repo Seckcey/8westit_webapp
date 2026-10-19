@@ -161,7 +161,7 @@ and `agent-template-lite.msi`.
 > post-adoption sprint, deliberately out of scope here. They are tracked in
 > [`docs/PHASE_1A_GAPS_AND_NEXT_SPRINT.md`](docs/PHASE_1A_GAPS_AND_NEXT_SPRINT.md). **Trust this table, not
 > those comments.** (Split-brain history: a live HostGator crontab once executed stale duplicate copies under
-> `public_html/8westit/cron` rather than the deployed tree — which is why cron header comments are guarded. <!-- allow-stale-path -->)
+> `public_html/8westit/cron` rather than the deployed tree. <!-- allow-stale-path -->)
 
 ---
 
@@ -251,9 +251,8 @@ and `agent-template-lite.msi`.
 - **The app drawer and the account menu are the shared suite package.** They are the vendored w365
   package under `portal/public/assets/w365/` (record and bump procedure:
   [`docs/SHARED_SUITE_UI.md`](docs/SHARED_SUITE_UI.md)); every 8 West IT 365 app renders them in the
-  same place, top right, squares then avatar. Never edit those files in place —
-  `tests/repo/w365_vendored.test.js` pins them to the tagged release; change the package repo, tag,
-  and re-run `tools/w365/sync-suite-ui.sh`.
+  same place, top right, squares then avatar. Never edit those files in place; change the package
+  repo, tag, and re-run `tools/w365/sync-suite-ui.sh`.
 - **Agent version** is derived from the assembly — bump it in `EightWestAgent.csproj` **and** `Product.wxs`
   together; don't hardcode a version string anywhere else.
 - Front-end is vanilla JS (no build step); build DOM from server data with `textContent`/`createElement`
@@ -273,12 +272,14 @@ and `agent-template-lite.msi`.
 - Agent pure test harness: build `agent/EightWestAgent.Tests` and run the produced exe (exit 0 = pass).
 - MSI templates: `agent/build-templates.ps1` → `agent/dist/templates/agent-template-{lite,full}.msi`.
 - RT backend tests: `cd realtime/backend && node --test`.
-- Repo-level documentation/secret guard tests: `node --test "tests/repo/*.test.js"` from the repo root.
+- Repo-level safety guards (secret scan, tenant isolation, auth and default-off checks):
+  `node --test "tests/repo/*.test.js"` from the repo root. Guards check code, never documentation or the
+  workflow file.
 - **CI: pull requests must keep [Milepost CI](.github/workflows/ci.yml) green.** CI is **test-only** and must
   stay that way: it must not gain deployment, production access, secrets, or Mission Control access without a
   separately approved architecture and security sprint. **Green CI is required but does not by itself prove
-  a release is safe; use the standing safe-deployment authorization below.** Design and
-  rationale: [`docs/PHASE_1B_CI_BASELINE.md`](docs/PHASE_1B_CI_BASELINE.md).
+  a release is safe; use the standing safe-deployment authorization below.** What runs where:
+  [README.md, Continuous integration](README.md#continuous-integration).
   **Use the glob, and keep the quotes.** `node --test tests/repo/` (and `tests/repo`) does not run the
   guard — it fails `MODULE_NOT_FOUND` and reports `pass 0 / fail 1`, which is easy to misread as a
   passing suite. A guard that never executes protects nothing.

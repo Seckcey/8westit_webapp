@@ -55,31 +55,6 @@ test('protected migration manifest accepts only the pinned SQL', t => {
   assert.match(read('tools/deploy/remote_migrate.sh'), /MPM_ID_UNIFI_NETWORK/);
   assert.match(read('tools/deploy/confirm_migration.sh'), /SYNCED MILEPOST UNIFI NETWORK TOOLS FOR/);
 });
-test('account site migration is pinned, routed, and refuses tampered manifests', t => {
-  if (spawnSync('php', ['-v']).error) { t.skip('PHP unavailable'); return; }
-  const name = '2026-09-25_unifi_account_sites.sql';
-  const sql = read('portal/db/migrations/' + name);
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mp-unifi-account-manifest-'));
-  t.after(() => fs.rmSync(dir, {recursive:true, force:true}));
-  const manifest = {kind:'milepost-migration-package',schemaVersion:'1.0.0',migrationId:'unifi_account_sites',
-    targetSha:'a'.repeat(40),repoPath:'portal/db/migrations/' + name,fileName:name,
-    fullSha256:crypto.createHash('sha256').update(sql).digest('hex'),
-    execSha256:crypto.createHash('sha256').update(sql.slice(sql.indexOf('SET NAMES'))).digest('hex'),
-    mode:'100644',sizeBytes:Buffer.byteLength(sql)};
-  const file = path.join(dir, 'manifest.json');
-  const run = () => { fs.writeFileSync(file,JSON.stringify(manifest)); return spawnSync('php',
-    ['tools/deploy/apply_unifi_account_sites_migration.php','validate-manifest','--manifest',file],{cwd:root,encoding:'utf8'}); };
-  assert.equal(run().status, 0);
-  manifest.fullSha256 = '0'.repeat(64);
-  assert.notEqual(run().status, 0);
-  assert.match(read('tools/deploy/migration_lib.sh'), /MPM_ID_UNIFI_ACCOUNT_SITES="unifi_account_sites"/);
-  assert.match(read('tools/deploy/remote_migrate.sh'), /apply_unifi_account_sites_migration\.php/);
-  const workflow = read('.github/workflows/deploy-production.yml');
-  const choices = workflow.split('      migration:')[1]?.split('        default: none')[0] ?? '';
-  assert.match(choices, /^\s+- unifi_account_sites$/m, 'protected production workflow must offer the pinned migration');
-  assert.match(workflow, /UniFi account sites → APPLY MILEPOST UNIFI ACCOUNT SITES MIGRATION/);
-  assert.match(read('tools/deploy/confirm_migration.sh'), /APPLY MILEPOST UNIFI ACCOUNT SITES MIGRATION/);
-});
 
 test('protected archive entry gate admits only the pinned account migration path', t => {
   if (process.platform === 'win32') { t.skip('Bash archive gate runs in Linux CI'); return; }

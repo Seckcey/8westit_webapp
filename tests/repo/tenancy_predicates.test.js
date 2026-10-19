@@ -387,14 +387,6 @@ test('raw driver calls with variable SQL match the reviewed ledger exactly', () 
 
 /* ── 3) Orphan pins: the suites that execute these semantics must actually run in CI ───────────── */
 
-test('CI executes the two-tenant DB suite and the tenancy unit suite', () => {
-  const ci = readN('.github/workflows/ci.yml');
-  assert.match(ci, /php\s+portal\/tests\/tenancy_test\.php/,
-    'ci.yml must run the tenancy unit suite');
-  assert.match(ci, /php\s+portal\/tests\/tenancy_db_test\.php/,
-    'ci.yml must run the two-tenant executed DB suite — text scanners cannot prove isolation, and\n'
-    + 'a suite CI never invokes protects nothing (the orphan-suite lesson, three times over)');
-});
 
 /* ── 4) Parity: the PHP verifier and this mirror must agree on canonical cases ─────────────────── */
 

@@ -21,7 +21,6 @@ const DEPLOY = read('portal/public/deploy.php');
 const CONFIG = read('portal/config/config.sample.php');
 const IGNORE = read('.gitignore');
 const README = read('portal/installers/README.txt');
-const CI = read('.github/workflows/ci.yml');
 const DB_TEST = read('portal/tests/linux_inventory_db_test.php');
 const LINUX_EXECUTABLES = Object.freeze([
   'agent-linux/packaging/postinst',
@@ -145,45 +144,6 @@ test('deploy links carry only signed share tokens and artifact hygiene is explic
   assert.match(IGNORE, /portal\/installers\/linux\/milepost-agent-\*\.deb/);
   assert.match(README, /Never commit an installer or agent binary/);
   assert.match(README, /unprivileged milepost-agent systemd service/);
-});
-
-test('Linux portal tests and shell artifacts are wired into test-only CI with the destructive DB gate', () => {
-  for (const command of [
-    'php portal/tests/capabilities_test.php',
-    'php portal/tests/inventory_test.php',
-    'php portal/tests/linux_installer_test.php',
-    'php portal/tests/linux_inventory_db_test.php',
-  ]) assert.ok(CI.includes(command), `CI must execute ${command}`);
-  const databaseJob = CI.match(
-    /^  portal-db-tenancy:\s*$([\s\S]*?)(?=^  [a-z0-9-]+:\s*$|(?![\s\S]))/m
-  );
-  assert.ok(databaseJob, 'the portal-db-tenancy job must be readable by its YAML job boundary');
-  const databaseRun = databaseJob[1].slice(
-    databaseJob[1].indexOf('php portal/tests/remote_readiness_db_test.php')
-  );
-  assert.ok(databaseRun.length > 0, 'the database-suite run block must be readable');
-  const remoteIndex = databaseRun.indexOf('php portal/tests/remote_readiness_db_test.php');
-  const tenancyIndex = databaseRun.indexOf('php portal/tests/tenancy_db_test.php');
-  const linuxIndex = databaseRun.indexOf('php portal/tests/linux_inventory_db_test.php');
-  assert.ok(remoteIndex >= 0 && remoteIndex < tenancyIndex && tenancyIndex < linuxIndex,
-    'macOS readiness must recreate its fixture before tenancy establishes the canonical DB consumed by Linux');
-  assert.equal(databaseRun.trim().split(/\r?\n/).at(-1)?.trim(), 'php portal/tests/linux_inventory_db_test.php',
-    'the additive Linux write-fence suite must run last so its throwaway-only ALTERs cannot affect existing suites');
-  for (const script of LINUX_EXECUTABLES) {
-    assert.ok(CI.includes(`'${script}'`), `ShellCheck list must pin ${script}`);
-  }
-  assert.match(CI, /expected_agent_executables=\([\s\S]*?git ls-files --stage -- "\$script"[\s\S]*?"\$mode" != '100755'/,
-    'native CI must verify the executable bit before invoking Linux package sources');
-  assert.match(CI, /mp_linux_installer_script[\s\S]*?\/bin\/bash -n "\$rendered_linux_installer"[\s\S]*?--shell=bash/,
-    'CI must syntax-check and ShellCheck the rendered root bootstrap');
-  assert.match(DB_TEST, /MILEPOST_TEST_DB_ALLOW_DROP'\) !== 'YES'/);
-  assert.match(DB_TEST, /\^milepost_\[a-z0-9_\]\*test\[a-z0-9_\]\*\$\/D/);
-  assert.match(DB_TEST, /information_schema\.columns/,
-    'the MySQL fixture must inspect metadata before adding compatibility columns');
-  assert.doesNotMatch(DB_TEST, /ADD COLUMN IF NOT EXISTS/,
-    'the fixture must not use MariaDB-only ALTER TABLE syntax against MySQL 8');
-  assert.doesNotMatch(DB_TEST, /DROP DATABASE|support\.8westit\.com|(?:mysql|db)\.[A-Za-z0-9.-]*8west/i,
-    'the Linux DB test must stay on the inherited throwaway fixture and never name a live target');
 });
 
 test('every Linux package and installer shell source is tracked executable', () => {

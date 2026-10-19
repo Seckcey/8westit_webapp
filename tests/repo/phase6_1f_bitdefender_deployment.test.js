@@ -143,11 +143,6 @@ test('an ambiguous match is settled only by an authorized operator choosing from
   assert.match(DEPLOY, /return \['high', 'low', 'none', 'confirmed'\];/);
 });
 
-test('the Phase 2D PHP suites run in test-only CI', () => {
-  assert.ok(CI.includes('php portal/tests/bitdefender_deploy_test.php'), 'CI must execute the pure Phase 2D suite');
-  assert.ok(CI.includes('php portal/tests/bitdefender_deploy_store_seam_test.php'), 'CI must execute the store seam suite');
-  assert.ok(CI.includes('php portal/tests/bitdefender_deployments_migration_mysql_test.php'), 'CI must execute the migration proof');
-});
 
 test('the deploy identity is a third, separately keyed, default-off credential', () => {
   assert.match(CONFIG, /'deploy_enabled'\s*=>\s*false/);

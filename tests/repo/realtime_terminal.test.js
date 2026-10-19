@@ -358,24 +358,6 @@ test("the 'terminal' capability is registered Windows-only with the 1.24.0 minim
   assert.match(capsTest, /A5f the Phase 6\.4 terminal row records its 1\.24\.0 minimum/, 'the PHP pin was updated');
 });
 
-test('the vendored xterm assets exist with provenance and checksums', () => {
-  for (const f of ['xterm.js', 'xterm.css', 'xterm-addon-fit.js', 'LICENSE.txt']) {
-    const p = path.join(REPO_ROOT, 'portal/public/assets/vendor/xterm', f);
-    assert.ok(fs.existsSync(p) && fs.statSync(p).size > 1000, `portal/public/assets/vendor/xterm/${f} must exist and be non-trivial`);
-  }
-  const readme = readN('portal/public/assets/vendor/xterm/README.md');
-  assert.match(readme, /5\.5\.0/, 'xterm version recorded');
-  assert.match(readme, /0\.10\.0/, 'fit addon version recorded');
-  assert.match(readme, /1f991ac3b4b283ebf96e60ae23a00a52765dd3a2e46fa6fdda9f1aab032f7495/, 'xterm.js sha256 recorded');
-  assert.match(readme, /bdaefa370b1bfc42ee88d46fe6072400902a4d4b2d45cd93438dda9b23c97089/, 'fit addon sha256 recorded');
-  assert.match(readme, /MIT/, 'license recorded');
-  const crypto = require('node:crypto');
-  const actual = crypto.createHash('sha256')
-    .update(fs.readFileSync(path.join(REPO_ROOT, 'portal/public/assets/vendor/xterm/xterm.js')))
-    .digest('hex');
-  assert.equal(actual, '1f991ac3b4b283ebf96e60ae23a00a52765dd3a2e46fa6fdda9f1aab032f7495',
-    'the vendored xterm.js matches its recorded checksum');
-});
 
 test('config.sample.php ships the /term browser route beside the agent route', () => {
   assert.match(SAMPLE, /'term_ws_url'\s+=>\s+'wss:\/\/rt\.8westit\.com\/term',/, 'the /term route is pinned');

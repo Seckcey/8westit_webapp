@@ -25,8 +25,6 @@ const alertsPage = read('portal/public/alerts.php');
 const alertsAction = read('portal/public/alerts_action.php');
 const noc = read('portal/public/noc.php');
 const tenancy = read('portal/lib/tenancy.php');
-const ci = read('.github/workflows/ci.yml');
-const design = read('docs/PHASE_7_3_SNMP_FOUNDATION.md');
 
 const tables = [
   'network_rule_policies', 'network_rule_states',
@@ -169,13 +167,3 @@ test('rule execution creates no SNMP, endpoint, automation, job, or ticket side 
   ]) assert.doesNotMatch(execution, forbidden, `rule execution must not match ${forbidden}`);
 });
 
-test('CI and the design record preserve release and acceptance gates', () => {
-  assert.match(ci, /php portal\/tests\/snmp_network_rules_test\.php/);
-  assert.match(ci, /php tools\/deploy\/tests\/snmp_network_rules_verifier_test\.php/);
-  assert.match(ci, /php tools\/deploy\/tests\/snmp_network_rules_migration_db_test\.php/);
-  assert.match(ci, /php portal\/tests\/snmp_interfaces_db_test\.php/);
-  assert.match(design, /Deployed and accepted default-off:[\s\S]*typed exact-interface network rules/);
-  assert.match(design, /network_snmp\.rules_enabled/);
-  assert.match(design, /Learning, reset, unavailable, missing,[\s\S]*never open or clear an incident/);
-  assert.match(design, /fresh-evidence[\s\S]*open\/streak\/ack\/recovery[\s\S]*every policy and runtime gate is back off/i);
-});

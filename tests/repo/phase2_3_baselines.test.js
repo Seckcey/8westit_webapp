@@ -20,7 +20,6 @@ const readN = (rel) => fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8').replac
 
 const LIB = readN('portal/lib/baseline.php');
 const PAGE = readN('portal/public/baselines.php');
-const DOC = readN('docs/contracts/CONTROL_PLANE_API_V1.md');
 const RENDER = readN('portal/lib/render.php');
 
 test('the hermetic baseline suite passes', (t) => {
@@ -66,7 +65,6 @@ test('baselines.php is a read-only session page folding through the pure lib', (
   }
   assert.match(PAGE, /raises no alert/i, 'the no-alerting promise must be stated on the page');
   assert.match(PAGE, /cannot tell/i, 'the empty/no-data ambiguity must be stated');
-  assert.match(DOC, /\| `baselines\.php` \| session-page \|/, 'the API contract must inventory the page');
   assert.match(RENDER, /mp_nav_link\('baselines\.php'/, 'the nav must link the page');
 });
 

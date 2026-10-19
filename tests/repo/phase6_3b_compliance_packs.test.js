@@ -27,7 +27,6 @@ const LIB = readN('portal/lib/compliance.php');
 const PAGE = readN('portal/public/compliance_pack.php');
 const EXPORT = readN('portal/public/compliance_export.php');
 const CONFIG = readN('portal/config/config.sample.php');
-const DOC = readN('docs/contracts/CONTROL_PLANE_API_V1.md');
 
 test('the hermetic compliance-pack suite passes', (t) => {
   let stdout;
@@ -264,11 +263,6 @@ test('THE CORE PIN is non-vacuous: injecting a banned word into the lib makes th
     fs.writeFileSync(libPath, original, 'utf8');
   }
   assert.ok(caught !== null, 'the forbidden-word guard did NOT fail on an injected banned word — it is vacuous');
-});
-
-test('the contract doc lists both surfaces as session-page-admin', () => {
-  assert.match(DOC, /\| `compliance_pack\.php` \| session-page-admin \|/);
-  assert.match(DOC, /\| `compliance_export\.php` \| session-page-admin \|/);
 });
 
 test('no asset churn: MP_ASSET_VER is not touched by this slice', () => {

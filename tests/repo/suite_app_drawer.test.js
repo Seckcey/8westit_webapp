@@ -128,8 +128,3 @@ test('MP_ASSET_VER moved with the css/js change (cache-buster doctrine)', () => 
  * ORPHAN GUARD. Tonight a suite shipped that CI never ran (portal/tests/vuln_test.php) — the file
  * existed, passed locally, and looked covered. A suite nothing executes protects nothing.
  */
-test('the app-drawer suite is actually executed by CI (not an orphan)', () => {
-  const ci = readN('.github/workflows/ci.yml');
-  assert.match(ci, /php\s+portal\/tests\/suite_apps_test\.php/,
-    'ci.yml must run portal/tests/suite_apps_test.php — a suite CI never invokes cannot fail');
-});
