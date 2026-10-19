@@ -16,7 +16,7 @@ release log: do not add dated release entries. Git history keeps every earlier v
 
 ## Current features
 
-### Mac Remote In M2 and Westy Companion for Mac — merged; not deployed or released
+### Mac Remote In M2 and Westy Companion for Mac — portal live; Mac agent 0.6.0 published; Companion not yet
 
 Frankie's 2026-10-18 decisions: finish RustDesk for Macs, let the agent set the unattended password
 automatically, keep a successful unattended test valid until the Mac's setup changes for up to 30 days,
@@ -29,12 +29,16 @@ release tooling merged to `main` on 2026-10-18 as `43b502d81271b2974c25becfb8887
 native macOS job that builds and tests Westy Companion, and push-to-`main` CI
 [39119817883](https://github.com/Seckcey/8westit_webapp/actions/runs/39119817883) passed on the merge commit.
 Safeharbor's Mac guidance merged as `53c9fbb` ([Seckcey/8_west_helpdesk#242](https://github.com/Seckcey/8_west_helpdesk/pull/242)).
-Nothing is deployed: no protected portal release ran, Safeharbor is not deployed, nothing is signed or
-published, and no Mac runs this code. Remaining before customer use: a protected portal release and a
-Safeharbor deployment, signed and notarized 0.6.0 agent and companion builds published through the
-protected Mac release tools, physical-Mac lab evidence, and Frankie's client-by-client rollout
-approval. Details:
-[Remote In M2](MACOS_REMOTE_IN_M2.md) and [Westy Companion for Mac](MACOS_WESTY_COMPANION.md).
+The portal side is live at `241f569b761fe7dcbb98f673c698f0faa75f917c` and Safeharbor's Mac guidance
+at `53c9fbb`, both since 2026-10-19. Mac agent 0.6.0 for both architectures, built from `241f569` and
+not Apple-signed or notarized (like 0.5.0), is published through the hosted installer, so new installs
+and reinstalls get it. Frankie approved 0.6.0 for all clients on 2026-10-18. Macs already on 0.5.0 keep
+the M1 behavior until they reinstall or the self-update catalog (`native_agent_management.releases.macos`)
+is moved to 0.6.0, which is a separate step. Westy Companion for Mac is not built or published: it needs a
+Mac with the Xcode tools, and the installer carries no companion pin. Still open: Companion build and
+publish, moving existing Macs, and physical-Mac lab evidence. Details:
+[Remote In M2](MACOS_REMOTE_IN_M2.md), [Westy Companion for Mac](MACOS_WESTY_COMPANION.md) and
+[Mac agent operations](MACOS_AGENT_OPERATIONS.md#publishing-a-mac-agent-release).
 
 ### October 7 pre-marketing work
 
