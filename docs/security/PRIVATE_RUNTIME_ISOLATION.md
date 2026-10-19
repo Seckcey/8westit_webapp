@@ -11,6 +11,42 @@ Source: [`tools/deploy/runtime-isolation/render.mjs`](../../tools/deploy/runtime
 its [`templates/`](../../tools/deploy/runtime-isolation/templates/), and the guard tests in
 [`tests/repo/runtime_isolation.test.js`](../../tests/repo/runtime_isolation.test.js).
 
+## October 18, 18:22 Pacific: `241f569` attempt held; recovered on `09e5c2ad`
+
+Frankie approved one Milepost-only release of main `241f569` through this route (selector `milepost`) and,
+separately, the root-installation gate it needed. These facts are recorded for whatever deploy path replaces
+this one:
+
+- **Root inputs refreshed.** `/etc/8west/cold-window/profile.json` was written before the October 16 release
+  changed the host. It was re-pinned to the live host on 2026-10-19 at 01:01 UTC (new SHA-256 `a2b91b75…`,
+  39,259 bytes; the prior file is kept in the root-only `backups/` folder): `MP_COLD_CURRENT_CONTRACT` changed
+  from `legacy` to `fpm`; all 11 cron files and the 16 drifted Apache closure files were re-pinned
+  (`proxy_fcgi.load` added, the two unloaded `php8.3` files dropped; the `/etc/8west/php/apache-*.inc`
+  includes lie outside the carrier's admissible closure roots); seven lock owner/mode pins were re-taken;
+  `fpm` was limited to `8west-php-milepost.service` for this Milepost-only operation (see defect 3); and the
+  Milepost recovery input points at `recovery/milepost/source-09e5c2ad.tar` (19,404,800 bytes, `21dd0790…`)
+  with its `root-current-source-inverse-v1` sidecar (135,090 bytes, `4802e504…`), built from Git and matched
+  against all 474 live leaves. The October 16 `source.tar` pair is untouched.
+- **Entry.** The installed deploy receiver (`/srv/8west/apps/milepost/deploy/receiver.sh`) is the August 31
+  version and has no `milepost-cold-deploy` literal, so the carrier's reviewed sudo entry
+  (`cold-window enter milepost`) was invoked as `mpdeploy` with the artifact on stdin.
+- **Result.** Operation `2ee808849fb2d240142f4ba72283349b` held after 68 seconds (receipt SHA-256 `90f9e70d…`)
+  and was recovered as recorded in the [roadmap](../MILEPOST_PRODUCT_ROADMAP.md). Its slot, journal and receipt
+  are kept, the used permit was moved to `backups/`, and `8west-cold-window@milepost.service` shows `failed`
+  (its designed exit `2` after `release-custody`).
+
+Carrier defects found (no fix was made here):
+
+1. The first acceptance check is plain HTTP on the loopback acceptance listener. Milepost's login redirects
+   HTTP to HTTPS (`301`), so this check can never pass for Milepost as configured.
+2. The independent inverse quits the app's started PHP-FPM and never starts it again, so on an FPM-to-FPM
+   release its own public check returns `503` and the operation holds with the app down.
+3. The drain quits every master in `profile.fpm`, but apply starts only the permit apps' `start_units`, and the
+   units are `Restart=on-failure`; a single-app operation leaves sibling runtimes stopped unless `fpm` is
+   scoped to that app.
+4. The root profile pins host state that every release changes (cron and Apache hashes, lock metadata, the
+   current contract), so each later release needs a fresh root-installation step first.
+
 ## October 16, 19:07 Pacific: normal runtime accepted
 
 ID corrected only existing stale producer role/configuration and fixed-receipt
