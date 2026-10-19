@@ -1,6 +1,6 @@
 # Staff-selected Westy alert queues
 
-Persistent, finite queues are available in **Needs attention**. Production activation completed on October 2, 2026 Pacific time (October 3 at 02:58:53 UTC), covering all nine remaining ordinary customer records and eleven compatible Windows endpoints. The existing automatic-start policy remains limited to agent 4 / 8 West Ventures. See the [release and activation receipt](deployment/WESTY_QUEUE_ACTIVATION_2026_10_02.md) for exact scope, cleanup, backups and acceptance limits.
+Persistent, finite queues are available in **Needs attention**. Production activation completed on October 2, 2026 Pacific time (October 3 at 02:58:53 UTC), covering all nine remaining ordinary customer records and eleven compatible Windows endpoints. The existing automatic-start policy remains limited to agent 4 / 8 West Ventures.
 
 New installations still default off. Deployment, schema installation and permission to use a client/computer remain separate gates. The Mac and Linux endpoints do not support this Windows PowerShell troubleshooting queue; offline devices and unresolved execution history retain their existing admission checks.
 
@@ -36,7 +36,7 @@ When rolling back to a version that predates separate automatic-start scope, dis
 
 Historical context: the original E: inspection concerned Trueskil client 10 / endpoint 15 (`DESKTOP-FB8I8FE`). On October 2, 2026, the owner authorized removing that client and archiving the endpoint. The supported lifecycle completed at 01:53:14 UTC on October 3: endpoint history was retained under reserved client 13, two setup keys were invalidated, 52 LAN-discovery rows were preserved, and both original undelivered directory/identity events were retained alongside inactive version-2 events. Trueskil is no longer an activation target; its retired identity must stay outside broad dispatch lists. No E: repair or recovery is claimed. The verified root-only rollback and receipt are under `/srv/8west/apps/milepost/deploy-state/backups/westy-cleanup-20261003-01a0fd64/trueskil-apply-01/`. Ticket 488 was preserved.
 
-The same authorized cleanup deleted only Safeharbor ticket 392 and its single owned intake message, while aborting local session 4 in one transaction. The deployed operator CLI then received signed authoritative confirmation that the remote workflow did not exist and retired the stale local handoff. Its original pending bytes, ten attempts and remote facts remain intact. The alert was not resolved and no repair success was recorded. Exact receipts are in the linked activation record.
+The same authorized cleanup deleted only Safeharbor ticket 392 and its single owned intake message, while aborting local session 4 in one transaction. The deployed operator CLI then received signed authoritative confirmation that the remote workflow did not exist and retired the stale local handoff. Its original pending bytes, ten attempts and remote facts remain intact. The alert was not resolved and no repair success was recorded.
 
 ## Rollback
 

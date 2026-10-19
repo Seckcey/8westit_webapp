@@ -189,7 +189,7 @@ The 2026-08-10 ruling follows; its client-by-client limits are superseded as sta
 > drill's first run found two, and an adversarial sweep found seven more *after* the re-run had
 > passed the checklist clean. Evidence: 70 live probes as a second tenant, 49/49 public pages clean,
 > executed two-tenant DB suite 60/60 with five red-green proofs, guards 66/66 —
-> [`docs/PHASE_7_TSR_DRILL_PLAN.md`](../PHASE_7_TSR_DRILL_PLAN.md) §11. The founder also
+> `docs/PHASE_7_TSR_DRILL_PLAN.md` §11. The founder also
 > **acknowledged the §8 residual architectural risks** and **ruled that `enroll-keys.php` keeps
 > `require_login()`** (§11.4) on the same date.
 >

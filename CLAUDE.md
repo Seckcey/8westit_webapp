@@ -1,458 +1,152 @@
-# Milepost Core — an 8 West IT product
+# Milepost — repo guide for agents
 
-**Bitdefender installation authority:** Only a tenant-owned, active admin or technician may deliberately authorize installation on a selected managed Windows computer, after package review and exact confirmation. Client mapping, enrollment, scheduled receipt checks, policy evaluation and page reads must never trigger installation across a client's fleet. Company mapping remains admin-only. Preserve the actual requester role in private-link audit requests; recheck current authority before job delivery. Operational instructions: [Bitdefender operations](docs/BITDEFENDER_OPERATIONS.md).
+Milepost is the RMM (remote monitoring and management) app in **8 West IT 365**, built by 8 West
+Ventures, LLC (DBA 8 West IT). It is proprietary, closed source and private. Treat every commit as
+if the repository were public anyway. Live at `https://support.8westit.com`.
 
-Proprietary, closed-source RMM (remote monitoring & management) SaaS for the MSP **8 West IT**
-(a DBA of **8 West Ventures, LLC**, the registered California legal entity — the name that appears
-on the Authenticode certificate subject and all agent/installer publisher metadata).
-**Milepost is a commercial, subscription/licensed product — NOT open source. The source is
-proprietary and all rights are reserved; no open-source license is applied and the repository stays
-private.** (Founder decision 2026-07-20, superseding the earlier "open-source-first" strategy — see
-[`docs/MONETIZATION_STRATEGY.md`](docs/MONETIZATION_STRATEGY.md).)
-Tagline: *"Every endpoint, every mile."* Live in production. **This GitHub repo is currently PRIVATE.** The
-secret-handling rules below are absolute regardless of repository visibility — treat every commit as if the
-repository were public.
+- What is live and what comes next: [docs/MILEPOST_PRODUCT_ROADMAP.md](docs/MILEPOST_PRODUCT_ROADMAP.md)
+- How to deploy: [deploy/README.md](deploy/README.md)
+- This file holds rules, not status. Do not add status, release notes or dated records here.
 
-> **This file contains only permanent rules, boundaries, and gates.**
-> It deliberately contains **no status narrative**. Status claims go stale and were being read as
-> current truth, so they were split out.
->
-> - **Current phase / release / CI / PR / production status → [`docs/MILEPOST_PRODUCT_ROADMAP.md`](docs/MILEPOST_PRODUCT_ROADMAP.md)** (authoritative for current status)
-> - **Historical Phase 1A verified baseline (produced 2026-07-12 — historical evidence, NOT current status) → [`docs/PHASE_1A_VERIFIED_CURRENT_STATE.md`](docs/PHASE_1A_VERIFIED_CURRENT_STATE.md)**
-> - **Historical status (stale, audit only) → [`docs/archive/CLAUDE_STATUS_HISTORY_PRE_PHASE_1A.md`](docs/archive/CLAUDE_STATUS_HISTORY_PRE_PHASE_1A.md)**
->
-> **Do not add "DONE / LIVE / DEPLOYED" status claims to this file.** Record current status in
-> [`docs/MILEPOST_PRODUCT_ROADMAP.md`](docs/MILEPOST_PRODUCT_ROADMAP.md), with evidence, using its labels.
+## The suite
 
-> **Product-version rule:** an infrastructure migration, production deployment, UI redesign, or bounded
-> phase slice must never be labeled product v1.0 by itself. Product v1.0 remains undeclared until the
-> founders approve a release boundary and acceptance criteria against the original June 29 strategic
-> roadmap. The current capability baseline is
-> [`docs/ORIGINAL_ROADMAP_CAPABILITY_BASELINE.md`](docs/ORIGINAL_ROADMAP_CAPABILITY_BASELINE.md).
->
----
+8 West ID owns sign-in and accounts, Coastmark owns billing, Cloudline owns Microsoft 365,
+Safeharbor owns help-desk tickets, and Milepost owns devices and endpoint operations. When someone
+signs up for 8 West IT 365, 8 West ID provisions the customer in Milepost, Safeharbor and Coastmark.
 
-## Official Phase 1 status (authoritative wording — do not paraphrase)
+## Where things are
 
-> **Phase 1: Real-Time Foundation and Core Hardening.** Significant Phase 1 functionality has already been
-> implemented in code and exercised in production, while verification, documentation, architectural
-> consolidation, security hardening, and rollout controls remain in progress.
-
-Phase 1 must **never** be described as *unbuilt*, and **never** as *complete and ready for unrestricted <!-- allow-status-phrase -->
-rollout*. Both are wrong.
-
----
-
-## Product boundaries — current suite and historical Mission Control
-
-Current suite ownership is documented in the active product handoffs:
-[8 West ID](https://github.com/Seckcey/8_west_id/blob/master/README.md) owns identity and access;
-[Coastmark](https://github.com/Seckcey/coastmark/blob/main/docs/CURRENT_STATUS.md) owns billing;
-[Cloudline](https://github.com/Seckcey/8_west_cloudline/blob/main/README.md) owns Microsoft 365 management;
-and [Milepost](docs/MILEPOST_PRODUCT_ROADMAP.md) owns devices and endpoint operations.
-
-### Historical Mission Control architecture
-
-The retired Mission Control product's table below and Option C identity/tenancy model describe
-historical ownership, not the current suite split above. That design treated Milepost and Mission
-Control as **separate products, repositories, applications, databases, deployments, and identity systems**,
-as recorded in
-[`docs/MISSION_CONTROL_MILEPOST_IDENTITY_ARCHITECTURE.md`](docs/MISSION_CONTROL_MILEPOST_IDENTITY_ARCHITECTURE.md).
-
-| | **Milepost** | **Mission Control** |
-|---|---|---|
-| Audience | Internal / operator-facing (8 West staff; later, scoped technicians) | Customer / business-owner facing |
-| Owns | Devices, agents, RMM telemetry, alerts, patching, scripts/automation, remote actions | Customer identity & accounts, billing, the executive UX |
-| System of record for | **Devices / endpoints** | **Business / customer identity** |
-
-The existing integration preservation contract below remains in force until a replacement is separately
-verified. Historical product labeling does not revoke its connection, grant or no-write restrictions.
-This documentation correction authorizes no API or database change.
-
-### Mission Control protection rules (hard)
-
-- **Mission Control may be viewed and developed** — the former do-not-access ban was lifted by founder
-  directive on 2026-07-28. Its repo, host, and deploys get the same discipline as any production system:
-  changes ship through its own repository and review path, never ad hoc, and its production state is
-  verified, never assumed. What Mission Control reads from Milepost is recordable fact, not forbidden
-  knowledge.
-- **No customer logins in Milepost.** Customer/business-owner identity never lands in Milepost's `users`
-  table or any Milepost auth store.
-- **Mission Control's database access to Milepost — read-only, preserved, and frozen.**
-  - Mission Control **retains its existing read-only connection to Milepost source data.** That connection
-    **must remain operational and read-only.**
-  - **No Milepost write permission.**
-  - **No job-creation, command, remote-action, or autonomous-remediation path.**
-  - **Do not modify** its database user, grants, connection method, integration path, or the meanings of
-    the fields it consumes.
-  - **Future API migration is a separate Mission Control project and is not authorized here.**
-
-  This is a *preservation* rule — it constrains what Milepost may change underneath an existing consumer,
-  and it survives the 2026-07-28 ban lift unchanged. Field contract:
-  [`docs/contracts/MISSION_CONTROL_READ_CONTRACT_V1.md`](docs/contracts/MISSION_CONTROL_READ_CONTRACT_V1.md).
-  Superseded wording and the contradiction history:
-  [`docs/PHASE_1A_GAPS_AND_NEXT_SPRINT.md`](docs/PHASE_1A_GAPS_AND_NEXT_SPRINT.md) §1.
-- **No customer device actions.** Customers can never trigger a device action through Mission Control.
-- **No raw internals to customers.** No raw logs, KB lists, script bodies, job payloads, tokens, or
-  secrets — summaries only.
-
----
-
-## Approved production paths (EC2 — sole approved values)
-
-**Production runs on AWS EC2 (Ubuntu 24.04 LTS, Apache, PHP 8.3.x, MySQL 8.0.46) since the 2026-07-17
-migration — NOT HostGator, NOT cPanel, NOT LiteSpeed.** These are **distinct things**. Do not use them as
-synonyms, and do not call any of them "the document root" — that word is what made the earlier documentation
-ambiguous.
-
-| Term | Value (EC2 — current) |
+| Path | What |
 |---|---|
-| **Repository source-tree public web directory** (in *this repo*, not a server path) | `portal/public` |
-| **EC2 application root** (server-side deployment location; contains `lib/ public/ resources/ cron/ config/`) | `/srv/8west/apps/milepost/current` |
-| **Apache DocumentRoot** (`support.8westit.com`) | **`/srv/8west/apps/milepost/current/public`** — the application root plus `/public` (founder-confirmed 2026-07-17; the read-only EC2 audit must re-verify from the live SAPI) |
-| **External application-log location** (outside every deployable + web-served tree) | `/srv/8west/logs/applications` |
-| **Deployment state / backups / locks** (outside the application root) | `/srv/8west/apps/milepost/deploy-state/` |
-| **Canonical cron definition** | `/etc/cron.d/milepost` (reviewed scripts run from `…/current/cron/`; exact accepted entries belong in deployment closeout evidence rather than a stale count here) |
-| **Installer storage** (repo tree; served OUTSIDE the DocumentRoot on EC2) | `portal/installers/` |
-| Marketing / front site (separate product) | on the EC2 host, separate from the Milepost application root |
+| `portal/` | PHP 8.3 + MySQL web app: `public/` (web root; `public/api/svc/*` = HMAC-signed service calls), `lib/`, `cron/`, `db/migrations/`, `tests/`, `config/config.sample.php` |
+| `agent/` | Windows agent (C# .NET 4.8 service, WiX 5 MSI, Westy for Windows) |
+| `agent-mac/`, `agent-linux/` | macOS agent (Go, plus the Swift Westy Companion) and Linux agent (Go) |
+| `realtime/` | Real-time backend (Node + `ws`) on a separate VPS; [protocol](realtime/PROTOCOL.md) |
+| `relay/` | RustDesk relay for remote sessions |
+| `deploy/` | `deploy.sh` and its runbook |
+| `tools/` | Release tools (`mac-release/`, `linux-release/`, `native-release/`), shared UI sync (`w365/`) |
+| `tests/repo/` | Repository guards: secret scan, tenant isolation and other safety checks |
 
-The EC2 data volume is mounted beneath `/srv/8west`; MySQL and operational logs use that data-volume design.
-The **application root** is where the deployed tree lives; the **DocumentRoot** is its `public/` child (the
-only web-served directory) — so `lib/`, `config/`, `cron/`, and `db/`-adjacent code sit **beside** `public/`,
-never inside it. The deploy tooling **fails closed** if the DocumentRoot is not exactly
-`<application-root>/public`, if either resolves to a broad/critical path (`/`, `/srv`, `/srv/8west`, `/home`,
-…), or if deploy state/backups/locks resolve inside the application root.
+Production: application root `/srv/8west/apps/milepost/current`, web root `…/current/public`, logs
+`/srv/8west/logs/applications`, deploy state and backups `/srv/8west/apps/milepost/deploy-state/`,
+cron `/etc/cron.d/milepost`. The real-time backend runs on its own VPS; agents connect to
+`wss://rt.8westit.com/agent`.
 
-> **HostGator (historical — pre-2026-07-17 migration; no longer the production target).** The portal formerly
-> ran on HostGator shared hosting (cPanel + LiteSpeed). Approved Milepost production portal path
-> `public_html/8westit/webapp/portal`; approved installer directory `public_html/8westit/webapp/portal/installers`;
-> marketing/front site `public_html/8westit`. The HostGator **vhost DocumentRoot was measured** as
-> `public_html/8westit/webapp/portal/public` — VERIFIED 2026-07-17 from the live **LiteSpeed PHP SAPI**
-> (`$_SERVER['DOCUMENT_ROOT']` reported `/home1/qygiabte/public_html/8westit/webapp/portal/public`, SAPI
-> `litespeed`, PHP 8.3.32, via a temporary token-authenticated probe removed immediately; recorded as `U10`
-> RESOLVED in [`docs/PHASE_1A_GAPS_AND_NEXT_SPRINT.md`](docs/PHASE_1A_GAPS_AND_NEXT_SPRINT.md)). These are
-> **historical facts, preserved as measured** — they are not the current production target and must not be
-> reintroduced as one.
+## Deploying
 
-**The DocumentRoot is not a synonym for the application root.** It nests inside it (the `public/` child); it
-is not the application root. Keep the terms distinct. The current EC2 DocumentRoot is **founder-confirmed**;
-the Prompt-2 read-only EC2 audit must re-verify it from the running server, and the only acceptable correction
-is a fresh measurement — never a guess, and never an inference from the application-root row.
+- **`bash deploy/deploy.sh` is the one deploy path** ([deploy/README.md](deploy/README.md)). It ships
+  only `portal/{lib,public,resources,cron}` from a commit on `main`, never touches `config.php`,
+  installers or feature switches, backs up exactly what it changes, stops only Milepost's runtime,
+  checks the real HTTPS login page and puts the backup back by itself if that check fails.
+  `--check` shows what is live and what would change; `--rollback` puts the last version back.
+- **Database changes** are plain SQL files in `portal/db/migrations/`, applied with
+  `deploy.sh --migrate` (it dumps the database first). Never run SQL against production by hand.
+  SQL must work on MySQL 8.0: no `ADD COLUMN IF NOT EXISTS`, foreign-key names unique per database
+  (`fk_<table>_<col>`), check new names against the reserved-word list, and name a child table's
+  migration so it sorts after its parent's.
+- **Agent installers** are published separately (`tools/mac-release/`, `tools/linux-release/`,
+  `.github/workflows/sign-release.yml`) after the portal commit they were built from is live.
+- Docs-, test- and CI-only changes are done once they are merged with green checks.
+- Do not write release records. The deploy script keeps its own history on the server and git keeps
+  the rest.
 
-> **Why the DocumentRoot is load-bearing (and a pending EC2 audit item).** PHP reads a per-directory
-> `.user.ini` only from the script's directory *up to the DocumentRoot* — nothing above it is ever read.
-> `portal/public/.user.ini` (tracked; it routes PHP diagnostics out of the deployable tree) was effective on
-> HostGator's LiteSpeed **because** DocumentRoot was exactly `portal/public`. On EC2/Apache, whether
-> `.user.ini` is honored is **UNVERIFIED** — the read-only audit must measure it; the EC2 inventory recommends
-> a global php.ini `error_log` as the primary mechanism (covering web + CLI), keeping `.user.ini` as defense
-> in depth. Retargeting `.user.ini`'s external-log path from the HostGator `/home1/…` value to
-> `/srv/8west/logs/applications` is a tracked, audit-gated **runtime** change, deliberately NOT made in the
-> Phase 1E.2 repository-preparation sprint (it would create a deployable delta and complicate the clean
-> re-baseline). Until then the live `.user.ini` carries its migrated-verbatim HostGator value.
+## Rules that protect customers
 
-**Any other Milepost production application root or installer directory appearing in active documentation as
-the CURRENT target is stale.** Production installer template filenames are exactly `agent-template-full.msi`
-and `agent-template-lite.msi`.
+1. **Secrets never enter git:** `config.php`, database passwords, `app_secret`, `service_secret`, the
+   RustDesk relay key, AI keys. No binaries, installers (`.msi`, `.exe`, `.pfx`), dumps, logs or
+   backups either.
+2. **Tenant isolation.** Production runs in `pool` mode: every technician belongs to one tenant and
+   every read and write carries that tenant boundary. Never use client-only filtering in its place,
+   never add a global singleton for tenant-owned state, and never switch back to `single` mode.
+   New customer tenants are created only by 8 West ID's HMAC-signed provisioning endpoint, which
+   records a durable idempotency receipt; the old one-slug admission doorway must not return.
+3. **Safe output and queries.** Any query that includes an outside value is prepared. Front-end code
+   is vanilla JS: build the DOM from server data with `textContent`/`createElement`, never by
+   injecting server strings into `innerHTML`.
+4. **Real-time is additive.** The portal and MySQL are the single source of truth and `jobs.id` is the
+   end-to-end idempotency key. The real-time backend has no database driver; it writes only through
+   the signed, throttled `POST /api/svc/metrics_snapshot.php`. Every real-time feature must fall back
+   to HTTPS polling, and polling is never removed.
+5. **Automations never switch themselves on.** Creating or editing a schedule or automation always
+   saves it OFF and never writes `is_enabled`. Turning one on is a separate toggle that the server
+   refuses unless its master switch is on (`automation.scheduled_enabled` for scheduled scripts,
+   `automation.enabled` for event-driven fixes). Turning something OFF is always allowed.
+6. **Signed agents.** Every Windows release is Authenticode-signed (`CN=8 West Ventures, LLC`). CI
+   proves signing only with a disposable self-signed certificate. A signed MSI is never byte-patched:
+   the enrollment key goes in through `msiexec ENROLLKEY=<key>`. RustDesk is never re-signed by
+   8 West. The raw enrollment key never appears in a URL, a generated `.cmd`, HTML/JS or logs, and
+   install-token logic lives only in `portal/lib/installer_delivery.php`.
+7. **Rollout approval.** Frankie approves each agent release for named clients or for all clients;
+   an approval covers only the release and clients it names, and silence is never approval.
+   Recorded: Mac agent 0.6.0 with Westy Companion for Mac 0.1 is approved for all clients
+   (2026-10-18). `signingPolicy.gateStatus` in `agent/signing/signing-manifest.json` says CLOSED on
+   purpose, so signing is never read as rollout approval. Do not "fix" it.
+8. **Bitdefender installs.** Only an active admin or technician of the tenant may install on one
+   selected computer, after reviewing the package and confirming. Client mapping, enrollment,
+   scheduled checks, policy evaluation and page views must never start installs across a fleet.
+   Company mapping is admin-only. Keep the real requester's role in the audit record and recheck
+   their authority before the job is delivered. How-to: [Bitdefender operations](docs/BITDEFENDER_OPERATIONS.md).
+9. **Mission Control's read-only access.** Mission Control keeps its existing read-only database
+   connection to Milepost. Never give it write access or a job/command path, and never change its
+   database user, grants or connection, or the meaning of the fields it reads
+   ([read contract](docs/contracts/MISSION_CONTROL_READ_CONTRACT_V1.md)). Customer logins never go
+   into Milepost's `users` table, customers can never trigger a device action through it, and
+   customers never see raw logs, script bodies, job payloads, tokens or secrets.
+10. **Agent policy.** Server-only policy keys (`thresholds`, `patch_settings`, `alert_dependency`) stay
+    out of the agent-facing policy etag; `policy_agent_etag()` in `lib/policy.php` is the only seam.
 
-> Several **runtime files** still carry the **old HostGator** path in comments (`config.sample.php`, some
-> migration comments, `agent/build-templates.ps1`, `portal/installers/README.txt`, and the `portal/cron/*.php`
-> `cron:` header comments). They were correct for HostGator and are now stale; **retargeting them to the EC2
-> layout (`/etc/cron.d/milepost` → `…/current/cron/…`, the log path, etc.) is a tracked runtime change** for a
-> post-adoption sprint, deliberately out of scope here. They are tracked in
-> [`docs/PHASE_1A_GAPS_AND_NEXT_SPRINT.md`](docs/PHASE_1A_GAPS_AND_NEXT_SPRINT.md). **Trust this table, not
-> those comments.** (Split-brain history: a live HostGator crontab once executed stale duplicate copies under
-> `public_html/8westit/cron` rather than the deployed tree. <!-- allow-stale-path -->)
+## Code conventions
 
----
+- Helpers: `db()`, `cfg()`, `e()`, `json_out()`, `json_err()`, `read_json_body()`, `audit()` in
+  `lib/bootstrap.php`; `require_login()`, `require_admin()`, `current_user()`,
+  `csrf_token()`/`csrf_check()` in `lib/auth.php`. `db()` pins the session to UTC; all `DATETIME`
+  columns are UTC.
+- A JSON endpoint is a session-authed `public/*.php` page (copy `agent_live.php`):
+  `enforce_https(); if (!current_user()) json_err('Unauthorized', 401);` then `json_out([...])`, with
+  404 for missing or archived ids. It must `require` `render.php` or `auth.php`, or it fails with a 500
+  that `php -l` cannot catch, so test new endpoints by calling them.
+- Bump `MP_ASSET_VER` in `lib/render.php` whenever `app.css` or `app.js` changes.
+- The app drawer and account menu are the shared suite package vendored in
+  `portal/public/assets/w365/`. Never edit it in place: change the package repo, tag it and run
+  `tools/w365/sync-suite-ui.sh` ([shared suite UI](docs/SHARED_SUITE_UI.md)).
+- Westy's browser layout loads only from `https://westy.8westit.com/v1/westy-layout.js`, and CSP allows
+  that origin for scripts and styles only ([shared Westy layout](docs/SHARED_WESTY_LAYOUT.md)). Chat
+  endpoints, prompts, permissions and actions stay in this repo.
+- Bump the Windows agent version in `EightWestAgent.csproj` and `installer/Product.wxs` together; do
+  not hard-code it anywhere else.
+- `portal/public/.user.ini` is tracked on purpose: it sends PHP errors to a log outside the web tree.
 
-## Repo layout
+## Tests and CI
 
-- `portal/` — PHP 8.x + MySQL web app (dashboard + API). The **repository source-tree public web
-  directory** is `portal/public` (see the approved-paths table — a repo path, still not the same *term* as
-  the server's Apache DocumentRoot, which is the deployed `…/current/public`).
-  - `portal/public/.user.ini` — **tracked on purpose.** It routes PHP diagnostics to a private log outside
-    every deployable and public tree. HostGator's cPanel system php.ini set a **relative** `error_log`, so PHP
-    otherwise wrote into the erroring script's own directory; a single uncaught error then registered as
-    deploy drift and **blocked every deployment** (`tools/deploy/remote_apply.sh` refuses in *both* audit and
-    deploy mode). Untracked it would itself be that drift. Never "fix" this by relaxing the drift gate. On
-    EC2/Apache its effectiveness is a **pending audit item** (see the approved-paths note); it still carries
-    its migrated-verbatim HostGator external-log value until a post-adoption runtime sprint retargets it.
-  - `portal/lib/` — shared helpers (`bootstrap.php`, `auth.php`, `render.php`, `realtime.php`, `policy.php`, `svc_auth.php`, …).
-  - `portal/config/` — `config.sample.php` only; the real `config.php` is **gitignored** (secrets).
-  - `portal/public/api/` — machine endpoints; `api/svc/*` = backend-only (HMAC service-signed).
-  - `portal/cron/` — CLI-only maintenance scripts.
-  - `portal/db/migrations/` — dated SQL migrations. **Applying one in production requires a separately
-    approved, protected, and auditable migration mechanism.** Manual phpMyAdmin, pasted SQL, hosting-panel
-    procedures, and direct database sessions are **not authorized**. A migration artifact existing in this
-    repo is **not** authorization to apply it — the artifact and its application are separate decisions.
-- `agent/EightWestAgent/` — C#/.NET Framework 4.8 Windows service; `agent/installer/Product.wxs` = WiX 5 MSI.
-- `realtime/backend/` — Node + `ws` real-time backend. **Has NO DB driver** — it persists only by calling
-  the portal's signed `/api/svc/*` endpoints.
+- Every pull request runs [Milepost CI](.github/workflows/ci.yml), and GitHub will not merge while a
+  required check is red. CI is test-only: no deploy step, no production access, no secrets. What runs
+  where: [README, Continuous integration](README.md#continuous-integration).
+- Guards: `node --test "tests/repo/*.test.js"` from the repo root. Keep the glob and the quotes;
+  `node --test tests/repo/` runs nothing and is easy to misread as a pass.
+- Portal and MySQL tests need a throwaway MySQL and a temporary `portal/config/config.php`. Run them
+  on Coastline (`ssh coastline`), never against the live database, and delete the temporary config
+  afterwards.
+- Agent: `dotnet build agent/EightWestAgent/EightWestAgent.csproj -c Release`; if restore fails with
+  `NU1100`, add `--source https://api.nuget.org/v3/index.json`. Real-time backend:
+  `cd realtime/backend && node --test`.
 
-## Deploy targets
+## Who decides
 
-1. **Portal** → **AWS EC2** (Ubuntu 24.04 LTS, Apache, PHP 8.3.x, MySQL 8.0.46; no cPanel, no LiteSpeed).
-   Portal at `https://support.8westit.com`. Paths: see the approved-paths (EC2) table above. HostGator/cPanel
-   is the historical pre-migration platform. Ship the portal with `bash deploy/deploy.sh`
-   ([`deploy/README.md`](deploy/README.md)).
-2. **Real-time backend (`milepost-rt`)** → a VPS; agents connect `wss://rt.8westit.com/agent`.
-   **The host, IP, checkout path, and proxy are NOT verified.** Do not assert them from memory — read
-   [`docs/deployment/MILEPOST_RT_DEPLOYMENT_RECORD.md`](docs/deployment/MILEPOST_RT_DEPLOYMENT_RECORD.md),
-   which marks each field VERIFIED or UNKNOWN.
-3. **Agents** → Windows endpoints; service `EightWestAgent`; config in registry
-   `HKLM\SOFTWARE\8WestIT\Agent` (64-bit hive); state in `C:\ProgramData\8WestIT\Agent\`.
-
----
-
-## Hard engineering rules (read before changing code)
-
-- **Never commit `config.php` or any secret** (DB creds, `app_secret`, `service_secret`, RustDesk relay key,
-  AI `api_key`). The repo is currently PRIVATE, but this rule is absolute regardless of repository
-  visibility — treat every commit as if the repository were public. `.gitignore` covers `config.php`,
-  `bin/obj`, `agent/dist`, `*.zip`.
-- **Never commit binaries or installers** — no `.msi`, `.exe`, `.pfx`, `.snk`, DB dumps, logs, or backups.
-- **SQL must be MySQL 8.0.46 (Percona) compatible.** No `ADD COLUMN IF NOT EXISTS` (MariaDB-only — fails live).
-  `CREATE TABLE IF NOT EXISTS` is fine. **FK constraint names must be UNIQUE per database** (MySQL 8 enforces
-  it; MariaDB does not, so local tests miss collisions — prefix them: `fk_<table>_<col>`). Audit new
-  identifiers against the MySQL 8.0 reserved-word list (window-function words especially — `last_value` bit us).
-  Name an FK-child migration so it **sorts after** its parent table's migration.
-  Write migrations with block `/* */` comments so a phpMyAdmin paste can't break on lost newlines.
-- **Tenancy boundary:** `single` is the legacy house-only mode: every logged-in user is 8 West staff
-  (`admin` or `tech`) and may view any non-archived house agent, with no client acting as a security
-  boundary inside tenant 1. `pool` is the implemented multi-MSP mode: each technician belongs to one
-  tenant and every read/write must carry that tenant boundary; Milepost still has no customer login.
-  Never add client-only filtering as a substitute for tenant isolation.
-- **Pool mode and automatic provisioning are live.** New customer tenants may be created only by the
-  HMAC-authenticated 8 West ID provisioning endpoint, which atomically records a durable idempotency
-  receipt. The former browser/config one-slug admission mechanism is retired and must not return.
-  Reverting to `single` is forbidden. Follow
-  [`docs/PHASE_7_POOL_ACTIVATION_READINESS.md`](docs/PHASE_7_POOL_ACTIVATION_READINESS.md).
-- **Every new table, feature, or config surface must remain tenant-safe:** no new global singleton for
-  tenant-owned state, no cross-tenant aggregation without an explicit scoped seam, and no assumption
-  that exactly one tenant exists. Shared catalogue/platform rows must be deliberate and documented.
-- **The RT backend has no database.** Live data reaches MySQL only through the throttled, batched,
-  HMAC-signed `POST /api/svc/metrics_snapshot.php`. Keep that pattern.
-- **The portal + MySQL are the single source of truth.** `jobs.id` is the canonical, portal-minted
-  end-to-end idempotency key. Real-time is **purely additive** — every real-time feature must degrade to
-  HTTPS polling, and polling must never be removed. See
-  [`docs/architecture/PHASE_1_REALTIME_COMPATIBILITY_BOUNDARY.md`](docs/architecture/PHASE_1_REALTIME_COMPATIBILITY_BOUNDARY.md).
-
-## Conventions
-
-- Portal helpers: `db()`, `cfg()`, `e()`, `json_out()`, `json_err()`, `read_json_body()`, `audit()` in
-  `lib/bootstrap.php`; `require_login()`, `require_admin()`, `current_user()`, `csrf_token()`/`csrf_check()`
-  in `lib/auth.php`. `db()` pins the MySQL session to UTC; all `DATETIME` columns store UTC.
-- **JSON read endpoints** are session-authed top-level `public/*.php` pages (mirror `agent_live.php`):
-  `enforce_https(); if (!current_user()) json_err('Unauthorized', 401);` then `json_out([...])`. 404 (not 403)
-  for missing/archived ids. A JSON/action endpoint must `require` `render.php` **or** `auth.php` (not just a
-  lib that only pulls `bootstrap.php`), or you get a fatal undefined-function 500 that `php -l` can't catch —
-  verify new endpoints by hitting them, not just linting.
-- **Bump `MP_ASSET_VER`** in `lib/render.php` whenever you change `app.css`/`app.js` (cache-buster).
-- **The app drawer and the account menu are the shared suite package.** They are the vendored w365
-  package under `portal/public/assets/w365/` (record and bump procedure:
-  [`docs/SHARED_SUITE_UI.md`](docs/SHARED_SUITE_UI.md)); every 8 West IT 365 app renders them in the
-  same place, top right, squares then avatar. Never edit those files in place; change the package
-  repo, tag, and re-run `tools/w365/sync-suite-ui.sh`.
-- **Agent version** is derived from the assembly — bump it in `EightWestAgent.csproj` **and** `Product.wxs`
-  together; don't hardcode a version string anywhere else.
-- Front-end is vanilla JS (no build step); build DOM from server data with `textContent`/`createElement`
-  (never inject server strings into `innerHTML`). UI follows the Milepost design language.
-- **Server-only policy keys** (`thresholds`, `patch_settings`, `alert_dependency`) are excluded from
-  the agent-facing policy etag in `lib/policy.php` (`policy_agent_etag()` is the single seam). Keep it.
-  (The former agent-payload endpoint `api/svc/agent_policy.php` was retired 2026-08-09 — caller-less;
-  no channel serves the full effective doc to a machine, and `heartbeat.php` hands agents only
-  specific sanitized directive keys.)
-
-## Build / test / run
-
-- Agent: `dotnet build agent/EightWestAgent/EightWestAgent.csproj -c Release` (net48). Requires a .NET SDK.
-  net48 reference assemblies come from NuGet, so restore needs a package source. If the machine has none
-  configured (`dotnet nuget list source` → "No sources found"), the build fails `NU1100`; pass the feed
-  explicitly: `dotnet restore … --source https://api.nuget.org/v3/index.json`.
-- Agent pure test harness: build `agent/EightWestAgent.Tests` and run the produced exe (exit 0 = pass).
-- MSI templates: `agent/build-templates.ps1` → `agent/dist/templates/agent-template-{lite,full}.msi`.
-- RT backend tests: `cd realtime/backend && node --test`.
-- Repo-level safety guards (secret scan, tenant isolation, auth and default-off checks):
-  `node --test "tests/repo/*.test.js"` from the repo root. Guards check code, never documentation or the
-  workflow file.
-- **CI: pull requests must keep [Milepost CI](.github/workflows/ci.yml) green.** CI is **test-only** and must
-  stay that way: it must not gain deployment, production access, secrets, or Mission Control access without a
-  separately approved architecture and security sprint. **Green CI is required but does not by itself prove
-  a release is safe; use the standing safe-deployment authorization below.** What runs where:
-  [README.md, Continuous integration](README.md#continuous-integration).
-  **Use the glob, and keep the quotes.** `node --test tests/repo/` (and `tests/repo`) does not run the
-  guard — it fails `MODULE_NOT_FOUND` and reports `pass 0 / fail 1`, which is easy to misread as a
-  passing suite. A guard that never executes protects nothing.
-- Portal tests (`portal/tests/`) **require a local throwaway MariaDB/MySQL and a temporary
-  `portal/config/config.php`.** Never point them at the live DB; always delete the temp config afterward.
-- **Production deployment is `bash deploy/deploy.sh`** ([`deploy/README.md`](deploy/README.md)), run from
-  an operator machine over the `milepost-ec2` SSH alias; `ci.yml` stays test-only. It ships only
-  `portal/{lib,public,resources,cron}` from a commit already on `main`, never touches `config.php`,
-  installers or a feature flag, backs up exactly what it changes, applies `--migrate` SQL only when asked
-  (after a database dump), stops only Milepost's runtime, and puts the backup back by itself if the HTTPS
-  check fails. The older `deploy-production.yml` workflow and the root cold window both refuse the
-  private-runtime host and are retired; the cleanup PRs remove them.
-- **The authoritative product roadmap is [`docs/MILEPOST_PRODUCT_ROADMAP.md`](docs/MILEPOST_PRODUCT_ROADMAP.md)**
-  (phase status, priority order, Phase 3 hardening backlog, Phase 4 activation-pending). Status prose lives
-  there, not in this file.
-
----
-
-## Deploying — `bash deploy/deploy.sh` is the one deploy path
-
-Portal releases go through [`deploy/deploy.sh`](deploy/deploy.sh) and nothing else
-([`deploy/README.md`](deploy/README.md) is the one-page how-to): it ships only commits already on `main`,
-backs up exactly what it changes, stops only Milepost's runtime, checks the real HTTPS login page, and puts
-the backup back by itself if anything fails. Database changes ship with `--migrate`. Agent installers are
-published separately (`tools/mac-release/`, `tools/linux-release/`) after the portal commit they were built
-from is live. Safe portal releases may be merged and deployed under Frankie's standing authorization below,
-without another approval prompt.
-
-Both incident secrets are **RESOLVED with evidence (2026-07-20, founder-authorized)** — the paragraph that
-previously stood here predated the resolution and was corrected 2026-08-09. `service_secret` was rotated for
-real: the RT host was identified (Linode `173.255.206.232`, distinct from Mission Control), a portal-first
-hard cutover to a fresh secret executed, both sides fingerprint-verified, no post-cutover 401s, live
-telemetry resumed ([`docs/security/SERVICE_SECRET_ROTATION_RUNBOOK.md`](docs/security/SERVICE_SECRET_ROTATION_RUNBOOK.md)
-§6-outcome — that runbook remains the standing procedure for any future rotation, which still needs
-founder authorization). The production database credential was **replaced by a newly created credential at
-EC2 cutover, never copied** (the retired HostGator value was `localhost`-only and died with that host; any
-DB-credential change must be coordinated with Mission Control). Scope, history and evidence:
-[`docs/PHASE_1E2_EC2_REBASELINE_AND_DEPLOY_RETARGET.md`](docs/PHASE_1E2_EC2_REBASELINE_AND_DEPLOY_RETARGET.md),
-[`docs/MILEPOST_PRODUCT_ROADMAP.md`](docs/MILEPOST_PRODUCT_ROADMAP.md),
-[`docs/deployment/EC2_MIGRATION_INVENTORY.md`](docs/deployment/EC2_MIGRATION_INVENTORY.md),
-[`docs/security/INCIDENT_2026_07_PUBLIC_BACKUP_EXPOSURE.md`](docs/security/INCIDENT_2026_07_PUBLIC_BACKUP_EXPOSURE.md).
-
-> **Historical — the EC2-migration feature freeze this replaces (declared 2026-07-17, now LIFTED).** Milepost
-> was frozen at the EC2 migration stopping point: no Script Library v1 or new increment; no schema, agent, or
-> installer change; no automation activation; no deployment except an emergency security fix approved by Mary
-> and Frankie. That freeze is preserved as dated history and no longer governs — the migration is complete.
-
----
-
-## Workflow and approval gates
-
-- **Single-developer repo.** Branch off `main`; commit; open a PR. Once implementation is authorized,
-  commit and push the scoped work, then use the safe-deployment rule below for routine release completion.
-  End commit messages with a `Co-Authored-By: Claude …` line.
-- **New features launch ENABLED (founder rule, Frankie, 2026-10-18).** A new feature ships turned on by
-  default. It may have an operator kill-switch so it can be turned OFF, but it must not need a switch flip,
-  config edit or separate approval to start working once its release is approved. The switches listed in
-  the next item are older surfaces; this rule does not flip them, and turning any of them on is still
-  its own release. The automation rule below is unchanged: an individual schedule or automation a person
-  creates still saves OFF.
-- **Kill-switches are the safety model for older subsystems.** These shipped behind DEFAULT-OFF `config.php` switches
-  (`alerts.enabled`, `patch.enabled`, `winget.enabled`, `automation.enabled`, `automation.scheduled_enabled`,
-  `ai.enabled`, `tools.enabled`, `terminal.enabled`, `agent_update.enabled`, `realtime.enabled`).
-  **Code presence ≠ running feature.** **Flipping a switch is a release** — it ships a previously-unreviewed
-  surface. Treat it as one, and get approval first. Exception recorded: `workspace.enabled` (the Technician
-  Workspace **presentation shell** — same data, same server-side permission gates, no execution surface)
-  became **DEFAULT-ON** in the founder-directed Phase 5.1 completion sprint; it remains an operator
-  kill-switch (`'workspace' => ['enabled' => false]` forces the classic device layout, and turning it OFF is
-  always honored).
-- **Creating or editing a schedule or automation must NEVER activate it.** A new row always saves OFF
-  (whatever the form or a crafted POST submits), and an edit must never write `is_enabled`. Activation is a
-  **separate, explicit toggle**, and that toggle is refused server-side unless its master switch is on
-  (`automation.scheduled_enabled` for scheduled scripts, `automation.enabled` for event-driven fixes).
-  Turning something **OFF is always permitted**, regardless of the master switch — containment must never be
-  blocked. A browser confirmation is an operator speed bump, never the boundary. This rule exists because a
-  pre-checked "Enabled" box and an enabled-by-default save path put an unreviewed automation into production.
-  Rationale: [`docs/PHASE_4A2_AUTOMATION_EXECUTION_CONTAINMENT.md`](docs/PHASE_4A2_AUTOMATION_EXECUTION_CONTAINMENT.md).
-- **Frankie approves** feature work, switch flips, identity/tenancy decisions, and rollout.
-  **Post-v1.0 governance (founder decision, Frankie, 2026-07-21): approvals are Frankie-only — Mary is no
-  longer a required approver.** Pre-v1.0 records that say "Mary + Frankie approved" are historical fact and
-  stay as written; forward-looking gates in active docs now require Frankie's approval alone.
-- **High-risk actions still need explicit approval:** destructive or irreversible changes, database
-  migrations, agent fleet expansion, secret rotation, endpoint enrollment, remote commands, billing or
-  financial changes, and material identity/tenancy or feature-activation changes. Read-only production
-  inspection and safe portal releases within the requested scope have standing authorization.
-- **Roles.** The assistant implements Milepost work and completes safe merges, deployments and acceptance.
-  **Frankie** sets scope, reviews results, requests changes and approves high-risk exceptions. Earlier
-  Mary + Frankie approval records remain historical. **A separate milestone-audit pass remains an optional tool** — used only when
-  Frankie explicitly asks for a milestone audit between major updates; it is **not** a per-PR or per-sprint
-  merge prerequisite, and Milepost CI or a merge must never be made conditional on one. (Audits already
-  performed remain valid history.)
-- **Safe-deployment authorization (Frankie, 2026-09-09): the assistant is allowed to deploy if safe,
-  without requesting another approval.** For requested, bounded work, review the final diff, pass focused
-  tests and required PR/main CI, verify the exact production host and current revision, and confirm the
-  release has a working backup/rollback path and no unexplained drift. Then merge, dispatch the existing
-  protected workflow, verify production and signed-in behavior when relevant, and close out the records.
-  This is standing permission to dispatch a safe release, not permission to remove the workflow's
-  exact-SHA, CI, audit, locking, backup or rollback checks, or to add automatic deployment triggers.
-  Preserve the separate read-only inspection and implementation-confirmation gate for new development.
-  **Documentation-, test-, and
-  CI-only work is deployed when it is merged to `main` and its push-to-`main` CI is green** (no application
-  server step). **Do not build ceremonial approval loops.** Stop for an explicit decision only on a **material
-  blocker**: changed/unexpected scope, unreviewed head movement, red CI without an isolated diagnosis,
-  destructive or irreversible database work, credential exposure or rotation, an uncertain production
-  destination, a missing rollback for a risky runtime deployment, Mission Control boundary risk, endpoint
-  fleet expansion, or another genuinely high-impact action.
-
-## The Authenticode wider-rollout gate — OPEN as of 2026-08-10, client-by-client
-
-**Production signing is LIVE (2026-07-19): the served installer templates and the agent service binary are
-Authenticode-signed** under `CN=8 West Ventures, LLC` (Azure Trusted Signing, HSM-held key), delivered via
-the Phase 1D immutable path — verified end-to-end by a founder dogfood enrollment.
-
-**FOUNDER RULING (Frankie, 2026-08-10): the gate is OPEN.** The opening condition (the Phase 7 T-SR
-adversarial leak drills passing) was met: the drill returned GO and its remediation is deployed.
-**FOUNDER RULING (Frankie, 2026-10-18): Frankie may approve a release for named clients or for all
-clients at once.** An approval covers only the release and clients it names; never infer permission from
-an approval for a different release, and never read the absence of a refusal as an approval. Recorded:
-Mac agent 0.6.0 with Westy Companion for Mac 0.1 is approved for all clients (2026-10-18). Authenticode signing stays MANDATORY for every release (§3): **signing is
-necessary and still not sufficient.** D8 (signing the PowerShell scripts the agent executes) remains
-deferred. Requirements, the ruling in full, and what it does *not* authorize:
-[`docs/security/AUTHENTICODE_WIDER_ROLLOUT_GATE.md`](docs/security/AUTHENTICODE_WIDER_ROLLOUT_GATE.md).
-
-> **Do not "fix" the signing pipeline to match this.** `agent/signing/signing-manifest.json`
-> (`signingPolicy.gateStatus`), `.github/workflows/sign-release.yml` and their guards still assert the gate
-> CLOSED **on purpose**. That is a safety interlock — the guard is named *"no code claims the wider-rollout
-> gate is open"* — keeping the signing machinery from ever being read as rollout authorization. Authorization
-> lives in the gate doc and here; signing only ever certifies that something was signed.
-
-- **Phase 1C's original slice was signing READINESS; that is historical scope, not current posture.**
-  `agent/signing/` implements the fail-closed Authenticode pipeline, and ordinary CI still proves it only
-  with a **disposable self-signed** certificate — no production credential, secret or published artifact is
-  exposed to CI. Production signing subsequently went LIVE through the separate protected signing workflow
-  on 2026-07-19 under `CN=8 West Ventures, LLC`. A signed MSI is **immutable** — `download.php`'s
-  `ENROLLKEY` byte-patch would break the signature, so signed installers deliver the key through
-  `msiexec ENROLLKEY=<key>`. RustDesk is third-party and is **never** re-signed by 8 West. See
-  [`docs/PHASE_1C_AUTHENTICODE_READINESS.md`](docs/PHASE_1C_AUTHENTICODE_READINESS.md).
-
-- **Phase 1D's original DEFAULT-OFF implementation is now active in production.** The immutable path
-  (`installer_delivery.mode = 'immutable'`) delivers a **byte-for-byte unmodified** MSI via a signed
-  deployment-share token → short-lived install ticket → verbatim artifact stream →
-  `msiexec ENROLLKEY=<key> PORTAL=<url>`; the raw enrollment key never appears in a URL, generated `.cmd`,
-  HTML/JS, logs or audit details. Production flipped to `immutable` on 2026-07-19 and a fresh dogfood
-  enrollment proved the signed installed binary. `legacy` remains the CODE default and documented rollback
-  path, not the current production mode. The wider-rollout gate is **OPEN client-by-client only** under the
-  ruling above. Token logic lives only in `portal/lib/installer_delivery.php`. See
-  [`docs/PHASE_1D_IMMUTABLE_ENROLLMENT_DELIVERY.md`](docs/PHASE_1D_IMMUTABLE_ENROLLMENT_DELIVERY.md).
-
-## Phase 7 pool activation and automatic provisioning — live
-
-Phase 7's tenant schema, scoping, auth/enrollment/service/RT routing, explicit SQL predicates and T-SR
-remediation are deployed, and production now runs in `tenancy.mode = 'pool'` with multiple active tenants.
-Customer tenant creation is signed, automatic, and receipt-bound. The current production baseline
-and its protected-deployment evidence live only in [`docs/MILEPOST_PRODUCT_ROADMAP.md`](docs/MILEPOST_PRODUCT_ROADMAP.md).
-The atomic lifecycle/reclaim behavior first
-released at `55d6575987c6e36871aa7e82bc0709cee709331f` (protected deploy `31460685148`,
-post-deploy audit `31460737023`) and the per-tenant cron/metrics containment first released at
-`2d6a5f7` remain part of that baseline.
-The activation and provisioning contract is governed by
-[`docs/PHASE_7_POOL_ACTIVATION_READINESS.md`](docs/PHASE_7_POOL_ACTIVATION_READINESS.md).
-
-- **The one-slug manual doorway is retired.** `tenants.php` retains lifecycle and alert-recipient
-  administration but cannot create a tenant, and `tenancy.admission` is not a supported config surface.
-- **The automatic-provisioning receiver is live.** Its dedicated HMAC boundary, durable idempotent
-  receipt, atomic audit transaction, and receipt-bound Westy onboarding are the supported path.
-- **Westy's shared browser layout follows the suite-wide v1 channel.** Milepost loads only
-  `https://westy.8westit.com/v1/westy-layout.js` and the stylesheet it injects; CSP permits that
-  origin for scripts and styles only. Chat endpoints, prompts, permissions, data, tutorial logic,
-  local onboarding poses, and product actions remain Milepost-owned and ship through this repo.
-  See [`docs/SHARED_WESTY_LAYOUT.md`](docs/SHARED_WESTY_LAYOUT.md).
-- **Endpoint software rollout remains separately approved client-by-client.** Provisioning a tenant
-  does not grant Authenticode rollout approval for its endpoints.
-- **After any non-house tenant data exists, reverting to `single` is forbidden.** Single mode deliberately
-  treats every device as tenant 1 for legacy compatibility, tolerates claim-less service traffic and ignores
-  tenant suspension on that channel. Recovery must keep `pool` and fail closed or restore known pool-safe
-  application code; it must never collapse ownership by changing the mode back to `single`.
+- **Frankie approves** feature work, identity and tenancy decisions, and agent rollout. Approvals are
+  Frankie's alone.
+- **New features launch enabled** (Frankie, 2026-10-18). A feature may have an operator kill switch,
+  but it must not need a switch flip or a separate approval to start working once its release is
+  approved. The older default-off switches in `config.php` (`alerts.enabled`, `patch.enabled`,
+  `winget.enabled`, `automation.enabled`, `automation.scheduled_enabled`, `ai.enabled`,
+  `tools.enabled`, `terminal.enabled`, `agent_update.enabled`, `realtime.enabled`) are unchanged:
+  turning one of those on is its own release.
+- **Safe releases need no extra approval** (Frankie, 2026-09-09). For requested, bounded work: review
+  the diff, get green CI, merge, deploy with `deploy.sh`, and check production. Stop for a decision
+  only on a real blocker: unexpected scope, red CI you cannot explain, an uncertain production
+  target, or a risky change with no way back.
+- **Always ask Frankie first for:** destructive or irreversible changes, database migrations, adding
+  endpoints to the fleet, endpoint enrollment, remote commands, secret rotation (follow
+  [the rotation runbook](docs/security/SERVICE_SECRET_ROTATION_RUNBOOK.md)), billing or financial
+  changes, identity or tenancy changes, turning on a feature switch, and anything that risks Mission
+  Control's access.
+- Do not build ceremonial approval loops.

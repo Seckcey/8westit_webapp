@@ -9,30 +9,30 @@ client, and a successful signing run never authorizes rollout.
 
 ## Next normal release: 1.26.20 source preparation
 
-The [Cua release handoff](../../docs/WESTY_CUA_INTEGRATION.md#normal-12620-release-preparation)
+The [Cua release handoff](../../docs/WESTY_CUA_INTEGRATION.md)
 records allocated Agent 1.26.20 / MSI 1.26.20.0 / Companion 0.1.16, current
 Lite/Full payload inventory and the remaining native/signing checklist. Use the
 normal `sign-release.yml` path established by the
-[published 1.26.19 release](../../docs/deployment/NORMAL_WINDOWS_12619_RELEASE_2026_10_10.md).
+published 1.26.19 release.
 Final source and package evidence await the remaining remote integration.
 Historical private allowlists and receipts below are not the admission path.
 
 ## Historical signed private package: Full 1.26.18
 
-The [1.26.18 release record](../../docs/WESTY_PRIVATE_1_26_18.md) records the
+Version 1.26.18 is the
 browser-address and pointer-confirmation correction. It retains the
 private 1.26.17 source scope and changes only those two repairs and the required
 version bindings. No backend deployment, additional diagnostic round or new
 backup is part of this patch. Signing run `38077424018` succeeded; MAIN verified
 the downloaded signatures, source archives and all 11 packaged payloads. The
 four temporary authorization fields are closed again. Frankie will download
-the private GitHub artifact linked in the release record, install it on the
+the private GitHub artifact, install it on the
 laptop and test it. MAIN has not delivered or installed it and stops after
 closeout; installed acceptance remains pending.
 
 ## Previous private candidate: Full 1.26.17
 
-The [1.26.17 release record](../../docs/WESTY_PRIVATE_1_26_17.md) describes the
+Version 1.26.17 covers the
 reviewed typing, launch and control-bar repairs, paired backend deployment,
 fresh connection evidence and outstanding installed acceptance. The immutable
 native candidate is `bae174d40683238b9841c6bcec974b5d45d3c2d0`. Private signing
@@ -104,8 +104,6 @@ below retain historical receipts and their original sources and timestamps.
 For the preceding Full 1.26.15, private signing run 38014012325 succeeded,
 the package was independently verified and delivered, and PR674 closed the
 execution window. Frankie then reported failed browser and Notepad acceptance.
-The exact receipts and remaining defects are recorded in the
-[desktop recovery report](../../docs/WESTY_DESKTOP_RECOVERY_2026_10_09.md).
 
 ## Files
 
@@ -234,8 +232,7 @@ and delivery are pending. The agreed backend order is Safeharbor consumer first,
 then Milepost producer, followed by private native signing and delivery; Frankie
 owns installation. Rollback restores the previous Milepost projection before
 reverting the Safeharbor consumer. Source verification does not establish
-runtime, provider or physical acceptance. See the
-[current preparation record](../../docs/WESTY_PRIVATE_GENERAL_ACCEPTANCE.md).
+runtime, provider or physical acceptance.
 
 ### Latest delivered 1.26.12 private control-repair package
 
@@ -285,7 +282,6 @@ on 8WV-FRANKIE at **05:33:35 UTC**. Its independently rechecked size/hash,
 timestamped signature and read-only MSI version match; the file was created
 without overwrite and was not run. Frankie owns installation and live testing,
 with the accepted backup retained. Physical control acceptance remains pending.
-See [the delivery evidence and remaining limits](../../docs/WESTY_PRIVATE_GENERAL_ACCEPTANCE.md).
 
 ### Historical 1.26.11 browser and deliberate takeover delivery
 
@@ -299,8 +295,6 @@ restores the four temporary fields: `signingAuthorized=false`; `executionApprova
 
 The independently reproduced inventories bind 176 Milepost paths, 116 ancestry
 records and 29 merges, plus 47 Safeharbor paths, 21 records and seven merges.
-The full and native archive hashes are recorded in
-[the current delivery evidence](../../docs/WESTY_PRIVATE_GENERAL_ACCEPTANCE.md).
 The only admitted deletion is the exact base-tracked `UserTakeoverMonitor.cs`;
 both it and `TakeoverInput.cs` must be absent from Git and the checkout.
 `TakeoverInput.cs` was added after the baseline, so its removal has no net deletion
@@ -428,8 +422,7 @@ The worker's 193 policy checks in each PowerShell runtime and eight workflow
 checks passed. Source, trust, inventory and workflow bytes are unchanged.
 Private signing run 37812644920 passed. The coordinator independently verified
 the downloaded MSI, all three signatures and eleven embedded files; the actual
-current signer is `FF5D4BEA59F25BD48FF1CE2720C5B9C004B86614`. See
-[the private artifact record](../../docs/WESTY_PRIVATE_GENERAL_ACCEPTANCE.md).
+current signer is `FF5D4BEA59F25BD48FF1CE2720C5B9C004B86614`.
 The verified file is staged in 8WV-FRANKIE's Downloads as
 `Westy-Full-1.26.9-37812644920.msi`; it was not executed. PR #630 returns only
 the four activation fields to false/null after the verified run. Earlier approval
@@ -457,7 +450,6 @@ policy repairs, are retained; Safeharbor includes six records and one merge.
 The earlier 1.26.7 candidate `8b3799ff`, 1.26.6 candidate `ae18462e` and
 `a0b53d50` over `e68b28ab` fourteen-file candidate are historical;
 their receipts are not rewritten or reused as this candidate's acceptance.
-See [the complete general-runtime private contract](../../docs/WESTY_PRIVATE_GENERAL_ACCEPTANCE.md).
 Public targets, pins and delivery remain unchanged by this lane.
 
 Historical 1.26.7 private run [37681533788](https://github.com/Seckcey/8westit_webapp/actions/runs/37681533788)

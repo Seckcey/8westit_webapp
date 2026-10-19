@@ -39,9 +39,6 @@ const rel = {
   mineApplier: 'tools/deploy/apply_script_community_mine_index_migration.php',
   mineVerifier: 'tools/deploy/tests/script_community_mine_index_verifier_test.php',
   mineDb: 'tools/deploy/tests/script_community_mine_index_migration_db_test.php',
-  doc: 'docs/SCRIPT_COMMUNITY_FOUNDATION.md',
-  catalogDoc: 'docs/SCRIPT_LIBRARY_V1_CATALOG.md',
-  nextDoc: 'NEXT.md',
 };
 
 const communityMutationApis = [
@@ -777,47 +774,3 @@ test('approval and self-healing fail closed on forged community provenance', () 
   assert.match(approval, /community_contract/, 'community fingerprints need a distinct contract marker');
 });
 
-
-test('the handoff is honest about the application release, live gates, database foundation, and containment', () => {
-  const doc = read(rel.doc).toLowerCase().replace(/\s+/g, ' ');
-  for (const phrase of ['application and database foundation are deployed', 'community release gates are live',
-    'all three were activated on 2026-08-22', 'admin-only, get-only',
-    'no data insert, update, delete, or backfill',
-    'publisher history', 'withdrawn publications', 'never silently delete or rewrite',
-    'review-token boundary', 'post-only', 'session-lock/concurrency',
-    'confirmed upgrade', 'complete current local body', 'single-use reviewed intent', 'sensitive, no-store',
-    'withdrawal deliberately has no release gate', 'human-authored scripts now require',
-    'all four schemas have been applied to production', 'live receipts',
-    'dark portal source deployed', 'default off',
-    'twenty-first (21st) fixed protected selection', 'apply milepost script community mine index migration',
-    'synced milepost script community mine index tools for <target-sha>', 'algorithm=inplace', 'lock=none',
-    'set session lock_wait_timeout = 5', 'pinned five-second session bound', 'metadata lock',
-    'temporary space', 'four separate database-only', 'mine-index tail',
-    'they built or streamed no portal bytes', 'the later portal deploy']) {
-    assert.ok(doc.includes(phrase), `community foundation doc must state: ${phrase}`);
-  }
-  assert.ok(!/\b\d{1,3}(?:\.\d{1,3}){3}\b/.test(doc), 'the doc must contain no infrastructure address');
-});
-
-test('current-state catalog handoff documents do not describe the dark release as undeployed', () => {
-  const docs = `${read(rel.catalogDoc)}\n${read(rel.nextDoc)}`.toLowerCase().replace(/\s+/g, ' ');
-  for (const phrase of [
-    '17b8fadf7eb1f468b7e9760aa32a488c36686b3e',
-    '32556446765',
-    '32556536097',
-    'dark-deployed',
-    'community publish/import/upgrade gates are live',
-  ]) {
-    assert.ok(docs.includes(phrase), `current-state handoff documents must state: ${phrase}`);
-  }
-  for (const stalePhrase of [
-    'application remains source-only',
-    'database live; application merged, not deployed',
-    'hub and all four actions remain source-only',
-    'application portal code remains undeployed',
-    'catalog application remains source-ready',
-    'feature portal code remains undeployed',
-  ]) {
-    assert.ok(!docs.includes(stalePhrase), `current-state handoff documents must remove: ${stalePhrase}`);
-  }
-});

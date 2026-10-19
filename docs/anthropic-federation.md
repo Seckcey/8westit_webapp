@@ -27,4 +27,4 @@ The AWS role and native PHP user are shared. Separate provider accounts provide
 attribution and revocation, not protection against compromised sibling apps.
 A code merge is not evidence of production federation activation.
 
-Production release: [22 September 2026](anthropic-federation-release-2026-09-22.md).
+Production release: 22 September 2026.

@@ -134,7 +134,6 @@ and workflow pins. The existing laptop owner staged the exact MSI in Downloads
 on 8WV-FRANKIE at **05:33:35 UTC**, rechecked its size/hash/signature/version
 and did not run it. Frankie installs and tests it. The earlier browser/Notepad failures and unknown job 4446
 remain evidence, with no replay or clearance. Full control parity is unproven.
-See [the detailed delivery record](WESTY_PRIVATE_GENERAL_ACCEPTANCE.md).
 
 ### Historical October 8 browser, desktop and takeover repair
 
@@ -188,8 +187,8 @@ absent and exercises the actual Take control button and hotkey handler. The priv
 signing policy now binds the exact new source pair and remains disabled with null
 execution/readiness/expiry fields. Its closed inventory includes the new browser
 helper and exact passive-hook removal; both hook files must be absent from the
-candidate tree and checkout. The [private preparation record](WESTY_PRIVATE_GENERAL_ACCEPTANCE.md)
-contains the source hashes and 216 policy/eight workflow check evidence. Fresh
+candidate tree and checkout. The private preparation
+includes the source hashes and 216 policy/eight workflow check evidence. Fresh
 paired readiness, signing and physical acceptance remain pending. No new laptop
 acceptance was run. Frankie
 reported temporary-file cleanup **passed**; browser navigation and the Notepad

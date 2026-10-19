@@ -4,8 +4,7 @@
 artifacts; `legacy` remains the code-default rollback path. Wider rollout is still approved client by client,
 never inferred from the live delivery mechanism. The 2026-08-21 transfer-window hotfix is deployed at
 `17b8fadf7eb1f468b7e9760aa32a488c36686b3e`: Windows bootstraps retain a four-hour transfer window even when
-protected production configuration still carries the former 30-minute sample value. See the
-[`production incident record`](deployment/WINDOWS_INSTALLER_TICKET_EXPIRY_HOTFIX_2026_08_21.md).
+protected production configuration still carries the former 30-minute sample value.
 
 Customer portal setup also checks retained identity and verifies enrollment/check-in as described in
 [customer installer ownership verification](CUSTOMER_INSTALLER_OWNERSHIP.md). A Windows Installer

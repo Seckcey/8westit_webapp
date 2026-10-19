@@ -9,12 +9,11 @@ The 0.2.1 correction fixed the 0.2.0 systemd runtime-directory ownership defect.
 UID/GID root:root, validates and sets the socket directory's group inside its main process, and sends
 systemd readiness only after its socket is ready. Heartbeats refresh optional capabilities with a
 two-second bound, so helper recovery or failure is reflected without restarting the network agent.
-See [the corrective release record](deployment/LINUX_HELPER_STARTUP_FIX_2026_09_24.md) for live status.
 The 0.2.2 source additionally retains the already-bounded `CAP_SETUID` through systemd's sandbox
 setup, so the helper can switch to the isolated job UID. Job startup explicitly clears supplementary
 groups; UID switching clears permitted, effective and ambient capabilities. `NoNewPrivileges=yes`
 remains enabled. The root update supervisor retains the same bounded capability for package scripts
-that drop identity. See [command acceptance and capability correction](deployment/LINUX_COMMAND_CAPABILITY_FIX_2026_09_24.md).
+that drop identity.
 
 ## Runtime and capability boundary
 
@@ -243,5 +242,4 @@ Native acceptance still requires real root-controlled Debian/Ubuntu hosts for bo
 6. separately exercise reboot only on a disposable pilot host after confirming the one-minute receipt window.
 
 No source test establishes production installation, helper policy activation, live package-manager behavior,
-reboot acceptance, update recovery on a real host, or successful live portal receipt. Those boundaries remain
-in the release record.
+reboot acceptance, update recovery on a real host, or successful live portal receipt.

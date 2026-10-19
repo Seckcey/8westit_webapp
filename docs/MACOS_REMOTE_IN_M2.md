@@ -84,7 +84,7 @@ to the Mac and leave RustDesk open*). Codes come from closed allowlists; no endp
    Security for Screen Recording and Accessibility. Westy Companion's *Remote support setup* window opens
    those panes and shows the RustDesk ID. With Jamf, a PPPC profile can pre-approve Accessibility for
    RustDesk's bundle ID and code requirement; Apple does not allow MDM to grant Screen Recording silently,
-   only to let a standard user approve it. See [the Jamf decision record](MACOS_JAMF_REMOTE_ACCESS_DECISION.md).
+   only to let a standard user approve it.
 
 ## Not done yet
 

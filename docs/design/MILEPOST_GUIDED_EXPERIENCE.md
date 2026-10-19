@@ -3,8 +3,6 @@
 Frankie approved implementation on September 4, 2026 after reviewing the light Home and dark Add computer concepts. The primary audience is 8 West IT staff with little IT experience.
 
 PR #453 was merged and deployed with Frankie's approval on September 5, 2026.
-The [release record](../deployment/MILEPOST_GUIDED_EXPERIENCE_RELEASE_2026_09_05.md)
-contains exact commit, CI, protected deployment and authenticated production acceptance evidence.
 
 ## Accepted design
 
@@ -38,7 +36,7 @@ Compare real rendered Home and Add computer screens with the accepted concepts a
 
 ## Visual comparison and copy ledger
 
-The implementation's visual comparison used the Codex in-app browser against a disposable local PHP/MySQL installation. The accepted concepts and final browser screenshots were inspected with `view_image` at the concepts' native **1588 × 992** dimensions. Additional inspection covered **1280 × 800** and **390 × 844**. The final desktop references are `home-final.png` and `setup-final.png` in the operator's external Codex visualization directory; these review screenshots and local fixtures are excluded from the deployable tree. The subsequent authenticated production walkthrough is recorded separately in the release record.
+The implementation's visual comparison used the Codex in-app browser against a disposable local PHP/MySQL installation. The accepted concepts and final browser screenshots were inspected with `view_image` at the concepts' native **1588 × 992** dimensions. Additional inspection covered **1280 × 800** and **390 × 844**. The final desktop references are `home-final.png` and `setup-final.png` in the operator's external Codex visualization directory; these review screenshots and local fixtures are excluded from the deployable tree.
 
 | Comparison point | Accepted concept and implemented evidence | Resolution |
 |---|---|---|

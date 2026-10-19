@@ -10,12 +10,12 @@ Frankie owns actual customer/device acceptance.
 
 ## Published source and package checkpoint — October 11, 2026 Pacific
 
-The [normal 1.26.21 receipt](deployment/NORMAL_WINDOWS_12621_RELEASE_2026_10_11.md) records
+The normal 1.26.21 release was published at 17:14:07 Pacific with
 frozen native source `ede94f2c7ad10f61eed76e30201e1d8b4f0f0687`, Agent 1.26.21 / Companion 0.1.17,
-normal signing `38183099769`, catalog `0ef6610…`, configuration `e4060b9…` and publication at
-17:14:07 Pacific. The existing `www-data` serving check passed at 17:14:37. Portal runtime remains
+normal signing `38183099769`, catalog `0ef6610…` and configuration `e4060b9…`.
+The existing `www-data` serving check passed at 17:14:37. Portal runtime remains
 `40473617`; real-time remains `2b71fb0`. Later docs commits do not change those identities.
-The [1.26.20 receipt](deployment/NORMAL_WINDOWS_12620_RELEASE_2026_10_11.md) and the original
+The 1.26.20 release and the original
 isolated-test/preparation evidence below retain their historical source and acceptance boundaries.
 
 Frankie's browser and Notepad retests were **FAILED, unchanged before publication**. No 1.26.21
@@ -202,7 +202,7 @@ and remaining acceptance are recorded in the published checkpoint above.
 MAIN allocated Agent **1.26.20**, MSI **1.26.20.0** and Companion **0.1.16** for
 the next combined release. The source declarations and existing version
 assertions agree. These are candidate labels, not a signed or published release.
-The published [normal 1.26.19 release](deployment/NORMAL_WINDOWS_12619_RELEASE_2026_10_10.md)
+The published normal 1.26.19 release
 remains unchanged. Final source and package inventory must be frozen only after
 the remaining MeshCentral employee-access source and any agreed delivery
 dependencies are integrated. This preparation records no final package hashes,

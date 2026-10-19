@@ -1,6 +1,6 @@
 # Suite workspace and selected-client activation
 
-**Production activation, September 24:** eligible future-MSP enrollment and managed-client/integration reconciliation are **on**. See the [stopping point](IT_365_STOPPING_POINT_2026_09_24.md) for effective scope and remaining inputs; conservative installation defaults below are not the live state.
+**Production activation, September 24:** eligible future-MSP enrollment and managed-client/integration reconciliation are **on**. Conservative installation defaults below are not the live state.
 
 `portal/cron/suite_workspace_provision.php --apply` is a local-only adapter for
 ID's bounded workspace manifest. It waits for the established ID-to-Milepost

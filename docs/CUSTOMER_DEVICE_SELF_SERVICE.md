@@ -71,8 +71,8 @@ The separate [Secure Plus order and installation
 contract](CUSTOMER_SECURITY_ORDERS.md) implements review, commercial acceptance,
 provider preparation and explicitly confirmed native installation. Its shipped
 defaults remain off; the October 3 production deployment is enabled, with
-[runtime and customer-view acceptance recorded separately from a real purchase
-or installation](CUSTOMER_SECURITY_ORDERS_RELEASE_2026_10_03.md).
+runtime and customer-view acceptance recorded separately from a real purchase
+or installation.
 
 ## Validation and rollout
 
