@@ -31,7 +31,6 @@ const DATA = readN('portal/public/noc_data.php');
 const ALERT_ACTION = readN('portal/public/alerts_action.php');
 const RENDER = readN('portal/lib/render.php');
 const APPJS = readN('portal/public/assets/js/app.js');
-const DOC = readN('docs/contracts/CONTROL_PLANE_API_V1.md');
 
 test('the hermetic NOC snapshot suite passes', (t) => {
   let stdout;
@@ -103,8 +102,6 @@ test('auth matches the documented classes (page: session; data: session-json-rea
   assert.match(DATA, /if \(!current_user\(\)\) json_err\('Unauthorized', 401\)/, 'noc_data.php must use the session-JSON 401 pattern');
   assert.match(DATA, /telemetry_source_for_range\(/, 'ranges must go through the shared whitelisting resolver');
   // The control-plane contract inventories both.
-  assert.match(DOC, /\| `noc\.php` \| session-page \|/, 'noc.php must be in the API contract');
-  assert.match(DOC, /\| `noc_data\.php` \| session-json-read \|/, 'noc_data.php must be in the API contract');
 });
 
 test('the chart is the SHARED renderer via src override (no forked chart code)', () => {

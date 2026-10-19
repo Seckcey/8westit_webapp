@@ -391,14 +391,6 @@ check(
     'back and device controls use existing responsive button styles'
 );
 
-echo "== CI and stable-route documentation ==\n";
-$workflowSource = file_get_contents(__DIR__ . '/../../.github/workflows/ci.yml') ?: '';
-$routeContractSource = file_get_contents(__DIR__ . '/../../docs/contracts/MILEPOST_CLIENT_DASHBOARD_ROUTE_V1.md') ?: '';
-$contractSource = file_get_contents(__DIR__ . '/../../docs/contracts/MISSION_CONTROL_READ_CONTRACT_V1.md') ?: '';
-check(str_contains($workflowSource, 'php portal/tests/client_dashboard_test.php'), 'focused route suite runs in Milepost CI');
-check(str_contains($routeContractSource, 'client.php?id=<positive-client-id>'), 'dedicated contract documents the stable authenticated route');
-check(str_contains($contractSource, 'client.php?id=<positive-client-id>'), 'Mission Control boundary contract documents the stable route');
-
 echo "\nAssertions: " . ($pass + $fail) . ", passed: $pass, failed: $fail\n";
 if ($fail > 0) exit(1);
 echo "ALL $pass ASSERTIONS PASSED\n";

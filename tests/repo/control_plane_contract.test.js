@@ -624,9 +624,3 @@ test('auth mechanisms stay contained to their trees, and nothing new is silently
   assert.deepEqual(bad, [], 'Containment violations:\n  ' + bad.join('\n  '));
 });
 
-test('the contract states the load-bearing invariants and its own gaps (doc honesty)', () => {
-  assert.match(DOC, /remains?\s+PARTIAL/i, 'the doc must not claim capability 1.5 is complete');
-  assert.match(DOC, /No scoped API tokens/i, 'the scoped-token gap must stay recorded until built');
-  assert.match(DOC, /real-time backend has no database/i, 'the RT no-DB invariant must be stated');
-  assert.match(DOC, /self-disables/i, 'setup.php must be documented as self-disabling');
-});

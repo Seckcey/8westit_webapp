@@ -1,12 +1,8 @@
-# Milepost CI — Phase 1B baseline.
+# Milepost CI. Every pull request and every push to main runs these five jobs, all of them, every
+# time. The Windows, macOS and Linux agents and the browser tests have their own workflows, which run
+# when their files change.
 #
-# This workflow is TEST-ONLY. Pull requests run the affected security/application lanes below.
-# Native/package proofs run for affected components on main; manual runs validate every component.
-# Main compares against the last successful ancestor CI, including changes from failed/cancelled pushes.
-# Static security guards always run; unrelated deployment/migration scenarios are omitted explicitly.
-#
-# Security constraints remain load-bearing: pull_request_target is banned, permissions are read-only,
-# actions are SHA-pinned, no secrets/environments/self-hosted runners are allowed, and nothing deploys.
+# Test-only: read-only token, SHA-pinned actions, no secrets or self-hosted runners, nothing deploys.
 
 name: Milepost CI
 
@@ -24,48 +20,9 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  scope:
-    name: Select affected checks
+  guards:
+    name: Repository guards
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      actions: read
-    outputs:
-      plan: ${{ steps.plan.outputs.plan }}
-      portal: ${{ steps.plan.outputs.portal }}
-      windows: ${{ steps.plan.outputs.windows }}
-      mac: ${{ steps.plan.outputs.mac }}
-      linux: ${{ steps.plan.outputs.linux }}
-      realtime: ${{ steps.plan.outputs.realtime }}
-      deploy: ${{ steps.plan.outputs.deploy }}
-    steps:
-      - name: Checkout
-        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-      - name: Select checks from verified history
-        id: plan
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          node tools/ci/plan.js
-
-  repo-guards:
-    name: Repository guard shard ${{ matrix.shard }}
-    needs: scope
-    strategy:
-      fail-fast: false
-      max-parallel: 3
-      matrix:
-        shard: [1, 2, 3]
-    env:
-      REPO_SHARD: ${{ matrix.shard }}
-      MILEPOST_CI_PLAN: ${{ needs.scope.outputs.plan }}
-    runs-on: ubuntu-24.04
-    # Full protected-migration coverage now exceeds ten minutes on hosted runners.
     timeout-minutes: 15
     steps:
       - name: Checkout
@@ -73,345 +30,32 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-
       - name: Set up Node
         uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
           node-version: '22'
-
-      - name: Set up Go for the macOS agent
-        if: ${{ needs.scope.outputs.mac == 'true' && matrix.shard == 1 }}
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
-        with:
-          go-version: '1.26.5'
-          cache: true
-          cache-dependency-path: agent-mac/go.mod
-
-      - name: Run macOS agent checks
-        if: ${{ needs.scope.outputs.mac == 'true' && matrix.shard == 1 }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd agent-mac
-          go version
-          test -z "$(gofmt -l .)"
-          # Vet and uncached unit tests execute once in agent_mac.test.js below.
-          GOOS=darwin GOARCH=arm64 go build -trimpath -o "$RUNNER_TEMP/milepost-agent-arm64" .
-          GOOS=darwin GOARCH=amd64 go build -trimpath -o "$RUNNER_TEMP/milepost-agent-amd64" .
-
+      # Secret and artifact scan, tenant-isolation scanners, and the safety checks around them.
       - name: Run repository guards
-        shell: bash
-        run: |
-          set -euo pipefail
-          node --version
-          # Node partitions the complete expanded file list; no test body is changed.
-          # Missing partition input conservatively runs the original complete command.
-          if [ -z "${REPO_SHARD:-}" ]; then
-            node --test "tests/repo/*.test.js"
-          else
-            case "$REPO_SHARD" in 1|2|3) ;; *) exit 1 ;; esac
-            node --test --test-shard="$REPO_SHARD/3" "tests/repo/*.test.js"
-          fi
+        run: node --test "tests/repo/*.test.js"
 
-  agent-macos-native:
-    name: macOS agent native tests
-    needs: scope
-    if: ${{ github.event_name != 'pull_request' && needs.scope.outputs.mac == 'true' }}
-    runs-on: macos-15
-    timeout-minutes: 20
-    steps:
-      - name: Checkout
-        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
-        with:
-          persist-credentials: false
-
-      - name: Set up pinned Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
-        with:
-          go-version: '1.26.5'
-          cache: true
-          cache-dependency-path: agent-mac/go.mod
-
-      - name: Run native vet, race, and build checks
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd agent-mac
-          go version
-          test "$(go env GOOS)" = "darwin"
-          test "$(go env GOARCH)" = "arm64"
-          test "$(go env CGO_ENABLED)" = "1"
-          test -z "$(gofmt -l .)"
-          go vet ./...
-          go test -race -c -o "$RUNNER_TEMP/milepost-agent-race.test" .
-          sudo -n "$RUNNER_TEMP/milepost-agent-race.test" -test.count=1 -test.timeout=240s
-          CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o "$RUNNER_TEMP/milepost-agent" .
-
-      - name: Build and test Westy Companion for Mac
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd agent-mac/companion
-          swift --version
-          swift test --scratch-path "$RUNNER_TEMP/westy-companion-test" 2>&1 | tee "$RUNNER_TEMP/westy-companion-test.log"
-          ./build-app.sh "$RUNNER_TEMP/westy-companion-dist" 2>&1 | tee "$RUNNER_TEMP/westy-companion-build.log"
-          # An Objective-C delegate method that only "nearly matches" is never called, so a
-          # navigation or permission guard would silently stop applying.
-          if grep -q 'nearly matches' "$RUNNER_TEMP/westy-companion-test.log" "$RUNNER_TEMP/westy-companion-build.log"; then
-            echo 'Westy Companion has a delegate method that does not match its protocol requirement'
-            exit 1
-          fi
-          app="$RUNNER_TEMP/westy-companion-dist/Westy Companion.app"
-          lipo "$app/Contents/MacOS/WestyCompanion" -verify_arch arm64 x86_64
-          test "$(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist")" = com.8westit.westy-companion
-          test "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" = 0.1.0
-          test -s "$app/Contents/Resources/AppIcon.icns"
-
-  shellcheck:
-    name: ShellCheck 0.11.0
+  php:
+    name: PHP tests
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - name: Checkout
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           persist-credentials: false
           fetch-depth: 1
-
-      - name: Verify and run official ShellCheck 0.11.0
-        shell: bash
+      - name: Syntax check every PHP file (production runs PHP 8.3)
         run: |
-          set -euo pipefail
-
-          shellcheck_version='0.11.0'
-          shellcheck_sha256='8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198'
-          shellcheck_url='https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.linux.x86_64.tar.xz'
-          archive_name='shellcheck-v0.11.0.linux.x86_64.tar.xz'
-          work_dir=$(mktemp -d "${RUNNER_TEMP:?}/milepost-shellcheck.XXXXXX")
-          archive="$work_dir/$archive_name"
-
-          curl \
-            --fail \
-            --show-error \
-            --silent \
-            --location \
-            --proto '=https' \
-            --proto-redir '=https' \
-            --output "$archive" \
-            "$shellcheck_url"
-
-          (
-            cd "$work_dir"
-            printf '%s  %s\n' "$shellcheck_sha256" "$archive_name" | sha256sum --check --strict
-          )
-
-          tar -xJf "$archive" -C "$work_dir"
-          shellcheck_binary="$work_dir/shellcheck-v0.11.0/shellcheck"
-          test -x "$shellcheck_binary"
-
-          version_output=$("$shellcheck_binary" --version)
-          printf '%s\n' "$version_output"
-          installed_version=$(printf '%s\n' "$version_output" | awk '$1 == "version:" { print $2 }')
-          if [ "$installed_version" != "$shellcheck_version" ]; then
-            echo "ShellCheck version mismatch: expected $shellcheck_version, received ${installed_version:-<missing>}"
-            exit 1
-          fi
-
-          php -r 'exit((version_compare(PHP_VERSION, "8.3", ">=") && version_compare(PHP_VERSION, "8.4", "<")) ? 0 : 1);'
-          rendered_mac_installer="$work_dir/mac-installer-rendered.sh"
-          php -r 'require "portal/lib/mac_installer.php"; echo mp_mac_installer_script("https://portal.example/milepost", "CI_INSTALL_TICKET", str_repeat("a", 64), str_repeat("b", 64), base64_encode(str_repeat("k", 32)));' \
-            > "$rendered_mac_installer"
-          bash -n "$rendered_mac_installer"
-          env -u SHELLCHECK_OPTS "$shellcheck_binary" \
-            --norc \
-            --shell=bash \
-            --format=gcc \
-            "$rendered_mac_installer"
-
-          expected_scripts=(
-            'agent-linux/packaging/postinst'
-            'agent-linux/packaging/postrm'
-            'agent-linux/packaging/preinst'
-            'agent-linux/packaging/prerm'
-            'agent-linux/scripts/build.sh'
-            'agent-linux/scripts/install.sh'
-            'agent-linux/scripts/package-deb.sh'
-            'agent-linux/scripts/uninstall.sh'
-            'agent-mac/build.sh'
-            'agent-mac/companion/build-app.sh'
-            'agent-mac/companion/install-companion.sh'
-            'agent-mac/install.sh'
-            'agent-mac/uninstall.sh'
-            'tools/deploy/build_migration.sh'
-            'tools/deploy/build_release.sh'
-            'tools/deploy/confirm_deploy.sh'
-            'tools/deploy/confirm_migration.sh'
-            'tools/deploy/lib.sh'
-            'tools/deploy/migration_lib.sh'
-            'tools/deploy/receiver.sh'
-            'tools/deploy/recover_phase4a4_failed_verification_29515119556.sh'
-            'tools/deploy/remote_apply.sh'
-            'tools/deploy/remote_migrate.sh'
-            'tools/deploy/revalidate_after_approval.sh'
-            'tools/deploy/run_remote.sh'
-            'tools/deploy/ssh_setup.sh'
-            'tools/deploy/tests/business_customer_signup_migration_test.sh'
-            'tools/deploy/tests/onboarding_tutorial_migration_scenarios.sh'
-            'tools/deploy/tests/run_migration_scenarios.sh'
-            'tools/deploy/tests/run_recovery_scenarios.sh'
-            'tools/deploy/tests/run_scenarios.sh'
-            'tools/deploy/validate_gate.sh'
-            'tools/deploy/verify_archive.sh'
-            'tools/deploy/verify_launch_freshness_backend.sh'
-            'tools/deploy/verify_manual_admin_backend.sh'
-            'tools/deploy/verify_westy_12613_backend.sh'
-            'tools/linux-release/build-release.sh'
-            'tools/linux-release/prepare-stage.sh'
-            'tools/linux-release/publish-stage.sh'
-            'tools/linux-release/repair-helper-0.2.0.sh'
-            'tools/linux-release/repair-helper-capability-0.2.0.sh'
-            'tools/linux-release/validate-bundle.sh'
-            'tools/linux-release/validate-stage.sh'
-            'tools/mac-release/apple-sign-notarize.sh'
-            'tools/mac-release/build-companion.sh'
-            'tools/mac-release/build-release.sh'
-            'tools/mac-release/prepare-stage.sh'
-            'tools/mac-release/publish-stage.sh'
-            'tools/mac-release/validate-bundle.sh'
-            'tools/mac-release/validate-stage.sh'
-            'tools/mac-release/verify-apple-bundle.sh'
-          )
-
-          tracked_unsorted="$work_dir/tracked-shell-scripts.unsorted"
-          tracked_sorted="$work_dir/tracked-shell-scripts.sorted"
-          git ls-files -z 'agent-linux/packaging/*' 'agent-linux/scripts/*.sh' \
-            'agent-mac/*.sh' 'tools/deploy/*.sh' 'tools/deploy/tests/*.sh' 'tools/linux-release/*.sh' 'tools/mac-release/*.sh' ':(exclude)agent-linux/packaging/*.json' > "$tracked_unsorted"
-          LC_ALL=C sort -z "$tracked_unsorted" > "$tracked_sorted"
-          mapfile -d '' -t tracked_scripts < "$tracked_sorted"
-
-          if [ "${#tracked_scripts[@]}" -ne "${#expected_scripts[@]}" ]; then
-            echo "Tracked deployment shell-script count changed: expected ${#expected_scripts[@]}, received ${#tracked_scripts[@]}"
-            printf 'expected: %s\n' "${expected_scripts[@]}"
-            printf 'tracked:  %s\n' "${tracked_scripts[@]}"
-            exit 1
-          fi
-
-          for index in "${!expected_scripts[@]}"; do
-            if [ "${tracked_scripts[$index]}" != "${expected_scripts[$index]}" ]; then
-              echo "Tracked deployment shell-script list changed at index $index"
-              echo "expected: ${expected_scripts[$index]}"
-              echo "tracked:  ${tracked_scripts[$index]}"
-              exit 1
-            fi
-          done
-
-          for script in "${expected_scripts[@]}"; do
-            bash -n "$script"
-          done
-
-          env -u SHELLCHECK_OPTS "$shellcheck_binary" \
-            --norc \
-            --external-sources \
-            --source-path=. \
-            --format=gcc \
-            "${expected_scripts[@]}"
-
-          rendered_linux_installer="$work_dir/milepost-linux-installer.sh"
-          php -r "require 'portal/lib/linux_installer.php'; echo mp_linux_installer_script('https://support.example.test/milepost','v1.Safe-Test_Ticket.signature','0.2.4-1',str_repeat('a',64),str_repeat('b',64),base64_encode(str_repeat('k',32)),str_repeat('c',40));" \
-            > "$rendered_linux_installer"
-          /bin/bash -n "$rendered_linux_installer"
-          env -u SHELLCHECK_OPTS "$shellcheck_binary" \
-            --norc \
-            --shell=bash \
-            --format=gcc \
-            "$rendered_linux_installer"
-
-  realtime-backend:
-    name: Real-time backend tests
-    needs: scope
-    if: ${{ needs.scope.outputs.realtime == 'true' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - name: Checkout
-        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
-        with:
-          persist-credentials: false
-          fetch-depth: 1
-
-      - name: Set up Node
-        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
-        with:
-          node-version: '22'
-          cache: npm
-          cache-dependency-path: realtime/backend/package-lock.json
-
-      - name: Install (locked, no lifecycle scripts)
-        shell: bash
-        working-directory: realtime/backend
+          php -v | head -n 1
+          php -r 'exit(PHP_MAJOR_VERSION === 8 && PHP_MINOR_VERSION === 3 ? 0 : 1);'
+          git ls-files -z 'portal/**/*.php' | xargs -0 -n1 php -l > /dev/null
+      - name: PHP tests (no database, or SQLite)
         run: |
-          set -euo pipefail
-          npm ci --ignore-scripts
-
-      - name: Run real-time backend tests
-        shell: bash
-        working-directory: realtime/backend
-        run: |
-          set -euo pipefail
-          npm test
-
-  php-lint:
-    name: PHP lint
-    needs: scope
-    if: ${{ needs.scope.outputs.portal == 'true' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - name: Checkout
-        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
-        with:
-          persist-credentials: false
-          fetch-depth: 1
-
-      - name: Verify the runner's PHP is 8.3
-        shell: bash
-        run: |
-          set -euo pipefail
-          php -v
-          php -r 'exit((version_compare(PHP_VERSION, "8.3", ">=") && version_compare(PHP_VERSION, "8.4", "<")) ? 0 : 1);'
-
-      - name: Lint every tracked PHP file under portal/
-        shell: bash
-        run: |
-          set -euo pipefail
-          count=0
-          failed=0
-          while IFS= read -r f; do
-            count=$((count + 1))
-            if ! out=$(php -l "$f" 2>&1); then
-              echo "SYNTAX ERROR: $f"
-              echo "$out"
-              failed=$((failed + 1))
-            fi
-          done < <(git ls-files 'portal/**/*.php')
-          echo "Tracked PHP files linted: $count"
-          echo "Syntax failures: $failed"
-          if [ "$count" -eq 0 ]; then
-            echo "No PHP files were found. The enumeration is broken — failing rather than reporting a vacuous pass."
-            exit 1
-          fi
-          [ "$failed" -eq 0 ]
-
-      - name: Run immutable enrollment delivery tests (PHP, DB-free)
-        shell: bash
-        run: |
-          set -euo pipefail
           php portal/tests/immutable_delivery_test.php
-
-      - name: Run Bitdefender Phase 2D deployment contract tests (PHP, DB-free)
-        shell: bash
-        run: |
-          set -euo pipefail
           php portal/tests/bitdefender_deploy_test.php
           php portal/tests/bitdefender_deploy_store_seam_test.php
           php portal/tests/bitdefender_workspace_test.php
@@ -425,11 +69,6 @@ jobs:
           php portal/tests/customer_benefit_employee_attribution_test.php
           php tools/deploy/tests/bitdefender_customer_deployments_verifier_test.php
           php portal/tests/bitdefender_workspace_store_test.php
-
-      - name: Run device platform portal tests (PHP, DB-free + SQLite)
-        shell: bash
-        run: |
-          set -euo pipefail
           php portal/tests/capabilities_test.php
           php portal/tests/inventory_test.php
           php portal/tests/linux_installer_test.php
@@ -439,17 +78,7 @@ jobs:
           php portal/tests/endpoint_view_test.php
           php portal/tests/native_release_config_test.php
           php portal/tests/android_operations_test.php
-
-      - name: Run targeted agent-update safety tests (PHP, DB-free)
-        shell: bash
-        run: |
-          set -euo pipefail
           php portal/tests/agent_update_pin_test.php
-
-      - name: Run client dashboard and guided experience contracts (PHP, isolated fixtures)
-        shell: bash
-        run: |
-          set -euo pipefail
           php portal/tests/client_dashboard_test.php
           php portal/tests/home_test.php
           php portal/tests/computer_setup_test.php
@@ -466,44 +95,14 @@ jobs:
           php tools/deploy/tests/customer_benefit_employee_attributions_verifier_test.php
           php tools/deploy/tests/customer_protection_replacement_prepares_verifier_test.php
           php portal/tests/customer_security_order_contract_test.php
-
-      - name: Run macOS Remote In readiness tests (PHP, DB-free)
-        shell: bash
-        run: |
-          set -euo pipefail
           php portal/tests/remote_readiness_test.php
-
-      - name: Run suite SSO email-mapping tests (PHP, DB-free)
-        shell: bash
-        run: |
-          set -euo pipefail
           php portal/tests/suite_sso_email_test.php
           php portal/tests/private_file_cache_test.php
           php portal/tests/trusted_jwks_test.php
           php portal/tests/trusted_jwks_https_test.php
-
-      - name: Run central suite logout tests (PHP, DB-free)
-        shell: bash
-        run: |
-          set -euo pipefail
           php portal/tests/suite_logout_test.php
-
-      - name: Run suite MFA policy tests (PHP, DB-free)
-        shell: bash
-        run: |
-          set -euo pipefail
           php portal/tests/suite_auth_policy_test.php
-
-      - name: Run suite authorization-feed revocation tests (PHP, DB-free)
-        shell: bash
-        run: |
-          set -euo pipefail
           php portal/tests/suite_revocation_test.php
-
-      - name: Run Self-Healing v2 Slice 1 tests (PHP, DB-free)
-        shell: bash
-        run: |
-          set -euo pipefail
           php portal/tests/audit_write_test.php
           php portal/tests/script_catalog_test.php
           php portal/tests/script_community_test.php
@@ -524,127 +123,37 @@ jobs:
           php tools/deploy/tests/script_catalog_provenance_verifier_test.php
           php tools/deploy/tests/script_community_foundation_verifier_test.php
           php tools/deploy/tests/script_community_mine_index_verifier_test.php
-
-      - name: Run script-signal alert tests (PHP, DB-free)
-        shell: bash
-        run: |
-          set -euo pipefail
           php portal/tests/script_signal_test.php
-
-      - name: Run custom-metric tests (PHP, DB-free)
-        shell: bash
-        run: |
-          set -euo pipefail
           php portal/tests/script_metric_test.php
-
-      - name: Run Westy chat bubble tests (PHP, DB-free)
-        shell: bash
-        run: |
-          set -euo pipefail
           php portal/tests/westy_chat_test.php
-
-      - name: Run Westy failure reporting tests (PHP, SQLite)
-        shell: bash
-        run: |
-          set -euo pipefail
           php portal/tests/westy_failure_test.php
           php portal/tests/westy_failure_dispatch_driver_test.php
           php tools/deploy/tests/westy_failure_outbox_verifier_test.php
-
-      - name: Run Westy Drafts tests (PHP, DB-free)
-        shell: bash
-        run: |
-          set -euo pipefail
           php portal/tests/westy_drafts_test.php
-
-      - name: Run desktop wire contract tests (PHP, DB-free)
-        shell: bash
-        run: |
-          set -euo pipefail
           php tests/desktop_contract.php
-
-      - name: Run Westy diagnostics tests (PHP, DB-free)
-        shell: bash
-        run: |
-          set -euo pipefail
           php portal/tests/westy_diag_test.php
           php portal/tests/westy_workflow_test.php
-            php portal/tests/westy_workflow_driver_test.php
-            php portal/tests/westy_workflow_learning_test.php
-            php portal/tests/westy_workflow_queue_test.php
+          php portal/tests/westy_workflow_driver_test.php
+          php portal/tests/westy_workflow_learning_test.php
+          php portal/tests/westy_workflow_queue_test.php
           php tools/deploy/tests/westy_diagnostics_verifier_test.php
           php tools/deploy/tests/westy_alert_workflows_verifier_test.php
           php tools/deploy/tests/westy_diag_followups_verifier_test.php
-
-      - name: Run AV posture sensor tests (PHP, DB-free)
-        shell: bash
-        run: |
-          set -euo pipefail
           php portal/tests/av_posture_test.php
-
-      - name: Run ransomware canary tests (PHP, DB-free)
-        shell: bash
-        run: |
-          set -euo pipefail
           php portal/tests/rw_canary_test.php
-
-      - name: Run alert state-machine tests (PHP, DB-free)
-        shell: bash
-        run: |
-          set -euo pipefail
           php portal/tests/alert_state_machine_test.php
-
-      - name: Run Smarter Alerts workflow tests (PHP, SQLite)
-        shell: bash
-        run: |
-          set -euo pipefail
           php portal/tests/alert_workflow_test.php
           php tools/deploy/tests/smarter_alerts_v1_migration_fixture_tests.php
-
-      - name: Run app-drawer entitlement tests (PHP, DB-free)
-        shell: bash
-        run: |
-          set -euo pipefail
           php portal/tests/suite_apps_test.php
           php portal/tests/suite_chrome_test.php
-
-      - name: Run security-posture evidence tests (PHP, DB-free)
-        shell: bash
-        run: |
-          set -euo pipefail
           php portal/tests/vuln_test.php
-
-      - name: Run governed host isolation tests (PHP, DB-free)
-        shell: bash
-        run: |
-          set -euo pipefail
           php portal/tests/isolation_test.php
-
-      - name: Run compliance evidence pack tests (PHP, DB-free)
-        shell: bash
-        run: |
-          set -euo pipefail
           php portal/tests/compliance_pack_test.php
-
-      - name: Run tenancy seam tests (PHP, DB-free)
-        shell: bash
-        run: |
-          set -euo pipefail
           php portal/tests/tenancy_test.php
           php portal/tests/tenant_cron_fanout_test.php
           php portal/tests/tenancy_pool_preflight_test.php
-
-      - name: Run svc emission tests (PHP, SQLite)
-        shell: bash
-        run: |
-          set -euo pipefail
           php portal/tests/svc_notify_test.php
           php portal/tests/svc_dispatch_driver_test.php
-
-      - name: Run managed customer directory tests (PHP, SQLite)
-        shell: bash
-        run: |
-          set -euo pipefail
           php portal/tests/managed_customer_test.php
           php portal/tests/managed_customer_dispatch_driver_test.php
           php portal/tests/managed_customer_operator_test.php
@@ -656,17 +165,7 @@ jobs:
           php portal/tests/managed_customer_identity_delivery_test.php
           php portal/tests/managed_customer_identity_dispatch_driver_test.php
           php tools/deploy/tests/managed_customer_identity_outbox_verifier_test.php
-
-      - name: Run LAN discovery + wake resolution tests (PHP, DB-free)
-        shell: bash
-        run: |
-          set -euo pipefail
           php portal/tests/lan_discovery_test.php
-
-      - name: Run SNMP foundation tests (PHP, DB-free)
-        shell: bash
-        run: |
-          set -euo pipefail
           php portal/tests/snmp_foundation_test.php
           php portal/tests/snmp_collector_contract_test.php
           php portal/tests/snmp_polling_test.php
@@ -686,107 +185,57 @@ jobs:
           php tools/deploy/tests/snmp_lldp_topology_verifier_test.php
           php tools/deploy/tests/snmp_interface_history_verifier_test.php
           php tools/deploy/tests/snmp_network_rules_verifier_test.php
-
-      - name: Run LAN push deployment tests (PHP, DB-free)
-        shell: bash
-        run: |
-          set -euo pipefail
           php portal/tests/lan_deploy_test.php
-
-      - name: Run Logbook export channel tests (PHP, DB-free + SQLite)
-        shell: bash
-        run: |
-          set -euo pipefail
           php portal/tests/logbook_export_test.php
           php portal/tests/central_devices_test.php
-
-      - name: Run customer mobile provider and SQLite isolation checks
-        shell: bash
-        run: |
-          set -euo pipefail
           php portal/tests/intune_management_test.php
           php portal/tests/customer_mobile_test.php
 
-  portal-db-tenancy:
-    name: DB isolation group ${{ matrix.group }}
-    needs: scope
-    strategy:
-      fail-fast: false
-      max-parallel: 4
-      matrix:
-        group: [foundation, customer, desktop, operations]
-    env:
-      MILEPOST_DB_GROUP: ${{ matrix.group }}
-    if: ${{ needs.scope.outputs.portal == 'true' }}
+  mysql:
+    name: MySQL tests
     runs-on: ubuntu-24.04
-    # Each matrix job owns its runner, MySQL service, scratch databases and tmpfs.
-    # Existing per-test deadlines and the complete-job ceiling are unchanged.
     timeout-minutes: 30
-    services:
-      mysql:
-        image: mirror.gcr.io/library/mysql:8.0.46@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b
-        env:
-          MYSQL_ROOT_PASSWORD: milepost-ci-throwaway
-        ports:
-          - 3306:3306
-        options: >-
-          --health-cmd="mysqladmin ping -h 127.0.0.1 -pmilepost-ci-throwaway"
-          --health-interval=5s
-          --health-timeout=3s
-          --health-retries=24
+    env:
+      DB_PASS: milepost-ci-throwaway
+      MILEPOST_TEST_DB_HOST: 127.0.0.1
+      MILEPOST_TEST_DB_PORT: '3306'
+      MILEPOST_TEST_DB_USER: root
+      MILEPOST_TEST_DB_PASS: milepost-ci-throwaway
+      MILEPOST_TEST_DB_NAME: milepost_t7_test
+      MILEPOST_TEST_DB_ALLOW_DROP: 'YES'
     steps:
       - name: Checkout
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           persist-credentials: false
-          # The rollback proof needs pinned historical source without retaining credentials.
           fetch-depth: 0
-
-      - name: Verify the runner's PHP is 8.3
-        shell: bash
+      # In memory and without the binary log: schemas load in seconds instead of minutes.
+      - name: Start a throwaway MySQL
         run: |
-          set -euo pipefail
-          case "$MILEPOST_DB_GROUP" in foundation|customer|desktop|operations) ;; *) exit 1 ;; esac
-          php -v
-          php -r 'exit((version_compare(PHP_VERSION, "8.3", ">=") && version_compare(PHP_VERSION, "8.4", "<")) ? 0 : 1);'
-
-      - name: Test automatic customer signup with restricted database account
-        shell: bash
+          docker run -d --name mysql -p 127.0.0.1:3306:3306 --tmpfs /var/lib/mysql:rw,size=2g \
+            -e MYSQL_ROOT_PASSWORD="$DB_PASS" \
+            mirror.gcr.io/library/mysql:8.0.46@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b \
+            --skip-log-bin --innodb-flush-log-at-trx-commit=0 --innodb-doublewrite=0
+          for i in $(seq 1 90); do
+            if mysqladmin ping -h 127.0.0.1 -uroot -p"$DB_PASS" --silent 2> /dev/null; then exit 0; fi
+            sleep 1
+          done
+          docker logs mysql
+          exit 1
+      - name: Automatic customer signup with a restricted database account
         env:
           CUSTOMER_SIGNUP_TEST_DSN: mysql:host=127.0.0.1;port=3306;dbname=signup_test_milepost;charset=utf8mb4
           CUSTOMER_SIGNUP_TEST_PASS: milepost-ci-throwaway
         run: |
-          if [ "$MILEPOST_DB_GROUP" != foundation ]; then exit 0; fi
           bash tools/deploy/tests/business_customer_signup_migration_test.sh
           mysql --protocol=tcp -h 127.0.0.1 -uroot -pmilepost-ci-throwaway -e 'CREATE DATABASE signup_test_milepost CHARACTER SET utf8mb4 COLLATE utf8mb4_bin'
           sudo --preserve-env=CUSTOMER_SIGNUP_TEST_DSN,CUSTOMER_SIGNUP_TEST_PASS php portal/tests/customer_signup_db_test.php
-
-      - name: Run real MySQL customer mobile isolation checks
-        shell: bash
+      - name: Customer mobile isolation
         env:
-          MILEPOST_TEST_DB_HOST: 127.0.0.1
-          MILEPOST_TEST_DB_PORT: '3306'
-          MILEPOST_TEST_DB_USER: root
-          MILEPOST_TEST_DB_PASS: milepost-ci-throwaway
           MILEPOST_TEST_DB_NAME: milepost_mobile_test
-          MILEPOST_TEST_DB_ALLOW_DROP: 'YES'
+        run: php portal/tests/customer_mobile_test.php
+      - name: Two-tenant isolation and the other MySQL suites
         run: |
-          if [ "$MILEPOST_DB_GROUP" != foundation ]; then exit 0; fi
-          set -euo pipefail
-          php portal/tests/customer_mobile_test.php
-
-      - name: Run the two-tenant executed isolation suite (PHP + MySQL 8.0.46)
-        shell: bash
-        env:
-          MILEPOST_TEST_DB_HOST: 127.0.0.1
-          MILEPOST_TEST_DB_PORT: '3306'
-          MILEPOST_TEST_DB_USER: root
-          MILEPOST_TEST_DB_PASS: milepost-ci-throwaway
-          MILEPOST_TEST_DB_NAME: milepost_t7_test
-          MILEPOST_TEST_DB_ALLOW_DROP: 'YES'
-        run: |
-          set -euo pipefail
-          if [ "$MILEPOST_DB_GROUP" = foundation ]; then
           php portal/tests/remote_readiness_db_test.php
           php portal/tests/tenancy_db_test.php
           php portal/tests/android_management_mysql_test.php
@@ -818,8 +267,6 @@ jobs:
           php portal/tests/customer_portal_mysql_test.php
           php portal/tests/customer_device_access_mysql_test.php
           php portal/tests/installer_enrollment_mysql_test.php
-          fi
-          if [ "$MILEPOST_DB_GROUP" = customer ]; then
           # Exercise customer authority against the actual pre-feature rollback runtime.
           git cat-file -e d72fd0a8ca4bed8868e7ac6c11f075b9b2da944f^{commit}
           legacy_root="$(mktemp -d)"
@@ -848,8 +295,6 @@ jobs:
           php portal/tests/endpoint_shell_policy_test.php
           php portal/tests/endpoint_terminal_policy_test.php
           php portal/tests/endpoint_terminal_material_test.php
-          fi
-          if [ "$MILEPOST_DB_GROUP" = desktop ]; then
           sudo install -d -m 0700 /run/8west-westy-test
           # Each independent synthetic process gets an empty, genuine no-swap tmpfs.
           trap 'if mountpoint -q /run/8west-westy-test; then sudo umount /run/8west-westy-test; fi' EXIT
@@ -860,8 +305,6 @@ jobs:
             sudo umount /run/8west-westy-test
           done
           trap - EXIT
-          fi
-          if [ "$MILEPOST_DB_GROUP" = operations ]; then
           php portal/tests/customer_monitoring_mysql_test.php
           php portal/tests/alert_lifecycle_mysql_test.php
           php portal/tests/repair_execution_mysql_test.php
@@ -893,490 +336,64 @@ jobs:
           php portal/tests/snmp_network_alerts_db_test.php
           php portal/tests/snmp_interfaces_db_test.php
           php portal/tests/snmp_lldp_topology_db_test.php
-          fi
-          if [ "$MILEPOST_DB_GROUP" != foundation ]; then exit 0; fi
           php portal/tests/linux_inventory_db_test.php
 
-  agent-linux:
-    name: Linux agent native tests + packages
-    needs: scope
-    if: ${{ github.event_name != 'pull_request' && needs.scope.outputs.linux == 'true' }}
+  shellcheck:
+    name: ShellCheck
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - name: Checkout
-        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
-        with:
-          persist-credentials: false
-          fetch-depth: 1
-
-      - name: Set up pinned Go
-        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
-        with:
-          go-version: '1.26.5'
-          cache: true
-          cache-dependency-path: agent-linux/go.mod
-
-      - name: Verify Go, formatting, and executable source modes
-        shell: bash
-        run: |
-          set -euo pipefail
-          expected_agent_executables=(
-            'agent-linux/packaging/postinst'
-            'agent-linux/packaging/postrm'
-            'agent-linux/packaging/preinst'
-            'agent-linux/packaging/prerm'
-            'agent-linux/scripts/build.sh'
-            'agent-linux/scripts/install.sh'
-            'agent-linux/scripts/package-deb.sh'
-            'agent-linux/scripts/uninstall.sh'
-          )
-          for script in "${expected_agent_executables[@]}"; do
-            mode=$(git ls-files --stage -- "$script" | awk '
-              NR == 1 { mode=$1 }
-              END { if (NR != 1) exit 1; print mode }
-            ')
-            if [ "$mode" != '100755' ]; then
-              echo "Linux executable source has mode ${mode:-<missing>}, expected 100755: $script"
-              exit 1
-            fi
-          done
-          go version
-          installed_go=$(go env GOVERSION)
-          if [ "$installed_go" != 'go1.26.5' ]; then
-            echo "Go go1.26.5 is required; runner has ${installed_go:-<missing>}"
-            exit 1
-          fi
-          unformatted=$(gofmt -l agent-linux)
-          if [ -n "$unformatted" ]; then
-            echo 'Unformatted Linux Go source:'
-            printf '%s\n' "$unformatted"
-            exit 1
-          fi
-
-      - name: Run native vet, unit, and race suites
-        shell: bash
-        working-directory: agent-linux
-        run: |
-          set -euo pipefail
-          go vet ./...
-          go test -count=1 -timeout=2m ./...
-          go test -race -count=1 -timeout=3m ./...
-
-      - name: Verify root-owned helper runtime initialization
-        shell: bash
-        working-directory: agent-linux
-        run: |
-          set -euo pipefail
-          sudo "$(command -v go)" test -count=1 -timeout=30s ./cmd/milepost-helper -run '^(TestPrepareRuntimeDirectory|TestHelperCommand)'
-
-      - name: Cross-build and inspect both Debian packages
-        shell: bash
-        working-directory: agent-linux
-        run: |
-          set -euo pipefail
-          ./scripts/build.sh all
-          ./scripts/package-deb.sh amd64 0.2.4-1
-          ./scripts/package-deb.sh arm64 0.2.4-1
-          for architecture in amd64 arm64; do
-            package="dist/milepost-agent_0.2.4-1_${architecture}.deb"
-            test -s "$package"
-            test "$(dpkg-deb --field "$package" Package)" = 'milepost-agent'
-            test "$(dpkg-deb --field "$package" Version)" = '0.2.4-1'
-            test "$(dpkg-deb --field "$package" Architecture)" = "$architecture"
-            contents=$(dpkg-deb --contents "$package")
-            grep -Eq ' \./usr/lib/milepost-agent/milepost-agent$' <<< "$contents"
-            grep -Eq ' \./lib/systemd/system/milepost-agent.service$' <<< "$contents"
-            if grep -Eq ' \./etc/milepost-agent/config\.json$' <<< "$contents"; then
-              echo 'Package must not own the endpoint identity configuration.'
-              exit 1
-            fi
-          done
-
-  agent-windows:
-    name: Windows agent build + assertion harness
-    needs: scope
-    if: ${{ github.event_name != 'pull_request' && needs.scope.outputs.windows == 'true' }}
-    runs-on: windows-2022
-    timeout-minutes: 20
-    steps:
-      - name: Checkout
-        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
-        with:
-          persist-credentials: false
-          fetch-depth: 1
-
-      - name: Set up .NET SDK
-        uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5.4.0
-        with:
-          dotnet-version: '8.0.x'
-
-      - name: Build the agent (Release)
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          dotnet build agent/EightWestAgent/EightWestAgent.csproj -c Release --nologo
-
-      - name: Build the assertion harness
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          dotnet build agent/EightWestAgent.Tests/EightWestAgent.Tests.csproj -c Release --nologo
-
-      - name: Build ordinary-user Westy and verify its consent contract
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          dotnet build agent/WestyDesktop/WestyDesktop.csproj -c Release --nologo
-          if ($LASTEXITCODE -ne 0) { throw 'Westy build failed' }
-          dotnet run --project agent/WestyDesktop.Tests/WestyDesktop.Tests.csproj -c Release
-          if ($LASTEXITCODE -ne 0) { throw 'Westy consent tests failed' }
-
-      - name: Verify the pinned execution runtime against real Windows processes
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          . ./agent/EndpointRuntime.Tests/Invoke-StorageIdentityChecks.ps1
-          Write-EndpointProcessSnapshot 'before-runtime-build'
-          $runtime = & ./agent/EndpointRuntime/Fetch-Runtime.ps1
-          dotnet build agent/EndpointRuntime.Tests/EndpointRuntime.Tests.csproj -c Release --nologo
-          if ($LASTEXITCODE -ne 0) { throw 'Endpoint runtime harness build failed' }
-          Write-EndpointProcessSnapshot 'after-runtime-build'
-          try {
-            & ./agent/EndpointRuntime.Tests/bin/Release/net48/EndpointRuntime.Tests.exe $runtime --tty-unavailable
-            if ($LASTEXITCODE -ne 0) { throw 'Pinned runtime contract tests failed' }
-          } finally { Write-EndpointProcessSnapshot 'after-runtime-tests' }
-
-      - name: Run the assertion harness (all 931 must pass)
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          . ./agent/EndpointRuntime.Tests/Invoke-StorageIdentityChecks.ps1
-          Write-EndpointProcessSnapshot 'before-legacy-agent-tests'
-          $exe = 'agent/EightWestAgent.Tests/bin/Release/net48/EightWestAgent.Tests.exe'
-          if (-not (Test-Path $exe)) { throw "Harness executable not found at $exe" }
-          try { $output = & $exe; $code = $LASTEXITCODE }
-          finally { Write-EndpointProcessSnapshot 'after-legacy-agent-tests' }
-          $output | ForEach-Object { Write-Host $_ }
-          if ($code -ne 0) { throw "Assertion harness exited $code (expected 0)" }
-          if (-not ($output -match 'ALL 931 ASSERTIONS PASSED')) {
-            throw "Expected 'ALL 931 ASSERTIONS PASSED'. The assertion count changed, or the harness did not run every case."
-          }
-
-      - name: Prove system temp cleanup boundaries (Windows PowerShell)
-        shell: powershell
-        run: |
-          $ErrorActionPreference = 'Stop'
-          ./portal/tests/system_temp_recipe_test.ps1
-          ./portal/tests/customer_system_temp_test.ps1
-
-      - name: Prove customer health output through the unchanged Windows runner
-        shell: powershell
-        run: ./portal/tests/customer_health_wire_test.ps1
-
-  windows-conpty:
-    name: Windows 2025 ConPTY runtime lifecycle
-    needs: scope
-    if: ${{ github.event_name != 'pull_request' && needs.scope.outputs.windows == 'true' }}
-    runs-on: windows-2025
     timeout-minutes: 10
     steps:
       - name: Checkout
-        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
-        with:
-          persist-credentials: false
-          fetch-depth: 1
-      - name: Set up .NET SDK
-        uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5.4.0
-        with:
-          dotnet-version: '8.0.x'
-      - name: Require real ConPTY input, exit, Stop and descendant cleanup
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          . ./agent/EndpointRuntime.Tests/Invoke-StorageIdentityChecks.ps1
-          Write-EndpointProcessSnapshot 'before-runtime-build'
-          $runtime = & ./agent/EndpointRuntime/Fetch-Runtime.ps1
-          dotnet build agent/EndpointRuntime.Tests/EndpointRuntime.Tests.csproj -c Release --nologo
-          if ($LASTEXITCODE -ne 0) { throw 'Endpoint runtime harness build failed' }
-          Write-EndpointProcessSnapshot 'after-runtime-build'
-          try {
-            & ./agent/EndpointRuntime.Tests/bin/Release/net48/EndpointRuntime.Tests.exe $runtime --tty-required
-            if ($LASTEXITCODE -ne 0) { throw 'Required ConPTY runtime lifecycle failed' }
-          } finally { Write-EndpointProcessSnapshot 'after-runtime-tests' }
-      - name: Prove private storage under actual SYSTEM on this disposable runner
-        if: ${{ !cancelled() }}
-        shell: powershell
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $runtime = & ./agent/EndpointRuntime/Fetch-Runtime.ps1
-          ./agent/EndpointRuntime.Tests/Invoke-StorageIdentityChecks.ps1 -RuntimePath $runtime
-
-  authenticode-readiness:
-    name: Authenticode readiness
-    needs: scope
-    if: ${{ github.event_name != 'pull_request' && needs.scope.outputs.windows == 'true' }}
-    runs-on: windows-2022
-    timeout-minutes: 40
-    steps:
-      - name: Checkout
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           persist-credentials: false
-          fetch-depth: 0
-
-      - name: Set up .NET SDK
-        uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5.4.0
-        with:
-          dotnet-version: '8.0.x'
-
-      - name: Install WiX 5.0.2
-        shell: pwsh
+          fetch-depth: 1
+      - name: Install ShellCheck 0.11.0 (checksum verified)
         run: |
-          $ErrorActionPreference = 'Stop'
-          dotnet tool install --global wix --version 5.0.2
-          wix extension add -g WixToolset.Util.wixext/5.0.2
-          wix --version
-
-      - name: Prove produced MSI architecture (real WiX artifacts)
-        shell: pwsh
+          work="$RUNNER_TEMP/shellcheck"
+          mkdir -p "$work"
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+            --output "$work/shellcheck.tar.xz" \
+            https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.linux.x86_64.tar.xz
+          echo "8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198  $work/shellcheck.tar.xz" | sha256sum --check --strict
+          tar -xJf "$work/shellcheck.tar.xz" -C "$work"
+          echo "$work/shellcheck-v0.11.0" >> "$GITHUB_PATH"
+      # These scripts run as root on servers and customer machines.
+      - name: Check the shell scripts and the installers the portal renders
         run: |
-          $ErrorActionPreference = 'Stop'
-          ./agent/installer/tests/Test-InstallerArchitecture.ps1
+          mapfile -d '' -t scripts < <(git ls-files -z 'agent-linux/packaging/*' 'agent-linux/scripts/*.sh' \
+            'agent-mac/*.sh' 'tools/deploy/*.sh' 'tools/deploy/tests/*.sh' 'tools/linux-release/*.sh' \
+            'tools/mac-release/*.sh' ':(exclude)agent-linux/packaging/*.json')
+          test "${#scripts[@]}" -gt 0
+          for script in "${scripts[@]}"; do bash -n "$script"; done
+          shellcheck --norc --external-sources --source-path=. --format=gcc "${scripts[@]}"
+          php -r 'require "portal/lib/mac_installer.php"; echo mp_mac_installer_script("https://portal.example/milepost", "CI_INSTALL_TICKET", str_repeat("a", 64), str_repeat("b", 64), base64_encode(str_repeat("k", 32)));' \
+            > "$RUNNER_TEMP/mac-installer.sh"
+          php -r "require 'portal/lib/linux_installer.php'; echo mp_linux_installer_script('https://support.example.test/milepost','v1.Safe-Test_Ticket.signature','0.2.4-1',str_repeat('a',64),str_repeat('b',64),base64_encode(str_repeat('k',32)),str_repeat('c',40));" \
+            > "$RUNNER_TEMP/linux-installer.sh"
+          for installer in "$RUNNER_TEMP/mac-installer.sh" "$RUNNER_TEMP/linux-installer.sh"; do
+            bash -n "$installer"
+            shellcheck --norc --shell=bash --format=gcc "$installer"
+          done
 
-      - name: Run signing-policy unit tests (deterministic, no certificate)
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          ./agent/signing/MilepostSigningPolicy.Tests.ps1
-
-      - name: Run Windows bootstrap, downloader, and support-tool tests (Pester)
-        shell: powershell
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $pesterVersion = '5.8.0'
-          if (-not (Get-Module -ListAvailable Pester | Where-Object { $_.Version -eq [version]$pesterVersion })) {
-            Install-Module Pester -RequiredVersion $pesterVersion -Force -SkipPublisherCheck -Scope CurrentUser
-          }
-          Import-Module Pester -RequiredVersion $pesterVersion -Force
-          $result = Invoke-Pester -Path portal/tests/ImmutableInstallerBootstrap.Tests.ps1 -Output Detailed -PassThru
-          if ($result.FailedCount -gt 0) { throw "Bootstrap Pester suite reported $($result.FailedCount) failure(s)." }
-          $downloadResult = Invoke-Pester -Path agent/Invoke-MilepostHttpsDownload.Tests.ps1 -Output Detailed -PassThru
-          if ($downloadResult.FailedCount -gt 0) { throw "HTTPS downloader Pester suite reported $($downloadResult.FailedCount) failure(s)." }
-          $supportResult = Invoke-Pester -Path agent/support/Get-MilepostEndpointDiagnostics.Tests.ps1 -Output Detailed -PassThru
-          if ($supportResult.FailedCount -gt 0) { throw "Endpoint-diagnostics Pester suite reported $($supportResult.FailedCount) failure(s)." }
-
-      - name: Prove pinned RustDesk 1.4.8 artifact trust (clean download)
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $rustDeskUrl = 'https://github.com/rustdesk/rustdesk/releases/download/1.4.8/rustdesk-1.4.8-x86_64.exe'
-          $rustDeskSha256 = 'F0053229FA2A2459C8B86F326C3E7423018A72F010F9758DC21BE171B112D1B2'
-          if ([string]::IsNullOrWhiteSpace($env:RUNNER_TEMP)) { throw 'RUNNER_TEMP is unavailable.' }
-          $runnerTemp = [IO.Path]::GetFullPath($env:RUNNER_TEMP).TrimEnd('\')
-          $downloadPath = [IO.Path]::GetFullPath((Join-Path $runnerTemp `
-            ('milepost-rustdesk-1.4.8-' + [guid]::NewGuid().ToString('N') + '.exe')))
-          if (-not [string]::Equals([IO.Path]::GetDirectoryName($downloadPath), $runnerTemp,
-              [StringComparison]::OrdinalIgnoreCase)) {
-            throw 'RustDesk CI download path failed its RUNNER_TEMP scope check.'
-          }
-          try {
-            . ./agent/Invoke-MilepostHttpsDownload.ps1
-            $download = Invoke-MilepostHttpsDownload -Url $rustDeskUrl -OutFile $downloadPath `
-              -MaximumRedirects 5 -TimeoutSec 600 -MaximumBytes 67108864
-            $validation = & ./agent/Test-RustDeskInstaller.ps1 -Path $downloadPath `
-              -ExpectedSha256 $rustDeskSha256
-            if ($validation.Sha256 -cne $rustDeskSha256 -or
-                $validation.SignatureStatus -cne 'Valid' -or
-                $validation.Publisher -cne 'PURSLANE') {
-              throw 'RustDesk CI artifact validation returned an unexpected result.'
-            }
-            Write-Host ("RustDesk 1.4.8 trust proof passed: bytes={0} redirects={1}" -f `
-              $download.Bytes, $download.Redirects)
-          }
-          finally {
-            if (Test-Path -LiteralPath $downloadPath) {
-              Remove-Item -LiteralPath $downloadPath -Force -ErrorAction Stop
-            }
-          }
-          if (Test-Path -LiteralPath $downloadPath) {
-            throw 'RustDesk CI artifact cleanup failed.'
-          }
-
-      - name: Prove rollback, x86-to-x64 upgrade, and retained-source repair
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          ./agent/installer/tests/Invoke-CrossArchitectureUpgradeTest.ps1
-
-      - name: Run Authenticode readiness (ephemeral self-signed, no production signing)
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          ./agent/signing/Test-AuthenticodeReadiness.ps1
-
-  onboarding-browser:
-    name: Westy browser contracts
-    needs: scope
-    if: ${{ github.event_name != 'pull_request' && needs.scope.outputs.portal == 'true' }}
+  realtime:
+    name: Real-time backend tests
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    permissions:
-      contents: read
+    timeout-minutes: 10
     steps:
       - name: Checkout
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           persist-credentials: false
           fetch-depth: 1
-
       - name: Set up Node
         uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
           node-version: '22'
-
-      - name: Run the pinned Playwright Chromium contract
-        shell: bash
-        env:
-          MP_REQUIRE_PLAYWRIGHT: '1'
-          MP_REQUIRE_WESTY_LAYOUT: '1'
+          cache: npm
+          cache-dependency-path: realtime/backend/package-lock.json
+      - name: Install (locked, no lifecycle scripts) and test
+        working-directory: realtime/backend
         run: |
-          set -euo pipefail
-          playwright_root="${RUNNER_TEMP:?}/milepost-playwright"
-          browsers_root="${RUNNER_TEMP:?}/milepost-playwright-browsers"
-          npm install \
-            --prefix "$playwright_root" \
-            --no-save \
-            --package-lock=false \
-            --ignore-scripts \
-            playwright@1.62.0
-          installed_version=$(NODE_PATH="$playwright_root/node_modules" node -p "require('playwright/package.json').version")
-          if [ "$installed_version" != '1.62.0' ]; then
-            echo "Playwright version mismatch: expected 1.62.0, received ${installed_version:-<missing>}"
-            exit 1
-          fi
-          PLAYWRIGHT_BROWSERS_PATH="$browsers_root" \
-            "$playwright_root/node_modules/.bin/playwright" install --with-deps chromium
-          NODE_PATH="$playwright_root/node_modules" \
-            PLAYWRIGHT_BROWSERS_PATH="$browsers_root" \
-            node portal/tests/onboarding_tour_browser_test.mjs
-          NODE_PATH="$playwright_root/node_modules" \
-            PLAYWRIGHT_BROWSERS_PATH="$browsers_root" \
-            node portal/tests/westy_layout_contract_test.mjs
-          NODE_PATH="$playwright_root/node_modules" \
-            PLAYWRIGHT_BROWSERS_PATH="$browsers_root" \
-            node portal/tests/westy_workflow_browser_test.mjs
-          NODE_PATH="$playwright_root/node_modules" \
-          PLAYWRIGHT_BROWSERS_PATH="$browsers_root" MP_REQUIRE_PLAYWRIGHT=1 \
-            node portal/tests/westy_alert_queue_browser_test.mjs
-          NODE_PATH="$playwright_root/node_modules" \
-            PLAYWRIGHT_BROWSERS_PATH="$browsers_root" \
-            node portal/tests/attention_provisioning_browser_test.mjs
-          NODE_PATH="$playwright_root/node_modules" \
-            PLAYWRIGHT_BROWSERS_PATH="$browsers_root" \
-            node portal/tests/customer_operations_browser_test.mjs
-          NODE_PATH="$playwright_root/node_modules" \
-            PLAYWRIGHT_BROWSERS_PATH="$browsers_root" \
-            node portal/tests/customer_protection_replacement_browser_test.mjs
-
-  repo-guards-status:
-    name: Repository guards
-    needs: [scope, repo-guards]
-    if: ${{ always() }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions: {}
-    steps:
-      - name: Require the complete partition result
-        env:
-          CI_NEEDS: ${{ toJSON(needs) }}
-        run: |
-          set -euo pipefail
-          node <<'NODE'
-          const needs = JSON.parse(process.env.CI_NEEDS);
-          const plan = JSON.parse(needs.scope?.outputs?.plan || 'null');
-          const scopes = ['portal', 'windows', 'mac', 'linux', 'realtime', 'deploy'];
-          if (needs.scope?.result !== 'success' || plan?.version !== 1 ||
-              !/^[0-9a-f]{40}$/.test(plan.sha || '') || plan.sha !== process.env.GITHUB_SHA ||
-              scopes.some(scope => typeof plan[scope] !== 'boolean')) throw new Error('Invalid CI selection');
-          if (Object.keys(needs).sort().join() !== 'repo-guards,scope') throw new Error('Unexpected partition job set');
-          const result = needs['repo-guards']?.result;
-          if (result !== 'success' && !(result === 'skipped' && false)) {
-            throw new Error('Incomplete partition result: ' + result);
-          }
-          NODE
-
-  portal-db-tenancy-status:
-    name: Two-tenant DB isolation suite
-    needs: [scope, portal-db-tenancy]
-    if: ${{ always() }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions: {}
-    steps:
-      - name: Require the complete partition result
-        env:
-          CI_NEEDS: ${{ toJSON(needs) }}
-        run: |
-          set -euo pipefail
-          node <<'NODE'
-          const needs = JSON.parse(process.env.CI_NEEDS);
-          const plan = JSON.parse(needs.scope?.outputs?.plan || 'null');
-          const scopes = ['portal', 'windows', 'mac', 'linux', 'realtime', 'deploy'];
-          if (needs.scope?.result !== 'success' || plan?.version !== 1 ||
-              !/^[0-9a-f]{40}$/.test(plan.sha || '') || plan.sha !== process.env.GITHUB_SHA ||
-              scopes.some(scope => typeof plan[scope] !== 'boolean')) throw new Error('Invalid CI selection');
-          if (Object.keys(needs).sort().join() !== 'portal-db-tenancy,scope') throw new Error('Unexpected partition job set');
-          const result = needs['portal-db-tenancy']?.result;
-          if (result !== 'success' && !(result === 'skipped' && plan.portal === false)) {
-            throw new Error('Incomplete partition result: ' + result);
-          }
-          NODE
-
-  ci-gate:
-    name: ci-gate
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    needs: [scope, repo-guards-status, portal-db-tenancy-status, repo-guards, agent-macos-native, shellcheck, realtime-backend, php-lint, portal-db-tenancy, agent-linux, agent-windows, windows-conpty, authenticode-readiness, onboarding-browser]
-    if: ${{ always() }}
-    permissions: {}
-    steps:
-      - name: Require every selected check to succeed
-        shell: bash
-        env:
-          CI_NEEDS: ${{ toJSON(needs) }}
-        run: |
-          set -euo pipefail
-          node <<'NODE'
-          const needs = JSON.parse(process.env.CI_NEEDS);
-          const plan = JSON.parse(needs.scope?.outputs?.plan || 'null');
-          const scopes = ['portal', 'windows', 'mac', 'linux', 'realtime', 'deploy'];
-          if (needs.scope?.result !== 'success' || plan?.version !== 1 ||
-              !/^[0-9a-f]{40}$/.test(plan.sha || '') || plan.sha !== process.env.GITHUB_SHA ||
-              scopes.some(scope => typeof plan[scope] !== 'boolean')) throw new Error('CI selection is missing or invalid');
-          const deferred = process.env.GITHUB_EVENT_NAME === 'pull_request';
-          const required = {
-            'scope': true,
-            'repo-guards-status': true,
-            'portal-db-tenancy-status': true,
-            'repo-guards': true,
-            'shellcheck': true,
-            'realtime-backend': plan.realtime,
-            'php-lint': plan.portal,
-            'portal-db-tenancy': plan.portal,
-            'agent-macos-native': !deferred && plan.mac,
-            'agent-linux': !deferred && plan.linux,
-            'agent-windows': !deferred && plan.windows,
-            'windows-conpty': !deferred && plan.windows,
-            'authenticode-readiness': !deferred && plan.windows,
-            'onboarding-browser': !deferred && plan.portal,
-          };
-          if (Object.keys(needs).sort().join() !== Object.keys(required).sort().join()) throw new Error('Unexpected CI job set');
-          for (const [job, mustRun] of Object.entries(required)) {
-            const result = needs[job]?.result;
-            if (result !== 'success' && !(result === 'skipped' && mustRun === false)) {
-              throw new Error(job + ' did not succeed: ' + result);
-            }
-            console.log(job + ': ' + result + (mustRun ? ' (required)' : ' (outside selected scope)'));
-          }
-          NODE
+          npm ci --ignore-scripts
+          npm test

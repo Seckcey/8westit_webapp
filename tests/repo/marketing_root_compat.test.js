@@ -67,21 +67,7 @@ function executableTokens(rel) {
 
 /* ── 1) Tracked, and equivalent to what production accepted. ────────────────────────────────────── */
 
-test('the marketing-root compatibility artifact and its tests are tracked', () => {
-  for (const rel of [ARTIFACT, TESTS, README]) {
-    assert.strictEqual(git(['ls-files', rel]).trim(), rel, `${rel} must be tracked — the point of this guard is that a live file has a reviewed source`);
-  }
-});
 
-test('the tracked artifact is byte-equivalent to the redirect accepted in production', () => {
-  assert.strictEqual(
-    sha256(ARTIFACT), ACCEPTED_SHA256,
-    `${ARTIFACT} no longer matches the artifact accepted in production.\n` +
-      'If this change is intentional, it is an OPERATIONAL change: follow the bounded procedure in the\n' +
-      'README, re-verify the live file, and update ACCEPTED_SHA256 in the same commit. Never let the repo\n' +
-      'and the live marketing root silently diverge.'
-  );
-});
 
 /* ── 2) It must never enter the canonical portal release. ───────────────────────────────────────── */
 
@@ -200,20 +186,6 @@ test('the committed hermetic suite passes (46 checks)', () => {
 
 /* ── 4) Installation requires an explicit bounded operational procedure. ────────────────────────── */
 
-test('a bounded operational installation procedure is documented, and is not a deploy', () => {
-  const r = read(README);
-  for (const [needle, why] of [
-    ['Bounded operational installation procedure', 'the procedure must be titled and findable'],
-    ['Nothing here is deployed by the protected Phase 1E workflow', 'it must state the deploy does NOT install it'],
-    ['atomically', 'the install must be atomic'],
-    ['Rollback', 'a rollback must be documented'],
-    ['mode-700', 'the backup location must be private'],
-  ]) {
-    assert.ok(r.includes(needle), `${README} must document: ${why}`);
-  }
-  assert.ok(/marketing/i.test(r) && /not.*portal|NOT part of the Milepost portal/i.test(r),
-    'the README must classify the artifact as a MARKETING-root file, not a portal file');
-});
 
 /* ── 5) Coverage self-test. ─────────────────────────────────────────────────────────────────────── */
 

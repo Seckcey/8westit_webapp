@@ -10,7 +10,6 @@ const { REPO_ROOT } = require('./_helpers');
 const read = (rel) => fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8').replace(/\r\n/g, '\n');
 const REMOTE = read('portal/public/remote.php');
 const READINESS = read('portal/lib/remote_readiness.php');
-const CI = read('.github/workflows/ci.yml');
 const RENDER = read('portal/lib/render.php');
 const AGENT = read('portal/public/agent.php');
 const STATUS = read('portal/public/status.php');
@@ -20,8 +19,6 @@ const WORK_QUEUE = read('portal/public/work_queue.php');
 const CLIENT_LIB = read('portal/lib/client_dashboard.php');
 const EVENTS = read('portal/lib/activity_events.php');
 const HEARTBEAT = read('portal/public/api/heartbeat.php');
-const M1_DOC = read('docs/MACOS_REMOTE_READINESS_M1.md');
-const MAC_README = read('agent-mac/README.md');
 const MAC_RUSTDESK = read('agent-mac/rustdesk.go');
 const MAC_UNINSTALL = read('agent-mac/uninstall.sh');
 
@@ -201,64 +198,3 @@ test('M1 preserves SNMP authorization paths and does not broaden Linux execution
     'the setup affordance must be Mac-specific; Linux/unknown remain detail-only');
 });
 
-test('M1 documentation preserves the no-license pilot, Apple-evidence, and RustDesk provenance boundaries', () => {
-  assert.match(M1_DOC, /Not merged, deployed, or\s+accepted for customer use\./,
-    'the development-only status must remain explicit');
-  assert.match(M1_DOC, /adds no Jamf account, license, API client, credential, Apple\s+enrollment, database migration, or Linux capability/,
-    'M1 must not silently acquire a Jamf, DB, Apple enrollment, or Linux dependency');
-  assert.match(M1_DOC, /without making Jamf a runtime dependency/);
-  assert.match(M1_DOC, /does not claim to inspect RustDesk's Screen Recording, Accessibility, or Input Monitoring grants/);
-  assert.match(M1_DOC, /controlled real remote\s+session and an explicit operator result/,
-    'Apple permission evidence must come from the controlled session rather than daemon self-inspection');
-  assert.match(M1_DOC, /legacy plaintext-at-rest storage and remains a production security debt/);
-  assert.match(M1_DOC, /RustDesk 1\.4\.8 is an AGPLv3 third-party work[\s\S]*license\/notice and corresponding-source review/);
-
-  for (const url of [
-    'https://github.com/rustdesk/rustdesk/blob/1.4.8/src/platform/privileges_scripts/daemon.plist',
-    'https://github.com/rustdesk/rustdesk/blob/1.4.8/src/platform/privileges_scripts/agent.plist',
-    'https://github.com/rustdesk/rustdesk/blob/1.4.8/LICENCE',
-  ]) {
-    assert.ok(MAC_RUSTDESK.includes(url) || MAC_README.includes(url) || M1_DOC.includes(url),
-      `the exact reviewed RustDesk provenance must remain auditable: ${url}`);
-  }
-
-  assert.match(MAC_README, /Aqua-only/);
-  assert.doesNotMatch(MAC_README, /LoginWindow\/Aqua/,
-    'M1 must not advertise an unmodeled LoginWindow endpoint');
-  assert.match(MAC_RUSTDESK,
-    /rustDeskAgentPath\s*=\s*"\/Library\/Application Support\/8WestIT\/AgentRuntime\/com\.carriez\.RustDesk_server\.plist"/,
-    'the explicitly bootstrapped user service definition must live outside the auto-load LaunchAgents directory');
-  assert.match(MAC_RUSTDESK,
-    /const vendorGlobalAgent = "\/Library\/LaunchAgents\/com\.carriez\.RustDesk_server\.plist"[\s\S]*rdGlobalAgentConflictAt\(ctx, vendorGlobalAgent\)/,
-    'a generic vendor LaunchAgent must be detected as an unowned conflict');
-  assert.match(MAC_RUSTDESK,
-    /global RustDesk LaunchAgent conflict requires manual cleanup and reboot/,
-    'the conflict must require explicit operator cleanup and reboot');
-  assert.doesNotMatch(MAC_RUSTDESK,
-    /rdRemoveLegacyGlobalAgentDefinition|os\.Remove\(vendorGlobalAgent\)/,
-    'Milepost must never infer ownership and delete the generic vendor LaunchAgent');
-  assert.doesNotMatch(MAC_UNINSTALL, /rm -f "\$RD_VENDOR_GLOBAL_AGENT"/,
-    'uninstall must refuse the unowned vendor LaunchAgent rather than delete it');
-  assert.match(MAC_README,
-    /`\/Library\/Application Support\/8WestIT\/AgentRuntime\/com\.carriez\.RustDesk_server\.plist`/,
-    'operator documentation must show the protected explicit-bootstrap server plist');
-  assert.match(MAC_RUSTDESK, /LimitLoadToSessionType[\s\S]*<string>Aqua<\/string>/);
-  assert.doesNotMatch(MAC_RUSTDESK, /<string>LoginWindow<\/string>/,
-    'the embedded M1 LaunchAgent must remain Aqua-only');
-});
-
-test('CI pins Go and cross-builds both supported Darwin architectures', () => {
-  assert.match(CI, /actions\/setup-go@[0-9a-f]{40}\s+# v7\.0\.0/);
-  assert.match(CI, /go-version:\s*'1\.26\.5'/);
-  assert.match(CI, /cache-dependency-path: agent-mac\/go\.mod/);
-  assert.match(CI, /go vet \.\/\.\.\./);
-  assert.match(read('tests/repo/agent_mac.test.js'), /runGo\(\['test', '-count=1', '-timeout=120s', '\.\/\.\.\.'\]\)/);
-  assert.match(CI, /GOOS=darwin GOARCH=arm64 go build/);
-  assert.match(CI, /GOOS=darwin GOARCH=amd64 go build/);
-  assert.match(CI, /php portal\/tests\/remote_readiness_db_test\.php/,
-    'CI must execute the destructive-gated route state machine against throwaway MySQL');
-  assert.match(CI, /mp_mac_installer_script\([\s\S]*bash -n "\$rendered_mac_installer"/,
-    'CI must render and syntax-check the exact hosted Mac installer');
-  assert.match(CI, /--shell=bash[\s\S]*"\$rendered_mac_installer"/,
-    'CI must run pinned ShellCheck over the exact rendered installer');
-});

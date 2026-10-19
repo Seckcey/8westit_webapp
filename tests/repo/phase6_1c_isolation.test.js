@@ -230,12 +230,6 @@ test('THE NO-AUTONOMY PIN: the host_isolate namespace is confined to whitelisted
   }
 });
 
-test('the hermetic suite exists and is wired into CI', () => {
-  assert.match(SUITE, /PHP_SAPI !== 'cli'/, 'the suite must be CLI-only');
-  assert.match(SUITE, /queued_offline_lift/, 'the suite must pin the carve-out row of the decision table');
-  assert.match(SUITE, /capability/ , 'the suite must exercise the capability map');
-  assert.match(CI, /php portal\/tests\/isolation_test\.php/, 'CI must run the hermetic suite');
-});
 
 test('i2 AGENT: firewall access is confined to IsolationManager.cs — no shelling, nowhere else', () => {
   // The design §9 hard boundary, pinned statically exactly as 6.1a's were (spec §3.4):

@@ -112,9 +112,5 @@ check_driver($invalid['status'] === 1
     && !str_contains($invalid['output'], 'managed customer dispatch: sent='),
     'non-conserving result fails closed without a success receipt');
 
-$workflow = (string)file_get_contents($repoRoot . '/.github/workflows/ci.yml');
-check_driver(str_contains($workflow, 'php portal/tests/managed_customer_dispatch_driver_test.php'),
-    'driver contract is wired into CI');
-
 echo "\n$passes passed, $failures failed\n";
 exit($failures === 0 ? 0 : 1);

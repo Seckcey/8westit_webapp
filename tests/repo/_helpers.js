@@ -14,121 +14,6 @@ const { execFileSync } = require('node:child_process');
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
 
 /**
- * THE CURRENT ACCEPTED PRODUCTION SHA — the single source of truth for guards that assert what is live
- * RIGHT NOW.
- *
- * WHY THIS EXISTS. Two sprint-era guards each hard-coded the then-current production SHA. Production
- * advanced twice (28b7b8c -> 8888f50 -> 28b8d537) and the constants did not, so the guards began asserting
- * that active documentation must state a SHA that had NOT been production for two releases: they enforced a
- * falsehood and blocked every truthful correction. Duplicating the value is what made that possible. The data now lives separately from test logic.
- *
- * RULES
- *   - Update tests/repo/production_evidence.json when a production deployment is accepted, in the same PR that updates the
- *     roadmap and the Phase 1E doc. That coupling is the point: the guard fails until docs and reality agree.
- *   - Use it ONLY for "what is live now" claims. A SHA that records a PAST release is HISTORICAL EVIDENCE —
- *     keep it hard-coded and named for the release it evidences. Never rewrite history to match this value.
- */
-const { current: CURRENT_PRODUCTION_SHA, historical } = require('./production_evidence.json');
-const HISTORICAL_PRODUCTION_SHAS = Object.freeze(historical);
-
-/**
- * "Active documentation" = docs that state current truth and are therefore binding.
- *
- * docs/archive/** is deliberately EXCLUDED: it is preserved historical material, explicitly
- * marked stale and non-authoritative. Holding it to current-truth rules would be wrong — the
- * whole point of archiving it was to stop it being read as current.
- *
- * Runtime trees (portal/, agent/, realtime/backend/src/) are also excluded: Phase 1A is
- * forbidden to modify them, and several carry stale path comments that must be fixed in a
- * runtime sprint (tracked in docs/PHASE_1A_GAPS_AND_NEXT_SPRINT.md).
- */
-const ACTIVE_DOC_ROOTS = [
-  'CLAUDE.md',
-  'README.md',
-  'DEPLOYMENT.md',
-  // The repo-root work queue (what is left to build, in order). It is a QUEUE, not a status ledger —
-  // status stays in docs/MILEPOST_PRODUCT_ROADMAP.md. Registered here because a tracked, non-archived
-  // markdown file that no guard scans fails the coverage self-test in docs_paths.test.js.
-  'NEXT.md',
-  'docs',
-  'deploy/README.md',
-  // Active docs that live outside docs/. Omitting these silently narrowed the guard: it asserted
-  // "no active documentation contains a stale path" while never opening these four files.
-  // `trackedMarkdown()` + the coverage self-test in docs_paths.test.js now keep this list honest.
-  'realtime/PHASE1-SPEC.md',
-  'realtime/PROTOCOL.md',
-  'realtime/backend/README.md',
-  'relay/README.md',
-  // Phase 1C signing pipeline guide. It lives under agent/ but is active documentation (it states
-  // current signing policy and the CLOSED gate), so it is held to the same current-truth rules.
-  'agent/signing/README.md',
-  // Phase 7 macOS agent module README — active documentation (states the live install procedure and
-  // the slice-7.1 scope), held to the same current-truth rules.
-  'agent-mac/README.md',
-  // Linux L1 module README — active installation, packaging, service-account, and default-off
-  // deployment guidance. It is subject to the same current-truth path and secret guards.
-  'agent-linux/README.md',
-  // Operational artifacts installed OUTSIDE the portal (marketing-root compatibility files). Their
-  // README states a live production installation procedure, so it is active documentation and is held
-  // to the same current-truth rules — a stale path there would be copied onto a live server by hand.
-  'ops',
-  // Locally vendored onboarding assets: provenance, versions, checksums, and license pointers.
-  'portal/public/assets/img/westy/README.md',
-  'portal/public/assets/vendor/driver/README.md',
-  // Phase 6.4 vendored xterm.js asset provenance — versions + checksums used by the live terminal page.
-  'portal/public/assets/vendor/xterm/README.md',
-];
-const EXCLUDED_DIRS = new Set(['archive', 'node_modules', '.git']);
-
-/** Every active-documentation markdown file, as { relPath, text }. */
-function activeDocs() {
-  const out = [];
-
-  const walk = (abs, rel) => {
-    for (const entry of fs.readdirSync(abs, { withFileTypes: true })) {
-      if (entry.isDirectory()) {
-        if (EXCLUDED_DIRS.has(entry.name)) continue;
-        walk(path.join(abs, entry.name), `${rel}/${entry.name}`);
-      } else if (entry.name.endsWith('.md')) {
-        const p = path.join(abs, entry.name);
-        out.push({
-          relPath: `${rel}/${entry.name}`.replace(/^\/+/, ''),
-          text: fs.readFileSync(p, 'utf8'),
-        });
-      }
-    }
-  };
-
-  for (const root of ACTIVE_DOC_ROOTS) {
-    const abs = path.join(REPO_ROOT, root);
-    if (!fs.existsSync(abs)) continue;
-    if (fs.statSync(abs).isDirectory()) walk(abs, root);
-    else out.push({ relPath: root, text: fs.readFileSync(abs, 'utf8') });
-  }
-
-  return out;
-}
-
-/**
- * Every git-tracked markdown file that is NOT archived — the set the doc guards ought to cover.
- * Used by the coverage self-test so a new doc directory cannot silently escape the guards.
- * Returns null when git is unavailable (caller self-skips).
- */
-function trackedMarkdown() {
-  let out;
-  try {
-    out = execFileSync('git', ['ls-files', '*.md'], { cwd: REPO_ROOT, encoding: 'utf8' });
-  } catch (_) {
-    return null;
-  }
-  return out
-    .split(/\r?\n/)
-    .map((s) => s.trim())
-    .filter(Boolean)
-    .filter((p) => !p.startsWith('docs/archive/'));
-}
-
-/**
  * Serialize tests that share the checkout `portal/config/config.php` SENTINEL path.
  *
  * node:test runs each guard FILE in its own child process, and two guard files
@@ -329,8 +214,7 @@ function changedFiles() {
 }
 
 module.exports = {
-  REPO_ROOT, activeDocs, trackedMarkdown, lines,
+  REPO_ROOT, lines,
   changedFiles, computeChangedFiles, ChangeSetError, defaultReadEvent,
-  CURRENT_PRODUCTION_SHA, HISTORICAL_PRODUCTION_SHAS,
   withCheckoutConfigLock,
 };

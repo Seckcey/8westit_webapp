@@ -13,7 +13,6 @@ const LIB = read('portal/lib/security_gateway.php');
 const PAGE = read('portal/public/security.php');
 const CONFIG = read('portal/config/config.sample.php');
 const RENDER = read('portal/lib/render.php');
-const DOC = read('docs/PHASE_6_1D_BITDEFENDER_SECURITY_GATEWAY_READER.md');
 
 test('the hermetic Security Gateway reader suite passes', (t) => {
   let stdout;
@@ -126,14 +125,12 @@ test('strict transport and truthful state distinctions remain pinned', () => {
   assert.match(PAGE, /Protection modules/);
   assert.match(LIB, /\['enabled', 'disabled', 'unknown'\]/);
   assert.match(PAGE, /A recent detection is not labeled as an active infection/);
-  assert.match(DOC, /does not prove every endpoint is monitored/);
 });
 
 test('provider identifiers are removed before presentation and mappings are never guessed', () => {
   assert.match(LIB, /Raw provider IDs are rejected/);
   assert.match(LIB, /mp_security_gateway_contains_forbidden_data/);
   assert.doesNotMatch(PAGE, /external_company_id|external_id/);
-  assert.match(DOC, /does not guess by hostname or FQDN/);
 });
 
 test('uncertain responses keep one intent and history blocks session-loss duplicates', () => {

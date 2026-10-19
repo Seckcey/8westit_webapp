@@ -142,14 +142,3 @@ test('no secrets; the bubble JS calls only the two endpoints', () => {
   assert.doesNotMatch(JS, /api[_-]?key/i, 'no key handling in browser-visible code');
 });
 
-test('the hermetic suite exists and is CI-wired', () => {
-  const suite = read('portal/tests/westy_drafts_test.php');
-  assert.match(suite, /HERMETIC/, 'suite is hermetic');
-  assert.match(suite, /the grounding names EXACTLY the authorable policy keys/, 'suite pins the allowlist mirror');
-  assert.match(suite, /a doc JSON STRING decodes and lands identically to the object form/,
-    'suite proves the decoded-string path carries the same rules as the object path');
-  assert.match(suite, /a threshold LIST folds to the metric-keyed map/,
-    'suite proves the row-list path folds into the map the writer expects');
-  const ci = read('.github/workflows/ci.yml');
-  assert.match(ci, /php portal\/tests\/westy_drafts_test\.php/, 'the suite runs in CI');
-});

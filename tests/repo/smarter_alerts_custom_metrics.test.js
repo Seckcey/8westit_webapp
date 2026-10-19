@@ -70,8 +70,3 @@ test('the rule editor discovers only this tenant\'s observed custom keys', () =>
   assert.match(PAGE, /MP-METRIC: custom_backup_age_hours=2/, 'the UI must show the exact first-slice format');
 });
 
-test('the hermetic suite and release contract are present and CI-wired', () => {
-  assert.match(SUITE, /php portal\/tests\/script_metric_test\.php/);
-  assert.match(CI, /php portal\/tests\/script_metric_test\.php/);
-  assert.ok(fs.existsSync(path.join(REPO_ROOT, 'docs/SMARTER_ALERTS_CUSTOM_METRICS.md')));
-});

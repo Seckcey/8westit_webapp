@@ -12,7 +12,6 @@
  */
 
 const test = require('node:test');
-const { selected } = require('../../tools/ci/plan');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -169,7 +168,7 @@ for (const [name, scenario, expectedStatus] of [
 }
 
 for (const scenario of [...new Set(SCENARIOS)]) {
-  test(`deploy harness: ${scenario}`, { skip: !selected('deploy') && 'deployment inputs unchanged' }, (t) => {
+  test(`deploy harness: ${scenario}`, (t) => {
     if (!haveBash) { t.skip('bash not available'); return; }
     const r = spawnSync('bash', [HARNESS, scenario], { cwd: REPO_ROOT, encoding: 'utf8', timeout: 120000 });
     const out = `${r.stdout || ''}\n${r.stderr || ''}`;

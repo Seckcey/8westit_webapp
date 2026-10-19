@@ -168,10 +168,3 @@ test('honest errors: a non-JSON error reply reads as "unavailable", never as "of
     'the offline message must live ONLY in the fetch-failure catch');
 });
 
-test('the hermetic suite exists, is CI-wired, and pins the grounding', () => {
-  const suite = read('portal/tests/westy_chat_test.php');
-  assert.match(suite, /HERMETIC and DB-FREE/, 'suite is hermetic');
-  assert.match(suite, /ADVISE, you never ACT/, 'suite pins the advise-never-act constitution');
-  const ci = read('.github/workflows/ci.yml');
-  assert.match(ci, /php portal\/tests\/westy_chat_test\.php/, 'the suite runs in CI');
-});

@@ -1,0 +1,68 @@
+# macOS agent and Westy Companion for Mac. Runs when their files change.
+name: macOS agent
+on:
+  pull_request:
+    paths:
+      - agent-mac/**
+      - .github/workflows/macos-agent.yml
+  push:
+    branches:
+      - main
+    paths:
+      - agent-mac/**
+      - .github/workflows/macos-agent.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  agent-macos-native:
+    name: macOS agent native tests
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+      - name: Set up pinned Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: 1.26.5
+          cache: true
+          cache-dependency-path: agent-mac/go.mod
+      - name: Run native vet, race, and build checks
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd agent-mac
+          go version
+          test "$(go env GOOS)" = "darwin"
+          test "$(go env GOARCH)" = "arm64"
+          test "$(go env CGO_ENABLED)" = "1"
+          test -z "$(gofmt -l .)"
+          go vet ./...
+          go test -race -c -o "$RUNNER_TEMP/milepost-agent-race.test" .
+          sudo -n "$RUNNER_TEMP/milepost-agent-race.test" -test.count=1 -test.timeout=240s
+          CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o "$RUNNER_TEMP/milepost-agent" .
+      - name: Build and test Westy Companion for Mac
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd agent-mac/companion
+          swift --version
+          swift test --scratch-path "$RUNNER_TEMP/westy-companion-test" 2>&1 | tee "$RUNNER_TEMP/westy-companion-test.log"
+          ./build-app.sh "$RUNNER_TEMP/westy-companion-dist" 2>&1 | tee "$RUNNER_TEMP/westy-companion-build.log"
+          # An Objective-C delegate method that only "nearly matches" is never called, so a
+          # navigation or permission guard would silently stop applying.
+          if grep -q 'nearly matches' "$RUNNER_TEMP/westy-companion-test.log" "$RUNNER_TEMP/westy-companion-build.log"; then
+            echo 'Westy Companion has a delegate method that does not match its protocol requirement'
+            exit 1
+          fi
+          app="$RUNNER_TEMP/westy-companion-dist/Westy Companion.app"
+          lipo "$app/Contents/MacOS/WestyCompanion" -verify_arch arm64 x86_64
+          test "$(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist")" = com.8westit.westy-companion
+          test "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" = 0.1.0
+          test -s "$app/Contents/Resources/AppIcon.icns"

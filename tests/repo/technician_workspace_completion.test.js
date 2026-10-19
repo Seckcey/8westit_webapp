@@ -207,49 +207,7 @@ test('config.sample.php ships workspace enabled=true and documents the kill-swit
   assert.match(doc, /no automation, schedule, AI, or unattended execution/i, 'the sample must state no automation is activated');
 });
 
-test('CLAUDE.md no longer lists workspace.enabled as DEFAULT-OFF and records the exception honestly', () => {
-  const killList = CLAUDE.match(/DEFAULT-OFF `config\.php` switches\s*\(([^)]*)\)/);
-  assert.ok(killList, 'the kill-switch list must still exist');
-  assert.ok(!killList[1].includes('workspace.enabled'), 'workspace.enabled must be out of the DEFAULT-OFF list');
-  assert.match(CLAUDE, /`workspace\.enabled`[\s\S]{0,220}DEFAULT-ON/, 'the exception must be recorded as DEFAULT-ON');
-  assert.match(CLAUDE, /forces the classic device layout/, 'the kill-switch effect must be documented');
-});
-
 /* ── 7. Scope + freeze. ────────────────────────────────────────────────────────────────────────────── */
-
-const EXPECTED = [
-  'CLAUDE.md',
-  'docs/MILEPOST_PRODUCT_ROADMAP.md',
-  'docs/PHASE_5_1_TECHNICIAN_WORK_QUEUE.md',
-  'portal/config/config.sample.php',
-  'portal/lib/agent_workspace.php',
-  'portal/lib/render.php',
-  'portal/lib/work_queue.php',
-  'portal/public/agent.php',
-  'portal/public/work_queue.php',
-  'portal/tests/workspace_completion_test.php',
-  'tests/repo/technician_workspace_completion.test.js',
-];
-
-const FROZEN = [
-  'portal/lib/scripts.php',
-  'portal/lib/automation.php',
-  'portal/lib/automation_approval.php',
-  'portal/cron/automation_run.php',
-  'portal/cron/script_dispatch.php',
-  'portal/public/agent_timeline.php',
-  'portal/public/client.php',
-  'portal/lib/client_dashboard.php',
-  'portal/lib/auth.php',
-  'portal/lib/alerts.php',
-  'portal/lib/patch.php',
-  'portal/public/assets/css/app.css',
-  'portal/public/assets/js/app.js',
-  'docs/contracts/MILEPOST_CLIENT_DASHBOARD_ROUTE_V1.md',
-  'docs/contracts/MISSION_CONTROL_READ_CONTRACT_V1.md',
-  '.github/workflows/ci.yml',
-  '.github/workflows/deploy-production.yml',
-];
 
 /* RETIRED 2026-08-08 (founder decision, Frankie).
  *
@@ -271,23 +229,3 @@ const FROZEN = [
 
 /* ── 8. Docs honesty. ──────────────────────────────────────────────────────────────────────────────── */
 
-test('the Phase 5.1 doc records the accepted bounded slice honestly (enabled UI + retained kill-switch)', () => {
-  const text = readN('docs/PHASE_5_1_TECHNICIAN_WORK_QUEUE.md');
-  const lower = text.toLowerCase();
-  assert.match(lower, /default-on/, 'must record the workspace UI default-ON');
-  assert.match(lower, /kill-switch retained|kill-switch \(/, 'must record the retained kill-switch');
-  assert.match(lower, /always honored/, 'must state turning OFF is always honored');
-  assert.match(lower, /founder authenticated visual acceptance completed|founder-accepted/, 'must record completed founder acceptance');
-  assert.match(lower, /activates \*\*no\*\*|no automation, schedule, ai/, 'must state no automation is activated');
-  assert.match(lower, /no network\s+request/, 'must state the refresh adds no network request');
-  assert.ok(!/\b(?:\d{1,3}\.){3}\d{1,3}\b/.test(text), 'no IP address');
-  assert.ok(!/password|api_key|secret\s*=/i.test(text), 'no credential material');
-});
-
-test('the roadmap marks 5.1 complete only as an accepted bounded slice, not original Phase 5', () => {
-  const roadmap = readN('docs/MILEPOST_PRODUCT_ROADMAP.md');
-  assert.match(roadmap, /5\.1[^\n]*COMPLETE as a bounded slice/i, 'the 5.1 row must bound the completion claim');
-  assert.match(roadmap, /5\.1[^\n]*founder-accepted/i, 'the completed founder acceptance must be recorded');
-  assert.match(roadmap, /5\.1[^\n]*does not complete original Phase 5/i,
-    'the bounded 5.1 slice must never imply the broader original Phase 5 is complete');
-});

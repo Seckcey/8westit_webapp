@@ -113,9 +113,6 @@ $source = (string)file_get_contents($repoRoot . '/portal/cron/managed_customer_o
 operator_driver_check(str_contains($source, "PHP_SAPI !== 'cli'")
     && str_contains($source, 'Forbidden: this maintenance script is CLI-only.'),
     'operator entrypoint is hard-gated to CLI execution');
-$workflow = (string)file_get_contents($repoRoot . '/.github/workflows/ci.yml');
-operator_driver_check(str_contains($workflow, 'php portal/tests/managed_customer_operator_driver_test.php'),
-    'operator driver contract is wired into CI');
 
 echo "\n$passes passed, $failures failed\n";
 exit($failures === 0 ? 0 : 1);

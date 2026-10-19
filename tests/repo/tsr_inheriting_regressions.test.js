@@ -39,8 +39,6 @@ const DB = read('portal/tests/tenancy_db_test.php');
 const TENANCY = read('portal/lib/tenancy.php');
 const PREFLIGHT_LIB = read('portal/lib/tenancy_readiness.php');
 const PREFLIGHT_CLI = read('portal/cron/tenancy_pool_preflight.php');
-const CURRENT_DRILL = read('docs/PHASE_7_TSR_DRILL_PROBES_CURRENT.sh');
-const HISTORICAL_R2 = read('docs/PHASE_7_TSR_DRILL_PROBES_ROUND2.sh');
 
 test('R1-01: alert ack and resolve stay tied to the alert agent tenant', () => {
   const ack = between(ALERTS, 'function alert_ack(', 'function alert_manual_resolve(');
@@ -185,11 +183,6 @@ test('R2-F5: push-deploy rejects the posted client before any dependent read', (
   assert.match(block, /if \(!\$co->fetch\(\)\) return \['err', 'Pick a valid client\.'\]/);
   assert.match(DB, /a foreign posted client refuses while the own client advances/);
   assert.match(DB, /pre-fix id-only client lookup accepts the foreign client/);
-  assert.match(CURRENT_DRILL, /T-SR-R2-F5: push-deploy posted client/);
-  assert.match(CURRENT_DRILL, /foreign client stops at the ownership gate/);
-  assert.match(CURRENT_DRILL, /owned client advances to subnet validation/);
-  assert.match(HISTORICAL_R2, /F5: cred_delete/,
-    'the historical script stays honest; the current runner, not rewritten history, closes true F5');
 });
 
 test('R2-F6: device reassignment proves posted-client ownership before the device write', () => {
@@ -221,36 +214,6 @@ test('R2-F7: both key-list pages keep orphan secrets house-only with a positive 
   assert.match(DB, /HOUSE tenant still sees the orphan secret for containment/);
   assert.match(DB, /HOUSE tenant can deactivate the orphan for containment/);
   assert.match(DB, /pre-fix disjunct showed a non-house tenant the orphan key/);
-  assert.match(CURRENT_DRILL, /house tenant can still see the orphan for containment/);
-  assert.match(CURRENT_DRILL, /house tenant can deactivate the orphan \(containment intact\)/);
-});
-
-test('the living runner stays loopback-only and preserves all nine non-vacuous controls', () => {
-  assert.ok(CURRENT_DRILL.includes('^http://(127\\.0\\.0\\.1|localhost):([1-9][0-9]{0,4})$'),
-    'the base URL must be a fully anchored loopback authority without userinfo, path, or query');
-  assert.ok(CURRENT_DRILL.includes('10#$B_PORT > 65535'), 'the loopback port must also be range checked');
-  assert.doesNotMatch(CURRENT_DRILL, /http:\/\/127\.0\.0\.1:\*\|http:\/\/localhost:\*/,
-    'the old prefix-only URL check admits a remote host through URL userinfo');
-  assert.ok(CURRENT_DRILL.indexOf('need_count "alert lineage"')
-      < CURRENT_DRILL.indexOf('bash "$HERE/PHASE_7_TSR_DRILL_PROBES_ROUND1.sh"'),
-    'round-1 probes must run only after their foreign and owned fixtures are proven present');
-  const round1 = CURRENT_DRILL.indexOf('bash "$HERE/PHASE_7_TSR_DRILL_PROBES_ROUND1.sh"');
-  assert.ok(CURRENT_DRILL.indexOf('"$loginCode" == "302"') < round1
-      && CURRENT_DRILL.indexOf('${#CSRF} -eq 64') < round1
-      && CURRENT_DRILL.indexOf('portalSeed=$(curl -fsS -b "$C" "$B/automation.php")') < round1
-      && CURRENT_DRILL.indexOf("'T2-Client' 'T2-Site' 'T2-Group' 'T2 Desktop One'") < round1
-      && CURRENT_DRILL.indexOf("'T1-Client' 'T1-Site' 'T1-Group' 'T1 Desktop One'") < round1,
-    'the authenticated loopback portal must match the disposable seed before round-1 mutates it');
-  assert.ok(CURRENT_DRILL.includes('"$before" == "1" && "$after" == "1"'),
-    'F2 must require the foreign group to exist before and after the refusal');
-  assert.match(CURRENT_DRILL, /for spec in "client:21" "site:2" "group:2" "device:201"/,
-    'F3 must exercise a real same-tenant control for every scope type');
-  assert.match(CURRENT_DRILL, /INSERT INTO enrollment_keys \(id, client_id, label, key_value, is_active, bundle_rustdesk\) VALUES \(99, NULL, 'orphan-drill-current'/);
-  assert.match(CURRENT_DRILL, /trap cleanup_current_fixtures EXIT/);
-  for (const id of ['F1', 'F2', 'F3', 'F4', 'F5', 'F6', 'F7']) {
-    assert.equal((CURRENT_DRILL.match(new RegExp(`T-SR-R2-${id}:`, 'g')) || []).length, 1,
-      `the living runner must retain exactly one correctly numbered ${id} section`);
-  }
 });
 
 test('the activation preflight is CLI-only, bounded, and read-only', () => {

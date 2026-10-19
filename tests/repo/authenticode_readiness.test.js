@@ -48,7 +48,7 @@ const READINESS_REL = 'agent/signing/Test-AuthenticodeReadiness.ps1';
 const MODULE_REL = 'agent/signing/MilepostSigningPolicy.psm1';
 const POLICY_TEST_REL = 'agent/signing/MilepostSigningPolicy.Tests.ps1';
 const BUILD_REL = 'agent/build-templates.ps1';
-const WORKFLOW_REL = '.github/workflows/ci.yml';
+const WORKFLOW_REL = '.github/workflows/windows-agent.yml';
 
 /* ── The manifest classifier (the real parser these guards test) ─────────────────────────────────
  *
@@ -349,17 +349,10 @@ test('the readiness proof exercises the LocalMachine (/sm) path and asserts real
 
 function readinessJobBlock() {
   const wf = read(WORKFLOW_REL);
-  const m = wf.match(/^ {2}authenticode-readiness:\s*$([\s\S]*?)(?=^ {2}[a-z-]+:\s*$)/m);
+  const m = wf.match(/^ {2}authenticode-readiness:\s*$([\s\S]*?)(?=^ {2}[a-z-]+:\s*$|(?![\s\S]))/m);
   return m ? m[1] : '';
 }
 
-test('the workflow contains the readiness job and ci-gate requires it', () => {
-  const wf = read(WORKFLOW_REL);
-  assert.ok(/^ {2}authenticode-readiness:\s*$/m.test(wf), 'the authenticode-readiness job must exist');
-  const needs = wf.match(/ci-gate:[\s\S]*?needs:\s*\[([^\]]+)\]/);
-  assert.ok(needs && needs[1].split(',').map((x) => x.trim()).includes('authenticode-readiness'),
-    'ci-gate must require authenticode-readiness');
-});
 
 test('the readiness job invokes the exact readiness script and not Production signing', () => {
   const block = readinessJobBlock();

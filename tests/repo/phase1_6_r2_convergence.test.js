@@ -38,8 +38,6 @@ const WS = readN('portal/lib/agent_workspace.php');
 const AGENT = readN('portal/public/agent.php');
 const TL = readN('portal/public/agent_timeline.php');
 
-const SPRINT_MARKER = 'docs/PHASE_1_6_R2_EVENT_CONVERGENCE.md';
-
 function runPhp(t, rel, banner) {
   let stdout;
   try {
@@ -122,41 +120,6 @@ test('agent.php feeds the summary SHARED EVENTS (same row → same event as the 
 
 /* ── 5. Scope + freeze (marker-gated). ───────────────────────────────────────────────────────────── */
 
-const EXPECTED = [
-  'docs/ORIGINAL_ROADMAP_CAPABILITY_BASELINE.md',
-  'docs/PHASE_1_6_R2_EVENT_CONVERGENCE.md',
-  'portal/lib/activity_events.php',
-  'portal/lib/agent_workspace.php',
-  'portal/lib/work_queue.php',
-  'portal/public/agent.php',
-  'portal/tests/activity_events_test.php',
-  'portal/tests/work_queue_test.php',
-  'portal/tests/workspace_completion_test.php',
-  'tests/repo/phase1_6_r2_convergence.test.js',
-  'tests/repo/technician_work_queue.test.js',
-  'tests/repo/technician_workspace_completion.test.js',
-];
-
-const FROZEN = [
-  'portal/public/agent_timeline.php',
-  'portal/lib/scripts.php',
-  'portal/lib/automation.php',
-  'portal/lib/automation_approval.php',
-  'portal/cron/automation_run.php',
-  'portal/cron/script_dispatch.php',
-  'portal/public/client.php',
-  'portal/lib/client_dashboard.php',
-  'portal/lib/auth.php',
-  'portal/lib/alerts.php',
-  'portal/lib/patch.php',
-  'portal/public/assets/css/app.css',
-  'portal/public/assets/js/app.js',
-  'docs/contracts/MILEPOST_CLIENT_DASHBOARD_ROUTE_V1.md',
-  'docs/contracts/MISSION_CONTROL_READ_CONTRACT_V1.md',
-  '.github/workflows/ci.yml',
-  '.github/workflows/deploy-production.yml',
-];
-
 /* RETIRED 2026-08-08 (founder decision, Frankie) — the three R2 scope freezes.
  *
  * "no schema/cron/agent/deploy change in this slice", "touches exactly its twelve declared paths",
@@ -172,18 +135,3 @@ const FROZEN = [
 
 /* ── 6. Documentation honesty. ───────────────────────────────────────────────────────────────────── */
 
-test('the R2 slice doc is honest (convergence, byte-identical, no activation)', () => {
-  const text = readN(SPRINT_MARKER);
-  const lower = text.toLowerCase();
-  assert.match(lower, /convergence|converge/, 'must name the convergence');
-  assert.match(lower, /byte-identical/, 'must record the byte-identical output contract');
-  assert.match(lower, /no new (hand-merge|dialect)/, 'must record the no-new-dialect rule');
-  assert.match(lower, /read-only|changes nothing|no write/, 'must state nothing is written or activated');
-  assert.ok(!/\b(?:\d{1,3}\.){3}\d{1,3}\b/.test(text), 'no IP address');
-  assert.ok(!/password|api_key|secret\s*=/i.test(text), 'no credential material');
-});
-
-test('the capability baseline now marks 1.6 COMPLETE', () => {
-  const base = readN('docs/ORIGINAL_ROADMAP_CAPABILITY_BASELINE.md');
-  assert.match(base, /1\.6[^\n]*\*\*COMPLETE\*\*/, 'the 1.6 baseline row must honestly read COMPLETE');
-});

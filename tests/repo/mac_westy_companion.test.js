@@ -5,7 +5,6 @@
  * operator pin, and installed by one identical, verified routine in the hosted and manual installers.
  */
 const test = require('node:test');
-const { selected } = require('../../tools/ci/plan');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -126,9 +125,7 @@ test('the companion is chat-only: no native bridge, capture, input, shell or cre
   assert.match(app, /willPerformHTTPRedirection[\s\S]*?completionHandler\(nil\)/);
 });
 
-test('the companion core passes its unit tests when a Swift toolchain is present', {
-  skip: !selected('mac') && 'macOS agent inputs unchanged',
-}, (t) => {
+test('the companion core passes its unit tests when a Swift toolchain is present', (t) => {
   try {
     execFileSync('swift', ['--version'], { stdio: 'ignore' });
   } catch {

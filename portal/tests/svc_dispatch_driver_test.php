@@ -155,8 +155,6 @@ PHP;
     check($disabled['status'] === 0, 'disabled tick exits zero');
     check(str_contains($disabled['output'], 'svc emission disabled'), 'disabled tick emits explicit no-op marker');
 
-    $workflow = file_get_contents($repoRoot . DIRECTORY_SEPARATOR . '.github' . DIRECTORY_SEPARATOR . 'workflows' . DIRECTORY_SEPARATOR . 'ci.yml');
-    check(is_string($workflow) && str_contains($workflow, 'php portal/tests/svc_dispatch_driver_test.php'), 'driver contract is wired into CI');
 } finally {
     remove_fixture_tree($fixture);
 }

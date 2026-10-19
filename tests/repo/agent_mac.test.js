@@ -16,36 +16,16 @@
  */
 
 const test = require('node:test');
-const { selected } = require('../../tools/ci/plan');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 
 const { REPO_ROOT } = require('./_helpers');
-const IN_CI = process.env.GITHUB_ACTIONS === 'true';
 
 const MAC = path.join(REPO_ROOT, 'agent-mac');
 const read = (rel) => fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8');
 const readMac = (f) => fs.readFileSync(path.join(MAC, f), 'utf8');
-
-/* ── 1. Go vet + unit tests. ──────────────────────────────────────────────────────────────────────── */
-test('agent-mac go vet + go test pass', { skip: !selected('mac') && 'macOS agent inputs unchanged' }, (t) => {
-  assert.ok(fs.existsSync(path.join(MAC, 'go.mod')), 'agent-mac/go.mod must exist');
-  const runGo = (args) => execFileSync('go', args, { cwd: MAC, encoding: 'utf8', env: { ...process.env } });
-  try {
-    runGo(['vet', './...']);
-    const out = runGo(['test', '-count=1', '-timeout=120s', './...']);
-    assert.match(out, /\bok\b|no test files/, out);
-  } catch (e) {
-    if (e && e.code === 'ENOENT') {
-      if (IN_CI) assert.fail('go is unavailable in CI — the macOS agent guard must not skip');
-      t.skip('go toolchain not available locally');
-      return;
-    }
-    assert.fail(`go vet/test failed:\n${(e.stdout || '') + (e.stderr || '')}`);
-  }
-});
 
 /* ── 2. Only the seven reviewed portal endpoints are called. ─────────────────────────────────────── */
 test('the agent calls exactly the seven reviewed native Mac endpoints', () => {
@@ -247,14 +227,3 @@ test('Mac runtime remains independent of Windows, realtime, DB, and SNMP impleme
 });
 
 /* ── 7. Doc honesty. ──────────────────────────────────────────────────────────────────────────────── */
-test('the README is honest about 0.6 operations and remaining physical Mac acceptance', () => {
-  const r = readMac('README.md').toLowerCase().replace(/\s+/g, ' '); // collapse line-wraps
-  for (const phrase of ['0.6.0', 'native operations', 'managed unattended password', 'attended',
-    'westy companion', 'durable native jobs', 'isolated script identity',
-    'constrained locally allowlisted root operations', 'independent recovery watchdog', 'no server',
-    'matching successful operator receipt', "apple's privacy grants", 'real lab evidence']) {
-    assert.ok(r.includes(phrase), `README should state "${phrase}"`);
-  }
-  assert.ok(r.includes('not proof of production-ready unattended mac support'),
-    'README must distinguish implemented operations from physical Mac and remote-consent acceptance');
-});

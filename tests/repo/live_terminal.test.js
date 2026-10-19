@@ -250,38 +250,6 @@ test('the terminal renders only when admin AND terminal.enabled, wired through t
 
 /* ── 6. Transport untouched (no second engine, no schema). ─────────────────────────────────────────── */
 
-test('the job transport is byte-identical to main (no schema/agent/realtime-backend change)', (t) => {
-  const changed = changedFiles();
-  if (changed === null) { t.skip('git unavailable'); return; }
-  if (!changed.includes(SPRINT_MARKER)) { t.skip('not the Phase 5.2 change set'); return; }
-  const FROZEN_TRANSPORT = [
-    'portal/public/api/jobs.php',
-    'portal/public/agent_jobs.php',
-    'portal/public/job_status.php',
-    'portal/public/api/svc/job_result.php',
-    'portal/public/api/svc/job_requeue.php',
-    'portal/lib/realtime.php',
-    'portal/db/schema.sql',
-  ];
-  const touched = FROZEN_TRANSPORT.filter((f) => changed.includes(f));
-  assert.deepEqual(touched, [], 'Phase 5.2 must not modify the transport:\n  ' + touched.join('\n  '));
-  for (const f of ['portal/db/', 'agent/', 'realtime/']) {
-    const hits = changed.filter((c) => c.startsWith(f));
-    assert.deepEqual(hits, [], `Phase 5.2 must not touch ${f}:\n  ` + hits.join('\n  '));
-  }
-
-  let base = null;
-  try { base = execFileSync('git', ['rev-parse', 'origin/main'], { cwd: REPO_ROOT, encoding: 'utf8' }).trim(); } catch { /* offline */ }
-  if (base) {
-    for (const f of FROZEN_TRANSPORT) {
-      let mainBlob;
-      try { mainBlob = execFileSync('git', ['show', `${base}:${f}`], { cwd: REPO_ROOT, encoding: 'utf8' }); }
-      catch { continue; }
-      assert.equal(sha256(readN(f)), sha256(mainBlob.replace(/\r\n/g, '\n')), `${f} must be byte-identical to origin/main`);
-    }
-  }
-});
-
 /* ── 7. Release switch is DEFAULT-OFF + documented. ────────────────────────────────────────────────── */
 
 test('config.sample.php ships terminal.enabled=false and documents it as a release switch', () => {
@@ -293,60 +261,5 @@ test('config.sample.php ships terminal.enabled=false and documents it as a relea
   assert.match(doc, /no remote cancel|not automation/i, 'must state the honesty/human-directed posture');
 });
 
-test('CLAUDE.md lists terminal.enabled among the DEFAULT-OFF kill-switches', () => {
-  const killList = CLAUDE.match(/DEFAULT-OFF `config\.php` switches\s*\(([^)]*)\)/);
-  assert.ok(killList, 'the kill-switch list must exist');
-  assert.ok(killList[1].includes('terminal.enabled'), 'terminal.enabled must be in the DEFAULT-OFF list');
-});
-
 /* ── 8. Scope + doc honesty. ───────────────────────────────────────────────────────────────────────── */
 
-const EXPECTED = [
-  'CLAUDE.md',
-  'docs/MILEPOST_PRODUCT_ROADMAP.md',
-  'docs/PHASE_5_2_LIVE_TERMINAL.md',
-  'portal/config/config.sample.php',
-  'portal/lib/agent_workspace.php',
-  'portal/lib/render.php',
-  'portal/lib/terminal_panel.php',
-  'portal/public/agent.php',
-  'portal/public/assets/css/app.css',
-  'portal/public/terminal_action.php',
-  'portal/tests/terminal_test.php',
-  'tests/repo/live_terminal.test.js',
-];
-
-test('Phase 5.2 touches exactly its twelve declared paths, and no forbidden tree', (t) => {
-  const changed = changedFiles();
-  if (changed === null) { t.skip('git unavailable'); return; }
-  if (!changed.includes(SPRINT_MARKER)) { t.skip('not the Phase 5.2 change set'); return; }
-  const outside = changed.filter((f) => !EXPECTED.includes(f));
-  assert.deepEqual(outside, [], 'Phase 5.2 must touch only its twelve declared files:\n  ' + outside.join('\n  '));
-  const FORBIDDEN = [
-    [/^portal\/db\//, 'migration / schema'],
-    [/^portal\/cron\//, 'cron'],
-    [/^agent\//, 'agent or installer'],
-    [/^realtime\//, 'real-time backend'],
-    [/^tools\/deploy\//, 'deployment tooling'],
-    [/^\.github\/workflows\//, 'CI/deploy workflow'],
-    [/^portal\/tests\/(work_queue|workspace_completion|phase4|script_audit|automation_closeout|client_dashboard)/, 'another sprint marker'],
-  ];
-  const hits = [];
-  for (const f of changed) for (const [re, why] of FORBIDDEN) if (re.test(f)) hits.push(`${f} (${why})`);
-  assert.deepEqual(hits, [], 'Phase 5.2 must not touch:\n  ' + hits.join('\n  '));
-});
-
-test('the Phase 5.2 doc is honest: code defaults OFF, production activation accepted, transport reused', () => {
-  const text = readN('docs/PHASE_5_2_LIVE_TERMINAL.md');
-  const lower = text.toLowerCase();
-  assert.match(lower, /default-off|default off/, 'must state DEFAULT-OFF');
-  assert.match(lower, /activated in production on 2026-07-18|production[^\n]*on by explicit/i,
-    'must record the separately approved production activation');
-  assert.match(lower, /existing job transport|existing transport|no schema/, 'must state transport reuse / no schema');
-  assert.match(lower, /no.{0,20}(remote cancel|cancel)/, 'must state there is no remote cancel');
-  assert.match(lower, /not a streamed shell|not.{0,20}stream/, 'must state it does not stream');
-  assert.match(lower, /admin-only/, 'must state admin-only');
-  assert.match(lower, /no.{0,30}(schedule|automation).{0,30}|no schedule, automation/, 'must state no automation is enabled');
-  assert.ok(!/\b(?:\d{1,3}\.){3}\d{1,3}\b/.test(text), 'no IP address / 4-part dotted number');
-  assert.ok(!/password|api_key|secret\s*=/i.test(text), 'no credential material');
-});

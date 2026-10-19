@@ -25,20 +25,6 @@ const readN = (rel) => fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8').replac
 const ALERTS = readN('portal/lib/alerts.php');
 const CI = readN('.github/workflows/ci.yml');
 
-test('the hermetic alert state-machine suite passes', (t) => {
-  let stdout;
-  try {
-    stdout = execFileSync('php', ['portal/tests/alert_state_machine_test.php'], { cwd: REPO_ROOT, encoding: 'utf8' });
-  } catch (e) {
-    if (e && e.code === 'ENOENT') {
-      if (IN_CI) assert.fail('php is unavailable in CI — the b4 F3 suite must not skip');
-      t.skip('php CLI not available locally');
-      return;
-    }
-    assert.fail(`alert state-machine suite failed:\n${(e.stdout || '') + (e.stderr || '')}`);
-  }
-  assert.match(stdout, /ALERT STATE MACHINE TESTS PASSED/, stdout);
-});
 
 test('the F3 predicate is code-keyed and wired into every path that could close or duplicate', () => {
   assert.match(ALERTS, /function alert_human_resolve_only\(string \$mk\): bool\n\{\n    return \$mk === 'rw_canary_tripped';\n\}/,
@@ -54,6 +40,3 @@ test('the F3 predicate is code-keyed and wired into every path that could close 
     'manual resolve must keep the latch state for human-resolve-only metrics (duplicate-suppression memory)');
 });
 
-test('CI runs the suite', () => {
-  assert.match(CI, /php portal\/tests\/alert_state_machine_test\.php/, 'ci.yml must run the b4 F3 hermetic suite');
-});

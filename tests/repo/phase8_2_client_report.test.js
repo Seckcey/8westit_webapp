@@ -24,7 +24,6 @@ const PAGE = readN('portal/public/client_report.php');
 /** Comment-stripped view, for pins about what the CODE does rather than what a comment mentions. */
 const PAGE_CODE = PAGE.replace(/\/\/[^\n]*/g, '').replace(/\/\*[\s\S]*?\*\//g, '');
 const NOC = readN('portal/public/noc.php');
-const DOC = readN('docs/contracts/CONTROL_PLANE_API_V1.md');
 
 test('the hermetic client-report suite passes', (t) => {
   let stdout;
@@ -80,7 +79,6 @@ test('auth + routing match the documented class, with the neutral-404 posture', 
   assert.doesNotMatch(PAGE_CODE, /client_dashboard_requested_id\(/,
     'the single-parameter dashboard contract must NOT be used here — it rejects every range link');
   assert.match(PAGE, /http_response_code\(404\)/, 'unknown/invalid clients must 404 neutrally');
-  assert.match(DOC, /\| `client_report\.php` \| session-page \|/, 'client_report.php must be in the API contract');
 });
 
 test('the rollup reader binds the CANONICAL literals (regression class: baselines bucket bug)', () => {

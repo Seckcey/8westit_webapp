@@ -22,7 +22,6 @@ const LIB = readN('portal/lib/audit_trail.php');
 const PAGE = readN('portal/public/audit_trail.php');
 const EXPORT = readN('portal/public/audit_export.php');
 const RENDER = readN('portal/lib/render.php');
-const DOC = readN('docs/contracts/CONTROL_PLANE_API_V1.md');
 
 test('the hermetic audit-trail suite passes', (t) => {
   let stdout;
@@ -57,8 +56,6 @@ test('both surfaces are ADMIN-ONLY (they expose usernames and source IPs)', () =
     assert.match(src, /require_admin\(\)/, `${name} must be admin-only`);
     assert.match(src, /enforce_https\(\)/, `${name} must enforce https`);
   }
-  assert.match(DOC, /\| `audit_trail\.php` \| session-page-admin \|/, 'audit_trail.php must be in the API contract as admin');
-  assert.match(DOC, /\| `audit_export\.php` \| session-page-admin \|/, 'audit_export.php must be in the API contract as admin');
   assert.match(RENDER, /mp_nav_link\('audit_trail\.php'/, 'the admin nav must link the page');
 });
 

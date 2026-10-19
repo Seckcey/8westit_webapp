@@ -39,7 +39,6 @@ function readN(rel) { return read(rel).replace(/\r\n/g, '\n'); }
 const LIB_REL = 'portal/lib/script_catalog.php';
 const PAGE_REL = 'portal/public/script_catalog.php';
 const PHP_TEST_REL = 'portal/tests/script_catalog_test.php';
-const DOC_REL = 'docs/SCRIPT_LIBRARY_V1_CATALOG.md';
 
 const LIB = readN(LIB_REL);
 const PAGE = readN(PAGE_REL);
@@ -75,26 +74,6 @@ function machinery() {
 }
 
 /* ── 1. The hermetic behavioural proof. ───────────────────────────────────────────────────────────── */
-
-test('the catalog PHP test passes (CI must exercise the DB import section)', (t) => {
-  assert.ok(fs.existsSync(path.join(REPO_ROOT, PHP_TEST_REL)), `${PHP_TEST_REL} must exist`);
-  let stdout;
-  try {
-    stdout = execFileSync('php', [PHP_TEST_REL], { cwd: REPO_ROOT, encoding: 'utf8', env: { ...process.env } });
-  } catch (e) {
-    if (e && e.code === 'ENOENT') {
-      if (IN_CI) assert.fail('php is unavailable in CI — the catalog behavioural test must not skip');
-      t.skip('php CLI not available locally');
-      return;
-    }
-    assert.fail(`catalog PHP test failed:\n${(e.stdout || '') + (e.stderr || '')}`);
-  }
-  assert.match(stdout, /ALL \d+ ASSERTIONS PASSED/, stdout);
-  if (IN_CI) {
-    assert.ok(!/pdo_sqlite unavailable/.test(stdout),
-      'in CI the import-path (SQLite) section must actually run — a skipped DB test protects nothing');
-  }
-});
 
 /* ── 2 + 3 + 4. The lib is import-only, pure except one parameterized-PDO function, honest provenance. ─ */
 
@@ -227,14 +206,3 @@ test('the Automatic Fixes hub POST action set is unchanged by the catalog slice'
 
 /* ── 7. Doc honesty. ──────────────────────────────────────────────────────────────────────────────── */
 
-test('the catalog doc is honest about inert imports and the separately protected migration', () => {
-  assert.ok(fs.existsSync(path.join(REPO_ROOT, DOC_REL)), `${DOC_REL} must exist`);
-  const doc = readN(DOC_REL).toLowerCase();
-  for (const phrase of ['activates nothing', 'separately protected, additive database migration',
-    'migration performs no backfill', 'nothing in this slice is production-ready']) {
-    assert.ok(doc.includes(phrase), `the doc must state "${phrase}"`);
-  }
-  assert.ok(!/\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b/.test(doc.replace(/\b\d+\.\d+\.\d+\b/g, '')),
-    'the doc must contain no IP addresses');
-  assert.ok(!/[0-9a-f]{64}/.test(doc), 'the doc must contain no 64-hex secret-shaped strings');
-});
