@@ -4,7 +4,8 @@ declare(strict_types=1);
 
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 
-require_once __DIR__ . '/../../tools/deploy/managed_customer_outbox_migration_contract.php';
+require_once __DIR__ . '/sql_file.php';
+// The identity outbox migration keeps its own applier: its trigger bodies need that applier's statement split.
 require_once __DIR__ . '/../../tools/deploy/managed_customer_identity_outbox_migration_contract.php';
 
 $host = (string)(getenv('MILEPOST_TEST_DB_HOST') ?: '');
@@ -83,9 +84,8 @@ $pdo->exec("INSERT INTO tenants(id,slug,name,status) VALUES
     (1,'8west','8 West IT','active'),(2,'other-provider','Other Provider','active')");
 
 $repoRoot = dirname(__DIR__, 2);
-$v1Sql = (string)file_get_contents($repoRoot . '/' . MP_MCO_MIGRATION_REPO_PATH);
+mp_test_execute_sql_file($pdo, mp_test_migration('2026-08-26_managed_customer_outbox.sql'));
 $v2Sql = (string)file_get_contents($repoRoot . '/' . MP_MCIO_MIGRATION_REPO_PATH);
-mco_apply_statements($pdo, $schema, mco_split_statements(mco_exec_section($v1Sql)));
 mcio_apply_statements($pdo, $schema, mcio_split_statements(mcio_exec_section($v2Sql)));
 
 $tempParent = realpath(sys_get_temp_dir());

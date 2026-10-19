@@ -9,9 +9,10 @@ The reviewed application source for this procedure is
 `95237e86d5221a62076dae53c1ad453a775708ff`; the required unchanged live executable
 source during this migration-only window is
 `5c7ffc0f5c3738822f68935130e58e021add8621`. The owner must select the actual exact,
-green main commit for the protected workflow and record it in the packet. If its
-SQL, contracts, receiver tools or deployable application differ from the reviewed
-candidate, stop and review that difference before using this procedure.
+green main commit whose SQL files will be applied and record it in the packet. If
+its SQL or deployable application differ from the reviewed candidate, stop and
+review that difference before using this procedure. Each migration is applied as
+plain SQL with `bash deploy/deploy.sh --migrate <file>`.
 
 ## Meaning and limits of the freeze
 
@@ -21,8 +22,8 @@ It does not require blanket denial of Milepost HTTP, stopping every cron, lockin
 the general application database account, or stopping shared Apache/MySQL.
 An affected writer that has never been installed can be closed by evidence of
 its absence, provided no other executable path can perform that write and the
-owner prevents its introduction throughout the window. This is not an S0-only
-exception: a missing table can acquire writers immediately after `CREATE TABLE`.
+owner prevents its introduction throughout the window. Table absence alone is
+not enough: a missing table can acquire writers immediately after `CREATE TABLE`.
 
 The targets are exactly:
 
@@ -31,10 +32,10 @@ The targets are exactly:
 | `westy_capability_policy` | `westy_tenant_policies`, `westy_automatic_intake`, `westy_automatic_queue_origins` |
 | `desktop_sessions` | `desktop_interactive_sessions`, `desktop_interactive_actions`, `desktop_interactive_events` |
 
-Each pinned payload contains session settings and three additive table creates;
-neither changes existing rows. Their empty postflight counts cover their own new
-tables. The queue predecessor check requires its exact schema and original
-receipt, not a frozen copy of all old queue rows. No other DDL, schema edit,
+Each SQL file contains session settings and three additive table creates;
+neither changes existing rows. Their empty after-checks cover their own new
+tables. The queue prerequisite check requires its exact schema, not a frozen copy
+of all old queue rows. No other DDL, schema edit,
 restore or competing migration may touch the selected production database during
 this window; no deployment may change a participating runtime. The isolated
 scratch restore below is outside that production boundary.
@@ -66,16 +67,16 @@ entry or uncertain dependency is HOLD for these migrations only.
 
 | Artifact | Required observation and acceptance |
 |---|---|
-| `release-identity` | Exact host, selected database, live source `5c7ffc0`, proposed workflow target, selected payload/tool hashes, current CI, named owner and agreed window. Existing source/runtime, agent binding and SH614 holds are confirmed, not inferred from a Git branch. |
+| `release-identity` | Exact host, selected database, live source `5c7ffc0`, proposed target commit, the two SQL file hashes, current CI, named owner and agreed window. Existing source/runtime, agent binding and SH614 holds are confirmed, not inferred from a Git branch. |
 | `executable-source-closure` | An actual full deployable-tree comparison against the old Git blob, including untracked executable additions, symlinks/resolved roots and effective Apache vhost/Alias/handler/PATH_INFO mappings. Enumerate every served or CLI-reachable PHP tree, include path, prepend/append/preload hook and private config include dependency. Hash private files without disclosing contents. Review executable config separately; it is not covered by the Git manifest. No unexplained executable path may remain. A release metadata file alone is insufficient. |
 | `php-process-closure` | Map every relevant Apache/mod_php, PHP-FPM, long-running PHP/CLI worker and child to its user, executable, start time and approved source root. Establish the code actually usable by running workers, including OPcache/preload and retained/deleted script cases. File equality alone does not prove cached code equality. Pass only with verified cache/process provenance; inability to prove it is HOLD, not authority to reload, kill or restart anything. |
 | `scheduler-and-cli-closure` | Inventory system and per-user cron/anacron/at jobs, enabled/active systemd services/timers plus overrides/transient units, supervisors, custom CLI/wrappers and alternate release roots that can reach the selected DB. Resolve scripts, working directories and include/config dependencies privately. Include the old Westy worker and not-yet-installed new cleanup jobs. For each entry record old-source-only, demonstrably unable to write targets, or a separately reviewed closed control with restoration proof. An inactive timer alone is insufficient if its service or another invocation can still run. |
 | `database-writer-closure` | Inventory relevant writable principals and live connections, database events, triggers, routines and indirect/cross-schema callers that can write the selected DB. Review definitions and call chains privately, including dynamic SQL, definer privileges and generic/custom SQL execution. Classify every reachable path; absence of the six literal table names alone cannot clear dynamic code. Explain privileged administrative sessions and external callers under named ownership. Zero discovered objects passes only if enumeration was complete. |
-| `target-and-predecessor-state` | Independent selected-DB introspection shows all six targets absent before the first migration, exact prerequisite queue schema and valid original protected receipt/backup. Record only bounded schema/count results. Before desktop, require the original newly issued capability receipt and exact capability schema with no feature writes; the three desktop tables must still be absent. Never treat partial creates, wrong DB or unreceipted S2 as pristine S0. |
+| `target-and-predecessor-state` | Independent selected-DB introspection shows all six targets absent before the first migration and the exact prerequisite queue schema. Record only bounded schema/count results. Before desktop, require the exact capability schema with its three tables still empty; the three desktop tables must still be absent. Never treat partial creates or the wrong database as a clean start. |
 | `work-and-holds` | Fresh bounded inventory of the reported 32 queued/one running jobs, zero active queue/diagnostic sessions and pending ownership, normal poll/result health, agent 4/client 12, retired agent 16/job 4446, and the independent SH614 hold. Reconcile natural job transitions without changing history. Do not copy job/customer content into this packet. |
-| `ownership-and-continuity` | Current same-project claims resolved; technical release/migration locking and the single owner prevent competing source/schema operations. Record actual lock acquisition, ownership and release evidence, not only a note. Inventory administrative/scheduled paths outside that lock and record how the owner keeps them closed or unchanged. The runner's cooperative lock and MySQL `GET_LOCK` serialize cooperating operations; neither proves writer closure. |
+| `ownership-and-continuity` | Current same-project claims resolved; technical release/migration locking and the single owner prevent competing source/schema operations. Record actual lock acquisition, ownership and release evidence, not only a note. Inventory administrative/scheduled paths outside that lock and record how the owner keeps them closed or unchanged. The deploy script's own lock serializes cooperating deploys; it does not prove writer closure. |
 | `backup-and-restore-proof` | A fresh protected source/config/grant and trigger/routine/event-inclusive DB backup, exact artifact hashes, and an actual isolated scratch restore checked against that snapshot's schema and data. Record definition/engine coverage and the consistency method; unexplained nontransactional data or concurrent DDL invalidates proof. Prevent restored events, workers and outbound integrations from running. Compare restored data to the backup snapshot, not later live telemetry. Identify the retained recovery artifacts and safe forward-recovery boundary. A successful dump or checksum alone is not a restore test. |
-| `migration-execution-and-closeout` | Exact workflow/run/target/payload IDs, tool attestation, receiver audit, locked preflight, verified backup, pre-DDL intent, apply result, independent exact empty-S2 check and original protected receipt for each migration. Then repeat source/worker/hold checks and record whether the no-feature-writer boundary still holds. Any interruption retains original evidence and closes further migration admission; never fabricate a receipt or rerun partial DDL. |
+| `migration-execution-and-closeout` | Exact target commit, SQL file hash, the `deploy.sh --migrate` output, its database backup, and an independent check that the three new tables exist and are empty, for each migration. Then repeat source/worker/hold checks and record whether the no-feature-writer boundary still holds. Any interruption keeps the evidence and stops further migrations; never rerun a file over partial DDL. |
 
 No general-purpose writer detector is supplied: enumerating names cannot prove
 that dynamic PHP/SQL, an alternate runtime or a privileged session cannot write.
@@ -92,46 +93,43 @@ grep result or an unsupported automated PASS.
    unrelated normal service continues. If closure would require a new operational
    change, review it through the existing release authority before performing it.
 2. **Establish and refresh the boundary.** The owner obtains the agreed release
-   slot using the existing lock protocol. Do not pre-acquire a lock in a way that
-   makes the protected receiver deadlock on its own lock; record the existing
-   owner-to-runner handoff and verify no unowned gap. Recheck source, running-code
+   slot using the existing lock protocol. Do not hold a lock in a way that would
+   block the deploy script itself; record the hand-off to the person running it
+   and verify no unowned gap. Recheck source, running-code
    provenance, schedulers, database writers, work/holds and targets after ownership
-   is established and immediately before each protected dispatch. The packet is
+   is established and immediately before each `deploy.sh --migrate` run. The packet is
    valid only while these controls remain continuously true; an unclassified
    process or timer, source/config change, unidentified DB writer, competing owner or active queue
    invalidates it and holds the next operation. Do not mutate a competing lock.
    Ordinary worker/connection churn is allowed only when its executable, source,
    cache/config provenance and caller still fit the recorded approved class;
    it is not permission to admit an unknown program.
-3. **Prove recoverability.** Obtain the fresh backup and real scratch-restore
-   receipt under the established consistency/ownership conditions. The receiver
-   still takes and verifies its own per-migration backup and intent; preparation
-   evidence does not replace them. Recovery must preserve later legitimate
+3. **Prove recoverability.** Obtain the fresh backup and a real scratch-restore
+   record under the established consistency/ownership conditions. The deploy
+   script still takes its own database backup before each migration; preparation
+   evidence does not replace it. Recovery must preserve later legitimate
    telemetry and command results. A full DB rollback over new writes is not an
    automatic recovery option even though the six feature tables remain empty.
-4. **Capability migration only.** Use the existing protected workflow in
-   `mode: migrate`, with `MIGRATE MILEPOST DATABASE ONLY`, selection
-   `westy_capability_policy`, the exact apply phrase and target-bound tooling
-   attestation documented in [the capability release contract](westy-capability-policy.md).
-   Require pristine S0, successful apply, exact empty S2 and its original receipt.
-   The package audit validates pins/manifest and does not connect to the database;
-   it cannot substitute for the independent live-state or writer checks.
-5. **Desktop migration only.** Refresh the packet and capability prerequisite
-   receipt. Use the same protected migration-only flow with selection
-   `desktop_sessions`, phrase `APPLY MILEPOST DESKTOP SESSIONS MIGRATION` and
-   `SYNCED MILEPOST DESKTOP SESSIONS TOOLS FOR <exact target SHA>`.
-   Require pristine desktop S0, exact empty desktop S2 and its original receipt.
-   Do not combine SQL payloads, use standalone appliers or complete partial tables.
+4. **Capability migration only.** Run
+   `bash deploy/deploy.sh --migrate portal/db/migrations/2026-10-04_westy_tenant_policies.sql`
+   (see [the capability release contract](westy-capability-policy.md)). Require the
+   three tables absent before and present and empty after. A file check that does
+   not connect to the database cannot substitute for the independent live-state or
+   writer checks.
+5. **Desktop migration only.** Refresh the packet and the capability check. Run
+   `bash deploy/deploy.sh --migrate portal/db/migrations/desktop_interactive_sessions_v1.sql`.
+   Require the three desktop tables absent before and present and empty after.
+   Run the two files separately; never complete partial tables by hand.
 6. **Close or hold before source exposure.** Reconfirm old executable source and
-   code provenance, target emptiness, receipts, active work and named holds. Record
+   code provenance, target emptiness, active work and named holds. Record
    the release owner's closeout and actual lock disposition. Keep the new feature
    writers absent/closed. This packet ends here: it does not authorize the later
    source deployment, configuration, cleanup installation, signing or endpoint use.
 
 For each check, FAIL and UNKNOWN both mean HOLD. Preserve the evidence and report
 which check failed. Do not make all Milepost traffic unavailable merely to turn
-this narrow proof green. An already running protected operation must reach its
-documented safe stop/recovery state; do not interrupt DDL or erase its intent.
+this narrow proof green. An already running migration must be allowed to finish
+or stop on its own; do not interrupt DDL.
 Re-run only the invalidated observations and dependent checks after a reviewed
 correction, retaining prior packet revisions and actual outcomes.
 

@@ -58,9 +58,7 @@ and revocation cannot be reversed by replaying it.
 
 `portal/db/migrations/2026-10-09_customer_device_access.sql` adds the assignment
 table and expands only the existing `ck_cdo_role` check to include `client_staff`.
-The original October 3 migration and its protected catalog are unchanged.
-`portal/db/modules/customer_device_access.json` records this new source payload,
-not an executed migration or a protected-operator receipt.
+The original October 3 migration is unchanged.
 
 ## Release and rollback gates
 
@@ -70,14 +68,11 @@ and viewer accounts without assignments will initially have an empty device
 list; owners must issue appropriate access before those accounts can operate.
 Do not create broad automatic grants to preserve the former business-wide view.
 
-The existing protected customer-operation verifier describes the old schema.
-The separate `apply_customer_device_access_migration.php` operator now supplies
-an exact reviewed-plan, durable-receipt application and read-only verification
-path for the new payload. Its catalog also checks the existing workspace and
-customer-subject-access operation schema and immutable receipt trigger. See
-the source manifest, protected procedure and rollback boundary.
-Its live application and verification remain a **release gate**. This source
-assignment does not authorize live DDL or rewrite historical migration pins.
+The migration needs the workspace and customer-subject-access successors of the
+operation schema first, including the immutable receipt trigger. Apply it as plain
+SQL with `bash deploy/deploy.sh --migrate portal/db/migrations/2026-10-09_customer_device_access.sql`;
+the script backs up the database first. Its live application and verification
+remain a **release gate**. This source assignment does not authorize live DDL.
 Runtime privileges need SELECT/INSERT/UPDATE on `customer_device_access`; the
 operator verifies them with EXPLAIN through the runtime's existing connection
 and does not issue grants. The original module descriptor is retained as the

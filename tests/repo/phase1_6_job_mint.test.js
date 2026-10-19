@@ -180,6 +180,9 @@ const RAW_INSERT_ALLOWLIST = new Set([
   // The security-order suite deliberately attempts a competing raw job to prove the DB
   // installation fence rejects it, inside the guarded repair suite's disposable database.
   'portal/tests/customer_security_orders_mysql_test.php',
+  // The self-healing v2 runtime proof seeds historical queued jobs only in its guarded disposable
+  // MySQL schema, to show automation runs bind to them; it never mints a live job.
+  'portal/tests/self_healing_v2_runtime_mysql_test.php',
 ]);
 
 test('security-order raw job refusal uses the guarded disposable repair fixture', () => {

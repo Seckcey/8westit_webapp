@@ -206,44 +206,21 @@ it is explicitly enabled with its own dedicated key:
 A sidecar or association is historical correlation only: never payment, fulfilment, physical,
 provider, installed or licensed proof.
 
-## Protected migrations
-These schemas ship only through the fixed protected migration catalog, after a verified backup:
-- `customer_benefit_protection` (`portal/db/migrations/2026-10-15_customer_benefit_protection.sql`),
-  confirmation `APPLY MILEPOST CUSTOMER BENEFIT PROTECTION MIGRATION`;
-- `customer_security_order_associations`
-  (`portal/db/migrations/2026-10-18_customer_security_order_associations.sql`), confirmation
-  `APPLY MILEPOST CUSTOMER SECURITY ORDER ASSOCIATIONS MIGRATION`;
-- `customer_protection_replacements`
-  (`portal/db/migrations/2026-10-19_customer_protection_replacements.sql`), confirmation
-  `APPLY MILEPOST CUSTOMER PROTECTION REPLACEMENTS MIGRATION`. It requires the exact benefit schema.
-  Its catalog was hand-predicted. The owner then measured it on MySQL 8.0.46
-  (`MILEPOST_TEST_EXPORT_REPLACEMENT_CATALOG=YES` with `portal/tests/customer_protection_replacements_mysql_test.php`):
-  the export and the byte compare both exited 0, and the committed catalog (Git blob `5f1155c3`) matched byte for byte,
-  so it was not repinned.
-- `customer_benefit_employee_attributions`
-  (`portal/db/migrations/2026-10-20_customer_benefit_employee_attributions.sql`), confirmation
-  `APPLY MILEPOST CUSTOMER BENEFIT EMPLOYEE ATTRIBUTIONS MIGRATION`. It requires the exact benefit
-  schema. Its catalog was hand-predicted. The owner then measured it on MySQL 8.0.46
-  (`MILEPOST_TEST_EXPORT_ATTRIBUTION_CATALOG=YES` with
-  `portal/tests/customer_benefit_employee_attribution_mysql_test.php`), and it matched byte for byte, so
-  it was not repinned.
-- `customer_protection_replacement_prepares`
-  (`portal/db/migrations/2026-10-21_customer_protection_replacement_prepares.sql`), confirmation
-  `APPLY MILEPOST CUSTOMER PROTECTION REPLACEMENT PREPARES MIGRATION`. It requires the exact benefit
-  schema and the deployment ledger. Its catalog is hand-PREDICTED and flagged until the owner measures it
-  on MySQL 8.0.46 (`MILEPOST_TEST_EXPORT_REPLACEMENT_PREPARES_CATALOG=YES` with
-  `portal/tests/customer_protection_replacement_prepare_mysql_test.php`).
-Each applier admits only pristine S0 or the exact S2 schema pinned by its catalog; any partial or
-drifted state is refused for manual review, never replayed. Applying any of them is a separate
-protected production decision; none enables anything.
-
-The order-association prerequisite accepts the exact original order ledger or its exact reviewed
-customer-subject-access successor, including `customer_access_json` and its immutable-context
-trigger. All other order-ledger tables and trigger bodies must still match their pinned catalogs.
-When syncing the association applier's server support files, also install
-`customer_subject_access_migration_contract.php` and
-`customer_subject_access_migration_catalog.json` beside it. This check reads the hash-pinned access
-catalog only; it does not read or run the customer-subject-access migration SQL or alter existing rows.
+## Migrations
+These schemas ship as plain SQL, one file at a time and in this order, each applied with
+`bash deploy/deploy.sh --migrate <file>` (the script backs up the database first):
+- `portal/db/migrations/2026-10-15_customer_benefit_protection.sql`;
+- `portal/db/migrations/2026-10-18_customer_security_order_associations.sql`. It needs the original
+  order ledger (or its customer-subject-access successor with `customer_access_json` and its
+  immutable-context trigger);
+- `portal/db/migrations/2026-10-19_customer_protection_replacements.sql`. It needs the benefit schema;
+- `portal/db/migrations/2026-10-20_customer_benefit_employee_attributions.sql`. It needs the benefit
+  schema;
+- `portal/db/migrations/2026-10-21_customer_protection_replacement_prepares.sql`. It needs the benefit
+  schema and the deployment ledger.
+If a run stops part way, check which tables and triggers exist, and that the new tables are empty,
+before running anything again; never replay over a partial or changed schema. Applying any of them is a
+separate production decision; none enables anything.
 
 ## Rollback
 Turn admission off. Rows are retained (triggers refuse deletes and rewrites); turning off is

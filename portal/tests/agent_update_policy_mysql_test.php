@@ -2,7 +2,7 @@
 /** Executed policy, migration, native admission and real enroll/heartbeat tests. Synthetic DB only. */
 declare(strict_types=1);
 if (PHP_SAPI !== 'cli') exit(2);
-require_once dirname(__DIR__, 2) . '/tools/deploy/apply_agent_update_policy_migration.php';
+require_once __DIR__ . '/sql_file.php';
 $host=(string)getenv('MILEPOST_TEST_DB_HOST');$user=(string)getenv('MILEPOST_TEST_DB_USER');
 $pass=(string)getenv('MILEPOST_TEST_DB_PASS');$base=(string)getenv('MILEPOST_TEST_DB_NAME');
 $port=(int)(getenv('MILEPOST_TEST_DB_PORT')?:3306);
@@ -40,33 +40,11 @@ function au_refuses(callable $fn):bool{try{$fn();return false;}catch(Throwable$e
 $p->exec("INSERT INTO tenants VALUES(1,'8west','active'),(2,'other','active');INSERT INTO users VALUES(7,1,1,'admin','admin','Admin',NULL),(8,1,1,'tech','tech','Tech',NULL),(10,1,0,'admin','inactive','Inactive',NULL);INSERT INTO clients VALUES(10,1,'Synthetic client',''),(20,2,'Other synthetic client','');INSERT INTO enrollment_keys(id,client_id,key_value) VALUES(1,10,REPEAT('a',64));");
 $insert=$p->prepare('INSERT INTO agents(id,tenant_id,client_id,agent_uid,auth_token_hash,hostname,os_name,agent_version) VALUES(?,?,?,?,?,?,?,?)');
 foreach([[1,1,10,'Windows 11','1.24.0'],[4,1,10,'Windows 11','1.26.4'],[16,1,10,'Windows 11','1.24.0'],[17,1,10,'Ubuntu Linux','0.2.4'],[9,1,10,'macOS','0.2.4'],[20,2,20,'Windows 11','1.24.0']]as[$id,$tid,$cid,$os,$ver])$insert->execute([$id,$tid,$cid,sprintf('00000000-0000-4000-8000-%012d',$id),hash('sha256','synthetic-token-'.$id),'Synthetic-'.$id,$os,$ver]);
-// Rehearse recovery from an actual serialized pre-DDL fixture backup into a separate DB.
-$backup=[];
-foreach($p->query('SHOW TABLES')->fetchAll(PDO::FETCH_COLUMN)as$table){
-    $create=$p->query('SHOW CREATE TABLE `'.$table.'`')->fetch(PDO::FETCH_NUM);$backup[]=$create[1];
-    foreach($p->query('SELECT * FROM `'.$table.'`')->fetchAll(PDO::FETCH_NUM)as$row)$backup[]='INSERT INTO `'.$table.'` VALUES ('.implode(',',array_map(static fn($v)=>$v===null?'NULL':$p->quote((string)$v),$row)).')';
-}
-$backupBytes=json_encode($backup,JSON_THROW_ON_ERROR);file_put_contents($root.'/backup.json',$backupBytes);$backupHash=hash('sha256',$backupBytes);
-$parts=aup_payload((string)file_get_contents(dirname(__DIR__).'/db/migrations/2026-10-07_agent_update_policy.sql'));
-au_check(aup_snapshot($p,$schema)['recovery_state']==='S0','migration recognizes current schema');
-au_check(au_refuses(fn()=>aup_payload(implode(';',$parts).'tamper')),'migration rejects altered payload');
-foreach(array_slice($parts,0,3)as$sql)$p->exec($sql);
-au_check(aup_snapshot($p,$schema)['recovery_state']==='S1','interrupted additive migration recognized without treating it as ready');
-$restore=$schema.'_restore';$admin->exec("CREATE DATABASE `$restore` CHARACTER SET utf8mb4 COLLATE utf8mb4_bin");
-try{
-    au_check(hash_equals($backupHash,hash_file('sha256',$root.'/backup.json')),'pre-DDL backup digest verified before recovery rehearsal');
-    $rp=new PDO("mysql:host=$host;port=$port;dbname=$restore;charset=utf8mb4",$user,$pass,$opts);
-    foreach(json_decode((string)file_get_contents($root.'/backup.json'),true,512,JSON_THROW_ON_ERROR)as$sql)$rp->exec($sql);
-    au_check(aup_snapshot($rp,$restore)['recovery_state']==='S0'&&(int)$rp->query('SELECT COUNT(*) FROM agents')->fetchColumn()===6,'verified pre-DDL restore recovers exact original schema and device rows');
-}finally{$admin->exec("DROP DATABASE `$restore`");}
-$p->exec($parts[3]);
-au_check(aup_snapshot($p,$schema)['schema_ok'],'complete exact additive schema verified');
+mp_test_execute_sql_file($p,mp_test_migration('2026-10-07_agent_update_policy.sql'));
+au_check((int)$p->query('SELECT COUNT(*) FROM agent_auto_updates')->fetchColumn()===0,'update policy migration creates an empty receipt table');
 au_check((int)$p->query('SELECT COUNT(*) FROM agents WHERE update_held=0 AND update_policy_revision=0')->fetchColumn()===6,'null targets remain unheld; no fleet-wide inferred exceptions');
-$p->exec('ALTER TABLE agent_auto_updates ADD KEY unexpected(target_version)');
-au_check(aup_snapshot($p,$schema)['recovery_state']==='DRIFT','migration rejects index drift');$p->exec('ALTER TABLE agent_auto_updates DROP INDEX unexpected');
 // Existing native tables, including real request and ownership constraints.
-$native=(string)file_get_contents(dirname(__DIR__).'/db/migrations/2026-09-24_native_agent_operations.sql');
-foreach(array_filter(array_map('trim',preg_split('/;\s*(?:\n|$)/',substr($native,strpos($native,'SET NAMES')))))as$sql)$p->exec($sql);
+mp_test_execute_sql_file($p,mp_test_migration('2026-09-24_native_agent_operations.sql'));
 $bytes=str_repeat('synthetic-native-package-',80);file_put_contents($root.'/installers/native.pkg',$bytes);
 $keys=sodium_crypto_sign_keypair();file_put_contents($root.'-key',base64_encode(sodium_crypto_sign_secretkey($keys)));chmod($root.'-key',0600);
 $release=['version'=>'0.3.0','package_version'=>'0.3.0-1','sha256'=>hash('sha256',$bytes),'source_commit'=>str_repeat('a',40),'size_bytes'=>strlen($bytes),'artifact_file'=>$root.'/installers/native.pkg'];
@@ -190,7 +168,6 @@ au_check(au_refuses(fn()=>agent_update_change($p,1,7,'0','hold'))&&(int)au_agent
 $p->exec('ALTER TABLE agents RENAME COLUMN update_held TO update_held_missing');
 $r=au_heartbeat(4,'1.20.0');au_check(($r['ok']??false)&&!isset($r['update']),'missing policy storage affects updates only');
 $p->exec('ALTER TABLE agents RENAME COLUMN update_held_missing TO update_held');
-au_check(aup_snapshot($p,$schema)['schema_ok'],'recovery verifies exact schema with real persisted holds and receipts');
 
 // Mac 0.6.0 managed unattended credential through the actual heartbeat endpoint.
 $insert->execute([210,1,10,sprintf('00000000-0000-4000-8000-%012d',210),hash('sha256','synthetic-token-210'),'Synthetic-210','macOS','0.6.0']);

@@ -133,7 +133,7 @@ Restore the old Milepost projection producer before an old Safeharbor reader.
 
 `portal/tests/customer_workspace_mysql_test.php` includes the full existing
 customer-operation signed HTTP/poll/result/cron/revocation/prior-runtime suite,
-then tests exact migration/data preservation/drift/replay, preview-only dispatch,
+then tests the migration's expanded guards and data preservation, preview-only dispatch,
 subject/fingerprint rejection, manifest-bound approval, idempotent delivery,
 actual result plus separate verification, and undelivered/delivered cancellation.
 It also rejects stale previews, changed cleanup activation and revoked identity

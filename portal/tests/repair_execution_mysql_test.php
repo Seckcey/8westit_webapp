@@ -124,19 +124,10 @@ foreach(['2026-08-21_self_healing_v2.sql','2026-09-07_westy_alert_workflows.sql'
     $sql=str_replace('ALTER TABLE westy_diag_sessions ADD COLUMN workflow_key CHAR(36) NULL;','',$sql);
     $p->exec($sql);
 }
-require __DIR__.'/../../tools/deploy/repair_execution_migration_contract.php';
-$migration=file_get_contents(__DIR__.'/../db/migrations/2026-09-17_repair_execution.sql');
-if (rex_payload_errors($migration,true)!==[]) throw new RuntimeException('Migration pins failed');
-$statements=rex_split_statements(rex_exec_section($migration));
-if (rex_migration_snapshot($p,$schema)['recovery_state']!=='S0') throw new RuntimeException('Expected pristine schema');
-$p->exec($statements[2]);
-if (rex_migration_snapshot($p,$schema)['recovery_state']!=='DRIFT') throw new RuntimeException('Partial DDL must refuse');
-$p->exec('DROP TABLE repair_executions');
-rex_apply_statements($p,$schema,$statements);
-$p->exec('ALTER TABLE repair_observations ADD COLUMN unexpected INT');
-if (rex_migration_snapshot($p,$schema)['recovery_state']!=='DRIFT') throw new RuntimeException('Schema drift must refuse');
-$p->exec('ALTER TABLE repair_observations DROP COLUMN unexpected');
-echo "PASS protected exact migration, partial-DDL refusal, and schema drift detection\n";
+require_once __DIR__.'/sql_file.php';
+mp_test_execute_sql_file($p,mp_test_migration('2026-09-17_repair_execution.sql'));
+if ((int)$p->query('SELECT (SELECT COUNT(*) FROM repair_executions)+(SELECT COUNT(*) FROM repair_observations)+(SELECT COUNT(*) FROM westy_repair_attempts)')->fetchColumn()!==0) throw new RuntimeException('Repair tables must start empty');
+echo "PASS repair execution migration creates empty repair tables\n";
 $p->exec("INSERT INTO tenants VALUES (1,'active','test'),(2,'active','other')");
 $p->exec("INSERT INTO users VALUES (1,1,1,'admin','auto')");
 $p->prepare('INSERT INTO clients VALUES (1,1,?)')->execute([$customer]);
@@ -313,16 +304,9 @@ check(westy_repair_recovery($r,$e,$now)['state']==='recurrence','later symptom r
 check(!westy_repair_window_open(strtotime('2026-09-17 18:00:00 UTC')) && westy_repair_window_open(strtotime('2026-09-17 03:00:00 UTC')),'Pacific restart restriction is enforced');
 /** Synthetic fixtures only, included by the isolated MySQL repair suite. */
 require_once $root.'/lib/repair_reconciliation.php';
-require_once __DIR__.'/../../tools/deploy/repair_reconciliation_migration_contract.php';
 check(!repair_reconciliation_installed($p),'missing closeout schema preserves existing ownership behavior');
-$closeoutSql=file_get_contents(__DIR__.'/../db/migrations/2026-09-17_repair_reconciliation.sql');
-check(rrc_payload_errors($closeoutSql,true)===[],'closeout migration has exact independent pins');
-rrc_apply_statements($p,$schema,rrc_split_statements(rrc_exec_section($closeoutSql)));
-check(rrc_migration_snapshot($p,$schema)['recovery_state']==='S2','protected closeout schema verifies exactly');
-check(denied(static fn()=>rrc_apply_statements($p,$schema,rrc_split_statements(rrc_exec_section($closeoutSql)))),'existing closeout schema requires protected receipt verification');
-$p->exec('ALTER TABLE repair_reconciliations ADD COLUMN unexpected INT');
-check(rrc_migration_snapshot($p,$schema)['recovery_state']==='DRIFT','closeout schema drift refuses replay');
-$p->exec('ALTER TABLE repair_reconciliations DROP COLUMN unexpected');
+mp_test_execute_sql_file($p,mp_test_migration('2026-09-17_repair_reconciliation.sql'));
+check(repair_reconciliation_installed($p)&&(int)$p->query('SELECT COUNT(*) FROM repair_reconciliations')->fetchColumn()===0,'closeout migration installs an empty closeout table');
 $p->exec("UPDATE jobs SET status='done',exit_code=0"); // Existing synthetic scenarios are complete.
 $p->exec("ALTER TABLE agents ADD COLUMN hostname VARCHAR(100) NOT NULL DEFAULT 'SYNTHETIC'");
 $p->exec('CREATE TABLE agent_metrics_latest (agent_id INT UNSIGNED PRIMARY KEY,uptime_secs BIGINT UNSIGNED,sampled_at DATETIME) ENGINE=InnoDB');

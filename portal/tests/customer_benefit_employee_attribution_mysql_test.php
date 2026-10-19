@@ -1,5 +1,5 @@
 <?php
-/** Real MySQL SBE employee attribution (joint v2, MP component 2/3): the protected applier and drift, the
+/** Real MySQL SBE employee attribution (joint v2, MP component 2/3): the plain-SQL migration, the
     locked first write and its status readback, independent connections and processes, the Family
     namespace and the insert guard. ID is an authenticated fake of the b8f54869 wire; no live call. */
 declare(strict_types=1);
@@ -148,7 +148,7 @@ foreach ([301 => 10, 302 => 10, 303 => 10, 304 => 10, 305 => 10, 306 => 10, 307 
 }
 require $root . '/lib/tenancy.php'; require $root . '/lib/customer_portal.php';
 require $root . '/lib/customer_device_operations.php'; require $root . '/lib/customer_benefit_protection.php';
-require_once __DIR__ . '/../../tools/deploy/customer_benefit_employee_attributions_migration_contract.php';
+require_once __DIR__ . '/sql_file.php';
 $checks = 0;
 function cbea_check(bool $ok, string $name): void { global $checks; if (!$ok) throw new RuntimeException('FAIL ' . $name); $checks++; }
 function cbea_refused(callable $fn, string $reason): bool { try { $fn(); return false; } catch (CustomerPortalRefused $e) { return $e->reason === $reason; } }
@@ -219,67 +219,15 @@ function cbea_waiting(PDO $observer, string $schema, int $writer, array $child):
     return $seen;
 }
 
-// 1. The protected migration: the exact benefit ledger first, then pristine S0, partial DDL, lock, S2, replay and drift.
-$sql = file_get_contents(__DIR__ . '/../db/migrations/2026-10-20_customer_benefit_employee_attributions.sql');
-$statements = cso_split_statements(cso_exec_section($sql));
-$snapshot = cbeam_migration_snapshot($p, $schema);
-cbea_check($snapshot['recovery_state'] === 'DRIFT' && !$snapshot['prerequisites_ok'], 'without the exact benefit ledger the attribution family is not admitted');
-$benefit = cso_split_statements(cso_exec_section(file_get_contents(__DIR__ . '/../db/migrations/2026-10-15_customer_benefit_protection.sql')));
-cbpm_apply_statements($p, $schema, $benefit);
-// The catalog was hand-PREDICTED and the owner's MySQL 8.0.46 measurement matched it byte for byte (A153); this
-// mode measures the actual objects again for the owner (A110/A113).
-if (getenv('MILEPOST_TEST_EXPORT_ATTRIBUTION_CATALOG') === 'YES') {
-    foreach ($statements as $statement) $p->exec($statement);
-    $catalog = ['tables' => [], 'triggers' => cbeam_trigger_signature($p, $schema)];
-    foreach (MP_CBEAM_TABLES as $table) $catalog['tables'][$table] = cso_table_signature($p, $schema, $table);
-    file_put_contents('/tmp/customer_benefit_employee_attributions_migration_catalog.json',
-        str_replace($schema, '@schema@', json_encode($catalog, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR)) . "\n");
-    exit(0);
-}
-cbea_check(cbeam_payload_errors($sql, true) === [], 'protected attribution SQL has its exact bytes and shape');
-cbea_check(cbeam_migration_snapshot($p, $schema)['recovery_state'] === 'S0', 'pristine attribution schema admitted on the exact benefit ledger');
-$p->exec($statements[2]);
-cbea_check(cbeam_migration_snapshot($p, $schema)['recovery_state'] === 'DRIFT' && cbea_denied(fn() => cbeam_apply_statements($p, $schema, $statements)),
-    'a partial attribution table refuses automatic resume');
-$p->exec('DROP TABLE customer_benefit_employee_attributions');
-cbea_check(cbeam_migration_lock($p) && !cbeam_migration_lock($other), 'the attribution migration advisory lock serializes appliers');
-cbeam_migration_unlock($p);
-$applied = cbeam_apply_statements($p, $schema, $statements);
-cbea_check($applied['post']['schema_ok'] && $applied['post']['row_count'] === 0, 'the actual protected applier installs the exact empty table and three guards');
-cbea_check(cbea_denied(fn() => cbeam_apply_statements($p, $schema, $statements)), 'unreceipted attribution S2 cannot silently replay');
-foreach (['cbea_immutable' => "SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Employee attributions are immutable'",
-    'cbea_owner_request_equal' => "SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='An employee attribution must equal its current owner request'"] as $trigger => $signal) {
-    $original = null;
-    foreach ($statements as $statement) if (str_starts_with($statement, 'CREATE TRIGGER ' . $trigger . ' ')) $original = $statement;
-    $p->exec('DROP TRIGGER ' . $trigger);
-    $p->exec(str_replace($signal, 'SET @cbea_weakened = 1', (string)$original));
-    cbea_check(cbeam_migration_snapshot($p, $schema)['recovery_state'] === 'DRIFT', 'a same-name weakened ' . $trigger . ' is drift');
-    $p->exec('DROP TRIGGER ' . $trigger);
-    $p->exec((string)$original);
-}
-$p->exec('CREATE TRIGGER cbea_test_extra AFTER INSERT ON customer_benefit_employee_attributions FOR EACH ROW SET @cbea_extra = 1');
-cbea_check(cbeam_migration_snapshot($p, $schema)['recovery_state'] === 'DRIFT', 'an extra guard on the table is drift');
-$p->exec('DROP TRIGGER cbea_test_extra');
-cbea_check(preg_match('/CONSTRAINT ck_cbea_versions CHECK (.*?)\n\) ENGINE/s', $sql, $ck) === 1, 'the payload names its version check');
-$p->exec("ALTER TABLE customer_benefit_employee_attributions DROP CHECK ck_cbea_versions, ADD CONSTRAINT ck_cbea_versions CHECK (actor_member_version REGEXP '^[1-9][0-9]{0,19}$')");
-cbea_check(cbeam_migration_snapshot($p, $schema)['recovery_state'] === 'DRIFT', 'a weakened version check that no longer binds the actor composite is drift');
-$p->exec('ALTER TABLE customer_benefit_employee_attributions DROP CHECK ck_cbea_versions, ADD CONSTRAINT ck_cbea_versions CHECK ' . $ck[1]);
-$retained = null;
-foreach ($benefit as $statement) if (str_starts_with($statement, 'CREATE TRIGGER cbor_retained ')) $retained = $statement;
-$p->exec('DROP TRIGGER cbor_retained');
-$snapshot = cbeam_migration_snapshot($p, $schema);
-cbea_check($snapshot['recovery_state'] === 'DRIFT' && !$snapshot['prerequisites_ok'], 'a drifted parent ledger is a prerequisite failure, never S2');
-$p->exec((string)$retained);
-// After the ALTER cycle MySQL reports the other CHECK literals as ascii, not the measured utf8mb4, and the strict
-// catalog rightly refuses that (A156). Before any data, rebuild only the disposable table and its three guards from
-// the exact payload through the same protected S0 -> S2 applier; the catalog is never normalized.
-cbea_check((int)$p->query('SELECT COUNT(*) FROM customer_benefit_employee_attributions')->fetchColumn() === 0,
-    'the disposable attribution table is still empty immediately before it is dropped');
-$p->exec('DROP TABLE customer_benefit_employee_attributions');
-cbea_check(cbeam_migration_snapshot($p, $schema)['recovery_state'] === 'S0', 'the empty disposable attribution table and its guards are dropped back to S0');
-$rebuilt = cbeam_apply_statements($p, $schema, $statements);
-cbea_check($rebuilt['post']['schema_ok'] && $rebuilt['post']['row_count'] === 0, 'the protected applier rebuilds the exact empty table and three guards');
-cbea_check(cbeam_migration_snapshot($p, $schema)['schema_ok'], 'exact attribution schema restored in the disposable fixture');
+// 1. The attribution migration as plain SQL on the benefit ledger: one empty table, its three guards and tenant scope.
+mp_test_execute_sql_file($p, mp_test_migration('2026-10-15_customer_benefit_protection.sql'));
+mp_test_execute_sql_file($p, mp_test_migration('2026-10-20_customer_benefit_employee_attributions.sql'));
+cbea_check((int)$p->query('SELECT COUNT(*) FROM customer_benefit_employee_attributions')->fetchColumn() === 0, 'the attribution migration installs an empty table');
+$found = $p->query("SELECT trigger_name FROM information_schema.triggers WHERE trigger_schema = DATABASE() AND event_object_table = 'customer_benefit_employee_attributions'")->fetchAll(PDO::FETCH_COLUMN);
+sort($found);
+cbea_check($found === ['cbea_immutable', 'cbea_owner_request_equal', 'cbea_retained'], 'the attribution migration installs exactly its three guards');
+$versions = preg_replace('/[\s`]+/', '', strtolower((string)$p->query("SELECT check_clause FROM information_schema.check_constraints WHERE constraint_schema = DATABASE() AND constraint_name = 'ck_cbea_versions'")->fetchColumn()));
+cbea_check(str_contains($versions, 'actor_session_version=concat(actor_member_version,'), 'the version check binds the actor session to its member and tenant versions');
 cbea_check(in_array('customer_benefit_employee_attributions', tenant_scoped_tables(), true)
     && cbea_denied(fn() => tenant_query($p, 'SELECT COUNT(*) FROM customer_benefit_employee_attributions', [])),
     'the attribution table is tenant scoped and an unscoped read is refused at the seam');

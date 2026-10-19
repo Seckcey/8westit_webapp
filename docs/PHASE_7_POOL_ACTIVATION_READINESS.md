@@ -103,8 +103,8 @@ NO-GO.
 
 ### 3.2 Schema and house-only data invariants
 
-- [ ] Execute the existing T-2 and T-6 appliers' read-only `introspect` commands. A migration `audit`
-      that only validates a plan and does not connect to MySQL is not schema proof.
+- [ ] Read the live T-2 and T-6 schema directly with read-only `information_schema` queries (tables,
+      columns, keys). A check that does not connect to MySQL is not schema proof.
 - [ ] Run the deployed preflight before taking the lock:
 
       ```text

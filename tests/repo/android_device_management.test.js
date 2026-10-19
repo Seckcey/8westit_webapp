@@ -5,7 +5,6 @@ const migration=read('portal/db/migrations/2026-09-23_android_device_management.
 const lib=read('portal/lib/android_management.php');const page=read('portal/public/android_devices.php');
 const view=read('portal/lib/android_management_view.php');
 const mapping=read('portal/public/api/admin/android_mapping.php');const sync=read('portal/public/api/admin/android_sync.php');
-const applier=read('tools/deploy/apply_android_device_management_migration.php');
 const mysqlTest=read('portal/tests/android_management_mysql_test.php');
 
 test('Android schema is additive, tenant/customer owned, and secret free',()=>{
@@ -21,12 +20,7 @@ test('Android schema is additive, tenant/customer owned, and secret free',()=>{
  assert.doesNotMatch(migration,/private_key|access_token|refresh_token|enrollment_token/i);
 });
 
-test('Android migration has a dedicated checksum-pinned verifier',()=>{
- assert.match(applier,/MP_ANDROID_MIGRATION_SHA256='[a-f0-9]{64}'/);
- assert.match(applier,/GET_LOCK\(\?,10\)/);assert.match(applier,/MP_ANDROID_MIGRATION_LOCK/);
- assert.match(applier,/recovery_state/);assert.match(applier,/Android schema is not pristine S0/);
- assert.match(applier,/fk_android_mapping_client[\s\S]*?RESTRICT/);
- assert.doesNotMatch(applier,/\b(?:password|private_key|access_token)\b/i);
+test('Android migration has an executed MySQL proof on a throwaway database',()=>{
  assert.match(mysqlTest,/MILEPOST_TEST_DB_ALLOW_DROP/);assert.match(mysqlTest,/fk_android_mapping_client/);
 });
 

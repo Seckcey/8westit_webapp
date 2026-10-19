@@ -55,7 +55,8 @@ if (in_array($argv[3] ?? '', ['inactive-recovery', 'inactive-dispatch'], true)) 
     } catch(Throwable $error) { fwrite(STDERR,"inactive worker failed\n"); exit(1); }
 }
 
-require_once __DIR__ . '/../../tools/deploy/managed_customer_outbox_migration_contract.php';
+require_once __DIR__ . '/sql_file.php';
+// The identity outbox migration keeps its own applier: its trigger bodies need that applier's statement split.
 require_once __DIR__ . '/../../tools/deploy/managed_customer_identity_outbox_migration_contract.php';
 
 $host = (string)(getenv('MILEPOST_TEST_DB_HOST') ?: '');
@@ -275,13 +276,7 @@ try {
         CONSTRAINT fk_enrollment_keys_client FOREIGN KEY(client_id) REFERENCES clients(id) ON DELETE SET NULL
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin");
 
-    $migration = file_get_contents($repoRoot . '/portal/db/migrations/2026-08-26_managed_customer_outbox.sql');
-    if (!is_string($migration)) throw new RuntimeException('migration unavailable');
-    $statements = mco_split_statements(mco_exec_section($migration));
-    if (count($statements) !== 4 || !mco_payload_shape_ok($statements)) {
-        throw new RuntimeException('migration payload shape changed');
-    }
-    foreach ($statements as $statement) $pdo->exec($statement);
+    mp_test_execute_sql_file($pdo, mp_test_migration('2026-08-26_managed_customer_outbox.sql'));
     $identityMigration = file_get_contents(
         $repoRoot . '/portal/db/migrations/2026-08-29_managed_customer_identity_outbox.sql'
     );

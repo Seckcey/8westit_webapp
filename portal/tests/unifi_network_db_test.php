@@ -27,26 +27,13 @@ try {
     $pdo->exec("CREATE TABLE clients(id INT UNSIGNED PRIMARY KEY,tenant_id INT UNSIGNED NOT NULL,name VARCHAR(100)) ENGINE=InnoDB");
     $pdo->exec("CREATE TABLE sites(id INT UNSIGNED PRIMARY KEY,client_id INT UNSIGNED NOT NULL,name VARCHAR(100)) ENGINE=InnoDB");
     $pdo->exec("CREATE TABLE network_devices(id INT UNSIGNED PRIMARY KEY,tenant_id INT UNSIGNED,client_id INT UNSIGNED,site_id INT UNSIGNED,base_mac CHAR(17),device_status VARCHAR(20)) ENGINE=InnoDB");
-    $sql = file_get_contents(__DIR__ . '/../db/migrations/2026-09-25_unifi_network.sql');
-    define('MP_UNIFI_MIGRATION_LIBRARY_ONLY', true);
-    require_once dirname(__DIR__, 2) . '/tools/deploy/apply_unifi_network_migration.php';
-    verify(unifi_mig_payload_errors($sql) === [], 'migration exact SQL pins');
-    verify(unifi_mig_snapshot($pdo, $schema)['recovery_state'] === 'S0', 'migration starts pristine');
-    foreach (preg_split('/;\s*(?:\n|$)/', substr($sql, strpos($sql, 'SET NAMES'))) as $statement) if (trim($statement) !== '') $pdo->exec($statement);
-    $accountSql = file_get_contents(__DIR__ . '/../db/migrations/2026-09-25_unifi_account_sites.sql');
-    define('MP_UNIFI_ACCOUNT_MIGRATION_LIBRARY_ONLY', true);
-    require_once dirname(__DIR__, 2) . '/tools/deploy/apply_unifi_account_sites_migration.php';
-    verify(unifi_account_mig_payload_errors($accountSql) === [], 'account migration exact SQL pins');
-    verify(unifi_account_mig_snapshot($pdo, $schema)['recovery_state'] === 'S0', 'account migration starts after exact legacy Network schema');
-    $accountVerified = unifi_account_mig_apply($pdo, $schema, $accountSql);
-    verify($accountVerified['recovery_state'] === 'S2' && $accountVerified['schema_ok'] && $accountVerified['row_count'] === 0,
-        'account migration exact empty postflight: ' . implode(', ', $accountVerified['mismatches']));
-    verify(denied(fn() => unifi_account_mig_apply($pdo, $schema, $accountSql)), 'account migration cannot apply twice');
-    $verified = unifi_mig_snapshot($pdo, $schema);
-    verify($verified['recovery_state'] === 'S2' && $verified['schema_ok'], 'migration exact postflight: ' . implode(', ', $verified['mismatches']));
-    $pdo->exec("ALTER TABLE unifi_connections ALTER COLUMN is_enabled SET DEFAULT 1");
-    verify(!unifi_mig_verify($pdo, $schema)['exact'], 'migration refuses enabled-default drift');
-    $pdo->exec("ALTER TABLE unifi_connections ALTER COLUMN is_enabled SET DEFAULT 0");
+    require_once __DIR__ . '/sql_file.php';
+    mp_test_execute_sql_file($pdo, mp_test_migration('2026-09-25_unifi_network.sql'));
+    mp_test_execute_sql_file($pdo, mp_test_migration('2026-09-25_unifi_account_sites.sql'));
+    verify((int)$pdo->query('SELECT (SELECT COUNT(*) FROM unifi_connections) + (SELECT COUNT(*) FROM unifi_accounts) + (SELECT COUNT(*) FROM unifi_account_site_maps)')->fetchColumn() === 0,
+        'both migrations create empty tables');
+    verify((string)$pdo->query("SELECT COLUMN_DEFAULT FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'unifi_connections' AND COLUMN_NAME = 'is_enabled'")->fetchColumn() === '0',
+        'connections are disabled by default');
     $pdo->exec("INSERT INTO tenants VALUES (1,'active'),(2,'active')");
     $pdo->exec("INSERT INTO users VALUES (1,1),(2,2)");
     $pdo->exec("INSERT INTO clients VALUES (11,1,'First'),(12,1,'Second'),(21,2,'Other MSP')");

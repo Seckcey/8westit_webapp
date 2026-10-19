@@ -156,9 +156,8 @@ test('THE NO-AUTONOMY PIN: the host_isolate namespace is confined to whitelisted
     // WHOLE enum, which necessarily re-lists both isolation values. Same shape as the i3 repair
     // above — registry/dispatch parity DDL, one ALTER, no seed row, never a firing path.
     'portal/db/migrations/2026-09-11_bitdefender_deployments.sql',
-    // Native operation ENUM appends preserve the old Windows vocabulary; these are schema/verifier fixtures only.
+    // Native operation ENUM appends preserve the old Windows vocabulary; these are schema fixtures only.
     'portal/db/migrations/2026-09-24_native_agent_operations.sql',
-    'tools/deploy/apply_native_agent_operations_migration.php',
     'portal/tests/native_operations_mysql_test.php',
     'portal/lib/isolation.php',
     'portal/lib/tools.php',
@@ -168,26 +167,12 @@ test('THE NO-AUTONOMY PIN: the host_isolate namespace is confined to whitelisted
     // The hermetic capability suite names action_host_isolate to PIN its registry minimum (A9) —
     // visibility only, it cannot fire anything.
     'portal/tests/capabilities_test.php',
-    // The protected-migration machinery names the action ids to CHECK the seeded rows (applier
-    // verification and fixtures) — never to fire them. Server-side and CLI-only.
-    'tools/deploy/apply_phase6_1c_migration.php',
-    'tools/deploy/apply_phase6_1c_jobs_enum_migration.php',
-    'tools/deploy/tests/isolation_migration_fixture_tests.php',
-    'tools/deploy/tests/jobs_enum_migration_fixture_tests.php',
     'tests/repo/phase6_1c_isolation.test.js',
     'tests/repo/phase6_1c_jobs_enum.test.js',
     // Bitdefender 2D guard — VISIBILITY ONLY. Its single appearance is in a list of capabilities
     // the install job must NOT be allowed to ride, i.e. an assertion that isolation and
     // deployment stay separate. It dispatches nothing and cannot fire.
     'tests/repo/phase6_1f_bitdefender_deployment.test.js',
-    // The 2D protected-migration guard pins the ENUM widen WHOLE, which necessarily quotes both
-    // isolation values. Asserting the exact expected ENUM is the point of that guard; it
-    // dispatches nothing and cannot fire.
-    'tests/repo/bitdefender_deployments_protected_migration.test.js',
-    // Same reason on the server side: the 2D migration contract and its pure verifier pin the
-    // expected job_type ENUM whole, so they quote every value including the isolation ones.
-    'tools/deploy/bitdefender_deployments_migration_contract.php',
-    'tools/deploy/tests/bitdefender_deployments_verifier_test.php',
     // The EXECUTED MySQL proof of that migration inserts one 'host_isolate_lift' job row to show the
     // widened ENUM preserved the last pre-existing value. It runs only in a scratch CI schema.
     'portal/tests/bitdefender_deployments_migration_mysql_test.php',

@@ -14,32 +14,15 @@ $root->exec("CREATE TABLE enrollment_keys(id INT UNSIGNED AUTO_INCREMENT PRIMARY
 $root->exec("CREATE TABLE audit_log(id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,tenant_id INT UNSIGNED NULL,user_id INT UNSIGNED NULL,agent_id INT UNSIGNED NULL,action VARCHAR(64),detail VARCHAR(512),ip VARCHAR(45),created_at DATETIME DEFAULT CURRENT_TIMESTAMP) ENGINE=InnoDB");
 $root->exec("INSERT INTO tenants VALUES(1,'8west','8 West IT','active'),(2,'foreign','Other MSP','active')");
 $repo=dirname(__DIR__,2);
-require $repo.'/tools/deploy/managed_customer_outbox_migration_contract.php';
+require $repo.'/portal/tests/sql_file.php';
+// The identity outbox migration keeps its own applier: its trigger bodies need that applier's statement split.
 require $repo.'/tools/deploy/managed_customer_identity_outbox_migration_contract.php';
-mco_apply_statements($root,$schema,mco_split_statements(mco_exec_section(file_get_contents($repo.'/'.MP_MCO_MIGRATION_REPO_PATH))));
+mp_test_execute_sql_file($root,mp_test_migration('2026-08-26_managed_customer_outbox.sql'));
 mcio_apply_statements($root,$schema,mcio_split_statements(mcio_exec_section(file_get_contents($repo.'/'.MP_MCIO_MIGRATION_REPO_PATH))));
-define('BSC_MIGRATION_LIBRARY_ONLY',true);
-require $repo.'/tools/deploy/business_customer_signup_migration.php';
 $checks=0;$check=static function(bool $ok,string $label)use(&$checks):void{if(!$ok)throw new RuntimeException($label);$checks++;echo "PASS $label\n";};
 $refused=static function(callable $f):bool {try{$f();return false;}catch(Throwable){return true;}};
-$migration=$repo.'/'.BSC_MIGRATION_PATH;
-$statements=bsc_sql_statements(file_get_contents($migration));
-for($prefix=0;$prefix<=count($statements);$prefix++) {
-    $root->exec('DROP TABLE IF EXISTS business_customer_signups');
-    foreach(array_slice($statements,0,$prefix) as $statement)$root->exec($statement);
-    $applied=bsc_apply($root,$migration);
-    $check($applied['schema_ok'] && !$applied['drift'],'pinned migration resumes empty DDL prefix '.$prefix);
-}
-$check(bsc_apply($root,$migration)['resumed_from']==='FINAL','exact final migration replay is inert');
-$root->exec('ALTER TABLE business_customer_signups ADD unexpected_column INT NULL');
-$check($refused(fn()=>bsc_apply($root,$migration)),'migration refuses structural drift');
-// Rebuild only this still-empty disposable fixture. MySQL ALTER rewrites CHECK charset metadata.
-$root->exec('DROP TABLE business_customer_signups');
-bsc_apply($root,$migration);
-$root->query("SELECT GET_LOCK('milepost:business-signup-migration',0)");
-$otherConnection=new PDO($dsn,getenv('CUSTOMER_SIGNUP_TEST_USER')?:'root',getenv('CUSTOMER_SIGNUP_TEST_PASS')?:'root',$options);
-$check($refused(fn()=>bsc_apply($otherConnection,$migration)),'concurrent migration cannot acquire the advisory lock');
-$root->query("SELECT RELEASE_LOCK('milepost:business-signup-migration')");
+mp_test_execute_sql_file($root,mp_test_migration('2026-10-02_business_customer_signups.sql'));
+$check((int)$root->query('SELECT COUNT(*) FROM business_customer_signups')->fetchColumn()===0,'signup migration creates an empty provenance table');
 $root->exec("CREATE USER IF NOT EXISTS 'milepost_signup_worker'@'%' IDENTIFIED BY 'synthetic-signup-only'");
 $root->exec("REVOKE ALL PRIVILEGES, GRANT OPTION FROM 'milepost_signup_worker'@'%'");
 foreach (['tenants','clients','managed_customer_outbox','managed_customer_identity_bindings','managed_customer_identity_outbox','business_customer_signups'] as $table) $root->exec("GRANT SELECT ON `$schema`.`$table` TO 'milepost_signup_worker'@'%'");
@@ -94,8 +77,4 @@ $check(count(array_unique($ids))===1 && (int)$root->query('SELECT COUNT(*) FROM 
 $root->exec("UPDATE tenants SET status='suspended' WHERE id=1");
 $check($refused(fn()=>mp_customer_signup_create($worker,$input)),'suspended provider cannot create or resume signup');
 $root->exec("UPDATE tenants SET status='active' WHERE id=1");
-$root->exec('DROP TRIGGER business_signup_no_delete');
-$check($refused(fn()=>bsc_apply($root,$migration)),'populated partial migration is held for inspection');
-$root->exec($statements[count($statements)-1]);
-$check(bsc_apply($root,$migration)['schema_ok'],'populated complete schema replays without changing customers');
 echo "$checks Milepost signup database checks passed\n";

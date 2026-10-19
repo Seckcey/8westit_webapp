@@ -113,19 +113,17 @@ Creating or editing any automation still leaves it **Off**. An imported catalog 
 policy must use a byte-current, human-authored catalog script and one of that script's exact approved triggers;
 legacy aliases and modified copies are not eligible.
 
-## Protected migration plumbing
+## Migration
 
-The repository now contains the protected `self_healing_v2` migration path needed before any portal release
-that includes this runtime. It pins the exact migration bytes, verifies the complete two-table schema (including
-the actual named CHECK clauses), checks both parent tables for foreign-key compatibility before the first
-auto-committing CREATE, and writes a receipt only after a verified backup and an exact empty post-state.
+`portal/db/migrations/2026-08-21_self_healing_v2.sql` adds the two tables. Production got it on 2026-08-22
+through the old protected migration path described below; that path was removed on 2026-10-19. A new server
+applies the file as plain SQL with
+`bash deploy/deploy.sh --migrate portal/db/migrations/2026-08-21_self_healing_v2.sql`, which backs up the
+database first.
 
-MySQL can commit the first CREATE even if the second later fails. Recovery therefore never claims transaction
-rollback: it may resume only from the exact empty `automation_v2_policies`-only prefix with the original,
-identity-bound pre-DDL intent and byte-verified backup. Outcomes-first, populated-before-receipt, malformed,
-or receipted-but-drifted states are refused for manual review. A mandatory first-release gate also refuses
-`migration=none` (or a different migration) when the target introduces Self-Healing v2 and the accepted live
-commit does not yet contain its migration marker.
+MySQL can commit the first CREATE even if the second later fails. If a run stops early, look at which of the
+two tables exist (and that they are empty) before running anything again; never drop or hand-edit a table that
+holds rows.
 
 The database portion of this deployment plumbing is now live. Production-side tools were synchronized from
 exact source target `2470415280e8eda2638d62c5a9ad17ca2d7fe36a` and hash-verified, then protected database-only

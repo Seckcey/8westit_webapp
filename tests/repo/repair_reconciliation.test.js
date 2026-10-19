@@ -54,13 +54,10 @@ test('legacy closeout is a four-job evidence review, never a command or repair r
   assert.match(page,/repair_reconciliation_record\(\$pdo,\(int\)\$review\['job'\]/);
 });
 
-test('closeout migration is separately pinned and cannot authorize job writes', () => {
-  const code=`require 'tools/deploy/repair_reconciliation_migration_contract.php';
-    $sql=file_get_contents(MP_RRC_MIGRATION_REPO_PATH);
-    if(rrc_payload_errors($sql,true)!==[]) exit(1);
-    if(rrc_payload_errors($sql."\\nUPDATE jobs SET exit_code=0;",true)===[]) exit(2);
-    echo 'pins verified';`;
-  assert.equal(execFileSync('php',['-r',code],{encoding:'utf8'}),'pins verified');
+test('closeout migration is one additive table and cannot write jobs', () => {
+  const sql=read('portal/db/migrations/2026-09-17_repair_reconciliation.sql').replace(/\/\*[\s\S]*?\*\//g,'');
+  assert.equal((sql.match(/\bCREATE TABLE\b/gi)||[]).length,1);
+  assert.doesNotMatch(sql,/\b(?:UPDATE|INSERT\s+INTO|DELETE\s+FROM|REPLACE\s+INTO|ALTER\s+TABLE|DROP)\b/i);
   assert.match(read('portal/tests/repair_execution_mysql_test.php'),/committed closeout survives a killed worker/);
 });
 

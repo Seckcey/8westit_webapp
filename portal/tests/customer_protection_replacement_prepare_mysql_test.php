@@ -1,5 +1,5 @@
 <?php
-/** Real MySQL conserved-unit replacement preparation: the protected applier, the staff paths, the bridge reads and an independent connection. */
+/** Real MySQL conserved-unit replacement preparation: the plain-SQL migration, the staff paths, the bridge reads and an independent connection. */
 declare(strict_types=1);
 define('WESTY_QUEUE_TEST_BOOTSTRAP',true);
 require __DIR__.'/repair_execution_mysql_test.php';
@@ -10,40 +10,20 @@ $p->exec('CREATE TABLE managed_customer_identity_bindings (tenant_id INT UNSIGNE
 $p->prepare('INSERT INTO managed_customer_identity_bindings VALUES(1,?,?)')->execute([$customer,'alpha']);
 $p->exec(file_get_contents(__DIR__.'/../db/migrations/2026-10-02_westy_alert_queue.sql'));
 $p->exec(file_get_contents(__DIR__.'/../db/migrations/2026-09-11_bitdefender_deployments.sql'));
-require_once __DIR__.'/../../tools/deploy/customer_protection_replacements_migration_contract.php';
-require_once __DIR__.'/../../tools/deploy/customer_protection_replacement_prepares_migration_contract.php';
-cso_apply_statements($p,$schema,cso_split_statements(cso_exec_section(file_get_contents(__DIR__.'/../db/migrations/2026-10-03_customer_security_orders.sql'))));
+require_once __DIR__.'/sql_file.php';
+mp_test_execute_sql_file($p,mp_test_migration('2026-10-03_customer_security_orders.sql'));
 $p->exec(file_get_contents(__DIR__.'/../db/migrations/2026-09-14_bitdefender_customer_deployments.sql'));
-cbpm_apply_statements($p,$schema,cso_split_statements(cso_exec_section(file_get_contents(__DIR__.'/../db/migrations/2026-10-15_customer_benefit_protection.sql'))));
-cprm_apply_statements($p,$schema,cso_split_statements(cso_exec_section(file_get_contents(__DIR__.'/../db/migrations/2026-10-19_customer_protection_replacements.sql'))));
-$prepMigration=file_get_contents(__DIR__.'/../db/migrations/2026-10-21_customer_protection_replacement_prepares.sql');
-$prepStatements=cso_split_statements(cso_exec_section($prepMigration));
-// The catalog is hand-PREDICTED; this mode measures the actual MySQL 8.0.46 objects for the owner.
-if(getenv('MILEPOST_TEST_EXPORT_REPLACEMENT_PREPARES_CATALOG')==='YES') {
-    foreach($prepStatements as $statement)$p->exec($statement);
-    $catalog=['tables'=>[],'triggers'=>cprpm_trigger_signature($p,$schema)];
-    foreach(MP_CPRPM_TABLES as $table)$catalog['tables'][$table]=cso_table_signature($p,$schema,$table);
-    file_put_contents('/tmp/customer_protection_replacement_prepares_migration_catalog.json',str_replace($schema,'@schema@',json_encode($catalog,JSON_PRETTY_PRINT|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR))."\n");
-    exit(0);
-}
+mp_test_execute_sql_file($p,mp_test_migration('2026-10-15_customer_benefit_protection.sql'));
+mp_test_execute_sql_file($p,mp_test_migration('2026-10-19_customer_protection_replacements.sql'));
 
-// 1. The protected migration: exact bytes, pristine S0, partial-DDL refusal, advisory lock, S2, drift.
-check(cprpm_payload_errors($prepMigration,true)===[],'protected replacement prepare SQL has its exact bytes and shape');
-check(cprpm_migration_snapshot($p,$schema)['recovery_state']==='S0','pristine schema admitted on the exact benefit ledger');
-$p->exec($prepStatements[2]);
-check(cprpm_migration_snapshot($p,$schema)['recovery_state']==='DRIFT' && denied(fn()=>cprpm_apply_statements($p,$schema,$prepStatements)),
-    'partial DDL refuses automatic resume');
-$p->exec('DROP TABLE customer_protection_replacement_steps');
-check(cprpm_migration_lock($p) && !cprpm_migration_lock($other),'the advisory lock serializes appliers');
-cprpm_migration_unlock($p);
-$applied=cprpm_apply_statements($p,$schema,$prepStatements);
-check($applied['post']['schema_ok'] && $applied['post']['row_count']===0,'the actual protected applier installs three exact empty tables and six guards (catalog PREDICTED)');
-check(denied(fn()=>cprpm_apply_statements($p,$schema,$prepStatements)),'unreceipted S2 cannot silently replay');
-$p->exec('CREATE TRIGGER cprse_test_extra BEFORE INSERT ON customer_protection_replacement_step_events FOR EACH ROW SET @cprse_extra=1');
-check(cprpm_migration_snapshot($p,$schema)['recovery_state']==='DRIFT','an extra guard on the step history is drift');
-$p->exec('DROP TRIGGER cprse_test_extra');
-check(cprpm_migration_snapshot($p,$schema)['schema_ok'],'exact schema restored in the disposable fixture');
-foreach(MP_CPRPM_TABLES as $table) {
+// 1. The prepare migration as plain SQL: three empty tables, their six guards and tenant scope.
+mp_test_execute_sql_file($p,mp_test_migration('2026-10-21_customer_protection_replacement_prepares.sql'));
+$prepareTables=['customer_protection_replacement_steps','customer_protection_replacement_heads','customer_protection_replacement_step_events'];
+$prepareRows=0;foreach($prepareTables as $table)$prepareRows+=(int)$p->query('SELECT COUNT(*) FROM '.$table)->fetchColumn();
+check($prepareRows===0,'the prepare migration installs three empty tables');
+$found=$p->query("SELECT trigger_name FROM information_schema.triggers WHERE trigger_schema=DATABASE() AND event_object_table IN ('".implode("','",$prepareTables)."')")->fetchAll(PDO::FETCH_COLUMN);sort($found);
+check($found===['cprh_immutable','cprh_retained','cprs_immutable','cprs_retained','cprse_append_only','cprse_retained'],'the prepare migration installs exactly its six guards');
+foreach($prepareTables as $table) {
     check(in_array($table,tenant_scoped_tables(),true) && denied(fn()=>tenant_query($p,'SELECT COUNT(*) FROM '.$table,[])),
         'tenant scoped and an unscoped read is refused at the seam: '.$table);
 }

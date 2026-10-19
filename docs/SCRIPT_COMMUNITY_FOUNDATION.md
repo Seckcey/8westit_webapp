@@ -198,63 +198,36 @@ restore the consumed record.
 - `portal/tests/phase4a4_automation_approval_test.php` proves fingerprint compatibility and community
   provenance binding.
 - `portal/tests/self_healing_integration_test.php` proves community imports are not v2-eligible.
-- `tools/deploy/tests/script_community_foundation_migration_db_test.php` executes the migration against a
+- `portal/tests/script_community_foundation_mysql_test.php` executes the migration against a
   throwaway MySQL 8.0.46 database and proves preservation, constraints, attribution, and withdrawal behavior.
-- `tools/deploy/tests/script_community_foundation_protected_migration_db_test.php` executes the production
-  contract/applier through exact S0, S1, S2, and S3 states against the same disposable MySQL service.
-- `tools/deploy/tests/script_community_foundation_verifier_test.php` proves the protected migration's pinned
-  payload, prerequisite, exact-schema, empty-prefix, and fail-closed recovery classifications without a live DB.
-- `tools/deploy/tests/script_community_mine_index_verifier_test.php` proves the fourth migration's exact
-  payload, I0/I1 classifier, populated-foundation allowance, drift refusals, and protected applier behavior.
-- `tools/deploy/tests/script_community_mine_index_migration_db_test.php` applies the real prerequisite and
-  Mine-index payloads to disposable MySQL 8.0.46, proves a held metadata lock refuses within the pinned bound
-  with I0 unchanged, then proves byte-identical publication/withdrawal rows and `AUTO_INCREMENT`, exact index
-  metadata, unsigned keyset order, and `FORCE INDEX` service without filesort after the blocker is released.
+- `portal/tests/script_community_mine_index_mysql_test.php` applies the real prerequisite and Mine-index
+  SQL to disposable MySQL 8.0.46, proves a held metadata lock makes the index change give up within the
+  file's own `lock_wait_timeout` with the rows unchanged, then proves byte-identical publication/withdrawal
+  rows and `AUTO_INCREMENT`, exact index metadata, unsigned keyset order, and `FORCE INDEX` service without
+  filesort after the blocker is released.
 - `portal/tests/script_community_runtime_db_test.php` exercises the closed adapter against disposable MySQL
   with multiple tenants, immutable/readback proofs, idempotency, rollback, and competing-operation checks.
 - `tests/repo/script_community.test.js` pins the exact GET issuance and publish/import/withdraw/upgrade
   consumption/store entrypoints, proves escaped detail plus body-free summaries, and ensures
   execution surfaces never read the shared publication tables.
 
-## Protected migration paths — applied database-only
+## Migrations — applied to production
 
-The foundation remains the twentieth fixed protected selection, `script_community_foundation`. The separate
-publisher-history index is the twenty-first (21st) fixed protected selection,
-`script_community_mine_index`. Each migration, contract, applier, archive record, and recovery behavior is
-checksum-pinned. Database-only protected runs
+The foundation is `portal/db/migrations/2026-08-21_script_community_foundation.sql`. The separate
+publisher-history index is `portal/db/migrations/2026-08-21_script_community_mine_index.sql`. Database-only runs
 [`32554169787`](https://github.com/Seckcey/8westit_webapp/actions/runs/32554169787) and
-[`32554210713`](https://github.com/Seckcey/8westit_webapp/actions/runs/32554210713) applied them after their
-ordered prerequisites, verified exact schema and empty feature state, and wrote production receipts. Neither
-run deployed portal code. They accept no caller-provided SQL, path, database, or command.
+[`32554210713`](https://github.com/Seckcey/8westit_webapp/actions/runs/32554210713) applied them in production
+after their ordered prerequisites, through the old protected migration path (removed on 2026-10-19). Neither
+run deployed portal code.
 
-An authorized foundation run uses two separate, exact confirmations plus a target-bound synchronization attestation:
+A new server applies the two files in that order, after the Self-Healing v2 and catalog-provenance files, as
+plain SQL with `bash deploy/deploy.sh --migrate <file>`; the script backs up the database first. MySQL DDL can
+stop part way, for example after the publications table exists but before `scripts` changes. If that
+happens, check which tables exist and that they are empty before running anything again; never finish a
+partial change by hand.
 
-- database-only workflow confirmation: `MIGRATE MILEPOST DATABASE ONLY`
-- migration confirmation: `APPLY MILEPOST SCRIPT COMMUNITY FOUNDATION MIGRATION`
-- server-tool synchronization: `SYNCED MILEPOST SCRIPT COMMUNITY FOUNDATION TOOLS FOR <target-sha>`
-
-The later Mine-index run is separately authorized with these exact values:
-
-- database-only workflow confirmation: `MIGRATE MILEPOST DATABASE ONLY`
-- migration confirmation: `APPLY MILEPOST SCRIPT COMMUNITY MINE INDEX MIGRATION`
-- server-tool synchronization: `SYNCED MILEPOST SCRIPT COMMUNITY MINE INDEX TOOLS FOR <target-sha>`
-
-Before plan or apply, the applier must prove that the connected database principal has effective,
-schema-wide `TRIGGER` privilege. Without that proof MySQL can hide trigger definitions from metadata, so
-the migration refuses instead of treating an incomplete view as trigger-free. Preflight and final
-verification reject every trigger on the three participating tables, every extra `scripts` CHECK, and any
-non-allowlisted `scripts` unique key or foreign key that could change tenant-copy behavior.
-
-MySQL DDL may stop after the exact empty publications-only prefix (S1), or after the exact empty publications
-plus withdrawals prefix while `scripts` is still pre-community (S2). Only those two ordered, empty states are
-resumable, and only when the original intent and backup verify. The protected runner marks either path with
-`SCRIPT_COMMUNITY_FOUNDATION_PARTIAL_RECOVERY`; a populated prefix, wrong order, altered object, missing intent,
-or mismatched backup is drift and is refused before further DDL.
-
-The Mine-index contract starts only from the exact complete community foundation with its candidate index
-absent (I0); populated active and withdrawn history is allowed. Its only successful transition adds the one
-exact index and reaches I1. An extra, hidden, prefixed, reordered, unique, malformed, or otherwise drifted index
-is refused rather than resumed or rewritten.
+The Mine-index file adds exactly one index to the complete community foundation. It works with existing
+active and withdrawn history and does not rewrite rows.
 
 ## Remaining slices and production gates
 

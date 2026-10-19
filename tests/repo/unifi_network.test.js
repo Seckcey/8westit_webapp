@@ -3,9 +3,6 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const os = require('node:os');
-const crypto = require('node:crypto');
-const {spawnSync} = require('node:child_process');
 const root = path.resolve(__dirname, '../..');
 const read = file => fs.readFileSync(path.join(root, file), 'utf8').replace(/\r\n/g, '\n');
 test('UniFi page authenticates an administrator and protects mutations with CSRF', () => {
@@ -34,22 +31,4 @@ test('official reader has TLS validation, no redirect or write transport, and a 
   assert.match(code, /CURLOPT_FOLLOWLOCATION => false/);
   assert.match(code, /CURLOPT_SSL_VERIFYPEER => true/);
   assert.doesNotMatch(code, /CURLOPT_(?:CUSTOMREQUEST|POST|UPLOAD)/);
-});
-test('protected migration manifest accepts only the pinned SQL', t => {
-  if (spawnSync('php', ['-v']).error) { t.skip('PHP unavailable'); return; }
-  const name = '2026-09-25_unifi_network.sql';
-  const sql = read('portal/db/migrations/' + name);
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mp-unifi-manifest-'));
-  t.after(() => fs.rmSync(dir, {recursive:true, force:true}));
-  const manifest = {kind:'milepost-migration-package',schemaVersion:'1.0.0',migrationId:'unifi_network',
-    targetSha:'a'.repeat(40),repoPath:'portal/db/migrations/' + name,fileName:name,
-    fullSha256:crypto.createHash('sha256').update(sql).digest('hex'),
-    execSha256:crypto.createHash('sha256').update(sql.slice(sql.indexOf('SET NAMES'))).digest('hex'),
-    mode:'100644',sizeBytes:Buffer.byteLength(sql)};
-  const file = path.join(dir, 'manifest.json');
-  const run = () => { fs.writeFileSync(file,JSON.stringify(manifest)); return spawnSync('php',
-    ['tools/deploy/apply_unifi_network_migration.php','validate-manifest','--manifest',file],{cwd:root,encoding:'utf8'}); };
-  assert.equal(run().status, 0);
-  manifest.fullSha256 = '0'.repeat(64);
-  assert.notEqual(run().status, 0);
 });

@@ -341,14 +341,15 @@ unclassified link/button still requires review. Useful routine navigation and
 the 15-second observation/30-second action approval timing remain explicit
 Windows usability acceptance gates, not a satisfactory released default.
 
-The post-prerequisite canonical module is `portal/db/modules/desktop_sessions.json`.
-It pins the sole additive payload and catalog after the exact receipted capability
-policy migration. The historical pre-tenancy `portal/db/schema.sql` remains intact.
-The protected runner accepts only pristine S0 or an original-receipted exact S2.
-Every partial boundary requires operator recovery with the original backup and
-intent preserved; no automatic table completion, backfill or data reconciliation
-is allowed. Source rollback keeps additive schema; database restore is separate
-disaster recovery because it would discard subsequent writes.
+The desktop tables come from one additive file,
+`portal/db/migrations/desktop_interactive_sessions_v1.sql`, applied after the
+capability policy migration as plain SQL with
+`bash deploy/deploy.sh --migrate portal/db/migrations/desktop_interactive_sessions_v1.sql`
+(the script backs up the database first). The historical pre-tenancy
+`portal/db/schema.sql` remains intact. If a run stops part way, check which
+tables exist before running anything again; never complete tables by hand,
+backfill or reconcile data. Source rollback keeps additive schema; database
+restore is separate disaster recovery because it would discard subsequent writes.
 
 The first capability-to-desktop migration-only window follows the
 [affected-writer acceptance procedure](WESTY_MIGRATION_WRITER_BOUNDARY.md).

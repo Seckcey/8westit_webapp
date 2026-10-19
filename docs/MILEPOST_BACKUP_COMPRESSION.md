@@ -11,7 +11,7 @@ application archives, container images, or another application's backups.
 
 - The current release SHA's backups and the three newest distinct backup identities.
 - Every SQL path referenced by any existing migration receipt or recovery intent.
-  The protected migration verifier still requires that uncompressed path. A
+  Those old receipts name the uncompressed path, so it stays as it is. A
   compressible file is not automatically safe to compress.
 - Files less than seven days old by either name timestamp or modification time,
   files smaller than 50 MiB, and files larger than 2 GiB.

@@ -57,6 +57,10 @@ works with the new schema: add tables and columns, and leave renames or drops fo
 `--rollback` puts the code back but never the database; the dump in the backup folder is there if a
 person decides the data must go back too.
 
+One old file is not plain SQL: `portal/db/migrations/2026-08-29_managed_customer_identity_outbox.sql`
+has trigger bodies without `DELIMITER` lines, so `--migrate` cannot apply it. It keeps its own applier,
+`tools/deploy/apply_managed_customer_identity_outbox_migration.php`, for any database that does not have it yet.
+
 ## Rollback
 
 `bash deploy/deploy.sh --rollback` undoes the most recent deploy from its backup and records the

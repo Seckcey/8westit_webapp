@@ -68,7 +68,6 @@ jobs:
           php portal/tests/customer_protection_replacements_test.php
           php portal/tests/customer_protection_replacement_prepare_test.php
           php portal/tests/customer_benefit_employee_attribution_test.php
-          php tools/deploy/tests/bitdefender_customer_deployments_verifier_test.php
           php portal/tests/bitdefender_workspace_store_test.php
           php portal/tests/capabilities_test.php
           php portal/tests/inventory_test.php
@@ -86,15 +85,6 @@ jobs:
           php portal/tests/customer_monitoring_test.php
           php portal/tests/repair_recipes_test.php
           php portal/tests/customer_health_result_test.php
-          php tools/deploy/tests/westy_alert_queue_verifier_test.php
-          php tools/deploy/tests/customer_portal_enrollments_verifier_test.php
-          php tools/deploy/tests/customer_device_operations_verifier_test.php
-          php tools/deploy/tests/customer_security_orders_verifier_test.php
-          php tools/deploy/tests/customer_benefit_protection_verifier_test.php
-          php tools/deploy/tests/customer_security_order_associations_verifier_test.php
-          php tools/deploy/tests/customer_protection_replacements_verifier_test.php
-          php tools/deploy/tests/customer_benefit_employee_attributions_verifier_test.php
-          php tools/deploy/tests/customer_protection_replacement_prepares_verifier_test.php
           php portal/tests/customer_security_order_contract_test.php
           php portal/tests/remote_readiness_test.php
           php portal/tests/suite_sso_email_test.php
@@ -120,16 +110,11 @@ jobs:
           php portal/tests/jobs_lib_test.php
           php portal/tests/self_healing_test.php
           php portal/tests/self_healing_integration_test.php
-          php tools/deploy/tests/self_healing_v2_verifier_test.php
-          php tools/deploy/tests/script_catalog_provenance_verifier_test.php
-          php tools/deploy/tests/script_community_foundation_verifier_test.php
-          php tools/deploy/tests/script_community_mine_index_verifier_test.php
           php portal/tests/script_signal_test.php
           php portal/tests/script_metric_test.php
           php portal/tests/westy_chat_test.php
           php portal/tests/westy_failure_test.php
           php portal/tests/westy_failure_dispatch_driver_test.php
-          php tools/deploy/tests/westy_failure_outbox_verifier_test.php
           php portal/tests/westy_drafts_test.php
           php tests/desktop_contract.php
           php portal/tests/westy_diag_test.php
@@ -137,14 +122,10 @@ jobs:
           php portal/tests/westy_workflow_driver_test.php
           php portal/tests/westy_workflow_learning_test.php
           php portal/tests/westy_workflow_queue_test.php
-          php tools/deploy/tests/westy_diagnostics_verifier_test.php
-          php tools/deploy/tests/westy_alert_workflows_verifier_test.php
-          php tools/deploy/tests/westy_diag_followups_verifier_test.php
           php portal/tests/av_posture_test.php
           php portal/tests/rw_canary_test.php
           php portal/tests/alert_state_machine_test.php
           php portal/tests/alert_workflow_test.php
-          php tools/deploy/tests/smarter_alerts_v1_migration_fixture_tests.php
           php portal/tests/suite_apps_test.php
           php portal/tests/suite_chrome_test.php
           php portal/tests/vuln_test.php
@@ -159,7 +140,6 @@ jobs:
           php portal/tests/managed_customer_dispatch_driver_test.php
           php portal/tests/managed_customer_operator_test.php
           php portal/tests/managed_customer_operator_driver_test.php
-          php tools/deploy/tests/managed_customer_outbox_verifier_test.php
           php portal/tests/managed_customer_identity_test.php
           php portal/tests/managed_customer_identity_lifecycle_test.php
           php portal/tests/managed_customer_identity_upgrade_test.php
@@ -181,11 +161,6 @@ jobs:
           php portal/tests/snmp_interfaces_test.php
           php portal/tests/snmp_lldp_topology_test.php
           php portal/tests/snmp_network_rules_test.php
-          php tools/deploy/tests/snmp_network_alerts_verifier_test.php
-          php tools/deploy/tests/snmp_interfaces_verifier_test.php
-          php tools/deploy/tests/snmp_lldp_topology_verifier_test.php
-          php tools/deploy/tests/snmp_interface_history_verifier_test.php
-          php tools/deploy/tests/snmp_network_rules_verifier_test.php
           php portal/tests/lan_deploy_test.php
           php portal/tests/logbook_export_test.php
           php portal/tests/central_devices_test.php
@@ -245,20 +220,17 @@ jobs:
           php portal/tests/android_operations_mysql_test.php
           php portal/tests/bitdefender_deployments_migration_mysql_test.php
           php portal/tests/bitdefender_customer_deployments_migration_mysql_test.php
-          php tools/deploy/tests/self_healing_v2_migration_db_test.php
-          php tools/deploy/tests/central_devices_migration_test.php
-          php tools/deploy/tests/self_healing_v2_runtime_db_test.php
-          php tools/deploy/tests/script_catalog_provenance_migration_db_test.php
-          php tools/deploy/tests/script_community_foundation_migration_db_test.php
-          php tools/deploy/tests/script_community_foundation_protected_migration_db_test.php
-          php tools/deploy/tests/script_community_mine_index_migration_db_test.php
+          php portal/tests/self_healing_v2_migration_mysql_test.php
+          php portal/tests/central_devices_migration_mysql_test.php
+          php portal/tests/self_healing_v2_runtime_mysql_test.php
+          php portal/tests/script_catalog_provenance_mysql_test.php
+          php portal/tests/script_community_foundation_mysql_test.php
+          php portal/tests/script_community_mine_index_mysql_test.php
           php portal/tests/script_community_runtime_db_test.php
-          php tools/deploy/tests/onboarding_tutorial_state_migration_db_test.php
-          php tools/deploy/tests/managed_customer_migration_db_test.php
+          php portal/tests/managed_customer_migration_mysql_test.php
           php portal/tests/managed_customer_mysql_test.php
           php tools/deploy/tests/managed_customer_identity_migration_db_test.php
           php portal/tests/managed_customer_identity_lifecycle_mysql_test.php
-          python3 tools/deploy/build_portal_identity_migration.py --check
           php portal/tests/westy_failure_mysql_test.php
           php portal/tests/westy_diagnostics_mysql_test.php
           php portal/tests/westy_alert_workflows_migration_mysql_test.php
@@ -277,12 +249,9 @@ jobs:
           export MILEPOST_TEST_ACCESS_LEGACY_PORTAL="$access_legacy_root/portal"
           MILEPOST_TEST_LEGACY_PORTAL="$legacy_root/portal" php portal/tests/customer_access_mysql_test.php
           MILEPOST_TEST_LEGACY_PORTAL="$legacy_root/portal" php portal/tests/customer_access_migration_mysql_test.php
-          access_migration_legacy_root="$(mktemp -d)"
-          git -c core.autocrlf=false archive 54c95f3aacea41f077ba81cfabac1c059ac47c79 tools/deploy portal/db/migrations/2026-10-06_customer_subject_access.sql | tar -x -C "$access_migration_legacy_root"
-          for access_resume_collation in utf8mb4_unicode_ci utf8mb4_0900_ai_ci; do
+          for access_db_collation in utf8mb4_unicode_ci utf8mb4_0900_ai_ci; do
             MILEPOST_TEST_LEGACY_PORTAL="$legacy_root/portal" \
-              MILEPOST_TEST_ACCESS_MIGRATION_LEGACY="$access_migration_legacy_root" \
-              MILEPOST_TEST_ACCESS_RESUME_COLLATION="$access_resume_collation" \
+              MILEPOST_TEST_ACCESS_DB_COLLATION="$access_db_collation" \
               php portal/tests/customer_access_collation_mysql_test.php
           done
           MILEPOST_TEST_LEGACY_PORTAL="$legacy_root/portal" php portal/tests/customer_workspace_mysql_test.php
@@ -313,15 +282,14 @@ jobs:
           php portal/tests/endpoint_terminal_migration_mysql_test.php
           php portal/tests/alert_ignores_migration_mysql_test.php
           php portal/tests/westy_diag_followups_mysql_test.php
-          php tools/deploy/tests/phase3_recurring_patching_migration_db_test.php
-          php tools/deploy/tests/snmp_foundation_migration_db_test.php
-          php tools/deploy/tests/snmp_client_secrets_migration_db_test.php
+          php portal/tests/snmp_foundation_migration_mysql_test.php
+          php portal/tests/snmp_client_secrets_migration_mysql_test.php
           php tools/deploy/tests/snmp_health_monitoring_migration_db_test.php
-          php tools/deploy/tests/snmp_network_alerts_migration_db_test.php
-          php tools/deploy/tests/snmp_interfaces_migration_db_test.php
-          php tools/deploy/tests/snmp_lldp_topology_migration_db_test.php
-          php tools/deploy/tests/snmp_interface_history_migration_db_test.php
-          php tools/deploy/tests/snmp_network_rules_migration_db_test.php
+          php portal/tests/snmp_network_alerts_migration_mysql_test.php
+          php portal/tests/snmp_interfaces_migration_mysql_test.php
+          php portal/tests/snmp_lldp_topology_migration_mysql_test.php
+          php portal/tests/snmp_interface_history_migration_mysql_test.php
+          php portal/tests/snmp_network_rules_migration_mysql_test.php
           php portal/tests/snmp_collector_contract_db_test.php
           php portal/tests/snmp_polling_db_test.php
           php portal/tests/snmp_provisioning_db_test.php

@@ -126,7 +126,7 @@ Milepost accepts delivery only when Safeharbor returns HTTP 200 and this exact t
 untyped response is not success. Bounded retries are stored in Milepost; response bodies and secrets are
 not.
 
-## Dedicated storage and protected migration
+## Dedicated storage and migration
 
 The additive migration is
 `portal/db/migrations/2026-08-27_westy_failure_outbox.sql`. It creates only:
@@ -145,25 +145,9 @@ error code, next-attempt time, delivered time, and dead-letter time may change.
 This slice does **not** reuse `svc_outbox` or `managed_customer_outbox`. Those tables serve different trust
 boundaries and credentials.
 
-The protected migration contract recognizes only these states:
-
-- **S0:** neither table exists;
-- **S1:** the exact, empty provider-health table exists and the outbox does not; or
-- **S2:** both tables have the exact expected schema.
-
-Any other shape is drift and must stop the run. The normal protected path takes a verified backup before
-DDL, applies the pinned migration, checks exact S2, and writes a receipt. A second run must prove it is
-already applied rather than changing the schema again.
-
-When the release tooling for this slice is on the exact target default-branch commit and has been copied and
-hash-checked on the server, the database-only workflow selection is `westy_failure_outbox`. The guarded
-operator phrases are:
-
-- `SYNCED MILEPOST WESTY FAILURE OUTBOX TOOLS FOR <exact target SHA>`
-- `APPLY MILEPOST WESTY FAILURE OUTBOX MIGRATION`
-
-Do not type those phrases or run the migration until the protected workflow itself shows the same reviewed
-target SHA. Never copy a secret into workflow input or an artifact.
+Production already has this migration. A new server gets it as plain SQL, once, with
+`bash deploy/deploy.sh --migrate portal/db/migrations/2026-08-27_westy_failure_outbox.sql`; the script
+backs up the database first. Never copy a secret into a command line or an artifact.
 
 ## Controlled activation order
 

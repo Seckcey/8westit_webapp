@@ -3,7 +3,7 @@
 declare(strict_types=1);
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 
-require_once __DIR__ . '/../../tools/deploy/westy_failure_outbox_migration_contract.php';
+require_once __DIR__ . '/sql_file.php';
 
 $host = (string)(getenv('MILEPOST_TEST_DB_HOST') ?: '');
 $port = (int)(getenv('MILEPOST_TEST_DB_PORT') ?: 3306);
@@ -75,23 +75,9 @@ try {
     $pdo->exec("INSERT INTO tenants(id,slug,name,status) VALUES
         (1,'8west','8 West IT','active'),(2,'other','Other MSP','active')");
 
-    $migration = file_get_contents($repoRoot . '/portal/db/migrations/2026-08-27_westy_failure_outbox.sql');
-    if (!is_string($migration)) throw new RuntimeException('migration unavailable');
-    if (wfo_payload_errors($migration, true) !== []) throw new RuntimeException('migration pins changed');
-    $statements = wfo_split_statements(wfo_exec_section($migration));
-    $s0 = wfo_migration_snapshot($pdo, $schema);
-    westy_mysql_check($s0['recovery_state'] === 'S0' && $s0['row_count'] === 0,
-        'protected verifier recognizes pristine S0');
-    $pdo->exec($statements[0]);
-    $pdo->exec($statements[1]);
-    $pdo->exec($statements[2]);
-    $s1 = wfo_migration_snapshot($pdo, $schema);
-    westy_mysql_check($s1['recovery_state'] === 'S1' && $s1['partial_create_ok'] === true
-        && $s1['row_count'] === 0, 'protected verifier recognizes only exact empty health-first S1');
-    $pdo->exec($statements[3]);
-    $s2 = wfo_migration_snapshot($pdo, $schema);
-    westy_mysql_check($s2['recovery_state'] === 'S2' && $s2['schema_ok'] === true
-        && $s2['row_count'] === 0, 'protected verifier recognizes exact empty S2');
+    mp_test_execute_sql_file($pdo, mp_test_migration('2026-08-27_westy_failure_outbox.sql'));
+    westy_mysql_check((int)$pdo->query('SELECT (SELECT COUNT(*) FROM westy_provider_health) + (SELECT COUNT(*) FROM westy_failure_outbox)')->fetchColumn() === 0,
+        'migration creates empty health and failure-outbox tables');
 
     $tableNames = $pdo->query("SELECT TABLE_NAME FROM information_schema.TABLES
         WHERE TABLE_SCHEMA=" . $pdo->quote($schema)
@@ -204,10 +190,9 @@ try {
             VALUES(1,'xai','grok-4','westy_chat','failing',0)");
     }), 'database rejects an impossible failing health state');
 
-    $populated = wfo_migration_snapshot($pdo, $schema);
-    westy_mysql_check($populated['recovery_state'] === 'S2' && $populated['schema_ok'] === true
-        && $populated['health_row_count'] === 2 && $populated['outbox_row_count'] === 3,
-        'receipted S2 verifier preserves bounded live health and failure row counts');
+    westy_mysql_check((int)$pdo->query('SELECT COUNT(*) FROM westy_provider_health')->fetchColumn() === 2
+        && (int)$pdo->query('SELECT COUNT(*) FROM westy_failure_outbox')->fetchColumn() === 3,
+        'live health and failure rows stay bounded');
 } catch (Throwable $e) {
     fwrite(STDERR, "Westy failure runtime DB test failed\n");
     $failures++;
