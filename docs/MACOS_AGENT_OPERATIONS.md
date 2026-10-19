@@ -80,6 +80,26 @@ heartbeat/telemetry, verify row 8 stays archived, execute one isolated diagnosti
 retry test, then inspect launchd and the rollback log. No SSH path to the Mac exists, so this evidence cannot
 be inferred from portal HTTP success.
 
+## Publishing a Mac agent release
+
+The hosted installer serves 0.6.0 from `241f569` (amd64 `ed1f6358…`, arm64 `e8f335e3…`), not
+Apple-signed or notarized. Publish with `tools/mac-release/` only after the matching portal release is live:
+
+1. Build from an ordinary clone of the release commit, checked out with LF line endings
+   (`core.autocrlf=false`). Go records the commit only when it finds a `.git` folder, so a `git worktree`
+   (where `.git` is a file) yields binaries that `build-release.sh` refuses as not bound to the commit.
+2. Run `validate-bundle.sh`, then `prepare-stage.sh` and `validate-stage.sh` on the server as root, in a
+   private folder outside the portal root.
+3. Run `publish-stage.sh` while holding the shared deploy lock `/run/lock/8west-deploy.lock`, with backups
+   in `/srv/8west/apps/milepost/deploy-state/backups`, where it keeps the old binaries and config.
+
+**Known gap in the tool.** `release.php render-config` rewrites `config.php` with `var_export`. The live
+file loads `/etc/8west-westy-backend-20261005/milepost-activation.php` with `require`, so the tool's output
+would freeze that file's current values into `config.php`. For 0.6.0 the staged config was the live file
+with only the two `mac_agent` pin lines changed; it evaluated to exactly the tool's output, and both
+`validate-stage.sh` and `publish-stage.sh` accepted it. Fix `render-config` to change only the pin lines
+before the next publish.
+
 ## Signed releases and self-update boundary
 
 `tools/mac-release/apple-sign-notarize.sh` is an optional controlled-Mac signing step. It requires a real
