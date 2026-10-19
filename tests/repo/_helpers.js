@@ -51,6 +51,7 @@ const ACTIVE_DOC_ROOTS = [
   // markdown file that no guard scans fails the coverage self-test in docs_paths.test.js.
   'NEXT.md',
   'docs',
+  'deploy/README.md',
   // Active docs that live outside docs/. Omitting these silently narrowed the guard: it asserted
   // "no active documentation contains a stale path" while never opening these four files.
   // `trackedMarkdown()` + the coverage self-test in docs_paths.test.js now keep this list honest.
