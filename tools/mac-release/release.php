@@ -1,6 +1,7 @@
 <?php
 /** Closed manifest and production-config transition helper for macOS agent 0.6.0 (+ optional Westy Companion). */
 declare(strict_types=1);
+require_once __DIR__ . '/../native-release/config_pins.php';
 
 function fail_release(string $message): never
 {
@@ -157,16 +158,24 @@ function pinned_config(array $base, array $manifest, ?array $companion = null): 
     return $result;
 }
 
-function write_config(string $path, array $config): void
+/** Copies the base config's text with only the mac_agent pins changed, then proves the result. */
+function render_config(string $basePath, string $out, array $values, array $expected): void
 {
-    if (file_exists($path) || is_link($path)) fail_release('staged config output already exists');
-    $parent = dirname($path);
-    if (!is_dir($parent) || is_link($parent)) fail_release('staged config parent is unsafe');
-    $content = "<?php\n/** Generated private release candidate; contains production configuration. */\nreturn "
-        . var_export($config, true) . ";\n";
-    $written = @file_put_contents($path, $content, LOCK_EX);
-    if ($written !== strlen($content)) fail_release('could not write the complete staged config');
-    if (!@chmod($path, 0600)) fail_release('could not make the staged config private');
+    try {
+        $source = @file_get_contents($basePath);
+        if (!is_string($source)) throw new RuntimeException('base config could not be read');
+        mp_config_write_new($out, mp_config_set_values($source, 'mac_agent', $values));
+    } catch (RuntimeException $e) {
+        fail_release($e->getMessage());
+    }
+    $verified = false;
+    register_shutdown_function(static function () use ($out, &$verified): void {
+        if (!$verified) @unlink($out);
+    });
+    if (load_config($out, 'staged config') !== $expected) {
+        fail_release('staged config changes values outside the reviewed mac_agent pins');
+    }
+    $verified = true;
 }
 
 function assert_config_transition(array $base, array $staged, array $manifest, ?array $companion): void
@@ -206,7 +215,10 @@ if ($command === 'render-config') {
     $manifest = load_manifest(rtrim($argv[2], '/\\'), $argv[3]);
     $companion = load_companion(rtrim($argv[2], '/\\'), $argv[3]);
     $base = load_config($argv[4], 'base config');
-    write_config($argv[5], pinned_config($base, $manifest, $companion));
+    $expected = pinned_config($base, $manifest, $companion);
+    $values = ['sha256_amd64' => $expected['mac_agent']['sha256_amd64'], 'sha256_arm64' => $expected['mac_agent']['sha256_arm64']];
+    if ($companion !== null) $values['companion_sha256'] = $expected['mac_agent']['companion_sha256'];
+    render_config($argv[4], $argv[5], $values, $expected);
     exit(0);
 }
 if ($command === 'check-config') {

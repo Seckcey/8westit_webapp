@@ -6,6 +6,7 @@
  * dpkg-deb only for read-only archive metadata inspection.
  */
 declare(strict_types=1);
+require_once __DIR__ . '/../native-release/config_pins.php';
 
 function fail_release(string $message): never
 {
@@ -144,16 +145,24 @@ function enabled_config(array $base, array $manifest): array
     return $result;
 }
 
-function write_config(string $path, array $config): void
+/** Copies the base config's text with only the linux_agent values changed, then proves the result. */
+function render_config(string $basePath, string $out, array $values, array $expected): void
 {
-    if (file_exists($path) || is_link($path)) fail_release('staged config output already exists');
-    $parent = dirname($path);
-    if (!is_dir($parent) || is_link($parent)) fail_release('staged config parent is unsafe');
-    $content = "<?php\n/** Generated private release candidate; contains production configuration. */\nreturn "
-        . var_export($config, true) . ";\n";
-    $written = @file_put_contents($path, $content, LOCK_EX);
-    if ($written !== strlen($content)) fail_release('could not write the complete staged config');
-    @chmod($path, 0600);
+    try {
+        $source = @file_get_contents($basePath);
+        if (!is_string($source)) throw new RuntimeException('base config could not be read');
+        mp_config_write_new($out, mp_config_set_values($source, 'linux_agent', $values));
+    } catch (RuntimeException $e) {
+        fail_release($e->getMessage());
+    }
+    $verified = false;
+    register_shutdown_function(static function () use ($out, &$verified): void {
+        if (!$verified) @unlink($out);
+    });
+    if (load_config($out, 'staged config') !== $expected) {
+        fail_release('staged config changes values outside the reviewed linux_agent pins');
+    }
+    $verified = true;
 }
 
 function assert_config_transition(array $base, array $staged, array $manifest): void
@@ -185,7 +194,12 @@ if ($command === 'render-config') {
     if (count($argv) !== 6) usage();
     $manifest = load_manifest(rtrim($argv[2], '/\\'), $argv[3]);
     $base = load_config($argv[4], 'base config');
-    write_config($argv[5], enabled_config($base, $manifest));
+    $expected = enabled_config($base, $manifest);
+    $values = [];
+    foreach (['enabled', 'package_version', 'source_commit', 'sha256_amd64', 'sha256_arm64'] as $key) {
+        $values[$key] = $expected['linux_agent'][$key];
+    }
+    render_config($argv[4], $argv[5], $values, $expected);
     exit(0);
 }
 if ($command === 'check-config') {

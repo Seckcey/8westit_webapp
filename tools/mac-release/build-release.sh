@@ -16,6 +16,9 @@ OUT="${2:-}"
 [[ ! -e "$OUT" && ! -L "$OUT" ]] || { echo 'mac-release: output path must not already exist' >&2; exit 1; }
 
 cd "$ROOT"
+# Go stamps vcs.revision (checked below) only from a real .git folder, not a worktree's .git file.
+[[ -d "$ROOT/.git" ]] \
+  || { echo 'mac-release: build from an ordinary clone, not a git worktree (Go cannot stamp the source commit there)' >&2; exit 1; }
 [[ "$(git rev-parse HEAD)" == "$SOURCE_COMMIT" ]] \
   || { echo 'mac-release: checkout HEAD is not the reviewed combined release commit' >&2; exit 1; }
 RELEASE_PATHS=(agent-mac tools/mac-release tools/native-release portal/lib/native_update.php)

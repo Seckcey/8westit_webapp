@@ -284,3 +284,46 @@ test('publisher makes packages service-readable, preserves config, and refuses a
     assert.equal(fs.existsSync(path.join(stalePortal, 'installers')), false,
       'stale config refusal must happen before placing either package');
   });
+
+test('config renderer keeps the live file text, so a required settings file is never frozen', (t) => {
+  if (!commandAvailable('php', ['--version'])) return t.skip('PHP CLI unavailable');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'milepost-linux-config-text-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const bundle = path.join(root, 'bundle');
+  fs.mkdirSync(bundle);
+  const payloadA = path.join(bundle, 'milepost-agent-amd64.deb');
+  const payloadB = path.join(bundle, 'milepost-agent-arm64.deb');
+  fs.writeFileSync(payloadA, 'amd64 reviewed package fixture');
+  fs.writeFileSync(payloadB, 'arm64 reviewed package fixture');
+  makeManifest(bundle, [{ arch: 'amd64', file: payloadA }, { arch: 'arm64', file: payloadB }]);
+  const activation = path.join(root, 'activation.php');
+  fs.writeFileSync(activation, "<?php\nreturn ['westy' => ['key' => 'before']];\n");
+  const comment = '// The live config pulls part of its settings from another file; that must stay a require.';
+  const base = path.join(root, 'live-config.php');
+  fs.writeFileSync(base, `<?php
+${comment}
+$activation = require ${JSON.stringify(activation)};
+return [
+  'db' => ['host' => 'private-db', 'pass' => 'fixture'],
+  'westy' => $activation['westy'],
+  'linux_agent' => [
+    'enabled' => false,
+    'package_version' => '0.0.9-1',
+    'sha256_amd64' => '${'a'.repeat(64)}',
+    'sha256_arm64' => '${'b'.repeat(64)}',
+  ],
+];
+`);
+  const staged = path.join(root, 'staged.php');
+  let result = run('php', [path.join(TOOLS, 'release.php'), 'render-config', bundle, COMMIT, base, staged]);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  result = run('php', [path.join(TOOLS, 'release.php'), 'check-config', bundle, COMMIT, base, staged, '-']);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  const stagedText = fs.readFileSync(staged, 'utf8');
+  assert.ok(stagedText.includes(comment) && stagedText.includes(`$activation = require ${JSON.stringify(activation)};`),
+    'the staged config keeps the live file text');
+
+  fs.writeFileSync(activation, "<?php\nreturn ['westy' => ['key' => 'after']];\n");
+  const probe = run('php', ['-r', '$c=include $argv[1];echo $c["westy"]["key"];', staged]);
+  assert.equal(probe.stdout, 'after', 'the staged config still reads the activation file instead of a frozen copy');
+});
