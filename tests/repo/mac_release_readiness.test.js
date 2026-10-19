@@ -401,3 +401,45 @@ test('publisher places the companion zip before the config that pins it',
     const configMove = publish.indexOf('"$tmp_config" "$live_config"');
     assert.ok(companionMove > 0 && configMove > companionMove, 'the companion zip exists before its pin is published');
   });
+
+test('config renderer copies the live file and changes only the pin values', (t) => {
+  if (!commandAvailable('php', ['--version'])) return t.skip('PHP CLI unavailable');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'milepost-mac-config-text-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const bundle = path.join(root, 'bundle');
+  fs.mkdirSync(bundle);
+  for (const arch of ['amd64', 'arm64']) fs.writeFileSync(path.join(bundle, `milepost-agent-${arch}`), `${arch} fixture`);
+  makeManifest(bundle, ['amd64', 'arm64'].map((arch) => ({ arch, file: path.join(bundle, `milepost-agent-${arch}`) })));
+  const activation = path.join(root, 'activation.php');
+  fs.writeFileSync(activation, "<?php\nreturn ['westy' => ['key' => 'before']];\n");
+  const oldA = 'a'.repeat(64);
+  const oldB = 'b'.repeat(64);
+  const text = `<?php
+// The live config pulls part of its settings from another file; that must stay a require.
+$activation = require ${JSON.stringify(activation)};
+return [
+  'db' => ['host' => 'private-db', 'pass' => 'fixture'],
+  'westy' => $activation['westy'],
+  'mac_agent' => [
+    'enabled' => true,
+    'sha256_amd64' => '${oldA}', // set by the release tools
+    'sha256_arm64' => '${oldB}',
+  ],
+];
+`;
+  const base = path.join(root, 'live-config.php');
+  fs.writeFileSync(base, text);
+  const staged = path.join(root, 'staged.php');
+  let result = run('php', [path.join(TOOLS, 'release.php'), 'render-config', bundle, COMMIT, base, staged]);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  const amd = sha256(path.join(bundle, 'milepost-agent-amd64'));
+  const arm = sha256(path.join(bundle, 'milepost-agent-arm64'));
+  assert.equal(fs.readFileSync(staged, 'utf8'), text.replace(oldA, amd).replace(oldB, arm),
+    'only the two pin values may change');
+  result = run('php', [path.join(TOOLS, 'release.php'), 'check-config', bundle, COMMIT, base, staged, '-']);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+
+  fs.writeFileSync(activation, "<?php\nreturn ['westy' => ['key' => 'after']];\n");
+  const probe = run('php', ['-r', '$c=include $argv[1];echo $c["westy"]["key"];', staged]);
+  assert.equal(probe.stdout, 'after', 'the staged config still reads the activation file instead of a frozen copy');
+});
