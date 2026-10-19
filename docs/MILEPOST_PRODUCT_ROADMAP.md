@@ -1,5 +1,26 @@
 # Milepost — Authoritative Product Roadmap
 
+> **October 18, 18:22 Pacific — `241f569` cold-window attempt held and recovered; runtime remains `09e5c2ad`; releases on hold:**
+> Frankie approved releasing main `241f569` (push CI
+> [39176127307](https://github.com/Seckcey/8westit_webapp/actions/runs/39176127307)) through the R2 cold
+> window, plus a separate root-installation gate. The root profile, which still described the host before
+> October 16, was refreshed (SHA-256 `a2b91b7500c6014ff5e61fa127befff96a1e3009f21f69979fb8150b5b285768`; the
+> prior copy is kept root-only), and an accepted current-source undo package for `09e5c2ad` was installed beside
+> the October 16 one (`source-09e5c2ad.tar`, 19,404,800 bytes, `21dd0790…`; all 474 live leaves matched).
+> Artifact: 120,169 bytes, SHA-256 `4725aca13767abc76377bf10cc8aae6761505451e9e6d4e58e1f2b5b9316005b`,
+> 12 changed and 0 deleted. Operation `2ee808849fb2d240142f4ba72283349b` applied the 12 leaves in 43 seconds;
+> the carrier's loopback acceptance (plain HTTP) then received `301` from Milepost's HTTPS redirect. The
+> preselected independent inverse restored all 12 leaves, but its public check received `503` because the
+> inverse does not restart the app's PHP-FPM, so the final receipt is `HOLD` (phase `inverse`, receipt SHA-256
+> `90f9e70d48c3fc51a7893dd0a1850088a498f829c8921a7afcac5b9ca31b335b`). With Frankie's approval, custody was
+> released by owner disposition; `8west-php-milepost.service`, cron and the six timers were started; and the
+> carrier's `/run` drop-ins and active marker were cleared. Verified afterwards: state and all 474 leaves equal
+> `09e5c2ad`, `config.php` unchanged, login `200`, cron and timers running on their own schedules (nothing
+> replayed), and no FastCGI errors after 01:21:45 UTC. Milepost was unavailable from 01:04 to 01:22 UTC; the
+> other sites were in maintenance for about one minute. Frankie is holding the Milepost, Safeharbor and Mac
+> agent 0.6.0 releases until the repository simplification work provides a simpler deploy path. Details and
+> the carrier defects found: [private runtime record](security/PRIVATE_RUNTIME_ISOLATION.md).
+
 > **October 16, 19:07 Pacific — deployed; normal runtime accepted; provider/customer acceptance pending:**
 > ID corrected only the stale existing cleanup User/Group, tmpfiles/fixed-receipt
 > ownership and eleven known onboarding `runuser` role bindings under stock
