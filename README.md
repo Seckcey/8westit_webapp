@@ -25,8 +25,9 @@ This is proprietary commercial software. The repository is private; access and d
 
 For Bitdefender client setup, role permissions, installation and verification, use the [operations runbook](docs/BITDEFENDER_OPERATIONS.md). Current release evidence belongs in the [authoritative roadmap](docs/MILEPOST_PRODUCT_ROADMAP.md).
 
-> **Deploying it? Follow [DEPLOYMENT.md](DEPLOYMENT.md)** — a detailed, step-by-step guide
-> (DNS → relay → portal → agent → remote-in). This README is the architecture overview.
+> **Shipping a portal update? Run `bash deploy/deploy.sh`** — see [deploy/README.md](deploy/README.md).
+> [DEPLOYMENT.md](DEPLOYMENT.md) is the original first-time setup walkthrough (DNS → relay → portal →
+> agent → remote-in). This README is the architecture overview.
 
 ```
    Client PCs                 AWS EC2 (Apache)              Your $5 VPS
