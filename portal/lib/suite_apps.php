@@ -9,8 +9,8 @@
  * WHAT THIS IS. The suite-wide launcher. Its markup, styling and behaviour are the shared w365
  * package (Seckcey/8_west_suite_ui) vendored under public/assets/w365/ — the same bar and drawer
  * every 8 West IT 365 app renders — and the PRODUCT REGISTRY is the package's w365-products.json,
- * generated from 8 West ID's canonical app/config/products.php, versioned with the package and
- * pinned by tests/repo/w365_vendored.test.js. Milepost is a CONSUMER of that registry, never its
+ * generated from 8 West ID's canonical app/config/products.php and versioned with the package.
+ * Milepost is a CONSUMER of that registry, never its
  * owner: the earlier hand-copied registry that lived in this file had already drifted (it lacked
  * Logbook and pointed two products at retired entry URLs), which is exactly why it is gone.
  *
@@ -36,7 +36,7 @@ declare(strict_types=1);
  * The product registry: key => presentation, read from the vendored w365-products.json.
  *
  * Closed-world and fail-closed: a missing or malformed file yields an EMPTY registry (the drawer
- * then honestly shows no apps; the vendoring guard test fails the build before that can ship), a
+ * then honestly shows no apps), a
  * product with a non-https entry URL or a key that is not a durable claim key is dropped, and the
  * mark is reduced to a bare same-origin FILE NAME so a registry entry can never aim the browser at
  * another host (the CSP is img-src 'self').

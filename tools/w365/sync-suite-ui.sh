@@ -6,8 +6,8 @@
 #
 # Without --from, the release asset w365-<tag>.zip is downloaded from the GitHub Release of
 # Seckcey/8_west_suite_ui (needs `gh` signed in). With --from, the files are copied from a local
-# checkout of the package repo — for trying an unreleased build; the guard test in the consumer
-# still pins the manifest hash, so an unreleased copy cannot merge by accident.
+# checkout of the package repo — for trying an unreleased build locally. Vendor a released tag
+# before merging.
 #
 # Every file is verified against w365-manifest.json before the destination is replaced, and the
 # replacement is atomic (a sibling temp dir is moved into place). Fails closed on any mismatch.
@@ -75,4 +75,4 @@ if [[ -d "$DEST" ]]; then rm -rf "$DEST.previous"; mv "$DEST" "$DEST.previous"; 
 mv "$staged" "$DEST"
 rm -rf "$DEST.previous"
 echo "vendored w365 $VERSION into $DEST"
-echo "manifest sha256: $(sha256_of "$DEST/w365-manifest.json")  (pin this in the consumer guard test)"
+echo "manifest sha256: $(sha256_of "$DEST/w365-manifest.json")"

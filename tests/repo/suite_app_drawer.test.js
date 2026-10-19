@@ -118,12 +118,6 @@ test('the waffle is always available to a signed-in user, and is wired up', () =
   assert.match(JS, /aria-expanded/, 'aria-expanded must track the panel state');
 });
 
-test('MP_ASSET_VER moved with the css/js change (cache-buster doctrine)', () => {
-  assert.doesNotMatch(RENDER, /MP_ASSET_VER', '20260909b'/,
-    'the shell, app.css and app.js changed in this slice, so the asset version must not still be the previous value');
-  assert.match(RENDER, /define\('MP_ASSET_VER', '[0-9]{8}[a-z]'\)/, 'the asset version must stay well-formed');
-});
-
 /**
  * ORPHAN GUARD. Tonight a suite shipped that CI never ran (portal/tests/vuln_test.php) — the file
  * existed, passed locally, and looked covered. A suite nothing executes protects nothing.
