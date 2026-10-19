@@ -3,10 +3,10 @@
 **Status (2026-10-19): merged to `main` as `43b502d`
 ([PR #728](https://github.com/Seckcey/8westit_webapp/pull/728)) after green CI; the portal side is live at
 `241f569`, and Mac agent 0.6.0 is published through the hosted installer by
-[`tools/mac-release/`](../tools/mac-release/) (not Apple-signed or notarized). Westy Companion is not
-published, Macs already on 0.5.0 are not moved, and nothing is verified on a physical Mac yet.** No
-database migration is added. Frankie approved 0.6.0 for all clients on 2026-10-18; moving existing Macs
-through the self-update catalog is a separate step.
+[`tools/mac-release/`](../tools/mac-release/) (not Apple-signed or notarized). The self-update list offers
+0.6.0, and the pilot Mac (device 21) updated itself to 0.6.0 on 2026-10-19. Westy Companion is not
+published, device 9 (agent 0.2.4) needs a local reinstall, and the M2 flows are not yet verified on a
+physical Mac.** No database migration is added. Frankie approved 0.6.0 for all clients on 2026-10-18.
 
 M2 builds on the [M1 readiness contract](MACOS_REMOTE_READINESS_M1.md). M1's boundary is unchanged:
 the agent reports enum-only facts, the portal derives the decision at the point of use, and Milepost
@@ -91,5 +91,5 @@ to the Mac and leave RustDesk open*). Codes come from closed allowlists; no endp
 
 - Physical-Mac lab evidence (Apple silicon and Intel, current and previous macOS, user switching, lock,
   logout, reboot, permission revocation and network failure) for the managed password and attended flow.
-- Publishing Westy Companion, and moving Macs already on 0.5.0 to 0.6.0.
+- Publishing Westy Companion, and reinstalling device 9 (agent 0.2.4) locally.
 - RustDesk 1.4.8 behavior is taken from its source; it must be confirmed on a real Mac before rollout.
