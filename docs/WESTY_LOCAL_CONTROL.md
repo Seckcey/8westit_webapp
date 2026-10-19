@@ -18,8 +18,7 @@ This correction requires no database migration or native installer update.
 The normal and exact live-base candidates each passed 170 checks against a
 disposable MySQL database, including 28 new admission, delivery and history
 preservation cases. This is source validation; the supported live admin path
-still needs verification after its separate backend deployment. See
-[the recovery and release record](WESTY_DESKTOP_RECOVERY_2026_10_09.md).
+still needs verification after its separate backend deployment.
 
 ## Reviewed 1.26.14 lifecycle and inventory candidate
 
@@ -38,7 +37,7 @@ Normal GitHub CI remains separate. The five affected Windows checks passed on th
 reviewed lifecycle source: clean builds, 323 portable assertions, 50 window
 assertions and 42 production callback/serialization assertions without injected
 OS input. These checks do not establish installed browser or Notepad acceptance.
-See [the exact source review](WESTY_NATIVE_REVIEW_1_26_14.md). The frozen versions
+The frozen versions
 are Agent **1.26.14**, Companion **0.1.10** and MSI **1.26.14.0**. The private
 packet, paired deployment, signing and laptop acceptance remain separate stages.
 
@@ -126,8 +125,7 @@ and read-only MSI version without running it. Frankie owns
 installation and all live post-release testing; no successful browser/Notepad,
 Stop or physical acceptance is inferred from build, signing or staging evidence.
 The accepted backup remains sufficient, and historical job 4446 and unknown
-operations are preserved. Exact runtime, readiness, package and delivery evidence
-is in [the private release record](WESTY_PRIVATE_GENERAL_ACCEPTANCE.md).
+operations are preserved.
 
 ## Historical 1.26.10 connection repair after 1.26.9 owner testing
 
@@ -139,8 +137,7 @@ and the Companion later disconnected without an owner action. The source repair 
 are paired with
 [Safeharbor PR #185](https://github.com/Seckcey/8_west_helpdesk/pull/185).
 That private package targets Agent **1.26.10**, MSI **1.26.10.0** and
-Companion **0.1.6**. It was subsequently signed and staged; its historical
-delivery is recorded in [the private release record](WESTY_PRIVATE_GENERAL_ACCEPTANCE.md).
+Companion **0.1.6**. It was subsequently signed and staged.
 Signing and staging do not establish physical laptop acceptance.
 
 A fresh native/customer request could call `desktop_actor_matches` without

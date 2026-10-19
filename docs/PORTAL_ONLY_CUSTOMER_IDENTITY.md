@@ -6,8 +6,8 @@ mode. It does not create an owner account, send email, activate reports or creat
 Production coverage still requires reviewed ID projection, lifecycle admission and Safeharbor
 binding evidence for each immutable customer UUID.
 
-The [producer release record](PORTAL_ONLY_MILEPOST_RELEASE_2026_10_03.md) documents
-the verified October 3 migration/source deployment and restored customer writers.
+The producer release completed
+its verified October 3 migration/source deployment and restored customer writers.
 Its six-customer activation phase remains separate from release completion.
 
 Use `portal/cron/managed_customer_operator.php upgrade-identity` with the existing exact

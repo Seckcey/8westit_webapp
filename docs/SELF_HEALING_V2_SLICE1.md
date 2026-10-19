@@ -8,8 +8,7 @@ foreign-tenant job. Frankie then authorized direct pre-launch activation: each a
 Built-in scripts and one global production-signal policy. Production feedback showed that stopped
 Manual/Trigger Start services are not valid outage signals: BITS and Windows Update monitoring and
 automations were contained on 2026-08-24. Each tenant now has four enabled rules covering three guarded
-repairs. See the [`canary record`](deployment/SELF_HEALING_V2_FRANKIE_CANARY_2026_08_22.md) and
-[`production activation record`](deployment/SELF_HEALING_V2_PRODUCTION_ACTIVATION_2026_08_22.md).
+repairs.
 
 ## What Slice 1 adds
 
@@ -137,10 +136,6 @@ code later deployed at `17b8fadf7eb1f468b7e9760aa32a488c36686b3e` through run `3
 zero-delta post-audit `32556536097`. On
 2026-08-22 the passive verifier was installed every minute, the event runner was corrected from every 24
 minutes to every minute, and the bounded Frankie success canary produced one retained `healed` outcome.
-Foundation evidence is in the
-[`database-foundation production record`](deployment/SELF_HEALING_SCRIPT_LIBRARY_DB_FOUNDATION_2026_08_21.md);
-runtime evidence is in the
-[`Frankie canary record`](deployment/SELF_HEALING_V2_FRANKIE_CANARY_2026_08_22.md).
 
 ## Separate gates after Slice 1
 

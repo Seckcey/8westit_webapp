@@ -22,7 +22,7 @@ schema and code) and what Mission Control reads (proven from Mission Control's o
 
 ## 1. Governing decisions (SUPPLIED EVIDENCE)
 
-From [`../MISSION_CONTROL_MILEPOST_IDENTITY_ARCHITECTURE.md`](../MISSION_CONTROL_MILEPOST_IDENTITY_ARCHITECTURE.md)
+From `../MISSION_CONTROL_MILEPOST_IDENTITY_ARCHITECTURE.md`
 (APPROVED, Option C, 2026-07-07, Frankie + Mary):
 
 - **Milepost is the system of record for devices/endpoints.** Mission Control holds only a reference/summary,

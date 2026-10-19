@@ -75,7 +75,7 @@ The separate `apply_customer_device_access_migration.php` operator now supplies
 an exact reviewed-plan, durable-receipt application and read-only verification
 path for the new payload. Its catalog also checks the existing workspace and
 customer-subject-access operation schema and immutable receipt trigger. See
-[the source manifest, protected procedure and rollback boundary](EMPLOYEE_DEVICE_ACCESS_RELEASE.md).
+the source manifest, protected procedure and rollback boundary.
 Its live application and verification remain a **release gate**. This source
 assignment does not authorize live DDL or rewrite historical migration pins.
 Runtime privileges need SELECT/INSERT/UPDATE on `customer_device_access`; the

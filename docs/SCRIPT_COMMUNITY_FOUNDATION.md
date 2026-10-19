@@ -5,9 +5,7 @@ The complete community application chain merged through `2470415280e8eda2638d62c
 portal release `17b8fadf7eb1f468b7e9760aa32a488c36686b3e`, including reviewed publish, owner withdrawal, and
 confirmed private-copy upgrade. Publish, import, and confirmed upgrade each retain an independent literal-true
 gate and all three were activated on 2026-08-22. Withdrawal deliberately has no release gate. The Community
-shelf starts at zero real publications/imports; no synthetic share was created.** See the historical
-[`2026-08-21 resume handoff`](SCRIPT_COMMUNITY_RESUME_HANDOFF_2026_08_21.md) and the current
-[`production activation record`](deployment/SELF_HEALING_V2_PRODUCTION_ACTIVATION_2026_08_22.md).
+shelf starts at zero real publications/imports; no synthetic share was created.**
 
 This slice builds the storage, pure decision contracts, and closed database-backed adapter needed for
 tenant-to-tenant script sharing. `public/script_library.php` remains an admin-only, GET-only review page

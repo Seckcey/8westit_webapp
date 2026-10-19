@@ -5,10 +5,10 @@ rotation is complete and verified.** Outcome appended at the end (§6-outcome). 
 cleared when the founder identified the RT host from hosting records (Linode `173.255.206.232`,
 separate from Mission Control's `45.33.125.99`). This document remains the standing procedure for any
 future rotation. It de-risks prerequisite **P3**
-of [`../V1_0_RELEASE_BOUNDARY_PROPOSAL.md`](../V1_0_RELEASE_BOUNDARY_PROPOSAL.md).
+of `../V1_0_RELEASE_BOUNDARY_PROPOSAL.md`.
 
 Context: the 2026-07 public-backup exposure
-([`INCIDENT_2026_07_PUBLIC_BACKUP_EXPOSURE.md`](INCIDENT_2026_07_PUBLIC_BACKUP_EXPOSURE.md))
+(`INCIDENT_2026_07_PUBLIC_BACKUP_EXPOSURE.md`)
 compromised `service_secret` — the symmetric HMAC secret guarding the portal's `/api/svc/*`
 endpoints, including job creation (remote command execution). It is the only remotely exploitable
 compromised secret and remains **NOT ROTATED**.

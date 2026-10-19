@@ -6,13 +6,9 @@ are accepted, including RPM-STEPH. The admin/tech authorization amendment is mer
 and verified; exact CI, deployment and post-release evidence is recorded below.
 The [roadmap](MILEPOST_PRODUCT_ROADMAP.md) is the authority for the current production revision.
 The selected-client dashboard's updated source/freshness/attention presentation shipped with the
-[September 25 Milepost release](deployment/UNIFI_ACCOUNT_SITES_RELEASE_2026_09_25.md).
+September 25 Milepost release.
 Signed-in product, directory and RPM client views rendered; RPM's provider detail status remained
 unknown, so this UI acceptance does not establish new endpoint protection.
-
-The September 22 [client/package creation contract](ATTENTION_AND_BITDEFENDER_CREATION.md)
-records the new creation controls and their release status. The [API capability inventory](BITDEFENDER_API_CAPABILITIES_2026-09-22.md)
-separates this slice from the remaining documented GravityZone API capabilities.
 
 ## Supported operations and permissions
 
@@ -131,7 +127,7 @@ RPM-STEPH, tenant `8west`, RPM client 1, agent 7: receipt 6 / job 4353 reached `
 **2026-09-14 04:30:04 UTC**. The exact **RPM - 8 West IT** company and **RPM - Windows Workstation -
 Secure Plus** package were verified. BEST 8.26.9.664 was licensed, product/signatures current,
 AV/EDR enabled and the MDR recommended workstation policy applied. GravityZone independently
-showed **Active — MDR Foundations for MSP**. See the [endpoint record](deployment/RPM_STEPH_BITDEFENDER_2026_09_14.md).
+showed **Active — MDR Foundations for MSP**.
 This evidence does not certify CMMC/NIST compliance or test SOC incident response.
 
 Incident retrieval/Event Push reporting, policy/package/license editing in Milepost, uninstall,
@@ -212,5 +208,4 @@ pre-release baseline. After the protected release, signed-in Chrome desktop and 
 confirmed RPM's new missing-report warning and labelled computer rows, without horizontal
 page overflow or captured application console errors. The earlier rejected synthetic preview
 was not retried. The release changes no licensing, provider configuration, company
-assignments, installation permissions or endpoint jobs. Exact release and acceptance evidence
-is in the [September 25 release record](deployment/UNIFI_ACCOUNT_SITES_RELEASE_2026_09_25.md).
+assignments, installation permissions or endpoint jobs.

@@ -4,7 +4,7 @@ Current role rules and operational closeout: [Bitdefender operations](BITDEFENDE
 
 September 14, 2026 UTC. Source implementation and the exact production activation packet below
 are approved and deployed. The subsequently authorized RPM-STEPH installation succeeded with fresh
-provider evidence at 04:30:04 UTC; see the [endpoint acceptance](deployment/RPM_STEPH_BITDEFENDER_2026_09_14.md).
+provider evidence at 04:30:04 UTC.
 Any further endpoint installation remains separately scoped. The historical activation evidence
 below precedes the RPM installation and must be read with that later acceptance.
 
@@ -239,5 +239,4 @@ flow submitted only RPM-STEPH, receipt 6 / job 4353. Customer claim, private-lin
 provider reconciliation completed; the receipt **succeeded at 04:30:04 UTC**. BEST 8.26.9.664 is
 licensed, product/signatures current, AV/EDR enabled, and the MDR recommended workstation policy
 applied. GravityZone independently lists MDR Foundations active. No SOC response or compliance
-certification is inferred. The previous company conflict and guarded installation evidence are in the
-[RPM-STEPH record](deployment/RPM_STEPH_BITDEFENDER_2026_09_14.md).
+certification is inferred.

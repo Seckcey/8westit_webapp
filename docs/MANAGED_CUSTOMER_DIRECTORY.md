@@ -350,7 +350,7 @@ clients, and zero outbox events. That remains the historical pre-canary foundati
 shipped the hardened producer, and PR #410 added tenant-wide routing. The current production activation and
 bounded canary evidence are recorded at the top of this document. Logbook activation is not claimed here.
 
-See [`deployment/MANAGED_CUSTOMER_OUTBOX_DB_FOUNDATION_2026_08_26.md`](deployment/MANAGED_CUSTOMER_OUTBOX_DB_FOUNDATION_2026_08_26.md)
+See `deployment/MANAGED_CUSTOMER_OUTBOX_DB_FOUNDATION_2026_08_26.md`
 for the protected migration states, evidence requirements, and backup/restore boundary.
 
 

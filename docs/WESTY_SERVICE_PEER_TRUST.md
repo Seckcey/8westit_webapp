@@ -193,7 +193,7 @@ pipe responses, pairing capabilities, agent tokens or protected configuration.
 
 Then perform the genuine user sign-in, association, originating-surface replies,
 Stop/reconnect and no-replay checks in the
-[companion acceptance guide](WESTY_COMPANION_LAUNCH.md). The installed 1.26.2
+companion acceptance guide. The installed 1.26.2
 laptop remains unchanged by this implementation task.
 
 ## Windows API references

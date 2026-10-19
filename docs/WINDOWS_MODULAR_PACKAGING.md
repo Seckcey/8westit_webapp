@@ -5,9 +5,9 @@ Westy Companion and included execution runtime. It does not publish a release or
 selection, enrollment ownership, paid entitlements, customer identity, or runtime control policy.
 
 **Current published checkpoint (October 11, 2026 Pacific):** the
-[normal 1.26.21 release receipt](deployment/NORMAL_WINDOWS_12621_RELEASE_2026_10_11.md)
-records frozen native source `ede94f2`, Agent 1.26.21 / Companion 0.1.17, normal signing
-`38183099769`, catalog `0ef6610…`, configuration `e4060b9…` and publication at 17:14:07 Pacific.
+normal 1.26.21 release was published at 17:14:07 Pacific with frozen native source `ede94f2`,
+Agent 1.26.21 / Companion 0.1.17, normal signing `38183099769`, catalog `0ef6610…` and
+configuration `e4060b9…`.
 The serving check passed at 17:14:37. Portal runtime `40473617` and real-time `2b71fb0` remain
 unchanged; fleet-wide rollout remains disabled. Both real customer delivery paths remain unperformed.
 Frankie's browser/Notepad failures predate publication; no 1.26.21 installation was observed.
@@ -15,13 +15,13 @@ Finish this release and stop; no further Cua diagnosis, implementation or retest
 Later documentation commits do not change the frozen native identity.
 
 **Historical published checkpoint (October 11, 2026 Pacific):** the
-[normal 1.26.20 receipt](deployment/NORMAL_WINDOWS_12620_RELEASE_2026_10_11.md) retains source
+normal 1.26.20 release retains source
 `2b71fb0`, Agent 1.26.20 / Companion 0.1.16 and its original publication/acceptance evidence.
 The published 1.26.21 package retains Cua 0.34.0 and executor 0.160.1; physical acceptance remains open.
 
 **Historical published checkpoint (October 10, 2026 Pacific):** the
-[normal 1.26.19 release receipt](deployment/NORMAL_WINDOWS_12619_RELEASE_2026_10_10.md)
-records final source `b2c3009`, signed catalog/media, actual publication and serving verification.
+normal 1.26.19 release
+has final source `b2c3009`, signed catalog/media, actual publication and serving verification.
 Fleet-wide rollout remains disabled for the temporary Frankie test phase. Both real customer paths
 still need Frankie-initiated acceptance; the unsigned measurements below are historical engineering evidence.
 

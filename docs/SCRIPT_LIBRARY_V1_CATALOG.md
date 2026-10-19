@@ -16,9 +16,7 @@ canonical 47th entry to import. Both active tenants now own all 47 Built-in entr
 still runs no script and creates no approval or enablement. Following the 2026-08-24 production-signal
 correction, four rules per tenant covering three repair scripts remain separately approved and enabled;
 the BITS and Windows Update entries remain manual. Community
-publish/import/upgrade gates are live, while the Community shelf starts at zero real publications. See the
-[`canary record`](deployment/SELF_HEALING_V2_FRANKIE_CANARY_2026_08_22.md) and
-[`production activation record`](deployment/SELF_HEALING_V2_PRODUCTION_ACTIVATION_2026_08_22.md).
+publish/import/upgrade gates are live, while the Community shelf starts at zero real publications.
 
 ## What this is
 
@@ -152,8 +150,7 @@ An imported script is inert library content:
 These fields still identify imports from the **built-in, code-reviewed catalog**. The separate dark-deployed
 community foundation defines immutable publication snapshots, source-tenant attribution, withdrawal, and
 the provenance required on a community copy; see
-[`SCRIPT_COMMUNITY_FOUNDATION.md`](SCRIPT_COMMUNITY_FOUNDATION.md) and the canonical
-[`resume handoff`](SCRIPT_COMMUNITY_RESUME_HANDOFF_2026_08_21.md). The catalog-provenance, community-foundation,
+[`SCRIPT_COMMUNITY_FOUNDATION.md`](SCRIPT_COMMUNITY_FOUNDATION.md). The catalog-provenance, community-foundation,
 and Mine-index migrations are now applied with exact production receipts; they inserted or backfilled no
 feature data. The feature portal is dark-deployed: its admin-only GET review page and separate import-only
 POST action are present in production with the wider Community application chain, while import remains behind the literal-true, default-off

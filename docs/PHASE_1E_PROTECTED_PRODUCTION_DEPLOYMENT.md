@@ -1,6 +1,6 @@
 # Phase 1E — Protected GitHub Production Deployment
 
-The [October 9 migration-tooling corrections](deployment/MIGRATION_TOOLING_2026_10_09.md)
+The October 9 migration-tooling corrections
 describe generated-expression certification and the older jobs-ENUM applier's
 pre-ALTER compatibility check. They do not apply a migration; the unchanged shell
 wrapper's before-backup behavior remains a separate open item.
@@ -72,7 +72,7 @@ fleet release.
 
 > **Standing safe-deployment authorization (Frankie, 2026-09-09).** The assistant may merge and
 > dispatch safe releases within the requested scope without another approval prompt, following
-> the [current workflow rules](../CLAUDE.md#workflow-and-approval-gates). Required tests and exact-main
+> the [current workflow rules](../CLAUDE.md). Required tests and exact-main
 > CI, live host/revision verification, the read-only audit, backup/rollback, protected deployment
 > and acceptance remain mandatory. High-risk exceptions still need explicit approval. This changes
 > the conversational approval rule, not the workflow triggers or technical deployment protections.
@@ -84,7 +84,7 @@ fleet release.
 > receiver is installed, EC2 adoption is complete, and protected audit/deploy runs now maintain the accepted
 > production baseline recorded below.** This document's design, gates, and invariants are unchanged by the move;
 > the HostGator specifics below are **historical**. See
-> [`PHASE_1E2_EC2_REBASELINE_AND_DEPLOY_RETARGET.md`](PHASE_1E2_EC2_REBASELINE_AND_DEPLOY_RETARGET.md) for the
+> `PHASE_1E2_EC2_REBASELINE_AND_DEPLOY_RETARGET.md` for the
 > EC2 design, paths, adopt procedure, and Prompt-2 plan.
 
 **Status: IMPLEMENTED, CONFIGURED, and used for controlled production deployments on EC2.** The GitHub
@@ -232,7 +232,7 @@ below are retained as historical evidence:
 > on attempt 1; protected pre-audit `36121256179`, additive account-sites migration and
 > deployment `36121401928`, and zero-delta post-audit `36121612447` passed. The prior
 > production revision was `144ee6666a936eb1a88459ba3ef7b5eff495fcd0`.
-> [Release and rollback evidence](deployment/UNIFI_ACCOUNT_SITES_RELEASE_2026_09_25.md).
+> Release and rollback evidence.
 > **Next `expected_current_sha=1cb227bfe009abbb4dbbb3613d52ccdd5c50d9f3`**, after fresh verification.
 >
 > Historical Linux command release: `ccc8f72c1372afb0607b9a3b992912cfd52371a1`
@@ -243,11 +243,11 @@ below are retained as historical evidence:
 > preserved agent 17's identity and returned exit 0 after authenticated restart/helper reload.
 > The temporary repair override is retired; packaged helper startup is verified without drop-ins.
 > Mac files and trust are preserved. No migration ran; only Linux release/installer configuration changed.
-> [Release and recovery evidence](deployment/LINUX_COMMAND_CAPABILITY_FIX_2026_09_24.md).
+> Release and recovery evidence.
 >
 > The previous helper/trend release `b5f429e5ca7b9b7f88401f21283801c001d49520` (PR #535),
 > exact-main CI `36003837093`, pre-audit `36004850277`, deployment `36004975502` and post-audit
-> `36005121775` are historical. [Prior evidence](deployment/LINUX_HELPER_STARTUP_FIX_2026_09_24.md).
+> `36005121775` are historical. Prior evidence.
 >
 > **Previous accepted production — historical:**
 > `0b73c9e33008b7a5f1bb3b84c404ed9ff7efcc1d` was live as of September 24, 12:48 UTC (PR #536),
@@ -256,7 +256,7 @@ below are retained as historical evidence:
 > post-audit `36001509928` passed. The initial PR #533 release was
 > `38c736ee759b26f493dc95d79b7361bee8d7a87d` (deployment `35999592502`). Neither release changed
 > configuration or ran a migration. Signed-in customer/setup reads passed; new repair flags remain off.
-> [Release evidence, operational limits and recovery](CUSTOMER_OPERATIONS_2026_09_24.md).
+> Release evidence, operational limits and recovery.
 >
 > **Previous accepted production — historical:**
 > `951983db7d392d3f54dc587b6553aa9da2adfd56` was deployed on September 24, 11:44 UTC (PR #532).
@@ -266,20 +266,20 @@ below are retained as historical evidence:
 > identity verified all four Ed25519 manifests. Native scope is exactly tenant 1/client 2.
 > The first Linux/Mac local upgrades, installed operations/recovery, fresh signed-in browser checks,
 > and Android provider/device acceptance remain pending.
-> [Release, installation, acceptance limits and recovery](deployment/NATIVE_DEVICE_OPERATIONS_2026_09_24.md).
+> Release, installation, acceptance limits and recovery.
 >
 > **Previous accepted production — historical:**
 > `a38f1d80e5e2ea4260eb3a285d6eafa24d6378d7` was deployed on September 24 UTC (PR #529). Exact-main CI
 > `35964248344`, pre-audit `35964917206`, protected migration/deployment `35965099075`, and post-audit
 > `35965694105` passed. Linux delivery is enabled with both pinned packages; Mac 0.4.0 artifacts are published.
 > Android's exact schema and Google credential authentication passed; enterprise/device acceptance is pending.
-> [Release, acceptance limits and recovery](deployment/DEVICE_AGENTS_RELEASE_2026_09_24.md).
+> Release, acceptance limits and recovery.
 >
 > **Previous accepted production — historical:**
 > `a06988d38871442f3633d0d7cd90ff9d6c72f7d3` was deployed on September 24 UTC (PR #525). Exact-main CI
 > `35952560862`, protected audit `35952986068` and deployment `35953079351` passed.
 > Managed clients and per-MSP integrations remain enabled.
-> [Acceptance and recovery](../docs/SUITE_INTEGRATION_ACTIVATION_2026_09_23.md).
+> Acceptance and recovery.
 >
 > **Previous accepted production — historical:**
 > `d774a4e2e7d68557c4a8ba112983a68dae032b43` is live as of 2026-09-23 UTC (PRs #517 and #518).
@@ -287,7 +287,7 @@ below are retained as historical evidence:
 > and post-audit `35834588751` passed. The additive Ignore ledger is exact, and the release adds
 > Ignore/Restore, Bitdefender customer/package creation and atomic client/setup-key deletion.
 > Frankie owns hands-on acceptance; no live test company/package, Ignore decision or client deletion ran.
-> [Release and rollback evidence](deployment/ATTENTION_BITDEFENDER_CREATION_RELEASE_2026_09_23.md).
+> Release and rollback evidence.
 > The former expected revision `d774a4e2e7d68557c4a8ba112983a68dae032b43` is superseded by the current marker above.
 >
 > The prior `4fc7212fa0782228fdd910c9f2b8724c943effb2` Central foundation is historical.
@@ -295,11 +295,11 @@ below are retained as historical evidence:
 > Exact-main CI `35674713077`, pre-audit `35676177161` and protected deployment
 > `35676767037` passed. Live Anthropic federation returned a structured READY;
 > no migration or endpoint action ran. Signed-in acceptance awaits fresh MFA.
-> [Release and rollback evidence](anthropic-federation-release-2026-09-22.md).
+> Release and rollback evidence.
 >
 > Historical internal pilot: `f17c5b0dd23dcde6c28d6f3b2b12081fdfdb5c04`, PR #505, CI `34822947967`,
 > pre-audit `34830011796`, deploy `34830200158`, final audit `34831690179`.
-> Its [original record](WESTY_INTERNAL_PILOT_RELEASE_2026_09_14.md) remains historical.
+> Its original record remains historical.
 >
 > The prior `db272dde6bc2009613469660f49b732db2ffd67e` is historical
 > (admin/tech Bitdefender operational closeout, PR #503). Its exact-main CI `34810464984`,
@@ -313,16 +313,16 @@ below are retained as historical evidence:
 > The prior mapping/report release `144acd2a25daf33f0862921ec4d5fe6f9d0cbf3e` is historical:
 > exact-main CI `34807341950`, pre-audit `34807495753`, deploy `34807562435`, post-audit
 > `34807618432`. Its original backup and acceptance remain in
-> [mapping acceptance](BITDEFENDER_CLIENT_MAPPING_UX.md).
+> mapping acceptance.
 >
 > The initial mapping release `b6d16890b2eee52aa429cfa59be7337a524fbc32` and earlier client installation
 > portal `13be3e172ce85a892cf19f5132707792b4d79d35` are historical. Their production workflows and
-> backups remain in [mapping acceptance](BITDEFENDER_CLIENT_MAPPING_UX.md) and
+> backups remain in mapping acceptance and
 > [client deployment](BITDEFENDER_CUSTOMER_DEPLOYMENT.md).
 >
 > The preceding client connection pilot `be4cd7170f361903afc8e454bda053b465744af9` and workspace
 > release `c9278787c83aeb584a52b8bef9089a382e2b2ea6` are historical; their acceptance remains in
-> [client connections](BITDEFENDER_CLIENT_CONNECTIONS.md) and [workspace implementation](BITDEFENDER_WORKSPACE_IMPLEMENTATION.md).
+> client connections and workspace implementation.
 >
 > **Earlier accepted production, historical:** `f328e20c6a698e619f6b062eec10f71c81b128b9` was accepted on 2026-09-13 UTC
 > (8 West ID identity release, PR #489: protected audit `34762877593` `AUDIT OK` against the previous
@@ -350,7 +350,7 @@ below are retained as historical evidence:
 > (`1e688acc09065f498fa3b5de63bd80c438185379`) — after the migrate-only run `34731186096` applied
 > `bitdefender_deployments`. Later merges to `main` (agent 1.25.1/1.25.2, guards, docs) changed no
 > deployable file. See the
-> [Phase 2D record](PHASE_6_1F_BITDEFENDER_PHASE_2D_DEPLOYMENT.md).
+> Phase 2D record.
 >
 > **Previous accepted production, now historical:** `63abc90240156bdc5e6684f64eb139d6f7dbdc52`
 > (Home recent-endpoint release, deployment `34410420730`, 2026-09-09).
@@ -361,7 +361,7 @@ below are retained as historical evidence:
 > passed. The preceding approved workflow migration/application release
 > `ba4d9c4bc082db8a749a57abb58d9d3da1442f43` passed `34174528232`; its migration
 > is applied, with new automation gates still off. That phone correction
-> changed two files with no further migration. See [release evidence](WESTY_PRODUCTION_RELEASE_2026_09_08.md).
+> changed two files with no further migration. See release evidence.
 >
 > **Previous branding release, now historical.**
 > `ce25e36c011d4f404171e1dc3f05122f34c73960` was accepted on 2026-09-07.
@@ -369,7 +369,7 @@ below are retained as historical evidence:
 > `migration=none`. Signed-in desktop/phone acceptance verified cursive branding,
 > visible suite drawer artwork and refreshed cache versions. Backup:
 > `/srv/8west/apps/milepost/deploy-state/backups/milepost-backup-20260907T064214Z-ce25e36c011d4f404171e1dc3f05122f34c73960.2CppXb`.
-> See [branding release evidence](branding-refresh-2026-09-07.md).
+> See branding release evidence.
 >
 > **Prior accepted production, now historical.**
 > `993ffa71899ab520918ce195970bb81c31057d8e` was accepted on 2026-09-05.
@@ -381,7 +381,7 @@ below are retained as historical evidence:
 > the genuine Lifestyle count zero, replay 401 and unknown-customer 404. Backup:
 > `/srv/8west/apps/milepost/deploy-state/backups/milepost-backup-20260905T073425Z-993ffa71899ab520918ce195970bb81c31057d8e.FFtKaO`.
 > Documentation-only main `43f7c25` was that post-audit target; the runtime baseline then remained
-> `993ffa7`. Historical evidence: [billing source release](deployment/COASTMARK_BILLING_SOURCE_RELEASE_2026_09_05.md).
+> `993ffa7`. Historical evidence: billing source release.
 >
 > Earlier accepted production, now historical: `1b62e3e4bfceeb4fa269274fe3cdc260083de64a`.
 > PR #453 released the guided staff experience. Exact-main CI `33947780254`, protected audit
@@ -391,7 +391,7 @@ below are retained as historical evidence:
 > desktop and 390px acceptance covered the staff pages, existing client setup and report,
 > and Security detail without creating records or running endpoint/provider actions. Backup:
 > `/srv/8west/apps/milepost/deploy-state/backups/milepost-backup-20260905T054928Z-1b62e3e4bfceeb4fa269274fe3cdc260083de64a.2HauR1`.
-> Full evidence: [guided experience release](deployment/MILEPOST_GUIDED_EXPERIENCE_RELEASE_2026_09_05.md).
+> Full evidence: guided experience release.
 >
 > Earlier accepted production, now historical: `39b2acadedb0ceecc18f69a57196388edc65e915`.
 > PR #450 added installer signing-policy drift detection, specific verification failure stages,
@@ -401,7 +401,7 @@ below are retained as historical evidence:
 > `/srv/8west/apps/milepost/deploy-state/backups/milepost-backup-20260905T044852Z-39b2acadedb0ceecc18f69a57196388edc65e915.UfoLiB`.
 > All four deployed files were hash-verified against the merge commit; the live drift check passed.
 > The separately approved one-field certificate correction and successful Trueskil enrollment are
-> recorded in [the incident closeout](deployment/INSTALLER_SIGNING_POLICY_REPAIR_2026_09_05.md).
+> recorded in the incident closeout.
 >
 > Earlier accepted production, now historical: `e58af585f3bdf201526af894c931635abb910b2b`.
 > PR #447 added Westy diagnostics follow-up Q&A on closed sessions (answers-only; the provider
@@ -505,7 +505,7 @@ below are retained as historical evidence:
 > not change. The audited source target was `9baf068a4fefa6368447d2b7223d71bc066cad8a`; at that historical
 > checkpoint portal bytes were still pending separate authorization. The later `17b8fad…` release above
 > supersedes that pending state. The database-only runs and receipts are recorded in
-> [`deployment/SELF_HEALING_SCRIPT_LIBRARY_DB_FOUNDATION_2026_08_21.md`](deployment/SELF_HEALING_SCRIPT_LIBRARY_DB_FOUNDATION_2026_08_21.md).
+> `deployment/SELF_HEALING_SCRIPT_LIBRARY_DB_FOUNDATION_2026_08_21.md`.
 >
 > Earlier accepted production, now historical:
 > `04f5633af560602e91e826cbf2cf29fb13a2e301` advanced production on 2026-08-16 with the accepted SNMP
@@ -528,7 +528,7 @@ below are retained as historical evidence:
 > two-device canary appended 72 immutable per-interface rows, produced honest current traffic and
 > reliability rates, then returned every SNMP gate, profile, collector, lease, marker, and timer off.
 > Full evidence is in
-> [`deployment/SNMP_INTERFACE_HISTORY_CLOSEOUT_2026_08_16.md`](deployment/SNMP_INTERFACE_HISTORY_CLOSEOUT_2026_08_16.md).
+> `deployment/SNMP_INTERFACE_HISTORY_CLOSEOUT_2026_08_16.md`.
 >
 > Earlier accepted production, now historical:
 > `75861577fd0713cf229b166b07140ec06fbee67a` advanced production on 2026-08-16 through the protected
@@ -539,7 +539,7 @@ below are retained as historical evidence:
 > `fleet_wide=false`. Its bounded two-device health/LLDP canary stored green health and safe `unsupported`
 > LLDP evidence with zero neighbors, passed signed-in presentation acceptance, and returned every SNMP
 > gate/profile/collector/lease/controller object to off or clear. Full evidence is in
-> [`deployment/SNMP_LLDP_CLOSEOUT_2026_08_16.md`](deployment/SNMP_LLDP_CLOSEOUT_2026_08_16.md).
+> `deployment/SNMP_LLDP_CLOSEOUT_2026_08_16.md`.
 >
 > Earlier accepted production, now historical:
 > `94669af321fe3bf5f8345034dd7aa280078640fc` advanced production on 2026-08-15 through the protected
@@ -573,7 +573,7 @@ below are retained as historical evidence:
 > (PR #324 — durable RustDesk relay lifecycle and heartbeat repair; push CI `31665960428`, read-only
 > audit `31666103338`, protected deployment `31666208949`, post-deploy audit `31666847978`; agent
 > 1.16.1 signed and accepted on RPM-DC1). Full record:
-> [`deployment/RPM_DC1_RUSTDESK_CLOSEOUT_2026_08_12.md`](deployment/RPM_DC1_RUSTDESK_CLOSEOUT_2026_08_12.md).
+> `deployment/RPM_DC1_RUSTDESK_CLOSEOUT_2026_08_12.md`.
 > Earlier predecessor: `3e2cb75d469a5388b3c96d30ab2fee052d66301b`
 > (PR #322 automated OS and third-party patching; push CI `31660990593`, protected audit
 > `31661574233`, protected deploy `31661624074`). Earlier predecessors:
@@ -913,7 +913,7 @@ wider-rollout gate.
 > fixed-selection migration mechanism (`remote_migrate.sh`, its own confirmation phrase, a verified backup,
 > and an exact schema check) for the **one** pinned `automation_approval_decisions` migration. It never
 > becomes an arbitrary-SQL console. The portal deploy above still runs no SQL. See
-> [`PHASE_4A4_PROTECTED_MIGRATION_DEPLOYMENT.md`](PHASE_4A4_PROTECTED_MIGRATION_DEPLOYMENT.md), including the
+> `PHASE_4A4_PROTECTED_MIGRATION_DEPLOYMENT.md`, including the
 > one-time server-side install it requires.
 
 ---
@@ -983,7 +983,7 @@ Environment **variables** (SSH connection coordinates only):
 ## 5. Restricted-key installation (Prompt 2)
 
 > **On EC2**, the concrete paths are in
-> [`PHASE_1E2_EC2_REBASELINE_AND_DEPLOY_RETARGET.md`](PHASE_1E2_EC2_REBASELINE_AND_DEPLOY_RETARGET.md) §6:
+> `PHASE_1E2_EC2_REBASELINE_AND_DEPLOY_RETARGET.md` §6:
 > tooling at `/srv/8west/apps/milepost/deploy/`, state/backups at `/srv/8west/apps/milepost/deploy-state/`,
 > both **outside the application root** `/srv/8west/apps/milepost/current`. The HostGator example values below
 > are **historical**; the mechanism is identical.

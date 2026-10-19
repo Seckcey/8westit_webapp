@@ -2,8 +2,7 @@
 
 Status: deployed and activated for the verified `8west` local tenant 1 / permanent suite tenant 1
 on 2026-09-05. Signed production acceptance passed for the known Lifestyle customer, nonce replay
-refusal and unknown-customer refusal. See the
-[release and activation evidence](../deployment/COASTMARK_BILLING_SOURCE_RELEASE_2026_09_05.md).
+refusal and unknown-customer refusal.
 
 Milepost supplies current enrollment evidence. Coastmark owns approved customer mappings, agreements,
 rates, billing periods, frozen evidence and draft invoices. No shared database, Stripe call, payment,

@@ -3,11 +3,11 @@
 This source change covers LOCAL-877371b6-968f-46f9-af76-9f1cd6055440 and
 LOCAL-c28967d6-2483-425b-8037-6f1acacbb7df. Source checks and unsigned builds do not prove
 deployment, signing, installation, customer delivery, or physical endpoint acceptance.
-The original combined source `2b71fb06702f3898311527c0dfec7f4c98eea428` remains recorded in the
-[historical 1.26.20 receipt](deployment/NORMAL_WINDOWS_12620_RELEASE_2026_10_11.md).
-The current [normal 1.26.21 receipt](deployment/NORMAL_WINDOWS_12621_RELEASE_2026_10_11.md) records
+The original combined source `2b71fb06702f3898311527c0dfec7f4c98eea428` is from the
+historical 1.26.20 release.
+The current normal 1.26.21 release was published at 17:14:07 Pacific October 11 with
 signed native source `ede94f2`, Agent 1.26.21 / Companion 0.1.17, signing `38183099769`,
-catalog `0ef6610…`, configuration `e4060b9…` and publication at 17:14:07 Pacific October 11.
+catalog `0ef6610…` and configuration `e4060b9…`.
 The existing serving check passed at 17:14:37. Actual endpoint delivery, installed/running
 inventory and visible live viewing remain **Needs testing / Not performed** for this release.
 No telemetry schema migration was needed.
@@ -145,8 +145,8 @@ gauges, reconnect data separation, private identity removal, installed/running d
 browser hide/age lifecycle, and strict pipe report/pair shapes. Existing Agent, Companion and
 peer projects compile without changing their project/version/build definitions.
 
-Historical combined backend/package publication passed at `2b71fb0`; its receipt retains those runs.
-The current 1.26.21 receipt records exact `ede94f2` CI, signing, native publication and serving,
+Historical combined backend/package publication passed at `2b71fb0`.
+The current 1.26.21 release has its own `ede94f2` CI, signing, native publication and serving,
 separately from portal `40473617` and real-time `2b71fb0`. The earlier real-time closeout snapshot was healthy with
 portal reachability and six connections on both existing networks. That snapshot does not prove
 fresh samples, cadence, history, version inventory or reconnect behavior on Frankie's endpoint.

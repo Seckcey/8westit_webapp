@@ -8,8 +8,7 @@ Apple enrollment is performed by Intune and the device, not a custom iPhone daem
 **Production checkpoint — October 3, 2026, 5:07 AM Pacific:** the mobile source
 and both application gates are deployed. The protected Intune binding list and
 Android mappings/device inventory are empty, so provider setup and a physical
-pilot remain pending. Defaults for new installations remain off. See the
-[release, verification and recovery record](CUSTOMER_MOBILE_RELEASE_2026_10_03.md).
+pilot remain pending. Defaults for new installations remain off.
 
 **Provider context:** the owner tentatively identified the signup as Jamf Now.
 The exact subscription and customer pilot are unverified. The implemented Intune

@@ -440,7 +440,7 @@ GitHub documents are pinned to board base
 `3c607109151006a994e73abe219cc68bfc21f990`, not a moving default branch:
 
 - [`MILEPOST_PRE_MARKETING_BACKLOG.md`](MILEPOST_PRE_MARKETING_BACKLOG.md)
-- [`WESTY_ACCEPTANCE_FAILURES.md`](WESTY_ACCEPTANCE_FAILURES.md)
+- `WESTY_ACCEPTANCE_FAILURES.md`
 
 The board preserves WB-001 through WB-006: test 4's expired cleanup and no
 removal, the wrong temporary-file scope, test 5's stopped browser selection,

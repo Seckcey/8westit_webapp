@@ -85,8 +85,7 @@ same fields. Mission Control was confirmed to be a **different** box and was not
 
 **Verification action taken here (2026-07-20):** the `service_secret` rotation itself — portal-first hard
 cutover, both sides re-fingerprinted (new value matches across portal+RT and differs from the retired exposed
-value), no `401`s post-cutover, live telemetry resumed. Recorded in
-[`../security/INCIDENT_2026_07_PUBLIC_BACKUP_EXPOSURE.md`](../security/INCIDENT_2026_07_PUBLIC_BACKUP_EXPOSURE.md) §6.
+value), no `401`s post-cutover, live telemetry resumed.
 No secret value or live fingerprint is committed. §0 and §1 are left intact as the historical
 repository-claims record; where they disagree with the rows above, **these host-verified values win.**
 

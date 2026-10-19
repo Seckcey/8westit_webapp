@@ -151,47 +151,4 @@ try {
 }
 echo "approved source transport: 6 LF/CRLF/tamper checks passed\n";
 
-$deploymentDocPath = dirname(__DIR__, 2) . '/docs/deployment/ID_SSO_HANDOFF_READINESS_2026_08_29.md';
-$deploymentDoc = file_get_contents($deploymentDocPath);
-policy_check(is_string($deploymentDoc), 'ID SSO handoff deployment record was unreadable');
-foreach ([
-    'Status: complete. PR #428 merged as',
-    'dafa08808d17b84a366f9e18e940f790bcb35bb4',
-    'Production suite SSO is enabled',
-    'suite_sso.authorization_feed_secret',
-    'setting is populated',
-    'No protected value is recorded here',
-    'PR #432 merged as',
-    'ae6d6749d0245d79d56c34637182cae830a6205a',
-    'PRs #430 and #431',
-    'must not be installed or consumed',
-    'ordinary Milepost production workflow',
-    'RS256-only identity-token verification',
-    'without a second credential prompt',
-] as $completedStatement) {
-    policy_check(
-        str_contains($deploymentDoc, $completedStatement),
-        "ID SSO handoff completed-state record drifted at: {$completedStatement}",
-    );
-}
-policy_check(!str_contains($deploymentDoc, 'config-first'), 'retired config-first release order returned');
-foreach ([
-    '--expected-readiness-receipt-sha256',
-    'Run the controller in plan mode',
-    'readiness_receipt_sha256',
-    'The 30-day remembered-browser check belongs to PR #79',
-    'passkey one-tap option follows in PR #81',
-] as $retiredInstruction) {
-    policy_check(
-        !str_contains($deploymentDoc, $retiredInstruction),
-        "retired ID SSO handoff instruction returned: {$retiredInstruction}",
-    );
-}
-policy_check(
-    str_contains($deploymentDoc, 'PR #422')
-        && str_contains($deploymentDoc, 'was not used as the release')
-        && !str_contains($deploymentDoc, 'Deploy Milepost PR #422'),
-    'unrelated PR #422 was not explicitly excluded from this repair',
-);
-
 echo "suite_auth_policy_test: ok\n";

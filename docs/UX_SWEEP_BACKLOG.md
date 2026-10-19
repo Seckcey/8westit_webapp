@@ -245,7 +245,7 @@ that later though. Just don't forget about it."*
 
 So the work is **not** "write LAN deploy". It is: rule on the switch, enable it, and drill it on a
 real LAN — the same built-but-never-switched-on pattern that criterion C2 of
-[`PHASE_6_COMPLETION_BOUNDARY.md`](PHASE_6_COMPLETION_BOUNDARY.md) exists to catch.
+`PHASE_6_COMPLETION_BOUNDARY.md` exists to catch.
 
 ### The blocker nobody should trip over later
 

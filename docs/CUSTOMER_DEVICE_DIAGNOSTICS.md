@@ -1,7 +1,7 @@
 # Customer-approved computer checks
 
-Implementation and release contract. The [October 3 production receipt](deployment/CUSTOMER_DEVICE_DIAGNOSTICS_2026_10_03.md)
-records the installed migration/source and enabled diagnostics gates. Genuine
+Implementation and release contract. In production on October 3, the
+migration and source were installed and the diagnostics gates were enabled. Genuine
 customer page acceptance and an explicitly approved physical repair remain
 separate, pending checks; deployment did not issue a device command.
 

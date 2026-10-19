@@ -1,12 +1,12 @@
 # Westy reply feedback review
 
 MP-PRE-012's original backend publication is recorded in the
-[historical 1.26.20 release](deployment/NORMAL_WINDOWS_12620_RELEASE_2026_10_11.md): Milepost source
+historical 1.26.20 release: Milepost source
 `2b71fb06702f3898311527c0dfec7f4c98eea428` and compatible Safeharbor source
 `497a765dbf9233f44dc9290a7a31674d3c1f134e`. Owner receipts record deployment and restored
-Safeharbor report controls. The current [normal 1.26.21 receipt](deployment/NORMAL_WINDOWS_12621_RELEASE_2026_10_11.md)
-records native `ede94f2`, signing `38183099769`, catalog `0ef6610…`, configuration `e4060b9…`
-and publication at 17:14:07 Pacific. Actual Milepost portal runtime remains `40473617`; MAIN reports
+Safeharbor report controls. The current normal 1.26.21 release was published at 17:14:07 Pacific
+with native `ede94f2`, signing `38183099769`, catalog `0ef6610…` and configuration `e4060b9…`.
+Actual Milepost portal runtime remains `40473617`; MAIN reports
 paired Safeharbor PR #216 source `5d…` with report controls restored under its documentation owner.
 Signed-in review/export and provider behavior remain **Needs testing**; neither backend receipts nor
 native publication establish that acceptance. Browser/Notepad failures predate publication, a 1.26.21
