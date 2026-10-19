@@ -193,9 +193,8 @@ and `agent-template-lite.msi`.
 
 1. **Portal** → **AWS EC2** (Ubuntu 24.04 LTS, Apache, PHP 8.3.x, MySQL 8.0.46; no cPanel, no LiteSpeed).
    Portal at `https://support.8westit.com`. Paths: see the approved-paths (EC2) table above. HostGator/cPanel
-   is the historical pre-migration platform. The protected deployment path is being **retargeted to EC2 in
-   Phase 1E.2** and must be installed + bootstrapped there (read-only audit → controlled adoption) before any
-   production deploy — see [`docs/PHASE_1E2_EC2_REBASELINE_AND_DEPLOY_RETARGET.md`](docs/PHASE_1E2_EC2_REBASELINE_AND_DEPLOY_RETARGET.md).
+   is the historical pre-migration platform. Ship the portal with `bash deploy/deploy.sh`
+   ([`deploy/README.md`](deploy/README.md)).
 2. **Real-time backend (`milepost-rt`)** → a VPS; agents connect `wss://rt.8westit.com/agent`.
    **The host, IP, checkout path, and proxy are NOT verified.** Do not assert them from memory — read
    [`docs/deployment/MILEPOST_RT_DEPLOYMENT_RECORD.md`](docs/deployment/MILEPOST_RT_DEPLOYMENT_RECORD.md),
@@ -285,40 +284,28 @@ and `agent-template-lite.msi`.
   passing suite. A guard that never executes protects nothing.
 - Portal tests (`portal/tests/`) **require a local throwaway MariaDB/MySQL and a temporary
   `portal/config/config.php`.** Never point them at the live DB; always delete the temp config afterward.
-- **Production deployment is a SEPARATE, manual workflow** (`.github/workflows/deploy-production.yml`,
-  Phase 1E) — `ci.yml` stays completely test-only. The deploy workflow is `workflow_dispatch`-only,
-  main-only, deploys `github.sha` behind the exact-SHA + green-push-CI gate (the `main` tip is read via the
-  authenticated GitHub REST API, since the checkout uses `persist-credentials: false`) and the
-  `milepost-production` environment (secrets/variables scoped to the environment, deployment branch limited
-  to `main`; the current private-repo plan does **not** expose a required-reviewer rule, so there is no
-  independent reviewer gate), and streams the release to a
-  **restricted SSH forced command** on the **EC2 production host** (Phase 1E.2 retargeted the tooling off the
-  historical HostGator layout to the EC2 application root `/srv/8west/apps/milepost/current`; a `public/`
-  DocumentRoot; and external deploy state/backups under `/srv/8west/apps/milepost/deploy-state/`). It deploys
-  only `portal/{lib,public,resources,cron}`;
-  it **never** touches `config.php`, installers, `db/`/migrations, the database, or a feature flag, and it
-  auto-rolls-back on failure. A read-only **audit** and a state-only **adopt** (first-EC2 bootstrap) run
-  before the first deploy. Environment/secrets/SSH-key/receiver are configured by Frankie, not in the
-  repo. Design + operator runbook:
-  [`docs/PHASE_1E_PROTECTED_PRODUCTION_DEPLOYMENT.md`](docs/PHASE_1E_PROTECTED_PRODUCTION_DEPLOYMENT.md).
+- **Production deployment is `bash deploy/deploy.sh`** ([`deploy/README.md`](deploy/README.md)), run from
+  an operator machine over the `milepost-ec2` SSH alias; `ci.yml` stays test-only. It ships only
+  `portal/{lib,public,resources,cron}` from a commit already on `main`, never touches `config.php`,
+  installers or a feature flag, backs up exactly what it changes, applies `--migrate` SQL only when asked
+  (after a database dump), stops only Milepost's runtime, and puts the backup back by itself if the HTTPS
+  check fails. The older `deploy-production.yml` workflow and the root cold window both refuse the
+  private-runtime host and are retired; the cleanup PRs remove them.
 - **The authoritative product roadmap is [`docs/MILEPOST_PRODUCT_ROADMAP.md`](docs/MILEPOST_PRODUCT_ROADMAP.md)**
   (phase status, priority order, Phase 3 hardening backlog, Phase 4 activation-pending). Status prose lives
   there, not in this file.
 
 ---
 
-## Deployment baseline — Phase 1E.2 SATISFIED (2026-07-18); the protected workflow is the only deploy path
+## Deploying — `bash deploy/deploy.sh` is the one deploy path
 
-**The Phase 1E.2 gate is satisfied.** The protected deployment workflow is retargeted, installed, and
-bootstrapped on EC2: the read-only audit ran green after an approved reconciliation, the **controlled
-adoption recorded the accepted baseline**, and protected deployments now run against
-`/srv/8west/apps/milepost/current` (status + current production SHA live in
-[`docs/MILEPOST_PRODUCT_ROADMAP.md`](docs/MILEPOST_PRODUCT_ROADMAP.md); the evidence trail is
-[`docs/releases/PRE_V1_0_MILESTONE_2026_07_18.md`](docs/releases/PRE_V1_0_MILESTONE_2026_07_18.md)). Feature development
-is unblocked. **Permanent rules unchanged:** the manual protected workflow (audit-gated, fail-closed,
-auto-rollback) is the ONLY production deploy path; no schema, agent, or installer change and no automation
-activation are approved by this gate. Safe portal releases may be merged and deployed under Frankie's
-standing authorization below, without another approval prompt.
+Portal releases go through [`deploy/deploy.sh`](deploy/deploy.sh) and nothing else
+([`deploy/README.md`](deploy/README.md) is the one-page how-to): it ships only commits already on `main`,
+backs up exactly what it changes, stops only Milepost's runtime, checks the real HTTPS login page, and puts
+the backup back by itself if anything fails. Database changes ship with `--migrate`. Agent installers are
+published separately (`tools/mac-release/`, `tools/linux-release/`) after the portal commit they were built
+from is live. Safe portal releases may be merged and deployed under Frankie's standing authorization below,
+without another approval prompt.
 
 Both incident secrets are **RESOLVED with evidence (2026-07-20, founder-authorized)** — the paragraph that
 previously stood here predated the resolution and was corrected 2026-08-09. `service_secret` was rotated for
