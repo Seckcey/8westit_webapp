@@ -32,11 +32,14 @@ Safeharbor's Mac guidance merged as `53c9fbb` ([Seckcey/8_west_helpdesk#242](htt
 The portal side is live at `241f569b761fe7dcbb98f673c698f0faa75f917c` and Safeharbor's Mac guidance
 at `53c9fbb`, both since 2026-10-19. Mac agent 0.6.0 for both architectures, built from `241f569` and
 not Apple-signed or notarized (like 0.5.0), is published through the hosted installer, so new installs
-and reinstalls get it. Frankie approved 0.6.0 for all clients on 2026-10-18. Macs already on 0.5.0 keep
-the M1 behavior until they reinstall or the self-update catalog (`native_agent_management.releases.macos`)
-is moved to 0.6.0, which is a separate step. Westy Companion for Mac is not built or published: it needs a
-Mac with the Xcode tools, and the installer carries no companion pin. Still open: Companion build and
-publish, moving existing Macs, and physical-Mac lab evidence. Details:
+and reinstalls get it. Frankie approved 0.6.0 for all clients on 2026-10-18. The Mac self-update list
+(`native_agent_management.releases.macos`) offers 0.6.0 as well, and on 2026-10-19 the only Mac on 0.5.0
+(device 21) updated itself to 0.6.0 and reports the new remote and Companion capabilities. Device 9 is on
+0.2.4, which predates self-update, so it needs one local reinstall. Fleet-wide automatic native updates
+stay off, so an administrator moves each Mac with **More actions → Update Milepost agent**. Westy Companion
+for Mac is not built or published: it needs a Mac with the Xcode tools, and the installer carries no
+companion pin. Still open: Companion build and publish, device 9's reinstall, and physical-Mac lab
+evidence. Details:
 [Remote In M2](MACOS_REMOTE_IN_M2.md), [Westy Companion for Mac](MACOS_WESTY_COMPANION.md) and
 [Mac agent operations](MACOS_AGENT_OPERATIONS.md#publishing-a-mac-agent-release).
 

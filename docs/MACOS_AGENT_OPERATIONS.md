@@ -100,6 +100,21 @@ with only the two `mac_agent` pin lines changed; it evaluated to exactly the too
 `validate-stage.sh` and `publish-stage.sh` accepted it. Fix `render-config` to change only the pin lines
 before the next publish.
 
+**Moving existing Macs (self-update).** The self-update list is `native_agent_management.releases.macos`
+in `config.php`: version, SHA-256, size and source commit for each architecture, pointing at the same
+installer files. `tools/native-release/prepare-config.php` accepts only Mac 0.5.0 and also rewrites
+`config.php` with `var_export`, so for 0.6.0 only those eight values were changed in place. They were
+checked with `mp_native_release_manifest`, `mp_native_release_open` and a signature made as the Milepost
+runtime that verified against `update_public_key`. Fleet-wide automatic native updates are off
+(`agent_update.fleet_wide=false`), so an administrator moves each Mac with **More actions → Update Milepost
+agent** and types `RUN <device id>`. Agents before 0.5.0 cannot self-update and need a local reinstall.
+
+**Signing key access.** Self-update manifests are signed with `/srv/8west/secrets/native/native-update-signing.key`,
+which must be owned by the Milepost runtime (`eightwest-milepost`, mode 0600) inside a folder that runtime
+can traverse. The 2026-10-16 runtime change missed this, so Mac and Linux self-update signing failed until
+2026-10-19, when the key was re-owned and the folder gained a `user:1601:--x` ACL. The prior owner, mode and
+ACL are recorded in `deploy-state/backups/native-signing-access-*`.
+
 ## Signed releases and self-update boundary
 
 `tools/mac-release/apple-sign-notarize.sh` is an optional controlled-Mac signing step. It requires a real
