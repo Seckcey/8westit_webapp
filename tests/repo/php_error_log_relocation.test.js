@@ -5,8 +5,8 @@
  *
  * WHY. cPanel's system php.ini ships `error_log = error_log` — a RELATIVE filename — so PHP writes its log
  * into the erroring script's own directory. On 2026-07-17 one transient PDOException in
- * public/api/heartbeat.php created `public/api/error_log`; the protected deploy flagged it as UNEXPECTED
- * drift and refused, in BOTH audit mode (remote_apply.sh:178) and deploy mode (remote_apply.sh:313/316).
+ * public/api/heartbeat.php created `public/api/error_log`; the deploy of that time flagged it as UNEXPECTED
+ * drift and refused, in both its audit and deploy modes.
  * A single uncaught error thus blocked every future portal deployment.
  *
  * THE FIX is `portal/public/.user.ini`, tracked. Measured on the live host: the web SAPI is LiteSpeed
@@ -114,7 +114,7 @@ test('the .user.ini carries no secret, credential, or database identity', () => 
 
   // (a) DIRECTIVE VALUES. The only absolute path any directive may carry is the approved destination.
   // Scoped to values on purpose: the rationale comments legitimately cite other paths (the offending
-  // public/api/error_log, remote_apply.sh, the rejected ~/php.ini) and must stay readable.
+  // public/api/error_log, the rejected ~/php.ini) and must stay readable.
   const valuePaths = parsed.flatMap((d) => (d.value.match(/\/[A-Za-z0-9_./-]{4,}/g) || []));
   const unexpected = [...new Set(valuePaths)].filter((p) => p !== EXTERNAL_LOG);
   assert.deepEqual(
@@ -151,7 +151,7 @@ test('the external log destination is outside public_html and outside the portal
   assert.strictEqual(directives(readRepo(USER_INI)).find((x) => x.key === 'error_log').value, EXTERNAL_LOG);
 });
 
-/* ── 5) It is carried by the protected deploy package. ──────────────────────────────────────────── */
+/* ── 5) It is carried by the deploy. ────────────────────────────────────────────────────────────── */
 
 test('the .user.ini is inside a deployable root and ships as a normal regular blob', () => {
   const rel = USER_INI.replace(/^portal\//, '');
@@ -161,16 +161,16 @@ test('the .user.ini is inside a deployable root and ships as a normal regular bl
     `${USER_INI} must live under one of the deployable roots (${DEPLOYABLE_ROOTS.join(', ')}) or the deploy would never install it`
   );
 
-  // build_release.sh ships GIT-TRACKED files only and fails closed on any non-regular blob mode
-  // (symlink/gitlink). Assert git records a normal regular blob.
+  // deploy/deploy.sh packs the release straight from git, so git must record a normal regular blob
+  // (not a symlink or gitlink).
   const mode = git(['ls-files', '-s', USER_INI]).trim().split(/\s+/)[0];
   assert.ok(
     mode === '100644' || mode === '100755',
-    `${USER_INI} must be a normal regular blob (100644/100755) — build_release.sh fails closed otherwise; got ${mode}`
+    `${USER_INI} must be a normal regular blob (100644/100755); got ${mode}`
   );
 
-  // Dotfiles genuinely ship: .htaccess files under the deployable roots are already tracked and are part
-  // of the live audit baseline. If that ever stopped being true, this guard's premise would be void.
+  // Dotfiles genuinely ship: .htaccess files under the deployable roots are already tracked and go out
+  // with every deploy. If that ever stopped being true, this guard's premise would be void.
   const dotfiles = git(['ls-files', 'portal/lib/.htaccess', 'portal/public/.htaccess']).trim().split(/\r?\n/).filter(Boolean);
   assert.ok(
     dotfiles.includes('portal/public/.htaccess'),
@@ -178,45 +178,7 @@ test('the .user.ini is inside a deployable root and ships as a normal regular bl
   );
 });
 
-/* ── 6) The deployment drift gate is NOT weakened, and never learns to ignore error_log. ────────── */
-
-test('the deploy drift gate still refuses on ANY discrepancy, in both audit and deploy mode', () => {
-  const apply = readRepo('tools/deploy/remote_apply.sh');
-
-  // Audit mode must still die on a non-zero discrepancy count.
-  assert.ok(
-    /AUDIT found \$DISC discrepancy/.test(apply),
-    'audit mode must still fail on any discrepancy — the drift gate must not be weakened'
-  );
-  // Deploy mode must still refuse on a non-zero discrepancy count. Both call sites must survive.
-  const refusals = (apply.match(/\[\[ "\$MP_DISC" -eq 0 \]\] \|\| fail_deploy/g) || []).length;
-  assert.ok(
-    refusals >= 2,
-    `deploy mode must still refuse on drift at BOTH the state-matches and no-state call sites; found ${refusals}`
-  );
-  // The baseline walk must still flag unknown files.
-  assert.ok(/mp_log "UNEXPECTED \$app"/.test(apply), 'the baseline walk must still report UNEXPECTED files');
-});
-
-test('nothing teaches the drift gate or the release builder to ignore error_log or .user.ini', () => {
-  const offenders = [];
-  for (const rel of ['tools/deploy/remote_apply.sh', 'tools/deploy/build_release.sh', 'tools/deploy/lib.sh']) {
-    const text = readRepo(rel);
-    text.split(/\r?\n/).forEach((line, i) => {
-      // An exclusion would look like a skip/ignore/prune/continue keyed on these names.
-      if (/error_log|\.user\.ini/.test(line) && /(exclude|ignore|skip|prune|--exclude|continue)/i.test(line)) {
-        offenders.push(`${rel}:${i + 1}  ->  ${line.trim().slice(0, 110)}`);
-      }
-    });
-  }
-  assert.deepEqual(
-    offenders, [],
-    'The fix is to STOP PHP writing into the tree — never to blind the gate. An exclusion here would let a\n' +
-      'real unexpected file hide behind the allowance:\n  ' + offenders.join('\n  ')
-  );
-});
-
-/* ── 7) Coverage self-test. ─────────────────────────────────────────────────────────────────────── */
+/* ── 6) Coverage self-test. ─────────────────────────────────────────────────────────────────────── */
 
 test('the relocation guard is non-vacuous (coverage self-test)', () => {
   const parsed = directives(readRepo(USER_INI));

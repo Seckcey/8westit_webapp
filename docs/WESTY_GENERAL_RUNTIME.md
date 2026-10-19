@@ -276,30 +276,20 @@ synthetic; these tests do not establish signed-in UI, provider or physical-devic
 acceptance. No installer, native binary, schema or production configuration changes
 are included.
 
-## Protected schema installation
+## Schema installation
 
-`tools/deploy/migration_lib.sh` registers the closed `ENDPOINT_TERMINAL` module.
-Use the established protected migration workflow with
-`APPLY MILEPOST ENDPOINT TERMINAL V2 MIGRATION` and matching exact-target tooling
-verification (`SYNCED MILEPOST ENDPOINT TERMINAL V2 TOOLS FOR <sha>`). The first
-source release also requires that migration at the release target; adopting an
-existing schema is not evidence that the protected migration ran.
+`portal/db/migrations/endpoint_terminal_v2.sql` ships as plain SQL with the code that needs it:
 
-The runner pins the SQL and executable statement digests and the MySQL 8.0.46
-catalog in `tools/deploy/endpoint_terminal_migration_catalog.json`. It verifies
-the original v1 shell and desktop receipts and backups, current prerequisites,
-the exact seven-table predecessor, and the existing release/database locks.
-It creates and verifies a full database backup and durable intent before any DDL.
-Each of the six steps records a flushed checkpoint and verifies the exact schema,
-original row counts and ordered original-column digest. Existing populated data
-is admitted; the migration is not gated on empty tables.
+```bash
+bash deploy/deploy.sh --migrate portal/db/migrations/endpoint_terminal_v2.sql
+```
 
-Only the exact predecessor can start. A partial checkpoint, drift, unreceipted
-final schema or prior unresolved intent requires operator inspection under the
-release freeze. There is no automatic DDL resume or blind replay. A completed
-repeat requires the matching original intent, receipt and verified backup and
-performs no DDL. Review the checkpoint log and retained backup before deciding
-on recovery; source rollback alone neither reverses schema nor endpoint effects.
+The deploy script dumps the database before it applies the file
+([deploy/README.md](../deploy/README.md)). Existing populated data is admitted; the
+migration is not gated on empty tables. If it stops part-way, inspect the actual
+state against that dump before deciding on recovery; there is no automatic DDL
+resume or blind replay. Source rollback alone neither reverses schema nor endpoint
+effects.
 
 Safeharbor separately requires `endpoint_tool_runs_v2.sql` through its protected
 `deploy/endpoint_tool_runs_v2_migration.php` adapter and original v1 evidence.
@@ -314,10 +304,10 @@ other application's migration evidence.
 binding check constraint; the constraint work is not purely additive. It adds the
 new check before dropping the old one, so an interruption never leaves the table
 without a binding constraint. Terminal admission refuses a partial column set,
-both checks still present, or a missing replacement check. The release procedure
-must pin and prevalidate the old rows/constraint, record intent and a verified
-backup, inspect actual state after an interruption, and verify the final schema
-before admission. Do not replay the DDL blindly. Reverting application files does
+both checks still present, or a missing replacement check. The release takes a
+database dump first (the deploy script does this), inspects actual state after an
+interruption, and verifies the final schema before admission. Do not replay the
+DDL blindly. Reverting application files does
 not reverse executed endpoint actions or automatically restore the old constraint.
 
 The local `EndpointRuntime.Tests` harness exercises the actual pinned Windows

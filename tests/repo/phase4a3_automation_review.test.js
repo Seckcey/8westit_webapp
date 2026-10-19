@@ -274,35 +274,6 @@ const FROZEN = [
   '.github/workflows/ci.yml',
 ];
 
-/* ── Release-closeout scope guard (the four-file documentation/guard closeout). ───────────────────────
- *
- * The production-release + visual-acceptance closeout is a SEPARATE branch/PR from the implementation PR. It
- * changes exactly four documentation/guard files and — unlike the implementation PR — does NOT touch the
- * portal PHP behavioural test (SPRINT_MARKER) or any runtime file. The eleven-file implementation guard above
- * self-skips on this change set (SPRINT_MARKER is absent), so it cannot falsely fail here.
- */
-const CLOSEOUT_EXPECTED = [
-  'docs/MILEPOST_PRODUCT_ROADMAP.md',
-  'docs/PHASE_1E_PROTECTED_PRODUCTION_DEPLOYMENT.md',
-  'docs/PHASE_4A3_AUTOMATION_SAFETY_INVENTORY.md',
-  'tests/repo/phase4a3_automation_review.test.js',
-];
-
-// Runtime + integration paths that must remain byte-identical to main across the closeout (the 4A.3
-// implementation files, the frozen client-route/Mission Control set, and both production workflows).
-const CLOSEOUT_FROZEN = FROZEN.concat([
-  'portal/lib/automation_review.php',
-  'portal/public/automation.php',
-  'portal/public/automation_review.php',
-  'portal/tests/phase4a3_automation_review_test.php',
-  '.github/workflows/deploy-production.yml',
-]);
-
-/** True when the change set is the release-closeout (all four docs/guard files, and NOT the impl PHP test). */
-function isCloseoutChangeSet(changed) {
-  return !changed.includes(SPRINT_MARKER) && CLOSEOUT_EXPECTED.every((f) => changed.includes(f));
-}
-
 /* ── Documentation honesty. ───────────────────────────────────────────────────────────────────────── */
 
 const RELEASE_4A3_SHA = '28b7b8cdb2ee31ebdc2ace21940aab5fbfbb35d3';  // HISTORICAL: the Phase 4A.3 release itself

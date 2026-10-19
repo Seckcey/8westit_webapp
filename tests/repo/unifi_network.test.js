@@ -52,16 +52,4 @@ test('protected migration manifest accepts only the pinned SQL', t => {
   assert.equal(run().status, 0);
   manifest.fullSha256 = '0'.repeat(64);
   assert.notEqual(run().status, 0);
-  assert.match(read('tools/deploy/remote_migrate.sh'), /MPM_ID_UNIFI_NETWORK/);
-  assert.match(read('tools/deploy/confirm_migration.sh'), /SYNCED MILEPOST UNIFI NETWORK TOOLS FOR/);
-});
-
-test('protected archive entry gate admits only the pinned account migration path', t => {
-  if (process.platform === 'win32') { t.skip('Bash archive gate runs in Linux CI'); return; }
-  const accepts = entry => spawnSync('bash', ['-c',
-    'source tools/deploy/migration_lib.sh; mpm_migration_entry_ok "$1"', 'bash', entry],
-    {cwd:root,encoding:'utf8'});
-  assert.equal(accepts('migration/2026-09-25_unifi_account_sites.sql').status, 0);
-  assert.notEqual(accepts('migration/unpinned.sql').status, 0);
-  assert.notEqual(accepts('migration/../2026-09-25_unifi_account_sites.sql').status, 0);
 });

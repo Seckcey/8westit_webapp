@@ -14,7 +14,7 @@ test('tenant branding executes image, storage, auth, replay and pool isolation c
 test('new branding migration has exact pins and one atomic ALTER after T-6', () => {
   const sql=read('portal/db/migrations/2026-10-11_tenant_branding.sql');
   const hash=s=>crypto.createHash('sha256').update(s).digest('hex');
-  for (const p of ['tools/deploy/migration_lib.sh','tools/deploy/apply_tenant_branding_migration.php']) {
+  for (const p of ['tools/deploy/apply_tenant_branding_migration.php']) {
     const source=read(p);
     assert.ok(source.includes(hash(sql))); assert.ok(source.includes(hash(sql.slice(sql.indexOf('SET NAMES')))));
     assert.ok(source.includes(String(Buffer.byteLength(sql))));

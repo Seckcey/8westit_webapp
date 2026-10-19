@@ -56,6 +56,7 @@ jobs:
       - name: PHP tests (no database, or SQLite)
         run: |
           php portal/tests/immutable_delivery_test.php
+          php portal/tests/sql_file_test.php
           php portal/tests/bitdefender_deploy_test.php
           php portal/tests/bitdefender_deploy_store_seam_test.php
           php portal/tests/bitdefender_workspace_test.php
@@ -227,7 +228,6 @@ jobs:
           CUSTOMER_SIGNUP_TEST_DSN: mysql:host=127.0.0.1;port=3306;dbname=signup_test_milepost;charset=utf8mb4
           CUSTOMER_SIGNUP_TEST_PASS: milepost-ci-throwaway
         run: |
-          bash tools/deploy/tests/business_customer_signup_migration_test.sh
           mysql --protocol=tcp -h 127.0.0.1 -uroot -pmilepost-ci-throwaway -e 'CREATE DATABASE signup_test_milepost CHARACTER SET utf8mb4 COLLATE utf8mb4_bin'
           sudo --preserve-env=CUSTOMER_SIGNUP_TEST_DSN,CUSTOMER_SIGNUP_TEST_PASS php portal/tests/customer_signup_db_test.php
       - name: Customer mobile isolation
@@ -310,9 +310,6 @@ jobs:
           php portal/tests/repair_execution_mysql_test.php
           php portal/tests/westy_alert_queue_mysql_test.php
           php portal/tests/westy_capability_policy_mysql_test.php
-          php portal/tests/westy_capability_migration_mysql_test.php
-          php portal/tests/desktop_migration_mysql_test.php
-          php portal/tests/endpoint_shell_migration_mysql_test.php
           php portal/tests/endpoint_terminal_migration_mysql_test.php
           php portal/tests/alert_ignores_migration_mysql_test.php
           php portal/tests/westy_diag_followups_mysql_test.php
@@ -362,7 +359,7 @@ jobs:
       - name: Check the shell scripts and the installers the portal renders
         run: |
           mapfile -d '' -t scripts < <(git ls-files -z 'agent-linux/packaging/*' 'agent-linux/scripts/*.sh' \
-            'agent-mac/*.sh' 'tools/deploy/*.sh' 'tools/deploy/tests/*.sh' 'tools/linux-release/*.sh' \
+            'agent-mac/*.sh' 'tools/linux-release/*.sh' \
             'tools/mac-release/*.sh' ':(exclude)agent-linux/packaging/*.json')
           test "${#scripts[@]}" -gt 0
           for script in "${scripts[@]}"; do bash -n "$script"; done

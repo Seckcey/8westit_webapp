@@ -143,7 +143,7 @@ mode is `pool`; a later reader must not replay the pre-change `single` steps as 
 
 1. Record the named environment, deployed portal SHA, RT identity, current runtime mode, approver,
    exact lock path, and UTC start.
-2. Acquire the deployment lock using the same ownership-token mechanism as `remote_apply.sh`. Do not
+2. Acquire the deployment lock using the same ownership-token mechanism as the old `remote_apply.sh` (removed 2026-10-19). Do not
    proceed on a visual “no workflow running” check.
 3. While holding the lock, rerun the house-only preflight:
 

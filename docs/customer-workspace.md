@@ -103,44 +103,20 @@ can make older Windows agents discard a result. Freeze only the signed customer
 operation route and its dedicated reconciler, then verify natural drain and the
 exact operation ledger. Do not cancel jobs or release delivered fences.
 
-Production uses only `.github/workflows/deploy-production.yml`. There is no manual
-DDL or standalone-applier exception. Sync and hash-check the exact merged target's
-`migration_lib.sh`, `remote_migrate.sh`, new workspace applier/contract/catalog and
-their existing customer-operation/Westy diagnostic dependencies in the protected
-server tooling directory. Preserve the restricted receiver and its fixed commands.
-Dispatch the normal workflow with these migration-only inputs:
+The migration ships as plain SQL together with the workspace source:
 
-```
-expected_sha: <exact green main SHA>
-expected_current_sha: <verified live SHA>
-mode: migrate
-confirmation: MIGRATE MILEPOST DATABASE ONLY
-migration: customer_workspace_recipes
-migration_confirmation: APPLY MILEPOST CUSTOMER WORKSPACE RECIPES MIGRATION
-migration_server_tooling_confirmation: SYNCED MILEPOST CUSTOMER WORKSPACE RECIPES TOOLS FOR <exact green main SHA>
+```bash
+bash deploy/deploy.sh --migrate portal/db/migrations/2026-10-04_customer_workspace_recipes.sql
 ```
 
-The package is built from the exact Git blob and admitted by a fixed archive
-allowlist, full/executable SHA-256, 1,297-byte size and regular-file mode. The SQL
-remains the reviewed one-ALTER blob; other migrations keep their original markers.
-The restricted receiver runs the existing deployment/pilot locks, requires the
-exact predecessor and its preserved protected receipt/backup, takes a new private
-logical backup, and retains a pre-DDL intent. The workspace applier acquires the
-existing customer-operation advisory lock, rechecks the pre-backup row count and
-content digest, reserves an exclusive detailed receipt, performs one atomic ALTER,
-and verifies exact schema and unchanged data before final protected receipt.
-
-A fully verified protected receipt allows a later exact-schema no-op, preserving
-legitimate new rows. An expanded schema without that receipt refuses automatic
-replay even if a pre-DDL intent exists. Drift or an unverified receipt requires
-inspection. These locks/phrases do not establish the external writer freeze or
-production scratch-restore proof. Keep those controls until verification finishes.
+The deploy script stops the portal, dumps the database into its backup folder,
+applies the file and then ships the code ([deploy/README.md](../deploy/README.md)).
+The SQL is one atomic ALTER, so a failure leaves the old constraints in place.
+`--rollback` puts the code back but never the database; the dump is there if a
+person decides the data must go back too.
 
 Release Safeharbor's reader first: it accepts old and expanded projections. Then
-apply reviewed constraints, then use normal protected `mode: deploy` with the same
-`customer_workspace_recipes` selection, exact confirmations and target. This
-verifies the already-applied receipt before installing matching source. The first
-workspace source release refuses `migration: none`. Preserve the reconciliation
+ship the migration with the workspace source as above. Preserve the reconciliation
 schedule, verify, and activate the three workspace/tool flags.
 Do not run migration, live repair or live deletion from the implementation worker.
 The cron remains `cron/customer_device_operations.php`; it additionally reconciles
@@ -165,16 +141,9 @@ at actual delivery, and keeps unknown delivered work fenced. Optional
 `MILEPOST_WORKSPACE_RECEIPTS_FILE` exports only its synthetic public operation
 projections for companion UI contract fixtures; it contains no credentials.
 `portal/tests/customer_workspace_restore_test.php` uses real `mysqldump`/`mysql`
-clients to restore the predecessor fixture into a separate scratch database,
-then exercises the actual Git packager, restricted receiver, protected backup,
-populated CHECK migration and final receipt. It restores the runner-produced
-backup into another scratch database, verifies the exact catalog/content digest,
-and rejects missing prerequisite evidence, failed backup, tampered manifest and
-unreceipted post-DDL replay. The predecessor receipt is a clearly synthetic test
-fixture. These tests do not replace a current production backup and restore proof.
-`tests/repo/customer_workspace_protected_migration.test.js` executes fixed archive
-selection, closed manifest validation and first-release/target-bound confirmation
-gates. Existing migration tests continue to cover the unchanged catalog entries.
+clients to restore the predecessor fixture into a separate scratch database and
+runs the populated CHECK migration there, proving that every operation receipt
+byte survives. These tests do not replace a current production backup and restore proof.
 `portal/tests/customer_system_temp_test.ps1` runs the real recipe in a substituted
 disposable Windows fixture using Windows PowerShell 5.1. It verifies active/fresh,
 nested, hard-linked, large-file exclusion, manifest mismatch refusal, exact deletion

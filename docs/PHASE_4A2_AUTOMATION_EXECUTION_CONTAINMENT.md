@@ -172,7 +172,7 @@ no part of it is started here.
 Phase 4A.2 was merged and deployed to production as part of the **combined Sprint 2.2 + Phase 4A.2 release**:
 
 - **Combined release merge / accepted production SHA:** `f89a31e944fc1a3a58f3990fbef3f2d3da68875b`.
-- **Production deployment succeeded** through the protected `deploy-production.yml` path (main-tip +
+- **Production deployment succeeded** through the protected `deploy-production.yml` path of that time, since removed (main-tip +
   green-push-CI gates, restricted forced-command SSH), applying only the authorized deployable files with a
   rollback backup and a verified receipt; `config.php` remained byte-identical (SHA-256 unchanged) and
   `current.sha` advanced atomically to the release SHA.
