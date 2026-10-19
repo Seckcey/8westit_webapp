@@ -168,15 +168,12 @@ test('THE NO-AUTONOMY PIN: the host_isolate namespace is confined to whitelisted
     // The hermetic capability suite names action_host_isolate to PIN its registry minimum (A9) —
     // visibility only, it cannot fire anything.
     'portal/tests/capabilities_test.php',
-    // The protected-migration machinery names the action ids to CHECK the seeded rows (audit text,
-    // applier verification, hermetic scenario stubs + fixtures) — never to fire them. Server-side,
-    // CLI-only, invoked solely by the pinned protected-migration path.
+    // The protected-migration machinery names the action ids to CHECK the seeded rows (applier
+    // verification and fixtures) — never to fire them. Server-side and CLI-only.
     'tools/deploy/apply_phase6_1c_migration.php',
     'tools/deploy/apply_phase6_1c_jobs_enum_migration.php',
-    'tools/deploy/remote_migrate.sh',
     'tools/deploy/tests/isolation_migration_fixture_tests.php',
     'tools/deploy/tests/jobs_enum_migration_fixture_tests.php',
-    'tools/deploy/tests/run_migration_scenarios.sh',
     'tests/repo/phase6_1c_isolation.test.js',
     'tests/repo/phase6_1c_jobs_enum.test.js',
     // Bitdefender 2D guard — VISIBILITY ONLY. Its single appearance is in a list of capabilities

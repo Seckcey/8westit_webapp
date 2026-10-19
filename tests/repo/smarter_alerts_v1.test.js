@@ -3,7 +3,6 @@ const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
-const crypto = require('node:crypto');
 const { REPO_ROOT } = require('./_helpers');
 const read = (p) => fs.readFileSync(path.join(REPO_ROOT,p),'utf8').replace(/\r\n/g,'\n');
 
@@ -14,11 +13,6 @@ const WORKFLOW=read('portal/lib/alert_workflow.php');
 const DISPATCH=read('portal/cron/alerts_dispatch.php');
 const MIG=read('portal/db/migrations/2026-08-22_smarter_alerts_v1.sql');
 const AGENT=read('agent/EightWestAgent/MetricsCollector.cs');
-const MIGLIB=read('tools/deploy/migration_lib.sh');
-const REMOTE=read('tools/deploy/remote_migrate.sh');
-const CONFIRM=read('tools/deploy/confirm_migration.sh');
-const DEPLOY=read('.github/workflows/deploy-production.yml');
-const APPLIER=read('tools/deploy/apply_smarter_alerts_v1_migration.php');
 const TENANCY_DB=read('portal/tests/tenancy_db_test.php');
 
 test('enabled-by-default Event Log sensing is bounded and process watching stays explicit',()=>{
@@ -51,22 +45,4 @@ test('mute never hides or resolves an alert and every outbox checks current mute
   assert.match(DISPATCH,/alert_workflow_mute_reason\(\$transactionPdo, \$tenantId, 'endpoint'/);
   assert.match(DISPATCH,/alert_workflow_mute_reason\(\$transactionPdo,\$tenantId,'network'/);
   assert.match(DISPATCH,/alert_workflow_mute_reason\(\$tx,\$tenantId,'network_rule'/);
-});
-
-test('the additive workflow migration has a checksum-pinned protected release path',()=>{
-  const full=crypto.createHash('sha256').update(MIG).digest('hex');
-  const exec=crypto.createHash('sha256').update(MIG.slice(MIG.indexOf('SET NAMES utf8mb4;'))).digest('hex');
-  assert.match(MIGLIB,/MPM_ID_SMARTER_ALERTS="smarter_alerts_v1"/);
-  assert.ok(MIGLIB.includes(`MPM_FULL_SHA256_SMARTER_ALERTS="${full}"`));
-  assert.ok(MIGLIB.includes(`MPM_EXEC_SHA256_SMARTER_ALERTS="${exec}"`));
-  assert.ok(APPLIER.includes(`MP_MIG_FULL_SHA256 = '${full}'`));
-  assert.ok(APPLIER.includes(`MP_MIG_EXEC_SHA256 = '${exec}'`));
-  assert.match(REMOTE,/"\$MPM_ID_SMARTER_ALERTS"\) APPLIER="\$HERE\/apply_smarter_alerts_v1_migration\.php"/);
-  assert.match(REMOTE,/find_verified_smarter_alerts_intent\(\)/,'the CREATE/receipt crash gap needs identity-bound pre-DDL evidence');
-  assert.match(REMOTE,/SMARTER_ALERTS_RECEIPT="\$\(find_strong_migration_receipt "\$MIG_ID"\)"/,'populated workflow state is trusted only after a strong receipt');
-  assert.match(REMOTE,/"\$MIG_ID" == "\$MPM_ID_SMARTER_ALERTS"/,'Smarter Alerts must be admitted to protected intent/apply branches');
-  assert.match(REMOTE,/"\$PRE_SCHEMA_OK" == "true" && "\$PRE_ROWS" == "0"/,'unreceipted recovery must be exact and empty');
-  assert.match(CONFIRM,/APPLY MILEPOST SMARTER ALERTS V1 MIGRATION/);
-  assert.match(CONFIRM,/SYNCED MILEPOST SMARTER ALERTS V1 TOOLS FOR \$\{MP_MIGRATION_TARGET_SHA\}/);
-  assert.match(DEPLOY,/^\s+- smarter_alerts_v1$/m);
 });

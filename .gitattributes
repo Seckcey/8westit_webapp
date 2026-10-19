@@ -1,11 +1,7 @@
-# Phase 1E deployment tooling MUST be stored with LF line endings so the shell
-# scripts and the workflow's embedded run-blocks execute correctly on the Linux
-# GitHub Actions runner and on the POSIX HostGator receiver. Windows checkouts
-# use core.autocrlf, which otherwise stores CRLF and breaks bash on Linux.
-# Scope is intentionally narrow: only Phase 1E files, so nothing else in the
-# repository (including the test-only ci.yml) is renormalized by this change.
+# The desktop cleanup jobs in tools/deploy/desktop-cleanup are installed on Linux hosts, so they
+# MUST be stored and checked out with LF line endings. Windows checkouts use core.autocrlf, which
+# otherwise writes CRLF and breaks them on Linux.
 tools/deploy/**                          text eol=lf
-.github/workflows/deploy-production.yml  text eol=lf
 portal/db/migrations/2026-08-29_managed_customer_identity_outbox.sql text eol=lf
 portal/db/migrations/2026-09-02_westy_diagnostics.sql text eol=lf
 portal/db/migrations/2026-09-04_westy_diag_followups.sql text eol=lf

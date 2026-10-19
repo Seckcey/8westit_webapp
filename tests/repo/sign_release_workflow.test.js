@@ -105,7 +105,6 @@ const WF_REL = '.github/workflows/sign-release.yml';
 const WF = read(WF_REL);
 const WFX = stripYamlComments(WF);   // executable YAML only, for negative scans
 const CI = read('.github/workflows/ci.yml');
-const DEPLOY = read('.github/workflows/deploy-production.yml');
 
 test('sign-release.yml is manual dispatch ONLY — no automatic trigger of any kind', () => {
   assert.ok(/^on:\s*\n\s+workflow_dispatch:/m.test(WF), 'the only top-level trigger must be workflow_dispatch');
@@ -381,11 +380,9 @@ test('honesty: signing is not rollout — the gate language survives, and nothin
   assert.ok(/SIGN RELEASE OK/.test(WF), 'the operator log marker must exist (verify by marker, not by green check)');
 });
 
-test('ci.yml stays test-only and the deploy workflow stays signing-free', () => {
+test('ci.yml stays test-only', () => {
   assert.ok(!/milepost-signing|azure\/login|id-token|Trusted\.Signing|TRUSTED_SIGNING/i.test(CI),
     'ci.yml must gain no signing environment, OIDC, or Trusted Signing surface');
-  assert.ok(!/SigningMode\s+Production|sign-release/.test(DEPLOY),
-    'the deploy workflow must not invoke or reference release signing');
 });
 
 test('the evidence emitter is fail-closed and portal-schema anchored', () => {

@@ -7,9 +7,11 @@ creates accounts, changes permissions, starts or reloads a service, edits cron, 
 output carries `certified: false` and a list of unmet compatibility facts that only a separate,
 owner-approved live acceptance can close.
 
-Source: [`tools/deploy/runtime-isolation/render.mjs`](../../tools/deploy/runtime-isolation/render.mjs),
-its [`templates/`](../../tools/deploy/runtime-isolation/templates/), and the guard tests in
-[`tests/repo/runtime_isolation.test.js`](../../tests/repo/runtime_isolation.test.js).
+**Removed on 2026-10-19.** The renderer (`tools/deploy/runtime-isolation/render.mjs`), its templates,
+its guard tests (`tests/repo/runtime_isolation.test.js`) and the cold-window adapter in the old deploy
+scripts were deleted together with the old deploy path. Milepost now ships with `bash deploy/deploy.sh`
+([deploy/README.md](../../deploy/README.md)). The sections below that describe the renderer, its tests and
+the cold window are a historical record; git history keeps the removed files.
 
 ## October 18, 18:22 Pacific: `241f569` attempt held; recovered on `09e5c2ad`
 
@@ -110,7 +112,7 @@ Website's root-protected same-filesystem `current.before` link are preserved.
 No production inverse is claimed by these forward results.
 
 The source contracts, candidate gates and failed guest evidence below are
-historical to their stated stages. The renderer still emits uncertified output;
+historical to their stated stages. The renderer only ever emitted uncertified output;
 runtime observations do not change that source contract.
 
 ## October 16 integration and release boundary
@@ -158,6 +160,8 @@ requires all of the following and refuses any input that contradicts them:
 | Config and issuer reads | `config/config.php` is `mpdeploy:eightwest-milepost 0640`, outside the DocumentRoot, and never readable by the frontend group. The suite JWKS and revocation cache reads must be accounted for and stay **held** with the cache change. |
 
 ## Running it
+
+Historical: the renderer was removed on 2026-10-19, so these commands no longer work.
 
 ```bash
 node tools/deploy/runtime-isolation/render.mjs --input INPUT.json --check
@@ -253,6 +257,9 @@ cron scripts, held config reads, unmeasured or mismatched paths):
 
 ## R2 cold window: first transition and every later FPM release
 
+Historical: Milepost's side of the cold window lived in the old deploy scripts (`receiver.sh`,
+`remote_apply.sh`, `lib.sh`), which were removed on 2026-10-19.
+
 The Root-selected R2 contract replaces the earlier first-transition assumptions (universal zero work before
 the first signal, an nft admission seal, a 120-second whole attempt, a new pre-update backup copy). The one
 root carrier is ID's `deploy/cold_window.py`, installed by root as `/usr/local/libexec/8west/cold-window`.
@@ -310,9 +317,9 @@ root carrier is ID's `deploy/cold_window.py`, installed by root as `/usr/local/l
 
 After acceptance, a separately identified post-update capture is an owner operation. Linux metadata,
 actual root ownership and the installed carrier are later owner/finite-stage proof; the source scenarios
-(`cold_adapter_*`, run on Linux CI from `tests/repo/runtime_isolation.test.js`) use a private non-root test
-root that stands in for the carrier. `lib.sh` refuses that test root for EUID 0, and that production refusal is
-never relaxed, so the test routes by identity (see Tests below).
+(`cold_adapter_*`, which ran on Linux CI from the renderer guard tests until their removal) used a private
+non-root test root that stood in for the carrier. The old deploy library refused that test root for EUID 0,
+so the test routed by identity (see Tests below).
 
 ## Runtime identity selector — source contract, not installed
 
@@ -399,7 +406,7 @@ A rendered group name or a passing source test does not prove any of these steps
 
 ## Tests
 
-`node --test "tests/repo/*.test.js"` includes the renderer guard. It covers malicious path, UID, socket,
+Historical: until 2026-10-19, `node --test "tests/repo/*.test.js"` included the renderer guard. It covered malicious path, UID, socket,
 owner and mode inputs; symlinks (observed and local) and broad roots; same-UID, sibling and frontend
 exposure; immutable source (repository bytes unchanged, new output directory only, no output inside the
 repository); deterministic and order-independent output; handler, cron and config omissions; the closed
@@ -437,13 +444,13 @@ Owner Linux checks, in a synthetic isolated environment with unique resources:
    `eightwest-milepost` workers and sibling UIDs cannot, including crafted FastCGI requests.
 3. `apache2ctl -t` with the insert in a synthetic vhost; `.php` executes through FPM, files beside the
    DocumentRoot are denied, PHP source is never served from a static root.
-4. `node --test tests/repo/runtime_isolation.test.js` on Linux, once as an ordinary user with a
+4. (Removed with the renderer.) `node --test tests/repo/runtime_isolation.test.js` on Linux, once as an ordinary user with a
    supplementary group and once as root with util-linux `setpriv`, so that every metadata and
    private-tree race fixture runs. Then run the rendered
    `verify_code_tree` against a synthetic tree on a second mounted filesystem.
 5. On the donor branch and this runtime-joined branch: `php portal/tests/snmp_health_pilot_controller_test.php` and
    `php portal/tests/snmp_health_pilot_test.php` for the six-path SNMP port.
-6. The `cold_adapter_*` scenarios of `tools/deploy/tests/run_scenarios.sh` on Linux (with PHP for the
+6. (Removed with the old deploy path.) The `cold_adapter_*` scenarios of `tools/deploy/tests/run_scenarios.sh` on Linux (with PHP for the
    release metadata validator), then the exact-package finite guest stage for the real carrier.
 
 Cold scenario lanes in step 4 (identity-aware; the EUID 0 refusal of `MP_COLD_TEST_ROOT` is unchanged):
