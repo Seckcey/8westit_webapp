@@ -50,7 +50,7 @@ func TestNativeReleaseSignatureAndClosedManifest(t *testing.T) {
 	}
 	now := time.Unix(2_000_000_000, 0)
 	m := nativeReleaseManifest{Schema: nativeReleaseSchema, Platform: "macos", Architecture: runtime.GOARCH, Version: "0.6.2",
-		SHA256: strings.Repeat("a", 64), SizeBytes: 1234, SourceCommit: strings.Repeat("b", 40), IssuedAt: now.Unix() - 60, ExpiresAt: now.Unix() + 3600, ArtifactPath: "/api/native_update.php?artifact=1&arch=" + runtime.GOARCH + "&version=0.6.1"}
+		SHA256: strings.Repeat("a", 64), SizeBytes: 1234, SourceCommit: strings.Repeat("b", 40), IssuedAt: now.Unix() - 60, ExpiresAt: now.Unix() + 3600, ArtifactPath: "/api/native_update.php?artifact=1&arch=" + runtime.GOARCH + "&version=0.6.2"}
 	b, err := json.Marshal(m)
 	if err != nil {
 		t.Fatal(err)
@@ -73,7 +73,7 @@ func TestNativeReleaseSignatureAndClosedManifest(t *testing.T) {
 
 func TestNativeReleaseRefusesDowngradeStaleAndArbitraryPath(t *testing.T) {
 	now := time.Now()
-	base := nativeReleaseManifest{Schema: nativeReleaseSchema, Platform: "macos", Architecture: runtime.GOARCH, Version: "0.6.2", SHA256: strings.Repeat("a", 64), SizeBytes: 1, SourceCommit: strings.Repeat("b", 40), IssuedAt: now.Unix() - 10, ExpiresAt: now.Unix() + 60, ArtifactPath: "/api/native_update.php?artifact=1&arch=" + runtime.GOARCH + "&version=0.6.1"}
+	base := nativeReleaseManifest{Schema: nativeReleaseSchema, Platform: "macos", Architecture: runtime.GOARCH, Version: "0.6.2", SHA256: strings.Repeat("a", 64), SizeBytes: 1, SourceCommit: strings.Repeat("b", 40), IssuedAt: now.Unix() - 10, ExpiresAt: now.Unix() + 60, ArtifactPath: "/api/native_update.php?artifact=1&arch=" + runtime.GOARCH + "&version=0.6.2"}
 	for name, mutate := range map[string]func(*nativeReleaseManifest){"downgrade": func(m *nativeReleaseManifest) { m.Version = "0.4.9" }, "expired": func(m *nativeReleaseManifest) { m.ExpiresAt = now.Unix() - 1 }, "url": func(m *nativeReleaseManifest) { m.ArtifactPath = "https://evil.test/a" }} {
 		m := base
 		mutate(&m)
