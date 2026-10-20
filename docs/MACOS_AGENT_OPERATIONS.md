@@ -90,8 +90,9 @@ Apple-signed or notarized. Publish with `tools/mac-release/` only after the matc
    (where `.git` is a file) yields binaries that `build-release.sh` refuses as not bound to the commit.
 2. Run `validate-bundle.sh`, then `prepare-stage.sh` and `validate-stage.sh` on the server as root, in a
    private folder outside the portal root.
-3. Run `publish-stage.sh` while holding the shared deploy lock `/run/lock/8west-deploy.lock`, with backups
-   in `/srv/8west/apps/milepost/deploy-state/backups`, where it keeps the old binaries and config.
+3. Run `publish-stage.sh` with backups in `/srv/8west/apps/milepost/deploy-state/backups`, where it keeps
+   the old binaries and config. It takes the shared deploy lock `/run/lock/8west-deploy.lock` itself, with
+   the same `flock` as `deploy/deploy.sh`, and refuses while any deploy is running.
 
 **Known gap in the tool.** `release.php render-config` rewrites `config.php` with `var_export`. The live
 file loads `/etc/8west-westy-backend-20261005/milepost-activation.php` with `require`, so the tool's output

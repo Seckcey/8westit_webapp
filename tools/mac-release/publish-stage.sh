@@ -11,13 +11,14 @@ PORTAL_ROOT="${2:-}"
 BACKUP_ROOT="${3:-}"
 DEPLOYED_SHA_FILE="${4:-}"
 SOURCE_COMMIT="${5:-}"
-OPERATION_LOCK="${6:-}"
+# The shared deploy lock that deploy/deploy.sh holds; only the tests point it elsewhere.
+OPERATION_LOCK="${6:-/run/lock/8west-deploy.lock}"
 [[ -n "$STAGE" && -n "$PORTAL_ROOT" && -n "$BACKUP_ROOT" && -n "$DEPLOYED_SHA_FILE" \
-    && -n "$SOURCE_COMMIT" && -n "$OPERATION_LOCK" ]] || {
-  echo 'usage: publish-stage.sh <stage-dir> <portal-root> <backup-root> <deployed-sha-file> <source-commit> <shared-operation-lock>' >&2
+    && -n "$SOURCE_COMMIT" ]] || {
+  echo 'usage: publish-stage.sh <stage-dir> <portal-root> <backup-root> <deployed-sha-file> <source-commit> [<shared-lock-file>]' >&2
   exit 2
 }
-for command in chown install mv php readlink sha256sum stat; do
+for command in chown flock install mv php readlink sha256sum stat; do
   command -v "$command" >/dev/null 2>&1 || { echo "mac-release: $command is required" >&2; exit 1; }
 done
 [[ "$SOURCE_COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo 'mac-release: invalid source commit' >&2; exit 1; }
@@ -56,9 +57,12 @@ lock="$OPERATION_LOCK"
 lock_parent="$(dirname -- "$lock")"
 [[ -d "$lock_parent" && ! -L "$lock_parent" && "$(readlink -f -- "$lock_parent")" == "$lock_parent" ]] \
   || { echo 'mac-release: shared operation-lock parent is missing or linked' >&2; exit 1; }
-[[ ! -e "$lock" && ! -L "$lock" ]] \
-  || { echo 'mac-release: shared production operation lock is active or unsafe' >&2; exit 1; }
-mkdir "$lock" 2>/dev/null || { echo 'mac-release: another production operation is active' >&2; exit 1; }
+[[ ! -L "$lock" && ( ! -e "$lock" || -f "$lock" ) ]] \
+  || { echo 'mac-release: shared production operation lock is unsafe' >&2; exit 1; }
+# Exactly as deploy/deploy.sh: one deploy or release at a time on the whole host. The kernel drops
+# the lock when this script exits, however it exits.
+exec 8> "$lock"
+flock -n 8 || { echo 'mac-release: a deploy or another production operation is running; try again in a minute' >&2; exit 1; }
 tmp_amd64="$PORTAL_ROOT/installers/mac/.milepost-agent-amd64.$$"
 tmp_arm64="$PORTAL_ROOT/installers/mac/.milepost-agent-arm64.$$"
 tmp_config="$PORTAL_ROOT/config/.config.php.mac-release.$$"
@@ -67,7 +71,6 @@ companion_staged=0
 [[ ! -f "$STAGE/westy-companion-release.json" ]] || companion_staged=1
 cleanup() {
   rm -f -- "$tmp_amd64" "$tmp_arm64" "$tmp_config" "$tmp_companion" 2>/dev/null || true
-  rmdir "$lock" 2>/dev/null || true
 }
 trap cleanup EXIT
 trap 'exit 129' HUP

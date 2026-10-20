@@ -146,9 +146,22 @@ test('release tooling is source-bound and publishes packages before the atomic c
   const configMove = publish.indexOf('"$tmp_config" "$live_config"');
   assert.ok(packageMove >= 0 && activationComment > packageMove && configMove > activationComment,
     'both package paths must be prepared before config atomically enables their public route');
-  assert.match(publish, /validate-stage\.sh[\s\S]*mkdir "\$lock"/,
+  assert.match(publish, /validate-stage\.sh[\s\S]*exec 8> "\$lock"\nflock -n 8 \|\|/,
     'validation and optimistic config checking must happen before the publication lock/mutations');
+  assert.match(publish, /OPERATION_LOCK="\$\{6:-\/run\/lock\/8west-deploy\.lock\}"/,
+    'production takes the same flock as deploy/deploy.sh');
 });
+
+// Holds the shared lock the way a running deploy does until released; returns the release function.
+function holdLock(lock) {
+  const { spawn } = require('node:child_process');
+  const holder = spawn('bash', ['-c', 'exec 8> "$1"; flock 8 && exec sleep 60', '_', lock], { stdio: 'ignore' });
+  for (let i = 0; i < 200 && run('flock', ['-n', lock, 'true']).status === 0; i++) run('sleep', ['0.05']);
+  return () => {
+    holder.kill();
+    for (let i = 0; i < 200 && run('flock', ['-n', lock, 'true']).status !== 0; i++) run('sleep', ['0.05']);
+  };
+}
 
 test('config renderer handles absent, disabled, and already-enabled baselines without changing unrelated values', (t) => {
   if (!commandAvailable('php', ['--version'])) return t.skip('PHP CLI unavailable');
@@ -246,6 +259,15 @@ test('publisher makes packages service-readable, preserves config, and refuses a
     let result = run('bash', [path.join(TOOLS, 'prepare-stage.sh'), bundle,
       path.join(portal, 'config', 'config.php'), COMMIT, stage]);
     assert.equal(result.status, 0, result.stdout + result.stderr);
+    const release = holdLock(operationLock);
+    try {
+      result = run('bash', [path.join(TOOLS, 'publish-stage.sh'), stage, portal, backup, shaFile, COMMIT, operationLock]);
+      assert.notEqual(result.status, 0, 'publication must not overlap a running deploy');
+      assert.match(result.stderr, /a deploy or another production operation is running/);
+      assert.equal(fs.existsSync(path.join(portal, 'installers')), false, 'a held deploy lock refuses before any mutation');
+    } finally {
+      release();
+    }
     result = run('bash', [path.join(TOOLS, 'publish-stage.sh'), stage, portal, backup, shaFile, COMMIT, operationLock]);
     assert.equal(result.status, 0, result.stdout + result.stderr);
 

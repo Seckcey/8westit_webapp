@@ -127,8 +127,22 @@ test('release tooling is source-bound and publishes both raw binaries before the
   const configMove = publish.indexOf('"$tmp_config" "$live_config"');
   assert.ok(binaryMove >= 0 && activationComment > binaryMove && configMove > activationComment,
     'both binaries must be placed before the config atomically publishes their pins');
-  assert.match(publish, /validate-stage\.sh[\s\S]*mkdir "\$lock"/);
+  assert.match(publish, /validate-stage\.sh[\s\S]*exec 8> "\$lock"\nflock -n 8 \|\|/,
+    'publication takes the same flock as deploy/deploy.sh, after validation and before any mutation');
+  assert.match(publish, /OPERATION_LOCK="\$\{6:-\/run\/lock\/8west-deploy\.lock\}"/, 'production defaults to the shared deploy lock');
+  assert.match(read('deploy/deploy.sh'), /exec 8> \/run\/lock\/8west-deploy\.lock\n\s*flock -n 8 \|\|/);
 });
+
+// Holds the shared lock the way a running deploy does until released; returns the release function.
+function holdLock(lock) {
+  const { spawn } = require('node:child_process');
+  const holder = spawn('bash', ['-c', 'exec 8> "$1"; flock 8 && exec sleep 60', '_', lock], { stdio: 'ignore' });
+  for (let i = 0; i < 200 && run('flock', ['-n', lock, 'true']).status === 0; i++) run('sleep', ['0.05']);
+  return () => {
+    holder.kill();
+    for (let i = 0; i < 200 && run('flock', ['-n', lock, 'true']).status !== 0; i++) run('sleep', ['0.05']);
+  };
+}
 
 test('hosted 0.6.0 installer preserves enrolled identity and has rollback gates', () => {
   const installer = read('portal/lib/mac_installer.php');
@@ -226,6 +240,15 @@ test('publisher keeps Mac enabled, writes service-readable binaries, and refuses
     assert.equal(fs.existsSync(path.join(portal, 'installers')), false,
       'source revision refusal must happen before placing either binary');
     fs.writeFileSync(shaFile, `${COMMIT}\n`);
+    const release = holdLock(operationLock);
+    try {
+      result = run('bash', [path.join(TOOLS, 'publish-stage.sh'), stage, portal, backup, shaFile, COMMIT, operationLock]);
+      assert.notEqual(result.status, 0, 'publication must not overlap a running deploy');
+      assert.match(result.stderr, /a deploy or another production operation is running/);
+      assert.equal(fs.existsSync(path.join(portal, 'installers')), false, 'a held deploy lock refuses before any mutation');
+    } finally {
+      release();
+    }
     result = run('bash', [path.join(TOOLS, 'publish-stage.sh'), stage, portal, backup, shaFile, COMMIT, operationLock]);
     assert.equal(result.status, 0, result.stdout + result.stderr);
 

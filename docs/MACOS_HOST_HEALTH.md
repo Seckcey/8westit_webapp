@@ -107,8 +107,11 @@ Then prepare the Mac stage from the resulting current production config so it co
 ```text
 tools/mac-release/prepare-stage.sh <bundle> <current-config.php> <final-source-commit> <new-private-stage>
 tools/mac-release/publish-stage.sh <stage> <portal-root> <private-backup-root> <deployed-sha-file> \
-  <final-source-commit> <shared-production-operation-lock>
+  <final-source-commit>
 ```
+
+`publish-stage.sh` takes the shared deploy lock `/run/lock/8west-deploy.lock` itself, with the same `flock`
+as `deploy/deploy.sh`, so it never runs alongside a deploy of any app on the server.
 
 Preparation refuses a config unless `mac_agent.enabled` is already literal `true`; the helper cannot enable
 Mac delivery. It preserves the complete config array and changes only `mac_agent.sha256_amd64` and

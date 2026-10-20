@@ -157,9 +157,11 @@ tools/linux-release/publish-stage.sh \
   /absolute/portal-root \
   /absolute/private-backup-root \
   /absolute/deploy-state/current-sha \
-  "$REVIEWED_COMMIT" \
-  /absolute/shared-production-operation.lock
+  "$REVIEWED_COMMIT"
 ```
+
+It takes the shared deploy lock `/run/lock/8west-deploy.lock` itself, with the same `flock` as
+`deploy/deploy.sh`, so it never runs alongside a deploy of any app on the server.
 
 Resolve the portal, backup, deployed-SHA, and shared operation-lock paths from the active production receiver
 configuration; never guess them from a historical checkout. The backup and stage must be outside the portal
