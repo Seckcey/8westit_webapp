@@ -12,6 +12,12 @@ the AMAPI code from #529/#532 cannot enroll or manage any device. Google's email
 also warns that misuse can lead to restricted access, so nobody should retry
 signup or provider calls from that project.
 
+**Update, October 20, 2026:** that denial answered the original application. A new
+application went to Google the weekend of October 17–18, 2026, and the answer is pending.
+It may use the same Cloud project. Until Google approves it, the warning above stands. The
+AMAPI code stays in place while we wait (phase 4 waits for the answer); if Google grants
+access, it becomes a second Android source next to Intune.
+
 Intune solves this. Microsoft is Google's EMM partner, so a customer's Intune tenant
 connects to managed Google Play under Microsoft's partnership. 8 West never needs its
 own AMAPI quota. It is also the model we already use for Apple devices: the customer
@@ -93,9 +99,13 @@ client's binding exists.
 ## Phase 2: technician view (code)
 
 Before this, Intune data reached only the customer channel. `mobile_devices.php`
-(**Phones & tablets** under Advanced tools, for administrators and technicians) is a
+(**Phones & tablets** in the main menu, for administrators and technicians) is a
 session-authed, tenant-scoped, read-only page listing a client's Intune devices: Apple
-and Android, ownership, compliance, OS version and last report time. No actions.
+and Android, ownership, compliance, OS version and last report time. No actions. It counts
+the devices by type and compliance, names the ones that need attention and lists them
+first, and carries the steps for connecting a customer. The AMAPI page,
+`android_devices.php`, is no longer its own menu entry: it is the **Google Android** view
+inside Phones & tablets, for administrators only.
 
 ## Phase 3: device actions (needs a separate decision)
 
@@ -108,8 +118,9 @@ destructive-approval checkbox.
 
 ## Phase 4: retire the AMAPI path (needs a separate decision)
 
-The AMAPI admin pages, libraries and tests become dead code. I recommend removing the
-code in a cleanup PR after the Intune pilot is accepted. Dropping the seven
+If Google turns down the new application, the AMAPI admin pages, libraries and tests
+become dead code. I recommend removing the code in a cleanup PR after Google answers and
+the Intune pilot is accepted. Dropping the seven
 `android_*` tables (recorded as empty on October 3) would be a migration, so it needs your approval. Leaving them in
 place costs nothing.
 
@@ -128,4 +139,5 @@ place costs nothing.
    client's, or an 8 West-owned account per client? Client-owned is cleaner if they leave.
 2. Which client goes after the 8 West pilot, and do they already have Intune licenses?
 3. Whether to look into Cloudline/GDAP for tenant setup or do it by hand per client at first.
-4. Later: phase 3 (device actions) and phase 4 (removing the AMAPI code and tables).
+4. Later: phase 3 (device actions) and phase 4 (removing the AMAPI code and tables, once
+   Google answers the new application).

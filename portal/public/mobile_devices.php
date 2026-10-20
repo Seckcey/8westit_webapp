@@ -52,5 +52,6 @@ if ($selected !== null && $selected['binding'] !== null) {
 }
 
 layout_header('Phones & tablets', $user, false);
+mp_phones_tablets_head('intune', ($user['role'] ?? '') === 'admin');
 mp_mobile_tech_render($clients, $selected, $inventory);
 layout_footer();

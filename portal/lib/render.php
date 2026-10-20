@@ -157,6 +157,7 @@ function mp_nav_icon(string $name): string
         'software'  => '<rect x="3.5" y="3.5" width="17" height="17" rx="3.5"/><path d="M3.5 9h17M9 20.5V9"/>',
         'clients'   => '<path d="M4 20.5V6a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v14.5"/><path d="M14 10h4a2 2 0 0 1 2 2v8.5"/><path d="M2.5 20.5h19"/><path d="M7.5 8h2M7.5 12h2M7.5 16h2"/>',
         'deploy'    => '<rect x="3" y="4" width="18" height="12" rx="2.5"/><path d="M12 8v4M10 10h4"/><path d="M8.5 20h7M12 16v4"/>',
+        'mobile'    => '<rect x="6.5" y="2.5" width="11" height="19" rx="2.5"/><path d="M10.5 18h3"/>',
         'fixes'     => '<path d="M14.5 6.5a4.2 4.2 0 0 0-5.8 5L4 16.2a2 2 0 1 0 2.8 2.8l4.7-4.7a4.2 4.2 0 0 0 5-5.8L13.7 11l-2.7-2.7 3.5-1.8z"/>',
         'assistant' => '<path d="M12 3l1.7 4.6L18 9.3l-4.3 1.7L12 15.6l-1.7-4.6L6 9.3l4.3-1.7z"/><path d="M18.5 15l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z"/>',
         'users'     => '<circle cx="9" cy="8" r="3.2"/><path d="M3.5 20c.6-3.4 2.8-5 5.5-5s4.9 1.6 5.5 5"/><circle cx="17" cy="9" r="2.4"/><path d="M15.8 15.2c2.3.2 4.1 1.6 4.7 4.3"/>',
@@ -183,6 +184,7 @@ function mp_nav_active(): string
         'terminal.php' => 'clients.php', 'computers.php' => 'clients.php',
         'client.php' => 'clients.php',
         'security.php' => 'bitdefender.php',
+        'android_devices.php' => 'mobile_devices.php',
         'westy_diag.php' => 'westy.php', 'westy_queue.php' => 'westy.php',
         'deploy.php' => 'clients.php', 'enroll-keys.php' => 'clients.php',
         'client_report.php' => 'reports.php',
@@ -414,12 +416,15 @@ function layout_header(
     <?php mp_nav_link('index.php', 'home', 'Home', $mpActive); ?>
     <?php mp_nav_link('work_queue.php', 'alerts', 'Needs attention', $mpActive); ?>
     <?php mp_nav_link('clients.php', 'deploy', 'Clients &amp; computers', $mpActive); ?>
+    <?php if ($u && in_array((string)($u['role'] ?? ''), ['admin', 'tech'], true)): ?>
+      <?php mp_nav_link('mobile_devices.php', 'mobile', 'Phones &amp; tablets', $mpActive); ?>
+    <?php endif; ?>
     <?php mp_nav_link('reports.php', 'reports', 'Reports', $mpActive); ?>
     <?php if ($u && in_array((string)($u['role'] ?? ''), ['admin', 'tech'], true)): ?>
       <?php mp_nav_link('bitdefender.php', 'security', 'Bitdefender', $mpActive); ?>
       <?php mp_nav_link('westy.php', 'assistant', 'Westy', $mpActive); ?>
     <?php endif; ?>
-    <?php $mpAdvancedPages = ['noc.php', 'baselines.php', 'alerts.php', 'patches.php', 'software.php', 'network.php', 'mobile_devices.php', 'android_devices.php', 'automation.php', 'automation_assistant.php', 'users.php', 'tenants.php', 'branding.php', 'policies.php', 'audit_trail.php']; ?>
+    <?php $mpAdvancedPages = ['noc.php', 'baselines.php', 'alerts.php', 'patches.php', 'software.php', 'network.php', 'automation.php', 'automation_assistant.php', 'users.php', 'tenants.php', 'branding.php', 'policies.php', 'audit_trail.php']; ?>
     <details class="nav-advanced"<?= in_array($mpActive, $mpAdvancedPages, true) ? ' open' : '' ?>>
     <summary><?= mp_nav_icon('fixes') ?><span>Advanced tools</span><span class="nav-chevron" aria-hidden="true">⌄</span></summary>
     <div class="nav-advanced-links">
@@ -432,12 +437,6 @@ function layout_header(
     <?php mp_nav_link('patches.php', 'updates', 'Updates', $mpActive); ?>
     <?php mp_nav_link('software.php', 'software', 'Software', $mpActive); ?>
     <?php mp_nav_link('network.php', 'network', 'Network', $mpActive); ?>
-    <?php if ($u && in_array((string)($u['role'] ?? ''), ['admin', 'tech'], true)): ?>
-      <?php mp_nav_link('mobile_devices.php', 'deploy', 'Phones &amp; tablets', $mpActive); ?>
-    <?php endif; ?>
-    <?php if ($u && ($u['role'] ?? '') === 'admin'): ?>
-      <?php mp_nav_link('android_devices.php', 'deploy', 'Android devices', $mpActive); ?>
-    <?php endif; ?>
     <span class="nav-sec">Tools</span>
     <?php mp_nav_link('automation.php', 'fixes', 'Automatic&nbsp;Fixes', $mpActive); ?>
     <?php mp_nav_link('automation_assistant.php', 'assistant', 'Script assistant', $mpActive); ?>
