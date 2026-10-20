@@ -82,6 +82,7 @@ new endpoint file that is not added here — or that matches no known auth class
 |---|---|---|
 | `audit_export.php` | session-page-admin | Audit-trail CSV export (read-only; same filters as the page; capped, honest-empty). |
 | `branding.php` | session-page-admin | Current own-tenant administrator upload/reset with CSRF and current enrolled provider rechecked under lock; raster validation, revision and metadata-only audit commit atomically. |
+| `mobile_devices.php` | session-page | Read-only Phones & tablets view for authenticated admin/tech users. GET only; a client outside the tenant returns 404. Lists the tenant's customers with exactly one protected Intune binding and reads one chosen customer's Intune device list live through the read-only Graph connector. Nothing is stored and there are no device actions. |
 | `android_devices.php` | session-page-admin | Customer-owned Android inventory, setup, policy/enrollment forms, operations and security alerts. Page reads do not contact Google or dispatch work; the dedicated CSRF-protected actions below require explicit admin submissions. |
 | `api/admin/android_status.php` | session-page-admin | GET-only tenant-owned connection status. No credential, token or provider payload is returned. |
 | `api/admin/android_mapping.php` | session-page-admin | POST-only, CSRF-protected local enterprise mapping. Rechecks active tenant and locked canonical customer against the trusted operator binding. Creates no Google object. |

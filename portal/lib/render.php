@@ -419,7 +419,7 @@ function layout_header(
       <?php mp_nav_link('bitdefender.php', 'security', 'Bitdefender', $mpActive); ?>
       <?php mp_nav_link('westy.php', 'assistant', 'Westy', $mpActive); ?>
     <?php endif; ?>
-    <?php $mpAdvancedPages = ['noc.php', 'baselines.php', 'alerts.php', 'patches.php', 'software.php', 'network.php', 'android_devices.php', 'automation.php', 'automation_assistant.php', 'users.php', 'tenants.php', 'branding.php', 'policies.php', 'audit_trail.php']; ?>
+    <?php $mpAdvancedPages = ['noc.php', 'baselines.php', 'alerts.php', 'patches.php', 'software.php', 'network.php', 'mobile_devices.php', 'android_devices.php', 'automation.php', 'automation_assistant.php', 'users.php', 'tenants.php', 'branding.php', 'policies.php', 'audit_trail.php']; ?>
     <details class="nav-advanced"<?= in_array($mpActive, $mpAdvancedPages, true) ? ' open' : '' ?>>
     <summary><?= mp_nav_icon('fixes') ?><span>Advanced tools</span><span class="nav-chevron" aria-hidden="true">⌄</span></summary>
     <div class="nav-advanced-links">
@@ -432,6 +432,9 @@ function layout_header(
     <?php mp_nav_link('patches.php', 'updates', 'Updates', $mpActive); ?>
     <?php mp_nav_link('software.php', 'software', 'Software', $mpActive); ?>
     <?php mp_nav_link('network.php', 'network', 'Network', $mpActive); ?>
+    <?php if ($u && in_array((string)($u['role'] ?? ''), ['admin', 'tech'], true)): ?>
+      <?php mp_nav_link('mobile_devices.php', 'deploy', 'Phones &amp; tablets', $mpActive); ?>
+    <?php endif; ?>
     <?php if ($u && ($u['role'] ?? '') === 'admin'): ?>
       <?php mp_nav_link('android_devices.php', 'deploy', 'Android devices', $mpActive); ?>
     <?php endif; ?>

@@ -1,5 +1,13 @@
 # Android device management
 
+> **Superseded.** Google denied Android Management API quota for the pilot project
+> `west-milepost-android-pilot` on September 25, 2026 and said the decision is final, so
+> this path has no provider access. Do not retry signup or provider calls from that
+> project. Android phones and tablets are now managed through each customer's Microsoft
+> Intune tenant: see [customer mobile management](CUSTOMER_MOBILE_MANAGEMENT.md) and the
+> [Android-on-Intune plan](ANDROID_INTUNE_PLAN.md). This page describes the AMAPI code
+> that remains in the repository until it is retired.
+
 Milepost manages Android through Google's Android Management API (AMAPI) and Google's Android Device Policy. There is no custom Android daemon and Android devices never enter the desktop `agents` table.
 
 The implementation covers the customer enterprise signup callback, enrollment tokens and locally rendered QR codes, validated policy revisions, managed Play app install/configuration, device policy assignment, read-only inventory, normalized compliance/security findings, and a closed list of administrator-confirmed device commands. It does not provide remote screen control, shell access, an arbitrary provider JSON proxy, or a way to enter an enterprise resource name from the browser.
