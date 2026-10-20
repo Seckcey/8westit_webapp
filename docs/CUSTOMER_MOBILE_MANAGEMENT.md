@@ -189,7 +189,7 @@ automatically removes management or uninstalls the Milepost Mac agent.
 
 ## Technician view
 
-`mobile_devices.php` (**Phones & tablets** under Advanced tools) is a read-only page for
+`mobile_devices.php` (**Phones & tablets** in the main menu) is a read-only page for
 the tenant's administrators and technicians. It lists the tenant's customers that have
 exactly one protected Intune binding and, for one chosen customer, reads that customer's
 Intune list live through the same `mp_intune_devices()` path, with the same permission
@@ -197,7 +197,11 @@ review, limits and projection. Nothing is stored and there are no device actions
 customer outside the tenant returns 404. The session lock is released before the
 Microsoft call, and the result is shown only if the customer still owns the same binding
 afterwards. A refused, throttled, incomplete or over-limit read shows its reason and no
-partial list.
+partial list. A complete list is summarized by device type and compliance; devices Intune
+reports as not compliant are named (at most five) and listed first. Every view carries
+the steps for connecting a customer. Administrators also see a **Google Android** view
+(`android_devices.php`, the [AMAPI page](ANDROID_DEVICE_MANAGEMENT.md)) inside the same
+menu entry.
 
 ## Verification and release
 

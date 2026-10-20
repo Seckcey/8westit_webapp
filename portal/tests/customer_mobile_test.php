@@ -188,6 +188,31 @@ cm_check(str_contains($html,'Not connected to Intune')&&str_contains($html,'2 ot
 ob_start();mp_mobile_tech_render($techClients,$techClients[0],$techFailure);$html=(string)ob_get_clean();
 cm_check(str_contains($html,'Device list unavailable')&&!str_contains($html,'Google Pixel 9'),'refused inventory shows a reason, not devices');
 
+// Phones & tablets: counts by type and compliance, devices that need attention named and listed first,
+// the connection checklist on every view, and the Google Android switch for administrators only.
+ob_start();mp_mobile_tech_render($techClients,$techClients[0],$techInventory);$html=(string)ob_get_clean();
+cm_check(str_contains($html,'<b>3</b> devices')&&str_contains($html,'<b>1</b> Android</span>')&&str_contains($html,'<b>1</b> iPhone or iPad</span>')
+    &&str_contains($html,'<b>1</b> Mac</span>')&&str_contains($html,'<b>1</b> needs attention')&&str_contains($html,'<b>1</b> compliance unknown')
+    &&str_contains($html,'1 device needs attention')&&str_contains($html,'How to connect a customer'),'technician view counts devices by type and compliance');
+$techRow=static fn(string $label,string $compliance): array=>['id'=>$uuid(50),'label'=>$label,'hardware'=>'','platform'=>'macos','ownership'=>'company',
+    'compliance'=>$compliance,'os_version'=>'','last_reported_at'=>null];
+$techMany=['state'=>'connected','items'=>[$techRow('Fine Mac <ok>','compliant'),$techRow('Late Mac 1 <x>','attention')]];
+for($i=2;$i<=7;$i++)$techMany['items'][]=$techRow('Late Mac '.$i,'attention');
+ob_start();mp_mobile_tech_render($techClients,$techClients[0],$techMany);$html=(string)ob_get_clean();
+$callout=(string)strstr((string)strstr($html,'mp-panel is-warn'),'</p>',true);$table=(string)strstr($html,'<table class="grid"><thead><tr><th>Device');
+cm_check(str_contains($callout,'7 devices need attention')&&str_contains($callout,'Late Mac 1 &lt;x&gt;')&&!str_contains($callout,'<x>')
+    &&str_contains($callout,'Late Mac 5</strong> and 2 more')&&!str_contains($callout,'Late Mac 6')&&str_contains($html,'<b>8</b> Macs</span>')
+    &&strpos($table,'Late Mac 7')<strpos($table,'Fine Mac &lt;ok&gt;'),'devices that need attention are named (at most five) and listed first');
+ob_start();mp_mobile_tech_render([],null,null);$html=(string)ob_get_clean();
+cm_check(str_contains($html,'No customer is connected yet')&&str_contains($html,'Managed Google Play')&&!str_contains($html,'Devices for'),'no connected customer shows the connection checklist');
+ob_start();mp_phones_tablets_head('intune',false);$head=(string)ob_get_clean();
+cm_check(str_contains($head,'<h2>Phones &amp; tablets</h2>')&&!str_contains($head,'android_devices.php')&&!str_contains($head,'class="seg"'),'technicians get the Intune view without a view switch');
+ob_start();mp_phones_tablets_head('intune',true);$head=(string)ob_get_clean();
+cm_check(str_contains($head,'href="mobile_devices.php" aria-current="page">Intune devices')&&str_contains($head,'href="android_devices.php">Google Android'),'administrators can switch to the Google Android view');
+ob_start();mp_phones_tablets_head('google',true);$head=(string)ob_get_clean();
+cm_check(str_contains($head,'href="android_devices.php" aria-current="page">Google Android')&&str_contains($head,'href="mobile_devices.php">Intune devices')
+    &&str_contains($head,'Administrators only'),'the Google Android view is the current part of Phones & tablets');
+
 // Run the actual CLI against the disposable checkout. A draft domain can prepare
 // discovery before a completed enrollment review; it cannot establish readiness.
 mkdir($root.'/tools/intune',0700,true);
