@@ -175,5 +175,8 @@ final class WestyCompanionCoreTests: XCTestCase {
         XCTAssertEqual(PairingBackoff.delay(afterFailures: 50), 300)
         XCTAssertTrue(CompanionMessage.text(for: "agent_unavailable").contains("Milepost agent"))
         XCTAssertFalse(CompanionMessage.text(for: "anything_else").isEmpty)
+        // A refused server-side preparation has its own plain message, not the generic one.
+        XCTAssertNotEqual(CompanionMessage.text(for: "cleanup_unavailable"), CompanionMessage.text(for: "anything_else"))
+        XCTAssertTrue(CompanionMessage.text(for: "cleanup_unavailable").contains("contact 8 West IT"))
     }
 }

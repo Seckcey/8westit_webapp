@@ -1,4 +1,4 @@
-# Milepost macOS agent 0.6.0 — native operations, telemetry, health, Remote In, and Westy Companion
+# Milepost macOS agent 0.6.1 — native operations, telemetry, health, Remote In, and Westy Companion
 
 A lightweight macOS endpoint agent that makes a Mac **appear on the Milepost dashboard** (online/offline,
 OS, IP, hardware, logged-in user), uploads a hardware/software **inventory** snapshot with bounded
@@ -10,6 +10,11 @@ centralized readiness policy has both current local facts and a matching success
 Accept), and the local pairing broker for the bundled **Westy Companion** for Mac (chat and remote
 support setup only). See [MACOS_REMOTE_IN_M2.md](../docs/MACOS_REMOTE_IN_M2.md) and
 [MACOS_WESTY_COMPANION.md](../docs/MACOS_WESTY_COMPANION.md).
+0.6.1 keeps the agent running when it cannot prove at startup that a previous user's RustDesk session
+stopped. RustDesk stays off, the first heartbeat reports why, and each later setup pass proves every
+previous session stopped before it starts anything. Once a user has signed out, launchctl answers
+"Could not print domain: 125" for that user's GUI domain; that counts as stopped only when the same
+user's background domain also confirms the service is gone.
 
 **In scope:** enroll, heartbeat, inventory, bounded macOS host health, native operational telemetry,
 durable native jobs with an isolated script identity, constrained locally allowlisted root operations,

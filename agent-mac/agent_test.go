@@ -83,8 +83,8 @@ func TestHeartbeatBodyCarriesRustDesk(t *testing.T) {
 }
 
 func TestMacOSHostHealthReleaseVersion(t *testing.T) {
-	if agentVersion != "0.6.0" {
-		t.Fatalf("managed Mac Remote In and Westy Companion pairing require agent 0.6.0, got %q", agentVersion)
+	if agentVersion != "0.6.1" {
+		t.Fatalf("this source is the Mac agent 0.6.1 release (Remote In and Westy pairing need 0.6.0 or later), got %q", agentVersion)
 	}
 }
 
