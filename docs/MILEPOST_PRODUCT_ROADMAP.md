@@ -38,17 +38,21 @@ not Apple-signed or notarized (like 0.5.0). This replaced the 0.6.0 binaries bui
 hosted installer get the agent and the Companion. SCOTT's MacBook Pro runs that build, and its installed
 Companion is identical to the published zip.
 
-The Mac self-update list (`native_agent_management.releases.macos`) still pins the `241f569` binaries'
-digests, while its `artifact_file` paths now hold the `8374880` binaries. The portal checks the digest
-before it serves an update (`portal/lib/native_update.php`), so every Mac self-update to 0.6.0 is
-refused with "Release artifact digest mismatch" until the list is pointed at the new digests. Nothing
-installs the wrong file. On 2026-10-19, before the swap, the only Mac on 0.5.0 (device 21) updated
+The release left the Mac self-update list (`native_agent_management.releases.macos`) pinning the
+`241f569` digests, so from 02:45 UTC on 2026-10-20 the portal refused every Mac self-update to 0.6.0
+with "Release artifact digest mismatch" (`portal/lib/native_update.php` checks the digest before
+serving; nothing wrong was installed). On 2026-10-21 at 05:07 UTC, with Frankie's approval, the list's
+two digests and two source commits were changed in place to the `8374880` build (sizes are unchanged),
+under the deploy lock, with the previous config in
+`deploy-state/backups/native-macos-0.6.0-8374880-20261021T050758Z`. As the Milepost runtime, both
+architectures' manifests build, the artifacts open with matching digests, and the signatures verify
+against `update_public_key`. On 2026-10-19, before the swap, the only Mac on 0.5.0 (device 21) updated
 itself to 0.6.0. Self-updates replace only the agent, so a Mac that reached 0.6.0 that way has no
 Companion until it is reinstalled through the hosted installer. Device 9 is on 0.2.4, which predates
 self-update, so it needs one local reinstall anyway. Fleet-wide automatic native updates stay off, so an
-administrator moves each Mac with **More actions → Update Milepost agent**. Still open: point the
-self-update list at the `8374880` digests, reinstall device 9 and any Mac that self-updated to 0.6.0
-so they get the Companion, and physical-Mac lab evidence. Details:
+administrator moves each Mac with **More actions → Update Milepost agent**. Still open: reinstall device 9 and any Mac that self-updated to 0.6.0 so they
+get the Companion, have the Mac release tools update the self-update list along with the installer
+pins, and physical-Mac lab evidence. Details:
 [Remote In M2](MACOS_REMOTE_IN_M2.md), [Westy Companion for Mac](MACOS_WESTY_COMPANION.md) and
 [Mac agent operations](MACOS_AGENT_OPERATIONS.md#publishing-a-mac-agent-release).
 
