@@ -231,6 +231,8 @@ The separately authorized release executor must:
    `<layout>/<variant>/<filename>`. Publish the corresponding catalog as
    `portal/installers/windows-package-catalog.json`. Neither the web process nor consumers should
    mutate a published source directory. Never replace individual bytes beneath an existing identity.
+   The dedicated `eightwest-milepost` runtime account must be able to traverse the package directories
+   and read the catalog and media, while retaining no write access to those published files.
 4. In the controlled promotion, set `installer_delivery.package_catalog_sha256` to the exact catalog
    SHA-256, retain complete Authenticode publisher/certificate pins and immutable delivery mode, and
    align `agent_update.target_version` with the catalog only within the separately approved rollout.
@@ -257,6 +259,11 @@ cross-origin refusal, same-descriptor bytes, drift reporting, preserved update h
 selection. The existing Agent harness adds eight pure package cases (931 total); CI retains its exact
 count assertion. Existing bootstrap tests exercise complete module prefetch before one mocked MSI
 call and refusal before install on a damaged cabinet. No standalone framework or job was added.
+
+The bootstrap normalizes signed payload JSON after parsing so Windows PowerShell 5.1 checks both
+Full cabinets separately. Regression coverage verifies the two-cabinet package and rejects a changed
+second cabinet or a missing cabinet; the existing Windows workflow runs these tests in Windows
+PowerShell 5.1. PowerShell 7 remains supported too.
 
 The following retained acceptance requirements are unperformed; they are not another test
 assignment at this release's stopping point. Acceptance requires Frankie to observe **both actual customer delivery paths**:
