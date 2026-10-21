@@ -81,7 +81,11 @@ test('the uninstaller removes only this product\'s companion, login item and soc
 test('the app identity is a menu-bar accessory with no permission usage strings', () => {
   const info = read('agent-mac/companion/Resources/Info.plist');
   assert.match(info, /<key>CFBundleIdentifier<\/key>\s*<string>com\.8westit\.westy-companion<\/string>/);
-  assert.match(info, /<key>CFBundleShortVersionString<\/key>\s*<string>0\.1\.0<\/string>/);
+  assert.match(info, /<key>CFBundleShortVersionString<\/key>\s*<string>0\.1\.1<\/string>/);
+  assert.match(read('agent-mac/companion/build-app.sh'), /"\$version" == 0\.1\.1 /, 'the build accepts only this app version');
+  const releaseBuild = read('tools/mac-release/build-companion.sh');
+  assert.match(releaseBuild, /version="\$\(plutil -extract CFBundleShortVersionString raw "\$APP\/Contents\/Info\.plist"\)"/);
+  assert.match(releaseBuild, /"companionVersion": "\$version",/, 'the release manifest names the version actually built');
   assert.match(info, /<key>LSUIElement<\/key>\s*<true\/>/);
   assert.match(info, /<key>LSMinimumSystemVersion<\/key>\s*<string>12\.0<\/string>/);
   assert.doesNotMatch(info, /UsageDescription/, 'the companion requests no camera, microphone, screen or automation access');
@@ -89,7 +93,7 @@ test('the app identity is a menu-bar accessory with no permission usage strings'
   assert.match(contract, /companionVersion = "0\.1\.0"/);
   assert.match(read('agent-mac/westy_broker.go'), /westyCompanionVersion\s*=\s*"0\.1\.0"/);
   assert.match(read('portal/lib/desktop_sessions.php'), /MP_DESKTOP_MAC_COMPANION_VERSIONS = \['0\.1\.0'\]/,
-    'app, agent broker and portal agree on the one companion version');
+    'app contract, agent broker and portal agree on the one pairing contract version');
 });
 
 test('the companion is chat-only: no native bridge, capture, input, shell or credential path', () => {

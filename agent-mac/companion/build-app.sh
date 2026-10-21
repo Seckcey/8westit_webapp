@@ -50,6 +50,6 @@ iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns"
 
 version="$(plutil -extract CFBundleShortVersionString raw "$APP/Contents/Info.plist")"
 identifier="$(plutil -extract CFBundleIdentifier raw "$APP/Contents/Info.plist")"
-[[ "$version" == 0.1.0 && "$identifier" == com.8westit.westy-companion ]] \
+[[ "$version" == 0.1.1 && "$identifier" == com.8westit.westy-companion ]] \
   || { echo 'build-app: unexpected bundle identity' >&2; exit 1; }
 echo "build-app: built unsigned universal $APP ($identifier $version)"

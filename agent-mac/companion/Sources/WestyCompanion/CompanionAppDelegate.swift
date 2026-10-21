@@ -32,8 +32,9 @@ final class CompanionAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegat
 
         session.onChange = { [weak self] in self?.refreshStatus() }
         session.onPairing = { [weak self] pairing in self?.chat.load(pairing) }
-        session.shouldReconnect = { [weak self] in self?.chat.isVisible ?? false }
+        session.shouldReconnect = { [weak self] in self?.chat.isInFront ?? false }
         chat.onRetry = { [weak self] in self?.session.start() }
+        chat.onReturn = { [weak self] in self?.session.start() }
         refreshStatus()
     }
 

@@ -52,6 +52,14 @@ downloads, camera or microphone, no subframe or script-opened navigation. A link
 another site, including 8 West ID sign-in, opens in their default browser. The Safeharbor session is kept
 in the app's own website data so the person stays signed in between launches.
 
+macOS suspends the page while the window is in the background, so Safeharbor's 30-minute sign-in stops
+renewing, and the "Continue in your browser" link a sign-in page creates when it loads is honoured for
+only five minutes. From 0.1.1 the companion pairs and reloads automatically only while the window is in
+front (on screen with keyboard focus). When the person opens the window or brings it to the front, a
+lapsed pairing, or a page still waiting for sign-in whose link is more than five minutes old, is
+replaced, so the page they see always carries a live link. A link up to five minutes old is kept, so
+someone part-way through signing in is not interrupted.
+
 ## Build, sign and bundle
 
 1. **Unsigned build (any Mac with Xcode tools):** `agent-mac/companion/build-app.sh <new-dir>` builds a
