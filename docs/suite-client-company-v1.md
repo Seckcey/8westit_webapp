@@ -2,7 +2,9 @@
 
 Frozen SETTINGS-ACCESS-20261021 interface. This pre-deployment response revision
 supersedes commit `a9ce7f9e19380bed780004ed5a4cd838bb6ae5ce` by adding mandatory
-`provider_suite_tenant_id` to each context/list item; request shapes are unchanged. JSON `POST /suite_client_company.php`,
+`provider_suite_tenant_id` to each context/list item; request shapes are unchanged. This revision also supersedes
+`b47f20e01d98646ad2ce29838166a549ecde8c33` by correcting the canonical house
+configuration key to `coastmark_billing_export`; the response shape is unchanged. JSON `POST /suite_client_company.php`,
 `Content-Type: application/json`, `Authorization: Bearer <original suite-cookie JWT>`.
 The token is the original signed ID principal, never an OIDC ID token, exchanged
 foreign-workspace session, service HMAC or Milepost operator login. The configured
@@ -74,7 +76,9 @@ are integers 1..1024. No full history, contact fields or local numeric IDs escap
 `access` uses the same null/reference/generation shape as the request.
 `provider_suite_tenant_id` is a JSON integer 1..4294967295 derived only from the
 current managed-provider issuer mapping or the exact acknowledged house
-`coastmark_billing.tenant_id` / `suite_tenant_id` tuple. Missing/stale/invalid
+`coastmark_billing_export.tenant_id` / `suite_tenant_id` tuple. The older
+`coastmark_billing` numeric tuple remains compatible only when the canonical
+block is absent or both validated tuples agree; conflicting mappings are refused. Missing/stale/invalid
 mappings return `customer_unavailable`; there is no implicit 1, home-actor ID,
 Milepost tenant/client ID, slug/name inference, secret read or new configuration.
 Consumers match this issuer namespace against their existing immutable links.
