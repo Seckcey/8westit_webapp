@@ -9,7 +9,7 @@ colours, typeface and layout.
 ## Where it sits
 
 In the workspace bar at the top of the content column, at its right end: **Add computer**, then the
-squares, then the account menu (name, username and role, one issuer-aware My settings entry, eligible workspace
+squares, then the account menu (name, username and role, one issuer-aware personal settings entry, eligible workspace
 links, and Sign out).
 
 ## How it is delivered
@@ -44,14 +44,18 @@ Never hand-edit anything under `assets/w365/`.
 
 ## Current settings release
 
-Vendored from the published `v0.4.0` release, reviewed source
-`4b1d7108dcb0a7b053a149e48db142d2fedd180a`. All 10 payload files match
+Vendored from the published `v0.5.0` release, reviewed source
+`80131ef982e5e8a2c2ca2b76b2ffc985227ce04c`. All 10 payload files match
 the manifest; manifest SHA-256 is
-`8f0e12f0448a04cd01539b59386258dfdb27cd2e515e304ab98e55cec213e3d5`.
-`MP_ASSET_VER=20261021-settings-v040` refreshes browser assets.
+`0f1af949fe0b9cce01014bb8ac63b05af6936c858710a222c875cb8e36f61f0f`.
+`MP_ASSET_VER=20261022-settings-ux-v050` refreshes browser assets.
 
 An admitted ID session's account-menu My settings points to ID `/settings.php`;
-local recovery keeps `account.php`. Existing account/Westy links remain usable.
+local recovery keeps `account.php`, labeled My Milepost preferences.
+Host-rendered Personal, Workspaces and Platform groups use the package's optional
+group/label/hint hooks. Only an exact current destination gets `aria-current="page"`.
+The package provides bordered 44px menu items and keyboard focus; no navigation
+permissions or identity discovery are added. Existing account/Westy links remain usable.
 Milepost's current staff role renders its guarded Technician Workspace/MSP Admin
 links; only the house admin receives Platform Operations. A validated optional
 settings context can display the fixed ID Client Admin destination; it grants no

@@ -88,10 +88,19 @@ $r=$run('account.php',['tenant_id'=>1,'role'=>'admin'],['auth_origin'=>'local'],
 access_check($r['status']===403 && $r['password_writes']===0,'Forged CSRF cannot set password');
 $r=$run('account.php',['tenant_id'=>2,'role'=>'tech'],['auth_origin'=>'sso'],['csrf'=>'synthetic-csrf','section'=>'westy_permission','level'=>'ask']);
 access_check($r['westy_writes']===['ask'] && $r['password_writes']===0,'Personal Ask survives issuer account ownership');
+access_check(str_contains($r['html'],'role="status"') && str_contains($r['html'],'type="reset"'),'Successful save is announced and edits can be cancelled');
+access_check(str_contains($r['html'],'My Milepost preferences') && str_contains($r['html'],'https://id.8westit.com/settings.php'),'Local and suite settings have distinct destinations');
+foreach (['auto','yolo'] as $level) {
+    $r=$run('account.php',['tenant_id'=>2,'role'=>'tech'],['auth_origin'=>'sso'],['csrf'=>'synthetic-csrf','section'=>'westy_permission','level'=>$level]);
+    access_check($r['westy_writes']===[$level],'Automatic choices retain their exact existing saved value');
+}
+$r=$run('account.php',['tenant_id'=>2,'role'=>'tech'],['auth_origin'=>'sso'],['csrf'=>'synthetic-csrf','section'=>'westy_permission','level'=>'invalid']);
+access_check($r['westy_writes']===[] && str_contains($r['html'],'role="alert"'),'Invalid choice has visible error and never writes');
 $r=$run('msp_settings.php',['tenant_id'=>2,'role'=>'tech'],[],['csrf'=>'synthetic-csrf','recipients'=>'bad@example.invalid','version'=>'x']);
 access_check($r['status']===403,'Direct technician recipient POST refused');
 $r=$run('msp_settings.php',['tenant_id'=>2,'role'=>'admin'],[],['csrf'=>'synthetic-csrf','version'=>'x']);
 access_check($r['status']===422,'Missing recipient field cannot implicitly clear a list');
+access_check(str_contains($r['html'],'Reload current settings') && str_contains($r['html'],'role="alert"'),'Recipient failure provides an accessible reload path');
 foreach (['GET','POST'] as $method) {
     $r=$run('email_test.php',['tenant_id'=>2,'role'=>'admin'],[],['csrf'=>'synthetic-csrf','to'=>'outside@example.invalid'],$method);
     access_check($r['status']===403,'External MSP cannot read global mail config or send a test');

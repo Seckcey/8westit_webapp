@@ -10,7 +10,7 @@ require_once __DIR__ . '/tenant_branding.php';
 require_once __DIR__ . '/settings_access.php';
 
 /** Cache-busting version for static assets. Hand-bump on css/js changes. */
-if (!defined('MP_ASSET_VER')) define('MP_ASSET_VER', '20261021-settings-v040');
+if (!defined('MP_ASSET_VER')) define('MP_ASSET_VER', '20261022-settings-ux-v050');
 
 /**
  * Technician Workspace (Phase 5.1) UI switch — DEFAULT ON since the Phase 5.1 completion sprint.
@@ -222,7 +222,8 @@ function mp_account_menu(array $u, bool $allowRemoteAvatar = true, ?array $setti
     $name = $suiteName !== '' ? $suiteName : $localName;
     $initials = mp_name_initials($name);
     $role = (string)($u['role'] ?? '');
-    $roleLabel = $role === 'admin' ? 'Administrator' : ($role === 'tech' ? 'Technician' : ucfirst($role));
+    $roleLabel = mp_settings_role_label($role);
+    $currentPage = basename($_SERVER['SCRIPT_NAME'] ?? '');
     $secondary = $suiteEmail !== '' ? $suiteEmail : (string)($u['username'] ?? '');
     $avatar = $hasSuite ? (string)($_SESSION['suite_avatar'] ?? '') : '';
     $avatarUsable = $allowRemoteAvatar && $avatar !== ''
@@ -237,11 +238,19 @@ function mp_account_menu(array $u, bool $allowRemoteAvatar = true, ?array $setti
       </button>
       <div class="w365-menu" id="w365-account-menu" data-w365-account-menu role="menu" hidden>
         <div class="w365-menu-who"><strong><?= e($name) ?></strong><span><?= e($secondary) ?><?= $roleLabel !== '' ? ' · ' . e($roleLabel) : '' ?></span></div>
-        <a class="w365-menu-item" role="menuitem" href="<?= $hasSuite ? 'https://id.8westit.com/settings.php' : 'account.php' ?>">My settings</a>
-        <?php if (in_array($role, ['admin','tech'], true)): ?><a class="w365-menu-item" role="menuitem" href="work_queue.php">Technician Workspace</a><?php endif; ?>
-        <?php if ($role === 'admin'): ?><a class="w365-menu-item" role="menuitem" href="msp_settings.php">MSP Admin</a><?php endif; ?>
-        <?php if ($role === 'admin' && (int)($u['tenant_id'] ?? 0) === 1): ?><a class="w365-menu-item" role="menuitem" href="tenants.php">Platform Operations</a><?php endif; ?>
-        <?php if ($settingsContext !== null && in_array('client_admin', $settingsContext['panels'], true)): ?><a class="w365-menu-item" role="menuitem" href="https://id.8westit.com/admin.php?panel=client_admin">Client Admin in 8 West ID</a><?php endif; ?>
+        <div class="w365-menu-group" role="group" aria-label="Personal">
+          <div class="w365-menu-label">Personal</div>
+          <a class="w365-menu-item" role="menuitem" href="<?= $hasSuite ? 'https://id.8westit.com/settings.php' : 'account.php' ?>"<?= !$hasSuite && $currentPage === 'account.php' ? ' aria-current="page"' : '' ?>><?= $hasSuite ? 'My settings' : 'My Milepost preferences' ?><?php if ($hasSuite): ?><span class="w365-menu-hint">In 8 West ID</span><?php endif; ?></a>
+        </div>
+        <?php if (in_array($role, ['admin','tech'], true) || ($settingsContext !== null && in_array('client_admin', $settingsContext['panels'], true))): ?>
+        <div class="w365-menu-group" role="group" aria-label="Workspaces">
+          <div class="w365-menu-label">Workspaces</div>
+          <?php if ($settingsContext !== null && in_array('client_admin', $settingsContext['panels'], true)): ?><a class="w365-menu-item" role="menuitem" href="https://id.8westit.com/admin.php?panel=client_admin">Client Admin in 8 West ID<span class="w365-menu-hint">Selected client</span></a><?php endif; ?>
+          <?php if (in_array($role, ['admin','tech'], true)): ?><a class="w365-menu-item" role="menuitem" href="work_queue.php"<?= $currentPage === 'work_queue.php' ? ' aria-current="page"' : '' ?>>Technician Workspace<span class="w365-menu-hint">Needs attention</span></a><?php endif; ?>
+          <?php if ($role === 'admin'): ?><a class="w365-menu-item" role="menuitem" href="msp_settings.php"<?= $currentPage === 'msp_settings.php' ? ' aria-current="page"' : '' ?>>MSP Admin<span class="w365-menu-hint">Current MSP</span></a><?php endif; ?>
+        </div>
+        <?php endif; ?>
+        <?php if ($role === 'admin' && (int)($u['tenant_id'] ?? 0) === 1): ?><div class="w365-menu-group" role="group" aria-label="Platform"><div class="w365-menu-label">Platform</div><a class="w365-menu-item" role="menuitem" href="tenants.php"<?= $currentPage === 'tenants.php' ? ' aria-current="page"' : '' ?>>Platform Operations<span class="w365-menu-hint">House platform administrators</span></a></div><?php endif; ?>
         <hr class="w365-menu-sep">
         <a class="w365-menu-item" role="menuitem" href="logout.php">Sign out</a>
       </div>
@@ -460,7 +469,7 @@ function layout_header(
       <?php mp_nav_link('tenants.php', 'tenants', 'Platform Operations', $mpActive); ?>
       <?php endif; ?>
     <?php endif; ?>
-    <?php mp_nav_link('account.php', 'settings', 'My settings', $mpActive, 'nav-settings'); ?>
+    <?php mp_nav_link('account.php', 'settings', 'My Milepost preferences', $mpActive, 'nav-settings'); ?>
   </nav>
 </header>
 <div class="workspace-bar">

@@ -119,7 +119,7 @@ test('settings control: closed vocabulary, persists only via westy_permission_se
     'no page-side audit row — the setter writes its own tenant-stamped row atomically with the change');
   assert.match(ACCOUNT, /catch \(Throwable \$e\)/, 'the void+throwing setter is wrapped');
   assert.match(ACCOUNT, /csrf_check\(\)/, 'the settings POST is CSRF-checked');
-  assert.match(ACCOUNT, /westy-perm-yolo/, 'the settings page shows the red yolo label too');
+  assert.match(ACCOUNT, /same current approval rules as Auto/, 'legacy automatic is explained without promising extra authority');
 });
 
 test('fail-closed level handling on both surfaces', () => {
