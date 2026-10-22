@@ -9,8 +9,8 @@ colours, typeface and layout.
 ## Where it sits
 
 In the workspace bar at the top of the content column, at its right end: **Add computer**, then the
-squares, then the account menu (name, username and role, Suite settings when a suite session
-exists, Settings, Sign out).
+squares, then the account menu (name, username and role, one issuer-aware My settings entry, eligible workspace
+links, and Sign out).
 
 ## How it is delivered
 
@@ -41,3 +41,18 @@ Never hand-edit anything under `assets/w365/`.
 - `php portal/tests/suite_chrome_test.php`: the drawer and account menu for every session shape.
 - `tests/repo/suite_app_drawer.test.js`: the drawer stays entitlement-driven, same-origin and inside
   the shared cluster.
+
+## Current settings release
+
+Vendored from the published `v0.4.0` release, reviewed source
+`4b1d7108dcb0a7b053a149e48db142d2fedd180a`. All 10 payload files match
+the manifest; manifest SHA-256 is
+`8f0e12f0448a04cd01539b59386258dfdb27cd2e515e304ab98e55cec213e3d5`.
+`MP_ASSET_VER=20261021-settings-v040` refreshes browser assets.
+
+An admitted ID session's account-menu My settings points to ID `/settings.php`;
+local recovery keeps `account.php`. Existing account/Westy links remain usable.
+Milepost's current staff role renders its guarded Technician Workspace/MSP Admin
+links; only the house admin receives Platform Operations. A validated optional
+settings context can display the fixed ID Client Admin destination; it grants no
+resource authority. See [settings access](settings-access.md) for storage and roles.

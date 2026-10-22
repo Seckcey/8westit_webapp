@@ -17,10 +17,9 @@
  *   5. reads the final report card; any fix remains a link into the existing human-gated flows;
  *   6. can abort at any time (spec §7: jobs already running finish and are honestly reported).
  *
- * The permission-level picker (ask/auto/yolo, spec §3) appears inline in the session header and
- * in My Account; it is a plain page POST (never routed through the loop API), persists via
- * westy_permission_set() in lib/westy_perm.php (permission slice), and the level is re-read from
- * the DB on the very next probe — flipping yolo→ask mid-session takes effect immediately.
+ * Personal permissions are edited in My settings. This route retains its existing plain POST
+ * for already-open pages and old links; it persists through westy_permission_set(). The level
+ * is re-read from the DB on the next probe, including while a session is running.
  *
  * The legacy yolo value keeps a visible explanation: reviewed checks may run automatically,
  * while changing and unknown commands require exact approval.
@@ -208,7 +207,7 @@ layout_header('Westy Troubleshooting', $user);
     <?php if ($level === 'yolo' && !$workflowMode): ?>
       <div class="westy-yolo-banner">
         Your legacy automatic preference runs reviewed checks. Changing or unknown commands
-        require exact approval. Every run is audit-logged. You can choose Ask first below.
+        require exact approval. Every run is audit-logged. You can change it in My settings.
       </div>
     <?php endif; ?>
     <form id="wd-start-form">
@@ -243,7 +242,7 @@ layout_header('Westy Troubleshooting', $user);
       </label>
       <?php if (!$workflowMode): ?>
       <p class="muted small">Your Westy permission: <strong class="<?= $levelMeta['red'] ? 'westy-perm-yolo' : '' ?>"><?= e($levelMeta['label']) ?></strong>
-        — <?= e($levelMeta['desc']) ?> Change it in <a href="account.php">My Account</a> or inline once the session starts.</p>
+        — <?= e($levelMeta['desc']) ?> Change it in <a href="account.php">My settings</a>.</p>
       <?php endif; ?>
       <div id="wd-start-err"></div>
       <?php if ($workflowMode): ?><p class="muted small">Updated Windows computers can run ordinary checks and maintenance after an independent review. Dangerous or disruptive actions show their exact script for your approval. Older computers retain reviewed-check restrictions; an unavailable runtime waits until it reconnects.</p><?php endif; ?>
@@ -258,17 +257,7 @@ layout_header('Westy Troubleshooting', $user);
         <?php if ($workflowMode): ?>
         <span class="muted small">Dangerous or disruptive actions require exact approval</span>
         <?php else: ?>
-        <form method="post" class="wd-perm-form">
-          <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
-          <input type="hidden" name="resume_session" id="wd-resume" value="<?= $resumeSession > 0 ? $resumeSession : '' ?>">
-          <label for="wd-level">Westy permission</label>
-          <select name="level" id="wd-level">
-            <?php foreach (['ask', 'auto', 'yolo'] as $l): $m = westy_diag_level_meta($l); ?>
-              <option value="<?= $l ?>"<?= $l === $level ? ' selected' : '' ?><?= $m['red'] ? ' class="westy-perm-yolo"' : '' ?>><?= e($m['label']) ?></option>
-            <?php endforeach; ?>
-          </select>
-          <button class="btn-sm btn-ghost">Save</button>
-        </form>
+        <a class="btn-sm btn-ghost" href="account.php#westy">My settings: <?= e($levelMeta['label']) ?></a>
         <?php endif; ?>
         <button class="btn-sm btn-danger" id="wd-abort" type="button">Abort session</button>
       </div>

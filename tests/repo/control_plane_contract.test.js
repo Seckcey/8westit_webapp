@@ -31,12 +31,47 @@ const readN = (rel) => fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8').replac
 const DOC = readN('docs/contracts/CONTROL_PLANE_API_V1.md');
 
 const CLASSES = new Set([
-  'suite-customer-metadata',
+  'suite-customer-metadata', 'suite-client-company',
   'tenant-brand-media', 'tenant-branding-service',
   'session-page', 'session-page-admin', 'session-json-read', 'session-json-action',
   'agent', 'service', 'provisioning-service', 'export-service', 'billing-export-service', 'central-read-service', 'customer-portal-service', 'customer-mobile-service', 'desktop-native-capability', 'desktop-session-service', 'suite-feedback-scope', 'public-special',
   'customer-protection-bridge-service',
 ]);
+
+const COMPANY_BOUNDARY = [
+  'enforce_https();', "header('Cache-Control: no-store, private');",
+  "($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST'", "!== 'application/json'",
+  "$_SERVER['HTTP_AUTHORIZATION']", 'strlen($authorization)>16400',
+  "preg_match('/\\ABearer ([A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+)\\z/D',$authorization,$matches)!==1",
+  "file_get_contents('php://input',false,null,0,8193)",
+  '$request=mp_client_company_decode($body);',
+  'json_out(mp_client_company_dispatch(db(),$matches[1],$request));',
+];
+const COMPANY_AUTH = [
+  'suite_jwt_verify_configured($token,$sso)', "!$version['present'] || !$version['valid']",
+  "!in_array('safeharbor',$claims['8west:products'],true)",
+  "($feed['snapshot']['mode'] ?? null) !== 'versioned'", "$feed['snapshot']['generated_at'] < $now-300",
+  "$feed['snapshot']['generated_at'] > $now+60", "suite_revocation_decision($feed,$claims['sub'],$version['version'])",
+  "'home'=>$claims['8west:tenant'],'raw_role'=>$claims['8west:role']",
+];
+function clientCompanyAuthClass(endpoint, src, lib = readN('portal/lib/suite_client_company.php')) {
+  if (endpoint !== 'suite_client_company.php' || /\$_(?:COOKIE|POST|GET|REQUEST|FILES)\b/.test(src)
+      || /\b(?:require_login|require_admin|current_user|require_service|require_agent|mp_cp_auth|suite_sso_attempt)\s*\(/.test(src)
+      || /\b(?:INSERT INTO|DELETE FROM|UPDATE \w+ SET)\b/i.test(src)
+      || (src.match(/mp_client_company_dispatch\s*\(/g) || []).length !== 1
+      || !orderedBoundary(src, COMPANY_BOUNDARY) || !COMPANY_AUTH.every(m => lib.includes(m))) return null;
+  return 'suite-client-company';
+}
+test('client company boundary is exact-route original-principal only', () => {
+  const src = readN('portal/public/suite_client_company.php');
+  const lib = readN('portal/lib/suite_client_company.php');
+  assert.equal(clientCompanyAuthClass('suite_client_company.php', src), 'suite-client-company');
+  assert.equal(clientCompanyAuthClass('api/unreviewed.php', src), null);
+  for (const marker of COMPANY_BOUNDARY) assert.equal(clientCompanyAuthClass('suite_client_company.php', src.replace(marker, 'unchecked')), null);
+  for (const marker of COMPANY_AUTH) assert.equal(clientCompanyAuthClass('suite_client_company.php', src, lib.replace(marker, 'unchecked')), null);
+  for (const extra of ["$_COOKIE['ewid_token']", 'require_login();', 'require_service();', 'current_user();',
+    'mp_client_company_dispatch(db(),$token,$request);']) assert.equal(clientCompanyAuthClass('suite_client_company.php', src+'\n'+extra), null);
+});
 
 // These credentials are reviewed only for these exact routes. Merely naming a
 // desktop helper cannot make another endpoint authenticated.
@@ -476,6 +511,9 @@ test('each documented class matches the auth markers actually present in the cod
           bad.push(`${endpoint}: desktop requires its exact closed credential and dispatch boundary`);
         }
         break;
+      case 'suite-client-company':
+        if (clientCompanyAuthClass(endpoint, src) !== cls) bad.push(`${endpoint}: client company requires reviewed original-principal boundary`);
+        break;
       case 'suite-customer-metadata':
         if (customerMetadataAuthClass(endpoint, src) !== cls) {
           bad.push(`${endpoint}: metadata requires its exact original-JWT route and ordered JSON-read/HTML-admin boundary`);
@@ -583,6 +621,7 @@ test('auth mechanisms stay contained to their trees, and nothing new is silently
     if (/mp_feedback_scope_reply\(/.test(src) && endpoint !== 'westy_feedback_scope.php') {
       bad.push(`${endpoint}: feedback scope authorizer outside its one reviewed endpoint`);
     }
+    if (/mp_client_company_(?:dispatch|actor|target)\s*\(/.test(src) && endpoint !== 'suite_client_company.php') bad.push(`${endpoint}: client company helper outside its reviewed route`);
     if (customerMetadataOutsideBoundary(endpoint, src)) {
       bad.push(`${endpoint}: customer metadata helpers outside their one reviewed endpoint`);
     }
@@ -594,7 +633,7 @@ test('auth mechanisms stay contained to their trees, and nothing new is silently
       bad.push(`${endpoint}: branding service outside its one reviewed endpoint`);
     }
     const authed = /require_login\(|require_admin\(|current_user\(|require_agent\(|require_service\(|mp_tenant_provision_authenticate\(|mp_logbook_export_authenticate\(|mp_coastmark_billing_authenticate\(|central_devices_auth\(|mp_cp_auth\(|mp_mobile_auth\(/.test(src);
-    if (!authed && desktopAuthClass(endpoint, src) === null && feedbackScopeAuthClass(endpoint, src) === null && tenantBrandAuthClass(endpoint, src) === null && customerMetadataAuthClass(endpoint, src) === null && customerProtectionBridgeAuthClass(endpoint, src) === null && map.get(endpoint) !== 'public-special') {
+    if (!authed && clientCompanyAuthClass(endpoint, src) === null && desktopAuthClass(endpoint, src) === null && feedbackScopeAuthClass(endpoint, src) === null && tenantBrandAuthClass(endpoint, src) === null && customerMetadataAuthClass(endpoint, src) === null && customerProtectionBridgeAuthClass(endpoint, src) === null && map.get(endpoint) !== 'public-special') {
       bad.push(`${endpoint}: no auth marker and not on the closed public-special list`);
     }
     // And the closed list is CLOSED: a public-special row must be one of the known mechanisms below.
