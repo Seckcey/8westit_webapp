@@ -145,7 +145,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             $t = tn_get($id);
             if (!$t) { $_SESSION['mp_flash'] = ['err', 'No such tenant.']; tn_redirect(); }
             if ($id === MP_SINGLE_TENANT_ID) {
-                $_SESSION['mp_flash'] = ['err', "The house tenant's alert recipients come from config.php (alerts.email_to) — stored values are never read for it."];
+                $_SESSION['mp_flash'] = ['err', "Edit the house tenant's operational recipients in MSP Admin. Until an explicit save there, alerts.email_to remains the fallback."];
                 tn_redirect();
             }
             $clean = [];
@@ -248,7 +248,8 @@ here are not billing, and closing never deletes anything.</p>
         <td><?= (int)($userCounts[$tid] ?? 0) ?></td>
         <td>
           <?php if ($isHouse): ?>
-            <span class="muted"><?= e($houseCfg['email_to'] ? implode(', ', $houseCfg['email_to']) : 'none configured') ?> — from config.php</span>
+            <span class="muted"><?= e($houseCfg['email_to'] ? implode(', ', $houseCfg['email_to']) : 'none configured') ?> — effective house recipients</span>
+            <a href="msp_settings.php">Edit in MSP Admin</a>
           <?php else: ?>
             <form method="post" class="inline-form">
               <input type="hidden" name="csrf" value="<?= e($csrf) ?>">

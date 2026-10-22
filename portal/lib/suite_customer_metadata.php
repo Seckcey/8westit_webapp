@@ -145,12 +145,24 @@ function mp_customer_metadata_issuer_tenant(PDO $pdo, array $actor): ?int
             && (int)$id <= 4294967295 ? (int)$id : null;
     }
     // Only the acknowledged numeric house relation; no secret or billing channel is read.
-    $mapping = cfg('coastmark_billing', []);
-    if (!is_array($mapping)) return null;
-    $local = $mapping['tenant_id'] ?? null;
-    $issuer = $mapping['suite_tenant_id'] ?? null;
-    return is_int($local) && $local === $actor['tenant_id'] && is_int($issuer)
-        && $issuer > 0 && $issuer <= 4294967295 ? $issuer : null;
+    // Canonical deployed layout. Read only the numeric relation, never export credentials/flags.
+    global $CONFIG;
+    $hasCanonical = is_array($CONFIG) && array_key_exists('coastmark_billing_export', $CONFIG);
+    $hasLegacy = is_array($CONFIG) && array_key_exists('coastmark_billing', $CONFIG);
+    $canonical = cfg('coastmark_billing_export', null);
+    $legacy = cfg('coastmark_billing', null);
+    $numeric = static function (mixed $mapping) use ($actor): ?int {
+        if (!is_array($mapping)) return null;
+        $local = $mapping['tenant_id'] ?? null;
+        $issuer = $mapping['suite_tenant_id'] ?? null;
+        return is_int($local) && $local === $actor['tenant_id'] && is_int($issuer)
+            && $issuer > 0 && $issuer <= 4294967295 ? $issuer : null;
+    };
+    if (!$hasCanonical) return $numeric($legacy);
+    $issuer = $numeric($canonical);
+    // Preserve the old layout only when unambiguous; a bad canonical tuple cannot fall back.
+    if ($hasLegacy && $numeric($legacy) !== $issuer) return null;
+    return $issuer;
 }
 
 /** Caller owns one consistent read snapshot or the existing active-tenant write transaction. */

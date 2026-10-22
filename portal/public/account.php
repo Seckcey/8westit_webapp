@@ -3,6 +3,8 @@ declare(strict_types=1);
 require_once __DIR__ . '/../lib/render.php';
 enforce_https();
 $user = require_login();
+require_once __DIR__ . '/../lib/settings_access.php';
+$localPassword = mp_settings_local_password($user, $_SESSION);
 
 // Phase 6.3 (spec docs/PHASE_6_3_WESTY_DIAGNOSTICS.md §3): the per-user Westy permission level
 // lives in lib/westy_perm.php (permission slice) — load defensively so this page never fatals if
@@ -33,6 +35,9 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
                 $err = 'Could not save the permission level — try again in a minute.';
             }
         }
+    } elseif (!$localPassword) {
+        http_response_code(403);
+        $err = 'Manage sign-in security in 8 West ID. Federated accounts use their identity provider for password recovery.';
     } else {
     $cur  = (string)($_POST['current'] ?? '');
     $new  = (string)($_POST['new'] ?? '');
@@ -54,15 +59,17 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     }
 }
 $csrf = csrf_token();
-layout_header('My Account', $user);
+layout_header('My settings', $user);
 ?>
-<div class="page-head"><h2>My Account</h2></div>
+<div class="page-head"><h2>My settings</h2></div>
 <p class="page-sub">Your Milepost sign-in details and suite-wide profile settings.</p>
 <?php if ($flash): ?><div class="alert alert-ok"><?= e($flash) ?></div><?php endif; ?>
 <?php if ($err): ?><div class="alert"><?= e($err) ?></div><?php endif; ?>
 
 <section class="card" style="max-width:520px">
-  <h3>Change password</h3>
+  <h3>Sign-in security</h3>
+  <?php if ($localPassword): ?>
+  <p>This is a local Milepost recovery session. This password belongs to Milepost and does not change your 8 West ID or identity-provider password.</p>
   <dl class="kv">
     <dt>Signed in as</dt><dd><?= e($user['username']) ?> (<?= e($user['role']) ?>)</dd>
   </dl>
@@ -74,6 +81,10 @@ layout_header('My Account', $user);
     <label>Confirm new password<input type="password" name="confirm" required></label>
     <button class="btn-primary">Update password</button>
   </form>
+  <?php else: ?>
+  <p>Your sign-in is managed by 8 West ID. For a Microsoft or other federated account, reset its password with that identity provider. Manage supported passkeys, MFA and recovery in 8 West ID.</p>
+  <a class="btn-primary" href="https://id.8westit.com/settings.php">Open account security in My settings</a>
+  <?php endif; ?>
 </section>
 
 <?php
@@ -87,9 +98,9 @@ $westyLevels = [
     'yolo' => ['Legacy automatic mode', 'Reviewed read-only checks can run automatically. Changing or unknown commands require exact approval.', false],
 ];
 ?>
-<section class="card" style="max-width:520px">
-  <h3>Westy permission level</h3>
-  <?php if(($user['role']??'')==='admin'):?><p><a href="westy_settings.php">Manage workspace capabilities and alert automation</a></p><?php endif;?>
+<section class="card" id="westy" style="max-width:520px">
+  <h3>Personal Westy permission</h3>
+  <?php if(($user['role']??'')==='admin'):?><p><a href="westy_settings.php">MSP Admin: Westy capabilities</a></p><?php endif;?>
   <p class="muted small">How much Westy may do during a remote diagnostics session you start
     (<a href="westy_diag.php">Westy Diagnostics</a>). The level is re-read at every probe, so a
     change applies from the very next one.</p>
@@ -108,8 +119,8 @@ $westyLevels = [
 </section>
 
 <section class="card" style="max-width:520px">
-  <h3>Global settings</h3>
+  <h3>Profile and preferences</h3>
   <p class="muted small">Theme, density, contrast, motion, regional formats, notifications, avatar, default app, and Westy detail are managed once in 8 West ID.</p>
-  <a class="btn-primary" href="https://id.8westit.com/settings.php">Manage global settings</a>
+  <a class="btn-primary" href="https://id.8westit.com/settings.php">Open My settings in 8 West ID</a>
 </section>
 <?php layout_footer();

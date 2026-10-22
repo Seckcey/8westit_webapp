@@ -91,6 +91,7 @@ $libFiles = [
     'private_file_cache.php',
     'remote_readiness.php',
     'render.php',
+    'settings_access.php',
     'suite_managed_provider.php',
     'tenant_branding.php',
     'suite_apps.php',

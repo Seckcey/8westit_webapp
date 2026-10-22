@@ -1105,6 +1105,7 @@ $render_system = function () use ($au, $online, $agent, $id, $curVer, $auEnabled
         <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
         <input type="hidden" name="action" value="update_agent">
         <label>Display name<input name="display_name" value="<?= e($agent['display_name']) ?>"></label>
+        <?php if ($isAdmin): ?>
         <label>Client
           <select name="client_id">
             <option value="">— Select a client —</option>
@@ -1113,6 +1114,7 @@ $render_system = function () use ($au, $online, $agent, $id, $curVer, $auEnabled
             <?php endforeach; ?>
           </select>
         </label>
+        <?php else: ?><input type="hidden" name="client_id" value="<?= (int)$agent['client_id'] ?>"><p class="muted small">Client: <?= e($agent['client_name'] ?? '—') ?>. An MSP administrator can reassign this computer.</p><?php endif; ?>
         <button class="btn-sm btn-primary">Save</button>
       </form>
     </details>

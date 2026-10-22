@@ -1939,8 +1939,9 @@ function mp_run_active_tenants(PDO $pdo, callable $callback): array
  * Alert recipients for ONE tenant: ['email_to' => string[], 'webhooks' => array[]].
  *
  * THE HOUSE TENANT (tenant 1) resolves from `cfg('alerts')` exactly as alert_enqueue() always has —
- * same keys, same trim/filter, same webhook config shape — so single-tenant behaviour is
- * byte-identical. Any OTHER tenant resolves from its own `tenant_settings` row and is IN-APP-ONLY
+ * same keys, same trim/filter, same webhook config shape — until an administrator explicitly
+ * saves a versioned house override. Legacy arrays/NULL never opt the house in. Any OTHER tenant
+ * resolves from its own `tenant_settings` row and is IN-APP-ONLY
  * (empty lists) until the T-6 UI stores addresses for it: the config recipients belong to 8 West,
  * and mailing another MSP's alerts to them would be the cross-tenant disclosure this program
  * exists to prevent. Config webhooks are house-only for the same reason.
@@ -1957,6 +1958,22 @@ function mp_alert_recipients(PDO $pdo, int $tenantId): array
         $to = (isset($a['email_to']) && is_array($a['email_to']))
             ? array_values(array_filter(array_map('trim', $a['email_to']), 'strlen')) : [];
         $webhooks = (isset($a['webhooks']) && is_array($a['webhooks'])) ? $a['webhooks'] : [];
+        try {
+            $st = tenant_query($pdo, 'SELECT alert_email_to FROM tenant_settings WHERE tenant_id = ?', [$tenantId], $tenantId);
+            $row = $st->fetch();
+            $saved = json_decode((string)($row['alert_email_to'] ?? ''), true);
+            if (is_array($saved) && count($saved) === 2 && ($saved['contract'] ?? null) === 'msp-alert-recipients-v1'
+                && isset($saved['email_to']) && is_array($saved['email_to']) && array_is_list($saved['email_to'])
+                && count($saved['email_to']) <= 40) {
+                $valid = true;
+                foreach ($saved['email_to'] as $email) {
+                    if (!is_string($email) || trim($email) !== $email || strlen($email) > 190
+                        || filter_var($email, FILTER_VALIDATE_EMAIL) === false) { $valid = false; break; }
+                }
+                if ($valid) $to = array_values(array_unique($saved['email_to']));
+            }
+        } catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }
+        catch (Throwable $e) { /* Missing/unreadable storage preserves the existing house config. */ }
         return ['email_to' => $to, 'webhooks' => $webhooks];
     }
     $none = ['email_to' => [], 'webhooks' => []];
