@@ -1,6 +1,8 @@
 # Client company context and name service v1
 
-Frozen SETTINGS-ACCESS-20261021 interface. JSON `POST /suite_client_company.php`,
+Frozen SETTINGS-ACCESS-20261021 interface. This pre-deployment response revision
+supersedes commit `a9ce7f9e19380bed780004ed5a4cd838bb6ae5ce` by adding mandatory
+`provider_suite_tenant_id` to each context/list item; request shapes are unchanged. JSON `POST /suite_client_company.php`,
 `Content-Type: application/json`, `Authorization: Bearer <original suite-cookie JWT>`.
 The token is the original signed ID principal, never an OIDC ID token, exchanged
 foreign-workspace session, service HMAC or Milepost operator login. The configured
@@ -61,15 +63,22 @@ All successful replies contain `{ok:true, contract, actor_subject, read_at}`.
 are integers 1..1024. No full history, contact fields or local numeric IDs escape.
 
 * List adds `read_nonce` and `items`, each containing
-  `{provider_slug, customer_id, identity_tenant_slug, role, access, name, source_version}`.
+  `{provider_slug, provider_suite_tenant_id, customer_id, identity_tenant_slug, role, access, name, source_version}`.
   This is company-admin discovery only, not a full member/viewer workspace list.
   The maximum is 50 authorized contexts; overflow returns `discovery_unavailable`
   without truncation or a partial success.
 * Read adds `read_nonce`, `context` and `current`.
 * Mutation/receipt adds `intent_id`, `context`, `current` and `receipt`.
 
-`context` is `{provider_slug, customer_id, identity_tenant_slug, role, access}`;
+`context` is `{provider_slug, provider_suite_tenant_id, customer_id, identity_tenant_slug, role, access}`;
 `access` uses the same null/reference/generation shape as the request.
+`provider_suite_tenant_id` is a JSON integer 1..4294967295 derived only from the
+current managed-provider issuer mapping or the exact acknowledged house
+`coastmark_billing.tenant_id` / `suite_tenant_id` tuple. Missing/stale/invalid
+mappings return `customer_unavailable`; there is no implicit 1, home-actor ID,
+Milepost tenant/client ID, slug/name inference, secret read or new configuration.
+Consumers match this issuer namespace against their existing immutable links.
+
 `current` is `{name,status:"active",source_version}`. `receipt` is null when no
 original result exists, otherwise `{event_id,source_version,name,status:"active"}`.
 `event_id` is an opaque original receipt string. A null receipt is not proof that
