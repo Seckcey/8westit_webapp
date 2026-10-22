@@ -79,13 +79,13 @@ $t = $historyView ? array_merge($snap['totals'], ['items' => count($items), 'ale
 $sevClass = ['critical' => 'tag-sev-critical', 'warning' => 'tag-sev-warning', 'info' => 'tag-sev-info'];
 $kindLabel = ['alert' => 'Alert', 'offline' => 'Computer check-in', 'patch' => 'Updates', 'job' => 'Command'];
 
-layout_header('Needs attention', $user);
+layout_header('Technician Workspace · Needs attention', $user);
 ?>
 <link rel="stylesheet" href="assets/css/attention.css?v=<?= e(MP_ASSET_VER) ?>-ignore1">
 <link rel="stylesheet" href="assets/css/westy_queue.css?v=20261002">
 <div class="attention-page">
 <div class="page-head attention-head">
-  <div><p class="attention-eyebrow">Your next step</p><h2>Needs attention</h2></div>
+  <div><p class="attention-eyebrow">Technician Workspace</p><h2>Needs attention</h2></div>
   <a class="btn-sm btn-ghost" href="alerts.php">View all alerts</a>
 </div>
 <p class="page-sub">A clear place to start. Review an item to see what happened and decide what comes next.</p>

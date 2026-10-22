@@ -17,7 +17,7 @@
  *   5. reads the final report card; any fix remains a link into the existing human-gated flows;
  *   6. can abort at any time (spec §7: jobs already running finish and are honestly reported).
  *
- * Personal permissions are edited in My settings. This route retains its existing plain POST
+ * Personal permissions are edited in My Milepost preferences. This route retains its existing plain POST
  * for already-open pages and old links; it persists through westy_permission_set(). The level
  * is re-read from the DB on the next probe, including while a session is running.
  *
@@ -86,11 +86,11 @@ function westy_diag_level_meta(string $level): array
 {
     $meta = [
         'ask'  => ['label' => 'Ask first', 'red' => false,
-                   'desc' => 'Westy asks before EVERY probe, even read-only ones.'],
+                   'desc' => 'Ask before every diagnostic probe, including read-only checks.'],
         'auto' => ['label' => 'Auto', 'red' => false,
-                   'desc' => 'Read-only probes run right away; anything that changes the device still asks.'],
+                   'desc' => 'Reviewed checks and ordinary task actions allowed by your workspace run automatically. Dangerous, disruptive or unknown actions need exact approval.'],
         'yolo' => ['label' => 'Legacy automatic mode', 'red' => false,
-                   'desc' => 'Reviewed checks run automatically. Changing or unknown commands still need exact approval.'],
+                   'desc' => 'Same current approval rules as Auto; retained for existing preferences.'],
     ];
     return $meta[$level] ?? $meta['ask'];
 }
@@ -192,8 +192,8 @@ layout_header('Westy Troubleshooting', $user);
 <?php else: ?>
 <p class="page-sub">Describe the problem, pick a device, and Westy works the loop with you — form a
   hypothesis, run a probe, read the result, repeat — up to 8 probes, then a plain-English report.
-  Read-only checks run under your permission level; anything that would change the device shows its
-  exact script here for your approval first.</p>
+  Reviewed checks and ordinary task actions follow your permission level and workspace settings.
+  Dangerous, disruptive or unknown actions show their exact script for approval.</p>
 <?php endif; ?>
 
 <?php if ($flash): ?><div class="alert alert-ok"><?= e($flash) ?></div><?php endif; ?>
@@ -206,8 +206,8 @@ layout_header('Westy Troubleshooting', $user);
     <h3>Start a diagnostic session</h3>
     <?php if ($level === 'yolo' && !$workflowMode): ?>
       <div class="westy-yolo-banner">
-        Your legacy automatic preference runs reviewed checks. Changing or unknown commands
-        require exact approval. Every run is audit-logged. You can change it in My settings.
+        Your legacy automatic preference uses the same current approval rules as Auto. Dangerous, disruptive or unknown actions
+        require exact approval. Every run is audit-logged. You can change it in My Milepost preferences.
       </div>
     <?php endif; ?>
     <form id="wd-start-form">
@@ -242,7 +242,7 @@ layout_header('Westy Troubleshooting', $user);
       </label>
       <?php if (!$workflowMode): ?>
       <p class="muted small">Your Westy permission: <strong class="<?= $levelMeta['red'] ? 'westy-perm-yolo' : '' ?>"><?= e($levelMeta['label']) ?></strong>
-        — <?= e($levelMeta['desc']) ?> Change it in <a href="account.php">My settings</a>.</p>
+        — <?= e($levelMeta['desc']) ?> Change it in <a class="btn-ghost" href="account.php">My Milepost preferences</a>.</p>
       <?php endif; ?>
       <div id="wd-start-err"></div>
       <?php if ($workflowMode): ?><p class="muted small">Updated Windows computers can run ordinary checks and maintenance after an independent review. Dangerous or disruptive actions show their exact script for your approval. Older computers retain reviewed-check restrictions; an unavailable runtime waits until it reconnects.</p><?php endif; ?>
@@ -257,7 +257,7 @@ layout_header('Westy Troubleshooting', $user);
         <?php if ($workflowMode): ?>
         <span class="muted small">Dangerous or disruptive actions require exact approval</span>
         <?php else: ?>
-        <a class="btn-sm btn-ghost" href="account.php#westy">My settings: <?= e($levelMeta['label']) ?></a>
+        <a class="btn-sm btn-ghost" href="account.php#westy">My Milepost preferences: <?= e($levelMeta['label']) ?></a>
         <?php endif; ?>
         <button class="btn-sm btn-danger" id="wd-abort" type="button">Abort session</button>
       </div>

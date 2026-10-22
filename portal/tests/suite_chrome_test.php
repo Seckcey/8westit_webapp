@@ -46,6 +46,8 @@ function lift_function(string $src, string $name): string
     return substr($src, $at, $i - $at + 1);
 }
 
+require_once __DIR__ . '/../lib/settings_access.php';
+
 $render = (string)file_get_contents(__DIR__ . '/../lib/render.php');
 // The lifted code resolves __DIR__ relative to THIS file, so run it from lib/ for the require of suite_apps.php.
 $lifted = str_replace("__DIR__ . '/suite_apps.php'", var_export(__DIR__ . '/../lib/suite_apps.php', true),
@@ -103,7 +105,7 @@ t('C3: the 8 West ID picture is rendered from id.8westit.com',
 t('C4: the button names the person for assistive tech', str_contains($htmlSuite, 'aria-label="Account menu for Frankie Gonzalez"'));
 t('C5: both session types have one personal settings entry',
     substr_count($htmlSuite, 'href="https://id.8westit.com/settings.php">My settings<') === 1
-    && substr_count($htmlLocal, 'href="account.php">My settings<') === 1
+    && substr_count($htmlLocal, 'href="account.php">My Milepost preferences<') === 1
     && !str_contains($htmlSuite, '>Suite settings<'));
 t('C6: a local login shows the Milepost account name and initials',
     str_contains($htmlLocal, '<strong>Local Person</strong>') && str_contains($htmlLocal, '<span class="w365-avatar" aria-hidden="true">LP</span>'));

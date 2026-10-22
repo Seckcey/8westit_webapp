@@ -213,16 +213,16 @@ try {
 $houseCfg = mp_alert_recipients(db(), MP_SINGLE_TENANT_ID);
 
 $csrf = csrf_token();
-layout_header('Tenants', $user);
+layout_header('Platform Operations · MSP tenancy', $user);
 ?>
-<div class="page-head"><h2>Tenants</h2></div>
+<div class="page-head"><h1>Platform Operations · MSP tenancy</h1></div>
 <p class="page-sub">The MSPs this Milepost serves. One row per tenant; 8 West is the house tenant.
 Customer tenants are created automatically from verified 8 West ID provisioning. Lifecycle actions
 here are not billing, and closing never deletes anything.</p>
-<?php if ($flash): ?><div class="alert<?= $flash[0] === 'ok' ? ' alert-ok' : '' ?>"><?= e($flash[1]) ?></div><?php endif; ?>
+<?php if ($flash): ?><div role="<?= $flash[0] === 'ok' ? 'status' : 'alert' ?>" class="alert<?= $flash[0] === 'ok' ? ' alert-ok' : '' ?>"><?= e($flash[1]) ?></div><?php endif; ?>
 
-<section class="card">
-  <table class="grid">
+<section class="card settings-section">
+  <div class="table-scroll" role="region" aria-label="MSP tenancy" tabindex="0"><table class="grid">
     <thead><tr><th>Id</th><th>Slug</th><th>Name</th><th>Status</th><th>Clients</th><th>Devices</th><th>Users</th><th>Alert email</th><th>Actions</th></tr></thead>
     <tbody>
     <?php foreach ($tenants as $t):
@@ -238,8 +238,8 @@ here are not billing, and closing never deletes anything.</p>
             <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
             <input type="hidden" name="action" value="tenant_rename">
             <input type="hidden" name="id" value="<?= $tid ?>">
-            <input type="text" name="name" value="<?= e((string)$t['name']) ?>" maxlength="128">
-            <button class="btn btn-small" type="submit">Rename</button>
+            <input type="text" name="name" aria-label="MSP name" value="<?= e((string)$t['name']) ?>" maxlength="128">
+            <button class="btn-sm btn-ghost" type="submit">Rename</button>
           </form>
         </td>
         <td><?= e($status) ?><?= $isHouse ? ' <span class="muted">(house)</span>' : '' ?></td>
@@ -249,15 +249,15 @@ here are not billing, and closing never deletes anything.</p>
         <td>
           <?php if ($isHouse): ?>
             <span class="muted"><?= e($houseCfg['email_to'] ? implode(', ', $houseCfg['email_to']) : 'none configured') ?> — effective house recipients</span>
-            <a href="msp_settings.php">Edit in MSP Admin</a>
+            <a class="btn-ghost" href="msp_settings.php">Edit in MSP Admin</a>
           <?php else: ?>
             <form method="post" class="inline-form">
               <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
               <input type="hidden" name="action" value="tenant_recipients">
               <input type="hidden" name="id" value="<?= $tid ?>">
-              <input type="text" name="emails" value="<?= e(implode(', ', $recipients[$tid] ?? [])) ?>"
+              <input type="text" name="emails" aria-label="Operational alert recipients" value="<?= e(implode(', ', $recipients[$tid] ?? [])) ?>"
                      placeholder="in-app only until addresses are stored">
-              <button class="btn btn-small" type="submit">Save</button>
+              <button class="btn-sm btn-ghost" type="submit">Save</button>
             </form>
           <?php endif; ?>
         </td>
@@ -268,14 +268,14 @@ here are not billing, and closing never deletes anything.</p>
               <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
               <input type="hidden" name="action" value="tenant_suspend">
               <input type="hidden" name="id" value="<?= $tid ?>">
-              <button class="btn btn-small" type="submit">Suspend</button>
+              <button class="btn-sm btn-danger" type="submit">Suspend</button>
             </form>
             <?php elseif ($status === 'suspended'): ?>
             <form method="post" class="inline-form">
               <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
               <input type="hidden" name="action" value="tenant_reactivate">
               <input type="hidden" name="id" value="<?= $tid ?>">
-              <button class="btn btn-small" type="submit">Reactivate</button>
+              <button class="btn-sm btn-ghost" type="submit">Reactivate</button>
             </form>
             <?php endif; ?>
             <?php if ($status !== 'closed'): ?>
@@ -283,7 +283,7 @@ here are not billing, and closing never deletes anything.</p>
               <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
               <input type="hidden" name="action" value="tenant_close">
               <input type="hidden" name="id" value="<?= $tid ?>">
-              <button class="btn btn-small btn-danger" type="submit">Close</button>
+              <button class="btn-sm btn-danger" type="submit">Close</button>
             </form>
             <?php endif; ?>
           <?php else: ?>
@@ -293,7 +293,7 @@ here are not billing, and closing never deletes anything.</p>
       </tr>
     <?php endforeach; ?>
     </tbody>
-  </table>
+  </table></div>
 </section>
 
 <script>
