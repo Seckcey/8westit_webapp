@@ -1,7 +1,9 @@
 # Milepost settings and access
 
-`account.php` is the single **My settings** entry. It retains personal Westy
-Allow/Ask preferences and links to ID for suite profile/preferences. An issuer
+The shared account menu has one **My settings** entry: an ID session goes to ID's
+`settings.php`, while a local session goes to Milepost `account.php`. The existing
+Milepost page retains personal Westy preferences and local recovery controls,
+with links to ID for suite profile/preferences. An issuer
 session receives identity-provider password guidance, including on a direct
 password POST. An admitted house-local admin or technician retains the existing
 local password recovery/change path. No role or login admission is changed.
