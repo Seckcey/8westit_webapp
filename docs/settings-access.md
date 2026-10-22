@@ -73,3 +73,21 @@ send no email and create no real customer, provider, grant or device action.
 
 Source/CI evidence is separate from the sequenced production release and signed-in
 customer acceptance. A source PR is not proof of a deployed or accepted user path.
+
+The settings interface and company service are deployed. Production checks verified
+the published v0.4.0 UI payloads and the existing house provider issuer mapping.
+Anonymous requests returned the documented closed JSON responses: GET 405 with
+`Allow: POST`, non-JSON POST 415, missing bearer 401, duplicate JSON keys 400 and
+oversized input 413, all private and non-cacheable. These checks do not exercise an
+authenticated company change or prove customer acceptance.
+
+Live signed-in acceptance remains pending for My settings/MSP Admin and the native
+or personally delegated Client Admin journey. It must verify the actual actor,
+provider and customer boundaries, intended controls, and change/receipt recovery
+through the normal interface. Existing tests and synthetic desktop/mobile previews
+do not establish those signed-in production results.
+
+Use `bash deploy/deploy.sh --check` and the existing server deploy history for the
+current application revision, deployment time and retained rollback backup
+([deploy runbook](../deploy/README.md)). A later documentation-only merge does not
+change the deployed application revision.
