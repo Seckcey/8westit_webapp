@@ -94,7 +94,8 @@ MSP capability page. Existing staff metadata routes, automation/native execution
 services retain their boundaries. The shared metadata numeric house mapping now reads
 the established `coastmark_billing_export` layout, with unambiguous older-layout
 compatibility; export credentials/flags are not used. The shared UI vendor directory
-is the exact published v0.4.0 package, verified by its manifest.
+is the exact published v0.5.0 package, verified by its manifest (see
+[shared suite UI](SHARED_SUITE_UI.md)).
 
 ## Validation
 
