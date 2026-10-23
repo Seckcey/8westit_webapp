@@ -15,6 +15,7 @@ header_register_callback(static function (): void { header('Referrer-Policy: no-
 $method = $_SERVER['REQUEST_METHOD'] ?? '';
 $json = strtolower(trim(explode(';', (string)($_SERVER['CONTENT_TYPE'] ?? ''))[0])) === 'application/json';
 if ($method === 'POST' && $json) {
+    $directory = false;
     try {
         $authorization = $_SERVER['HTTP_AUTHORIZATION'] ?? $_SERVER['REDIRECT_HTTP_AUTHORIZATION'] ?? '';
         if (!is_string($authorization) || strlen($authorization) > 16400
@@ -26,9 +27,15 @@ if ($method === 'POST' && $json) {
         if (!is_string($body)) throw new MpCustomerMetadataException('invalid_request', 400);
         $request = mp_customer_metadata_decode($body);
         if (!in_array($request['action'] ?? null, ['read', 'receipt'], true)) throw new MpCustomerMetadataException('invalid_request', 400);
+        // The complete client directory is a separate read-only contract on the same endpoint.
+        $directory = ($request['contract'] ?? null) === MP_CLIENT_DIRECTORY_CONTRACT;
+        if ($directory) json_out(mp_client_directory_read(db(), $matches[1], $request));
         json_out(mp_customer_metadata_read(db(), $matches[1], $request));
     } catch (MpCustomerMetadataException $error) { json_out(['ok' => false, 'reason' => $error->reason], $error->status); }
-    catch (Throwable) { error_log('[customer-metadata] read_unavailable'); json_out(['ok' => false, 'reason' => 'projection_unavailable'], 503); }
+    catch (Throwable) {
+        error_log('[customer-metadata] read_unavailable');
+        json_out(['ok' => false, 'reason' => $directory ? 'directory_unavailable' : 'projection_unavailable'], 503);
+    }
 }
 if (!in_array($method, ['GET', 'POST'], true)) {
     header('Allow: GET, POST'); http_response_code(405); exit;

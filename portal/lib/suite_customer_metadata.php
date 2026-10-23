@@ -7,6 +7,8 @@ require_once __DIR__ . '/suite_managed_provider.php';
 
 const MP_CUSTOMER_METADATA_CONTRACT = 'suite-customer-metadata-v1';
 const MP_CUSTOMER_METADATA_BYTES = 524288;
+const MP_CLIENT_DIRECTORY_CONTRACT = 'suite-client-directory-v1';
+const MP_CLIENT_DIRECTORY_MAX_CUSTOMERS = 256;
 
 class MpCustomerMetadataException extends RuntimeException
 {
@@ -255,6 +257,92 @@ function mp_customer_metadata_read(PDO $pdo, string $token, array $request, ?arr
             if ($action === 'read') $reply['read_nonce'] = $request['read_nonce'];
             else { $reply['intent_id'] = $request['intent_id']; $reply['result'] = mp_customer_metadata_result($pdo, $actor, $request); }
             $reply = mp_customer_metadata_bounded($reply);
+            $pdo->commit();
+            return $reply;
+        } catch (Throwable $error) { if ($pdo->inTransaction()) $pdo->rollBack(); throw $error; }
+    });
+}
+
+function mp_client_directory_request(array $request): array
+{
+    if (!mp_customer_metadata_keys($request, ['contract', 'action', 'expected_subject', 'read_nonce'])
+        || ($request['contract'] ?? null) !== MP_CLIENT_DIRECTORY_CONTRACT || ($request['action'] ?? null) !== 'read'
+        || !suite_revocation_subject_valid($request['expected_subject'])
+        || !is_string($request['read_nonce']) || !mp_managed_customer_uuidv4_valid($request['read_nonce'])) {
+        throw new MpCustomerMetadataException('invalid_request', 400);
+    }
+    return $request;
+}
+
+/**
+ * Directory membership until durable admitted-business provenance exists: customers this tenant
+ * bound through the identity path AND names exactly in the configured dispatch `customer_ids` for
+ * an allowlisted tenant. Tenant-wide routes, unbound outbox history and the master UUID never
+ * qualify. Caller owns the read snapshot.
+ *
+ * @return list<string> customer UUIDs in byte order
+ */
+function mp_client_directory_members(PDO $pdo, array $actor): array
+{
+    $allowlists = mp_managed_customer_dispatch_allowlists();
+    if ($allowlists === null) throw new MpCustomerMetadataException('directory_unavailable');
+    $query = tenant_prepare($pdo,
+        'SELECT suite_customer_id FROM managed_customer_identity_bindings WHERE tenant_id = ?', $actor['tenant_id']);
+    $query->execute([$actor['tenant_id']]);
+    $members = [];
+    foreach ($query->fetchAll(PDO::FETCH_COLUMN) as $customerId) {
+        if (!is_string($customerId) || !mp_managed_customer_uuidv4_valid($customerId) || isset($members[$customerId])) {
+            throw new MpCustomerMetadataException('directory_unavailable');
+        }
+        if ($customerId === MP_MANAGED_CUSTOMER_IDENTITY_V2_MASTER_CUSTOMER_ID
+            || mp_managed_customer_dispatch_route($allowlists, $actor['tenant_slug'], $customerId) !== 'customer') {
+            continue;
+        }
+        $members[$customerId] = true;
+    }
+    $members = array_keys($members);
+    sort($members, SORT_STRING);
+    return $members;
+}
+
+/** Complete or unavailable: never a truncated or partial roster. */
+function mp_client_directory_bounded(array $reply): array
+{
+    if (count($reply['customers']) > MP_CLIENT_DIRECTORY_MAX_CUSTOMERS
+        || strlen(json_encode($reply, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR)) > MP_CUSTOMER_METADATA_BYTES) {
+        throw new MpCustomerMetadataException('directory_unavailable');
+    }
+    return $reply;
+}
+
+/** One consistent snapshot of the actor's complete directory, each entry from its full lineage. */
+function mp_client_directory_read(PDO $pdo, string $token, array $request, ?array $testFeed = null): array
+{
+    $request = mp_client_directory_request($request);
+    $actor = mp_customer_metadata_actor($pdo, $token, false, $testFeed);
+    if ($actor['subject'] !== $request['expected_subject']) throw new MpCustomerMetadataException('sign_in', 401);
+    if ($pdo->inTransaction()) throw new MpCustomerMetadataException('directory_unavailable');
+    return tenant_scope($actor['tenant_id'], function () use ($pdo, $token, $request, $actor, $testFeed): array {
+        $pdo->beginTransaction();
+        try {
+            if (mp_customer_metadata_actor($pdo, $token, false, $testFeed) !== $actor) throw new MpCustomerMetadataException('scope_changed', 409);
+            $issuer = mp_customer_metadata_issuer_tenant($pdo, $actor);
+            if ($issuer === null) throw new MpCustomerMetadataException('directory_unavailable');
+            $members = mp_client_directory_members($pdo, $actor);
+            if (count($members) > MP_CLIENT_DIRECTORY_MAX_CUSTOMERS) throw new MpCustomerMetadataException('directory_unavailable');
+            $customers = [];
+            foreach ($members as $customerId) {
+                try { $projection = mp_customer_metadata_projection($pdo, $actor, $customerId); }
+                catch (MpCustomerMetadataException) { throw new MpCustomerMetadataException('directory_unavailable'); }
+                $latest = $projection['events'][count($projection['events']) - 1];
+                $customers[] = ['customer_id' => $customerId, 'source_version' => $latest['source_version'],
+                    'event_id' => $latest['event_id'], 'display_name' => $latest['display_name'],
+                    'status' => $latest['status'], 'client_exists' => $projection['client_exists']];
+            }
+            $reply = mp_client_directory_bounded(['ok' => true, 'contract' => MP_CLIENT_DIRECTORY_CONTRACT,
+                'actor_subject' => $actor['subject'], 'provider_tenant_id' => $actor['tenant_id'],
+                'provider_tenant_slug' => $actor['tenant_slug'], 'issuer_suite_tenant_id' => $issuer,
+                'read_nonce' => $request['read_nonce'], 'read_at' => time(), 'customers' => $customers]);
             $pdo->commit();
             return $reply;
         } catch (Throwable $error) { if ($pdo->inTransaction()) $pdo->rollBack(); throw $error; }

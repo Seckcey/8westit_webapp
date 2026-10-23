@@ -226,9 +226,113 @@ $check('ordinary authorized edits continue from the restored version on both cha
     && $afterRestoreEdit['result']['display_name'] === 'Restored metadata renamed'
     && $pdo->query('SELECT status FROM managed_customer_identity_outbox WHERE suite_customer_id='
         .$pdo->quote($restoreCustomer).' AND source_version=4')->fetchColumn() === 'active');
+// suite-client-directory-v1: the complete per-MSP roster on the same endpoint and authority.
+$directoryRead = ['contract'=>MP_CLIENT_DIRECTORY_CONTRACT,'action'=>'read','expected_subject'=>'t1u7',
+    'read_nonce'=>mp_managed_customer_uuidv4()];
+$refusedReason = static function (callable $call, string $reason, int $status): bool {
+    try { $call(); return false; }
+    catch (MpCustomerMetadataException $error) { return $error->reason === $reason && $error->status === $status; }
+};
+foreach ([array_replace($directoryRead,['customer_id'=>$customer]), array_diff_key($directoryRead,['read_nonce'=>true]),
+          array_replace($directoryRead,['contract'=>MP_CUSTOMER_METADATA_CONTRACT]), array_replace($directoryRead,['action'=>'receipt']),
+          array_replace($directoryRead,['read_nonce'=>'not-a-uuid']), array_replace($directoryRead,['expected_subject'=>7])] as $badDirectory) {
+    $check('directory request keys and values are exact', $refusedReason(fn()=>mp_client_directory_read($pdo,$token,$badDirectory,$feed),'invalid_request',400));
+}
+$check('directory without configured exact provenance is complete and empty',
+    mp_client_directory_read($pdo,$token,$directoryRead,$feed)['customers'] === []);
+$canaryCreated = tenant_scope(1, static fn() => mp_active_tenant_write($pdo, 1, static fn(PDO $write) =>
+    mp_managed_customer_identity_create_client($write, 1, 'Bound unlisted canary', 'bound-unlisted-canary', 'reports@example.invalid', null)));
+$unboundListed = mp_managed_customer_uuidv4();
+$masterId = MP_MANAGED_CUSTOMER_IDENTITY_V2_MASTER_CUSTOMER_ID;
+$pdo->exec("INSERT INTO managed_customer_identity_bindings(tenant_id,suite_customer_id,identity_tenant_slug,weekly_report_email,owner_invite_email,owner_role)
+    VALUES(1,'$masterId','synthetic-master',NULL,NULL,NULL)");
+$CONFIG['managed_customer_dispatch'] = ['tenant_slugs'=>['8west'],'customer_ids'=>[$restoreCustomer,$unboundListed,$masterId,$customer]];
+$beforeDirectory = time();
+$directory = mp_client_directory_read($pdo,$token,$directoryRead,$feed);
+$afterDirectory = time();
+$expectedOrder = [$customer,$restoreCustomer]; sort($expectedOrder, SORT_STRING);
+$byId = array_column($directory['customers'], null, 'customer_id');
+$latestEvent = static fn(string $id): array => mp_managed_customer_event_from_outbox_row(
+    $pdo->query('SELECT * FROM managed_customer_outbox WHERE suite_customer_id='.$pdo->quote($id).' ORDER BY source_version DESC LIMIT 1')->fetch(PDO::FETCH_ASSOC), 1, '8west');
+$check('directory reply has exactly the frozen envelope keys', mp_customer_metadata_keys($directory, ['ok','contract','actor_subject',
+    'provider_tenant_id','provider_tenant_slug','issuer_suite_tenant_id','read_nonce','read_at','customers'])
+    && $directory['ok'] === true && $directory['contract'] === 'suite-client-directory-v1' && $directory['actor_subject'] === 't1u7'
+    && $directory['provider_tenant_id'] === 1 && $directory['provider_tenant_slug'] === '8west'
+    && $directory['issuer_suite_tenant_id'] === 71 && $directory['read_nonce'] === $directoryRead['read_nonce']);
+$check('directory read_at is integer Unix UTC seconds from this read', is_int($directory['read_at'])
+    && $directory['read_at'] >= $beforeDirectory && $directory['read_at'] <= $afterDirectory);
+$check('only bound customers named exactly in customer_ids, never a canary, unbound or master UUID, in UUID order',
+    array_column($directory['customers'], 'customer_id') === $expectedOrder
+    && !isset($byId[$canaryCreated['customer_id']]) && !isset($byId[$unboundListed]) && !isset($byId[$masterId]));
+$check('each entry has exactly the frozen item keys and no contact, legal, billing or local id',
+    array_reduce($directory['customers'], static fn(bool $ok, array $item): bool => $ok && mp_customer_metadata_keys($item,
+        ['customer_id','source_version','event_id','display_name','status','client_exists']), true)
+    && !str_contains(json_encode($directory), 'reports@example.invalid')
+    && !str_contains(json_encode($directory), '"client_id"'));
+$restoredLatest = $latestEvent($restoreCustomer); $removedLatest = $latestEvent($customer);
+$check('each entry is the latest event of its full history, including a removed tombstone',
+    $byId[$restoreCustomer] === ['customer_id'=>$restoreCustomer,'source_version'=>4,'event_id'=>$restoredLatest['event_id'],
+        'display_name'=>'Restored metadata renamed','status'=>'active','client_exists'=>true]
+    && $byId[$customer] === ['customer_id'=>$customer,'source_version'=>5,'event_id'=>$removedLatest['event_id'],
+        'display_name'=>'Explicit active','status'=>'active','client_exists'=>false]);
+$selectedEvents = mp_customer_metadata_read($pdo,$token,array_replace($read,['customer_id'=>$restoreCustomer,
+    'read_nonce'=>mp_managed_customer_uuidv4()]),$feed)['events'];
+$check('directory entry agrees with the selected-customer read of the same history',
+    end($selectedEvents)['event_id'] === $byId[$restoreCustomer]['event_id']
+    && count($selectedEvents) === $byId[$restoreCustomer]['source_version']);
+$CONFIG['managed_customer_dispatch'] = ['tenant_slugs'=>['8west'],'customer_ids'=>[$restoreCustomer],'tenant_wide_slugs'=>['8west']];
+$check('a tenant-wide route is not directory admission',
+    array_column(mp_client_directory_read($pdo,$token,$directoryRead,$feed)['customers'], 'customer_id') === [$restoreCustomer]);
+$CONFIG['managed_customer_dispatch'] = ['tenant_slugs'=>[],'customer_ids'=>[$restoreCustomer]];
+$check('a customer of a tenant outside tenant_slugs is not admitted',
+    mp_client_directory_read($pdo,$token,$directoryRead,$feed)['customers'] === []);
+$CONFIG['managed_customer_dispatch'] = ['tenant_slugs'=>['8west'],'customer_ids'=>[$restoreCustomer,$restoreCustomer]];
+$check('invalid dispatch provenance makes the directory unavailable, never partial',
+    $refusedReason(fn()=>mp_client_directory_read($pdo,$token,$directoryRead,$feed),'directory_unavailable',503));
+$CONFIG['managed_customer_dispatch'] = ['tenant_slugs'=>['8west'],'customer_ids'=>[$restoreCustomer,$customer]];
+$check('technician visibility reads the directory; subject mismatch refuses',
+    count(mp_client_directory_read($pdo,$tech,array_replace($directoryRead,['expected_subject'=>'t1u8']),$feed)['customers']) === 2
+    && $refusedReason(fn()=>mp_client_directory_read($pdo,$token,array_replace($directoryRead,['expected_subject'=>'t1u8']),$feed),'sign_in',401));
+$check('a verified unadmitted provider gets directory_unavailable, never another tenant roster',
+    $refusedReason(fn()=>mp_client_directory_read($pdo,$sign(array_replace($claims,['sub'=>'t2u9','8west:tenant'=>'separate-msp'])),
+        array_replace($directoryRead,['expected_subject'=>'t2u9']),$feed),'directory_unavailable',503));
+$CONFIG['coastmark_billing']['suite_tenant_id'] = '71';
+$check('a missing issuer relation makes the directory unavailable',
+    $refusedReason(fn()=>mp_client_directory_read($pdo,$token,$directoryRead,$feed),'directory_unavailable',503));
+$CONFIG['coastmark_billing']['suite_tenant_id'] = 71;
+$removedV1 = $pdo->query('SELECT payload_json FROM managed_customer_outbox WHERE suite_customer_id='.$pdo->quote($customer).' AND source_version=1')->fetchColumn();
+$pdo->prepare('UPDATE managed_customer_outbox SET payload_json = ? WHERE suite_customer_id = ? AND source_version = 1')
+    ->execute([str_replace('"status":"active"', '"status":"inactive","status":"active"', $removedV1), $customer]);
+$check('one invalid lineage makes the whole directory unavailable, not a shorter list',
+    $refusedReason(fn()=>mp_client_directory_read($pdo,$token,$directoryRead,$feed),'directory_unavailable',503) && !$pdo->inTransaction());
+$pdo->prepare('UPDATE managed_customer_outbox SET payload_json = ? WHERE suite_customer_id = ? AND source_version = 1')->execute([$removedV1, $customer]);
+$pdo->exec("UPDATE users SET is_active=0 WHERE id=7");
+$check('the current actor is rechecked: a deactivated user cannot read the directory',
+    $refusedReason(fn()=>mp_client_directory_read($pdo,$token,$directoryRead,$feed),'not_permitted',403));
+$pdo->exec("UPDATE users SET is_active=1 WHERE id=7");
+$check('revocation evidence is still required', $refusedReason(fn()=>mp_client_directory_read($pdo,$token,$directoryRead,['status'=>'unavailable']),'authorization_unavailable',503));
+$base = ['ok'=>true,'contract'=>MP_CLIENT_DIRECTORY_CONTRACT,'actor_subject'=>'t1u7','provider_tenant_id'=>1,'provider_tenant_slug'=>'8west',
+    'issuer_suite_tenant_id'=>71,'read_nonce'=>$directoryRead['read_nonce'],'read_at'=>time()];
+$entry = ['customer_id'=>$customer,'source_version'=>1,'event_id'=>$customer,'display_name'=>'x','status'=>'active','client_exists'=>true];
+$check('more than 256 entries is unavailable, never truncated', $refusedReason(fn()=>mp_client_directory_bounded($base + ['customers'=>array_fill(0,257,$entry)]),'directory_unavailable',503)
+    && count(mp_client_directory_bounded($base + ['customers'=>array_fill(0,256,$entry)])['customers']) === 256);
+$check('more than 512 KiB as served is unavailable, never truncated',
+    $refusedReason(fn()=>mp_client_directory_bounded($base + ['customers'=>[array_replace($entry,['display_name'=>str_repeat("\u{e9}",90000)])]]),'directory_unavailable',503));
+$check('v1 selected read keeps its exact reply keys and ISO read_at',
+    mp_customer_metadata_keys($v1Reply = mp_customer_metadata_read($pdo,$token,array_replace($read,['customer_id'=>$restoreCustomer]),$feed),
+        ['ok','contract','actor_subject','read_at','provider_tenant_id','provider_tenant_slug','issuer_suite_tenant_id',
+         'customer_id','client_exists','current','events','read_nonce'])
+    && preg_match('/\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\z/D', $v1Reply['read_at']) === 1);
+$pdo->exec("DELETE FROM managed_customer_identity_bindings WHERE suite_customer_id='$masterId'");
+unset($CONFIG['managed_customer_dispatch']);
 $check('duplicate JSON member rejected', $refused(fn()=>mp_customer_metadata_decode('{"action":"read","action":"receipt"}'),400));
 $check('escaped duplicate member rejected', $refused(fn()=>mp_customer_metadata_decode('{"action":"read","\u0061ction":"receipt"}'),400));
 $check('whole response bound is enforced', $refused(fn()=>mp_customer_metadata_bounded(['large'=>str_repeat('x',524289)]),503));
 $source = file_get_contents(dirname(__DIR__).'/public/suite_customer_metadata.php');
 $check('JSON endpoint cannot submit mutations', str_contains($source,"['read', 'receipt']") && !str_contains($source,'$user = require_login('));
+$check('JSON endpoint routes only the exact directory contract to the directory read and keeps the v1 read',
+    str_contains($source, "(\$request['contract'] ?? null) === MP_CLIENT_DIRECTORY_CONTRACT")
+    && str_contains($source, 'if ($directory) json_out(mp_client_directory_read(db(), $matches[1], $request));')
+    && str_contains($source, 'json_out(mp_customer_metadata_read(db(), $matches[1], $request));')
+    && str_contains($source, "\$directory ? 'directory_unavailable' : 'projection_unavailable'"));
 echo "$passed metadata checks passed\n";

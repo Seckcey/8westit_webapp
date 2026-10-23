@@ -87,6 +87,55 @@ No secret, billing function, transport, config change or new mapping is used.
 Missing relation yields null issuer ID/unavailable Coastmark projection. Actual
 canonical admin write authority is independent of that numeric corroboration.
 
+## Client directory (`suite-client-directory-v1`)
+
+The same endpoint and authority also answer one complete roster read. Coastmark
+uses it during a user's normal Clients page load, explicit refresh or return
+from the editor. It is a JSON POST with
+`Authorization: Bearer <original request-current suite JWT>`.
+
+- Request keys, exactly: `contract` = `suite-client-directory-v1`,
+  `action` = `read`, `expected_subject` and `read_nonce` (UUIDv4). There is no
+  provider, tenant or customer selector and no mutable option. The existing
+  duplicate-key, UTF-8 and 8 KiB body limits apply.
+- Authority: the unchanged `mp_customer_metadata_actor` (original subject, session
+  generation and revocation, current active same-tenant admin or technician,
+  Milepost entitlement, admitted provider, configured MFA). `expected_subject` is
+  comparison only. The issuer comes from the existing
+  `mp_customer_metadata_issuer_tenant` relation and must be present.
+- Reply keys, exactly: `ok`, `contract`, `actor_subject`, `provider_tenant_id`,
+  `provider_tenant_slug`, `issuer_suite_tenant_id`, `read_nonce`, `read_at`,
+  `customers`. `read_at` is an integer of Unix UTC seconds.
+- `customers` items, exactly: `customer_id`, `source_version`, `event_id`,
+  `display_name`, `status`, `client_exists`.
+  - Each item is the latest event of that customer's complete contiguous v1..N
+    history, read and validated exactly as the selected-customer read does.
+  - A removed client is a tombstone with `client_exists=false`.
+  - Items are unique and sorted by UUID bytes.
+  - No contact, legal, billing or local numeric client ID is included.
+- One read transaction rechecks the actor, then reads the issuer, the roster and
+  every history.
+- The roster is at most 256 entries, and the reply as served is at most 512 KiB.
+  Overflow, invalid provenance, a missing issuer or any invalid lineage is
+  HTTP 503 `{ok:false, reason:'directory_unavailable'}`. There is never a
+  truncated or partial list, and absence never means deletion.
+- Existing private/no-store headers apply. The `suite-customer-metadata-v1`
+  read, receipt and editor flows are unchanged.
+
+**Roster membership (interim, pending durable admission):** until the
+admitted-business provenance proposal (Milepost row 3) is acknowledged, a customer
+is listed only if both hold:
+- this tenant has bound it through the identity path
+  (`managed_customer_identity_bindings`);
+- the configured `managed_customer_dispatch.customer_ids` names its UUID exactly,
+  for an allowlisted `tenant_slugs` tenant.
+
+A tenant-wide route, unbound outbox history (old canaries), the master UUID, the
+reserved reclaim client and an unadmitted or suspended provider are never listed.
+A reclaim or invalid row makes the whole read unavailable. The roster is complete
+for that rule; classifying all genuinely admitted per-MSP businesses durably is
+still pending, and this read does not claim it.
+
 ## Delivery evidence
 
 Safeharbor keeps its existing signed ordered receiver and shows last-synced data.
