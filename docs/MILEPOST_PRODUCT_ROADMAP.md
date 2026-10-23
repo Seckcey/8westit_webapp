@@ -43,28 +43,34 @@ evidence. Details:
 [Remote In M2](MACOS_REMOTE_IN_M2.md), [Westy Companion for Mac](MACOS_WESTY_COMPANION.md) and
 [Mac agent operations](MACOS_AGENT_OPERATIONS.md#publishing-a-mac-agent-release).
 
-### Shared client directory and device links — source only; not deployed or applied
+### Shared client directory and device links — live; eight active clients verified
 
-Source for one per-MSP shared client identity adds a same-UUID restore of a removed identity-bound
-customer, an explicit portal-only (no report contact) initial identity create, the provider + UUID device
-route `client.php?provider=<slug>&customer_id=<UUID>` for links from Safeharbor and Coastmark, and
-shared name/status labels on Clients. A separately applied admission artifact adds durable per-customer
-admission markers: once it is installed, the canonical identity create and the paired restore admit a
-business from that version forward on both senders and in the client directory. Without it, delivery
-eligibility is unchanged and the existing sender allowlists still decide. No production metadata operation
-(restore, create or delivery) has been run and the artifact is not applied; those belong to the release
-owners' reviewed sequence. Details: [managed customer directory](MANAGED_CUSTOMER_DIRECTORY.md),
+The shared directory, same-UUID restore, explicit portal-only identity creation and provider + UUID
+device route `client.php?provider=<slug>&customer_id=<UUID>` are deployed at
+`caa432e3fc2f798fd028b9af90800ea670c0bded` ([PR #753](https://github.com/Seckcey/8westit_webapp/pull/753)).
+The protected admission artifact is applied and its completed schema/guard state is verified. All 482
+deployed runtime files match that source. Six legacy businesses are proved by the protected birth-pinned
+roster snapshot; Lifestyle has its genuine restored v3 and Valley Farm Markets its genuine created v1.
+Both channels accepted the ordered Lifestyle events and Valley births with known HTTP 200 outcomes.
+The current canonical directory has exactly eight active clients and excludes the retired canary.
+
+Coastmark's genuine original-user directory read and all eight Billing links passed. It retains nine
+local records, eight active, with the inactive duplicate and financial history preserved. Directory
+membership, configured delivery routes and background schedule state remain separate: the six-entry
+legacy snapshot adds no sender scope, and bounded one-shot delivery does not establish that recurring
+jobs resumed. Details and evidence: [current directory closeout](MANAGED_CUSTOMER_DIRECTORY.md#current-closeout--2026-10-23),
 [portal-only identity](PORTAL_ONLY_CUSTOMER_IDENTITY.md) and [shared metadata](suite-customer-metadata.md).
 
-[PR #753](https://github.com/Seckcey/8westit_webapp/pull/753) contains this implementation. At source
+At source
 `0e5ae2e`, the owner reran 459 focused PHP checks, 61 affected tenancy/approval guard checks, 75 MySQL
 checks (23 core and 52 identity-lifecycle) on MySQL 8.0.46, and three changed-source PHP lints; all
 passed. This retains both the literal-SQL tenancy guard and the identity-library separation check.
 The MySQL proof includes the dedicated restricted non-house sender, real-row legacy-roster provenance,
 admission migration/guard checks and exact restored-chain delivery. The concurrency/commit-fault
-fixtures use synthetic PDO hooks; authenticated directory HTTP, rendered/signed-in and production
-acceptance remain unproven. Hosted CI qualifies each final source/documentation head; the coordinated
-production application window remains a separate gate.
+fixtures use synthetic PDO hooks. Production evidence covers the scoped directory, lifecycle/delivery
+and genuine Coastmark paths above; it does not establish every editing/save, keyboard, provider or
+customer acceptance path. The source merge's [Milepost CI](https://github.com/Seckcey/8westit_webapp/actions/runs/40002005959)
+and [browser contracts](https://github.com/Seckcey/8westit_webapp/actions/runs/40002005804) passed at the exact merge commit.
 
 ### October 7 pre-marketing work
 
