@@ -96,13 +96,29 @@ function network_integrations_return_path(int $clientId): string
     return 'network_integrations.php?id=' . $clientId;
 }
 
+/** The shared-client route's post-login destination; it carries the selector, never a local id. */
+function client_dashboard_customer_return_path(string $providerSlug, string $customerId): string
+{
+    $customer = client_dashboard_requested_customer(['provider' => $providerSlug, 'customer_id' => $customerId]);
+    if ($customer === null) throw new InvalidArgumentException('Shared client selector must be canonical.');
+    return 'client.php?provider=' . $customer['provider'] . '&customer_id=' . $customer['customer_id'];
+}
+
 /**
  * Allow-list a same-directory relative login destination. Absolute, protocol-relative,
  * encoded, traversing, fragmented, duplicate, and free-form destinations all fail closed.
  */
 function safe_login_return_path($candidate): ?string
 {
-    if (!is_string($candidate) || strlen($candidate) > 64) return null;
+    if (!is_string($candidate)) return null;
+    if (strlen($candidate) <= 160
+        && preg_match('/^client\.php\?provider=([^&]*)&customer_id=([^&]*)$/D', $candidate, $shared) === 1) {
+        $customer = client_dashboard_requested_customer(['provider' => $shared[1], 'customer_id' => $shared[2]]);
+        return $customer === null
+            ? null
+            : client_dashboard_customer_return_path($customer['provider'], $customer['customer_id']);
+    }
+    if (strlen($candidate) > 64) return null;
     if (!preg_match('/^(client|network_integrations)\.php\?id=([1-9][0-9]*)$/D', $candidate, $match)) return null;
 
     $id = client_dashboard_positive_id($match[2]);

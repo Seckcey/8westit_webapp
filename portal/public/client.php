@@ -11,7 +11,9 @@ $rawQuery = array_key_exists('QUERY_STRING', $_SERVER) ? (string)$_SERVER['QUERY
 $clientId = client_dashboard_requested_id($_GET, $rawQuery);
 // Shared-client links from other suite apps carry only provider + customer UUID, never a local id.
 $customer = $clientId === null ? client_dashboard_requested_customer($_GET, $rawQuery) : null;
-$returnTo = $clientId === null ? null : client_dashboard_return_path($clientId);
+$returnTo = $clientId !== null
+    ? client_dashboard_return_path($clientId)
+    : ($customer === null ? null : client_dashboard_customer_return_path($customer['provider'], $customer['customer_id']));
 
 // Authentication happens before any client lookup or neutral not-found response.
 $user = require_login($returnTo);

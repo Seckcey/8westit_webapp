@@ -348,6 +348,46 @@ check(str_contains($routeSource, 'client_dashboard_requested_customer($_GET, $ra
     && str_contains($source, "tenant_prepare(\$pdo, 'SELECT id FROM clients WHERE suite_customer_id = ? AND tenant_id = ? LIMIT 2')"),
     'shared-client misses share the legacy neutral 404 and the lookup carries its tenant predicate');
 
+echo "== Shared-client login return ==\n";
+$sharedReturn = 'client.php?' . $sharedRaw;
+check(client_dashboard_customer_return_path('8west', $sharedUuid) === $sharedReturn,
+    'canonical shared-client return path generated from the selector only');
+foreach ([['8West', $sharedUuid], ['8west', strtoupper($sharedUuid)], ['', $sharedUuid],
+    [str_repeat('a', 65), $sharedUuid], ['8west', '0123abcd-89ab-1def-8abc-0123456789ab']] as $index => [$badProvider, $badCustomer]) {
+    $threw = false;
+    try { client_dashboard_customer_return_path($badProvider, $badCustomer); } catch (InvalidArgumentException $exception) { $threw = true; }
+    check($threw, 'noncanonical shared-client return path cannot be generated #' . ($index + 1));
+}
+check(safe_login_return_path($sharedReturn) === $sharedReturn, 'approved shared-client return accepted');
+$longProvider = str_repeat('a', 64);
+check(safe_login_return_path('client.php?provider=' . $longProvider . '&customer_id=' . $sharedUuid)
+    === 'client.php?provider=' . $longProvider . '&customer_id=' . $sharedUuid,
+    'the longest canonical provider slug is retained through login');
+$badSharedReturns = [
+    '/' . $sharedReturn, '//evil.example/' . $sharedReturn, 'https://evil.example/' . $sharedReturn,
+    'client.php?customer_id=' . $sharedUuid . '&provider=8west', $sharedReturn . '&id=7', 'client.php?id=7&' . $sharedRaw,
+    $sharedReturn . '#x', 'client.php?provider=8west&provider=8west&customer_id=' . $sharedUuid,
+    'client.php?provider=8West&customer_id=' . $sharedUuid, 'client.php?provider=8west&customer_id=' . strtoupper($sharedUuid),
+    'client.php?provider=8west&customer_id=' . str_replace('-', '%2D', $sharedUuid), 'client.php%3F' . $sharedRaw,
+    'client.php?provider=' . str_repeat('a', 65) . '&customer_id=' . $sharedUuid, $sharedReturn . "\r\nX-Test: bad",
+    'network_integrations.php?' . $sharedRaw, '../' . $sharedReturn, 'client.php?provider=&customer_id=' . $sharedUuid,
+];
+foreach ($badSharedReturns as $index => $candidate) {
+    check(safe_login_return_path($candidate) === null && client_dashboard_login_location($candidate) === 'login.php',
+        'unsafe shared-client login return rejected #' . ($index + 1));
+}
+check(client_dashboard_login_location($sharedReturn) === 'login.php?return=' . rawurlencode($sharedReturn),
+    'shared-client route is retained through login as one encoded relative destination');
+$sharedReturnPosition = strpos($routeSource,
+    "client_dashboard_customer_return_path(\$customer['provider'], \$customer['customer_id'])");
+check($sharedReturnPosition !== false && $authPosition !== false && $sharedReturnPosition < $authPosition
+    && $authPosition < $sharedLookupPosition,
+    'the shared selector becomes the login return before authentication and is resolved only after it');
+$staleProviderDatabase = new ClientDashboardFakePdo([[['slug' => 'another-msp']], [['id' => 7]]]);
+check(client_dashboard_find_client_id_by_customer($staleProviderDatabase, '8west', $sharedUuid) === null
+    && count($staleProviderDatabase->statements) === 1,
+    'after sign-in a returned selector is re-resolved against the current tenant, so a stale provider misses');
+
 echo "== Escaped desktop and responsive rendering ==\n";
 $renderGroups = [
     '<img src=x onerror=alert(1)>' => [[

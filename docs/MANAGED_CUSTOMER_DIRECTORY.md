@@ -301,6 +301,12 @@ tenant. Any other provider, another tenant's UUID, an absent or removed client, 
 a duplicate, reordered, encoded or extra parameter gets the same neutral 404 as an unknown `?id=`. The
 existing `client.php?id=<n>` route is unchanged. Release this route before any consumer shows the link.
 
+A signed-out visitor keeps the exact canonical link through Milepost's own sign-in page: the login return
+allow-list admits that one `client.php?provider=…&customer_id=…` shape and nothing freer. After sign-in the
+route checks the provider, tenant and UUID again. The "Continue with 8 West ID" handoff drops this target
+(8 West ID's own Milepost return allow-list admits only `?id=` links), so that path lands on the normal
+Milepost start page until 8 West ID admits the same shape.
+
 ## Logbook read contract v2
 
 Logbook's [visual diagram editor](https://github.com/Seckcey/8_west_logbook/blob/main/docs/operations/diagram-editor-guide.md)
