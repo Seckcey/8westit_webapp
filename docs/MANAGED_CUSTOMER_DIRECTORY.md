@@ -322,6 +322,22 @@ empty value. A marker admits its own version and every later one, never an earli
 does not admit the original v2. The v2 marker must equal the same-version v1 marker, NULL included.
 Both channels refuse any change to a marker.
 
+**Frozen admitted wires (A60).** A marker is written together with the wire that carries it, at NEW
+enqueue only:
+- Safeharbor v1: an admitted event is schema `2`, the eight schema-1 keys plus a final `admission`
+  equal to the marker. An unadmitted event stays schema `1` with eight keys.
+- ID v2: an admitted event is schema `4` (report contact) or `5` (no contact), the twelve keys plus a
+  final `admission`. An unadmitted event stays schema `2` or `3`.
+
+Existing rows, including any older marked row, keep their stored bytes. Nothing re-encodes or
+enriches them. The v1 to ID mirror copies `admission` only from a decoded schema-2 v1 event. Each
+insert guard refuses:
+- a new-schema body whose `admission` is missing, non-string or different from the row's marker;
+- an old-schema body that carries `admission`;
+- invalid v1 JSON.
+
+The decoder of a stored row applies the same parity, so a mismatch is never sent.
+
 **Who reads it.**
 - **Both senders**, for an allowlisted provider (`tenant_slugs`), add an admitted route beside the
   existing exact `customer_ids`, tenant-wide and self-signup routes. After the row lock they re-read

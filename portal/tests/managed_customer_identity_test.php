@@ -226,5 +226,38 @@ $laterPortal = $portalPayload; $laterPortal['status']='inactive'; $laterPortal['
 mci_check(mp_managed_customer_identity_binding_matches($portalBinding, $laterPortal),
     'later inactive lifecycle retains the exact portal-only onboarding choices');
 
+// A60: the admitted ID wires append `admission` thirteenth (ID4 contact, ID5 portal-only). Without a
+// tag the ID2/ID3 bytes are unchanged; the canonical JSON puts the tag last, as ID's receipt does.
+$admittedContact = mp_managed_customer_identity_v2_payload(
+    $customerId, 1, 'Example Customer', 'active', 'approved-customer-slug', ' Reports@Example.com ', null, $eventId,
+    1609459200, '8west', 'created'
+);
+$admittedPortal = mp_managed_customer_identity_v2_payload(
+    $customerId, 1, 'Example Customer', 'active', 'approved-customer-slug', null, null, $eventId, 1609459200, '8west', 'created'
+);
+mci_check(mp_managed_customer_identity_payload_json($admittedContact)
+        === '{"schema_version":4,' . substr($json, strlen('{"schema_version":2,'), -1) . ',"admission":"created"}'
+    && $admittedPortal['schema_version'] === 5
+    && array_diff_key($admittedPortal, ['admission' => true, 'schema_version' => true])
+        === array_diff_key($portalPayload, ['schema_version' => true])
+    && mp_managed_customer_identity_frozen_facts($admittedContact) === $facts
+    && mp_managed_customer_identity_binding_matches($binding, $admittedContact)
+    && mp_managed_customer_identity_v2_payload_valid($admittedPortal)
+    && array_keys(mp_managed_customer_identity_canonical_payload(array_reverse($admittedPortal, true)))
+        === [...MP_MANAGED_CUSTOMER_IDENTITY_V2_KEYS, 'admission'],
+    'ID4/ID5 append admission thirteenth and keep every ID2/ID3 fact and onboarding binding');
+foreach ([['admission' => 'restored'], ['admission' => null], ['admission' => 'bogus'], ['schema_version' => 2],
+    ['schema_version' => 5]] as $change) {
+    mci_check(!mp_managed_customer_identity_v2_payload_valid(array_replace($admittedContact, $change)),
+        'admitted ID wire refuses ' . json_encode($change));
+}
+$untagged = $admittedContact;
+unset($untagged['admission']);
+mci_check(!mp_managed_customer_identity_v2_payload_valid($untagged)
+    && !mp_managed_customer_identity_v2_payload_valid(array_replace($payload, ['admission' => 'created']))
+    && mci_throws(fn() => mp_managed_customer_identity_v2_payload($customerId, 2, 'Example Customer', 'active',
+        'approved-customer-slug', 'reports@example.com', null, $eventId, 1609459200, '8west', 'created'), InvalidArgumentException::class),
+    'an untagged ID4, a tagged ID2 and a misplaced tag are all refused');
+
 echo "\n$passes passed, $failures failed\n";
 exit($failures === 0 ? 0 : 1);

@@ -13,7 +13,10 @@ declare(strict_types=1);
 require_once __DIR__ . '/tenancy.php';
 require_once __DIR__ . '/managed_customer_identity_v2.php';
 
-/** Put an already-valid v2 event back into the producer's one canonical key order. */
+/**
+ * Put an already-valid event back into the producer's one canonical key order: the twelve ID2/ID3
+ * keys, then `admission` last for ID4/ID5 (the order 8 West ID uses for its receipt ID).
+ */
 function mp_managed_customer_identity_canonical_payload(array $payload): array
 {
     if (!mp_managed_customer_identity_v2_payload_valid($payload)) {
@@ -21,6 +24,9 @@ function mp_managed_customer_identity_canonical_payload(array $payload): array
     }
     $canonical = [];
     foreach (MP_MANAGED_CUSTOMER_IDENTITY_V2_KEYS as $key) $canonical[$key] = $payload[$key];
+    if (mp_managed_customer_identity_v2_schema_admitted($payload['schema_version'])) {
+        $canonical['admission'] = $payload['admission'];
+    }
     return $canonical;
 }
 
@@ -213,9 +219,12 @@ function mp_managed_customer_identity_store(
     $customerId = (string)$payload['customer_id'];
     $eventId = (string)$payload['event_id'];
     $sourceVersion = (int)$payload['source_version'];
-    if ($admission !== null && !(($admission === 'created' && $sourceVersion === 1 && $payload['status'] === 'active')
-        || ($admission === 'restored' && $sourceVersion >= 3 && $payload['status'] === 'active'))) {
+    if ($admission !== null && !mp_managed_customer_admission_shape_valid($admission, $sourceVersion, (string)$payload['status'])) {
         throw new TenantLifecycleInvalid('managed customer identity admission is invalid');
+    }
+    // A60: an ID4/ID5 body carries its marker; it must be the marker stored with it.
+    if (array_key_exists('admission', $payload) && $payload['admission'] !== $admission) {
+        throw new TenantLifecycleInvalid('managed customer identity admission does not match its body');
     }
 
     return mp_active_tenant_write($pdo, $tenantId, static function (PDO $transactionPdo) use (
@@ -400,6 +409,8 @@ function mp_managed_customer_identity_v1_event(
 
 /**
  * Project lifecycle facts only from one already-frozen v1 event and immutable onboarding choices.
+ * The ID event copies `admission` only from an actual decoded SH2 source body (A60), never from a
+ * row marker, so an SH1 source always mirrors as ID2/ID3.
  *
  * @return array<string,mixed>
  */
@@ -434,7 +445,9 @@ function mp_managed_customer_identity_payload_from_v1(
             $ownerInviteEmail,
             (string)$v1Event['event_id'],
             $occurredAt->getTimestamp(),
-            (string)$v1Event['tenant_slug']
+            (string)$v1Event['tenant_slug'],
+            ($v1Event['schema_version'] ?? null) === MP_MANAGED_CUSTOMER_ADMITTED_SCHEMA_VERSION
+                ? (string)$v1Event['admission'] : null
         );
     } catch (InvalidArgumentException $e) {
         throw new TenantLifecycleInvalid('managed customer identity projection facts are invalid');
@@ -1033,7 +1046,8 @@ function mp_managed_customer_identity_upgrade_client(
 
     $lastStored = null;
     foreach ($payloads as $payload) {
-        $lastStored = mp_managed_customer_identity_store($pdo, $tenantId, $payload);
+        // An ID4/ID5 mirror of an actual SH2 source carries its marker; an ID2/ID3 mirror carries none.
+        $lastStored = mp_managed_customer_identity_store($pdo, $tenantId, $payload, null, $payload['admission'] ?? null);
         if (($lastStored['outcome'] ?? null) !== 'created') {
             throw new TenantLifecycleInvalid('managed customer identity upgrade event was not created');
         }
@@ -1282,6 +1296,15 @@ function mp_managed_customer_identity_restore_client(
             throw new TenantLifecycleInvalid('managed customer identity restore history conflicts');
         }
     }
+    // A60: the schema of the actual frozen restored event (a completed replay reports its original
+    // one), or of the event this apply would freeze; never the binding's initial mode alone.
+    $portal = $binding['weekly_report_email'] === null;
+    $identitySchema = $plan['outcome'] === 'existing'
+        ? (int)(json_decode((string)($identityRows[$expectedInactiveVersion]['payload_json'] ?? ''), true)['schema_version'] ?? 0)
+        : ($admit
+            ? ($portal ? MP_MANAGED_CUSTOMER_IDENTITY_ADMITTED_PORTAL_SCHEMA_VERSION
+                : MP_MANAGED_CUSTOMER_IDENTITY_ADMITTED_CONTACT_SCHEMA_VERSION)
+            : ($portal ? MP_MANAGED_CUSTOMER_IDENTITY_PORTAL_SCHEMA_VERSION : MP_MANAGED_CUSTOMER_IDENTITY_V2_SCHEMA_VERSION));
     $result = [
         'identity_history_sha256' => mp_managed_customer_history_sha256(
             array_slice($identityRows, 0, $expectedInactiveVersion)
@@ -1290,9 +1313,7 @@ function mp_managed_customer_identity_restore_client(
             ? (int)$identityRows[$expectedInactiveVersion]['id']
             : 0,
         'identity_tenant_slug' => $identityTenantSlug,
-        'identity_schema_version' => $binding['weekly_report_email'] === null
-            ? MP_MANAGED_CUSTOMER_IDENTITY_PORTAL_SCHEMA_VERSION
-            : MP_MANAGED_CUSTOMER_IDENTITY_V2_SCHEMA_VERSION,
+        'identity_schema_version' => $identitySchema,
         'admitted' => $plan['outcome'] === 'existing' && mp_managed_customer_identity_version_admitted(
             $pdo, $tenantId, $customerId, $expectedInactiveVersion + 1, 'restored'
         ),
@@ -1314,11 +1335,13 @@ function mp_managed_customer_identity_restore_client(
         || $restored['admission'] !== ($admit ? 'restored' : null)) {
         throw new TenantLifecycleInvalid('managed customer identity restore did not append its active version');
     }
-    $stored = mp_managed_customer_identity_store($pdo, $tenantId, $mirror($restoredEvent), null, $admit ? 'restored' : null);
+    $restoredPayload = $mirror($restoredEvent);
+    $stored = mp_managed_customer_identity_store($pdo, $tenantId, $restoredPayload, null, $admit ? 'restored' : null);
     if (($stored['outcome'] ?? null) !== 'created') {
         throw new TenantLifecycleInvalid('managed customer identity restore event was not created');
     }
     unset($restored['events']);
-    return ['identity_outbox_id' => (int)$stored['id'], 'admitted' => $admit && $stored['admission'] === 'restored']
+    return ['identity_outbox_id' => (int)$stored['id'], 'admitted' => $admit && $stored['admission'] === 'restored',
+        'identity_schema_version' => (int)$restoredPayload['schema_version']]
         + $restored + $result;
 }

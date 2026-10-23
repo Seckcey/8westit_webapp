@@ -126,9 +126,16 @@ before any write and keeps report-contact onboarding.
 
 ## Durable admission
 
-The admission marker is local Milepost provenance, not a wire field: payload bytes, signatures and
-receipt IDs are unchanged. Each outbox row carries `admission` (`created`, `restored` or NULL), and the
-v2 row's marker must equal the same-version v1 row's marker, NULL included. Only the canonical identity
+Each outbox row carries a local `admission` marker (`created`, `restored` or NULL), and the v2 row's
+marker must equal the same-version v1 row's marker, NULL included.
+
+An admitted event is frozen at its NEW enqueue on its admitted wire (A60). Schema `4` (report contact)
+and schema `5` (no contact) are schemas `2` and `3` plus one final 13th key, `admission`, which equals
+the row's marker. The receipt id covers it as the last normalized key, after the twelve schema-2 keys.
+An unadmitted event stays schema `2` or `3` with no `admission` key, byte-identical to before. Rows
+frozen before this change are never re-encoded or enriched, and a replay returns the stored bytes. The
+insert guard refuses a schema `4`/`5` body whose `admission` is missing, non-string or different from
+the marker, and a schema `2`/`3` body that carries one. Only the canonical identity
 create and the paired restore write markers. A marker admits its own version and later ones on this
 channel's sender; it never admits an earlier version. Markers are immutable. Details:
 [admitted-business provenance](MANAGED_CUSTOMER_DIRECTORY.md#admitted-business-provenance).

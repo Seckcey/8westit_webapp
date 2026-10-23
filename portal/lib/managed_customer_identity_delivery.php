@@ -355,7 +355,10 @@ function mp_managed_customer_identity_delivery_event_from_row(
         || !hash_equals((string)$row['event_id'], (string)$event['event_id'])
         || (int)($row['source_version'] ?? 0) !== (int)$event['source_version']
         || !hash_equals((string)$row['status'], (string)$event['status'])
-        || !mp_managed_customer_identity_binding_matches($binding, $event)) {
+        || !mp_managed_customer_identity_binding_matches($binding, $event)
+        // A60: an ID4/ID5 body's `admission` must be the row's stored marker; ID2/ID3 bodies are
+        // sent as frozen and never enriched from the marker.
+        || (array_key_exists('admission', $event) && ($row['admission'] ?? null) !== $event['admission'])) {
         throw new TenantLifecycleInvalid('managed customer identity frozen event is inconsistent');
     }
     return $event;

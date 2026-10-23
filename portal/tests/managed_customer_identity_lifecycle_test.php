@@ -436,6 +436,16 @@ mcil_check($partialSchemaRefused && $pairedPlan['outcome'] === 'eligible' && $pa
     && $pairedMarkers('managed_customer_outbox') === [null, null, 'restored']
     && $pairedMarkers('managed_customer_identity_outbox') === [null, null, 'restored'],
     'a partial schema refuses; a refused ID mirror rolls the v1 marker back with it; the retry writes both markers');
+// A60: the admitted restore freezes SH2 and ID4 bodies whose `admission` equals the stored marker.
+$pairedBodies = array_map(static fn(string $table): array => json_decode((string)$pdo->query('SELECT payload_json FROM ' . $table
+    . ' WHERE source_version=3 AND suite_customer_id=' . $pdo->quote((string)$pairedSource['customer_id']))->fetchColumn(),
+    true, 16, JSON_THROW_ON_ERROR), ['managed_customer_outbox', 'managed_customer_identity_outbox']);
+mcil_check($pairedPlan['identity_schema_version'] === 4 && $pairedRestored['identity_schema_version'] === 4
+    && $pairedBodies[0]['schema_version'] === 2 && array_key_last($pairedBodies[0]) === 'admission'
+    && $pairedBodies[0]['admission'] === 'restored'
+    && $pairedBodies[1]['schema_version'] === 4 && array_key_last($pairedBodies[1]) === 'admission'
+    && $pairedBodies[1]['admission'] === 'restored',
+    'the admitted restore freezes SH2 and ID4 wires carrying the restored marker');
 
 mcil_check(tenant_bound() === null, 'every lifecycle success and refusal clears the structural tenant scope');
 

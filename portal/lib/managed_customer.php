@@ -16,6 +16,9 @@ require_once __DIR__ . '/bootstrap.php';
 require_once __DIR__ . '/tenancy.php';
 
 const MP_MANAGED_CUSTOMER_SCHEMA_VERSION = 1;
+// A60: the admitted wire (SH2) is the eight SH1 keys plus `admission` appended ninth. Only a new
+// canonical admitted birth or same-UUID restore freezes it; every other event keeps SH1 bytes.
+const MP_MANAGED_CUSTOMER_ADMITTED_SCHEMA_VERSION = 2;
 const MP_MANAGED_CUSTOMER_SERVICE = 'milepost-customers';
 const MP_MANAGED_CUSTOMER_SIGNING_CONTEXT = 'safeharbor-suite-customer-sync-v1';
 const MP_MANAGED_CUSTOMER_MAX_ATTEMPTS = 10;
@@ -140,7 +143,22 @@ function mp_managed_customer_display_name_valid(string $displayName): bool
         && preg_match('/\p{Cc}/u', $displayName) !== 1;
 }
 
-/** @return array<string,int|string> exact, version-frozen v1 wire object */
+/**
+ * Where an admission marker may stand: `created` only on active v1, `restored` only on an active v3
+ * or later (its inactive predecessor is proved against stored history).
+ */
+function mp_managed_customer_admission_shape_valid(string $admission, int $sourceVersion, string $status): bool
+{
+    return ($admission === 'created' && $sourceVersion === 1 && $status === 'active')
+        || ($admission === 'restored' && $sourceVersion >= 3 && $status === 'active');
+}
+
+/**
+ * Exact, version-frozen wire object. With no $admission it is the unchanged SH1 object; with one it
+ * is SH2: the same eight keys and `admission` appended ninth.
+ *
+ * @return array<string,int|string>
+ */
 function mp_managed_customer_payload(
     string $tenantSlug,
     string $customerId,
@@ -148,19 +166,23 @@ function mp_managed_customer_payload(
     string $displayName,
     string $status,
     string $eventId,
-    ?int $occurredAt = null
+    ?int $occurredAt = null,
+    ?string $admission = null
 ): array {
     if (!mp_tenant_slug_valid($tenantSlug)
         || !mp_managed_customer_uuidv4_valid($customerId)
         || !mp_managed_customer_uuidv4_valid($eventId)
         || $sourceVersion < 1
         || !in_array($status, ['active', 'inactive'], true)
-        || !mp_managed_customer_display_name_valid($displayName)) {
+        || !mp_managed_customer_display_name_valid($displayName)
+        || ($admission !== null && !mp_managed_customer_admission_shape_valid($admission, $sourceVersion, $status))) {
         throw new InvalidArgumentException('invalid managed customer event');
     }
 
     return [
-        'schema_version' => MP_MANAGED_CUSTOMER_SCHEMA_VERSION,
+        'schema_version' => $admission === null
+            ? MP_MANAGED_CUSTOMER_SCHEMA_VERSION
+            : MP_MANAGED_CUSTOMER_ADMITTED_SCHEMA_VERSION,
         'tenant_slug' => $tenantSlug,
         'customer_id' => $customerId,
         'source_version' => $sourceVersion,
@@ -168,26 +190,33 @@ function mp_managed_customer_payload(
         'status' => $status,
         'event_id' => $eventId,
         'occurred_at' => gmdate('Y-m-d\TH:i:s\Z', $occurredAt ?? time()),
-    ];
+    ] + ($admission === null ? [] : ['admission' => $admission]);
 }
 
-/** Exact frozen-event validator used immediately before network delivery. */
+/** Exact frozen-event validator used immediately before network delivery: SH1 or SH2. */
 function mp_managed_customer_event_valid(array $event): bool
 {
+    $admitted = ($event['schema_version'] ?? null) === MP_MANAGED_CUSTOMER_ADMITTED_SCHEMA_VERSION;
     $keys = array_keys($event);
     sort($keys);
-    if ($keys !== [
+    $expectedKeys = [
         'customer_id', 'display_name', 'event_id', 'occurred_at',
         'schema_version', 'source_version', 'status', 'tenant_slug',
-    ]) return false;
-    if (($event['schema_version'] ?? null) !== MP_MANAGED_CUSTOMER_SCHEMA_VERSION
+        ...($admitted ? ['admission'] : []),
+    ];
+    sort($expectedKeys);
+    if ($keys !== $expectedKeys) return false;
+    if (!in_array($event['schema_version'] ?? null, [
+            MP_MANAGED_CUSTOMER_SCHEMA_VERSION, MP_MANAGED_CUSTOMER_ADMITTED_SCHEMA_VERSION,
+        ], true)
         || !is_string($event['tenant_slug'] ?? null)
         || !is_string($event['customer_id'] ?? null)
         || !is_int($event['source_version'] ?? null)
         || !is_string($event['display_name'] ?? null)
         || !is_string($event['status'] ?? null)
         || !is_string($event['event_id'] ?? null)
-        || !is_string($event['occurred_at'] ?? null)) {
+        || !is_string($event['occurred_at'] ?? null)
+        || ($admitted && !is_string($event['admission'] ?? null))) {
         return false;
     }
     try {
@@ -197,7 +226,9 @@ function mp_managed_customer_event_valid(array $event): bool
             $event['source_version'],
             $event['display_name'],
             $event['status'],
-            $event['event_id']
+            $event['event_id'],
+            null,
+            $admitted ? $event['admission'] : null
         );
     } catch (Throwable $e) {
         return false;
@@ -348,14 +379,14 @@ function mp_managed_customer_enqueue(
     if (!$pdo->inTransaction() || tenant_require() !== $tenantId) {
         throw new TenantLifecycleInvalid('managed customer enqueue requires the bound tenant transaction');
     }
-    if ($admission !== null && !(($admission === 'created' && $sourceVersion === 1 && $status === 'active')
-        || ($admission === 'restored' && $sourceVersion >= 3 && $status === 'active'))) {
+    if ($admission !== null && !mp_managed_customer_admission_shape_valid($admission, $sourceVersion, $status)) {
         throw new TenantLifecycleInvalid('managed customer admission is invalid');
     }
     if ($admission !== null && !mp_managed_customer_admission_available($pdo)) {
         throw new TenantLifecycleInvalid('managed customer admission is not installed');
     }
     $eventId = $eventId ?? mp_managed_customer_uuidv4();
+    // A60: an admitted event freezes the SH2 body, whose `admission` equals the stored marker.
     $payload = mp_managed_customer_payload(
         $tenantSlug,
         $customerId,
@@ -363,7 +394,8 @@ function mp_managed_customer_enqueue(
         $displayName,
         $status,
         $eventId,
-        $occurredAt
+        $occurredAt,
+        $admission
     );
     $raw = json_encode($payload, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
     $values = [
@@ -1127,7 +1159,10 @@ function mp_managed_customer_event_from_outbox_row(
         || !hash_equals((string)$row['suite_customer_id'], (string)$event['customer_id'])
         || !hash_equals((string)$row['event_id'], (string)$event['event_id'])
         || (int)($row['source_version'] ?? 0) !== (int)$event['source_version']
-        || !hash_equals((string)$row['status'], (string)$event['status'])) {
+        || !hash_equals((string)$row['status'], (string)$event['status'])
+        // A60: an SH2 body's `admission` must equal the row's stored marker. An SH1 body is read
+        // as frozen whatever its marker; nothing is ever derived from the marker into the body.
+        || (array_key_exists('admission', $event) && ($row['admission'] ?? null) !== $event['admission'])) {
         throw new TenantLifecycleInvalid('managed customer frozen event is inconsistent');
     }
     return $event;

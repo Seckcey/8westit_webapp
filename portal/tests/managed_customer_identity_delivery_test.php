@@ -250,6 +250,24 @@ mcid_check(mp_managed_customer_identity_validate_response($rawReceipt, 200, $raw
     ) === 'invalid_response'
     && mp_managed_customer_identity_validate_response($rawReceipt, 202, $rawEvent, $event) === 'http_202',
     'only HTTP 200 with the exact deterministic receipt acknowledges delivery');
+// A60 compatibility: an admitted ID4 event's expected receipt is ID's receipt over the original raw
+// bytes and its normalized object (twelve keys in order, then `admission`), and ID answers schema 4.
+$admittedEvent = mp_managed_customer_identity_v2_payload($validCustomer, 1, '8 West Lifestyle', 'active',
+    '8-west-lifestyle', 'frank@go8west.com', null, 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 1609459200, '8west', 'created');
+$rawAdmitted = mp_managed_customer_identity_payload_json($admittedEvent);
+$idNormalized = [];
+foreach (MP_MANAGED_CUSTOMER_IDENTITY_V2_KEYS as $key) $idNormalized[$key] = $admittedEvent[$key];
+$idNormalized['admission'] = 'created';
+$idReceiptId = hash('sha256', "8west-id-milepost-customer-receipt-v1\n" . hash('sha256', $rawAdmitted) . "\n"
+    . json_encode($idNormalized, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
+$admittedReceipt = array_replace($receipt, ['schema_version' => 4, 'receipt_id' => $idReceiptId]);
+mcid_check(mp_managed_customer_identity_expected_receipt_id($rawAdmitted, $admittedEvent) === $idReceiptId
+    && $idReceiptId !== $receipt['receipt_id']
+    && mp_managed_customer_identity_validate_response(json_encode($admittedReceipt, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR),
+        200, $rawAdmitted, $admittedEvent) === null
+    && mp_managed_customer_identity_validate_response(json_encode(array_replace($admittedReceipt, ['schema_version' => 2]),
+        JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR), 200, $rawAdmitted, $admittedEvent) === 'invalid_response',
+    'an admitted ID4 event expects ID\'s exact receipt over its original bytes with admission last');
 mcid_check(mp_managed_customer_identity_failure_terminal('http_409')
     && mp_managed_customer_identity_failure_terminal('http_400')
     && !mp_managed_customer_identity_failure_terminal('http_401')

@@ -6,6 +6,8 @@
   Accepted starting states: the exact completed 2026-10-03 state, an interrupted run of this file
   (every install block present and exact), or this file's exact completed state. Anything else
   refuses unchanged. A failure keeps the install blocks; re-run this file to converge.
+  Both insert guards also hold the A60 wires: an SH2 (v1 channel) or ID4/ID5 (ID channel) body
+  carries `admission` equal to its stored marker, and an SH1 or ID2/ID3 body never carries one.
 */
 SET NAMES utf8mb4;
 SET @admission_previous_group_concat := @@SESSION.group_concat_max_len;
@@ -77,7 +79,7 @@ IF object_count<>0 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='managed_custom
 SELECT COUNT(*) INTO object_count FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA=DATABASE() AND EVENT_OBJECT_TABLE='managed_customer_identity_bindings' AND TRIGGER_NAME NOT IN ('trg_mci_binding_no_delete','trg_mci_binding_no_update','trg_mci_portal_binding_guard','trg_mci_admission_install_block_binding');
 IF object_count<>0 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='managed_customer_admission_unexpected_guard'; END IF;
 SELECT COUNT(*) INTO present_count FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA=DATABASE() AND TRIGGER_NAME='trg_mc_outbox_admission_insert_guard';
-SELECT COUNT(*) INTO completed_count FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA=DATABASE() AND TRIGGER_NAME='trg_mc_outbox_admission_insert_guard' AND EVENT_OBJECT_TABLE='managed_customer_outbox' AND EVENT_MANIPULATION='INSERT' AND ACTION_TIMING='BEFORE' AND ACTION_ORIENTATION='ROW' AND DEFINER=CURRENT_USER() AND SHA2(ACTION_STATEMENT,256)='6d9d9fa91737c88e48960476865047cb7409a800a660c8df40254f86dc85d8f5';
+SELECT COUNT(*) INTO completed_count FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA=DATABASE() AND TRIGGER_NAME='trg_mc_outbox_admission_insert_guard' AND EVENT_OBJECT_TABLE='managed_customer_outbox' AND EVENT_MANIPULATION='INSERT' AND ACTION_TIMING='BEFORE' AND ACTION_ORIENTATION='ROW' AND DEFINER=CURRENT_USER() AND SHA2(ACTION_STATEMENT,256)='adde943a6aa56f9b55efdfa156e8b5f5996bcd428ee7b66105e080d5b8e8b7b0';
 IF present_count<>completed_count THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='managed_customer_admission_guard_drift'; END IF;
 IF completed_count=1 THEN SET changed_out=changed_out+1; SET v1_guards=v1_guards+1; ELSE SET pending_out=pending_out+1; END IF;
 SELECT COUNT(*) INTO present_count FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA=DATABASE() AND TRIGGER_NAME='trg_mc_outbox_admission_immutable';
@@ -86,7 +88,7 @@ IF present_count<>completed_count THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT=
 IF completed_count=1 THEN SET changed_out=changed_out+1; SET v1_guards=v1_guards+1; ELSE SET pending_out=pending_out+1; END IF;
 SELECT COUNT(*) INTO present_count FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA=DATABASE() AND TRIGGER_NAME='trg_mci_outbox_insert_guard';
 SELECT COUNT(*) INTO original_count FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA=DATABASE() AND TRIGGER_NAME='trg_mci_outbox_insert_guard' AND EVENT_OBJECT_TABLE='managed_customer_identity_outbox' AND EVENT_MANIPULATION='INSERT' AND ACTION_TIMING='BEFORE' AND ACTION_ORIENTATION='ROW' AND DEFINER=CURRENT_USER() AND SHA2(ACTION_STATEMENT,256)='00005d75c86a44c19d14035520f66f5e7cdafdcfaba95a15efd74945282cb002';
-SELECT COUNT(*) INTO completed_count FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA=DATABASE() AND TRIGGER_NAME='trg_mci_outbox_insert_guard' AND EVENT_OBJECT_TABLE='managed_customer_identity_outbox' AND EVENT_MANIPULATION='INSERT' AND ACTION_TIMING='BEFORE' AND ACTION_ORIENTATION='ROW' AND DEFINER=CURRENT_USER() AND SHA2(ACTION_STATEMENT,256)='6ce45ffd08cf86103abfdb8eb30f595ae0a1e01716d14974d6bf646d9ab0db16';
+SELECT COUNT(*) INTO completed_count FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA=DATABASE() AND TRIGGER_NAME='trg_mci_outbox_insert_guard' AND EVENT_OBJECT_TABLE='managed_customer_identity_outbox' AND EVENT_MANIPULATION='INSERT' AND ACTION_TIMING='BEFORE' AND ACTION_ORIENTATION='ROW' AND DEFINER=CURRENT_USER() AND SHA2(ACTION_STATEMENT,256)='37ce502be475b51586d8fc6b6bc7b1e610a7462872dc43b6692e06511612b977';
 IF present_count<>original_count+completed_count THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='managed_customer_admission_guard_drift'; END IF;
 IF original_count=0 THEN SET changed_out=changed_out+1; END IF;
 IF completed_count=0 THEN SET pending_out=pending_out+1; ELSE SET identity_guards=identity_guards+1; END IF;
@@ -169,6 +171,18 @@ BEGIN
   ) THEN
     SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'managed customer admission is invalid';
   END IF;
+  IF COALESCE(JSON_VALID(NEW.payload_json), 0) <> 1
+    OR COALESCE(JSON_TYPE(JSON_EXTRACT(NEW.payload_json, '$.schema_version')), '') <> 'INTEGER'
+    OR NOT (
+      (JSON_EXTRACT(NEW.payload_json, '$.schema_version') = 1 AND JSON_LENGTH(NEW.payload_json) = 8
+        AND JSON_CONTAINS_PATH(NEW.payload_json, 'one', '$.admission') = 0)
+      OR (JSON_EXTRACT(NEW.payload_json, '$.schema_version') = 2 AND JSON_LENGTH(NEW.payload_json) = 9
+        AND NEW.admission IS NOT NULL
+        AND COALESCE(JSON_TYPE(JSON_EXTRACT(NEW.payload_json, '$.admission')), '') = 'STRING'
+        AND JSON_UNQUOTE(JSON_EXTRACT(NEW.payload_json, '$.admission')) = NEW.admission)
+    ) THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'managed customer admission does not match its frozen body';
+  END IF;
 END$$
 DROP TRIGGER IF EXISTS trg_mc_outbox_admission_immutable$$
 CREATE TRIGGER trg_mc_outbox_admission_immutable
@@ -212,7 +226,7 @@ BEGIN
      WHERE tenant_id = NEW.tenant_id AND suite_customer_id = NEW.suite_customer_id
   );
   IF JSON_TYPE(JSON_EXTRACT(NEW.payload_json, '$')) <> 'OBJECT'
-    OR JSON_LENGTH(NEW.payload_json) <> 12
+    OR JSON_LENGTH(NEW.payload_json) <> IF(JSON_EXTRACT(NEW.payload_json, '$.schema_version') IN (4, 5), 13, 12)
     OR JSON_CONTAINS_PATH(
       NEW.payload_json,
       'all',
@@ -242,9 +256,9 @@ BEGIN
     OR JSON_TYPE(JSON_EXTRACT(NEW.payload_json, '$.event_id')) <> 'STRING'
     OR JSON_TYPE(JSON_EXTRACT(NEW.payload_json, '$.occurred_at')) <> 'STRING'
     OR NOT (
-      (JSON_EXTRACT(NEW.payload_json,'$.schema_version')=2 AND binding_report IS NOT NULL
+      (JSON_EXTRACT(NEW.payload_json,'$.schema_version') IN (2, 4) AND binding_report IS NOT NULL
         AND JSON_TYPE(JSON_EXTRACT(NEW.payload_json,'$.weekly_report_email'))='STRING')
-      OR (JSON_EXTRACT(NEW.payload_json,'$.schema_version')=3 AND binding_report IS NULL
+      OR (JSON_EXTRACT(NEW.payload_json,'$.schema_version') IN (3, 5) AND binding_report IS NULL
         AND JSON_TYPE(JSON_EXTRACT(NEW.payload_json,'$.weekly_report_email'))='NULL'
         AND JSON_TYPE(JSON_EXTRACT(NEW.payload_json,'$.owner_invite_email'))='NULL')
     )
@@ -329,6 +343,13 @@ BEGIN
           )))
     )) THEN
     SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'managed customer identity admission is invalid';
+  END IF;
+  IF (JSON_EXTRACT(NEW.payload_json, '$.schema_version') IN (4, 5) AND NOT (NEW.admission IS NOT NULL
+      AND COALESCE(JSON_TYPE(JSON_EXTRACT(NEW.payload_json, '$.admission')), '') = 'STRING'
+      AND JSON_UNQUOTE(JSON_EXTRACT(NEW.payload_json, '$.admission')) = NEW.admission))
+    OR (JSON_EXTRACT(NEW.payload_json, '$.schema_version') IN (2, 3)
+      AND JSON_CONTAINS_PATH(NEW.payload_json, 'one', '$.admission') = 1) THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'managed customer identity admission does not match its frozen body';
   END IF;
 END$$
 DROP TRIGGER IF EXISTS trg_mci_outbox_business_immutable$$

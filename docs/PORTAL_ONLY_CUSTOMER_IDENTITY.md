@@ -62,7 +62,12 @@ Admission is decided by the current provider, not by the payload:
   the binding guard require the same current provider, owner and lease, compared byte for byte. Before
   it, Milepost refuses a managed provider's null contact in PHP, and the old guards would too.
 
-8 West ID must have its matching provider-null artifact before a managed provider's schema 3 event is
+With the artifact installed, an admitted no-contact birth or restore freezes schema `5` instead: schema
+3 plus a final `admission` key equal to the row's marker (A60,
+[durable admission](MANAGED_CUSTOMER_IDENTITY_CONTRACT_V2.md#durable-admission)). Unadmitted
+null-contact events and the existing-customer upgrade stay schema 3.
+
+8 West ID must have its matching provider-null artifact before a managed provider's schema 3 or 5 event is
 delivered; until then ID refuses it and the event waits. Production metadata stays limited to the
 approved house customers.
 

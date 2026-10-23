@@ -997,6 +997,46 @@ $afterV2 = mp_managed_customer_dispatch_due($pdo, 10, $admissionSender);
 check($afterV2 === ['due'=>1,'sent'=>1,'failed'=>0,'dead'=>0]
     && array_column($admissionSent, 'source_version') === [3] && $admissionSent[0]['customer_id'] === $legacyCustomer,
     'once the original v2 is delivered by its own exact route, the restored v3 follows');
+// A60: only the admitted birth and the admitted restore freeze the SH2 wire (`admission` appended
+// ninth, equal to the marker); renames, deletes, bare creates and the restored chain's earlier
+// events keep their SH1 bytes, and the sent body is the stored body.
+$rawOf = static fn(string $customer): array => $pdo->query('SELECT payload_json FROM managed_customer_outbox WHERE suite_customer_id='
+    . $pdo->quote($customer) . ' ORDER BY source_version')->fetchAll(PDO::FETCH_COLUMN);
+$schemaOf = static fn(string $raw): int => (int)json_decode($raw, true, 8, JSON_THROW_ON_ERROR)['schema_version'];
+$admittedRaw = $rawOf($admittedCustomer);
+$admittedV1 = json_decode($admittedRaw[0], true, 8, JSON_THROW_ON_ERROR);
+$restoredRaw = $rawOf($legacyCustomer);
+$restoredV3 = json_decode($restoredRaw[2], true, 8, JSON_THROW_ON_ERROR);
+check(array_keys($admittedV1) === ['schema_version', 'tenant_slug', 'customer_id', 'source_version', 'display_name',
+        'status', 'event_id', 'occurred_at', 'admission']
+    && $admittedV1['schema_version'] === 2 && $admittedV1['admission'] === 'created'
+    && array_map($schemaOf, array_slice($admittedRaw, 1)) === [1, 1]
+    && array_map($schemaOf, $rawOf($bareCustomer)) === [1]
+    && array_map($schemaOf, array_slice($restoredRaw, 0, 2)) === [1, 1]
+    && $restoredV3['schema_version'] === 2 && $restoredV3['admission'] === 'restored'
+    && json_encode($admissionSent[0], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) === $restoredRaw[2],
+    'only the admitted birth and restore freeze SH2 with their marker; every other event keeps SH1 and the stored body is sent');
+$sh2Customer = mp_managed_customer_uuidv4();
+$sh2Event = mp_managed_customer_uuidv4();
+$sh2 = mp_managed_customer_payload('8west', $sh2Customer, 1, 'Wire Customer', 'active', $sh2Event, 1_700_000_000, 'created');
+check(mp_managed_customer_event_valid($sh2) && array_key_last($sh2) === 'admission'
+    && mp_managed_customer_payload('8west', $sh2Customer, 1, 'Wire Customer', 'active', $sh2Event, 1_700_000_000)
+        === array_replace(array_diff_key($sh2, ['admission' => true]), ['schema_version' => 1])
+    && !mp_managed_customer_event_valid(['schema_version' => 1] + $sh2)
+    && !mp_managed_customer_event_valid(array_diff_key($sh2, ['admission' => true]))
+    && !mp_managed_customer_event_valid(array_replace($sh2, ['admission' => 'restored']))
+    && !mp_managed_customer_event_valid(array_replace($sh2, ['admission' => 'bogus']))
+    && !mp_managed_customer_event_valid(array_replace($sh2, ['admission' => null]))
+    && throws(fn() => mp_managed_customer_payload('8west', $sh2Customer, 2, 'Wire Customer', 'active', $sh2Event, null, 'created'),
+        InvalidArgumentException::class),
+    'the SH2 validator and builder accept only the exact nine-key wire with a marker valid where it stands; SH1 bytes are unchanged');
+$sh2Row = ['tenant_id' => 1, 'suite_customer_id' => $sh2Customer, 'event_id' => $sh2Event, 'status' => 'active',
+    'source_version' => 1, 'payload_json' => json_encode($sh2, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)];
+check(mp_managed_customer_event_from_outbox_row($sh2Row + ['admission' => 'created'], 1, '8west') === $sh2
+    && throws(fn() => mp_managed_customer_event_from_outbox_row($sh2Row + ['admission' => null], 1, '8west'), TenantLifecycleInvalid::class)
+    && throws(fn() => mp_managed_customer_event_from_outbox_row($sh2Row, 1, '8west'), TenantLifecycleInvalid::class)
+    && throws(fn() => mp_managed_customer_event_from_outbox_row($sh2Row + ['admission' => 'restored'], 1, '8west'), TenantLifecycleInvalid::class),
+    'an SH2 body read back must equal its row marker');
 // Invalid markers: rejected before any write, and a forged one consumes no attempt.
 $admissionSent = [];
 $invalidMarkerRefused = true;

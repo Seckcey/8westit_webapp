@@ -576,7 +576,9 @@ $providerWebPlan = mp_managed_customer_web_onboarding_plan($pdo, 2, 72, [
 ], $signer, 1_800_000_000);
 $providerWeb = mp_managed_customer_web_onboarding_apply($pdo, 2, 72, $providerWebPlan, $signer, 1_800_000_100);
 tenant_unbind();
-mciu_check($providerPortal['admitted'] === true && $providerPortalEvent['schema_version'] === 3
+// A60: an admitted portal-only birth freezes the ID5 wire, carrying its marker as the 13th key.
+mciu_check($providerPortal['admitted'] === true && $providerPortalEvent['schema_version'] === 5
+    && array_key_last($providerPortalEvent) === 'admission' && $providerPortalEvent['admission'] === 'created'
     && $providerPortalEvent['provider_tenant_slug'] === 'other'
     && $providerPortalEvent['weekly_report_email'] === null && $providerPortalEvent['owner_invite_email'] === null
     && $providerPortalBinding['weekly_report_email'] === null && (int)$providerPortalBinding['tenant_id'] === 2

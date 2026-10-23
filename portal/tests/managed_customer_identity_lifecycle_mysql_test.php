@@ -717,6 +717,69 @@ mcil_mysql_check(str_contains((string)$mirrorOutcomes[0], 'managed customer iden
     && $mirrorOutcomes[2] === 'accepted' && $mirrorOutcomes[3] === 'accepted'
     && (int)$pdo->query('SELECT COUNT(*) FROM managed_customer_outbox WHERE suite_customer_id=' . $pdo->quote($mirrorCustomer))->fetchColumn() === 0,
     'the identity guard requires its marker to equal the same-version v1 marker null-safely, in both directions');
+// A60: each insert guard binds the frozen wire to its own marker. SH2 and ID4 carry `admission` equal to it;
+// SH1 and ID2 never carry one. Bodies are rolled back like the mirror cases above.
+$wireFlags = JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR;
+$mirrorAt = strtotime($mirrorV1['occurred_at']);
+$sh2Wire = mp_managed_customer_payload('8west', $mirrorCustomer, 1, 'Mirror Fixture', 'active', $mirrorEvent, $mirrorAt, 'created');
+$id4Wire = mp_managed_customer_identity_payload_json(mp_managed_customer_identity_v2_payload(
+    $mirrorCustomer, 1, 'Mirror Fixture', 'active', 'mirror-fixture', 'mirror@example.invalid', null, $mirrorEvent,
+    $mirrorAt, '8west', 'created'));
+$wireAttempt = static function (string $v1Json, ?string $v1Marker, ?string $identityJson, ?string $identityMarker)
+    use ($pdo, $mirrorCustomer, $mirrorEvent): string {
+    $pdo->beginTransaction();
+    try {
+        $pdo->prepare('INSERT INTO managed_customer_outbox (tenant_id,suite_customer_id,event_id,source_version,status,payload_json,next_attempt_at,admission)
+            VALUES (1,?,?,1,?,?,UTC_TIMESTAMP(),?)')->execute([$mirrorCustomer, $mirrorEvent, 'active', $v1Json, $v1Marker]);
+        if ($identityJson !== null) {
+            $pdo->prepare('INSERT INTO managed_customer_identity_bindings (tenant_id,suite_customer_id,identity_tenant_slug,weekly_report_email)
+                VALUES (1,?,?,?)')->execute([$mirrorCustomer, 'mirror-fixture', 'mirror@example.invalid']);
+            $pdo->prepare('INSERT INTO managed_customer_identity_outbox (tenant_id,suite_customer_id,event_id,source_version,status,payload_json,next_attempt_at,admission)
+                VALUES (1,?,?,1,?,?,UTC_TIMESTAMP(),?)')->execute([$mirrorCustomer, $mirrorEvent, 'active', $identityJson, $identityMarker]);
+        }
+        return 'accepted';
+    } catch (PDOException $e) {
+        return $e->getMessage();
+    } finally {
+        $pdo->rollBack();
+    }
+};
+$sh1Json = json_encode($mirrorV1, $wireFlags);
+$sh2Json = json_encode($sh2Wire, $wireFlags);
+$wireOutcomes = [
+    'sh2 and id4 with equal markers' => $wireAttempt($sh2Json, 'created', $id4Wire, 'created'),
+    'sh2 with a null marker' => $wireAttempt($sh2Json, null, null, null),
+    'sh2 with a different marker body' => $wireAttempt(json_encode(array_replace($sh2Wire, ['admission' => 'restored']), $wireFlags),
+        'created', null, null),
+    'sh2 with a non-string admission' => $wireAttempt(json_encode(array_replace($sh2Wire, ['admission' => 1]), $wireFlags),
+        'created', null, null),
+    'sh1 carrying admission' => $wireAttempt(json_encode($mirrorV1 + ['admission' => 'created'], $wireFlags), 'created', null, null),
+    'invalid v1 json' => $wireAttempt('{}', null, null, null),
+    'id4 with a null marker' => $wireAttempt($sh1Json, null, $id4Wire, null),
+    'id4 with a different marker body' => $wireAttempt($sh2Json, 'created', json_encode(array_replace(
+        json_decode($id4Wire, true, 16, JSON_THROW_ON_ERROR), ['admission' => 'restored']), $wireFlags), 'created'),
+    'id2 carrying admission' => $wireAttempt($sh2Json, 'created', json_encode(json_decode($mirrorJson, true, 16, JSON_THROW_ON_ERROR)
+        + ['admission' => 'created'], $wireFlags), 'created'),
+];
+$wireExpected = [
+    'sh2 and id4 with equal markers' => 'accepted',
+    'sh2 with a null marker' => 'managed customer admission does not match its frozen body',
+    'sh2 with a different marker body' => 'managed customer admission does not match its frozen body',
+    'sh2 with a non-string admission' => 'managed customer admission does not match its frozen body',
+    'sh1 carrying admission' => 'managed customer admission does not match its frozen body',
+    'invalid v1 json' => 'managed customer admission does not match its frozen body',
+    'id4 with a null marker' => 'managed customer identity admission does not match its frozen body',
+    'id4 with a different marker body' => 'managed customer identity admission does not match its frozen body',
+    // Thirteen keys outside schema 4/5 fail the exact-shape check before the admission check.
+    'id2 carrying admission' => 'managed customer identity payload conflicts with binding',
+];
+$wireMismatches = array_keys(array_filter($wireExpected, static fn(string $expected, string $case): bool =>
+    $expected === 'accepted' ? $wireOutcomes[$case] !== 'accepted' : !str_contains($wireOutcomes[$case], $expected),
+    ARRAY_FILTER_USE_BOTH));
+mcil_mysql_check($wireMismatches === []
+    && (int)$pdo->query('SELECT COUNT(*) FROM managed_customer_outbox WHERE suite_customer_id=' . $pdo->quote($mirrorCustomer))->fetchColumn() === 0,
+    'the insert guards freeze SH2/ID4 admission equal to the marker and refuse it on SH1/ID2 or with a NULL or different marker'
+    . ($wireMismatches === [] ? '' : ' [' . implode('; ', $wireMismatches) . ']'));
 $immutableFixture = $write(1, static fn(PDO $tx): array => mp_managed_customer_identity_create_client(
     $tx, 1, 'Immutable Marker Fixture', 'immutable-marker-fixture', 'immutable@example.invalid', null, '', true));
 $immutableCustomer = $pdo->quote((string)$immutableFixture['customer_id']);
@@ -734,6 +797,14 @@ mcil_mysql_check($immutableFixture['admitted'] === true
         'denied')
     && $pdo->query("SELECT admission FROM managed_customer_identity_outbox WHERE suite_customer_id=$immutableCustomer")->fetchColumn() === 'created',
     'markers are immutable on both channels, a NULL is never upgraded, and the worker cannot write the column');
+$immutableBodies = array_map(static fn(string $table): array => json_decode((string)$pdo->query('SELECT payload_json FROM ' . $table
+    . " WHERE source_version=1 AND suite_customer_id=$immutableCustomer")->fetchColumn(), true, 16, JSON_THROW_ON_ERROR),
+    ['managed_customer_outbox', 'managed_customer_identity_outbox']);
+mcil_mysql_check($immutableBodies[0]['schema_version'] === 2 && array_key_last($immutableBodies[0]) === 'admission'
+    && $immutableBodies[0]['admission'] === 'created'
+    && $immutableBodies[1]['schema_version'] === 4 && array_key_last($immutableBodies[1]) === 'admission'
+    && $immutableBodies[1]['admission'] === 'created',
+    'the real admitted create freezes SH2 and ID4 wires whose admission equals both stored markers');
 $restricted = null;
 $portalClient = $write(1, static fn(PDO $tx): int => mp_managed_customer_create_client($tx,1,'Portal SQL Fixture'));
 $portalCustomer = (string)$pdo->query("SELECT suite_customer_id FROM clients WHERE id=$portalClient")->fetchColumn();
@@ -771,7 +842,8 @@ $pendingBefore = $pdo->query('SELECT suite_customer_id, source_version FROM mana
     WHERE delivered_at IS NULL AND dead_lettered_at IS NULL ORDER BY id')->fetchAll(PDO::FETCH_NUM);
 $deliveries=[$dispatch($restricted,$portalSender),$dispatch($restricted,$portalSender),$dispatch($restricted,$portalSender),
     $dispatch($restricted,$portalSender)];
-$expectedEmitted = [[(string)$immutableFixture['customer_id'],1,2],[$portalCustomer,1,3],[$portalCustomer,2,3],[$portalCustomer,3,3]];
+// A60: the admitted Immutable Marker Fixture birth is ID4; the unadmitted portal upgrade stays ID3.
+$expectedEmitted = [[(string)$immutableFixture['customer_id'],1,4],[$portalCustomer,1,3],[$portalCustomer,2,3],[$portalCustomer,3,3]];
 $deliveredAfter = $pdo->query('SELECT suite_customer_id, source_version FROM managed_customer_identity_outbox
     WHERE delivered_at IS NOT NULL AND (suite_customer_id=' . $immutableCustomer . ' OR suite_customer_id=' . $pdo->quote($portalCustomer)
     . ') ORDER BY id')->fetchAll(PDO::FETCH_NUM);
@@ -898,12 +970,14 @@ $providerReportMySql = $write(2, static fn(PDO $tx): array => mp_managed_custome
     $tx, 2, 'Provider Report MySQL', 'm72-provider-report-mysql', 'provider-reports@example.invalid', null));
 $providerEventMySql = json_decode((string)$pdo->query('SELECT payload_json FROM managed_customer_identity_outbox
     WHERE suite_customer_id=' . $pdo->quote((string)$providerReportMySql['customer_id']))->fetchColumn(), true, 16, JSON_THROW_ON_ERROR);
-mcil_mysql_check($providerPortalMySql['admitted'] === true && $providerPortalEventMySql['schema_version'] === 3
+// A60: the admitted null-contact birth is the ID5 wire; the unadmitted report-contact birth stays ID2.
+mcil_mysql_check($providerPortalMySql['admitted'] === true && $providerPortalEventMySql['schema_version'] === 5
+    && array_key_last($providerPortalEventMySql) === 'admission' && $providerPortalEventMySql['admission'] === 'created'
     && $providerPortalEventMySql['provider_tenant_slug'] === 'other-provider'
     && $providerPortalEventMySql['weekly_report_email'] === null && $providerPortalEventMySql['owner_invite_email'] === null
     && $providerRows() === [$providerBefore[0] + 2, $providerBefore[1] + 2]
     && $providerEventMySql['provider_tenant_slug'] === 'other-provider' && $providerEventMySql['schema_version'] === 2,
-    'MySQL guards admit a null-contact schema-3 identity for the admitted managed provider and keep report-contact onboarding');
+    'MySQL guards admit a null-contact schema-5 identity for the admitted managed provider and keep report-contact onboarding');
 // The database binding and insert guards themselves refuse a provider that is not currently admitted.
 $pdo->exec("INSERT INTO tenants(id,slug,name,status) VALUES (3,'foreign-provider','Foreign Provider','active')");
 $nullBinding = static fn(int $tenantId, string $slug): int|false => $pdo->exec(
@@ -999,6 +1073,13 @@ mcil_mysql_check($pairedRefused && $pairedAfterRefusal === $pairedBefore && $pai
     && $pairedMarkers === [['v1'=>'created','identity'=>'created'], ['v1'=>null,'identity'=>null],
         ['v1'=>'restored','identity'=>'restored']],
     'a refused ID v3 rolls back the client and v1 marker together, and the retry stores the matching pair');
+$pairedV3Bodies = array_map(static fn(string $table): array => json_decode((string)$pdo->query('SELECT payload_json FROM ' . $table
+    . ' WHERE source_version=3 AND suite_customer_id=' . $pdo->quote((string)$pairedSource['customer_id']))->fetchColumn(),
+    true, 16, JSON_THROW_ON_ERROR), ['managed_customer_outbox', 'managed_customer_identity_outbox']);
+mcil_mysql_check($pairedV3Bodies[0]['schema_version'] === 2 && $pairedV3Bodies[0]['admission'] === 'restored'
+    && $pairedV3Bodies[1]['schema_version'] === 4 && $pairedV3Bodies[1]['admission'] === 'restored'
+    && $pairedRetry['identity_schema_version'] === 4,
+    'the real admitted restore freezes SH2 and ID4 wires carrying the restored marker');
 $CONFIG['managed_customer_identity_dispatch']['tenant_wide_slugs'] = ['8west'];
 
 mcil_mysql_check(tenant_bound() === null, 'MySQL lifecycle test clears tenant scope');
