@@ -1803,12 +1803,14 @@ function mp_managed_customer_deliver_restored_event(
 
     $armed = null;
     $armWritten = false;
+    $armProved = null;
     try {
         $checked = mp_active_tenant_write($pdo, $tenantId, static function (PDO $transactionPdo) use (
-            $proof, $plan, $tenantId, &$armed, &$armWritten
+            $proof, $plan, $tenantId, &$armed, &$armWritten, &$armProved
         ): array {
             $proved = $proof($transactionPdo);
             if ($plan || $proved['state'] !== 'pending') return $proved;
+            $armProved = $proved;
             $sentinel = mp_managed_customer_exact_sentinel();
             $update = tenant_query(
                 $transactionPdo,
@@ -1825,9 +1827,12 @@ function mp_managed_customer_deliver_restored_event(
         });
     } catch (Throwable $error) {
         if (!$armWritten) throw $error;
-        // The ARM write ran but its commit is unconfirmed. Never send; a committed nonce holds.
-        return mp_managed_customer_exact_result('unresolved', $armed, false, null, false, null, null)
-            + ['arm_committed' => null];
+        // The ARM write ran but its commit is unconfirmed. Never send; a committed nonce holds. The
+        // receiver tuple and stored prior status are those of the immutable target proved before the
+        // ARM write (A188); a fact that was never established stays NULL.
+        return mp_managed_customer_exact_result('unresolved', $armed, false, null, false, null,
+            is_array($armProved) ? $armProved['http'] : null)
+            + ['arm_committed' => null] + (is_array($armProved) ? $context($armProved) : []);
     }
     $prior = $checked['http'];
     if ($checked['state'] === 'delivered') {

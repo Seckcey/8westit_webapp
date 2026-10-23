@@ -1104,17 +1104,28 @@ operator_check($skippedArmed && $ordinarySent === []
 $pdo->exec("UPDATE managed_customer_outbox SET last_error='' WHERE id=$shV2Id"); // test-only stand-in for reviewed recovery
 
 // ARM whose commit is unconfirmed never sends: rolled back (not armed) or committed (armed and held).
-foreach (['before' => '', 'after' => 'armed'] as $fault => $afterState) {
+// A188: it still reports the receiver tuple and the stored prior status of the target it proved.
+$armFaultCases = [
+    'before commit, no prior status' => ['before', 0, '', null],
+    'after commit, no prior status' => ['after', 0, '', null],
+    'before commit, prior 500' => ['before', 2, 'http_500', 500],
+    'after commit, prior 500' => ['after', 2, 'http_500', 500],
+];
+foreach ($armFaultCases as $label => [$fault, $priorAttempts, $priorError, $priorStatus]) {
+    $pdo->prepare('UPDATE managed_customer_outbox SET attempts=?, last_error=?, last_http_status=? WHERE id=?')
+        ->execute([$priorAttempts, $priorError, $priorStatus, $shV2Id]);
     $pdo->commitFault = $fault;
     $armFault = $exactApply('deliver-restored-event', $shV2, $stubSender(true, 200));
     $pdo->commitFault = '';
     $armedError = (string)$exactRow('managed_customer_outbox', $shV2Id)['last_error'];
     operator_check($armFault['exit_code'] === 1 && $armFault['payload']['state'] === 'unresolved'
         && $armFault['payload']['arm_committed'] === null && $armFault['payload']['sender_entered'] === false
+        && $armFault['payload']['stored_prior_http_status'] === $priorStatus
+        && ($armFault['payload']['safeharbor_expected']['request_sha256'] ?? null) === $shV2['expected-payload-sha256']
         && $exactCalls === []
-        && ($afterState === '' ? $armedError === '' : $armedError === 'opexact_armed_' . $armFault['payload']['nonce']),
-        'an ARM commit failure ' . $fault . ' commit sends nothing and reports the arm as unconfirmed');
-    $pdo->exec("UPDATE managed_customer_outbox SET last_error='' WHERE id=$shV2Id");
+        && ($fault === 'before' ? $armedError === $priorError : $armedError === 'opexact_armed_' . $armFault['payload']['nonce']),
+        'an exact Safeharbor ARM commit failure ' . $label . ' sends nothing and keeps the proved receiver and prior status');
+    $pdo->exec("UPDATE managed_customer_outbox SET attempts=0, last_error='', last_http_status=NULL WHERE id=$shV2Id");
 }
 
 // Every unconfirmed send outcome is UNRESOLVED: nonce kept, counters and prior HTTP 500 preserved.
@@ -1200,6 +1211,25 @@ operator_check($raced['exit_code'] === 0 && $raced['payload']['state'] === 'deli
 $idV2 = $exactOptions('managed_customer_identity_outbox', $exactCustomer, 2);
 $idV3 = $exactOptions('managed_customer_identity_outbox', $exactCustomer, 3);
 $idV2Id = (int)$idV2['outbox-id'];
+$idV2Raw = (string)$exactRow('managed_customer_identity_outbox', $idV2Id)['payload_json'];
+$idV2ReceiptId = mp_managed_customer_identity_expected_receipt_id($idV2Raw, json_decode($idV2Raw, true));
+$callsBeforeIdArm = count($exactCalls);
+foreach ($armFaultCases as $label => [$fault, $priorAttempts, $priorError, $priorStatus]) {
+    $pdo->prepare('UPDATE managed_customer_identity_outbox SET attempts=?, error_code=?, http_status=? WHERE id=?')
+        ->execute([$priorAttempts, $priorError, $priorStatus, $idV2Id]);
+    $pdo->commitFault = $fault;
+    $idArmFault = $exactApply('deliver-identity-event', $idV2, $stubSender(true, 200));
+    $pdo->commitFault = '';
+    $idArmedError = (string)$exactRow('managed_customer_identity_outbox', $idV2Id)['error_code'];
+    operator_check($idArmFault['exit_code'] === 1 && $idArmFault['payload']['state'] === 'unresolved'
+        && $idArmFault['payload']['arm_committed'] === null && $idArmFault['payload']['sender_entered'] === false
+        && $idArmFault['payload']['stored_prior_http_status'] === $priorStatus
+        && ($idArmFault['payload']['expected_receipt_id'] ?? null) === $idV2ReceiptId
+        && count($exactCalls) === $callsBeforeIdArm
+        && ($fault === 'before' ? $idArmedError === $priorError : $idArmedError === 'opexact_armed_' . $idArmFault['payload']['nonce']),
+        'an exact ID ARM commit failure ' . $label . ' sends nothing and keeps the proved receipt id and prior status');
+    $pdo->exec("UPDATE managed_customer_identity_outbox SET attempts=0, error_code='', http_status=NULL WHERE id=$idV2Id");
+}
 $pdo->exec("UPDATE managed_customer_identity_outbox SET attempts=max_attempts, error_code='transport_error', http_status=NULL WHERE id=$idV2Id");
 $idPriorCounters = $counters(array_replace($exactRow('managed_customer_identity_outbox', $idV2Id),
     ['last_http_status' => $exactRow('managed_customer_identity_outbox', $idV2Id)['http_status']]));

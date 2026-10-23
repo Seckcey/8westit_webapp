@@ -1040,12 +1040,14 @@ function mp_managed_customer_identity_deliver_exact_event(
 
     $armed = null;
     $armWritten = false;
+    $armProved = null;
     try {
         $checked = mp_managed_customer_identity_delivery_transaction($pdo, $tenantId, static function (
             PDO $transactionPdo, string $lockedSlug
-        ) use ($proof, $plan, $tenantId, &$armed, &$armWritten): array {
+        ) use ($proof, $plan, $tenantId, &$armed, &$armWritten, &$armProved): array {
             $proved = $proof($transactionPdo, $lockedSlug);
             if ($plan || $proved['state'] !== 'pending') return $proved;
+            $armProved = $proved;
             $sentinel = mp_managed_customer_exact_sentinel();
             $update = tenant_query(
                 $transactionPdo,
@@ -1061,8 +1063,10 @@ function mp_managed_customer_identity_deliver_exact_event(
         });
     } catch (Throwable $error) {
         if (!$armWritten) throw $error;
-        return mp_managed_customer_exact_result('unresolved', $armed, false, null, false, null, null)
-            + ['arm_committed' => null];
+        // As on Safeharbor (A188): receipt id and stored prior status come only from the proved pre-ARM row.
+        return mp_managed_customer_exact_result('unresolved', $armed, false, null, false, null,
+            is_array($armProved) ? $armProved['http'] : null)
+            + ['arm_committed' => null] + (is_array($armProved) ? $context($armProved) : []);
     }
     $prior = $checked['http'];
     if ($checked['state'] === 'delivered') {
