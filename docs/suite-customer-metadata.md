@@ -125,19 +125,60 @@ from the editor. It is a JSON POST with
 **Roster membership:** a customer is listed only if this tenant has bound it
 through the identity path (`managed_customer_identity_bindings`) and one of these
 holds:
-- the configured `managed_customer_dispatch.customer_ids` names its UUID exactly,
-  for an allowlisted `tenant_slugs` tenant (the accepted legacy provenance of the
-  initial businesses);
+- it is an **approved legacy business**: a proved entry of the configured snapshot
+  `managed_customer_directory.legacy_admissions` (below);
 - its Safeharbor v1 history carries a valid durable admission marker, written by
   the canonical identity create (`created` on v1) or the paired same-UUID restore
   (`restored`). This needs the
   [admission artifact](MANAGED_CUSTOMER_DIRECTORY.md#admitted-business-provenance);
   before it, or on history whose markers are all NULL, nothing is admitted this way.
 
-A tenant-wide route, unbound outbox history (old canaries), unadmitted history,
-the master UUID, the reserved reclaim client and an unadmitted or suspended
-provider are never listed. A reclaim row, an invalid row or an invalid marker
-makes the whole read unavailable.
+The dispatch `managed_customer_dispatch.customer_ids`, `tenant_slugs` and
+`tenant_wide_slugs` are delivery routing only and never roster membership: a
+bound, listed but retired canary has the same routing as an approved business and
+is still not listed. A tenant-wide route, unbound outbox history (old canaries),
+unadmitted history, the master UUID, the reserved reclaim client and an unadmitted
+or suspended provider are never listed. A reclaim row, an invalid row or an invalid
+marker makes the whole read unavailable.
+
+**Approved legacy snapshot** (source candidate; the real entries are a protected
+owner install, never typed by hand). The block is
+`managed_customer_directory.legacy_admissions = {contract:
+'milepost-legacy-business-admissions-v1', entries: [...]}`. Each entry has exactly
+eight keys:
+- `tenant_id`, the actual Milepost tenant id;
+- `provider_tenant_slug`;
+- `issuer_suite_tenant_id`, the validated 8 West ID issuer;
+- `customer_id`;
+- `identity_tenant_slug`, the permanent identity binding;
+- `initial_event_id`;
+- `initial_payload_sha256`;
+- `initial_identity_payload_sha256`.
+
+The two digests are SHA-256 of the ORIGINAL stored v1 `payload_json` bytes on the
+Safeharbor and 8 West ID channels, never of re-encoded JSON. `config.sample.php`
+ships the block with no entries.
+- **Absent or empty block.** No legacy business is listed. Markers still apply.
+- **Whole-snapshot refusal.** These make every directory read
+  `directory_unavailable`: a malformed wrapper or entry, a wrong contract, extra
+  or missing keys, non-canonical types, uppercase or invalid UUIDs or digests, the
+  master UUID, or a duplicate customer, birth event or identity slug. So does a
+  tenant named with two provider tuples, or a slug named under two tenants.
+- **Current-provider proof.** Inside the read snapshot, every entry naming the
+  reader's tenant id or slug is proved, even one the binding scan would miss:
+  - the tenant id, slug and issuer match the actor and the validated issuer
+    relation;
+  - its permanent binding exists with that slug;
+  - both channels' v1 rows are the same active `initial_event_id`, and their raw
+    bytes hash to the pinned digests.
+
+  Any failure is `directory_unavailable`, never an omission or a guess.
+- **Later history.** Name, status, existence and version still come only from the
+  complete contiguous history. A legacy business keeps its membership through
+  rename, inactive, deletion, restore and later genuine markers, and needs no
+  current `clients` row. No timestamp-order read guard is added.
+- **Scope.** The snapshot is roster metadata only. It never changes delivery,
+  dispatch allowlists, markers or history.
 
 ## Delivery evidence
 

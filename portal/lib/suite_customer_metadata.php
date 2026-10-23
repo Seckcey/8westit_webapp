@@ -9,6 +9,9 @@ const MP_CUSTOMER_METADATA_CONTRACT = 'suite-customer-metadata-v1';
 const MP_CUSTOMER_METADATA_BYTES = 524288;
 const MP_CLIENT_DIRECTORY_CONTRACT = 'suite-client-directory-v1';
 const MP_CLIENT_DIRECTORY_MAX_CUSTOMERS = 256;
+const MP_LEGACY_ADMISSIONS_CONTRACT = 'milepost-legacy-business-admissions-v1';
+const MP_LEGACY_ADMISSION_KEYS = ['tenant_id', 'provider_tenant_slug', 'issuer_suite_tenant_id', 'customer_id',
+    'identity_tenant_slug', 'initial_event_id', 'initial_payload_sha256', 'initial_identity_payload_sha256'];
 
 class MpCustomerMetadataException extends RuntimeException
 {
@@ -275,18 +278,126 @@ function mp_client_directory_request(array $request): array
 }
 
 /**
- * Directory membership: customers this tenant bound through the identity path that are either
- * named exactly in the configured dispatch `customer_ids` for an allowlisted tenant (the accepted
- * legacy provenance) or durably admitted by an installed admission marker. Tenant-wide routes,
- * unbound outbox history, unadmitted (all-NULL) history and the master UUID never qualify; an
- * invalid marker makes the directory unavailable. Caller owns the read snapshot.
+ * The approved legacy-business snapshot (A75/A77): `managed_customer_directory.legacy_admissions` =
+ * {contract: milepost-legacy-business-admissions-v1, entries: [exactly MP_LEGACY_ADMISSION_KEYS]}.
+ * An absent block admits no legacy business. A malformed wrapper or entry, a duplicate customer,
+ * birth event or identity slug, or one tenant named with two provider tuples makes the directory
+ * unavailable rather than a guessed roster. Roster metadata only: it never routes delivery.
+ *
+ * @return list<array<string,mixed>>
+ */
+function mp_client_directory_legacy_admissions(): array
+{
+    $directory = cfg('managed_customer_directory', null);
+    if ($directory === null) return [];
+    if (!is_array($directory) || ($directory !== [] && array_is_list($directory))) {
+        throw new MpCustomerMetadataException('directory_unavailable');
+    }
+    if (!array_key_exists('legacy_admissions', $directory)) return [];
+    $snapshot = $directory['legacy_admissions'];
+    if (!is_array($snapshot) || !mp_customer_metadata_keys($snapshot, ['contract', 'entries'])
+        || $snapshot['contract'] !== MP_LEGACY_ADMISSIONS_CONTRACT
+        || !is_array($snapshot['entries']) || !array_is_list($snapshot['entries'])) {
+        throw new MpCustomerMetadataException('directory_unavailable');
+    }
+    $seen = ['customer' => [], 'event' => [], 'slug' => [], 'tenant' => [], 'provider' => []];
+    foreach ($snapshot['entries'] as $entry) {
+        if (!is_array($entry) || !mp_customer_metadata_keys($entry, MP_LEGACY_ADMISSION_KEYS)
+            || !is_int($entry['tenant_id']) || $entry['tenant_id'] < 1
+            || !is_string($entry['provider_tenant_slug'])
+            || preg_match('/\A[a-z0-9][a-z0-9-]{0,63}\z/D', $entry['provider_tenant_slug']) !== 1
+            || !is_int($entry['issuer_suite_tenant_id']) || $entry['issuer_suite_tenant_id'] < 1
+            || $entry['issuer_suite_tenant_id'] > 4294967295
+            || !is_string($entry['customer_id']) || !mp_managed_customer_uuidv4_valid($entry['customer_id'])
+            || $entry['customer_id'] === MP_MANAGED_CUSTOMER_IDENTITY_V2_MASTER_CUSTOMER_ID
+            || !is_string($entry['identity_tenant_slug']) || !mp_managed_customer_identity_v2_slug_valid($entry['identity_tenant_slug'])
+            || !is_string($entry['initial_event_id']) || !mp_managed_customer_uuidv4_valid($entry['initial_event_id'])
+            || !is_string($entry['initial_payload_sha256']) || preg_match('/\A[0-9a-f]{64}\z/D', $entry['initial_payload_sha256']) !== 1
+            || !is_string($entry['initial_identity_payload_sha256'])
+            || preg_match('/\A[0-9a-f]{64}\z/D', $entry['initial_identity_payload_sha256']) !== 1
+            || isset($seen['customer'][$entry['customer_id']]) || isset($seen['event'][$entry['initial_event_id']])
+            || isset($seen['slug'][$entry['identity_tenant_slug']])
+            || (isset($seen['tenant'][$entry['tenant_id']])
+                && $seen['tenant'][$entry['tenant_id']] !== [$entry['provider_tenant_slug'], $entry['issuer_suite_tenant_id']])
+            || ($seen['provider'][$entry['provider_tenant_slug']] ?? $entry['tenant_id']) !== $entry['tenant_id']) {
+            throw new MpCustomerMetadataException('directory_unavailable');
+        }
+        $seen['customer'][$entry['customer_id']] = true;
+        $seen['event'][$entry['initial_event_id']] = true;
+        $seen['slug'][$entry['identity_tenant_slug']] = true;
+        $seen['tenant'][$entry['tenant_id']] = [$entry['provider_tenant_slug'], $entry['issuer_suite_tenant_id']];
+        $seen['provider'][$entry['provider_tenant_slug']] = $entry['tenant_id'];
+    }
+    return $snapshot['entries'];
+}
+
+/**
+ * Prove one current-provider legacy tuple against durable state, inside the caller's snapshot:
+ * the actual MP tenant and slug, the validated issuer, the permanent identity binding and its slug,
+ * and the original v1 ACTIVE birth on BOTH channels as the same event, pinned by SHA-256 of each
+ * stored payload_json exactly as frozen (never re-encoded). Anything else is a whole-directory 503.
+ */
+function mp_client_directory_legacy_proved(PDO $pdo, array $actor, int $issuer, array $entry): void
+{
+    $tenantId = $actor['tenant_id'];
+    $customerId = $entry['customer_id'];
+    if ($entry['tenant_id'] !== $tenantId || $entry['provider_tenant_slug'] !== $actor['tenant_slug']
+        || $entry['issuer_suite_tenant_id'] !== $issuer) {
+        throw new MpCustomerMetadataException('directory_unavailable');
+    }
+    $binding = tenant_prepare($pdo, 'SELECT identity_tenant_slug FROM managed_customer_identity_bindings
+        WHERE tenant_id = ? AND suite_customer_id = ?', $tenantId);
+    $binding->execute([$tenantId, $customerId]);
+    if ($binding->fetchAll(PDO::FETCH_COLUMN) !== [$entry['identity_tenant_slug']]) {
+        throw new MpCustomerMetadataException('directory_unavailable');
+    }
+    foreach (['managed_customer_outbox' => 'initial_payload_sha256',
+        'managed_customer_identity_outbox' => 'initial_identity_payload_sha256'] as $table => $digest) {
+        $birth = tenant_prepare($pdo, "SELECT * FROM $table WHERE tenant_id = ? AND suite_customer_id = ? AND source_version = 1",
+            $tenantId);
+        $birth->execute([$tenantId, $customerId]);
+        $rows = $birth->fetchAll(PDO::FETCH_ASSOC);
+        $raw = $rows[0]['payload_json'] ?? null;
+        if (count($rows) !== 1 || ($rows[0]['event_id'] ?? null) !== $entry['initial_event_id']
+            || ($rows[0]['status'] ?? null) !== 'active' || !is_string($raw)
+            || !hash_equals($entry[$digest], hash('sha256', $raw))) {
+            throw new MpCustomerMetadataException('directory_unavailable');
+        }
+        try {
+            $event = $table === 'managed_customer_outbox'
+                ? mp_managed_customer_event_from_outbox_row($rows[0], $tenantId, $actor['tenant_slug'])
+                : json_decode($raw, true, 8, JSON_THROW_ON_ERROR);
+        } catch (TenantLifecycleInvalid|JsonException) {
+            throw new MpCustomerMetadataException('directory_unavailable');
+        }
+        if (!is_array($event) || ($event['customer_id'] ?? null) !== $customerId || ($event['source_version'] ?? null) !== 1
+            || ($event['status'] ?? null) !== 'active' || ($event['event_id'] ?? null) !== $entry['initial_event_id']
+            || ($event[$table === 'managed_customer_outbox' ? 'tenant_slug' : 'provider_tenant_slug'] ?? null) !== $actor['tenant_slug']
+            || ($table === 'managed_customer_identity_outbox'
+                && ($event['identity_tenant_slug'] ?? null) !== $entry['identity_tenant_slug'])) {
+            throw new MpCustomerMetadataException('directory_unavailable');
+        }
+    }
+}
+
+/**
+ * Directory membership: customers this tenant bound through the identity path that are either an
+ * approved legacy business proved by the snapshot above, or durably admitted by a genuine created or
+ * restored admission marker. Dispatch `customer_ids`, tenant-wide routes, unbound outbox history,
+ * unadmitted (all-NULL) history and the master UUID never qualify. A configured current-provider
+ * tuple that fails its proof, or an invalid marker, makes the directory unavailable; a configured
+ * business never silently disappears. Caller owns the read snapshot.
  *
  * @return list<string> customer UUIDs in byte order
  */
-function mp_client_directory_members(PDO $pdo, array $actor): array
+function mp_client_directory_members(PDO $pdo, array $actor, int $issuer): array
 {
-    $allowlists = mp_managed_customer_dispatch_allowlists();
-    if ($allowlists === null) throw new MpCustomerMetadataException('directory_unavailable');
+    $legacy = [];
+    foreach (mp_client_directory_legacy_admissions() as $entry) {
+        if ($entry['tenant_id'] !== $actor['tenant_id'] && $entry['provider_tenant_slug'] !== $actor['tenant_slug']) continue;
+        mp_client_directory_legacy_proved($pdo, $actor, $issuer, $entry);
+        $legacy[$entry['customer_id']] = true;
+    }
     try { $markers = mp_managed_customer_admission_available($pdo); }
     catch (TenantLifecycleInvalid) { throw new MpCustomerMetadataException('directory_unavailable'); }
     $query = tenant_prepare($pdo,
@@ -306,12 +417,10 @@ function mp_client_directory_members(PDO $pdo, array $actor): array
             $admitted = mp_managed_customer_admission_lineage($lineage->fetchAll(PDO::FETCH_ASSOC));
             if ($admitted === null) throw new MpCustomerMetadataException('directory_unavailable');
         }
-        if (!$admitted
-            && mp_managed_customer_dispatch_route($allowlists, $actor['tenant_slug'], $customerId) !== 'customer') {
-            continue;
-        }
+        if (!$admitted && !isset($legacy[$customerId])) continue;
         $members[$customerId] = true;
     }
+    if (array_diff_key($legacy, $members) !== []) throw new MpCustomerMetadataException('directory_unavailable');
     $members = array_keys($members);
     sort($members, SORT_STRING);
     return $members;
@@ -340,7 +449,7 @@ function mp_client_directory_read(PDO $pdo, string $token, array $request, ?arra
             if (mp_customer_metadata_actor($pdo, $token, false, $testFeed) !== $actor) throw new MpCustomerMetadataException('scope_changed', 409);
             $issuer = mp_customer_metadata_issuer_tenant($pdo, $actor);
             if ($issuer === null) throw new MpCustomerMetadataException('directory_unavailable');
-            $members = mp_client_directory_members($pdo, $actor);
+            $members = mp_client_directory_members($pdo, $actor, $issuer);
             if (count($members) > MP_CLIENT_DIRECTORY_MAX_CUSTOMERS) throw new MpCustomerMetadataException('directory_unavailable');
             $customers = [];
             foreach ($members as $customerId) {

@@ -329,11 +329,16 @@ Both channels refuse any change to a marker.
   marker routes nothing and consumes no attempt. The earliest-undelivered rule is unchanged, so a
   restored v3 waits behind its undelivered original v2.
 - **The ID sender** reads only `managed_customer_identity_outbox` with the restricted worker's existing
-  `SELECT`.
+  `SELECT`. The MySQL restricted-worker proof covers the house provider (`8west`, tenant-wide) only.
+  There a tick sends every routed head in id order, so an older admitted house event goes out in the
+  same tick as a portal-only v1. A non-house provider's dedicated sender is not yet proven: those
+  fixtures create through the app connection.
 - **`deliver-inactive-event`** stays the Safeharbor v1 channel's exact operator route only; it does not
   deliver an ID v2 event.
-- **The client directory roster** lists a bound customer named in `customer_ids` or carrying a valid
-  marker ([roster membership](suite-customer-metadata.md#client-directory-suite-client-directory-v1)).
+- **The client directory roster** lists a bound customer that is a proved entry of the approved
+  `managed_customer_directory.legacy_admissions` snapshot or carries a valid marker. Sender
+  `customer_ids` are never roster membership
+  ([roster membership](suite-customer-metadata.md#client-directory-suite-client-directory-v1)).
 
 Each channel checks its own capability on its own outbox. A missing column means the artifact is
 absent. A permission, missing-table or connection failure is raised, never read as "absent". If only
@@ -355,8 +360,23 @@ one outbox has the column, writes refuse as a partial schema.
    file until it completes.
 6. Never re-run 2026-10-03 afterwards: its preflight refuses the new column, by design.
 
-The replaced guards are recreated under the migration principal. The untouched immutable guards keep
-their existing definer.
+**Definers.** Not every old trigger context is preserved. The artifact runs as the migration principal
+(`deploy.sh --migrate`), and its postflight pins each new or replaced guard's exact body and that
+definer:
+- `trg_mc_outbox_admission_insert_guard` and `trg_mc_outbox_admission_immutable` are new.
+- `trg_mci_outbox_insert_guard` and `trg_mci_portal_binding_guard` are replaced. They already belonged
+  to the migration principal.
+- `trg_mci_outbox_business_immutable` is replaced, and **its definer changes**. Production's
+  2026-10-03 inventory has it owned by the legacy `qygiabte_8westit_admin@localhost`, and afterwards
+  it belongs to the migration principal. The MP owner accepted this explicitly (A68): the guard only
+  compares NEW and OLD columns and SIGNALs. It reads no table, writes nothing and makes no caller,
+  role or grant decision.
+
+The three untouched guards, `trg_mci_binding_no_update`, `trg_mci_binding_no_delete` and
+`trg_mci_outbox_no_delete`, keep their exact original bodies and definers, legacy or current. The
+preflight accepts either a uniformly legacy-owned or a uniformly current-owned group of those three,
+and nothing mixed. The MySQL test reproduces the legacy case and asserts both the changed and the
+unchanged definers.
 
 ## Shared-client device links
 

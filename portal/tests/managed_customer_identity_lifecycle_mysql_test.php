@@ -544,40 +544,63 @@ $blockedDml = static function (PDO $db): int {
 $changePoints = array_keys(array_filter($admissionStatements, static fn(string $statement): bool => preg_match(
     '/\A(?:CREATE TRIGGER|DROP TRIGGER|CALL mp_admission_(?:v1_column|identity_column|postflight)\b)/', $statement) === 1));
 array_pop($changePoints); // The final block drop completes the artifact.
+// The 2026-09-23 provider guards live on suite_managed_providers; the artifact must leave them untouched.
+$providerGuards = static fn(PDO $db): array => $db->query("SELECT TRIGGER_NAME, EVENT_MANIPULATION, ACTION_TIMING, DEFINER,
+    SHA2(ACTION_STATEMENT,256) AS body FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA=DATABASE()
+    AND EVENT_OBJECT_TABLE='suite_managed_providers' ORDER BY TRIGGER_NAME")->fetchAll();
 $completedObjects = null;
-$interruptionsConverge = $changePoints !== [];
-$blockedStatesRefuse = true;
+// Every component is recorded per interruption point, so a failure names its exact point and part.
+$convergenceFailures = [];
+$fullyBlockedPoints = 0;
 foreach ($changePoints as $point) {
     $db = $freshAdmission();
     $rowsBefore = $admissionRows($db);
+    $providerBefore = $providerGuards($db);
     $runAdmission($db, array_slice($admissionStatements, 0, $point + 1));
     $blocks = (int)$db->query("SELECT COUNT(*) FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA=DATABASE()
         AND TRIGGER_NAME LIKE 'trg\\_mc%\\_admission\\_install\\_block\\_%'")->fetchColumn();
-    if ($blocks === 5 && $blockedDml($db) !== 4) $blockedStatesRefuse = false;
+    if ($blocks === 5) {
+        $fullyBlockedPoints++;
+        $refusedDml = $blockedDml($db);
+        if ($refusedDml !== 4) $convergenceFailures[] = "point $point: blockedStatesRefuse $refusedDml/4";
+    }
     $rowsInterrupted = $admissionRows($db);
     $runAdmission($db, $admissionStatements);
     $objects = $admissionObjects($db);
     $rowsCompleted = $admissionRows($db);
     $runAdmission($db, $admissionStatements);
     $completedObjects ??= $objects;
-    if ($rowsBefore !== $rowsInterrupted || $rowsInterrupted !== $rowsCompleted || $rowsCompleted !== $admissionRows($db)
-        || $objects !== $completedObjects || $admissionObjects($db) !== $completedObjects) {
-        $interruptionsConverge = false;
+    foreach ([
+        'rows changed by the interrupted run' => $rowsBefore !== $rowsInterrupted,
+        'rows changed by the completing run' => $rowsInterrupted !== $rowsCompleted,
+        'rows changed by the replay' => $rowsCompleted !== $admissionRows($db),
+        'completed objects differ from the first point' => $objects !== $completedObjects,
+        'replayed objects differ' => $admissionObjects($db) !== $completedObjects,
+        'provider guards changed' => $providerGuards($db) !== $providerBefore || count($providerBefore) !== 4,
+    ] as $component => $failed) {
+        if ($failed) $convergenceFailures[] = "point $point: $component";
     }
     $db = null;
 }
+mcil_mysql_check($changePoints !== [] && $fullyBlockedPoints > 0 && $convergenceFailures === [],
+    'an interruption after every changed table or trigger keeps rows, refuses DML while fully blocked, and converges to one exact state'
+    . ($convergenceFailures === [] ? '' : ' [' . implode('; ', $convergenceFailures) . ']'));
+// The completed inventory is the WHOLE schema: the eight managed-customer guards plus the four untouched
+// suite_managed_providers guards from 2026-09-23 (the earlier eight-name expectation omitted those four).
 $completedTriggers = array_column($completedObjects[1] ?? [], 'TRIGGER_NAME');
 sort($completedTriggers, SORT_STRING);
-mcil_mysql_check($interruptionsConverge && $blockedStatesRefuse
-    && count($completedObjects[0] ?? []) === 2
+mcil_mysql_check(count($completedObjects[0] ?? []) === 2
+    && array_column($completedObjects[0], 'TABLE_NAME') === ['managed_customer_identity_outbox', 'managed_customer_outbox']
     && array_column($completedObjects[0], 'COLUMN_TYPE') === ["enum('created','restored')", "enum('created','restored')"]
     && array_column($completedObjects[0], 'IS_NULLABLE') === ['YES', 'YES']
     && array_column($completedObjects[0], 'COLUMN_DEFAULT') === [null, null]
-    && $completedTriggers === ['trg_mc_outbox_admission_immutable', 'trg_mc_outbox_admission_insert_guard',
+    && $completedTriggers === ['suite_managed_provider_immutable', 'suite_managed_provider_insert_guard',
+        'suite_managed_provider_lease_guard', 'suite_managed_provider_no_delete',
+        'trg_mc_outbox_admission_immutable', 'trg_mc_outbox_admission_insert_guard',
         'trg_mci_binding_no_delete', 'trg_mci_binding_no_update', 'trg_mci_outbox_business_immutable',
         'trg_mci_outbox_insert_guard', 'trg_mci_outbox_no_delete', 'trg_mci_portal_binding_guard']
     && $completedObjects[2] === 0,
-    'an interruption after every changed table or trigger keeps rows, refuses DML while fully blocked, and converges to one exact state');
+    'the completed state has exactly the two NULL-default marker columns, the full trigger inventory and no helper routine');
 $tamperedRefusals = [];
 foreach ([
     'managed_customer_admission_block_drift' => static fn(PDO $db): int|false => $db->exec(
@@ -612,20 +635,33 @@ mcil_mysql_check($tamperedRefusals === array_fill_keys(array_keys($tamperedRefus
     'a squatted block, a drifted guard, an unguarded or wrong column and an unexpected trigger each refuse before any change');
 
 // The same artifact on the upgraded fixture whose immutable guards keep the legacy definer.
+$legacyGuards = static fn(): array => array_column($pdo->query("SELECT TRIGGER_NAME, DEFINER, SHA2(ACTION_STATEMENT,256) AS body
+    FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA=DATABASE() AND TRIGGER_NAME IN ('trg_mci_binding_no_delete',
+    'trg_mci_binding_no_update','trg_mci_outbox_no_delete','trg_mci_outbox_business_immutable') ORDER BY TRIGGER_NAME")->fetchAll(),
+    null, 'TRIGGER_NAME');
+$legacyBefore = $legacyGuards();
+$migrationPrincipal = (string)$pdo->query('SELECT CURRENT_USER()')->fetchColumn();
 $beforeAdmissionRows = $admissionRows($pdo);
 mp_test_execute_sql($pdo, $admissionSql);
 mp_test_execute_sql($pdo, $admissionSql);
 $mainObjects = $admissionObjects($pdo);
-$mainDefiners = array_column($mainObjects[1], 'DEFINER', 'TRIGGER_NAME');
+$legacyAfter = $legacyGuards();
 mcil_mysql_check($beforeAdmissionRows === $admissionRows($pdo)
     && (int)$pdo->query('SELECT COUNT(*) FROM managed_customer_outbox WHERE admission IS NOT NULL')->fetchColumn() === 0
     && (int)$pdo->query('SELECT COUNT(*) FROM managed_customer_identity_outbox WHERE admission IS NOT NULL')->fetchColumn() === 0
     && $mainObjects[0] === $completedObjects[0]
-    && array_column($mainObjects[1], 'body', 'TRIGGER_NAME') === array_column($completedObjects[1], 'body', 'TRIGGER_NAME')
-    && $mainDefiners['trg_mci_outbox_no_delete'] === 'qygiabte_8westit_admin@localhost'
-    && $mainDefiners['trg_mci_binding_no_update'] === 'qygiabte_8westit_admin@localhost'
-    && $mainDefiners['trg_mci_outbox_business_immutable'] !== 'qygiabte_8westit_admin@localhost',
+    && array_column($mainObjects[1], 'body', 'TRIGGER_NAME') === array_column($completedObjects[1], 'body', 'TRIGGER_NAME'),
     'the artifact applies and replays over legacy-definer guards, keeps every row and leaves all history NULL');
+// A68: the replaced business guard (a pure NEW/OLD comparison) is recreated under the migration
+// principal by explicit owner review; the three untouched guards keep their exact legacy context.
+$untouched = ['trg_mci_binding_no_delete', 'trg_mci_binding_no_update', 'trg_mci_outbox_no_delete'];
+mcil_mysql_check(count($legacyBefore) === 4 && $migrationPrincipal !== 'qygiabte_8westit_admin@localhost'
+    && array_column($legacyBefore, 'DEFINER') === array_fill(0, 4, 'qygiabte_8westit_admin@localhost')
+    && $legacyBefore['trg_mci_outbox_business_immutable']['body'] === 'fc2078c323abd784eddf9e33d2435111f3ad916091dfd8d04e7f532a4581375d'
+    && array_intersect_key($legacyAfter, array_flip($untouched)) === array_intersect_key($legacyBefore, array_flip($untouched))
+    && $legacyAfter['trg_mci_outbox_business_immutable']['DEFINER'] === $migrationPrincipal
+    && $legacyAfter['trg_mci_outbox_business_immutable']['body'] === '9d581cc95a8a1d2e49acd6c7c2f72ee19a0bea144dcfcd6b29608e3fd23d56a7',
+    'only the replaced business guard moves from the legacy definer to the migration principal; the untouched three keep definer and body');
 $restricted = mp_managed_customer_identity_dispatch_database();
 mcil_mysql_check(tenant_scope(1, static fn(): bool => mp_managed_customer_identity_admission_available($restricted)) === true,
     'after the artifact the restricted worker sees its own outbox column with its unchanged grants');
@@ -716,8 +752,10 @@ mcil_mysql_check(count($portalEvents)===3 && array_column($portalEvents,'schema_
     && array_column($portalEvents,'owner_invite_email')===[null,null,null]
     && array_column($portalEvents,'status')===['active','active','inactive'],
     'MySQL upgrade, exact replay, rename and delete retain null-contact history');
-$portalSender = static function (string $raw, ?string &$error, ?int &$status): bool {
+$portalEmitted = [];
+$portalSender = static function (string $raw, ?string &$error, ?int &$status) use (&$portalEmitted): bool {
     $event=json_decode($raw,true,16,JSON_THROW_ON_ERROR);
+    $portalEmitted[] = [$event['customer_id'], $event['source_version'], $event['schema_version']];
     $ack=['ok'=>true,'schema_version'=>$event['schema_version'],'provider_tenant_slug'=>$event['provider_tenant_slug'],
         'customer_id'=>$event['customer_id'],'source_version'=>$event['source_version'],'event_id'=>$event['event_id'],
         'status'=>$event['status'],'identity_tenant_slug'=>$event['identity_tenant_slug'],
@@ -726,8 +764,26 @@ $portalSender = static function (string $raw, ?string &$error, ?int &$status): b
     return $error===null;
 };
 $restricted = mp_managed_customer_identity_dispatch_database();
-$deliveries=[$dispatch($restricted,$portalSender),$dispatch($restricted,$portalSender),$dispatch($restricted,$portalSender)];
-mcil_mysql_check(array_column($deliveries,'sent')===[1,1,1], 'restricted sender delivers all three portal-only events in order');
+// The house fixture routes tenant-wide, so the admitted Immutable Marker Fixture v1 above is also pending.
+// It is older (lower id) and has no undelivered predecessor, so the first tick legitimately sends it
+// before portal v1; later ticks wait on each portal predecessor in turn.
+$pendingBefore = $pdo->query('SELECT suite_customer_id, source_version FROM managed_customer_identity_outbox
+    WHERE delivered_at IS NULL AND dead_lettered_at IS NULL ORDER BY id')->fetchAll(PDO::FETCH_NUM);
+$deliveries=[$dispatch($restricted,$portalSender),$dispatch($restricted,$portalSender),$dispatch($restricted,$portalSender),
+    $dispatch($restricted,$portalSender)];
+$expectedEmitted = [[(string)$immutableFixture['customer_id'],1,2],[$portalCustomer,1,3],[$portalCustomer,2,3],[$portalCustomer,3,3]];
+$deliveredAfter = $pdo->query('SELECT suite_customer_id, source_version FROM managed_customer_identity_outbox
+    WHERE delivered_at IS NOT NULL AND (suite_customer_id=' . $immutableCustomer . ' OR suite_customer_id=' . $pdo->quote($portalCustomer)
+    . ') ORDER BY id')->fetchAll(PDO::FETCH_NUM);
+mcil_mysql_check(array_map(static fn(array $row): array => [(string)$row[0], (int)$row[1]], $pendingBefore)
+        === array_map(static fn(array $sent): array => [$sent[0], $sent[1]], $expectedEmitted)
+    && array_column($deliveries,'sent')===[2,1,1,0] && array_column($deliveries,'failed')===[0,0,0,0]
+    && $deliveries[3]===['due'=>0,'sent'=>0,'failed'=>0,'dead'=>0]
+    && $portalEmitted === $expectedEmitted
+    && array_map(static fn(array $row): array => [(string)$row[0], (int)$row[1]], $deliveredAfter)
+        === array_map(static fn(array $sent): array => [$sent[0], $sent[1]], $expectedEmitted)
+    && (int)$pdo->query('SELECT COUNT(*) FROM managed_customer_identity_outbox WHERE delivered_at IS NULL')->fetchColumn() === 0,
+    'restricted sender delivers all three portal-only events in order, plus exactly the one pending admitted house event, and nothing else');
 $restricted=null;
 $wrongMode=$portalEvents[0]; $wrongMode['schema_version']=2;
 mcil_mysql_check(!mp_managed_customer_identity_v2_payload_valid($wrongMode), 'null-contact event cannot downgrade to schema 2');

@@ -1,10 +1,12 @@
--- Durable admitted-business provenance for both managed-customer channels. Existing rows stay NULL
--- (unadmitted) and immutable; nothing is backfilled. Requires the managed-providers and portal-only
--- identity migrations. Apply under the Milepost release/write freeze with BOTH outbound dispatchers
--- stopped: the install blocks refuse writes, not outbound reads or HTTP sends.
--- Accepted starting states: the exact completed 2026-10-03 state, an interrupted run of this file
--- (every install block present and exact), or this file's exact completed state. Anything else
--- refuses unchanged. A failure keeps the install blocks; re-run this file to converge.
+/*
+  Durable admitted-business provenance for both managed-customer channels. Existing rows stay NULL
+  (unadmitted) and immutable; nothing is backfilled. Requires the managed-providers and portal-only
+  identity migrations. Apply under the Milepost release/write freeze with BOTH outbound dispatchers
+  stopped: the install blocks refuse writes, not outbound reads or HTTP sends.
+  Accepted starting states: the exact completed 2026-10-03 state, an interrupted run of this file
+  (every install block present and exact), or this file's exact completed state. Anything else
+  refuses unchanged. A failure keeps the install blocks; re-run this file to converge.
+*/
 SET NAMES utf8mb4;
 SET @admission_previous_group_concat := @@SESSION.group_concat_max_len;
 SET SESSION group_concat_max_len=1048576;
