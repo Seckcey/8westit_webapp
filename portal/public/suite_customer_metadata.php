@@ -151,9 +151,15 @@ if ($sharedChrome) {
 </section>
 <?php endforeach; ?>
 <?php if ($projection !== null && !$projection['client_exists']): ?>
-<section class="card"><h3>Removed in Milepost</h3><p>Historical receipts are retained. This page does not recreate the client or restore access.</p></section>
-<?php elseif ($projection !== null): $current = $projection['current']; ?>
+<section class="card"><h3>Removed in Milepost</h3><p>Historical receipts are retained. This page does not recreate the client or restore access.</p>
+  <p>Only the reviewed same-ID restore can bring it back, under its original shared ID and history.</p></section>
+<?php elseif ($projection !== null): $current = $projection['current'];
+    $lastInactive = null;
+    foreach ($projection['events'] as $event) if ($event['status'] === 'inactive') $lastInactive = (int)$event['source_version']; ?>
 <section class="card"><h3><?= e($current['display_name']) ?></h3><p>Current shared state: <?= e($current['status']) ?>. Source version <?= (int)$current['source_version'] ?>.</p>
+  <?php if ($current['status'] === 'active' && $lastInactive !== null): ?>
+  <p>Active again under the same shared ID after inactive version <?= $lastInactive ?>. Earlier receipts are unchanged; each app restores its own access through its own reviewed step.</p>
+  <?php endif; ?>
   <?php if (isset($_GET['expected_version']) && (string)$_GET['expected_version'] !== (string)$current['source_version']): ?>
   <p>The source changed since the other app's snapshot. These details are read directly from Milepost.</p>
   <?php endif; ?>

@@ -43,6 +43,16 @@ evidence. Details:
 [Remote In M2](MACOS_REMOTE_IN_M2.md), [Westy Companion for Mac](MACOS_WESTY_COMPANION.md) and
 [Mac agent operations](MACOS_AGENT_OPERATIONS.md#publishing-a-mac-agent-release).
 
+### Shared client directory and device links — source candidate; not merged, deployed or applied
+
+Source for one per-MSP shared client identity adds a same-UUID restore of a removed identity-bound
+customer, an explicit portal-only (no report contact) initial identity create, the provider + UUID device
+route `client.php?provider=<slug>&customer_id=<UUID>` for links from Safeharbor and Coastmark, and
+shared name/status labels on Clients. Delivery eligibility for new customers is unchanged: the existing
+sender allowlists still decide. No metadata operation (restore, create or delivery) has been run; those
+belong to the release owners' reviewed sequence. Details: [managed customer directory](MANAGED_CUSTOMER_DIRECTORY.md),
+[portal-only identity](PORTAL_ONLY_CUSTOMER_IDENTITY.md) and [shared metadata](suite-customer-metadata.md).
+
 ### October 7 pre-marketing work
 
 The founder's thirteen requested improvements, implementation order, ownership
