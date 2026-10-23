@@ -250,6 +250,24 @@ mcid_check(mp_managed_customer_identity_validate_response($rawReceipt, 200, $raw
     ) === 'invalid_response'
     && mp_managed_customer_identity_validate_response($rawReceipt, 202, $rawEvent, $event) === 'http_202',
     'only HTTP 200 with the exact deterministic receipt acknowledges delivery');
+// A60 compatibility: an admitted ID4 event's expected receipt is ID's receipt over the original raw
+// bytes and its normalized object (twelve keys in order, then `admission`), and ID answers schema 4.
+$admittedEvent = mp_managed_customer_identity_v2_payload($validCustomer, 1, '8 West Lifestyle', 'active',
+    '8-west-lifestyle', 'frank@go8west.com', null, 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 1609459200, '8west', 'created');
+$rawAdmitted = mp_managed_customer_identity_payload_json($admittedEvent);
+$idNormalized = [];
+foreach (MP_MANAGED_CUSTOMER_IDENTITY_V2_KEYS as $key) $idNormalized[$key] = $admittedEvent[$key];
+$idNormalized['admission'] = 'created';
+$idReceiptId = hash('sha256', "8west-id-milepost-customer-receipt-v1\n" . hash('sha256', $rawAdmitted) . "\n"
+    . json_encode($idNormalized, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
+$admittedReceipt = array_replace($receipt, ['schema_version' => 4, 'receipt_id' => $idReceiptId]);
+mcid_check(mp_managed_customer_identity_expected_receipt_id($rawAdmitted, $admittedEvent) === $idReceiptId
+    && $idReceiptId !== $receipt['receipt_id']
+    && mp_managed_customer_identity_validate_response(json_encode($admittedReceipt, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR),
+        200, $rawAdmitted, $admittedEvent) === null
+    && mp_managed_customer_identity_validate_response(json_encode(array_replace($admittedReceipt, ['schema_version' => 2]),
+        JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR), 200, $rawAdmitted, $admittedEvent) === 'invalid_response',
+    'an admitted ID4 event expects ID\'s exact receipt over its original bytes with admission last');
 mcid_check(mp_managed_customer_identity_failure_terminal('http_409')
     && mp_managed_customer_identity_failure_terminal('http_400')
     && !mp_managed_customer_identity_failure_terminal('http_401')
@@ -314,9 +332,10 @@ $dispatch = static function (int $tenantId, callable $sender) use ($pdo): array 
 };
 $successSender = static function (string $rawBody, ?string &$error, ?int &$httpStatus): bool {
     $decoded = json_decode($rawBody, true, 8, JSON_THROW_ON_ERROR);
+    // A174: like ID, acknowledge the actual frozen wire schema (2, or 4 for an admitted event).
     $response = [
         'ok'=>true,
-        'schema_version'=>2,
+        'schema_version'=>$decoded['schema_version'],
         'provider_tenant_slug'=>$decoded['provider_tenant_slug'],
         'customer_id'=>$decoded['customer_id'],
         'source_version'=>$decoded['source_version'],
@@ -504,6 +523,81 @@ $driftAttempts = (int)$pdo->query(
 )->fetchColumn();
 mcid_check($driftRefused && $driftSends === 0 && $driftAttempts === 0,
     'binding drift fails before network and consumes no retry attempt');
+
+// Durable admission on the ID v2 channel. A legacy customer is removed before the artifact exists.
+$legacyIdentity = $write(1, static fn(PDO $tx): array => mp_managed_customer_identity_create_client(
+    $tx, 1, 'Legacy Identity Restore', 'legacy-identity-restore', 'legacy@example.test', null, '', true));
+mcid_check(($legacyIdentity['admitted'] ?? null) === false
+    && tenant_scope(1, static fn(): bool => mp_managed_customer_identity_admission_available($pdo)) === false,
+    'before the artifact a canonical create reports itself unadmitted');
+$write(1, static fn(PDO $tx): array => mp_managed_customer_identity_delete_client($tx, 1, (int)$legacyIdentity['client_id']));
+$pdo->exec("UPDATE managed_customer_identity_outbox SET delivered_at='2026-10-09 00:00:00', http_status=200
+    WHERE source_version=1 AND suite_customer_id=" . $pdo->quote((string)$legacyIdentity['customer_id']));
+$pdo->exec('ALTER TABLE managed_customer_outbox ADD COLUMN admission TEXT NULL');
+$pdo->exec('ALTER TABLE managed_customer_identity_outbox ADD COLUMN admission TEXT NULL');
+$CONFIG['managed_customer_identity_dispatch']['tenant_wide_slugs'] = [];
+$admittedSent = [];
+$admittedSender = static function (string $rawBody, ?string &$error, ?int &$httpStatus) use (
+    &$admittedSent, $successSender
+): bool {
+    $admittedSent[] = json_decode($rawBody, true, 8, JSON_THROW_ON_ERROR);
+    return $successSender($rawBody, $error, $httpStatus);
+};
+$attemptsBefore = (int)$pdo->query('SELECT SUM(attempts) FROM managed_customer_identity_outbox')->fetchColumn();
+mcid_check($dispatch(1, $admittedSender) === ['due'=>0,'sent'=>0,'failed'=>0,'dead'=>0] && $admittedSent === []
+    && (int)$pdo->query('SELECT SUM(attempts) FROM managed_customer_identity_outbox')->fetchColumn() === $attemptsBefore,
+    'all-NULL identity history admits zero old rows once tenant-wide delivery is off');
+$admittedIdentity = $write(1, static fn(PDO $tx): array => mp_managed_customer_identity_create_client(
+    $tx, 1, 'Admitted Identity', 'admitted-identity', 'admitted@example.test', null, '', true));
+$write(1, static fn(PDO $tx): array => mp_managed_customer_identity_rename_client(
+    $tx, 1, (int)$admittedIdentity['client_id'], 'Admitted Identity', 1, 'Admitted Identity Renamed'));
+$write(1, static fn(PDO $tx): array => mp_managed_customer_identity_delete_client($tx, 1, (int)$admittedIdentity['client_id']));
+$identityMarkers = static fn(string $table, string $customer): array => $pdo->query('SELECT admission FROM ' . $table
+    . ' WHERE suite_customer_id=' . $pdo->quote($customer) . ' ORDER BY source_version')->fetchAll(PDO::FETCH_COLUMN);
+$admittedTicks = [];
+for ($tick = 0; $tick < 4; $tick++) $admittedTicks[] = $dispatch(1, $admittedSender);
+mcid_check(($admittedIdentity['admitted'] ?? null) === true
+    && $identityMarkers('managed_customer_outbox', (string)$admittedIdentity['customer_id']) === ['created', null, null]
+    && $identityMarkers('managed_customer_identity_outbox', (string)$admittedIdentity['customer_id']) === ['created', null, null]
+    && array_column($admittedTicks, 'sent') === [1, 1, 1, 0]
+    && array_column($admittedSent, 'source_version') === [1, 2, 3]
+    && array_column($admittedSent, 'status') === ['active', 'active', 'inactive'],
+    'a created pair routes the identity create, rename and later inactive event in order after deletion');
+$admittedSent = [];
+$restoredIdentity = $write(1, static fn(PDO $tx): array => mp_managed_customer_identity_restore_client(
+    $tx, 1, (string)$legacyIdentity['customer_id'], 'Legacy Identity Restore', 2, 'legacy-identity-restore', true));
+$identityHeld = $dispatch(1, $admittedSender);
+mcid_check(($restoredIdentity['admitted'] ?? null) === true && $restoredIdentity['outcome'] === 'created'
+    && $identityMarkers('managed_customer_identity_outbox', (string)$legacyIdentity['customer_id']) === [null, null, 'restored']
+    && $identityMarkers('managed_customer_outbox', (string)$legacyIdentity['customer_id']) === [null, null, 'restored']
+    && $identityHeld === ['due'=>0,'sent'=>0,'failed'=>0,'dead'=>0] && $admittedSent === [],
+    'a paired restored v3 never admits the old identity v2 and waits behind it');
+$restoreReplayIdentity = $write(1, static fn(PDO $tx): array => mp_managed_customer_identity_restore_client(
+    $tx, 1, (string)$legacyIdentity['customer_id'], 'Legacy Identity Restore', 2, 'legacy-identity-restore', true));
+$pdo->exec("UPDATE managed_customer_identity_outbox SET delivered_at='2026-10-23 00:00:00', http_status=200
+    WHERE source_version=2 AND suite_customer_id=" . $pdo->quote((string)$legacyIdentity['customer_id']));
+$identityFollows = $dispatch(1, $admittedSender);
+mcid_check($restoreReplayIdentity['outcome'] === 'existing' && $restoreReplayIdentity['admitted'] === true
+    && $identityFollows === ['due'=>1,'sent'=>1,'failed'=>0,'dead'=>0]
+    && array_column($admittedSent, 'source_version') === [3],
+    'replay reports the stored pair, and the restored v3 follows its delivered original v2');
+$forgedIdentity = $write(1, static fn(PDO $tx): array => mp_managed_customer_identity_create_client(
+    $tx, 1, 'Forged Identity', 'forged-identity', 'forged@example.test', null));
+$write(1, static fn(PDO $tx): array => mp_managed_customer_identity_rename_client(
+    $tx, 1, (int)$forgedIdentity['client_id'], 'Forged Identity', 1, 'Forged Identity Renamed'));
+$pdo->exec("UPDATE managed_customer_identity_outbox SET delivered_at='2026-10-23 00:00:00', http_status=200
+    WHERE source_version=1 AND suite_customer_id=" . $pdo->quote((string)$forgedIdentity['customer_id']));
+$pdo->exec("UPDATE managed_customer_identity_outbox SET admission=NULL WHERE suite_customer_id="
+    . $pdo->quote((string)$forgedIdentity['customer_id']));
+$pdo->exec("UPDATE managed_customer_identity_outbox SET admission='restored' WHERE source_version=2 AND suite_customer_id="
+    . $pdo->quote((string)$forgedIdentity['customer_id']));
+$admittedSent = [];
+$forgedIdentityResult = $dispatch(1, $admittedSender);
+mcid_check($forgedIdentityResult === ['due'=>0,'sent'=>0,'failed'=>0,'dead'=>0] && $admittedSent === []
+    && (int)$pdo->query('SELECT attempts FROM managed_customer_identity_outbox WHERE source_version=2 AND suite_customer_id='
+        . $pdo->quote((string)$forgedIdentity['customer_id']))->fetchColumn() === 0,
+    'a forged identity marker is re-proved under the lock and consumes no attempt');
+$CONFIG['managed_customer_identity_dispatch']['tenant_wide_slugs'] = ['8west'];
 
 $source = (string)file_get_contents($repoRoot . '/portal/lib/managed_customer_identity_delivery.php');
 $sample = (string)file_get_contents($repoRoot . '/portal/config/config.sample.php');

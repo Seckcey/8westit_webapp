@@ -34,6 +34,9 @@ deletion. Rename preserves the latest lifecycle state, including the existing CL
 rename seam. Active after inactive needs an explicit exact-current-version request
 and does not bypass downstream human access restoration. An absent client stays
 removed, including when an older accepted receipt says active; it is never recreated.
+Only the separate reviewed `restore` operator can return a removed identity-bound
+customer, by appending one active version under the same UUID. After it commits, this
+page shows the normal projection and its editing continues from that version.
 
 Full intent input includes customer UUID, expected version/name/status, requested
 name/status, original subject comparison and random intent UUID. Derive event ID
@@ -83,6 +86,113 @@ Use the existing admitted registry to corroborate their relation; for known
 No secret, billing function, transport, config change or new mapping is used.
 Missing relation yields null issuer ID/unavailable Coastmark projection. Actual
 canonical admin write authority is independent of that numeric corroboration.
+
+## Client directory (`suite-client-directory-v1`)
+
+The same endpoint and authority also answer one complete roster read. Coastmark
+uses it during a user's normal Clients page load, explicit refresh or return
+from the editor. It is a JSON POST with
+`Authorization: Bearer <original request-current suite JWT>`.
+
+- Request keys, exactly: `contract` = `suite-client-directory-v1`,
+  `action` = `read`, `expected_subject` and `read_nonce` (UUIDv4). There is no
+  provider, tenant or customer selector and no mutable option. The existing
+  duplicate-key, UTF-8 and 8 KiB body limits apply.
+- Authority: the unchanged `mp_customer_metadata_actor` (original subject, session
+  generation and revocation, current active same-tenant admin or technician,
+  Milepost entitlement, admitted provider, configured MFA). `expected_subject` is
+  comparison only. The issuer comes from the existing
+  `mp_customer_metadata_issuer_tenant` relation and must be present.
+- Reply keys, exactly: `ok`, `contract`, `actor_subject`, `provider_tenant_id`,
+  `provider_tenant_slug`, `issuer_suite_tenant_id`, `read_nonce`, `read_at`,
+  `customers`. `read_at` is an integer of Unix UTC seconds.
+- `customers` items, exactly: `customer_id`, `source_version`, `event_id`,
+  `display_name`, `status`, `client_exists`.
+  - Each item is the latest event of that customer's complete contiguous v1..N
+    history, read and validated exactly as the selected-customer read does.
+  - A removed client is a tombstone with `client_exists=false`.
+  - Items are unique and sorted by UUID bytes.
+  - No contact, legal, billing or local numeric client ID is included.
+- One read transaction rechecks the actor, then reads the issuer, the roster and
+  every history.
+- The roster is at most 256 entries, and the reply as served is at most 512 KiB.
+  Overflow, invalid provenance, a missing issuer or any invalid lineage is
+  HTTP 503 `{ok:false, reason:'directory_unavailable'}`. There is never a
+  truncated or partial list, and absence never means deletion.
+- Existing private/no-store headers apply. The `suite-customer-metadata-v1`
+  read, receipt and editor flows are unchanged.
+
+**Roster membership:** a customer is listed only if this tenant has bound it
+through the identity path (`managed_customer_identity_bindings`) and one of these
+holds:
+- it is an **approved legacy business**: a proved entry of the configured snapshot
+  `managed_customer_directory.legacy_admissions` (below);
+- its Safeharbor v1 history carries a valid durable admission marker, written by
+  the canonical identity create (`created` on v1) or the paired same-UUID restore
+  (`restored`). This needs the
+  [admission artifact](MANAGED_CUSTOMER_DIRECTORY.md#admitted-business-provenance);
+  before it, or on history whose markers are all NULL, nothing is admitted this way.
+
+The dispatch `managed_customer_dispatch.customer_ids`, `tenant_slugs` and
+`tenant_wide_slugs` are delivery routing only and never roster membership: a
+bound, listed but retired canary has the same routing as an approved business and
+is still not listed. A tenant-wide route, unbound outbox history (old canaries),
+unadmitted history, the master UUID, the reserved reclaim client and an unadmitted
+or suspended provider are never listed. A reclaim row, an invalid row or an invalid
+marker makes the whole read unavailable.
+
+**Approved legacy snapshot** (source candidate; the real entries are a protected
+owner install, never typed by hand). The block is
+`managed_customer_directory.legacy_admissions = {contract:
+'milepost-legacy-business-admissions-v1', entries: [...]}`. Each entry has exactly
+eight keys:
+- `tenant_id`, the actual Milepost tenant id;
+- `provider_tenant_slug`;
+- `issuer_suite_tenant_id`, the validated 8 West ID issuer;
+- `customer_id`;
+- `identity_tenant_slug`, the permanent identity binding;
+- `initial_event_id`;
+- `initial_payload_sha256`;
+- `initial_identity_payload_sha256`.
+
+The two digests are SHA-256 of the ORIGINAL stored v1 `payload_json` bytes on the
+Safeharbor and 8 West ID channels, never of re-encoded JSON. `config.sample.php`
+ships the block with no entries.
+- **Absent or empty block.** No legacy business is listed. Markers still apply.
+- **Whole-snapshot refusal.** These make every directory read
+  `directory_unavailable`: a malformed wrapper or entry, a wrong contract, extra
+  or missing keys, non-canonical types, uppercase or invalid UUIDs or digests, the
+  master UUID, or a duplicate customer, birth event or identity slug. So does a
+  tenant named with two provider tuples, or a slug named under two tenants.
+- **Current-provider proof.** Inside the read snapshot, every entry naming the
+  reader's tenant id or slug is proved, even one the binding scan would miss:
+  - the tenant id, slug and issuer match the actor and the validated issuer
+    relation;
+  - its permanent binding exists with that slug;
+  - both channels' v1 rows are the same active `initial_event_id`, and their raw
+    bytes hash to the pinned digests.
+
+  Any failure is `directory_unavailable`, never an omission or a guess.
+- **Later history.** Name, status, existence and version still come only from the
+  complete contiguous history. A legacy business keeps its membership through
+  rename, inactive, deletion, restore and later genuine markers, and needs no
+  current `clients` row. No timestamp-order read guard is added.
+- **Real stored rows (A112).** The owner executed the existing identity-lifecycle
+  MySQL fixture at `0e5ae2e`: all 52 checks passed on MySQL 8.0.46. It invokes the
+  actual membership/provenance helper over synthetic stored rows on both channels. It covers:
+  - the approved legacy business, versus a bound, dispatch-listed retired canary that
+    stays out;
+  - both raw birth digests;
+  - a configured unbound or wholly absent target;
+  - a wrong birth event, issuer, provider or slug;
+  - continuity after physical deletion;
+  - no dispatch route arising from membership.
+
+  The wholly absent target also lacks its binding; a missing birth with an intact
+  binding is not independently isolated. This is SQL/helper evidence, separate from
+  an authenticated HTTP directory read.
+- **Scope.** The snapshot is roster metadata only. It never changes delivery,
+  dispatch allowlists, markers or history.
 
 ## Delivery evidence
 

@@ -289,6 +289,164 @@ mcil_check($unboundRename['renamed'] === true && $unboundDelete['ok'] === true
         . $pdo->quote($unboundCustomerId))->fetchColumn() === 0,
     'unbound customers keep their existing create, rename, and delete behavior in any tenant');
 
+// Same-UUID restore of the removed bound customer above (v1 active, v2 rename, v3 inactive).
+$historyRows = static fn(string $table): array => $pdo->query("SELECT * FROM $table WHERE suite_customer_id="
+    . $pdo->quote($customerId) . ' ORDER BY source_version')->fetchAll();
+$retainedV1 = $historyRows('managed_customer_outbox');
+$retainedV2 = $historyRows('managed_customer_identity_outbox');
+$restore = static fn(string $name, int $version, string $slug, bool $apply): array => $write(1,
+    static fn(PDO $transactionPdo): array => mp_managed_customer_identity_restore_client(
+        $transactionPdo, 1, $customerId, $name, $version, $slug, $apply
+    ));
+$beforeRestorePlan = $counts();
+$restorePlan = $restore('8 West Lifestyle Test', 3, '8-west-lifestyle', false);
+mcil_check($restorePlan['outcome'] === 'eligible' && $restorePlan['source_version'] === 4
+    && $restorePlan['identity_schema_version'] === 2 && $restorePlan['identity_outbox_id'] === 0
+    && !array_key_exists('events', $restorePlan)
+    && preg_match('/^[0-9a-f]{64}$/D', $restorePlan['history_sha256']) === 1
+    && preg_match('/^[0-9a-f]{64}$/D', $restorePlan['identity_history_sha256']) === 1
+    && $counts() === $beforeRestorePlan,
+    'bound restore plan proves locked v1/v2 history and binding with no write');
+$restoreRefusals = [
+    ['8 West Lifestyle Test', 2, '8-west-lifestyle'],
+    ['8 West Lifestyle', 3, '8-west-lifestyle'],
+    ['8 West Lifestyle Test', 3, 'another-slug'],
+];
+$allRefused = true;
+foreach ($restoreRefusals as [$refusedName, $refusedVersion, $refusedSlug]) {
+    try {
+        $restore($refusedName, $refusedVersion, $refusedSlug, true);
+        $allRefused = false;
+    } catch (TenantLifecycleInvalid $e) {}
+}
+mcil_check($allRefused && $counts() === $beforeRestorePlan,
+    'bound restore refuses a stale version, changed name, or a different permanent slug');
+$retainedInactiveAt = strtotime((string)json_decode((string)$retainedV1[2]['payload_json'], true)['occurred_at']);
+$rolledBackRefused = 0;
+foreach ([false, true] as $rolledBackApply) {
+    try {
+        $write(1, static fn(PDO $transactionPdo): array => mp_managed_customer_identity_restore_client(
+            $transactionPdo, 1, $customerId, '8 West Lifestyle Test', 3, '8-west-lifestyle', $rolledBackApply,
+            $retainedInactiveAt - 3600
+        ));
+    } catch (TenantLifecycleInvalid $e) { $rolledBackRefused++; }
+}
+mcil_check($rolledBackRefused === 2 && $counts() === $beforeRestorePlan
+    && $historyRows('managed_customer_outbox') === $retainedV1
+    && $historyRows('managed_customer_identity_outbox') === $retainedV2,
+    'a rolled-back clock refuses the bound restore on both channels before any write');
+
+$pdo->exec("CREATE TRIGGER reject_restore_identity BEFORE INSERT ON managed_customer_identity_outbox
+    WHEN NEW.source_version=4 BEGIN SELECT RAISE(ABORT,'test refusal'); END");
+$restoreRolledBack = false;
+try { $restore('8 West Lifestyle Test', 3, '8-west-lifestyle', true); } catch (Throwable $e) { $restoreRolledBack = true; }
+mcil_check($restoreRolledBack && $counts() === $beforeRestorePlan
+    && $historyRows('managed_customer_outbox') === $retainedV1
+    && (int)$pdo->query('SELECT COUNT(*) FROM clients WHERE suite_customer_id=' . $pdo->quote($customerId))->fetchColumn() === 0,
+    'a refused ID mirror rolls back the restored client and its Safeharbor active event together');
+$pdo->exec('DROP TRIGGER reject_restore_identity');
+
+$restored = $restore('8 West Lifestyle Test', 3, '8-west-lifestyle', true);
+$restoredV1 = $historyRows('managed_customer_outbox');
+$restoredV2 = $historyRows('managed_customer_identity_outbox');
+$restoredV1Event = json_decode((string)$restoredV1[3]['payload_json'], true);
+$restoredV2Event = json_decode((string)$restoredV2[3]['payload_json'], true);
+$restoredClient = $pdo->query('SELECT * FROM clients WHERE suite_customer_id=' . $pdo->quote($customerId))->fetch();
+mcil_check($restored['outcome'] === 'created' && $restored['source_version'] === 4
+    && is_array($restoredClient) && (int)$restoredClient['id'] === $restored['client_id']
+    && (int)$restoredClient['id'] !== $clientId && $restoredClient['name'] === '8 West Lifestyle Test'
+    && (int)$restoredClient['suite_customer_version'] === 4
+    && array_slice($restoredV1, 0, 3) === $retainedV1 && array_slice($restoredV2, 0, 3) === $retainedV2
+    && $restoredV1Event['event_id'] === $restored['event_id'] && $restoredV2Event['event_id'] === $restored['event_id']
+    && $restoredV1Event['status'] === 'active' && $restoredV2Event['status'] === 'active'
+    && $restoredV1Event['occurred_at'] === $restoredV2Event['occurred_at']
+    && $restoredV2Event['schema_version'] === 2 && $restoredV2Event['identity_tenant_slug'] === '8-west-lifestyle'
+    && $restoredV2Event['weekly_report_email'] === 'reports@example.com'
+    && (int)$restored['identity_outbox_id'] === (int)$restoredV2[3]['id']
+    && (int)$pdo->query('SELECT COUNT(*) FROM managed_customer_identity_bindings WHERE suite_customer_id='
+        . $pdo->quote($customerId))->fetchColumn() === 1
+    && (int)$pdo->query('SELECT COUNT(*) FROM enrollment_keys WHERE client_id=' . (int)$restoredClient['id'])->fetchColumn() === 0,
+    'bound restore appends the same-event active v4 on both channels with frozen facts and no revived keys');
+mcil_check(strcmp((string)$restoredV1Event['occurred_at'],
+        (string)json_decode((string)$retainedV1[2]['payload_json'], true)['occurred_at']) >= 0,
+    'the restored v4 occurrence does not precede the retained inactive v3');
+$beforeRestoreReplay = serialize([$pdo->query('SELECT * FROM clients ORDER BY id')->fetchAll(),
+    $historyRows('managed_customer_outbox'), $historyRows('managed_customer_identity_outbox')]);
+$restoreReplay = $restore('8 West Lifestyle Test', 3, '8-west-lifestyle', true);
+mcil_check($restoreReplay['outcome'] === 'existing' && $restoreReplay['event_id'] === $restored['event_id']
+    && $restoreReplay['client_id'] === $restored['client_id']
+    && $restoreReplay['identity_outbox_id'] === $restored['identity_outbox_id']
+    && $restoreReplay['history_sha256'] === $restored['history_sha256']
+    && $restoreReplay['identity_history_sha256'] === $restored['identity_history_sha256']
+    && serialize([$pdo->query('SELECT * FROM clients ORDER BY id')->fetchAll(),
+        $historyRows('managed_customer_outbox'), $historyRows('managed_customer_identity_outbox')]) === $beforeRestoreReplay,
+    'an exact bound restore retry returns the same version, event and ID outbox row without writing');
+$afterRestoreRename = $write(1, static fn(PDO $transactionPdo): array => mp_managed_customer_identity_rename_client(
+    $transactionPdo, 1, (int)$restored['client_id'], '8 West Lifestyle Test', 4, '8 West Lifestyle'
+));
+mcil_check($afterRestoreRename['source_version'] === 5
+    && count($historyRows('managed_customer_outbox')) === 5 && count($historyRows('managed_customer_identity_outbox')) === 5,
+    'a restored customer continues with ordinary contiguous bound lifecycle events');
+
+$unboundRemovedId = $write(1, static fn(PDO $transactionPdo): int => mp_managed_customer_create_client(
+    $transactionPdo, 1, 'Unbound Removed'
+));
+$unboundRemovedCustomer = (string)$pdo->query("SELECT suite_customer_id FROM clients WHERE id=$unboundRemovedId")->fetchColumn();
+$write(1, static fn(PDO $transactionPdo): array => mp_managed_customer_delete_client($transactionPdo, 1, $unboundRemovedId));
+$beforeUnboundRestore = $counts();
+$unboundRefused = false;
+try {
+    $write(1, static fn(PDO $transactionPdo): array => mp_managed_customer_identity_restore_client(
+        $transactionPdo, 1, $unboundRemovedCustomer, 'Unbound Removed', 2, 'unbound-removed', true
+    ));
+} catch (TenantLifecycleInvalid $e) { $unboundRefused = true; }
+mcil_check($unboundRefused && $counts() === $beforeUnboundRestore,
+    'identity restore refuses a customer without its permanent binding instead of adopting one');
+
+// Paired admission: one restore transaction writes both markers or neither, and a retry converges.
+$pairedSource = $write(1, static fn(PDO $tx): array => mp_managed_customer_identity_create_client(
+    $tx, 1, 'Paired Restore', 'paired-restore', 'paired@example.com', null));
+$write(1, static fn(PDO $tx): array => mp_managed_customer_identity_delete_client($tx, 1, (int)$pairedSource['client_id']));
+$pdo->exec('ALTER TABLE managed_customer_outbox ADD COLUMN admission TEXT NULL');
+$partialSchemaRefused = false;
+try {
+    $write(1, static fn(PDO $tx): array => mp_managed_customer_identity_restore_client(
+        $tx, 1, (string)$pairedSource['customer_id'], 'Paired Restore', 2, 'paired-restore', false));
+} catch (TenantLifecycleInvalid $e) { $partialSchemaRefused = str_contains($e->getMessage(), 'partial'); }
+$pdo->exec('ALTER TABLE managed_customer_identity_outbox ADD COLUMN admission TEXT NULL');
+$pairedPlan = $write(1, static fn(PDO $tx): array => mp_managed_customer_identity_restore_client(
+    $tx, 1, (string)$pairedSource['customer_id'], 'Paired Restore', 2, 'paired-restore', false));
+$beforePaired = $counts();
+$pdo->exec("CREATE TRIGGER reject_paired_identity BEFORE INSERT ON managed_customer_identity_outbox
+    WHEN NEW.admission = 'restored' BEGIN SELECT RAISE(ABORT,'fixture refusal'); END");
+$pairedRolledBack = false;
+try {
+    $write(1, static fn(PDO $tx): array => mp_managed_customer_identity_restore_client(
+        $tx, 1, (string)$pairedSource['customer_id'], 'Paired Restore', 2, 'paired-restore', true));
+} catch (Throwable $e) { $pairedRolledBack = true; }
+$afterRollback = $counts();
+$pdo->exec('DROP TRIGGER reject_paired_identity');
+$pairedRestored = $write(1, static fn(PDO $tx): array => mp_managed_customer_identity_restore_client(
+    $tx, 1, (string)$pairedSource['customer_id'], 'Paired Restore', 2, 'paired-restore', true));
+$pairedMarkers = static fn(string $table): array => $pdo->query('SELECT admission FROM ' . $table . ' WHERE suite_customer_id='
+    . $pdo->quote((string)$pairedSource['customer_id']) . ' ORDER BY source_version')->fetchAll(PDO::FETCH_COLUMN);
+mcil_check($partialSchemaRefused && $pairedPlan['outcome'] === 'eligible' && $pairedPlan['admits_on_apply'] === true
+    && $pairedPlan['admitted'] === false && $pairedRolledBack && $afterRollback === $beforePaired
+    && $pairedRestored['outcome'] === 'created' && $pairedRestored['admitted'] === true
+    && $pairedMarkers('managed_customer_outbox') === [null, null, 'restored']
+    && $pairedMarkers('managed_customer_identity_outbox') === [null, null, 'restored'],
+    'a partial schema refuses; a refused ID mirror rolls the v1 marker back with it; the retry writes both markers');
+// A60: the admitted restore freezes SH2 and ID4 bodies whose `admission` equals the stored marker.
+$pairedBodies = array_map(static fn(string $table): array => json_decode((string)$pdo->query('SELECT payload_json FROM ' . $table
+    . ' WHERE source_version=3 AND suite_customer_id=' . $pdo->quote((string)$pairedSource['customer_id']))->fetchColumn(),
+    true, 16, JSON_THROW_ON_ERROR), ['managed_customer_outbox', 'managed_customer_identity_outbox']);
+mcil_check($pairedPlan['identity_schema_version'] === 4 && $pairedRestored['identity_schema_version'] === 4
+    && $pairedBodies[0]['schema_version'] === 2 && array_key_last($pairedBodies[0]) === 'admission'
+    && $pairedBodies[0]['admission'] === 'restored'
+    && $pairedBodies[1]['schema_version'] === 4 && array_key_last($pairedBodies[1]) === 'admission'
+    && $pairedBodies[1]['admission'] === 'restored',
+    'the admitted restore freezes SH2 and ID4 wires carrying the restored marker');
+
 mcil_check(tenant_bound() === null, 'every lifecycle success and refusal clears the structural tenant scope');
 
 echo "\n$passes passed, $failures failed\n";
