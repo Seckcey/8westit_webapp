@@ -321,6 +321,20 @@ foreach ($restoreRefusals as [$refusedName, $refusedVersion, $refusedSlug]) {
 }
 mcil_check($allRefused && $counts() === $beforeRestorePlan,
     'bound restore refuses a stale version, changed name, or a different permanent slug');
+$retainedInactiveAt = strtotime((string)json_decode((string)$retainedV1[2]['payload_json'], true)['occurred_at']);
+$rolledBackRefused = 0;
+foreach ([false, true] as $rolledBackApply) {
+    try {
+        $write(1, static fn(PDO $transactionPdo): array => mp_managed_customer_identity_restore_client(
+            $transactionPdo, 1, $customerId, '8 West Lifestyle Test', 3, '8-west-lifestyle', $rolledBackApply,
+            $retainedInactiveAt - 3600
+        ));
+    } catch (TenantLifecycleInvalid $e) { $rolledBackRefused++; }
+}
+mcil_check($rolledBackRefused === 2 && $counts() === $beforeRestorePlan
+    && $historyRows('managed_customer_outbox') === $retainedV1
+    && $historyRows('managed_customer_identity_outbox') === $retainedV2,
+    'a rolled-back clock refuses the bound restore on both channels before any write');
 
 $pdo->exec("CREATE TRIGGER reject_restore_identity BEFORE INSERT ON managed_customer_identity_outbox
     WHEN NEW.source_version=4 BEGIN SELECT RAISE(ABORT,'test refusal'); END");
@@ -353,6 +367,9 @@ mcil_check($restored['outcome'] === 'created' && $restored['source_version'] ===
         . $pdo->quote($customerId))->fetchColumn() === 1
     && (int)$pdo->query('SELECT COUNT(*) FROM enrollment_keys WHERE client_id=' . (int)$restoredClient['id'])->fetchColumn() === 0,
     'bound restore appends the same-event active v4 on both channels with frozen facts and no revived keys');
+mcil_check(strcmp((string)$restoredV1Event['occurred_at'],
+        (string)json_decode((string)$retainedV1[2]['payload_json'], true)['occurred_at']) >= 0,
+    'the restored v4 occurrence does not precede the retained inactive v3');
 $beforeRestoreReplay = serialize([$pdo->query('SELECT * FROM clients ORDER BY id')->fetchAll(),
     $historyRows('managed_customer_outbox'), $historyRows('managed_customer_identity_outbox')]);
 $restoreReplay = $restore('8 West Lifestyle Test', 3, '8-west-lifestyle', true);

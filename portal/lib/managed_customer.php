@@ -764,6 +764,10 @@ function mp_managed_customer_history_sha256(array $rows): string
  * restored client starts without notes, enrollment keys or devices. After commit, an exact retry
  * returns the same restored version and event instead of emitting another.
  *
+ * Retained occurrence times must never go backwards, and the new active version's occurrence
+ * ($occurredAt, default now) must not precede the latest retained one. Either violation refuses
+ * before any write; retained history is neither rewritten nor hidden.
+ *
  * @return array{outcome:string,client_id:int,customer_id:string,inactive_version:int,source_version:int,
  *   event_id:?string,display_name:string,history_sha256:string,events:list<array<string,mixed>>}
  */
@@ -774,7 +778,8 @@ function mp_managed_customer_restore_locked(
     string $customerId,
     string $expectedDisplayName,
     int $expectedInactiveVersion,
-    bool $apply
+    bool $apply,
+    ?int $occurredAt = null
 ): array {
     if (!$pdo->inTransaction() || tenant_require() !== $tenantId
         || !mp_managed_customer_uuidv4_valid($customerId)
@@ -796,14 +801,17 @@ function mp_managed_customer_restore_locked(
     $history->execute([$tenantId, $customerId]);
     $rows = $history->fetchAll();
     $events = [];
+    $lastOccurredAt = null;
     foreach ($rows as $index => $row) {
         if (!is_array($row) || (int)($row['source_version'] ?? 0) !== $index + 1) {
             throw new TenantLifecycleInvalid('managed customer restore history is out of order');
         }
         $event = mp_managed_customer_event_from_outbox_row($row, $tenantId, $tenantSlug);
-        if ($event['customer_id'] !== $customerId || ($index === 0 && $event['status'] !== 'active')) {
+        if ($event['customer_id'] !== $customerId || ($index === 0 && $event['status'] !== 'active')
+            || ($lastOccurredAt !== null && strcmp((string)$event['occurred_at'], $lastOccurredAt) < 0)) {
             throw new TenantLifecycleInvalid('managed customer restore history is inconsistent');
         }
+        $lastOccurredAt = (string)$event['occurred_at'];
         $events[] = $event;
     }
     $restoredVersion = $expectedInactiveVersion + 1;
@@ -852,11 +860,17 @@ function mp_managed_customer_restore_locked(
     if ((int)$name->fetchColumn() !== 0) {
         throw new TenantLifecycleInvalid('managed customer restore name is already in use');
     }
+    // A rolled-back clock or a future-skewed retained event would otherwise freeze v(N+1) before vN.
+    $occurredAt ??= time();
+    if (strcmp(gmdate('Y-m-d\TH:i:s\Z', $occurredAt), (string)$lastOccurredAt) < 0) {
+        throw new TenantLifecycleInvalid('managed customer restore occurrence precedes its retained history');
+    }
     if (!$apply) return ['outcome' => 'eligible'] + $result;
 
     // Payload validation happens before either INSERT so malformed input cannot leave a local-only row.
     $eventId = mp_managed_customer_uuidv4();
-    mp_managed_customer_payload($tenantSlug, $customerId, $restoredVersion, $expectedDisplayName, 'active', $eventId);
+    mp_managed_customer_payload($tenantSlug, $customerId, $restoredVersion, $expectedDisplayName, 'active', $eventId,
+        $occurredAt);
     tenant_query(
         $pdo,
         'INSERT INTO clients
@@ -875,7 +889,7 @@ function mp_managed_customer_restore_locked(
         $restoredVersion,
         $expectedDisplayName,
         'active',
-        null,
+        $occurredAt,
         $eventId
     );
     $events[] = mp_managed_customer_event_from_outbox_row(

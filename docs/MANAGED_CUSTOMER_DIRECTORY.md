@@ -259,6 +259,15 @@ never rewritten. A repeated confirmed apply returns the same version, event and 
 `restored=false`. Delivery of the old `inactive` event and the new `active` one stays under each
 channel's existing dispatch policy: the restore adds no route.
 
+Occurrence order is proved before any write, in plan and in apply:
+- the retained history's `occurred_at` values must never go backwards;
+- the new `active` version's occurrence (now) must not precede the latest retained event.
+
+A rolled-back server clock, or a retained inactive event stamped up to five minutes ahead, therefore
+refuses the restore instead of freezing an active version that sorts before it (which every consumer's
+full-history check would reject). Nothing old is rewritten to make the times fit; retry once the
+clock has passed the retained event. Equal seconds are in order.
+
 ```bash
 sudo -u www-data php portal/cron/managed_customer_operator.php restore \
   --tenant=8west --customer-id=01234567-89ab-4def-8abc-0123456789ab \

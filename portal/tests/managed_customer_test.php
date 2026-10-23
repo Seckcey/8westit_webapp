@@ -805,9 +805,9 @@ $pdo->exec("UPDATE managed_customer_outbox SET delivered_at='2026-10-09 00:00:00
 $restoreRows = static fn(): array => $pdo->query('SELECT * FROM managed_customer_outbox WHERE suite_customer_id='
     . $pdo->quote($restoreCustomerId) . ' ORDER BY source_version')->fetchAll();
 $retainedRows = $restoreRows();
-$restoreCall = fn(string $name, int $version, bool $apply): array => mp_active_tenant_write($pdo, 1,
+$restoreCall = fn(string $name, int $version, bool $apply, ?int $occurredAt = null): array => mp_active_tenant_write($pdo, 1,
     fn(PDO $transactionPdo): array => mp_managed_customer_restore_locked(
-        $transactionPdo, 1, '8west', $restoreCustomerId, $name, $version, $apply
+        $transactionPdo, 1, '8west', $restoreCustomerId, $name, $version, $apply, $occurredAt
     ));
 $restorePlan = $restoreCall('Restored Customer', 2, false);
 check($restorePlan['outcome'] === 'eligible' && $restorePlan['source_version'] === 3
@@ -832,6 +832,36 @@ check(throws(fn() => $restoreCall('Restored Customer', 2, true), TenantLifecycle
 mp_active_tenant_write($pdo, 1, fn(PDO $transactionPdo): array => mp_managed_customer_rename_client(
     $transactionPdo, 1, $neighborId, 'Restored Customer', 1, 'Restored Customer Neighbor'
 ));
+// Occurrence order: the retained chain never regresses and v3 never precedes the retained v2.
+$retainedTimes = array_map(static fn(array $row): string => json_decode((string)$row['payload_json'], true)['occurred_at'], $retainedRows);
+$v2At = strtotime($retainedTimes[1]);
+$v2Id = (int)$retainedRows[1]['id'];
+$v2Payload = (string)$retainedRows[1]['payload_json'];
+$setV2At = static function (int $at) use ($pdo, $v2Id, $v2Payload, $retainedTimes): void {
+    $pdo->prepare('UPDATE managed_customer_outbox SET payload_json = ? WHERE id = ?')
+        ->execute([str_replace('"occurred_at":"' . $retainedTimes[1] . '"', '"occurred_at":"' . gmdate('Y-m-d\TH:i:s\Z', $at) . '"', $v2Payload), $v2Id]);
+};
+$noRestoreWrite = static fn(): bool => (int)$pdo->query('SELECT COUNT(*) FROM clients WHERE suite_customer_id='
+    . $pdo->quote($restoreCustomerId))->fetchColumn() === 0
+    && count($restoreRows()) === 2;
+check(strcmp($retainedTimes[0], $retainedTimes[1]) <= 0
+    && throws(fn() => $restoreCall('Restored Customer', 2, true, $v2At - 3600), TenantLifecycleInvalid::class)
+    && throws(fn() => $restoreCall('Restored Customer', 2, false, $v2At - 1), TenantLifecycleInvalid::class)
+    && $noRestoreWrite() && $restoreRows() === $retainedRows,
+    'a rolled-back clock refuses before any restore write, in plan and apply');
+$setV2At(time() + 240);
+check(throws(fn() => $restoreCall('Restored Customer', 2, true), TenantLifecycleInvalid::class)
+    && $noRestoreWrite(),
+    'a future-skewed retained inactive event refuses a restore now, writing nothing');
+$setV2At(strtotime($retainedTimes[0]) - 60);
+check(throws(fn() => $restoreCall('Restored Customer', 2, false), TenantLifecycleInvalid::class)
+    && throws(fn() => $restoreCall('Restored Customer', 2, true), TenantLifecycleInvalid::class)
+    && $noRestoreWrite(),
+    'a retained chain whose inactive v2 precedes v1 is refused as invalid, never hidden');
+$pdo->prepare('UPDATE managed_customer_outbox SET payload_json = ? WHERE id = ?')->execute([$v2Payload, $v2Id]);
+check($restoreRows() === $retainedRows
+    && $restoreCall('Restored Customer', 2, false, $v2At)['outcome'] === 'eligible',
+    'an occurrence equal to the retained v2 second is ordered and eligible');
 $restored = $restoreCall('Restored Customer', 2, true);
 $restoredClient = $pdo->query('SELECT * FROM clients WHERE suite_customer_id=' . $pdo->quote($restoreCustomerId))->fetch();
 $restoredRows = $restoreRows();

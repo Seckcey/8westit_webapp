@@ -1148,6 +1148,8 @@ function mp_managed_customer_identity_delete_client(PDO $pdo, int $tenantId, int
  * matching ID event with the same event id, version and time, or neither. Frozen onboarding facts,
  * earlier events and delivery evidence are never rewritten. After commit, an exact retry returns the
  * same restored version, event and identity outbox row. Caller owns mp_active_tenant_write().
+ * Both channels share one occurrence ($occurredAt, default now), which must not precede the
+ * latest retained event; a regressing retained chain refuses before any write.
  *
  * @return array{outcome:string,client_id:int,customer_id:string,inactive_version:int,source_version:int,
  *   event_id:?string,display_name:string,history_sha256:string,identity_history_sha256:string,
@@ -1160,8 +1162,10 @@ function mp_managed_customer_identity_restore_client(
     string $expectedDisplayName,
     int $expectedInactiveVersion,
     string $identityTenantSlug,
-    bool $apply
+    bool $apply,
+    ?int $occurredAt = null
 ): array {
+    $occurredAt ??= time();
     $tenantSlug = mp_managed_customer_identity_provider_tenant_slug($pdo, $tenantId);
     if (!$pdo->inTransaction() || tenant_require() !== $tenantId
         || !mp_managed_customer_uuidv4_valid($customerId)
@@ -1188,7 +1192,7 @@ function mp_managed_customer_identity_restore_client(
     };
 
     $plan = mp_managed_customer_restore_locked(
-        $pdo, $tenantId, $tenantSlug, $customerId, $expectedDisplayName, $expectedInactiveVersion, false
+        $pdo, $tenantId, $tenantSlug, $customerId, $expectedDisplayName, $expectedInactiveVersion, false, $occurredAt
     );
     $identityRows = mp_managed_customer_identity_upgrade_existing_rows($pdo, $tenantId, $customerId);
     if (count($identityRows) !== count($plan['events'])) {
@@ -1221,7 +1225,7 @@ function mp_managed_customer_identity_restore_client(
     }
 
     $restored = mp_managed_customer_restore_locked(
-        $pdo, $tenantId, $tenantSlug, $customerId, $expectedDisplayName, $expectedInactiveVersion, true
+        $pdo, $tenantId, $tenantSlug, $customerId, $expectedDisplayName, $expectedInactiveVersion, true, $occurredAt
     );
     $restoredEvent = $restored['events'][$expectedInactiveVersion] ?? null;
     if (($restored['outcome'] ?? null) !== 'created' || !is_array($restoredEvent)
