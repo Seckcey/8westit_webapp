@@ -177,15 +177,20 @@ ships the block with no entries.
   complete contiguous history. A legacy business keeps its membership through
   rename, inactive, deletion, restore and later genuine markers, and needs no
   current `clients` row. No timestamp-order read guard is added.
-- **Real stored rows (A112).** The existing identity-lifecycle MySQL fixture runs this
-  helper over real rows on both channels (unverified). It covers:
+- **Real stored rows (A112).** The owner executed the existing identity-lifecycle
+  MySQL fixture at `0e5ae2e`: all 52 checks passed on MySQL 8.0.46. It invokes the
+  actual membership/provenance helper over synthetic stored rows on both channels. It covers:
   - the approved legacy business, versus a bound, dispatch-listed retired canary that
     stays out;
   - both raw birth digests;
-  - a missing binding or v1 row;
+  - a configured unbound or wholly absent target;
   - a wrong birth event, issuer, provider or slug;
   - continuity after physical deletion;
   - no dispatch route arising from membership.
+
+  The wholly absent target also lacks its binding; a missing birth with an intact
+  binding is not independently isolated. This is SQL/helper evidence, separate from
+  an authenticated HTTP directory read.
 - **Scope.** The snapshot is roster metadata only. It never changes delivery,
   dispatch allowlists, markers or history.
 

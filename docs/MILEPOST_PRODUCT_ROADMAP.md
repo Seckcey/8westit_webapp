@@ -51,10 +51,20 @@ route `client.php?provider=<slug>&customer_id=<UUID>` for links from Safeharbor 
 shared name/status labels on Clients. A separately applied admission artifact adds durable per-customer
 admission markers: once it is installed, the canonical identity create and the paired restore admit a
 business from that version forward on both senders and in the client directory. Without it, delivery
-eligibility is unchanged and the existing sender allowlists still decide. No metadata operation (restore,
-create or delivery) has been run and the artifact is not applied; those belong to the release owners'
-reviewed sequence. Details: [managed customer directory](MANAGED_CUSTOMER_DIRECTORY.md),
+eligibility is unchanged and the existing sender allowlists still decide. No production metadata operation
+(restore, create or delivery) has been run and the artifact is not applied; those belong to the release
+owners' reviewed sequence. Details: [managed customer directory](MANAGED_CUSTOMER_DIRECTORY.md),
 [portal-only identity](PORTAL_ONLY_CUSTOMER_IDENTITY.md) and [shared metadata](suite-customer-metadata.md).
+
+[Draft PR #753](https://github.com/Seckcey/8westit_webapp/pull/753) contains this candidate. At source
+`0e5ae2e`, the owner reran 459 focused PHP checks, 61 affected tenancy/approval guard checks, 75 MySQL
+checks (23 core and 52 identity-lifecycle) on MySQL 8.0.46, and three changed-source PHP lints; all
+passed. This retains both the literal-SQL tenancy guard and the identity-library separation check.
+The MySQL proof includes the dedicated restricted non-house sender, real-row legacy-roster provenance,
+admission migration/guard checks and exact restored-chain delivery. The concurrency/commit-fault
+fixtures use synthetic PDO hooks; authenticated directory HTTP, rendered/signed-in and production
+acceptance remain unproven. Hosted CI for the final documentation head and the coordinated production
+application window remain separate gates.
 
 ### October 7 pre-marketing work
 
