@@ -332,9 +332,10 @@ $dispatch = static function (int $tenantId, callable $sender) use ($pdo): array 
 };
 $successSender = static function (string $rawBody, ?string &$error, ?int &$httpStatus): bool {
     $decoded = json_decode($rawBody, true, 8, JSON_THROW_ON_ERROR);
+    // A174: like ID, acknowledge the actual frozen wire schema (2, or 4 for an admitted event).
     $response = [
         'ok'=>true,
-        'schema_version'=>2,
+        'schema_version'=>$decoded['schema_version'],
         'provider_tenant_slug'=>$decoded['provider_tenant_slug'],
         'customer_id'=>$decoded['customer_id'],
         'source_version'=>$decoded['source_version'],
