@@ -43,7 +43,7 @@ evidence. Details:
 [Remote In M2](MACOS_REMOTE_IN_M2.md), [Westy Companion for Mac](MACOS_WESTY_COMPANION.md) and
 [Mac agent operations](MACOS_AGENT_OPERATIONS.md#publishing-a-mac-agent-release).
 
-### Shared client directory and device links — source candidate; not merged, deployed or applied
+### Shared client directory and device links — source only; not deployed or applied
 
 Source for one per-MSP shared client identity adds a same-UUID restore of a removed identity-bound
 customer, an explicit portal-only (no report contact) initial identity create, the provider + UUID device
@@ -56,15 +56,15 @@ eligibility is unchanged and the existing sender allowlists still decide. No pro
 owners' reviewed sequence. Details: [managed customer directory](MANAGED_CUSTOMER_DIRECTORY.md),
 [portal-only identity](PORTAL_ONLY_CUSTOMER_IDENTITY.md) and [shared metadata](suite-customer-metadata.md).
 
-[Draft PR #753](https://github.com/Seckcey/8westit_webapp/pull/753) contains this candidate. At source
+[PR #753](https://github.com/Seckcey/8westit_webapp/pull/753) contains this implementation. At source
 `0e5ae2e`, the owner reran 459 focused PHP checks, 61 affected tenancy/approval guard checks, 75 MySQL
 checks (23 core and 52 identity-lifecycle) on MySQL 8.0.46, and three changed-source PHP lints; all
 passed. This retains both the literal-SQL tenancy guard and the identity-library separation check.
 The MySQL proof includes the dedicated restricted non-house sender, real-row legacy-roster provenance,
 admission migration/guard checks and exact restored-chain delivery. The concurrency/commit-fault
 fixtures use synthetic PDO hooks; authenticated directory HTTP, rendered/signed-in and production
-acceptance remain unproven. Hosted CI for the final documentation head and the coordinated production
-application window remain separate gates.
+acceptance remain unproven. Hosted CI qualifies each final source/documentation head; the coordinated
+production application window remains a separate gate.
 
 ### October 7 pre-marketing work
 
