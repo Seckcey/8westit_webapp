@@ -1,7 +1,10 @@
 # Canonical shared customer metadata
 
-Source candidate; deployment, actual existing bindings and user acceptance
-require separate release-owner evidence.
+Deployed at `caa432e3fc2f798fd028b9af90800ea670c0bded` through PR #753, with the protected admission
+artifact applied. The [current release closeout](MANAGED_CUSTOMER_DIRECTORY.md#current-closeout--2026-10-23)
+records the eight active canonical clients, exact identity/admission proofs, Lifestyle and Valley
+operations, genuine Coastmark directory read and eight Billing-link checks. These scoped results do
+not establish every editing/save, keyboard, provider or customer acceptance path.
 
 `https://support.8westit.com/suite_customer_metadata.php` is the editing flow opened
 from verified Safeharbor/Coastmark clients. GET permits normalized `customer_id`
@@ -141,8 +144,8 @@ unadmitted history, the master UUID, the reserved reclaim client and an unadmitt
 or suspended provider are never listed. A reclaim row, an invalid row or an invalid
 marker makes the whole read unavailable.
 
-**Approved legacy snapshot** (source candidate; the real entries are a protected
-owner install, never typed by hand). The block is
+**Approved legacy snapshot** (installed for the verified house provider with six birth-pinned entries;
+the actual values remain protected server configuration). The block is
 `managed_customer_directory.legacy_admissions = {contract:
 'milepost-legacy-business-admissions-v1', entries: [...]}`. Each entry has exactly
 eight keys:

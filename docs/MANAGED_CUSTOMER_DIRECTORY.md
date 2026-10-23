@@ -1,6 +1,60 @@
 # Managed customer directory producer contract
 
-## Current closeout — 2026-08-31
+## Current closeout — 2026-10-23
+
+The shared directory and device-link source from [PR #753](https://github.com/Seckcey/8westit_webapp/pull/753)
+is deployed at `caa432e3fc2f798fd028b9af90800ea670c0bded`. Its exact-main
+[Milepost CI](https://github.com/Seckcey/8westit_webapp/actions/runs/40002005959) and
+[browser contracts](https://github.com/Seckcey/8westit_webapp/actions/runs/40002005804) passed. The existing
+protected `deploy/deploy.sh --migrate` operation applied
+[`2026-10-24_managed_customer_admission.sql`](../portal/db/migrations/2026-10-24_managed_customer_admission.sql)
+(canonical SHA-256 `809cb41b9f270928ca6465589c0ea9dcbcddd600a2aecaf5c0e38843264e74b4`)
+before publishing the matching source. Independent readback matched all 482 runtime files, all 23
+completed schema fingerprints/counts, the five completed guards and the three untouched legacy guards.
+No existing outbox row was backfilled with an admission marker. The stock file/SQL recovery captures
+were included in Frankie's approved limited exception; file rollback does not undo applied DDL.
+
+The actual `8west` provider and acknowledged issuer relation both resolve to numeric tenant 1. The
+protected six-entry `managed_customer_directory.legacy_admissions` snapshot proves RPM, 8 West Ventures,
+Soft Tissue, Thornton Mortgage, Nexgen Building Group and Tim O'Grady from their original paired birth
+events and digests. The values remain in private server configuration; the sample still ships empty.
+This snapshot controls roster membership only. Both existing dispatch channels remain enabled for the
+approved house-provider routes, their tenant-wide lists are empty, and their pre-existing exact-customer
+lists were preserved. No legacy dispatch entry was added for Lifestyle or Valley.
+
+- **Lifestyle:** the existing restore plan and exact confirmation returned the same UUID
+  `f22fc65c-70ca-439e-b703-f85c82da885d`, permanent slug `8-west-lifestyle`, client 14 and genuine restored
+  v3 event `fc13f524-ea5a-42c3-8ccf-739f12d86b26`. The original v2 was delivered before v3 on each channel
+  using the exact restored-chain operations; all four outcomes were committed, matching HTTP 200
+  receipts. Original v1/v2 history remains. ID's exact lifecycle reconciliation suspended then restored
+  the identity with the expected two session-generation increases; users/invitations were unchanged.
+  Safeharbor's one-client reconciliation recorded identity-only restoration with no portal/report
+  restoration or change to the retained physical surfaces.
+- **Valley Farm Markets:** the portal-only create plan and exact confirmation minted UUID
+  `90f3a2a8-49d7-4120-ba95-727af7e98238`, permanent slug `valley-farm-markets`, client 15 and created v1
+  event `16a7d69e-54be-48e9-8be9-556ed2ae2f2e`. Report and invitation contacts are null; no invitation
+  was requested. The normal admitted functions each delivered its sole eligible birth once with
+  HTTP 200, using the configured transports and the dedicated ID sender connection. These functions
+  accept a limit, not an exact-ID parameter: the operator proved the complete eligible set was only
+  Valley under the retained writer/sender holds before each limit-1 call. The five older pending rows
+  retained identical complete-row fingerprints. The original seven clients, bindings and histories
+  were unchanged, as were the user, device and enrollment-key ID sets.
+
+The production source helpers prove exactly eight active canonical clients, with matching permanent
+identity facts and paired source/admission tuples. The retired canary and master UUID are excluded.
+The retained source qualification receipt `mp-eight-source-directory-qualified.json` has SHA-256
+`d008709f4821dedea8e54f13c4e0576acf3ab3a09f9aacf9735122786f4bafd7`.
+Coastmark's genuine original-user directory read and all eight Billing URLs passed; its nine retained
+records finish eight active, with CM3 inactive and financial history preserved. This verifies the
+scoped operational/customer-link paths, not every editing/save, keyboard, provider or customer
+acceptance path. Non-house sender and commit-fault fixtures remain synthetic evidence.
+
+These deliveries were bounded one-shot operations. Background sender/writer schedule restoration and
+the final coordinated release handoff are separate; this documentation update changes neither.
+
+## Historical closeout — 2026-08-31
+
+The following canary and configuration statements describe that dated release, not the current scope.
 
 The identity-bound customer path is merged, migrated, installed, and proven
 with the permanent 8 West Lifestyle test customer. Milepost delivered the
@@ -12,14 +66,14 @@ financial records or grant customer endpoint control.
 The older v1 tenant-wide production record below remains valid history. Its
 source-only statements about identity v2 are superseded by this closeout.
 
-**Release state (2026-08-27): live for the exact `8west` tenant through PR #410 / production release
+**Historical release state (2026-08-27): live for the exact `8west` tenant through PR #410 / production release
 `bc0110614605f4f615b44d4061147100f0eccf32`.** The original controlled 8 West IT v1 event remains delivered
 exactly once with HTTP 200. The tenant-wide route was then proved without making a fake customer: the supported
 operator froze v2 with the temporary name `8 West IT (sync canary)` and v3 restoring `8 West IT` before any
 network call. Two trapped one-shot worker runs delivered v2 and v3 in order, each HTTP 200 with zero failures;
 a third run found zero due work.
 
-Production now has `enabled=true`, `tenant_slugs=['8west']`, `customer_ids=[]`, and
+At that August 27 checkpoint, production had `enabled=true`, `tenant_slugs=['8west']`, `customer_ids=[]`, and
 `tenant_wide_slugs=['8west']`. Exactly one root-owned one-minute worker entry is installed. Its first scheduled
 run was clean with zero due work. Milepost client 8 and Safeharbor client 13 both finish at source version 3
 with the name `8 West IT`; all three immutable receipts remain. The canary preserved the existing 277 tickets,
@@ -41,9 +95,9 @@ Coastmark remains the only financial source of truth.
 The separate [managed customer identity projection v2](MANAGED_CUSTOMER_IDENTITY_CONTRACT_V2.md)
 includes the transactional producer, two-step admin browser surface, and
 separately gated delivery worker on the protected two-table foundation. It is
-now installed and proved through the Lifestyle canary. Its normal resting state
-remains off with empty allowlists, while the permanent slug/report/invite/role
-facts stay independent of Safeharbor delivery.
+installed and proved through the Lifestyle canary and the current closeout above. The earlier off/empty
+post-canary state is historical; current routing and admission evidence are recorded above. Permanent
+slug/report/invite/role facts stay independent of Safeharbor delivery.
 
 ## Atomic lifecycle
 
@@ -74,7 +128,9 @@ rename emits nothing. Cross-tenant targets,
 the reserved reclaim row/name, malformed identities, stale expectations, and sequence gaps all refuse.
 
 The browser surface and separate `create-identity` operator action are the only ways to create an identity-
-bound customer. Both are hard-limited to the active Milepost tenant slug `8west`; the reviewed facts are only
+bound customer. The verified production rollout here covers the active house provider `8west`; other
+managed-provider admission requirements and synthetic evidence are described in the
+[portal-only extension](PORTAL_ONLY_CUSTOMER_IDENTITY.md). The reviewed facts are only
 display name, permanent ID slug, weekly report address, and an optional separate owner-invite address. The
 browser makes using the report address for the future owner an explicit checkbox and never sends an email.
 Milepost derives the customer UUID,
@@ -167,8 +223,9 @@ arguments, no credential arguments, and returns one bounded JSON line. Every mut
 `mode=plan`; `mode=apply` requires the exact target-bound `confirmation_required` value returned by that
 plan. Identity planning fails closed unless the existing server-only `app_secret` is valid; it derives a
 purpose-separated HMAC over the complete normalized plan and emits only that opaque value, never an address
-or per-address hash. Run it under the same unprivileged account as the portal only after the owner has approved
-the exact semantic customer identity.
+or per-address hash. Production uses the dedicated portal account `eightwest-milepost` (UID 1601),
+shown in the examples below. When using relative paths, switch that UID before entering the application
+directory. Run an apply only after the owner has approved the exact semantic customer identity.
 
 The [portal-only extension](PORTAL_ONLY_CUSTOMER_IDENTITY.md) adds an explicit null-contact
 upgrade mode after the matching Milepost and ID migrations. Its release/grant/rollback
@@ -184,19 +241,19 @@ an impossible delivery-state combination refuses.
 
 ```bash
 # Exact read-only absence/existence check; no unrelated customer list is printed.
-sudo -u www-data php portal/cron/managed_customer_operator.php inspect \
+sudo -u eightwest-milepost /usr/bin/php /srv/8west/apps/milepost/current/cron/managed_customer_operator.php inspect \
   --tenant=8west '--name=8 West IT'
 
 # New customer: plan, then separately authorized apply.
-sudo -u www-data php portal/cron/managed_customer_operator.php create \
+sudo -u eightwest-milepost /usr/bin/php /srv/8west/apps/milepost/current/cron/managed_customer_operator.php create \
   --tenant=8west '--name=8 West IT' --mode=plan
-sudo -u www-data php portal/cron/managed_customer_operator.php create \
+sudo -u eightwest-milepost /usr/bin/php /srv/8west/apps/milepost/current/cron/managed_customer_operator.php create \
   --tenant=8west '--name=8 West IT' --mode=apply \
   '--confirm=APPLY MANAGED CUSTOMER CREATE :: 8west :: 8 West IT'
 
 # Dark identity-bound customer: plan only. The plan prints neither addresses nor address hashes; its opaque
 # confirmation is bound to the exact normalized addresses as well as the other onboarding facts.
-sudo -u www-data php portal/cron/managed_customer_operator.php create-identity \
+sudo -u eightwest-milepost /usr/bin/php /srv/8west/apps/milepost/current/cron/managed_customer_operator.php create-identity \
   --tenant=8west '--name=Example Test Customer' \
   --identity-tenant-slug=example-test-customer \
   --weekly-report-email=reports@example.com --mode=plan
@@ -207,7 +264,7 @@ sudo -u www-data php portal/cron/managed_customer_operator.php create-identity \
 
 # Existing active customer: zero-write plan. Copy the exact bounded identifiers from `inspect`; do not guess
 # or create a second customer. The optional invite flag is omitted here, so its permanent value is null.
-sudo -u www-data php portal/cron/managed_customer_operator.php upgrade-identity \
+sudo -u eightwest-milepost /usr/bin/php /srv/8west/apps/milepost/current/cron/managed_customer_operator.php upgrade-identity \
   --tenant=8west --client-id=7 \
   --customer-id=01234567-89ab-4def-8abc-0123456789ab \
   '--expected-name=8 West Lifestyle' --expected-version=1 \
@@ -217,17 +274,17 @@ sudo -u www-data php portal/cron/managed_customer_operator.php upgrade-identity 
 # `confirmation_required` returned by this plan. The result must say `safeharbor_v1_changed=false`.
 
 # Active-only legacy adoption. The original version expectation remains zero on an idempotent retry.
-sudo -u www-data php portal/cron/managed_customer_operator.php adopt \
+sudo -u eightwest-milepost /usr/bin/php /srv/8west/apps/milepost/current/cron/managed_customer_operator.php adopt \
   --tenant=8west --client-id=7 '--expected-name=8 West IT' --expected-version=0 --mode=plan
-sudo -u www-data php portal/cron/managed_customer_operator.php adopt \
+sudo -u eightwest-milepost /usr/bin/php /srv/8west/apps/milepost/current/cron/managed_customer_operator.php adopt \
   --tenant=8west --client-id=7 '--expected-name=8 West IT' --expected-version=0 --mode=apply \
   '--confirm=APPLY MANAGED CUSTOMER ADOPT :: 8west :: 7 :: 0 :: 8 West IT'
 
 # Atomic rename of an already-stable customer.
-sudo -u www-data php portal/cron/managed_customer_operator.php rename \
+sudo -u eightwest-milepost /usr/bin/php /srv/8west/apps/milepost/current/cron/managed_customer_operator.php rename \
   --tenant=8west --client-id=7 '--expected-name=8 West IT' --expected-version=1 \
   '--new-name=8 West IT LLC' --mode=plan
-sudo -u www-data php portal/cron/managed_customer_operator.php rename \
+sudo -u eightwest-milepost /usr/bin/php /srv/8west/apps/milepost/current/cron/managed_customer_operator.php rename \
   --tenant=8west --client-id=7 '--expected-name=8 West IT' --expected-version=1 \
   '--new-name=8 West IT LLC' --mode=apply \
   '--confirm=APPLY MANAGED CUSTOMER RENAME :: 8west :: 7 :: 1 :: 8 West IT :: 8 West IT LLC'
@@ -242,7 +299,7 @@ the current admitted provider and the admission artifact below is installed (see
 [portal-only extension](PORTAL_ONLY_CUSTOMER_IDENTITY.md#managed-providers)).
 
 ```bash
-sudo -u www-data php portal/cron/managed_customer_operator.php create-identity \
+sudo -u eightwest-milepost /usr/bin/php /srv/8west/apps/milepost/current/cron/managed_customer_operator.php create-identity \
   --tenant=8west '--name=Example Customer' --identity-tenant-slug=example-customer \
   --portal-only=true --mode=plan
 ```
@@ -269,7 +326,7 @@ full-history check would reject). Nothing old is rewritten to make the times fit
 clock has passed the retained event. Equal seconds are in order.
 
 ```bash
-sudo -u www-data php portal/cron/managed_customer_operator.php restore \
+sudo -u eightwest-milepost /usr/bin/php /srv/8west/apps/milepost/current/cron/managed_customer_operator.php restore \
   --tenant=8west --customer-id=01234567-89ab-4def-8abc-0123456789ab \
   '--expected-name=Example Customer' --expected-version=2 \
   --identity-tenant-slug=example-customer --mode=plan
@@ -293,7 +350,7 @@ same active tenant registry row lock so suspension cannot race delivery. Replay 
 delivery/dead-letter timestamps, error fields, or any other outbox column.
 
 ```bash
-sudo -u www-data php portal/cron/managed_customer_operator.php replay \
+sudo -u eightwest-milepost /usr/bin/php /srv/8west/apps/milepost/current/cron/managed_customer_operator.php replay \
   --tenant=8west --event-id=89abcdef-0123-4567-89ab-cdef01234567 \
   --customer-id=01234567-89ab-4def-8abc-0123456789ab '--expected-name=8 West IT' \
   --expected-version=1 --expected-status=active --mode=plan
@@ -381,9 +438,12 @@ one outbox has the column, writes refuse as a partial schema.
    - an interrupted run of this file;
    - this file's exact completed state.
 4. During the swap, install blocks stand on both outboxes (insert and update) and on bindings (insert).
-   They are verified, kept on any failure, and dropped last, after the postflight.
-5. On any failure, leave the blocks in place, keep writers and dispatchers stopped, and re-run the same
-   file until it completes.
+   They are verified before column/guard changes and dropped last, after the postflight. An early
+   failure can precede installation of all five blocks.
+5. On failure, retain the independent writer/sender holds and inspect the actual schema and native
+   outcome. The stock helper may restart PHP/resume its jobs or restore files while DDL remains partial;
+   file rollback is not database rollback. Re-run only the same artifact when its strict state checks
+   admit the observed state; do not blindly replay it or clear an unresolved outcome.
 6. Never re-run 2026-10-03 afterwards: its preflight refuses the new column, by design.
 
 **Definers.** Not every old trigger context is preserved. The artifact runs as the migration principal
