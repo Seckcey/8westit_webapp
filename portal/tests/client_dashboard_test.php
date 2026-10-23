@@ -294,6 +294,60 @@ check(
 check(str_contains($source, 'agent_version'),
     'client rows select the agent version required to authorize a ready Mac');
 
+echo "== Shared-client provider and UUID route ==\n";
+$sharedUuid = '0123abcd-89ab-4def-8abc-0123456789ab';
+$sharedRaw = 'provider=8west&customer_id=' . $sharedUuid;
+check(client_dashboard_requested_customer(['provider' => '8west', 'customer_id' => $sharedUuid], $sharedRaw)
+    === ['provider' => '8west', 'customer_id' => $sharedUuid], 'exact provider and customer UUID route accepted');
+check(client_dashboard_requested_customer(['provider' => '8west', 'customer_id' => $sharedUuid], null)
+    === ['provider' => '8west', 'customer_id' => $sharedUuid], 'parsed shared route accepted when raw query is unavailable');
+$badSharedRoutes = [
+    [['id' => '7', 'provider' => '8west', 'customer_id' => $sharedUuid], 'id=7&' . $sharedRaw],
+    [['provider' => '8west', 'customer_id' => $sharedUuid], $sharedRaw . '&customer_id=' . $sharedUuid],
+    [['provider' => '8west', 'customer_id' => $sharedUuid], 'provider=8west&provider=8west&customer_id=' . $sharedUuid],
+    [['customer_id' => $sharedUuid, 'provider' => '8west'], 'customer_id=' . $sharedUuid . '&provider=8west'],
+    [['provider' => '8west', 'customer_id' => strtoupper($sharedUuid)], 'provider=8west&customer_id=' . strtoupper($sharedUuid)],
+    [['provider' => '8West', 'customer_id' => $sharedUuid], 'provider=8West&customer_id=' . $sharedUuid],
+    [['provider' => '8west', 'customer_id' => $sharedUuid], 'provider=8west&customer_id=' . str_replace('-', '%2D', $sharedUuid)],
+    [['provider' => ['8west'], 'customer_id' => $sharedUuid], 'provider[]=8west&customer_id=' . $sharedUuid],
+    [['provider' => '8west'], 'provider=8west'],
+    [['provider' => '8west', 'customer_id' => '0123abcd-89ab-1def-8abc-0123456789ab'],
+        'provider=8west&customer_id=0123abcd-89ab-1def-8abc-0123456789ab'],
+    [['provider' => '8west', 'customer_id' => $sharedUuid, 'filter' => 'x'], $sharedRaw . '&filter=x'],
+];
+foreach ($badSharedRoutes as $index => [$badQuery, $badRaw]) {
+    check(client_dashboard_requested_customer($badQuery, $badRaw) === null
+        && client_dashboard_requested_id($badQuery, $badRaw) === null,
+        'mixed, duplicate, reordered, noncanonical or extra shared selector rejected #' . ($index + 1));
+}
+$customerDatabase = new ClientDashboardFakePdo([[['slug' => '8west']], [['id' => 7]]]);
+check(client_dashboard_find_client_id_by_customer($customerDatabase, '8west', $sharedUuid) === 7,
+    'same-tenant shared UUID resolves to the local client id');
+check($customerDatabase->statements[0]->boundParameters === [1]
+    && $customerDatabase->statements[1]->boundParameters === [$sharedUuid, 1],
+    'the shared lookup binds the acting tenant for both the provider check and the client read');
+$crossProviderDatabase = new ClientDashboardFakePdo([[['slug' => '8west']], [['id' => 7]]]);
+check(client_dashboard_find_client_id_by_customer($crossProviderDatabase, 'another-msp', $sharedUuid) === null
+    && count($crossProviderDatabase->statements) === 1,
+    'a provider assertion other than the signed-in tenant is refused before any client lookup');
+$inactiveTenantDatabase = new ClientDashboardFakePdo([[]]);
+check(client_dashboard_find_client_id_by_customer($inactiveTenantDatabase, '8west', $sharedUuid) === null
+    && count($inactiveTenantDatabase->statements) === 1,
+    'an inactive current tenant resolves no shared client');
+$absentDatabase = new ClientDashboardFakePdo([[['slug' => '8west']], []]);
+check(client_dashboard_find_client_id_by_customer($absentDatabase, '8west', $sharedUuid) === null,
+    'an absent, removed, or other-tenant UUID returns the neutral miss');
+$ambiguousDatabase = new ClientDashboardFakePdo([[['slug' => '8west']], [['id' => 7], ['id' => 8]]]);
+check(client_dashboard_find_client_id_by_customer($ambiguousDatabase, '8west', $sharedUuid) === null,
+    'an ambiguous UUID match never chooses a client');
+$sharedLookupPosition = strpos($routeSource, 'client_dashboard_find_client_id_by_customer(db()');
+check($authPosition !== false && $sharedLookupPosition !== false && $authPosition < $sharedLookupPosition,
+    'operator authentication is required before any shared-client UUID lookup');
+check(str_contains($routeSource, 'client_dashboard_requested_customer($_GET, $rawQuery)')
+    && str_contains($routeSource, 'if ($clientId === null) render_client_unavailable($user);')
+    && str_contains($source, "tenant_prepare(\$pdo, 'SELECT id FROM clients WHERE suite_customer_id = ? AND tenant_id = ? LIMIT 2')"),
+    'shared-client misses share the legacy neutral 404 and the lookup carries its tenant predicate');
+
 echo "== Escaped desktop and responsive rendering ==\n";
 $renderGroups = [
     '<img src=x onerror=alert(1)>' => [[

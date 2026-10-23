@@ -9,6 +9,8 @@ enforce_https();
 
 $rawQuery = array_key_exists('QUERY_STRING', $_SERVER) ? (string)$_SERVER['QUERY_STRING'] : null;
 $clientId = client_dashboard_requested_id($_GET, $rawQuery);
+// Shared-client links from other suite apps carry only provider + customer UUID, never a local id.
+$customer = $clientId === null ? client_dashboard_requested_customer($_GET, $rawQuery) : null;
 $returnTo = $clientId === null ? null : client_dashboard_return_path($clientId);
 
 // Authentication happens before any client lookup or neutral not-found response.
@@ -24,6 +26,9 @@ function render_client_unavailable(array $user): void
     exit;
 }
 
+if ($customer !== null) {
+    $clientId = client_dashboard_find_client_id_by_customer(db(), $customer['provider'], $customer['customer_id']);
+}
 if ($clientId === null) render_client_unavailable($user);
 
 $client = client_dashboard_find_client(db(), $clientId);

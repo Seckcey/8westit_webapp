@@ -233,6 +233,40 @@ sudo -u www-data php portal/cron/managed_customer_operator.php rename \
   '--confirm=APPLY MANAGED CUSTOMER RENAME :: 8west :: 7 :: 1 :: 8 West IT :: 8 West IT LLC'
 ```
 
+`create-identity` also accepts an explicit `--portal-only=true` in place of `--weekly-report-email` for a new
+customer that has no report contact yet. It records the client, active v1, a permanent binding with null
+report and invitation facts, and the schema 3 ID event in one transaction. It refuses any contact option
+alongside it, never invents an address and sends nothing. An exact retry with the same confirmation
+returns the saved customer. Only providers the frozen identity contract admits for null-contact
+identities can use it; today that is the house provider `8west` (see the
+[portal-only extension](PORTAL_ONLY_CUSTOMER_IDENTITY.md)).
+
+```bash
+sudo -u www-data php portal/cron/managed_customer_operator.php create-identity \
+  --tenant=8west '--name=Example Customer' --identity-tenant-slug=example-customer \
+  --portal-only=true --mode=plan
+```
+
+`restore` returns one removed identity-bound customer under its SAME UUID. It needs the exact customer
+UUID, the frozen display name and version of its latest `inactive` event, and its permanent identity
+slug. Plan and apply lock the provider tenant, the permanent binding, the complete v1 history and its
+exact v2 mirror, prove the client is absent and that no current client holds the name, and write
+nothing in plan. The plan's opaque confirmation is an HMAC over those exact histories, so apply refuses
+if anything changed, and apply re-proves them under the same locks before writing. Apply appends one
+`active` version with one new event id to both channels together and recreates only the local client
+row (no notes, enrollment keys, devices or accounts). Earlier events, receipts and onboarding facts are
+never rewritten. A repeated confirmed apply returns the same version, event and identity outbox row with
+`restored=false`. Delivery of the old `inactive` event and the new `active` one stays under each
+channel's existing dispatch policy: the restore adds no route.
+
+```bash
+sudo -u www-data php portal/cron/managed_customer_operator.php restore \
+  --tenant=8west --customer-id=01234567-89ab-4def-8abc-0123456789ab \
+  '--expected-name=Example Customer' --expected-version=2 \
+  --identity-tenant-slug=example-customer --mode=plan
+# Apply repeats the same arguments with --mode=apply and the exact `confirmation_required`.
+```
+
 `inspect` accepts exactly one of `client-id`, `customer-id`, `event-id`, or `name`. New creation returns the
 new client id, stable customer UUID, source version, and frozen event id. Identity creation additionally
 returns the permanent slug, identity outbox id, invite-choice boolean, and nonsecret Safeharbor-v1/ID-v2
@@ -256,6 +290,16 @@ sudo -u www-data php portal/cron/managed_customer_operator.php replay \
   --expected-version=1 --expected-status=active --mode=plan
 # Repeat with --mode=apply and the exact target-bound `confirmation_required` value from the plan.
 ```
+
+## Shared-client device links
+
+Other suite apps link to one client's devices with
+`https://support.8westit.com/client.php?provider=<provider-slug>&customer_id=<customer-UUID>`, with the two
+parameters in exactly that order. Staff sign-in happens first. The provider is only an assertion: it must
+equal the signed-in user's own active tenant slug, and the UUID must belong to a current client of that
+tenant. Any other provider, another tenant's UUID, an absent or removed client, a mixed `id` selector, or
+a duplicate, reordered, encoded or extra parameter gets the same neutral 404 as an unknown `?id=`. The
+existing `client.php?id=<n>` route is unchanged. Release this route before any consumer shows the link.
 
 ## Logbook read contract v2
 
