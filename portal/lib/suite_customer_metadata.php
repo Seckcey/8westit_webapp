@@ -353,8 +353,13 @@ function mp_client_directory_legacy_proved(PDO $pdo, array $actor, int $issuer, 
     }
     foreach (['managed_customer_outbox' => 'initial_payload_sha256',
         'managed_customer_identity_outbox' => 'initial_identity_payload_sha256'] as $table => $digest) {
-        $birth = tenant_prepare($pdo, "SELECT * FROM $table WHERE tenant_id = ? AND suite_customer_id = ? AND source_version = 1",
-            $tenantId);
+        // One literal statement per channel: an interpolated table name is invisible to the tenancy guards.
+        $birth = match ($table) {
+            'managed_customer_outbox' => tenant_prepare($pdo, 'SELECT * FROM managed_customer_outbox
+                WHERE tenant_id = ? AND suite_customer_id = ? AND source_version = 1', $tenantId),
+            'managed_customer_identity_outbox' => tenant_prepare($pdo, 'SELECT * FROM managed_customer_identity_outbox
+                WHERE tenant_id = ? AND suite_customer_id = ? AND source_version = 1', $tenantId),
+        };
         $birth->execute([$tenantId, $customerId]);
         $rows = $birth->fetchAll(PDO::FETCH_ASSOC);
         $raw = $rows[0]['payload_json'] ?? null;

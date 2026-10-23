@@ -80,10 +80,42 @@ function mp_managed_customer_identity_binding_matches(array $binding, array $pay
         && hash_equals((string)$binding['owner_role'], $facts['owner_role']);
 }
 
-/** The ID v2 channel's own capability, probed on managed_customer_identity_outbox alone. */
+/**
+ * The ID v2 channel's own capability, probed on managed_customer_identity_outbox alone. It is kept
+ * apart from the Safeharbor v1 probe so each channel's statement is literal SQL the tenancy guards
+ * can read, and holds the same contract: a missing column is absent (`false`); a denied table, a
+ * missing table or a lost connection is thrown; only a present column is cached, per PDO and schema.
+ */
 function mp_managed_customer_identity_admission_available(PDO $pdo): bool
 {
-    return mp_managed_customer_admission_column_available($pdo, 'managed_customer_identity_outbox');
+    static $known = null;
+    $known ??= new WeakMap();
+    $sqlite = (string)$pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite';
+    $schema = $sqlite ? 'main' : (string)$pdo->query('SELECT DATABASE()')->fetchColumn();
+    $cached = $known[$pdo] ?? [];
+    if (array_key_exists($schema, $cached)) return $cached[$schema];
+    if ($sqlite) {
+        $columns = $pdo->query('PRAGMA table_info(managed_customer_identity_outbox)')->fetchAll(PDO::FETCH_COLUMN, 1);
+        if ($columns === []) throw new TenantLifecycleInvalid('managed customer outbox is unavailable');
+        $available = in_array('admission', $columns, true);
+    } else {
+        $tenantId = tenant_require();
+        try {
+            tenant_query($pdo, 'SELECT admission FROM managed_customer_identity_outbox WHERE tenant_id = ? LIMIT 0',
+                [$tenantId], $tenantId);
+            $available = true;
+        } catch (PDOException $error) {
+            // 42S22 is MySQL's unknown-column state. Everything else (42000 denied, 42S02 missing
+            // table, connection loss) stays a visible failure.
+            if ($error->getCode() !== '42S22') throw $error;
+            $available = false;
+        }
+    }
+    if ($available) {
+        $cached[$schema] = true;
+        $known[$pdo] = $cached;
+    }
+    return $available;
 }
 
 /**

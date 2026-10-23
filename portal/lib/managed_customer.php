@@ -271,16 +271,18 @@ function mp_managed_customer_tenant_slug(PDO $pdo, int $tenantId): string
 }
 
 /**
- * Whether the admission artifact has added its column to one channel's own outbox. The probe reads
- * only that table, under the bound tenant, so a principal granted nothing but its own outbox still
- * answers. A missing column means the artifact is absent (`false`); a denied table, a missing table
- * or a lost connection is a failure and is thrown, never reported as "absent". A present column is
- * cached per PDO and schema; an absent one is probed again, since the artifact may be applied later.
+ * Whether the admission artifact has added its column to the Safeharbor v1 channel's own outbox,
+ * managed_customer_outbox. The probe reads only that table, under the bound tenant, so a principal
+ * granted nothing but its own outbox still answers. The ID v2 channel probes its own outbox in its
+ * own module, so each channel's statement stays literal SQL the tenancy guards can read. A missing
+ * column means the artifact is absent (`false`); a denied table, a missing table or a lost
+ * connection is a failure and is thrown, never reported as "absent". A present column is cached per
+ * PDO and schema; an absent one is probed again, since the artifact may be applied later.
  */
 function mp_managed_customer_admission_column_available(PDO $pdo, string $table): bool
 {
     static $known = null;
-    if (preg_match('/\Amanaged_customer_[a-z_]*outbox\z/D', $table) !== 1 || !in_array($table, tenant_scoped_tables(), true)) {
+    if ($table !== 'managed_customer_outbox') {
         throw new InvalidArgumentException('unknown managed customer outbox');
     }
     $known ??= new WeakMap();
@@ -289,13 +291,13 @@ function mp_managed_customer_admission_column_available(PDO $pdo, string $table)
     $cached = $known[$pdo] ?? [];
     if (array_key_exists($schema . '.' . $table, $cached)) return $cached[$schema . '.' . $table];
     if ($sqlite) {
-        $columns = $pdo->query('PRAGMA table_info(' . $table . ')')->fetchAll(PDO::FETCH_COLUMN, 1);
+        $columns = $pdo->query('PRAGMA table_info(managed_customer_outbox)')->fetchAll(PDO::FETCH_COLUMN, 1);
         if ($columns === []) throw new TenantLifecycleInvalid('managed customer outbox is unavailable');
         $available = in_array('admission', $columns, true);
     } else {
         $tenantId = tenant_require();
         try {
-            tenant_query($pdo, 'SELECT admission FROM ' . $table . ' WHERE tenant_id = ? LIMIT 0', [$tenantId], $tenantId);
+            tenant_query($pdo, 'SELECT admission FROM managed_customer_outbox WHERE tenant_id = ? LIMIT 0', [$tenantId], $tenantId);
             $available = true;
         } catch (PDOException $error) {
             // 42S22 is MySQL's unknown-column state. Everything else (42000 denied, 42S02 missing
