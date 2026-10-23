@@ -345,10 +345,17 @@ The decoder of a stored row applies the same parity, so a mismatch is never sent
   marker routes nothing and consumes no attempt. The earliest-undelivered rule is unchanged, so a
   restored v3 waits behind its undelivered original v2.
 - **The ID sender** reads only `managed_customer_identity_outbox` with the restricted worker's existing
-  `SELECT`. The MySQL restricted-worker proof covers the house provider (`8west`, tenant-wide) only.
-  There a tick sends every routed head in id order, so an older admitted house event goes out in the
-  same tick as a portal-only v1. A non-house provider's dedicated sender is not yet proven: those
-  fixtures create through the app connection.
+  `SELECT`. The MySQL restricted-worker proof covers the house provider (`8west`, tenant-wide). There
+  a tick sends every routed head in id order, so an older admitted house event goes out in the same
+  tick as a portal-only v1.
+  - A110 adds a non-house provider. The synthetic worker gains only the provider-proof reads that
+    were verified read-only on production: `suite_managed_providers`, plus `users` (`id`,
+    `tenant_id`, `role`, `is_active`, `suite_subject`). With those, the fixture sends that
+    provider's admitted null-contact birth.
+  - An expired, foreign, inactive-owner or suspended provider sends nothing.
+  - The worker still cannot read `clients` or the v1 outbox, or write business state.
+
+  This is fixture source (unverified). A production non-house send stays a separate gate.
 - **`deliver-inactive-event`** stays the Safeharbor v1 channel's exact operator route only; it does not
   deliver an ID v2 event. The steps of an already-restored chain use `deliver-restored-event` and
   `deliver-identity-event` ([exact steps](#exact-steps-of-an-already-restored-chain-a80)).

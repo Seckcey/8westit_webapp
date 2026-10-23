@@ -115,7 +115,7 @@ if (!mkdir($libDir, 0700, true) || !mkdir($configDir, 0700, true)) {
 foreach ([
     'bootstrap.php','tenancy.php','managed_customer.php',
     'suite_managed_provider.php', 'managed_customer_identity_v2.php','managed_customer_identity.php',
-    'managed_customer_identity_delivery.php',
+    'managed_customer_identity_delivery.php', 'suite_customer_metadata.php',
 ] as $file) {
     if (!copy($repoRoot . '/portal/lib/' . $file, $libDir . '/' . $file)) {
         fwrite(STDERR, "Could not copy identity lifecycle fixture library.\n"); exit(2);
@@ -133,6 +133,7 @@ if (file_put_contents($configDir . '/config.php', $config) !== strlen($config)) 
     fwrite(STDERR, "Could not write identity lifecycle fixture config.\n"); exit(2);
 }
 require_once $libDir . '/managed_customer_identity_delivery.php';
+require_once $libDir . '/suite_customer_metadata.php';
 
 $write = static function (int $tenantId, callable $callback) use ($pdo): mixed {
     return tenant_scope(
@@ -1002,6 +1003,62 @@ mcil_mysql_check($providerGuardRefusals === [true, true, true, true] && $expired
     && $providerRows() === [$providerBefore[0] + 2, $providerBefore[1] + 2]
     && (int)$pdo->query('SELECT COUNT(*) FROM managed_customer_identity_bindings WHERE tenant_id=3')->fetchColumn() === 0,
     'MySQL guards refuse foreign, expired-lease, inactive-owner and suspended providers before any null-contact write');
+// A110: the actual restricted sender for a non-house managed provider. The synthetic principal gains
+// ONLY the provider-proof reads already proved on production: the registry, plus users id, tenant_id,
+// role, is_active and suite_subject. It sends the admitted null-contact (ID5) birth only while the
+// provider is current. Expired, foreign, inactive-owner and suspended states send nothing.
+$admin->exec("GRANT SELECT ON $quotedSchema.suite_managed_providers TO $account");
+$admin->exec("GRANT SELECT (id, tenant_id, role, is_active, suite_subject) ON $quotedSchema.users TO $account");
+$restricted = mp_managed_customer_identity_dispatch_database();
+$providerPortalCustomer = (string)$providerPortalMySql['customer_id'];
+$providerPortalId = (int)$pdo->query('SELECT id FROM managed_customer_identity_outbox WHERE source_version=1 AND suite_customer_id='
+    . $pdo->quote($providerPortalCustomer))->fetchColumn();
+$providerSent = [];
+$providerSender = static function (string $raw, ?string &$error, ?int &$status) use (&$providerSent, $portalSender): bool {
+    $providerSent[] = (string)json_decode($raw, true)['customer_id'];
+    return $portalSender($raw, $error, $status);
+};
+$providerTick = static function (int $tenantId) use (&$restricted, $providerSender): ?array {
+    try {
+        return tenant_scope($tenantId, static fn(): array =>
+            mp_managed_customer_identity_dispatch_due($restricted, 10, $providerSender));
+    } catch (TenantLifecycleInvalid $e) {
+        return null;
+    }
+};
+$idleTick = ['due' => 0, 'sent' => 0, 'failed' => 0, 'dead' => 0];
+$pdo->exec("UPDATE suite_managed_providers SET lease_until='2000-01-01 00:00:00' WHERE tenant_id=2");
+$expiredTick = $providerTick(2);
+$pdo->exec('UPDATE suite_managed_providers SET lease_until=UTC_TIMESTAMP() + INTERVAL 240 SECOND WHERE tenant_id=2');
+$foreignTick = $providerTick(3);
+$pdo->exec('UPDATE users SET is_active=0 WHERE id=72');
+$ownerTick = $providerTick(2);
+$pdo->exec('UPDATE users SET is_active=1 WHERE id=72');
+$pdo->exec("UPDATE tenants SET status='suspended' WHERE id=2");
+$suspendedTick = $providerTick(2);
+$pdo->exec("UPDATE tenants SET status='active' WHERE id=2");
+mcil_mysql_check($expiredTick === $idleTick && $foreignTick === $idleTick && $ownerTick === $idleTick
+    && $suspendedTick === null && $providerSent === []
+    && (int)$pdo->query('SELECT COUNT(*) FROM managed_customer_identity_outbox WHERE tenant_id=2 AND delivered_at IS NOT NULL')
+        ->fetchColumn() === 0,
+    'the restricted sender sends nothing for an expired, foreign, inactive-owner or suspended managed provider');
+$providerSuccess = $providerTick(2);
+$providerRow = $pdo->query("SELECT delivered_at, error_code, http_status FROM managed_customer_identity_outbox WHERE id=$providerPortalId")->fetch();
+$deniedTo = static function (callable $call): bool {
+    try { $call(); } catch (PDOException $e) { return $e->getCode() === '42000'; }
+    return false;
+};
+mcil_mysql_check(is_array($providerSuccess) && $providerSuccess['failed'] === 0 && $providerSuccess['sent'] >= 1
+    && in_array($providerPortalCustomer, $providerSent, true)
+    && $providerRow['delivered_at'] !== null && $providerRow['error_code'] === '' && (int)$providerRow['http_status'] === 200
+    && $deniedTo(static fn() => $restricted->query('SELECT id FROM clients LIMIT 0'))
+    && $deniedTo(static fn() => $restricted->query('SELECT id FROM managed_customer_outbox LIMIT 0'))
+    && $deniedTo(static fn() => $restricted->exec("UPDATE managed_customer_identity_outbox SET payload_json=payload_json WHERE id=$providerPortalId"))
+    && $deniedTo(static fn() => $restricted->exec('UPDATE suite_managed_providers SET lease_until=lease_until WHERE tenant_id=2'))
+    && $deniedTo(static fn() => $restricted->exec('UPDATE users SET is_active=is_active WHERE id=72')),
+    'with only provider-proof reads the restricted sender delivers the current managed provider\'s admitted null-contact birth, '
+    . 'and still cannot read clients or the other channel or write business state');
+$restricted = null;
 
 // The restricted worker routes admitted rows with unchanged grants; a legacy restore waits behind its v2.
 $CONFIG['managed_customer_identity_dispatch']['tenant_wide_slugs'] = [];
@@ -1186,6 +1243,84 @@ mcil_mysql_check($idStep2['state'] === 'delivered' && $idStep3['state'] === 'del
     && array_map('intval', array_column($idExactRows, 'http_status')) === [200, 200, 200]
     && $exactFrozen() === $exactFrozenBefore,
     'MySQL exact ID steps under the dedicated principal deliver v2 then v3 once, replay with no send and change no frozen row');
+
+// A112: r3 roster provenance on real stored rows, through the existing tenant_scope and helper.
+// - The approved snapshot proves a legacy business by its tenant, issuer, permanent binding and BOTH
+//   raw v1 birth hashes.
+// - A bound, dispatch-listed retired canary outside the snapshot stays out.
+// - Every drifted tuple makes the directory unavailable.
+// - Physical deletion keeps the retained birth proof.
+// - Roster membership never routes delivery.
+$legacyApproved = $write(1, static fn(PDO $tx): array => mp_managed_customer_identity_create_client(
+    $tx, 1, 'MySQL Legacy Approved', 'mysql-legacy-approved', 'legacy-approved@example.invalid', null));
+$legacyCanary = $write(1, static fn(PDO $tx): array => mp_managed_customer_identity_create_client(
+    $tx, 1, 'MySQL Retired Canary', 'mysql-retired-canary', 'retired-canary@example.invalid', null));
+$unboundLegacyId = $write(1, static fn(PDO $tx): int => mp_managed_customer_create_client($tx, 1, 'MySQL Unbound Legacy'));
+$unboundLegacy = (string)$pdo->query("SELECT suite_customer_id FROM clients WHERE id=$unboundLegacyId")->fetchColumn();
+$approvedCustomer = (string)$legacyApproved['customer_id'];
+$canaryCustomer = (string)$legacyCanary['customer_id'];
+$birthOf = static function (string $table, string $customer) use ($pdo): ?array {
+    $row = $pdo->query("SELECT event_id, payload_json FROM $table WHERE source_version=1 AND suite_customer_id="
+        . $pdo->quote($customer))->fetch();
+    return is_array($row) ? $row : null;
+};
+$legacyEntry = static function (string $customer, string $slug) use ($birthOf): array {
+    $v1 = $birthOf('managed_customer_outbox', $customer);
+    $identity = $birthOf('managed_customer_identity_outbox', $customer);
+    return ['tenant_id' => 1, 'provider_tenant_slug' => '8west', 'issuer_suite_tenant_id' => 44, 'customer_id' => $customer,
+        'identity_tenant_slug' => $slug, 'initial_event_id' => (string)($v1['event_id'] ?? mp_managed_customer_uuidv4()),
+        'initial_payload_sha256' => hash('sha256', (string)($v1['payload_json'] ?? '')),
+        'initial_identity_payload_sha256' => hash('sha256', (string)($identity['payload_json'] ?? ''))];
+};
+$rosterWith = static function (array $entries) use ($pdo): array|string {
+    global $CONFIG;
+    $CONFIG['managed_customer_directory'] = ['legacy_admissions' => ['contract' => MP_LEGACY_ADMISSIONS_CONTRACT, 'entries' => $entries]];
+    try {
+        return tenant_scope(1, static fn(): array =>
+            mp_client_directory_members($pdo, ['tenant_id' => 1, 'tenant_slug' => '8west'], 44));
+    } catch (MpCustomerMetadataException $e) {
+        return $e->reason;
+    } finally {
+        unset($CONFIG['managed_customer_directory']);
+    }
+};
+$CONFIG['managed_customer_identity_dispatch']['customer_ids'] = [$canaryCustomer];
+$approvedEntry = $legacyEntry($approvedCustomer, 'mysql-legacy-approved');
+$approvedRoster = $rosterWith([$approvedEntry]);
+$withoutSnapshot = $rosterWith([]);
+mcil_mysql_check(is_array($approvedRoster) && in_array($approvedCustomer, $approvedRoster, true)
+    && !in_array($canaryCustomer, $approvedRoster, true)
+    && is_array($withoutSnapshot) && !in_array($approvedCustomer, $withoutSnapshot, true)
+    && $approvedEntry['initial_payload_sha256'] === hash('sha256', (string)$birthOf('managed_customer_outbox', $approvedCustomer)['payload_json'])
+    && $approvedEntry['initial_identity_payload_sha256']
+        === hash('sha256', (string)$birthOf('managed_customer_identity_outbox', $approvedCustomer)['payload_json'])
+    && mp_managed_customer_identity_dispatch_route(mp_managed_customer_identity_dispatch_allowlists_required(), '8west',
+        $approvedCustomer) === null,
+    'real stored rows prove the approved legacy business by both raw birth hashes, keep the bound listed canary out, and route nothing');
+$driftedRosters = [];
+foreach ([
+    'v1 birth hash' => array_replace($approvedEntry, ['initial_payload_sha256' => hash('sha256', 'drift')]),
+    'ID birth hash' => array_replace($approvedEntry, ['initial_identity_payload_sha256' => hash('sha256', 'drift')]),
+    'missing binding' => $legacyEntry($unboundLegacy, 'mysql-unbound-legacy'),
+    'missing v1' => $legacyEntry(mp_managed_customer_uuidv4(), 'mysql-missing-v1'),
+    'birth event' => array_replace($approvedEntry, ['initial_event_id' => mp_managed_customer_uuidv4()]),
+    'issuer' => array_replace($approvedEntry, ['issuer_suite_tenant_id' => 45]),
+    'provider' => array_replace($approvedEntry, ['provider_tenant_slug' => 'other-provider']),
+    'identity slug' => array_replace($approvedEntry, ['identity_tenant_slug' => 'mysql-legacy-other']),
+] as $drift => $entry) {
+    $driftedRosters[$drift] = $rosterWith([$entry]);
+}
+$driftMisses = array_keys(array_filter($driftedRosters, static fn(mixed $roster): bool => $roster !== 'directory_unavailable'));
+mcil_mysql_check(count($driftedRosters) === 8 && $driftMisses === [],
+    'a wrong birth hash on either channel, a missing binding or v1, a wrong birth event, issuer, provider or slug makes the directory unavailable'
+    . ($driftMisses === [] ? '' : ' [' . implode('; ', $driftMisses) . ']'));
+$write(1, static fn(PDO $tx): array => mp_managed_customer_identity_delete_client($tx, 1, (int)$legacyApproved['client_id']));
+$deletedRoster = $rosterWith([$approvedEntry]);
+mcil_mysql_check((int)$pdo->query('SELECT COUNT(*) FROM clients WHERE id=' . (int)$legacyApproved['client_id'])->fetchColumn() === 0
+    && is_array($deletedRoster) && in_array($approvedCustomer, $deletedRoster, true)
+    && $legacyEntry($approvedCustomer, 'mysql-legacy-approved') === $approvedEntry,
+    'after physical deletion the retained immutable birth rows still prove the approved legacy business');
+$CONFIG['managed_customer_identity_dispatch']['customer_ids'] = [];
 $CONFIG['managed_customer_identity_dispatch']['tenant_wide_slugs'] = ['8west'];
 
 mcil_mysql_check(tenant_bound() === null, 'MySQL lifecycle test clears tenant scope');
