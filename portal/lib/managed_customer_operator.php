@@ -27,6 +27,8 @@ const MP_MANAGED_CUSTOMER_OPERATOR_CONFIRMATIONS = [
     'rename' => 'APPLY MANAGED CUSTOMER RENAME',
     'replay' => 'APPLY MANAGED CUSTOMER REPLAY',
     'deliver-inactive-event' => 'APPLY MANAGED CUSTOMER DELIVER-INACTIVE-EVENT',
+    'deliver-restored-event' => 'APPLY MANAGED CUSTOMER DELIVER-RESTORED-EVENT',
+    'deliver-identity-event' => 'APPLY MANAGED CUSTOMER DELIVER-IDENTITY-EVENT',
 ];
 
 /** @return array<string,string> */
@@ -1122,12 +1124,68 @@ function mp_managed_customer_operator_deliver_inactive_event(
     return $output;
 }
 
+/**
+ * A80 `deliver-restored-event` (Safeharbor v1) and `deliver-identity-event` (ID v2): one exact step of
+ * an already-restored chain. The eleven expected fields are all bound in the confirmation, and there
+ * is no nonce, limit, endpoint or body argument. The ID operation runs only on the dedicated sender
+ * connection the driver opened before its tenant lookup.
+ */
+function mp_managed_customer_operator_deliver_exact(
+    string $operation, PDO $pdo, int $tenantId, array $options, ?callable $sender
+): array {
+    mp_managed_customer_operator_option_shape($options, [
+        'tenant', 'outbox-id', 'event-id', 'customer-id', 'expected-version', 'expected-status', 'expected-name',
+        'expected-payload-sha256', 'expected-restored-version', 'expected-restored-event-id',
+        'expected-restored-payload-sha256', 'mode',
+    ], ['confirm']);
+    $expected = [
+        'tenant_slug' => $options['tenant'],
+        'outbox_id' => mp_managed_customer_operator_positive_int($options['outbox-id']),
+        'event_id' => $options['event-id'],
+        'customer_id' => $options['customer-id'],
+        'source_version' => mp_managed_customer_operator_positive_int($options['expected-version']),
+        'status' => $options['expected-status'],
+        'display_name' => $options['expected-name'],
+        'payload_sha256' => $options['expected-payload-sha256'],
+        'restored_source_version' => mp_managed_customer_operator_positive_int($options['expected-restored-version']),
+        'restored_event_id' => $options['expected-restored-event-id'],
+        'restored_payload_sha256' => $options['expected-restored-payload-sha256'],
+    ];
+    if (!mp_managed_customer_exact_expected_valid($expected)) {
+        throw new InvalidArgumentException('invalid exact delivery expectation');
+    }
+    $confirmation = mp_managed_customer_operator_confirmation($operation,
+        $options['tenant'], $options['outbox-id'], $expected['event_id'], $expected['customer_id'],
+        $options['expected-version'], $expected['status'], $expected['display_name'], $expected['payload_sha256'],
+        $options['expected-restored-version'], $expected['restored_event_id'], $expected['restored_payload_sha256']);
+    $mode = mp_managed_customer_operator_mode($options, $confirmation);
+    $identity = $operation === 'deliver-identity-event';
+    if ($identity
+            ? mp_managed_customer_identity_dispatch_transport() === null
+            : mp_managed_customer_dispatch_transport() === null) {
+        throw new TenantLifecycleInvalid('exact delivery transport unavailable');
+    }
+    $result = $identity
+        ? mp_managed_customer_identity_deliver_exact_event($pdo, $tenantId, $options['tenant'], $expected, $mode === 'plan', $sender)
+        : mp_managed_customer_deliver_restored_event($pdo, $tenantId, $options['tenant'], $expected, $mode === 'plan', $sender);
+    $output = ['mode' => $mode, 'channel' => $identity ? 'identity_v2' : 'safeharbor_v1',
+        'outbox_id' => $expected['outbox_id'], 'event_id' => $expected['event_id'],
+        'customer_id' => $expected['customer_id'], 'source_version' => $expected['source_version'],
+        'status' => $expected['status'], 'payload_sha256' => $expected['payload_sha256'],
+        'restored_source_version' => $expected['restored_source_version'],
+        'restored_event_id' => $expected['restored_event_id'],
+        'restored_payload_sha256' => $expected['restored_payload_sha256']] + $result;
+    if ($mode === 'plan') $output['confirmation_required'] = $confirmation;
+    return $output;
+}
+
 /** @return array{exit_code:int,payload:array<string,mixed>} */
 function mp_managed_customer_operator_run(
     array $argv,
     ?PDO $pdo = null,
     ?callable $sender = null,
-    ?callable $identityConfirmationSigner = null
+    ?callable $identityConfirmationSigner = null,
+    ?PDO $identityPdo = null
 ): array {
     try {
         $operation = $argv[1] ?? null;
@@ -1135,14 +1193,22 @@ function mp_managed_customer_operator_run(
             || !in_array(
                 $operation,
                 ['inspect', 'create', 'create-identity', 'upgrade-identity', 'restore', 'adopt', 'rename', 'replay',
-                    'deliver-inactive-event'],
+                    'deliver-inactive-event', 'deliver-restored-event', 'deliver-identity-event'],
                 true
             )) {
             throw new InvalidArgumentException('invalid operator operation');
         }
         $options = mp_managed_customer_operator_options($argv);
         $tenantSlug = (string)($options['tenant'] ?? '');
-        $database = $pdo ?? db();
+        if ($operation === 'deliver-identity-event') {
+            // A80: the dedicated least-privilege sender connection opens BEFORE the tenant lookup and
+            // carries every read, lock and write of this operation; there is no portal fallback.
+            // $identityPdo is the existing-style hermetic test seam, never a CLI credential.
+            require_once __DIR__ . '/managed_customer_identity_delivery.php';
+            $database = $identityPdo ?? mp_managed_customer_identity_dispatch_database();
+        } else {
+            $database = $pdo ?? db();
+        }
         $tenant = mp_managed_customer_operator_tenant($database, $tenantSlug);
         $tenantId = $tenant['id'];
         $result = tenant_scope(
@@ -1195,6 +1261,9 @@ function mp_managed_customer_operator_run(
                     'deliver-inactive-event' => mp_managed_customer_operator_deliver_inactive_event(
                         $database, $tenantId, $options, $sender
                     ),
+                    'deliver-restored-event', 'deliver-identity-event' => mp_managed_customer_operator_deliver_exact(
+                        $operation, $database, $tenantId, $options, $sender
+                    ),
                     'replay' => mp_managed_customer_operator_replay(
                         $database,
                         $tenantId,
@@ -1212,6 +1281,12 @@ function mp_managed_customer_operator_run(
         }
         if ($operation === 'replay' && ($result['mode'] ?? null) === 'apply'
             && ($result['replayed'] ?? null) !== true) {
+            $payload['ok'] = false;
+            return ['exit_code' => 1, 'payload' => $payload];
+        }
+        // A80: an UNRESOLVED hold (armed, unconfirmed or unknown) always exits nonzero, in plan too.
+        if (in_array($operation, ['deliver-restored-event', 'deliver-identity-event'], true)
+            && !in_array($result['state'] ?? null, ['planned', 'delivered', 'already_delivered'], true)) {
             $payload['ok'] = false;
             return ['exit_code' => 1, 'payload' => $payload];
         }

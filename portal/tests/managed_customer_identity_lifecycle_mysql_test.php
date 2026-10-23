@@ -1080,6 +1080,112 @@ mcil_mysql_check($pairedV3Bodies[0]['schema_version'] === 2 && $pairedV3Bodies[0
     && $pairedV3Bodies[1]['schema_version'] === 4 && $pairedV3Bodies[1]['admission'] === 'restored'
     && $pairedRetry['identity_schema_version'] === 4,
     'the real admitted restore freezes SH2 and ID4 wires carrying the restored marker');
+
+// A80 on real MySQL. The REGEXP_LIKE twin agrees with the PHP predicate (NULL, case, length,
+// malformed), even against a case-insensitive literal collation. Then one already-restored chain
+// delivers v2 then v3 on BOTH channels, with the ID steps only on the dedicated restricted principal.
+$armedProbe = $pdo->prepare('SELECT ' . mp_managed_customer_exact_armed_sql($pdo, 'o.error_code')
+    . ' FROM (SELECT CAST(? AS CHAR CHARACTER SET utf8mb4) COLLATE utf8mb4_0900_ai_ci AS error_code) o');
+$armedParity = [];
+foreach ([null, '', 'http_500', 'opexact_armed_' . str_repeat('a', 32), 'opexact_armed_' . str_repeat('A', 32),
+    'OPEXACT_ARMED_' . str_repeat('a', 32), 'opexact_armed_' . str_repeat('a', 31), 'opexact_armed_' . str_repeat('a', 33),
+    'opexact_armed_' . str_repeat('a', 32) . "\n", 'opexact_armed_' . str_repeat('g', 32),
+    'xopexact_armed_' . str_repeat('a', 31), 'opexact_armed_'] as $case) {
+    $armedProbe->execute([$case]);
+    $armedParity[] = ((int)$armedProbe->fetchColumn() === 1) === mp_managed_customer_exact_armed($case);
+}
+mcil_mysql_check(count($armedParity) === 12 && !in_array(false, $armedParity, true),
+    'the MySQL exact-sentinel twin matches the PHP predicate on NULL, case, length and malformed lookalikes');
+$CONFIG['managed_customer_dispatch'] = ['enabled' => true, 'tenant_slugs' => ['8west'], 'customer_ids' => [],
+    'tenant_wide_slugs' => [], 'endpoint' => 'https://safeharbor.example.invalid/api/svc/customers.php',
+    'hmac_secret' => str_repeat('c', 64), 'timeout_seconds' => 1];
+$exactSource = $write(1, static fn(PDO $tx): array => mp_managed_customer_identity_create_client(
+    $tx, 1, 'MySQL Exact Chain', 'mysql-exact-chain', 'exact@example.invalid', null));
+$exactCustomer = (string)$exactSource['customer_id'];
+$write(1, static fn(PDO $tx): array => mp_managed_customer_identity_delete_client($tx, 1, (int)$exactSource['client_id']));
+$exactRestore = $write(1, static fn(PDO $tx): array => mp_managed_customer_identity_restore_client(
+    $tx, 1, $exactCustomer, 'MySQL Exact Chain', 2, 'mysql-exact-chain', true));
+$pdo->exec('UPDATE managed_customer_outbox SET delivered_at=UTC_TIMESTAMP(), last_http_status=200
+    WHERE source_version=1 AND suite_customer_id=' . $pdo->quote($exactCustomer));
+$pdo->exec('UPDATE managed_customer_identity_outbox SET delivered_at=UTC_TIMESTAMP(), http_status=200
+    WHERE source_version=1 AND suite_customer_id=' . $pdo->quote($exactCustomer));
+$exactExpected = static function (string $table, int $version) use ($pdo, $exactCustomer): array {
+    $rows = $pdo->query("SELECT * FROM $table WHERE suite_customer_id=" . $pdo->quote($exactCustomer)
+        . ' ORDER BY source_version')->fetchAll();
+    return ['tenant_slug' => '8west', 'outbox_id' => (int)$rows[$version - 1]['id'],
+        'event_id' => (string)$rows[$version - 1]['event_id'], 'customer_id' => $exactCustomer,
+        'source_version' => $version, 'status' => (string)$rows[$version - 1]['status'], 'display_name' => 'MySQL Exact Chain',
+        'payload_sha256' => hash('sha256', (string)$rows[$version - 1]['payload_json']),
+        'restored_source_version' => 3, 'restored_event_id' => (string)$rows[2]['event_id'],
+        'restored_payload_sha256' => hash('sha256', (string)$rows[2]['payload_json'])];
+};
+$exactFrozen = static fn(): array => array_map(static fn(string $table): array => $pdo->query(
+    "SELECT id, payload_json, admission FROM $table WHERE suite_customer_id=" . $pdo->quote($exactCustomer) . ' ORDER BY id')
+    ->fetchAll(), ['managed_customer_outbox', 'managed_customer_identity_outbox']);
+$exactFrozenBefore = $exactFrozen();
+$shExactSent = [];
+$shExactSender = static function (string $raw, ?string &$error, ?int &$status) use (&$shExactSent): bool {
+    $shExactSent[] = (int)json_decode($raw, true)['source_version'];
+    $status = 200;
+    return true;
+};
+$shEarly = false;
+try {
+    tenant_scope(1, static fn(): array => mp_managed_customer_deliver_restored_event(
+        $pdo, 1, '8west', $exactExpected('managed_customer_outbox', 3), false, $shExactSender));
+} catch (TenantLifecycleInvalid $e) { $shEarly = true; }
+$shStep2 = tenant_scope(1, static fn(): array => mp_managed_customer_deliver_restored_event(
+    $pdo, 1, '8west', $exactExpected('managed_customer_outbox', 2), false, $shExactSender));
+$shStep3 = tenant_scope(1, static fn(): array => mp_managed_customer_deliver_restored_event(
+    $pdo, 1, '8west', $exactExpected('managed_customer_outbox', 3), false, $shExactSender));
+$shExactRows = $pdo->query('SELECT last_error, last_http_status, delivered_at FROM managed_customer_outbox WHERE suite_customer_id='
+    . $pdo->quote($exactCustomer) . ' ORDER BY source_version')->fetchAll();
+mcil_mysql_check($exactRestore['admitted'] === true && $shEarly && $shStep2['state'] === 'delivered'
+    && $shStep3['state'] === 'delivered' && $shExactSent === [2, 3]
+    && array_column($shExactRows, 'last_error') === ['', '', '']
+    && array_map('intval', array_column($shExactRows, 'last_http_status')) === [200, 200, 200]
+    && !in_array(null, array_column($shExactRows, 'delivered_at'), true),
+    'MySQL exact Safeharbor steps deliver the restored chain v2 then v3, never v3 first');
+// The ID channel: an earlier invocation's committed sentinel holds the exact step and ordinary dispatch.
+$restricted = mp_managed_customer_identity_dispatch_database();
+$idExpected2 = $exactExpected('managed_customer_identity_outbox', 2);
+$foreignNonce = 'opexact_armed_' . str_repeat('e', 32);
+$pdo->exec("UPDATE managed_customer_identity_outbox SET error_code='$foreignNonce' WHERE id=" . $idExpected2['outbox_id']);
+$identitySends = [];
+// Only this customer's sends are recorded; earlier admitted fixtures may legitimately drain alongside.
+$identityExactSender = static function (string $raw, ?string &$error, ?int &$status) use (
+    &$identitySends, $portalSender, $exactCustomer
+): bool {
+    $event = json_decode($raw, true);
+    if ($event['customer_id'] === $exactCustomer) $identitySends[] = [$exactCustomer, (int)$event['source_version']];
+    return $portalSender($raw, $error, $status);
+};
+$idHeld = tenant_scope(1, static fn(): array => mp_managed_customer_identity_deliver_exact_event(
+    $restricted, 1, '8west', $idExpected2, false, $identityExactSender));
+$CONFIG['managed_customer_identity_dispatch']['customer_ids'] = [$exactCustomer];
+$dispatch($restricted, $identityExactSender);
+$CONFIG['managed_customer_identity_dispatch']['customer_ids'] = [];
+mcil_mysql_check($idHeld['state'] === 'unresolved' && $idHeld['sender_entered'] === false && $identitySends === []
+    && $pdo->query('SELECT error_code FROM managed_customer_identity_outbox WHERE id=' . $idExpected2['outbox_id'])->fetchColumn() === $foreignNonce,
+    'on MySQL an armed ID target holds the exact step and the restricted ordinary sender, with no send');
+$pdo->exec("UPDATE managed_customer_identity_outbox SET error_code='' WHERE id=" . $idExpected2['outbox_id']); // test-only recovery
+$idStep2 = tenant_scope(1, static fn(): array => mp_managed_customer_identity_deliver_exact_event(
+    $restricted, 1, '8west', $idExpected2, false, $identityExactSender));
+$idStep3 = tenant_scope(1, static fn(): array => mp_managed_customer_identity_deliver_exact_event(
+    $restricted, 1, '8west', $exactExpected('managed_customer_identity_outbox', 3), false, $identityExactSender));
+$idReplay = tenant_scope(1, static fn(): array => mp_managed_customer_identity_deliver_exact_event(
+    $restricted, 1, '8west', $exactExpected('managed_customer_identity_outbox', 3), false, $identityExactSender));
+$restricted = null;
+$idExactRows = $pdo->query('SELECT payload_json, error_code, http_status, delivered_at FROM managed_customer_identity_outbox WHERE suite_customer_id='
+    . $pdo->quote($exactCustomer) . ' ORDER BY source_version')->fetchAll();
+mcil_mysql_check($idStep2['state'] === 'delivered' && $idStep3['state'] === 'delivered'
+    && $idReplay['state'] === 'already_delivered' && $identitySends === [[$exactCustomer, 2], [$exactCustomer, 3]]
+    && $idStep2['expected_receipt_id'] === mp_managed_customer_identity_expected_receipt_id(
+        (string)$idExactRows[1]['payload_json'], json_decode((string)$idExactRows[1]['payload_json'], true))
+    && array_column($idExactRows, 'error_code') === ['', '', '']
+    && array_map('intval', array_column($idExactRows, 'http_status')) === [200, 200, 200]
+    && $exactFrozen() === $exactFrozenBefore,
+    'MySQL exact ID steps under the dedicated principal deliver v2 then v3 once, replay with no send and change no frozen row');
 $CONFIG['managed_customer_identity_dispatch']['tenant_wide_slugs'] = ['8west'];
 
 mcil_mysql_check(tenant_bound() === null, 'MySQL lifecycle test clears tenant scope');

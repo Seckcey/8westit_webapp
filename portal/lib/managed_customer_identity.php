@@ -890,6 +890,10 @@ function mp_managed_customer_identity_upgrade_delivery_state_valid(array $row): 
         if (str_starts_with($error, 'http_')) return (int)$httpStatus === (int)substr($error, 5);
         return $httpStatus === null;
     }
+    // A80: an exact-intent armed row keeps its counters and its prior observed status. With no
+    // attempt yet it has never observed one; after attempts it may keep NULL or a valid prior status
+    // (already range-checked above).
+    if (mp_managed_customer_exact_armed($error)) return $attempts > 0 || $httpStatus === null;
     if ($attempts === 0) return $error === '' && $httpStatus === null;
     if ($error === '' || in_array($error, $terminal, true)) return false;
     return in_array($error, [

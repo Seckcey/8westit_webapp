@@ -350,7 +350,8 @@ The decoder of a stored row applies the same parity, so a mismatch is never sent
   same tick as a portal-only v1. A non-house provider's dedicated sender is not yet proven: those
   fixtures create through the app connection.
 - **`deliver-inactive-event`** stays the Safeharbor v1 channel's exact operator route only; it does not
-  deliver an ID v2 event.
+  deliver an ID v2 event. The steps of an already-restored chain use `deliver-restored-event` and
+  `deliver-identity-event` ([exact steps](#exact-steps-of-an-already-restored-chain-a80)).
 - **The client directory roster** lists a bound customer that is a proved entry of the approved
   `managed_customer_directory.legacy_admissions` snapshot or carries a valid marker. Sender
   `customer_ids` are never roster membership
@@ -569,3 +570,77 @@ fixtures: exact tuple/confirmation/byte drift, zero-send plan, current gates and
 nested transaction refusal, two confirmed applies and operator-versus-cron races, normal backoff
 and dead-letter outcomes, actual pre-send lock timeout, post-send database failure, and lost commit
 acknowledgements. Unrelated/future-active rows and ordinary dispatch/replay behavior are preserved.
+
+### Exact steps of an already-restored chain (A80)
+
+Two CLI operations deliver one exact step of a chain whose restore is ALREADY appended. The
+customer's current head must be a genuinely `restored` active version right after an inactive one.
+- `deliver-restored-event` is for the Safeharbor v1 channel.
+- `deliver-identity-event` is for ID v2. It runs only on the dedicated sender connection, which
+  opens before the tenant lookup, and it never falls back to the portal connection.
+
+A step's target is either the immediate inactive predecessor of that restored pointer, or the
+pointer itself. The active step waits until its original inactive event has its receipt. The
+standalone `deliver-inactive-event` above is unchanged, but it is not the command for this window.
+Authority is the exact one-row confirmation together with:
+- the current primary provider allowlist;
+- enabled dispatch and a valid transport;
+- the full proof of the complete contiguous immutable chain and binding.
+
+No old-version `customer_ids` or marker requirement applies. Code availability is not authority
+to run either operation.
+
+Both operations take the same eleven expected fields, plus `--mode` and, for apply, `--confirm`:
+
+```text
+--tenant=<provider> --outbox-id=<target> --event-id=<target UUID> --customer-id=<customer UUID>
+--expected-version=<target version> --expected-status=<inactive|active> --expected-name=<exact>
+--expected-payload-sha256=<target raw SHA> --expected-restored-version=<appended version>
+--expected-restored-event-id=<appended event UUID>
+--expected-restored-payload-sha256=<THIS channel's restored raw SHA> --mode=plan
+```
+
+Apply repeats the same fields with `--mode=apply` and the exact returned `--confirm`, which binds
+every field. There is no nonce, limit, endpoint or body argument.
+
+The phases:
+- **PLAN** proves under the locks and writes nothing.
+- **ARM** proves again: tenant, binding, full history, provider, enabled dispatch, transport, a due
+  target and the restored tuple. It then commits ONLY a fresh internal sentinel in the target's
+  error column: `opexact_armed_` plus 32 lowercase hex, 46 bytes. Attempts, the maximum, the next
+  attempt time and the last observed HTTP status stay as they were.
+- **SEND** runs in a new transaction. It repeats every proof and requires THIS invocation's nonce.
+  It then enters the existing strict sender at most once, with the original frozen bytes. Only a
+  true result with an observed 200 is success. That success is written to the ordinary success
+  fields, which clear the nonce in the same write.
+
+Every other outcome is **UNRESOLVED** and exits nonzero, with the nonce kept and no failure written
+over it: a false result, a non-200, an invalid receipt, a sender exception, an unconfirmed ARM
+commit or an unconfirmed final commit. A lost final acknowledgement is reported as unknown
+(`delivered=null`, `outcome_recorded=null`); it may mean committed or still armed.
+
+A later invocation does one of two things:
+- If the target is delivered locally with an observed 200 and the exact tuple, it returns
+  `already_delivered` without sending.
+- If the target is armed with any nonce, it holds: no send, nonzero exit.
+
+There is no resolve mode, flag or automatic resend. An unresolved target stays held until a
+separately reviewed recovery mechanism exists. Consumer-side receipt readback is read-only
+evidence, not a reason to mark or clear.
+
+Ordinary dispatch on both channels excludes only that exact sentinel, in its selection and in its
+locked recheck. The SQL twin is NULL-safe, case-sensitive and exact-length, so ordinary or NULL
+errors are never filtered. The armed row's successors stay behind it, and other customers continue.
+
+Output is bounded and sanitized:
+- channel, target, raw SHA and restored context;
+- the nonce while armed;
+- `sender_entered`, `delivered` and `outcome_recorded`;
+- `observed_http_status`, the status from this send, confirmed only when `state=delivered`;
+- `stored_prior_http_status`, the stored prior/last-observed status, never evidence for this send;
+- `state`: `planned`, `delivered`, `already_delivered` or `unresolved`.
+
+The ID operation also prints the deterministic `expected_receipt_id` of the original bytes. The
+Safeharbor operation prints the receiver tuple instead: provider slug, event, customer, version,
+status, name, occurred_at and the original request SHA. It never prints a receipt id or a numeric
+tenant.

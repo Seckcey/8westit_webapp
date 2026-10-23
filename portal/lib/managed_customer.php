@@ -1574,6 +1574,313 @@ function mp_managed_customer_deliver_inactive_event(
 }
 
 /**
+ * A80 exact-intent sentinel. The WHOLE stored error is `opexact_armed_` and 32 lowercase hex digits
+ * (46 ASCII bytes). A prefix, another case or length, or any lookalike is not this state.
+ */
+const MP_MANAGED_CUSTOMER_EXACT_ARMED_PATTERN = '/\Aopexact_armed_[0-9a-f]{32}\z/';
+/** The closed expected tuple of both exact operations, in this order. */
+const MP_MANAGED_CUSTOMER_EXACT_TUPLE_KEYS = [
+    'tenant_slug', 'outbox_id', 'event_id', 'customer_id', 'source_version', 'status', 'display_name',
+    'payload_sha256', 'restored_source_version', 'restored_event_id', 'restored_payload_sha256',
+];
+
+/** An exact-intent outcome that is not a confirmed success; the armed nonce must stay durable. */
+final class MpManagedCustomerExactUnresolved extends RuntimeException {}
+
+function mp_managed_customer_exact_armed(mixed $error): bool
+{
+    return is_string($error) && strlen($error) === 46
+        && preg_match(MP_MANAGED_CUSTOMER_EXACT_ARMED_PATTERN, $error) === 1;
+}
+
+/**
+ * SQL twin of mp_managed_customer_exact_armed() over one fixed, closed column: the same exact,
+ * case-sensitive length and pattern. COALESCE makes NULL or an ordinary error simply "not armed",
+ * so ordinary rows are never filtered out by this predicate.
+ */
+function mp_managed_customer_exact_armed_sql(PDO $pdo, string $column): string
+{
+    if (!in_array($column, ['o.last_error', 'o.error_code'], true)) {
+        throw new InvalidArgumentException('unknown exact-intent column');
+    }
+    $value = 'COALESCE(' . $column . ", '')";
+    return (string)$pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite'
+        ? '(LENGTH(' . $value . ') = 46 AND ' . $value . " GLOB 'opexact_armed_" . str_repeat('[0-9a-f]', 32) . "')"
+        : '(LENGTH(' . $value . ') = 46 AND REGEXP_LIKE(' . $value . ", '^opexact_armed_[0-9a-f]{32}$', 'c'))";
+}
+
+/** A fresh nonce generated inside each APPLY; it is never accepted from the CLI. */
+function mp_managed_customer_exact_sentinel(): string
+{
+    return 'opexact_armed_' . bin2hex(random_bytes(16));
+}
+
+/**
+ * The closed expected tuple. An inactive target is the immediate predecessor of the restored
+ * pointer; an active target is that pointer itself, with the same event and raw SHA.
+ */
+function mp_managed_customer_exact_expected_valid(array $expected): bool
+{
+    if (array_keys($expected) !== MP_MANAGED_CUSTOMER_EXACT_TUPLE_KEYS) return false;
+    $sha = static fn(mixed $value): bool => is_string($value) && preg_match('/^[a-f0-9]{64}$/D', $value) === 1;
+    $uuid = static fn(mixed $value): bool => is_string($value) && mp_managed_customer_uuidv4_valid($value);
+    if (!is_string($expected['tenant_slug']) || !mp_tenant_slug_valid($expected['tenant_slug'])
+        || !is_int($expected['outbox_id']) || $expected['outbox_id'] < 1
+        || !$uuid($expected['event_id']) || !$uuid($expected['customer_id']) || !$uuid($expected['restored_event_id'])
+        || !is_int($expected['source_version']) || !is_int($expected['restored_source_version'])
+        || $expected['restored_source_version'] < 3
+        || $expected['restored_source_version'] > MP_MANAGED_CUSTOMER_MAX_LINEAGE_EVENTS
+        || !is_string($expected['display_name']) || !mp_managed_customer_display_name_valid($expected['display_name'])
+        || !$sha($expected['payload_sha256']) || !$sha($expected['restored_payload_sha256'])) {
+        return false;
+    }
+    return ($expected['status'] === 'inactive'
+            && $expected['source_version'] === $expected['restored_source_version'] - 1
+            && $expected['event_id'] !== $expected['restored_event_id'])
+        || ($expected['status'] === 'active'
+            && $expected['source_version'] === $expected['restored_source_version']
+            && $expected['event_id'] === $expected['restored_event_id']
+            && $expected['payload_sha256'] === $expected['restored_payload_sha256']);
+}
+
+/**
+ * Classify the proved target's own delivery state. Delivered counts only with an empty error and an
+ * observed 200; any other terminal state refuses. A pending target must be due; Safeharbor keeps its
+ * attempts < max rule, ID's repairable attempts == max stays allowed.
+ *
+ * @return 'pending'|'armed'|'delivered'
+ */
+function mp_managed_customer_exact_state(array $row, string $error, ?int $httpStatus, bool $allowAtMax): string
+{
+    $delivered = $row['delivered_at'] ?? null;
+    $dead = $row['dead_lettered_at'] ?? null;
+    if ($delivered !== null && $dead === null && $error === '' && $httpStatus === 200) return 'delivered';
+    if ($delivered !== null || $dead !== null) {
+        throw new TenantLifecycleInvalid('exact delivery target is not deliverable');
+    }
+    if (mp_managed_customer_exact_armed($error)) return 'armed';
+    $attempts = (int)($row['attempts'] ?? -1);
+    $maxAttempts = (int)($row['max_attempts'] ?? 0);
+    if ($attempts < 0 || $maxAttempts < 1 || ($allowAtMax ? $attempts > $maxAttempts : $attempts >= $maxAttempts)
+        || strcmp((string)($row['next_attempt_at'] ?? ''), gmdate('Y-m-d H:i:s')) > 0) {
+        throw new TenantLifecycleInvalid('exact delivery target is not due');
+    }
+    return 'pending';
+}
+
+/**
+ * Prove one exact step of an ALREADY-RESTORED Safeharbor v1 chain inside the bound tenant
+ * transaction. The current primary provider and enabled dispatch are required. The complete,
+ * contiguous, immutable chain must end at the confirmed restored pointer, genuinely `restored` right
+ * after an inactive version. The target is that pointer or its immediate inactive predecessor, with
+ * the exact outbox id, event, status, name and raw SHA. Every version BELOW the target is delivered;
+ * the target's own state is classified separately.
+ *
+ * @return array{row:array<string,mixed>,event:array<string,mixed>}
+ */
+function mp_managed_customer_exact_chain(PDO $pdo, int $tenantId, string $tenantSlug, array $expected): array
+{
+    if (!mp_managed_customer_exact_expected_valid($expected) || !$pdo->inTransaction()
+        || tenant_require() !== $tenantId || !mp_managed_customer_dispatch_enabled()
+        || !hash_equals($expected['tenant_slug'], $tenantSlug)
+        || !hash_equals($tenantSlug, mp_managed_customer_active_tenant_slug($pdo, $tenantId))) {
+        throw new TenantLifecycleInvalid('exact delivery provider unavailable');
+    }
+    if (!in_array($tenantSlug, mp_managed_customer_dispatch_allowlists_required()['tenant_slugs'], true)) {
+        throw new TenantLifecycleInvalid('exact delivery requires the primary provider allowlist');
+    }
+    $statement = tenant_prepare(
+        $pdo,
+        'SELECT * FROM managed_customer_outbox WHERE tenant_id = ? AND suite_customer_id = ?
+          ORDER BY source_version ASC LIMIT ' . (MP_MANAGED_CUSTOMER_MAX_LINEAGE_EVENTS + 1)
+            . ((string)$pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite' ? '' : ' FOR UPDATE'),
+        $tenantId
+    );
+    $statement->execute([$tenantId, $expected['customer_id']]);
+    $chain = $statement->fetchAll();
+    $head = $expected['restored_source_version'];
+    if (count($chain) !== $head) {
+        throw new TenantLifecycleInvalid('exact delivery chain does not end at the restored pointer');
+    }
+    $events = [];
+    foreach ($chain as $index => $row) {
+        if (!is_array($row) || (int)($row['source_version'] ?? 0) !== $index + 1) {
+            throw new TenantLifecycleInvalid('exact delivery chain is not contiguous');
+        }
+        $events[] = mp_managed_customer_event_from_outbox_row($row, $tenantId, $tenantSlug);
+    }
+    $restored = $chain[$head - 1];
+    if ($events[0]['status'] !== 'active' || $events[$head - 1]['status'] !== 'active'
+        || $events[$head - 2]['status'] !== 'inactive' || ($restored['admission'] ?? null) !== 'restored'
+        || mp_managed_customer_admission_lineage($chain) !== true
+        || !hash_equals($expected['restored_event_id'], (string)$restored['event_id'])
+        || !hash_equals($expected['restored_payload_sha256'], hash('sha256', (string)$restored['payload_json']))) {
+        throw new TenantLifecycleInvalid('exact delivery restored pointer changed');
+    }
+    $target = $chain[$expected['source_version'] - 1];
+    $event = $events[$expected['source_version'] - 1];
+    if ((int)$target['id'] !== $expected['outbox_id']
+        || !hash_equals($expected['event_id'], (string)$target['event_id'])
+        || $event['status'] !== $expected['status']
+        || !hash_equals($expected['display_name'], (string)$event['display_name'])
+        || !hash_equals($expected['payload_sha256'], hash('sha256', (string)$target['payload_json']))) {
+        throw new TenantLifecycleInvalid('exact delivery target changed');
+    }
+    for ($index = 0; $index < $expected['source_version'] - 1; $index++) {
+        if (($chain[$index]['delivered_at'] ?? null) === null || ($chain[$index]['dead_lettered_at'] ?? null) !== null) {
+            throw new TenantLifecycleInvalid('exact delivery predecessor is not delivered');
+        }
+    }
+    return ['row' => $target, 'event' => $event];
+}
+
+/**
+ * Bounded result shared by both exact operations. `stored_prior_http_status` is the row's stored
+ * prior/last-observed status, never evidence for this send; `observed_http_status` is what this
+ * invocation's sender reported, confirmed only when `state` is `delivered`.
+ */
+function mp_managed_customer_exact_result(
+    string $state, ?string $nonce, bool $senderEntered, ?bool $delivered, ?bool $outcomeRecorded,
+    ?int $observedHttp, ?int $storedPriorHttp
+): array {
+    $bound = static fn(?int $status): ?int => $status === null ? null : max(0, min(999, $status));
+    return [
+        'state' => $state,
+        'nonce' => $nonce === null ? null : substr($nonce, strlen('opexact_armed_')),
+        'sender_entered' => $senderEntered,
+        'delivered' => $delivered,
+        'outcome_recorded' => $outcomeRecorded,
+        'observed_http_status' => $bound($observedHttp),
+        'stored_prior_http_status' => $bound($storedPriorHttp),
+    ];
+}
+
+/**
+ * A80 operator-only `deliver-restored-event`: one exact step of an already-restored Safeharbor v1
+ * chain.
+ * - PLAN proves the chain under the locks and writes nothing.
+ * - ARM proves it again, then commits ONLY a fresh internal nonce in the target's error column.
+ *   Attempts, max, next attempt and the last observed HTTP status are kept.
+ * - SEND runs in a new transaction. It repeats every proof and requires THIS invocation's nonce,
+ *   then enters the sender at most once with the original frozen bytes. Only a true result with an
+ *   observed 200 is a success, recorded by the ordinary success write, which clears the nonce.
+ *
+ * Anything else is UNRESOLVED: the nonce stays and no failure is recorded over it. An already armed
+ * target is held with no send, and nothing here clears a nonce or resends. A delivered target with
+ * an observed 200 and the exact tuple is `already_delivered` with no send.
+ *
+ * @return array<string,mixed>
+ */
+function mp_managed_customer_deliver_restored_event(
+    PDO $pdo, int $tenantId, string $tenantSlug, array $expected, bool $plan, ?callable $sender = null
+): array {
+    if ($pdo->inTransaction()) {
+        throw new TenantLifecycleInvalid('exact delivery must own its transactions');
+    }
+    if (!mp_managed_customer_exact_expected_valid($expected)) {
+        throw new TenantLifecycleInvalid('invalid exact delivery expectation');
+    }
+    $sender ??= static function (string $rawBody, ?string &$error, ?int &$httpStatus): bool {
+        return mp_managed_customer_post($rawBody, $error, $httpStatus);
+    };
+    $proof = static function (PDO $transactionPdo) use ($tenantId, $tenantSlug, $expected): array {
+        $proved = mp_managed_customer_exact_chain($transactionPdo, $tenantId, $tenantSlug, $expected);
+        $row = $proved['row'];
+        $http = ($row['last_http_status'] ?? null) === null ? null : (int)$row['last_http_status'];
+        return $proved + ['http' => $http,
+            'state' => mp_managed_customer_exact_state($row, (string)($row['last_error'] ?? ''), $http, false)];
+    };
+    $context = static function (array $proved): array {
+        $event = $proved['event'];
+        return ['safeharbor_expected' => [
+            'provider_tenant_slug' => $event['tenant_slug'], 'event_id' => $event['event_id'],
+            'customer_id' => $event['customer_id'], 'source_version' => $event['source_version'],
+            'status' => $event['status'], 'display_name' => $event['display_name'],
+            'occurred_at' => $event['occurred_at'],
+            'request_sha256' => hash('sha256', (string)$proved['row']['payload_json']),
+        ]];
+    };
+
+    $armed = null;
+    $armWritten = false;
+    try {
+        $checked = mp_active_tenant_write($pdo, $tenantId, static function (PDO $transactionPdo) use (
+            $proof, $plan, $tenantId, &$armed, &$armWritten
+        ): array {
+            $proved = $proof($transactionPdo);
+            if ($plan || $proved['state'] !== 'pending') return $proved;
+            $sentinel = mp_managed_customer_exact_sentinel();
+            $update = tenant_query(
+                $transactionPdo,
+                'UPDATE managed_customer_outbox SET last_error = ?
+                  WHERE id = ? AND tenant_id = ? AND delivered_at IS NULL AND dead_lettered_at IS NULL
+                    AND last_error = ?',
+                [$sentinel, (int)$proved['row']['id'], $tenantId, (string)$proved['row']['last_error']],
+                $tenantId
+            );
+            if ($update->rowCount() !== 1) throw new TenantLifecycleInvalid('exact delivery could not arm');
+            $armWritten = true;
+            $armed = $sentinel;
+            return $proved;
+        });
+    } catch (Throwable $error) {
+        if (!$armWritten) throw $error;
+        // The ARM write ran but its commit is unconfirmed. Never send; a committed nonce holds.
+        return mp_managed_customer_exact_result('unresolved', $armed, false, null, false, null, null)
+            + ['arm_committed' => null];
+    }
+    $prior = $checked['http'];
+    if ($checked['state'] === 'delivered') {
+        return mp_managed_customer_exact_result('already_delivered', null, false, true, true, null, $prior)
+            + $context($checked);
+    }
+    if ($checked['state'] === 'armed') {
+        // Armed earlier and unresolved: HOLD, no send, until a separately reviewed recovery exists.
+        return mp_managed_customer_exact_result('unresolved', (string)$checked['row']['last_error'], false,
+            null, null, null, $prior) + ['arm_committed' => true, 'armed_by_this_invocation' => false] + $context($checked);
+    }
+    if ($plan) {
+        return mp_managed_customer_exact_result('planned', null, false, false, false, null, $prior) + $context($checked);
+    }
+
+    $senderEntered = false;
+    $observedHttp = null;
+    $successWritten = false;
+    $tracked = static function (string $rawBody, ?string &$error, ?int &$httpStatus) use (
+        $sender, &$senderEntered, &$observedHttp
+    ): bool {
+        if ($senderEntered) throw new MpManagedCustomerExactUnresolved('exact delivery sender re-entered');
+        $senderEntered = true; // Function entry, not proof that an HTTP request began.
+        $sent = $sender($rawBody, $error, $httpStatus);
+        $observedHttp = is_int($httpStatus) ? $httpStatus : null;
+        // Thrown before deliver_locked() can write its failure path over the durable nonce.
+        if ($sent !== true || $httpStatus !== 200) throw new MpManagedCustomerExactUnresolved('exact delivery unconfirmed');
+        return true;
+    };
+    try {
+        mp_active_tenant_write($pdo, $tenantId, static function (PDO $transactionPdo) use (
+            $proof, $armed, $tenantId, $tracked, &$successWritten
+        ): void {
+            $proved = $proof($transactionPdo);
+            if ($proved['state'] !== 'armed' || !hash_equals((string)$armed, (string)$proved['row']['last_error'])) {
+                throw new TenantLifecycleInvalid('exact delivery nonce changed');
+            }
+            $outcome = mp_managed_customer_deliver_locked($transactionPdo, $tenantId, $proved['row'], $tracked);
+            if ($outcome['sent'] !== true) throw new MpManagedCustomerExactUnresolved('exact delivery unconfirmed');
+            $successWritten = true;
+        });
+    } catch (Throwable $error) {
+        // Unconfirmed: the receiver may have committed, the nonce may be retained or (after a lost
+        // final commit acknowledgement) the success may be committed. Report UNKNOWN, never resend.
+        return mp_managed_customer_exact_result('unresolved', $armed, $senderEntered, null,
+            $successWritten ? null : false, $observedHttp, $prior)
+            + ['arm_committed' => true, 'armed_by_this_invocation' => true] + $context($checked);
+    }
+    return mp_managed_customer_exact_result('delivered', null, true, true, true, $observedHttp, $prior)
+        + $context($checked);
+}
+
+/**
  * Drain due rows for the bound tenant. The earliest undelivered version for each customer is the
  * only eligible row, so an inactive event can never overtake its active predecessor.
  *
@@ -1628,11 +1935,13 @@ function mp_managed_customer_dispatch_due(PDO $pdo, int $limit = 10, ?callable $
             AND adm.source_version<=o.source_version)';
         $routeParameters[] = $tenantId;
     }
+    // A80: an exact-intent armed row is held for its operator; its successors already wait behind it.
     $statement = tenant_prepare(
         $pdo,
         'SELECT o.* FROM managed_customer_outbox o
           WHERE o.tenant_id = ? AND o.delivered_at IS NULL AND o.dead_lettered_at IS NULL
             AND o.next_attempt_at <= ? AND o.attempts < o.max_attempts
+            AND NOT ' . mp_managed_customer_exact_armed_sql($pdo, 'o.last_error') . '
             AND (' . implode(' OR ', $routeSql) . ')
             AND NOT EXISTS (
                 SELECT 1 FROM managed_customer_outbox prior
@@ -1670,6 +1979,7 @@ function mp_managed_customer_dispatch_due(PDO $pdo, int $limit = 10, ?callable $
                             AND o.delivered_at IS NULL
                             AND o.dead_lettered_at IS NULL AND o.next_attempt_at <= ?
                             AND o.attempts < o.max_attempts
+                            AND NOT ' . mp_managed_customer_exact_armed_sql($transactionPdo, 'o.last_error') . '
                             AND NOT EXISTS (
                                 SELECT 1 FROM managed_customer_outbox prior
                                  WHERE prior.tenant_id = ?
@@ -1686,6 +1996,7 @@ function mp_managed_customer_dispatch_due(PDO $pdo, int $limit = 10, ?callable $
                             AND o.delivered_at IS NULL
                             AND o.dead_lettered_at IS NULL AND o.next_attempt_at <= ?
                             AND o.attempts < o.max_attempts
+                            AND NOT ' . mp_managed_customer_exact_armed_sql($transactionPdo, 'o.last_error') . '
                             AND NOT EXISTS (
                                 SELECT 1 FROM managed_customer_outbox prior
                                  WHERE prior.tenant_id = ?

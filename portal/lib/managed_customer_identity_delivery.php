@@ -746,6 +746,7 @@ function mp_managed_customer_identity_dispatch_due(
           WHERE o.tenant_id=? AND b.tenant_id=?
             AND o.delivered_at IS NULL AND o.dead_lettered_at IS NULL
             AND o.next_attempt_at<=?
+            AND NOT ' . mp_managed_customer_exact_armed_sql($pdo, 'o.error_code') . '
             AND (' . implode(' OR ', $routeSql) . ')
             AND NOT EXISTS (
                 SELECT 1 FROM managed_customer_identity_outbox prior
@@ -787,6 +788,7 @@ function mp_managed_customer_identity_dispatch_due(
                           WHERE o.id=? AND o.tenant_id=?
                             AND o.suite_customer_id=? AND o.delivered_at IS NULL
                             AND o.dead_lettered_at IS NULL AND o.next_attempt_at<=?
+                            AND NOT ' . mp_managed_customer_exact_armed_sql($transactionPdo, 'o.error_code') . '
                             AND NOT EXISTS (
                                 SELECT 1 FROM managed_customer_identity_outbox prior
                                  WHERE prior.tenant_id=?
@@ -803,6 +805,7 @@ function mp_managed_customer_identity_dispatch_due(
                           WHERE o.id=? AND o.tenant_id=?
                             AND o.suite_customer_id=? AND o.delivered_at IS NULL
                             AND o.dead_lettered_at IS NULL AND o.next_attempt_at<=?
+                            AND NOT ' . mp_managed_customer_exact_armed_sql($transactionPdo, 'o.error_code') . '
                             AND NOT EXISTS (
                                 SELECT 1 FROM managed_customer_identity_outbox prior
                                  WHERE prior.tenant_id=?
@@ -922,4 +925,194 @@ function mp_managed_customer_identity_dispatch_due(
         }
     }
     return $result;
+}
+
+/**
+ * A80: prove one exact step of an ALREADY-RESTORED ID v2 chain inside the identity delivery
+ * transaction (tenant FOR SHARE, active provider), with the same relation as the Safeharbor step:
+ * - The complete contiguous chain, bound to its immutable binding (shared lock) with constant
+ *   binding facts and non-decreasing time, ends at the genuinely `restored` pointer.
+ * - The target is that pointer or its immediate inactive predecessor.
+ * - Every version BELOW the target has its receipt.
+ *
+ * @return array{row:array<string,mixed>,event:array<string,mixed>}
+ */
+function mp_managed_customer_identity_exact_chain(PDO $pdo, int $tenantId, string $tenantSlug, array $expected): array
+{
+    if (!mp_managed_customer_exact_expected_valid($expected) || !$pdo->inTransaction()
+        || tenant_require() !== $tenantId || !mp_managed_customer_identity_dispatch_enabled()
+        || !hash_equals($expected['tenant_slug'], $tenantSlug)) {
+        throw new TenantLifecycleInvalid('exact identity delivery provider unavailable');
+    }
+    if (!in_array($tenantSlug, mp_managed_customer_identity_dispatch_allowlists_required()['tenant_slugs'], true)) {
+        throw new TenantLifecycleInvalid('exact identity delivery requires the primary provider allowlist');
+    }
+    $binding = mp_managed_customer_identity_delivery_binding_row($pdo, $tenantId, $expected['customer_id']);
+    $statement = tenant_prepare(
+        $pdo,
+        'SELECT o.* FROM managed_customer_identity_outbox o WHERE o.tenant_id=? AND o.suite_customer_id=?
+          ORDER BY o.source_version ASC LIMIT ' . (MP_MANAGED_CUSTOMER_IDENTITY_DELIVERY_MAX_LINEAGE_EVENTS + 1)
+            . ((string)$pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite' ? '' : ' FOR UPDATE'),
+        $tenantId
+    );
+    $statement->execute([$tenantId, $expected['customer_id']]);
+    $chain = $statement->fetchAll();
+    $head = $expected['restored_source_version'];
+    if (count($chain) !== $head) {
+        throw new TenantLifecycleInvalid('exact identity delivery chain does not end at the restored pointer');
+    }
+    $events = [];
+    foreach ($chain as $index => $row) {
+        if (!is_array($row) || (int)($row['source_version'] ?? 0) !== $index + 1) {
+            throw new TenantLifecycleInvalid('exact identity delivery chain is not contiguous');
+        }
+        $event = mp_managed_customer_identity_delivery_event_from_row(array_merge($row, $binding), $tenantId, $tenantSlug);
+        $first = $events[0] ?? $event;
+        if (!hash_equals((string)$first['identity_tenant_slug'], (string)$event['identity_tenant_slug'])
+            || $first['weekly_report_email'] !== $event['weekly_report_email']
+            || $first['owner_invite_email'] !== $event['owner_invite_email']
+            || !hash_equals((string)$first['owner_role'], (string)$event['owner_role'])
+            || ($index > 0 && strcmp((string)$event['occurred_at'], (string)$events[$index - 1]['occurred_at']) < 0)) {
+            throw new TenantLifecycleInvalid('exact identity delivery chain facts changed');
+        }
+        $events[] = $event;
+    }
+    $restored = $chain[$head - 1];
+    if ($events[0]['status'] !== 'active' || $events[$head - 1]['status'] !== 'active'
+        || $events[$head - 2]['status'] !== 'inactive' || ($restored['admission'] ?? null) !== 'restored'
+        || mp_managed_customer_admission_lineage($chain) !== true
+        || !hash_equals($expected['restored_event_id'], (string)$restored['event_id'])
+        || !hash_equals($expected['restored_payload_sha256'], hash('sha256', (string)$restored['payload_json']))) {
+        throw new TenantLifecycleInvalid('exact identity delivery restored pointer changed');
+    }
+    $target = $chain[$expected['source_version'] - 1];
+    $event = $events[$expected['source_version'] - 1];
+    if ((int)$target['id'] !== $expected['outbox_id']
+        || !hash_equals($expected['event_id'], (string)$target['event_id'])
+        || $event['status'] !== $expected['status']
+        || !hash_equals($expected['display_name'], (string)$event['display_name'])
+        || !hash_equals($expected['payload_sha256'], hash('sha256', (string)$target['payload_json']))) {
+        throw new TenantLifecycleInvalid('exact identity delivery target changed');
+    }
+    for ($index = 0; $index < $expected['source_version'] - 1; $index++) {
+        if (($chain[$index]['delivered_at'] ?? null) === null || ($chain[$index]['dead_lettered_at'] ?? null) !== null) {
+            throw new TenantLifecycleInvalid('exact identity delivery predecessor has no receipt');
+        }
+    }
+    return ['row' => $target, 'event' => $event];
+}
+
+/**
+ * A80 operator-only `deliver-identity-event`. It runs the same exact PLAN/ARM/SEND/HOLD protocol
+ * as mp_managed_customer_deliver_restored_event(), on the ID v2 channel, and ONLY on the dedicated
+ * least-privilege sender connection. The caller opens that connection before any tenant lookup,
+ * with no portal fallback. A repairable target at attempts == max stays eligible, and the counters
+ * and prior HTTP status are kept. Success needs a true result from the strict receipt-validating
+ * sender with an observed 200; that is recorded by the ordinary success fields, which clear the
+ * nonce. Every other outcome is UNRESOLVED and held.
+ *
+ * @return array<string,mixed>
+ */
+function mp_managed_customer_identity_deliver_exact_event(
+    PDO $pdo, int $tenantId, string $tenantSlug, array $expected, bool $plan, ?callable $sender = null
+): array {
+    if ($pdo->inTransaction()) {
+        throw new TenantLifecycleInvalid('exact identity delivery must own its transactions');
+    }
+    if (!mp_managed_customer_exact_expected_valid($expected)) {
+        throw new TenantLifecycleInvalid('invalid exact identity delivery expectation');
+    }
+    $sender ??= static function (string $rawBody, ?string &$error, ?int &$httpStatus): bool {
+        return mp_managed_customer_identity_post($rawBody, $error, $httpStatus);
+    };
+    $proof = static function (PDO $transactionPdo, string $lockedSlug) use ($tenantId, $tenantSlug, $expected): array {
+        if (!hash_equals($tenantSlug, $lockedSlug)) {
+            throw new TenantLifecycleInvalid('exact identity delivery tenant changed');
+        }
+        $proved = mp_managed_customer_identity_exact_chain($transactionPdo, $tenantId, $lockedSlug, $expected);
+        $row = $proved['row'];
+        $http = ($row['http_status'] ?? null) === null ? null : (int)$row['http_status'];
+        return $proved + ['http' => $http,
+            'state' => mp_managed_customer_exact_state($row, (string)($row['error_code'] ?? ''), $http, true)];
+    };
+    $context = static fn(array $proved): array => ['expected_receipt_id' =>
+        mp_managed_customer_identity_expected_receipt_id((string)$proved['row']['payload_json'], $proved['event'])];
+
+    $armed = null;
+    $armWritten = false;
+    try {
+        $checked = mp_managed_customer_identity_delivery_transaction($pdo, $tenantId, static function (
+            PDO $transactionPdo, string $lockedSlug
+        ) use ($proof, $plan, $tenantId, &$armed, &$armWritten): array {
+            $proved = $proof($transactionPdo, $lockedSlug);
+            if ($plan || $proved['state'] !== 'pending') return $proved;
+            $sentinel = mp_managed_customer_exact_sentinel();
+            $update = tenant_query(
+                $transactionPdo,
+                'UPDATE managed_customer_identity_outbox SET error_code=?
+                  WHERE id=? AND tenant_id=? AND delivered_at IS NULL AND dead_lettered_at IS NULL AND error_code=?',
+                [$sentinel, (int)$proved['row']['id'], $tenantId, (string)$proved['row']['error_code']],
+                $tenantId
+            );
+            if ($update->rowCount() !== 1) throw new TenantLifecycleInvalid('exact identity delivery could not arm');
+            $armWritten = true;
+            $armed = $sentinel;
+            return $proved;
+        });
+    } catch (Throwable $error) {
+        if (!$armWritten) throw $error;
+        return mp_managed_customer_exact_result('unresolved', $armed, false, null, false, null, null)
+            + ['arm_committed' => null];
+    }
+    $prior = $checked['http'];
+    if ($checked['state'] === 'delivered') {
+        return mp_managed_customer_exact_result('already_delivered', null, false, true, true, null, $prior)
+            + $context($checked);
+    }
+    if ($checked['state'] === 'armed') {
+        return mp_managed_customer_exact_result('unresolved', (string)$checked['row']['error_code'], false,
+            null, null, null, $prior) + ['arm_committed' => true, 'armed_by_this_invocation' => false] + $context($checked);
+    }
+    if ($plan) {
+        return mp_managed_customer_exact_result('planned', null, false, false, false, null, $prior) + $context($checked);
+    }
+
+    $senderEntered = false;
+    $observedHttp = null;
+    $successWritten = false;
+    try {
+        mp_managed_customer_identity_delivery_transaction($pdo, $tenantId, static function (
+            PDO $transactionPdo, string $lockedSlug
+        ) use ($proof, $armed, $tenantId, $sender, &$senderEntered, &$observedHttp, &$successWritten): void {
+            $proved = $proof($transactionPdo, $lockedSlug);
+            if ($proved['state'] !== 'armed' || !hash_equals((string)$armed, (string)$proved['row']['error_code'])) {
+                throw new TenantLifecycleInvalid('exact identity delivery nonce changed');
+            }
+            $error = null;
+            $httpStatus = null;
+            $senderEntered = true; // Function entry, not proof that an HTTP request began.
+            $sent = $sender((string)$proved['row']['payload_json'], $error, $httpStatus);
+            $observedHttp = is_int($httpStatus) ? $httpStatus : null;
+            if ($sent !== true || $httpStatus !== 200) {
+                throw new MpManagedCustomerExactUnresolved('exact identity delivery unconfirmed');
+            }
+            $update = tenant_query(
+                $transactionPdo,
+                "UPDATE managed_customer_identity_outbox SET delivered_at=?, error_code='', http_status=?
+                  WHERE id=? AND tenant_id=? AND delivered_at IS NULL AND dead_lettered_at IS NULL AND error_code=?",
+                [gmdate('Y-m-d H:i:s'), 200, (int)$proved['row']['id'], $tenantId, (string)$armed],
+                $tenantId
+            );
+            if ($update->rowCount() !== 1) {
+                throw new MpManagedCustomerExactUnresolved('exact identity delivery success was not recorded');
+            }
+            $successWritten = true;
+        });
+    } catch (Throwable $error) {
+        return mp_managed_customer_exact_result('unresolved', $armed, $senderEntered, null,
+            $successWritten ? null : false, $observedHttp, $prior)
+            + ['arm_committed' => true, 'armed_by_this_invocation' => true] + $context($checked);
+    }
+    return mp_managed_customer_exact_result('delivered', null, true, true, true, $observedHttp, $prior)
+        + $context($checked);
 }
