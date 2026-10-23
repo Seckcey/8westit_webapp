@@ -323,6 +323,30 @@ $check('v1 selected read keeps its exact reply keys and ISO read_at',
         ['ok','contract','actor_subject','read_at','provider_tenant_id','provider_tenant_slug','issuer_suite_tenant_id',
          'customer_id','client_exists','current','events','read_nonce'])
     && preg_match('/\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\z/D', $v1Reply['read_at']) === 1);
+// Durable admission markers join the accepted legacy provenance; installed all-NULL history never does.
+$CONFIG['managed_customer_dispatch'] = ['tenant_slugs'=>['8west'],'customer_ids'=>[$restoreCustomer]];
+$pdo->exec('ALTER TABLE managed_customer_outbox ADD COLUMN admission TEXT NULL');
+$pdo->exec('ALTER TABLE managed_customer_identity_outbox ADD COLUMN admission TEXT NULL');
+$check('the installed column with all-NULL history admits no new member',
+    array_column(mp_client_directory_read($pdo,$token,$directoryRead,$feed)['customers'], 'customer_id') === [$restoreCustomer]);
+$admittedDirectory = tenant_scope(1, static fn() => mp_active_tenant_write($pdo, 1, static fn(PDO $write) =>
+    mp_managed_customer_identity_create_client($write, 1, 'Admitted directory client', 'admitted-directory-client', 'reports@example.invalid', null, '', true)));
+$markerDirectory = mp_client_directory_read($pdo,$token,$directoryRead,$feed);
+$markerIds = [$restoreCustomer, $admittedDirectory['customer_id']]; sort($markerIds, SORT_STRING);
+$markerById = array_column($markerDirectory['customers'], null, 'customer_id');
+$check('a created marker admits a bound customer outside customer_ids; the unmarked canary stays out',
+    $admittedDirectory['admitted'] === true && array_column($markerDirectory['customers'], 'customer_id') === $markerIds
+    && $markerById[$admittedDirectory['customer_id']]['display_name'] === 'Admitted directory client'
+    && $markerById[$admittedDirectory['customer_id']]['source_version'] === 1
+    && !isset($markerById[$canaryCreated['customer_id']]));
+$CONFIG['managed_customer_dispatch'] = ['tenant_slugs'=>[],'customer_ids'=>[]];
+$check('a marker is durable admission that does not depend on the dispatch allowlist',
+    array_column(mp_client_directory_read($pdo,$token,$directoryRead,$feed)['customers'], 'customer_id') === [$admittedDirectory['customer_id']]);
+$pdo->exec("UPDATE managed_customer_outbox SET admission='restored' WHERE source_version=1 AND suite_customer_id="
+    . $pdo->quote($canaryCreated['customer_id']));
+$check('an invalid marker makes the directory unavailable, never a guessed roster',
+    $refusedReason(fn()=>mp_client_directory_read($pdo,$token,$directoryRead,$feed),'directory_unavailable',503));
+$pdo->exec('UPDATE managed_customer_outbox SET admission=NULL WHERE suite_customer_id=' . $pdo->quote($canaryCreated['customer_id']));
 $pdo->exec("DELETE FROM managed_customer_identity_bindings WHERE suite_customer_id='$masterId'");
 unset($CONFIG['managed_customer_dispatch']);
 $check('duplicate JSON member rejected', $refused(fn()=>mp_customer_metadata_decode('{"action":"read","action":"receipt"}'),400));

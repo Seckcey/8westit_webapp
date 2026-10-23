@@ -403,6 +403,40 @@ try {
 mcil_check($unboundRefused && $counts() === $beforeUnboundRestore,
     'identity restore refuses a customer without its permanent binding instead of adopting one');
 
+// Paired admission: one restore transaction writes both markers or neither, and a retry converges.
+$pairedSource = $write(1, static fn(PDO $tx): array => mp_managed_customer_identity_create_client(
+    $tx, 1, 'Paired Restore', 'paired-restore', 'paired@example.com', null));
+$write(1, static fn(PDO $tx): array => mp_managed_customer_identity_delete_client($tx, 1, (int)$pairedSource['client_id']));
+$pdo->exec('ALTER TABLE managed_customer_outbox ADD COLUMN admission TEXT NULL');
+$partialSchemaRefused = false;
+try {
+    $write(1, static fn(PDO $tx): array => mp_managed_customer_identity_restore_client(
+        $tx, 1, (string)$pairedSource['customer_id'], 'Paired Restore', 2, 'paired-restore', false));
+} catch (TenantLifecycleInvalid $e) { $partialSchemaRefused = str_contains($e->getMessage(), 'partial'); }
+$pdo->exec('ALTER TABLE managed_customer_identity_outbox ADD COLUMN admission TEXT NULL');
+$pairedPlan = $write(1, static fn(PDO $tx): array => mp_managed_customer_identity_restore_client(
+    $tx, 1, (string)$pairedSource['customer_id'], 'Paired Restore', 2, 'paired-restore', false));
+$beforePaired = $counts();
+$pdo->exec("CREATE TRIGGER reject_paired_identity BEFORE INSERT ON managed_customer_identity_outbox
+    WHEN NEW.admission = 'restored' BEGIN SELECT RAISE(ABORT,'fixture refusal'); END");
+$pairedRolledBack = false;
+try {
+    $write(1, static fn(PDO $tx): array => mp_managed_customer_identity_restore_client(
+        $tx, 1, (string)$pairedSource['customer_id'], 'Paired Restore', 2, 'paired-restore', true));
+} catch (Throwable $e) { $pairedRolledBack = true; }
+$afterRollback = $counts();
+$pdo->exec('DROP TRIGGER reject_paired_identity');
+$pairedRestored = $write(1, static fn(PDO $tx): array => mp_managed_customer_identity_restore_client(
+    $tx, 1, (string)$pairedSource['customer_id'], 'Paired Restore', 2, 'paired-restore', true));
+$pairedMarkers = static fn(string $table): array => $pdo->query('SELECT admission FROM ' . $table . ' WHERE suite_customer_id='
+    . $pdo->quote((string)$pairedSource['customer_id']) . ' ORDER BY source_version')->fetchAll(PDO::FETCH_COLUMN);
+mcil_check($partialSchemaRefused && $pairedPlan['outcome'] === 'eligible' && $pairedPlan['admits_on_apply'] === true
+    && $pairedPlan['admitted'] === false && $pairedRolledBack && $afterRollback === $beforePaired
+    && $pairedRestored['outcome'] === 'created' && $pairedRestored['admitted'] === true
+    && $pairedMarkers('managed_customer_outbox') === [null, null, 'restored']
+    && $pairedMarkers('managed_customer_identity_outbox') === [null, null, 'restored'],
+    'a partial schema refuses; a refused ID mirror rolls the v1 marker back with it; the retry writes both markers');
+
 mcil_check(tenant_bound() === null, 'every lifecycle success and refusal clears the structural tenant scope');
 
 echo "\n$passes passed, $failures failed\n";

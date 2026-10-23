@@ -239,6 +239,99 @@ function mp_managed_customer_tenant_slug(PDO $pdo, int $tenantId): string
     return mp_managed_customer_active_tenant_slug($pdo, $tenantId);
 }
 
+/**
+ * Whether the admission artifact has added its column to one channel's own outbox. The probe reads
+ * only that table, under the bound tenant, so a principal granted nothing but its own outbox still
+ * answers. A missing column means the artifact is absent (`false`); a denied table, a missing table
+ * or a lost connection is a failure and is thrown, never reported as "absent". A present column is
+ * cached per PDO and schema; an absent one is probed again, since the artifact may be applied later.
+ */
+function mp_managed_customer_admission_column_available(PDO $pdo, string $table): bool
+{
+    static $known = null;
+    if (preg_match('/\Amanaged_customer_[a-z_]*outbox\z/D', $table) !== 1 || !in_array($table, tenant_scoped_tables(), true)) {
+        throw new InvalidArgumentException('unknown managed customer outbox');
+    }
+    $known ??= new WeakMap();
+    $sqlite = (string)$pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite';
+    $schema = $sqlite ? 'main' : (string)$pdo->query('SELECT DATABASE()')->fetchColumn();
+    $cached = $known[$pdo] ?? [];
+    if (array_key_exists($schema . '.' . $table, $cached)) return $cached[$schema . '.' . $table];
+    if ($sqlite) {
+        $columns = $pdo->query('PRAGMA table_info(' . $table . ')')->fetchAll(PDO::FETCH_COLUMN, 1);
+        if ($columns === []) throw new TenantLifecycleInvalid('managed customer outbox is unavailable');
+        $available = in_array('admission', $columns, true);
+    } else {
+        $tenantId = tenant_require();
+        try {
+            tenant_query($pdo, 'SELECT admission FROM ' . $table . ' WHERE tenant_id = ? LIMIT 0', [$tenantId], $tenantId);
+            $available = true;
+        } catch (PDOException $error) {
+            // 42S22 is MySQL's unknown-column state. Everything else (42000 denied, 42S02 missing
+            // table, connection loss) stays a visible failure.
+            if ($error->getCode() !== '42S22') throw $error;
+            $available = false;
+        }
+    }
+    if ($available) {
+        $cached[$schema . '.' . $table] = true;
+        $known[$pdo] = $cached;
+    }
+    return $available;
+}
+
+/** The Safeharbor v1 channel's own capability, probed on managed_customer_outbox. */
+function mp_managed_customer_admission_available(PDO $pdo): bool
+{
+    return mp_managed_customer_admission_column_available($pdo, 'managed_customer_outbox');
+}
+
+/**
+ * Classify a v1.. prefix of one customer's frozen events by its admission markers: `false` when it
+ * carries no marker, `true` when the prefix is contiguous and every marker is valid where it stands,
+ * `null` otherwise. `created` is valid only on active v1; `restored` only on an active v3+ right
+ * after an inactive version. A marker admits its own version and later ones, never an earlier one.
+ */
+function mp_managed_customer_admission_lineage(array $rows): ?bool
+{
+    if (array_filter($rows, static fn(mixed $row): bool => ($row['admission'] ?? null) !== null) === []) return false;
+    $previousStatus = null;
+    foreach ($rows as $index => $row) {
+        if (!is_array($row) || (int)($row['source_version'] ?? 0) !== $index + 1) return null;
+        $status = $row['status'] ?? null;
+        $marker = $row['admission'] ?? null;
+        if ($marker !== null
+            && !(($marker === 'created' && $index === 0 && $status === 'active')
+                || ($marker === 'restored' && $index >= 2 && $status === 'active' && $previousStatus === 'inactive'))) {
+            return null;
+        }
+        $previousStatus = $status;
+    }
+    return true;
+}
+
+/** Durable admission of one locked v1 candidate; an invalid or absent marker admits nothing. */
+function mp_managed_customer_admitted_locked(PDO $pdo, int $tenantId, array $row): bool
+{
+    $customerId = $row['suite_customer_id'] ?? null;
+    $version = (int)($row['source_version'] ?? 0);
+    if (!$pdo->inTransaction() || tenant_require() !== $tenantId || !is_string($customerId)
+        || !mp_managed_customer_uuidv4_valid($customerId)
+        || $version < 1 || $version > MP_MANAGED_CUSTOMER_MAX_LINEAGE_EVENTS) {
+        return false;
+    }
+    $query = tenant_prepare(
+        $pdo,
+        'SELECT source_version, status, admission FROM managed_customer_outbox
+          WHERE tenant_id = ? AND suite_customer_id = ? AND source_version <= ?
+          ORDER BY source_version ASC LIMIT ' . (MP_MANAGED_CUSTOMER_MAX_LINEAGE_EVENTS + 1),
+        $tenantId
+    );
+    $query->execute([$tenantId, $customerId, $version]);
+    $rows = $query->fetchAll();
+    return count($rows) === $version && mp_managed_customer_admission_lineage($rows) === true;
+}
+
 /** Freeze an already-validated event. Caller owns the transaction. */
 function mp_managed_customer_enqueue(
     PDO $pdo,
@@ -249,10 +342,18 @@ function mp_managed_customer_enqueue(
     string $displayName,
     string $status,
     ?int $occurredAt = null,
-    ?string $eventId = null
+    ?string $eventId = null,
+    ?string $admission = null
 ): string {
     if (!$pdo->inTransaction() || tenant_require() !== $tenantId) {
         throw new TenantLifecycleInvalid('managed customer enqueue requires the bound tenant transaction');
+    }
+    if ($admission !== null && !(($admission === 'created' && $sourceVersion === 1 && $status === 'active')
+        || ($admission === 'restored' && $sourceVersion >= 3 && $status === 'active'))) {
+        throw new TenantLifecycleInvalid('managed customer admission is invalid');
+    }
+    if ($admission !== null && !mp_managed_customer_admission_available($pdo)) {
+        throw new TenantLifecycleInvalid('managed customer admission is not installed');
     }
     $eventId = $eventId ?? mp_managed_customer_uuidv4();
     $payload = mp_managed_customer_payload(
@@ -265,22 +366,29 @@ function mp_managed_customer_enqueue(
         $occurredAt
     );
     $raw = json_encode($payload, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+    $values = [
+        $tenantId,
+        $customerId,
+        $eventId,
+        $sourceVersion,
+        $status,
+        $raw,
+        MP_MANAGED_CUSTOMER_MAX_ATTEMPTS,
+        gmdate('Y-m-d H:i:s'),
+    ];
+    // Unadmitted events keep the original statement, so source without the artifact is unchanged.
     tenant_query(
         $pdo,
-        'INSERT INTO managed_customer_outbox
-            (tenant_id, suite_customer_id, event_id, source_version, status, payload_json,
-             max_attempts, next_attempt_at)
-         VALUES (?,?,?,?,?,?,?,?)',
-        [
-            $tenantId,
-            $customerId,
-            $eventId,
-            $sourceVersion,
-            $status,
-            $raw,
-            MP_MANAGED_CUSTOMER_MAX_ATTEMPTS,
-            gmdate('Y-m-d H:i:s'),
-        ],
+        $admission === null
+            ? 'INSERT INTO managed_customer_outbox
+                (tenant_id, suite_customer_id, event_id, source_version, status, payload_json,
+                 max_attempts, next_attempt_at)
+             VALUES (?,?,?,?,?,?,?,?)'
+            : 'INSERT INTO managed_customer_outbox
+                (tenant_id, suite_customer_id, event_id, source_version, status, payload_json,
+                 max_attempts, next_attempt_at, admission)
+             VALUES (?,?,?,?,?,?,?,?,?)',
+        $admission === null ? $values : [...$values, $admission],
         $tenantId
     );
     return $eventId;
@@ -288,10 +396,16 @@ function mp_managed_customer_enqueue(
 
 /**
  * Create one ordinary Milepost client and its active customer-directory event atomically.
- * Must be called inside mp_active_tenant_write().
+ * Must be called inside mp_active_tenant_write(). Only the canonical identity create passes
+ * $admit; a bare create stays unadmitted.
  */
-function mp_managed_customer_create_client(PDO $pdo, int $tenantId, string $displayName, string $notes = ''): int
-{
+function mp_managed_customer_create_client(
+    PDO $pdo,
+    int $tenantId,
+    string $displayName,
+    string $notes = '',
+    bool $admit = false
+): int {
     if (mp_house_reclaim_client_name_reserved($tenantId, $displayName)) {
         throw new TenantLifecycleInvalid('reserved reclaim client is not a managed customer');
     }
@@ -321,7 +435,8 @@ function mp_managed_customer_create_client(PDO $pdo, int $tenantId, string $disp
         $displayName,
         'active',
         null,
-        $eventId
+        $eventId,
+        $admit ? 'created' : null
     );
     return $clientId;
 }
@@ -768,8 +883,11 @@ function mp_managed_customer_history_sha256(array $rows): string
  * ($occurredAt, default now) must not precede the latest retained one. Either violation refuses
  * before any write; retained history is neither rewritten nor hidden.
  *
+ * Only the paired identity restore passes $admit. `admission` reports the restored version's
+ * stored marker; a replay never upgrades a NULL one.
+ *
  * @return array{outcome:string,client_id:int,customer_id:string,inactive_version:int,source_version:int,
- *   event_id:?string,display_name:string,history_sha256:string,events:list<array<string,mixed>>}
+ *   event_id:?string,display_name:string,history_sha256:string,admission:?string,events:list<array<string,mixed>>}
  */
 function mp_managed_customer_restore_locked(
     PDO $pdo,
@@ -779,7 +897,8 @@ function mp_managed_customer_restore_locked(
     string $expectedDisplayName,
     int $expectedInactiveVersion,
     bool $apply,
-    ?int $occurredAt = null
+    ?int $occurredAt = null,
+    bool $admit = false
 ): array {
     if (!$pdo->inTransaction() || tenant_require() !== $tenantId
         || !mp_managed_customer_uuidv4_valid($customerId)
@@ -837,6 +956,7 @@ function mp_managed_customer_restore_locked(
         'event_id' => null,
         'display_name' => $expectedDisplayName,
         'history_sha256' => mp_managed_customer_history_sha256(array_slice($rows, 0, $expectedInactiveVersion)),
+        'admission' => null,
         'events' => $events,
     ];
 
@@ -850,7 +970,8 @@ function mp_managed_customer_restore_locked(
             throw new TenantLifecycleInvalid('managed customer restore precondition changed');
         }
         return ['outcome' => 'existing', 'client_id' => (int)$existing['id'],
-            'event_id' => (string)$restored['event_id']] + $result;
+            'event_id' => (string)$restored['event_id'],
+            'admission' => $rows[$restoredVersion - 1]['admission'] ?? null] + $result;
     }
     if ($clients !== []) {
         throw new TenantLifecycleInvalid('managed customer restore requires an absent client');
@@ -890,14 +1011,13 @@ function mp_managed_customer_restore_locked(
         $expectedDisplayName,
         'active',
         $occurredAt,
-        $eventId
+        $eventId,
+        $admit ? 'restored' : null
     );
-    $events[] = mp_managed_customer_event_from_outbox_row(
-        mp_managed_customer_event_for_sequence($pdo, $tenantId, $customerId, $restoredVersion),
-        $tenantId,
-        $tenantSlug
-    );
-    return ['outcome' => 'created', 'client_id' => $clientId, 'event_id' => $eventId, 'events' => $events] + $result;
+    $restoredRow = mp_managed_customer_event_for_sequence($pdo, $tenantId, $customerId, $restoredVersion);
+    $events[] = mp_managed_customer_event_from_outbox_row($restoredRow, $tenantId, $tenantSlug);
+    return ['outcome' => 'created', 'client_id' => $clientId, 'event_id' => $eventId,
+        'admission' => $restoredRow['admission'] ?? null, 'events' => $events] + $result;
 }
 
 /** Domain-separated HMAC shared only with the customer-directory receiver. */
@@ -1445,7 +1565,10 @@ function mp_managed_customer_dispatch_due(PDO $pdo, int $limit = 10, ?callable $
     $tenantWideAllowed = in_array($tenantSlug, $allowlists['tenant_wide_slugs'], true);
     $signupAllowed = $tenantSlug === '8west' && (cfg('customer_signup',[])['enabled'] ?? null) === true;
     if ($signupAllowed) require_once __DIR__ . '/customer_signup.php';
-    if ((!$tenantAllowed && !$signupAllowed) || (!$tenantWideAllowed && !$signupAllowed && $allowlists['customer_ids'] === [])) {
+    // Durable admission routes only an allowlisted provider and only from a marker forward.
+    $admittedAllowed = $tenantAllowed && mp_managed_customer_admission_available($pdo);
+    if ((!$tenantAllowed && !$signupAllowed)
+        || (!$tenantWideAllowed && !$signupAllowed && !$admittedAllowed && $allowlists['customer_ids'] === [])) {
         return $empty;
     }
     $now = gmdate('Y-m-d H:i:s');
@@ -1462,6 +1585,12 @@ function mp_managed_customer_dispatch_due(PDO $pdo, int $limit = 10, ?callable $
     }
     if ($signupAllowed) {
         $routeSql[] = 'EXISTS (SELECT 1 FROM business_customer_signups s WHERE s.tenant_id=? AND s.suite_customer_id=o.suite_customer_id)';
+        $routeParameters[] = $tenantId;
+    }
+    if ($admittedAllowed) {
+        $routeSql[] = 'EXISTS (SELECT 1 FROM managed_customer_outbox adm WHERE adm.tenant_id=?
+            AND adm.suite_customer_id=o.suite_customer_id AND adm.admission IS NOT NULL
+            AND adm.source_version<=o.source_version)';
         $routeParameters[] = $tenantId;
     }
     $statement = tenant_prepare(
@@ -1556,11 +1685,14 @@ function mp_managed_customer_dispatch_due(PDO $pdo, int $limit = 10, ?callable $
                 );
                 if ($route === null && $signupAllowed && $tenantSlug === '8west'
                     && mp_customer_signup_allowed($transactionPdo,$tenantId,(string)$row['suite_customer_id'])) $route = 'self_signup';
+                if ($route === null && in_array($tenantSlug, $lockedAllowlists['tenant_slugs'], true)
+                    && mp_managed_customer_admission_available($transactionPdo)
+                    && mp_managed_customer_admitted_locked($transactionPdo, $tenantId, $row)) $route = 'admitted';
                 if ($route === null) {
                     return null;
                 }
                 mp_managed_customer_event_from_outbox_row($row, $tenantId, $tenantSlug);
-                if ($route === 'tenant_wide' || $route === 'self_signup') {
+                if ($route === 'tenant_wide' || $route === 'self_signup' || $route === 'admitted') {
                     mp_managed_customer_prove_tenant_wide_lineage(
                         $transactionPdo,
                         $tenantId,

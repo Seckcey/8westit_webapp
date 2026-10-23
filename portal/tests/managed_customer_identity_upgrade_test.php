@@ -474,7 +474,8 @@ mciu_check(($webPortalCreated['created'] ?? null) === true && ($webPortalCreated
     'browser portal-only apply reuses the operator engine and records null report and invite facts');
 tenant_unbind();
 
-// Per-MSP rules: an admitted managed provider keeps its own namespace; null-contact remains refused.
+// Per-MSP rules: an admitted managed provider keeps its own namespace; null-contact is refused
+// until the admission artifact (which generalizes the database guards) is installed.
 $pdo->exec('CREATE TABLE users (id INTEGER PRIMARY KEY, tenant_id INTEGER NOT NULL, role TEXT NOT NULL,
     is_active INTEGER NOT NULL, suite_subject TEXT NULL)');
 $pdo->exec('CREATE TABLE suite_managed_providers (tenant_id INTEGER PRIMARY KEY, issuer_tenant_id INTEGER NOT NULL,
@@ -505,7 +506,7 @@ mciu_check($providerPortalRefused && $providerPortalPlan['exit_code'] === 1
     && $providerPortalPlan['payload']['error'] === 'operation_refused'
     && str_contains($providerWebMessage, 'not available for this workspace')
     && $rowCounts() === $beforeProvider,
-    'a managed provider cannot record a null-contact identity before the shared contract admits it; nothing is written');
+    'a managed provider cannot record a null-contact identity before the admission artifact; nothing is written');
 $providerCreated = $write(2, static fn(PDO $tx): array => mp_managed_customer_identity_create_client(
     $tx, 2, 'Provider Report Client', 'm72-provider-report-client', 'reports@provider.example', null
 ));
@@ -516,6 +517,98 @@ mciu_check($providerEvent['schema_version'] === 2 && $providerEvent['provider_te
     && (int)$pdo->query('SELECT tenant_id FROM managed_customer_identity_bindings WHERE suite_customer_id='
         . $pdo->quote((string)$providerCreated['customer_id']))->fetchColumn() === 2,
     'an admitted managed provider still creates report-contact identities under its own provider slug');
+
+// The admission artifact: both outboxes gain the marker column; existing rows stay NULL.
+$valleyBefore = $pdo->query('SELECT * FROM managed_customer_identity_outbox WHERE suite_customer_id='
+    . $pdo->quote($valleyCustomer))->fetchAll();
+$pdo->exec('ALTER TABLE managed_customer_outbox ADD COLUMN admission TEXT NULL');
+$pdo->exec('ALTER TABLE managed_customer_identity_outbox ADD COLUMN admission TEXT NULL');
+$markerPair = static fn(string $customer, int $version): array => [
+    $pdo->query('SELECT admission FROM managed_customer_outbox WHERE suite_customer_id=' . $pdo->quote($customer)
+        . ' AND source_version=' . $version)->fetchColumn(),
+    $pdo->query('SELECT admission FROM managed_customer_identity_outbox WHERE suite_customer_id=' . $pdo->quote($customer)
+        . ' AND source_version=' . $version)->fetchColumn(),
+];
+$valleyReplay = $run($portalCreateArgs, 'apply', $portalCreateConfirmation);
+mciu_check($valleyReplay['exit_code'] === 0 && ($valleyReplay['payload']['replayed'] ?? null) === true
+    && ($valleyReplay['payload']['admitted'] ?? null) === false
+    && $markerPair($valleyCustomer, 1) === [null, null]
+    && array_column($pdo->query('SELECT * FROM managed_customer_identity_outbox WHERE suite_customer_id='
+        . $pdo->quote($valleyCustomer))->fetchAll(), 'payload_json') === array_column($valleyBefore, 'payload_json'),
+    'a replay of a create made before the artifact reports it unadmitted and never upgrades its NULL');
+$houseArgs = ['operator.php','create-identity','--tenant=8west','--name=House Admitted',
+    '--identity-tenant-slug=house-admitted','--weekly-report-email=house@example.test'];
+$housePlan = $run($houseArgs, 'plan');
+$houseApplied = $run($houseArgs, 'apply', (string)($housePlan['payload']['confirmation_required'] ?? ''));
+$houseCustomer = (string)($houseApplied['payload']['customer_id'] ?? '');
+$bareApplied = $run(['operator.php','create','--tenant=8west','--name=Bare Operator Create'], 'apply',
+    'APPLY MANAGED CUSTOMER CREATE :: 8west :: Bare Operator Create');
+$bareCustomer = (string)($bareApplied['payload']['customer_id'] ?? '');
+$otherCaller = $write(1, static fn(PDO $tx): array => mp_managed_customer_identity_create_client(
+    $tx, 1, 'Other Caller Client', 'other-caller-client', 'other-caller@example.test', 'other-caller@example.test'));
+mciu_check(($housePlan['payload']['admits_on_apply'] ?? null) === true
+    && $houseApplied['exit_code'] === 0 && ($houseApplied['payload']['admitted'] ?? null) === true
+    && $markerPair($houseCustomer, 1) === ['created', 'created']
+    && $bareApplied['exit_code'] === 0 && mp_managed_customer_uuidv4_valid($bareCustomer)
+    && $markerPair($bareCustomer, 1) === [null, false]
+    && $otherCaller['admitted'] === false && $markerPair((string)$otherCaller['customer_id'], 1) === [null, null],
+    'operator create-identity admits both channels at v1; a bare create and any other caller (such as self-signup) stay unadmitted');
+tenant_bind(1);
+$webAdmittedPlan = mp_managed_customer_web_onboarding_plan($pdo, 1, 44, [
+    'name' => 'Web Admitted Client', 'identity_tenant_slug' => 'web-admitted-client',
+    'weekly_report_email' => 'web-admitted@example.test',
+], $signer, 1_800_000_000);
+$webAdmitted = mp_managed_customer_web_onboarding_apply($pdo, 1, 44, $webAdmittedPlan, $signer, 1_800_000_100);
+tenant_unbind();
+mciu_check(($webAdmitted['created'] ?? null) === true && ($webAdmitted['admitted'] ?? null) === true
+    && $markerPair((string)$webAdmitted['customer_id'], 1) === ['created', 'created'],
+    'browser onboarding reuses the same engine and admits both channels');
+// Per-MSP portal-only: an admitted managed provider now records a null-contact identity.
+$providerPortal = $write(2, static fn(PDO $tx): array => mp_managed_customer_identity_create_client(
+    $tx, 2, 'Provider Portal Client', 'm72-provider-portal-client', null, null, '', true));
+$providerPortalEvent = json_decode((string)$pdo->query('SELECT payload_json FROM managed_customer_identity_outbox WHERE suite_customer_id='
+    . $pdo->quote((string)$providerPortal['customer_id']))->fetchColumn(), true, 16, JSON_THROW_ON_ERROR);
+$providerPortalBinding = $pdo->query('SELECT * FROM managed_customer_identity_bindings WHERE suite_customer_id='
+    . $pdo->quote((string)$providerPortal['customer_id']))->fetch();
+tenant_bind(2);
+$providerWebPlan = mp_managed_customer_web_onboarding_plan($pdo, 2, 72, [
+    'name' => 'Provider Web Client', 'identity_tenant_slug' => 'provider-web-client', 'portal_only' => '1',
+], $signer, 1_800_000_000);
+$providerWeb = mp_managed_customer_web_onboarding_apply($pdo, 2, 72, $providerWebPlan, $signer, 1_800_000_100);
+tenant_unbind();
+mciu_check($providerPortal['admitted'] === true && $providerPortalEvent['schema_version'] === 3
+    && $providerPortalEvent['provider_tenant_slug'] === 'other'
+    && $providerPortalEvent['weekly_report_email'] === null && $providerPortalEvent['owner_invite_email'] === null
+    && $providerPortalBinding['weekly_report_email'] === null && (int)$providerPortalBinding['tenant_id'] === 2
+    && $markerPair((string)$providerPortal['customer_id'], 1) === ['created', 'created']
+    && $providerWebPlan['identity_tenant_slug'] === 'm72-provider-web-client'
+    && ($providerWeb['created'] ?? null) === true && ($providerWeb['portal_only'] ?? null) === true
+    && $pdo->query("SELECT weekly_report_email FROM managed_customer_identity_bindings WHERE identity_tenant_slug='m72-provider-web-client'")
+        ->fetchColumn() === null,
+    'an admitted managed provider creates portal-only identities under its own namespace through the operator and the browser');
+// Foreign, expired-lease, inactive-owner and suspended providers stay refused before any write.
+$pdo->exec("INSERT INTO tenants(id,slug,name,status) VALUES (3,'foreign','Foreign Provider','active')");
+$providerRefusals = [];
+$refusedPortal = static function (int $tenantId, string $slug) use ($write): bool {
+    try {
+        $write($tenantId, static fn(PDO $tx): array => mp_managed_customer_identity_create_client(
+            $tx, $tenantId, 'Refused ' . $slug, $slug, null, null));
+    } catch (TenantLifecycleInvalid $e) { return true; }
+    return false;
+};
+$beforeRefusals = $rowCounts();
+$providerRefusals[] = $refusedPortal(3, 'm73-foreign-portal');
+$pdo->exec("UPDATE suite_managed_providers SET lease_until='2000-01-01 00:00:00' WHERE tenant_id=2");
+$providerRefusals[] = $refusedPortal(2, 'm72-expired-portal');
+$pdo->prepare('UPDATE suite_managed_providers SET lease_until=? WHERE tenant_id=2')->execute([gmdate('Y-m-d H:i:s', time() + 300)]);
+$pdo->exec('UPDATE users SET is_active=0 WHERE id=72');
+$providerRefusals[] = $refusedPortal(2, 'm72-inactive-owner-portal');
+$pdo->exec('UPDATE users SET is_active=1 WHERE id=72');
+$pdo->exec("UPDATE tenants SET status='suspended' WHERE id=2");
+$providerRefusals[] = $refusedPortal(2, 'm72-suspended-portal');
+$pdo->exec("UPDATE tenants SET status='active' WHERE id=2");
+mciu_check($providerRefusals === [true, true, true, true] && $rowCounts() === $beforeRefusals,
+    'foreign, expired, inactive-owner and suspended providers cannot record a null-contact identity; nothing is written');
 
 mciu_check(tenant_bound() === null, 'identity-upgrade tests clear the structural tenant scope');
 echo "\n$passes passed, $failures failed\n";

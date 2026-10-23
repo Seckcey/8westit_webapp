@@ -920,6 +920,120 @@ check(throws(fn() => $restoreCall('Restored Customer', 3, true), TenantLifecycle
         ->fetchColumn() === 0,
     'an absent client whose latest receipt is active is never recreated by restore');
 
+// Durable admission on the Safeharbor v1 channel. Before the artifact the column is absent.
+$pdo->exec('DELETE FROM managed_customer_outbox');
+$pdo->exec('DELETE FROM clients');
+$CONFIG['managed_customer_dispatch']['tenant_slugs'] = ['8west'];
+$CONFIG['managed_customer_dispatch']['customer_ids'] = [];
+$CONFIG['managed_customer_dispatch']['tenant_wide_slugs'] = [];
+$admissionSent = [];
+$admissionSender = static function (string $rawBody, ?string &$error, ?int &$status) use (&$admissionSent): bool {
+    $admissionSent[] = json_decode($rawBody, true, 8, JSON_THROW_ON_ERROR);
+    $status = 200;
+    return true;
+};
+$preArtifactId = mp_active_tenant_write($pdo, 1,
+    fn(PDO $tx): int => mp_managed_customer_create_client($tx, 1, 'Pre Artifact Customer'));
+check(mp_managed_customer_admission_available($pdo) === false
+    && throws(fn() => mp_active_tenant_write($pdo, 1,
+        fn(PDO $tx): int => mp_managed_customer_create_client($tx, 1, 'Needs Artifact', '', true)), TenantLifecycleInvalid::class)
+    && (int)$pdo->query("SELECT COUNT(*) FROM clients WHERE name='Needs Artifact'")->fetchColumn() === 0
+    && mp_managed_customer_dispatch_due($pdo, 10, $admissionSender) === ['due'=>0,'sent'=>0,'failed'=>0,'dead'=>0]
+    && $admissionSent === [],
+    'without the artifact no marker can be written and the allowlisted provider routes nothing new');
+$pdo->exec('ALTER TABLE managed_customer_outbox ADD COLUMN admission TEXT NULL');
+check(mp_managed_customer_admission_available($pdo) === true
+    && (int)$pdo->query('SELECT COUNT(*) FROM managed_customer_outbox WHERE admission IS NOT NULL')->fetchColumn() === 0
+    && mp_managed_customer_dispatch_due($pdo, 10, $admissionSender) === ['due'=>0,'sent'=>0,'failed'=>0,'dead'=>0]
+    && $admissionSent === []
+    && (int)$pdo->query('SELECT SUM(attempts) FROM managed_customer_outbox')->fetchColumn() === 0,
+    'with the column installed, all-NULL history admits zero old rows');
+$bareId = mp_active_tenant_write($pdo, 1, fn(PDO $tx): int => mp_managed_customer_create_client($tx, 1, 'Bare Create'));
+$bareCustomer = (string)$pdo->query("SELECT suite_customer_id FROM clients WHERE id=$bareId")->fetchColumn();
+$admittedId = mp_active_tenant_write($pdo, 1,
+    fn(PDO $tx): int => mp_managed_customer_create_client($tx, 1, 'Admitted Customer', '', true));
+$admittedCustomer = (string)$pdo->query("SELECT suite_customer_id FROM clients WHERE id=$admittedId")->fetchColumn();
+mp_active_tenant_write($pdo, 1, fn(PDO $tx): array => mp_managed_customer_rename_client(
+    $tx, 1, $admittedId, 'Admitted Customer', 1, 'Admitted Customer Renamed'));
+mp_active_tenant_write($pdo, 1, fn(PDO $tx): array => mp_managed_customer_delete_client($tx, 1, $admittedId));
+$markers = static fn(string $customer): array => $pdo->query('SELECT admission FROM managed_customer_outbox WHERE suite_customer_id='
+    . $pdo->quote($customer) . ' ORDER BY source_version')->fetchAll(PDO::FETCH_COLUMN);
+check($markers($bareCustomer) === [null] && $markers($admittedCustomer) === ['created', null, null],
+    'only an admitted create marks v1; a bare create, a rename and a delete carry no marker');
+$admittedDrain = [];
+for ($tick = 0; $tick < 4; $tick++) $admittedDrain[] = mp_managed_customer_dispatch_due($pdo, 10, $admissionSender);
+$preArtifactCustomer = (string)$pdo->query("SELECT suite_customer_id FROM clients WHERE id=$preArtifactId")->fetchColumn();
+check(array_column($admittedDrain, 'sent') === [1, 1, 1, 0]
+    && array_column($admissionSent, 'customer_id') === array_fill(0, 3, $admittedCustomer)
+    && array_column($admissionSent, 'source_version') === [1, 2, 3]
+    && array_column($admissionSent, 'status') === ['active', 'active', 'inactive']
+    && (int)$pdo->query("SELECT COUNT(*) FROM clients WHERE id=$admittedId")->fetchColumn() === 0
+    && (int)$pdo->query('SELECT COUNT(*) FROM managed_customer_outbox WHERE delivered_at IS NULL AND attempts = 0
+        AND suite_customer_id IN (' . $pdo->quote($bareCustomer) . ',' . $pdo->quote($preArtifactCustomer) . ')')
+        ->fetchColumn() === 2,
+    'a created marker routes v1, the rename and the later inactive event in order after the client is gone; unadmitted rows stay pending');
+// Restored marker: admits v3 forward only and waits behind the original undelivered v2.
+$admissionSent = [];
+$legacyId = mp_active_tenant_write($pdo, 1, fn(PDO $tx): int => mp_managed_customer_create_client($tx, 1, 'Legacy Restore'));
+$legacyCustomer = (string)$pdo->query("SELECT suite_customer_id FROM clients WHERE id=$legacyId")->fetchColumn();
+mp_active_tenant_write($pdo, 1, fn(PDO $tx): array => mp_managed_customer_delete_client($tx, 1, $legacyId));
+$pdo->exec("UPDATE managed_customer_outbox SET delivered_at='2026-10-09 00:00:00' WHERE source_version=1 AND suite_customer_id="
+    . $pdo->quote($legacyCustomer));
+$restoredAdmitted = mp_active_tenant_write($pdo, 1, fn(PDO $tx): array => mp_managed_customer_restore_locked(
+    $tx, 1, '8west', $legacyCustomer, 'Legacy Restore', 2, true, null, true));
+$heldBehind = mp_managed_customer_dispatch_due($pdo, 10, $admissionSender);
+$restoreReplayAdmitted = mp_active_tenant_write($pdo, 1, fn(PDO $tx): array => mp_managed_customer_restore_locked(
+    $tx, 1, '8west', $legacyCustomer, 'Legacy Restore', 2, true, null, true));
+check($restoredAdmitted['outcome'] === 'created' && $restoredAdmitted['admission'] === 'restored'
+    && $markers($legacyCustomer) === [null, null, 'restored']
+    && $heldBehind === ['due'=>0,'sent'=>0,'failed'=>0,'dead'=>0] && $admissionSent === []
+    && $restoreReplayAdmitted['outcome'] === 'existing' && $restoreReplayAdmitted['admission'] === 'restored'
+    && (int)$pdo->query('SELECT SUM(attempts) FROM managed_customer_outbox WHERE suite_customer_id='
+        . $pdo->quote($legacyCustomer))->fetchColumn() === 0,
+    'a restored v3 never admits the old v2 and stays behind it; replay reports the stored marker');
+$pdo->exec("UPDATE managed_customer_outbox SET delivered_at='2026-10-23 00:00:00' WHERE source_version=2 AND suite_customer_id="
+    . $pdo->quote($legacyCustomer));
+$afterV2 = mp_managed_customer_dispatch_due($pdo, 10, $admissionSender);
+check($afterV2 === ['due'=>1,'sent'=>1,'failed'=>0,'dead'=>0]
+    && array_column($admissionSent, 'source_version') === [3] && $admissionSent[0]['customer_id'] === $legacyCustomer,
+    'once the original v2 is delivered by its own exact route, the restored v3 follows');
+// Invalid markers: rejected before any write, and a forged one consumes no attempt.
+$admissionSent = [];
+$invalidMarkerRefused = true;
+foreach ([['created', 2, 'active'], ['restored', 2, 'active'], ['restored', 3, 'inactive'], ['bogus', 1, 'active'], ['', 1, 'active']] as [$marker, $version, $status]) {
+    $invalidMarkerRefused = $invalidMarkerRefused && throws(fn() => mp_active_tenant_write($pdo, 1,
+        fn(PDO $tx): string => mp_managed_customer_enqueue($tx, 1, '8west', mp_managed_customer_uuidv4(), $version,
+            'Invalid Marker', $status, null, null, $marker)), TenantLifecycleInvalid::class);
+}
+$forgedId = mp_active_tenant_write($pdo, 1, fn(PDO $tx): int => mp_managed_customer_create_client($tx, 1, 'Forged Marker'));
+$forgedCustomer = (string)$pdo->query("SELECT suite_customer_id FROM clients WHERE id=$forgedId")->fetchColumn();
+mp_active_tenant_write($pdo, 1, fn(PDO $tx): array => mp_managed_customer_rename_client(
+    $tx, 1, $forgedId, 'Forged Marker', 1, 'Forged Marker Renamed'));
+$pdo->exec("UPDATE managed_customer_outbox SET delivered_at='2026-10-09 00:00:00' WHERE source_version=1 AND suite_customer_id="
+    . $pdo->quote($forgedCustomer));
+$pdo->exec("UPDATE managed_customer_outbox SET admission='created' WHERE source_version=2 AND suite_customer_id="
+    . $pdo->quote($forgedCustomer));
+$forgedResult = mp_managed_customer_dispatch_due($pdo, 10, $admissionSender);
+check($invalidMarkerRefused
+    && (int)$pdo->query("SELECT COUNT(*) FROM managed_customer_outbox WHERE payload_json LIKE '%Invalid Marker%'")->fetchColumn() === 0
+    && $forgedResult === ['due'=>0,'sent'=>0,'failed'=>0,'dead'=>0] && $admissionSent === []
+    && (int)$pdo->query('SELECT attempts FROM managed_customer_outbox WHERE source_version=2 AND suite_customer_id='
+        . $pdo->quote($forgedCustomer))->fetchColumn() === 0,
+    'invalid or empty markers refuse before writing, and a forged marker is re-proved under the lock and consumes no attempt');
+check(mp_managed_customer_admission_lineage([]) === false
+    && mp_managed_customer_admission_lineage([['source_version'=>1,'status'=>'active','admission'=>null]]) === false
+    && mp_managed_customer_admission_lineage([['source_version'=>1,'status'=>'active','admission'=>'created']]) === true
+    && mp_managed_customer_admission_lineage([['source_version'=>1,'status'=>'active','admission'=>null],
+        ['source_version'=>2,'status'=>'inactive','admission'=>null],
+        ['source_version'=>3,'status'=>'active','admission'=>'restored']]) === true
+    && mp_managed_customer_admission_lineage([['source_version'=>1,'status'=>'active','admission'=>null],
+        ['source_version'=>2,'status'=>'active','admission'=>null],
+        ['source_version'=>3,'status'=>'active','admission'=>'restored']]) === null
+    && mp_managed_customer_admission_lineage([['source_version'=>1,'status'=>'active','admission'=>'created'],
+        ['source_version'=>3,'status'=>'active','admission'=>null]]) === null
+    && mp_managed_customer_admission_lineage([['source_version'=>1,'status'=>'active','admission'=>'']]) === null,
+    'admission lineage: no marker is unadmitted, a valid marker admits, and a misplaced, empty or gapped one is invalid');
+
 $pdo->exec('DELETE FROM managed_customer_outbox');
 $retryId = mp_active_tenant_write($pdo, 1,
     fn(PDO $transactionPdo): int => mp_managed_customer_create_client($transactionPdo, 1, 'Retry Customer'));

@@ -48,9 +48,12 @@ evidence. Details:
 Source for one per-MSP shared client identity adds a same-UUID restore of a removed identity-bound
 customer, an explicit portal-only (no report contact) initial identity create, the provider + UUID device
 route `client.php?provider=<slug>&customer_id=<UUID>` for links from Safeharbor and Coastmark, and
-shared name/status labels on Clients. Delivery eligibility for new customers is unchanged: the existing
-sender allowlists still decide. No metadata operation (restore, create or delivery) has been run; those
-belong to the release owners' reviewed sequence. Details: [managed customer directory](MANAGED_CUSTOMER_DIRECTORY.md),
+shared name/status labels on Clients. A separately applied admission artifact adds durable per-customer
+admission markers: once it is installed, the canonical identity create and the paired restore admit a
+business from that version forward on both senders and in the client directory. Without it, delivery
+eligibility is unchanged and the existing sender allowlists still decide. No metadata operation (restore,
+create or delivery) has been run and the artifact is not applied; those belong to the release owners'
+reviewed sequence. Details: [managed customer directory](MANAGED_CUSTOMER_DIRECTORY.md),
 [portal-only identity](PORTAL_ONLY_CUSTOMER_IDENTITY.md) and [shared metadata](suite-customer-metadata.md).
 
 ### October 7 pre-marketing work

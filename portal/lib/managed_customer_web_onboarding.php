@@ -50,7 +50,7 @@ function mp_managed_customer_web_onboarding_plan(
         if (!str_starts_with($identityTenantSlug, $prefix)) $identityTenantSlug = $prefix . $identityTenantSlug;
         if (!mp_managed_customer_identity_v2_slug_valid($identityTenantSlug)) throw new InvalidArgumentException('Use a shorter client ID name.');
     }
-    if ($portalOnly && !mp_managed_customer_identity_portal_only_admitted($tenantSlug)) {
+    if ($portalOnly && !mp_managed_customer_identity_portal_only_admitted($pdo, $tenantId, $tenantSlug)) {
         throw new TenantLifecycleInvalid('A client without a report contact is not available for this workspace yet. Add a report email instead.');
     }
 

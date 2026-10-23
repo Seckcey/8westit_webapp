@@ -47,10 +47,24 @@ php portal/cron/managed_customer_operator.php create-identity \
   --portal-only=true --mode=plan
 ```
 
-Null-contact identities remain house-only in the shared contract: the v2 builder, Milepost's binding and
-outbox insert guards, and 8 West ID's receiver and portal lifecycle routine all require provider `8west`.
-A managed provider asking for it is refused before any write; widening that needs a reviewed contract
-and guard change on both sides, not a Milepost-only edit.
+### Managed providers
+
+The schema 3 wire is provider-neutral: the v2 builder and validator no longer require provider `8west`.
+Admission is decided by the current provider, not by the payload:
+- The house provider `8west` may record a null-contact identity while it is the bound, active tenant.
+- A managed provider may do so only while `suite_managed_provider()` admits it, read `FOR SHARE` inside
+  the same create or restore transaction: current tenant, active immutable owner admin, active parent,
+  live lease and configured entitlement. Foreign, expired, inactive-owner and suspended providers are
+  refused before any write. The browser path still prefixes the permanent slug with `m<issuer>-`.
+- It also needs the [admission artifact](MANAGED_CUSTOMER_DIRECTORY.md#admitted-business-provenance)
+  `portal/db/migrations/2026-10-24_managed_customer_admission.sql`. That artifact removes only the
+  house-only schema 3 conjunct from the outbox insert guard (its managed-provider check stays) and makes
+  the binding guard require the same current provider, owner and lease, compared byte for byte. Before
+  it, Milepost refuses a managed provider's null contact in PHP, and the old guards would too.
+
+8 West ID must have its matching provider-null artifact before a managed provider's schema 3 event is
+delivered; until then ID refuses it and the event waits. Production metadata stays limited to the
+approved house customers.
 
 ## Deployment and recovery
 

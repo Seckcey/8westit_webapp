@@ -552,7 +552,7 @@ function mp_managed_customer_operator_create_identity(
         || ($ownerInviteSupplied && $ownerInviteEmail === null)) {
         throw new InvalidArgumentException('invalid managed customer identity onboarding facts');
     }
-    if ($portalOnly && !mp_managed_customer_identity_portal_only_admitted($tenantSlug)) {
+    if ($portalOnly && !mp_managed_customer_identity_portal_only_admitted($pdo, $tenantId, $tenantSlug)) {
         throw new TenantLifecycleInvalid('managed customer portal-only identity is not admitted for this provider');
     }
     $confirmation = mp_managed_customer_operator_identity_confirmation(
@@ -587,6 +587,7 @@ function mp_managed_customer_operator_create_identity(
             'owner_invite_requested' => $ownerInviteEmail !== null,
             'safeharbor_v1_apply_effect' => 'queued_for_existing_dispatch_policy',
             'identity_v2_apply_effect' => 'stored_locally_without_delivery',
+            'admits_on_apply' => mp_managed_customer_identity_admission_paired($pdo),
             'confirmation_required' => $confirmation,
         ];
     }
@@ -622,7 +623,9 @@ function mp_managed_customer_operator_create_identity(
                 $displayName,
                 $identityTenantSlug,
                 $weeklyReportEmail,
-                $ownerInviteEmail
+                $ownerInviteEmail,
+                '',
+                true
             );
         }
     );
@@ -838,6 +841,8 @@ function mp_managed_customer_operator_restore(
             'safeharbor_v1_apply_effect' => 'active_version_queued_for_existing_dispatch_policy',
             'identity_v2_apply_effect' => 'matching_event_stored_for_existing_dispatch_policy',
             'keys_devices_accounts_restored' => false,
+            'admitted' => (bool)$plan['admitted'],
+            'admits_on_apply' => (bool)$plan['admits_on_apply'],
             'confirmation_required' => $confirmation,
         ] + $summary;
     }
@@ -855,6 +860,7 @@ function mp_managed_customer_operator_restore(
         'safeharbor_v1_delivery' => 'existing_dispatch_policy_applies',
         'identity_v2_delivery' => 'existing_dispatch_policy_applies',
         'keys_devices_accounts_restored' => false,
+        'admitted' => (bool)$result['admitted'],
     ] + $summary;
 }
 

@@ -118,9 +118,20 @@ version, including the original `inactive` one, to be delivered first.
 
 `create-identity --portal-only=true` and the Customers page's explicit no-contact choice create a new
 customer with null report and invitation facts and a schema `3` v2 event in the same single transaction
-as the client and v1 event. Omitting the address never selects this mode. The frozen contract and its
-database guards admit null-contact identities only for the house provider `8west`; a managed provider is
-refused before any write and keeps report-contact onboarding.
+as the client and v1 event. Omitting the address never selects this mode. The schema `3` wire itself is
+provider-neutral. The house provider `8west` may use it; a managed provider only while it is the current
+admitted provider and the admission artifact is installed (see
+[portal-only identity](PORTAL_ONLY_CUSTOMER_IDENTITY.md#managed-providers)). Otherwise it is refused
+before any write and keeps report-contact onboarding.
+
+## Durable admission
+
+The admission marker is local Milepost provenance, not a wire field: payload bytes, signatures and
+receipt IDs are unchanged. Each outbox row carries `admission` (`created`, `restored` or NULL), and the
+v2 row's marker must equal the same-version v1 row's marker, NULL included. Only the canonical identity
+create and the paired restore write markers. A marker admits its own version and later ones on this
+channel's sender; it never admits an earlier version. Markers are immutable. Details:
+[admitted-business provenance](MANAGED_CUSTOMER_DIRECTORY.md#admitted-business-provenance).
 
 ## What remains before a canary
 

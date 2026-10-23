@@ -275,10 +275,11 @@ function mp_client_directory_request(array $request): array
 }
 
 /**
- * Directory membership until durable admitted-business provenance exists: customers this tenant
- * bound through the identity path AND names exactly in the configured dispatch `customer_ids` for
- * an allowlisted tenant. Tenant-wide routes, unbound outbox history and the master UUID never
- * qualify. Caller owns the read snapshot.
+ * Directory membership: customers this tenant bound through the identity path that are either
+ * named exactly in the configured dispatch `customer_ids` for an allowlisted tenant (the accepted
+ * legacy provenance) or durably admitted by an installed admission marker. Tenant-wide routes,
+ * unbound outbox history, unadmitted (all-NULL) history and the master UUID never qualify; an
+ * invalid marker makes the directory unavailable. Caller owns the read snapshot.
  *
  * @return list<string> customer UUIDs in byte order
  */
@@ -286,6 +287,8 @@ function mp_client_directory_members(PDO $pdo, array $actor): array
 {
     $allowlists = mp_managed_customer_dispatch_allowlists();
     if ($allowlists === null) throw new MpCustomerMetadataException('directory_unavailable');
+    try { $markers = mp_managed_customer_admission_available($pdo); }
+    catch (TenantLifecycleInvalid) { throw new MpCustomerMetadataException('directory_unavailable'); }
     $query = tenant_prepare($pdo,
         'SELECT suite_customer_id FROM managed_customer_identity_bindings WHERE tenant_id = ?', $actor['tenant_id']);
     $query->execute([$actor['tenant_id']]);
@@ -294,8 +297,17 @@ function mp_client_directory_members(PDO $pdo, array $actor): array
         if (!is_string($customerId) || !mp_managed_customer_uuidv4_valid($customerId) || isset($members[$customerId])) {
             throw new MpCustomerMetadataException('directory_unavailable');
         }
-        if ($customerId === MP_MANAGED_CUSTOMER_IDENTITY_V2_MASTER_CUSTOMER_ID
-            || mp_managed_customer_dispatch_route($allowlists, $actor['tenant_slug'], $customerId) !== 'customer') {
+        if ($customerId === MP_MANAGED_CUSTOMER_IDENTITY_V2_MASTER_CUSTOMER_ID) continue;
+        $admitted = false;
+        if ($markers) {
+            $lineage = tenant_prepare($pdo, 'SELECT source_version, status, admission FROM managed_customer_outbox
+                WHERE tenant_id = ? AND suite_customer_id = ? ORDER BY source_version LIMIT 1025', $actor['tenant_id']);
+            $lineage->execute([$actor['tenant_id'], $customerId]);
+            $admitted = mp_managed_customer_admission_lineage($lineage->fetchAll(PDO::FETCH_ASSOC));
+            if ($admitted === null) throw new MpCustomerMetadataException('directory_unavailable');
+        }
+        if (!$admitted
+            && mp_managed_customer_dispatch_route($allowlists, $actor['tenant_slug'], $customerId) !== 'customer') {
             continue;
         }
         $members[$customerId] = true;

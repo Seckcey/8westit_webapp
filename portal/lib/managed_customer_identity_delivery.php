@@ -548,6 +548,31 @@ function mp_managed_customer_identity_prove_delivery_lineage(
     }
 }
 
+/**
+ * Durable admission of one locked identity candidate, read from the identity outbox alone so the
+ * restricted worker's existing SELECT grant suffices. An invalid or absent marker admits nothing.
+ */
+function mp_managed_customer_identity_admitted_locked(PDO $pdo, int $tenantId, array $row): bool
+{
+    $customerId = $row['suite_customer_id'] ?? null;
+    $version = (int)($row['source_version'] ?? 0);
+    if (!$pdo->inTransaction() || tenant_require() !== $tenantId || !is_string($customerId)
+        || !mp_managed_customer_uuidv4_valid($customerId)
+        || $version < 1 || $version > MP_MANAGED_CUSTOMER_IDENTITY_DELIVERY_MAX_LINEAGE_EVENTS) {
+        return false;
+    }
+    $query = tenant_prepare(
+        $pdo,
+        'SELECT source_version, status, admission FROM managed_customer_identity_outbox
+          WHERE tenant_id = ? AND suite_customer_id = ? AND source_version <= ?
+          ORDER BY source_version ASC LIMIT ' . (MP_MANAGED_CUSTOMER_IDENTITY_DELIVERY_MAX_LINEAGE_EVENTS + 1),
+        $tenantId
+    );
+    $query->execute([$tenantId, $customerId, $version]);
+    $rows = $query->fetchAll();
+    return count($rows) === $version && mp_managed_customer_admission_lineage($rows) === true;
+}
+
 /** POST one exact frozen event without redirects or response-body logging. */
 function mp_managed_customer_identity_post(
     string $rawBody,
@@ -676,7 +701,10 @@ function mp_managed_customer_identity_dispatch_due(
     $tenantWideAllowed = in_array($tenantSlug, $allowlists['tenant_wide_slugs'], true);
     $signupAllowed = $tenantSlug === '8west' && (cfg('customer_signup',[])['enabled'] ?? null) === true;
     if ($signupAllowed) require_once __DIR__ . '/customer_signup.php';
-    if ((!$tenantAllowed && !$signupAllowed) || (!$tenantWideAllowed && !$signupAllowed && $allowlists['customer_ids'] === [])) return $empty;
+    // Durable admission routes only an allowlisted provider and only from a marker forward.
+    $admittedAllowed = $tenantAllowed && mp_managed_customer_identity_admission_available($pdo);
+    if ((!$tenantAllowed && !$signupAllowed)
+        || (!$tenantWideAllowed && !$signupAllowed && !$admittedAllowed && $allowlists['customer_ids'] === [])) return $empty;
 
     $routeSql = [];
     $routeParameters = [];
@@ -691,6 +719,12 @@ function mp_managed_customer_identity_dispatch_due(
     }
     if ($signupAllowed) {
         $routeSql[] = 'EXISTS (SELECT 1 FROM business_customer_signups s WHERE s.tenant_id=? AND s.suite_customer_id=o.suite_customer_id)';
+        $routeParameters[] = $tenantId;
+    }
+    if ($admittedAllowed) {
+        $routeSql[] = 'EXISTS (SELECT 1 FROM managed_customer_identity_outbox adm WHERE adm.tenant_id=?
+            AND adm.suite_customer_id=o.suite_customer_id AND adm.admission IS NOT NULL
+            AND adm.source_version<=o.source_version)';
         $routeParameters[] = $tenantId;
     }
     $now = gmdate('Y-m-d H:i:s');
@@ -804,7 +838,10 @@ function mp_managed_customer_identity_dispatch_due(
                     $lockedTenantSlug,
                     (string)$row['suite_customer_id']
                 ) === null && !($signupAllowed && $lockedTenantSlug === '8west'
-                    && mp_customer_signup_allowed($transactionPdo,$tenantId,(string)$row['suite_customer_id']))) {
+                    && mp_customer_signup_allowed($transactionPdo,$tenantId,(string)$row['suite_customer_id']))
+                    && !(in_array($lockedTenantSlug, $lockedAllowlists['tenant_slugs'], true)
+                        && mp_managed_customer_identity_admission_available($transactionPdo)
+                        && mp_managed_customer_identity_admitted_locked($transactionPdo, $tenantId, $row))) {
                     return null;
                 }
                 $event = mp_managed_customer_identity_delivery_event_from_row(

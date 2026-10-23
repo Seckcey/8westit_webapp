@@ -353,6 +353,28 @@ mcil_mysql_check($restrictedResult === ['due'=>1,'sent'=>1,'failed'=>0,'dead'=>0
     && $restrictedDelivered === 1
     && $clientReadDenied && $tenantWriteDenied && $bindingWriteDenied,
     'runtime MySQL worker connection succeeds only with tenant/binding reads and delivery-column updates');
+// Capability before the admission artifact: absent for the worker, and a denied table is never "absent".
+$workerCapability = tenant_scope(1, static fn(): bool => mp_managed_customer_identity_admission_available($restricted));
+$probeUser = 'mcid_probe_' . bin2hex(random_bytes(4));
+$probePassword = bin2hex(random_bytes(24));
+if (preg_match('/^mcid_probe_[0-9a-f]{8}$/D', $probeUser) !== 1) throw new RuntimeException('unsafe probe fixture account');
+$probeAccount = $admin->quote($probeUser) . "@'%'";
+$admin->exec('CREATE USER ' . $probeAccount . ' IDENTIFIED BY ' . $admin->quote($probePassword));
+register_shutdown_function(static function () use (&$admin, $probeAccount): void {
+    if ($admin instanceof PDO) {
+        try { $admin->exec('DROP USER IF EXISTS ' . $probeAccount); } catch (Throwable $e) { }
+    }
+});
+$admin->exec("GRANT SELECT ON $quotedSchema.tenants TO $probeAccount");
+$probe = new PDO("mysql:host=$host;port=$port;dbname=$schema;charset=utf8mb4", $probeUser, $probePassword, [
+    PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC, PDO::ATTR_EMULATE_PREPARES=>false,
+]);
+$probeDenied = null;
+try { tenant_scope(1, static fn(): bool => mp_managed_customer_identity_admission_available($probe)); }
+catch (PDOException $e) { $probeDenied = $e->getCode(); }
+$probe = null;
+mcil_mysql_check($workerCapability === false && $probeDenied === '42000',
+    'before the artifact the restricted worker reads the column as absent, while a denied outbox throws instead');
 $restricted = null;
 
 // Upgrade the exact legacy schema and prove explicit portal-only history on MySQL.
@@ -432,6 +454,251 @@ $pdo->exec('DROP TRIGGER trg_mci_outbox_insert_guard');
 $applySql($portalSql); $applySql($portalSql);
 mcil_mysql_check($legacyRows === $pdo->query('SELECT * FROM managed_customer_identity_outbox ORDER BY id')->fetchAll(),
     'portal-only migration replays without changing previous immutable events or delivery evidence');
+
+// Admission artifact: guarded install on a fresh exact 2026-10-03 schema, interrupted after each
+// changed table or trigger, then completed and replayed. The fixture appends it to the fresh setup.
+$admissionSql = (string)file_get_contents($repoRoot . '/portal/db/migrations/2026-10-24_managed_customer_admission.sql');
+$admissionStatements = mp_test_sql_statements($admissionSql);
+$admissionSchema = $schema . '_admission';
+if (preg_match('/^[A-Za-z0-9_]+$/D', $admissionSchema) !== 1 || strlen($admissionSchema) > 64) {
+    fwrite(STDERR, "derived admission schema is unsafe\n"); exit(2);
+}
+$quotedAdmissionSchema = '`' . $admissionSchema . '`';
+register_shutdown_function(static function () use (&$admin, $quotedAdmissionSchema): void {
+    if ($admin instanceof PDO) {
+        try { $admin->exec("DROP DATABASE IF EXISTS $quotedAdmissionSchema"); } catch (Throwable $e) { }
+    }
+});
+$runAdmission = static function (PDO $db, array $statements): void {
+    foreach ($statements as $statement) mp_test_execute_sql($db, "DELIMITER \$\$\n" . $statement . "\$\$\n");
+};
+$freshAdmission = static function () use (
+    $admin, $host, $port, $user, $password, $admissionSchema, $quotedAdmissionSchema, $v2Sql
+): PDO {
+    $admin->exec("DROP DATABASE IF EXISTS $quotedAdmissionSchema");
+    $admin->exec("CREATE DATABASE $quotedAdmissionSchema CHARACTER SET utf8mb4 COLLATE utf8mb4_bin");
+    $db = new PDO("mysql:host=$host;port=$port;dbname=$admissionSchema;charset=utf8mb4", $user, $password, [
+        PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC,
+        PDO::ATTR_EMULATE_PREPARES=>false,
+    ]);
+    $db->exec("SET time_zone = '+00:00'");
+    $db->exec("CREATE TABLE tenants (id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+        slug VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL, name VARCHAR(128) NOT NULL,
+        status ENUM('active','suspended','closed') NOT NULL DEFAULT 'active',
+        PRIMARY KEY(id), UNIQUE KEY uq_tenants_slug(slug)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin");
+    $db->exec("CREATE TABLE clients (id INT UNSIGNED NOT NULL AUTO_INCREMENT, tenant_id INT UNSIGNED NOT NULL,
+        name VARCHAR(128) NOT NULL, notes TEXT NULL, PRIMARY KEY(id), UNIQUE KEY uq_clients_tenant_name(tenant_id,name),
+        CONSTRAINT fk_clients_tenant FOREIGN KEY(tenant_id) REFERENCES tenants(id) ON DELETE RESTRICT
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin");
+    $db->exec("CREATE TABLE agents (id INT UNSIGNED NOT NULL AUTO_INCREMENT, client_id INT UNSIGNED NULL, PRIMARY KEY(id),
+        CONSTRAINT fk_agents_client FOREIGN KEY(client_id) REFERENCES clients(id) ON DELETE RESTRICT
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin");
+    $db->exec("CREATE TABLE enrollment_keys (id INT UNSIGNED NOT NULL AUTO_INCREMENT, client_id INT UNSIGNED NULL,
+        is_active TINYINT NOT NULL DEFAULT 1, expires_at DATETIME NULL, PRIMARY KEY(id),
+        CONSTRAINT fk_keys_client FOREIGN KEY(client_id) REFERENCES clients(id) ON DELETE RESTRICT
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin");
+    $db->exec("CREATE TABLE users (id INT UNSIGNED NOT NULL PRIMARY KEY,tenant_id INT UNSIGNED NOT NULL,
+        is_active TINYINT NOT NULL,role VARCHAR(32) NOT NULL,suite_subject VARCHAR(64) NULL) ENGINE=InnoDB");
+    $db->exec("INSERT INTO tenants(id,slug,name,status) VALUES (1,'8west','8 West IT','active'),(2,'other-provider','Other Provider','active')");
+    mp_test_execute_sql_file($db, mp_test_migration('2026-08-26_managed_customer_outbox.sql'));
+    mcio_apply_statements($db, $admissionSchema, mcio_split_statements(mcio_exec_section($v2Sql)));
+    mp_test_execute_sql_file($db, mp_test_migration('2026-09-23_managed_providers.sql'));
+    mp_test_execute_sql_file($db, mp_test_migration('2026-10-03_portal_only_customer_identity.sql'));
+    tenant_scope(1, static fn(): array => mp_active_tenant_write($db, 1, static fn(PDO $tx): array =>
+        mp_managed_customer_identity_create_client($tx, 1, 'Interrupted Fixture', 'interrupted-fixture',
+            'interrupted@example.invalid', null)));
+    return $db;
+};
+$admissionRows = static function (PDO $db): array {
+    $rows = [];
+    foreach (['managed_customer_outbox', 'managed_customer_identity_outbox', 'managed_customer_identity_bindings'] as $table) {
+        $rows[$table] = array_map(static function (array $row): array { unset($row['admission']); return $row; },
+            $db->query("SELECT * FROM $table ORDER BY 1, 2")->fetchAll());
+    }
+    return $rows;
+};
+$admissionObjects = static fn(PDO $db): array => [
+    $db->query("SELECT TABLE_NAME, COLUMN_TYPE, IS_NULLABLE, COLUMN_DEFAULT, ORDINAL_POSITION FROM information_schema.COLUMNS
+        WHERE TABLE_SCHEMA=DATABASE() AND COLUMN_NAME='admission' ORDER BY TABLE_NAME")->fetchAll(),
+    $db->query("SELECT EVENT_OBJECT_TABLE, TRIGGER_NAME, EVENT_MANIPULATION, ACTION_TIMING, DEFINER,
+        SHA2(ACTION_STATEMENT,256) AS body FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA=DATABASE()
+        ORDER BY TRIGGER_NAME")->fetchAll(),
+    (int)$db->query("SELECT COUNT(*) FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA=DATABASE()
+        AND ROUTINE_NAME LIKE 'mp\\_admission\\_%'")->fetchColumn(),
+];
+$blockedDml = static function (PDO $db): int {
+    $refused = 0;
+    foreach ([
+        "INSERT INTO managed_customer_outbox (tenant_id,suite_customer_id,event_id,source_version,status,payload_json,next_attempt_at)
+            VALUES (1,'" . mp_managed_customer_uuidv4() . "','" . mp_managed_customer_uuidv4() . "',1,'active','{}',UTC_TIMESTAMP())",
+        'UPDATE managed_customer_outbox SET attempts=attempts',
+        'UPDATE managed_customer_identity_outbox SET attempts=attempts',
+        "INSERT INTO managed_customer_identity_bindings (tenant_id,suite_customer_id,identity_tenant_slug,weekly_report_email)
+            VALUES (1,'" . mp_managed_customer_uuidv4() . "','blocked-binding','blocked@example.invalid')",
+    ] as $dml) {
+        try { $db->exec($dml); }
+        catch (PDOException $e) { if (str_contains($e->getMessage(), 'managed customer admission migration incomplete')) $refused++; }
+    }
+    return $refused;
+};
+$changePoints = array_keys(array_filter($admissionStatements, static fn(string $statement): bool => preg_match(
+    '/\A(?:CREATE TRIGGER|DROP TRIGGER|CALL mp_admission_(?:v1_column|identity_column|postflight)\b)/', $statement) === 1));
+array_pop($changePoints); // The final block drop completes the artifact.
+$completedObjects = null;
+$interruptionsConverge = $changePoints !== [];
+$blockedStatesRefuse = true;
+foreach ($changePoints as $point) {
+    $db = $freshAdmission();
+    $rowsBefore = $admissionRows($db);
+    $runAdmission($db, array_slice($admissionStatements, 0, $point + 1));
+    $blocks = (int)$db->query("SELECT COUNT(*) FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA=DATABASE()
+        AND TRIGGER_NAME LIKE 'trg\\_mc%\\_admission\\_install\\_block\\_%'")->fetchColumn();
+    if ($blocks === 5 && $blockedDml($db) !== 4) $blockedStatesRefuse = false;
+    $rowsInterrupted = $admissionRows($db);
+    $runAdmission($db, $admissionStatements);
+    $objects = $admissionObjects($db);
+    $rowsCompleted = $admissionRows($db);
+    $runAdmission($db, $admissionStatements);
+    $completedObjects ??= $objects;
+    if ($rowsBefore !== $rowsInterrupted || $rowsInterrupted !== $rowsCompleted || $rowsCompleted !== $admissionRows($db)
+        || $objects !== $completedObjects || $admissionObjects($db) !== $completedObjects) {
+        $interruptionsConverge = false;
+    }
+    $db = null;
+}
+$completedTriggers = array_column($completedObjects[1] ?? [], 'TRIGGER_NAME');
+sort($completedTriggers, SORT_STRING);
+mcil_mysql_check($interruptionsConverge && $blockedStatesRefuse
+    && count($completedObjects[0] ?? []) === 2
+    && array_column($completedObjects[0], 'COLUMN_TYPE') === ["enum('created','restored')", "enum('created','restored')"]
+    && array_column($completedObjects[0], 'IS_NULLABLE') === ['YES', 'YES']
+    && array_column($completedObjects[0], 'COLUMN_DEFAULT') === [null, null]
+    && $completedTriggers === ['trg_mc_outbox_admission_immutable', 'trg_mc_outbox_admission_insert_guard',
+        'trg_mci_binding_no_delete', 'trg_mci_binding_no_update', 'trg_mci_outbox_business_immutable',
+        'trg_mci_outbox_insert_guard', 'trg_mci_outbox_no_delete', 'trg_mci_portal_binding_guard']
+    && $completedObjects[2] === 0,
+    'an interruption after every changed table or trigger keeps rows, refuses DML while fully blocked, and converges to one exact state');
+$tamperedRefusals = [];
+foreach ([
+    'managed_customer_admission_block_drift' => static fn(PDO $db): int|false => $db->exec(
+        'CREATE TRIGGER trg_mci_admission_install_block_insert BEFORE INSERT ON managed_customer_identity_outbox
+         FOR EACH ROW SET NEW.attempts = NEW.attempts'),
+    'managed_customer_admission_guard_drift' => static function (PDO $db): void {
+        $original = (string)$db->query('SHOW CREATE TRIGGER trg_mci_outbox_insert_guard')->fetch()['SQL Original Statement'];
+        $changed = str_replace("AND JSON_TYPE(JSON_EXTRACT(NEW.payload_json,'\$.owner_invite_email'))='NULL'\n        AND JSON_UNQUOTE",
+            "AND JSON_TYPE(JSON_EXTRACT(NEW.payload_json,'\$.owner_invite_email'))='NULL'\n        AND 1=1 AND JSON_UNQUOTE", $original);
+        if ($changed === $original) throw new RuntimeException('guard drift fixture unavailable');
+        $db->exec('DROP TRIGGER trg_mci_outbox_insert_guard');
+        $db->exec($changed);
+    },
+    'managed_customer_admission_unguarded_state' => static fn(PDO $db): int|false => $db->exec(
+        "ALTER TABLE managed_customer_outbox ADD COLUMN admission ENUM('created','restored') NULL DEFAULT NULL"),
+    'managed_customer_admission_columns_drift' => static fn(PDO $db): int|false => $db->exec(
+        'ALTER TABLE managed_customer_identity_outbox ADD COLUMN admission VARCHAR(16) NULL'),
+    'managed_customer_admission_unexpected_guard' => static fn(PDO $db): int|false => $db->exec(
+        'CREATE TRIGGER trg_unexpected_admission BEFORE UPDATE ON managed_customer_outbox FOR EACH ROW SET NEW.attempts = NEW.attempts'),
+] as $reason => $tamper) {
+    $db = $freshAdmission();
+    $tamper($db);
+    $before = [$admissionObjects($db)[0], $admissionObjects($db)[1], $admissionRows($db)];
+    $refusedWith = '';
+    try { $runAdmission($db, $admissionStatements); } catch (PDOException $e) { $refusedWith = $e->getMessage(); }
+    $tamperedRefusals[$reason] = str_contains($refusedWith, $reason)
+        && $before === [$admissionObjects($db)[0], $admissionObjects($db)[1], $admissionRows($db)];
+    $db = null;
+}
+$admin->exec("DROP DATABASE IF EXISTS $quotedAdmissionSchema");
+mcil_mysql_check($tamperedRefusals === array_fill_keys(array_keys($tamperedRefusals), true) && count($tamperedRefusals) === 5,
+    'a squatted block, a drifted guard, an unguarded or wrong column and an unexpected trigger each refuse before any change');
+
+// The same artifact on the upgraded fixture whose immutable guards keep the legacy definer.
+$beforeAdmissionRows = $admissionRows($pdo);
+mp_test_execute_sql($pdo, $admissionSql);
+mp_test_execute_sql($pdo, $admissionSql);
+$mainObjects = $admissionObjects($pdo);
+$mainDefiners = array_column($mainObjects[1], 'DEFINER', 'TRIGGER_NAME');
+mcil_mysql_check($beforeAdmissionRows === $admissionRows($pdo)
+    && (int)$pdo->query('SELECT COUNT(*) FROM managed_customer_outbox WHERE admission IS NOT NULL')->fetchColumn() === 0
+    && (int)$pdo->query('SELECT COUNT(*) FROM managed_customer_identity_outbox WHERE admission IS NOT NULL')->fetchColumn() === 0
+    && $mainObjects[0] === $completedObjects[0]
+    && array_column($mainObjects[1], 'body', 'TRIGGER_NAME') === array_column($completedObjects[1], 'body', 'TRIGGER_NAME')
+    && $mainDefiners['trg_mci_outbox_no_delete'] === 'qygiabte_8westit_admin@localhost'
+    && $mainDefiners['trg_mci_binding_no_update'] === 'qygiabte_8westit_admin@localhost'
+    && $mainDefiners['trg_mci_outbox_business_immutable'] !== 'qygiabte_8westit_admin@localhost',
+    'the artifact applies and replays over legacy-definer guards, keeps every row and leaves all history NULL');
+$restricted = mp_managed_customer_identity_dispatch_database();
+mcil_mysql_check(tenant_scope(1, static fn(): bool => mp_managed_customer_identity_admission_available($restricted)) === true,
+    'after the artifact the restricted worker sees its own outbox column with its unchanged grants');
+// The database itself enforces marker semantics, the paired mirror and immutability.
+$guardRefuses = static function (callable $call, string $message): bool {
+    try { $call(); } catch (PDOException $e) { return str_contains($e->getMessage(), $message); }
+    return false;
+};
+$v1Insert = static fn(string $customer, int $version, string $status, ?string $marker, ?string $event = null): int|false => $pdo->exec(
+    'INSERT INTO managed_customer_outbox (tenant_id,suite_customer_id,event_id,source_version,status,payload_json,next_attempt_at,admission)
+     VALUES (1,' . $pdo->quote($customer) . ',' . $pdo->quote($event ?? mp_managed_customer_uuidv4()) . ",$version,'$status','{}',UTC_TIMESTAMP(),"
+     . ($marker === null ? 'NULL' : $pdo->quote($marker)) . ')');
+$savedSqlMode = (string)$pdo->query('SELECT @@SESSION.sql_mode')->fetchColumn();
+$pdo->exec("SET SESSION sql_mode=''");
+$looseRefusals = [
+    $guardRefuses(fn() => $v1Insert(mp_managed_customer_uuidv4(), 1, 'active', ''), 'managed customer admission is invalid'),
+    $guardRefuses(fn() => $v1Insert(mp_managed_customer_uuidv4(), 1, 'active', 'bogus'), 'managed customer admission is invalid'),
+];
+$pdo->exec('SET SESSION sql_mode=' . $pdo->quote($savedSqlMode));
+$orphanCustomer = mp_managed_customer_uuidv4();
+mcil_mysql_check($looseRefusals === [true, true]
+    && $guardRefuses(fn() => $v1Insert(mp_managed_customer_uuidv4(), 2, 'active', 'created'), 'managed customer admission is invalid')
+    && $guardRefuses(fn() => $v1Insert(mp_managed_customer_uuidv4(), 1, 'inactive', 'created'), 'managed customer admission is invalid')
+    && $guardRefuses(fn() => $v1Insert($orphanCustomer, 3, 'active', 'restored'), 'managed customer admission is invalid')
+    && (int)$pdo->query('SELECT COUNT(*) FROM managed_customer_outbox WHERE admission IS NOT NULL')->fetchColumn() === 0,
+    'the v1 guard refuses misplaced, empty and invalid markers even when a lax SQL mode would coerce them');
+$mirrorCustomer = mp_managed_customer_uuidv4();
+$mirrorEvent = mp_managed_customer_uuidv4();
+$mirrorV1 = mp_managed_customer_payload('8west', $mirrorCustomer, 1, 'Mirror Fixture', 'active', $mirrorEvent);
+$mirrorJson = mp_managed_customer_identity_payload_json(mp_managed_customer_identity_v2_payload(
+    $mirrorCustomer, 1, 'Mirror Fixture', 'active', 'mirror-fixture', 'mirror@example.invalid', null, $mirrorEvent,
+    strtotime($mirrorV1['occurred_at'])));
+$mirrorAttempt = static function (?string $v1Marker, ?string $identityMarker) use ($pdo, $mirrorCustomer, $mirrorEvent, $mirrorV1, $mirrorJson): ?string {
+    $pdo->beginTransaction();
+    try {
+        $pdo->prepare('INSERT INTO managed_customer_outbox (tenant_id,suite_customer_id,event_id,source_version,status,payload_json,next_attempt_at,admission)
+            VALUES (1,?,?,1,?,?,UTC_TIMESTAMP(),?)')->execute([$mirrorCustomer, $mirrorEvent, 'active',
+            json_encode($mirrorV1, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR), $v1Marker]);
+        $pdo->prepare('INSERT INTO managed_customer_identity_bindings (tenant_id,suite_customer_id,identity_tenant_slug,weekly_report_email)
+            VALUES (1,?,?,?)')->execute([$mirrorCustomer, 'mirror-fixture', 'mirror@example.invalid']);
+        $pdo->prepare('INSERT INTO managed_customer_identity_outbox (tenant_id,suite_customer_id,event_id,source_version,status,payload_json,next_attempt_at,admission)
+            VALUES (1,?,?,1,?,?,UTC_TIMESTAMP(),?)')->execute([$mirrorCustomer, $mirrorEvent, 'active', $mirrorJson, $identityMarker]);
+        return 'accepted';
+    } catch (PDOException $e) {
+        return $e->getMessage();
+    } finally {
+        $pdo->rollBack();
+    }
+};
+$mirrorOutcomes = [$mirrorAttempt('created', null), $mirrorAttempt(null, 'created'), $mirrorAttempt('created', 'created'), $mirrorAttempt(null, null)];
+mcil_mysql_check(str_contains((string)$mirrorOutcomes[0], 'managed customer identity admission is invalid')
+    && str_contains((string)$mirrorOutcomes[1], 'managed customer identity admission is invalid')
+    && $mirrorOutcomes[2] === 'accepted' && $mirrorOutcomes[3] === 'accepted'
+    && (int)$pdo->query('SELECT COUNT(*) FROM managed_customer_outbox WHERE suite_customer_id=' . $pdo->quote($mirrorCustomer))->fetchColumn() === 0,
+    'the identity guard requires its marker to equal the same-version v1 marker null-safely, in both directions');
+$immutableFixture = $write(1, static fn(PDO $tx): array => mp_managed_customer_identity_create_client(
+    $tx, 1, 'Immutable Marker Fixture', 'immutable-marker-fixture', 'immutable@example.invalid', null, '', true));
+$immutableCustomer = $pdo->quote((string)$immutableFixture['customer_id']);
+$legacyCustomerQuoted = $pdo->quote($customerId);
+mcil_mysql_check($immutableFixture['admitted'] === true
+    && $guardRefuses(fn() => $pdo->exec("UPDATE managed_customer_outbox SET admission=NULL WHERE suite_customer_id=$immutableCustomer"),
+        'managed customer admission is immutable')
+    && $guardRefuses(fn() => $pdo->exec("UPDATE managed_customer_identity_outbox SET admission=NULL WHERE suite_customer_id=$immutableCustomer"),
+        'managed customer identity business event is immutable')
+    && $guardRefuses(fn() => $pdo->exec("UPDATE managed_customer_outbox SET admission='created' WHERE source_version=1 AND suite_customer_id=$legacyCustomerQuoted"),
+        'managed customer admission is immutable')
+    && $guardRefuses(fn() => $pdo->exec("UPDATE managed_customer_identity_outbox SET admission='created' WHERE source_version=1 AND suite_customer_id=$legacyCustomerQuoted"),
+        'managed customer identity business event is immutable')
+    && $guardRefuses(fn() => $restricted->exec("UPDATE managed_customer_identity_outbox SET admission=NULL WHERE suite_customer_id=$immutableCustomer"),
+        'denied')
+    && $pdo->query("SELECT admission FROM managed_customer_identity_outbox WHERE suite_customer_id=$immutableCustomer")->fetchColumn() === 'created',
+    'markers are immutable on both channels, a NULL is never upgraded, and the worker cannot write the column');
+$restricted = null;
 $portalClient = $write(1, static fn(PDO $tx): int => mp_managed_customer_create_client($tx,1,'Portal SQL Fixture'));
 $portalCustomer = (string)$pdo->query("SELECT suite_customer_id FROM clients WHERE id=$portalClient")->fetchColumn();
 $upgradePortal = static fn(PDO $tx, bool $apply): array => mp_managed_customer_identity_upgrade_client(
@@ -567,20 +834,116 @@ $providerRows = static fn(): array => [
     (int)$pdo->query('SELECT COUNT(*) FROM managed_customer_identity_bindings WHERE tenant_id=2')->fetchColumn(),
 ];
 $providerBefore = $providerRows();
-$providerPortalRefusedMySql = false;
-try {
-    $write(2, static fn(PDO $tx): array => mp_managed_customer_identity_create_client(
-        $tx, 2, 'Provider Portal MySQL', 'm72-provider-portal-mysql', null, null));
-} catch (TenantLifecycleInvalid $e) { $providerPortalRefusedMySql = true; }
-$providerAfterRefusal = $providerRows();
+$providerPortalMySql = $write(2, static fn(PDO $tx): array => mp_managed_customer_identity_create_client(
+    $tx, 2, 'Provider Portal MySQL', 'm72-provider-portal-mysql', null, null, '', true));
+$providerPortalEventMySql = json_decode((string)$pdo->query('SELECT payload_json FROM managed_customer_identity_outbox
+    WHERE suite_customer_id=' . $pdo->quote((string)$providerPortalMySql['customer_id']))->fetchColumn(), true, 16, JSON_THROW_ON_ERROR);
 $providerReportMySql = $write(2, static fn(PDO $tx): array => mp_managed_customer_identity_create_client(
     $tx, 2, 'Provider Report MySQL', 'm72-provider-report-mysql', 'provider-reports@example.invalid', null));
 $providerEventMySql = json_decode((string)$pdo->query('SELECT payload_json FROM managed_customer_identity_outbox
     WHERE suite_customer_id=' . $pdo->quote((string)$providerReportMySql['customer_id']))->fetchColumn(), true, 16, JSON_THROW_ON_ERROR);
-mcil_mysql_check($providerPortalRefusedMySql && $providerAfterRefusal === $providerBefore
-    && $providerRows() === [$providerBefore[0] + 1, $providerBefore[1] + 1]
+mcil_mysql_check($providerPortalMySql['admitted'] === true && $providerPortalEventMySql['schema_version'] === 3
+    && $providerPortalEventMySql['provider_tenant_slug'] === 'other-provider'
+    && $providerPortalEventMySql['weekly_report_email'] === null && $providerPortalEventMySql['owner_invite_email'] === null
+    && $providerRows() === [$providerBefore[0] + 2, $providerBefore[1] + 2]
     && $providerEventMySql['provider_tenant_slug'] === 'other-provider' && $providerEventMySql['schema_version'] === 2,
-    'MySQL managed provider keeps report-contact onboarding while null-contact stays refused before any write');
+    'MySQL guards admit a null-contact schema-3 identity for the admitted managed provider and keep report-contact onboarding');
+// The database binding and insert guards themselves refuse a provider that is not currently admitted.
+$pdo->exec("INSERT INTO tenants(id,slug,name,status) VALUES (3,'foreign-provider','Foreign Provider','active')");
+$nullBinding = static fn(int $tenantId, string $slug): int|false => $pdo->exec(
+    'INSERT INTO managed_customer_identity_bindings (tenant_id,suite_customer_id,identity_tenant_slug,weekly_report_email)
+     VALUES (' . $tenantId . ',' . $pdo->quote(mp_managed_customer_uuidv4()) . ',' . $pdo->quote($slug) . ',NULL)');
+$providerGuardRefusals = [$guardRefuses(fn() => $nullBinding(3, 'm73-foreign-null'), 'portal identity provider is not admitted')];
+$pdo->exec("UPDATE suite_managed_providers SET lease_until='2000-01-01 00:00:00' WHERE tenant_id=2");
+$providerGuardRefusals[] = $guardRefuses(fn() => $nullBinding(2, 'm72-expired-null'), 'portal identity provider is not admitted');
+$expiredPortalRefused = false;
+try {
+    $write(2, static fn(PDO $tx): array => mp_managed_customer_identity_create_client(
+        $tx, 2, 'Expired Portal MySQL', 'm72-expired-portal-mysql', null, null));
+} catch (TenantLifecycleInvalid $e) { $expiredPortalRefused = true; }
+$pdo->exec('UPDATE suite_managed_providers SET lease_until=UTC_TIMESTAMP() + INTERVAL 240 SECOND WHERE tenant_id=2');
+$pdo->exec('UPDATE users SET is_active=0 WHERE id=72');
+$providerGuardRefusals[] = $guardRefuses(fn() => $nullBinding(2, 'm72-inactive-owner-null'), 'portal identity provider is not admitted');
+$pdo->exec('UPDATE users SET is_active=1 WHERE id=72');
+$pdo->exec("UPDATE tenants SET status='suspended' WHERE id=2");
+$providerGuardRefusals[] = $guardRefuses(fn() => $nullBinding(2, 'm72-suspended-null'), 'portal identity provider is not admitted');
+$pdo->exec("UPDATE tenants SET status='active' WHERE id=2");
+mcil_mysql_check($providerGuardRefusals === [true, true, true, true] && $expiredPortalRefused
+    && $providerRows() === [$providerBefore[0] + 2, $providerBefore[1] + 2]
+    && (int)$pdo->query('SELECT COUNT(*) FROM managed_customer_identity_bindings WHERE tenant_id=3')->fetchColumn() === 0,
+    'MySQL guards refuse foreign, expired-lease, inactive-owner and suspended providers before any null-contact write');
+
+// The restricted worker routes admitted rows with unchanged grants; a legacy restore waits behind its v2.
+$CONFIG['managed_customer_identity_dispatch']['tenant_wide_slugs'] = [];
+$lifestyleId = $write(1, static fn(PDO $tx): int => mp_managed_customer_create_client($tx, 1, 'MySQL Lifestyle Fixture'));
+$lifestyleCustomer = (string)$pdo->query("SELECT suite_customer_id FROM clients WHERE id=$lifestyleId")->fetchColumn();
+$write(1, static fn(PDO $tx): array => mp_managed_customer_identity_upgrade_client(
+    $tx, 1, $lifestyleId, $lifestyleCustomer, 'MySQL Lifestyle Fixture', 1, 'mysql-lifestyle-fixture',
+    'lifestyle@example.invalid', null, true));
+$pdo->exec("UPDATE managed_customer_identity_outbox SET delivered_at=UTC_TIMESTAMP(), http_status=200
+    WHERE source_version=1 AND suite_customer_id=" . $pdo->quote($lifestyleCustomer));
+$write(1, static fn(PDO $tx): array => mp_managed_customer_identity_delete_client($tx, 1, $lifestyleId));
+$lifestyleRestored = $write(1, static fn(PDO $tx): array => mp_managed_customer_identity_restore_client(
+    $tx, 1, $lifestyleCustomer, 'MySQL Lifestyle Fixture', 2, 'mysql-lifestyle-fixture', true));
+$workerAdmitted = $write(1, static fn(PDO $tx): array => mp_managed_customer_identity_create_client(
+    $tx, 1, 'MySQL Worker Admitted', 'mysql-worker-admitted', 'worker-admitted@example.invalid', null, '', true));
+$workerSent = [];
+$workerSender = static function (string $raw, ?string &$error, ?int &$status) use (&$workerSent, $portalSender): bool {
+    $event = json_decode($raw, true, 16, JSON_THROW_ON_ERROR);
+    $workerSent[] = [$event['customer_id'], $event['source_version']];
+    return $portalSender($raw, $error, $status);
+};
+$restricted = mp_managed_customer_identity_dispatch_database();
+$workerTicks = [$dispatch($restricted, $workerSender), $dispatch($restricted, $workerSender)];
+$lifestyleIdentity = $pdo->query('SELECT source_version,admission,attempts,delivered_at FROM managed_customer_identity_outbox
+    WHERE suite_customer_id=' . $pdo->quote($lifestyleCustomer) . ' ORDER BY source_version')->fetchAll();
+mcil_mysql_check($lifestyleRestored['admitted'] === true && $workerAdmitted['admitted'] === true
+    && array_column($lifestyleIdentity, 'admission') === [null, null, 'restored']
+    && in_array([(string)$workerAdmitted['customer_id'], 1], $workerSent, true)
+    && !in_array($lifestyleCustomer, array_column($workerSent, 0), true)
+    && (int)$lifestyleIdentity[1]['attempts'] === 0 && $lifestyleIdentity[1]['delivered_at'] === null
+    && (int)$lifestyleIdentity[2]['attempts'] === 0 && $lifestyleIdentity[2]['delivered_at'] === null,
+    'the restricted worker sends an admitted create, never the unadmitted v2, and holds the restored v3 behind it');
+$pdo->exec("UPDATE managed_customer_identity_outbox SET delivered_at=UTC_TIMESTAMP(), http_status=200
+    WHERE source_version=2 AND suite_customer_id=" . $pdo->quote($lifestyleCustomer));
+$workerSent = [];
+$dispatch($restricted, $workerSender);
+$restricted = null;
+mcil_mysql_check($workerSent === [[$lifestyleCustomer, 3]],
+    'once the original v2 has its own receipt, the restricted worker sends the restored v3');
+// Paired rollback and retry under the real guards: a refused ID v3 also removes the v1 marker.
+$pairedSource = $write(1, static fn(PDO $tx): array => mp_managed_customer_identity_create_client(
+    $tx, 1, 'MySQL Paired Restore', 'mysql-paired-restore', 'paired@example.invalid', null, '', true));
+$write(1, static fn(PDO $tx): array => mp_managed_customer_identity_delete_client($tx, 1, (int)$pairedSource['client_id']));
+$pairedCounts = static fn(): array => array_map(static fn(string $table): int => (int)$pdo->query(
+    "SELECT COUNT(*) FROM $table WHERE suite_customer_id=" . $pdo->quote((string)$pairedSource['customer_id']))->fetchColumn(),
+    ['clients', 'managed_customer_outbox', 'managed_customer_identity_outbox']);
+$pairedBefore = $pairedCounts();
+$pdo->exec("CREATE TRIGGER trg_test_refuse_restored_identity
+    BEFORE INSERT ON managed_customer_identity_outbox FOR EACH ROW
+    FOLLOWS trg_mci_outbox_insert_guard
+    BEGIN IF NEW.admission='restored' THEN
+      SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='test restored refusal';
+    END IF; END");
+$pairedRefused = false;
+try {
+    $write(1, static fn(PDO $tx): array => mp_managed_customer_identity_restore_client(
+        $tx, 1, (string)$pairedSource['customer_id'], 'MySQL Paired Restore', 2, 'mysql-paired-restore', true));
+} catch (PDOException $e) { $pairedRefused = str_contains($e->getMessage(), 'test restored refusal'); }
+$pairedAfterRefusal = $pairedCounts();
+$pdo->exec('DROP TRIGGER trg_test_refuse_restored_identity');
+$pairedRetry = $write(1, static fn(PDO $tx): array => mp_managed_customer_identity_restore_client(
+    $tx, 1, (string)$pairedSource['customer_id'], 'MySQL Paired Restore', 2, 'mysql-paired-restore', true));
+$pairedMarkers = $pdo->query('SELECT v.admission AS v1, i.admission AS identity FROM managed_customer_outbox v
+    JOIN managed_customer_identity_outbox i ON i.tenant_id=v.tenant_id AND i.suite_customer_id=v.suite_customer_id
+     AND i.source_version=v.source_version WHERE v.suite_customer_id=' . $pdo->quote((string)$pairedSource['customer_id'])
+    . ' ORDER BY v.source_version')->fetchAll();
+mcil_mysql_check($pairedRefused && $pairedAfterRefusal === $pairedBefore && $pairedBefore === [0, 2, 2]
+    && $pairedRetry['admitted'] === true && $pairedCounts() === [1, 3, 3]
+    && $pairedMarkers === [['v1'=>'created','identity'=>'created'], ['v1'=>null,'identity'=>null],
+        ['v1'=>'restored','identity'=>'restored']],
+    'a refused ID v3 rolls back the client and v1 marker together, and the retry stores the matching pair');
+$CONFIG['managed_customer_identity_dispatch']['tenant_wide_slugs'] = ['8west'];
 
 mcil_mysql_check(tenant_bound() === null, 'MySQL lifecycle test clears tenant scope');
 

@@ -116,7 +116,7 @@ function mp_managed_customer_identity_v2_payload(
         ? null
         : mp_managed_customer_identity_v2_email($ownerInviteEmail);
     if ($weeklyReportEmail === '' || ($ownerInviteEmail !== null && $normalizedOwnerInviteEmail === null)
-        || ($portalOnly && ($ownerInviteEmail !== null || $providerTenantSlug !== '8west'))) {
+        || ($portalOnly && $ownerInviteEmail !== null)) {
         throw new InvalidArgumentException('invalid managed customer identity email');
     }
 
@@ -157,7 +157,7 @@ function mp_managed_customer_identity_v2_payload_valid(array $event, ?int $now =
         || !is_string($event['status'] ?? null)
         || !is_string($event['identity_tenant_slug'] ?? null)
         || ($portalOnly
-            ? ($event['weekly_report_email'] !== null || $event['owner_invite_email'] !== null || $event['provider_tenant_slug'] !== '8west')
+            ? ($event['weekly_report_email'] !== null || $event['owner_invite_email'] !== null)
             : !is_string($event['weekly_report_email'] ?? null))
         || !(is_string($event['owner_invite_email'] ?? null) || ($event['owner_invite_email'] ?? null) === null)
         || ($event['owner_role'] ?? null) !== MP_MANAGED_CUSTOMER_IDENTITY_V2_OWNER_ROLE

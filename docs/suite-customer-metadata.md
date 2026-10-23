@@ -122,19 +122,22 @@ from the editor. It is a JSON POST with
 - Existing private/no-store headers apply. The `suite-customer-metadata-v1`
   read, receipt and editor flows are unchanged.
 
-**Roster membership (interim, pending durable admission):** until the
-admitted-business provenance proposal (Milepost row 3) is acknowledged, a customer
-is listed only if both hold:
-- this tenant has bound it through the identity path
-  (`managed_customer_identity_bindings`);
+**Roster membership:** a customer is listed only if this tenant has bound it
+through the identity path (`managed_customer_identity_bindings`) and one of these
+holds:
 - the configured `managed_customer_dispatch.customer_ids` names its UUID exactly,
-  for an allowlisted `tenant_slugs` tenant.
+  for an allowlisted `tenant_slugs` tenant (the accepted legacy provenance of the
+  initial businesses);
+- its Safeharbor v1 history carries a valid durable admission marker, written by
+  the canonical identity create (`created` on v1) or the paired same-UUID restore
+  (`restored`). This needs the
+  [admission artifact](MANAGED_CUSTOMER_DIRECTORY.md#admitted-business-provenance);
+  before it, or on history whose markers are all NULL, nothing is admitted this way.
 
-A tenant-wide route, unbound outbox history (old canaries), the master UUID, the
-reserved reclaim client and an unadmitted or suspended provider are never listed.
-A reclaim or invalid row makes the whole read unavailable. The roster is complete
-for that rule; classifying all genuinely admitted per-MSP businesses durably is
-still pending, and this read does not claim it.
+A tenant-wide route, unbound outbox history (old canaries), unadmitted history,
+the master UUID, the reserved reclaim client and an unadmitted or suspended
+provider are never listed. A reclaim row, an invalid row or an invalid marker
+makes the whole read unavailable.
 
 ## Delivery evidence
 

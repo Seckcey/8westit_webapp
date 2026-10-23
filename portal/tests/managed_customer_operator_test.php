@@ -817,6 +817,7 @@ operator_check($restoreNoSecret['exit_code'] === 1 && $restorePlan['exit_code'] 
     && $restorePlan['payload']['restored_version'] === 3
     && $restorePlan['payload']['identity_schema_version'] === 2
     && $restorePlan['payload']['keys_devices_accounts_restored'] === false
+    && $restorePlan['payload']['admitted'] === false && $restorePlan['payload']['admits_on_apply'] === false
     && preg_match('/^APPLY MANAGED CUSTOMER IDENTITY RESTORE :: plan-hmac-v1=[a-f0-9]{64}$/D',
         $restoreConfirmation) === 1
     && !str_contains($restorePlanOutput, 'removed@example.com')
@@ -859,13 +860,14 @@ $restoredV2 = $pdo->query('SELECT id,event_id,status FROM managed_customer_ident
 operator_check($restoreApplied['exit_code'] === 0 && $restoreApplied['payload']['restored'] === true
     && $restoreApplied['payload']['source_version'] === 3
     && $restoreApplied['payload']['identity_v2_delivery'] === 'existing_dispatch_policy_applies'
+    && $restoreApplied['payload']['admitted'] === false
     && is_array($restoredV1) && is_array($restoredV2)
     && $restoredV1['event_id'] === $restoreApplied['payload']['event_id']
     && $restoredV2['event_id'] === $restoredV1['event_id']
     && $restoredV1['status'] === 'active' && $restoredV2['status'] === 'active'
     && (int)$restoredV2['id'] === $restoreApplied['payload']['identity_outbox_id']
     && (int)$pdo->query('SELECT COUNT(*) FROM clients WHERE suite_customer_id=' . $pdo->quote($restoreCustomer))->fetchColumn() === 1,
-    'confirmed restore appends the active version on both channels under the same customer UUID');
+    'confirmed restore appends the active version on both channels and, without the artifact, truthfully reports it unadmitted');
 $afterRestore = $restoreSnapshot();
 $restoreReplayed = mp_managed_customer_operator_run(
     array_merge($restoreArgs, ['--mode=apply', '--confirm=' . $restoreConfirmation]), $pdo, null, $identitySigner

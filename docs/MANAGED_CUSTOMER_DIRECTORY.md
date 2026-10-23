@@ -237,9 +237,9 @@ sudo -u www-data php portal/cron/managed_customer_operator.php rename \
 customer that has no report contact yet. It records the client, active v1, a permanent binding with null
 report and invitation facts, and the schema 3 ID event in one transaction. It refuses any contact option
 alongside it, never invents an address and sends nothing. An exact retry with the same confirmation
-returns the saved customer. Only providers the frozen identity contract admits for null-contact
-identities can use it; today that is the house provider `8west` (see the
-[portal-only extension](PORTAL_ONLY_CUSTOMER_IDENTITY.md)).
+returns the saved customer. The house provider `8west` can use it, and a managed provider only while it is
+the current admitted provider and the admission artifact below is installed (see the
+[portal-only extension](PORTAL_ONLY_CUSTOMER_IDENTITY.md#managed-providers)).
 
 ```bash
 sudo -u www-data php portal/cron/managed_customer_operator.php create-identity \
@@ -299,6 +299,64 @@ sudo -u www-data php portal/cron/managed_customer_operator.php replay \
   --expected-version=1 --expected-status=active --mode=plan
 # Repeat with --mode=apply and the exact target-bound `confirmation_required` value from the plan.
 ```
+
+## Admitted-business provenance
+
+`portal/db/migrations/2026-10-24_managed_customer_admission.sql` adds one nullable, insert-only
+`admission ENUM('created','restored')` column to both `managed_customer_outbox` and
+`managed_customer_identity_outbox`. It adds no table and changes no grant. Every existing row stays NULL:
+nothing is backfilled, and NULL history is never admitted.
+
+**Who writes a marker.** Only these, on both channels inside one tenant transaction:
+- `create-identity` and the Customers page's reviewed onboarding (the same engine): `created` on v1;
+- the paired same-UUID `restore`: `restored` on the appended active version.
+
+A bare `create`, `adopt`, rename, delete, retained-metadata edits and self-signup write no marker.
+Before the artifact, `create-identity` and `restore` still work and report `admitted=false`; plans
+report `admits_on_apply`. A replay reports the stored marker; it never upgrades a NULL. Initial
+production metadata needs the qualified, completed artifact and `admitted=true` on its result.
+
+**What a marker means.** `created` is valid only on active v1. `restored` is valid only on an active
+version 3 or later right after an `inactive` one. The database refuses anything else, including an
+empty value. A marker admits its own version and every later one, never an earlier one: a restored v3
+does not admit the original v2. The v2 marker must equal the same-version v1 marker, NULL included.
+Both channels refuse any change to a marker.
+
+**Who reads it.**
+- **Both senders**, for an allowlisted provider (`tenant_slugs`), add an admitted route beside the
+  existing exact `customer_ids`, tenant-wide and self-signup routes. After the row lock they re-read
+  the marker prefix from their own outbox and reprove the full lineage. An absent, NULL or invalid
+  marker routes nothing and consumes no attempt. The earliest-undelivered rule is unchanged, so a
+  restored v3 waits behind its undelivered original v2.
+- **The ID sender** reads only `managed_customer_identity_outbox` with the restricted worker's existing
+  `SELECT`.
+- **`deliver-inactive-event`** stays the Safeharbor v1 channel's exact operator route only; it does not
+  deliver an ID v2 event.
+- **The client directory roster** lists a bound customer named in `customer_ids` or carrying a valid
+  marker ([roster membership](suite-customer-metadata.md#client-directory-suite-client-directory-v1)).
+
+Each channel checks its own capability on its own outbox. A missing column means the artifact is
+absent. A permission, missing-table or connection failure is raised, never read as "absent". If only
+one outbox has the column, writes refuse as a partial schema.
+
+**Apply and recovery.** Owner-run only, on a reviewed exact candidate:
+1. Freeze every Milepost writer and stop both outbound dispatchers (Safeharbor v1 and ID v2) and the
+   operator. The install blocks refuse inserts and updates, but they do not stop reads or HTTP sends.
+2. Run `bash deploy/deploy.sh --migrate portal/db/migrations/2026-10-24_managed_customer_admission.sql`
+   (never `mysql --force`).
+3. The file's own pre- and postflight pin every affected column, index, foreign key, storage option,
+   CHECK and trigger (table, timing, event, body hash and definer). They accept only:
+   - the exact completed 2026-10-03 state;
+   - an interrupted run of this file;
+   - this file's exact completed state.
+4. During the swap, install blocks stand on both outboxes (insert and update) and on bindings (insert).
+   They are verified, kept on any failure, and dropped last, after the postflight.
+5. On any failure, leave the blocks in place, keep writers and dispatchers stopped, and re-run the same
+   file until it completes.
+6. Never re-run 2026-10-03 afterwards: its preflight refuses the new column, by design.
+
+The replaced guards are recreated under the migration principal. The untouched immutable guards keep
+their existing definer.
 
 ## Shared-client device links
 
