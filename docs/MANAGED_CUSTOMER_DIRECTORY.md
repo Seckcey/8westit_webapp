@@ -370,9 +370,10 @@ existing `client.php?id=<n>` route is unchanged. Release this route before any c
 
 A signed-out visitor keeps the exact canonical link through Milepost's own sign-in page: the login return
 allow-list admits that one `client.php?provider=…&customer_id=…` shape and nothing freer. After sign-in the
-route checks the provider, tenant and UUID again. The "Continue with 8 West ID" handoff drops this target
-(8 West ID's own Milepost return allow-list admits only `?id=` links), so that path lands on the normal
-Milepost start page until 8 West ID admits the same shape.
+route checks the provider, tenant and UUID again. The "Continue with 8 West ID" handoff keeps the same
+target once the 8 West ID release that admits this exact shape (lowercase slug of at most 64 characters,
+lowercase UUIDv4, at most 160 characters) is deployed. Until then that path lands on the normal Milepost
+start page.
 
 ## Logbook read contract v2
 
