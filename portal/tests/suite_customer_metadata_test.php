@@ -192,6 +192,40 @@ $check('absent client with historical active receipt is removed', !$removed['cli
 $check('metadata route cannot recreate removed client', $refused(fn()=>mp_customer_metadata_mutate($pdo,$token,$failed,$feed),409)
     && (int)$pdo->query('SELECT COUNT(*) FROM clients')->fetchColumn() === 0);
 $check('old intent receipt cannot resurrect current projection', mp_customer_metadata_read($pdo,$token,array_replace($intent,['action'=>'receipt']),$feed)['current'] === null);
+// Same-UUID restore: the ordinary removed refusal stays until the reviewed restore appends active v3.
+$restoreCreated = tenant_scope(1, static fn() => mp_active_tenant_write($pdo, 1, static fn(PDO $write) =>
+    mp_managed_customer_identity_create_client($write, 1, 'Restored metadata client', 'restored-metadata-client',
+        'reports@example.invalid', null)));
+$restoreCustomer = $restoreCreated['customer_id'];
+tenant_scope(1, static fn() => mp_active_tenant_write($pdo, 1, static fn(PDO $write) =>
+    mp_managed_customer_identity_delete_client($write, 1, (int)$restoreCreated['client_id'])));
+$restoreRead = array_replace($read, ['customer_id'=>$restoreCustomer, 'read_nonce'=>mp_managed_customer_uuidv4()]);
+$restoreIntent = array_replace($intent, ['customer_id'=>$restoreCustomer, 'intent_id'=>mp_managed_customer_uuidv4(),
+    'expected_version'=>2, 'expected_name'=>'Restored metadata client', 'expected_status'=>'inactive',
+    'name'=>'Restored metadata client', 'status'=>'active']);
+$removedBeforeRestore = mp_customer_metadata_read($pdo, $token, $restoreRead, $feed);
+$check('removed bound client stays removed and the metadata route cannot recreate it',
+    !$removedBeforeRestore['client_exists'] && $removedBeforeRestore['current'] === null
+    && $refused(fn()=>mp_customer_metadata_mutate($pdo,$token,$restoreIntent,$feed),409)
+    && (int)$pdo->query('SELECT COUNT(*) FROM clients WHERE suite_customer_id='.$pdo->quote($restoreCustomer))->fetchColumn() === 0);
+$restoredByOperator = tenant_scope(1, static fn() => mp_active_tenant_write($pdo, 1, static fn(PDO $write) =>
+    mp_managed_customer_identity_restore_client($write, 1, $restoreCustomer, 'Restored metadata client', 2,
+        'restored-metadata-client', true)));
+$restoredRead = mp_customer_metadata_read($pdo, $token, $restoreRead, $feed);
+$check('restored projection is the normal current v3 under the same UUID with complete history',
+    $restoredByOperator['outcome'] === 'created' && $restoredRead['client_exists']
+    && $restoredRead['customer_id'] === $restoreCustomer
+    && $restoredRead['current']['source_version'] === 3 && $restoredRead['current']['status'] === 'active'
+    && $restoredRead['current']['event_id'] === $restoredByOperator['event_id']
+    && array_column($restoredRead['events'], 'status') === ['active', 'inactive', 'active']);
+$afterRestoreEdit = mp_customer_metadata_mutate($pdo, $token, array_replace($restoreIntent, [
+    'intent_id'=>mp_managed_customer_uuidv4(), 'expected_version'=>3, 'expected_status'=>'active',
+    'name'=>'Restored metadata renamed']), $feed);
+$check('ordinary authorized edits continue from the restored version on both channels',
+    $afterRestoreEdit['result']['source_version'] === 4
+    && $afterRestoreEdit['result']['display_name'] === 'Restored metadata renamed'
+    && $pdo->query('SELECT status FROM managed_customer_identity_outbox WHERE suite_customer_id='
+        .$pdo->quote($restoreCustomer).' AND source_version=4')->fetchColumn() === 'active');
 $check('duplicate JSON member rejected', $refused(fn()=>mp_customer_metadata_decode('{"action":"read","action":"receipt"}'),400));
 $check('escaped duplicate member rejected', $refused(fn()=>mp_customer_metadata_decode('{"action":"read","\u0061ction":"receipt"}'),400));
 $check('whole response bound is enforced', $refused(fn()=>mp_customer_metadata_bounded(['large'=>str_repeat('x',524289)]),503));

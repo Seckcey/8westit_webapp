@@ -16,10 +16,13 @@ const MP_MANAGED_CUSTOMER_OPERATOR_IDENTITY_CONFIRMATION_CONTEXT =
     'milepost:managed-customer-identity-create-confirmation:v1';
 const MP_MANAGED_CUSTOMER_OPERATOR_IDENTITY_UPGRADE_CONFIRMATION_CONTEXT =
     'milepost:managed-customer-identity-upgrade-confirmation:v1';
+const MP_MANAGED_CUSTOMER_OPERATOR_RESTORE_CONFIRMATION_CONTEXT =
+    'milepost:managed-customer-identity-restore-confirmation:v1';
 const MP_MANAGED_CUSTOMER_OPERATOR_CONFIRMATIONS = [
     'create' => 'APPLY MANAGED CUSTOMER CREATE',
     'create-identity' => 'APPLY MANAGED CUSTOMER IDENTITY CREATE',
     'upgrade-identity' => 'APPLY MANAGED CUSTOMER IDENTITY UPGRADE',
+    'restore' => 'APPLY MANAGED CUSTOMER IDENTITY RESTORE',
     'adopt' => 'APPLY MANAGED CUSTOMER ADOPT',
     'rename' => 'APPLY MANAGED CUSTOMER RENAME',
     'replay' => 'APPLY MANAGED CUSTOMER REPLAY',
@@ -175,7 +178,7 @@ function mp_managed_customer_operator_identity_confirmation(
     string $tenantSlug,
     string $displayName,
     string $identityTenantSlug,
-    string $weeklyReportEmail,
+    ?string $weeklyReportEmail,
     ?string $ownerInviteEmail,
     ?callable $signer = null
 ): string {
@@ -276,6 +279,59 @@ function mp_managed_customer_operator_identity_upgrade_confirmation(
     }
     return MP_MANAGED_CUSTOMER_OPERATOR_CONFIRMATIONS['upgrade-identity']
         . ' :: plan-hmac-v1=' . $mac;
+}
+
+/**
+ * Opaque confirmation bound to one removed customer's exact locked v1 and v2 histories. Only the HMAC is
+ * printed: the histories carry onboarding addresses, so neither they nor their digests leave the server.
+ */
+function mp_managed_customer_operator_restore_confirmation(
+    int $tenantId,
+    string $tenantSlug,
+    array $plan,
+    ?callable $signer = null
+): string {
+    try {
+        $canonical = json_encode(
+            [
+                'confirmation_version' => 1,
+                'operation' => 'restore',
+                'tenant_id' => $tenantId,
+                'provider_tenant_slug' => $tenantSlug,
+                'customer_id' => (string)$plan['customer_id'],
+                'display_name' => (string)$plan['display_name'],
+                'inactive_version' => (int)$plan['inactive_version'],
+                'restored_version' => (int)$plan['source_version'],
+                'identity_tenant_slug' => (string)$plan['identity_tenant_slug'],
+                'history_sha256' => (string)$plan['history_sha256'],
+                'identity_history_sha256' => (string)$plan['identity_history_sha256'],
+            ],
+            JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR
+        );
+        if ($signer === null) {
+            $secret = cfg('app_secret', null);
+            if (!id_app_secret_ok($secret)) {
+                throw new TenantLifecycleInvalid('managed customer restore confirmation is unavailable');
+            }
+            $subkey = hash_hmac(
+                'sha256',
+                MP_MANAGED_CUSTOMER_OPERATOR_RESTORE_CONFIRMATION_CONTEXT,
+                trim($secret),
+                true
+            );
+            $mac = hash_hmac('sha256', $canonical, $subkey);
+        } else {
+            $mac = $signer(MP_MANAGED_CUSTOMER_OPERATOR_RESTORE_CONFIRMATION_CONTEXT, $canonical);
+        }
+    } catch (TenantLifecycleInvalid $e) {
+        throw $e;
+    } catch (Throwable $e) {
+        throw new TenantLifecycleInvalid('managed customer restore confirmation is unavailable');
+    }
+    if (!is_string($mac) || preg_match('/^[a-f0-9]{64}$/D', $mac) !== 1) {
+        throw new TenantLifecycleInvalid('managed customer restore confirmation is unavailable');
+    }
+    return MP_MANAGED_CUSTOMER_OPERATOR_CONFIRMATIONS['restore'] . ' :: plan-hmac-v1=' . $mac;
 }
 
 function mp_managed_customer_operator_identity_slug_exists(
@@ -468,12 +524,20 @@ function mp_managed_customer_operator_create_identity(
 ): array {
     mp_managed_customer_operator_option_shape(
         $options,
-        ['tenant', 'name', 'identity-tenant-slug', 'weekly-report-email', 'mode'],
-        ['owner-invite-email', 'confirm']
+        ['tenant', 'name', 'identity-tenant-slug', 'mode'],
+        ['weekly-report-email', 'portal-only', 'owner-invite-email', 'confirm']
     );
+    // Omitting the address never selects portal mode; the null-contact choice is explicit.
+    $portalOnly = array_key_exists('portal-only', $options);
+    if (($portalOnly && ($options['portal-only'] !== 'true'
+            || array_key_exists('weekly-report-email', $options)
+            || array_key_exists('owner-invite-email', $options)))
+        || (!$portalOnly && !array_key_exists('weekly-report-email', $options))) {
+        throw new InvalidArgumentException('choose reporting contact or explicit portal-only identity');
+    }
     $displayName = (string)$options['name'];
     $identityTenantSlug = (string)$options['identity-tenant-slug'];
-    $weeklyReportEmail = mp_managed_customer_identity_v2_email(
+    $weeklyReportEmail = $portalOnly ? null : mp_managed_customer_identity_v2_email(
         (string)$options['weekly-report-email']
     );
     $ownerInviteSupplied = array_key_exists('owner-invite-email', $options);
@@ -484,9 +548,12 @@ function mp_managed_customer_operator_create_identity(
         || !mp_managed_customer_identity_v2_display_name_valid($displayName)
         || mp_house_reclaim_client_name_reserved($tenantId, $displayName)
         || !mp_managed_customer_identity_v2_slug_valid($identityTenantSlug)
-        || $weeklyReportEmail === null
+        || (!$portalOnly && $weeklyReportEmail === null)
         || ($ownerInviteSupplied && $ownerInviteEmail === null)) {
         throw new InvalidArgumentException('invalid managed customer identity onboarding facts');
+    }
+    if ($portalOnly && !mp_managed_customer_identity_portal_only_admitted($tenantSlug)) {
+        throw new TenantLifecycleInvalid('managed customer portal-only identity is not admitted for this provider');
     }
     $confirmation = mp_managed_customer_operator_identity_confirmation(
         $tenantId,
@@ -516,6 +583,7 @@ function mp_managed_customer_operator_create_identity(
             'eligible' => !$nameExists && !$slugExists,
             'state' => $nameExists ? 'name_exists'
                 : ($slugExists ? 'identity_slug_exists' : 'new'),
+            'portal_only' => $portalOnly,
             'owner_invite_requested' => $ownerInviteEmail !== null,
             'safeharbor_v1_apply_effect' => 'queued_for_existing_dispatch_policy',
             'identity_v2_apply_effect' => 'stored_locally_without_delivery',
@@ -561,6 +629,7 @@ function mp_managed_customer_operator_create_identity(
     return [
         'mode' => 'apply',
         'created' => true,
+        'portal_only' => $portalOnly,
         'owner_invite_requested' => $ownerInviteEmail !== null,
         'safeharbor_v1_queued' => true,
         'safeharbor_v1_delivery' => 'existing_dispatch_policy_applies',
@@ -674,6 +743,119 @@ function mp_managed_customer_operator_upgrade_identity(
         'identity_v2_delivery' => 'existing_dispatch_policy_applies',
         'owner_invite_requested' => $ownerInviteEmail !== null,
     ] + $result;
+}
+
+/**
+ * Same-UUID restore of one removed identity-bound customer. Plan locks and proves the exact retained
+ * history and writes nothing; apply needs the opaque confirmation bound to that history and appends
+ * the ACTIVE version on both channels together. Delivery stays under each channel's existing policy.
+ *
+ * @return array<string,mixed>
+ */
+function mp_managed_customer_operator_restore(
+    PDO $pdo,
+    int $tenantId,
+    string $tenantSlug,
+    array $options,
+    ?callable $confirmationSigner = null
+): array {
+    mp_managed_customer_operator_option_shape(
+        $options,
+        ['tenant', 'customer-id', 'expected-name', 'expected-version', 'identity-tenant-slug', 'mode'],
+        ['confirm']
+    );
+    $customerId = (string)$options['customer-id'];
+    $displayName = (string)$options['expected-name'];
+    $inactiveVersion = mp_managed_customer_operator_positive_int((string)$options['expected-version']);
+    $identityTenantSlug = (string)$options['identity-tenant-slug'];
+    if (!hash_equals(mp_managed_customer_identity_provider_tenant_slug($pdo, $tenantId), $tenantSlug)
+        || !mp_managed_customer_uuidv4_valid($customerId)
+        || hash_equals(MP_MANAGED_CUSTOMER_IDENTITY_V2_MASTER_CUSTOMER_ID, $customerId)
+        || !mp_managed_customer_identity_v2_display_name_valid($displayName)
+        || mp_house_reclaim_client_name_reserved($tenantId, $displayName)
+        || $inactiveVersion < 2
+        || !mp_managed_customer_identity_v2_slug_valid($identityTenantSlug)) {
+        throw new InvalidArgumentException('invalid managed customer restore expectation');
+    }
+    // Apply re-proves the confirmed digests under the same locks before it may write.
+    $restore = static function (?array $confirmed) use (
+        $pdo,
+        $tenantId,
+        $customerId,
+        $displayName,
+        $inactiveVersion,
+        $identityTenantSlug
+    ): array {
+        return mp_active_tenant_write(
+            $pdo,
+            $tenantId,
+            static function (PDO $transactionPdo) use (
+                $tenantId,
+                $customerId,
+                $displayName,
+                $inactiveVersion,
+                $identityTenantSlug,
+                $confirmed
+            ): array {
+                $locked = mp_managed_customer_identity_restore_client(
+                    $transactionPdo, $tenantId, $customerId, $displayName, $inactiveVersion, $identityTenantSlug, false
+                );
+                if ($confirmed === null) return $locked;
+                if (!hash_equals((string)$confirmed['history_sha256'], (string)$locked['history_sha256'])
+                    || !hash_equals(
+                        (string)$confirmed['identity_history_sha256'],
+                        (string)$locked['identity_history_sha256']
+                    )) {
+                    throw new TenantLifecycleInvalid('managed customer restore history changed after confirmation');
+                }
+                return mp_managed_customer_identity_restore_client(
+                    $transactionPdo, $tenantId, $customerId, $displayName, $inactiveVersion, $identityTenantSlug, true
+                );
+            }
+        );
+    };
+    $plan = $restore(null);
+    $confirmation = mp_managed_customer_operator_restore_confirmation(
+        $tenantId,
+        $tenantSlug,
+        $plan,
+        $confirmationSigner
+    );
+    $mode = mp_managed_customer_operator_mode($options, $confirmation);
+    $summary = [
+        'customer_id' => $customerId,
+        'display_name' => $displayName,
+        'inactive_version' => $inactiveVersion,
+        'identity_tenant_slug' => $identityTenantSlug,
+        'identity_schema_version' => (int)$plan['identity_schema_version'],
+    ];
+    if ($mode === 'plan') {
+        return [
+            'mode' => 'plan',
+            'eligible' => true,
+            'state' => $plan['outcome'] === 'existing' ? 'already_restored' : 'removed_restorable',
+            'restored_version' => (int)$plan['source_version'],
+            'safeharbor_v1_apply_effect' => 'active_version_queued_for_existing_dispatch_policy',
+            'identity_v2_apply_effect' => 'matching_event_stored_for_existing_dispatch_policy',
+            'keys_devices_accounts_restored' => false,
+            'confirmation_required' => $confirmation,
+        ] + $summary;
+    }
+    $result = $restore($plan);
+    if (!in_array($result['outcome'] ?? null, ['created', 'existing'], true)) {
+        throw new TenantLifecycleInvalid('managed customer restore result is unavailable');
+    }
+    return [
+        'mode' => 'apply',
+        'restored' => $result['outcome'] === 'created',
+        'client_id' => (int)$result['client_id'],
+        'source_version' => (int)$result['source_version'],
+        'event_id' => (string)$result['event_id'],
+        'identity_outbox_id' => (int)$result['identity_outbox_id'],
+        'safeharbor_v1_delivery' => 'existing_dispatch_policy_applies',
+        'identity_v2_delivery' => 'existing_dispatch_policy_applies',
+        'keys_devices_accounts_restored' => false,
+    ] + $summary;
 }
 
 /** @return array<string,mixed> */
@@ -946,7 +1128,8 @@ function mp_managed_customer_operator_run(
         if (!is_string($operation)
             || !in_array(
                 $operation,
-                ['inspect', 'create', 'create-identity', 'upgrade-identity', 'adopt', 'rename', 'replay', 'deliver-inactive-event'],
+                ['inspect', 'create', 'create-identity', 'upgrade-identity', 'restore', 'adopt', 'rename', 'replay',
+                    'deliver-inactive-event'],
                 true
             )) {
             throw new InvalidArgumentException('invalid operator operation');
@@ -988,6 +1171,13 @@ function mp_managed_customer_operator_run(
                         $identityConfirmationSigner
                     ),
                     'upgrade-identity' => mp_managed_customer_operator_upgrade_identity(
+                        $database,
+                        $tenantId,
+                        $tenantSlug,
+                        $options,
+                        $identityConfirmationSigner
+                    ),
+                    'restore' => mp_managed_customer_operator_restore(
                         $database,
                         $tenantId,
                         $tenantSlug,

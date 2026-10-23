@@ -103,6 +103,25 @@ An `inactive` event must preserve identity and service history. Whether it merel
 review or also suspends sign-in still needs an explicit product decision; this contract does not perform either
 action.
 
+## Same-UUID restoration
+
+A removed identity-bound customer may return only through the supported `restore` operator. Under the
+locked permanent binding, the complete v1 history and its exact v2 mirror, it appends one `active`
+version to both destinations with the same event id, version and time, or neither. The new v2 event
+repeats the version `1` onboarding facts exactly, keeps the binding's schema (`2` with a report
+contact, `3` without), and carries the same customer UUID. Earlier events and their delivery evidence
+are unchanged; the local client row is new and starts with no keys, devices or accounts. A repeated
+confirmed restore returns the same version and event. Ordered delivery still requires every earlier
+version, including the original `inactive` one, to be delivered first.
+
+## Initial portal-only creation
+
+`create-identity --portal-only=true` and the Customers page's explicit no-contact choice create a new
+customer with null report and invitation facts and a schema `3` v2 event in the same single transaction
+as the client and v1 event. Omitting the address never selects this mode. The frozen contract and its
+database guards admit null-contact identities only for the house provider `8west`; a managed provider is
+refused before any write and keeps report-contact onboarding.
+
 ## What remains before a canary
 
 Activation still needs a separately reviewed release:

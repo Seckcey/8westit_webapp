@@ -495,6 +495,93 @@ mcil_mysql_check((int)$pdo->query("SELECT suite_customer_version FROM clients WH
     && $pdo->query('SELECT status FROM managed_customer_identity_outbox WHERE suite_customer_id='
         .$pdo->quote($metadataCustomer).' AND source_version=4')->fetchColumn() === 'active',
     'native retained restoration requires explicit exact-current active input');
+// Same-UUID restore and initial portal-only creation under the installed guards.
+$restoreSource = $write(1, static fn(PDO $tx): array => mp_managed_customer_identity_create_client(
+    $tx, 1, 'MySQL Restore Fixture', 'mysql-restore-fixture', 'restore@example.invalid', null));
+$write(1, static fn(PDO $tx): array => mp_managed_customer_identity_delete_client($tx, 1, (int)$restoreSource['client_id']));
+$restoreCustomer = (string)$restoreSource['customer_id'];
+$restoreCall = static fn(): array => $write(1, static fn(PDO $tx): array => mp_managed_customer_identity_restore_client(
+    $tx, 1, $restoreCustomer, 'MySQL Restore Fixture', 2, 'mysql-restore-fixture', true));
+$restoreCounts = static fn(): array => array_map(static fn(string $table): int => (int)$pdo->query(
+    "SELECT COUNT(*) FROM $table WHERE suite_customer_id=" . $pdo->quote($restoreCustomer))->fetchColumn(),
+    ['clients', 'managed_customer_outbox', 'managed_customer_identity_outbox']);
+$holder = new PDO("mysql:host=$host;port=$port;dbname=$schema;charset=utf8mb4", $user, $password, [
+    PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC,
+    PDO::ATTR_EMULATE_PREPARES=>false,
+]);
+$holder->beginTransaction();
+$holder->query('SELECT status FROM tenants WHERE id=1 FOR UPDATE')->fetchAll();
+$pdo->exec('SET SESSION innodb_lock_wait_timeout=1');
+$restoreWaited = false;
+try { $restoreCall(); } catch (PDOException $e) { $restoreWaited = true; }
+$holder->rollBack();
+$holder = null;
+$pdo->exec('SET SESSION innodb_lock_wait_timeout=DEFAULT');
+mcil_mysql_check($restoreWaited && !$pdo->inTransaction() && $restoreCounts() === [0, 2, 2],
+    'MySQL restore serializes behind the active tenant lock and a timed-out attempt writes nothing');
+$restoredMySql = $restoreCall();
+$restoreReplayMySql = $restoreCall();
+$restoredIdentityMySql = $pdo->query('SELECT event_id,status FROM managed_customer_identity_outbox WHERE suite_customer_id='
+    . $pdo->quote($restoreCustomer) . ' AND source_version=3')->fetch();
+mcil_mysql_check($restoredMySql['outcome'] === 'created' && $restoreReplayMySql['outcome'] === 'existing'
+    && $restoreReplayMySql['event_id'] === $restoredMySql['event_id']
+    && $restoreReplayMySql['client_id'] === $restoredMySql['client_id']
+    && $restoreCounts() === [1, 3, 3] && is_array($restoredIdentityMySql)
+    && $restoredIdentityMySql['event_id'] === $restoredMySql['event_id'] && $restoredIdentityMySql['status'] === 'active',
+    'MySQL guards accept the same-event active v3 on both channels and an exact retry writes nothing');
+$restoreDelivered = [];
+$restoreOrderSender = static function (string $raw, ?string &$error, ?int &$status) use (
+    &$restoreDelivered, $portalSender, $restoreCustomer
+): bool {
+    $event = json_decode($raw, true, 16, JSON_THROW_ON_ERROR);
+    if ($event['customer_id'] === $restoreCustomer) $restoreDelivered[] = [$event['source_version'], $event['status']];
+    return $portalSender($raw, $error, $status);
+};
+$restricted = mp_managed_customer_identity_dispatch_database();
+for ($tick = 0; $tick < 6; $tick++) $dispatch($restricted, $restoreOrderSender);
+$restricted = null;
+mcil_mysql_check($restoreDelivered === [[1, 'active'], [2, 'inactive'], [3, 'active']],
+    'restricted MySQL sender keeps the restored lineage ordered: original inactive v2 before active v3');
+
+$valleyMySql = $write(1, static fn(PDO $tx): array => mp_managed_customer_identity_create_client(
+    $tx, 1, 'MySQL Valley Fixture', 'mysql-valley-fixture', null, null));
+$valleyRetryMySql = $write(1, static fn(PDO $tx): ?array => mp_managed_customer_identity_creation_replay(
+    $tx, 1, 'MySQL Valley Fixture', 'mysql-valley-fixture', null, null));
+$valleyBindingMySql = $pdo->query('SELECT weekly_report_email,owner_invite_email FROM managed_customer_identity_bindings
+    WHERE suite_customer_id=' . $pdo->quote((string)$valleyMySql['customer_id']))->fetch();
+$valleyEventMySql = json_decode((string)$pdo->query('SELECT payload_json FROM managed_customer_identity_outbox
+    WHERE suite_customer_id=' . $pdo->quote((string)$valleyMySql['customer_id']))->fetchColumn(), true, 16, JSON_THROW_ON_ERROR);
+mcil_mysql_check(is_array($valleyRetryMySql) && $valleyRetryMySql['customer_id'] === $valleyMySql['customer_id']
+    && $valleyRetryMySql['client_id'] === $valleyMySql['client_id']
+    && $valleyBindingMySql === ['weekly_report_email'=>null, 'owner_invite_email'=>null]
+    && $valleyEventMySql['schema_version'] === 3 && $valleyEventMySql['weekly_report_email'] === null
+    && $valleyEventMySql['owner_invite_email'] === null,
+    'MySQL portal guards accept an initial null-contact house identity and its exact normalized retry');
+
+$pdo->exec("INSERT INTO users (id,tenant_id,is_active,role,suite_subject) VALUES (72,2,1,'admin','t72u72')");
+$pdo->exec("INSERT INTO suite_managed_providers
+    (tenant_id,issuer_tenant_id,provider_slug,owner_user_id,owner_subject,lease_until)
+    VALUES (2,72,'other-provider',72,'t72u72',UTC_TIMESTAMP() + INTERVAL 240 SECOND)");
+$providerRows = static fn(): array => [
+    (int)$pdo->query('SELECT COUNT(*) FROM clients WHERE tenant_id=2')->fetchColumn(),
+    (int)$pdo->query('SELECT COUNT(*) FROM managed_customer_identity_bindings WHERE tenant_id=2')->fetchColumn(),
+];
+$providerBefore = $providerRows();
+$providerPortalRefusedMySql = false;
+try {
+    $write(2, static fn(PDO $tx): array => mp_managed_customer_identity_create_client(
+        $tx, 2, 'Provider Portal MySQL', 'm72-provider-portal-mysql', null, null));
+} catch (TenantLifecycleInvalid $e) { $providerPortalRefusedMySql = true; }
+$providerAfterRefusal = $providerRows();
+$providerReportMySql = $write(2, static fn(PDO $tx): array => mp_managed_customer_identity_create_client(
+    $tx, 2, 'Provider Report MySQL', 'm72-provider-report-mysql', 'provider-reports@example.invalid', null));
+$providerEventMySql = json_decode((string)$pdo->query('SELECT payload_json FROM managed_customer_identity_outbox
+    WHERE suite_customer_id=' . $pdo->quote((string)$providerReportMySql['customer_id']))->fetchColumn(), true, 16, JSON_THROW_ON_ERROR);
+mcil_mysql_check($providerPortalRefusedMySql && $providerAfterRefusal === $providerBefore
+    && $providerRows() === [$providerBefore[0] + 1, $providerBefore[1] + 1]
+    && $providerEventMySql['provider_tenant_slug'] === 'other-provider' && $providerEventMySql['schema_version'] === 2,
+    'MySQL managed provider keeps report-contact onboarding while null-contact stays refused before any write');
+
 mcil_mysql_check(tenant_bound() === null, 'MySQL lifecycle test clears tenant scope');
 
 echo "\n$passes passed, $failures failed\n";

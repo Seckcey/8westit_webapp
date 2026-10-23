@@ -789,6 +789,107 @@ check($skippedRefused && $malformedLineageRefused && $inactiveFirstRefused
     && (int)$pdo->query('SELECT SUM(attempts) FROM managed_customer_outbox')->fetchColumn() === 0,
     'tenant-wide dispatch rejects unproven history but permits ordered reactivation and later lifecycle rows');
 
+// Same-UUID restore: a removed customer's retained history gains exactly one ACTIVE version.
+$pdo->exec('DELETE FROM managed_customer_outbox');
+$CONFIG['managed_customer_dispatch']['tenant_slugs'] = ['8west'];
+$CONFIG['managed_customer_dispatch']['customer_ids'] = [];
+$CONFIG['managed_customer_dispatch']['tenant_wide_slugs'] = [];
+$restoreId = mp_active_tenant_write($pdo, 1,
+    fn(PDO $transactionPdo): int => mp_managed_customer_create_client($transactionPdo, 1, 'Restored Customer', 'original notes'));
+$restoreCustomerId = (string)$pdo->query("SELECT suite_customer_id FROM clients WHERE id=$restoreId")->fetchColumn();
+$pdo->exec("INSERT INTO enrollment_keys (client_id) VALUES ($restoreId)");
+mp_active_tenant_write($pdo, 1,
+    fn(PDO $transactionPdo): array => mp_managed_customer_delete_client($transactionPdo, 1, $restoreId));
+$pdo->exec("UPDATE managed_customer_outbox SET delivered_at='2026-10-09 00:00:00' WHERE source_version=1 AND suite_customer_id="
+    . $pdo->quote($restoreCustomerId));
+$restoreRows = static fn(): array => $pdo->query('SELECT * FROM managed_customer_outbox WHERE suite_customer_id='
+    . $pdo->quote($restoreCustomerId) . ' ORDER BY source_version')->fetchAll();
+$retainedRows = $restoreRows();
+$restoreCall = fn(string $name, int $version, bool $apply): array => mp_active_tenant_write($pdo, 1,
+    fn(PDO $transactionPdo): array => mp_managed_customer_restore_locked(
+        $transactionPdo, 1, '8west', $restoreCustomerId, $name, $version, $apply
+    ));
+$restorePlan = $restoreCall('Restored Customer', 2, false);
+check($restorePlan['outcome'] === 'eligible' && $restorePlan['source_version'] === 3
+    && $restorePlan['event_id'] === null && $restorePlan['client_id'] === 0
+    && (int)$pdo->query('SELECT COUNT(*) FROM clients WHERE suite_customer_id=' . $pdo->quote($restoreCustomerId))
+        ->fetchColumn() === 0
+    && $restoreRows() === $retainedRows,
+    'restore plan proves the exact retained history and absent client without writing');
+check(throws(fn() => $restoreCall('Restored Customer', 1, true), TenantLifecycleInvalid::class)
+    && throws(fn() => $restoreCall('Restored Customer', 3, true), TenantLifecycleInvalid::class)
+    && throws(fn() => $restoreCall('Changed Name', 2, true), TenantLifecycleInvalid::class)
+    && throws(fn() => $restoreCall(MP_HOUSE_RECLAIM_CLIENT_NAME, 2, true), TenantLifecycleInvalid::class)
+    && $restoreRows() === $retainedRows,
+    'restore refuses a stale version, changed name, or the reserved name without writing');
+$neighborId = mp_active_tenant_write($pdo, 1,
+    fn(PDO $transactionPdo): int => mp_managed_customer_create_client($transactionPdo, 1, 'Restored Customer'));
+check(throws(fn() => $restoreCall('Restored Customer', 2, true), TenantLifecycleInvalid::class)
+    && (int)$pdo->query('SELECT COUNT(*) FROM clients WHERE suite_customer_id=' . $pdo->quote($restoreCustomerId))
+        ->fetchColumn() === 0
+    && $restoreRows() === $retainedRows,
+    'restore never claims a business name another current client holds');
+mp_active_tenant_write($pdo, 1, fn(PDO $transactionPdo): array => mp_managed_customer_rename_client(
+    $transactionPdo, 1, $neighborId, 'Restored Customer', 1, 'Restored Customer Neighbor'
+));
+$restored = $restoreCall('Restored Customer', 2, true);
+$restoredClient = $pdo->query('SELECT * FROM clients WHERE suite_customer_id=' . $pdo->quote($restoreCustomerId))->fetch();
+$restoredRows = $restoreRows();
+$restoredPayload = json_decode((string)($restoredRows[2]['payload_json'] ?? ''), true);
+check($restored['outcome'] === 'created' && is_array($restoredClient)
+    && (int)$restoredClient['id'] === $restored['client_id'] && (int)$restoredClient['id'] !== $restoreId
+    && $restoredClient['name'] === 'Restored Customer' && (string)$restoredClient['notes'] === ''
+    && (int)$restoredClient['suite_customer_version'] === 3
+    && count($restoredRows) === 3 && array_slice($restoredRows, 0, 2) === $retainedRows
+    && $restoredRows[2]['status'] === 'active' && is_array($restoredPayload)
+    && $restoredPayload['event_id'] === $restored['event_id'] && $restoredPayload['source_version'] === 3
+    && $restoredPayload['display_name'] === 'Restored Customer' && $restoredPayload['status'] === 'active'
+    && (int)$pdo->query("SELECT COUNT(*) FROM enrollment_keys WHERE client_id IN ($restoreId,"
+        . (int)$restoredClient['id'] . ')')->fetchColumn() === 0,
+    'restore appends one active v3 under the same UUID with a fresh local row and no revived notes or keys');
+$beforeRestoreReplay = serialize([
+    $pdo->query('SELECT * FROM clients ORDER BY id')->fetchAll(),
+    $pdo->query('SELECT * FROM managed_customer_outbox ORDER BY id')->fetchAll(),
+]);
+$restoreReplay = $restoreCall('Restored Customer', 2, true);
+check($restoreReplay['outcome'] === 'existing' && $restoreReplay['event_id'] === $restored['event_id']
+    && $restoreReplay['client_id'] === $restored['client_id'] && $restoreReplay['source_version'] === 3
+    && serialize([
+        $pdo->query('SELECT * FROM clients ORDER BY id')->fetchAll(),
+        $pdo->query('SELECT * FROM managed_customer_outbox ORDER BY id')->fetchAll(),
+    ]) === $beforeRestoreReplay,
+    'an exact restore retry returns the same v3, event, and client without writing');
+
+// Source-only deployment: the restore admits no delivery route; the existing exact route stays ordered.
+$restoreSent = [];
+$restoreSender = static function (string $rawBody, ?string &$error, ?int &$status) use (&$restoreSent): bool {
+    $restoreSent[] = json_decode($rawBody, true, 8, JSON_THROW_ON_ERROR);
+    $status = 200;
+    return true;
+};
+$CONFIG['managed_customer_dispatch']['customer_ids'] = [$uuids[6]];
+$unroutedRestore = mp_managed_customer_dispatch_due($pdo, 10, $restoreSender);
+check($unroutedRestore === ['due'=>0,'sent'=>0,'failed'=>0,'dead'=>0] && $restoreSent === []
+    && (int)$pdo->query('SELECT SUM(attempts) FROM managed_customer_outbox')->fetchColumn() === 0,
+    'source-only restore leaves the old pending inactive event and the new active event unrouted');
+$CONFIG['managed_customer_dispatch']['customer_ids'] = [$restoreCustomerId];
+$routedRestore = [
+    mp_managed_customer_dispatch_due($pdo, 10, $restoreSender),
+    mp_managed_customer_dispatch_due($pdo, 10, $restoreSender),
+    mp_managed_customer_dispatch_due($pdo, 10, $restoreSender),
+];
+check(array_slice($routedRestore, 0, 2) === array_fill(0, 2, ['due'=>1,'sent'=>1,'failed'=>0,'dead'=>0])
+    && $routedRestore[2] === ['due'=>0,'sent'=>0,'failed'=>0,'dead'=>0]
+    && array_column($restoreSent, 'source_version') === [2, 3]
+    && array_column($restoreSent, 'status') === ['inactive', 'active'],
+    'an explicitly routed restored customer delivers its original inactive v2 before active v3, never skipping it');
+$pdo->exec('DELETE FROM clients WHERE id=' . (int)$restored['client_id']);
+check(throws(fn() => $restoreCall('Restored Customer', 3, true), TenantLifecycleInvalid::class)
+    && throws(fn() => $restoreCall('Restored Customer', 2, true), TenantLifecycleInvalid::class)
+    && (int)$pdo->query('SELECT COUNT(*) FROM clients WHERE suite_customer_id=' . $pdo->quote($restoreCustomerId))
+        ->fetchColumn() === 0,
+    'an absent client whose latest receipt is active is never recreated by restore');
+
 $pdo->exec('DELETE FROM managed_customer_outbox');
 $retryId = mp_active_tenant_write($pdo, 1,
     fn(PDO $transactionPdo): int => mp_managed_customer_create_client($transactionPdo, 1, 'Retry Customer'));

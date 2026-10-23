@@ -749,6 +749,143 @@ function mp_managed_customer_delete_client(PDO $pdo, int $tenantId, int $clientI
     return ['ok' => true, 'error' => null];
 }
 
+/** Digest of one customer's exact frozen rows in source-version order; used only inside plan HMACs. */
+function mp_managed_customer_history_sha256(array $rows): string
+{
+    $digest = hash_init('sha256');
+    foreach ($rows as $row) hash_update($digest, (string)($row['payload_json'] ?? '') . "\n");
+    return hash_final($digest);
+}
+
+/**
+ * Recreate one removed client's local projection under its SAME stable UUID by appending the next
+ * ACTIVE version after its retained inactive history. The caller owns the active-tenant transaction
+ * and any identity-binding lock. History rows are never rewritten, and nothing old is revived: the
+ * restored client starts without notes, enrollment keys or devices. After commit, an exact retry
+ * returns the same restored version and event instead of emitting another.
+ *
+ * @return array{outcome:string,client_id:int,customer_id:string,inactive_version:int,source_version:int,
+ *   event_id:?string,display_name:string,history_sha256:string,events:list<array<string,mixed>>}
+ */
+function mp_managed_customer_restore_locked(
+    PDO $pdo,
+    int $tenantId,
+    string $tenantSlug,
+    string $customerId,
+    string $expectedDisplayName,
+    int $expectedInactiveVersion,
+    bool $apply
+): array {
+    if (!$pdo->inTransaction() || tenant_require() !== $tenantId
+        || !mp_managed_customer_uuidv4_valid($customerId)
+        || !mp_managed_customer_display_name_valid($expectedDisplayName)
+        || mp_house_reclaim_client_name_reserved($tenantId, $expectedDisplayName)
+        || $expectedInactiveVersion < 2
+        || $expectedInactiveVersion >= MP_MANAGED_CUSTOMER_MAX_LINEAGE_EVENTS
+        || !hash_equals(mp_managed_customer_active_tenant_slug($pdo, $tenantId), $tenantSlug)) {
+        throw new TenantLifecycleInvalid('managed customer restore expectation is invalid');
+    }
+    $lock = (string)$pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite' ? '' : ' FOR UPDATE';
+    $history = tenant_prepare(
+        $pdo,
+        'SELECT * FROM managed_customer_outbox
+          WHERE tenant_id = ? AND suite_customer_id = ?
+          ORDER BY source_version ASC LIMIT ' . (MP_MANAGED_CUSTOMER_MAX_LINEAGE_EVENTS + 1) . $lock,
+        $tenantId
+    );
+    $history->execute([$tenantId, $customerId]);
+    $rows = $history->fetchAll();
+    $events = [];
+    foreach ($rows as $index => $row) {
+        if (!is_array($row) || (int)($row['source_version'] ?? 0) !== $index + 1) {
+            throw new TenantLifecycleInvalid('managed customer restore history is out of order');
+        }
+        $event = mp_managed_customer_event_from_outbox_row($row, $tenantId, $tenantSlug);
+        if ($event['customer_id'] !== $customerId || ($index === 0 && $event['status'] !== 'active')) {
+            throw new TenantLifecycleInvalid('managed customer restore history is inconsistent');
+        }
+        $events[] = $event;
+    }
+    $restoredVersion = $expectedInactiveVersion + 1;
+    $removed = $events[$expectedInactiveVersion - 1] ?? null;
+    if (!in_array(count($events), [$expectedInactiveVersion, $restoredVersion], true)
+        || !is_array($removed) || $removed['status'] !== 'inactive'
+        || $removed['display_name'] !== $expectedDisplayName) {
+        throw new TenantLifecycleInvalid('managed customer restore precondition changed');
+    }
+    $client = tenant_prepare(
+        $pdo,
+        'SELECT id, tenant_id, name, suite_customer_id, suite_customer_version
+           FROM clients WHERE tenant_id = ? AND suite_customer_id = ?' . $lock,
+        $tenantId
+    );
+    $client->execute([$tenantId, $customerId]);
+    $clients = $client->fetchAll();
+    $result = [
+        'client_id' => 0,
+        'customer_id' => $customerId,
+        'inactive_version' => $expectedInactiveVersion,
+        'source_version' => $restoredVersion,
+        'event_id' => null,
+        'display_name' => $expectedDisplayName,
+        'history_sha256' => mp_managed_customer_history_sha256(array_slice($rows, 0, $expectedInactiveVersion)),
+        'events' => $events,
+    ];
+
+    if (count($events) === $restoredVersion) {
+        $restored = $events[$restoredVersion - 1];
+        $existing = $clients[0] ?? null;
+        if (count($clients) !== 1 || !is_array($existing)
+            || $restored['status'] !== 'active' || $restored['display_name'] !== $expectedDisplayName
+            || (string)$existing['name'] !== $expectedDisplayName
+            || (int)$existing['suite_customer_version'] !== $restoredVersion) {
+            throw new TenantLifecycleInvalid('managed customer restore precondition changed');
+        }
+        return ['outcome' => 'existing', 'client_id' => (int)$existing['id'],
+            'event_id' => (string)$restored['event_id']] + $result;
+    }
+    if ($clients !== []) {
+        throw new TenantLifecycleInvalid('managed customer restore requires an absent client');
+    }
+    $name = tenant_prepare($pdo, 'SELECT COUNT(*) FROM clients WHERE tenant_id = ? AND name = ?', $tenantId);
+    $name->execute([$tenantId, $expectedDisplayName]);
+    if ((int)$name->fetchColumn() !== 0) {
+        throw new TenantLifecycleInvalid('managed customer restore name is already in use');
+    }
+    if (!$apply) return ['outcome' => 'eligible'] + $result;
+
+    // Payload validation happens before either INSERT so malformed input cannot leave a local-only row.
+    $eventId = mp_managed_customer_uuidv4();
+    mp_managed_customer_payload($tenantSlug, $customerId, $restoredVersion, $expectedDisplayName, 'active', $eventId);
+    tenant_query(
+        $pdo,
+        'INSERT INTO clients
+            (tenant_id, name, notes, suite_customer_id, suite_customer_version)
+         VALUES (?,?,?,?,?)',
+        [$tenantId, $expectedDisplayName, '', $customerId, $restoredVersion],
+        $tenantId
+    );
+    $clientId = (int)$pdo->lastInsertId();
+    if ($clientId <= 0) throw new TenantLifecycleInvalid('managed customer restore client id is invalid');
+    mp_managed_customer_enqueue(
+        $pdo,
+        $tenantId,
+        $tenantSlug,
+        $customerId,
+        $restoredVersion,
+        $expectedDisplayName,
+        'active',
+        null,
+        $eventId
+    );
+    $events[] = mp_managed_customer_event_from_outbox_row(
+        mp_managed_customer_event_for_sequence($pdo, $tenantId, $customerId, $restoredVersion),
+        $tenantId,
+        $tenantSlug
+    );
+    return ['outcome' => 'created', 'client_id' => $clientId, 'event_id' => $eventId, 'events' => $events] + $result;
+}
+
 /** Domain-separated HMAC shared only with the customer-directory receiver. */
 function mp_managed_customer_sign_request(string $rawBody, string $secret, ?int $timestamp = null): array
 {

@@ -789,6 +789,97 @@ foreach (['before','after','sender'] as $fault) {
         'inactive ' . $fault . ' failure after sender entry is unknown with no automatic resend');
 }
 
+// Same-UUID restore of a removed identity-bound customer through the supported operator.
+$restoreFixture = tenant_scope(1, static fn(): array => mp_active_tenant_write($pdo, 1,
+    static fn(PDO $tx): array => mp_managed_customer_identity_create_client(
+        $tx, 1, 'Removed Bound Customer', 'removed-bound-customer', 'removed@example.com', null
+    )));
+$restoreCustomer = (string)$restoreFixture['customer_id'];
+tenant_scope(1, static fn(): array => mp_active_tenant_write($pdo, 1,
+    static fn(PDO $tx): array => mp_managed_customer_identity_delete_client($tx, 1, (int)$restoreFixture['client_id'])));
+$restoreArgs = [
+    'operator.php', 'restore', '--tenant=8west', '--customer-id=' . $restoreCustomer,
+    '--expected-name=Removed Bound Customer', '--expected-version=2', '--identity-tenant-slug=removed-bound-customer',
+];
+$restoreSnapshot = static fn(): string => serialize([
+    $pdo->query('SELECT * FROM clients ORDER BY id')->fetchAll(),
+    $pdo->query('SELECT * FROM managed_customer_outbox ORDER BY id')->fetchAll(),
+    $pdo->query('SELECT * FROM managed_customer_identity_bindings ORDER BY suite_customer_id')->fetchAll(),
+    $pdo->query('SELECT * FROM managed_customer_identity_outbox ORDER BY id')->fetchAll(),
+]);
+$beforeRestore = $restoreSnapshot();
+$restoreNoSecret = mp_managed_customer_operator_run(array_merge($restoreArgs, ['--mode=plan']), $pdo);
+$restorePlan = mp_managed_customer_operator_run(array_merge($restoreArgs, ['--mode=plan']), $pdo, null, $identitySigner);
+$restoreConfirmation = (string)($restorePlan['payload']['confirmation_required'] ?? '');
+$restorePlanOutput = mp_managed_customer_operator_output($restorePlan['payload']);
+operator_check($restoreNoSecret['exit_code'] === 1 && $restorePlan['exit_code'] === 0
+    && $restorePlan['payload']['state'] === 'removed_restorable'
+    && $restorePlan['payload']['restored_version'] === 3
+    && $restorePlan['payload']['identity_schema_version'] === 2
+    && $restorePlan['payload']['keys_devices_accounts_restored'] === false
+    && preg_match('/^APPLY MANAGED CUSTOMER IDENTITY RESTORE :: plan-hmac-v1=[a-f0-9]{64}$/D',
+        $restoreConfirmation) === 1
+    && !str_contains($restorePlanOutput, 'removed@example.com')
+    && !str_contains($restorePlanOutput, hash('sha256', 'removed@example.com'))
+    && $restoreSnapshot() === $beforeRestore,
+    'restore plan is zero-write, fails closed without the confirmation secret, and prints only an opaque HMAC');
+$restoreWrong = mp_managed_customer_operator_run(
+    array_merge($restoreArgs, ['--mode=apply', '--confirm=' . $restoreConfirmation . '0']), $pdo, null, $identitySigner
+);
+$restoreChanged = mp_managed_customer_operator_run(array_merge(array_map(
+    static fn(string $arg): string => str_starts_with($arg, '--expected-name=') ? '--expected-name=Other Name' : $arg,
+    $restoreArgs
+), ['--mode=plan']), $pdo, null, $identitySigner);
+operator_check($restoreWrong['exit_code'] === 2 && $restoreChanged['exit_code'] === 1
+    && $restoreSnapshot() === $beforeRestore,
+    'restore apply needs the exact plan confirmation and a changed expectation refuses before any write');
+$pdo->onBegin = static function () use ($pdo): void {
+    // Plan transaction first; the apply transaction then finds a competing same-name client.
+    $pdo->onBegin = static function () use ($pdo): void {
+        $pdo->exec("INSERT INTO clients(tenant_id,name,notes) VALUES (1,'Removed Bound Customer','competing writer')");
+    };
+};
+$restoreRaced = mp_managed_customer_operator_run(
+    array_merge($restoreArgs, ['--mode=apply', '--confirm=' . $restoreConfirmation]), $pdo, null, $identitySigner
+);
+$pdo->onBegin = null;
+operator_check($restoreRaced['exit_code'] === 1
+    && (int)$pdo->query('SELECT COUNT(*) FROM clients WHERE suite_customer_id=' . $pdo->quote($restoreCustomer))->fetchColumn() === 0
+    && (int)$pdo->query('SELECT COUNT(*) FROM managed_customer_outbox WHERE suite_customer_id=' . $pdo->quote($restoreCustomer))
+        ->fetchColumn() === 2,
+    'the locked apply recheck refuses a competing same-name client that appeared after confirmation');
+$pdo->exec("DELETE FROM clients WHERE tenant_id=1 AND name='Removed Bound Customer' AND notes='competing writer'");
+$restoreApplied = mp_managed_customer_operator_run(
+    array_merge($restoreArgs, ['--mode=apply', '--confirm=' . $restoreConfirmation]), $pdo, null, $identitySigner
+);
+$restoredV1 = $pdo->query('SELECT event_id,status FROM managed_customer_outbox WHERE suite_customer_id='
+    . $pdo->quote($restoreCustomer) . ' AND source_version=3')->fetch();
+$restoredV2 = $pdo->query('SELECT id,event_id,status FROM managed_customer_identity_outbox WHERE suite_customer_id='
+    . $pdo->quote($restoreCustomer) . ' AND source_version=3')->fetch();
+operator_check($restoreApplied['exit_code'] === 0 && $restoreApplied['payload']['restored'] === true
+    && $restoreApplied['payload']['source_version'] === 3
+    && $restoreApplied['payload']['identity_v2_delivery'] === 'existing_dispatch_policy_applies'
+    && is_array($restoredV1) && is_array($restoredV2)
+    && $restoredV1['event_id'] === $restoreApplied['payload']['event_id']
+    && $restoredV2['event_id'] === $restoredV1['event_id']
+    && $restoredV1['status'] === 'active' && $restoredV2['status'] === 'active'
+    && (int)$restoredV2['id'] === $restoreApplied['payload']['identity_outbox_id']
+    && (int)$pdo->query('SELECT COUNT(*) FROM clients WHERE suite_customer_id=' . $pdo->quote($restoreCustomer))->fetchColumn() === 1,
+    'confirmed restore appends the active version on both channels under the same customer UUID');
+$afterRestore = $restoreSnapshot();
+$restoreReplayed = mp_managed_customer_operator_run(
+    array_merge($restoreArgs, ['--mode=apply', '--confirm=' . $restoreConfirmation]), $pdo, null, $identitySigner
+);
+$restoreReplanned = mp_managed_customer_operator_run(array_merge($restoreArgs, ['--mode=plan']), $pdo, null, $identitySigner);
+operator_check($restoreReplayed['exit_code'] === 0 && $restoreReplayed['payload']['restored'] === false
+    && $restoreReplayed['payload']['event_id'] === $restoreApplied['payload']['event_id']
+    && $restoreReplayed['payload']['client_id'] === $restoreApplied['payload']['client_id']
+    && $restoreReplayed['payload']['identity_outbox_id'] === $restoreApplied['payload']['identity_outbox_id']
+    && $restoreReplanned['payload']['state'] === 'already_restored'
+    && $restoreReplanned['payload']['confirmation_required'] === $restoreConfirmation
+    && $restoreSnapshot() === $afterRestore,
+    'a repeated confirmed restore returns the same v3, event and result without writing');
+
 $invalidShape = mp_managed_customer_operator_run(
     ['operator.php', 'inspect', '--tenant=8west', '--tenant=other', '--name=8 West IT'],
     $pdo

@@ -34,6 +34,9 @@ deletion. Rename preserves the latest lifecycle state, including the existing CL
 rename seam. Active after inactive needs an explicit exact-current-version request
 and does not bypass downstream human access restoration. An absent client stays
 removed, including when an older accepted receipt says active; it is never recreated.
+Only the separate reviewed `restore` operator can return a removed identity-bound
+customer, by appending one active version under the same UUID. After it commits, this
+page shows the normal projection and its editing continues from that version.
 
 Full intent input includes customer UUID, expected version/name/status, requested
 name/status, original subject comparison and random intent UUID. Derive event ID

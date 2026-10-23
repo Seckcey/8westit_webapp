@@ -33,6 +33,25 @@ The wire key order, HMAC domain and receipt-ID derivation remain unchanged. ID a
 schema 3 only after storing receipt version 2. Existing schema 2/receipt version 1 bytes
 and acknowledgements remain valid.
 
+## Initial portal-only creation
+
+A new customer with no report contact uses the same null-contact mode from its first version:
+`create-identity` with `--portal-only=true` instead of `--weekly-report-email`, or the Customers page
+option "No report contact yet (portal-only)". One transaction commits the client, active v1, the
+permanent binding with null report and invitation facts, and the schema 3 ID event. A retry with the
+same confirmation returns the saved customer. No invitation, report or address is created.
+
+```sh
+php portal/cron/managed_customer_operator.php create-identity \
+  --tenant=8west --name='EXACT NAME' --identity-tenant-slug=REVIEWED_IMMUTABLE_SLUG \
+  --portal-only=true --mode=plan
+```
+
+Null-contact identities remain house-only in the shared contract: the v2 builder, Milepost's binding and
+outbox insert guards, and 8 West ID's receiver and portal lifecycle routine all require provider `8west`.
+A managed provider asking for it is refused before any write; widening that needs a reviewed contract
+and guard change on both sides, not a Milepost-only edit.
+
 ## Deployment and recovery
 
 Release the matching 8 West ID receiver/projector and guarded migration first. Verify its
