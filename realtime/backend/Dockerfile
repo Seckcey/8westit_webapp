@@ -1,18 +1,20 @@
 # Milepost real-time backend.
 # better-sqlite3 is an OPTIONAL dependency (native build). The build stage
 # includes the toolchain so it compiles if present; the runtime image stays slim.
-FROM node:20-alpine AS build
+FROM node:24.22.1-alpine AS build
 WORKDIR /app
 
 # Build toolchain for any native optional deps (better-sqlite3).
 RUN apk add --no-cache python3 make g++
 
-COPY package.json ./
+COPY package.json package-lock.json ./
 # Install prod deps (incl. optional better-sqlite3 when buildable).
-RUN npm install --omit=dev --no-audit --no-fund
+RUN npm ci --omit=dev --no-audit --no-fund
+# Production uses the SQLite cache: optional npm failure must not omit it.
+RUN node -e "const Database=require('better-sqlite3'); const db=new Database(':memory:'); db.close()"
 
 # ── Runtime ──────────────────────────────────────────────────────────────────
-FROM node:20-alpine AS runtime
+FROM node:24.22.1-alpine AS runtime
 WORKDIR /app
 ENV NODE_ENV=production
 
