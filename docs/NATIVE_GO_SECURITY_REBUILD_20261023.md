@@ -223,9 +223,17 @@ manifest signing and installed-endpoint acceptance are separate evidence.
 
 ## Status
 
-The deployed-source Go artifact set and the earlier non-root fixtures are
-qualified. The final eighteen-file candidate still requires affected publisher
-and literal-array fixtures and fresh exact-head CI, followed by normal integration.
-Production is held for the explicit recovery-copy exception, the named execution
-window and coherent published-artifact readback. No
-published or installed artifact has been changed by this source repair.
+The deployed-source Go artifact set is qualified. Final publisher and literal-array
+source at `1d2ff918f86452e796ee116d84d78ed621658804` passed all 21 unique affected
+cases: 19 ordinary-user cases under UID 1000 plus two root-owned-lock cases under
+UID 0, including refusal of a UID 65534 reader. The ordinary phase's two root-only
+skips and the root phase's 15 name-selector skips were resolved across the two
+phases; no required case was omitted. The synthetic four-manifest signature
+assertion was reached under UID 1000. The seven-second stage ended with exit 0,
+its SSH process reaped, canonical descriptor released and zero own containers.
+
+The normal integration gate is fresh exact-head CI and documentation review.
+Production remains held for the explicit nine-copy recovery exception, the named
+execution window and coherent published-artifact readback. No published or
+installed artifact has been changed by this source repair. Installed endpoint
+acceptance is **Not tested**, owned by Frankie.
