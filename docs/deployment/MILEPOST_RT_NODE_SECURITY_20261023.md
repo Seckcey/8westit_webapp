@@ -1,6 +1,6 @@
 # Milepost RT Node security upgrade — October 23, 2026
 
-Status: candidate preparation; production still runs Node 20.20.2. Release and
+Status: exact candidate engineering qualified; production still runs Node 20.20.2. Release and
 technical verification must be recorded separately from source/CI qualification.
 Frankie owns post-release customer acceptance.
 
@@ -75,16 +75,40 @@ images, containers and synthetic SQLite files under the existing canonical
 and release only this task's resources. The obsolete `/tmp` test-lock path must
 not be recreated.
 
-Required candidate evidence: exact image/runtime/source hashes, complete existing
-RT suite, native SQLite persistence/reopen test, synthetic old-to-new-to-old
-database compatibility, dependency audit, final diff/docs and normal exact-head
-PR/default-branch CI. Qualification results are pending.
+Coastline qualification on 2026-10-24 02:37:55–02:38:32 UTC (October 23 Pacific):
+
+| Check | Result |
+| --- | --- |
+| Complete RT suite in the production image | 89 passed, zero failed/skipped; `MILEPOST_RT_REQUIRE_SQLITE=1` |
+| Native persistence/reopen | Metrics and unacknowledged outbox persisted; cleared results stayed cleared; integrity check passed |
+| Synthetic upgrade/recovery | Node 20.20.2 / module 11.10.0 / SQLite 3.49.2 → Node 24.22.1 / module 12.11.1 / SQLite 3.53.2 → old runtime; metrics/outbox read/write/reopen passed |
+| Image package audit | Zero reported vulnerabilities; no overrides or ignored findings |
+| Actual runtime | Node 24.22.1, OpenSSL 3.5.9, ABI 137, `ws` 8.22.0, module 12.11.1, SQLite 3.53.2 |
+| Image source binding | All twelve source files and package manifest byte-identical to raw Git `75c5c69cfe768453869488d7a76b674b33b5674e` |
+
+The source packet used raw Git blobs, not Windows worktree line conversion.
+Candidate image: `milepost-rt:security-20261023-75c5c69c`, image ID
+`sha256:bc86b6ea7f1ec8eec22d6ad65666195a1d97bd619e877a11418ef6ea23272817`.
+Its Docker export archive is 66,721,792 bytes, SHA-256
+`242e9540e56185401742d8e5020be3961670046bb16daa8a297b19d37727da68`.
+Source/qualification logs and per-file manifests are retained by worker
+`01a16bb1-3532-7541-b5dc-2da3e5fe21bd`. All task test containers and lock FDs
+were released. Final diff/docs and normal exact-head PR/default-branch CI remain
+integration gates; engineering qualification does not assert production release.
 
 Before production, MP and the finite security release lead must agree the exact
-candidate, executor, slot and existing RT release mutex. Retain the existing
+candidate, executor, slot and existing RT release mutex. The observed existing
+mutex is `/run/lock/milepost-rt-release.lock`, regular empty root-owned mode 0644,
+device/inode `30:6`; revalidate and acquire its existing inode at the window.
+Retain the existing
 accepted backup and immutable old image; do not take another pre-update backup.
 Use the established image-load/Compose service route only after its current
-configuration and recovery path are qualified. Never rebuild the stale host
+configuration and recovery path are qualified: load the verified candidate,
+retag its exact ID as `realtime-milepost-rt:latest`, then use the existing project
+`realtime` and `docker-compose.aws.json` with
+`up -d --no-build --pull never --no-deps --force-recreate milepost-rt`.
+Rollback uses the same service-only carrier after retagging the retained old
+immutable image. Never rebuild the stale host
 tree, restart unrelated services, overwrite settings/data, change schema or
 disconnect either declared network.
 
