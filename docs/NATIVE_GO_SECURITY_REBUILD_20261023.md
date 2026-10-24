@@ -67,6 +67,14 @@ source, acquire the shared operation lock and revalidate both optimistic locks.
 Both artifacts are renamed before the config pins are atomically renamed last.
 Production bundle validators deliberately do not require a Go installation.
 
+The current portal source `caa432e3fc2f798fd028b9af90800ea670c0bded` contains
+exactly the same complete agent directories as the bound published releases.
+Its agent and release-tool inputs also match base `5745bbb`. The existing builders
+can therefore produce a separately qualified release set from `caa432e3` with an
+explicit Go 1.26.10 environment, naturally satisfying the deployed-SHA condition
+without a portal deployment. This release set and the future compiler-pin PR have
+different provenance and must retain their respective source identities.
+
 Later release-tool commit `4f52ceb4175cdc75430046c5f62b4af63535746e` is retained.
 Its `tools/native-release/config_pins.php` helper changes only literal pin values,
 preserves includes and unrelated config bytes, then proves the loaded result.
@@ -74,6 +82,31 @@ Linux's current renderer sets `enabled=true`; the named executor must establish
 the existing live value remains true rather than authorizing a flag change. Mac's
 renderer requires the existing enabled value to be literal true and only changes
 the two hashes when no Companion bundle is supplied. No Companion is rebuilt here.
+
+**Both public channels must stay consistent.** The current configuration also has
+`native_agent_management.releases.{macos,linux}.{amd64,arm64}` tuples for these same
+files. The ordinary Linux and Mac renderers explicitly prove every other loaded
+configuration value is unchanged, so they cannot update these parallel tuples.
+`portal/public/api/native_update.php:16-31` opens and verifies the artifact against
+the native tuple before signing a manifest or returning artifact bytes.
+`portal/lib/native_update.php:39-41` requires exact size and SHA-256. Replacing
+ordinary installer bytes while retaining the old native tuples would therefore
+return HTTP 503 for both native manifest and artifact requests. Ordinary-only
+publication is not a coherent release.
+
+The existing `tools/native-release/prepare-config.php` does not support the current
+release as a normal input: it hardcodes Mac 0.5.0 at lines 21 and 101, hardcodes
+pilot membership at lines 90-91, reads the existing private key at line 83, signs
+manifests at lines 64/111, and requires the new artifact bytes already published at
+line 110. Its whole-config `var_export` at line 119 would freeze included values.
+The current literal pin helper only handles string/boolean leaves in one named
+block; it supplies no supported nested release-tuple/size update operation.
+Neither tool was invoked. A named owner must agree on the exact staging,
+validation and final config operation that keeps all four targets consistent while
+preserving versions, membership, enabled flags, trust key and unrelated config.
+Any source change outside this PR's seven owned files needs an explicit file
+handoff. Any required use of the existing Ed25519 key needs its separately reserved
+signing operation; this repair does not grant that operation.
 
 The existing publication scripts unconditionally create immediate rollback copies
 of the live config and artifacts: Linux `publish-stage.sh:91-100`, Mac
@@ -96,6 +129,31 @@ signing operation. The existing server Ed25519 manifest mechanism in
 `portal/lib/native_update.php` remains unchanged. This worker does not read keys,
 sign, generate keys, publish, change rollout flags, or invoke endpoint updates.
 
+Offline inspection of the actual inventory copies adds a narrower signature fact:
+current public amd64 has no `LC_CODE_SIGNATURE`; arm64 has one CodeDirectory with
+flags `0x20002` (ad-hoc/linker-signed), identifier `a.out`, 1,638 valid SHA-256 page
+hashes and no CMS signature slot. This matches Go's ad-hoc linker format, not a
+Developer ID CMS signature. No macOS trust or notarization-service test was run.
+New release candidates must be compared with this actual structure; historical
+documentation using different artifact hashes is not current signature proof.
+
+## Retained module defaults and the included fix
+
+The Go 1.26.10 source applies the distrusted-SPKI filter to all otherwise valid
+pure-Go candidate chains in `crypto/x509/verify.go`, and separately to chains
+returned by the macOS verifier in `crypto/x509/root_darwin.go`. Neither check nor
+the shared helper has a GODEBUG/module-version opt-out. The official
+`internal/godebugs/table.go` has no denylist opt-out setting. The retained `go 1.21`
+defaults therefore do not disable GO-2026-6809. Qualification also retains actual
+compiler-source hashes and executable metadata to bind this conclusion to the
+built release set.
+
+Legacy HTTP/cookie/parser defaults remain outside this repair's mitigation claim.
+The native production Go sources do not expose `net/http` servers, ServeContent or
+ReadRequest handlers; their local IPC uses Unix sockets, and portal clients have
+no cookie jar. This is not a claim that every client parser behavior is unaffected,
+and does not import a separate HTTP-server policy or justify a module-language bump.
+
 After separately authorized publication, technical readback must compare the
 ordinary public installer bytes, configured pins/source tuple and all embedded
 compiler records with the admitted final artifacts. Published files, server
@@ -103,6 +161,9 @@ manifest signing and installed-endpoint acceptance are separate evidence.
 
 ## Status
 
-Source repair prepared; candidate build, full native CI, integration and public
-artifact publication remain pending. No published or installed artifact has been
-changed by this source repair.
+Source repair prepared. At source-fix commit
+`9860ac66dc72b541858f5e108a0ac2f6da64a6a1`, all seven PR checks passed, including
+native Linux and macOS CI and 896 repository tests with zero failures. Subsequent
+documentation updates require their own current-head CI. Coastline artifact
+qualification, integration and coherent public publication remain pending. No
+published or installed artifact has been changed by this source repair.
