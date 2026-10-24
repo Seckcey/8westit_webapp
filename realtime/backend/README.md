@@ -3,8 +3,8 @@
 WebSocket server for the Milepost RMM, running on the VPS beside the RustDesk
 relay. It gives agents a real-time channel (instant command push, live metrics,
 presence) **as an enhancement to** the existing 60-second HTTPS polling — which
-never stops. When this backend is down, agents fall back to polling within 45 s
-and nothing breaks.
+never stops. Agents retain polling and reconnect with backoff when this backend
+restarts; open RT terminal/viewer sessions disconnect during that restart.
 
 This is component **1 of 4** from `realtime/PHASE1-SPEC.md` (the authoritative
 contract). The other three (the .NET agent module, the MySQL migration, and the
@@ -14,19 +14,21 @@ protocol and shared-secret REST contract defined there.
 ## Architecture in one breath
 
 ```
-Agent ──WSS──► Caddy (TLS 443) ──ws://127.0.0.1:8090──► this backend
+Agent ──WSS──► existing NPM proxy (TLS 443) ──ws://milepost-rt:8090──► this backend
                                                             │
                                           signed HTTPS (X-Milepost-Service + HMAC)
                                                             ▼
                                               PHP Portal  /api/svc/*  (MySQL = source of truth)
 ```
 
-- **No database.** This service has **no MySQL driver and no DB credentials**
-  (HostGator MySQL is unreachable from the VPS). It authenticates agents and
+- **No direct MySQL connection.** This service has **no MySQL driver or MySQL credentials**.
+  It authenticates agents and
   persists results by calling the portal's REST API with a shared service
-  secret. Live presence/metrics live in memory (optional SQLite cache).
-- **TLS terminates at Caddy.** The Node process listens `ws://127.0.0.1:8090`
-  only. Port 8090 is never exposed publicly.
+  secret. Live presence/metrics live in memory, with the SQLite cache enabled
+  in the current production data bind.
+- **TLS terminates at the existing NPM proxy.** The proxy reaches the backend
+  over its declared Docker network. The host publishes port 8090 only on
+  `127.0.0.1`; it is never exposed publicly.
 
 ## Requirements
 
@@ -46,6 +48,9 @@ production version 8.22.0. See the [October 2026 security release record](../../
 for source reconciliation, qualification and the production release status.
 
 ## Quick start (local)
+
+This example creates an isolated development instance. Production releases retain
+the existing service settings and use the image-only procedure below.
 
 ```bash
 cd realtime/backend
@@ -140,26 +145,48 @@ This backend **calls** the portal at: `verify_agent`, `job_result`,
 `job_requeue`, `metrics_snapshot` (and `job_create` is portal-side). See
 spec §2–§3.
 
-## Deploy on the VPS (Caddy + Docker)
+## Current production release (AWS, image only)
 
-1. **DNS:** add `rt.8westit.com` A-record → VPS IP (same box as the relay).
-2. **Secret:** `openssl rand -hex 32`; set it in `backend/.env` and the portal
-   `config.php` (must match).
-3. **Compose:** merge `realtime/deploy/docker-compose.snippet.yml` into the
-   relay's `docker-compose.yml` (beside `hbbs`/`hbbr`), keep
-   `realtime/deploy/Caddyfile`, then:
-   ```bash
-   docker compose up -d --build milepost-rt caddy
-   ```
-4. **TLS terminates at Caddy** (auto Let's Encrypt) on 443; the backend stays on
-   `127.0.0.1:8090`. Keep any proxy read/idle timeout **above** the 30 s ping
-   interval (nginx: `proxy_read_timeout 75s;`).
-5. **Verify** with signed curl against `verify_agent` / `/internal/dispatch` and
-   plain curl against `/healthz`.
+The verified SSH alias is `app-relay` (`app-relay-aws`, AWS). Its current Compose
+file is `/opt/milepost/realtime/docker-compose.aws.json`, project `realtime`,
+sole service `milepost-rt`. Production runs Node 24.22.1 LTS, `ws` 8.22.0 and
+`better-sqlite3` 12.11.1 / SQLite 3.53.2. The service was technically verified
+after publication; customer acceptance remains **Frankie: Not tested**.
 
-**Firewall:** ufw allows `80/443` (Caddy) + existing RustDesk ports; **8090 stays
-bound to localhost**; no DB port is ever opened (this service has no DB client).
-The container runs non-root with a read-only FS except the mounted `./data`.
+**Do not build from the host's copied backend:** four source files differ from
+the reconciled running source. Build and qualify exact Git bytes on Coastline,
+then transfer the verified image archive. The [release record](../../docs/deployment/MILEPOST_RT_NODE_SECURITY_20261023.md)
+binds the published tag, image/config/layers, Git source, CI and archive hashes.
+
+Under the agreed release slot and the existing
+`/run/lock/milepost-rt-release.lock`, verify current source, workload, health,
+retained rollback and archive identity. Hold the same lock FD through the
+service-only replacement, readbacks, scoped post-update capture and cleanup.
+The stock carrier is:
+
+```bash
+sudo -n docker image load -i /path/to/verified-image.tar
+sudo -n docker image tag milepost-rt:security-20261023-75c5c69c realtime-milepost-rt:latest
+sudo -n docker compose -p realtime \
+  -f /opt/milepost/realtime/docker-compose.aws.json \
+  up -d --no-build --pull never --no-deps --force-recreate milepost-rt
+```
+
+The tag above identifies the published security release. Use each future
+release's reviewed immutable candidate. Retain the existing 18 service settings,
+Compose file, `/opt/milepost/realtime/backend/data:/app/data` bind, both
+`realtime_default` and `8westbio-lots_default`, and loopback-only 8090 mapping.
+The current container runs as `node` with an ordinary writable container layer.
+NPM, RustDesk and the portal/agents are separate from this service replacement.
+
+Read back actual Node/native SQLite/source/image identities, both networks,
+unchanged settings/mounts and unrelated containers, plus local and public HTTPS
+`/healthz`. The recorded release restored all five connections and reported
+`portal_reachable:true`, SQLite enabled and zero startup errors/warnings. No
+endpoint command or customer acceptance campaign is part of that technical check.
+
+The Caddy and nginx-proxy snippets under `realtime/deploy/` are historical or
+new-install examples; they are not the current AWS publication procedure.
 
 ## Tests
 
@@ -176,10 +203,22 @@ Coverage (`test/`):
 - `command.test.js` — full `command` → `cmd_ack` → `cmd_result` → `job_result.php` → `cmd_result_ack` round-trip with a mock WS agent.
 - `idempotency.test.js` — duplicate `job_id` result dedupe (`already:true`).
 - `dispatch_requeue.test.js` — undeliverable/refused command requeues to poll.
+- `sqlite_persistence.test.js` — native cache/outbox persistence across restart.
+  Shared CI's `--ignore-scripts` install can skip the optional native binding;
+  production-image qualification sets `MILEPOST_RT_REQUIRE_SQLITE=1` and requires
+  the test to run. The released image passed all 89 tests without skips.
 
 ## Rollback
 
-Set the portal's `realtime.enabled=false` (agents drop the WS within one
-heartbeat) **or** stop the `milepost-rt` container (agents detect a dead socket
-in 45 s and keep polling). Nothing in the source-of-truth DB depends on this
-backend.
+The retained predecessor is immutable image
+`sha256:3c2bf0efe4d4139fa5302d9f40a0372308bb232ba488f6ab6cfd85bdda026132`,
+also tagged `milepost-rt:2b71fb06702f3898311527c0dfec7f4c98eea428`.
+It runs Node 20.20.2 and is retained for recovery. Under the same release custody,
+retag that exact image as `realtime-milepost-rt:latest` and use the same
+service-only Compose command above. Inspect an unknown command outcome before
+any replay. Keep settings, data and networks intact; the synthetic old/new/old
+SQLite recovery check passed without a schema change.
+
+The verified private post-update archive and its integrity/readback evidence are
+listed in the release record. HTTPS polling remains available throughout the
+additive RT channel's lifecycle. No rollback was needed for this release.

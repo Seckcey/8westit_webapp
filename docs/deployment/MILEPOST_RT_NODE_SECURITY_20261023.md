@@ -1,8 +1,9 @@
 # Milepost RT Node security upgrade — October 23, 2026
 
-Status: exact candidate engineering qualified; production still runs Node 20.20.2. Release and
-technical verification must be recorded separately from source/CI qualification.
-Frankie owns post-release customer acceptance.
+Status: **published and technically verified** on October 23, 2026 at 20:15 Pacific
+(2026-10-24 03:15 UTC). Production runs Node 24.22.1 LTS. Source/CI, running
+runtime, recovery/capture and customer acceptance are separate evidence tiers.
+**Frankie customer acceptance: Not tested.**
 
 ## Reason and bounded change
 
@@ -87,14 +88,24 @@ Coastline qualification on 2026-10-24 02:37:55–02:38:32 UTC (October 23 Pacifi
 | Image source binding | All twelve source files and package manifest byte-identical to raw Git `75c5c69cfe768453869488d7a76b674b33b5674e` |
 
 The source packet used raw Git blobs, not Windows worktree line conversion.
-Candidate image: `milepost-rt:security-20261023-75c5c69c`, image ID
+Qualified and published image: `milepost-rt:security-20261023-75c5c69c`, image ID
 `sha256:bc86b6ea7f1ec8eec22d6ad65666195a1d97bd619e877a11418ef6ea23272817`.
 Its Docker export archive is 66,721,792 bytes, SHA-256
 `242e9540e56185401742d8e5020be3961670046bb16daa8a297b19d37727da68`.
+The archive config digest is
+`sha256:a9e5dbf822c717a2b01ad3765ba9c7ffc7050dcaa0822f1cfd0c9a49fb9cb71e`.
+All eight image layer diff IDs were compared after loading on AWS; the image
+manifest/index ID and config digest are distinct identities.
 Source/qualification logs and per-file manifests are retained by worker
 `01a16bb1-3532-7541-b5dc-2da3e5fe21bd`. All task test containers and lock FDs
-were released. Final diff/docs and normal exact-head PR/default-branch CI remain
-integration gates; engineering qualification does not assert production release.
+were released. [PR #756](https://github.com/Seckcey/8westit_webapp/pull/756)
+merged normally at `d27d7ecf2d703d12568f4aa2b019baa3222ad17b`.
+All five required checks passed on final PR head `fb11294400245992047ee4f205c1d7f8b5e2dadb`
+([run 40055176860](https://github.com/Seckcey/8westit_webapp/actions/runs/40055176860))
+and on the exact merge commit
+([main run 40056244651](https://github.com/Seckcey/8westit_webapp/actions/runs/40056244651)).
+Every RT build/package/lock/source/test file at that merge equals qualified
+`75c5c69c`; the image's OCI source label remains that actual build source.
 
 Before production, MP and the finite security release lead must agree the exact
 candidate, executor, slot and existing RT release mutex. The observed existing
@@ -112,8 +123,68 @@ immutable image. Never rebuild the stale host
 tree, restart unrelated services, overwrite settings/data, change schema or
 disconnect either declared network.
 
-After publication, record actual runtime/source/dependency identities, both
-networks, unchanged mounts/settings, bounded technical health, retained rollback,
-authorized scoped post-update capture and resource cleanup. Customer acceptance
-remains Frankie-owned; do not substitute an endpoint command campaign for these
-engineering checks.
+## Actual publication and technical readback
+
+The accepted batch lead granted the finite app-relay slot to the same worker,
+after MP review and green main CI. The operator verified the current host, local
+Docker daemon, all thirteen normalized predecessor source files, retained image,
+healthy local/public routes and an empty result outbox. The existing lock was
+opened without creation and held by root bash PID 2421965, FD 41, from
+03:11:54 UTC through final capture/readbacks/cleanup. Kernel FD evidence showed
+the exclusive advisory lock on the same `30:6` inode.
+
+The verified archive was loaded and the exact image retagged. The existing
+Compose service-only command completed with native exit 0 in 1.2 seconds at
+03:15:12 UTC. No host source was rebuilt or overwritten.
+
+| Actual readback | Result |
+| --- | --- |
+| New container | `722cdabce640710fc1893e69c56a605dc92bd4db4b8ce4f07b7f7735d9e7a5f8`, started `2026-10-24T03:15:13.768591958Z` |
+| Image/config/layers | Exact published identities above; all eight layer diff IDs match the qualified archive |
+| Executable/dependencies | Node 24.22.1, OpenSSL 3.5.9, `ws` 8.22.0, native module 12.11.1, SQLite 3.53.2 |
+| Source | All twelve `/app/src` files and package manifest byte-identical to raw Git `75c5c69c` |
+| Persistent state | Native SQLite enabled, integrity `ok`, result outbox count 0; existing data bind retained |
+| Local/public HTTPS health | HTTP 200, `ok:true`, `portal_reachable:true`, five connections, including at 416 seconds uptime |
+| Startup logs | SQLite cache enabled; zero errors, zero warnings |
+| Preserved resources | Both declared networks, data mount, loopback mapping, all eighteen service settings and Compose hash unchanged; `/hbbr`, `/hbbs` and `/npm` container IDs/images unchanged |
+| Rollback | Old immutable `3c2bf0…` and its retained tag still present; no rollback used |
+
+The host's copied source remains historical/stale. Future releases must keep the
+image-only route or independently reconcile an exact full Git source packet.
+No portal/agent release, flag/key/credential change, migration, endpoint command
+or provider/customer acceptance action was performed.
+
+## Scoped post-update capture and custody release
+
+No new pre-update backup was taken. The existing accepted backup and immutable
+predecessor image remain available. After successful publication, the installed
+[`Database.backup()` API](https://github.com/WiseLibs/better-sqlite3/blob/v12.11.1/docs/api.md#backupdestination-options---promise)
+opened the configured source read-only and created one exclusively named mode-0600
+temporary copy in the existing data bind. The completed copy had 14 pages,
+57,344 bytes, 18 cached metrics rows, zero result rows and SQLite integrity `ok`.
+
+Retained post-update archive:
+
+- Path on app-relay: `/var/backups/milepost-rt-security-20261023-01a16bb1/post-update.tar.gz`
+- Owner/mode: root:root 0600, physical root-owned parent 0700.
+- Size: 66,413,795 bytes.
+- SHA-256: `40a9e4f2453780c42f5f09148ac31d55f8b77cbe9fd3516ba9afec2ed7fe5b72`.
+- Contents: consistent SQLite copy, unchanged AWS Compose, qualified image
+  export and nonsecret source/runtime identity metadata. Private settings/data
+  were never printed or downloaded.
+- Readback: gzip integrity, exact four-member list, and each archived
+  SQLite/config/image/identity hash matched its input; SQLite copy integrity passed.
+
+Only the literal temporary database, its two sidecars and the three uploaded
+task staging files/directory were removed. Original data and Compose were not
+changed. No new backup helper/framework/timer was installed.
+
+FD 41 was unlocked with native exit 0 and closed at 03:22:34 UTC. The canonical
+lock remained `30:6`, root:root 0644, one link, empty. SSH session 78411 exited
+0 and was reaped. An independent read confirmed PID 2421965 gone and a fresh
+nonblocking probe returned 0 without replacing the lock. The complete safe
+receipt is `production-final-receipt.json` in the worker's retained `rt-security`
+artifact directory; the private server receipt is `runtime-release-receipt.json`
+beside the archive. The publication window is released; this documentation
+closeout requires no additional runtime step. Frankie acceptance remains
+**Not tested**.
