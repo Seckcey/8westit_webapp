@@ -2,6 +2,11 @@
 
 **Produced:** 2026-07-12, Phase 1A documentation-and-test-only sprint. Baseline commit `5a468f5`.
 
+**Current runtime evidence (October 23, 2026):** the later
+[Node security release record](MILEPOST_RT_NODE_SECURITY_20261023.md) supersedes
+the historical host, source and runtime assumptions below. Read it before an
+RT rebuild: the AWS host's copied source differs from its running image.
+
 > ## How to read this record
 >
 > **No server was entered. No service was probed. No DNS was resolved. No container was inspected.**
