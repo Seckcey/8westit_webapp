@@ -11,9 +11,9 @@ endpoint trust store.
 
 The October 23 inventory inspected byte-exact copies of the existing public
 installer files using `go version -m`, without executing an agent. All six
-executables embed Go 1.26.5:
+pre-rebuild executables embedded Go 1.26.5:
 
-| Published release | Bound source | Published SHA-256, amd64 / arm64 |
+| Pre-rebuild release | Bound source | Pre-rebuild SHA-256, amd64 / arm64 |
 | --- | --- | --- |
 | Linux agent 0.2.4, Debian package 0.2.4-1 (agent and helper) | `7596156905c6794b11590b55bb6bae57647997ab` | `ed61486ca6d778c5d5bbfdb88285f34f2f5c16e9b208a390b850cfa08e8a7a42` / `9350c4e4078071c0d2fc871ef88c3295395532344e1165f8101f78f9b34a7183` |
 | Mac agent 0.6.0 | `837488081778d7b778861f39103f11f4a0511e9b` | `ba133a0f452d235993071ee0d0f1261f5e138397d1f45ddcf2e428ca175add74` / `c3fde0d347612710dedd5c27dd3aa9a40b4fdf67f790c1571f3a04fa8d389ab5` |
@@ -38,10 +38,10 @@ built agent/helper is checked with `go version -m` before admission to the relea
 bundle. Mac's existing OS/architecture/module/VCS checks remain in place. Native
 CI uses 1.26.10 with its existing test commands and action pins.
 
-The proposed shipping set was built and qualified from the unchanged deployed
-source `caa432e3fc2f798fd028b9af90800ea670c0bded`:
+The shipping set, published on October 24, was built and qualified from the
+unchanged deployed source `caa432e3fc2f798fd028b9af90800ea670c0bded`:
 
-| Candidate artifact (not published) | Bytes | SHA-256 |
+| Published rebuilt artifact | Bytes | SHA-256 |
 | --- | ---: | --- |
 | Linux amd64 Debian package | 2,605,532 | `b0305949c218b67eb4a1cb923baf3faaf1fb94ba761eddd64ad3482b82062fbe` |
 | Linux arm64 Debian package | 2,252,360 | `ceb915be2f31f151cacb075b931b55314ea64f7e6280dd83e0e9f721e28d677e` |
@@ -77,7 +77,7 @@ The worker removes only its own containers and releases its descriptor afterward
 No desktop Docker, endpoint agent execution, private fleet, signing or key access
 is part of this qualification.
 
-## Existing publication path and remaining gates
+## Existing publication path and release gates
 
 The existing `tools/{linux,mac}-release/prepare-stage.sh` paths validate the bundle,
 render a private staged config and retain base/staged config hashes. Their
@@ -188,16 +188,18 @@ notarized public artifact without the same required signature policy being met.
 The qualified candidates preserve the observed current signature form. Any later
 change to that form requires its existing signing owner. The existing server
 Ed25519 manifest mechanism in
-`portal/lib/native_update.php` remains unchanged. This worker does not read keys,
-sign, generate keys, publish, change rollout flags, or invoke endpoint updates.
+`portal/lib/native_update.php` remains unchanged. Publication did not read keys,
+manually sign, generate keys, change rollout flags, or invoke endpoint updates.
 
 Offline inspection of the actual inventory copies adds a narrower signature fact:
-current public amd64 has no `LC_CODE_SIGNATURE`; arm64 has one CodeDirectory with
+the pre-rebuild public amd64 had no `LC_CODE_SIGNATURE`; arm64 had one CodeDirectory with
 flags `0x20002` (ad-hoc/linker-signed), identifier `a.out`, 1,638 valid SHA-256 page
 hashes and no CMS signature slot. This matches Go's ad-hoc linker format, not a
 Developer ID CMS signature. No macOS trust or notarization-service test was run.
-New release candidates must be compared with this actual structure; historical
-documentation using different artifact hashes is not current signature proof.
+The published rebuild preserves that form; its arm64 CodeDirectory has 1,647 valid
+SHA-256 page hashes and no CMS slot. Future candidates must be compared with the
+actual published structure; historical documentation using different artifact
+hashes is not current signature proof.
 
 ## Retained module defaults and the included fix
 
@@ -232,8 +234,91 @@ phases; no required case was omitted. The synthetic four-manifest signature
 assertion was reached under UID 1000. The seven-second stage ended with exit 0,
 its SSH process reaped, canonical descriptor released and zero own containers.
 
-The normal integration gate is fresh exact-head CI and documentation review.
-Production remains held for the explicit nine-copy recovery exception, the named
-execution window and coherent published-artifact readback. No published or
-installed artifact has been changed by this source repair. Installed endpoint
-acceptance is **Not tested**, owned by Frankie.
+PR [#757](https://github.com/Seckcey/8westit_webapp/pull/757) merged normally as
+`79c7ec3f93116493a5b01277a333f318c4a42517`; all seven exact-head/default-branch
+checks completed successfully before publication. The scoped human rollback-copy
+exception and the release lead's finite EC2 window were then granted. The rebuilt
+files and coherent ordinary/native config pins were published and read back on
+October 24 as recorded below. This was an artifact/config release: the portal's
+protected source marker stayed `caa432e3fc2f798fd028b9af90800ea670c0bded`.
+Installed endpoint acceptance is **Not tested**, owned by Frankie.
+
+## Actual publication and recovery — October 24, 2026
+
+The same native worker executed the reviewed stock procedure on `milepost-ec2`
+(`ip-172-31-31-195`). Pre-publication checks verified the protected source, old config,
+all four old artifact hashes/sizes, the eleven qualified carrier hashes, capacity,
+and the existing physical shared mutex. A first SSH transport attempt was rejected
+at `set` on line 1 because stdin had CRLF endings; no later command ran. The retained
+LF-only preflight completed with exit 0 before any stage or recovery copy.
+
+The final carrier was qualified at `1d2ff918f86452e796ee116d84d78ed621658804`
+and merged through PR #757. The shipped artifact source remains `caa432e3`, not the
+carrier merge commit. No Go rebuild or vulnerability scan ran during publication.
+Actual live four-file hashes and sizes match the table above and therefore bind
+all six previously qualified embedded Go 1.26.10 compiler records.
+
+| Actual phase | UTC, October 24 | Native exit | Config SHA-256 after phase |
+| --- | --- | ---: | --- |
+| Linux publisher | 07:09:24 | 0 | `b3d97fba565efd6ab94474f5fb9525ed103585d3abc16851be3d2860b60a26ef` |
+| Mac publisher, fresh stage from the known Linux config | 07:10:01 | 0 | `f8d1dce2020fd2114bc6d43449fde442ac0cedbd01fcb16602fb857469e044f9` |
+
+The starting config was `c2bb4d3f1d7a1465f75ad87213e5bc1c29d72e56f51f1f7a272fffa9703311e2`.
+All three config states are 23,380 bytes. Each publisher acquired and released its
+own descriptor 8 on `/run/lock/8west-deploy.lock`, without an enclosing second
+canonical lock. That object remained device/inode `30:26`, root/root, `0600`, one
+link; it was never created, replaced or unlinked.
+
+The explicit human exception authorized nine protected normal recovery copies
+(19,545,017 logical bytes) and two generated receipts (324 and 366 bytes), totaling
+19,545,707 bytes. Existing matching native recovery remained unknown before this
+exception; the old PR 753 index was not relabeled as native coverage. The frozen
+historical request packet was preserved, with approval recorded separately.
+Actual recovery is retained under `/srv/8west/apps/milepost/deploy-state/backups/`:
+
+- `linux-agent-20261024T070924Z-caa432e3fc2f798fd028b9af90800ea670c0bded`:
+  original config, both old Debian packages, stage metadata, and generated receipt.
+- `mac-agent-20261024T071001Z-caa432e3fc2f798fd028b9af90800ea670c0bded`:
+  known post-Linux config, both old Mac binaries, stage metadata, reviewed Mac
+  manifest, and generated receipt. No Companion copy was made.
+
+All nine actual retained members matched the approved hashes and sizes. A future
+rollback must first admit the current source/config/artifact state under the same
+canonical mutex, then restore the matching Mac set before the Linux set, config
+last for each platform. Unknown or partial outcomes require inspection before
+selecting an inverse; neither publisher was replayed here.
+
+After both publishers exited, a separate read-only descriptor 9 acquired the same
+canonical mutex for coherent final readback and capture. The ordinary service UID
+1601 loaded the existing runtime bootstrap, checked both ordinary delivery pins
+and all four native tuples (exact path, version, size, SHA-256 and source), and
+successfully opened all four files through `mp_native_release_open`. The Linux
+ordinary source and package version also matched. This readback made no DB/auth,
+private-key or manual signature call and did not execute an agent.
+
+The protected post-publication archive is retained at
+`/var/backups/milepost-native-go-security-20261023-01a16bbd/post-update.tar.gz`:
+10,696,834 bytes, SHA-256
+`9c96a7a9ffa6aa854554aeb759797c24933e3742bb74e0aceaf2b9668f12438d`,
+root/root `0600` inside a physical root/root `0700` directory. Stock gzip integrity,
+exact member-set/type checks and all eleven inner hashes passed with exit 0.
+Its twelve regular members are the final config, four artifacts, two qualified
+release manifests, two publish receipts, two qualification receipts and
+`SHA256SUMS`. No private archive or raw config was downloaded to the desktop.
+A separate root-protected `publication-receipt.json` beside the archive binds the
+actual evidence without a self-hash cycle: 12,015 bytes, SHA-256
+`19c679d9a64ec5223eaf07fe7701dab0553455fbd0a3012d6f041c8d6354dacf`.
+
+Both task-created private stage directories were removed by the reviewed literal
+cleanup, and their absence was read back. Normal recovery, post capture, carrier
+and input bundles remain retained. The final fresh nonblocking lock probe at
+07:10:59 UTC succeeded, unlocked and closed; all SSH commands were reaped. No
+Engine resources were used and the finite release claim was released.
+
+Served HTTP downloads are **Not tested**: supported routes require real enrollment,
+ticket or agent authorization. No fake enrollment, new share/ticket, secret
+extraction or endpoint command was used to manufacture download evidence. Installed
+fleet acceptance, macOS trust and notarization are **Not tested**. Existing server
+Ed25519 signing is unchanged; no key read or manual signing operation occurred.
+Flags, versions, pilot membership and Companion were unchanged. Published files,
+runtime readability and installed endpoint acceptance remain separate evidence.
