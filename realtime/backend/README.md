@@ -30,11 +30,19 @@ Agent ──WSS──► Caddy (TLS 443) ──ws://127.0.0.1:8090──► this
 
 ## Requirements
 
-- Node.js **>= 20** (uses `node --test`, `crypto.randomUUID`).
+- Node.js **24.22.1 LTS or a newer supported security release**. The production
+  Dockerfile pins both stages to `24.22.1-alpine`.
 - One runtime dependency: [`ws`](https://www.npmjs.com/package/ws).
-- Optional: `better-sqlite3` (native) — only used when `SQLITE_PATH` is set, for
+- Optional locally: `better-sqlite3` (native) — only used when `SQLITE_PATH` is set, for
   a metrics + result-outbox cache that survives a restart. Absent = pure
   in-memory; everything still works.
+
+The production image installs the committed lock with `npm ci` and verifies the
+native SQLite module can open a database during the build. Production has this
+cache enabled; do not accept an image that silently omits the optional package.
+`better-sqlite3` 12.0.0 supplies Node 24 support; `ws` remains at the observed
+production version 8.22.0. See the [October 2026 security release record](../../docs/deployment/MILEPOST_RT_NODE_SECURITY_20261023.md)
+for source reconciliation, qualification and the production release status.
 
 ## Quick start (local)
 
@@ -44,7 +52,7 @@ cp .env.sample .env
 # generate the shared secret and paste it into BOTH .env (MILEPOST_SERVICE_SECRET)
 # and the portal config.php ('service_secret'):
 openssl rand -hex 32
-npm install
+npm ci
 npm start
 ```
 
