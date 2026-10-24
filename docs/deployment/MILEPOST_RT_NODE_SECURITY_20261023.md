@@ -15,8 +15,15 @@ no exploitation or compromise has been established.
 
 Both Docker stages use Node 24.22.1 Alpine. Production installs the committed
 lock with `npm ci`. The necessary native dependency change is `better-sqlite3`
-11.10.0 to exactly 12.0.0: its [upstream release](https://github.com/WiseLibs/better-sqlite3/releases/tag/v12.0.0)
-adds Node 24 support immediately after 11.10.0. A native database-open build
+11.10.0 to exactly 12.11.1. Node 24 support began in
+[12.0.0](https://github.com/WiseLibs/better-sqlite3/releases/tag/v12.0.0), but that
+release still bundles SQLite 3.49.2. The qualified 12.x target bundles
+[SQLite 3.53.2](https://github.com/WiseLibs/better-sqlite3/blob/v12.11.1/deps/sqlite3/sqlite3.h),
+including intervening [SQLite correctness and memory-safety fixes](https://sqlite.org/changes.html).
+This is not a claim that untrusted SQL or a particular SQLite CVE is reachable
+through RT's fixed prepared queries. The chosen package is available in the
+registry and explicitly supports Node 24; no 13.x/N-API migration is included.
+A native database-open build
 check prevents npm's optional dependency handling from silently removing the
 active cache. The lock resolves `ws` 8.22.0, preserving the observed running
 version instead of regressing to the old Git lock's 8.21.0.

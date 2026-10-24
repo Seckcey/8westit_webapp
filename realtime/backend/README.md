@@ -40,7 +40,8 @@ Agent ──WSS──► Caddy (TLS 443) ──ws://127.0.0.1:8090──► this
 The production image installs the committed lock with `npm ci` and verifies the
 native SQLite module can open a database during the build. Production has this
 cache enabled; do not accept an image that silently omits the optional package.
-`better-sqlite3` 12.0.0 supplies Node 24 support; `ws` remains at the observed
+`better-sqlite3` 12.11.1 supplies Node 24 support and newer bundled SQLite fixes;
+`ws` remains at the observed
 production version 8.22.0. See the [October 2026 security release record](../../docs/deployment/MILEPOST_RT_NODE_SECURITY_20261023.md)
 for source reconciliation, qualification and the production release status.
 
