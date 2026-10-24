@@ -282,8 +282,11 @@ Actual recovery is retained under `/srv/8west/apps/milepost/deploy-state/backups
   known post-Linux config, both old Mac binaries, stage metadata, reviewed Mac
   manifest, and generated receipt. No Companion copy was made.
 
-All nine actual retained members matched the approved hashes and sizes. A future
-rollback must first admit the current source/config/artifact state under the same
+All nine actual retained members matched the approved hashes and sizes. The final
+receipt retains historical packet `recovery.files.provenance` descriptions,
+including forecasts; those descriptions are not relabeled as live observations.
+Actual nine-file proof is the separate post-publisher hash/size readback and its
+recorded successful exits. A future rollback must first admit the current source/config/artifact state under the same
 canonical mutex, then restore the matching Mac set before the Linux set, config
 last for each platform. Unknown or partial outcomes require inspection before
 selecting an inverse; neither publisher was replayed here.

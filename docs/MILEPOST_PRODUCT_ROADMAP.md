@@ -16,6 +16,16 @@ release log: do not add dated release entries. Git history keeps every earlier v
 
 ## Current features
 
+### Native agent compiler security — published; runtime readability verified
+
+Four Linux/Mac artifacts containing six Go 1.26.10 executables are published, with
+coherent ordinary installer pins and native release tuples. Carrier changes merged
+as `79c7ec3f`; artifact source and the unchanged portal marker remain `caa432e3`.
+All four files passed the ordinary service's native-open readback; protected recovery
+and the verified post-publication capture are retained. Served HTTP downloads,
+installed fleet acceptance and macOS trust/notarization remain **Not tested**.
+Details: [native Go security publication record](NATIVE_GO_SECURITY_REBUILD_20261023.md).
+
 ### Realtime runtime security — deployed; technical verification complete
 
 The additive realtime service runs patched Node 24.22.1 LTS with `ws` 8.22.0 and
