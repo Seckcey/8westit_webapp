@@ -85,7 +85,10 @@ be inferred from portal HTTP success.
 The October 23 pre-rebuild inventory found public 0.6.0 binaries from `83748808` (amd64 `ba133a0f…`,
 arm64 `c3fde0d3…`). Offline inspection found no embedded amd64 signature and only Go's ad-hoc linker
 CodeDirectory on arm64, with no CMS signature slot; no macOS trust or notarization-service test was run.
-See [the compiler rebuild record](NATIVE_GO_SECURITY_REBUILD_20261023.md) for proposed replacement pins.
+The Go 1.26.10 rebuild was published on October 24 from unchanged deployed source
+`caa432e3`, preserving that signature form; no macOS trust or notarization test was run.
+See [the compiler rebuild record](NATIVE_GO_SECURITY_REBUILD_20261023.md) for the
+published pins, actual runtime readback and protected recovery/capture evidence.
 Publish with `tools/mac-release/` only after the matching portal source is live:
 
 1. Build from an ordinary clone of the release commit, checked out with LF line endings
