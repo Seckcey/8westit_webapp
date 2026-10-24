@@ -16,6 +16,18 @@ release log: do not add dated release entries. Git history keeps every earlier v
 
 ## Current features
 
+### Realtime runtime security — deployed; technical verification complete
+
+The additive realtime service runs patched Node 24.22.1 LTS with `ws` 8.22.0 and
+`better-sqlite3` 12.11.1 / SQLite 3.53.2. The production image passed all 89 RT
+tests, native persistence and old/new/old SQLite recovery checks, a clean package
+audit and the normal PR/main CI gates. Actual source/image/runtime readbacks,
+local/public health and five reconnected channels passed; existing service
+settings, data mount, networks, NPM/RustDesk and HTTPS polling were preserved.
+Rollback material and the verified private post-update capture are retained.
+Details: [RT security release record](deployment/MILEPOST_RT_NODE_SECURITY_20261023.md).
+**Frankie customer acceptance remains Not tested.**
+
 ### Mac Remote In M2 and Westy Companion for Mac — portal live; Mac agent 0.6.0 published; Companion not yet
 
 Frankie's 2026-10-18 decisions: finish RustDesk for Macs, let the agent set the unattended password
