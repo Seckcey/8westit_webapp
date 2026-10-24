@@ -26,7 +26,7 @@ their transports and application behavior.
 
 At base `5745bbb766b098a74232925a9abdeb4234802e94`, both complete agent source
 directories match their respective published source commits. The repair changes
-build scripts and the two native CI compiler versions. It leaves `go 1.21`, Go
+build scripts, the two native CI compiler versions and release config helpers. It leaves `go 1.21`, Go
 application source, dependencies, package/version contracts, feature defaults,
 delivery flags, signing authority and endpoint activation unchanged.
 
@@ -85,14 +85,39 @@ the two hashes when no Companion bundle is supplied. No Companion is rebuilt her
 
 **Both public channels must stay consistent.** The current configuration also has
 `native_agent_management.releases.{macos,linux}.{amd64,arm64}` tuples for these same
-files. The ordinary Linux and Mac renderers explicitly prove every other loaded
-configuration value is unchanged, so they cannot update these parallel tuples.
+files. At the base revision, the ordinary Linux and Mac renderers explicitly prove
+every other loaded configuration value is unchanged, so they cannot update these
+parallel tuples.
 `portal/public/api/native_update.php:16-31` opens and verifies the artifact against
 the native tuple before signing a manifest or returning artifact bytes.
 `portal/lib/native_update.php:39-41` requires exact size and SHA-256. Replacing
 ordinary installer bytes while retaining the old native tuples would therefore
 return HTTP 503 for both native manifest and artifact requests. Ordinary-only
 publication is not a coherent release.
+
+This repair extends each existing platform renderer and its `check-config`
+expectation to update both ordinary pins and the already published native
+platform's `sha256`, integer `size_bytes` and `source_commit` leaves. Native
+versions and Linux package versions must already match the rebuilt release;
+versions, artifact paths, enabled flags, pilot membership, keys, unknown fields and
+the opposite platform are preserved. An absent native channel or platform stays
+absent. The text helper resolves one unique top-level native block followed by
+direct-child keys, supports literal `[...]` and `array(...)`, and replaces only
+existing whole string/integer literals. It does not impose a root-return layout,
+evaluate the config for token inspection, or freeze includes.
+
+Read-only token inspection as the actual Milepost service principal confirmed all
+four live tuple paths are unique literal arrays in the current config file, with
+string-literal hashes/source commits and integer-literal sizes. No raw config,
+tokens, values or key metadata were exported by that inspection.
+
+The existing publication sequence remains Linux prepare/validate/publish, followed
+by Mac prepare/validate/publish against the now-current Linux config. Each existing
+publisher renames both platform artifacts before its one final config rename;
+that config commit now changes ordinary and native pins together. Preparing both
+stages against the old config would correctly make the second stage stale. The
+final four-target state must be independently read back. No publisher, lock,
+runtime API, CLI, channel, automatic update or signing policy is changed.
 
 The existing `tools/native-release/prepare-config.php` does not support the current
 release as a normal input: it hardcodes Mac 0.5.0 at lines 21 and 101, hardcodes
@@ -101,12 +126,12 @@ manifests at lines 64/111, and requires the new artifact bytes already published
 line 110. Its whole-config `var_export` at line 119 would freeze included values.
 The current literal pin helper only handles string/boolean leaves in one named
 block; it supplies no supported nested release-tuple/size update operation.
-Neither tool was invoked. A named owner must agree on the exact staging,
-validation and final config operation that keeps all four targets consistent while
-preserving versions, membership, enabled flags, trust key and unrelated config.
-Any source change outside this PR's seven owned files needs an explicit file
-handoff. Any required use of the existing Ed25519 key needs its separately reserved
-signing operation; this repair does not grant that operation.
+The legacy preparation tool is not invoked by this repair. The existing ordinary
+renderers can stage metadata coherently without a publication-time private-key
+read or manual signature operation. Focused synthetic tests use temporary fixture
+keys to verify the unchanged manifest/open/sign contract. They do not invoke an
+endpoint or use production signing authority. The expanded PR is limited to eleven
+explicitly owned files, including its focused tests and this note.
 
 The existing publication scripts unconditionally create immediate rollback copies
 of the live config and artifacts: Linux `publish-stage.sh:91-100`, Mac
@@ -161,9 +186,9 @@ manifest signing and installed-endpoint acceptance are separate evidence.
 
 ## Status
 
-Source repair prepared. At source-fix commit
-`9860ac66dc72b541858f5e108a0ac2f6da64a6a1`, all seven PR checks passed, including
-native Linux and macOS CI and 896 repository tests with zero failures. Subsequent
-documentation updates require their own current-head CI. Coastline artifact
+Source repair prepared. At pre-coherence commit
+`5fb655a7d77ff389e22b16ec9a19891840945feb`, all seven PR checks passed, including
+native Linux and macOS CI. The expanded coherence candidate requires fresh
+exact-head CI and focused synthetic publication/signature-contract proof. Coastline artifact
 qualification, integration and coherent public publication remain pending. No
 published or installed artifact has been changed by this source repair.

@@ -42,7 +42,7 @@ function mp_config_is_key(array $tokens, int $i, string $key): bool
     return $arrow < count($tokens) && is_array($tokens[$arrow]) && $tokens[$arrow][0] === T_DOUBLE_ARROW;
 }
 
-function mp_config_literal(string|bool $value): string
+function mp_config_literal(string|bool|int $value): string
 {
     return is_bool($value) ? ($value ? 'true' : 'false') : var_export($value, true);
 }
@@ -135,6 +135,93 @@ function mp_config_set_values(string $source, string $block, array $values): str
     }
     if ($missing) mp_config_append($tokens, $open, $missing);
     return implode('', array_map('mp_config_text', $tokens));
+}
+
+/** Find value tokens globally, or only among one array's direct children. */
+function mp_config_matching_values(array $tokens, string $key, ?array $parent): array
+{
+    $found = [];
+    $depth = 0;
+    $start = $parent === null ? 0 : $parent[0] + 1;
+    $end = $parent === null ? count($tokens) : $parent[1];
+    for ($i = $start; $i < $end; $i++) {
+        if (($parent === null || $depth === 0) && mp_config_is_key($tokens, $i, $key)) {
+            $found[] = mp_config_next($tokens, mp_config_next($tokens, $i));
+        }
+        if (!is_string($tokens[$i])) continue;
+        if (in_array($tokens[$i], ['[', '(', '{'], true)) $depth++;
+        elseif (in_array($tokens[$i], [']', ')', '}'], true)) $depth--;
+    }
+    return $found;
+}
+
+/** Replace existing literal leaves at one unique array path; never create a path or field. */
+function mp_config_set_path_values(string $source, array $path, array $values): string
+{
+    if (!$path) throw new RuntimeException('config pin path is empty');
+    $tokens = token_get_all($source);
+    $parent = null;
+    $label = implode('.', $path);
+    foreach ($path as $key) {
+        $matches = mp_config_matching_values($tokens, $key, $parent);
+        if (count($matches) !== 1) throw new RuntimeException("$label must have one existing literal array path");
+        $open = $matches[0];
+        $token = $tokens[$open] ?? null;
+        if (is_array($token) && $token[0] === T_ARRAY) {
+            $open = mp_config_next($tokens, $open);
+            if (($tokens[$open] ?? null) !== '(') throw new RuntimeException("$label is not a literal array");
+        } elseif ($token !== '[') {
+            throw new RuntimeException("$label is not a literal array");
+        }
+        $close = mp_config_close($tokens, $open);
+        $after = $tokens[mp_config_next($tokens, $close)] ?? null;
+        if (!in_array($after, [',', ']', ')'], true)) throw new RuntimeException("$label is not a complete literal array");
+        $parent = [$open, $close];
+    }
+    foreach ($values as $key => $value) {
+        $matches = mp_config_matching_values($tokens, $key, $parent);
+        if (count($matches) !== 1) throw new RuntimeException("$label.$key must be one existing literal leaf");
+        $index = $matches[0];
+        $token = $tokens[$index] ?? null;
+        $next = mp_config_next($tokens, $index);
+        $plain = is_array($token) && (
+            (is_string($value) && $token[0] === T_CONSTANT_ENCAPSED_STRING)
+            || (is_int($value) && $token[0] === T_LNUMBER));
+        if (!$plain || (($tokens[$next] ?? null) !== ',' && $next !== $parent[1])) {
+            throw new RuntimeException("$label.$key must be a complete string or integer literal");
+        }
+        $tokens[$index] = [$token[0], mp_config_literal($value), $token[2]];
+    }
+    return implode('', array_map('mp_config_text', $tokens));
+}
+
+/** Metadata-only rebuild updates for an already published native platform; no key or file access. */
+function mp_config_native_release_updates(array $base, array $manifest, string $platform): array
+{
+    if (!array_key_exists('native_agent_management', $base)) return [];
+    $native = $base['native_agent_management'];
+    if (!is_array($native)) throw new RuntimeException('existing native management config must be an array');
+    if (!array_key_exists('releases', $native)) return [];
+    if (!is_array($native['releases'])) throw new RuntimeException('existing native releases must be an array');
+    if (!array_key_exists($platform, $native['releases'])) return [];
+    $prior = $native['releases'][$platform];
+    if (!is_array($prior)) throw new RuntimeException('existing native platform pins must be an array');
+    $updates = [];
+    foreach ($manifest['artifacts'] as $artifact) {
+        $arch = $artifact['architecture'];
+        $release = $prior[$arch] ?? null;
+        if (!is_array($release) || ($release['version'] ?? null) !== $manifest['agentVersion']
+            || ($platform === 'linux' && ($release['package_version'] ?? null) !== $manifest['packageVersion'])) {
+            throw new RuntimeException('existing native release version must match the rebuild');
+        }
+        if (!is_string($release['sha256'] ?? null) || !is_int($release['size_bytes'] ?? null)
+            || !is_string($release['source_commit'] ?? null)) {
+            throw new RuntimeException('existing native release pin types are invalid');
+        }
+        $updates[$arch] = ['sha256' => $artifact['sha256'], 'size_bytes' => $artifact['bytes'],
+            'source_commit' => $manifest['sourceCommit']];
+    }
+    return $updates;
 }
 
 /** Writes a new private file; refuses to replace anything. */
