@@ -9,7 +9,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { spawnSync } = require('node:child_process');
 const { REPO_ROOT } = require('./_helpers');
-const COMMIT = 'abcdef0123456789abcdef0123456789abcdef0123';
+const COMMIT = 'a'.repeat(40);
 const sha = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 const run = (command, args) => spawnSync(command, args, { encoding: 'utf8' });
 const available = name => run(name, ['--version']).status === 0;
@@ -38,7 +38,7 @@ function fixture(t) {
   const include = path.join(portal, 'config/dynamic.php');
   const bundles = {};
   const base = {
-    db: { pass: 'synthetic-only' }, agent_update: { fleet_wide: false },
+    db: { pass: 'fixture' }, agent_update: { fleet_wide: false },
     linux_agent: { enabled: true, package_version: '0.2.4-1', source_commit: '1'.repeat(40) },
     mac_agent: { enabled: true, companion_sha256: 'c'.repeat(64) },
     native_agent_management: {
