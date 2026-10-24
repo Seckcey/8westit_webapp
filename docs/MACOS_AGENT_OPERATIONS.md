@@ -82,30 +82,40 @@ be inferred from portal HTTP success.
 
 ## Publishing a Mac agent release
 
-The hosted installer serves 0.6.0 from `241f569` (amd64 `ed1f6358…`, arm64 `e8f335e3…`), not
-Apple-signed or notarized. Publish with `tools/mac-release/` only after the matching portal release is live:
+The October 23 pre-rebuild inventory found public 0.6.0 binaries from `83748808` (amd64 `ba133a0f…`,
+arm64 `c3fde0d3…`). Offline inspection found no embedded amd64 signature and only Go's ad-hoc linker
+CodeDirectory on arm64, with no CMS signature slot; no macOS trust or notarization-service test was run.
+See [the compiler rebuild record](NATIVE_GO_SECURITY_REBUILD_20261023.md) for proposed replacement pins.
+Publish with `tools/mac-release/` only after the matching portal source is live:
 
 1. Build from an ordinary clone of the release commit, checked out with LF line endings
    (`core.autocrlf=false`). Go records the commit only when it finds a `.git` folder, so a `git worktree`
    (where `.git` is a file) yields binaries that `build-release.sh` refuses as not bound to the commit.
 2. Run `validate-bundle.sh`, then `prepare-stage.sh` and `validate-stage.sh` on the server as root, in a
    private folder outside the portal root.
-3. Run `publish-stage.sh` while holding the shared deploy lock `/run/lock/8west-deploy.lock`, with backups
+3. Run `publish-stage.sh` as root with the existing shared deploy lock file `/run/lock/8west-deploy.lock`, with backups
    in `/srv/8west/apps/milepost/deploy-state/backups`, where it keeps the old binaries and config.
+   The publisher opens that root-owned `0600` regular file read-only, verifies the same object and its
+   observed metadata, then takes its own nonblocking exclusive `flock` on descriptor 8. It releases the
+   descriptor without creating, truncating, replacing or unlinking the mutex. An ordinary account cannot
+   open the production lock. Do not hold a second descriptor around the publisher; it would contend.
 
-**Known gap in the tool.** `release.php render-config` rewrites `config.php` with `var_export`. The live
-file loads `/etc/8west-westy-backend-20261005/milepost-activation.php` with `require`, so the tool's output
-would freeze that file's current values into `config.php`. For 0.6.0 the staged config was the live file
-with only the two `mac_agent` pin lines changed; it evaluated to exactly the tool's output, and both
-`validate-stage.sh` and `publish-stage.sh` accepted it. Fix `render-config` to change only the pin lines
-before the next publish.
+**Config preparation.** `release.php render-config` preserves the live file's tokens, comments, ordering
+and `require` of `/etc/8west-westy-backend-20261005/milepost-activation.php`; it does not freeze that file's
+settings with a whole-config export. It updates the two `mac_agent` hashes and, when the native Mac platform
+is already published at the same version, each architecture's native hash, integer size and source commit.
+Other versions, artifact paths, flags, membership, keys, Companion pins and the opposite platform remain
+unchanged for an agent-only bundle. An absent native platform stays absent. The staged file is loaded and
+compared with the complete expected transition before it is admitted.
 
 **Moving existing Macs (self-update).** The self-update list is `native_agent_management.releases.macos`
 in `config.php`: version, SHA-256, size and source commit for each architecture, pointing at the same
-installer files. `tools/native-release/prepare-config.php` accepts only Mac 0.5.0 and also rewrites
-`config.php` with `var_export`, so for 0.6.0 only those eight values were changed in place. They were
-checked with `mp_native_release_manifest`, `mp_native_release_open` and a signature made as the Milepost
-runtime that verified against `update_public_key`. Fleet-wide automatic native updates are off
+installer files. The ordinary renderer now keeps those existing tuples coherent with ordinary delivery.
+Do not use the legacy `tools/native-release/prepare-config.php` for 0.6.0: it accepts only Mac 0.5.0,
+hardcodes pilot membership, exports the whole config and reads/signs with the production key.
+At the initial 0.6.0 publication, eight values were changed in place and checked with
+`mp_native_release_manifest`, `mp_native_release_open` and a runtime signature against `update_public_key`;
+that historical workaround is replaced by the coherent renderer. Fleet-wide automatic native updates are off
 (`agent_update.fleet_wide=false`), so an administrator moves each Mac with **More actions → Update Milepost
 agent** and types `RUN <device id>`. Agents before 0.5.0 cannot self-update and need a local reinstall.
 

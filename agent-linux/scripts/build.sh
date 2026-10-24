@@ -25,6 +25,9 @@ case "$TARGET" in
 esac
 
 command -v go >/dev/null 2>&1 || { echo "Go toolchain is required" >&2; exit 1; }
+# Pin the release compiler without raising the module's supported language version.
+export GOTOOLCHAIN=local
+[ "$(go env GOVERSION)" = go1.26.10 ] || { echo "Go 1.26.10 is required for the native security rebuild" >&2; exit 1; }
 mkdir -p -- "$DIST_DIR"
 chmod 0700 "$DIST_DIR"
 
@@ -36,12 +39,16 @@ for ARCH in $ARCHES; do
   FINAL="$DIST_DIR/milepost-agent-linux-$ARCH"
   BUILD_TMP_FILE=$(mktemp "$DIST_DIR/.milepost-agent-$ARCH.XXXXXX")
   CGO_ENABLED=0 GOOS=linux GOARCH="$ARCH" go build -trimpath -buildvcs=false -ldflags="-s -w" -o "$BUILD_TMP_FILE" .
+  [ "$(go version -m "$BUILD_TMP_FILE" | awk 'NR == 1 {print $NF}')" = go1.26.10 ] \
+    || { echo "agent binary does not embed Go 1.26.10" >&2; exit 1; }
   chmod 0755 "$BUILD_TMP_FILE"
   mv -f -- "$BUILD_TMP_FILE" "$FINAL"
   BUILD_TMP_FILE=
   HELPER_FINAL="$DIST_DIR/milepost-helper-linux-$ARCH"
   HELPER_TMP_FILE=$(mktemp "$DIST_DIR/.milepost-helper-$ARCH.XXXXXX")
   CGO_ENABLED=0 GOOS=linux GOARCH="$ARCH" go build -trimpath -buildvcs=false -ldflags="-s -w" -o "$HELPER_TMP_FILE" ./cmd/milepost-helper
+  [ "$(go version -m "$HELPER_TMP_FILE" | awk 'NR == 1 {print $NF}')" = go1.26.10 ] \
+    || { echo "helper binary does not embed Go 1.26.10" >&2; exit 1; }
   chmod 0755 "$HELPER_TMP_FILE"
   mv -f -- "$HELPER_TMP_FILE" "$HELPER_FINAL"
   HELPER_TMP_FILE=

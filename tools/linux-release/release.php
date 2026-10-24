@@ -142,16 +142,28 @@ function enabled_config(array $base, array $manifest): array
     $result['linux_agent']['source_commit'] = $manifest['sourceCommit'];
     $result['linux_agent']['sha256_amd64'] = $artifacts['amd64']['sha256'];
     $result['linux_agent']['sha256_arm64'] = $artifacts['arm64']['sha256'];
+    try {
+        foreach (mp_config_native_release_updates($base, $manifest, 'linux') as $arch => $pins) {
+            foreach ($pins as $key => $value) $result['native_agent_management']['releases']['linux'][$arch][$key] = $value;
+        }
+    } catch (RuntimeException $e) { fail_release($e->getMessage()); }
     return $result;
 }
 
-/** Copies the base config's text with only the linux_agent values changed, then proves the result. */
+/** Copy ordinary and existing native Linux rebuild pins together, then prove the complete result. */
 function render_config(string $basePath, string $out, array $values, array $expected): void
 {
     try {
         $source = @file_get_contents($basePath);
         if (!is_string($source)) throw new RuntimeException('base config could not be read');
-        mp_config_write_new($out, mp_config_set_values($source, 'linux_agent', $values));
+        $source = mp_config_set_values($source, 'linux_agent', $values);
+        $native = $expected['native_agent_management']['releases']['linux'] ?? [];
+        foreach (['amd64', 'arm64'] as $arch) {
+            if (!isset($native[$arch])) continue;
+            $pins = array_intersect_key($native[$arch], array_flip(['sha256', 'size_bytes', 'source_commit']));
+            $source = mp_config_set_path_values($source, ['native_agent_management', 'releases', 'linux', $arch], $pins);
+        }
+        mp_config_write_new($out, $source);
     } catch (RuntimeException $e) {
         fail_release($e->getMessage());
     }
@@ -160,7 +172,7 @@ function render_config(string $basePath, string $out, array $values, array $expe
         if (!$verified) @unlink($out);
     });
     if (load_config($out, 'staged config') !== $expected) {
-        fail_release('staged config changes values outside the reviewed linux_agent pins');
+        fail_release('staged config changes values outside the reviewed ordinary/native Linux pins');
     }
     $verified = true;
 }
@@ -168,7 +180,7 @@ function render_config(string $basePath, string $out, array $values, array $expe
 function assert_config_transition(array $base, array $staged, array $manifest): void
 {
     $expected = enabled_config($base, $manifest);
-    if ($staged !== $expected) fail_release('staged config changes values outside the reviewed linux_agent pins');
+    if ($staged !== $expected) fail_release('staged config changes values outside the reviewed ordinary/native Linux pins');
 }
 
 function usage(): never
