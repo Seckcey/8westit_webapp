@@ -24,6 +24,82 @@ function run(command, args, options = {}) {
   return spawnSync(command, args, { encoding: 'utf8', ...options });
 }
 
+test('root-owned 0600 canonical lock allows root flock and refuses an ordinary open', {
+  skip: process.platform === 'win32' || !commandAvailable('bash', ['--version']),
+}, (t) => {
+  const uid = process.getuid();
+  if (uid !== 0 && run('sudo', ['-n', 'true']).status !== 0) return t.skip('root fixture capability unavailable');
+  if (uid === 0 && !commandAvailable('setpriv', ['--version'])) return t.skip('setpriv unavailable');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'milepost-root-lock-'));
+  fs.chmodSync(root, 0o755);
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const lock = path.join(root, 'canonical.lock');
+  const rootRun = args => uid === 0 ? run('bash', args) : run('sudo', ['-n', 'bash', ...args]);
+  let result = rootRun(['-c', 'printf fixture-lock > "$1"; chmod 0600 "$1"', 'root-fixture', lock]);
+  assert.equal(result.status, 0, result.stderr);
+  const before = fs.statSync(lock);
+  assert.equal(before.uid, 0);
+  assert.equal(before.mode & 0o777, 0o600);
+  result = rootRun(['-c', 'exec 9< "$1"; flock -n 9', 'root-reader', lock]);
+  assert.equal(result.status, 0, result.stderr);
+  const args = ['-c', 'exec 9< "$1"; flock -n 9', 'ordinary-reader', lock];
+  result = uid === 0
+    ? run('setpriv', ['--reuid', '65534', '--regid', '65534', '--clear-groups', 'bash', ...args])
+    : run('bash', args);
+  assert.notEqual(result.status, 0, 'an ordinary user must not open the root-only lock');
+  const after = fs.statSync(lock);
+  for (const key of ['dev', 'ino', 'uid', 'gid', 'mode', 'size', 'nlink']) assert.equal(after[key], before[key]);
+});
+
+function lockIdentity(file) {
+  const stat = fs.statSync(file);
+  return { dev: stat.dev, ino: stat.ino, mode: stat.mode, uid: stat.uid,
+    gid: stat.gid, nlink: stat.nlink, bytes: stat.size, sha256: sha256(file) };
+}
+
+function exerciseLockFailures(root, lock, args, backup, portal) {
+  const identity = lockIdentity(lock);
+  const config = fs.readFileSync(path.join(portal, 'config/config.php'));
+  const unchanged = () => {
+    assert.deepEqual(lockIdentity(lock), identity, 'the canonical lock object and bytes must persist');
+    assert.deepEqual(fs.readFileSync(path.join(portal, 'config/config.php')), config);
+    assert.deepEqual(fs.readdirSync(backup), [], 'lock failure must precede recovery copies');
+    assert.equal(fs.existsSync(path.join(portal, 'installers')), false, 'lock failure must precede live artifact copies');
+  };
+  let result = run('bash', ['-c',
+    'exec 9< "$1"; flock -n 9 || exit 90; shift; bash "$@"',
+    'held-lock', lock, ...args]);
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /another production operation is active/);
+  unchanged();
+
+  const install = run('bash', ['-c', 'command -v install']).stdout.trim();
+  const shim = path.join(root, 'fault-tools');
+  fs.mkdirSync(shim);
+  for (const fault of ['nonzero', 'crash']) {
+    const script = [
+      '#!/bin/bash', 'set -eu', 'exec 9< "$NATIVE_TEST_LOCK"',
+      'if flock -n 9; then',
+      '  flock -u 9; exec 9<&-; exec "$NATIVE_TEST_REAL_INSTALL" "$@"', 'fi',
+      'echo LOCK_HELD_AT_FAILURE >&2',
+      fault === 'crash' ? 'kill -KILL "$NATIVE_TEST_PUBLISHER"' : 'exit 73',
+      'exit 73', '',
+    ].join('\n');
+    fs.writeFileSync(path.join(shim, 'install'), script, { mode: 0o755 });
+    result = run('bash', ['-c',
+      'export NATIVE_TEST_PUBLISHER=$$; exec bash "$@"', 'fault-publisher', ...args], {
+      env: { ...process.env, PATH: shim + ':' + process.env.PATH,
+        NATIVE_TEST_LOCK: lock, NATIVE_TEST_REAL_INSTALL: install },
+    });
+    if (fault === 'crash') assert.equal(result.signal, 'SIGKILL', result.stderr);
+    else assert.equal(result.status, 73, result.stderr);
+    assert.match(result.stderr, /LOCK_HELD_AT_FAILURE/);
+    assert.equal(run('bash', ['-c', 'exec 9< "$1"; flock -w 2 9', 'released-lock', lock]).status, 0);
+    unchanged();
+  }
+}
+
+
 function makeConfig(root, state = true) {
   const file = path.join(root, `config-${String(state)}-${crypto.randomBytes(4).toString('hex')}.php`);
   const mac = state === null ? '' : `
@@ -127,7 +203,7 @@ test('release tooling is source-bound and publishes both raw binaries before the
   const configMove = publish.indexOf('"$tmp_config" "$live_config"');
   assert.ok(binaryMove >= 0 && activationComment > binaryMove && configMove > activationComment,
     'both binaries must be placed before the config atomically publishes their pins');
-  assert.match(publish, /validate-stage\.sh[\s\S]*mkdir "\$lock"/);
+  assert.match(publish, /validate-stage\.sh[\s\S]*flock -n 8/);
 });
 
 test('hosted 0.6.0 installer preserves enrolled identity and has rollback gates', () => {
@@ -211,6 +287,8 @@ test('publisher keeps Mac enabled, writes service-readable binaries, and refuses
     const stage = path.join(root, 'stage');
     const shaFile = path.join(root, 'current-sha');
     const operationLock = path.join(root, 'production-operation.lock');
+    fs.writeFileSync(operationLock, 'fixture-lock\n', { mode: 0o600 });
+    const originalLock = lockIdentity(operationLock);
     fs.mkdirSync(path.join(portal, 'config'), { recursive: true });
     fs.mkdirSync(backup);
     const config = makeConfig(path.join(portal, 'config'), true);
@@ -226,8 +304,11 @@ test('publisher keeps Mac enabled, writes service-readable binaries, and refuses
     assert.equal(fs.existsSync(path.join(portal, 'installers')), false,
       'source revision refusal must happen before placing either binary');
     fs.writeFileSync(shaFile, `${COMMIT}\n`);
+    exerciseLockFailures(root, operationLock,
+      [path.join(TOOLS, 'publish-stage.sh'), stage, portal, backup, shaFile, COMMIT, operationLock], backup, portal);
     result = run('bash', [path.join(TOOLS, 'publish-stage.sh'), stage, portal, backup, shaFile, COMMIT, operationLock]);
     assert.equal(result.status, 0, result.stdout + result.stderr);
+    assert.deepEqual(lockIdentity(operationLock), originalLock);
 
     for (const dir of [path.join(portal, 'installers'), path.join(portal, 'installers', 'mac')]) {
       assert.equal(fs.statSync(dir).mode & 0o777, 0o755);
@@ -376,6 +457,7 @@ test('publisher places the companion zip before the config that pins it',
     const shaFile = path.join(root, 'current-sha');
     fs.mkdirSync(path.join(portal, 'config'), { recursive: true });
     fs.mkdirSync(backup);
+    fs.writeFileSync(path.join(root, 'production-operation.lock'), 'fixture-lock\n', { mode: 0o600 });
     fs.renameSync(makeConfig(path.join(portal, 'config'), true), path.join(portal, 'config', 'config.php'));
     fs.writeFileSync(shaFile, `${COMMIT}\n`);
     let result = run('bash', [path.join(TOOLS, 'prepare-stage.sh'), bundle, path.join(portal, 'config', 'config.php'), COMMIT, stage]);

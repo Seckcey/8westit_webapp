@@ -87,8 +87,15 @@ function mp_config_set_values(string $source, string $block, array $values): str
     for ($i = 0; $i < $n; $i++) {
         if (!mp_config_is_key($tokens, $i, $block)) continue;
         $candidate = mp_config_next($tokens, mp_config_next($tokens, $i));
-        if ($candidate >= $n || $tokens[$candidate] !== '[') {
-            throw new RuntimeException("'$block' must be a literal [ ... ] array in the config; edit it by hand");
+        $value = $tokens[$candidate] ?? null;
+        if (is_array($value) && $value[0] === T_ARRAY) {
+            $candidate = mp_config_next($tokens, $candidate);
+            $literal = ($tokens[$candidate] ?? null) === '(';
+        } else {
+            $literal = $value === '[';
+        }
+        if (!$literal) {
+            throw new RuntimeException("'$block' must be a literal array in the config; edit it by hand");
         }
         if ($open !== null) throw new RuntimeException("the config has more than one '$block' array");
         $open = $candidate;

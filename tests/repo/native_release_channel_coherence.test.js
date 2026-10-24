@@ -102,13 +102,18 @@ function fixture(t) {
   function save(value = base) {
     const ordinary = { ...value }; delete ordinary.native_agent_management;
     // Config is assembled in a variable and returned separately; native arrays use array(...).
-    const fields = Object.entries(ordinary).map(([k, v]) => `${literal(k)} => ${literal(v)}`);
+    const fields = Object.entries(ordinary).map(([k, v]) => {
+      let value = literal(v, k === 'linux_agent' || k === 'mac_agent');
+      if (k === 'linux_agent') value = value.replace(/^array\(/, 'array /* preserve token comment */ (');
+      return `${literal(k)} => ${value}`;
+    });
     if (Object.hasOwn(value, 'native_agent_management')) fields.push(`'native_agent_management' => ${literal(value.native_agent_management, true)}`);
     write(config, `<?php\n// Preserve this include and comment exactly.\n$dynamic = require ${literal(include)};\n$config = [${fields.join(',\n')}];\n$config['dynamic'] = $dynamic;\nreturn $config;\n`);
   }
   save();
   const backup = path.join(root, 'backups'); fs.mkdirSync(backup);
   const marker = path.join(root, 'deployed-sha'); write(marker, `${COMMIT}\n`);
+  write(path.join(root, 'operation.lock'), 'fixture-lock\n', 0o600);
   const tools = platform => path.join(REPO_ROOT, 'tools', `${platform === 'linux' ? 'linux' : 'mac'}-release`);
   const tool = (platform, verb, ...args) => run('php', [path.join(tools(platform), 'release.php'), verb, bundles[platform], COMMIT, ...args]);
   const load = file => JSON.parse(checked(php(`echo json_encode(include ${literal(file)});`)));
@@ -153,12 +158,14 @@ test('serialized Linux then fresh Mac publication keeps all four ordinary/native
   const text = fs.readFileSync(f.config, 'utf8');
   assert.ok(text.includes(`$dynamic = require ${literal(f.include)};`));
   assert.ok(text.includes('// Preserve this include and comment exactly.'));
+  assert.ok(text.includes('array /* preserve token comment */ ('));
   write(f.include, "<?php return ['revision' => 'after'];\n");
   assert.equal(f.load(f.config).dynamic.revision, 'after', 'included values remain dynamic');
   // Normal signer contract with a newly generated, temporary fixture key only.
   // Root signing intentionally needs the protected runtime selector; test as the ordinary user.
-  const isRoot = checked(php('echo function_exists("posix_geteuid")&&posix_geteuid()===0?"yes":"no";')) === 'yes';
-  if (isRoot) return;
+  const phpUid = Number(checked(php('echo function_exists("posix_geteuid")?posix_geteuid():-1;')));
+  if (phpUid === 0) return;
+  assert.ok(phpUid > 0);
   const signed = php(`require ${literal(path.join(REPO_ROOT, 'portal/lib/native_update.php'))};
     $c=include ${literal(f.config)}; $n=$c['native_agent_management'];
     foreach($n['releases'] as $p=>$arches)foreach($arches as $a=>$r){
@@ -168,6 +175,7 @@ test('serialized Linux then fresh Mac publication keeps all four ordinary/native
       if(!sodium_crypto_sign_verify_detached(base64_decode($s['signature_b64']),base64_decode($s['manifest_b64']),base64_decode($n['update_public_key'])))exit(8);
     }echo 'four-fixture-manifests-verified';`);
   assert.equal(checked(signed), 'four-fixture-manifests-verified');
+  t.diagnostic(`Four synthetic manifests verified by the unchanged signer as PHP UID ${phpUid}`);
 });
 
 test('config checks reject ordinary-only, native-only and size/source tampering', { skip: !supported }, t => {

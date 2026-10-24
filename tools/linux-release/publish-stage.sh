@@ -16,7 +16,7 @@ OPERATION_LOCK="${6:-}"
   echo 'usage: publish-stage.sh <stage-dir> <portal-root> <backup-root> <deployed-sha-file> <source-commit> <shared-operation-lock>' >&2
   exit 2
 }
-for command in chown install mv php readlink sha256sum stat; do
+for command in chown flock install mv php readlink sha256sum stat; do
   command -v "$command" >/dev/null 2>&1 || { echo "linux-release: $command is required" >&2; exit 1; }
 done
 [[ "$SOURCE_COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo 'linux-release: invalid source commit' >&2; exit 1; }
@@ -55,15 +55,23 @@ lock="$OPERATION_LOCK"
 lock_parent="$(dirname -- "$lock")"
 [[ -d "$lock_parent" && ! -L "$lock_parent" && "$(readlink -f -- "$lock_parent")" == "$lock_parent" ]] \
   || { echo 'linux-release: shared operation-lock parent is missing or linked' >&2; exit 1; }
-[[ ! -e "$lock" && ! -L "$lock" ]] \
-  || { echo 'linux-release: shared production operation lock is active or unsafe' >&2; exit 1; }
-mkdir "$lock" 2>/dev/null || { echo 'linux-release: another production operation is active' >&2; exit 1; }
+[[ -f "$lock" && ! -L "$lock" && "$(readlink -f -- "$lock")" == "$lock" ]] \
+  || { echo 'linux-release: existing shared operation-lock file is missing or linked' >&2; exit 1; }
+lock_identity="$(stat -Lc '%d:%i:%u:%g:%a:%h' -- "$lock")"
+# Open the existing canonical object without creating, truncating, replacing or unlinking it.
+exec 8< "$lock"
+[[ "$(stat -Lc '%d:%i:%u:%g:%a:%h' -- /proc/$$/fd/8)" == "$lock_identity" ]] \
+  || { echo 'linux-release: shared operation-lock object changed while opening' >&2; exit 1; }
+flock -n 8 || { echo 'linux-release: another production operation is active' >&2; exit 1; }
+[[ ! -L "$lock" && "$(stat -Lc '%d:%i:%u:%g:%a:%h' -- "$lock")" == "$lock_identity" ]] \
+  || { echo 'linux-release: shared operation-lock object changed while acquiring' >&2; exit 1; }
 tmp_amd64="$PORTAL_ROOT/installers/linux/.milepost-agent-amd64.deb.$$"
 tmp_arm64="$PORTAL_ROOT/installers/linux/.milepost-agent-arm64.deb.$$"
 tmp_config="$PORTAL_ROOT/config/.config.php.linux-release.$$"
 cleanup() {
   rm -f -- "$tmp_amd64" "$tmp_arm64" "$tmp_config" 2>/dev/null || true
-  rmdir "$lock" 2>/dev/null || true
+  flock -u 8
+  exec 8<&-
 }
 trap cleanup EXIT
 trap 'exit 129' HUP

@@ -38,6 +38,25 @@ built agent/helper is checked with `go version -m` before admission to the relea
 bundle. Mac's existing OS/architecture/module/VCS checks remain in place. Native
 CI uses 1.26.10 with its existing test commands and action pins.
 
+The proposed shipping set was built and qualified from the unchanged deployed
+source `caa432e3fc2f798fd028b9af90800ea670c0bded`:
+
+| Candidate artifact (not published) | Bytes | SHA-256 |
+| --- | ---: | --- |
+| Linux amd64 Debian package | 2,605,532 | `b0305949c218b67eb4a1cb923baf3faaf1fb94ba761eddd64ad3482b82062fbe` |
+| Linux arm64 Debian package | 2,252,360 | `ceb915be2f31f151cacb075b931b55314ea64f7e6280dd83e0e9f721e28d677e` |
+| Mac amd64 | 7,328,496 | `a66de69dfeb41dcb133776629c5303a9a9d82d75098b9ed9d1b7ee5b89240bce` |
+| Mac arm64 | 6,795,106 | `57665418cc857d45b942e814c974546ba37a9f48478a762bd1cfc574bcd56fec` |
+
+All six shipped executables embed Go 1.26.10. Each binary scan completed with no
+finding records using govulncheck v1.9.0. The actual compiler's verification,
+Darwin-root and GODEBUG-table source hashes match the official Go 1.26.10 tag.
+Both Go modules passed vet, unit and race checks; root helper tests passed.
+Twenty-nine focused fixtures passed with zero skips under PHP/Node UID 1000,
+including the four synthetic manifest signatures. The separately retained
+`c9247e42` PR build has its own source identity; its four Linux executable bytes
+match the shipping set. It is not relabeled as the deployed-source set.
+
 Release tuples remain Linux `0.2.4` / `0.2.4-1` and Mac `0.6.0`. New source-bound
 release manifests and SHA-256 pins identify the compiler rebuild. Reusing these
 versions does not establish that an installed endpoint was updated, and is not an
@@ -109,35 +128,52 @@ evaluate the config for token inspection, or freeze includes.
 Read-only token inspection as the actual Milepost service principal confirmed all
 four live tuple paths are unique literal arrays in the current config file, with
 string-literal hashes/source commits and integer-literal sizes. No raw config,
-tokens, values or key metadata were exported by that inspection.
+tokens, values or key metadata were exported by that inspection. The ordinary
+Linux block uses literal `array(...)`; the Mac block uses `[...]`. The ordinary
+setter now accepts both spellings without changing the existing missing-block
+behavior. A comment/whitespace fixture exercises the array token boundary.
 
 The existing publication sequence remains Linux prepare/validate/publish, followed
 by Mac prepare/validate/publish against the now-current Linux config. Each existing
 publisher renames both platform artifacts before its one final config rename;
 that config commit now changes ordinary and native pins together. Preparing both
 stages against the old config would correctly make the second stage stale. The
-final four-target state must be independently read back. No publisher, lock,
-runtime API, CLI, channel, automatic update or signing policy is changed.
+final four-target state must be independently read back. The mutex change opens
+the existing canonical regular file read-only, verifies that the descriptor and
+path name the same observed object, takes nonblocking `flock`, and releases the
+descriptor without unlinking the file. This replaces the obsolete directory-lock
+assumption and matches the current receiver. The production preflight verifies
+the actual root-owned `0600` object; the generic helper preserves observed metadata
+without adding a fixed mode policy. No runtime API, CLI, channel, automatic update,
+signature or artifact/config rename ordering is changed.
 
 The existing `tools/native-release/prepare-config.php` does not support the current
 release as a normal input: it hardcodes Mac 0.5.0 at lines 21 and 101, hardcodes
 pilot membership at lines 90-91, reads the existing private key at line 83, signs
 manifests at lines 64/111, and requires the new artifact bytes already published at
 line 110. Its whole-config `var_export` at line 119 would freeze included values.
-The current literal pin helper only handles string/boolean leaves in one named
-block; it supplies no supported nested release-tuple/size update operation.
+At the base revision the literal pin helper only handled string/boolean leaves
+in one named block; it supplied no nested release-tuple/size update operation.
 The legacy preparation tool is not invoked by this repair. The existing ordinary
 renderers can stage metadata coherently without a publication-time private-key
 read or manual signature operation. Focused synthetic tests use temporary fixture
 keys to verify the unchanged manifest/open/sign contract. They do not invoke an
-endpoint or use production signing authority. The expanded PR is limited to eleven
+endpoint or use production signing authority. The expanded PR is limited to eighteen
 explicitly owned files, including its focused tests and this note.
 
 The existing publication scripts unconditionally create immediate rollback copies
-of the live config and artifacts: Linux `publish-stage.sh:91-100`, Mac
-`publish-stage.sh:96-110`. The batch accepts existing backup material and excludes
-new pre-update capture. That conflict is a release-lead decision before running
-these paths; this repair does not bypass or rewrite them. Their existing rollback
+of the live config and artifacts in their `backup`/`install` blocks. The batch
+accepts existing backup material and excludes new pre-update capture. Existing
+accepted recovery matching the five current native targets is unknown; the named
+PR 753 app/DB recovery index excludes those five files and proves no native
+coverage. No broader backup search was performed. These tools have no reuse input.
+The smallest normal-path exception is nine copies totaling 19,545,017 logical
+bytes plus two generated receipts totaling 690 bytes, with no Companion copies.
+The Mac config recovery copy must be the known post-Linux config, not the original
+pre-Linux config. A final packet must bind the frozen flock publishers, affected
+fixture proof and current inputs, and obtain the explicit human exception before
+any production stage or recovery copy. This repair does not bypass the copy
+branches. Their existing rollback
 directories and publish receipts describe the prior artifact/config tuple. Any
 rollback must respect concurrent unrelated config changes and the shared lock.
 
@@ -149,8 +185,9 @@ The accepted post-publication capture must use the established scoped route.
 Go build metadata does not prove Apple signing or notarization status. Cross-built
 Mac output is an engineering candidate only; it must not overwrite a signed or
 notarized public artifact without the same required signature policy being met.
-An existing signing owner must establish that policy and reserve any required
-signing operation. The existing server Ed25519 manifest mechanism in
+The qualified candidates preserve the observed current signature form. Any later
+change to that form requires its existing signing owner. The existing server
+Ed25519 manifest mechanism in
 `portal/lib/native_update.php` remains unchanged. This worker does not read keys,
 sign, generate keys, publish, change rollout flags, or invoke endpoint updates.
 
@@ -186,9 +223,9 @@ manifest signing and installed-endpoint acceptance are separate evidence.
 
 ## Status
 
-Source repair prepared. At pre-coherence commit
-`5fb655a7d77ff389e22b16ec9a19891840945feb`, all seven PR checks passed, including
-native Linux and macOS CI. The expanded coherence candidate requires fresh
-exact-head CI and focused synthetic publication/signature-contract proof. Coastline artifact
-qualification, integration and coherent public publication remain pending. No
+The deployed-source Go artifact set and the earlier non-root fixtures are
+qualified. The final eighteen-file candidate still requires affected publisher
+and literal-array fixtures and fresh exact-head CI, followed by normal integration.
+Production is held for the explicit recovery-copy exception, the named execution
+window and coherent published-artifact readback. No
 published or installed artifact has been changed by this source repair.
