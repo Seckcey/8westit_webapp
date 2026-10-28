@@ -70,6 +70,20 @@ test('the hosted installer bundles the companion only when pinned, after the age
   assert.match(config, /'companion_sha256' => '',/, 'the companion is not bundled by default');
 });
 
+test('the companion starts now only when the agent\'s Westy socket exists, otherwise at the next login', () => {
+  const hosted = read('portal/lib/mac_installer.php');
+  const routine = installRoutine(hosted);
+  const socket = routine.indexOf('[ -S /var/run/com.8westit.agent/westy.sock ]');
+  const start = routine.indexOf('/bin/launchctl bootstrap "gui/${console_uid}" "$plist"');
+  assert.ok(socket > 0 && start > socket, 'the companion is started for the console user only once the broker socket exists');
+  assert.match(routine, /if \/bin\/launchctl bootstrap "gui\/\$\{console_uid\}" "\$plist" >\/dev\/null 2>&1; then COMPANION_STARTED=1; fi/,
+    'only a successful start counts as started');
+  assert.match(hosted, /if \[ "\$COMPANION_STARTED" = 1 \]; then\n\s*COMPANION_NOTE="==> Westy Companion is in the menu bar[^"\n]*"\n\s*else\n\s*COMPANION_NOTE="==> Westy Companion is installed and starts at the next login\."/,
+    'the hosted installer says the menu bar only when the companion actually started');
+  assert.match(read('agent-mac/companion/install-companion.sh'), /if \[ "\$COMPANION_STARTED" = 1 \]; then\n[^\n]*menu bar[^\n]*\n\s*else\n[^\n]*starts at the next login/,
+    'the manual installer reports the same two outcomes');
+});
+
 test('the uninstaller removes only this product\'s companion, login item and socket directory', () => {
   const uninstall = read('agent-mac/uninstall.sh');
   assert.match(uninstall, /COMPANION_APP="\/Applications\/Westy Companion\.app"/);
