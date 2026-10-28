@@ -34,12 +34,26 @@ check(($reg['macos_rustdesk_remote_in']['min_version'] ?? null) === '0.3.0'
       'A3b Mac remote-in has its independent 0.3.0 capability contract');
 check($reg['lan_scan']['min_version'] === '1.7.0', 'A4 lan_scan min matches the heartbeat 1.7.0+ comment');
 $mins = array_filter(array_column($reg, 'min_version'));
-check(count($mins) === 30, 'A5 documented minimum versions include native management capabilities');
+check(count($mins) === 31, 'A5 documented minimum versions include native management capabilities');
 check(($reg['macos_rustdesk_managed_credential']['min_version'] ?? null) === '0.6.0'
       && ($reg['macos_rustdesk_attended']['min_version'] ?? null) === '0.6.0'
       && ($reg['macos_westy_companion']['min_version'] ?? null) === '0.6.0'
       && ($reg['macos_westy_companion']['platforms'] ?? null) === ['macos'],
       'A5g Mac 0.6.0 remote and companion capabilities are Mac-only with their exact floor');
+check(($reg['macos_westy_control']['min_version'] ?? null) === '0.7.0'
+      && ($reg['macos_westy_control']['platforms'] ?? null) === ['macos'],
+      'A5h Mac computer control is a Mac-only capability with its exact 0.7.0 floor');
+$macControl = ['os_name' => 'macOS 26.1', 'agent_version' => '0.7.0', 'capabilities_json' => '["macos_westy_companion","macos_westy_control"]'];
+check(mp_agent_supports_capability($macControl, 'macos_westy_control')
+      && mp_agent_allowed_job_types($macControl) === [],
+      'A5i a stable Mac 0.7.0 build may claim computer control, which grants no job type');
+foreach (['0.6.0', '0.7.0-beta.1', '0.7', '', 'invalid'] as $version) {
+    check(!mp_agent_supports_capability(array_replace($macControl, ['agent_version' => $version]), 'macos_westy_control'),
+          'A5j Mac computer control needs a stable 0.7.0 or later build: ' . json_encode($version));
+}
+check(!mp_agent_supports_capability(array_replace($macControl, ['os_name' => 'Microsoft Windows 11']), 'macos_westy_control')
+      && !mp_agent_supports_capability(array_replace($macControl, ['capabilities_json' => '["macos_westy_companion"]']), 'macos_westy_control'),
+      'A5k Mac computer control needs both the Mac platform and its own advertisement');
 check(isset($reg['terminal']) && $reg['terminal']['min_version'] === '1.24.0'
       && $reg['terminal']['platforms'] === ['windows'],
       'A5f the Phase 6.4 terminal row records its 1.24.0 minimum, Windows-only');

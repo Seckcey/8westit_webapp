@@ -2,6 +2,9 @@
 /** Direct MCP relay on the existing actor/device-bound desktop queue. No new schema. */
 declare(strict_types=1);
 const MP_CUA_CONTRACT = 'westy-cua-v1';
+// Cua Driver 0.34.0's closed macOS launch_app schema (platform-macos/src/tools/launch_app.rs at
+// b0968e1b), plus the session argument upstream admits on every closed schema.
+const MP_CUA_MAC_LAUNCH_ARGUMENTS = ['bundle_id','name','urls','webkit_inspector_port','creates_new_application_instance','additional_arguments','session'];
 
 function desktop_cua_available(PDO $pdo,array $session):bool
 {
@@ -29,16 +32,45 @@ function desktop_cua_parameters(mixed $method,mixed $wire):array
     return $parameters;
 }
 
+/**
+ * A Mac launch names its app by bundle ID or by app name, which may be a .app path in a system
+ * Applications folder. Windows AUMIDs, paths and .exe files are refused. Upstream still resolves
+ * the app; this returns the identity that decides its Browser or Desktop category.
+ */
+function desktop_cua_mac_launch(stdClass $arguments):string
+{
+    $values=(array)$arguments;$bundle=$values['bundle_id']??null;$name=$values['name']??null;
+    if(array_diff(array_keys($values),MP_CUA_MAC_LAUNCH_ARGUMENTS)!==[]||($bundle===null&&$name===null)
+        ||($bundle!==null&&(!is_string($bundle)||!desktop_cua_mac_bundle_id($bundle)))
+        ||($name!==null&&(!is_string($name)||desktop_cua_mac_app($name)===null)))throw new DesktopRefused('invalid_cua_request',400);
+    return $bundle??desktop_cua_mac_app($name); // Upstream launches bundle_id when both are given.
+}
+function desktop_cua_mac_bundle_id(string $value):bool
+{
+    return strlen($value)<=255&&preg_match('/\A[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+\z/D',$value)===1&&preg_match('/\.exe\z/i',$value)!==1;
+}
+/** An app name without path separators, or the name in /Applications or /System/Applications[/Utilities]. */
+function desktop_cua_mac_app(string $value):?string
+{
+    if(preg_match('/\A(?:\/Applications|\/System\/Applications(?:\/Utilities)?)\/([^\/]+\.app)\z/D',$value,$path)===1)$value=$path[1];
+    if(preg_match('//u',$value)!==1||trim($value)===''||mb_strlen($value,'UTF-8')>128
+        ||preg_match('/[\x00-\x1f\x7f\/\\\\:!]|\.exe\z/i',$value)===1)return null;
+    return preg_replace('/\.app\z/i','',$value);
+}
+
 function desktop_cua_queue(PDO $pdo,array $session,array $input):array
 {
     if(!desktop_control_v2($session)||!desktop_cua_available($pdo,$session))throw new DesktopRefused('companion_update_required');
     if(!desktop_id($input['request_key']))throw new DesktopRefused('invalid_request',400);
     $parameters=desktop_cua_parameters($input['method'],$input['params_json']);
+    $application=($parameters['name']??null)==='launch_app'&&desktop_session_platform($pdo,$session)==='macos'
+        ?desktop_cua_mac_launch($parameters['arguments']):null;
     $hash=hash('sha256',$input['method']."\n".$input['params_json']);
     $old=tenant_query($pdo,'SELECT action_id,state,request_hash FROM desktop_interactive_actions WHERE tenant_id=? AND task_id=? AND request_key=?',
         [$session['tenant_id'],$session['task_id'],$input['request_key']])->fetch(PDO::FETCH_ASSOC);
     if($old){if(!hash_equals($old['request_hash'],$hash))throw new DesktopRefused('request_changed');return array_intersect_key($old,array_flip(['action_id','state']));}
-    $metadata=['kind'=>'cua','method'=>$input['method'],'tool'=>$parameters['name']??null,'fingerprint'=>$hash,'permissions'=>desktop_cua_permissions($pdo,$session)];
+    $metadata=['kind'=>'cua','method'=>$input['method'],'tool'=>$parameters['name']??null,'fingerprint'=>$hash,'permissions'=>desktop_cua_permissions($pdo,$session)]
+        +($application===null?[]:['application'=>$application]);
     desktop_cua_authority($pdo,$session,$metadata);
     desktop_execution_clear($pdo,$session,$metadata);
     $busy=tenant_query($pdo,"SELECT COUNT(*) FROM desktop_interactive_actions WHERE tenant_id=? AND task_id=? AND state IN ('queued','claimed')",[$session['tenant_id'],$session['task_id']])->fetchColumn();
@@ -75,6 +107,10 @@ function desktop_cua_authority(PDO $pdo,array $session,array $metadata):void
         if($allowed&&!($permissions[$key]??false))throw new DesktopRefused('tool_restriction',403);
     if($tool!==null&&(str_starts_with($tool,'browser_')||$tool==='get_browser_state')&&!$permissions['browser'])throw new DesktopRefused('tool_restriction',403);
     if($tool==='launch_app'&&!$permissions['launch'])throw new DesktopRefused('tool_restriction',403);
+    // A Mac launch also needs the category of the app it starts; Windows Companion checks that itself.
+    if($tool==='launch_app'&&is_string($metadata['application']??null)
+        &&!$permissions[desktop_browser_application($metadata['application'],desktop_session_platform($pdo,$session))?'browser':'desktop'])
+        throw new DesktopRefused('tool_restriction',403);
 }
 
 function desktop_cua_result(PDO $pdo,array $session,array $data):array

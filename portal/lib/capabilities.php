@@ -58,6 +58,9 @@ function mp_capabilities_registry(): array
         'macos_rustdesk_managed_credential' => ['label' => 'Mac managed unattended password', 'platforms' => ['macos'], 'min_version' => '0.6.0'],
         'macos_rustdesk_attended' => ['label' => 'Mac attended Remote In (click to accept)', 'platforms' => ['macos'], 'min_version' => '0.6.0'],
         'macos_westy_companion' => ['label' => 'Westy Companion for Mac pairing', 'platforms' => ['macos'], 'min_version' => '0.6.0'],
+        // 0.7.0 = the first Mac build that checks the signed Westy Companion peer and lets a Westy
+        // Companion for Mac 0.2 pairing run westy-cua-v1 computer control. Pairing alone stays chat-only.
+        'macos_westy_control' => ['label' => 'Westy computer control on Mac', 'platforms' => ['macos'], 'min_version' => '0.7.0'],
         'service_monitoring' => ['label' => 'Windows service watch (2.1)',   'platforms' => ['windows'],        'min_version' => null],
         'patch_scan'         => ['label' => 'Windows Update scanning (3.x)', 'platforms' => ['windows'],        'min_version' => null],
         'action_patch_install' => ['label' => 'Windows Update install/rollback', 'platforms' => ['windows'],     'min_version' => '1.16.0'],
@@ -232,11 +235,11 @@ function mp_agent_supports_capability(array $agentRow, string $capability): bool
     $platform = mp_agent_platform($agentRow);
     if ($platform === 'unknown' || !in_array($platform, $meta['platforms'], true)) return false;
     // Mac health v1 ships in 0.4.0. Its new ingestion contract requires a stable, supported build.
-    // The 0.6.0 Mac remote/companion contracts likewise authorize only their stable floor.
-    // Other legacy capabilities retain their existing version/authorization contracts.
+    // The 0.6.0 Mac remote/companion contracts and the 0.7.0 Mac computer-control contract likewise
+    // authorize only their stable floor. Other legacy capabilities retain their existing contracts.
     if ($capability === 'macos_host_health' || str_starts_with($capability, 'native_')
         || in_array($capability, ['macos_rustdesk_managed_credential', 'macos_rustdesk_attended',
-            'macos_westy_companion'], true)) {
+            'macos_westy_companion', 'macos_westy_control'], true)) {
         $version = trim((string)($agentRow['agent_version'] ?? ''));
         if (preg_match('/^\d+\.\d+\.\d+$/D', $version) !== 1
             || version_compare($version, (string)$meta['min_version'], '<')) return false;

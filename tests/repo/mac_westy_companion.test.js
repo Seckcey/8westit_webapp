@@ -106,8 +106,8 @@ test('the app identity is a menu-bar accessory with no permission usage strings'
   const contract = swiftFiles('WestyCompanionCore');
   assert.match(contract, /companionVersion = "0\.1\.0"/);
   assert.match(read('agent-mac/westy_broker.go'), /westyCompanionVersion\s*=\s*"0\.1\.0"/);
-  assert.match(read('portal/lib/desktop_sessions.php'), /MP_DESKTOP_MAC_COMPANION_VERSIONS = \['0\.1\.0'\]/,
-    'app contract, agent broker and portal agree on the one pairing contract version');
+  assert.match(read('portal/lib/desktop_sessions.php'), /MP_DESKTOP_MAC_COMPANION_VERSIONS = \['0\.1\.0','0\.2\.0'\]/,
+    'the portal pairs the chat-only 0.1.0 and the control-capable 0.2.0 contract versions');
 });
 
 test('the companion is chat-only: no native bridge, capture, input, shell or credential path', () => {
