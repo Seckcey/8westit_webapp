@@ -70,6 +70,20 @@ test('the hosted installer bundles the companion only when pinned, after the age
   assert.match(config, /'companion_sha256' => '',/, 'the companion is not bundled by default');
 });
 
+test('the companion starts now only when the agent\'s Westy socket exists, otherwise at the next login', () => {
+  const hosted = read('portal/lib/mac_installer.php');
+  const routine = installRoutine(hosted);
+  const socket = routine.indexOf('[ -S /var/run/com.8westit.agent/westy.sock ]');
+  const start = routine.indexOf('/bin/launchctl bootstrap "gui/${console_uid}" "$plist"');
+  assert.ok(socket > 0 && start > socket, 'the companion is started for the console user only once the broker socket exists');
+  assert.match(routine, /if \/bin\/launchctl bootstrap "gui\/\$\{console_uid\}" "\$plist" >\/dev\/null 2>&1; then COMPANION_STARTED=1; fi/,
+    'only a successful start counts as started');
+  assert.match(hosted, /if \[ "\$COMPANION_STARTED" = 1 \]; then\n\s*COMPANION_NOTE="==> Westy Companion is in the menu bar[^"\n]*"\n\s*else\n\s*COMPANION_NOTE="==> Westy Companion is installed and starts at the next login\."/,
+    'the hosted installer says the menu bar only when the companion actually started');
+  assert.match(read('agent-mac/companion/install-companion.sh'), /if \[ "\$COMPANION_STARTED" = 1 \]; then\n[^\n]*menu bar[^\n]*\n\s*else\n[^\n]*starts at the next login/,
+    'the manual installer reports the same two outcomes');
+});
+
 test('the uninstaller removes only this product\'s companion, login item and socket directory', () => {
   const uninstall = read('agent-mac/uninstall.sh');
   assert.match(uninstall, /COMPANION_APP="\/Applications\/Westy Companion\.app"/);
@@ -81,7 +95,11 @@ test('the uninstaller removes only this product\'s companion, login item and soc
 test('the app identity is a menu-bar accessory with no permission usage strings', () => {
   const info = read('agent-mac/companion/Resources/Info.plist');
   assert.match(info, /<key>CFBundleIdentifier<\/key>\s*<string>com\.8westit\.westy-companion<\/string>/);
-  assert.match(info, /<key>CFBundleShortVersionString<\/key>\s*<string>0\.1\.0<\/string>/);
+  assert.match(info, /<key>CFBundleShortVersionString<\/key>\s*<string>0\.1\.1<\/string>/);
+  assert.match(read('agent-mac/companion/build-app.sh'), /"\$version" == 0\.1\.1 /, 'the build accepts only this app version');
+  const releaseBuild = read('tools/mac-release/build-companion.sh');
+  assert.match(releaseBuild, /version="\$\(plutil -extract CFBundleShortVersionString raw "\$APP\/Contents\/Info\.plist"\)"/);
+  assert.match(releaseBuild, /"companionVersion": "\$version",/, 'the release manifest names the version actually built');
   assert.match(info, /<key>LSUIElement<\/key>\s*<true\/>/);
   assert.match(info, /<key>LSMinimumSystemVersion<\/key>\s*<string>12\.0<\/string>/);
   assert.doesNotMatch(info, /UsageDescription/, 'the companion requests no camera, microphone, screen or automation access');
@@ -89,7 +107,7 @@ test('the app identity is a menu-bar accessory with no permission usage strings'
   assert.match(contract, /companionVersion = "0\.1\.0"/);
   assert.match(read('agent-mac/westy_broker.go'), /westyCompanionVersion\s*=\s*"0\.1\.0"/);
   assert.match(read('portal/lib/desktop_sessions.php'), /MP_DESKTOP_MAC_COMPANION_VERSIONS = \['0\.1\.0'\]/,
-    'app, agent broker and portal agree on the one companion version');
+    'app contract, agent broker and portal agree on the one pairing contract version');
 });
 
 test('the companion is chat-only: no native bridge, capture, input, shell or credential path', () => {

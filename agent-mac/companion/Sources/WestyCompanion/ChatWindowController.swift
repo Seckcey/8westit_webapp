@@ -15,6 +15,8 @@ final class ChatWindowController: NSWindowController, NSWindowDelegate, WKNaviga
     private let spinner = NSProgressIndicator()
     private let retry = NSButton(title: "Try again", target: nil, action: nil)
     var onRetry: (() -> Void)?
+    /// The person brought the window to the front.
+    var onReturn: (() -> Void)?
 
     init() {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 440, height: 680),
@@ -30,7 +32,10 @@ final class ChatWindowController: NSWindowController, NSWindowDelegate, WKNaviga
 
     required init?(coder: NSCoder) { return nil }
 
-    var isVisible: Bool { window?.isVisible ?? false }
+    /// On screen with keyboard focus: the person is using the window, so macOS keeps its page running.
+    var isInFront: Bool { (window?.isVisible ?? false) && (window?.isKeyWindow ?? false) }
+
+    func windowDidBecomeKey(_ notification: Notification) { onReturn?() }
 
     func present() {
         if #available(macOS 14.0, *) { NSApp.activate() } else { NSApp.activate(ignoringOtherApps: true) }

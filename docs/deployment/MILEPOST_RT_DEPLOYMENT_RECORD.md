@@ -2,6 +2,13 @@
 
 **Produced:** 2026-07-12, Phase 1A documentation-and-test-only sprint. Baseline commit `5a468f5`.
 
+**Current runtime evidence (October 23, 2026):** the later
+[Node security release record](MILEPOST_RT_NODE_SECURITY_20261023.md) supersedes
+the historical host, source and runtime assumptions below. Read it before an
+RT rebuild: the AWS host's copied source differs from its running image.
+Node 24.22.1 is now published and technically verified; §0.7 records the actual
+cutover. Frankie customer acceptance remains **Not tested**.
+
 > ## How to read this record
 >
 > **No server was entered. No service was probed. No DNS was resolved. No container was inspected.**
@@ -141,6 +148,32 @@ lines after the cutover, so the echoed tenant claims are flowing and validating.
 | M18 | **Correction to M16 (measured 2026-08-09, later the same evening, from the portal side): "scp the changed files" left the container on a MIXED source baseline.** The five-file T-5 copy (connection/dispatch/liveStore/server/wsAuth) omitted `serviceSign.js` and `portalClient.js`, whose query-aware signing landed in `4bb1579` — a commit never shipped to this box. Measured proof: a signed probe against the running container 401s the query-aware base and accepts the path-only base (the old verifier ignores `rawQuery`), while `/healthz` (query-less, bases identical) passes. Consequence while it stands: the portal (at `9ad2561`, which signs query-aware) gets signature failures on query-carrying presence GETs and degrades to the MySQL-snapshot fallback; dispatch POSTs are unaffected. **Standing rule replacing M16's file list: always `scp` the ENTIRE `realtime/backend/src/*.js` set** (never "the changed files" — the box has no git, so nobody can compute "changed" against its true baseline), still never touching `backend/.env` or `backend/data/`, then rebuild + M15 checks. **RESOLVED 2026-08-09 ~23:51Z — full-`src/` rebuild executed (founder-authorized, assistant-run over the founder's key) and VERIFIED.** Procedure followed as corrected: `cp -a` backup (`src.bak-20260809T235010`; the stray `liveStore.js.bak` moved out of `src/`), all 11 `src/*.js` copied and **SHA-256-verified byte-identical to `main` (`b8914c0`, whose backend source equals release `9ad2561`)**, `docker compose … up -d --build`, M15 check passed (both `8westbio-lots_default` + `realtime_default` re-attached), all 4 agents reconnected within 3 s. Execution proof from the EC2 portal host: (A) a correctly query-aware-signed `/internal/presence` GET → **200** with agent data; (B) the retired path-only signature over the same query-carrying request → **401** (the fallback is really gone in production — the inversion of the pre-rebuild measurement); (C) a signature over a tampered query → **401**; the production helpers show `rt_presence([2],1)` online / `rt_presence([2],2)` offline (tenant filter intact); `/healthz` `{ok, connections:4, portal_reachable}`; zero errors in the container log and zero tenancy refusals/fatals in the portal's Apache log. `agent_ids` and `tenant_id` are now HMAC-protected end-to-end on the portal→backend leg. |
 
 ---
+
+## 0.7. AWS NODE SECURITY RELEASE — October 23, 2026 (actual runtime verified)
+
+This section supersedes the older host/rebuild/runtime instructions for the
+current deployment. Preserve §§0–0.6 as dated historical evidence.
+
+| Field | Actual current release |
+| --- | --- |
+| Host/carrier | Existing strict-known-host `app-relay` → `app-relay-aws`, AWS; `/opt/milepost/realtime/docker-compose.aws.json`, project `realtime`, image-only `milepost-rt` service |
+| Published runtime | Node 24.22.1, OpenSSL 3.5.9, `ws` 8.22.0, `better-sqlite3` 12.11.1, SQLite 3.53.2 |
+| Source/CI | Qualified raw source `75c5c69cfe768453869488d7a76b674b33b5674e`; all RT build/source/test files equal merged `d27d7ecf2d703d12568f4aa2b019baa3222ad17b` ([PR #756](https://github.com/Seckcey/8westit_webapp/pull/756)); all five exact-head PR/main checks passed |
+| Image/container | Published image `sha256:bc86b6ea7f1ec8eec22d6ad65666195a1d97bd619e877a11418ef6ea23272817`; config digest and eight layer diff IDs matched the qualified export. New container `722cdabce640710fc1893e69c56a605dc92bd4db4b8ce4f07b7f7735d9e7a5f8` started `2026-10-24T03:15:13.768591958Z` |
+| Cutover | Existing RT mutex inode `30:6`, exclusive FD 41 held for the whole window; image load/retag and existing service-only `up --no-build --pull never --no-deps --force-recreate` completed native 0, 1.2-second carrier |
+| Preserved state | All 18 service settings, Compose bytes, data bind, both `realtime_default` and `8westbio-lots_default`, and loopback port unchanged; `hbbr`, `hbbs` and `npm` container IDs/images unchanged |
+| Technical readbacks | All 13 raw Git source hashes equal; native SQLite enabled/integrity `ok`, result outbox 0; local/public HTTPS health 200/portal reachable/five connections; zero startup errors/warnings |
+| Recovery/capture | Old immutable `3c2bf0…` retained, no new pre-update backup. Verified root-private post-update archive at `/var/backups/milepost-rt-security-20261023-01a16bb1/post-update.tar.gz`; full hashes/readback in the release record |
+| Cleanup/custody | Literal own temporary DB/sidecars and upload staging removed; unlock 0/FD closed `2026-10-24T03:22:34Z`; canonical inode retained; SSH exited 0/reaped and independent lock probe 0 |
+
+**Never rebuild the stale host copied backend.** The current route loads the
+qualified Git-bound image and replaces only the existing RT service; it does not
+rotate settings, overwrite data or restart NPM/RustDesk. Follow the
+[current backend runbook](../../realtime/backend/README.md#current-production-release-aws-image-only)
+and [complete security release record](MILEPOST_RT_NODE_SECURITY_20261023.md) for
+artifact identities, normal publication/rollback commands and private capture
+evidence. No endpoint command or customer acceptance campaign was performed.
+**Frankie acceptance: Not tested.**
 
 ## 1. Field record
 

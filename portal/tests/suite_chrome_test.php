@@ -46,6 +46,8 @@ function lift_function(string $src, string $name): string
     return substr($src, $at, $i - $at + 1);
 }
 
+require_once __DIR__ . '/../lib/settings_access.php';
+
 $render = (string)file_get_contents(__DIR__ . '/../lib/render.php');
 // The lifted code resolves __DIR__ relative to THIS file, so run it from lib/ for the require of suite_apps.php.
 $lifted = str_replace("__DIR__ . '/suite_apps.php'", var_export(__DIR__ . '/../lib/suite_apps.php', true),
@@ -101,11 +103,17 @@ t('C2: the secondary line is the 8 West ID email plus the Milepost role',
 t('C3: the 8 West ID picture is rendered from id.8westit.com',
     str_contains($htmlSuite, '<img class="w365-avatar" src="https://id.8westit.com/uploads/avatars/u1-0123456789abcdef0123456789abcdef.png"'));
 t('C4: the button names the person for assistive tech', str_contains($htmlSuite, 'aria-label="Account menu for Frankie Gonzalez"'));
-t('C5: Suite settings is offered only with a suite session',
-    str_contains($htmlSuite, 'Suite settings') && !str_contains($htmlLocal, 'Suite settings'));
+t('C5: both session types have one personal settings entry',
+    substr_count($htmlSuite, 'href="https://id.8westit.com/settings.php">My settings<') === 1
+    && substr_count($htmlLocal, 'href="account.php">My Milepost preferences<') === 1
+    && !str_contains($htmlSuite, '>Suite settings<'));
 t('C6: a local login shows the Milepost account name and initials',
     str_contains($htmlLocal, '<strong>Local Person</strong>') && str_contains($htmlLocal, '<span class="w365-avatar" aria-hidden="true">LP</span>'));
-t('C7: Sign out and Settings are in the menu', str_contains($htmlSuite, 'href="logout.php">Sign out<') && str_contains($htmlSuite, 'href="account.php">Settings<'));
+t('C7: Sign out and My settings are in the menu', str_contains($htmlSuite, 'href="logout.php">Sign out<') && str_contains($htmlSuite, 'href="https://id.8westit.com/settings.php">My settings<'));
+t('C8: technicians have support workspace without MSP administration',
+    str_contains($htmlLocal, '>Technician Workspace<') && !str_contains($htmlLocal, '>MSP Admin<'));
+t('C9: administrators have both distinct workspaces',
+    str_contains($htmlSuite, '>Technician Workspace<') && str_contains($htmlSuite, '>MSP Admin<'));
 
 /* ── D. The picture never comes from anywhere but 8 West ID or this origin. ───────────────────── */
 $evil = $suite; $evil['suite_avatar'] = 'https://evil.example/x.png';

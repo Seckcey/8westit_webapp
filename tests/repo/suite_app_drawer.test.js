@@ -109,7 +109,7 @@ test('the drawer is presentation only — no execution surface, no remote assets
 });
 
 test('the waffle is always available to a signed-in user, and is wired up', () => {
-  assert.match(RENDER, /<\?php if \(\$u\): \?>\s*<div class="w365-cluster">\s*<\?php mp_app_drawer\(\); \?>\s*<\?php mp_account_menu\(\$u, !\$sensitiveResponse\); \?>/,
+  assert.match(RENDER, /<\?php if \(\$u\): \?>\s*<div class="w365-cluster">\s*<\?php mp_app_drawer\(\); \?>\s*<\?php mp_account_menu\(\$u, !\$sensitiveResponse, \$settingsContext\); \?>/,
     'the drawer must render for every signed-in user, on every page that uses the shared layout, inside the shared cluster');
   assert.match(CSS, /\.w365-waffle \{/, 'the button must be styled by the shared package');
   assert.match(CSS, /\.w365-drawer, \.w365-menu \{[\s\S]{0,400}background: var\(--w365-surface, /,
@@ -122,3 +122,20 @@ test('the waffle is always available to a signed-in user, and is wired up', () =
  * ORPHAN GUARD. Tonight a suite shipped that CI never ran (portal/tests/vuln_test.php) — the file
  * existed, passed locally, and looked covered. A suite nothing executes protects nothing.
  */
+
+// Every consumer serves the actual reviewed release, including future Windows checkouts.
+test('w365 v0.5.0 is the exact published manifest and all ten payloads', () => {
+  const crypto = require('node:crypto');
+  const base = path.join(REPO_ROOT, 'portal/public/assets/w365');
+  const hash = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
+  const bytes = fs.readFileSync(path.join(base, 'w365-manifest.json'));
+  const publishedManifest =
+    '0f1af949fe0b9cce01014bb8ac63b05af6936c858710a222c875cb8e36f61f0f';
+  assert.equal(hash(bytes), publishedManifest);
+  const manifest = JSON.parse(bytes);
+  assert.equal(manifest.version, '0.5.0');
+  assert.equal(Object.keys(manifest.files).length, 10);
+  for (const [name, info] of Object.entries(manifest.files)) assert.equal(hash(fs.readFileSync(path.join(base, name))), info.sha256, name);
+  const walk = root => fs.readdirSync(root, {withFileTypes:true}).flatMap(e => e.isDirectory() ? walk(path.join(root,e.name)) : [path.relative(base,path.join(root,e.name)).replace(/\\/g,'/')]);
+  assert.deepEqual(walk(base).sort(), [...Object.keys(manifest.files), 'w365-manifest.json'].sort());
+});

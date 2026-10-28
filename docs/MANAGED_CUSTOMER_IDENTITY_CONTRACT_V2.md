@@ -103,6 +103,43 @@ An `inactive` event must preserve identity and service history. Whether it merel
 review or also suspends sign-in still needs an explicit product decision; this contract does not perform either
 action.
 
+## Same-UUID restoration
+
+A removed identity-bound customer may return only through the supported `restore` operator. Under the
+locked permanent binding, the complete v1 history and its exact v2 mirror, it appends one `active`
+version to both destinations with the same event id, version and time, or neither. The new v2 event
+repeats the version `1` onboarding facts exactly, keeps the binding's schema (`2` with a report
+contact, `3` without), and carries the same customer UUID. Earlier events and their delivery evidence
+are unchanged; the local client row is new and starts with no keys, devices or accounts. A repeated
+confirmed restore returns the same version and event. Ordered delivery still requires every earlier
+version, including the original `inactive` one, to be delivered first.
+
+## Initial portal-only creation
+
+`create-identity --portal-only=true` and the Customers page's explicit no-contact choice create a new
+customer with null report and invitation facts and a schema `3` v2 event in the same single transaction
+as the client and v1 event. Omitting the address never selects this mode. The schema `3` wire itself is
+provider-neutral. The house provider `8west` may use it; a managed provider only while it is the current
+admitted provider and the admission artifact is installed (see
+[portal-only identity](PORTAL_ONLY_CUSTOMER_IDENTITY.md#managed-providers)). Otherwise it is refused
+before any write and keeps report-contact onboarding.
+
+## Durable admission
+
+Each outbox row carries a local `admission` marker (`created`, `restored` or NULL), and the v2 row's
+marker must equal the same-version v1 row's marker, NULL included.
+
+An admitted event is frozen at its NEW enqueue on its admitted wire (A60). Schema `4` (report contact)
+and schema `5` (no contact) are schemas `2` and `3` plus one final 13th key, `admission`, which equals
+the row's marker. The receipt id covers it as the last normalized key, after the twelve schema-2 keys.
+An unadmitted event stays schema `2` or `3` with no `admission` key, byte-identical to before. Rows
+frozen before this change are never re-encoded or enriched, and a replay returns the stored bytes. The
+insert guard refuses a schema `4`/`5` body whose `admission` is missing, non-string or different from
+the marker, and a schema `2`/`3` body that carries one. Only the canonical identity
+create and the paired restore write markers. A marker admits its own version and later ones on this
+channel's sender; it never admits an earlier version. Markers are immutable. Details:
+[admitted-business provenance](MANAGED_CUSTOMER_DIRECTORY.md#admitted-business-provenance).
+
 ## What remains before a canary
 
 Activation still needs a separately reviewed release:

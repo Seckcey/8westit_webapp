@@ -21,7 +21,7 @@ layout_header('Alerts', $user);
 <div class="alerts-page">
 <div class="page-head">
   <h2>Alerts</h2>
-  <?php if ($isAdmin): ?><a class="btn-sm btn-ghost" href="email_test.php" style="margin-left:auto">Email delivery</a><?php endif; ?>
+  <?php if (mp_settings_platform($user)): ?><a class="btn-sm btn-ghost" href="email_test.php" style="margin-left:auto">Platform mail diagnostics</a><?php endif; ?>
   <div class="seg" id="section-tabs" role="group" aria-label="Alert settings views">
     <button type="button" class="seg-btn is-on" data-section="alerts" aria-pressed="true">Alerts</button>
     <button type="button" class="seg-btn" data-section="rules" aria-pressed="false">Alert rules</button>
@@ -85,7 +85,7 @@ layout_header('Alerts', $user);
   <section class="card">
     <div class="card-head">
       <h3>Computer alert rules</h3>
-      <button class="btn-sm btn-ghost" id="rule-add">+ Add rule</button>
+      <?php if ($isAdmin): ?><button class="btn-sm btn-ghost" id="rule-add">+ Add rule</button><?php else: ?><span class="muted small">MSP administrators manage rules.</span><?php endif; ?>
     </div>
     <p class="muted small">These rules apply to enrolled computers, not SNMP network-device incidents. The most specific rule wins: <b>Global → Client → Site → Group → Device</b>.
        Any measurement you don't set here falls back to Milepost's built-in defaults, so alerting
@@ -93,6 +93,7 @@ layout_header('Alerts', $user);
        a full line like <code>MP-METRIC: custom_backup_age_hours=2</code>.</p>
     <div id="rules-list"><p class="small"><span class="mp-skel"></span> <span class="mp-skel"></span></p></div>
 
+    <?php if ($isAdmin): ?>
     <form id="rule-editor" class="rule-editor" hidden>
       <input type="hidden" id="r-policy-id" value="">
       <div class="rule-editor-row">
@@ -119,6 +120,7 @@ layout_header('Alerts', $user);
         <span class="muted small" id="rule-msg"></span>
       </div>
     </form>
+    <?php endif; ?>
   </section>
 </div>
 
@@ -385,7 +387,7 @@ layout_header('Alerts', $user);
     const wrap = $('rules-list'); wrap.textContent = '';
     const rules = data.rules || [];
     if (!rules.length) {
-      wrap.appendChild(emptyBox('🔔', 'No custom computer rules yet — Milepost’s built-in defaults are already watching every enrolled computer. Add a rule to change when you’re warned.'));
+      wrap.appendChild(emptyBox('🔔', 'No custom computer rules yet — Milepost’s built-in defaults are already watching every enrolled computer.'));
       return;
     }
     const tbl = el('table', 'grid mini');
@@ -402,8 +404,10 @@ layout_header('Alerts', $user);
       tr.appendChild(sen);
       tr.appendChild(el('td', null, rule.is_enabled ? 'On' : 'Off'));
       const act = el('td');
+      if (ADMIN) {
       act.appendChild(btn('Edit', 'btn-sm btn-ghost', () => openEditor(rule)));
       act.appendChild(btn('Delete', 'btn-sm btn-danger', () => { if (confirm('Delete this rule?')) post({ action: 'rule_delete', policy_id: rule.policy_id }).then(load); }));
+      }
       tr.appendChild(act);
       tb.appendChild(tr);
     }
@@ -640,10 +644,12 @@ layout_header('Alerts', $user);
     for (const x of $('filter-tabs').children) { x.classList.remove('is-on'); x.setAttribute('aria-pressed', 'false'); }
     b.classList.add('is-on'); b.setAttribute('aria-pressed', 'true'); state = b.dataset.status; load();
   });
+  if (ADMIN) {
   $('rule-add').addEventListener('click', () => openEditor(null));
   $('rule-cancel').addEventListener('click', () => { $('rule-editor').hidden = true; });
   $('r-scope-type').addEventListener('change', fillTargets);
   $('rule-editor').addEventListener('submit', saveRule);
+  }
   // Maintenance-window controls exist only for admins (see the $isAdmin gate in the markup).
   if (ADMIN) {
     $('mw-add').addEventListener('click', () => openWindowEditor(null));
@@ -658,7 +664,7 @@ layout_header('Alerts', $user);
   setInterval(() => {
     if (document.visibilityState !== 'visible' || document.querySelector('.alerts-page details[open]')) return;
     if (document.activeElement && document.activeElement.closest('.alerts-page button, .alerts-page a, .alerts-page input, .alerts-page select, .alerts-page textarea')) return;
-    if (!$('rule-editor').hidden || (ADMIN && !$('mw-editor').hidden)) return;
+    if (ADMIN && (!$('rule-editor').hidden || !$('mw-editor').hidden)) return;
     load();
   }, 20000);
 })();

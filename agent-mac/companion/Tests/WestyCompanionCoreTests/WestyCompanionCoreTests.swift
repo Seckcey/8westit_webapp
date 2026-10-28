@@ -176,4 +176,18 @@ final class WestyCompanionCoreTests: XCTestCase {
         XCTAssertTrue(CompanionMessage.text(for: "agent_unavailable").contains("Milepost agent"))
         XCTAssertFalse(CompanionMessage.text(for: "anything_else").isEmpty)
     }
+
+    func testReturningToTheWindowNeverLeavesAnExpiredSignInLink() {
+        let paired = Date(timeIntervalSince1970: 1_800_000_000)
+        func refresh(_ hasPairing: Bool, _ waiting: Bool, after seconds: TimeInterval) -> Bool {
+            PairingRefresh.onReturn(hasPairing: hasPairing, waitingForSignIn: waiting, pairedAt: paired,
+                                    now: paired.addingTimeInterval(seconds))
+        }
+        XCTAssertTrue(refresh(false, false, after: 0), "a lapsed pairing is replaced")
+        XCTAssertFalse(refresh(true, true, after: 120), "a live sign-in link is kept for someone part-way through signing in")
+        XCTAssertFalse(refresh(true, true, after: 314))
+        XCTAssertTrue(refresh(true, true, after: 315), "an expired sign-in link is replaced")
+        XCTAssertTrue(refresh(true, true, after: 8 * 3600))
+        XCTAssertFalse(refresh(true, false, after: 8 * 3600), "a signed-in chat keeps its pairing")
+    }
 }

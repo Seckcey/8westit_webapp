@@ -107,15 +107,20 @@ Then prepare the Mac stage from the resulting current production config so it co
 ```text
 tools/mac-release/prepare-stage.sh <bundle> <current-config.php> <final-source-commit> <new-private-stage>
 tools/mac-release/publish-stage.sh <stage> <portal-root> <private-backup-root> <deployed-sha-file> \
-  <final-source-commit>
+  <final-source-commit> /run/lock/8west-deploy.lock
 ```
 
-`publish-stage.sh` takes the shared deploy lock `/run/lock/8west-deploy.lock` itself, with the same `flock`
-as `deploy/deploy.sh`, so it never runs alongside a deploy of any app on the server.
+The publisher opens the existing canonical regular lock file read-only, checks its identity and observed
+metadata, and takes a nonblocking exclusive `flock` on descriptor 8. Production currently uses a root-owned
+`0600` file, so the release runs as root. It never creates, truncates, replaces or unlinks this file; exit
+releases the descriptor. Do not wrap the publisher in another descriptor holding the same lock.
 
 Preparation refuses a config unless `mac_agent.enabled` is already literal `true`; the helper cannot enable
-Mac delivery. It preserves the complete config array and changes only `mac_agent.sha256_amd64` and
-`mac_agent.sha256_arm64`. Publication requires the protected deployed source SHA to match the manifest,
+Mac delivery. It preserves the config text and included settings while changing `mac_agent.sha256_amd64`
+and `mac_agent.sha256_arm64`, plus the existing native Mac architecture tuples' hash, integer size and
+source commit when their version already matches the release. Versions, paths, flags, membership, keys,
+unknown fields and the opposite platform are preserved; an absent native platform stays absent.
+Publication requires the protected deployed source SHA to match the manifest,
 revalidates the current config after taking the operation lock, installs both service-readable binaries,
 and atomically replaces the config last. A config change after staging is refused before either live binary
 is replaced. The private backup contains the prior config, any prior binaries, the reviewed manifest, stage

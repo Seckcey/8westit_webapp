@@ -3,6 +3,7 @@
 set -euo pipefail
 umask 077
 export LC_ALL=C
+export GOTOOLCHAIN=local
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 ROOT="$(cd "$HERE/../.." && pwd -P)"
@@ -28,6 +29,8 @@ cd "$ROOT"
   || { echo 'linux-release: Linux agent or release-authority inputs have tracked or untracked changes' >&2; exit 1; }
 git cat-file -e "${SOURCE_COMMIT}:agent-linux/go.mod" 2>/dev/null \
   || { echo 'linux-release: source commit does not contain the Linux agent' >&2; exit 1; }
+[[ "$(go env GOVERSION)" == go1.26.10 ]] \
+  || { echo 'linux-release: Go 1.26.10 is required for the native security rebuild' >&2; exit 1; }
 
 mkdir -m 0700 -- "$OUT"
 "$ROOT/agent-linux/scripts/build.sh" all

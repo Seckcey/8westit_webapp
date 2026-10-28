@@ -202,3 +202,44 @@ test('binary streaming is architecture-whitelisted and path-contained', () => {
   assert.ok(src.includes('realpath('));
   assert.ok(src.includes('installers/mac'));
 });
+
+test('the hosted installer commits only after one agent process keeps running', () => {
+  const hosted = read(HELPER);
+  const bootstrap = hosted.indexOf('/bin/launchctl bootstrap system "$PLIST_DEST"');
+  const check = hosted.indexOf('if ! agent_stays_running; then');
+  const committed = hosted.indexOf('SUCCESS=1\n# The agent is committed.');
+  assert.ok(bootstrap > 0 && check > bootstrap && committed > check,
+    'a crash-looping agent must fail into the rollback before the install is committed');
+  assert.match(hosted, /if ! agent_stays_running; then\n[^\n]*\n\s*\/usr\/bin\/tail -n 1 "\$\{LOG_DIR\}\/agent\.log"[^\n]*\n\s*exit 1\n/,
+    'the failure shows the agent\'s last log line, then exits into the rollback trap');
+  const fn = hosted.match(/agent_stays_running\(\) \{\n[\s\S]*?\n\}\n/);
+  assert.ok(fn, 'the stay-running check must be one function');
+
+  // Run the real function against a stand-in launchctl that replays recorded `print` answers.
+  const os = require('node:os');
+  const { spawnSync } = require('node:child_process');
+  const running = (pid) => `system/com.8westit.agent = {\n\tactive count = 1\n\ttype = LaunchDaemon\n\tstate = running\n\n`
+    + `\tprogram = ${PROTECTED_AGENT_PATH}\n\tpid = ${pid}\n\tendpoints = {\n\t\tstate = active\n\t}\n}\n`;
+  const scheduled = 'system/com.8westit.agent = {\n\ttype = LaunchDaemon\n\tstate = spawn scheduled\n\n\tlast exit code = 1\n}\n';
+  const stays = (samples, failAt = -1) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mp-stays-running-'));
+    try {
+      samples.forEach((sample, i) => fs.writeFileSync(path.join(dir, `sample-${i}`), sample));
+      fs.writeFileSync(path.join(dir, 'count'), '0');
+      const stub = path.join(dir, 'launchctl');
+      fs.writeFileSync(stub, '#!/bin/bash\nd="$(dirname "$0")"; n="$(cat "$d/count")"; echo $((n + 1)) > "$d/count"\n'
+        + `[ "$n" != ${failAt} ] || exit 113\n`
+        + `if [ -f "$d/sample-$n" ]; then cat "$d/sample-$n"; else cat "$d/sample-${samples.length - 1}"; fi\n`, { mode: 0o755 });
+      const script = 'set -euo pipefail\nLABEL=com.8westit.agent\n'
+        + fn[0].split('/bin/launchctl').join(stub).split('/bin/sleep 3').join(':') + 'agent_stays_running\n';
+      return spawnSync('bash', ['-c', script], { encoding: 'utf8' }).status === 0;
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  };
+  assert.equal(stays([running(7835)]), true, 'one steady process passes');
+  assert.equal(stays([running(7835), running(7835), scheduled]), false, 'a crash that leaves "spawn scheduled" fails');
+  assert.equal(stays([running(7835), running(7835), running(8120)]), false, 'a restart with a new pid fails');
+  assert.equal(stays([running(7835)], 4), false, 'an unreadable launchd answer fails');
+  assert.equal(stays([scheduled]), false, 'an agent that never runs fails');
+});

@@ -313,6 +313,27 @@ fi
 /bin/launchctl print "system/${WATCHDOG_LABEL}" >/dev/null
 [ "$("$BIN_DEST" -version)" = "milepost-agent (macOS) ${EXPECTED_VERSION}" ] || exit 1
 [ "$("$WATCHDOG_BIN" -version)" = "milepost-agent (macOS) ${EXPECTED_VERSION}" ] || exit 1
+# A crash loop still starts: launchd restarts it with a new pid or holds it in "spawn scheduled".
+# Commit only when one agent process keeps running for about 45 seconds.
+agent_stays_running() {
+  local info state pid first="" checks=0
+  while [ "$checks" -lt 15 ]; do
+    info="$(/bin/launchctl print "system/${LABEL}" 2>/dev/null)" || return 1
+    state="$(printf '%s\n' "$info" | /usr/bin/awk -F' = ' '/^\tstate = /{print $2; exit}')"
+    pid="$(printf '%s\n' "$info" | /usr/bin/awk -F' = ' '/^\tpid = /{print $2; exit}')"
+    [ "$state" = running ] || return 1
+    case "$pid" in ''|*[!0-9]*) return 1;; esac
+    [ -z "$first" ] || [ "$pid" = "$first" ] || return 1
+    first="$pid"; checks=$((checks + 1))
+    /bin/sleep 3
+  done
+}
+echo "==> Checking that the agent stays running"
+if ! agent_stays_running; then
+  echo "The Milepost agent did not stay running. Its last log line:" >&2
+  /usr/bin/tail -n 1 "${LOG_DIR}/agent.log" 2>/dev/null | /usr/bin/cut -c1-300 >&2 || true
+  exit 1
+fi
 rm -f "$LEGACY_BIN"
 SUCCESS=1
 # The agent is committed. Westy Companion is optional and can never roll the agent back.
@@ -370,14 +391,16 @@ install_westy_companion() {
 </plist>
 PLIST
   install -o root -g wheel -m 0644 "$work/westy-companion.plist" "$plist" || return 1
-  # Start it now for the person at the console; every other user gets it at their next login.
+  # Start it now for the person at the console only once the agent's Westy socket exists, so it
+  # can connect; otherwise it starts at the next login, as it does for every other user.
+  COMPANION_STARTED=0
   console_uid="$(/usr/bin/stat -f '%u' /dev/console 2>/dev/null || true)"
   case "$console_uid" in
     ''|*[!0-9]*) ;;
     *)
-      if [ "$console_uid" -ge 501 ]; then
+      if [ "$console_uid" -ge 501 ] && [ -S /var/run/com.8westit.agent/westy.sock ]; then
         /bin/launchctl bootout "gui/${console_uid}/${label}" >/dev/null 2>&1 || true
-        /bin/launchctl bootstrap "gui/${console_uid}" "$plist" >/dev/null 2>&1 || true
+        if /bin/launchctl bootstrap "gui/${console_uid}" "$plist" >/dev/null 2>&1; then COMPANION_STARTED=1; fi
       fi
       ;;
   esac
@@ -385,11 +408,16 @@ PLIST
 }
 #WESTY-COMPANION-INSTALL-END
 COMPANION_NOTE=""
+COMPANION_STARTED=0
 if [ -n "$EXPECTED_COMPANION_SHA" ]; then
   echo "==> Installing Westy Companion"
   if ticket_curl -fsSL "${BASE}/mac-install.php?companion=1" -o "$TMP/westy-companion.zip" \
     && install_westy_companion "$TMP/westy-companion.zip" "$EXPECTED_COMPANION_SHA" "$TMP"; then
-    COMPANION_NOTE="==> Westy Companion is in the menu bar (it also starts at each login)."
+    if [ "$COMPANION_STARTED" = 1 ]; then
+      COMPANION_NOTE="==> Westy Companion is in the menu bar (it also starts at each login)."
+    else
+      COMPANION_NOTE="==> Westy Companion is installed and starts at the next login."
+    fi
   else
     COMPANION_NOTE="Westy Companion was not installed. The agent is unaffected; contact 8 West IT."
   fi

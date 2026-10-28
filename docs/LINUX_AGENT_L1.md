@@ -144,10 +144,13 @@ tools/linux-release/prepare-stage.sh \
 The stage is mode `0700` and contains a production-config copy, so it must stay outside any served or shared
 directory. If `linux_agent` is absent, the renderer creates the exact enabled block. If the block is present,
 its switch must be a literal boolean: `false` becomes enabled for the first release, while `true` stays
-enabled for a future source-bound package upgrade. Malformed present values refuse. The renderer changes only
-`linux_agent.enabled`, `package_version`, and the two SHA-256 pins, preserves every other config value
-(including unknown future Linux keys), and emits no secret values. `validate-stage.sh` rechecks that semantic
-transition and the packages before publication.
+enabled for a future source-bound package upgrade. Malformed present values refuse. The renderer updates
+`linux_agent.enabled`, `package_version`, `source_commit` and the two SHA-256 pins. For an already published
+native Linux platform at the same agent/package version, it also updates each architecture's native
+`sha256`, integer `size_bytes` and `source_commit` in that same config candidate. Versions, artifact paths,
+scope, keys, unknown fields and the opposite platform stay unchanged; an absent native platform stays absent.
+Literal token edits preserve comments and included settings without freezing them. The renderer emits no
+secret values. `validate-stage.sh` rechecks the complete expected transition and packages before publication.
 
 Publish that stage in the same deployment session:
 
@@ -157,15 +160,18 @@ tools/linux-release/publish-stage.sh \
   /absolute/portal-root \
   /absolute/private-backup-root \
   /absolute/deploy-state/current-sha \
-  "$REVIEWED_COMMIT"
+  "$REVIEWED_COMMIT" \
+  /run/lock/8west-deploy.lock
 ```
-
-It takes the shared deploy lock `/run/lock/8west-deploy.lock` itself, with the same `flock` as
-`deploy/deploy.sh`, so it never runs alongside a deploy of any app on the server.
 
 Resolve the portal, backup, deployed-SHA, and shared operation-lock paths from the active production receiver
 configuration; never guess them from a historical checkout. The backup and stage must be outside the portal
-root. Publication refuses broad, relative, linked, missing, stale-config, or source-mismatched targets. It
+root. The production mutex is the existing root-owned regular file `/run/lock/8west-deploy.lock`, mode `0600`.
+Run the publisher as an identity that can read it; the publisher itself opens it read-only and takes a
+nonblocking exclusive `flock` on descriptor 8. It verifies the opened object's device, inode and observed
+metadata and retains the file on success, failure and process exit. It never creates, truncates or unlinks
+the mutex. Do not pre-lock a second descriptor around the publisher; it would contend with its own lock.
+Publication refuses broad, relative, linked, missing, stale-config, or source-mismatched targets. It
 validates before locking, acquires the shared production-operation lock, then revalidates the live config and
 deployed SHA both after the lock and immediately before live renames. It takes a private rollback copy, makes
 the non-public installer path service-traversable (`0755`) with world-readable packages, moves both packages

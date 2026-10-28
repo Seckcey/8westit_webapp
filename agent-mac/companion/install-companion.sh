@@ -85,14 +85,16 @@ install_westy_companion() {
 </plist>
 PLIST
   install -o root -g wheel -m 0644 "$work/westy-companion.plist" "$plist" || return 1
-  # Start it now for the person at the console; every other user gets it at their next login.
+  # Start it now for the person at the console only once the agent's Westy socket exists, so it
+  # can connect; otherwise it starts at the next login, as it does for every other user.
+  COMPANION_STARTED=0
   console_uid="$(/usr/bin/stat -f '%u' /dev/console 2>/dev/null || true)"
   case "$console_uid" in
     ''|*[!0-9]*) ;;
     *)
-      if [ "$console_uid" -ge 501 ]; then
+      if [ "$console_uid" -ge 501 ] && [ -S /var/run/com.8westit.agent/westy.sock ]; then
         /bin/launchctl bootout "gui/${console_uid}/${label}" >/dev/null 2>&1 || true
-        /bin/launchctl bootstrap "gui/${console_uid}" "$plist" >/dev/null 2>&1 || true
+        if /bin/launchctl bootstrap "gui/${console_uid}" "$plist" >/dev/null 2>&1; then COMPANION_STARTED=1; fi
       fi
       ;;
   esac
@@ -100,8 +102,13 @@ PLIST
 }
 #WESTY-COMPANION-INSTALL-END
 
+COMPANION_STARTED=0
 if install_westy_companion "$ZIP" "$SHA" "$TMP"; then
-  echo "==> Westy Companion is installed and starts at each login."
+  if [ "$COMPANION_STARTED" = 1 ]; then
+    echo "==> Westy Companion is in the menu bar and starts at each login."
+  else
+    echo "==> Westy Companion is installed and starts at the next login."
+  fi
 else
   echo "Westy Companion was not installed." >&2
   exit 1

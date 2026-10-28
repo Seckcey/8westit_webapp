@@ -435,6 +435,25 @@ return [
         'timeout_seconds'   => 12,
     ],
 
+    // --- Shared client directory: approved legacy businesses (roster only) ---
+    // DEFAULT EMPTY. The suite-client-directory-v1 roster lists a bound customer only when it is an
+    // approved legacy business pinned here, or when its own lineage carries a genuine created/restored
+    // admission marker. The dispatch `customer_ids` above are delivery routing, never roster membership.
+    // Each entry is exactly: tenant_id (the MP tenant id), provider_tenant_slug, issuer_suite_tenant_id
+    // (the validated 8 West ID issuer), customer_id, identity_tenant_slug (the permanent binding),
+    // initial_event_id, initial_payload_sha256 and initial_identity_payload_sha256 (SHA-256 of the
+    // ORIGINAL stored v1 payload_json bytes on the Safeharbor and ID channels, never re-encoded JSON).
+    // A malformed, duplicate or conflicting entry makes every directory unavailable; an entry whose
+    // binding, birth event, digest, slug or issuer does not match makes its provider's whole directory
+    // unavailable. The real entries are read back and installed only through the protected owner
+    // window; never type them in by hand.
+    'managed_customer_directory' => [
+        'legacy_admissions' => [
+            'contract' => 'milepost-legacy-business-admissions-v1',
+            'entries'  => [],
+        ],
+    ],
+
     // --- Westy provider failure reporting (Milepost -> Safeharbor) ---
     // FAILURE-ONLY and DEFAULT OFF. A failed or empty Westy provider response is frozen into its own
     // westy_failure_outbox; the browser request never waits for Safeharbor. Successful/recovered calls

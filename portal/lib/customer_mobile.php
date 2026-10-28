@@ -113,15 +113,14 @@ function mp_mobile_handle(PDO $pdo, array $config, array $request, ?callable $tr
             $plan = mp_mobile_plan($request['input']['platform'], $request['input']['ownership']);
             $plan['state'] = 'administrator_setup_required';
             $plan['account_domain'] = null;
-            if ($plan['platform'] !== 'android') {
-                $binding=mp_intune_binding($scope,cfg('intune_management',[]));
-                $review=$binding===null?null:mp_intune_enrollment_review($binding,$plan['method'],time());
-                if($review!==null){
-                    try{
-                        mp_intune_devices($binding,dirname(APP_ROOT),$transport);
-                        $plan['state']='ready_for_device_consent';$plan['account_domain']=$review['account_domain'];
-                    }catch(IntuneUnavailable){/* Prerequisite evidence alone does not prove current provider access. */}
-                }
+            // Every platform, Android included, enrolls through the customer's Intune tenant.
+            $binding=mp_intune_binding($scope,cfg('intune_management',[]));
+            $review=$binding===null?null:mp_intune_enrollment_review($binding,$plan['method'],time());
+            if($review!==null){
+                try{
+                    mp_intune_devices($binding,dirname(APP_ROOT),$transport);
+                    $plan['state']='ready_for_device_consent';$plan['account_domain']=$review['account_domain'];
+                }catch(IntuneUnavailable){/* Prerequisite evidence alone does not prove current provider access. */}
             }
             // Readiness requires separately reviewed license/APNs/profile/domain evidence and live Graph access.
             // The device must still enroll through Intune; no inventory row is fabricated here.

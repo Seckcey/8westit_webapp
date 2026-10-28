@@ -3,6 +3,7 @@
 set -euo pipefail
 umask 077
 export LC_ALL=C
+export GOTOOLCHAIN=local
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 ROOT="$(cd "$HERE/../.." && pwd -P)"
@@ -31,6 +32,8 @@ grep -Eq '^const agentVersion = "0\.6\.0"$' agent-mac/main.go \
 for command in go php sha256sum stat; do
   command -v "$command" >/dev/null 2>&1 || { echo "mac-release: $command is required" >&2; exit 1; }
 done
+[[ "$(go env GOVERSION)" == go1.26.10 ]] \
+  || { echo 'mac-release: Go 1.26.10 is required for the native security rebuild' >&2; exit 1; }
 
 mkdir -m 0700 -- "$OUT"
 for arch in amd64 arm64; do
@@ -43,6 +46,8 @@ for arch in amd64 arm64; do
   chmod 0755 "$target"
   metadata="$(go version -m "$target")" \
     || { echo "mac-release: cannot read $arch Go build metadata" >&2; exit 1; }
+  [[ "$(awk 'NR == 1 {print $NF}' <<<"$metadata")" == go1.26.10 ]] \
+    || { echo "mac-release: $arch binary does not embed Go 1.26.10" >&2; exit 1; }
   grep -Fq $'\tpath\tgithub.com/8westventures/milepost-agent-mac' <<<"$metadata" \
     || { echo "mac-release: $arch module path mismatch" >&2; exit 1; }
   grep -Fq $'\tbuild\tGOOS=darwin' <<<"$metadata" \

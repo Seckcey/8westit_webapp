@@ -13,6 +13,10 @@ require_once __DIR__ . '/managed_customer.php';
 
 const MP_MANAGED_CUSTOMER_IDENTITY_V2_SCHEMA_VERSION = 2;
 const MP_MANAGED_CUSTOMER_IDENTITY_PORTAL_SCHEMA_VERSION = 3;
+// A60: the admitted ID wires are ID2 (contact) and ID3 (portal-only) plus `admission` appended
+// thirteenth, minted only at a new canonical admitted birth or same-UUID restore.
+const MP_MANAGED_CUSTOMER_IDENTITY_ADMITTED_CONTACT_SCHEMA_VERSION = 4;
+const MP_MANAGED_CUSTOMER_IDENTITY_ADMITTED_PORTAL_SCHEMA_VERSION = 5;
 const MP_MANAGED_CUSTOMER_IDENTITY_V2_PROVIDER_TENANT_SLUG = '8west';
 const MP_MANAGED_CUSTOMER_IDENTITY_V2_OWNER_ROLE = 'client_owner';
 const MP_MANAGED_CUSTOMER_IDENTITY_V2_MASTER_CUSTOMER_ID = '4ebaeefa-b101-47f8-ac76-e49ab309d272';
@@ -83,12 +87,20 @@ function mp_managed_customer_identity_v2_occurred_at_valid(string $value, ?int $
         && $date->getTimestamp() <= ($now ?? time()) + MP_MANAGED_CUSTOMER_IDENTITY_V2_FUTURE_TOLERANCE_SECONDS;
 }
 
+/** Whether a schema number is one of the admitted ID wires (4 contact, 5 portal-only). */
+function mp_managed_customer_identity_v2_schema_admitted(mixed $schemaVersion): bool
+{
+    return $schemaVersion === MP_MANAGED_CUSTOMER_IDENTITY_ADMITTED_CONTACT_SCHEMA_VERSION
+        || $schemaVersion === MP_MANAGED_CUSTOMER_IDENTITY_ADMITTED_PORTAL_SCHEMA_VERSION;
+}
+
 /**
  * Build the exact v2 ID projection.
  *
  * `owner_invite_email` stays null unless the caller supplies it explicitly; it is never copied from
  * `weekly_report_email`. `owner_role` is not a caller argument because this contract permits only
- * the customer-side `client_owner` role.
+ * the customer-side `client_owner` role. With no $admission the bytes are the unchanged ID2/ID3
+ * object; with one they are ID4/ID5, the same twelve keys and `admission` appended thirteenth.
  *
  * @return array{
  *   schema_version:int,provider_tenant_slug:string,customer_id:string,source_version:int,
@@ -106,7 +118,8 @@ function mp_managed_customer_identity_v2_payload(
     ?string $ownerInviteEmail,
     string $eventId,
     ?int $occurredAt = null,
-    string $providerTenantSlug = MP_MANAGED_CUSTOMER_IDENTITY_V2_PROVIDER_TENANT_SLUG
+    string $providerTenantSlug = MP_MANAGED_CUSTOMER_IDENTITY_V2_PROVIDER_TENANT_SLUG,
+    ?string $admission = null
 ): array {
     $now = time();
     // Null is the explicit portal-only contract. Existing v2 bytes stay identical.
@@ -116,12 +129,15 @@ function mp_managed_customer_identity_v2_payload(
         ? null
         : mp_managed_customer_identity_v2_email($ownerInviteEmail);
     if ($weeklyReportEmail === '' || ($ownerInviteEmail !== null && $normalizedOwnerInviteEmail === null)
-        || ($portalOnly && ($ownerInviteEmail !== null || $providerTenantSlug !== '8west'))) {
+        || ($portalOnly && $ownerInviteEmail !== null)) {
         throw new InvalidArgumentException('invalid managed customer identity email');
     }
 
     $payload = [
-        'schema_version' => $portalOnly ? MP_MANAGED_CUSTOMER_IDENTITY_PORTAL_SCHEMA_VERSION : MP_MANAGED_CUSTOMER_IDENTITY_V2_SCHEMA_VERSION,
+        'schema_version' => $admission === null
+            ? ($portalOnly ? MP_MANAGED_CUSTOMER_IDENTITY_PORTAL_SCHEMA_VERSION : MP_MANAGED_CUSTOMER_IDENTITY_V2_SCHEMA_VERSION)
+            : ($portalOnly ? MP_MANAGED_CUSTOMER_IDENTITY_ADMITTED_PORTAL_SCHEMA_VERSION
+                : MP_MANAGED_CUSTOMER_IDENTITY_ADMITTED_CONTACT_SCHEMA_VERSION),
         'provider_tenant_slug' => $providerTenantSlug,
         'customer_id' => $customerId,
         'source_version' => $sourceVersion,
@@ -133,23 +149,33 @@ function mp_managed_customer_identity_v2_payload(
         'owner_role' => MP_MANAGED_CUSTOMER_IDENTITY_V2_OWNER_ROLE,
         'event_id' => $eventId,
         'occurred_at' => gmdate('Y-m-d\TH:i:s\Z', $occurredAt ?? $now),
-    ];
+    ] + ($admission === null ? [] : ['admission' => $admission]);
     if (!mp_managed_customer_identity_v2_payload_valid($payload, $now)) {
         throw new InvalidArgumentException('invalid managed customer identity event');
     }
     return $payload;
 }
 
-/** Exact, strictly typed validator for a frozen v2 ID projection. */
+/** Exact, strictly typed validator for a frozen ID2/ID3 (or admitted ID4/ID5) projection. */
 function mp_managed_customer_identity_v2_payload_valid(array $event, ?int $now = null): bool
 {
-    $portalOnly = ($event['schema_version'] ?? null) === MP_MANAGED_CUSTOMER_IDENTITY_PORTAL_SCHEMA_VERSION;
+    $schemaVersion = $event['schema_version'] ?? null;
+    $admitted = mp_managed_customer_identity_v2_schema_admitted($schemaVersion);
+    $portalOnly = $schemaVersion === MP_MANAGED_CUSTOMER_IDENTITY_PORTAL_SCHEMA_VERSION
+        || $schemaVersion === MP_MANAGED_CUSTOMER_IDENTITY_ADMITTED_PORTAL_SCHEMA_VERSION;
     $keys = array_keys($event);
-    $expectedKeys = MP_MANAGED_CUSTOMER_IDENTITY_V2_KEYS;
+    $expectedKeys = [...MP_MANAGED_CUSTOMER_IDENTITY_V2_KEYS, ...($admitted ? ['admission'] : [])];
     sort($keys, SORT_STRING);
     sort($expectedKeys, SORT_STRING);
     if ($keys !== $expectedKeys
-        || !in_array($event['schema_version'] ?? null, [MP_MANAGED_CUSTOMER_IDENTITY_V2_SCHEMA_VERSION, MP_MANAGED_CUSTOMER_IDENTITY_PORTAL_SCHEMA_VERSION], true)
+        || !in_array($schemaVersion, [
+            MP_MANAGED_CUSTOMER_IDENTITY_V2_SCHEMA_VERSION, MP_MANAGED_CUSTOMER_IDENTITY_PORTAL_SCHEMA_VERSION,
+            MP_MANAGED_CUSTOMER_IDENTITY_ADMITTED_CONTACT_SCHEMA_VERSION,
+            MP_MANAGED_CUSTOMER_IDENTITY_ADMITTED_PORTAL_SCHEMA_VERSION,
+        ], true)
+        || ($admitted && (!is_string($event['admission'] ?? null)
+            || !is_string($event['status'] ?? null) || !is_int($event['source_version'] ?? null)
+            || !mp_managed_customer_admission_shape_valid($event['admission'], $event['source_version'], $event['status'])))
         || !is_string($event['provider_tenant_slug'] ?? null)
         || !is_string($event['customer_id'] ?? null)
         || !is_int($event['source_version'] ?? null)
@@ -157,7 +183,7 @@ function mp_managed_customer_identity_v2_payload_valid(array $event, ?int $now =
         || !is_string($event['status'] ?? null)
         || !is_string($event['identity_tenant_slug'] ?? null)
         || ($portalOnly
-            ? ($event['weekly_report_email'] !== null || $event['owner_invite_email'] !== null || $event['provider_tenant_slug'] !== '8west')
+            ? ($event['weekly_report_email'] !== null || $event['owner_invite_email'] !== null)
             : !is_string($event['weekly_report_email'] ?? null))
         || !(is_string($event['owner_invite_email'] ?? null) || ($event['owner_invite_email'] ?? null) === null)
         || ($event['owner_role'] ?? null) !== MP_MANAGED_CUSTOMER_IDENTITY_V2_OWNER_ROLE

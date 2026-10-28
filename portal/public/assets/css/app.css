@@ -544,7 +544,7 @@ html[data-theme="dark"] .mp-skel::after{background:linear-gradient(90deg,transpa
    never fights .ws-tab / .nav-toggle, which keep their own dedicated outline-based focus rings. */
 a:not(.ws-tab):not(.nav-toggle):focus-visible,
 button:not(.ws-tab):not(.nav-toggle):focus-visible,
-[tabindex]:not(.ws-tab):not(.nav-toggle):focus-visible{outline:0;box-shadow:0 0 0 4px rgba(31,143,214,.18)}
+[tabindex]:not(.ws-tab):not(.nav-toggle):focus-visible{outline:2px solid var(--blue);outline-offset:3px;box-shadow:0 0 0 4px rgba(31,143,214,.18)}
 
 /* stat-card values that are links (e.g. the open-alerts card) keep the ink color, not link blue */
 .mp-stat-val a{color:inherit}
@@ -848,9 +848,28 @@ html[data-motion="reduce"] *,html[data-motion="reduce"] *::before,html[data-moti
 /* Phase 6.3 — Westy Remote Diagnostics session UI (spec docs/PHASE_6_3_WESTY_DIAGNOSTICS.md §4).
  * The yolo label is red BY SPEC (§3): it must never be softened into a neutral style. */
 .westy-perm-yolo{color:var(--red);font-weight:700}
-.westy-perm-choice{display:block;margin:10px 0;padding:10px 12px;border:1px solid var(--line);border-radius:var(--r-sm)}
-.westy-perm-choice input{margin-right:8px}
-.westy-perm-choice .muted{display:block;margin:2px 0 0 24px}
+.settings-layout{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:20px;align-items:start}
+.settings-layout>.card{margin:0;min-width:0}
+.settings-section{overflow-wrap:anywhere}
+.settings-section .table-scroll{max-width:100%;overflow:auto}
+.settings-section .table-scroll .grid{display:table;min-width:1000px}
+.settings-links{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:10px}
+.settings-links .btn-ghost{display:flex;flex-direction:column;justify-content:center;align-items:flex-start;text-align:left}
+.settings-link-hint{display:block;font-size:.85rem;font-weight:400;color:var(--slate);margin-top:4px}
+.settings-actions{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:16px 0}
+.settings-actions:last-child{margin-bottom:0}
+.settings-options{border:0;padding:0;margin:16px 0;min-width:0}
+.settings-options legend{font-weight:600;margin-bottom:6px}
+.westy-perm-choice{display:flex;align-items:flex-start;position:relative;margin:10px 0;border-radius:var(--r-sm);cursor:pointer}
+.westy-perm-choice input{position:absolute;left:14px;top:17px;margin:0;z-index:1}
+.settings-option-body{display:block;width:100%;padding:14px 14px 14px 42px;border:1px solid var(--line);border-radius:var(--r-sm)}
+.westy-perm-choice .muted{display:block;margin:5px 0 0}
+.settings-selected{display:none;font-size:.8rem;margin-left:8px;font-weight:600;color:var(--blue)}
+.westy-perm-choice input:checked~.settings-option-body{border-color:var(--blue);background:var(--surface-2);box-shadow:inset 3px 0 0 var(--blue)}
+.westy-perm-choice input:checked~.settings-option-body .settings-selected{display:inline}
+.westy-perm-choice:focus-within{outline:3px solid var(--blue);outline-offset:3px}
+.settings-check{padding:14px;border:1px solid var(--line);border-radius:var(--r-sm);cursor:pointer}
+.settings-check input:checked+span strong{color:var(--blue)}
 .westy-yolo-banner{background:var(--alert-bg);border:1px solid var(--alert-border);color:var(--alert-text);
   padding:.8rem 1.1rem;border-radius:var(--r-sm);margin:14px 0;font-weight:600}
 .wd-session-tools{display:flex;align-items:flex-end;gap:14px;flex-wrap:wrap}

@@ -20,6 +20,7 @@ managed by 8 West IT. Closed source, all rights reserved.
 | What is live and what is next | [Product roadmap](docs/MILEPOST_PRODUCT_ROADMAP.md) |
 | Ship a portal update | [deploy/README.md](deploy/README.md): `bash deploy/deploy.sh` |
 | Rules for anyone changing the code | [CLAUDE.md](CLAUDE.md) |
+| Personal settings, MSP administration and client company access | [Settings and access](docs/settings-access.md) |
 | Bitdefender setup, roles and installs | [Bitdefender operations](docs/BITDEFENDER_OPERATIONS.md) |
 | Customer access and workspace | [Customer access](docs/customer-subject-access.md), [customer workspace](docs/customer-workspace.md) |
 | Agent updates and per-device holds | [Agent automatic updates](docs/AGENT_AUTOMATIC_UPDATES.md) |

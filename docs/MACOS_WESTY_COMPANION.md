@@ -1,10 +1,19 @@
 # Westy Companion for Mac 0.1
 
-**Status (2026-10-18): merged to `main` as `43b502d`
-([PR #728](https://github.com/Seckcey/8westit_webapp/pull/728)); CI's native macOS job builds the
-universal app and runs its tests. Not signed, notarized, released, deployed, or used on a physical
-Mac.** Bundling is off until a reviewed zip
-is published through the protected Mac release tools; no Mac receives the companion before then.
+**Status (2026-10-20): published and bundled with the hosted Mac installer.** The code merged to `main`
+as `43b502d` ([PR #728](https://github.com/Seckcey/8westit_webapp/pull/728)). On 2026-10-20 at
+02:45:47 UTC the protected Mac release tools published companion 0.1.0, built from `8374880`, ad-hoc
+signed (`teamIdentifier: "ad-hoc"`, not Developer ID signed or notarized), together with agent 0.6.0
+from the same commit. `installers/mac/westy-companion.zip` (1,474,408 bytes) matches the pin
+`mac_agent.companion_sha256 = 40db8fb96fb64da4ca7c78bd0d8c2cd1c040bd50a41d95e45dd17c295d969d00`, and
+the release receipt and the replaced files are in
+`deploy-state/backups/mac-agent-20261020T024547Z-8374880…`. New installs and reinstalls through the
+hosted installer now get the companion. Agent self-updates do not: they replace only the agent binary,
+so a Mac that self-updated to 0.6.0 gets the companion only from a reinstall.
+
+First physical Mac: SCOTT's MacBook Pro (Apple Silicon, agent 0.6.0 from the hosted installer). On
+2026-10-20 its `/Applications/Westy Companion.app` was identical, file for file, to the published zip,
+and the companion was running in two users' login sessions, each connected to the agent's socket.
 
 Westy Companion for Mac is a menu-bar app installed with the Milepost agent. Version 0.1 does two
 things: **chat with Westy** (the Safeharbor workspace for this Mac) and **remote support setup**
@@ -52,6 +61,14 @@ downloads, camera or microphone, no subframe or script-opened navigation. A link
 another site, including 8 West ID sign-in, opens in their default browser. The Safeharbor session is kept
 in the app's own website data so the person stays signed in between launches.
 
+macOS suspends the page while the window is in the background, so Safeharbor's 30-minute sign-in stops
+renewing, and the "Continue in your browser" link a sign-in page creates when it loads is honoured for
+only five minutes. From 0.1.1 the companion pairs and reloads automatically only while the window is in
+front (on screen with keyboard focus). When the person opens the window or brings it to the front, a
+lapsed pairing, or a page still waiting for sign-in whose link is more than five minutes old, is
+replaced, so the page they see always carries a live link. A link up to five minutes old is kept, so
+someone part-way through signing in is not interrupted.
+
 ## Build, sign and bundle
 
 1. **Unsigned build (any Mac with Xcode tools):** `agent-mac/companion/build-app.sh <new-dir>` builds a
@@ -83,7 +100,6 @@ bundle ID matches, and removes the socket directory.
 
 ## Not done yet
 
-- A first build and protected publication, and a first install on a physical Mac. Approved for all
-  clients by Frankie on 2026-10-18.
+- Getting the companion onto Macs that self-updated to 0.6.0 (they need a hosted-installer reinstall).
 - Verifying on real macOS 12-15 that the socket identity check, sign-in handoff and presence behave as
   the tests expect.

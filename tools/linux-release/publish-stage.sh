@@ -10,11 +10,10 @@ PORTAL_ROOT="${2:-}"
 BACKUP_ROOT="${3:-}"
 DEPLOYED_SHA_FILE="${4:-}"
 SOURCE_COMMIT="${5:-}"
-# The shared deploy lock that deploy/deploy.sh holds; only the tests point it elsewhere.
-OPERATION_LOCK="${6:-/run/lock/8west-deploy.lock}"
+OPERATION_LOCK="${6:-}"
 [[ -n "$STAGE" && -n "$PORTAL_ROOT" && -n "$BACKUP_ROOT" && -n "$DEPLOYED_SHA_FILE" \
-    && -n "$SOURCE_COMMIT" ]] || {
-  echo 'usage: publish-stage.sh <stage-dir> <portal-root> <backup-root> <deployed-sha-file> <source-commit> [<shared-lock-file>]' >&2
+    && -n "$SOURCE_COMMIT" && -n "$OPERATION_LOCK" ]] || {
+  echo 'usage: publish-stage.sh <stage-dir> <portal-root> <backup-root> <deployed-sha-file> <source-commit> <shared-operation-lock>' >&2
   exit 2
 }
 for command in chown flock install mv php readlink sha256sum stat; do
@@ -56,17 +55,23 @@ lock="$OPERATION_LOCK"
 lock_parent="$(dirname -- "$lock")"
 [[ -d "$lock_parent" && ! -L "$lock_parent" && "$(readlink -f -- "$lock_parent")" == "$lock_parent" ]] \
   || { echo 'linux-release: shared operation-lock parent is missing or linked' >&2; exit 1; }
-[[ ! -L "$lock" && ( ! -e "$lock" || -f "$lock" ) ]] \
-  || { echo 'linux-release: shared production operation lock is unsafe' >&2; exit 1; }
-# Exactly as deploy/deploy.sh: one deploy or release at a time on the whole host. The kernel drops
-# the lock when this script exits, however it exits.
-exec 8> "$lock"
-flock -n 8 || { echo 'linux-release: a deploy or another production operation is running; try again in a minute' >&2; exit 1; }
+[[ -f "$lock" && ! -L "$lock" && "$(readlink -f -- "$lock")" == "$lock" ]] \
+  || { echo 'linux-release: existing shared operation-lock file is missing or linked' >&2; exit 1; }
+lock_identity="$(stat -Lc '%d:%i:%u:%g:%a:%h' -- "$lock")"
+# Open the existing canonical object without creating, truncating, replacing or unlinking it.
+exec 8< "$lock"
+[[ "$(stat -Lc '%d:%i:%u:%g:%a:%h' -- /proc/$$/fd/8)" == "$lock_identity" ]] \
+  || { echo 'linux-release: shared operation-lock object changed while opening' >&2; exit 1; }
+flock -n 8 || { echo 'linux-release: another production operation is active' >&2; exit 1; }
+[[ ! -L "$lock" && "$(stat -Lc '%d:%i:%u:%g:%a:%h' -- "$lock")" == "$lock_identity" ]] \
+  || { echo 'linux-release: shared operation-lock object changed while acquiring' >&2; exit 1; }
 tmp_amd64="$PORTAL_ROOT/installers/linux/.milepost-agent-amd64.deb.$$"
 tmp_arm64="$PORTAL_ROOT/installers/linux/.milepost-agent-arm64.deb.$$"
 tmp_config="$PORTAL_ROOT/config/.config.php.linux-release.$$"
 cleanup() {
   rm -f -- "$tmp_amd64" "$tmp_arm64" "$tmp_config" 2>/dev/null || true
+  flock -u 8
+  exec 8<&-
 }
 trap cleanup EXIT
 trap 'exit 129' HUP

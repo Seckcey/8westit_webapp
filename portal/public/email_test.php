@@ -19,6 +19,11 @@ require_once __DIR__ . '/../lib/mailer.php';
 
 enforce_https();
 $user = require_admin();
+require_once __DIR__ . '/../lib/settings_access.php';
+if (!mp_settings_platform($user)) {
+    http_response_code(403);
+    exit('Platform mail diagnostics are available only to the house platform administrator.');
+}
 $csrf = csrf_token();
 $flash = $_SESSION['mp_flash'] ?? null; unset($_SESSION['mp_flash']);
 

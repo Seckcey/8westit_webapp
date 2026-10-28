@@ -9,17 +9,18 @@ function mp_mobile_plan(string $platform, string $ownership): array
     }
     $personal = $ownership === 'personal';
     if ($platform === 'android') {
+        // Android enrolls into the customer's Intune tenant through managed Google Play, like Apple devices.
         $method = $personal ? 'android_work_profile' : 'android_fully_managed';
         $steps = $personal
-            ? ['Ask your business administrator to approve a work-profile policy and a short-lived enrollment code.',
-                'On this Android phone, install Google Android Device Policy and follow the work-profile enrollment instructions.',
-                'Review the management notice before accepting. Return here after the phone reports to Google.']
-            : ['Have your business administrator confirm this is a company-owned phone and approve its enrollment policy.',
-                'Fully managed enrollment normally starts during new-device setup. Contact support before resetting an existing phone.',
-                'Use the approved Android enrollment code during setup, then return here after the phone reports to Google.'];
+            ? ['Your administrator must connect Intune to managed Google Play and allow personally owned work-profile enrollment for your account.',
+                'On this Android phone, install Microsoft Intune Company Portal from Google Play and sign in with your work account.',
+                'Follow the prompts to set up the work profile. Review the management notice before accepting, then return here after Intune reports the phone.']
+            : ['Have your administrator confirm this is a company-owned device and prepare its Intune enrollment profile.',
+                'Company enrollment starts during new-device setup, usually by scanning the enrollment QR code from your administrator. Contact support before resetting a device already in use.',
+                'Complete the organization setup steps on the device, then return here after Intune reports it.'];
         $privacy = $personal
             ? 'Management applies to the work profile. Personal apps and personal data stay separate.'
-            : 'The organization manages the whole device, including work apps and device-wide restrictions.';
+            : 'The organization manages company-owned devices, including work apps and device-wide restrictions. Review your organization policy before enrolling.';
         $offboard = $personal
             ? 'Removing the work profile removes work apps and work data. Ask support before removing anything you need to keep.'
             : 'Company-device offboarding can erase the phone. Support must confirm the exact device and obtain explicit approval first.';

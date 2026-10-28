@@ -155,16 +155,28 @@ function pinned_config(array $base, array $manifest, ?array $companion = null): 
     $result['mac_agent']['sha256_amd64'] = $artifacts['amd64']['sha256'];
     $result['mac_agent']['sha256_arm64'] = $artifacts['arm64']['sha256'];
     if ($companion !== null) $result['mac_agent']['companion_sha256'] = $companion['sha256'];
+    try {
+        foreach (mp_config_native_release_updates($base, $manifest, 'macos') as $arch => $pins) {
+            foreach ($pins as $key => $value) $result['native_agent_management']['releases']['macos'][$arch][$key] = $value;
+        }
+    } catch (RuntimeException $e) { fail_release($e->getMessage()); }
     return $result;
 }
 
-/** Copies the base config's text with only the mac_agent pins changed, then proves the result. */
+/** Copy ordinary and existing native Mac rebuild pins together, then prove the complete result. */
 function render_config(string $basePath, string $out, array $values, array $expected): void
 {
     try {
         $source = @file_get_contents($basePath);
         if (!is_string($source)) throw new RuntimeException('base config could not be read');
-        mp_config_write_new($out, mp_config_set_values($source, 'mac_agent', $values));
+        $source = mp_config_set_values($source, 'mac_agent', $values);
+        $native = $expected['native_agent_management']['releases']['macos'] ?? [];
+        foreach (['amd64', 'arm64'] as $arch) {
+            if (!isset($native[$arch])) continue;
+            $pins = array_intersect_key($native[$arch], array_flip(['sha256', 'size_bytes', 'source_commit']));
+            $source = mp_config_set_path_values($source, ['native_agent_management', 'releases', 'macos', $arch], $pins);
+        }
+        mp_config_write_new($out, $source);
     } catch (RuntimeException $e) {
         fail_release($e->getMessage());
     }
@@ -173,7 +185,7 @@ function render_config(string $basePath, string $out, array $values, array $expe
         if (!$verified) @unlink($out);
     });
     if (load_config($out, 'staged config') !== $expected) {
-        fail_release('staged config changes values outside the reviewed mac_agent pins');
+        fail_release('staged config changes values outside the reviewed ordinary/native Mac pins');
     }
     $verified = true;
 }
@@ -181,7 +193,7 @@ function render_config(string $basePath, string $out, array $values, array $expe
 function assert_config_transition(array $base, array $staged, array $manifest, ?array $companion): void
 {
     if ($staged !== pinned_config($base, $manifest, $companion)) {
-        fail_release('staged config changes values outside the reviewed mac_agent pins');
+        fail_release('staged config changes values outside the reviewed ordinary/native Mac pins');
     }
 }
 

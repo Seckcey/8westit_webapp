@@ -7,9 +7,10 @@ require_once __DIR__ . '/capabilities.php';
 require_once __DIR__ . '/remote_readiness.php';
 require_once __DIR__ . '/suite_managed_provider.php';
 require_once __DIR__ . '/tenant_branding.php';
+require_once __DIR__ . '/settings_access.php';
 
 /** Cache-busting version for static assets. Hand-bump on css/js changes. */
-if (!defined('MP_ASSET_VER')) define('MP_ASSET_VER', '20261010a');
+if (!defined('MP_ASSET_VER')) define('MP_ASSET_VER', '20261022-settings-ux-v050');
 
 /**
  * Technician Workspace (Phase 5.1) UI switch — DEFAULT ON since the Phase 5.1 completion sprint.
@@ -157,6 +158,7 @@ function mp_nav_icon(string $name): string
         'software'  => '<rect x="3.5" y="3.5" width="17" height="17" rx="3.5"/><path d="M3.5 9h17M9 20.5V9"/>',
         'clients'   => '<path d="M4 20.5V6a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v14.5"/><path d="M14 10h4a2 2 0 0 1 2 2v8.5"/><path d="M2.5 20.5h19"/><path d="M7.5 8h2M7.5 12h2M7.5 16h2"/>',
         'deploy'    => '<rect x="3" y="4" width="18" height="12" rx="2.5"/><path d="M12 8v4M10 10h4"/><path d="M8.5 20h7M12 16v4"/>',
+        'mobile'    => '<rect x="6.5" y="2.5" width="11" height="19" rx="2.5"/><path d="M10.5 18h3"/>',
         'fixes'     => '<path d="M14.5 6.5a4.2 4.2 0 0 0-5.8 5L4 16.2a2 2 0 1 0 2.8 2.8l4.7-4.7a4.2 4.2 0 0 0 5-5.8L13.7 11l-2.7-2.7 3.5-1.8z"/>',
         'assistant' => '<path d="M12 3l1.7 4.6L18 9.3l-4.3 1.7L12 15.6l-1.7-4.6L6 9.3l4.3-1.7z"/><path d="M18.5 15l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z"/>',
         'users'     => '<circle cx="9" cy="8" r="3.2"/><path d="M3.5 20c.6-3.4 2.8-5 5.5-5s4.9 1.6 5.5 5"/><circle cx="17" cy="9" r="2.4"/><path d="M15.8 15.2c2.3.2 4.1 1.6 4.7 4.3"/>',
@@ -183,6 +185,7 @@ function mp_nav_active(): string
         'terminal.php' => 'clients.php', 'computers.php' => 'clients.php',
         'client.php' => 'clients.php',
         'security.php' => 'bitdefender.php',
+        'android_devices.php' => 'mobile_devices.php',
         'westy_diag.php' => 'westy.php', 'westy_queue.php' => 'westy.php',
         'deploy.php' => 'clients.php', 'enroll-keys.php' => 'clients.php',
         'client_report.php' => 'reports.php',
@@ -195,8 +198,8 @@ function mp_nav_active(): string
 }
 
 /**
- * The account menu beside the app drawer (the shared w365 placement contract): who you are, Suite
- * settings when a suite session exists, this app's Settings page, and Sign out. It replaces the
+ * The account menu beside the app drawer (the shared w365 placement contract): who you are,
+ * My settings, eligible workspaces, and Sign out. It replaces the
  * identity block and the Sign out button that used to sit at the bottom of the sidebar, so identity
  * lives in the same place in every 8 West IT 365 app: top right, after the squares.
  *
@@ -210,7 +213,7 @@ function mp_nav_active(): string
  * with the stricter self-only policy ($allowRemoteAvatar = false) render the initials too, so a
  * secret-bearing response never references another host.
  */
-function mp_account_menu(array $u, bool $allowRemoteAvatar = true): void
+function mp_account_menu(array $u, bool $allowRemoteAvatar = true, ?array $settingsContext = null): void
 {
     $hasSuite = array_key_exists('suite_products', $_SESSION ?? []);
     $suiteName = $hasSuite ? trim((string)($_SESSION['suite_name'] ?? '')) : '';
@@ -219,7 +222,8 @@ function mp_account_menu(array $u, bool $allowRemoteAvatar = true): void
     $name = $suiteName !== '' ? $suiteName : $localName;
     $initials = mp_name_initials($name);
     $role = (string)($u['role'] ?? '');
-    $roleLabel = $role === 'admin' ? 'Administrator' : ($role === 'tech' ? 'Technician' : ucfirst($role));
+    $roleLabel = mp_settings_role_label($role);
+    $currentPage = basename($_SERVER['SCRIPT_NAME'] ?? '');
     $secondary = $suiteEmail !== '' ? $suiteEmail : (string)($u['username'] ?? '');
     $avatar = $hasSuite ? (string)($_SESSION['suite_avatar'] ?? '') : '';
     $avatarUsable = $allowRemoteAvatar && $avatar !== ''
@@ -234,10 +238,19 @@ function mp_account_menu(array $u, bool $allowRemoteAvatar = true): void
       </button>
       <div class="w365-menu" id="w365-account-menu" data-w365-account-menu role="menu" hidden>
         <div class="w365-menu-who"><strong><?= e($name) ?></strong><span><?= e($secondary) ?><?= $roleLabel !== '' ? ' · ' . e($roleLabel) : '' ?></span></div>
-        <?php if ($hasSuite): ?>
-          <a class="w365-menu-item" role="menuitem" href="https://id.8westit.com/settings.php" target="_blank" rel="noopener noreferrer">Suite settings</a>
+        <div class="w365-menu-group" role="group" aria-label="Personal">
+          <div class="w365-menu-label">Personal</div>
+          <a class="w365-menu-item" role="menuitem" href="<?= $hasSuite ? 'https://id.8westit.com/settings.php' : 'account.php' ?>"<?= !$hasSuite && $currentPage === 'account.php' ? ' aria-current="page"' : '' ?>><?= $hasSuite ? 'My settings' : 'My Milepost preferences' ?><?php if ($hasSuite): ?><span class="w365-menu-hint">In 8 West ID</span><?php endif; ?></a>
+        </div>
+        <?php if (in_array($role, ['admin','tech'], true) || ($settingsContext !== null && in_array('client_admin', $settingsContext['panels'], true))): ?>
+        <div class="w365-menu-group" role="group" aria-label="Workspaces">
+          <div class="w365-menu-label">Workspaces</div>
+          <?php if ($settingsContext !== null && in_array('client_admin', $settingsContext['panels'], true)): ?><a class="w365-menu-item" role="menuitem" href="https://id.8westit.com/admin.php?panel=client_admin">Client Admin in 8 West ID<span class="w365-menu-hint">Selected client</span></a><?php endif; ?>
+          <?php if (in_array($role, ['admin','tech'], true)): ?><a class="w365-menu-item" role="menuitem" href="work_queue.php"<?= $currentPage === 'work_queue.php' ? ' aria-current="page"' : '' ?>>Technician Workspace<span class="w365-menu-hint">Needs attention</span></a><?php endif; ?>
+          <?php if ($role === 'admin'): ?><a class="w365-menu-item" role="menuitem" href="msp_settings.php"<?= $currentPage === 'msp_settings.php' ? ' aria-current="page"' : '' ?>>MSP Admin<span class="w365-menu-hint">Current MSP</span></a><?php endif; ?>
+        </div>
         <?php endif; ?>
-        <a class="w365-menu-item" role="menuitem" href="account.php">Settings</a>
+        <?php if ($role === 'admin' && (int)($u['tenant_id'] ?? 0) === 1): ?><div class="w365-menu-group" role="group" aria-label="Platform"><div class="w365-menu-label">Platform</div><a class="w365-menu-item" role="menuitem" href="tenants.php"<?= $currentPage === 'tenants.php' ? ' aria-current="page"' : '' ?>>Platform Operations<span class="w365-menu-hint">House platform administrators</span></a></div><?php endif; ?>
         <hr class="w365-menu-sep">
         <a class="w365-menu-item" role="menuitem" href="logout.php">Sign out</a>
       </div>
@@ -414,14 +427,17 @@ function layout_header(
     <?php mp_nav_link('index.php', 'home', 'Home', $mpActive); ?>
     <?php mp_nav_link('work_queue.php', 'alerts', 'Needs attention', $mpActive); ?>
     <?php mp_nav_link('clients.php', 'deploy', 'Clients &amp; computers', $mpActive); ?>
+    <?php if ($u && in_array((string)($u['role'] ?? ''), ['admin', 'tech'], true)): ?>
+      <?php mp_nav_link('mobile_devices.php', 'mobile', 'Phones &amp; tablets', $mpActive); ?>
+    <?php endif; ?>
     <?php mp_nav_link('reports.php', 'reports', 'Reports', $mpActive); ?>
     <?php if ($u && in_array((string)($u['role'] ?? ''), ['admin', 'tech'], true)): ?>
       <?php mp_nav_link('bitdefender.php', 'security', 'Bitdefender', $mpActive); ?>
       <?php mp_nav_link('westy.php', 'assistant', 'Westy', $mpActive); ?>
     <?php endif; ?>
-    <?php $mpAdvancedPages = ['noc.php', 'baselines.php', 'alerts.php', 'patches.php', 'software.php', 'network.php', 'android_devices.php', 'automation.php', 'automation_assistant.php', 'users.php', 'tenants.php', 'branding.php', 'policies.php', 'audit_trail.php']; ?>
+    <?php $mpAdvancedPages = ['noc.php', 'baselines.php', 'alerts.php', 'patches.php', 'software.php', 'network.php', 'automation.php', 'automation_assistant.php']; ?>
     <details class="nav-advanced"<?= in_array($mpActive, $mpAdvancedPages, true) ? ' open' : '' ?>>
-    <summary><?= mp_nav_icon('fixes') ?><span>Advanced tools</span><span class="nav-chevron" aria-hidden="true">⌄</span></summary>
+    <summary><?= mp_nav_icon('fixes') ?><span>Technician Workspace</span><span class="nav-chevron" aria-hidden="true">⌄</span></summary>
     <div class="nav-advanced-links">
     <span class="nav-sec">Monitor &amp; manage</span>
     <?php mp_nav_link('computers.php', 'deploy', 'All computers', $mpActive); ?>
@@ -432,37 +448,49 @@ function layout_header(
     <?php mp_nav_link('patches.php', 'updates', 'Updates', $mpActive); ?>
     <?php mp_nav_link('software.php', 'software', 'Software', $mpActive); ?>
     <?php mp_nav_link('network.php', 'network', 'Network', $mpActive); ?>
-    <?php if ($u && ($u['role'] ?? '') === 'admin'): ?>
-      <?php mp_nav_link('android_devices.php', 'deploy', 'Android devices', $mpActive); ?>
-    <?php endif; ?>
     <span class="nav-sec">Tools</span>
     <?php mp_nav_link('automation.php', 'fixes', 'Automatic&nbsp;Fixes', $mpActive); ?>
     <?php mp_nav_link('automation_assistant.php', 'assistant', 'Script assistant', $mpActive); ?>
-    <?php if ($u && ($u['role'] ?? '') === 'admin'): ?>
-      <span class="nav-sec">Admin</span>
-      <?php mp_nav_link('users.php', 'users', 'Users', $mpActive); ?>
-      <?php mp_nav_link('tenants.php', 'tenants', 'Tenants', $mpActive); ?>
-      <?php mp_nav_link('branding.php', 'settings', 'Company branding', $mpActive); ?>
-      <?php mp_nav_link('policies.php', 'policies', 'Policies', $mpActive); ?>
-      <?php mp_nav_link('audit_trail.php', 'audit', 'Audit&nbsp;Trail', $mpActive); ?>
-    <?php endif; ?>
     </div>
     </details>
-    <?php mp_nav_link('account.php', 'settings', 'Settings', $mpActive, 'nav-settings'); ?>
+    <?php if ($u && ($u['role'] ?? '') === 'admin'): ?>
+    <details class="nav-advanced"<?= in_array($mpActive, ['msp_settings.php','users.php','branding.php','policies.php','audit_trail.php','westy_settings.php'], true) ? ' open' : '' ?>>
+    <summary><?= mp_nav_icon('settings') ?><span>MSP Admin</span><span class="nav-chevron" aria-hidden="true">⌄</span></summary>
+    <div class="nav-advanced-links">
+      <?php mp_nav_link('msp_settings.php', 'settings', 'Overview &amp; recipients', $mpActive); ?>
+      <?php mp_nav_link('users.php', 'users', 'Users', $mpActive); ?>
+      <?php mp_nav_link('branding.php', 'settings', 'Company branding', $mpActive); ?>
+      <?php mp_nav_link('policies.php', 'policies', 'Policies', $mpActive); ?>
+      <?php mp_nav_link('westy_settings.php', 'assistant', 'Westy capabilities', $mpActive); ?>
+      <?php mp_nav_link('audit_trail.php', 'audit', 'Audit&nbsp;Trail', $mpActive); ?>
+    </div>
+    </details>
+      <?php if (mp_settings_platform($u)): ?>
+      <?php mp_nav_link('tenants.php', 'tenants', 'Platform Operations', $mpActive); ?>
+      <?php endif; ?>
+    <?php endif; ?>
+    <?php mp_nav_link('account.php', 'settings', 'My Milepost preferences', $mpActive, 'nav-settings'); ?>
   </nav>
 </header>
 <div class="workspace-bar">
-  <a class="workspace-name" href="index.php">Milepost</a>
+  <a class="workspace-name" href="index.php">Milepost · <?= e(mp_settings_workspace_label(basename($_SERVER['SCRIPT_NAME'] ?? ''), $u ?? [])) ?></a>
   <div class="workspace-actions">
     <?php if ($u && in_array((string)($u['role'] ?? ''), ['admin', 'tech'], true)): ?>
       <a class="btn-primary workspace-add" href="deploy.php"><span aria-hidden="true">＋</span> Add computer</a>
     <?php endif; ?>
     <?php /* The shared suite cluster (w365): the app drawer, then the account menu, at the right end of
              the page header — the same place in every 8 West IT 365 app. */ ?>
+    <?php
+    $settingsContext = null;
+    if ($u && auth_session_origin($_SESSION ?? []) === 'sso') {
+        [$settingsClaims] = suite_sso_current_claims_reason();
+        if (is_array($settingsClaims)) $settingsContext = mp_settings_context($settingsClaims, $u);
+    }
+    ?>
     <?php if ($u): ?>
       <div class="w365-cluster">
       <?php mp_app_drawer(); ?>
-      <?php mp_account_menu($u, !$sensitiveResponse); ?>
+      <?php mp_account_menu($u, !$sensitiveResponse, $settingsContext); ?>
       </div>
     <?php endif; ?>
   </div>
