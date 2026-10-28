@@ -119,6 +119,37 @@ Describe 'Modular package manifest and signed media binding' {
         $different=New-PackageManifest; $different.package.versions.companion='0.1.99'
         { Assert-MpPackageSeal -MsiPath 'C:\synthetic\core.msi' -Package $different.package } | Should -Throw '*version mismatch*'
     }
+    It 'verifies both Full cabinets from signed JSON and rejects a changed second cabinet' {
+        $script:SealedManifest = New-PackageManifest
+        $script:SealedManifest.variant = 'full'
+        $script:SealedManifest.package.variant = 'full'
+        $script:SealedManifest.package.payloads += [pscustomobject]@{
+            module = 'remote'; filename = 'milepost-remote.cab'; bytes = 4096
+            sha256 = ('2' * 64); url = ''
+        }
+        $script:SealedManifest.package.payloads[1].url = Get-MpPackageUrl -Base $script:Portal `
+            -Package $script:SealedManifest.package -Module remote
+        Mock Get-MpPackageProperty {
+            switch ($Name) {
+                MP_PACKAGE_SOURCE { $script:SealedManifest.package.source_commit }
+                MP_PACKAGE_FEATURES { $script:SealedManifest.package.features | ConvertTo-Json -Depth 5 -Compress }
+                MP_PACKAGE_VERSIONS { $script:SealedManifest.package.versions | ConvertTo-Json -Depth 5 -Compress }
+                MP_PACKAGE_LAYOUT { 'modular-v1' }
+                ProductVersion { $script:SealedManifest.package.versions.msi }
+                MP_PACKAGE_PAYLOADS { ConvertTo-Json -InputObject @($script:SealedManifest.package.payloads) -Depth 5 -Compress }
+            }
+        }
+
+        { Assert-MpPackageSeal -MsiPath 'C:\synthetic\full.msi' -Package $script:SealedManifest.package } |
+            Should -Not -Throw
+        $different = $script:SealedManifest | ConvertTo-Json -Depth 10 | ConvertFrom-Json
+        $different.package.payloads[1].sha256 = ('3' * 64)
+        { Assert-MpPackageSeal -MsiPath 'C:\synthetic\full.msi' -Package $different.package } |
+            Should -Throw '*payload mismatch*'
+        $different.package.payloads = @($different.package.payloads[0])
+        { Assert-MpPackageSeal -MsiPath 'C:\synthetic\full.msi' -Package $different.package } |
+            Should -Throw '*modules mismatch*'
+    }
 }
 
 Describe 'Ticket + URL shape validation' {

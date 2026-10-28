@@ -16,6 +16,28 @@ release log: do not add dated release entries. Git history keeps every earlier v
 
 ## Current features
 
+### Native agent compiler security — published; runtime readability verified
+
+Four Linux/Mac artifacts containing six Go 1.26.10 executables are published, with
+coherent ordinary installer pins and native release tuples. Carrier changes merged
+as `79c7ec3f`; artifact source and the unchanged portal marker remain `caa432e3`.
+All four files passed the ordinary service's native-open readback; protected recovery
+and the verified post-publication capture are retained. Served HTTP downloads,
+installed fleet acceptance and macOS trust/notarization remain **Not tested**.
+Details: [native Go security publication record](NATIVE_GO_SECURITY_REBUILD_20261023.md).
+
+### Realtime runtime security — deployed; technical verification complete
+
+The additive realtime service runs patched Node 24.22.1 LTS with `ws` 8.22.0 and
+`better-sqlite3` 12.11.1 / SQLite 3.53.2. The production image passed all 89 RT
+tests, native persistence and old/new/old SQLite recovery checks, a clean package
+audit and the normal PR/main CI gates. Actual source/image/runtime readbacks,
+local/public health and five reconnected channels passed; existing service
+settings, data mount, networks, NPM/RustDesk and HTTPS polling were preserved.
+Rollback material and the verified private post-update capture are retained.
+Details: [RT security release record](deployment/MILEPOST_RT_NODE_SECURITY_20261023.md).
+**Frankie customer acceptance remains Not tested.**
+
 ### Mac Remote In M2 and Westy Companion for Mac — portal live; Mac agent 0.6.0 and Companion 0.1.0 published
 
 Frankie's 2026-10-18 decisions: finish RustDesk for Macs, let the agent set the unattended password
@@ -46,7 +68,10 @@ two digests and two source commits were changed in place to the `8374880` build 
 under the deploy lock, with the previous config in
 `deploy-state/backups/native-macos-0.6.0-8374880-20261021T050758Z`. As the Milepost runtime, both
 architectures' manifests build, the artifacts open with matching digests, and the signatures verify
-against `update_public_key`. On 2026-10-19, before the swap, the only Mac on 0.5.0 (device 21) updated
+against `update_public_key`. On 2026-10-24 the native Go security rebuild republished both Mac 0.6.0
+binaries from `caa432e3` with Go 1.26.10 and moved the installer pins and the self-update list together;
+it did not rebuild the Companion (see *Native agent compiler security* above). SCOTT's MacBook Pro keeps
+the `8374880` build until it updates. On 2026-10-19, before the 2026-10-20 swap, the only Mac on 0.5.0 (device 21) updated
 itself to 0.6.0. Self-updates replace only the agent, so a Mac that reached 0.6.0 that way has no
 Companion until it is reinstalled through the hosted installer. Device 9 is on 0.2.4, which predates
 self-update, so it needs one local reinstall anyway. Fleet-wide automatic native updates stay off, so an
@@ -55,6 +80,35 @@ get the Companion, have the Mac release tools update the self-update list along 
 pins, and physical-Mac lab evidence. Details:
 [Remote In M2](MACOS_REMOTE_IN_M2.md), [Westy Companion for Mac](MACOS_WESTY_COMPANION.md) and
 [Mac agent operations](MACOS_AGENT_OPERATIONS.md#publishing-a-mac-agent-release).
+
+### Shared client directory and device links — live; eight active clients verified
+
+The shared directory, same-UUID restore, explicit portal-only identity creation and provider + UUID
+device route `client.php?provider=<slug>&customer_id=<UUID>` are deployed at
+`caa432e3fc2f798fd028b9af90800ea670c0bded` ([PR #753](https://github.com/Seckcey/8westit_webapp/pull/753)).
+The protected admission artifact is applied and its completed schema/guard state is verified. All 482
+deployed runtime files match that source. Six legacy businesses are proved by the protected birth-pinned
+roster snapshot; Lifestyle has its genuine restored v3 and Valley Farm Markets its genuine created v1.
+Both channels accepted the ordered Lifestyle events and Valley births with known HTTP 200 outcomes.
+The current canonical directory has exactly eight active clients and excludes the retired canary.
+
+Coastmark's genuine original-user directory read and all eight Billing links passed. It retains nine
+local records, eight active, with the inactive duplicate and financial history preserved. Directory
+membership, configured delivery routes and background schedule state remain separate: the six-entry
+legacy snapshot adds no sender scope, and bounded one-shot delivery does not establish that recurring
+jobs resumed. Details and evidence: [current directory closeout](MANAGED_CUSTOMER_DIRECTORY.md#current-closeout--2026-10-23),
+[portal-only identity](PORTAL_ONLY_CUSTOMER_IDENTITY.md) and [shared metadata](suite-customer-metadata.md).
+
+At source
+`0e5ae2e`, the owner reran 459 focused PHP checks, 61 affected tenancy/approval guard checks, 75 MySQL
+checks (23 core and 52 identity-lifecycle) on MySQL 8.0.46, and three changed-source PHP lints; all
+passed. This retains both the literal-SQL tenancy guard and the identity-library separation check.
+The MySQL proof includes the dedicated restricted non-house sender, real-row legacy-roster provenance,
+admission migration/guard checks and exact restored-chain delivery. The concurrency/commit-fault
+fixtures use synthetic PDO hooks. Production evidence covers the scoped directory, lifecycle/delivery
+and genuine Coastmark paths above; it does not establish every editing/save, keyboard, provider or
+customer acceptance path. The source merge's [Milepost CI](https://github.com/Seckcey/8westit_webapp/actions/runs/40002005959)
+and [browser contracts](https://github.com/Seckcey/8westit_webapp/actions/runs/40002005804) passed at the exact merge commit.
 
 ### October 7 pre-marketing work
 

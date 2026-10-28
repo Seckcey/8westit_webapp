@@ -1059,7 +1059,10 @@ function Assert-MpPackageSeal {
     $layout = if ($Package.layout -ceq 'modular') { 'modular-v1' } else { 'embedded' }
     if ((Get-MpPackageProperty -MsiPath $MsiPath -Name ProductVersion) -cne $versions.msi -or
         (Get-MpPackageProperty -MsiPath $MsiPath -Name MP_PACKAGE_LAYOUT) -cne $layout) { throw 'Package identity mismatch.' }
-    $sealed = @(ConvertFrom-Json -InputObject (Get-MpPackageProperty -MsiPath $MsiPath -Name MP_PACKAGE_PAYLOADS))
+    # Windows PowerShell 5.1 emits a JSON array as one pipeline item. Parse before normalizing
+    # the array so Full's execution and remote cabinets remain two independently checked entries.
+    $sealed = ConvertFrom-Json -InputObject (Get-MpPackageProperty -MsiPath $MsiPath -Name MP_PACKAGE_PAYLOADS)
+    if ($null -eq $sealed) { $sealed = @() } else { $sealed = @($sealed) }
     if ($sealed.Count -ne $Package.payloads.Count) { throw 'Package modules mismatch.' }
     for ($i=0; $i -lt $sealed.Count; $i++) {
         foreach ($name in @('module','filename','bytes','sha256')) {

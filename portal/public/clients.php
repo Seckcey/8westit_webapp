@@ -42,6 +42,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             'identity_tenant_slug' => mb_substr(trim((string)($_POST['identity_tenant_slug'] ?? '')), 0, 63),
             'weekly_report_email' => mb_substr(trim((string)($_POST['weekly_report_email'] ?? '')), 0, 190),
             'invite_owner' => (string)($_POST['invite_owner'] ?? '') === '1',
+            'portal_only' => (string)($_POST['portal_only'] ?? '') === '1',
         ];
         try {
             $_SESSION['mp_customer_onboarding_plan'] = mp_managed_customer_web_onboarding_plan(
@@ -169,6 +170,21 @@ try {
     foreach ($rows as $h) $health[(int)$h['client_id']] = $h;
 } catch (Throwable $e) { $health = []; }
 
+// Shared active/inactive state is the latest frozen directory event, kept apart from local notes.
+$sharedStatus = [];
+try {
+    $statusRows = tenant_query(db(),
+        'SELECT o.suite_customer_id, o.status
+           FROM managed_customer_outbox o
+           JOIN clients c ON c.suite_customer_id = o.suite_customer_id AND c.suite_customer_version = o.source_version
+          WHERE c.tenant_id = ? AND o.tenant_id = ?',
+        [tenant_require(), tenant_require()]
+    )->fetchAll();
+    foreach ($statusRows as $s) $sharedStatus[(string)$s['suite_customer_id']] = (string)$s['status'];
+} catch (Throwable $e) { $sharedStatus = []; }
+$internalCount = count(array_filter($clients, static fn(array $c): bool => mp_house_reclaim_client_row_reserved($c)));
+$businessCount = count($clients) - $internalCount;
+
 $csrf = csrf_token();
 $editReview = $customerOnboardingPlan !== null && (string)($_GET['edit'] ?? '') === '1';
 $draft = $_SESSION['mp_customer_onboarding_input'] ?? [];
@@ -176,7 +192,8 @@ if (!is_array($draft) || ($draft['tenant_id'] ?? null) !== tenant_require() || (
 if ($editReview) $draft = ['name' => $customerOnboardingPlan['display_name'],
     'identity_tenant_slug' => $customerOnboardingPlan['identity_tenant_slug'],
     'weekly_report_email' => $customerOnboardingPlan['weekly_report_email'],
-    'invite_owner' => $customerOnboardingPlan['owner_invite_email'] !== null];
+    'invite_owner' => $customerOnboardingPlan['owner_invite_email'] !== null,
+    'portal_only' => $customerOnboardingPlan['weekly_report_email'] === null];
 $showAdd = (string)($_GET['add'] ?? '') === '1' || $fromOnboarding || !$clients || $editReview || $draft !== [];
 $createdClient = null;
 $createdRequest = $_GET['created'] ?? null;
@@ -201,7 +218,7 @@ layout_header('Clients & computers', $user);
   <dl class="client-review-summary">
     <dt>Business name</dt><dd><?= e($customerOnboardingPlan['display_name']) ?></dd>
     <dt>Permanent client ID name</dt><dd><?= e($customerOnboardingPlan['identity_tenant_slug']) ?></dd>
-    <dt>Weekly report email</dt><dd><?= e($customerOnboardingPlan['weekly_report_email']) ?></dd>
+    <dt>Weekly report email</dt><dd><?= $customerOnboardingPlan['weekly_report_email'] === null ? 'Not set · no report contact (portal-only)' : e($customerOnboardingPlan['weekly_report_email']) ?></dd>
     <dt>Customer-portal owner invitation</dt><dd><?= $customerOnboardingPlan['owner_invite_email'] === null ? 'Not requested' : e($customerOnboardingPlan['owner_invite_email']) ?></dd>
   </dl>
   <p class="muted small">The client ID name cannot be renamed later. No invitation email is sent by this step.</p>
@@ -227,10 +244,11 @@ layout_header('Clients & computers', $user);
     <?php if ($returnToDeploy): ?><input type="hidden" name="return" value="deploy"><?php endif; ?>
     <div class="form-grid">
       <label data-mp-tour="clients-name">Business name<input id="customer-name" name="name" required maxlength="128" autocomplete="organization" placeholder="Trueskil" value="<?= e($draft['name'] ?? '') ?>"></label>
-      <label>Weekly report email<input name="weekly_report_email" type="email" required maxlength="190" autocomplete="email" placeholder="admin@example.com" value="<?= e($draft['weekly_report_email'] ?? '') ?>"><span class="muted small">The contact for this client’s reports.</span></label>
+      <label>Weekly report email<input id="customer-report-email" name="weekly_report_email" type="email" required maxlength="190" autocomplete="email" placeholder="admin@example.com" value="<?= e($draft['weekly_report_email'] ?? '') ?>"><span class="muted small">The contact for this client’s reports.</span></label>
       <label>Permanent client ID name<input id="customer-id-slug" name="identity_tenant_slug" required maxlength="63" pattern="[a-z0-9][a-z0-9-]{1,62}" autocomplete="off" placeholder="trueskil" value="<?= e($draft['identity_tenant_slug'] ?? '') ?>"><span class="muted small">Suggested from the business name. Shared with 8 West ID and cannot be renamed later.</span></label>
     </div>
-    <label class="checkbox"><input name="invite_owner" type="checkbox" value="1" <?= ($draft['invite_owner'] ?? true) ? 'checked' : '' ?>><span><?= $providerInvitations ? 'Invite this contact as the customer-portal owner' : 'Use this contact as the future customer-portal owner' ?><span class="muted small"><?= $providerInvitations ? 'After you confirm, eligible workspace setup prepares the invitation. Your MSP owner can check client access in 8 West ID for its delivery status.' : 'This records your choice. No invitation email is sent now.' ?></span></span></label>
+    <label class="checkbox"><input id="customer-portal-only" name="portal_only" type="checkbox" value="1" <?= !empty($draft['portal_only']) ? 'checked' : '' ?>><span>No report contact yet (portal-only)<span class="muted small">Records the shared client without a report address or owner invitation. Nothing is sent, and no contact is guessed.</span></span></label>
+    <label class="checkbox"><input id="customer-invite-owner" name="invite_owner" type="checkbox" value="1" <?= ($draft['invite_owner'] ?? true) ? 'checked' : '' ?>><span><?= $providerInvitations ? 'Invite this contact as the customer-portal owner' : 'Use this contact as the future customer-portal owner' ?><span class="muted small"><?= $providerInvitations ? 'After you confirm, eligible workspace setup prepares the invitation. Your MSP owner can check client access in 8 West ID for its delivery status.' : 'This records your choice. No invitation email is sent now.' ?></span></span></label>
     <p class="muted small">You will review the details before anything is created.</p>
     <div class="setup-actions"><button class="btn-primary" data-mp-tour="clients-submit">Review client →</button><?php if ($editReview): ?><a class="btn-ghost" href="clients.php?<?= e($addQuery) ?>#add-client">Back to review</a><?php endif; ?></div>
   </form>
@@ -240,7 +258,7 @@ layout_header('Clients & computers', $user);
 <?php endif; ?>
 
 <section class="card" <?= $onboardingEligible && $onboardingState['client_created'] ? 'data-mp-tour="clients-success"' : '' ?>>
-  <div class="card-head"><h3>Your clients</h3><span class="muted small"><?= count($clients) ?> business<?= count($clients) === 1 ? '' : 'es' ?></span></div>
+  <div class="card-head"><h3>Your clients</h3><span class="muted small"><?= $businessCount ?> business<?= $businessCount === 1 ? '' : 'es' ?><?= $internalCount > 0 ? ' · ' . $internalCount . ' internal' : '' ?></span></div>
   <div class="setup-table-scroll"><table class="grid">
     <thead><tr><th>Client</th><th>Computers</th><th>Needs attention</th><th>Next step</th><th></th></tr></thead><tbody>
     <?php foreach ($clients as $c):
@@ -249,7 +267,11 @@ layout_header('Clients & computers', $user);
         $online = (int)($h['online_count'] ?? 0);
         $alerts = (int)($h['open_alerts'] ?? 0); ?>
       <tr>
-        <td><a href="client.php?id=<?= (int)$c['id'] ?>"><strong><?= e($c['name']) ?></strong></a><?php if (!empty($c['notes']) && !mp_house_reclaim_client_row_reserved($c)): ?><details class="client-notes"><summary>Notes</summary><p><?= e($c['notes']) ?></p></details><?php endif; ?></td>
+        <td><a href="client.php?id=<?= (int)$c['id'] ?>"><strong><?= e($c['name']) ?></strong></a>
+          <?php $sharedId = is_string($c['suite_customer_id'] ?? null) && mp_managed_customer_uuidv4_valid((string)$c['suite_customer_id'])
+              && (int)($c['suite_customer_version'] ?? 0) >= 1 ? (string)$c['suite_customer_id'] : null; ?>
+          <div class="muted small"><?php if (mp_house_reclaim_client_row_reserved($c)): ?>Internal · not a shared client<?php elseif ($sharedId !== null): $state = $sharedStatus[$sharedId] ?? null; ?>Shared client · <?= $state === 'active' || $state === 'inactive' ? e($state) : 'status unavailable' ?> · <a href="suite_customer_metadata.php?customer_id=<?= e($sharedId) ?>&amp;expected_version=<?= (int)$c['suite_customer_version'] ?>">Shared name &amp; status</a><?php else: ?>Milepost only · not shared with other apps yet<?php endif; ?></div>
+          <?php if (!empty($c['notes']) && !mp_house_reclaim_client_row_reserved($c)): ?><details class="client-notes"><summary>Notes</summary><p><?= e($c['notes']) ?></p></details><?php endif; ?></td>
         <td><?php if ($total === 0): ?><span class="muted">No computers yet</span><?php elseif ($h === null): ?><?= $total ?> · status unavailable<?php else: ?><span class="dot <?= $online > 0 ? 'dot-on' : 'dot-off' ?>" aria-hidden="true"></span><?= $online ?> of <?= $total ?> online<?php endif; ?></td>
         <td><?php if ($total > 0 && $h === null): ?><span class="muted">Unavailable</span><?php elseif ($alerts > 0): ?><a href="client.php?id=<?= (int)$c['id'] ?>"><?= $alerts ?> open alert<?= $alerts === 1 ? '' : 's' ?></a><?php else: ?><span class="muted">No open alerts</span><?php endif; ?></td>
         <td><?php if (mp_house_reclaim_client_row_reserved($c)): ?><span class="muted small">Reserved</span><?php elseif ($total === 0): ?><a class="client-list-empty-link" href="deploy.php?client_id=<?= (int)$c['id'] ?>">Add first computer →</a><?php else: ?><a class="client-list-empty-link" href="client.php?id=<?= (int)$c['id'] ?>">View computers →</a><?php endif; ?></td>
@@ -296,6 +318,22 @@ document.addEventListener('submit', function (ev) {
       .replace(/^-+|-+$/g, '')
       .slice(0, 63);
   });
+})();
+
+// The explicit no-contact choice sends neither a report address nor an invitation choice.
+// The server still decides; this only keeps the form consistent with that choice.
+(function () {
+  var portalOnly = document.getElementById('customer-portal-only');
+  var email = document.getElementById('customer-report-email');
+  var invite = document.getElementById('customer-invite-owner');
+  if (!portalOnly || !email || !invite) return;
+  var sync = function () {
+    email.required = !portalOnly.checked;
+    email.disabled = portalOnly.checked;
+    invite.disabled = portalOnly.checked;
+  };
+  portalOnly.addEventListener('change', sync);
+  sync();
 })();
 </script>
 <?php layout_footer();
