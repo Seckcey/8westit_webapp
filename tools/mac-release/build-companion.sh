@@ -64,6 +64,8 @@ else
 fi
 
 ditto -c -k --sequesterRsrc --keepParent "$APP" "$OUT/westy-companion.zip"
+# The manifest names the version actually built; release.php decides which version may be published.
+version="$(plutil -extract CFBundleShortVersionString raw "$APP/Contents/Info.plist")"
 sha="$(shasum -a 256 "$OUT/westy-companion.zip" | awk '{print tolower($1)}')"
 bytes="$(stat -f '%z' "$OUT/westy-companion.zip")"
 cat > "$OUT/westy-companion-release.json" <<JSON
@@ -71,7 +73,7 @@ cat > "$OUT/westy-companion-release.json" <<JSON
   "kind": "westy-companion-mac-release",
   "schemaVersion": "1.0.0",
   "sourceCommit": "$SOURCE_COMMIT",
-  "companionVersion": "0.1.0",
+  "companionVersion": "$version",
   "bundleIdentifier": "com.8westit.westy-companion",
   "teamIdentifier": "$team_id",
   "file": "westy-companion.zip",

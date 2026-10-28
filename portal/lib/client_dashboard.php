@@ -41,6 +41,48 @@ function client_dashboard_requested_id(array $query, ?string $rawQuery = null): 
     return $id;
 }
 
+/**
+ * Parse the shared-client device route `provider=<slug>&customer_id=<UUID>`, in exactly that order.
+ * The provider is only an assertion checked against the signed-in tenant; it is never authority.
+ * Mixed, duplicate, encoded, extra or noncanonical selectors are rejected before any lookup.
+ *
+ * @return array{provider:string,customer_id:string}|null
+ */
+function client_dashboard_requested_customer(array $query, ?string $rawQuery = null): ?array
+{
+    if (count($query) !== 2 || array_keys($query) !== ['provider', 'customer_id']) return null;
+    $provider = $query['provider'];
+    $customerId = $query['customer_id'];
+    if (!is_string($provider) || !is_string($customerId)
+        || strlen($provider) > 64 || preg_match('/^[a-z0-9][a-z0-9-]*$/D', $provider) !== 1
+        || preg_match('/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/D', $customerId) !== 1) {
+        return null;
+    }
+    if ($rawQuery !== null && $rawQuery !== 'provider=' . $provider . '&customer_id=' . $customerId) return null;
+    return ['provider' => $provider, 'customer_id' => $customerId];
+}
+
+/**
+ * Resolve a shared customer UUID to the signed-in tenant's local client. The asserted provider must be
+ * that tenant's own active slug; another tenant's or provider's UUID, an absent client and a removed
+ * client all return null so the route can answer with one neutral response.
+ */
+function client_dashboard_find_client_id_by_customer(PDO $pdo, string $providerSlug, string $customerId): ?int
+{
+    $tenantId = tenant_require();
+    $tenant = $pdo->prepare("SELECT slug FROM tenants WHERE id = ? AND status = 'active'");
+    $tenant->execute([$tenantId]);
+    $current = $tenant->fetch();
+    $currentSlug = is_array($current) ? ($current['slug'] ?? null) : null;
+    if (!is_string($currentSlug) || !hash_equals($currentSlug, $providerSlug)) return null;
+    $statement = tenant_prepare($pdo, 'SELECT id FROM clients WHERE suite_customer_id = ? AND tenant_id = ? LIMIT 2');
+    $statement->execute([$customerId, $tenantId]);
+    $rows = $statement->fetchAll();
+    return count($rows) === 1 && is_array($rows[0])
+        ? client_dashboard_positive_id((string)($rows[0]['id'] ?? ''))
+        : null;
+}
+
 /** The sole post-login destination this feature is permitted to create. */
 function client_dashboard_return_path(int $clientId): string
 {
@@ -54,13 +96,29 @@ function network_integrations_return_path(int $clientId): string
     return 'network_integrations.php?id=' . $clientId;
 }
 
+/** The shared-client route's post-login destination; it carries the selector, never a local id. */
+function client_dashboard_customer_return_path(string $providerSlug, string $customerId): string
+{
+    $customer = client_dashboard_requested_customer(['provider' => $providerSlug, 'customer_id' => $customerId]);
+    if ($customer === null) throw new InvalidArgumentException('Shared client selector must be canonical.');
+    return 'client.php?provider=' . $customer['provider'] . '&customer_id=' . $customer['customer_id'];
+}
+
 /**
  * Allow-list a same-directory relative login destination. Absolute, protocol-relative,
  * encoded, traversing, fragmented, duplicate, and free-form destinations all fail closed.
  */
 function safe_login_return_path($candidate): ?string
 {
-    if (!is_string($candidate) || strlen($candidate) > 64) return null;
+    if (!is_string($candidate)) return null;
+    if (strlen($candidate) <= 160
+        && preg_match('/^client\.php\?provider=([^&]*)&customer_id=([^&]*)$/D', $candidate, $shared) === 1) {
+        $customer = client_dashboard_requested_customer(['provider' => $shared[1], 'customer_id' => $shared[2]]);
+        return $customer === null
+            ? null
+            : client_dashboard_customer_return_path($customer['provider'], $customer['customer_id']);
+    }
+    if (strlen($candidate) > 64) return null;
     if (!preg_match('/^(client|network_integrations)\.php\?id=([1-9][0-9]*)$/D', $candidate, $match)) return null;
 
     $id = client_dashboard_positive_id($match[2]);

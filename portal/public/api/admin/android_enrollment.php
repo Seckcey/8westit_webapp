@@ -13,7 +13,7 @@ try{$result=android_enrollment_create(db(),$tenantId,(int)($_POST['policy_revisi
  <section class="card"><div class="mp-panel is-info" role="status"><div class="mp-panel-title">Keep this page private</div><p>Use the QR code only on the intended device. It expires at <?=e($result['expires_at'])?> UTC. Closing this page permanently removes Milepost's copy.</p></div>
  <div class="qr setup-qr" id="android-enrollment-qr" data-qr-text="<?=e($result['qr_code'])?>" aria-label="Android enrollment QR code"></div>
  <details><summary>Manual enrollment token</summary><code style="overflow-wrap:anywhere"><?=e($result['token'])?></code></details>
- <p><a class="btn-primary" href="../../android_devices.php">Return to Android devices</a></p></section>
+ <p><a class="btn-primary" href="../../android_devices.php">Return to Phones &amp; tablets</a></p></section>
  <script src="../../assets/js/qrcode.min.js?v=<?=e(MP_ASSET_VER)?>"></script><script>(function(){var e=document.getElementById('android-enrollment-qr');if(e&&window.QRCode)new QRCode(e,{text:e.dataset.qrText,width:256,height:256,correctLevel:QRCode.CorrectLevel.M});})();</script>
  <?php layout_footer();exit;
 }catch(AndroidManagementInvalid $e){$_SESSION['mp_flash']=['err',$e->getMessage()];}

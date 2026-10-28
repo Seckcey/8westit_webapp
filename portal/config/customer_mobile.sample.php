@@ -21,7 +21,8 @@ return [
             //     ],
             //     'enrollment_review'=>[
             //         // Review only appropriate methods: apple_account_driven_user,
-            //         // apple_automated_device, macos_company_portal (personal), macos_automated_device (company).
+            //         // apple_automated_device, macos_company_portal (personal), macos_automated_device (company),
+            //         // android_work_profile (personal), android_fully_managed (company).
             //         'methods'=>['apple_account_driven_user'],
             //         'account_domain'=>'APPROVED_MANAGED_APPLE_ACCOUNT_DOMAIN',
             //         'checked_at'=>'UTC_RFC3339_AFTER_LICENSE_APNS_PROFILE_AND_DOMAIN_ACCEPTANCE',

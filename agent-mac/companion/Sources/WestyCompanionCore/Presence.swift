@@ -71,6 +71,19 @@ public enum PairingBackoff {
     }
 }
 
+/// When the person returns to the chat window, whether it needs a new pairing before the portal ends
+/// the current one. Safeharbor creates the "Continue in your browser" sign-in link when the page first
+/// loads for a pairing and honours it for five minutes, and macOS suspends the page while its window is
+/// in the background, so a page still waiting for sign-in can hold a link that can only fail.
+public enum PairingRefresh {
+    /// Safeharbor's five-minute sign-in link, plus a margin for the page load that follows the pairing.
+    public static let signInLinkLifetime: TimeInterval = 300 + 15
+
+    public static func onReturn(hasPairing: Bool, waitingForSignIn: Bool, pairedAt: Date, now: Date) -> Bool {
+        !hasPairing || (waitingForSignIn && now.timeIntervalSince(pairedAt) >= signInLinkLifetime)
+    }
+}
+
 /// Plain-language text for every fixed reason the companion can show.
 public enum CompanionMessage {
     public static func text(for reason: String) -> String {

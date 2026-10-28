@@ -13,7 +13,10 @@ declare(strict_types=1);
 require_once __DIR__ . '/tenancy.php';
 require_once __DIR__ . '/managed_customer_identity_v2.php';
 
-/** Put an already-valid v2 event back into the producer's one canonical key order. */
+/**
+ * Put an already-valid event back into the producer's one canonical key order: the twelve ID2/ID3
+ * keys, then `admission` last for ID4/ID5 (the order 8 West ID uses for its receipt ID).
+ */
 function mp_managed_customer_identity_canonical_payload(array $payload): array
 {
     if (!mp_managed_customer_identity_v2_payload_valid($payload)) {
@@ -21,6 +24,9 @@ function mp_managed_customer_identity_canonical_payload(array $payload): array
     }
     $canonical = [];
     foreach (MP_MANAGED_CUSTOMER_IDENTITY_V2_KEYS as $key) $canonical[$key] = $payload[$key];
+    if (mp_managed_customer_identity_v2_schema_admitted($payload['schema_version'])) {
+        $canonical['admission'] = $payload['admission'];
+    }
     return $canonical;
 }
 
@@ -72,6 +78,75 @@ function mp_managed_customer_identity_binding_matches(array $binding, array $pay
             || (is_string($invite) && is_string($facts['owner_invite_email'])
                 && hash_equals($invite, $facts['owner_invite_email'])))
         && hash_equals((string)$binding['owner_role'], $facts['owner_role']);
+}
+
+/**
+ * The ID v2 channel's own capability, probed on managed_customer_identity_outbox alone. It is kept
+ * apart from the Safeharbor v1 probe so each channel's statement is literal SQL the tenancy guards
+ * can read, and holds the same contract: a missing column is absent (`false`); a denied table, a
+ * missing table or a lost connection is thrown; only a present column is cached, per PDO and schema.
+ */
+function mp_managed_customer_identity_admission_available(PDO $pdo): bool
+{
+    static $known = null;
+    $known ??= new WeakMap();
+    $sqlite = (string)$pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite';
+    $schema = $sqlite ? 'main' : (string)$pdo->query('SELECT DATABASE()')->fetchColumn();
+    $cached = $known[$pdo] ?? [];
+    if (array_key_exists($schema, $cached)) return $cached[$schema];
+    if ($sqlite) {
+        $columns = $pdo->query('PRAGMA table_info(managed_customer_identity_outbox)')->fetchAll(PDO::FETCH_COLUMN, 1);
+        if ($columns === []) throw new TenantLifecycleInvalid('managed customer outbox is unavailable');
+        $available = in_array('admission', $columns, true);
+    } else {
+        $tenantId = tenant_require();
+        try {
+            tenant_query($pdo, 'SELECT admission FROM managed_customer_identity_outbox WHERE tenant_id = ? LIMIT 0',
+                [$tenantId], $tenantId);
+            $available = true;
+        } catch (PDOException $error) {
+            // 42S22 is MySQL's unknown-column state. Everything else (42000 denied, 42S02 missing
+            // table, connection loss) stays a visible failure.
+            if ($error->getCode() !== '42S22') throw $error;
+            $available = false;
+        }
+    }
+    if ($available) {
+        $cached[$schema] = true;
+        $known[$pdo] = $cached;
+    }
+    return $available;
+}
+
+/**
+ * Markers are written to both channels or neither. Both columns absent is the compatible
+ * pre-artifact state; only one present is a partial schema and refuses.
+ */
+function mp_managed_customer_identity_admission_paired(PDO $pdo): bool
+{
+    $v1 = mp_managed_customer_admission_available($pdo);
+    if ($v1 !== mp_managed_customer_identity_admission_available($pdo)) {
+        throw new TenantLifecycleInvalid('managed customer admission schema is partial');
+    }
+    return $v1;
+}
+
+/** One version's stored markers on both channels, read only; a NULL is reported, never upgraded. */
+function mp_managed_customer_identity_version_admitted(
+    PDO $pdo,
+    int $tenantId,
+    string $customerId,
+    int $sourceVersion,
+    string $marker
+): bool {
+    if (!mp_managed_customer_identity_admission_paired($pdo)) return false;
+    $v1 = tenant_query($pdo, 'SELECT admission FROM managed_customer_outbox
+        WHERE tenant_id = ? AND suite_customer_id = ? AND source_version = ?',
+        [$tenantId, $customerId, $sourceVersion], $tenantId)->fetchColumn();
+    $identity = tenant_query($pdo, 'SELECT admission FROM managed_customer_identity_outbox
+        WHERE tenant_id = ? AND suite_customer_id = ? AND source_version = ?',
+        [$tenantId, $customerId, $sourceVersion], $tenantId)->fetchColumn();
+    return $v1 === $marker && $identity === $marker;
 }
 
 /** MySQL DATETIME UTC shape used only for local queue bookkeeping. */
@@ -158,14 +233,16 @@ function mp_managed_customer_identity_event_lock(
  * Atomically freeze one exact v2 event for the bounded lifecycle helpers below; routes never call it directly.
  * Exact replays return the existing row; changed replays, gaps, cross-tenant access, and altered
  * onboarding facts fail closed. Version 1 alone creates the permanent binding and must be active.
+ * A requested $admission marker is written with the event; `admission` reports what is stored.
  *
- * @return array{outcome:string,id:int,event_id:string,source_version:int}
+ * @return array{outcome:string,id:int,event_id:string,source_version:int,admission:?string}
  */
 function mp_managed_customer_identity_store(
     PDO $pdo,
     int $tenantId,
     array $payload,
-    ?string $nextAttemptAt = null
+    ?string $nextAttemptAt = null,
+    ?string $admission = null
 ): array {
     if ($tenantId <= 0) throw new TenantLifecycleInvalid('invalid managed customer identity tenant');
     $payload = mp_managed_customer_identity_canonical_payload($payload);
@@ -174,6 +251,13 @@ function mp_managed_customer_identity_store(
     $customerId = (string)$payload['customer_id'];
     $eventId = (string)$payload['event_id'];
     $sourceVersion = (int)$payload['source_version'];
+    if ($admission !== null && !mp_managed_customer_admission_shape_valid($admission, $sourceVersion, (string)$payload['status'])) {
+        throw new TenantLifecycleInvalid('managed customer identity admission is invalid');
+    }
+    // A60: an ID4/ID5 body carries its marker; it must be the marker stored with it.
+    if (array_key_exists('admission', $payload) && $payload['admission'] !== $admission) {
+        throw new TenantLifecycleInvalid('managed customer identity admission does not match its body');
+    }
 
     return mp_active_tenant_write($pdo, $tenantId, static function (PDO $transactionPdo) use (
         $tenantId,
@@ -182,8 +266,13 @@ function mp_managed_customer_identity_store(
         $nextAttemptAt,
         $customerId,
         $eventId,
-        $sourceVersion
+        $sourceVersion,
+        $admission
     ): array {
+        $markers = mp_managed_customer_identity_admission_available($transactionPdo);
+        if ($admission !== null && !$markers) {
+            throw new TenantLifecycleInvalid('managed customer identity admission is not installed');
+        }
         if (!hash_equals(mp_managed_customer_identity_provider_tenant_slug($transactionPdo, $tenantId), $payload['provider_tenant_slug'])) {
             throw new TenantLifecycleInvalid('provider ownership mismatch');
         }
@@ -196,13 +285,17 @@ function mp_managed_customer_identity_store(
             $sourceVersion
         );
         if ($existing !== null) {
+            $stored = $markers ? tenant_query($transactionPdo,
+                'SELECT admission FROM managed_customer_identity_outbox WHERE tenant_id = ? AND id = ?',
+                [$tenantId, (int)$existing['id']], $tenantId)->fetchColumn() : null;
             if ($binding === null
                 || !mp_managed_customer_identity_binding_matches($binding, $payload)
                 || !hash_equals((string)$existing['suite_customer_id'], $customerId)
                 || !hash_equals((string)$existing['event_id'], $eventId)
                 || (int)$existing['source_version'] !== $sourceVersion
                 || !hash_equals((string)$existing['status'], (string)$payload['status'])
-                || !hash_equals((string)$existing['payload_json'], $payloadJson)) {
+                || !hash_equals((string)$existing['payload_json'], $payloadJson)
+                || ($admission !== null && $stored !== $admission)) {
                 throw new TenantLifecycleInvalid('managed customer identity replay conflicts');
             }
             return [
@@ -210,6 +303,7 @@ function mp_managed_customer_identity_store(
                 'id' => (int)$existing['id'],
                 'event_id' => $eventId,
                 'source_version' => $sourceVersion,
+                'admission' => is_string($stored) ? $stored : null,
             ];
         }
 
@@ -255,14 +349,7 @@ function mp_managed_customer_identity_store(
             throw new TenantLifecycleInvalid('managed customer identity source version is not next');
         }
 
-        $insertEvent = tenant_prepare(
-            $transactionPdo,
-            'INSERT INTO managed_customer_identity_outbox
-                (tenant_id,suite_customer_id,event_id,source_version,status,payload_json,next_attempt_at)
-             VALUES (?,?,?,?,?,?,?)',
-            $tenantId
-        );
-        $insertEvent->execute([
+        $eventValues = [
             $tenantId,
             $customerId,
             $eventId,
@@ -270,7 +357,19 @@ function mp_managed_customer_identity_store(
             $payload['status'],
             $payloadJson,
             $nextAttemptAt,
-        ]);
+        ];
+        $insertEvent = tenant_prepare(
+            $transactionPdo,
+            $admission === null
+                ? 'INSERT INTO managed_customer_identity_outbox
+                    (tenant_id,suite_customer_id,event_id,source_version,status,payload_json,next_attempt_at)
+                 VALUES (?,?,?,?,?,?,?)'
+                : 'INSERT INTO managed_customer_identity_outbox
+                    (tenant_id,suite_customer_id,event_id,source_version,status,payload_json,next_attempt_at,admission)
+                 VALUES (?,?,?,?,?,?,?,?)',
+            $tenantId
+        );
+        $insertEvent->execute($admission === null ? $eventValues : [...$eventValues, $admission]);
         $id = (int)$transactionPdo->lastInsertId();
         $readback = mp_managed_customer_identity_event_lock(
             $transactionPdo,
@@ -288,6 +387,7 @@ function mp_managed_customer_identity_store(
             'id' => $id,
             'event_id' => $eventId,
             'source_version' => $sourceVersion,
+            'admission' => $admission,
         ];
     });
 }
@@ -341,6 +441,8 @@ function mp_managed_customer_identity_v1_event(
 
 /**
  * Project lifecycle facts only from one already-frozen v1 event and immutable onboarding choices.
+ * The ID event copies `admission` only from an actual decoded SH2 source body (A60), never from a
+ * row marker, so an SH1 source always mirrors as ID2/ID3.
  *
  * @return array<string,mixed>
  */
@@ -375,7 +477,9 @@ function mp_managed_customer_identity_payload_from_v1(
             $ownerInviteEmail,
             (string)$v1Event['event_id'],
             $occurredAt->getTimestamp(),
-            (string)$v1Event['tenant_slug']
+            (string)$v1Event['tenant_slug'],
+            ($v1Event['schema_version'] ?? null) === MP_MANAGED_CUSTOMER_ADMITTED_SCHEMA_VERSION
+                ? (string)$v1Event['admission'] : null
         );
     } catch (InvalidArgumentException $e) {
         throw new TenantLifecycleInvalid('managed customer identity projection facts are invalid');
@@ -440,7 +544,7 @@ function mp_managed_customer_identity_binding_for_client(
  * @return array{client_id:int,customer_id:string,source_version:int,event_id:string,identity_outbox_id:int,identity_tenant_slug:string}
  */
 function mp_managed_customer_identity_creation_replay(
-    PDO $pdo, int $tenantId, string $name, string $slug, string $email, ?string $invite
+    PDO $pdo, int $tenantId, string $name, string $slug, ?string $email, ?string $invite
 ): ?array {
     $provider = mp_managed_customer_identity_provider_tenant_slug($pdo, $tenantId);
     $q = tenant_prepare($pdo, 'SELECT c.id,c.name,c.suite_customer_id,c.suite_customer_version,
@@ -470,24 +574,54 @@ function mp_managed_customer_identity_creation_replay(
     if ($directory['event_id'] !== $event['event_id']) throw new TenantLifecycleInvalid('Client setup history needs review.');
     return ['client_id'=>(int)$r['id'], 'customer_id'=>$r['suite_customer_id'], 'source_version'=>1,
         'event_id'=>$r['event_id'], 'identity_outbox_id'=>(int)$r['outbox_id'], 'identity_tenant_slug'=>$slug,
-        'replayed'=>true];
+        'replayed'=>true,
+        'admitted'=>mp_managed_customer_identity_version_admitted($pdo, $tenantId, $r['suite_customer_id'], 1, 'created')];
 }
 
+/**
+ * Whether the bound, current, active provider tenant may record an explicit null-contact
+ * (portal-only) identity. The house provider proves only that it is the current active tenant. Any
+ * other provider must be the current admitted managed provider, read FOR SHARE so it holds for the
+ * caller's create or restore transaction, and the admission artifact that generalizes the database
+ * guards must be installed; before it, those guards still refuse every non-house null contact.
+ */
+function mp_managed_customer_identity_portal_only_admitted(PDO $pdo, int $tenantId, string $providerTenantSlug): bool
+{
+    if (!hash_equals(mp_managed_customer_active_tenant_slug($pdo, $tenantId), $providerTenantSlug)) return false;
+    if ($providerTenantSlug === MP_MANAGED_CUSTOMER_IDENTITY_V2_PROVIDER_TENANT_SLUG) return true;
+    require_once __DIR__ . '/suite_managed_provider.php';
+    return suite_managed_provider($pdo, $providerTenantSlug, true) !== null
+        && mp_managed_customer_identity_admission_paired($pdo);
+}
+
+/**
+ * A null report address is the explicit portal-only choice; it never infers or invents a contact.
+ * Only the canonical create-identity engine passes $admit: it then admits the new business on both
+ * channels ('created') once the admission artifact is installed. Without the artifact, and for every
+ * other caller (self-signup included), both events stay unadmitted and `admitted` says so.
+ */
 function mp_managed_customer_identity_create_client(
     PDO $pdo,
     int $tenantId,
     string $displayName,
     string $identityTenantSlug,
-    string $weeklyReportEmail,
+    ?string $weeklyReportEmail,
     ?string $ownerInviteEmail,
-    string $notes = ''
+    string $notes = '',
+    bool $admit = false
 ): array {
     $tenantSlug = mp_managed_customer_identity_provider_tenant_slug($pdo, $tenantId);
     if (!mp_managed_customer_identity_v2_display_name_valid($displayName)
         || !mp_managed_customer_identity_v2_slug_valid($identityTenantSlug)) {
         throw new TenantLifecycleInvalid('managed customer identity onboarding facts are invalid');
     }
-    $weeklyReportEmail = mp_managed_customer_identity_v2_email($weeklyReportEmail) ?? '';
+    $portalOnly = $weeklyReportEmail === null;
+    if ($portalOnly && ($ownerInviteEmail !== null
+        || !mp_managed_customer_identity_portal_only_admitted($pdo, $tenantId, $tenantSlug))) {
+        throw new TenantLifecycleInvalid('managed customer portal-only identity is not admitted for this provider');
+    }
+    $admit = $admit && mp_managed_customer_identity_admission_paired($pdo);
+    $weeklyReportEmail = $portalOnly ? null : (mp_managed_customer_identity_v2_email($weeklyReportEmail) ?? '');
     $normalizedOwnerInviteEmail = $ownerInviteEmail === null
         ? null
         : mp_managed_customer_identity_v2_email($ownerInviteEmail);
@@ -495,7 +629,7 @@ function mp_managed_customer_identity_create_client(
         throw new TenantLifecycleInvalid('managed customer identity onboarding email is invalid');
     }
 
-    $clientId = mp_managed_customer_create_client($pdo, $tenantId, $displayName, $notes);
+    $clientId = mp_managed_customer_create_client($pdo, $tenantId, $displayName, $notes, $admit);
     $client = mp_managed_customer_lock_client($pdo, $tenantId, $clientId);
     $customerId = is_array($client) ? ($client['suite_customer_id'] ?? null) : null;
     if (!is_array($client)
@@ -521,7 +655,7 @@ function mp_managed_customer_identity_create_client(
         $weeklyReportEmail,
         $normalizedOwnerInviteEmail
     );
-    $stored = mp_managed_customer_identity_store($pdo, $tenantId, $payload);
+    $stored = mp_managed_customer_identity_store($pdo, $tenantId, $payload, null, $admit ? 'created' : null);
     if (($stored['outcome'] ?? null) !== 'created') {
         throw new TenantLifecycleInvalid('managed customer identity initial event was not created');
     }
@@ -532,6 +666,7 @@ function mp_managed_customer_identity_create_client(
         'event_id' => (string)$v1Event['event_id'],
         'identity_outbox_id' => (int)$stored['id'],
         'identity_tenant_slug' => $identityTenantSlug,
+        'admitted' => $admit && ($stored['admission'] ?? null) === 'created',
     ];
 }
 
@@ -787,6 +922,10 @@ function mp_managed_customer_identity_upgrade_delivery_state_valid(array $row): 
         if (str_starts_with($error, 'http_')) return (int)$httpStatus === (int)substr($error, 5);
         return $httpStatus === null;
     }
+    // A80: an exact-intent armed row keeps its counters and its prior observed status. With no
+    // attempt yet it has never observed one; after attempts it may keep NULL or a valid prior status
+    // (already range-checked above).
+    if (mp_managed_customer_exact_armed($error)) return $attempts > 0 || $httpStatus === null;
     if ($attempts === 0) return $error === '' && $httpStatus === null;
     if ($error === '' || in_array($error, $terminal, true)) return false;
     return in_array($error, [
@@ -943,7 +1082,8 @@ function mp_managed_customer_identity_upgrade_client(
 
     $lastStored = null;
     foreach ($payloads as $payload) {
-        $lastStored = mp_managed_customer_identity_store($pdo, $tenantId, $payload);
+        // An ID4/ID5 mirror of an actual SH2 source carries its marker; an ID2/ID3 mirror carries none.
+        $lastStored = mp_managed_customer_identity_store($pdo, $tenantId, $payload, null, $payload['admission'] ?? null);
         if (($lastStored['outcome'] ?? null) !== 'created') {
             throw new TenantLifecycleInvalid('managed customer identity upgrade event was not created');
         }
@@ -1116,4 +1256,128 @@ function mp_managed_customer_identity_delete_client(PDO $pdo, int $tenantId, int
         throw new TenantLifecycleInvalid('managed customer identity delete event was not created');
     }
     return $result;
+}
+
+/**
+ * Same-UUID restore of one removed identity-bound customer. Under the locked permanent binding, the
+ * complete v1 history and its exact v2 mirror, append the original-channel ACTIVE version and the
+ * matching ID event with the same event id, version and time, or neither. Frozen onboarding facts,
+ * earlier events and delivery evidence are never rewritten. After commit, an exact retry returns the
+ * same restored version, event and identity outbox row. Caller owns mp_active_tenant_write().
+ * Both channels share one occurrence ($occurredAt, default now), which must not precede the
+ * latest retained event; a regressing retained chain refuses before any write.
+ * Once the admission artifact is installed the restored version is admitted ('restored') on both
+ * channels, from that version forward only. `admitted` reports the stored pair; a replay of an
+ * earlier unadmitted restore stays unadmitted.
+ *
+ * @return array{outcome:string,client_id:int,customer_id:string,inactive_version:int,source_version:int,
+ *   event_id:?string,display_name:string,history_sha256:string,identity_history_sha256:string,
+ *   identity_outbox_id:int,identity_tenant_slug:string,identity_schema_version:int,admitted:bool,
+ *   admits_on_apply:bool}
+ */
+function mp_managed_customer_identity_restore_client(
+    PDO $pdo,
+    int $tenantId,
+    string $customerId,
+    string $expectedDisplayName,
+    int $expectedInactiveVersion,
+    string $identityTenantSlug,
+    bool $apply,
+    ?int $occurredAt = null
+): array {
+    $occurredAt ??= time();
+    $tenantSlug = mp_managed_customer_identity_provider_tenant_slug($pdo, $tenantId);
+    if (!$pdo->inTransaction() || tenant_require() !== $tenantId
+        || !mp_managed_customer_uuidv4_valid($customerId)
+        || hash_equals(MP_MANAGED_CUSTOMER_IDENTITY_V2_MASTER_CUSTOMER_ID, $customerId)
+        || !mp_managed_customer_identity_v2_display_name_valid($expectedDisplayName)
+        || !mp_managed_customer_identity_v2_slug_valid($identityTenantSlug)) {
+        throw new TenantLifecycleInvalid('managed customer identity restore facts are invalid');
+    }
+    $binding = mp_managed_customer_identity_binding_lock($pdo, $tenantId, $customerId);
+    if ($binding === null || !hash_equals((string)$binding['identity_tenant_slug'], $identityTenantSlug)) {
+        throw new TenantLifecycleInvalid('managed customer identity restore requires its permanent binding');
+    }
+    if ($binding['weekly_report_email'] === null
+        && !mp_managed_customer_identity_portal_only_admitted($pdo, $tenantId, $tenantSlug)) {
+        throw new TenantLifecycleInvalid('managed customer portal-only identity is not admitted for this provider');
+    }
+    $admit = mp_managed_customer_identity_admission_paired($pdo);
+    $mirror = static function (array $event) use ($binding, $identityTenantSlug): array {
+        $payload = mp_managed_customer_identity_payload_from_v1(
+            $event,
+            $identityTenantSlug,
+            $binding['weekly_report_email'],
+            $binding['owner_invite_email'] === null ? null : (string)$binding['owner_invite_email']
+        );
+        if (!mp_managed_customer_identity_binding_matches($binding, $payload)) {
+            throw new TenantLifecycleInvalid('managed customer identity restore facts conflict');
+        }
+        return $payload;
+    };
+
+    $plan = mp_managed_customer_restore_locked(
+        $pdo, $tenantId, $tenantSlug, $customerId, $expectedDisplayName, $expectedInactiveVersion, false, $occurredAt
+    );
+    $identityRows = mp_managed_customer_identity_upgrade_existing_rows($pdo, $tenantId, $customerId);
+    if (count($identityRows) !== count($plan['events'])) {
+        throw new TenantLifecycleInvalid('managed customer identity restore history is not mirrored');
+    }
+    foreach ($plan['events'] as $index => $event) {
+        $row = $identityRows[$index];
+        if (!is_array($row) || (int)($row['source_version'] ?? 0) !== $index + 1
+            || !hash_equals((string)$event['event_id'], (string)($row['event_id'] ?? ''))
+            || !hash_equals(mp_managed_customer_identity_payload_json($mirror($event)), (string)($row['payload_json'] ?? ''))
+            || !mp_managed_customer_identity_upgrade_delivery_state_valid($row)) {
+            throw new TenantLifecycleInvalid('managed customer identity restore history conflicts');
+        }
+    }
+    // A60: the schema of the actual frozen restored event (a completed replay reports its original
+    // one), or of the event this apply would freeze; never the binding's initial mode alone.
+    $portal = $binding['weekly_report_email'] === null;
+    $identitySchema = $plan['outcome'] === 'existing'
+        ? (int)(json_decode((string)($identityRows[$expectedInactiveVersion]['payload_json'] ?? ''), true)['schema_version'] ?? 0)
+        : ($admit
+            ? ($portal ? MP_MANAGED_CUSTOMER_IDENTITY_ADMITTED_PORTAL_SCHEMA_VERSION
+                : MP_MANAGED_CUSTOMER_IDENTITY_ADMITTED_CONTACT_SCHEMA_VERSION)
+            : ($portal ? MP_MANAGED_CUSTOMER_IDENTITY_PORTAL_SCHEMA_VERSION : MP_MANAGED_CUSTOMER_IDENTITY_V2_SCHEMA_VERSION));
+    $result = [
+        'identity_history_sha256' => mp_managed_customer_history_sha256(
+            array_slice($identityRows, 0, $expectedInactiveVersion)
+        ),
+        'identity_outbox_id' => $plan['outcome'] === 'existing'
+            ? (int)$identityRows[$expectedInactiveVersion]['id']
+            : 0,
+        'identity_tenant_slug' => $identityTenantSlug,
+        'identity_schema_version' => $identitySchema,
+        'admitted' => $plan['outcome'] === 'existing' && mp_managed_customer_identity_version_admitted(
+            $pdo, $tenantId, $customerId, $expectedInactiveVersion + 1, 'restored'
+        ),
+        'admits_on_apply' => $admit,
+    ];
+    if ($plan['outcome'] !== 'eligible' || !$apply) {
+        unset($plan['events']);
+        return $plan + $result;
+    }
+
+    $restored = mp_managed_customer_restore_locked(
+        $pdo, $tenantId, $tenantSlug, $customerId, $expectedDisplayName, $expectedInactiveVersion, true, $occurredAt,
+        $admit
+    );
+    $restoredEvent = $restored['events'][$expectedInactiveVersion] ?? null;
+    if (($restored['outcome'] ?? null) !== 'created' || !is_array($restoredEvent)
+        || !hash_equals((string)$restored['history_sha256'], (string)$plan['history_sha256'])
+        || $restoredEvent['event_id'] !== $restored['event_id'] || $restoredEvent['status'] !== 'active'
+        || $restored['admission'] !== ($admit ? 'restored' : null)) {
+        throw new TenantLifecycleInvalid('managed customer identity restore did not append its active version');
+    }
+    $restoredPayload = $mirror($restoredEvent);
+    $stored = mp_managed_customer_identity_store($pdo, $tenantId, $restoredPayload, null, $admit ? 'restored' : null);
+    if (($stored['outcome'] ?? null) !== 'created') {
+        throw new TenantLifecycleInvalid('managed customer identity restore event was not created');
+    }
+    unset($restored['events']);
+    return ['identity_outbox_id' => (int)$stored['id'], 'admitted' => $admit && $stored['admission'] === 'restored',
+        'identity_schema_version' => (int)$restoredPayload['schema_version']]
+        + $restored + $result;
 }

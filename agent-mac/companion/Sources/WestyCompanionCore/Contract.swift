@@ -8,6 +8,7 @@ import Foundation
 /// terminal authority on the portal side.
 public enum WestyContract {
     public static let version = "westy-desktop-v1"
+    /// The pairing contract the agent's broker reports to the portal, not the app's build version.
     public static let companionVersion = "0.1.0"
     public static let bundleIdentifier = "com.8westit.westy-companion"
     public static let socketDirectory = "/var/run/com.8westit.agent"

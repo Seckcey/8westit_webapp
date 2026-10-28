@@ -133,14 +133,20 @@ function mp_intune_time(mixed $value): ?string
 /** Deliberately excludes user names, emails, phone numbers, serials, apps, and raw provider objects. */
 function mp_intune_device(array $raw): ?array
 {
-    $platform = match ($raw['operatingSystem'] ?? '') { 'iOS','iPadOS'=>'ios', 'macOS','MacOS'=>'macos', default=>null };
+    $platform = match ($raw['operatingSystem'] ?? '') {
+        'iOS','iPadOS'=>'ios', 'macOS','MacOS'=>'macos', 'Android','AndroidEnterprise','AndroidForWork'=>'android', default=>null,
+    };
     if ($platform === null) return null;
     if (!mp_intune_uuid($raw['id'] ?? null)) throw new IntuneUnavailable();
     $name = $raw['deviceName'] ?? ''; $version = $raw['osVersion'] ?? '';
-    if (!is_string($name) || !is_string($version) || preg_match('//u', $name.$version) !== 1) throw new IntuneUnavailable();
+    $maker = $raw['manufacturer'] ?? ''; $model = $raw['model'] ?? '';
+    if (!is_string($name) || !is_string($version) || !is_string($maker) || !is_string($model)
+        || preg_match('//u', $name.$version.$maker.$model) !== 1) throw new IntuneUnavailable();
     $clean = static fn(string $v, int $n): string => mb_substr(trim(preg_replace('/[\x00-\x1f\x7f]/u', '', $v)), 0, $n);
-    return ['id'=>$raw['id'], 'label'=>$clean($name, 128) ?: ($platform === 'ios' ? 'iPhone or iPad' : 'Mac'),
-        'platform'=>$platform, 'os_version'=>$clean($version, 64),
+    $hardware = trim($clean($maker, 64).' '.$clean($model, 64));
+    $fallback = match ($platform) { 'ios'=>'iPhone or iPad', 'macos'=>'Mac', default=>$hardware !== '' ? $hardware : 'Android device' };
+    return ['id'=>$raw['id'], 'label'=>$clean($name, 128) ?: $fallback,
+        'platform'=>$platform, 'os_version'=>$clean($version, 64), 'hardware'=>$hardware,
         'ownership'=>match ($raw['managedDeviceOwnerType'] ?? '') { 'company'=>'company', 'personal'=>'personal', default=>'unknown' },
         'compliance'=>match ($raw['complianceState'] ?? '') { 'compliant'=>'compliant', 'noncompliant'=>'attention', default=>'unknown' },
         'last_reported_at'=>mp_intune_time($raw['lastSyncDateTime'] ?? null),
@@ -190,7 +196,7 @@ function mp_intune_devices(array $binding, string $sourceRoot, ?callable $transp
         http_build_query(['client_id'=>$credentials['client_id'], 'client_secret'=>$credentials['client_secret'],
             'grant_type'=>'client_credentials', 'scope'=>'https://graph.microsoft.com/.default'], '', '&', PHP_QUERY_RFC3986), 3000));
     $bearer = mp_intune_bearer($token, $requestedAt, microtime(true));
-    $fields = 'id,deviceName,operatingSystem,osVersion,managedDeviceOwnerType,complianceState,lastSyncDateTime,deviceEnrollmentType,isSupervised';
+    $fields = 'id,deviceName,operatingSystem,osVersion,managedDeviceOwnerType,complianceState,lastSyncDateTime,deviceEnrollmentType,isSupervised,manufacturer,model';
     $url = 'https://graph.microsoft.com/v1.0/deviceManagement/managedDevices?'.http_build_query(['$select'=>$fields,'$top'=>100], '', '&', PHP_QUERY_RFC3986);
     $seen = []; $devices = []; $count = 0;
     for ($page = 0; $page < 10; $page++) {
@@ -230,7 +236,8 @@ function mp_intune_enrollment_review(array $binding, string $method, int $now): 
     if(!is_array($review)||!is_array($review['methods']??null)||!array_is_list($review['methods'])
         ||!in_array($method,$review['methods'],true)||!is_string($review['account_domain']??null)
         ||preg_match('/^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/D',$review['account_domain'])!==1)return null;
-    foreach($review['methods']as$value)if(!in_array($value,['apple_account_driven_user','apple_automated_device','macos_company_portal','macos_automated_device'],true))return null;
+    foreach($review['methods']as$value)if(!in_array($value,['apple_account_driven_user','apple_automated_device','macos_company_portal','macos_automated_device',
+        'android_work_profile','android_fully_managed'],true))return null;
     $checked=mp_intune_time($review['checked_at']??null);$expires=mp_intune_time($review['expires_at']??null);
     if($checked===null||$expires===null||strtotime($checked)>$now||strtotime($checked)<$now-2592000
         ||strtotime($expires)<=$now||strtotime($expires)>strtotime($checked)+2592000)return null;

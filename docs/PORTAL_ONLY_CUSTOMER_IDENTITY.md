@@ -33,6 +33,44 @@ The wire key order, HMAC domain and receipt-ID derivation remain unchanged. ID a
 schema 3 only after storing receipt version 2. Existing schema 2/receipt version 1 bytes
 and acknowledgements remain valid.
 
+## Initial portal-only creation
+
+A new customer with no report contact uses the same null-contact mode from its first version:
+`create-identity` with `--portal-only=true` instead of `--weekly-report-email`, or the Customers page
+option "No report contact yet (portal-only)". One transaction commits the client, active v1, the
+permanent binding with null report and invitation facts, and the schema 3 ID event. A retry with the
+same confirmation returns the saved customer. No invitation, report or address is created.
+
+```sh
+php portal/cron/managed_customer_operator.php create-identity \
+  --tenant=8west --name='EXACT NAME' --identity-tenant-slug=REVIEWED_IMMUTABLE_SLUG \
+  --portal-only=true --mode=plan
+```
+
+### Managed providers
+
+The schema 3 wire is provider-neutral: the v2 builder and validator no longer require provider `8west`.
+Admission is decided by the current provider, not by the payload:
+- The house provider `8west` may record a null-contact identity while it is the bound, active tenant.
+- A managed provider may do so only while `suite_managed_provider()` admits it, read `FOR SHARE` inside
+  the same create or restore transaction: current tenant, active immutable owner admin, active parent,
+  live lease and configured entitlement. Foreign, expired, inactive-owner and suspended providers are
+  refused before any write. The browser path still prefixes the permanent slug with `m<issuer>-`.
+- It also needs the [admission artifact](MANAGED_CUSTOMER_DIRECTORY.md#admitted-business-provenance)
+  `portal/db/migrations/2026-10-24_managed_customer_admission.sql`. That artifact removes only the
+  house-only schema 3 conjunct from the outbox insert guard (its managed-provider check stays) and makes
+  the binding guard require the same current provider, owner and lease, compared byte for byte. Before
+  it, Milepost refuses a managed provider's null contact in PHP, and the old guards would too.
+
+With the artifact installed, an admitted no-contact birth or restore freezes schema `5` instead: schema
+3 plus a final `admission` key equal to the row's marker (A60,
+[durable admission](MANAGED_CUSTOMER_IDENTITY_CONTRACT_V2.md#durable-admission)). Unadmitted
+null-contact events and the existing-customer upgrade stay schema 3.
+
+8 West ID must have its matching provider-null artifact before a managed provider's schema 3 or 5 event is
+delivered; until then ID refuses it and the event waits. Production metadata stays limited to the
+approved house customers.
+
 ## Deployment and recovery
 
 Release the matching 8 West ID receiver/projector and guarded migration first. Verify its

@@ -28,13 +28,15 @@ function mp_managed_customer_web_onboarding_plan(
 
     $displayName = mb_substr(trim((string)($input['name'] ?? '')), 0, 128);
     $identityTenantSlug = strtolower(trim((string)($input['identity_tenant_slug'] ?? '')));
-    $weeklyReportEmail = mp_managed_customer_identity_v2_email(
+    // An explicit no-contact choice records null report and invite facts; it never invents an address.
+    $portalOnly = (string)($input['portal_only'] ?? '') === '1';
+    $weeklyReportEmail = $portalOnly ? null : mp_managed_customer_identity_v2_email(
         (string)($input['weekly_report_email'] ?? '')
     );
-    $inviteOwner = (string)($input['invite_owner'] ?? '') === '1';
+    $inviteOwner = !$portalOnly && (string)($input['invite_owner'] ?? '') === '1';
     if (!mp_managed_customer_identity_v2_display_name_valid($displayName)
         || !mp_managed_customer_identity_v2_slug_valid($identityTenantSlug)
-        || $weeklyReportEmail === null) {
+        || (!$portalOnly && $weeklyReportEmail === null)) {
         throw new InvalidArgumentException('Check the business name, permanent ID slug, and admin email.');
     }
 
@@ -48,14 +50,21 @@ function mp_managed_customer_web_onboarding_plan(
         if (!str_starts_with($identityTenantSlug, $prefix)) $identityTenantSlug = $prefix . $identityTenantSlug;
         if (!mp_managed_customer_identity_v2_slug_valid($identityTenantSlug)) throw new InvalidArgumentException('Use a shorter client ID name.');
     }
+    if ($portalOnly && !mp_managed_customer_identity_portal_only_admitted($pdo, $tenantId, $tenantSlug)) {
+        throw new TenantLifecycleInvalid('A client without a report contact is not available for this workspace yet. Add a report email instead.');
+    }
 
     $options = [
         'tenant' => $tenantSlug,
         'name' => $displayName,
         'identity-tenant-slug' => $identityTenantSlug,
-        'weekly-report-email' => $weeklyReportEmail,
         'mode' => 'plan',
     ];
+    if ($portalOnly) {
+        $options['portal-only'] = 'true';
+    } else {
+        $options['weekly-report-email'] = $weeklyReportEmail;
+    }
     if ($ownerInviteEmail !== null) {
         $options['owner-invite-email'] = $ownerInviteEmail;
     }
@@ -100,10 +109,14 @@ function mp_managed_customer_web_onboarding_apply(
         'tenant' => $tenantSlug,
         'name' => $plan['display_name'],
         'identity-tenant-slug' => $plan['identity_tenant_slug'],
-        'weekly-report-email' => $plan['weekly_report_email'],
         'mode' => 'apply',
         'confirm' => $plan['confirmation'],
     ];
+    if ($plan['weekly_report_email'] === null) {
+        $options['portal-only'] = 'true';
+    } else {
+        $options['weekly-report-email'] = $plan['weekly_report_email'];
+    }
     if ($plan['owner_invite_email'] !== null) {
         $options['owner-invite-email'] = $plan['owner_invite_email'];
     }
@@ -153,7 +166,8 @@ function mp_managed_customer_web_onboarding_assert_plan(
         || !is_int($plan['expires_at'] ?? null)
         || !is_string($plan['display_name'] ?? null)
         || !is_string($plan['identity_tenant_slug'] ?? null)
-        || !is_string($plan['weekly_report_email'] ?? null)
+        || !(is_string($plan['weekly_report_email'] ?? null)
+            || array_key_exists('weekly_report_email', $plan) && $plan['weekly_report_email'] === null)
         || !(is_string($plan['owner_invite_email'] ?? null)
             || array_key_exists('owner_invite_email', $plan) && $plan['owner_invite_email'] === null)
         || !is_string($plan['confirmation'] ?? null)) {
@@ -165,7 +179,9 @@ function mp_managed_customer_web_onboarding_assert_plan(
         || $plan['expires_at'] < $clock
         || !mp_managed_customer_identity_v2_display_name_valid($plan['display_name'])
         || !mp_managed_customer_identity_v2_slug_valid($plan['identity_tenant_slug'])
-        || mp_managed_customer_identity_v2_email($plan['weekly_report_email']) !== $plan['weekly_report_email']
+        || ($plan['weekly_report_email'] === null && $plan['owner_invite_email'] !== null)
+        || ($plan['weekly_report_email'] !== null
+            && mp_managed_customer_identity_v2_email($plan['weekly_report_email']) !== $plan['weekly_report_email'])
         || ($plan['owner_invite_email'] !== null
             && mp_managed_customer_identity_v2_email($plan['owner_invite_email']) !== $plan['owner_invite_email'])
         || ($plan['owner_invite_email'] !== null

@@ -69,6 +69,18 @@ $device=mp_intune_device($raw);
 im_check($device['platform']==='ios' && $device['ownership']==='personal' && $device['last_reported_at']==='2026-10-02T12:00:00Z','Apple device projection');
 im_check(!str_contains(json_encode($device),'private-') && !str_contains(json_encode($device),'example.invalid'),'personal inventory omitted');
 im_check(mp_intune_device(['operatingSystem'=>'Windows'])===null,'desktop inventory remains separate');
+$android=['id'=>$uuid(5),'deviceName'=>'','operatingSystem'=>'Android','osVersion'=>'15','managedDeviceOwnerType'=>'company',
+    'complianceState'=>'noncompliant','lastSyncDateTime'=>'2026-10-18T09:30:00Z','isSupervised'=>false,'deviceEnrollmentType'=>'unknownFutureValue',
+    'manufacturer'=>'samsung','model'=>'SM-X210','userPrincipalName'=>'private@example.invalid','imei'=>'private-imei','phoneNumber'=>'private-number'];
+$androidDevice=mp_intune_device($android);
+im_check($androidDevice['platform']==='android'&&$androidDevice['ownership']==='company'&&$androidDevice['compliance']==='attention'
+    &&$androidDevice['label']==='samsung SM-X210'&&$androidDevice['hardware']==='samsung SM-X210'&&!$androidDevice['supervised'],'Intune Android device projection');
+im_check(!str_contains(json_encode($androidDevice),'private-')&&!str_contains(json_encode($androidDevice),'example.invalid'),'Android personal inventory omitted');
+$personalAndroid=mp_intune_device(array_replace($android,['deviceName'=>'Work phone','managedDeviceOwnerType'=>'personal','manufacturer'=>null,'model'=>null]));
+im_check($personalAndroid['ownership']==='personal'&&$personalAndroid['label']==='Work phone'&&$personalAndroid['hardware']==='','personal Android ownership comes from Intune');
+im_check(mp_intune_device(array_replace($android,['manufacturer'=>'','model'=>'']))['label']==='Android device','Android label falls back without hardware');
+im_check(im_refused(fn()=>mp_intune_device(array_replace($android,['model'=>['nested']]))),'malformed Android hardware refused');
+im_check(mp_intune_device(array_replace($android,['operatingSystem'=>'Linux']))===null,'other operating systems remain separate');
 im_check(mp_intune_time('2026-02-31T00:00:00Z')===null && mp_intune_time('0001-01-01T00:00:00Z')===null,'invalid/default timestamps unknown');
 foreach ([
     '2026-10-02T12:00:00Z'=>'2026-10-02T12:00:00Z',
@@ -113,6 +125,11 @@ im_check($tokenRequest===['client_id'=>$values['client_id'],'client_secret'=>$va
 im_check($calls[1][2]===''&&$calls[1][3]===['Authorization: Bearer '.$opaque,'Accept: application/json']&&mp_intune_page_url($calls[1][1]),'opaque bearer forwarded only to pinned read collection');
 im_check($calls[0][4]===3000&&$calls[1][4]>0&&$calls[1][4]<=3000,'token and Graph timeouts remain bounded');
 im_check(!str_contains($calls[1][1],'serialNumber') && !str_contains($calls[1][1],'userPrincipalName'),'minimal Graph select');
+im_check(str_contains(rawurldecode($calls[1][1]),'isSupervised,manufacturer,model&') && !str_contains($calls[1][1],'imei') && !str_contains($calls[1][1],'phoneNumber'),'hardware fields selected without phone identifiers');
+$mixed=static fn($m,$u,$h,$b,$t)=>['status'=>200,'body'=>json_encode($m==='POST'?$tokenResponse:['value'=>[$raw,$android,['id'=>$uuid(6),'operatingSystem'=>'Windows']]])];
+im_check(array_column(mp_intune_devices($binding,$root,$mixed),'platform')===['ios','android'],'one Graph list returns Apple and Android but not Windows');
+$duplicateAndroid=static fn($m,$u,$h,$b,$t)=>['status'=>200,'body'=>json_encode($m==='POST'?$tokenResponse:['value'=>[$android,$android]])];
+im_check(im_refused(fn()=>mp_intune_devices($binding,$root,$duplicateAndroid)),'duplicate Android identity refused');
 $reviewDue=$binding;$reviewDue['permission_review']['checked_at']='2020-01-01T00:00:00Z';
 $reviewDue['permission_review']['review_due_at']='2020-02-01T00:00:00Z';$before=count($calls);
 im_check(count(mp_intune_devices($reviewDue,$root,$transport))===1&&count($calls)===$before+2,'past review-due reminder does not disable otherwise authorized inventory');
@@ -166,6 +183,12 @@ $plan=mp_mobile_plan('ios','personal');
 im_check($plan['method']==='apple_account_driven_user' && !$plan['may_require_erase'] && $plan['portal_commands']===[],'BYOD Apple privacy contract');
 im_check(mp_mobile_plan('ios','company')['may_require_erase'] && mp_mobile_plan('android','personal')['method']==='android_work_profile','ownership changes guidance');
 im_check(mp_mobile_plan('macos','personal')['method']==='macos_company_portal','Mac supports Intune without Jamf');
+$androidPersonal=mp_mobile_plan('android','personal');$androidSteps=implode(' ',$androidPersonal['steps']);
+im_check(!$androidPersonal['may_require_erase']&&$androidPersonal['portal_commands']===[]&&str_contains($androidSteps,'Intune Company Portal')
+    &&!str_contains($androidSteps,'Android Device Policy')&&!str_contains($androidSteps,'reports to Google'),'personal Android enrolls through Intune Company Portal');
+$androidCompany=mp_mobile_plan('android','company');
+im_check($androidCompany['method']==='android_fully_managed'&&$androidCompany['may_require_erase']&&!$androidCompany['automatic_enrollment']
+    &&$androidCompany['portal_commands']===[]&&str_contains(implode(' ',$androidCompany['steps']),'Intune enrollment profile'),'company Android uses Intune setup enrollment without automatic reset');
 $companyMac=mp_mobile_plan('macos','company');
 im_check($companyMac['method']==='macos_automated_device'&&$companyMac['may_require_erase']&&$companyMac['portal_commands']===[]&&!$companyMac['automatic_enrollment'],'company Mac uses reviewed corporate enrollment without automatic erase');
 im_check(str_contains(implode(' ',$companyMac['steps']),'existing-device')&&str_contains(implode(' ',$companyMac['steps']),'Company Portal may be required'),'corporate Mac preserves supported existing-device and authentication alternatives');
@@ -184,4 +207,9 @@ foreach(['account_domain'=>'example.test@evil.invalid','checked_at'=>gmdate('Y-m
 }
 $bad=$reviewed;$bad['enrollment_review']['expires_at']=gmdate('Y-m-d\TH:i:s\Z',time()+2592001);
 im_check(mp_intune_enrollment_review($bad,'apple_account_driven_user',time())===null,'review lifetime bounded to 30 days');
+$androidReviewed=$binding+['enrollment_review'=>array_replace($review,['methods'=>['android_work_profile']])];
+im_check(mp_intune_enrollment_review($androidReviewed,'android_work_profile',time())===['account_domain'=>'example.test']
+    &&mp_intune_enrollment_review($androidReviewed,'android_fully_managed',time())===null,'Android review is method specific');
+$androidReviewed['enrollment_review']['methods']=['android_fully_managed'];
+im_check(mp_intune_enrollment_review($androidReviewed,'android_fully_managed',time())!==null&&mp_intune_enrollment_review($androidReviewed,'apple_automated_device',time())===null,'company Android review cannot authorize Apple enrollment');
 echo "Intune and mobile capability checks: $checks passed\n";

@@ -1,9 +1,13 @@
 # Customer mobile management
 
-This slice adds a separate, read-only customer channel for Android management
-reports and Microsoft Intune Apple inventory. Safeharbor supplies the signed-in
-customer experience. Android continues to use the existing AMAPI implementation;
-Apple enrollment is performed by Intune and the device, not a custom iPhone daemon.
+This slice adds a separate, read-only customer channel for the phones, tablets and
+Macs that the customer's own Microsoft Intune tenant reports. Safeharbor supplies the
+signed-in customer experience. Enrollment is performed by Intune and the device, not a
+custom phone daemon. Android enrolls into Intune through managed Google Play, the same
+way Apple devices enroll through Apple's services; Google denied Android Management API
+quota for the Milepost pilot project on September 25, 2026, so the older AMAPI path in
+[Android device management](ANDROID_DEVICE_MANAGEMENT.md) has no provider access
+([plan](ANDROID_INTUNE_PLAN.md)).
 
 **Production checkpoint — October 3, 2026, 5:07 AM Pacific:** the mobile source
 and both application gates are deployed. The protected Intune binding list and
@@ -101,9 +105,12 @@ Graph requests use the stable v1.0 managedDevices collection, GET only, and a
 minimal `$select`. Pagination is confined to that exact Graph origin/path and a
 closed query vocabulary, with no redirects, a nine-second overall deadline,
 three-second requests, a one-MiB response limit, ten pages and 1,000 total records.
-Cycles, duplicate Apple device IDs, malformed pages and incomplete scans are errors,
-not evidence of device removal. Only iOS/iPadOS and macOS records are projected;
-this connector does not replace existing Android or Windows inventory.
+Cycles, duplicate device IDs, malformed pages and incomplete scans are errors,
+not evidence of device removal. iOS/iPadOS, macOS and Android records are projected;
+Windows records are skipped because Windows computers report through the Milepost agent.
+Graph v1.0 has no Android values for `deviceEnrollmentType`, so Android ownership comes
+from `managedDeviceOwnerType`, which Intune sets from the enrollment profile. The
+selected `manufacturer` and `model` give an Android device a label when it has no name.
 
 The customer projection excludes user names, email addresses, serial/phone numbers,
 IMEI, app inventory, raw provider objects, OAuth values and provider device IDs.
@@ -118,8 +125,8 @@ Milepost Mac-agent records remain separate; automatic correlation by name is uns
 
 | Platform and ownership | Implemented guidance | External setup |
 |---|---|---|
-| Personal Android | Existing Android Device Policy work-profile flow | Approved enterprise, policy, short-lived administrator-issued code and Google quota |
-| Company Android | Existing fully managed provisioning | Approved policy and new-device setup; no automated reset |
+| Personal Android | Intune personally owned work profile through Company Portal | Licensed user, Intune connected to managed Google Play, work-profile enrollment allowed for the user |
+| Company Android | Intune fully managed or corporate-owned work profile, enrolled during device setup | Managed Google Play connection, enrollment profile and its QR code or token; new or reset device, no automated reset |
 | Personal iPhone/iPad | Intune account-driven Apple User Enrollment | Licensed user, APNs, Managed Apple Account, discovery, JIT registration and assigned enrollment policy |
 | Company iPhone/iPad | Apple Automated Device Enrollment into Intune | Correct Apple Business device assignment and Intune enrollment profile; new/erased-device setup |
 | Personal Mac | Intune Company Portal/user-approved profile | Customer Intune setup, APNs and licensed user; Milepost agent stays independent |
@@ -135,20 +142,23 @@ and directs the user to support before any reset or management removal.
 Personal iPhone enrollment uses account-driven **User Enrollment**. Do not replace
 it with broader Device Enrollment merely to obtain more control. Intune's older
 Company Portal User Enrollment method is deprecated for new Apple enrollments.
-For a personal Android phone, a work profile protects personal apps/data; a Google
-`PROFILE_OWNER` report alone does not prove that the hardware is personally owned.
-Company-owned work-profile devices also exist, so the projection keeps ownership
-unknown where the current stored Android schema lacks proof.
+For a personal Android phone, a work profile protects personal apps/data. Intune
+reports the ownership recorded for the enrollment. The older AMAPI rows kept ownership
+unknown because a Google `PROFILE_OWNER` report alone did not prove the hardware was
+personally owned.
 
-Setup guidance defaults to `administrator_setup_required`. An Apple method can
+Setup guidance defaults to `administrator_setup_required`. An Apple or Android method can
 become `ready_for_device_consent` only when a protected, customer-bound
 `enrollment_review` names the method and approved account domain, carries current
 operator checks no older than 30 days with an explicit expiry, and current read-only
-Graph access (including the independent permission review) succeeds. Record license eligibility and assignment for this customer's
-users/devices, APNs expiry/renewal ownership, exact domain/discovery proof, enrollment
+Graph access (including the independent permission review) succeeds. The Android
+methods are `android_work_profile` (personal) and `android_fully_managed` (company);
+a review of one cannot mark the other ready. Record license eligibility and assignment for this customer's
+users/devices, APNs expiry/renewal ownership (Apple), the managed Google Play connection
+and enrollment profile (Android), exact domain/discovery proof (Apple), enrollment
 profile assignment, privacy/offboarding policy and pilot identity in the protected
 operator receipt before configuring that review. Its expiry must not exceed APNs
-expiry or 30 days. Eight West's own license is not evidence for another customer's
+expiry, the Android enrollment token's expiry, or 30 days. Eight West's own license is not evidence for another customer's
 users. A review is not physical acceptance or a fabricated enrolled-device record.
 
 `mp_intune_discovery()` builds the official `mdm-byod` JSON document for the exact
@@ -177,13 +187,30 @@ Removing a work profile or Apple User Enrollment is distinct from erasing a comp
 device. The page explains that difference and directs users to support. It never
 automatically removes management or uninstalls the Milepost Mac agent.
 
+## Technician view
+
+`mobile_devices.php` (**Phones & tablets** in the main menu) is a read-only page for
+the tenant's administrators and technicians. It lists the tenant's customers that have
+exactly one protected Intune binding and, for one chosen customer, reads that customer's
+Intune list live through the same `mp_intune_devices()` path, with the same permission
+review, limits and projection. Nothing is stored and there are no device actions. A
+customer outside the tenant returns 404. The session lock is released before the
+Microsoft call, and the result is shown only if the customer still owns the same binding
+afterwards. A refused, throttled, incomplete or over-limit read shows its reason and no
+partial list. A complete list is summarized by device type and compliance; devices Intune
+reports as not compliant are named (at most five) and listed first. Every view carries
+the steps for connecting a customer. Administrators also see a **Google Android** view
+(`android_devices.php`, the [AMAPI page](ANDROID_DEVICE_MANAGEMENT.md)) inside the same
+menu entry.
+
 ## Verification and release
 
 - `php portal/tests/intune_management_test.php`: provider boundary, secret-file
-  handling, opaque tokens, metadata/permission-review gates, personal-data projection,
-  pagination and ownership-specific capability tests.
+  handling, opaque tokens, metadata/permission-review gates, personal-data projection
+  (Apple and Android), pagination and ownership-specific capability tests.
 - `php portal/tests/customer_mobile_test.php`: SQLite customer/MSP isolation,
-  signed-request separation/replay, stale identity and mid-call revocation tests.
+  signed-request separation/replay, stale identity and mid-call revocation tests,
+  Intune Android inventory and enrollment readiness, and the technician view.
   The same file runs against a disposable MySQL server with the existing
   `MILEPOST_TEST_DB_*` test guard/environment.
 - `.github/workflows/ci.yml` executes the pure and SQLite checks in `php-lint`

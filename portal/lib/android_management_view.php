@@ -1,12 +1,11 @@
 <?php
-/** Pure Android inventory/setup renderer for browser and synthetic view tests. */
+/** Pure Android inventory/setup renderer for browser and synthetic view tests. The page heading is Phones & tablets' (mp_phones_tablets_head). */
 declare(strict_types=1);
 
 function android_render_page(array $state,array $customers,array $devices,string $csrf,?array $flash=null):void
 {
     $managementLabel=static function(string$value):string{return match($value){'DEVICE_OWNER'=>'Fully managed','PROFILE_OWNER'=>'Work profile','COMPANY_OWNED'=>'Company-owned work profile','DEDICATED_DEVICE'=>'Dedicated device',default=>$value===''?'Unknown':ucwords(strtolower(str_replace('_',' ',$value)))};};
     ?>
-    <div class="page-head"><div><h2>Android devices</h2><p class="muted">Customer-scoped inventory and approved operations through Google Android Management API.</p></div></div>
     <?php if($flash):?><div class="alert<?=($flash[0]??'')==='ok'?' alert-ok':''?>" role="status"><?=e((string)($flash[1]??''))?></div><?php endif?>
     <section class="card" aria-labelledby="android-state-title"><h3 id="android-state-title">Connection status</h3>
     <?php if(($state['state']??'setup_required')==='setup_required'):?>

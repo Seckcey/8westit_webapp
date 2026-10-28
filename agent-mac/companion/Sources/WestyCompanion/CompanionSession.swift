@@ -41,7 +41,8 @@ final class NativePresenceClient: NSObject, URLSessionTaskDelegate {
 }
 
 /// The pairing lifecycle. Main thread only. A pairing is minted when the person opens Westy, kept
-/// alive by presence every five seconds, and replaced only after the portal ends it.
+/// alive by presence every five seconds, and replaced after the portal ends it, or when the person
+/// comes back to a page whose sign-in link has expired.
 final class CompanionSession {
     enum Status: Equatable {
         case idle
@@ -58,7 +59,8 @@ final class CompanionSession {
     var onChange: (() -> Void)?
     /// Every new pairing, on the main thread: the chat window loads its Safeharbor page.
     var onPairing: ((Pairing) -> Void)?
-    /// Mint a replacement automatically only while the chat window is open.
+    /// Mint a replacement automatically only while the person has the chat window in front. Otherwise
+    /// wait until they come back to it, so no sign-in link is created and left to expire unseen.
     var shouldReconnect: (() -> Bool)?
 
     private let presence = NativePresenceClient()
@@ -71,8 +73,12 @@ final class CompanionSession {
     private var pairingInFlight = false
     private var presenceInFlight = false
 
+    /// The person opened or came back to the chat window.
     func start() {
-        if pairing == nil { pairNow() }
+        if PairingRefresh.onReturn(hasPairing: pairing != nil, waitingForSignIn: status == .waitingForSignIn,
+                                   pairedAt: pairedAt, now: Date()) {
+            pairNow()
+        }
         guard timer == nil else { return }
         let ticker = Timer(timeInterval: 5, repeats: true) { [weak self] _ in self?.tick() }
         RunLoop.main.add(ticker, forMode: .common)

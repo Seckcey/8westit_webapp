@@ -93,6 +93,9 @@ jobs:
           php portal/tests/trusted_jwks_https_test.php
           php portal/tests/suite_logout_test.php
           php portal/tests/suite_auth_policy_test.php
+          php portal/tests/settings_access_test.php
+          php portal/tests/msp_settings_test.php
+          php portal/tests/suite_client_company_test.php
           php portal/tests/suite_revocation_test.php
           php portal/tests/audit_write_test.php
           php portal/tests/script_catalog_test.php
