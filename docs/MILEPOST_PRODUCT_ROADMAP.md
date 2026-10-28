@@ -38,7 +38,7 @@ Rollback material and the verified private post-update capture are retained.
 Details: [RT security release record](deployment/MILEPOST_RT_NODE_SECURITY_20261023.md).
 **Frankie customer acceptance remains Not tested.**
 
-### Mac Remote In M2 and Westy Companion for Mac — portal live; Mac agent 0.6.0 published; Companion not yet
+### Mac Remote In M2 and Westy Companion for Mac — portal live; Mac agent 0.6.0 and Companion 0.1.0 published
 
 Frankie's 2026-10-18 decisions: finish RustDesk for Macs, let the agent set the unattended password
 automatically, keep a successful unattended test valid until the Mac's setup changes for up to 30 days,
@@ -52,16 +52,32 @@ native macOS job that builds and tests Westy Companion, and push-to-`main` CI
 [39119817883](https://github.com/Seckcey/8westit_webapp/actions/runs/39119817883) passed on the merge commit.
 Safeharbor's Mac guidance merged as `53c9fbb` ([Seckcey/8_west_helpdesk#242](https://github.com/Seckcey/8_west_helpdesk/pull/242)).
 The portal side is live at `241f569b761fe7dcbb98f673c698f0faa75f917c` and Safeharbor's Mac guidance
-at `53c9fbb`, both since 2026-10-19. Mac agent 0.6.0 for both architectures, built from `241f569` and
-not Apple-signed or notarized (like 0.5.0), is published through the hosted installer, so new installs
-and reinstalls get it. Frankie approved 0.6.0 for all clients on 2026-10-18. The Mac self-update list
-(`native_agent_management.releases.macos`) offers 0.6.0 as well, and on 2026-10-19 the only Mac on 0.5.0
-(device 21) updated itself to 0.6.0 and reports the new remote and Companion capabilities. Device 9 is on
-0.2.4, which predates self-update, so it needs one local reinstall. Fleet-wide automatic native updates
-stay off, so an administrator moves each Mac with **More actions → Update Milepost agent**. Westy Companion
-for Mac is not built or published: it needs a Mac with the Xcode tools, and the installer carries no
-companion pin. Still open: Companion build and publish, device 9's reinstall, and physical-Mac lab
-evidence. Details:
+at `53c9fbb`, both since 2026-10-19. Frankie approved Mac agent 0.6.0 with Westy Companion for Mac 0.1
+for all clients on 2026-10-18. On 2026-10-20 at 02:45:47 UTC the protected Mac release tools published
+agent 0.6.0 for both architectures and Westy Companion 0.1.0, all built from `8374880` and ad-hoc signed,
+not Apple-signed or notarized (like 0.5.0). This replaced the 0.6.0 binaries built from `241f569`
+(same agent source) and set `mac_agent.companion_sha256`, so new installs and reinstalls through the
+hosted installer get the agent and the Companion. SCOTT's MacBook Pro runs that build, and its installed
+Companion is identical to the published zip.
+
+The release left the Mac self-update list (`native_agent_management.releases.macos`) pinning the
+`241f569` digests, so from 02:45 UTC on 2026-10-20 the portal refused every Mac self-update to 0.6.0
+with "Release artifact digest mismatch" (`portal/lib/native_update.php` checks the digest before
+serving; nothing wrong was installed). On 2026-10-21 at 05:07 UTC, with Frankie's approval, the list's
+two digests and two source commits were changed in place to the `8374880` build (sizes are unchanged),
+under the deploy lock, with the previous config in
+`deploy-state/backups/native-macos-0.6.0-8374880-20261021T050758Z`. As the Milepost runtime, both
+architectures' manifests build, the artifacts open with matching digests, and the signatures verify
+against `update_public_key`. On 2026-10-24 the native Go security rebuild republished both Mac 0.6.0
+binaries from `caa432e3` with Go 1.26.10 and moved the installer pins and the self-update list together;
+it did not rebuild the Companion (see *Native agent compiler security* above). SCOTT's MacBook Pro keeps
+the `8374880` build until it updates. On 2026-10-19, before the 2026-10-20 swap, the only Mac on 0.5.0 (device 21) updated
+itself to 0.6.0. Self-updates replace only the agent, so a Mac that reached 0.6.0 that way has no
+Companion until it is reinstalled through the hosted installer. Device 9 is on 0.2.4, which predates
+self-update, so it needs one local reinstall anyway. Fleet-wide automatic native updates stay off, so an
+administrator moves each Mac with **More actions → Update Milepost agent**. Still open: reinstall device 9 and any Mac that self-updated to 0.6.0 so they
+get the Companion, have the Mac release tools update the self-update list along with the installer
+pins, and physical-Mac lab evidence. Details:
 [Remote In M2](MACOS_REMOTE_IN_M2.md), [Westy Companion for Mac](MACOS_WESTY_COMPANION.md) and
 [Mac agent operations](MACOS_AGENT_OPERATIONS.md#publishing-a-mac-agent-release).
 
