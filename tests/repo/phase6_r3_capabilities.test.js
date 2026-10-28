@@ -195,7 +195,7 @@ test('the Mac 0.6.0 agent advertises health independently of its remote-readines
     'the Mac advertised set includes health separately from remote readiness');
   assert.match(MACPORTAL, /"capabilities":\s+currentCapabilities\(\),/,
     'the Mac heartbeat body must carry the advertised set');
-  assert.match(MACMAIN, /const agentVersion = "0\.6\.0"/, 'the Mac health build is 0.6.0');
+  assert.match(MACMAIN, /const agentVersion = "0\.6\.1"/, 'the Mac health build is 0.6.1');
   assert.match(MACTEST, /b\["capabilities"\]\.\(\[\]string\)/, 'the Mac test must assert the heartbeat key');
 });
 

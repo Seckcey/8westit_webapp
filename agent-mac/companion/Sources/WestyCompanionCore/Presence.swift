@@ -98,6 +98,8 @@ public enum CompanionMessage {
             return "This Mac isn't set up for Westy yet. Contact 8 West IT."
         case "pairing_backend_unavailable", "service_unavailable", "connection_unavailable":
             return "Westy can't reach 8 West IT right now. It will keep trying."
+        case "cleanup_unavailable":
+            return "8 West IT's servers couldn't prepare this Mac's Westy connection. Try again later, or contact 8 West IT."
         case "revoked", "expired", "session_expired", "unauthorized":
             return "The Westy connection ended. Open Westy to reconnect."
         default:

@@ -85,6 +85,13 @@ final class CompanionSession {
         timer = ticker
     }
 
+    /// "Try again" is a deliberate request: it skips the automatic backoff and shows Connecting at
+    /// once. A failure still counts, so automatic retries keep backing off afterwards.
+    func retryNow() {
+        retryAt = .distantPast
+        start()
+    }
+
     private func tick() {
         if let current = pairing {
             sendPresence(current)

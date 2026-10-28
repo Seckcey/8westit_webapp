@@ -20,7 +20,7 @@ import (
 )
 
 // agentVersion is reported to the portal (agents.agent_version, <=32 chars). Bump on release.
-const agentVersion = "0.6.0"
+const agentVersion = "0.6.1"
 
 const (
 	inventoryInterval   = 30 * time.Minute
@@ -107,7 +107,12 @@ func main() {
 	// endpoint whose authorization/session evidence is not safe before that call, including a
 	// token-empty restart and a corrupt ledger with a separately bounded active-UID set.
 	if err := preNetworkEndpointClosure(&st, currentConsoleSession(), rdRunContext); err != nil {
-		log.Fatalf("pre-network RustDesk closure: %v", err)
+		if !errors.Is(err, errRustDeskClosureUnproven) {
+			log.Fatalf("pre-network RustDesk closure: %v", err)
+		}
+		// RustDesk stays off: every later provisioning pass proves each previous session stopped
+		// before it starts anything. Exiting would take the whole Mac offline, not just RustDesk.
+		log.Printf("pre-network RustDesk closure: %v - RustDesk stays off; the agent keeps reporting", err)
 	}
 	if st, err = ensureEnrolled(cli, cfg, st); err != nil {
 		if *once {
@@ -714,6 +719,10 @@ func runLoop(cli *client, cfg config, st state) {
 	startWestyBroker(ctx, cli, cfg.PortalURL, probe)
 
 	rd := rdReport{Status: map[string]any{}}
+	if !startupReady {
+		// The first heartbeat already says why RustDesk is off, with the closure's fixed reason.
+		rd = rdStateReport(&st)
+	}
 	runCycleForSupervisorEpoch(cli, cfg, &st, initialConsole, true, &rd, true,
 		tracker, probe, provision, 0, startupReady)
 	// Start only after the first heartbeat advertises the native capability set. Slow endpoint work
@@ -843,6 +852,10 @@ func closeStartupActiveMismatch(st *state, console consoleSession, run rdCommand
 	return report.Status["provision_detail"] == "startup_console_mismatch_disabled"
 }
 
+// errRustDeskClosureUnproven marks a closure that ran and was saved but could not prove every
+// previous session stopped. RustDesk stays off; only a failure to save the evidence is fatal.
+var errRustDeskClosureUnproven = errors.New("endpoint closure was not proven")
+
 // preNetworkEndpointClosure is shared by normal startup and --once. It performs no enrollment,
 // heartbeat, inventory, config write, bootstrap, kickstart, or RustDesk execution. When the bearer
 // token is absent, the serving console no longer matches the durable active set, or the ownership
@@ -854,8 +867,8 @@ func preNetworkEndpointClosure(st *state, console consoleSession, run rdCommandR
 		if saveErr := saveState(*st); saveErr != nil {
 			return fmt.Errorf("corrupt ledger closure could not be saved: %w", saveErr)
 		}
-		return fmt.Errorf("managed-session ledger invalid after fail-closed cleanup (%v)",
-			report.Status["provision_detail"])
+		return fmt.Errorf("%w: managed-session ledger invalid after fail-closed cleanup (%v)",
+			errRustDeskClosureUnproven, report.Status["provision_detail"])
 	}
 	mustDisable := st.Token == "" && len(st.RustDeskActiveUIDs) > 0
 	for _, uid := range st.RustDeskActiveUIDs {
@@ -870,7 +883,7 @@ func preNetworkEndpointClosure(st *state, console consoleSession, run rdCommandR
 			return fmt.Errorf("endpoint closure could not be saved: %w", saveErr)
 		}
 		if report.Status["provision_detail"] != "pre_network_endpoint_disabled" {
-			return fmt.Errorf("endpoint closure was not proven (%v)", report.Status["provision_detail"])
+			return fmt.Errorf("%w (%v)", errRustDeskClosureUnproven, report.Status["provision_detail"])
 		}
 		return nil
 	}

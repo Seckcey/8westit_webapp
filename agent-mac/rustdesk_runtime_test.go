@@ -2004,6 +2004,129 @@ func TestPreNetworkClosureStopsTokenlessMismatchAndCorruptEvidence(t *testing.T)
 	}
 }
 
+// launchctl's exact answers on macOS 15 (2026-10-20) after user 501 signed out while user 502 kept
+// the Mac: the GUI domain is gone, so the service cannot even be looked up there.
+const testGUIDomainGone125 = "Could not print domain: 125: Domain does not support specified action\n"
+
+func TestStopSessionJobsAcceptsSignedOutGUIDomainOnlyWithUserAbsence(t *testing.T) {
+	userAbsent := "Bad request.\nCould not find service \"" + rustDeskAgentLabel + "\" in domain for uid: 501\n"
+	noGUIDomain := "Bad request.\nCould not find domain for user gui: 501\n"
+	present := "gui/501/" + rustDeskAgentLabel + " = {\n\tstate = running\n}\n"
+	exit := func(code int) error { return fmt.Errorf("exit status %d", code) }
+	type reply struct {
+		output string
+		err    error
+	}
+	for _, tc := range []struct {
+		name   string
+		gui    reply
+		user   reply
+		proven bool
+	}{
+		{"gui_125_user_absent", reply{testGUIDomainGone125, exit(125)}, reply{userAbsent, exit(113)}, true},
+		{"gui_domain_not_found_user_absent", reply{noGUIDomain, exit(112)}, reply{userAbsent, exit(113)}, true},
+		{"gui_125_user_also_125", reply{testGUIDomainGone125, exit(125)}, reply{testGUIDomainGone125, exit(125)}, false},
+		{"gui_125_user_present", reply{testGUIDomainGone125, exit(125)}, reply{present, nil}, false},
+		{"gui_125_user_unreadable", reply{testGUIDomainGone125, exit(125)}, reply{"Could not print domain: 1: Operation not permitted\n", exit(1)}, false},
+		{"gui_125_text_without_failure", reply{testGUIDomainGone125, nil}, reply{userAbsent, exit(113)}, false},
+		{"gui_present_user_absent", reply{present, nil}, reply{userAbsent, exit(113)}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			run := func(_ context.Context, _ time.Duration, _ string, args ...string) (string, error) {
+				if len(args) == 2 && args[0] == "print" {
+					if strings.HasPrefix(args[1], "gui/") {
+						return tc.gui.output, tc.gui.err
+					}
+					return tc.user.output, tc.user.err
+				}
+				return "", nil
+			}
+			err := rdStopSessionJobs(context.Background(), run, 501)
+			if (err == nil) != tc.proven {
+				t.Fatalf("absence proven=%v, want %v (err=%v)", err == nil, tc.proven, err)
+			}
+		})
+	}
+}
+
+func TestPreNetworkClosureAfterPreviousUserSignedOut(t *testing.T) {
+	userAbsent := "Bad request.\nCould not find service \"" + rustDeskAgentLabel + "\" in domain for uid: 501\n"
+	for _, tc := range []struct {
+		name      string
+		userReply string
+		proven    bool
+	}{
+		{"user_domain_proves_absence", userAbsent, true},
+		{"user_domain_unproven", testGUIDomainGone125, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("MP_AGENT_DIR", t.TempDir())
+			var calls []string
+			run := func(_ context.Context, _ time.Duration, name string, args ...string) (string, error) {
+				calls = append(calls, strings.Join(append([]string{name}, args...), " "))
+				if len(args) == 2 && args[0] == "print" {
+					switch {
+					case strings.HasPrefix(args[1], "gui/501/"):
+						return testGUIDomainGone125, errors.New("exit status 125")
+					case strings.HasPrefix(args[1], "user/501/"):
+						return tc.userReply, errors.New("exit status 125")
+					}
+					return "Could not find service", errors.New("exit status 113")
+				}
+				return "", nil
+			}
+			st := state{Token: "token", RustDeskManagedUIDs: []int{501}, RustDeskActiveUIDs: []int{501},
+				RustDeskUIDLedger: rustDeskUIDLedgerV2}
+			err := preNetworkEndpointClosure(&st, consoleSession{User: "bob", UID: 502}, run)
+			onDisk, loadErr := loadState()
+			if loadErr != nil {
+				t.Fatal(loadErr)
+			}
+			if tc.proven {
+				if err != nil || len(onDisk.RustDeskActiveUIDs) != 0 {
+					t.Fatalf("signed-out user's closure was not accepted: err=%v disk=%+v", err, onDisk)
+				}
+				return
+			}
+			if !errors.Is(err, errRustDeskClosureUnproven) {
+				t.Fatalf("an unproven closure must be the non-fatal kind, got %v", err)
+			}
+			if len(onDisk.RustDeskActiveUIDs) != 1 || onDisk.RustDeskActiveUIDs[0] != 501 ||
+				onDisk.RustDeskProvisionDetail != "disable_transition_failed" {
+				t.Fatalf("an unproven closure must keep its evidence and reason: %+v", onDisk)
+			}
+			report := rdStateReport(&onDisk)
+			if report.Status["provision_status"] != "error" || report.Status["provision_detail"] != "disable_transition_failed" {
+				t.Fatalf("the heartbeat must say why RustDesk is off: %+v", report.Status)
+			}
+			for _, call := range calls {
+				if !strings.HasPrefix(call, "launchctl bootout ") && !strings.HasPrefix(call, "launchctl print ") {
+					t.Fatalf("an unproven closure may only stop and verify, never start: %q", call)
+				}
+			}
+		})
+	}
+}
+
+func TestStartupKeepsRunningWhenClosureIsUnproven(t *testing.T) {
+	source, err := os.ReadFile("main.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(source)
+	call := strings.Index(text, "preNetworkEndpointClosure(&st, currentConsoleSession(), rdRunContext)")
+	guard := strings.Index(text, "if !errors.Is(err, errRustDeskClosureUnproven) {")
+	fatal := strings.Index(text, `log.Fatalf("pre-network RustDesk closure: %v", err)`)
+	if call < 0 || guard < call || fatal < guard {
+		t.Fatal("an unproven pre-network closure must keep the agent running with RustDesk off")
+	}
+	seed := strings.Index(text, "rd = rdStateReport(&st)")
+	first := strings.Index(text, "runCycleForSupervisorEpoch(cli, cfg, &st, initialConsole")
+	if seed < 0 || first < seed {
+		t.Fatal("the first heartbeat after an unproven startup closure must carry its reason")
+	}
+}
+
 func TestRunOnceClosesMismatchBeforeHeartbeat(t *testing.T) {
 	t.Setenv("MP_AGENT_DIR", t.TempDir())
 	var stopped atomic.Bool
