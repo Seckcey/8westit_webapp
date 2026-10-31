@@ -73,7 +73,7 @@ function mp_setup_create_admin(PDO $pdo, int $tenantId, array $post): ?string
             [$tenantId, mp_username_from_email($email), $email, password_hash($password, PASSWORD_DEFAULT), $fullName, 'admin'],
             $tenantId);
     } catch (PDOException $e) {
-        // The setup gate counts only this tenant's users, and the email key spans every MSP.
+        // The setup gate ran first, so a taken email here means another account was saved meanwhile.
         if (!mp_user_key_taken($e)) throw $e;
         return 'That email is already used by another account. Use a different address.';
     }

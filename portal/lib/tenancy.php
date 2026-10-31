@@ -971,6 +971,24 @@ function tenant_resolve_by(string $resolver, string|int $credential, ?PDO $pdo =
     return mp_resolve_login_row($st->fetchAll());
 }
 
+/**
+ * First-run setup's gate: does ANY user exist, in ANY tenant? Yes or no, and nothing else.
+ *
+ * setup.php is a public page that makes a house-tenant admin, so it must stay closed once an account
+ * exists anywhere. It cannot ask that through tenant_query(): the seam refuses a `users` statement
+ * with no tenant predicate, and the scoped version, a house-tenant count, is how the gate once
+ * narrowed: in pool mode a house tenant with no user rows would have reopened setup on the public
+ * site while other MSPs still had users (found 2026-10-31, following up MP-01). So this read lives
+ * here, beside the other pre-tenant reads, and tests/repo/tenancy_seam.test.js pins it: this one
+ * statement, a bool out (no count, id or tenant fact leaves the seam), setup.php its only caller.
+ * Deactivated accounts count. Errors are deliberately not caught: setup must fail with an error page,
+ * never read a failed query as "no users".
+ */
+function mp_setup_any_user_exists(PDO $pdo): bool
+{
+    return $pdo->query('SELECT 1 FROM users LIMIT 1')->fetchColumn() !== false;
+}
+
 /* ══ Phase 7 / T-3: the tenant registry (the `tenants` table) ═════════════════════════════════════
  *
  * `tenants` is deliberately NOT in tenant_scoped_tables(): it is the registry OF tenants, not data
@@ -1791,7 +1809,8 @@ function mp_tenant_preflight_owner_tables(): array
 }
 
 /**
- * The one sanctioned cross-tenant aggregate read: a CLI-only, closed, read-only activation audit.
+ * The one sanctioned cross-tenant count: a CLI-only, closed, read-only activation audit. (The only
+ * other cross-tenant aggregate is first-run setup's yes/no gate, mp_setup_any_user_exists().)
  *
  * Normal product code must never ask for “all tenants” and must use tenant_query(). Stage-A safety
  * is different: it must prove that NO foreign owner exists before pool activation or single-mode
