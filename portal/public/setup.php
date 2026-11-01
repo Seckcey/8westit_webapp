@@ -5,8 +5,10 @@
  *
  * TENANCY (Phase 7 / T-3): this page runs before any user — and therefore any session — can exist,
  * so it binds the BOOTSTRAP tenant explicitly (MP_SINGLE_TENANT_ID, the 8 West house tenant) per
- * the T-1 binding design §5. The gate is deliberately a GLOBAL count: a fresh install has no users
- * in any tenant, and any user anywhere means setup's moment has passed.
+ * the T-1 binding design §5. The gate is deliberately GLOBAL: a fresh install has no users in any
+ * tenant, and any user anywhere means setup's moment has passed. It asks mp_setup_any_user_exists()
+ * in lib/tenancy.php, because a house-tenant count (all the seam allows here) would reopen this
+ * public page whenever the house tenant had no users but other MSPs did.
  *
  * SIGN-IN (MP-01): password sign-in finds an account only by its email, so the admin is created with
  * the email they will sign in with and the username the suite derives from it — the old form saved a
@@ -18,8 +20,7 @@ require_once __DIR__ . '/../lib/user_accounts.php';
 enforce_https();
 security_headers();
 
-$userCount = (int)tenant_query(db(), 'SELECT COUNT(*) FROM users WHERE tenant_id = ?', [MP_SINGLE_TENANT_ID], MP_SINGLE_TENANT_ID)->fetchColumn();
-if ($userCount > 0) {
+if (mp_setup_any_user_exists(db())) {
     http_response_code(403);
     exit('Setup is already complete. Delete setup.php if you like.');
 }

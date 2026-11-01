@@ -382,5 +382,44 @@ test('the ledger contains no stale entries', () => {
     + stale.join('\n  '));
 });
 
-/* ── 4) Orphan guard. ──────────────────────────────────────────────────────────────────────────── */
+/* ── 3b) First-run setup's gate: a pinned yes/no read across every tenant. ─────────────────────── */
+
+/**
+ * setup.php is public and makes a house-tenant admin, so it must stay closed once an account exists
+ * in ANY tenant. The seam cannot run that read (a `users` statement with no tenant predicate is
+ * refused), which is how the T-3 migration quietly narrowed the gate to a house-tenant count: in pool
+ * mode a house tenant with no user rows would have reopened setup on the public site while other MSPs
+ * still had users (found 2026-10-31, following up MP-01). So the read lives in the seam and is pinned
+ * here the way the resolvers are. portal/tests/setup_gate_test.php runs the page against the cases.
+ */
+const SETUP_GATE_SQL = 'SELECT 1 FROM users LIMIT 1';
+const SETUP_GATE_CALLERS = ['portal/public/setup.php'];
+
+test('setup\'s any-user gate is one pinned yes/no read, with no catch and one caller', () => {
+  assert.match(SEAM, /\nfunction mp_setup_any_user_exists\(PDO \$pdo\): bool\n/,
+    'the gate takes only the PDO and returns a bool: no count, id or tenant fact leaves the seam, and '
+    + 'there is no argument a caller could narrow it with');
+  const fn = seamFunction('mp_setup_any_user_exists');
+  const statements = [...fn.matchAll(/->\s*(?:query|prepare|exec)\s*\(\s*(['"])([\s\S]*?)\1/g)]
+    .map((m) => m[2]);
+  assert.deepEqual(statements, [SETUP_GATE_SQL],
+    'the gate runs exactly this statement. A WHERE (house tenant only, active users only) is how it '
+    + 'reopens setup, and selected columns are how it starts to leak. Changing it is a reviewed decision');
+  assert.ok(!/\b(?:try|catch|finally)\b/.test(fn),
+    'no catch: a database error must end in an error page. Caught and read as "no users", it would '
+    + 'reopen the public setup page whenever the database fails');
+  const callers = [];
+  for (const root of SCAN_ROOTS) {
+    for (const rel of phpFilesUnder(root)) {
+      if (EXEMPT.has(rel)) continue;
+      const code = readN(rel).replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
+      if (/\bmp_setup_any_user_exists\s*\(/.test(code)) callers.push(rel);
+    }
+  }
+  assert.deepEqual(callers, SETUP_GATE_CALLERS,
+    'only first-run setup may ask whether anyone exists in any tenant. Anywhere else it is a '
+    + 'cross-tenant read with no tenant in sight; per-tenant questions go through tenant_query()');
+});
+
+/* ── 4) Orphan guard.──────────────────────────────────────────────────────────────────────────── */
 
