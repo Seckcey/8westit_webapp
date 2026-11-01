@@ -18,6 +18,9 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     if ($u) { header('Location: ' . ($returnTo ?? 'index.php')); exit; }
     $error = 'Invalid email or password.';
 }
+// setup.php sends its new admin here. A fixed sentence, so a hand-typed ?setup=done shows nothing worse.
+$notice = $error === '' && ($_GET['setup'] ?? '') === 'done'
+    ? 'Admin account created. Sign in with your email and password.' : '';
 $csrf = csrf_token();
 ?><!doctype html>
 <html lang="en">
@@ -38,6 +41,7 @@ $csrf = csrf_token();
     <h1>Milepost</h1><p>by 8 West IT · Remote Management</p>
   </div>
   <?php if ($error): ?><div class="alert"><?= e($error) ?></div><?php endif; ?>
+  <?php if ($notice): ?><div class="alert alert-ok"><?= e($notice) ?></div><?php endif; ?>
   <form method="post" autocomplete="off">
     <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
     <?php if ($returnTo !== null): ?><input type="hidden" name="return" value="<?= e($returnTo) ?>"><?php endif; ?>

@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require_once __DIR__ . '/../lib/render.php';
 require_once __DIR__ . '/../lib/tenancy.php';   // Phase 7 / T-1: the scoping seam
+require_once __DIR__ . '/../lib/user_accounts.php';   // email is the sign-in identity (MP-18)
 enforce_https();
 $user = require_admin();
 
@@ -16,40 +17,18 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     $action = $_POST['action'] ?? '';
 
     if ($action === 'add') {
-        $username = mb_substr(trim((string)($_POST['username'] ?? '')), 0, 64);
-        $fullname = mb_substr(trim((string)($_POST['full_name'] ?? '')), 0, 128);
-        $role     = ($_POST['role'] ?? 'tech') === 'admin' ? 'admin' : 'tech';
-        $pass     = (string)($_POST['password'] ?? '');
-        if ($username === '' || !preg_match('/^[A-Za-z0-9._-]{3,64}$/', $username)) {
-            $_SESSION['mp_flash'] = ['err', 'Username must be 3–64 chars (letters, numbers, . _ -).'];
-        } elseif (strlen($pass) < 10) {
-            $_SESSION['mp_flash'] = ['err', 'Password must be at least 10 characters.'];
+        if (!$hasEmail) {
+            // Pre-email DBs are also pre-T-2 DBs, so there is no honest way to stamp the row's
+            // tenant there — refuse, exactly as set_email already does for that schema.
+            $_SESSION['mp_flash'] = ['err', 'Creating users needs the 2026-07-22 user-email migration first.'];
         } else {
-            $email = mb_substr(trim((string)($_POST['email'] ?? '')), 0, 190);
-            if ($email !== '' && !filter_var($email, FILTER_VALIDATE_EMAIL)) {
-                $_SESSION['mp_flash'] = ['err', 'That email address does not look valid.'];
-                header('Location: users.php');
-                exit;
-            }
-            if (!$hasEmail) {
-                // Pre-email DBs are also pre-T-2 DBs, so there is no honest way to stamp the row's
-                // tenant there — refuse, exactly as set_email already does for that schema.
-                $_SESSION['mp_flash'] = ['err', 'Creating users needs the 2026-07-22 user-email migration first.'];
-                header('Location: users.php');
-                exit;
-            }
-            try {
-                $hash = password_hash($pass, PASSWORD_DEFAULT);
-                // Stamped (R2): the new technician belongs to the CREATING admin's MSP — this INSERT
-                // is what decides which tenant a person is staff of (founder ruling T-0 §2.1).
-                tenant_prepare(db(), 'INSERT INTO users (tenant_id, username, password_hash, full_name, email, role) VALUES (?,?,?,?,?,?)')
-                    ->execute([tenant_require(), $username, $hash, $fullname, $email, $role]);
-                audit((int)$user['id'], null, 'user_add', "username=$username role=$role");
-                $_SESSION['mp_flash'] = ['ok', "User '$username' created."];
-            } catch (PDOException $e) {
-                // 1062 can be uq_users_tenant_username OR uniq_users_email — name both, not just one
-                // (the old message blamed the username even when the duplicate was the email).
-                $_SESSION['mp_flash'] = ['err', 'That username or email is already in use.'];
+            // The sign-in email is required: an account saved without one could never sign in.
+            $added = mp_user_create(db(), tenant_require(), $_POST);
+            if ($added['ok']) {
+                audit((int)$user['id'], null, 'user_add', "username={$added['username']} role={$added['role']}");
+                $_SESSION['mp_flash'] = ['ok', "User '{$added['username']}' created. They sign in with {$added['email']}."];
+            } else {
+                $_SESSION['mp_flash'] = ['err', $added['error']];
             }
         }
     } elseif ($action === 'toggle') {
@@ -71,15 +50,20 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             $_SESSION['mp_flash'] = ['ok', 'Password reset.'];
         }
     } elseif ($action === 'set_email') {
-        // Per-user recovery email for self-service password reset (empty = disable self-service).
+        // The user's sign-in email, also used for self-service reset. Empty clears it (stored as NULL),
+        // which ends that user's password sign-in.
         $id = (int)($_POST['id'] ?? 0);
-        $email = mb_substr(trim((string)($_POST['email'] ?? '')), 0, 190);
         if (!$hasEmail) { $_SESSION['mp_flash'] = ['err', 'Email support needs the 2026-07-22 user-email migration first.']; }
-        elseif ($email !== '' && !filter_var($email, FILTER_VALIDATE_EMAIL)) { $_SESSION['mp_flash'] = ['err', 'That email address does not look valid.']; }
         else {
-            tenant_prepare(db(), 'UPDATE users SET email=? WHERE id=? AND tenant_id=?')->execute([$email, $id, tenant_require()]);
-            audit((int)$user['id'], null, 'user_set_email', "user_id=$id " . ($email === '' ? 'cleared' : 'set'));
-            $_SESSION['mp_flash'] = ['ok', $email === '' ? 'Email cleared — self-service reset disabled for that user.' : 'Email saved.'];
+            $saved = mp_user_set_email(db(), tenant_require(), $id, $_POST['email'] ?? '');
+            if ($saved['ok']) {
+                audit((int)$user['id'], null, 'user_set_email', "user_id=$id " . ($saved['email'] === null ? 'cleared' : 'set'));
+                $_SESSION['mp_flash'] = ['ok', $saved['email'] === null
+                    ? 'Email cleared. That user can no longer sign in with a password or reset it.'
+                    : 'Email saved. They sign in with it.'];
+            } else {
+                $_SESSION['mp_flash'] = ['err', $saved['error']];
+            }
         }
     } elseif ($action === 'delete') {
         $id = (int)($_POST['id'] ?? 0);
@@ -108,9 +92,9 @@ layout_header('Users', $user);
   <form method="post" class="inline-form" autocomplete="off">
     <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
     <input type="hidden" name="action" value="add">
-    <label>Username<input name="username" required placeholder="jsmith"></label>
+    <?php if ($hasEmail): ?><label>Sign-in email <small>(used to sign in and to reset the password)</small><input type="email" name="email" required placeholder="jsmith@8westit.com"></label><?php endif; ?>
+    <label>Username <small>(usually their email prefix)</small><input name="username" required placeholder="jsmith"></label>
     <label>Full name<input name="full_name" placeholder="Jane Smith"></label>
-    <?php if ($hasEmail): ?><label>Email <small>(for password reset; optional)</small><input type="email" name="email" placeholder="jsmith@8westit.com"></label><?php endif; ?>
     <label>Role
       <select name="role">
         <option value="tech">Technician</option>
@@ -125,7 +109,7 @@ layout_header('Users', $user);
 
 <section class="card">
   <table class="grid">
-    <thead><tr><th>Username</th><th>Name</th><?php if ($hasEmail): ?><th>Email</th><?php endif; ?><th>Role</th><th>Status</th><th>Last login</th><th>Actions</th></tr></thead>
+    <thead><tr><th>Username</th><th>Name</th><?php if ($hasEmail): ?><th>Sign-in email</th><?php endif; ?><th>Role</th><th>Status</th><th>Last login</th><th>Actions</th></tr></thead>
     <tbody>
     <?php foreach ($users as $u): $self = (int)$u['id'] === (int)$user['id']; $isAdminRole = $u['role'] === 'admin'; ?>
       <tr>
@@ -133,11 +117,11 @@ layout_header('Users', $user);
         <td><?= e($u['full_name'] ?: '—') ?></td>
         <?php if ($hasEmail): ?>
         <td>
-          <form method="post" class="inline-form" autocomplete="off">
+          <form method="post" class="inline-form" autocomplete="off" data-email-form>
             <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
             <input type="hidden" name="action" value="set_email">
             <input type="hidden" name="id" value="<?= (int)$u['id'] ?>">
-            <label style="min-width:180px">Email<input type="email" name="email" value="<?= e((string)($u['email'] ?? '')) ?>" placeholder="none — reset disabled"></label>
+            <label style="min-width:180px">Sign-in email<input type="email" name="email" value="<?= e((string)($u['email'] ?? '')) ?>" data-saved="<?= e((string)($u['email'] ?? '')) ?>" placeholder="none — cannot sign in with a password"></label>
             <button class="btn-sm btn-ghost">Save</button>
           </form>
         </td>
@@ -192,6 +176,11 @@ layout_header('Users', $user);
 
 <script>
 document.addEventListener('click', function (ev) {
+  // A click anywhere but an armed email Save takes back the pending clear (as Delete does below).
+  var clicked = ev.target.closest('button');
+  document.querySelectorAll('[data-email-form] button[data-armed="1"]').forEach(function (b) {
+    if (b !== clicked) { b.removeAttribute('data-armed'); b.removeAttribute('data-armed-at'); b.textContent = 'Save'; }
+  });
   var t = ev.target.closest('[data-reset-toggle]');
   if (t) {
     var row = document.getElementById('reset-row-' + t.getAttribute('data-reset-toggle'));
@@ -233,6 +222,29 @@ document.addEventListener('click', function (ev) {
   // Double-click guard: the confirming click must be a separate, deliberate click — ignore anything
   // landing within 500 ms of arming (the second half of a double-click would otherwise delete).
   if (Date.now() - Number(d.getAttribute('data-armed-at') || 0) < 500) { ev.preventDefault(); return; }
+});
+// Clearing a saved sign-in email ends that user's password sign-in, so it takes the same two-step
+// speed bump as Delete. Watching submit (not click) also catches Enter in the field.
+document.addEventListener('submit', function (ev) {
+  var form = ev.target.closest('[data-email-form]');
+  if (!form) return;
+  var input = form.querySelector('input[name="email"]');
+  var btn = form.querySelector('button');
+  if (!input || !btn || input.value.trim() !== '' || input.getAttribute('data-saved') === '') return;
+  if (btn.getAttribute('data-armed') !== '1') {
+    ev.preventDefault();
+    btn.setAttribute('data-armed', '1');
+    btn.setAttribute('data-armed-at', String(Date.now()));
+    btn.textContent = 'Confirm clear';
+    return;
+  }
+  if (Date.now() - Number(btn.getAttribute('data-armed-at') || 0) < 500) ev.preventDefault();
+});
+// Typing in the field again takes back a pending clear.
+document.addEventListener('input', function (ev) {
+  var form = ev.target.closest('[data-email-form]');
+  var btn = form && form.querySelector('button[data-armed="1"]');
+  if (btn) { btn.removeAttribute('data-armed'); btn.removeAttribute('data-armed-at'); btn.textContent = 'Save'; }
 });
 </script>
 <?php layout_footer();

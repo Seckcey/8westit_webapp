@@ -88,6 +88,7 @@ jobs:
           php portal/tests/customer_security_order_contract_test.php
           php portal/tests/remote_readiness_test.php
           php portal/tests/suite_sso_email_test.php
+          php portal/tests/user_signin_email_test.php
           php portal/tests/private_file_cache_test.php
           php portal/tests/trusted_jwks_test.php
           php portal/tests/trusted_jwks_https_test.php
