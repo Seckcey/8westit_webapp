@@ -164,8 +164,9 @@ namespace EightWest.Desktop
             connected = false; paired = false; transport.Disconnect(); Stop("connection_lost");
             disconnectReason = reason;
             connect.Visible = true; connect.Text = "Reconnect Westy";
-            // Sign out in this window revokes the pairing; its signed-out page stays readable.
-            if (SignedOutPageShowing()) { web.Visible = true; status.Text = CompanionLaunch.SignedOutMessage; }
+            // Sign out in this window revokes the pairing; its signed-out page stays readable. A
+            // failed Connect (Reconnect pressed on that page) always reports its own reason.
+            if (!connecting && SignedOutPageShowing()) { web.Visible = true; status.Text = CompanionLaunch.SignedOutMessage; }
             else
             {
                 if (web != null) web.Visible = false;
@@ -292,6 +293,7 @@ namespace EightWest.Desktop
                 if (failure == "close") { chatFailed = true; Disconnect("webview_unavailable"); }
                 // As after a failed navigation, the next connection check reopens only
                 // the fixed workspace. The pairing and any computer work continue.
+                else if (failure == "reopen" && !connected) web.Visible = false; // nothing reopens it until Reconnect
                 else if (failure == "reopen") { chatNavigationFailed = true; connectionInterrupted = true; UpdateIdleStatus(); }
             };
             web.CoreWebView2.NavigationCompleted += (s, e) =>

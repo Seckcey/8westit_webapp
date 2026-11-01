@@ -46,7 +46,9 @@ final class CompanionAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegat
 
     @objc private func openChat() {
         chat.present()
-        session.start()
+        // A deliberate choice, like Try again: it pairs at once even inside the backoff a quick
+        // Sign out leaves behind, now that the tick no longer pairs behind the signed-out page.
+        session.retryNow()
         refreshStatus()
     }
 
