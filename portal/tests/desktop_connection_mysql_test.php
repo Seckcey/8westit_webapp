@@ -109,8 +109,14 @@ $shellSvc('bind',['session_id'=>$leavingSid]);
 $wrong=$shellScope;$wrong['subject']='t10u13';
 dx_check(dx_denied(fn()=>$shellSvc('sign_out',['session_id'=>$leavingSid],$wrong))&&$leavingState()==='paired','another person cannot sign this pairing out');
 dx_check(dx_denied(fn()=>$shellSvc('sign_out',['session_id'=>$leavingSid,'task_id'=>null]))&&$leavingState()==='paired','sign-out takes exactly the pairing id');
+$leavingRefusal=static function(callable $run):?string{try{$run();return null;}catch(DesktopRefused|CustomerPortalRefused $error){return $error->reason;}};
+$leavingNative('connection',['version'=>1]);
+$leavingRenew=array_replace($renew,['session_id'=>$leavingSid]);
+dx_check(($shellSvc('renew',$leavingRenew)['session_id']??null)===$leavingSid,'until then the pairing can renew');
 $leavingNative('shell_poll',['policy_version'=>1]);
 $waiting=$shellSvc('shell_queue',array_replace($newInput(),['session_id'=>$leavingSid]));
+$underWay=$shellSvc('shell_queue',array_replace($newInput(),['session_id'=>$leavingSid]));
+$p->prepare("UPDATE endpoint_shell_actions SET state='running',started_at=UTC_TIMESTAMP() WHERE action_id=?")->execute([$underWay['action_id']]);
 $p->prepare("UPDATE desktop_interactive_sessions SET state='active',task_id=?,epoch=?,task_expires_at=UTC_TIMESTAMP()+INTERVAL 60 SECOND WHERE session_id=?")
     ->execute([str_repeat('7',32),str_repeat('8',32),$leavingSid]);
 $signedOut=$shellSvc('sign_out',['session_id'=>$leavingSid]);
@@ -118,13 +124,19 @@ dx_check($signedOut['session_id']===$leavingSid&&$signedOut['state']==='revoked'
 dx_check(!array_key_exists('device_reference',$signedOut),'sign-out supplies no local device selection hint');
 $q=$p->prepare('SELECT state FROM endpoint_shell_actions WHERE action_id=?');$q->execute([$waiting['action_id']]);
 dx_check($q->fetchColumn()==='cancelled','a command still waiting never runs after sign-out');
+$q->execute([$underWay['action_id']]);
+dx_check($q->fetchColumn()==='unknown','a command already running is closed as unknown, never left running');
 foreach([['poll',['clock_version'=>1]],['lease',[]],['connection',['version'=>1]],['shell_poll',['policy_version'=>1]]] as [$op,$data])
-    dx_check(dx_denied(fn()=>$leavingNative($op,$data)),'native '.$op.' is refused after sign-out');
-dx_check(dx_denied(fn()=>$shellSvc('renew',array_replace($renew,['session_id'=>$leavingSid]))),'a signed-out pairing cannot be renewed');
-dx_check(dx_denied(fn()=>$shellSvc('shell_queue',array_replace($newInput(),['session_id'=>$leavingSid]))),'no new command can be queued on a signed-out pairing');
+    dx_check($leavingRefusal(fn()=>$leavingNative($op,$data))==='unauthorized','native '.$op.' finds no pairing after sign-out');
+dx_check($leavingRefusal(fn()=>$shellSvc('renew',$leavingRenew))==='session_expired','a signed-out pairing cannot be renewed');
+dx_check($leavingRefusal(fn()=>$shellSvc('shell_queue',array_replace($newInput(),['session_id'=>$leavingSid])))==='companion_offline','no new command can be queued on a signed-out pairing');
 dx_check($shellSvc('state',['session_id'=>$leavingSid])['state']==='revoked','the person can still see that the pairing ended');
 $events=$leavingEvents();
 dx_check(count($events)===2&&$events[0]['event']==='stopped'&&json_decode($events[0]['details_json'],true)['reason']==='signed_out'&&$events[1]['event']==='signed_out','sign-out is recorded with its reason');
 dx_check($shellSvc('sign_out',['session_id'=>$leavingSid])['state']==='revoked'&&$leavingEvents()===$events,'signing out twice changes nothing more');
+// The chat turn still streaming when the person signed out, or their browser, can send Stop afterwards.
+dx_check($shellSvc('stop',['session_id'=>$leavingSid,'task_id'=>str_repeat('7',32)])['state']==='revoked'&&$leavingState()==='revoked'
+    &&$leavingEvents()===$events,'a Stop after sign-out cannot bring the pairing back');
+dx_check($leavingRefusal(fn()=>$leavingNative('connection',['version'=>1]))==='unauthorized','the native capability stays dead after that Stop');
 require __DIR__.'/desktop_mac_companion_mysql_cases.php';
 echo "PASS $checks connection renewal and runtime-admission database assertions\n";
