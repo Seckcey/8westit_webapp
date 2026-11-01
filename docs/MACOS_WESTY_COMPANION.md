@@ -60,8 +60,10 @@ A WKWebView locked to the exact Safeharbor origin from the pairing: no native sc
 downloads, camera or microphone, no subframe or script-opened navigation. A link the person clicks to
 another site, including 8 West ID sign-in, opens in their default browser. The Safeharbor session is kept
 in the app's own website data so the person stays signed in between launches. Signing out in the window
-ends that session and the pairing (Safeharbor's `sign_out`); the window shows Safeharbor's signed-out page
-until the companion pairs again, which it does once the window is in front.
+ends that session and the pairing (Safeharbor's `sign_out`); the window keeps showing Safeharbor's signed-out
+page and does not pair again on its own while that page is on screen. Choosing Chat with Westy from the menu
+bar, or coming back to the window, pairs again. The Windows companion likewise keeps the page visible after
+Sign out, says the person signed out and offers Reconnect Westy.
 
 macOS suspends the page while the window is in the background, so Safeharbor's 30-minute sign-in stops
 renewing, and the "Continue in your browser" link a sign-in page creates when it loads is honoured for

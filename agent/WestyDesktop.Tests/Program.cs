@@ -90,6 +90,24 @@ internal static class Program
         Check(CompanionLaunch.ConnectionMessage("pairing_expired").Contains("expired"), "expired pairing is reconnectable");
         Check(CompanionLaunch.ConnectionMessage("peer_signature").Contains("could not verify"), "failed local trust never suggests proceeding");
         Check(!CompanionLaunch.ConnectionMessage("private bearer-value").Contains("bearer-value"), "untrusted transport exception is not displayed");
+        const string portalUrl = "https://safeharbor.8westit.com/portal/desktop.php?pair=" + "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        const string signedOut = "https://safeharbor.8westit.com/portal/signed-out.php";
+        foreach (var reason in new[] { "revoked", "unauthorized", "expired", "session_expired", "pairing_expired" })
+            Check(CompanionLaunch.KeepsSignedOutPage(reason, signedOut, portalUrl), "the signed-out page stays readable after its pairing ends: " + reason);
+        Check(CompanionLaunch.KeepsSignedOutPage("unauthorized", "https://SafeHarbor.8westit.com/portal/signed-out.php?from=desktop", portalUrl),
+            "the signed-out page is recognised by origin and path, whatever its query");
+        foreach (var reason in new[] { "webview_unavailable", "pairing_unavailable", "broker_unavailable", "peer_signature", "connection_lost", "", null })
+            Check(!CompanionLaunch.KeepsSignedOutPage(reason, signedOut, portalUrl), "a failure that is not the pairing ending still hides the chat: " + reason);
+        foreach (var page in new[] { "https://safeharbor.8westit.com/portal/desktop.php", "https://safeharbor.8westit.com/portal/signed-out.php/",
+            "https://safeharbor.8westit.com/Portal/Signed-Out.php", "https://safeharbor.8westit.com/signed-out.php",
+            "https://evil.example.com/portal/signed-out.php", "https://safeharbor.8westit.com.evil.example/portal/signed-out.php",
+            "http://safeharbor.8westit.com/portal/signed-out.php", "https://safeharbor.8westit.com:8443/portal/signed-out.php",
+            "about:blank", "", null })
+            Check(!CompanionLaunch.KeepsSignedOutPage("revoked", page, portalUrl), "only the portal's own signed-out page stays visible: " + page);
+        Check(!CompanionLaunch.KeepsSignedOutPage("revoked", signedOut, null) && !CompanionLaunch.KeepsSignedOutPage("revoked", signedOut, ""),
+            "no portal origin, no signed-out page");
+        Check(CompanionLaunch.SignedOutMessage.Contains("signed out") && CompanionLaunch.SignedOutMessage.Contains("Reconnect"),
+            "the window says the person signed out and how to come back");
         Check(CompanionLaunch.ConnectionMessage("pairing_identity_unavailable").Contains("Windows sign-in"), "local identity failure is distinct from network advice");
         Check(CompanionLaunch.ConnectionMessage("pairing_agent_unavailable").Contains("service is unavailable"), "agent readiness failure is explicit");
         Check(CompanionLaunch.ConnectionMessage("pairing_unavailable").Contains("did not complete"), "silent broker close identifies incomplete local exchange");

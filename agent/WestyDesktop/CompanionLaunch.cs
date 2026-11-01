@@ -60,6 +60,31 @@ namespace EightWest.Desktop
             return "Connected to your support account. Computer tools are ready for your requests.";
         }
 
+        // Safeharbor's page after Sign out in this window. Sign-out revokes the pairing, so the next
+        // poll or connection check disconnects within seconds; the page stays on screen so the
+        // person can read it, with Reconnect beside it. Only a loss of the pairing's authority keeps
+        // it: a failed reconnect or a chat that could not open still reports its own reason.
+        public const string SignedOutPath = "/portal/signed-out.php";
+        public const string SignedOutMessage = "You signed out of Westy. Choose Reconnect Westy to sign in again. Computer control is off.";
+
+        public static bool ShowsSignedOutPage(string pageUrl, string portalUrl)
+        {
+            var origin = DesktopContract.Origin(portalUrl);
+            return origin != "" && DesktopContract.Origin(pageUrl) == origin
+                && Uri.TryCreate(pageUrl, UriKind.Absolute, out var page) && page.AbsolutePath == SignedOutPath;
+        }
+
+        public static bool KeepsSignedOutPage(string reason, string pageUrl, string portalUrl)
+        {
+            switch (reason)
+            {
+                case "revoked": case "unauthorized": case "expired": case "session_expired": case "pairing_expired":
+                    return ShowsSignedOutPage(pageUrl, portalUrl);
+                default:
+                    return false;
+            }
+        }
+
         public const string IdentityRefusalMessage = "Westy could not verify this Windows session. Open Milepost - Westy normally from Start, without Run as administrator. If it still cannot open, contact your support team.";
 
         public static bool TryParse(string[] args, out bool show)

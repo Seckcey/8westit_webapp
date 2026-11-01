@@ -32,7 +32,11 @@ final class CompanionAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegat
 
         session.onChange = { [weak self] in self?.refreshStatus() }
         session.onPairing = { [weak self] pairing in self?.chat.load(pairing) }
-        session.shouldReconnect = { [weak self] in self?.chat.isInFront ?? false }
+        session.shouldReconnect = { [weak self] in
+            guard let self = self else { return false }
+            return PairingRefresh.automatically(windowInFront: self.chat.isInFront, pageURL: self.chat.pageURL,
+                                                portalOrigin: self.chat.portalOrigin)
+        }
         chat.onRetry = { [weak self] in self?.session.retryNow() }
         chat.onReturn = { [weak self] in self?.session.start() }
         refreshStatus()
