@@ -227,7 +227,8 @@ function desktop_stop(PDO $pdo,array $session,string $reason): void
     $pending->execute([$session['tenant_id'],$session['session_id'],$session['task_id']]);
     foreach($pending->fetchAll(PDO::FETCH_COLUMN) as $payload)
         try{desktop_transient_forget($payload);}catch(Throwable){$cleanupFailed=true;}
-    tenant_prepare($pdo,"UPDATE desktop_interactive_sessions SET state='stopped',observation_payload=NULL,
+    // A pairing that has ended stays ended: its native capability must never resolve again.
+    tenant_prepare($pdo,"UPDATE desktop_interactive_sessions SET state=IF(state IN ('revoked','expired'),state,'stopped'),observation_payload=NULL,
         observation_request_id=NULL,observation_expires_at=NULL,last_observation_json=NULL,
         intent='',display_name='',target_json=NULL,allowed_origins_json=NULL WHERE tenant_id=? AND session_id=?")
         ->execute([$session['tenant_id'],$session['session_id']]);

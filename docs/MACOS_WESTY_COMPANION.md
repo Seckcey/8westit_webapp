@@ -49,7 +49,7 @@ mouse, type, or run commands. Those Westy computer tools remain Windows-only.
 
 For a Mac agent, Milepost admits a pairing only for a stable 0.6.0+ build advertising
 `macos_westy_companion`, and only these operations: native `connection`, and Safeharbor `bind`, `state`,
-`renew` and `stop`. Every other native operation and every screen, control, shell and terminal action is
+`renew`, `stop` and `sign_out`. Every other native operation and every screen, control, shell and terminal action is
 refused (`unsupported_platform` or `device_unavailable`), and no task, action or execution row can be
 created. Losing eligibility (downgrade, reassignment) ends presence and state too. Safeharbor's Westy
 instructions tell the model not to call Windows-only tools on a Mac.
@@ -59,7 +59,9 @@ instructions tell the model not to call Windows-only tools on a Mac.
 A WKWebView locked to the exact Safeharbor origin from the pairing: no native script bridge, no
 downloads, camera or microphone, no subframe or script-opened navigation. A link the person clicks to
 another site, including 8 West ID sign-in, opens in their default browser. The Safeharbor session is kept
-in the app's own website data so the person stays signed in between launches.
+in the app's own website data so the person stays signed in between launches. Signing out in the window
+ends that session and the pairing (Safeharbor's `sign_out`); the window shows Safeharbor's signed-out page
+until the companion pairs again, which it does once the window is in front.
 
 macOS suspends the page while the window is in the background, so Safeharbor's 30-minute sign-in stops
 renewing, and the "Continue in your browser" link a sign-in page creates when it loads is honoured for

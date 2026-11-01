@@ -110,4 +110,10 @@ dx_check($macRefusal(fn()=>$macNative('connection',['version'=>1]))!==null&&$mac
 $p->exec('UPDATE agents SET client_id=10 WHERE id=3');
 dx_check($shellSvc('stop',['session_id'=>$macSid,'task_id'=>null])['state']==='stopped','Safeharbor can always stop a Mac pairing');
 dx_check($shellSvc('state',['session_id'=>$macSid])['state']==='stopped','stopped Mac pairing stays stopped');
+// Signing out of the Mac chat window ends its pairing too; the companion then has to start over.
+$macLeaving=desktop_pair($p,$macRow(3),array_replace($macInput,['macos_session'=>100019]));
+$shellSvc('bind',['session_id'=>$macLeaving['pairing_id']]);
+dx_check($shellSvc('sign_out',['session_id'=>$macLeaving['pairing_id']])['state']==='revoked','Safeharbor can sign a Mac pairing out');
+dx_check($macRefusal(fn()=>desktop_native_dispatch($p,$macLeaving['native_capability'],['contract'=>MP_DESKTOP_CONTRACT,
+    'pairing_id'=>$macLeaving['pairing_id'],'operation'=>'connection','data'=>['version'=>1]]))==='unauthorized','a signed-out Mac companion has no pairing left to report presence on');
 echo "PASS Westy Companion for Mac chat-only pairing database assertions\n";
