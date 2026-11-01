@@ -82,6 +82,14 @@ public enum PairingRefresh {
     public static func onReturn(hasPairing: Bool, waitingForSignIn: Bool, pairedAt: Date, now: Date) -> Bool {
         !hasPairing || (waitingForSignIn && now.timeIntervalSince(pairedAt) >= signInLinkLifetime)
     }
+
+    /// Whether the five-second tick may mint a replacement on its own. Only while the window is in
+    /// front, and never while it shows Safeharbor's signed-out page: Sign out ends the pairing, and
+    /// pairing again would replace the page before the person has read it. Choosing Chat with Westy
+    /// or coming back to the window (`onReturn`) still pairs.
+    public static func automatically(windowInFront: Bool, pageURL: URL?, portalOrigin: String?) -> Bool {
+        windowInFront && !SignedOutPage.isShowing(pageURL, portalOrigin: portalOrigin)
+    }
 }
 
 /// Plain-language text for every fixed reason the companion can show.

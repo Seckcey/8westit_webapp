@@ -33,6 +33,19 @@ public struct NavigationPolicy: Equatable {
     }
 }
 
+/// Safeharbor's page after Sign out in the chat window, on the exact origin of the window's pairing.
+public enum SignedOutPage {
+    public static let path = "/portal/signed-out.php"
+
+    public static func isShowing(_ url: URL?, portalOrigin: String?) -> Bool {
+        guard let url = url, let origin = portalOrigin,
+              let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              WestyContract.origin(of: components) == origin
+        else { return false }
+        return components.percentEncodedPath == path
+    }
+}
+
 /// The Safeharbor "contact support" page used by Get help.
 public enum HelpLink {
     public static func url(origin: String) -> URL? {
