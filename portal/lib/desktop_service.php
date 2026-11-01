@@ -96,7 +96,9 @@ function desktop_service_dispatch(PDO $pdo,array $request,?callable $reviewProvi
         if(!is_array($stored)||!desktop_actor_matches($stored,$scope))throw new DesktopRefused('actor_unavailable',403);
         if($action==='stop'){
             if($input['task_id']!==$session['task_id'])throw new DesktopRefused('task_changed');
-            desktop_stop($pdo,$session,'origin_stop');$session['state']='stopped';return desktop_projection($session,$pdo);
+            desktop_stop($pdo,$session,'origin_stop');
+            if(!in_array($session['state'],['revoked','expired'],true))$session['state']='stopped';
+            return desktop_projection($session,$pdo);
         }
         // The person signed out of this Companion window, so the computer stops working for them now, not when the
         // lease runs out. The native capability stops resolving, and signing in again needs a new pairing.
