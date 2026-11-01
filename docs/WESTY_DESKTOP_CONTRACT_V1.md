@@ -192,6 +192,9 @@ task cannot keep an older local grant alive merely by reporting an active state.
 * `api/svc/desktop_sessions.php`: dedicated signed customer-service contract;
   exact path/context/body/timestamp/nonce authentication plus existing current
   customer authorization helpers. It must not broaden the generic service API.
+  Its `sign_out` action is how the person bound to a pairing ends it when they
+  sign out of the Companion window: work stops and the native capability stops
+  resolving. A new sign-in needs a new pairing.
 * `desktop_interactive_sessions`, `desktop_interactive_actions`,
   `desktop_interactive_events`: separate additive storage. Pairing/capability
   secrets are hashed at rest, never emitted in logs. No foreign user's history

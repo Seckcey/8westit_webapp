@@ -98,5 +98,33 @@ $p->prepare('UPDATE desktop_interactive_sessions SET expires_at=UTC_TIMESTAMP()-
 dx_check(dx_denied(fn()=>$shellSvc('renew',$renew))&&dx_denied(fn()=>$shellNative('connection',['version'=>1])),'expired pairing cannot be revived or resolved through the capability registry');
 dx_check(dx_denied(fn()=>$shellSvc('state',['session_id'=>$sid])),
     'expired pairing cannot supply a local computer default');
+// Signing out of a Companion window ends that computer's connection now, not when the lease runs out.
+$leaving=desktop_pair($p,['id'=>1,'tenant_id'=>1],['contract'=>MP_DESKTOP_CONTRACT,'windows_sid'=>'S-1-5-21-1-2-3-1001','logon_sid'=>'S-1-5-5-7-7','windows_session'=>7,'companion_version'=>'0.1.0']);
+$leavingSid=$leaving['pairing_id'];
+$leavingNative=static fn(string $op,array $data=[]):array=>desktop_native_dispatch($p,$leaving['native_capability'],['contract'=>MP_DESKTOP_CONTRACT,'pairing_id'=>$leavingSid,'operation'=>$op,'data'=>$data]);
+$leavingState=static function()use($p,$leavingSid):string{$q=$p->prepare('SELECT state FROM desktop_interactive_sessions WHERE session_id=?');$q->execute([$leavingSid]);return $q->fetchColumn();};
+$leavingEvents=static function()use($p,$leavingSid):array{$q=$p->prepare("SELECT event,details_json FROM desktop_interactive_events WHERE session_id=? AND event IN ('stopped','signed_out') ORDER BY id");$q->execute([$leavingSid]);return $q->fetchAll();};
+dx_check(dx_denied(fn()=>$shellSvc('sign_out',['session_id'=>$leavingSid]))&&$leavingState()==='pairing','a pairing nobody signed in to has nobody to sign out');
+$shellSvc('bind',['session_id'=>$leavingSid]);
+$wrong=$shellScope;$wrong['subject']='t10u13';
+dx_check(dx_denied(fn()=>$shellSvc('sign_out',['session_id'=>$leavingSid],$wrong))&&$leavingState()==='paired','another person cannot sign this pairing out');
+dx_check(dx_denied(fn()=>$shellSvc('sign_out',['session_id'=>$leavingSid,'task_id'=>null]))&&$leavingState()==='paired','sign-out takes exactly the pairing id');
+$leavingNative('shell_poll',['policy_version'=>1]);
+$waiting=$shellSvc('shell_queue',array_replace($newInput(),['session_id'=>$leavingSid]));
+$p->prepare("UPDATE desktop_interactive_sessions SET state='active',task_id=?,epoch=?,task_expires_at=UTC_TIMESTAMP()+INTERVAL 60 SECOND WHERE session_id=?")
+    ->execute([str_repeat('7',32),str_repeat('8',32),$leavingSid]);
+$signedOut=$shellSvc('sign_out',['session_id'=>$leavingSid]);
+dx_check($signedOut['session_id']===$leavingSid&&$signedOut['state']==='revoked'&&$leavingState()==='revoked','sign-out revokes the pairing, even in the middle of a task');
+dx_check(!array_key_exists('device_reference',$signedOut),'sign-out supplies no local device selection hint');
+$q=$p->prepare('SELECT state FROM endpoint_shell_actions WHERE action_id=?');$q->execute([$waiting['action_id']]);
+dx_check($q->fetchColumn()==='cancelled','a command still waiting never runs after sign-out');
+foreach([['poll',['clock_version'=>1]],['lease',[]],['connection',['version'=>1]],['shell_poll',['policy_version'=>1]]] as [$op,$data])
+    dx_check(dx_denied(fn()=>$leavingNative($op,$data)),'native '.$op.' is refused after sign-out');
+dx_check(dx_denied(fn()=>$shellSvc('renew',array_replace($renew,['session_id'=>$leavingSid]))),'a signed-out pairing cannot be renewed');
+dx_check(dx_denied(fn()=>$shellSvc('shell_queue',array_replace($newInput(),['session_id'=>$leavingSid]))),'no new command can be queued on a signed-out pairing');
+dx_check($shellSvc('state',['session_id'=>$leavingSid])['state']==='revoked','the person can still see that the pairing ended');
+$events=$leavingEvents();
+dx_check(count($events)===2&&$events[0]['event']==='stopped'&&json_decode($events[0]['details_json'],true)['reason']==='signed_out'&&$events[1]['event']==='signed_out','sign-out is recorded with its reason');
+dx_check($shellSvc('sign_out',['session_id'=>$leavingSid])['state']==='revoked'&&$leavingEvents()===$events,'signing out twice changes nothing more');
 require __DIR__.'/desktop_mac_companion_mysql_cases.php';
 echo "PASS $checks connection renewal and runtime-admission database assertions\n";
