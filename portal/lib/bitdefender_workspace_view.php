@@ -189,6 +189,12 @@ function mp_bd_workspace_render(array $m): void
       </tbody></table></div>
     <?php endif; ?>
   <?php elseif ($tab === 'deployments'): ?>
+    <?php if (($m['waitingRequests'] ?? null) !== null): ?>
+      <div class="bd-section-head"><h2>Waiting protection requests</h2></div>
+      <p class="bd-help">Customers asked for included protection on these computers. Open a computer to review and install it.</p>
+      <?php if ($m['waitingRequests'] === false): ?><div class="bd-empty">Waiting requests are unavailable.</div>
+      <?php else: ?><?php if (count($m['waitingRequests']) > 100): ?><p class="bd-help">Showing the oldest 100 waiting requests.</p><?php endif; ?><?php mp_cbrn_render_open($m['waitingRequests']); ?><?php endif; ?>
+    <?php endif; ?>
     <div class="bd-section-head"><h2>Deployment history</h2><a href="<?= e(mp_bd_workspace_url('computers', $clientId)) ?>">Choose a computer</a></div>
     <p class="bd-help">Installation receipts and current protection are separate. Open an in-progress computer to reconcile its latest provider evidence.</p>
     <?php if ($m['deployments'] === null): ?><div class="bd-empty">Deployment history is unavailable.</div>

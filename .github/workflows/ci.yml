@@ -68,6 +68,7 @@ jobs:
           php portal/tests/customer_protection_replacements_test.php
           php portal/tests/customer_protection_replacement_prepare_test.php
           php portal/tests/customer_benefit_employee_attribution_test.php
+          php portal/tests/customer_benefit_request_notify_test.php
           php portal/tests/bitdefender_workspace_store_test.php
           php portal/tests/capabilities_test.php
           php portal/tests/inventory_test.php

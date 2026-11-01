@@ -268,6 +268,27 @@ try {
     ] as $name=>[$sc,$device]) cp_check(cp_denied(static fn()=>mp_cbp_owner_request($p,$cfg,$sc,['device_reference'=>$device,'request_key'=>str_repeat('8',32)]+$prNew,$now))
         && $p->query($prWrites)->fetch(PDO::FETCH_NUM)===$prBefore,$name.', with zero writes');
 
+    // Staff notice: once per NEW request, after its commit; never for a replay or a refusal, and a notice
+    // that throws never fails or undoes the request.
+    $prNotices=[];
+    $prNotify=static function(PDO $pdo,int $tenant,string $reference,string $kind)use(&$prNotices):void{
+        $prNotices[]=[$tenant,$reference,$kind,$pdo->inTransaction()];
+    };
+    $prNotice=['device_reference'=>$prRef[205],'request_key'=>str_repeat('9',32),'computer'=>'new_computer','same_as_device_reference'=>null];
+    $prFirst=mp_cbp_owner_request($p,$cfg,$scope,$prNotice,$now,$prNotify);
+    cp_check($prFirst['state']==='recorded' && $prNotices===[[1,$prFirst['reference'],'owner',false]],
+        'a new protection request notifies staff once, after its commit, naming only its tenant and reference');
+    cp_check(mp_cbp_owner_request($p,$cfg,$scope,$prNotice,$now,$prNotify)===$prFirst && count($prNotices)===1,'a replayed request does not notify again');
+    $restricted=$scope;$restricted['role']='client_staff';
+    cp_check(cp_denied(static fn()=>mp_cbp_owner_request($p,$cfg,$restricted,['request_key'=>str_repeat('a9',16)]+$prNotice,$now,$prNotify))
+        && cp_denied(static fn()=>mp_cbp_owner_request($p,$cfg,$scope,['device_reference'=>$prRef[204],'request_key'=>str_repeat('b9',16)]+$prNotice,$now,$prNotify))
+        && count($prNotices)===1,'a refused request does not notify');
+    $prThrow=static function():void{throw new RuntimeException('synthetic mail outage');};
+    $prLater=mp_cbp_owner_request($p,$cfg,$admin,['request_key'=>str_repeat('c9',16)]+$prNotice,$now,$prThrow);
+    cp_check($prLater['state']==='recorded'
+        && $p->query("SELECT superseded_at FROM customer_benefit_owner_requests WHERE reference='".$prLater['reference']."'")->fetchColumn()===null,
+        'a notice that throws never fails or undoes the committed request');
+
     // SBE (joint v2): the three closed employee actions through the real signed dispatcher. The ID reader is
     // off in this fixture, so this exercises the actor, storage and reader gates and the readback; the locked
     // flows run in customer_benefit_employee_attribution_mysql_test.php.
