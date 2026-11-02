@@ -97,7 +97,7 @@ configs = [
     ('milepost-westy-workflow.tmpfiles.conf', '/etc/tmpfiles.d/milepost-westy-workflow.conf'),
     ('milepost-westy-workflow.logrotate', '/etc/logrotate.d/milepost-westy-workflow'),
 ]
-hashes = ['2af0f998569158ab6e05136ee75d3f93a7ae1d2ebb9e9ffc29df9201331b5f41',
+source_digests = ['2af0f998569158ab6e05136ee75d3f93a7ae1d2ebb9e9ffc29df9201331b5f41',
           'cf70f432c476fdb78c31c7e72d96f2f325eaf541ed9f54ac742d79baedd014ee']
 fds = []
 try:
@@ -124,7 +124,7 @@ try:
     fcntl.flock(fds[2], fcntl.LOCK_EX | fcntl.LOCK_NB)
     assert subprocess.check_output(['id', '-u', 'eightwest-milepost'], text=True).strip() == '1601'
     assert subprocess.check_output(['id', '-g', 'eightwest-milepost'], text=True).strip() == '1601'
-    for (source, target), digest in zip(configs, hashes):
+    for (source, target), digest in zip(configs, source_digests):
         assert not os.path.lexists(target)
         s = (stage / source).lstat()
         assert stat.S_ISREG(s.st_mode) and s.st_nlink == 1
@@ -144,7 +144,7 @@ try:
     contender = subprocess.run(['runuser', '-u', 'eightwest-milepost', '--', 'flock', '-n', paths[1], 'true'])
     assert contender.returncode == 1
     subprocess.run(['logrotate', '--debug', configs[1][1]], check=True)
-    for (source, target), digest in zip(configs, hashes):
+    for (source, target), digest in zip(configs, source_digests):
         p = pathlib.Path(target)
         s = p.lstat()
         assert stat.S_ISREG(s.st_mode) and s.st_nlink == 1
@@ -201,7 +201,7 @@ resources = [('/var/log/milepost-westy-workflow.log', (66306, 33223)),
              ('/run/lock/milepost-westy-workflow.lock', (30, 12))]
 configs = [('milepost-westy-workflow.tmpfiles.conf', '/etc/tmpfiles.d/milepost-westy-workflow.conf'),
            ('milepost-westy-workflow.logrotate', '/etc/logrotate.d/milepost-westy-workflow')]
-hashes = ['2af0f998569158ab6e05136ee75d3f93a7ae1d2ebb9e9ffc29df9201331b5f41',
+source_digests = ['2af0f998569158ab6e05136ee75d3f93a7ae1d2ebb9e9ffc29df9201331b5f41',
           'cf70f432c476fdb78c31c7e72d96f2f325eaf541ed9f54ac742d79baedd014ee']
 fds = []
 try:
@@ -227,7 +227,7 @@ try:
         assert (p.st_dev, p.st_ino) == identity
         assert (s.st_uid, s.st_gid, stat.S_IMODE(s.st_mode)) == (1601, 1601, 0o640)
     fcntl.flock(fds[2], fcntl.LOCK_EX | fcntl.LOCK_NB)
-    for (source, target), digest in zip(configs, hashes):
+    for (source, target), digest in zip(configs, source_digests):
         source_stat = (stage / source).lstat()
         assert stat.S_ISREG(source_stat.st_mode) and source_stat.st_nlink == 1
         assert (source_stat.st_uid, source_stat.st_gid, stat.S_IMODE(source_stat.st_mode)) == (0, 0, 0o600)
