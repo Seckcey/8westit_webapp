@@ -16,6 +16,61 @@ created these resources. `deploy/deploy.sh` preserves existing application
 file metadata and pauses/restores matching cron files; it does not initialize
 these external files or change their ownership.
 
+## Applied outcome — November 2, 2026
+
+The reviewed scheduler source merged in [PR #766](https://github.com/Seckcey/8westit_webapp/pull/766)
+as `c3df4d65074c2f367e164f5f267f89d52769e483`. All five required checks passed on
+the exact PR head ([run 41543792575](https://github.com/Seckcey/8westit_webapp/actions/runs/41543792575))
+and merge commit ([run 41545309787](https://github.com/Seckcey/8westit_webapp/actions/runs/41545309787));
+the Linux repository job passed 907 checks with no skips, including the actual
+tmpfiles/logrotate fixture. The separate Coastline Linux qualification passed
+both scheduler checks with no skips and removed its temporary container.
+
+At 23:35:54 UTC the coordinator applied the reviewed packet on `milepost-ec2`,
+host `ip-172-31-31-195`, under the existing shared release and worker locks.
+The two lifecycle configs are installed as root/root `0644` and match the reviewed
+source. The original log `66306:33223` and worker lock `30:12` retained their
+inodes and contents while ownership changed from `33:33` to `1601:1601`, mode
+`0640`. Both actual run-user write checks passed; a second flock contender was
+excluded. The global release lock `30:26` was unchanged. No cron command or
+account/group changed, no service restarted, and no production rotation or
+reboot was forced. The root-only source packet and literal inverse below remain
+available for rollback.
+
+The natural 23:36 UTC tick appended `tenants=1 failed=1 start_failed=0 held=0`,
+ending the file-access stall since October 17. A read-only admission check at
+23:37:20 UTC returned `existing_session`: six retained historical handoffs still
+hold new queue intake. All seven frozen pending records, including the one
+already locally retired, retained their request bytes, attempt counts and
+retirement state; linked workflow repair attempts remained zero. The scheduler
+now executes, but new automatic queue processing and a genuine repair are
+**not verified**.
+
+Frankie deferred historical reconciliation and ticket cleanup from this release
+and requested a separately scoped Safeharbor ticket reset after release. No
+ticket reset, replay, retirement, client rebinding or execution-history deletion
+was performed. A Safeharbor reset alone does not settle Milepost's retained
+handoffs. Full owner acceptance remains pending after that separate work; the
+available browser session was signed out, so no signed-in acceptance is claimed.
+
+The portal application marker remains
+`3e2152ac696d1e3cbfd2cddc0b58fc79f944eba8`: this release changes only docs,
+tests and external scheduler tooling, with no `lib/public/resources/cron` delta
+and no application-server deployment. Existing accepted recovery was reused;
+no new PRE backup was taken. The scoped POST archive is
+`/var/backups/milepost-westy-scheduler-20261102/post-capture.tar.gz`, root/root
+`0600`, containing the two lifecycle configs, unchanged cron, metadata receipt
+and manifest. Gzip validation and streamed readback of all four data members
+passed. Its SHA-256 is:
+
+```text
+bbe45cdac604bc225cd37c9085b6fae9d42ab7db072bfa494cb505166e5a8ee1
+```
+
+The archive contains no database dump, application configuration, credential or
+customer payload. It records the applied state; the retained inverse is the
+metadata rollback procedure.
+
 ## Durable lifecycle
 
 Install the two reviewed files from `tools/deploy/westy-workflow/`:
