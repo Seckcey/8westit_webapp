@@ -151,7 +151,25 @@ role is preserved. This route creates no device action, ticket, invoice or provi
 claims current protection from historical receipts. This is private read-only acceptance, not paid
 Central readiness.
 
-### Autonomous service first build — internal pilot active
+### Westy automatic alerts — scheduler restored; new queue intake held
+
+The current scheduler can write its log and lock and execute the ordinary minute
+worker. Retained historical handoffs still return `existing_session` and hold new
+automatic queue intake; no new genuine repair or full unattended acceptance is
+claimed. Frankie deferred historical cleanup from this release and requested a
+separately scoped Safeharbor ticket reset afterward. Tickets, client bindings,
+pending receipts and Milepost execution history are preserved. Resetting
+Safeharbor alone does not settle retained Milepost handoffs. The
+[scheduler outcome and recovery record](WESTY_WORKFLOW_SCHEDULER.md#applied-outcome--november-2-2026)
+contains the runtime, CI and capture evidence; the
+[workflow guide](WESTY_MSP_WORKFLOW.md#controlled-activation) describes current
+capability-policy admission. Capability availability does not prove execution or
+recovery.
+
+#### Historical September 17 internal pilot
+
+The following records the September 17 pilot, including its then-current
+agent-4 restriction; it is not the current capability-policy scope.
 
 Frankie authorized the first implementation toward unattended routine support.
 The release adds sampled Windows performance diagnostics, database-service
