@@ -72,27 +72,47 @@ observed preconditions, not permanent host constants. A reboot or legitimate
 rotation changes them: refresh and review the literal packet rather than
 blindly substituting a different resource.
 
-Stage only the two reviewed **source configs** under
-`/tmp/milepost-westy-workflow-20261102/`, compare their SHA-256 values with the
-reviewed PR's blobs, and verify both destination configs are absent. If either
+Stage only the two reviewed **source configs** under the new, physical,
+root-owned mode `0700` directory `/root/westy-alert-restore-20261102/`, with each
+source file root-owned mode `0600`. Verify the path is absent before creating it;
+do not adopt an unexpected existing directory. Retain this root-only source
+packet for the inverse. Compare its SHA-256 values with the reviewed PR's blobs
+and verify both destination configs are absent. If either
 already exists, compare and reconcile its ownership with the coordinator;
 do not overwrite unknown configuration. Staging source is not a production-data
-backup. The following literal operation retains read-only, no-follow descriptors
-for the existing files and holds the existing lock while applying/checking:
+backup. The following literal operation first acquires the established shared
+release mutex `/run/lock/8west-deploy.lock` (observed `30:26`, root/root `0600`,
+one link, zero bytes), then the existing app worker lock. It retains read-only,
+no-follow descriptors through apply and readback. A conflicting holder stops the
+operation; neither lock is created, truncated, replaced or unlinked.
 
 ```sh
 sudo -n python3 - <<'PY'
-import fcntl, os, pathlib, stat, subprocess
+import fcntl, hashlib, os, pathlib, stat, subprocess
 
-stage = pathlib.Path('/tmp/milepost-westy-workflow-20261102')
+stage = pathlib.Path('/root/westy-alert-restore-20261102')
 paths = ['/var/log/milepost-westy-workflow.log', '/run/lock/milepost-westy-workflow.lock']
 expected = [(66306, 33223), (30, 12)]  # Refresh/review before this finite operation.
 configs = [
     ('milepost-westy-workflow.tmpfiles.conf', '/etc/tmpfiles.d/milepost-westy-workflow.conf'),
     ('milepost-westy-workflow.logrotate', '/etc/logrotate.d/milepost-westy-workflow'),
 ]
+hashes = ['2af0f998569158ab6e05136ee75d3f93a7ae1d2ebb9e9ffc29df9201331b5f41',
+          'cf70f432c476fdb78c31c7e72d96f2f325eaf541ed9f54ac742d79baedd014ee']
 fds = []
 try:
+    release_path = '/run/lock/8west-deploy.lock'
+    release_fd = os.open(release_path, os.O_RDONLY | os.O_NOFOLLOW)
+    fds.append(release_fd)
+    r = os.fstat(release_fd)
+    assert stat.S_ISREG(r.st_mode) and r.st_nlink == 1 and r.st_size == 0
+    assert (r.st_dev, r.st_ino, r.st_uid, r.st_gid, stat.S_IMODE(r.st_mode)) == (30, 26, 0, 0, 0o600)
+    assert os.stat(release_path, follow_symlinks=False) == r
+    fcntl.flock(release_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    d = stage.lstat()
+    assert stage.resolve(strict=True) == stage and stat.S_ISDIR(d.st_mode)
+    assert (d.st_uid, d.st_gid, stat.S_IMODE(d.st_mode)) == (0, 0, 0o700)
+    assert {p.name for p in stage.iterdir()} == {source for source, _ in configs}
     for path, identity in zip(paths, expected):
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
         fds.append(fd)
@@ -101,17 +121,19 @@ try:
         assert (s.st_dev, s.st_ino) == identity
         assert (s.st_uid, s.st_gid, stat.S_IMODE(s.st_mode)) == (33, 33, 0o640)
         assert os.stat(path, follow_symlinks=False) == s
-    fcntl.flock(fds[1], fcntl.LOCK_EX | fcntl.LOCK_NB)
+    fcntl.flock(fds[2], fcntl.LOCK_EX | fcntl.LOCK_NB)
     assert subprocess.check_output(['id', '-u', 'eightwest-milepost'], text=True).strip() == '1601'
     assert subprocess.check_output(['id', '-g', 'eightwest-milepost'], text=True).strip() == '1601'
-    for source, target in configs:
+    for (source, target), digest in zip(configs, hashes):
         assert not os.path.lexists(target)
         s = (stage / source).lstat()
         assert stat.S_ISREG(s.st_mode) and s.st_nlink == 1
+        assert (s.st_uid, s.st_gid, stat.S_IMODE(s.st_mode)) == (0, 0, 0o600)
+        assert hashlib.sha256((stage / source).read_bytes()).hexdigest() == digest
     for source, target in configs:
         subprocess.run(['install', '-o', 'root', '-g', 'root', '-m', '0644', str(stage/source), target], check=True)
     subprocess.run(['systemd-tmpfiles', '--create', configs[0][1]], check=True)
-    for path, fd, identity in zip(paths, fds, expected):
+    for path, fd, identity in zip(paths, fds[1:], expected):
         s = os.fstat(fd)
         assert (s.st_dev, s.st_ino) == identity
         p = os.stat(path, follow_symlinks=False)
@@ -122,6 +144,13 @@ try:
     contender = subprocess.run(['runuser', '-u', 'eightwest-milepost', '--', 'flock', '-n', paths[1], 'true'])
     assert contender.returncode == 1
     subprocess.run(['logrotate', '--debug', configs[1][1]], check=True)
+    for (source, target), digest in zip(configs, hashes):
+        p = pathlib.Path(target)
+        s = p.lstat()
+        assert stat.S_ISREG(s.st_mode) and s.st_nlink == 1
+        assert (s.st_uid, s.st_gid, stat.S_IMODE(s.st_mode)) == (0, 0, 0o644)
+        assert hashlib.sha256(p.read_bytes()).hexdigest() == digest
+    assert os.stat(release_path, follow_symlinks=False) == os.fstat(release_fd)
     print('Metadata and lifecycle configs verified; releasing scheduler lock.')
 finally:
     for fd in reversed(fds):
@@ -148,7 +177,8 @@ its own diagnosis; do not reset attempts or replay pending claims.
 
 ## Metadata inverse and readback
 
-To undo this finite repair, take the same existing lock through a read-only
+To undo this finite repair, first reacquire the same established shared release
+mutex, then take the same existing worker lock through a read-only
 `O_NOFOLLOW` descriptor and `LOCK_EX|LOCK_NB`; a busy lock is a hold, not permission
 to unlink it. Recheck path/FD identity and regular/single-link status. Remove
 only the two newly installed configuration files **after** confirming their
@@ -164,15 +194,29 @@ For the unchanged November 2 log/lock identities, the literal inverse is:
 
 ```sh
 sudo -n python3 - <<'PY'
-import fcntl, os, pathlib, stat, subprocess
+import fcntl, hashlib, os, pathlib, stat, subprocess
 
-stage = pathlib.Path('/tmp/milepost-westy-workflow-20261102')
+stage = pathlib.Path('/root/westy-alert-restore-20261102')
 resources = [('/var/log/milepost-westy-workflow.log', (66306, 33223)),
              ('/run/lock/milepost-westy-workflow.lock', (30, 12))]
 configs = [('milepost-westy-workflow.tmpfiles.conf', '/etc/tmpfiles.d/milepost-westy-workflow.conf'),
            ('milepost-westy-workflow.logrotate', '/etc/logrotate.d/milepost-westy-workflow')]
+hashes = ['2af0f998569158ab6e05136ee75d3f93a7ae1d2ebb9e9ffc29df9201331b5f41',
+          'cf70f432c476fdb78c31c7e72d96f2f325eaf541ed9f54ac742d79baedd014ee']
 fds = []
 try:
+    release_path = '/run/lock/8west-deploy.lock'
+    release_fd = os.open(release_path, os.O_RDONLY | os.O_NOFOLLOW)
+    fds.append(release_fd)
+    r = os.fstat(release_fd)
+    assert stat.S_ISREG(r.st_mode) and r.st_nlink == 1 and r.st_size == 0
+    assert (r.st_dev, r.st_ino, r.st_uid, r.st_gid, stat.S_IMODE(r.st_mode)) == (30, 26, 0, 0, 0o600)
+    assert os.stat(release_path, follow_symlinks=False) == r
+    fcntl.flock(release_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    d = stage.lstat()
+    assert stage.resolve(strict=True) == stage and stat.S_ISDIR(d.st_mode)
+    assert (d.st_uid, d.st_gid, stat.S_IMODE(d.st_mode)) == (0, 0, 0o700)
+    assert {p.name for p in stage.iterdir()} == {source for source, _ in configs}
     for path, identity in resources:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
         fds.append(fd)
@@ -182,16 +226,20 @@ try:
         p = os.stat(path, follow_symlinks=False)
         assert (p.st_dev, p.st_ino) == identity
         assert (s.st_uid, s.st_gid, stat.S_IMODE(s.st_mode)) == (1601, 1601, 0o640)
-    fcntl.flock(fds[1], fcntl.LOCK_EX | fcntl.LOCK_NB)
-    for source, target in configs:
+    fcntl.flock(fds[2], fcntl.LOCK_EX | fcntl.LOCK_NB)
+    for (source, target), digest in zip(configs, hashes):
+        source_stat = (stage / source).lstat()
+        assert stat.S_ISREG(source_stat.st_mode) and source_stat.st_nlink == 1
+        assert (source_stat.st_uid, source_stat.st_gid, stat.S_IMODE(source_stat.st_mode)) == (0, 0, 0o600)
+        assert hashlib.sha256((stage / source).read_bytes()).hexdigest() == digest
         p = pathlib.Path(target)
         s = p.lstat()
         assert stat.S_ISREG(s.st_mode) and s.st_nlink == 1 and s.st_uid == 0
-        assert p.read_bytes() == (stage / source).read_bytes()
+        assert hashlib.sha256(p.read_bytes()).hexdigest() == digest
     # Only these two release-owned configs are removed, never the log or lock.
     for _, target in configs:
         os.unlink(target)
-    for (path, identity), fd in zip(resources, fds):
+    for (path, identity), fd in zip(resources, fds[1:]):
         os.fchown(fd, 33, 33)
         os.fchmod(fd, 0o640)
         s = os.fstat(fd)
@@ -200,6 +248,7 @@ try:
         assert (s.st_uid, s.st_gid, stat.S_IMODE(s.st_mode)) == (33, 33, 0o640)
         denied = subprocess.run(['runuser', '-u', 'eightwest-milepost', '--', 'test', '-w', path])
         assert denied.returncode == 1
+    assert os.stat(release_path, follow_symlinks=False) == os.fstat(release_fd)
     print('Original owner/mode restored on the same resources; scheduler contained.')
 finally:
     for fd in reversed(fds):
