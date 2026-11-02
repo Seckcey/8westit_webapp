@@ -422,9 +422,12 @@ function mp_cbea_choices(PDO $pdo, array $config, array $scope, array $input, in
  * @param ?Closure():int $clock test seam; defaults to time()
  * @param ?callable():void $beforeCommit test seam: runs inside the transaction, after every write and
  *                 before the final clock read
+ * @param ?callable(PDO,int,string,string):void $notify test seam; defaults to mp_cbrn_notify. A NEW
+ *                 attribution emails staff once after its commit; a replay does not, and a failed
+ *                 email never fails the request.
  */
 function mp_cbea_request(PDO $pdo, array $config, array $scope, array $input, int $now, ?callable $transport = null,
-    ?Closure $clock = null, ?callable $beforeCommit = null): array
+    ?Closure $clock = null, ?callable $beforeCommit = null, ?callable $notify = null): array
 {
     mp_cbea_actor($scope);
     if (!mp_cbp_storage_ready($pdo) || !mp_cbea_storage_ready($pdo)) throw new CustomerPortalRefused('protection_unavailable', 503);
@@ -459,7 +462,7 @@ function mp_cbea_request(PDO $pdo, array $config, array $scope, array $input, in
         $at = max($now, $clock());
         if ($at >= $resolved['expires_at']) throw new CustomerPortalRefused('employee_selection_stale', 409);
         if ($sameAs !== null) mp_cbea_same_beneficiary($pdo, $s, $sameAs, $resolved['member_subject']);
-        $result = mp_cbp_record_owner_request($pdo, $s, $agent, (string)$input['computer'], $sameAs, (string)$input['request_key'], $at, $hash);
+        $result = mp_cbp_record_owner_request($pdo, $s, $agent, (string)$input['computer'], $sameAs, (string)$input['request_key'], $at, $hash, $created);
         $owner = tenant_query($pdo, 'SELECT r.id, r.reference FROM customer_benefit_owner_requests r WHERE r.tenant_id = ? AND r.client_id = ? AND r.request_hash = ?',
             [(int)$s['tenant_id'], (int)$s['client_id'], $hash], (int)$s['tenant_id'])->fetch(PDO::FETCH_ASSOC);
         if (!is_array($owner) || $owner['reference'] !== $result['reference']) throw new RuntimeException('owner request changed during attribution');
@@ -483,7 +486,6 @@ function mp_cbea_request(PDO $pdo, array $config, array $scope, array $input, in
         // immediately before the commit: a resolution that ended meanwhile rolls ALL of them back.
         if (max($at, $clock()) >= $resolved['expires_at']) throw new CustomerPortalRefused('employee_selection_stale', 409);
         $pdo->commit();
-        return $result;
     } catch (MpCbpRefused $e) {
         if ($pdo->inTransaction()) $pdo->rollBack();
         throw new CustomerPortalRefused($e->reason, $e->status);
@@ -491,6 +493,8 @@ function mp_cbea_request(PDO $pdo, array $config, array $scope, array $input, in
         if ($pdo->inTransaction()) $pdo->rollBack();
         throw $e;
     }
+    if ($created) mp_cbrn_after_commit($notify, $pdo, (int)$s['tenant_id'], $result['reference'], 'employee');
+    return $result;
 }
 
 /**

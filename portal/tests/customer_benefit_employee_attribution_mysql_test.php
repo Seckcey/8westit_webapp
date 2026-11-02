@@ -777,4 +777,21 @@ cbea_check($fam318['state'] === 'recorded' && $intent318 !== null && $intentOf($
     && (int)$p->query('SELECT COUNT(*) FROM customer_benefit_employee_attributions WHERE owner_request_id = ' . $householdUnitBound[1])->fetchColumn() === 0,
     'pure Family: another household member\'s same-computer request installs on a binding with only a Family intent, as before');
 
+// Staff notice: once per NEW employee request, after its commit; never for a replay; a throwing notice never fails it.
+$agentInsert->execute([330, 1, 10, $uuid(330), 'Synthetic computer 330', 'Windows 11']);
+$agentInsert->execute([331, 1, 10, $uuid(331), 'Synthetic computer 331', 'Windows 11']);
+$notices = [];
+$notify = static function (PDO $pdo, int $tenant, string $reference, string $kind) use (&$notices): void {
+    $notices[] = [$tenant, $reference, $kind, $pdo->inTransaction()];
+};
+$noticeInput = $five(330, str_repeat('d1', 16), $pick(330, 40));
+$noticed = mp_cbea_request($p, $cfg, $scope, $noticeInput, time(), $transport, null, null, $notify);
+cbea_check($noticed['state'] === 'recorded' && $notices === [[1, $noticed['reference'], 'employee', false]],
+    'a new employee request notifies staff once, after its commit');
+cbea_check(mp_cbea_request($p, $cfg, $scope, $noticeInput, time(), $transport, null, null, $notify) === $noticed && count($notices) === 1,
+    'a replayed employee request does not notify again');
+$throwing = static function (): void { throw new RuntimeException('synthetic mail outage'); };
+$after = mp_cbea_request($p, $cfg, $scope, $five(331, str_repeat('d2', 16), $pick(331, 41)), time(), $transport, null, null, $throwing);
+cbea_check($after['state'] === 'recorded' && $attribution($after) !== false, 'a notice that throws never fails or undoes the committed employee request');
+
 echo "PASS customer benefit employee attribution MySQL: $checks checks\n";

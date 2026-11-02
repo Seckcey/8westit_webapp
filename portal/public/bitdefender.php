@@ -159,6 +159,7 @@ if ($query['tab'] === 'products' && $deployEnabled) {
     $packages = $result['ok'] ? $result['data'] : null;
 }
 $deployments = null;
+$waitingRequests = null;
 if ($query['tab'] === 'deployments') {
     try {
         $deployments = mp_bd_workspace_deployments(db(), $clientId);
@@ -166,6 +167,14 @@ if ($query['tab'] === 'deployments') {
         throw $e;
     } catch (Throwable $e) {
         $ledgerAvailable = false;
+    }
+    // Customer protection requests still waiting for staff; absent storage shows nothing.
+    try {
+        if (mp_cbp_storage_ready(db())) $waitingRequests = mp_cbrn_open_requests(db(), $clientId);
+    } catch (TenantScopeMissing|TenantNotScoped $e) {
+        throw $e;
+    } catch (Throwable $e) {
+        $waitingRequests = false;
     }
 }
 $installationContext = null; $installationReview = null; $installationFlash = null; $installationReplacement = null;
@@ -185,7 +194,7 @@ $model = compact('query', 'clientId', 'client', 'clients', 'clientNames', 'visib
     'visibleEndpoints', 'summary', 'connected', 'packages', 'deployEnabled', 'deployments',
     'ledgerAvailable', 'agentLimitReached', 'customerVisible', 'customerCanMap', 'customerCatalogue',
     'customerError', 'customerNotice', 'customerInventory', 'installationAgent', 'installationContext', 'installationReview', 'installationFlash',
-    'installationReplacement', 'canProvision','provisionNotice','provisionOperations');
+    'installationReplacement', 'canProvision','provisionNotice','provisionOperations','waitingRequests');
 layout_header('Bitdefender', $user, false);
 mp_bd_workspace_render($model);
 layout_footer();
