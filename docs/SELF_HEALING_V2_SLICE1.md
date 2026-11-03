@@ -32,6 +32,16 @@ state alone is normal for those Manual/Trigger Start services and is not a self-
 scripts remain manual or scheduled. Being in the catalog does not import, approve, enable, schedule, or run
 a script.
 
+## Current material and its execution effect
+
+Milepost's installed capability policy admits the current `maint_clear_temp` catalog script only with its exact bounded v2 profile and `temporary_cleanup` permission. This script deletes only ordinary files older than 24 hours directly inside `C:\Windows\Temp`; it refuses a linked root, skips links and subfolders, and leaves user profiles untouched. The old recursive Windows/profile cleanup remains ineligible for Westy. The separate seven-day, file-manifest customer cleanup recipe is a different operation and is not substituted for this material. The queue retains its existing exact per-action cleanup approval.
+
+The current Defender update script requires enabled Defender antivirus and its service, stops on an update error, and reports actual evidence. It does not enable an inactive antivirus product to make a repair pass. Spooler material is unchanged; this source does not enable BITS or Windows Update rules.
+
+Use the existing full-material catalog preview/import and version-bound script and automation reviews. The old decisions remain history for their old fingerprints; they are not approval of changed bodies. Material preview is not a device-file manifest or proof that a repair will recover the alert.
+
+Some existing rules may already be enabled. Importing current material and approving both resulting versions can restore their eligibility on the next ordinary scheduler tick under their current tenant scope, even without a Westy queue session. The approval form itself creates no job. The operator's material choice must nevertheless cover the resulting permitted automatic execution, or an explicitly chosen staged sequence using existing controls. Never silently change scope, switches or schedules, grandfather approvals, or expand an ordinary global rule beyond its tenant.
+
 ## Outcome lifecycle
 
 ```text
@@ -73,6 +83,10 @@ The run reservation, locked script job, approval fingerprint, trigger snapshot, 
 outcome are one atomic unit. A failure rolls the whole unit back. Slice 1 has no automatic retry and never
 auto-disables a rule; the bounded circuit simply refuses more work until a verified recovery resets it or the
 failure window expires.
+
+Case authority follows the actual operation origin. At automation reservation, the server validates its freshly created run under the same tenant, automation, agent and alert transaction. At claim, it derives that origin from the durable run/job link. Only that alert's current workflow can supply case authority; a different old assigned or unresolved case cannot veto unrelated newly authorized work. A schedule without an originating case does not invent one, while a session-based Westy recipe requires its exact verified current workflow. Missing or ambiguous required origin evidence refuses rather than guessing.
+
+These origin checks do not remove an active queue reservation or a real exclusive device/native execution lease. Same-origin human ownership and Stop still prevent delivery, and an earlier unknown action is never replayed or relabeled to qualify a new repair.
 
 Reservation is not permission to execute forever. A queued v2 repair is claimable for five minutes only. At
 claim time Milepost must still see the original alert open, the same active tenant and eligible endpoint, no
