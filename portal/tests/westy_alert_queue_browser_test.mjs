@@ -99,6 +99,7 @@ function mp_agent_supports_capability(array $a,string $c):bool{return true;}
 function agent_is_online(array $a):bool{return true;}
 function westy_workflow_for_session(PDO $pdo,int $sid):?array{return ['id'=>'synthetic-workflow','state'=>'working','handoff_pending'=>false,'needs_operator'=>false,'ticket_url'=>null,'approval_policy'=>'Reviewed checks only.'];}
 function westy_workflow_public(?array $w):?array{return $w;}
+function westy_workflow_snapshot(PDO $pdo,int $sid):?array{return westy_workflow_public(westy_workflow_for_session($pdo,$sid));}
 function westy_workflow_enabled():bool{return true;}
 function westy_workflow_allowed(array $a,?PDO $pdo=null):bool{return true;}
 function westy_diag_dependencies_ready():bool{return true;}

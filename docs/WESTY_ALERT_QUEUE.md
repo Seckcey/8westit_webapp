@@ -56,3 +56,94 @@ The isolated Coastline fixture uses synthetic MySQL, presence, AI and Safeharbor
 - Existing command, workflow, tenancy, migration and browser regressions plus exact PR/default-branch CI remain release requirements. Record final results and the live marker separately.
 
 Automated browser tests use Playwright. The coordinator independently reviewed the private synthetic preview in the in-app browser, and the production activation received a signed-in Chrome check of cross-customer selection without starting work. Stop task containers and the loopback SSH tunnel, and close task preview tabs after acceptance. Desktop Docker remains disabled.
+
+## Exact historical ticket reset operator
+
+`portal/cron/westy_reset_handoffs.php` is a CLI-only, preview-first operator for the
+owner-authorized `WESTY-TICKET-RESET-20261102` reset. It is not scheduled. Production
+execution belongs to the Milepost release lead and Safeharbor owner after protected
+publication, final inventory and quiescence. Source availability is not proof of application.
+
+The verified baseline contains six eligible exhausted original claims (sessions 19–24),
+two old unattempted provider failures and 189 pending service events (IDs 3759–3947).
+The other 16 workflow ledger rows, including already-retired session 4 and 15 legitimate
+historical ticket links, remain. Safeharbor deletes 2,929 eligible tickets and retains
+18 history parents; all time, billing, diagnostic, command and audit history remains.
+Refresh the exact rows and hashes under the release window; these baseline numbers
+never authorize selecting all future pending events.
+
+Preview requires `--tenant`, `--user`, `--sessions` (explicit comma-separated IDs),
+`--failures`, `--svc-ids`, `--svc-cutoff` and `--authorization`. The active administrator
+must belong to tenant slug `8west`. It returns a SELECT-only manifest plus its canonical
+`manifest_sha256`. Save only the `manifest` object to a protected JSON file. The hash
+covers canonical JSON (recursive sorted object keys), not whitespace of that file.
+Preview never contacts Safeharbor or sends a retained request.
+
+Apply additionally requires `--manifest`, `--manifest-sha256`, `--receipt`,
+`--receipt-sha256` (SHA-256 of the exact receipt file bytes) and
+`--confirm="RESET EXACT WESTY HANDOFFS"`. Identity and authorization options must match
+the manifest. Keep these files outside web roots and retain their reviewed hashes.
+The receipt is an operator-issued **completed deletion receipt**, not a simulated signed
+absence response. `schema=westy-ticket-reset-safeharbor-v1` requires event, scope
+`safeharbor_ticket_delete`, stage `ticket_delete_verified_intake_held`, tenant ID/slug,
+actual `actor_user_id` and owner/admin `actor_role`, canonical `authorization_ref`,
+`scope_choice_ref`, actual stock 32-hex run key and `captured_at_utc`. It requires
+`completed`, `stock_delete_done` and `protected_invariants_match` true, zero unresolved
+execution outcomes, matching immutable audit/run/actor proof and Safeharbor intake held.
+Neither restored intake nor a completed Milepost reset is a prerequisite for this receipt.
+Source/runtime commit identities and the full 15 retained workflow mappings are mandatory.
+Protected-invariant, preflight, final-baseline, workflow-map, Milepost pre-reset inventory,
+quiescence, recovery and scoped POST references each use `{path,sha256}`. The two window
+lock/writer-hold references use the same exact shape. These bind artifact file bytes;
+the validator does not read referenced files. The lead independently reviews that evidence.
+Pre-reset references contain no Safeharbor receipt hash, avoiding a circular prerequisite.
+
+Deleted/retained arrays must be ascending unique integers with counts 2,929 and 18.
+The validator pins their compact JSON hashes respectively to
+`ff47076a38d14d92dc0e209a82f91079c4aec420d128a2b2126c80b4cc04b492` and
+`ababa2791bf29aeb0c2bfb9c79030dadde95df4748da0807827b7e6a6e90b09e`.
+The retained set is 141, 433, 434, 614, 618, 768, 769, 781, 787, 788, 796, 800, 802,
+811, 812, 814, 819, 821. Each selected workflow matches exactly one `old_six` entry:
+`session_id`, `workflow_key`, `original_event_key`, `pending_sha256_mp_attested`,
+`old_ticket_id` in the deleted set, and zero `workflow_rows_after`,
+`original_receipt_rows_after`, `old_ticket_rows_after`. The entry carries its actual
+`evidence_kind` and `captured_at_utc`. These are owner-attested post-deletion database
+facts. A generic HTTP 409 is not absence.
+
+Under existing queue/session named locks and the active-tenant transaction, apply rechecks
+current administrator, exact manifest, terminal sessions and queue history. Probes, repair
+attempts, approvals or execution leases on a selected session require separate review;
+none is deleted to make a workflow eligible. Unrelated UNKNOWN job 4446 is not a reset target.
+Complete original workflow and affected outbox rows are archived as ordered base64 chunks
+through `mp_audit_write`, each below its 512-character limit. A header binds archive,
+manifest, receipt and authorization. The operator reassembles and verifies this archive
+inside the same transaction before removing only the selected active workflow ledger rows.
+Archive bytes are protected audit evidence and are never emitted in operator receipts.
+Session workflow keys, reports, states, timestamps and queue items are untouched. Their
+existing missing-workflow guard prevents old sessions from falling back to legacy execution.
+Saved `?session=` pages and API snapshots use a verified archive projection for reset
+sessions, showing the original error/aborted state with a reset handoff and read-only
+history. Normal live-ledger action responses still reconcile/escalate their ticket;
+the execution lookup never substitutes archived rows for an active workflow.
+Releasing the old unique alert claim allows a new session and workflow for the same alert,
+subject to all ordinary permission, Stop, readiness and command rules.
+
+Provider failures retain payload/UUID/attempt count and receive only `dead_lettered_at`
+and `last_error=operator_ticket_reset`. Selected service events receive only that error
+marker; both dispatcher selection and locked recheck skip it, including with nullable
+original errors. New events beyond the exact selection/cutoff remain normal. No identity
+or customer-sync outbox is touched. Before COMMIT, a successful rollback is reported as
+acknowledged rollback. Once COMMIT has been requested, a lost acknowledgement is **unknown**,
+even if a later connection shows that the database committed. The CLI uses exit 2 for
+unknown and exit 3 if commit was acknowledged but output failed. Keep intake held and
+reconcile the exact same manifest and receipt on a fresh connection; never generate a
+replacement manifest or replay retained requests to resolve uncertainty. A known committed
+result remains truthful if lock release fails: `lock_release_confirmed=false` requires
+release-owner cleanup before restoring intake. Exact reconciliation verifies the archive
+and current selected state and returns already applied without duplicating evidence.
+
+Use the existing accepted recovery material; no new PRE dump is requested. Keep intake and
+old producers quiesced across Safeharbor deletion and Milepost apply, take scoped POST
+receipts, then restore prior approved operation. Code rollback must retain the service
+marker exclusions or keep service dispatch quiesced: older source does not recognize that
+marker. Never restore active old workflow claims automatically or replay archived requests.
