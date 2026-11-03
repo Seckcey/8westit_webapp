@@ -16,13 +16,19 @@ release log: do not add dated release entries. Git history keeps every earlier v
 
 ## Current features
 
-### Historical Westy ticket reset — source candidate, production pending
+### Historical Westy ticket reset — applied; preserved history verified
 
-A preview-first administrator operator archives and releases exact stale alert workflow
-claims while retaining diagnostic/queue history and suppressing exact old ticket-producing
-outbox retries. Existing permissions remain, with a new session and workflow allowed for
-the same eligible alert. Protected publication, the owner's Safeharbor deletion receipt,
-actual reset and fresh-case acceptance remain pending. See the
+The administrator reset is applied. Safeharbor deleted the exact 2,929 approved tickets
+and retained 18 protected history parents. Milepost archived and released six exhausted
+original claims, preserved the other 16 workflow records and original session/command
+history, and retired two failure events plus 189 service events without changing their
+payloads, attempts or delivery results. The same eligible alert can receive a new session
+and workflow under ordinary permissions and policy.
+
+Original schedules are restored. Signed-in saved sessions retain their original state and
+show the historical reset label. Natural minute ticks run without tenant failure and have
+admitted a fresh automatic queue. A completed real repair and customer acceptance are
+separate evidence. See the
 [operator contract](WESTY_ALERT_QUEUE.md#exact-historical-ticket-reset-operator).
 
 ### Native agent compiler security — published; runtime readability verified

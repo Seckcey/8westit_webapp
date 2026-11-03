@@ -60,17 +60,43 @@ Automated browser tests use Playwright. The coordinator independently reviewed t
 ## Exact historical ticket reset operator
 
 `portal/cron/westy_reset_handoffs.php` is a CLI-only, preview-first operator for the
-owner-authorized `WESTY-TICKET-RESET-20261102` reset. It is not scheduled. Production
-execution belongs to the Milepost release lead and Safeharbor owner after protected
-publication, final inventory and quiescence. Source availability is not proof of application.
+owner-authorized `WESTY-TICKET-RESET-20261102` reset. It is not scheduled. The release lead
+and Safeharbor owner applied this exact reset after source publication, final inventory,
+quiescence and the owner's final permanent-delete confirmation. Source availability alone
+is never proof of application.
 
 The verified baseline contains six eligible exhausted original claims (sessions 19–24),
 two old unattempted provider failures and 189 pending service events (IDs 3759–3947).
 The other 16 workflow ledger rows, including already-retired session 4 and 15 legitimate
-historical ticket links, remain. Safeharbor deletes 2,929 eligible tickets and retains
-18 history parents; all time, billing, diagnostic, command and audit history remains.
-Refresh the exact rows and hashes under the release window; these baseline numbers
-never authorize selecting all future pending events.
+historical ticket links, remain. Safeharbor deleted the 2,929 approved tickets and retained
+18 history parents. Scoped before/after fingerprints verified all 50 protected tables,
+the retained parents, their 72 messages and their attachment. Milepost's held POST verified
+all preserved workflows, identities and the selected session, queue, job, probe, repair,
+approval and execution history, including UNKNOWN job 4446 and its related records.
+Refresh the exact rows and hashes for any later operation; these baseline numbers never
+authorize selecting all future pending events.
+
+Applied source is `92119851dcff93c778e1c04ae8289d3826a97e7c` (PR #768). The acknowledged
+commit released exactly six claims and retired exactly two failure events and 189 service
+events. Canonical manifest SHA-256 is
+`c26602b4ac92ec8371c9d76e61e45f9402b6ff86ffc743533d74415b99ea98f2`;
+verified audit archive SHA-256 is
+`0af168ee171a4332dc814ff40214fab19a1c4e09dcba5cbecb35bbb265f2ba97`.
+The actual completed Safeharbor receipt has byte SHA-256
+`b566bc082202d14299dfd3bee4eacfdd60736807cce3d6a062b1e22f74b495e4`.
+All original schedules, service states and lock-file identities were restored. After normal
+minute ticks resumed, the 189 retired service rows still had zero attempts, no delivery
+claim and unchanged payloads; the two retired failure rows were unchanged. Signed-in
+sessions 19 and 20 retained their original states with the reset-history label and no session
+Abort control after the snapshot loaded. Fresh automatic queue admission was observed without forcing a job;
+a completed repair or customer outcome was not established by this reset.
+
+The scoped Safeharbor POST also recorded temporary `ticket_presence` rows changing from
+8 to 5, consistent with the stock ticket-delete cascade. Live foreign-key metadata and
+runtime source hashes qualified that explanation. Individual removed presence keys were
+not captured in the baseline and were not reconstructed. The 11 canonical receipt effects
+remain separate from that documented transient metadata effect. Browser observation
+times and database audit times retain their distinct clock bases; no offset was invented.
 
 Preview requires `--tenant`, `--user`, `--sessions` (explicit comma-separated IDs),
 `--failures`, `--svc-ids`, `--svc-cutoff` and `--authorization`. The active administrator
