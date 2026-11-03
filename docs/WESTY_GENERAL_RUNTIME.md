@@ -111,6 +111,15 @@ chat window or screen-control toggle. Interactive operations remain on the signe
 desktop, with target/session validation, Stop, user takeover and locked-desktop
 handling. UAC, passwords, MFA and the secure desktop remain human controls.
 
+Agent HTTP requests begin independently of the workflow cron process. The staff
+SYSTEM branch initializes the diagnostic authority helpers before checking the
+queue sponsor and execution approval; an idle poll cannot qualify a queued poll.
+A claim reserves the existing action but does not record execution delivery. Start
+rechecks current authority and records delivery once; progress settles the original
+job and identical final receipts are idempotent. A lost claim is never replayed.
+Stop, expired work, revoked staff authority and human ticket ownership still prevent
+an old action from being dispatched.
+
 The executor is not a browser or desktop automation API. Westy's existing
 UIAutomation, screenshots and SendInput participant must provide actual browser
 navigation, window discovery/selection, click, type, scroll and native-app control.
