@@ -955,13 +955,22 @@ try{
 
 // A finished native UNKNOWN is not completion and must keep its device fence,
 // but after its recorded lease ends it can be handed to the same case's human.
-$makeUnknownQueue=static function()use($p):array{
+$makeUnknownQueue=static function(bool $parkedFirst=false)use($p):array{
     unset($GLOBALS['continuation_receiver'],$GLOBALS['queue_handoff_receiver'],$GLOBALS['queue_provider_reply']);
     $p->exec('DELETE FROM endpoint_shell_actions');$p->exec('DELETE FROM westy_automatic_queue_origins');$p->exec('DELETE FROM westy_automatic_intake');
     queue_reset();$policy=westy_policy_read($p);westy_policy_save($p,1,$policy['revision'],westy_policy_defaults());
     $GLOBALS['CONFIG']['westy_workflow']['enabled']=true;$GLOBALS['CONFIG']['ai']['enabled']=true;
-    $q=westy_queue_start($p,1,[100,1],westy_workflow_uuid());westy_queue_tick($p);
-    $item=queue_item($q);$sid=(int)$item['session_id'];
+    $q=westy_queue_start($p,1,$parkedFirst?[1,100]:[100,1],westy_workflow_uuid());westy_queue_tick($p);
+    $parked=null;
+    if($parkedFirst){
+        $parked=queue_item($q);
+        check(westy_workflow_can_work($p,(int)$parked['session_id']),'Stop fixture first owns the different-agent parked case');
+        queue_probe($q,'Write-Output "Synthetic sibling awaiting review"');westy_queue_tick($p);
+        check(westy_queue_get($p,$q['id'])['active_item_id']===null&&queue_item($q)['status']==='active','Stop fixture uses normal approval parking before the next device');
+        westy_queue_tick($p);
+    }
+    $active=westy_queue_get($p,$q['id'])['active_item_id'];
+    $item=tenant_query($p,'SELECT * FROM westy_alert_queue_items WHERE tenant_id=? AND id=?',[1,$active])->fetch();$sid=(int)$item['session_id'];
     check(westy_workflow_can_work($p,$sid),'UNKNOWN fixture obtains the original case through real v1 delivery');
     $script=westy_workflow_checks()['storage'];
     $probe=westy_diag_probe_add($p,$sid,1,'Synthetic original check','Synthetic original evidence',$script,'read_only','auto');
@@ -969,16 +978,18 @@ $makeUnknownQueue=static function()use($p):array{
     $job=mp_job_insert($p,3,1,'powershell',$script,['execution'=>['kind'=>'westy','subject_id'=>(int)$probe['id'],'session_id'=>$sid]]);
     westy_diag_probe_attach_job($p,(int)$probe['id'],$job);$p->commit();
     $action=bin2hex(random_bytes(16));$generation=$p->query('SELECT generation FROM repair_executions WHERE job_id='.$job)->fetchColumn();
+    $meta=['version'=>2,'runtime'=>ENDPOINT_TERMINAL_RUNTIME,'execution_context'=>'system','tty'=>false,'fingerprint'=>hash('sha256','synthetic-native:'.$action),
+        'review'=>['decision'=>'ordinary','reason'=>'Synthetic independently reviewed check','phase'=>'ready','review_available'=>true,'review_sha256'=>str_repeat('d',64)],'authority_kind'=>'staff'];
     $p->prepare('UPDATE repair_executions SET owner_token=? WHERE job_id=?')->execute(['native:'.substr(bin2hex(random_bytes(29)),0,57),$job]);
     $p->prepare("INSERT INTO endpoint_shell_actions(action_id,tenant_id,client_id,agent_id,session_id,subject,actor_scope_json,
         conversation_id,run_id,origin_channel,request_key,request_hash,script_sha256,mode,effect,state,created_at,expires_at,claimed_at,
         job_id,execution_generation,staff_session_id,staff_user_id,terminal_json)
         VALUES(?,1,1,3,?,'synthetic','{}',?,?,'alert',?,?,?,'script','Synthetic original check','claimed',UTC_TIMESTAMP(),UTC_TIMESTAMP()+INTERVAL 3 MINUTE,UTC_TIMESTAMP(),?,?,?,1,?)")
-        ->execute([$action,bin2hex(random_bytes(16)),bin2hex(random_bytes(16)),bin2hex(random_bytes(16)),substr(hash('sha256','staff-probe:'.$probe['id']),0,32),hash('sha256',$job.':'.$generation.':'.hash('sha256',$script)),hash('sha256',$script),$job,$generation,$sid,'{"version":2}']);
+        ->execute([$action,bin2hex(random_bytes(16)),bin2hex(random_bytes(16)),bin2hex(random_bytes(16)),substr(hash('sha256','staff-probe:'.$probe['id']),0,32),hash('sha256',$job.':'.$generation.':'.hash('sha256',$script)),hash('sha256',$script),$job,$generation,$sid,json_encode($meta,JSON_THROW_ON_ERROR)]);
     $p->beginTransaction();check(repair_execution_claim($p,$job,3,null,$action),'UNKNOWN fixture uses the actual native-bound execution claim');$p->commit();
     $p->prepare("UPDATE jobs SET status='expired',picked_at=UTC_TIMESTAMP(),finished_at=UTC_TIMESTAMP() WHERE id=?")->execute([$job]);
     $p->prepare("UPDATE endpoint_shell_actions SET state='unknown',started_at=UTC_TIMESTAMP(),terminal_dispatched_at=UTC_TIMESTAMP(),finished_at=UTC_TIMESTAMP(),expires_at=UTC_TIMESTAMP()-INTERVAL 1 MINUTE WHERE action_id=?")->execute([$action]);
-    return [$q,$item,$job,$action];
+    return [$q,$item,$job,$action,$parked];
 };
 $unknownReceiver=static function(array $item,array &$server)use($p):void{
     $w=westy_workflow_for_session($p,(int)$item['session_id']);
@@ -1049,7 +1060,7 @@ try{
     check(array_column($nextItems,'status')===['deferred','active']&&$nextItems[0]['reason']==='device_busy'
         &&$unknownRows($job,$action)===$before,'a later batch also advances to another agent while the uncertain device stays fenced with unchanged history');
 
-    foreach(['job_running','job_unfinished','native_claimed','native_running','native_unfinished','native_lease','result','progress','progress_schema','output','generation','owner','request_key','staff_user','staff_session','missing_native','missing_execution'] as $bad){
+    foreach(['job_running','job_unfinished','native_claimed','native_running','native_unfinished','native_lease','result','progress','progress_schema','generation','owner','request_key','staff_user','staff_session','missing_native','missing_execution'] as $bad){
         [$q,$item,$job,$action]=$makeUnknownQueue();$server=[];$unknownReceiver($item,$server);
         $p->exec('UPDATE repair_executions SET expires_at=UTC_TIMESTAMP()-INTERVAL 1 MINUTE WHERE job_id='.$job);
         if($bad==='job_running')$p->exec("UPDATE jobs SET status='running' WHERE id=".$job);
@@ -1060,7 +1071,6 @@ try{
         if($bad==='result')$p->prepare("UPDATE endpoint_shell_actions SET result_json='{}',result_hash=? WHERE action_id=?")->execute([str_repeat('b',64),$action]);
         if($bad==='progress')$p->prepare("UPDATE endpoint_shell_actions SET terminal_progress_json='{}' WHERE action_id=?")->execute([$action]);
         if($bad==='progress_schema')$p->exec('ALTER TABLE endpoint_shell_actions DROP COLUMN terminal_progress_json');
-        if($bad==='output')$p->prepare("UPDATE jobs SET output='Synthetic partial result' WHERE id=?")->execute([$job]);
         if($bad==='generation')$p->prepare('UPDATE endpoint_shell_actions SET execution_generation=execution_generation+1 WHERE action_id=?')->execute([$action]);
         if($bad==='owner')$p->prepare('UPDATE repair_executions SET owner_token=? WHERE job_id=?')->execute([str_repeat('c',64),$job]);
         if($bad==='request_key')$p->prepare('UPDATE endpoint_shell_actions SET request_key=? WHERE action_id=?')->execute([bin2hex(random_bytes(16)),$action]);
@@ -1178,6 +1188,140 @@ try{
         check(queue_item($q)['status']==='active'&&$w['pending_payload']!==null&&(int)$w['ticket_id']===10&&$server['accepted']===0
             &&$unknownRows($job,$action)===$before,'invalid '.$bad.' status receipt cannot confirm UNKNOWN handoff or retarget its case');
     }
+    // Stop still visits already-active parked siblings while this item remains held.
+    $stopCases=[];
+    foreach(['live_lease','exhausted_handoff','integration_disabled','missing_binding'] as $blocked){
+        [$q,$item,$job,$action,$parked]=$makeUnknownQueue(true);$server=[];$unknownReceiver($item,$server);
+        if($blocked!=='live_lease')$p->exec('UPDATE repair_executions SET expires_at=UTC_TIMESTAMP()-INTERVAL 1 MINUTE WHERE job_id='.$job);
+        if($blocked==='exhausted_handoff')$p->prepare('UPDATE westy_alert_workflows SET attempts=10 WHERE session_id=?')->execute([$item['session_id']]);
+        if($blocked==='integration_disabled')$GLOBALS['CONFIG']['westy_workflow']['enabled']=false;
+        if($blocked==='missing_binding')$p->exec('DELETE FROM repair_executions WHERE job_id='.$job);
+        $before=$unknownRows($job,$action);westy_queue_control($p,$q['id'],1,'admin','stop');
+        westy_queue_tick($p);westy_queue_tick($p);westy_queue_tick($p);
+        $sibling=westy_queue_item_for_session($p,(int)$parked['session_id']);
+        $stopCases[$blocked]=$sibling['status'];
+        echo 'UNKNOWN_STOP_REVIEW '.json_encode(['blocked'=>$blocked,'sibling_status'=>$sibling['status']])."\n";
+        check($unknownRows($job,$action)===$before&&westy_queue_get($p,$q['id'])['status']==='stopping'
+            &&westy_queue_active($p)!==null&&(int)$p->query('SELECT COUNT(*) FROM jobs')->fetchColumn()===1,
+            $blocked.' Stop preserves original uncertainty and the tenant reservation without sending another command');
+    }
+    check(count(array_filter($stopCases,static fn($state)=>$state==='needs_human'))===count($stopCases),
+        'Stop still cancels and hands back other parked active devices while the UNKNOWN item remains held');
+
+    // Real terminal persistence, including late running progress and final UNKNOWN.
+    $persistUnknownProgress=static function(int $job,string $action,string $kind)use($p):void{
+        $p->exec("UPDATE jobs SET status='running',finished_at=NULL WHERE id=".$job);
+        $p->prepare("UPDATE endpoint_shell_actions SET state='running',finished_at=NULL WHERE action_id=?")->execute([$action]);
+        mp_active_tenant_write($p,1,static function()use($p,$action,$kind):void{
+            $native=tenant_query($p,'SELECT * FROM endpoint_shell_actions WHERE tenant_id=? AND action_id=? FOR UPDATE',[1,$action])->fetch();
+            $meta=endpoint_terminal_metadata($native);
+            $progress=['action_id'=>$action,'fingerprint'=>$meta['fingerprint'],'state'=>str_contains($kind,'final')?'unknown':'running',
+                'sequence'=>1,'input_sequence'=>0,'exit_code'=>null,'stdout'=>'Synthetic partial native output','stderr'=>'Synthetic uncertainty',
+                'duration_ms'=>250,'truncated'=>false];
+            check(endpoint_terminal_exchange($p,$native,$progress)['state']==='unknown','canonical '.$kind.' persistence records a finished UNKNOWN without a fabricated exit');
+        });
+        if(str_contains($kind,'retained')){
+            $p->prepare("UPDATE jobs SET output='Synthetic retained partial job output' WHERE id=?")->execute([$job]);
+            $probe=(int)$p->query('SELECT id FROM westy_diag_probes WHERE job_id='.$job)->fetchColumn();
+            westy_diag_probe_store_result($p,$probe,'[job status: expired, exit code: unknown] Synthetic retained partial evidence');
+        }
+        if(str_contains($kind,'pruned')){
+            $p->prepare('UPDATE endpoint_shell_actions SET finished_at=UTC_TIMESTAMP()-INTERVAL 2 DAY WHERE action_id=?')->execute([$action]);
+            endpoint_shell_prune($p,1,50);
+        }
+        if(str_contains($kind,'_error_marker'))$p->exec("UPDATE jobs SET status='error' WHERE id=".$job);
+        if(str_contains($kind,'_done_marker'))$p->exec("UPDATE jobs SET status='done' WHERE id=".$job);
+    };
+    $progressCases=[];
+    foreach(['partial','final_unknown','partial_retained','partial_pruned','final_unknown_pruned','final_unknown_error_marker','final_unknown_done_marker'] as $kind){
+        [$q,$item,$job,$action]=$makeUnknownQueue();$server=[];$unknownReceiver($item,$server);
+        $p->exec('UPDATE repair_executions SET expires_at=UTC_TIMESTAMP()-INTERVAL 1 MINUTE WHERE job_id='.$job);
+        $persistUnknownProgress($job,$action,$kind);$before=$unknownRows($job,$action);
+        westy_queue_tick($p);westy_queue_tick($p);
+        $progressCases[$kind]=['item'=>queue_item($q)['status'],'next_active'=>(int)$p->query("SELECT COUNT(*) FROM westy_diag_sessions WHERE agent_id=1 AND status='active'")->fetchColumn()];
+        echo 'UNKNOWN_PROGRESS_REVIEW '.json_encode(['kind'=>$kind]+$progressCases[$kind])."\n";
+        check($unknownRows($job,$action)===$before&&$before[0]['exit_code']===null&&$before[2]['state']==='unknown',
+            $kind.' handoff preserves every original partial/result/job/probe/lease byte and keeps the outcome unknown');
+        check(denied(static fn()=>mp_active_tenant_write($p,1,static fn()=>repair_execution_assert_idle($p,3,false))),
+            $kind.' retains the actual automatic per-device execution fence');
+    }
+    check(count(array_filter($progressCases,static fn($case)=>$case['item']==='needs_human'&&$case['next_active']===1))===count($progressCases),
+        'valid partial and final UNKNOWN history no longer retains the whole-tenant queue reservation');
+
+    foreach(['frame_action','frame_fingerprint','frame_exit','frame_digest','result_digest','result_shape','metadata','repair_lease','native_lease','native_running','job_running'] as $bad){
+        [$q,$item,$job,$action]=$makeUnknownQueue();$server=[];$unknownReceiver($item,$server);
+        $p->exec('UPDATE repair_executions SET expires_at=UTC_TIMESTAMP()-INTERVAL 1 MINUTE WHERE job_id='.$job);
+        $persistUnknownProgress($job,$action,'final_unknown');
+        $native=$unknownRows($job,$action)[2];$progress=json_decode($native['terminal_progress_json'],true);
+        if($bad==='frame_action')$progress['action_id']=bin2hex(random_bytes(16));
+        if($bad==='frame_fingerprint')$progress['fingerprint']=str_repeat('e',64);
+        if($bad==='frame_exit')$progress['exit_code']=0;
+        if($bad==='frame_digest')$progress['stdout']='Changed original frame';
+        if(str_starts_with($bad,'frame_'))$p->prepare('UPDATE endpoint_shell_actions SET terminal_progress_json=? WHERE action_id=?')->execute([json_encode($progress),$action]);
+        if($bad==='result_digest')$p->prepare('UPDATE endpoint_shell_actions SET result_hash=? WHERE action_id=?')->execute([str_repeat('f',64),$action]);
+        if($bad==='result_shape')$p->prepare("UPDATE endpoint_shell_actions SET result_json=JSON_SET(result_json,'$.exit_code',0) WHERE action_id=?")->execute([$action]);
+        if($bad==='metadata')$p->prepare("UPDATE endpoint_shell_actions SET terminal_json=JSON_SET(terminal_json,'$.authority_kind','customer') WHERE action_id=?")->execute([$action]);
+        if($bad==='repair_lease')$p->exec('UPDATE repair_executions SET expires_at=UTC_TIMESTAMP()+INTERVAL 1 MINUTE WHERE job_id='.$job);
+        if($bad==='native_lease')$p->prepare('UPDATE endpoint_shell_actions SET expires_at=UTC_TIMESTAMP()+INTERVAL 1 MINUTE WHERE action_id=?')->execute([$action]);
+        if($bad==='native_running')$p->prepare("UPDATE endpoint_shell_actions SET state='running',finished_at=NULL WHERE action_id=?")->execute([$action]);
+        if($bad==='job_running')$p->exec("UPDATE jobs SET status='running' WHERE id=".$job);
+        $before=$unknownRows($job,$action);westy_queue_tick($p);
+        check(queue_item($q)['status']==='active'&&$server['accepted']===0&&$unknownRows($job,$action)===$before,
+            $bad.' cannot turn partial/final UNKNOWN evidence into handoff authority or alter original records');
+    }
+
+    // Review regression: an authoritative closed case is not a recovered job.
+    // Collect both paths before asserting so unchanged-source evidence covers both.
+    $resolvedCases=[];
+    foreach(['before_status','after_accepted_finalization_failure'] as $phase){
+        [$q,$item,$job,$action]=$makeUnknownQueue();$server=[];$unknownReceiver($item,$server);
+        $p->exec('UPDATE repair_executions SET expires_at=UTC_TIMESTAMP()-INTERVAL 1 MINUTE WHERE job_id='.$job);$before=$unknownRows($job,$action);
+        if($phase==='after_accepted_finalization_failure'){
+            $p->exec("CREATE TRIGGER resolved_fail_finish BEFORE UPDATE ON westy_alert_queue_items FOR EACH ROW BEGIN IF NEW.status='needs_human' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='synthetic resolved finalization failure'; END IF; END");
+            try{westy_queue_tick($p);}finally{$p->exec('DROP TRIGGER resolved_fail_finish');}
+            check(queue_item($q)['status']==='draining'&&$server['accepted']===1,'resolved review fixture preserves a confirmed handoff with failed local finalization');
+        }
+        $server['state']='resolved';$server['version']++;
+        $acceptedBefore=$server['accepted'];westy_queue_tick($p);westy_queue_tick($p);
+        $current=westy_workflow_for_session($p,(int)$item['session_id']);
+        $resolvedCases[$phase]=['item'=>queue_item($q)['status'],'workflow_state'=>$current['remote_state'],
+            'next_active'=>(int)$p->query("SELECT COUNT(*) FROM westy_diag_sessions WHERE agent_id=1 AND status='active'")->fetchColumn()];
+        echo 'RESOLVED_REVIEW '.json_encode(['phase'=>$phase]+$resolvedCases[$phase])."\n";
+        check($current['remote_state']==='resolved'&&$server['state']==='resolved'&&$server['accepted']===$acceptedBefore&&$unknownRows($job,$action)===$before,
+            $phase.' observes the same resolved case without remote mutation, success inference or execution-history changes');
+        if($resolvedCases[$phase]['item']==='needs_human'){
+            $s=westy_diag_session_get($p,1,(int)$item['session_id']);
+            check($s['status']==='error'&&$s['report']===null&&queue_item($q)['reason']==='execution_unknown',
+                $phase.' closes only the local UNKNOWN investigation for review, never as a successful repair');
+            westy_queue_control($p,$q['id'],1,'admin','stop');westy_queue_tick($p);westy_queue_tick($p);
+            $p->exec("INSERT INTO alerts(id,agent_id,rule_key,metric_key,instance,severity,status,opened_at,message) VALUES(104,1,'cpu','cpu','','warning','open',UTC_TIMESTAMP(),'Synthetic after resolved case')");
+            $next=westy_queue_start($p,1,[103,104],westy_workflow_uuid());westy_queue_tick($p);westy_queue_tick($p);
+            $items=westy_queue_snapshot($p,westy_queue_get($p,$next['id']))['items'];
+            check(array_column($items,'status')===['deferred','active']&&$items[0]['reason']==='device_busy'&&$unknownRows($job,$action)===$before,
+                $phase.' permits a later batch on another device and preserves the original uncertain-device fence');
+        }
+    }
+    check(count(array_filter($resolvedCases,static fn($case)=>$case['item']==='needs_human'&&$case['next_active']===1))===2,
+        'both authoritative resolved-case paths release only the tenant scheduling slot and advance another agent');
+
+    foreach(['live_lease','wrong_ticket'] as $bad){
+        [$q,$item,$job,$action]=$makeUnknownQueue();$server=[];$unknownReceiver($item,$server);$server['state']='resolved';$server['version']=2;
+        if($bad==='wrong_ticket'){
+            $p->exec('UPDATE repair_executions SET expires_at=UTC_TIMESTAMP()-INTERVAL 1 MINUTE WHERE job_id='.$job);
+            $server['reply_override']=['ticket_id'=>999,'ticket_url'=>'https://safeharbor.8westit.com/ticket.php?id=999'];
+        }
+        $before=$unknownRows($job,$action);westy_queue_tick($p);
+        check(queue_item($q)['status']==='active'&&$server['accepted']===0&&(int)$p->query('SELECT COUNT(*) FROM westy_diag_sessions')->fetchColumn()===1
+            &&$unknownRows($job,$action)===$before,'resolved status cannot bypass '.$bad.' or rewrite the original execution');
+    }
+    [$q,$item,$job,$action]=$makeUnknownQueue();$server=[];$unknownReceiver($item,$server);$server['lose_escalate']=true;
+    $p->exec('UPDATE repair_executions SET expires_at=UTC_TIMESTAMP()-INTERVAL 1 MINUTE WHERE job_id='.$job);$before=$unknownRows($job,$action);
+    westy_queue_tick($p);$pending=westy_workflow_for_session($p,(int)$item['session_id'])['pending_payload'];
+    $server['state']='resolved';$server['version']=3;$server['lose_escalate']=false;
+    $p->prepare('UPDATE westy_alert_workflows SET next_attempt_at=NULL WHERE session_id=?')->execute([$item['session_id']]);westy_queue_tick($p);
+    check(queue_item($q)['status']==='needs_human'&&$server['state']==='resolved'&&$server['version']===3&&$server['accepted']===1
+        &&end($server['bodies'])===$pending&&$unknownRows($job,$action)===$before,
+        'later human resolution preserves the frozen lost escalation and reconciles its original receipt without reopening the case');
 }finally{unset($GLOBALS['queue_handoff_receiver']);diag_unlock($p,$unknownLock);}
 
 echo "$pass queue and migration checks passed\n";

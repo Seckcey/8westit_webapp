@@ -466,6 +466,33 @@ function westy_queue_unsettled(PDO $pdo, array $item, bool $cancelUnsent = false
     });
 }
 
+/** Validate retained UNKNOWN evidence without changing or replaying a native result. */
+function westy_queue_unknown_evidence(array $native): bool
+{
+    require_once __DIR__.'/endpoint_terminal.php';
+    try{
+        $meta=endpoint_terminal_metadata($native);
+        if($meta['authority_kind']!=='staff')return false;
+        if($native['terminal_progress_json']===null)
+            return $native['result_json']===null&&$native['result_hash']===null&&!isset($meta['progress_sha256']);
+        $progress=endpoint_terminal_progress(json_decode($native['terminal_progress_json'],true,16,JSON_THROW_ON_ERROR));
+        if($progress['action_id']!==$native['action_id']||!hash_equals($meta['fingerprint'],$progress['fingerprint'])
+            ||$progress['exit_code']!==null||!in_array($progress['state'],['running','unknown'],true))return false;
+        $hash=hash('sha256',json_encode($progress,JSON_THROW_ON_ERROR));
+        $recorded=$meta['progress_sha256']??$hash;
+        $pruned=($meta['content_expired']??false)===true;
+        // Normal retention removes output, preserving the original frame digest.
+        // Its absence is never treated as an empty result or a completed process.
+        if($pruned?($progress['stdout']!==''||$progress['stderr']!==''):!hash_equals($recorded,$hash))return false;
+        if($progress['state']==='running')return $native['result_hash']===null&&$native['result_json']===null;
+        if(!is_string($native['result_hash'])||!hash_equals($recorded,$native['result_hash']))return false;
+        if($native['result_json']===null)return $pruned;
+        $result=json_decode($native['result_json'],true,16,JSON_THROW_ON_ERROR);
+        $expected=array_intersect_key($progress,array_flip(['state','stdout','stderr','exit_code','duration_ms','truncated']));
+        return is_array($result)&&endpoint_terminal_keys($result,array_keys($expected))&&array_replace($expected,$result)===$expected;
+    }catch(JsonException|InvalidArgumentException|DesktopRefused){return false;}
+}
+
 /** Read-only disposition evidence, never execution release evidence. Caller owns tenant/device locks. */
 function westy_queue_unknown_jobs(PDO $pdo,array $item): ?array
 {
@@ -496,14 +523,14 @@ function westy_queue_unknown_jobs(PDO $pdo,array $item): ?array
         if($r['expires_at']>$now)return null;
         if((int)$r['session_id']!==$sid)continue; // Old history on this device keeps its own fence.
         if((int)$r['job_agent']!==$aid||(int)$r['client_id']!==(int)$item['client_id']||$r['customer_id']!==$item['customer_id']
-            ||$r['owner_kind']!=='westy'||$r['status']!=='expired'||$r['exit_code']!==null
+            ||$r['owner_kind']!=='westy'||!westy_diag_terminal_status($r['status'])||$r['exit_code']!==null
             ||$r['delivered_at']===null||$r['refused_at']!==null||$r['picked_at']===null||$r['finished_at']===null
-            ||$r['finished_at']>$now||($r['output']!==null&&$r['output']!=='')
+            ||$r['finished_at']>$now
             ||!hash_equals($r['script_sha256'],hash('sha256',$r['payload'])))return null;
         $probe=$pdo->prepare('SELECT * FROM westy_diag_probes WHERE session_id=? AND job_id=? FOR UPDATE');$probe->execute([$sid,$r['job_id']]);
         $probes=$probe->fetchAll(PDO::FETCH_ASSOC);
         if(count($probes)!==1||(int)$probes[0]['id']!==(int)$r['subject_id']
-            ||!in_array($probes[0]['decision'],['auto','approved'],true)||$probes[0]['result_excerpt']!==null
+            ||!in_array($probes[0]['decision'],['auto','approved'],true)
             ||!hash_equals($r['script_sha256'],$probes[0]['script_sha256']))return null;
         $native=tenant_query($pdo,'SELECT * FROM endpoint_shell_actions WHERE tenant_id=? AND job_id=? FOR UPDATE',[$tid,$r['job_id']])->fetchAll(PDO::FETCH_ASSOC);
         if(count($native)!==1)return null;
@@ -517,8 +544,7 @@ function westy_queue_unknown_jobs(PDO $pdo,array $item): ?array
             ||$n['origin_channel']!=='alert'||!hash_equals($r['script_sha256'],$n['script_sha256'])
             ||!array_key_exists('terminal_progress_json',$n)||!array_key_exists('terminal_dispatched_at',$n)
             ||$n['state']!=='unknown'||$n['claimed_at']===null||$n['started_at']===null||$n['terminal_dispatched_at']===null
-            ||$n['finished_at']===null||$n['finished_at']>$now||$n['expires_at']>$now
-            ||$n['result_json']!==null||$n['result_hash']!==null||$n['terminal_progress_json']!==null)return null;
+            ||$n['finished_at']===null||$n['finished_at']>$now||$n['expires_at']>$now||!westy_queue_unknown_evidence($n))return null;
         $unknown[]=(int)$r['job_id'];
         $covered[]=(int)$r['job_id'];
     }
@@ -572,28 +598,28 @@ function westy_queue_unknown_handoff(PDO $pdo,array $item): bool
             ||(int)$current['remote_version']!==(int)$w['remote_version']||$current['pending_payload']!==null)return false;
         $jobs=westy_queue_unknown_jobs($pdo,$i);if($jobs===null)return false;
         if($i['reason']!=='execution_unknown'){
-            if(!$jobs||!in_array($current['remote_state'],['working','needs_human','human_owned'],true))return false;
+            if(!$jobs||!in_array($current['remote_state'],['working','needs_human','human_owned','resolved'],true))return false;
             westy_diag_session_close($pdo,$tid,$sid,$q['status']==='stopping'?'aborted':'error',null);
             tenant_query($pdo,"UPDATE westy_alert_queue_items SET status='draining',reason='execution_unknown' WHERE tenant_id=? AND id=?",[$tid,$i['id']]);
             mp_audit_write($pdo,$tid,null,(int)$i['agent_id'],'westy_queue_unknown',
                 'queue='.$q['id'].' item='.$i['id'].' workflow='.$w['id'].' session='.$sid.' jobs='.implode(',',$jobs),'',true);
             if($current['remote_state']==='working'){
                 westy_workflow_enqueue($pdo,$current,'escalate','At '.gmdate('Y-m-d\TH:i:s\Z').', diagnostic job(s) '.implode(', ',$jobs)
-                    .' were recorded as UNKNOWN by the native runtime, with no confirmed result. No completion or recovery is claimed. Review the original command and native action history before more work on this device; do not replay these commands.');
+                    .' were recorded as UNKNOWN by the native runtime, with no confirmed exit. Partial output and any UNKNOWN result remain in the original history. No completion or recovery is claimed. Review that history before more work on this device; do not replay these commands.');
             }
         }
         return true;
     });
     if(!$ready)return true;
     $w=westy_workflow_deliver($pdo,$sid);
-    if(!$w||$w['pending_payload']!==null||!in_array($w['remote_state'],['needs_human','human_owned'],true))return true;
+    if(!$w||$w['pending_payload']!==null||!in_array($w['remote_state'],['needs_human','human_owned','resolved'],true))return true;
     mp_active_tenant_write($pdo,$tid,static function()use($pdo,$candidate,$w,$sid,$tid):void{
         $q=westy_queue_get($pdo,$candidate['item']['queue_id']);$i=westy_queue_item_for_session($pdo,$sid);
         $current=westy_workflow_for_session($pdo,$sid);
         if(!$q||!$i||(int)$q['active_item_id']!==(int)$i['id']||$i['status']!=='draining'||$i['reason']!=='execution_unknown'
             ||!$current||$current['id']!==$w['id']||(int)$current['ticket_id']!==(int)$w['ticket_id']
             ||(int)$current['remote_version']!==(int)$w['remote_version']||$current['pending_payload']!==null
-            ||!in_array($current['remote_state'],['needs_human','human_owned'],true)||westy_queue_unknown_jobs($pdo,$i)===null)return;
+            ||!in_array($current['remote_state'],['needs_human','human_owned','resolved'],true)||westy_queue_unknown_jobs($pdo,$i)===null)return;
         westy_queue_finish_item($pdo,$i,'needs_human','execution_unknown');
     });
     return true;
@@ -646,6 +672,20 @@ function westy_queue_select_parked(PDO $pdo,array $queue):?array
     });
 }
 
+/** Stop must still visit already-active siblings while an uncertain device stays held. */
+function westy_queue_rotate_draining(PDO $pdo,array $item):void
+{
+    mp_active_tenant_write($pdo,tenant_require(),static function()use($pdo,$item):void{
+        $q=westy_queue_get($pdo,$item['queue_id']);$current=westy_queue_item_for_session($pdo,(int)$item['session_id']);
+        if(!$q||!$current||(int)$q['active_item_id']!==(int)$current['id']||!in_array($current['status'],['active','draining'],true)
+            ||($q['status']!=='stopping'&&$current['status']!=='draining'&&westy_queue_enabled()))return;
+        $next=tenant_query($pdo,"SELECT id FROM westy_alert_queue_items WHERE tenant_id=? AND queue_id=? AND status IN ('active','draining') AND session_id IS NOT NULL AND id<>? ORDER BY position>? DESC,position LIMIT 1 FOR UPDATE",
+            [tenant_require(),$q['id'],$current['id'],$current['position']])->fetchColumn();
+        if($next!==false)tenant_query($pdo,'UPDATE westy_alert_queues SET active_item_id=? WHERE tenant_id=? AND id=? AND active_item_id=?',
+            [$next,tenant_require(),$q['id'],$current['id']]);
+    });
+}
+
 /** One bounded transition per tick. Browser polls are read-only; the existing cron owns progress. */
 function westy_queue_tick(PDO $pdo): void
 {
@@ -658,7 +698,7 @@ function westy_queue_tick(PDO $pdo): void
         $lock=diag_lock($pdo,'session:'.$sid);
         if ($lock===null) return;
         try {
-            if(westy_queue_unknown_handoff($pdo,$item))return;
+            if(westy_queue_unknown_handoff($pdo,$item)){westy_queue_rotate_draining($pdo,$item);return;}
             $stop=$q['status']==='stopping' || $item['status']==='draining' || !westy_queue_enabled();
             if (!$stop) {
                 try {
@@ -674,8 +714,7 @@ function westy_queue_tick(PDO $pdo): void
                 if (westy_queue_unsettled($pdo,$item,true)) {
                     // A stopped unknown job keeps its own fence; it cannot prevent
                     // cancellation/handoff of every other parked device.
-                    $next=tenant_query($pdo,"SELECT id FROM westy_alert_queue_items WHERE tenant_id=? AND queue_id=? AND status IN ('active','draining') AND id<>? ORDER BY position>? DESC,position LIMIT 1",[tenant_require(),$q['id'],$item['id'],$item['position']])->fetchColumn();
-                    if($next!==false)tenant_query($pdo,'UPDATE westy_alert_queues SET active_item_id=? WHERE tenant_id=? AND id=? AND active_item_id=?',[$next,tenant_require(),$q['id'],$item['id']]);
+                    westy_queue_rotate_draining($pdo,$item);
                     return;
                 }
                 westy_diag_session_close($pdo,tenant_require(),$sid,'aborted',null);
