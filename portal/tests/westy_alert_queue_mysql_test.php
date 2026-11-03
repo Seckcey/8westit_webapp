@@ -832,14 +832,21 @@ try{
         $w=$makeContinuation(true);$before=$oldRows($w);$receiver=$makeReceiver($w,$server);
         $oldIntent=westy_continuation_prepare($p,$w['id'],westy_continuation_status($w,$receiver));$savedArchive=$intentRows($oldIntent);
         $server['grant']=array_replace($server['grant'],['grant_key'=>westy_workflow_uuid()]);
-        $server['after_resume']=static function()use($other,$p,$race,&$server):void{
+        $unknownJob=null;$unknownBefore=null;
+        $server['after_resume']=static function()use($other,$p,$race,&$server,&$unknownJob,&$unknownBefore):void{
             if($race==='stop'){$state=westy_intake_state($other);westy_intake_update($other,$state['revision'],$state['after_alert_id'],true,1);}
             if($race==='stop_resume'){$state=westy_intake_state($other);$stopped=westy_intake_update($other,$state['revision'],$state['after_alert_id'],true,1);westy_intake_resume($other,1,$stopped['revision']);}
             if($race==='policy'){$policy=westy_policy_read($other);$caps=$policy['capabilities'];$caps['diagnostics']=false;westy_policy_save($other,1,$policy['revision'],$caps);}
             if($race==='binding')$other->exec('UPDATE agents SET client_id=2 WHERE id=3');
             if($race==='human'){$server['state']='human_owned';$server['version']++;}
             if($race==='active_queue')westy_queue_start($other,1,[103],westy_workflow_uuid());
-            if($race==='unknown_lease')$other->exec("INSERT INTO jobs(agent_id,job_type,payload,status,picked_at) VALUES(3,'powershell','Synthetic unresolved independent work','expired',UTC_TIMESTAMP())");
+            if($race==='unknown_lease'){
+                $unknownJob=mp_job_insert($other,3,1,'powershell','Synthetic unresolved independent work');
+                $other->beginTransaction();check(repair_execution_claim($other,$unknownJob,3),'continuation race acquires a real independent delivered execution lease');$other->commit();
+                $other->exec('UPDATE jobs SET status=\'expired\' WHERE id='.$unknownJob);
+                $unknownBefore=[$other->query('SELECT * FROM jobs WHERE id='.$unknownJob)->fetch(),
+                    $other->query('SELECT * FROM repair_executions WHERE job_id='.$unknownJob)->fetch()];
+            }
         };
         $result=westy_continuation_step($p,$w['id'],$receiver);
         check($result['state']==='stopped'&&(int)$p->query('SELECT COUNT(*) FROM westy_diag_sessions')->fetchColumn()===1,
@@ -848,6 +855,9 @@ try{
         check($server['escalate_calls']===($race==='human'?0:1),$race.' respects actual current owner before exact-v1 handback');
         check($intentRows($oldIntent)===$savedArchive&&count(westy_continuation_records($p,$w['id'],'intent'))===2
             &&$server['resume_calls']===1,$race.' on new grant B preserves old intent A without sending it');
+        if($unknownJob!==null)check([$p->query('SELECT * FROM jobs WHERE id='.$unknownJob)->fetch(),
+            $p->query('SELECT * FROM repair_executions WHERE job_id='.$unknownJob)->fetch()]===$unknownBefore,
+            'continuation refusal preserves the actual independent unknown job and lease byte-identically');
     }
     foreach(['lost_before_accept','lost_after_accept','version_changed'] as $loss){
         $w=$makeContinuation(true);$before=$oldRows($w);$receiver=$makeReceiver($w,$server);$escalations=[];
