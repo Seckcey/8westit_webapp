@@ -1,0 +1,41 @@
+<?php
+/** Explicit administrator reset only. Never schedule or serve this CLI over HTTP. */
+declare(strict_types=1);
+if(PHP_SAPI!=='cli'){http_response_code(404);exit;}
+ini_set('display_errors','0');ini_set('log_errors','0');
+define('MP_BOOTSTRAP_THROW_ON_MISSING_CONFIG',true);
+$pdo=null;$level=ob_get_level();ob_start();
+try{
+    require_once __DIR__.'/../lib/westy_diag_driver.php';
+    $o=getopt('',['tenant:','user:','sessions:','failures:','svc-ids:','svc-cutoff:','authorization:','manifest:','manifest-sha256:','receipt:','receipt-sha256:','confirm:']);
+    $tid=filter_var($o['tenant']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+    $uid=filter_var($o['user']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+    if(!$tid||!$uid)throw new RuntimeException('reset_identity_required');
+    tenant_bind($tid);$pdo=db();
+    $load=static function(string $path):string{
+        if(!is_file($path)||filesize($path)>1048576)throw new RuntimeException('reset_file_invalid');
+        $s=file_get_contents($path);if(!is_string($s))throw new RuntimeException('reset_file_invalid');return $s;
+    };
+    if(isset($o['confirm'])){
+        if($o['confirm']!=='RESET EXACT WESTY HANDOFFS')throw new RuntimeException('reset_confirmation_invalid');
+        $m=json_decode($load((string)($o['manifest']??'')),true,64,JSON_THROW_ON_ERROR);
+        if(($m['tenant_id']??null)!==$tid||($m['administrator_id']??null)!==$uid||($m['authorization']??null)!==($o['authorization']??null))throw new RuntimeException('reset_identity_mismatch');
+        $r=westy_reset_apply($pdo,$m,(string)($o['manifest-sha256']??''),$load((string)($o['receipt']??'')),(string)($o['receipt-sha256']??''));
+    }else{
+        $ids=static function(string $value):array{
+            if($value==='')return [];
+            if(!preg_match('/^[1-9][0-9]*(,[1-9][0-9]*)*$/D',$value))throw new RuntimeException('reset_selection_invalid');
+            return array_map('intval',explode(',',$value));
+        };
+        $pdo->exec('SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+        $pdo->exec('SET SESSION TRANSACTION READ ONLY');$pdo->beginTransaction();
+        $m=westy_reset_plan($pdo,$uid,$ids((string)($o['sessions']??'')),$ids((string)($o['failures']??'')),(string)($o['authorization']??''),false,$ids((string)($o['svc-ids']??'')),(int)($o['svc-cutoff']??0));
+        $pdo->rollBack();$r=['applied'=>false,'manifest'=>$m,'manifest_sha256'=>westy_reset_hash($m)];
+    }
+    while(ob_get_level()>$level)ob_end_clean();
+    echo json_encode($r,JSON_THROW_ON_ERROR|JSON_PRETTY_PRINT|JSON_UNESCAPED_SLASHES)."\n";
+}catch(Throwable $error){
+    while(ob_get_level()>$level)ob_end_clean();
+    try{if($pdo instanceof PDO&&$pdo->inTransaction())$pdo->rollBack();}catch(Throwable $ignored){}
+    fwrite(STDERR,"Westy reset refused; no raw storage or configuration output.\n");exit(1);
+}finally{if(function_exists('tenant_unbind'))tenant_unbind();}

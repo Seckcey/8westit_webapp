@@ -93,6 +93,114 @@ check(!$replayed && !westy_workflow_can_work($p,$retireSid),'retired original cl
 $p->prepare('UPDATE westy_alert_workflows SET pending_payload=CONCAT(pending_payload,?) WHERE session_id=?')->execute([' ',$retireSid]);
 check(denied(static fn()=>westy_queue_assert_no_sessions(db())),'modified retired evidence restores the queue fence');
 
+
+/* Exact historical reset: existing queue history stays evidence, same alert may start anew. */
+queue_reset();
+mp_test_execute_sql_file($p,mp_test_migration('2026-08-27_westy_failure_outbox.sql'));
+$p->exec("UPDATE tenants SET slug='8west' WHERE id=1");
+$GLOBALS['CONFIG']['westy_workflow']['tenant_slugs']=['8west'];
+$oldQueue=queue_start_one();$oldItem=queue_item($oldQueue);$oldSid=(int)$oldItem['session_id'];
+$p->prepare('UPDATE westy_alert_workflows SET attempts=10 WHERE session_id=?')->execute([$oldSid]);
+westy_diag_session_close($p,1,$oldSid,'error',null);
+westy_queue_finish_item($p,$oldItem,'needs_human','needs_human');westy_queue_tick($p);
+$original=westy_workflow_for_session($p,$oldSid);
+$originalSession=westy_diag_session_get($p,1,$oldSid);
+$originalItem=queue_item($oldQueue);
+$body='{"fixture":"old provider failure"}';$event=westy_workflow_uuid();
+$p->prepare('INSERT INTO westy_failure_outbox (tenant_id,event_id,payload_json,payload_sha256,next_attempt_at) VALUES (1,?,?,?,UTC_TIMESTAMP())')->execute([$event,$body,hash('sha256',$body)]);
+$failureId=(int)$p->lastInsertId();
+mp_test_execute_sql_file($p,mp_test_migration('2026-07-28_svc_outbox.sql'));
+$p->exec('ALTER TABLE svc_outbox ADD tenant_id INT UNSIGNED NOT NULL, MODIFY last_error VARCHAR(255) NULL DEFAULT NULL');
+$p->exec("INSERT INTO svc_outbox (tenant_id,alert_id,event,payload_json,next_attempt_at) VALUES (1,100,'opened','{}',UTC_TIMESTAMP())");
+$svcId=(int)$p->lastInsertId();
+$plan=westy_reset_plan($p,1,[$oldSid],[$failureId],'01a1488a-276e-7842-82d8-82fd83d4264e:01a19ef9-e444-7bc3-ac62-9e5576506b9e',false,[$svcId],$svcId);$planHash=westy_reset_hash($plan);
+$receipt=['schema'=>'westy-ticket-reset-safeharbor-v1','event'=>'WESTY-TICKET-RESET-20261102','tenant_id'=>1,'tenant_slug'=>'8west','actor_user_id'=>1,'actor_role'=>'owner',
+    'authorization_ref'=>'01a1488a-276e-7842-82d8-82fd83d4264e:01a19ef9-e444-7bc3-ac62-9e5576506b9e','run_key'=>str_repeat('a',32),'captured_at_utc'=>gmdate('c'),'completed'=>true,'protected_invariants_match'=>true,
+    'deleted_ticket_ids'=>array_values(array_diff(range(142,3095),[146, 205, 206, 208, 209, 392, 423, 424, 433, 434, 614, 618, 768, 769, 781, 787, 788, 796, 800, 802, 811, 812, 814, 819, 821])),'deleted_count'=>2929,'retained_ticket_ids'=>[141,433,434,614,618,768,769,781,787,788,796,800,802,811,812,814,819,821],
+    'scope'=>'safeharbor_ticket_delete','stage'=>'ticket_delete_verified_intake_held','stock_delete_done'=>true,
+    'scope_choice_ref'=>'01a19f05-27b8-74a0-8990-0049455c3545',
+    'deleted_ids_sha256'=>'ff47076a38d14d92dc0e209a82f91079c4aec420d128a2b2126c80b4cc04b492',
+    'retained_ids_sha256'=>'ababa2791bf29aeb0c2bfb9c79030dadde95df4748da0807827b7e6a6e90b09e','retained_count'=>18,
+    'db_audit'=>['tenant_id'=>1,'run_key'=>str_repeat('a',32),'actor_matches'=>true,'approved_ids_equal_audit_ids'=>true,'approved_ids_remaining'=>0,'protected_ids_in_audit'=>0],
+    'execution'=>['unresolved_unknown_outcomes'=>0],'window'=>['SH_intake_state'=>'held_for_MP_reset'],
+    'old_six'=>[['workflow_key'=>$original['id'],'session_id'=>$oldSid,'pending_sha256_mp_attested'=>hash('sha256',$original['pending_payload']),
+        'original_event_key'=>json_decode($original['pending_payload'],true)['event_key'],'old_ticket_id'=>268,
+        'workflow_rows_after'=>0,'original_receipt_rows_after'=>0,'old_ticket_rows_after'=>0,'evidence_kind'=>'synthetic_post_deletion_db_snapshot','captured_at_utc'=>gmdate('c')]]];
+$receiptRaw=json_encode($receipt,JSON_THROW_ON_ERROR);$receiptHash=hash('sha256',$receiptRaw);
+$apply=static fn()=>westy_reset_apply($p,$plan,$planHash,$receiptRaw,$receiptHash);
+check(westy_workflow_for_session($p,$oldSid)===$original && queue_item($oldQueue)===$originalItem,'preview changes no workflow or queue history');
+check(denied(static fn()=>westy_reset_plan($p,3,[$oldSid],[],'01a1488a-276e-7842-82d8-82fd83d4264e:01a19ef9-e444-7bc3-ac62-9e5576506b9e')),'other tenant admin cannot preview reset');
+check(denied(static fn()=>westy_reset_apply($p,$plan,str_repeat('0',64),$receiptRaw,$receiptHash)),'wrong manifest hash refuses reset');
+check(denied(static fn()=>westy_reset_apply($p,$plan,$planHash,$receiptRaw,str_repeat('0',64))),'wrong receipt hash refuses reset');
+$badReceipt=json_encode(array_replace($receipt,['completed'=>false]));
+check(denied(static fn()=>westy_reset_apply($p,$plan,$planHash,$badReceipt,hash('sha256',$badReceipt))),'preflight receipt cannot authorize completed reset');
+$bad=$plan;$bad['tenant_id']=2;
+check(denied(static fn()=>westy_reset_apply($p,$bad,westy_reset_hash($bad),$receiptRaw,$receiptHash)),'wrong manifest tenant refuses reset');
+$p->prepare("UPDATE westy_diag_sessions SET status='active' WHERE id=?")->execute([$oldSid]);
+check(denied($apply),'in-flight selected session refuses reset');
+$p->prepare("UPDATE westy_diag_sessions SET status='error' WHERE id=?")->execute([$oldSid]);
+$p->prepare("UPDATE westy_alert_queue_items SET status='active' WHERE id=?")->execute([$oldItem['id']]);
+check(denied($apply),'in-flight selected queue item refuses reset');
+$p->prepare("UPDATE westy_alert_queue_items SET status='needs_human' WHERE id=?")->execute([$oldItem['id']]);
+$probe=westy_diag_probe_add($p,$oldSid,1,'Synthetic','Synthetic','Get-Process','read_only','pending');
+check(denied($apply),'command evidence is retained rather than deleted to make reset eligible');
+$p->prepare('DELETE FROM westy_diag_probes WHERE id=?')->execute([$probe['id']]);
+$p->prepare('UPDATE westy_alert_workflows SET pending_payload=CONCAT(pending_payload,?) WHERE id=?')->execute([' ',$original['id']]);
+check(denied($apply),'changed pending bytes refuse reviewed reset');
+$p->prepare('UPDATE westy_alert_workflows SET pending_payload=? WHERE id=?')->execute([$original['pending_payload'],$original['id']]);
+$other->query("SELECT GET_LOCK('westy:1:queue',0)");
+check(denied($apply),'another queue owner excludes operator apply');
+$other->query("SELECT RELEASE_LOCK('westy:1:queue')");
+$badReceipt=json_encode(array_replace($receipt,['deleted_ticket_ids'=>[],'deleted_count'=>0]));
+check(denied(static fn()=>westy_reset_apply($p,$plan,$planHash,$badReceipt,hash('sha256',$badReceipt))),'self-consistent empty receipt cannot authorize approved ticket reset');
+$beforeAudit=(int)$p->query('SELECT COUNT(*) FROM audit_log')->fetchColumn();
+$p->exec("CREATE TRIGGER reset_audit_failure BEFORE INSERT ON audit_log FOR EACH ROW BEGIN IF NEW.action='westy_ticket_reset' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='synthetic failure'; END IF; END");
+$auditFailure=false;try{$apply();}catch(PDOException $e){$auditFailure=$e->getCode()==='45000';}
+check($auditFailure,'failed header rolls archive chunks and mutation back together');
+$p->exec('DROP TRIGGER reset_audit_failure');
+check((int)$p->query('SELECT COUNT(*) FROM audit_log')->fetchColumn()===$beforeAudit && westy_workflow_for_session($p,$oldSid)===$original,'failed reset preserves workflow and audit history exactly');
+$p->exec("INSERT INTO jobs (id,agent_id,status,picked_at) VALUES (4446,5,'running',UTC_TIMESTAMP())");
+$unknown=$p->query('SELECT * FROM jobs WHERE id=4446')->fetch();
+foreach(['workflow_rows_after'=>1,'pending_sha256_mp_attested'=>str_repeat('0',64),'old_ticket_id'=>141,'original_event_key'=>westy_workflow_uuid()] as $field=>$value){
+    $badReceipt=$receipt;$badReceipt['old_six'][0][$field]=$value;$badRaw=json_encode($badReceipt);
+    check(denied(static fn()=>westy_reset_apply($p,$plan,$planHash,$badRaw,hash('sha256',$badRaw))),'changed exact receipt target refuses reset: '.$field);
+}
+$p->exec("CREATE TRIGGER reset_late_failure BEFORE UPDATE ON svc_outbox FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='synthetic late failure'");
+$lateFailure=false;try{$apply();}catch(PDOException $e){$lateFailure=$e->getCode()==='45000';}
+$p->exec('DROP TRIGGER reset_late_failure');
+check($lateFailure && westy_workflow_for_session($p,$oldSid)===$original && (int)$p->query('SELECT COUNT(*) FROM audit_log')->fetchColumn()===$beforeAudit,'late failure rolls ledger deletion outbox retirement and entire archive back');
+$p->exec("CREATE TRIGGER reset_corrupt_chunk BEFORE INSERT ON audit_log FOR EACH ROW BEGIN IF NEW.action='westy_ticket_reset_data' THEN SET NEW.detail=LEFT(NEW.detail,100); END IF; END");
+check(denied($apply),'archive readback refuses truncated durable chunk before deletion');
+$p->exec('DROP TRIGGER reset_corrupt_chunk');
+check(westy_workflow_for_session($p,$oldSid)===$original && (int)$p->query('SELECT COUNT(*) FROM audit_log')->fetchColumn()===$beforeAudit,'corrupt archive rollback retains original workflow and prior audit');
+$result=$apply();check($result['applied']===true,'exact completed receipt resets terminal queued claim');
+$archive=westy_reset_archive_read($p,$planHash);
+check(westy_reset_json($archive['data']['workflows'][0])===westy_reset_json($original),'archive round trip preserves every original workflow field and exact pending bytes');
+check(westy_diag_session_get($p,1,$oldSid)===$originalSession && queue_item($oldQueue)===$originalItem,'session status times report key and queue evidence remain unchanged');
+check($p->query('SELECT * FROM jobs WHERE id=4446')->fetch()===$unknown,'unrelated UNKNOWN job remains byte-identical and does not deny reset');
+$failure=$p->query('SELECT * FROM westy_failure_outbox WHERE id='.$failureId)->fetch();
+check($failure['payload_json']===$body && $failure['event_id']===$event && (int)$failure['attempts']===0 && $failure['dead_lettered_at']!==null && $failure['last_error']==='operator_ticket_reset','old failure retirement preserves bytes identity attempts and marks truthful no-replay disposition');
+check((int)$p->query("SELECT MAX(CHAR_LENGTH(detail)) FROM audit_log WHERE action IN ('westy_ticket_reset','westy_ticket_reset_data')")->fetchColumn()<=512,'all archived audit fragments fit real512 storage');
+$count=(int)$p->query('SELECT COUNT(*) FROM audit_log')->fetchColumn();
+check($apply()['already_applied']===true && (int)$p->query('SELECT COUNT(*) FROM audit_log')->fetchColumn()===$count,'exact repeated reset is zero-write and never duplicates evidence');
+check(denied(static fn()=>westy_workflow_for_session($p,$oldSid)),'old session retains missing-workflow guard instead of legacy fallback');
+$sent=false;westy_workflow_deliver($p,$oldSid,static function()use(&$sent){$sent=true;return [];});
+check(!$sent,'old pending claim cannot be resent after ledger reset');
+require_once $root.'/lib/svc_notify.php';
+$service=$p->query('SELECT * FROM svc_outbox WHERE id='.$svcId)->fetch();
+check($service['last_error']==='operator_ticket_reset' && (int)$service['attempts']===0 && $service['delivered_at']===null,'svc retirement preserves actual attempts and delivery facts');
+$sentSvc=0;svc_dispatch_due($p,10,static function()use(&$sentSvc){$sentSvc++;return true;});
+check($sentSvc===0,'marked old service event never enters due dispatch');
+$p->exec("INSERT INTO svc_outbox (tenant_id,alert_id,event,payload_json,next_attempt_at) VALUES (1,100,'resolved','{}',UTC_TIMESTAMP()),(1,100,'resolved','{}',UTC_TIMESTAMP())");
+$newSvc=(int)$p->lastInsertId();
+svc_dispatch_due($p,10,static function()use(&$sentSvc,$p,$newSvc){$sentSvc++;$p->exec("UPDATE svc_outbox SET last_error='operator_ticket_reset' WHERE id=".($newSvc+1));return true;});
+check($sentSvc===1,'fresh same-alert event delivers while locked recheck excludes a newly retired already-selected event');
+check($apply()['already_applied']===true && $p->query('SELECT delivered_at FROM svc_outbox WHERE id='.$newSvc)->fetchColumn()!==null,'reset replay preserves newer delivered event beyond exact cutoff');
+$newQueue=queue_start_one();$newItem=queue_item($newQueue);
+check((int)$newItem['session_id']!==$oldSid && westy_workflow_for_session($p,(int)$newItem['session_id'])['id']!==$original['id'],'same old active alert starts a new session and workflow with new identities');
+check($apply()['already_applied']===true && westy_workflow_for_session($p,(int)$newItem['session_id'])!==null,'retry cannot delete successor workflow for same alert');
+$p->exec("UPDATE tenants SET slug='test' WHERE id=1");$GLOBALS['CONFIG']['westy_workflow']['tenant_slugs']=['test'];
+
 queue_reset();
 $key=westy_workflow_uuid(); $q=westy_queue_start($p,1,[101,102,100,103],$key);
 check(westy_queue_start($p,1,[101,102,100,103],$key)['id']===$q['id'],'duplicate Start reconciles the same durable queue');

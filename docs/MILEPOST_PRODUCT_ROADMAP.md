@@ -16,6 +16,15 @@ release log: do not add dated release entries. Git history keeps every earlier v
 
 ## Current features
 
+### Historical Westy ticket reset — source candidate, production pending
+
+A preview-first administrator operator archives and releases exact stale alert workflow
+claims while retaining diagnostic/queue history and suppressing exact old ticket-producing
+outbox retries. Existing permissions remain, with a new session and workflow allowed for
+the same eligible alert. Protected publication, the owner's Safeharbor deletion receipt,
+actual reset and fresh-case acceptance remain pending. See the
+[operator contract](WESTY_ALERT_QUEUE.md#exact-historical-ticket-reset-operator).
+
 ### Native agent compiler security — published; runtime readability verified
 
 Four Linux/Mac artifacts containing six Go 1.26.10 executables are published, with
