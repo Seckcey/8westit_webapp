@@ -41,6 +41,7 @@ function westy_queue_reason(string $code): string
         'skipped' => 'Skipped by a support technician.',
         'verified' => 'Fresh monitoring verified recovery of the original alert.',
         'needs_human' => 'A technician needs to continue this item. The saved evidence is available.',
+        'execution_unknown' => 'A command outcome was unknown. A technician needs to review this case and the saved command history.',
         'time_limit' => 'The time limit was reached. A technician needs to review the saved evidence.',
         'handoff_pending' => 'Waiting for Safeharbor to confirm ticket ownership or the final handoff.',
         'complete' => 'Queue finished. Review any deferred items or technician handoffs below.',

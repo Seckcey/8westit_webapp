@@ -147,6 +147,7 @@ $p->prepare("INSERT INTO westy_alert_workflows (id,tenant_id,alert_id,agent_id,s
 $remote='working';
 function repair_test_receiver(string $body): array {
     global $remote; $q=json_decode($body,true);
+    if(isset($GLOBALS['queue_handoff_receiver'])&&is_array($reply=($GLOBALS['queue_handoff_receiver'])($body)))return $reply;
     if(($q['schema_version']??null)===2&&isset($GLOBALS['continuation_receiver']))return ($GLOBALS['continuation_receiver'])($body);
     if (defined('WESTY_QUEUE_TEST_BOOTSTRAP')) {
         if ($q['action']==='resolve') $remote='resolved';

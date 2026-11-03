@@ -387,7 +387,8 @@ function westy_workflow_deliver(PDO $pdo, int $sid, ?callable $sender = null): ?
             || ($w['next_attempt_at'] !== null && $w['next_attempt_at'] > gmdate('Y-m-d H:i:s'))) return $w;
         $request = json_decode($w['pending_payload'], true, 32, JSON_THROW_ON_ERROR);
         $r = $sender($w['pending_payload']);
-        if (is_array($r) && westy_workflow_receipt_valid($request, $r)) {
+        if (is_array($r) && westy_workflow_receipt_valid($request, $r)
+            && ($w['ticket_id']===null || (int)$r['ticket_id']===(int)$w['ticket_id'])) {
             $s = tenant_prepare($pdo, 'UPDATE westy_alert_workflows SET remote_version=?,remote_state=?,ticket_id=?,ticket_url=?,pending_payload=NULL,attempts=0,last_error=NULL,updated_at=? WHERE id=? AND tenant_id=?');
             $s->execute([$r['version'], $r['state'], $r['ticket_id'], $r['ticket_url'], gmdate('Y-m-d H:i:s'), $w['id'], $tid]);
         } else {
