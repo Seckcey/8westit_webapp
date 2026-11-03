@@ -22,7 +22,19 @@ Approval lasts 15 minutes, is single use, and binds the operation, target, polic
 
 **Pause** prevents new work and retains the tenant reservation. **Stop** cancels only never-delivered work and prevents later items from starting. **Skip** hands off an item after delivered work is accounted for. A delivered command with an unknown result keeps its device fence through lease expiry, stop, worker restart or tenant reassignment. Only real result evidence or the existing protected reconciliation process can settle it.
 
-The next item starts after verified recovery or a bounded technician handoff. A successful job or generated report alone does not verify recovery. The original alert/rule must retain its identity, fresh healthy monitoring must follow the linked job, and Safeharbor must confirm the result. C: evidence cannot verify E:. The original monitoring threshold is frozen at start. The two-hour deadline sends settled work to review; it never releases unknown delivered work. Saved queue sessions remain read-only: technicians review evidence and take over the ticket using existing supported controls.
+The next item starts after verified recovery or a bounded technician handoff. A successful job or generated report alone does not verify recovery. The original alert/rule must retain its identity, fresh healthy monitoring must follow the linked job, and Safeharbor must confirm the result. C: evidence cannot verify E:. The original monitoring threshold is frozen at start. The two-hour deadline sends settled work to review; expiry alone never settles unknown delivered work or clears its device records. A confirmed human handoff can end the investigation's scheduling reservation, as described below. Saved queue sessions remain read-only: technicians review evidence and take over the ticket using existing supported controls.
+
+## Unknown command outcomes
+
+A native action marked **UNKNOWN** does not prove success, failure, or non-execution. A recorded finish time or elapsed lease does not prove that a process stopped or that a repair completed. Preserve the original action, job, repair lease and diagnostic evidence; never remint or replay that command to obtain a result.
+
+For a finished native UNKNOWN, the queue verifies the exact action/job/generation/probe/session association, retained protocol evidence and elapsed recorded lease. Current queued work, a native claim, a running action or a live lease retains its ownership. Partial progress and an accepted UNKNOWN frame remain uncertain evidence; their saved content and digests are preserved, and pruned output is not reconstructed.
+
+The queue refreshes the same case through the existing signed v1 status route. A still-Westy-owned case receives the existing exact-version escalation with a truthful unknown-outcome explanation. Current human ownership or a human-closed case is respected without reopening it or claiming recovery. A lost reply retains the exact event, body and version. The session closes for review while the item drains; the queue advances only after the same-case handoff or current human disposition is confirmed.
+
+This ends the investigation's queue ownership, not the command's execution history. Existing per-device checks remain, and a later authentic result belongs only to the original action/job. A completed UNKNOWN handoff must not become a tenant-wide historical veto against another computer or a later batch. Its recorded original disposition remains valid if that device later changes client or tenant, or receives unrelated work; current readiness is checked on the next target. Normal Stop still processes other parked items while the uncertain device retains its own ownership; it is not a way to clear that uncertainty.
+
+This is not verified recovery and is not eligible for the confirmed-unsent return described below. No old result, approval, stopped choice or execution row is cleared to advance the queue.
 
 ## Return an assigned case to Westy
 
