@@ -72,6 +72,27 @@ function westy_queue_assert_start_free(PDO $pdo): void
     if (westy_queue_active($pdo)) throw new WestyQueueRefused('queue_reserved');
 }
 
+/** The committed handoff is history, independent of the device's later owner or work. */
+function westy_queue_unknown_completed(PDO $pdo,array $item):bool
+{
+    if((int)$item['tenant_id']!==tenant_require()||$item['status']!=='needs_human'||$item['reason']!=='execution_unknown'
+        ||$item['started_at']===null||$item['finished_at']===null||$item['finished_at']<$item['started_at']
+        ||$item['finished_at']>gmdate('Y-m-d H:i:s'))return false;
+    $sid=(int)$item['session_id'];
+    $s=tenant_query($pdo,'SELECT * FROM westy_diag_sessions WHERE tenant_id=? AND id=? FOR UPDATE',[tenant_require(),$sid])->fetch(PDO::FETCH_ASSOC);
+    $w=westy_workflow_for_session($pdo,$sid);
+    // These snapshots were committed only after original execution validation and
+    // the same-case receipt. Do not re-run current agent/client/lease admission here.
+    return $s&&$w&&in_array($s['status'],['error','aborted'],true)&&$s['report']===null
+        &&$s['closed_at']!==null&&$s['closed_at']<=$item['finished_at']
+        &&(int)$s['agent_id']===(int)$item['agent_id']&&$s['workflow_key']===$w['id']
+        &&(int)$w['agent_id']===(int)$item['agent_id']&&(int)$w['alert_id']===(int)$item['alert_id']
+        &&$w['customer_id']===$item['customer_id']&&$w['pending_payload']===null
+        &&(int)$w['attempts']===0&&$w['last_error']===null&&(int)$w['remote_version']>0&&(int)$w['ticket_id']>0
+        &&$w['ticket_url']==='https://safeharbor.8westit.com/ticket.php?id='.$w['ticket_id']
+        &&in_array($w['remote_state'],['needs_human','human_owned','resolved'],true);
+}
+
 /** Call while holding the tenant queue driver lock. A report alone does not settle a session. */
 function westy_queue_assert_no_sessions(PDO $pdo): void
 {
@@ -91,12 +112,9 @@ function westy_queue_assert_no_sessions(PDO $pdo): void
         (j.status IN ('queued','running') OR (j.picked_at IS NOT NULL AND j.exit_code IS NULL))", [tenant_require()]);
     foreach($q->fetchAll(PDO::FETCH_COLUMN) as $sid){
         $item=westy_queue_item_for_session($pdo,(int)$sid);
-        $w=westy_workflow_for_session($pdo,(int)$sid);
         // A confirmed UNKNOWN handoff releases only the tenant's scheduling slot.
         // The unchanged execution records still fence this device at admission.
-        if(!$item||$item['status']!=='needs_human'||$item['reason']!=='execution_unknown'||$item['finished_at']===null
-            ||!$w||$w['pending_payload']!==null||!in_array($w['remote_state'],['needs_human','human_owned','resolved'],true)
-            ||westy_queue_unknown_jobs($pdo,$item)===null)throw new WestyQueueRefused('device_busy');
+        if(!$item||!westy_queue_unknown_completed($pdo,$item))throw new WestyQueueRefused('device_busy');
     }
 }
 

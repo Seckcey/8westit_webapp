@@ -1322,6 +1322,100 @@ try{
     check(queue_item($q)['status']==='needs_human'&&$server['state']==='resolved'&&$server['version']===3&&$server['accepted']===1
         &&end($server['bodies'])===$pending&&$unknownRows($job,$action)===$before,
         'later human resolution preserves the frozen lost escalation and reconciles its original receipt without reopening the case');
+    // A completed historical handoff cannot borrow the old device's later ownership.
+    $completedUnknown=static function()use($p,$makeUnknownQueue,$unknownReceiver):array{
+        [$q,$item,$job,$action]=$makeUnknownQueue();$server=[];$unknownReceiver($item,$server);
+        $p->exec('UPDATE repair_executions SET expires_at=UTC_TIMESTAMP()-INTERVAL 1 MINUTE WHERE job_id='.$job);
+        westy_queue_tick($p);
+        check(queue_item($q)['status']==='needs_human'&&$server['accepted']===1,'historical fixture completes the actual original case handoff');
+        westy_queue_control($p,$q['id'],1,'admin','stop');westy_queue_tick($p);
+        check(westy_queue_get($p,$q['id'])['status']==='stopped','historical fixture releases the completed original queue normally');
+        return [$q,$item,$job,$action];
+    };
+    $historicalCases=[];
+    foreach(['client_move','tenant_move','queued','running','native_claim','new_lease'] as $later){
+        [$q,$item,$job,$action]=$completedUnknown();$before=$unknownRows($job,$action);$newJob=null;
+        if($later==='client_move')$p->exec('UPDATE agents SET client_id=2 WHERE id=3');
+        if($later==='tenant_move'){
+            $p->exec("INSERT INTO clients(id,tenant_id,suite_customer_id) VALUES(99,2,'99999999-9999-4999-8999-999999999999') ON DUPLICATE KEY UPDATE tenant_id=2");
+            $p->exec('UPDATE agents SET client_id=99,tenant_id=2 WHERE id=3');
+        }
+        if(in_array($later,['queued','running','new_lease'],true)){
+            $newJob=mp_job_insert($p,3,1,'powershell','Write-Output "Synthetic independent admin work"',['execution'=>['kind'=>'operator','subject_id'=>1]]);
+            if($later!=='queued'){
+                check(mp_active_tenant_write($p,1,static fn()=>repair_execution_claim($p,$newJob,3)),'independent admin command uses its own actual delivery claim');
+                $p->exec("UPDATE jobs SET status='".($later==='running'?'running':'expired')."',picked_at=UTC_TIMESTAMP(),finished_at=".($later==='running'?'NULL':'UTC_TIMESTAMP()').' WHERE id='.$newJob);
+            }
+        }
+        if($later==='native_claim'){
+            $otherAction=bin2hex(random_bytes(16));
+            $p->prepare("INSERT INTO endpoint_shell_actions(action_id,tenant_id,client_id,agent_id,session_id,subject,actor_scope_json,conversation_id,run_id,
+                origin_channel,request_key,request_hash,script_sha256,mode,effect,state,created_at,expires_at,claimed_at)
+                VALUES(?,1,1,3,?,'synthetic-independent','{}',?,?,'portal',?,?,?,'script','Synthetic independent claim','claimed',UTC_TIMESTAMP(),UTC_TIMESTAMP()+INTERVAL 3 MINUTE,UTC_TIMESTAMP())")
+                ->execute([$otherAction,$otherAction,$otherAction,$otherAction,$otherAction,str_repeat('a',64),str_repeat('b',64)]);
+        }
+        $current=[$p->query('SELECT * FROM jobs WHERE id<>'.$job.' ORDER BY id')->fetchAll(),
+            $p->query('SELECT * FROM repair_executions WHERE job_id<>'.$job.' ORDER BY generation')->fetchAll(),
+            $p->query("SELECT * FROM endpoint_shell_actions WHERE action_id<>'".$action."' ORDER BY action_id")->fetchAll()];
+        $p->exec("INSERT INTO alerts(id,agent_id,rule_key,metric_key,instance,severity,status,opened_at,message) VALUES(104,1,'cpu','cpu','','warning','open',UTC_TIMESTAMP(),'Synthetic independent later batch')");
+        try{
+            $next=westy_queue_start($p,1,[104],westy_workflow_uuid());westy_queue_tick($p);
+            $historicalCases[$later]=queue_item($next)['status'];
+        }catch(WestyQueueRefused $e){$historicalCases[$later]=$e->reason;}
+        echo 'UNKNOWN_HISTORICAL_REVIEW '.json_encode(['later'=>$later,'next_item'=>$historicalCases[$later]])."\n";
+        check($unknownRows($job,$action)===$before&&$current===[$p->query('SELECT * FROM jobs WHERE id<>'.$job.' ORDER BY id')->fetchAll(),
+            $p->query('SELECT * FROM repair_executions WHERE job_id<>'.$job.' ORDER BY generation')->fetchAll(),
+            $p->query("SELECT * FROM endpoint_shell_actions WHERE action_id<>'".$action."' ORDER BY action_id")->fetchAll()],
+            $later.' later-batch admission preserves the original evidence and independent current work');
+        if(in_array($later,['queued','running','native_claim'],true))
+            check(denied(static fn()=>mp_active_tenant_write($p,1,static fn()=>manual_admin_command_assert_idle($p,3,1))),$later.' retains actual current-device admission checks');
+        if($later==='new_lease')check($current[1][0]['expires_at']>gmdate('Y-m-d H:i:s')
+            &&denied(static fn()=>mp_active_tenant_write($p,1,static fn()=>repair_execution_assert_idle($p,3,false))),
+            'independent current lease remains live and the original device stays unavailable for automatic execution');
+    }
+    check(count(array_filter($historicalCases,static fn($status)=>$status==='active'))===count($historicalCases),
+        'completed historical UNKNOWN handoffs do not veto later batches because the old device moved or has independent work');
+
+    foreach(['item_status','item_reason','item_unfinished','session_active','session_unclosed','success_report','case_customer','case_alert',
+        'case_ticket','case_url','case_version','case_working','case_pending','case_error','case_attempts'] as $bad){
+        [$q,$item,$job,$action]=$completedUnknown();$sid=(int)$item['session_id'];
+        if($bad==='item_status')$p->exec("UPDATE westy_alert_queue_items SET status='draining' WHERE id=".$item['id']);
+        if($bad==='item_reason')$p->exec("UPDATE westy_alert_queue_items SET reason='needs_human' WHERE id=".$item['id']);
+        if($bad==='item_unfinished')$p->exec('UPDATE westy_alert_queue_items SET finished_at=NULL WHERE id='.$item['id']);
+        if($bad==='session_active')$p->exec("UPDATE westy_diag_sessions SET status='active' WHERE id=".$sid);
+        if($bad==='session_unclosed')$p->exec('UPDATE westy_diag_sessions SET closed_at=NULL WHERE id='.$sid);
+        if($bad==='success_report')$p->exec("UPDATE westy_diag_sessions SET report='Synthetic unproven success' WHERE id=".$sid);
+        if($bad==='case_customer')$p->exec("UPDATE westy_alert_workflows SET customer_id='33333333-3333-4333-8333-333333333333' WHERE session_id=".$sid);
+        if($bad==='case_alert')$p->exec('UPDATE westy_alert_workflows SET alert_id=103 WHERE session_id='.$sid);
+        if($bad==='case_ticket')$p->exec('UPDATE westy_alert_workflows SET ticket_id=NULL WHERE session_id='.$sid);
+        if($bad==='case_url')$p->exec("UPDATE westy_alert_workflows SET ticket_url='https://safeharbor.8westit.com/ticket.php?id=999' WHERE session_id=".$sid);
+        if($bad==='case_version')$p->exec('UPDATE westy_alert_workflows SET remote_version=0 WHERE session_id='.$sid);
+        if($bad==='case_working')$p->exec("UPDATE westy_alert_workflows SET remote_state='working' WHERE session_id=".$sid);
+        if($bad==='case_pending')westy_workflow_enqueue($p,westy_workflow_for_session($p,$sid),'status','Synthetic unsettled original request');
+        if($bad==='case_error')$p->exec("UPDATE westy_alert_workflows SET last_error='handoff_retry_pending' WHERE session_id=".$sid);
+        if($bad==='case_attempts')$p->exec('UPDATE westy_alert_workflows SET attempts=1 WHERE session_id='.$sid);
+        $before=$unknownRows($job,$action);$w=westy_workflow_for_session($p,$sid);
+        check(denied(static fn()=>westy_queue_start($p,1,[1],westy_workflow_uuid()))&&$unknownRows($job,$action)===$before
+            &&westy_workflow_for_session($p,$sid)===$w,$bad.' cannot impersonate a completed historical UNKNOWN disposition');
+    }
+    // An item marker alone cannot replace an unconfirmed, frozen case receipt.
+    [$q,$item,$job,$action]=$makeUnknownQueue();$server=[];$unknownReceiver($item,$server);$server['lose_escalate']=true;
+    $p->exec('UPDATE repair_executions SET expires_at=UTC_TIMESTAMP()-INTERVAL 1 MINUTE WHERE job_id='.$job);westy_queue_tick($p);
+    $w=westy_workflow_for_session($p,(int)$item['session_id']);$before=$unknownRows($job,$action);
+    $p->exec("UPDATE westy_alert_queue_items SET status='needs_human',finished_at=UTC_TIMESTAMP() WHERE id=".$item['id']);
+    $p->prepare("UPDATE westy_alert_queues SET status='stopped',active_tenant=NULL,active_item_id=NULL WHERE id=?")->execute([$q['id']]);
+    check($w['pending_payload']!==null&&denied(static fn()=>westy_queue_start($p,1,[1],westy_workflow_uuid()))
+        &&westy_workflow_for_session($p,(int)$item['session_id'])===$w&&$unknownRows($job,$action)===$before,
+        'a forged finished item cannot replace the original lost receipt or clear its frozen request');
+
+    foreach(['client_move','tenant_move'] as $changed){
+        [$q,$item,$job,$action]=$makeUnknownQueue();$server=[];$unknownReceiver($item,$server);
+        $p->exec('UPDATE repair_executions SET expires_at=UTC_TIMESTAMP()-INTERVAL 1 MINUTE WHERE job_id='.$job);
+        $p->exec('UPDATE agents SET client_id='.($changed==='client_move'?'2':'99,tenant_id=2').' WHERE id=3');
+        $before=$unknownRows($job,$action);westy_queue_tick($p);
+        check(queue_item($q)['status']==='active'&&$server['accepted']===0&&$server['bodies']===[]&&$unknownRows($job,$action)===$before,
+            $changed.' before handoff still requires current device and original case authority');
+    }
 }finally{unset($GLOBALS['queue_handoff_receiver']);diag_unlock($p,$unknownLock);}
 
 echo "$pass queue and migration checks passed\n";
