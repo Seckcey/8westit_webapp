@@ -22,6 +22,9 @@ try {
         if ($queueLock === null) return;
         try {
         if (westy_queue_active($pdo)) { westy_queue_tick($pdo); return; }
+        // Reconcile frozen handback intent even after Stop/AI restrictions. The
+        // continuation driver never starts a session without fresh current authority.
+        if(westy_continuation_tick($pdo))return;
         if (!westy_workflow_enabled()) return;
         if (!westy_workflow_available($pdo)) throw new RuntimeException('Workflow storage unavailable.');
         westy_repair_recurrences($pdo);

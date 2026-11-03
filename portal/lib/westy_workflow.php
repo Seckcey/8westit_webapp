@@ -6,6 +6,7 @@ require_once __DIR__ . '/westy_workflow_policy.php';
 require_once __DIR__ . '/westy_workflow_learning.php';
 require_once __DIR__ . '/westy_queue_policy.php';
 require_once __DIR__ . '/westy_capability_policy.php';
+require_once __DIR__ . '/westy_workflow_continuation.php';
 
 function westy_workflow_config(): array
 {
@@ -334,7 +335,9 @@ function westy_workflow_send(string $body): array
     $response = curl_exec($ch);
     $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
     curl_close($ch);
-    $data = is_string($response) && strlen($response) <= 32768 ? json_decode($response, true) : null;
+    $v2=(json_decode($body,true)['schema_version']??null)===2;
+    $data = is_string($response) && strlen($response) <= 32768
+        ? ($v2?westy_continuation_json($response):json_decode($response, true)) : null;
     // Preserve only this fixed authoritative refusal for the CLI retirement operation.
     if ($code===409 && is_array($data) && ($data['ok']??null)===false && ($data['error']??null)==='workflow_not_found') {
         return ['ok'=>false,'error'=>'workflow_not_found'];
@@ -404,6 +407,8 @@ function westy_workflow_can_work(PDO $pdo, int $sid): bool
     if (!$w) return true;
     if (!westy_workflow_enabled() || (int)$w['attempts'] >= 10) return false;
     if ($w['pending_payload'] !== null) $w = westy_workflow_deliver($pdo, $sid);
+    if($w&&$w['pending_payload']===null&&($continuation=westy_continuation_current($pdo,$w))!==null)
+        return westy_continuation_can_work($pdo,$w,$continuation);
     if ($w && $w['pending_payload'] === null && $w['remote_state'] === 'working') {
         westy_workflow_enqueue($pdo, $w, 'status', 'Checking who owns this ticket before continuing.');
     }
@@ -443,8 +448,14 @@ function westy_workflow_reconcile(PDO $pdo, array $session): ?array
     if ($w['pending_payload'] !== null) $w = westy_workflow_deliver($pdo, $sid);
     if (!$w || $w['pending_payload'] !== null || $w['remote_state'] !== 'working') return $w;
     // Refresh ownership even while waiting for approval or recovery so takeover is visible promptly.
-    westy_workflow_enqueue($pdo, $w, 'status', 'Check current ticket ownership before continuing the workflow.');
-    $w = westy_workflow_deliver($pdo, $sid);
+    $continuation=westy_continuation_current($pdo,$w);
+    if($continuation!==null){
+        if(!westy_continuation_can_work($pdo,$w,$continuation))return westy_workflow_for_session($pdo,$sid);
+        $w=westy_workflow_for_session($pdo,$sid);
+    }else{
+        westy_workflow_enqueue($pdo, $w, 'status', 'Check current ticket ownership before continuing the workflow.');
+        $w = westy_workflow_deliver($pdo, $sid);
+    }
     if (!$w || $w['pending_payload'] !== null || $w['remote_state'] !== 'working') return $w;
     $state = (string)$session['status'];
     if (function_exists('repair_execution_required') && repair_execution_required($pdo)) {
@@ -480,7 +491,10 @@ function westy_workflow_snapshot(PDO $pdo,int $sid): ?array
     try{return westy_workflow_public(westy_workflow_for_session($pdo,$sid));}
     catch(Throwable $unavailable){
         $s=tenant_query($pdo,'SELECT * FROM westy_diag_sessions WHERE tenant_id=? AND id=?',[tenant_require(),$sid])->fetch(PDO::FETCH_ASSOC);
-        if(!$s||!in_array($s['status'],['error','aborted'],true)||$s['closed_at']===null||empty($s['workflow_key']))throw $unavailable;
+        if(!$s||!in_array($s['status'],['done','error','aborted'],true)||$s['closed_at']===null||empty($s['workflow_key']))throw $unavailable;
+        $continued=westy_continuation_snapshot($pdo,$s);
+        if($continued!==null)return $continued;
+        if(!in_array($s['status'],['error','aborted'],true))throw $unavailable;
         // Only a verified reset archive establishes this disposition; missing storage alone does not.
         $headers=$pdo->prepare("SELECT detail FROM audit_log WHERE tenant_id=? AND action='westy_ticket_reset' ORDER BY id DESC LIMIT 20");
         $headers->execute([tenant_require()]);

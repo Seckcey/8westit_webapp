@@ -88,10 +88,14 @@ function repair_execution_reserve(PDO $pdo, int $agentId, int $jobId, string $pa
     $customer=$customerQuery->fetchColumn()?:null;
     $kind=$context['kind']??'operator';
     if (!in_array($kind,['automation','schedule','westy','operator'],true)) throw new InvalidArgumentException('Invalid execution owner');
-    $snapshot=['client_id'=>$client?:null,'customer_id'=>$customer,'script_sha256'=>hash('sha256',$payload),'owner_kind'=>$kind,'subject_id'=>$context['subject_id']??null,'session_id'=>$context['session_id']??null,'approval_fingerprint'=>$context['fingerprint']??null];
+    $snapshot=['job_id'=>$jobId,'client_id'=>$client?:null,'customer_id'=>$customer,'script_sha256'=>hash('sha256',$payload),'owner_kind'=>$kind,'subject_id'=>$context['subject_id']??null,'session_id'=>$context['session_id']??null,'approval_fingerprint'=>$context['fingerprint']??null];
+    // The run already exists in this transaction, but receives its job link only
+    // after enqueue succeeds. This server-only hint is never stored or used at claim.
+    $reservationRun=$context['automation_run_id']??null;
+    if($reservationRun!==null&&(!is_int($reservationRun)||$reservationRun<1))throw new RuntimeException('Invalid automation origin');
     $agentQuery=$pdo->prepare('SELECT * FROM agents WHERE id=? AND tenant_id=? FOR UPDATE');
     $agentQuery->execute([$agentId,tenant_require()]);
-    if (!repair_execution_authorized($pdo,$snapshot,['id'=>$jobId,'payload'=>$payload],$agentQuery->fetch(PDO::FETCH_ASSOC))) throw new RuntimeException('Execution authority changed before queueing');
+    if (!repair_execution_authorized($pdo,$snapshot,['id'=>$jobId,'payload'=>$payload],$agentQuery->fetch(PDO::FETCH_ASSOC),$reservationRun)) throw new RuntimeException('Execution authority changed before queueing');
     tenant_query($pdo, 'INSERT INTO repair_executions
         (tenant_id,agent_id,client_id,customer_id,job_id,owner_token,owner_kind,subject_id,session_id,script_sha256,approval_fingerprint,expires_at)
         VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
@@ -115,8 +119,30 @@ function repair_execution_session_authorized(PDO $pdo, int $sid, int $agentId, b
     return westy_workflow_can_work($pdo,$sid);
 }
 
+/** Only the actual originating case grants or withholds case authority.
+ * Queue reservation and the exclusive device execution lease remain separate.
+ */
+function repair_execution_origin_authorized(PDO $pdo,array $r,array $job,array $agent,?int $reservationRun=null): bool
+{
+    $jobId=(int)($job['id']??$r['job_id']??0);
+    if($jobId<1||isset($r['job_id'])&&(int)$r['job_id']!==$jobId)return false;
+    $where=$reservationRun===null?'ar.job_id=?':'ar.id=? AND ar.job_id IS NULL';
+    $rows=tenant_query($pdo,'SELECT ar.id,ar.automation_id,ar.agent_id,ar.alert_id,al.agent_id AS alert_agent
+        FROM automation_runs ar JOIN automations a ON a.id=ar.automation_id
+        JOIN alerts al ON al.id=ar.alert_id
+        WHERE a.tenant_id=? AND '.$where.' ORDER BY ar.id LIMIT 2 FOR UPDATE',
+        [tenant_require(),$reservationRun??$jobId])->fetchAll(PDO::FETCH_ASSOC);
+    if(count($rows)!==1||(int)$rows[0]['automation_id']!==(int)$r['subject_id']
+        ||(int)$rows[0]['agent_id']!==(int)$agent['id']||(int)$rows[0]['alert_agent']!==(int)$agent['id'])return false;
+    require_once __DIR__.'/westy_workflow.php';
+    $w=tenant_query($pdo,'SELECT * FROM westy_alert_workflows WHERE tenant_id=? AND alert_id=? FOR UPDATE',
+        [tenant_require(),$rows[0]['alert_id']])->fetch(PDO::FETCH_ASSOC);
+    if(!empty($r['session_id'])&&(!$w||(int)$w['session_id']!==(int)$r['session_id']))return false;
+    return !$w||((int)$w['agent_id']===(int)$agent['id']&&westy_workflow_can_work($pdo,(int)$w['session_id']));
+}
+
 /** Current exact approval and scope; the saved body is never replaced by a newer script. */
-function repair_execution_authorized(PDO $pdo, array $r, array $job, array $agent): bool
+function repair_execution_authorized(PDO $pdo, array $r, array $job, array $agent,?int $reservationRun=null): bool
 {
     if (!westy_queue_execution_approval($pdo,$r,$job)) return false;
     if ((int)($agent['client_id']??0)!==(int)($r['client_id']??0) || !empty($agent['isolated'])) return false;
@@ -149,9 +175,9 @@ function repair_execution_authorized(PDO $pdo, array $r, array $job, array $agen
             || !self_healing_v2_scope_matches($subject,$agent)) return false;
         $windows=tenant_query($pdo,'SELECT * FROM maintenance_windows WHERE tenant_id=? AND is_enabled=1 FOR UPDATE',[tenant_require()])->fetchAll(PDO::FETCH_ASSOC);
         foreach ($windows as $window) if (self_healing_v2_scope_matches($window,$agent) && self_healing_v2_window_active($window,time())) return false;
-        require_once __DIR__.'/westy_workflow.php';
-        $work=tenant_query($pdo,"SELECT session_id FROM westy_alert_workflows WHERE tenant_id=? AND agent_id=? AND remote_state IN ('unclaimed','working','human_owned','needs_human') FOR UPDATE",[tenant_require(),$agent['id']])->fetchAll(PDO::FETCH_COLUMN);
-        foreach ($work as $sid) if (!westy_workflow_can_work($pdo,(int)$sid)) return false;
+        // A schedule has no originating alert. An automation has exactly one
+        // durable run origin; unrelated historical cases cannot veto new work.
+        if($kind==='automation'&&!repair_execution_origin_authorized($pdo,$r,$job,$agent,$reservationRun))return false;
     }
     if (!empty($r['session_id'])) {
         require_once __DIR__.'/westy_diag_driver.php';

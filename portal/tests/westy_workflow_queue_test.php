@@ -21,7 +21,7 @@ $temp=sys_get_temp_dir().'/mp-westy-queue-'.bin2hex(random_bytes(8));
 mkdir($temp.'/lib',0700,true); mkdir($temp.'/cron',0700,true);
 $pdo=null;
 try {
-    foreach (['tenancy.php','westy_workflow.php','endpoint_shell_policy.php','westy_workflow_policy.php','westy_workflow_learning.php','westy_queue_policy.php','westy_alert_queue.php','westy_capability_policy.php','westy_automatic_queue.php'] as $file) copy(__DIR__.'/../lib/'.$file,$temp.'/lib/'.$file);
+    foreach (['tenancy.php','westy_workflow.php','westy_workflow_continuation.php','endpoint_shell_policy.php','westy_workflow_policy.php','westy_workflow_learning.php','westy_queue_policy.php','westy_alert_queue.php','westy_capability_policy.php','westy_automatic_queue.php'] as $file) copy(__DIR__.'/../lib/'.$file,$temp.'/lib/'.$file);
     copy(__DIR__.'/../cron/westy_workflow.php',$temp.'/cron/westy_workflow.php');
     queue_check(hash_file('sha256',$temp.'/cron/westy_workflow.php')===hash_file('sha256',__DIR__.'/../cron/westy_workflow.php'),'cron source runs byte-for-byte');
     file_put_contents($temp.'/lib/bootstrap.php', <<<'PHP'
@@ -135,7 +135,7 @@ PHP);
     $pdo=null;
     $resolved=realpath($temp); $parent=realpath(sys_get_temp_dir());
     if (!$resolved || !$parent || !str_starts_with($resolved,$parent.DIRECTORY_SEPARATOR) || !str_starts_with(basename($resolved),'mp-westy-queue-')) throw new RuntimeException('Fixture cleanup scope changed');
-    foreach (['bootstrap.php','tenancy.php','westy_workflow.php','endpoint_shell_policy.php','westy_workflow_policy.php','westy_workflow_learning.php','westy_queue_policy.php','westy_alert_queue.php','westy_diag_driver.php'] as $file) @unlink($temp.'/lib/'.$file);
+    foreach (['bootstrap.php','tenancy.php','westy_workflow.php','westy_workflow_continuation.php','endpoint_shell_policy.php','westy_workflow_policy.php','westy_workflow_learning.php','westy_queue_policy.php','westy_alert_queue.php','westy_diag_driver.php'] as $file) @unlink($temp.'/lib/'.$file);
     foreach (['queue.sqlite','queue.sqlite-journal','queue.sqlite-wal','queue.sqlite-shm','held-probe.php'] as $file) @unlink($temp.'/'.$file);
     @unlink($temp.'/cron/westy_workflow.php'); @rmdir($temp.'/lib'); @rmdir($temp.'/cron'); @rmdir($temp);
 }

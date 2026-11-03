@@ -81,7 +81,7 @@ function westy_workflow_readiness(array $a,array $c,bool $s,bool $managedAdmitte
 function westy_queue_reason(string $r): string { return 'This client is not in the approved Westy scope.'; }
 function westy_workflow_allowed(array $alert,?PDO $pdo=null): bool { return ($_GET['fixture_enabled'] ?? '1') === '1'; }
 function westy_workflow_for_session(PDO $pdo, int $session): ?array { return ['id'=>'fixture-workflow']; }
-function westy_workflow_snapshot(PDO $pdo, int $session): ?array { return ['id'=>'fixture-workflow','state'=>isset($_GET['fixture_reset'])?'reset':'working']; }
+function westy_workflow_snapshot(PDO $pdo, int $session): ?array { return ['id'=>'fixture-workflow','state'=>isset($_GET['fixture_continued'])?'continued':(isset($_GET['fixture_reset'])?'reset':'working')]; }
 function westy_workflow_alert(PDO $pdo, int $alert): ?array {
     return $alert === 42 ? ['agent_id'=>71,'message'=>'Storage usage is above the warning threshold.'] : null;
 }
@@ -378,6 +378,18 @@ try {
     check(`reset ${status} history shows an explicit historical disposition`,(await history.page.locator('#wd-workflow-status').innerText()).includes('saved history from a ticket handoff reset'));
     const initialRequests=history.requests.length;await history.page.clock.runFor(8000);
     check(`reset ${status} history does not keep polling`,history.requests.length===initialRequests);
+    await history.context.close();
+  }
+  for (const status of ['done','error','aborted']) {
+    const history = await newFixture({width:390,query:'session=101&fixture_continued=1',initial:snapshot({read_only:true,status,pending:null,
+      workflow:{state:'continued',archived:true,handoff_pending:false,needs_operator:false,ticket_url:'https://safeharbor.8westit.com/ticket.php?id=88',approval_policy:'Saved continuation history.'}})});
+    await history.page.getByText('Saved continuation history.',{exact:true}).waitFor();
+    check(`continued ${status} history uses only snapshot requests`,history.requests.length>0&&history.requests.every(r=>r.action==='snapshot'));
+    check(`continued ${status} history has no command controls`,!(await history.page.locator('#wd-abort').isVisible())&&await history.page.locator('#wd-approval button').count()===0);
+    check(`continued ${status} history makes no execution or recovery claim`,(await history.page.locator('#wd-workflow-status').innerText()).includes('These old commands were never dispatched. No repair or recovery is claimed.'));
+    check(`continued ${status} history retains its real case link`,await history.page.getByRole('link',{name:'Open Safeharbor ticket'}).getAttribute('href')==='https://safeharbor.8westit.com/ticket.php?id=88');
+    const count=history.requests.length;await history.page.clock.runFor(8000);
+    check(`continued ${status} history stops polling`,history.requests.length===count);
     await history.context.close();
   }
   const refused = await newFixture({query:'session=101',refusedPoll:true});

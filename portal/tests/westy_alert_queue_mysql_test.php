@@ -532,4 +532,284 @@ PHP);
     }
 }
 
+// Assignee handback: actual durable queue/session/receipt storage; only the
+// remote Safeharbor receiver and endpoint presence are synthetic.
+mp_test_execute_sql_file($p,mp_test_migration('2026-10-04_westy_tenant_policies.sql'));
+$p->exec("UPDATE tenants SET slug='8west' WHERE id=1");
+$p->exec('ALTER TABLE clients ADD suite_customer_version INT UNSIGNED NOT NULL DEFAULT 1');
+$p->exec('CREATE TABLE managed_customer_identity_bindings(tenant_id INT UNSIGNED,suite_customer_id CHAR(36),identity_tenant_slug VARCHAR(63))');
+foreach(['managed_customer_outbox','managed_customer_identity_outbox'] as $table){
+    $p->exec('CREATE TABLE '.$table.'(tenant_id INT UNSIGNED,suite_customer_id CHAR(36),source_version INT UNSIGNED,status VARCHAR(16),delivered_at DATETIME)');
+    $p->prepare('INSERT INTO '.$table." VALUES(1,?,1,'active',UTC_TIMESTAMP())")->execute([$customer]);
+}
+$p->prepare("INSERT INTO managed_customer_identity_bindings VALUES(1,?,'alpha')")->execute([$customer]);
+foreach(['desktop_interactive_sessions_v1.sql','endpoint_shell_v1.sql','endpoint_terminal_v2.sql'] as $migration)
+    mp_test_execute_sql_file($p,mp_test_migration($migration));
+$GLOBALS['CONFIG']['westy_workflow']['escalation_assignees']['8west']=7;
+$p->exec("INSERT INTO policies VALUES(3,1,'{\"thresholds\":{\"disk_pct:C:\":{\"critical\":85,\"op\":\"gt\",\"clear_min\":3}}}')");
+$p->exec("INSERT INTO policy_assignments VALUES(3,1,3,'device',3,100,1)");
+foreach(mp_builtin_script_catalog() as $entry)if($entry['key']==='maint_clear_temp')$continuationTemp=$entry;
+$p->prepare('INSERT INTO scripts(id,tenant_id,name,description,language,platform,body,risk_level,review_required,catalog_key,catalog_revision,catalog_imported_at) VALUES(3,1,?,?,?,?,?,?,1,?,?,UTC_TIMESTAMP())')
+    ->execute([$continuationTemp['name'],$continuationTemp['description'],$continuationTemp['language'],$continuationTemp['language'],$continuationTemp['body'],$continuationTemp['risk_level'],$continuationTemp['key'],mp_catalog_revision($continuationTemp)]);
+$cp=mp_catalog_self_heal_profile('maint_clear_temp');
+$p->prepare("INSERT INTO automations VALUES(3,1,'Synthetic current cleanup',3,1,'device',3,'disk_pct:C:','critical',?,?)")->execute([$cp['cooldown_min'],$cp['max_per_day']]);
+$bound=self_healing_v2_profile_bind(3,$cp,'disk_pct:C:');$p->beginTransaction();self_healing_v2_policy_save($p,3,$bound['policy']);$p->commit();approve('script',3);approve('automation',3);
+
+$makeContinuation=static function(bool $native=false,string $terminal='done')use($p):array{
+    unset($GLOBALS['continuation_receiver']);
+    $p->exec('DELETE FROM endpoint_shell_actions');$p->exec('DELETE FROM westy_automatic_queue_origins');$p->exec('DELETE FROM westy_automatic_intake');
+    queue_reset();$policy=westy_policy_read($p);westy_policy_save($p,1,$policy['revision'],westy_policy_defaults());
+    $GLOBALS['CONFIG']['westy_workflow']['enabled']=true;$GLOBALS['CONFIG']['ai']['enabled']=true;
+    $p->exec("UPDATE alerts SET rule_key='disk_pct:C:',metric_key='disk_pct',instance='C:' WHERE id=100");
+    $q=queue_start_one();$item=queue_item($q);$sid=(int)$item['session_id'];
+    check(westy_workflow_can_work($p,$sid),'synthetic predecessor first obtains ordinary v1 ownership');
+    $script=westy_workflow_checks()['storage'];
+    for($seq=1;$seq<=3;$seq++){
+        $probe=westy_diag_probe_add($p,$sid,$seq,'Synthetic disk check','Read the original disk measurements',$script,'read_only','auto');
+        $p->beginTransaction();
+        $job=mp_job_insert($p,3,1,'powershell',$script,['execution'=>['kind'=>'westy','subject_id'=>(int)$probe['id'],'session_id'=>$sid]]);
+        westy_diag_probe_attach_job($p,(int)$probe['id'],$job);$p->commit();
+        $p->exec("UPDATE jobs SET status='expired',finished_at=UTC_TIMESTAMP() WHERE id=".$job);
+        $p->exec('UPDATE repair_executions SET refused_at=UTC_TIMESTAMP(),expires_at=UTC_TIMESTAMP()-INTERVAL 1 MINUTE WHERE job_id='.$job);
+        if($native){
+            $action=bin2hex(random_bytes(16));$generation=$p->query('SELECT generation FROM repair_executions WHERE job_id='.$job)->fetchColumn();
+            $p->prepare("UPDATE repair_executions SET owner_token=? WHERE job_id=?")->execute(['native:'.$action,$job]);
+            $p->prepare("INSERT INTO endpoint_shell_actions(action_id,tenant_id,client_id,agent_id,session_id,subject,actor_scope_json,
+                conversation_id,run_id,origin_channel,request_key,request_hash,script_sha256,mode,effect,state,created_at,expires_at,finished_at,
+                job_id,execution_generation,staff_session_id,staff_user_id,terminal_json)
+                VALUES(?,1,1,3,?,'synthetic','{}',?,?,'alert',?,?,?,'inspect','Synthetic never-sent disk check','cancelled',UTC_TIMESTAMP(),UTC_TIMESTAMP()-INTERVAL 1 MINUTE,UTC_TIMESTAMP(),?,?,?,1,?)")
+                ->execute([$action,bin2hex(random_bytes(16)),bin2hex(random_bytes(16)),bin2hex(random_bytes(16)),bin2hex(random_bytes(16)),str_repeat('a',64),hash('sha256',$script),$job,$generation,$sid,'{"version":2}']);
+        }
+    }
+    westy_diag_session_close($p,1,$sid,$terminal,$terminal==='done'?'The diagnostic commands expired before dispatch.':null);
+    $p->prepare("UPDATE westy_alert_workflows SET remote_state='needs_human',remote_version=2,pending_payload=NULL,attempts=0 WHERE session_id=?")->execute([$sid]);
+    westy_queue_finish_item($p,$item,'needs_human','needs_human');westy_queue_tick($p);
+    return westy_workflow_for_session($p,$sid);
+};
+$oldRows=static function(array $w)use($p):array{
+    $sid=(int)$w['session_id'];$item=westy_queue_item_for_session($p,$sid);
+    return ['session'=>$p->query('SELECT * FROM westy_diag_sessions WHERE id='.$sid)->fetch(),
+        'probes'=>$p->query('SELECT * FROM westy_diag_probes WHERE session_id='.$sid.' ORDER BY id')->fetchAll(),
+        'jobs'=>$p->query('SELECT j.* FROM jobs j JOIN westy_diag_probes p ON p.job_id=j.id WHERE p.session_id='.$sid.' ORDER BY j.id')->fetchAll(),
+        'executions'=>$p->query('SELECT * FROM repair_executions WHERE session_id='.$sid.' ORDER BY generation')->fetchAll(),
+        'native'=>$p->query('SELECT * FROM endpoint_shell_actions WHERE staff_session_id='.$sid.' ORDER BY action_id')->fetchAll(),
+        'item'=>$item,'queue'=>westy_queue_get($p,$item['queue_id'])];
+};
+$makeReceiver=static function(array $w,array &$server)use($p):Closure{
+    $server=['version'=>2,'state'=>'needs_human','grant'=>['grant_key'=>westy_workflow_uuid(),'assignee_id'=>7,'expected_version'=>2,'created_at'=>gmdate('Y-m-d\TH:i:s\Z')],
+        'accepted'=>null,'resume_calls'=>0,'escalate_calls'=>0,'bodies'=>[],'lose_resume'=>false,'fail_after_accept'=>false];
+    return static function(string $body)use($w,&$server,$p):array{
+        $request=westy_continuation_json($body);$server['bodies'][]=$body;
+        if(($request['schema_version']??null)===1){
+            check($request['action']==='escalate'&&$request['expected_version']===$server['version'],'stopped continuation uses exact-version existing v1 escalation');
+            $server['escalate_calls']++;$server['version']++;$server['state']='needs_human';
+            return ['ok'=>true]+array_intersect_key($request,array_flip(['event_key','tenant_slug','customer_id','alert_key','workflow_key','action']))
+                +['receipt_id'=>$request['event_key'],'version'=>$server['version'],'state'=>'needs_human','ticket_id'=>(int)$w['ticket_id'],'ticket_url'=>$w['ticket_url']];
+        }
+        check(is_array($request)&&westy_continuation_request_valid($request),'synthetic receiver requires the exact v2 request');
+        if($request['action']==='resume'){
+            $server['resume_calls']++;
+            check(!$p->inTransaction()&&(int)$p->query("SELECT COUNT(*) FROM westy_diag_sessions WHERE status IN ('active','awaiting_approval')")->fetchColumn()===0,
+                'no transaction or active session exists when resume is sent');
+            $intent=westy_continuation_record($p,$w['id'],$request['continuation_key'],'intent');
+            check($intent&&$intent['body']===$body&&$intent['request_sha256']===hash('sha256',$body),'exact frozen non-executing intent is durable before send');
+            if($server['accepted']){
+                check($body===$server['original_body'],'resume retry never changes event/body/grant/continuation identity');
+                return array_replace($server['accepted']['original_receipt'],['replayed'=>true]);
+            }
+            check($request['expected_version']===$server['version']&&$request['grant_key']===$server['grant']['grant_key'],'resume consumes the exact current assignee grant');
+            $server['version']++;$server['state']='working';$server['original_body']=$body;
+            $receipt=['schema_version'=>2,'ok'=>true]+array_intersect_key($request,array_flip(['action','event_key','workflow_key','tenant_slug','customer_id','alert_key','grant_key','continuation_key']))
+                +['ticket_id'=>(int)$w['ticket_id'],'ticket_url'=>$w['ticket_url'],'version'=>$server['version'],'state'=>'working','receipt_id'=>$request['event_key'],
+                    'replayed'=>false,'accepted_at'=>gmdate('Y-m-d\TH:i:s\Z'),'request_sha256'=>hash('sha256',$body)];
+            $server['accepted']=['grant_key'=>$request['grant_key'],'continuation_key'=>$request['continuation_key'],'event_key'=>$request['event_key'],
+                'version'=>$server['version'],'accepted_at'=>$receipt['accepted_at'],'request_sha256'=>$receipt['request_sha256'],'original_receipt'=>$receipt];
+            if(isset($server['after_resume']))($server['after_resume'])();
+            return $server['lose_resume']?['ok'=>false]:$receipt;
+        }
+        if($server['accepted']&&$server['fail_after_accept'])return ['ok'=>false];
+        if(isset($server['on_status'])){$hook=$server['on_status'];unset($server['on_status']);$hook();}
+        return ['schema_version'=>2,'ok'=>true]+array_intersect_key($request,array_flip(['action','event_key','workflow_key','tenant_slug','customer_id','alert_key']))
+            +['ticket_id'=>(int)$w['ticket_id'],'ticket_url'=>$w['ticket_url'],'version'=>$server['version'],'state'=>$server['state'],'receipt_id'=>null,'replayed'=>false,
+                'binding'=>['client_id'=>41,'status'=>'active'],'ticket'=>['client_id'=>41,'status'=>$server['state']==='working'?'In Progress':'Open',
+                    'assignee_id'=>$server['state']==='working'?null:7,'merged_into_id'=>null,'resolved_at'=>null],
+                'pending_grant'=>$server['state']==='needs_human'&&$server['accepted']===null?$server['grant']:null,'accepted_continuation'=>$server['accepted']];
+    };
+};
+$server=[];$continuationLock=diag_lock($p,'queue');check($continuationLock!==null,'handback suite holds the actual queue mutex');
+try{
+    foreach([false,true] as $native){
+        $w=$makeContinuation($native);$before=$oldRows($w);$receiver=$makeReceiver($w,$server);
+        $result=westy_continuation_step($p,$w['id'],$receiver);
+        check($result['state']==='active'&&$result['session_id']!==(int)$w['session_id']&&$server['resume_calls']===1,
+            ($native?'native':'legacy').' confirmed-unsent handback starts one fresh session');
+        check($oldRows($w)===$before,'continuation leaves old session, probes, jobs, native actions, queue and item byte-identical');
+        $current=westy_workflow_for_session($p,$result['session_id']);$intent=westy_continuation_current($p,$current);
+        check($intent['history']['client_id']===1&&$intent['remote_client_id']===41,'positive handback keeps different MP and SH local numeric client IDs separate');
+        check($current['id']===$w['id']&&$current['ticket_id']===$w['ticket_id']&&westy_reset_hash($intent['workflow'])===westy_reset_hash($w),'same case/workflow retains the exact original binding archive');
+        check(!str_contains(json_encode($intent),westy_workflow_checks()['storage'])&&!str_contains(json_encode($intent),'diagnostic commands expired'),
+            'durable continuation archive contains no raw command or report body');
+        check(denied(static fn()=>westy_workflow_for_session($p,(int)$w['session_id'])),'old session is refused by strict execution lookup');
+        $snapshot=reset_fixture_snapshot($p,1,1,(int)$w['session_id'],null,true);
+        check($snapshot['read_only']&&$snapshot['workflow']['state']==='continued'&&$snapshot['status']==='done','actual API exposes old done session through explicit read-only history');
+        $again=westy_continuation_step($p,$w['id'],$receiver);
+        check($again['session_id']===$result['session_id']&&$server['resume_calls']===1&&(int)$p->query('SELECT COUNT(*) FROM westy_diag_sessions')->fetchColumn()===2,
+            'uncertain local success reconciles the same binding without another resume or session');
+        $GLOBALS['continuation_receiver']=$receiver;$GLOBALS['CONFIG']['westy_repairs']['enabled']=true;
+        westy_repair_step($p,westy_diag_session_get($p,1,$result['session_id']));
+        $approval=$p->query("SELECT * FROM westy_queue_approvals WHERE kind='recipe' ORDER BY id DESC LIMIT 1")->fetch();
+        check($approval&&$approval['script']===$continuationTemp['body'],'accepted current continuation offers the current exact cleanup material');
+        westy_queue_decide($p,$result['queue_id'],1,'admin',(int)$approval['id'],$approval['script_sha256'],true);
+        westy_queue_approval_step($p,westy_queue_item_for_session($p,$result['session_id']));
+        $job=(int)$p->query('SELECT id FROM jobs ORDER BY id DESC LIMIT 1')->fetchColumn();
+        $p->beginTransaction();check(repair_execution_claim($p,$job,3),'actual updated recipe claim accepts current matching continuation authority');$p->rollBack();
+        $server['state']='human_owned';$server['version']++;
+        $p->beginTransaction();check(!repair_execution_claim($p,$job,3),'historical resume receipt cannot override later human takeover at actual claim');$p->rollBack();
+        check($oldRows($w)===$before,'new recipe and later refusal never rewrite any original command');
+    }
+    $w=$makeContinuation(true);$before=$oldRows($w);$receiver=$makeReceiver($w,$server);
+    $server['lose_resume']=true;$server['fail_after_accept']=true;
+    check(denied(static fn()=>westy_continuation_step($p,$w['id'],$receiver)),'lost resume and status replies remain unresolved');
+    check((int)$p->query('SELECT COUNT(*) FROM westy_diag_sessions')->fetchColumn()===1&&$oldRows($w)===$before,'lost acceptance creates no active session and preserves all evidence');
+    $savedBodies=array_values(array_filter($server['bodies'],static fn($raw)=>json_decode($raw,true)['action']==='resume'));
+    $server['fail_after_accept']=false;
+    $recovered=westy_continuation_step($p,$w['id'],$receiver);
+    check($recovered['state']==='active'&&$server['resume_calls']===1&&$savedBodies[0]===$server['original_body'],'fresh status recovers original acceptance without replaying a command or resume');
+
+    foreach(['accepted','missing','mismatched'] as $late){
+        $w=$makeContinuation();$before=$oldRows($w);$receiver=$makeReceiver($w,$server);
+        $key=westy_workflow_uuid();$request=westy_continuation_request($w,$server['grant'],$key);
+        $request['occurred_at']=gmdate('Y-m-d\TH:i:s\Z',time()-86401);
+        $body=json_encode($request,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES);
+        // Model a previously committed immutable intent, not a rewrite of an existing record.
+        mp_active_tenant_write($p,1,static function()use($p,$w,$server,$key,$body):void{
+            $history=westy_continuation_history($p,$w);
+            westy_continuation_record($p,$w['id'],$key,'intent',['workflow'=>$w,'history'=>$history,'history_sha256'=>westy_reset_hash($history),
+                'continuation_key'=>$key,'body'=>$body,'request_sha256'=>hash('sha256',$body),'grant'=>$server['grant'],'remote_client_id'=>41,
+                'intake_revision'=>westy_intake_state($p)['revision']],1,3);
+        });
+        if($late!=='missing'){
+            $receipt=['schema_version'=>2,'ok'=>true]+array_intersect_key($request,array_flip(['action','event_key','workflow_key','tenant_slug','customer_id','alert_key','grant_key','continuation_key']))
+                +['ticket_id'=>(int)$w['ticket_id'],'ticket_url'=>$w['ticket_url'],'version'=>3,'state'=>'working','receipt_id'=>$request['event_key'],
+                    'replayed'=>false,'accepted_at'=>$request['occurred_at'],'request_sha256'=>$late==='mismatched'?str_repeat('e',64):hash('sha256',$body)];
+            $server['state']='working';$server['version']=3;
+            $server['accepted']=['grant_key'=>$request['grant_key'],'continuation_key'=>$key,'event_key'=>$request['event_key'],
+                'version'=>3,'accepted_at'=>$receipt['accepted_at'],'request_sha256'=>$receipt['request_sha256'],'original_receipt'=>$receipt];
+        }
+        $result=westy_continuation_step($p,$w['id'],$receiver);
+        check($server['resume_calls']===0&&$result['state']===($late==='accepted'?'active':'unresolved'),
+            'expired resume uses only fresh status with '.$late.' original acceptance');
+        check($oldRows($w)===$before,'late '.$late.' recovery preserves every original command and session');
+        if($late!=='accepted')check((int)$p->query('SELECT COUNT(*) FROM westy_diag_sessions')->fetchColumn()===1,'late '.$late.' evidence never creates active work');
+    }
+
+    $w=$makeContinuation();$receiver=$makeReceiver($w,$server);
+    $p->exec("CREATE TRIGGER continuation_fail_session BEFORE INSERT ON westy_diag_sessions FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='synthetic activation failure'");
+    try{check(denied(static fn()=>westy_continuation_step($p,$w['id'],$receiver)),'local finalization failure after remote acceptance surfaces uncertainty');}
+    finally{$p->exec('DROP TRIGGER continuation_fail_session');}
+    check((int)$p->query('SELECT COUNT(*) FROM westy_diag_sessions')->fetchColumn()===1&&westy_queue_active($p)===null,'failed finalization rolls back new session and queue together');
+    $recovered=westy_continuation_step($p,$w['id'],$receiver);
+    check($recovered['state']==='active'&&$server['resume_calls']===1,'same accepted intent recovers a failed local finalization exactly once');
+
+    foreach(['stop','stop_resume','policy','binding','human','active_queue','unknown_lease'] as $race){
+        $w=$makeContinuation(true);$before=$oldRows($w);$receiver=$makeReceiver($w,$server);
+        $server['after_resume']=static function()use($other,$p,$race,&$server):void{
+            if($race==='stop'){$state=westy_intake_state($other);westy_intake_update($other,$state['revision'],$state['after_alert_id'],true,1);}
+            if($race==='stop_resume'){$state=westy_intake_state($other);$stopped=westy_intake_update($other,$state['revision'],$state['after_alert_id'],true,1);westy_intake_resume($other,1,$stopped['revision']);}
+            if($race==='policy'){$policy=westy_policy_read($other);$caps=$policy['capabilities'];$caps['diagnostics']=false;westy_policy_save($other,1,$policy['revision'],$caps);}
+            if($race==='binding')$other->exec('UPDATE agents SET client_id=2 WHERE id=3');
+            if($race==='human'){$server['state']='human_owned';$server['version']++;}
+            if($race==='active_queue')westy_queue_start($other,1,[103],westy_workflow_uuid());
+            if($race==='unknown_lease')$other->exec("INSERT INTO jobs(agent_id,job_type,payload,status,picked_at) VALUES(3,'powershell','Synthetic unresolved independent work','expired',UTC_TIMESTAMP())");
+        };
+        $result=westy_continuation_step($p,$w['id'],$receiver);
+        check($result['state']==='stopped'&&(int)$p->query('SELECT COUNT(*) FROM westy_diag_sessions')->fetchColumn()===1,
+            $race.' after receiver acceptance creates no fresh active session');
+        check($oldRows($w)===$before,$race.' preserves every original closed-session and unsent-command field');
+        check($server['escalate_calls']===($race==='human'?0:1),$race.' respects actual current owner before exact-v1 handback');
+    }
+    foreach(['lost_before_accept','lost_after_accept','version_changed'] as $loss){
+        $w=$makeContinuation(true);$before=$oldRows($w);$receiver=$makeReceiver($w,$server);$escalations=[];
+        $server['after_resume']=static function()use($other):void{
+            $state=westy_intake_state($other);westy_intake_update($other,$state['revision'],$state['after_alert_id'],true,1);
+        };
+        $transport=static function(string $body)use($receiver,$loss,&$escalations):array{
+            $request=json_decode($body,true);
+            if(($request['schema_version']??null)!==1)return $receiver($body);
+            $escalations[]=$body;
+            if(count($escalations)===1){
+                if($loss==='lost_after_accept')$receiver($body);
+                return ['ok'=>false];
+            }
+            return $receiver($body);
+        };
+        check(westy_continuation_step($p,$w['id'],$transport)['state']==='stopped',$loss.' preserves Stop after an uncertain handback reply');
+        $intents=westy_continuation_records($p,$w['id'],'intent');$key=array_key_first($intents);
+        $outbox=westy_continuation_record($p,$w['id'],$key,'escalation');
+        if($loss==='version_changed')$server['version']++;
+        $again=westy_continuation_step($p,$w['id'],$transport);
+        check($again['state']==='stopped'&&$server['resume_calls']===1
+            &&count($escalations)===($loss==='lost_before_accept'?2:1)
+            &&count(array_unique($escalations))===1&&$escalations[0]===$outbox['body'],
+            $loss.' never remints a resume or changes the frozen escalation event, body or expected version');
+        check(count(westy_continuation_records($p,$w['id'],'intent'))===1
+            &&westy_continuation_record($p,$w['id'],$key,'escalation')===$outbox
+            &&(int)$p->query('SELECT COUNT(*) FROM westy_diag_sessions')->fetchColumn()===1&&$oldRows($w)===$before,
+            $loss.' retains the original command history and one durable handback intent');
+    }
+    $w=$makeContinuation();$before=$oldRows($w);$receiver=$makeReceiver($w,$server);
+    $p->exec('INSERT INTO automation_runs(automation_id,alert_id,agent_id) VALUES(3,100,3)');
+    $priorRun=$p->query('SELECT * FROM automation_runs')->fetchAll();
+    check(westy_continuation_step($p,$w['id'],$receiver)['state']==='ineligible'&&$server['resume_calls']===0,
+        'a prior standalone run for the same alert cannot be rebound into a continuation');
+    check($oldRows($w)===$before&&$p->query('SELECT * FROM automation_runs')->fetchAll()===$priorRun,
+        'refusing an existing same-case run preserves the run and every prior command');
+    foreach(['claimed','started','dispatched','delivered','output','unknown_native'] as $bad){
+        $w=$makeContinuation(true);$receiver=$makeReceiver($w,$server);
+        if($bad==='claimed')$p->exec('UPDATE endpoint_shell_actions SET claimed_at=UTC_TIMESTAMP() LIMIT 1');
+        if($bad==='started')$p->exec('UPDATE endpoint_shell_actions SET started_at=UTC_TIMESTAMP() LIMIT 1');
+        if($bad==='dispatched')$p->exec('UPDATE endpoint_shell_actions SET terminal_dispatched_at=UTC_TIMESTAMP() LIMIT 1');
+        if($bad==='delivered')$p->exec('UPDATE repair_executions SET delivered_at=UTC_TIMESTAMP() LIMIT 1');
+        if($bad==='output')$p->exec("UPDATE jobs SET output='Synthetic real output' LIMIT 1");
+        if($bad==='unknown_native')$p->exec("UPDATE endpoint_shell_actions SET state='unknown' LIMIT 1");
+        $before=$oldRows($w);$result=westy_continuation_step($p,$w['id'],$receiver);
+        check($result['state']==='ineligible'&&$server['resume_calls']===0&&$oldRows($w)===$before,$bad.' history cannot be called confirmed-unsent or modified to qualify');
+    }
+    $w=$makeContinuation();$before=$oldRows($w);$visited=[];
+    for($n=0;$n<5;$n++){
+        $aid=3000+$n;$p->prepare("INSERT INTO alerts(id,agent_id,rule_key,metric_key,instance,severity,status,opened_at,message) VALUES(?,3,'disk_pct:C:','disk_pct','C:','critical','open',UTC_TIMESTAMP(),'Synthetic discovery case')")->execute([$aid]);
+        $sid=westy_diag_session_create($p,1,1,3,'Synthetic discovery-only closed session','auto');
+        mp_active_tenant_write($p,1,static function()use($p,$sid,$aid):void{westy_workflow_attach($p,$sid,westy_workflow_alert($p,$aid));});
+        westy_diag_session_close($p,1,$sid,'error',null);
+        $p->prepare("UPDATE westy_alert_workflows SET remote_state='needs_human',remote_version=2,pending_payload=NULL,ticket_id=10,ticket_url='https://safeharbor.8westit.com/ticket.php?id=10' WHERE session_id=?")->execute([$sid]);
+        $qid=westy_workflow_uuid();
+        $p->prepare("INSERT INTO westy_alert_queues(id,tenant_id,user_id,request_key,selection_sha256,status,reason) VALUES(?,1,1,?,?,'completed','complete')")
+            ->execute([$qid,westy_workflow_uuid(),hash('sha256','synthetic discovery '.$aid)]);
+        $p->prepare("INSERT INTO westy_alert_queue_items(tenant_id,queue_id,position,alert_id,agent_id,client_id,customer_id,rule_key,device_name,alert_message,status,reason,session_id,finished_at)
+            VALUES(1,?,1,?,3,1,?,'disk_pct:C:','Synthetic device','Synthetic case','needs_human','needs_human',?,UTC_TIMESTAMP())")->execute([$qid,$aid,$customer,$sid]);
+    }
+    $p->exec('UPDATE westy_alert_workflows SET updated_at=UTC_TIMESTAMP()-INTERVAL 1 HOUR');
+    $GLOBALS['continuation_receiver']=static function(string $raw)use(&$visited):array{
+        $request=json_decode($raw,true);$visited[]=$request['workflow_key'];
+        return ['schema_version'=>2,'ok'=>true]+array_intersect_key($request,array_flip(['action','event_key','workflow_key','tenant_slug','customer_id','alert_key']))
+            +['ticket_id'=>10,'ticket_url'=>'https://safeharbor.8westit.com/ticket.php?id=10','version'=>2,'state'=>'needs_human','receipt_id'=>null,'replayed'=>false,
+                'binding'=>['client_id'=>41,'status'=>'active'],'ticket'=>['client_id'=>41,'status'=>'Open','assignee_id'=>7,'merged_into_id'=>null,'resolved_at'=>null],
+                'pending_grant'=>null,'accepted_continuation'=>null];
+    };
+    check(!westy_continuation_tick($p)&&!westy_continuation_tick($p)&&count(array_unique($visited))===6,
+        'bounded continuation discovery rotates beyond five cases without grants');
+    check($oldRows($w)===$before,'discovery rotation leaves every old session and execution row unchanged');
+    unset($GLOBALS['continuation_receiver']);
+
+    $w=$makeContinuation();$receiver=$makeReceiver($w,$server);$beforeAudit=(int)$p->query('SELECT COUNT(*) FROM audit_log')->fetchColumn();
+    $p->exec("CREATE TRIGGER continuation_fail_audit BEFORE INSERT ON audit_log FOR EACH ROW BEGIN IF NEW.action='westy_continue_record' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='synthetic archive failure'; END IF; END");
+    try{check(denied(static fn()=>westy_continuation_step($p,$w['id'],$receiver)),'failed durable intent prevents resume transport');}
+    finally{$p->exec('DROP TRIGGER continuation_fail_audit');}
+    check($server['resume_calls']===0&&(int)$p->query('SELECT COUNT(*) FROM audit_log')->fetchColumn()===$beforeAudit,'failed intent rolls back every archive fragment before network action');
+    $result=westy_continuation_step($p,$w['id'],$receiver);
+    $p->exec("UPDATE audit_log SET detail=CONCAT(LEFT(detail,CHAR_LENGTH(detail)-1),'!') WHERE action='westy_continue_data' AND detail LIKE 'v1|".$w['id']."|%|activated|%' LIMIT 1");
+    check(denied(static fn()=>westy_continuation_current($p,westy_workflow_for_session($p,$result['session_id']))),'corrupt activated archive cannot downgrade a multiple-binding session to v1 authority');
+    check(denied(static fn()=>westy_workflow_snapshot($p,(int)$w['session_id'])),'corrupt history is not hidden behind a misleading historical projection');
+}finally{unset($GLOBALS['continuation_receiver']);diag_unlock($p,$continuationLock);}
+
 echo "$pass queue and migration checks passed\n";

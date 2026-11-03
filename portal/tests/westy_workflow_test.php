@@ -36,14 +36,14 @@ wf_check(westy_workflow_recovery(array_replace($e,['last_eval_at'=>'2026-09-07 1
 /* Execute actual storage and tenant seam in an isolated tree, never loading checkout config. */
 $tmp = sys_get_temp_dir() . '/mp-westymsp-' . bin2hex(random_bytes(8));
 mkdir($tmp.'/lib',0700,true); mkdir($tmp.'/config',0700,true);
-foreach (['bootstrap.php','tenancy.php','westy_workflow.php','endpoint_shell_policy.php','westy_workflow_policy.php','westy_workflow_learning.php','westy_queue_policy.php','westy_alert_queue.php','westy_capability_policy.php'] as $f) copy(__DIR__.'/../lib/'.$f,$tmp.'/lib/'.$f);
+foreach (['bootstrap.php','tenancy.php','westy_workflow.php','westy_workflow_continuation.php','endpoint_shell_policy.php','westy_workflow_policy.php','westy_workflow_learning.php','westy_queue_policy.php','westy_alert_queue.php','westy_capability_policy.php'] as $f) copy(__DIR__.'/../lib/'.$f,$tmp.'/lib/'.$f);
 $customer = westy_workflow_uuid();
 $config = ['tenancy'=>['mode'=>'pool'], 'westy_workflow'=>['enabled'=>true,'tenant_slugs'=>['fixture'],'customer_ids'=>[$customer],'agent_ids'=>[4]]];
 file_put_contents($tmp.'/config/config.php','<?php return '.var_export($config,true).';');
 register_shutdown_function(static function () use ($tmp): void {
     $resolved=realpath($tmp); $base=realpath(sys_get_temp_dir());
     if (!$resolved || !$base || !str_starts_with($resolved,$base.DIRECTORY_SEPARATOR) || !str_starts_with(basename($resolved),'mp-westymsp-')) return;
-    foreach (['bootstrap.php','tenancy.php','westy_workflow.php','endpoint_shell_policy.php','westy_workflow_policy.php','westy_workflow_learning.php','westy_queue_policy.php','westy_alert_queue.php','westy_capability_policy.php'] as $f) @unlink($tmp.'/lib/'.$f);
+    foreach (['bootstrap.php','tenancy.php','westy_workflow.php','westy_workflow_continuation.php','endpoint_shell_policy.php','westy_workflow_policy.php','westy_workflow_learning.php','westy_queue_policy.php','westy_alert_queue.php','westy_capability_policy.php'] as $f) @unlink($tmp.'/lib/'.$f);
     @unlink($tmp.'/config/config.php'); @rmdir($tmp.'/config'); @rmdir($tmp.'/lib'); @rmdir($tmp);
 });
 /* The pure policy was loaded above; copy has identical declarations and is marked included. */
@@ -185,4 +185,58 @@ tenant_scope(1,static function () use ($hub): void {
     wf_check(mp_westy_hub_sessions($hub,1,$admin,5)===[],'selected other-tenant computer cannot expose history');
     wf_check(mp_westy_hub_sessions($hub,1,$tech,4)[0]['status']==='aborted','stopped diagnostic state remains stored evidence');
 });
+$cw=['id'=>westy_workflow_uuid(),'tenant_slug'=>'fixture','customer_id'=>westy_workflow_uuid(),'alert_id'=>3096,'ticket_id'=>88];
+$grant=['grant_key'=>westy_workflow_uuid(),'assignee_id'=>7,'expected_version'=>4,'created_at'=>'2026-11-03T18:00:00Z'];
+$request=westy_continuation_request($cw,$grant,westy_workflow_uuid());$body=json_encode($request,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES);
+$resume=['schema_version'=>2,'ok'=>true]+array_intersect_key($request,array_flip(['action','event_key','workflow_key','tenant_slug','customer_id','alert_key','grant_key','continuation_key']))
+    +['ticket_id'=>88,'ticket_url'=>'https://safeharbor.8westit.com/ticket.php?id=88','version'=>5,'state'=>'working',
+        'receipt_id'=>$request['event_key'],'replayed'=>false,'accepted_at'=>'2026-11-03T18:00:01Z','request_sha256'=>hash('sha256',$body)];
+wf_check(count($request)===12&&westy_continuation_request_valid($request),'exact twelve-field v2 resume envelope');
+$requestClock=strtotime($request['occurred_at']);
+foreach([[-30,true],[-31,false],[86400,true],[86401,false]] as [$age,$valid])
+    wf_check(westy_continuation_request_current($body,$requestClock+$age)===$valid,'existing receiver request age boundary '.$age);
+wf_check(westy_continuation_receipt_valid($request,$resume,$body,88),'exact original resume receipt');
+wf_check(westy_continuation_receipt_valid($request,array_replace($resume,['replayed'=>true]),$body,88),'exact resume replay is accepted evidence');
+foreach(array_keys($resume) as $key){$bad=$resume;unset($bad[$key]);wf_check(!westy_continuation_receipt_valid($request,$bad,$body,88),'resume requires field '.$key);}
+foreach(['schema_version'=>1,'version'=>6,'ticket_id'=>'88','replayed'=>1,'request_sha256'=>str_repeat('0',64),
+    'grant_key'=>westy_workflow_uuid(),'continuation_key'=>westy_workflow_uuid(),'accepted_at'=>'2026-02-30T00:00:00Z','state'=>'human_owned','extra'=>true] as $key=>$value)
+    wf_check(!westy_continuation_receipt_valid($request,array_replace($resume,[$key=>$value]),$body,88),'bad resume receipt refused: '.$key);
+$statusRequest=westy_continuation_request($cw);
+$status=['schema_version'=>2,'ok'=>true]+array_intersect_key($statusRequest,array_flip(['action','event_key','workflow_key','tenant_slug','customer_id','alert_key']))
+    +['ticket_id'=>88,'ticket_url'=>'https://safeharbor.8westit.com/ticket.php?id=88','version'=>5,'state'=>'working','receipt_id'=>null,'replayed'=>false,
+        'binding'=>['client_id'=>91,'status'=>'active'],'ticket'=>['client_id'=>91,'status'=>'In Progress','assignee_id'=>null,'merged_into_id'=>null,'resolved_at'=>null],
+        'pending_grant'=>null,'accepted_continuation'=>['grant_key'=>$request['grant_key'],'continuation_key'=>$request['continuation_key'],
+            'event_key'=>$request['event_key'],'version'=>5,'accepted_at'=>$resume['accepted_at'],'request_sha256'=>$resume['request_sha256'],'original_receipt'=>$resume]];
+$intent=['body'=>$body,'workflow'=>$cw,'remote_client_id'=>91];
+wf_check(westy_continuation_request_valid($statusRequest)&&$statusRequest['expected_version']===0&&$statusRequest['summary']===''
+    &&$statusRequest['grant_key']===null&&$statusRequest['continuation_key']===null,'status request has exact null/read-only shape');
+wf_check(westy_continuation_status_valid($statusRequest,$status,88)&&westy_continuation_owned($intent,$status),'fresh v2 ownership with exact accepted association');
+$bad=$status;$bad['ticket']['client_id']=92;
+wf_check(!westy_continuation_status_valid($statusRequest,$bad,88),'different remote binding and ticket client IDs cannot borrow authority');
+$bad=$status;$bad['customer_id']=westy_workflow_uuid();
+wf_check(!westy_continuation_status_valid($statusRequest,$bad,88),'different permanent customer UUID cannot borrow remote case authority');
+$bad=$status;$bad['binding']['client_id']=92;$bad['ticket']['client_id']=92;
+wf_check(westy_continuation_status_valid($statusRequest,$bad,88)&&!westy_continuation_owned($intent,$bad),'changed internally matching remote binding cannot override the accepted association');
+foreach(array_keys($status) as $key){$bad=$status;unset($bad[$key]);wf_check(!westy_continuation_status_valid($statusRequest,$bad,88),'status requires field '.$key);}
+foreach(['working','needs_human','human_owned','resolved'] as $state){
+    $later=$status;$later['version']=6;$later['state']=$state;
+    if($state!=='working')$later['ticket']['assignee_id']=7;
+    wf_check(westy_continuation_status_valid($statusRequest,$later,88),'original receipt survives later state '.$state);
+    wf_check(westy_continuation_owned($intent,$later)===($state==='working'),'historical acceptance cannot override current '.$state);
+}
+foreach(['merged_into_id'=>9,'resolved_at'=>'2026-11-03T18:01:00Z','assignee_id'=>7,'status'=>'Closed'] as $key=>$value){
+    $bad=$status;$bad['ticket'][$key]=$value;wf_check(!westy_continuation_owned($intent,$bad),'current ticket '.$key.' prevents authority');
+}
+foreach(['original_receipt'=>null,'request_sha256'=>str_repeat('1',64),'grant_key'=>westy_workflow_uuid(),'version'=>6] as $key=>$value){
+    $bad=$status;$bad['accepted_continuation'][$key]=$value;wf_check(!westy_continuation_status_valid($statusRequest,$bad,88),'accepted association mismatch refused: '.$key);
+}
+$raw=json_encode($status,JSON_THROW_ON_ERROR);
+wf_check(westy_continuation_json($raw)===$status,'strict nested status JSON round trip');
+foreach([substr($raw,0,-1).',"ok":true}',str_replace('"client_id":91','"client_id":91,"client_id":91',$raw),
+    substr($raw,0,-1).',"\\u006fk":true}'] as $bad)wf_check(westy_continuation_json($bad)===null,'duplicate or escaped duplicate JSON keys refused');
+$grantStatus=$status;$grantStatus['state']='needs_human';$grantStatus['version']=4;$grantStatus['accepted_continuation']=null;
+$grantStatus['ticket']['status']='Open';$grantStatus['ticket']['assignee_id']=7;$grantStatus['pending_grant']=$grant;
+wf_check(westy_continuation_status_valid($statusRequest,$grantStatus,88),'exact current assignee grant discoverable');
+$grantStatus['ticket']['assignee_id']=8;
+wf_check(!westy_continuation_status_valid($statusRequest,$grantStatus,88),'stale assignee grant cannot be discovered');
 echo "Westy workflow: $passed passed.\n";
