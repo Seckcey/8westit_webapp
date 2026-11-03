@@ -474,6 +474,32 @@ function westy_workflow_public(?array $w): ?array
         'needs_operator' => !$retired && (int)$w['attempts'] >= 10, 'approval_policy' => 'Ordinary authorized work may proceed after review. Dangerous or disruptive actions require exact approval.'];
 }
 
+/** Read-only history projection. Execution callers keep the strict missing-ledger guard. */
+function westy_workflow_snapshot(PDO $pdo,int $sid): ?array
+{
+    try{return westy_workflow_public(westy_workflow_for_session($pdo,$sid));}
+    catch(Throwable $unavailable){
+        $s=tenant_query($pdo,'SELECT * FROM westy_diag_sessions WHERE tenant_id=? AND id=?',[tenant_require(),$sid])->fetch(PDO::FETCH_ASSOC);
+        if(!$s||!in_array($s['status'],['error','aborted'],true)||$s['closed_at']===null||empty($s['workflow_key']))throw $unavailable;
+        // Only a verified reset archive establishes this disposition; missing storage alone does not.
+        $headers=$pdo->prepare("SELECT detail FROM audit_log WHERE tenant_id=? AND action='westy_ticket_reset' ORDER BY id DESC LIMIT 20");
+        $headers->execute([tenant_require()]);
+        foreach($headers->fetchAll(PDO::FETCH_COLUMN) as $header){
+            $parts=explode('|',$header);
+            if(count($parts)!==5||$parts[0]!=='v1'||!preg_match('/^[a-f0-9]{64}$/D',$parts[1]))continue;
+            $archive=westy_reset_archive_read($pdo,$parts[1]);
+            foreach($archive['data']['workflows']??[] as $w){
+                if($w['id']!==$s['workflow_key']||(int)$w['session_id']!==$sid||(int)$w['tenant_id']!==tenant_require()||(int)$w['agent_id']!==(int)$s['agent_id'])continue;
+                // An inconsistent live row must not be hidden by an older archive.
+                if(tenant_query($pdo,'SELECT id FROM westy_alert_workflows WHERE tenant_id=? AND (id=? OR session_id=?)',[tenant_require(),$w['id'],$sid])->fetchColumn()!==false)throw $unavailable;
+                return ['id'=>$w['id'],'ticket_id'=>null,'ticket_url'=>null,'state'=>'reset','handoff_pending'=>false,'needs_operator'=>false,
+                    'approval_policy'=>'Historical ticket handoff reset. Original session evidence is retained.'];
+            }
+        }
+        throw $unavailable;
+    }
+}
+
 /** Canonical reset evidence, never a transport payload. Row strings remain byte-identical. */
 function westy_reset_json(array $value): string
 {
@@ -496,11 +522,11 @@ function westy_reset_target(PDO $pdo,int $sid,?array $archived=null,bool $lockin
         ||!westy_workflow_operator_retired(array_replace($w,['last_error'=>'operator_retired:'.hash('sha256',$w['pending_payload'])])))
         throw new RuntimeException('reset_target_ineligible');
     // These six stale first claims never executed. Evidence children are not deleted to satisfy a FK.
-    foreach ([['SELECT p.id FROM westy_diag_probes p JOIN westy_diag_sessions s ON s.id=p.session_id WHERE s.tenant_id=? AND p.session_id=?',[$tid,$sid]],
-        ['SELECT workflow_id FROM westy_repair_attempts WHERE tenant_id=? AND workflow_id=?',[$tid,$w['id']]],
-        ['SELECT id FROM westy_queue_approvals WHERE tenant_id=? AND session_id=?',[$tid,$sid]],
-        ['SELECT generation FROM repair_executions WHERE tenant_id=? AND session_id=?',[$tid,$sid]]] as [$sql,$params]) {
-        if(tenant_query($pdo,$sql.$lock,$params)->fetchColumn()!==false)throw new RuntimeException('reset_execution_history_requires_review');
+    foreach ([tenant_query($pdo,'SELECT p.id FROM westy_diag_probes p JOIN westy_diag_sessions s ON s.id=p.session_id WHERE s.tenant_id=? AND p.session_id=?'.$lock,[$tid,$sid])->fetchColumn(),
+        tenant_query($pdo,'SELECT workflow_id FROM westy_repair_attempts WHERE tenant_id=? AND workflow_id=?'.$lock,[$tid,$w['id']])->fetchColumn(),
+        tenant_query($pdo,'SELECT id FROM westy_queue_approvals WHERE tenant_id=? AND session_id=?'.$lock,[$tid,$sid])->fetchColumn(),
+        tenant_query($pdo,'SELECT generation FROM repair_executions WHERE tenant_id=? AND session_id=?'.$lock,[$tid,$sid])->fetchColumn()] as $evidence) {
+        if($evidence!==false)throw new RuntimeException('reset_execution_history_requires_review');
     }
     $items=tenant_query($pdo,'SELECT * FROM westy_alert_queue_items WHERE tenant_id=? AND session_id=? ORDER BY id'.$lock,[$tid,$sid])->fetchAll(PDO::FETCH_ASSOC);
     $queues=[];
@@ -549,12 +575,24 @@ function westy_reset_plan(PDO $pdo,int $uid,array $sessions,array $failures,stri
         $r=tenant_query($pdo,'SELECT * FROM svc_outbox WHERE tenant_id=? AND id=?',[tenant_require(),$id])->fetch(PDO::FETCH_ASSOC);
         if($id>$svcCutoff||!$r||$r['delivered_at']!==null||(int)$r['attempts']!==0||$r['last_error']==='operator_ticket_reset'
             ||!in_array($r['event'],['opened','resolved'],true))throw new RuntimeException('reset_svc_ineligible');
-        $m['svc_outbox'][]=['id'=>$id,'row_sha256'=>westy_reset_hash($r),'payload_sha256'=>hash('sha256',$r['payload_json'])];
+        $m['svc_outbox'][]=['id'=>$id,'event'=>$r['event'],'alert_id'=>$r['alert_id']===null?null:(int)$r['alert_id'],'row_sha256'=>westy_reset_hash($r),'payload_sha256'=>hash('sha256',$r['payload_json'])];
     }
     return $m;
 }
 
 /** Protected owner receipt, not an invented signed remote-absence response. */
+function westy_reset_evidence_ref(mixed $ref): bool
+{
+    return is_array($ref)&&count($ref)===2&&is_string($ref['path']??null)&&$ref['path']!==''&&strlen($ref['path'])<=2048
+        &&is_string($ref['sha256']??null)&&preg_match('/^[a-f0-9]{64}$/D',$ref['sha256'])===1;
+}
+function westy_reset_utc(mixed $value): ?int
+{
+    if(!is_string($value)||!preg_match('/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|\+00:00)$/D',$value))return null;
+    try{$date=new DateTimeImmutable($value);$errors=DateTimeImmutable::getLastErrors();}
+    catch(Throwable $ignored){return null;}
+    return $errors!==false&&($errors['warning_count']||$errors['error_count'])?null:$date->getTimestamp();
+}
 function westy_reset_receipt(array $m,array $r): void
 {
     if(($r['schema']??null)!=='westy-ticket-reset-safeharbor-v1'||($r['event']??null)!==$m['event']
@@ -562,7 +600,7 @@ function westy_reset_receipt(array $m,array $r): void
         ||($r['authorization_ref']??null)!==$m['authorization']||($r['completed']??null)!==true
         ||($r['protected_invariants_match']??null)!==true||!is_int($r['actor_user_id']??null)||$r['actor_user_id']<1
         ||!is_string($r['run_key']??null)||!preg_match('/^[a-f0-9]{32}$/D',$r['run_key'])||!is_string($r['captured_at_utc']??null)
-        ||strtotime($r['captured_at_utc'])===false)throw new RuntimeException('reset_receipt_invalid');
+        ||westy_reset_utc($r['captured_at_utc'])===null)throw new RuntimeException('reset_receipt_invalid');
     foreach(['deleted_ticket_ids','retained_ticket_ids'] as $key){
         if(!is_array($r[$key]??null)||!array_is_list($r[$key])||count(array_unique($r[$key]))!==count($r[$key]))throw new RuntimeException('reset_receipt_invalid');
         foreach($r[$key] as $id)if(!is_int($id)||$id<1)throw new RuntimeException('reset_receipt_invalid');
@@ -585,8 +623,47 @@ function westy_reset_receipt(array $m,array $r): void
         ||($r['deleted_ids_sha256']??null)!==westy_reset_hash($deleted)
         ||($r['retained_ids_sha256']??null)!==westy_reset_hash($retained)||($r['retained_count']??null)!==18)throw new RuntimeException('reset_receipt_scope_changed');
     if(count($r['deleted_ticket_ids'])!==2929||$retained!==[141,433,434,614,618,768,769,781,787,788,796,800,802,811,812,814,819,821])throw new RuntimeException('reset_receipt_scope_changed');
+    foreach(['source_commit','runtime_release'] as $field){
+        if(!is_string($r[$field]??null)||!preg_match('/^[a-f0-9]{40}$/D',$r[$field]))throw new RuntimeException('reset_receipt_identity_missing');
+    }
+    $started=westy_reset_utc($r['delete_started_at_utc']??null);$completed=westy_reset_utc($r['delete_completed_at_utc']??null);
+    $auditMin=westy_reset_utc($r['db_audit']['deleted_at_min_utc']??null);$auditMax=westy_reset_utc($r['db_audit']['deleted_at_max_utc']??null);
+    if($started===null||$completed===null||$started>$completed||$completed>westy_reset_utc($r['captured_at_utc'])
+        ||$auditMin===null||$auditMax===null||$auditMin>$auditMax)throw new RuntimeException('reset_receipt_time_invalid');
+    if(($r['db_audit']['table']??null)!=='ticket_deletions'||!is_int($r['db_audit']['before_count']??null)||$r['db_audit']['before_count']<0
+        ||!is_int($r['db_audit']['after_count']??null)||$r['db_audit']['after_count']-$r['db_audit']['before_count']!==2929
+        ||!is_string($r['db_audit']['ordered_full_rows_sha256']??null)||!preg_match('/^[a-f0-9]{64}$/D',$r['db_audit']['ordered_full_rows_sha256']))throw new RuntimeException('reset_receipt_audit_invalid');
+    if(!westy_reset_evidence_ref($r['execution']['evidence_ref']??null)||!is_int($r['execution']['request_count']??null)||$r['execution']['request_count']<1
+        ||!is_int($r['execution']['retry_count']??null)||$r['execution']['retry_count']<0||($r['execution']['files_failed']??null)!==0)throw new RuntimeException('reset_receipt_execution_invalid');
+    $effects=['messages_removed'=>3734,'retained_messages'=>72,'attachment_rows_removed'=>0,'attachment_files_removed'=>0,'csat_removed'=>1,
+        'email_threads_removed'=>0,'unsent_mail_cancelled'=>0,'sent_mail_rows_preserved'=>2,'sent_mail_links_detached'=>1,'westy_report_pointers_cleared'=>1,'ticket_deletions_added'=>2929];
+    foreach(['expected','observed'] as $field){
+        if(!is_array($r['effects'][$field]??null)||westy_reset_hash($r['effects'][$field])!==westy_reset_hash($effects))throw new RuntimeException('reset_receipt_effects_invalid');
+    }
+    if(!westy_reset_evidence_ref($r['protected_invariants_ref']??null))throw new RuntimeException('reset_receipt_evidence_missing');
+    foreach(['preflight','final_baseline','workflow_mapping','MP_pre_reset_inventory','MP_quiescence_receipt','accepted_recovery','scoped_POST'] as $field){
+        if(!westy_reset_evidence_ref($r['bindings'][$field]??null))throw new RuntimeException('reset_receipt_binding_missing');
+    }
+    foreach(['actual_owner_pid_and_lock_receipt_ref','SH_writer_hold_receipt_ref'] as $field){
+        if(!westy_reset_evidence_ref($r['window'][$field]??null))throw new RuntimeException('reset_receipt_window_missing');
+    }
+    if(!is_string($r['window']['global_lock_owner']??null)||$r['window']['global_lock_owner']===''||westy_reset_utc($r['window']['cutoff_utc']??null)===null)
+        throw new RuntimeException('reset_receipt_window_missing');
+    $history=$r['workflow_history']??null;
+    if(!is_array($history)||!array_is_list($history)||count($history)!==15)throw new RuntimeException('reset_receipt_history_missing');
+    $historyTickets=[];$historyKeys=[];
+    foreach($history as $h){
+        if(!is_array($h)||!westy_workflow_uuid_valid($h['workflow_key']??null)||!is_int($h['ticket_id']??null)
+            ||!is_string($h['alert_key']??null)||!preg_match('/^alert:[1-9][0-9]*$/D',$h['alert_key'])
+            ||!is_string($h['workflow_state']??null)||$h['workflow_state']===''||!is_int($h['version']??null)||$h['version']<1
+            ||!is_string($h['ticket_status']??null)||$h['ticket_status']===''||($h['disposition']??null)!=='retain_immutable_history'
+            ||($h['post_present']??null)!==true||($h['unchanged']??null)!==true)throw new RuntimeException('reset_receipt_history_invalid');
+        $historyTickets[]=$h['ticket_id'];$historyKeys[]=$h['workflow_key'];
+    }
+    sort($historyTickets);
+    if($historyTickets!==array_values(array_diff($retained,[141,433,434]))||count(array_unique($historyKeys))!==15)throw new RuntimeException('reset_receipt_history_invalid');
     $targets=$r['old_six']??null;
-    if(!is_array($targets)||!array_is_list($targets))throw new RuntimeException('reset_receipt_invalid');
+    if(!is_array($targets)||!array_is_list($targets)||count($targets)!==6||count($m['workflows'])!==6)throw new RuntimeException('reset_receipt_invalid');
     foreach($m['workflows'] as $e){
         $matches=array_values(array_filter($targets,static fn($t)=>is_array($t)&&($t['workflow_key']??null)===$e['workflow_id']));
         if(count($matches)!==1)throw new RuntimeException('reset_receipt_target_missing');
@@ -594,7 +671,7 @@ function westy_reset_receipt(array $m,array $r): void
         if(($t['session_id']??null)!==$e['session_id']||($t['pending_sha256_mp_attested']??null)!==$e['pending_sha256']
             ||($t['original_event_key']??null)!==$e['original_event_key']||!in_array($t['old_ticket_id']??null,$deleted,true)
             ||($t['workflow_rows_after']??null)!==0||($t['original_receipt_rows_after']??null)!==0||($t['old_ticket_rows_after']??null)!==0
-            ||!is_string($t['evidence_kind']??null)||$t['evidence_kind']===''||!is_string($t['captured_at_utc']??null)||strtotime($t['captured_at_utc'])===false)
+            ||!is_string($t['evidence_kind']??null)||$t['evidence_kind']===''||westy_reset_utc($t['captured_at_utc']??null)===null)
             throw new RuntimeException('reset_receipt_target_invalid');
     }
 }
@@ -621,8 +698,9 @@ function westy_reset_archive_read(PDO $pdo,string $manifestHash): ?array
 }
 
 /** No network call. Caller owns the release window; this owns existing queue/session/tenant locks. */
-function westy_reset_apply(PDO $pdo,array $m,string $manifestHash,string $receiptRaw,string $receiptHash): array
+function westy_reset_apply(PDO $pdo,array $m,string $manifestHash,string $receiptRaw,string $receiptHash,?array &$outcome=null): array
 {
+    $outcome=['state'=>'not_started','phase'=>'validation','lock_release_confirmed'=>true];
     if(PHP_SAPI!=='cli'||$pdo->inTransaction()||!preg_match('/^[a-f0-9]{64}$/D',$manifestHash)
         ||!hash_equals($manifestHash,westy_reset_hash($m))||!hash_equals($receiptHash,hash('sha256',$receiptRaw)))throw new RuntimeException('reset_binding_invalid');
     if(($m['contract']??null)!=='westy-ticket-reset-milepost-v1'||($m['event']??null)!=='WESTY-TICKET-RESET-20261102'
@@ -638,12 +716,14 @@ function westy_reset_apply(PDO $pdo,array $m,string $manifestHash,string $receip
     $svcIds=array_column($m['svc_outbox'],'id');
     if(count($svcIds)!==count($m['svc_outbox'])||count(array_unique($svcIds))!==count($svcIds))throw new RuntimeException('reset_manifest_invalid');
     foreach($svcIds as $id)if(!is_int($id)||$id<1||$id>$m['svc_cutoff_id'])throw new RuntimeException('reset_manifest_invalid');
-    sort($sids);$locks=[];
+    sort($sids);$locks=[];$result=null;$failure=null;
     try{
         foreach(array_merge(['queue'],array_map(static fn($id)=>'session:'.$id,$sids)) as $scope){
             $l=diag_lock($pdo,$scope);if($l===null)throw new RuntimeException('reset_busy');$locks[]=$l;
         }
-        return mp_active_tenant_write($pdo,tenant_require(),static function(PDO $pdo)use($m,$manifestHash,$receiptRaw,$receiptHash,$sids,$ids,$svcIds):array{
+        if(!$pdo->beginTransaction())throw new RuntimeException('reset_transaction_unavailable');
+        $outcome['phase']='transaction';
+        $result=mp_active_tenant_write($pdo,tenant_require(),static function(PDO $pdo)use($m,$manifestHash,$receiptRaw,$receiptHash,$sids,$ids,$svcIds):array{
             $tid=tenant_require();$uid=$m['administrator_id'];westy_reset_actor($pdo,$uid,true);
             $engines=$pdo->query("SELECT TABLE_NAME,ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN ('audit_log','westy_alert_workflows','westy_diag_sessions','westy_alert_queue_items','westy_alert_queues','westy_failure_outbox','svc_outbox')")->fetchAll(PDO::FETCH_ASSOC);
             if(count($engines)!==7||array_unique(array_column($engines,'ENGINE'))!==['InnoDB'])throw new RuntimeException('reset_storage_not_transactional');
@@ -709,5 +789,28 @@ function westy_reset_apply(PDO $pdo,array $m,string $manifestHash,string $receip
             return ['applied'=>true,'already_applied'=>false,'manifest_sha256'=>$manifestHash,'archive_sha256'=>$archiveHash,
                 'workflows_reset'=>count($m['workflows']),'failures_retired'=>count($m['failure_outbox']),'svc_events_retired'=>count($m['svc_outbox'])];
         });
-    }finally{foreach(array_reverse($locks) as $l)diag_unlock($pdo,$l);}
+        // From the first COMMIT request onward, a lost acknowledgement cannot prove rollback.
+        $outcome['state']='unknown';$outcome['phase']='commit_requested';
+        if(!$pdo->commit())throw new RuntimeException('reset_commit_unconfirmed');
+        $outcome['state']=$result['already_applied']?'already_applied':'committed';$outcome['phase']='committed';
+    }catch(Throwable $e){
+        $failure=$e;
+        try{
+            if($pdo->inTransaction()){
+                $rolledBack=$pdo->rollBack();
+                if($outcome['phase']!=='commit_requested')$outcome['state']=$rolledBack?'rolled_back':'unknown';
+            }elseif($outcome['phase']==='transaction')$outcome['state']='unknown';
+        }catch(Throwable $ignored){$outcome['state']='unknown';}
+    }finally{
+        foreach(array_reverse($locks) as $l){
+            try{
+                if($l!==null&&$l!=='fixture'){
+                    $release=$pdo->prepare('SELECT RELEASE_LOCK(?)');$release->execute([$l]);
+                    if((int)$release->fetchColumn()!==1)$outcome['lock_release_confirmed']=false;
+                }
+            }catch(Throwable $ignored){$outcome['lock_release_confirmed']=false;}
+        }
+    }
+    if($failure)throw $failure;
+    return $result+['outcome'=>$outcome['state'],'lock_release_confirmed'=>$outcome['lock_release_confirmed']];
 }

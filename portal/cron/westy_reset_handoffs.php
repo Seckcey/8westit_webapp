@@ -4,7 +4,7 @@ declare(strict_types=1);
 if(PHP_SAPI!=='cli'){http_response_code(404);exit;}
 ini_set('display_errors','0');ini_set('log_errors','0');
 define('MP_BOOTSTRAP_THROW_ON_MISSING_CONFIG',true);
-$pdo=null;$level=ob_get_level();ob_start();
+$pdo=null;$applyOutcome=['state'=>'not_started'];$level=ob_get_level();ob_start();
 try{
     require_once __DIR__.'/../lib/westy_diag_driver.php';
     $o=getopt('',['tenant:','user:','sessions:','failures:','svc-ids:','svc-cutoff:','authorization:','manifest:','manifest-sha256:','receipt:','receipt-sha256:','confirm:']);
@@ -20,7 +20,7 @@ try{
         if($o['confirm']!=='RESET EXACT WESTY HANDOFFS')throw new RuntimeException('reset_confirmation_invalid');
         $m=json_decode($load((string)($o['manifest']??'')),true,64,JSON_THROW_ON_ERROR);
         if(($m['tenant_id']??null)!==$tid||($m['administrator_id']??null)!==$uid||($m['authorization']??null)!==($o['authorization']??null))throw new RuntimeException('reset_identity_mismatch');
-        $r=westy_reset_apply($pdo,$m,(string)($o['manifest-sha256']??''),$load((string)($o['receipt']??'')),(string)($o['receipt-sha256']??''));
+        $r=westy_reset_apply($pdo,$m,(string)($o['manifest-sha256']??''),$load((string)($o['receipt']??'')),(string)($o['receipt-sha256']??''),$applyOutcome);
     }else{
         $ids=static function(string $value):array{
             if($value==='')return [];
@@ -37,5 +37,12 @@ try{
 }catch(Throwable $error){
     while(ob_get_level()>$level)ob_end_clean();
     try{if($pdo instanceof PDO&&$pdo->inTransaction())$pdo->rollBack();}catch(Throwable $ignored){}
-    fwrite(STDERR,"Westy reset refused; no raw storage or configuration output.\n");exit(1);
+    $state=$applyOutcome['state'];
+    if($state==='unknown'){
+        fwrite(STDERR,"Westy reset outcome UNKNOWN. Keep intake held and reconcile the exact same manifest on a fresh connection; do not submit a new manifest or replay old requests.\n");exit(2);
+    }
+    if(in_array($state,['committed','already_applied'],true)){
+        fwrite(STDERR,"Westy reset committed or was already applied; receipt output failed. Reconcile the exact same manifest before restoring intake.\n");exit(3);
+    }
+    fwrite(STDERR,$state==='rolled_back'?"Westy reset failed before commit; rollback acknowledged.\n":"Westy reset refused before its apply transaction started.\n");exit(1);
 }finally{if(function_exists('tenant_unbind'))tenant_unbind();}

@@ -91,6 +91,12 @@ actual `actor_user_id` and owner/admin `actor_role`, canonical `authorization_re
 `completed`, `stock_delete_done` and `protected_invariants_match` true, zero unresolved
 execution outcomes, matching immutable audit/run/actor proof and Safeharbor intake held.
 Neither restored intake nor a completed Milepost reset is a prerequisite for this receipt.
+Source/runtime commit identities and the full 15 retained workflow mappings are mandatory.
+Protected-invariant, preflight, final-baseline, workflow-map, Milepost pre-reset inventory,
+quiescence, recovery and scoped POST references each use `{path,sha256}`. The two window
+lock/writer-hold references use the same exact shape. These bind artifact file bytes;
+the validator does not read referenced files. The lead independently reviews that evidence.
+Pre-reset references contain no Safeharbor receipt hash, avoiding a circular prerequisite.
 
 Deleted/retained arrays must be ascending unique integers with counts 2,929 and 18.
 The validator pins their compact JSON hashes respectively to
@@ -115,6 +121,10 @@ inside the same transaction before removing only the selected active workflow le
 Archive bytes are protected audit evidence and are never emitted in operator receipts.
 Session workflow keys, reports, states, timestamps and queue items are untouched. Their
 existing missing-workflow guard prevents old sessions from falling back to legacy execution.
+Saved `?session=` pages and API snapshots use a verified archive projection for reset
+sessions, showing the original error/aborted state with a reset handoff and read-only
+history. Normal live-ledger action responses still reconcile/escalate their ticket;
+the execution lookup never substitutes archived rows for an active workflow.
 Releasing the old unique alert claim allows a new session and workflow for the same alert,
 subject to all ordinary permission, Stop, readiness and command rules.
 
@@ -122,9 +132,15 @@ Provider failures retain payload/UUID/attempt count and receive only `dead_lette
 and `last_error=operator_ticket_reset`. Selected service events receive only that error
 marker; both dispatcher selection and locked recheck skip it, including with nullable
 original errors. New events beyond the exact selection/cutoff remain normal. No identity
-or customer-sync outbox is touched. Any failure rolls the whole reset transaction back;
-an exact retry verifies the archive and current selected state and returns already applied.
-Do not replay a changed or unknown result with a different manifest.
+or customer-sync outbox is touched. Before COMMIT, a successful rollback is reported as
+acknowledged rollback. Once COMMIT has been requested, a lost acknowledgement is **unknown**,
+even if a later connection shows that the database committed. The CLI uses exit 2 for
+unknown and exit 3 if commit was acknowledged but output failed. Keep intake held and
+reconcile the exact same manifest and receipt on a fresh connection; never generate a
+replacement manifest or replay retained requests to resolve uncertainty. A known committed
+result remains truthful if lock release fails: `lock_release_confirmed=false` requires
+release-owner cleanup before restoring intake. Exact reconciliation verifies the archive
+and current selected state and returns already applied without duplicating evidence.
 
 Use the existing accepted recovery material; no new PRE dump is requested. Keep intake and
 old producers quiesced across Safeharbor deletion and Milepost apply, take scoped POST

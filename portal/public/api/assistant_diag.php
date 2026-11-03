@@ -138,16 +138,20 @@ function diag_snapshot(PDO $pdo, int $tid, int $uid, int $sessionId, ?string $er
     $pending = westy_diag_probe_pending($pdo, $sessionId);
     $status  = (string)$session['status'];
     try {
-        $workflow = westy_workflow_public($readOnly ? westy_workflow_for_session($pdo,$sessionId) : westy_workflow_reconcile($pdo, $session));
+        $workflow = $readOnly ? westy_workflow_snapshot($pdo,$sessionId)
+            : westy_workflow_public(westy_workflow_reconcile($pdo,$session));
     } catch (Throwable $e) {
+        try { $history=westy_workflow_snapshot($pdo,$sessionId); } catch(Throwable $ignored) { $history=null; }
         // A completed local abort must remain usable when the remote integration/storage is down.
-        if ($status !== 'aborted') throw $e;
-        $workflow = [
+        if(($history['state']??'')==='reset')$workflow=$history;
+        elseif ($status !== 'aborted') throw $e;
+        else $workflow = [
             'id' => $session['workflow_key'] ?? '', 'ticket_id' => null, 'ticket_url' => null,
             'state' => 'needs_human', 'handoff_pending' => true, 'needs_operator' => true,
             'approval_policy' => 'Session stopped. An administrator must reconcile the ticket handoff.',
         ];
     }
+    $readOnly = $readOnly || ($workflow['state']??'')==='reset';
     // The Q&A ledger rides EVERY snapshot so a refresh over ?session=NNN re-renders it; while the
     // follow-ups migration is absent the list stays empty and the composer stays hidden.
     $followups = [];
