@@ -120,13 +120,154 @@ check(westy_queue_recipe_automatic($p,$i,2,$defender['body']),'exact reviewed si
 check(!westy_queue_recipe_automatic($p,array_replace($i,['rule_key'=>'svc_running:Spooler']),2,$defender['body']),'different symptom cannot borrow automatic signature authority');
 check(!westy_queue_recipe_automatic($p,$i,2,$defender['body']."\nRemove-Item C:\\example"),'appended mutating code cannot borrow the reviewed recipe');
 $beforeJobs=(int)$p->query('SELECT COUNT(*) FROM jobs')->fetchColumn();
+foreach(['needs_human','human_owned'] as $ownership){
+    $remote=$ownership;
+    $refused=automation_dispatch_candidate(2,westy_workflow_alert($p,2000));
+    check(empty($refused['ok'])&&(int)$p->query('SELECT COUNT(*) FROM jobs')->fetchColumn()===$beforeJobs,
+        'current reviewed material cannot reserve a global automation while the case is '.$ownership);
+    $p->exec("UPDATE westy_alert_workflows SET remote_state='working',pending_payload=NULL,attempts=0");
+}
+$remote='working';
 westy_repair_step($p,westy_diag_session_get($p,1,(int)$i['session_id']));
 check((int)$p->query('SELECT COUNT(*) FROM jobs')->fetchColumn()===$beforeJobs+1&&(int)$p->query('SELECT COUNT(*) FROM westy_queue_approvals')->fetchColumn()===0,'approved exact low-risk recipe enters the durable dispatcher without a redundant per-action prompt');
 $job=(int)$p->query('SELECT id FROM jobs ORDER BY id DESC LIMIT 1')->fetchColumn();
+foreach(['needs_human','human_owned'] as $ownership){
+    $remote=$ownership;$p->beginTransaction();
+    try{check(!repair_execution_claim($p,$job,3),'current reviewed material cannot deliver while the case is '.$ownership);}
+    finally{$p->rollBack();}
+}
+$remote='working';
 $p->beginTransaction();check(repair_execution_claim($p,$job,3),'exact approved low-risk recipe passes the actual delivery authority');$p->rollBack();
 $current=westy_policy_read($p);$revoke=$current['capabilities'];$revoke['low_risk_actions']=false;
 westy_policy_save($p,1,$current['revision'],$revoke);
 $p->beginTransaction();check(!repair_execution_claim($p,$job,3),'low-risk restriction applied after reservation blocks actual delivery');$p->commit();
+
+// The separate current WindowsTemp-only catalog option uses the existing exact
+// approval, not the unrelated seven-day customer recipe or old recursive body.
+$p->exec('DELETE FROM westy_automatic_queue_origins');
+queue_reset();$current=westy_policy_read($p);westy_policy_save($p,1,$current['revision'],$defaults);
+$GLOBALS['CONFIG']['westy_repairs']['enabled']=true;
+foreach(mp_builtin_script_catalog() as $entry)if($entry['key']==='maint_clear_temp')$temp=$entry;
+$p->prepare('INSERT INTO scripts(id,tenant_id,name,description,language,platform,body,risk_level,review_required,catalog_key,catalog_revision,catalog_imported_at) VALUES(3,1,?,?,?,?,?,?,1,?,?,UTC_TIMESTAMP())')
+    ->execute([$temp['name'],$temp['description'],$temp['language'],$temp['language'],$temp['body'],$temp['risk_level'],$temp['key'],mp_catalog_revision($temp)]);
+$tempProfile=mp_catalog_self_heal_profile('maint_clear_temp');
+$p->prepare("INSERT INTO automations VALUES(3,1,'Synthetic current WindowsTemp cleanup',3,1,'device',3,'disk_pct:C:','critical',?,?)")
+    ->execute([$tempProfile['cooldown_min'],$tempProfile['max_per_day']]);
+$profile=self_healing_v2_profile_bind(3,$tempProfile,'disk_pct:C:');
+$p->beginTransaction();self_healing_v2_policy_save($p,3,$profile['policy']);$p->commit();approve('script',3);approve('automation',3);
+$p->exec("INSERT INTO alerts(id,agent_id,rule_key,metric_key,instance,severity,status,opened_at,message) VALUES(2001,3,'disk_pct:C:','disk_pct','C:','critical','open',UTC_TIMESTAMP(),'Synthetic disk pressure')");
+$p->exec("INSERT INTO policies VALUES(3,1,'{\"thresholds\":{\"disk_pct:C:\":{\"critical\":85,\"op\":\"gt\",\"clear_min\":3}}}')");
+$p->exec("INSERT INTO policy_assignments VALUES(3,1,3,'device',3,100,1)");
+$q=westy_queue_start($p,1,[2001],westy_workflow_uuid());westy_queue_tick($p);$i=queue_item($q);
+check(westy_repair_recipe_enabled(westy_repair_recipe('disk_pct:C:'),$p),'installed supported cleanup policy admits the current catalog option');
+$GLOBALS['CONFIG']['westy_repairs']['recipes']['maint_clear_temp']=false;
+check(westy_repair_choices($p,westy_workflow_for_session($p,(int)$i['session_id']))===[],'explicit cleanup restriction remains authoritative');
+unset($GLOBALS['CONFIG']['westy_repairs']['recipes']);
+$p->beginTransaction();
+try{
+    $p->exec("UPDATE scripts SET catalog_revision='f66a39c2b5399f0800aaf34e48ec19a3cbef869e480b0575f23576e3a4788e8f' WHERE id=3");
+    check(westy_repair_choices($p,westy_workflow_for_session($p,(int)$i['session_id']))===[],'old recursive cleanup revision cannot enter reviewed current choices');
+}finally{$p->rollBack();}
+$beforeJobs=(int)$p->query('SELECT COUNT(*) FROM jobs')->fetchColumn();
+westy_repair_step($p,westy_diag_session_get($p,1,(int)$i['session_id']));
+$approval=$p->query("SELECT * FROM westy_queue_approvals WHERE kind='recipe' ORDER BY id DESC LIMIT 1")->fetch();
+check($approval&&$approval['status']==='pending'&&$approval['script']===$temp['body']
+    &&(int)$p->query('SELECT COUNT(*) FROM jobs')->fetchColumn()===$beforeJobs,'current cleanup presents exact material without dispatching on preview');
+check(!westy_queue_recipe_automatic($p,$i,3,$temp['body']),'cleanup cannot borrow automatic Defender approval');
+westy_queue_decide($p,$q['id'],1,'admin',(int)$approval['id'],$approval['script_sha256'],true);
+check((int)$p->query('SELECT COUNT(*) FROM jobs')->fetchColumn()===$beforeJobs,'exact cleanup approval itself creates no endpoint job');
+westy_queue_approval_step($p,$i);
+$job=(int)$p->query('SELECT id FROM jobs ORDER BY id DESC LIMIT 1')->fetchColumn();
+$p->beginTransaction();check(repair_execution_claim($p,$job,3),'current cleanup with exact action approval passes actual delivery authority');$p->rollBack();
+$current=westy_policy_read($p);$restricted=$current['capabilities'];$restricted['temporary_cleanup']=false;
+westy_policy_save($p,1,$current['revision'],$restricted);
+$p->beginTransaction();check(!repair_execution_claim($p,$job,3),'cleanup restriction after approval blocks delivery');$p->rollBack();
+
+// Case authority follows the real origin. Separate queue and real execution
+// ownership remain exclusive; unrelated saved case history is never replayed.
+$originFixture=static function(bool $sameOrigin,string $ownership='human_owned',bool $pending=true)use($p):array{
+    global $remote;
+    $p->exec('DELETE FROM westy_automatic_queue_origins');$p->exec('DELETE FROM westy_automatic_intake');queue_reset();
+    $policy=westy_policy_read($p);westy_policy_save($p,1,$policy['revision'],westy_policy_defaults());
+    $p->exec("INSERT INTO alerts(id,agent_id,rule_key,metric_key,instance,severity,status,opened_at,message) VALUES(2000,3,'av_signature_age_days:Microsoft Defender Antivirus','av_signature_age_days','Microsoft Defender Antivirus','critical','open',UTC_TIMESTAMP(),'Synthetic independent signatures')");
+    $sid=westy_diag_session_create($p,1,1,3,'Synthetic historical case','auto');
+    mp_active_tenant_write($p,1,static function()use($p,$sid,$sameOrigin):void{westy_workflow_attach($p,$sid,westy_workflow_alert($p,$sameOrigin?2000:100));});
+    westy_diag_session_close($p,1,$sid,'error',null);
+    $p->prepare('UPDATE westy_alert_workflows SET remote_state=?,remote_version=2,ticket_id=10,ticket_url=?,pending_payload=NULL WHERE session_id=?')
+        ->execute([$ownership,'https://safeharbor.8westit.com/ticket.php?id=10',$sid]);
+    if(!$sameOrigin&&$pending){
+        $w=westy_workflow_for_session($p,$sid);
+        $body=json_encode(westy_workflow_payload($w,'progress','Synthetic frozen historical message.'),JSON_THROW_ON_ERROR);
+        $p->prepare('UPDATE westy_alert_workflows SET pending_payload=? WHERE session_id=?')->execute([$body,$sid]);
+    }
+    $remote=$ownership;return westy_workflow_for_session($p,$sid);
+};
+foreach(['needs_human','human_owned'] as $owner){
+    $w=$originFixture(true,$owner);
+    $r=automation_dispatch_candidate(2,westy_workflow_alert($p,2000));
+    check(empty($r['ok'])&&westy_queue_active($p)===null&&(int)$p->query('SELECT COUNT(*) FROM jobs')->fetchColumn()===0,
+        'same-origin '.$owner.' prevents real reservation with no queue or execution-lease confounder');
+}
+$w=$originFixture(false);
+$r=automation_dispatch_candidate(2,westy_workflow_alert($p,2000));
+check(!empty($r['ok'])&&$r['reason']==='fired','unrelated human-owned historical case permits a newly approved independent origin');
+$job=(int)$r['job_id'];$run=(int)$r['run_id'];
+$p->beginTransaction();check(repair_execution_claim($p,$job,3),'independent origin passes actual delivery despite unrelated historical case');$p->rollBack();
+check(westy_workflow_for_session($p,(int)$w['session_id'])===$w,'independent reservation and claim do not send or rewrite unrelated frozen case events');
+foreach(['missing','ambiguous','foreign','wrong_agent'] as $fault){
+    $p->beginTransaction();
+    try{
+        if($fault==='missing')$p->exec('UPDATE automation_runs SET job_id=NULL WHERE id='.$run);
+        if($fault==='ambiguous')$p->exec('INSERT INTO automation_runs(automation_id,alert_id,agent_id,job_id) VALUES(3,103,3,'.$job.')');
+        if($fault==='foreign'){
+            $p->exec("INSERT INTO automations VALUES(99,2,'Synthetic foreign origin',2,1,'device',3,'av_signature_age_days:Microsoft Defender Antivirus','critical',720,1)");
+            $p->exec('UPDATE automation_runs SET automation_id=99 WHERE id='.$run);
+        }
+        if($fault==='wrong_agent')$p->exec('UPDATE automation_runs SET agent_id=1 WHERE id='.$run);
+        check(!repair_execution_claim($p,$job,3),$fault.' durable automation origin cannot deliver or borrow another case');
+    }finally{$p->rollBack();}
+}
+foreach(['active_queue','unknown_lease'] as $barrier){
+    $w=$originFixture(false,'human_owned',$barrier!=='active_queue');$held=null;
+    if($barrier==='active_queue')$q=westy_queue_start($p,1,[103],westy_workflow_uuid());
+    else{
+        $held=mp_job_insert($p,3,1,'powershell','Synthetic existing exclusive execution');
+        $p->beginTransaction();check(repair_execution_claim($p,$held,3),'lease fixture records a real delivered execution');$p->commit();
+        $p->exec("UPDATE jobs SET status='expired' WHERE id=".$held);
+        $heldBefore=$p->query('SELECT * FROM jobs WHERE id='.$held)->fetch();
+        $leaseBefore=$p->query('SELECT * FROM repair_executions WHERE job_id='.$held)->fetch();
+    }
+    $count=(int)$p->query('SELECT COUNT(*) FROM jobs')->fetchColumn();
+    $r=automation_dispatch_candidate(2,westy_workflow_alert($p,2000));
+    check(empty($r['ok'])&&(int)$p->query('SELECT COUNT(*) FROM jobs')->fetchColumn()===$count,$barrier.' still prevents independent automation reservation');
+    check(westy_workflow_for_session($p,(int)$w['session_id'])===$w,$barrier.' does not rewrite unrelated historical case');
+    if($held!==null)check($p->query('SELECT * FROM jobs WHERE id='.$held)->fetch()===$heldBefore&&$p->query('SELECT * FROM repair_executions WHERE job_id='.$held)->fetch()===$leaseBefore,
+        'unknown delivered execution remains byte-identical and exclusive');
+}
+foreach(['missing','foreign','wrong_agent','already_bound'] as $fault){
+    $w=$originFixture(false);
+    $r=automation_approval_guarded('automation',2,static function(array $ctx)use($fault):array{
+        $pdo=$ctx['pdo'];$run=null;
+        if($fault!=='missing'){
+            if($fault==='foreign')$pdo->exec("INSERT INTO automations VALUES(99,2,'Synthetic foreign reservation',2,1,'device',3,'av_signature_age_days:Microsoft Defender Antivirus','critical',720,1)");
+            $pdo->prepare('INSERT INTO automation_runs(automation_id,alert_id,agent_id,job_id) VALUES(?,?,?,?)')
+                ->execute([$fault==='foreign'?99:2,2000,$fault==='wrong_agent'?1:3,$fault==='already_bound'?999999:null]);
+            $run=(int)$pdo->lastInsertId();
+        }
+        return mp_enqueue_locked_script($pdo,$ctx['script'],3,['kind'=>'automation','subject_id'=>2,'automation_run_id'=>$run,
+            'fingerprint'=>mp_locked_fingerprint('automation',$ctx['subject'],$ctx['script'])]);
+    });
+    check(empty($r['ok'])&&(int)$p->query('SELECT COUNT(*) FROM jobs')->fetchColumn()===0
+        &&(int)$p->query('SELECT COUNT(*) FROM automation_runs')->fetchColumn()===0,$fault.' reservation origin refuses and rolls back its job/run');
+}
+$w=$originFixture(false);$p->exec('UPDATE script_schedules SET scope_id=3 WHERE id=1');approve('schedule',1);
+$scheduled=automation_approval_guarded('schedule',1,static function(array $ctx):array{
+    return mp_enqueue_locked_script($ctx['pdo'],$ctx['script'],3,['kind'=>'schedule','subject_id'=>1,
+        'fingerprint'=>mp_locked_fingerprint('schedule',$ctx['subject'],$ctx['script'])]);
+});
+check(!empty($scheduled['ok']),'a schedule with no origin case does not invent a historical case veto');
+$p->beginTransaction();check(repair_execution_claim($p,(int)$scheduled['job_id'],3),'no-origin scheduled execution passes its real delivery authority');$p->rollBack();
+check(westy_workflow_for_session($p,(int)$w['session_id'])===$w,'schedule leaves unrelated frozen case history untouched');
 
 // A temporary admission failure has no session or command to replay. Once the
 // condition clears, append fresh automatic work while retaining the full past.

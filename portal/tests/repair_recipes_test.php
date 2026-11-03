@@ -2,6 +2,8 @@
 declare(strict_types=1);
 if (PHP_SAPI !== 'cli') exit(2);
 require_once __DIR__.'/../lib/repair_recipes.php';
+require_once __DIR__.'/../lib/script_catalog.php';
+require_once __DIR__.'/../lib/self_healing.php';
 $settings=[]; $n=0;
 function cfg($key,$default=[]){global $settings;return $settings[$key]??$default;}
 function rr_check(bool $ok,string $message):void{global $n;if(!$ok)throw new RuntimeException($message);$n++;}
@@ -23,4 +25,23 @@ $settings=['westy_repairs'=>['recipes'=>['maint_clear_temp'=>'true']]];
 rr_check(!westy_repair_recipe_enabled($disk),'string flag does not activate');
 $settings['westy_repairs']['recipes']['maint_clear_temp']=true;
 rr_check(westy_repair_recipe_enabled($disk),'literal explicit opt-in recognized');
+foreach(mp_builtin_script_catalog() as $entry)if($entry['key']==='maint_clear_temp')$temp=$entry;
+$script=$temp+['tenant_id'=>1,'catalog_key'=>$temp['key'],'catalog_revision'=>mp_catalog_revision($temp),
+    'catalog_imported_at'=>'2026-11-03 12:00:00','platform'=>$temp['language'],'generated_by_ai'=>0,
+    'ai_review_status'=>'none','review_required'=>1];
+foreach(['disk_pct:C:','disk_free_gb:C:'] as $rule){
+    $profile=mp_catalog_self_heal_profile('maint_clear_temp');
+    $a=['id'=>10,'tenant_id'=>1,'match_rule'=>$rule,'cooldown_min'=>$profile['cooldown_min'],
+        'max_per_day'=>$profile['max_per_day'],'v2_policy'=>self_healing_v2_profile_bind(10,$profile,$rule)['policy']];
+    rr_check(westy_repair_cleanup_material($a,$script),'exact current cleanup material/profile accepted for '.$rule);
+    foreach(['body'=>$script['body']."\nGet-ChildItem C:\\Users -Recurse",'catalog_revision'=>'f66a39c2b5399f0800aaf34e48ec19a3cbef869e480b0575f23576e3a4788e8f',
+        'generated_by_ai'=>1,'community_publication_id'=>1,'catalog_key'=>'customer_system_temp'] as $key=>$value){
+        rr_check(!westy_repair_cleanup_material($a,array_replace($script,[$key=>$value])),'changed or older cleanup material refused: '.$key);
+    }
+    rr_check(!westy_repair_cleanup_material(array_replace($a,['v2_policy'=>null]),$script),'legacy policy cannot gain cleanup authority');
+    rr_check(!westy_repair_cleanup_material(array_replace($a,['tenant_id'=>2]),$script),'other tenant cannot borrow cleanup profile');
+    $wrong=$a;$wrong['v2_policy']['match_rule_key']='disk_pct:D:';
+    rr_check(!westy_repair_cleanup_material($wrong,$script),'changed cleanup profile refused');
+}
+
 echo "PASS repair recipe evidence: $n checks\n";

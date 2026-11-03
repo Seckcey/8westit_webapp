@@ -32,8 +32,11 @@ function westy_repair_authority(PDO $pdo, int $sid, array $automation, array $sc
         || (int)$al['agent_id']!==(int)$s['agent_id']) return false;
     $recipe=westy_repair_recipe((string)$al['rule_key']);
     if(westy_policy_read($pdo)!==null){
-        // Legacy recursive cleanup is not the bounded customer preview recipe.
-        if(!$recipe||$recipe['catalog_key']==='maint_clear_temp')return false;
+        if(!$recipe)return false;
+        // Only the current WindowsTemp-only catalog body/profile can enter the
+        // existing exact per-action approval. Old recursive/profile cleanup cannot.
+        if($recipe['catalog_key']==='maint_clear_temp'
+            &&(!westy_policy_allows($pdo,'temporary_cleanup')||!westy_repair_cleanup_material($automation,$script)))return false;
         if($recipe['catalog_key']==='fix_restart_spooler'&&!westy_policy_allows($pdo,'print_repair'))return false;
         if($recipe['catalog_key']==='sec_defender_update_sigs'&&!westy_policy_allows($pdo,'low_risk_actions'))return false;
         // Per-action approval is supplied by the durable queue, never a legacy

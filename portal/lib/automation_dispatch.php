@@ -143,7 +143,7 @@ function automation_dispatch_candidate(int $aid, array $al, ?int $sessionId = nu
                 // enqueue (non-runnable snapshot, no positive job id, or run-count miss) returns a failed
                 // protected result, so the WHOLE transaction rolls back — the automation_runs reservation, the
                 // job insert, and the run_count update. "fired" is never reported when no job exists.
-                $enq = mp_enqueue_locked_script($ctx['pdo'], $ctx['script'], (int)$al['agent_id'], ['kind'=>'automation','subject_id'=>$id,'session_id'=>$sessionId,'fingerprint'=>mp_locked_fingerprint('automation',$a,$ctx['script'])]);
+                $enq = mp_enqueue_locked_script($ctx['pdo'], $ctx['script'], (int)$al['agent_id'], ['kind'=>'automation','subject_id'=>$id,'session_id'=>$sessionId,'automation_run_id'=>$runId,'fingerprint'=>mp_locked_fingerprint('automation',$a,$ctx['script'])]);
                 if (empty($enq['ok'])) return ['ok' => false, 'reason' => ((string)($enq['reason'] ?? '') === 'malformed' ? 'malformed' : 'internal_error')];
                 // Bind the confirmed positive job id to the reservation, and CONFIRM the update landed before
                 // reporting fired (only for a confirmed positive job id).

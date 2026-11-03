@@ -201,7 +201,7 @@ layout_header('Westy Troubleshooting', $user);
 <?php if ($err): ?><div class="alert"><?= e($err) ?></div><?php endif; ?>
 
 <?php if ($queueItem): ?><p class="alert" role="status">This is the saved evidence for a queue item. <a href="westy_queue.php?id=<?= e($queueItem['queue_id']) ?>">Open the alert queue to approve, pause, or stop work</a>.</p><?php endif; ?>
-<div id="westy-diag" data-csrf="<?= e($csrf) ?>" data-session="<?= $resumeSession > 0 ? $resumeSession : '' ?>" data-alert="<?= $alertId ?>" data-workflow="<?= $workflowMode ? '1' : '0' ?>" data-readonly="<?= $queueItem || ($resumeWorkflow['state']??'')==='reset' ? '1' : '0' ?>" data-followups="<?= $followupsReady ? '1' : '' ?>">
+<div id="westy-diag" data-csrf="<?= e($csrf) ?>" data-session="<?= $resumeSession > 0 ? $resumeSession : '' ?>" data-alert="<?= $alertId ?>" data-workflow="<?= $workflowMode ? '1' : '0' ?>" data-readonly="<?= $queueItem || in_array($resumeWorkflow['state']??'', ['reset','continued'],true) ? '1' : '0' ?>" data-followups="<?= $followupsReady ? '1' : '' ?>">
 
   <section class="card" id="wd-start-card"<?= $resumeSession > 0 ? ' hidden' : '' ?>>
     <h3>Start a diagnostic session</h3>
