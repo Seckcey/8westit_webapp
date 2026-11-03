@@ -126,4 +126,89 @@ check($exit===0&&$err==='','real generic poll executes without bootstrap failure
 check(($polled['job']['id']??null)===$inventoryJob,'generic inventory is not starved by an offline native-only command: '.$raw);
 check($p->query('SELECT status FROM jobs WHERE id='.$nativeJob)->fetchColumn()==='queued'&&$p->query('SELECT delivered_at FROM repair_executions WHERE job_id='.$nativeJob)->fetchColumn()===null,'skipped native route remains untouched and undelivered');
 
+// Every HTTP request starts without the cron driver's includes. In-process tests
+// above cannot expose a missing staff-authority dependency in the agent route.
+// External provider/presence/Safeharbor and host attestation are synthetic;
+// auth, body parsing, policy, queue, receipts and terminal state are production code.
+copy(__DIR__.'/../public/api/endpoint_terminal.php',$root.'/public/api/endpoint_terminal.php');
+$cleanup=file_get_contents($root.'/lib/desktop_cleanup_readiness.php');
+$cleanup=str_replace('function desktop_cleanup_available():bool','function fixture_host_cleanup_available():bool',$cleanup);
+file_put_contents($root.'/lib/desktop_cleanup_readiness.php',$cleanup."\nfunction desktop_cleanup_available():bool{return true;}\n");
+// A fresh HTTP process cannot call the parent process's synthetic receiver.
+// Give that same external seam a file-backed response; keep receipt validation real.
+$workflow=file_get_contents($root.'/lib/westy_workflow.php');
+$workflow=str_replace('return repair_test_receiver($body);','return fixture_http_workflow_receiver($body);',$workflow);
+$workflow.=<<<'PHP'
+
+function fixture_http_workflow_receiver(string $body):array{
+    $q=json_decode($body,true,32,JSON_THROW_ON_ERROR);
+    $fixture=json_decode((string)file_get_contents(__DIR__.'/../http-workflow.json'),true,8,JSON_THROW_ON_ERROR);
+    if($q['action']!=='status')return ['ok'=>false];
+    return ['ok'=>true]+array_intersect_key($q,array_flip(['event_key','tenant_slug','customer_id','alert_key','workflow_key','action']))
+        +['receipt_id'=>null,'version'=>$q['expected_version'],'state'=>$fixture['state'],'ticket_id'=>10,'ticket_url'=>'https://safeharbor.8westit.com/ticket.php?id=10'];
+}
+
+PHP;
+file_put_contents($root.'/lib/westy_workflow.php',$workflow);
+file_put_contents($root.'/http-workflow.json','{"state":"working"}');
+$socket=stream_socket_server('tcp://127.0.0.1:0',$errno,$error);
+if($socket===false)throw new RuntimeException('Could not reserve the synthetic HTTP port.');
+$address=stream_socket_get_name($socket,false);fclose($socket);
+$server=proc_open([PHP_BINARY,'-S',$address,'-t',$root.'/public'],
+    [0=>['pipe','r'],1=>['file',$root.'/terminal-http.stdout','a'],2=>['file',$root.'/terminal-http.stderr','a']],$httpPipes);
+if(!is_resource($server))throw new RuntimeException('Could not start the synthetic HTTP server.');
+fclose($httpPipes[0]);
+$http=static function(string $operation,array $data,?string $credential=null)use($address,$token):array{
+    $curl=curl_init('http://'.$address.'/api/endpoint_terminal.php');
+    curl_setopt_array($curl,[CURLOPT_POST=>true,CURLOPT_RETURNTRANSFER=>true,CURLOPT_CONNECTTIMEOUT=>1,CURLOPT_TIMEOUT=>5,
+        CURLOPT_HTTPHEADER=>['Content-Type: application/json','Authorization: Bearer '.($credential??$token)],
+        CURLOPT_POSTFIELDS=>json_encode(['contract'=>ENDPOINT_TERMINAL_CONTRACT,'operation'=>$operation,'data'=>$data],JSON_THROW_ON_ERROR)]);
+    $raw=curl_exec($curl);$status=(int)curl_getinfo($curl,CURLINFO_RESPONSE_CODE);$error=curl_error($curl);curl_close($curl);
+    return ['status'=>$status,'body'=>is_string($raw)?json_decode($raw,true):null,'error'=>$error];
+};
+$pollInput=['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false,'recovery_version'=>1];
+try{
+    $resetV2();
+    for($attempt=0;$attempt<50;$attempt++){
+        $reply=$http('terminal_poll',$pollInput);
+        if($reply['status']!==0)break;
+        usleep(20000);
+    }
+    check($reply['status']===200&&($reply['body']['state']??null)==='idle','cold authenticated HTTP idle poll succeeds');
+    check($http('terminal_poll',$pollInput,str_repeat('8',64))['status']===401,'cold HTTP route rejects a foreign agent credential');
+    $q=queue_start_one();$propose("Write-Output 'cold HTTP synthetic evidence'");westy_queue_tick($p);
+    $row=$p->query('SELECT * FROM endpoint_shell_actions ORDER BY created_at DESC LIMIT 1')->fetch();$job=(int)$row['job_id'];
+    $reply=$http('terminal_poll',$pollInput);
+    check($reply['status']===200&&($reply['body']['state']??null)==='claimed','cold HTTP staff poll claims the queued command: '.json_encode($reply));
+    $claim=$reply['body']['terminal'];$identity=['action_id'=>$row['action_id'],'fingerprint'=>$claim['fingerprint']];
+    check($p->query('SELECT delivered_at FROM repair_executions WHERE job_id='.$job)->fetchColumn()===null,'HTTP claim is not execution delivery');
+    check(!isset($http('terminal_poll',$pollInput)['body']['terminal']),'a separate HTTP request cannot replay a lost claim');
+    $reply=$http('terminal_start',$identity+['approved'=>false]);
+    check($reply['status']===200&&($reply['body']['state']??null)==='running','cold HTTP start revalidates and dispatches once');
+    check($p->query('SELECT delivered_at FROM repair_executions WHERE job_id='.$job)->fetchColumn()!==null,'HTTP start records original execution delivery');
+    check($http('terminal_start',$identity+['approved'=>false])['status']!==200,'duplicate HTTP start is refused');
+    $progress=$identity+['state'=>'completed','sequence'=>1,'input_sequence'=>0,'exit_code'=>0,'stdout'=>'synthetic HTTP result','stderr'=>'','duration_ms'=>10,'truncated'=>false];
+    $reply=$http('terminal_progress',$identity+['progress'=>$progress]);
+    check($reply['status']===200&&($reply['body']['state']??null)==='completed','cold HTTP result settles the existing command');
+    $actual=$p->query('SELECT * FROM jobs WHERE id='.$job)->fetch();
+    check($actual['status']==='done'&&(int)$actual['exit_code']===0&&str_contains($actual['output'],'synthetic HTTP result'),'HTTP endpoint evidence settles the original job');
+    check($http('terminal_progress',$identity+['progress'=>$progress])['status']===200,'identical HTTP receipt is idempotent');
+
+    foreach(['stop','authority','expired','human_owner'] as $change){
+        file_put_contents($root.'/http-workflow.json','{"state":"working"}');
+        $resetV2();$q=queue_start_one();$propose("Write-Output 'must remain unsent'");westy_queue_tick($p);
+        $row=$p->query('SELECT * FROM endpoint_shell_actions ORDER BY created_at DESC LIMIT 1')->fetch();$job=(int)$row['job_id'];
+        if($change==='stop')westy_queue_control($p,$q['id'],1,'admin','stop');
+        if($change==='authority')$p->exec('UPDATE users SET is_active=0 WHERE id=1');
+        if($change==='expired')$p->exec("UPDATE endpoint_shell_actions SET expires_at=UTC_TIMESTAMP()-INTERVAL 1 SECOND");
+        if($change==='human_owner')file_put_contents($root.'/http-workflow.json','{"state":"human_owned"}');
+        $reply=$http('terminal_poll',$pollInput);
+        check($reply['status']===200&&!isset($reply['body']['terminal']),"cold HTTP $change cannot deliver an old action");
+        check($p->query('SELECT delivered_at FROM repair_executions WHERE job_id='.$job)->fetchColumn()===null
+            &&$p->query('SELECT terminal_dispatched_at FROM endpoint_shell_actions WHERE job_id='.$job)->fetchColumn()===null,"cold HTTP $change preserves never-dispatched history");
+    }
+}finally{
+    proc_terminate($server);proc_close($server);
+}
+
 echo "PASS $pass alert SYSTEM v2 assertions\n";

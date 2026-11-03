@@ -133,6 +133,9 @@ function endpoint_terminal_authority(PDO $pdo,array $row,bool $start=false,bool 
         $meta['execution_context']==='system'?null:$row['session_id']))===null)throw new DesktopRefused('terminal_tty_unsupported',409);
     if($meta['authority_kind']==='staff'){
         if($row['origin_channel']!=='alert'||$meta['execution_context']!=='system')throw new DesktopRefused('terminal_actor_changed');
+        // Agent HTTP polls start independently of the cron driver. Load its
+        // authority helpers before the queue checks in repair_execution_authorized.
+        require_once __DIR__.'/westy_diag_driver.php';
         require_once __DIR__.'/endpoint_shell_alert.php';endpoint_shell_alert_authority($pdo,$row);
     }else{
         if(!in_array($row['origin_channel'],['portal','companion'],true)||$row['job_id']!==null)throw new DesktopRefused('terminal_actor_changed');

@@ -127,4 +127,141 @@ $p->beginTransaction();check(repair_execution_claim($p,$job,3),'exact approved l
 $current=westy_policy_read($p);$revoke=$current['capabilities'];$revoke['low_risk_actions']=false;
 westy_policy_save($p,1,$current['revision'],$revoke);
 $p->beginTransaction();check(!repair_execution_claim($p,$job,3),'low-risk restriction applied after reservation blocks actual delivery');$p->commit();
+
+// A temporary admission failure has no session or command to replay. Once the
+// condition clears, append fresh automatic work while retaining the full past.
+$resetContinuation=static function()use($p,$defaults):void{
+    $p->exec('DELETE FROM westy_automatic_queue_origins');
+    $p->exec('DELETE FROM westy_automatic_intake');
+    queue_reset();
+    $current=westy_policy_read($p);westy_policy_save($p,1,$current['revision'],$defaults);
+    $p->exec("UPDATE alerts SET status='resolved' WHERE id<>100");
+};
+$scanContinuation=static function()use($p):?array{
+    $state=westy_intake_state($p);westy_intake_update($p,$state['revision'],0,$state['stopped']);
+    return westy_automatic_queue_start($p);
+};
+$defer=static function(string $reason,bool $automatic=true)use($p,$resetContinuation):array{
+    $resetContinuation();
+    $q=$automatic?westy_automatic_queue_start($p):westy_queue_start($p,1,[100],westy_workflow_uuid());
+    check($q!==null,'synthetic candidate admitted before '.$reason);
+    $job=null;
+    if($reason==='device_busy'){
+        $job=mp_job_insert($p,3,1,'powershell','Synthetic independently running command');
+        $p->exec("UPDATE jobs SET status='running',picked_at=UTC_TIMESTAMP() WHERE id=".$job);
+    }else $GLOBALS['queue_online']=false;
+    westy_queue_tick($p);westy_queue_tick($p);$GLOBALS['queue_online']=true;
+    $item=queue_item($q);
+    check($item['status']==='deferred'&&$item['reason']===$reason&&$item['session_id']===null
+        &&$item['started_at']===null&&$item['finished_at']!==null,'real queue defers before starting for '.$reason);
+    check(westy_queue_get($p,$q['id'])['status']==='completed','deferred queue finishes normally');
+    return [$q,$item,$job];
+};
+$history=static function(array $q)use($p):array{
+    return [westy_queue_get($p,$q['id']),queue_item($q),
+        tenant_query($p,'SELECT * FROM westy_automatic_queue_origins WHERE tenant_id=? AND queue_id=?',[1,$q['id']])->fetch()];
+};
+$lock=diag_lock($p,'queue');check($lock!==null,'continuation fixture holds the real queue mutex');
+try{
+    [$previous,$item,$busy]=$defer('device_busy');$before=$history($previous);
+    $p->exec("UPDATE jobs SET status='expired' WHERE id=".$busy);
+    $unknown=$p->query('SELECT * FROM jobs WHERE id='.$busy)->fetch();
+    for($tick=0;$tick<2;$tick++)check($scanContinuation()===null,'unresolved delivered execution still fences continuation '.$tick);
+    check($p->query('SELECT * FROM jobs WHERE id='.$busy)->fetch()===$unknown&&$history($previous)===$before,
+        'eligibility does not clear, settle or rewrite uncertain execution or deferred history');
+    queue_finish_job($busy); // Independent synthetic completion, never a continuation side effect.
+    $settled=$p->query('SELECT * FROM jobs WHERE id='.$busy)->fetch();
+    $next=$scanContinuation();$nextItem=$next?queue_item($next):null;
+    check($next!==null&&$next['id']!==$previous['id']&&(int)$nextItem['id']>(int)$item['id']
+        &&$nextItem['session_id']===null,'cleared busy condition appends a fresh queue and unstarted item');
+    check($history($previous)===$before&&$p->query('SELECT * FROM jobs WHERE id='.$busy)->fetch()===$settled,
+        'fresh admission preserves every predecessor field and the independent result');
+    $audit=$p->prepare("SELECT detail FROM audit_log WHERE tenant_id=? AND action='westy_queue_continued' ORDER BY id DESC LIMIT 1");$audit->execute([1]);$detail=$audit->fetchColumn();
+    check($detail==='queue='.$next['id'].' alert=100 previous_item='.$item['id'].' item='.$nextItem['id'],
+        'attributable continuation audit links the original and fresh identities');
+    check(westy_automatic_queue_start($p)===null&&(int)$p->query('SELECT COUNT(*) FROM westy_alert_queue_items')->fetchColumn()===2,
+        'repeated intake cannot duplicate the active continuation');
+    westy_queue_tick($p);$started=queue_item($next);
+    check($started['status']==='active'&&$started['session_id']!==null&&$history($previous)===$before,
+        'fresh session starts only through the ordinary queue driver');
+
+    [$previous,$item]=$defer('device_offline');$before=$history($previous);
+    $p->exec("UPDATE agents SET last_seen_at=UTC_TIMESTAMP()-INTERVAL 1 HOUR WHERE id=3");
+    check($scanContinuation()===null,'continued offline condition creates no fresh work');
+    $p->exec('UPDATE agents SET last_seen_at=UTC_TIMESTAMP() WHERE id=3');
+    $next=$scanContinuation();
+    check($next!==null&&$next['id']!==$previous['id']&&$history($previous)===$before,'fresh heartbeat and presence permit a new offline continuation');
+
+    foreach(['manual','human','stopped_item','stopped_queue','started','unfinished','binding','rule','workflow','older_manual'] as $barrier){
+        [$previous,$item]=$defer('device_offline',$barrier!=='manual'&&$barrier!=='older_manual');
+        if($barrier==='human')$p->exec("UPDATE westy_alert_queue_items SET status='needs_human',reason='needs_human'");
+        if($barrier==='stopped_item')$p->exec("UPDATE westy_alert_queue_items SET reason='stopped'");
+        if($barrier==='stopped_queue')$p->exec("UPDATE westy_alert_queues SET status='stopped',reason='stopped'");
+        if($barrier==='started')$p->exec('UPDATE westy_alert_queue_items SET started_at=UTC_TIMESTAMP()');
+        if($barrier==='unfinished')$p->exec('UPDATE westy_alert_queue_items SET finished_at=NULL');
+        if($barrier==='binding')$p->exec('UPDATE westy_alert_queue_items SET client_id=2');
+        if($barrier==='rule')$p->exec("UPDATE westy_alert_queue_items SET rule_key='cpu'");
+        if($barrier==='workflow'){
+            $sid=westy_diag_session_create($p,1,1,3,'Synthetic prior human investigation','auto');
+            westy_workflow_attach($p,$sid,westy_workflow_alert($p,100));
+            westy_diag_session_close($p,1,$sid,'done',null);
+            $p->exec("UPDATE westy_alert_workflows SET remote_state='needs_human',pending_payload=NULL");
+        }
+        if($barrier==='older_manual'){
+            $newer=westy_queue_start($p,1,[100],westy_workflow_uuid());
+            tenant_query($p,'INSERT INTO westy_automatic_queue_origins(tenant_id,queue_id,policy_revision,created_at) VALUES(?,?,?,UTC_TIMESTAMP())',[1,$newer['id'],westy_policy_read($p)['revision']]);
+            $GLOBALS['queue_online']=false;westy_queue_tick($p);westy_queue_tick($p);$GLOBALS['queue_online']=true;
+        }
+        $before=$history($previous);$count=(int)$p->query('SELECT COUNT(*) FROM westy_alert_queue_items')->fetchColumn();
+        check($scanContinuation()===null&&$history($previous)===$before
+            &&(int)$p->query('SELECT COUNT(*) FROM westy_alert_queue_items')->fetchColumn()===$count,
+            $barrier.' history cannot be silently reclaimed or overwritten');
+    }
+    foreach(['stop','policy','rebind','tenant','sponsor'] as $race){
+        [$previous]=$defer('device_offline');$before=$history($previous);
+        $GLOBALS['queue_presence_hook']=static function()use($other,$race):void{
+            if($race==='stop'){$state=westy_intake_state($other);westy_intake_update($other,$state['revision'],$state['after_alert_id'],true,1);}
+            if($race==='policy'){$current=westy_policy_read($other);$caps=$current['capabilities'];$caps['alert_automation']=false;westy_policy_save($other,1,$current['revision'],$caps);}
+            if($race==='rebind')$other->exec('UPDATE agents SET client_id=2 WHERE id=3');
+            if($race==='tenant')$other->exec('UPDATE agents SET tenant_id=2 WHERE id=3');
+            if($race==='sponsor')$other->exec('UPDATE users SET is_active=0 WHERE tenant_id=1');
+        };
+        $result=null;
+        try{$result=$scanContinuation();}catch(WestyQueueRefused){}
+        check($result===null&&$history($previous)===$before
+            &&(int)$p->query('SELECT COUNT(*) FROM westy_alert_queue_items')->fetchColumn()===1,
+            $race.' during presence scan defeats stale continuation');
+    }
+    [$previous]=$defer('device_offline');$before=$history($previous);
+    foreach(['desktop_interactive_sessions_v1.sql','endpoint_shell_v1.sql','endpoint_terminal_v2.sql'] as $migration)
+        mp_test_execute_sql_file($p,mp_test_migration($migration));
+    $action=str_repeat('a',32);$scope=['tenant_id'=>1,'client_id'=>1,'subject'=>'synthetic-customer'];
+    $native=$p->prepare("INSERT INTO endpoint_shell_actions(action_id,tenant_id,client_id,agent_id,session_id,subject,actor_scope_json,
+        conversation_id,run_id,origin_channel,request_key,request_hash,script_sha256,mode,effect,state,created_at,expires_at,finished_at)
+        VALUES(?,1,1,3,?,?,?, ?,?,'portal',?,?,?,'inspect','Synthetic historical inspection','unknown',UTC_TIMESTAMP(),UTC_TIMESTAMP()-INTERVAL 1 HOUR,UTC_TIMESTAMP())");
+    $native->execute([$action,str_repeat('b',32),$scope['subject'],json_encode($scope),str_repeat('c',32),str_repeat('d',32),str_repeat('e',32),str_repeat('f',64),str_repeat('1',64)]);
+    $nativeBefore=$p->query('SELECT * FROM endpoint_shell_actions')->fetch();
+    check(endpoint_execution_guard_allows($p,$scope),'missing customer execution preference remains Allow');
+    $next=$scanContinuation();
+    check($next!==null&&$history($previous)===$before&&$p->query('SELECT * FROM endpoint_shell_actions')->fetch()===$nativeBefore,
+        'historical UNKNOWN inspection does not become a blanket continuation guard or lose evidence');
+    // Distinct authenticated customer requests keep their existing Allow/Deny
+    // behavior. Automatic staff intake cannot borrow that customer identity.
+    $p->exec("UPDATE endpoint_shell_actions SET mode='script'");
+    $p->beginTransaction();
+    try{repair_execution_assert_idle($p,3,false,null,null,$scope);check(true,'customer default-Allow admits independent work while UNKNOWN history remains');}
+    finally{$p->rollBack();}
+    $p->prepare('INSERT INTO endpoint_shell_preferences(tenant_id,client_id,subject,tool_restrictions_json,updated_at) VALUES(1,1,?,?,UTC_TIMESTAMP())')
+        ->execute([$scope['subject'],'{"execution_guard":"deny"}']);
+    $p->beginTransaction();
+    try{check(denied(static fn()=>repair_execution_assert_idle(db(),3,false,null,null,$scope)),'explicit customer Deny retains the existing unresolved guard');}
+    finally{$p->rollBack();}
+    $p->exec('DELETE FROM endpoint_shell_actions');$p->exec('DELETE FROM endpoint_shell_preferences');
+    [$previous]=$defer('device_offline');$before=$history($previous);
+    $native->execute([$action,str_repeat('b',32),$scope['subject'],json_encode($scope),str_repeat('c',32),str_repeat('d',32),str_repeat('e',32),str_repeat('f',64),str_repeat('1',64)]);
+    $p->exec("UPDATE endpoint_shell_actions SET state='running',mode='script',started_at=UTC_TIMESTAMP()-INTERVAL 2 HOUR,finished_at=NULL");
+    $held=$p->query('SELECT * FROM endpoint_shell_actions')->fetch();
+    check($scanContinuation()===null&&$history($previous)===$before&&$p->query('SELECT * FROM endpoint_shell_actions')->fetch()===$held,
+        'actual native execution ownership blocks intake without expiring or rewriting the old action');
+}finally{diag_unlock($p,$lock);}
 echo "$pass policy, fairness and Stop checks passed\n";
