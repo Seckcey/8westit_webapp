@@ -168,6 +168,9 @@ $http=static function(string $operation,array $data,?string $credential=null)use
 };
 $pollInput=['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false,'recovery_version'=>1];
 try{
+    // Start a fresh synthetic rate window for these independent HTTP cases.
+    // Keep the real limiter and its threshold; earlier fixture activity is history.
+    $p->exec("UPDATE audit_log SET created_at=UTC_TIMESTAMP()-INTERVAL 2 HOUR WHERE action IN ('ai_generate','ai_analyze','assistant_chat','assistant_diag')");
     $resetV2();
     for($attempt=0;$attempt<50;$attempt++){
         $reply=$http('terminal_poll',$pollInput);
@@ -197,7 +200,8 @@ try{
     foreach(['stop','authority','expired','human_owner'] as $change){
         file_put_contents($root.'/http-workflow.json','{"state":"working"}');
         $resetV2();$q=queue_start_one();$propose("Write-Output 'must remain unsent'");westy_queue_tick($p);
-        $row=$p->query('SELECT * FROM endpoint_shell_actions ORDER BY created_at DESC LIMIT 1')->fetch();$job=(int)$row['job_id'];
+        $row=$p->query('SELECT * FROM endpoint_shell_actions ORDER BY created_at DESC LIMIT 1')->fetch();
+        check(is_array($row)&&$row['state']==='queued',"cold HTTP $change fixture creates an original queued action");$job=(int)$row['job_id'];
         if($change==='stop')westy_queue_control($p,$q['id'],1,'admin','stop');
         if($change==='authority')$p->exec('UPDATE users SET is_active=0 WHERE id=1');
         if($change==='expired')$p->exec("UPDATE endpoint_shell_actions SET expires_at=UTC_TIMESTAMP()-INTERVAL 1 SECOND");
