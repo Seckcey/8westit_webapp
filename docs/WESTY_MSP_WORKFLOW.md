@@ -58,11 +58,19 @@ The billing basis still needs the founder's decision. The implemented path consu
 
 The initial source validation recorded 87 workflow policy/storage checks, 23 driver checks, 21 cron checks, 36 real-asset browser checks and 90 Milepost/Safeharbor signature, receiver and receipt checks. The October 2 queue activation candidate subsequently passed 107 workflow checks, 80 real-MySQL queue/migration checks, 115 repair checks, 23 driver checks, 21 cron checks and 56 queue browser checks. Existing diagnostics, permissions, chat, tenant predicates and UI guards remain required. Passing synthetic fixtures and enabling the production queue do not establish a completed real repair or customer outcome.
 
-The November 2 read-only baseline recorded three resolved workflows using exact diagnostic checks, zero linked workflow repair attempts, and seven exhausted pending handoffs. One of those seven was already locally retired; it must not be revived. The six remaining status responses initially returned HTTP 409, which is not authoritative remote absence. Frankie subsequently deferred historical reconciliation and ticket cleanup from this release; pending bytes, attempt counts, original history and unknown results remain preserved. The [scheduler ownership repair](WESTY_WORKFLOW_SCHEDULER.md#applied-outcome--november-2-2026) is applied and the natural minute tick runs, but admission still returns `existing_session` for the retained handoffs. The separately requested post-release Safeharbor reset requires its own concrete impact review and does not by itself settle these Milepost references. Genuine new-case and repair acceptance remains pending. Historical self-healing outcomes are separate evidence and do not establish current all-client unattended repair.
+The November 2 read-only baseline recorded three resolved workflows using exact diagnostic checks, zero linked workflow repair attempts, and seven exhausted pending handoffs. One was already locally retired and remains untouched. The other six initially returned HTTP 409, which was not authoritative remote absence. Historical cleanup was deferred from the [scheduler ownership repair](WESTY_WORKFLOW_SCHEDULER.md#applied-outcome--november-2-2026), then separately authorized and applied through the protected operator.
 
-The separately authorized historical reset now has a bounded source operator described in
-[the queue runbook](WESTY_ALERT_QUEUE.md#exact-historical-ticket-reset-operator). It releases
-only six exhausted original alert claims after complete audit archival, preserving 16 other
-workflow records and all session/command history. Exact old provider/service retry rows are
-retired without changing their attempts or claiming delivery. Required source tests and owner
-release review remain distinct from production application and fresh-case acceptance.
+The [historical reset](WESTY_ALERT_QUEUE.md#exact-historical-ticket-reset-operator) deleted
+exactly 2,929 approved Safeharbor tickets while retaining 18 protected parents and their
+history. Milepost verified the actual deletion receipt, archived and released only the six
+exhausted claims, preserved 16 other workflows and original session/command history, and
+retired two failure events plus 189 service events without changing attempts, payloads or
+delivery results. UNKNOWN job 4446 and its related evidence remain unchanged.
+
+Required source PR/main CI passed, the published operator committed with acknowledged
+lock release, and fresh held POST comparisons passed. All original schedules are restored.
+Signed-in saved sessions 19 and 20 show their original states and the historical reset label.
+Natural minute ticks now report no tenant failure and have admitted a fresh automatic queue;
+no incident, endpoint command or financial test was manufactured. This establishes reset and
+fresh-queue admission evidence, not a completed repair or current all-client unattended
+repair acceptance. Historical self-healing outcomes remain separate evidence.
