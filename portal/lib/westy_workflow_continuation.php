@@ -123,6 +123,9 @@ function westy_continuation_status_valid(array $request,array $r,int $ticket): b
     if(!westy_continuation_response_identity($original,$receipt,$ticket)||$receipt['state']!=='working'
         ||$receipt['receipt_id']!==$a['event_key']||$receipt['replayed']!==false)return false;
     foreach(['grant_key','continuation_key','version','accepted_at','request_sha256'] as $key)if($receipt[$key]!==$a[$key])return false;
+    // A consumed grant cannot also be the current unconsumed grant. A later
+    // handback follows a subsequent ownership transition at a newer version.
+    if($g!==null&&($g['grant_key']===$a['grant_key']||$a['version']>=$r['version']))return false;
     return true;
 }
 
@@ -325,8 +328,12 @@ function westy_continuation_prepare(PDO $pdo,string $workflow,array $status): ar
             ||$status['state']!=='needs_human'||$status['pending_grant']===null
             ||$status['ticket']['merged_into_id']!==null||$status['ticket']['resolved_at']!==null
             ||in_array($status['ticket']['status'],['Resolved','Closed'],true))throw new RuntimeException('continuation_not_granted');
-        foreach(westy_continuation_records($pdo,$workflow,'intent') as $prior)
-            if((int)$prior['workflow']['session_id']===(int)$w['session_id'])return $prior;
+        foreach(westy_continuation_records($pdo,$workflow,'intent') as $prior){
+            if($prior['grant']['grant_key']!==$status['pending_grant']['grant_key'])continue;
+            if((int)$prior['workflow']['session_id']!==(int)$w['session_id'])throw new RuntimeException('continuation_pointer_changed');
+            // Even changed grant metadata must not mint another body for this key.
+            return $prior;
+        }
         $history=westy_continuation_history($pdo,$w);$ready=westy_continuation_ready($pdo,$w,$history);
         $engines=$pdo->query("SELECT ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE()
             AND TABLE_NAME IN ('audit_log','westy_alert_workflows','westy_diag_sessions','westy_alert_queues','westy_alert_queue_items')")->fetchAll(PDO::FETCH_COLUMN);
@@ -495,7 +502,7 @@ function westy_continuation_step(PDO $pdo,string $workflow,?callable $sender=nul
         foreach(['start-agent:'.$w['agent_id'],'session:'.$w['session_id']] as $scope){
             $l=diag_lock($pdo,$scope);if($l===null)return ['state'=>'busy'];$locks[]=$l;
         }
-        $intent=null;
+        $intent=null;$candidates=[];
         foreach(westy_continuation_records($pdo,$workflow,'intent') as $candidate){
             $active=westy_continuation_record($pdo,$workflow,$candidate['continuation_key'],'activated');
             if($active&&(int)$w['session_id']===$active['session_id']){
@@ -503,11 +510,18 @@ function westy_continuation_step(PDO $pdo,string $workflow,?callable $sender=nul
                 $session=westy_diag_session_get($pdo,tenant_require(),(int)$w['session_id']);
                 if($session&&in_array($session['status'],['active','awaiting_approval'],true))return ['state'=>'active']+$active;
             }
-            if((int)$candidate['workflow']['session_id']===(int)$w['session_id']){$intent=$candidate;break;}
+            if((int)$candidate['workflow']['session_id']===(int)$w['session_id'])$candidates[]=$candidate;
         }
         $status=westy_continuation_status($w,$sender);
+        $grant=$status['pending_grant'];
+        foreach($candidates as $candidate){
+            // Current assignee intent takes precedence over old accepted/stopped
+            // history. It does not settle that history or replay any older action.
+            if($grant!==null?$candidate['grant']['grant_key']===$grant['grant_key']
+                :westy_continuation_accepted($candidate,$status)!==null){$intent=$candidate;break;}
+        }
         if($intent===null){
-            if($status['state']!=='needs_human'||$status['pending_grant']===null)return ['state'=>'ineligible'];
+            if($grant===null)return $candidates?['state'=>'unresolved','continuation_key'=>$candidates[0]['continuation_key']]:['state'=>'ineligible'];
             try{$intent=westy_continuation_prepare($pdo,$workflow,$status);}
             catch(Throwable $e){if(westy_continuation_refusal($e))return ['state'=>'ineligible'];throw $e;}
         }

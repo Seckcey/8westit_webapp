@@ -597,7 +597,7 @@ $oldRows=static function(array $w)use($p):array{
 };
 $makeReceiver=static function(array $w,array &$server)use($p):Closure{
     $server=['version'=>2,'state'=>'needs_human','grant'=>['grant_key'=>westy_workflow_uuid(),'assignee_id'=>7,'expected_version'=>2,'created_at'=>gmdate('Y-m-d\TH:i:s\Z')],
-        'accepted'=>null,'resume_calls'=>0,'escalate_calls'=>0,'bodies'=>[],'lose_resume'=>false,'fail_after_accept'=>false];
+        'accepted'=>null,'receipts'=>[],'resume_calls'=>0,'escalate_calls'=>0,'bodies'=>[],'lose_resume'=>false,'fail_after_accept'=>false];
     return static function(string $body)use($w,&$server,$p):array{
         $request=westy_continuation_json($body);$server['bodies'][]=$body;
         if(($request['schema_version']??null)===1){
@@ -613,17 +613,19 @@ $makeReceiver=static function(array $w,array &$server)use($p):Closure{
                 'no transaction or active session exists when resume is sent');
             $intent=westy_continuation_record($p,$w['id'],$request['continuation_key'],'intent');
             check($intent&&$intent['body']===$body&&$intent['request_sha256']===hash('sha256',$body),'exact frozen non-executing intent is durable before send');
-            if($server['accepted']){
-                check($body===$server['original_body'],'resume retry never changes event/body/grant/continuation identity');
-                return array_replace($server['accepted']['original_receipt'],['replayed'=>true]);
+            if(isset($server['receipts'][$request['event_key']])){
+                $saved=$server['receipts'][$request['event_key']];
+                check($body===$saved['body'],'resume retry never changes event/body/grant/continuation identity');
+                return array_replace($saved['receipt'],['replayed'=>true]);
             }
-            check($request['expected_version']===$server['version']&&$request['grant_key']===$server['grant']['grant_key'],'resume consumes the exact current assignee grant');
+            check($server['state']==='needs_human'&&$request['expected_version']===$server['version']&&$request['grant_key']===$server['grant']['grant_key'],'resume consumes the exact current assignee grant');
             $server['version']++;$server['state']='working';$server['original_body']=$body;
             $receipt=['schema_version'=>2,'ok'=>true]+array_intersect_key($request,array_flip(['action','event_key','workflow_key','tenant_slug','customer_id','alert_key','grant_key','continuation_key']))
                 +['ticket_id'=>(int)$w['ticket_id'],'ticket_url'=>$w['ticket_url'],'version'=>$server['version'],'state'=>'working','receipt_id'=>$request['event_key'],
                     'replayed'=>false,'accepted_at'=>gmdate('Y-m-d\TH:i:s\Z'),'request_sha256'=>hash('sha256',$body)];
             $server['accepted']=['grant_key'=>$request['grant_key'],'continuation_key'=>$request['continuation_key'],'event_key'=>$request['event_key'],
                 'version'=>$server['version'],'accepted_at'=>$receipt['accepted_at'],'request_sha256'=>$receipt['request_sha256'],'original_receipt'=>$receipt];
+            $server['receipts'][$request['event_key']]=['body'=>$body,'receipt'=>$receipt];
             if(isset($server['after_resume']))($server['after_resume'])();
             return $server['lose_resume']?['ok'=>false]:$receipt;
         }
@@ -633,11 +635,126 @@ $makeReceiver=static function(array $w,array &$server)use($p):Closure{
             +['ticket_id'=>(int)$w['ticket_id'],'ticket_url'=>$w['ticket_url'],'version'=>$server['version'],'state'=>$server['state'],'receipt_id'=>null,'replayed'=>false,
                 'binding'=>['client_id'=>41,'status'=>'active'],'ticket'=>['client_id'=>41,'status'=>$server['state']==='working'?'In Progress':'Open',
                     'assignee_id'=>$server['state']==='working'?null:7,'merged_into_id'=>null,'resolved_at'=>null],
-                'pending_grant'=>$server['state']==='needs_human'&&$server['accepted']===null?$server['grant']:null,'accepted_continuation'=>$server['accepted']];
+                'pending_grant'=>$server['state']==='needs_human'&&$server['grant']!==null
+                    &&($server['accepted']===null||$server['grant']['grant_key']!==$server['accepted']['grant_key'])?$server['grant']:null,
+                'accepted_continuation'=>$server['accepted']];
     };
+};
+$intentRows=static function(array $intent)use($p):array{
+    $q=$p->prepare("SELECT * FROM audit_log WHERE tenant_id=1 AND action IN ('westy_continue_data','westy_continue_record') AND detail LIKE ? ORDER BY id");
+    $q->execute(['v1|'.$intent['workflow']['id'].'|'.$intent['continuation_key'].'|%']);return $q->fetchAll();
 };
 $server=[];$continuationLock=diag_lock($p,'queue');check($continuationLock!==null,'handback suite holds the actual queue mutex');
 try{
+    $w=$makeContinuation(true);$before=$oldRows($w);$receiver=$makeReceiver($w,$server);
+    $oldIntent=westy_continuation_prepare($p,$w['id'],westy_continuation_status($w,$receiver));
+    $server['grant']=array_replace($server['grant'],['grant_key'=>westy_workflow_uuid()]);
+    $result=westy_continuation_step($p,$w['id'],$receiver);
+    check($result['state']==='active'&&$server['resume_calls']===1,
+        'cancel A and explicitly grant B at the same version starts a fresh continuation');
+    $intents=westy_continuation_records($p,$w['id'],'intent');
+    check(count($intents)===2&&westy_reset_hash($intents[$oldIntent['continuation_key']])===westy_reset_hash($oldIntent)
+        &&json_decode($server['original_body'],true)['grant_key']===$server['grant']['grant_key']&&$oldRows($w)===$before,
+        'new grant B preserves old intent A and original command history without sending A');
+    check(json_decode($server['original_body'],true)['event_key']!==json_decode($oldIntent['body'],true)['event_key']
+        &&json_decode($server['original_body'],true)['continuation_key']!==$oldIntent['continuation_key'],
+        'a genuinely different current grant has separate durable non-executing identities');
+
+    $w=$makeContinuation();$before=$oldRows($w);$receiver=$makeReceiver($w,$server);$lostBodies=[];
+    $dropResume=static function(string $body)use($receiver,&$lostBodies):array{
+        if(json_decode($body,true)['action']==='resume'){$lostBodies[]=$body;return ['ok'=>false];}
+        return $receiver($body);
+    };
+    check(westy_continuation_step($p,$w['id'],$dropResume)['state']==='unresolved'
+        &&westy_continuation_step($p,$w['id'],$dropResume)['state']==='unresolved',
+        'the same uncertain current grant remains unresolved on retry');
+    $intents=westy_continuation_records($p,$w['id'],'intent');$oldIntent=reset($intents);$savedArchive=$intentRows($oldIntent);
+    check(count($intents)===1&&count($lostBodies)===2&&$lostBodies[0]===$lostBodies[1]
+        &&$lostBodies[0]===$oldIntent['body']&&$oldRows($w)===$before,
+        'the same uncertain grant reuses its exact event, continuation, body and hash without reminting');
+    $server['grant']['created_at']=gmdate('Y-m-d\TH:i:s\Z',time()+1);
+    check(westy_continuation_step($p,$w['id'],$dropResume)['state']==='unresolved'
+        &&count(westy_continuation_records($p,$w['id'],'intent'))===1&&count($lostBodies)===2
+        &&$intentRows($oldIntent)===$savedArchive,'changed metadata for the same grant key cannot mint or send a replacement intent');
+    $server['grant']=array_replace($server['grant'],['grant_key'=>westy_workflow_uuid()]);
+    check(westy_continuation_step($p,$w['id'],$receiver)['state']==='active'&&$server['resume_calls']===1
+        &&count(westy_continuation_records($p,$w['id'],'intent'))===2&&$intentRows($oldIntent)===$savedArchive,
+        'a different authoritative grant permits new work without settling or resending the old unknown intent');
+
+    $w=$makeContinuation(true);$before=$oldRows($w);$receiver=$makeReceiver($w,$server);
+    $oldIntent=westy_continuation_prepare($p,$w['id'],westy_continuation_status($w,$receiver));$savedArchive=$intentRows($oldIntent);
+    $server['grant']=array_replace($server['grant'],['grant_key'=>westy_workflow_uuid()]);$staleBody=null;
+    $cancelBeforeConsume=static function(string $body)use($receiver,&$server,&$staleBody):array{
+        if(json_decode($body,true)['action']==='resume'){
+            $staleBody=$body;
+            // Supported cancellation/new-grant race at the receiver, before consume.
+            $server['grant']=array_replace($server['grant'],['grant_key'=>westy_workflow_uuid()]);
+            return ['ok'=>false];
+        }
+        return $receiver($body);
+    };
+    check(westy_continuation_step($p,$w['id'],$cancelBeforeConsume)['state']==='unresolved'
+        &&$server['resume_calls']===0&&(int)$p->query('SELECT COUNT(*) FROM westy_diag_sessions')->fetchColumn()===1,
+        'grant B cancelled between discovery and consume cannot start a session');
+    $intents=westy_continuation_records($p,$w['id'],'intent');$staleIntent=reset($intents);$staleArchive=$intentRows($staleIntent);
+    check($staleIntent['body']===$staleBody&&$intentRows($oldIntent)===$savedArchive&&$oldRows($w)===$before,
+        'the grant-consumption race retains both original non-executing intents and all command history');
+    check(westy_continuation_step($p,$w['id'],$receiver)['state']==='active'&&$server['resume_calls']===1
+        &&count(westy_continuation_records($p,$w['id'],'intent'))===3&&$intentRows($staleIntent)===$staleArchive
+        &&$intentRows($oldIntent)===$savedArchive&&$oldRows($w)===$before,
+        'the newly authoritative grant C proceeds without resending or settling cancelled A or uncertain B');
+
+    foreach(['before_accept','after_accept_lost_escalation'] as $stopPhase){
+        $w=$makeContinuation(true);$before=$oldRows($w);$receiver=$makeReceiver($w,$server);
+        $oldIntent=westy_continuation_prepare($p,$w['id'],westy_continuation_status($w,$receiver));
+        $stop=static function()use($other):void{
+            $state=westy_intake_state($other);westy_intake_update($other,$state['revision'],$state['after_alert_id'],true,1);
+        };
+        if($stopPhase==='before_accept')$stop();else $server['after_resume']=$stop;
+        $transport=static function(string $body)use($receiver):array{
+            $r=$receiver($body);return (json_decode($body,true)['schema_version']??null)===1?['ok'=>false]:$r;
+        };
+        check(westy_continuation_step($p,$w['id'],$transport)['state']==='stopped',$stopPhase.' saves the original stopped intent');
+        $savedArchive=$intentRows($oldIntent);$originalAccepted=$server['accepted'];
+        $state=westy_intake_state($other);westy_intake_resume($other,1,$state['revision']);unset($server['after_resume']);
+        check(westy_continuation_step($p,$w['id'],$transport)['state']==='stopped'
+            &&count(westy_continuation_records($p,$w['id'],'intent'))===1,'clearing Stop alone does not remint or reactivate the same stopped grant');
+        $server['grant']=['grant_key'=>westy_workflow_uuid(),'assignee_id'=>7,'expected_version'=>$server['version'],'created_at'=>gmdate('Y-m-d\TH:i:s\Z')];
+        if($originalAccepted!==null){
+            $status=westy_continuation_status($w,$receiver);$request=westy_continuation_request($w);$request['event_key']=$status['event_key'];
+            $bad=$status;$bad['pending_grant']['grant_key']=$originalAccepted['grant_key'];
+            check(!westy_continuation_status_valid($request,$bad,(int)$w['ticket_id']),'a consumed grant cannot also be the current pending grant');
+            $bad=$status;$bad['accepted_continuation']['version']=$bad['version'];$bad['accepted_continuation']['original_receipt']['version']=$bad['version'];
+            check(!westy_continuation_status_valid($request,$bad,(int)$w['ticket_id']),'new pending handback must follow the accepted ownership version');
+        }
+        $result=westy_continuation_step($p,$w['id'],$receiver);
+        check($result['state']==='active'&&count(westy_continuation_records($p,$w['id'],'intent'))===2
+            &&$server['resume_calls']===($stopPhase==='before_accept'?1:2)
+            &&$server['escalate_calls']===($stopPhase==='before_accept'?0:1),
+            $stopPhase.' permits genuinely new current grant B after Stop is cleared without replaying A or its escalation');
+        check($intentRows($oldIntent)===$savedArchive&&$oldRows($w)===$before,
+            $stopPhase.' leaves every old intent phase and prior command byte-identical');
+        if($originalAccepted!==null)check($server['receipts'][$originalAccepted['event_key']]['receipt']===$originalAccepted['original_receipt']
+            &&westy_continuation_record($p,$w['id'],$oldIntent['continuation_key'],'escalated')===null,
+            'new grant does not rewrite the original accepted receipt or fabricate an uncertain escalation outcome');
+    }
+
+    foreach(['customer','version','assignee','multiple'] as $badGrant){
+        $w=$makeContinuation();$receiver=$makeReceiver($w,$server);
+        $oldIntent=westy_continuation_prepare($p,$w['id'],westy_continuation_status($w,$receiver));$savedArchive=$intentRows($oldIntent);
+        $server['grant']=array_replace($server['grant'],['grant_key'=>westy_workflow_uuid()]);
+        $malformed=static function(string $body)use($receiver,$badGrant):array{
+            $r=$receiver($body);
+            if($badGrant==='customer')$r['customer_id']=westy_workflow_uuid();
+            if($badGrant==='version')$r['pending_grant']['expected_version']++;
+            if($badGrant==='assignee')$r['pending_grant']['assignee_id']++;
+            if($badGrant==='multiple')$r['pending_grant']=[$r['pending_grant'],$r['pending_grant']];
+            return $r;
+        };
+        check(denied(static fn()=>westy_continuation_step($p,$w['id'],$malformed))&&$server['resume_calls']===0
+            &&count(westy_continuation_records($p,$w['id'],'intent'))===1&&$intentRows($oldIntent)===$savedArchive,
+            'new grant with invalid '.$badGrant.' authority cannot mint a continuation');
+    }
     foreach([false,true] as $native){
         $w=$makeContinuation($native);$before=$oldRows($w);$receiver=$makeReceiver($w,$server);
         $result=westy_continuation_step($p,$w['id'],$receiver);
@@ -713,6 +830,8 @@ try{
 
     foreach(['stop','stop_resume','policy','binding','human','active_queue','unknown_lease'] as $race){
         $w=$makeContinuation(true);$before=$oldRows($w);$receiver=$makeReceiver($w,$server);
+        $oldIntent=westy_continuation_prepare($p,$w['id'],westy_continuation_status($w,$receiver));$savedArchive=$intentRows($oldIntent);
+        $server['grant']=array_replace($server['grant'],['grant_key'=>westy_workflow_uuid()]);
         $server['after_resume']=static function()use($other,$p,$race,&$server):void{
             if($race==='stop'){$state=westy_intake_state($other);westy_intake_update($other,$state['revision'],$state['after_alert_id'],true,1);}
             if($race==='stop_resume'){$state=westy_intake_state($other);$stopped=westy_intake_update($other,$state['revision'],$state['after_alert_id'],true,1);westy_intake_resume($other,1,$stopped['revision']);}
@@ -727,6 +846,8 @@ try{
             $race.' after receiver acceptance creates no fresh active session');
         check($oldRows($w)===$before,$race.' preserves every original closed-session and unsent-command field');
         check($server['escalate_calls']===($race==='human'?0:1),$race.' respects actual current owner before exact-v1 handback');
+        check($intentRows($oldIntent)===$savedArchive&&count(westy_continuation_records($p,$w['id'],'intent'))===2
+            &&$server['resume_calls']===1,$race.' on new grant B preserves old intent A without sending it');
     }
     foreach(['lost_before_accept','lost_after_accept','version_changed'] as $loss){
         $w=$makeContinuation(true);$before=$oldRows($w);$receiver=$makeReceiver($w,$server);$escalations=[];
