@@ -393,8 +393,10 @@ check(denied(static fn()=>westy_queue_start(db(),1,[100],westy_workflow_uuid()))
 $p->exec("UPDATE westy_diag_sessions SET status='done'");
 $old=mp_job_insert($p,3,1,'powershell','synthetic pre-pilot command');
 $p->exec("UPDATE jobs SET status='expired',picked_at=UTC_TIMESTAMP() WHERE id=$old");
+$legacyBefore=$p->query('SELECT * FROM jobs WHERE id='.$old)->fetch();
 $q=westy_queue_start($p,1,[100],westy_workflow_uuid()); westy_queue_tick($p);
-check(queue_item($q)['reason']==='device_busy','unknown delivered legacy command defers non-pilot queue item');
+check(queue_item($q)['status']==='active'&&$p->query('SELECT * FROM jobs WHERE id='.$old)->fetch()===$legacyBefore,
+    'default staff Allow admits independent work alongside unchanged historical legacy uncertainty');
 
 queue_reset(); $q=queue_start_one();
 $script='Write-Output "synthetic outside reviewed catalog"';
@@ -448,14 +450,23 @@ foreach (['permission','identity','policy','ticket','expiry'] as $change) {
 }
 
 queue_reset(); $GLOBALS['CONFIG']['repair_execution']['scope']='all'; $GLOBALS['CONFIG']['westy_repairs']['enabled']=true;
+repair_test_seed_unknown_job($p,11506,1,'Synthetic expired historical uncertainty',86400);
+$p->prepare("INSERT INTO repair_executions(tenant_id,agent_id,client_id,customer_id,job_id,owner_token,owner_kind,script_sha256,expires_at,delivered_at)
+    VALUES(1,1,1,?,11506,?,'operator',?,UTC_TIMESTAMP()-INTERVAL 1 DAY,UTC_TIMESTAMP()-INTERVAL 1 DAY)")
+    ->execute([$customer,hash('sha256','synthetic-old-owner'),hash('sha256','Synthetic expired historical uncertainty')]);
+$recipeHistory=static fn():array=>[$p->query('SELECT * FROM jobs WHERE id=11506')->fetch(),$p->query('SELECT * FROM repair_executions WHERE job_id=11506')->fetch()];
+$recipeBefore=$recipeHistory();
 $q=westy_queue_start($p,1,[1],westy_workflow_uuid()); westy_queue_tick($p); $i=queue_item($q);
 $s=westy_diag_session_get($p,1,(int)$i['session_id']);
 check(westy_repair_step($p,$s),'existing automatic recipe controller yields to queue review');
-check((int)$p->query('SELECT COUNT(*) FROM jobs')->fetchColumn()===0 && $p->query('SELECT kind FROM westy_queue_approvals')->fetchColumn()==='recipe','preapproved Spooler recipe still needs this queue action approval');
+check((int)$p->query('SELECT COUNT(*) FROM jobs WHERE id<>11506')->fetchColumn()===0 && $p->query('SELECT kind FROM westy_queue_approvals')->fetchColumn()==='recipe','preapproved Spooler recipe still needs this queue action approval');
 $a=$p->query('SELECT * FROM westy_queue_approvals')->fetch();
 westy_queue_decide($p,$q['id'],1,'admin',(int)$a['id'],$a['script_sha256'],true);
 westy_queue_approval_step($p,$i);
-check((int)$p->query('SELECT COUNT(*) FROM jobs')->fetchColumn()===1 && (int)$p->query('SELECT COUNT(*) FROM westy_repair_attempts')->fetchColumn()===1,'approved recipe uses the original guarded dispatcher and repair observation ledger');
+check((int)$p->query('SELECT COUNT(*) FROM jobs WHERE id<>11506')->fetchColumn()===1 && (int)$p->query('SELECT COUNT(*) FROM westy_repair_attempts')->fetchColumn()===1,'approved recipe uses the original guarded dispatcher and repair observation ledger');
+$recipeJob=(int)$p->query('SELECT job_id FROM westy_queue_approvals')->fetchColumn();
+$p->beginTransaction();check(repair_execution_claim($p,$recipeJob,1),'approved repair passes its actual durable claim alongside expired UNKNOWN history');$p->commit();
+check($recipeHistory()===$recipeBefore,'approved repair admission, mint and claim preserve original UNKNOWN job and receipt bytes');
 
 foreach (['pause','stop'] as $control) {
     queue_reset(); $q=queue_start_one(); $i=queue_item($q);
@@ -655,7 +666,37 @@ $intentRows=static function(array $intent)use($p):array{
     $q->execute(['v1|'.$intent['workflow']['id'].'|'.$intent['continuation_key'].'|%']);return $q->fetchAll();
 };
 $server=[];$continuationLock=diag_lock($p,'queue');check($continuationLock!==null,'handback suite holds the actual queue mutex');
+$p->exec('ALTER TABLE users ADD COLUMN suite_subject VARCHAR(64) NULL');
 try{
+    foreach(['missing','deny','live_lease','stop','live_native','expired_native'] as $gate){
+        $p->exec('DELETE FROM endpoint_shell_preferences');
+        $p->exec("UPDATE users SET suite_subject='continuation-staff' WHERE id=1");
+        $w=$makeContinuation(true);$before=$oldRows($w);$receiver=$makeReceiver($w,$server);
+        repair_test_seed_unknown_job($p,11506,3,'Synthetic distinct unknown investigation');
+        $p->prepare("INSERT INTO repair_executions(tenant_id,agent_id,client_id,customer_id,job_id,owner_token,owner_kind,script_sha256,expires_at,delivered_at)
+            VALUES(1,3,1,?,11506,?,'operator',?,UTC_TIMESTAMP()-INTERVAL 1 HOUR,UTC_TIMESTAMP()-INTERVAL 1 HOUR)")
+            ->execute([$customer,hash('sha256','separate-unknown-owner'),hash('sha256','Synthetic distinct unknown investigation')]);
+        if($gate==='live_lease')$p->exec('UPDATE repair_executions SET expires_at=UTC_TIMESTAMP()+INTERVAL 5 MINUTE WHERE job_id=11506');
+        if($gate==='deny')$p->exec("INSERT INTO endpoint_shell_preferences(tenant_id,client_id,subject,tool_restrictions_json,updated_at)
+            VALUES(1,1,'continuation-staff','{\"execution_guard\":\"deny\"}',UTC_TIMESTAMP())");
+        if($gate==='stop'){$intake=westy_intake_state($p);westy_intake_update($p,$intake['revision'],$intake['after_alert_id'],true,1);}
+        if(in_array($gate,['live_native','expired_native'],true)){
+            $p->prepare("INSERT INTO endpoint_shell_actions(action_id,tenant_id,client_id,agent_id,session_id,subject,actor_scope_json,
+                conversation_id,run_id,origin_channel,request_key,request_hash,script_sha256,mode,effect,state,created_at,expires_at,claimed_at,started_at)
+                VALUES(?,1,1,3,?,'synthetic-staff','{}',?,?,'portal',?,?,?,'script','Synthetic distinct native work','running',
+                    UTC_TIMESTAMP(),?,UTC_TIMESTAMP(),UTC_TIMESTAMP())")
+                ->execute([str_repeat('e',32),str_repeat('b',32),str_repeat('c',32),str_repeat('d',32),str_repeat('e',32),str_repeat('f',64),str_repeat('1',64),
+                    gmdate('Y-m-d H:i:s',time()+($gate==='live_native'?300:-3600))]);
+        }
+        $separate=static fn():array=>[$p->query('SELECT * FROM jobs WHERE id=11506')->fetch(),$p->query('SELECT * FROM repair_executions WHERE job_id=11506')->fetch(),
+            $p->query("SELECT * FROM endpoint_shell_actions WHERE action_id='".str_repeat('e',32)."'")->fetchAll()];
+        $unknownBefore=$separate();$result=westy_continuation_step($p,$w['id'],$receiver);
+        $allowed=in_array($gate,['missing','expired_native'],true);
+        check($result['state']===($allowed?'active':'ineligible')&&$server['resume_calls']===($allowed?1:0),
+            'confirmed-unsent case with separate UNKNOWN follows current staff '.$gate.' through actual continuation');
+        check($oldRows($w)===$before&&$separate()===$unknownBefore,'continuation '.$gate.' preserves original unsent proof and separate unknown evidence');
+    }
+    $p->exec('DELETE FROM endpoint_shell_preferences');$p->exec('UPDATE users SET suite_subject=NULL WHERE id=1');
     // Match Safeharbor's committed return eligibility and canonical wire values.
     foreach(['open','in_progress','waiting','resolved','Open','In Progress','Waiting','Resolved','closed','Closed'] as $ticketStatus){
         $w=$makeContinuation();$before=$oldRows($w);$receiver=$makeReceiver($w,$server);
@@ -1001,7 +1042,7 @@ try{
     check(denied(static fn()=>westy_workflow_snapshot($p,(int)$w['session_id'])),'corrupt history is not hidden behind a misleading historical projection');
 }finally{unset($GLOBALS['continuation_receiver']);diag_unlock($p,$continuationLock);}
 
-// A finished native UNKNOWN is not completion and must keep its device fence,
+// A finished native UNKNOWN is not completion and keeps its immutable evidence,
 // but after its recorded lease ends it can be handed to the same case's human.
 $makeUnknownQueue=static function(bool $parkedFirst=false)use($p):array{
     unset($GLOBALS['continuation_receiver'],$GLOBALS['queue_handoff_receiver'],$GLOBALS['queue_provider_reply']);
@@ -1105,8 +1146,8 @@ try{
     $GLOBALS['remote']='working';
     $next=westy_queue_start($p,1,[103,104],westy_workflow_uuid());westy_queue_tick($p);westy_queue_tick($p);
     $nextItems=westy_queue_snapshot($p,westy_queue_get($p,$next['id']))['items'];
-    check(array_column($nextItems,'status')===['deferred','active']&&$nextItems[0]['reason']==='device_busy'
-        &&$unknownRows($job,$action)===$before,'a later batch also advances to another agent while the uncertain device stays fenced with unchanged history');
+    check(array_column($nextItems,'status')===['active','pending']
+        &&$unknownRows($job,$action)===$before,'default staff Allow starts independent later work on the same device with unchanged UNKNOWN history');
 
     foreach(['job_running','job_unfinished','native_claimed','native_running','native_unfinished','native_lease','result','progress','progress_schema','generation','owner','request_key','staff_user','staff_session','missing_native','missing_execution'] as $bad){
         [$q,$item,$job,$action]=$makeUnknownQueue();$server=[];$unknownReceiver($item,$server);
@@ -1345,8 +1386,8 @@ try{
             $p->exec("INSERT INTO alerts(id,agent_id,rule_key,metric_key,instance,severity,status,opened_at,message) VALUES(104,1,'cpu','cpu','','warning','open',UTC_TIMESTAMP(),'Synthetic after resolved case')");
             $next=westy_queue_start($p,1,[103,104],westy_workflow_uuid());westy_queue_tick($p);westy_queue_tick($p);
             $items=westy_queue_snapshot($p,westy_queue_get($p,$next['id']))['items'];
-            check(array_column($items,'status')===['deferred','active']&&$items[0]['reason']==='device_busy'&&$unknownRows($job,$action)===$before,
-                $phase.' permits a later batch on another device and preserves the original uncertain-device fence');
+            check(array_column($items,'status')===['active','pending']&&$unknownRows($job,$action)===$before,
+                $phase.' permits independent later work on the same device under staff Allow and preserves original UNKNOWN evidence');
         }
     }
     check(count(array_filter($resolvedCases,static fn($case)=>$case['item']==='needs_human'&&$case['next_active']===1))===2,

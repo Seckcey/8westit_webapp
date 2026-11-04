@@ -665,6 +665,35 @@ function tenant_device_has_execution_fence(PDO $pdo, int $agentId): bool
     return $q->fetchColumn()!==false;
 }
 
+/** Current device ownership permits only a yes/no check of a prior tenant's live lease.
+ * Keep expired history and all prior tenant data private; callers never receive a receipt.
+ */
+function tenant_device_has_foreign_live_execution(PDO $pdo,int $agentId): bool
+{
+    if(!$pdo->inTransaction())throw new LogicException('Device lease inspection requires a transaction');
+    $tenantId=tenant_require();
+    $q=$pdo->prepare("SELECT 1 FROM repair_executions r
+        JOIN agents a ON a.id=r.agent_id
+        JOIN jobs j ON j.id=r.job_id AND j.agent_id=r.agent_id
+        WHERE a.id=? AND a.tenant_id=? AND a.is_archived=0 AND r.tenant_id<>a.tenant_id
+        AND r.expires_at>UTC_TIMESTAMP() AND (r.refused_at IS NULL OR r.delivered_at IS NOT NULL)
+        AND (j.status NOT IN ('done','error') OR j.exit_code IS NULL) LIMIT 1 FOR UPDATE");
+    $q->execute([$agentId,$tenantId]);
+    return $q->fetchColumn()!==false;
+}
+
+/** Observe only an unexpired native owner of the current device; never expose its row. */
+function tenant_device_has_foreign_active_native(PDO $pdo,int $agentId): bool
+{
+    if(!$pdo->inTransaction())throw new LogicException('Native ownership inspection requires a transaction');
+    $tenantId=tenant_require();
+    $q=$pdo->prepare("SELECT 1 FROM endpoint_shell_actions n JOIN agents a ON a.id=n.agent_id
+        WHERE a.id=? AND a.tenant_id=? AND a.is_archived=0 AND n.tenant_id<>a.tenant_id
+        AND n.state IN ('queued','claimed','running') AND n.expires_at>UTC_TIMESTAMP() LIMIT 1 FOR UPDATE");
+    $q->execute([$agentId,$tenantId]);
+    return $q->fetchColumn()!==false;
+}
+
 /** Current device owner may detect an installation receipt, never read a former
  * customer's authority/provider facts. Used only to prevent a reassigned job
  * from falling through to a generic result/link handler. */

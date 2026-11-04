@@ -13,7 +13,7 @@ function westy_automatic_rule_supported(string $rule): bool
  * false leaves manual, stopped, historical, reassigned or uncertain work alone.
  * The caller holds the tenant transaction as well as the shared queue mutex.
  */
-function westy_automatic_queue_predecessor(PDO $pdo,array $context): int|false
+function westy_automatic_queue_predecessor(PDO $pdo,array $context,int $userId): int|false
 {
     if(!$pdo->inTransaction())throw new LogicException('Continuation requires the intake transaction');
     $tenant=tenant_require();$alert=$context['alert'];$agent=$context['agent'];
@@ -34,13 +34,8 @@ function westy_automatic_queue_predecessor(PDO $pdo,array $context): int|false
             OR i.agent_id<>? OR i.client_id<>? OR NOT(i.customer_id<=>?) OR i.rule_key<>?)
         LIMIT 1 FOR UPDATE",[$tenant,$alert['id'],$agent['id'],$agent['client_id'],$alert['suite_customer_id'],$alert['rule_key']])->fetchColumn();
     if($blocked!==false)return false;
-    // Leave active native ownership to its existing lifecycle; intake must not
-    // expire it. Historical UNKNOWN rows follow the existing caller-specific
-    // staff ownership check below, not a new blanket history restriction.
-    if(endpoint_shell_installed($pdo)&&tenant_query($pdo,"SELECT action_id FROM endpoint_shell_actions
-        WHERE tenant_id=? AND agent_id=? AND state IN ('queued','claimed','running') LIMIT 1 FOR UPDATE",
-        [$tenant,$agent['id']])->fetchColumn()!==false)return false;
-    try{repair_execution_assert_idle($pdo,(int)$agent['id'],false);}
+    // The staff check honors current native leases without expiring historical rows.
+    try{repair_execution_staff_assert_idle($pdo,(int)$agent['id'],$userId);}
     catch(RuntimeException){return false;}
     return (int)$last;
 }
@@ -96,7 +91,7 @@ function westy_automatic_queue_start(PDO $pdo): ?array
         foreach($ids as $id){
             $context=westy_queue_alert($pdo,$id);
             if(!$context||westy_queue_readiness($pdo,$context)!==[])continue;
-            $previous=westy_automatic_queue_predecessor($pdo,$context);
+            $previous=westy_automatic_queue_predecessor($pdo,$context,$uid);
             if($previous===false)continue;
             $ready[]=$id;
             if($previous>0)$predecessors[$id]=$previous;

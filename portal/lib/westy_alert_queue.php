@@ -810,7 +810,7 @@ function westy_queue_tick(PDO $pdo): void
             $ctx=westy_queue_context($pdo,$item);
             $currentReasons=westy_queue_readiness($pdo,$ctx);
             if ($currentReasons) throw new WestyQueueRefused($currentReasons[0]);
-            try { repair_execution_assert_idle($pdo,(int)$item['agent_id']); }
+            try { repair_execution_staff_assert_idle($pdo,(int)$item['agent_id'],(int)$current['user_id']); }
             catch (Throwable) { throw new WestyQueueRefused('device_busy'); }
             $sid=westy_diag_session_create($pdo,tenant_require(),(int)$q['user_id'],(int)$item['agent_id'],mb_substr('Troubleshoot this alert: '.$ctx['alert']['message'],0,2000),westy_diag_fresh_level($pdo,(int)$q['user_id']));
             westy_workflow_attach($pdo,$sid,$ctx['alert']);

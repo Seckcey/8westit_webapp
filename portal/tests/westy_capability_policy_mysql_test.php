@@ -400,9 +400,31 @@ try{
     $p->exec('DELETE FROM endpoint_shell_actions');$p->exec('DELETE FROM endpoint_shell_preferences');
     [$previous]=$defer('device_offline');$before=$history($previous);
     $native->execute([$action,str_repeat('b',32),$scope['subject'],json_encode($scope),str_repeat('c',32),str_repeat('d',32),str_repeat('e',32),str_repeat('f',64),str_repeat('1',64)]);
-    $p->exec("UPDATE endpoint_shell_actions SET state='running',mode='script',started_at=UTC_TIMESTAMP()-INTERVAL 2 HOUR,finished_at=NULL");
+    $p->exec("UPDATE endpoint_shell_actions SET state='running',mode='script',started_at=UTC_TIMESTAMP(),finished_at=NULL,expires_at=UTC_TIMESTAMP()+INTERVAL 5 MINUTE");
     $held=$p->query('SELECT * FROM endpoint_shell_actions')->fetch();
     check($scanContinuation()===null&&$history($previous)===$before&&$p->query('SELECT * FROM endpoint_shell_actions')->fetch()===$held,
-        'actual native execution ownership blocks intake without expiring or rewriting the old action');
+        'actual unexpired native execution ownership blocks intake without expiring or rewriting the old action');
+    $p->exec('UPDATE endpoint_shell_actions SET expires_at=UTC_TIMESTAMP()-INTERVAL 1 HOUR');
+    $held=$p->query('SELECT * FROM endpoint_shell_actions')->fetch();
+    check($scanContinuation()!==null&&$history($previous)===$before&&$p->query('SELECT * FROM endpoint_shell_actions')->fetch()===$held,
+        'actual automatic continuation admits expired native history under default staff Allow without rewriting it');
+    $p->exec('ALTER TABLE users ADD COLUMN suite_subject VARCHAR(64) NULL');
+    $p->exec("UPDATE users SET suite_subject='synthetic-staff' WHERE id=1");
+    foreach(['missing','unset','allow','deny'] as $guard){
+        $p->exec('DELETE FROM endpoint_shell_actions');$p->exec('DELETE FROM endpoint_shell_preferences');
+        [$previous]=$defer('device_offline');$before=$history($previous);
+        $native->execute([$action,str_repeat('b',32),$scope['subject'],json_encode($scope),str_repeat('c',32),str_repeat('d',32),str_repeat('e',32),str_repeat('f',64),str_repeat('1',64)]);
+        $p->exec("UPDATE endpoint_shell_actions SET mode='script'");
+        $held=$p->query('SELECT * FROM endpoint_shell_actions')->fetch();
+        // The customer's explicit Deny must not substitute for the actual staff preference.
+        $p->prepare('INSERT INTO endpoint_shell_preferences(tenant_id,client_id,subject,tool_restrictions_json,updated_at) VALUES(1,1,?,?,UTC_TIMESTAMP())')
+            ->execute([$scope['subject'],'{"execution_guard":"deny"}']);
+        if($guard!=='missing')$p->prepare("INSERT INTO endpoint_shell_preferences(tenant_id,client_id,subject,tool_restrictions_json,updated_at) VALUES(1,1,'synthetic-staff',?,UTC_TIMESTAMP())")
+            ->execute([$guard==='unset'?'{}':json_encode(['execution_guard'=>$guard])]);
+        $next=$scanContinuation();
+        check(($next===null)===($guard==='deny'),'automatic continuation honors current staff '.$guard.' despite separate customer Deny');
+        check($history($previous)===$before&&$p->query('SELECT * FROM endpoint_shell_actions')->fetch()===$held,
+            'automatic continuation preserves predecessor and unknown bytes for staff '.$guard);
+    }
 }finally{diag_unlock($p,$lock);}
 echo "$pass policy, fairness and Stop checks passed\n";

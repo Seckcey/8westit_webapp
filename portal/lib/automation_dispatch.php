@@ -131,7 +131,10 @@ function automation_dispatch_candidate(int $aid, array $al, ?int $sessionId = nu
 
                 if (repair_execution_required($pdo,(int)$al['agent_id'])) {
                     if ($isV2 && repair_execution_circuit_open($pdo,$id,$policy,$decisionTs)) return ['ok'=>false,'reason'=>'safety_blocked'];
-                    try { repair_execution_assert_idle($pdo,(int)$al['agent_id']); }
+                    try {
+                        if($sessionId!==null)repair_execution_staff_session_idle($pdo,(int)$al['agent_id'],$sessionId);
+                        else repair_execution_assert_idle($pdo,(int)$al['agent_id']);
+                    }
                     catch (Throwable $e) { return ['ok'=>false,'reason'=>'safety_blocked']; }
                 }
                 if ($preview) return ['ok'=>true, 'reason'=>'eligible'];

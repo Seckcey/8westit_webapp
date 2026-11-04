@@ -257,8 +257,13 @@ function endpoint_terminal_start(PDO $pdo,array $row,bool $approved,bool $ttySup
         $meta['execution_context']==='system'?null:$row['session_id']),$ttySupported);
     endpoint_terminal_authority($pdo,$row,true);
     $independent=$meta['authority_kind']==='customer'?$row:null;
-    endpoint_shell_assert_idle($pdo,(int)$row['agent_id'],$row['action_id'],$independent);
-    repair_execution_assert_idle($pdo,(int)$row['agent_id'],false,$row['action_id'],$row['job_id']===null?null:(int)$row['job_id'],$independent);
+    if($meta['authority_kind']==='staff'&&$row['job_id']!==null){
+        try{repair_execution_staff_session_idle($pdo,(int)$row['agent_id'],(int)$row['staff_session_id'],(int)$row['job_id'],$row['action_id']);}
+        catch(RepairExecutionStaffRefused){throw new DesktopRefused('execution_unresolved');}
+    }else{
+        endpoint_shell_assert_idle($pdo,(int)$row['agent_id'],$row['action_id'],$independent);
+        repair_execution_assert_idle($pdo,(int)$row['agent_id'],false,$row['action_id'],$row['job_id']===null?null:(int)$row['job_id'],$independent);
+    }
     if($row['job_id']!==null){require_once __DIR__.'/endpoint_shell_alert.php';endpoint_shell_alert_start($pdo,$row);}
     tenant_query($pdo,"UPDATE endpoint_shell_actions SET state='running',started_at=UTC_TIMESTAMP(),terminal_dispatched_at=UTC_TIMESTAMP(),approval_fingerprint=? WHERE tenant_id=? AND action_id=?",[$row['approval_fingerprint'],$row['tenant_id'],$row['action_id']]);
     endpoint_terminal_renew($pdo,array_replace($row,['started_at'=>gmdate('Y-m-d H:i:s')]),$meta);
