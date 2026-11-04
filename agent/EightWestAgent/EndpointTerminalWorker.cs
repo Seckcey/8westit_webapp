@@ -21,7 +21,12 @@ namespace EightWest.Agent
         {
             this.api = api;
             peer = new TerminalPeer(TerminalPeer.InstalledRuntime,
-                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".westy-terminal"), Send);
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".westy-terminal"), Send, RecordDiagnostic);
+        }
+        internal static void RecordDiagnostic(TerminalDiagnostic diagnostic)
+        {
+            try { if (diagnostic != null) RuntimeDiagnostics.Phase("terminal_v2", diagnostic.ToLogDetail()); }
+            catch { /* A diagnostic sink cannot change execution or service liveness. */ }
         }
         public void Start()
         {

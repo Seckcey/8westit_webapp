@@ -74,6 +74,7 @@ namespace EightWest.Endpoint
         public static string InstalledRuntime => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "8 West IT", "Agent", "Runtime", "codex.exe");
         private readonly string executable, storage;
         private readonly Func<string, object, CancellationToken, Task<TerminalReply>> send;
+        private readonly Action<TerminalDiagnostic> diagnostic;
         private readonly Dictionary<string, CancellationTokenSource> active = new Dictionary<string, CancellationTokenSource>(StringComparer.Ordinal);
         private readonly Dictionary<string, TerminalGrant> grants = new Dictionary<string, TerminalGrant>(StringComparer.Ordinal);
         private int stopGeneration;
@@ -83,7 +84,10 @@ namespace EightWest.Endpoint
         public TerminalGrant Current { get { lock (lifecycle) return grants.Values.FirstOrDefault(); } }
         public int ActiveCount { get { lock (lifecycle) return active.Count; } }
         public TerminalPeer(string executable, string storage, Func<string, object, CancellationToken, Task<TerminalReply>> send)
-        { this.executable = executable; this.storage = storage; this.send = send; }
+            : this(executable, storage, send, null) { }
+        public TerminalPeer(string executable, string storage, Func<string, object, CancellationToken, Task<TerminalReply>> send,
+            Action<TerminalDiagnostic> diagnostic)
+        { this.executable = executable; this.storage = storage; this.send = send; this.diagnostic = diagnostic; }
         public void Stop()
         {
             lock (lifecycle) { stopGeneration++; foreach (var cancellation in active.Values.ToArray()) cancellation.Cancel(); }
@@ -153,6 +157,7 @@ namespace EightWest.Endpoint
             if (evidenceOnly && claim.Grant != null) throw new InvalidOperationException("terminal_recovery_cannot_execute");
             if (claim.Grant == null) return claim.State;
             var grant = claim.Grant;
+            var trace = diagnostic == null ? null : new TerminalTrace(grant.action_id, diagnostic);
             var dispatched = false;
             TerminalStorage storageLease = null;
             using (var cancellation = CancellationTokenSource.CreateLinkedTokenSource(shutdown))
@@ -177,30 +182,43 @@ namespace EightWest.Endpoint
                     cancellation.Token.ThrowIfCancellationRequested(); grant.Validate();
                     storageLease = TerminalStorage.Open(storage, grant.action_id);
                     storageLease.Claim(grant);
+                    trace?.Record(TerminalStage.ClaimSaved, TerminalOutcome.Succeeded);
+                    trace?.Record(TerminalStage.StartSend, TerminalOutcome.Started);
                     var start = await send("terminal_start", new { action_id = grant.action_id, fingerprint = grant.fingerprint, approved,
                         tty_supported = CodexExecutionRuntime.SupportsTty }, cancellation.Token);
                     if (start.State != "running") throw new InvalidOperationException("terminal_start_refused");
                     dispatched = true;
+                    trace?.Record(TerminalStage.StartAccepted, TerminalOutcome.Succeeded);
                     changed?.Invoke(grant, "running");
                     var home = storageLease.RuntimeDirectory;
-                    var result = await Task.Run(() => new TerminalExecution(executable, home).Execute(grant, async (progress, token) =>
+                    var result = await Task.Run(() => new TerminalExecution(executable, home, trace).Execute(grant, async (progress, token) =>
                     {
                         var reply = await SendProgress(new { action_id = grant.action_id, fingerprint = grant.fingerprint, progress }, token);
                         return new TerminalControl { state = reply.State, input = reply.Input };
                     }, cancellation.Token), cancellation.Token);
+                    trace?.Record(TerminalStage.FinalReady, TerminalTrace.State(result.state));
                     // An immutable result may be delivered once after local Stop. This never
                     // repeats start/input; a lost receipt is an unknown outcome in the portal.
                     // A full disk must not suppress an already available final receipt.
                     // Failed persistence never authorizes replay; delivery can still settle it.
-                    try { storageLease.SaveResult(result); }
-                    catch (Exception error) when (error is IOException || error is UnauthorizedAccessException || error is System.Security.Cryptography.CryptographicException) { }
+                    trace?.Record(TerminalStage.FinalSave, TerminalOutcome.Started);
+                    try { storageLease.SaveResult(result); trace?.Record(TerminalStage.FinalSave, TerminalOutcome.Succeeded); }
+                    catch (Exception error) when (error is IOException || error is UnauthorizedAccessException || error is System.Security.Cryptography.CryptographicException) { trace?.Failure(error); }
+                    trace?.Record(TerminalStage.FinalAck, TerminalOutcome.Started);
                     var final = await SendProgress(new { action_id = grant.action_id, fingerprint = grant.fingerprint, progress = result }, shutdown);
-                    if (final.State == "completed") storageLease.AcknowledgeResult();
+                    trace?.Record(TerminalStage.FinalAck, TerminalTrace.State(final.State));
+                    if (final.State == "completed")
+                    {
+                        trace?.Record(TerminalStage.FinalRetire, TerminalOutcome.Started);
+                        storageLease.AcknowledgeResult();
+                        trace?.Record(TerminalStage.FinalRetire, TerminalOutcome.Succeeded);
+                    }
                     changed?.Invoke(grant, final.State);
                     return final.State;
                 }
                 catch (Exception error) when (!(error is OutOfMemoryException) && !(error is StackOverflowException))
                 {
+                    trace?.Failure(error);
                     changed?.Invoke(grant, dispatched ? "unknown" : "cancelled");
                     return dispatched ? "unknown" : "cancelled";
                 }
@@ -208,7 +226,13 @@ namespace EightWest.Endpoint
                 {
                     // Stop also settles claimed-but-not-started work. Completed actions are
                     // immutable, so this cannot replace a confirmed final result.
-                    try { await send("terminal_stop", new { action_id = grant.action_id, fingerprint = grant.fingerprint }, shutdown); } catch { }
+                    trace?.Record(TerminalStage.Stop, TerminalOutcome.Started);
+                    try
+                    {
+                        await send("terminal_stop", new { action_id = grant.action_id, fingerprint = grant.fingerprint }, shutdown);
+                        trace?.Record(TerminalStage.Stop, TerminalOutcome.Succeeded);
+                    }
+                    catch (Exception error) { trace?.Failure(error); }
                     storageLease?.Dispose();
                     lock (lifecycle) { active.Remove(grant.action_id); grants.Remove(grant.action_id); }
                 }
