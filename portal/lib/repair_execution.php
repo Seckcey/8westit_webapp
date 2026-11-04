@@ -215,7 +215,7 @@ function repair_execution_origin_authorized(PDO $pdo,array $r,array $job,array $
     $jobId=(int)($job['id']??$r['job_id']??0);
     if($jobId<1||isset($r['job_id'])&&(int)$r['job_id']!==$jobId)return false;
     $where=$reservationRun===null?'ar.job_id=?':'ar.id=? AND ar.job_id IS NULL';
-    $rows=tenant_query($pdo,'SELECT ar.id,ar.automation_id,ar.agent_id,ar.alert_id,al.agent_id AS alert_agent
+    $rows=tenant_query($pdo,'SELECT ar.*,al.agent_id AS alert_agent
         FROM automation_runs ar JOIN automations a ON a.id=ar.automation_id
         JOIN alerts al ON al.id=ar.alert_id
         WHERE a.tenant_id=? AND '.$where.' ORDER BY ar.id LIMIT 2 FOR UPDATE',
@@ -226,12 +226,33 @@ function repair_execution_origin_authorized(PDO $pdo,array $r,array $job,array $
     $w=tenant_query($pdo,'SELECT * FROM westy_alert_workflows WHERE tenant_id=? AND alert_id=? FOR UPDATE',
         [tenant_require(),$rows[0]['alert_id']])->fetch(PDO::FETCH_ASSOC);
     if(!empty($r['session_id'])&&(!$w||(int)$w['session_id']!==(int)$r['session_id']))return false;
+    // A successor is authorized by its accepted current grant and exact parent,
+    // including at delivery. The original empty-key identity stays compatible
+    // with an absent/partial migration and never borrows a continuation grant.
+    try{
+        $successor=empty($r['session_id'])?null:westy_repair_successor_context($pdo,(int)$r['session_id']);
+        $run=$rows[0];
+        if($successor===null){
+            if(($run['attempt_key']??'')!==''||($run['predecessor_run_id']??null)!==null)return false;
+        }elseif(($run['attempt_key']??null)!==$successor['attempt_key']
+            ||(int)($run['predecessor_run_id']??0)!==$successor['predecessor_run_id']
+            ||(int)$run['automation_id']!==$successor['automation_id']
+            ||(int)$run['id']===$successor['predecessor_run_id'])return false;
+        if($successor!==null&&$reservationRun===null){
+            $attempt=westy_repair_current_attempt($pdo,$w,true);
+            if(!$attempt||(int)$attempt['automation_run_id']!==(int)$run['id']
+                ||!hash_equals($attempt['script_sha256'],$r['script_sha256']))return false;
+        }
+    }catch(RuntimeException){return false;}
     return !$w||((int)$w['agent_id']===(int)$agent['id']&&westy_workflow_can_work($pdo,(int)$w['session_id']));
 }
 
 /** Current exact approval and scope; the saved body is never replaced by a newer script. */
 function repair_execution_authorized(PDO $pdo, array $r, array $job, array $agent,?int $reservationRun=null): bool
 {
+    // A cold authenticated agent poll has not loaded the cron driver. Queue
+    // approval already needs its staff/assistant/workflow authority helpers.
+    if(!empty($r['session_id']))require_once __DIR__.'/westy_diag_driver.php';
     if (!westy_queue_execution_approval($pdo,$r,$job)) return false;
     if ((int)($agent['client_id']??0)!==(int)($r['client_id']??0) || !empty($agent['isolated'])) return false;
     $cq=tenant_query($pdo,'SELECT suite_customer_id FROM clients WHERE id=? AND tenant_id=? FOR UPDATE',[$agent['client_id']??0,tenant_require()]);

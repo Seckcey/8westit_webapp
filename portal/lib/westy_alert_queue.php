@@ -442,6 +442,9 @@ function westy_queue_approval_step(PDO $pdo, array $item): bool
  * symptom freshness and execution ownership still run through the ordinary dispatcher. */
 function westy_queue_recipe_automatic(PDO $pdo,array $item,int $automationId,string $body): bool
 {
+    // Returning a proved unsent repair requires its own fresh exact action approval.
+    $workflow=westy_workflow_for_session($pdo,(int)$item['session_id']);
+    if($workflow){$intent=westy_continuation_current($pdo,$workflow);if($intent&&isset($intent['history']['repair']))return false;}
     if(westy_policy_read($pdo)===null||!westy_policy_allows($pdo,'low_risk_actions')
         ||!westy_policy_allows($pdo,'automatic_diagnostics')||!westy_policy_allows($pdo,'diagnostics')
         ||$item['rule_key']!=='av_signature_age_days:Microsoft Defender Antivirus')return false;

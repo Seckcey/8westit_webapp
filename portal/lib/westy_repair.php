@@ -67,12 +67,19 @@ function westy_repair_bind(PDO $pdo, int $sid, int $runId, array $script): void
 {
     $w=westy_workflow_for_session($pdo,$sid);
     if (!$w || !$pdo->inTransaction()) throw new LogicException('Repair case binding unavailable');
-    $prior=tenant_query($pdo,'SELECT automation_run_id FROM westy_repair_attempts WHERE workflow_id=? AND tenant_id=? FOR UPDATE',[$w['id'],tenant_require()])->fetchColumn();
-    if ($prior!==false) {
-        if ((int)$prior!==$runId) throw new RuntimeException('Case already owns another attempt');
+    $context=westy_repair_successor_context($pdo,$sid);
+    $prior=westy_repair_current_attempt($pdo,$w,true);
+    if ($prior!==null) {
+        if ((int)$prior['automation_run_id']!==$runId) throw new RuntimeException('Case already owns another attempt');
         return;
     }
-    tenant_query($pdo,'INSERT INTO westy_repair_attempts (workflow_id,tenant_id,automation_run_id,script_sha256) VALUES (?,?,?,?)',
+    if($context!==null){
+        $run=$pdo->prepare('SELECT automation_id,attempt_key,predecessor_run_id FROM automation_runs WHERE id=? FOR UPDATE');$run->execute([$runId]);$r=$run->fetch(PDO::FETCH_ASSOC);
+        if(!$r||$r['attempt_key']!==$context['attempt_key']||(int)$r['predecessor_run_id']!==$context['predecessor_run_id']
+            ||(int)$r['automation_id']!==$context['automation_id'])throw new RuntimeException('Repair successor binding changed');
+        tenant_query($pdo,'INSERT INTO westy_repair_attempts (workflow_id,tenant_id,automation_run_id,script_sha256,attempt_key) VALUES (?,?,?,?,?)',
+            [$w['id'],tenant_require(),$runId,hash('sha256',$script['body']),$context['attempt_key']]);
+    }else tenant_query($pdo,'INSERT INTO westy_repair_attempts (workflow_id,tenant_id,automation_run_id,script_sha256) VALUES (?,?,?,?)',
         [$w['id'],tenant_require(),$runId,hash('sha256',$script['body'])]);
     westy_repair_event($pdo,$w,'selected','exact_approved_'.$script['catalog_key']);
 }
@@ -95,14 +102,14 @@ function westy_repair_choices(PDO $pdo, array $w): array
     return $choices;
 }
 
-/** One attempt per case. An uncertain response resumes the recorded job, never a new run. */
+/** One attempt per original case or explicit continuation key. Uncertain sends reuse that attempt. */
 function westy_repair_step(PDO $pdo, array $session): bool
 {
     if (!westy_repair_enabled()) return false;
     if (!westy_queue_session_can_dispatch($pdo,(int)$session['id'])) return true;
     $w=westy_workflow_for_session($pdo,(int)$session['id']);
     if (!$w) return false;
-    $old=tenant_query($pdo,'SELECT * FROM westy_repair_attempts WHERE workflow_id=? AND tenant_id=?',[$w['id'],tenant_require()])->fetch(PDO::FETCH_ASSOC);
+    $old=westy_repair_current_attempt($pdo,$w);
     if ($old) { westy_repair_reconcile($pdo,$w); return true; }
     if ($session['status']!=='active') return false;
     $choices=westy_repair_choices($pdo,$w);
@@ -161,7 +168,7 @@ function westy_repair_recovery(array $r, array $e, int $now): array
 function westy_repair_reconcile(PDO $pdo, array $w): ?array
 {
     return mp_active_tenant_write($pdo,tenant_require(),static function(PDO $pdo) use($w): ?array {
-        $r=tenant_query($pdo,'SELECT * FROM westy_repair_attempts WHERE workflow_id=? AND tenant_id=? FOR UPDATE',[$w['id'],tenant_require()])->fetch(PDO::FETCH_ASSOC);
+        $r=westy_repair_current_attempt($pdo,$w,true);
         if (!$r) return null;
         self_healing_v2_outcome_reconcile_one($pdo,(int)$r['automation_run_id']);
         $q=tenant_prepare($pdo,"SELECT j.id AS job_id,j.status AS job_status,j.exit_code,j.finished_at,a.status AS alert_status,a.resolved_at,a.rule_key,a.compare_op AS op,a.threshold,
@@ -197,8 +204,8 @@ function westy_repair_reconcile(PDO $pdo, array $w): ?array
             }
         }
         $w=westy_workflow_for_session($pdo,(int)$w['session_id']);
-        tenant_query($pdo,'UPDATE westy_repair_attempts SET state=?,reason=?,healthy_since=?,last_evidence_at=?,verified_at=? WHERE workflow_id=? AND tenant_id=?',
-            [$next['state'],$next['reason'],$next['healthy_since'],$next['last_evidence_at'],$next['verified_at'],$w['id'],tenant_require()]);
+        tenant_query($pdo,'UPDATE westy_repair_attempts SET state=?,reason=?,healthy_since=?,last_evidence_at=?,verified_at=? WHERE workflow_id=? AND tenant_id=? AND automation_run_id=?',
+            [$next['state'],$next['reason'],$next['healthy_since'],$next['last_evidence_at'],$next['verified_at'],$w['id'],tenant_require(),$r['automation_run_id']]);
         if (in_array($next['state'],['verified','failed','recurrence'],true)) {
             westy_diag_session_close($pdo,tenant_require(),(int)$w['session_id'],
                 $next['state']==='verified'?'done':'error',

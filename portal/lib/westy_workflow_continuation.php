@@ -1,6 +1,7 @@
 <?php
 /** Assignee-granted continuation of confirmed-unsent history, never an old command retry. */
 declare(strict_types=1);
+require_once __DIR__.'/westy_repair_continuation.php';
 
 function westy_continuation_keys(array $value,array $expected): bool
 {
@@ -222,17 +223,19 @@ function westy_continuation_history(PDO $pdo,array $w): array
         ||(int)$item['alert_id']!==(int)$w['alert_id']||(int)$item['agent_id']!==(int)$w['agent_id']
         ||$item['customer_id']!==$w['customer_id']||$queue['status']!=='completed'||$queue['reason']!=='complete'
         ||$queue['active_tenant']!==null||$queue['active_item_id']!==null)throw new RuntimeException('continuation_queue_not_closed');
-    // One repair attempt per case remains intact. This handback covers unsent diagnostic
-    // attempts, not an override of a prior repair's immutable run reservation.
-    if(tenant_query($pdo,'SELECT workflow_id FROM westy_repair_attempts WHERE tenant_id=? AND workflow_id=?'.$lock,[$tid,$w['id']])->fetchColumn()!==false)
-        throw new RuntimeException('continuation_existing_repair');
+    $repair=null;
+    if(tenant_query($pdo,'SELECT workflow_id FROM westy_repair_attempts WHERE tenant_id=? AND workflow_id=? LIMIT 1'.$lock,[$tid,$w['id']])->fetchColumn()!==false){
+        if(!westy_repair_continuation_installed($pdo))throw new RuntimeException('continuation_existing_repair');
+        $repair=westy_repair_unsent_proof($pdo,$w,$item);
+    }
     // The ordinary dispatcher can reconcile a standalone run into a session.
     // A handback must not rebind such a prior repair receipt to the fresh session.
     if(tenant_query($pdo,'SELECT ar.id FROM automation_runs ar JOIN automations a ON a.id=ar.automation_id
-        WHERE a.tenant_id=? AND ar.alert_id=? LIMIT 1'.$lock,[$tid,$w['alert_id']])->fetchColumn()!==false)
+        LEFT JOIN westy_repair_attempts wr ON wr.automation_run_id=ar.id AND wr.tenant_id=a.tenant_id AND wr.workflow_id=?
+        WHERE a.tenant_id=? AND ar.alert_id=? AND (wr.workflow_id IS NULL OR ?=0) LIMIT 1'.$lock,[$w['id'],$tid,$w['alert_id'],$repair===null?0:1])->fetchColumn()!==false)
         throw new RuntimeException('continuation_existing_repair');
     $q=$pdo->prepare('SELECT id,session_id,seq,script_sha256,decision,job_id FROM westy_diag_probes WHERE session_id=? ORDER BY id'.$lock);
-    $q->execute([$sid]);$probes=$q->fetchAll(PDO::FETCH_ASSOC);$jobs=[];
+    $q->execute([$sid]);$probes=$q->fetchAll(PDO::FETCH_ASSOC);$jobs=$repair===null?[]:[$repair['execution']];
     foreach($probes as $probe){
         if($probe['job_id']===null){
             if($probe['decision']!=='denied')throw new RuntimeException('continuation_unsettled_probe');
@@ -278,7 +281,7 @@ function westy_continuation_history(PDO $pdo,array $w): array
     return ['session'=>$s,'item_id'=>(int)$item['id'],'item_sha256'=>westy_reset_hash($item),'queue_id'=>$queue['id'],
         'queue_sha256'=>westy_reset_hash($queue),'client_id'=>(int)$item['client_id'],'rule_key'=>$item['rule_key'],
         'rule_sha256'=>$item['rule_sha256'],'automatic'=>westy_queue_is_automatic($pdo,$queue['id']),
-        'probes'=>$probes,'executions'=>$jobs,'native'=>$native];
+        'probes'=>$probes,'executions'=>$jobs,'native'=>$native]+($repair===null?[]:['repair'=>$repair]);
 }
 
 /** Current policy and real execution fences; this never expires or modifies prior commands. */
@@ -301,6 +304,7 @@ function westy_continuation_ready(PDO $pdo,array $w,array $history,?int $intakeR
     if(($ai['ready']??false)!==true)throw new RuntimeException('continuation_ai_unavailable');
     try{repair_execution_staff_assert_idle($pdo,(int)$w['agent_id'],(int)$history['session']['user_id']);}
     catch(RepairExecutionStaffRefused $e){throw new RuntimeException('continuation_device_busy',0,$e);}
+    if(isset($history['repair']))westy_repair_successor_window($pdo,$history['repair']);
     return ['context'=>$context,'intake'=>$intake];
 }
 
@@ -485,6 +489,8 @@ function westy_continuation_refusal(Throwable $error): bool
         ||in_array($error->getMessage(),['continuation_session_not_closed','continuation_queue_not_closed','continuation_existing_repair',
             'continuation_unsettled_probe','continuation_unsent_not_proven','continuation_uncovered_execution','continuation_native_unsent_not_proven',
             'continuation_native_receipt_missing','continuation_policy_changed','continuation_stopped','continuation_binding_changed',
+            'continuation_repair_binding_changed','continuation_repair_unsent_not_proven','continuation_repair_approval_changed',
+            'continuation_repair_native_binding','continuation_repair_history_changed','continuation_repair_window',
             'continuation_ai_unavailable','continuation_device_busy','continuation_pointer_changed','continuation_ownership_changed',
             'continuation_history_changed','Device execution requires reconciliation','Earlier device execution is unresolved'],true);
 }
