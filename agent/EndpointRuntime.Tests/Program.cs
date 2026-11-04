@@ -544,6 +544,7 @@ internal static class Program
                 "native peer releases storage handles after Stop and the exact held executor exits");
         }
         finally { peerRuntime?.Dispose(); }
+        await TerminalDeliveryTests.RunStorage(Check, executable, root, system);
         Check(StorageAcl(canary) == canaryAcl && File.ReadAllText(canaryFile) == "synthetic outside bytes", "storage test leaves outside canary ACL and bytes unchanged");
     }
     private static async Task DiagnosticInitializationChecks(string root)
@@ -655,6 +656,17 @@ internal static class Program
 
     private static async Task Run(string[] args)
     {
+        if (args.Length == 4 && args[0] == "--delivery-contender")
+        {
+            await TerminalDeliveryTests.RunContender(args[1], args[2], args[3]);
+            return;
+        }
+        await TerminalDeliveryTests.RunPure(Check);
+        if (args.Length == 1 && args[0] == "--delivery-only")
+        {
+            Console.WriteLine(checks + " delivery lifecycle assertions passed (no runtime, receipt or filesystem mutation).");
+            return;
+        }
         if (args.Length == 1 && args[0] == "--diagnostics-only")
         {
             await DiagnosticInitializationChecks(Path.GetTempPath());

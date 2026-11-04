@@ -168,7 +168,9 @@ file_put_contents($root.'/http-workflow.json','{"state":"working"}');
 $socket=stream_socket_server('tcp://127.0.0.1:0',$errno,$error);
 if($socket===false)throw new RuntimeException('Could not reserve the synthetic HTTP port.');
 $address=stream_socket_get_name($socket,false);fclose($socket);
-$server=proc_open([PHP_BINARY,'-S',$address,'-t',$root.'/public'],
+// The HTTP SAPI also caches PHP config. Each case deliberately changes this
+// synthetic file; it must be read on every request, not after revalidation TTL.
+$server=proc_open([PHP_BINARY,'-d','opcache.enable=0','-d','opcache.enable_cli=0','-S',$address,'-t',$root.'/public'],
     [0=>['pipe','r'],1=>['file',$root.'/terminal-http.stdout','a'],2=>['file',$root.'/terminal-http.stderr','a']],$httpPipes);
 if(!is_resource($server))throw new RuntimeException('Could not start the synthetic HTTP server.');
 fclose($httpPipes[0]);

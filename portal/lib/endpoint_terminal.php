@@ -336,8 +336,8 @@ function endpoint_terminal_peer(PDO $pdo,array $agent,?array $session,string $op
     if($operation==='terminal_delivery_capabilities'){
         if(!desktop_keys($input,['runtime'])||$input['runtime']!==ENDPOINT_TERMINAL_RUNTIME)
             throw new DesktopRefused('invalid_request',400);
-        // This code is the rollback floor, not activation. It can settle a
-        // newer in-flight record but never advertises new delivery allocation.
+        if($context==='system'&&endpoint_terminal_delivery_allocation_enabled($agent))
+            return ['ok'=>true,'state'=>'ready','delivery_version'=>1];
         return ['ok'=>true,'state'=>'unsupported'];
     }
     if(in_array($operation,['terminal_poll','terminal_reconcile'],true)){
@@ -354,7 +354,7 @@ function endpoint_terminal_peer(PDO $pdo,array $agent,?array $session,string $op
             $candidate=$recovery?endpoint_terminal_recovery_candidate($pdo,$agent,$session,$context):null;
             return $candidate===null?['ok'=>true,'state'=>'idle']:['ok'=>true,'state'=>'reconciling','recovery'=>$candidate];
         }
-        if($delivery!==null)return endpoint_terminal_delivery_poll($pdo,$agent,$delivery);
+        if($delivery!==null)return endpoint_terminal_delivery_poll($pdo,$agent,$delivery,$recovery);
         $values=[$agent['tenant_id'],$agent['id'],$context];
         if($session!==null)$values[]=$session['session_id'];
         $rows=tenant_query($pdo,"SELECT * FROM endpoint_shell_actions WHERE tenant_id=? AND agent_id=? AND terminal_json IS NOT NULL

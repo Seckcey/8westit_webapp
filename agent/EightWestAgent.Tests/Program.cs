@@ -18,7 +18,8 @@ namespace EightWest.Agent.Tests
 {
     /// <summary>
     /// RustDesk-reliability assertion harness. It never mutates services, the registry,
-    /// the network, or C:\ProgramData. One timeout test starts and terminates an inert local
+    /// external network services, or C:\ProgramData. Delivery tests use a disposable loopback HTTP server.
+    /// One timeout test starts and terminates an inert local
     /// PowerShell sleep process to prove installer-timeout cleanup; all other checks use seams.
     /// </summary>
     internal static class Program
@@ -121,6 +122,8 @@ namespace EightWest.Agent.Tests
 
         private static int Main(string[] args)
         {
+            TerminalDeliveryApiTests.Run(Assert).GetAwaiter().GetResult();
+            if (args.Length == 1 && args[0] == "--terminal-delivery-only") return _failed == 0 ? 0 : 1;
             TerminalScheduling().GetAwaiter().GetResult();
             TerminalDiagnosticProjection();
             if (args.Length == 1 && args[0] == "--terminal-diagnostics-only")
@@ -2576,7 +2579,7 @@ namespace EightWest.Agent.Tests
             if (discoveryV2Arguments[3] is SnmpCollector.Credential parsedDiscoveryV2Credential)
                 parsedDiscoveryV2Credential.Clear();
 
-            Assert(Worker.Version == "1.26.23", "the agent reports candidate version 1.26.23 (native stage diagnostics and preserved modular delivery)");
+            Assert(Worker.Version == "1.26.24", "the agent reports candidate version 1.26.24 (bounded SYSTEM claim delivery and preserved modular delivery)");
 
             Console.WriteLine("== Phase 6 R3: advertised capability set (compile-time constant, version-pinned) ==");
             var caps = Worker.AdvertisedCapabilities;

@@ -1,6 +1,6 @@
 <?php
 /** Included with the authenticated HTTP/real MySQL fixture already running.
- * Future claimed records are synthetic fixtures: this rollback floor cannot mint them. */
+ * Synthetic retained records must work even when new allocation is inactive. */
 declare(strict_types=1);
 
 $deliveryQueued=static function()use($p,$root,$resetV2,$propose):array{
@@ -35,12 +35,12 @@ $deliverySnapshot=static fn(array $row):array=>[$deliveryRow($row['action_id']),
     $p->query('SELECT * FROM repair_executions WHERE job_id='.(int)$row['job_id'])->fetch()];
 
 [$row]=$deliveryQueued();$unbound=$pollInput+['delivery_version'=>1,'delivery_id'=>bin2hex(random_bytes(16)),'delivery_attempt'=>1];
-$GLOBALS['CONFIG']['endpoint_terminal_delivery']=['enabled'=>true];
+$GLOBALS['CONFIG']['endpoint_terminal_delivery']=['enabled'=>false];
 file_put_contents($root.'/config/config.php','<?php return '.var_export($GLOBALS['CONFIG'],true).';');
-check(!endpoint_terminal_delivery_allocation_enabled(),'rollback floor is inactive even with future activation configuration');
-check($http('terminal_delivery_capabilities',['runtime'=>ENDPOINT_TERMINAL_RUNTIME])['body']['state']==='unsupported','capability probe cannot activate rollback floor');
+check(!endpoint_terminal_delivery_allocation_enabled(['tenant_id'=>1,'id'=>3]),'delivery allocation remains inactive without explicit activation');
+check($http('terminal_delivery_capabilities',['runtime'=>ENDPOINT_TERMINAL_RUNTIME])['body']['state']==='unsupported','capability probe cannot activate inactive allocator');
 $before=$deliverySnapshot($row);
-check($http('terminal_poll',$unbound)['body']['state']==='unsupported','unbound initial request cannot allocate on rollback floor');
+check($http('terminal_poll',$unbound)['body']['state']==='unsupported','unbound initial request cannot allocate on inactive allocator');
 check($http('terminal_poll',array_replace($unbound,['delivery_attempt'=>2]))['body']['state']==='idle','unbound phase two cannot allocate');
 check($deliverySnapshot($row)===$before,'inactive protocol leaves original queued action and job unchanged');
 unset($GLOBALS['CONFIG']['endpoint_terminal_delivery']);
@@ -186,10 +186,11 @@ check($http('terminal_poll',array_replace($poll,['delivery_attempt'=>2]))['body'
 $p->prepare("UPDATE endpoint_shell_actions SET state='cancelled',finished_at=UTC_TIMESTAMP()-INTERVAL 91 DAY WHERE action_id=?")->execute([$row['action_id']]);
 endpoint_shell_prune($p,1,100);
 check($http('terminal_poll',array_replace($poll,['delivery_attempt'=>2]))['body']['state']==='idle','phase two cannot allocate after normal history pruning');
-check($http('terminal_poll',$poll)['body']['state']==='unsupported','rollback floor still cannot allocate a replayed initial request after pruning');
+check($http('terminal_poll',$poll)['body']['state']==='unsupported','inactive allocator still cannot allocate a replayed initial request after pruning');
 desktop_transient_forget($row['payload_id']);
 // This is finite retention, not permanent initial-request deduplication. An
-// enabled future allocator needs its own explicit post-prune phase-one test.
+// enabled allocator needs its own explicit post-prune phase-one test.
 
 file_put_contents($root.'/http-workflow.json','{"state":"working"}');
 echo "PASS retained SYSTEM delivery compatibility cases\n";
+require __DIR__.'/endpoint_terminal_delivery_allocation_mysql_cases.php';
