@@ -299,10 +299,8 @@ function westy_continuation_ready(PDO $pdo,array $w,array $history,?int $intakeR
         ||!hash_equals((string)$history['rule_sha256'],westy_queue_rule_hash($context)))throw new RuntimeException('continuation_binding_changed');
     $ai=ai_tenant_readiness(tenant_require());
     if(($ai['ready']??false)!==true)throw new RuntimeException('continuation_ai_unavailable');
-    if(endpoint_shell_installed($pdo)&&tenant_query($pdo,"SELECT action_id FROM endpoint_shell_actions
-        WHERE tenant_id=? AND agent_id=? AND state IN ('queued','claimed','running') LIMIT 1 FOR UPDATE",
-        [tenant_require(),$w['agent_id']])->fetchColumn()!==false)throw new RuntimeException('continuation_device_busy');
-    repair_execution_assert_idle($pdo,(int)$w['agent_id'],false);
+    try{repair_execution_staff_assert_idle($pdo,(int)$w['agent_id'],(int)$history['session']['user_id']);}
+    catch(RepairExecutionStaffRefused $e){throw new RuntimeException('continuation_device_busy',0,$e);}
     return ['context'=>$context,'intake'=>$intake];
 }
 

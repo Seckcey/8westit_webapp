@@ -268,8 +268,13 @@ function endpoint_shell_native(PDO $pdo,array $session,string $op,array $data): 
     endpoint_shell_desktop_idle($pdo,$session);
     // Exclude this exact command while holding the same agent lock as background dispatch.
     $customer=empty($row['job_id'])?$session:null;
-    endpoint_shell_assert_idle($pdo,(int)$row['agent_id'],$row['action_id'],$customer);
-    repair_execution_assert_idle($pdo,(int)$row['agent_id'],false,$row['action_id'],isset($row['job_id'])?(int)$row['job_id']:null,$customer);
+    if(!empty($row['job_id'])){
+        try{repair_execution_staff_session_idle($pdo,(int)$row['agent_id'],(int)$row['staff_session_id'],(int)$row['job_id'],$row['action_id']);}
+        catch(RepairExecutionStaffRefused){throw new DesktopRefused('execution_unresolved');}
+    }else{
+        endpoint_shell_assert_idle($pdo,(int)$row['agent_id'],$row['action_id'],$customer);
+        repair_execution_assert_idle($pdo,(int)$row['agent_id'],false,$row['action_id'],null,$customer);
+    }
     if(!empty($row['job_id']))endpoint_shell_alert_start($pdo,$row);
     if($row['mode']==='script')desktop_execution_clear($pdo,$session,['kind'=>'type'],null,$row['action_id']);
     tenant_query($pdo,'UPDATE desktop_interactive_sessions SET last_observation_json=NULL WHERE tenant_id=? AND session_id=?',[$row['tenant_id'],$row['session_id']]);

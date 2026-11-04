@@ -234,6 +234,10 @@ function mp_job_insert(PDO $pdo, int $agentId, ?int $createdBy, string $jobType,
                 if($createdBy===null||$createdBy<1||$execution['subject_id']!==$createdBy
                     ||array_diff(array_keys($execution),['kind','subject_id']))throw new MpManualCommandRefused('actor_changed');
                 manual_admin_command_assert_idle($pdo,$agentId,$createdBy);
+            }elseif(in_array($execution['kind']??null,['westy','automation'],true)&&!empty($execution['session_id'])&&!$customerExecution){
+                // Resolve the current staff identity from the real session. The reservation
+                // below still validates the exact probe/recipe and origin in this transaction.
+                repair_execution_staff_session_idle($pdo,$agentId,(int)$execution['session_id']);
             }else{
                 $customerActor=null;
                 if($customerExecution){
