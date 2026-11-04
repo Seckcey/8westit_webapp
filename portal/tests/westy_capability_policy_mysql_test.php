@@ -178,6 +178,57 @@ westy_queue_decide($p,$q['id'],1,'admin',(int)$approval['id'],$approval['script_
 check((int)$p->query('SELECT COUNT(*) FROM jobs')->fetchColumn()===$beforeJobs,'exact cleanup approval itself creates no endpoint job');
 westy_queue_approval_step($p,$i);
 $job=(int)$p->query('SELECT id FROM jobs ORDER BY id DESC LIMIT 1')->fetchColumn();
+$repairWorkflow=westy_workflow_for_session($p,(int)$i['session_id']);
+$queuedHistory=static fn():array=>[
+    $p->query('SELECT * FROM jobs WHERE id='.(int)$job)->fetch(),
+    $p->query('SELECT * FROM repair_executions WHERE job_id='.(int)$job)->fetch(),
+    $p->query('SELECT * FROM westy_queue_approvals WHERE job_id='.(int)$job)->fetch(),
+];
+$queuedBefore=$queuedHistory();
+check($queuedBefore[0]['status']==='queued'&&$queuedBefore[0]['picked_at']===null
+    &&$queuedBefore[1]['delivered_at']===null&&$queuedBefore[1]['expires_at']>gmdate('Y-m-d H:i:s')
+    &&$queuedBefore[2]['status']==='consumed','cleanup reproduction has an approved consumed action and an unexpired undelivered own lease');
+$p->beginTransaction();
+try{
+    foreach([1,2] as $tick){
+        $revalidated=westy_repair_reconcile($p,$repairWorkflow);
+        check($revalidated['state']==='dispatched'&&$revalidated['reason']==='none',
+            'consumed cleanup approval retains exact job authority before pickup on reconciliation '.$tick);
+    }
+    check($queuedHistory()===$queuedBefore,'repair reconciliation preserves the queued job, receipt and consumed approval byte for byte');
+    check(westy_diag_session_get($p,1,(int)$i['session_id'])['status']==='active'
+        &&(int)$p->query('SELECT COUNT(*) FROM jobs')->fetchColumn()===$beforeJobs+1,
+        'queued cleanup monitoring keeps the case active without creating a second job');
+    check(repair_execution_claim($p,$job,3),'revalidated cleanup retains its own lease and still passes actual delivery checks');
+}finally{$p->rollBack();}
+
+// Revalidation supplies identity; it does not waive consumed approval, material,
+// case, sponsor, tenant or Stop checks. Each inverse restores the original job.
+$repairAuthorityChanges=[
+    'missing consumed job'=>static fn()=>$p->exec('UPDATE westy_queue_approvals SET job_id=NULL WHERE job_id='.(int)$job),
+    'different session'=>static fn()=>$p->exec('UPDATE repair_executions SET session_id=session_id+100000 WHERE job_id='.(int)$job),
+    'different automation'=>static fn()=>$p->exec('UPDATE repair_executions SET subject_id=1 WHERE job_id='.(int)$job),
+    'changed material'=>static fn()=>$p->exec("UPDATE jobs SET payload=CONCAT(payload,' changed') WHERE id=".(int)$job),
+    'disabled recipe'=>static fn()=>$p->exec('UPDATE automations SET is_enabled=0 WHERE id=3'),
+    'expired approval'=>static fn()=>$p->exec('UPDATE westy_queue_approvals SET expires_at=UTC_TIMESTAMP()-INTERVAL 1 SECOND WHERE job_id='.(int)$job),
+    'denied action'=>static fn()=>$p->exec("UPDATE westy_queue_approvals SET status='denied' WHERE job_id=".(int)$job),
+    'inactive sponsor'=>static fn()=>$p->exec('UPDATE users SET is_active=0 WHERE id=1'),
+    'other tenant'=>static fn()=>$p->exec('UPDATE agents SET tenant_id=2 WHERE id=3'),
+    'human-owned current case'=>static function()use(&$remote):void{$remote='human_owned';},
+    'Stop'=>static fn()=>westy_queue_control($p,$q['id'],1,'admin','stop'),
+];
+foreach($repairAuthorityChanges as $name=>$change){
+    $p->beginTransaction();
+    try{
+        $change();
+        $revalidated=westy_repair_reconcile($p,$repairWorkflow);
+        check($revalidated['state']==='failed'&&$revalidated['reason']==='authority_or_ownership_changed',
+            $name.' still refuses cleanup revalidation');
+        check($p->query('SELECT delivered_at FROM repair_executions WHERE job_id='.(int)$job)->fetchColumn()===null,
+            $name.' cannot deliver or replay the cleanup');
+    }finally{$p->rollBack();$remote='working';}
+}
+check($queuedHistory()===$queuedBefore,'all authority inverses preserve the original queued evidence after fixture rollback');
 $p->beginTransaction();check(repair_execution_claim($p,$job,3),'current cleanup with exact action approval passes actual delivery authority');$p->rollBack();
 $current=westy_policy_read($p);$restricted=$current['capabilities'];$restricted['temporary_cleanup']=false;
 westy_policy_save($p,1,$current['revision'],$restricted);
@@ -426,5 +477,138 @@ try{
         check($history($previous)===$before&&$p->query('SELECT * FROM endpoint_shell_actions')->fetch()===$held,
             'automatic continuation preserves predecessor and unknown bytes for staff '.$guard);
     }
+}finally{diag_unlock($p,$lock);}
+
+// Retain a failed repair with an accepted human handoff and a job that expired
+// before pickup. Only queue disposition changes; neither evidence nor retry
+// authority is manufactured. The existing native schema is now installed too.
+$p->exec('DELETE FROM endpoint_shell_actions');$p->exec('DELETE FROM endpoint_shell_preferences');
+$p->exec('UPDATE users SET suite_subject=NULL WHERE id=1');
+$resetContinuation();$GLOBALS['CONFIG']['westy_repairs']['enabled']=true;
+$p->exec("INSERT INTO alerts(id,agent_id,rule_key,metric_key,instance,severity,status,opened_at,message) VALUES(2001,3,'disk_pct:C:','disk_pct','C:','critical','open',UTC_TIMESTAMP(),'Synthetic retained disk pressure')");
+$q=westy_queue_start($p,1,[2001],westy_workflow_uuid());westy_queue_tick($p);$i=queue_item($q);
+westy_repair_step($p,westy_diag_session_get($p,1,(int)$i['session_id']));
+$approval=$p->query("SELECT * FROM westy_queue_approvals WHERE kind='recipe' ORDER BY id DESC LIMIT 1")->fetch();
+check($approval&&$approval['status']==='pending','terminal repair fixture uses a real current cleanup proposal');
+westy_queue_decide($p,$q['id'],1,'admin',(int)$approval['id'],$approval['script_sha256'],true);
+westy_queue_approval_step($p,$i);
+$job=(int)$p->query('SELECT id FROM jobs ORDER BY id DESC LIMIT 1')->fetchColumn();
+$w=westy_workflow_for_session($p,(int)$i['session_id']);
+$p->exec("UPDATE westy_repair_attempts SET state='failed',reason='authority_or_ownership_changed'");
+westy_diag_session_close($p,1,(int)$i['session_id'],'error',null);
+westy_workflow_enqueue($p,$w,'escalate','Synthetic retained failure handoff.');
+westy_workflow_deliver($p,(int)$i['session_id']);
+$p->exec("UPDATE jobs SET status='expired',picked_at=NULL,finished_at=UTC_TIMESTAMP()-INTERVAL 1 MINUTE WHERE id=".$job);
+$p->exec('UPDATE repair_executions SET expires_at=UTC_TIMESTAMP()-INTERVAL 2 MINUTE WHERE job_id='.$job);
+$w=westy_workflow_for_session($p,(int)$i['session_id']);
+$receipt=$p->query('SELECT * FROM repair_executions WHERE job_id='.$job)->fetch();
+$repairHistory=static function()use($p):array{
+    $rows=[];
+    foreach(['jobs','repair_executions','westy_queue_approvals','westy_repair_attempts','automation_runs','automation_run_outcomes',
+        'westy_diag_sessions','westy_diag_probes','repair_observations','endpoint_shell_actions','endpoint_shell_preferences'] as $table)
+        $rows[$table]=$p->query('SELECT * FROM '.$table)->fetchAll();
+    return $rows;
+};
+$retained=$repairHistory();
+$nativeOwner=static function(int $tenant=1,?int $boundJob=null)use($p,$receipt,$i):void{
+    $p->prepare("INSERT INTO endpoint_shell_actions(action_id,tenant_id,client_id,agent_id,session_id,subject,actor_scope_json,
+        conversation_id,run_id,origin_channel,request_key,request_hash,script_sha256,mode,effect,state,created_at,expires_at,
+        job_id,execution_generation,staff_session_id,staff_user_id)
+        VALUES(?,?,1,3,?,'synthetic-owner','{}',?,?,?, ?,?,?,'inspect','Synthetic separate ownership',?,UTC_TIMESTAMP(),
+        UTC_TIMESTAMP()+INTERVAL 5 MINUTE,?,?,?,?)")
+        ->execute([str_repeat('f',32),$tenant,str_repeat('b',32),str_repeat('c',32),str_repeat('d',32),$boundJob===null?'portal':'alert',
+            str_repeat('e',32),str_repeat('f',64),$receipt['script_sha256'],$boundJob===null?'running':'unknown',
+            $boundJob,$boundJob===null?null:$receipt['generation'],$boundJob===null?null:$i['session_id'],$boundJob===null?null:1]);
+};
+$liveLease=static function(int $tenant=1)use($p,$customer):void{
+    repair_test_seed_unknown_job($p,11510,3,'Synthetic separate current lease');
+    $p->prepare("INSERT INTO repair_executions(tenant_id,agent_id,client_id,customer_id,job_id,owner_token,owner_kind,script_sha256,expires_at)
+        VALUES(?,3,1,?,11510,?,'operator',?,UTC_TIMESTAMP()+INTERVAL 5 MINUTE)")
+        ->execute([$tenant,$customer,hash('sha256','separate-current-lease'),hash('sha256','Synthetic separate current lease')]);
+};
+$repairDispositionChanges=[
+    'picked job'=>static fn()=>$p->exec('UPDATE jobs SET picked_at=UTC_TIMESTAMP()-INTERVAL 2 MINUTE WHERE id='.$job),
+    'delivered receipt'=>static fn()=>$p->exec('UPDATE repair_executions SET delivered_at=created_at WHERE job_id='.$job),
+    'unexpired own lease'=>static fn()=>$p->exec('UPDATE repair_executions SET expires_at=UTC_TIMESTAMP()+INTERVAL 5 MINUTE WHERE job_id='.$job),
+    'unfinished job'=>static fn()=>$p->exec('UPDATE jobs SET finished_at=NULL WHERE id='.$job),
+    'running job'=>static fn()=>$p->exec("UPDATE jobs SET status='running' WHERE id=".$job),
+    'changed job material'=>static fn()=>$p->exec("UPDATE jobs SET payload=CONCAT(payload,' changed') WHERE id=".$job),
+    'changed approval material'=>static fn()=>$p->exec("UPDATE westy_queue_approvals SET script=CONCAT(script,' changed') WHERE job_id=".$job),
+    'changed approval fingerprint'=>static fn()=>$p->exec("UPDATE westy_queue_approvals SET approval_fingerprint=REPEAT('0',64) WHERE job_id=".$job),
+    'unconsumed approval'=>static fn()=>$p->exec("UPDATE westy_queue_approvals SET status='denied' WHERE job_id=".$job),
+    'another consumed job'=>static fn()=>$p->exec('UPDATE westy_queue_approvals SET job_id=NULL WHERE job_id='.$job),
+    'another approval session'=>static fn()=>$p->exec('UPDATE westy_queue_approvals SET session_id=session_id+100000 WHERE job_id='.$job),
+    'another automation'=>static fn()=>$p->exec('UPDATE repair_executions SET subject_id=1 WHERE job_id='.$job),
+    'another receipt client'=>static fn()=>$p->exec('UPDATE repair_executions SET client_id=2 WHERE job_id='.$job),
+    'another receipt customer'=>static fn()=>$p->exec("UPDATE repair_executions SET customer_id='33333333-3333-4333-8333-333333333333' WHERE job_id=".$job),
+    'another device tenant'=>static fn()=>$p->exec('UPDATE agents SET tenant_id=2 WHERE id=3'),
+    'another session sponsor'=>static fn()=>$p->exec('UPDATE westy_diag_sessions SET user_id=2'),
+    'another origin alert'=>static fn()=>$p->exec('UPDATE automation_runs SET alert_id=100'),
+    'another failed reason'=>static fn()=>$p->exec("UPDATE westy_repair_attempts SET reason='job_failed'"),
+    'unaccepted handoff'=>static fn()=>$p->exec("UPDATE westy_alert_workflows SET pending_payload='{}'"),
+    'working case'=>static fn()=>$p->exec("UPDATE westy_alert_workflows SET remote_state='working'"),
+    'native owner token'=>static fn()=>$p->exec("UPDATE repair_executions SET owner_token=CONCAT('native:',REPEAT('a',32)) WHERE job_id=".$job),
+    'bound native action'=>static fn()=>$nativeOwner(1,$job),
+    'expired foreign native binding'=>static function()use($p,$nativeOwner,$job):void{
+        $nativeOwner(2,$job);$p->exec('UPDATE endpoint_shell_actions SET expires_at=UTC_TIMESTAMP()-INTERVAL 1 HOUR');
+    },
+    'current native owner'=>static fn()=>$nativeOwner(),
+    'current queued native owner'=>static function()use($p,$nativeOwner):void{$nativeOwner();$p->exec("UPDATE endpoint_shell_actions SET state='queued'");},
+    'current claimed native owner'=>static function()use($p,$nativeOwner):void{$nativeOwner();$p->exec("UPDATE endpoint_shell_actions SET state='claimed'");},
+    'foreign native owner'=>static fn()=>$nativeOwner(2),
+    'current separate lease'=>static fn()=>$liveLease(),
+    'foreign separate lease'=>static fn()=>$liveLease(2),
+    'current separate job'=>static function()use($p):void{
+        repair_test_seed_unknown_job($p,11510,3,'Synthetic separate current job');
+        $p->exec("UPDATE jobs SET status='queued',picked_at=NULL,finished_at=NULL WHERE id=11510");
+    },
+];
+foreach($repairDispositionChanges as $name=>$change){
+    $p->beginTransaction();
+    try{
+        $change();$before=$repairHistory();
+        check(westy_queue_unsettled($p,$i),$name.' still holds the failed repair queue');
+        check($repairHistory()===$before,$name.' does not rewrite historical or competing execution evidence');
+    }finally{$p->rollBack();}
+}
+check($repairHistory()===$retained,'all disposition inverses restore the retained historical fixture');
+$lock=diag_lock($p,'queue');check($lock!==null,'terminal repair disposition holds the actual queue mutex');
+try{
+    $p->beginTransaction();
+    try{
+        westy_queue_control($p,$q['id'],1,'admin','stop');westy_queue_tick($p);westy_queue_tick($p);
+        check(westy_queue_get($p,$q['id'])['status']==='stopped','explicit Stop remains stopped after historical handoff');
+        check($repairHistory()===$retained,'Stop does not mark the expired historical job refused or replay it');
+    }finally{$p->rollBack();}
+    // Disabled future dispatch and an expired historical approval do not rewrite
+    // already accepted handoff evidence or turn this disposition into execution.
+    $p->exec('UPDATE automations SET is_enabled=0 WHERE id=3');
+    $p->exec('UPDATE westy_queue_approvals SET expires_at=UTC_TIMESTAMP()-INTERVAL 1 MINUTE WHERE job_id='.$job);
+    $retained=$repairHistory();
+    westy_queue_tick($p);westy_queue_tick($p);
+    $finished=westy_queue_get($p,$q['id']);$item=queue_item($q);
+    check($finished['status']==='completed'&&$finished['active_tenant']===null&&$finished['active_item_id']===null
+        &&$item['status']==='needs_human'&&$item['reason']==='needs_human'&&$item['finished_at']!==null,
+        'expired unpicked repair finishes only the queue through its accepted human handoff');
+    check($repairHistory()===$retained,'ordinary queue ticks preserve every saved job receipt approval session run and failed attempt');
+    // A fresh Safeharbor grant still cannot bypass the immutable prior repair.
+    // Exercise the ordinary v2 entry point and the exact preparation refusal.
+    $resumeCalls=0;$statusReply=null;$grant=westy_workflow_uuid();
+    $receiver=static function(string $body)use(&$resumeCalls,&$statusReply,$w,$grant):array{
+        $request=westy_continuation_json($body);
+        check(westy_continuation_request_valid($request),'retained repair continuation uses a valid current v2 request');
+        if($request['action']==='resume'){$resumeCalls++;return ['ok'=>false];}
+        return $statusReply=['schema_version'=>2,'ok'=>true]+array_intersect_key($request,array_flip(['action','event_key','workflow_key','tenant_slug','customer_id','alert_key']))
+            +['ticket_id'=>(int)$w['ticket_id'],'ticket_url'=>$w['ticket_url'],'version'=>(int)$w['remote_version'],'state'=>'needs_human','receipt_id'=>null,'replayed'=>false,
+                'binding'=>['client_id'=>41,'status'=>'active'],'ticket'=>['client_id'=>41,'status'=>'open','assignee_id'=>7,'merged_into_id'=>null,'resolved_at'=>null],
+                'pending_grant'=>['grant_key'=>$grant,'assignee_id'=>7,'expected_version'=>(int)$w['remote_version'],'created_at'=>gmdate('Y-m-d\TH:i:s\Z')],
+                'accepted_continuation'=>null];
+    };
+    $continued=westy_continuation_step($p,$w['id'],$receiver);$refusal=null;
+    try{westy_continuation_prepare($p,$w['id'],$statusReply);}catch(RuntimeException $e){$refusal=$e->getMessage();}
+    check($continued['state']==='ineligible'&&$refusal==='continuation_existing_repair'&&$resumeCalls===0,
+        'fresh current grant is held by continuation_existing_repair before any resume or next repair');
+    check($repairHistory()===$retained&&westy_continuation_records($p,$w['id'],'intent')===[],
+        'retained repair continuation creates no intent session job or replacement attempt and preserves all saved history');
 }finally{diag_unlock($p,$lock);}
 echo "$pass policy, fairness and Stop checks passed\n";

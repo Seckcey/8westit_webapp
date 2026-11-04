@@ -467,14 +467,69 @@ function westy_queue_recipe_proposal(PDO $pdo, array $workflow, array $choices):
     return true;
 }
 
+/** Historical queue disposition only: null means unproven, true means another live owner holds it.
+ * False permits the existing human-handoff completion, never another execution or repair attempt.
+ */
+function westy_queue_expired_repair_unsettled(PDO $pdo,array $item,array $r):?bool
+{
+    $tid=tenant_require();$aid=(int)$item['agent_id'];$sid=(int)$item['session_id'];$now=gmdate('Y-m-d H:i:s');
+    if($r['owner_kind']!=='automation'||(int)$r['tenant_id']!==$tid||(int)$r['agent_id']!==$aid
+        ||(int)$r['session_id']!==$sid||(int)$r['job_agent']!==$aid
+        ||(int)$r['client_id']!==(int)$item['client_id']||$r['customer_id']!==$item['customer_id']||$r['status']!=='expired'
+        ||$r['picked_at']!==null||$r['exit_code']!==null||$r['finished_at']===null||$r['finished_at']>$now
+        ||$r['delivered_at']!==null||$r['refused_at']!==null||$r['expires_at']>$now
+        ||str_starts_with($r['owner_token'],'native:')||!hash_equals($r['script_sha256'],$r['job_script_sha256']))return null;
+    $proof=tenant_query($pdo,"SELECT wr.script_sha256,a.script_sha256 AS approved_sha,SHA2(a.script,256) AS approval_body_sha,a.approval_fingerprint
+        FROM westy_alert_queue_items i JOIN westy_alert_queues q ON q.id=i.queue_id AND q.tenant_id=i.tenant_id AND q.active_item_id=i.id
+        JOIN westy_diag_sessions s ON s.id=i.session_id AND s.tenant_id=i.tenant_id AND s.agent_id=i.agent_id AND s.user_id=q.user_id
+        JOIN westy_alert_workflows w ON w.session_id=s.id AND w.id=s.workflow_key AND w.tenant_id=i.tenant_id
+            AND w.agent_id=i.agent_id AND w.alert_id=i.alert_id AND w.customer_id=i.customer_id
+        JOIN westy_repair_attempts wr ON wr.workflow_id=w.id AND wr.tenant_id=w.tenant_id
+        JOIN automation_runs ar ON ar.id=wr.automation_run_id AND ar.alert_id=w.alert_id AND ar.agent_id=w.agent_id
+        JOIN automations au ON au.id=ar.automation_id AND au.tenant_id=i.tenant_id
+        JOIN westy_queue_approvals a ON a.tenant_id=i.tenant_id AND a.item_id=i.id AND a.session_id=s.id
+            AND a.kind='recipe' AND a.subject_id=ar.automation_id AND a.job_id=ar.job_id AND a.status='consumed'
+        JOIN agents ag ON ag.id=i.agent_id AND ag.tenant_id=i.tenant_id AND ag.client_id=i.client_id AND ag.is_archived=0
+        JOIN clients c ON c.id=i.client_id AND c.tenant_id=i.tenant_id AND c.suite_customer_id=i.customer_id
+        WHERE i.tenant_id=? AND i.id=? AND i.queue_id=? AND i.session_id=? AND ar.job_id=? AND ar.automation_id=?
+            AND i.status IN ('active','draining') AND q.status IN ('running','paused','stopping')
+            AND s.status='error' AND s.closed_at IS NOT NULL AND s.closed_at<=UTC_TIMESTAMP()
+            AND wr.state='failed' AND wr.reason='authority_or_ownership_changed'
+            AND w.pending_payload IS NULL AND w.remote_state IN ('needs_human','human_owned')
+            AND w.ticket_id IS NOT NULL AND w.remote_version>0 LIMIT 2 FOR UPDATE",
+        [$tid,$item['id'],$item['queue_id'],$sid,$r['job_id'],$r['subject_id']])->fetchAll(PDO::FETCH_ASSOC);
+    if(count($proof)!==1||!hash_equals($r['script_sha256'],$proof[0]['script_sha256'])
+        ||!hash_equals($r['script_sha256'],$proof[0]['approved_sha'])||!hash_equals($r['script_sha256'],$proof[0]['approval_body_sha'])
+        ||!hash_equals((string)$r['approval_fingerprint'],$proof[0]['approval_fingerprint']))return null;
+    require_once __DIR__.'/endpoint_shell.php';
+    if(endpoint_shell_installed($pdo)){
+        // A yes/no existence check also excludes an older tenant's native binding.
+        $native=$pdo->prepare('SELECT 1 FROM endpoint_shell_actions n JOIN agents ag ON ag.id=n.agent_id
+            WHERE ag.id=? AND ag.tenant_id=? AND n.job_id=? LIMIT 1 FOR UPDATE');$native->execute([$aid,$tid,$r['job_id']]);
+        if($native->fetchColumn()!==false)return null;
+        $native=tenant_query($pdo,"SELECT action_id FROM endpoint_shell_actions WHERE tenant_id=? AND agent_id=?
+            AND state IN ('queued','claimed','running') AND expires_at>UTC_TIMESTAMP() LIMIT 1 FOR UPDATE",[$tid,$aid]);
+        if($native->fetchColumn()!==false||tenant_device_has_foreign_active_native($pdo,$aid))return true;
+    }
+    if(tenant_device_has_foreign_live_execution($pdo,$aid))return true;
+    $busy=$pdo->prepare("SELECT id FROM jobs WHERE agent_id=? AND status IN ('queued','running') LIMIT 1 FOR UPDATE");$busy->execute([$aid]);
+    if($busy->fetchColumn()!==false)return true;
+    $busy=tenant_query($pdo,"SELECT r.generation FROM repair_executions r JOIN jobs j ON j.id=r.job_id AND j.agent_id=r.agent_id
+        WHERE r.tenant_id=? AND r.agent_id=? AND r.expires_at>UTC_TIMESTAMP() AND (r.refused_at IS NULL OR r.delivered_at IS NOT NULL)
+        AND (j.status NOT IN ('done','error') OR j.exit_code IS NULL) LIMIT 1 FOR UPDATE",[$tid,$aid]);
+    return $busy->fetchColumn()!==false;
+}
+
 /** Cancel only never-delivered work. Delivered/uncertain work is never released on a timer. */
 function westy_queue_unsettled(PDO $pdo, array $item, bool $cancelUnsent = false): bool
 {
     return mp_active_tenant_write($pdo,tenant_require(),static function () use($pdo,$item,$cancelUnsent): bool {
         $q=$pdo->prepare('SELECT id FROM agents WHERE id=? FOR UPDATE'); $q->execute([$item['agent_id']]);
-        $rows=tenant_query($pdo,'SELECT r.*,j.status,j.exit_code FROM repair_executions r JOIN jobs j ON j.id=r.job_id WHERE r.tenant_id=? AND r.session_id=?'.westy_queue_lock_suffix($pdo),[tenant_require(),$item['session_id']])->fetchAll(PDO::FETCH_ASSOC);
+        $rows=tenant_query($pdo,'SELECT r.*,j.agent_id AS job_agent,j.status,j.exit_code,j.picked_at,j.finished_at,SHA2(j.payload,256) AS job_script_sha256 FROM repair_executions r JOIN jobs j ON j.id=r.job_id WHERE r.tenant_id=? AND r.session_id=?'.westy_queue_lock_suffix($pdo),[tenant_require(),$item['session_id']])->fetchAll(PDO::FETCH_ASSOC);
         $unsettled=false;
         foreach ($rows as $r) {
+            $expired=westy_queue_expired_repair_unsettled($pdo,$item,$r);
+            if($expired!==null){$unsettled=$unsettled||$expired;continue;}
             if ($cancelUnsent && $r['delivered_at']===null && $r['refused_at']===null) {
                 tenant_query($pdo,'UPDATE repair_executions SET refused_at=UTC_TIMESTAMP() WHERE tenant_id=? AND generation=? AND delivered_at IS NULL',[tenant_require(),$r['generation']]);
                 $pdo->prepare("UPDATE jobs SET status='expired',finished_at=UTC_TIMESTAMP() WHERE id=? AND status='queued'")->execute([$r['job_id']]);

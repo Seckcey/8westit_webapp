@@ -189,9 +189,10 @@ function westy_repair_reconcile(PDO $pdo, array $w): ?array
             $receipt=tenant_query($pdo,'SELECT * FROM repair_executions WHERE job_id=? AND tenant_id=? FOR UPDATE',[$e['job_id']??0,tenant_require()])->fetch(PDO::FETCH_ASSOC);
             $agentQuery=$pdo->prepare('SELECT * FROM agents WHERE id=? AND tenant_id=? AND is_archived=0 FOR UPDATE');
             $agentQuery->execute([$w['agent_id'],tenant_require()]); $agent=$agentQuery->fetch(PDO::FETCH_ASSOC);
-            $jobQuery=$pdo->prepare('SELECT payload FROM jobs WHERE id=? AND agent_id=?');
-            $jobQuery->execute([$e['job_id']??0,$w['agent_id']]); $payload=$jobQuery->fetchColumn();
-            if (!$receipt || !$agent || !repair_execution_authorized($pdo,$receipt,['payload'=>$payload],$agent)) {
+            $jobQuery=$pdo->prepare('SELECT id,payload FROM jobs WHERE id=? AND agent_id=?');
+            $jobQuery->execute([$e['job_id']??0,$w['agent_id']]); $job=$jobQuery->fetch(PDO::FETCH_ASSOC);
+            // Consumed queue approval remains bound to this exact dispatched job.
+            if (!$receipt || !$agent || !$job || !repair_execution_authorized($pdo,$receipt,$job,$agent)) {
                 $next['state']='failed'; $next['reason']='authority_or_ownership_changed'; $next['verified_at']=null;
             }
         }
