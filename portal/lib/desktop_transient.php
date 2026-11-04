@@ -57,6 +57,19 @@ function desktop_transient_take(string $id): array
         throw new DesktopRefused('payload_unavailable');
     return $value['value'];
 }
+/** Read a retained terminal grant without changing its original lifetime or file.
+ * Existing one-shot consumers must continue using desktop_transient_take(). */
+function desktop_transient_read_envelope(string $id): array
+{
+    if(!desktop_id($id))throw new DesktopRefused('payload_unavailable');
+    $path=desktop_transient_directory().'/'.$id;
+    if(is_link($path)||!is_file($path)||(fileperms($path)&0777)!==0600)throw new DesktopRefused('payload_unavailable');
+    $wire=file_get_contents($path,false,null,0,4000001);
+    $value=is_string($wire)&&strlen($wire)<=4000000?json_decode($wire,true,32,JSON_THROW_ON_ERROR):null;
+    if(!is_array($value)||!is_int($value['expires']??null)||$value['expires']<=time()||!is_array($value['value']??null))
+        throw new DesktopRefused('payload_unavailable');
+    return $value;
+}
 function desktop_transient_forget(?string $id): void
 {
     if($id===null)return;

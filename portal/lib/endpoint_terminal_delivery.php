@@ -1,0 +1,124 @@
+<?php
+/** Compatibility floor for future SYSTEM delivery attempts. No new allocations. */
+declare(strict_types=1);
+
+function endpoint_terminal_delivery_metadata_valid(mixed $value):bool
+{
+    return is_array($value)&&desktop_keys($value,['version','id_sha256','expires_at'])
+        &&$value['version']===1&&is_string($value['id_sha256'])
+        &&preg_match('/\A[a-f0-9]{64}\z/D',$value['id_sha256'])===1
+        &&is_int($value['expires_at'])&&$value['expires_at']>0;
+}
+
+/** Not a feature flag: restoring this code floor cannot allocate version 1,
+ * even when configuration from a later release remains present. */
+function endpoint_terminal_delivery_allocation_enabled():bool
+{ return false; }
+
+function endpoint_terminal_delivery_hash(array $agent,string $id):string
+{
+    if(!desktop_id($id))throw new DesktopRefused('invalid_request',400);
+    return hash('sha256',"westy-terminal-delivery-v1\n".$agent['tenant_id']."\n".$agent['client_id']."\n".$agent['id']."\nsystem\n".$id);
+}
+
+function endpoint_terminal_delivery_request(array &$input,?array $session,string $operation):?array
+{
+    $keys=['delivery_version','delivery_id','delivery_attempt'];
+    if(!array_intersect($keys,array_keys($input)))return null;
+    if($session!==null||$operation!=='terminal_poll'||($input['delivery_version']??null)!==1
+        ||!desktop_id($input['delivery_id']??null)||!in_array($input['delivery_attempt']??null,[1,2],true))
+        throw new DesktopRefused('invalid_request',400);
+    $request=array_intersect_key($input,array_flip($keys));
+    foreach($keys as $key)unset($input[$key]);
+    return $request;
+}
+
+function endpoint_terminal_delivery_owner(array $agent,array $row,?string $id):void
+{
+    $meta=endpoint_terminal_metadata($row);
+    if(!isset($meta['delivery'])){
+        if($id!==null)throw new DesktopRefused('terminal_delivery_owner',403);
+        return;
+    }
+    if($id===null||$meta['execution_context']!=='system'||(int)$row['client_id']!==(int)$agent['client_id']
+        ||!hash_equals($meta['delivery']['id_sha256'],endpoint_terminal_delivery_hash($agent,$id)))
+        throw new DesktopRefused('terminal_delivery_owner',403);
+}
+
+function endpoint_terminal_delivery_reply(array $reply,array $row,?string $id):array
+{
+    if($id===null)return $reply;
+    $meta=endpoint_terminal_metadata($row);
+    return $reply+['delivery'=>['version'=>1,'delivery_id'=>$id,'action_id'=>$row['action_id'],'fingerprint'=>$meta['fingerprint']]];
+}
+
+/** Called under the existing authenticated device transaction. Phase 2 never
+ * allocates, and this compatibility floor does not allocate phase 1 either. */
+function endpoint_terminal_delivery_poll(PDO $pdo,array $agent,array $request):array
+{
+    if(!$pdo->inTransaction())throw new LogicException('Terminal delivery requires a device transaction');
+    $hash=endpoint_terminal_delivery_hash($agent,$request['delivery_id']);
+    // Search the exact binding across retained history, not the first 20 active
+    // rows. LIMIT 2 detects a conflicting binding rather than truncating history.
+    $rows=tenant_query($pdo,"SELECT * FROM endpoint_shell_actions
+        WHERE tenant_id=? AND agent_id=? AND client_id=? AND terminal_json IS NOT NULL
+        AND JSON_UNQUOTE(JSON_EXTRACT(terminal_json,'$.execution_context'))='system'
+        AND JSON_UNQUOTE(JSON_EXTRACT(terminal_json,'$.delivery.id_sha256'))=?
+        LIMIT 2 FOR UPDATE",[$agent['tenant_id'],$agent['id'],$agent['client_id'],$hash])->fetchAll(PDO::FETCH_ASSOC);
+    if(count($rows)>1)throw new DesktopRefused('terminal_delivery_conflict',409);
+    if(!$rows)return ['ok'=>true,'state'=>$request['delivery_attempt']===2?'idle':'unsupported'];
+    endpoint_terminal_delivery_owner($agent,$rows[0],$request['delivery_id']);
+    return endpoint_terminal_delivery_retained($pdo,$rows[0],$request['delivery_id']);
+}
+
+function endpoint_terminal_delivery_retained(PDO $pdo,array $row,string $id):array
+{
+    $row=endpoint_shell_expire($pdo,$row);$meta=endpoint_terminal_metadata($row);
+    $reply=static fn(array $value):array=>endpoint_terminal_delivery_reply($value,$row,$id);
+    if($row['state']!=='claimed'||$row['terminal_dispatched_at']!==null)
+        return $reply(['ok'=>true,'state'=>$row['state']]);
+    try{endpoint_terminal_authority($pdo,$row);}
+    catch(DesktopRefused|CustomerPortalRefused){
+        endpoint_shell_terminate($pdo,$row,'refused','terminal_authority_lost');
+        return $reply(['ok'=>true,'state'=>'refused']);
+    }
+    require_once __DIR__.'/westy_cleanup_stop.php';
+    if(mp_cleanup_script_hash_stopped($pdo,(int)$row['agent_id'],$row['script_sha256'])){
+        endpoint_shell_terminate($pdo,$row,'refused','owner_stopped_cleanup');
+        return $reply(['ok'=>true,'state'=>'refused']);
+    }
+    if(($meta['review']['phase']??'ready')!=='ready')return $reply(['ok'=>true,'state'=>'idle']);
+    if(endpoint_terminal_requires_approval($pdo,$row)
+        &&!hash_equals($meta['fingerprint'],(string)$row['approval_fingerprint']))
+        return $reply(['ok'=>true,'state'=>'awaiting_approval']);
+    // A grant may already be in flight. Loss/expiry of its retained copy does
+    // not cancel it, shorten its original authority, or authorize reconstruction.
+    if($meta['delivery']['expires_at']<=time()||$row['payload_id']===null)
+        return $reply(['ok'=>true,'state'=>'idle','reason'=>'terminal_delivery_unavailable']);
+    try{
+        $envelope=desktop_transient_read_envelope($row['payload_id']);$payload=$envelope['value'];
+        if($meta['delivery']['expires_at']>$envelope['expires']
+            ||!desktop_keys($payload,['contract','payload_json','fingerprint'])
+            ||$payload['contract']!==ENDPOINT_TERMINAL_CONTRACT||!is_string($payload['payload_json'])||!is_string($payload['fingerprint'])
+            ||!hash_equals($meta['fingerprint'],$payload['fingerprint'])
+            ||!hash_equals($meta['fingerprint'],endpoint_terminal_fingerprint($payload['payload_json'])))
+            throw new DesktopRefused('terminal_payload_invalid');
+        $command=json_decode($payload['payload_json'],true,16,JSON_THROW_ON_ERROR);
+        if(!is_array($command)||!is_string($command['command']??null))throw new DesktopRefused('terminal_payload_invalid');
+    }catch(Throwable){
+        return $reply(['ok'=>true,'state'=>'idle','reason'=>'terminal_delivery_unavailable']);
+    }
+    if(mp_cleanup_payload_stopped($pdo,(int)$row['agent_id'],$command['command'])){
+        endpoint_shell_terminate($pdo,$row,'refused','owner_stopped_cleanup');
+        return $reply(['ok'=>true,'state'=>'refused']);
+    }
+    if($meta['authority_kind']==='customer'){
+        $session=desktop_session($pdo,$row['session_id'],(int)$row['tenant_id'],(int)$row['client_id']);
+        if(!is_int($command['timeout_seconds']??null)
+            ||!endpoint_terminal_runtime_fits($session,$command['timeout_seconds'],time(),($meta['lease_version']??null)===1)){
+            endpoint_terminal_connection_refusal($pdo,$row);return $reply(['ok'=>true,'state'=>'refused']);
+        }
+    }
+    return $reply(['ok'=>true,'state'=>'claimed','terminal'=>$payload+['approval_required'=>false,'effect'=>$row['effect']],
+        'server_unix_ms'=>(int)ceil(microtime(true)*1000)]);
+}

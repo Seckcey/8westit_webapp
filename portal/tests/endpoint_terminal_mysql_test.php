@@ -412,6 +412,7 @@ dx_check(dx_denied(fn()=>$system('terminal_start',$command+['approved'=>true])),
 $system('terminal_start',$command+['approved'=>false]);$progress=$command+['state'=>'completed','sequence'=>1,'input_sequence'=>0,'exit_code'=>0,'stdout'=>'system synthetic','stderr'=>'','duration_ms'=>1,'truncated'=>false];
 $system('terminal_progress',$command+['progress'=>$progress]);
 $completedCommand=$command;$completedProgress=$progress;
+require __DIR__.'/endpoint_terminal_delivery_customer_mysql_cases.php';
 $prefs=$shellSvc('terminal_preferences',[]);$restricted=$prefs['restrictions'];$restricted['system']=false;
 $shellSvc('terminal_preferences',['revision'=>$prefs['revision'],'restrictions'=>$restricted]);
 dx_check(dx_denied(fn()=>$shellSvc('terminal_queue',$terminalInput('system'))),'current personal restriction blocks SYSTEM while preserving user tools');
