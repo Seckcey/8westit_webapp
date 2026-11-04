@@ -331,6 +331,63 @@ tenant_scope(1,static function()use($pdo,$workflow,$source,$sender,$mysql,$schem
             foreach(['public/api/svc','public/api','public'] as $dir)rmdir($tmp.'/'.$dir);if(is_file($tmp.'/http.log'))unlink($tmp.'/http.log');
         }
     }
+    // Synthetic matching shape of an existing completed metadata job: stdout JSON interleaved with benign PS progress.
+    $metadata=[
+        'schema'=>'westy-system-temp-metadata/v2','is_system'=>true,'is_64_bit'=>true,
+        'sampled_utc'=>gmdate('Y-m-d\TH:i:s\Z',time()-30),'cutoff_utc'=>gmdate('Y-m-d\TH:i:s\Z',time()-86430),
+        'total_bytes'=>2000000000,'free_bytes'=>100000000,'used_percent'=>95.0,'nominal_bytes_needed_for_85_percent'=>200000000,
+        'root_verified_non_reparse'=>true,'entries_seen'=>6,'eligible_files'=>2,'eligible_logical_bytes'=>1000000,
+        'skipped_directories'=>1,'skipped_reparse'=>0,'skipped_recent_files'=>3,'metadata_errors'=>0,'scan_complete'=>true,'incomplete_reason'=>'none',
+        'max_entries'=>50000,'time_budget_ms'=>15000,'time_budget_cooperative'=>true,'elapsed_ms'=>123,
+        'deletion_attempted'=>false,'file_contents_opened'=>false,'deletion_or_locked_file_status'=>'not_tested',
+        'capacity_limit'=>'Synthetic logical lengths only; actual reclaimable bytes remain unknown.',
+    ];
+    $metadataJson=json_encode($metadata,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES);
+    $progress='<Objs Version="1.1.0.1" xmlns="http://schemas.microsoft.com/powershell/2004/04"><Obj S="progress" RefId="0"><MS><PR N="Record"><AV>Synthetic module setup</AV><AI>0</AI><S>Completed</S></PR></MS></Obj></Objs>';
+    $captured="#< CLIXML\r\n".$metadataJson."\r\n".$progress."\r\n";
+    $metaWorkflow='99999999-9999-4999-8999-999999999999';$collector="Write-Output 'synthetic bounded metadata collector'";
+    $pdo->exec("INSERT INTO alerts VALUES(3178,23,'disk_pct:C:','gt',85,'open');INSERT INTO westy_diag_sessions VALUES(35,1,23,'$metaWorkflow');
+        INSERT INTO westy_alert_workflows SELECT '$metaWorkflow',tenant_id,agent_id,3178,35,tenant_slug,customer_id,ticket_id,ticket_url,remote_version,remote_state,NULL,updated_at FROM westy_alert_workflows WHERE id='$workflow'");
+    $pdo->prepare('INSERT INTO jobs VALUES(?,?,?,?,?,?,?,?)')->execute([4200,23,'done',0,gmdate('Y-m-d H:i:s',time()-20),$collector,$captured,'powershell']);
+    $pdo->prepare('INSERT INTO repair_executions(generation,tenant_id,agent_id,client_id,customer_id,job_id,script_sha256,delivered_at,refused_at,session_id,owner_kind,approval_fingerprint) VALUES(77,1,23,4,?,?,?,?,NULL,NULL,\'operator\',NULL)')
+        ->execute(['11111111-1111-4111-8111-111111111111',4200,hash('sha256',$collector),gmdate('Y-m-d H:i:s',time()-60)]);
+    $recordMetadata=static fn()=>mp_hw_record($pdo,$metaWorkflow,4200,'storage_capacity','component_upgrade','owner_preserve_data','Synthetic owner retains required data and selects a storage assessment.',10);
+    $pdo->exec('UPDATE repair_executions SET client_id=5 WHERE generation=77');
+    hw_refuse($recordMetadata,'framed metadata retains exact historical customer/client receipt validation');
+    $pdo->exec('UPDATE repair_executions SET client_id=4 WHERE generation=77');
+    $pdo->prepare('UPDATE jobs SET payload=? WHERE id=4200')->execute([$collector.' changed']);
+    hw_refuse($recordMetadata,'framed metadata never bypasses the immutable delivered script digest');
+    $pdo->prepare('UPDATE jobs SET payload=? WHERE id=4200')->execute([$collector]);
+    $metadataFinding=$recordMetadata();$metadataEvidence=json_decode($metadataFinding['evidence_json'],true)['measurement'];
+    hw_check($metadataFinding['delivery_state']==='prepared'&&$metadataEvidence['facts']['total_bytes']===2000000000&&$metadataEvidence['facts']['free_bytes']===100000000,'existing completed metadata capture with PowerShell progress can supply bounded numeric capacity facts');
+    hw_check($metadataEvidence['execution_generation']===77&&$metadataEvidence['source_job_id']===4200
+        &&$metadataEvidence['source_script_sha256']===hash('sha256',$collector)&&$metadataEvidence['source_output_sha256']===hash('sha256',$captured),'metadata extraction preserves the original source job, receipt, script and complete captured-output digests');
+    $pdo->exec("INSERT INTO westy_diag_probes VALUES(78,35,4200,'auto',1)");
+    hw_check(mp_hw_source_kind($collector)===null,'metadata framing recognition does not expand the automatic diagnostic source-kind catalog');
+    hw_refuse(fn()=>mp_hw_record($pdo,$metaWorkflow,4200,'storage_capacity','component_upgrade','owner_preserve_data','Unused automatic prose.',0),'framed metadata does not grant an arbitrary collector automatic diagnostic source authority');
+    $metadataJob=['id'=>4200,'status'=>'done','exit_code'=>0,'finished_at'=>gmdate('Y-m-d H:i:s',time()-20),'payload'=>$collector];
+    foreach(['clean JSON'=>$metadataJson,'progress before JSON'=>"#< CLIXML\r\n".$progress."\r\n".$metadataJson,
+        'progress after JSON'=>$metadataJson."\r\n#< CLIXML\r\n".$progress] as $shape=>$output){
+        $measured=mp_hw_measurement($metadataJob+['output'=>$output],'storage_capacity');
+        hw_check($measured!==null&&$measured['facts']===$metadataEvidence['facts']&&$measured['source_output_sha256']===hash('sha256',$output),$shape.' retains the same capacity facts and its own complete-output digest');
+    }
+    $frame=static fn(array $value)=>"#< CLIXML\r\n".json_encode($value,JSON_THROW_ON_ERROR)."\r\n".$progress;
+    foreach([
+        'arbitrary banner'=>"Synthetic status banner\r\n".$metadataJson,
+        'second JSON document'=>$captured.$metadataJson,
+        'duplicate escaped field'=>"#< CLIXML\r\n".substr($metadataJson,0,-1).',"free_\\u0062ytes":1}'."\r\n".$progress,
+        'error stream'=>"#< CLIXML\r\n".$metadataJson."\r\n".str_replace('S="progress"','S="Error"',$progress),
+        'progress mixed with error'=>"#< CLIXML\r\n".$metadataJson."\r\n".str_replace('</Objs>','<S S="Error">Synthetic nonterminating error</S></Objs>',$progress),
+        'truncated progress'=>"#< CLIXML\r\n".$metadataJson."\r\n".substr($progress,0,-7),
+        'wrong progress namespace'=>"#< CLIXML\r\n".$metadataJson."\r\n".str_replace('http://schemas.microsoft.com/powershell/2004/04','urn:synthetic-unrelated',$progress),
+        'XML declaration or entity frame'=>"#< CLIXML\r\n".$metadataJson."\r\n".'<!DOCTYPE Objs [<!ENTITY synthetic SYSTEM "file:///not-read">]>'.$progress,
+        'wrong metadata schema'=>$frame(array_replace($metadata,['schema'=>'synthetic-unrelated/v2'])),
+        'numeric string'=>$frame(array_replace($metadata,['total_bytes'=>'2000000000'])),
+        'impossible free capacity'=>$frame(array_replace($metadata,['free_bytes'=>2000000001])),
+        'incomplete scan'=>$frame(array_replace($metadata,['scan_complete'=>false])),
+        'deletion attempted'=>$frame(array_replace($metadata,['deletion_attempted'=>true])),
+    ] as $fault=>$output)hw_check(mp_hw_measurement($metadataJob+['output'=>$output],'storage_capacity')===null,'framed metadata refuses '.$fault);
+    hw_check(mp_hw_measurement(array_replace($metadataJob,['exit_code'=>1,'output'=>$captured]),'storage_capacity')===null,'framed metadata cannot change an unsuccessful job into capacity evidence');
     if($path=getenv('MP_HW_EXPORT'))file_put_contents($path,json_encode(['payload'=>$payload,'raw'=>$f['pending_payload'],'headers'=>westy_workflow_headers($f['pending_payload']),'request'=>$r,'resolved'=>$resolved,'receipt'=>json_decode($f['receipt_json'],true)],JSON_THROW_ON_ERROR|JSON_PRETTY_PRINT));
 });
 echo 'PASS '.$passes.' hardware producer/resolver/Stop assertions'.($mysql?' (MySQL migration)':' (SQLite)')."\n";
