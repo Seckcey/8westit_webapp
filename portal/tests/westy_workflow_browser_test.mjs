@@ -187,7 +187,7 @@ async function newFixture({ width = 1440, query = 'alert_id=42', initial = snaps
   let current = initial;
   page.on('pageerror', error => errors.push(error.message));
   page.on('console', message => {
-    if (message.type() !== 'error') return;
+    if (!['error','warning'].includes(message.type())) return;
     // A deliberately refused API response is a tested HTTP error, not a JS defect.
     if (refusedPoll && message.text().includes('404 (Not Found)')
       && message.location().url.endsWith('/api/assistant_diag.php')) return;
@@ -343,7 +343,49 @@ try {
     await dangerous.context.close();
   }
 
-  const done = await newFixture({query:'session=101',initial:snapshot({status:'done',pending:null,report:'The approved repair finished. Fresh monitoring is still required.'})});
+  for (const width of [1440,390]) {
+    const expiredProbe = {...probe('mutating'),id:9,decision:'auto',job_id:501,
+      execution:{status:'expired',exit_code:null},result_excerpt:'[job status: expired, exit code: unknown]'};
+    const expired = await newFixture({width,query:'session=101',initial:snapshot({status:'done',diagnostic_outcome:'inconclusive',
+      pending:null,probes:[expiredProbe],report:'Untrusted report prose says recovery verified.'})});
+    await expired.page.getByText('diagnosis inconclusive',{exact:true}).waitFor();
+    check(`expired diagnostic ${width}px loads the intended nonblank page`,
+      new URL(expired.page.url()).pathname==='/westy_diag.php' && (await expired.page.title()).includes('Milepost')
+      && await expired.page.getByRole('heading',{name:'Westy Troubleshooting',exact:true}).count()===1);
+    check(`expired diagnostic ${width}px labels authorization, not execution`,
+      (await expired.page.locator('#wd-feed').textContent()).includes('authorized automatically')
+      && !(await expired.page.locator('#wd-feed').textContent()).includes('ran automatically'));
+    check(`expired diagnostic ${width}px preserves typed outcome and exact history`,
+      (await expired.page.locator('#wd-feed').textContent()).includes('expired — no confirmed completion')
+      && await expired.page.locator('.wd-result').textContent()===expiredProbe.result_excerpt);
+    check(`expired diagnostic ${width}px never promotes prose to recovery`,
+      (await expired.page.locator('#wd-workflow-status').innerText()).includes('Diagnostic report is inconclusive. No repair or recovery is verified.')
+      && !(await expired.page.locator('#wd-workflow-status').innerText()).includes('Waiting for fresh monitoring'));
+    check(`expired diagnostic ${width}px retains the same ticket`,
+      await expired.page.getByRole('link',{name:'Open Safeharbor ticket'}).getAttribute('href')==='https://safeharbor.8westit.com/ticket.php?id=301');
+    await expired.page.getByText('The exact probe script',{exact:true}).click();
+    check(`expired diagnostic ${width}px script disclosure preserves exact bytes`,await expired.page.locator('.wd-script code').textContent()===expiredProbe.script);
+    check(`expired diagnostic ${width}px fits the viewport`,await expired.page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    await expired.page.screenshot({path:path.join(SCREENSHOTS,`westy-workflow-inconclusive-${width}.png`),fullPage:true});
+    await nextPoll(expired);
+    check(`expired diagnostic ${width}px does not replay or change a job`,expired.requests.every(request=>request.action==='poll'));
+    await expired.context.close();
+  }
+  for (const status of ['active','awaiting_approval','aborted','error']) {
+    const state = await newFixture({query:'session=101',initial:snapshot({status,diagnostic_outcome:null,pending:null,
+      probes:[{...probe(),decision:'denied',execution:null}],workflow:null,error:status==='error'?'Saved diagnostic error':null})});
+    await state.page.getByText('you denied',{exact:true}).waitFor();
+    check(`${status} keeps its session label and denial`,await state.page.locator('#wd-status').textContent()===
+      ({active:'working',awaiting_approval:'needs your approval',aborted:'stopped',error:'needs a technician'})[status]);
+    await state.context.close();
+  }
+  const legacy = await newFixture({query:'session=101',initial:snapshot({status:'done',pending:null,report:'Saved report without outcome metadata.'})});
+  await legacy.page.getByText('Report ready. Recovery has not been verified.',{exact:true}).waitFor();
+  check('missing outcome metadata makes no successful-check claim',await legacy.page.locator('#wd-status').textContent()==='report ready');
+  await legacy.context.close();
+
+  const done = await newFixture({query:'session=101',initial:snapshot({status:'done',diagnostic_outcome:'completed',pending:null,
+    probes:[{...probe(),decision:'approved',execution:{status:'done',exit_code:0}}],report:'The approved repair finished. Fresh monitoring is still required.'})});
   await done.page.getByText('Report ready. Waiting for fresh monitoring to verify recovery.',{exact:true}).waitFor();
   check('diagnostic completion is labelled report ready',await done.page.locator('#wd-status').textContent()==='report ready');
   check('a report alone does not claim the ticket is resolved',!(await done.page.locator('#wd-workflow-status').innerText()).includes('closed the ticket'));
