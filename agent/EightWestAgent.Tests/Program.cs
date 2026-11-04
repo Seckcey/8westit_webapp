@@ -18,7 +18,8 @@ namespace EightWest.Agent.Tests
 {
     /// <summary>
     /// RustDesk-reliability assertion harness. It never mutates services, the registry,
-    /// the network, or C:\ProgramData. One timeout test starts and terminates an inert local
+    /// external network services, or C:\ProgramData. Delivery tests use a disposable loopback HTTP server.
+    /// One timeout test starts and terminates an inert local
     /// PowerShell sleep process to prove installer-timeout cleanup; all other checks use seams.
     /// </summary>
     internal static class Program
@@ -121,6 +122,8 @@ namespace EightWest.Agent.Tests
 
         private static int Main(string[] args)
         {
+            TerminalDeliveryApiTests.Run(Assert).GetAwaiter().GetResult();
+            if (args.Length == 1 && args[0] == "--terminal-delivery-only") return _failed == 0 ? 0 : 1;
             TerminalScheduling().GetAwaiter().GetResult();
             TerminalDiagnosticProjection();
             if (args.Length == 1 && args[0] == "--terminal-diagnostics-only")

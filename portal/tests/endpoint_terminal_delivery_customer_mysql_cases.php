@@ -42,3 +42,25 @@ $deliverySession=$p->prepare('SELECT expires_at FROM desktop_interactive_session
 $p->prepare('UPDATE desktop_interactive_sessions SET expires_at=UTC_TIMESTAMP()+INTERVAL 1 SECOND WHERE session_id=?')->execute([$deliveryRecord['session_id']]);
 try{dx_check(!isset($system('terminal_poll',$deliveryPoll)['terminal']),'retained customer grant cannot outlive the current connection duration');}
 finally{$p->prepare('UPDATE desktop_interactive_sessions SET expires_at=? WHERE session_id=?')->execute([$deliverySessionExpiry,$deliveryRecord['session_id']]);}
+
+// Actual allocation for customer-originated SYSTEM work keeps the original
+// service actor, personal restrictions and connection-duration authority.
+$GLOBALS['CONFIG']['endpoint_terminal_delivery']=['enabled'=>true,'devices'=>[['tenant_id'=>1,'agent_id'=>1]]];
+try{
+    dx_check($shellNative('terminal_delivery_capabilities',['runtime'=>ENDPOINT_TERMINAL_RUNTIME])['state']==='unsupported','customer user-context peer retains the legacy protocol during a SYSTEM pilot');
+    $deliveryInput=$terminalInput('system');$deliveryPrepared=$shellSvc('terminal_queue',$deliveryInput);$review($deliveryInput);
+    $deliveryPoll=['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false,'recovery_version'=>1,
+        'delivery_version'=>1,'delivery_id'=>bin2hex(random_bytes(16)),'delivery_attempt'=>1];
+    $allocated=$system('terminal_poll',$deliveryPoll);
+    dx_check(isset($allocated['terminal'])&&$allocated['delivery']['action_id']===$deliveryPrepared['action_id'],'actual customer SYSTEM first claim binds its original approved action');
+    $GLOBALS['CONFIG']['endpoint_terminal_delivery']['devices']=[];
+    dx_check($system('terminal_delivery_capabilities',['runtime'=>ENDPOINT_TERMINAL_RUNTIME])['state']==='unsupported','withdrawing the selected device disables new capability advertisement');
+    $retried=$system('terminal_poll',array_replace($deliveryPoll,['delivery_attempt'=>2]));
+    dx_check($retried['terminal']===$allocated['terminal']&&$retried['delivery']===$allocated['delivery'],'pilot withdrawal preserves a bound customer attempt and exact grant bytes');
+    $deliveryIdentity=['action_id'=>$deliveryPrepared['action_id'],'fingerprint'=>$allocated['terminal']['fingerprint'],'delivery_id'=>$deliveryPoll['delivery_id']];
+    dx_check($system('terminal_start',$deliveryIdentity+['approved'=>false])['state']==='running','bound customer attempt starts after pilot withdrawal with original current authority');
+    $deliveryProgress=array_diff_key($deliveryIdentity,['delivery_id'=>true])+['state'=>'completed','sequence'=>1,'input_sequence'=>0,
+        'exit_code'=>0,'stdout'=>'synthetic allocated customer result','stderr'=>'','duration_ms'=>1,'truncated'=>false];
+    dx_check($system('terminal_progress',$deliveryIdentity+['progress'=>$deliveryProgress])['state']==='completed','allocated customer result settles the same action');
+    $system('terminal_stop',$deliveryIdentity);
+}finally{unset($GLOBALS['CONFIG']['endpoint_terminal_delivery']);}

@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <!--
-    Assertion harness for the agent's pure/testable seams (no service, no network,
+    Assertion harness for the agent's pure/testable seams (no service, synthetic loopback HTTP only,
     no writes to C:\ProgramData). Build with dotnet build, then run the built
     EightWestAgent.Tests.exe from bin/Release/net48. Exit code 0 = all passed.
   -->
@@ -15,6 +15,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\EightWestAgent\EightWestAgent.csproj" />
+    <Reference Include="System.Web.Extensions" />
   </ItemGroup>
 
   <ItemGroup>
