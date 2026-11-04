@@ -204,7 +204,7 @@ foreach(['schema_version'=>1,'version'=>6,'ticket_id'=>'88','replayed'=>1,'reque
 $statusRequest=westy_continuation_request($cw);
 $status=['schema_version'=>2,'ok'=>true]+array_intersect_key($statusRequest,array_flip(['action','event_key','workflow_key','tenant_slug','customer_id','alert_key']))
     +['ticket_id'=>88,'ticket_url'=>'https://safeharbor.8westit.com/ticket.php?id=88','version'=>5,'state'=>'working','receipt_id'=>null,'replayed'=>false,
-        'binding'=>['client_id'=>91,'status'=>'active'],'ticket'=>['client_id'=>91,'status'=>'In Progress','assignee_id'=>null,'merged_into_id'=>null,'resolved_at'=>null],
+        'binding'=>['client_id'=>91,'status'=>'active'],'ticket'=>['client_id'=>91,'status'=>'in_progress','assignee_id'=>null,'merged_into_id'=>null,'resolved_at'=>null],
         'pending_grant'=>null,'accepted_continuation'=>['grant_key'=>$request['grant_key'],'continuation_key'=>$request['continuation_key'],
             'event_key'=>$request['event_key'],'version'=>5,'accepted_at'=>$resume['accepted_at'],'request_sha256'=>$resume['request_sha256'],'original_receipt'=>$resume]];
 $intent=['body'=>$body,'workflow'=>$cw,'remote_client_id'=>91];
@@ -224,8 +224,12 @@ foreach(['working','needs_human','human_owned','resolved'] as $state){
     wf_check(westy_continuation_status_valid($statusRequest,$later,88),'original receipt survives later state '.$state);
     wf_check(westy_continuation_owned($intent,$later)===($state==='working'),'historical acceptance cannot override current '.$state);
 }
-foreach(['merged_into_id'=>9,'resolved_at'=>'2026-11-03T18:01:00Z','assignee_id'=>7,'status'=>'Closed'] as $key=>$value){
+foreach(['merged_into_id'=>9,'resolved_at'=>'2026-11-03T18:01:00Z','assignee_id'=>7,'status'=>'resolved'] as $key=>$value){
     $bad=$status;$bad['ticket'][$key]=$value;wf_check(!westy_continuation_owned($intent,$bad),'current ticket '.$key.' prevents authority');
+}
+foreach(['open','waiting','resolved','In Progress','Open','Waiting','Resolved','closed','Closed'] as $ticketStatus){
+    $bad=$status;$bad['ticket']['status']=$ticketStatus;
+    wf_check(!westy_continuation_owned($intent,$bad),'only canonical in_progress grants current ownership, not '.$ticketStatus);
 }
 foreach(['original_receipt'=>null,'request_sha256'=>str_repeat('1',64),'grant_key'=>westy_workflow_uuid(),'version'=>6] as $key=>$value){
     $bad=$status;$bad['accepted_continuation'][$key]=$value;wf_check(!westy_continuation_status_valid($statusRequest,$bad,88),'accepted association mismatch refused: '.$key);
@@ -235,7 +239,7 @@ wf_check(westy_continuation_json($raw)===$status,'strict nested status JSON roun
 foreach([substr($raw,0,-1).',"ok":true}',str_replace('"client_id":91','"client_id":91,"client_id":91',$raw),
     substr($raw,0,-1).',"\\u006fk":true}'] as $bad)wf_check(westy_continuation_json($bad)===null,'duplicate or escaped duplicate JSON keys refused');
 $grantStatus=$status;$grantStatus['state']='needs_human';$grantStatus['version']=4;$grantStatus['accepted_continuation']=null;
-$grantStatus['ticket']['status']='Open';$grantStatus['ticket']['assignee_id']=7;$grantStatus['pending_grant']=$grant;
+$grantStatus['ticket']['status']='open';$grantStatus['ticket']['assignee_id']=7;$grantStatus['pending_grant']=$grant;
 wf_check(westy_continuation_status_valid($statusRequest,$grantStatus,88),'exact current assignee grant discoverable');
 $grantStatus['ticket']['assignee_id']=8;
 wf_check(!westy_continuation_status_valid($statusRequest,$grantStatus,88),'stale assignee grant cannot be discovered');

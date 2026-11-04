@@ -143,7 +143,7 @@ function westy_continuation_accepted(array $intent,array $status): ?array
 function westy_continuation_owned(array $intent,array $status): bool
 {
     return westy_continuation_accepted($intent,$status)!==null&&$status['state']==='working'
-        &&$status['ticket']['status']==='In Progress'&&$status['ticket']['assignee_id']===null
+        &&$status['ticket']['status']==='in_progress'&&$status['ticket']['assignee_id']===null
         &&$status['ticket']['merged_into_id']===null&&$status['ticket']['resolved_at']===null
         &&$status['binding']['client_id']===$intent['remote_client_id'];
 }
@@ -327,7 +327,8 @@ function westy_continuation_prepare(PDO $pdo,string $workflow,array $status): ar
         if(!$w||$w['remote_state']!=='needs_human'||$w['pending_payload']!==null||(int)$w['attempts']>=10
             ||$status['state']!=='needs_human'||$status['pending_grant']===null
             ||$status['ticket']['merged_into_id']!==null||$status['ticket']['resolved_at']!==null
-            ||in_array($status['ticket']['status'],['Resolved','Closed'],true))throw new RuntimeException('continuation_not_granted');
+            // Safeharbor serializes canonical ticket values, not rendered labels.
+            ||!in_array($status['ticket']['status'],['open','in_progress','waiting'],true))throw new RuntimeException('continuation_not_granted');
         foreach(westy_continuation_records($pdo,$workflow,'intent') as $prior){
             if($prior['grant']['grant_key']!==$status['pending_grant']['grant_key'])continue;
             if((int)$prior['workflow']['session_id']!==(int)$w['session_id'])throw new RuntimeException('continuation_pointer_changed');

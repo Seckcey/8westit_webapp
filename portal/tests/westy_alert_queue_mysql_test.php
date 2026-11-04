@@ -612,7 +612,7 @@ $makeReceiver=static function(array $w,array &$server)use($p):Closure{
         $request=westy_continuation_json($body);$server['bodies'][]=$body;
         if(($request['schema_version']??null)===1){
             check($request['action']==='escalate'&&$request['expected_version']===$server['version'],'stopped continuation uses exact-version existing v1 escalation');
-            $server['escalate_calls']++;$server['version']++;$server['state']='needs_human';
+            $server['escalate_calls']++;$server['version']++;$server['state']='needs_human';$server['assignee_id']=$request['assignee_id'];
             return ['ok'=>true]+array_intersect_key($request,array_flip(['event_key','tenant_slug','customer_id','alert_key','workflow_key','action']))
                 +['receipt_id'=>$request['event_key'],'version'=>$server['version'],'state'=>'needs_human','ticket_id'=>(int)$w['ticket_id'],'ticket_url'=>$w['ticket_url']];
         }
@@ -643,8 +643,8 @@ $makeReceiver=static function(array $w,array &$server)use($p):Closure{
         if(isset($server['on_status'])){$hook=$server['on_status'];unset($server['on_status']);$hook();}
         return ['schema_version'=>2,'ok'=>true]+array_intersect_key($request,array_flip(['action','event_key','workflow_key','tenant_slug','customer_id','alert_key']))
             +['ticket_id'=>(int)$w['ticket_id'],'ticket_url'=>$w['ticket_url'],'version'=>$server['version'],'state'=>$server['state'],'receipt_id'=>null,'replayed'=>false,
-                'binding'=>['client_id'=>41,'status'=>'active'],'ticket'=>['client_id'=>41,'status'=>$server['state']==='working'?'In Progress':'Open',
-                    'assignee_id'=>$server['state']==='working'?null:7,'merged_into_id'=>null,'resolved_at'=>null],
+                'binding'=>['client_id'=>41,'status'=>'active'],'ticket'=>['client_id'=>41,'status'=>$server['state']==='working'?'in_progress':'open',
+                    'assignee_id'=>$server['state']==='working'?null:($server['assignee_id']??7),'merged_into_id'=>null,'resolved_at'=>null],
                 'pending_grant'=>$server['state']==='needs_human'&&$server['grant']!==null
                     &&($server['accepted']===null||$server['grant']['grant_key']!==$server['accepted']['grant_key'])?$server['grant']:null,
                 'accepted_continuation'=>$server['accepted']];
@@ -656,6 +656,54 @@ $intentRows=static function(array $intent)use($p):array{
 };
 $server=[];$continuationLock=diag_lock($p,'queue');check($continuationLock!==null,'handback suite holds the actual queue mutex');
 try{
+    // Match Safeharbor's committed return eligibility and canonical wire values.
+    foreach(['open','in_progress','waiting','resolved','Open','In Progress','Waiting','Resolved','closed','Closed'] as $ticketStatus){
+        $w=$makeContinuation();$before=$oldRows($w);$receiver=$makeReceiver($w,$server);
+        $status=westy_continuation_status($w,$receiver);$status['ticket']['status']=$ticketStatus;
+        $eligible=in_array($ticketStatus,['open','in_progress','waiting'],true);
+        $refused=denied(static fn()=>westy_continuation_prepare($p,$w['id'],$status));
+        check($refused===!$eligible&&count(westy_continuation_records($p,$w['id'],'intent'))===($eligible?1:0),
+            'handback preparation follows canonical Safeharbor ticket status '.$ticketStatus);
+        check($server['resume_calls']===0&&$oldRows($w)===$before,'preparing or refusing '.$ticketStatus.' changes no old session or execution');
+    }
+
+    // Persist the actual accepted response and a historical stop, as at rollout.
+    // The normal minute path may hand back this SAME case; it cannot revive it.
+    $w=$makeContinuation(true);$before=$oldRows($w);$receiver=$makeReceiver($w,$server);
+    $GLOBALS['CONFIG']['westy_workflow']['escalation_assignees']['8west']=1;
+    $intent=westy_continuation_prepare($p,$w['id'],westy_continuation_status($w,$receiver));
+    $receipt=$receiver($intent['body']);
+    $accepted=westy_continuation_save($p,$intent,'accepted',$receipt);
+    $stopped=westy_continuation_save($p,$intent,'stopped',['reason'=>'ownership_changed','stopped_at'=>gmdate('Y-m-d\TH:i:s\Z')]);
+    $savedArchive=$intentRows($intent);$GLOBALS['queue_handoff_receiver']=$receiver;
+    check(westy_continuation_tick($p)===false&&$server['state']==='needs_human'&&$server['version']===4
+        &&$server['escalate_calls']===1&&$server['resume_calls']===1,
+        'normal minute discovery returns an already accepted and stopped canonical in_progress case to human review');
+    $outbox=westy_continuation_record($p,$w['id'],$intent['continuation_key'],'escalation');
+    $escalation=json_decode($outbox['body'],true);
+    check($escalation['workflow_key']===$w['id']&&$escalation['alert_key']==='alert:'.$w['alert_id']
+        &&$escalation['expected_version']===3&&$escalation['assignee_id']===1&&$server['assignee_id']===1
+        &&westy_continuation_record($p,$w['id'],$intent['continuation_key'],'escalated')['ticket_id']===(int)$w['ticket_id'],
+        'stopped recovery freezes one truthful same-case escalation at the current accepted ownership version');
+    check(array_slice($intentRows($intent),0,count($savedArchive))===$savedArchive
+        &&westy_continuation_record($p,$w['id'],$intent['continuation_key'],'stopped')===$stopped
+        &&westy_continuation_record($p,$w['id'],$intent['continuation_key'],'accepted')===$accepted
+        &&westy_continuation_record($p,$w['id'],$intent['continuation_key'],'activated')===null,
+        'stopped recovery appends outcomes without rewriting intent, consumed receipt, stop reason or history');
+    $current=westy_workflow_for_session($p,(int)$w['session_id']);
+    check($current['session_id']===$w['session_id']&&$current['ticket_id']===$w['ticket_id']&&$current['remote_state']==='needs_human'
+        &&(int)$p->query('SELECT COUNT(*) FROM westy_diag_sessions')->fetchColumn()===1
+        &&(int)$p->query('SELECT COUNT(*) FROM westy_alert_queues')->fetchColumn()===1
+        &&(int)$p->query('SELECT COUNT(*) FROM jobs')->fetchColumn()===3
+        &&(int)$p->query('SELECT COUNT(*) FROM automation_runs')->fetchColumn()===0&&$oldRows($w)===$before,
+        'stopped recovery preserves the original binding and all old rows without new session, queue, job or run');
+    $recoveredArchive=$intentRows($intent);
+    check(westy_continuation_tick($p)===false&&$server['resume_calls']===1&&$server['escalate_calls']===1
+        &&$intentRows($intent)===$recoveredArchive&&$oldRows($w)===$before,
+        'later minute discovery does not resend a consumed grant or completed stopped escalation');
+    unset($GLOBALS['queue_handoff_receiver']);
+    $GLOBALS['CONFIG']['westy_workflow']['escalation_assignees']['8west']=7;
+
     $w=$makeContinuation(true);$before=$oldRows($w);$receiver=$makeReceiver($w,$server);
     $oldIntent=westy_continuation_prepare($p,$w['id'],westy_continuation_status($w,$receiver));
     $server['grant']=array_replace($server['grant'],['grant_key'=>westy_workflow_uuid()]);
@@ -934,7 +982,7 @@ try{
         $request=json_decode($raw,true);$visited[]=$request['workflow_key'];
         return ['schema_version'=>2,'ok'=>true]+array_intersect_key($request,array_flip(['action','event_key','workflow_key','tenant_slug','customer_id','alert_key']))
             +['ticket_id'=>10,'ticket_url'=>'https://safeharbor.8westit.com/ticket.php?id=10','version'=>2,'state'=>'needs_human','receipt_id'=>null,'replayed'=>false,
-                'binding'=>['client_id'=>41,'status'=>'active'],'ticket'=>['client_id'=>41,'status'=>'Open','assignee_id'=>7,'merged_into_id'=>null,'resolved_at'=>null],
+                'binding'=>['client_id'=>41,'status'=>'active'],'ticket'=>['client_id'=>41,'status'=>'open','assignee_id'=>7,'merged_into_id'=>null,'resolved_at'=>null],
                 'pending_grant'=>null,'accepted_continuation'=>null];
     };
     check(!westy_continuation_tick($p)&&!westy_continuation_tick($p)&&count(array_unique($visited))===6,
