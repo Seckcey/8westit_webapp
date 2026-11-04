@@ -49,7 +49,7 @@ CREATE TABLE westy_hardware_issues (
  CONSTRAINT ck_whi_revision CHECK(decision_revision>0),
  CONSTRAINT ck_whi_constraint CHECK(constraint_code IN ('storage_capacity','memory_capacity','hardware_failure','unsupported_hardware')),
  CONSTRAINT ck_whi_choice CHECK(decision_code IN ('component_upgrade','replace_computer')),
- CONSTRAINT ck_whi_basis CHECK(decision_basis IN ('owner_preserve_data','technician_assessment','predictive_failure','native_x64_requirement')),
+ CONSTRAINT ck_whi_basis CHECK(decision_basis IN ('owner_preserve_data','technician_assessment','predictive_failure','native_x64_requirement','post_repair_capacity')),
  CONSTRAINT fk_whi_tenant FOREIGN KEY(tenant_id) REFERENCES tenants(id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 CREATE TABLE westy_hardware_findings (

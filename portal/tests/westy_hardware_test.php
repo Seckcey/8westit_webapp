@@ -93,6 +93,7 @@ tenant_scope(1,static function()use($pdo,$workflow,$source,$sender,$mysql,$schem
     $f=mp_hw_deliver($pdo,$f['finding_key'],$sender);$payload=json_decode($f['pending_payload'],true);
     hw_check($f['delivery_state']==='accepted'&&$payload['expected_version']===7,'fresh original-ticket version committed before delivery');
     hw_check(str_contains($payload['summary'],'GB free of')&&!str_contains($payload['summary'],'total_bytes'),'ticket/client summary explains measured capacity without internal JSON field names');
+    hw_check(!str_contains($payload['summary'],'11512')&&(int)$f['source_job_id']===11512&&json_decode($f['evidence_json'],true)['measurement']['source_job_id']===11512,'client summary omits internal job identifiers while structured source evidence retains them');
     hw_check(mp_hw_receipt_valid($payload,json_decode($f['receipt_json'],true),3096),'exact immutable acceptance validated');
     hw_check($pdo->query('SELECT remote_state FROM westy_alert_workflows')->fetchColumn()==='human_owned'&&(int)$f['status_pending']===0,'fresh hardware status updates current ownership after normal acceptance');
     $r=['schema_version'=>1,'tenant_slug'=>'8west','customer_id'=>$payload['customer_id'],'workflow_key'=>$workflow,'alert_key'=>'alert:3176','ticket_id'=>3096,'device_id'=>23,'device_binding_key'=>$payload['device_binding_key'],'finding_key'=>$f['finding_key'],'issue_key'=>$f['issue_key'],'decision_revision'=>1,'request_key'=>str_repeat('a',32)];
@@ -192,6 +193,8 @@ tenant_scope(1,static function()use($pdo,$workflow,$source,$sender,$mysql,$schem
     hw_check(mp_cleanup_stopped($pdo,23)&&mp_cleanup_payload_stopped($pdo,23,$cleanup['body']),'Stop prevents known component cleanup at delivery boundary');
     hw_check(mp_cleanup_payload_stopped($pdo,23,str_replace("\n","\r\n",$canonicalCleanup))&&mp_cleanup_payload_stopped($pdo,23,str_replace("\n","\r",$canonicalCleanup)),'normal UI CRLF and lone-CR known cleanup remain stopped');
     hw_check(mp_cleanup_payload_stopped($pdo,23,$historicalWire),'historical LF catalog body also recognizes unchanged UI CRLF wire bytes');
+    hw_check(mp_cleanup_script_hash_stopped($pdo,23,hash('sha256',str_replace("\n","\r\n",$canonicalCleanup)))&&mp_cleanup_script_hash_stopped($pdo,23,hash('sha256',$historicalWire)),'native original-command identity recognizes current and historical CRLF cleanup without parsing transport JSON');
+    hw_check(!mp_cleanup_script_hash_stopped($pdo,23,hash('sha256','Get-Date')),'native Stop leaves unrelated command identities allowed');
     hw_check(mp_cleanup_catalog_stopped($pdo,23,['catalog_key'=>'maint_clear_temp']),'future ticket or automation uses same durable device Stop');
     hw_check(!mp_cleanup_payload_stopped($pdo,23,'Get-Date')&&!mp_cleanup_catalog_stopped($pdo,23,['catalog_key'=>'fix_restart_spooler']),'unrelated authorized diagnostics and repairs remain allowed');
     hw_check(!mp_cleanup_stopped($pdo,24),'Stop does not cross tenant boundary');
@@ -246,6 +249,51 @@ tenant_scope(1,static function()use($pdo,$workflow,$source,$sender,$mysql,$schem
     hw_refuse(fn()=>mp_hw_record($pdo,$workflow,11517,'unsupported_hardware','replace_computer','native_x64_requirement','Unused automatic reason.',0),'an explicit update hold removes the automatic selected-workload conclusion');
     $pdo->exec('UPDATE agents SET update_held=0,target_version=NULL WHERE id=23');
     hw_refuse(fn()=>mp_hw_record($pdo,$workflow,11517,'unsupported_hardware','replace_computer','native_x64_requirement','Unused automatic reason.',0),'cleared selected requirement is rechecked even after a prior automatic issue');
+    // The controller creates a capacity issue itself from completed checks and a permitted bounded repair.
+    foreach(['rule_key VARCHAR(80)','compare_op VARCHAR(8)','threshold DOUBLE','status VARCHAR(20)'] as $column)$pdo->exec('ALTER TABLE alerts ADD '.$column);
+    foreach(['session_id INTEGER','owner_kind VARCHAR(24)','approval_fingerprint VARCHAR(64)'] as $column)$pdo->exec('ALTER TABLE repair_executions ADD '.$column);
+    $pdo->exec('CREATE TABLE automation_runs(id INTEGER PRIMARY KEY,agent_id INTEGER,alert_id INTEGER,job_id INTEGER);
+        CREATE TABLE automation_run_outcomes(automation_run_id INTEGER PRIMARY KEY,outcome_state VARCHAR(24),reason_code VARCHAR(32),approval_fingerprint VARCHAR(64),trigger_rule_key VARCHAR(80));
+        CREATE TABLE westy_repair_attempts(workflow_id VARCHAR(36),tenant_id INTEGER,automation_run_id INTEGER);
+        CREATE TABLE alert_state(agent_id INTEGER,rule_key VARCHAR(80),last_val DOUBLE,breach_level VARCHAR(20),last_eval_at DATETIME);
+        CREATE TABLE repair_observations(generation INTEGER,observed_at DATETIME,healthy INTEGER);');
+    $capacityWorkflow='88888888-8888-4888-8888-888888888888';$approval=str_repeat('c',64);$now=time();
+    $pdo->exec("INSERT INTO alerts VALUES(3177,23,'disk_pct:C:','gt',85,'open');INSERT INTO westy_diag_sessions VALUES(34,1,23,'$capacityWorkflow');
+        INSERT INTO westy_alert_workflows SELECT '$capacityWorkflow',tenant_id,agent_id,3177,34,tenant_slug,customer_id,ticket_id,ticket_url,remote_version,remote_state,NULL,updated_at FROM westy_alert_workflows WHERE id='$workflow';
+        INSERT INTO westy_diag_probes VALUES(5,34,11518,'auto',1);
+        INSERT INTO automation_runs VALUES(1,23,3177,11519);INSERT INTO automation_run_outcomes VALUES(1,'not_healed','alert_still_open','$approval','disk_pct:C:');
+        INSERT INTO westy_repair_attempts VALUES('$capacityWorkflow',1,1);");
+    $jobInsert=$pdo->prepare('INSERT INTO jobs VALUES(?,?,?,?,?,?,?,?)');
+    $jobInsert->execute([11518,23,'done',0,gmdate('Y-m-d H:i:s',$now-1300),$source,'{"DeviceID":"C:","Size":100000000000,"FreeSpace":1000000000}','powershell']);
+    $temp='';foreach(mp_builtin_script_catalog() as $entry)if($entry['key']==='maint_clear_temp')$temp=$entry['body'];
+    $jobInsert->execute([11519,23,'done',0,gmdate('Y-m-d H:i:s',$now-1100),$temp,'Synthetic successful Windows Temp-only repair result.','powershell']);
+    $q=$pdo->prepare('INSERT INTO repair_executions(generation,tenant_id,agent_id,client_id,customer_id,job_id,script_sha256,delivered_at,refused_at,session_id,owner_kind,approval_fingerprint) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)');
+    $q->execute([5,1,23,4,'11111111-1111-4111-8111-111111111111',11518,hash('sha256',$source),gmdate('Y-m-d H:i:s',$now-1350),null,34,'westy',null]);
+    $q->execute([6,1,23,4,'11111111-1111-4111-8111-111111111111',11519,hash('sha256',$temp),gmdate('Y-m-d H:i:s',$now-1150),null,34,'automation',$approval]);
+    $q=$pdo->prepare("INSERT INTO alert_state VALUES(23,'disk_pct:C:',93,'critical',?)");$q->execute([gmdate('Y-m-d H:i:s',$now-5)]);
+    $q=$pdo->prepare('INSERT INTO repair_observations VALUES(6,?,0)');$q->execute([gmdate('Y-m-d H:i:s',$now-75)]);
+    hw_check(!mp_hw_session_conclusion($pdo,['id'=>34]),'one pressure sample after cleanup cannot create an automatic capacity issue');
+    $q->execute([gmdate('Y-m-d H:i:s',$now-5)]);
+    $pdo->exec("UPDATE automation_run_outcomes SET outcome_state='no_fresh_evidence'");
+    hw_check(!mp_hw_session_conclusion($pdo,['id'=>34]),'missing repair verification is not proof of persistent capacity pressure');
+    $pdo->exec("UPDATE automation_run_outcomes SET outcome_state='not_healed';UPDATE repair_executions SET approval_fingerprint=NULL WHERE generation=6");
+    hw_check(!mp_hw_session_conclusion($pdo,['id'=>34]),'capacity recommendation requires the actual permitted repair approval identity');
+    $pdo->exec("UPDATE repair_executions SET approval_fingerprint='$approval' WHERE generation=6;UPDATE jobs SET status='error' WHERE id=11519");
+    hw_check(!mp_hw_session_conclusion($pdo,['id'=>34]),'failed cleanup cannot establish exhausted repair or an automatic capacity recommendation');
+    $pdo->exec("UPDATE jobs SET status='done' WHERE id=11519;UPDATE alerts SET rule_key='disk_pct:E:' WHERE id=3177");
+    hw_check(!mp_hw_session_conclusion($pdo,['id'=>34]),'system-drive cleanup cannot support a different-volume capacity conclusion');
+    $pdo->exec("UPDATE alerts SET rule_key='disk_pct:C:' WHERE id=3177;UPDATE repair_observations SET healthy=1");
+    hw_check(!mp_hw_session_conclusion($pdo,['id'=>34]),'intervening healthy monitoring prevents a sustained pressure conclusion');
+    $pdo->exec('UPDATE repair_observations SET healthy=0');
+    $stamp=$pdo->query('SELECT last_eval_at FROM alert_state')->fetchColumn();$pdo->exec("UPDATE alert_state SET last_eval_at='2020-01-01 00:00:00'");
+    hw_check(!mp_hw_session_conclusion($pdo,['id'=>34]),'stale capacity monitoring cannot establish a current hardware recommendation');
+    $pdo->prepare('UPDATE alert_state SET last_eval_at=?')->execute([$stamp]);
+    hw_check(mp_hw_session_conclusion($pdo,['id'=>34]),'normal diagnostic conclusion creates an automatic capacity issue from checks and permitted repair results');
+    $auto=$pdo->query("SELECT * FROM westy_hardware_findings WHERE workflow_id='$capacityWorkflow'")->fetch();$proof=json_decode($auto['evidence_json'],true);$notice=json_decode($auto['pending_payload'],true);
+    hw_check($proof['decided_by']===null&&$proof['decision_basis']==='post_repair_capacity'&&$proof['measurement']['capacity_followup']['execution_generation']===6,'automatic capacity finding binds immutable repair, approval, threshold and monitoring evidence without a manual classification');
+    hw_check(str_contains($notice['summary'],'other software/storage options')&&!str_contains($notice['summary'],'predictive')&&str_contains($notice['upgrade_options'],'verify the drive interface'),'capacity guidance states bounded evidence and conditional practical upgrade choices');
+    $count=(int)$pdo->query('SELECT COUNT(*) FROM westy_hardware_findings')->fetchColumn();mp_hw_session_conclusion($pdo,['id'=>34]);
+    hw_check((int)$pdo->query('SELECT COUNT(*) FROM westy_hardware_findings')->fetchColumn()===$count,'repeated automatic capacity conclusion preserves stable finding and notice identity');
     if($mysql){
         // Exercise the actual new HTTP endpoint, including its read-only SQL and signed headers.
         $config=$GLOBALS['CONFIG'];$config['force_https']=false;

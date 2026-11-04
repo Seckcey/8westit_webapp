@@ -36,6 +36,22 @@ function mp_cleanup_payload_stopped(PDO $pdo,int $agentId,string $payload): bool
         [tenant_require(),"\r\n","\n","\r","\n",$normalized])->fetchColumn()!==false;
 }
 
+/** Native tasks retain the original command digest separately from their opaque wire JSON. */
+function mp_cleanup_script_hash_stopped(PDO $pdo,int $agentId,string $sha): bool
+{
+    if(preg_match('/^[a-f0-9]{64}$/D',$sha)!==1||!mp_cleanup_stopped($pdo,$agentId))return false;
+    require_once __DIR__.'/script_catalog.php';
+    $matches=static function(string $body)use($sha):bool{
+        $lf=str_replace(["\r\n","\r"],"\n",$body);
+        foreach([$body,$lf,str_replace("\n","\r\n",$lf),str_replace("\n","\r",$lf)] as $wire)if(hash_equals(hash('sha256',$wire),$sha))return true;
+        return false;
+    };
+    foreach(mp_builtin_script_catalog() as $script)if(in_array($script['key'],MP_CLEANUP_CATALOG_KEYS,true)&&$matches($script['body']))return true;
+    $q=tenant_query($pdo,"SELECT body FROM scripts WHERE tenant_id=? AND catalog_key IN ('maint_clear_temp','maint_empty_recycle_bin','maint_reset_wu_cache','maint_component_cleanup','maint_clear_browser_caches','maint_milepost_disposable_staging_cleanup')",[tenant_require()]);
+    while($body=$q->fetchColumn())if($matches($body))return true;
+    return false;
+}
+
 function mp_cleanup_save_stop(PDO $pdo,int $agentId,int $uid,bool $stopped,int $expected,string $reason,string $authority): void
 {
     require_once __DIR__.'/westy_hardware.php';

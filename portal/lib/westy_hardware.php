@@ -109,14 +109,63 @@ function mp_hw_job(PDO $pdo,array $w,int $jobId): array
         ||$receipt['delivered_at']===null||$receipt['refused_at']!==null||!hash_equals($receipt['script_sha256'],hash('sha256',$j['payload'])))
         throw new RuntimeException('The completed job has no matching immutable device/customer execution receipt.');
     $j['execution_generation']=(int)$receipt['generation'];
+    $j['execution_delivered_at']=$receipt['delivered_at'];
     return $j;
+}
+
+/** Existing approved repair + measured capacity + sustained fresh breach, never model prose alone. */
+function mp_hw_capacity_after_repair(PDO $pdo,array $w,array $measurement): ?array
+{
+    $capacity=null;foreach($measurement['facts'] as $fact)if(($fact['drive']??null)==='C:')$capacity=$fact;
+    if(!$capacity)return null;
+    try{
+        $r=tenant_query($pdo,"SELECT r.automation_run_id,ar.job_id,j.status AS repair_status,j.exit_code AS repair_exit_code,o.outcome_state,o.reason_code,o.approval_fingerprint,
+            a.rule_key,a.compare_op,a.threshold,a.status AS alert_status,st.last_val,st.breach_level,st.last_eval_at,
+            ex.session_id,ex.owner_kind,ex.approval_fingerprint AS execution_approval
+            FROM westy_repair_attempts r JOIN automation_runs ar ON ar.id=r.automation_run_id AND ar.agent_id=? AND ar.alert_id=?
+            JOIN jobs j ON j.id=ar.job_id AND j.agent_id=ar.agent_id
+            JOIN automation_run_outcomes o ON o.automation_run_id=ar.id
+            JOIN repair_executions ex ON ex.job_id=ar.job_id AND ex.tenant_id=?
+            JOIN alerts a ON a.id=ar.alert_id AND a.agent_id=ar.agent_id AND a.rule_key=o.trigger_rule_key
+            JOIN alert_state st ON st.agent_id=a.agent_id AND st.rule_key=a.rule_key
+            WHERE r.tenant_id=? AND r.workflow_id=?",[$w['agent_id'],$w['alert_id'],tenant_require(),tenant_require(),$w['id']])->fetch(PDO::FETCH_ASSOC);
+    }catch(PDOException $e){
+        if(str_contains($e->getMessage(),'no such table')||$e->getCode()==='42S02')return null;throw $e;
+    }
+    if(!$r||$r['repair_status']!=='done'||$r['repair_exit_code']===null||(int)$r['repair_exit_code']!==0||$r['outcome_state']!=='not_healed'||!in_array($r['reason_code'],['alert_still_open','verification_timeout'],true)
+        ||!in_array($r['rule_key'],['disk_pct:C:','disk_free_gb:C:'],true)||!in_array($r['alert_status'],['open','acked'],true)
+        ||$r['owner_kind']!=='automation'||(int)$r['session_id']!==(int)$w['session_id']||!mp_hw_hash($r['approval_fingerprint'])
+        ||$r['execution_approval']!==$r['approval_fingerprint']||!is_numeric($r['threshold'])||!is_numeric($r['last_val']))return null;
+    $value=(float)$r['last_val'];$threshold=(float)$r['threshold'];
+    if(!is_finite($value)||!is_finite($threshold)||$value<0||$threshold<0||$r['breach_level']==='none')return null;
+    $breached=match($r['compare_op']){'gt'=>$value>$threshold,'gte'=>$value>=$threshold,'lt'=>$value<$threshold,'lte'=>$value<=$threshold,default=>false};
+    if(!$breached||($r['rule_key']==='disk_pct:C:'&&($value>100||$threshold>100||!in_array($r['compare_op'],['gt','gte'],true)))
+        ||($r['rule_key']==='disk_free_gb:C:'&&!in_array($r['compare_op'],['lt','lte'],true)))return null;
+    $repair=mp_hw_job($pdo,$w,(int)$r['job_id']);
+    require_once __DIR__.'/script_catalog.php';$known=null;foreach(mp_builtin_script_catalog() as $entry)if($entry['key']==='maint_clear_temp')$known=$entry['body'];
+    if($known===null||str_replace(["\r\n","\r"],"\n",$repair['payload'])!==str_replace(["\r\n","\r"],"\n",$known))return null;
+    $finished=strtotime($repair['finished_at'].' UTC');$sample=strtotime($r['last_eval_at'].' UTC');$checked=mp_hw_stamp($measurement['measured_at']);$now=time();
+    $delivered=strtotime($repair['execution_delivered_at'].' UTC');
+    if($finished===false||$sample===false||$delivered===false||$finished<$delivered||$checked===null||$sample<=$finished||$sample>$now||$now-$sample>120||$checked>$sample||$sample-$checked>86400)return null;
+    $q=$pdo->prepare('SELECT observed_at,healthy FROM repair_observations WHERE generation=? AND observed_at>? AND observed_at>=? AND observed_at<=? ORDER BY observed_at');
+    $q->execute([$repair['execution_generation'],$repair['finished_at'],gmdate('Y-m-d H:i:s',$sample-120),$r['last_eval_at']]);$samples=$q->fetchAll(PDO::FETCH_ASSOC);
+    if(count($samples)<2||$samples[count($samples)-1]['observed_at']!==$r['last_eval_at']
+        ||count(array_filter($samples,static fn($s)=>(int)$s['healthy']!==0))>0
+        ||strtotime($samples[count($samples)-1]['observed_at'].' UTC')-strtotime($samples[0]['observed_at'].' UTC')<60)return null;
+    return ['basis'=>'bounded_cleanup_did_not_restore_original_capacity_target','repair_job_id'=>(int)$r['job_id'],
+        'execution_generation'=>$repair['execution_generation'],'repair_script_sha256'=>hash('sha256',$repair['payload']),
+        'repair_output_sha256'=>hash('sha256',$repair['output']),'repair_finished_at'=>$repair['finished_at'],
+        'approval_fingerprint'=>$r['approval_fingerprint'],'automation_run_id'=>(int)$r['automation_run_id'],
+        'rule_key'=>$r['rule_key'],'compare_op'=>$r['compare_op'],'threshold'=>$threshold,'post_repair_value'=>$value,
+        'post_repair_measured_at'=>$r['last_eval_at'],'observations'=>$samples,
+        'scope'=>'Windows Temp only; other remediation, required-data placement and drive compatibility remain unassessed'];
 }
 
 /** Explicit assessments name an existing completed job. Automatic callers cannot invent decisions. */
 function mp_hw_record(PDO $pdo,string $workflow,int $jobId,string $code,string $choice,string $basis,string $reason,int $uid,?callable $sender=null): array
 {
     if(!mp_hw_uuid($workflow)||!in_array($code,MP_HW_CODES,true)||!in_array($choice,['component_upgrade','replace_computer'],true)
-        ||!in_array($basis,['owner_preserve_data','technician_assessment','predictive_failure','native_x64_requirement'],true)||!mp_hw_text($reason,1000)
+        ||!in_array($basis,['owner_preserve_data','technician_assessment','predictive_failure','native_x64_requirement','post_repair_capacity'],true)||!mp_hw_text($reason,1000)
         ||($basis==='owner_preserve_data'&&$code!=='storage_capacity'))throw new InvalidArgumentException('Invalid hardware assessment.');
     $sender??='westy_workflow_send';
     return mp_active_tenant_write($pdo,tenant_require(),static function(PDO $pdo)use($workflow,$jobId,$code,$choice,$basis,$reason,$uid,$sender):array{
@@ -129,7 +178,16 @@ function mp_hw_record(PDO $pdo,string $workflow,int $jobId,string $code,string $
             if(!$probe->fetchColumn()||mp_hw_source_kind($job['payload'])!==$code||!$measurement)throw new RuntimeException('hardware_evidence_unproven');
             if($issue){$choice=$issue['decision_code'];$basis=$issue['decision_basis'];$reason=$issue['decision_reason'];}
             elseif($code!=='hardware_failure'||$basis!=='predictive_failure'){
-                if($code!=='unsupported_hardware'||$basis!=='native_x64_requirement')throw new RuntimeException('hardware_decision_unproven');
+                if(!($code==='unsupported_hardware'&&$basis==='native_x64_requirement')&&$code!=='storage_capacity')throw new RuntimeException('hardware_decision_unproven');
+            }
+            if($code==='storage_capacity'&&(!$issue||$basis==='post_repair_capacity')){
+                $followup=mp_hw_capacity_after_repair($pdo,$w,$measurement);
+                if(!$followup)throw new RuntimeException('hardware_decision_unproven');
+                $basis='post_repair_capacity';$choice='component_upgrade';
+                $unit=$followup['rule_key']==='disk_pct:C:'?'% used':' GB free';
+                $reason='The approved Windows Temp-only cleanup completed successfully. Fresh C: monitoring reports '.number_format($followup['post_repair_value'],1).$unit
+                    .' against the original '.number_format($followup['threshold'],1).$unit.' target. Assess larger storage if required data must remain; other software/storage options and hardware compatibility have not been established.';
+                $measurement['capacity_followup']=$followup;
             }
             if($code==='unsupported_hardware'&&$basis==='native_x64_requirement'){
                 $requirement=mp_hw_native_requirement($a);
@@ -173,11 +231,11 @@ function mp_hw_record(PDO $pdo,string $workflow,int $jobId,string $code,string $
         $lead=match(true){
             $code==='hardware_failure'&&$basis==='predictive_failure'=>'A completed read-only disk diagnostic reports predictive hardware failure. The recommendation is',
             $code==='unsupported_hardware'&&$basis==='native_x64_requirement'=>'The measured processor cannot run the selected 64-bit Milepost release. The recommendation is',
+            $code==='storage_capacity'&&$basis==='post_repair_capacity'=>'Completed capacity checks and the bounded repair support assessing',
             default=>'The recorded owner/technician decision is',
         };
         $summary=$lead
-            .' a hardware upgrade; the original problem remains unresolved. '.$reason.' '.mp_hw_fact_summary($measurement['facts'])
-            .'. Source completed device job '.$jobId.'.';
+            .' a hardware upgrade; the original problem remains unresolved. '.$reason.($basis==='post_repair_capacity'?' Recorded capacity check: ':' ').mp_hw_fact_summary($measurement['facts']);
         $payload=['schema_version'=>3,'action'=>'hardware_outcome','event_key'=>westy_workflow_uuid(),'workflow_key'=>$workflow,
             'tenant_slug'=>$w['tenant_slug'],'customer_id'=>$w['customer_id'],'alert_key'=>'alert:'.(int)$w['alert_id'],
             'occurred_at'=>gmdate('Y-m-d\TH:i:s\Z'),'expected_version'=>(int)$w['remote_version'],
@@ -381,7 +439,7 @@ function mp_hw_session_conclusion(PDO $pdo,array $session): bool
     foreach($q->fetchAll(PDO::FETCH_ASSOC) as $job){
         $code=mp_hw_source_kind($job['payload']);if(!$code)continue;
         $issue=tenant_query($pdo,'SELECT issue_key FROM westy_hardware_issues WHERE tenant_id=? AND workflow_id=? AND constraint_code=?',[tenant_require(),$w['id'],$code])->fetchColumn();
-        if(!$issue&&!in_array($code,['hardware_failure','unsupported_hardware'],true))continue;
+        if(!$issue&&!in_array($code,['hardware_failure','unsupported_hardware','storage_capacity'],true))continue;
         try{mp_hw_record($pdo,$w['id'],(int)$job['id'],$code,'component_upgrade',$code==='unsupported_hardware'?'native_x64_requirement':'predictive_failure','The disk reports predictive failure; retain data and arrange a hardware assessment.',0);$recorded=true;}
         catch(RuntimeException $e){if(!in_array($e->getMessage(),['hardware_evidence_unproven','hardware_decision_unproven'],true))throw $e;}
     }
