@@ -60,7 +60,7 @@ namespace EightWest.Agent.Tests
 
         private static void TerminalDiagnosticProjection()
         {
-            const string secret = "synthetic-private-command-output-path-token";
+            const string fixtureText = "synthetic-private-command-output-path-token";
             var constructor = typeof(EightWest.Endpoint.TerminalDiagnostic).GetConstructors(BindingFlags.Instance | BindingFlags.NonPublic).Single();
             var writer = typeof(RuntimeDiagnostics).Assembly.GetType("EightWest.Agent.EndpointTerminalWorker")
                 .GetMethod("RecordDiagnostic", BindingFlags.Static | BindingFlags.NonPublic);
@@ -68,19 +68,19 @@ namespace EightWest.Agent.Tests
             try
             {
                 RuntimeDiagnostics.DiagnosticSinkForTests = lines.Add;
-                var error = new IOException(secret, new System.ComponentModel.Win32Exception(5, secret));
-                error.Data[secret] = secret; error.HelpLink = "https://invalid.example/" + secret;
+                var error = new IOException(fixtureText, new System.ComponentModel.Win32Exception(5, fixtureText));
+                error.Data[fixtureText] = fixtureText; error.HelpLink = "https://invalid.example/" + fixtureText;
                 var diagnostic = (EightWest.Endpoint.TerminalDiagnostic)constructor.Invoke(new object[] {
-                    secret, (EightWest.Endpoint.TerminalStage)int.MaxValue, (EightWest.Endpoint.TerminalOutcome)int.MaxValue,
+                    fixtureText, (EightWest.Endpoint.TerminalStage)int.MaxValue, (EightWest.Endpoint.TerminalOutcome)int.MaxValue,
                     long.MaxValue, error, true, false, true, false });
                 writer.Invoke(null, new object[] { diagnostic });
                 Assert(lines.Count == 1 && lines[0].StartsWith("phase=terminal_v2 action=unknown stage=unknown outcome=other ")
                     && lines[0].Contains("elapsed_ms=2147483647") && lines[0].Contains("error=io") && lines[0].Contains("win32=5")
                     && lines[0].Contains("start_accepted=1 initial_authority=0 final_saved=1 final_acknowledged=0"),
                     "actual terminal worker logger admits only fixed metadata and bounded numeric values");
-                Assert(lines[0].Length < 500 && !lines[0].Contains(secret) && !lines[0].Contains("https:") && !lines[0].Contains("IOException"),
+                Assert(lines[0].Length < 500 && !lines[0].Contains(fixtureText) && !lines[0].Contains("https:") && !lines[0].Contains("IOException"),
                     "terminal metadata excludes exception text, data, help links, dynamic type names and unsafe action identities");
-                RuntimeDiagnostics.DiagnosticSinkForTests = line => { throw new IOException(secret); };
+                RuntimeDiagnostics.DiagnosticSinkForTests = line => { throw new IOException(fixtureText); };
                 writer.Invoke(null, new object[] { diagnostic }); writer.Invoke(null, new object[] { null });
                 Assert(true, "throwing or absent terminal diagnostic sinks cannot escape the actual worker adapter");
             }

@@ -548,11 +548,11 @@ internal static class Program
     }
     private static async Task DiagnosticInitializationChecks(string root)
     {
-        const string secret = "synthetic-command-path-token-must-not-appear";
-        foreach (var error in new Exception[] { new IOException(secret), new OperationCanceledException(secret),
-            new InvalidOperationException(secret), new System.ComponentModel.Win32Exception(5, secret) })
+        const string fixtureText = "synthetic-command-path-token-must-not-appear";
+        foreach (var error in new Exception[] { new IOException(fixtureText), new OperationCanceledException(fixtureText),
+            new InvalidOperationException(fixtureText), new System.ComponentModel.Win32Exception(5, fixtureText) })
         {
-            var grant = Grant(secret, root); var events = new List<TerminalDiagnostic>(); var starts = 0; var exchanges = 0;
+            var grant = Grant(fixtureText, root); var events = new List<TerminalDiagnostic>(); var starts = 0; var exchanges = 0;
             var trace = new TerminalTrace(grant.action_id, events.Add);
             var execution = new TerminalExecution("unused-synthetic-image", root, trace, (image, home, token) =>
             { starts++; return Task.FromException<CodexExecutionRuntime>(error); });
@@ -566,21 +566,21 @@ internal static class Program
                 && events[1].Stage == TerminalStage.ExecutorInit && events[1].Outcome == TerminalOutcome.Failed
                 && events[1].HResult == error.HResult && !events[1].InitialAuthorityAccepted,
                 "initialization fault records exactly the failed stage and numeric failure");
-            Check(events.All(e => !e.ToLogDetail().Contains(secret) && e.ToLogDetail().Length < 500 && !e.ToLogDetail().Contains("unused-synthetic-image")),
+            Check(events.All(e => !e.ToLogDetail().Contains(fixtureText) && e.ToLogDetail().Length < 500 && !e.ToLogDetail().Contains("unused-synthetic-image")),
                 "initialization diagnostics exclude exception text, command and image path");
         }
-        var attempts = 0; var throwing = new TerminalTrace(Guid.NewGuid().ToString("N"), e => { attempts++; throw new Exception(secret); });
-        throwing.Record(TerminalStage.ExecutorInit, TerminalOutcome.Started); throwing.Failure(new IOException(secret));
+        var attempts = 0; var throwing = new TerminalTrace(Guid.NewGuid().ToString("N"), e => { attempts++; throw new Exception(fixtureText); });
+        throwing.Record(TerminalStage.ExecutorInit, TerminalOutcome.Started); throwing.Failure(new IOException(fixtureText));
         Check(attempts == 2, "a throwing diagnostic callback cannot escape or prevent later diagnostic events");
     }
 
     private static async Task DiagnosticPeerChecks(string executable, string root)
     {
-        const string secret = "synthetic-sensitive-command-and-output";
+        const string fixtureText = "synthetic-sensitive-command-and-output";
         var serializer = new JavaScriptSerializer();
         foreach (var invalidReply in new[] { false, true })
         {
-            var grant = Grant("Write-Output '" + secret + "'", root); var events = new List<TerminalDiagnostic>(); var starts = 0; var stops = 0; var progress = 0;
+            var grant = Grant("Write-Output '" + fixtureText + "'", root); var events = new List<TerminalDiagnostic>(); var starts = 0; var stops = 0; var progress = 0;
             var store = Path.Combine(root, invalidReply ? "diagnostic-invalid-start" : "diagnostic-lost-start");
             using (var peer = new TerminalPeer(executable, store, (operation, data, token) =>
             {
@@ -588,8 +588,8 @@ internal static class Program
                 if (operation == "terminal_start")
                 {
                     starts++; // Simulates the server committing start before the reply is lost.
-                    if (!invalidReply) throw new IOException(secret);
-                    return Task.FromResult(TerminalReply.Parse(new Dictionary<string, object> { ["ok"] = true, ["state"] = secret }, "terminal_start", "user", null, 0));
+                    if (!invalidReply) throw new IOException(fixtureText);
+                    return Task.FromResult(TerminalReply.Parse(new Dictionary<string, object> { ["ok"] = true, ["state"] = fixtureText }, "terminal_start", "user", null, 0));
                 }
                 if (operation == "terminal_stop") { stops++; return Task.FromResult(new TerminalReply { State = "unknown" }); }
                 progress++; throw new Exception("unexpected progress after unaccepted start");
@@ -605,13 +605,13 @@ internal static class Program
                 Check(await peer.RunOnce(null, null, CancellationToken.None) == "cancelled" && starts == 1 && stops == 2 && progress == 0
                     && receipt.SequenceEqual(File.ReadAllBytes(Path.Combine(store, "Receipts", grant.action_id + ".receipt"))),
                     "another poll preserves the immutable claim and cannot replay the unacknowledged start");
-                Check(events.All(e => !e.ToLogDetail().Contains(secret) && !e.ToLogDetail().Contains(store) && e.ToLogDetail().Length < 500),
+                Check(events.All(e => !e.ToLogDetail().Contains(fixtureText) && !e.ToLogDetail().Contains(store) && e.ToLogDetail().Length < 500),
                     "start errors exclude raw reply, exception, command and storage path");
             }
         }
         foreach (var failSave in new[] { false, true })
         {
-            var grant = Grant("Write-Output '" + secret + "'", root); var store = Path.Combine(root, failSave ? "diagnostic-save-failure" : "diagnostic-callback-failure");
+            var grant = Grant("Write-Output '" + fixtureText + "'", root); var store = Path.Combine(root, failSave ? "diagnostic-save-failure" : "diagnostic-callback-failure");
             var events = new List<TerminalDiagnostic>(); var starts = 0; var callbacks = 0; TerminalProgress final = null;
             using (var peer = new TerminalPeer(executable, store, (operation, data, token) =>
             {
@@ -621,7 +621,7 @@ internal static class Program
                     starts++;
                     // CreateNew must fail on this owned synthetic file. Existing
                     // actual final delivery must still proceed after that IO failure.
-                    if (failSave) File.WriteAllText(Path.Combine(store, "Receipts", grant.action_id + ".final"), secret);
+                    if (failSave) File.WriteAllText(Path.Combine(store, "Receipts", grant.action_id + ".final"), fixtureText);
                     return Task.FromResult(new TerminalReply { State = "running" });
                 }
                 if (operation == "terminal_stop") return Task.FromResult(new TerminalReply { State = "stopped" });
@@ -629,23 +629,23 @@ internal static class Program
                 var result = serializer.ConvertToType<TerminalProgress>(fields["progress"]);
                 if (result.state == "completed") final = result;
                 return Task.FromResult(new TerminalReply { State = result.state });
-            }, e => { callbacks++; events.Add(e); if (!failSave) throw new IOException(secret); }))
+            }, e => { callbacks++; events.Add(e); if (!failSave) throw new IOException(fixtureText); }))
             {
-                Check(await peer.RunOnce(null, null, CancellationToken.None) == "completed" && starts == 1 && final.exit_code == 0 && final.stdout.Contains(secret),
+                Check(await peer.RunOnce(null, null, CancellationToken.None) == "completed" && starts == 1 && final.exit_code == 0 && final.stdout.Contains(fixtureText),
                     "callback or local persistence failure cannot suppress the actual completed result");
                 Check(callbacks > 10 && events.Any(e => e.Stage == TerminalStage.FinalAck && e.FinalAcknowledged)
                     && events.Any(e => e.Stage == TerminalStage.FinalSave && e.Outcome == (failSave ? TerminalOutcome.Failed : TerminalOutcome.Succeeded))
                     && events.Last().FinalSaved == !failSave && events.Last().StartAccepted && events.Last().InitialAuthorityAccepted,
                     "diagnostics distinguish local result persistence from real server acknowledgment");
-                Check(events.All(e => !e.ToLogDetail().Contains(secret) && !e.ToLogDetail().Contains(store) && e.ToLogDetail().Length < 500),
+                Check(events.All(e => !e.ToLogDetail().Contains(fixtureText) && !e.ToLogDetail().Contains(store) && e.ToLogDetail().Length < 500),
                     "actual command output, paths and failing callback text never enter metadata");
                 Check(await peer.RunOnce(null, null, CancellationToken.None) == "cancelled" && starts == 1,
                     "diagnostic and persistence faults never permit the completed action to replay");
             }
         }
-        var authorityGrant = Grant("Write-Output '" + secret + "'", root); var authorityEvents = new List<TerminalDiagnostic>();
+        var authorityGrant = Grant("Write-Output '" + fixtureText + "'", root); var authorityEvents = new List<TerminalDiagnostic>();
         var authorityResult = await new TerminalExecution(executable, root, new TerminalTrace(authorityGrant.action_id, authorityEvents.Add))
-            .Execute(authorityGrant, (progress, token) => { throw new IOException(secret); }, CancellationToken.None);
+            .Execute(authorityGrant, (progress, token) => { throw new IOException(fixtureText); }, CancellationToken.None);
         Check(authorityResult.state == "unknown" && authorityResult.exit_code == null
             && authorityEvents.Any(e => e.Stage == TerminalStage.ExecutorReady)
             && authorityEvents.Any(e => e.Stage == TerminalStage.InitialAuthority && e.Outcome == TerminalOutcome.Failed)

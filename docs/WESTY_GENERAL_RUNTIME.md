@@ -93,9 +93,11 @@ faults, initial authority loss, callback failure, local-save failure and lost fi
 acknowledgment with immutable no-replay receipts. Its `--diagnostics-only` mode
 checks initialization faults without launching an executor or creating a fixture.
 The ordinary full harness retains its real pinned-runtime checks; the disposable
-SYSTEM storage lane also checks emitted stages. Agent assertions exercise the
-actual fixed projection/logger adapter and throwing sink. No desktop SYSTEM test,
-MSI installation or signing is part of these assertions.
+SYSTEM storage lane also checks emitted stages and requires all 66 assertions.
+Agent assertions exercise the actual fixed projection/logger adapter and throwing
+sink; `--terminal-diagnostics-only` runs those checks with the existing scheduling
+and Stop assertions. No desktop SYSTEM test, MSI installation or signing is part
+of these assertions.
 
 ## Private terminal storage
 
