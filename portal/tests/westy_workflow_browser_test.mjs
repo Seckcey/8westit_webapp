@@ -359,7 +359,7 @@ try {
       (await expired.page.locator('#wd-feed').textContent()).includes('expired — no confirmed completion')
       && await expired.page.locator('.wd-result').textContent()===expiredProbe.result_excerpt);
     check(`expired diagnostic ${width}px never promotes prose to recovery`,
-      (await expired.page.locator('#wd-workflow-status').innerText()).includes('Diagnostic report is inconclusive. No repair or recovery is verified.')
+      (await expired.page.locator('#wd-workflow-status').innerText()).includes('Diagnostic report is inconclusive. These checks do not verify a repair or recovery. Review the saved checks below.')
       && !(await expired.page.locator('#wd-workflow-status').innerText()).includes('Waiting for fresh monitoring'));
     check(`expired diagnostic ${width}px retains the same ticket`,
       await expired.page.getByRole('link',{name:'Open Safeharbor ticket'}).getAttribute('href')==='https://safeharbor.8westit.com/ticket.php?id=301');
@@ -383,6 +383,19 @@ try {
   await legacy.page.getByText('Report ready. Recovery has not been verified.',{exact:true}).waitFor();
   check('missing outcome metadata makes no successful-check claim',await legacy.page.locator('#wd-status').textContent()==='report ready');
   await legacy.context.close();
+
+  for (const probes of [[], [{...probe(),decision:'auto',execution:{status:'expired',exit_code:null}}]]) {
+    const resolved = await newFixture({query:'session=101',initial:snapshot({status:'done',diagnostic_outcome:'inconclusive',pending:null,
+      probes,report:'Saved inconclusive diagnostic report.',workflow:{...snapshot().workflow,state:'resolved'}})});
+    await resolved.page.getByText('diagnosis inconclusive',{exact:true}).waitFor();
+    check(`independent resolution with ${probes.length?'expired':'missing'} result retains authoritative workflow truth`,
+      (await resolved.page.locator('#wd-workflow-status').innerText()).includes('Monitoring verified recovery and Safeharbor closed the ticket.'));
+    check(`inconclusive ${probes.length?'expired':'missing'} result scopes uncertainty to these checks`,
+      (await resolved.page.locator('#wd-report').innerText()).includes('These diagnostic results do not establish whether a repair or recovery occurred.')
+      && !(await resolved.page.locator('#wd-report').innerText()).includes('No repair or recovery is verified'));
+    check('resolved diagnostic retains the separate ticket link',await resolved.page.getByRole('link',{name:'Open Safeharbor ticket'}).count()===1);
+    await resolved.context.close();
+  }
 
   const done = await newFixture({query:'session=101',initial:snapshot({status:'done',diagnostic_outcome:'completed',pending:null,
     probes:[{...probe(),decision:'approved',execution:{status:'done',exit_code:0}}],report:'The approved repair finished. Fresh monitoring is still required.'})});

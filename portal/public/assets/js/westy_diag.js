@@ -195,7 +195,7 @@
     card.appendChild(el('div', 'wd-report-body', text));
     card.appendChild(el('p', 'muted small',
       inconclusive
-        ? 'The report is saved, but the checks did not all return a successful result. No repair or recovery is verified.'
+        ? 'The report is saved, but these checks did not all return a successful result. These diagnostic results do not establish whether a repair or recovery occurred.'
         : workflowMode
         ? 'Review the recorded checks and approved changes above. Safeharbor closes only after fresh monitoring verifies recovery; billing is reviewed in Coastmark.'
         : 'Any fix stays in your hands: run it from the script library, a schedule, or an update push — Westy only recommends.'));
@@ -241,7 +241,7 @@
           reset: 'This is saved history from a ticket handoff reset. Original session evidence is retained. No repair or recovery is claimed.',
           continued: 'This is saved history. The same ticket continued in a new session after an assignee grant. These old commands were never dispatched. No repair or recovery is claimed.',
           working: inconclusive
-            ? 'Diagnostic report is inconclusive. No repair or recovery is verified. Review the saved checks on the same Safeharbor ticket.'
+            ? 'Diagnostic report is inconclusive. These checks do not verify a repair or recovery. Review the saved checks below.'
             : j.status === 'done'
               ? (j.diagnostic_outcome === 'completed' ? 'Report ready. Waiting for fresh monitoring to verify recovery.' : 'Report ready. Recovery has not been verified.')
               : 'Westy owns the Safeharbor ticket.',
