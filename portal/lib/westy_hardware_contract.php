@@ -66,6 +66,21 @@ function mp_hw_options(string $code,string $choice): string
     return ($choice==='replace_computer'?'Preferred option: compare a replacement computer. ':'Preferred option: assess a compatible component upgrade. ').$options.' No compatibility, price, purchase or installation has been confirmed.';
 }
 
+/** Plain-language measurements for the ticket/client; full structured facts stay in evidence. */
+function mp_hw_fact_summary(array $facts): string
+{
+    $rows=array_is_list($facts)?$facts:[$facts];$parts=[];
+    foreach(array_slice($rows,0,4) as $row){
+        if(isset($row['drive'],$row['total_bytes'],$row['free_bytes'])){
+            $parts[]=$row['drive'].' has '.number_format($row['free_bytes']/1_000_000_000,1).' GB free of '.number_format($row['total_bytes']/1_000_000_000,1).' GB.';
+            if(isset($row['temp_eligible_files'],$row['temp_eligible_logical_bytes']))$parts[]='The inspected Windows Temp selection contains '.number_format($row['temp_eligible_files']).' files totaling '.number_format($row['temp_eligible_logical_bytes']/1_000_000,1).' MB in logical lengths. Actual reclaimable space and other storage were not established.';
+        }elseif(isset($row['total_kib'],$row['free_kib']))$parts[]='Memory measured '.number_format($row['total_kib']/1_048_576,1).' GiB total and '.number_format($row['free_kib']/1_048_576,1).' GiB free.';
+        elseif(($row['disk_status']??null)==='Pred Fail')$parts[]='The physical disk reported predicted failure.';
+        elseif(($row['processor_data_width']??null)===32)$parts[]='The physical processor reported a 32-bit data width.';
+    }
+    return $parts?implode(' ',$parts):'The completed device check is retained for the technician assessment.';
+}
+
 /** Extract only measured facts. Ordinary high utilization alone cannot establish an upgrade. */
 function mp_hw_measurement(array $job,string $kind): ?array
 {
@@ -96,6 +111,11 @@ function mp_hw_measurement(array $job,string $kind): ?array
                 &&is_int($row['FreePhysicalMemory']??null)&&$row['FreePhysicalMemory']>=0&&$row['FreePhysicalMemory']<=$row['TotalVisibleMemorySize'])
                 $facts[]=['total_kib'=>$row['TotalVisibleMemorySize'],'free_kib'=>$row['FreePhysicalMemory']];
             if($kind==='hardware_failure'&&($row['Status']??null)==='Pred Fail')$facts[]=['disk_status'=>'Pred Fail'];
+            if($kind==='unsupported_hardware'){
+                // AddressWidth=32 may mean a 32-bit OS on a 64-bit CPU. Only physical DataWidth proves this limit.
+                if(($row['DataWidth']??null)!==32)return null;
+                $facts[]=['processor_data_width'=>32];
+            }
         }
     }
     if(!$facts)return null;
@@ -109,11 +129,24 @@ function mp_hw_source_kind(string $script): ?string
     $known=[
         'Get-CimInstance Win32_LogicalDisk -Filter "DriveType=3" | Select-Object DeviceID,Size,FreeSpace | ConvertTo-Json -Compress'=>'storage_capacity',
         'Get-CimInstance Win32_OperatingSystem | Select-Object TotalVisibleMemorySize,FreePhysicalMemory,LastBootUpTime | ConvertTo-Json -Compress'=>'memory_capacity',
-        'Get-CimInstance Win32_DiskDrive | Select-Object Model,Status | ConvertTo-Json -Compress'=>'hardware_failure'];
+        'Get-CimInstance Win32_DiskDrive | Select-Object Model,Status | ConvertTo-Json -Compress'=>'hardware_failure',
+        'Get-CimInstance Win32_Processor | Select-Object DataWidth,AddressWidth | ConvertTo-Json -Compress'=>'unsupported_hardware'];
     if(isset($known[$script]))return $known[$script];
     if(!function_exists('endpoint_shell_script_plan'))return null;
     $plan=endpoint_shell_script_plan($script);if(!$plan||$plan[0]['command']!=='Get-CimInstance')return null;
     foreach($plan[0]['parameters'] as $p)if($p['name']==='ClassName')return match($p['values'][0]??''){
-        'Win32_LogicalDisk'=>'storage_capacity','Win32_OperatingSystem'=>'memory_capacity','Win32_DiskDrive'=>'hardware_failure',default=>null};
+        'Win32_LogicalDisk'=>'storage_capacity','Win32_OperatingSystem'=>'memory_capacity','Win32_DiskDrive'=>'hardware_failure','Win32_Processor'=>'unsupported_hardware',default=>null};
     return null;
+}
+
+/** A current explicit per-device update selection supplies the required workload; no invented RAM/SSD minimum. */
+function mp_hw_native_requirement(array $agent): ?array
+{
+    $config=cfg('agent_update',[]);$target=$agent['target_version']??null;$current=$agent['agent_version']??null;
+    if(!is_array($config)||empty($config['enabled'])||!is_string($target)||preg_match('/^\d+\.\d+\.\d+$/D',$target)!==1
+        ||($config['target_version']??null)!==$target||!is_string($current)||$current===''||!version_compare($target,$current,'>')
+        ||!version_compare($target,'1.21.1','>=')||!in_array($agent['update_held']??null,[0,'0'],true)
+        ||!str_contains(strtolower((string)($agent['os_name']??'')),'windows'))return null;
+    // agent/installer/Product.wxs enforces -arch x64 and VersionNT64 for 1.21.1+.
+    return ['capability'=>'selected_milepost_windows_agent','target_version'=>$target,'required_processor_data_width'=>64,'requirement_source'=>'agent/installer/Product.wxs:VersionNT64'];
 }

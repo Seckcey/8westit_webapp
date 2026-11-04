@@ -240,6 +240,7 @@ function tenant_scoped_tables(): array
         'westy_device_contacts',
         'westy_diag_sessions',
         'westy_failure_outbox',
+        'westy_hardware_deliveries',
         'westy_hardware_findings',
         'westy_hardware_issues',
         'westy_provider_health',

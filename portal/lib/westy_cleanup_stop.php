@@ -26,9 +26,14 @@ function mp_cleanup_payload_stopped(PDO $pdo,int $agentId,string $payload): bool
 {
     if(!mp_cleanup_stopped($pdo,$agentId))return false;
     require_once __DIR__.'/script_catalog.php';
-    foreach(mp_builtin_script_catalog() as $script)if(in_array($script['key'],MP_CLEANUP_CATALOG_KEYS,true)&&hash_equals(hash('sha256',$script['body']),hash('sha256',$payload)))return true;
+    // Classification alone treats ordinary textarea newline encodings as equivalent.
+    // The original payload, signed hashes, approvals and job history are never rewritten.
+    $normalized=str_replace(["\r\n","\r"],"\n",$payload);
+    foreach(mp_builtin_script_catalog() as $script)if(in_array($script['key'],MP_CLEANUP_CATALOG_KEYS,true)
+        &&hash_equals(hash('sha256',str_replace(["\r\n","\r"],"\n",$script['body'])),hash('sha256',$normalized)))return true;
     // Retained old imported catalog versions remain known cleanup after a later library revision.
-    return tenant_query($pdo,"SELECT id FROM scripts WHERE tenant_id=? AND body=? AND catalog_key IN ('maint_clear_temp','maint_empty_recycle_bin','maint_reset_wu_cache','maint_component_cleanup','maint_clear_browser_caches','maint_milepost_disposable_staging_cleanup') LIMIT 1",[tenant_require(),$payload])->fetchColumn()!==false;
+    return tenant_query($pdo,"SELECT id FROM scripts WHERE tenant_id=? AND HEX(REPLACE(REPLACE(body,?,?),?,?))=HEX(?) AND catalog_key IN ('maint_clear_temp','maint_empty_recycle_bin','maint_reset_wu_cache','maint_component_cleanup','maint_clear_browser_caches','maint_milepost_disposable_staging_cleanup') LIMIT 1",
+        [tenant_require(),"\r\n","\n","\r","\n",$normalized])->fetchColumn()!==false;
 }
 
 function mp_cleanup_save_stop(PDO $pdo,int $agentId,int $uid,bool $stopped,int $expected,string $reason,string $authority): void

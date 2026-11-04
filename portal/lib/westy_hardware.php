@@ -7,8 +7,10 @@ function mp_hw_available(PDO $pdo): bool
 {
     try{
         tenant_query($pdo,'SELECT reference FROM westy_device_contacts WHERE tenant_id=? LIMIT 0',[tenant_require()]);
+        tenant_query($pdo,'SELECT agent_id FROM westy_device_cleanup_stops WHERE tenant_id=? LIMIT 0',[tenant_require()]);
         tenant_query($pdo,'SELECT issue_key FROM westy_hardware_issues WHERE tenant_id=? LIMIT 0',[tenant_require()]);
-        tenant_query($pdo,'SELECT finding_key FROM westy_hardware_findings WHERE tenant_id=? LIMIT 0',[tenant_require()]);return true;
+        tenant_query($pdo,'SELECT finding_key FROM westy_hardware_findings WHERE tenant_id=? LIMIT 0',[tenant_require()]);
+        tenant_query($pdo,'SELECT event_key FROM westy_hardware_deliveries WHERE tenant_id=? LIMIT 0',[tenant_require()]);return true;
     }catch(Throwable){return false;}
 }
 function mp_hw_lock(PDO $pdo): string
@@ -20,7 +22,7 @@ function mp_hw_actor(PDO $pdo,int $uid): void
 }
 function mp_hw_device(PDO $pdo,int $agentId,bool $lock=true): array
 {
-    $q=tenant_query($pdo,"SELECT a.id,a.tenant_id,a.client_id,a.agent_uid,c.suite_customer_id,t.slug AS tenant_slug
+    $q=tenant_query($pdo,"SELECT a.id,a.tenant_id,a.client_id,a.agent_uid,a.os_name,a.agent_version,a.target_version,a.update_held,c.suite_customer_id,t.slug AS tenant_slug
         FROM agents a JOIN clients c ON c.id=a.client_id AND c.tenant_id=?
         JOIN managed_customer_outbox b ON b.tenant_id=? AND b.suite_customer_id=c.suite_customer_id AND b.source_version=c.suite_customer_version AND b.status='active'
         JOIN tenants t ON t.id=a.tenant_id AND t.status='active'
@@ -114,7 +116,7 @@ function mp_hw_job(PDO $pdo,array $w,int $jobId): array
 function mp_hw_record(PDO $pdo,string $workflow,int $jobId,string $code,string $choice,string $basis,string $reason,int $uid,?callable $sender=null): array
 {
     if(!mp_hw_uuid($workflow)||!in_array($code,MP_HW_CODES,true)||!in_array($choice,['component_upgrade','replace_computer'],true)
-        ||!in_array($basis,['owner_preserve_data','technician_assessment','predictive_failure'],true)||!mp_hw_text($reason,1000)
+        ||!in_array($basis,['owner_preserve_data','technician_assessment','predictive_failure','native_x64_requirement'],true)||!mp_hw_text($reason,1000)
         ||($basis==='owner_preserve_data'&&$code!=='storage_capacity'))throw new InvalidArgumentException('Invalid hardware assessment.');
     $sender??='westy_workflow_send';
     return mp_active_tenant_write($pdo,tenant_require(),static function(PDO $pdo)use($workflow,$jobId,$code,$choice,$basis,$reason,$uid,$sender):array{
@@ -126,7 +128,15 @@ function mp_hw_record(PDO $pdo,string $workflow,int $jobId,string $code,string $
             $probe=$pdo->prepare("SELECT p.id FROM westy_diag_probes p WHERE p.session_id=? AND p.job_id=? AND p.decision IN ('auto','approved')");$probe->execute([$w['session_id'],$jobId]);
             if(!$probe->fetchColumn()||mp_hw_source_kind($job['payload'])!==$code||!$measurement)throw new RuntimeException('hardware_evidence_unproven');
             if($issue){$choice=$issue['decision_code'];$basis=$issue['decision_basis'];$reason=$issue['decision_reason'];}
-            elseif($code!=='hardware_failure'||$basis!=='predictive_failure')throw new RuntimeException('hardware_decision_unproven');
+            elseif($code!=='hardware_failure'||$basis!=='predictive_failure'){
+                if($code!=='unsupported_hardware'||$basis!=='native_x64_requirement')throw new RuntimeException('hardware_decision_unproven');
+            }
+            if($code==='unsupported_hardware'&&$basis==='native_x64_requirement'){
+                $requirement=mp_hw_native_requirement($a);
+                if(!$requirement)throw new RuntimeException('hardware_decision_unproven');
+                $choice='replace_computer';$reason='The selected Milepost agent target '.$requirement['target_version'].' requires 64-bit Windows. The measured physical processor supports only 32-bit operation; assess a compatible replacement computer if this selected release is required.';
+                $measurement['required_capability']=$requirement;
+            }
         }
         if(!$measurement){
             if(in_array($code,['storage_capacity','memory_capacity'],true))throw new RuntimeException('Capacity facts are missing from the completed result.');
@@ -160,8 +170,13 @@ function mp_hw_record(PDO $pdo,string $workflow,int $jobId,string $code,string $
         }else tenant_query($pdo,'INSERT INTO westy_hardware_issues(issue_key,tenant_id,workflow_id,constraint_code,decision_revision,decision_code,decision_basis,decision_reason,decision_sha256,decided_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
             [$issueKey,tenant_require(),$workflow,$code,$revision,$choice,$basis,$reason,$decisionSha,$uid>0?$uid:null,$now,$now]);
         $finding=westy_workflow_uuid();
-        $summary=($uid>0?'The recorded owner/technician decision is':'A completed read-only disk diagnostic reports predictive hardware failure. The recommendation is')
-            .' a hardware upgrade; the original problem remains unresolved. '.$reason.' Measured facts: '.json_encode($measurement['facts'],JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES)
+        $lead=match(true){
+            $code==='hardware_failure'&&$basis==='predictive_failure'=>'A completed read-only disk diagnostic reports predictive hardware failure. The recommendation is',
+            $code==='unsupported_hardware'&&$basis==='native_x64_requirement'=>'The measured processor cannot run the selected 64-bit Milepost release. The recommendation is',
+            default=>'The recorded owner/technician decision is',
+        };
+        $summary=$lead
+            .' a hardware upgrade; the original problem remains unresolved. '.$reason.' '.mp_hw_fact_summary($measurement['facts'])
             .'. Source completed device job '.$jobId.'.';
         $payload=['schema_version'=>3,'action'=>'hardware_outcome','event_key'=>westy_workflow_uuid(),'workflow_key'=>$workflow,
             'tenant_slug'=>$w['tenant_slug'],'customer_id'=>$w['customer_id'],'alert_key'=>'alert:'.(int)$w['alert_id'],
@@ -187,61 +202,146 @@ function mp_hw_receipt_valid(array $q,array $r,int $ticket): bool
 }
 
 /** This outbox sends metadata only. It never starts/resumes a diagnostic or changes remote ownership. */
+function mp_hw_send_safely(callable $sender,string $body): array
+{
+    try{$r=$sender($body);return is_array($r)?$r:['ok'=>false,'error'=>'hardware_transport_unavailable'];}
+    catch(Throwable){return ['ok'=>false,'error'=>'hardware_transport_unavailable'];}
+}
+function mp_hw_finding(PDO $pdo,string $id): array
+{
+    $f=tenant_query($pdo,'SELECT * FROM westy_hardware_findings WHERE tenant_id=? AND finding_key=?'.mp_hw_lock($pdo),[tenant_require(),$id])->fetch(PDO::FETCH_ASSOC);
+    if(!$f)throw new RuntimeException('finding_unavailable');return $f;
+}
+function mp_hw_delivery(PDO $pdo,string $finding): ?array
+{
+    return tenant_query($pdo,'SELECT * FROM westy_hardware_deliveries WHERE tenant_id=? AND finding_key=? ORDER BY sequence_number DESC LIMIT 1'.mp_hw_lock($pdo),[tenant_require(),$finding])->fetch(PDO::FETCH_ASSOC)?:null;
+}
+function mp_hw_append_delivery(PDO $pdo,array $f,array $q,int $sequence): void
+{
+    $raw=json_encode($q,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES);
+    tenant_query($pdo,'INSERT INTO westy_hardware_deliveries(tenant_id,finding_key,sequence_number,event_key,payload,request_sha256,created_at) VALUES(?,?,?,?,?,?,?)',
+        [tenant_require(),$f['finding_key'],$sequence,$q['event_key'],$raw,hash('sha256',$raw),gmdate('Y-m-d H:i:s')]);
+}
+function mp_hw_status_request(array $q): array
+{
+    return ['schema_version'=>3,'action'=>'hardware_status','event_key'=>westy_workflow_uuid(),'workflow_key'=>$q['workflow_key'],
+        'tenant_slug'=>$q['tenant_slug'],'customer_id'=>$q['customer_id'],'alert_key'=>$q['alert_key'],
+        'occurred_at'=>gmdate('Y-m-d\TH:i:s\Z'),'finding_key'=>$q['finding_key']];
+}
+function mp_hw_cache_current(PDO $pdo,array $w,array $r): void
+{
+    tenant_query($pdo,'UPDATE westy_alert_workflows SET remote_version=?,remote_state=?,updated_at=? WHERE tenant_id=? AND id=? AND remote_version<=? AND pending_payload IS NULL',
+        [$r['version'],$r['state'],gmdate('Y-m-d H:i:s'),tenant_require(),$w['id'],$r['version']]);
+}
+function mp_hw_status_failed(PDO $pdo,array $f): void
+{
+    $attempt=(int)$f['status_attempts']+1;
+    tenant_query($pdo,'UPDATE westy_hardware_findings SET status_attempts=?,status_pending=?,delivery_state=?,next_status_at=?,last_error=? WHERE tenant_id=? AND finding_key=?',
+        [$attempt,$attempt<10?1:0,$attempt>=10&&$f['receipt_json']===null?'needs_operator':$f['delivery_state'],gmdate('Y-m-d H:i:s',time()+min(900,60*$attempt)),
+            $attempt<10?'hardware_status_unavailable':'hardware_status_needs_operator',tenant_require(),$f['finding_key']]);
+}
+
+/** A current read can reconcile acceptance or append a proved-refused event. It never rewrites history. */
+function mp_hw_refresh_status(PDO $pdo,string $id,?callable $sender=null): array
+{
+    $sender??='westy_workflow_send';
+    return mp_active_tenant_write($pdo,tenant_require(),static function(PDO $pdo)use($id,$sender):array{
+        $f=mp_hw_finding($pdo,$id);
+        if($f['delivery_state']==='prepared'||$f['last_error']==='hardware_status_needs_operator'||($f['next_status_at']!==null&&$f['next_status_at']>gmdate('Y-m-d H:i:s')))return $f;
+        [$w,$a]=mp_hw_lineage($pdo,$f['workflow_id']);
+        if(!hash_equals($f['device_binding_key'],mp_hw_binding($w,$a)))throw new RuntimeException('finding_binding_changed');
+        $initial=json_decode($f['pending_payload'],true,16,JSON_THROW_ON_ERROR);$status=mp_hw_status_request($initial);
+        $r=mp_hw_send_safely($sender,json_encode($status,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES));
+        if(($r['ok']??null)===true&&is_array($r['original_receipt']??null)){
+            $event=$r['original_receipt']['event_key']??'';
+            $d=tenant_query($pdo,'SELECT * FROM westy_hardware_deliveries WHERE tenant_id=? AND finding_key=? AND event_key=?'.mp_hw_lock($pdo),[tenant_require(),$id,$event])->fetch(PDO::FETCH_ASSOC);
+            $q=$d?json_decode($d['payload'],true,16,JSON_THROW_ON_ERROR):null;
+            if($d&&$d['state']!=='refused'&&is_array($q)&&mp_hw_status_valid($status,$r,$q,(int)$w['ticket_id'])
+                &&hash_equals($d['request_sha256'],$r['original_receipt']['request_sha256'])){
+                $receipt=json_encode($r['original_receipt'],JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES);
+                tenant_query($pdo,"UPDATE westy_hardware_deliveries SET state='accepted',response_json=COALESCE(response_json,?),last_error=NULL,finished_at=COALESCE(finished_at,?) WHERE tenant_id=? AND event_key=?",
+                    [$receipt,gmdate('Y-m-d H:i:s'),tenant_require(),$event]);
+                tenant_query($pdo,"UPDATE westy_hardware_findings SET receipt_json=COALESCE(receipt_json,?),delivery_state='accepted',status_pending=0,status_attempts=0,next_status_at=?,last_status_at=?,current_status_json=?,last_error=NULL WHERE tenant_id=? AND finding_key=?",
+                    [$receipt,gmdate('Y-m-d H:i:s',time()+30),gmdate('Y-m-d H:i:s'),json_encode($r,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES),tenant_require(),$id]);
+                mp_hw_cache_current($pdo,$w,$r);return mp_hw_finding($pdo,$id);
+            }
+        }elseif(($r['ok']??null)===false&&($r['error']??null)==='hardware_finding_not_found'){
+            $d=mp_hw_delivery($pdo,$id);
+            if($f['receipt_json']===null&&$d&&$d['state']==='refused'&&$d['last_error']==='version_conflict'&&(int)$f['attempts']<10){
+                $read=westy_workflow_payload($w,'status','Reading current ownership after a confirmed unaccepted hardware event.');
+                $current=mp_hw_send_safely($sender,json_encode($read,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES));
+                if(westy_workflow_receipt_valid($read,$current)&&(int)$current['ticket_id']===(int)$w['ticket_id']&&$current['state']!=='resolved'){
+                    $q=json_decode($d['payload'],true,16,JSON_THROW_ON_ERROR);
+                    // Only transport identity/version/time change. Every finding fact remains identical.
+                    $q['event_key']=westy_workflow_uuid();$q['expected_version']=$current['version'];$q['occurred_at']=gmdate('Y-m-d\TH:i:s\Z');
+                    mp_hw_append_delivery($pdo,$f,$q,(int)$d['sequence_number']+1);
+                    tenant_query($pdo,"UPDATE westy_hardware_findings SET delivery_state='pending',status_pending=0,next_attempt_at=NULL,next_status_at=NULL,last_error=NULL WHERE tenant_id=? AND finding_key=?",[tenant_require(),$id]);
+                    mp_hw_cache_current($pdo,$w,$current);return mp_hw_finding($pdo,$id);
+                }
+            }elseif($f['receipt_json']===null&&$d&&$d['state']==='pending'){
+                $q=json_decode($d['payload'],true,16,JSON_THROW_ON_ERROR);$expired=(mp_hw_stamp($q['occurred_at'])??0)<time()-86400;
+                // Absence alone never proves an uncertain submission unsent and never rebases it.
+                tenant_query($pdo,'UPDATE westy_hardware_findings SET status_pending=0,delivery_state=?,last_error=? WHERE tenant_id=? AND finding_key=?',
+                    [$expired?'needs_operator':$f['delivery_state'],$expired?'expired_finding_needs_reconciliation':'hardware_handoff_pending',tenant_require(),$id]);
+                return mp_hw_finding($pdo,$id);
+            }
+        }
+        mp_hw_status_failed($pdo,$f);return mp_hw_finding($pdo,$id);
+    });
+}
+
 function mp_hw_deliver(PDO $pdo,string $finding,?callable $sender=null): array
 {
     $sender??='westy_workflow_send';
     if($pdo->inTransaction())throw new LogicException('Hardware delivery requires a standalone transaction.');
-    $prepared=mp_active_tenant_write($pdo,tenant_require(),static function(PDO $pdo)use($finding,$sender):array{
-        $f=tenant_query($pdo,'SELECT * FROM westy_hardware_findings WHERE tenant_id=? AND finding_key=?'.mp_hw_lock($pdo),[tenant_require(),$finding])->fetch(PDO::FETCH_ASSOC);
-        if(!$f)throw new RuntimeException('finding_unavailable');
+    // This transaction MUST commit the first frozen body before any mutating receiver call.
+    $f=mp_active_tenant_write($pdo,tenant_require(),static function(PDO $pdo)use($finding,$sender):array{
+        $f=mp_hw_finding($pdo,$finding);
         if($f['delivery_state']!=='prepared'||($f['next_attempt_at']!==null&&$f['next_attempt_at']>gmdate('Y-m-d H:i:s')))return $f;
         [$w,$a]=mp_hw_lineage($pdo,$f['workflow_id']);
         if(!hash_equals($f['device_binding_key'],mp_hw_binding($w,$a)))throw new RuntimeException('finding_binding_changed');
-        $status=westy_workflow_payload($w,'status','Reading the current original ticket before handing off hardware evidence.');
-        $remote=$sender(json_encode($status,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES));
-        if(!is_array($remote)||!westy_workflow_receipt_valid($status,$remote)||(int)$remote['ticket_id']!==(int)$w['ticket_id']||$remote['state']==='resolved'){
-            tenant_query($pdo,'UPDATE westy_hardware_findings SET next_attempt_at=?,last_error=? WHERE tenant_id=? AND finding_key=?',
-                [gmdate('Y-m-d H:i:s',time()+60),'current_ticket_unavailable',tenant_require(),$finding]);return $f;
+        $read=westy_workflow_payload($w,'status','Reading current ownership before handing off hardware evidence.');
+        $current=mp_hw_send_safely($sender,json_encode($read,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES));
+        if(!westy_workflow_receipt_valid($read,$current)||(int)$current['ticket_id']!==(int)$w['ticket_id']||$current['state']==='resolved'){
+            $attempt=(int)$f['attempts']+1;
+            tenant_query($pdo,'UPDATE westy_hardware_findings SET attempts=?,delivery_state=?,next_attempt_at=?,last_error=? WHERE tenant_id=? AND finding_key=?',
+                [$attempt,$attempt>=10?'needs_operator':'prepared',gmdate('Y-m-d H:i:s',time()+min(900,60*$attempt)),'current_ticket_unavailable',tenant_require(),$finding]);return mp_hw_finding($pdo,$finding);
         }
-        $q=json_decode($f['pending_payload'],true,16,JSON_THROW_ON_ERROR);
-        $q['expected_version']=$remote['version'];$q['occurred_at']=gmdate('Y-m-d\TH:i:s\Z');
+        $q=json_decode($f['pending_payload'],true,16,JSON_THROW_ON_ERROR);$q['expected_version']=$current['version'];$q['occurred_at']=gmdate('Y-m-d\TH:i:s\Z');
         if((mp_hw_stamp($q['measured_at'])??PHP_INT_MAX)>time())throw new RuntimeException('invalid_measurement_time');
         tenant_query($pdo,"UPDATE westy_hardware_findings SET pending_payload=?,delivery_state='pending',next_attempt_at=NULL,last_error=NULL WHERE tenant_id=? AND finding_key=? AND delivery_state='prepared'",
             [json_encode($q,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES),tenant_require(),$finding]);
-        return tenant_query($pdo,'SELECT * FROM westy_hardware_findings WHERE tenant_id=? AND finding_key=?',[tenant_require(),$finding])->fetch(PDO::FETCH_ASSOC);
+        mp_hw_append_delivery($pdo,$f,$q,1);mp_hw_cache_current($pdo,$w,$current);return mp_hw_finding($pdo,$finding);
     });
-    if($prepared['delivery_state']!=='pending')return $prepared;
-    return mp_active_tenant_write($pdo,tenant_require(),static function(PDO $pdo)use($finding,$sender):array{
-        $f=tenant_query($pdo,'SELECT * FROM westy_hardware_findings WHERE tenant_id=? AND finding_key=?'.mp_hw_lock($pdo),[tenant_require(),$finding])->fetch(PDO::FETCH_ASSOC);
-        if(!$f)throw new RuntimeException('finding_unavailable');
-        if($f['delivery_state']!=='pending'||($f['next_attempt_at']!==null&&$f['next_attempt_at']>gmdate('Y-m-d H:i:s')))return $f;
-        [$w,$a]=mp_hw_lineage($pdo,$f['workflow_id']);
-        if(!hash_equals($f['device_binding_key'],mp_hw_binding($w,$a)))throw new RuntimeException('finding_binding_changed');
-        $q=json_decode($f['pending_payload'],true,16,JSON_THROW_ON_ERROR);$raw=$f['pending_payload'];$receipt=null;$current=null;
-        // Expired frozen events are reconciled by their finding, never rewritten or blindly replayed.
-        if((mp_hw_stamp($q['occurred_at'])??0)<time()-86400){
-            $s=['schema_version'=>3,'action'=>'hardware_status','event_key'=>westy_workflow_uuid(),'workflow_key'=>$q['workflow_key'],
-                'tenant_slug'=>$q['tenant_slug'],'customer_id'=>$q['customer_id'],'alert_key'=>$q['alert_key'],
-                'occurred_at'=>gmdate('Y-m-d\TH:i:s\Z'),'finding_key'=>$q['finding_key']];
-            $r=$sender(json_encode($s,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES));
-            if(is_array($r)&&mp_hw_status_valid($s,$r,$q,(int)$w['ticket_id'])){$receipt=$r['original_receipt'];$current=$r;}
-        }else{
-            $r=$sender($raw);if(is_array($r)&&mp_hw_receipt_valid($q,$r,(int)$w['ticket_id']))$receipt=$r;
-        }
-        if($receipt&&hash_equals(hash('sha256',$raw),$receipt['request_sha256'])){
-            tenant_query($pdo,"UPDATE westy_hardware_findings SET receipt_json=?,delivery_state='accepted',last_error=NULL WHERE tenant_id=? AND finding_key=? AND receipt_json IS NULL",
-                [json_encode($receipt,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES),tenant_require(),$finding]);
-            // A replay/dedup receipt is historical. Only a fresh read can refresh ownership.
-            if($current!==null)tenant_query($pdo,'UPDATE westy_alert_workflows SET remote_version=?,remote_state=?,updated_at=? WHERE tenant_id=? AND id=? AND remote_version<=? AND pending_payload IS NULL',
-                [$current['version'],$current['state'],gmdate('Y-m-d H:i:s'),tenant_require(),$w['id'],$current['version']]);
-        }else{
-            $attempt=(int)$f['attempts']+1;$expired=(mp_hw_stamp($q['occurred_at'])??0)<time()-86400;
-            tenant_query($pdo,'UPDATE westy_hardware_findings SET attempts=?,delivery_state=?,next_attempt_at=?,last_error=? WHERE tenant_id=? AND finding_key=?',
-                [$attempt,$attempt>=10||$expired?'needs_operator':'pending',gmdate('Y-m-d H:i:s',time()+min(900,60*$attempt)),
-                    $expired?'expired_finding_needs_reconciliation':'hardware_handoff_pending',tenant_require(),$finding]);
-        }
-        return tenant_query($pdo,'SELECT * FROM westy_hardware_findings WHERE tenant_id=? AND finding_key=?',[tenant_require(),$finding])->fetch(PDO::FETCH_ASSOC);
-    });
+    if($f['delivery_state']==='pending'&&($f['next_attempt_at']===null||$f['next_attempt_at']<=gmdate('Y-m-d H:i:s'))){
+        $f=mp_active_tenant_write($pdo,tenant_require(),static function(PDO $pdo)use($finding,$sender):array{
+            $f=mp_hw_finding($pdo,$finding);$d=mp_hw_delivery($pdo,$finding);
+            if($f['delivery_state']!=='pending'||!$d||$d['state']!=='pending')return $f;
+            [$w,$a]=mp_hw_lineage($pdo,$f['workflow_id']);
+            if(!hash_equals($f['device_binding_key'],mp_hw_binding($w,$a)))throw new RuntimeException('finding_binding_changed');
+            $q=json_decode($d['payload'],true,16,JSON_THROW_ON_ERROR);
+            if((mp_hw_stamp($q['occurred_at'])??0)<time()-86400){tenant_query($pdo,'UPDATE westy_hardware_findings SET status_pending=1,next_status_at=NULL WHERE tenant_id=? AND finding_key=?',[tenant_require(),$finding]);return mp_hw_finding($pdo,$finding);}
+            $r=mp_hw_send_safely($sender,$d['payload']);$attempt=(int)$f['attempts']+1;$eventAttempts=(int)$d['attempts']+1;
+            if(mp_hw_receipt_valid($q,$r,(int)$w['ticket_id'])&&hash_equals($d['request_sha256'],$r['request_sha256'])){
+                $receipt=json_encode($r,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES);
+                tenant_query($pdo,"UPDATE westy_hardware_deliveries SET state='accepted',response_json=?,attempts=?,last_error=NULL,finished_at=? WHERE tenant_id=? AND event_key=?",
+                    [$receipt,$eventAttempts,gmdate('Y-m-d H:i:s'),tenant_require(),$d['event_key']]);
+                tenant_query($pdo,"UPDATE westy_hardware_findings SET receipt_json=COALESCE(receipt_json,?),delivery_state='accepted',attempts=?,status_pending=1,next_status_at=NULL,last_error=NULL WHERE tenant_id=? AND finding_key=?",
+                    [$receipt,$attempt,tenant_require(),$finding]);
+            }elseif(($r['ok']??null)===false&&($r['error']??null)==='version_conflict'){
+                tenant_query($pdo,"UPDATE westy_hardware_deliveries SET state='refused',response_json=?,attempts=?,last_error='version_conflict',finished_at=? WHERE tenant_id=? AND event_key=?",
+                    [json_encode(['ok'=>false,'error'=>'version_conflict'],JSON_THROW_ON_ERROR),$eventAttempts,gmdate('Y-m-d H:i:s'),tenant_require(),$d['event_key']]);
+                tenant_query($pdo,'UPDATE westy_hardware_findings SET attempts=?,delivery_state=?,status_pending=1,next_status_at=NULL,last_error=? WHERE tenant_id=? AND finding_key=?',
+                    [$attempt,$attempt>=10?'needs_operator':'pending','version_conflict',tenant_require(),$finding]);
+            }else{
+                tenant_query($pdo,'UPDATE westy_hardware_deliveries SET attempts=?,last_error=? WHERE tenant_id=? AND event_key=?',[$eventAttempts,'hardware_handoff_pending',tenant_require(),$d['event_key']]);
+                tenant_query($pdo,'UPDATE westy_hardware_findings SET attempts=?,delivery_state=?,next_attempt_at=?,status_pending=1,next_status_at=NULL,last_error=? WHERE tenant_id=? AND finding_key=?',
+                    [$attempt,$attempt>=10?'needs_operator':'pending',gmdate('Y-m-d H:i:s',time()+min(900,60*$attempt)),'hardware_handoff_pending',tenant_require(),$finding]);
+            }
+            return mp_hw_finding($pdo,$finding);
+        });
+    }
+    return (int)$f['status_pending']===1?mp_hw_refresh_status($pdo,$finding,$sender):$f;
 }
 function mp_hw_status_valid(array $s,array $r,array $original,int $ticket): bool
 {
@@ -261,8 +361,16 @@ function mp_hw_status_valid(array $s,array $r,array $original,int $ticket): bool
 function mp_hw_tick(PDO $pdo): void
 {
     if(!mp_hw_available($pdo))return;
-    $rows=tenant_query($pdo,"SELECT finding_key FROM westy_hardware_findings WHERE tenant_id=? AND delivery_state IN ('prepared','pending') AND (next_attempt_at IS NULL OR next_attempt_at<=?) ORDER BY id LIMIT 5",[tenant_require(),gmdate('Y-m-d H:i:s')])->fetchAll(PDO::FETCH_COLUMN);
+    $rows=tenant_query($pdo,"SELECT finding_key FROM westy_hardware_findings WHERE tenant_id=? AND
+        ((delivery_state IN ('prepared','pending') AND (next_attempt_at IS NULL OR next_attempt_at<=?))
+        OR (delivery_state='accepted' AND status_pending=1 AND (next_status_at IS NULL OR next_status_at<=?))) ORDER BY id LIMIT 5",
+        [tenant_require(),gmdate('Y-m-d H:i:s'),gmdate('Y-m-d H:i:s')])->fetchAll(PDO::FETCH_COLUMN);
     foreach($rows as $id){try{mp_hw_deliver($pdo,$id);}catch(Throwable){error_log('[westy-hardware] handoff_unavailable');}}
+}
+function mp_hw_refresh_workflow(PDO $pdo,string $workflow): void
+{
+    $id=tenant_query($pdo,"SELECT finding_key FROM westy_hardware_findings WHERE tenant_id=? AND workflow_id=? AND delivery_state='accepted' ORDER BY id DESC LIMIT 1",[tenant_require(),$workflow])->fetchColumn();
+    if($id)mp_hw_refresh_status($pdo,$id);
 }
 function mp_hw_session_conclusion(PDO $pdo,array $session): bool
 {
@@ -273,8 +381,8 @@ function mp_hw_session_conclusion(PDO $pdo,array $session): bool
     foreach($q->fetchAll(PDO::FETCH_ASSOC) as $job){
         $code=mp_hw_source_kind($job['payload']);if(!$code)continue;
         $issue=tenant_query($pdo,'SELECT issue_key FROM westy_hardware_issues WHERE tenant_id=? AND workflow_id=? AND constraint_code=?',[tenant_require(),$w['id'],$code])->fetchColumn();
-        if(!$issue&&$code!=='hardware_failure')continue;
-        try{mp_hw_record($pdo,$w['id'],(int)$job['id'],$code,'component_upgrade','predictive_failure','The disk reports predictive failure; retain data and arrange a hardware assessment.',0);$recorded=true;}
+        if(!$issue&&!in_array($code,['hardware_failure','unsupported_hardware'],true))continue;
+        try{mp_hw_record($pdo,$w['id'],(int)$job['id'],$code,'component_upgrade',$code==='unsupported_hardware'?'native_x64_requirement':'predictive_failure','The disk reports predictive failure; retain data and arrange a hardware assessment.',0);$recorded=true;}
         catch(RuntimeException $e){if(!in_array($e->getMessage(),['hardware_evidence_unproven','hardware_decision_unproven'],true))throw $e;}
     }
     return $recorded;

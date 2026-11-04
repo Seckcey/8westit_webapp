@@ -31,7 +31,7 @@ if($mysql){
 $int=$mysql?'INT UNSIGNED':'INTEGER';
 $pdo->exec("CREATE TABLE tenants(id $int PRIMARY KEY,slug VARCHAR(100),status VARCHAR(20),name VARCHAR(100));
 CREATE TABLE users(id $int PRIMARY KEY,tenant_id $int,role VARCHAR(20),is_active INTEGER);
-CREATE TABLE agents(id $int PRIMARY KEY,tenant_id $int,client_id $int,agent_uid VARCHAR(36),is_archived INTEGER,os_name VARCHAR(100),capabilities_json TEXT,agent_version VARCHAR(32));
+CREATE TABLE agents(id $int PRIMARY KEY,tenant_id $int,client_id $int,agent_uid VARCHAR(36),is_archived INTEGER,os_name VARCHAR(100),capabilities_json TEXT,agent_version VARCHAR(32),target_version VARCHAR(32) DEFAULT NULL,update_held INTEGER DEFAULT 0);
 CREATE TABLE clients(id $int PRIMARY KEY,tenant_id $int,suite_customer_id VARCHAR(36),suite_customer_version INTEGER);
 CREATE TABLE managed_customer_outbox(tenant_id $int,suite_customer_id VARCHAR(36),source_version INTEGER,status VARCHAR(20));
 CREATE TABLE alerts(id $int PRIMARY KEY,agent_id $int);
@@ -45,9 +45,10 @@ if($mysql){require __DIR__.'/sql_file.php';mp_test_execute_sql_file($pdo,mp_test
 else $pdo->exec("CREATE TABLE westy_device_contacts(tenant_id INTEGER,agent_id INTEGER,client_id INTEGER,customer_id TEXT,agent_identity_sha256 TEXT,reference TEXT,revision INTEGER,email TEXT,updated_by INTEGER,updated_at TEXT,PRIMARY KEY(tenant_id,agent_id));
 CREATE TABLE westy_device_cleanup_stops(tenant_id INTEGER,agent_id INTEGER,client_id INTEGER,customer_id TEXT,agent_identity_sha256 TEXT,stopped INTEGER,revision INTEGER,reason TEXT,authority_ref TEXT,updated_by INTEGER,updated_at TEXT,PRIMARY KEY(tenant_id,agent_id));
 CREATE TABLE westy_hardware_issues(issue_key TEXT PRIMARY KEY,tenant_id INTEGER,workflow_id TEXT,constraint_code TEXT,decision_revision INTEGER,decision_code TEXT,decision_basis TEXT,decision_reason TEXT,decision_sha256 TEXT,decided_by INTEGER,created_at TEXT,updated_at TEXT,UNIQUE(tenant_id,workflow_id,constraint_code));
-CREATE TABLE westy_hardware_findings(id INTEGER PRIMARY KEY AUTOINCREMENT,finding_key TEXT UNIQUE,tenant_id INTEGER,workflow_id TEXT,issue_key TEXT,decision_revision INTEGER,device_binding_key TEXT,evidence_sha256 TEXT,source_job_id INTEGER,evidence_json TEXT,pending_payload TEXT,receipt_json TEXT,delivery_state TEXT DEFAULT 'prepared',attempts INTEGER DEFAULT 0,next_attempt_at TEXT,last_error TEXT,created_at TEXT,UNIQUE(tenant_id,issue_key,decision_revision,evidence_sha256));");
+CREATE TABLE westy_hardware_findings(id INTEGER PRIMARY KEY AUTOINCREMENT,finding_key TEXT UNIQUE,tenant_id INTEGER,workflow_id TEXT,issue_key TEXT,decision_revision INTEGER,device_binding_key TEXT,evidence_sha256 TEXT,source_job_id INTEGER,evidence_json TEXT,pending_payload TEXT,receipt_json TEXT,delivery_state TEXT DEFAULT 'prepared',attempts INTEGER DEFAULT 0,next_attempt_at TEXT,last_error TEXT,status_pending INTEGER DEFAULT 0,status_attempts INTEGER DEFAULT 0,next_status_at TEXT,last_status_at TEXT,current_status_json TEXT,created_at TEXT,UNIQUE(tenant_id,issue_key,decision_revision,evidence_sha256));
+CREATE TABLE westy_hardware_deliveries(id INTEGER PRIMARY KEY AUTOINCREMENT,tenant_id INTEGER,finding_key TEXT,sequence_number INTEGER,event_key TEXT UNIQUE,payload TEXT,request_sha256 TEXT,state TEXT DEFAULT 'pending',response_json TEXT,last_error TEXT,attempts INTEGER DEFAULT 0,created_at TEXT,finished_at TEXT,UNIQUE(tenant_id,finding_key,sequence_number));");
 $customer='11111111-1111-4111-8111-111111111111';$workflow='22222222-2222-4222-8222-222222222222';
-$pdo->exec("INSERT INTO tenants VALUES(1,'8west','active','Fixture'),(2,'other','active','Other');INSERT INTO users VALUES(10,1,'tech',1),(11,2,'tech',1);INSERT INTO agents VALUES(23,1,4,'33333333-3333-4333-8333-333333333333',0,'Windows 11','{}','1.0'),(24,2,5,'44444444-4444-4444-8444-444444444444',0,'Windows 11','{}','1.0');
+$pdo->exec("INSERT INTO tenants VALUES(1,'8west','active','Fixture'),(2,'other','active','Other');INSERT INTO users VALUES(10,1,'tech',1),(11,2,'tech',1);INSERT INTO agents(id,tenant_id,client_id,agent_uid,is_archived,os_name,capabilities_json,agent_version) VALUES(23,1,4,'33333333-3333-4333-8333-333333333333',0,'Windows 11','{}','1.0'),(24,2,5,'44444444-4444-4444-8444-444444444444',0,'Windows 11','{}','1.0');
 INSERT INTO clients VALUES(4,1,'$customer',1),(5,2,'55555555-5555-4555-8555-555555555555',1);INSERT INTO managed_customer_outbox VALUES(1,'$customer',1,'active'),(2,'55555555-5555-4555-8555-555555555555',1,'active');INSERT INTO alerts VALUES(3176,23);
 INSERT INTO westy_diag_sessions VALUES(33,1,23,'$workflow');INSERT INTO westy_alert_workflows VALUES('$workflow',1,23,3176,33,'8west','$customer',3096,'https://safeharbor.8westit.com/ticket.php?id=3096',6,'needs_human',NULL,CURRENT_TIMESTAMP);");
 $source=westy_workflow_checks()['storage'];$at=gmdate('Y-m-d H:i:s',time()-60);
@@ -57,12 +58,23 @@ $insert->execute([11513,24,'done',0,$at,$source,'{}','powershell']);
 $pdo->exec("INSERT INTO westy_diag_probes VALUES(1,33,11512,'auto',1)");
 $receiptInsert=$pdo->prepare('INSERT INTO repair_executions VALUES(?,?,?,?,?,?,?,?,?)');
 $receiptInsert->execute([1,1,23,4,$customer,11512,hash('sha256',$source),$at,null]);
-$sender=static function(string $body):array{
+$accepted=[];$remote=['version'=>7,'state'=>'human_owned'];
+$sender=static function(string $body)use(&$accepted,&$remote):array{
     $q=json_decode($body,true,16,JSON_THROW_ON_ERROR);
-    if($q['schema_version']===1)return ['ok'=>true,'action'=>'status','event_key'=>$q['event_key'],'receipt_id'=>null,'workflow_key'=>$q['workflow_key'],'tenant_slug'=>$q['tenant_slug'],'customer_id'=>$q['customer_id'],'alert_key'=>$q['alert_key'],'version'=>7,'state'=>'human_owned','ticket_id'=>3096,'ticket_url'=>'https://safeharbor.8westit.com/ticket.php?id=3096'];
-    return ['schema_version'=>3,'ok'=>true,'action'=>'hardware_outcome','event_key'=>$q['event_key'],'workflow_key'=>$q['workflow_key'],'tenant_slug'=>$q['tenant_slug'],'customer_id'=>$q['customer_id'],'alert_key'=>$q['alert_key'],'ticket_id'=>3096,'ticket_url'=>'https://safeharbor.8westit.com/ticket.php?id=3096','version'=>7,'state'=>'human_owned','receipt_id'=>$q['event_key'],'finding_key'=>$q['finding_key'],'issue_key'=>$q['issue_key'],'decision_revision'=>$q['decision_revision'],'outcome'=>'needs_hardware_upgrade','notice_id'=>19,'deduplicated'=>false,'request_sha256'=>hash('sha256',$body),'replayed'=>false];
+    if($q['schema_version']===1)return ['ok'=>true,'action'=>'status','event_key'=>$q['event_key'],'receipt_id'=>null,'workflow_key'=>$q['workflow_key'],'tenant_slug'=>$q['tenant_slug'],'customer_id'=>$q['customer_id'],'alert_key'=>$q['alert_key']]+$remote+['ticket_id'=>3096,'ticket_url'=>'https://safeharbor.8westit.com/ticket.php?id=3096'];
+    if($q['action']==='hardware_status'){
+        if(!isset($accepted[$q['finding_key']]))return ['ok'=>false,'error'=>'hardware_finding_not_found'];
+        $original=$accepted[$q['finding_key']];
+        return array_intersect_key($q,array_flip(['schema_version','action','event_key','workflow_key','tenant_slug','customer_id','alert_key','finding_key']))
+            +['ok'=>true,'ticket_id'=>3096,'outcome'=>'needs_hardware_upgrade']+$remote
+            +['ticket'=>['status'=>'open','assignee_id'=>10,'client_id'=>4],'notice'=>['id'=>$original['notice_id'],'state'=>'skipped','detail_code'=>'no_device_email','mail_queue_id'=>null],'original_receipt'=>$original];
+    }
+    if($q['expected_version']!==$remote['version'])return ['ok'=>false,'error'=>'version_conflict'];
+    if($remote['state']!=='human_owned')$remote=['version'=>$remote['version']+1,'state'=>'needs_human'];
+    $receipt=['schema_version'=>3,'ok'=>true,'action'=>'hardware_outcome','event_key'=>$q['event_key'],'workflow_key'=>$q['workflow_key'],'tenant_slug'=>$q['tenant_slug'],'customer_id'=>$q['customer_id'],'alert_key'=>$q['alert_key'],'ticket_id'=>3096,'ticket_url'=>'https://safeharbor.8westit.com/ticket.php?id=3096']+$remote+['receipt_id'=>$q['event_key'],'finding_key'=>$q['finding_key'],'issue_key'=>$q['issue_key'],'decision_revision'=>$q['decision_revision'],'outcome'=>'needs_hardware_upgrade','notice_id'=>19,'deduplicated'=>false,'request_sha256'=>hash('sha256',$body),'replayed'=>false];
+    $accepted[$q['finding_key']]=$receipt;return $receipt;
 };
-tenant_scope(1,static function()use($pdo,$workflow,$source,$sender,$mysql):void{
+tenant_scope(1,static function()use($pdo,$workflow,$source,$sender,$mysql,$schema,$tmp,&$remote):void{
     hw_check(mp_hw_available($pdo),'additive storage available');
     hw_check(!mp_hw_session_conclusion($pdo,['id'=>33]),'disk-full with no decision produces no hardware finding');
     hw_refuse(fn()=>mp_hw_record($pdo,$workflow,11513,'storage_capacity','component_upgrade','owner_preserve_data','Retain required data.',10),'cross-device/cross-tenant job refused');
@@ -80,7 +92,9 @@ tenant_scope(1,static function()use($pdo,$workflow,$source,$sender,$mysql):void{
     hw_check(!mp_cleanup_stopped($pdo,23),'hardware finding never silently creates cleanup Stop');
     $f=mp_hw_deliver($pdo,$f['finding_key'],$sender);$payload=json_decode($f['pending_payload'],true);
     hw_check($f['delivery_state']==='accepted'&&$payload['expected_version']===7,'fresh original-ticket version committed before delivery');
+    hw_check(str_contains($payload['summary'],'GB free of')&&!str_contains($payload['summary'],'total_bytes'),'ticket/client summary explains measured capacity without internal JSON field names');
     hw_check(mp_hw_receipt_valid($payload,json_decode($f['receipt_json'],true),3096),'exact immutable acceptance validated');
+    hw_check($pdo->query('SELECT remote_state FROM westy_alert_workflows')->fetchColumn()==='human_owned'&&(int)$f['status_pending']===0,'fresh hardware status updates current ownership after normal acceptance');
     $r=['schema_version'=>1,'tenant_slug'=>'8west','customer_id'=>$payload['customer_id'],'workflow_key'=>$workflow,'alert_key'=>'alert:3176','ticket_id'=>3096,'device_id'=>23,'device_binding_key'=>$payload['device_binding_key'],'finding_key'=>$f['finding_key'],'issue_key'=>$f['issue_key'],'decision_revision'=>1,'request_key'=>str_repeat('a',32)];
     hw_check(mp_hw_resolve_contact($pdo,$r,time())['contact_state']==='absent','authoritative no device relation is absent');
     mp_hw_save_contact($pdo,23,10,'Person@Example.Test',0);$contact=mp_hw_contact($pdo,23);
@@ -109,10 +123,54 @@ tenant_scope(1,static function()use($pdo,$workflow,$source,$sender,$mysql):void{
     $pending=mp_hw_deliver($pdo,$new['finding_key'],$fail);$frozen=$pending['pending_payload'];
     $pdo->exec('UPDATE westy_hardware_findings SET next_attempt_at=NULL');$pending=mp_hw_deliver($pdo,$new['finding_key'],$fail);
     hw_check($pending['pending_payload']===$frozen&&(int)$pending['attempts']===2,'lost receipt retry preserves exact frozen event bytes');
+    $race=true;
+    $raced=mp_hw_deliver($pdo,$change['finding_key'],static function(string $body)use($sender,&$remote,&$race):array{
+        $q=json_decode($body,true);
+        if($q['action']==='hardware_outcome'&&$race){$race=false;$remote['version']++;}
+        return $sender($body);
+    });
+    $first=$pdo->query("SELECT * FROM westy_hardware_deliveries WHERE finding_key='".$change['finding_key']."' ORDER BY sequence_number")->fetchAll();
+    hw_check(count($first)===2&&$first[0]['state']==='refused'&&$first[1]['state']==='pending','confirmed version conflict and same-scope absence append a fresh delivery event');
+    $beforeFacts=json_decode($first[0]['payload'],true);$afterFacts=json_decode($first[1]['payload'],true);
+    hw_check($beforeFacts['event_key']!==$afterFacts['event_key']&&$afterFacts['expected_version']===$remote['version'],'replacement event uses fresh UUID and current ticket version');
+    foreach(['event_key','expected_version','occurred_at'] as $key){unset($beforeFacts[$key],$afterFacts[$key]);}
+    hw_check($beforeFacts===$afterFacts&&$raced['pending_payload']===$first[0]['payload'],'all finding facts and the original frozen request remain unchanged after recovery');
+    $raced=mp_hw_deliver($pdo,$change['finding_key'],$sender);
+    hw_check($raced['delivery_state']==='accepted'&&json_decode($raced['receipt_json'],true)['event_key']===json_decode($first[1]['payload'],true)['event_key'],'new event acceptance retains the refused attempt and its receipt');
+    $historicalReceipt=$raced['receipt_json'];$remote=['version'=>$remote['version']+1,'state'=>'needs_human'];
+    $pdo->exec("UPDATE westy_hardware_findings SET next_status_at=NULL WHERE finding_key='".$change['finding_key']."'");
+    $raced=mp_hw_refresh_status($pdo,$change['finding_key'],$sender);
+    hw_check($raced['receipt_json']===$historicalReceipt&&$pdo->query('SELECT remote_state FROM westy_alert_workflows')->fetchColumn()==='needs_human','current ownership refresh never rewrites historical human-owned acceptance');
+    $lost=mp_hw_record($pdo,$workflow,11512,'storage_capacity','replace_computer','owner_preserve_data','Same replacement plan with a lost accepted response.',10);
+    $lost=mp_hw_deliver($pdo,$lost['finding_key'],static function(string $body)use($sender):array{
+        $r=$sender($body);if(json_decode($body,true)['action']==='hardware_outcome')throw new RuntimeException('Synthetic lost response');return $r;
+    });
+    hw_check($lost['delivery_state']==='accepted'&&(int)$lost['attempts']===1&&(int)$lost['status_pending']===0,'lost accepted response reconciles by actual finding status without a second event');
+    $pdo->exec('UPDATE westy_hardware_findings SET next_attempt_at=NULL');
+    $thrown=mp_hw_deliver($pdo,$new['finding_key'],static function():array{throw new RuntimeException('Synthetic transport exception');});
+    hw_check((int)$thrown['attempts']===3&&$thrown['pending_payload']===$frozen&&mp_hw_delivery($pdo,$new['finding_key'])['state']==='pending','sender exception commits bounded attempt accounting and preserves uncertain original event');
+    $statusFail=mp_hw_record($pdo,$workflow,11512,'storage_capacity','replace_computer','owner_preserve_data','Same replacement plan with temporarily unavailable current status.',10);
+    $statusFail=mp_hw_deliver($pdo,$statusFail['finding_key'],static function(string $body)use($sender):array{
+        if(json_decode($body,true)['action']==='hardware_status')throw new RuntimeException('Synthetic status outage');return $sender($body);
+    });
+    hw_check($statusFail['delivery_state']==='accepted'&&(int)$statusFail['status_pending']===1&&$statusFail['receipt_json']!==null,'failed current-status read retains accepted delivery and separately pending status');
+    $acceptedReceipt=$statusFail['receipt_json'];$remote=['version'=>$remote['version']+1,'state'=>'human_owned'];
+    $pdo->exec("UPDATE westy_hardware_findings SET next_status_at=NULL WHERE finding_key='".$statusFail['finding_key']."'");
+    $statusFail=mp_hw_deliver($pdo,$statusFail['finding_key'],$sender);
+    hw_check($statusFail['receipt_json']===$acceptedReceipt&&(int)$statusFail['attempts']===1&&(int)$statusFail['status_pending']===0&&$pdo->query('SELECT remote_state FROM westy_alert_workflows')->fetchColumn()==='human_owned','status retry refreshes cache without resubmitting an accepted event');
+    $statusCalls=0;$lostReceipt=$lost['receipt_json'];
+    $unavailable=static function()use(&$statusCalls):array{$statusCalls++;throw new RuntimeException('Synthetic prolonged status outage');};
+    for($n=0;$n<11;$n++){
+        $pdo->exec("UPDATE westy_hardware_findings SET next_status_at=NULL WHERE finding_key='".$lost['finding_key']."'");
+        $lost=mp_hw_refresh_status($pdo,$lost['finding_key'],$unavailable);
+    }
+    hw_check($statusCalls===10&&$lost['delivery_state']==='accepted'&&$lost['receipt_json']===$lostReceipt&&(int)$lost['status_pending']===0&&$lost['last_error']==='hardware_status_needs_operator','status transport exceptions stop after ten attempts without revoking immutable acceptance');
     if($mysql){
         hw_refuse(fn()=>$pdo->exec("UPDATE westy_hardware_findings SET evidence_json='{}' WHERE finding_key='".$new['finding_key']."'"),'database rejects mutation of immutable source evidence');
         hw_refuse(fn()=>$pdo->exec("UPDATE westy_hardware_findings SET pending_payload='{}' WHERE finding_key='".$new['finding_key']."'"),'database rejects rewriting a frozen external event');
         hw_refuse(fn()=>$pdo->exec("DELETE FROM westy_hardware_findings WHERE finding_key='".$new['finding_key']."'"),'database retains immutable finding history');
+        hw_refuse(fn()=>$pdo->exec("UPDATE westy_hardware_deliveries SET payload='{}' WHERE event_key='".$first[0]['event_key']."'"),'database retains refused immutable delivery bytes');
+        hw_refuse(fn()=>$pdo->exec("DELETE FROM westy_hardware_deliveries WHERE event_key='".$first[0]['event_key']."'"),'database retains append-only refused delivery history');
     }
     $signed=json_encode($r,JSON_THROW_ON_ERROR);$ts=(string)time();$secret=westy_workflow_config()['hmac_secret'];
     $server=['REQUEST_METHOD'=>'POST','REQUEST_URI'=>MP_HW_CONTACT_PATH,'HTTP_X_8W_SERVICE'=>'safeharbor-workflow','HTTP_X_8W_TIMESTAMP'=>$ts,'HTTP_X_8W_SIGNATURE'=>mp_hw_contact_signature($signed,$ts,$secret)];
@@ -121,9 +179,19 @@ tenant_scope(1,static function()use($pdo,$workflow,$source,$sender,$mysql):void{
     hw_refuse(fn()=>mp_hw_json('{"schema_version":1,"schema_\u0076ersion":1}'),'escaped duplicate request keys rejected');
     hw_refuse(fn()=>mp_hw_contact_request($r+['email'=>'guessed@example.test']),'caller cannot supply recipient');
     require_once APP_ROOT.'/lib/script_catalog.php';$cleanup=null;foreach(mp_builtin_script_catalog() as $s)if($s['key']==='maint_component_cleanup')$cleanup=$s;
+    $canonicalCleanup=str_replace(["\r\n","\r"],"\n",$cleanup['body']);
     hw_check(!mp_cleanup_payload_stopped($pdo,23,$cleanup['body']),'absent Stop allows normal known cleanup');
+    $historicalBody="Write-Output 'synthetic historical cleanup'\nWrite-Output 'retained catalog version'\n";
+    $historicalWire=str_replace("\n","\r\n",$historicalBody);
+    $pdo->prepare('INSERT INTO scripts VALUES(?,?,?,?)')->execute([91,1,'maint_component_cleanup',$historicalBody]);
+    if($mysql){
+        // This source job genuinely precedes the following Stop in the synthetic history.
+        $q=$pdo->prepare('INSERT INTO jobs VALUES(?,?,?,?,?,?,?,?)');$q->execute([11514,23,'running',null,null,$historicalWire,null,'powershell']);
+    }
     mp_cleanup_save_stop($pdo,23,10,true,0,'Owner stopped further deletion and cleanup.','synthetic-human-message');
     hw_check(mp_cleanup_stopped($pdo,23)&&mp_cleanup_payload_stopped($pdo,23,$cleanup['body']),'Stop prevents known component cleanup at delivery boundary');
+    hw_check(mp_cleanup_payload_stopped($pdo,23,str_replace("\n","\r\n",$canonicalCleanup))&&mp_cleanup_payload_stopped($pdo,23,str_replace("\n","\r",$canonicalCleanup)),'normal UI CRLF and lone-CR known cleanup remain stopped');
+    hw_check(mp_cleanup_payload_stopped($pdo,23,$historicalWire),'historical LF catalog body also recognizes unchanged UI CRLF wire bytes');
     hw_check(mp_cleanup_catalog_stopped($pdo,23,['catalog_key'=>'maint_clear_temp']),'future ticket or automation uses same durable device Stop');
     hw_check(!mp_cleanup_payload_stopped($pdo,23,'Get-Date')&&!mp_cleanup_catalog_stopped($pdo,23,['catalog_key'=>'fix_restart_spooler']),'unrelated authorized diagnostics and repairs remain allowed');
     hw_check(!mp_cleanup_stopped($pdo,24),'Stop does not cross tenant boundary');
@@ -133,10 +201,14 @@ tenant_scope(1,static function()use($pdo,$workflow,$source,$sender,$mysql):void{
     $pdo->exec('UPDATE agents SET client_id=4 WHERE id=23');hw_check(mp_cleanup_stopped($pdo,23),'original exact binding retains its Stop');
     if($mysql){
         require_once APP_ROOT.'/lib/jobs.php';
-        $q=$pdo->prepare('INSERT INTO jobs VALUES(?,?,?,?,?,?,?,?)');$q->execute([11514,23,'running',null,null,$cleanup['body'],null,'powershell']);
+        $before=(int)$pdo->query('SELECT COUNT(*) FROM jobs')->fetchColumn();
+        try{mp_job_insert($pdo,23,10,'powershell',str_replace("\n","\r\n",$canonicalCleanup));hw_check(false,'known cleanup admission must refuse');}
+        catch(RuntimeException $e){hw_check($e->getMessage()==='Known cleanup is stopped for this computer.','real job admission refuses UI CRLF known cleanup');}
+        hw_check((int)$pdo->query('SELECT COUNT(*) FROM jobs')->fetchColumn()===$before,'stopped CRLF admission creates no job');
         $called=false;
         hw_refuse(function()use($pdo,&$called):void{mp_job_active_tenant_effect($pdo,23,11514,static function()use(&$called):void{$called=true;});},'known cleanup queued before Stop cannot reach external RT delivery');
         hw_check(!$called,'delivery callback never runs under current Stop');
+        hw_check($pdo->query('SELECT payload FROM jobs WHERE id=11514')->fetchColumn()===$historicalWire,'RT Stop classification preserves exact historical CRLF payload bytes');
     }
     mp_cleanup_save_stop($pdo,23,10,false,1,'Owner explicitly allows cleanup again.','synthetic-human-clear');hw_check(!mp_cleanup_stopped($pdo,23),'current explicit Allow clears only this Stop');
     $q=$pdo->prepare('INSERT INTO jobs VALUES(?,?,?,?,?,?,?,?)');
@@ -149,6 +221,68 @@ tenant_scope(1,static function()use($pdo,$workflow,$source,$sender,$mysql):void{
     hw_check((int)$pdo->query('SELECT COUNT(*) FROM westy_hardware_findings')->fetchColumn()===$before,'automatic diagnostic conclusion is stable on repeat');
     hw_check(mp_hw_measurement(['id'=>1,'status'=>'done','exit_code'=>0,'finished_at'=>gmdate('Y-m-d H:i:s'),'payload'=>'','output'=>'{"Status":"Error"}'],'hardware_failure')===null,'generic disk error is not predictive failure or upgrade proof');
     hw_check(mp_hw_source_kind('Write-Output "{Status: Pred Fail}"')===null,'fabricated model output is not a measured diagnostic source');
+    $addMeasured=static function(int $id,int $generation,string $script,array $output)use($pdo):void{
+        $at=gmdate('Y-m-d H:i:s',time()-20);
+        $pdo->prepare('INSERT INTO jobs VALUES(?,?,?,?,?,?,?,?)')->execute([$id,23,'done',0,$at,$script,json_encode($output),'powershell']);
+        $pdo->prepare('INSERT INTO repair_executions VALUES(?,?,?,?,?,?,?,?,?)')->execute([$generation,1,23,4,'11111111-1111-4111-8111-111111111111',$id,hash('sha256',$script),$at,null]);
+        $pdo->prepare('INSERT INTO westy_diag_probes VALUES(?,?,?,?,?)')->execute([$generation,33,$id,'auto',$generation]);
+    };
+    $addMeasured(11516,3,$source,['DeviceID'=>'C:','Size'=>100000000000,'FreeSpace'=>2000000000]);
+    $capacity=mp_hw_record($pdo,$workflow,11516,'storage_capacity','component_upgrade','predictive_failure','Unused automatic default.',0);
+    $capacityPayload=json_decode($capacity['pending_payload'],true);
+    hw_check((int)$capacity['decision_revision']===2&&str_contains($capacityPayload['summary'],'recorded owner/technician decision')&&!str_contains($capacityPayload['summary'],'predictive'),'fresh automatic capacity evidence preserves the actual saved decision without inventing a disk failure');
+    $cpu=westy_workflow_checks()['cpu_hardware'];$addMeasured(11517,4,$cpu,['DataWidth'=>32,'AddressWidth'=>32]);
+    hw_refuse(fn()=>mp_hw_record($pdo,$workflow,11517,'unsupported_hardware','replace_computer','native_x64_requirement','Unused automatic reason.',0),'32-bit CPU without a selected required capability is not an upgrade decision');
+    $GLOBALS['CONFIG']['agent_update']=['enabled'=>true,'target_version'=>'1.26.6','fleet_wide'=>false];
+    $pdo->exec("UPDATE agents SET target_version='1.26.6' WHERE id=23");
+    hw_check(mp_hw_session_conclusion($pdo,['id'=>33]),'normal diagnostic conclusion automatically classifies a measured CPU limit against an existing selected native requirement');
+    $unsupported=$pdo->query("SELECT f.* FROM westy_hardware_findings f JOIN westy_hardware_issues i ON i.issue_key=f.issue_key WHERE i.constraint_code='unsupported_hardware'")->fetch();
+    $evidence=json_decode($unsupported['evidence_json'],true);$unsupportedPayload=json_decode($unsupported['pending_payload'],true);
+    hw_check($evidence['measurement']['required_capability']['target_version']==='1.26.6'&&$evidence['measurement']['facts'][0]['processor_data_width']===32&&$evidence['decided_by']===null,'automatic fixed-limit evidence binds the measured hardware and selected workload without a manual decision');
+    hw_check(str_contains($unsupportedPayload['summary'],'selected 64-bit Milepost release')&&str_contains($unsupportedPayload['upgrade_options'],'replacement computer'),'automatic fixed-limit summary gives practical conditional replacement guidance');
+    $cpuJob=['id'=>11517,'status'=>'done','exit_code'=>0,'finished_at'=>gmdate('Y-m-d H:i:s'),'payload'=>$cpu];
+    hw_check(mp_hw_measurement($cpuJob+['output'=>'{"DataWidth":64,"AddressWidth":32}'],'unsupported_hardware')===null&&mp_hw_measurement($cpuJob+['output'=>'{"AddressWidth":32}'],'unsupported_hardware')===null,'32-bit OS address width never proves a physical processor hardware limit');
+    $pdo->exec('UPDATE agents SET update_held=1 WHERE id=23');
+    hw_refuse(fn()=>mp_hw_record($pdo,$workflow,11517,'unsupported_hardware','replace_computer','native_x64_requirement','Unused automatic reason.',0),'an explicit update hold removes the automatic selected-workload conclusion');
+    $pdo->exec('UPDATE agents SET update_held=0,target_version=NULL WHERE id=23');
+    hw_refuse(fn()=>mp_hw_record($pdo,$workflow,11517,'unsupported_hardware','replace_computer','native_x64_requirement','Unused automatic reason.',0),'cleared selected requirement is rechecked even after a prior automatic issue');
+    if($mysql){
+        // Exercise the actual new HTTP endpoint, including its read-only SQL and signed headers.
+        $config=$GLOBALS['CONFIG'];$config['force_https']=false;
+        $config['db']=['host'=>getenv('MILEPOST_TEST_DB_HOST'),'port'=>(int)(getenv('MILEPOST_TEST_DB_PORT')?:3306),'name'=>$schema,'user'=>getenv('MILEPOST_TEST_DB_USER'),'pass'=>getenv('MILEPOST_TEST_DB_PASS'),'charset'=>'utf8mb4'];
+        file_put_contents($tmp.'/config/config.php','<?php return '.var_export($config,true).';');
+        mkdir($tmp.'/public/api/svc',0700,true);copy(__DIR__.'/../public/api/svc/westy_hardware_contact.php',$tmp.'/public/api/svc/westy_hardware_contact.php');
+        $listener=stream_socket_server('tcp://127.0.0.1:0',$errno,$errstr);if(!$listener)throw new RuntimeException('Fixture listener unavailable');
+        $address=stream_socket_get_name($listener,false);fclose($listener);
+        $server=proc_open([PHP_BINARY,'-S',$address,'-t',$tmp.'/public'],[0=>['pipe','r'],1=>['file',$tmp.'/http.log','a'],2=>['file',$tmp.'/http.log','a']],$pipes);
+        if(!is_resource($server))throw new RuntimeException('Fixture HTTP server unavailable');fclose($pipes[0]);
+        try{
+            $ready=false;for($attempt=0;$attempt<50;$attempt++){$socket=@stream_socket_client('tcp://'.$address,$errno,$errstr,0.1);if($socket){fclose($socket);$ready=true;break;}usleep(20000);}
+            hw_check($ready,'actual resolver HTTP fixture starts on an unused loopback port');
+            mp_hw_save_contact($pdo,23,10,'current@example.test',3);
+            $request=array_replace($r,['finding_key'=>$change['finding_key'],'decision_revision'=>2,'request_key'=>bin2hex(random_bytes(16))]);
+            $call=static function(array $request,bool $bad=false,string $query='')use($address):array{
+                $body=json_encode($request,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES);$ts=(string)time();$secret=westy_workflow_config()['hmac_secret'];
+                $headers=['Content-Type: application/json','X-8W-Service: safeharbor-workflow','X-8W-Timestamp: '.$ts,'X-8W-Signature: '.($bad?str_repeat('0',64):mp_hw_contact_signature($body,$ts,$secret))];
+                $raw=file_get_contents('http://'.$address.MP_HW_CONTACT_PATH.$query,false,stream_context_create(['http'=>['method'=>'POST','header'=>implode("\r\n",$headers),'content'=>$body,'ignore_errors'=>true,'timeout'=>10]]));
+                $lines=$http_response_header??[];preg_match('/^HTTP\/\S+ ([0-9]{3})/',$lines[0]??'',$status);$responseHeaders=[];
+                foreach($lines as $line)if(str_contains($line,':')){[$key,$value]=explode(':',$line,2);$responseHeaders[strtolower($key)]=trim($value);}
+                return [(int)($status[1]??0),$raw,$responseHeaders];
+            };
+            [$status,$raw,$headers]=$call($request);$response=json_decode($raw,true,16,JSON_THROW_ON_ERROR);
+            hw_check($status===200&&$response['contact_state']==='present'&&$response['email']==='current@example.test','actual signed HTTP resolver returns only the current explicit relation');
+            hw_check(hash_equals(mp_hw_contact_signature($raw,$headers['x-8w-timestamp'],westy_workflow_config()['hmac_secret'],true),$headers['x-8w-signature']),'actual HTTP response signature covers exact returned bytes');
+            hw_check(str_contains($headers['cache-control'],'no-store'),'actual contact response cannot be cached');
+            hw_check($call($request,true)[0]===401&&$call($request,false,'?forged=1')[0]===401,'actual endpoint refuses forged signatures and unsigned query paths');
+            [$status,$raw]=$call(array_replace($request,['device_id'=>24]));$response=json_decode($raw,true);
+            hw_check($status===200&&$response['contact_state']==='stale'&&$response['email']===null,'actual endpoint discloses no contact for forged device lineage');
+            mp_hw_save_contact($pdo,23,10,'',4);[$status,$raw]=$call($request);$response=json_decode($raw,true);
+            hw_check($status===200&&$response['contact_state']==='absent'&&$response['email']===null,'actual delayed HTTP read observes explicit contact removal');
+        }finally{
+            proc_terminate($server);proc_close($server);unlink($tmp.'/public/api/svc/westy_hardware_contact.php');
+            foreach(['public/api/svc','public/api','public'] as $dir)rmdir($tmp.'/'.$dir);if(is_file($tmp.'/http.log'))unlink($tmp.'/http.log');
+        }
+    }
     if($path=getenv('MP_HW_EXPORT'))file_put_contents($path,json_encode(['payload'=>$payload,'raw'=>$f['pending_payload'],'headers'=>westy_workflow_headers($f['pending_payload']),'request'=>$r,'resolved'=>$resolved,'receipt'=>json_decode($f['receipt_json'],true)],JSON_THROW_ON_ERROR|JSON_PRETTY_PRINT));
 });
 echo 'PASS '.$passes.' hardware producer/resolver/Stop assertions'.($mysql?' (MySQL migration)':' (SQLite)')."\n";

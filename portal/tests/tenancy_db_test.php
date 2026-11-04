@@ -427,6 +427,7 @@ $ddl = [
     "CREATE TABLE westy_device_cleanup_stops (id INT PRIMARY KEY,tenant_id INT NOT NULL) ENGINE=InnoDB",
     "CREATE TABLE westy_device_contacts (id INT PRIMARY KEY,tenant_id INT NOT NULL) ENGINE=InnoDB",
     "CREATE TABLE westy_hardware_findings (id INT PRIMARY KEY,tenant_id INT NOT NULL) ENGINE=InnoDB",
+    "CREATE TABLE westy_hardware_deliveries (id INT PRIMARY KEY,tenant_id INT NOT NULL) ENGINE=InnoDB",
     "CREATE TABLE westy_hardware_issues (id INT PRIMARY KEY,tenant_id INT NOT NULL) ENGINE=InnoDB",
     "CREATE TABLE westy_automatic_intake (tenant_id INT PRIMARY KEY) ENGINE=InnoDB",
     "CREATE TABLE westy_automatic_queue_origins (tenant_id INT PRIMARY KEY) ENGINE=InnoDB",
@@ -534,7 +535,7 @@ foreach (['westy_tenant_policies','westy_automatic_intake','westy_automatic_queu
         mp_pool_preflight_decide($policyOwners,'single')['ok']===false && $policyOwners['foreign_owner_rows']>0);
     $pdo->exec("DELETE FROM $policyTable");
 }
-foreach(['westy_device_cleanup_stops','westy_device_contacts','westy_hardware_findings','westy_hardware_issues'] as $hardwareTable){
+foreach(['westy_device_cleanup_stops','westy_device_contacts','westy_hardware_deliveries','westy_hardware_findings','westy_hardware_issues'] as $hardwareTable){
     $pdo->exec("INSERT INTO $hardwareTable(id,tenant_id) VALUES(1,2)");
     $hardwareOwners=mp_pool_preflight_snapshot($pdo);
     t('pool preflight SQL: retained foreign hardware/contact/Stop evidence prevents house rollback: '.$hardwareTable,

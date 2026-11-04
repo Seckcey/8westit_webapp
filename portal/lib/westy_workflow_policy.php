@@ -8,6 +8,7 @@ function westy_workflow_checks(): array
     return [
         'storage' => 'Get-CimInstance Win32_LogicalDisk -Filter "DriveType=3" | Select-Object DeviceID,Size,FreeSpace | ConvertTo-Json -Compress',
         'disk_hardware' => 'Get-CimInstance Win32_DiskDrive | Select-Object Model,Status | ConvertTo-Json -Compress',
+        'cpu_hardware' => 'Get-CimInstance Win32_Processor | Select-Object DataWidth,AddressWidth | ConvertTo-Json -Compress',
         'services' => 'Get-Service | Select-Object -First 100 Name,Status,StartType | ConvertTo-Json -Compress',
         'processes' => 'Get-Process | Sort-Object CPU -Descending | Select-Object -First 15 ProcessName,CPU,WorkingSet64 | ConvertTo-Json -Compress',
         'memory' => 'Get-CimInstance Win32_OperatingSystem | Select-Object TotalVisibleMemorySize,FreePhysicalMemory,LastBootUpTime | ConvertTo-Json -Compress',

@@ -1507,4 +1507,39 @@ try{
     }
 }finally{unset($GLOBALS['queue_handoff_receiver']);diag_unlock($p,$unknownLock);}
 
+// Complete the same automatic queue item from a fresh hardware status, not its stale working cache.
+$p->exec('DELETE FROM endpoint_shell_actions');$p->exec('DELETE FROM westy_automatic_queue_origins');$p->exec('DELETE FROM westy_automatic_intake');
+queue_reset();$policy=westy_policy_read($p);westy_policy_save($p,1,$policy['revision'],westy_policy_defaults());
+unset($GLOBALS['queue_provider_reply']);
+$p->exec("ALTER TABLE agents ADD agent_uid VARCHAR(36) DEFAULT '77777777-7777-4777-8777-777777777777',ADD target_version VARCHAR(32) NULL,ADD update_held INT DEFAULT 0");
+mp_test_execute_sql_file($p,mp_test_migration('2026-11-04_westy_hardware_outcomes.sql'));
+$hardwareReceipt=null;$hardwareCalls=0;$hardwareStatusCalls=0;$hardwareResolveCalls=0;
+$GLOBALS['queue_handoff_receiver']=static function(string $raw)use(&$hardwareReceipt,&$hardwareCalls,&$hardwareStatusCalls,&$hardwareResolveCalls):?array{
+    $q=json_decode($raw,true,16,JSON_THROW_ON_ERROR);
+    if($q['schema_version']===1){if($q['action']==='resolve')$hardwareResolveCalls++;return null;}
+    if($q['action']==='hardware_outcome'){
+        $hardwareCalls++;
+        return $hardwareReceipt=['schema_version'=>3,'ok'=>true,'action'=>'hardware_outcome']+array_intersect_key($q,array_flip(['event_key','workflow_key','tenant_slug','customer_id','alert_key','finding_key','issue_key','decision_revision']))
+            +['ticket_id'=>10,'ticket_url'=>'https://safeharbor.8westit.com/ticket.php?id=10','version'=>$q['expected_version']+1,'state'=>'needs_human','receipt_id'=>$q['event_key'],'outcome'=>'needs_hardware_upgrade','notice_id'=>1,'deduplicated'=>false,'request_sha256'=>hash('sha256',$raw),'replayed'=>false];
+    }
+    $hardwareStatusCalls++;
+    if(!$hardwareReceipt)return ['ok'=>false,'error'=>'hardware_finding_not_found'];
+    return ['schema_version'=>3,'ok'=>true,'action'=>'hardware_status']+array_intersect_key($q,array_flip(['event_key','workflow_key','tenant_slug','customer_id','alert_key','finding_key']))
+        +['ticket_id'=>10,'outcome'=>'needs_hardware_upgrade','version'=>$hardwareReceipt['version'],'state'=>'needs_human','ticket'=>['status'=>'open','assignee_id'=>null,'client_id'=>1],'notice'=>['id'=>1,'state'=>'skipped','detail_code'=>'no_device_email','mail_queue_id'=>null],'original_receipt'=>$hardwareReceipt];
+};
+try{
+    $q=queue_start_one();$item=queue_item($q);$sid=(int)$item['session_id'];
+    $GLOBALS['queue_provider_reply']=['ok'=>true,'data'=>['hypothesis'=>'Read disk health','explanation'=>'Read-only hardware measurement','probe_script'=>westy_workflow_checks()['disk_hardware'],'done'=>false,'report'=>null]];
+    westy_queue_tick($p);$job=(int)$p->query('SELECT id FROM jobs ORDER BY id DESC LIMIT 1')->fetchColumn();
+    check($job>0&&westy_workflow_for_session($p,$sid)['remote_state']==='working','automatic hardware fixture starts with the actual queue and current working ownership');
+    $p->beginTransaction();check(repair_execution_claim($p,$job,3),'hardware fixture uses the real immutable diagnostic delivery receipt');$p->commit();
+    $p->prepare("UPDATE jobs SET status='done',exit_code=0,finished_at=UTC_TIMESTAMP(),output=? WHERE id=?")->execute(['{"Model":"Synthetic disk","Status":"Pred Fail"}',$job]);
+    $GLOBALS['queue_provider_reply']=['ok'=>true,'data'=>['hypothesis'=>'','explanation'=>'','probe_script'=>null,'done'=>true,'report'=>'The measured disk needs hardware assessment; the incident remains unresolved.']];
+    westy_queue_tick($p);
+    check((int)$p->query('SELECT COUNT(*) FROM westy_hardware_findings')->fetchColumn()===1,'actual diagnostic completion records the automatic measured hardware finding');
+    westy_queue_tick($p);
+    check($hardwareCalls===1&&$hardwareStatusCalls>=1&&westy_workflow_for_session($p,$sid)['remote_state']==='needs_human','normal delivery performs fresh hardware status and replaces stale working ownership');
+    check(queue_item($q)['status']==='needs_human'&&queue_item($q)['finished_at']!==null&&$hardwareResolveCalls===0,'the same actual queue item finishes unresolved with its human and never sends a repaired resolution');
+}finally{unset($GLOBALS['queue_handoff_receiver'],$GLOBALS['queue_provider_reply']);}
+
 echo "$pass queue and migration checks passed\n";
