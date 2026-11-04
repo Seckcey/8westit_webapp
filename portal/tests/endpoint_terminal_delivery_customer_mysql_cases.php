@@ -46,6 +46,11 @@ finally{$p->prepare('UPDATE desktop_interactive_sessions SET expires_at=? WHERE 
 // Actual allocation for customer-originated SYSTEM work keeps the original
 // service actor, personal restrictions and connection-duration authority.
 $GLOBALS['CONFIG']['endpoint_terminal_delivery']=['enabled'=>true,'devices'=>[['tenant_id'=>1,'agent_id'=>1]]];
+$deliverySavedGuard=$shellSvc('terminal_preferences',[])['execution_guard'];
+$deliverySetGuard=static function(string $guard)use($shellSvc):void{
+    $prefs=$shellSvc('terminal_preferences',[]);
+    $shellSvc('terminal_preferences',['revision'=>$prefs['revision'],'restrictions'=>$prefs['restrictions'],'execution_guard'=>$guard]);
+};
 try{
     dx_check($shellNative('terminal_delivery_capabilities',['runtime'=>ENDPOINT_TERMINAL_RUNTIME])['state']==='unsupported','customer user-context peer retains the legacy protocol during a SYSTEM pilot');
     $deliveryInput=$terminalInput('system');$deliveryPrepared=$shellSvc('terminal_queue',$deliveryInput);$review($deliveryInput);
@@ -53,6 +58,16 @@ try{
         'delivery_version'=>1,'delivery_id'=>bin2hex(random_bytes(16)),'delivery_attempt'=>1];
     $allocated=$system('terminal_poll',$deliveryPoll);
     dx_check(isset($allocated['terminal'])&&$allocated['delivery']['action_id']===$deliveryPrepared['action_id'],'actual customer SYSTEM first claim binds its original approved action');
+    $independentInput=$terminalInput('system');$deliverySetGuard('deny');
+    dx_check(dx_denied(fn()=>$shellSvc('terminal_queue',$independentInput)),'an explicit user Deny still guards independent admission during retained delivery');
+    $deliverySetGuard('allow');
+    $independentPrepared=$shellSvc('terminal_queue',$independentInput);$review($independentInput);
+    $independentPoll=array_replace($deliveryPoll,['delivery_id'=>bin2hex(random_bytes(16))]);
+    $independent=$system('terminal_poll',$independentPoll);
+    dx_check(isset($independent['terminal'])&&$independent['delivery']['action_id']===$independentPrepared['action_id']
+        &&$independentPrepared['action_id']!==$deliveryPrepared['action_id'],'a retained claim does not block independently authorized same-device work under Allow');
+    $shellSvc('terminal_cancel',$terminalIdentity($independentInput));
+    dx_check(!isset($system('terminal_poll',array_replace($independentPoll,['delivery_attempt'=>2]))['terminal']),'operator cancellation prevents retained redelivery without affecting another owner');
     $GLOBALS['CONFIG']['endpoint_terminal_delivery']['devices']=[];
     dx_check($system('terminal_delivery_capabilities',['runtime'=>ENDPOINT_TERMINAL_RUNTIME])['state']==='unsupported','withdrawing the selected device disables new capability advertisement');
     $retried=$system('terminal_poll',array_replace($deliveryPoll,['delivery_attempt'=>2]));
@@ -63,4 +78,4 @@ try{
         'exit_code'=>0,'stdout'=>'synthetic allocated customer result','stderr'=>'','duration_ms'=>1,'truncated'=>false];
     dx_check($system('terminal_progress',$deliveryIdentity+['progress'=>$deliveryProgress])['state']==='completed','allocated customer result settles the same action');
     $system('terminal_stop',$deliveryIdentity);
-}finally{unset($GLOBALS['CONFIG']['endpoint_terminal_delivery']);}
+}finally{$deliverySetGuard($deliverySavedGuard);unset($GLOBALS['CONFIG']['endpoint_terminal_delivery']);}

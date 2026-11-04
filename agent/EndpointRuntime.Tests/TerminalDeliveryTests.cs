@@ -170,23 +170,32 @@ internal static class TerminalDeliveryTests
                     "only the matching acknowledged owner performs bounded Stop after local cancellation");
             }
         }
-        if (system)
+        if (system) foreach (var retry in new[] { false, true })
         {
             var grant = Grant(new Dictionary<string, object> { ["delivery_id"] = Guid.NewGuid().ToString("N") }, null,
                 "Write-Output 'versioned-system-success'", root).Grant;
-            var starts = 0; var stops = 0; var finals = 0; var events = new List<TerminalDiagnostic>();
-            using (var peer = new TerminalPeer(executable, Path.Combine(root, "delivery-system-success"), (operation, data, token) =>
+            var starts = 0; var stops = 0; var finals = 0; var events = new List<TerminalDiagnostic>(); var ids = new List<string>();
+            var store = Path.Combine(root, retry ? "delivery-system-retried-success" : "delivery-system-success");
+            using (var peer = new TerminalPeer(executable, store, (operation, data, token) =>
             {
                 if (operation == "terminal_start") { starts++; return Task.FromResult(Bound(grant, data, "running")); }
                 if (operation == "terminal_stop") { stops++; return Task.FromResult(Bound(grant, data, "stopped")); }
                 var progress = (TerminalProgress)((IDictionary<string, object>)data)["progress"];
                 if (progress.state == "completed") { finals++; check(progress.exit_code == 0 && progress.stdout.Contains("versioned-system-success"), "actual SYSTEM versioned execution returns its original result"); }
                 return Task.FromResult(Bound(grant, data, progress.state));
-            }, events.Add, (operation, data, token) => Task.FromResult(operation == "terminal_delivery_capabilities" ? Ready() : Bound(grant, data))))
+            }, events.Add, (operation, data, token) =>
+            {
+                if (operation == "terminal_delivery_capabilities") return Task.FromResult(Ready());
+                ids.Add((string)((IDictionary<string, object>)data)["delivery_id"]);
+                if (retry && ids.Count == 1) throw new TerminalDeliveryException(TerminalDeliveryFailure.Timeout);
+                return Task.FromResult(Bound(grant, data));
+            }))
             {
                 check(await peer.RunOnce(null, null, CancellationToken.None) == "completed" && starts == 1 && stops == 1 && finals == 1
-                    && events.Any(e => e.Stage == TerminalStage.ExecutorInit) && peer.ActiveCount == 0,
-                    "actual SYSTEM versioned claim executes once after matching Start and releases ownership");
+                    && ids.Count == (retry ? 2 : 1) && ids.Distinct().Count() == 1
+                    && events.Count(e => e.Stage == TerminalStage.ExecutorInit) == 1 && peer.ActiveCount == 0
+                    && Directory.GetFiles(Path.Combine(store, "Receipts"), "*.receipt").Length == 1,
+                    "actual SYSTEM " + (retry ? "retried" : "initial") + " claim creates one receipt/Start/executor after matching acknowledgment");
             }
         }
     }

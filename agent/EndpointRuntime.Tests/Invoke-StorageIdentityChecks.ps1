@@ -116,9 +116,11 @@ try {
     if (-not (Test-Path -LiteralPath $resultPath) -or (Get-Item -LiteralPath $resultPath).Length -gt 1024) { throw 'Missing or oversized SYSTEM result.' }
     $result = Get-Content -LiteralPath $resultPath -Raw | ConvertFrom-Json
     $keys = @($result.PSObject.Properties.Name | Sort-Object)
+    # 66 existing identity/storage + 48 parser/lifecycle + 18 delivery receipt/Start
+    # assertions. The exact total refuses skipped groups rather than accepting a minimum.
     if (($keys -join ',') -cne 'assertions,passed,system' -or $result.system -isnot [bool] -or -not $result.system -or
-        $result.passed -isnot [bool] -or -not $result.passed -or $result.assertions -ne 66) { throw 'SYSTEM result does not prove all 66 actual-identity storage assertions.' }
-    Write-Host 'ALL 66 ACTUAL SYSTEM STORAGE ASSERTIONS PASSED'
+        $result.passed -isnot [bool] -or -not $result.passed -or $result.assertions -ne 132) { throw 'SYSTEM result does not prove all 132 identity/storage/delivery assertions.' }
+    Write-Host 'ALL 132 ACTUAL SYSTEM STORAGE AND DELIVERY ASSERTIONS PASSED'
 } catch { $failure = $_; throw }
 finally {
     try {
