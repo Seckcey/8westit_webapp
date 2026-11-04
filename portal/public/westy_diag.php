@@ -34,9 +34,11 @@
  *   action=followup {session_id, question}   (done sessions only; answers from the session's own
  *                                            evidence — the follow-up schema has no probe_script)
  * Response: {ok, session_id, status: active|awaiting_approval|done|aborted|error, permission,
+ *            diagnostic_outcome:null|completed|inconclusive (display only; never recovery proof),
  *            agent:{id,name}, probes:[{id,seq,hypothesis,explanation,script,script_sha256,
  *            class:read_only|mutating|unknown, decision:auto|approved|denied|pending, job_id,
- *            result_excerpt|null}], pending:null|{probe_id,seq,hypothesis,explanation,script,
+ *            result_excerpt|null, execution:null|{status:queued|running|done|error|expired|unknown|unavailable,
+ *            exit_code:null|int}}], pending:null|{probe_id,seq,hypothesis,explanation,script,
  *            script_sha256,class}, report:null|string, followups:[{id,seq,question,answer,
  *            created_at}], followups_left:int, error:null|string}
  */

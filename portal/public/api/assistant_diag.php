@@ -133,8 +133,7 @@ function diag_snapshot(PDO $pdo, int $tid, int $uid, int $sessionId, ?string $er
         $name = trim((string)$agent['display_name']);
         if ($name === '') $name = (string)$agent['hostname'];
     }
-    $probes = [];
-    foreach (westy_diag_probes_for($pdo, $sessionId) as $row) $probes[] = westy_diag_probe_public($row);
+    $probes = westy_diag_public_probes($pdo, $tid, $sessionId, $agentId);
     $pending = westy_diag_probe_pending($pdo, $sessionId);
     $status  = (string)$session['status'];
     try {
@@ -163,6 +162,7 @@ function diag_snapshot(PDO $pdo, int $tid, int $uid, int $sessionId, ?string $er
         'session_id' => $sessionId,
         'workflow'   => $workflow,
         'status'     => $status,
+        'diagnostic_outcome' => westy_diag_public_outcome($status, $probes),
         // The FRESH level, so a mid-session flip repaints the banner/labels on the next response.
         'permission' => westy_diag_fresh_level($pdo, $uid),
         'agent'      => ['id' => $agentId, 'name' => $name],

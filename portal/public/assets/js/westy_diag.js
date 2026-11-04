@@ -61,8 +61,12 @@
     active: 'tag-running', awaiting_approval: 'tag-queued',
     done: 'tag-done', aborted: 'tag-error', error: 'tag-error'
   };
-  var CLASS_LABEL = { read_only: 'read-only', mutating: 'changes the device', unknown: 'unverified — treated as mutating' };
-  var DECISION_LABEL = { auto: 'ran automatically', approved: 'you approved', denied: 'you denied', pending: 'waiting on you' };
+  var CLASS_LABEL = { read_only: 'read-only', mutating: 'may change the device', unknown: 'unverified — treated as mutating' };
+  var DECISION_LABEL = { auto: 'authorized automatically', approved: 'you approved', denied: 'you denied', pending: 'waiting on you' };
+  var EXECUTION_LABEL = {
+    queued: 'queued', running: 'start recorded', done: 'completed', error: 'reported error',
+    expired: 'expired — no confirmed completion', unknown: 'execution outcome unknown', unavailable: 'execution record unavailable'
+  };
 
   function el(tag, cls, text) {
     var d = document.createElement(tag);
@@ -116,6 +120,12 @@
       tags.appendChild(cls);
     }
     if (p.decision) tags.appendChild(el('span', 'tag', DECISION_LABEL[p.decision] || p.decision));
+    if (p.execution) {
+      var execution = p.execution;
+      var outcome = EXECUTION_LABEL[execution.status] || 'execution outcome unknown';
+      if (typeof execution.exit_code === 'number') outcome += ' · exit ' + execution.exit_code;
+      tags.appendChild(el('span', 'tag', outcome));
+    }
     turn.appendChild(tags);
     if (p.result_excerpt) {
       turn.appendChild(el('div', 'wd-result-label muted small', 'Result (excerpt):'));
@@ -178,13 +188,15 @@
     approvalSlot.appendChild(card);
   }
 
-  function renderReport(text) {
+  function renderReport(text, inconclusive) {
     reportSlot.innerHTML = '';
     var card = el('div', 'card wd-report-card');
     card.appendChild(el('h3', null, 'Westy’s report'));
     card.appendChild(el('div', 'wd-report-body', text));
     card.appendChild(el('p', 'muted small',
-      workflowMode
+      inconclusive
+        ? 'The report is saved, but these checks did not all return a successful result. These diagnostic results do not establish whether a repair or recovery occurred.'
+        : workflowMode
         ? 'Review the recorded checks and approved changes above. Safeharbor closes only after fresh monitoring verifies recovery; billing is reviewed in Coastmark.'
         : 'Any fix stays in your hands: run it from the script library, a schedule, or an update push — Westy only recommends.'));
     reportSlot.appendChild(card);
@@ -201,9 +213,10 @@
 
   function render(j) {
     if (j.workflow) workflowMode = true;
+    var inconclusive = j.status === 'done' && j.diagnostic_outcome === 'inconclusive';
     if (j.status) {
-      statusTag.textContent = STATUS_LABEL[j.status] || j.status;
-      statusTag.className = 'tag ' + (STATUS_CLASS[j.status] || '');
+      statusTag.textContent = inconclusive ? 'diagnosis inconclusive' : (STATUS_LABEL[j.status] || j.status);
+      statusTag.className = 'tag ' + (inconclusive ? 'tag-sev-warning' : (STATUS_CLASS[j.status] || ''));
     }
     if (j.agent && j.agent.name) agentLine.textContent = 'Diagnosing: ' + j.agent.name;
     if (j.permission) {
@@ -217,7 +230,7 @@
       feed.appendChild(el('p', 'muted small', 'Westy is forming its first hypothesis…'));
     }
     if (j.pending) renderApproval(j.pending); else approvalSlot.innerHTML = '';
-    if (j.report) renderReport(j.report); else reportSlot.innerHTML = '';
+    if (j.report) renderReport(j.report, inconclusive); else reportSlot.innerHTML = '';
     if (workflowStatus) {
       workflowStatus.textContent = '';
       if (j.workflow) {
@@ -227,7 +240,11 @@
           retired: 'This is a historical handoff retired by an administrator. It is not a new diagnosis. No repair or recovery is claimed.',
           reset: 'This is saved history from a ticket handoff reset. Original session evidence is retained. No repair or recovery is claimed.',
           continued: 'This is saved history. The same ticket continued in a new session after an assignee grant. These old commands were never dispatched. No repair or recovery is claimed.',
-          working: j.status === 'done' ? 'Report ready. Waiting for fresh monitoring to verify recovery.' : 'Westy owns the Safeharbor ticket.',
+          working: inconclusive
+            ? 'Diagnostic report is inconclusive. These checks do not verify a repair or recovery. Review the saved checks below.'
+            : j.status === 'done'
+              ? (j.diagnostic_outcome === 'completed' ? 'Report ready. Waiting for fresh monitoring to verify recovery.' : 'Report ready. Recovery has not been verified.')
+              : 'Westy owns the Safeharbor ticket.',
           needs_human: 'A technician needs to continue this ticket. Westy sends no new commands; a command already sent may finish.',
           human_owned: 'A technician took over this ticket. Westy sends no new commands; a command already sent may finish.',
           resolved: 'Monitoring verified recovery and Safeharbor closed the ticket. Review approved time and billing in Coastmark.'
