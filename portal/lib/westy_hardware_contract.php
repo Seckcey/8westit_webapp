@@ -81,12 +81,44 @@ function mp_hw_fact_summary(array $facts): string
     return $parts?implode(' ',$parts):'The completed device check is retained for the technician assessment.';
 }
 
+/** The legacy runner can interleave one metadata JSON line with one benign PowerShell progress document. */
+function mp_hw_metadata_progress_output(string $output): ?array
+{
+    if(strlen($output)>16384||!class_exists(DOMDocument::class))return null;
+    $lines=array_values(array_filter(array_map('trim',preg_split('/\r\n|\r|\n/',trim($output))),static fn($line)=>$line!==''));
+    if(count($lines)!==3||count(array_keys($lines,'#< CLIXML',true))!==1)return null;
+    $value=null;$progress=null;
+    foreach($lines as $line){
+        if($line==='#< CLIXML')continue;
+        if(str_starts_with($line,'{')&&$value===null){
+            try{$value=mp_hw_json($line,4096);}catch(Throwable){return null;}
+            if(($value['schema']??null)!=='westy-system-temp-metadata/v2'||count(array_filter($value,'is_array'))>0)return null;
+        }elseif(str_starts_with($line,'<Objs')&&$progress===null)$progress=$line;
+        else return null;
+    }
+    if($value===null||$progress===null||array_search('#< CLIXML',$lines,true)>array_search($progress,$lines,true)
+        ||preg_match('/<!DOCTYPE|<!ENTITY/i',$progress))return null;
+    $xml=new DOMDocument();$xml->resolveExternals=false;$xml->substituteEntities=false;
+    if(!@$xml->loadXML($progress,LIBXML_NONET|LIBXML_NOBLANKS))return null;
+    $root=$xml->documentElement;$namespace='http://schemas.microsoft.com/powershell/2004/04';
+    if(!$root||$root->localName!=='Objs'||$root->namespaceURI!==$namespace||$root->getAttribute('Version')!=='1.1.0.1'
+        ||$xml->getElementsByTagName('*')->length>256)return null;
+    $records=0;
+    foreach($root->childNodes as $node){
+        if(!$node instanceof DOMElement||$node->localName!=='Obj'||$node->namespaceURI!==$namespace||$node->getAttribute('S')!=='progress')return null;
+        $records++;
+    }
+    return $records>0?$value:null;
+}
+
 /** Extract only measured facts. Ordinary high utilization alone cannot establish an upgrade. */
 function mp_hw_measurement(array $job,string $kind): ?array
 {
     if(($job['status']??'')!=='done'||!isset($job['exit_code'])||(int)$job['exit_code']!==0||empty($job['finished_at'])
         ||!is_string($job['output']??null)||strlen($job['output'])>1048576)return null;
-    try{$v=json_decode(trim($job['output']),true,16,JSON_THROW_ON_ERROR);}catch(Throwable){return null;}
+    try{$v=json_decode(trim($job['output']),true,16,JSON_THROW_ON_ERROR);}catch(Throwable){
+        $v=$kind==='storage_capacity'?mp_hw_metadata_progress_output($job['output']):null;
+    }
     if(!is_array($v))return null;
     $at=strtotime($job['finished_at'].' UTC');if($at===false)return null;
     $facts=[];

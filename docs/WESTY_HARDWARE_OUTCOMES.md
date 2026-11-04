@@ -16,6 +16,10 @@ An owner or technician can record an evidenced storage, memory, component-failur
 
 Every source job must have a delivered, non-refused immutable `repair_executions` receipt for the exact tenant, device, current customer and client, with the exact script hash. A join to the device's current owner alone is insufficient. The evidence digest includes that execution generation, source-script and result hashes, measured facts, current device/workflow binding, and the decision snapshot. Raw command output is not transmitted to Safeharbor.
 
+An existing completed `westy-system-temp-metadata/v2` result can include the legacy runner's PowerShell progress framing: exactly one `#< CLIXML` marker, one compact metadata JSON line and one well-formed progress-only CLIXML document. The storage assessment reads that bounded metadata frame while retaining the full original captured-output digest. Arbitrary banners, extra JSON documents, duplicate fields, error/warning streams, malformed XML, other schemas and invalid numeric/scan flags remain invalid. This does not change a collector's automatic source-kind authority or the current-attempt rules, and does not rerun or rewrite the source job.
+
+Progress-frame validation uses PHP's DOM/libxml support; publication preflight verifies that extension in the actual web runtime. Clean JSON results keep their existing parser path.
+
 Options describe checking the actual storage interface, memory support, serviceability, supported capacity and backup/migration requirements. They do not assert a compatible SKU, a price, a purchase or an installation. A separate volume is not assumed to expand the system drive.
 
 ## Stable decisions and durable delivery
