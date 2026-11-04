@@ -4,6 +4,13 @@ declare(strict_types=1);
 if(PHP_SAPI!=='cli')exit(2);
 $tmp=sys_get_temp_dir().'/mp-hardware-'.bin2hex(random_bytes(8));mkdir($tmp.'/lib',0700,true);mkdir($tmp.'/config',0700,true);mkdir($tmp.'/resources',0700,true);
 foreach(glob(__DIR__.'/../lib/*.php') as $f)copy($f,$tmp.'/lib/'.basename($f));
+// Only remote transport is synthetic; tick selection, status validation and writes stay real.
+$transport=file_get_contents($tmp.'/lib/westy_workflow.php');
+$start=strpos($transport,'function westy_workflow_send(string $body): array');
+$end=strpos($transport,'function westy_workflow_receipt_valid',$start);
+if($start===false||$end===false)throw new RuntimeException('Hardware transport fixture seam changed.');
+$transport=substr($transport,0,$start)."function westy_workflow_send(string \$body): array { return (\$GLOBALS['hw_tick_sender'])(\$body); }\n\n".substr($transport,$end);
+file_put_contents($tmp.'/lib/westy_workflow.php',$transport);
 foreach(glob(__DIR__.'/../resources/*.json') as $f)copy($f,$tmp.'/resources/'.basename($f));
 file_put_contents($tmp.'/config/config.php','<?php return '.var_export(['tenancy'=>['mode'=>'pool'],'westy_workflow'=>['enabled'=>true,'hmac_secret'=>str_repeat('synthetic-hardware-',3)]],true).';');
 register_shutdown_function(static function()use($tmp):void{foreach(['lib','config','resources'] as $dir){foreach(glob($tmp.'/'.$dir.'/*') as $f)unlink($f);rmdir($tmp.'/'.$dir);}rmdir($tmp);});
@@ -67,7 +74,7 @@ $sender=static function(string $body)use(&$accepted,&$remote):array{
         $original=$accepted[$q['finding_key']];
         return array_intersect_key($q,array_flip(['schema_version','action','event_key','workflow_key','tenant_slug','customer_id','alert_key','finding_key']))
             +['ok'=>true,'ticket_id'=>3096,'outcome'=>'needs_hardware_upgrade']+$remote
-            +['ticket'=>['status'=>'open','assignee_id'=>10,'client_id'=>4],'notice'=>['id'=>$original['notice_id'],'state'=>'skipped','detail_code'=>'no_device_email','mail_queue_id'=>null],'original_receipt'=>$original];
+            +['ticket'=>['status'=>'open','assignee_id'=>10,'client_id'=>4],'notice'=>['id'=>$original['notice_id'],'state'=>'no_device_contact','detail_code'=>'no_device_contact','mail_queue_id'=>null],'original_receipt'=>$original];
     }
     if($q['expected_version']!==$remote['version'])return ['ok'=>false,'error'=>'version_conflict'];
     if($remote['state']!=='human_owned')$remote=['version'=>$remote['version']+1,'state'=>'needs_human'];
@@ -166,6 +173,91 @@ tenant_scope(1,static function()use($pdo,$workflow,$source,$sender,$mysql,$schem
         $lost=mp_hw_refresh_status($pdo,$lost['finding_key'],$unavailable);
     }
     hw_check($statusCalls===10&&$lost['delivery_state']==='accepted'&&$lost['receipt_json']===$lostReceipt&&(int)$lost['status_pending']===0&&$lost['last_error']==='hardware_status_needs_operator','status transport exceptions stop after ten attempts without revoking immutable acceptance');
+    // The first status is valid but mail processing has not finished yet. No UI refresh follows.
+    $pdo->exec("UPDATE westy_hardware_findings SET next_attempt_at='2099-01-01 00:00:00',next_status_at='2099-01-01 00:00:00'");
+    $async=mp_hw_record($pdo,$workflow,11512,'storage_capacity','replace_computer','owner_preserve_data','Synthetic asynchronous notice on the same original case.',10);
+    $noticeState='pending';$asyncActions=[];$asyncStatusIds=[];
+    $asyncSender=static function(string $body)use($sender,&$noticeState,&$asyncActions,&$asyncStatusIds):array{
+        $q=json_decode($body,true);$asyncActions[]=$q['action'];$r=$sender($body);
+        if($q['action']==='hardware_status'&&($r['ok']??false)){
+            $asyncStatusIds[]=$q['finding_key'];
+            $r['notice']['state']=$noticeState;
+            $r['notice']['detail_code']=$noticeState==='pending'?'recipient_verification_pending':$noticeState;
+        }
+        return $r;
+    };
+    $async=mp_hw_deliver($pdo,$async['finding_key'],$asyncSender);
+    hw_check($async['delivery_state']==='accepted'&&json_decode($async['current_status_json'],true)['notice']['state']==='pending','accepted human-owned finding initially caches the actual pending notice');
+    $asyncPending=$async['current_status_json'];
+    $asyncReceipt=$async['receipt_json'];$asyncBody=$async['pending_payload'];$asyncDelivery=mp_hw_delivery($pdo,$async['finding_key']);
+    $pdo->prepare("UPDATE westy_hardware_findings SET next_status_at='2000-01-01 00:00:00' WHERE finding_key=?")->execute([$async['finding_key']]);
+    $noticeState='no_device_contact';$GLOBALS['hw_tick_sender']=$asyncSender;
+    try{mp_hw_tick($pdo);}finally{unset($GLOBALS['hw_tick_sender']);}
+    $async=mp_hw_finding($pdo,$async['finding_key']);
+    hw_check(json_decode($async['current_status_json'],true)['notice']['state']==='no_device_contact','normal hardware tick follows pending to no_device_contact after accepted human_owned without a UI refresh');
+    hw_check($async['receipt_json']===$asyncReceipt&&$async['pending_payload']===$asyncBody&&mp_hw_delivery($pdo,$async['finding_key'])===$asyncDelivery
+        &&(int)$async['attempts']===1&&count(array_filter($asyncActions,static fn($a)=>$a==='hardware_outcome'))===1,'asynchronous status follow-up preserves original receipt, frozen event and submission attempts');
+    $tick=static function(?callable $transport=null)use($pdo,$asyncSender):void{
+        $GLOBALS['hw_tick_sender']=$transport??$asyncSender;
+        try{mp_hw_tick($pdo);}finally{unset($GLOBALS['hw_tick_sender']);}
+    };
+    hw_check((int)$async['status_pending']===0&&$async['next_status_at']===null,'terminal no-contact status removes its asynchronous schedule');
+    $calls=count($asyncActions);$tick();
+    hw_check(count($asyncActions)===$calls,'a terminal notice causes no scheduled status or outcome call');
+    // Match the pre-fix production shape: accepted + flag zero + a due status timestamp.
+    $pdo->prepare("UPDATE westy_hardware_findings SET current_status_json=?,status_pending=0,next_status_at='2000-01-01 00:00:00' WHERE finding_key=?")
+        ->execute([$asyncPending,$async['finding_key']]);
+    $tick();$async=mp_hw_finding($pdo,$async['finding_key']);
+    hw_check(count($asyncActions)===$calls+1&&end($asyncActions)==='hardware_status'&&json_decode($async['current_status_json'],true)['notice']['state']==='no_device_contact',
+        'normal tick recovers an already accepted legacy flag-zero schedule without resubmission or a manual repair');
+    $pdo->prepare("UPDATE westy_hardware_findings SET status_pending=1,next_status_at='2099-01-01 00:00:00' WHERE finding_key=?")->execute([$async['finding_key']]);
+    $calls=count($asyncActions);$tick();
+    hw_check(count($asyncActions)===$calls,'future-due accepted status is not read early');
+    foreach(['pending','verifying','verification_failed','queued','sending','failed'] as $noticeState){
+        $pdo->prepare("UPDATE westy_hardware_findings SET next_status_at='2000-01-01 00:00:00' WHERE finding_key=?")->execute([$async['finding_key']]);
+        $tick();$async=mp_hw_finding($pdo,$async['finding_key']);
+        hw_check((int)$async['status_pending']===1&&$async['next_status_at']>gmdate('Y-m-d H:i:s')&&(int)$async['status_attempts']===0,
+            $noticeState.' remains scheduled while the existing receiver notice can advance');
+    }
+    foreach(['no_device_contact','provider_accepted','uncertain','superseded','suppressed'] as $noticeState){
+        $pdo->prepare("UPDATE westy_hardware_findings SET status_pending=1,next_status_at='2000-01-01 00:00:00' WHERE finding_key=?")->execute([$async['finding_key']]);
+        $tick();$async=mp_hw_finding($pdo,$async['finding_key']);$calls=count($asyncActions);$tick();
+        hw_check((int)$async['status_pending']===0&&$async['next_status_at']===null&&count($asyncActions)===$calls,
+            $noticeState.' ends scheduled follow-up without changing the provider outcome');
+    }
+    $failedStatusActions=[];$statusUnavailable=static function(string $body)use(&$failedStatusActions):array{
+        $failedStatusActions[]=json_decode($body,true)['action'];throw new RuntimeException('Synthetic async status outage');
+    };
+    for($attempt=1;$attempt<=10;$attempt++){
+        $pdo->prepare("UPDATE westy_hardware_findings SET status_pending=1,next_status_at='2000-01-01 00:00:00' WHERE finding_key=?")->execute([$async['finding_key']]);
+        $tick($statusUnavailable);$async=mp_hw_finding($pdo,$async['finding_key']);
+        hw_check((int)$async['status_attempts']===$attempt&&$async['receipt_json']===$asyncReceipt&&$async['delivery_state']==='accepted'
+            &&strtotime($async['next_status_at'].' UTC')>=time()+min(900,60*$attempt)-2,'async status outage retains accepted history and backoff attempt '.$attempt);
+    }
+    $pdo->prepare("UPDATE westy_hardware_findings SET next_status_at='2000-01-01 00:00:00' WHERE finding_key=?")->execute([$async['finding_key']]);
+    $tick($statusUnavailable);
+    hw_check(count($failedStatusActions)===10&&count(array_unique($failedStatusActions))===1&&$failedStatusActions[0]==='hardware_status'
+        &&(int)$async['status_pending']===0&&$async['last_error']==='hardware_status_needs_operator','legacy due timestamp cannot restart an exhausted accepted status reconciliation');
+    $noticeState='pending';$fair=[];$fairHistory=[];
+    for($i=0;$i<6;$i++){
+        $row=mp_hw_record($pdo,$workflow,11512,'storage_capacity','replace_computer','owner_preserve_data','Synthetic asynchronous fairness finding '.$i,10);
+        $row=mp_hw_deliver($pdo,$row['finding_key'],$asyncSender);$fair[]=$row['finding_key'];
+        $fairHistory[$row['finding_key']]=[$row['receipt_json'],$row['pending_payload'],$row['attempts'],mp_hw_delivery($pdo,$row['finding_key'])];
+        $pdo->prepare("UPDATE westy_hardware_findings SET next_status_at='2000-01-01 00:00:00' WHERE finding_key=?")->execute([$row['finding_key']]);
+    }
+    $asyncStatusIds=[];$tick();
+    hw_check(count($asyncStatusIds)===5&&!in_array($fair[5],$asyncStatusIds,true),'one hardware tick retains its five-finding work bound');
+    foreach($asyncStatusIds as $id)$pdo->prepare("UPDATE westy_hardware_findings SET next_status_at='2001-01-01 00:00:00' WHERE finding_key=?")->execute([$id]);
+    $asyncStatusIds=[];$tick();
+    hw_check(count($asyncStatusIds)===5&&$asyncStatusIds[0]===$fair[5],'oldest due accepted finding progresses ahead of earlier IDs that are due again');
+    $noticeState='no_device_contact';
+    foreach($fair as $id)$pdo->prepare("UPDATE westy_hardware_findings SET next_status_at='2000-01-01 00:00:00' WHERE finding_key=?")->execute([$id]);
+    $tick();$tick();$calls=count($asyncActions);$tick();
+    foreach($fair as $id){$row=mp_hw_finding($pdo,$id);
+        hw_check([$row['receipt_json'],$row['pending_payload'],$row['attempts'],mp_hw_delivery($pdo,$id)]===$fairHistory[$id]&&$row['next_status_at']===null,
+            'fair status scheduling retains immutable acceptance and stops after terminal finding '.$id);
+    }
+    hw_check(count($asyncActions)===$calls,'completed asynchronous findings leave no recurring scheduled calls');
     if($mysql){
         hw_refuse(fn()=>$pdo->exec("UPDATE westy_hardware_findings SET evidence_json='{}' WHERE finding_key='".$new['finding_key']."'"),'database rejects mutation of immutable source evidence');
         hw_refuse(fn()=>$pdo->exec("UPDATE westy_hardware_findings SET pending_payload='{}' WHERE finding_key='".$new['finding_key']."'"),'database rejects rewriting a frozen external event');
