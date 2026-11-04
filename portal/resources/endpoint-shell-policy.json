@@ -15,7 +15,7 @@
     "Sort-Object": {"module":"Microsoft.PowerShell.Utility","source":false,"required":["Property"],"parameters":{"Property":"properties","Descending":"switch"}},
     "Where-Object": {"module":"Microsoft.PowerShell.Core","source":false,"required":["Property","Value"],"parameters":{"Property":"property","Value":"literal","EQ":"switch","NE":"switch","GT":"switch","GE":"switch","LT":"switch","LE":"switch","Like":"switch","NotLike":"switch"}}
   },
-  "cim_classes": ["Win32_OperatingSystem","Win32_ComputerSystem","Win32_Processor","Win32_LogicalDisk","Win32_PhysicalMemory","Win32_VideoController","Win32_PnPEntity","Win32_NetworkAdapter","Win32_NetworkAdapterConfiguration","Win32_Battery","Win32_PerfFormattedData_PerfOS_Processor","Win32_PerfFormattedData_PerfOS_Memory","Win32_PerfFormattedData_PerfDisk_LogicalDisk","Win32_PerfFormattedData_PerfProc_Process"],
+  "cim_classes": ["Win32_OperatingSystem","Win32_ComputerSystem","Win32_Processor","Win32_LogicalDisk","Win32_DiskDrive","Win32_PhysicalMemory","Win32_VideoController","Win32_PnPEntity","Win32_NetworkAdapter","Win32_NetworkAdapterConfiguration","Win32_Battery","Win32_PerfFormattedData_PerfOS_Processor","Win32_PerfFormattedData_PerfOS_Memory","Win32_PerfFormattedData_PerfDisk_LogicalDisk","Win32_PerfFormattedData_PerfProc_Process"],
   "event_logs": ["System","Application","Setup","Microsoft-Windows-WindowsUpdateClient/Operational","Microsoft-Windows-DriverFrameworks-UserMode/Operational","Microsoft-Windows-Diagnostics-Performance/Operational"],
   "tcp_states": ["Listen","Established","SynSent","SynReceived","FinWait1","FinWait2","CloseWait","Closing","LastAck","TimeWait","Closed","Bound","DeleteTCB"]
 }

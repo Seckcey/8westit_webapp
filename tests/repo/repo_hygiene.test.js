@@ -176,6 +176,11 @@ const CONTENT_SCAN_SKIP = [/(^|\/)tests\/repo\/repo_hygiene\.test\.js$/];
 // credential. Admit only its exact field after recomputing it from the public quote;
 // every other line and every secret pattern in that fixture is still scanned.
 function verifiedPublicQuoteDigest(rel, line, text, pattern) {
+  // This is a public provenance-hash placeholder in the frozen cross-app contract,
+  // not a credential. Only that exact field/value at that exact path is admitted.
+  if (rel === 'docs/contracts/westy-workflow-hardware-v3.json'
+      && pattern === '64-hex secret near a secret keyword'
+      && /^\s*"device_binding_key": "a{64}",\s*$/.test(line)) return true;
   if (rel !== 'portal/tests/fixtures/customer_orders/coastmark_secure_plus_v1.json'
       || pattern !== '64-hex secret near a secret keyword'
       || !/^\s*"quote_hash": "[a-f0-9]{64}"\s*$/.test(line)) return false;
@@ -199,6 +204,12 @@ test('only the reproducible public quote digest is admitted by the secret guard'
   assert.equal(verifiedPublicQuoteDigest(rel, line.replace('quote_hash', 'api_key'), text, pattern), false);
   assert.equal(verifiedPublicQuoteDigest(rel, line + ', "secret": "unrelated-value"', text, pattern), false);
   assert.equal(verifiedPublicQuoteDigest(rel, line, text, 'another secret pattern'), false);
+  const hardware='docs/contracts/westy-workflow-hardware-v3.json';
+  const example='    "device_binding_key": "'+'a'.repeat(64)+'",';
+  assert.equal(verifiedPublicQuoteDigest(hardware,example,'',pattern),true);
+  assert.equal(verifiedPublicQuoteDigest(hardware,example.replace('device_binding_key','service_secret'),'',pattern),false);
+  assert.equal(verifiedPublicQuoteDigest('portal/config/config.php',example,'',pattern),false);
+  assert.equal(verifiedPublicQuoteDigest(hardware,example.replace('a'.repeat(64),'0123456789abcdef'.repeat(4)),'',pattern),false);
 });
 
 const TEXT_EXT = new Set([

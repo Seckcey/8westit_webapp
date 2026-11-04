@@ -1507,4 +1507,69 @@ try{
     }
 }finally{unset($GLOBALS['queue_handoff_receiver']);diag_unlock($p,$unknownLock);}
 
+// Complete the same automatic queue item from a fresh hardware status, not its stale working cache.
+$p->exec('DELETE FROM endpoint_shell_actions');$p->exec('DELETE FROM westy_automatic_queue_origins');$p->exec('DELETE FROM westy_automatic_intake');
+queue_reset();$policy=westy_policy_read($p);westy_policy_save($p,1,$policy['revision'],westy_policy_defaults());
+unset($GLOBALS['queue_provider_reply']);
+$p->exec("ALTER TABLE agents ADD agent_uid VARCHAR(36) DEFAULT '77777777-7777-4777-8777-777777777777',ADD target_version VARCHAR(32) NULL,ADD update_held INT DEFAULT 0");
+mp_test_execute_sql_file($p,mp_test_migration('2026-11-04_westy_hardware_outcomes.sql'));
+$hardwareReceipt=null;$hardwareCalls=0;$hardwareStatusCalls=0;$hardwareResolveCalls=0;$hardwareEscalateCalls=0;
+$GLOBALS['queue_handoff_receiver']=$hardwareReceiver=static function(string $raw)use(&$hardwareReceipt,&$hardwareCalls,&$hardwareStatusCalls,&$hardwareResolveCalls,&$hardwareEscalateCalls):?array{
+    $q=json_decode($raw,true,16,JSON_THROW_ON_ERROR);
+    if($q['schema_version']===1){if($q['action']==='resolve')$hardwareResolveCalls++;if($q['action']==='escalate')$hardwareEscalateCalls++;return null;}
+    if($q['action']==='hardware_outcome'){
+        $hardwareCalls++;
+        return $hardwareReceipt=['schema_version'=>3,'ok'=>true,'action'=>'hardware_outcome']+array_intersect_key($q,array_flip(['event_key','workflow_key','tenant_slug','customer_id','alert_key','finding_key','issue_key','decision_revision']))
+            +['ticket_id'=>10,'ticket_url'=>'https://safeharbor.8westit.com/ticket.php?id=10','version'=>$q['expected_version']+1,'state'=>'needs_human','receipt_id'=>$q['event_key'],'outcome'=>'needs_hardware_upgrade','notice_id'=>1,'deduplicated'=>false,'request_sha256'=>hash('sha256',$raw),'replayed'=>false];
+    }
+    $hardwareStatusCalls++;
+    if(!$hardwareReceipt)return ['ok'=>false,'error'=>'hardware_finding_not_found'];
+    return ['schema_version'=>3,'ok'=>true,'action'=>'hardware_status']+array_intersect_key($q,array_flip(['event_key','workflow_key','tenant_slug','customer_id','alert_key','finding_key']))
+        +['ticket_id'=>10,'outcome'=>'needs_hardware_upgrade','version'=>$hardwareReceipt['version'],'state'=>'needs_human','ticket'=>['status'=>'open','assignee_id'=>null,'client_id'=>1],'notice'=>['id'=>1,'state'=>'skipped','detail_code'=>'no_device_email','mail_queue_id'=>null],'original_receipt'=>$hardwareReceipt];
+};
+try{
+    $q=queue_start_one();$item=queue_item($q);$sid=(int)$item['session_id'];
+    $GLOBALS['queue_provider_reply']=['ok'=>true,'data'=>['hypothesis'=>'Read disk health','explanation'=>'Read-only hardware measurement','probe_script'=>westy_workflow_checks()['disk_hardware'],'done'=>false,'report'=>null]];
+    westy_queue_tick($p);$job=(int)$p->query('SELECT id FROM jobs ORDER BY id DESC LIMIT 1')->fetchColumn();
+    check($job>0&&westy_workflow_for_session($p,$sid)['remote_state']==='working','automatic hardware fixture starts with the actual queue and current working ownership');
+    $p->beginTransaction();check(repair_execution_claim($p,$job,3),'hardware fixture uses the real immutable diagnostic delivery receipt');$p->commit();
+    $p->prepare("UPDATE jobs SET status='done',exit_code=0,finished_at=UTC_TIMESTAMP(),output=? WHERE id=?")->execute(['{"Model":"Synthetic disk","Status":"Pred Fail"}',$job]);
+    $GLOBALS['queue_provider_reply']=['ok'=>true,'data'=>['hypothesis'=>'','explanation'=>'','probe_script'=>null,'done'=>true,'report'=>'The measured disk needs hardware assessment; the incident remains unresolved.']];
+    westy_queue_tick($p);
+    check((int)$p->query('SELECT COUNT(*) FROM westy_hardware_findings')->fetchColumn()===1,'actual diagnostic completion records the automatic measured hardware finding');
+    westy_queue_tick($p);
+    check($hardwareCalls===1&&$hardwareStatusCalls>=1&&westy_workflow_for_session($p,$sid)['remote_state']==='needs_human','normal delivery performs fresh hardware status and replaces stale working ownership');
+    check(queue_item($q)['status']==='needs_human'&&queue_item($q)['finished_at']!==null&&$hardwareResolveCalls===0,'the same actual queue item finishes unresolved with its human and never sends a repaired resolution');
+}finally{unset($GLOBALS['queue_handoff_receiver'],$GLOBALS['queue_provider_reply']);}
+
+// Existing approved cleanup and real monitoring can conclude capacity without a manual classification.
+westy_queue_tick($p);$GLOBALS['queue_handoff_receiver']=$hardwareReceiver;
+$p->exec("INSERT INTO alerts(id,agent_id,rule_key,metric_key,instance,severity,status,opened_at,message,compare_op,threshold) VALUES(200,3,'disk_pct:C:','disk_pct','C:','critical','open',UTC_TIMESTAMP(),'Synthetic persistent C: capacity','gt',85)");
+try{
+    $capacityQueue=westy_queue_start($p,1,[200],westy_workflow_uuid());westy_queue_tick($p);$capacityItem=queue_item($capacityQueue);$capacitySid=(int)$capacityItem['session_id'];
+    $GLOBALS['queue_provider_reply']=['ok'=>true,'data'=>['hypothesis'=>'Measure storage','explanation'=>'Read completed capacity facts','probe_script'=>westy_workflow_checks()['storage'],'done'=>false,'report'=>null]];
+    westy_queue_tick($p);$checkJob=(int)$p->query('SELECT id FROM jobs ORDER BY id DESC LIMIT 1')->fetchColumn();
+    $p->beginTransaction();check(repair_execution_claim($p,$checkJob,3),'capacity check uses real delivered diagnostic authority');$p->commit();
+    $p->prepare("UPDATE jobs SET status='done',exit_code=0,finished_at=UTC_TIMESTAMP()-INTERVAL 20 MINUTE,output=? WHERE id=?")->execute(['{"DeviceID":"C:","Size":100000000000,"FreeSpace":1000000000}',$checkJob]);
+    $p->exec('UPDATE repair_executions SET delivered_at=UTC_TIMESTAMP()-INTERVAL 21 MINUTE WHERE job_id='.$checkJob);
+    $GLOBALS['CONFIG']['westy_repairs']=['enabled'=>true,'recipes'=>['maint_clear_temp'=>true]];
+    westy_queue_tick($p);$approval=$p->query("SELECT * FROM westy_queue_approvals WHERE session_id=$capacitySid ORDER BY id DESC LIMIT 1")->fetch();
+    check($approval&&$approval['kind']==='recipe'&&$approval['status']==='pending','capacity fixture retains the existing exact per-action repair approval');
+    westy_queue_decide($p,$capacityQueue['id'],1,'admin',(int)$approval['id'],$approval['script_sha256'],true);westy_queue_approval_step($p,$capacityItem);
+    $repairJob=(int)$p->query('SELECT job_id FROM westy_queue_approvals WHERE id='.(int)$approval['id'])->fetchColumn();
+    $p->beginTransaction();check(repair_execution_claim($p,$repairJob,3),'capacity repair uses the actual approved automation delivery receipt');$p->commit();
+    $p->prepare("UPDATE jobs SET status='done',exit_code=0,picked_at=UTC_TIMESTAMP()-INTERVAL 18 MINUTE,finished_at=UTC_TIMESTAMP()-INTERVAL 17 MINUTE,output='Synthetic successful Windows Temp-only cleanup.' WHERE id=?")->execute([$repairJob]);
+    $p->exec('UPDATE repair_executions SET delivered_at=UTC_TIMESTAMP()-INTERVAL 18 MINUTE WHERE job_id='.$repairJob);
+    $p->exec('UPDATE automation_run_outcomes SET created_at=UTC_TIMESTAMP()-INTERVAL 18 MINUTE WHERE automation_run_id IN(SELECT automation_run_id FROM westy_repair_attempts WHERE workflow_id=(SELECT workflow_key FROM westy_diag_sessions WHERE id='.$capacitySid.'))');
+    $at=time();$latest=gmdate('Y-m-d H:i:s',$at-5);
+    $p->prepare("INSERT INTO alert_state(agent_id,rule_key,last_val,breach_level,last_eval_at) VALUES(3,'disk_pct:C:',93,'critical',?) ON DUPLICATE KEY UPDATE last_val=93,breach_level='critical',last_eval_at=VALUES(last_eval_at)")->execute([$latest]);
+    repair_observation_record($p,3,'disk_pct:C:','critical',93,gmdate('Y-m-d H:i:s',$at-75));repair_observation_record($p,3,'disk_pct:C:','critical',93,$latest);
+    $beforeJobs=(int)$p->query('SELECT COUNT(*) FROM jobs')->fetchColumn();
+    for($step=0;$step<4;$step++)westy_queue_tick($p);
+    $capacityWorkflow=westy_workflow_for_session($p,$capacitySid);$finding=tenant_query($p,'SELECT * FROM westy_hardware_findings WHERE tenant_id=? AND workflow_id=?',[1,$capacityWorkflow['id']])->fetch();
+    check($finding&&json_decode($finding['evidence_json'],true)['decision_basis']==='post_repair_capacity','actual terminal repair conclusion automatically creates its evidenced capacity outcome');
+    check(queue_item($capacityQueue)['status']==='needs_human'&&$hardwareEscalateCalls===0&&$hardwareResolveCalls===0,'actual capacity queue hands off the hardware outcome on its original case without a manual classification or repaired claim');
+    check((int)$p->query('SELECT COUNT(*) FROM jobs')->fetchColumn()===$beforeJobs,'capacity conclusion creates no new cleanup, probe or replay');
+}finally{unset($GLOBALS['queue_handoff_receiver'],$GLOBALS['queue_provider_reply']);}
+
 echo "$pass queue and migration checks passed\n";

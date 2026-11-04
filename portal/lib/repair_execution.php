@@ -258,6 +258,10 @@ function repair_execution_authorized(PDO $pdo, array $r, array $job, array $agen
     $cq=tenant_query($pdo,'SELECT suite_customer_id FROM clients WHERE id=? AND tenant_id=? FOR UPDATE',[$agent['client_id']??0,tenant_require()]);
     if (($cq->fetchColumn()?:null)!==($r['customer_id']??null)) return false;
     if (!hash_equals($r['script_sha256'],hash('sha256',(string)$job['payload']))) return false;
+    if(is_file(__DIR__.'/westy_cleanup_stop.php')){
+        require_once __DIR__.'/westy_cleanup_stop.php';
+        if(mp_cleanup_payload_stopped($pdo,(int)$agent['id'],(string)$job['payload']))return false;
+    }
     $kind=$r['owner_kind'];
     if($kind==='operator'&&($r['subject_id']??null)!==null){
         require_once __DIR__.'/manual_admin_commands.php';

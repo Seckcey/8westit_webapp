@@ -51,6 +51,7 @@ final class CaptureStmt extends PDOStatement
         $this->pdo->executed[] = $this->rec;
         if (stripos($this->rec['sql'], 'INSERT INTO jobs') !== false) {
             $this->pdo->jobType = (string)($params[2] ?? '');
+            $this->pdo->jobPayload = (string)($params[3] ?? '');
         }
         return true;
     }
@@ -74,7 +75,7 @@ final class CaptureStmt extends PDOStatement
             ];
         }
         if (stripos($this->rec['sql'], 'FROM jobs') !== false && $this->pdo->jobFound) {
-            return ['id' => $this->rec['params'][0] ?? 1, 'job_type' => $this->pdo->jobType];
+            return ['id' => $this->rec['params'][0] ?? 1, 'job_type' => $this->pdo->jobType, 'payload'=>$this->pdo->jobPayload];
         }
         return false;
     }
@@ -91,6 +92,7 @@ final class CapturePdo extends PDO
     public string $agentCapabilities = '["powershell_jobs"]';
     public string $agentVersion = '1.21.3';
     public string $jobType = '';
+    public string $jobPayload = '';
     public bool $suspendAfterFirstCommit = false;
     public bool $removeCapabilitiesAfterFirstCommit = false;
     public bool $downgradeAfterFirstCommit = false;
@@ -101,6 +103,12 @@ final class CapturePdo extends PDO
     private bool $transaction = false;
 
     public function __construct() {}
+    public function getAttribute(int $attribute): mixed { return $attribute===PDO::ATTR_DRIVER_NAME?'mysql':null; }
+    public function query(string $query,?int $fetchMode=null,mixed ...$fetchModeArgs): PDOStatement|false
+    {
+        if(str_contains($query,'information_schema.tables'))return new CaptureStmt($this,$query);
+        throw new RuntimeException('Unexpected capture query');
+    }
     public function prepare(string $query, array $options = []): PDOStatement|false
     {
         return new CaptureStmt($this, $query);

@@ -31,6 +31,10 @@ function automation_dispatch_candidate(int $aid, array $al, ?int $sessionId = nu
                 $alSt->execute([(int)$al['id'], tenant_require()]);
                 $al = $alSt->fetch();
                 if (!$al)                          return ['ok' => false, 'reason' => 'skipped'];             // closed/gone alert or archived agent
+                if(is_file(__DIR__.'/westy_cleanup_stop.php')){
+                    require_once __DIR__.'/westy_cleanup_stop.php';
+                    if(mp_cleanup_catalog_stopped($pdo,(int)$al['agent_id'],$ctx['script']))return ['ok'=>false,'reason'=>'safety_blocked'];
+                }
 
                 $agent = null;
                 if ($isV2) {

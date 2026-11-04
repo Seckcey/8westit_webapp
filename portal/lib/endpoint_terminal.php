@@ -170,6 +170,8 @@ function endpoint_terminal_insert(PDO $pdo,array $row,array $command,array $revi
 {
     if(!$pdo->inTransaction()||!endpoint_terminal_installed($pdo))throw new DesktopRefused('terminal_unavailable');
     $agent=desktop_agent($pdo,(int)$row['tenant_id'],(int)$row['agent_id']);
+    require_once __DIR__.'/westy_cleanup_stop.php';
+    if(mp_cleanup_payload_stopped($pdo,(int)$row['agent_id'],$command['command']))throw new DesktopRefused('owner_stopped_cleanup');
     $renewable=$authority==='customer'&&version_compare((string)($agent['agent_version']??'0'),'1.26.9','>=');
     if(!$renewable&&($command['timeout_seconds']===0||$command['timeout_seconds']>900))throw new DesktopRefused('companion_update_required');
     $payload=endpoint_terminal_payload($command,$row['action_id'],$row['run_id'],$row['session_id'],strtotime($row['expires_at'].' UTC'),$renewable);
@@ -220,6 +222,10 @@ function endpoint_terminal_claim(PDO $pdo,array $row):array
     if($row['state']!=='queued')return ['ok'=>true,'state'=>'idle'];
     try{endpoint_terminal_authority($pdo,$row);}
     catch(DesktopRefused|CustomerPortalRefused){endpoint_shell_terminate($pdo,$row,'refused','terminal_authority_lost');return ['ok'=>true,'state'=>'idle'];}
+    require_once __DIR__.'/westy_cleanup_stop.php';
+    if(mp_cleanup_script_hash_stopped($pdo,(int)$row['agent_id'],$row['script_sha256'])){
+        endpoint_shell_terminate($pdo,$row,'refused','owner_stopped_cleanup');return ['ok'=>true,'state'=>'idle'];
+    }
     $meta=endpoint_terminal_metadata($row);
     if(($meta['review']['phase']??'ready')!=='ready')return ['ok'=>true,'state'=>'idle'];
     // Service work waits for the existing staff/portal approval surface. It cannot prompt on Session 0.
@@ -232,6 +238,10 @@ function endpoint_terminal_claim(PDO $pdo,array $row):array
         endpoint_shell_terminate($pdo,$row,'refused','terminal_payload_invalid');return ['ok'=>true,'state'=>'idle'];
     }
     $command=json_decode($payload['payload_json'],true,16,JSON_THROW_ON_ERROR);
+    // Reuse the already decoded canonical native command for unusual mixed newline encodings.
+    if(is_string($command['command']??null)&&mp_cleanup_payload_stopped($pdo,(int)$row['agent_id'],$command['command'])){
+        endpoint_shell_terminate($pdo,$row,'refused','owner_stopped_cleanup');return ['ok'=>true,'state'=>'idle'];
+    }
     if($meta['authority_kind']==='customer'){
         $session=desktop_session($pdo,$row['session_id'],(int)$row['tenant_id'],(int)$row['client_id']);
         if(!is_int($command['timeout_seconds']??null)||!endpoint_terminal_runtime_fits($session,$command['timeout_seconds'],time(),($meta['lease_version']??null)===1)){

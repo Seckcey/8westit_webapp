@@ -335,13 +335,15 @@ function westy_workflow_send(string $body): array
     $response = curl_exec($ch);
     $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
     curl_close($ch);
-    $v2=(json_decode($body,true)['schema_version']??null)===2;
+    $v2=(json_decode($body,true)['schema_version']??null)>=2;
     $data = is_string($response) && strlen($response) <= 32768
         ? ($v2?westy_continuation_json($response):json_decode($response, true)) : null;
     // Preserve only this fixed authoritative refusal for the CLI retirement operation.
     if ($code===409 && is_array($data) && ($data['ok']??null)===false && ($data['error']??null)==='workflow_not_found') {
         return ['ok'=>false,'error'=>'workflow_not_found'];
     }
+    if($code===409&&(json_decode($body,true)['schema_version']??null)===3&&is_array($data)&&count($data)===2&&($data['ok']??null)===false
+        &&in_array($data['error']??null,['version_conflict','hardware_finding_not_found'],true))return ['ok'=>false,'error'=>$data['error']];
     return $code >= 200 && $code < 300 && is_array($data) ? $data : ['ok' => false, 'error' => 'handoff_http_' . $code];
 }
 
@@ -446,6 +448,10 @@ function westy_workflow_reconcile(PDO $pdo, array $session): ?array
     $sid = (int)$session['id'];
     $w = westy_workflow_for_session($pdo, $sid);
     if (!$w || !westy_workflow_enabled() || (int)$w['attempts'] >= 10) return $w;
+    if(is_file(__DIR__.'/westy_hardware.php')){
+        require_once __DIR__.'/westy_hardware.php';
+        if(mp_hw_workflow_outcome($pdo,$w['id'])){mp_hw_tick($pdo);mp_hw_refresh_workflow($pdo,$w['id']);return westy_workflow_for_session($pdo,$sid);}
+    }
     if ($w['pending_payload'] !== null) $w = westy_workflow_deliver($pdo, $sid);
     if (!$w || $w['pending_payload'] !== null || $w['remote_state'] !== 'working') return $w;
     // Refresh ownership even while waiting for approval or recovery so takeover is visible promptly.

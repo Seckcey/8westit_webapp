@@ -145,6 +145,10 @@ function mp_job_insert(PDO $pdo, int $agentId, ?int $createdBy, string $jobType,
             throw new RuntimeException('mp_job_insert: agent is no longer owned by the active tenant');
         }
         $execution = $opts['execution'] ?? [];
+        if(is_file(__DIR__.'/westy_cleanup_stop.php')&&in_array($jobType,['powershell','cmd'],true)){
+            require_once __DIR__.'/westy_cleanup_stop.php';
+            if(mp_cleanup_payload_stopped($pdo,$agentId,$payload))throw new RuntimeException('Known cleanup is stopped for this computer.');
+        }
         $customerExecution = array_key_exists('customer_operation', $execution);
         $customerInstallation = array_key_exists('customer_installation', $execution);
         if ($jobType==='bitdefender_install' && $createdBy===null && !$customerInstallation) {
@@ -328,7 +332,7 @@ function mp_job_active_tenant_effect(
             throw new RuntimeException('mp_job_active_tenant_effect: agent ownership changed');
         }
         $job = $pdo->prepare(
-            "SELECT id, job_type FROM jobs WHERE id = ? AND agent_id = ? AND status = 'running' FOR UPDATE"
+            "SELECT id, job_type, payload FROM jobs WHERE id = ? AND agent_id = ? AND status = 'running' FOR UPDATE"
         );
         if (!$job instanceof PDOStatement || $job->execute([$jobId, $agentId]) !== true) {
             throw new RuntimeException('mp_job_active_tenant_effect: job is no longer deliverable');
@@ -336,6 +340,10 @@ function mp_job_active_tenant_effect(
         $jobRow = $job->fetch();
         if (!is_array($jobRow)) {
             throw new RuntimeException('mp_job_active_tenant_effect: job is no longer deliverable');
+        }
+        if(is_file(__DIR__.'/westy_cleanup_stop.php')&&in_array($jobRow['job_type'],['powershell','cmd'],true)){
+            require_once __DIR__.'/westy_cleanup_stop.php';
+            if(mp_cleanup_payload_stopped($pdo,$agentId,$jobRow['payload']))throw new RuntimeException('Known cleanup is stopped for this computer.');
         }
 
         // Capabilities and platform can change after the initial mint (for example a re-enrollment

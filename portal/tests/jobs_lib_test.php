@@ -106,6 +106,14 @@ final class CapturePdo extends PDO
 
     public function __construct() {} // Never initialize a real connection.
 
+    public function getAttribute(int $attribute): mixed { return $attribute===PDO::ATTR_DRIVER_NAME?'mysql':null; }
+    public function query(string $query,?int $fetchMode=null,mixed ...$fetchModeArgs): PDOStatement|false
+    {
+        // This capture fixture deliberately has no installed cleanup-stop migration.
+        if(str_contains($query,'information_schema.tables'))return new CaptureStmt($this,$query);
+        throw new RuntimeException('Unexpected capture query');
+    }
+
     public function prepare(string $query, array $options = []): PDOStatement|false
     {
         return new CaptureStmt($this, $query);

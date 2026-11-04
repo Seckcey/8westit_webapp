@@ -32,6 +32,7 @@ portal/db/migrations/2026-10-19_customer_protection_replacements.sql text eol=lf
 portal/db/migrations/2026-10-20_customer_benefit_employee_attributions.sql text eol=lf
 portal/db/migrations/2026-10-21_customer_protection_replacement_prepares.sql text eol=lf
 portal/db/migrations/2026-10-04_westy_tenant_policies.sql text eol=lf
+portal/db/migrations/2026-11-04_westy_hardware_outcomes.sql text eol=lf
 portal/db/migrations/2026-10-06_customer_subject_access.sql text eol=lf
 
 portal/db/migrations/2026-10-07_agent_update_policy.sql text eol=lf

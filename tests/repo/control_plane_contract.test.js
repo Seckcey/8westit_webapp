@@ -35,8 +35,25 @@ const CLASSES = new Set([
   'tenant-brand-media', 'tenant-branding-service',
   'session-page', 'session-page-admin', 'session-json-read', 'session-json-action',
   'agent', 'service', 'provisioning-service', 'export-service', 'billing-export-service', 'central-read-service', 'customer-portal-service', 'customer-mobile-service', 'desktop-native-capability', 'desktop-session-service', 'suite-feedback-scope', 'public-special',
-  'customer-protection-bridge-service',
+  'customer-protection-bridge-service', 'hardware-contact-service',
 ]);
+
+const HW_CONTACT_PATH = 'api/svc/westy_hardware_contact.php';
+const HW_CONTACT_BOUNDARY = ['enforce_https();', "header('Cache-Control: no-store, private');",
+  'mp_hw_contact_auth($body,$_SERVER,$secret,time());', '$request=mp_hw_contact_request(mp_hw_json($body,8192));',
+  "$pdo->exec('SET TRANSACTION READ ONLY');$pdo->beginTransaction();", 'mp_hw_resolve_contact($pdo,$request,time())',
+  '$pdo->rollBack();', "header('X-8W-Signature: '.mp_hw_contact_signature($response,$ts,$secret,true));"];
+function hardwareContactAuthClass(endpoint, src) {
+  if (endpoint !== HW_CONTACT_PATH || /require_login\(|require_admin\(|require_service\(|require_agent\(|\$_(?:GET|POST|COOKIE|REQUEST|FILES)\b/.test(src)
+      || /\b(?:INSERT INTO|DELETE FROM|UPDATE \w+ SET)\b/i.test(src) || !orderedBoundary(src, HW_CONTACT_BOUNDARY)) return null;
+  return 'hardware-contact-service';
+}
+test('hardware contact service requires its exact signed read-only response boundary', () => {
+  const src=readN(`portal/public/${HW_CONTACT_PATH}`);
+  assert.equal(hardwareContactAuthClass(HW_CONTACT_PATH,src),'hardware-contact-service');
+  assert.equal(hardwareContactAuthClass('api/svc/unreviewed.php',src),null);
+  for(const marker of HW_CONTACT_BOUNDARY) assert.equal(hardwareContactAuthClass(HW_CONTACT_PATH,src.replace(marker,'unchecked')),null);
+});
 
 const COMPANY_BOUNDARY = [
   'enforce_https();', "header('Cache-Control: no-store, private');",
@@ -546,6 +563,9 @@ test('each documented class matches the auth markers actually present in the cod
           bad.push(`${endpoint}: export-service is read-only and this endpoint writes`);
         }
         break;
+      case 'hardware-contact-service':
+        if (hardwareContactAuthClass(endpoint,src)!==cls) bad.push(`${endpoint}: exact signed current-contact read boundary required`);
+        break;
       case 'billing-export-service':
         if (!has(/mp_coastmark_billing_authenticate\(/)) {
           bad.push(`${endpoint}: billing export without its dedicated authenticator`);
@@ -633,7 +653,8 @@ test('auth mechanisms stay contained to their trees, and nothing new is silently
       bad.push(`${endpoint}: branding service outside its one reviewed endpoint`);
     }
     const authed = /require_login\(|require_admin\(|current_user\(|require_agent\(|require_service\(|mp_tenant_provision_authenticate\(|mp_logbook_export_authenticate\(|mp_coastmark_billing_authenticate\(|central_devices_auth\(|mp_cp_auth\(|mp_mobile_auth\(/.test(src);
-    if (!authed && clientCompanyAuthClass(endpoint, src) === null && desktopAuthClass(endpoint, src) === null && feedbackScopeAuthClass(endpoint, src) === null && tenantBrandAuthClass(endpoint, src) === null && customerMetadataAuthClass(endpoint, src) === null && customerProtectionBridgeAuthClass(endpoint, src) === null && map.get(endpoint) !== 'public-special') {
+    if (/mp_hw_contact_auth\(/.test(src) && endpoint !== HW_CONTACT_PATH) bad.push(`${endpoint}: contact authenticator outside its one route`);
+    if (!authed && hardwareContactAuthClass(endpoint, src) === null && clientCompanyAuthClass(endpoint, src) === null && desktopAuthClass(endpoint, src) === null && feedbackScopeAuthClass(endpoint, src) === null && tenantBrandAuthClass(endpoint, src) === null && customerMetadataAuthClass(endpoint, src) === null && customerProtectionBridgeAuthClass(endpoint, src) === null && map.get(endpoint) !== 'public-special') {
       bad.push(`${endpoint}: no auth marker and not on the closed public-special list`);
     }
     // And the closed list is CLOSED: a public-special row must be one of the known mechanisms below.
