@@ -23,6 +23,10 @@ function westy_repair_authority(PDO $pdo, int $sid, array $automation, array $sc
     if (!westy_repair_enabled()) return false;
     $s=westy_diag_session_get($pdo,tenant_require(),$sid);
     $w=westy_workflow_for_session($pdo,$sid);
+    if($s&&is_file(__DIR__.'/westy_cleanup_stop.php')){
+        require_once __DIR__.'/westy_cleanup_stop.php';
+        if(mp_cleanup_catalog_stopped($pdo,(int)$s['agent_id'],$script))return false;
+    }
     if (!$s || !$w || $s['status']!=='active' || !repair_execution_required($pdo,(int)$s['agent_id'])
         || !repair_execution_session_authorized($pdo,$sid,(int)$s['agent_id'],true)
         || !in_array(westy_diag_fresh_level($pdo,(int)$s['user_id']),['auto','yolo'],true)

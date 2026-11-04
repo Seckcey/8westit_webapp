@@ -9,6 +9,7 @@ declare(strict_types=1);
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 require_once __DIR__ . '/../lib/westy_diag_driver.php';
 require_once __DIR__ . '/../lib/westy_automatic_queue.php';
+require_once __DIR__ . '/../lib/westy_hardware.php';
 
 /* Uses the same durable command/approval driver and Stop controls as the staff UI. */
 // Keep reconciliation available after a feature switch is disabled. No switch releases a fence.
@@ -18,6 +19,7 @@ try {
     $heldSessions = 0;
     $result = mp_run_active_tenants($pdo, static function () use ($pdo, &$startFailures, &$heldSessions): void {
         $tid = tenant_require();
+        mp_hw_tick($pdo);
         $queueLock = diag_lock($pdo, 'queue');
         if ($queueLock === null) return;
         try {

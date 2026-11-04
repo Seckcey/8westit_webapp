@@ -154,6 +154,9 @@ const RAW_INSERT_ALLOWLIST = new Set([
   'portal/lib/jobs.php',
   'portal/tests/jobs_lib_test.php',
   'portal/tests/job_dispatch_test.php',
+  // CLI-only synthetic completed/queued evidence in SQLite or an explicitly opted-in scratch DB.
+  'portal/tests/westy_hardware_test.php',
+  'portal/tests/customer_device_operations_mysql_test.php',
   'portal/tests/tool_lifecycle_guard_test.php',
   'portal/tests/tenancy_db_test.php',
   // The executed Bitdefender 2D migration proof inserts two job rows into a SCRATCH CI schema

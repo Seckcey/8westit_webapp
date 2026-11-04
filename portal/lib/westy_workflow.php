@@ -335,7 +335,7 @@ function westy_workflow_send(string $body): array
     $response = curl_exec($ch);
     $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
     curl_close($ch);
-    $v2=(json_decode($body,true)['schema_version']??null)===2;
+    $v2=(json_decode($body,true)['schema_version']??null)>=2;
     $data = is_string($response) && strlen($response) <= 32768
         ? ($v2?westy_continuation_json($response):json_decode($response, true)) : null;
     // Preserve only this fixed authoritative refusal for the CLI retirement operation.
@@ -446,6 +446,10 @@ function westy_workflow_reconcile(PDO $pdo, array $session): ?array
     $sid = (int)$session['id'];
     $w = westy_workflow_for_session($pdo, $sid);
     if (!$w || !westy_workflow_enabled() || (int)$w['attempts'] >= 10) return $w;
+    if(is_file(__DIR__.'/westy_hardware.php')){
+        require_once __DIR__.'/westy_hardware.php';
+        if(mp_hw_workflow_outcome($pdo,$w['id'])){mp_hw_tick($pdo);return westy_workflow_for_session($pdo,$sid);}
+    }
     if ($w['pending_payload'] !== null) $w = westy_workflow_deliver($pdo, $sid);
     if (!$w || $w['pending_payload'] !== null || $w['remote_state'] !== 'working') return $w;
     // Refresh ownership even while waiting for approval or recovery so takeover is visible promptly.

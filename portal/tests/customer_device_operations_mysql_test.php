@@ -108,4 +108,17 @@ $nextAllowed=co_start_health($allowDevice);tenant_bind(1);
 check($nextAllowed['state']==='queued'&&$nextAllowed['job_id']!==$firstAllowed['job_id'],'default Allow admits independent customer work through durable job insertion');
 check($p->query('SELECT * FROM jobs WHERE id='.(int)$firstAllowed['job_id'])->fetch()===$priorJob,'allow-first admission preserves prior job evidence without retiring or replaying it');
 require __DIR__.'/customer_employee_operations_scenarios.php';
+// Actual polling delivery rechecks a device Stop committed after job creation.
+mp_test_execute_sql_file($p,mp_test_migration('2026-11-04_westy_hardware_outcomes.sql'));
+$p->exec('ALTER TABLE agents ADD agent_uid CHAR(36) NULL');
+$stoppedDevice=co_device();$p->prepare("UPDATE agents SET agent_uid='33333333-3333-4333-8333-333333333333' WHERE id=?")->execute([$stoppedDevice['id']]);
+require_once $root.'/lib/script_catalog.php';$cleanupBody='';
+foreach(mp_builtin_script_catalog() as $entry)if($entry['key']==='maint_component_cleanup')$cleanupBody=$entry['body'];
+$p->prepare("INSERT INTO jobs(agent_id,created_by,job_type,payload,status) VALUES(?,1,'powershell',?,'queued')")->execute([$stoppedDevice['id'],$cleanupBody]);
+$stoppedJob=(int)$p->lastInsertId();
+$p->prepare('INSERT INTO westy_device_cleanup_stops(tenant_id,agent_id,client_id,customer_id,agent_identity_sha256,stopped,revision,reason,authority_ref,updated_by,updated_at) VALUES(1,?,1,?,?,1,1,?,?,1,UTC_TIMESTAMP())')
+    ->execute([$stoppedDevice['id'],$customer,hash('sha256','33333333-3333-4333-8333-333333333333'),'Synthetic owner stopped cleanup.','synthetic-human']);
+check((co_poll($stoppedDevice['token'])['job']??null)===null,'actual polling never delivers known cleanup queued before explicit Stop');
+$stopped=$p->query('SELECT status,output FROM jobs WHERE id='.$stoppedJob)->fetch();
+check($stopped['status']==='expired'&&str_contains($stopped['output'],'owner stopped known cleanup'),'queued cleanup retains an explicit refusal outcome');
 echo "PASS customer device operation scope, explicit approval, durable off-pilot delivery and revocation\n";

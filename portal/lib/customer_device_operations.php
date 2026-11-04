@@ -65,6 +65,10 @@ function mp_co_read_recipe(string $recipe): bool
 
 function mp_co_authority(PDO $pdo, array $row, array $agent, int $now, bool $execution=false): void
 {
+    if(($row['recipe']??'')==='temp_cleanup'&&is_file(__DIR__.'/westy_cleanup_stop.php')){
+        require_once __DIR__.'/westy_cleanup_stop.php';
+        if(mp_cleanup_stopped($pdo,(int)$agent['id']))throw new CustomerPortalRefused('cleanup_stopped',409);
+    }
     require_once __DIR__.'/repair_execution.php';
     if (!$pdo->inTransaction() || !mp_co_enabled() || !repair_execution_enabled()
         || (str_starts_with((string)($row['recipe']??''),'temp_')&&!mp_co_temp_enabled())

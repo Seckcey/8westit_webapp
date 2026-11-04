@@ -1,0 +1,46 @@
+<?php
+/** An explicit device cleanup Stop, never a consequence of a hardware finding. Default: Allow. */
+declare(strict_types=1);
+const MP_CLEANUP_CATALOG_KEYS=['maint_clear_temp','maint_empty_recycle_bin','maint_reset_wu_cache','maint_component_cleanup','maint_clear_browser_caches','maint_milepost_disposable_staging_cleanup'];
+function mp_cleanup_storage(PDO $pdo): bool
+{
+    return (bool)($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite'
+        ?$pdo->query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='westy_device_cleanup_stops'")
+        :$pdo->query("SELECT 1 FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='westy_device_cleanup_stops'"))->fetchColumn();
+}
+function mp_cleanup_stop_row(PDO $pdo,int $agentId): ?array
+{
+    if(!mp_cleanup_storage($pdo))return null;
+    $suffix=$pdo->inTransaction()&&$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE':'';
+    $row=tenant_query($pdo,'SELECT s.*,a.agent_uid AS current_agent_uid FROM westy_device_cleanup_stops s JOIN agents a ON a.id=s.agent_id AND a.tenant_id=?
+        JOIN clients c ON c.id=a.client_id AND c.tenant_id=?
+        WHERE s.tenant_id=? AND a.id=? AND a.is_archived=0 AND s.client_id=a.client_id AND s.customer_id=c.suite_customer_id'.$suffix,[tenant_require(),tenant_require(),tenant_require(),$agentId])->fetch(PDO::FETCH_ASSOC)?:null;
+    if(!$row||!hash_equals($row['agent_identity_sha256'],hash('sha256',$row['current_agent_uid'])))return null;
+    unset($row['current_agent_uid']);return $row;
+}
+function mp_cleanup_stopped(PDO $pdo,int $agentId): bool
+{ $row=mp_cleanup_stop_row($pdo,$agentId);return $row&&(int)$row['stopped']===1; }
+function mp_cleanup_catalog_stopped(PDO $pdo,int $agentId,array $script): bool
+{ return in_array($script['catalog_key']??null,MP_CLEANUP_CATALOG_KEYS,true)&&mp_cleanup_stopped($pdo,$agentId); }
+function mp_cleanup_payload_stopped(PDO $pdo,int $agentId,string $payload): bool
+{
+    if(!mp_cleanup_stopped($pdo,$agentId))return false;
+    require_once __DIR__.'/script_catalog.php';
+    foreach(mp_builtin_script_catalog() as $script)if(in_array($script['key'],MP_CLEANUP_CATALOG_KEYS,true)&&hash_equals(hash('sha256',$script['body']),hash('sha256',$payload)))return true;
+    // Retained old imported catalog versions remain known cleanup after a later library revision.
+    return tenant_query($pdo,"SELECT id FROM scripts WHERE tenant_id=? AND body=? AND catalog_key IN ('maint_clear_temp','maint_empty_recycle_bin','maint_reset_wu_cache','maint_component_cleanup','maint_clear_browser_caches','maint_milepost_disposable_staging_cleanup') LIMIT 1",[tenant_require(),$payload])->fetchColumn()!==false;
+}
+
+function mp_cleanup_save_stop(PDO $pdo,int $agentId,int $uid,bool $stopped,int $expected,string $reason,string $authority): void
+{
+    require_once __DIR__.'/westy_hardware.php';
+    if(!mp_hw_text($reason,1000)||!mp_hw_text($authority,255))throw new InvalidArgumentException('Record the cleanup instruction and its source.');
+    mp_active_tenant_write($pdo,tenant_require(),static function(PDO $pdo)use($agentId,$uid,$stopped,$expected,$reason,$authority):void{
+        mp_hw_actor($pdo,$uid);$a=mp_hw_device($pdo,$agentId);
+        $old=tenant_query($pdo,'SELECT * FROM westy_device_cleanup_stops WHERE tenant_id=? AND agent_id=?'.mp_hw_lock($pdo),[tenant_require(),$agentId])->fetch(PDO::FETCH_ASSOC)?:null;
+        if(($old?(int)$old['revision']:0)!==$expected)throw new RuntimeException('The cleanup instruction changed. Reload before saving.');
+        $params=[$a['client_id'],$a['suite_customer_id'],hash('sha256',$a['agent_uid']),$stopped?1:0,$reason,$authority,$uid,gmdate('Y-m-d H:i:s')];
+        if($old)tenant_query($pdo,'UPDATE westy_device_cleanup_stops SET client_id=?,customer_id=?,agent_identity_sha256=?,stopped=?,reason=?,authority_ref=?,updated_by=?,updated_at=?,revision=revision+1 WHERE tenant_id=? AND agent_id=?',array_merge($params,[tenant_require(),$agentId]));
+        else tenant_query($pdo,'INSERT INTO westy_device_cleanup_stops(client_id,customer_id,agent_identity_sha256,stopped,reason,authority_ref,updated_by,updated_at,tenant_id,agent_id,revision) VALUES(?,?,?,?,?,?,?,?,?,?,1)',array_merge($params,[tenant_require(),$agentId]));
+    });
+}
