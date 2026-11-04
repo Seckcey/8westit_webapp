@@ -694,6 +694,16 @@ function tenant_device_has_foreign_active_native(PDO $pdo,int $agentId): bool
     return $q->fetchColumn()!==false;
 }
 
+/** Current device owner may detect a job's native binding, never read a former tenant's action. */
+function tenant_device_has_native_job(PDO $pdo,int $agentId,int $jobId): bool
+{
+    if(!$pdo->inTransaction())throw new LogicException('Native binding inspection requires a transaction');
+    $q=$pdo->prepare('SELECT 1 FROM endpoint_shell_actions n JOIN agents a ON a.id=n.agent_id
+        WHERE a.id=? AND a.tenant_id=? AND a.is_archived=0 AND n.job_id=? LIMIT 1 FOR UPDATE');
+    $q->execute([$agentId,tenant_require(),$jobId]);
+    return $q->fetchColumn()!==false;
+}
+
 /** Current device owner may detect an installation receipt, never read a former
  * customer's authority/provider facts. Used only to prevent a reassigned job
  * from falling through to a generic result/link handler. */

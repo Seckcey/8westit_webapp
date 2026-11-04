@@ -503,10 +503,7 @@ function westy_queue_expired_repair_unsettled(PDO $pdo,array $item,array $r):?bo
         ||!hash_equals((string)$r['approval_fingerprint'],$proof[0]['approval_fingerprint']))return null;
     require_once __DIR__.'/endpoint_shell.php';
     if(endpoint_shell_installed($pdo)){
-        // A yes/no existence check also excludes an older tenant's native binding.
-        $native=$pdo->prepare('SELECT 1 FROM endpoint_shell_actions n JOIN agents ag ON ag.id=n.agent_id
-            WHERE ag.id=? AND ag.tenant_id=? AND n.job_id=? LIMIT 1 FOR UPDATE');$native->execute([$aid,$tid,$r['job_id']]);
-        if($native->fetchColumn()!==false)return null;
+        if(tenant_device_has_native_job($pdo,$aid,(int)$r['job_id']))return null;
         $native=tenant_query($pdo,"SELECT action_id FROM endpoint_shell_actions WHERE tenant_id=? AND agent_id=?
             AND state IN ('queued','claimed','running') AND expires_at>UTC_TIMESTAMP() LIMIT 1 FOR UPDATE",[$tid,$aid]);
         if($native->fetchColumn()!==false||tenant_device_has_foreign_active_native($pdo,$aid))return true;
