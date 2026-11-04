@@ -119,6 +119,8 @@ function mp_hw_capacity_after_repair(PDO $pdo,array $w,array $measurement): ?arr
     $capacity=null;foreach($measurement['facts'] as $fact)if(($fact['drive']??null)==='C:')$capacity=$fact;
     if(!$capacity)return null;
     try{
+        $attempt=westy_repair_current_attempt($pdo,$w);
+        if(!$attempt)return null;
         $r=tenant_query($pdo,"SELECT r.automation_run_id,ar.job_id,j.status AS repair_status,j.exit_code AS repair_exit_code,o.outcome_state,o.reason_code,o.approval_fingerprint,
             a.rule_key,a.compare_op,a.threshold,a.status AS alert_status,st.last_val,st.breach_level,st.last_eval_at,
             ex.session_id,ex.owner_kind,ex.approval_fingerprint AS execution_approval
@@ -128,7 +130,8 @@ function mp_hw_capacity_after_repair(PDO $pdo,array $w,array $measurement): ?arr
             JOIN repair_executions ex ON ex.job_id=ar.job_id AND ex.tenant_id=?
             JOIN alerts a ON a.id=ar.alert_id AND a.agent_id=ar.agent_id AND a.rule_key=o.trigger_rule_key
             JOIN alert_state st ON st.agent_id=a.agent_id AND st.rule_key=a.rule_key
-            WHERE r.tenant_id=? AND r.workflow_id=?",[$w['agent_id'],$w['alert_id'],tenant_require(),tenant_require(),$w['id']])->fetch(PDO::FETCH_ASSOC);
+            WHERE r.tenant_id=? AND r.workflow_id=? AND r.automation_run_id=? AND ex.session_id=?",
+            [$w['agent_id'],$w['alert_id'],tenant_require(),tenant_require(),$w['id'],$attempt['automation_run_id'],$w['session_id']])->fetch(PDO::FETCH_ASSOC);
     }catch(PDOException $e){
         if(str_contains($e->getMessage(),'no such table')||$e->getCode()==='42S02')return null;throw $e;
     }
@@ -156,6 +159,7 @@ function mp_hw_capacity_after_repair(PDO $pdo,array $w,array $measurement): ?arr
         'execution_generation'=>$repair['execution_generation'],'repair_script_sha256'=>hash('sha256',$repair['payload']),
         'repair_output_sha256'=>hash('sha256',$repair['output']),'repair_finished_at'=>$repair['finished_at'],
         'approval_fingerprint'=>$r['approval_fingerprint'],'automation_run_id'=>(int)$r['automation_run_id'],
+        'attempt_key'=>$attempt['attempt_key']??'','session_id'=>(int)$w['session_id'],
         'rule_key'=>$r['rule_key'],'compare_op'=>$r['compare_op'],'threshold'=>$threshold,'post_repair_value'=>$value,
         'post_repair_measured_at'=>$r['last_eval_at'],'observations'=>$samples,
         'scope'=>'Windows Temp only; other remediation, required-data placement and drive compatibility remain unassessed'];

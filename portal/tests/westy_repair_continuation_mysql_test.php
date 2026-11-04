@@ -292,5 +292,36 @@ PHP;
         check($reply['status']===200&&($reply['body']['job']??null)===null&&$originalRows()===$before,
             'another cold poll cannot replay the successor or change its predecessor');
     }finally{proc_terminate($httpServer);proc_close($httpServer);}
+
+    // The real composite-key schema retains B while the current approved successor supplies capacity evidence.
+    mp_test_execute_sql_file($p,mp_test_migration('2026-11-04_westy_hardware_outcomes.sql'));
+    $p->exec("ALTER TABLE agents ADD agent_uid VARCHAR(36) DEFAULT '77777777-7777-4777-8777-777777777777',ADD target_version VARCHAR(32) NULL,ADD update_held INT DEFAULT 0");
+    $primary=$p->query("SELECT COLUMN_NAME FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='westy_repair_attempts' AND INDEX_NAME='PRIMARY' ORDER BY SEQ_IN_INDEX")->fetchAll(PDO::FETCH_COLUMN);
+    check($primary===['workflow_id','attempt_key']&&westy_repair_continuation_schema($p)['state']==='complete','capacity regression uses the actual complete composite-key repair schema');
+    $historyBefore=[$originalRows(),$p->query('SELECT * FROM automation_run_outcomes WHERE automation_run_id='.$originalRun)->fetch()];
+    $stamp=time();$finished=gmdate('Y-m-d H:i:s',$stamp-1100);$latest=gmdate('Y-m-d H:i:s',$stamp-5);
+    $p->prepare("UPDATE jobs SET status='done',exit_code=0,finished_at=?,output='Synthetic successful bounded cleanup result.' WHERE id=?")->execute([$finished,$newJob]);
+    $p->prepare('UPDATE repair_executions SET delivered_at=? WHERE job_id=?')->execute([gmdate('Y-m-d H:i:s',$stamp-1150),$newJob]);
+    $p->prepare("UPDATE automation_run_outcomes SET outcome_state='not_healed',reason_code='alert_still_open',created_at=?,job_terminal_at=?,verification_due_at=?,evidence_observed_at=?,terminal_at=UTC_TIMESTAMP() WHERE automation_run_id=?")
+        ->execute([gmdate('Y-m-d H:i:s',$stamp-1200),$finished,gmdate('Y-m-d H:i:s',$stamp-200),$latest,$newRun['id']]);
+    $p->exec("UPDATE alerts SET compare_op='gt',threshold=85 WHERE id=2001");
+    $p->prepare("INSERT INTO alert_state(agent_id,rule_key,last_val,breach_level,last_eval_at) VALUES(3,'disk_pct:C:',93,'critical',?) ON DUPLICATE KEY UPDATE last_val=93,breach_level='critical',last_eval_at=VALUES(last_eval_at)")->execute([$latest]);
+    repair_observation_record($p,3,'disk_pct:C:','critical',93,gmdate('Y-m-d H:i:s',$stamp-75));repair_observation_record($p,3,'disk_pct:C:','critical',93,$latest);
+    $measurement=['facts'=>[['drive'=>'C:','total_bytes'=>100000000000,'free_bytes'=>7000000000]],'measured_at'=>gmdate('Y-m-d\TH:i:s\Z',$stamp-5)];
+    $proof=mp_hw_capacity_after_repair($p,$newWorkflow,$measurement);
+    $generation=(int)$p->query('SELECT generation FROM repair_executions WHERE job_id='.$newJob)->fetchColumn();
+    check($proof!==null&&$proof['automation_run_id']===(int)$newRun['id']&&$proof['execution_generation']===$generation
+        &&$proof['attempt_key']===$newRun['attempt_key']&&$proof['session_id']===$newSid,
+        'automatic capacity selects the exact current successor despite its retained failed unsent predecessor');
+    check((int)$p->query('SELECT COUNT(*) FROM westy_repair_attempts')->fetchColumn()===2
+        &&[$originalRows(),$p->query('SELECT * FROM automation_run_outcomes WHERE automation_run_id='.$originalRun)->fetch()]===$historyBefore,
+        'current capacity evidence neither consumes nor rewrites any retained predecessor job receipt attempt or outcome');
+    $p->beginTransaction();
+    try{
+        $p->exec('UPDATE jobs SET exit_code=1 WHERE id='.$newJob);
+        check(mp_hw_capacity_after_repair($p,$newWorkflow,$measurement)===null,'failed current attempt cannot borrow capacity evidence from retained history');
+    }finally{$p->rollBack();}
+    echo 'CAPACITY_CURRENT_ATTEMPT_SCHEMA '.json_encode(['primary'=>$primary,'retained_run'=>$originalRun,'current_run'=>(int)$newRun['id'],
+        'attempt_key'=>$proof['attempt_key'],'session_id'=>$newSid,'generation'=>$generation,'retained_history_unchanged'=>true],JSON_THROW_ON_ERROR)."\n";
 }finally{diag_unlock($p,$lock);unset($GLOBALS['continuation_receiver']);}
 echo "$pass explicit unsent repair continuation checks passed\n";
