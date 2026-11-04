@@ -450,7 +450,7 @@ foreach (['permission','identity','policy','ticket','expiry'] as $change) {
 }
 
 queue_reset(); $GLOBALS['CONFIG']['repair_execution']['scope']='all'; $GLOBALS['CONFIG']['westy_repairs']['enabled']=true;
-$p->exec("INSERT INTO jobs(id,agent_id,job_type,payload,status,picked_at,finished_at) VALUES(11506,1,'powershell','Synthetic expired historical uncertainty','expired',UTC_TIMESTAMP()-INTERVAL 1 DAY,UTC_TIMESTAMP()-INTERVAL 1 DAY)");
+repair_test_seed_unknown_job($p,11506,1,'Synthetic expired historical uncertainty',86400);
 $p->prepare("INSERT INTO repair_executions(tenant_id,agent_id,client_id,customer_id,job_id,owner_token,owner_kind,script_sha256,expires_at,delivered_at)
     VALUES(1,1,1,?,11506,?,'operator',?,UTC_TIMESTAMP()-INTERVAL 1 DAY,UTC_TIMESTAMP()-INTERVAL 1 DAY)")
     ->execute([$customer,hash('sha256','synthetic-old-owner'),hash('sha256','Synthetic expired historical uncertainty')]);
@@ -672,8 +672,7 @@ try{
         $p->exec('DELETE FROM endpoint_shell_preferences');
         $p->exec("UPDATE users SET suite_subject='continuation-staff' WHERE id=1");
         $w=$makeContinuation(true);$before=$oldRows($w);$receiver=$makeReceiver($w,$server);
-        $p->exec("INSERT INTO jobs(id,agent_id,job_type,payload,status,picked_at,finished_at)
-            VALUES(11506,3,'powershell','Synthetic distinct unknown investigation','expired',UTC_TIMESTAMP()-INTERVAL 1 HOUR,UTC_TIMESTAMP()-INTERVAL 1 HOUR)");
+        repair_test_seed_unknown_job($p,11506,3,'Synthetic distinct unknown investigation');
         $p->prepare("INSERT INTO repair_executions(tenant_id,agent_id,client_id,customer_id,job_id,owner_token,owner_kind,script_sha256,expires_at,delivered_at)
             VALUES(1,3,1,?,11506,?,'operator',?,UTC_TIMESTAMP()-INTERVAL 1 HOUR,UTC_TIMESTAMP()-INTERVAL 1 HOUR)")
             ->execute([$customer,hash('sha256','separate-unknown-owner'),hash('sha256','Synthetic distinct unknown investigation')]);

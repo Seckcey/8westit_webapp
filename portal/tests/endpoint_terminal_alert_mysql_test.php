@@ -4,8 +4,7 @@ declare(strict_types=1);
 require __DIR__.'/endpoint_shell_alert_mysql_test.php';
 // Exercise the older companion route too, without changing its separately owned fixture.
 $reset();[$q,$fallbackJob]=$issue();
-$p->exec("INSERT INTO jobs(id,agent_id,job_type,payload,status,picked_at,finished_at)
-    VALUES(11506,3,'powershell','Synthetic fallback historical unknown','expired',UTC_TIMESTAMP()-INTERVAL 1 HOUR,UTC_TIMESTAMP()-INTERVAL 1 HOUR)");
+repair_test_seed_unknown_job($p,11506,3,'Synthetic fallback historical unknown');
 $p->prepare("INSERT INTO repair_executions(tenant_id,agent_id,client_id,customer_id,job_id,owner_token,owner_kind,script_sha256,expires_at,delivered_at)
     VALUES(1,3,1,?,11506,?,'operator',?,UTC_TIMESTAMP()-INTERVAL 1 HOUR,UTC_TIMESTAMP()-INTERVAL 1 HOUR)")
     ->execute([$customer,hash('sha256','fallback-old-owner'),hash('sha256','Synthetic fallback historical unknown')]);

@@ -159,6 +159,18 @@ function repair_test_receiver(string $body): array {
 $pass=0;
 function check(bool $ok,string $name): void { global $pass; if(!$ok) throw new RuntimeException('FAIL '.$name); $pass++; echo "PASS $name\n"; }
 function denied(callable $f): bool { try { $f(); return false; } catch(Throwable) { return true; } }
+/** Historical evidence cannot use the live mint. Confine these seeds to this suite's disposable database. */
+function repair_test_seed_unknown_job(PDO $pdo,int $jobId,int $agentId,string $payload,int $ageSeconds=3600,?int $createdBy=null): void
+{
+    global $p,$schema;
+    if(PHP_SAPI!=='cli'||getenv('MILEPOST_TEST_DB_ALLOW_DROP')!=='YES'
+        ||!isset($p,$schema)||$pdo!==$p||!preg_match('/\Amilepost_[a-z0-9_]*test[a-z0-9_]*\z/D',$schema)
+        ||$pdo->query('SELECT DATABASE()')->fetchColumn()!==$schema)throw new LogicException('Historical seed requires this disposable repair fixture');
+    if($jobId<1||$agentId<1||$ageSeconds<1)throw new InvalidArgumentException('Historical seed requires a past job');
+    $pdo->prepare("INSERT INTO jobs(id,agent_id,created_by,job_type,payload,status,picked_at,finished_at)
+        VALUES(?,?,?,'powershell',?,'expired',TIMESTAMPADD(SECOND,?,UTC_TIMESTAMP()),TIMESTAMPADD(SECOND,?,UTC_TIMESTAMP()))")
+        ->execute([$jobId,$agentId,$createdBy,$payload,-$ageSeconds,-$ageSeconds]);
+}
 function approve(string $kind,int $id): void {
     $p=db(); $p->beginTransaction();
     if($kind==='assistant') $fp=ai_assistant_fingerprint(ai_assistant_material());
@@ -456,9 +468,7 @@ require __DIR__.'/manual_admin_command_mysql_cases.php';
 // Current staff, including technicians, use their own persisted preference.
 // These synthetic historical jobs never call an endpoint or record settlement.
 foreach([11505,11506] as $historical){
-    $p->prepare("INSERT INTO jobs(id,agent_id,created_by,job_type,payload,status,picked_at,finished_at)
-        VALUES(?,41,42,'powershell',?,'expired',UTC_TIMESTAMP()-INTERVAL 1 DAY,UTC_TIMESTAMP()-INTERVAL 1 DAY)")
-        ->execute([$historical,'Synthetic unknown '.$historical]);
+    repair_test_seed_unknown_job($p,$historical,41,'Synthetic unknown '.$historical,86400,42);
     $p->prepare("INSERT INTO repair_executions(tenant_id,agent_id,client_id,customer_id,job_id,owner_token,owner_kind,script_sha256,expires_at,delivered_at)
         VALUES(1,41,1,?, ?,?,'operator',?,UTC_TIMESTAMP()-INTERVAL 1 DAY,UTC_TIMESTAMP()-INTERVAL 1 DAY)")
         ->execute([$customer,$historical,hash('sha256','owner'.$historical),hash('sha256','Synthetic unknown '.$historical)]);
