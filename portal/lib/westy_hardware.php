@@ -323,8 +323,10 @@ function mp_hw_refresh_status(PDO $pdo,string $id,?callable $sender=null): array
                 $receipt=json_encode($r['original_receipt'],JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES);
                 tenant_query($pdo,"UPDATE westy_hardware_deliveries SET state='accepted',response_json=COALESCE(response_json,?),last_error=NULL,finished_at=COALESCE(finished_at,?) WHERE tenant_id=? AND event_key=?",
                     [$receipt,gmdate('Y-m-d H:i:s'),tenant_require(),$event]);
-                tenant_query($pdo,"UPDATE westy_hardware_findings SET receipt_json=COALESCE(receipt_json,?),delivery_state='accepted',status_pending=0,status_attempts=0,next_status_at=?,last_status_at=?,current_status_json=?,last_error=NULL WHERE tenant_id=? AND finding_key=?",
-                    [$receipt,gmdate('Y-m-d H:i:s',time()+30),gmdate('Y-m-d H:i:s'),json_encode($r,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES),tenant_require(),$id]);
+                // Acceptance is immutable, but the receiver's asynchronous notice can still advance.
+                $followup=!in_array($r['notice']['state'],['no_device_contact','provider_accepted','uncertain','superseded','suppressed'],true);
+                tenant_query($pdo,"UPDATE westy_hardware_findings SET receipt_json=COALESCE(receipt_json,?),delivery_state='accepted',status_pending=?,status_attempts=0,next_status_at=?,last_status_at=?,current_status_json=?,last_error=NULL WHERE tenant_id=? AND finding_key=?",
+                    [$receipt,$followup?1:0,$followup?gmdate('Y-m-d H:i:s',time()+30):null,gmdate('Y-m-d H:i:s'),json_encode($r,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES),tenant_require(),$id]);
                 mp_hw_cache_current($pdo,$w,$r);return mp_hw_finding($pdo,$id);
             }
         }elseif(($r['ok']??null)===false&&($r['error']??null)==='hardware_finding_not_found'){
@@ -423,11 +425,18 @@ function mp_hw_status_valid(array $s,array $r,array $original,int $ticket): bool
 function mp_hw_tick(PDO $pdo): void
 {
     if(!mp_hw_available($pdo))return;
-    $rows=tenant_query($pdo,"SELECT finding_key FROM westy_hardware_findings WHERE tenant_id=? AND
+    $rows=tenant_query($pdo,"SELECT finding_key,delivery_state FROM westy_hardware_findings WHERE tenant_id=? AND
         ((delivery_state IN ('prepared','pending') AND (next_attempt_at IS NULL OR next_attempt_at<=?))
-        OR (delivery_state='accepted' AND status_pending=1 AND (next_status_at IS NULL OR next_status_at<=?))) ORDER BY id LIMIT 5",
-        [tenant_require(),gmdate('Y-m-d H:i:s'),gmdate('Y-m-d H:i:s')])->fetchAll(PDO::FETCH_COLUMN);
-    foreach($rows as $id){try{mp_hw_deliver($pdo,$id);}catch(Throwable){error_log('[westy-hardware] handoff_unavailable');}}
+        OR (delivery_state='accepted' AND (status_pending=1 OR next_status_at IS NOT NULL)
+            AND (last_error IS NULL OR last_error<>'hardware_status_needs_operator') AND (next_status_at IS NULL OR next_status_at<=?)))
+        ORDER BY COALESCE(CASE WHEN delivery_state='accepted' THEN next_status_at ELSE next_attempt_at END,'1000-01-01 00:00:00'),id LIMIT 5",
+        [tenant_require(),gmdate('Y-m-d H:i:s'),gmdate('Y-m-d H:i:s')])->fetchAll(PDO::FETCH_ASSOC);
+    foreach($rows as $row){try{
+        // Honor legacy accepted schedules even when an earlier read cleared their pending flag.
+        // Accepted work has no outcome-submission path here.
+        if($row['delivery_state']==='accepted')mp_hw_refresh_status($pdo,$row['finding_key']);
+        else mp_hw_deliver($pdo,$row['finding_key']);
+    }catch(Throwable){error_log('[westy-hardware] handoff_unavailable');}}
 }
 function mp_hw_refresh_workflow(PDO $pdo,string $workflow): void
 {

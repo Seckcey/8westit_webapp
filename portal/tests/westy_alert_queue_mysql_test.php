@@ -1525,7 +1525,7 @@ $GLOBALS['queue_handoff_receiver']=$hardwareReceiver=static function(string $raw
     $hardwareStatusCalls++;
     if(!$hardwareReceipt)return ['ok'=>false,'error'=>'hardware_finding_not_found'];
     return ['schema_version'=>3,'ok'=>true,'action'=>'hardware_status']+array_intersect_key($q,array_flip(['event_key','workflow_key','tenant_slug','customer_id','alert_key','finding_key']))
-        +['ticket_id'=>10,'outcome'=>'needs_hardware_upgrade','version'=>$hardwareReceipt['version'],'state'=>'needs_human','ticket'=>['status'=>'open','assignee_id'=>null,'client_id'=>1],'notice'=>['id'=>1,'state'=>'skipped','detail_code'=>'no_device_email','mail_queue_id'=>null],'original_receipt'=>$hardwareReceipt];
+        +['ticket_id'=>10,'outcome'=>'needs_hardware_upgrade','version'=>$hardwareReceipt['version'],'state'=>'needs_human','ticket'=>['status'=>'open','assignee_id'=>null,'client_id'=>1],'notice'=>['id'=>1,'state'=>'pending','detail_code'=>'recipient_verification_pending','mail_queue_id'=>null],'original_receipt'=>$hardwareReceipt];
 };
 try{
     $q=queue_start_one();$item=queue_item($q);$sid=(int)$item['session_id'];
@@ -1540,6 +1540,51 @@ try{
     westy_queue_tick($p);
     check($hardwareCalls===1&&$hardwareStatusCalls>=1&&westy_workflow_for_session($p,$sid)['remote_state']==='needs_human','normal delivery performs fresh hardware status and replaces stale working ownership');
     check(queue_item($q)['status']==='needs_human'&&queue_item($q)['finished_at']!==null&&$hardwareResolveCalls===0,'the same actual queue item finishes unresolved with its human and never sends a repaired resolution');
+    // Run the actual cron in a separate process: no browser reconciliation, AI start or outcome replay.
+    $hardwareFinding=$p->query('SELECT * FROM westy_hardware_findings')->fetch();
+    $cronStatus=json_decode($hardwareFinding['current_status_json'],true);
+    check($cronStatus['notice']['state']==='pending'&&(int)$hardwareFinding['status_pending']===1&&westy_queue_active($p)!==null,
+        'hardware acceptance remains scheduled while the actual queue is active and receiver notice is pending');
+    $cronStatus['state']='human_owned';$cronStatus['version']++;
+    $cronStatus['ticket']['assignee_id']=1;
+    $cronStatus['notice']['state']=$cronStatus['notice']['detail_code']='no_device_contact';
+    file_put_contents($root.'/hardware-cron-status.json',json_encode($cronStatus,JSON_THROW_ON_ERROR));
+    copy(__DIR__.'/../cron/westy_workflow.php',$root.'/cron/westy_workflow.php');
+    file_put_contents($root.'/hardware-cron.php', <<<'PHP'
+<?php
+require __DIR__.'/lib/westy_hardware.php';
+function repair_test_receiver(string $body): array {
+    $q=json_decode($body,true,16,JSON_THROW_ON_ERROR);
+    file_put_contents(__DIR__.'/hardware-cron-calls.txt',$q['action']."\n",FILE_APPEND);
+    if($q['action']!=='hardware_status')throw new RuntimeException('Unexpected hardware outcome or device work.');
+    $r=json_decode(file_get_contents(__DIR__.'/hardware-cron-status.json'),true,16,JSON_THROW_ON_ERROR);
+    return array_replace($r,array_intersect_key($q,array_flip(['event_key','workflow_key','tenant_slug','customer_id','alert_key','finding_key'])));
+}
+$GLOBALS['CONFIG']['ai']['enabled']=false;
+$GLOBALS['CONFIG']['westy_workflow']['enabled']=false;
+require __DIR__.'/cron/westy_workflow.php';
+PHP
+    );
+    // Reproduce a legacy accepted row whose first successful status cleared the flag.
+    $p->prepare("UPDATE westy_hardware_findings SET status_pending=0,next_status_at=UTC_TIMESTAMP()-INTERVAL 1 MINUTE WHERE finding_key=?")
+        ->execute([$hardwareFinding['finding_key']]);
+    $hardwareHistory=$p->query('SELECT * FROM westy_hardware_deliveries ORDER BY id')->fetchAll();
+    $cronJobs=(int)$p->query('SELECT COUNT(*) FROM jobs')->fetchColumn();
+    $cronQueueLock=diag_lock($p,'queue');check($cronQueueLock!==null,'synthetic queue worker holds its ordinary lock during hardware cron');
+    try{
+        $process=proc_open([PHP_BINARY,$root.'/hardware-cron.php'],[1=>['pipe','w'],2=>['pipe','w']],$pipes);
+        $cronOut=stream_get_contents($pipes[1]);$cronError=stream_get_contents($pipes[2]);fclose($pipes[1]);fclose($pipes[2]);$cronExit=proc_close($process);
+    }finally{diag_unlock($p,$cronQueueLock);}
+    check($cronExit===0&&$cronError===''&&str_contains($cronOut,'failed=0'),
+        'actual normal cron completes with queue contention, active queue and AI/workflow starts disabled: '.$cronOut.$cronError);
+    $cronFinding=mp_hw_finding($p,$hardwareFinding['finding_key']);$cronCurrent=json_decode($cronFinding['current_status_json'],true);
+    check($cronCurrent['notice']['state']==='no_device_contact'&&$cronCurrent['notice']['mail_queue_id']===null
+        &&(int)$cronFinding['status_pending']===0&&$cronFinding['next_status_at']===null&&westy_workflow_for_session($p,$sid)['remote_state']==='human_owned',
+        'actual cron refreshes legacy accepted notice and current human ownership before the active queue lock or AI gate');
+    check($cronFinding['receipt_json']===$hardwareFinding['receipt_json']&&$cronFinding['pending_payload']===$hardwareFinding['pending_payload']
+        &&$cronFinding['attempts']===$hardwareFinding['attempts']&&$p->query('SELECT * FROM westy_hardware_deliveries ORDER BY id')->fetchAll()===$hardwareHistory
+        &&(int)$p->query('SELECT COUNT(*) FROM jobs')->fetchColumn()===$cronJobs
+        &&file_get_contents($root.'/hardware-cron-calls.txt')==="hardware_status\n",'actual cron only reads status, preserving acceptance, delivery ledger and device jobs');
 }finally{unset($GLOBALS['queue_handoff_receiver'],$GLOBALS['queue_provider_reply']);}
 
 // Existing approved cleanup and real monitoring can conclude capacity without a manual classification.
