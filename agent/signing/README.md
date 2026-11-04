@@ -7,7 +7,21 @@ signing creates **no public trust** and is not production signing. The wider-rol
 client-by-client only** under Frankie's 2026-08-10 ruling: Frankie must explicitly approve each named
 client, and a successful signing run never authorizes rollout.
 
-## Next normal release: 1.26.20 source preparation
+## Next normal release: 1.26.24 / Companion 0.1.20
+
+The [SYSTEM delivery release record](../../docs/WESTY_NATIVE_DELIVERY_RELEASE.md)
+binds Agent 1.26.24 / MSI 1.26.24.0 / Companion 0.1.20 to the bounded claim-delivery
+change. Both Windows assemblies link the changed peer code, so neither reuses the
+previous signed version. The Codex execution runtime stays at 0.160.1.
+
+Use the unchanged normal `sign-release.yml` workflow after final PR and main CI.
+Verify the signed media, source archives, versions and payload inventory before
+publication. The published server compatibility floor is qualified separately.
+Only 8WV-FRANKIE is in the internal test scope; signing is not installation,
+protocol activation or client rollout. Historical private allowlists and receipts
+below are not the admission path.
+
+## Historical 1.26.20 source preparation
 
 The [Cua release handoff](../../docs/WESTY_CUA_INTEGRATION.md)
 records allocated Agent 1.26.20 / MSI 1.26.20.0 / Companion 0.1.16, current

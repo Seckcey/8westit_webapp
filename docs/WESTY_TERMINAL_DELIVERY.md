@@ -15,6 +15,13 @@ merged as `3b022025a86dde3209e59e7f8be2282d72100789`. That floor always refuses
 new allocation, even with a later enabled configuration. Its retained-record
 reader must be qualified and published by the release owner before activation.
 A merged source commit alone is not evidence of the running rollback floor.
+The release owner subsequently published and verified this exact floor: all 493
+runtime files matched, the stock check reported zero drift and healthy HTTPS,
+and the runtime allocation helper returned false. Publication proof
+`westy-pr781-publication-verified.json` has SHA-256
+`79cb8ca300895d0062827542e72d6ee09bd462ecea45264c96e4133c4c9d1546`.
+The [native release record](WESTY_NATIVE_DELIVERY_RELEASE.md) tracks the later
+version, media and installed-device evidence separately.
 
 ## Protocol rollout selection
 

@@ -180,8 +180,13 @@ An expired or unconfirmed check leaves the diagnosis inconclusive. The internal
 native pilot expired without a confirmed start or result, and its original
 Safeharbor ticket reached `needs_human` through the normal grace period. Installing
 the signed agent and Companion is verified separately from native execution.
-The [SYSTEM delivery compatibility stage](WESTY_TERMINAL_DELIVERY.md) remains
-inactive pending the separate native implementation and its acceptance gates.
+The [SYSTEM delivery compatibility floor](WESTY_TERMINAL_DELIVERY.md) is published
+and verified at `3b022025a86dde3209e59e7f8be2282d72100789`; allocation remains off.
+The native implementation passed source qualification. Agent 1.26.24 / Companion
+0.1.20 are allocated for its normal release; final versioned CI, signed media,
+publication and installed acceptance remain pending. The
+[native delivery release record](WESTY_NATIVE_DELIVERY_RELEASE.md) separates those
+gates from the earlier installed 1.26.23 / 0.1.19 pilot.
 
 The original storage case has an accepted hardware-upgrade outcome and a verified
 `no_device_contact` notice; no email was sent. Its normal status refresh now
