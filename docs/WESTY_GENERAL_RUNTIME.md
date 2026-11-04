@@ -6,6 +6,10 @@ is documented in `WESTY_TEMP_RESULT_REPAIR_2026-10-06.md`.
 
 ## Reused execution component
 
+The server compatibility floor for future SYSTEM claim delivery is described in
+[`WESTY_TERMINAL_DELIVERY.md`](WESTY_TERMINAL_DELIVERY.md). That stage does not
+enable the protocol or change native execution.
+
 Westy uses the unmodified OpenAI Codex CLI **0.160.1** in
 `exec-server --listen stdio` mode. The source tag resolves to
 `d27764b82f7118f674371e6d6e76271d9d606edb`. The selected Windows x64 executable

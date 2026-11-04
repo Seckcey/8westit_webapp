@@ -166,20 +166,32 @@ role is preserved. This route creates no device action, ticket, invoice or provi
 claims current protection from historical receipts. This is private read-only acceptance, not paid
 Central readiness.
 
-### Westy automatic alerts — scheduler restored; new queue intake held
+### Westy automatic alerts — portal outcomes verified; internal device acceptance pending
 
-The current scheduler can write its log and lock and execute the ordinary minute
-worker. Retained historical handoffs still return `existing_session` and hold new
-automatic queue intake; no new genuine repair or full unattended acceptance is
-claimed. Frankie deferred historical cleanup from this release and requested a
-separately scoped Safeharbor ticket reset afterward. Tickets, client bindings,
-pending receipts and Milepost execution history are preserved. Resetting
-Safeharbor alone does not settle retained Milepost handoffs. The
-[scheduler outcome and recovery record](WESTY_WORKFLOW_SCHEDULER.md#applied-outcome--november-2-2026)
-contains the runtime, CI and capture evidence; the
-[workflow guide](WESTY_MSP_WORKFLOW.md#controlled-activation) describes current
-capability-policy admission. Capability availability does not prove execution or
-recovery.
+The ordinary minute scheduler is operational. Automatic alert intake and all
+tenant-1 event fixes are deliberately off for the owner's internal-only test
+window. Weekly maintenance and fleet updates remain off; existing monitoring
+schedules remain enabled. Device tests are limited to 8WV-FRANKIE. The owner's
+cleanup Stop on NEXGEN-JOSHK remains in force; it does not stop Windows or normal
+monitoring.
+
+Saved diagnostics now distinguish automatic authorization from actual execution.
+An expired or unconfirmed check leaves the diagnosis inconclusive. The internal
+native pilot expired without a confirmed start or result, and its original
+Safeharbor ticket reached `needs_human` through the normal grace period. Installing
+the signed agent and Companion is verified separately from native execution.
+The [SYSTEM delivery compatibility stage](WESTY_TERMINAL_DELIVERY.md) remains
+inactive pending the separate native implementation and its acceptance gates.
+
+The original storage case has an accepted hardware-upgrade outcome and a verified
+`no_device_contact` notice; no email was sent. Its normal status refresh now
+settles the saved finding without submitting another outcome. The
+[portal outcome release record](WESTY_PORTAL_OUTCOMES_RELEASE.md) contains the
+runtime, rollback and signed-in evidence. Execution history, original receipts,
+ticket ownership and explicit Stop choices remain intact. Genuine repair,
+symptom-specific recovery and a later client-rollout decision remain outstanding.
+The [workflow guide](WESTY_MSP_WORKFLOW.md#controlled-activation) describes
+capability-policy admission; availability does not prove execution or recovery.
 
 #### Historical September 17 internal pilot
 

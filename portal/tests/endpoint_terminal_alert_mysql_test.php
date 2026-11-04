@@ -225,6 +225,7 @@ try{
         check($p->query('SELECT delivered_at FROM repair_executions WHERE job_id='.$job)->fetchColumn()===null
             &&$p->query('SELECT terminal_dispatched_at FROM endpoint_shell_actions WHERE job_id='.$job)->fetchColumn()===null,"cold HTTP $change preserves never-dispatched history");
     }
+    require __DIR__.'/endpoint_terminal_delivery_mysql_cases.php';
 }finally{
     proc_terminate($server);proc_close($server);
 }
