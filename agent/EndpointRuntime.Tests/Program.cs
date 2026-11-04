@@ -509,6 +509,7 @@ internal static class Program
         var peerStore = Path.Combine(root, "peer-storage"); var startHeld = false; var finalHeld = false; var stopHeld = false;
         var peerGrant = Grant("Write-Output 'lease-through-stop'", root, system ? "system" : "user");
         var peerHome = Path.Combine(peerStore, "Runtime", peerGrant.action_id); var serializer = new JavaScriptSerializer();
+        var storageDiagnostics = new List<TerminalDiagnostic>();
         Process peerRuntime = null; Exception peerCallbackFailure = null;
         var peerStartedAt = DateTime.UtcNow;
         try
@@ -526,7 +527,7 @@ internal static class Program
                 }
                 if (progress.state == "completed") finalHeld = StorageRenameRefuses(peerHome) && progress.exit_code == 0 && progress.stdout.Contains("lease-through-stop");
                 return Task.FromResult(new TerminalReply { State = progress.state });
-            }))
+            }, storageDiagnostics.Add))
             {
                 var peerResult = await peer.RunOnce(null, null, CancellationToken.None);
                 if (peerResult != "completed" || !startHeld || !finalHeld || !stopHeld)
@@ -534,6 +535,10 @@ internal static class Program
                         + " stopHeld=" + stopHeld + " executorHeld=" + (peerRuntime != null) + " callbackFailure=" + peerCallbackFailure);
                 Check(peerResult == "completed" && startHeld && finalHeld && stopHeld,
                     "native peer retains the action directory lease through start, actual final receipt and Stop under " + (system ? "SYSTEM" : "current user"));
+                Check(storageDiagnostics.Any(e => e.Stage == TerminalStage.InitialAuthority && e.Outcome == TerminalOutcome.Succeeded)
+                    && storageDiagnostics.Last().FinalAcknowledged && storageDiagnostics.Last().FinalSaved
+                    && storageDiagnostics.All(e => !e.ToLogDetail().Contains("lease-through-stop") && !e.ToLogDetail().Contains(peerHome)),
+                    "actual identity emits bounded stages through authority and acknowledgment under " + (system ? "SYSTEM" : "current user"));
             }
             Check(peerRuntime != null && peerRuntime.WaitForExit(1000) && !StorageRenameRefuses(peerHome),
                 "native peer releases storage handles after Stop and the exact held executor exits");
@@ -541,8 +546,121 @@ internal static class Program
         finally { peerRuntime?.Dispose(); }
         Check(StorageAcl(canary) == canaryAcl && File.ReadAllText(canaryFile) == "synthetic outside bytes", "storage test leaves outside canary ACL and bytes unchanged");
     }
+    private static async Task DiagnosticInitializationChecks(string root)
+    {
+        const string fixtureText = "synthetic-command-path-token-must-not-appear";
+        foreach (var error in new Exception[] { new IOException(fixtureText), new OperationCanceledException(fixtureText),
+            new InvalidOperationException(fixtureText), new System.ComponentModel.Win32Exception(5, fixtureText) })
+        {
+            var grant = Grant(fixtureText, root); var events = new List<TerminalDiagnostic>(); var starts = 0; var exchanges = 0;
+            var trace = new TerminalTrace(grant.action_id, events.Add);
+            var execution = new TerminalExecution("unused-synthetic-image", root, trace, (image, home, token) =>
+            { starts++; return Task.FromException<CodexExecutionRuntime>(error); });
+            TerminalProgress result = null; Exception observed = null;
+            try { result = await execution.Execute(grant, (progress, token) => { exchanges++; throw new Exception("unexpected authority exchange"); }, CancellationToken.None); }
+            catch (Exception caught) { observed = caught; }
+            Check(starts == 1 && exchanges == 0 && (error is System.ComponentModel.Win32Exception
+                ? ReferenceEquals(error, observed) && result == null : observed == null && result.state == "unknown" && result.exit_code == null),
+                "initialization fault preserves its existing return/throw behavior and never reaches process authority");
+            Check(events.Count == 2 && events[0].Stage == TerminalStage.ExecutorInit && events[0].Outcome == TerminalOutcome.Started
+                && events[1].Stage == TerminalStage.ExecutorInit && events[1].Outcome == TerminalOutcome.Failed
+                && events[1].HResult == error.HResult && !events[1].InitialAuthorityAccepted,
+                "initialization fault records exactly the failed stage and numeric failure");
+            Check(events.All(e => !e.ToLogDetail().Contains(fixtureText) && e.ToLogDetail().Length < 500 && !e.ToLogDetail().Contains("unused-synthetic-image")),
+                "initialization diagnostics exclude exception text, command and image path");
+        }
+        var attempts = 0; var throwing = new TerminalTrace(Guid.NewGuid().ToString("N"), e => { attempts++; throw new Exception(fixtureText); });
+        throwing.Record(TerminalStage.ExecutorInit, TerminalOutcome.Started); throwing.Failure(new IOException(fixtureText));
+        Check(attempts == 2, "a throwing diagnostic callback cannot escape or prevent later diagnostic events");
+    }
+
+    private static async Task DiagnosticPeerChecks(string executable, string root)
+    {
+        const string fixtureText = "synthetic-sensitive-command-and-output";
+        var serializer = new JavaScriptSerializer();
+        foreach (var invalidReply in new[] { false, true })
+        {
+            var grant = Grant("Write-Output '" + fixtureText + "'", root); var events = new List<TerminalDiagnostic>(); var starts = 0; var stops = 0; var progress = 0;
+            var store = Path.Combine(root, invalidReply ? "diagnostic-invalid-start" : "diagnostic-lost-start");
+            using (var peer = new TerminalPeer(executable, store, (operation, data, token) =>
+            {
+                if (operation == "terminal_poll") return Task.FromResult(new TerminalReply { State = "claimed", Grant = grant });
+                if (operation == "terminal_start")
+                {
+                    starts++; // Simulates the server committing start before the reply is lost.
+                    if (!invalidReply) throw new IOException(fixtureText);
+                    return Task.FromResult(TerminalReply.Parse(new Dictionary<string, object> { ["ok"] = true, ["state"] = fixtureText }, "terminal_start", "user", null, 0));
+                }
+                if (operation == "terminal_stop") { stops++; return Task.FromResult(new TerminalReply { State = "unknown" }); }
+                progress++; throw new Exception("unexpected progress after unaccepted start");
+            }, events.Add))
+            {
+                Check(await peer.RunOnce(null, null, CancellationToken.None) == "cancelled" && starts == 1 && stops == 1 && progress == 0,
+                    "lost or refused start reply preserves the actual pre-dispatch result without starting execution");
+                Check(events.Any(e => e.Stage == TerminalStage.ClaimSaved && e.Outcome == TerminalOutcome.Succeeded)
+                    && events.Any(e => e.Stage == TerminalStage.StartSend && e.Outcome == TerminalOutcome.Failed)
+                    && !events.Any(e => e.Stage == TerminalStage.StartAccepted || e.Stage == TerminalStage.ExecutorInit),
+                    "start diagnostics distinguish a saved claim from an accepted start and executor initialization");
+                var receipt = File.ReadAllBytes(Path.Combine(store, "Receipts", grant.action_id + ".receipt"));
+                Check(await peer.RunOnce(null, null, CancellationToken.None) == "cancelled" && starts == 1 && stops == 2 && progress == 0
+                    && receipt.SequenceEqual(File.ReadAllBytes(Path.Combine(store, "Receipts", grant.action_id + ".receipt"))),
+                    "another poll preserves the immutable claim and cannot replay the unacknowledged start");
+                Check(events.All(e => !e.ToLogDetail().Contains(fixtureText) && !e.ToLogDetail().Contains(store) && e.ToLogDetail().Length < 500),
+                    "start errors exclude raw reply, exception, command and storage path");
+            }
+        }
+        foreach (var failSave in new[] { false, true })
+        {
+            var grant = Grant("Write-Output '" + fixtureText + "'", root); var store = Path.Combine(root, failSave ? "diagnostic-save-failure" : "diagnostic-callback-failure");
+            var events = new List<TerminalDiagnostic>(); var starts = 0; var callbacks = 0; TerminalProgress final = null;
+            using (var peer = new TerminalPeer(executable, store, (operation, data, token) =>
+            {
+                if (operation == "terminal_poll") return Task.FromResult(new TerminalReply { State = "claimed", Grant = grant });
+                if (operation == "terminal_start")
+                {
+                    starts++;
+                    // CreateNew must fail on this owned synthetic file. Existing
+                    // actual final delivery must still proceed after that IO failure.
+                    if (failSave) File.WriteAllText(Path.Combine(store, "Receipts", grant.action_id + ".final"), fixtureText);
+                    return Task.FromResult(new TerminalReply { State = "running" });
+                }
+                if (operation == "terminal_stop") return Task.FromResult(new TerminalReply { State = "stopped" });
+                var fields = serializer.Deserialize<Dictionary<string, object>>(serializer.Serialize(data));
+                var result = serializer.ConvertToType<TerminalProgress>(fields["progress"]);
+                if (result.state == "completed") final = result;
+                return Task.FromResult(new TerminalReply { State = result.state });
+            }, e => { callbacks++; events.Add(e); if (!failSave) throw new IOException(fixtureText); }))
+            {
+                Check(await peer.RunOnce(null, null, CancellationToken.None) == "completed" && starts == 1 && final.exit_code == 0 && final.stdout.Contains(fixtureText),
+                    "callback or local persistence failure cannot suppress the actual completed result");
+                Check(callbacks > 10 && events.Any(e => e.Stage == TerminalStage.FinalAck && e.FinalAcknowledged)
+                    && events.Any(e => e.Stage == TerminalStage.FinalSave && e.Outcome == (failSave ? TerminalOutcome.Failed : TerminalOutcome.Succeeded))
+                    && events.Last().FinalSaved == !failSave && events.Last().StartAccepted && events.Last().InitialAuthorityAccepted,
+                    "diagnostics distinguish local result persistence from real server acknowledgment");
+                Check(events.All(e => !e.ToLogDetail().Contains(fixtureText) && !e.ToLogDetail().Contains(store) && e.ToLogDetail().Length < 500),
+                    "actual command output, paths and failing callback text never enter metadata");
+                Check(await peer.RunOnce(null, null, CancellationToken.None) == "cancelled" && starts == 1,
+                    "diagnostic and persistence faults never permit the completed action to replay");
+            }
+        }
+        var authorityGrant = Grant("Write-Output '" + fixtureText + "'", root); var authorityEvents = new List<TerminalDiagnostic>();
+        var authorityResult = await new TerminalExecution(executable, root, new TerminalTrace(authorityGrant.action_id, authorityEvents.Add))
+            .Execute(authorityGrant, (progress, token) => { throw new IOException(fixtureText); }, CancellationToken.None);
+        Check(authorityResult.state == "unknown" && authorityResult.exit_code == null
+            && authorityEvents.Any(e => e.Stage == TerminalStage.ExecutorReady)
+            && authorityEvents.Any(e => e.Stage == TerminalStage.InitialAuthority && e.Outcome == TerminalOutcome.Failed)
+            && !authorityEvents.Any(e => e.Stage == TerminalStage.ProcessStart),
+            "lost initial authority exchange is distinct from initialization and never starts the command");
+    }
+
     private static async Task Run(string[] args)
     {
+        if (args.Length == 1 && args[0] == "--diagnostics-only")
+        {
+            await DiagnosticInitializationChecks(Path.GetTempPath());
+            Console.WriteLine(checks + " diagnostic initialization assertions passed (no runtime process or filesystem fixture).");
+            return;
+        }
         if (args.Length == 3 && args[1] == "--storage-system")
         {
             var systemRoot = Path.GetFullPath(args[2]);
@@ -602,6 +720,8 @@ internal static class Program
         {
             await StorageChecks(Path.GetFullPath(args[0]), root, false);
             await StartupChecks(Path.GetFullPath(args[0]), root);
+            await DiagnosticInitializationChecks(root);
+            await DiagnosticPeerChecks(Path.GetFullPath(args[0]), root);
             var wrong = Path.Combine(root, "wrong.exe"); File.WriteAllText(wrong, "not-the-runtime");
             var rejected = false;
             try { using (await CodexExecutionRuntime.Start(wrong, root, CancellationToken.None)) { } }
@@ -872,6 +992,7 @@ internal static class Program
                     "identical progress tolerates two brief network failures without a new execution");
             var recoveryStore=Path.Combine(root,"recover-final");var recoveryStarts=0;var finalFailures=0;var recoverMode=false;var recoveryAttempts=0;
             var recoveryGrant=Grant("[Console]::WriteLine('recovered-final-once')",root);
+            var recoveryDiagnostics = new List<TerminalDiagnostic>();
             using(var recoverPeer=new TerminalPeer(args[0],recoveryStore,(operation,data,token)=>{
                 if(operation=="terminal_poll"||operation=="terminal_reconcile")return Task.FromResult(recoverMode
                     ?new TerminalReply { State="reconciling",Recovery=new TerminalRecovery { ActionId=recoveryGrant.action_id,Fingerprint=recoveryGrant.fingerprint } }
@@ -887,15 +1008,20 @@ internal static class Program
                 }
                 if(result.state=="completed"){finalFailures++;throw new IOException("synthetic lost final response");}
                 return Task.FromResult(new TerminalReply { State="running" });
-            })){
+            }, recoveryDiagnostics.Add)){
                 Check(await recoverPeer.RunOnce(null,null,CancellationToken.None)=="unknown"&&recoveryStarts==1&&finalFailures==3,
                     "lost final delivery retains one actual execution and a durable result");
+                Check(recoveryDiagnostics.Any(e => e.Stage == TerminalStage.FinalAck && e.Outcome == TerminalOutcome.Failed && e.FinalSaved && !e.FinalAcknowledged)
+                    && recoveryDiagnostics.Count(e => e.Stage == TerminalStage.StartAccepted) == 1,
+                    "lost final acknowledgment is distinct from a saved actual result and unchanged progress-only retries");
+                var diagnosticsBeforeRecovery = recoveryDiagnostics.Count;
                 recoverMode=true;var lost=false;
                 try{await recoverPeer.RunOnce(null,null,CancellationToken.None,true);}catch(IOException){lost=true;}
                 Check(lost&&File.Exists(Path.Combine(recoveryStore,"Receipts",recoveryGrant.action_id+".final")),"lost recovery acknowledgment preserves retained evidence");
                 Check(await recoverPeer.RunOnce(null,null,CancellationToken.None,true)=="reconciled"&&recoveryStarts==1
                     &&!File.Exists(Path.Combine(recoveryStore,"Receipts",recoveryGrant.action_id+".final")),
                     "Stop-compatible evidence-only recovery settles output without another start");
+                Check(recoveryDiagnostics.Count == diagnosticsBeforeRecovery, "evidence-only recovery emits no new execution stages or polling diagnostics");
             }
             var wrongContext = false;
             var wirePayload = serializer.Serialize(new { peerGrant.action_id, peerGrant.run_id, peerGrant.session_id, peerGrant.command, peerGrant.working_directory,

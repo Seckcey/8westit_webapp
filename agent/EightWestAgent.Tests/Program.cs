@@ -58,6 +58,35 @@ namespace EightWest.Agent.Tests
             }
         }
 
+        private static void TerminalDiagnosticProjection()
+        {
+            const string fixtureText = "synthetic-private-command-output-path-token";
+            var constructor = typeof(EightWest.Endpoint.TerminalDiagnostic).GetConstructors(BindingFlags.Instance | BindingFlags.NonPublic).Single();
+            var writer = typeof(RuntimeDiagnostics).Assembly.GetType("EightWest.Agent.EndpointTerminalWorker")
+                .GetMethod("RecordDiagnostic", BindingFlags.Static | BindingFlags.NonPublic);
+            var lines = new List<string>(); var prior = RuntimeDiagnostics.DiagnosticSinkForTests;
+            try
+            {
+                RuntimeDiagnostics.DiagnosticSinkForTests = lines.Add;
+                var error = new IOException(fixtureText, new System.ComponentModel.Win32Exception(5, fixtureText));
+                error.Data[fixtureText] = fixtureText; error.HelpLink = "https://invalid.example/" + fixtureText;
+                var diagnostic = (EightWest.Endpoint.TerminalDiagnostic)constructor.Invoke(new object[] {
+                    fixtureText, (EightWest.Endpoint.TerminalStage)int.MaxValue, (EightWest.Endpoint.TerminalOutcome)int.MaxValue,
+                    long.MaxValue, error, true, false, true, false });
+                writer.Invoke(null, new object[] { diagnostic });
+                Assert(lines.Count == 1 && lines[0].StartsWith("phase=terminal_v2 action=unknown stage=unknown outcome=other ")
+                    && lines[0].Contains("elapsed_ms=2147483647") && lines[0].Contains("error=io") && lines[0].Contains("win32=5")
+                    && lines[0].Contains("start_accepted=1 initial_authority=0 final_saved=1 final_acknowledged=0"),
+                    "actual terminal worker logger admits only fixed metadata and bounded numeric values");
+                Assert(lines[0].Length < 500 && !lines[0].Contains(fixtureText) && !lines[0].Contains("https:") && !lines[0].Contains("IOException"),
+                    "terminal metadata excludes exception text, data, help links, dynamic type names and unsafe action identities");
+                RuntimeDiagnostics.DiagnosticSinkForTests = line => { throw new IOException(fixtureText); };
+                writer.Invoke(null, new object[] { diagnostic }); writer.Invoke(null, new object[] { null });
+                Assert(true, "throwing or absent terminal diagnostic sinks cannot escape the actual worker adapter");
+            }
+            finally { RuntimeDiagnostics.DiagnosticSinkForTests = prior; }
+        }
+
         private static string B64Url(byte[] value)
             => Convert.ToBase64String(value).TrimEnd('=').Replace('+', '-').Replace('/', '_');
 
@@ -90,9 +119,15 @@ namespace EightWest.Agent.Tests
             };
         }
 
-        private static int Main()
+        private static int Main(string[] args)
         {
             TerminalScheduling().GetAwaiter().GetResult();
+            TerminalDiagnosticProjection();
+            if (args.Length == 1 && args[0] == "--terminal-diagnostics-only")
+            {
+                Console.WriteLine(_passed + " terminal scheduling/diagnostic assertions passed; failures=" + _failed);
+                return _failed == 0 ? 0 : 1;
+            }
             Console.WriteLine("== Password generation (approved charset, length, entropy) ==");
             var pw1 = RustDeskManager.GeneratePassword();
             var pw2 = RustDeskManager.GeneratePassword();
@@ -2541,7 +2576,7 @@ namespace EightWest.Agent.Tests
             if (discoveryV2Arguments[3] is SnmpCollector.Credential parsedDiscoveryV2Credential)
                 parsedDiscoveryV2Credential.Clear();
 
-            Assert(Worker.Version == "1.26.22", "the agent reports candidate version 1.26.22 (preserved native features and modular delivery)");
+            Assert(Worker.Version == "1.26.23", "the agent reports candidate version 1.26.23 (native stage diagnostics and preserved modular delivery)");
 
             Console.WriteLine("== Phase 6 R3: advertised capability set (compile-time constant, version-pinned) ==");
             var caps = Worker.AdvertisedCapabilities;
