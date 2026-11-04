@@ -54,6 +54,14 @@ upstream notices; this document is not a legal determination.
 
 ## SYSTEM terminal stage diagnostics
 
+The source candidate for these diagnostics is Windows agent **1.26.23** (MSI
+**1.26.23.0**) paired with Companion **0.1.19**. It retains the pinned executor
+**0.160.1** and existing vendor and signing pins. Companion also includes the
+previously merged ended-session page correction: its signed-out page at the
+configured portal origin can remain visible after pairing ends, while reconnect
+and crash handling stay unchanged. This version allocation is source preparation; signing, publication,
+installed upgrade and actual native execution require separate release evidence.
+
 The service opts into an optional per-action diagnostic callback through its
 existing protected `RuntimeDiagnostics.Phase` logger (`phase=terminal_v2`). The
 companion's existing three-argument peer constructor leaves this callback off.
