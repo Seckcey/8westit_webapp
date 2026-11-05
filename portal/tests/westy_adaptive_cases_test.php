@@ -398,10 +398,10 @@ $hardwareRequest=['schema_version'=>3,'action'=>'hardware_outcome','event_key'=>
     'upgrade_options'=>'Assess a larger compatible SSD; preserve required data. Compatibility, purchase and installation remain unverified.'];
 $hardwarePayload=json_encode($hardwareRequest,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES);
 $hardwareReceipt=$hardwareRequest+['ok'=>true,'ticket_id'=>(int)$workflow['ticket_id'],'outcome'=>'needs_hardware_upgrade',
-    'notice_id'=>1,'request_sha256'=>hash('sha256',$hardwarePayload)];
+    'notice_id'=>1,'request_sha256'=>hash('sha256',$hardwarePayload),'replayed'=>true];
 $hardwareStatus=['schema_version'=>3,'action'=>'hardware_status','ok'=>true,'workflow_key'=>$workflow['id'],
     'finding_key'=>$finding,'customer_id'=>$workflow['customer_id'],'ticket_id'=>(int)$workflow['ticket_id'],
-    'original_receipt'=>$hardwareReceipt,'notice'=>['id'=>1,'state'=>'no_device_contact','detail_code'=>'no_device_contact']];
+    'original_receipt'=>array_replace($hardwareReceipt,['replayed'=>false]),'notice'=>['id'=>1,'state'=>'no_device_contact','detail_code'=>'no_device_contact']];
 $p->prepare("INSERT INTO westy_hardware_issues(issue_key,tenant_id,workflow_id,constraint_code,decision_revision,decision_code,decision_basis,decision_reason,decision_sha256,decided_by,created_at,updated_at)
     VALUES(?,1,?,'storage_capacity',1,'component_upgrade','owner_preserve_data',?,?,1,UTC_TIMESTAMP(),UTC_TIMESTAMP())")
     ->execute([$issue,$workflow['id'],$record['decision_reason'],hash('sha256','synthetic retained owner decision')]);
@@ -432,6 +432,8 @@ check(($retained['finding_key']??null)===$finding&&str_contains($retained['obser
 check($retained['verification']['ticket_handoff_accepted']&&$retained['verification']['notice_state']==='no_device_contact'
     &&$retained['verification']['upgrade_completed']===null&&!$lesson['verification']['accepted_monitoring_recovery'],
     'accepted hardware advice with no device contact never becomes an emailed or completed upgrade');
+check($hardwareReceipt['replayed']!==$hardwareStatus['original_receipt']['replayed']&&$retained['verification']['notice_state']==='no_device_contact',
+    'a legitimate replayed acceptance matches the stored original receipt without losing its device-notice outcome');
 $GLOBALS['queue_provider_requests']=[];$propose('Get-Volume -DriveLetter E | Select-Object Size,SizeRemaining');
 $laterError=diag_advance($p,1,1,$laterSession,diag_load_agent($p,1,3),null);
 check($laterError===null,'later independent hardware diagnosis reaches its ordinary reasoning path: '.($laterError??'ready'));

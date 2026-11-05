@@ -169,10 +169,15 @@ function westy_case_hardware(PDO $pdo,?string $workflow): array
             &&($receipt['event_key']??null)===($request['event_key']??null)&&($receipt['outcome']??null)==='needs_hardware_upgrade'
             &&is_string($r['delivered_payload'])&&hash_equals(hash('sha256',$r['delivered_payload']),(string)$r['delivery_sha256'])
             &&($receipt['request_sha256']??null)===$r['delivery_sha256'];
+        // A lost direct response can be accepted on replay; status returns the stored original.
+        // Only the replay flag differs. Every receipt identity and outcome must still match.
+        $original=$status['original_receipt']??null;$identity=$receipt;
+        $sameReceipt=is_array($original)&&is_array($identity)&&is_bool($original['replayed']??null)&&is_bool($identity['replayed']??null);
+        if($sameReceipt){unset($original['replayed'],$identity['replayed']);ksort($original);ksort($identity);$sameReceipt=$original===$identity;}
         $knownStatus=$accepted&&is_array($status)&&($status['ok']??null)===true&&($status['schema_version']??null)===3
             &&($status['action']??null)==='hardware_status'&&($status['workflow_key']??null)===$workflow
             &&($status['finding_key']??null)===$r['finding_key']&&($status['customer_id']??null)===$r['customer_id']
-            &&($status['ticket_id']??null)===(int)$r['ticket_id']&&($status['original_receipt']??null)==$receipt
+            &&($status['ticket_id']??null)===(int)$r['ticket_id']&&$sameReceipt
             &&isset($receipt['notice_id'])&&($status['notice']['id']??null)===$receipt['notice_id'];
         $out[]=['finding_key'=>$r['finding_key'],'decision_revision'=>(int)$r['decision_revision'],
             'constraint'=>$facts['constraint_code'],'required_fix'=>$facts['decision_code'],'basis'=>westy_case_text($facts['decision_basis']??'',100),
