@@ -100,6 +100,21 @@ or notification was created. A successful start receipt proves admission. The fr
 their recurrence prove live monitoring. Keep those observations separate from the historical
 reachable rows.
 
+### Retention and rollups
+
+Health polling is driven by the collector's heartbeat and lease requests. The independent
+`snmp_health_rollup.php --apply` schedule closes stale generations, builds hourly and daily
+history, and prunes only what the existing retention policy allows. Ongoing acceptance includes
+evidence that this maintenance schedule also runs successfully.
+
+Verify the deployed `eightwest-milepost` cron identity can traverse the dedicated log directory,
+open the existing rollup flock, and append to the rollup and PHP error logs. On hosts using
+`/srv/8west/logs/milepost`, bind the rollup line to that directory's `.snmp-health-rollup.lock`,
+`snmp-health-rollup.log`, and `php-error.log`. Preserve other cron lines and the existing
+`7,22,37,52` minute cadence. Run `--dry-run` as the actual cron identity for a read-only check, then
+observe a scheduled `--apply` completion and its bounded counters in the new log. Keep this
+evidence separate from the two devices' fresh poll results.
+
 Stop with the identical scope.
 
 ```bash
