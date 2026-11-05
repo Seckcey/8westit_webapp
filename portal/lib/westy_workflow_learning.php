@@ -52,8 +52,8 @@ function westy_case_scope(PDO $pdo,int $sid): ?array
     return $row;
 }
 
-/** Optional recorded upgrade decisions remain historical findings, not a claim that an upgrade happened. */
-function westy_case_hardware(PDO $pdo,?string $workflow): array
+/** Compatibility for retained decisions predating immutable hardware findings. */
+function westy_case_hardware_decisions(PDO $pdo,?string $workflow): array
 {
     if($workflow===null)return [];
     try{
@@ -66,6 +66,148 @@ function westy_case_hardware(PDO $pdo,?string $workflow): array
     }
     return array_map(static fn(array $r):array=>['constraint'=>$r['constraint_code'],'required_fix'=>$r['decision_code'],
         'basis'=>$r['decision_basis'],'reason'=>westy_case_text($r['decision_reason'],500),'recorded_at'=>$r['updated_at']],$rows);
+}
+
+/** Read the separate local staff-status cache; never fetch, send or refresh a notification. */
+function westy_case_staff_status(?array $status,array $finding,int $notice): array
+{
+    $unknown=['check_state'=>'unknown','checked_at'=>null,'current_state'=>'unknown','observed_at'=>null,'last_observed'=>null,
+        'limit'=>'Saved staff queue/transport evidence only. Queued is not provider acceptance; provider acceptance is not inbox delivery, a device-owner notice, or a completed upgrade.'];
+    $cache=$status['staff_status']??null;
+    if(!is_array($cache)||!in_array($cache['check_state']??null,['verified','unavailable','unsupported'],true)
+        ||mp_hw_stamp($cache['checked_at']??null)===null)return $unknown;
+    $out=array_replace($unknown,['check_state'=>$cache['check_state'],'checked_at'=>$cache['checked_at']]);
+    $r=$cache['response']??null;
+    if($r===null)return $out;
+    if(!is_array($r)||($r['schema_version']??null)!==3||($r['ok']??null)!==true||($r['action']??null)!=='hardware_staff_status'
+        ||mp_hw_stamp($cache['observed_at']??null)===null||$cache['observed_at']>$cache['checked_at']
+        ||($r['workflow_key']??null)!==$finding['workflow_id']||($r['tenant_slug']??null)!==$finding['tenant_slug']
+        ||($r['customer_id']??null)!==$finding['customer_id']||($r['alert_key']??null)!=='alert:'.$finding['alert_id']
+        ||($r['ticket_id']??null)!==(int)$finding['ticket_id']||($r['finding_key']??null)!==$finding['finding_key']
+        ||($r['notice_id']??null)!==$notice||!is_int($r['recommendation_message_id']??null)||$r['recommendation_message_id']<1
+        ||!array_key_exists('no_device_contact_message_id',$r)||($r['no_device_contact_message_id']!==null
+            &&(!is_int($r['no_device_contact_message_id'])||$r['no_device_contact_message_id']<1))||!array_key_exists('staff_notice',$r))return $unknown;
+    $n=$r['staff_notice'];
+    if($n!==null){
+        if(!is_array($n)||!mp_hw_keys($n,['id','recipient_user_id','recipient_role','mail_queue_id','state','detail_code','attempt'])
+            ||!is_int($n['id'])||$n['id']<1||!in_array($n['state'],['queued','provider_accepted','failed','uncertain','no_recipient','suppressed'],true)
+            ||!is_string($n['detail_code']))return $unknown;
+        if($n['recipient_user_id']===null){
+            if($n['recipient_role']!==null||$n['mail_queue_id']!==null||$n['attempt']!==null
+                ||!in_array($n['state'],['queued','no_recipient','suppressed'],true))return $unknown;
+        }else{
+            $a=$n['attempt'];
+            if(!is_int($n['recipient_user_id'])||$n['recipient_user_id']<1||!in_array($n['recipient_role'],['owner','admin','tech'],true)
+                ||!is_int($n['mail_queue_id'])||$n['mail_queue_id']<1||!is_array($a)
+                ||!mp_hw_keys($a,['number','outcome','transport','provider_http','attempted_at','completed_at'])
+                ||!is_int($a['number'])||$a['number']<1||$a['number']>5
+                ||!in_array($a['outcome'],[null,'provider_accepted','failed','uncertain'],true)
+                ||!in_array($a['transport'],[null,'none','graph','smtp','php_mail'],true)
+                ||($a['provider_http']!==null&&(!is_int($a['provider_http'])||$a['provider_http']<100||$a['provider_http']>599))
+                ||mp_hw_stamp($a['attempted_at'])===null||$a['attempted_at']>$cache['observed_at']
+                ||($a['outcome']===null?($a['completed_at']!==null):
+                    (mp_hw_stamp($a['completed_at'])===null||$a['completed_at']<$a['attempted_at']||$a['completed_at']>$cache['observed_at']))
+                ||($n['state']==='queued'&&$a['outcome']!==null)
+                ||(in_array($n['state'],['provider_accepted','failed','uncertain'],true)&&$n['state']!==$a['outcome']))return $unknown;
+        }
+        $n['detail_code']=westy_case_text($n['detail_code'],160);
+    }
+    $out['observed_at']=$cache['observed_at'];
+    $out['last_observed']=['state'=>$n['state']??'not_tracked','original_notice_id'=>$notice,
+        'recommendation_message_id'=>$r['recommendation_message_id'],'no_device_contact_message_id'=>$r['no_device_contact_message_id'],'staff_notice'=>$n];
+    if($cache['check_state']==='verified')$out['current_state']=$out['last_observed']['state'];
+    return $out;
+}
+
+/** Read each retained recommendation revision, not just the issue's latest decision. */
+function westy_case_hardware(PDO $pdo,?string $workflow): array
+{
+    if($workflow===null)return [];
+    try{
+        $q=tenant_prepare($pdo,"SELECT f.*,w.tenant_slug,w.customer_id,w.agent_id,w.alert_id,w.ticket_id,a.client_id,a.agent_uid,
+            j.status AS source_status,j.exit_code AS source_exit_code,j.finished_at AS source_finished_at,
+            d.payload AS delivered_payload,d.request_sha256 AS delivery_sha256
+            FROM westy_hardware_findings f
+            JOIN westy_alert_workflows w ON w.id=f.workflow_id AND w.tenant_id=f.tenant_id
+            JOIN agents a ON a.id=w.agent_id AND a.tenant_id=w.tenant_id AND a.is_archived=0
+            JOIN clients c ON c.id=a.client_id AND c.tenant_id=w.tenant_id AND c.suite_customer_id=w.customer_id
+            LEFT JOIN jobs j ON j.id=f.source_job_id AND j.agent_id=w.agent_id
+            LEFT JOIN westy_hardware_deliveries d ON d.tenant_id=f.tenant_id AND d.finding_key=f.finding_key
+                AND d.id=(SELECT MAX(hd.id) FROM westy_hardware_deliveries hd WHERE hd.tenant_id=f.tenant_id AND hd.finding_key=f.finding_key AND hd.state='accepted')
+            WHERE f.tenant_id=? AND w.tenant_id=? AND f.workflow_id=? ORDER BY f.id DESC LIMIT 4");
+        $q->execute([tenant_require(),tenant_require(),$workflow]);$rows=$q->fetchAll(PDO::FETCH_ASSOC);
+    }catch(PDOException $e){
+        if(($e->errorInfo[1]??null)===1146||($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite'&&str_contains($e->getMessage(),'no such table')))
+            return westy_case_hardware_decisions($pdo,$workflow);
+        throw $e;
+    }
+    require_once __DIR__.'/westy_hardware_contract.php'; // Pure identity/format helpers only.
+    $out=[];
+    foreach($rows as $r){
+        $facts=json_decode($r['evidence_json'],true,32);
+        $request=json_decode($r['delivered_payload']??$r['pending_payload'],true,16);
+        $receipt=json_decode($r['receipt_json']??'null',true,16);
+        $status=json_decode($r['current_status_json']??'null',true,16);
+        $binding=mp_hw_binding(array_replace($r,['id'=>$workflow]),['id'=>$r['agent_id'],'client_id'=>$r['client_id'],'agent_uid'=>$r['agent_uid']]);
+        if(!is_array($facts)||!hash_equals($r['evidence_sha256'],hash('sha256',$r['evidence_json']))
+            ||!hash_equals($r['device_binding_key'],$binding)||($facts['device_binding_key']??null)!==$binding
+            ||($facts['workflow_key']??null)!==$workflow||($facts['decision_revision']??null)!==(int)$r['decision_revision']
+            ||!in_array($facts['constraint_code']??null,MP_HW_CODES,true)||!in_array($facts['decision_code']??null,['component_upgrade','replace_computer'],true)
+            ||!is_array($facts['measurement']['facts']??null))continue;
+        $bound=is_array($request)&&($request['schema_version']??null)===3&&($request['action']??null)==='hardware_outcome'
+            &&($request['workflow_key']??null)===$workflow&&($request['finding_key']??null)===$r['finding_key']&&($request['issue_key']??null)===$r['issue_key']
+            &&($request['customer_id']??null)===$r['customer_id']&&($request['device_id']??null)===(int)$r['agent_id']
+            &&($request['device_binding_key']??null)===$binding&&($request['decision_revision']??null)===(int)$r['decision_revision']
+            &&($request['evidence_sha256']??null)===$r['evidence_sha256']&&is_string($request['upgrade_options']??null);
+        $accepted=$bound&&$r['delivery_state']==='accepted'&&is_array($receipt)&&($receipt['ok']??null)===true
+            &&($receipt['schema_version']??null)===3&&($receipt['action']??null)==='hardware_outcome'
+            &&($receipt['workflow_key']??null)===$workflow&&($receipt['finding_key']??null)===$r['finding_key']
+            &&($receipt['issue_key']??null)===$r['issue_key']&&($receipt['decision_revision']??null)===(int)$r['decision_revision']
+            &&($receipt['customer_id']??null)===$r['customer_id']&&($receipt['ticket_id']??null)===(int)$r['ticket_id']
+            &&($receipt['event_key']??null)===($request['event_key']??null)&&($receipt['outcome']??null)==='needs_hardware_upgrade'
+            &&is_string($r['delivered_payload'])&&hash_equals(hash('sha256',$r['delivered_payload']),(string)$r['delivery_sha256'])
+            &&($receipt['request_sha256']??null)===$r['delivery_sha256'];
+        $knownStatus=$accepted&&is_array($status)&&($status['ok']??null)===true&&($status['schema_version']??null)===3
+            &&($status['action']??null)==='hardware_status'&&($status['workflow_key']??null)===$workflow
+            &&($status['finding_key']??null)===$r['finding_key']&&($status['customer_id']??null)===$r['customer_id']
+            &&($status['ticket_id']??null)===(int)$r['ticket_id']&&($status['original_receipt']??null)==$receipt
+            &&isset($receipt['notice_id'])&&($status['notice']['id']??null)===$receipt['notice_id'];
+        $out[]=['finding_key'=>$r['finding_key'],'decision_revision'=>(int)$r['decision_revision'],
+            'constraint'=>$facts['constraint_code'],'required_fix'=>$facts['decision_code'],'basis'=>westy_case_text($facts['decision_basis']??'',100),
+            'reason'=>westy_case_text($facts['decision_reason']??'',500),'recorded_at'=>$r['created_at'],
+            'source_job_id'=>(int)$r['source_job_id'],'evidence_sha256'=>$r['evidence_sha256'],
+            'observed_measurements'=>westy_case_text(json_encode($facts['measurement'],JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES),1600),
+            'upgrade_options'=>$bound?westy_case_text($request['upgrade_options']??'',1000):'Saved options unavailable.',
+            'source_execution'=>['status'=>$r['source_status'],'exit_code'=>$r['source_exit_code']===null?null:(int)$r['source_exit_code'],'finished_at'=>$r['source_finished_at']],
+            'verification'=>['ticket_handoff_accepted'=>$accepted,'recorded_delivery_state'=>$r['delivery_state'],
+                'notice_state'=>$knownStatus?westy_case_text($status['notice']['state']??'',100):'unknown',
+                'notice_detail'=>$knownStatus?westy_case_text($status['notice']['detail_code']??'',160):'unknown',
+                'status_observed_at'=>$knownStatus?$r['last_status_at']:null,'upgrade_completed'=>null,
+                'staff_notification'=>westy_case_staff_status($accepted&&is_array($status)?$status:null,$r,(int)($receipt['notice_id']??0)),
+                'limit'=>'Saved recommendation and notice status, not proof of email delivery, hardware installation or symptom recovery.'],
+            'unresolved_followup'=>'Recheck current capacity/failure, compatibility, serviceability and coverage; confirm the required upgrade and fresh original-symptom recovery. Follow up on the saved notice status without guessing a recipient.'];
+    }
+    return $out;
+}
+
+/** Native assessment suggestions are reproducible from the same owned case's durable receipts. */
+function westy_case_upgrades(PDO $pdo,array $case): array
+{
+    if(!is_file(__DIR__.'/westy_adaptive.php'))return [];
+    require_once __DIR__.'/westy_adaptive.php';
+    try{$suggestions=westy_adaptive_case_opportunities(westy_adaptive_history($pdo,$case));}
+    catch(PDOException $e){
+        if(in_array($e->errorInfo[1]??null,[1054,1146],true)||($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite'
+            &&(str_contains($e->getMessage(),'no such table')||str_contains($e->getMessage(),'no such column'))))return [];
+        throw $e;
+    }
+    $out=[];
+    foreach(array_slice($suggestions,0,4) as $s){
+        foreach(['recommendation','confidence','impact','next_step','coverage','quote_need'] as $key)$s[$key]=westy_case_text($s[$key]??'',500);
+        foreach(['facts','options','missing_facts'] as $key)$s[$key]=array_map(static fn(string $v):string=>westy_case_text($v,250),array_slice($s[$key]??[],0,8));
+        $out[]=$s;
+    }
+    return $out;
 }
 
 /** Retain outcomes of earlier automation repairs as well as the newer native diagnostic loop. */
@@ -92,7 +234,7 @@ function westy_case_repairs(PDO $pdo,?string $workflow): array
 }
 
 /** Pure, deterministic case knowledge. Provider prose is labeled separately from execution/recovery facts. */
-function westy_case_project(array $case,array $probes,array $hardware,array $match,array $repairs=[]): array
+function westy_case_project(array $case,array $probes,array $hardware,array $match,array $repairs=[],array $upgrades=[]): array
 {
     $steps=[];$completed=0;$failed=false;$uncertain=false;
     foreach(array_values($probes) as $index=>$p){
@@ -140,7 +282,7 @@ function westy_case_project(array $case,array $probes,array $hardware,array $mat
         'reported_cause_and_findings'=>westy_case_text($case['report'],1400),
         'cause_evidence_limit'=>'The report and hypotheses are prior reasoning, not independently verified causes.',
         'steps'=>$steps,'omitted_earlier_steps'=>max(0,(int)($case['probe_summary']['total']??count($probes))-count($steps)),
-        'automation_repairs'=>$repairs,'hardware_findings'=>$hardware,'outcome'=>$outcome,
+        'automation_repairs'=>$repairs,'hardware_findings'=>$hardware,'upgrade_suggestions'=>$upgrades,'outcome'=>$outcome,
         'verification'=>['accepted_monitoring_recovery'=>$verified,'successful_commands'=>$completed,
             'failed_command'=>$failed,'inconclusive_execution'=>$uncertain,'automation_recovery_unverified'=>$repairUnverified,
             'limit'=>'Command completion and report prose do not establish symptom recovery or causation.']];
@@ -199,7 +341,7 @@ function westy_case_lessons(PDO $pdo,array $session): array
                 'same_device'=>(int)$case['agent_id']===(int)$scope['agent_id'],'similarity'=>round($score,3),
                 'alert_rule'=>$rule===null?null:westy_case_text($rule,160),
                 'limit'=>'Similarity is a retrieval hint, not proof of the same cause or permission to repeat an action.'],
-            westy_case_repairs($pdo,$case['bound_workflow']));
+            westy_case_repairs($pdo,$case['bound_workflow']),westy_case_upgrades($pdo,$case));
         $size=strlen(json_encode($record,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES));
         if($bytes+$size>32768)continue;
         $cases[]=$record;$bytes+=$size+1;

@@ -329,6 +329,15 @@ require_once $root.'/lib/westy_hub.php';require_once $root.'/lib/westy_opportuni
 $items=mp_westy_hub_opportunities($p,1,['id'=>1,'role'=>'admin'],3);
 check(count($items)===1&&$items[0]['kind']==='windows11_upgrade'&&$items[0]['status']==='open'&&$items[0]['ticket_id']>0,
     'staff opportunity identifies the current client/device/case/ticket with open upgrade work');
+$priorSid=(int)queue_item($q)['session_id'];$priorSession=westy_diag_session_get($p,1,$priorSid);
+westy_diag_session_close($p,1,$priorSid,'done','The check completed; the original issue is unresolved.');
+$laterSid=westy_diag_session_create($p,1,1,3,$priorSession['problem'],'auto');
+$laterRecall=westy_case_recall($p,westy_diag_session_get($p,1,$laterSid));
+$priorLesson=array_column($laterRecall['cases'],null,'case_id')['diagnostic:'.$priorSid]??[];
+check(($priorLesson['upgrade_suggestions'][0]['kind']??null)==='windows11_upgrade'
+    &&str_contains($priorLesson['upgrade_suggestions'][0]['next_step'],'Verify')
+    &&in_array('TPM2.0 availability',$priorLesson['upgrade_suggestions'][0]['missing_facts'],true),
+    'later reasoning recalls each durable native upgrade suggestion with evidence and unresolved follow-up even when report prose omits it');
 check(str_contains($items[0]['coverage'],'Unknown')&&in_array('TPM2.0 availability',$items[0]['missing_facts'],true),
     'opportunity preserves missing compatibility and unknown service coverage');
 check(mp_westy_hub_opportunities($p,1,['id'=>2,'role'=>'tech'],3)===[]&&mp_westy_hub_opportunities($p,1,['id'=>1,'role'=>'admin'],3,2)===[],
@@ -368,6 +377,10 @@ $resetV2();$setStaffGuard(null);$q=queue_start_one();
 $propose('Get-Volume -DriveLetter E | Select-Object Size,SizeRemaining');westy_queue_tick($p);
 $finishLearning($system(3,'terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false])['terminal'],'E: has 1 GB free of 120 GB.');
 $hardwareJob=(int)$p->query('SELECT id FROM jobs ORDER BY id DESC LIMIT 1')->fetchColumn();
+$sid=(int)queue_item($q)['session_id'];$session=westy_diag_session_get($p,1,$sid);
+westy_diag_session_close($p,1,$sid,'aborted','Hardware recommendation remains unresolved.');
+westy_queue_control($p,$q['id'],1,'admin','stop');westy_queue_tick($p);westy_queue_tick($p);
+check(westy_queue_active($p)===null,'the prior synthetic queue releases its claim before the later case');
 $p->exec("ALTER TABLE agents ADD agent_uid VARCHAR(36) DEFAULT '77777777-7777-4777-8777-777777777777',ADD target_version VARCHAR(32) NULL,ADD update_held INT DEFAULT 0");
 mp_test_execute_sql_file($p,mp_test_migration('2026-11-04_westy_hardware_outcomes.sql'));
 $sid=(int)queue_item($q)['session_id'];$workflow=westy_workflow_for_session($p,$sid);
@@ -379,12 +392,27 @@ $record=['schema'=>'milepost-hardware-evidence-v1','workflow_key'=>$workflow['id
     'decision_reason'=>'Owner requires the retained files; assess larger compatible storage.','decided_by'=>1,
     'measurement'=>['measured_at'=>gmdate('c'),'facts'=>['drive'=>'E:','total_bytes'=>120000000000,'free_bytes'=>1000000000]]];
 $evidence=json_encode($record,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES);
+$hardwareRequest=['schema_version'=>3,'action'=>'hardware_outcome','event_key'=>westy_workflow_uuid(),
+    'workflow_key'=>$workflow['id'],'finding_key'=>$finding,'issue_key'=>$issue,'decision_revision'=>1,
+    'customer_id'=>$workflow['customer_id'],'device_id'=>3,'device_binding_key'=>$binding,'evidence_sha256'=>hash('sha256',$evidence),
+    'upgrade_options'=>'Assess a larger compatible SSD; preserve required data. Compatibility, purchase and installation remain unverified.'];
+$hardwarePayload=json_encode($hardwareRequest,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES);
+$hardwareReceipt=$hardwareRequest+['ok'=>true,'ticket_id'=>(int)$workflow['ticket_id'],'outcome'=>'needs_hardware_upgrade',
+    'notice_id'=>1,'request_sha256'=>hash('sha256',$hardwarePayload)];
+$hardwareStatus=['schema_version'=>3,'action'=>'hardware_status','ok'=>true,'workflow_key'=>$workflow['id'],
+    'finding_key'=>$finding,'customer_id'=>$workflow['customer_id'],'ticket_id'=>(int)$workflow['ticket_id'],
+    'original_receipt'=>$hardwareReceipt,'notice'=>['id'=>1,'state'=>'no_device_contact','detail_code'=>'no_device_contact']];
 $p->prepare("INSERT INTO westy_hardware_issues(issue_key,tenant_id,workflow_id,constraint_code,decision_revision,decision_code,decision_basis,decision_reason,decision_sha256,decided_by,created_at,updated_at)
     VALUES(?,1,?,'storage_capacity',1,'component_upgrade','owner_preserve_data',?,?,1,UTC_TIMESTAMP(),UTC_TIMESTAMP())")
     ->execute([$issue,$workflow['id'],$record['decision_reason'],hash('sha256','synthetic retained owner decision')]);
 $p->prepare("INSERT INTO westy_hardware_findings(finding_key,tenant_id,workflow_id,issue_key,decision_revision,device_binding_key,evidence_sha256,source_job_id,evidence_json,pending_payload,receipt_json,delivery_state,created_at)
-    VALUES(?,1,?,?,1,?,?,?,?,?,'{}','accepted',UTC_TIMESTAMP())")
-    ->execute([$finding,$workflow['id'],$issue,$binding,hash('sha256',$evidence),$hardwareJob,$evidence,'{}']);
+    VALUES(?,1,?,?,1,?,?,?,?,?,?,'accepted',UTC_TIMESTAMP())")
+    ->execute([$finding,$workflow['id'],$issue,$binding,hash('sha256',$evidence),$hardwareJob,$evidence,$hardwarePayload,json_encode($hardwareReceipt)]);
+$p->prepare("INSERT INTO westy_hardware_deliveries(tenant_id,finding_key,sequence_number,event_key,payload,request_sha256,state,response_json,created_at,finished_at)
+    VALUES(1,?,1,?,?,?,'accepted',?,UTC_TIMESTAMP(),UTC_TIMESTAMP())")
+    ->execute([$finding,$hardwareRequest['event_key'],$hardwarePayload,hash('sha256',$hardwarePayload),json_encode($hardwareReceipt)]);
+$p->prepare('UPDATE westy_hardware_findings SET current_status_json=?,last_status_at=UTC_TIMESTAMP() WHERE finding_key=?')
+    ->execute([json_encode($hardwareStatus),$finding]);
 $hardwareBefore=$p->query('SELECT * FROM westy_hardware_findings')->fetchAll();$jobsBefore=$p->query('SELECT * FROM jobs ORDER BY id')->fetchAll();
 $items=mp_westy_hub_opportunities($p,1,['id'=>1,'role'=>'admin'],3);
 $hardwareItems=array_values(array_filter($items,static fn(array $i):bool=>$i['kind']==='storage_capacity'));
@@ -392,7 +420,109 @@ check(count($hardwareItems)===1&&$hardwareItems[0]['status']==='open'&&str_conta
     'existing accepted owner storage-upgrade evidence becomes a staff opportunity without a new v3 inspection');
 check(!westy_adaptive_has_stages($p,$sid),'historical recommendation does not require the new staged route');
 check($hardwareBefore===$p->query('SELECT * FROM westy_hardware_findings')->fetchAll()&&$jobsBefore===$p->query('SELECT * FROM jobs ORDER BY id')->fetchAll()
-    &&(int)$p->query('SELECT COUNT(*) FROM westy_hardware_deliveries')->fetchColumn()===0,
+    &&(int)$p->query('SELECT COUNT(*) FROM westy_hardware_deliveries')->fetchColumn()===1,
     'staff reads preserve accepted hardware history and never contact the endpoint, ticket delivery or client');
+$later=westy_diag_session_create($p,1,1,3,$session['problem'],'auto');
+$laterSession=westy_diag_session_get($p,1,$later);$hardwareRecall=westy_case_recall($p,$laterSession);
+$lesson=array_column($hardwareRecall['cases'],null,'workflow_key')[$workflow['id']]??[];
+$retained=$lesson['hardware_findings'][0]??[];
+check(($retained['finding_key']??null)===$finding&&str_contains($retained['observed_measurements'],'120000000000')
+    &&str_contains($retained['upgrade_options'],'larger compatible SSD')&&str_contains($retained['unresolved_followup'],'compatibility'),
+    'later problem retrieves the actual hardware finding, measured capacity, saved options and unresolved follow-up');
+check($retained['verification']['ticket_handoff_accepted']&&$retained['verification']['notice_state']==='no_device_contact'
+    &&$retained['verification']['upgrade_completed']===null&&!$lesson['verification']['accepted_monitoring_recovery'],
+    'accepted hardware advice with no device contact never becomes an emailed or completed upgrade');
+$GLOBALS['queue_provider_requests']=[];$propose('Get-Volume -DriveLetter E | Select-Object Size,SizeRemaining');
+$laterError=diag_advance($p,1,1,$laterSession,diag_load_agent($p,1,3),null);
+check($laterError===null,'later independent hardware diagnosis reaches its ordinary reasoning path: '.($laterError??'ready'));
+check(str_contains($GLOBALS['queue_provider_requests'][0]['user']??'',$finding)
+    &&str_contains($GLOBALS['queue_provider_requests'][0]['user'],'no_device_contact'),
+    'the actual later reasoning call receives the retained recommendation and truthful notice outcome');
+unset($GLOBALS['queue_provider_requests']);
+check($hardwareBefore===$p->query('SELECT * FROM westy_hardware_findings')->fetchAll(),
+    'learning projection and later reasoning preserve every original hardware finding byte');
+$beforeNative=$p->query('SELECT * FROM jobs ORDER BY id')->fetchAll();
+// Frozen hardware_staff_status contract f3c9150f: synthetic cache only, never a remote status call.
+$stamp=gmdate('Y-m-d\TH:i:s\Z');
+$staffResponse=['schema_version'=>3,'ok'=>true,'action'=>'hardware_staff_status','event_key'=>westy_workflow_uuid(),
+    'workflow_key'=>$workflow['id'],'tenant_slug'=>'8west','customer_id'=>$workflow['customer_id'],
+    'alert_key'=>'alert:'.$workflow['alert_id'],'ticket_id'=>(int)$workflow['ticket_id'],'finding_key'=>$finding,
+    'notice_id'=>1,'recommendation_message_id'=>72,'no_device_contact_message_id'=>73,
+    'staff_notice'=>['id'=>16,'recipient_user_id'=>19,'recipient_role'=>'owner','mail_queue_id'=>101,
+        'state'=>'queued','detail_code'=>'submission_claimed','attempt'=>['number'=>1,'outcome'=>null,'transport'=>null,
+            'provider_http'=>null,'attempted_at'=>$stamp,'completed_at'=>null]]];
+$staffStatus=$hardwareStatus+['staff_status'=>['checked_at'=>$stamp,'check_state'=>'verified','observed_at'=>$stamp,
+    'response'=>$staffResponse,'next_check_at'=>null]];
+$cachedStaff=static function(array $cache)use($p,$finding,$workflow):array{
+    $p->prepare('UPDATE westy_hardware_findings SET current_status_json=? WHERE finding_key=?')->execute([json_encode($cache),$finding]);
+    return westy_case_hardware($p,$workflow['id'])[0]['verification']['staff_notification'];
+};
+check($retained['verification']['staff_notification']['current_state']==='unknown',
+    'a legacy cache without staff status makes no staff-delivery claim');
+$projection=$cachedStaff($staffStatus);
+check($projection['current_state']==='queued'&&$projection['last_observed']['staff_notice']['attempt']['outcome']===null
+    &&$projection['last_observed']['recommendation_message_id']===72,
+    'queued staff notice retains receipt and attempt identity without claiming provider acceptance');
+$staffResponse['staff_notice']['state']='provider_accepted';$staffResponse['staff_notice']['detail_code']='graph_accepted';
+$staffResponse['staff_notice']['attempt']=array_replace($staffResponse['staff_notice']['attempt'],
+    ['outcome'=>'provider_accepted','transport'=>'graph','provider_http'=>202,'completed_at'=>$stamp]);
+$staffStatus['staff_status']['response']=$staffResponse;$projection=$cachedStaff($staffStatus);
+$noticeVerification=westy_case_hardware($p,$workflow['id'])[0]['verification'];
+check($projection['current_state']==='provider_accepted'&&$noticeVerification['notice_state']==='no_device_contact'
+    &&$noticeVerification['upgrade_completed']===null&&str_contains($projection['limit'],'not inbox delivery'),
+    'staff provider acceptance remains separate from device contact, inbox delivery and hardware recovery');
+foreach(['unavailable','unsupported'] as $latestCheck){
+    $staffStatus['staff_status']['check_state']=$latestCheck;$projection=$cachedStaff($staffStatus);
+    check($projection['current_state']==='unknown'&&$projection['last_observed']['state']==='provider_accepted'
+        &&$projection['observed_at']===$stamp,'a newer '.$latestCheck.' check retains timestamped receipt history without a current-success claim');
+}
+$staffStatus['staff_status']['check_state']='verified';$staffStatus['staff_status']['response']['staff_notice']=null;
+check($cachedStaff($staffStatus)['current_state']==='not_tracked','verified absence of a staff receipt is not delivery');
+$staffStatus['staff_status']['response']['staff_notice']=['id'=>16,'recipient_user_id'=>null,'recipient_role'=>null,'mail_queue_id'=>null,
+    'state'=>'no_recipient','detail_code'=>'no_eligible_staff','attempt'=>null];
+check($cachedStaff($staffStatus)['current_state']==='no_recipient','no eligible staff recipient remains explicit unresolved follow-up');
+$staffStatus['staff_status']['response']=$staffResponse;
+foreach(['finding_key'=>westy_workflow_uuid(),'customer_id'=>westy_workflow_uuid(),'ticket_id'=>999999,'notice_id'=>99,
+    'recommendation_message_id'=>'72'] as $key=>$value){
+    $bad=$staffStatus;$bad['staff_status']['response'][$key]=$value;
+    check($cachedStaff($bad)['current_state']==='unknown','mismatched or malformed staff receipt '.$key.' is not learned as success');
+}
+$bad=$staffStatus;$bad['staff_status']['response']['staff_notice']['attempt']['outcome']=null;
+check($cachedStaff($bad)['current_state']==='unknown','an accepted label with no accepted attempt is not learned as delivery');
+$bad=$staffStatus;$bad['original_receipt']['finding_key']=westy_workflow_uuid();
+$projection=$cachedStaff($bad);$noticeVerification=westy_case_hardware($p,$workflow['id'])[0]['verification'];
+check($projection['current_state']==='provider_accepted'&&$noticeVerification['notice_state']==='unknown',
+    'staff receipt uses the immutable acceptance while a mismatched device-notice cache remains unknown');
+check($cachedStaff(['staff_status'=>$staffStatus['staff_status']])['current_state']==='provider_accepted',
+    'a separately validated staff receipt remains usable when the original notice status cache is unavailable');
+$p->prepare('UPDATE westy_hardware_findings SET current_status_json=? WHERE finding_key=?')->execute([json_encode($hardwareStatus),$finding]);
+check($hardwareBefore===$p->query('SELECT * FROM westy_hardware_findings')->fetchAll(),
+    'cache projection tests restore original retained finding bytes after synthetic fixtures');
+$oldTenant=tenant_require();tenant_unbind();tenant_bind(2);
+try{$foreign=westy_case_hardware($p,$workflow['id']);}finally{tenant_unbind();tenant_bind($oldTenant);}
+check($foreign===[]&&tenant_require()===$oldTenant,'hardware recall cannot cross tenant ownership');
+$p->exec('UPDATE agents SET client_id=2 WHERE id=3');
+check(westy_case_hardware($p,$workflow['id'])===[],'a moved customer cannot inherit earlier hardware advice');
+$p->exec('UPDATE agents SET client_id=1 WHERE id=3');
+$savedStatus=$hardwareStatus;$hardwareStatus['finding_key']=westy_workflow_uuid();
+$p->prepare('UPDATE westy_hardware_findings SET current_status_json=? WHERE finding_key=?')->execute([json_encode($hardwareStatus),$finding]);
+check(westy_case_hardware($p,$workflow['id'])[0]['verification']['notice_state']==='unknown',
+    'another finding status cannot be borrowed as a notice outcome');
+$p->prepare('UPDATE westy_hardware_findings SET current_status_json=? WHERE finding_key=?')->execute([json_encode($savedStatus),$finding]);
+$revisionRecord=$record;$revisionRecord['decision_revision']=2;$revisionRecord['decision_code']='replace_computer';
+$revisionRecord['decision_reason']='Later assessment recommends comparing a replacement; the first suggestion remains history.';
+$revisionEvidence=json_encode($revisionRecord,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES);$revisionFinding=westy_workflow_uuid();
+$revisionRequest=array_replace($hardwareRequest,['finding_key'=>$revisionFinding,'decision_revision'=>2,
+    'event_key'=>westy_workflow_uuid(),'evidence_sha256'=>hash('sha256',$revisionEvidence),'upgrade_options'=>'Compare a compatible replacement; no purchase or installation has occurred.']);
+$p->prepare("INSERT INTO westy_hardware_findings(finding_key,tenant_id,workflow_id,issue_key,decision_revision,device_binding_key,evidence_sha256,source_job_id,evidence_json,pending_payload,delivery_state,created_at)
+    VALUES(?,1,?,?,2,?,?,?,?,?,'prepared',UTC_TIMESTAMP())")
+    ->execute([$revisionFinding,$workflow['id'],$issue,$binding,hash('sha256',$revisionEvidence),$hardwareJob,$revisionEvidence,json_encode($revisionRequest)]);
+$revisions=array_column(westy_case_hardware($p,$workflow['id']),null,'finding_key');
+check(count($revisions)===2&&$revisions[$finding]['required_fix']==='component_upgrade'
+    &&$revisions[$revisionFinding]['required_fix']==='replace_computer'&&!$revisions[$revisionFinding]['verification']['ticket_handoff_accepted'],
+    'each retained suggestion revision remains distinct and a prepared revision is not claimed delivered');
+check($beforeNative===$p->query('SELECT * FROM jobs ORDER BY id')->fetchAll(),
+    'all hardware learning reads and negative controls create no endpoint job');
 $p->exec("UPDATE agents SET agent_uid='88888888-8888-4888-8888-888888888888' WHERE id=3");
 check(mp_westy_hardware_opportunities($p,1,['id'=>1,'role'=>'admin'],3)===[],'a replaced device identity cannot inherit the old accepted hardware finding');
+check(westy_case_hardware($p,$workflow['id'])===[],'learning also excludes hardware findings bound to the replaced device identity');
