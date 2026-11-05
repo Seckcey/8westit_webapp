@@ -391,15 +391,18 @@ function westy_adaptive_unknown_continuation(PDO $pdo,array $item):bool
         if(!$queue||$queue['status']!=='running'||$item['status']!=='active'||!westy_queue_enabled())return false;
         $unknown=westy_queue_unknown_jobs($pdo,$item);if(!$unknown)return false;
         $session=westy_diag_session_get($pdo,tenant_require(),(int)$item['session_id']);
-        if(!$session||$session['status']!=='active')return false;
+        if(!$session||!in_array($session['status'],['active','done'],true))return false;
+        $closing=$session['status']==='done';
+        $prerequisites=$closing?westy_adaptive_recovery_prerequisites($pdo,$session):[];
         $history=westy_adaptive_history($pdo,$session);$covered=[];
         foreach($history as $row)if(in_array((int)$row['job_id'],$unknown,true)){
             $stage=westy_adaptive_saved_stage($row);
-            if(!$stage||$stage['name']!=='install_updates')return false;
+            if(!$stage||$stage['name']!=='install_updates'||($closing&&!in_array((int)$row['id'],$prerequisites,true)))return false;
             $covered[]=(int)$row['job_id'];
         }
         if(array_diff($unknown,$covered))return false;
-        try{repair_execution_staff_assert_idle($pdo,(int)$item['agent_id'],(int)$session['user_id'],(int)$session['id']);}
+        // A done session may reconcile its original symptom, but cannot mint another command.
+        try{repair_execution_staff_assert_idle($pdo,(int)$item['agent_id'],(int)$session['user_id'],$closing?null:(int)$session['id']);}
         catch(RepairExecutionStaffRefused){return false;}
         return true;
     });
@@ -473,6 +476,74 @@ function westy_adaptive_recovery_ready(PDO $pdo,array $session):bool
     $stage=westy_adaptive_saved_stage($last);
     return $stage&&in_array($stage['name'],['diagnose','verify'],true)&&$last['job_status']==='done'
         &&$last['exit_code']!==null&&(int)$last['exit_code']===0;
+}
+
+/** Only authenticated historical prerequisites may be separate from symptom recovery.
+ * This returns probe IDs, never successful update outcomes or permission to replay.
+ */
+function westy_adaptive_recovery_prerequisites(PDO $pdo,array $session):array
+{
+    if(!westy_adaptive_has_stages($pdo,(int)$session['id']))return [];
+    return mp_active_tenant_write($pdo,tenant_require(),static function()use($pdo,$session):array{
+        $current=westy_diag_session_get($pdo,tenant_require(),(int)$session['id']);
+        if(!$current||$current['status']!=='done'||(int)$current['agent_id']!==(int)$session['agent_id']
+            ||(int)$current['user_id']!==(int)$session['user_id']||!westy_adaptive_recovery_ready($pdo,$current))return [];
+        $history=westy_adaptive_history($pdo,$current);
+        if(!$history||!westy_adaptive_saved_stage($history[0]))return [];
+        // Reconciliation retains current device/user authority, active execution and explicit Deny checks.
+        try{repair_execution_staff_assert_idle($pdo,(int)$current['agent_id'],(int)$current['user_id']);}
+        catch(RepairExecutionStaffRefused){return [];}
+        $item=westy_queue_item_for_session($pdo,(int)$current['id']);
+        if($item){
+            $queue=westy_queue_get($pdo,$item['queue_id']);
+            if(!$queue||$queue['status']!=='running'||$item['status']!=='active')return [];
+        }
+        $scope=$item;
+        if(!$scope){
+            // Direct staff alert workflows own the same receipts without a queue item.
+            $workflow=westy_workflow_for_session($pdo,(int)$current['id']);
+            $q=$pdo->prepare('SELECT client_id FROM agents WHERE id=? AND tenant_id=?');
+            $q->execute([$current['agent_id'],tenant_require()]);$client=$q->fetchColumn();
+            if(!$workflow||$client===false||(int)$workflow['agent_id']!==(int)$current['agent_id'])return [];
+            $scope=['session_id'=>$current['id'],'agent_id'=>$current['agent_id'],'client_id'=>$client,'customer_id'=>$workflow['customer_id']];
+        }
+        $unknown=westy_queue_unknown_jobs($pdo,$scope);
+        $ids=[];
+        foreach($history as $row){
+            $stage=westy_adaptive_saved_stage($row);
+            if(!$stage||!in_array($stage['name'],['assess','install_updates','recheck_updates'],true)
+                ||!in_array($row['decision'],['auto','approved'],true)||$row['finished_at']===null)continue;
+            $q=$pdo->prepare('SELECT * FROM westy_diag_probes WHERE id=? AND session_id=?');
+            $q->execute([$row['id'],$current['id']]);$probe=$q->fetch(PDO::FETCH_ASSOC);
+            $native=endpoint_shell_alert_for_job($pdo,(int)$current['agent_id'],(int)$row['job_id'],true);
+            if(!$probe||!$native||$native['origin_channel']!=='alert'||$native['started_at']===null
+                ||$native['terminal_dispatched_at']===null||$native['finished_at']===null||$native['finished_at']>gmdate('Y-m-d H:i:s')
+                ||$native['result_json']!==$row['result_json'])continue;
+            try{
+                $review=endpoint_terminal_alert_probe($pdo,$current,$probe);
+                if(($review['version']??null)!==3)continue;
+                [$receipt,$job]=endpoint_shell_alert_binding($pdo,$native);
+                if($receipt['delivered_at']===null||$receipt['refused_at']!==null)continue;
+                $meta=endpoint_terminal_metadata($native);
+                if($meta['authority_kind']!=='staff'||$meta['execution_context']!=='system')continue;
+                // The existing validator accepts authenticated expiry without a final frame,
+                // or explicit UNKNOWN, while rejecting absent/malformed execution lineage.
+                if($stage['name']==='install_updates'&&$native['state']==='unknown'&&is_array($unknown)
+                    &&in_array((int)$row['job_id'],$unknown,true)){$ids[]=(int)$row['id'];continue;}
+                $progress=endpoint_terminal_progress(json_decode($native['terminal_progress_json']??'null',true,32,JSON_THROW_ON_ERROR));
+                $hash=hash('sha256',json_encode($progress,JSON_THROW_ON_ERROR));
+                $result=json_decode($native['result_json']??'null',true,32,JSON_THROW_ON_ERROR);
+                $expected=array_intersect_key($progress,array_flip(['state','stdout','stderr','exit_code','duration_ms','truncated']));
+                if($progress['action_id']!==$native['action_id']||!hash_equals($meta['fingerprint'],$progress['fingerprint'])
+                    ||!hash_equals($hash,(string)($meta['progress_sha256']??''))||!hash_equals($hash,(string)$native['result_hash'])
+                    ||!is_array($result)||!endpoint_terminal_keys($result,array_keys($expected))||array_replace($expected,$result)!==$expected)continue;
+            }catch(DesktopRefused|JsonException|InvalidArgumentException){continue;}
+            if($native['state']==='completed'&&$progress['state']==='completed'&&!$progress['truncated']
+                &&$job['status']==='error'&&$job['exit_code']!==null&&(int)$job['exit_code']!==0
+                &&$progress['exit_code']===(int)$job['exit_code'])$ids[]=(int)$row['id'];
+        }
+        return $ids;
+    });
 }
 
 /** Exact operator approval includes the deterministic prerequisite commands too. */

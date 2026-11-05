@@ -422,6 +422,12 @@ function westy_workflow_can_work(PDO $pdo, int $sid): bool
 function westy_workflow_evidence(PDO $pdo, array $w): ?array
 {
     $tid = tenant_require();
+    $session=null;$prerequisites=[];
+    if(function_exists('westy_adaptive_recovery_prerequisites')){
+        $session=westy_diag_session_get($pdo,$tid,(int)$w['session_id']);
+        if($session)$prerequisites=westy_adaptive_recovery_prerequisites($pdo,$session);
+    }
+    $prerequisiteFilter=$prerequisites?' AND p2.id NOT IN ('.implode(',',array_fill(0,count($prerequisites),'?')).')':'';
     $s = tenant_prepare($pdo, "SELECT j.id AS job_id,j.status AS job_status,j.exit_code,j.finished_at,
         a.status AS alert_status,a.resolved_at,a.metric_key,a.id AS alert_id,a.agent_id,
         s.created_at AS started_at,s.tenant_id,p.script_sha256,st.last_eval_at,st.breach_level,
@@ -434,9 +440,9 @@ function westy_workflow_evidence(PDO $pdo, array $w): ?array
         WHERE s.id=? AND s.tenant_id=? AND p.decision IN ('auto','approved') AND j.finished_at<a.resolved_at
         AND NOT EXISTS (SELECT 1 FROM westy_diag_probes p2 LEFT JOIN jobs j2 ON j2.id=p2.job_id AND j2.agent_id=s.agent_id
             WHERE p2.session_id=s.id AND p2.decision IN ('auto','approved')
-            AND (j2.id IS NULL OR j2.status<>'done' OR j2.exit_code IS NULL OR j2.exit_code<>0))
+            AND (j2.id IS NULL OR j2.status<>'done' OR j2.exit_code IS NULL OR j2.exit_code<>0)".$prerequisiteFilter.")
         ORDER BY p.seq DESC LIMIT 1");
-    $s->execute([(int)$w['alert_id'], (int)$w['session_id'], $tid]);
+    $s->execute(array_merge([(int)$w['alert_id'], (int)$w['session_id'], $tid],$prerequisites));
     $e = $s->fetch(PDO::FETCH_ASSOC);
     if (!$e) return null;
     if(function_exists('westy_adaptive_recovery_ready')){

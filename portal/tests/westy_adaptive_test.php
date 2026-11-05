@@ -52,7 +52,7 @@ $unknown=$row(2,'install_updates',$result,[$driver]);$unknown['job_status']='exp
 adaptive_check(westy_adaptive_reduce([$row(1,'assess',$pending),$unknown])['stage']['name']==='recheck_updates','uncertain install permits a fresh observation, never a replay');
 $exception=$row(2,'install_updates',array_replace($result,['state'=>'unknown','error'=>['phase'=>'install','hresult'=>-2145124320]]),[$driver]);
 $exception['job_status']='error';$exception['exit_code']=1;
-$exception['result_json']=json_encode(['state'=>'failed','exit_code'=>1,'stdout'=>$exception['output'],'stderr'=>'','truncated'=>false]);
+$exception['result_json']=json_encode(['state'=>'completed','exit_code'=>1,'stdout'=>$exception['output'],'stderr'=>'','truncated'=>false]);
 adaptive_check(westy_adaptive_result($exception)===null,'structured partial output does not promote a failed command to successful evidence');
 adaptive_check(westy_adaptive_reduce([$row(1,'assess',$pending),$exception])['stage']['name']==='recheck_updates','COM exception still requires fresh applicability evidence');
 adaptive_check(!isset(westy_adaptive_reduce([$row(1,'assess',$pending),$exception,$row(3,'recheck_updates',array_replace($pending,['stage'=>'recheck_updates']))])['turn']),
