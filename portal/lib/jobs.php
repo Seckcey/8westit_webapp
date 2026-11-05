@@ -235,7 +235,9 @@ function mp_job_insert(PDO $pdo, int $agentId, ?int $createdBy, string $jobType,
                     return (int)$prior['id'];
                 }
             }
-            if(($execution['kind']??null)==='operator'&&array_key_exists('subject_id',$execution)){
+            if (($execution['kind'] ?? null) === 'schedule') {
+                if (repair_execution_schedule_busy($pdo, $agentId)) throw new RuntimeException('Device execution is active.');
+            }elseif(($execution['kind']??null)==='operator'&&array_key_exists('subject_id',$execution)){
                 require_once __DIR__.'/manual_admin_commands.php';
                 // Only the explicit authenticated admin route supplies this operator provenance.
                 // No posted preference or caller-provided customer actor can select Allow.

@@ -60,7 +60,7 @@ try {
     // read and runnable targets are bounded to that tenant, including for a `global` schedule.
     $tenantRun = mp_run_active_tenants($pdo, function () use ($pdo, $nowTs, $bump): void {
     // The list read is only a cheap pre-filter; the authoritative subject is re-fetched and LOCKED per schedule.
-    $scheds = tenant_query($pdo, 'SELECT * FROM script_schedules WHERE is_enabled=1 AND tenant_id = ?', [tenant_require()])->fetchAll();
+    $scheds = tenant_query($pdo, 'SELECT * FROM script_schedules WHERE is_enabled=1 AND tenant_id = ? ORDER BY id', [tenant_require()])->fetchAll();
 
     foreach ($scheds as $listRow) {
         if (!schedule_is_due($listRow, $nowTs)) continue;                 // cheap pre-filter (list row, non-authoritative)
@@ -85,6 +85,11 @@ try {
             $agents = schedule_scope_agents((string)$s['scope_type'], $s['scope_id'] !== null ? (int)$s['scope_id'] : null);
             $agents = schedule_runnable_agents($pdo, $agents, $ctx['script']);
             if (!$agents) return ['ok' => false, 'reason' => 'skipped'];                                   // no targets → nothing fires
+            require_once __DIR__ . '/../lib/repair_execution.php';
+            if (westy_queue_active($pdo) !== null) return ['ok' => false, 'reason' => 'skipped'];
+            $agents = array_filter($agents, static fn(int $id): bool =>
+                !repair_execution_required($pdo, $id) || !repair_execution_schedule_busy($pdo, $id));
+            if (!$agents) return ['ok' => false, 'reason' => 'skipped'];
             // Claim last_run_at atomically INSIDE the transaction (row already held FOR UPDATE).
             $now  = gmdate('Y-m-d H:i:s', $nowTs);
             $prev = $s['last_run_at'];
