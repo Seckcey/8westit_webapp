@@ -228,8 +228,15 @@ corrects that input and includes the validated server stage without changing
 independent review decisions. Its focused regression failed against the old
 source; the corrected SYSTEM suite passed 506 assertions. Standalone limits,
 Stop, Deny and concrete effects outside the authorized scope remain effective.
-The correction still needs publication and current Assistant material review;
-case 37 remains the sole live proof, with its operator-approved update preserved.
+The correction merged at `5786da26ffc4e82966875bbaadb388904cdd95da` after all
+six PR CI jobs and 41 steps passed; the same six main jobs and 41 steps passed.
+One unchanged-stock publication completed at **07:56:38 UTC on November 5**.
+All 495 runtime hashes, zero drift, site health, the three-file rollback and
+exact retention outcome passed independent readback. Normal UI review saved
+Assistant decision 69 at 07:57:50 UTC for material `53790a14c8bd…`; prior
+decisions and all rollout controls were preserved. Case 37 remains the sole
+live proof, with its operator-approved update preserved. The context correction
+has source/regression proof, not a second live-model or endpoint test.
 
 The original storage case has an accepted hardware-upgrade outcome and a verified
 `no_device_contact` notice; no email was sent. Its normal status refresh now
@@ -248,8 +255,14 @@ are complete. A 06:52 UTC inventory read found eight of eighteen Windows
 workstations meeting the native version floor, four with fresh SYSTEM presence;
 current authority, alert eligibility and Stop still apply. Ten workstations need
 a newer native agent, including six Windows 11 devices on 1.25.2. Broader agent
-installation is a separate dependency, not an implied fleet update. Weekly
-maintenance remains off. See the [acceptance record](WESTY_NATIVE_DELIVERY_RELEASE.md#verified-publication-and-single-case-acceptance)
+installation is a separate dependency, not an implied fleet update. The exact
+selected-device decision packet covers agents 5/6/7/12/13/14 at RPM, Soft Tissue
+and Thornton. At 07:58:05 UTC all six still reported 1.25.2, with no update hold,
+selected target or active job; only 7 and 12 were online. The packet binds the
+published signed Agent 1.26.24 / Companion 0.1.20 package to this release and
+case 37. No installation was queued. Successful installation and actual client
+dispatch remain unproved, and offline selection would persist until check-in.
+Weekly maintenance remains off. See the [acceptance record](WESTY_NATIVE_DELIVERY_RELEASE.md#verified-publication-and-single-case-acceptance)
 for evidence and limits.
 The [workflow guide](WESTY_MSP_WORKFLOW.md#controlled-activation) describes
 capability-policy admission; availability does not prove execution or recovery.

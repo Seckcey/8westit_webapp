@@ -207,6 +207,27 @@ is included. This case proves service recovery, not end-to-end printing or
 USER-context Companion/Cua control. Billing remained waiting for approved time;
 no financial action was performed.
 
+An existing-record read at **07:40:05 UTC** confirmed the same eight compatible
+workstations, with fresh SYSTEM presence on agents 2, 4, 23 and 26. The other
+four compatible devices were offline; ten workstations still had older agents.
+Agent 23 retained its cleanup-specific Stop. Neither that Stop nor the shared
+intake control stops Windows or normal monitoring. Current supported alert,
+sponsor, account/device authority, runtime presence, idle state and applicable
+Stop determine whether any particular new case can actually run. Only agent 4
+has demonstrated the complete updated path; these counts are not proof of
+successful client dispatch.
+
+The `endpoint_terminal_delivery` selection of tenant 1 / agent 4 controls only
+new **delivery-v1** claim allocation. It does not restrict the shared native
+SYSTEM workflow to that laptop. The server retains the existing native
+`terminal_poll` claim path for compatible peers. New peers use that path only
+after an explicit non-dispatch capability response says delivery-v1 is
+unsupported; they never fall back after an uncertain dispatch. Long-operation
+lease renewal does not depend on that selector. The shared update-first planner
+still requires Windows, Agent 1.26.9 or later and current authority/presence.
+This native compatibility route is distinct from generic classic script delivery.
+No broader selector change, client test or native installation was performed.
+
 The private release-lead evidence packet is `westy-one-case37-acceptance.json`,
 SHA-256 `ce8c88b2fcb5ba13f4b142c53e144aabdc67ff1e8fd6b9539bdd4fc0bb5da455`.
 Publication verification is `westy-consolidated-v2-publication-verified.json`,
@@ -215,6 +236,9 @@ The rollout readback is `westy-consolidated-v2-after-supported-intake.json`,
 SHA-256 `869c1c0a0ab8be6d089d1d8f4d939dc0c9bcd83473f1b960799f3b86ebd40bf1`.
 Retained per-step approval reasons are in `westy-case37-review-routing.json`,
 SHA-256 `736688b0d6082781e27daa2d54d1fa506ed2bfe17ac5c8a2f36d09290d8e40ab`.
+The fresh coverage packet is
+`westy-runtime-coverage-v2-review-context-coverage-before.json`, SHA-256
+`531d1c58489e577ad438d2304b9afff6e8310a119cbb6d0dfef6d9d9c3c0ae81`.
 These contain no new endpoint action; they retain the existing evidence.
 
 ## Update authorization context correction
@@ -249,8 +273,65 @@ The source proof is `westy-update-review-source-06d840eb.json`, SHA-256
 `402be9e15db9d5f37f750a688f5dce4bbf3a77c7629169ba4ce343990a478b06`.
 The reviewed material ingredients are `material-ingredients-v7.json`, SHA-256
 `734ce0f10526d9d72e7c34ff318b69e9f0fa97845d01c8e831df8c24cf4b5bfb`.
-Final combined-head CI, publication and the current material review remain
-release-lead steps; source qualification alone does not establish deployment.
+The combined PR head `a4eacad3a752cebae24430a0722434dfdb9aa21b` passed all six
+jobs and 41 steps. Normal merge produced
+`5786da26ffc4e82966875bbaadb388904cdd95da`; its six main jobs and 41 steps also
+passed. One unchanged-stock publication ran **07:56:31–07:56:38 UTC on November
+5**, followed by independent verification of all 495 runtime hashes, zero drift
+and HTTPS health. The three prior PHP files, totaling 81,844 raw bytes, are in
+`20261105T075632Z-4ea0b77074ed-to-5786da26ffc4`. Keep-ten retention retired only
+the inspected source-only `20261104T005059Z-156213cc9ea5-to-1225cf9aed7a`
+archive (296,960 bytes) and metadata (708 bytes). The other nine backup directory
+identities, 456 non-retention entries and protected November 4 database backup
+were unchanged. No database migration, configuration, certificate or installer
+change occurred. The stock cron/timer pause and service restart completed and
+their original state was restored.
+
+Normal signed-in UI review recorded **Assistant decision 69 at 07:57:50 UTC**,
+fingerprint `53790a14c8bd1bae8c9555883c2aa207f72bc94a371ebbe2ff528ef9e30f866b`,
+OpenAI `gpt-6.1-sol` / medium. Readback confirmed Approved with the prior history
+preserved. Supported intake remained enabled; legacy event fixes, weekly schedule
+6 and fleet updates stayed off, and agent 23's cleanup Stop remained revision 1.
+No endpoint action, second case or installed-update replay accompanied this
+correction. The publication proof is `westy-review-context-publication-verified.json`,
+SHA-256 `5c19389621395adc11ccb8435db82ff80d74ae19a2a2b8a9c4b43c34aa8fbdc2`.
+The saved-review closeout is `westy-review-context-release-complete.json`, SHA-256
+`2aede1f5766e0742810660b61431fd2cbebe3a6c76bf132323dd12a9fb93c283`.
+
+## Remaining selected-device installation dependency
+
+Six Windows 11 PCs still reported Agent 1.25.2 in the source-bound existing-record
+snapshot at **07:58:05 UTC on November 5**. This is below the shared native
+workflow floor of 1.26.9. All six had no update hold, selected target, active job,
+active staff/native/desktop session or cleanup Stop. Agents 7 and 12 were online;
+5, 6, 13 and 14 were offline. These are time-labeled portal records, not fresh
+endpoint inspections or evidence of successful dispatch.
+
+| Client | Selected agents | Installation status |
+| --- | --- | --- |
+| RPM | 5, 6, 7 | Not selected or installed by this release |
+| Soft Tissue | 12, 13 | Not selected or installed by this release |
+| Thornton Mortgage Inc | 14 | Not selected or installed by this release |
+
+The concrete decision packet is `westy-six-windows11-selected-agent-decision.json`,
+SHA-256 `e7597c221ead0b938818b065efeefc1d6f8e3ea8dfbd07c34ca25fa3320bc333`.
+It binds those six device identities, this qualified portal release, case 37 and
+the normally signed Agent 1.26.24 / Companion 0.1.20 package. Because 1.25.2
+predates modular prefetch 1.26.19, the existing resolver selects the full embedded
+MSI: 127,635,456 bytes, SHA-256
+`804319ea05ebd847b49e405c8d7e61016af40d0fb0c20f6affca496e6b8e7f3b`.
+
+After explicit selected-device authority, the normal path is each computer's
+**Device details → Advanced device details → Update to latest (1.26.24)**.
+The current administrator, device ownership, policy revision, holds and package
+pin must be rechecked. A selected offline update remains pending until check-in;
+an uncertain result is inspected, never blindly resubmitted. Monitoring software
+briefly restarts. No Windows reboot, diagnostic test, cleanup, new pairing or
+fleet-wide switch is included. Once a selected device has compatible SYSTEM
+presence, the already enabled supported intake may process genuine eligible
+alerts under current authority, independent review and Stop/Deny. Installation
+alone does not prove a completed client case. Four older Windows 10 workstations,
+the server and non-Windows devices are outside this six-device decision.
 
 ## Historical evidence boundaries
 
