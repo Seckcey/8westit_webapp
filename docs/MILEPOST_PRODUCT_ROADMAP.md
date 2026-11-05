@@ -181,20 +181,27 @@ native pilot expired without a confirmed start or result, and its original
 Safeharbor ticket reached `needs_human` through the normal grace period. Installing
 the signed agent and Companion is verified separately from native execution.
 The [SYSTEM delivery compatibility floor](WESTY_TERMINAL_DELIVERY.md) is published
-and verified at `3b022025a86dde3209e59e7f8be2282d72100789`; allocation remains off.
-The native implementation passed source qualification. Agent 1.26.24 / Companion
-0.1.20 are allocated for its normal release; final versioned CI, signed media,
-publication and installed acceptance remain pending. The
-[native delivery release record](WESTY_NATIVE_DELIVERY_RELEASE.md) separates those
-gates from the earlier installed 1.26.23 / 0.1.19 pilot.
+and verified at `3b022025a86dde3209e59e7f8be2282d72100789`. The later native release
+`8cd4c4358ca5d81e2d9329004e6f0258ab77dcc3` passed final main CI and normal signing,
+and its portal and media publication were verified. Classic inspection 11520
+verified Agent 1.26.24 / Companion 0.1.20 installed on agent 4; no running Companion
+process was observed. Native delivery allocation was activated for tenant 1 /
+agent 4 only on November 5 UTC. Session 36 then exposed a freeform routing gap
+before any job was created. PR #783 prepares that route correction and removes
+redundant Approve/Abort dialogs; real native execution and repair remain unproved.
+The [native delivery release record](WESTY_NATIVE_DELIVERY_RELEASE.md) separates
+source, installed state, activation and acceptance.
 
 The original storage case has an accepted hardware-upgrade outcome and a verified
 `no_device_contact` notice; no email was sent. Its normal status refresh now
 settles the saved finding without submitting another outcome. The
 [portal outcome release record](WESTY_PORTAL_OUTCOMES_RELEASE.md) contains the
 runtime, rollback and signed-in evidence. Execution history, original receipts,
-ticket ownership and explicit Stop choices remain intact. Genuine repair,
-symptom-specific recovery and a later client-rollout decision remain outstanding.
+ticket ownership and explicit Stop choices remain intact. The current acceptance
+target is an agent-4 investigation, repair and symptom-specific recovery, followed
+by useful retained case knowledge and demonstrated reuse on a second similar
+problem. Hardware limits require an upgrade. That full loop and a later
+client-rollout decision remain outstanding.
 The [workflow guide](WESTY_MSP_WORKFLOW.md#controlled-activation) describes
 capability-policy admission; availability does not prove execution or recovery.
 

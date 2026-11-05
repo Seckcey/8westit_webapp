@@ -12,6 +12,15 @@ From **Needs attention**, choose **Troubleshoot with Westy** on an alert. Milepo
 
 Westy first obtains a Safeharbor ticket receipt. The ticket visibly belongs to Westy, with a human takeover action. In Milepost, each proposed command shows its exact content, purpose and result. On the current Windows v2 terminal path, independent review can authorize ordinary diagnostics and necessary bounded SYSTEM maintenance under the sponsor's current `auto`/`yolo` permission and enabled capabilities. Dangerous or disruptive operations still require exact approval; Ask first continues to ask. An upgraded device without fresh v2 SYSTEM presence cannot fall back to generic execution. Older devices retain the exact-byte reviewed storage, memory, services and processes checks. See [the general runtime](WESTY_GENERAL_RUNTIME.md) for the current execution and review contract.
 
+**Ask Westy about this computer** starts a staff session without inventing an
+alert, ticket or queue. New sessions on supported Windows agents use the same
+native review and SYSTEM execution path, with current staff and device authority.
+The explicit **Approve and run** button submits the displayed script hash once;
+**Abort session** uses the existing cancellation handler. Neither needs a second
+browser confirmation. An already-sent command may finish after Abort; its history
+remains. Existing pending proposals keep their original route and decision.
+Completed commands alone do not establish recovery of the reported problem.
+
 Westy can claim only an untouched eligible ticket: existing human work, time, assignment or takeover prevents the claim. Adding human notes or changing time while Westy owns an active ticket revokes automatic ownership. For the repair-to-billing pilot, record and approve any actual billable human time after verified closure; do not prefill time merely to make the demo produce an invoice.
 
 A report with completed checks is labeled **report ready**; an inconclusive result is labeled **diagnosis inconclusive**. Neither proves recovery. The server requires a successful linked agent job, later original-alert recovery, fresh non-breaching monitoring, no replacement alert for the same rule, and no failed or unaccounted-for dispatched job. Automatic closure covers processor, memory, free space, service and process monitoring only. Security incidents and other unsupported evidence require a technician. Verification expires after 30 minutes; sessions stop after two hours in the worker. Errors, aborts and missing recovery escalate the Safeharbor ticket. The protected `escalation_assignees` map binds each tenant slug to an exact active Safeharbor technician ID; without that mapping the ticket returns to the human triage queue. Westy never chooses a person from model output or an ambiguous name.

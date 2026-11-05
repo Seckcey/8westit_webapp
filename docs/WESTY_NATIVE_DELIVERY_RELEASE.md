@@ -11,8 +11,19 @@ ownership, authority and rollback behavior.
 The release lead allocated Agent **1.26.24**, MSI **1.26.24.0** and Companion
 **0.1.20**. Both Windows assemblies link the changed peer code, so both need new
 normal package identities. The Codex execution runtime remains **0.160.1**.
-This is source preparation: final versioned CI, production signing, publication,
-installation and native execution acceptance have not yet been established.
+The versioned release merged as `8cd4c4358ca5d81e2d9329004e6f0258ab77dcc3`.
+All ten main CI jobs and 87 steps passed. The normal signing workflow
+[run 41930589618](https://github.com/Seckcey/8westit_webapp/actions/runs/41930589618)
+produced the verified packages; the portal and signed media were published on
+November 4, 2026 UTC. The sealed source inventory, six valid signatures,
+timestamps, package payloads and unchanged execution runtime were independently
+verified. The signing artifact contains a source-inventory binding, not a source
+archive.
+
+Completed classic inspection **11520** verified Agent 1.26.24 and Companion
+0.1.20 installed on agent 4, their exact signed payloads, and the running SYSTEM
+agent service. It found no running Companion process. That inspection does not
+prove native command execution or user-context Companion/Cua acceptance.
 
 Only **8WV-FRANKIE, tenant 1 / agent 4**, is in the internal device test scope.
 Automatic alert intake, tenant-1 event fixes, weekly maintenance and fleet updates
@@ -45,15 +56,34 @@ preserved controls/history. Publication proof SHA-256 is
 After any delivery-v1 record exists, actual server source rollback must remain at
 this floor or a later compatible source. Configuration OFF alone is not rollback.
 
-## Evidence still required
+## Internal activation and routing correction
 
-Use the unchanged normal signing workflow only after final exact-head PR/main CI.
-Independently verify Authenticode, timestamps, package versions, source archives,
-all packaged payloads and the unchanged runtime pin. Retain the prior normal
-catalog/media and protected inverses before publication. Refresh actual owner,
-identity, readiness, idle state and locks before a device-only update or protocol
-activation. The protocol selector defaults off with no devices; any internal
-activation must bind exactly tenant 1 / agent 4 and preserve legacy work elsewhere.
+The protocol selector was activated for tenant 1 / agent 4 only at
+**2026-11-05 02:14:29 UTC**, after live ownership, readiness, source and idle checks.
+The protected configuration inverse remains available; every other evaluated
+setting, the installer catalogue and all six trusted certificates were preserved.
+Activation proof SHA-256 is
+`8ed2c16c3bcad9f3c349ec79de06aab52e6106e821f9ee37d1b3dd73999d0b86`.
+This narrow activation is not fleet rollout.
+
+The first freeform check, session **36** / probe **61**, exposed a source routing
+gap: native selection required an alert workflow, so **Ask Westy about this
+computer** used the older command gate. At 02:33:26 UTC it remained pending with
+no job, native action or execution receipt. Browser confirmation handling also
+prevented the normal Abort action from saving. Those facts are not an execution
+failure or a successful diagnostic result.
+
+[PR #783](https://github.com/Seckcey/8westit_webapp/pull/783) prepares the correction:
+new supported staff sessions use native review whether or not they have a ticket,
+and the explicit Approve and run and Abort buttons use their existing handlers
+without a second browser dialog. Current actor, device, policy and ticket ownership
+when present are still rechecked. Pending legacy proposals retain their original
+bytes, review and decision; publication does not convert or execute them.
+The new regression failed against unchanged source, then the synthetic SYSTEM
+suite passed 349 assertions, including ordinary maintenance, Ask, explicit Deny,
+Stop and changed authority. These fixture results are not device acceptance.
+
+## Evidence still required
 
 The prior installed Agent 1.26.23 / Companion 0.1.19 checks do not attest to this
 new candidate. Historical job 11518 remains stored expired, with its native action
@@ -61,7 +91,12 @@ cancelled after expiry. Its physical outcome and cause remain unproved; it must
 not be reconstructed or replayed. The later successful classic read-only job 11519
 is a separate evidence tier and does not prove native execution.
 
-Fresh native execution, a genuine repair, symptom-specific monitoring recovery
-and a later explicit client-rollout decision remain outstanding. Existing stored
-agent-4 telemetry does not currently establish a repair or reboot necessity.
-Do not create a fault or force an old alert into a repair merely for acceptance.
+Fresh native execution, an applicable repair, symptom-specific recovery and
+accepted linked ticket evidence remain outstanding. Frankie authorized controlled
+repair testing on 8WV-FRANKIE and a complete investigation, repair, verification
+and case-learning loop. Controlled cases must be labeled; they cannot establish
+recovery of an unrelated historical alert. A later similar case must demonstrate
+useful prior-case retrieval and a fresh applicability check. Learning means
+retained case evidence, not model-weight retraining. A confirmed hardware limit
+requires an upgrade and remains unresolved until actual recovery. Client rollout
+still requires a separate explicit decision.

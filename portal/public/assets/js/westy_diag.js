@@ -11,7 +11,7 @@
  * script must render as text, never as markup) and posts the script's sha256 back; the server
  * re-validates the hash, so a script mutated after display cannot be approved. Westy never acts
  * from this file on its own: approve/deny/abort/followup fire only from the human's own click, and
- * the approve click passes through the existing browser-confirm pattern (spec §0). Follow-ups
+ * the exact Approve and run button is the deliberate approval action. Follow-ups
  * (spec §10) are answers from the closed session's evidence — they never dispatch work. */
 (function () {
   'use strict';
@@ -160,7 +160,6 @@
     function disable(b) { for (var i = 0; i < buttons.length; i++) buttons[i].disabled = b; }
 
     approve.addEventListener('click', function () {
-      if (!window.confirm('Run this exact script on the device? It may change system state.')) return;
       disable(true);
       post('approve', {
         session_id: sessionId, probe_id: pend.probe_id, script_sha256: pend.script_sha256
@@ -198,7 +197,7 @@
         ? 'The report is saved, but these checks did not all return a successful result. These diagnostic results do not establish whether a repair or recovery occurred.'
         : workflowMode
         ? 'Review the recorded checks and approved changes above. Safeharbor closes only after fresh monitoring verifies recovery; billing is reviewed in Coastmark.'
-        : 'Any fix stays in your hands: run it from the script library, a schedule, or an update push — Westy only recommends.'));
+        : 'Review the recorded checks, changes and remaining issues above. Completed commands alone do not prove that the problem is fixed.'));
     reportSlot.appendChild(card);
   }
 
@@ -357,7 +356,6 @@
 
   abortBtn.addEventListener('click', function () {
     if (!sessionId) return;
-    if (!window.confirm('Abort this diagnostic session? A probe already running on the device will finish but its result will be ignored.')) return;
     abortBtn.disabled = true;
     post('abort', { session_id: sessionId }).then(function (res) {
       abortBtn.disabled = false;

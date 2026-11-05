@@ -31,10 +31,13 @@ version, media and installed-device evidence separately.
 'endpoint_terminal_delivery' => ['enabled' => false, 'devices' => []],
 ```
 
-The approved pilot scope is tenant 1 / agent 4 only. A later authorized activation
-uses `enabled => true` and `devices => [['tenant_id' => 1, 'agent_id' => 4]]` in
-protected server configuration. IDs must be positive integers; there is no wildcard.
-This documentation does not activate the pilot or authorize an installation.
+The approved pilot scope is tenant 1 / agent 4 only. The release lead activated
+`enabled => true` and `devices => [['tenant_id' => 1, 'agent_id' => 4]]` in protected
+server configuration on November 5, 2026 UTC, after the signed 1.26.24 installation
+was verified. The [release record](WESTY_NATIVE_DELIVERY_RELEASE.md) distinguishes
+activation from the still-pending native execution and repair proof. IDs must be
+positive integers; there is no wildcard. Documentation alone authorizes no further
+installation or activation.
 
 The authenticated capability probe returns exactly `ok: true, state: ready,
 delivery_version: 1` only for a selected SYSTEM peer. Otherwise it returns exactly

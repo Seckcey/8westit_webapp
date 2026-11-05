@@ -300,4 +300,61 @@ foreach(['missing','unset','allow','local','deny','claim_deny','start_deny','sto
     }
     check($oldEvidence()===$before,'all original UNKNOWN job/receipt/action/probe bytes survive staff '.$mode);
 }
+// The normal staff entry point has no workflow/queue row. It still uses the
+// installed SYSTEM runtime and independent review, including the default policy.
+$freeform=static function()use($p):array{
+    $sid=westy_diag_session_create($p,1,1,3,'Inspect the synthetic service, repair its actual fault and verify the result.','auto');
+    return westy_diag_session_get($p,1,$sid);
+};
+foreach(['read_only','maintenance'] as $mode){
+    $resetV2();$setStaffGuard(null);$p->exec('DELETE FROM westy_tenant_policies');
+    $session=$freeform();$sid=(int)$session['id'];
+    $script=$mode==='read_only'?'Get-Service -Name SyntheticService | Select-Object Name,Status':'Restart-Service -Name SyntheticService';
+    $propose($script);
+    $error=diag_advance($p,1,1,$session,diag_load_agent($p,1,3),null);
+    $probe=$p->query('SELECT * FROM westy_diag_probes WHERE session_id='.$sid.' ORDER BY seq LIMIT 1')->fetch();
+    check($error===null&&is_array($probe)&&$probe['decision']==='auto'&&$probe['terminal_review_json']!==null,
+        'freeform '.$mode.' uses independent native review and Auto without a fixed-recipe approval');
+    check(westy_workflow_for_session($p,$sid)===null&&westy_queue_item_for_session($p,$sid)===null,
+        'freeform '.$mode.' creates no invented ticket or queue');
+    $job=(int)$probe['job_id'];$row=endpoint_shell_alert_for_job($p,3,$job);
+    check($job>0&&$row!==null&&endpoint_terminal_metadata($row)['authority_kind']==='staff',
+        'freeform '.$mode.' reserves one staff native action for the original job');
+    $claim=$system(3,'terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false])['terminal'];
+    $finish(3,$claim);
+    check($p->query('SELECT status FROM jobs WHERE id='.$job)->fetchColumn()==='done',
+        'freeform '.$mode.' completes through native claim/start/result');
+}
+foreach(['ask','review_approval','review_refuse','offline','stop_during_review','actor_disabled','permission_changed','explicit_deny'] as $mode){
+    $resetV2();$setStaffGuard(null);$session=$freeform();$sid=(int)$session['id'];
+    if($mode==='ask')westy_permission_set($p,1,'ask',1);
+    if($mode==='offline')$p->exec('DELETE FROM endpoint_shell_presence');
+    if($mode==='explicit_deny'){
+        $policy=westy_policy_defaults();$policy['shell_commands']=false;
+        $p->prepare('UPDATE westy_tenant_policies SET capabilities_json=? WHERE tenant_id=1')->execute([json_encode($policy)]);
+    }
+    $propose('Get-Service -Name SyntheticService',$mode==='review_approval'?'approval':($mode==='review_refuse'?'refuse':'ordinary'),
+        static function()use($p,$sid,$mode):void{
+            if($mode==='stop_during_review')westy_diag_session_close($p,1,$sid,'aborted',null);
+            if($mode==='actor_disabled')$p->exec('UPDATE users SET is_active=0 WHERE id=1');
+            if($mode==='permission_changed')westy_permission_set($p,1,'ask',1);
+        });
+    diag_advance($p,1,1,$session,diag_load_agent($p,1,3),null);
+    check((int)$p->query('SELECT COUNT(*) FROM jobs')->fetchColumn()===0
+        &&(int)$p->query('SELECT COUNT(*) FROM endpoint_shell_actions')->fetchColumn()===0,
+        'freeform '.$mode.' never dispatches or falls back to generic execution');
+    if(in_array($mode,['ask','review_approval'],true)){
+        $pending=$p->query("SELECT * FROM westy_diag_probes WHERE session_id=$sid AND decision='pending' ORDER BY seq LIMIT 1")->fetch();
+        check(is_array($pending)&&$pending['terminal_review_json']!==null,
+            'freeform '.$mode.' preserves exact-script native approval');
+    }
+}
+$resetV2();$setStaffGuard(null);$session=$freeform();$sid=(int)$session['id'];
+$legacy=westy_diag_probe_add($p,$sid,1,'Synthetic','Already waiting before the route fix','Get-Service -Name SyntheticService','read_only','pending');
+westy_diag_session_set_open($p,1,$sid,'awaiting_approval');
+$legacyEvidence=static fn():array=>$p->query('SELECT * FROM westy_diag_probes WHERE session_id='.$sid)->fetchAll();$before=$legacyEvidence();
+diag_poll_step($p,1,1,westy_diag_session_get($p,1,$sid));
+check($legacyEvidence()===$before&&(int)$p->query('SELECT COUNT(*) FROM jobs')->fetchColumn()===0,
+    'existing pending legacy proposal is neither rewritten, reviewed nor autoexecuted on poll');
+
 echo "PASS $pass alert SYSTEM v2 assertions\n";

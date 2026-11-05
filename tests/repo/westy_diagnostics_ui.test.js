@@ -11,8 +11,8 @@
  *      devices with offline ones disabled;
  *   2. the driver JS calls ONLY api/assistant_diag.php with the closed action vocabulary
  *      (start/poll/approve/deny/abort); approve posts the displayed script's sha256 (a mutated
- *      script must be unapprovable, spec §4 step 4) and passes through a browser confirm
- *      (spec §0); script bodies render via textContent — never innerHTML; nothing persists in
+ *      script must be unapprovable, spec §4 step 4) without a redundant browser confirm;
+ *      script bodies render via textContent — never innerHTML; nothing persists in
  *      browser storage (a stored approval card could approve a stale script);
  *   3. legacy yolo is labeled honestly: reviewed checks may run, changing/unknown commands
  *      require exact approval, and the existing banner remains visible;
@@ -85,10 +85,14 @@ test('the driver JS speaks only to the diag endpoint, with the closed action voc
     'saved queue evidence selects the read-only snapshot action');
 });
 
-test('approval integrity: sha256 rides the approve click, behind a browser confirm', () => {
+test('approval integrity: the deliberate approve click sends the exact hash without a second dialog', () => {
   assert.match(JS, /script_sha256: pend\.script_sha256/, 'approve posts the displayed script hash');
-  assert.match(JS, /window\.confirm\('Run this exact script on the device\?/, 'approve uses the browser-confirm pattern');
-  assert.match(JS, /window\.confirm\('Abort this diagnostic session\?/, 'abort confirms too');
+  const approvalHandler = JS.slice(JS.indexOf("approve.addEventListener('click'"), JS.indexOf("deny.addEventListener('click'"));
+  assert.doesNotMatch(approvalHandler, /window\.confirm/, 'the exact Approve and run button is sufficient');
+  assert.doesNotMatch(JS, /window\.confirm/, 'explicit approval and Abort clicks need no second native dialog');
+  assert.match(JS, /abortBtn\.addEventListener\('click'[\s\S]*post\('abort', \{ session_id: sessionId \}\)/,
+    'the deliberate Abort click still uses the session-bound cancellation endpoint');
+  assert.doesNotMatch(JS, /Westy only recommends/, 'standalone native maintenance is not misrepresented as recommendation-only');
   assert.match(JS, /probe_id: pend\.probe_id/, 'the decision is bound to the exact probe row');
 });
 
@@ -135,7 +139,7 @@ test('abort + honest runaway reporting are visible in the session UI', () => {
   assert.match(JS, /A command already sent may finish; Westy will send no new commands/,
     'the aborted state honestly reports in-flight probes (spec §7)');
   assert.match(PAGE, /wd-report/, 'the final report card slot exists');
-  assert.match(JS, /Any fix stays in your hands/, 'the report card points at human-gated fix flows');
+  assert.match(JS, /Completed commands alone do not prove that the problem is fixed/, 'the report distinguishes execution from recovery');
 });
 
 test('follow-up Q&A (spec §10): server-flagged composer, evidence-only copy, textContent rendering', () => {
