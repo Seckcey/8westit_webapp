@@ -67,22 +67,25 @@ function westy_adaptive_install_script(array $updates):string
     return '$wanted=ConvertFrom-Json '.var_export($json,true)."\n".<<<'PS'
 $ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'
+$results=@($wanted | ForEach-Object {[pscustomobject]@{id=$_.id;revision=[int]$_.revision;type=$_.type;state='unknown';download_code=$null;download_hresult=$null;install_code=$null;hresult=$null;reboot_required=$null}})
+$state='complete';$reboot=$null;$downloadOperation=$null;$installOperation=$null;$failure=$null;$phase='prepare'
+try {
 $session=New-Object -ComObject Microsoft.Update.Session
 $session.ClientApplicationID='8 West Westy'
 $searcher=$session.CreateUpdateSearcher()
 $installer=$session.CreateUpdateInstaller()
-$results=@();$state='complete';$reboot=$false
 if($installer.IsBusy){$state='busy'}
 elseif($installer.RebootRequiredBeforeInstallation){$state='reboot_pending';$reboot=$true}
 else {
+  $reboot=$false;$phase='revalidate'
   $collection=New-Object -ComObject Microsoft.Update.UpdateColl
   $identities=@()
-  foreach($identity in @($wanted)) {
+  foreach($identity in $results) {
     $query="UpdateID='"+$identity.id+"' and RevisionNumber="+[int]$identity.revision+" and IsInstalled=0 and IsHidden=0"
     $found=$searcher.Search($query)
     if([int]$found.ResultCode -ne 2){throw 'The selected update could not be revalidated.'}
     if($found.Updates.Count -ne 1) {
-      $results += [pscustomobject]@{id=$identity.id;revision=[int]$identity.revision;type=$identity.type;state='no_longer_applicable';download_code=$null;install_code=$null;hresult=$null;reboot_required=$false}
+      $identity.state='no_longer_applicable';$identity.reboot_required=$false
       continue
     }
     $update=$found.Updates.Item(0)
@@ -92,27 +95,44 @@ else {
     [void]$collection.Add($update);$identities += $identity
   }
   if($collection.Count -gt 0) {
+    $phase='download'
     $downloader=$session.CreateUpdateDownloader();$downloader.Updates=$collection;$download=$downloader.Download()
+    $downloadOperation=[pscustomobject]@{result_code=[int]$download.ResultCode;hresult=[int]$download.HResult}
+    $phase='download_results'
     $ready=New-Object -ComObject Microsoft.Update.UpdateColl
     $readyIds=@()
     for($i=0;$i -lt $collection.Count;$i++){
       $identity=$identities[$i];$item=$download.GetUpdateResult($i)
-      if([int]$item.ResultCode -eq 2 -and $collection.Item($i).IsDownloaded){[void]$ready.Add($collection.Item($i));$readyIds += $identity}
-      else {$results += [pscustomobject]@{id=$identity.id;revision=[int]$identity.revision;type=$identity.type;state='download_failed';download_code=[int]$item.ResultCode;install_code=$null;hresult=[int]$item.HResult;reboot_required=$false}}
+      $identity.download_code=[int]$item.ResultCode;$identity.download_hresult=[int]$item.HResult;$identity.hresult=$identity.download_hresult
+      if($identity.download_code -eq 2 -and $collection.Item($i).IsDownloaded){$identity.state='downloaded';[void]$ready.Add($collection.Item($i));$readyIds += $identity}
+      else {$identity.state=if($identity.download_code -in 4,5){'download_failed'}else{'download_unknown'}}
     }
     if($ready.Count -gt 0) {
-      $installer.Updates=$ready;$installer.AllowSourcePrompts=$false
-      $installed=$installer.Install();$reboot=[bool]$installed.RebootRequired
+      $phase='quiet'
+      $installer.Updates=$ready;$installer.AllowSourcePrompts=$false;$installer.ForceQuiet=$true
+      $phase='install';$reboot=$null
+      foreach($identity in $readyIds){$identity.state='install_unknown';$identity.hresult=$null}
+      $installed=$installer.Install()
+      $installOperation=[pscustomobject]@{result_code=[int]$installed.ResultCode;hresult=[int]$installed.HResult}
+      $phase='install_results';$reboot=[bool]$installed.RebootRequired
       for($i=0;$i -lt $ready.Count;$i++){
         $identity=$readyIds[$i];$item=$installed.GetUpdateResult($i)
-        $itemState=if([int]$item.ResultCode -eq 2){'installed'}else{'install_failed'}
-        $results += [pscustomobject]@{id=$identity.id;revision=[int]$identity.revision;type=$identity.type;state=$itemState;download_code=2;
-          install_code=[int]$item.ResultCode;hresult=[int]$item.HResult;reboot_required=[bool]$item.RebootRequired}
+        $identity.install_code=[int]$item.ResultCode;$identity.hresult=[int]$item.HResult;$identity.reboot_required=[bool]$item.RebootRequired
+        $identity.state=if($identity.install_code -eq 2){'installed'}elseif($identity.install_code -in 4,5){'install_failed'}else{'install_unknown'}
       }
     }
   }
 }
-[pscustomobject]@{schema=1;stage='install_updates';observed_at=[DateTime]::UtcNow.ToString('o');state=$state;reboot_pending=$reboot;results=@($results)} | ConvertTo-Json -Depth 5 -Compress
+} catch {
+  $state='unknown';$code=$null;$message=$_.Exception.Message
+  for($exception=$_.Exception;$null -ne $exception;$exception=$exception.InnerException){
+    if($exception -is [Runtime.InteropServices.COMException]){$code=[int]$exception.HResult;$message=$exception.Message;break}
+  }
+  $failure=[pscustomobject]@{phase=$phase;hresult=$code;message=$message.Substring(0,[Math]::Min(500,$message.Length))}
+}
+[pscustomobject]@{schema=1;stage='install_updates';observed_at=[DateTime]::UtcNow.ToString('o');state=$state;error=$failure;
+  download_operation=$downloadOperation;install_operation=$installOperation;reboot_pending=$reboot;results=@($results)} | ConvertTo-Json -Depth 5 -Compress
+if($null -ne $failure){exit 1}
 PS;
 }
 
