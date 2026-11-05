@@ -245,7 +245,7 @@ settles the saved finding without submitting another outcome. The
 runtime, rollback and signed-in evidence. Execution history, original receipts,
 ticket ownership and explicit Stop choices remain intact.
 
-**IMPLEMENTED / PUBLICATION PENDING — retained outcomes and staff email status:**
+**VERIFIED — retained outcomes and staff email status:**
 [PR #789](https://github.com/Seckcey/8westit_webapp/pull/789) extends later case
 recall with retained native upgrade suggestions and each saved hardware finding's
 measurements, options, execution and notice evidence.
@@ -254,9 +254,18 @@ reads Safeharbor's separate signed staff-notice status through the existing
 hardware tick and caches it in the existing finding JSON.
 An unavailable current read retains the previous observation as history; it does
 not present that old result as a new successful check. Safeharbor owns the normal
-staff email dispatch and its separate notice/attempt records. Exact main CI,
-source qualification, receiver-first publication and live cache/recall acceptance
-remain separate gates.
+staff email dispatch and its separate notice/attempt records. Combined source
+`1ec0d75d9e4ea800c0150a98c8def5c6c8116f5d` is published after exact main CI;
+all 495 runtime hashes, recovery material and preserved controls passed readback.
+Live read-only retrieval returned the verified repair in session 37 and the
+hardware recommendation in session 33 with measurements, useful options,
+accepted handoff and the separate successful staff-email observation.
+The original fifth scheduled email attempt received Graph HTTP 202; connected
+Outlook metadata independently confirms mailbox receipt by Frankie. The original
+device notice remains `no_device_contact`, and the hardware case stays open for
+an actual upgrade and fresh symptom recovery. Earlier failures and uncertainty
+remain in history. Synthetic tests establish later reasoning-input inclusion;
+the live check retrieved existing cases without creating another incident.
 No Milepost migration, model retraining or new endpoint demonstration is part of
 these changes. See [retained outcome behavior](WESTY_NATIVE_DELIVERY_RELEASE.md#retained-repair-and-hardware-outcomes).
 
