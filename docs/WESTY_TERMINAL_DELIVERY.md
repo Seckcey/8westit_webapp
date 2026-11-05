@@ -42,6 +42,16 @@ confirmed recovery. USER-context Companion/Cua acceptance remains separate. IDs 
 positive integers; there is no wildcard. Documentation alone authorizes no further
 installation or activation.
 
+This selection controls new delivery-v1 allocation, not the shared native SYSTEM
+workflow's entire device scope. Unselected compatible peers retain the existing
+native poll/claim protocol, with the same current authority and renewable process
+lease checks. A new peer selects that protocol only after the non-dispatch
+capability probe explicitly returns unsupported; an uncertain v1 dispatch cannot
+trigger a fallback or replay. Actual workflow eligibility additionally requires
+the supported agent version, fresh runtime presence, current sponsor/device
+authority and applicable Stop controls. Intake enabled or a matching inventory
+version alone is not proof that a client device executed the workflow.
+
 The authenticated capability probe returns exactly `ok: true, state: ready,
 delivery_version: 1` only for a selected SYSTEM peer. Otherwise it returns exactly
 `ok: true, state: unsupported`. The probe never claims work. Unknown phase-one
