@@ -42,6 +42,8 @@ if (!copy(__DIR__ . '/../cron/script_dispatch.php', $root . '/cron/script_dispat
 }
 
 require $root . '/lib/automation_approval.php';
+require_once $root . '/lib/tenancy.php';
+require_once $root . '/lib/jobs.php';
 $pdo = db();
 foreach ([
     'tenants (id INT PRIMARY KEY, status VARCHAR(20))',
@@ -82,8 +84,8 @@ foreach ([
 ] as $row) $agent->execute($row);
 $pdo->prepare('INSERT INTO westy_device_cleanup_stops VALUES (1, 2, 1, ?, ?, 1, 1), (1, 7, 1, ?, ?, 1, 1)')
     ->execute([$customer, hash('sha256', 'device-2'), $customer, hash('sha256', 'former-device-7')]);
-$pdo->exec("INSERT INTO jobs (agent_id, job_type, payload) VALUES (3, 'powershell', 'historical job')");
-$history = $pdo->query('SELECT * FROM jobs WHERE id=1')->fetch();
+$historyId = tenant_scope(1, static fn(): int => mp_job_insert($pdo, 1, null, 'powershell', 'historical job'));
+$history = $pdo->query('SELECT * FROM jobs WHERE id=' . $historyId)->fetch();
 
 $schedule = static function (string $language, ?string $platform, string $body, string $scope = 'global', ?int $target = null) use ($pdo): int {
     $pdo->exec('UPDATE script_schedules SET is_enabled=0');
@@ -193,7 +195,7 @@ $pdo->exec('DROP TRIGGER test_dispatch_link');
 $dispatch('fired=1');
 $check($jobsFor($race) === [$job(1, 'powershell', $cleanup), $job(2, 'powershell', $cleanup)]
     && $progress($race)['run_count'] === 2, 'The next tick can dispatch the full eligible batch after recovery');
-$check($pdo->query('SELECT * FROM jobs WHERE id=1')->fetch() === $history, 'The historical job stays intact');
+$check($pdo->query('SELECT * FROM jobs WHERE id=' . $historyId)->fetch() === $history, 'The historical job stays intact');
 
 $pdo->exec('DROP TABLE script_dispatch_links');
 $legacy = $schedule('cmd', 'cmd', 'echo legacy', 'device', 1);
