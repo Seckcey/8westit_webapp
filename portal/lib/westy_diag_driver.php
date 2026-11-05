@@ -154,7 +154,10 @@ function diag_advance(PDO $pdo, int $tid, int $uid, array $session, array $agent
     $agentId = (int)$session['agent_id'];
     if (!westy_queue_session_can_dispatch($pdo,$sid)) return 'The alert queue is paused, reserved, or needs a technician. No new command was sent.';
     $workflow = westy_workflow_for_session($pdo, $sid);
-    $terminal=$workflow!==null&&endpoint_terminal_alert_target($pdo,$agentRow);
+    // A staff-started diagnostic needs the same native review and execution
+    // path whether or not it originated from an alert ticket. Saved pending
+    // proposals retain their original review/route; this selects new turns only.
+    $terminal=endpoint_terminal_alert_target($pdo,$agentRow);
     if($terminal&&!endpoint_terminal_alert_presence($pdo,$agentId))return 'The SYSTEM runtime is offline or unavailable. No command was sent; the saved session can continue when it reconnects.';
     if ($workflow && !westy_workflow_can_work($pdo, $sid)) return 'Ticket handoff is pending or a technician has taken over. No new command was sent.';
     $turn    = westy_diag_user_turn(
@@ -244,7 +247,7 @@ function diag_advance(PDO $pdo, int $tid, int $uid, array $session, array $agent
         if (!diag_session_still_active($pdo, $tid, $sid, $agentId)) {
             return 'This diagnostic session stopped or changed while ticket ownership was checked. No new command was sent.';
         }
-        if ($workflow && !diag_workflow_actor_allowed($pdo, $tid, $uid)) {
+        if (($workflow || $terminal) && !diag_workflow_actor_allowed($pdo, $tid, $uid)) {
             return 'The staff account or assistant approval changed. No command was sent.';
         }
         $level = westy_diag_fresh_level($pdo, $uid);
