@@ -134,16 +134,17 @@ function mp_set_row_enabled(string $table, int $id, bool $on): array
 
 /**
  * PURE pre-flight validation for an autonomous enqueue from a locked, approved script snapshot. No database,
- * no I/O — so it is exhaustively testable. Returns ['ok'=>true] when the snapshot + target are runnable, or
+ * no I/O. Omit the agent id to validate the snapshot before resolving schedule targets. Returns ['ok'=>true]
+ * when the supplied inputs are runnable, or
  * ['ok'=>false,'reason'=>'malformed'] for a non-positive locked script id, a non-positive agent id, a
  * non-runnable platform or language (only powershell/cmd run on the Windows agent), or a missing body field.
  * mp_enqueue_locked_script() defers to this so a single source of truth governs runnability.
  */
-function mp_enqueue_precheck(array $script, int $agentId): array
+function mp_enqueue_precheck(array $script, ?int $agentId = null): array
 {
     $bad = ['ok' => false, 'reason' => 'malformed'];
     if ((int)($script['id'] ?? 0) <= 0) return $bad;                                  // require a positive locked script id
-    if ($agentId <= 0)                  return $bad;                                  // require a positive agent id
+    if ($agentId !== null && $agentId <= 0) return $bad;
     $platform = (string)($script['platform'] ?? ($script['language'] ?? ''));
     if (!in_array($platform, ['powershell', 'cmd'], true))                           return $bad;   // runnable platform
     if (!in_array((string)($script['language'] ?? ''), ['powershell', 'cmd'], true)) return $bad;   // runnable language
@@ -349,75 +350,43 @@ function schedules_list(): array
     catch (Throwable $e) { return []; }
 }
 
-/** Non-archived agent ids in a schedule's scope (global/client/site/group/device). */
-/**
- * Which of these agents can actually EXECUTE this script language. PURE.
- *
- * WHY. Measured 2026-08-08: agent 9 (a Mac) held 32 PowerShell jobs queued since 2026-07-30 that it
- * will never claim. Five of the six enabled schedules are `global` scope, and the scope resolver
- * returned every non-archived agent — including the Mac, which by design has NO execution surface at
- * all (no jobs, no remote-in; that is Phase 7 slice 7.2). Queueing work at a device that cannot
- * claim it is not harmless: the rows accumulate forever and make queue depth lie about what is
- * actually pending.
- *
- * The rule is deliberately "no execution surface", not "PowerShell specifically" — a Mac runs no job
- * of any kind today, so filtering by language would invent a capability it does not have. When slice
- * 7.2 gives the Mac agent an execution surface, this is the one place that changes.
- *
- * Only Macs are excluded: an unknown or empty os_name stays eligible, because the honest default for
- * "I do not recognise this" is to leave existing behaviour alone rather than silently stop
- * dispatching to it.
- */
+/** Select targets using the same platform and capability rules as job creation and delivery. */
 function schedule_eligible_agents(array $agentRows, string $language): array
 {
+    require_once __DIR__ . '/capabilities.php';
     $out = [];
     foreach ($agentRows as $r) {
         if (!is_array($r)) continue;
-        if (stripos((string)($r['os_name'] ?? ''), 'mac') !== false) continue;
         $id = (int)($r['id'] ?? 0);
-        if ($id > 0) $out[] = $id;
+        if ($id > 0 && mp_agent_job_decision($r, $language)['ok']) $out[] = $id;
     }
     return $out;
 }
 
 /**
- * Of these agent ids, the ones that can actually EXECUTE a job. Reads os_name for exactly those ids.
- *
- * Deliberately SEPARATE from schedule_scope_agents() rather than folded into it: that resolver is
- * byte-frozen by the Phase 4A.2 containment guard, and the freeze is still doing its job. Composing
- * a new filter at the call site gets the same result without re-pinning a hash that exists to make
- * engine changes deliberate.
+ * Resolve this tenant's runnable targets for an approved script snapshot before the schedule is claimed.
+ * The scope resolver is shared with the UI. Apply delivery and device Stop checks only for dispatch.
  */
-function schedule_runnable_agents(array $agentIds): array
+function schedule_runnable_agents(PDO $pdo, array $agentIds, array $script): array
 {
     $ids = array_values(array_filter(array_map('intval', $agentIds), static fn($i) => $i > 0));
     if ($ids === []) return [];
     $in = implode(',', $ids);   // ints only, built above — never caller text
-    $rows = db()->query("SELECT id, os_name FROM agents WHERE id IN ($in)")->fetchAll();
-    return schedule_eligible_agents($rows, 'powershell');
+    $st = $pdo->prepare("SELECT id, os_name, capabilities_json, agent_version FROM agents
+                         WHERE id IN ($in) AND tenant_id = ? AND is_archived = 0 ORDER BY id");
+    $st->execute([tenant_require()]);
+    $eligible = schedule_eligible_agents($st->fetchAll(), (string)$script['language']);
+
+    require_once __DIR__ . '/westy_cleanup_stop.php';
+    $payload = (string)$script['body'];
+    $runnable = [];
+    foreach ($eligible as $id) {
+        if (!mp_cleanup_payload_stopped($pdo, $id, $payload)) $runnable[] = $id;
+    }
+    return $runnable;
 }
 
-/**
- * Of these agent ids, the ones OWNED BY THE TENANT IN SCOPE (Phase 7 / Slice B). Composed at the
- * dispatcher's call site for the same reason schedule_runnable_agents() is: schedule_scope_agents()
- * is byte-frozen by the Phase 4A.2 containment guard, and the freeze is still doing its job. Under
- * the per-tenant cron loop a `global` scope must mean "all of THIS tenant's agents", never "any
- * agent" — one tenant's schedule queueing SYSTEM-privilege work on another tenant's device is the
- * exact hazard the loop exists to close (the worse-than-recorded note the endgame plan carries).
- * Reads agents.tenant_id (ruling R3, the authoritative owner column); with exactly one active
- * tenant every id passes, so today's dispatch is byte-identical.
- */
-function mp_tenant_scope_agents(array $agentIds): array
-{
-    $ids = array_values(array_filter(array_map('intval', $agentIds), static fn($i) => $i > 0));
-    if ($ids === []) return [];
-    $tid = tenant_require();
-    $in  = implode(',', $ids);   // ints only, built above — never caller text
-    $st  = db()->prepare("SELECT id FROM agents WHERE id IN ($in) AND tenant_id = ?");
-    $st->execute([$tid]);
-    return array_map(static fn($r) => (int)$r['id'], $st->fetchAll());
-}
-
+/** Non-archived agent ids in a schedule's scope (global/client/site/group/device). */
 function schedule_scope_agents(string $type, ?int $id): array
 {
     if ($type === 'global') {
