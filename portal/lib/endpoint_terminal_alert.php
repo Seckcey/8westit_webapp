@@ -39,10 +39,11 @@ function endpoint_terminal_alert_review(PDO $pdo,array $session,string $script,s
         'tty'=>false,'timeout_seconds'=>$stage['timeout_seconds']??60,'effect'=>mb_strcut($effect,0,600,'UTF-8')]);
     // A standalone problem is the authenticated staff request, including its
     // exclusions. A workflow problem contains alert text, which remains evidence.
-    $scope='Investigate and resolve this staff-authorized alert on the one assigned managed device. Perform ordinary bounded maintenance when supported by current evidence; verify the result. Disruptive actions require exact approval.';
+    $scope=ENDPOINT_TERMINAL_ALERT_SCOPE;
     if(westy_workflow_for_session($pdo,(int)$session['id'])===null)$scope='Carry out the authenticated staff request below on this one assigned managed device. Honor its explicit limits and exclusions; do not expand an inspection-only request into a repair. Ordinary work within that request may proceed; material effects outside it require exact approval. Staff request: '.(string)$session['problem'];
     $review=endpoint_terminal_review($scope,
-        $command,['staff_task'=>$session['problem'],'observations'=>$evidence],$provider);
+        $command,['staff_task'=>$session['problem'],'observations'=>$evidence]
+            +($stage===null?[]:['server_planned_stage'=>$stage]),$provider);
     $review['reason']=endpoint_shell_scrub($review['reason']);
     return ['version'=>$stage===null?2:3,'tenant_id'=>tenant_require(),'session_id'=>(int)$session['id'],'agent_id'=>(int)$session['agent_id'],
         'user_id'=>(int)$session['user_id'],'script_sha256'=>hash('sha256',$script),'policy_sha256'=>$policy,'review'=>$review]

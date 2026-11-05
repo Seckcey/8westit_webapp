@@ -24,6 +24,63 @@ $adaptiveNext=static function(array $queue,string $stage)use($p,$system):array{
     return $claim;
 };
 $adaptiveComplete=static function(array $claim,array $facts)use($finishLearning):void{$finishLearning($claim,json_encode($facts,JSON_THROW_ON_ERROR));};
+// Case37's routing shape, with synthetic identities/results: an interactive
+// Windows11 user, accepted EULAs and possible (not required) driver side effects.
+// The provider is a stub: these assertions qualify its input and decision path,
+// not a claim that a live model or endpoint was exercised again.
+$updateReviewBegin=static function()use($p,$adaptiveBegin,$adaptiveNext,$adaptiveComplete,$adaptiveFacts):array{
+    $q=$adaptiveBegin();$facts=$adaptiveFacts('assess',true);
+    $facts['interactive_user_present']=true;
+    $facts['update_scan']['updates'][0]+=['reboot_behavior'=>2,'can_request_input'=>true,'eula_accepted'=>true];
+    $adaptiveComplete($adaptiveNext($q,'assess'),$facts);
+    $GLOBALS['queue_provider_requests']=[];
+    return $q;
+};
+$q=$updateReviewBegin();$claim=$adaptiveNext($q,'install_updates');
+$input=json_decode($GLOBALS['queue_provider_requests'][0]['user'],true,32,JSON_THROW_ON_ERROR);
+check(str_contains($input['authorized_task'],'Windows and driver updates'),
+    'actual update review receives standing Windows and driver update authority, not only generic maintenance');
+$sid=(int)queue_item($q)['session_id'];$session=westy_diag_session_get($p,1,$sid);
+$probe=$p->query('SELECT * FROM westy_diag_probes WHERE session_id='.$sid.' ORDER BY seq DESC LIMIT 1')->fetch();
+$saved=json_decode($probe['terminal_review_json'],true,32,JSON_THROW_ON_ERROR);
+check(endpoint_terminal_staff_stage_hash($input['evidence']['server_planned_stage'])===endpoint_terminal_staff_stage_hash($saved['stage'])
+    &&$saved['stage']['updates']==[$adaptiveDriver]&&$input['proposal']['command']===$probe['script'],
+    'independent review receives the exact server stage, update identity and generated command that are saved and dispatched');
+check(str_contains(json_encode($input['evidence']),'interactive_user_present')
+    &&str_contains(json_encode($input['evidence']),'can_request_input')&&str_contains(json_encode($input['evidence']),'eula_accepted')
+    &&str_contains($input['proposal']['command'],'$installer.ForceQuiet=$true')
+    &&str_contains($input['authorized_task'],'display, audio or connectivity'),
+    'review retains real possible effects, active-user/input/EULA evidence and the quiet command instead of hiding them');
+check($saved['review']['decision']==='ordinary'&&$probe['decision']==='auto'&&!$claim['approval_required']
+    &&(int)$p->query("SELECT COUNT(*) FROM westy_queue_approvals WHERE status='pending'")->fetchColumn()===0,
+    'an ordinary independent update review follows the normal no-duplicate-approval route');
+$provider=static fn()=>['ok'=>true,'data'=>['decision'=>'approval','reason'=>'Synthetic concrete effect outside the authorized update scope.']];
+$changedStage=$saved['stage'];$changedStage['updates'][0]['revision']++;
+$a=endpoint_terminal_alert_review($p,$session,$probe['script'],$probe['explanation'],[], $provider,$saved['stage']);
+$b=endpoint_terminal_alert_review($p,$session,$probe['script'],$probe['explanation'],[], $provider,$changedStage);
+check($a['review']['review_sha256']!==$b['review']['review_sha256']&&$a['stage_sha256']!==$b['stage_sha256'],
+    'changing a server stage identity changes both independent-review input and saved stage binding');
+foreach(['approval','refuse','unavailable'] as $decision){
+    $q=$updateReviewBegin();$sid=(int)queue_item($q)['session_id'];
+    // The next driver tick legitimately fills result_excerpt. Protect the saved
+    // review/decision and original command binding, not that result projection.
+    $auditFields='id,session_id,script,script_sha256,terminal_review_json,decision,job_id';
+    $before=$p->query('SELECT '.$auditFields.' FROM westy_diag_probes WHERE session_id='.$sid.' ORDER BY seq')->fetchAll();
+    $GLOBALS['queue_provider_reply']=$decision==='unavailable'?['ok'=>false]:['ok'=>true,'data'=>[
+        'decision'=>$decision,'reason'=>'Synthetic concrete effect outside this task: restarting the device during active work.']];
+    westy_queue_tick($p);
+    check((int)$p->query('SELECT COUNT(*) FROM jobs WHERE id IN (SELECT job_id FROM westy_diag_probes WHERE session_id='.$sid.')')->fetchColumn()===1,
+        'update authorization never overrides '.$decision.' review or dispatches an extra install');
+    $after=$p->query('SELECT '.$auditFields.' FROM westy_diag_probes WHERE session_id='.$sid.' ORDER BY seq')->fetchAll();
+    check($before[0]===$after[0],'review routing preserves the prior assessment review audit for '.$decision);
+    if($decision!=='refuse'){
+        $waiting=end($after);$r=json_decode($waiting['terminal_review_json'],true,32,JSON_THROW_ON_ERROR);
+        check($waiting['decision']==='pending'&&$r['review']['decision']==='approval'
+            &&$r['review']['review_available']===($decision!=='unavailable'),
+            'actual '.$decision.' review remains visible and requires the existing exact-approval path');
+    }
+}
+unset($GLOBALS['queue_provider_requests']);
 $q=$adaptiveBegin();$ticketMessages=[];
 $GLOBALS['queue_handoff_receiver']=static function(string $body)use(&$ticketMessages):?array{$ticketMessages[]=json_decode($body,true,32,JSON_THROW_ON_ERROR);return null;};
 $claim=$adaptiveNext($q,'assess');$adaptiveComplete($claim,$adaptiveFacts('assess',true));
