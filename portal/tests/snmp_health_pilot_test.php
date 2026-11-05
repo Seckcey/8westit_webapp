@@ -176,12 +176,47 @@ snmp_pilot_t('expired, offset, wrong-duration and extra-key state fail closed',
  &&snmp_health_pilot_window_sanitize($state+['note'=>'x'],$clock)===null);
 snmp_pilot_t('window target projection contains only exact device and IP pairs',
  snmp_health_pilot_window_targets($state,1,1,10,2,$clock)===[['device_id'=>1,'ip'=>'192.168.0.145']]);
+$ongoing=array_replace($state,['kind'=>MP_SNMP_HEALTH_MONITORING_KIND,'duration_hours'=>null,'expires_at'=>null,
+ 'admission_id'=>str_repeat('a',32)]);
+$later=$clock->modify('+7 days');$shortExpiry=$later->modify('+180 seconds');
+snmp_pilot_t('ongoing admission survives the old pilot deadline but still uses short operation expiry',
+ snmp_health_pilot_window_sanitize($ongoing,$later)===$ongoing
+ &&snmp_health_poll_expiry($ongoing,$shortExpiry,$later)===$shortExpiry
+ &&snmp_health_pilot_window_deadline($ongoing,$later)===null
+ &&snmp_health_poll_expiry($state,$shortExpiry,$later)===null
+ &&snmp_health_poll_expiry($ongoing,$later,$later)===null);
+snmp_pilot_t('ongoing admission has its own exact identity and scope',
+ snmp_health_pilot_window_sanitize(array_replace($state,['duration_hours'=>null,'expires_at'=>null]),$clock)===null
+ &&snmp_health_pilot_window_sanitize(array_replace($ongoing,['duration_hours'=>24]),$clock)===null
+ &&snmp_health_pilot_window_sanitize(array_replace($ongoing,['expires_at'=>$state['expires_at']]),$clock)===null
+ &&snmp_health_pilot_window_sanitize(array_replace($ongoing,['admission_id'=>'bad']),$clock)===null
+ &&snmp_health_pilot_window_contract($ongoing,1,1,10,2,$later)===$contracts[0]
+ &&snmp_health_pilot_window_contract($ongoing,2,1,10,2,$later)===null
+ &&snmp_health_pilot_window_contract($ongoing,1,2,10,2,$later)===null
+ &&snmp_health_pilot_window_contract($ongoing,1,1,11,2,$later)===null
+ &&snmp_health_pilot_window_contract($ongoing,1,1,10,1,$later)===null);
+$retired=array_replace($ongoing,['status'=>'stopping']);
+snmp_pilot_t('retired admission preserves Stop scope without permitting new health work',
+ snmp_health_pilot_window_sanitize($retired,$later,true,true)===$retired
+ &&snmp_health_pilot_window_sanitize($retired,$later)===null
+ &&snmp_health_poll_expiry($retired,$shortExpiry,$later)===null
+ &&!snmp_health_poll_admission_current($ongoing,$retired,$later)
+ &&!snmp_health_poll_admission_current($ongoing,array_replace($ongoing,['admission_id'=>str_repeat('b',32)]),$later)
+ &&snmp_health_poll_admission_current($ongoing,$ongoing,$later));
+$ongoingConfig=['discovery_enabled'=>false,'polling_enabled'=>true,'allow_v2c'=>false,'credential_master_key_b64'=>$key];
+snmp_pilot_t('ongoing preflight accepts only the health-only posture',
+ snmp_health_pilot_runtime_preflight($ongoingConfig,true,true)['ok']
+ &&array_reduce(['discovery_enabled','allow_v2c','interfaces_enabled','lldp_topology_enabled','alerts_enabled','rules_enabled'],
+    static fn(bool $ok,string $gate):bool=>$ok&&!snmp_health_pilot_runtime_preflight(array_replace($ongoingConfig,[$gate=>true]),true,true)['ok'],true));
 $canary=['os_name'=>'Microsoft Windows 11','agent_version'=>'1.21.0','capabilities_json'=>'["snmp_collector","snmp_interface_polling","snmp_lldp_topology"]'];
-snmp_pilot_t('pilot canary identity requires the exact agent version and capability',
- snmp_health_pilot_agent_exact($canary)
- &&!snmp_health_pilot_agent_exact(array_replace($canary,['agent_version'=>'1.19.1']))
- &&!snmp_health_pilot_agent_exact(array_replace($canary,['agent_version'=>'1.18.0']))
- &&!snmp_health_pilot_agent_exact(array_replace($canary,['capabilities_json'=>'[]'])));
+snmp_pilot_t('health accepts the original contract floor and current signed Windows collector',
+ snmp_health_pilot_agent_supported($canary)
+ &&snmp_health_pilot_agent_supported(array_replace($canary,['agent_version'=>'1.26.24'])));
+snmp_pilot_t('health refuses unsupported versions, platforms and missing capabilities',
+ array_reduce(['1.20.99','1.26.24-beta.1','1.026.24','1.26','2.0.0',''],static fn(bool $ok,string $version):bool=>
+   $ok&&!snmp_health_pilot_agent_supported(array_replace($canary,['agent_version'=>$version])),true)
+ &&!snmp_health_pilot_agent_supported(array_replace($canary,['os_name'=>'Ubuntu Linux']))
+ &&!snmp_health_pilot_agent_supported(array_replace($canary,['capabilities_json'=>'[]'])));
 $opened=['dev'=>7,'ino'=>11,'uid'=>0,'gid'=>33,'mode'=>0100640,'nlink'=>1,'size'=>512,
  'mtime'=>123456,'ctime'=>123456];
 snmp_pilot_t('post-read state verification refuses replacement or metadata drift',
@@ -214,6 +249,16 @@ snmp_pilot_t('CLI start requires the exact confirmation and bounded duration',is
 snmp_pilot_t('automatic mode exists only for exact-scope stop',
  snmp_health_pilot_cli_parse(['pilot.php','stop','--tenant-id=1','--client-id=1','--agent-id=10','--target=2:3:1:192.168.0.145','--automatic'])!==null
  &&snmp_health_pilot_cli_parse(['pilot.php','audit','--tenant-id=1','--client-id=1','--agent-id=10','--target=2:3:1:192.168.0.145','--automatic'])===null);
+$args=['--tenant-id=1','--client-id=1','--agent-id=10','--target=2:3:1:192.168.0.145'];
+$monitoringStart=['pilot.php','start-monitoring',...$args];
+$confirmation='--confirm=START_ONGOING_SNMPV3_HEALTH_MONITORING';
+snmp_pilot_t('ongoing monitoring requires a separate explicit start and rejects finite arguments',
+ snmp_health_pilot_cli_parse(['pilot.php','audit-monitoring',...$args])!==null
+ &&snmp_health_pilot_cli_parse([...$monitoringStart,$confirmation])['spec']['duration_hours']===null
+ &&snmp_health_pilot_cli_parse($monitoringStart)===null
+ &&snmp_health_pilot_cli_parse([...$monitoringStart,'--confirm=START_BOUNDED_SNMPV3_HEALTH_PILOT'])===null
+ &&snmp_health_pilot_cli_parse([...$monitoringStart,$confirmation,'--duration-hours=24'])===null
+ &&snmp_health_pilot_cli_parse(['pilot.php','start',...$args,'--duration-hours=24',$confirmation])===null);
 $order=[];$fallback=snmp_health_pilot_stop_kill_paths(
  static function()use(&$order):bool{$order[]='config';throw new RuntimeException('fixture');},
  static function()use(&$order):bool{$order[]='window';return true;}

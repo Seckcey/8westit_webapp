@@ -63,6 +63,18 @@ snmp_controller_t('a config-kill failure cannot prevent the independent window k
  $order===['config','window']&&!$fallback['polling_off']&&$fallback['active_window_removed']
  &&$fallback['failures']===['polling_gate']);
 
+$units=[];
+$absentUnits=static function(array $command)use(&$units):array{
+ $units[]=$command[2];return ['exit'=>0,'stdout'=>"LoadState=not-found\nActiveState=inactive\n"];
+};
+snmp_controller_t('ongoing start requires both old auto-stop units to be absent',
+ snmp_health_monitoring_autostop_absent($absentUnits)
+ &&$units===[MP_SNMP_HEALTH_PILOT_TIMER,MP_SNMP_HEALTH_PILOT_SERVICE]
+ &&!snmp_health_monitoring_autostop_absent(static fn(array $command):array=>['exit'=>0,'stdout'=>
+   ($command[2]===MP_SNMP_HEALTH_PILOT_TIMER?"LoadState=not-found\n":"LoadState=loaded\n")."ActiveState=inactive\n"])
+ &&snmp_controller_throws(static fn()=>snmp_health_monitoring_autostop_absent(
+   static fn(array $command):array=>['exit'=>1,'stdout'=>''])));
+
 snmp_controller_t('config reader uses the dedicated runtime group without a shared-frontend fallback',
  MP_SNMP_HEALTH_PILOT_CONFIG_GROUP==='eightwest-milepost');
 $identity=['uid'=>1001,'gid'=>1601];
@@ -211,6 +223,10 @@ snmp_controller_t('start compensation never changes config after lock reacquisit
  &&strpos($catch,'snmp_health_pilot_config_write(true,false',$startFailureMarker)===false
  &&strpos($catch,"\$compensationOwned?\$operationToken:''",$startFailureMarker)===false
  &&strpos($catch,'snmp_health_pilot_stop_config_kill($ignoredKnown,$ignoredOff)',$startFailureMarker)===false);
+snmp_controller_t('ongoing compensation after lock release verifies the same admission before killing config',
+ strpos($catch,"\$compensationAllowed=(\$pending['admission_id']??null)===\$state['admission_id'];")
+    <strpos($catch,'if($compensationAllowed)$compensationMarkerToken=snmp_health_pilot_stop_marker_create();')
+ &&str_contains($catch,'if($compensationAllowed)snmp_health_pilot_stop_config_kill('));
 $stopFlowStart=strpos($cron,"if(\$parsed['mode']==='stop'){");
 $stopFlow=substr($cron,$stopFlowStart,strpos($cron,'snmp_health_pilot_emit($receipt',$stopFlowStart)-$stopFlowStart);
 $operationAcquireAt=strpos($stopFlow,'snmp_health_pilot_operation_lock_acquire(30000)');
@@ -229,6 +245,11 @@ snmp_controller_t('stop cancels every tenant credential test before DB unlock ti
  strpos($cron,"require_once __DIR__.'/../lib/snmp_client_secrets.php';")!==false
  &&$dbStopAt!==false&&$dbStopAt<$tenantListAt&&$tenantListAt<$cancelTestsAt&&$cancelTestsAt<$databaseStoppedAt
  &&$databaseStoppedAt<$dbUnlockAt&&$dbUnlockAt<$timerCleanupAt&&$timerCleanupAt<$markerClearAt);
+$retireAt=strpos($stopFlow,'snmp_health_monitoring_retire($existing,$gid,$operationToken,$stopRequestToken)');
+$retiredCleanupAt=strpos($stopFlow,'if($retiredAdmission&&$failures===[])');
+snmp_controller_t('ongoing Stop retires the admission before DB cleanup and keeps scope until successful cleanup',
+ $retireAt!==false&&$retiredCleanupAt!==false&&$retireAt<$dbStopAt
+ &&$timerCleanupAt<$retiredCleanupAt&&$retiredCleanupAt<$markerClearAt);
 snmp_controller_t('credential-test cancellation failure leaves database stop incomplete and retains STOP',
  substr_count($stopFlow,'$databaseStopped=true;')===1
  &&strpos($stopFlow,"catch(Throwable\$ignored){\$failures[]='database_cleanup';}",$dbStopAt)!==false

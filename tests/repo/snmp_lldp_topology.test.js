@@ -23,10 +23,10 @@ const ROLLUP = read('portal/cron/snmp_health_rollup.php');
 const PAGE = read('portal/public/network_integrations.php');
 const PRESENT = read('portal/lib/snmp_client_presentation.php');
 
-test('LLDP is a separate exact-version capability and exact default-off gate', () => {
+test('LLDP requires the supported collector and a separate default-off capability', () => {
   assert.match(LIB, /MP_SNMP_LLDP_REPORT_KIND = 'milepost-snmp-lldp-report-v1'/);
   assert.match(LIB, /MP_SNMP_LLDP_CAPABILITY = 'snmp_lldp_topology'/);
-  assert.match(LIB, /MP_SNMP_LLDP_AGENT_VERSION = '1\.21\.0'/);
+  assert.match(LIB, /snmp_health_pilot_agent_supported\(\$agent\)/);
   assert.match(LIB, /MP_SNMP_LLDP_INTERVAL_SEC = 3600/);
   assert.match(LIB, /\['lldp_topology_enabled'\] \?\? false\) === true/);
   assert.match(read('portal/config/config.sample.php'), /'lldp_topology_enabled'\s*=>\s*false/);
