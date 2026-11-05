@@ -316,16 +316,32 @@ try {
   check('workflow mode removes the misleading account permission picker', await start.page.locator('#wd-level').count() === 0);
   check('workflow mode hides the account YOLO risk banner',!(await start.page.locator('#wd-yolo-banner').isVisible()));
 
-  start.page.once('dialog',dialog=>dialog.dismiss());
+  check('displaying the exact command sends no approval',!start.requests.some(request=>request.action==='approve'));
+  let approvalDialogs = 0;
+  start.page.on('dialog',dialog=>{approvalDialogs++;return dialog.dismiss();});
   await start.page.getByRole('button',{name:'Approve and run',exact:true}).click();
-  check('cancelling the exact-command confirmation sends no approval',!start.requests.some(request=>request.action==='approve'));
-  start.page.once('dialog',dialog=>dialog.accept());
-  await start.page.getByRole('button',{name:'Approve and run',exact:true}).click();
+  check('the explicit approval button needs no second browser dialog',approvalDialogs===0);
   await start.page.locator('#wd-approval').getByRole('button',{name:'Approve and run'}).waitFor({state:'hidden'});
   const approval = start.requests.find(request=>request.action==='approve');
   check('approval carries the displayed command hash and exact probe/session',approval?.script_sha256===probe().script_sha256&&approval.probe_id==='501'&&approval.session_id==='101');
   check('approval is sent only once',start.requests.filter(request=>request.action==='approve').length===1);
   await start.context.close();
+
+  const abort = await newFixture({query:'session=101'});
+  await abort.page.getByRole('button',{name:'Abort session',exact:true}).waitFor();
+  let abortDialogs = 0;
+  abort.page.on('dialog',dialog=>{abortDialogs++;return dialog.dismiss();});
+  abort.setSnapshot(snapshot({status:'aborted',pending:null}));
+  await abort.page.getByRole('button',{name:'Abort session',exact:true}).click();
+  check('the explicit Abort button needs no second browser dialog',abortDialogs===0);
+  await abort.page.getByText('stopped',{exact:true}).waitFor();
+  const aborts = abort.requests.filter(request=>request.action==='abort');
+  check('Abort is sent once for the visible session and CSRF token',
+    aborts.length===1&&aborts[0].session_id==='101'&&aborts[0].csrf==='browser-fixture-csrf');
+  check('Abort never approves the pending command',!abort.requests.some(request=>request.action==='approve'));
+  check('Abort retains the truthful in-flight command notice',
+    (await abort.page.locator('#wd-session-card').innerText()).includes('A command already sent may finish; Westy will send no new commands'));
+  await abort.context.close();
 
   for (const width of [1440,390]) {
     const dangerous = await newFixture({width,query:'session=101',initial:snapshot({pending:probe('mutating')})});
