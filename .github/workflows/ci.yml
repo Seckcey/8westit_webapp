@@ -272,6 +272,7 @@ jobs:
           php portal/tests/endpoint_shell_policy_test.php
           php portal/tests/endpoint_terminal_policy_test.php
           php portal/tests/endpoint_terminal_material_test.php
+          php portal/tests/westy_adaptive_test.php
           sudo install -d -m 0700 /run/8west-westy-test
           # Each independent synthetic process gets an empty, genuine no-swap tmpfs.
           trap 'if mountpoint -q /run/8west-westy-test; then sudo umount /run/8west-westy-test; fi' EXIT

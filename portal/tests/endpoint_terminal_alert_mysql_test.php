@@ -369,7 +369,7 @@ $p->prepare('UPDATE westy_diag_sessions SET problem=? WHERE id=?')->execute(['In
 $identity=['action_id'=>json_decode($claim['payload_json'],true,32,JSON_THROW_ON_ERROR)['action_id'],'fingerprint'=>$claim['fingerprint'],'approved'=>false];
 $scopeRefusal=null;
 try{$system(3,'terminal_start',$identity);}catch(DesktopRefused $e){$scopeRefusal=$e->reason;}
-check($scopeRefusal==='staff_review_changed',
+check($scopeRefusal==='staff_authority_changed',
     'a changed authenticated staff request invalidates an already queued native action before start');
 $resetV2();$setStaffGuard(null);$session=$freeform();$sid=(int)$session['id'];
 $legacy=westy_diag_probe_add($p,$sid,1,'Synthetic','Already waiting before the route fix','Get-Service -Name SyntheticService','read_only','pending');
@@ -382,6 +382,7 @@ check($legacyEvidence()===$before&&(int)$p->query('SELECT COUNT(*) FROM jobs')->
 // A complete first case becomes useful evidence for a second similar alert.
 // Only provider responses, device observations and remote ticket transport are synthetic.
 $resetV2();$setStaffGuard(null);
+$GLOBALS['CONFIG']['ai']['rate_limit']=0; // This case tests recall, independently of earlier fixture provider usage.
 $p->exec("UPDATE alerts SET rule_key='svc_running:SyntheticService',metric_key='svc_running',instance='SyntheticService',message='SyntheticService stopped and request queue stuck' WHERE id=100");
 $firstCase=queue_start_one();
 $finishLearning=static function(array $claim,string $output)use($system):void{
@@ -417,7 +418,6 @@ $remote='working';$secondCase=westy_queue_start($p,1,[104],westy_workflow_uuid()
 $GLOBALS['queue_provider_requests']=[];
 $propose('Get-Service -Name SyntheticService | Select-Object Name,Status');westy_queue_tick($p);
 $secondSid=(int)queue_item($secondCase)['session_id'];$input=$GLOBALS['queue_provider_requests'][0]['user']??'';
-if(!str_contains($input,'recovery_verified'))fwrite(STDERR,json_encode(['learning_debug'=>['input'=>$input,'first'=>westy_diag_session_get($p,1,$firstSid),'second'=>westy_diag_session_get($p,1,$secondSid),'knowledge'=>westy_case_recall($p,westy_diag_session_get($p,1,$secondSid))]],JSON_THROW_ON_ERROR)."\n");
 check(str_contains($input,'diagnostic:'.$firstSid)&&str_contains($input,'SyntheticService=Stopped')&&str_contains($input,'SyntheticService=Running')
     &&str_contains($input,'recovery_verified'),'second provider turn receives sanitized findings, actual result and verified first-case knowledge');
 check(str_contains($input,'fresh diagnosis')&&str_contains($input,'never replay')&&str_contains($input,'case_id'),
@@ -437,4 +437,31 @@ $finishLearning($system(3,'terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,
 check($p->query('SELECT status FROM jobs WHERE id='.(int)$secondProbe['job_id'])->fetchColumn()==='done','second diagnosis executes its new native job rather than replaying a historical job');
 unset($GLOBALS['queue_provider_requests']);
 
+// SYSTEM uses the already installed renewable native protocol for long updates.
+$resetV2();$setStaffGuard(null);$p->exec("UPDATE agents SET agent_version='1.26.9' WHERE id=3");
+$session=$freeform();$sid=(int)$session['id'];$script="Write-Output 'synthetic long update'";
+$stage=['version'=>1,'name'=>'install_updates','timeout_seconds'=>3600,'evidence_sha256'=>hash('sha256','synthetic fresh scan'),
+    'updates'=>[['id'=>'12345678-1234-1234-1234-123456789abc','revision'=>2,'type'=>'Driver']]];
+$review=endpoint_terminal_alert_review($p,$session,$script,'Install the exact synthetic driver update',[],
+    static fn()=>['ok'=>true,'data'=>['decision'=>'ordinary','reason'=>'Synthetic requested update.']],$stage);
+$probe=westy_diag_probe_add($p,$sid,1,'Fresh scan selected this update','Install this exact synthetic driver',$script,'mutating','auto',$review);
+$job=mp_job_dispatch_rt($p,3,1,'powershell',$script,['execution'=>['kind'=>'westy','subject_id'=>(int)$probe['id'],'session_id'=>$sid,'probe_id'=>(int)$probe['id']]]);
+$claim=$system(3,'terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false])['terminal'];
+$grant=json_decode($claim['payload_json'],true,32,JSON_THROW_ON_ERROR);
+check($grant['lease_version']===1&&$grant['timeout_seconds']===3600&&$grant['execution_context']==='system',
+    'reviewed long staff stage reaches the existing renewable SYSTEM grant without a customer pairing');
+$identity=['action_id'=>$grant['action_id'],'fingerprint'=>$claim['fingerprint']];
+$system(3,'terminal_start',$identity+['approved'=>false]);
+$p->prepare("UPDATE endpoint_shell_actions SET started_at=UTC_TIMESTAMP()-INTERVAL 4 MINUTE,expires_at=UTC_TIMESTAMP()+INTERVAL 5 SECOND WHERE action_id=?")->execute([$identity['action_id']]);
+$progress=$identity+['state'=>'running','sequence'=>1,'input_sequence'=>0,'exit_code'=>null,'stdout'=>'synthetic install progress','stderr'=>'','duration_ms'=>240000,'truncated'=>false];
+check($system(3,'terminal_progress',$identity+['progress'=>$progress])['state']==='running'
+    &&(int)$p->query("SELECT TIMESTAMPDIFF(SECOND,UTC_TIMESTAMP(),expires_at) FROM endpoint_shell_actions WHERE job_id=".(int)$job['job_id'])->fetchColumn()>20,
+    'fresh native progress renews the same long staff execution beyond its admission lifetime');
+$p->prepare('UPDATE westy_diag_probes SET terminal_review_json=? WHERE id=?')->execute([
+    json_encode(array_replace($review,['stage'=>array_replace($stage,['timeout_seconds'=>300])]),JSON_THROW_ON_ERROR),$probe['id']]);
+$progress['sequence']=2;
+check($system(3,'terminal_progress',$identity+['progress'=>$progress])['state']==='unknown',
+    'changed reviewed stage stops renewal and never fabricates a completed update');
+
+require __DIR__.'/westy_adaptive_cases_test.php';
 echo "PASS $pass alert SYSTEM v2 assertions\n";

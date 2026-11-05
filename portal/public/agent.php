@@ -816,7 +816,7 @@ $pList    = $patch ? (json_decode((string)$patch['pending_json'], true) ?: []) :
           <?php endforeach; ?>
           </tbody>
         </table>
-        <?php if ($anyNoKb): ?><p class="muted small" style="margin-top:8px">Greyed rows have no KB (e.g. some driver updates) and can't be selected for install — Windows Update installs those automatically.</p><?php endif; ?>
+        <?php if ($anyNoKb): ?><p class="muted small" style="margin-top:8px">Greyed rows have no KB number, so this KB selection cannot install them. Their installation is not confirmed. Westy can assess supported computers using the full Windows Update identity.</p><?php endif; ?>
         <?php if (($user['role'] ?? '') === 'admin'): ?>
           <div class="rule-editor-actions">
             <button class="btn-sm btn-primary" onclick="return confirm('Install the selected updates on this device now? It runs in the background and may require a reboot afterward.');">Install selected</button>

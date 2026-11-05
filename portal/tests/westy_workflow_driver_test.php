@@ -4,6 +4,7 @@ declare(strict_types=1);
 function westy_repair_step(PDO $pdo, array $session): bool { return false; }
 function westy_queue_item_for_session(PDO $pdo,int $sid): ?array { return null; }
 function westy_queue_session_can_dispatch(PDO $pdo,int $sid): bool { return true; }
+function westy_adaptive_has_stages(PDO $pdo,int $sid):bool{return false;} // Historical pre-v3 fixture.
 // Policy persistence/revocation is exercised by the real MySQL suite; this
 // transport/provider fixture models the pre-policy permission boundary.
 function westy_policy_allows(PDO $pdo,string $capability):bool{return true;}
@@ -12,7 +13,7 @@ require_once __DIR__ . '/../lib/westy_workflow_policy.php';
 $root = sys_get_temp_dir() . '/mp-westy-driver-' . bin2hex(random_bytes(8));
 mkdir($root, 0700, true);
 copy(__DIR__ . '/../lib/westy_diag_driver.php', $root . '/westy_diag_driver.php');
-foreach (['ai.php','tenancy.php','realtime.php','job_dispatch.php','westy_failure.php','westy_diag.php','westy_workflow.php', 'westy_repair.php','westy_alert_queue.php'] as $file) {
+foreach (['ai.php','tenancy.php','realtime.php','job_dispatch.php','westy_failure.php','westy_diag.php','westy_workflow.php', 'westy_repair.php','westy_alert_queue.php','westy_adaptive.php'] as $file) {
     file_put_contents($root . '/' . $file, '<?php');
 }
 // This fixture exercises historical pre-v2 devices. The real upgraded SYSTEM

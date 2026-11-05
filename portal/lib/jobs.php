@@ -219,6 +219,10 @@ function mp_job_insert(PDO $pdo, int $agentId, ?int $createdBy, string $jobType,
 
         $coordinateExecution = in_array($jobType, ['powershell','cmd'], true)
             && ($customerExecution || repair_execution_required($pdo,$agentId));
+        if(in_array($jobType,['patch_install','patch_rollback'],true)){
+            require_once __DIR__.'/westy_adaptive.php';
+            if(westy_adaptive_active_update($pdo,$agentId)!==null)throw new WestyAdaptiveUpdateBusy('A Windows update is already queued or running.');
+        }
         if ($coordinateExecution) {
             if (($opts['status']??'queued')==='running') throw new RuntimeException('Guarded execution requires durable polling delivery');
             if (!empty($opts['execution']['probe_id'])) {

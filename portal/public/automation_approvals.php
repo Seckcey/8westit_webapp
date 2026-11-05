@@ -10,8 +10,8 @@
  *
  * Contract: existing HTTPS + session boundary, admin-only; GET renders posture + append-only history; POST
  * supports ONLY approve/reject of the exact current revision, CSRF-protected, Post/Redirect/Get, no
- * JavaScript network request, no master-switch/enable/execution/delete/edit/AI/job control. Confirmation is
- * a plain browser "Are you sure?" popup (founder decision 2026-07-29 — typed phrases removed everywhere).
+ * JavaScript network request, no master-switch/enable/execution/delete/edit/AI/job control. Approve is an
+ * explicit form submit; Reject retains its browser confirmation dialog.
  * The fingerprint is recomputed SERVER-SIDE (a browser-submitted fingerprint
  * is never trusted); a decision is read back and confirmed before success is reported and before it is
  * audited. The script body may be shown ESCAPED and read-only for review but never enters approval history,
@@ -71,8 +71,8 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             && (int)($tmeta['uid'] ?? -1) === (int)$user['id']
             && (int)($tmeta['exp'] ?? 0) > time()
             && preg_match('/^[0-9a-f]{64}$/', (string)($tmeta['fp'] ?? '')) === 1;   // stored fingerprint must be well-formed
-        // Confirmation is the plain "Are you sure?" popup on the form (founder decision 2026-07-29);
-        // the real boundary stays server-side: CSRF + single-use review token + recomputed fingerprint.
+        // Approve is the explicit submit; Reject additionally has a browser confirmation dialog.
+        // Both retain server-side CSRF + single-use review token + recomputed fingerprint.
         if (!$tokenOk) {
             // No valid review token for THIS admin + item, or it expired / was already used: the administrator
             // must reload and consciously review the current revision before a decision is bound to it.

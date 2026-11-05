@@ -194,7 +194,8 @@ layout_header('Westy Troubleshooting', $user);
 <?php if (!$workflowReady): ?><div class="alert" role="status"><strong>Westy needs setup for this alert.</strong><ul><?php foreach ($workflowReasons as $reason): ?><li><?= e(westy_queue_reason($reason)) ?></li><?php endforeach; ?></ul><a href="westy_diag.php?agent_id=<?= $selectedAgent ?>">Open standalone diagnostics</a></div><?php endif; ?>
 <?php else: ?>
 <p class="page-sub">Describe the problem, pick a device, and Westy works the loop with you — form a
-  hypothesis, run a probe, read the result, repeat — up to 8 probes, then a plain-English report.
+  hypothesis, run a probe, read the result, repeat — up to 8 diagnostic steps, then a plain-English report.
+  Supported Windows computers first receive OS, update and hardware checks; these preparation steps do not consume the diagnostic budget.
   Reviewed checks and ordinary task actions follow your permission level and workspace settings.
   Dangerous, disruptive or unknown actions show their exact script for approval.</p>
 <?php endif; ?>

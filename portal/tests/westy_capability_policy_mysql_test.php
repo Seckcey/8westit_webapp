@@ -2,6 +2,7 @@
 /** Real policy/queue transactions with the existing synthetic transport and provider fixture. */
 declare(strict_types=1);
 define('WESTY_POLICY_TEST_BOOTSTRAP',true);
+define('WESTY_LEGACY_INTAKE_FIXTURE',true);
 require __DIR__.'/westy_alert_queue_mysql_test.php';
 require $root.'/lib/westy_automatic_queue.php';
 queue_reset();

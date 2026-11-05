@@ -95,7 +95,7 @@ function westy_case_repairs(PDO $pdo,?string $workflow): array
 function westy_case_project(array $case,array $probes,array $hardware,array $match,array $repairs=[]): array
 {
     $steps=[];$completed=0;$failed=false;$uncertain=false;
-    foreach(array_slice($probes,0,8) as $p){
+    foreach(array_values($probes) as $index=>$p){
         $decision=(string)$p['decision'];$status=(string)($p['job_status']??'');
         $exit=$p['exit_code']===null?null:(int)$p['exit_code'];
         $ran=in_array($decision,['auto','approved'],true);
@@ -103,6 +103,7 @@ function westy_case_project(array $case,array $probes,array $hardware,array $mat
         $completed+=(int)$success;
         $failed=$failed||($ran&&($status==='error'||($exit!==null&&$exit!==0)));
         $uncertain=$uncertain||($ran&&!$success&&$status!=='error'&&($exit===null||$exit===0));
+        if($index<count($probes)-16)continue;
         $steps[]=['probe_id'=>(int)$p['id'],'sequence'=>(int)$p['seq'],'recorded_class'=>$p['class'],
             'hypothesis_not_proven'=>westy_case_text($p['hypothesis'],200),
             'attempted_action_intent'=>westy_case_text($p['explanation'],350),
@@ -111,6 +112,13 @@ function westy_case_project(array $case,array $probes,array $hardware,array $mat
             'exit_code'=>$exit,'completed_at'=>$p['finished_at'],
             'observed_result'=>$ran?westy_case_text($p['result_excerpt']??$p['job_output'],800):'',
             'script_sha256'=>$p['script_sha256']];
+    }
+    // The bounded display keeps recent repair/verification steps. Aggregate all
+    // earlier steps too, so an omitted failed or unknown command cannot become success.
+    if(isset($case['probe_summary'])){
+        $completed=(int)$case['probe_summary']['completed'];
+        $failed=$failed||(int)$case['probe_summary']['failed']>0;
+        $uncertain=$uncertain||(int)$case['probe_summary']['uncertain']>0;
     }
     $repairUnverified=false;
     foreach($repairs as $repair){
@@ -131,7 +139,8 @@ function westy_case_project(array $case,array $probes,array $hardware,array $mat
             'fresh_check_required'=>'Measure the current device, service, paths, versions and hardware capacity before using this case.'],
         'reported_cause_and_findings'=>westy_case_text($case['report'],1400),
         'cause_evidence_limit'=>'The report and hypotheses are prior reasoning, not independently verified causes.',
-        'steps'=>$steps,'automation_repairs'=>$repairs,'hardware_findings'=>$hardware,'outcome'=>$outcome,
+        'steps'=>$steps,'omitted_earlier_steps'=>max(0,(int)($case['probe_summary']['total']??count($probes))-count($steps)),
+        'automation_repairs'=>$repairs,'hardware_findings'=>$hardware,'outcome'=>$outcome,
         'verification'=>['accepted_monitoring_recovery'=>$verified,'successful_commands'=>$completed,
             'failed_command'=>$failed,'inconclusive_execution'=>$uncertain,'automation_recovery_unverified'=>$repairUnverified,
             'limit'=>'Command completion and report prose do not establish symptom recovery or causation.']];
@@ -176,9 +185,16 @@ function westy_case_lessons(PDO $pdo,array $session): array
         $p=$pdo->prepare('SELECT p.id,p.seq,p.hypothesis,p.explanation,p.class,p.decision,p.script_sha256,p.job_id,p.result_excerpt,
             j.status AS job_status,j.exit_code,j.finished_at,SUBSTR(j.output,1,8192) AS job_output
             FROM westy_diag_probes p LEFT JOIN jobs j ON j.id=p.job_id AND j.agent_id=?
-            WHERE p.session_id=? ORDER BY p.seq,p.id LIMIT 8');
+            WHERE p.session_id=? ORDER BY p.seq DESC,p.id DESC LIMIT 16');
         $p->execute([(int)$case['agent_id'],(int)$case['id']]);
-        $record=westy_case_project($case,$p->fetchAll(PDO::FETCH_ASSOC),westy_case_hardware($pdo,$case['bound_workflow']),
+        $probes=array_reverse($p->fetchAll(PDO::FETCH_ASSOC));
+        $summary=$pdo->prepare("SELECT COUNT(*) AS total,
+            SUM(CASE WHEN p.decision IN ('auto','approved') AND j.status='done' AND j.exit_code=0 AND j.finished_at IS NOT NULL THEN 1 ELSE 0 END) AS completed,
+            SUM(CASE WHEN p.decision IN ('auto','approved') AND (j.status='error' OR j.exit_code<>0) THEN 1 ELSE 0 END) AS failed,
+            SUM(CASE WHEN p.decision IN ('auto','approved') AND (j.id IS NULL OR j.status NOT IN ('done','error') OR j.exit_code IS NULL OR j.finished_at IS NULL) THEN 1 ELSE 0 END) AS uncertain
+            FROM westy_diag_probes p LEFT JOIN jobs j ON j.id=p.job_id AND j.agent_id=? WHERE p.session_id=?");
+        $summary->execute([(int)$case['agent_id'],(int)$case['id']]);$case['probe_summary']=$summary->fetch(PDO::FETCH_ASSOC);
+        $record=westy_case_project($case,$probes,westy_case_hardware($pdo,$case['bound_workflow']),
             ['match'=>$rule===null?'similar_staff_problem':'same_alert_rule','same_customer'=>true,
                 'same_device'=>(int)$case['agent_id']===(int)$scope['agent_id'],'similarity'=>round($score,3),
                 'alert_rule'=>$rule===null?null:westy_case_text($rule,160),

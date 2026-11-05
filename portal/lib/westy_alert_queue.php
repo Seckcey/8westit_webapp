@@ -771,7 +771,9 @@ function westy_queue_tick(PDO $pdo): void
         $lock=diag_lock($pdo,'session:'.$sid);
         if ($lock===null) return;
         try {
-            if(westy_queue_unknown_handoff($pdo,$item)){westy_queue_rotate_draining($pdo,$item);return;}
+            require_once __DIR__.'/westy_adaptive.php';
+            $adaptiveUnknown=westy_adaptive_unknown_continuation($pdo,$item);
+            if(!$adaptiveUnknown&&westy_queue_unknown_handoff($pdo,$item)){westy_queue_rotate_draining($pdo,$item);return;}
             $stop=$q['status']==='stopping' || $item['status']==='draining' || !westy_queue_enabled();
             if (!$stop) {
                 try {
@@ -799,7 +801,7 @@ function westy_queue_tick(PDO $pdo): void
             // Reconciliation may observe completion/takeover while paused, but never sends a command.
             $s=westy_diag_session_get($pdo,tenant_require(),$sid);
             $w=westy_workflow_reconcile($pdo,$s);
-            if (westy_queue_unsettled($pdo,$item)) return;
+            if (!$adaptiveUnknown&&westy_queue_unsettled($pdo,$item)) return;
             if ($w && $w['pending_payload']===null && $w['remote_state']==='resolved') {
                 westy_queue_finish_item($pdo,$item,'verified','verified'); return;
             }
@@ -818,6 +820,10 @@ function westy_queue_tick(PDO $pdo): void
                 return;
             }
             $agent=diag_load_agent($pdo,tenant_require(),(int)$item['agent_id']);
+            if(westy_queue_is_automatic($pdo,$q['id'])&&westy_diag_probe_count($pdo,$sid)===0
+                &&(!$agent||!westy_adaptive_intake_ready($pdo,$agent))){
+                westy_queue_park($pdo,$item,'terminal_offline');return;
+            }
             if($agent&&endpoint_terminal_alert_target($pdo,$agent)&&!endpoint_terminal_alert_presence($pdo,(int)$item['agent_id'])){
                 westy_queue_park($pdo,$item,'terminal_offline');return;
             }

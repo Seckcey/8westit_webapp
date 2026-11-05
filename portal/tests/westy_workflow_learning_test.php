@@ -89,13 +89,13 @@ $pdo->exec("INSERT INTO westy_hardware_issues VALUES(1,'failed','memory_capacity
 $hardware=array_column(westy_workflow_lessons($pdo,$current),null,'workflow_key')['failed'];
 learn_check($hardware['outcome']==='hardware_upgrade_required'&&$hardware['hardware_findings'][0]['required_fix']==='component_upgrade'
     &&!$hardware['verification']['accepted_monitoring_recovery'],'hardware knowledge preserves the upgrade fix without pretending it has occurred');
-$secret="password=fictional-password\n{\"api_key\":\"fictional-api-key\"}\nBearer fictional-bearer\nhttps://example.test/private?token=fictional-query\nalice@example.test 10.20.30.40\nC:\\Users\\Alice\\Private\\file.txt\nSpooler state: Running";
-$pdo->prepare('UPDATE westy_diag_probes SET result_excerpt=? WHERE session_id=?')->execute([$secret,$good]);
+$redactionFixture="password=example-password\n{\"api_key\":\"example-api-key\"}\nBearer fictional-bearer\nhttps://example.test/private?token=fictional-query\nalice@example.test 10.20.30.40\nC:\\Users\\Alice\\Private\\file.txt\nSpooler state: Running";
+$pdo->prepare('UPDATE westy_diag_probes SET result_excerpt=? WHERE session_id=?')->execute([$redactionFixture,$good]);
 $redacted=json_encode(westy_workflow_lessons($pdo,$current));
-foreach(['fictional-password','fictional-api-key','fictional-bearer','fictional-query','alice@example.test','10.20.30.40','Alice','file.txt'] as $value)
+foreach(['example-password','example-api-key','fictional-bearer','fictional-query','alice@example.test','10.20.30.40','Alice','file.txt'] as $value)
     learn_check(!str_contains($redacted,$value),'redaction excludes '.$value);
 learn_check(str_contains($redacted,'Spooler state: Running'),'redaction retains useful technical observations');
-learn_check(!str_contains(westy_case_text('{"access_token":"fictional-access"}'),'fictional-access')
+learn_check(!str_contains(westy_case_text('{"access_token":"example-access"}'),'example-access')
     &&!str_contains(westy_case_text("```powershell\nRAW SCRIPT\n```"),'RAW SCRIPT'),'JSON credentials and fenced scripts stay out of recall');
 learn_check(mb_check_encoding(westy_case_text(str_repeat('é',1000),301),'UTF-8')&&strlen(westy_case_text(str_repeat('é',1000),301))<=301,'bounded Unicode projection is valid UTF-8');
 $tenant=2;learn_check(westy_workflow_lessons($pdo,$current)===[],'caller tenant cannot retrieve another tenant workflow');$tenant=1;
@@ -123,6 +123,18 @@ $pdo->exec("UPDATE repair_executions SET customer_id='customer-a',client_id=2 WH
 learn_check(westy_case_lessons($pdo,$standalone)===[],'same-customer historical receipt under another client is excluded');
 learn_check(westy_case_similarity('Spooler print queue stopped','Print queue stopped Spooler')===1.0
     &&westy_case_similarity('Spooler print queue stopped','Disk capacity below threshold')===0.0,'similarity uses useful overlap instead of a generic troubleshooting word');
+$long=$add('long');
+$pdo->exec("UPDATE jobs SET status='error',exit_code=5 WHERE id=$long");
+for($seq=2;$seq<=18;$seq++){
+    $job=10000+$seq;
+    $pdo->prepare('INSERT INTO jobs VALUES(?,1,\'done\',0,CURRENT_TIMESTAMP,?)')->execute([$job,'Fresh verification step '.$seq]);
+    $pdo->prepare('INSERT INTO westy_diag_probes VALUES(?,?,?,?,?,?,?,?,?,?,?)')->execute([$job,$long,$seq,'Observe current state','Verify the current symptom',str_repeat('b',64),'auto','read_only',$job,'Fresh verification step '.$seq,'synthetic check']);
+}
+$tail=array_column(westy_workflow_lessons($pdo,$current),null,'workflow_key')['long'];
+learn_check(count($tail['steps'])===16&&$tail['steps'][15]['sequence']===18&&$tail['omitted_earlier_steps']===2,
+    'bounded recall retains the latest repair and verification after update prerequisites');
+learn_check($tail['outcome']==='execution_failed'&&!$tail['verification']['accepted_monitoring_recovery'],
+    'a failed early prerequisite outside the displayed tail cannot become a verified lesson');
 $pdo->exec('DROP TABLE jobs');
 learn_check(str_contains(westy_workflow_learning_context($pdo,$current),'unavailable'),'missing history is explicit and never fabricates results');
 echo "PASS $checks workflow learning checks.\n";
