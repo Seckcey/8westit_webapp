@@ -79,7 +79,9 @@ function westy_case_staff_status(?array $status,array $finding,int $notice): arr
     $out=array_replace($unknown,['check_state'=>$cache['check_state'],'checked_at'=>$cache['checked_at']]);
     $r=$cache['response']??null;
     if($r===null)return $out;
-    if(!is_array($r)||($r['schema_version']??null)!==3||($r['ok']??null)!==true||($r['action']??null)!=='hardware_staff_status'
+    if(!is_array($r)||!mp_hw_keys($r,['schema_version','ok','action','event_key','workflow_key','tenant_slug','customer_id','alert_key',
+            'ticket_id','finding_key','notice_id','recommendation_message_id','no_device_contact_message_id','staff_notice'])
+        ||$r['schema_version']!==3||$r['ok']!==true||$r['action']!=='hardware_staff_status'||!mp_hw_uuid($r['event_key'])
         ||mp_hw_stamp($cache['observed_at']??null)===null||$cache['observed_at']>$cache['checked_at']
         ||($r['workflow_key']??null)!==$finding['workflow_id']||($r['tenant_slug']??null)!==$finding['tenant_slug']
         ||($r['customer_id']??null)!==$finding['customer_id']||($r['alert_key']??null)!=='alert:'.$finding['alert_id']
@@ -94,10 +96,10 @@ function westy_case_staff_status(?array $status,array $finding,int $notice): arr
             ||!is_string($n['detail_code']))return $unknown;
         if($n['recipient_user_id']===null){
             if($n['recipient_role']!==null||$n['mail_queue_id']!==null||$n['attempt']!==null
-                ||!in_array($n['state'],['queued','no_recipient','suppressed'],true))return $unknown;
+                ||!in_array($n['state'],['no_recipient','suppressed'],true))return $unknown;
         }else{
             $a=$n['attempt'];
-            if(!is_int($n['recipient_user_id'])||$n['recipient_user_id']<1||!in_array($n['recipient_role'],['owner','admin','tech'],true)
+            if($n['state']==='no_recipient'||!is_int($n['recipient_user_id'])||$n['recipient_user_id']<1||!in_array($n['recipient_role'],['owner','admin','tech'],true)
                 ||!is_int($n['mail_queue_id'])||$n['mail_queue_id']<1||!is_array($a)
                 ||!mp_hw_keys($a,['number','outcome','transport','provider_http','attempted_at','completed_at'])
                 ||!is_int($a['number'])||$a['number']<1||$a['number']>5
@@ -105,8 +107,8 @@ function westy_case_staff_status(?array $status,array $finding,int $notice): arr
                 ||!in_array($a['transport'],[null,'none','graph','smtp','php_mail'],true)
                 ||($a['provider_http']!==null&&(!is_int($a['provider_http'])||$a['provider_http']<100||$a['provider_http']>599))
                 ||mp_hw_stamp($a['attempted_at'])===null||$a['attempted_at']>$cache['observed_at']
-                ||($a['outcome']===null?($a['completed_at']!==null):
-                    (mp_hw_stamp($a['completed_at'])===null||$a['completed_at']<$a['attempted_at']||$a['completed_at']>$cache['observed_at']))
+                ||($a['outcome']===null?($a['transport']!==null||$a['provider_http']!==null||$a['completed_at']!==null):
+                    ($a['transport']===null||mp_hw_stamp($a['completed_at'])===null||$a['completed_at']<$a['attempted_at']||$a['completed_at']>$cache['observed_at']))
                 ||($n['state']==='queued'&&$a['outcome']!==null)
                 ||(in_array($n['state'],['provider_accepted','failed','uncertain'],true)&&$n['state']!==$a['outcome']))return $unknown;
         }

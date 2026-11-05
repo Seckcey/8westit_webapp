@@ -482,13 +482,24 @@ $staffStatus['staff_status']['response']['staff_notice']=['id'=>16,'recipient_us
     'state'=>'no_recipient','detail_code'=>'no_eligible_staff','attempt'=>null];
 check($cachedStaff($staffStatus)['current_state']==='no_recipient','no eligible staff recipient remains explicit unresolved follow-up');
 $staffStatus['staff_status']['response']=$staffResponse;
-foreach(['finding_key'=>westy_workflow_uuid(),'customer_id'=>westy_workflow_uuid(),'ticket_id'=>999999,'notice_id'=>99,
+foreach(['event_key'=>'malformed','finding_key'=>westy_workflow_uuid(),'customer_id'=>westy_workflow_uuid(),'ticket_id'=>999999,'notice_id'=>99,
     'recommendation_message_id'=>'72'] as $key=>$value){
     $bad=$staffStatus;$bad['staff_status']['response'][$key]=$value;
     check($cachedStaff($bad)['current_state']==='unknown','mismatched or malformed staff receipt '.$key.' is not learned as success');
 }
 $bad=$staffStatus;$bad['staff_status']['response']['staff_notice']['attempt']['outcome']=null;
 check($cachedStaff($bad)['current_state']==='unknown','an accepted label with no accepted attempt is not learned as delivery');
+foreach(['queued_without_recipient','settled_without_transport','queued_with_transport','queued_with_http','no_recipient_with_claim'] as $invalid){
+    $bad=$staffStatus;$n=&$bad['staff_status']['response']['staff_notice'];
+    if($invalid==='queued_without_recipient'){$n['state']='queued';$n['recipient_user_id']=null;$n['recipient_role']=null;$n['mail_queue_id']=null;$n['attempt']=null;}
+    elseif($invalid==='settled_without_transport')$n['attempt']['transport']=null;
+    elseif($invalid==='no_recipient_with_claim')$n['state']='no_recipient';
+    else{
+        $n['state']='queued';$n['attempt']=array_replace($n['attempt'],['outcome'=>null,'transport'=>null,'provider_http'=>null,'completed_at'=>null]);
+        $n['attempt'][$invalid==='queued_with_transport'?'transport':'provider_http']=$invalid==='queued_with_transport'?'graph':202;
+    }
+    unset($n);check($cachedStaff($bad)['current_state']==='unknown','impossible staff receipt combination '.$invalid.' remains unknown');
+}
 $bad=$staffStatus;$bad['original_receipt']['finding_key']=westy_workflow_uuid();
 $projection=$cachedStaff($bad);$noticeVerification=westy_case_hardware($p,$workflow['id'])[0]['verification'];
 check($projection['current_state']==='provider_accepted'&&$noticeVerification['notice_state']==='unknown',
