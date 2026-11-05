@@ -2,7 +2,7 @@
 
 Version 1 lets the SYSTEM native peer recover a lost claim response once, using
 the same short-lived delivery identity. It does not replay execution. Allocation
-is off by default and requires an exact tenant/device rollout selection. Peers
+is off by default and requires a matching device or enrollment scope. Peers
 outside that selection use the ordinary legacy protocol. User-context execution,
 the Allow default, explicit user Deny and owner Stop remain unchanged.
 
@@ -28,19 +28,49 @@ version, media and installed-device evidence separately.
 `portal/config/config.sample.php` supplies the inactive default:
 
 ```php
-'endpoint_terminal_delivery' => ['enabled' => false, 'devices' => []],
+'endpoint_terminal_delivery' => ['enabled' => false, 'devices' => [], 'enrollment_scopes' => []],
 ```
 
-The approved pilot scope is tenant 1 / agent 4 only. The release lead activated
+The original pilot scope was tenant 1 / agent 4 only. The release lead activated
 `enabled => true` and `devices => [['tenant_id' => 1, 'agent_id' => 4]]` in protected
 server configuration on November 5, 2026 UTC, after the signed 1.26.24 installation
 was verified. The [release record](WESTY_NATIVE_DELIVERY_RELEASE.md) distinguishes
 activation from the subsequently verified native execution and repair in
 controlled session 37. All six native SYSTEM jobs completed, including the
 renewable Windows Update operation; fresh monitoring and the linked ticket
-confirmed recovery. USER-context Companion/Cua acceptance remains separate. IDs must be
-positive integers; there is no wildcard. Documentation alone authorizes no further
-installation or activation.
+confirmed recovery. USER-context Companion/Cua acceptance remains separate. The
+release lead subsequently enabled 19 explicit Windows device pairs in tenant 1.
+
+`devices` continues to select exact `tenant_id` and `agent_id` pairs. Optional
+`enrollment_scopes` entries select an explicit `tenant_id` and may include one
+exact `client_id`. IDs must be positive integers. An entry with only `tenant_id`
+covers every eligible client in that tenant, including clients and devices added
+later. Either selection can admit an eligible peer when `enabled` is `true`.
+Omitting `enrollment_scopes` keeps the explicit device rollout.
+
+To extend the 8 West IT rollout after publishing the compatible server code, add
+this entry to the existing protected `endpoint_terminal_delivery` block and keep
+`enabled` and the existing 19 pairs as configured:
+
+```php
+'enrollment_scopes' => [['tenant_id' => 1]],
+```
+
+For a client-only rollout, use an entry such as
+`['tenant_id' => 1, 'client_id' => 2]` instead of the tenant-wide entry. On each
+authenticated SYSTEM capability probe and each fresh allocation request, Milepost
+uses the current device record. Automatic admission requires that its client
+belongs to the authenticated tenant. Moves between clients or tenants are
+evaluated against the new owner, and a prior claim remains bound to its original
+tenant, client and device. Suspended tenants, archived or isolated devices, and
+non-Windows peers are ineligible. A freshly enrolled device can negotiate the
+supported protocol without waiting for a capabilities inventory heartbeat.
+
+Verify the protected scope and runtime after activation. An authenticated probe
+can verify admission without claiming work. To return to the existing
+explicit-device rollout, restore the previous `enrollment_scopes` value or remove
+the key if it was absent. Existing bound attempts keep their original ownership
+and expiry. Device admission does not change enrollment keys or agent update scope.
 
 This selection controls new delivery-v1 allocation, not the shared native SYSTEM
 workflow's entire device scope. Unselected compatible peers retain the existing
@@ -56,9 +86,9 @@ The authenticated capability probe returns exactly `ok: true, state: ready,
 delivery_version: 1` only for a selected SYSTEM peer. Otherwise it returns exactly
 `ok: true, state: unsupported`. The probe never claims work. Unknown phase-one
 requests outside the selection remain unsupported; legacy work stays available.
-Disabling allocation or withdrawing a device does not invalidate an already-bound
-retry, Start, progress or Stop. Those still require their original identity and
-current action authority.
+Disabling allocation or withdrawing a device or enrollment scope does not
+invalidate an already-bound retry, Start, progress or Stop. Those still require
+their original identity and current action authority.
 
 The consolidated diagnostic driver separately adds version 3 staff review
 metadata for update stages. Its long operations use the existing renewable lease
@@ -174,7 +204,9 @@ desktop-control suites retain user-context and recovery coverage.
 
 `endpoint_terminal_delivery_allocation_mysql_cases.php` adds real initial
 allocation, selected/out-of-pilot legacy behavior, disablement, phase-two ordering,
-commit/rollback concurrency and finite post-prune identity coverage.
+commit/rollback concurrency and finite post-prune identity coverage. It also
+checks a new enrollment-shaped device through authenticated HTTP, current
+tenant/client ownership, eligibility, invalid scopes and scope withdrawal.
 `endpoint_terminal_delivery_customer_mysql_cases.php` covers retained and allocated
 customer SYSTEM actions, current preferences/duration, pilot withdrawal and recovery.
 

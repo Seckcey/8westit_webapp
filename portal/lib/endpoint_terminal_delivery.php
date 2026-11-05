@@ -10,15 +10,29 @@ function endpoint_terminal_delivery_metadata_valid(mixed $value):bool
         &&is_int($value['expires_at'])&&$value['expires_at']>0;
 }
 
-/** Release activation only; ordinary legacy execution remains available. */
-function endpoint_terminal_delivery_allocation_enabled(array $agent):bool
+/** Release activation only. The authenticated caller has locked and validated the current device. */
+function endpoint_terminal_delivery_allocation_enabled(PDO $pdo,array $agent):bool
 {
     $rollout=cfg('endpoint_terminal_delivery',[]);
-    if(!is_array($rollout)||($rollout['enabled']??false)!==true||!is_array($rollout['devices']??null))return false;
-    foreach($rollout['devices'] as $device){
+    if(!is_array($rollout)||($rollout['enabled']??false)!==true)return false;
+    $tenantId=(int)$agent['tenant_id'];
+    $devices=$rollout['devices']??[];
+    foreach(is_array($devices)?$devices:[] as $device){
         if(is_array($device)&&desktop_keys($device,['tenant_id','agent_id'])
             &&is_int($device['tenant_id'])&&$device['tenant_id']>0&&is_int($device['agent_id'])&&$device['agent_id']>0
-            &&$device['tenant_id']===(int)$agent['tenant_id']&&$device['agent_id']===(int)$agent['id'])return true;
+            &&$device['tenant_id']===$tenantId&&$device['agent_id']===(int)$agent['id'])return true;
+    }
+
+    $scopes=$rollout['enrollment_scopes']??[];
+    $clientId=(int)($agent['client_id']??0);
+    if($tenantId<1||$clientId<1||!is_array($scopes)||!array_is_list($scopes))return false;
+    foreach($scopes as $scope){
+        if(!is_array($scope)||($scope['tenant_id']??null)!==$tenantId)continue;
+        if(!desktop_keys($scope,['tenant_id'])
+            &&(!desktop_keys($scope,['tenant_id','client_id'])||$scope['client_id']!==$clientId))continue;
+        // agents.client_id alone does not enforce that the client belongs to this tenant.
+        return tenant_query($pdo,'SELECT id FROM clients WHERE tenant_id=? AND id=? LOCK IN SHARE MODE',
+            [$tenantId,$clientId])->fetchColumn()!==false;
     }
     return false;
 }
@@ -76,7 +90,7 @@ function endpoint_terminal_delivery_poll(PDO $pdo,array $agent,array $request,bo
     if(count($rows)>1)throw new DesktopRefused('terminal_delivery_conflict',409);
     if(!$rows){
         if($request['delivery_attempt']===2)return ['ok'=>true,'state'=>'idle'];
-        if(!endpoint_terminal_delivery_allocation_enabled($agent))return ['ok'=>true,'state'=>'unsupported'];
+        if(!endpoint_terminal_delivery_allocation_enabled($pdo,$agent))return ['ok'=>true,'state'=>'unsupported'];
         return endpoint_terminal_delivery_allocate($pdo,$agent,$request['delivery_id'],$recovery);
     }
     endpoint_terminal_delivery_owner($agent,$rows[0],$request['delivery_id']);
