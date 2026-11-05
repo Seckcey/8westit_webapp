@@ -171,10 +171,15 @@ Central readiness.
 The ordinary minute scheduler is operational. After the single owner-laptop case
 passed, supported tenant-1 automatic alert intake resumed through its normal
 control on November 5, 2026 UTC; saved revision 9633 has `stopped=false`.
-Duplicate legacy event fixes, weekly maintenance and fleet updates remain off;
-existing monitoring schedules remain enabled. Device tests were limited to
-8WV-FRANKIE. The owner's cleanup Stop on NEXGEN-JOSHK remains in force; it does not stop Windows or normal
-monitoring.
+Duplicate legacy event fixes remain off. Weekly maintenance is on and approved;
+the repaired dispatcher has completed its normal tick without an internal error. Signed
+automatic agent updates and the tenant-1 future-enrollment terminal selection
+are enabled. Existing monitoring schedules remain enabled. Device tests were
+limited to 8WV-FRANKIE. Frankie subsequently authorized clearing the cleanup Stop
+on NEXGEN-JOSHK and the update hold on NEXGEN-TOUCHSCR; both saved controls were
+verified at revision 2. No client-PC test was added. See the
+[feature activation record](deployment/MILEPOST_FEATURE_ACTIVATION_20261105.md)
+for current operational evidence, the next weekly run and acceptance limits.
 
 Saved diagnostics now distinguish automatic authorization from actual execution.
 An expired or unconfirmed check leaves the diagnosis inconclusive. The internal
@@ -297,8 +302,11 @@ and fresh SYSTEM presence. RPM-001 (5), RALLS-HOME (6), DESKTOP-MR73Q97 (13) and
 S16 (14) were offline with durable 1.26.24 targets. Their installations remain
 pending normal check-in. These installation records do not prove an actual client
 repair case; no client diagnostic test, Josh action or fleet-wide toggle was used.
-Weekly maintenance remains off. See the [acceptance record](WESTY_NATIVE_DELIVERY_RELEASE.md#verified-publication-and-single-case-acceptance)
-for evidence and limits.
+Weekly maintenance remained off in that historical selected-update snapshot.
+The subsequent [feature activation](deployment/MILEPOST_FEATURE_ACTIVATION_20261105.md)
+records the current weekly switch, fleet update and named device-control changes.
+See the [acceptance record](WESTY_NATIVE_DELIVERY_RELEASE.md#verified-publication-and-single-case-acceptance)
+for the original case evidence and limits.
 The [workflow guide](WESTY_MSP_WORKFLOW.md#controlled-activation) describes
 capability-policy admission; availability does not prove execution or recovery.
 
@@ -450,7 +458,7 @@ installer fingerprints were unchanged. No migration or endpoint session was perf
 | 5 (original phase) | Modern Remote Tools & Technician UX | **PARTIAL.** Workspace and terminal slices exist; the remaining background tools, remote-session hardening/recording/audit, mobile app, and command palette remain. |
 | 6 | Security and broader endpoint coverage | **COMPLETE against the founder-ratified Phase 6 boundary (2026-08-06), with the accepted gaps recorded above.** Completion does not erase those gaps or complete every original-roadmap security capability. |
 | 7 | Multi-tenancy | **COMPLETE AND LIVE FOR POOL ISOLATION, LIFECYCLE, SIGNED TENANT PROVISIONING, AND FIRST-ENDPOINT ONBOARDING.** T-0 through T-5, T-7, endgame Slices A-C and both remediation rounds are deployed; T-SR is GO. The lifecycle/reclaim behavior first shipped at `55d6575987c6e36871aa7e82bc0709cee709331f` via protected deploy `31460685148`, with post-deploy audit `31460737023`, and remains in current production. It fulfils T-0's reclaim ruling: suspend/close atomically move non-archived endpoints to the exact reserved house client `8 West Reclaimed Devices`, preserve first origin, disable keys, stop pending jobs/tool/patch work, skip pending alert deliveries, dead-letter undelivered service-outbox rows, update status, and audit. Reactivation is status-only: device/key restoration is deliberate/manual and stale queued messages remain retired. Customer tenants are created only through the HMAC-authenticated 8 West ID receiver with an atomic durable receipt; the former browser/config one-slug doorway is retired. Rollback to `single` is forbidden. See [`PHASE_7_POOL_ACTIVATION_READINESS.md`](PHASE_7_POOL_ACTIVATION_READINESS.md). |
-| **7.3** | **SNMP network discovery and monitoring** | **PARTIAL.** Per-client SNMPv3 secrets/tests, bounded discovery, exact-device health/history, tenant-owned availability incidents and traced email delivery, latest interface state/current traffic plus error/discard history/charts, LLDP latest-neighbor/topology, and exact-interface link-down/utilization/error/discard rules are deployed and accepted default-off. Agent 1.21.0 is signed/published only for RPM-DC1; bounded health/interface-history/LLDP/rule evidence exists and every canary gate and policy is back off. Richer inventory, traps, broader-vendor acceptance, and the non-SNMP 7.3 siblings remain open. |
+| **7.3** | **SNMP network discovery and monitoring** | **PARTIAL.** Per-client SNMPv3 secrets/tests, bounded discovery, exact-device health/history, tenant-owned availability incidents and traced email delivery, latest interface state/current traffic plus error/discard history/charts, LLDP latest-neighbor/topology, and exact-interface link-down/utilization/error/discard rules are deployed. Owner-approved ongoing health monitoring is active for the two existing RPM devices through RPM-DC1 on Agent 1.26.24; both passed two consecutive natural five-minute cycles. Discovery, interfaces, LLDP, alerts, rule policies and the router target remain off. See the [activation record](deployment/MILEPOST_FEATURE_ACTIVATION_20261105.md). Richer inventory, traps, broader-vendor acceptance, and the non-SNMP 7.3 siblings remain open. |
 | 8 | Service operations | **HISTORICAL MILEPOST-REPOSITORY ASSESSMENT: PARTIAL.** The July 18 score recorded the then-visible Safeharbor alert-ticketing seam and Milepost's internal executive report; it is retained rather than recalculated from later cross-repository delivery. Current ownership is explicit: Safeharbor owns help desk/workflows/versioned goals and SLA clocks/technician time/customer portal/scheduled archived reports, while Milepost supplies tenant/asset/telemetry context only. |
 | 9 | AI copilot | **Predominantly UNBUILT.** The governed-action scaffolding is useful groundwork, not the original Phase 9 product capability. |
 
@@ -646,9 +654,10 @@ zero-activation sentence true.
 1. **Continue the bounded SNMP roadmap after the accepted exact-interface rules release.** The health,
    interface-history, LLDP, availability-alert, provider-traced delivery, and exact-interface
    link-down/utilization/error/discard rule canaries are complete; their protected migrations and default-off
-   portal releases are deployed, and every runtime gate and rule policy is back off. Remaining engineering is
-   separately gated: richer inventory, authenticated traps, and broader-vendor acceptance. Keep every
-   unrelated activation off throughout.
+   portal releases are deployed. Ongoing health monitoring is now active only for the two approved RPM
+   devices; discovery, interfaces, LLDP, alerts and rule policies remain off. Remaining engineering is
+   separately gated: richer inventory, authenticated traps, and broader-vendor acceptance. Preserve
+   the current approved monitoring scope while planning those separate increments.
 2. **Operate and monitor signed automatic MSP provisioning as the sole tenant-creation path.** Pool
    mode, lifecycle/reclaim, dedicated receiver auth, idempotency ledger, config activation, first
    external pilot, and Westy first-endpoint onboarding are live. The browser/config one-slug doorway

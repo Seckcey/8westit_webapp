@@ -27,16 +27,21 @@ prove native command execution or user-context Companion/Cua acceptance.
 
 Only **8WV-FRANKIE, tenant 1 / agent 4**, is in the internal device test scope.
 The single controlled case passed; supported tenant-1 automatic alert intake
-subsequently resumed. Legacy event fixes, weekly maintenance and fleet updates
-remain off. Existing monitoring stays on. NEXGEN-JOSHK's cleanup Stop remains;
-there is no client-PC test or new test command on that device. The acceptance
-record below distinguishes the operator-approved update from automatic repair.
+subsequently resumed. Legacy event fixes remain off. Frankie later authorized
+weekly maintenance, signed automatic updates, terminal delivery for future tenant-1
+Windows enrollments, the two existing RPM health targets, and clearing the named
+NEXGEN-JOSHK cleanup Stop and NEXGEN-TOUCHSCR update hold. Those changes are
+verified in the [feature activation record](deployment/MILEPOST_FEATURE_ACTIVATION_20261105.md).
+There was no client-PC test or manual cleanup. The acceptance record below
+distinguishes the operator-approved update from automatic repair.
 
-The final portal outcome update is published at
+The portal outcome update was published at
 `1ec0d75d9e4ea800c0150a98c8def5c6c8116f5d`. It preserves the signed native
 packages above. Existing repair and hardware cases now expose their retained
 evidence to later scoped reasoning; the hardware-options email has separate
-provider-acceptance and mailbox-receipt evidence below.
+provider-acceptance and mailbox-receipt evidence below. The later feature repair
+is published at `9378ac46d3889563404b9177fd6ecca0629608e0`; it retains the same
+signed packages and has a separate activation and recovery record linked above.
 
 ## Qualified source and running server floor
 
@@ -519,5 +524,9 @@ or reuse demonstration. Learning means retained case evidence, not model-weight
 retraining. A confirmed hardware limit requires an upgrade and remains unresolved
 until actual recovery; escalation alone does not satisfy the software-repair
 proof. The already-authorized supported tenant-1 shared-driver rollout followed
-the single successful repair/recovery/ticket result. Weekly maintenance remains
-off, and broader native agent installation is a separate bounded dependency.
+the single successful repair/recovery/ticket result. Weekly maintenance remained
+off in that acceptance window, and broader native agent installation was a
+separate bounded dependency. The subsequent owner-authorized
+[feature activation record](deployment/MILEPOST_FEATURE_ACTIVATION_20261105.md)
+tracks the current weekly switch, fleet update, future terminal selection and
+the two named device-control changes separately from this historical case.
