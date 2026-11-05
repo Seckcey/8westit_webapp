@@ -1,17 +1,18 @@
 # Weekly maintenance, SNMP and terminal enrollment activation
 
-Operational acceptance is in progress. Weekly schedule 6 is on and approved, and
-new Windows enrollments in tenant 1 are selected for the current terminal delivery
-path. SNMP health monitoring remains off pending its configuration compatibility
-repair. The weekly dispatcher also needs a follow-up repair before its readiness
-can be accepted. No manual endpoint cleanup or client-PC diagnostic test was run.
+The requested repairs and activations are verified in production. Weekly schedule
+6 is on and approved, its shared dispatcher has completed a natural tick without
+an internal error, and both approved RPM health targets have completed two
+consecutive natural five-minute cycles. New Windows enrollments in tenant 1 are
+selected for the current terminal delivery path. No manual endpoint cleanup or
+client-PC diagnostic test was run.
 
 ## Requested outcomes and observed state
 
 | Outcome | Verified state | Evidence limit |
 | --- | --- | --- |
-| Weekly Windows temporary-file maintenance | Schedule 6 is on; its schedule and script approvals are current; 19 Windows devices match its scope and language | The first natural dispatcher tick exposed an old-history admission defect. Weekly cleanup itself is not due until November 10 at 03:00 UTC, or November 9 at 19:00 Pacific |
-| RPM SNMPv3 health monitoring | Collector RPM-DC1 reports Agent 1.26.24 and current capability; exact target, credential and storage checks pass | The controller cannot yet transition the live composed configuration; no monitoring start was attempted |
+| Weekly Windows temporary-file maintenance | Schedule 6 is on; its schedule and script approvals are current; 19 Windows devices match its scope and language; the repaired dispatcher completed its natural 17:51 UTC tick | Weekly cleanup itself is not due until November 10 at 03:00 UTC, or Monday November 9 at 19:00 Pacific. Activation and dispatcher readiness do not prove that future cleanup completed |
+| RPM SNMPv3 health monitoring | Collector RPM-DC1 reports Agent 1.26.24; the two exact health profiles are active, with two successful consecutive natural cycles and fresh state | This accepts ongoing health monitoring of those two targets, not discovery, interfaces, LLDP, alerts, router polling or broader-vendor coverage |
 | Terminal delivery for new enrollments | Tenant 1 enrollment scope is active; the 19 existing explicit device selections remain | Authenticated HTTP/MySQL fixtures cover a new enrollment-shaped identity; no real endpoint was enrolled for testing |
 | Two named device controls | NEXGEN-JOSHK cleanup Stop cleared to revision 2; NEXGEN-TOUCHSCR update hold cleared to revision 2 | Clearing an update hold establishes eligibility, not installation. Historical jobs and results remain |
 
@@ -65,9 +66,11 @@ the 19 existing selected Windows devices and all other evaluated settings. The
 protected inverse is under `deploy-state/feature-enrollment-20261105`. Only the
 Milepost PHP runtime was gracefully reloaded. The resulting config SHA-256 was
 `e13b57099a01f32e126c875e71b28af29ff4eb731a39874a79a7a362114f38be`.
-The signed Agent 1.26.24 / Companion 0.1.20 catalog stayed unchanged.
+The signed Agent 1.26.24 / Companion 0.1.20 catalog stayed unchanged. The previously
+approved automatic update configuration remains enabled for those current signed
+packages; this record does not claim every device has installed them.
 
-## Follow-up findings
+## Follow-up repair and protected publication
 
 The normal script dispatcher at 16:34:02 UTC reported two stale approvals and two
 internal errors. Read-only evidence at 16:48:52 UTC confirmed that schedules 2
@@ -76,19 +79,96 @@ native actions and expired repair receipts as active execution. Agent 4 had no
 current same-tenant or foreign-tenant native/repair lease or active diagnostic
 session. One such target caused the global schedule's transaction to roll back.
 Weekly schedule 6 shares this path but was not due. Schedules 3 and 4's stale
-reviews were left untouched.
+reviews were left untouched. PR [#797](https://github.com/Seckcey/8westit_webapp/pull/797)
+separates current execution ownership from historical unknown or expired records
+for the scheduled system actor's default Allow. Current same-tenant and foreign
+leases, recent running jobs, Stop, staff queue precedence, personal preferences
+and transactional rollback remain enforced. All old action history remains.
 
 The SNMP configuration is composed from a root literal and
 `array_replace(array_replace_recursive(variable, require ...), literal, literal)`.
-Neither outer literal contains the SNMP gates. A parser-only change for an outer
-literal cannot solve the actual transition. The follow-up must retain dynamic
-configuration evaluation, prove complete evaluated equivalence before adding a
-controller-readable three-gate overlay, and retain its exact inverse. All SNMP
-gates remain off during preparation.
+Neither outer literal contained the SNMP gates. PR
+[#796](https://github.com/Seckcey/8westit_webapp/pull/796) and the separately reviewed
+configuration adapter retain dynamic evaluation while supporting an explicit
+three-gate overlay. The repair passed 40 PHP and 63 repository checks, nine
+renderer cases and ten real Linux adapter cases. The scheduler repair passed
+25 real MySQL 8.0.46 assertions, 75 repository, 60 job-mint and 172 approval
+checks, including the original reproduced failure.
 
-The same two workers continue these bounded fixes. Their source qualification,
-next publication, controller activation and natural operational results must be
-recorded before calling both features operationally accepted.
+Both PRs merged normally. Final release
+`9378ac46d3889563404b9177fd6ecca0629608e0` passed all six main CI jobs and 41 steps:
+[42073630167](https://github.com/Seckcey/8westit_webapp/actions/runs/42073630167) and
+[42073630043](https://github.com/Seckcey/8westit_webapp/actions/runs/42073630043).
+The unchanged stock publisher ran once from 17:38:40 to 17:38:47 UTC. Five PHP
+files changed, none were added or removed, and independent readback matched all
+495 runtime hashes. No database migration or installer change was included.
+
+Before publication, Frankie's exact exception authorized preserving all eleven
+November 4 recovery files, totaling 37,224,186 bytes, under
+`/srv/8west/apps/milepost/deploy-state/protected-recovery-20261104T105909Z/20261104T105909Z-e5447efef6d9-to-7859ffd02070`.
+The root-owned `0700` recovery capsule contains single-link `0600` files with
+matching content hashes. Its root-owned one-shot transaction remains at
+`/srv/8west/apps/milepost/.protected-recovery-20261104T105909Z-v2`.
+The stock retention step deleted only the original same-named directory under
+`deploy-state/backups`; all nine other old backup directories remained. The
+entire protected copy was verified again after retention. No database restore
+was performed. An initial helper preflight refused the actual parent ownership
+before any copy; its corrected placement passed eight affected real Linux cases
+in addition to the original twelve checks.
+
+The new source inverse is
+`deploy-state/backups/20261105T173844Z-f9718fcd052c-to-9378ac46d388`.
+It retains five files totaling 131,805 uncompressed bytes. Its verified
+`files.tar` SHA-256 is
+`b671fdad9cbf99f014ab82376c56551f8b4937936150f0386b8ffc4458c03468`.
+
+## Live configuration and natural acceptance
+
+At 17:39 UTC the reviewed adapter inserted only a 92-byte, three-false-gate
+literal into the existing composed configuration. Typed and ordered evaluation
+of the complete configuration matched before staging, staged output and actual
+replacement at service identity 1601. Dynamic includes and all other settings
+were retained. The exact inverse is under `deploy-state/snmp-gate-overlay-20261105`.
+Only Milepost PHP was gracefully reloaded. All SNMP gates were still off at this
+step; the normalized config hash was
+`db2893770fc4e9e4186e36ca21baf66e0601dd14b4aa0a03c4e1ca1db261bd31`.
+
+The normal `start-monitoring` controller then ran once at 17:41:41 UTC after its
+readiness checks passed. Ongoing admission has no expiry and is bound to tenant
+1, client 1, agent 10 and only profiles 2/3, collectors 3/4, devices 1/2. The
+existing SNMPv3 credential remains unchanged. The router, discovery, interfaces,
+LLDP, SNMPv2c, alerting and rule policies remain off. The resulting config hash is
+`29b570c88164c97b9983515e4eb1b026d5e4ee40f236c4129b261a24f7ee4c03`.
+Because the controller has since changed those gates, the earlier config inverse
+must not be applied directly over active monitoring; use the controller's normal
+Stop and review the resulting state before any recovery.
+
+The read-only 17:50:56 UTC snapshot verified the release, all 495 files, unchanged
+config, exact active bindings and these natural results:
+
+| Health profile | Completed runs | Latest successful sample | Next due | Result |
+| --- | --- | --- | --- | --- |
+| 2 | 715, 717 | 17:46:44 UTC | 17:51:44 UTC | Reachable, three samples per run, no failures |
+| 3 | 716, 718 | 17:47:44 UTC | 17:52:44 UTC | Reachable, three samples per run, no failures |
+
+Both lease generations advanced, the second cycle followed the first by at least
+300 seconds, and latest state matched the second completed run. The normal
+dispatcher at 17:51:02 UTC reported `fired=2, stale=2`, with no internal error;
+this is dispatch evidence, not endpoint completion. The normal SNMP rollup at
+17:52:02 UTC completed successfully, pruning two old poll-run records under its
+existing retention policy; its other reported counters were zero. Neither cron
+was invoked manually.
+
+Weekly schedule 6 retains approved fingerprint
+`7d2bd566db6903999da6c3716f592a24e8d995472655109cd064324e4c46a069`
+and script hash
+`4f5215dac4bf8b3e04403d4d84a672855d23b8c06665fb6efee03a06c012eda5`.
+The signed-in page and canonical readback agree it is on and approved. The first
+draft inventory reader omitted the schedule name needed by the canonical
+fingerprint and falsely reported a stale review; the corrected v4 reader uses
+the same snapshot's name without returning it. No product approval was changed
+to accommodate that reader error. SNMP acceptance uses its supported controller
+and source-bound readback, not an unimplemented dedicated monitoring page.
 
 ## Evidence and related operations
 
@@ -104,6 +184,16 @@ Retained release-owner receipts include:
   `15b063cb208f4e3392f212a0b215577f4469ce975ddfe5e859e124c5cb9378e5`.
 - `milepost-schedule-diagnosis-v2-ownership.json`, SHA-256
   `c039a67007d6501e98377dd1d84079d4ea549868d388288d29ff329c20c92d3a`.
+- `milepost-followup-publication-verified.json`, SHA-256
+  `95147b0e62070ad9e51320f6046e4e63451dba40aaa1647297e481320f6481a4`.
+- `milepost-followup-recovery-copied.json`, SHA-256
+  `cabefe7142debb325cffbc97ab5a88f3c9b209517891ddd9578d25657352ec38`.
+- `milepost-followup-snmp-start-result.json`, SHA-256
+  `37a7298f637db16002d959b52ad53cfa917dae2191c664ee29704783cb04cd00`.
+- `milepost-feature-inventory-v4-second-live.json`, SHA-256
+  `27c242b79547675cc56f70a686cdd50d3fb08329d3bd31b46d2849953eec2e8e`.
+- `milepost-followup-natural-accepted-cron.json`, SHA-256
+  `d7cc19d7163761b2d68cc9ce3c485edb4f82cada67f81731bbeb4486cbe9bcb1`.
 
 See the [weekly maintenance runbook](MILEPOST_WEEKLY_MAINTENANCE.md),
 [SNMP controller contract](../SNMP_HEALTH_PILOT_CONTROLLER.md),
