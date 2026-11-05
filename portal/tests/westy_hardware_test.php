@@ -25,6 +25,15 @@ if($path=getenv('MP_HW_VERIFY_RECEIPT')){
     hw_check(mp_hw_status_valid($v['status_request'],$v['status'],$original,3096),'actual Safeharbor current status and immutable original validate');
     echo "PASS actual cross-app receipt/status interoperability\n";exit;
 }
+if ($path = getenv('MP_HW_VERIFY_STAFF_CONTRACT')) {
+    $contract = json_decode(file_get_contents($path), true, 16, JSON_THROW_ON_ERROR);
+    $examples = $contract['examples'];
+    foreach (['not_tracked', 'queued', 'provider_accepted'] as $example) {
+        hw_check(mp_hw_staff_status_valid($examples['request'], $examples[$example], 51, 8), 'Safeharbor staff wire '.$example);
+    }
+    echo "PASS frozen Safeharbor staff wire examples\n";
+    exit;
+}
 $mysql=getenv('MP_HARDWARE_MYSQL')==='YES';$admin=null;$schema=null;
 if($mysql){
     if(getenv('MILEPOST_TEST_DB_ALLOW_DROP')!=='YES'||!preg_match('/^[A-Za-z0-9_]*test[A-Za-z0-9_]*$/D',(string)getenv('MILEPOST_TEST_DB_NAME')))throw new RuntimeException('Disposable DB opt-in required');
@@ -178,7 +187,9 @@ tenant_scope(1,static function()use($pdo,$workflow,$source,$sender,$mysql,$schem
     $async=mp_hw_record($pdo,$workflow,11512,'storage_capacity','replace_computer','owner_preserve_data','Synthetic asynchronous notice on the same original case.',10);
     $noticeState='pending';$asyncActions=[];$asyncStatusIds=[];
     $asyncSender=static function(string $body)use($sender,&$noticeState,&$asyncActions,&$asyncStatusIds):array{
-        $q=json_decode($body,true);$asyncActions[]=$q['action'];$r=$sender($body);
+        $q=json_decode($body,true);
+        if($q['action']==='hardware_staff_status')return ['ok'=>false,'error'=>'handoff_http_422'];
+        $asyncActions[]=$q['action'];$r=$sender($body);
         if($q['action']==='hardware_status'&&($r['ok']??false)){
             $asyncStatusIds[]=$q['finding_key'];
             $r['notice']['state']=$noticeState;
@@ -257,7 +268,165 @@ tenant_scope(1,static function()use($pdo,$workflow,$source,$sender,$mysql,$schem
         hw_check([$row['receipt_json'],$row['pending_payload'],$row['attempts'],mp_hw_delivery($pdo,$id)]===$fairHistory[$id]&&$row['next_status_at']===null,
             'fair status scheduling retains immutable acceptance and stops after terminal finding '.$id);
     }
-    hw_check(count($asyncActions)===$calls,'completed asynchronous findings leave no recurring scheduled calls');
+    hw_check(count($asyncActions)===$calls,'completed asynchronous findings leave no recurring scheduled device-status calls');
+    // A historical terminal device notice is eligible for a separate staff receipt read.
+    $pdo->exec("UPDATE westy_hardware_findings SET next_status_at='2099-01-01 00:00:00'");
+    $legacyId=$fair[0];$legacy=mp_hw_finding($pdo,$legacyId);
+    $deviceStatus=json_decode($legacy['current_status_json'],true);
+    unset($deviceStatus['staff_status']);
+    $pdo->prepare('UPDATE westy_hardware_findings SET current_status_json=?,next_status_at=NULL WHERE finding_key=?')
+        ->execute([json_encode($deviceStatus,JSON_THROW_ON_ERROR),$legacyId]);
+    $legacyBefore = mp_hw_finding($pdo, $legacyId);
+    $legacyDelivery = mp_hw_delivery($pdo, $legacyId);
+    $staffCalls = [];
+    $staffBodies = [];
+    $staffReply = null;
+    $staffNotice=['id'=>16,'recipient_user_id'=>19,'recipient_role'=>'owner','mail_queue_id'=>101,
+        'state'=>'queued','detail_code'=>'submission_claimed','attempt'=>['number'=>1,'outcome'=>null,'transport'=>null,
+            'provider_http'=>null,'attempted_at'=>gmdate('Y-m-d\TH:i:s\Z',time()-2),'completed_at'=>null]];
+    $staffReceiver=static function(string $body)use(&$staffCalls,&$staffBodies,&$staffNotice,&$staffReply,$deviceStatus):array{
+        $q = json_decode($body, true, 16, JSON_THROW_ON_ERROR);
+        $staffCalls[] = $q;
+        $staffBodies[] = $body;
+        $response = array_intersect_key($q,array_flip(['schema_version','action','event_key','workflow_key','tenant_slug','customer_id','alert_key','finding_key']))
+            +['ok'=>true,'ticket_id'=>$deviceStatus['ticket_id'],'notice_id'=>$deviceStatus['notice']['id'],
+                'recommendation_message_id'=>72,'no_device_contact_message_id'=>73,'staff_notice'=>$staffNotice];
+        return $staffReply === null ? $response : $staffReply($response);
+    };
+    $tick($staffReceiver);
+    $staffCached=json_decode(mp_hw_finding($pdo,$legacyId)['current_status_json'],true)['staff_status']??null;
+    hw_check(count($staffCalls)===1&&$staffCalls[0]['action']==='hardware_staff_status'&&$staffCalls[0]['finding_key']===$legacyId
+        &&($staffCached['response']['staff_notice']['state']??null)==='queued',
+        'normal tick reads and caches a separate queued staff receipt for an already terminal device notice');
+    $scopeKeys = ['schema_version', 'action', 'event_key', 'workflow_key', 'tenant_slug', 'customer_id', 'alert_key', 'occurred_at', 'finding_key'];
+    $ts = time();
+    $signature = hash_hmac('sha256', "safeharbor-westy-workflow-v1\n".$ts."\n".$staffBodies[0], str_repeat('synthetic-hardware-', 3));
+    hw_check(mp_hw_keys($staffCalls[0], $scopeKeys) && in_array('X-8W-Signature: '.$signature, westy_workflow_headers($staffBodies[0], $ts), true),
+        'the exact nine-field request uses the existing signed workflow channel');
+    hw_check($staffCached['check_state'] === 'verified' && $staffCached['response']['staff_notice']['attempt']['outcome'] === null
+        && mp_hw_stamp($staffCached['observed_at']) !== null && $staffCached['next_check_at'] > gmdate('Y-m-d H:i:s'),
+        'queued is a verified in-flight receipt with a future staff check');
+    $unclaimed = $staffCached['response'];
+    foreach (['recipient_user_id', 'recipient_role', 'mail_queue_id', 'attempt'] as $key) $unclaimed['staff_notice'][$key] = null;
+    hw_check(!mp_hw_staff_status_valid($staffCalls[0], $unclaimed, 3096, $deviceStatus['notice']['id']),
+        'a queued claim without recipient, queue and attempt identities is impossible');
+    $otherNotice = $deviceStatus;
+    $otherNotice['notice']['id'] = $deviceStatus['notice']['id'] + 1;
+    $otherNotice['original_receipt']['notice_id'] = $otherNotice['notice']['id'];
+    $original = json_decode($legacyDelivery['payload'], true);
+    $deviceRead = array_replace(mp_hw_status_request($original), ['event_key'=>$otherNotice['event_key']]);
+    hw_check(mp_hw_status_valid($deviceRead, $otherNotice, $original, 3096)
+        && mp_hw_staff_lookup_request($pdo, $legacyBefore, $otherNotice) === null,
+        'a self-consistent cached device reply cannot rebind the immutable receipt notice');
+    $tick($staffReceiver);
+    hw_check(count($staffCalls) === 1, 'a future staff check is not read early');
+
+    $readStaff = static function(string $id) use ($pdo): array {
+        return json_decode(mp_hw_finding($pdo, $id)['current_status_json'], true)['staff_status'];
+    };
+    $staffDue = static function(string $id) use ($pdo): void {
+        $snapshot = json_decode(mp_hw_finding($pdo, $id)['current_status_json'], true);
+        $snapshot['staff_status']['next_check_at'] = '2000-01-01 00:00:00';
+        $pdo->prepare('UPDATE westy_hardware_findings SET current_status_json=? WHERE finding_key=?')
+            ->execute([json_encode($snapshot, JSON_THROW_ON_ERROR), $id]);
+    };
+    foreach (['event_key'=>'different', 'workflow_key'=>'different', 'tenant_slug'=>'other', 'customer_id'=>'different',
+        'alert_key'=>'alert:777', 'finding_key'=>'different', 'ticket_id'=>3097, 'notice_id'=>20,
+        'recommendation_message_id'=>'72', 'no_device_contact_message_id'=>0, 'extra'=>'unexpected'] as $key=>$value) {
+        $staffReply = static fn(array $r): array => array_replace($r, [$key=>$value]);
+        $staffDue($legacyId);
+        $tick($staffReceiver);
+        $checked = $readStaff($legacyId);
+        hw_check($checked['check_state'] === 'unavailable' && $checked['response'] === $staffCached['response'],
+            'an unbound or malformed '.$key.' cannot replace the verified staff observation');
+    }
+    foreach (['recommendation_message_id'=>74, 'no_device_contact_message_id'=>75] as $key=>$value) {
+        $staffReply = static fn(array $r): array => array_replace($r, [$key=>$value]);
+        $staffDue($legacyId);
+        $tick($staffReceiver);
+        $checked = $readStaff($legacyId);
+        hw_check($checked['check_state'] === 'unavailable' && $checked['response'] === $staffCached['response'],
+            'a changed '.$key.' cannot replace the original message binding');
+    }
+    $staffReply = static function(array $r): array {
+        $r['staff_notice']['recipient_email'] = 'synthetic-staff@example.test';
+        return $r;
+    };
+    $staffDue($legacyId);
+    $tick($staffReceiver);
+    hw_check($readStaff($legacyId)['check_state'] === 'unavailable'
+        && !str_contains(mp_hw_finding($pdo, $legacyId)['current_status_json'], 'example.test'), 'unexpected recipient data is never cached');
+    $staffReply = null;
+    $staffNotice['state'] = 'provider_accepted';
+    $staffNotice['detail_code'] = 'provider_accepted';
+    $staffNotice['attempt'] = array_replace($staffNotice['attempt'], ['outcome'=>'provider_accepted', 'transport'=>'graph',
+        'provider_http'=>202, 'completed_at'=>gmdate('Y-m-d\TH:i:s\Z')]);
+    $staffDue($legacyId);
+    $tick($staffReceiver);
+    $acceptedStaff = $readStaff($legacyId);
+    hw_check($acceptedStaff['check_state'] === 'verified' && $acceptedStaff['response']['staff_notice'] === $staffNotice
+        && $acceptedStaff['next_check_at'] === null, 'provider acceptance settles the separate staff attempt and schedule');
+    $calls = count($staffCalls);
+    $tick($staffReceiver);
+    hw_check(count($staffCalls) === $calls, 'settled staff receipt stops automatic polling');
+
+    $stale = $staffCached['response']['staff_notice'];
+    foreach (['legacy receiver'=>['unsupported', static fn():array => ['ok'=>false,'error'=>'handoff_http_422']],
+        'migration unavailable'=>['unavailable', static fn():array => ['ok'=>false,'error'=>'handoff_http_503']],
+        'stale queued receipt'=>['unavailable', static fn(array $r):array => array_replace($r, ['staff_notice'=>$stale])],
+        'missing prior receipt'=>['unavailable', static fn(array $r):array => array_replace($r, ['staff_notice'=>null])]] as $case=>[$expected,$reply]) {
+        $staffReply = $reply;
+        $staffDue($legacyId);
+        $tick($staffReceiver);
+        $checked = $readStaff($legacyId);
+        hw_check($checked['check_state'] === $expected && $checked['response'] === $acceptedStaff['response']
+            && $checked['observed_at'] === $acceptedStaff['observed_at'] && $checked['next_check_at'] > gmdate('Y-m-d H:i:s'),
+            $case.' leaves current staff status unknown while retaining earlier acceptance evidence');
+    }
+    $staffReply = null;
+    $staffDue($legacyId);
+    $calls = count($staffCalls);
+    hw_refuse(static fn() => tenant_scope(2, static fn() => mp_hw_refresh_staff_status($pdo, $legacyId, $staffReceiver)),
+        'another tenant cannot look up this accepted finding');
+    $pdo->exec("UPDATE agents SET agent_uid='77777777-7777-4777-8777-777777777777' WHERE id=23");
+    $tick($staffReceiver);
+    hw_check(count($staffCalls) === $calls && $readStaff($legacyId)['check_state'] === 'unavailable',
+        'a current device rebind excludes a fresh staff read and current receipt claim');
+    $pdo->exec("UPDATE agents SET agent_uid='33333333-3333-4333-8333-333333333333' WHERE id=23");
+    $afterStaff = mp_hw_finding($pdo, $legacyId);
+    $deviceOnly = json_decode($afterStaff['current_status_json'], true);
+    unset($deviceOnly['staff_status'], $afterStaff['current_status_json'], $legacyBefore['current_status_json']);
+    hw_check($deviceOnly === $deviceStatus && $afterStaff === $legacyBefore && mp_hw_delivery($pdo, $legacyId) === $legacyDelivery,
+        'staff checks preserve original device status, accepted delivery bytes and every device scheduler field');
+    $saved = $readStaff($legacyId);
+    $refreshed = json_decode(mp_hw_refresh_status($pdo, $legacyId, $asyncSender)['current_status_json'], true);
+    $original = json_decode($legacyDelivery['payload'], true);
+    $originalRead = array_replace(mp_hw_status_request($original), ['event_key'=>$refreshed['event_key']]);
+    hw_check($refreshed['staff_status'] === $saved && !mp_hw_status_valid($originalRead, $refreshed, $original, 3096),
+        'ordinary status refresh preserves local staff evidence and wire validation still rejects an extra field');
+    unset($refreshed['staff_status']);
+    hw_check(mp_hw_status_valid($originalRead, $refreshed, $original, 3096) && $refreshed['notice'] === $deviceStatus['notice'],
+        'stripping only the local envelope restores the exact original device-status contract');
+
+    $emptyId = $fair[1];
+    $empty = json_decode(mp_hw_finding($pdo, $emptyId)['current_status_json'], true);
+    unset($empty['staff_status']);
+    $pdo->prepare('UPDATE westy_hardware_findings SET current_status_json=?,next_status_at=NULL WHERE finding_key=?')
+        ->execute([json_encode($empty, JSON_THROW_ON_ERROR), $emptyId]);
+    $staffReply = static fn():array => ['ok'=>false, 'error'=>'handoff_http_422'];
+    $tick($staffReceiver);
+    $unknown = $readStaff($emptyId);
+    hw_check($unknown['check_state'] === 'unsupported' && $unknown['response'] === null && $unknown['observed_at'] === null,
+        'a legacy receiver creates no staff receipt or delivery evidence');
+    $staffNotice = null;
+    $staffReply = static fn(array $r): array => array_replace($r, ['no_device_contact_message_id'=>null]);
+    $staffDue($emptyId);
+    $tick($staffReceiver);
+    $emptyCheck = $readStaff($emptyId);
+    hw_check($emptyCheck['check_state'] === 'verified' && $emptyCheck['response']['staff_notice'] === null
+        && $emptyCheck['next_check_at'] > gmdate('Y-m-d H:i:s'), 'a supported null reply records no tracked receipt and schedules a later read');
+    hw_check(array_unique(array_column($staffCalls, 'action')) === ['hardware_staff_status'],
+        'the staff follow-up used only the read action across every response');
     if($mysql){
         hw_refuse(fn()=>$pdo->exec("UPDATE westy_hardware_findings SET evidence_json='{}' WHERE finding_key='".$new['finding_key']."'"),'database rejects mutation of immutable source evidence');
         hw_refuse(fn()=>$pdo->exec("UPDATE westy_hardware_findings SET pending_payload='{}' WHERE finding_key='".$new['finding_key']."'"),'database rejects rewriting a frozen external event');

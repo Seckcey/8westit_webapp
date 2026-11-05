@@ -325,6 +325,10 @@ function mp_hw_refresh_status(PDO $pdo,string $id,?callable $sender=null): array
                     [$receipt,gmdate('Y-m-d H:i:s'),tenant_require(),$event]);
                 // Acceptance is immutable, but the receiver's asynchronous notice can still advance.
                 $followup=!in_array($r['notice']['state'],['no_device_contact','provider_accepted','uncertain','superseded','suppressed'],true);
+                $cached = json_decode($f['current_status_json'] ?? '', true, 16);
+                if (is_array($cached['staff_status'] ?? null)) {
+                    $r['staff_status'] = $cached['staff_status'];
+                }
                 tenant_query($pdo,"UPDATE westy_hardware_findings SET receipt_json=COALESCE(receipt_json,?),delivery_state='accepted',status_pending=?,status_attempts=0,next_status_at=?,last_status_at=?,current_status_json=?,last_error=NULL WHERE tenant_id=? AND finding_key=?",
                     [$receipt,$followup?1:0,$followup?gmdate('Y-m-d H:i:s',time()+30):null,gmdate('Y-m-d H:i:s'),json_encode($r,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES),tenant_require(),$id]);
                 mp_hw_cache_current($pdo,$w,$r);return mp_hw_finding($pdo,$id);
@@ -422,21 +426,212 @@ function mp_hw_status_valid(array $s,array $r,array $original,int $ticket): bool
     foreach(['event_key','workflow_key','tenant_slug','customer_id','alert_key','finding_key'] as $k)if($r[$k]!==$s[$k])return false;
     return mp_hw_receipt_valid($original,$r['original_receipt'],$ticket)&&$r['notice']['id']===$r['original_receipt']['notice_id']&&$r['version']>=$r['original_receipt']['version'];
 }
+
+function mp_hw_staff_status_valid(array $request, array $response, int $ticket, int $notice): bool
+{
+    $scope = ['event_key', 'workflow_key', 'tenant_slug', 'customer_id', 'alert_key', 'finding_key'];
+    if (!mp_hw_keys($response, [...$scope, 'schema_version', 'ok', 'action', 'ticket_id', 'notice_id',
+            'recommendation_message_id', 'no_device_contact_message_id', 'staff_notice'])
+        || $response['schema_version'] !== 3 || $response['ok'] !== true
+        || $response['action'] !== 'hardware_staff_status' || $response['action'] !== ($request['action'] ?? null)
+        || $ticket < 1 || $notice < 1 || $response['ticket_id'] !== $ticket || $response['notice_id'] !== $notice) {
+        return false;
+    }
+    foreach ($scope as $key) {
+        if ($response[$key] !== $request[$key]) return false;
+    }
+    $positive = static fn(mixed $value): bool => is_int($value) && $value > 0;
+    if (!$positive($response['recommendation_message_id'])
+        || ($response['no_device_contact_message_id'] !== null && !$positive($response['no_device_contact_message_id']))) {
+        return false;
+    }
+    $staff = $response['staff_notice'];
+    if ($staff === null) return true;
+    if (!is_array($staff) || !mp_hw_keys($staff, ['id', 'recipient_user_id', 'recipient_role', 'mail_queue_id', 'state', 'detail_code', 'attempt'])
+        || !$positive($staff['id']) || !in_array($staff['state'], ['queued', 'provider_accepted', 'failed', 'uncertain', 'no_recipient', 'suppressed'], true)
+        || !is_string($staff['detail_code']) || preg_match('/\A[a-z0-9_]{1,64}\z/D', $staff['detail_code']) !== 1) {
+        return false;
+    }
+    $attempt = $staff['attempt'];
+    if ($staff['recipient_user_id'] === null) {
+        return $staff['recipient_role'] === null && $staff['mail_queue_id'] === null && $attempt === null
+            && in_array($staff['state'], ['no_recipient', 'suppressed'], true);
+    }
+    if (!$positive($staff['recipient_user_id']) || !in_array($staff['recipient_role'], ['owner', 'admin', 'tech'], true)
+        || !$positive($staff['mail_queue_id']) || $staff['state'] === 'no_recipient'
+        || !is_array($attempt) || !mp_hw_keys($attempt, ['number', 'outcome', 'transport', 'provider_http', 'attempted_at', 'completed_at'])
+        || !$positive($attempt['number']) || $attempt['number'] > 5 || ($started = mp_hw_stamp($attempt['attempted_at'])) === null) {
+        return false;
+    }
+    if ($staff['state'] === 'queued') {
+        return $attempt['outcome'] === null && $attempt['transport'] === null
+            && $attempt['provider_http'] === null && $attempt['completed_at'] === null;
+    }
+    $completed = mp_hw_stamp($attempt['completed_at']);
+    $http = $attempt['provider_http'];
+    return $completed !== null && $completed >= $started
+        && in_array($attempt['outcome'], ['provider_accepted', 'failed', 'uncertain'], true)
+        && ($staff['state'] === 'suppressed' || $staff['state'] === $attempt['outcome'])
+        && in_array($attempt['transport'], ['none', 'graph', 'smtp', 'php_mail'], true)
+        && ($http === null || (is_int($http) && $http >= 100 && $http <= 599));
+}
+
+/** A new observation can advance the same receipt. It cannot replace a settled attempt. */
+function mp_hw_staff_status_advances(?array $previous, array $response): bool
+{
+    if ($previous === null) return true;
+    if ($previous['recommendation_message_id'] !== $response['recommendation_message_id']
+        || ($previous['no_device_contact_message_id'] !== null
+            && $previous['no_device_contact_message_id'] !== $response['no_device_contact_message_id'])) {
+        return false;
+    }
+    $before = $previous['staff_notice'];
+    $after = $response['staff_notice'];
+    if ($before === null) return true;
+    if ($after === null || $before['id'] !== $after['id']) return false;
+    if (in_array($before['state'], ['provider_accepted', 'uncertain', 'no_recipient', 'suppressed'], true)
+        && $before['state'] !== $after['state']) return false;
+    if ($before['attempt'] === null) return true;
+    foreach (['recipient_user_id', 'recipient_role', 'mail_queue_id'] as $key) {
+        if ($before[$key] !== $after[$key]) return false;
+    }
+    $oldAttempt = $before['attempt'];
+    $newAttempt = $after['attempt'];
+    if ($newAttempt['number'] < $oldAttempt['number']) return false;
+    if ($newAttempt['number'] > $oldAttempt['number']) {
+        return in_array($before['state'], ['queued', 'failed'], true)
+            && $newAttempt['attempted_at'] >= ($oldAttempt['completed_at'] ?? $oldAttempt['attempted_at']);
+    }
+    return $newAttempt['attempted_at'] === $oldAttempt['attempted_at']
+        && ($oldAttempt['outcome'] === null || $newAttempt == $oldAttempt);
+}
+
+/** Recheck the current binding and validate the retained device response against its frozen delivery. */
+function mp_hw_staff_lookup_request(PDO $pdo, array $finding, array $deviceStatus): ?array
+{
+    try {
+        [$workflow, $agent] = mp_hw_lineage($pdo, $finding['workflow_id']);
+    } catch (RuntimeException $error) {
+        if (in_array($error->getMessage(), ['workflow_binding_changed', 'device_binding_changed'], true)) return null;
+        throw $error;
+    }
+    if (!hash_equals($finding['device_binding_key'], mp_hw_binding($workflow, $agent))) return null;
+    $delivery = mp_hw_delivery($pdo, $finding['finding_key']);
+    if (!$delivery || $delivery['state'] !== 'accepted'
+        || !hash_equals($delivery['request_sha256'], hash('sha256', $delivery['payload']))) return null;
+    $original = json_decode($delivery['payload'], true, 16);
+    $receipt = json_decode($finding['receipt_json'] ?? '', true, 16);
+    $ticket = (int)$workflow['ticket_id'];
+    if (!is_array($original) || !is_array($receipt)
+        || ($original['finding_key'] ?? null) !== $finding['finding_key']
+        || ($original['device_binding_key'] ?? null) !== $finding['device_binding_key']
+        || ($original['workflow_key'] ?? null) !== $workflow['id']
+        || ($original['tenant_slug'] ?? null) !== $workflow['tenant_slug']
+        || ($original['customer_id'] ?? null) !== $workflow['customer_id']
+        || ($original['alert_key'] ?? null) !== 'alert:'.$workflow['alert_id']
+        || !mp_hw_receipt_valid($original, $receipt, $ticket)
+        || !hash_equals($delivery['request_sha256'], $receipt['request_sha256'])) return null;
+
+    $request = mp_hw_status_request($original);
+    $savedRequest = array_replace($request, ['event_key' => $deviceStatus['event_key'] ?? null]);
+    if (!mp_hw_uuid($savedRequest['event_key']) || !mp_hw_status_valid($savedRequest, $deviceStatus, $original, $ticket)
+        || $deviceStatus['notice']['id'] !== $receipt['notice_id']
+        || !hash_equals($delivery['request_sha256'], $deviceStatus['original_receipt']['request_sha256'])) return null;
+    $request['action'] = 'hardware_staff_status';
+    return $request;
+}
+
+function mp_hw_refresh_staff_status(PDO $pdo, string $id, ?callable $sender = null): void
+{
+    $sender ??= 'westy_workflow_send';
+    mp_active_tenant_write($pdo, tenant_require(), static function(PDO $pdo) use ($id, $sender): void {
+        $finding = mp_hw_finding($pdo, $id);
+        $status = json_decode($finding['current_status_json'] ?? '', true, 16);
+        if ($finding['delivery_state'] !== 'accepted' || (int)$finding['status_pending'] !== 0
+            || $finding['next_status_at'] !== null || $finding['last_error'] !== null
+            || ($status['notice']['state'] ?? null) !== 'no_device_contact') return;
+        $previous = $status['staff_status'] ?? null;
+        $now = time();
+        if ($previous !== null && (!is_string($previous['next_check_at'] ?? null)
+            || $previous['next_check_at'] > gmdate('Y-m-d H:i:s', $now))) return;
+
+        // Validate only the original wire object. The staff envelope is local cache metadata.
+        unset($status['staff_status']);
+        $request = mp_hw_staff_lookup_request($pdo, $finding, $status);
+        $observedAt = $previous['observed_at'] ?? null;
+        $lastResponse = $previous['response'] ?? null;
+        $checkState = 'unavailable';
+        $delay = 900;
+        if ($request !== null) {
+            $ticket = $status['ticket_id'];
+            $notice = $status['notice']['id'];
+            $savedRequest = array_replace($request, ['event_key' => $lastResponse['event_key'] ?? null]);
+            if (!is_array($lastResponse) || mp_hw_stamp($observedAt) === null || !mp_hw_uuid($savedRequest['event_key'])
+                || !mp_hw_staff_status_valid($savedRequest, $lastResponse, $ticket, $notice)) {
+                $observedAt = null;
+                $lastResponse = null;
+            }
+            $response = mp_hw_send_safely($sender, json_encode($request, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES));
+            if (mp_hw_staff_status_valid($request, $response, $ticket, $notice)
+                && mp_hw_staff_status_advances($lastResponse, $response)) {
+                $checkState = 'verified';
+                $observedAt = gmdate('Y-m-d\TH:i:s\Z');
+                $lastResponse = $response;
+                $staff = $response['staff_notice'];
+                $delay = null;
+                if ($staff === null) $delay = 300;
+                elseif ($staff['state'] === 'queued' || ($staff['state'] === 'failed' && $staff['attempt']['number'] < 5)) $delay = 30;
+            } elseif (($response['ok'] ?? null) === false && ($response['error'] ?? null) === 'handoff_http_422') {
+                $checkState = 'unsupported';
+            }
+        }
+        $status['staff_status'] = [
+            'checked_at' => gmdate('Y-m-d\TH:i:s\Z'),
+            'check_state' => $checkState,
+            'observed_at' => $observedAt,
+            'response' => $lastResponse,
+            'next_check_at' => $delay === null ? null : gmdate('Y-m-d H:i:s', time() + $delay),
+        ];
+        tenant_query($pdo, 'UPDATE westy_hardware_findings SET current_status_json=? WHERE tenant_id=? AND finding_key=?',
+            [json_encode($status, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES), tenant_require(), $id]);
+    });
+}
+
 function mp_hw_tick(PDO $pdo): void
 {
     if(!mp_hw_available($pdo))return;
-    $rows=tenant_query($pdo,"SELECT finding_key,delivery_state FROM westy_hardware_findings WHERE tenant_id=? AND
-        ((delivery_state IN ('prepared','pending') AND (next_attempt_at IS NULL OR next_attempt_at<=?))
-        OR (delivery_state='accepted' AND (status_pending=1 OR next_status_at IS NOT NULL)
-            AND (last_error IS NULL OR last_error<>'hardware_status_needs_operator') AND (next_status_at IS NULL OR next_status_at<=?)))
-        ORDER BY COALESCE(CASE WHEN delivery_state='accepted' THEN next_status_at ELSE next_attempt_at END,'1000-01-01 00:00:00'),id LIMIT 5",
-        [tenant_require(),gmdate('Y-m-d H:i:s'),gmdate('Y-m-d H:i:s')])->fetchAll(PDO::FETCH_ASSOC);
-    foreach($rows as $row){try{
-        // Honor legacy accepted schedules even when an earlier read cleared their pending flag.
-        // Accepted work has no outcome-submission path here.
-        if($row['delivery_state']==='accepted')mp_hw_refresh_status($pdo,$row['finding_key']);
-        else mp_hw_deliver($pdo,$row['finding_key']);
-    }catch(Throwable){error_log('[westy-hardware] handoff_unavailable');}}
+    $noticeState = "JSON_EXTRACT(current_status_json,'$.notice.state')";
+    $staffNext = "JSON_EXTRACT(current_status_json,'$.staff_status.next_check_at')";
+    if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql') {
+        $noticeState = "JSON_UNQUOTE($noticeState)";
+        $staffNext = "JSON_UNQUOTE($staffNext)";
+    }
+    // The two schedules are disjoint. A terminal device notice can have a due staff read.
+    $rows = tenant_query($pdo, "SELECT finding_key,delivery_state,staff_due FROM (
+        SELECT id,finding_key,delivery_state,
+            CASE WHEN delivery_state IN ('prepared','pending') THEN COALESCE(next_attempt_at,'1000-01-01 00:00:00')
+                WHEN delivery_state='accepted' AND (status_pending=1 OR next_status_at IS NOT NULL)
+                    AND (last_error IS NULL OR last_error<>'hardware_status_needs_operator')
+                THEN COALESCE(next_status_at,'1000-01-01 00:00:00') END AS device_due,
+            CASE WHEN delivery_state='accepted' AND status_pending=0 AND next_status_at IS NULL
+                AND last_error IS NULL AND JSON_VALID(current_status_json)
+                THEN CASE WHEN $noticeState='no_device_contact' THEN
+                    CASE WHEN JSON_EXTRACT(current_status_json,'$.staff_status') IS NULL
+                        THEN COALESCE(last_status_at,'1000-01-01 00:00:00') ELSE NULLIF($staffNext,'null') END
+                END END AS staff_due
+        FROM westy_hardware_findings WHERE tenant_id=? AND delivery_state IN ('prepared','pending','accepted')
+        ) AS due_findings WHERE COALESCE(device_due,staff_due)<=?
+        ORDER BY COALESCE(device_due,staff_due),id LIMIT 5",
+        [tenant_require(), gmdate('Y-m-d H:i:s')])->fetchAll(PDO::FETCH_ASSOC);
+    foreach ($rows as $row) {
+        try {
+            if ($row['staff_due'] !== null) mp_hw_refresh_staff_status($pdo, $row['finding_key']);
+            elseif ($row['delivery_state'] === 'accepted') mp_hw_refresh_status($pdo, $row['finding_key']);
+            else mp_hw_deliver($pdo, $row['finding_key']);
+        } catch (Throwable) {
+            error_log('[westy-hardware] handoff_unavailable');
+        }
+    }
 }
 function mp_hw_refresh_workflow(PDO $pdo,string $workflow): void
 {
