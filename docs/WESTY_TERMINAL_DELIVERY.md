@@ -35,7 +35,10 @@ The approved pilot scope is tenant 1 / agent 4 only. The release lead activated
 `enabled => true` and `devices => [['tenant_id' => 1, 'agent_id' => 4]]` in protected
 server configuration on November 5, 2026 UTC, after the signed 1.26.24 installation
 was verified. The [release record](WESTY_NATIVE_DELIVERY_RELEASE.md) distinguishes
-activation from the still-pending native execution and repair proof. IDs must be
+activation from the subsequently verified native execution and repair in
+controlled session 37. All six native SYSTEM jobs completed, including the
+renewable Windows Update operation; fresh monitoring and the linked ticket
+confirmed recovery. USER-context Companion/Cua acceptance remains separate. IDs must be
 positive integers; there is no wildcard. Documentation alone authorizes no further
 installation or activation.
 

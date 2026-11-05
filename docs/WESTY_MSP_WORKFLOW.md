@@ -142,17 +142,36 @@ Financial progress also needs independent operational activation: Safeharbor's `
 
 With all three capability-policy tables installed, a missing tenant policy row means revision zero with all eleven supported capabilities allowed. Explicit restrictions and Stop remain effective. Automatic intake requires current signed AI readiness, an active administrator or technician with `auto`/`yolo` permission, supported Windows alerts, current identity admission, heartbeat and connectivity. It scans at most 50 candidates and queues at most 20 per tick through the existing durable queue; it never replays stopped, deferred or uncertain work. A cleared busy/offline condition may append fresh work for an untouched automatic deferral under the [queue continuation rules](WESTY_ALERT_QUEUE.md#behavior). The legacy `auto_start` tenant/customer/device/rule lists apply only when policy storage is absent. That fallback still requires exact nonempty scope and permits at most two starts per policy. Both paths retain current sponsor, tenant and assistant authority; capability availability alone does not authorize a generated command. The bounded existing-session pass visits at most five eligible workflows; exhausted handoffs require operator reconciliation. The [queue runbook](WESTY_ALERT_QUEUE.md) describes the narrow CLI retirement of an exhausted, authoritatively absent first claim with no command or queue history.
 
-The current November 5 repair release requires one complete case on
-8WV-FRANKIE: actual repair, fresh original-symptom recovery, the accepted linked
-Safeharbor update, and useful saved/retrievable findings. An explicitly labeled
-controlled Spooler case may be used after update preparation and current checks
-of print work and dependencies. It cannot establish recovery of an unrelated
-historical alert. There is no second live case or client-PC test requirement.
-After that proof, the already-authorized supported tenant-1 rollout uses the
-shared driver and existing intake controls; duplicate legacy repair dispatch
-and weekly schedule 6 stay off. Native agent upgrades beyond the approved laptop
-remain a separately bounded installation decision. Version, current runtime
-presence and actual eligibility must be reported separately from inventory.
+The November 5 repair release passed its one required live case on 8WV-FRANKIE.
+Controlled session 37 installed four applicable Windows/driver updates, verified
+a clear update scan, repaired the stopped Spooler and independently verified its
+Running state. Normal monitoring resolved original alert 3232; Safeharbor ticket
+3104 accepted the resolution. Its report and useful saved follow-up survived a
+reload. This labeled demonstration does not establish recovery of unrelated
+historical alerts or end-to-end printing. No second live case or client-PC test
+was required or performed.
+
+The driver-update batch needed one operator approval because its saved review
+identified possible display/audio/network interruption. The lead supplied that
+approval under the owner's existing authorization. The other five probes,
+including the service repair, ran automatically. Automatic intake does not
+guarantee unattended driver installation when the current review requires an
+operator; ordinary reviewed updates can use the existing automatic path.
+
+Supported tenant-1 intake then resumed through **Resume alert investigation**,
+with saved revision 9633 and the existing capability policy unchanged. Duplicate
+legacy repair dispatch and weekly schedule 6 remain off. Current device and
+staff authority, runtime presence, explicit Stop and per-action review still
+apply. Native agent upgrades beyond the approved laptop remain a separately
+bounded installation decision. Version, current runtime presence and actual
+eligibility must be reported separately from inventory. See the
+[release acceptance record](WESTY_NATIVE_DELIVERY_RELEASE.md#verified-publication-and-single-case-acceptance).
+
+A transient tenant-queue conflict can pause the troubleshooting page's live
+view. Refresh that same saved session to resume the view; inspect its retained
+job state before acting. Do not create another case or repeat a submitted action
+to recover a stale page. This was exercised during the controlled case; all
+six jobs completed once and the background workflow retained its results.
 
 The earlier repair-to-billing acceptance plan additionally covered Ask/deny,
 takeover, approved-time invoice preparation, posting and an authorized invoice
