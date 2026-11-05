@@ -66,6 +66,173 @@ check(count($resolved)===1&&str_contains($resolved[0]['summary'],'SyntheticServi
     &&$resolved[0]['workflow_key']===westy_workflow_for_session($p,$sid)['id'],'accepted resolution carries useful saved findings to the original ticket');
 unset($GLOBALS['queue_handoff_receiver']);
 
+// A historical prerequisite outcome is not the outcome of the later symptom repair.
+foreach(['failed','unknown'] as $prerequisiteOutcome){
+    $q=$adaptiveBegin();$messages=[];
+    $GLOBALS['queue_handoff_receiver']=static function(string $body)use(&$messages):?array{$messages[]=json_decode($body,true,32,JSON_THROW_ON_ERROR);return null;};
+    $adaptiveComplete($adaptiveNext($q,'assess'),$adaptiveFacts('assess',true));
+    $claim=$adaptiveNext($q,'install_updates');$grant=json_decode($claim['payload_json'],true);
+    $identity=['action_id'=>$grant['action_id'],'fingerprint'=>$claim['fingerprint']];
+    $system(3,'terminal_start',$identity+['approved'=>false]);
+    $system(3,'terminal_progress',$identity+['progress'=>$identity+['state'=>$prerequisiteOutcome==='failed'?'completed':'unknown','sequence'=>1,'input_sequence'=>0,
+        'exit_code'=>$prerequisiteOutcome==='failed'?1:null,'stdout'=>'Synthetic update outcome '.$prerequisiteOutcome.'; installation not confirmed.',
+        'stderr'=>'','duration_ms'=>20,'truncated'=>false]]);
+    $installJob=(int)$p->query('SELECT id FROM jobs ORDER BY id DESC LIMIT 1')->fetchColumn();
+    if($prerequisiteOutcome==='unknown'){
+        $p->exec('UPDATE repair_executions SET expires_at=UTC_TIMESTAMP()-INTERVAL 1 HOUR WHERE job_id='.$installJob);
+        $p->exec('UPDATE endpoint_shell_actions SET expires_at=UTC_TIMESTAMP()-INTERVAL 1 HOUR WHERE job_id='.$installJob);
+    }
+    $adaptiveComplete($adaptiveNext($q,'recheck_updates'),$adaptiveFacts('recheck_updates',true));
+    foreach([
+        ['Get-Service -Name SyntheticService | Select-Object Status','SyntheticService=Stopped; original symptom remains.'],
+        ['Restart-Service -Name SyntheticService','SyntheticService repair completed.'],
+        ['Get-Service -Name SyntheticService | Select-Object Name,Status','SyntheticService=Running; fresh post-repair verification.'],
+    ] as [$script,$output]){
+        $propose($script);westy_queue_tick($p);
+        $finishLearning($system(3,'terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false])['terminal'],$output);
+    }
+    $sid=(int)queue_item($q)['session_id'];
+    $p->exec("UPDATE westy_diag_sessions SET created_at=UTC_TIMESTAMP()-INTERVAL 2 MINUTE WHERE id=$sid");
+    $p->exec("UPDATE jobs SET finished_at=UTC_TIMESTAMP()-INTERVAL 1 MINUTE WHERE id IN (SELECT job_id FROM westy_diag_probes WHERE session_id=$sid)");
+    $history=static fn():array=>[$p->query('SELECT * FROM jobs WHERE id='.$installJob)->fetch(),
+        $p->query('SELECT * FROM repair_executions WHERE job_id='.$installJob)->fetch(),
+        $p->query('SELECT * FROM endpoint_shell_actions WHERE job_id='.$installJob)->fetch()];
+    $before=$history();
+    $GLOBALS['queue_provider_reply']=['ok'=>true,'data'=>['hypothesis'=>'','explanation'=>'','probe_script'=>null,'done'=>true,
+        'report'=>'Update outcome '.$prerequisiteOutcome.' remains unresolved. SyntheticService repair and fresh symptom verification succeeded.']];
+    westy_queue_tick($p);
+    check(westy_diag_session_get($p,1,$sid)['status']==='done','later symptom work can finish after '.$prerequisiteOutcome.' update preparation');
+    $workflow=westy_workflow_for_session($p,$sid);
+    check(westy_workflow_evidence($p,$workflow)===null,'missing original monitoring cannot recover after '.$prerequisiteOutcome.' prerequisite');
+    westy_queue_tick($p);
+    check(queue_item($q)['status']==='active'&&westy_workflow_for_session($p,$sid)['remote_state']==='working',
+        'done session waits for original monitoring without handing back historical '.$prerequisiteOutcome.' preparation');
+    $p->exec("UPDATE alerts SET status='resolved',resolved_at=UTC_TIMESTAMP()-INTERVAL 20 SECOND WHERE id=100");
+    $p->exec("INSERT INTO alert_state(agent_id,rule_key,breach_level,last_val,last_eval_at) VALUES(3,'svc_running:SyntheticService','none',1,UTC_TIMESTAMP()-INTERVAL 10 MINUTE)");
+    check(westy_workflow_evidence($p,$workflow)===null,'stale original monitoring cannot recover after '.$prerequisiteOutcome.' prerequisite');
+    $p->exec("UPDATE alert_state SET last_eval_at=UTC_TIMESTAMP()-INTERVAL 10 SECOND WHERE agent_id=3 AND rule_key='svc_running:SyntheticService'");
+    $installProbe=$p->query('SELECT * FROM westy_diag_probes WHERE job_id='.$installJob)->fetch();
+    foreach(['legacy','malformed','diagnose','repair','verify'] as $invalid){
+        $review=json_decode($installProbe['terminal_review_json'],true,32,JSON_THROW_ON_ERROR);
+        if($invalid==='legacy'){$review['version']=2;unset($review['stage'],$review['stage_sha256']);}
+        elseif($invalid==='malformed'){$review['stage_sha256']=str_repeat('0',64);}
+        else{$review['stage']=westy_adaptive_stage($invalid,60,'synthetic symptom work');$review['stage_sha256']=endpoint_terminal_staff_stage_hash($review['stage']);}
+        $p->prepare('UPDATE westy_diag_probes SET terminal_review_json=? WHERE id=?')->execute([json_encode($review,JSON_THROW_ON_ERROR),$installProbe['id']]);
+        check(westy_workflow_evidence($p,$workflow)===null,$prerequisiteOutcome.' '.$invalid.' evidence cannot use the prerequisite recovery exception');
+        $p->prepare('UPDATE westy_diag_probes SET terminal_review_json=? WHERE id=?')->execute([$installProbe['terminal_review_json'],$installProbe['id']]);
+    }
+    $p->exec("UPDATE endpoint_shell_actions SET result_json='{}' WHERE job_id=$installJob");
+    check(westy_workflow_evidence($p,$workflow)===null,'malformed '.$prerequisiteOutcome.' native result cannot use the exception');
+    $p->prepare('UPDATE endpoint_shell_actions SET result_json=? WHERE job_id=?')->execute([$before[2]['result_json'],$installJob]);
+    $p->exec("UPDATE repair_executions SET customer_id='33333333-3333-4333-8333-333333333333' WHERE job_id=$installJob");
+    check(westy_workflow_evidence($p,$workflow)===null,'another customer cannot supply '.$prerequisiteOutcome.' prerequisite evidence');
+    $p->prepare('UPDATE repair_executions SET customer_id=? WHERE job_id=?')->execute([$before[1]['customer_id'],$installJob]);
+    if($prerequisiteOutcome==='unknown'){
+        $setStaffGuard('deny');
+        check(!westy_adaptive_unknown_continuation($p,queue_item($q))&&westy_workflow_evidence($p,$workflow)===null,'explicit Deny still blocks unknown-prerequisite closeout');
+        $setStaffGuard(null);
+        $p->exec('UPDATE repair_executions SET expires_at=UTC_TIMESTAMP()+INTERVAL 1 HOUR WHERE job_id='.$installJob);
+        check(!westy_adaptive_unknown_continuation($p,queue_item($q))&&westy_workflow_evidence($p,$workflow)===null,'a live update lease cannot use completed-session recovery');
+        $p->prepare('UPDATE repair_executions SET expires_at=? WHERE job_id=?')->execute([$before[1]['expires_at'],$installJob]);
+    }
+    westy_queue_tick($p);westy_queue_tick($p);
+    check(queue_item($q)['status']==='verified','accepted original-symptom recovery survives '.$prerequisiteOutcome.' prerequisite through the actual queue closeout');
+    $resolved=array_values(array_filter($messages,static fn(array $m):bool=>$m['action']==='resolve'));
+    check(count($resolved)===1&&$resolved[0]['workflow_key']===westy_workflow_for_session($p,$sid)['id']
+        &&str_contains($resolved[0]['summary'],'unresolved'),'same ticket accepts recovery while preserving unresolved '.$prerequisiteOutcome.' update findings');
+    check($history()===$before,'recovery preserves every original '.$prerequisiteOutcome.' update job, receipt and native outcome byte');
+    check((int)$p->query("SELECT COUNT(*) FROM westy_diag_probes WHERE JSON_UNQUOTE(JSON_EXTRACT(terminal_review_json,'$.stage.name'))='install_updates'")->fetchColumn()===1,
+        'recovery does not replay the '.$prerequisiteOutcome.' update');
+    unset($GLOBALS['queue_handoff_receiver']);
+}
+
+// Direct staff alert workflows use the same driver/receipt/ticket with automatic queues off.
+foreach(['explicit_unknown','native_expiry'] as $receiptKind){
+    $resetV2();$setStaffGuard(null);$messages=[];
+    $GLOBALS['CONFIG']['ai']['rate_limit']=0;$GLOBALS['CONFIG']['westy_queue']['enabled']=false;
+    $p->exec("UPDATE agents SET agent_version='1.26.24' WHERE id=3");
+    $p->exec("UPDATE alerts SET rule_key='svc_running:SyntheticService',metric_key='svc_running',instance='SyntheticService' WHERE id=100");
+    $sid=westy_diag_session_create($p,1,1,3,'Repair the original SyntheticService symptom; preserve unresolved update findings.','auto');
+    mp_active_tenant_write($p,1,static function()use($p,$sid):void{westy_workflow_attach($p,$sid,westy_workflow_alert($p,100));});
+    $GLOBALS['queue_handoff_receiver']=static function(string $body)use(&$messages):?array{$messages[]=json_decode($body,true,32,JSON_THROW_ON_ERROR);return null;};
+    $poll=static fn()=>diag_poll_step($p,1,1,westy_diag_session_get($p,1,$sid));
+    $next=static function(string $stage)use($p,$sid,$poll,$system):array{
+        $GLOBALS['queue_provider_reply']=['ok'=>true,'data'=>['decision'=>'ordinary','reason'=>'Synthetic direct staff prerequisite.']];$poll();
+        $claim=$system(3,'terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false])['terminal'];
+        $probe=$p->query('SELECT * FROM westy_diag_probes WHERE session_id='.$sid.' ORDER BY seq DESC LIMIT 1')->fetch();
+        check(westy_adaptive_saved_stage($probe)['name']===$stage,'direct staff driver dispatches actual '.$stage.' stage without a queue');
+        return $claim;
+    };
+    $adaptiveComplete($next('assess'),$adaptiveFacts('assess',true));
+    $claim=$next('install_updates');$grant=json_decode($claim['payload_json'],true);$identity=['action_id'=>$grant['action_id'],'fingerprint'=>$claim['fingerprint']];
+    $system(3,'terminal_start',$identity+['approved'=>false]);
+    $installJob=(int)$p->query('SELECT id FROM jobs ORDER BY id DESC LIMIT 1')->fetchColumn();
+    if($receiptKind==='explicit_unknown')$system(3,'terminal_progress',$identity+['progress'=>$identity+['state'=>'unknown','sequence'=>1,'input_sequence'=>0,
+        'exit_code'=>null,'stdout'=>'Synthetic update lost contact; outcome unknown.','stderr'=>'','duration_ms'=>20,'truncated'=>false]]);
+    $p->exec('UPDATE repair_executions SET expires_at=UTC_TIMESTAMP()-INTERVAL 1 HOUR WHERE job_id='.$installJob);
+    $p->exec('UPDATE endpoint_shell_actions SET expires_at=UTC_TIMESTAMP()-INTERVAL 1 HOUR WHERE job_id='.$installJob);
+    if($receiptKind==='native_expiry')desktop_transaction($p,static function()use($p,$installJob):void{
+        endpoint_shell_expire($p,endpoint_shell_alert_for_job($p,3,$installJob,true));
+    });
+    $adaptiveComplete($next('recheck_updates'),$adaptiveFacts('recheck_updates',true));
+    foreach([['Restart-Service -Name SyntheticService','SyntheticService repair completed.'],
+        ['Get-Service -Name SyntheticService | Select-Object Name,Status','SyntheticService=Running; fresh original symptom check.']] as [$script,$output]){
+        $propose($script);$poll();$finishLearning($system(3,'terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false])['terminal'],$output);
+    }
+    $p->exec("UPDATE westy_diag_sessions SET created_at=UTC_TIMESTAMP()-INTERVAL 2 MINUTE WHERE id=$sid");
+    $p->exec("UPDATE jobs SET finished_at=UTC_TIMESTAMP()-INTERVAL 1 MINUTE WHERE id IN (SELECT job_id FROM westy_diag_probes WHERE session_id=$sid)");
+    $retained=static fn():array=>[$p->query('SELECT * FROM jobs WHERE id='.$installJob)->fetch(),$p->query('SELECT * FROM repair_executions WHERE job_id='.$installJob)->fetch(),
+        $p->query('SELECT * FROM endpoint_shell_actions WHERE job_id='.$installJob)->fetch()];$before=$retained();
+    check($receiptKind!=='native_expiry'||($before[2]['result_json']===null&&$before[2]['terminal_progress_json']===null),'native expiry control has no invented final result or progress frame');
+    $GLOBALS['queue_provider_reply']=['ok'=>true,'data'=>['hypothesis'=>'','explanation'=>'','probe_script'=>null,'done'=>true,
+        'report'=>'Original service repair verified. Update installation remains unresolved: '.$receiptKind]];$poll();
+    check(westy_queue_item_for_session($p,$sid)===null&&!westy_queue_enabled(),'direct staff recovery requires no automatic intake or queue item');
+    $workflow=westy_workflow_for_session($p,$sid);
+    check(westy_workflow_evidence($p,$workflow)===null,'direct staff '.$receiptKind.' still requires fresh original monitoring');
+    $p->exec("UPDATE alerts SET status='resolved',resolved_at=UTC_TIMESTAMP()-INTERVAL 20 SECOND WHERE id=100");
+    $p->exec("INSERT INTO alert_state(agent_id,rule_key,breach_level,last_val,last_eval_at) VALUES(3,'svc_running:SyntheticService','none',1,UTC_TIMESTAMP()-INTERVAL 10 SECOND)");
+    $poll();$poll();
+    check(westy_workflow_for_session($p,$sid)['remote_state']==='resolved','direct staff '.$receiptKind.' accepts actual same-ticket symptom recovery');
+    check(count(array_filter($messages,static fn(array $m):bool=>$m['action']==='resolve'&&str_contains($m['summary'],'unresolved')))===1,
+        'direct staff '.$receiptKind.' resolution keeps the update uncertainty visible');
+    check($retained()===$before,'direct staff recovery retains every '.$receiptKind.' update history byte');
+    unset($GLOBALS['queue_handoff_receiver']);
+}
+
+// Actual unsuccessful symptom repair commands retain their original recovery barrier.
+foreach(['failed','unknown'] as $repairOutcome){
+    $q=$adaptiveBegin();$messages=[];
+    $GLOBALS['queue_handoff_receiver']=static function(string $body)use(&$messages):?array{$messages[]=json_decode($body,true,32,JSON_THROW_ON_ERROR);return null;};
+    $adaptiveComplete($adaptiveNext($q,'assess'),$adaptiveFacts('assess'));
+    $propose('Restart-Service -Name SyntheticService');westy_queue_tick($p);
+    $claim=$system(3,'terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false])['terminal'];
+    $grant=json_decode($claim['payload_json'],true);$identity=['action_id'=>$grant['action_id'],'fingerprint'=>$claim['fingerprint']];
+    $system(3,'terminal_start',$identity+['approved'=>false]);
+    $system(3,'terminal_progress',$identity+['progress'=>$identity+['state'=>$repairOutcome==='failed'?'completed':'unknown','sequence'=>1,'input_sequence'=>0,
+        'exit_code'=>$repairOutcome==='failed'?1:null,'stdout'=>'Synthetic symptom repair '.$repairOutcome,'stderr'=>'','duration_ms'=>20,'truncated'=>false]]);
+    $repairJob=(int)$p->query('SELECT id FROM jobs ORDER BY id DESC LIMIT 1')->fetchColumn();
+    $sid=(int)queue_item($q)['session_id'];
+    check(westy_adaptive_saved_stage($p->query('SELECT * FROM westy_diag_probes WHERE job_id='.$repairJob)->fetch())['name']==='repair',
+        $repairOutcome.' negative control uses an actual independently reviewed repair stage');
+    if($repairOutcome==='failed'){
+        $propose('Get-Service -Name SyntheticService | Select-Object Name,Status');westy_queue_tick($p);
+        $finishLearning($system(3,'terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false])['terminal'],'SyntheticService=Running; observation does not prove failed repair succeeded.');
+        $GLOBALS['queue_provider_reply']=['ok'=>true,'data'=>['hypothesis'=>'','explanation'=>'','probe_script'=>null,'done'=>true,'report'=>'Repair failed; later symptom appears healthy.']];
+        westy_queue_tick($p);
+    }else{
+        $p->exec('UPDATE repair_executions SET expires_at=UTC_TIMESTAMP()-INTERVAL 1 HOUR WHERE job_id='.$repairJob);
+        $p->exec('UPDATE endpoint_shell_actions SET expires_at=UTC_TIMESTAMP()-INTERVAL 1 HOUR WHERE job_id='.$repairJob);
+    }
+    $p->exec("UPDATE westy_diag_sessions SET created_at=UTC_TIMESTAMP()-INTERVAL 2 MINUTE WHERE id=$sid");
+    $p->exec("UPDATE jobs SET finished_at=UTC_TIMESTAMP()-INTERVAL 1 MINUTE WHERE id IN (SELECT job_id FROM westy_diag_probes WHERE session_id=$sid)");
+    $p->exec("UPDATE alerts SET status='resolved',resolved_at=UTC_TIMESTAMP()-INTERVAL 20 SECOND WHERE id=100");
+    $p->exec("INSERT INTO alert_state(agent_id,rule_key,breach_level,last_val,last_eval_at) VALUES(3,'svc_running:SyntheticService','none',1,UTC_TIMESTAMP()-INTERVAL 10 SECOND)");
+    westy_queue_tick($p);westy_queue_tick($p);
+    check(queue_item($q)['status']!=='verified'&&count(array_filter($messages,static fn(array $m):bool=>$m['action']==='resolve'))===0,
+        'fresh monitoring cannot turn actual '.$repairOutcome.' symptom repair into accepted recovery');
+    unset($GLOBALS['queue_handoff_receiver']);
+}
+
 // Competing patch work can win between planning and independent review. No orphan probe or retry install.
 $q=$adaptiveBegin();$adaptiveComplete($adaptiveNext($q,'assess'),$adaptiveFacts('assess',true));
 $GLOBALS['queue_provider_reply']=['ok'=>true,'data'=>['decision'=>'ordinary','reason'=>'Synthetic install approved.']];

@@ -48,6 +48,17 @@ the underlying COM HRESULT, while unobserved outcomes remain unknown. A complete
 report does not mean every update succeeded; fresh applicability and symptom
 checks remain required, with no automatic replay of an attempted identity.
 
+A failed or settled UNKNOWN update prerequisite stays unresolved in the same
+case, but does not veto later independently verified recovery of the original
+symptom. This distinction requires the original authenticated v3 stage, command,
+native receipt and current case ownership. Failed or unknown diagnosis, repair
+or verification, legacy/malformed evidence, active execution, Stop and explicit
+Deny retain their existing barriers. Fresh original-rule monitoring and the
+original ticket's accepted resolution are still required.
+The same rule applies to a staff-started alert workflow without a queue item.
+Authenticated native expiry with no final result remains UNKNOWN, just like an
+explicit UNKNOWN receipt; missing command or ownership evidence is not equivalent.
+
 The same authenticated staff request, explicit exclusions, saved permissions and
 Stop choices govern this flow. Prerequisite update stages use the existing
 probe/job/action ledger and do not consume the eight adaptive reasoning
