@@ -226,7 +226,7 @@ function westy_adaptive_reduce(array $history):array
     $assessment=null;$assessmentRow=null;$last=$history[count($history)-1];$attempted=[];
     foreach($history as $row){
         $stage=westy_adaptive_saved_stage($row);if(!$stage)continue;
-        if($stage['name']==='install_updates')foreach($stage['updates'] as $u)$attempted[$u['id'].':'.$u['revision']]=true;
+        if($stage['name']==='install_updates')foreach($stage['updates'] as $u)$attempted[strtolower($u['id']).':'.$u['revision']]=true;
         if(in_array($stage['name'],['assess','recheck_updates'],true)){$assessmentRow=$row;$assessment=westy_adaptive_assessment($row);}
     }
     $lastStage=westy_adaptive_saved_stage($last);
@@ -256,7 +256,7 @@ function westy_adaptive_reduce(array $history):array
     $updates=[];
     foreach($assessment['update_scan']['updates'] as $u){
         $identity=westy_adaptive_update_identity($u);
-        if(!isset($attempted[$identity['id'].':'.$identity['revision']]))$updates[]=$identity;
+        if(!isset($attempted[strtolower($identity['id']).':'.$identity['revision']]))$updates[]=$identity;
     }
     // Select only from this still-current assessment before any subsequent action.
     // Later diagnosis may change applicability, so it must obtain a new scan.

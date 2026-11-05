@@ -45,6 +45,13 @@ $truncated=$row(1,'assess',$pending);$truncated['result_json']=json_encode(['sta
 adaptive_check(westy_adaptive_result($truncated)===null,'truncated output cannot authorize update selection');
 $unknown=$row(2,'install_updates',$result,[$driver]);$unknown['job_status']='expired';$unknown['exit_code']=null;$unknown['result_json']=null;
 adaptive_check(westy_adaptive_reduce([$row(1,'assess',$pending),$unknown])['stage']['name']==='recheck_updates','uncertain install permits a fresh observation, never a replay');
+$caseVariant=$pending;$caseVariant['stage']='recheck_updates';$caseVariant['update_scan']['updates'][0]['id']=strtoupper($driver['id']);
+adaptive_check(!isset(westy_adaptive_reduce([$row(1,'assess',$pending),$unknown,$row(3,'recheck_updates',$caseVariant)])['turn']),
+    'UpdateID letter case cannot turn the same uncertain update into a new install');
+$upperDriver=$driver;$upperDriver['id']=strtoupper($driver['id']);
+$upperUnknown=$row(2,'install_updates',$result,[$upperDriver]);$upperUnknown['job_status']='expired';$upperUnknown['exit_code']=null;$upperUnknown['result_json']=null;
+adaptive_check(!isset(westy_adaptive_reduce([$row(1,'assess',$pending),$upperUnknown,$row(3,'recheck_updates',array_replace($pending,['stage'=>'recheck_updates']))])['turn']),
+    'case-insensitive attempted identity also preserves older uppercase receipts');
 $win10=$facts;$win10['os']=['name'=>'Windows 10 Pro','build'=>19045,'product_type'=>1];$win10['hardware']['tpm_version']=null;
 $planning=westy_adaptive_reduce([$row(1,'assess',$win10)]);
 adaptive_check(!isset($planning['turn'])&&$planning['opportunities'][0]['kind']==='windows11_upgrade','Windows10 receives planning rather than an OS migration');
