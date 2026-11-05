@@ -466,18 +466,22 @@ test('the pure activation guard blocks a live-item approval, and the success cop
 
 /* ── 7. The admin approval page contract. ─────────────────────────────────────────────────────────── */
 
-test('the approval page is admin-only, CSRF+PRG, confirm-popup, server-side-fingerprint, append-only, no activation', () => {
+test('the approval page uses one deliberate approve submit, exact server-side revision, CSRF and no activation', () => {
   const code = stripPhpComments(PAGE);
   assert.match(code, /require_admin\s*\(/, 'the page must be admin-only');
   assert.match(code, /enforce_https\s*\(/, 'the page must enforce HTTPS');
   assert.match(code, /csrf_check\s*\(/, 'POST must be CSRF-checked');
   // Post/Redirect/Get.
   assert.match(code, /header\('Location: automation_approvals\.php'\)/, 'must Post/Redirect/Get');
-  // Confirmation is a plain browser "Are you sure?" popup on each decision form (founder decision
-  // 2026-07-29 — typed phrases removed everywhere). The typed-phrase input and its server-side check
-  // must be gone; the real boundary stays server-side (CSRF + single-use review token + recomputed
-  // fingerprint), never the popup.
-  assert.match(PAGE, /onsubmit="return confirm\('Approve this exact revision\?/, 'approve must use a plain Are-you-sure popup');
+  // The explicit Approve current revision submit is sufficient. The server still
+  // binds the single-use review token, current actor, CSRF and exact fingerprint.
+  const approveForm=PAGE.match(/<form\b[^>]*>\s*<input[^]*?name="action" value="approve"[^]*?<\/form>/)?.[0];
+  assert.ok(approveForm, 'the exact-revision approval form remains present');
+  assert.doesNotMatch(approveForm, /onsubmit|confirm\(/, 'approval does not open a second browser dialog');
+  assert.match(approveForm, /name="csrf"/);
+  assert.match(approveForm, /name="review_token"/);
+  assert.match(approveForm, /Approve current revision/);
+  assert.doesNotMatch(PAGE, /After the OK/, 'copy does not promise a removed second dialog');
   assert.match(PAGE, /onsubmit="return confirm\('Reject this exact revision\?/, 'reject must use a plain Are-you-sure popup');
   assert.doesNotMatch(PAGE, /confirm_phrase/, 'the typed-phrase input must be gone from the markup');
   assert.doesNotMatch(code, /\$phrase/, 'the server must no longer check a typed phrase');

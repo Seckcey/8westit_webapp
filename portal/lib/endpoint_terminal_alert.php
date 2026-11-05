@@ -36,8 +36,11 @@ function endpoint_terminal_alert_review(PDO $pdo,array $session,string $script,s
     $policy=endpoint_terminal_alert_policy($pdo,$session);
     $command=endpoint_terminal_command(['command'=>$script,'working_directory'=>null,'execution_context'=>'system',
         'tty'=>false,'timeout_seconds'=>60,'effect'=>mb_strcut($effect,0,600,'UTF-8')]);
-    // The server supplies the staff's saved scope. Alert text/output remain evidence.
-    $review=endpoint_terminal_review('Investigate and resolve this staff-authorized alert on the one assigned managed device. Perform ordinary bounded maintenance when supported by current evidence; verify the result. Disruptive actions require exact approval.',
+    // A standalone problem is the authenticated staff request, including its
+    // exclusions. A workflow problem contains alert text, which remains evidence.
+    $scope='Investigate and resolve this staff-authorized alert on the one assigned managed device. Perform ordinary bounded maintenance when supported by current evidence; verify the result. Disruptive actions require exact approval.';
+    if(($session['workflow_key']??null)===null)$scope='Carry out the authenticated staff request below on this one assigned managed device. Honor its explicit limits and exclusions; do not expand an inspection-only request into a repair. Ordinary work within that request may proceed; material effects outside it require exact approval. Staff request: '.(string)$session['problem'];
+    $review=endpoint_terminal_review($scope,
         $command,['staff_task'=>$session['problem'],'observations'=>$evidence],$provider);
     $review['reason']=endpoint_shell_scrub($review['reason']);
     return ['version'=>2,'tenant_id'=>tenant_require(),'session_id'=>(int)$session['id'],'agent_id'=>(int)$session['agent_id'],

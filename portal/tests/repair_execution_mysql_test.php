@@ -28,7 +28,7 @@ if (defined('WESTY_QUEUE_TEST_BOOTSTRAP')) {
     $rt=str_replace("\$p = rt_presence_one(\$agentId, \$tenantId);", "if (isset(\$GLOBALS['queue_presence_hook'])) { \$hook=\$GLOBALS['queue_presence_hook']; unset(\$GLOBALS['queue_presence_hook']); \$hook(); } return \$GLOBALS['queue_online'] ?? true;\n    \$p = rt_presence_one(\$agentId, \$tenantId);",$rt);
     file_put_contents($root.'/lib/realtime.php',$rt);
     $ai=file_get_contents($root.'/lib/ai.php');
-    $ai=str_replace('return ai_stub_complete($schema);',"if (isset(\$GLOBALS['queue_provider_hook'])) { \$hook=\$GLOBALS['queue_provider_hook']; unset(\$GLOBALS['queue_provider_hook']); \$hook(); } return \$GLOBALS['queue_provider_reply'] ?? ai_stub_complete(\$schema);",$ai);
+    $ai=str_replace('return ai_stub_complete($schema);',"if (isset(\$GLOBALS['queue_provider_requests'])) \$GLOBALS['queue_provider_requests'][]=['system'=>\$system,'user'=>\$user]; if (isset(\$GLOBALS['queue_provider_hook'])) { \$hook=\$GLOBALS['queue_provider_hook']; unset(\$GLOBALS['queue_provider_hook']); \$hook(); } return \$GLOBALS['queue_provider_reply'] ?? ai_stub_complete(\$schema);",$ai);
     file_put_contents($root.'/lib/ai.php',$ai);
 }
 // Only signed remote availability is synthetic; the intake and all policy/queue

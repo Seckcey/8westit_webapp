@@ -180,7 +180,7 @@ $decisionUi = static function (array $ctx, string $token, bool $open = false) us
         <?php if ($token === ''): ?>
         <p class="muted small">This item can't be reviewed for approval right now — its current revision couldn't be validated. Correct it, then reload this page.</p>
         <?php else: ?>
-        <form method="post" style="margin:6px 0" onsubmit="return confirm('Approve this exact revision?\n\nThis records your approval — it does not turn anything on.');">
+        <form method="post" style="margin:6px 0">
           <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
           <input type="hidden" name="review_token" value="<?= e($token) ?>">
           <input type="hidden" name="action" value="approve">
@@ -281,7 +281,7 @@ if ($mpGuide): ?>
 <?php if ($needsOk): ?>
 <section class="card" style="border:1px solid var(--blue)">
   <div class="card-head"><h3>👉 Needs your OK (<?= count($needsOk) ?>)</h3></div>
-  <p class="muted small">Click a name — its panel below opens and gets a blue ring. Look at it, then click <b>Approve current revision</b> inside <b>Review &amp; approve / reject</b>. After the OK, go back to Automatic Fixes to turn it on.</p>
+  <p class="muted small">Click a name — its panel below opens and gets a blue ring. Look at it, then click <b>Approve current revision</b> inside <b>Review &amp; approve / reject</b>. Approval records this revision. Activation is managed separately in Automatic Fixes.</p>
   <ul class="muted small" style="margin:4px 0 0 18px">
     <?php foreach ($needsOk as [$anchor, $label]): ?>
     <li style="margin:2px 0"><a href="?focus=<?= e($anchor) ?>#<?= e($anchor) ?>"><?= e($label) ?></a></li>

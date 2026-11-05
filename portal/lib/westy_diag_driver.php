@@ -173,9 +173,8 @@ function diag_advance(PDO $pdo, int $tid, int $uid, array $session, array $agent
         $turn .= "\nReviewed diagnostic scripts (use exact bytes for automatic checks):\n" . json_encode(westy_workflow_checks(), JSON_UNESCAPED_SLASHES);
         $turn .= "\nYou can also compose novel automatic diagnostics using this command catalog. Put a JSON-encoded pipeline array in probe_script: each stage has command and parameters; each parameter has name and values (an array of literal strings; switches use []). Exactly one source command first, then up to five filters/sorts/projections. No arbitrary expressions. The server compiles and validates the plan. Example: [{\"command\":\"Get-WinEvent\",\"parameters\":[{\"name\":\"LogName\",\"values\":[\"System\"]},{\"name\":\"MaxEvents\",\"values\":[\"30\"]}]},{\"command\":\"Where-Object\",\"parameters\":[{\"name\":\"Property\",\"values\":[\"Level\"]},{\"name\":\"LE\",\"values\":[]},{\"name\":\"Value\",\"values\":[\"3\"]}]}]. Catalog: ".json_encode(endpoint_shell_catalog(),JSON_UNESCAPED_SLASHES);
     }
-    if ($workflow) {
-        $turn .= westy_workflow_learning_context($pdo,$workflow);
-    }
+    $recall=westy_case_recall($pdo,$session);
+    $turn.=$recall['context'];
 
     $aiSelection = ai_resolve_selection([]);
     for ($attempt = 0; $attempt < 2; $attempt++) {
@@ -188,6 +187,8 @@ function diag_advance(PDO $pdo, int $tid, int $uid, array $session, array $agent
             return 'Westy reached the assistant rate limit. The session will resume after the budget resets.';
         }
 
+        if($recall['cases'])audit($uid,$agentId,'assistant_diag_recall','session='.$sid.' cases='.json_encode(
+            array_map(static fn(array $case):array=>['id'=>$case['case_id'],'sha256'=>$case['case_sha256']],$recall['cases']),JSON_THROW_ON_ERROR));
         $r = ai_provider_complete($terminal ? WESTY_TERMINAL_ALERT_PROMPT : ($workflow ? WESTY_WORKFLOW_PROMPT : westy_diag_system_prompt()), $turn, westy_diag_schema(), $aiSelection, $tid, $aiSelection['_tenant_ai_revision'] ?? null);
         if (!westy_queue_session_can_dispatch($pdo,$sid)) return 'The queue stopped or changed while Westy was responding. No command was sent.';
         if (!diag_session_still_active($pdo, $tid, $sid, $agentId)) {
@@ -230,7 +231,7 @@ function diag_advance(PDO $pdo, int $tid, int $uid, array $session, array $agent
             }
             $turn = westy_diag_user_turn($session, westy_diag_probes_for($pdo, $sid),
                 westy_diag_device_context($agentRow, []),
-                'PROBE BUDGET EXHAUSTED (8 of 8). Do NOT propose another probe — respond done=true with your best final report from the evidence already gathered.');
+                'PROBE BUDGET EXHAUSTED (8 of 8). Do NOT propose another probe — respond done=true with your best final report from the evidence already gathered.').$recall['context'];
             continue;
         }
 
@@ -260,9 +261,10 @@ function diag_advance(PDO $pdo, int $tid, int $uid, array $session, array $agent
             $terminalReview=endpoint_terminal_alert_review($pdo,$session,(string)$t['probe_script'],(string)$t['explanation'],
                 array_map(static fn(array $p):array=>['script_sha256'=>$p['script_sha256'],'result'=>mb_strcut($p['result_excerpt']??'',0,6000,'UTF-8')],$evidence));
             audit($uid,$agentId,'assistant_diag','session='.$sid.' independent_review='.$terminalReview['review']['decision'].' sha256='.$terminalReview['review']['review_sha256']);
-            if(!diag_session_still_active($pdo,$tid,$sid,$agentId)||!westy_queue_session_can_dispatch($pdo,$sid)
+            $reviewSession=westy_diag_session_get($pdo,$tid,$sid);
+            if(!$reviewSession||!diag_session_still_active($pdo,$tid,$sid,$agentId)||!westy_queue_session_can_dispatch($pdo,$sid)
                 ||($workflow&&!westy_workflow_can_work($pdo,$sid))||!diag_workflow_actor_allowed($pdo,$tid,$uid)
-                ||!hash_equals($terminalReview['policy_sha256'],endpoint_terminal_alert_policy($pdo,$session)))return 'Task authority changed during review. No command was sent.';
+                ||!hash_equals($terminalReview['policy_sha256'],endpoint_terminal_alert_policy($pdo,$reviewSession)))return 'Task authority changed during review. No command was sent.';
             if($terminalReview['review']['decision']==='refuse'){
                 westy_diag_session_close($pdo,$tid,$sid,'error',null);
                 return 'The proposed command was refused by the independent review. A technician must review the task.';
