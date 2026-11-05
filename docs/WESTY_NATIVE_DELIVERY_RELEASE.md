@@ -519,5 +519,9 @@ or reuse demonstration. Learning means retained case evidence, not model-weight
 retraining. A confirmed hardware limit requires an upgrade and remains unresolved
 until actual recovery; escalation alone does not satisfy the software-repair
 proof. The already-authorized supported tenant-1 shared-driver rollout followed
-the single successful repair/recovery/ticket result. Weekly maintenance remains
-off, and broader native agent installation is a separate bounded dependency.
+the single successful repair/recovery/ticket result. Weekly maintenance remained
+off in that acceptance window, and broader native agent installation was a
+separate bounded dependency. The subsequent owner-authorized
+[feature activation record](deployment/MILEPOST_FEATURE_ACTIVATION_20261105.md)
+tracks the current weekly switch, fleet update, future terminal selection and
+the two named device-control changes separately from this historical case.

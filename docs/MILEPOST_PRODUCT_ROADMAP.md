@@ -171,10 +171,15 @@ Central readiness.
 The ordinary minute scheduler is operational. After the single owner-laptop case
 passed, supported tenant-1 automatic alert intake resumed through its normal
 control on November 5, 2026 UTC; saved revision 9633 has `stopped=false`.
-Duplicate legacy event fixes, weekly maintenance and fleet updates remain off;
-existing monitoring schedules remain enabled. Device tests were limited to
-8WV-FRANKIE. The owner's cleanup Stop on NEXGEN-JOSHK remains in force; it does not stop Windows or normal
-monitoring.
+Duplicate legacy event fixes remain off. Weekly maintenance is on and approved,
+with dispatcher readiness awaiting its historical-job admission repair. Signed
+automatic agent updates and the tenant-1 future-enrollment terminal selection
+are enabled. Existing monitoring schedules remain enabled. Device tests were
+limited to 8WV-FRANKIE. Frankie subsequently authorized clearing the cleanup Stop
+on NEXGEN-JOSHK and the update hold on NEXGEN-TOUCHSCR; both saved controls were
+verified at revision 2. No client-PC test was added. See the
+[feature activation record](deployment/MILEPOST_FEATURE_ACTIVATION_20261105.md)
+for current operational evidence and remaining checks.
 
 Saved diagnostics now distinguish automatic authorization from actual execution.
 An expired or unconfirmed check leaves the diagnosis inconclusive. The internal
@@ -297,8 +302,11 @@ and fresh SYSTEM presence. RPM-001 (5), RALLS-HOME (6), DESKTOP-MR73Q97 (13) and
 S16 (14) were offline with durable 1.26.24 targets. Their installations remain
 pending normal check-in. These installation records do not prove an actual client
 repair case; no client diagnostic test, Josh action or fleet-wide toggle was used.
-Weekly maintenance remains off. See the [acceptance record](WESTY_NATIVE_DELIVERY_RELEASE.md#verified-publication-and-single-case-acceptance)
-for evidence and limits.
+Weekly maintenance remained off in that historical selected-update snapshot.
+The subsequent [feature activation](deployment/MILEPOST_FEATURE_ACTIVATION_20261105.md)
+records the current weekly switch, fleet update and named device-control changes.
+See the [acceptance record](WESTY_NATIVE_DELIVERY_RELEASE.md#verified-publication-and-single-case-acceptance)
+for the original case evidence and limits.
 The [workflow guide](WESTY_MSP_WORKFLOW.md#controlled-activation) describes
 capability-policy admission; availability does not prove execution or recovery.
 
