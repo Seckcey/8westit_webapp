@@ -115,6 +115,8 @@ open the existing rollup flock, and append to the rollup and PHP error logs. On 
 observe a scheduled `--apply` completion and its bounded counters in the new log. Keep this
 evidence separate from the two devices' fresh poll results.
 
+### Stop and inverse
+
 Stop with the identical scope.
 
 ```bash
