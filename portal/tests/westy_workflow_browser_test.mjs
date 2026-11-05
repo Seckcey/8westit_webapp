@@ -254,7 +254,8 @@ try {
   await mkdir(path.join(fixtureRoot,'hub','public'),{recursive:true});
   await writeFile(path.join(fixtureRoot,'hub','lib','render.php'),hubPhpShell);
   await writeFile(path.join(fixtureRoot,'hub','lib','native_management.php'),"<?php function mp_native_job_visibility_sql(): string { return '1=1'; }");
-  for (const file of ['westy_hub.php','activity_events.php','westy_feedback.php','westy_feedback_render.php']) {
+  for (const file of ['westy_hub.php','activity_events.php','westy_feedback.php','westy_feedback_render.php',
+    'westy_opportunities_render.php','westy_adaptive.php','endpoint_terminal_policy.php']) {
     await writeFile(path.join(fixtureRoot,'hub','lib',file),await readFile(path.join(PORTAL,'lib',file)));
   }
   await writeFile(path.join(fixtureRoot,'hub','public','westy.php'),await readFile(path.join(PUBLIC,'westy.php')));
@@ -265,6 +266,7 @@ try {
   }
   const missing = renderPage('fixture_missing_storage=1','hub-render.php');
   check('missing history storage renders unavailable instead of empty success',missing.includes('Saved diagnostics are unavailable')&&missing.includes('Task history is unavailable')&&!missing.includes('No saved diagnostic sessions found'));
+  check('missing recommendation storage renders unavailable instead of an empty assessment',missing.includes('Saved recommendations are unavailable'));
 
   const denied = renderPage('fixture_role=viewer&alert_id=42');
   check('the actual page refuses customer roles before rendering controls',denied.includes('only to authorized support staff')&&!denied.includes('wd-start-form'));
