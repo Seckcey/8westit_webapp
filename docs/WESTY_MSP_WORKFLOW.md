@@ -39,6 +39,15 @@ New supported Windows cases use one plan in the existing diagnostic driver:
    receipt still determine recovery; a successful command alone does not.
 5. Show staff the useful findings, unresolved needs and recommended next steps.
 
+SYSTEM update installation requests `ForceQuiet=true` before `Install()` as well
+as suppressing source prompts. Updates that cannot run quietly retain their real
+WUA result/HRESULT; Westy does not retry them interactively. The command receipt
+records download and installation operation codes separately from per-update
+codes. If COM throws, the failed command keeps structured partial evidence and
+the underlying COM HRESULT, while unobserved outcomes remain unknown. A completed
+report does not mean every update succeeded; fresh applicability and symptom
+checks remain required, with no automatic replay of an attempted identity.
+
 The same authenticated staff request, explicit exclusions, saved permissions and
 Stop choices govern this flow. Prerequisite update stages use the existing
 probe/job/action ledger and do not consume the eight adaptive reasoning

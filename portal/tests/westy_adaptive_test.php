@@ -5,6 +5,11 @@ require_once __DIR__.'/../lib/westy_adaptive.php';
 $checks=0;
 function adaptive_check(bool $ok,string $label):void {global $checks;if(!$ok)throw new RuntimeException($label);$checks++;}
 $driver=['id'=>'12345678-1234-1234-1234-123456789abc','revision'=>2,'type'=>'Driver'];
+// The PowerShell regression executes the actual generated template against fake WUA objects.
+if(($argv[1]??'')==='--export-install-script'){
+    echo westy_adaptive_install_script([$driver,['id'=>'abcdefab-1234-1234-1234-123456789abc','revision'=>7,'type'=>'Software']]);
+    exit;
+}
 $facts=['schema'=>1,'stage'=>'assess','observed_at'=>gmdate('c'),'os'=>['name'=>'Windows 11 Pro','build'=>26200,'product_type'=>1],
     'hardware'=>['memory_bytes'=>17179869184,'system_disk_bytes'=>512000000000,'tpm_version'=>'2.0','secure_boot_enabled'=>true,'disks'=>[]],
     'reboot_pending'=>false,'update_scan'=>['state'=>'complete','installer_busy'=>false,'total'=>0,'remaining'=>0,'updates'=>[]]];
@@ -45,6 +50,13 @@ $truncated=$row(1,'assess',$pending);$truncated['result_json']=json_encode(['sta
 adaptive_check(westy_adaptive_result($truncated)===null,'truncated output cannot authorize update selection');
 $unknown=$row(2,'install_updates',$result,[$driver]);$unknown['job_status']='expired';$unknown['exit_code']=null;$unknown['result_json']=null;
 adaptive_check(westy_adaptive_reduce([$row(1,'assess',$pending),$unknown])['stage']['name']==='recheck_updates','uncertain install permits a fresh observation, never a replay');
+$exception=$row(2,'install_updates',array_replace($result,['state'=>'unknown','error'=>['phase'=>'install','hresult'=>-2145124320]]),[$driver]);
+$exception['job_status']='error';$exception['exit_code']=1;
+$exception['result_json']=json_encode(['state'=>'failed','exit_code'=>1,'stdout'=>$exception['output'],'stderr'=>'','truncated'=>false]);
+adaptive_check(westy_adaptive_result($exception)===null,'structured partial output does not promote a failed command to successful evidence');
+adaptive_check(westy_adaptive_reduce([$row(1,'assess',$pending),$exception])['stage']['name']==='recheck_updates','COM exception still requires fresh applicability evidence');
+adaptive_check(!isset(westy_adaptive_reduce([$row(1,'assess',$pending),$exception,$row(3,'recheck_updates',array_replace($pending,['stage'=>'recheck_updates']))])['turn']),
+    'COM exception with partial JSON cannot replay the same exact update');
 $caseVariant=$pending;$caseVariant['stage']='recheck_updates';$caseVariant['update_scan']['updates'][0]['id']=strtoupper($driver['id']);
 adaptive_check(!isset(westy_adaptive_reduce([$row(1,'assess',$pending),$unknown,$row(3,'recheck_updates',$caseVariant)])['turn']),
     'UpdateID letter case cannot turn the same uncertain update into a new install');
