@@ -217,6 +217,41 @@ Retained per-step approval reasons are in `westy-case37-review-routing.json`,
 SHA-256 `736688b0d6082781e27daa2d54d1fa506ed2bfe17ac5c8a2f36d09290d8e40ab`.
 These contain no new endpoint action; they retain the existing evidence.
 
+## Update authorization context correction
+
+[PR #787](https://github.com/Seckcey/8westit_webapp/pull/787), source head
+`06d840ebc6301aaafe67f0c482bc17be7c0dbaec`, addresses the repeat-approval gap
+found in case 37. The trusted linked-alert scope had omitted the owner's
+Windows/driver update-first authorization. The independent reviewer therefore
+treated possible display/audio/network interruption as missing authorization.
+The corrected scope names the authorized maintenance and its limits, and the
+validated server stage is included in the review input and its hash. The shared
+reviewer prompt and its ordinary/approval/refuse decisions are unchanged.
+
+Only three production PHP files change: `ai.php`, `endpoint_terminal_alert.php`
+and `endpoint_terminal_policy.php`. Generated Windows scripts, native packages,
+protocols, schema and configuration are unchanged. Standalone staff exclusions,
+explicit Stop/Deny, current account/device authority, actual Windows requirements
+and concrete effects outside the task remain effective. The new trusted scope
+is part of the Assistant fingerprint; old approval material becomes stale and
+must receive the normal current-revision review after publication.
+
+The real regression failed against unchanged `4ea0b770`. The corrected isolated
+Coastline run passed 506 SYSTEM, 325 terminal, 450 desktop/Cua, 438 connection and
+300 policy/fairness/Stop checks, with 20 local material and 50 policy assertions.
+Those tests use synthetic provider/endpoint results to prove context, binding
+and actual routing for ordinary, approval, refused and unavailable reviews.
+They do not claim another live-model or endpoint acceptance test. Case 37 stays
+the sole runtime proof; its real operator-approved update history is unchanged.
+No second case or installed-update replay is part of this correction.
+
+The source proof is `westy-update-review-source-06d840eb.json`, SHA-256
+`402be9e15db9d5f37f750a688f5dce4bbf3a77c7629169ba4ce343990a478b06`.
+The reviewed material ingredients are `material-ingredients-v7.json`, SHA-256
+`734ce0f10526d9d72e7c34ff318b69e9f0fa97845d01c8e831df8c24cf4b5bfb`.
+Final combined-head CI, publication and the current material review remain
+release-lead steps; source qualification alone does not establish deployment.
+
 ## Historical evidence boundaries
 
 The prior installed Agent 1.26.23 / Companion 0.1.19 checks do not attest to this

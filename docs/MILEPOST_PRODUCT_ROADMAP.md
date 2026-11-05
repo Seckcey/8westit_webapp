@@ -221,9 +221,15 @@ Recovery verified. The saved report and useful follow-up survived a page reload.
 This proves the controlled service case, not an unsolicited client incident,
 end-to-end printing, USER-context control or universal device coverage.
 The update batch required one operator approval for potentially disruptive
-driver changes; the other five steps ran automatically. Supported intake is
-enabled, but fully unattended update-first execution is not established for
-updates that the existing review classifies as disruptive.
+driver changes; the other five steps ran automatically. This exposed a missing
+authorization context: the reviewer received generic maintenance scope instead
+of the approved Windows/driver update-first scope. [PR #787](https://github.com/Seckcey/8westit_webapp/pull/787)
+corrects that input and includes the validated server stage without changing
+independent review decisions. Its focused regression failed against the old
+source; the corrected SYSTEM suite passed 506 assertions. Standalone limits,
+Stop, Deny and concrete effects outside the authorized scope remain effective.
+The correction still needs publication and current Assistant material review;
+case 37 remains the sole live proof, with its operator-approved update preserved.
 
 The original storage case has an accepted hardware-upgrade outcome and a verified
 `no_device_contact` notice; no email was sent. Its normal status refresh now

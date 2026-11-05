@@ -10,7 +10,7 @@ Historical status on 2026-09-07: implemented in [Milepost PR 466](https://github
 
 From **Needs attention**, choose **Troubleshoot with Westy** on an alert. Milepost keeps the alert and computer together, shows the problem, and explains any setup blocker. **Ask Westy to troubleshoot this alert** starts one persistent session per alert. Opening a link does not start a command.
 
-Westy first obtains a Safeharbor ticket receipt. The ticket visibly belongs to Westy, with a human takeover action. In Milepost, each proposed command shows its exact content, purpose and result. On the current Windows v2 terminal path, independent review can authorize ordinary diagnostics and necessary bounded SYSTEM maintenance under the sponsor's current `auto`/`yolo` permission and enabled capabilities. Dangerous or disruptive operations still require exact approval; Ask first continues to ask. An upgraded device without fresh v2 SYSTEM presence cannot fall back to generic execution. Older devices retain the exact-byte reviewed storage, memory, services and processes checks. See [the general runtime](WESTY_GENERAL_RUNTIME.md) for the current execution and review contract.
+Westy first obtains a Safeharbor ticket receipt. The ticket visibly belongs to Westy, with a human takeover action. In Milepost, each proposed command shows its exact content, purpose and result. On the current Windows v2 terminal path, independent review can authorize ordinary diagnostics and necessary bounded SYSTEM maintenance under the sponsor's current `auto`/`yolo` permission and enabled capabilities. Material effects outside the authorized task still require exact approval; Ask first continues to ask. An upgraded device without fresh v2 SYSTEM presence cannot fall back to generic execution. Older devices retain the exact-byte reviewed storage, memory, services and processes checks. See [the general runtime](WESTY_GENERAL_RUNTIME.md) for the current execution and review contract.
 
 **Ask Westy about this computer** starts a staff session without inventing an
 alert, ticket or queue. New sessions on supported Windows agents use the same
@@ -157,6 +157,17 @@ approval under the owner's existing authorization. The other five probes,
 including the service repair, ran automatically. Automatic intake does not
 guarantee unattended driver installation when the current review requires an
 operator; ordinary reviewed updates can use the existing automatic path.
+
+The corrected linked-alert review receives the standing Windows/driver
+update-first authorization and the validated server stage alongside the exact
+command and observations. Possible display, audio or connectivity interruption
+stays visible; the driver category or an interactive user alone does not mean
+authorization is missing. The reviewer still evaluates concrete effects outside
+the task. This scope does not itself authorize a reboot, OS migration, untrusted
+software or overriding active-work restrictions. A standalone staff request
+keeps its own limits, including inspection-only requests; alert/device prose
+cannot expand authority. The scope joins the Assistant material fingerprint,
+so publication requires normal review of the changed current revision.
 
 Supported tenant-1 intake then resumed through **Resume alert investigation**,
 with saved revision 9633 and the existing capability policy unchanged. Duplicate
