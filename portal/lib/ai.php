@@ -744,16 +744,24 @@ function ai_assistant_material(): array
     if (is_array($workflowConfig) && ($workflowConfig['enabled'] ?? false) === true) {
         require_once __DIR__ . '/westy_workflow_policy.php';
         $workflowPrompt = "\n" . WESTY_WORKFLOW_PROMPT . "\n" . json_encode(westy_workflow_checks(), JSON_THROW_ON_ERROR);
-        // Both proposing and reviewing instructions are executable authority
-        // material. This pure include has no DB, transport or bootstrap side effects.
-        require_once __DIR__ . '/endpoint_terminal_policy.php';
-        $workflowPrompt .= "\n" . WESTY_TERMINAL_ALERT_PROMPT . "\n" . ENDPOINT_TERMINAL_REVIEW_PROMPT;
+    }
+    // Standalone staff sessions also use native proposal/review instructions.
+    // Bind installed native material even when alert-ticket workflows are off.
+    $nativePrompt = '';
+    $nativePolicy = __DIR__ . '/endpoint_terminal_policy.php';
+    if (is_file($nativePolicy)) {
+        require_once $nativePolicy; // Pure include; no database or transport.
+        $nativePrompt = "\n" . WESTY_TERMINAL_ALERT_PROMPT . "\n" . ENDPOINT_TERMINAL_REVIEW_PROMPT;
+        if(is_file(__DIR__.'/westy_adaptive.php')){
+            require_once __DIR__.'/westy_adaptive.php';
+            $nativePrompt.="\n".westy_adaptive_material();
+        }
     }
     $material = [
         'provider'      => (string)$sel['provider'],
         'model'         => (string)$sel['model'],
         'system_prompt' => ai_system_prompt(),
-        'diag_prompt'   => (defined('WESTY_DIAG_SYSTEM_PROMPT') ? (string)WESTY_DIAG_SYSTEM_PROMPT : '') . $workflowPrompt,
+        'diag_prompt'   => (defined('WESTY_DIAG_SYSTEM_PROMPT') ? (string)WESTY_DIAG_SYSTEM_PROMPT : '') . $workflowPrompt . $nativePrompt,
         'script_types'  => array_map(static fn ($t) => (string)$t['key'], ai_script_types()),
     ];
     if (($sel['_tenant_ai_status'] ?? '') === 'active') $material['tenant_ai_effort'] = (string)$sel['effort'];

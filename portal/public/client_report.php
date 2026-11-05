@@ -18,6 +18,8 @@ require_once __DIR__ . '/../lib/realtime.php';
 require_once __DIR__ . '/../lib/patch.php';
 require_once __DIR__ . '/../lib/client_dashboard.php';
 require_once __DIR__ . '/../lib/client_report.php';
+require_once __DIR__ . '/../lib/westy_hub.php';
+require_once __DIR__ . '/../lib/westy_opportunities_render.php';
 
 /**
  * The report's canonical ranges, in the order the pills advertise them. ONE source of truth: the
@@ -107,6 +109,12 @@ $al = $report['alerts'];
 $pt = $report['patch'];
 $cv = $report['coverage'];
 $fmtN = static fn ($v, string $suffix = '') => $v === null ? '—' : number_format((float)$v, 1) . $suffix;
+$recommendations=[];$recommendationsUnavailable=false;
+if(in_array($user['role']??'', ['admin','tech'],true)){
+    try{$recommendations=mp_westy_hub_opportunities(db(),tenant_require(),$user,0,$clientId);}
+    catch(TenantScopeMissing|TenantNotScoped $error){throw $error;}
+    catch(PDOException $error){$recommendationsUnavailable=true;}
+}
 
 layout_header('Report · ' . (string)$client['name'], $user, false);
 ?>
@@ -215,6 +223,7 @@ layout_header('Report · ' . (string)$client['name'], $user, false);
   <?php endif; ?>
 </section>
 
+<?php if(in_array($user['role']??'', ['admin','tech'],true))mp_westy_opportunities_render($recommendations,$recommendationsUnavailable); ?>
 <section class="card">
   <h3>Devices</h3>
   <table class="grid mini">

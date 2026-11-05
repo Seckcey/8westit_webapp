@@ -10,6 +10,17 @@ $root=sys_get_temp_dir().'/mp-repair-'.bin2hex(random_bytes(6));
 mkdir($root.'/lib',0700,true); mkdir($root.'/config',0700,true);
 mkdir($root.'/resources',0700);copy(__DIR__.'/../resources/endpoint-shell-policy.json',$root.'/resources/endpoint-shell-policy.json');
 foreach (glob(__DIR__.'/../lib/*.php') as $file) copy($file,$root.'/lib/'.basename($file));
+if(defined('WESTY_LEGACY_INTAKE_FIXTURE')){
+    // Isolate existing policy/AI provisioning tests from the synthetic native
+    // device transport. The real version/presence/automatic queue path is tested
+    // without this substitution in endpoint_terminal_alert_mysql_test.php.
+    $adaptiveSource=file_get_contents($root.'/lib/westy_adaptive.php');
+    $begin=strpos($adaptiveSource,'function westy_adaptive_intake_ready(');
+    $end=strpos($adaptiveSource,'function westy_adaptive_update_identity(',$begin);
+    if($begin===false||$end===false)throw new RuntimeException('Native availability fixture boundary missing');
+    $adaptiveSource=substr($adaptiveSource,0,$begin).'function westy_adaptive_intake_ready(PDO $pdo,array $agent):bool{return true;}'."\n\n".substr($adaptiveSource,$end);
+    file_put_contents($root.'/lib/westy_adaptive.php',$adaptiveSource);
+}
 if(is_dir(__DIR__.'/../lib/tenant_ai')){
     mkdir($root.'/lib/tenant_ai',0700);
     foreach(glob(__DIR__.'/../lib/tenant_ai/*.php') as $file)copy($file,$root.'/lib/tenant_ai/'.basename($file));
@@ -28,7 +39,7 @@ if (defined('WESTY_QUEUE_TEST_BOOTSTRAP')) {
     $rt=str_replace("\$p = rt_presence_one(\$agentId, \$tenantId);", "if (isset(\$GLOBALS['queue_presence_hook'])) { \$hook=\$GLOBALS['queue_presence_hook']; unset(\$GLOBALS['queue_presence_hook']); \$hook(); } return \$GLOBALS['queue_online'] ?? true;\n    \$p = rt_presence_one(\$agentId, \$tenantId);",$rt);
     file_put_contents($root.'/lib/realtime.php',$rt);
     $ai=file_get_contents($root.'/lib/ai.php');
-    $ai=str_replace('return ai_stub_complete($schema);',"if (isset(\$GLOBALS['queue_provider_hook'])) { \$hook=\$GLOBALS['queue_provider_hook']; unset(\$GLOBALS['queue_provider_hook']); \$hook(); } return \$GLOBALS['queue_provider_reply'] ?? ai_stub_complete(\$schema);",$ai);
+    $ai=str_replace('return ai_stub_complete($schema);',"if (isset(\$GLOBALS['queue_provider_requests'])) \$GLOBALS['queue_provider_requests'][]=['system'=>\$system,'user'=>\$user]; if (isset(\$GLOBALS['queue_provider_hook'])) { \$hook=\$GLOBALS['queue_provider_hook']; unset(\$GLOBALS['queue_provider_hook']); \$hook(); } return \$GLOBALS['queue_provider_reply'] ?? ai_stub_complete(\$schema);",$ai);
     file_put_contents($root.'/lib/ai.php',$ai);
 }
 // Only signed remote availability is synthetic; the intake and all policy/queue
@@ -97,7 +108,7 @@ $ddl=[
 "CREATE TABLE users (id INT UNSIGNED PRIMARY KEY,tenant_id INT UNSIGNED,is_active INT,role VARCHAR(20),westy_permission VARCHAR(10))",
 "CREATE TABLE clients (id INT UNSIGNED PRIMARY KEY,tenant_id INT UNSIGNED,suite_customer_id CHAR(36))",
 "CREATE TABLE agents (id INT UNSIGNED PRIMARY KEY,tenant_id INT UNSIGNED,client_id INT UNSIGNED,site_id INT UNSIGNED NULL,group_id INT UNSIGNED NULL,os_name VARCHAR(80),capabilities_json TEXT,agent_version VARCHAR(20),last_seen_at DATETIME,presence VARCHAR(20),is_archived INT DEFAULT 0,isolated INT DEFAULT 0)",
-"CREATE TABLE jobs (id INT UNSIGNED PRIMARY KEY AUTO_INCREMENT,agent_id INT UNSIGNED,created_by INT UNSIGNED NULL,job_type VARCHAR(40),payload MEDIUMTEXT,status VARCHAR(20) DEFAULT 'queued',exit_code INT NULL,queued_at DATETIME DEFAULT CURRENT_TIMESTAMP,picked_at DATETIME NULL,finished_at DATETIME NULL,output TEXT,delivered_via VARCHAR(20) DEFAULT 'poll',tool_action_id VARCHAR(100) NULL)",
+"CREATE TABLE jobs (id INT UNSIGNED PRIMARY KEY AUTO_INCREMENT,agent_id INT UNSIGNED,created_by INT UNSIGNED NULL,job_type VARCHAR(40),payload MEDIUMTEXT,status VARCHAR(20) DEFAULT 'queued',exit_code INT NULL,created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,queued_at DATETIME DEFAULT CURRENT_TIMESTAMP,picked_at DATETIME NULL,finished_at DATETIME NULL,output TEXT,delivered_via VARCHAR(20) DEFAULT 'poll',tool_action_id VARCHAR(100) NULL)",
 "CREATE TABLE scripts (id INT UNSIGNED PRIMARY KEY AUTO_INCREMENT,tenant_id INT UNSIGNED,name VARCHAR(160),description VARCHAR(500),language VARCHAR(20),platform VARCHAR(20),body TEXT,version INT DEFAULT 1,run_count INT DEFAULT 0,risk_level VARCHAR(20),generated_by_ai INT DEFAULT 0,review_required INT DEFAULT 1,ai_review_status VARCHAR(20) DEFAULT 'none',catalog_key VARCHAR(64),catalog_revision CHAR(64),catalog_imported_at DATETIME)",
 "CREATE TABLE automations (id INT UNSIGNED PRIMARY KEY,tenant_id INT UNSIGNED,name VARCHAR(160),script_id INT UNSIGNED,is_enabled INT,scope_type VARCHAR(20),scope_id INT NULL,match_rule VARCHAR(80),match_severity VARCHAR(20),cooldown_min INT,max_per_day INT)",
 "CREATE TABLE script_schedules (id INT UNSIGNED PRIMARY KEY,tenant_id INT UNSIGNED,script_id INT UNSIGNED,is_enabled INT,scope_type VARCHAR(20),scope_id INT NULL,schedule_type VARCHAR(20),interval_min INT,time_of_day VARCHAR(8),days_of_week VARCHAR(30),last_run_at DATETIME NULL)",

@@ -10,8 +10,8 @@
  *
  * Contract: existing HTTPS + session boundary, admin-only; GET renders posture + append-only history; POST
  * supports ONLY approve/reject of the exact current revision, CSRF-protected, Post/Redirect/Get, no
- * JavaScript network request, no master-switch/enable/execution/delete/edit/AI/job control. Confirmation is
- * a plain browser "Are you sure?" popup (founder decision 2026-07-29 — typed phrases removed everywhere).
+ * JavaScript network request, no master-switch/enable/execution/delete/edit/AI/job control. Approve is an
+ * explicit form submit; Reject retains its browser confirmation dialog.
  * The fingerprint is recomputed SERVER-SIDE (a browser-submitted fingerprint
  * is never trusted); a decision is read back and confirmed before success is reported and before it is
  * audited. The script body may be shown ESCAPED and read-only for review but never enters approval history,
@@ -71,8 +71,8 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             && (int)($tmeta['uid'] ?? -1) === (int)$user['id']
             && (int)($tmeta['exp'] ?? 0) > time()
             && preg_match('/^[0-9a-f]{64}$/', (string)($tmeta['fp'] ?? '')) === 1;   // stored fingerprint must be well-formed
-        // Confirmation is the plain "Are you sure?" popup on the form (founder decision 2026-07-29);
-        // the real boundary stays server-side: CSRF + single-use review token + recomputed fingerprint.
+        // Approve is the explicit submit; Reject additionally has a browser confirmation dialog.
+        // Both retain server-side CSRF + single-use review token + recomputed fingerprint.
         if (!$tokenOk) {
             // No valid review token for THIS admin + item, or it expired / was already used: the administrator
             // must reload and consciously review the current revision before a decision is bound to it.
@@ -180,7 +180,7 @@ $decisionUi = static function (array $ctx, string $token, bool $open = false) us
         <?php if ($token === ''): ?>
         <p class="muted small">This item can't be reviewed for approval right now — its current revision couldn't be validated. Correct it, then reload this page.</p>
         <?php else: ?>
-        <form method="post" style="margin:6px 0" onsubmit="return confirm('Approve this exact revision?\n\nThis records your approval — it does not turn anything on.');">
+        <form method="post" style="margin:6px 0">
           <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
           <input type="hidden" name="review_token" value="<?= e($token) ?>">
           <input type="hidden" name="action" value="approve">
@@ -281,7 +281,7 @@ if ($mpGuide): ?>
 <?php if ($needsOk): ?>
 <section class="card" style="border:1px solid var(--blue)">
   <div class="card-head"><h3>👉 Needs your OK (<?= count($needsOk) ?>)</h3></div>
-  <p class="muted small">Click a name — its panel below opens and gets a blue ring. Look at it, then click <b>Approve current revision</b> inside <b>Review &amp; approve / reject</b>. After the OK, go back to Automatic Fixes to turn it on.</p>
+  <p class="muted small">Click a name — its panel below opens and gets a blue ring. Look at it, then click <b>Approve current revision</b> inside <b>Review &amp; approve / reject</b>. Approval records this revision. Activation is managed separately in Automatic Fixes.</p>
   <ul class="muted small" style="margin:4px 0 0 18px">
     <?php foreach ($needsOk as [$anchor, $label]): ?>
     <li style="margin:2px 0"><a href="?focus=<?= e($anchor) ?>#<?= e($anchor) ?>"><?= e($label) ?></a></li>

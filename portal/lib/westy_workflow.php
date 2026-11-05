@@ -439,6 +439,10 @@ function westy_workflow_evidence(PDO $pdo, array $w): ?array
     $s->execute([(int)$w['alert_id'], (int)$w['session_id'], $tid]);
     $e = $s->fetch(PDO::FETCH_ASSOC);
     if (!$e) return null;
+    if(function_exists('westy_adaptive_recovery_ready')){
+        $session=westy_diag_session_get($pdo,$tid,(int)$w['session_id']);
+        if(!$session||!westy_adaptive_recovery_ready($pdo,$session))return null;
+    }
     $e['lineage_valid'] = (int)$e['tenant_id'] === $tid && (int)$e['agent_id'] === (int)$w['agent_id'];
     return westy_workflow_recovery($e);
 }
@@ -472,10 +476,12 @@ function westy_workflow_reconcile(PDO $pdo, array $session): ?array
     }
     if ($state === 'done') {
         $proof = westy_workflow_evidence($pdo, $w);
+        $findings=function_exists('westy_adaptive_ticket_note')?westy_adaptive_ticket_note($pdo,$session):'';
+        $report=function_exists('westy_case_text')?westy_case_text((string)($session['report']??''),300):'';
         if ($proof !== null) {
-            westy_workflow_enqueue($pdo, $w, 'resolve', 'Westy completed troubleshooting. A successful agent job and fresh monitoring confirm the original alert recovered.', $proof);
+            westy_workflow_enqueue($pdo, $w, 'resolve', 'Westy completed troubleshooting. A successful agent job and fresh monitoring confirm the original alert recovered.'.($findings!==''?"\n".$report."\n".$findings:''), $proof);
         } elseif (time() - strtotime((string)$session['closed_at'] . ' UTC') > 1800) {
-            westy_workflow_enqueue($pdo, $w, 'escalate', 'Westy finished its report, but fresh monitoring did not verify recovery within 30 minutes. A technician must review the session.');
+            westy_workflow_enqueue($pdo, $w, 'escalate', 'Westy finished its report, but fresh monitoring did not verify recovery within 30 minutes. A technician must review the session.'.($findings!==''?"\n".$report."\n".$findings:''));
         }
     } elseif (in_array($state, ['aborted', 'error'], true)) {
         westy_workflow_enqueue($pdo, $w, 'escalate', 'Westy stopped troubleshooting. A technician must review the saved command history and continue the ticket.');

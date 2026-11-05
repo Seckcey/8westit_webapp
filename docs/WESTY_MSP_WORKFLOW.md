@@ -21,6 +21,53 @@ browser confirmation. An already-sent command may finish after Abort; its histor
 remains. Existing pending proposals keep their original route and decision.
 Completed commands alone do not establish recovery of the reported problem.
 
+### One update-first investigation
+
+New supported Windows cases use one plan in the existing diagnostic driver:
+
+1. Read the current OS, Windows and driver update applicability, restart state
+   and relevant hardware facts. Windows 11 has a `10.0` version number too;
+   workstation/server type and build distinguish the platforms.
+2. On Windows 11, install applicable updates from the configured Windows Update
+   source. Bind each selection to its UpdateID, revision and type; a driver does
+   not need a KB number. Record actual per-item results and restart requirements.
+3. Obtain fresh update and original-symptom evidence. A busy installer, incomplete
+   inventory, pending restart or uncertain result remains visible. Do not start
+   competing installers or replay an uncertain installation.
+4. If the symptom remains, diagnose its cause, apply an appropriate repair and
+   verify the original symptom. Independent monitoring and the accepted ticket
+   receipt still determine recovery; a successful command alone does not.
+5. Show staff the useful findings, unresolved needs and recommended next steps.
+
+The same authenticated staff request, explicit exclusions, saved permissions and
+Stop choices govern this flow. Prerequisite update stages use the existing
+probe/job/action ledger and do not consume the eight adaptive reasoning
+proposals. Previously proposed commands and deliberately selected legacy repair
+attempts retain their original route and history.
+
+Windows 10 findings recommend Windows 11 after compatibility assessment. CPU,
+TPM, firmware, graphics, application compatibility and current security coverage
+are measured or identified as unknown; Windows version alone does not establish
+that a computer must be replaced. A confirmed hardware constraint calls for a
+compatible upgrade or replacement. Westy does not migrate the OS or bypass
+Windows requirements as part of this investigation. Server, Mac and Linux
+records remain distinct from the Windows 11 workstation path.
+
+Staff opportunities stay attached to their client, computer and case. They state
+the observed evidence, confidence and missing facts, impact and priority,
+recommended action and options, coverage or quote needs, and the next step.
+Unknown prices, service coverage and compatibility remain unknown. These are
+recommendations through existing staff/report surfaces, not purchases, invoices
+or automatic client messages.
+
+Useful case knowledge is projected from retained observations, attempted actions,
+actual results and recovery records. Recall supplies sanitized, relevant cases
+from the same tenant and customer within the existing 30-day window, with case
+IDs and digests recorded when supplied to the assistant. Failed or unverified
+attempts remain distinguishable from verified outcomes. Prior findings are
+evidence for a fresh decision, not authority to replay a command. This is case
+retrieval, not model-weight training.
+
 Westy can claim only an untouched eligible ticket: existing human work, time, assignment or takeover prevents the claim. Adding human notes or changing time while Westy owns an active ticket revokes automatic ownership. For the repair-to-billing pilot, record and approve any actual billable human time after verified closure; do not prefill time merely to make the demo produce an invoice.
 
 A report with completed checks is labeled **report ready**; an inconclusive result is labeled **diagnosis inconclusive**. Neither proves recovery. The server requires a successful linked agent job, later original-alert recovery, fresh non-breaching monitoring, no replacement alert for the same rule, and no failed or unaccounted-for dispatched job. Automatic closure covers processor, memory, free space, service and process monitoring only. Security incidents and other unsupported evidence require a technician. Verification expires after 30 minutes; sessions stop after two hours in the worker. Errors, aborts and missing recovery escalate the Safeharbor ticket. The protected `escalation_assignees` map binds each tenant slug to an exact active Safeharbor technician ID; without that mapping the ticket returns to the human triage queue. Westy never chooses a person from model output or an ambiguous name.
@@ -75,7 +122,22 @@ Financial progress also needs independent operational activation: Safeharbor's `
 
 With all three capability-policy tables installed, a missing tenant policy row means revision zero with all eleven supported capabilities allowed. Explicit restrictions and Stop remain effective. Automatic intake requires current signed AI readiness, an active administrator or technician with `auto`/`yolo` permission, supported Windows alerts, current identity admission, heartbeat and connectivity. It scans at most 50 candidates and queues at most 20 per tick through the existing durable queue; it never replays stopped, deferred or uncertain work. A cleared busy/offline condition may append fresh work for an untouched automatic deferral under the [queue continuation rules](WESTY_ALERT_QUEUE.md#behavior). The legacy `auto_start` tenant/customer/device/rule lists apply only when policy storage is absent. That fallback still requires exact nonempty scope and permits at most two starts per policy. Both paths retain current sponsor, tenant and assistant authority; capability availability alone does not authorize a generated command. The bounded existing-session pass visits at most five eligible workflows; exhausted handoffs require operator reconciliation. The [queue runbook](WESTY_ALERT_QUEUE.md) describes the narrow CLI retirement of an exhausted, authoritatively absent first claim with no command or queue history.
 
-Pilot acceptance must show one genuine alert creating one ticket, a reviewed check, a proposed change waiting for approval, denial without execution, approval executing once, fresh recovery, correct escalation/takeover, approved-time invoice preparation, one authorized posting and one specifically authorized invoice send to the agreed recipient. No real endpoint command or customer invoice was used during source validation.
+The current November 5 repair release requires one complete case on
+8WV-FRANKIE: actual repair, fresh original-symptom recovery, the accepted linked
+Safeharbor update, and useful saved/retrievable findings. An explicitly labeled
+controlled Spooler case may be used after update preparation and current checks
+of print work and dependencies. It cannot establish recovery of an unrelated
+historical alert. There is no second live case or client-PC test requirement.
+After that proof, the already-authorized supported tenant-1 rollout uses the
+shared driver and existing intake controls; duplicate legacy repair dispatch
+and weekly schedule 6 stay off. Native agent upgrades beyond the approved laptop
+remain a separately bounded installation decision. Version, current runtime
+presence and actual eligibility must be reported separately from inventory.
+
+The earlier repair-to-billing acceptance plan additionally covered Ask/deny,
+takeover, approved-time invoice preparation, posting and an authorized invoice
+send. Those financial steps are a separate activation scope and are not gates
+for this repair release. No real customer invoice was used in source validation.
 
 The billing basis still needs the founder's decision. The implemented path consumes existing approved Safeharbor technician time and Coastmark agreement rates. It does not measure model or endpoint elapsed time as billable labor and does not invent a repair fee. A fully unattended repair with no approved billable time reaches an explicit billing review hold. Automatically measured Westy time or fixed repair fees would require a separately specified source and billing policy before implementation or activation.
 
