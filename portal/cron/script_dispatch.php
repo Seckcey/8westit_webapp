@@ -57,9 +57,7 @@ try {
     $pdo   = db();
     $nowTs = strtotime(gmdate('Y-m-d H:i:s') . ' UTC');
     // Phase 7 / Slice B: dispatch runs once per ACTIVE tenant, bound via tenant_scope(). The list
-    // read is bounded to that tenant's schedules, and the resolved targets are filtered to that
-    // tenant's devices (mp_tenant_scope_agents), so a `global` schedule means "all of THIS
-    // tenant's agents" — never another tenant's. One active tenant = today's rows, byte-identical.
+    // read and runnable targets are bounded to that tenant, including for a `global` schedule.
     $tenantRun = mp_run_active_tenants($pdo, function () use ($pdo, $nowTs, $bump): void {
     // The list read is only a cheap pre-filter; the authoritative subject is re-fetched and LOCKED per schedule.
     $scheds = tenant_query($pdo, 'SELECT * FROM script_schedules WHERE is_enabled=1 AND tenant_id = ?', [tenant_require()])->fetchAll();
@@ -79,17 +77,13 @@ try {
             if (empty($s['is_enabled']))      return ['ok' => false, 'reason' => 'skipped'];             // no longer enabled
             if (!scheduled_scripts_enabled()) return ['ok' => false, 'reason' => 'storage_unavailable']; // master gate flipped off
             if (!schedule_is_due($s, $nowTs)) return ['ok' => false, 'reason' => 'skipped'];             // no longer due (edited)
+            $pre = mp_enqueue_precheck($ctx['script']);
+            if (!$pre['ok']) return $pre;
             // Resolve the current in-scope, non-archived targets from the LOCKED schedule row BEFORE claiming.
             // A zero-target schedule must NOT claim last_run_at and must NOT be counted as fired: return skipped
             // so the whole transaction rolls back (no claim, no job, no run_count, last_run_at unchanged).
             $agents = schedule_scope_agents((string)$s['scope_type'], $s['scope_id'] !== null ? (int)$s['scope_id'] : null);
-            // Drop targets that cannot EXECUTE the job. A Mac has no execution surface (Phase 7 slice
-            // 7.2), so a `global` schedule was queueing PowerShell it can never claim — 32 such jobs had
-            // accumulated at agent 9 since 2026-07-30, growing daily and making queue depth lie.
-            $agents = schedule_runnable_agents($agents);
-            // Slice B: only the bound tenant's devices remain (composed here because the scope
-            // resolver above is byte-frozen — see mp_tenant_scope_agents).
-            $agents = mp_tenant_scope_agents($agents);
+            $agents = schedule_runnable_agents($pdo, $agents, $ctx['script']);
             if (!$agents) return ['ok' => false, 'reason' => 'skipped'];                                   // no targets → nothing fires
             // Claim last_run_at atomically INSIDE the transaction (row already held FOR UPDATE).
             $now  = gmdate('Y-m-d H:i:s', $nowTs);
@@ -97,6 +91,13 @@ try {
             if ($prev === null) { $claim = tenant_prepare($pdo, 'UPDATE script_schedules SET last_run_at=? WHERE id=? AND last_run_at IS NULL AND tenant_id=?'); $claim->execute([$now, (int)$s['id'], tenant_require()]); }
             else                { $claim = tenant_prepare($pdo, 'UPDATE script_schedules SET last_run_at=? WHERE id=? AND last_run_at=? AND tenant_id=?');       $claim->execute([$now, (int)$s['id'], $prev, tenant_require()]); }
             if ($claim->rowCount() !== 1)     return ['ok' => false, 'reason' => 'skipped'];             // claimed by another tick
+            // Attribution supports script-signal alerts. Only a pre-migration missing table is optional.
+            $link = null;
+            try {
+                $link = $pdo->prepare('INSERT INTO script_dispatch_links (job_id, schedule_id, script_id, agent_id) VALUES (?,?,?,?)');
+            } catch (PDOException $e) {
+                if (($e->errorInfo[1] ?? null) !== 1146) throw $e;
+            }
             // Dispatch to every target using the LOCKED script snapshot (no refetch), all inside this txn, and
             // COUNT the confirmed successful enqueues. Every enqueue must SUCCEED: a non-runnable locked snapshot
             // or any insert/run-count failure returns a failed protected result, so automation_approval_guarded
@@ -107,19 +108,12 @@ try {
             foreach ($agents as $aid) {
                 $enq = mp_enqueue_locked_script($ctx['pdo'], $ctx['script'], (int)$aid, ['kind'=>'schedule','subject_id'=>(int)$s['id'],'fingerprint'=>mp_locked_fingerprint('schedule',$s,$ctx['script'])]);
                 if (empty($enq['ok'])) return ['ok' => false, 'reason' => ((string)($enq['reason'] ?? '') === 'malformed' ? 'malformed' : 'internal_error')];
-                // Phase 6.0a — attribution for script-signal alerts: record which schedule + script this
-                // dispatched job serves, in the SAME transaction, so the completion hook can turn the run's
-                // output into an alert (and via Phase 8.1 a Safeharbor ticket). A missing pre-migration
-                // table must never break dispatch — the link is advisory, the job is the work.
-                try {
-                    $ctx['pdo']->prepare('INSERT INTO script_dispatch_links (job_id, schedule_id, script_id, agent_id) VALUES (?,?,?,?)')
-                             ->execute([(int)($enq['job_id'] ?? 0), (int)$s['id'], (int)$ctx['script']['id'], (int)$aid]);
-                } catch (Throwable $e) { /* attribution unavailable (pre-migration): dispatch is unaffected */ }
+                $link?->execute([(int)$enq['job_id'], (int)$s['id'], (int)$ctx['script']['id'], (int)$aid]);
                 $made++;
             }
             if ($made < 1) return ['ok' => false, 'reason' => 'skipped'];                                  // no job created → never fired
             return ['ok' => true, 'reason' => 'fired'];
-        });
+        }, true); // Tenant lock first, in the same order as cleanup Stop writes and job creation.
         $bump(!empty($res['ok']) ? 'fired' : (string)($res['reason'] ?? 'internal_error'));
     }
     });
