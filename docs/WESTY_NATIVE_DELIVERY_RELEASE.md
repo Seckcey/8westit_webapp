@@ -131,7 +131,90 @@ source for outstanding work and inspect actual state before recovery. Preserve
 original results and unknown outcomes; disabling intake or changing source is
 not proof that an endpoint action never ran.
 
-## Evidence still required
+## Verified publication and single-case acceptance
+
+The consolidated portal release was published once through the unchanged stock
+publisher at `4ea0b77074edfda3deb173eb2ecb3f93089d325a`, November 5, 2026,
+06:29:27 UTC. PRs #783–#786 are included. The final PR and main checks each passed
+six jobs and 41 steps; the earlier quiet-update candidate also passed its required
+Windows/PowerShell checks. All 495 runtime hashes and the stock zero-drift check
+passed. The publisher retained the eighteen replaced files (518,713 raw bytes)
+in `20261105T062921Z-8cd4c4358ca5-to-4ea0b77074ed`. Only the approved old
+source-only backup `20261103T184415Z-92119851dcff-to-156213cc9ea5` was retired;
+the other nine and the protected November 4 database backup were verified intact.
+Configuration, certificates, installers and schema were unchanged by this
+publication. Original schedules and production locks were restored.
+
+Assistant revision `5b6f01ae3d212f935cdfc39a67a042d34a40bf190f174f9d8b07296bbf7527ed`
+was approved through the normal UI with OpenAI `gpt-6.1-sol` / medium unchanged.
+Unused session 36 was aborted through the normal UI; probe 61 never acquired a job.
+
+The sole live demonstration was tenant 1 / agent 4, 8WV-FRANKIE, session **37**,
+original alert **3232**, linked Safeharbor ticket **3104**. It was explicitly
+labeled as a controlled owner-laptop case. Setup job 11523 stopped Spooler only
+after confirming zero print jobs and running dependents; Automatic startup was
+preserved and no file was deleted. Actual monitoring then raised the service alert.
+
+| Step | Job | Observed result (UTC, November 5) |
+| --- | --- | --- |
+| Assess | 11524 | Four applicable update identities; no pending restart |
+| Install updates | 11525 | All four installed, exit 0 at 06:47:29; no restart required |
+| Recheck updates | 11526 | Fresh scan found zero offered updates; no pending restart |
+| Diagnose Spooler | 11527 | Stopped, Automatic, prerequisites running |
+| Repair | 11528 | Started Spooler, exit 0 at 06:49:07; startup unchanged |
+| Separate verification | 11529 | Running with a live service process and Automatic preserved at 06:49:23 |
+
+All six jobs completed through native SYSTEM execution. The update installed
+Defender intelligence KB2267602 version 1.463.134.0, BenQ GL2760, Microsoft
+AudioProcessingObject 1.0.4.55794 and ASIX network 4.20.2.0. Each Windows Update
+item reported success and HRESULT 0. Windows was not restarted.
+
+The update step was **operator-approved**, not unattended: saved probe 63 review
+classified the display/audio/network-driver changes as potentially disruptive
+on the active laptop. The lead used **Approve and run** once under the owner's
+existing update authorization. A queue-busy page refresh was a separate action.
+The other five probes, including the Spooler start, were reviewed as ordinary
+and ran automatically. The shared driver supports automatic dispatch when the
+current independent review and staff policy allow it; this case does not prove
+an update-first sequence without operator involvement when a driver change is
+judged disruptive. Intake activation leaves that review policy intact.
+
+Normal monitoring resolved the original alert at **06:52:25 UTC**. Safeharbor
+accepted `resolved` version **8** at **06:52:56 UTC**, with no pending handoff or
+retry. The signed-in ticket displayed **Resolved / Recovery verified**. The
+2,079-byte report and one useful saved follow-up survived a page reload. The
+report and answer preserve the evidence available when they were generated;
+the later monitoring/ticket outcome is recorded separately in workflow history.
+No second live incident or device check was created to demonstrate recall.
+Focused synthetic tests cover future same-customer matching and evidence limits.
+
+The supported tenant-1 shared-driver rollout then resumed through the normal
+**Resume alert investigation** control. At 06:56:54 UTC the saved intake was
+revision **9633**, `stopped=false`; capability revision zero was unchanged.
+All legacy event fixes, weekly schedule 6 and fleet updates remained off. Josh's
+device-23 cleanup Stop remained revision 1; original stopped queues and uncertain
+command history were retained. This activation does not replay prior cases.
+
+The 06:52:07 UTC inventory read found eighteen Windows workstations: eight met
+the native version floor and four had fresh SYSTEM presence. Ten need native
+agent upgrades, including six Windows 11 devices on Agent 1.25.2. Current
+authority, supported alerts, runtime presence and explicit Stop determine actual
+eligibility. No broader installation, client-PC test or universal coverage claim
+is included. This case proves service recovery, not end-to-end printing or
+USER-context Companion/Cua control. Billing remained waiting for approved time;
+no financial action was performed.
+
+The private release-lead evidence packet is `westy-one-case37-acceptance.json`,
+SHA-256 `ce8c88b2fcb5ba13f4b142c53e144aabdc67ff1e8fd6b9539bdd4fc0bb5da455`.
+Publication verification is `westy-consolidated-v2-publication-verified.json`,
+SHA-256 `6e035690267e385ca946e6d6f94ceb510f44f46ca852c006e15506a69121f1d6`.
+The rollout readback is `westy-consolidated-v2-after-supported-intake.json`,
+SHA-256 `869c1c0a0ab8be6d089d1d8f4d939dc0c9bcd83473f1b960799f3b86ebd40bf1`.
+Retained per-step approval reasons are in `westy-case37-review-routing.json`,
+SHA-256 `736688b0d6082781e27daa2d54d1fa506ed2bfe17ac5c8a2f36d09290d8e40ab`.
+These contain no new endpoint action; they retain the existing evidence.
+
+## Historical evidence boundaries
 
 The prior installed Agent 1.26.23 / Companion 0.1.19 checks do not attest to this
 new candidate. Historical job 11518 remains stored expired, with its native action
@@ -139,8 +222,9 @@ cancelled after expiry. Its physical outcome and cause remain unproved; it must
 not be reconstructed or replayed. The later successful classic read-only job 11519
 is a separate evidence tier and does not prove native execution.
 
-Fresh native execution, an applicable repair, symptom-specific recovery and
-accepted linked ticket evidence remain outstanding. Frankie authorized controlled
+The required native execution, applicable repair, symptom-specific recovery and
+accepted linked ticket evidence are established by session 37 above, not by the
+older expired actions. Frankie authorized controlled
 repair testing on 8WV-FRANKIE and a complete investigation, repair, verification
 and case-learning loop. Controlled cases must be labeled; they cannot establish
 recovery of an unrelated historical alert. Frankie explicitly reduced acceptance
@@ -149,6 +233,6 @@ retrievable; focused synthetic tests cover recall, with no second live incident
 or reuse demonstration. Learning means retained case evidence, not model-weight
 retraining. A confirmed hardware limit requires an upgrade and remains unresolved
 until actual recovery; escalation alone does not satisfy the software-repair
-proof. The already-authorized supported tenant-1 shared-driver rollout follows
+proof. The already-authorized supported tenant-1 shared-driver rollout followed
 the single successful repair/recovery/ticket result. Weekly maintenance remains
 off, and broader native agent installation is a separate bounded dependency.
