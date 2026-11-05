@@ -789,6 +789,13 @@ return [
         'request_notify_email' => '',
     ],
 
+    // Dedicated ID caller for the technician invitation grant check. Activation is a separate release.
+    // Use only the dedicated key shared with ID's employee_house_invitations configuration.
+    'employee_invitation_authority' => [
+        'enabled'     => false,
+        'hmac_secret' => '', // 64 lowercase hex; protected config.php only
+    ],
+
     // --- SBE employee attribution: the private ID member-selection reader (joint v2 SBE) ---
     // DEFAULT OFF. While 'enabled' is anything but exactly true, the customer portal's
     // employee_protection_choices and employee_protection_request actions are unavailable; recorded
