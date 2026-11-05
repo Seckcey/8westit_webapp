@@ -47,6 +47,21 @@ Disabling allocation or withdrawing a device does not invalidate an already-boun
 retry, Start, progress or Stop. Those still require their original identity and
 current action authority.
 
+The consolidated diagnostic driver separately adds version 3 staff review
+metadata for update stages. Its long operations use the existing renewable lease
+protocol on Agent 1.26.9 or later, with fresh staff/task/device authority checked
+at Start and progress. They do not require a customer desktop pairing. This is
+distinct from the delivery-v1 selector and its Agent 1.26.24 claim-recovery
+implementation: meeting a minimum version does not prove current runtime
+presence or installed-device acceptance. Existing pending reviews keep their
+original route.
+
+After new staged or renewable staff work is created, a rollback to older server
+code is not a transparent continuation even if it understands delivery-v1. Keep
+compatible review and renewal handlers for outstanding work. A pre-dispatch
+publication rollback is different from recovery after an endpoint may have
+started; retain the original action, progress and unknown-result history.
+
 ## Native attempt lifetime
 
 The new SYSTEM worker uses a separate typed transport only for capability and

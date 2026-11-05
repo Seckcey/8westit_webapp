@@ -73,7 +73,7 @@ no job, native action or execution receipt. Browser confirmation handling also
 prevented the normal Abort action from saving. Those facts are not an execution
 failure or a successful diagnostic result.
 
-[PR #783](https://github.com/Seckcey/8westit_webapp/pull/783) prepares the correction:
+[PR #783](https://github.com/Seckcey/8westit_webapp/pull/783) merged the correction:
 new supported staff sessions use native review whether or not they have a ticket,
 and the explicit Approve and run and Abort buttons use their existing handlers
 without a second browser dialog. Current actor, device, policy and ticket ownership
@@ -82,6 +82,54 @@ bytes, review and decision; publication does not convert or execute them.
 The new regression failed against unchanged source, then the synthetic SYSTEM
 suite passed 349 assertions, including ordinary maintenance, Ask, explicit Deny,
 Stop and changed authority. These fixture results are not device acceptance.
+
+Its merge commit is `d8cfdf31344ad852ed9db8ee0733ff0b086f4413`; final main CI
+passed six jobs and 41 steps. The separate publication was held before invoking
+the publisher when Frankie requested one consolidated workflow. The running
+source remained `8cd4c4358ca5d81e2d9329004e6f0258ab77dcc3` at November 5,
+03:42 UTC. The routing correction is included in the consolidated candidate;
+it is not reported as independently deployed.
+
+## Consolidated workflow preparation
+
+The existing driver now owns the source path for Windows/driver update
+assessment and installation, fresh symptom checks, adaptive diagnosis and repair,
+ticket evidence, staff recommendations and useful case recall. It reuses the
+existing probe, job, native action, receipt and workflow records. Version 3
+review metadata binds the stage, bounded timeout, preceding evidence and selected
+update identities; old version 2 reviews remain readable and unchanged.
+
+The new long-operation path requires Agent 1.26.9 or later and current SYSTEM
+runtime availability. It reuses the native renewable lease protocol rather than
+introducing another executor. The update scan receives a bounded scan interval;
+installation receives up to one hour, with ordinary authenticated progress
+renewing the same action after current authority is rechecked. No customer
+pairing or new native build is required for that server change. Real installed
+execution must still be demonstrated on the approved laptop.
+
+The intermediate source fixture passed 365 queue/native MySQL assertions,
+including long staff execution and useful same-customer recall. These checks
+precede final integration and are not qualification of the complete release.
+The [workflow guide](WESTY_MSP_WORKFLOW.md#one-update-first-investigation)
+describes the intended operator behavior and its actual evidence boundaries.
+
+A November 5, 03:45 UTC read of existing production records found 18 Windows
+workstations. Four of ten Windows 11 devices met the stated native version floor;
+six still ran Agent 1.25.2. Four of eight Windows 10 devices met that floor.
+Version alone is not final eligibility: fresh runtime presence, current authority
+and retained work still matter. These observations sent no endpoint command.
+The six older Windows 11 devices have an agent-upgrade dependency. The normal
+published 1.26.24 package provides an embedded bridge for clients below 1.26.19;
+only newer clients receive modular media. No fleet installation is inferred
+from preparing this dependency list.
+
+The portal's pre-dispatch rollback remains separate from post-use compatibility.
+Once version 3 probes or renewable staff actions exist, older server code cannot
+be called a transparent continuation: it does not understand the new review
+metadata and its staff renewal path expects a customer session. Retain compatible
+source for outstanding work and inspect actual state before recovery. Preserve
+original results and unknown outcomes; disabling intake or changing source is
+not proof that an endpoint action never ran.
 
 ## Evidence still required
 
@@ -95,8 +143,12 @@ Fresh native execution, an applicable repair, symptom-specific recovery and
 accepted linked ticket evidence remain outstanding. Frankie authorized controlled
 repair testing on 8WV-FRANKIE and a complete investigation, repair, verification
 and case-learning loop. Controlled cases must be labeled; they cannot establish
-recovery of an unrelated historical alert. A later similar case must demonstrate
-useful prior-case retrieval and a fresh applicability check. Learning means
-retained case evidence, not model-weight retraining. A confirmed hardware limit
-requires an upgrade and remains unresolved until actual recovery. Client rollout
-still requires a separate explicit decision.
+recovery of an unrelated historical alert. Frankie explicitly reduced acceptance
+to **one live case** on that laptop. Its useful findings must be saved and
+retrievable; focused synthetic tests cover recall, with no second live incident
+or reuse demonstration. Learning means retained case evidence, not model-weight
+retraining. A confirmed hardware limit requires an upgrade and remains unresolved
+until actual recovery; escalation alone does not satisfy the software-repair
+proof. The already-authorized supported tenant-1 shared-driver rollout follows
+the single successful repair/recovery/ticket result. Weekly maintenance remains
+off, and broader native agent installation is a separate bounded dependency.

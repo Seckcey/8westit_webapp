@@ -187,10 +187,24 @@ and its portal and media publication were verified. Classic inspection 11520
 verified Agent 1.26.24 / Companion 0.1.20 installed on agent 4; no running Companion
 process was observed. Native delivery allocation was activated for tenant 1 /
 agent 4 only on November 5 UTC. Session 36 then exposed a freeform routing gap
-before any job was created. PR #783 prepares that route correction and removes
-redundant Approve/Abort dialogs; real native execution and repair remain unproved.
+before any job was created. PR #783 merged that route correction and the removal
+of redundant Approve/Abort dialogs at `d8cfdf31344ad852ed9db8ee0733ff0b086f4413`.
+Its six main CI jobs and 41 steps passed, but its separate publication was held
+before invocation when Frankie directed one consolidated workflow. Production
+still ran `8cd4c4358ca5d81e2d9329004e6f0258ab77dcc3` at the November 5,
+03:42 UTC readback; native execution and repair remained unproved.
 The [native delivery release record](WESTY_NATIVE_DELIVERY_RELEASE.md) separates
 source, installed state, activation and acceptance.
+
+The consolidated implementation uses the existing diagnostic driver, queue,
+native execution and ticket history. On Windows 11, it checks current Windows
+and driver updates first, installs applicable updates by their full identities,
+then checks the original symptom before further diagnosis and repair. Windows 10
+gets a Windows 11 compatibility and upgrade recommendation; an unmeasured
+hardware requirement stays unknown. Staff recommendations and useful prior-case
+findings use existing case and report surfaces. No new CRM, queue or migration is
+part of this design. Final source qualification, publication and the live case
+remain pending; this description is not a production acceptance claim.
 
 The original storage case has an accepted hardware-upgrade outcome and a verified
 `no_device_contact` notice; no email was sent. Its normal status refresh now
@@ -198,10 +212,15 @@ settles the saved finding without submitting another outcome. The
 [portal outcome release record](WESTY_PORTAL_OUTCOMES_RELEASE.md) contains the
 runtime, rollback and signed-in evidence. Execution history, original receipts,
 ticket ownership and explicit Stop choices remain intact. The current acceptance
-target is an agent-4 investigation, repair and symptom-specific recovery, followed
-by useful retained case knowledge and demonstrated reuse on a second similar
-problem. Hardware limits require an upgrade. That full loop and a later
-client-rollout decision remain outstanding.
+target is **one** agent-4 case with applicable updates, an actual repair, fresh
+original-symptom recovery, an accepted linked Safeharbor update, and useful saved
+and retrievable findings. Frankie removed the second-live-case requirement on
+November 5 UTC. Focused synthetic tests cover retrieval; no second incident or
+laptop demonstration is required. Hardware limits correctly produce upgrade
+recommendations, but an escalation alone is not the required software repair.
+The already-authorized supported tenant-1 shared-driver rollout follows that
+single successful case. Weekly maintenance remains off. Broader agent
+installation is a separate dependency, not an implied fleet update.
 The [workflow guide](WESTY_MSP_WORKFLOW.md#controlled-activation) describes
 capability-policy admission; availability does not prove execution or recovery.
 
