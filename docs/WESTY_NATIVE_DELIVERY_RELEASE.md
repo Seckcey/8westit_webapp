@@ -32,6 +32,12 @@ remain off. Existing monitoring stays on. NEXGEN-JOSHK's cleanup Stop remains;
 there is no client-PC test or new test command on that device. The acceptance
 record below distinguishes the operator-approved update from automatic repair.
 
+The final portal outcome update is published at
+`1ec0d75d9e4ea800c0150a98c8def5c6c8116f5d`. It preserves the signed native
+packages above. Existing repair and hardware cases now expose their retained
+evidence to later scoped reasoning; the hardware-options email has separate
+provider-acceptance and mailbox-receipt evidence below.
+
 ## Qualified source and running server floor
 
 Implementation head `f15cf3d12226d4b20d7dc284390eeb4bf72fad9b` was independently
@@ -347,13 +353,92 @@ notice is preserved even when a separate staff email succeeds. Provider
 acceptance means submission to the email provider, not inbox delivery or a
 completed hardware upgrade.
 
-These source and fixture checks precede the combined Milepost publication.
-Safeharbor's compatible receiver must be published first. Live acceptance will
-read the normal staff attempt, the resulting Milepost cache, and existing case
-knowledge without creating another endpoint demonstration. Required release
-checks and the final publication/acceptance receipts are recorded separately.
+The combined Milepost source merged as
+`1ec0d75d9e4ea800c0150a98c8def5c6c8116f5d`, after the consumer merge
+`a160d74ca464a39abf5220258a9a22f2a24a726c`. All six main jobs and 41 steps passed:
+[Milepost CI](https://github.com/Seckcey/8westit_webapp/actions/runs/42003165425)
+and [browser contracts](https://github.com/Seckcey/8westit_webapp/actions/runs/42003165407).
+Safeharbor's compatible receiver and sender correction were published first.
+The unchanged stock publisher ran once on November 5, **09:47:55–09:48:02 UTC**.
+All **495 runtime file hashes**, zero drift and service health passed readback.
+
+Only `lib/westy_hardware.php` and `lib/westy_workflow_learning.php` changed in
+the runtime. Their two prior files, **60,713 bytes**, remain in
+`deploy-state/backups/20261105T094759Z-5786da26ffc4-to-1ec0d75d9e4e`.
+Stock retention removed only the reviewed source-only backup
+`20261104T025642Z-1225cf9aed7a-to-0665f75af42f`; the other nine backup directories
+and the protected November 4 database backup remain. There was no Milepost
+migration, configuration, installer, certificate or endpoint change. Current
+Assistant material and its saved approval stayed unchanged. Supported intake
+stayed enabled; legacy fixes, weekly maintenance and fleet updates stayed off,
+and the original cleanup Stop and execution history remained intact.
+Publication proof: `westy-outcome-publication-verified.json`, SHA-256
+`5fbef2ae6e14ccea41d3de08986842ccdc87aac710e0628ab8ecb595a5d6bcd3`.
+
+At **09:49:18 UTC**, the live retained-knowledge projection returned both existing
+cases in a read-only transaction:
+
+- **Session 37 / ticket 3104:** `recovery_verified`, six completed commands,
+  the saved Running/Automatic Spooler observation, and accepted monitoring
+  recovery. The controlled-case label remains part of the symptom evidence.
+- **Session 33 / ticket 3096:** `hardware_upgrade_required`, the original measured
+  capacity constraint, useful upgrade options, successful source check, accepted
+  ticket handoff and unresolved follow-up. The original notice still says
+  `no_device_contact`. A separate staff observation, cached by the normal tick
+  at **09:49:02 UTC**, records notice 1 / queue 34 / attempt 5 as
+  `provider_accepted`, Graph HTTP 202. Earlier uncertain execution remains
+  inconclusive; hardware installation and symptom recovery remain unverified.
+
+The inspection made zero writes, provider calls, status refreshes, new sessions
+or endpoint actions. Live existing-case retrieval and the qualified synthetic
+later-reasoning-input tests are distinct evidence; no second live case was
+created. Acceptance proof: `westy-outcome-learning-acceptance-verified.json`,
+SHA-256 `fa5b49a8b12fc01ba8d8787d18f24c6cd6d22ec09a63e604f814a1d6e991bdbd`.
 Source recovery preserves saved findings and staff observations; Safeharbor's
 source inverse retains its new notice/attempt tables and held queue rows.
+
+### Verified hardware-options email
+
+The original storage case **3096** has a genuine capacity constraint and remains
+open for the hardware decision and eventual recovery. The saved measurements
+were a 479.3 GB C: drive with 32.2 GB free, 93.29% used, and about 39.7 GB needed
+to reach the 85% threshold. The measured logical temporary-file size was only
+288 MB, under 1% of that gap, and was not a promise of reclaimable space. This
+hardware recommendation and release added no cleanup; prior uncertain execution
+retains its original status. The saved options call for checking compatibility and
+serviceability before selecting a larger SSD, preserving required data through
+a verified backup/migration, and comparing replacement if upgrading is unsuitable.
+
+Safeharbor published its staff fallback with migration 038 at
+`072c9b19551f9405ae0b3c67513a57e575008a1c`. The first four normal attempts failed
+definitively with Graph HTTP 404 because the old default mailbox was unavailable.
+The narrowly scoped sender correction, PR #285, was published at
+`789eaca0bf922c5aa26789a8b4bb47b053afbff7` on November 5, 09:39:55 UTC. It uses
+the already configured Safeharbor support mailbox for this staff path and
+preserves the default sender and legacy intake configuration.
+
+The **fifth normal scheduled attempt** succeeded at **09:40:02 UTC**, with Graph
+HTTP 202. Staff notice 1 and the original queue row 34 recorded
+`provider_accepted` and `sent_at`; the earlier four failures remain unchanged.
+Connected Outlook search independently found the message in Frankie's mailbox
+at **09:40:04 UTC**, from `safeharbor@8westit.com`, with subject
+`[#3096] Hardware upgrade options for staff review` and the matching recommendation
+preview. The message was not marked read. No operator-assisted submission,
+counter reset, replacement queue, guessed client contact or direct cron call
+was used.
+
+The original device notice 1 still records `no_device_contact`; its recommendation
+339038 and no-contact message 339039 remain intact. The separate staff email does
+not create a device-owner contact, change case ownership, install hardware or
+close the original symptom. The recipient is Frankie's recorded active staff
+account. This is one actual automated staff-mail outcome, not evidence that all
+clients or mailbox configurations have been exercised.
+
+Evidence: `hardware-staff-sender-outcome-20261105T094021Z.json`, SHA-256
+`14d78aa2282f21dee62096fa060101f8a64ead0a1101b89e56997bb3767f0663`,
+and `hardware-staff-outlook-receipt.json` in the Safeharbor release evidence.
+The transport receipt proves provider acceptance; the separate Outlook metadata
+and preview prove mailbox receipt, not that Frankie read the email.
 
 ## Selected-device updates and remaining offline installations
 
