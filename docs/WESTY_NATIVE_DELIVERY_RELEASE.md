@@ -298,7 +298,64 @@ SHA-256 `5c19389621395adc11ccb8435db82ff80d74ae19a2a2b8a9c4b43c34aa8fbdc2`.
 The saved-review closeout is `westy-review-context-release-complete.json`, SHA-256
 `2aede1f5766e0742810660b61431fd2cbebe3a6c76bf132323dd12a9fb93c283`.
 
-## Remaining selected-device installation dependency
+## Retained repair and hardware outcomes
+
+Frankie's November 5 clarification requires later troubleshooting to use the
+evidence and outcome of each repair or upgrade suggestion. Learning here is
+retrieval from retained case history; it does not retrain model weights. A later
+eligible investigation receives bounded prior-case knowledge through the existing
+reasoning path, after tenant, customer and current device ownership are checked.
+Reading that knowledge creates no diagnostic session, endpoint job or email.
+
+[PR #789](https://github.com/Seckcey/8westit_webapp/pull/789) adds native assessment
+suggestions and immutable hardware recommendation revisions to the existing
+repair history. Each hardware record carries its measured constraint, saved
+options, source execution, ticket acceptance, notice observations and unresolved
+follow-up. A recommendation does not become an installed upgrade, and command
+success does not become verified symptom recovery. Historical failure and
+uncertainty remain available. Focused qualification covers later reasoning-input
+retrieval, immutable history, wrong-tenant/replaced-device cases, no-job reads
+and conflicting receipt combinations.
+
+[PR #790](https://github.com/Seckcey/8westit_webapp/pull/790) adds the opt-in signed
+`hardware_staff_status` read. Safeharbor's original version 3 device notice stays
+unchanged. An accepted, validated `no_device_contact` finding can obtain a
+separate staff receipt through the existing five-row hardware tick. The cache
+uses `current_status_json.staff_status`, with a check time, check state and the
+last verified observation. It adds no Milepost schema or outbound email path.
+Its focused qualification exercises SQLite, MySQL and the frozen Safeharbor wire
+examples, including the immutable original-notice binding.
+
+The staff receipt identifies the original notice, recommendation, recorded staff
+user, queue row and attempt. It carries no recipient address or message body.
+Queued and retryable failed attempts are checked after 30 seconds; no staff
+record yet is checked after five minutes; unsupported or unavailable reads are
+checked after 15 minutes. Settled terminal evidence needs no further scheduled
+read. A failed current check keeps the earlier observation as history and makes
+the current result unknown. Impossible or mismatched receipt combinations also
+remain unknown in later reasoning.
+
+Safeharbor owns staff selection and sending through its normal outbound cron.
+For a genuine hardware case without a linked device contact, it selects the
+current assigned active tenant owner/admin/technician with a recorded address,
+or the sole eligible tenant owner. Missing or ambiguous recipients produce a
+distinct no-recipient result. The recipient is frozen for the notification;
+changed authority or address suppresses it. Known failed transport attempts may
+retry on the same queue and recipient, up to five attempts. Accepted or uncertain
+attempts are retained without blind resending. The original `no_device_contact`
+notice is preserved even when a separate staff email succeeds. Provider
+acceptance means submission to the email provider, not inbox delivery or a
+completed hardware upgrade.
+
+These source and fixture checks precede the combined Milepost publication.
+Safeharbor's compatible receiver must be published first. Live acceptance will
+read the normal staff attempt, the resulting Milepost cache, and existing case
+knowledge without creating another endpoint demonstration. Required release
+checks and the final publication/acceptance receipts are recorded separately.
+Source recovery preserves saved findings and staff observations; Safeharbor's
+source inverse retains its new notice/attempt tables and held queue rows.
+
+## Selected-device updates and remaining offline installations
 
 Six Windows 11 PCs still reported Agent 1.25.2 in the source-bound existing-record
 snapshot at **07:58:05 UTC on November 5**. This is below the shared native
@@ -307,11 +364,17 @@ active staff/native/desktop session or cleanup Stop. Agents 7 and 12 were online
 5, 6, 13 and 14 were offline. These are time-labeled portal records, not fresh
 endpoint inspections or evidence of successful dispatch.
 
-| Client | Selected agents | Installation status |
+The existing direct release-completion and client-rollout authority was
+reconciled against this bounded packet. Six normal update selections were then
+saved once, with policy revision 1 on each device. At **08:33:55 UTC**:
+
+| Client | Device | Recorded result |
 | --- | --- | --- |
-| RPM | 5, 6, 7 | Not selected or installed by this release |
-| Soft Tissue | 12, 13 | Not selected or installed by this release |
-| Thornton Mortgage Inc | 14 | Not selected or installed by this release |
+| RPM | 7 — RPM-STEPH | Agent 1.26.24 reported; fresh SYSTEM presence; selected target consumed |
+| Soft Tissue | 12 — PTSERVER | Agent 1.26.24 reported; fresh SYSTEM presence; selected target consumed |
+| RPM | 5 — RPM-001; 6 — RALLS-HOME | Offline; target 1.26.24 saved; installation pending |
+| Soft Tissue | 13 — DESKTOP-MR73Q97 | Offline; target 1.26.24 saved; installation pending |
+| Thornton Mortgage Inc | 14 — S16 | Offline; target 1.26.24 saved; installation pending |
 
 The concrete decision packet is `westy-six-windows11-selected-agent-decision.json`,
 SHA-256 `e7597c221ead0b938818b065efeefc1d6f8e3ea8dfbd07c34ca25fa3320bc333`.
@@ -321,7 +384,7 @@ predates modular prefetch 1.26.19, the existing resolver selects the full embedd
 MSI: 127,635,456 bytes, SHA-256
 `804319ea05ebd847b49e405c8d7e61016af40d0fb0c20f6affca496e6b8e7f3b`.
 
-After explicit selected-device authority, the normal path is each computer's
+The normal path used each computer's
 **Device details → Advanced device details → Update to latest (1.26.24)**.
 The current administrator, device ownership, policy revision, holds and package
 pin must be rechecked. A selected offline update remains pending until check-in;
@@ -332,6 +395,24 @@ presence, the already enabled supported intake may process genuine eligible
 alerts under current authority, independent review and Stop/Deny. Installation
 alone does not prove a completed client case. Four older Windows 10 workstations,
 the server and non-Windows devices are outside this six-device decision.
+
+No hidden policy write or repeated uncertain selection was used. The normal
+Chrome confirmation was accepted once per device; server readback verified each
+saved revision and the two reported installations. The read verified all 495
+runtime hashes at `5786da26ffc4e82966875bbaadb388904cdd95da` and the unchanged
+configuration. A separate 08:38:06 UTC controls read confirmed supported intake
+on, legacy fixes off, weekly schedule 6 off, fleet-wide updates false, Josh's
+cleanup Stop at revision 1, and no active staff/native investigation.
+
+Evidence: `westy-selected-agent-authority-reconciliation.json`, SHA-256
+`377b05b12fb2f456e561cb4b16e8f37ab12a7edbcb114ff41ed00252fcc42260`;
+`westy-six-selected-agent-updates-verified.json`, SHA-256
+`c8ee8267343548b24411e9736c03ff444e72bef6f56c0e6dcf1156605a8eac82`;
+and `westy-review-context-post-selected-controls.json`, SHA-256
+`e31cbdcde638de1122909b311aef7945c1684068b2b6a80afbf80a85707d7f70`.
+The installation evidence is normal portal telemetry, not a new endpoint
+inspection or proof of a completed client repair. The four offline outcomes
+remain pending.
 
 ## Historical evidence boundaries
 

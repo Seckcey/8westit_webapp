@@ -239,19 +239,40 @@ live proof, with its operator-approved update preserved. The context correction
 has source/regression proof, not a second live-model or endpoint test.
 
 The original storage case has an accepted hardware-upgrade outcome and a verified
-`no_device_contact` notice; no email was sent. Its normal status refresh now
+`no_device_contact` notice; that original notice sent no email. Its normal status refresh now
 settles the saved finding without submitting another outcome. The
 [portal outcome release record](WESTY_PORTAL_OUTCOMES_RELEASE.md) contains the
 runtime, rollback and signed-in evidence. Execution history, original receipts,
-ticket ownership and explicit Stop choices remain intact. The accepted scope
+ticket ownership and explicit Stop choices remain intact.
+
+**IMPLEMENTED / PUBLICATION PENDING — retained outcomes and staff email status:**
+[PR #789](https://github.com/Seckcey/8westit_webapp/pull/789) extends later case
+recall with retained native upgrade suggestions and each saved hardware finding's
+measurements, options, execution and notice evidence.
+[PR #790](https://github.com/Seckcey/8westit_webapp/pull/790)
+reads Safeharbor's separate signed staff-notice status through the existing
+hardware tick and caches it in the existing finding JSON.
+An unavailable current read retains the previous observation as history; it does
+not present that old result as a new successful check. Safeharbor owns the normal
+staff email dispatch and its separate notice/attempt records. Exact main CI,
+source qualification, receiver-first publication and live cache/recall acceptance
+remain separate gates.
+No Milepost migration, model retraining or new endpoint demonstration is part of
+these changes. See [retained outcome behavior](WESTY_NATIVE_DELIVERY_RELEASE.md#retained-repair-and-hardware-outcomes).
+
+The accepted scope
 was **one** agent-4 case with applicable updates, an actual repair, fresh
 original-symptom recovery, an accepted linked Safeharbor update, and useful saved
 and retrievable findings. Frankie removed the second-live-case requirement on
 November 5 UTC. Focused synthetic tests cover retrieval; no second incident or
-laptop demonstration is required. Hardware limits correctly produce upgrade
-recommendations, but an escalation alone is not the required software repair.
-That case and the already-authorized supported tenant-1 shared-driver activation
-are complete. A 06:52 UTC inventory read found eight of eighteen Windows
+laptop demonstration is required. Frankie's subsequent finish-line clarification
+also accepts a genuine hardware limit with useful upgrade-options email to him
+or the explicitly linked device owner. Each repair outcome and upgrade suggestion
+must remain available to later scoped reasoning with its evidence and unresolved
+follow-up. A saved recommendation alone does not establish that email was sent,
+hardware was installed, or the original symptom recovered.
+The software-repair case and the already-authorized supported tenant-1
+shared-driver activation are complete. A 06:52 UTC inventory read found eight of eighteen Windows
 workstations meeting the native version floor, four with fresh SYSTEM presence;
 current authority, alert eligibility and Stop still apply. Ten workstations need
 a newer native agent, including six Windows 11 devices on 1.25.2. Broader agent
@@ -260,8 +281,13 @@ selected-device decision packet covers agents 5/6/7/12/13/14 at RPM, Soft Tissue
 and Thornton. At 07:58:05 UTC all six still reported 1.25.2, with no update hold,
 selected target or active job; only 7 and 12 were online. The packet binds the
 published signed Agent 1.26.24 / Companion 0.1.20 package to this release and
-case 37. No installation was queued. Successful installation and actual client
-dispatch remain unproved, and offline selection would persist until check-in.
+case 37. That was the pre-selection snapshot. Existing direct release and client
+rollout authority subsequently covered six normal selected updates, each saved
+once. At **08:33:55 UTC**, RPM-STEPH (7) and PTSERVER (12) reported Agent 1.26.24
+and fresh SYSTEM presence. RPM-001 (5), RALLS-HOME (6), DESKTOP-MR73Q97 (13) and
+S16 (14) were offline with durable 1.26.24 targets. Their installations remain
+pending normal check-in. These installation records do not prove an actual client
+repair case; no client diagnostic test, Josh action or fleet-wide toggle was used.
 Weekly maintenance remains off. See the [acceptance record](WESTY_NATIVE_DELIVERY_RELEASE.md#verified-publication-and-single-case-acceptance)
 for evidence and limits.
 The [workflow guide](WESTY_MSP_WORKFLOW.md#controlled-activation) describes
