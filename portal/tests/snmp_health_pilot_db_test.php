@@ -66,7 +66,10 @@ try{
   VALUES(1,100,1000,101,91,'running',NOW(),NOW())");
  snmp_pilot_db_t('running LLDP work closes the activation gate',!snmp_health_pilot_db_preflight($pdo,$spec,$clock,$settings)['ok']);
  $pdo->exec('DELETE FROM network_lldp_runs WHERE tenant_id=1 AND lease_generation=91');
- $pdo->exec("UPDATE agents SET agent_version='1.21.1' WHERE id=101");snmp_pilot_db_t('agent version must be exactly 1.21.0',!snmp_health_pilot_db_preflight($pdo,$spec,$clock,$settings)['ok']);$pdo->exec("UPDATE agents SET agent_version='1.21.0' WHERE id=101");
+ $pdo->exec("UPDATE agents SET agent_version='1.20.99' WHERE id=101");
+ snmp_pilot_db_t('preflight refuses versions below the reviewed collector contract',!snmp_health_pilot_db_preflight($pdo,$spec,$clock,$settings)['ok']);
+ $pdo->exec("UPDATE agents SET agent_version='1.26.24' WHERE id=101");
+ snmp_pilot_db_t('preflight accepts the current signed collector version',snmp_health_pilot_db_preflight($pdo,$spec,$clock,$settings)['ok']);
  $started=snmp_health_pilot_db_start($pdo,$spec,$clock,$settings,$pre['contract_targets']);snmp_pilot_db_t('start transaction enables only two exact profiles and collectors',$started===['profiles_enabled'=>2,'collectors_enabled'=>2]
   &&(int)$pdo->query('SELECT COUNT(*) FROM network_scan_profiles WHERE is_enabled=1')->fetchColumn()===2
   &&(int)$pdo->query('SELECT COUNT(*) FROM network_collectors WHERE is_enabled=1')->fetchColumn()===2);
@@ -180,5 +183,62 @@ try{
   &&(int)$pdo->query('SELECT COUNT(*) FROM network_scan_profiles WHERE is_enabled=1 OR lease_owner_agent_id IS NOT NULL')->fetchColumn()===0
   &&(int)$pdo->query('SELECT COUNT(*) FROM network_collectors WHERE is_enabled=1')->fetchColumn()===0);
  $again=snmp_health_pilot_db_stop($pdo,$spec,true);snmp_pilot_db_t('stop is idempotent without deleting history',$again['runs_cancelled']===0&&$again['interface_runs_cancelled']===0&&$again['lldp_runs_cancelled']===0&&(int)$pdo->query('SELECT COUNT(*) FROM network_poll_runs')->fetchColumn()===5);
+
+ $pdo->exec("UPDATE network_device_addresses SET ip_address='192.168.0.51' WHERE tenant_id=1 AND device_id=1000 AND is_primary=1");
+ $ongoingSpec=array_replace($spec,['duration_hours'=>null]);
+ $ongoingPre=snmp_health_pilot_db_preflight($pdo,$ongoingSpec,$clock,$settings);
+ $driftedContracts=$ongoingPre['contract_targets'];$driftedContracts[0]['credential_id']=11;
+ snmp_pilot_db_t('ongoing activation rolls back on drift from its preflight contract',
+  snmp_pilot_db_throws(static fn()=>snmp_health_pilot_db_start($pdo,$ongoingSpec,$clock,$settings,$driftedContracts,true))
+  &&(int)$pdo->query('SELECT COUNT(*) FROM network_scan_profiles WHERE is_enabled=1')->fetchColumn()===0
+  &&(int)$pdo->query('SELECT COUNT(*) FROM network_collectors WHERE is_enabled=1')->fetchColumn()===0);
+ $activated=snmp_health_pilot_db_start($pdo,$ongoingSpec,$clock,$settings,$ongoingPre['contract_targets'],true);
+ $ongoing=array_replace($state,['kind'=>MP_SNMP_HEALTH_MONITORING_KIND,'duration_hours'=>null,'expires_at'=>null,
+  'started_at'=>$clock->modify('-7 days')->format('Y-m-d\TH:i:s\Z'),'admission_id'=>str_repeat('a',32)]);
+ $retired=array_replace($ongoing,['status'=>'stopping']);
+ $pdo->exec("INSERT INTO tenants(id,status) VALUES(2,'active'); INSERT INTO clients(id,tenant_id) VALUES(22,2)");
+ $otherAgent=$pdo->prepare("INSERT INTO agents(id,tenant_id,client_id,is_archived,os_name,agent_version,last_seen_at,capabilities_json)
+  VALUES(202,2,22,0,'Microsoft Windows 11','1.26.24',?,'[\"snmp_collector\"]')");$otherAgent->execute([$seen]);
+ snmp_pilot_db_t('ongoing admission refuses a foreign tenant and a retired admission',
+  $activated===['profiles_enabled'=>2,'collectors_enabled'=>2]
+  &&snmp_health_claim($pdo,202,$clock,$polling,$ongoing)===['status'=>'no_assignment']
+  &&snmp_health_claim($pdo,101,$clock,$polling,$retired)===['status'=>'disabled']);
+ tenant_bind(1);
+ $bearer=str_repeat('a',64);$reports=[];$targetsPolled=[];$pollsOk=true;
+ foreach([1000=>'192.168.0.51',1001=>'192.168.0.145']as$deviceId=>$ip){
+  $claim=snmp_health_claim($pdo,101,$clock,$polling,$ongoing);$lease=$claim['lease'];
+  $material=snmp_health_materialize_assignment($pdo,101,$bearer,$lease,$polling,$ongoing);
+  $renewed=snmp_health_pilot_renew($pdo,101,$lease['lease_token'],$lease['generation'],$clock,$polling,$ongoing);
+  $report=['kind'=>MP_SNMP_HEALTH_REPORT_KIND,'run_id'=>$material['run_id'],'profile_id'=>$lease['profile_id'],
+   'generation'=>$lease['generation'],'lease_token'=>$lease['lease_token'],'status'=>'completed','targets_attempted'=>1,
+   'targets_reachable'=>1,'is_truncated'=>false,'results'=>[['device_id'=>$deviceId,'ip'=>$ip,'status'=>'reachable',
+   'failure_code'=>'none','sys_uptime_ticks'=>1000,'response_ms'=>10]]];
+  $accepted=snmp_health_ingest_report($pdo,101,$report,$polling,$clock,$ongoing);
+  $replayed=snmp_health_ingest_report($pdo,101,$report,$polling,$clock,$ongoing);
+  $released=snmp_collector_release($pdo,101,$lease['lease_token'],$lease['generation']);
+  $pollsOk=$pollsOk&&$lease['expires_at']===snmp_collector_db_time($clock->modify('+180 seconds'))
+   &&$renewed['status']==='renewed'&&$renewed['expires_at']===$lease['expires_at']
+   &&$accepted===['status'=>'stored','targets'=>1]&&$replayed===['status'=>'already_reported','targets'=>1]
+   &&$released['status']==='released';
+  $targetsPolled=array_merge($targetsPolled,$material['targets']);$reports[]=$report;
+ }
+ snmp_pilot_db_t('ongoing monitor claims, materializes, renews and records both exact targets after the old deadline',
+  $pollsOk&&$targetsPolled===[['device_id'=>1000,'ip'=>'192.168.0.51'],['device_id'=>1001,'ip'=>'192.168.0.145']]
+  &&(int)$pdo->query('SELECT COUNT(*) FROM network_device_metric_samples')->fetchColumn()===6);
+ $nextPoll=$clock->modify('+300 seconds');
+ snmp_pilot_db_t('completed work is skipped until its saved cadence',
+  snmp_health_claim($pdo,101,$clock->modify('+1 second'),$polling,$ongoing)===['status'=>'no_assignment']
+  &&(int)$pdo->query('SELECT COUNT(*) FROM network_device_poll_state WHERE next_poll_at='.$pdo->quote(snmp_collector_db_time($nextPoll)))->fetchColumn()===2);
+ $pdo->prepare('UPDATE agents SET last_seen_at=? WHERE id=101')->execute([snmp_collector_db_time($nextPoll)]);
+ $next=snmp_health_claim($pdo,101,$nextPoll,$polling,$ongoing);$nextLease=$next['lease'];
+ $nextMaterial=snmp_health_materialize_assignment($pdo,101,$bearer,$nextLease,$polling,$ongoing);
+ snmp_pilot_db_t('next cadence uses a new generation and refuses the prior completed report',
+  $nextLease['generation']>$reports[0]['generation']&&$nextMaterial['run_id']!==$reports[0]['run_id']
+  &&snmp_pilot_db_throws(static fn()=>snmp_health_ingest_report($pdo,101,$reports[0],$polling,$nextPoll,$ongoing)));
+ $stopOngoing=snmp_health_pilot_db_stop($pdo,$ongoingSpec,true);
+ snmp_pilot_db_t('scoped Stop cancels new work and preserves both historical samples and generations',
+  $stopOngoing['runs_cancelled']===1&&(int)$pdo->query('SELECT COUNT(*) FROM network_device_metric_samples')->fetchColumn()===6
+  &&(int)$pdo->query("SELECT COUNT(*) FROM network_poll_runs WHERE run_status='completed'")->fetchColumn()===2
+  &&snmp_health_claim($pdo,101,$nextPoll,$polling,$retired)===['status'=>'disabled']);
  $admin->exec("DROP DATABASE IF EXISTS $quoted");$cleanup($root);echo"ALL $passCount CHECKS PASSED; FAIL=$failCount\n";exit($failCount===0?0:1);
 }catch(Throwable$e){fwrite(STDERR,"SNMP pilot DB test failed\n");try{if(isset($admin))$admin->exec("DROP DATABASE IF EXISTS $quoted");}catch(Throwable$ignored){}exit(1);}

@@ -75,6 +75,11 @@ snmp_t('a real stop tombstone closes discovery and v2c even after polling is alr
     $stoppedGates===['discovery'=>false,'polling'=>false,'v2c'=>false]
     &&snmp_foundation_effective_gates(true,false,true,false,true,false)
         ===['discovery'=>true,'polling'=>false,'v2c'=>true]);
+snmp_t('health state blocks discovery even if the polling config bit has drifted off',
+    snmp_foundation_effective_gates(true,false,false,true,false,true,true)
+        ===['discovery'=>false,'polling'=>false,'v2c'=>false]
+    &&snmp_foundation_effective_gates(true,false,false,true,false,true,false)
+        ===['discovery'=>true,'polling'=>false,'v2c'=>false]);
 snmp_t('host ceiling clamps low', snmp_foundation_settings(['max_profile_hosts'=>0])['max_profile_hosts'] === 1);
 snmp_t('host ceiling clamps high', snmp_foundation_settings(['max_profile_hosts'=>99999])['max_profile_hosts'] === 4096);
 snmp_t('collector lease duration clamps to reviewed bounds', snmp_foundation_settings(['collector_lease_sec'=>1])['collector_lease_sec'] === 60

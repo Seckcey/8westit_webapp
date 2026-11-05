@@ -11,7 +11,6 @@ require_once __DIR__ . '/snmp_interfaces.php';
 
 const MP_SNMP_LLDP_REPORT_KIND = 'milepost-snmp-lldp-report-v1';
 const MP_SNMP_LLDP_CAPABILITY = 'snmp_lldp_topology';
-const MP_SNMP_LLDP_AGENT_VERSION = '1.21.0';
 const MP_SNMP_LLDP_MAX_NEIGHBORS = 256;
 const MP_SNMP_LLDP_INTERVAL_SEC = 3600;
 
@@ -62,15 +61,14 @@ function snmp_lldp_runtime_ready(
 ): bool {
     if (!snmp_lldp_enabled($raw) || snmp_polling_master_secret($raw) === null) return false;
     $state = $pilotState ?? snmp_health_pilot_window_load($now, false);
-    if ($state === null || snmp_health_pilot_window_sanitize($state, $now, false) === null) return false;
+    if ($state === null || snmp_health_pilot_window_deadline($state, $now) === null) return false;
     return $pdo === null || snmp_lldp_schema_available($pdo);
 }
 
 function snmp_lldp_agent_supported(array $agent): bool
 {
     return (int)($agent['is_archived'] ?? 1) === 0
-        && mp_agent_platform($agent) === 'windows'
-        && hash_equals(MP_SNMP_LLDP_AGENT_VERSION, trim((string)($agent['agent_version'] ?? '')))
+        && snmp_health_pilot_agent_supported($agent)
         && mp_agent_has_capability($agent, MP_SNMP_LLDP_CAPABILITY);
 }
 

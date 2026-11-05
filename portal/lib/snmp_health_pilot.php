@@ -1,6 +1,6 @@
 <?php
 /**
- * Owner-only safety contract for one bounded SNMPv3 recurring-health pilot.
+ * Owner-only admission contract for exact-device SNMPv3 health polling.
  *
  * This library deliberately contains no credential decryption and never queries encrypted values. The
  * CLI wrapper is the only caller allowed to cross the fixed config/systemd boundaries.
@@ -11,19 +11,29 @@ require_once __DIR__ . '/snmp_polling.php';
 require_once __DIR__ . '/snmp_health_pilot_stop.php';
 
 const MP_SNMP_HEALTH_PILOT_KIND = 'milepost-snmp-health-pilot-v1';
+const MP_SNMP_HEALTH_MONITORING_KIND = 'milepost-snmp-health-monitoring-v1';
 const MP_SNMP_HEALTH_PILOT_CONFIRM = 'START_BOUNDED_SNMPV3_HEALTH_PILOT';
 const MP_SNMP_HEALTH_PILOT_LOCK = 'milepost:snmp-health-pilot';
-const MP_SNMP_HEALTH_PILOT_AGENT_VERSION = '1.21.0';
+const MP_SNMP_HEALTH_COLLECTOR_MIN_VERSION = '1.21.0';
 const MP_SNMP_HEALTH_PILOT_MAX_TARGETS = 16;
 if(!defined('MP_SNMP_HEALTH_PILOT_STATE_PATH'))define('MP_SNMP_HEALTH_PILOT_STATE_PATH',
     '/srv/8west/apps/milepost/snmp-health-pilot-window.json');
 
-/** Exact canary identity; the general health floor is intentionally insufficient for this pilot. */
-function snmp_health_pilot_agent_exact(array$agent):bool
+function snmp_health_pilot_state_exists():bool
 {
-    return mp_agent_platform($agent)==='windows'
-        &&mp_agent_has_capability($agent,MP_SNMP_COLLECTOR_CAPABILITY)
-        &&hash_equals(MP_SNMP_HEALTH_PILOT_AGENT_VERSION,trim((string)($agent['agent_version']??'')));
+    $path=MP_SNMP_HEALTH_PILOT_STATE_PATH;
+    clearstatcache(true,$path);
+    return @lstat($path)!==false;
+}
+
+/** The reviewed Windows 1.x wire contract still requires an advertised collector capability. */
+function snmp_health_pilot_agent_supported(array $agent): bool
+{
+    $version = trim((string)($agent['agent_version'] ?? ''));
+    return mp_agent_platform($agent) === 'windows'
+        && mp_agent_has_capability($agent, MP_SNMP_COLLECTOR_CAPABILITY)
+        && preg_match('/^1\.(?:0|[1-9][0-9]{0,8})\.(?:0|[1-9][0-9]{0,8})$/D', $version) === 1
+        && version_compare($version, MP_SNMP_HEALTH_COLLECTOR_MIN_VERSION, '>=');
 }
 
 /** @return array{profile_id:int,collector_id:int,device_id:int,ip:string}|null */
@@ -283,8 +293,8 @@ function snmp_health_pilot_config_kill_polling(string$source):?string
     return$updated;
 }
 
-/** @return array{ok:bool,discovery_off:bool,polling_expected:bool,v2c_off:bool,interfaces_off:bool,lldp_off:bool,rules_off:bool,key_ready:bool} */
-function snmp_health_pilot_runtime_preflight(array$raw,bool$expectedPolling):array
+/** @return array{ok:bool,discovery_off:bool,polling_expected:bool,v2c_off:bool,interfaces_off:bool,lldp_off:bool,rules_off:bool,alerts_off:bool,key_ready:bool} */
+function snmp_health_pilot_runtime_preflight(array$raw,bool$expectedPolling,bool$ongoing=false):array
 {
     $discovery=($raw['discovery_enabled']??null)===false;
     $polling=($raw['polling_enabled']??null)===$expectedPolling;
@@ -295,9 +305,10 @@ function snmp_health_pilot_runtime_preflight(array$raw,bool$expectedPolling):arr
     $lldp=($raw['lldp_topology_enabled']??false)===false;
     $rules=($raw['rules_enabled']??false)===false;
     $key=snmp_polling_master_secret($raw)!==null;
-    return['ok'=>$discovery&&$polling&&$v2c&&$interfaces&&$lldp&&$rules&&$key,'discovery_off'=>$discovery,
+    $alerts=($raw['alerts_enabled']??false)===false;
+    return['ok'=>$discovery&&$polling&&$v2c&&$interfaces&&$lldp&&$rules&&$key&&(!$ongoing||$alerts),'discovery_off'=>$discovery,
         'polling_expected'=>$polling,'v2c_off'=>$v2c,'interfaces_off'=>$interfaces,
-        'lldp_off'=>$lldp,'rules_off'=>$rules,'key_ready'=>$key];
+        'lldp_off'=>$lldp,'rules_off'=>$rules,'alerts_off'=>$alerts,'key_ready'=>$key];
 }
 
 function snmp_health_pilot_utc(string$value):?DateTimeImmutable
@@ -310,25 +321,39 @@ function snmp_health_pilot_utc(string$value):?DateTimeImmutable
     return$time;
 }
 
-/** @return array<string,mixed>|null exact, secret-free active-window state */
-function snmp_health_pilot_window_sanitize($raw,?DateTimeImmutable$now=null,bool$allowExpired=false):?array
+/** @return array<string,mixed>|null exact, secret-free pilot or ongoing admission */
+function snmp_health_pilot_window_sanitize($raw,?DateTimeImmutable$now=null,bool$allowExpired=false,
+    bool$allowStopping=false):?array
 {
-    if(!is_array($raw)||array_is_list($raw))return null;$keys=array_keys($raw);sort($keys);
-    if($keys!==['agent_id','client_id','duration_hours','expires_at','kind','started_at','status','targets','tenant_id'])return null;
-    if(($raw['kind']??null)!==MP_SNMP_HEALTH_PILOT_KIND||($raw['status']??null)!=='active')return null;
+    if(!is_array($raw)||array_is_list($raw))return null;
+    $kind=$raw['kind']??null;
+    $ongoing=$kind===MP_SNMP_HEALTH_MONITORING_KIND;
+    if(!$ongoing&&$kind!==MP_SNMP_HEALTH_PILOT_KIND)return null;
+    $status=$raw['status']??null;
+    if($status!=='active'&&!($allowStopping&&$ongoing&&$status==='stopping'))return null;
+    $keys=array_keys($raw);sort($keys);
+    $common=['agent_id','client_id','duration_hours','expires_at','kind','started_at','status','targets','tenant_id'];
+    if($keys!==($ongoing?array_merge(['admission_id'],$common):$common))return null;
+    if($ongoing&&($raw['duration_hours']!==null||$raw['expires_at']!==null||!is_string($raw['admission_id'])
+        ||preg_match('/^[a-f0-9]{32}$/D',$raw['admission_id'])!==1))return null;
     $contracts=snmp_health_pilot_contract_targets_sanitize($raw['targets']??null);
     $spec=snmp_health_pilot_spec_sanitize(['tenant_id'=>$raw['tenant_id']??null,'client_id'=>$raw['client_id']??null,
         'agent_id'=>$raw['agent_id']??null,'duration_hours'=>$raw['duration_hours']??null,
-        'targets'=>$contracts===null?null:snmp_health_pilot_contract_targets_identity($contracts)],true);
-    $started=snmp_health_pilot_utc((string)($raw['started_at']??''));$expires=snmp_health_pilot_utc((string)($raw['expires_at']??''));
-    if($spec===null||$contracts===null||$started===null||$expires===null
-        ||$expires->getTimestamp()-$started->getTimestamp()!==$spec['duration_hours']*3600)return null;
+        'targets'=>$contracts===null?null:snmp_health_pilot_contract_targets_identity($contracts)],!$ongoing);
+    $started=is_string($raw['started_at'])?snmp_health_pilot_utc($raw['started_at']):null;
     $clock=snmp_collector_now($now);
-    if($started>$clock||(!$allowExpired&&$expires<=$clock))return null;
-    return['kind'=>MP_SNMP_HEALTH_PILOT_KIND,'status'=>'active','tenant_id'=>$spec['tenant_id'],
+    if($spec===null||$contracts===null||$started===null||$started>$clock)return null;
+    if(!$ongoing){
+        $expires=is_string($raw['expires_at'])?snmp_health_pilot_utc($raw['expires_at']):null;
+        if($expires===null||$expires->getTimestamp()-$started->getTimestamp()!==$spec['duration_hours']*3600
+            ||(!$allowExpired&&$expires<=$clock))return null;
+    }
+    $state=['kind'=>$kind,'status'=>$status,'tenant_id'=>$spec['tenant_id'],
         'client_id'=>$spec['client_id'],'agent_id'=>$spec['agent_id'],'duration_hours'=>$spec['duration_hours'],
-        'started_at'=>$started->format('Y-m-d\TH:i:s\Z'),'expires_at'=>$expires->format('Y-m-d\TH:i:s\Z'),
+        'started_at'=>$raw['started_at'],'expires_at'=>$raw['expires_at'],
         'targets'=>$contracts];
+    if($ongoing)$state['admission_id']=$raw['admission_id'];
+    return $state;
 }
 
 /** True only when the post-read path still names the exact opened file and safety metadata. */
@@ -343,18 +368,19 @@ function snmp_health_pilot_state_file_unchanged($opened,$after):bool
 
 /** Read only the fixed persistent state file, requiring root:eightwest-milepost 0640 under root:eightwest-milepost 0755. */
 function snmp_health_pilot_window_load(?DateTimeImmutable$now=null,bool$allowExpired=false,
-    ?string$operationLockToken=null):?array
+    ?string$operationLockToken=null,bool$allowStopping=false):?array
 {
     $lockOwned=$operationLockToken!==null&&snmp_health_pilot_operation_lock_owned($operationLockToken);
     if(!$lockOwned&&snmp_health_pilot_stop_marker_present())return null;
     $path=MP_SNMP_HEALTH_PILOT_STATE_PATH;$parent=dirname($path);
     if(is_link($parent)||is_link($path)||!function_exists('posix_getgrnam'))return null;
     $group=posix_getgrnam('eightwest-milepost');if(!is_array($group)||!isset($group['gid']))return null;$gid=(int)$group['gid'];
+    clearstatcache(true,$path);
     $dir=@lstat($parent);$before=@lstat($path);
     if(!is_array($dir)||!is_array($before)||(($dir['mode']??0)&0170000)!==0040000
         ||(($before['mode']??0)&0170000)!==0100000||(int)$dir['uid']!==0||(int)$before['uid']!==0
         ||(int)$dir['gid']!==$gid||(int)$before['gid']!==$gid
-        ||(($dir['mode']??0)&0777)!==0755||(($before['mode']??0)&0777)!==0640)return null;
+        ||(($dir['mode']??0)&07777)!==0755||(($before['mode']??0)&07777)!==0640||(int)$before['nlink']!==1)return null;
     $handle=@fopen($path,'rb');if($handle===false)return null;
     try{
         $opened=fstat($handle);if(!snmp_health_pilot_state_file_unchanged($before,$opened)
@@ -366,7 +392,7 @@ function snmp_health_pilot_window_load(?DateTimeImmutable$now=null,bool$allowExp
         if(!$lockStillOwned&&snmp_health_pilot_stop_marker_present())return null;
     }finally{fclose($handle);}
     try{$decoded=json_decode($json,true,32,JSON_THROW_ON_ERROR);}catch(Throwable$e){return null;}
-    return snmp_health_pilot_window_sanitize($decoded,$now,$allowExpired);
+    return snmp_health_pilot_window_sanitize($decoded,$now,$allowExpired,$allowStopping&&$lockStillOwned);
 }
 
 function snmp_health_pilot_window_allows(array$state,int$tenantId,int$clientId,int$agentId,int$profileId,
@@ -409,7 +435,26 @@ function snmp_health_pilot_window_targets(array$state,int$tenantId,int$clientId,
 function snmp_health_pilot_window_deadline(array$state,?DateTimeImmutable$now=null):?DateTimeImmutable
 {
     $safe=snmp_health_pilot_window_sanitize($state,$now,false);
-    return$safe===null?null:snmp_health_pilot_utc($safe['expires_at']);
+    return $safe!==null&&$safe['kind']===MP_SNMP_HEALTH_PILOT_KIND
+        ?snmp_health_pilot_utc($safe['expires_at']):null;
+}
+
+/** Ongoing admission still limits each operation to the caller's short lease or envelope expiry. */
+function snmp_health_poll_expiry(array $state, DateTimeImmutable $expiry, DateTimeImmutable $now): ?DateTimeImmutable
+{
+    $safe=snmp_health_pilot_window_sanitize($state,$now);
+    if($safe===null||$expiry<=$now)return null;
+    if($safe['kind']===MP_SNMP_HEALTH_MONITORING_KIND)return $expiry;
+    $deadline=snmp_health_pilot_utc($safe['expires_at']);
+    return $deadline<$expiry?$deadline:$expiry;
+}
+
+/** Recheck the protected admission after taking DB locks and before publishing work or a result. */
+function snmp_health_poll_admission_current(array $expected, ?array $pilotState, ?DateTimeImmutable $now=null): bool
+{
+    $clock=snmp_collector_now($now);
+    $current=$pilotState===null?snmp_health_pilot_window_load($clock):snmp_health_pilot_window_sanitize($pilotState,$clock);
+    return $current!==null&&$current===snmp_health_pilot_window_sanitize($expected,$clock);
 }
 
 /**
@@ -553,8 +598,8 @@ function snmp_health_pilot_db_preflight(PDO$pdo,array$spec,?DateTimeImmutable$no
 {
     $safe=snmp_health_pilot_spec_sanitize($spec,false);if($safe===null)throw new InvalidArgumentException('invalid pilot spec');
     $clock=snmp_collector_now($now);$settings=snmp_foundation_settings($rawSettings);
-    $checks=['tenant_active'=>false,'client_match'=>false,'agent_match'=>false,'agent_exact_version'=>false,
-        'agent_fresh_capable'=>false,'all_profiles_off'=>false,'all_collectors_off'=>false,'all_leases_clear'=>false,
+    $checks=['tenant_active'=>false,'client_match'=>false,'agent_match'=>false,'agent_supported'=>false,
+        'agent_fresh'=>false,'all_profiles_off'=>false,'all_collectors_off'=>false,'all_leases_clear'=>false,
         'no_credential_tests'=>false,'no_discovery_work'=>false,'no_health_work'=>false,
         'no_interface_work'=>false,'no_lldp_work'=>false,'exact_targets'=>false];
     $tenant=tenant_prepare($pdo,'SELECT t.status,c.id AS client_id FROM tenants t JOIN clients c ON c.tenant_id=t.id WHERE t.id=? AND c.tenant_id=? AND c.id=?',$safe['tenant_id']);
@@ -564,10 +609,9 @@ function snmp_health_pilot_db_preflight(PDO$pdo,array$spec,?DateTimeImmutable$no
     $agentSt=$pdo->prepare('SELECT id,tenant_id,client_id,site_id,is_archived,os_name,agent_version,last_seen_at,capabilities_json FROM agents WHERE id=? AND tenant_id=? AND client_id=?');
     $agentSt->execute([$safe['agent_id'],$safe['tenant_id'],$safe['client_id']]);$agent=$agentSt->fetch();
     $checks['agent_match']=is_array($agent)&&(int)$agent['is_archived']===0&&mp_agent_platform($agent)==='windows';
-    $checks['agent_exact_version']=is_array($agent)&&hash_equals(MP_SNMP_HEALTH_PILOT_AGENT_VERSION,(string)$agent['agent_version']);
+    $checks['agent_supported']=is_array($agent)&&snmp_health_pilot_agent_supported($agent);
     $freshAfter=$clock->modify('-'.$settings['collector_stale_after_sec'].' seconds')->format('Y-m-d H:i:s');
-    $checks['agent_fresh_capable']=is_array($agent)&&(string)($agent['last_seen_at']??'')>=$freshAfter
-        &&mp_agent_has_capability($agent,MP_SNMP_COLLECTOR_CAPABILITY);
+    $checks['agent_fresh']=is_array($agent)&&(string)($agent['last_seen_at']??'')>=$freshAfter;
 
     $checks['all_profiles_off']=snmp_health_pilot_global_quiet($pdo,'profiles');
     $checks['all_collectors_off']=snmp_health_pilot_global_quiet($pdo,'collectors');
@@ -632,9 +676,10 @@ function snmp_health_pilot_db_preflight(PDO$pdo,array$spec,?DateTimeImmutable$no
 
 /** Enable exactly the selected disabled profile/collector pairs in one transaction. */
 function snmp_health_pilot_db_start(PDO$pdo,array$spec,?DateTimeImmutable$now,?array$rawSettings,
-    array$expectedContracts):array
+    array$expectedContracts,bool$ongoing=false):array
 {
-    $safe=snmp_health_pilot_spec_sanitize($spec,true);if($safe===null)throw new InvalidArgumentException('invalid pilot spec');
+    $safe=snmp_health_pilot_spec_sanitize($spec,!$ongoing);
+    if($safe===null||($ongoing&&$safe['duration_hours']!==null))throw new InvalidArgumentException('invalid pilot spec');
     $expected=snmp_health_pilot_contract_targets_sanitize($expectedContracts);
     if($expected===null)throw new InvalidArgumentException('invalid pilot contract');
     if($pdo->inTransaction())throw new RuntimeException('pilot transaction already active');

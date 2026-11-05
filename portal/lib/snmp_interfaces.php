@@ -10,7 +10,6 @@ require_once __DIR__.'/snmp_health_assignment.php';
 
 const MP_SNMP_INTERFACE_REPORT_KIND = 'milepost-snmp-interface-report-v2';
 const MP_SNMP_INTERFACE_CAPABILITY = 'snmp_interface_polling';
-const MP_SNMP_INTERFACE_AGENT_VERSION = '1.21.0';
 const MP_SNMP_INTERFACE_MAX_INTERFACES = 256;
 const MP_SNMP_INTERFACE_INTERVAL_SEC = 900;
 const MP_SNMP_INTERFACE_RATE_MAX_INTERVAL_SEC = 1800;
@@ -57,16 +56,15 @@ function snmp_interface_runtime_ready(
 ): bool {
     if(!snmp_interfaces_enabled($raw)||snmp_polling_master_secret($raw)===null)return false;
     $state=$pilotState??snmp_health_pilot_window_load($now,false);
-    if($state===null||snmp_health_pilot_window_sanitize($state,$now,false)===null)return false;
+    if($state===null||snmp_health_pilot_window_deadline($state,$now)===null)return false;
     return $pdo===null
         ||(snmp_interface_schema_available($pdo)&&snmp_interface_history_schema_available($pdo));
 }
 
-/** The combined collector build must satisfy the exact pilot identity and dedicated capability. */
+/** The combined collector must support the health contract and advertise the dedicated capability. */
 function snmp_interface_agent_supported(array $agent): bool
 {
-    return snmp_health_pilot_agent_exact($agent)
-        &&hash_equals(MP_SNMP_INTERFACE_AGENT_VERSION,trim((string)($agent['agent_version']??'')))
+    return snmp_health_pilot_agent_supported($agent)
         &&mp_agent_has_capability($agent,MP_SNMP_INTERFACE_CAPABILITY);
 }
 

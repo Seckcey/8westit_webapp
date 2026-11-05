@@ -79,10 +79,12 @@ snmp_if_t('assignment target is exactly one saved private-address device',
     &&snmp_interface_target_sanitize(['device_id'=>11,'ip'=>'192.168.0.51','oid'=>'1.3.6'])===null);
 $agent=['is_archived'=>0,'os_name'=>'Microsoft Windows 11','agent_version'=>'1.21.0',
     'last_seen_at'=>'2026-08-14 12:00:00','capabilities_json'=>'["snmp_collector","snmp_interface_polling"]'];
-snmp_if_t('only the exact combined pilot build with dedicated capability is supported',
+snmp_if_t('current Windows collector needs the base and dedicated interface capabilities',
     snmp_interface_agent_supported($agent)
-    &&!snmp_interface_agent_supported(array_replace($agent,['agent_version'=>'1.21.1']))
-    &&!snmp_interface_agent_supported(array_replace($agent,['capabilities_json'=>'["snmp_collector"]'])));
+    &&snmp_interface_agent_supported(array_replace($agent,['agent_version'=>'1.26.24']))
+    &&!snmp_interface_agent_supported(array_replace($agent,['agent_version'=>'2.0.0']))
+    &&!snmp_interface_agent_supported(array_replace($agent,['capabilities_json'=>'["snmp_collector"]']))
+    &&!snmp_interface_agent_supported(array_replace($agent,['capabilities_json'=>'["snmp_interface_polling"]'])));
 
 snmp_if_t('Counter64 input is a canonical unsigned decimal string only',
     snmp_interface_uint64('0')==='0'&&snmp_interface_uint64(MP_SNMP_UINT64_MAX)===MP_SNMP_UINT64_MAX

@@ -204,7 +204,7 @@ test('health polling is exact-device, fixed-OID, bounded, and independently gate
   assert.match(health, /snmp_health_pilot_window_contract/);
   assert.match(health, /snmp_health_pilot_runtime_contract_matches/);
   assert.match(health, /snmp_health_next_delay_seconds\(\$contract\['polling_interval_sec'\]/);
-  assert.match(health, /snmp_health_pilot_agent_exact/);
+  assert.match(health, /snmp_health_pilot_agent_supported/);
   assert.match(health, /device_status<>'retired'/);
   assert.match(health, /already_reported/);
 });
@@ -271,10 +271,11 @@ test('bounded health pilot has a persistent hard deadline plus verified cleanup'
   assert.match(healthPilot, /snmp_health_pilot_window_load/);
   assert.match(helper, /snmp_health_pilot_stop_marker_present\(\)/);
   assert.match(helper, /snmp_foundation_effective_gates\([\s\S]*\$stopRequested,\$windowReady/);
-  assert.match(helper, /if\(!\$stopRequested&&\$polling\)[\s\S]*snmp_health_pilot_window_load\(\)/);
+  assert.match(helper, /if\(!\$stopRequested&&\(\$discovery\|\|\$polling\)\)[\s\S]*snmp_health_pilot_window_load\(\)/);
   assert.match(healthAssignment, /snmp_health_pilot_window_contract/);
   assert.match(healthAssignment, /snmp_health_pilot_window_targets/);
-  assert.match(healthAssignment, /snmp_health_pilot_window_deadline/);
+  assert.match(healthAssignment, /snmp_health_poll_expiry/);
+  assert.match(healthPilot, /return \$deadline<\$expiry\?\$deadline:\$expiry/);
   assert.match(healthPilot, /credential_id/);
   assert.match(healthPilot, /security_level/);
   assert.match(healthPilot, /polling_interval_sec/);
@@ -292,7 +293,8 @@ test('bounded health pilot has a persistent hard deadline plus verified cleanup'
 
 test('pilot controller is exact-scope, gate-first, compensating and secret-free', () => {
   assert.match(healthPilotCli, /START_BOUNDED_SNMPV3_HEALTH_PILOT/);
-  assert.match(healthPilotCli, /\['audit','start','stop'\]/);
+  assert.match(healthPilotCli, /START_ONGOING_SNMPV3_HEALTH_MONITORING/);
+  assert.match(healthPilotCli, /\['audit','start','audit-monitoring','start-monitoring','stop'\]/);
   assert.match(healthPilotCli, /snmp_health_pilot_config_kill_polling/);
   assert.match(healthPilotCli, /Emergency stop is gate-first/);
   assert.ok(healthPilotCli.indexOf("if($parsed['mode']==='stop')") < healthPilotCli.lastIndexOf('snmp_health_pilot_schema_check()'));
@@ -301,7 +303,7 @@ test('pilot controller is exact-scope, gate-first, compensating and secret-free'
   assert.ok(healthPilotCli.indexOf('snmp_health_pilot_timer_arm($spec)')
     < healthPilotCli.indexOf('snmp_health_pilot_db_start($pdo'));
   assert.ok(healthPilotCli.indexOf('snmp_health_pilot_db_start($pdo')
-    < healthPilotCli.indexOf('snmp_health_pilot_config_write(false,true,$operationToken)'));
+    < healthPilotCli.indexOf('snmp_health_pilot_config_write(false,true,$operationToken,false,$lockedConfigSnapshot)'));
   const stopFlow = healthPilotCli.slice(healthPilotCli.indexOf("if($parsed['mode']==='stop')"),
     healthPilotCli.indexOf("$operationToken=snmp_health_pilot_operation_lock_acquire(0)"));
   assert.ok(stopFlow.indexOf('snmp_health_pilot_stop_marker_create()')

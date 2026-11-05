@@ -12,9 +12,9 @@ require_once __DIR__ . '/bootstrap.php';
 
 /** @return array{discovery:bool,polling:bool,v2c:bool} */
 function snmp_foundation_effective_gates(bool$discovery,bool$polling,bool$v2c,
-    bool$runtimeConfig,bool$stopRequested=false,bool$windowReady=true):array
+    bool$runtimeConfig,bool$stopRequested=false,bool$windowReady=true,bool$statePresent=false):array
 {
-    if($runtimeConfig&&($stopRequested||($polling&&($discovery||$v2c||!$windowReady))))
+    if($runtimeConfig&&($stopRequested||($discovery&&$statePresent)||($polling&&($discovery||$v2c||!$windowReady))))
         return['discovery'=>false,'polling'=>false,'v2c'=>false];
     return['discovery'=>$discovery,'polling'=>$polling,'v2c'=>$v2c];
 }
@@ -42,17 +42,22 @@ function snmp_foundation_settings(?array $raw = null): array
     /* A fixed stop tombstone closes every real SNMP path, even after polling has been killed. The
        bounded pilot deadline is also authoritative whenever real polling is requested. Explicit
        arrays stay hermetic for migration and contract tests. */
-    $stopRequested=false;$windowReady=true;
+    $stopRequested=false;$windowReady=true;$statePresent=false;
     if($fromConfig){
         require_once __DIR__.'/snmp_health_pilot_stop.php';
         $stopRequested=snmp_health_pilot_stop_marker_present();
-        if(!$stopRequested&&$polling){
+        if(!$stopRequested&&($discovery||$polling)){
             require_once __DIR__.'/snmp_health_pilot.php';
-            $windowReady=snmp_health_pilot_window_load()!==null;
+            $statePresent=snmp_health_pilot_state_exists();
+            if($polling){
+                $window=snmp_health_pilot_window_load();
+                $windowReady=$window!==null&&($window['kind']!==MP_SNMP_HEALTH_MONITORING_KIND
+                    ||snmp_health_pilot_runtime_preflight($raw,true,true)['ok']);
+            }
         }
     }
     $gates=snmp_foundation_effective_gates(
-        $discovery,$polling,$v2c,$fromConfig,$stopRequested,$windowReady
+        $discovery,$polling,$v2c,$fromConfig,$stopRequested,$windowReady,$statePresent
     );
     $discovery=$gates['discovery'];$polling=$gates['polling'];$v2c=$gates['v2c'];
     return [

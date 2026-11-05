@@ -224,8 +224,8 @@ function snmp_health_ingest_report(
         }
         $clock=snmp_collector_now($now);$at=snmp_collector_db_time($clock);
         $agent=snmp_collector_agent_context($pdo,$authenticatedAgentId,true);
-        if(!function_exists('snmp_health_pilot_agent_exact'))require_once __DIR__.'/snmp_health_pilot.php';
-        if(!snmp_health_pilot_agent_exact($agent))throw new RuntimeException('unsupported health collector');
+        if(!function_exists('snmp_health_pilot_agent_supported'))require_once __DIR__.'/snmp_health_pilot.php';
+        if(!snmp_health_pilot_agent_supported($agent))throw new RuntimeException('unsupported health collector');
         $tenantId=(int)$agent['tenant_id'];$clientId=(int)$agent['client_id'];
         if($tenantId!==$boundTenantId)throw new TenantLifecycleInvalid('health report tenant lineage changed');
         $profileId=$report['profile_id'];$runId=$report['run_id'];$generation=$report['generation'];
@@ -366,6 +366,7 @@ function snmp_health_ingest_report(
                 WHERE tenant_id=? AND profile_id=? AND agent_id=? AND id=?',$tenantId);
             $collector->execute([$at,$tenantId,$profileId,$authenticatedAgentId,$contract['collector_id']]);
         }
+        if(!snmp_health_poll_admission_current($window,$pilotState,$now))throw new RuntimeException('health admission changed');
         if(!$pdo->commit())throw new RuntimeException('SNMP health report commit failed');
         return['status'=>'stored','targets'=>$report['targets_attempted']];
     }catch(Throwable$e){if($pdo->inTransaction())$pdo->rollBack();throw$e;}
