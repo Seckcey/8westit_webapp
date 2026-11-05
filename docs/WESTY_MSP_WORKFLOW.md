@@ -10,7 +10,7 @@ Historical status on 2026-09-07: implemented in [Milepost PR 466](https://github
 
 From **Needs attention**, choose **Troubleshoot with Westy** on an alert. Milepost keeps the alert and computer together, shows the problem, and explains any setup blocker. **Ask Westy to troubleshoot this alert** starts one persistent session per alert. Opening a link does not start a command.
 
-Westy first obtains a Safeharbor ticket receipt. The ticket visibly belongs to Westy, with a human takeover action. In Milepost, each proposed command shows its exact content, purpose and result. On the current Windows v2 terminal path, independent review can authorize ordinary diagnostics and necessary bounded SYSTEM maintenance under the sponsor's current `auto`/`yolo` permission and enabled capabilities. Dangerous or disruptive operations still require exact approval; Ask first continues to ask. An upgraded device without fresh v2 SYSTEM presence cannot fall back to generic execution. Older devices retain the exact-byte reviewed storage, memory, services and processes checks. See [the general runtime](WESTY_GENERAL_RUNTIME.md) for the current execution and review contract.
+Westy first obtains a Safeharbor ticket receipt. The ticket visibly belongs to Westy, with a human takeover action. In Milepost, each proposed command shows its exact content, purpose and result. On the current Windows v2 terminal path, independent review can authorize ordinary diagnostics and necessary bounded SYSTEM maintenance under the sponsor's current `auto`/`yolo` permission and enabled capabilities. Material effects outside the authorized task still require exact approval; Ask first continues to ask. An upgraded device without fresh v2 SYSTEM presence cannot fall back to generic execution. Older devices retain the exact-byte reviewed storage, memory, services and processes checks. See [the general runtime](WESTY_GENERAL_RUNTIME.md) for the current execution and review contract.
 
 **Ask Westy about this computer** starts a staff session without inventing an
 alert, ticket or queue. New sessions on supported Windows agents use the same
@@ -142,17 +142,47 @@ Financial progress also needs independent operational activation: Safeharbor's `
 
 With all three capability-policy tables installed, a missing tenant policy row means revision zero with all eleven supported capabilities allowed. Explicit restrictions and Stop remain effective. Automatic intake requires current signed AI readiness, an active administrator or technician with `auto`/`yolo` permission, supported Windows alerts, current identity admission, heartbeat and connectivity. It scans at most 50 candidates and queues at most 20 per tick through the existing durable queue; it never replays stopped, deferred or uncertain work. A cleared busy/offline condition may append fresh work for an untouched automatic deferral under the [queue continuation rules](WESTY_ALERT_QUEUE.md#behavior). The legacy `auto_start` tenant/customer/device/rule lists apply only when policy storage is absent. That fallback still requires exact nonempty scope and permits at most two starts per policy. Both paths retain current sponsor, tenant and assistant authority; capability availability alone does not authorize a generated command. The bounded existing-session pass visits at most five eligible workflows; exhausted handoffs require operator reconciliation. The [queue runbook](WESTY_ALERT_QUEUE.md) describes the narrow CLI retirement of an exhausted, authoritatively absent first claim with no command or queue history.
 
-The current November 5 repair release requires one complete case on
-8WV-FRANKIE: actual repair, fresh original-symptom recovery, the accepted linked
-Safeharbor update, and useful saved/retrievable findings. An explicitly labeled
-controlled Spooler case may be used after update preparation and current checks
-of print work and dependencies. It cannot establish recovery of an unrelated
-historical alert. There is no second live case or client-PC test requirement.
-After that proof, the already-authorized supported tenant-1 rollout uses the
-shared driver and existing intake controls; duplicate legacy repair dispatch
-and weekly schedule 6 stay off. Native agent upgrades beyond the approved laptop
-remain a separately bounded installation decision. Version, current runtime
-presence and actual eligibility must be reported separately from inventory.
+The November 5 repair release passed its one required live case on 8WV-FRANKIE.
+Controlled session 37 installed four applicable Windows/driver updates, verified
+a clear update scan, repaired the stopped Spooler and independently verified its
+Running state. Normal monitoring resolved original alert 3232; Safeharbor ticket
+3104 accepted the resolution. Its report and useful saved follow-up survived a
+reload. This labeled demonstration does not establish recovery of unrelated
+historical alerts or end-to-end printing. No second live case or client-PC test
+was required or performed.
+
+The driver-update batch needed one operator approval because its saved review
+identified possible display/audio/network interruption. The lead supplied that
+approval under the owner's existing authorization. The other five probes,
+including the service repair, ran automatically. Automatic intake does not
+guarantee unattended driver installation when the current review requires an
+operator; ordinary reviewed updates can use the existing automatic path.
+
+The corrected linked-alert review receives the standing Windows/driver
+update-first authorization and the validated server stage alongside the exact
+command and observations. Possible display, audio or connectivity interruption
+stays visible; the driver category or an interactive user alone does not mean
+authorization is missing. The reviewer still evaluates concrete effects outside
+the task. This scope does not itself authorize a reboot, OS migration, untrusted
+software or overriding active-work restrictions. A standalone staff request
+keeps its own limits, including inspection-only requests; alert/device prose
+cannot expand authority. The scope joins the Assistant material fingerprint,
+so publication requires normal review of the changed current revision.
+
+Supported tenant-1 intake then resumed through **Resume alert investigation**,
+with saved revision 9633 and the existing capability policy unchanged. Duplicate
+legacy repair dispatch and weekly schedule 6 remain off. Current device and
+staff authority, runtime presence, explicit Stop and per-action review still
+apply. Native agent upgrades beyond the approved laptop remain a separately
+bounded installation decision. Version, current runtime presence and actual
+eligibility must be reported separately from inventory. See the
+[release acceptance record](WESTY_NATIVE_DELIVERY_RELEASE.md#verified-publication-and-single-case-acceptance).
+
+A transient tenant-queue conflict can pause the troubleshooting page's live
+view. Refresh that same saved session to resume the view; inspect its retained
+job state before acting. Do not create another case or repeat a submitted action
+to recover a stale page. This was exercised during the controlled case; all
+six jobs completed once and the background workflow retained its results.
 
 The earlier repair-to-billing acceptance plan additionally covered Ask/deny,
 takeover, approved-time invoice preparation, posting and an authorized invoice

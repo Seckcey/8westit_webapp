@@ -166,13 +166,14 @@ role is preserved. This route creates no device action, ticket, invoice or provi
 claims current protection from historical receipts. This is private read-only acceptance, not paid
 Central readiness.
 
-### Westy automatic alerts — portal outcomes verified; internal device acceptance pending
+### Westy automatic alerts — controlled repair verified; supported intake active
 
-The ordinary minute scheduler is operational. Automatic alert intake and all
-tenant-1 event fixes are deliberately off for the owner's internal-only test
-window. Weekly maintenance and fleet updates remain off; existing monitoring
-schedules remain enabled. Device tests are limited to 8WV-FRANKIE. The owner's
-cleanup Stop on NEXGEN-JOSHK remains in force; it does not stop Windows or normal
+The ordinary minute scheduler is operational. After the single owner-laptop case
+passed, supported tenant-1 automatic alert intake resumed through its normal
+control on November 5, 2026 UTC; saved revision 9633 has `stopped=false`.
+Duplicate legacy event fixes, weekly maintenance and fleet updates remain off;
+existing monitoring schedules remain enabled. Device tests were limited to
+8WV-FRANKIE. The owner's cleanup Stop on NEXGEN-JOSHK remains in force; it does not stop Windows or normal
 monitoring.
 
 Saved diagnostics now distinguish automatic authorization from actual execution.
@@ -190,9 +191,12 @@ agent 4 only on November 5 UTC. Session 36 then exposed a freeform routing gap
 before any job was created. PR #783 merged that route correction and the removal
 of redundant Approve/Abort dialogs at `d8cfdf31344ad852ed9db8ee0733ff0b086f4413`.
 Its six main CI jobs and 41 steps passed, but its separate publication was held
-before invocation when Frankie directed one consolidated workflow. Production
-still ran `8cd4c4358ca5d81e2d9329004e6f0258ab77dcc3` at the November 5,
-03:42 UTC readback; native execution and repair remained unproved.
+before invocation when Frankie directed one consolidated workflow. The combined
+release, including PRs #783–#786, was published once at
+`4ea0b77074edfda3deb173eb2ecb3f93089d325a` on November 5 at 06:29 UTC.
+All 495 deployed runtime hashes, the unchanged publisher's drift check, protected
+rollback and exact retention outcome were verified. Native execution and repair
+were subsequently proved by the single case below.
 The [native delivery release record](WESTY_NATIVE_DELIVERY_RELEASE.md) separates
 source, installed state, activation and acceptance.
 
@@ -203,24 +207,50 @@ then checks the original symptom before further diagnosis and repair. Windows 10
 gets a Windows 11 compatibility and upgrade recommendation; an unmeasured
 hardware requirement stays unknown. Staff recommendations and useful prior-case
 findings use existing case and report surfaces. No new CRM, queue or migration is
-part of this design. Final source qualification, publication and the live case
-remain pending; this description is not a production acceptance claim.
+part of this design. Required exact-candidate PR/main CI passed, including the
+quiet Windows Update and prerequisite-recovery regressions.
+
+**VERIFIED — controlled owner-laptop acceptance:** session 37 on 8WV-FRANKIE
+completed six native SYSTEM jobs (11524–11529). One Defender and three driver
+updates installed successfully; the independent update scan found none remaining
+and no restart pending. Westy then started the deliberately stopped Spooler and
+separately verified it Running with Automatic startup preserved. Original alert
+3232 recovered through normal monitoring at 06:52:25 UTC. Safeharbor ticket 3104
+accepted `resolved` version 8 at 06:52:56 UTC, and its signed-in page displayed
+Recovery verified. The saved report and useful follow-up survived a page reload.
+This proves the controlled service case, not an unsolicited client incident,
+end-to-end printing, USER-context control or universal device coverage.
+The update batch required one operator approval for potentially disruptive
+driver changes; the other five steps ran automatically. This exposed a missing
+authorization context: the reviewer received generic maintenance scope instead
+of the approved Windows/driver update-first scope. [PR #787](https://github.com/Seckcey/8westit_webapp/pull/787)
+corrects that input and includes the validated server stage without changing
+independent review decisions. Its focused regression failed against the old
+source; the corrected SYSTEM suite passed 506 assertions. Standalone limits,
+Stop, Deny and concrete effects outside the authorized scope remain effective.
+The correction still needs publication and current Assistant material review;
+case 37 remains the sole live proof, with its operator-approved update preserved.
 
 The original storage case has an accepted hardware-upgrade outcome and a verified
 `no_device_contact` notice; no email was sent. Its normal status refresh now
 settles the saved finding without submitting another outcome. The
 [portal outcome release record](WESTY_PORTAL_OUTCOMES_RELEASE.md) contains the
 runtime, rollback and signed-in evidence. Execution history, original receipts,
-ticket ownership and explicit Stop choices remain intact. The current acceptance
-target is **one** agent-4 case with applicable updates, an actual repair, fresh
+ticket ownership and explicit Stop choices remain intact. The accepted scope
+was **one** agent-4 case with applicable updates, an actual repair, fresh
 original-symptom recovery, an accepted linked Safeharbor update, and useful saved
 and retrievable findings. Frankie removed the second-live-case requirement on
 November 5 UTC. Focused synthetic tests cover retrieval; no second incident or
 laptop demonstration is required. Hardware limits correctly produce upgrade
 recommendations, but an escalation alone is not the required software repair.
-The already-authorized supported tenant-1 shared-driver rollout follows that
-single successful case. Weekly maintenance remains off. Broader agent
-installation is a separate dependency, not an implied fleet update.
+That case and the already-authorized supported tenant-1 shared-driver activation
+are complete. A 06:52 UTC inventory read found eight of eighteen Windows
+workstations meeting the native version floor, four with fresh SYSTEM presence;
+current authority, alert eligibility and Stop still apply. Ten workstations need
+a newer native agent, including six Windows 11 devices on 1.25.2. Broader agent
+installation is a separate dependency, not an implied fleet update. Weekly
+maintenance remains off. See the [acceptance record](WESTY_NATIVE_DELIVERY_RELEASE.md#verified-publication-and-single-case-acceptance)
+for evidence and limits.
 The [workflow guide](WESTY_MSP_WORKFLOW.md#controlled-activation) describes
 capability-policy admission; availability does not prove execution or recovery.
 
