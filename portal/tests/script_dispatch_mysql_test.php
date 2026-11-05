@@ -1,0 +1,204 @@
+<?php
+/** Run the actual scheduled-script cron against a disposable InnoDB schema. No agent runs jobs. */
+declare(strict_types=1);
+
+$host = getenv('MILEPOST_TEST_DB_HOST');
+$base = (string)getenv('MILEPOST_TEST_DB_NAME');
+if (PHP_SAPI !== 'cli' || !$host || !preg_match('/^milepost_[a-z0-9_]*test[a-z0-9_]*$/D', $base)
+    || getenv('MILEPOST_TEST_DB_ALLOW_DROP') !== 'YES') exit(2);
+
+$suffix = bin2hex(random_bytes(6));
+$schema = $base . '_schedule_' . $suffix;
+$root = sys_get_temp_dir() . '/mp-schedule-' . $suffix;
+$config = [
+    'db' => ['host' => $host, 'port' => (int)(getenv('MILEPOST_TEST_DB_PORT') ?: 3306), 'name' => $schema,
+        'user' => getenv('MILEPOST_TEST_DB_USER'), 'pass' => getenv('MILEPOST_TEST_DB_PASS') ?: '', 'charset' => 'utf8mb4'],
+    'tenancy' => ['mode' => 'pool'],
+    'automation' => ['scheduled_enabled' => true],
+];
+$admin = new PDO('mysql:host=' . $host . ';port=' . $config['db']['port'], $config['db']['user'], $config['db']['pass'],
+    [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+$admin->exec("CREATE DATABASE `$schema` CHARACTER SET utf8mb4");
+register_shutdown_function(static fn() => $admin->exec("DROP DATABASE `$schema`"));
+if (!mkdir($root, 0700)) throw new RuntimeException('Fixture root creation failed');
+register_shutdown_function(static function () use ($root): void {
+    foreach (['lib', 'cron', 'config'] as $dir) {
+        $path = $root . '/' . $dir;
+        if (!is_dir($path)) continue;
+        foreach (glob($path . '/*.php') as $file) unlink($file);
+        rmdir($path);
+    }
+    rmdir($root);
+});
+foreach (['lib', 'cron', 'config'] as $dir) {
+    if (!mkdir($root . '/' . $dir, 0700)) throw new RuntimeException('Fixture directory creation failed');
+}
+foreach (glob(__DIR__ . '/../lib/*.php') as $file) {
+    if (!copy($file, $root . '/lib/' . basename($file))) throw new RuntimeException('Fixture library copy failed');
+}
+if (!copy(__DIR__ . '/../cron/script_dispatch.php', $root . '/cron/script_dispatch.php')
+    || file_put_contents($root . '/config/config.php', '<?php return ' . var_export($config, true) . ';') === false) {
+    throw new RuntimeException('Dispatcher fixture setup failed');
+}
+
+require $root . '/lib/automation_approval.php';
+$pdo = db();
+foreach ([
+    'tenants (id INT PRIMARY KEY, status VARCHAR(20))',
+    'clients (id INT PRIMARY KEY, tenant_id INT, suite_customer_id CHAR(36))',
+    'agents (id INT PRIMARY KEY, tenant_id INT, client_id INT, group_id INT, agent_uid VARCHAR(80),
+        os_name VARCHAR(100), capabilities_json TEXT, agent_version VARCHAR(20), is_archived INT DEFAULT 0)',
+    "jobs (id INT PRIMARY KEY AUTO_INCREMENT, agent_id INT, created_by INT NULL, job_type VARCHAR(40),
+        payload TEXT, status VARCHAR(20) DEFAULT 'queued')",
+    'scripts (id INT PRIMARY KEY AUTO_INCREMENT, tenant_id INT NULL, language VARCHAR(20), platform VARCHAR(20) NULL,
+        body TEXT, catalog_key VARCHAR(64) NULL, run_count INT DEFAULT 0)',
+    "script_schedules (id INT PRIMARY KEY AUTO_INCREMENT, tenant_id INT, script_id INT, name VARCHAR(80),
+        scope_type VARCHAR(10), scope_id INT NULL, is_enabled INT, recurrence VARCHAR(10), at_time TIME,
+        dow INT, last_run_at DATETIME DEFAULT '2001-01-01 00:00:00')",
+    'automation_approval_decisions (id INT PRIMARY KEY AUTO_INCREMENT, tenant_id INT, subject_type VARCHAR(20),
+        subject_id INT, fingerprint CHAR(64), decision VARCHAR(20), KEY (tenant_id, subject_type, subject_id))',
+    'script_dispatch_links (job_id INT PRIMARY KEY, schedule_id INT, script_id INT, agent_id INT)',
+    'westy_device_cleanup_stops (tenant_id INT, agent_id INT, client_id INT, customer_id CHAR(36),
+        agent_identity_sha256 CHAR(64), stopped INT, revision INT, PRIMARY KEY (tenant_id, agent_id))',
+] as $definition) {
+    $pdo->exec('CREATE TABLE ' . $definition . ' ENGINE=InnoDB');
+}
+
+$pdo->exec("INSERT INTO tenants VALUES (1, 'active'), (2, 'active')");
+$customer = '11111111-1111-4111-8111-111111111111';
+$pdo->prepare('INSERT INTO clients VALUES (1, 1, ?), (2, 2, ?)')->execute([$customer, $customer]);
+$windows = '["powershell_jobs"]';
+$agent = $pdo->prepare('INSERT INTO agents VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
+foreach ([
+    [1, 1, 1, 80, 'device-1', 'Windows 11', $windows, '1.26.24', 0],
+    [2, 1, 1, 80, 'device-2', 'Windows Server 2022', $windows, '1.26.24', 0],
+    [3, 1, 1, 81, 'device-3', 'Ubuntu Linux', '["native_jobs_linux","powershell_jobs"]', '0.2.4', 0],
+    [4, 1, 1, 81, 'device-4', 'macOS', '["native_jobs_macos","powershell_jobs"]', '0.6.0', 0],
+    [5, 1, 1, 81, 'device-5', 'Windows 11', '[]', '1.26.24', 0],
+    [6, 1, 1, 81, 'device-6', '', $windows, '1.26.24', 0],
+    [7, 1, 1, 81, 'device-7', 'Windows 11', $windows, '1.26.24', 0],
+    [8, 1, 1, 81, 'device-8', 'Windows 11', $windows, '1.26.24', 1],
+    [9, 2, 2, 80, 'device-9', 'Windows 11', $windows, '1.26.24', 0],
+] as $row) $agent->execute($row);
+$pdo->prepare('INSERT INTO westy_device_cleanup_stops VALUES (1, 2, 1, ?, ?, 1, 1), (1, 7, 1, ?, ?, 1, 1)')
+    ->execute([$customer, hash('sha256', 'device-2'), $customer, hash('sha256', 'former-device-7')]);
+$pdo->exec("INSERT INTO jobs (agent_id, job_type, payload) VALUES (3, 'powershell', 'historical job')");
+$history = $pdo->query('SELECT * FROM jobs WHERE id=1')->fetch();
+
+$schedule = static function (string $language, ?string $platform, string $body, string $scope = 'global', ?int $target = null) use ($pdo): int {
+    $pdo->exec('UPDATE script_schedules SET is_enabled=0');
+    $pdo->prepare('INSERT INTO scripts (language, platform, body) VALUES (?,?,?)')->execute([$language, $platform, $body]);
+    $scriptId = (int)$pdo->lastInsertId();
+    $pdo->prepare("INSERT INTO script_schedules (tenant_id, script_id, name, scope_type, scope_id, is_enabled, recurrence, at_time, dow)
+        VALUES (1, ?, 'Synthetic weekly', ?, ?, 1, 'weekly', '00:00:00', ?)")->execute([$scriptId, $scope, $target, (int)gmdate('w')]);
+    $id = (int)$pdo->lastInsertId();
+    $script = $pdo->query('SELECT * FROM scripts WHERE id=' . $scriptId)->fetch();
+    $row = $pdo->query('SELECT * FROM script_schedules WHERE id=' . $id)->fetch();
+    $fp = automation_approval_script_fingerprint($script);
+    $pdo->prepare("INSERT INTO automation_approval_decisions (tenant_id, subject_type, subject_id, fingerprint, decision)
+        VALUES (1, 'script', ?, ?, 'approved'), (1, 'schedule', ?, ?, 'approved')")
+        ->execute([$scriptId, $fp, $id, automation_approval_schedule_fingerprint($row, $fp)]);
+    return $id;
+};
+
+$dispatch = static function (string $expected) use ($root): void {
+    $proc = proc_open([PHP_BINARY, $root . '/cron/script_dispatch.php'], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+    if (!is_resource($proc)) throw new RuntimeException('Could not start the test dispatcher');
+    $out = trim(stream_get_contents($pipes[1]));
+    $err = stream_get_contents($pipes[2]);
+    fclose($pipes[1]);
+    fclose($pipes[2]);
+    $rc = proc_close($proc);
+    if ($rc !== 0 || $err !== '' || !str_ends_with($out, '] done. ' . $expected)) {
+        throw new RuntimeException("Expected dispatcher $expected, got exit $rc / $out / $err");
+    }
+};
+
+$jobsFor = static fn(int $id): array => $pdo->query('SELECT j.agent_id, j.job_type, j.payload, j.status, j.created_by
+    FROM jobs j JOIN script_dispatch_links l ON j.id=l.job_id WHERE l.schedule_id=' . $id . ' ORDER BY j.agent_id')->fetchAll();
+$progress = static fn(int $id): array => $pdo->query('SELECT sc.last_run_at, s.run_count
+    FROM script_schedules sc JOIN scripts s ON s.id=sc.script_id WHERE sc.id=' . $id)->fetch();
+$state = static fn(int $id): array => [$progress($id), $pdo->query('SELECT * FROM jobs ORDER BY id')->fetchAll(),
+    $pdo->query('SELECT * FROM script_dispatch_links ORDER BY job_id')->fetchAll()];
+$checks = 0;
+$check = static function (bool $ok, string $label) use (&$checks): void {
+    if (!$ok) throw new RuntimeException($label);
+    ++$checks;
+};
+$cleanup = array_column(mp_builtin_script_catalog(), 'body', 'key')['maint_clear_temp'];
+
+$mixed = $schedule('powershell', null, $cleanup);
+$dispatch('fired=1');
+$job = static fn(int $id, string $language, string $body): array => [
+    'agent_id' => $id, 'job_type' => $language, 'payload' => $body, 'status' => 'queued', 'created_by' => null,
+];
+$check($jobsFor($mixed) === [$job(1, 'powershell', $cleanup), $job(7, 'powershell', $cleanup)],
+    'Global dispatch queues the exact approved script only for current eligible tenant devices');
+$check($progress($mixed)['last_run_at'] >= gmdate('Y-m-d 00:00:00') && $progress($mixed)['run_count'] === 2,
+    'The schedule claims the run and increments the count once per queued job');
+$before = $state($mixed);
+$dispatch('nothing due');
+$check($state($mixed) === $before, 'A second tick does not queue duplicate jobs');
+
+$cmd = $schedule('cmd', 'cmd', 'echo scheduled', 'device', 2);
+$dispatch('fired=1');
+$check($jobsFor($cmd) === [$job(2, 'cmd', 'echo scheduled')], 'A cleanup Stop allows an unrelated CMD schedule');
+
+foreach ([[$cleanup, 2], ['Write-Output hello', 3], ['Write-Output hello', 9]] as [$body, $target]) {
+    $empty = $schedule('powershell', 'powershell', $body, 'device', $target);
+    $before = $state($empty);
+    $dispatch('skipped=1');
+    $check($state($empty) === $before, 'A stopped, incompatible or foreign sole target leaves the schedule due');
+}
+foreach ([['bash', 'bash', 'echo scheduled'], ['powershell', 'terraform', 'Write-Output hello']] as [$language, $platform, $body]) {
+    $invalid = $schedule($language, $platform, $body);
+    $before = $state($invalid);
+    $dispatch('malformed=1');
+    $check($state($invalid) === $before, 'An approved library-only language or platform cannot claim a schedule');
+}
+
+// A fixture trigger deterministically changes Stop after selection and after the first insert.
+// The marker is intentionally nontransactional so it proves where a rolled-back run reached.
+$pdo->exec('CREATE TABLE test_dispatch_trace (agent_id INT) ENGINE=MyISAM');
+$pdo->exec('UPDATE westy_device_cleanup_stops SET stopped=0 WHERE agent_id=2');
+$race = $schedule('powershell', 'powershell', $cleanup, 'group', 80);
+$pdo->exec('CREATE TRIGGER test_dispatch_stop AFTER INSERT ON jobs FOR EACH ROW BEGIN
+    IF NEW.agent_id=1 THEN
+        UPDATE westy_device_cleanup_stops SET stopped=1, revision=revision+1 WHERE tenant_id=1 AND agent_id=2;
+        INSERT INTO test_dispatch_trace SELECT agent_id FROM westy_device_cleanup_stops WHERE agent_id=2 AND stopped=1;
+    END IF;
+END');
+$before = $state($race);
+$dispatch('internal_error=1');
+$check($pdo->query('SELECT agent_id FROM test_dispatch_trace')->fetchAll(PDO::FETCH_COLUMN) === [2],
+    'The test Stop became applicable after the first insert');
+$check($state($race) === $before, 'A Stop discovered at enqueue rolls back the entire batch');
+$pdo->exec('DROP TRIGGER test_dispatch_stop');
+$pdo->exec('TRUNCATE test_dispatch_trace');
+$pdo->exec("CREATE TRIGGER test_dispatch_error BEFORE INSERT ON jobs FOR EACH ROW BEGIN
+    INSERT INTO test_dispatch_trace VALUES (NEW.agent_id);
+    IF NEW.agent_id=2 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Synthetic second job refusal'; END IF;
+END");
+$dispatch('internal_error=1');
+$check($pdo->query('SELECT agent_id FROM test_dispatch_trace ORDER BY agent_id')->fetchAll(PDO::FETCH_COLUMN) === [1, 2],
+    'An unexpected insert failure occurs after one successful insert');
+$check($state($race) === $before, 'An unexpected insert failure rolls back the claim, jobs, attribution and counters');
+$pdo->exec('DROP TRIGGER test_dispatch_error');
+$pdo->exec("CREATE TRIGGER test_dispatch_link BEFORE INSERT ON script_dispatch_links FOR EACH ROW BEGIN
+    IF NEW.agent_id=2 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Synthetic attribution refusal'; END IF;
+END");
+$dispatch('internal_error=1');
+$check($state($race) === $before, 'An attribution write failure also rolls back the claim and the full batch');
+$pdo->exec('DROP TRIGGER test_dispatch_link');
+$dispatch('fired=1');
+$check($jobsFor($race) === [$job(1, 'powershell', $cleanup), $job(2, 'powershell', $cleanup)]
+    && $progress($race)['run_count'] === 2, 'The next tick can dispatch the full eligible batch after recovery');
+$check($pdo->query('SELECT * FROM jobs WHERE id=1')->fetch() === $history, 'The historical job stays intact');
+
+$pdo->exec('DROP TABLE script_dispatch_links');
+$legacy = $schedule('cmd', 'cmd', 'echo legacy', 'device', 1);
+$dispatch('fired=1');
+$check($pdo->query("SELECT COUNT(*) FROM jobs WHERE agent_id=1 AND job_type='cmd' AND payload='echo legacy'")->fetchColumn() === 1
+    && $progress($legacy)['run_count'] === 1, 'An older schema without the advisory attribution table still dispatches');
+
+echo "PASS $checks scheduled-script MySQL checks\n";
