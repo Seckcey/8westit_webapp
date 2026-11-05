@@ -100,6 +100,76 @@ snmp_pilot_t('only one exact direct returned network block is accepted',
  &&snmp_health_pilot_config_transition($rootExpression,false,true)===null
  &&snmp_health_pilot_config_transition($rootConditional,false,true)===null
  &&snmp_health_pilot_config_kill_polling(str_replace("'polling_enabled'=>false","'polling_enabled'=>true",$rootConditional))===null);
+
+$composed=<<<'PHP'
+<?php
+$defaults=['from_default'=>['keep'=>true],'network_snmp'=>['discovery_enabled'=>false,'polling_enabled'=>false,'allow_v2c'=>false]];
+return ['root_override'=>['keep'=>true]] + array_replace(
+    array_replace_recursive($defaults, require __DIR__.'/dynamic-config.php',
+        ['network_snmp'=>['discovery_enabled'=>false,'polling_enabled' => false,'allow_v2c'=>false]]),
+    array('keep_overlay'=>['nested'=>123]),
+    ['endpoint_terminal_delivery'=>['enrollment_scopes'=>[['tenant_id'=>1]]]],
+);
+PHP;
+$composed=str_replace("\r\n","\n",$composed);
+file_put_contents($tmp.'/dynamic-config.php',<<<'PHP'
+<?php
+$GLOBALS['snmp_fixture_require_count']=($GLOBALS['snmp_fixture_require_count']??0)+1;
+return ['dynamic'=>['kept'=>true],'root_override'=>['keep'=>false],
+    'network_snmp'=>['collector_lease_sec'=>180,'credential_master_key_b64'=>'synthetic-config-fixture']];
+PHP);
+$composedOn=snmp_health_pilot_config_transition($composed,false,true);
+snmp_pilot_t('composed config edits exactly one literal and preserves its dynamic source unevaluated',
+ is_string($composedOn)&&$composedOn===str_replace("'polling_enabled' => false","'polling_enabled' => true",$composed)
+ &&snmp_health_pilot_config_transition($composedOn,true,false)===$composed
+ &&snmp_health_pilot_config_kill_polling($composedOn)===$composed
+ &&!isset($GLOBALS['snmp_fixture_require_count']));
+$unadapted=str_replace(",\n        ['network_snmp'=>['discovery_enabled'=>false,'polling_enabled' => false,'allow_v2c'=>false]]",'',$composed);
+file_put_contents($tmp.'/composed-unadapted.php',$unadapted);
+file_put_contents($tmp.'/composed-before.php',$composed);
+file_put_contents($tmp.'/composed-after.php',$composedOn??'<?php return [];');
+$unadaptedConfig=require $tmp.'/composed-unadapted.php';
+$composedBefore=require $tmp.'/composed-before.php';
+$composedAfter=require $tmp.'/composed-after.php';
+$expectedComposed=$composedBefore;$expectedComposed['network_snmp']['polling_enabled']=true;
+snmp_pilot_t('the dark overlay keeps the full typed config identical and activation only changes polling',
+ $unadaptedConfig===$composedBefore&&$composedAfter===$expectedComposed
+ &&$composedBefore['network_snmp']['polling_enabled']===false
+ &&$composedBefore['dynamic']===['kept'=>true]&&$composedBefore['root_override']===['keep'=>true]
+ &&$composedBefore['network_snmp']['credential_master_key_b64']==='synthetic-config-fixture'
+ &&$composedBefore['endpoint_terminal_delivery']===['enrollment_scopes'=>[['tenant_id'=>1]]]
+ &&$GLOBALS['snmp_fixture_require_count']===3);
+
+$late='[\'network_snmp\'=>[\'discovery_enabled\'=>false,\'polling_enabled\'=>false,\'allow_v2c\'=>false]]';
+$withLater=str_replace("['endpoint_terminal_delivery'=>['enrollment_scopes'=>[['tenant_id'=>1]]]]",$late,$composed);
+$withLeft=str_replace("['root_override'=>['keep'=>true]]",$late,$composed);
+snmp_pilot_t('a higher-precedence outer or leading SNMP member prevents editing the inner overlay',
+ snmp_health_pilot_config_transition($withLater,false,true)===null
+ &&snmp_health_pilot_config_transition($withLeft,false,true)===null
+ &&snmp_health_pilot_config_kill_polling($withLater)===null
+ &&snmp_health_pilot_config_kill_polling($withLeft)===null);
+
+$unsafeComposed=[
+ str_replace(' + array_replace(',' + array_merge(',$composed),
+ str_replace(' + array_replace(',' + array_replace_recursive(',$composed),
+ str_replace("['endpoint_terminal_delivery'=>['enrollment_scopes'=>[['tenant_id'=>1]]]]",'$dynamicOverride',$composed),
+ str_replace("['endpoint_terminal_delivery'=>['enrollment_scopes'=>[['tenant_id'=>1]]]]","...['arbitrary_override']",$composed),
+ str_replace("['endpoint_terminal_delivery'=>['enrollment_scopes'=>[['tenant_id'=>1]]]]","[('network_'.'snmp')=>[]]",$composed),
+ str_replace("['network_snmp'=>['discovery_enabled'","['network_snmp'=>[],'network_snmp'=>['discovery_enabled'",$composed),
+ str_replace("['network_snmp'=>['discovery_enabled'","['unrelated'=>false,'network_snmp'=>['discovery_enabled'",$composed),
+ str_replace("'polling_enabled' => false","'polling_enabled' => false || true",$composed),
+ str_replace(",'allow_v2c'=>false]]",']]',$composed),
+ str_replace(",'allow_v2c'=>false]]",",'allow_v2c'=>false,'rules_enabled'=>false]]",$composed),
+ str_replace("\n);","\n) + ['later'=>[]];",$composed),
+ str_replace('<?php','<?php namespace Fixture;', $composed),
+ str_replace('<?php','<?php use function Fixture\array_replace;', $composed),
+ $unadapted,
+];
+snmp_pilot_t('composed config rejects dynamic or ambiguous effective gates, aliases and expression tails',
+ array_reduce($unsafeComposed,static fn(bool $ok,string $fixture):bool=>$ok
+    &&snmp_health_pilot_config_transition($fixture,false,true)===null
+    &&snmp_health_pilot_config_kill_polling($fixture)===null,true));
+
 $interpolatedBracketSpoof=<<<'PHP'
 <?php
 $name='fixture';

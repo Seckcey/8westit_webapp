@@ -87,8 +87,9 @@ $pdo->prepare('INSERT INTO westy_device_cleanup_stops VALUES (1, 2, 1, ?, ?, 1, 
 $historyId = tenant_scope(1, static fn(): int => mp_job_insert($pdo, 1, null, 'powershell', 'historical job'));
 $history = $pdo->query('SELECT * FROM jobs WHERE id=' . $historyId)->fetch();
 
-$schedule = static function (string $language, ?string $platform, string $body, string $scope = 'global', ?int $target = null) use ($pdo): int {
-    $pdo->exec('UPDATE script_schedules SET is_enabled=0');
+$schedule = static function (string $language, ?string $platform, string $body, string $scope = 'global', ?int $target = null,
+    bool $keepEnabled = false) use ($pdo): int {
+    if (!$keepEnabled) $pdo->exec('UPDATE script_schedules SET is_enabled=0');
     $pdo->prepare('INSERT INTO scripts (language, platform, body) VALUES (?,?,?)')->execute([$language, $platform, $body]);
     $scriptId = (int)$pdo->lastInsertId();
     $pdo->prepare("INSERT INTO script_schedules (tenant_id, script_id, name, scope_type, scope_id, is_enabled, recurrence, at_time, dow)
@@ -197,10 +198,101 @@ $check($jobsFor($race) === [$job(1, 'powershell', $cleanup), $job(2, 'powershell
     && $progress($race)['run_count'] === 2, 'The next tick can dispatch the full eligible batch after recovery');
 $check($pdo->query('SELECT * FROM jobs WHERE id=' . $historyId)->fetch() === $history, 'The historical job stays intact');
 
-$pdo->exec('DROP TABLE script_dispatch_links');
+$pdo->exec('RENAME TABLE script_dispatch_links TO test_archived_dispatch_links');
 $legacy = $schedule('cmd', 'cmd', 'echo legacy', 'device', 1);
 $dispatch('fired=1');
 $check($pdo->query("SELECT COUNT(*) FROM jobs WHERE agent_id=1 AND job_type='cmd' AND payload='echo legacy'")->fetchColumn() === 1
     && $progress($legacy)['run_count'] === 1, 'An older schema without the advisory attribution table still dispatches');
+$pdo->exec('RENAME TABLE test_archived_dispatch_links TO script_dispatch_links');
+
+// Install the execution tables after the pre-migration cases. Seed old jobs through the normal mint
+// before coordination exists, then retain their original status, timestamps and payloads.
+$seed = [];
+foreach (range(10, 20) as $id) {
+    $agent->execute([$id, 1, 1, $id < 19 ? 90 : 92, 'device-' . $id, 'Windows 11', $windows, '1.26.24', 0]);
+    if ($id <= 17) {
+        $seed[$id] = tenant_scope(1, static fn(): int => mp_job_insert($pdo, $id, null, 'powershell', 'Synthetic historical job'));
+    }
+}
+$pdo->exec('ALTER TABLE jobs ADD picked_at DATETIME NULL, ADD exit_code INT NULL');
+$pdo->prepare("UPDATE jobs SET status='running',picked_at='2001-01-01 00:00:00' WHERE id=?")->execute([$seed[11]]);
+$pdo->prepare("UPDATE jobs SET status='expired',picked_at='2001-01-01 00:00:00' WHERE id=?")->execute([$seed[12]]);
+$pdo->prepare("UPDATE jobs SET status='running',picked_at=UTC_TIMESTAMP() WHERE id=?")->execute([$seed[17]]);
+foreach ([
+    'repair_executions (generation BIGINT PRIMARY KEY AUTO_INCREMENT, tenant_id INT, agent_id INT, client_id INT,
+        customer_id CHAR(36), job_id INT UNIQUE, owner_token CHAR(64), owner_kind VARCHAR(24), subject_id INT,
+        session_id INT, script_sha256 CHAR(64), approval_fingerprint CHAR(64), expires_at DATETIME,
+        delivered_at DATETIME NULL, refused_at DATETIME NULL)',
+    'endpoint_shell_presence (tenant_id INT)',
+    'endpoint_shell_actions (tenant_id INT, agent_id INT, state VARCHAR(20), mode VARCHAR(20), expires_at DATETIME)',
+    'endpoint_shell_preferences (tenant_id INT, client_id INT, subject VARCHAR(40), tool_restrictions_json TEXT)',
+    'maintenance_windows (id INT PRIMARY KEY, tenant_id INT, is_enabled INT)',
+    'westy_alert_queues (id INT PRIMARY KEY, tenant_id INT, active_tenant INT)',
+    'westy_alert_queue_items (id INT PRIMARY KEY, tenant_id INT, agent_id INT, session_id INT)',
+    'westy_queue_approvals (id INT PRIMARY KEY)',
+] as $definition) {
+    $pdo->exec('CREATE TABLE ' . $definition . ' ENGINE=InnoDB');
+}
+$config['repair_execution'] = ['enabled' => true];
+$GLOBALS['CONFIG'] = $config;
+if (file_put_contents($root . '/config/config.php', '<?php return ' . var_export($config, true) . ';') === false) {
+    throw new RuntimeException('Could not enable the disposable coordination fixture');
+}
+$pdo->prepare("INSERT INTO repair_executions (tenant_id,agent_id,job_id,owner_kind,expires_at,delivered_at) VALUES
+    (1,12,?,'westy','2001-01-01 00:05:00','2001-01-01 00:00:00'),
+    (1,13,?,'operator',UTC_TIMESTAMP() + INTERVAL 1 HOUR,NULL),
+    (2,14,?,'operator',UTC_TIMESTAMP() + INTERVAL 1 HOUR,NULL)")->execute([$seed[12], $seed[13], $seed[14]]);
+$pdo->exec("INSERT INTO endpoint_shell_actions VALUES
+    (1,10,'unknown','script','2001-01-01 00:00:00'),
+    (1,15,'running','script',UTC_TIMESTAMP() + INTERVAL 1 HOUR),
+    (2,16,'claimed','script',UTC_TIMESTAMP() + INTERVAL 1 HOUR),
+    (1,20,'running','script','2001-01-01 00:00:00')");
+$pdo->prepare("INSERT INTO endpoint_shell_preferences VALUES (1,1,'synthetic-person',?)")
+    ->execute(['{"execution_guard":"deny"}']);
+$retained = static fn(): array => [
+    $pdo->query('SELECT * FROM jobs WHERE id IN (' . implode(',', $seed) . ') ORDER BY id')->fetchAll(),
+    $pdo->query('SELECT * FROM repair_executions WHERE job_id IN (' . implode(',', $seed) . ') ORDER BY job_id')->fetchAll(),
+    $pdo->query('SELECT * FROM endpoint_shell_actions ORDER BY agent_id')->fetchAll(),
+    $pdo->query('SELECT * FROM endpoint_shell_preferences')->fetchAll(),
+];
+$old = $retained();
+$single = $schedule('powershell', 'powershell', 'Write-Output first', 'device', 10);
+$batch = $schedule('powershell', 'powershell', 'Write-Output group', 'group', 90, true);
+$busy = $schedule('powershell', 'powershell', 'Write-Output busy', 'device', 13, true);
+$busyBefore = $progress($busy);
+$dispatch('fired=2, skipped=1');
+$check($jobsFor($single) === [$job(10, 'powershell', 'Write-Output first')],
+    'An unknown historical native action does not block a newly approved schedule');
+$check($jobsFor($batch) === [$job(11, 'powershell', 'Write-Output group'), $job(12, 'powershell', 'Write-Output group'),
+    $job(18, 'powershell', 'Write-Output group')],
+    'A batch admits historical-only and idle devices while honoring current same-tenant and foreign owners and a recent legacy pickup');
+$check($progress($busy) === $busyBefore && $jobsFor($busy) === [], 'A solely busy schedule stays due');
+$check($pdo->query("SELECT agent_id FROM repair_executions WHERE owner_kind='schedule' ORDER BY agent_id")
+    ->fetchAll(PDO::FETCH_COLUMN) === [10, 11, 12, 18], 'Two due schedules share the device fence and produce only one current owner per device');
+$check($retained() === $old, 'Scheduled default Allow preserves historical rows and explicit personal Deny');
+
+$lateOwner = $schedule('cmd', 'cmd', 'echo late owner', 'group', 92);
+$pdo->exec('TRUNCATE test_dispatch_trace');
+$pdo->exec("CREATE TRIGGER test_dispatch_late_owner AFTER INSERT ON jobs FOR EACH ROW BEGIN
+    IF NEW.agent_id=19 THEN
+        UPDATE endpoint_shell_actions SET expires_at=UTC_TIMESTAMP() + INTERVAL 1 HOUR WHERE agent_id=20;
+        INSERT INTO test_dispatch_trace VALUES (NEW.agent_id);
+    END IF;
+END");
+$before = $state($lateOwner);
+$receiptCount = $pdo->query('SELECT COUNT(*) FROM repair_executions')->fetchColumn();
+$dispatch('internal_error=1');
+$check($pdo->query('SELECT agent_id FROM test_dispatch_trace')->fetchAll(PDO::FETCH_COLUMN) === [19]
+    && $state($lateOwner) === $before && $retained() === $old
+    && $pdo->query('SELECT COUNT(*) FROM repair_executions')->fetchColumn() === $receiptCount,
+    'A new owner at mint rolls back the claim, prior job, execution receipt, attribution and counters');
+$pdo->exec('DROP TRIGGER test_dispatch_late_owner');
+$pdo->exec('INSERT INTO westy_alert_queues VALUES (1,1,1)');
+$dispatch('skipped=1');
+$check($state($lateOwner) === $before, 'A staff-selected queue takes precedence without claiming the schedule');
+$pdo->exec('DELETE FROM westy_alert_queues WHERE id=1');
+$dispatch('fired=1');
+$check($jobsFor($lateOwner) === [$job(19, 'cmd', 'echo late owner'), $job(20, 'cmd', 'echo late owner')],
+    'A later ordinary tick can dispatch when there is no current owner or staff queue');
 
 echo "PASS $checks scheduled-script MySQL checks\n";

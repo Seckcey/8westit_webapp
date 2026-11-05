@@ -4,7 +4,9 @@ Scheduled scripts use the scheduled-script master switch, the individual schedul
 
 Saved scripts can queue PowerShell and CMD through the Windows polling contract. Linux and macOS native operations use their own job types and delivery contracts. A raw Bash or other library-only script is ineligible for scheduled dispatch. An eligible offline device can receive a queued job when it next polls, subject to the existing claim and expiry rules.
 
-An empty runnable set logs `skipped` and leaves `last_run_at` and the script's run count as they were. A refusal during job creation logs `internal_error` and rolls back the claim, job inserts and run-count changes for that schedule. Job creation and polling enforce current authority and the applicable Stop again. Keep the cron output to its aggregate reason counts when collecting evidence.
+Scheduled scripts run as the system. A retained unknown action or expired job receipt does not reserve a device. The dispatcher skips devices with live repair or native execution ownership, including an unexpired owner from a prior tenant, and legacy PowerShell or CMD jobs picked up within the normal 15-minute running window. A staff-selected Westy queue defers the entire schedule. When several schedules are due in the same tick, the first schedule's committed lease can make that device busy for the later ones. A batch can still queue work for its other eligible devices.
+
+An empty runnable set logs `skipped` and leaves `last_run_at` and the script's run count as they were. A refusal during job creation logs `internal_error` and rolls back the claim, job inserts and run-count changes for that schedule. Job creation rechecks current execution ownership. Job creation and polling enforce current authority and the applicable Stop again. Keep the cron output to its aggregate reason counts when collecting evidence.
 
 ## Tenant 1 weekly Windows temp cleanup
 
