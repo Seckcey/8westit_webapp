@@ -147,7 +147,7 @@ function snmp_health_pilot_spec_sanitize($raw, bool $requireDuration=false): ?ar
 }
 
 /**
- * Locate literal booleans inside the one direct network_snmp member of the returned root array.
+ * Locate literal booleans inside the effective direct network_snmp member of the returned config.
  * Returned offsets allow the caller to change only the polling token and preserve every other byte.
  * @return array<string,array{value:bool,start:int,length:int}>|null
  */
@@ -182,21 +182,25 @@ function snmp_health_pilot_config_literals(string $source): ?array
         if(defined('T_ATTRIBUTE')&&$token['id']===T_ATTRIBUTE)return']';
         return null;
     };
-    $container=static function(int$start)use($tokens,$next,$opener,$closers):?array{
-        $open=$start;
-        if(($tokens[$start]['id']??null)===T_ARRAY){
-            $open=$next($start);if($open===null||$tokens[$open]['id']!==null||$tokens[$open]['text']!=='(')return null;
-        }elseif($tokens[$start]['id']!==null||$tokens[$start]['text']!=='[')return null;
-        $stack=[];$close=null;
+    $groupClose=static function(int $open)use($tokens,$opener,$closers):?int{
+        $stack=[];
         for($i=$open;$i<count($tokens);$i++){
             $token=$tokens[$i];$text=$token['text'];$expected=$opener($token);
             if($expected!==null){$stack[]=$expected;continue;}
             if($token['id']===null&&isset($closers[$text])){
                 if($stack===[]||array_pop($stack)!==$text)return null;
-                if($stack===[]){$close=$i;break;}
+                if($stack===[])return $i;
             }
         }
-        return$close===null?null:['start'=>$start,'open'=>$open,'close'=>$close];
+        return null;
+    };
+    $container=static function(int$start)use($tokens,$next,$groupClose):?array{
+        $open=$start;
+        if(($tokens[$start]['id']??null)===T_ARRAY){
+            $open=$next($start);if($open===null||$tokens[$open]['id']!==null||$tokens[$open]['text']!=='(')return null;
+        }elseif($tokens[$start]['id']!==null||$tokens[$start]['text']!=='[')return null;
+        $close=$groupClose($open);
+        return$close===null?null:['open'=>$open,'close'=>$close];
     };
     $members=static function(int$open,int$close)use($tokens,$opener,$closers):?array{
         $ranges=[];$start=$open+1;$stack=[];
@@ -230,10 +234,51 @@ function snmp_health_pilot_config_literals(string $source): ?array
             'value_tokens'=>$valueTokens];
     };
 
-    $stack=[];$returns=[];
+    /** Null means ambiguous syntax. An empty array means the literal has no direct SNMP member. */
+    $networkMember=static function(array $array,bool $snmpOnly=false)use($members,$member):?array{
+        $ranges=$members($array['open'],$array['close']);
+        if($ranges===null)return null;
+        $network=[];
+        foreach($ranges as $range){
+            $part=$member($range);
+            if($part===null)return null;
+            if($part===[])continue;
+            if($part['key']!=='network_snmp'){
+                if($snmpOnly)return null;
+                continue;
+            }
+            if($network!==[])return null;
+            $network=$part;
+        }
+        return $network;
+    };
+    $builtinCall=static function(int $start,string $name)use($tokens,$next,$groupClose,$members,$significant):?array{
+        if(($tokens[$start]['id']??null)!==T_STRING||strtolower($tokens[$start]['text'])!==$name)return null;
+        $open=$next($start);
+        if($open===null||$tokens[$open]['id']!==null||$tokens[$open]['text']!=='(')return null;
+        $close=$groupClose($open);
+        if($close===null)return null;
+        $ranges=$members($open,$close);
+        if($ranges===null)return null;
+        $args=[];
+        foreach($ranges as $index=>[$first,$last]){
+            $indices=$significant($first,$last);
+            if($indices===[]){
+                if($index!==array_key_last($ranges))return null;
+                continue; // Empty final range after an optional trailing comma.
+            }
+            $args[]=$indices;
+        }
+        return ['close'=>$close,'args'=>$args];
+    };
+
+    $stack=[];$returns=[];$aliasedFunctions=false;
     foreach($tokens as$i=>$token){
         $text=$token['text'];$expected=$opener($token);
-        if($token['id']===T_RETURN&&$stack===[])$returns[]=$i;
+        if($stack===[]){
+            if($token['id']===T_RETURN)$returns[]=$i;
+            if(in_array($token['id'],[T_NAMESPACE,T_USE],true))$aliasedFunctions=true;
+        }
         if($expected!==null){$stack[]=$expected;continue;}
         if($token['id']===null&&isset($closers[$text])){
             if($stack===[]||array_pop($stack)!==$text)return null;
@@ -242,20 +287,50 @@ function snmp_health_pilot_config_literals(string $source): ?array
     if($stack!==[]||count($returns)!==1)return null;
     $rootStart=$next($returns[0]);if($rootStart===null)return null;$root=$container($rootStart);
     if($root===null)return null;$rootEnd=$next($root['close']);
-    if($rootEnd===null||$tokens[$rootEnd]['id']!==null||$tokens[$rootEnd]['text']!==';')return null;
-    $rootMembers=$members($root['open'],$root['close']);if($rootMembers===null)return null;
-    $network=null;
-    foreach($rootMembers as$range){
-        $part=$member($range);if($part===null)return null;if($part===[])continue;
-        if($part['key']!=='network_snmp')continue;
-        if($network!==null)return null;$value=$container($part['value_start']);
-        if($value===null||$value['close']!==$part['value_end'])return null;$network=$value;
+    if($rootEnd===null||$tokens[$rootEnd]['id']!==null)return null;
+    $network=$networkMember($root);
+    if($network===null)return null;
+    $composed=$tokens[$rootEnd]['text']==='+';
+    if($composed){
+        // The recursive overlay sets just the three controller gates in the dynamic SNMP array.
+        // Any higher-precedence SNMP member would shadow it and must be refused.
+        if($aliasedFunctions||$network!==[])return null;
+        $rhs=$next($rootEnd);
+        $replacement=$rhs===null?null:$builtinCall($rhs,'array_replace');
+        if($replacement===null||count($replacement['args'])<2)return null;
+        $end=$next($replacement['close']);
+        if($end===null||$tokens[$end]['id']!==null||$tokens[$end]['text']!==';')return null;
+        $overrides=$replacement['args'];
+        $baseArg=array_shift($overrides);
+        $base=$builtinCall($baseArg[0],'array_replace_recursive');
+        if($base===null||$base['close']!==$baseArg[array_key_last($baseArg)]||count($base['args'])!==3)return null;
+        [$variable,$required,$gateArg]=$base['args'];
+        if(count($variable)!==1||$tokens[$variable[0]]['id']!==T_VARIABLE
+            ||count($required)<2||$tokens[$required[0]]['id']!==T_REQUIRE)return null;
+
+        foreach($overrides as $arg){
+            $array=$container($arg[0]);
+            if($array===null||$array['close']!==$arg[array_key_last($arg)])return null;
+            if($networkMember($array)!==[])return null;
+        }
+        $gateArray=$container($gateArg[0]);
+        if($gateArray===null||$gateArray['close']!==$gateArg[array_key_last($gateArg)])return null;
+        $network=$networkMember($gateArray,true);
+        if($network===null)return null;
+    }elseif($tokens[$rootEnd]['text']!==';'){
+        return null;
     }
-    if($network===null)return null;$networkMembers=$members($network['open'],$network['close']);
+    if($network===[])return null;
+    $value=$container($network['value_start']);
+    if($value===null||$value['close']!==$network['value_end'])return null;
+    $networkMembers=$members($value['open'],$value['close']);
     if($networkMembers===null)return null;$found=[];
     foreach($networkMembers as$range){
         $part=$member($range);if($part===null)return null;if($part===[])continue;$key=$part['key'];
-        if(!in_array($key,['discovery_enabled','polling_enabled','allow_v2c'],true))continue;
+        if(!in_array($key,['discovery_enabled','polling_enabled','allow_v2c'],true)){
+            if($composed)return null;
+            continue;
+        }
         if(isset($found[$key])||count($part['value_tokens'])!==1)return null;$value=$part['value_tokens'][0];
         $word=strtolower($tokens[$value]['text']);
         if($tokens[$value]['id']!==T_STRING||!in_array($word,['true','false'],true))return null;

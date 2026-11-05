@@ -23,6 +23,11 @@ polling off. Use `start-monitoring` for ongoing health monitoring and `start` fo
   Secret-bearing bytes are staged as `0600`; immediately before publication, the controller verifies
   that the directory, original file identity, ownership, mode, link count, size, and content hash have
   not changed.
+- The composed production config needs a literal three-gate overlay in its existing
+  `array_replace_recursive` call. A protected preparation step adds the three already-false
+  booleans, verifies the entire evaluated config is identical, and retains the exact original bytes
+  for rollback. The dynamic source continues to supply the key and other settings. The controller
+  edits only `polling_enabled` and refuses a competing outer SNMP override.
 
 The controller uses `/srv/8west/apps/milepost/deploy-state/.snmp-health-pilot-operation.lock`
 under `mpdeploy:mpdeploy` `0750` deploy-state and the fixed `milepost:snmp-health-pilot` database
