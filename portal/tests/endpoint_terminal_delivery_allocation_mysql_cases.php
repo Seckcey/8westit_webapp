@@ -1,8 +1,11 @@
 <?php
 /** Real first binding, cold authenticated HTTP and synthetic commands only. */
 declare(strict_types=1);
-$setDeliveryAllocation=static function(bool $enabled,array $devices=[['tenant_id'=>1,'agent_id'=>3]])use($root):void{
-    $GLOBALS['CONFIG']['endpoint_terminal_delivery']=['enabled'=>$enabled,'devices'=>$devices];
+$setDeliveryAllocation=static function(bool $enabled,?array $devices=[['tenant_id'=>1,'agent_id'=>3]],mixed $enrollmentScopes=null)use($root):void{
+    $rollout=['enabled'=>$enabled];
+    if($devices!==null)$rollout['devices']=$devices;
+    if($enrollmentScopes!==null)$rollout['enrollment_scopes']=$enrollmentScopes;
+    $GLOBALS['CONFIG']['endpoint_terminal_delivery']=$rollout;
     file_put_contents($root.'/config/config.php','<?php return '.var_export($GLOBALS['CONFIG'],true).';');
 };
 $newDeliveryPoll=static fn():array=>$pollInput+['delivery_version'=>1,'delivery_id'=>bin2hex(random_bytes(16)),'delivery_attempt'=>1];
@@ -10,14 +13,14 @@ $setDeliveryAllocation(true);
 try{
     foreach([[],[['tenant_id'=>1,'agent_id'=>4]],[['tenant_id'=>2,'agent_id'=>3]],[['tenant_id'=>'1','agent_id'=>3]]] as $selection){
         $setDeliveryAllocation(true,$selection);
-        check(!endpoint_terminal_delivery_allocation_enabled(['tenant_id'=>1,'id'=>3]),'only an exact typed tenant/device pair selects the new protocol');
+        check(!endpoint_terminal_delivery_allocation_enabled($p,['tenant_id'=>1,'id'=>3]),'only an exact typed tenant/device pair selects the new protocol');
         check($http('terminal_delivery_capabilities',['runtime'=>ENDPOINT_TERMINAL_RUNTIME])['body']['state']==='unsupported','out-of-pilot capability selects the ordinary legacy protocol');
     }
     [$row]=$deliveryQueued();$before=$deliverySnapshot($row);
     check($http('terminal_poll',$newDeliveryPoll())['body']['state']==='unsupported'&&$deliverySnapshot($row)===$before,'out-of-pilot first request cannot allocate or consume authorized work');
     check(isset($http('terminal_poll',$pollInput)['body']['terminal']),'out-of-pilot legacy path still receives its authorized work');
     $setDeliveryAllocation(true);
-    check(endpoint_terminal_delivery_allocation_enabled(['tenant_id'=>1,'id'=>3]),'selected pair enables allocation in the actual parent helper');
+    check(endpoint_terminal_delivery_allocation_enabled($p,['tenant_id'=>1,'id'=>3]),'selected pair enables allocation in the actual parent helper');
     $capability=$http('terminal_delivery_capabilities',['runtime'=>ENDPOINT_TERMINAL_RUNTIME]);
     check($capability['body']===['ok'=>true,'state'=>'ready','delivery_version'=>1],'explicit activation advertises only typed SYSTEM version one: '.json_encode($capability));
     [$row]=$deliveryQueued();$poll=$newDeliveryPoll();$path=desktop_transient_directory().'/'.$row['payload_id'];$bytes=file_get_contents($path);$envelope=json_decode($bytes,true);
@@ -39,7 +42,8 @@ try{
     check($http('terminal_poll',$newDeliveryPoll())['body']['state']==='unsupported','disabled mode refuses another new versioned allocation');
     $identity=['action_id'=>$row['action_id'],'fingerprint'=>$first['body']['terminal']['fingerprint'],'delivery_id'=>$poll['delivery_id']];
     check($http('terminal_start',$identity+['approved'=>false])['body']['state']==='running','in-flight owner can still start after allocation is disabled');
-    $setDeliveryAllocation(true);
+    // Exercise the rest of the allocation lifecycle through the new tenant scope.
+    $setDeliveryAllocation(true,null,[['tenant_id'=>1]]);
 
     // A reply lost before any binding committed has no durable identity tombstone.
     $resetV2();$idlePoll=$newDeliveryPoll();
@@ -47,6 +51,14 @@ try{
     [$row]=$deliveryQueued();$before=$deliverySnapshot($row);
     check($http('terminal_poll',array_replace($idlePoll,['delivery_attempt'=>2]))['body']['state']==='idle'&&$deliverySnapshot($row)===$before,'retry after a lost idle response cannot take newly queued work');
     check(isset($http('terminal_poll',$idlePoll)['body']['terminal']),'deliberately replayed unbound phase one demonstrates the finite identity boundary');
+
+    [$row]=$deliveryQueued();$poll=$newDeliveryPoll();$claim=$http('terminal_poll',$poll)['body'];
+    $identity=['action_id'=>$row['action_id'],'fingerprint'=>$claim['delivery']['fingerprint'],'delivery_id'=>$poll['delivery_id']];
+    check($http('terminal_start',$identity+['approved'=>false])['body']['state']==='running','a scoped claim still requires Start');
+    check($http('terminal_stop',$identity)['body']['state']==='stopped','the scoped delivery owner can stop an active attempt');
+    $before=$deliverySnapshot($row);
+    $retry=$http('terminal_poll',array_replace($poll,['delivery_attempt'=>2]))['body'];
+    check($retry['state']==='unknown'&&!isset($retry['terminal'])&&$deliverySnapshot($row)===$before,'scoped retry preserves uncertain history after Stop without replay');
 
     foreach(['commit','rollback'] as $outcome){
         [$row]=$deliveryQueued();$poll=$newDeliveryPoll();
@@ -75,7 +87,12 @@ try{
 
     [$row]=$deliveryQueued();$poll=$newDeliveryPoll();$before=$deliverySnapshot($row);
     check($http('terminal_poll',array_replace($poll,['delivery_attempt'=>2]))['body']['state']==='idle'&&$deliverySnapshot($row)===$before,'phase two arriving before phase one never allocates');
-    check(isset($http('terminal_poll',$poll)['body']['terminal']),'only the later initial request can bind its own grant');
+    $scopedGrant=$http('terminal_poll',$poll)['body'];
+    check(isset($scopedGrant['terminal']),'only the later initial request can bind its own grant');
+    $setDeliveryAllocation(true,null,[]);
+    $withdrawn=$http('terminal_poll',array_replace($poll,['delivery_attempt'=>2]))['body'];
+    check(($withdrawn['delivery']??null)===$scopedGrant['delivery'],'withdrawing enrollment scope preserves its retained delivery binding');
+    $setDeliveryAllocation(true,null,[['tenant_id'=>1]]);
     $p->prepare("UPDATE endpoint_shell_actions SET state='cancelled',finished_at=UTC_TIMESTAMP()-INTERVAL 91 DAY WHERE action_id=?")->execute([$row['action_id']]);
     endpoint_shell_prune($p,1,100);desktop_transient_forget($row['payload_id']);
     check((int)$p->query("SELECT COUNT(*) FROM endpoint_shell_actions WHERE action_id='".$row['action_id']."'")->fetchColumn()===0,'ordinary history prune removes the eligible binding');
@@ -96,6 +113,65 @@ try{
     [$row]=$deliveryQueued();$legacy=$http('terminal_poll',$pollInput)['body'];
     check(isset($legacy['terminal'])&&!isset($legacy['delivery'])&&!isset(endpoint_terminal_metadata($deliveryRow($row['action_id']))['delivery']),'old native still uses one-shot delivery while versioned allocation is enabled');
     check(!isset($http('terminal_poll',$newDeliveryPoll())['body']['terminal']),'enabled allocator never enrolls a consumed legacy claim');
+
+    // Add a new client and a fresh enrollment-shaped row after configuring the rollout.
+    // Enrollment does not store delivery membership or require cached capabilities.
+    $p->exec('INSERT INTO clients(id,tenant_id) VALUES(80,1),(81,2)');
+    $newToken=bin2hex(random_bytes(32));
+    $p->prepare("INSERT INTO agents(id,tenant_id,client_id,os_name,agent_version,auth_token_hash)
+        VALUES(980,1,80,'Windows 11','1.26.24',?)")->execute([hash('sha256',$newToken)]);
+    try{
+        $probe=static fn():array=>$http('terminal_delivery_capabilities',['runtime'=>ENDPOINT_TERMINAL_RUNTIME],$newToken);
+        $ready=['ok'=>true,'state'=>'ready','delivery_version'=>1];
+        $unsupported=['ok'=>true,'state'=>'unsupported'];
+        check($probe()['body']===$ready,'new Windows agent in a new tenant-1 client gets delivery with no explicit pair');
+        check($http('terminal_poll',$newDeliveryPoll(),$newToken)['body']===['ok'=>true,'state'=>'idle'],'new enrolled device can use phase one without claiming work from another device');
+        foreach([[],['runtime'=>'unsupported-runtime']] as $invalidProbe)
+            check($http('terminal_delivery_capabilities',$invalidProbe,$newToken)['status']===400,'scope cannot replace terminal runtime negotiation');
+
+        $setDeliveryAllocation(true,null,[['tenant_id'=>1,'client_id'=>80]]);
+        check($probe()['body']===$ready,'exact tenant/client selection admits the enrolled device');
+        $p->exec('UPDATE agents SET client_id=2 WHERE id=980');
+        check($probe()['body']===$unsupported,'moving to another client removes client-specific admission immediately');
+        $setDeliveryAllocation(true,null,[['tenant_id'=>1]]);
+        check($probe()['body']===$ready,'the same device remains eligible within the explicit whole-tenant selection');
+        $p->exec('UPDATE agents SET client_id=81 WHERE id=980');
+        check($probe()['body']===$unsupported,'a foreign client row cannot satisfy a tenant-wide selection');
+        $p->exec('UPDATE agents SET tenant_id=2 WHERE id=980');
+        check($probe()['body']===$unsupported,'moving to a different tenant removes the original tenant admission');
+        $setDeliveryAllocation(true,null,[['tenant_id'=>2,'client_id'=>81]]);
+        check($probe()['body']===$ready,'the selector uses the current authenticated tenant and client');
+        $p->exec("UPDATE tenants SET status='suspended' WHERE id=2");
+        check($probe()['status']===403,'even explicitly configured suspended tenants are ineligible');
+        $p->exec("UPDATE tenants SET status='active' WHERE id=2");
+
+        $setDeliveryAllocation(true,null,[['tenant_id'=>1]]);
+        $p->exec("UPDATE agents SET tenant_id=1,client_id=80,os_name='Ubuntu' WHERE id=980");
+        check($probe()['status']===403,'tenant scope cannot admit a non-Windows device');
+        $p->exec("UPDATE agents SET os_name='Windows 11',client_id=NULL WHERE id=980");
+        check($probe()['status']===403,'tenant scope cannot admit a device without a client');
+        $p->exec('UPDATE agents SET client_id=80,isolated=1 WHERE id=980');
+        check($probe()['status']===403,'tenant scope cannot admit an isolated device');
+        $p->exec('UPDATE agents SET isolated=0,is_archived=1 WHERE id=980');
+        check($probe()['status']===401,'tenant scope cannot admit an archived device');
+        $p->exec('UPDATE agents SET is_archived=0 WHERE id=980');
+
+        $setDeliveryAllocation(false,null,[['tenant_id'=>1]]);
+        check($probe()['body']===$unsupported,'the rollout switch still controls scoped allocation');
+        foreach(['*',['tenant_id'=>1],[['client_id'=>80],['tenant_id'=>'1'],['tenant_id'=>0],
+            ['tenant_id'=>1,'client_id'=>'80'],['tenant_id'=>1,'client_id'=>null],['tenant_id'=>1,'client_id'=>'*'],
+            ['tenant_id'=>1,'client_id'=>80,'extra'=>true]]] as $invalidScopes){
+            $setDeliveryAllocation(true,null,$invalidScopes);
+            check($probe()['body']===$unsupported,'malformed enrollment scopes do not widen admission');
+        }
+        $setDeliveryAllocation(true,[['tenant_id'=>1,'agent_id'=>980]],[['tenant_id'=>1,'client_id'=>2]]);
+        check($probe()['body']===$ready,'an explicit device pair still selects independently of the client scope');
+    }finally{
+        $p->exec("UPDATE tenants SET status='active' WHERE id=2");
+        $p->exec('DELETE FROM endpoint_shell_presence WHERE agent_id=980');
+        $p->exec('DELETE FROM agents WHERE id=980');
+        $p->exec('DELETE FROM clients WHERE id IN (80,81)');
+    }
 }finally{
     unset($GLOBALS['CONFIG']['endpoint_terminal_delivery']);
     file_put_contents($root.'/config/config.php','<?php return '.var_export($GLOBALS['CONFIG'],true).';');

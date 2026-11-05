@@ -344,7 +344,7 @@ function endpoint_terminal_peer(PDO $pdo,array $agent,?array $session,string $op
     if($operation==='terminal_delivery_capabilities'){
         if(!desktop_keys($input,['runtime'])||$input['runtime']!==ENDPOINT_TERMINAL_RUNTIME)
             throw new DesktopRefused('invalid_request',400);
-        if($context==='system'&&endpoint_terminal_delivery_allocation_enabled($agent))
+        if($context==='system'&&endpoint_terminal_delivery_allocation_enabled($pdo,$agent))
             return ['ok'=>true,'state'=>'ready','delivery_version'=>1];
         return ['ok'=>true,'state'=>'unsupported'];
     }

@@ -823,10 +823,11 @@ return [
     // See docs/WESTY_ALERT_QUEUE.md for activation and rollback requirements.
     'westy_queue' => ['enabled' => false],
     // Versioned SYSTEM claim delivery rollout, independent of execution permission.
-    // A device outside these exact pairs keeps the legacy protocol. No wildcard.
-    // The approved pilot, when separately activated, is tenant 1 / agent 4 only.
+    // devices selects exact tenant_id/agent_id pairs. enrollment_scopes selects
+    // an explicit tenant_id with an optional exact client_id, including future enrollments.
+    // Peers outside both selections keep the legacy protocol.
     // Disable new allocation before rollback; retain the compatibility reader.
-    'endpoint_terminal_delivery' => ['enabled' => false, 'devices' => []],
+    'endpoint_terminal_delivery' => ['enabled' => false, 'devices' => [], 'enrollment_scopes' => []],
     'westy_workflow' => [
         'enabled' => false,
         // Current registered independent providers and acknowledged client/device ownership.
