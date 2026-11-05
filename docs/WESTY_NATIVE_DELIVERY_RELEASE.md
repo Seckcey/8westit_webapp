@@ -26,9 +26,11 @@ agent service. It found no running Companion process. That inspection does not
 prove native command execution or user-context Companion/Cua acceptance.
 
 Only **8WV-FRANKIE, tenant 1 / agent 4**, is in the internal device test scope.
-Automatic alert intake, tenant-1 event fixes, weekly maintenance and fleet updates
+The single controlled case passed; supported tenant-1 automatic alert intake
+subsequently resumed. Legacy event fixes, weekly maintenance and fleet updates
 remain off. Existing monitoring stays on. NEXGEN-JOSHK's cleanup Stop remains;
-there is no client-PC test or new command on that device.
+there is no client-PC test or new test command on that device. The acceptance
+record below distinguishes the operator-approved update from automatic repair.
 
 ## Qualified source and running server floor
 
@@ -37,8 +39,8 @@ reviewed across all 22 changed files. All nine CI jobs and 75 steps passed with
 no skips: [Milepost CI](https://github.com/Seckcey/8westit_webapp/actions/runs/41921404602),
 [Windows](https://github.com/Seckcey/8westit_webapp/actions/runs/41921404403) and
 [browser contracts](https://github.com/Seckcey/8westit_webapp/actions/runs/41921404317).
-This qualification precedes the lead's version and documentation commit; the final
-versioned head must pass its own PR and main checks.
+This qualification preceded the lead's version and documentation commit; the
+final versioned source and its main qualification are recorded above.
 
 The actual SYSTEM lane passed 132 identity, storage and delivery checks. It tested
 initial and retried claims creating one receipt, Start and executor, plus receipt
@@ -87,7 +89,7 @@ Its merge commit is `d8cfdf31344ad852ed9db8ee0733ff0b086f4413`; final main CI
 passed six jobs and 41 steps. The separate publication was held before invoking
 the publisher when Frankie requested one consolidated workflow. The running
 source remained `8cd4c4358ca5d81e2d9329004e6f0258ab77dcc3` at November 5,
-03:42 UTC. The routing correction is included in the consolidated candidate;
+03:42 UTC. The routing correction is included in the consolidated release;
 it is not reported as independently deployed.
 
 ## Consolidated workflow preparation
@@ -104,8 +106,9 @@ runtime availability. It reuses the native renewable lease protocol rather than
 introducing another executor. The update scan receives a bounded scan interval;
 installation receives up to one hour, with ordinary authenticated progress
 renewing the same action after current authority is rechecked. No customer
-pairing or new native build is required for that server change. Real installed
-execution must still be demonstrated on the approved laptop.
+pairing or new native build is required for that server change. The later
+controlled case 37 demonstrated installed execution on the approved laptop,
+including a renewed update operation and independent service recovery.
 
 The intermediate source fixture passed 365 queue/native MySQL assertions,
 including long staff execution and useful same-customer recall. These checks
