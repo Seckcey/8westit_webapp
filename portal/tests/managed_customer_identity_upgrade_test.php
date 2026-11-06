@@ -235,7 +235,7 @@ mciu_check($upgradedLink === 'https://id.8westit.com/settings.php?section=people
     'previously upgraded v1 customer with exact binding and current history gets a read-only People link');
 
 // Bad/missing cross-app bindings must never become a guessed Settings target.
-foreach (['not-a-uuid', strtoupper($customerId), $customerId . "\n"] as $invalidId) {
+foreach (['not-a-uuid', 'A' . substr($customerId, 1), $customerId . "\n"] as $invalidId) {
     $pdo->exec('SAVEPOINT settings_link_fixture');
     foreach (['clients','managed_customer_identity_bindings','managed_customer_outbox','managed_customer_identity_outbox'] as $table) {
         $pdo->exec("UPDATE $table SET suite_customer_id=" . $pdo->quote($invalidId)
