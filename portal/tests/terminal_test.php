@@ -16,8 +16,8 @@
  *   (c) NO-LOG PROOF: mp_terminal_audit_detail() cannot leak a command — its signature does not accept one,
  *       and a sentinel command never appears in any audit detail it can produce.
  *
- * (mp_terminal_enqueue() and render_terminal_panel() are DB/markup-bound; the repo guard proves them
- * statically — enqueue-pattern fidelity, gate order, and panel safety.)
+ * The repo guard separately checks enqueue-pattern fidelity, endpoint gate order and the single
+ * Console command surface. The former duplicate panel renderer is retired.
  */
 declare(strict_types=1);
 
