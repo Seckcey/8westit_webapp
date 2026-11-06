@@ -16,45 +16,49 @@ release log: do not add dated release entries. Git history keeps every earlier v
 
 ## Current features
 
-### Client user management and shared launcher in production
+### Shared Settings and client People in production
 
-Production serves `bc3f9af2017d5ad60c234bf5d8c7247cd0fa54c8`. On the
-bound-client detail page and saved-client confirmation, house administrators
-can use **Manage Users for This Client** to open the exact client's People
-page in 8 West ID. ID checks the signed-in account's access. House administrators
-can still record a first-owner address separately from the weekly report
-contact. ID owns the authenticated invitation request, sending and acceptance.
+Production serves `49f1fee9ca85f090a1fd367bfeb761f5d1e45a85`. The account
+menu links suite sessions to **Settings** in 8 West ID. House administrators can
+use **Manage Users for This Client** on the bound-client detail page and saved
+client confirmation to open that client's People section in the ID hub. The
+separate Client Admin shortcut was removed. ID's Organization and Clients and
+company sections provide the corresponding discovery.
 
-The app drawer serves shared UI package `v0.5.1`. Retired Logbook and Cloudline
-tiles are omitted, including for older tokens that still carry those product
-keys. The drawer uses the viewer's current product entitlements for the
-remaining apps.
+The ID hub was published first at `1027430bd94a4424a3dcc9b71c5053121bdc2054`.
+A signed-in technician with the exact Ventures grant opened the new selected-client
+URL without submitting a form. The page showed the roster, owner status, and
+ordinary member controls. Ventures had no listed users or verified primary
+owner at the check. Actual owner transfer, populated-row changes, and
+invitation issuance and redemption remain separate from this verification.
 
-One stock publication replaced eight runtime files. All 497 deployed files
-matched the candidate, and the four changed launcher assets matched at the
-origin and public endpoint. The source inverse
-`20261106T151306Z-c52036907661-to-bc3f9af2017d` contains all eight prior files
-with their original ownership, permissions and ACLs. Normal retention aged out
-the approved source-only backup and preserved the separate protected database
-capsule. Production configuration and database schema were unchanged.
+A signed-in Milepost house administrator saw the exact Ventures button
+and ID Settings destination. The local account menu showed **My Milepost
+preferences**. A separate existing suite technician session showed
+**Settings** linking to ID and kept the client management button scoped to
+administrators. Both checks left accounts and forms untouched.
 
-The scoped monitor pause cancelled zero runs and zero credential tests. Both
-monitors resumed and completed two healthy natural polls each. The first
-scheduled rollup after those polls completed at **2026-11-06 15:37:01 UTC**.
-The original cron files and timers were restored and the deployment lock was
-released.
+Milepost's local preferences and recovery, MSP Admin, and Platform Operations
+still serve their Milepost-owned controls. The shared launcher serves `v0.5.1`,
+with the current entitlement checks and retired tiles removed from the registry.
 
-A signed-in Milepost house administrator verified the exact Ventures button and
-its selected-client link. The anonymous client route preserved that target
-through the same-site login redirect. The authorized technician's signed-in ID
-session showed the same client's empty roster, no verified primary owner, and
-member and invitation controls. Verification submitted no forms. The original
-invitation sender's People view and real invitation issuance and redemption
-remain unverified.
+The single Milepost stock publication replaced three library files. All 497
+serving files matched the candidate. The verified source inverse is
+`20261106T165220Z-bc3f9af2017d-to-49f1fee9ca85`. It retains the three prior
+files with their original ownership and permissions. Normal rotation removed
+the approved source-only archive and retained the protected database capsule.
+ID independently preserved its exact November 1 database-bearing backup before
+normal rotation and verified the protected copy again afterward.
 
-[Milepost People PR #806](https://github.com/Seckcey/8westit_webapp/pull/806) ·
-[Milepost launcher PR #804](https://github.com/Seckcey/8westit_webapp/pull/804) ·
-[First-owner entry PR #802](https://github.com/Seckcey/8westit_webapp/pull/802) ·
+One scoped monitor pause stopped the two approved profiles for 23 seconds
+and cancelled zero runs or credential tests. Both monitors resumed and
+completed two healthy natural polls each. The following scheduled rollup
+completed at **2026-11-06 17:07:02 UTC**. The original cron files and timers
+were restored, and the original deployment locks were free after verification.
+
+[Milepost Settings PR #807](https://github.com/Seckcey/8westit_webapp/pull/807) ·
+[ID Settings PR #222](https://github.com/Seckcey/8_west_id/pull/222) ·
+[Settings and access](settings-access.md) ·
 [Managed customer behavior](MANAGED_CUSTOMER_DIRECTORY.md) ·
 [Shared suite UI](SHARED_SUITE_UI.md)
 
