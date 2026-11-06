@@ -236,8 +236,13 @@ function tenant_scoped_tables(): array
         'westy_alert_workflows',
         'westy_automatic_intake',
         'westy_automatic_queue_origins',
+        'westy_device_cleanup_stops',
+        'westy_device_contacts',
         'westy_diag_sessions',
         'westy_failure_outbox',
+        'westy_hardware_deliveries',
+        'westy_hardware_findings',
+        'westy_hardware_issues',
         'westy_provider_health',
         'westy_queue_approvals',
         'westy_repair_attempts',
@@ -665,6 +670,45 @@ function tenant_device_has_execution_fence(PDO $pdo, int $agentId): bool
     return $q->fetchColumn()!==false;
 }
 
+/** Current device ownership permits only a yes/no check of a prior tenant's live lease.
+ * Keep expired history and all prior tenant data private; callers never receive a receipt.
+ */
+function tenant_device_has_foreign_live_execution(PDO $pdo,int $agentId): bool
+{
+    if(!$pdo->inTransaction())throw new LogicException('Device lease inspection requires a transaction');
+    $tenantId=tenant_require();
+    $q=$pdo->prepare("SELECT 1 FROM repair_executions r
+        JOIN agents a ON a.id=r.agent_id
+        JOIN jobs j ON j.id=r.job_id AND j.agent_id=r.agent_id
+        WHERE a.id=? AND a.tenant_id=? AND a.is_archived=0 AND r.tenant_id<>a.tenant_id
+        AND r.expires_at>UTC_TIMESTAMP() AND (r.refused_at IS NULL OR r.delivered_at IS NOT NULL)
+        AND (j.status NOT IN ('done','error') OR j.exit_code IS NULL) LIMIT 1 FOR UPDATE");
+    $q->execute([$agentId,$tenantId]);
+    return $q->fetchColumn()!==false;
+}
+
+/** Observe only an unexpired native owner of the current device; never expose its row. */
+function tenant_device_has_foreign_active_native(PDO $pdo,int $agentId): bool
+{
+    if(!$pdo->inTransaction())throw new LogicException('Native ownership inspection requires a transaction');
+    $tenantId=tenant_require();
+    $q=$pdo->prepare("SELECT 1 FROM endpoint_shell_actions n JOIN agents a ON a.id=n.agent_id
+        WHERE a.id=? AND a.tenant_id=? AND a.is_archived=0 AND n.tenant_id<>a.tenant_id
+        AND n.state IN ('queued','claimed','running') AND n.expires_at>UTC_TIMESTAMP() LIMIT 1 FOR UPDATE");
+    $q->execute([$agentId,$tenantId]);
+    return $q->fetchColumn()!==false;
+}
+
+/** Current device owner may detect a job's native binding, never read a former tenant's action. */
+function tenant_device_has_native_job(PDO $pdo,int $agentId,int $jobId): bool
+{
+    if(!$pdo->inTransaction())throw new LogicException('Native binding inspection requires a transaction');
+    $q=$pdo->prepare('SELECT 1 FROM endpoint_shell_actions n JOIN agents a ON a.id=n.agent_id
+        WHERE a.id=? AND a.tenant_id=? AND a.is_archived=0 AND n.job_id=? LIMIT 1 FOR UPDATE');
+    $q->execute([$agentId,tenant_require(),$jobId]);
+    return $q->fetchColumn()!==false;
+}
+
 /** Current device owner may detect an installation receipt, never read a former
  * customer's authority/provider facts. Used only to prevent a reassigned job
  * from falling through to a generic result/link handler. */
@@ -969,6 +1013,24 @@ function tenant_resolve_by(string $resolver, string|int $credential, ?PDO $pdo =
     $st = ($pdo ?? db())->prepare($registry[$resolver]);
     $st->execute([$credential]);
     return mp_resolve_login_row($st->fetchAll());
+}
+
+/**
+ * First-run setup's gate: does ANY user exist, in ANY tenant? Yes or no, and nothing else.
+ *
+ * setup.php is a public page that makes a house-tenant admin, so it must stay closed once an account
+ * exists anywhere. It cannot ask that through tenant_query(): the seam refuses a `users` statement
+ * with no tenant predicate, and the scoped version, a house-tenant count, is how the gate once
+ * narrowed: in pool mode a house tenant with no user rows would have reopened setup on the public
+ * site while other MSPs still had users (found 2026-10-31, following up MP-01). So this read lives
+ * here, beside the other pre-tenant reads, and tests/repo/tenancy_seam.test.js pins it: this one
+ * statement, a bool out (no count, id or tenant fact leaves the seam), setup.php its only caller.
+ * Deactivated accounts count. Errors are deliberately not caught: setup must fail with an error page,
+ * never read a failed query as "no users".
+ */
+function mp_setup_any_user_exists(PDO $pdo): bool
+{
+    return $pdo->query('SELECT 1 FROM users LIMIT 1')->fetchColumn() !== false;
 }
 
 /* ══ Phase 7 / T-3: the tenant registry (the `tenants` table) ═════════════════════════════════════
@@ -1791,7 +1853,8 @@ function mp_tenant_preflight_owner_tables(): array
 }
 
 /**
- * The one sanctioned cross-tenant aggregate read: a CLI-only, closed, read-only activation audit.
+ * The one sanctioned cross-tenant count: a CLI-only, closed, read-only activation audit. (The only
+ * other cross-tenant aggregate is first-run setup's yes/no gate, mp_setup_any_user_exists().)
  *
  * Normal product code must never ask for “all tenants” and must use tenant_query(). Stage-A safety
  * is different: it must prove that NO foreign owner exists before pool activation or single-mode

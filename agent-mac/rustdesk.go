@@ -1163,16 +1163,17 @@ func rdStopSessionJobs(ctx context.Context, run rdCommandRunner, uid int) error 
 	if uid <= 0 {
 		return nil
 	}
-	failed := false
-	for _, domain := range []string{fmt.Sprintf("gui/%d", uid), fmt.Sprintf("user/%d", uid)} {
-		target := domain + "/" + rustDeskAgentLabel
-		_, _ = run(ctx, 15*time.Second, "launchctl", "bootout", target)
-		printOutput, printErr := run(ctx, 5*time.Second, "launchctl", "print", target)
-		if !rdLaunchdAbsent(printOutput, printErr) {
-			failed = true
-		}
-	}
-	if failed {
+	guiTarget := fmt.Sprintf("gui/%d/%s", uid, rustDeskAgentLabel)
+	userTarget := fmt.Sprintf("user/%d/%s", uid, rustDeskAgentLabel)
+	_, _ = run(ctx, 15*time.Second, "launchctl", "bootout", guiTarget)
+	guiOutput, guiErr := run(ctx, 5*time.Second, "launchctl", "print", guiTarget)
+	_, _ = run(ctx, 15*time.Second, "launchctl", "bootout", userTarget)
+	userOutput, userErr := run(ctx, 5*time.Second, "launchctl", "print", userTarget)
+	userAbsent := rdLaunchdAbsent(userOutput, userErr)
+	// A signed-out user has no GUI domain, so launchctl cannot look the service up there at all.
+	// That answer counts as absence only when the same user's background domain proves it too.
+	guiAbsent := rdLaunchdAbsent(guiOutput, guiErr) || (userAbsent && rdLaunchdGUIDomainGone(guiOutput, guiErr))
+	if !guiAbsent || !userAbsent {
 		return errors.New("session service absence was not verified")
 	}
 	return nil
@@ -1200,11 +1201,32 @@ func rdLaunchdAbsent(output string, err error) bool {
 	return false
 }
 
+// rdLaunchdGUIDomainGone recognises launchctl's exact answers for a gui/<uid> domain that does not
+// exist: "Could not print domain: 125: Domain does not support specified action" once that user has
+// signed out (seen on macOS 15 on 2026-10-20), and "Could not find domain for user gui: <uid>" for a
+// UID with no GUI session. Neither proves absence alone; rdStopSessionJobs also needs user/<uid>.
+func rdLaunchdGUIDomainGone(output string, err error) bool {
+	if err == nil {
+		return false
+	}
+	text := strings.ToLower(output + "\n" + err.Error())
+	return strings.Contains(text, "could not print domain: 125: domain does not support specified action") ||
+		strings.Contains(text, "could not find domain for user gui:")
+}
+
 func boolError(ok bool, message string) error {
 	if ok {
 		return nil
 	}
 	return errors.New(message)
+}
+
+// rdStateReport is the RustDesk status already recorded in st, for a heartbeat sent before any
+// provisioning result exists.
+func rdStateReport(st *state) rdReport {
+	p := &rdProvisioner{st: st}
+	p.defaults()
+	return rdReport{Status: p.statusBlob()}
 }
 
 func (p *rdProvisioner) statusBlob() map[string]any {

@@ -6,6 +6,7 @@ require_once __DIR__.'/tenancy.php';
 require_once __DIR__.'/capabilities.php';
 require_once __DIR__.'/alerts.php';
 require_once __DIR__.'/repair_execution.php';
+require_once __DIR__.'/westy_repair_continuation.php';
 
 /** Shared exact-approved reservation; preview uses identical guards but mints nothing. */
 function automation_dispatch_candidate(int $aid, array $al, ?int $sessionId = null, bool $preview = false): array
@@ -30,6 +31,10 @@ function automation_dispatch_candidate(int $aid, array $al, ?int $sessionId = nu
                 $alSt->execute([(int)$al['id'], tenant_require()]);
                 $al = $alSt->fetch();
                 if (!$al)                          return ['ok' => false, 'reason' => 'skipped'];             // closed/gone alert or archived agent
+                if(is_file(__DIR__.'/westy_cleanup_stop.php')){
+                    require_once __DIR__.'/westy_cleanup_stop.php';
+                    if(mp_cleanup_catalog_stopped($pdo,(int)$al['agent_id'],$ctx['script']))return ['ok'=>false,'reason'=>'safety_blocked'];
+                }
 
                 $agent = null;
                 if ($isV2) {
@@ -62,15 +67,24 @@ function automation_dispatch_candidate(int $aid, array $al, ?int $sessionId = nu
                     )
                     : automation_matches($a, $al);
                 if (!$matches)                     return ['ok' => false, 'reason' => 'skipped'];             // no longer matches (edited/moved)
-                $ex = $pdo->prepare('SELECT id,job_id FROM automation_runs WHERE automation_id=? AND alert_id=? FOR UPDATE');
-                $ex->execute([$id,(int)$al['id']]); $prior=$ex->fetch(PDO::FETCH_ASSOC);
+                $successor=$sessionId===null?null:westy_repair_successor_context($pdo,$sessionId);
+                if($successor!==null&&$successor['automation_id']!==$id)return ['ok'=>false,'reason'=>'safety_blocked'];
+                $key=$successor['attempt_key']??'';
+                if(in_array('automation_runs.attempt_key',westy_repair_continuation_columns($pdo),true)){
+                    $ex=$pdo->prepare('SELECT id,job_id FROM automation_runs WHERE automation_id=? AND alert_id=? AND attempt_key=? FOR UPDATE');
+                    $ex->execute([$id,(int)$al['id'],$key]);
+                }else{
+                    $ex=$pdo->prepare('SELECT id,job_id FROM automation_runs WHERE automation_id=? AND alert_id=? FOR UPDATE');
+                    $ex->execute([$id,(int)$al['id']]);
+                }
+                $prior=$ex->fetch(PDO::FETCH_ASSOC);
                 if ($prior) {
                     if ($sessionId===null) return ['ok'=>false,'reason'=>'skipped'];
                     $receipt=tenant_query($pdo,'SELECT * FROM repair_executions WHERE job_id=? AND tenant_id=? FOR UPDATE',[$prior['job_id'],tenant_require()])->fetch(PDO::FETCH_ASSOC);
                     if (!$receipt || !hash_equals((string)$receipt['approval_fingerprint'],mp_locked_fingerprint('automation',$a,$ctx['script']))
                         || (int)$receipt['agent_id']!==(int)$al['agent_id'] || ($receipt['session_id']!==null && (int)$receipt['session_id']!==$sessionId)) return ['ok'=>false,'reason'=>'safety_blocked'];
                     if (!$preview) {
-                        tenant_query($pdo,'UPDATE repair_executions SET session_id=? WHERE job_id=? AND tenant_id=?',[$sessionId,$prior['job_id'],tenant_require()]);
+                        if($successor===null)tenant_query($pdo,'UPDATE repair_executions SET session_id=? WHERE job_id=? AND tenant_id=?',[$sessionId,$prior['job_id'],tenant_require()]);
                         westy_repair_bind($pdo,$sessionId,(int)$prior['id'],$ctx['script']);
                     }
                     return ['ok'=>true,'reason'=>'reconciled','run_id'=>(int)$prior['id'],'job_id'=>(int)$prior['job_id']];
@@ -131,19 +145,26 @@ function automation_dispatch_candidate(int $aid, array $al, ?int $sessionId = nu
 
                 if (repair_execution_required($pdo,(int)$al['agent_id'])) {
                     if ($isV2 && repair_execution_circuit_open($pdo,$id,$policy,$decisionTs)) return ['ok'=>false,'reason'=>'safety_blocked'];
-                    try { repair_execution_assert_idle($pdo,(int)$al['agent_id']); }
+                    try {
+                        if($sessionId!==null)repair_execution_staff_session_idle($pdo,(int)$al['agent_id'],$sessionId);
+                        else repair_execution_assert_idle($pdo,(int)$al['agent_id']);
+                    }
                     catch (Throwable $e) { return ['ok'=>false,'reason'=>'safety_blocked']; }
                 }
                 if ($preview) return ['ok'=>true, 'reason'=>'eligible'];
                 // Reserve (uq_autorun) INSIDE the txn — rolled back with everything on any later failure.
-                try { $pdo->prepare('INSERT INTO automation_runs (automation_id, alert_id, agent_id) VALUES (?,?,?)')->execute([$id, (int)$al['id'], (int)$al['agent_id']]); }
+                try {
+                    if($successor!==null)$pdo->prepare('INSERT INTO automation_runs (automation_id,alert_id,agent_id,attempt_key,predecessor_run_id) VALUES (?,?,?,?,?)')
+                        ->execute([$id,(int)$al['id'],(int)$al['agent_id'],$key,$successor['predecessor_run_id']]);
+                    else $pdo->prepare('INSERT INTO automation_runs (automation_id, alert_id, agent_id) VALUES (?,?,?)')->execute([$id, (int)$al['id'], (int)$al['agent_id']]);
+                }
                 catch (Throwable $e) { return ['ok' => false, 'reason' => 'skipped']; }   // uq_autorun: another tick claimed it
                 $runId = (int)$pdo->lastInsertId();
                 // Enqueue using the LOCKED script snapshot (no refetch), inside the same transaction. A failed
                 // enqueue (non-runnable snapshot, no positive job id, or run-count miss) returns a failed
                 // protected result, so the WHOLE transaction rolls back — the automation_runs reservation, the
                 // job insert, and the run_count update. "fired" is never reported when no job exists.
-                $enq = mp_enqueue_locked_script($ctx['pdo'], $ctx['script'], (int)$al['agent_id'], ['kind'=>'automation','subject_id'=>$id,'session_id'=>$sessionId,'fingerprint'=>mp_locked_fingerprint('automation',$a,$ctx['script'])]);
+                $enq = mp_enqueue_locked_script($ctx['pdo'], $ctx['script'], (int)$al['agent_id'], ['kind'=>'automation','subject_id'=>$id,'session_id'=>$sessionId,'automation_run_id'=>$runId,'fingerprint'=>mp_locked_fingerprint('automation',$a,$ctx['script'])]);
                 if (empty($enq['ok'])) return ['ok' => false, 'reason' => ((string)($enq['reason'] ?? '') === 'malformed' ? 'malformed' : 'internal_error')];
                 // Bind the confirmed positive job id to the reservation, and CONFIRM the update landed before
                 // reporting fired (only for a confirmed positive job id).

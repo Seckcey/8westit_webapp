@@ -1117,6 +1117,7 @@ $render_system = function () use ($au, $online, $agent, $id, $curVer, $auEnabled
         <?php else: ?><input type="hidden" name="client_id" value="<?= (int)$agent['client_id'] ?>"><p class="muted small">Client: <?= e($agent['client_name'] ?? '—') ?>. An MSP administrator can reassign this computer.</p><?php endif; ?>
         <button class="btn-sm btn-primary">Save</button>
       </form>
+      <p><a class="btn-sm" href="hardware_outcome.php?id=<?= (int)$agent['id'] ?>">Device email and hardware outcome</a></p>
     </details>
   </section>
 <?php

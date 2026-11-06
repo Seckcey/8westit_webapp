@@ -6,6 +6,10 @@ is documented in `WESTY_TEMP_RESULT_REPAIR_2026-10-06.md`.
 
 ## Reused execution component
 
+The server compatibility floor for future SYSTEM claim delivery is described in
+[`WESTY_TERMINAL_DELIVERY.md`](WESTY_TERMINAL_DELIVERY.md). The compatibility floor does not
+enable the protocol or change native execution.
+
 Westy uses the unmodified OpenAI Codex CLI **0.160.1** in
 `exec-server --listen stdio` mode. The source tag resolves to
 `d27764b82f7118f674371e6d6e76271d9d606edb`. The selected Windows x64 executable
@@ -51,6 +55,61 @@ The upstream Apache-2.0 license and NOTICE are retained under
 artifact into ignored build output and checks its digest and Authenticode signature.
 Distribution review must include the actual packaged artifact and applicable
 upstream notices; this document is not a legal determination.
+
+## SYSTEM terminal stage diagnostics
+
+The source candidate for these diagnostics is Windows agent **1.26.23** (MSI
+**1.26.23.0**) paired with Companion **0.1.19**. It retains the pinned executor
+**0.160.1** and existing vendor and signing pins. Companion also includes the
+previously merged ended-session page correction: its signed-out page at the
+configured portal origin can remain visible after pairing ends, while reconnect
+and crash handling stay unchanged. This version allocation is source preparation; signing, publication,
+installed upgrade and actual native execution require separate release evidence.
+
+The service opts into an optional per-action diagnostic callback through its
+existing protected `RuntimeDiagnostics.Phase` logger (`phase=terminal_v2`). The
+companion's existing three-argument peer constructor leaves this callback off.
+Diagnostics do not decide execution, authority, timeout, retries, Stop or recovery.
+A failed callback cannot change the action result. The service's existing
+3,000-millisecond request budget and the immutable progress-only retry remain
+unchanged. There are no polling records or new log roots, size limits or collectors.
+
+Records contain only an action ID, fixed stage/outcome/error categories, bounded
+elapsed milliseconds, numeric HRESULT/Windows error, and observed-start,
+initial-authority, final-save and final-acknowledgment flags. They never include
+commands, streams, paths, response bodies, exception messages/stacks/data, type
+names, credentials or environment values.
+
+`claim_saved` follows durable claim creation. `start_send` precedes the request;
+`start_accepted` follows a parsed running response. `executor_init`/`executor_ready`
+surround the pinned runtime initialization. `initial_authority` surrounds the
+first current-authority exchange, before `process_start`. Later pipe/read/control
+failures are classified as `execution`, not a failed process-start request.
+`final_save` distinguishes local persistence from the server's `final_ack`;
+`final_retire` separately records local removal of acknowledged output. `stop`
+records the existing final request. A failed local save still permits an actual
+available result to be delivered. A server acknowledgment recorded before failed
+local retirement remains acknowledgment evidence, not permission to replay.
+
+These records narrow an observed failure; they do not themselves prove completion
+or settle historical UNKNOWN actions. Agent version text alone does not identify
+the compiled runtime source, and a matching installed executor hash does not prove
+initialization or command execution. Before any native release, bind the observed
+released Agent artifact to its source and resolve the paired Agent/Companion
+versions, package and signing identities with the release owner. Source/CI tests
+and classic diagnostic jobs do not replace actual native SYSTEM first-progress
+and final-result acceptance.
+
+The EndpointRuntime harness covers lost/refused start replies, initialization
+faults, initial authority loss, callback failure, local-save failure and lost final
+acknowledgment with immutable no-replay receipts. Its `--diagnostics-only` mode
+checks initialization faults without launching an executor or creating a fixture.
+The ordinary full harness retains its real pinned-runtime checks; the disposable
+SYSTEM storage lane also checks emitted stages and requires all 66 assertions.
+Agent assertions exercise the actual fixed projection/logger adapter and throwing
+sink; `--terminal-diagnostics-only` runs those checks with the existing scheduling
+and Stop assertions. No desktop SYSTEM test, MSI installation or signing is part
+of these assertions.
 
 ## Private terminal storage
 
@@ -110,6 +169,15 @@ the existing staff task, repair generation and device fence without needing a
 chat window or screen-control toggle. Interactive operations remain on the signed-in
 desktop, with target/session validation, Stop, user takeover and locked-desktop
 handling. UAC, passwords, MFA and the secure desktop remain human controls.
+
+Agent HTTP requests begin independently of the workflow cron process. The staff
+SYSTEM branch initializes the diagnostic authority helpers before checking the
+queue sponsor and execution approval; an idle poll cannot qualify a queued poll.
+A claim reserves the existing action but does not record execution delivery. Start
+rechecks current authority and records delivery once; progress settles the original
+job and identical final receipts are idempotent. A lost claim is never replayed.
+Stop, expired work, revoked staff authority and human ticket ownership still prevent
+an old action from being dispatched.
 
 The executor is not a browser or desktop automation API. Westy's existing
 UIAutomation, screenshots and SendInput participant must provide actual browser

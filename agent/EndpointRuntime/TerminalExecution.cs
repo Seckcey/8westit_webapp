@@ -24,8 +24,18 @@ namespace EightWest.Endpoint
         public const string Runtime = "codex-exec-server-0.160.1-windows-x64";
         private readonly string executable;
         private readonly string home;
+        private readonly TerminalTrace trace;
+        private readonly Func<string, string, CancellationToken, Task<CodexExecutionRuntime>> startRuntime;
         public TerminalExecution(string executable, string privateRuntimeHome)
-        { this.executable = executable; home = privateRuntimeHome; }
+            : this(executable, privateRuntimeHome, null) { }
+        internal TerminalExecution(string executable, string privateRuntimeHome, TerminalTrace trace,
+            Func<string, string, CancellationToken, Task<CodexExecutionRuntime>> startRuntime = null)
+        {
+            this.executable = executable; home = privateRuntimeHome; this.trace = trace;
+            // Instance-only initialization seam for the assertion harness. Production
+            // always uses the same verified executor; no setting or global override.
+            this.startRuntime = startRuntime ?? CodexExecutionRuntime.Start;
+        }
 
         public async Task<TerminalProgress> Execute(TerminalGrant grant,
             Func<TerminalProgress, CancellationToken, Task<TerminalControl>> exchange, CancellationToken cancellation)
@@ -42,11 +52,15 @@ namespace EightWest.Endpoint
                 CodexExecutionRuntime runtime = null;
                 try
                 {
-                    runtime = await CodexExecutionRuntime.Start(executable, home, timeout.Token);
+                    trace?.Record(TerminalStage.ExecutorInit, TerminalOutcome.Started);
+                    runtime = await startRuntime(executable, home, timeout.Token);
+                    trace?.Record(TerminalStage.ExecutorReady, TerminalOutcome.Succeeded);
                     // Confirm current authority before the first process/start, after runtime startup.
+                    trace?.Record(TerminalStage.InitialAuthority, TerminalOutcome.Started);
                     var initial = await exchange(progress, timeout.Token);
                     RequireLease(initial);
                     if (initial.input != null) throw new InvalidOperationException("terminal_input_before_start");
+                    trace?.Record(TerminalStage.InitialAuthority, TerminalOutcome.Succeeded);
                     var powershell = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
                     var cwd = grant.working_directory ?? (grant.execution_context == "system" ? Environment.GetFolderPath(Environment.SpecialFolder.System) : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
                     // Script bytes stay out of the process command line and disk. A private pipe
@@ -65,7 +79,10 @@ namespace EightWest.Endpoint
                             + "try { Import-Module ([IO.Path]::Combine($PSHOME,'Modules','Microsoft.PowerShell.Utility','Microsoft.PowerShell.Utility.psd1')); "
                             + "& ([ScriptBlock]::Create([Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($westyScriptBytes)))); if (-not $?) { exit 1 } } catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }";
                         var argv = new[] { powershell, "-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", Convert.ToBase64String(Encoding.Unicode.GetBytes(wrapper)) };
+                        trace?.Record(TerminalStage.ProcessStart, TerminalOutcome.Started);
                         await runtime.StartProcess(grant.action_id, argv, cwd, grant.tty, true, timeout.Token);
+                        trace?.Record(TerminalStage.ProcessStart, TerminalOutcome.Succeeded);
+                        trace?.Executing(); // Later pipe/read/control failures are not process/start failures.
                         await pipe.WaitForConnectionAsync(timeout.Token);
                         using (var writer = new StreamWriter(pipe, new UTF8Encoding(false), 4096, true))
                         { await writer.WriteLineAsync(Convert.ToBase64String(Encoding.Unicode.GetBytes(grant.command))); await writer.FlushAsync(); }
@@ -109,12 +126,18 @@ namespace EightWest.Endpoint
                 }
                 catch (Exception e) when (e is OperationCanceledException || e is IOException || e is InvalidOperationException || e is ObjectDisposedException)
                 {
+                    trace?.Failure(e);
                     progress.sequence++;
                     progress.state = "unknown"; progress.exit_code = null;
                     progress.stdout = output.Text; progress.stderr = error.Text;
                     progress.duration_ms = watch.ElapsedMilliseconds;
                     progress.truncated |= output.Truncated || error.Truncated;
                     return progress;
+                }
+                catch (Exception failure) when (!(failure is OutOfMemoryException) && !(failure is StackOverflowException))
+                {
+                    trace?.Failure(failure);
+                    throw; // Preserve the peer's existing treatment of other initialization failures.
                 }
                 finally { runtime?.Dispose(); }
             }

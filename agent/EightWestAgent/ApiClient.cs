@@ -9,7 +9,7 @@ using System.Web.Script.Serialization;
 namespace EightWest.Agent
 {
     /// <summary>HTTP client for the 8 West portal API. JSON over HTTPS with a Bearer token.</summary>
-    public class ApiClient
+    public partial class ApiClient
     {
         private readonly string _baseUrl;
         private string _token;

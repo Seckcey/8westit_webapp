@@ -144,6 +144,14 @@ if ($method === 'GET') {
             }
             if (is_array($candidate)) {
                 $claimAllowed = true;
+                if(in_array($candidate['job_type'],['powershell','cmd'],true)&&is_file(__DIR__.'/../../lib/westy_cleanup_stop.php')){
+                    require_once __DIR__.'/../../lib/westy_cleanup_stop.php';
+                    if(mp_cleanup_payload_stopped($pdo,(int)$claimAgent['id'],$candidate['payload'])){
+                        $refuse=$pdo->prepare('UPDATE jobs SET status="expired",finished_at=NOW(),output=? WHERE id=? AND agent_id=? AND status="queued"');
+                        $refuse->execute(['Refused: the owner stopped known cleanup for this computer.',(int)$candidate['id'],(int)$claimAgent['id']]);
+                        $claimAllowed=false;
+                    }
+                }
                 $claimContext = self_healing_v2_claim_context_lock(
                     $pdo,
                     (int)$candidate['id'],
@@ -155,7 +163,7 @@ if ($method === 'GET') {
                     || !is_bool($claimContext['managed'] ?? null)) {
                     throw new UnexpectedValueException('job claim provenance is invalid');
                 }
-                if ($claimContext['managed'] === true) {
+                if ($claimAllowed && $claimContext['managed'] === true) {
                     $approvalGates = automation_approval_claim_gates_locked(
                         $pdo,
                         (int)($claimContext['automation_id'] ?? 0),

@@ -388,7 +388,40 @@ function westy_diag_probe_public(array $row): array
         'decision'       => (string)($row['decision'] ?? ''),
         'job_id'         => ($row['job_id'] ?? null) !== null ? (int)$row['job_id'] : null,
         'result_excerpt' => ($row['result_excerpt'] ?? null) !== null ? (string)$row['result_excerpt'] : null,
+        // Authorization and provider/output prose are never execution evidence.
+        'execution'      => ($row['job_id'] ?? null) === null ? null : [
+            'status' => in_array($row['job_status'] ?? null, ['queued','running','done','error','expired','unknown'], true)
+                ? $row['job_status'] : 'unavailable',
+            'exit_code' => isset($row['job_exit_code']) ? (int)$row['job_exit_code'] : null,
+        ],
     ];
+}
+
+/** Read-only UI projection; the driver/provider transcript keeps its original probe rows. */
+function westy_diag_public_probes(PDO $pdo, int $tenantId, int $sessionId, int $agentId): array
+{
+    $st = tenant_prepare($pdo,
+        'SELECT p.id,p.seq,p.hypothesis,p.explanation,p.script,p.script_sha256,p.class,p.decision,p.job_id,p.result_excerpt,
+                j.status AS job_status,j.exit_code AS job_exit_code
+           FROM westy_diag_sessions s JOIN westy_diag_probes p ON p.session_id=s.id
+           LEFT JOIN jobs j ON j.id=p.job_id AND j.agent_id=s.agent_id
+          WHERE s.id=? AND s.tenant_id=? AND s.agent_id=? ORDER BY p.seq ASC,p.id ASC');
+    $st->execute([$sessionId, $tenantId, $agentId]);
+    return array_map('westy_diag_probe_public', $st->fetchAll(PDO::FETCH_ASSOC));
+}
+
+/** Display only. Completion of a report does not prove a successful check or recovery. */
+function westy_diag_public_outcome(string $status, array $probes): ?string
+{
+    if ($status !== 'done') return null;
+    $completed = 0;
+    foreach ($probes as $probe) {
+        if (!in_array($probe['decision'] ?? '', ['auto','approved'], true)) continue;
+        $execution = $probe['execution'] ?? null;
+        if (($execution['status'] ?? '') !== 'done' || ($execution['exit_code'] ?? null) !== 0) return 'inconclusive';
+        $completed++;
+    }
+    return $completed > 0 ? 'completed' : 'inconclusive';
 }
 
 /** The pending-approval card of the same contract: the EXACT script + its sha256 the UI renders and posts back. PURE. */

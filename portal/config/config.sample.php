@@ -783,6 +783,10 @@ return [
         'bridge_key' => '', // 64 lowercase hex; protected config.php only
         'gateway'    => ['origin' => '', 'key_id' => '', 'secret' => ''], // origin: absolute HTTPS, host only
         'replacement_enabled' => false,
+        // Optional: ONE staff address emailed once per new customer protection request (owner/admin or
+        // employee), naming the client and computer only. '' (or anything that is not one plain address)
+        // sends no email. Mail failures never fail the customer's request. Uses the alerts mailer.
+        'request_notify_email' => '',
     ],
 
     // --- SBE employee attribution: the private ID member-selection reader (joint v2 SBE) ---
@@ -818,6 +822,11 @@ return [
     // Persistent staff-selected queues; migrate before enabling. Does not grant client/device scope.
     // See docs/WESTY_ALERT_QUEUE.md for activation and rollback requirements.
     'westy_queue' => ['enabled' => false],
+    // Versioned SYSTEM claim delivery rollout, independent of execution permission.
+    // A device outside these exact pairs keeps the legacy protocol. No wildcard.
+    // The approved pilot, when separately activated, is tenant 1 / agent 4 only.
+    // Disable new allocation before rollback; retain the compatibility reader.
+    'endpoint_terminal_delivery' => ['enabled' => false, 'devices' => []],
     'westy_workflow' => [
         'enabled' => false,
         // Current registered independent providers and acknowledged client/device ownership.

@@ -52,7 +52,7 @@ function desktop_service_dispatch(PDO $pdo,array $request,?callable $reviewProvi
         return endpoint_shell_service($pdo,$scope,$binding,$action,$input);
     }
     $keys=match($action){
-        'bind','state'=>['session_id'],
+        'bind','state','sign_out'=>['session_id'],
         'renew'=>['session_id','issued_at','authority_expires_at','authority_key'],
         'start','start_auto'=>['session_id','request_key','conversation_id','origin_channel','intent','display_name','allowed_origins'],
         'observe','windows'=>['session_id','task_id','request_key'],
@@ -81,9 +81,9 @@ function desktop_service_dispatch(PDO $pdo,array $request,?callable $reviewProvi
         // Always lock the agent before its session, including the native side.
         $unlocked=desktop_session($pdo,(string)$input['session_id'],$binding['tenant_id'],$binding['client_id'],false);
         $deviceAgent=desktop_agent($pdo,$binding['tenant_id'],(int)$unlocked['agent_id'],true,true);
-        // Safeharbor may bind, read, renew or stop any Mac pairing. Only a control-capable Mac pairing
-        // may also relay westy-cua-v1 calls; legacy v1 work stays Windows-only for every Mac.
-        if(mp_agent_platform($deviceAgent)==='macos'&&!in_array($action,['bind','state','renew','stop'],true)
+        // Safeharbor may bind, read, renew, stop or sign out any Mac pairing. Only a control-capable Mac
+        // pairing may also relay westy-cua-v1 calls; legacy v1 work stays Windows-only for every Mac.
+        if(mp_agent_platform($deviceAgent)==='macos'&&!in_array($action,['bind','state','renew','stop','sign_out'],true)
             &&!(in_array($action,['cua','cua_result'],true)&&desktop_mac_control($pdo,$deviceAgent,$unlocked)))
             throw new DesktopRefused('unsupported_platform',409);
         $session=desktop_session($pdo,$unlocked['session_id'],$binding['tenant_id'],$binding['client_id']);
@@ -107,7 +107,21 @@ function desktop_service_dispatch(PDO $pdo,array $request,?callable $reviewProvi
         if(!is_array($stored)||!desktop_actor_matches($stored,$scope))throw new DesktopRefused('actor_unavailable',403);
         if($action==='stop'){
             if($input['task_id']!==$session['task_id'])throw new DesktopRefused('task_changed');
-            desktop_stop($pdo,$session,'origin_stop');$session['state']='stopped';return desktop_projection($session,$pdo);
+            desktop_stop($pdo,$session,'origin_stop');
+            if(!in_array($session['state'],['revoked','expired'],true))$session['state']='stopped';
+            return desktop_projection($session,$pdo);
+        }
+        // The person signed out of this Companion window, so the computer stops working for them now, not when the
+        // lease runs out. The native capability stops resolving, and signing in again needs a new pairing.
+        if($action==='sign_out'){
+            if(!in_array($session['state'],['revoked','expired'],true)){
+                desktop_stop($pdo,$session,'signed_out');
+                tenant_prepare($pdo,"UPDATE desktop_interactive_sessions SET state='revoked' WHERE tenant_id=? AND session_id=?")
+                    ->execute([$binding['tenant_id'],$session['session_id']]);
+                desktop_event($pdo,$session,'signed_out');
+                $session['state']='revoked';
+            }
+            return desktop_projection($session,$pdo);
         }
         desktop_authority($pdo,$session,in_array($action,['action','start','start_auto','select','launch'],true),in_array($action,['state','renew'],true)?null:true);
         if($action==='renew')return desktop_connection_renew($pdo,$session,$input);

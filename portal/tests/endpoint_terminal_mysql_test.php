@@ -412,6 +412,7 @@ dx_check(dx_denied(fn()=>$system('terminal_start',$command+['approved'=>true])),
 $system('terminal_start',$command+['approved'=>false]);$progress=$command+['state'=>'completed','sequence'=>1,'input_sequence'=>0,'exit_code'=>0,'stdout'=>'system synthetic','stderr'=>'','duration_ms'=>1,'truncated'=>false];
 $system('terminal_progress',$command+['progress'=>$progress]);
 $completedCommand=$command;$completedProgress=$progress;
+require __DIR__.'/endpoint_terminal_delivery_customer_mysql_cases.php';
 $prefs=$shellSvc('terminal_preferences',[]);$restricted=$prefs['restrictions'];$restricted['system']=false;
 $shellSvc('terminal_preferences',['revision'=>$prefs['revision'],'restrictions'=>$restricted]);
 dx_check(dx_denied(fn()=>$shellSvc('terminal_queue',$terminalInput('system'))),'current personal restriction blocks SYSTEM while preserving user tools');
@@ -466,4 +467,33 @@ dx_check($receipt['content_expired']&&$receipt['progress']['stdout']===''&&$rece
     &&$late['result_json']===null&&$late['finished_at']===$stopped['finished_at'],'late result preserves outcome and original content deadline without restoring bytes');
 dx_check($shellNative('terminal_progress',$command+['progress'=>$progress])['state']==='completed','late final hash remains replay-safe after expiry');
 require __DIR__.'/endpoint_terminal_recovery_mysql_cases.php';
+// Ordinary native JSON delivery uses its saved original-command identity for a later device Stop.
+require_once __DIR__.'/sql_file.php';
+mp_test_execute_sql_file($p,mp_test_migration('2026-11-04_westy_hardware_outcomes.sql'));
+$p->exec("ALTER TABLE agents ADD agent_uid VARCHAR(36) DEFAULT '77777777-7777-4777-8777-777777777777'");
+$p->exec('CREATE TABLE scripts(id INT UNSIGNED PRIMARY KEY,tenant_id INT UNSIGNED,catalog_key VARCHAR(64),body TEXT)');
+require_once $root.'/lib/script_catalog.php';$cleanup='';foreach(mp_builtin_script_catalog() as $entry)if($entry['key']==='maint_component_cleanup')$cleanup=$entry['body'];
+$cleanup=str_replace("\n","\r\n",str_replace(["\r\n","\r"],"\n",$cleanup));
+$i=$terminalInput();$i['command']['command']=$cleanup;$prepared=$shellSvc('terminal_queue',$i);$review($i);
+$before=$readTerminal($prepared['action_id']);$frozen=json_decode(file_get_contents(desktop_transient_directory().'/'.$before['payload_id']),true)['value'];
+$mixedRequest=$terminalInput();$mixedRequest['command']['command']=preg_replace('/\r\n/',"\n",$cleanup,1);
+$mixedQueued=$shellSvc('terminal_queue',$mixedRequest);$review($mixedRequest);$mixedBefore=$readTerminal($mixedQueued['action_id']);
+$p->prepare("INSERT INTO westy_device_cleanup_stops(tenant_id,agent_id,client_id,customer_id,agent_identity_sha256,stopped,revision,reason,authority_ref,updated_by,updated_at) VALUES(1,1,10,?,?,1,1,'Synthetic owner stopped cleanup.','synthetic-human',1,UTC_TIMESTAMP())")
+    ->execute([$shellScope['customer_id'],hash('sha256','77777777-7777-4777-8777-777777777777')]);
+$claim=$shellNative('terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false]);$after=$readTerminal($prepared['action_id']);
+dx_check($claim['state']==='idle'&&!isset($claim['terminal'])&&$after['state']==='refused'&&$after['terminal_dispatched_at']===null,'actual ordinary native poll refuses known cleanup queued before device Stop without transmitting JSON');
+dx_check($before['script_sha256']===$after['script_sha256']&&$before['terminal_json']===$after['terminal_json']&&json_decode($frozen['payload_json'],true)['command']===$cleanup
+    &&endpoint_terminal_fingerprint($frozen['payload_json'])===json_decode($after['terminal_json'],true)['fingerprint'],'native Stop preserves exact original CRLF command and wire fingerprint history');
+$claim=$shellNative('terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false]);$mixedAfter=$readTerminal($mixedQueued['action_id']);
+dx_check($claim['state']==='idle'&&!isset($claim['terminal'])&&$mixedAfter['state']==='refused'&&$mixedAfter['terminal_json']===$mixedBefore['terminal_json'],'existing decoded native command also honors Stop for mixed newline encodings without rewriting its fingerprint');
+$fresh=$terminalInput();$fresh['command']['command']=$cleanup;
+dx_check(dx_denied(fn()=>$shellSvc('terminal_queue',$fresh)),'ordinary native admission also honors the same known-cleanup Stop');
+$unrelated=$terminalInput();$unrelated['command']['command']='Get-Date';$allowed=$shellSvc('terminal_queue',$unrelated);$review($unrelated);
+$claim=$shellNative('terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false]);
+dx_check($claim['state']==='claimed'&&json_decode($claim['terminal']['payload_json'],true)['command']==='Get-Date','device cleanup Stop permits unrelated native commands through the ordinary delivery path');
+$shellSvc('terminal_cancel',$terminalIdentity($unrelated,$allowed['action_id']));
+$p->exec('UPDATE westy_device_cleanup_stops SET stopped=0,revision=2 WHERE tenant_id=1 AND agent_id=1');
+$allowed=$shellSvc('terminal_queue',$fresh);
+dx_check($allowed['state']==='review_pending','explicit cleanup Allow restores ordinary native admission without replaying the refused task');
+$shellSvc('terminal_cancel',$terminalIdentity($fresh,$allowed['action_id']));
 echo "PASS $checks terminal v2 database assertions\n";

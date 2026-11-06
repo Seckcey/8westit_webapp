@@ -161,6 +161,10 @@ function diag_advance(PDO $pdo, int $tid, int $uid, array $session, array $agent
         $session, westy_diag_probes_for($pdo, $sid),
         westy_diag_device_context($agentRow, diag_agent_alerts($pdo, $agentId)), $note
     );
+    if(is_file(__DIR__.'/westy_cleanup_stop.php')){
+        require_once __DIR__.'/westy_cleanup_stop.php';
+        if(mp_cleanup_stopped($pdo,$agentId))$turn.="\nEXPLICIT CURRENT DEVICE INSTRUCTION: the owner stopped disk cleanup, deletion, component-store and cache reclaim on this computer. Do not propose or run those actions. Other authorized diagnostics and repairs remain available. This instruction survives a new ticket.";
+    }
 
     if (!$terminal&&($workflow||westy_policy_read($pdo)!==null)) {
         $turn .= "\nReviewed diagnostic scripts (use exact bytes for automatic checks):\n" . json_encode(westy_workflow_checks(), JSON_UNESCAPED_SLASHES);
@@ -203,6 +207,10 @@ function diag_advance(PDO $pdo, int $tid, int $uid, array $session, array $agent
         $t = $norm['turn'];
 
         if (!empty($t['done'])) {
+            if($workflow&&is_file(__DIR__.'/westy_hardware.php')){
+                require_once __DIR__.'/westy_hardware.php';
+                mp_hw_session_conclusion($pdo,$session);
+            }
             westy_diag_session_close($pdo, $tid, $sid, 'done', (string)$t['report']);
             audit($uid, $agentId, 'assistant_diag', 'session=' . $sid . ' done probes=' . westy_diag_probe_count($pdo, $sid)
                 . ' report_len=' . mb_strlen((string)$t['report']));

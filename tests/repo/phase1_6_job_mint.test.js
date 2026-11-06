@@ -154,6 +154,9 @@ const RAW_INSERT_ALLOWLIST = new Set([
   'portal/lib/jobs.php',
   'portal/tests/jobs_lib_test.php',
   'portal/tests/job_dispatch_test.php',
+  // CLI-only synthetic completed/queued evidence in SQLite or an explicitly opted-in scratch DB.
+  'portal/tests/westy_hardware_test.php',
+  'portal/tests/customer_device_operations_mysql_test.php',
   'portal/tests/tool_lifecycle_guard_test.php',
   'portal/tests/tenancy_db_test.php',
   // The executed Bitdefender 2D migration proof inserts two job rows into a SCRATCH CI schema
@@ -163,6 +166,7 @@ const RAW_INSERT_ALLOWLIST = new Set([
   // The case-recall fixture has only an in-memory SQLite connection and no portal bootstrap.
   // Its synthetic completed jobs are historical evidence, not production job creation.
   'portal/tests/westy_workflow_learning_test.php',
+  'portal/tests/westy_diag_test.php', // CLI-only, private config, in-memory projection fixture; pinned below.
   // Legacy reconciliation must seed already-delivered jobs, which cannot be minted through
   // the live queue. This CLI suite creates a new synthetic MySQL schema and copied config.
   'portal/tests/repair_execution_mysql_test.php',
@@ -248,6 +252,16 @@ test('manual admin unknown-history fixtures remain inside the guarded repair dat
   assert.equal((stripPhpComments(source).match(/INSERT INTO jobs/gi) || []).length, 1);
   assert.match(source, /mp_job_dispatch_rt\(/);
   assert.match(source, /repair_execution_claim\(/);
+});
+
+test('diagnostic outcome job fixtures stay CLI-only, private-config and in-memory', () => {
+  const source = readN('portal/tests/westy_diag_test.php');
+  assert.match(source, /PHP_SAPI !== 'cli'/);
+  assert.match(source, /new PDO\('sqlite::memory:'/);
+  assert.match(source, /file_put_contents\(\$root \. '\/portal\/config\/config.php', \$fixture\)/);
+  assert.match(source, /require_once \$root \. '\/portal\/lib\/westy_diag.php'/);
+  assert.doesNotMatch(stripPhpComments(source), /\bdb\s*\(/);
+  assert.equal((stripPhpComments(source).match(/INSERT INTO jobs/gi) || []).length, 1);
 });
 
 test('no production PHP outside jobs.php contains a raw jobs INSERT', () => {

@@ -5,7 +5,7 @@
  *
  *   php portal/tests/westy_diag_test.php
  *
- * DB-free, web-server-free, fully ISOLATED FROM THE CHECKOUT (private temp tree; copies the ACTUAL
+ * No external DB or web server; fully ISOLATED FROM THE CHECKOUT (private temp tree; copies the ACTUAL
  * bootstrap.php + tenancy.php + capabilities.php + westy_probe_policy.php + westy_diag.php; fixture
  * config inside that tree). The REAL tenancy seam therefore verifies every westy_diag_sessions
  * statement this suite runs — a missing tenant predicate is a thrown TenantPredicateMissing here,
@@ -19,7 +19,7 @@
  * CODE refuses — a truncated script is a different script than its sha256 binds), the §4 step-4
  * approval hash binding (malformed hash refused BEFORE the driver; mismatch matches zero rows),
  * the append-only update guards, the session status machine's guarded transitions, transcript
- * folding, and the one-constant system prompt. Exit 0 = all pass. NEVER deploy portal/tests/ to
+ * folding, typed execution/outcome projection (in-memory SQLite), and the one-constant system prompt. Exit 0 = all pass. NEVER deploy portal/tests/ to
  * the web host (CLI harness only).
  */
 declare(strict_types=1);
@@ -260,6 +260,55 @@ t('probes[] carries the contract keys',
 $card = westy_diag_pending_card($row);
 t('the approval card binds probe_id + the exact script + its sha256',
     $card['probe_id'] === 9 && $card['script'] === 'Get-Date' && $card['script_sha256'] === hash('sha256', 'Get-Date') && !isset($card['decision']));
+
+t('a proposed or denied probe does not acquire execution evidence', $pub['execution'] === null);
+$expired = westy_diag_probe_public(array_replace($row, ['decision'=>'auto','job_id'=>501,
+    'job_status'=>'expired','job_exit_code'=>null,'result_excerpt'=>'The repair succeeded.']));
+t('expired execution stays distinct from automatic authorization and excerpt prose',
+    $expired['decision'] === 'auto' && $expired['execution'] === ['status'=>'expired','exit_code'=>null]
+    && westy_diag_public_outcome('done', [$expired]) === 'inconclusive');
+foreach (['queued','running','error','expired','unknown','unavailable'] as $jobStatus) {
+    $p = westy_diag_probe_public(array_replace($row, ['decision'=>'approved','job_id'=>501,'job_status'=>$jobStatus,'job_exit_code'=>null]));
+    t('a report cannot convert '.$jobStatus.' into successful execution', westy_diag_public_outcome('done', [$p]) === 'inconclusive');
+}
+$completed = westy_diag_probe_public(array_replace($row, ['decision'=>'auto','job_id'=>501,'job_status'=>'done','job_exit_code'=>'0']));
+t('a known zero exit is typed and supports completed checks, not recovery',
+    $completed['execution'] === ['status'=>'done','exit_code'=>0] && westy_diag_public_outcome('done', [$completed]) === 'completed');
+foreach ([null, '1'] as $exitCode) {
+    $p = westy_diag_probe_public(array_replace($row, ['decision'=>'auto','job_id'=>501,'job_status'=>'done','job_exit_code'=>$exitCode]));
+    t('done with '.($exitCode ?? 'unknown').' exit remains inconclusive', westy_diag_public_outcome('done', [$p]) === 'inconclusive');
+}
+t('one successful check cannot hide an expired check', westy_diag_public_outcome('done', [$completed, $expired]) === 'inconclusive');
+t('a report without a successful device result is inconclusive', westy_diag_public_outcome('done', []) === 'inconclusive');
+t('a denial remains history without inventing a job', westy_diag_public_outcome('done', [$completed, array_replace($pub,['decision'=>'denied'])]) === 'completed');
+foreach (['active','awaiting_approval','aborted','error'] as $state) {
+    t($state.' retains its existing session meaning', westy_diag_public_outcome($state, [$expired]) === null);
+}
+
+// Exercise the real read-only join, including a broken cross-device job link.
+tenant_bind(1);
+$projection = new PDO('sqlite::memory:', null, null, [PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
+$projection->exec('CREATE TABLE westy_diag_sessions(id INTEGER,tenant_id INTEGER,agent_id INTEGER);
+    CREATE TABLE westy_diag_probes(id INTEGER,session_id INTEGER,seq INTEGER,hypothesis TEXT,explanation TEXT,
+      script TEXT,script_sha256 TEXT,class TEXT,decision TEXT,job_id INTEGER,result_excerpt TEXT);
+    CREATE TABLE jobs(id INTEGER,agent_id INTEGER,status TEXT,exit_code INTEGER);
+    INSERT INTO westy_diag_sessions VALUES(301,1,7),(302,2,7);
+    INSERT INTO jobs VALUES(501,7,"expired",NULL),(502,8,"done",0);
+    INSERT INTO westy_diag_probes VALUES
+      (901,301,1,"h","e","Get-Date","sha","mutating","auto",501,"[job status: expired, exit code: unknown]"),
+      (902,301,2,"h","e","Get-Date","sha","read_only","approved",502,"untrusted output"),
+      (903,302,1,"other tenant","e","Get-Date","sha","read_only","approved",501,NULL)');
+$projected = westy_diag_public_probes($projection,1,301,7);
+t('the UI projection preserves exact history with typed expired outcome',
+    count($projected) === 2 && $projected[0]['id'] === 901 && $projected[0]['execution']['status'] === 'expired'
+    && $projected[0]['result_excerpt'] === '[job status: expired, exit code: unknown]');
+t('another device cannot supply successful execution to the session', $projected[1]['execution'] === ['status'=>'unavailable','exit_code'=>null]);
+t('another tenant or agent cannot read the projection',
+    westy_diag_public_probes($projection,2,301,7) === [] && westy_diag_public_probes($projection,1,301,8) === []);
+t('the projection does not mutate stored sessions, decisions or jobs',
+    (int)$projection->query('SELECT COUNT(*) FROM westy_diag_sessions')->fetchColumn() === 2
+    && $projection->query('SELECT decision FROM westy_diag_probes WHERE id=901')->fetchColumn() === 'auto'
+    && $projection->query('SELECT status FROM jobs WHERE id=501')->fetchColumn() === 'expired');
 
 /* ── The one-constant prompt + tiny strict schema (spec §6 + the 2026-08-07 grammar lesson) ──── */
 t('the prompt lives in one constant and names the probe contract',

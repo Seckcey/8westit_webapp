@@ -1,0 +1,11 @@
+/var/log/milepost-westy-workflow.log {
+    weekly
+    rotate 8
+    missingok
+    notifempty
+    su root root
+    create 0640 eightwest-milepost eightwest-milepost
+    compress
+    delaycompress
+    # A running minute worker may finish on the renamed log. Never copytruncate.
+}

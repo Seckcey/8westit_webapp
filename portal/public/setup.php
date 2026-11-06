@@ -5,35 +5,35 @@
  *
  * TENANCY (Phase 7 / T-3): this page runs before any user — and therefore any session — can exist,
  * so it binds the BOOTSTRAP tenant explicitly (MP_SINGLE_TENANT_ID, the 8 West house tenant) per
- * the T-1 binding design §5. The gate is deliberately a GLOBAL count: a fresh install has no users
- * in any tenant, and any user anywhere means setup's moment has passed.
+ * the T-1 binding design §5. The gate is deliberately GLOBAL: a fresh install has no users in any
+ * tenant, and any user anywhere means setup's moment has passed. It asks mp_setup_any_user_exists()
+ * in lib/tenancy.php, because a house-tenant count (all the seam allows here) would reopen this
+ * public page whenever the house tenant had no users but other MSPs did.
+ *
+ * SIGN-IN (MP-01): password sign-in finds an account only by its email, so the admin is created with
+ * the email they will sign in with and the username the suite derives from it — the old form saved a
+ * username and no email, which left a new install's admin unable to sign in.
  */
 declare(strict_types=1);
 require_once __DIR__ . '/../lib/auth.php';
+require_once __DIR__ . '/../lib/user_accounts.php';
 enforce_https();
 security_headers();
 
-$userCount = (int)tenant_query(db(), 'SELECT COUNT(*) FROM users WHERE tenant_id = ?', [MP_SINGLE_TENANT_ID], MP_SINGLE_TENANT_ID)->fetchColumn();
-if ($userCount > 0) {
+if (mp_setup_any_user_exists(db())) {
     http_response_code(403);
     exit('Setup is already complete. Delete setup.php if you like.');
 }
 
 $msg = '';
+$typedName = '';
+$typedEmail = '';
 if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
-    $username = trim((string)($_POST['username'] ?? ''));
-    $fullname = trim((string)($_POST['full_name'] ?? ''));
-    $pass     = (string)($_POST['password'] ?? '');
-    if ($username === '' || strlen($pass) < 10) {
-        $msg = 'Username required and password must be at least 10 characters.';
-    } else {
-        $hash = password_hash($pass, PASSWORD_DEFAULT);
-        tenant_query(db(),
-            'INSERT INTO users (tenant_id, username, password_hash, full_name, role) VALUES (?,?,?,?,"admin")',
-            [MP_SINGLE_TENANT_ID, $username, $hash, $fullname],
-            MP_SINGLE_TENANT_ID);
-        header('Location: login.php'); exit;
-    }
+    // Kept for the form if it comes back with a problem; the passwords never are.
+    $typedName  = trim((string)($_POST['full_name'] ?? ''));
+    $typedEmail = trim((string)($_POST['email'] ?? ''));
+    $msg = mp_setup_create_admin(db(), MP_SINGLE_TENANT_ID, $_POST) ?? '';
+    if ($msg === '') { header('Location: login.php?setup=done'); exit; }
 }
 ?><!doctype html>
 <html lang="en"><head><meta charset="utf-8">
@@ -52,9 +52,10 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
   </div>
   <?php if ($msg): ?><div class="alert"><?= e($msg) ?></div><?php endif; ?>
   <form method="post">
-    <label>Full name<input name="full_name" placeholder="Frank Gonzalez"></label>
-    <label>Username<input name="username" required autofocus></label>
-    <label>Password <small>(10+ characters)</small><input type="password" name="password" required></label>
+    <label>Full name<input name="full_name" placeholder="Frank Gonzalez" value="<?= e($typedName) ?>"></label>
+    <label>Email <small>(you sign in with this)</small><input type="email" name="email" required autofocus autocomplete="username" value="<?= e($typedEmail) ?>"></label>
+    <label>Password <small>(10+ characters)</small><input type="password" name="password" required minlength="10" autocomplete="new-password"></label>
+    <label>Confirm password<input type="password" name="password_confirm" required minlength="10" autocomplete="new-password"></label>
     <button class="btn-primary">Create account</button>
   </form>
 </div>

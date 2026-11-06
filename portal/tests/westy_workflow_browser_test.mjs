@@ -81,6 +81,7 @@ function westy_workflow_readiness(array $a,array $c,bool $s,bool $managedAdmitte
 function westy_queue_reason(string $r): string { return 'This client is not in the approved Westy scope.'; }
 function westy_workflow_allowed(array $alert,?PDO $pdo=null): bool { return ($_GET['fixture_enabled'] ?? '1') === '1'; }
 function westy_workflow_for_session(PDO $pdo, int $session): ?array { return ['id'=>'fixture-workflow']; }
+function westy_workflow_snapshot(PDO $pdo, int $session): ?array { return ['id'=>'fixture-workflow','state'=>isset($_GET['fixture_continued'])?'continued':(isset($_GET['fixture_reset'])?'reset':'working')]; }
 function westy_workflow_alert(PDO $pdo, int $alert): ?array {
     return $alert === 42 ? ['agent_id'=>71,'message'=>'Storage usage is above the warning threshold.'] : null;
 }
@@ -186,7 +187,7 @@ async function newFixture({ width = 1440, query = 'alert_id=42', initial = snaps
   let current = initial;
   page.on('pageerror', error => errors.push(error.message));
   page.on('console', message => {
-    if (message.type() !== 'error') return;
+    if (!['error','warning'].includes(message.type())) return;
     // A deliberately refused API response is a tested HTTP error, not a JS defect.
     if (refusedPoll && message.text().includes('404 (Not Found)')
       && message.location().url.endsWith('/api/assistant_diag.php')) return;
@@ -342,7 +343,62 @@ try {
     await dangerous.context.close();
   }
 
-  const done = await newFixture({query:'session=101',initial:snapshot({status:'done',pending:null,report:'The approved repair finished. Fresh monitoring is still required.'})});
+  for (const width of [1440,390]) {
+    const expiredProbe = {...probe('mutating'),id:9,decision:'auto',job_id:501,
+      execution:{status:'expired',exit_code:null},result_excerpt:'[job status: expired, exit code: unknown]'};
+    const expired = await newFixture({width,query:'session=101',initial:snapshot({status:'done',diagnostic_outcome:'inconclusive',
+      pending:null,probes:[expiredProbe],report:'Untrusted report prose says recovery verified.'})});
+    await expired.page.getByText('diagnosis inconclusive',{exact:true}).waitFor();
+    check(`expired diagnostic ${width}px loads the intended nonblank page`,
+      new URL(expired.page.url()).pathname==='/westy_diag.php' && (await expired.page.title()).includes('Milepost')
+      && await expired.page.getByRole('heading',{name:'Westy Troubleshooting',exact:true}).count()===1);
+    check(`expired diagnostic ${width}px labels authorization, not execution`,
+      (await expired.page.locator('#wd-feed').textContent()).includes('authorized automatically')
+      && !(await expired.page.locator('#wd-feed').textContent()).includes('ran automatically'));
+    check(`expired diagnostic ${width}px preserves typed outcome and exact history`,
+      (await expired.page.locator('#wd-feed').textContent()).includes('expired — no confirmed completion')
+      && await expired.page.locator('.wd-result').textContent()===expiredProbe.result_excerpt);
+    check(`expired diagnostic ${width}px never promotes prose to recovery`,
+      (await expired.page.locator('#wd-workflow-status').innerText()).includes('Diagnostic report is inconclusive. These checks do not verify a repair or recovery. Review the saved checks below.')
+      && !(await expired.page.locator('#wd-workflow-status').innerText()).includes('Waiting for fresh monitoring'));
+    check(`expired diagnostic ${width}px retains the same ticket`,
+      await expired.page.getByRole('link',{name:'Open Safeharbor ticket'}).getAttribute('href')==='https://safeharbor.8westit.com/ticket.php?id=301');
+    await expired.page.getByText('The exact probe script',{exact:true}).click();
+    check(`expired diagnostic ${width}px script disclosure preserves exact bytes`,await expired.page.locator('.wd-script code').textContent()===expiredProbe.script);
+    check(`expired diagnostic ${width}px fits the viewport`,await expired.page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    await expired.page.screenshot({path:path.join(SCREENSHOTS,`westy-workflow-inconclusive-${width}.png`),fullPage:true});
+    await nextPoll(expired);
+    check(`expired diagnostic ${width}px does not replay or change a job`,expired.requests.every(request=>request.action==='poll'));
+    await expired.context.close();
+  }
+  for (const status of ['active','awaiting_approval','aborted','error']) {
+    const state = await newFixture({query:'session=101',initial:snapshot({status,diagnostic_outcome:null,pending:null,
+      probes:[{...probe(),decision:'denied',execution:null}],workflow:null,error:status==='error'?'Saved diagnostic error':null})});
+    await state.page.getByText('you denied',{exact:true}).waitFor();
+    check(`${status} keeps its session label and denial`,await state.page.locator('#wd-status').textContent()===
+      ({active:'working',awaiting_approval:'needs your approval',aborted:'stopped',error:'needs a technician'})[status]);
+    await state.context.close();
+  }
+  const legacy = await newFixture({query:'session=101',initial:snapshot({status:'done',pending:null,report:'Saved report without outcome metadata.'})});
+  await legacy.page.getByText('Report ready. Recovery has not been verified.',{exact:true}).waitFor();
+  check('missing outcome metadata makes no successful-check claim',await legacy.page.locator('#wd-status').textContent()==='report ready');
+  await legacy.context.close();
+
+  for (const probes of [[], [{...probe(),decision:'auto',execution:{status:'expired',exit_code:null}}]]) {
+    const resolved = await newFixture({query:'session=101',initial:snapshot({status:'done',diagnostic_outcome:'inconclusive',pending:null,
+      probes,report:'Saved inconclusive diagnostic report.',workflow:{...snapshot().workflow,state:'resolved'}})});
+    await resolved.page.getByText('diagnosis inconclusive',{exact:true}).waitFor();
+    check(`independent resolution with ${probes.length?'expired':'missing'} result retains authoritative workflow truth`,
+      (await resolved.page.locator('#wd-workflow-status').innerText()).includes('Monitoring verified recovery and Safeharbor closed the ticket.'));
+    check(`inconclusive ${probes.length?'expired':'missing'} result scopes uncertainty to these checks`,
+      (await resolved.page.locator('#wd-report').innerText()).includes('These diagnostic results do not establish whether a repair or recovery occurred.')
+      && !(await resolved.page.locator('#wd-report').innerText()).includes('No repair or recovery is verified'));
+    check('resolved diagnostic retains the separate ticket link',await resolved.page.getByRole('link',{name:'Open Safeharbor ticket'}).count()===1);
+    await resolved.context.close();
+  }
+
+  const done = await newFixture({query:'session=101',initial:snapshot({status:'done',diagnostic_outcome:'completed',pending:null,
+    probes:[{...probe(),decision:'approved',execution:{status:'done',exit_code:0}}],report:'The approved repair finished. Fresh monitoring is still required.'})});
   await done.page.getByText('Report ready. Waiting for fresh monitoring to verify recovery.',{exact:true}).waitFor();
   check('diagnostic completion is labelled report ready',await done.page.locator('#wd-status').textContent()==='report ready');
   check('a report alone does not claim the ticket is resolved',!(await done.page.locator('#wd-workflow-status').innerText()).includes('closed the ticket'));
@@ -368,6 +424,29 @@ try {
   check('queue evidence uses read-only snapshot requests',saved.requests.length>0&&saved.requests.every(r=>r.action==='snapshot'));
   check('queue evidence hides command and abort controls',!(await saved.page.locator('#wd-abort').isVisible())&&await saved.page.locator('#wd-approval button').count()===0);
   await saved.context.close();
+  for (const status of ['error','aborted']) {
+    const history = await newFixture({width:390,query:'session=101&fixture_reset=1',initial:snapshot({read_only:true,status,pending:null,
+      workflow:{state:'reset',handoff_pending:false,needs_operator:false,ticket_url:null,approval_policy:'Historical ticket handoff reset. Original session evidence is retained.'}})});
+    await history.page.getByText('Historical ticket handoff reset. Original session evidence is retained.',{exact:true}).waitFor();
+    check(`reset ${status} history uses only snapshot requests`,history.requests.length>0&&history.requests.every(r=>r.action==='snapshot'));
+    check(`reset ${status} history exposes no command or stale ticket controls`,!(await history.page.locator('#wd-abort').isVisible())&&await history.page.locator('#wd-approval button').count()===0&&await history.page.getByRole('link',{name:'Open Safeharbor ticket'}).count()===0);
+    check(`reset ${status} history shows an explicit historical disposition`,(await history.page.locator('#wd-workflow-status').innerText()).includes('saved history from a ticket handoff reset'));
+    const initialRequests=history.requests.length;await history.page.clock.runFor(8000);
+    check(`reset ${status} history does not keep polling`,history.requests.length===initialRequests);
+    await history.context.close();
+  }
+  for (const status of ['done','error','aborted']) {
+    const history = await newFixture({width:390,query:'session=101&fixture_continued=1',initial:snapshot({read_only:true,status,pending:null,
+      workflow:{state:'continued',archived:true,handoff_pending:false,needs_operator:false,ticket_url:'https://safeharbor.8westit.com/ticket.php?id=88',approval_policy:'Saved continuation history.'}})});
+    await history.page.getByText('Saved continuation history.',{exact:true}).waitFor();
+    check(`continued ${status} history uses only snapshot requests`,history.requests.length>0&&history.requests.every(r=>r.action==='snapshot'));
+    check(`continued ${status} history has no command controls`,!(await history.page.locator('#wd-abort').isVisible())&&await history.page.locator('#wd-approval button').count()===0);
+    check(`continued ${status} history makes no execution or recovery claim`,(await history.page.locator('#wd-workflow-status').innerText()).includes('These old commands were never dispatched. No repair or recovery is claimed.'));
+    check(`continued ${status} history retains its real case link`,await history.page.getByRole('link',{name:'Open Safeharbor ticket'}).getAttribute('href')==='https://safeharbor.8westit.com/ticket.php?id=88');
+    const count=history.requests.length;await history.page.clock.runFor(8000);
+    check(`continued ${status} history stops polling`,history.requests.length===count);
+    await history.context.close();
+  }
   const refused = await newFixture({query:'session=101',refusedPoll:true});
   await refused.page.getByText('Session not found.',{exact:true}).waitFor();
   const refusedCount = refused.requests.length;

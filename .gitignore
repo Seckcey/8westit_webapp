@@ -76,3 +76,7 @@ portal/public/.playwright-mcp/
 agent-mac/companion/.build/
 agent-mac/companion/.swiftpm/
 agent-mac/companion/dist/
+
+# Python bytecode (created when repo guards run helper scripts)
+__pycache__/
+*.pyc

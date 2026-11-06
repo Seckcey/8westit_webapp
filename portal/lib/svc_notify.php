@@ -214,7 +214,7 @@ function svc_dispatch_due(PDO $pdo, int $limit = 10, ?callable $sender = null): 
     $now = gmdate('Y-m-d H:i:s');
     $st = tenant_prepare($pdo,
         'SELECT * FROM svc_outbox
-          WHERE tenant_id = ? AND delivered_at IS NULL AND next_attempt_at <= ? AND attempts < max_attempts
+          WHERE tenant_id = ? AND delivered_at IS NULL AND next_attempt_at <= ? AND attempts < max_attempts AND (last_error IS NULL OR last_error <> "operator_ticket_reset")
           ORDER BY id ASC LIMIT ' . max(1, $limit)
     );
     $st->execute([tenant_require(), $now]);
@@ -232,14 +232,14 @@ function svc_dispatch_due(PDO $pdo, int $limit = 10, ?callable $sender = null): 
                         $transactionPdo,
                         'SELECT * FROM svc_outbox
                           WHERE id = ? AND tenant_id = ? AND delivered_at IS NULL
-                            AND next_attempt_at <= ? AND attempts < max_attempts',
+                            AND next_attempt_at <= ? AND attempts < max_attempts AND (last_error IS NULL OR last_error <> "operator_ticket_reset")',
                         $tenantId
                     )
                     : tenant_prepare(
                         $transactionPdo,
                         'SELECT * FROM svc_outbox
                           WHERE id = ? AND tenant_id = ? AND delivered_at IS NULL
-                            AND next_attempt_at <= ? AND attempts < max_attempts FOR UPDATE',
+                            AND next_attempt_at <= ? AND attempts < max_attempts AND (last_error IS NULL OR last_error <> "operator_ticket_reset") FOR UPDATE',
                         $tenantId
                     );
                 $lock->execute([(int)$candidate['id'], $tenantId, $now]);

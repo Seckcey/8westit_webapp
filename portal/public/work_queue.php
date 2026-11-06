@@ -19,6 +19,7 @@ require_once __DIR__ . '/../lib/work_queue.php';
 require_once __DIR__ . '/../lib/alert_ignore.php';
 require_once __DIR__ . '/../lib/westy_workflow.php';
 require_once __DIR__ . '/../lib/westy_alert_queue.php';
+require_once __DIR__ . '/../lib/ai.php';
 
 enforce_https();
 $user = require_login();

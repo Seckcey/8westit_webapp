@@ -133,21 +133,24 @@ function diag_snapshot(PDO $pdo, int $tid, int $uid, int $sessionId, ?string $er
         $name = trim((string)$agent['display_name']);
         if ($name === '') $name = (string)$agent['hostname'];
     }
-    $probes = [];
-    foreach (westy_diag_probes_for($pdo, $sessionId) as $row) $probes[] = westy_diag_probe_public($row);
+    $probes = westy_diag_public_probes($pdo, $tid, $sessionId, $agentId);
     $pending = westy_diag_probe_pending($pdo, $sessionId);
     $status  = (string)$session['status'];
     try {
-        $workflow = westy_workflow_public($readOnly ? westy_workflow_for_session($pdo,$sessionId) : westy_workflow_reconcile($pdo, $session));
+        $workflow = $readOnly ? westy_workflow_snapshot($pdo,$sessionId)
+            : westy_workflow_public(westy_workflow_reconcile($pdo,$session));
     } catch (Throwable $e) {
+        try { $history=westy_workflow_snapshot($pdo,$sessionId); } catch(Throwable $ignored) { $history=null; }
         // A completed local abort must remain usable when the remote integration/storage is down.
-        if ($status !== 'aborted') throw $e;
-        $workflow = [
+        if(in_array($history['state']??'', ['reset','continued'],true))$workflow=$history;
+        elseif ($status !== 'aborted') throw $e;
+        else $workflow = [
             'id' => $session['workflow_key'] ?? '', 'ticket_id' => null, 'ticket_url' => null,
             'state' => 'needs_human', 'handoff_pending' => true, 'needs_operator' => true,
             'approval_policy' => 'Session stopped. An administrator must reconcile the ticket handoff.',
         ];
     }
+    $readOnly = $readOnly || in_array($workflow['state']??'', ['reset','continued'],true);
     // The Q&A ledger rides EVERY snapshot so a refresh over ?session=NNN re-renders it; while the
     // follow-ups migration is absent the list stays empty and the composer stays hidden.
     $followups = [];
@@ -159,6 +162,7 @@ function diag_snapshot(PDO $pdo, int $tid, int $uid, int $sessionId, ?string $er
         'session_id' => $sessionId,
         'workflow'   => $workflow,
         'status'     => $status,
+        'diagnostic_outcome' => westy_diag_public_outcome($status, $probes),
         // The FRESH level, so a mid-session flip repaints the banner/labels on the next response.
         'permission' => westy_diag_fresh_level($pdo, $uid),
         'agent'      => ['id' => $agentId, 'name' => $name],

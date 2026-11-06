@@ -212,6 +212,34 @@ t('R2: severity decision IS the shared event whitelist', mp_event_alert_sev('apo
 t('R2: status vocabularies are the shared taxonomy consts', MP_EVENT_ALERT_STATUS === ['open', 'acked', 'resolved']
     && MP_EVENT_JOB_FAILED === ['error', 'expired']);
 
+// A fresh page request must load its own readiness dependency. Warm driver tests
+// already include ai.php and cannot detect a false "waiting for AI setup" banner.
+foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($portalDir . '/lib', FilesystemIterator::SKIP_DOTS)) as $file) {
+    if (!$file->isFile() || $file->isLink() || $file->getExtension() !== 'php') continue;
+    $target = $root . '/portal/lib/' . substr($file->getPathname(), strlen($portalDir . '/lib/'));
+    if (!is_dir(dirname($target))) mkdir(dirname($target), 0700, true);
+    copy($file->getPathname(), $target);
+}
+mkdir($root . '/portal/config', 0700, true);
+mkdir($root . '/portal/public', 0700, true);
+file_put_contents($root . '/portal/config/config.php', '<?php return ["ai"=>["enabled"=>false]];');
+$page = file_get_contents($portalDir . '/public/work_queue.php');
+$boundary = strpos($page, 'enforce_https();');
+t('cold page probe finds the request boundary before authentication or database reads', $boundary !== false);
+if ($boundary !== false) {
+    $probe = $root . '/portal/public/work_queue_bootstrap.php';
+    file_put_contents($probe, substr($page, 0, $boundary) . <<<'PHP'
+$loaded = function_exists('ai_tenant_readiness');
+echo json_encode(['loaded'=>$loaded,'readiness'=>$loaded ? ai_tenant_readiness(1) : null]);
+PHP);
+    $output = []; $code = 0;
+    exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($probe) . ' 2>&1', $output, $code);
+    $cold = json_decode(implode("\n", $output), true);
+    echo 'COLD_WORK_QUEUE ' . json_encode(['exit'=>$code,'result'=>$cold]) . "\n";
+    t('cold Work Queue page loads the real AI readiness helper without the diagnostic driver', $code === 0 && ($cold['loaded'] ?? false) === true);
+    t('cold readiness still reports actually disabled AI as not ready', ($cold['readiness']['ready'] ?? null) === false);
+}
+
 echo "\n";
 if ($FAIL > 0) { echo "PHASE 5.1 WORK QUEUE TESTS FAILED: $FAIL of " . ($PASS + $FAIL) . " failed.\n"; exit(1); }
 echo "PHASE 5.1 WORK QUEUE TESTS PASSED: all $PASS checks passed.\n";

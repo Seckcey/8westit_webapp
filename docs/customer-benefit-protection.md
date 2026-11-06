@@ -18,6 +18,11 @@ Milepost loads only `config/config.php` (copied from `config/config.sample.php`)
   `enabled` is true and to finish an already started replacement.
 - `replacement_enabled` (default `false`) separately admits NEW replacement preparation: recording
   a replacement, its INSTALL and the replacement's first-link check. It also needs `enabled`.
+- `request_notify_email` (default `''`, optional) is one staff address emailed once per NEW customer
+  protection request (owner/admin or employee), after it is committed, through the alerts mailer. It
+  names the client and computer and links to the staff review; it carries no reference, member,
+  customer ID or secret. Empty or invalid sends nothing, and a failed email never fails the request.
+  Waiting requests are also listed on Bitdefender → Deployments.
 Real values are protected runtime configuration and never reuse another channel's secret.
 
 A separate `customer_member_selection` block (`enabled`, `origin`, `hmac_secret`) is the private ID

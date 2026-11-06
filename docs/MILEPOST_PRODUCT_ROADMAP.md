@@ -16,6 +16,21 @@ release log: do not add dated release entries. Git history keeps every earlier v
 
 ## Current features
 
+### Historical Westy ticket reset — applied; preserved history verified
+
+The administrator reset is applied. Safeharbor deleted the exact 2,929 approved tickets
+and retained 18 protected history parents. Milepost archived and released six exhausted
+original claims, preserved the other 16 workflow records and original session/command
+history, and retired two failure events plus 189 service events without changing their
+payloads, attempts or delivery results. The same eligible alert can receive a new session
+and workflow under ordinary permissions and policy.
+
+Original schedules are restored. Signed-in saved sessions retain their original state and
+show the historical reset label. Natural minute ticks run without tenant failure and have
+admitted a fresh automatic queue. A completed real repair and customer acceptance are
+separate evidence. See the
+[operator contract](WESTY_ALERT_QUEUE.md#exact-historical-ticket-reset-operator).
+
 ### Native agent compiler security — published; runtime readability verified
 
 Four Linux/Mac artifacts containing six Go 1.26.10 executables are published, with
@@ -151,7 +166,42 @@ role is preserved. This route creates no device action, ticket, invoice or provi
 claims current protection from historical receipts. This is private read-only acceptance, not paid
 Central readiness.
 
-### Autonomous service first build — internal pilot active
+### Westy automatic alerts — portal outcomes verified; internal device acceptance pending
+
+The ordinary minute scheduler is operational. Automatic alert intake and all
+tenant-1 event fixes are deliberately off for the owner's internal-only test
+window. Weekly maintenance and fleet updates remain off; existing monitoring
+schedules remain enabled. Device tests are limited to 8WV-FRANKIE. The owner's
+cleanup Stop on NEXGEN-JOSHK remains in force; it does not stop Windows or normal
+monitoring.
+
+Saved diagnostics now distinguish automatic authorization from actual execution.
+An expired or unconfirmed check leaves the diagnosis inconclusive. The internal
+native pilot expired without a confirmed start or result, and its original
+Safeharbor ticket reached `needs_human` through the normal grace period. Installing
+the signed agent and Companion is verified separately from native execution.
+The [SYSTEM delivery compatibility floor](WESTY_TERMINAL_DELIVERY.md) is published
+and verified at `3b022025a86dde3209e59e7f8be2282d72100789`; allocation remains off.
+The native implementation passed source qualification. Agent 1.26.24 / Companion
+0.1.20 are allocated for its normal release; final versioned CI, signed media,
+publication and installed acceptance remain pending. The
+[native delivery release record](WESTY_NATIVE_DELIVERY_RELEASE.md) separates those
+gates from the earlier installed 1.26.23 / 0.1.19 pilot.
+
+The original storage case has an accepted hardware-upgrade outcome and a verified
+`no_device_contact` notice; no email was sent. Its normal status refresh now
+settles the saved finding without submitting another outcome. The
+[portal outcome release record](WESTY_PORTAL_OUTCOMES_RELEASE.md) contains the
+runtime, rollback and signed-in evidence. Execution history, original receipts,
+ticket ownership and explicit Stop choices remain intact. Genuine repair,
+symptom-specific recovery and a later client-rollout decision remain outstanding.
+The [workflow guide](WESTY_MSP_WORKFLOW.md#controlled-activation) describes
+capability-policy admission; availability does not prove execution or recovery.
+
+#### Historical September 17 internal pilot
+
+The following records the September 17 pilot, including its then-current
+agent-4 restriction; it is not the current capability-policy scope.
 
 Frankie authorized the first implementation toward unattended routine support.
 The release adds sampled Windows performance diagnostics, database-service

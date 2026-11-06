@@ -2,6 +2,20 @@
 /** Real queue/driver/review bindings/SYSTEM transport. Provider and endpoint output are synthetic. */
 declare(strict_types=1);
 require __DIR__.'/endpoint_shell_alert_mysql_test.php';
+// Exercise the older companion route too, without changing its separately owned fixture.
+$reset();[$q,$fallbackJob]=$issue();
+repair_test_seed_unknown_job($p,11506,3,'Synthetic fallback historical unknown');
+$p->prepare("INSERT INTO repair_executions(tenant_id,agent_id,client_id,customer_id,job_id,owner_token,owner_kind,script_sha256,expires_at,delivered_at)
+    VALUES(1,3,1,?,11506,?,'operator',?,UTC_TIMESTAMP()-INTERVAL 1 HOUR,UTC_TIMESTAMP()-INTERVAL 1 HOUR)")
+    ->execute([$customer,hash('sha256','fallback-old-owner'),hash('sha256','Synthetic fallback historical unknown')]);
+$fallbackHistory=static fn():array=>[$p->query('SELECT * FROM jobs WHERE id=11506')->fetch(),$p->query('SELECT * FROM repair_executions WHERE job_id=11506')->fetch()];
+$fallbackBefore=$fallbackHistory();
+$command=$native('shell_poll',['policy_version'=>1])['shell'];
+$request=['action_id'=>$command['action_id'],'fingerprint'=>$command['fingerprint']];
+check($native('shell_start',$request+['approved'=>false])['state']==='running','legacy staff native start honors default Allow alongside expired historical uncertainty');
+check($fallbackHistory()===$fallbackBefore,'legacy staff native start preserves historical job and lease bytes');
+$native('shell_finish',$request+['result'=>['state'=>'completed','stdout'=>'synthetic current result','stderr'=>'','exit_code'=>0,'duration_ms'=>10,'truncated'=>false]]);
+check($p->query('SELECT status FROM jobs WHERE id='.$fallbackJob)->fetchColumn()==='done','legacy staff result remains bound to its new original job');
 $p->exec(file_get_contents(__DIR__.'/../db/migrations/endpoint_terminal_v2.sql'));
 $system=static fn(int $agent,string $op,array $data=[]):array=>endpoint_terminal_agent($p,['tenant_id'=>1,'id'=>$agent],['contract'=>ENDPOINT_TERMINAL_CONTRACT,'operation'=>$op,'data'=>$data]);
 $resetV2=static function()use($p,$system):void{
@@ -126,4 +140,164 @@ check($exit===0&&$err==='','real generic poll executes without bootstrap failure
 check(($polled['job']['id']??null)===$inventoryJob,'generic inventory is not starved by an offline native-only command: '.$raw);
 check($p->query('SELECT status FROM jobs WHERE id='.$nativeJob)->fetchColumn()==='queued'&&$p->query('SELECT delivered_at FROM repair_executions WHERE job_id='.$nativeJob)->fetchColumn()===null,'skipped native route remains untouched and undelivered');
 
+// Every HTTP request starts without the cron driver's includes. In-process tests
+// above cannot expose a missing staff-authority dependency in the agent route.
+// External provider/presence/Safeharbor and host attestation are synthetic;
+// auth, body parsing, policy, queue, receipts and terminal state are production code.
+copy(__DIR__.'/../public/api/endpoint_terminal.php',$root.'/public/api/endpoint_terminal.php');
+$cleanup=file_get_contents($root.'/lib/desktop_cleanup_readiness.php');
+$cleanup=str_replace('function desktop_cleanup_available():bool','function fixture_host_cleanup_available():bool',$cleanup);
+file_put_contents($root.'/lib/desktop_cleanup_readiness.php',$cleanup."\nfunction desktop_cleanup_available():bool{return true;}\n");
+// A fresh HTTP process cannot call the parent process's synthetic receiver.
+// Give that same external seam a file-backed response; keep receipt validation real.
+$workflow=file_get_contents($root.'/lib/westy_workflow.php');
+$workflow=str_replace('return repair_test_receiver($body);','return fixture_http_workflow_receiver($body);',$workflow);
+$workflow.=<<<'PHP'
+
+function fixture_http_workflow_receiver(string $body):array{
+    $q=json_decode($body,true,32,JSON_THROW_ON_ERROR);
+    $fixture=json_decode((string)file_get_contents(__DIR__.'/../http-workflow.json'),true,8,JSON_THROW_ON_ERROR);
+    if($q['action']!=='status')return ['ok'=>false];
+    return ['ok'=>true]+array_intersect_key($q,array_flip(['event_key','tenant_slug','customer_id','alert_key','workflow_key','action']))
+        +['receipt_id'=>null,'version'=>$q['expected_version'],'state'=>$fixture['state'],'ticket_id'=>10,'ticket_url'=>'https://safeharbor.8westit.com/ticket.php?id=10'];
+}
+
+PHP;
+file_put_contents($root.'/lib/westy_workflow.php',$workflow);
+file_put_contents($root.'/http-workflow.json','{"state":"working"}');
+$socket=stream_socket_server('tcp://127.0.0.1:0',$errno,$error);
+if($socket===false)throw new RuntimeException('Could not reserve the synthetic HTTP port.');
+$address=stream_socket_get_name($socket,false);fclose($socket);
+// The HTTP SAPI also caches PHP config. Each case deliberately changes this
+// synthetic file; it must be read on every request, not after revalidation TTL.
+$server=proc_open([PHP_BINARY,'-d','opcache.enable=0','-d','opcache.enable_cli=0','-S',$address,'-t',$root.'/public'],
+    [0=>['pipe','r'],1=>['file',$root.'/terminal-http.stdout','a'],2=>['file',$root.'/terminal-http.stderr','a']],$httpPipes);
+if(!is_resource($server))throw new RuntimeException('Could not start the synthetic HTTP server.');
+fclose($httpPipes[0]);
+$http=static function(string $operation,array $data,?string $credential=null)use($address,$token):array{
+    $curl=curl_init('http://'.$address.'/api/endpoint_terminal.php');
+    curl_setopt_array($curl,[CURLOPT_POST=>true,CURLOPT_RETURNTRANSFER=>true,CURLOPT_CONNECTTIMEOUT=>1,CURLOPT_TIMEOUT=>5,
+        CURLOPT_HTTPHEADER=>['Content-Type: application/json','Authorization: Bearer '.($credential??$token)],
+        CURLOPT_POSTFIELDS=>json_encode(['contract'=>ENDPOINT_TERMINAL_CONTRACT,'operation'=>$operation,'data'=>$data],JSON_THROW_ON_ERROR)]);
+    $raw=curl_exec($curl);$status=(int)curl_getinfo($curl,CURLINFO_RESPONSE_CODE);$error=curl_error($curl);curl_close($curl);
+    return ['status'=>$status,'body'=>is_string($raw)?json_decode($raw,true):null,'error'=>$error];
+};
+$pollInput=['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false,'recovery_version'=>1];
+try{
+    // Start a fresh synthetic rate window for these independent HTTP cases.
+    // Keep the real limiter and its threshold; earlier fixture activity is history.
+    $p->exec("UPDATE audit_log SET created_at=UTC_TIMESTAMP()-INTERVAL 2 HOUR WHERE action IN ('ai_generate','ai_analyze','assistant_chat','assistant_diag')");
+    $resetV2();
+    for($attempt=0;$attempt<50;$attempt++){
+        $reply=$http('terminal_poll',$pollInput);
+        if($reply['status']!==0)break;
+        usleep(20000);
+    }
+    check($reply['status']===200&&($reply['body']['state']??null)==='idle','cold authenticated HTTP idle poll succeeds');
+    check($http('terminal_poll',$pollInput,str_repeat('8',64))['status']===401,'cold HTTP route rejects a foreign agent credential');
+    $q=queue_start_one();$propose("Write-Output 'cold HTTP synthetic evidence'");westy_queue_tick($p);
+    $row=$p->query('SELECT * FROM endpoint_shell_actions ORDER BY created_at DESC LIMIT 1')->fetch();$job=(int)$row['job_id'];
+    $reply=$http('terminal_poll',$pollInput);
+    check($reply['status']===200&&($reply['body']['state']??null)==='claimed','cold HTTP staff poll claims the queued command: '.json_encode($reply));
+    $claim=$reply['body']['terminal'];$identity=['action_id'=>$row['action_id'],'fingerprint'=>$claim['fingerprint']];
+    check($p->query('SELECT delivered_at FROM repair_executions WHERE job_id='.$job)->fetchColumn()===null,'HTTP claim is not execution delivery');
+    check(!isset($http('terminal_poll',$pollInput)['body']['terminal']),'a separate HTTP request cannot replay a lost claim');
+    $reply=$http('terminal_start',$identity+['approved'=>false]);
+    check($reply['status']===200&&($reply['body']['state']??null)==='running','cold HTTP start revalidates and dispatches once');
+    check($p->query('SELECT delivered_at FROM repair_executions WHERE job_id='.$job)->fetchColumn()!==null,'HTTP start records original execution delivery');
+    check($http('terminal_start',$identity+['approved'=>false])['status']!==200,'duplicate HTTP start is refused');
+    $progress=$identity+['state'=>'completed','sequence'=>1,'input_sequence'=>0,'exit_code'=>0,'stdout'=>'synthetic HTTP result','stderr'=>'','duration_ms'=>10,'truncated'=>false];
+    $reply=$http('terminal_progress',$identity+['progress'=>$progress]);
+    check($reply['status']===200&&($reply['body']['state']??null)==='completed','cold HTTP result settles the existing command');
+    $actual=$p->query('SELECT * FROM jobs WHERE id='.$job)->fetch();
+    check($actual['status']==='done'&&(int)$actual['exit_code']===0&&str_contains($actual['output'],'synthetic HTTP result'),'HTTP endpoint evidence settles the original job');
+    check($http('terminal_progress',$identity+['progress'=>$progress])['status']===200,'identical HTTP receipt is idempotent');
+
+    foreach(['stop','authority','expired','human_owner'] as $change){
+        file_put_contents($root.'/http-workflow.json','{"state":"working"}');
+        $resetV2();$q=queue_start_one();$propose("Write-Output 'must remain unsent'");westy_queue_tick($p);
+        $row=$p->query('SELECT * FROM endpoint_shell_actions ORDER BY created_at DESC LIMIT 1')->fetch();
+        check(is_array($row)&&$row['state']==='queued',"cold HTTP $change fixture creates an original queued action");$job=(int)$row['job_id'];
+        if($change==='stop')westy_queue_control($p,$q['id'],1,'admin','stop');
+        if($change==='authority')$p->exec('UPDATE users SET is_active=0 WHERE id=1');
+        if($change==='expired')$p->exec("UPDATE endpoint_shell_actions SET expires_at=UTC_TIMESTAMP()-INTERVAL 1 SECOND");
+        if($change==='human_owner')file_put_contents($root.'/http-workflow.json','{"state":"human_owned"}');
+        $reply=$http('terminal_poll',$pollInput);
+        check($reply['status']===200&&!isset($reply['body']['terminal']),"cold HTTP $change cannot deliver an old action");
+        check($p->query('SELECT delivered_at FROM repair_executions WHERE job_id='.$job)->fetchColumn()===null
+            &&$p->query('SELECT terminal_dispatched_at FROM endpoint_shell_actions WHERE job_id='.$job)->fetchColumn()===null,"cold HTTP $change preserves never-dispatched history");
+    }
+    require __DIR__.'/endpoint_terminal_delivery_mysql_cases.php';
+}finally{
+    proc_terminate($server);proc_close($server);
+}
+
+// A genuinely started/stopped synthetic action remains UNKNOWN. Fresh independent
+// staff work uses its current preference, never a customer identity or old grant.
+$p->exec('ALTER TABLE users ADD COLUMN suite_subject VARCHAR(64) NULL');
+$setStaffGuard=static function(?string $guard)use($p):void{
+    $p->prepare("INSERT INTO endpoint_shell_preferences(tenant_id,client_id,subject,updated_at,tool_restrictions_json)
+        VALUES(1,1,'synthetic-staff',UTC_TIMESTAMP(),?) ON DUPLICATE KEY UPDATE tool_restrictions_json=VALUES(tool_restrictions_json)")
+        ->execute([$guard===null?'{}':json_encode(['execution_guard'=>$guard])]);
+};
+foreach(['missing','unset','allow','local','deny','claim_deny','start_deny','stop','wrong_action'] as $mode){
+    $resetV2();
+    $p->exec("UPDATE users SET suite_subject='synthetic-staff' WHERE id=1");
+    $p->exec("UPDATE audit_log SET created_at=UTC_TIMESTAMP()-INTERVAL 2 HOUR WHERE action IN ('ai_generate','ai_analyze','assistant_chat','assistant_diag')");
+    $q=queue_start_one();$propose("Write-Output 'synthetic earlier command'");westy_queue_tick($p);
+    $oldJob=(int)$p->query('SELECT id FROM jobs ORDER BY id DESC LIMIT 1')->fetchColumn();
+    $oldAction=endpoint_shell_alert_for_job($p,3,$oldJob);
+    $oldClaim=$system(3,'terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false])['terminal'];
+    $oldIdentity=['action_id'=>$oldAction['action_id'],'fingerprint'=>$oldClaim['fingerprint']];
+    $system(3,'terminal_start',$oldIdentity+['approved'=>false]);$system(3,'terminal_stop',$oldIdentity);
+    $p->exec('UPDATE repair_executions SET expires_at=UTC_TIMESTAMP()-INTERVAL 1 HOUR WHERE job_id='.$oldJob);
+    $p->prepare('UPDATE endpoint_shell_actions SET expires_at=UTC_TIMESTAMP()-INTERVAL 1 HOUR WHERE action_id=?')->execute([$oldAction['action_id']]);
+    for($tick=0;$tick<4;$tick++)westy_queue_tick($p);
+    check(queue_item($q)['status']==='needs_human'&&westy_queue_active($p)===null,'synthetic UNKNOWN reaches its normal human handoff before '.$mode);
+    $oldEvidence=static fn():array=>[$p->query('SELECT * FROM jobs WHERE id='.$oldJob)->fetch(),
+        $p->query('SELECT * FROM repair_executions WHERE job_id='.$oldJob)->fetch(),
+        endpoint_shell_alert_for_job($p,3,$oldJob),$p->query('SELECT * FROM westy_diag_probes WHERE job_id='.$oldJob)->fetch()];
+    $before=$oldEvidence();
+    if($mode==='local')$p->exec('UPDATE users SET suite_subject=NULL WHERE id=1');
+    if(in_array($mode,['unset','allow','deny'],true))$setStaffGuard($mode==='unset'?null:$mode);
+    // A different subject's Deny cannot become this staff account's choice.
+    $p->prepare("INSERT INTO endpoint_shell_preferences(tenant_id,client_id,subject,updated_at,tool_restrictions_json)
+        VALUES(1,1,'synthetic-customer',UTC_TIMESTAMP(),?)")->execute(['{"execution_guard":"deny"}']);
+    $GLOBALS['remote']='working';
+    $next=westy_queue_start($p,1,[103],westy_workflow_uuid());westy_queue_tick($p);
+    if($mode==='deny'){
+        check(queue_item($next)['reason']==='device_busy'&&(int)$p->query('SELECT COUNT(*) FROM jobs')->fetchColumn()===1,
+            'explicit current staff Deny refuses fresh queue admission without a new command');
+    }else{
+        check(queue_item($next)['status']==='active','staff '.$mode.' admits a genuinely new same-device investigation');
+        $propose("Write-Output 'synthetic independent command'");westy_queue_tick($p);
+        $newJob=(int)$p->query('SELECT id FROM jobs ORDER BY id DESC LIMIT 1')->fetchColumn();
+        check($newJob!==$oldJob&&(int)$p->query('SELECT COUNT(*) FROM jobs')->fetchColumn()===2,'staff '.$mode.' mints exactly one new job without replay');
+        $claim=$system(3,'terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false])['terminal'];
+        $newAction=endpoint_shell_alert_for_job($p,3,$newJob);
+        $identity=['action_id'=>$newAction['action_id'],'fingerprint'=>$claim['fingerprint']];
+        if($mode==='claim_deny'){
+            $setStaffGuard('deny');$p->beginTransaction();
+            check(!repair_execution_claim($p,$newJob,3,null,$newAction['action_id']),'current staff Deny is rechecked at the durable delivery claim');
+            $p->commit();
+        }elseif($mode==='start_deny'||$mode==='stop'){
+            if($mode==='start_deny')$setStaffGuard('deny');
+            else westy_queue_control($p,$next['id'],1,'admin','stop');
+            check(denied(static fn()=>$system(3,'terminal_start',$identity+['approved'=>false])),'staff '.$mode.' prevents native start despite a previous grant');
+            check($p->query('SELECT terminal_dispatched_at FROM endpoint_shell_actions WHERE job_id='.$newJob)->fetchColumn()===null,
+                'refused '.$mode.' is still never dispatched');
+        }else{
+            if($mode==='wrong_action'){
+                $p->beginTransaction();
+                check(denied(static fn()=>repair_execution_staff_session_idle($p,3,(int)$newAction['staff_session_id'],$newJob,$oldAction['action_id'])),
+                    'an old native action cannot be substituted as the own-action exclusion');
+                $p->rollBack();
+            }
+            $finish(3,$claim);
+            check($p->query('SELECT status FROM jobs WHERE id='.$newJob)->fetchColumn()==='done',
+                'staff '.$mode.' reaches real synthetic claim/start/result through the ordinary v2 path');
+        }
+    }
+    check($oldEvidence()===$before,'all original UNKNOWN job/receipt/action/probe bytes survive staff '.$mode);
+}
 echo "PASS $pass alert SYSTEM v2 assertions\n";

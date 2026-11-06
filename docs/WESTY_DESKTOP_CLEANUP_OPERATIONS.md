@@ -1,9 +1,29 @@
 # Westy desktop cleanup and local readiness
 
-This is a source candidate and installation runbook, not evidence of a live
-installation. The integration/release owner must install and verify it in the
-separately authorized backend window. It does not enable desktop capability,
-provision credentials, apply schema, sign an installer or authorize endpoint use.
+This is the installation runbook. The next section records what is live; the
+rest is not by itself evidence of an installation. The integration/release owner
+installs and verifies changes in a separately authorized backend window. This
+runbook does not enable desktop capability, provision credentials, apply schema,
+sign an installer or authorize endpoint use.
+
+## Live since October 20, 2026: isolated layout
+
+Westy desktop pairing was refused for every client with `cleanup_unavailable`
+until this was installed on the Milepost EC2 host:
+
+- `/etc/8west/php/runtime-identities.json` in isolated mode: `milepost` 1601:1601,
+  `safeharbor` 1602:1602. `/etc/8west` is `0750` with named `--x` entries for
+  UIDs 33 and 1601-1605 and `other::---`.
+- `/usr/local/lib/8west-desktop-cleanup/cleanup.py` from commit `8374880`
+  (SHA-256 `415ee9f6…`) and `/etc/tmpfiles.d/8west-desktop-cleanup.conf`
+  (SHA-256 `89f9f400…`). Job status folders are `0710` with the exact peer ACLs
+  in the table below.
+- Both readiness gates returned true at 04:36:07 UTC.
+
+Undo material is in
+`/srv/8west/apps/milepost/deploy-state/backups/desktop-cleanup-isolation-2026-10-20`:
+`cleanup.py.old`, `8west-desktop-cleanup.conf.old`, `etc-8west.acl` (the previous
+`/etc/8west` ACL) and `status-dirs.acl` (the previous status-folder ACLs).
 
 ## Required behavior
 

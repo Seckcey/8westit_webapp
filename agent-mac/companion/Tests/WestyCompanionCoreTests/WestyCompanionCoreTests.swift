@@ -175,6 +175,9 @@ final class WestyCompanionCoreTests: XCTestCase {
         XCTAssertEqual(PairingBackoff.delay(afterFailures: 50), 300)
         XCTAssertTrue(CompanionMessage.text(for: "agent_unavailable").contains("Milepost agent"))
         XCTAssertFalse(CompanionMessage.text(for: "anything_else").isEmpty)
+        // A refused server-side preparation has its own plain message, not the generic one.
+        XCTAssertNotEqual(CompanionMessage.text(for: "cleanup_unavailable"), CompanionMessage.text(for: "anything_else"))
+        XCTAssertTrue(CompanionMessage.text(for: "cleanup_unavailable").contains("contact 8 West IT"))
     }
 
     func testReturningToTheWindowNeverLeavesAnExpiredSignInLink() {
@@ -189,5 +192,26 @@ final class WestyCompanionCoreTests: XCTestCase {
         XCTAssertTrue(refresh(true, true, after: 315), "an expired sign-in link is replaced")
         XCTAssertTrue(refresh(true, true, after: 8 * 3600))
         XCTAssertFalse(refresh(true, false, after: 8 * 3600), "a signed-in chat keeps its pairing")
+    }
+
+    func testTheSignedOutPageIsNotReplacedAutomatically() {
+        let origin = "https://safeharbor.8westit.com"
+        func automatic(_ inFront: Bool, _ page: String?, _ portal: String? = "https://safeharbor.8westit.com") -> Bool {
+            PairingRefresh.automatically(windowInFront: inFront, pageURL: page.flatMap { URL(string: $0) }, portalOrigin: portal)
+        }
+        XCTAssertFalse(automatic(true, origin + "/portal/signed-out.php"), "Sign out's page stays on screen")
+        XCTAssertFalse(automatic(true, "https://SafeHarbor.8westit.com/portal/signed-out.php?from=desktop"),
+                       "recognised by origin and path, whatever its query")
+        XCTAssertTrue(automatic(true, origin + "/portal/desktop.php?pair=" + id), "an ended chat page in front still pairs again")
+        XCTAssertTrue(automatic(true, nil), "a window with no page yet still pairs")
+        XCTAssertFalse(automatic(false, origin + "/portal/desktop.php"), "a window in the background never pairs on its own")
+        for page in ["https://evil.example.com/portal/signed-out.php", "https://safeharbor.8westit.com.evil.example/portal/signed-out.php",
+                     "http://safeharbor.8westit.com/portal/signed-out.php", "https://safeharbor.8westit.com:8443/portal/signed-out.php",
+                     origin + "/portal/signed-out.php/", origin + "/Portal/Signed-Out.php", origin + "/signed-out.php"] {
+            XCTAssertTrue(automatic(true, page), "only the portal's own signed-out page holds the pairing back: " + page)
+        }
+        XCTAssertTrue(automatic(true, origin + "/portal/signed-out.php", nil), "no portal origin, no signed-out page")
+        // Coming back to the window, or choosing Chat with Westy, still pairs after Sign out.
+        XCTAssertTrue(PairingRefresh.onReturn(hasPairing: false, waitingForSignIn: false, pairedAt: .distantPast, now: Date()))
     }
 }

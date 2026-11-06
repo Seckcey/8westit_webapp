@@ -59,8 +59,9 @@ final class CompanionSession {
     var onChange: (() -> Void)?
     /// Every new pairing, on the main thread: the chat window loads its Safeharbor page.
     var onPairing: ((Pairing) -> Void)?
-    /// Mint a replacement automatically only while the person has the chat window in front. Otherwise
-    /// wait until they come back to it, so no sign-in link is created and left to expire unseen.
+    /// Mint a replacement automatically only while the person has the chat window in front, and not
+    /// while it shows the signed-out page (`PairingRefresh.automatically`). Otherwise wait until they
+    /// come back to it, so no sign-in link is created and left to expire unseen.
     var shouldReconnect: (() -> Bool)?
 
     private let presence = NativePresenceClient()
@@ -83,6 +84,13 @@ final class CompanionSession {
         let ticker = Timer(timeInterval: 5, repeats: true) { [weak self] _ in self?.tick() }
         RunLoop.main.add(ticker, forMode: .common)
         timer = ticker
+    }
+
+    /// "Try again" is a deliberate request: it skips the automatic backoff and shows Connecting at
+    /// once. A failure still counts, so automatic retries keep backing off afterwards.
+    func retryNow() {
+        retryAt = .distantPast
+        start()
     }
 
     private func tick() {

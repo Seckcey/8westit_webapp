@@ -22,6 +22,7 @@ function enforce_https():void{}
 function require_login():array{return ['id'=>1,'role'=>$_SESSION['fixture_role']??'admin'];}
 function tenant_require():int{return 1;}
 function tenant_effective():int{return 1;}
+function cfg(...$args):array{if(($args[0]??null)==='ai')return ['enabled'=>false];return ['enabled'=>true,'base_url'=>'https://gateway.example.test','key_id'=>'reader','hmac_secret'=>str_repeat('r',32),'tenant_slugs'=>['tenant-a'],'customer_companies_enabled'=>true,'customer_tenant_slugs'=>['tenant-a'],'customer_provisioning_enabled'=>true,'customer_provisioning_key_id'=>'creator','customer_provisioning_hmac_secret'=>str_repeat('p',32)];}
 function tenant_prepare(PDO $db,string $sql,?int $t=null):PDOStatement{return $db->prepare($sql);}
 function tenant_query(PDO $db,string $sql,array $p):PDOStatement{$s=$db->prepare($sql);$s->execute($p);return $s;}
 function mp_active_tenant_write(PDO $db,int $t,callable $fn):mixed{$db->beginTransaction();try{$r=$fn($db);$db->commit();return $r;}catch(Throwable $e){$db->rollBack();throw $e;}}
@@ -42,13 +43,14 @@ function layout_footer():void{echo '</main></body></html>';}
 try {
  await mkdir(path.join(root,'lib'));await mkdir(path.join(root,'public'));await mkdir(shots,{recursive:true});
  await writeFile(path.join(root,'lib','fixture.php'),shell);
- for(const name of ['render','auth','tenancy','realtime','patch','westy_workflow','westy_alert_queue']) await writeFile(path.join(root,'lib',name+'.php'),"<?php require_once __DIR__.'/fixture.php';");
- for(const name of ['alert_ignore','work_queue','activity_events','operator_language','bitdefender_provisioning','bitdefender_customers','bitdefender_customer_deployment']) await copyFile(path.join(portal,'lib',name+'.php'),path.join(root,'lib',name+'.php'));
+ for(const name of ['bootstrap','render','auth','tenancy','realtime','patch','westy_workflow','westy_alert_queue']) await writeFile(path.join(root,'lib',name+'.php'),"<?php require_once __DIR__.'/fixture.php';");
+ for(const name of ['alert_ignore','work_queue','activity_events','operator_language','bitdefender_provisioning','bitdefender_customers','bitdefender_customer_deployment','ai','westy_credentials','automation_approval']) await copyFile(path.join(portal,'lib',name+'.php'),path.join(root,'lib',name+'.php'));
+ // Keep the page's real AI dependency chain; only bootstrap/auth/config remain synthetic.
+ await cp(path.join(portal,'lib','tenant_ai'),path.join(root,'lib','tenant_ai'),{recursive:true});
  // The real route/response validators run; only the network boundary is replaced.
  const gateway=(await readFile(path.join(portal,'lib','security_gateway.php'),'utf8')).replace('function mp_security_gateway_request(','function unused_fixture_network_request(');
  await writeFile(path.join(root,'lib','security_gateway.php'),gateway+`\nrequire_once __DIR__.'/fixture_gateway.php';\n`);
  await writeFile(path.join(root,'lib','fixture_gateway.php'),`<?php
-function cfg(...$args):array{return ['enabled'=>true,'base_url'=>'https://gateway.example.test','key_id'=>'reader','hmac_secret'=>str_repeat('r',32),'tenant_slugs'=>['tenant-a'],'customer_companies_enabled'=>true,'customer_tenant_slugs'=>['tenant-a'],'customer_provisioning_enabled'=>true,'customer_provisioning_key_id'=>'creator','customer_provisioning_hmac_secret'=>str_repeat('p',32)];}
 function mp_bd_workspace_clients(PDO $db):array{return [['id'=>1,'tenant_id'=>1,'name'=>'Example Dental','suite_customer_id'=>'01234567-89ab-4def-8123-456789abcdef']];}
 function bd_deploy_tenant_slug(PDO $db,int $tenant):?string{return $tenant===1?'tenant-a':null;}
 function mp_bd_workspace_url(string $tab,int $client):string{return 'bitdefender.php?client_id='.$client.'&tab='.$tab;}
@@ -72,6 +74,7 @@ function mp_security_gateway_request($tenant,$route,$config,$transport=null,$tim
  await writeFile(path.join(root,'public','fixture_control.php'),`<?php require_once __DIR__.'/../lib/fixture.php';$action=$_GET['action']??'';if($action==='expire')$_SESSION['bd_provision_review']['expires']=time()-1;if($action==='tech')$_SESSION['fixture_role']='tech';if($action==='admin')$_SESSION['fixture_role']='admin';header('Content-Type: application/json');echo json_encode(['adoptions'=>$_SESSION['fixture_adoptions']??0]);`);
  await writeFile(path.join(root,'public','bitdefender.php'),`<?php require_once __DIR__.'/../lib/fixture.php';layout_header('Products',require_login());echo '<p>'.e($_SESSION['bd_provision_notice']['message']??'').'</p>';layout_footer();`);
  for(const name of ['work_queue','attention_action']) await copyFile(path.join(portal,'public',name+'.php'),path.join(root,'public',name+'.php'));
+ await writeFile(path.join(root,'public','readiness_fixture.php'),`<?php ob_start();require __DIR__.'/work_queue.php';ob_end_clean();header('Content-Type: application/json');echo json_encode(ai_tenant_readiness(tenant_require()));`);
  await cp(path.join(portal,'public','assets','css'),path.join(root,'public','assets','css'),{recursive:true});
  await mkdir(path.join(root,'public','assets','js'));
  await copyFile(path.join(portal,'public','assets','js','westy_queue_selection.js'),path.join(root,'public','assets','js','westy_queue_selection.js'));
@@ -83,6 +86,8 @@ function mp_security_gateway_request($tenant,$route,$config,$transport=null,$tim
  let stderr='';server.stderr.on('data',v=>stderr+=v);
  const base='http://127.0.0.1:'+port;
  for(let i=0;i<50;i++){try{if((await fetch(base+'/work_queue.php')).ok)break;}catch{}await new Promise(r=>setTimeout(r,100));if(i===49)throw Error(stderr);}
+ const readiness=await fetch(base+'/readiness_fixture.php');assert.equal(readiness.status,200,'cold real page loads its AI readiness dependency: '+stderr);
+ assert.deepEqual(await readiness.json(),{status:'disabled',ready:false},'real readiness preserves the fixture disabled-AI state without provider calls');
  browser=await chromium.launch({headless:true});
  for(const width of [1440,390]){
   const page=await browser.newPage({viewport:{width,height:1000}});page.on('pageerror',e=>errors.push(e.message));
@@ -148,5 +153,5 @@ function mp_security_gateway_request($tenant,$route,$config,$transport=null,$tim
   await page.close();
  }
  assert.deepEqual(errors,[]);assert.ok(!/PHP (Warning|Fatal|Parse)/.test(stderr),stderr);
- console.log('PASS: desktop/mobile attention, creation and actual recovery page/handler; unknown EDR, acknowledgement, CSRF, one-use/session/expiry/tenant/role fences; no provider calls or PHP/browser errors.');
+ console.log('PASS: cold real AI readiness; desktop/mobile attention, creation and actual recovery page/handler; unknown EDR, acknowledgement, CSRF, one-use/session/expiry/tenant/role fences; no provider calls or PHP/browser errors.');
 } finally {await browser?.close();server?.kill();await rm(root,{recursive:true,force:true});}

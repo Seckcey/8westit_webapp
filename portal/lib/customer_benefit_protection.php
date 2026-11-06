@@ -24,6 +24,7 @@ require_once __DIR__ . '/security_gateway.php';
 require_once __DIR__ . '/customer_protection_replacements.php';
 require_once __DIR__ . '/customer_protection_replacement_prepare.php';
 require_once __DIR__ . '/customer_benefit_employee_attribution.php';
+require_once __DIR__ . '/customer_benefit_request_notify.php';
 
 const MP_CBP_BINDING_NAMESPACE = 'milepost-physical-binding-v1';
 const MP_CBP_CONTEXT = 'milepost-customer-protection-v1';
@@ -392,10 +393,12 @@ function mp_cbp_bind_physical(PDO $pdo, array $ctx, array $agent, array $actor, 
  *                 identity_tenant_slug, subject, session_version, role
  * @param ?string $requestHash only the SBE employee request passes its own namespaced key hash; the
  *                 Family/self request's hash below is unchanged
+ * @param ?bool $created set true only when this call inserted a new request (false on a replay)
  */
 function mp_cbp_record_owner_request(PDO $pdo, array $s, array $agent, string $computer, ?string $sameAsBinding, string $requestKey, int $now,
-    ?string $requestHash = null): array
+    ?string $requestHash = null, ?bool &$created = null): array
 {
+    $created = false;
     if (!$pdo->inTransaction()) throw new LogicException('an owner request requires the caller transaction');
     if (array_key_exists('access', $s) || !in_array($s['role'] ?? null, ['client_owner', 'client_admin'], true)
         || ($s['provider_slug'] ?? null) !== '8west'
@@ -440,6 +443,7 @@ function mp_cbp_record_owner_request(PDO $pdo, array $s, array $agent, string $c
         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)', [(int)$s['tenant_id'], (int)$s['client_id'], (string)$s['customer_id'], (int)$agent['id'],
         $s['identity_tenant_slug'], $s['subject'], $s['session_version'], $s['role'], $computer, $sameAsBinding,
         mp_cbp_candidates_sha256($pdo, (int)$s['tenant_id'], (string)$s['customer_id'], (int)$agent['id']), $reference, $hash, $at], (int)$s['tenant_id']);
+    $created = true;
     return ['reference' => $reference, 'computer' => $computer, 'state' => 'recorded'];
 }
 
@@ -449,8 +453,12 @@ function mp_cbp_record_owner_request(PDO $pdo, array $s, array $agent, string $c
  * customer_device_operations.php and rechecked the principal with mp_cp_authorized.
  * A same-computer statement may name only an earlier record whose CURRENT alias is of a binding of
  * this tenant AND this verified customer; anything else is 404 with nothing written (A58).
+ * A NEW request emails staff once after its commit (customer_benefit_request_notify.php); a replay or
+ * refusal does not, and a failed email never fails the request.
+ *
+ * @param ?callable(PDO,int,string,string):void $notify test seam; defaults to mp_cbrn_notify
  */
-function mp_cbp_owner_request(PDO $pdo, array $config, array $scope, array $input, int $now): array
+function mp_cbp_owner_request(PDO $pdo, array $config, array $scope, array $input, int $now, ?callable $notify = null): array
 {
     // The customer's own owner or administrator, never delegated access: refused before any lock.
     if (array_key_exists('access', $scope) || !in_array($scope['role'] ?? null, MP_CP_WRITE_ROLES, true)) {
@@ -480,10 +488,9 @@ function mp_cbp_owner_request(PDO $pdo, array $config, array $scope, array $inpu
                 [(int)$s['tenant_id'], (int)$m[1], (int)$s['client_id'], (string)$s['customer_id']], (int)$s['tenant_id'])->fetchColumn();
             if (!is_string($sameAs)) throw new CustomerPortalRefused('device_unavailable', 404);
         }
-        $result = mp_cbp_record_owner_request($pdo, $s, $agent, $input['computer'], $sameAs, $input['request_key'], $now);
+        $result = mp_cbp_record_owner_request($pdo, $s, $agent, $input['computer'], $sameAs, $input['request_key'], $now, null, $created);
         mp_cp_audit($pdo, $s, 'protection_requested', $result['reference']);
         $pdo->commit();
-        return $result;
     } catch (MpCbpRefused $e) {
         if ($pdo->inTransaction()) $pdo->rollBack();
         throw new CustomerPortalRefused($e->reason, $e->status);
@@ -491,6 +498,8 @@ function mp_cbp_owner_request(PDO $pdo, array $config, array $scope, array $inpu
         if ($pdo->inTransaction()) $pdo->rollBack();
         throw $e;
     }
+    if ($created) mp_cbrn_after_commit($notify, $pdo, (int)$s['tenant_id'], $result['reference'], 'owner');
+    return $result;
 }
 
 /** The intent row under its lock, in the bound tenant. */

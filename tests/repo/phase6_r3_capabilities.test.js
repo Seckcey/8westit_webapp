@@ -185,7 +185,7 @@ test('the Windows agent advertises a compile-time constant set and the harness p
   }
   assert.ok(!WORKER.includes('"sensor_script_signals"'),
     'the Windows agent must NOT advertise the planned 6.1 sensor before it exists');
-  assert.match(CSPROJ, /<Version>1\.26\.22<\/Version>/, 'the capability-advertising build is release candidate agent 1.26.22');
+  assert.match(CSPROJ, /<Version>1\.26\.24<\/Version>/, 'the capability-advertising build is release candidate agent 1.26.24');
   assert.match(HARNESS, /Worker\.AdvertisedCapabilities/, 'the harness must exercise the advertised set');
   assert.match(HARNESS, /caps\.Length == 23/, 'the harness must pin the 23-key set (the prior 22 plus the 2D Bitdefender installer)');
   assert.match(HARNESS, /caps\.Contains\("sensor_av_posture"\)/, 'the harness must pin the shipped 6.1a sensor');
@@ -198,7 +198,7 @@ test('the Mac 0.6.0 agent advertises health independently of its remote-readines
     'the Mac advertised set includes health separately from remote readiness');
   assert.match(MACPORTAL, /"capabilities":\s+currentCapabilities\(\),/,
     'the Mac heartbeat body must carry the advertised set');
-  assert.match(MACMAIN, /const agentVersion = "0\.6\.0"/, 'the Mac health build is 0.6.0');
+  assert.match(MACMAIN, /const agentVersion = "0\.6\.1"/, 'the Mac health build is 0.6.1');
   assert.match(MACTEST, /b\["capabilities"\]\.\(\[\]string\)/, 'the Mac test must assert the heartbeat key');
 });
 

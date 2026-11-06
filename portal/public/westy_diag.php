@@ -34,9 +34,11 @@
  *   action=followup {session_id, question}   (done sessions only; answers from the session's own
  *                                            evidence — the follow-up schema has no probe_script)
  * Response: {ok, session_id, status: active|awaiting_approval|done|aborted|error, permission,
+ *            diagnostic_outcome:null|completed|inconclusive (display only; never recovery proof),
  *            agent:{id,name}, probes:[{id,seq,hypothesis,explanation,script,script_sha256,
  *            class:read_only|mutating|unknown, decision:auto|approved|denied|pending, job_id,
- *            result_excerpt|null}], pending:null|{probe_id,seq,hypothesis,explanation,script,
+ *            result_excerpt|null, execution:null|{status:queued|running|done|error|expired|unknown|unavailable,
+ *            exit_code:null|int}}], pending:null|{probe_id,seq,hypothesis,explanation,script,
  *            script_sha256,class}, report:null|string, followups:[{id,seq,question,answer,
  *            created_at}], followups_left:int, error:null|string}
  */
@@ -177,7 +179,8 @@ $alertId = (int)($_GET['alert_id'] ?? 0);
 $alertContext = $alertId > 0 ? westy_workflow_alert($pdo, $alertId) : null;
 if ($alertId > 0 && !$alertContext) { http_response_code(404); exit('Alert not found.'); }
 $selectedAgent = $alertContext ? (int)$alertContext['agent_id'] : (int)($_GET['agent_id'] ?? 0);
-$workflowMode = $alertId > 0 || ($resumeSession > 0 && westy_workflow_for_session($pdo, $resumeSession) !== null);
+$resumeWorkflow = $resumeSession > 0 ? westy_workflow_snapshot($pdo,$resumeSession) : null;
+$workflowMode = $alertId > 0 || $resumeWorkflow !== null;
 $workflowReady = !$alertContext || (westy_workflow_available($pdo) && westy_workflow_allowed($alertContext, $pdo));
 $workflowReasons = $alertContext ? westy_workflow_readiness($alertContext,westy_workflow_config(),westy_workflow_available($pdo),westy_workflow_managed_admitted($pdo,$alertContext)) : [];
 $queueItem = $resumeSession > 0 ? westy_queue_item_for_session($pdo,$resumeSession) : null;
@@ -200,7 +203,7 @@ layout_header('Westy Troubleshooting', $user);
 <?php if ($err): ?><div class="alert"><?= e($err) ?></div><?php endif; ?>
 
 <?php if ($queueItem): ?><p class="alert" role="status">This is the saved evidence for a queue item. <a href="westy_queue.php?id=<?= e($queueItem['queue_id']) ?>">Open the alert queue to approve, pause, or stop work</a>.</p><?php endif; ?>
-<div id="westy-diag" data-csrf="<?= e($csrf) ?>" data-session="<?= $resumeSession > 0 ? $resumeSession : '' ?>" data-alert="<?= $alertId ?>" data-workflow="<?= $workflowMode ? '1' : '0' ?>" data-readonly="<?= $queueItem ? '1' : '0' ?>" data-followups="<?= $followupsReady ? '1' : '' ?>">
+<div id="westy-diag" data-csrf="<?= e($csrf) ?>" data-session="<?= $resumeSession > 0 ? $resumeSession : '' ?>" data-alert="<?= $alertId ?>" data-workflow="<?= $workflowMode ? '1' : '0' ?>" data-readonly="<?= $queueItem || in_array($resumeWorkflow['state']??'', ['reset','continued'],true) ? '1' : '0' ?>" data-followups="<?= $followupsReady ? '1' : '' ?>">
 
   <section class="card" id="wd-start-card"<?= $resumeSession > 0 ? ' hidden' : '' ?>>
     <h3>Start a diagnostic session</h3>

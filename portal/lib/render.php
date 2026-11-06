@@ -10,7 +10,7 @@ require_once __DIR__ . '/tenant_branding.php';
 require_once __DIR__ . '/settings_access.php';
 
 /** Cache-busting version for static assets. Hand-bump on css/js changes. */
-if (!defined('MP_ASSET_VER')) define('MP_ASSET_VER', '20261022-settings-ux-v050');
+if (!defined('MP_ASSET_VER')) define('MP_ASSET_VER', '20261104-westy-diagnostic-outcomes-v053');
 
 /**
  * Technician Workspace (Phase 5.1) UI switch — DEFAULT ON since the Phase 5.1 completion sprint.

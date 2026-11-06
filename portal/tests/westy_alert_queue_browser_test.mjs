@@ -99,12 +99,15 @@ function mp_agent_supports_capability(array $a,string $c):bool{return true;}
 function agent_is_online(array $a):bool{return true;}
 function westy_workflow_for_session(PDO $pdo,int $sid):?array{return ['id'=>'synthetic-workflow','state'=>'working','handoff_pending'=>false,'needs_operator'=>false,'ticket_url'=>null,'approval_policy'=>'Reviewed checks only.'];}
 function westy_workflow_public(?array $w):?array{return $w;}
+function westy_workflow_snapshot(PDO $pdo,int $sid):?array{return westy_workflow_public(westy_workflow_for_session($pdo,$sid));}
 function westy_workflow_enabled():bool{return true;}
 function westy_workflow_allowed(array $a,?PDO $pdo=null):bool{return true;}
 function westy_diag_dependencies_ready():bool{return true;}
 function westy_diag_session_get(PDO $pdo,int $tid,int $sid):?array{return $tid===1&&$sid===101?['id'=>101,'tenant_id'=>1,'user_id'=>1,'agent_id'=>10,'status'=>'done','report'=>'Saved synthetic queue evidence. A report alone does not verify recovery.']:null;}
 function diag_load_agent(PDO $pdo,int $tid,int $aid):?array{return $tid===1?['id'=>10,'display_name'=>'Front desk','hostname'=>'FRONT-DESK']:null;}
 function westy_diag_probes_for(PDO $pdo,int $sid):array{return [];}
+function westy_diag_public_probes(PDO $pdo,int $tid,int $sid,int $aid):array{return [];}
+function westy_diag_public_outcome(string $status,array $probes):?string{return $status==='done'?'inconclusive':null;}
 function westy_diag_probe_pending(PDO $pdo,int $sid):?array{return null;}
 function westy_diag_followups_available(PDO $pdo):bool{return false;}
 function westy_diag_fresh_level(PDO $pdo,int $uid):string{return 'auto';}

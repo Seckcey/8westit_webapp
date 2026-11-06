@@ -13,6 +13,17 @@ scripts were deleted together with the old deploy path. Milepost now ships with 
 ([deploy/README.md](../../deploy/README.md)). The sections below that describe the renderer, its tests and
 the cold window are a historical record; git history keeps the removed files.
 
+## October 20, 2026: selector record installed in isolated mode
+
+Westy desktop pairing was refused for every client with `cleanup_unavailable` because
+`/etc/8west/php/runtime-identities.json` did not exist. It is now installed in isolated mode: `milepost`
+is `eightwest-milepost` 1601:1601 and `safeharbor` is `eightwest-safeharbor` 1602:1602. `/etc/8west` is
+mode `0750` with named `--x` entries for UIDs 33 and 1601-1605 and `other::---`. The format is described
+under "Runtime identity selector" below. The desktop-cleanup side of the same change is in
+[`WESTY_DESKTOP_CLEANUP_OPERATIONS.md`](../WESTY_DESKTOP_CLEANUP_OPERATIONS.md). Undo material, including
+the previous `/etc/8west` ACL (`etc-8west.acl`), is in
+`/srv/8west/apps/milepost/deploy-state/backups/desktop-cleanup-isolation-2026-10-20`.
+
 ## October 18, 18:22 Pacific: `241f569` attempt held; recovered on `09e5c2ad`
 
 Frankie approved one Milepost-only release of main `241f569` through this route (selector `milepost`) and,
@@ -321,7 +332,7 @@ actual root ownership and the installed carrier are later owner/finite-stage pro
 non-root test root that stood in for the carrier. The old deploy library refused that test root for EUID 0,
 so the test routed by identity (see Tests below).
 
-## Runtime identity selector — source contract, not installed
+## Runtime identity selector — installed in isolated mode on 2026-10-20
 
 One fixed, non-secret host record, `/etc/8west/php/runtime-identities.json`, selects the PHP runtime
 identities. Its schema is `8west-selected-runtime-identities-v1`, with root keys exactly `schema`/`apps`,

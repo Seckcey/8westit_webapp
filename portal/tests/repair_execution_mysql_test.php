@@ -147,6 +147,8 @@ $p->prepare("INSERT INTO westy_alert_workflows (id,tenant_id,alert_id,agent_id,s
 $remote='working';
 function repair_test_receiver(string $body): array {
     global $remote; $q=json_decode($body,true);
+    if(isset($GLOBALS['queue_handoff_receiver'])&&is_array($reply=($GLOBALS['queue_handoff_receiver'])($body)))return $reply;
+    if(($q['schema_version']??null)===2&&isset($GLOBALS['continuation_receiver']))return ($GLOBALS['continuation_receiver'])($body);
     if (defined('WESTY_QUEUE_TEST_BOOTSTRAP')) {
         if ($q['action']==='resolve') $remote='resolved';
         if ($q['action']==='escalate') $remote='needs_human';
@@ -157,6 +159,18 @@ function repair_test_receiver(string $body): array {
 $pass=0;
 function check(bool $ok,string $name): void { global $pass; if(!$ok) throw new RuntimeException('FAIL '.$name); $pass++; echo "PASS $name\n"; }
 function denied(callable $f): bool { try { $f(); return false; } catch(Throwable) { return true; } }
+/** Historical evidence cannot use the live mint. Confine these seeds to this suite's disposable database. */
+function repair_test_seed_unknown_job(PDO $pdo,int $jobId,int $agentId,string $payload,int $ageSeconds=3600,?int $createdBy=null): void
+{
+    global $p,$schema;
+    if(PHP_SAPI!=='cli'||getenv('MILEPOST_TEST_DB_ALLOW_DROP')!=='YES'
+        ||!isset($p,$schema)||$pdo!==$p||!preg_match('/\Amilepost_[a-z0-9_]*test[a-z0-9_]*\z/D',$schema)
+        ||$pdo->query('SELECT DATABASE()')->fetchColumn()!==$schema)throw new LogicException('Historical seed requires this disposable repair fixture');
+    if($jobId<1||$agentId<1||$ageSeconds<1)throw new InvalidArgumentException('Historical seed requires a past job');
+    $pdo->prepare("INSERT INTO jobs(id,agent_id,created_by,job_type,payload,status,picked_at,finished_at)
+        VALUES(?,?,?,'powershell',?,'expired',TIMESTAMPADD(SECOND,?,UTC_TIMESTAMP()),TIMESTAMPADD(SECOND,?,UTC_TIMESTAMP()))")
+        ->execute([$jobId,$agentId,$createdBy,$payload,-$ageSeconds,-$ageSeconds]);
+}
 function approve(string $kind,int $id): void {
     $p=db(); $p->beginTransaction();
     if($kind==='assistant') $fp=ai_assistant_fingerprint(ai_assistant_material());
@@ -450,4 +464,133 @@ unset($GLOBALS['CONFIG']['repair_execution']['scope']);
 check(repair_execution_required($p,3),'existing all-device mode stays compatible');
 require __DIR__.'/repair_recipe_scenarios.php';
 require __DIR__.'/manual_admin_command_mysql_cases.php';
+
+// Current staff, including technicians, use their own persisted preference.
+// These synthetic historical jobs never call an endpoint or record settlement.
+foreach([11505,11506] as $historical){
+    repair_test_seed_unknown_job($p,$historical,41,'Synthetic unknown '.$historical,86400,42);
+    $p->prepare("INSERT INTO repair_executions(tenant_id,agent_id,client_id,customer_id,job_id,owner_token,owner_kind,script_sha256,expires_at,delivered_at)
+        VALUES(1,41,1,?, ?,?,'operator',?,UTC_TIMESTAMP()-INTERVAL 1 DAY,UTC_TIMESTAMP()-INTERVAL 1 DAY)")
+        ->execute([$customer,$historical,hash('sha256','owner'.$historical),hash('sha256','Synthetic unknown '.$historical)]);
+}
+$staffHistory=static fn():array=>[$p->query('SELECT * FROM jobs WHERE id IN (4446,11505,11506) ORDER BY id')->fetchAll(),
+    $p->query('SELECT * FROM repair_executions WHERE job_id IN (4446,11505,11506) ORDER BY job_id')->fetchAll(),
+    $p->query("SELECT * FROM endpoint_shell_actions WHERE action_id='$shellId'")->fetchAll()];
+$staffBefore=$staffHistory();
+$staffAdmission=static function(int $uid=42)use($p):void{
+    mp_active_tenant_write($p,1,static fn()=>repair_execution_staff_assert_idle($p,41,$uid));
+};
+$staffGuard=static function(?string $guard)use($p):void{
+    $p->prepare("INSERT INTO endpoint_shell_preferences(tenant_id,client_id,subject,updated_at,tool_restrictions_json)
+        VALUES(1,1,'t1u42',UTC_TIMESTAMP(),?) ON DUPLICATE KEY UPDATE tool_restrictions_json=VALUES(tool_restrictions_json)")
+        ->execute([$guard===null?'{}':json_encode(['execution_guard'=>$guard])]);
+};
+$staffAdmission();check($staffHistory()===$staffBefore,'missing staff preference allows independent work without changing 4446/11505/11506');
+$staffAdmission(45);check($staffHistory()===$staffBefore,'valid local staff without suite_subject defaults Allow without an SSO prerequisite');
+$p->exec("UPDATE users SET suite_subject='' WHERE id=45");$staffAdmission(45);
+check($staffHistory()===$staffBefore,'an empty local staff subject also defaults Allow without inventing a customer identity');
+$p->exec('UPDATE users SET suite_subject=NULL WHERE id=45');
+foreach([null,'allow','deny'] as $guard){
+    $staffGuard($guard);
+    check(denied($staffAdmission)===($guard==='deny'),'current staff execution guard '.($guard??'unset').' has its saved meaning');
+    check($staffHistory()===$staffBefore,'staff preference checks preserve all unknown bytes: '.($guard??'unset'));
+}
+$staffGuard('allow');
+foreach(['queued','claimed','running'] as $state){
+    $p->beginTransaction();
+    try{
+        $p->prepare('UPDATE endpoint_shell_actions SET state=?,expires_at=UTC_TIMESTAMP()+INTERVAL 5 MINUTE,
+            claimed_at=?,started_at=? WHERE action_id=?')
+            ->execute([$state,$state==='queued'?null:gmdate('Y-m-d H:i:s'),$state==='running'?gmdate('Y-m-d H:i:s'):null,$shellId]);
+        check(denied(static fn()=>repair_execution_staff_assert_idle($p,41,42)),'staff Allow preserves genuinely unexpired native '.$state.' ownership');
+        $p->prepare('UPDATE endpoint_shell_actions SET expires_at=UTC_TIMESTAMP()-INTERVAL 1 MINUTE WHERE action_id=?')->execute([$shellId]);
+        repair_execution_staff_assert_idle($p,41,42);
+        check($p->query("SELECT state FROM endpoint_shell_actions WHERE action_id='$shellId'")->fetchColumn()===$state,
+            'staff Allow ignores expired native '.$state.' history without relabeling it');
+    }finally{$p->rollBack();}
+}
+foreach(['queued','running'] as $state){
+    $p->prepare('UPDATE jobs SET status=? WHERE id=11506')->execute([$state]);
+    check(denied($staffAdmission),'staff Allow preserves current '.$state.' job ownership');
+}
+$p->exec("UPDATE jobs SET status='expired' WHERE id=11506");
+$expires=$p->query('SELECT expires_at FROM repair_executions WHERE job_id=11506')->fetchColumn();
+$p->exec('UPDATE repair_executions SET expires_at=UTC_TIMESTAMP()+INTERVAL 5 MINUTE WHERE job_id=11506');
+check(denied($staffAdmission),'delivered UNKNOWN with an unexpired durable lease still blocks staff Allow');
+$p->prepare('UPDATE repair_executions SET expires_at=? WHERE job_id=11506')->execute([$expires]);
+foreach([43,44,999] as $uid)check(denied(static fn()=>$staffAdmission($uid)),'staff admission rejects inactive, foreign or absent user '.$uid);
+$p->exec("UPDATE users SET role='viewer' WHERE id=42");check(denied($staffAdmission),'current staff role is rechecked');
+$p->exec("UPDATE users SET role='tech' WHERE id=42");
+$other->beginTransaction();$other->query("SELECT tool_restrictions_json FROM endpoint_shell_preferences WHERE subject='t1u42'")->fetchColumn();
+$staffGuard('deny');
+check(denied(static fn()=>repair_execution_staff_assert_idle($other,41,42)),'locking staff preference read sees Deny after an older transaction snapshot');
+$other->rollBack();$staffGuard('allow');
+check(denied(static fn()=>mp_active_tenant_write($p,1,static fn()=>repair_execution_staff_assert_idle($p,41,42,null,11506,$shellId))),
+    'caller-supplied own job/action cannot exclude an unrelated historical receipt');
+check($staffHistory()===$staffBefore,'staff policy and conflict checks leave all original unknown evidence byte-identical');
+$p->exec('UPDATE repair_executions SET tenant_id=2,expires_at=UTC_TIMESTAMP()+INTERVAL 5 MINUTE WHERE job_id=11506');
+$p->beginTransaction();
+try{
+    $foreignLeaseHeld=denied(static fn()=>repair_execution_staff_assert_idle($p,41,42));
+    check(tenant_device_has_foreign_live_execution($p,41)===true,'cross-tenant lease seam returns only boolean existence for the currently owned device');
+    check(tenant_device_has_foreign_live_execution($p,2)===false,'cross-tenant lease seam reveals nothing for a device owned by another tenant');
+    check(denied(static fn()=>$other->exec('UPDATE repair_executions SET expires_at=UTC_TIMESTAMP() WHERE job_id=11506')),
+        'live ownership observation locks the actual prior-tenant receipt against a competing writer');
+}finally{
+    $p->rollBack();
+    $p->prepare('UPDATE repair_executions SET tenant_id=1,expires_at=? WHERE job_id=11506')->execute([$expires]);
+}
+$p->beginTransaction();
+try{
+    $p->exec('UPDATE repair_executions SET tenant_id=2 WHERE job_id=11506');
+    repair_execution_staff_assert_idle($p,41,42);
+    check(!tenant_device_has_foreign_live_execution($p,41),'expired prior-tenant history does not become a blanket staff veto');
+}finally{$p->rollBack();}
+$foreignNativeHeld=true;
+foreach(['queued','claimed','running'] as $state){
+    $p->beginTransaction();
+    try{
+        $p->prepare('UPDATE endpoint_shell_actions SET tenant_id=2,state=?,expires_at=UTC_TIMESTAMP()+INTERVAL 5 MINUTE,
+            claimed_at=?,started_at=? WHERE action_id=?')
+            ->execute([$state,$state==='queued'?null:gmdate('Y-m-d H:i:s'),$state==='running'?gmdate('Y-m-d H:i:s'):null,$shellId]);
+        $nativeBefore=$staffHistory();
+        echo 'FOREIGN_NATIVE_FRESHNESS '.json_encode($p->query("SELECT state,expires_at,claimed_at,started_at,UTC_TIMESTAMP() AS observed_at FROM endpoint_shell_actions WHERE action_id='$shellId'")->fetch(PDO::FETCH_ASSOC)).PHP_EOL;
+        $held=denied(static fn()=>repair_execution_staff_assert_idle($p,41,42));$foreignNativeHeld=$foreignNativeHeld&&$held;
+        check($held&&tenant_device_has_foreign_active_native($p,41),'previous-tenant unexpired native '.$state.' owner remains exclusive');
+        check(!tenant_device_has_foreign_active_native($p,3),'a different current device cannot inherit the foreign native owner');
+        check(!tenant_device_has_foreign_active_native($p,2),'native existence reveals nothing for another tenant device');
+        check($staffHistory()===$nativeBefore,'foreign native ownership observation preserves every receipt byte');
+        if($state==='claimed'){
+            $p->exec('UPDATE agents SET tenant_id=2 WHERE id=41');
+            check(!tenant_device_has_foreign_active_native($p,41),'reassigned-away current device does not expose native ownership');
+            $p->exec('UPDATE agents SET tenant_id=1,is_archived=1 WHERE id=41');
+            check(!tenant_device_has_foreign_active_native($p,41),'archived device does not expose native ownership');
+            $p->exec('UPDATE agents SET is_archived=0 WHERE id=41');
+        }
+        $p->prepare('UPDATE endpoint_shell_actions SET expires_at=UTC_TIMESTAMP()-INTERVAL 1 MINUTE WHERE action_id=?')->execute([$shellId]);
+        $expiredBefore=$staffHistory();
+        check(!tenant_device_has_foreign_active_native($p,41),'expired foreign native '.$state.' is not current ownership');
+        repair_execution_staff_assert_idle($p,41,42);
+        check($staffHistory()===$expiredBefore,'Allow preserves expired foreign native '.$state.' history unchanged');
+        $p->prepare("UPDATE endpoint_shell_actions SET state='unknown',expires_at=UTC_TIMESTAMP()+INTERVAL 5 MINUTE WHERE action_id=?")->execute([$shellId]);
+        check(!tenant_device_has_foreign_active_native($p,41),'UNKNOWN is excluded from foreign native active ownership');
+        repair_execution_staff_assert_idle($p,41,42);
+    }finally{$p->rollBack();}
+}
+$p->prepare("UPDATE endpoint_shell_actions SET tenant_id=2,state='claimed',expires_at=UTC_TIMESTAMP()+INTERVAL 5 MINUTE,
+    claimed_at=UTC_TIMESTAMP() WHERE action_id=?")->execute([$shellId]);
+$p->beginTransaction();
+try{
+    check(tenant_device_has_foreign_active_native($p,41),'committed prior-tenant native lease is observed under the current device owner');
+    check(denied(static fn()=>$other->exec("UPDATE endpoint_shell_actions SET expires_at=UTC_TIMESTAMP() WHERE action_id='$shellId'")),
+        'native observation itself locks the committed prior-tenant row against a competing writer');
+}finally{
+    $p->rollBack();$originalNative=$staffBefore[2][0];
+    $p->prepare('UPDATE endpoint_shell_actions SET tenant_id=?,state=?,expires_at=?,claimed_at=? WHERE action_id=?')
+        ->execute([$originalNative['tenant_id'],$originalNative['state'],$originalNative['expires_at'],$originalNative['claimed_at'],$shellId]);
+}
+echo 'FOREIGN_OWNER_NEGATIVES lease='.(int)$foreignLeaseHeld.' native='.(int)$foreignNativeHeld.PHP_EOL;
+check($foreignLeaseHeld,'current device owner still honors an unexpired receipt retained under a previous tenant');
+check($foreignNativeHeld,'current device owner honors unexpired native actions retained under a previous tenant');
+check($staffHistory()===$staffBefore,'cross-tenant lease check never exposes or rewrites historical execution evidence');
 echo "$pass checks passed\n";

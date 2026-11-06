@@ -32,8 +32,12 @@ final class CompanionAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegat
 
         session.onChange = { [weak self] in self?.refreshStatus() }
         session.onPairing = { [weak self] pairing in self?.chat.load(pairing) }
-        session.shouldReconnect = { [weak self] in self?.chat.isInFront ?? false }
-        chat.onRetry = { [weak self] in self?.session.start() }
+        session.shouldReconnect = { [weak self] in
+            guard let self = self else { return false }
+            return PairingRefresh.automatically(windowInFront: self.chat.isInFront, pageURL: self.chat.pageURL,
+                                                portalOrigin: self.chat.portalOrigin)
+        }
+        chat.onRetry = { [weak self] in self?.session.retryNow() }
         chat.onReturn = { [weak self] in self?.session.start() }
         refreshStatus()
     }
@@ -42,7 +46,9 @@ final class CompanionAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegat
 
     @objc private func openChat() {
         chat.present()
-        session.start()
+        // A deliberate choice, like Try again: it pairs at once even inside the backoff a quick
+        // Sign out leaves behind, now that the tick no longer pairs behind the signed-out page.
+        session.retryNow()
         refreshStatus()
     }
 

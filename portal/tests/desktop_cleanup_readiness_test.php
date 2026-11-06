@@ -64,5 +64,5 @@ foreach(['pair','start','bind','consent','poll','lease','observe','observation',
     try{desktop_http_cleanup_gate($operation);throw new RuntimeException('admission unexpectedly allowed');}
     catch(DesktopRefused $e){cr_check($e->reason==='cleanup_unavailable'&&$e->status===503,'blocked '.$operation);}
 }
-foreach(['stop','state','result'] as $operation){desktop_http_cleanup_gate($operation);cr_check(true,'preserved '.$operation);}
+foreach(['stop','sign_out','state','result'] as $operation){desktop_http_cleanup_gate($operation);cr_check(true,'preserved '.$operation);}
 echo "PASS $checks desktop cleanup readiness checks\n";

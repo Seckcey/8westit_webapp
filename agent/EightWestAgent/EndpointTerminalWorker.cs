@@ -21,7 +21,12 @@ namespace EightWest.Agent
         {
             this.api = api;
             peer = new TerminalPeer(TerminalPeer.InstalledRuntime,
-                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".westy-terminal"), Send);
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".westy-terminal"), Send, RecordDiagnostic, SendDelivery);
+        }
+        internal static void RecordDiagnostic(TerminalDiagnostic diagnostic)
+        {
+            try { if (diagnostic != null) RuntimeDiagnostics.Phase("terminal_v2", diagnostic.ToLogDetail()); }
+            catch { /* A diagnostic sink cannot change execution or service liveness. */ }
         }
         public void Start()
         {
@@ -39,7 +44,37 @@ namespace EightWest.Agent
                 if (!api().TryPostBounded("/api/endpoint_terminal.php", new { contract = TerminalExecution.Contract, operation, data },
                     () => cancellation.IsCancellationRequested, () => Math.Max(0, 3000 - (int)timer.ElapsedMilliseconds), out var value))
                     throw new IOException("terminal_connection_lost");
-                return TerminalReply.Parse(value, operation, "system", null, (int)timer.ElapsedMilliseconds);
+                return TerminalReply.Parse(value, operation, "system", null, (int)timer.ElapsedMilliseconds, DeliveryId(data));
+            }, cancellation);
+        }
+        private static string DeliveryId(object data)
+            => data is IDictionary<string, object> fields && fields.TryGetValue("delivery_id", out var id) ? id as string : null;
+
+        // Exactly one bounded operation. The peer, not this transport, owns the
+        // only possible extra poll and its Stop generation/acceptance deadline.
+        private Task<TerminalReply> SendDelivery(string operation, object data, CancellationToken cancellation)
+        {
+            return Task.Run(() =>
+            {
+                if (operation != "terminal_delivery_capabilities" && operation != "terminal_poll")
+                    throw new InvalidOperationException("terminal_delivery_operation_invalid");
+                var timer = Stopwatch.StartNew();
+                if (!api().TryPostTerminalDeliveryBounded(operation, data, () => cancellation.IsCancellationRequested,
+                    () => Math.Max(0, 3000 - (int)timer.ElapsedMilliseconds), out var value, out var failure))
+                {
+                    if (failure == TerminalPostFailure.UnsupportedProbe && operation == "terminal_delivery_capabilities")
+                        return new TerminalReply { State = "unsupported" };
+                    if (failure == TerminalPostFailure.Cancelled) throw new OperationCanceledException(cancellation);
+                    var category = failure == TerminalPostFailure.Timeout ? TerminalDeliveryFailure.Timeout
+                        : failure == TerminalPostFailure.Transport ? TerminalDeliveryFailure.Transport
+                        : failure == TerminalPostFailure.HttpRejected || failure == TerminalPostFailure.UnsupportedProbe ? TerminalDeliveryFailure.HttpRejected
+                        : TerminalDeliveryFailure.InvalidResponse;
+                    throw new TerminalDeliveryException(category);
+                }
+                cancellation.ThrowIfCancellationRequested();
+                try { return TerminalReply.Parse(value, operation, "system", null, (int)timer.ElapsedMilliseconds, DeliveryId(data)); }
+                catch (Exception error) when (error is InvalidOperationException || error is ArgumentException)
+                { throw new TerminalDeliveryException(TerminalDeliveryFailure.InvalidResponse); }
             }, cancellation);
         }
         public void Dispose()

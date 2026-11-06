@@ -35,6 +35,10 @@ final class ChatWindowController: NSWindowController, NSWindowDelegate, WKNaviga
     /// On screen with keyboard focus: the person is using the window, so macOS keeps its page running.
     var isInFront: Bool { (window?.isVisible ?? false) && (window?.isKeyWindow ?? false) }
 
+    /// The page on screen and the Safeharbor origin it is locked to, for the automatic-pairing decision.
+    var pageURL: URL? { webView?.url }
+    var portalOrigin: String? { policy?.origin }
+
     func windowDidBecomeKey(_ notification: Notification) { onReturn?() }
 
     func present() {
