@@ -94,8 +94,8 @@ try {
   const checkEntry=async(context,page,url,customerId)=>{
     const before=(await getState(context)).database_sha256;
     const response=await page.goto(url);
-    assert.equal(await statusLink(page).getAttribute('href'),'https://id.8westit.com/client-people.php?provider=8west&customer_id='+customerId);
-    assert.ok((await response.text()).includes('href="https://id.8westit.com/client-people.php?provider=8west&amp;customer_id='+customerId+'"'),'href escapes query separator');
+    assert.equal(await statusLink(page).getAttribute('href'),'https://id.8westit.com/settings.php?section=people&provider=8west&customer_id='+customerId);
+    assert.ok((await response.text()).includes('href="https://id.8westit.com/settings.php?section=people&amp;provider=8west&amp;customer_id='+customerId+'"'),'href escapes query separator');
     assert.equal((await getState(context)).database_sha256,before,'rendered entry GET writes no database state');
   };
   for(const width of [1440,390]) {
@@ -128,7 +128,7 @@ try {
     const state=await getState(context);const client=state.clients.find(c=>c.name==='House Client '+width);
     const binding=state.bindings.find(b=>b.suite_customer_id===client.suite_customer_id);
     assert.equal(binding.weekly_report_email,'reports@example.test');assert.equal(binding.owner_invite_email,'selected.owner@example.test');
-    assert.equal(await statusLink(page).getAttribute('href'),'https://id.8westit.com/client-people.php?provider=8west&customer_id='+client.suite_customer_id);
+    assert.equal(await statusLink(page).getAttribute('href'),'https://id.8westit.com/settings.php?section=people&provider=8west&customer_id='+client.suite_customer_id);
     assert.equal(await page.locator('a[href*="managed-clients.php"]').count(),0);
     assert.deepEqual(JSON.parse(state.events.find(e=>JSON.parse(e.payload_json).customer_id===client.suite_customer_id).payload_json).owner_invite_email,'selected.owner@example.test');
     // Edit details adds a fragment; a same-fragment navigation would not re-request
@@ -138,7 +138,7 @@ try {
     await checkEntry(context,page,savedUrl,client.suite_customer_id);
     await page.goto(base+'/clients.php');await page.getByRole('link',{name:'House Client '+width,exact:true}).click();
     assert.equal(page.url(),detailUrl,'normal saved client link supports revisit');
-    assert.equal(await statusLink(page).getAttribute('href'),'https://id.8westit.com/client-people.php?provider=8west&customer_id='+client.suite_customer_id);
+    assert.equal(await statusLink(page).getAttribute('href'),'https://id.8westit.com/settings.php?section=people&provider=8west&customer_id='+client.suite_customer_id);
     await checkEntry(context,page,detailUrl,client.suite_customer_id);
     for(const role of ['tech','readonly']) {
       await context.setExtraHTTPHeaders({'X-Fixture-Role':role});await page.goto(savedUrl);assert.equal(await statusLink(page).count(),0);
@@ -172,7 +172,7 @@ try {
       await checkEntry(context,page,base+'/clients.php?created='+ownerless.id,ownerless.suite_customer_id);
       await checkEntry(context,page,base+'/client.php?id='+ownerless.id,ownerless.suite_customer_id);
       await page.goto(base+'/client.php?id='+ownerless.id);
-      assert.equal(await statusLink(page).getAttribute('href'),'https://id.8westit.com/client-people.php?provider=8west&customer_id='+ownerless.suite_customer_id,'bound ownerless client keeps ID recovery entry');
+      assert.equal(await statusLink(page).getAttribute('href'),'https://id.8westit.com/settings.php?section=people&provider=8west&customer_id='+ownerless.suite_customer_id,'bound ownerless client keeps ID recovery entry');
     }
     await context.close();
   }

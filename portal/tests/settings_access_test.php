@@ -14,16 +14,6 @@ access_check(mp_settings_local_password($user,['auth_origin'=>'local']),'House-l
 access_check(!mp_settings_local_password($user,['auth_origin'=>'sso']),'Issuer session cannot set a local password');
 access_check(!mp_settings_local_password($user,['suite_subject'=>'t1u1']),'Legacy issuer session cannot set a local password');
 access_check(!mp_settings_local_password(array_replace($user,['tenant_id'=>2]),['auth_origin'=>'local']),'External MSP has no local-password editor');
-$claims=['sub'=>'t1u1','8west:tenant'=>'8west','8west:settings_context'=>[
-    'version'=>1,'subject'=>'t1u1','workspace'=>['tenant_id'=>'1','tenant'=>'8west','kind'=>'staff'],
-    'panels'=>['my_settings','technician_workspace','msp_admin'],'primary_owner_status'=>'not_applicable',
-    'capabilities'=>['manage_people'=>true,'appoint_client_admins'=>false,'close_subscription'=>false]]];
-access_check(mp_settings_context($claims,$user)!==null,'Frozen v1 display context accepted');
-foreach (['version'=>2,'subject'=>'t1u2','panels'=>['unknown'],'capabilities'=>['manage_people'=>true]] as $key=>$value) {
-    $bad=$claims; $bad['8west:settings_context'][$key]=$value;
-    access_check(mp_settings_context($bad,$user)===null,'Invalid context grants no panel');
-}
-access_check(mp_settings_context([],$user)===null,'Absent optional context is compatible');
 access_check(!mp_settings_platform(array_replace($user,['tenant_id'=>2])),'External admin is not platform operator');
 access_check(!mp_settings_platform(array_replace($user,['role'=>'tech'])),'House technician is not platform operator');
 

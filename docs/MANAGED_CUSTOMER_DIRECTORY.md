@@ -150,7 +150,7 @@ records owner intent and never sends mail itself; saved intent is not proof of I
 No house link to the independent-MSP `/managed-clients.php` route is offered. The saved-client confirmation
 and normal `client.php?id=<local id>` detail page offer local house admins **Manage Users for This Client**.
 The destination is
-`https://id.8westit.com/client-people.php?provider=8west&customer_id=<canonical lowercase v4 UUID>`
+`https://id.8westit.com/settings.php?section=people&provider=8west&customer_id=<canonical lowercase v4 UUID>`
 only after an exact tenant/client lookup proves the permanent binding and both current active histories.
 Both surfaces reuse the same read-only lookup, including for an existing bound ownerless client; they take
 no row locks and create no invitation or identity changes. Add client saves intent without queuing an
@@ -162,7 +162,10 @@ People roster access and employee actions require the current authorized People 
 First-owner submission stays on ID's existing invitation route. The saved recipient records invitation
 history. ID verifies the current owner from its ownership evidence. ID owns account management and
 owner acceptance checks.
-Publication depends on ID's verified exact provider/customer People route and house invitation fallback.
+Publication depends on ID's verified Settings hub exact provider/customer People route and house invitation fallback.
+The existing `/client-people.php` route remains compatible. The Settings navigation change is a separate
+source candidate from the earlier People/launcher release; see [settings access](settings-access.md)
+for hub equivalence, signed-in acceptance and rollback sequencing.
 Release ID first, then publish these Milepost links. Existing immutable bindings cannot be replaced through this form.
 Active stable-v1 customers without a binding retain the separate exact
 `upgrade-identity` initial-binding procedure below; no legacy upgrade or owner-transfer UI is added.

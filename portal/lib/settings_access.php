@@ -29,27 +29,3 @@ function mp_settings_role_label(string $role): string
 {
     return ['admin'=>'Administrator', 'tech'=>'Technician', 'viewer'=>'Viewer'][$role] ?? 'Milepost user';
 }
-
-/** Presentation from an already verified suite token. Never a resource authorization. */
-function mp_settings_context(array $claims, array $user): ?array
-{
-    $context = $claims['8west:settings_context'] ?? null;
-    if (!is_array($context) || count($context) !== 6 || ($context['version'] ?? null) !== 1
-        || !is_string($context['subject'] ?? null) || $context['subject'] !== ($claims['sub'] ?? null)
-        || $context['subject'] !== ($user['suite_subject'] ?? null)
-        || !is_array($context['workspace'] ?? null) || count($context['workspace']) !== 3
-        || !is_string($context['workspace']['tenant_id'] ?? null)
-        || preg_match('/\A[1-9][0-9]*\z/D', $context['workspace']['tenant_id']) !== 1
-        || ($context['workspace']['tenant'] ?? null) !== ($claims['8west:tenant'] ?? null)
-        || !in_array($context['workspace']['kind'] ?? null, ['staff','msp','client'], true)
-        || !is_array($context['panels'] ?? null) || !array_is_list($context['panels'])
-        || !in_array($context['primary_owner_status'] ?? null, ['verified','held','not_applicable'], true)
-        || !is_array($context['capabilities'] ?? null) || count($context['capabilities']) !== 3) return null;
-    foreach ($context['panels'] as $panel) {
-        if (!in_array($panel, ['my_settings','client_admin','technician_workspace','msp_admin','platform_operations'], true)) return null;
-    }
-    foreach (['manage_people','appoint_client_admins','close_subscription'] as $key) {
-        if (!is_bool($context['capabilities'][$key] ?? null)) return null;
-    }
-    return $context;
-}

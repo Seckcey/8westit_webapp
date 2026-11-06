@@ -199,7 +199,7 @@ function mp_nav_active(): string
 
 /**
  * The account menu beside the app drawer (the shared w365 placement contract): who you are,
- * My settings, eligible workspaces, and Sign out. It replaces the
+ * Settings, eligible workspaces, and Sign out. It replaces the
  * identity block and the Sign out button that used to sit at the bottom of the sidebar, so identity
  * lives in the same place in every 8 West IT 365 app: top right, after the squares.
  *
@@ -213,7 +213,7 @@ function mp_nav_active(): string
  * with the stricter self-only policy ($allowRemoteAvatar = false) render the initials too, so a
  * secret-bearing response never references another host.
  */
-function mp_account_menu(array $u, bool $allowRemoteAvatar = true, ?array $settingsContext = null): void
+function mp_account_menu(array $u, bool $allowRemoteAvatar = true): void
 {
     $hasSuite = array_key_exists('suite_products', $_SESSION ?? []);
     $suiteName = $hasSuite ? trim((string)($_SESSION['suite_name'] ?? '')) : '';
@@ -240,13 +240,12 @@ function mp_account_menu(array $u, bool $allowRemoteAvatar = true, ?array $setti
         <div class="w365-menu-who"><strong><?= e($name) ?></strong><span><?= e($secondary) ?><?= $roleLabel !== '' ? ' · ' . e($roleLabel) : '' ?></span></div>
         <div class="w365-menu-group" role="group" aria-label="Personal">
           <div class="w365-menu-label">Personal</div>
-          <a class="w365-menu-item" role="menuitem" href="<?= $hasSuite ? 'https://id.8westit.com/settings.php' : 'account.php' ?>"<?= !$hasSuite && $currentPage === 'account.php' ? ' aria-current="page"' : '' ?>><?= $hasSuite ? 'My settings' : 'My Milepost preferences' ?><?php if ($hasSuite): ?><span class="w365-menu-hint">In 8 West ID</span><?php endif; ?></a>
+          <a class="w365-menu-item" role="menuitem" href="<?= $hasSuite ? 'https://id.8westit.com/settings.php' : 'account.php' ?>"<?= !$hasSuite && $currentPage === 'account.php' ? ' aria-current="page"' : '' ?>><?= $hasSuite ? 'Settings' : 'My Milepost preferences' ?><?php if ($hasSuite): ?><span class="w365-menu-hint">In 8 West ID</span><?php endif; ?></a>
         </div>
-        <?php if (in_array($role, ['admin','tech'], true) || ($settingsContext !== null && in_array('client_admin', $settingsContext['panels'], true))): ?>
+        <?php if (in_array($role, ['admin','tech'], true)): ?>
         <div class="w365-menu-group" role="group" aria-label="Workspaces">
           <div class="w365-menu-label">Workspaces</div>
-          <?php if ($settingsContext !== null && in_array('client_admin', $settingsContext['panels'], true)): ?><a class="w365-menu-item" role="menuitem" href="https://id.8westit.com/admin.php?panel=client_admin">Client Admin in 8 West ID<span class="w365-menu-hint">Selected client</span></a><?php endif; ?>
-          <?php if (in_array($role, ['admin','tech'], true)): ?><a class="w365-menu-item" role="menuitem" href="work_queue.php"<?= $currentPage === 'work_queue.php' ? ' aria-current="page"' : '' ?>>Technician Workspace<span class="w365-menu-hint">Needs attention</span></a><?php endif; ?>
+          <a class="w365-menu-item" role="menuitem" href="work_queue.php"<?= $currentPage === 'work_queue.php' ? ' aria-current="page"' : '' ?>>Technician Workspace<span class="w365-menu-hint">Needs attention</span></a>
           <?php if ($role === 'admin'): ?><a class="w365-menu-item" role="menuitem" href="msp_settings.php"<?= $currentPage === 'msp_settings.php' ? ' aria-current="page"' : '' ?>>MSP Admin<span class="w365-menu-hint">Current MSP</span></a><?php endif; ?>
         </div>
         <?php endif; ?>
@@ -480,17 +479,10 @@ function layout_header(
     <?php endif; ?>
     <?php /* The shared suite cluster (w365): the app drawer, then the account menu, at the right end of
              the page header — the same place in every 8 West IT 365 app. */ ?>
-    <?php
-    $settingsContext = null;
-    if ($u && auth_session_origin($_SESSION ?? []) === 'sso') {
-        [$settingsClaims] = suite_sso_current_claims_reason();
-        if (is_array($settingsClaims)) $settingsContext = mp_settings_context($settingsClaims, $u);
-    }
-    ?>
     <?php if ($u): ?>
       <div class="w365-cluster">
       <?php mp_app_drawer(); ?>
-      <?php mp_account_menu($u, !$sensitiveResponse, $settingsContext); ?>
+      <?php mp_account_menu($u, !$sensitiveResponse); ?>
       </div>
     <?php endif; ?>
   </div>
