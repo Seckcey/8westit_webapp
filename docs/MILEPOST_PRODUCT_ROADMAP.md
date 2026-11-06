@@ -16,19 +16,19 @@ release log: do not add dated release entries. Git history keeps every earlier v
 
 ## Current features
 
-### Explicit first-owner invitation entry — Milepost live; production customer acceptance untested
+### First-owner invitation entry in production
 
 Production serves `c52036907661c4cc7164018f026275df5badbb5e`. House administrators
 can record an explicit first-owner address separately from the weekly report contact.
 The saved-client confirmation and client detail page link to ID's authorized invitation
-status/recovery route for the exact bound customer. Saving intent does not send mail;
+status/recovery route for the exact bound customer. Saving intent records the address.
 ID owns the separate authenticated request, sending and scope activation.
 
 The single stock publication changed only `lib/managed_customer_web_onboarding.php`,
-`public/client.php` and `public/clients.php`; all 497 deployed files matched the candidate.
+`public/client.php` and `public/clients.php`. All 497 deployed files matched the candidate.
 The retained source-only inverse contains exactly the three prior `7d24f0b7737a`
 files with their original ownership, permissions and ACLs. Its backup is
-`20261106T100925Z-7d24f0b7737a-to-c52036907661`; the inverse execution count was zero.
+`20261106T100925Z-7d24f0b7737a-to-c52036907661`. The inverse execution count was zero.
 Normal retention aged out the approved oldest source-only backup and preserved
 the distinct protected database capsule. The Milepost release scope was source-only.
 
@@ -40,7 +40,7 @@ rollup completed at **2026-11-06 10:22:01 UTC**. All seven original cron files a
 both timers were restored, natural scheduled services succeeded, and the original
 deployment lock was released. Polling and rollup acceptance used natural scheduled execution.
 
-Stock public/origin health checks passed; independent origin checks returned login
+Stock public/origin health checks passed. Independent origin checks returned login
 HTTP 200 and same-site sign-in redirects for protected client pages. The verification
 covered serving health and the anonymous access guard. The signed-in production form
 and customer acceptance are unverified. Verification created zero real requests,
