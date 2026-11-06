@@ -170,6 +170,8 @@ strict request/response boundaries, CAS, opt-out, fallback changes and rollback.
 Existing private cache, signed revocation, company service and local settings
 suites continue to run. The control-plane inventory restricts the authenticator
 to this exact endpoint. Fixtures contain synthetic identities and send no mail.
+The auth-policy source pin records the reviewed revocation reader's new canonical
+LF bytes; its LF/CRLF equivalence and appended-byte rejection tests remain intact.
 
 Provider source/CI approval precedes ID consumer integration. Release remains
 with the application owner under the existing release lock, exact-source review,
