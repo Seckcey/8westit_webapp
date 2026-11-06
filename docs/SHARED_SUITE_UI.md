@@ -42,13 +42,25 @@ Never hand-edit anything under `assets/w365/`.
 - `tests/repo/suite_app_drawer.test.js`: the drawer stays entitlement-driven, same-origin and inside
   the shared cluster.
 
-## Current settings release
+## Current package release
 
-Vendored from the published `v0.5.0` release, reviewed source
-`80131ef982e5e8a2c2ca2b76b2ffc985227ce04c`. All 10 payload files match
-the manifest; manifest SHA-256 is
-`0f1af949fe0b9cce01014bb8ac63b05af6936c858710a222c875cb8e36f61f0f`.
-`MP_ASSET_VER=20261022-settings-ux-v050` refreshes browser assets.
+Vendored from the published `v0.5.1` release, reviewed source
+`7b5600ddd41a03ae78fe0845b6bc2c348016222e`, using the supported sync script.
+The official `w365-v0.5.1.zip` is 161,410 bytes, SHA-256
+`c9d97ed74f6ed02ad1b15e85589317d53c8fcafda86c9d83ed1db4c9eb392b26`.
+All 10 payload files match the manifest; manifest SHA-256 is
+`6e53239e4b4973a7adc0385724b8f3ccc02c88adf3eaa2772907bce129dd74cf`.
+`MP_ASSET_VER=20261105-launcher-v051` refreshes browser assets.
+
+The display registry omits retired Logbook and Cloudline tiles, including when an
+older token still carries their durable keys. It retains Central, Milepost,
+Safeharbor, Coastmark and Coastline Control Panel (short label **Control Panel**),
+with their existing keys, launch destinations and marks. Milepost still excludes
+itself from its own drawer and shows only the viewer's entitled apps. Package
+marks, including retired marks, remain byte-for-byte release assets. This consumer
+sync changes no product grants, identity policy, login/denied/restore/revocation
+or onboarding behavior. Top-right placement and the account-menu contract below
+are preserved. Source vendoring is not evidence of production publication.
 
 An admitted ID session's account-menu My settings points to ID `/settings.php`;
 local recovery keeps `account.php`, labeled My Milepost preferences.
