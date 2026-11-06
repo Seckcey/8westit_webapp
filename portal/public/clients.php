@@ -202,22 +202,7 @@ $createdRequest = $_GET['created'] ?? null;
 foreach ($clients as $c) if (is_string($createdRequest) && (string)$c['id'] === $createdRequest) $createdClient = $c;
 $houseOwnerStatusUrl = null;
 if ($isAdmin && $houseOwnerChoice && $createdClient !== null) {
-    try {
-        $bindingQuery = tenant_query(db(),
-            "SELECT b.suite_customer_id FROM managed_customer_identity_bindings b
-             JOIN clients c ON c.tenant_id=b.tenant_id AND c.suite_customer_id=b.suite_customer_id
-             JOIN managed_customer_outbox d ON d.tenant_id=c.tenant_id AND d.suite_customer_id=c.suite_customer_id
-               AND d.source_version=c.suite_customer_version AND d.status='active'
-             JOIN managed_customer_identity_outbox i ON i.tenant_id=c.tenant_id AND i.suite_customer_id=c.suite_customer_id
-               AND i.source_version=c.suite_customer_version AND i.status='active'
-             WHERE b.tenant_id=? AND c.id=?",
-            [tenant_require(), (int)$createdClient['id']]
-        );
-        $bindingIds = $bindingQuery->fetchAll(PDO::FETCH_COLUMN);
-        if (count($bindingIds) === 1 && is_string($bindingIds[0]) && mp_managed_customer_uuidv4_valid($bindingIds[0])) {
-            $houseOwnerStatusUrl = 'https://id.8westit.com/client-owner-invitation.php?customer_id=' . rawurlencode($bindingIds[0]);
-        }
-    } catch (Throwable) { /* A missing or unreadable binding cannot supply an exact-client link. */ }
+    $houseOwnerStatusUrl = mp_managed_customer_web_owner_status_url(db(), tenant_require(), (int)$createdClient['id']);
 }
 $addQuery = 'add=1' . ($fromOnboarding ? '&onboarding=1' : '') . ($returnToDeploy ? '&return=deploy' : '');
 layout_header('Clients & computers', $user);
@@ -271,7 +256,7 @@ layout_header('Clients & computers', $user);
       <label>Permanent client ID name<input id="customer-id-slug" name="identity_tenant_slug" required maxlength="63" pattern="[a-z0-9][a-z0-9-]{1,62}" autocomplete="off" placeholder="trueskil" value="<?= e($draft['identity_tenant_slug'] ?? '') ?>"><span class="muted small">Suggested from the business name. Shared with 8 West ID and cannot be renamed later.</span></label>
     </div>
     <label class="checkbox"><input id="customer-portal-only" name="portal_only" type="checkbox" value="1" <?= !empty($draft['portal_only']) ? 'checked' : '' ?>><span>No report contact yet (portal-only)<span class="muted small">Records the shared client without a report address or owner invitation. Nothing is sent, and no contact is guessed.</span></span></label>
-    <label class="checkbox"><input id="customer-invite-owner" name="invite_owner" type="checkbox" value="1" <?= ($draft['invite_owner'] ?? true) ? 'checked' : '' ?>><span><?= $houseOwnerChoice ? 'Select the first customer-portal owner' : ($providerInvitations ? 'Invite this contact as the customer-portal owner' : 'Use this contact as the future customer-portal owner') ?><span class="muted small"><?= $providerInvitations ? 'After you confirm, eligible workspace setup prepares the invitation. Your MSP owner can check client access in 8 West ID for its delivery status.' : 'This records your choice. No invitation email is sent now.' ?></span></span></label>
+    <label class="checkbox"><input id="customer-invite-owner" name="invite_owner" type="checkbox" value="1" <?= ($draft['invite_owner'] ?? !$houseOwnerChoice) ? 'checked' : '' ?>><span><?= $houseOwnerChoice ? 'Select the first customer-portal owner' : ($providerInvitations ? 'Invite this contact as the customer-portal owner' : 'Use this contact as the future customer-portal owner') ?><span class="muted small"><?= $providerInvitations ? 'After you confirm, eligible workspace setup prepares the invitation. Your MSP owner can check client access in 8 West ID for its delivery status.' : 'This records your choice. No invitation email is sent now.' ?></span></span></label>
     <?php if ($houseOwnerChoice): ?><label>First-owner email<input id="customer-owner-email" name="owner_invite_email" type="email" maxlength="190" autocomplete="off" placeholder="owner@example.com" value="<?= e($draft['owner_invite_email'] ?? '') ?>"><span class="muted small">Choose this address explicitly. It can differ from the report contact. A report contact is still required to request an owner invitation.</span></label><?php endif; ?>
     <p class="muted small">You will review the details before anything is created.</p>
     <div class="setup-actions"><button class="btn-primary" data-mp-tour="clients-submit">Review client →</button><?php if ($editReview): ?><a class="btn-ghost" href="clients.php?<?= e($addQuery) ?>#add-client">Back to review</a><?php endif; ?></div>

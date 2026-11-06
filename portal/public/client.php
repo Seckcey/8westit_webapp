@@ -5,6 +5,7 @@ require_once __DIR__ . '/../lib/render.php';
 require_once __DIR__ . '/../lib/realtime.php';
 require_once __DIR__ . '/../lib/patch.php';
 require_once __DIR__ . '/../lib/client_dashboard.php';
+require_once __DIR__ . '/../lib/managed_customer_web_onboarding.php';
 enforce_https();
 
 $rawQuery = array_key_exists('QUERY_STRING', $_SERVER) ? (string)$_SERVER['QUERY_STRING'] : null;
@@ -59,5 +60,12 @@ foreach ($groups as &$agents) {
 unset($agents);
 layout_header((string)$client['name'], $user, false);
 if (($user['role'] ?? '') === 'admin') echo '<p><a class="btn-ghost" href="customer_monitoring.php?id=' . $clientId . '">Customer monitoring setup</a></p>';
+if (($user['role'] ?? '') === 'admin') {
+    $ownerStatusUrl = mp_managed_customer_web_owner_status_url(db(), tenant_require(), $clientId);
+    if ($ownerStatusUrl !== null) {
+        echo '<p><a class="btn-ghost" href="' . e($ownerStatusUrl) . '">Review owner invitation in 8 West ID</a>'
+            . '<span class="muted small">8 West ID checks your current access to this client. Saving owner intent does not confirm delivery or acceptance.</span></p>';
+    }
+}
 render_client_dashboard_content($client, $groups, $online, $total, $patchActive, ($user['role'] ?? '') === 'admin');
 layout_footer();

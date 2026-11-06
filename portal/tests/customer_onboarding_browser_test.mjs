@@ -27,13 +27,14 @@ session_start(); define('MP_ASSET_VER','fixture');
 function require_login():array{tenant_bind((int)($_SERVER['HTTP_X_FIXTURE_TENANT']??1));return ['id'=>(int)($_SERVER['HTTP_X_FIXTURE_ACTOR']??44),'role'=>$_SERVER['HTTP_X_FIXTURE_ROLE']??'admin'];}
 function csrf_token():string{return $_SESSION['csrf']??=bin2hex(random_bytes(16));}
 function csrf_check():void{if(!isset($_SESSION['csrf'])||!hash_equals($_SESSION['csrf'],(string)($_POST['csrf']??''))){http_response_code(403);exit('CSRF');}}
+function mp_remote_latest_receipts(PDO $p,int $tid,array $ids):array{return [];}
 function layout_header($title,$user=null):void{echo '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>'.e($title).'</title><link rel="stylesheet" href="assets/w365/w365.css"><link rel="stylesheet" href="assets/css/app.css"><link rel="stylesheet" href="assets/css/experience.css"></head><body style="display:block"><main class="container" style="max-width:1200px;margin:auto;padding:24px">';}
 function layout_footer():void{echo '</main></body></html>';}
 `;
 // Reuse the existing identity-engine fixture's table definitions, not its test data.
 const schemaSource=await readFile(path.join(portal,'tests','managed_customer_identity_upgrade_test.php'),'utf8');
 const schema=schemaSource.slice(schemaSource.indexOf("$pdo->exec('CREATE TABLE tenants"),schemaSource.indexOf('$write = static'))
-  .replace('client_id INTEGER)', 'client_id INTEGER,tenant_id INTEGER,is_archived INTEGER)');
+  .replace('client_id INTEGER)', 'client_id INTEGER,tenant_id INTEGER,is_archived INTEGER,site TEXT,hostname TEXT,display_name TEXT,os_name TEXT,agent_version TEXT,last_user TEXT,capabilities_json TEXT,rustdesk_id TEXT,rustdesk_status_json TEXT,rustdesk_pass TEXT,last_seen_at TEXT,heartbeat_secs INTEGER)');
 const init=`<?php require __DIR__.'/lib/bootstrap.php'; $pdo=db();
 ${schema}
 $pdo->exec("CREATE TABLE users(id INTEGER PRIMARY KEY,tenant_id INTEGER,role TEXT,is_active INTEGER,suite_subject TEXT);
@@ -59,12 +60,15 @@ const runPhp=script=>new Promise((resolve,reject)=>{
 });
 try {
   await mkdir(path.join(root,'lib'));await mkdir(path.join(root,'public'));await mkdir(shots,{recursive:true});
-  for(const name of ['tenancy','managed_customer','managed_customer_identity_v2','managed_customer_identity','managed_customer_operator','managed_customer_web_onboarding','installer_delivery','suite_managed_provider'])
+  for(const name of ['tenancy','managed_customer','managed_customer_identity_v2','managed_customer_identity','managed_customer_operator','managed_customer_web_onboarding','installer_delivery','suite_managed_provider','client_dashboard'])
     await copyFile(path.join(portal,'lib',name+'.php'),path.join(root,'lib',name+'.php'));
   await writeFile(path.join(root,'lib','bootstrap.php'),bootstrap);await writeFile(path.join(root,'lib','render.php'),render);
   await writeFile(path.join(root,'lib','onboarding.php'),'<?php function mp_onboarding_tutorial_default_state():array{return [];}');
+  await writeFile(path.join(root,'lib','realtime.php'),'<?php function rt_enabled():bool{return false;}');
+  await writeFile(path.join(root,'lib','patch.php'),'<?php function patch_fleet(int $id):array{return [];}');
   await writeFile(path.join(root,'init.php'),init);await runPhp('init.php');
   await copyFile(path.join(portal,'public','clients.php'),path.join(root,'public','clients.php'));
+  await copyFile(path.join(portal,'public','client.php'),path.join(root,'public','client.php'));
   await writeFile(path.join(root,'public','probe.php'),probe);
   await cp(path.join(portal,'public','assets'),path.join(root,'public','assets'),{recursive:true});
   const port=process.env.MP_OWNER_TEST_PORT||'18986'; const base='http://127.0.0.1:'+port;
@@ -81,6 +85,8 @@ try {
     await page.locator('#customer-name').fill('House Client '+width);
     await page.locator('#customer-report-email').fill('Reports@Example.test');
     assert.equal(await page.locator('#customer-owner-email').inputValue(),'','report never prefills owner');
+    assert.equal(await page.locator('#customer-invite-owner').isChecked(),false,'house owner is opt-in');
+    await page.locator('#customer-invite-owner').check();
     assert.equal(await page.locator('#customer-owner-email').evaluate(el=>el.required),true);
     await page.locator('#customer-owner-email').fill('First.Owner@Example.test');
     await page.getByRole('button',{name:'Review client'}).click();
@@ -108,20 +114,31 @@ try {
     // Edit details adds a fragment; a same-fragment navigation would not re-request
     // the PHP page after changing the synthetic identity headers.
     const savedLocation=new URL(page.url());savedLocation.hash='';const savedUrl=savedLocation.href;
+    const detailUrl=base+'/client.php?id='+client.id;
+    await page.goto(base+'/clients.php');await page.getByRole('link',{name:'House Client '+width,exact:true}).click();
+    assert.equal(page.url(),detailUrl,'normal saved client link supports revisit');
+    assert.equal(await statusLink(page).getAttribute('href'),'https://id.8westit.com/client-owner-invitation.php?customer_id='+client.suite_customer_id);
     await context.setExtraHTTPHeaders({'X-Fixture-Role':'tech'});await page.goto(savedUrl);assert.equal(await statusLink(page).count(),0);
+    await page.goto(detailUrl);assert.equal(await statusLink(page).count(),0);
     await context.setExtraHTTPHeaders({'X-Fixture-Tenant':'2'});await page.goto(savedUrl);assert.equal(await statusLink(page).count(),0);assert.doesNotMatch(await page.locator('body').innerText(),new RegExp('House Client '+width));
+    assert.equal((await page.goto(detailUrl)).status(),404);assert.equal(await statusLink(page).count(),0);
     await context.setExtraHTTPHeaders({});
     await page.goto(base+'/clients.php?created=900');assert.equal(await statusLink(page).count(),0,'unbound legacy has no link');
+    await page.goto(base+'/client.php?id=900');assert.equal(await statusLink(page).count(),0);
     await context.request.get(base+'/probe.php?change=inactive&id='+client.suite_customer_id);
     await page.goto(savedUrl);assert.equal(await statusLink(page).count(),0,'inactive identity history has no link');
+    await page.goto(detailUrl);assert.equal(await statusLink(page).count(),0);
     for(const mode of ['report','portal']) {
       await page.goto(base+'/clients.php?add=1');await page.locator('#customer-name').fill(mode+' '+width);
-      await page.locator('#customer-report-email').fill('reports@example.test');await page.locator('#customer-owner-email').fill('ignored@example.test');
+      await page.locator('#customer-report-email').fill('reports@example.test');await page.locator('#customer-invite-owner').check();await page.locator('#customer-owner-email').fill('ignored@example.test');
       if(mode==='report')await page.locator('#customer-invite-owner').uncheck();else await page.locator('#customer-portal-only').check();
       assert.equal(await page.locator('#customer-owner-email').isDisabled(),true);
       await page.getByRole('button',{name:'Review client'}).click();await page.getByRole('heading',{name:'Review '+mode+' '+width}).waitFor();
       const plan=(await getState(context)).plan;assert.equal(plan.owner_invite_email,null);assert.equal(plan.weekly_report_email,mode==='portal'?null:'reports@example.test');
       await page.getByRole('button',{name:'Add client',exact:true}).click();await page.getByRole('heading',{name:mode+' '+width+' is saved'}).waitFor();
+      const ownerless=(await getState(context)).clients.find(c=>c.name===mode+' '+width);
+      await page.goto(base+'/client.php?id='+ownerless.id);
+      assert.equal(await statusLink(page).getAttribute('href'),'https://id.8westit.com/client-owner-invitation.php?customer_id='+ownerless.suite_customer_id,'bound ownerless client keeps ID recovery entry');
     }
     await context.close();
   }
@@ -150,6 +167,7 @@ try {
   }
   await context.setExtraHTTPHeaders({'X-Fixture-Tenant':'2','X-Fixture-Actor':'72'});
   await page.goto(base+'/clients.php?add=1');assert.equal(await page.locator('#customer-owner-email').count(),0);
+  assert.equal(await page.locator('#customer-invite-owner').isChecked(),true,'MSP default remains selected');
   await page.locator('#customer-name').fill('Independent MSP');await page.locator('#customer-report-email').fill('MSP.Owner@Example.test');
   await page.getByRole('button',{name:'Review client'}).click();await page.getByRole('heading',{name:'Review Independent MSP'}).waitFor();
   const providerPlan=(await getState(context)).plan;assert.equal(providerPlan.owner_invite_email,'msp.owner@example.test');assert.equal(providerPlan.identity_tenant_slug,'m72-independent-msp');

@@ -15,6 +15,29 @@ require_once __DIR__ . '/managed_customer_operator.php';
 const MP_MANAGED_CUSTOMER_WEB_ONBOARDING_PLAN_VERSION = 2;
 const MP_MANAGED_CUSTOMER_WEB_ONBOARDING_PLAN_TTL_SECONDS = 600;
 
+/** Read-only exact-client link. Callers must require a local admin; ID authorizes its own session. */
+function mp_managed_customer_web_owner_status_url(PDO $pdo, int $tenantId, int $clientId): ?string
+{
+    try {
+        if ($clientId <= 0 || mp_managed_customer_active_tenant_slug($pdo, $tenantId) !== '8west') return null;
+        $bindingQuery = tenant_query($pdo,
+            "SELECT b.suite_customer_id FROM managed_customer_identity_bindings b
+             JOIN clients c ON c.tenant_id=b.tenant_id AND c.suite_customer_id=b.suite_customer_id
+             JOIN managed_customer_outbox d ON d.tenant_id=c.tenant_id AND d.suite_customer_id=c.suite_customer_id
+               AND d.source_version=c.suite_customer_version AND d.status='active'
+             JOIN managed_customer_identity_outbox i ON i.tenant_id=c.tenant_id AND i.suite_customer_id=c.suite_customer_id
+               AND i.source_version=c.suite_customer_version AND i.status='active'
+             WHERE b.tenant_id=? AND c.id=?",
+            [$tenantId, $clientId]
+        );
+        $bindingIds = $bindingQuery->fetchAll(PDO::FETCH_COLUMN);
+        if (count($bindingIds) === 1 && is_string($bindingIds[0]) && mp_managed_customer_uuidv4_valid($bindingIds[0])) {
+            return 'https://id.8westit.com/client-owner-invitation.php?customer_id=' . rawurlencode($bindingIds[0]);
+        }
+    } catch (Throwable) { /* A missing or unreadable binding cannot supply an exact-client link. */ }
+    return null;
+}
+
 /** @return array<string,mixed> */
 function mp_managed_customer_web_onboarding_plan(
     PDO $pdo,
