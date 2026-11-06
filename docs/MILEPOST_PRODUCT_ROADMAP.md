@@ -28,9 +28,9 @@ The single stock publication changed only `lib/managed_customer_web_onboarding.p
 `public/client.php` and `public/clients.php`; all 497 deployed files matched the candidate.
 The retained source-only inverse contains exactly the three prior `7d24f0b7737a`
 files with their original ownership, permissions and ACLs. Its backup is
-`20261106T100925Z-7d24f0b7737a-to-c52036907661`; no inverse was needed or run.
-Only the approved oldest source-only backup aged out, and the distinct protected
-database capsule remained unchanged. No Milepost schema or migration changed.
+`20261106T100925Z-7d24f0b7737a-to-c52036907661`; the inverse execution count was zero.
+Normal retention aged out the approved oldest source-only backup and preserved
+the distinct protected database capsule. The Milepost release scope was source-only.
 
 One supported scoped SNMP Stop and same-profile restart cancelled zero monitoring
 runs and zero one-time login tests across four tenants. Both saved devices then
@@ -38,13 +38,13 @@ completed two healthy natural polling cycles, with the correct collector, target
 fresh samples and 300-second next-poll advances. The following actual scheduled
 rollup completed at **2026-11-06 10:22:01 UTC**. All seven original cron files and
 both timers were restored, natural scheduled services succeeded, and the original
-deployment lock was released. No manual poll or rollup was triggered.
+deployment lock was released. Polling and rollup acceptance used natural scheduled execution.
 
 Stock public/origin health checks passed; independent origin checks returned login
-HTTP 200 and same-site sign-in redirects for protected client pages. These prove
-serving health and the anonymous access guard, not a signed-in first-owner form or
-customer acceptance. No real request, recipient, invitation or email was created by
-this verification. ID's separate activation and delivery evidence are not implied.
+HTTP 200 and same-site sign-in redirects for protected client pages. The verification
+covered serving health and the anonymous access guard. The signed-in production form
+and customer acceptance are unverified. Verification created zero real requests,
+recipients, invitations, or emails.
 [Milepost PR #802](https://github.com/Seckcey/8westit_webapp/pull/802) ·
 [Managed customer behavior](MANAGED_CUSTOMER_DIRECTORY.md) ·
 [Identity contract](MANAGED_CUSTOMER_IDENTITY_CONTRACT_V2.md)
