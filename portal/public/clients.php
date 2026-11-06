@@ -217,7 +217,7 @@ layout_header('Clients & computers', $user);
 <?php if ($fromOnboarding): ?><p><a class="btn-sm btn-ghost" href="onboarding.php">Back to setup checklist</a></p><?php endif; ?>
 <?php if ($flash): ?><div class="alert<?= $flash[0] === 'ok' ? ' alert-ok' : '' ?>" role="status"><?= e($flash[1]) ?></div><?php endif; ?>
 <?php if ($createdClient !== null): ?><div class="card client-onboarding"><h3><?= e($createdClient['name']) ?> is saved</h3><p><?= $providerInvitations ? 'Portal setup continues automatically for an active MSP workspace. You can add its first computer while setup finishes.' : 'The next step creates a setup link for its first computer.' ?></p><a class="btn-primary" href="deploy.php?client_id=<?= (int)$createdClient['id'] ?>">Add first computer →</a><?php if ($providerInvitations): ?> <a class="btn-ghost" href="https://id.8westit.com/managed-clients.php">MSP owner: check client access &amp; invitations</a><?php endif; ?></div><?php endif; ?>
-<?php if ($houseOwnerStatusUrl !== null): ?><p><a class="btn-ghost" href="<?= e($houseOwnerStatusUrl) ?>">Review owner invitation in 8 West ID</a><span class="muted small">8 West ID checks your current access to this client. Saving owner intent does not confirm delivery or acceptance.</span></p><?php endif; ?>
+<?php if ($houseOwnerStatusUrl !== null): ?><p><a class="btn-ghost" href="<?= e($houseOwnerStatusUrl) ?>">Manage Users for This Client</a><span class="muted small">8 West ID checks your current access to this client. Saving owner intent does not confirm delivery or acceptance.</span></p><?php endif; ?>
 
 <?php if ($customerOnboardingPlan !== null && !$editReview): ?>
 <section class="card client-onboarding" id="add-client" data-mp-tour="clients-card">

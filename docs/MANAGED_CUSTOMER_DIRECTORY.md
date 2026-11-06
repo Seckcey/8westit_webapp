@@ -148,16 +148,23 @@ actor/tenant binding, exact 600-second TTL, CSRF/admin route checks and HMAC-con
 No binding, event schema, sender, protected configuration or delivery admission is changed. Add client
 records owner intent and never sends mail itself; saved intent is not proof of ID delivery or acceptance.
 No house link to the independent-MSP `/managed-clients.php` route is offered. The saved-client confirmation
-and normal `client.php?id=<local id>` detail page offer local house admins
-`https://id.8westit.com/client-owner-invitation.php?customer_id=<canonical UUID>`
+and normal `client.php?id=<local id>` detail page offer local house admins **Manage Users for This Client**:
+`https://id.8westit.com/client-people.php?provider=8west&customer_id=<canonical lowercase v4 UUID>`
 only after an exact tenant/client lookup proves the permanent binding and both current active histories.
 Both surfaces reuse the same read-only lookup, including for an existing bound ownerless client; they take
 no row locks and create no invitation or identity changes. Add client saves intent without queuing an
 owner invitation; ID owns the later explicit authenticated send and status/recovery.
-No token, email, tenant or slug is placed in that URL. ID separately checks its current canonical house
-Owner/Admin session and exact client authority; the Milepost link grants no ID access or shared session.
-This link must not be published before the paired ID route is ready. Existing immutable bindings cannot be
-replaced through this form. Active stable-v1 customers without a binding retain the separate exact
+Only the fixed provider selector and canonical customer UUID are placed in that URL; no token, email,
+local client ID or customer identity slug is included. ID resolves its own freshly authorized native/CSA
+People target for the roster and eligible employee actions. Its independently checked house first-owner
+authority preserves invitation review/history and eligible sending without granting roster access to an
+actor lacking People authority. First-owner submission stays on ID's existing invitation route. A saved
+invitation recipient is not evidence of the current owner. Milepost neither reads nor changes ID accounts.
+The link and its binding checks do not depend on owner acceptance; ID owns that distinction.
+**Release dependency:** publish and verify ID's exact provider/customer People entry and house invitation
+fallback before publishing these Milepost links. An ID route accepting only `client=<hash>` is
+insufficient. Existing immutable bindings cannot be replaced through this form.
+Active stable-v1 customers without a binding retain the separate exact
 `upgrade-identity` initial-binding procedure below; no legacy upgrade or owner-transfer UI is added.
 Milepost derives the customer UUID,
 version, status, event UUID, and timestamp from the locked local client and exact frozen v1 event. All four

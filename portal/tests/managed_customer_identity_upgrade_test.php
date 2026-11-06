@@ -200,6 +200,8 @@ mciu_check($changedPlan['exit_code'] === 0
     ]) === serialize([[],[]]),
     'confirmation changes with a permanent fact and cannot authorize different input');
 
+$linkBeforeUpgrade = tenant_scope(1, static fn(): ?string => mp_managed_customer_web_owner_status_url($pdo, 1, $clientId));
+mciu_check($linkBeforeUpgrade === null, 'stable-v1 client without an identity binding has no People link');
 $applied = $run($upgradeArgs, 'apply', $confirmation);
 $clientAfter = $pdo->query("SELECT * FROM clients WHERE id=$clientId")->fetch();
 $v1After = $pdo->query('SELECT * FROM managed_customer_outbox WHERE suite_customer_id='
@@ -225,6 +227,12 @@ mciu_check($applied['exit_code'] === 0 && $applied['payload']['upgraded'] === tr
     && (int)$pdo->query("SELECT COUNT(*) FROM agents WHERE client_id=$clientId")->fetchColumn() === 1
     && (int)$pdo->query("SELECT COUNT(*) FROM enrollment_keys WHERE client_id=$clientId")->fetchColumn() === 1,
     'apply adds only the permanent binding and exact v2 history while preserving the customer and Safeharbor v1');
+
+$changesBeforeLink = $pdo->query('SELECT total_changes()')->fetchColumn();
+$upgradedLink = tenant_scope(1, static fn(): ?string => mp_managed_customer_web_owner_status_url($pdo, 1, $clientId));
+mciu_check($upgradedLink === 'https://id.8westit.com/client-people.php?provider=8west&customer_id=' . $customerId
+    && $pdo->query('SELECT total_changes()')->fetchColumn() === $changesBeforeLink,
+    'previously upgraded v1 customer with exact binding and current history gets a read-only People link');
 
 $pdo->exec("UPDATE managed_customer_identity_outbox SET delivered_at='2026-08-29 02:00:00',http_status=200
     WHERE suite_customer_id=" . $pdo->quote($customerId) . ' AND source_version=1');

@@ -63,7 +63,7 @@ if (($user['role'] ?? '') === 'admin') echo '<p><a class="btn-ghost" href="custo
 if (($user['role'] ?? '') === 'admin') {
     $ownerStatusUrl = mp_managed_customer_web_owner_status_url(db(), tenant_require(), $clientId);
     if ($ownerStatusUrl !== null) {
-        echo '<p><a class="btn-ghost" href="' . e($ownerStatusUrl) . '">Review owner invitation in 8 West ID</a>'
+        echo '<p><a class="btn-ghost" href="' . e($ownerStatusUrl) . '">Manage Users for This Client</a>'
             . '<span class="muted small">8 West ID checks your current access to this client. Saving owner intent does not confirm delivery or acceptance.</span></p>';
     }
 }
