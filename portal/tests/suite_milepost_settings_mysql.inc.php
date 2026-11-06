@@ -76,6 +76,27 @@ $race('tenant_settings WHERE tenant_id=1',static function()use($expiring):void {
     while(time()<=$expiring['exp'])usleep(50000);
 },401,'sign_in',$expiring);
 
+// Commit may succeed even when its acknowledgement is lost. A generic failure is not rollback proof.
+class MpsCommitAcknowledgementLost extends PDO
+{
+    public function commit(): bool
+    {
+        parent::commit();
+        throw new PDOException('Synthetic lost commit acknowledgement');
+    }
+}
+$uncertainPdo=new MpsCommitAcknowledgementLost($dsn.';dbname='.$schema,$dbUser,$dbPassword,$options);
+$unknownSave=array_replace($save,['expected_version'=>$call($read)['state']['version'],'recipients'=>'unknown-result@example.invalid']);
+$auditBefore=(int)$pdo->query('SELECT COUNT(*) FROM audit_log')->fetchColumn();
+$lostAcknowledgement=false;
+try { mp_suite_settings_dispatch($uncertainPdo,$token,json_encode($unknownSave)); }
+catch (PDOException $error) { $lostAcknowledgement=$error->getMessage()==='Synthetic lost commit acknowledgement'; }
+mps_check('lost commit acknowledgement produces no successful save response',$lostAcknowledgement&&!$uncertainPdo->inTransaction()&&tenant_bound()===null);
+$currentAfterUnknown=$call($read);
+mps_check('read-current after unknown can match desired without an intent receipt',
+    $currentAfterUnknown['state']['email_to']===['unknown-result@example.invalid']&&!isset($currentAfterUnknown['intent_id'])&&!isset($currentAfterUnknown['result'])
+    &&(int)$pdo->query('SELECT COUNT(*) FROM audit_log')->fetchColumn()===$auditBefore+1);
+
 // Real HTTP boundary: no session fallback, exact statuses, private JSON, no Set-Cookie.
 $socket=stream_socket_server('tcp://127.0.0.1:0');if($socket===false)throw new RuntimeException('Loopback port');
 $address=stream_socket_get_name($socket,false);fclose($socket);

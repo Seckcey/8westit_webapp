@@ -6,6 +6,11 @@ obligations. It does not claim deployment, an implemented ID consumer, or live
 signed-in acceptance. No schema, new credential, grant, configuration or existing
 company-service behavior changes are required.
 
+The provider branch includes navigation main `49f1fee9` through a normal merge.
+The three-action runtime implementation is unchanged by that refresh. The
+[next-form map](settings-provider-next-forms.md) is planning only; it adds no
+discovery keys, actions or activation to this contract.
+
 ## Smallest surface
 
 Fixed endpoint: `https://support.8westit.com/suite_milepost_settings.php`.
@@ -108,6 +113,12 @@ Reasons: `invalid_request` (400/405/413/415), `sign_in` (401), `not_permitted`
 `validation_failed` (422), `settings_unavailable` (503). Do not classify generic
 runtime errors by matching human-readable exception text. A post-write transport
 failure or unavailable response is an unknown result, not a confirmed rollback.
+In particular, `503 settings_unavailable` can follow a lost commit acknowledgement:
+the transaction may already have committed. ID must retain the attempted intent
+as unknown, not claim that values were preserved or automatically resend it.
+A timeout, reset, truncated/malformed response or mismatched success correlation
+has the same recovery. A typed authorization refusal is different from proof
+about an unobserved save; ID may conservatively retain attempted state on any 503.
 
 Before transport, ID stores the original actor/workspace/session tuple, panel,
 before/desired values, version and intent server-side. Under its existing session
@@ -172,6 +183,26 @@ suites continue to run. The control-plane inventory restricts the authenticator
 to this exact endpoint. Fixtures contain synthetic identities and send no mail.
 The auth-policy source pin records the reviewed revocation reader's new canonical
 LF bytes; its LF/CRLF equivalence and appended-byte rejection tests remain intact.
+
+### Consumer fixture alignment
+
+The ID Settings worker's consumer-readiness packet is a requirements handoff, not
+an implemented consumer or live proof. Re-pin that packet to the reviewed provider
+head before consumer work. The provider fixture owners are:
+
+| Provider proof | Executed fixture | ID consumer proof still required |
+|---|---|---|
+| Exact actions, fields, original actor, role/tenant isolation, signed JWT/feed and CAS | `portal/tests/suite_milepost_settings_test.php` | Fixed origin; original bearer; CSRF; server-pinned issuer/subject/home/raw role/version; reject changed form authority |
+| Exact HTTP statuses, private JSON, no cookie fallback, committed response and stale form | `portal/tests/suite_milepost_settings_mysql.inc.php` | Exact success keys and contract/action/subject/nonce/time/intent correlation; reject malformed, extra, stale or mismatched replies |
+| Real SQL waits followed by current actor/feed/expiry/CAS recheck | Same MySQL fixture, observed through `performance_schema.data_lock_waits` | Rediscovery is presentation only; never bypass independent read/save authorization |
+| Successful commit followed by synthetic lost acknowledgement; current read matches desired without a save receipt | Same MySQL fixture, `MpsCommitAcknowledgementLost` | Persist attempted before transport; exactly one concurrent submit sends; release session lock; preserve unknown after timeout/process loss/generic 503; never resend that form |
+| Audit failure rolls back; generic HTTP storage failure exposes only a fixed error | Both storage fixtures and actual HTTP boundary | Do not infer rollback from generic 503; distinguish current values from proof about the original attempt; fresh read/form and deliberate submit for a new save |
+
+The lost-acknowledgement fixture injects a failure after a real disposable MySQL
+commit; it adds no production hook. Provider tests do not establish ID session
+persistence, concurrent form arbitration or its network-recovery user interface.
+Those tests belong to the actual separately authorized consumer. Local fallback
+navigation remains available without clearing unknown history or replaying it.
 
 Provider source/CI approval precedes ID consumer integration. Release remains
 with the application owner under the existing release lock, exact-source review,
