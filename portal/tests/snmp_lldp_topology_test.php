@@ -122,10 +122,12 @@ $agent = [
     'last_seen_at' => '2026-08-15 12:00:00',
     'capabilities_json' => '["snmp_collector","snmp_lldp_topology"]',
 ];
-snmp_lldp_t('only the exact LLDP build with the dedicated capability is supported',
+snmp_lldp_t('current Windows collector needs the base and dedicated LLDP capabilities',
     snmp_lldp_agent_supported($agent)
-    && !snmp_lldp_agent_supported(array_replace($agent, ['agent_version' => '1.21.1']))
-    && !snmp_lldp_agent_supported(array_replace($agent, ['capabilities_json' => '["snmp_collector"]'])));
+    && snmp_lldp_agent_supported(array_replace($agent, ['agent_version' => '1.26.24']))
+    && !snmp_lldp_agent_supported(array_replace($agent, ['agent_version' => '1.20.0']))
+    && !snmp_lldp_agent_supported(array_replace($agent, ['capabilities_json' => '["snmp_collector"]']))
+    && !snmp_lldp_agent_supported(array_replace($agent, ['capabilities_json' => '["snmp_lldp_topology"]'])));
 
 $valid = snmp_lldp_report_sanitize(snmp_lldp_report());
 snmp_lldp_t('completed report accepts one exact bounded neighbor and computes a stable server key',

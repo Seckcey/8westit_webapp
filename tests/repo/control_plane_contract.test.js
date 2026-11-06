@@ -35,7 +35,7 @@ const CLASSES = new Set([
   'tenant-brand-media', 'tenant-branding-service',
   'session-page', 'session-page-admin', 'session-json-read', 'session-json-action',
   'agent', 'service', 'provisioning-service', 'export-service', 'billing-export-service', 'central-read-service', 'customer-portal-service', 'customer-mobile-service', 'desktop-native-capability', 'desktop-session-service', 'suite-feedback-scope', 'public-special',
-  'customer-protection-bridge-service', 'hardware-contact-service',
+  'customer-protection-bridge-service', 'hardware-contact-service', 'employee-invitation-authority-service',
 ]);
 
 const HW_CONTACT_PATH = 'api/svc/westy_hardware_contact.php';
@@ -411,6 +411,45 @@ test('customer protection bridge recognition is closed to its exact route, bound
     'another credential cannot admit the bridge helpers at another endpoint');
 });
 
+const EMPLOYEE_AUTHORITY_PATH = 'api/svc/employee_invitation_authority.php';
+const EMPLOYEE_AUTHORITY_BOUNDARY = ["header('Cache-Control: no-store, private');",
+  "$key = mp_eia_key(cfg('employee_invitation_authority'));",
+  "file_get_contents('php://input', false, null, 0, MP_EIA_MAX_BODY + 1)",
+  'mp_eia_request($key, $body, $_SERVER, time())', 'json_out(mp_eia_verify(db(), $key, $request, $nonce, $digest));'];
+const EMPLOYEE_AUTHORITY_LIB = readN('portal/lib/employee_invitation_authority.php');
+const EMPLOYEE_AUTHORITY_NONCE = 'INSERT INTO service_nonces (nonce) VALUES (?)';
+const EMPLOYEE_AUTHORITY_MECHANISM = [
+  "const MP_EIA_PATH = '/api/svc/employee_invitation_authority.php';",
+  "($server['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https'",
+  "if (!$https || ($server['REQUEST_URI'] ?? '') !== MP_EIA_PATH)",
+  "[MP_EIA_CONTRACT, 'POST', MP_EIA_PATH, $timestamp, $nonce, $digest]",
+  'mp_customer_metadata_decode($body)',
+  `prepare('${EMPLOYEE_AUTHORITY_NONCE}')->execute(['eia:' . $nonce])`,
+  'mp_active_tenant_write($pdo, $tenantId,',
+  "[MP_EIA_CONTRACT, 'ALLOW', $nonce, $digest, $checkedAt, $epoch]",
+];
+function employeeAuthorityAuthClass(endpoint, src, lib = EMPLOYEE_AUTHORITY_LIB) {
+  const foreign = /HTTP_AUTHORIZATION|\$_(?:GET|POST|COOKIE|REQUEST|FILES)\b|\b(?:require_login|require_admin|current_user|suite_sso_attempt|require_agent|require_service|mp_cp_auth)\s*\(/;
+  const domainWrite = /\b(?:INSERT INTO|DELETE FROM|UPDATE \w+ SET)\b/i;
+  if (endpoint !== EMPLOYEE_AUTHORITY_PATH || foreign.test(src) || foreign.test(lib)
+      || domainWrite.test(src) || domainWrite.test(lib.replace(EMPLOYEE_AUTHORITY_NONCE, ''))
+      || !orderedBoundary(src, EMPLOYEE_AUTHORITY_BOUNDARY) || !orderedBoundary(lib, EMPLOYEE_AUTHORITY_MECHANISM)) return null;
+  return 'employee-invitation-authority-service';
+}
+test('employee invitation verifier has an exact HTTPS-only signed boundary and nonce-only write', () => {
+  const src = readN(`portal/public/${EMPLOYEE_AUTHORITY_PATH}`);
+  assert.equal(employeeAuthorityAuthClass(EMPLOYEE_AUTHORITY_PATH, src), 'employee-invitation-authority-service');
+  assert.equal(employeeAuthorityAuthClass('api/svc/customer_portal.php', src), null);
+  for (const marker of EMPLOYEE_AUTHORITY_BOUNDARY) {
+    assert.equal(employeeAuthorityAuthClass(EMPLOYEE_AUTHORITY_PATH, src.replace(marker, 'unchecked')), null);
+  }
+  for (const marker of EMPLOYEE_AUTHORITY_MECHANISM) {
+    assert.equal(employeeAuthorityAuthClass(EMPLOYEE_AUTHORITY_PATH, src, EMPLOYEE_AUTHORITY_LIB.replace(marker, 'unchecked')), null);
+  }
+  assert.equal(employeeAuthorityAuthClass(EMPLOYEE_AUTHORITY_PATH, src + '\nrequire_service();'), null);
+  assert.equal(employeeAuthorityAuthClass(EMPLOYEE_AUTHORITY_PATH, src, EMPLOYEE_AUTHORITY_LIB + "\n$pdo->exec('DELETE FROM clients');"), null);
+});
+
 /** Parse the doc's inventory rows: | `endpoint.php` | class | ... */
 function docInventory() {
   const map = new Map();
@@ -552,6 +591,9 @@ test('each documented class matches the auth markers actually present in the cod
           bad.push(`${endpoint}: the protection bridge requires its exact signed route, ordered boundary and authenticator`);
         }
         break;
+      case 'employee-invitation-authority-service':
+        if (employeeAuthorityAuthClass(endpoint, src) !== cls) bad.push(`${endpoint}: exact signed invitation verifier required`);
+        break;
       case 'export-service':
         if (!has(/mp_logbook_export_authenticate\(/)) {
           bad.push(`${endpoint}: export-service without its dedicated authenticator`);
@@ -620,7 +662,8 @@ test('auth mechanisms stay contained to their trees, and nothing new is silently
     if (/mp_coastmark_billing_authenticate\(/.test(src) && endpoint !== 'api/svc/coastmark_billing_snapshot.php') {
       bad.push(`${endpoint}: Coastmark billing authenticator outside its one closed endpoint`);
     }
-    if (!/enforce_https\(/.test(src) && endpoint !== 'logout.php') {
+    const employeeAuthority = employeeAuthorityAuthClass(endpoint, src);
+    if (!/enforce_https\(/.test(src) && endpoint !== 'logout.php' && employeeAuthority === null) {
       bad.push(`${endpoint}: missing enforce_https()`);
     }
     if (/central_devices_auth\(/.test(src) && endpoint !== 'api/svc/central_devices.php') {
@@ -648,13 +691,16 @@ test('auth mechanisms stay contained to their trees, and nothing new is silently
     if (customerProtectionBridgeOutsideBoundary(endpoint, src)) {
       bad.push(`${endpoint}: customer protection bridge outside its one reviewed endpoint`);
     }
+    if (/\bmp_eia_(?:key|request|verify|grant_epoch|lifecycle_epoch)\s*\(/.test(src) && endpoint !== EMPLOYEE_AUTHORITY_PATH) {
+      bad.push(`${endpoint}: invitation authority outside its one reviewed endpoint`);
+    }
     // Fail-closed: no recognized auth marker => must be a documented public-special endpoint.
     if (brandServiceOutsideBoundary(endpoint, src)) {
       bad.push(`${endpoint}: branding service outside its one reviewed endpoint`);
     }
     const authed = /require_login\(|require_admin\(|current_user\(|require_agent\(|require_service\(|mp_tenant_provision_authenticate\(|mp_logbook_export_authenticate\(|mp_coastmark_billing_authenticate\(|central_devices_auth\(|mp_cp_auth\(|mp_mobile_auth\(/.test(src);
     if (/mp_hw_contact_auth\(/.test(src) && endpoint !== HW_CONTACT_PATH) bad.push(`${endpoint}: contact authenticator outside its one route`);
-    if (!authed && hardwareContactAuthClass(endpoint, src) === null && clientCompanyAuthClass(endpoint, src) === null && desktopAuthClass(endpoint, src) === null && feedbackScopeAuthClass(endpoint, src) === null && tenantBrandAuthClass(endpoint, src) === null && customerMetadataAuthClass(endpoint, src) === null && customerProtectionBridgeAuthClass(endpoint, src) === null && map.get(endpoint) !== 'public-special') {
+    if (!authed && employeeAuthority === null && hardwareContactAuthClass(endpoint, src) === null && clientCompanyAuthClass(endpoint, src) === null && desktopAuthClass(endpoint, src) === null && feedbackScopeAuthClass(endpoint, src) === null && tenantBrandAuthClass(endpoint, src) === null && customerMetadataAuthClass(endpoint, src) === null && customerProtectionBridgeAuthClass(endpoint, src) === null && map.get(endpoint) !== 'public-special') {
       bad.push(`${endpoint}: no auth marker and not on the closed public-special list`);
     }
     // And the closed list is CLOSED: a public-special row must be one of the known mechanisms below.

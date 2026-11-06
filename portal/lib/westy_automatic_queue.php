@@ -45,6 +45,7 @@ function westy_automatic_queue_predecessor(PDO $pdo,array $context,int $userId):
  */
 function westy_automatic_queue_start(PDO $pdo): ?array
 {
+    require_once __DIR__.'/westy_adaptive.php';
     $policy=westy_policy_read($pdo);
     if($policy===null||!$policy['capabilities']['alert_automation']||!$policy['capabilities']['diagnostics']
         ||!$policy['capabilities']['automatic_diagnostics']||!westy_queue_enabled()||westy_queue_active($pdo))return null;
@@ -74,7 +75,7 @@ function westy_automatic_queue_start(PDO $pdo): ?array
     foreach($candidates as $id){
         $cursor=(int)$id;
         $context=westy_queue_alert($pdo,(int)$id);
-        if(!$context||!westy_automatic_rule_supported((string)$context['alert']['rule_key'])
+        if(!$context||!westy_adaptive_intake_ready($pdo,$context['agent'])||!westy_automatic_rule_supported((string)$context['alert']['rule_key'])
             ||westy_queue_readiness($pdo,$context,true)!==[])continue;
         $ids[]=(int)$id;if(count($ids)>=20)break;
     }
@@ -90,7 +91,7 @@ function westy_automatic_queue_start(PDO $pdo): ?array
         $ready=[];$predecessors=[];
         foreach($ids as $id){
             $context=westy_queue_alert($pdo,$id);
-            if(!$context||westy_queue_readiness($pdo,$context)!==[])continue;
+            if(!$context||!westy_adaptive_intake_ready($pdo,$context['agent'])||westy_queue_readiness($pdo,$context)!==[])continue;
             $previous=westy_automatic_queue_predecessor($pdo,$context,$uid);
             if($previous===false)continue;
             $ready[]=$id;

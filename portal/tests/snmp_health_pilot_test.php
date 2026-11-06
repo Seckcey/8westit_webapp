@@ -100,6 +100,76 @@ snmp_pilot_t('only one exact direct returned network block is accepted',
  &&snmp_health_pilot_config_transition($rootExpression,false,true)===null
  &&snmp_health_pilot_config_transition($rootConditional,false,true)===null
  &&snmp_health_pilot_config_kill_polling(str_replace("'polling_enabled'=>false","'polling_enabled'=>true",$rootConditional))===null);
+
+$composed=<<<'PHP'
+<?php
+$defaults=['from_default'=>['keep'=>true],'network_snmp'=>['discovery_enabled'=>false,'polling_enabled'=>false,'allow_v2c'=>false]];
+return ['root_override'=>['keep'=>true]] + array_replace(
+    array_replace_recursive($defaults, require __DIR__.'/dynamic-config.php',
+        ['network_snmp'=>['discovery_enabled'=>false,'polling_enabled' => false,'allow_v2c'=>false]]),
+    array('keep_overlay'=>['nested'=>123]),
+    ['endpoint_terminal_delivery'=>['enrollment_scopes'=>[['tenant_id'=>1]]]],
+);
+PHP;
+$composed=str_replace("\r\n","\n",$composed);
+file_put_contents($tmp.'/dynamic-config.php',<<<'PHP'
+<?php
+$GLOBALS['snmp_fixture_require_count']=($GLOBALS['snmp_fixture_require_count']??0)+1;
+return ['dynamic'=>['kept'=>true],'root_override'=>['keep'=>false],
+    'network_snmp'=>['collector_lease_sec'=>180,'credential_master_key_b64'=>'synthetic-config-fixture']];
+PHP);
+$composedOn=snmp_health_pilot_config_transition($composed,false,true);
+snmp_pilot_t('composed config edits exactly one literal and preserves its dynamic source unevaluated',
+ is_string($composedOn)&&$composedOn===str_replace("'polling_enabled' => false","'polling_enabled' => true",$composed)
+ &&snmp_health_pilot_config_transition($composedOn,true,false)===$composed
+ &&snmp_health_pilot_config_kill_polling($composedOn)===$composed
+ &&!isset($GLOBALS['snmp_fixture_require_count']));
+$unadapted=str_replace(",\n        ['network_snmp'=>['discovery_enabled'=>false,'polling_enabled' => false,'allow_v2c'=>false]]",'',$composed);
+file_put_contents($tmp.'/composed-unadapted.php',$unadapted);
+file_put_contents($tmp.'/composed-before.php',$composed);
+file_put_contents($tmp.'/composed-after.php',$composedOn??'<?php return [];');
+$unadaptedConfig=require $tmp.'/composed-unadapted.php';
+$composedBefore=require $tmp.'/composed-before.php';
+$composedAfter=require $tmp.'/composed-after.php';
+$expectedComposed=$composedBefore;$expectedComposed['network_snmp']['polling_enabled']=true;
+snmp_pilot_t('the dark overlay keeps the full typed config identical and activation only changes polling',
+ $unadaptedConfig===$composedBefore&&$composedAfter===$expectedComposed
+ &&$composedBefore['network_snmp']['polling_enabled']===false
+ &&$composedBefore['dynamic']===['kept'=>true]&&$composedBefore['root_override']===['keep'=>true]
+ &&$composedBefore['network_snmp']['credential_master_key_b64']==='synthetic-config-fixture'
+ &&$composedBefore['endpoint_terminal_delivery']===['enrollment_scopes'=>[['tenant_id'=>1]]]
+ &&$GLOBALS['snmp_fixture_require_count']===3);
+
+$late='[\'network_snmp\'=>[\'discovery_enabled\'=>false,\'polling_enabled\'=>false,\'allow_v2c\'=>false]]';
+$withLater=str_replace("['endpoint_terminal_delivery'=>['enrollment_scopes'=>[['tenant_id'=>1]]]]",$late,$composed);
+$withLeft=str_replace("['root_override'=>['keep'=>true]]",$late,$composed);
+snmp_pilot_t('a higher-precedence outer or leading SNMP member prevents editing the inner overlay',
+ snmp_health_pilot_config_transition($withLater,false,true)===null
+ &&snmp_health_pilot_config_transition($withLeft,false,true)===null
+ &&snmp_health_pilot_config_kill_polling($withLater)===null
+ &&snmp_health_pilot_config_kill_polling($withLeft)===null);
+
+$unsafeComposed=[
+ str_replace(' + array_replace(',' + array_merge(',$composed),
+ str_replace(' + array_replace(',' + array_replace_recursive(',$composed),
+ str_replace("['endpoint_terminal_delivery'=>['enrollment_scopes'=>[['tenant_id'=>1]]]]",'$dynamicOverride',$composed),
+ str_replace("['endpoint_terminal_delivery'=>['enrollment_scopes'=>[['tenant_id'=>1]]]]","...['arbitrary_override']",$composed),
+ str_replace("['endpoint_terminal_delivery'=>['enrollment_scopes'=>[['tenant_id'=>1]]]]","[('network_'.'snmp')=>[]]",$composed),
+ str_replace("['network_snmp'=>['discovery_enabled'","['network_snmp'=>[],'network_snmp'=>['discovery_enabled'",$composed),
+ str_replace("['network_snmp'=>['discovery_enabled'","['unrelated'=>false,'network_snmp'=>['discovery_enabled'",$composed),
+ str_replace("'polling_enabled' => false","'polling_enabled' => false || true",$composed),
+ str_replace(",'allow_v2c'=>false]]",']]',$composed),
+ str_replace(",'allow_v2c'=>false]]",",'allow_v2c'=>false,'rules_enabled'=>false]]",$composed),
+ str_replace("\n);","\n) + ['later'=>[]];",$composed),
+ str_replace('<?php','<?php namespace Fixture;', $composed),
+ str_replace('<?php','<?php use function Fixture\array_replace;', $composed),
+ $unadapted,
+];
+snmp_pilot_t('composed config rejects dynamic or ambiguous effective gates, aliases and expression tails',
+ array_reduce($unsafeComposed,static fn(bool $ok,string $fixture):bool=>$ok
+    &&snmp_health_pilot_config_transition($fixture,false,true)===null
+    &&snmp_health_pilot_config_kill_polling($fixture)===null,true));
+
 $interpolatedBracketSpoof=<<<'PHP'
 <?php
 $name='fixture';
@@ -176,12 +246,47 @@ snmp_pilot_t('expired, offset, wrong-duration and extra-key state fail closed',
  &&snmp_health_pilot_window_sanitize($state+['note'=>'x'],$clock)===null);
 snmp_pilot_t('window target projection contains only exact device and IP pairs',
  snmp_health_pilot_window_targets($state,1,1,10,2,$clock)===[['device_id'=>1,'ip'=>'192.168.0.145']]);
+$ongoing=array_replace($state,['kind'=>MP_SNMP_HEALTH_MONITORING_KIND,'duration_hours'=>null,'expires_at'=>null,
+ 'admission_id'=>str_repeat('a',32)]);
+$later=$clock->modify('+7 days');$shortExpiry=$later->modify('+180 seconds');
+snmp_pilot_t('ongoing admission survives the old pilot deadline but still uses short operation expiry',
+ snmp_health_pilot_window_sanitize($ongoing,$later)===$ongoing
+ &&snmp_health_poll_expiry($ongoing,$shortExpiry,$later)===$shortExpiry
+ &&snmp_health_pilot_window_deadline($ongoing,$later)===null
+ &&snmp_health_poll_expiry($state,$shortExpiry,$later)===null
+ &&snmp_health_poll_expiry($ongoing,$later,$later)===null);
+snmp_pilot_t('ongoing admission has its own exact identity and scope',
+ snmp_health_pilot_window_sanitize(array_replace($state,['duration_hours'=>null,'expires_at'=>null]),$clock)===null
+ &&snmp_health_pilot_window_sanitize(array_replace($ongoing,['duration_hours'=>24]),$clock)===null
+ &&snmp_health_pilot_window_sanitize(array_replace($ongoing,['expires_at'=>$state['expires_at']]),$clock)===null
+ &&snmp_health_pilot_window_sanitize(array_replace($ongoing,['admission_id'=>'bad']),$clock)===null
+ &&snmp_health_pilot_window_contract($ongoing,1,1,10,2,$later)===$contracts[0]
+ &&snmp_health_pilot_window_contract($ongoing,2,1,10,2,$later)===null
+ &&snmp_health_pilot_window_contract($ongoing,1,2,10,2,$later)===null
+ &&snmp_health_pilot_window_contract($ongoing,1,1,11,2,$later)===null
+ &&snmp_health_pilot_window_contract($ongoing,1,1,10,1,$later)===null);
+$retired=array_replace($ongoing,['status'=>'stopping']);
+snmp_pilot_t('retired admission preserves Stop scope without permitting new health work',
+ snmp_health_pilot_window_sanitize($retired,$later,true,true)===$retired
+ &&snmp_health_pilot_window_sanitize($retired,$later)===null
+ &&snmp_health_poll_expiry($retired,$shortExpiry,$later)===null
+ &&!snmp_health_poll_admission_current($ongoing,$retired,$later)
+ &&!snmp_health_poll_admission_current($ongoing,array_replace($ongoing,['admission_id'=>str_repeat('b',32)]),$later)
+ &&snmp_health_poll_admission_current($ongoing,$ongoing,$later));
+$ongoingConfig=['discovery_enabled'=>false,'polling_enabled'=>true,'allow_v2c'=>false,'credential_master_key_b64'=>$key];
+snmp_pilot_t('ongoing preflight accepts only the health-only posture',
+ snmp_health_pilot_runtime_preflight($ongoingConfig,true,true)['ok']
+ &&array_reduce(['discovery_enabled','allow_v2c','interfaces_enabled','lldp_topology_enabled','alerts_enabled','rules_enabled'],
+    static fn(bool $ok,string $gate):bool=>$ok&&!snmp_health_pilot_runtime_preflight(array_replace($ongoingConfig,[$gate=>true]),true,true)['ok'],true));
 $canary=['os_name'=>'Microsoft Windows 11','agent_version'=>'1.21.0','capabilities_json'=>'["snmp_collector","snmp_interface_polling","snmp_lldp_topology"]'];
-snmp_pilot_t('pilot canary identity requires the exact agent version and capability',
- snmp_health_pilot_agent_exact($canary)
- &&!snmp_health_pilot_agent_exact(array_replace($canary,['agent_version'=>'1.19.1']))
- &&!snmp_health_pilot_agent_exact(array_replace($canary,['agent_version'=>'1.18.0']))
- &&!snmp_health_pilot_agent_exact(array_replace($canary,['capabilities_json'=>'[]'])));
+snmp_pilot_t('health accepts the original contract floor and current signed Windows collector',
+ snmp_health_pilot_agent_supported($canary)
+ &&snmp_health_pilot_agent_supported(array_replace($canary,['agent_version'=>'1.26.24'])));
+snmp_pilot_t('health refuses unsupported versions, platforms and missing capabilities',
+ array_reduce(['1.20.99','1.26.24-beta.1','1.026.24','1.26','2.0.0',''],static fn(bool $ok,string $version):bool=>
+   $ok&&!snmp_health_pilot_agent_supported(array_replace($canary,['agent_version'=>$version])),true)
+ &&!snmp_health_pilot_agent_supported(array_replace($canary,['os_name'=>'Ubuntu Linux']))
+ &&!snmp_health_pilot_agent_supported(array_replace($canary,['capabilities_json'=>'[]'])));
 $opened=['dev'=>7,'ino'=>11,'uid'=>0,'gid'=>33,'mode'=>0100640,'nlink'=>1,'size'=>512,
  'mtime'=>123456,'ctime'=>123456];
 snmp_pilot_t('post-read state verification refuses replacement or metadata drift',
@@ -214,6 +319,16 @@ snmp_pilot_t('CLI start requires the exact confirmation and bounded duration',is
 snmp_pilot_t('automatic mode exists only for exact-scope stop',
  snmp_health_pilot_cli_parse(['pilot.php','stop','--tenant-id=1','--client-id=1','--agent-id=10','--target=2:3:1:192.168.0.145','--automatic'])!==null
  &&snmp_health_pilot_cli_parse(['pilot.php','audit','--tenant-id=1','--client-id=1','--agent-id=10','--target=2:3:1:192.168.0.145','--automatic'])===null);
+$args=['--tenant-id=1','--client-id=1','--agent-id=10','--target=2:3:1:192.168.0.145'];
+$monitoringStart=['pilot.php','start-monitoring',...$args];
+$confirmation='--confirm=START_ONGOING_SNMPV3_HEALTH_MONITORING';
+snmp_pilot_t('ongoing monitoring requires a separate explicit start and rejects finite arguments',
+ snmp_health_pilot_cli_parse(['pilot.php','audit-monitoring',...$args])!==null
+ &&snmp_health_pilot_cli_parse([...$monitoringStart,$confirmation])['spec']['duration_hours']===null
+ &&snmp_health_pilot_cli_parse($monitoringStart)===null
+ &&snmp_health_pilot_cli_parse([...$monitoringStart,'--confirm=START_BOUNDED_SNMPV3_HEALTH_PILOT'])===null
+ &&snmp_health_pilot_cli_parse([...$monitoringStart,$confirmation,'--duration-hours=24'])===null
+ &&snmp_health_pilot_cli_parse(['pilot.php','start',...$args,'--duration-hours=24',$confirmation])===null);
 $order=[];$fallback=snmp_health_pilot_stop_kill_paths(
  static function()use(&$order):bool{$order[]='config';throw new RuntimeException('fixture');},
  static function()use(&$order):bool{$order[]='window';return true;}

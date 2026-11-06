@@ -816,7 +816,7 @@ $pList    = $patch ? (json_decode((string)$patch['pending_json'], true) ?: []) :
           <?php endforeach; ?>
           </tbody>
         </table>
-        <?php if ($anyNoKb): ?><p class="muted small" style="margin-top:8px">Greyed rows have no KB (e.g. some driver updates) and can't be selected for install — Windows Update installs those automatically.</p><?php endif; ?>
+        <?php if ($anyNoKb): ?><p class="muted small" style="margin-top:8px">Greyed rows have no KB number, so this KB selection cannot install them. Their installation is not confirmed. Westy can assess supported computers using the full Windows Update identity.</p><?php endif; ?>
         <?php if (($user['role'] ?? '') === 'admin'): ?>
           <div class="rule-editor-actions">
             <button class="btn-sm btn-primary" onclick="return confirm('Install the selected updates on this device now? It runs in the background and may require a reboot afterward.');">Install selected</button>
@@ -1543,24 +1543,6 @@ $render_qascript = function () use ($id, $csrf, $toolsOn, $isAdmin): void {
 // ── Active workspace tab: strict literal allowlist; raw $_GET['tab'] is NEVER echoed. ──
 $activeTab = in_array($_GET['tab'] ?? '', $WS_TAB_ALLOW, true) ? (string)$_GET['tab'] : 'overview';
 
-// ── Phase 5.2: Live Terminal (Console tab card). DEFAULT-OFF release switch (terminal.enabled) and
-//    admin-only, mirroring the raw-command boundary. When the switch is off or the viewer is not an
-//    admin, no terminal surface is rendered at all (the closure stays null). Loaded here — never as a
-//    top-level lib require — so the hermetic lib fixtures stay self-contained.
-$render_terminal = null;
-if ($isAdmin) {
-    require_once __DIR__ . '/../lib/terminal_panel.php';
-    if (terminal_enabled()) {
-        $render_terminal = function () use ($id, $agent, $online, $csrf): void {
-            render_terminal_panel([
-                'id' => $id, 'csrf' => $csrf, 'online' => $online,
-                'heartbeat' => (int)$agent['heartbeat_secs'],
-                'device' => (string)($agent['display_name'] ?: $agent['hostname']),
-            ]);
-        };
-    }
-}
-
 if (workspace_enabled()) {
     // Technician Workspace (Phase 5 Tier B): the SAME closures, arranged into tabs. All panels are
     // server-rendered and CSS-hidden (never injected/removed) so app.js's load-time pollers bind.
@@ -1590,8 +1572,6 @@ if (workspace_enabled()) {
         'runscript' => $render_runscript, 'recent' => $render_recent, 'inventory' => $render_inventory,
         'archive' => $render_archive,
         'softwareInventory' => $render_software_inventory,
-        // Phase 5.2: Live Terminal card (Console tab) — null unless terminal.enabled AND admin.
-        'terminal' => $render_terminal,
         // Phase 6.2a: "Security posture" evidence section (Software tab) — the closure itself
         // gates on vuln.enabled and renders nothing while off.
         'vuln' => $render_vuln,

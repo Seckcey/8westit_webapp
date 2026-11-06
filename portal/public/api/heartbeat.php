@@ -312,7 +312,7 @@ $healthAgent=$agent;
 $healthAgent['agent_version']=$ver;
 if($capJson!=='')$healthAgent[$capabilityStorageKey]=$capJson;
 $healthDirective=false;
-if(snmp_health_pilot_agent_exact($healthAgent)){
+if(snmp_health_pilot_agent_supported($healthAgent)){
     $healthClock=snmp_collector_now();$healthWindow=snmp_health_pilot_window_load($healthClock,false);
     $healthClientId=(int)($agent['client_id']??0);
     $healthDirective=$healthWindow!==null&&$healthClientId>0

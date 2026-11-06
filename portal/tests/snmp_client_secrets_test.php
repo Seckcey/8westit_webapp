@@ -194,7 +194,7 @@ snmp_secret_t('old health evidence never stays green after checks stop',snmp_cli
     &&snmp_client_monitoring_label(true,true,
         ['current_status'=>'reachable','last_attempt_at'=>'2026-08-14 11:55:00','next_poll_at'=>'2026-08-14 12:00:00'],$statusClock)['label']==='Responding');
 snmp_secret_t('heartbeat advertises pilot health only to the exact window-owned canary identity',
-    str_contains($heartbeat,'if(snmp_health_pilot_agent_exact($healthAgent))')
+    str_contains($heartbeat,'if(snmp_health_pilot_agent_supported($healthAgent))')
     &&str_contains($heartbeat,'$healthWindow=snmp_health_pilot_window_load($healthClock,false)')
     &&str_contains($heartbeat,'snmp_health_pilot_window_allows_agent(')
     &&str_contains($heartbeat,'snmp_health_runtime_ready(null,db(),$healthWindow,$healthClock)')

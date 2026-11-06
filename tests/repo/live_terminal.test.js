@@ -13,10 +13,9 @@
  *      (no second engine, no phantom-running strand, no double-run);
  *   4. NO-LOG PROOF: neither new file calls error_log()/file_put_contents()/fwrite(); the audit detail comes
  *      only from the safe helper; the command payload is never echoed/audited;
- *   5. the panel is safe: explicit Start, textContent-only rendering (no unsafe DOM sink), fetches ONLY
- *      terminal_action.php + agent_jobs.php, honest no-cancel wording, no "stream" claim, bounded output;
- *   6. the transport is byte-untouched (api/jobs.php, agent_jobs.php, api/svc/* identical to main) — no schema
- *      migration, no agent/realtime-backend change;
+ *   5. Console uses one canonical queued-command form with signed-in operator provenance;
+ *      the private duplicate renderer is retired and shared job restoration stays available;
+ *   6. the separate interactive terminal is covered by realtime_terminal.test.js;
  *   7. the release switch is DEFAULT-OFF in the sample config and listed in CLAUDE.md's kill-switch set;
  *   8. the slice touches exactly its declared paths; docs are honest.
  */
@@ -190,60 +189,23 @@ test('no command text or output can reach logs or audit detail', () => {
 
 /* ── 5. Panel safety. ─────────────────────────────────────────────────────────────────────────────── */
 
-test('the terminal panel is explicit-start, textContent-only, and fetches only the two allowed endpoints', () => {
-  // Explicit human start; nothing auto-runs.
-  assert.match(LIB, /id="term-start"/, 'a Start control must exist');
-  assert.match(LIB, /startBtn\.addEventListener\('click', start\)/, 'the session starts only on an explicit click');
-  // No unsafe DOM sink anywhere in the panel (output is rendered via textContent/createElement).
-  for (const sink of [/innerHTML/, /outerHTML/, /insertAdjacentHTML/, /document\.write/, /\beval\s*\(/, /new Function/]) {
-    assert.doesNotMatch(LIB, sink, `the panel must use no unsafe DOM sink (${sink})`);
-  }
-  // Fetches ONLY terminal_action.php and agent_jobs.php — no other endpoint, no websocket.
-  const fetches = [...LIB.matchAll(/fetch\(\s*'([^']+?)(?:\?|')/g)].map((m) => m[1]);
-  const allowed = new Set(['terminal_action.php', 'agent_jobs.php']);
-  for (const f of fetches) assert.ok(allowed.has(f), `unexpected fetch target: ${f}`);
-  assert.ok(fetches.includes('terminal_action.php') && fetches.includes('agent_jobs.php'), 'must use both allowed endpoints');
-  assert.ok(!/new WebSocket|XMLHttpRequest|sendBeacon/.test(LIB), 'no websocket/XHR/beacon');
-  // Bounded output + polling + history so an agent/long session cannot exhaust the browser.
-  assert.match(LIB, /OUT_CLIP\s*=/, 'rendered output is clipped');
-  assert.match(LIB, /MAX_BLOCKS\s*=/, 'rendered blocks are bounded');
-  assert.match(LIB, /POLL_MAX\s*=/, 'polling attempts are hard-capped');
-  assert.match(LIB, /HIST_MAX\s*=/, 'the ↑/↓ command history is bounded');
-  assert.match(LIB, /hist\.splice\(0, hist\.length - HIST_MAX\)/, 'history is trimmed after each push');
-});
-
-test('session state is generation-guarded and restore is honest about non-watched running jobs', () => {
-  // A monotonic session generation prevents a stale (closed-session) response from mutating a reopened one.
-  assert.match(LIB, /var gen = 0/, 'a session generation counter must exist');
-  assert.match(LIB, /function start\(\)[\s\S]*?gen\+\+/, 'start() must bump the generation');
-  assert.match(LIB, /function close\(\)[\s\S]*?gen\+\+/, 'close() must bump the generation');
-  assert.match(LIB, /var myGen = gen/, 'async producers must capture the generation');
-  assert.match(LIB, /myGen !== gen/, 'async handlers must drop responses from a superseded session');
-  assert.match(LIB, /g !== gen/, 'poll() must be generation-bound too');
-  // Restore only live-watches the NEWEST running job; others are a static snapshot (no false live claim).
-  assert.match(LIB, /lastRunIdx/, 'restore must pick the newest running job to watch');
-  assert.match(LIB, /restored — see Recent commands for live status/, 'non-watched restored running jobs must not claim to be live');
-});
-
-test('the panel is honest: bounded polling (never "stream"), no invented cancel', () => {
-  assert.match(LIB, /not a streamed shell/i, 'the panel must state it is not a streamed shell');
-  assert.ok(!/\bstreaming\b/i.test(LIB), 'the panel must not claim to stream');
-  assert.match(LIB, /has no remote cancel/i, 'Close must state there is no remote cancel');
-  // The known status vocabulary only — no fabricated "cancelled".
-  assert.ok(!/cancelled|canceled/i.test(LIB), 'the terminal must not invent a cancelled state');
-  assert.match(LIB, /expired/, 'must surface the real expired state');
-});
-
-test('the terminal renders only when admin AND terminal.enabled, wired through the Console tab', () => {
-  // agent.php builds the closure only for admins + enabled, loads the lib at page scope (never top-level lib require).
-  assert.match(AGENT, /if \(\$isAdmin\) \{\s*require_once __DIR__ \. '\/\.\.\/lib\/terminal_panel\.php';/,
-    'terminal_panel.php must be required at page scope, gated on admin');
-  assert.match(AGENT, /if \(terminal_enabled\(\)\) \{/, 'the closure must be built only when the switch is on');
-  assert.match(AGENT, /'terminal' => \$render_terminal/, 'the closure passes into the workspace ctx');
-  // The Console tab renders it only when callable (null otherwise → no surface).
-  assert.match(WS, /if \(!empty\(\$C\['terminal'\]\) && is_callable\(\$C\['terminal'\]\)\) \{ \$C\['terminal'\]\(\); \}/,
-    'the Console tab must render the terminal only when the closure is callable');
-  // The pinned Phase 5.1 tab allowlist is NOT modified (terminal lives inside the Console tab, not a new tab).
+test('Console keeps one canonical queued-command form and the compatibility terminal stays unmounted', () => {
+  assert.doesNotMatch(AGENT, /\$render_terminal|render_terminal_panel|terminal_action\.php/,
+    'the device page must not mount or submit through the duplicate queued terminal');
+  assert.doesNotMatch(WS, /\$C\['terminal'\]/, 'the workspace must not mount the compatibility panel');
+  assert.match(WS, /\$C\['runcmd'\]\(\)/, 'Console keeps the canonical command form');
+  assert.match(WS, /\$C\['recent'\]\(\)/, 'Console keeps command results');
+  assert.match(AGENT, /name="action" value="queue_job"/, 'the form keeps its existing POST handler');
+  assert.match(AGENT, /'execution'=>\['kind'=>'operator','subject_id'=>\(int\)\$user\['id'\]\]/,
+    'manual commands retain signed-in operator provenance');
+  assert.match(AGENT, /catch \(MpManualCommandRefused \$error\)/, 'canonical admission refusals remain visible');
+  assert.match(AGENT, /<option value="restart">Restart this computer<\/option>/, 'Restart remains available');
+  assert.match(AGENT, /\$render_runcmd\(\);/, 'the classic fallback keeps the same form');
+  assert.match(AGENT, /repair_reconciliation\.php/, 'historical closeout remains available');
+  assert.doesNotMatch(LIB, /function render_terminal_panel|<script>/, 'the private duplicate renderer is retired');
+  assert.doesNotMatch(WS, /termOwns|term-card/, 'the retired panel must not suppress shared job restoration');
+  assert.match(WS, /if \(j.running\) watch\(j.id, j.action_name \|\| j.job_type, false\)/,
+    'the shared output panel resumes a running command without moving the page');
   assert.match(AGENT, /\$WS_TAB_ALLOW = \['overview','actions','console','software','scripts','timeline','performance','details'\]/,
     'the tab allowlist must stay byte-identical (no new terminal tab)');
 });

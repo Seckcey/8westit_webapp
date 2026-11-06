@@ -45,7 +45,7 @@ if ($method === 'GET') {
         'UPDATE jobs SET status="expired", finished_at=NOW()
          WHERE agent_id=? AND status="running"
            AND job_type NOT IN ("patch_install","patch_rollback","winget_install","rustdesk_update","lan_deploy")
-           AND picked_at < (NOW() - INTERVAL 15 MINUTE)'
+           AND picked_at < (NOW() - INTERVAL ' . MP_SHORT_JOB_RUNNING_TIMEOUT_MINUTES . ' MINUTE)'
     )->execute([$agent['id']]);
 
     // Closed-world claim contract. Re-read and lock the active tenant + authenticated agent before

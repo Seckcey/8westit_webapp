@@ -4,6 +4,7 @@ declare(strict_types=1);
 if(getenv('MILEPOST_REAL_TENANT_AI_TEST')!=='YES')exit(2);
 define('WESTY_REAL_TENANT_AI_TEST',true);
 define('WESTY_POLICY_TEST_BOOTSTRAP',true);
+define('WESTY_LEGACY_INTAKE_FIXTURE',true);
 require __DIR__.'/westy_alert_queue_mysql_test.php';
 require $root.'/lib/westy_automatic_queue.php';
 require_once __DIR__.'/sql_file.php';

@@ -789,6 +789,13 @@ return [
         'request_notify_email' => '',
     ],
 
+    // Dedicated ID caller for the technician invitation grant check. Activation is a separate release.
+    // Use only the dedicated key shared with ID's employee_house_invitations configuration.
+    'employee_invitation_authority' => [
+        'enabled'     => false,
+        'hmac_secret' => '', // 64 lowercase hex; protected config.php only
+    ],
+
     // --- SBE employee attribution: the private ID member-selection reader (joint v2 SBE) ---
     // DEFAULT OFF. While 'enabled' is anything but exactly true, the customer portal's
     // employee_protection_choices and employee_protection_request actions are unavailable; recorded
@@ -823,10 +830,11 @@ return [
     // See docs/WESTY_ALERT_QUEUE.md for activation and rollback requirements.
     'westy_queue' => ['enabled' => false],
     // Versioned SYSTEM claim delivery rollout, independent of execution permission.
-    // A device outside these exact pairs keeps the legacy protocol. No wildcard.
-    // The approved pilot, when separately activated, is tenant 1 / agent 4 only.
+    // devices selects exact tenant_id/agent_id pairs. enrollment_scopes selects
+    // an explicit tenant_id with an optional exact client_id, including future enrollments.
+    // Peers outside both selections keep the legacy protocol.
     // Disable new allocation before rollback; retain the compatibility reader.
-    'endpoint_terminal_delivery' => ['enabled' => false, 'devices' => []],
+    'endpoint_terminal_delivery' => ['enabled' => false, 'devices' => [], 'enrollment_scopes' => []],
     'westy_workflow' => [
         'enabled' => false,
         // Current registered independent providers and acknowledged client/device ownership.

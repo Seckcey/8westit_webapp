@@ -2,6 +2,100 @@
 /** Read-only Westy entry point over the existing operator device/session services. */
 declare(strict_types=1);
 
+/** Measured recommendations from existing cases; the same owner/admin visibility as diagnostics. */
+function mp_westy_hub_opportunities(PDO $pdo,int $tenantId,array $user,int $agentId=0,int $clientId=0):array
+{
+    if($tenantId!==tenant_require()||!in_array($user['role']??'', ['admin','tech'],true))return [];
+    require_once __DIR__.'/westy_adaptive.php';
+    $owner=($user['role']??'')==='admin'?'':' AND s.user_id=?';
+    $q=tenant_prepare($pdo,"SELECT s.*,a.hostname,a.display_name,c.name AS client_name,c.id AS client_id,w.ticket_id,w.ticket_url
+        FROM westy_diag_sessions s JOIN agents a ON a.id=s.agent_id AND a.tenant_id=s.tenant_id AND a.is_archived=0
+        JOIN clients c ON c.id=a.client_id AND c.tenant_id=s.tenant_id
+        LEFT JOIN westy_alert_workflows w ON w.id=s.workflow_key AND w.session_id=s.id AND w.tenant_id=s.tenant_id
+            AND w.agent_id=a.id AND w.customer_id=c.suite_customer_id
+        WHERE s.tenant_id=? AND (?=0 OR a.id=?) AND (?=0 OR c.id=?) ".$owner."
+            AND (s.workflow_key IS NULL OR w.id IS NOT NULL)
+            AND NOT EXISTS (SELECT 1 FROM repair_executions r WHERE r.session_id=s.id AND r.tenant_id=s.tenant_id
+                AND (r.agent_id<>s.agent_id OR r.client_id<>c.id OR COALESCE(r.customer_id,'')<>COALESCE(c.suite_customer_id,'')))
+            AND NOT EXISTS (SELECT 1 FROM westy_diag_probes p WHERE p.session_id=s.id AND p.job_id IS NOT NULL
+                AND NOT EXISTS (SELECT 1 FROM repair_executions r WHERE r.job_id=p.job_id AND r.session_id=s.id AND r.tenant_id=s.tenant_id
+                    AND r.agent_id=s.agent_id AND r.client_id=c.id AND COALESCE(r.customer_id,'')=COALESCE(c.suite_customer_id,'')))
+            AND EXISTS (SELECT 1 FROM westy_diag_probes p WHERE p.session_id=s.id AND JSON_EXTRACT(p.terminal_review_json,'$.version')=3)
+        ORDER BY s.id DESC LIMIT 50",$tenantId);
+    $args=[$tenantId,$agentId,$agentId,$clientId,$clientId];if($owner!=='')$args[]=(int)$user['id'];$q->execute($args);
+    $out=[];$latest=[];
+    foreach($q->fetchAll(PDO::FETCH_ASSOC) as $session){
+        $history=westy_adaptive_history($pdo,$session);
+        foreach($history as $row)if($facts=westy_adaptive_assessment($row)){
+            $aid=(int)$session['agent_id'];
+            if(!isset($latest[$aid])||strcmp($facts['observed_at'],$latest[$aid]['observed_at'])>0)$latest[$aid]=$facts;
+        }
+        foreach(westy_adaptive_case_opportunities($history) as $item){
+            $key=$session['agent_id'].':'.$item['kind'].':'.hash('sha256',json_encode($item['facts'],JSON_THROW_ON_ERROR));
+            if(isset($out[$key]))continue;
+            $out[$key]=$item+['session_id'=>(int)$session['id'],'agent_id'=>(int)$session['agent_id'],
+                'client_id'=>(int)$session['client_id'],'client_name'=>$session['client_name'],
+                'device_name'=>trim((string)$session['display_name'])?:$session['hostname'],
+                'ticket_id'=>$session['ticket_id'],'ticket_url'=>$session['ticket_url']];
+        }
+    }
+    foreach($out as &$item){
+        $facts=$latest[$item['agent_id']]??null;
+        if($item['kind']==='windows11_upgrade'&&$facts&&$facts['os']['product_type']===1&&$facts['os']['build']>=22000){
+            $item['status']='resolved';$item['next_step']='Later native evidence reports Windows11 at '.$facts['observed_at'].'. Confirm ongoing servicing and application support; original incident recovery remains separate.';
+        }
+    }unset($item);
+    $out=array_merge(array_values($out),mp_westy_hardware_opportunities($pdo,$tenantId,$user,$agentId,$clientId));
+    usort($out,static fn(array $a,array $b):int=>[$a['status']==='resolved',$a['priority']]<=>[$b['status']==='resolved',$b['priority']]);return $out;
+}
+
+/** Accepted existing hardware findings remain useful without another device check or contact. */
+function mp_westy_hardware_opportunities(PDO $pdo,int $tenantId,array $user,int $agentId=0,int $clientId=0):array
+{
+    if($tenantId!==tenant_require()||!in_array($user['role']??'', ['admin','tech'],true))return [];
+    require_once __DIR__.'/westy_hardware.php';require_once __DIR__.'/westy_workflow_learning.php';
+    if(!mp_hw_available($pdo))return [];
+    $owner=($user['role']??'')==='admin'?'':' AND s.user_id=?';
+    $q=tenant_prepare($pdo,"SELECT f.*,s.id AS case_id,a.hostname,a.display_name,c.name AS client_name,c.id AS client_id,al.severity
+        FROM westy_hardware_findings f
+        JOIN westy_hardware_issues i ON i.issue_key=f.issue_key AND i.tenant_id=f.tenant_id AND i.decision_revision=f.decision_revision
+        JOIN westy_alert_workflows w ON w.id=f.workflow_id AND w.tenant_id=f.tenant_id
+        JOIN westy_diag_sessions s ON s.id=w.session_id AND s.workflow_key=w.id AND s.tenant_id=w.tenant_id AND s.agent_id=w.agent_id
+        JOIN agents a ON a.id=w.agent_id AND a.tenant_id=w.tenant_id AND a.is_archived=0
+        JOIN clients c ON c.id=a.client_id AND c.tenant_id=w.tenant_id AND c.suite_customer_id=w.customer_id
+        JOIN alerts al ON al.id=w.alert_id AND al.agent_id=a.id
+        WHERE f.tenant_id=? AND f.delivery_state='accepted' AND (?=0 OR a.id=?) AND (?=0 OR c.id=?) ".$owner."
+        ORDER BY f.id DESC LIMIT 50",$tenantId);
+    $args=[$tenantId,$agentId,$agentId,$clientId,$clientId];if($owner!=='')$args[]=(int)$user['id'];$q->execute($args);
+    $out=[];$seen=[];
+    foreach($q->fetchAll(PDO::FETCH_ASSOC) as $row){
+        if(isset($seen[$row['issue_key']]))continue;
+        try{
+            [$workflow,$device]=mp_hw_lineage($pdo,$row['workflow_id'],false);
+            $facts=json_decode($row['evidence_json'],true,32,JSON_THROW_ON_ERROR);
+            if(!hash_equals($row['device_binding_key'],mp_hw_binding($workflow,$device))
+                ||!hash_equals($row['evidence_sha256'],hash('sha256',$row['evidence_json']))
+                ||($facts['device_binding_key']??null)!==$row['device_binding_key']||($facts['workflow_key']??null)!==$workflow['id']
+                ||($facts['decision_revision']??null)!==(int)$row['decision_revision']||!is_array($facts['measurement']['facts']??null))continue;
+            $options=mp_hw_options($facts['constraint_code'],$facts['decision_code']);
+        }catch(TenantScopeMissing|TenantNotScoped $error){throw $error;}
+        catch(RuntimeException|InvalidArgumentException|JsonException){continue;}
+        $seen[$row['issue_key']]=true;
+        $out[]=['kind'=>$facts['constraint_code'],'priority'=>$facts['constraint_code']==='hardware_failure'||$row['severity']==='critical'?1:2,
+            'status'=>'open','confidence'=>'Recorded '.$facts['decision_basis'].'; the ticket accepted this finding, not a completed upgrade.',
+            'coverage'=>'Unknown — verify the service agreement.','quote_need'=>'Unknown — scope the compatible upgrade before quoting.',
+            'evidence_at'=>$facts['measurement']['measured_at']??$row['created_at'],
+            'recommendation'=>'Arrange the recorded '.str_replace('_',' ',$facts['decision_code']).' for the '.str_replace('_',' ',$facts['constraint_code']).' finding.',
+            'impact'=>'The recorded hardware constraint remains unresolved until the required remedy and fresh symptom recovery are demonstrated.',
+            'facts'=>[westy_case_text(mp_hw_fact_summary($facts['measurement']['facts']),650),westy_case_text($facts['decision_reason']??'',500)],
+            'options'=>[$options],'missing_facts'=>['Current condition since this observation','Component compatibility and serviceability','Service coverage and quote','Completed upgrade and fresh recovery'],
+            'next_step'=>'MSP staff should review the accepted case and confirm the compatible upgrade and data-protection plan. A closed ticket alone does not prove that hardware was replaced.',
+            'session_id'=>(int)$row['case_id'],'agent_id'=>(int)$device['id'],'client_id'=>(int)$row['client_id'],'client_name'=>$row['client_name'],
+            'device_name'=>trim((string)$row['display_name'])?:$row['hostname'],'ticket_id'=>$workflow['ticket_id'],'ticket_url'=>$workflow['ticket_url']];
+    }
+    return $out;
+}
+
 function mp_westy_hub_devices(PDO $pdo, int $tenantId, string $search): array
 {
     $q = tenant_prepare($pdo, 'SELECT a.id,a.hostname,a.display_name,a.os_name,a.capabilities_json,

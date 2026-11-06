@@ -254,7 +254,8 @@ try {
   await mkdir(path.join(fixtureRoot,'hub','public'),{recursive:true});
   await writeFile(path.join(fixtureRoot,'hub','lib','render.php'),hubPhpShell);
   await writeFile(path.join(fixtureRoot,'hub','lib','native_management.php'),"<?php function mp_native_job_visibility_sql(): string { return '1=1'; }");
-  for (const file of ['westy_hub.php','activity_events.php','westy_feedback.php','westy_feedback_render.php']) {
+  for (const file of ['westy_hub.php','activity_events.php','westy_feedback.php','westy_feedback_render.php',
+    'westy_opportunities_render.php','westy_adaptive.php','endpoint_terminal_policy.php']) {
     await writeFile(path.join(fixtureRoot,'hub','lib',file),await readFile(path.join(PORTAL,'lib',file)));
   }
   await writeFile(path.join(fixtureRoot,'hub','public','westy.php'),await readFile(path.join(PUBLIC,'westy.php')));
@@ -265,6 +266,7 @@ try {
   }
   const missing = renderPage('fixture_missing_storage=1','hub-render.php');
   check('missing history storage renders unavailable instead of empty success',missing.includes('Saved diagnostics are unavailable')&&missing.includes('Task history is unavailable')&&!missing.includes('No saved diagnostic sessions found'));
+  check('missing recommendation storage renders unavailable instead of an empty assessment',missing.includes('Saved recommendations are unavailable'));
 
   const denied = renderPage('fixture_role=viewer&alert_id=42');
   check('the actual page refuses customer roles before rendering controls',denied.includes('only to authorized support staff')&&!denied.includes('wd-start-form'));
@@ -316,16 +318,32 @@ try {
   check('workflow mode removes the misleading account permission picker', await start.page.locator('#wd-level').count() === 0);
   check('workflow mode hides the account YOLO risk banner',!(await start.page.locator('#wd-yolo-banner').isVisible()));
 
-  start.page.once('dialog',dialog=>dialog.dismiss());
+  check('displaying the exact command sends no approval',!start.requests.some(request=>request.action==='approve'));
+  let approvalDialogs = 0;
+  start.page.on('dialog',dialog=>{approvalDialogs++;return dialog.dismiss();});
   await start.page.getByRole('button',{name:'Approve and run',exact:true}).click();
-  check('cancelling the exact-command confirmation sends no approval',!start.requests.some(request=>request.action==='approve'));
-  start.page.once('dialog',dialog=>dialog.accept());
-  await start.page.getByRole('button',{name:'Approve and run',exact:true}).click();
+  check('the explicit approval button needs no second browser dialog',approvalDialogs===0);
   await start.page.locator('#wd-approval').getByRole('button',{name:'Approve and run'}).waitFor({state:'hidden'});
   const approval = start.requests.find(request=>request.action==='approve');
   check('approval carries the displayed command hash and exact probe/session',approval?.script_sha256===probe().script_sha256&&approval.probe_id==='501'&&approval.session_id==='101');
   check('approval is sent only once',start.requests.filter(request=>request.action==='approve').length===1);
   await start.context.close();
+
+  const abort = await newFixture({query:'session=101'});
+  await abort.page.getByRole('button',{name:'Abort session',exact:true}).waitFor();
+  let abortDialogs = 0;
+  abort.page.on('dialog',dialog=>{abortDialogs++;return dialog.dismiss();});
+  abort.setSnapshot(snapshot({status:'aborted',pending:null}));
+  await abort.page.getByRole('button',{name:'Abort session',exact:true}).click();
+  check('the explicit Abort button needs no second browser dialog',abortDialogs===0);
+  await abort.page.getByText('stopped',{exact:true}).waitFor();
+  const aborts = abort.requests.filter(request=>request.action==='abort');
+  check('Abort is sent once for the visible session and CSRF token',
+    aborts.length===1&&aborts[0].session_id==='101'&&aborts[0].csrf==='browser-fixture-csrf');
+  check('Abort never approves the pending command',!abort.requests.some(request=>request.action==='approve'));
+  check('Abort retains the truthful in-flight command notice',
+    (await abort.page.locator('#wd-session-card').innerText()).includes('A command already sent may finish; Westy will send no new commands'));
+  await abort.context.close();
 
   for (const width of [1440,390]) {
     const dangerous = await newFixture({width,query:'session=101',initial:snapshot({pending:probe('mutating')})});

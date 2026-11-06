@@ -175,7 +175,8 @@ function endpoint_terminal_insert(PDO $pdo,array $row,array $command,array $revi
     $agent=desktop_agent($pdo,(int)$row['tenant_id'],(int)$row['agent_id']);
     require_once __DIR__.'/westy_cleanup_stop.php';
     if(mp_cleanup_payload_stopped($pdo,(int)$row['agent_id'],$command['command']))throw new DesktopRefused('owner_stopped_cleanup');
-    $renewable=$authority==='customer'&&version_compare((string)($agent['agent_version']??'0'),'1.26.9','>=');
+    $renewable=($authority==='customer'||($authority==='staff'&&$command['timeout_seconds']>60))
+        &&version_compare((string)($agent['agent_version']??'0'),'1.26.9','>=');
     if(!$renewable&&($command['timeout_seconds']===0||$command['timeout_seconds']>900))throw new DesktopRefused('companion_update_required');
     $payload=endpoint_terminal_payload($command,$row['action_id'],$row['run_id'],$row['session_id'],strtotime($row['expires_at'].' UTC'),$renewable);
     $fingerprint=endpoint_terminal_fingerprint($payload);
@@ -205,8 +206,15 @@ function endpoint_terminal_renew(PDO $pdo,array $row,array $meta):void
 {
     if(($meta['lease_version']??null)!==1)return;
     $deadline=$meta['timeout_seconds']===0?PHP_INT_MAX:strtotime($row['started_at'].' UTC')+$meta['timeout_seconds'];
-    $session=desktop_session($pdo,$row['session_id'],(int)$row['tenant_id'],(int)$row['client_id']);
-    $expires=min(time()+30,$deadline,strtotime($session['expires_at'].' UTC'));
+    // SYSTEM staff work has its own saved task and live native progress. It has
+    // no customer pairing; endpoint_terminal_authority already rechecks that
+    // staff task, device, Stop and permissions before every renewal.
+    $authorityDeadline=$deadline;
+    if($meta['authority_kind']==='customer'){
+        $session=desktop_session($pdo,$row['session_id'],(int)$row['tenant_id'],(int)$row['client_id']);
+        $authorityDeadline=min($authorityDeadline,strtotime($session['expires_at'].' UTC'));
+    }
+    $expires=min(time()+30,$authorityDeadline);
     tenant_query($pdo,'UPDATE endpoint_shell_actions SET expires_at=? WHERE tenant_id=? AND action_id=? AND state=\'running\'',
         [gmdate('Y-m-d H:i:s',$expires),$row['tenant_id'],$row['action_id']]);
 }
@@ -336,7 +344,7 @@ function endpoint_terminal_peer(PDO $pdo,array $agent,?array $session,string $op
     if($operation==='terminal_delivery_capabilities'){
         if(!desktop_keys($input,['runtime'])||$input['runtime']!==ENDPOINT_TERMINAL_RUNTIME)
             throw new DesktopRefused('invalid_request',400);
-        if($context==='system'&&endpoint_terminal_delivery_allocation_enabled($agent))
+        if($context==='system'&&endpoint_terminal_delivery_allocation_enabled($pdo,$agent))
             return ['ok'=>true,'state'=>'ready','delivery_version'=>1];
         return ['ok'=>true,'state'=>'unsupported'];
     }

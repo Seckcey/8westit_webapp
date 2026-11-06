@@ -48,6 +48,7 @@ register_shutdown_function(static function () use ($tmp): void {
 });
 /* The pure policy was loaded above; copy has identical declarations and is marked included. */
 unlink($tmp.'/lib/westy_workflow_policy.php'); file_put_contents($tmp.'/lib/westy_workflow_policy.php','<?php');
+file_put_contents($tmp.'/lib/endpoint_shell_policy.php','<?php'); // Already loaded with the pure policy above.
 require $tmp.'/lib/westy_workflow.php';
 $retiredBody=json_encode(['action'=>'claim','expected_version'=>0,'workflow_key'=>'fixture','tenant_slug'=>'fixture','customer_id'=>$customer,'alert_key'=>'alert:6']);
 $retired=['id'=>'fixture','tenant_slug'=>'fixture','customer_id'=>$customer,'alert_id'=>6,'pending_payload'=>$retiredBody,

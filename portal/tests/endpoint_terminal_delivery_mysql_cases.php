@@ -37,7 +37,7 @@ $deliverySnapshot=static fn(array $row):array=>[$deliveryRow($row['action_id']),
 [$row]=$deliveryQueued();$unbound=$pollInput+['delivery_version'=>1,'delivery_id'=>bin2hex(random_bytes(16)),'delivery_attempt'=>1];
 $GLOBALS['CONFIG']['endpoint_terminal_delivery']=['enabled'=>false];
 file_put_contents($root.'/config/config.php','<?php return '.var_export($GLOBALS['CONFIG'],true).';');
-check(!endpoint_terminal_delivery_allocation_enabled(['tenant_id'=>1,'id'=>3]),'delivery allocation remains inactive without explicit activation');
+check(!endpoint_terminal_delivery_allocation_enabled($p,['tenant_id'=>1,'id'=>3]),'delivery allocation remains inactive without explicit activation');
 check($http('terminal_delivery_capabilities',['runtime'=>ENDPOINT_TERMINAL_RUNTIME])['body']['state']==='unsupported','capability probe cannot activate inactive allocator');
 $before=$deliverySnapshot($row);
 check($http('terminal_poll',$unbound)['body']['state']==='unsupported','unbound initial request cannot allocate on inactive allocator');

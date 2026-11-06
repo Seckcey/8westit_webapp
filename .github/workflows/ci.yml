@@ -85,6 +85,7 @@ jobs:
           php portal/tests/computer_setup_test.php
           php portal/tests/customer_monitoring_test.php
           php portal/tests/repair_recipes_test.php
+          pwsh -NoProfile -NonInteractive -File portal/tests/westy_adaptive_install_test.ps1
           php portal/tests/customer_health_result_test.php
           php portal/tests/customer_security_order_contract_test.php
           php portal/tests/remote_readiness_test.php
@@ -99,6 +100,7 @@ jobs:
           php portal/tests/settings_access_test.php
           php portal/tests/msp_settings_test.php
           php portal/tests/suite_client_company_test.php
+          php portal/tests/employee_invitation_authority_test.php
           php portal/tests/suite_revocation_test.php
           php portal/tests/audit_write_test.php
           php portal/tests/script_catalog_test.php
@@ -220,10 +222,12 @@ jobs:
         run: |
           php portal/tests/remote_readiness_db_test.php
           php portal/tests/tenancy_db_test.php
+          php portal/tests/script_dispatch_mysql_test.php
           php portal/tests/android_management_mysql_test.php
           php portal/tests/native_operations_mysql_test.php
           php portal/tests/agent_update_policy_mysql_test.php
           php portal/tests/tenant_branding_mysql_test.php
+          MP_EIA_MYSQL=YES php portal/tests/employee_invitation_authority_test.php
           php portal/tests/android_operations_mysql_test.php
           php portal/tests/bitdefender_deployments_migration_mysql_test.php
           php portal/tests/bitdefender_customer_deployments_migration_mysql_test.php
@@ -272,6 +276,7 @@ jobs:
           php portal/tests/endpoint_shell_policy_test.php
           php portal/tests/endpoint_terminal_policy_test.php
           php portal/tests/endpoint_terminal_material_test.php
+          php portal/tests/westy_adaptive_test.php
           sudo install -d -m 0700 /run/8west-westy-test
           # Each independent synthetic process gets an empty, genuine no-swap tmpfs.
           trap 'if mountpoint -q /run/8west-westy-test; then sudo umount /run/8west-westy-test; fi' EXIT

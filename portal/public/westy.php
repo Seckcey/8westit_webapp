@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require_once __DIR__ . '/../lib/render.php';
 require_once __DIR__ . '/../lib/westy_hub.php';
+require_once __DIR__ . '/../lib/westy_opportunities_render.php';
 require_once __DIR__ . '/../lib/westy_feedback.php';
 require_once __DIR__ . '/../lib/westy_feedback_render.php';
 require_once __DIR__ . '/../lib/native_management.php';
@@ -28,6 +29,10 @@ $devices = mp_westy_hub_devices($pdo,$tenantId,$search);
 $moreDevices = count($devices) > 100; $devices = array_slice($devices,0,100);
 $alerts = mp_westy_hub_alerts($pdo,$tenantId,alerts_list('active',200,true),$agentId);
 $sessions = $jobs = []; $sessionsUnavailable = $jobsUnavailable = false;
+$recommendations=[];$recommendationsUnavailable=false;
+try{$recommendations=mp_westy_hub_opportunities($pdo,$tenantId,$user,$agentId);}
+catch(TenantScopeMissing|TenantNotScoped $error){throw $error;}
+catch(PDOException $error){$recommendationsUnavailable=true;}
 try { $sessions = mp_westy_hub_sessions($pdo,$tenantId,$user,$agentId); }
 catch (TenantScopeMissing|TenantNotScoped $error) { throw $error; }
 catch (PDOException $error) { $sessionsUnavailable = true; }
@@ -56,7 +61,7 @@ layout_header('Westy',$user);
 <div class="page-head"><h2>Westy</h2><a class="btn-sm btn-ghost" href="work_queue.php">Needs attention</a></div>
 <p class="page-sub">Choose a computer, ask Westy for help, and follow the work already underway.</p>
 <nav class="filters" aria-label="Westy sections">
-  <a href="#westy-computers">Computers</a> · <a href="#westy-alerts">Alerts</a> · <a href="#westy-queries">Saved diagnostics</a> · <a href="#westy-tasks">Tasks &amp; history</a> · <a href="westy.php?fb_sort=date_desc#westy-feedback">Reply feedback</a>
+  <a href="#westy-recommendations">Recommended next steps</a> · <a href="#westy-computers">Computers</a> · <a href="#westy-alerts">Alerts</a> · <a href="#westy-queries">Saved diagnostics</a> · <a href="#westy-tasks">Tasks &amp; history</a> · <a href="westy.php?fb_sort=date_desc#westy-feedback">Reply feedback</a>
 </nav>
 <?php if ($selected): ?>
 <section class="card" aria-labelledby="westy-selected">
@@ -69,6 +74,7 @@ layout_header('Westy',$user);
   <?php if (!agent_is_online($selected)): ?><p class="muted small">This computer is offline. Its saved results remain available; diagnostics require an online supported computer.</p><?php endif; ?>
 </section>
 <?php endif; ?>
+<?php mp_westy_opportunities_render($recommendations,$recommendationsUnavailable); ?>
 <section class="card" id="westy-computers" aria-labelledby="westy-computers-title">
   <h3 id="westy-computers-title">Computers</h3>
   <form method="get" action="westy.php" class="filters">

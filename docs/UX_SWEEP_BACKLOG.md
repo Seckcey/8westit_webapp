@@ -365,3 +365,31 @@ but it means the photo never shows.
 
 **Related:** backlog 14 (light/dark product logos) has the same shape — self-host, do not weaken the
 CSP.
+
+## 16. Automatic Fixes — plain-language controls and truthful status
+
+This is the current evidence and acceptance detail for items 8 and 9, not a
+separate duplicate work assignment.
+
+During the November 5 weekly-maintenance activation, Frankie reported that the
+page was hard to understand and dominated by AI language. Signed-in inspection
+confirmed that maintenance was buried among script, approval and schedule
+controls, similar cleanup names obscured their different scopes, and generic
+"on but unverified" text conflicted with the individual approved schedule.
+Implementation phase labels and configuration keys also appeared in the primary
+operator flow. This records a follow-up; no redesign has shipped.
+
+- Put the task, affected computers, schedule and current state together. Distinguish
+  scheduled maintenance from fixes triggered by an alert, using ordinary language.
+- Clearly distinguish a device-only cleanup rule from a tenant-wide weekly
+  schedule, including where and when each will run.
+- Show one consistent state with the reason and next useful action. An enabled
+  schedule, a queued run and a completed result must remain distinguishable.
+- Keep configuration keys, fingerprints and implementation phases in a secondary
+  technical view. Use clear buttons and concise labels in the normal flow.
+- Preserve existing server authority, explicit Stop and user-selected preferences.
+  Do not add optional confirmation prompts or a new discretionary execution guard.
+- Verify the actual signed-in page on desktop and mobile, keyboard navigation,
+  normal save/toggle feedback and fresh server state. Use synthetic fixtures or
+  the authorized internal test device for execution; a UI review is not authority
+  to send a client-PC command.

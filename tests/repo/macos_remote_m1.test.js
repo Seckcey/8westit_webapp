@@ -189,7 +189,7 @@ test('M1 preserves SNMP authorization paths and does not broaden Linux execution
     /\$healthAgent\s*=\s*\$agent;[\s\S]*?\$healthAgent\['agent_version'\]\s*=\s*\$ver;[\s\S]*?\$healthAgent\[\$capabilityStorageKey\]\s*=\s*\$capJson;/,
     'the exact-device pilot decision must use this heartbeat version and explicit capability report');
   assert.match(HEARTBEAT,
-    /if\s*\(\s*snmp_health_pilot_agent_exact\(\$healthAgent\)\s*\)[\s\S]*?snmp_health_pilot_window_load\(\$healthClock,\s*false\)[\s\S]*?snmp_health_pilot_window_allows_agent\([\s\S]*?\$healthWindow[\s\S]*?\$heartbeatTenantId[\s\S]*?\$healthClientId[\s\S]*?\(int\)\$agent\['id'\][\s\S]*?\$healthClock[\s\S]*?snmp_health_runtime_ready\(null,\s*db\(\),\s*\$healthWindow,\s*\$healthClock\);/,
+    /if\s*\(\s*snmp_health_pilot_agent_supported\(\$healthAgent\)\s*\)[\s\S]*?snmp_health_pilot_window_load\(\$healthClock,\s*false\)[\s\S]*?snmp_health_pilot_window_allows_agent\([\s\S]*?\$healthWindow[\s\S]*?\$heartbeatTenantId[\s\S]*?\$healthClientId[\s\S]*?\(int\)\$agent\['id'\][\s\S]*?\$healthClock[\s\S]*?snmp_health_runtime_ready\(null,\s*db\(\),\s*\$healthWindow,\s*\$healthClock\);/,
     'the heartbeat must retain the bounded exact-agent SNMP health pilot and its active window checks');
   assert.match(HEARTBEAT,
     /if\s*\(\$healthDirective[\s\S]*?\|\|\s*snmp_polling_runtime_ready\(\)[\s\S]*?\|\|\s*snmp_credential_test_pending_for_agent\(db\(\),\s*\(int\)\$agent\['id'\],\s*\$heartbeatTenantId\)[\s\S]*?\$resp\['snmp_collector'\]\s*=\s*\['enabled' => true\];/,

@@ -132,7 +132,33 @@ bound customer. The verified production rollout here covers the active house pro
 managed-provider admission requirements and synthetic evidence are described in the
 [portal-only extension](PORTAL_ONLY_CUSTOMER_IDENTITY.md). The reviewed facts are only
 display name, permanent ID slug, weekly report address, and an optional separate owner-invite address. The
-browser makes using the report address for the future owner an explicit checkbox and never sends an email.
+canonical active `8west` browser flow requires a separately entered `owner_invite_email` when the admin
+opts in to selecting a first owner (unchecked by default for the house only). The server normalizes it with the existing address validator and carries it through
+the session draft, Edit details, review and signed apply. Review shows both addresses; they may match only
+by explicit entry. The report contact remains required for an invitation. Turning off the owner choice
+records a null owner; portal-only records both contacts null. The independent MSP flow still uses its
+report contact when its invitation checkbox is selected, and retains its existing namespace and ID link.
+
+Browser plan version 2 requires a fresh review for version 1 house plans with inferred owner intent.
+Still-valid version 1 report-only and portal-only plans remain usable, as do independent MSP invitations
+with the original owner-equals-report invariant. Both review display and apply recheck current active
+tenant/provider authority for that compatibility path; neither accepts an old house recipient as an
+explicit immutable choice. The
+actor/tenant binding, exact 600-second TTL, CSRF/admin route checks and HMAC-confirmed apply remain intact.
+No binding, event schema, sender, protected configuration or delivery admission is changed. Add client
+records owner intent and never sends mail itself; saved intent is not proof of ID delivery or acceptance.
+No house link to the independent-MSP `/managed-clients.php` route is offered. The saved-client confirmation
+and normal `client.php?id=<local id>` detail page offer local house admins
+`https://id.8westit.com/client-owner-invitation.php?customer_id=<canonical UUID>`
+only after an exact tenant/client lookup proves the permanent binding and both current active histories.
+Both surfaces reuse the same read-only lookup, including for an existing bound ownerless client; they take
+no row locks and create no invitation or identity changes. Add client saves intent without queuing an
+owner invitation; ID owns the later explicit authenticated send and status/recovery.
+No token, email, tenant or slug is placed in that URL. ID separately checks its current canonical house
+Owner/Admin session and exact client authority; the Milepost link grants no ID access or shared session.
+This link must not be published before the paired ID route is ready. Existing immutable bindings cannot be
+replaced through this form. Active stable-v1 customers without a binding retain the separate exact
+`upgrade-identity` initial-binding procedure below; no legacy upgrade or owner-transfer UI is added.
 Milepost derives the customer UUID,
 version, status, event UUID, and timestamp from the locked local client and exact frozen v1 event. All four
 local records commit or roll back together. Later operator rename and browser delete actions inspect the

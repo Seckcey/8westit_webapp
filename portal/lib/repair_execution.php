@@ -2,6 +2,8 @@
 declare(strict_types=1);
 require_once __DIR__.'/westy_alert_queue.php';
 
+const MP_SHORT_JOB_RUNNING_TIMEOUT_MINUTES = 15;
+
 /** Activation is separate from deployment and requires the additive migration first. */
 function repair_execution_enabled(): bool
 {
@@ -38,6 +40,36 @@ function repair_execution_unsettled(array $row): bool
 {
     if (!empty($row['refused_at']) && empty($row['delivered_at'])) return false;
     return !in_array($row['status'] ?? '', ['done','error'], true) || $row['exit_code'] === null;
+}
+
+/** Scheduled jobs have no personal guard actor. Under the tenant lock, fence current work only. */
+function repair_execution_schedule_busy(PDO $pdo, int $agentId): bool
+{
+    if (!$pdo->inTransaction()) throw new LogicException('Scheduled execution requires a transaction');
+    if (tenant_device_has_foreign_live_execution($pdo, $agentId)) return true;
+
+    $tenantId = tenant_require();
+    $repair = tenant_query($pdo, "SELECT 1 FROM repair_executions r
+        JOIN jobs j ON j.id=r.job_id AND j.agent_id=r.agent_id
+        WHERE r.tenant_id=? AND r.agent_id=? AND r.expires_at>UTC_TIMESTAMP()
+          AND (r.refused_at IS NULL OR r.delivered_at IS NOT NULL)
+          AND (j.status NOT IN ('done','error') OR j.exit_code IS NULL) LIMIT 1 FOR UPDATE", [$tenantId, $agentId]);
+    if ($repair->fetchColumn() !== false) return true;
+
+    require_once __DIR__ . '/endpoint_shell.php';
+    if (endpoint_shell_installed($pdo)) {
+        if (tenant_device_has_foreign_active_native($pdo, $agentId)) return true;
+        $native = tenant_query($pdo, "SELECT 1 FROM endpoint_shell_actions
+            WHERE tenant_id=? AND agent_id=? AND state IN ('queued','claimed','running')
+              AND expires_at>UTC_TIMESTAMP() LIMIT 1 FOR UPDATE", [$tenantId, $agentId]);
+        if ($native->fetchColumn() !== false) return true;
+    }
+
+    // Keep the same boundary as normal polling. An old running label is not a live lease.
+    $recent = $pdo->prepare("SELECT 1 FROM jobs WHERE agent_id=? AND job_type IN ('powershell','cmd')
+        AND status='running' AND picked_at >= UTC_TIMESTAMP() - INTERVAL " . MP_SHORT_JOB_RUNNING_TIMEOUT_MINUTES . ' MINUTE LIMIT 1 FOR UPDATE');
+    $recent->execute([$agentId]);
+    return $recent->fetchColumn() !== false;
 }
 
 /** Caller owns tenant then device locks. Passing false checks eligibility without retiring history. */

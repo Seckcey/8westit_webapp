@@ -10,7 +10,83 @@ Historical status on 2026-09-07: implemented in [Milepost PR 466](https://github
 
 From **Needs attention**, choose **Troubleshoot with Westy** on an alert. Milepost keeps the alert and computer together, shows the problem, and explains any setup blocker. **Ask Westy to troubleshoot this alert** starts one persistent session per alert. Opening a link does not start a command.
 
-Westy first obtains a Safeharbor ticket receipt. The ticket visibly belongs to Westy, with a human takeover action. In Milepost, each proposed command shows its exact content, purpose and result. On the current Windows v2 terminal path, independent review can authorize ordinary diagnostics and necessary bounded SYSTEM maintenance under the sponsor's current `auto`/`yolo` permission and enabled capabilities. Dangerous or disruptive operations still require exact approval; Ask first continues to ask. An upgraded device without fresh v2 SYSTEM presence cannot fall back to generic execution. Older devices retain the exact-byte reviewed storage, memory, services and processes checks. See [the general runtime](WESTY_GENERAL_RUNTIME.md) for the current execution and review contract.
+Westy first obtains a Safeharbor ticket receipt. The ticket visibly belongs to Westy, with a human takeover action. In Milepost, each proposed command shows its exact content, purpose and result. On the current Windows v2 terminal path, independent review can authorize ordinary diagnostics and necessary bounded SYSTEM maintenance under the sponsor's current `auto`/`yolo` permission and enabled capabilities. Material effects outside the authorized task still require exact approval; Ask first continues to ask. An upgraded device without fresh v2 SYSTEM presence cannot fall back to generic execution. Older devices retain the exact-byte reviewed storage, memory, services and processes checks. See [the general runtime](WESTY_GENERAL_RUNTIME.md) for the current execution and review contract.
+
+**Ask Westy about this computer** starts a staff session without inventing an
+alert, ticket or queue. New sessions on supported Windows agents use the same
+native review and SYSTEM execution path, with current staff and device authority.
+The explicit **Approve and run** button submits the displayed script hash once;
+**Abort session** uses the existing cancellation handler. Neither needs a second
+browser confirmation. An already-sent command may finish after Abort; its history
+remains. Existing pending proposals keep their original route and decision.
+Completed commands alone do not establish recovery of the reported problem.
+
+### One update-first investigation
+
+New supported Windows cases use one plan in the existing diagnostic driver:
+
+1. Read the current OS, Windows and driver update applicability, restart state
+   and relevant hardware facts. Windows 11 has a `10.0` version number too;
+   workstation/server type and build distinguish the platforms.
+2. On Windows 11, install applicable updates from the configured Windows Update
+   source. Bind each selection to its UpdateID, revision and type; a driver does
+   not need a KB number. Record actual per-item results and restart requirements.
+3. Obtain fresh update and original-symptom evidence. A busy installer, incomplete
+   inventory, pending restart or uncertain result remains visible. Do not start
+   competing installers or replay an uncertain installation.
+4. If the symptom remains, diagnose its cause, apply an appropriate repair and
+   verify the original symptom. Independent monitoring and the accepted ticket
+   receipt still determine recovery; a successful command alone does not.
+5. Show staff the useful findings, unresolved needs and recommended next steps.
+
+SYSTEM update installation requests `ForceQuiet=true` before `Install()` as well
+as suppressing source prompts. Updates that cannot run quietly retain their real
+WUA result/HRESULT; Westy does not retry them interactively. The command receipt
+records download and installation operation codes separately from per-update
+codes. If COM throws, the failed command keeps structured partial evidence and
+the underlying COM HRESULT, while unobserved outcomes remain unknown. A completed
+report does not mean every update succeeded; fresh applicability and symptom
+checks remain required, with no automatic replay of an attempted identity.
+
+A failed or settled UNKNOWN update prerequisite stays unresolved in the same
+case, but does not veto later independently verified recovery of the original
+symptom. This distinction requires the original authenticated v3 stage, command,
+native receipt and current case ownership. Failed or unknown diagnosis, repair
+or verification, legacy/malformed evidence, active execution, Stop and explicit
+Deny retain their existing barriers. Fresh original-rule monitoring and the
+original ticket's accepted resolution are still required.
+The same rule applies to a staff-started alert workflow without a queue item.
+Authenticated native expiry with no final result remains UNKNOWN, just like an
+explicit UNKNOWN receipt; missing command or ownership evidence is not equivalent.
+
+The same authenticated staff request, explicit exclusions, saved permissions and
+Stop choices govern this flow. Prerequisite update stages use the existing
+probe/job/action ledger and do not consume the eight adaptive reasoning
+proposals. Previously proposed commands and deliberately selected legacy repair
+attempts retain their original route and history.
+
+Windows 10 findings recommend Windows 11 after compatibility assessment. CPU,
+TPM, firmware, graphics, application compatibility and current security coverage
+are measured or identified as unknown; Windows version alone does not establish
+that a computer must be replaced. A confirmed hardware constraint calls for a
+compatible upgrade or replacement. Westy does not migrate the OS or bypass
+Windows requirements as part of this investigation. Server, Mac and Linux
+records remain distinct from the Windows 11 workstation path.
+
+Staff opportunities stay attached to their client, computer and case. They state
+the observed evidence, confidence and missing facts, impact and priority,
+recommended action and options, coverage or quote needs, and the next step.
+Unknown prices, service coverage and compatibility remain unknown. These are
+recommendations through existing staff/report surfaces, not purchases, invoices
+or automatic client messages.
+
+Useful case knowledge is projected from retained observations, attempted actions,
+actual results and recovery records. Recall supplies sanitized, relevant cases
+from the same tenant and customer within the existing 30-day window, with case
+IDs and digests recorded when supplied to the assistant. Failed or unverified
+attempts remain distinguishable from verified outcomes. Prior findings are
+evidence for a fresh decision, not authority to replay a command. This is case
+retrieval, not model-weight training.
 
 Westy can claim only an untouched eligible ticket: existing human work, time, assignment or takeover prevents the claim. Adding human notes or changing time while Westy owns an active ticket revokes automatic ownership. For the repair-to-billing pilot, record and approve any actual billable human time after verified closure; do not prefill time merely to make the demo produce an invoice.
 
@@ -66,7 +142,52 @@ Financial progress also needs independent operational activation: Safeharbor's `
 
 With all three capability-policy tables installed, a missing tenant policy row means revision zero with all eleven supported capabilities allowed. Explicit restrictions and Stop remain effective. Automatic intake requires current signed AI readiness, an active administrator or technician with `auto`/`yolo` permission, supported Windows alerts, current identity admission, heartbeat and connectivity. It scans at most 50 candidates and queues at most 20 per tick through the existing durable queue; it never replays stopped, deferred or uncertain work. A cleared busy/offline condition may append fresh work for an untouched automatic deferral under the [queue continuation rules](WESTY_ALERT_QUEUE.md#behavior). The legacy `auto_start` tenant/customer/device/rule lists apply only when policy storage is absent. That fallback still requires exact nonempty scope and permits at most two starts per policy. Both paths retain current sponsor, tenant and assistant authority; capability availability alone does not authorize a generated command. The bounded existing-session pass visits at most five eligible workflows; exhausted handoffs require operator reconciliation. The [queue runbook](WESTY_ALERT_QUEUE.md) describes the narrow CLI retirement of an exhausted, authoritatively absent first claim with no command or queue history.
 
-Pilot acceptance must show one genuine alert creating one ticket, a reviewed check, a proposed change waiting for approval, denial without execution, approval executing once, fresh recovery, correct escalation/takeover, approved-time invoice preparation, one authorized posting and one specifically authorized invoice send to the agreed recipient. No real endpoint command or customer invoice was used during source validation.
+The November 5 repair release passed its one required live case on 8WV-FRANKIE.
+Controlled session 37 installed four applicable Windows/driver updates, verified
+a clear update scan, repaired the stopped Spooler and independently verified its
+Running state. Normal monitoring resolved original alert 3232; Safeharbor ticket
+3104 accepted the resolution. Its report and useful saved follow-up survived a
+reload. This labeled demonstration does not establish recovery of unrelated
+historical alerts or end-to-end printing. No second live case or client-PC test
+was required or performed.
+
+The driver-update batch needed one operator approval because its saved review
+identified possible display/audio/network interruption. The lead supplied that
+approval under the owner's existing authorization. The other five probes,
+including the service repair, ran automatically. Automatic intake does not
+guarantee unattended driver installation when the current review requires an
+operator; ordinary reviewed updates can use the existing automatic path.
+
+The corrected linked-alert review receives the standing Windows/driver
+update-first authorization and the validated server stage alongside the exact
+command and observations. Possible display, audio or connectivity interruption
+stays visible; the driver category or an interactive user alone does not mean
+authorization is missing. The reviewer still evaluates concrete effects outside
+the task. This scope does not itself authorize a reboot, OS migration, untrusted
+software or overriding active-work restrictions. A standalone staff request
+keeps its own limits, including inspection-only requests; alert/device prose
+cannot expand authority. The scope joins the Assistant material fingerprint,
+so publication requires normal review of the changed current revision.
+
+Supported tenant-1 intake then resumed through **Resume alert investigation**,
+with saved revision 9633 and the existing capability policy unchanged. Duplicate
+legacy repair dispatch and weekly schedule 6 remain off. Current device and
+staff authority, runtime presence, explicit Stop and per-action review still
+apply. Native agent upgrades beyond the approved laptop remain a separately
+bounded installation decision. Version, current runtime presence and actual
+eligibility must be reported separately from inventory. See the
+[release acceptance record](WESTY_NATIVE_DELIVERY_RELEASE.md#verified-publication-and-single-case-acceptance).
+
+A transient tenant-queue conflict can pause the troubleshooting page's live
+view. Refresh that same saved session to resume the view; inspect its retained
+job state before acting. Do not create another case or repeat a submitted action
+to recover a stale page. This was exercised during the controlled case; all
+six jobs completed once and the background workflow retained its results.
+
+The earlier repair-to-billing acceptance plan additionally covered Ask/deny,
+takeover, approved-time invoice preparation, posting and an authorized invoice
+send. Those financial steps are a separate activation scope and are not gates
+for this repair release. No real customer invoice was used in source validation.
 
 The billing basis still needs the founder's decision. The implemented path consumes existing approved Safeharbor technician time and Coastmark agreement rates. It does not measure model or endpoint elapsed time as billable labor and does not invent a repair fee. A fully unattended repair with no approved billable time reaches an explicit billing review hold. Automatically measured Westy time or fixed repair fees would require a separately specified source and billing policy before implementation or activation.
 

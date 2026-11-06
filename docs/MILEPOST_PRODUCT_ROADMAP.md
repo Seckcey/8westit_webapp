@@ -16,6 +16,33 @@ release log: do not add dated release entries. Git history keeps every earlier v
 
 ## Current features
 
+### Technician employee invitations — live
+
+An internal 8 West Technician with current MFA and an active Client Owner or
+Client Admin grant can create a private employee setup link for that exact
+managed business in 8 West ID. Milepost verifies the grant and customer
+lifecycle through its dedicated service. The verifier and ID authority first
+shipped in Milepost `f96450f42058c4aefe08e56cd80b42514fb908f3` and ID
+`e5b8dad31565f34a46cd22c4846bd31ce7e961c4`.
+The signed-in 8 West Ventures People check verified the invitation control
+and the live authority response. Real invitation issuance and redemption
+remain untested in production.
+[Milepost PR #799](https://github.com/Seckcey/8westit_webapp/pull/799) ·
+[ID PR #208](https://github.com/Seckcey/8_west_id/pull/208) ·
+[Verifier contract](contracts/EMPLOYEE_INVITATION_AUTHORITY_V1.md)
+
+### Windows device commands — live
+
+Milepost administrators use one queued command form on an eligible Windows
+device. It offers PowerShell, Command Prompt, and Restart. Recent commands
+retain their results and history. The separate interactive PowerShell terminal
+and documented compatibility endpoints keep their existing routes.
+
+Production serves Console commit `7d24f0b7737a7c531f9710c2634a6a535d20bbb1`.
+A signed-in administrator verified the single form, its three choices, and
+populated Recent commands on a Windows device without submitting a command.
+[Milepost PR #801](https://github.com/Seckcey/8westit_webapp/pull/801)
+
 ### Historical Westy ticket reset — applied; preserved history verified
 
 The administrator reset is applied. Safeharbor deleted the exact 2,929 approved tickets
@@ -166,14 +193,20 @@ role is preserved. This route creates no device action, ticket, invoice or provi
 claims current protection from historical receipts. This is private read-only acceptance, not paid
 Central readiness.
 
-### Westy automatic alerts — portal outcomes verified; internal device acceptance pending
+### Westy automatic alerts — controlled repair verified; supported intake active
 
-The ordinary minute scheduler is operational. Automatic alert intake and all
-tenant-1 event fixes are deliberately off for the owner's internal-only test
-window. Weekly maintenance and fleet updates remain off; existing monitoring
-schedules remain enabled. Device tests are limited to 8WV-FRANKIE. The owner's
-cleanup Stop on NEXGEN-JOSHK remains in force; it does not stop Windows or normal
-monitoring.
+The ordinary minute scheduler is operational. After the single owner-laptop case
+passed, supported tenant-1 automatic alert intake resumed through its normal
+control on November 5, 2026 UTC; saved revision 9633 has `stopped=false`.
+Duplicate legacy event fixes remain off. Weekly maintenance is on and approved;
+the repaired dispatcher has completed its normal tick without an internal error. Signed
+automatic agent updates and the tenant-1 future-enrollment terminal selection
+are enabled. Existing monitoring schedules remain enabled. Device tests were
+limited to 8WV-FRANKIE. Frankie subsequently authorized clearing the cleanup Stop
+on NEXGEN-JOSHK and the update hold on NEXGEN-TOUCHSCR; both saved controls were
+verified at revision 2. No client-PC test was added. See the
+[feature activation record](deployment/MILEPOST_FEATURE_ACTIVATION_20261105.md)
+for current operational evidence, the next weekly run and acceptance limits.
 
 Saved diagnostics now distinguish automatic authorization from actual execution.
 An expired or unconfirmed check leaves the diagnosis inconclusive. The internal
@@ -181,20 +214,126 @@ native pilot expired without a confirmed start or result, and its original
 Safeharbor ticket reached `needs_human` through the normal grace period. Installing
 the signed agent and Companion is verified separately from native execution.
 The [SYSTEM delivery compatibility floor](WESTY_TERMINAL_DELIVERY.md) is published
-and verified at `3b022025a86dde3209e59e7f8be2282d72100789`; allocation remains off.
-The native implementation passed source qualification. Agent 1.26.24 / Companion
-0.1.20 are allocated for its normal release; final versioned CI, signed media,
-publication and installed acceptance remain pending. The
-[native delivery release record](WESTY_NATIVE_DELIVERY_RELEASE.md) separates those
-gates from the earlier installed 1.26.23 / 0.1.19 pilot.
+and verified at `3b022025a86dde3209e59e7f8be2282d72100789`. The later native release
+`8cd4c4358ca5d81e2d9329004e6f0258ab77dcc3` passed final main CI and normal signing,
+and its portal and media publication were verified. Classic inspection 11520
+verified Agent 1.26.24 / Companion 0.1.20 installed on agent 4; no running Companion
+process was observed. Native delivery allocation was activated for tenant 1 /
+agent 4 only on November 5 UTC. Session 36 then exposed a freeform routing gap
+before any job was created. PR #783 merged that route correction and the removal
+of redundant Approve/Abort dialogs at `d8cfdf31344ad852ed9db8ee0733ff0b086f4413`.
+Its six main CI jobs and 41 steps passed, but its separate publication was held
+before invocation when Frankie directed one consolidated workflow. The combined
+release, including PRs #783–#786, was published once at
+`4ea0b77074edfda3deb173eb2ecb3f93089d325a` on November 5 at 06:29 UTC.
+All 495 deployed runtime hashes, the unchanged publisher's drift check, protected
+rollback and exact retention outcome were verified. Native execution and repair
+were subsequently proved by the single case below.
+The [native delivery release record](WESTY_NATIVE_DELIVERY_RELEASE.md) separates
+source, installed state, activation and acceptance.
+
+The consolidated implementation uses the existing diagnostic driver, queue,
+native execution and ticket history. On Windows 11, it checks current Windows
+and driver updates first, installs applicable updates by their full identities,
+then checks the original symptom before further diagnosis and repair. Windows 10
+gets a Windows 11 compatibility and upgrade recommendation; an unmeasured
+hardware requirement stays unknown. Staff recommendations and useful prior-case
+findings use existing case and report surfaces. No new CRM, queue or migration is
+part of this design. Required exact-candidate PR/main CI passed, including the
+quiet Windows Update and prerequisite-recovery regressions.
+
+**VERIFIED — controlled owner-laptop acceptance:** session 37 on 8WV-FRANKIE
+completed six native SYSTEM jobs (11524–11529). One Defender and three driver
+updates installed successfully; the independent update scan found none remaining
+and no restart pending. Westy then started the deliberately stopped Spooler and
+separately verified it Running with Automatic startup preserved. Original alert
+3232 recovered through normal monitoring at 06:52:25 UTC. Safeharbor ticket 3104
+accepted `resolved` version 8 at 06:52:56 UTC, and its signed-in page displayed
+Recovery verified. The saved report and useful follow-up survived a page reload.
+This proves the controlled service case, not an unsolicited client incident,
+end-to-end printing, USER-context control or universal device coverage.
+The update batch required one operator approval for potentially disruptive
+driver changes; the other five steps ran automatically. This exposed a missing
+authorization context: the reviewer received generic maintenance scope instead
+of the approved Windows/driver update-first scope. [PR #787](https://github.com/Seckcey/8westit_webapp/pull/787)
+corrects that input and includes the validated server stage without changing
+independent review decisions. Its focused regression failed against the old
+source; the corrected SYSTEM suite passed 506 assertions. Standalone limits,
+Stop, Deny and concrete effects outside the authorized scope remain effective.
+The correction merged at `5786da26ffc4e82966875bbaadb388904cdd95da` after all
+six PR CI jobs and 41 steps passed; the same six main jobs and 41 steps passed.
+One unchanged-stock publication completed at **07:56:38 UTC on November 5**.
+All 495 runtime hashes, zero drift, site health, the three-file rollback and
+exact retention outcome passed independent readback. Normal UI review saved
+Assistant decision 69 at 07:57:50 UTC for material `53790a14c8bd…`; prior
+decisions and all rollout controls were preserved. Case 37 remains the sole
+live proof, with its operator-approved update preserved. The context correction
+has source/regression proof, not a second live-model or endpoint test.
 
 The original storage case has an accepted hardware-upgrade outcome and a verified
-`no_device_contact` notice; no email was sent. Its normal status refresh now
+`no_device_contact` notice; that original notice sent no email. Its normal status refresh now
 settles the saved finding without submitting another outcome. The
 [portal outcome release record](WESTY_PORTAL_OUTCOMES_RELEASE.md) contains the
 runtime, rollback and signed-in evidence. Execution history, original receipts,
-ticket ownership and explicit Stop choices remain intact. Genuine repair,
-symptom-specific recovery and a later client-rollout decision remain outstanding.
+ticket ownership and explicit Stop choices remain intact.
+
+**VERIFIED — retained outcomes and staff email status:**
+[PR #789](https://github.com/Seckcey/8westit_webapp/pull/789) extends later case
+recall with retained native upgrade suggestions and each saved hardware finding's
+measurements, options, execution and notice evidence.
+[PR #790](https://github.com/Seckcey/8westit_webapp/pull/790)
+reads Safeharbor's separate signed staff-notice status through the existing
+hardware tick and caches it in the existing finding JSON.
+An unavailable current read retains the previous observation as history; it does
+not present that old result as a new successful check. Safeharbor owns the normal
+staff email dispatch and its separate notice/attempt records. Combined source
+`1ec0d75d9e4ea800c0150a98c8def5c6c8116f5d` is published after exact main CI;
+all 495 runtime hashes, recovery material and preserved controls passed readback.
+Live read-only retrieval returned the verified repair in session 37 and the
+hardware recommendation in session 33 with measurements, useful options,
+accepted handoff and the separate successful staff-email observation.
+The original fifth scheduled email attempt received Graph HTTP 202; connected
+Outlook metadata independently confirms mailbox receipt by Frankie. The original
+device notice remains `no_device_contact`, and the hardware case stays open for
+an actual upgrade and fresh symptom recovery. Earlier failures and uncertainty
+remain in history. Synthetic tests establish later reasoning-input inclusion;
+the live check retrieved existing cases without creating another incident.
+No Milepost migration, model retraining or new endpoint demonstration is part of
+these changes. See [retained outcome behavior](WESTY_NATIVE_DELIVERY_RELEASE.md#retained-repair-and-hardware-outcomes).
+
+The accepted scope
+was **one** agent-4 case with applicable updates, an actual repair, fresh
+original-symptom recovery, an accepted linked Safeharbor update, and useful saved
+and retrievable findings. Frankie removed the second-live-case requirement on
+November 5 UTC. Focused synthetic tests cover retrieval; no second incident or
+laptop demonstration is required. Frankie's subsequent finish-line clarification
+also accepts a genuine hardware limit with useful upgrade-options email to him
+or the explicitly linked device owner. Each repair outcome and upgrade suggestion
+must remain available to later scoped reasoning with its evidence and unresolved
+follow-up. A saved recommendation alone does not establish that email was sent,
+hardware was installed, or the original symptom recovered.
+The software-repair case and the already-authorized supported tenant-1
+shared-driver activation are complete. A 06:52 UTC inventory read found eight of eighteen Windows
+workstations meeting the native version floor, four with fresh SYSTEM presence;
+current authority, alert eligibility and Stop still apply. Ten workstations need
+a newer native agent, including six Windows 11 devices on 1.25.2. Broader agent
+installation is a separate dependency, not an implied fleet update. The exact
+selected-device decision packet covers agents 5/6/7/12/13/14 at RPM, Soft Tissue
+and Thornton. At 07:58:05 UTC all six still reported 1.25.2, with no update hold,
+selected target or active job; only 7 and 12 were online. The packet binds the
+published signed Agent 1.26.24 / Companion 0.1.20 package to this release and
+case 37. That was the pre-selection snapshot. Existing direct release and client
+rollout authority subsequently covered six normal selected updates, each saved
+once. At **08:33:55 UTC**, RPM-STEPH (7) and PTSERVER (12) reported Agent 1.26.24
+and fresh SYSTEM presence. RPM-001 (5), RALLS-HOME (6), DESKTOP-MR73Q97 (13) and
+S16 (14) were offline with durable 1.26.24 targets. Their installations remain
+pending normal check-in. These installation records do not prove an actual client
+repair case; no client diagnostic test, Josh action or fleet-wide toggle was used.
+Weekly maintenance remained off in that historical selected-update snapshot.
+The subsequent [feature activation](deployment/MILEPOST_FEATURE_ACTIVATION_20261105.md)
+records the current weekly switch, fleet update and named device-control changes.
+See the [acceptance record](WESTY_NATIVE_DELIVERY_RELEASE.md#verified-publication-and-single-case-acceptance)
+for the original case evidence and limits.
 The [workflow guide](WESTY_MSP_WORKFLOW.md#controlled-activation) describes
 capability-policy admission; availability does not prove execution or recovery.
 
@@ -346,7 +485,7 @@ installer fingerprints were unchanged. No migration or endpoint session was perf
 | 5 (original phase) | Modern Remote Tools & Technician UX | **PARTIAL.** Workspace and terminal slices exist; the remaining background tools, remote-session hardening/recording/audit, mobile app, and command palette remain. |
 | 6 | Security and broader endpoint coverage | **COMPLETE against the founder-ratified Phase 6 boundary (2026-08-06), with the accepted gaps recorded above.** Completion does not erase those gaps or complete every original-roadmap security capability. |
 | 7 | Multi-tenancy | **COMPLETE AND LIVE FOR POOL ISOLATION, LIFECYCLE, SIGNED TENANT PROVISIONING, AND FIRST-ENDPOINT ONBOARDING.** T-0 through T-5, T-7, endgame Slices A-C and both remediation rounds are deployed; T-SR is GO. The lifecycle/reclaim behavior first shipped at `55d6575987c6e36871aa7e82bc0709cee709331f` via protected deploy `31460685148`, with post-deploy audit `31460737023`, and remains in current production. It fulfils T-0's reclaim ruling: suspend/close atomically move non-archived endpoints to the exact reserved house client `8 West Reclaimed Devices`, preserve first origin, disable keys, stop pending jobs/tool/patch work, skip pending alert deliveries, dead-letter undelivered service-outbox rows, update status, and audit. Reactivation is status-only: device/key restoration is deliberate/manual and stale queued messages remain retired. Customer tenants are created only through the HMAC-authenticated 8 West ID receiver with an atomic durable receipt; the former browser/config one-slug doorway is retired. Rollback to `single` is forbidden. See [`PHASE_7_POOL_ACTIVATION_READINESS.md`](PHASE_7_POOL_ACTIVATION_READINESS.md). |
-| **7.3** | **SNMP network discovery and monitoring** | **PARTIAL.** Per-client SNMPv3 secrets/tests, bounded discovery, exact-device health/history, tenant-owned availability incidents and traced email delivery, latest interface state/current traffic plus error/discard history/charts, LLDP latest-neighbor/topology, and exact-interface link-down/utilization/error/discard rules are deployed and accepted default-off. Agent 1.21.0 is signed/published only for RPM-DC1; bounded health/interface-history/LLDP/rule evidence exists and every canary gate and policy is back off. Richer inventory, traps, broader-vendor acceptance, and the non-SNMP 7.3 siblings remain open. |
+| **7.3** | **SNMP network discovery and monitoring** | **PARTIAL.** Per-client SNMPv3 secrets/tests, bounded discovery, exact-device health/history, tenant-owned availability incidents and traced email delivery, latest interface state/current traffic plus error/discard history/charts, LLDP latest-neighbor/topology, and exact-interface link-down/utilization/error/discard rules are deployed. Owner-approved ongoing health monitoring is active for the two existing RPM devices through RPM-DC1 on Agent 1.26.24; both passed two consecutive natural five-minute cycles. Discovery, interfaces, LLDP, alerts, rule policies and the router target remain off. See the [activation record](deployment/MILEPOST_FEATURE_ACTIVATION_20261105.md). Richer inventory, traps, broader-vendor acceptance, and the non-SNMP 7.3 siblings remain open. |
 | 8 | Service operations | **HISTORICAL MILEPOST-REPOSITORY ASSESSMENT: PARTIAL.** The July 18 score recorded the then-visible Safeharbor alert-ticketing seam and Milepost's internal executive report; it is retained rather than recalculated from later cross-repository delivery. Current ownership is explicit: Safeharbor owns help desk/workflows/versioned goals and SLA clocks/technician time/customer portal/scheduled archived reports, while Milepost supplies tenant/asset/telemetry context only. |
 | 9 | AI copilot | **Predominantly UNBUILT.** The governed-action scaffolding is useful groundwork, not the original Phase 9 product capability. |
 
@@ -542,9 +681,10 @@ zero-activation sentence true.
 1. **Continue the bounded SNMP roadmap after the accepted exact-interface rules release.** The health,
    interface-history, LLDP, availability-alert, provider-traced delivery, and exact-interface
    link-down/utilization/error/discard rule canaries are complete; their protected migrations and default-off
-   portal releases are deployed, and every runtime gate and rule policy is back off. Remaining engineering is
-   separately gated: richer inventory, authenticated traps, and broader-vendor acceptance. Keep every
-   unrelated activation off throughout.
+   portal releases are deployed. Ongoing health monitoring is now active only for the two approved RPM
+   devices; discovery, interfaces, LLDP, alerts and rule policies remain off. Remaining engineering is
+   separately gated: richer inventory, authenticated traps, and broader-vendor acceptance. Preserve
+   the current approved monitoring scope while planning those separate increments.
 2. **Operate and monitor signed automatic MSP provisioning as the sole tenant-creation path.** Pool
    mode, lifecycle/reclaim, dedicated receiver auth, idempotency ledger, config activation, first
    external pilot, and Westy first-endpoint onboarding are live. The browser/config one-slug doorway
