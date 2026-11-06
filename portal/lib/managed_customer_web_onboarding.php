@@ -10,7 +10,9 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/managed_customer_operator.php';
 
-const MP_MANAGED_CUSTOMER_WEB_ONBOARDING_PLAN_VERSION = 1;
+// Older reviews inferred the house owner from its report contact. Require a fresh
+// review so that an inferred recipient cannot become explicit immutable owner intent.
+const MP_MANAGED_CUSTOMER_WEB_ONBOARDING_PLAN_VERSION = 2;
 const MP_MANAGED_CUSTOMER_WEB_ONBOARDING_PLAN_TTL_SECONDS = 600;
 
 /** @return array<string,mixed> */
@@ -40,8 +42,16 @@ function mp_managed_customer_web_onboarding_plan(
         throw new InvalidArgumentException('Check the business name, permanent ID slug, and admin email.');
     }
 
-    $ownerInviteEmail = $inviteOwner ? $weeklyReportEmail : null;
     $tenantSlug = mp_managed_customer_active_tenant_slug($pdo, $tenantId);
+    $ownerInviteEmail = null;
+    if ($inviteOwner) {
+        $ownerInviteEmail = $tenantSlug === '8west'
+            ? mp_managed_customer_identity_v2_email((string)($input['owner_invite_email'] ?? ''))
+            : $weeklyReportEmail;
+        if ($ownerInviteEmail === null) {
+            throw new InvalidArgumentException('Enter a valid first-owner email, or turn off the owner invitation choice.');
+        }
+    }
     if ($tenantSlug !== '8west') {
         require_once __DIR__ . '/suite_managed_provider.php';
         $provider = suite_managed_provider($pdo, $tenantSlug);
@@ -184,8 +194,6 @@ function mp_managed_customer_web_onboarding_assert_plan(
             && mp_managed_customer_identity_v2_email($plan['weekly_report_email']) !== $plan['weekly_report_email'])
         || ($plan['owner_invite_email'] !== null
             && mp_managed_customer_identity_v2_email($plan['owner_invite_email']) !== $plan['owner_invite_email'])
-        || ($plan['owner_invite_email'] !== null
-            && !hash_equals($plan['weekly_report_email'], $plan['owner_invite_email']))
         || strlen($plan['confirmation']) < 32
         || strlen($plan['confirmation']) > 512) {
         throw new TenantLifecycleInvalid('managed customer browser onboarding plan is invalid or expired');

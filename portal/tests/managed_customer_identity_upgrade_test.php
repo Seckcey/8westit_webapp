@@ -575,6 +575,17 @@ $providerWebPlan = mp_managed_customer_web_onboarding_plan($pdo, 2, 72, [
     'name' => 'Provider Web Client', 'identity_tenant_slug' => 'provider-web-client', 'portal_only' => '1',
 ], $signer, 1_800_000_000);
 $providerWeb = mp_managed_customer_web_onboarding_apply($pdo, 2, 72, $providerWebPlan, $signer, 1_800_000_100);
+$providerInvitePlan = mp_managed_customer_web_onboarding_plan($pdo, 2, 72, [
+    'name' => 'Provider Invited Client', 'identity_tenant_slug' => 'provider-invited-client',
+    'weekly_report_email' => ' MSP.Report@Example.test ', 'invite_owner' => '1',
+    'owner_invite_email' => 'ignored@example.test',
+], $signer, 1_800_000_000);
+$providerInvite = mp_managed_customer_web_onboarding_apply($pdo, 2, 72, $providerInvitePlan, $signer, 1_800_000_100);
+mciu_check($providerInvitePlan['owner_invite_email'] === 'msp.report@example.test'
+    && $providerInvitePlan['weekly_report_email'] === 'msp.report@example.test'
+    && $providerInvitePlan['identity_tenant_slug'] === 'm72-provider-invited-client'
+    && ($providerInvite['created'] ?? null) === true,
+    'independent MSP retains its report-contact invitation and namespace despite a forged separate owner input');
 tenant_unbind();
 // A60: an admitted portal-only birth freezes the ID5 wire, carrying its marker as the 13th key.
 mciu_check($providerPortal['admitted'] === true && $providerPortalEvent['schema_version'] === 5

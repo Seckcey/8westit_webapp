@@ -363,6 +363,7 @@ $webPlan = mp_managed_customer_web_onboarding_plan(
         'name' => ' Web Customer ',
         'identity_tenant_slug' => 'WEB-CUSTOMER',
         'weekly_report_email' => ' Web.Admin@Example.COM ',
+        'owner_invite_email' => ' First.Owner@Example.COM ',
         'invite_owner' => '1',
     ],
     $identitySigner,
@@ -371,7 +372,7 @@ $webPlan = mp_managed_customer_web_onboarding_plan(
 operator_check($webPlan['display_name'] === 'Web Customer'
     && $webPlan['identity_tenant_slug'] === 'web-customer'
     && $webPlan['weekly_report_email'] === 'web.admin@example.com'
-    && $webPlan['owner_invite_email'] === 'web.admin@example.com'
+    && $webPlan['owner_invite_email'] === 'first.owner@example.com'
     && $webPlan['issued_at'] === 1_800_000_000
     && $webPlan['expires_at'] === 1_800_000_600
     && mp_managed_customer_web_onboarding_plan_current($webPlan, 1, 44, 1_800_000_600)
@@ -383,6 +384,42 @@ operator_check($webPlan['display_name'] === 'Web Customer'
         $pdo->query('SELECT * FROM managed_customer_identity_outbox ORDER BY id')->fetchAll(),
     ]) === $beforeWebPlan,
     'browser onboarding normalizes and binds a ten-minute actor session plan without writing');
+
+$invalidOwnerRefusals = [];
+foreach ([null, '', 'not-an-address'] as $owner) {
+    try {
+        $input = ['name' => 'Invalid Owner', 'identity_tenant_slug' => 'invalid-owner',
+            'weekly_report_email' => 'reports@example.com', 'invite_owner' => '1'];
+        if ($owner !== null) $input['owner_invite_email'] = $owner;
+        mp_managed_customer_web_onboarding_plan($pdo, 1, 44, $input, $identitySigner, 1_800_000_000);
+        $invalidOwnerRefusals[] = false;
+    } catch (InvalidArgumentException $e) { $invalidOwnerRefusals[] = true; }
+}
+operator_check($invalidOwnerRefusals === [true, true, true],
+    'house invitation requires an explicitly entered valid owner and never infers the report contact');
+
+$legacyPlan = $webPlan;
+$legacyPlan['plan_version'] = 1;
+$legacyPlan['owner_invite_email'] = $legacyPlan['weekly_report_email'];
+$wrongTenantPlan = $webPlan;
+$wrongTenantPlan['tenant_id'] = 2;
+$ownerOnlyTamper = $webPlan;
+$ownerOnlyTamper['owner_invite_email'] = 'replacement@example.com';
+$badTtl = $webPlan;
+$badTtl['expires_at']++;
+$futurePlan = $webPlan;
+$futurePlan['issued_at'] += 200;
+$futurePlan['expires_at'] += 200;
+$planRefusals = [];
+foreach ([$legacyPlan, $wrongTenantPlan, $ownerOnlyTamper, $badTtl, $futurePlan] as $badPlan) {
+    try {
+        mp_managed_customer_web_onboarding_apply($pdo, 1, 44, $badPlan, $identitySigner, 1_800_000_100);
+        $planRefusals[] = false;
+    } catch (InvalidArgumentException | TenantLifecycleInvalid $e) { $planRefusals[] = true; }
+}
+operator_check($planRefusals === [true, true, true, true, true]
+    && !mp_managed_customer_web_onboarding_plan_current($legacyPlan, 1, 44, 1_800_000_100),
+    'old inferred reviews, foreign tenant, changed owner, altered TTL and future plans cannot apply');
 
 $tamperedWebPlan = $webPlan;
 $tamperedWebPlan['weekly_report_email'] = 'changed@example.com';
@@ -437,7 +474,7 @@ operator_check(($webCreated['created'] ?? null) === true
     && (string)$pdo->query('SELECT weekly_report_email FROM managed_customer_identity_bindings WHERE suite_customer_id='
         . $pdo->quote($webCustomerId))->fetchColumn() === 'web.admin@example.com'
     && (string)$pdo->query('SELECT owner_invite_email FROM managed_customer_identity_bindings WHERE suite_customer_id='
-        . $pdo->quote($webCustomerId))->fetchColumn() === 'web.admin@example.com'
+        . $pdo->quote($webCustomerId))->fetchColumn() === 'first.owner@example.com'
     && (int)$pdo->query('SELECT COUNT(*) FROM managed_customer_outbox WHERE suite_customer_id='
         . $pdo->quote($webCustomerId))->fetchColumn() === 1
     && (int)$pdo->query('SELECT COUNT(*) FROM managed_customer_identity_outbox WHERE suite_customer_id='
@@ -460,6 +497,7 @@ $noInvitePlan = mp_managed_customer_web_onboarding_plan(
         'name' => 'No Invite Customer',
         'identity_tenant_slug' => 'no-invite-customer',
         'weekly_report_email' => 'reports@example.com',
+        'owner_invite_email' => 'ignored@example.com',
     ],
     $identitySigner,
     1_800_000_000

@@ -1,0 +1,165 @@
+/** Actual clients.php + identity engine; synthetic auth/SQLite, no ID, mail or endpoint requests. */
+import assert from 'node:assert/strict';
+import {spawn} from 'node:child_process';
+import {mkdtemp,mkdir,copyFile,cp,writeFile,readFile,rm,realpath} from 'node:fs/promises';
+import {createRequire} from 'node:module';
+import os from 'node:os';
+import path from 'node:path';
+import {fileURLToPath} from 'node:url';
+const {chromium}=createRequire(import.meta.url)('playwright');
+const portal=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
+const parent=await realpath(os.tmpdir());
+const root=await mkdtemp(path.join(parent,'mp-owner-browser-'));
+const shots=process.env.MP_OWNER_SCREENSHOTS||path.join(parent,'mp-owner-shots');
+let server,browser; let stderr=''; const errors=[];
+
+// Keep the production tenancy, form, plan/apply and identity writers. Replace only
+// environment/auth/render plumbing; all state lives in this disposable fixture.
+const bootstrap=`<?php
+function cfg($key,$default=null){return ['app_secret'=>str_repeat('synthetic-owner-secret-',4)][$key]??$default;}
+function e($v):string{return htmlspecialchars((string)$v,ENT_QUOTES,'UTF-8');}
+function enforce_https():void{}
+function db():PDO{static $p;return $p??=new PDO('sqlite:'.__DIR__.'/fixture.sqlite',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]);}
+`;
+const render=`<?php
+require_once __DIR__.'/bootstrap.php'; require_once __DIR__.'/tenancy.php';
+session_start(); define('MP_ASSET_VER','fixture');
+function require_login():array{tenant_bind((int)($_SERVER['HTTP_X_FIXTURE_TENANT']??1));return ['id'=>(int)($_SERVER['HTTP_X_FIXTURE_ACTOR']??44),'role'=>$_SERVER['HTTP_X_FIXTURE_ROLE']??'admin'];}
+function csrf_token():string{return $_SESSION['csrf']??=bin2hex(random_bytes(16));}
+function csrf_check():void{if(!isset($_SESSION['csrf'])||!hash_equals($_SESSION['csrf'],(string)($_POST['csrf']??''))){http_response_code(403);exit('CSRF');}}
+function layout_header($title,$user=null):void{echo '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>'.e($title).'</title><link rel="stylesheet" href="assets/w365/w365.css"><link rel="stylesheet" href="assets/css/app.css"><link rel="stylesheet" href="assets/css/experience.css"></head><body style="display:block"><main class="container" style="max-width:1200px;margin:auto;padding:24px">';}
+function layout_footer():void{echo '</main></body></html>';}
+`;
+// Reuse the existing identity-engine fixture's table definitions, not its test data.
+const schemaSource=await readFile(path.join(portal,'tests','managed_customer_identity_upgrade_test.php'),'utf8');
+const schema=schemaSource.slice(schemaSource.indexOf("$pdo->exec('CREATE TABLE tenants"),schemaSource.indexOf('$write = static'))
+  .replace('client_id INTEGER)', 'client_id INTEGER,tenant_id INTEGER,is_archived INTEGER)');
+const init=`<?php require __DIR__.'/lib/bootstrap.php'; $pdo=db();
+${schema}
+$pdo->exec("CREATE TABLE users(id INTEGER PRIMARY KEY,tenant_id INTEGER,role TEXT,is_active INTEGER,suite_subject TEXT);
+CREATE TABLE suite_managed_providers(tenant_id INTEGER PRIMARY KEY,issuer_tenant_id INTEGER,provider_slug TEXT,owner_user_id INTEGER,owner_subject TEXT,lease_until TEXT);
+INSERT INTO users VALUES(72,2,'admin',1,'synthetic-owner');
+INSERT INTO suite_managed_providers VALUES(2,72,'other',72,'synthetic-owner','2999-01-01 00:00:00');
+ALTER TABLE managed_customer_outbox ADD COLUMN admission TEXT;
+ALTER TABLE managed_customer_identity_outbox ADD COLUMN admission TEXT;
+INSERT INTO clients(id,tenant_id,name,notes) VALUES(900,1,'Unbound legacy',''),(901,2,'Foreign legacy','');");
+`;
+// Private fixture probe: inspect synthetic DB/session and simulate pre-change reviews/lifecycle drift.
+const probe=`<?php require __DIR__.'/../lib/render.php'; require __DIR__.'/../lib/managed_customer_web_onboarding.php'; require_login();
+header('Content-Type: application/json');
+if(($_GET['change']??'')==='old-plan')$_SESSION['mp_customer_onboarding_plan']['plan_version']=1;
+if(($_GET['change']??'')==='inactive')db()->exec("UPDATE managed_customer_identity_outbox SET status='inactive' WHERE suite_customer_id=".db()->quote((string)($_GET['id']??'')));
+if(($_GET['change']??'')==='suspend')db()->exec("UPDATE tenants SET status='suspended' WHERE id=1");
+echo json_encode(['clients'=>db()->query('SELECT * FROM clients ORDER BY id')->fetchAll(),'bindings'=>db()->query('SELECT * FROM managed_customer_identity_bindings')->fetchAll(),'events'=>db()->query('SELECT payload_json FROM managed_customer_identity_outbox')->fetchAll(),'plan'=>$_SESSION['mp_customer_onboarding_plan']??null]);
+`;
+const runPhp=script=>new Promise((resolve,reject)=>{
+  const p=spawn(process.env.MP_PHP_BINARY||'php',[script],{cwd:root}); let out='';
+  p.stdout.on('data',v=>out+=v);p.stderr.on('data',v=>out+=v);
+  p.on('error',reject);p.on('exit',code=>code===0?resolve():reject(Error(out)));
+});
+try {
+  await mkdir(path.join(root,'lib'));await mkdir(path.join(root,'public'));await mkdir(shots,{recursive:true});
+  for(const name of ['tenancy','managed_customer','managed_customer_identity_v2','managed_customer_identity','managed_customer_operator','managed_customer_web_onboarding','installer_delivery','suite_managed_provider'])
+    await copyFile(path.join(portal,'lib',name+'.php'),path.join(root,'lib',name+'.php'));
+  await writeFile(path.join(root,'lib','bootstrap.php'),bootstrap);await writeFile(path.join(root,'lib','render.php'),render);
+  await writeFile(path.join(root,'lib','onboarding.php'),'<?php function mp_onboarding_tutorial_default_state():array{return [];}');
+  await writeFile(path.join(root,'init.php'),init);await runPhp('init.php');
+  await copyFile(path.join(portal,'public','clients.php'),path.join(root,'public','clients.php'));
+  await writeFile(path.join(root,'public','probe.php'),probe);
+  await cp(path.join(portal,'public','assets'),path.join(root,'public','assets'),{recursive:true});
+  const port=process.env.MP_OWNER_TEST_PORT||'18986'; const base='http://127.0.0.1:'+port;
+  server=spawn(process.env.MP_PHP_BINARY||'php',['-S','127.0.0.1:'+port,'-t',path.join(root,'public')],{stdio:['ignore','ignore','pipe']});
+  server.stderr.on('data',v=>stderr+=v);
+  for(let i=0;i<50;i++){try{if((await fetch(base+'/clients.php')).ok)break;}catch{}if(i===49)throw Error(stderr);await new Promise(r=>setTimeout(r,100));}
+  browser=await chromium.launch({headless:true});
+  const getState=async context=>(await context.request.get(base+'/probe.php')).json();
+  const statusLink=page=>page.getByRole('link',{name:'Review owner invitation in 8 West ID'});
+  for(const width of [1440,390]) {
+    const context=await browser.newContext({viewport:{width,height:1000}});const page=await context.newPage();
+    page.on('pageerror',e=>errors.push(e.message));
+    await page.goto(base+'/clients.php?add=1');
+    await page.locator('#customer-name').fill('House Client '+width);
+    await page.locator('#customer-report-email').fill('Reports@Example.test');
+    assert.equal(await page.locator('#customer-owner-email').inputValue(),'','report never prefills owner');
+    assert.equal(await page.locator('#customer-owner-email').evaluate(el=>el.required),true);
+    await page.locator('#customer-owner-email').fill('First.Owner@Example.test');
+    await page.getByRole('button',{name:'Review client'}).click();
+    await page.getByRole('heading',{name:'Review House Client '+width}).waitFor();
+    assert.equal((await getState(context)).bindings.length,width===1440?0:3,'review writes no binding');
+    assert.match(await page.locator('.client-review-summary').innerText(),/reports@example.test/);
+    assert.match(await page.locator('.client-review-summary').innerText(),/first.owner@example.test/);
+    assert.match(await page.locator('body').innerText(),/It does not queue or send an owner invitation/);
+    await page.getByRole('link',{name:'Edit details'}).click();
+    assert.equal(await page.locator('#customer-owner-email').inputValue(),'first.owner@example.test');
+    assert.equal(await page.locator('#customer-report-email').inputValue(),'reports@example.test');
+    await page.locator('#customer-owner-email').fill('Selected.Owner@Example.test');
+    await page.getByRole('button',{name:'Review client'}).click();
+    await page.getByRole('heading',{name:'Review House Client '+width}).waitFor();
+    await page.screenshot({path:path.join(shots,'first-owner-review-'+width+'.png'),fullPage:true});
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+    await page.getByRole('button',{name:'Add client',exact:true}).click();
+    await page.getByRole('heading',{name:'House Client '+width+' is saved'}).waitFor();
+    const state=await getState(context);const client=state.clients.find(c=>c.name==='House Client '+width);
+    const binding=state.bindings.find(b=>b.suite_customer_id===client.suite_customer_id);
+    assert.equal(binding.weekly_report_email,'reports@example.test');assert.equal(binding.owner_invite_email,'selected.owner@example.test');
+    assert.equal(await statusLink(page).getAttribute('href'),'https://id.8westit.com/client-owner-invitation.php?customer_id='+client.suite_customer_id);
+    assert.equal(await page.locator('a[href*="managed-clients.php"]').count(),0);
+    assert.deepEqual(JSON.parse(state.events.find(e=>JSON.parse(e.payload_json).customer_id===client.suite_customer_id).payload_json).owner_invite_email,'selected.owner@example.test');
+    // Edit details adds a fragment; a same-fragment navigation would not re-request
+    // the PHP page after changing the synthetic identity headers.
+    const savedLocation=new URL(page.url());savedLocation.hash='';const savedUrl=savedLocation.href;
+    await context.setExtraHTTPHeaders({'X-Fixture-Role':'tech'});await page.goto(savedUrl);assert.equal(await statusLink(page).count(),0);
+    await context.setExtraHTTPHeaders({'X-Fixture-Tenant':'2'});await page.goto(savedUrl);assert.equal(await statusLink(page).count(),0);assert.doesNotMatch(await page.locator('body').innerText(),new RegExp('House Client '+width));
+    await context.setExtraHTTPHeaders({});
+    await page.goto(base+'/clients.php?created=900');assert.equal(await statusLink(page).count(),0,'unbound legacy has no link');
+    await context.request.get(base+'/probe.php?change=inactive&id='+client.suite_customer_id);
+    await page.goto(savedUrl);assert.equal(await statusLink(page).count(),0,'inactive identity history has no link');
+    for(const mode of ['report','portal']) {
+      await page.goto(base+'/clients.php?add=1');await page.locator('#customer-name').fill(mode+' '+width);
+      await page.locator('#customer-report-email').fill('reports@example.test');await page.locator('#customer-owner-email').fill('ignored@example.test');
+      if(mode==='report')await page.locator('#customer-invite-owner').uncheck();else await page.locator('#customer-portal-only').check();
+      assert.equal(await page.locator('#customer-owner-email').isDisabled(),true);
+      await page.getByRole('button',{name:'Review client'}).click();await page.getByRole('heading',{name:'Review '+mode+' '+width}).waitFor();
+      const plan=(await getState(context)).plan;assert.equal(plan.owner_invite_email,null);assert.equal(plan.weekly_report_email,mode==='portal'?null:'reports@example.test');
+      await page.getByRole('button',{name:'Add client',exact:true}).click();await page.getByRole('heading',{name:mode+' '+width+' is saved'}).waitFor();
+    }
+    await context.close();
+  }
+  const context=await browser.newContext();const page=await context.newPage();
+  await page.goto(base+'/clients.php?add=1');const csrf=await page.locator('input[name="csrf"]').first().inputValue();
+  const input={csrf,action:'plan_identity',name:'Draft test',identity_tenant_slug:'draft-test',weekly_report_email:'reports@example.test',invite_owner:'1'};
+  const before=(await getState(context)).bindings.length;
+  for(const owner of ['', 'invalid']) {
+    await context.request.post(base+'/clients.php',{form:{...input,owner_invite_email:owner},maxRedirects:0});
+    await page.goto(base+'/clients.php?add=1');assert.match(await page.getByRole('status').innerText(),/valid first-owner email/);
+    assert.equal(await page.locator('#customer-owner-email').inputValue(),owner,'invalid draft preserved');
+  }
+  // Missing report is not bypassed by a valid selected owner.
+  await context.request.post(base+'/clients.php',{form:{...input,weekly_report_email:'',owner_invite_email:'owner@example.test'},maxRedirects:0});
+  await page.goto(base+'/clients.php');assert.match(await page.getByRole('status').innerText(),/admin email/);
+  assert.equal((await context.request.post(base+'/clients.php',{form:{...input,csrf:'wrong'}})).status(),403);
+  await context.request.post(base+'/clients.php',{form:{...input,owner_invite_email:'owner@example.test'},maxRedirects:0});
+  await context.request.get(base+'/probe.php?change=old-plan');
+  await context.request.post(base+'/clients.php',{form:{csrf,action:'apply_identity'},maxRedirects:0});
+  assert.equal((await getState(context)).bindings.length,before,'pre-change review cannot write');
+  await page.goto(base+'/clients.php?add=1');assert.equal(await page.locator('#customer-owner-email').inputValue(),'owner@example.test');
+  for(const headers of [{'X-Fixture-Role':'tech'},{'X-Fixture-Actor':'45'},{'X-Fixture-Tenant':'2'}]) {
+    await context.setExtraHTTPHeaders({});await context.request.post(base+'/clients.php',{form:{...input,owner_invite_email:'owner@example.test'},maxRedirects:0});
+    await context.setExtraHTTPHeaders(headers);await context.request.post(base+'/clients.php',{form:{csrf,action:'apply_identity'},maxRedirects:0});
+    assert.equal((await getState(context)).bindings.length,before,'changed authority cannot apply');
+  }
+  await context.setExtraHTTPHeaders({'X-Fixture-Tenant':'2','X-Fixture-Actor':'72'});
+  await page.goto(base+'/clients.php?add=1');assert.equal(await page.locator('#customer-owner-email').count(),0);
+  await page.locator('#customer-name').fill('Independent MSP');await page.locator('#customer-report-email').fill('MSP.Owner@Example.test');
+  await page.getByRole('button',{name:'Review client'}).click();await page.getByRole('heading',{name:'Review Independent MSP'}).waitFor();
+  const providerPlan=(await getState(context)).plan;assert.equal(providerPlan.owner_invite_email,'msp.owner@example.test');assert.equal(providerPlan.identity_tenant_slug,'m72-independent-msp');
+  await page.getByRole('button',{name:'Add client',exact:true}).click();await page.getByRole('heading',{name:'Independent MSP is saved'}).waitFor();
+  assert.equal(await page.locator('a[href="https://id.8westit.com/managed-clients.php"]').count(),1);assert.equal(await statusLink(page).count(),0);
+  await context.setExtraHTTPHeaders({});await context.request.get(base+'/probe.php?change=suspend');await page.goto(base+'/clients.php?created=902');assert.equal(await statusLink(page).count(),0);
+  await context.close();assert.deepEqual(errors,[]);assert.doesNotMatch(stderr,/PHP (?:Warning|Fatal error)/);
+  console.log('PASS first-owner browser: actual draft/edit/review/apply, house/MSP/null contacts, stale/forged authority and exact binding link at 1440px and 390px; screenshots '+shots);
+} finally {
+  if(browser)await browser.close();
+  if(server){server.kill();await new Promise(resolve=>server.once('exit',resolve));}
+  const actual=await realpath(root);assert.ok(actual.startsWith(parent+path.sep));await rm(actual,{recursive:true,force:true});
+}

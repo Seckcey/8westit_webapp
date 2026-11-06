@@ -1,4 +1,5 @@
 /** Actual pages, policy writers and setup receipts; synthetic auth/SQLite, no provider or endpoint. */
+import './customer_onboarding_browser_test.mjs';
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {mkdtemp,mkdir,copyFile,cp,writeFile,rm,realpath} from 'node:fs/promises';
