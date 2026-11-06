@@ -465,6 +465,9 @@ mciu_check($webPortalPlan['weekly_report_email'] === null && $webPortalPlan['own
     && !mp_managed_customer_web_onboarding_plan_current($tamperedWebPortal, 1, 44, 1_800_000_100)
     && $rowCounts() === $afterPortalCreate,
     'browser portal-only review drops the typed address and invitation and cannot be tampered into one');
+$webPortalPlan['plan_version'] = 1;
+mciu_check(mp_managed_customer_web_onboarding_plan_current($webPortalPlan, 1, 44, 1_800_000_100, $pdo),
+    'legacy house portal-only review preserves null contacts under current tenant authority');
 $webPortalCreated = mp_managed_customer_web_onboarding_apply($pdo, 1, 44, $webPortalPlan, $signer, 1_800_000_100);
 mciu_check(($webPortalCreated['created'] ?? null) === true && ($webPortalCreated['portal_only'] ?? null) === true
     && $pdo->query('SELECT weekly_report_email FROM managed_customer_identity_bindings WHERE identity_tenant_slug='
@@ -575,6 +578,35 @@ $providerWebPlan = mp_managed_customer_web_onboarding_plan($pdo, 2, 72, [
     'name' => 'Provider Web Client', 'identity_tenant_slug' => 'provider-web-client', 'portal_only' => '1',
 ], $signer, 1_800_000_000);
 $providerWeb = mp_managed_customer_web_onboarding_apply($pdo, 2, 72, $providerWebPlan, $signer, 1_800_000_100);
+$providerInvitePlan = mp_managed_customer_web_onboarding_plan($pdo, 2, 72, [
+    'name' => 'Provider Invited Client', 'identity_tenant_slug' => 'provider-invited-client',
+    'weekly_report_email' => ' MSP.Report@Example.test ', 'invite_owner' => '1',
+    'owner_invite_email' => 'ignored@example.test',
+], $signer, 1_800_000_000);
+$providerInvitePlan['plan_version'] = 1;
+$badLegacyProvider = $providerInvitePlan;
+$badLegacyProvider['owner_invite_email'] = 'different@example.test';
+$badLegacyProviderRefused = false;
+try { mp_managed_customer_web_onboarding_apply($pdo, 2, 72, $badLegacyProvider, $signer, 1_800_000_100); }
+catch (TenantLifecycleInvalid $e) { $badLegacyProviderRefused = true; }
+mciu_check(mp_managed_customer_web_onboarding_plan_current($providerInvitePlan, 2, 72, 1_800_000_100, $pdo)
+    && !mp_managed_customer_web_onboarding_plan_current($badLegacyProvider, 2, 72, 1_800_000_100, $pdo)
+    && $badLegacyProviderRefused,
+    'legacy independent MSP review and apply preserve the original owner-equals-report invariant');
+$pdo->exec("UPDATE suite_managed_providers SET lease_until='2000-01-01 00:00:00' WHERE tenant_id=2");
+$expiredLegacyProviderRefused = false;
+try { mp_managed_customer_web_onboarding_apply($pdo, 2, 72, $providerInvitePlan, $signer, 1_800_000_100); }
+catch (TenantLifecycleInvalid $e) { $expiredLegacyProviderRefused = true; }
+mciu_check(!mp_managed_customer_web_onboarding_plan_current($providerInvitePlan, 2, 72, 1_800_000_100, $pdo)
+    && $expiredLegacyProviderRefused,
+    'legacy independent MSP preview and apply recheck current provider admission');
+$pdo->exec("UPDATE suite_managed_providers SET lease_until='2999-01-01 00:00:00' WHERE tenant_id=2");
+$providerInvite = mp_managed_customer_web_onboarding_apply($pdo, 2, 72, $providerInvitePlan, $signer, 1_800_000_100);
+mciu_check($providerInvitePlan['owner_invite_email'] === 'msp.report@example.test'
+    && $providerInvitePlan['weekly_report_email'] === 'msp.report@example.test'
+    && $providerInvitePlan['identity_tenant_slug'] === 'm72-provider-invited-client'
+    && ($providerInvite['created'] ?? null) === true,
+    'independent MSP retains its report-contact invitation and namespace despite a forged separate owner input');
 tenant_unbind();
 // A60: an admitted portal-only birth freezes the ID5 wire, carrying its marker as the 13th key.
 mciu_check($providerPortal['admitted'] === true && $providerPortalEvent['schema_version'] === 5

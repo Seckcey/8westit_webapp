@@ -10,8 +10,33 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/managed_customer_operator.php';
 
-const MP_MANAGED_CUSTOMER_WEB_ONBOARDING_PLAN_VERSION = 1;
+// Older house owner reviews inferred the recipient from the report contact.
+// Version 1 is accepted only by the explicit compatibility check below.
+const MP_MANAGED_CUSTOMER_WEB_ONBOARDING_PLAN_VERSION = 2;
 const MP_MANAGED_CUSTOMER_WEB_ONBOARDING_PLAN_TTL_SECONDS = 600;
+
+/** Read-only exact-client link. Callers must require a local admin; ID authorizes its own session. */
+function mp_managed_customer_web_owner_status_url(PDO $pdo, int $tenantId, int $clientId): ?string
+{
+    try {
+        if ($clientId <= 0 || mp_managed_customer_active_tenant_slug($pdo, $tenantId) !== '8west') return null;
+        $bindingQuery = tenant_query($pdo,
+            "SELECT b.suite_customer_id FROM managed_customer_identity_bindings b
+             JOIN clients c ON c.tenant_id=b.tenant_id AND c.suite_customer_id=b.suite_customer_id
+             JOIN managed_customer_outbox d ON d.tenant_id=c.tenant_id AND d.suite_customer_id=c.suite_customer_id
+               AND d.source_version=c.suite_customer_version AND d.status='active'
+             JOIN managed_customer_identity_outbox i ON i.tenant_id=c.tenant_id AND i.suite_customer_id=c.suite_customer_id
+               AND i.source_version=c.suite_customer_version AND i.status='active'
+             WHERE b.tenant_id=? AND c.id=?",
+            [$tenantId, $clientId]
+        );
+        $bindingIds = $bindingQuery->fetchAll(PDO::FETCH_COLUMN);
+        if (count($bindingIds) === 1 && is_string($bindingIds[0]) && mp_managed_customer_uuidv4_valid($bindingIds[0])) {
+            return 'https://id.8westit.com/client-owner-invitation.php?customer_id=' . rawurlencode($bindingIds[0]);
+        }
+    } catch (Throwable) { /* A missing or unreadable binding cannot supply an exact-client link. */ }
+    return null;
+}
 
 /** @return array<string,mixed> */
 function mp_managed_customer_web_onboarding_plan(
@@ -40,8 +65,16 @@ function mp_managed_customer_web_onboarding_plan(
         throw new InvalidArgumentException('Check the business name, permanent ID slug, and admin email.');
     }
 
-    $ownerInviteEmail = $inviteOwner ? $weeklyReportEmail : null;
     $tenantSlug = mp_managed_customer_active_tenant_slug($pdo, $tenantId);
+    $ownerInviteEmail = null;
+    if ($inviteOwner) {
+        $ownerInviteEmail = $tenantSlug === '8west'
+            ? mp_managed_customer_identity_v2_email((string)($input['owner_invite_email'] ?? ''))
+            : $weeklyReportEmail;
+        if ($ownerInviteEmail === null) {
+            throw new InvalidArgumentException('Enter a valid first-owner email, or turn off the owner invitation choice.');
+        }
+    }
     if ($tenantSlug !== '8west') {
         require_once __DIR__ . '/suite_managed_provider.php';
         $provider = suite_managed_provider($pdo, $tenantSlug);
@@ -103,7 +136,7 @@ function mp_managed_customer_web_onboarding_apply(
     ?callable $confirmationSigner = null,
     ?int $now = null
 ): array {
-    mp_managed_customer_web_onboarding_assert_plan($plan, $tenantId, $actorUserId, $now);
+    mp_managed_customer_web_onboarding_assert_plan($plan, $tenantId, $actorUserId, $now, $pdo);
     $tenantSlug = mp_managed_customer_active_tenant_slug($pdo, $tenantId);
     $options = [
         'tenant' => $tenantSlug,
@@ -137,10 +170,11 @@ function mp_managed_customer_web_onboarding_plan_current(
     array $plan,
     int $tenantId,
     int $actorUserId,
-    ?int $now = null
+    ?int $now = null,
+    ?PDO $pdo = null
 ): bool {
     try {
-        mp_managed_customer_web_onboarding_assert_plan($plan, $tenantId, $actorUserId, $now);
+        mp_managed_customer_web_onboarding_assert_plan($plan, $tenantId, $actorUserId, $now, $pdo);
         return true;
     } catch (Throwable $e) {
         return false;
@@ -151,7 +185,8 @@ function mp_managed_customer_web_onboarding_assert_plan(
     array $plan,
     int $tenantId,
     int $actorUserId,
-    ?int $now = null
+    ?int $now = null,
+    ?PDO $pdo = null
 ): void {
     $keys = [
         'plan_version', 'tenant_id', 'actor_user_id', 'issued_at', 'expires_at',
@@ -159,7 +194,7 @@ function mp_managed_customer_web_onboarding_assert_plan(
         'owner_invite_email', 'confirmation',
     ];
     if (array_keys($plan) !== $keys
-        || ($plan['plan_version'] ?? null) !== MP_MANAGED_CUSTOMER_WEB_ONBOARDING_PLAN_VERSION
+        || !in_array($plan['plan_version'] ?? null, [1, MP_MANAGED_CUSTOMER_WEB_ONBOARDING_PLAN_VERSION], true)
         || ($plan['tenant_id'] ?? null) !== $tenantId
         || ($plan['actor_user_id'] ?? null) !== $actorUserId
         || !is_int($plan['issued_at'] ?? null)
@@ -184,10 +219,25 @@ function mp_managed_customer_web_onboarding_assert_plan(
             && mp_managed_customer_identity_v2_email($plan['weekly_report_email']) !== $plan['weekly_report_email'])
         || ($plan['owner_invite_email'] !== null
             && mp_managed_customer_identity_v2_email($plan['owner_invite_email']) !== $plan['owner_invite_email'])
-        || ($plan['owner_invite_email'] !== null
-            && !hash_equals($plan['weekly_report_email'], $plan['owner_invite_email']))
         || strlen($plan['confirmation']) < 32
         || strlen($plan['confirmation']) > 512) {
         throw new TenantLifecycleInvalid('managed customer browser onboarding plan is invalid or expired');
+    }
+    if ($plan['plan_version'] === 1) {
+        // Old ownerless intent is safe to preserve. Old invitation intent was
+        // inferred from the report address: retain that only for an independently
+        // admitted MSP, never for the house. Do not trust a browser-supplied slug.
+        if ($pdo === null) throw new TenantLifecycleInvalid('Please review the client details again.');
+        $tenantSlug = mp_managed_customer_active_tenant_slug($pdo, $tenantId);
+        if ($tenantSlug !== '8west') {
+            require_once __DIR__ . '/suite_managed_provider.php';
+            if (suite_managed_provider($pdo, $tenantSlug) === null) {
+                throw new TenantLifecycleInvalid('Client setup is waiting for workspace activation.');
+            }
+        }
+        if ($plan['owner_invite_email'] !== null
+            && ($tenantSlug === '8west' || $plan['owner_invite_email'] !== $plan['weekly_report_email'])) {
+            throw new TenantLifecycleInvalid('Please review the client details and explicitly select the first owner again.');
+        }
     }
 }
