@@ -16,38 +16,47 @@ release log: do not add dated release entries. Git history keeps every earlier v
 
 ## Current features
 
-### First-owner invitation entry in production
+### Client user management and shared launcher in production
 
-Production serves `c52036907661c4cc7164018f026275df5badbb5e`. House administrators
-can record an explicit first-owner address separately from the weekly report contact.
-The saved-client confirmation and client detail page link to ID's authorized invitation
-status/recovery route for the exact bound customer. Saving intent records the address.
-ID owns the separate authenticated request, sending and scope activation.
+Production serves `bc3f9af2017d5ad60c234bf5d8c7247cd0fa54c8`. On the
+bound-client detail page and saved-client confirmation, house administrators
+can use **Manage Users for This Client** to open the exact client's People
+page in 8 West ID. ID checks the signed-in account's access. House administrators
+can still record a first-owner address separately from the weekly report
+contact. ID owns the authenticated invitation request, sending and acceptance.
 
-The single stock publication changed only `lib/managed_customer_web_onboarding.php`,
-`public/client.php` and `public/clients.php`. All 497 deployed files matched the candidate.
-The retained source-only inverse contains exactly the three prior `7d24f0b7737a`
-files with their original ownership, permissions and ACLs. Its backup is
-`20261106T100925Z-7d24f0b7737a-to-c52036907661`. The inverse execution count was zero.
-Normal retention aged out the approved oldest source-only backup and preserved
-the distinct protected database capsule. The Milepost release scope was source-only.
+The app drawer serves shared UI package `v0.5.1`. Retired Logbook and Cloudline
+tiles are omitted, including for older tokens that still carry those product
+keys. The drawer uses the viewer's current product entitlements for the
+remaining apps.
 
-One supported scoped SNMP Stop and same-profile restart cancelled zero monitoring
-runs and zero one-time login tests across four tenants. Both saved devices then
-completed two healthy natural polling cycles, with the correct collector, targets,
-fresh samples and 300-second next-poll advances. The following actual scheduled
-rollup completed at **2026-11-06 10:22:01 UTC**. All seven original cron files and
-both timers were restored, natural scheduled services succeeded, and the original
-deployment lock was released. Polling and rollup acceptance used natural scheduled execution.
+One stock publication replaced eight runtime files. All 497 deployed files
+matched the candidate, and the four changed launcher assets matched at the
+origin and public endpoint. The source inverse
+`20261106T151306Z-c52036907661-to-bc3f9af2017d` contains all eight prior files
+with their original ownership, permissions and ACLs. Normal retention aged out
+the approved source-only backup and preserved the separate protected database
+capsule. Production configuration and database schema were unchanged.
 
-Stock public/origin health checks passed. Independent origin checks returned login
-HTTP 200 and same-site sign-in redirects for protected client pages. The verification
-covered serving health and the anonymous access guard. The signed-in production form
-and customer acceptance are unverified. Verification created zero real requests,
-recipients, invitations, or emails.
-[Milepost PR #802](https://github.com/Seckcey/8westit_webapp/pull/802) ·
+The scoped monitor pause cancelled zero runs and zero credential tests. Both
+monitors resumed and completed two healthy natural polls each. The first
+scheduled rollup after those polls completed at **2026-11-06 15:37:01 UTC**.
+The original cron files and timers were restored and the deployment lock was
+released.
+
+A signed-in Milepost house administrator verified the exact Ventures button and
+its selected-client link. The anonymous client route preserved that target
+through the same-site login redirect. The authorized technician's signed-in ID
+session showed the same client's empty roster, no verified primary owner, and
+member and invitation controls. Verification submitted no forms. The original
+invitation sender's People view and real invitation issuance and redemption
+remain unverified.
+
+[Milepost People PR #806](https://github.com/Seckcey/8westit_webapp/pull/806) ·
+[Milepost launcher PR #804](https://github.com/Seckcey/8westit_webapp/pull/804) ·
+[First-owner entry PR #802](https://github.com/Seckcey/8westit_webapp/pull/802) ·
 [Managed customer behavior](MANAGED_CUSTOMER_DIRECTORY.md) ·
-[Identity contract](MANAGED_CUSTOMER_IDENTITY_CONTRACT_V2.md)
+[Shared suite UI](SHARED_SUITE_UI.md)
 
 ### Technician employee invitations — live
 
