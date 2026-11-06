@@ -214,8 +214,6 @@ function render_agent_workspace(array $ctx): void
         <p class="muted small">An administrator is needed to run a command. Available checks and repairs are in <b>Tools</b>.</p>
       </section>
     <?php endif; ?>
-    <?php // Phase 5.2: Live Terminal card — present only when terminal.enabled (DEFAULT OFF) and admin.
-    if (!empty($C['terminal']) && is_callable($C['terminal'])) { $C['terminal'](); } ?>
     <?php $C['recent'](); ?>
   </div>
 
@@ -438,11 +436,8 @@ function render_agent_workspace(array $ctx): void
       .then(function (d) {
         if (d.ok && (d.jobs || []).length) {
           var j = d.jobs[0];
-          // Phase 5.2: when the Live Terminal card is present it OWNS powershell/cmd jobs — don't also
-          // auto-open the shared Quick-Actions output panel for the same job (avoids two watchers/displays).
-          var termOwns = document.getElementById('term-card') && (j.job_type === 'powershell' || j.job_type === 'cmd');
           // Page-load auto-resume: show the running job, but NEVER move the page under the operator.
-          if (j.running && !termOwns) watch(j.id, j.action_name || j.job_type, false);
+          if (j.running) watch(j.id, j.action_name || j.job_type, false);
         }
       })
       .catch(function () {});
