@@ -16,6 +16,21 @@ release log: do not add dated release entries. Git history keeps every earlier v
 
 ## Current features
 
+### Technician employee invitations — live
+
+An internal 8 West Technician with current MFA and an active Client Owner or
+Client Admin grant can create a private employee setup link for that exact
+managed business in 8 West ID. Milepost verifies the grant and customer
+lifecycle through its dedicated service. Production serves Milepost
+`f96450f42058c4aefe08e56cd80b42514fb908f3` and ID
+`e5b8dad31565f34a46cd22c4846bd31ce7e961c4`.
+The signed-in 8 West Ventures People check verified the invitation control
+and the live authority response. Real invitation issuance and redemption
+remain untested in production.
+[Milepost PR #799](https://github.com/Seckcey/8westit_webapp/pull/799) ·
+[ID PR #208](https://github.com/Seckcey/8_west_id/pull/208) ·
+[Verifier contract](contracts/EMPLOYEE_INVITATION_AUTHORITY_V1.md)
+
 ### Historical Westy ticket reset — applied; preserved history verified
 
 The administrator reset is applied. Safeharbor deleted the exact 2,929 approved tickets
