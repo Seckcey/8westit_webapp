@@ -51,7 +51,20 @@ header('Content-Type: application/json');
 if(($_GET['change']??'')==='old-plan')$_SESSION['mp_customer_onboarding_plan']['plan_version']=1;
 if(($_GET['change']??'')==='inactive')db()->exec("UPDATE managed_customer_identity_outbox SET status='inactive' WHERE suite_customer_id=".db()->quote((string)($_GET['id']??'')));
 if(($_GET['change']??'')==='suspend')db()->exec("UPDATE tenants SET status='suspended' WHERE id=1");
-echo json_encode(['clients'=>db()->query('SELECT * FROM clients ORDER BY id')->fetchAll(),'bindings'=>db()->query('SELECT * FROM managed_customer_identity_bindings')->fetchAll(),'events'=>db()->query('SELECT payload_json FROM managed_customer_identity_outbox')->fetchAll(),'plan'=>$_SESSION['mp_customer_onboarding_plan']??null]);
+// Deliberately corrupt only this disposable database to exercise unavailable links.
+if(($_GET['change']??'')==='binding-key') {
+    foreach(['clients','managed_customer_identity_bindings','managed_customer_outbox','managed_customer_identity_outbox'] as $table)
+        db()->exec("UPDATE $table SET suite_customer_id=".db()->quote((string)$_GET['value'])." WHERE suite_customer_id=".db()->quote((string)$_GET['id']));
+}
+if(($_GET['change']??'')==='ambiguous-binding') {
+    db()->exec('ALTER TABLE managed_customer_identity_bindings RENAME TO fixture_bindings');
+    db()->exec('CREATE VIEW managed_customer_identity_bindings AS SELECT * FROM fixture_bindings UNION ALL SELECT * FROM fixture_bindings WHERE suite_customer_id='.db()->quote((string)$_GET['id']));
+}
+if(($_GET['change']??'')==='restore-bindings') {
+    db()->exec('DROP VIEW managed_customer_identity_bindings');
+    db()->exec('ALTER TABLE fixture_bindings RENAME TO managed_customer_identity_bindings');
+}
+echo json_encode(['database_sha256'=>hash_file('sha256',__DIR__.'/../lib/fixture.sqlite'),'clients'=>db()->query('SELECT * FROM clients ORDER BY id')->fetchAll(),'bindings'=>db()->query('SELECT * FROM managed_customer_identity_bindings')->fetchAll(),'events'=>db()->query('SELECT payload_json FROM managed_customer_identity_outbox')->fetchAll(),'plan'=>$_SESSION['mp_customer_onboarding_plan']??null]);
 `;
 const runPhp=script=>new Promise((resolve,reject)=>{
   const p=spawn(process.env.MP_PHP_BINARY||'php',[script],{cwd:root}); let out='';
@@ -77,7 +90,14 @@ try {
   for(let i=0;i<50;i++){try{if((await fetch(base+'/clients.php')).ok)break;}catch{}if(i===49)throw Error(stderr);await new Promise(r=>setTimeout(r,100));}
   browser=await chromium.launch({headless:true});
   const getState=async context=>(await context.request.get(base+'/probe.php')).json();
-  const statusLink=page=>page.getByRole('link',{name:'Review owner invitation in 8 West ID'});
+  const statusLink=page=>page.getByRole('link',{name:'Manage Users for This Client'});
+  const checkEntry=async(context,page,url,customerId)=>{
+    const before=(await getState(context)).database_sha256;
+    const response=await page.goto(url);
+    assert.equal(await statusLink(page).getAttribute('href'),'https://id.8westit.com/client-people.php?provider=8west&customer_id='+customerId);
+    assert.ok((await response.text()).includes('href="https://id.8westit.com/client-people.php?provider=8west&amp;customer_id='+customerId+'"'),'href escapes query separator');
+    assert.equal((await getState(context)).database_sha256,before,'rendered entry GET writes no database state');
+  };
   for(const width of [1440,390]) {
     const context=await browser.newContext({viewport:{width,height:1000}});const page=await context.newPage();
     page.on('pageerror',e=>errors.push(e.message));
@@ -108,23 +128,33 @@ try {
     const state=await getState(context);const client=state.clients.find(c=>c.name==='House Client '+width);
     const binding=state.bindings.find(b=>b.suite_customer_id===client.suite_customer_id);
     assert.equal(binding.weekly_report_email,'reports@example.test');assert.equal(binding.owner_invite_email,'selected.owner@example.test');
-    assert.equal(await statusLink(page).getAttribute('href'),'https://id.8westit.com/client-owner-invitation.php?customer_id='+client.suite_customer_id);
+    assert.equal(await statusLink(page).getAttribute('href'),'https://id.8westit.com/client-people.php?provider=8west&customer_id='+client.suite_customer_id);
     assert.equal(await page.locator('a[href*="managed-clients.php"]').count(),0);
     assert.deepEqual(JSON.parse(state.events.find(e=>JSON.parse(e.payload_json).customer_id===client.suite_customer_id).payload_json).owner_invite_email,'selected.owner@example.test');
     // Edit details adds a fragment; a same-fragment navigation would not re-request
     // the PHP page after changing the synthetic identity headers.
     const savedLocation=new URL(page.url());savedLocation.hash='';const savedUrl=savedLocation.href;
     const detailUrl=base+'/client.php?id='+client.id;
+    await checkEntry(context,page,savedUrl,client.suite_customer_id);
     await page.goto(base+'/clients.php');await page.getByRole('link',{name:'House Client '+width,exact:true}).click();
     assert.equal(page.url(),detailUrl,'normal saved client link supports revisit');
-    assert.equal(await statusLink(page).getAttribute('href'),'https://id.8westit.com/client-owner-invitation.php?customer_id='+client.suite_customer_id);
-    await context.setExtraHTTPHeaders({'X-Fixture-Role':'tech'});await page.goto(savedUrl);assert.equal(await statusLink(page).count(),0);
-    await page.goto(detailUrl);assert.equal(await statusLink(page).count(),0);
+    assert.equal(await statusLink(page).getAttribute('href'),'https://id.8westit.com/client-people.php?provider=8west&customer_id='+client.suite_customer_id);
+    await checkEntry(context,page,detailUrl,client.suite_customer_id);
+    for(const role of ['tech','readonly']) {
+      await context.setExtraHTTPHeaders({'X-Fixture-Role':role});await page.goto(savedUrl);assert.equal(await statusLink(page).count(),0);
+      await page.goto(detailUrl);assert.equal(await statusLink(page).count(),0);
+    }
     await context.setExtraHTTPHeaders({'X-Fixture-Tenant':'2'});await page.goto(savedUrl);assert.equal(await statusLink(page).count(),0);assert.doesNotMatch(await page.locator('body').innerText(),new RegExp('House Client '+width));
     assert.equal((await page.goto(detailUrl)).status(),404);assert.equal(await statusLink(page).count(),0);
     await context.setExtraHTTPHeaders({});
     await page.goto(base+'/clients.php?created=900');assert.equal(await statusLink(page).count(),0,'unbound legacy has no link');
     await page.goto(base+'/client.php?id=900');assert.equal(await statusLink(page).count(),0);
+    for(const id of ['999999','0','-1','invalid','1%22%3E%3Cscript%3E','1&id=2']) {
+      const before=(await getState(context)).database_sha256;
+      await page.goto(base+'/clients.php?created='+id);assert.equal(await statusLink(page).count(),0,'missing or malformed saved client has no link');
+      assert.equal((await page.goto(base+'/client.php?id='+id)).status(),404);assert.equal(await statusLink(page).count(),0);
+      assert.equal((await getState(context)).database_sha256,before,'unavailable GET writes no database state');
+    }
     await context.request.get(base+'/probe.php?change=inactive&id='+client.suite_customer_id);
     await page.goto(savedUrl);assert.equal(await statusLink(page).count(),0,'inactive identity history has no link');
     await page.goto(detailUrl);assert.equal(await statusLink(page).count(),0);
@@ -139,8 +169,10 @@ try {
       await page.getByRole('heading',{name:'Review '+mode+' '+width}).waitFor();
       await page.getByRole('button',{name:'Add client',exact:true}).click();await page.getByRole('heading',{name:mode+' '+width+' is saved'}).waitFor();
       const ownerless=(await getState(context)).clients.find(c=>c.name===mode+' '+width);
+      await checkEntry(context,page,base+'/clients.php?created='+ownerless.id,ownerless.suite_customer_id);
+      await checkEntry(context,page,base+'/client.php?id='+ownerless.id,ownerless.suite_customer_id);
       await page.goto(base+'/client.php?id='+ownerless.id);
-      assert.equal(await statusLink(page).getAttribute('href'),'https://id.8westit.com/client-owner-invitation.php?customer_id='+ownerless.suite_customer_id,'bound ownerless client keeps ID recovery entry');
+      assert.equal(await statusLink(page).getAttribute('href'),'https://id.8westit.com/client-people.php?provider=8west&customer_id='+ownerless.suite_customer_id,'bound ownerless client keeps ID recovery entry');
     }
     await context.close();
   }
@@ -177,6 +209,24 @@ try {
   await page.getByRole('heading',{name:'Review Independent MSP'}).waitFor();
   await page.getByRole('button',{name:'Add client',exact:true}).click();await page.getByRole('heading',{name:'Independent MSP is saved'}).waitFor();
   assert.equal(await page.locator('a[href="https://id.8westit.com/managed-clients.php"]').count(),1);assert.equal(await statusLink(page).count(),0);
+  await context.setExtraHTTPHeaders({});
+  const bound=(await getState(context)).clients.find(c=>c.name==='portal 390');
+  const assertUnavailable=async()=>{
+    const before=(await getState(context)).database_sha256;
+    for(const url of ['/clients.php?created='+bound.id,'/client.php?id='+bound.id]) {
+      await page.goto(base+url);assert.equal(await statusLink(page).count(),0);
+    }
+    assert.equal((await getState(context)).database_sha256,before,'invalid binding GET writes no database state');
+  };
+  for(const invalid of ['AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA','11111111-1111-1111-8111-111111111111','invalid"&client=other']) {
+    await context.request.get(base+'/probe.php?'+new URLSearchParams({change:'binding-key',id:bound.suite_customer_id,value:invalid}));
+    await assertUnavailable();
+    await context.request.get(base+'/probe.php?'+new URLSearchParams({change:'binding-key',id:invalid,value:bound.suite_customer_id}));
+  }
+  await context.request.get(base+'/probe.php?'+new URLSearchParams({change:'ambiguous-binding',id:bound.suite_customer_id}));
+  await assertUnavailable();
+  await context.request.get(base+'/probe.php?change=restore-bindings');
+  await checkEntry(context,page,base+'/client.php?id='+bound.id,bound.suite_customer_id);
   await context.setExtraHTTPHeaders({});await context.request.get(base+'/probe.php?change=suspend');await page.goto(base+'/clients.php?created=902');assert.equal(await statusLink(page).count(),0);
   await context.close();assert.deepEqual(errors,[]);assert.doesNotMatch(stderr,/PHP (?:Warning|Fatal error)/);
   console.log('PASS first-owner browser: actual draft/edit/review/apply, house/MSP/null contacts, stale/forged authority and exact binding link at 1440px and 390px; screenshots '+shots);
