@@ -135,6 +135,8 @@ try {
       assert.equal(await page.locator('#customer-owner-email').isDisabled(),true);
       await page.getByRole('button',{name:'Review client'}).click();await page.getByRole('heading',{name:'Review '+mode+' '+width}).waitFor();
       const plan=(await getState(context)).plan;assert.equal(plan.owner_invite_email,null);assert.equal(plan.weekly_report_email,mode==='portal'?null:'reports@example.test');
+      await context.request.get(base+'/probe.php?change=old-plan');await page.goto(base+'/clients.php');
+      await page.getByRole('heading',{name:'Review '+mode+' '+width}).waitFor();
       await page.getByRole('button',{name:'Add client',exact:true}).click();await page.getByRole('heading',{name:mode+' '+width+' is saved'}).waitFor();
       const ownerless=(await getState(context)).clients.find(c=>c.name===mode+' '+width);
       await page.goto(base+'/client.php?id='+ownerless.id);
@@ -171,6 +173,8 @@ try {
   await page.locator('#customer-name').fill('Independent MSP');await page.locator('#customer-report-email').fill('MSP.Owner@Example.test');
   await page.getByRole('button',{name:'Review client'}).click();await page.getByRole('heading',{name:'Review Independent MSP'}).waitFor();
   const providerPlan=(await getState(context)).plan;assert.equal(providerPlan.owner_invite_email,'msp.owner@example.test');assert.equal(providerPlan.identity_tenant_slug,'m72-independent-msp');
+  await context.request.get(base+'/probe.php?change=old-plan');await page.goto(base+'/clients.php');
+  await page.getByRole('heading',{name:'Review Independent MSP'}).waitFor();
   await page.getByRole('button',{name:'Add client',exact:true}).click();await page.getByRole('heading',{name:'Independent MSP is saved'}).waitFor();
   assert.equal(await page.locator('a[href="https://id.8westit.com/managed-clients.php"]').count(),1);assert.equal(await statusLink(page).count(),0);
   await context.setExtraHTTPHeaders({});await context.request.get(base+'/probe.php?change=suspend');await page.goto(base+'/clients.php?created=902');assert.equal(await statusLink(page).count(),0);

@@ -123,7 +123,9 @@ if (!$isAdmin
     || !mp_managed_customer_web_onboarding_plan_current(
         $customerOnboardingPlan,
         tenant_require(),
-        $actorUserId
+        $actorUserId,
+        null,
+        db()
     )) {
     unset($_SESSION['mp_customer_onboarding_plan']);
     $customerOnboardingPlan = null;

@@ -139,8 +139,11 @@ by explicit entry. The report contact remains required for an invitation. Turnin
 records a null owner; portal-only records both contacts null. The independent MSP flow still uses its
 report contact when its invitation checkbox is selected, and retains its existing namespace and ID link.
 
-Browser plan version 2 expires all pre-change reviews (including version 1 reviews that inferred a house
-owner), requiring a fresh review rather than silently accepting an inferred immutable recipient. The
+Browser plan version 2 requires a fresh review for version 1 house plans with inferred owner intent.
+Still-valid version 1 report-only and portal-only plans remain usable, as do independent MSP invitations
+with the original owner-equals-report invariant. Both review display and apply recheck current active
+tenant/provider authority for that compatibility path; neither accepts an old house recipient as an
+explicit immutable choice. The
 actor/tenant binding, exact 600-second TTL, CSRF/admin route checks and HMAC-confirmed apply remain intact.
 No binding, event schema, sender, protected configuration or delivery admission is changed. Add client
 records owner intent and never sends mail itself; saved intent is not proof of ID delivery or acceptance.

@@ -10,8 +10,8 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/managed_customer_operator.php';
 
-// Older reviews inferred the house owner from its report contact. Require a fresh
-// review so that an inferred recipient cannot become explicit immutable owner intent.
+// Older house owner reviews inferred the recipient from the report contact.
+// Version 1 is accepted only by the explicit compatibility check below.
 const MP_MANAGED_CUSTOMER_WEB_ONBOARDING_PLAN_VERSION = 2;
 const MP_MANAGED_CUSTOMER_WEB_ONBOARDING_PLAN_TTL_SECONDS = 600;
 
@@ -136,7 +136,7 @@ function mp_managed_customer_web_onboarding_apply(
     ?callable $confirmationSigner = null,
     ?int $now = null
 ): array {
-    mp_managed_customer_web_onboarding_assert_plan($plan, $tenantId, $actorUserId, $now);
+    mp_managed_customer_web_onboarding_assert_plan($plan, $tenantId, $actorUserId, $now, $pdo);
     $tenantSlug = mp_managed_customer_active_tenant_slug($pdo, $tenantId);
     $options = [
         'tenant' => $tenantSlug,
@@ -170,10 +170,11 @@ function mp_managed_customer_web_onboarding_plan_current(
     array $plan,
     int $tenantId,
     int $actorUserId,
-    ?int $now = null
+    ?int $now = null,
+    ?PDO $pdo = null
 ): bool {
     try {
-        mp_managed_customer_web_onboarding_assert_plan($plan, $tenantId, $actorUserId, $now);
+        mp_managed_customer_web_onboarding_assert_plan($plan, $tenantId, $actorUserId, $now, $pdo);
         return true;
     } catch (Throwable $e) {
         return false;
@@ -184,7 +185,8 @@ function mp_managed_customer_web_onboarding_assert_plan(
     array $plan,
     int $tenantId,
     int $actorUserId,
-    ?int $now = null
+    ?int $now = null,
+    ?PDO $pdo = null
 ): void {
     $keys = [
         'plan_version', 'tenant_id', 'actor_user_id', 'issued_at', 'expires_at',
@@ -192,7 +194,7 @@ function mp_managed_customer_web_onboarding_assert_plan(
         'owner_invite_email', 'confirmation',
     ];
     if (array_keys($plan) !== $keys
-        || ($plan['plan_version'] ?? null) !== MP_MANAGED_CUSTOMER_WEB_ONBOARDING_PLAN_VERSION
+        || !in_array($plan['plan_version'] ?? null, [1, MP_MANAGED_CUSTOMER_WEB_ONBOARDING_PLAN_VERSION], true)
         || ($plan['tenant_id'] ?? null) !== $tenantId
         || ($plan['actor_user_id'] ?? null) !== $actorUserId
         || !is_int($plan['issued_at'] ?? null)
@@ -220,5 +222,22 @@ function mp_managed_customer_web_onboarding_assert_plan(
         || strlen($plan['confirmation']) < 32
         || strlen($plan['confirmation']) > 512) {
         throw new TenantLifecycleInvalid('managed customer browser onboarding plan is invalid or expired');
+    }
+    if ($plan['plan_version'] === 1) {
+        // Old ownerless intent is safe to preserve. Old invitation intent was
+        // inferred from the report address: retain that only for an independently
+        // admitted MSP, never for the house. Do not trust a browser-supplied slug.
+        if ($pdo === null) throw new TenantLifecycleInvalid('Please review the client details again.');
+        $tenantSlug = mp_managed_customer_active_tenant_slug($pdo, $tenantId);
+        if ($tenantSlug !== '8west') {
+            require_once __DIR__ . '/suite_managed_provider.php';
+            if (suite_managed_provider($pdo, $tenantSlug) === null) {
+                throw new TenantLifecycleInvalid('Client setup is waiting for workspace activation.');
+            }
+        }
+        if ($plan['owner_invite_email'] !== null
+            && ($tenantSlug === '8west' || $plan['owner_invite_email'] !== $plan['weekly_report_email'])) {
+            throw new TenantLifecycleInvalid('Please review the client details and explicitly select the first owner again.');
+        }
     }
 }

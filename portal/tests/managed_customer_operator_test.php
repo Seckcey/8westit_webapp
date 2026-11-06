@@ -418,7 +418,7 @@ foreach ([$legacyPlan, $wrongTenantPlan, $ownerOnlyTamper, $badTtl, $futurePlan]
     } catch (InvalidArgumentException | TenantLifecycleInvalid $e) { $planRefusals[] = true; }
 }
 operator_check($planRefusals === [true, true, true, true, true]
-    && !mp_managed_customer_web_onboarding_plan_current($legacyPlan, 1, 44, 1_800_000_100),
+    && !mp_managed_customer_web_onboarding_plan_current($legacyPlan, 1, 44, 1_800_000_100, $pdo),
     'old inferred reviews, foreign tenant, changed owner, altered TTL and future plans cannot apply');
 
 $tamperedWebPlan = $webPlan;
@@ -518,6 +518,18 @@ try {
 operator_check($noInvitePlan['owner_invite_email'] === null && $wrongActorRefused
     && (int)$pdo->query("SELECT COUNT(*) FROM clients WHERE name='No Invite Customer'")->fetchColumn() === 0,
     'browser plan keeps invitation opt-in explicit and cannot move between signed-in admins');
+$legacyReportPlan = $noInvitePlan;
+$legacyReportPlan['plan_version'] = 1;
+operator_check(mp_managed_customer_web_onboarding_plan_current($legacyReportPlan, 1, 44, 1_800_000_100, $pdo)
+    && !mp_managed_customer_web_onboarding_plan_current($legacyReportPlan, 1, 45, 1_800_000_100, $pdo)
+    && !mp_managed_customer_web_onboarding_plan_current($legacyReportPlan, 2, 44, 1_800_000_100, $pdo)
+    && !mp_managed_customer_web_onboarding_plan_current($legacyReportPlan, 1, 44, 1_800_000_601, $pdo),
+    'legacy report-only review retains exact actor tenant and expiry checks');
+$legacyReportCreated = mp_managed_customer_web_onboarding_apply($pdo, 1, 44, $legacyReportPlan, $identitySigner, 1_800_000_100);
+operator_check(($legacyReportCreated['created'] ?? false) === true
+    && $pdo->query('SELECT owner_invite_email FROM managed_customer_identity_bindings WHERE suite_customer_id='
+        . $pdo->quote($legacyReportCreated['customer_id']))->fetchColumn() === null,
+    'legacy house report-only apply preserves its signed null owner intent');
 tenant_unbind();
 
 $adoptPlan = mp_managed_customer_operator_run(
