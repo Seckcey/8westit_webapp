@@ -353,9 +353,9 @@ function suite_revocation_signature_from_headers(array $headers): ?string
 }
 
 /** @return array{fetched_at:int,body:string,signature:string}|null */
-function suite_revocation_read_cache_envelope(string $path): ?array
+function suite_revocation_read_cache_envelope(string $path, bool $nonBlocking = false): ?array
 {
-    $encoded = \EightWest\Id\Security\PrivateFileCache::read($path, (SUITE_REVOCATION_MAX_BODY_BYTES * 2) + 8192);
+    $encoded = \EightWest\Id\Security\PrivateFileCache::read($path, (SUITE_REVOCATION_MAX_BODY_BYTES * 2) + 8192, $nonBlocking);
     if (!is_string($encoded)) return null;
     try {
         $cached = json_decode($encoded, true, 8, JSON_THROW_ON_ERROR);
@@ -382,9 +382,9 @@ function suite_revocation_read_cache_envelope(string $path): ?array
  * @return array{fetched_at:int,body:string,signature:string,
  *   verified:array{status:'ok',snapshot:array}}|null
  */
-function suite_revocation_read_cache(string $path, string $secret, int $now): ?array
+function suite_revocation_read_cache(string $path, string $secret, int $now, bool $nonBlocking = false): ?array
 {
-    $cached = suite_revocation_read_cache_envelope($path);
+    $cached = suite_revocation_read_cache_envelope($path, $nonBlocking);
     if ($cached === null
         || $cached['fetched_at'] > $now + SUITE_REVOCATION_CLOCK_SKEW_SECONDS) {
         return null;

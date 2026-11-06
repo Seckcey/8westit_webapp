@@ -5,6 +5,9 @@ require_once __DIR__ . '/settings_access.php';
 
 const MP_RECIPIENT_CONTRACT = 'msp-alert-recipients-v1';
 
+class MpMspRecipientAuthorityException extends RuntimeException {}
+class MpMspRecipientStaleException extends RuntimeException {}
+
 function mp_msp_recipient_list(string $input): array
 {
     if (strlen($input) > 8192) throw new InvalidArgumentException('Use at most 40 email addresses.');
@@ -36,6 +39,22 @@ function mp_msp_recipient_state(PDO $pdo, int $tenantId, bool $lock = false): ar
 
 function mp_msp_recipient_save(PDO $pdo, int $actorId, string $expected, string $input): void
 {
+    mp_msp_recipient_save_transaction($pdo, $actorId, $expected, $input);
+}
+
+/** Same save transaction; an internal caller may recheck its bound actor after all lock waits. */
+function mp_msp_recipient_save_state(
+    PDO $pdo, int $actorId, string $expected, string $input, ?callable $authorizeLocked = null
+): array
+{
+    return mp_msp_recipient_save_transaction($pdo, $actorId, $expected, $input, $authorizeLocked, true);
+}
+
+/** Internal shared write; local void callers retain their original read/write sequence. */
+function mp_msp_recipient_save_transaction(
+    PDO $pdo, int $actorId, string $expected, string $input, ?callable $authorizeLocked = null, bool $captureState = false
+): ?array
+{
     $emails = mp_msp_recipient_list($input);
     $tenantId = tenant_require();
     if ($pdo->inTransaction()) throw new RuntimeException('Recipient settings own their transaction.');
@@ -43,15 +62,20 @@ function mp_msp_recipient_save(PDO $pdo, int $actorId, string $expected, string 
     $pdo->beginTransaction();
     try {
         // Same active tenant lock order as other tenant writes; recheck the actor at save time.
-        $q = $pdo->prepare('SELECT status FROM tenants WHERE id=?' . ($mysql ? ' FOR UPDATE' : ''));
+        $tenantColumns = $authorizeLocked === null ? 'id,status' : 'id,slug,status';
+        $q = $pdo->prepare('SELECT ' . $tenantColumns . ' FROM tenants WHERE id=?' . ($mysql ? ' FOR UPDATE' : ''));
         $q->execute([$tenantId]);
-        if ($q->fetchColumn() !== 'active') throw new RuntimeException('This MSP is unavailable.');
-        $q = tenant_prepare($pdo, "SELECT id FROM users WHERE tenant_id=? AND id=? AND role='admin' AND is_active=1"
+        $tenant = $q->fetch(PDO::FETCH_ASSOC);
+        if (!$tenant || $tenant['status'] !== 'active') throw new MpMspRecipientAuthorityException('This MSP is unavailable.');
+        $actorColumns = $authorizeLocked === null ? 'id' : 'id,tenant_id,suite_subject,role,is_active';
+        $q = tenant_prepare($pdo, 'SELECT ' . $actorColumns . " FROM users WHERE tenant_id=? AND id=? AND role='admin' AND is_active=1"
             . ($mysql ? ' FOR UPDATE' : ''), $tenantId);
         $q->execute([$tenantId, $actorId]);
-        if ($actorId < 1 || (int)$q->fetchColumn() !== $actorId) throw new RuntimeException('A current MSP administrator is required.');
+        $actor = $q->fetch(PDO::FETCH_ASSOC);
+        if ($actorId < 1 || !$actor || (int)$actor['id'] !== $actorId) throw new MpMspRecipientAuthorityException('A current MSP administrator is required.');
         $state = mp_msp_recipient_state($pdo, $tenantId, true);
-        if (!hash_equals($state['version'], $expected)) throw new RuntimeException('Recipients changed. Reload before saving.');
+        if ($authorizeLocked !== null) $authorizeLocked($tenant, $actor);
+        if (!hash_equals($state['version'], $expected)) throw new MpMspRecipientStaleException('Recipients changed. Reload before saving.');
         // Legacy house arrays remain ignored. Only this explicit save writes the opt-in envelope.
         $value = json_encode($tenantId === MP_SINGLE_TENANT_ID
             ? ['contract' => MP_RECIPIENT_CONTRACT, 'email_to' => $emails] : $emails, JSON_THROW_ON_ERROR);
@@ -60,7 +84,9 @@ function mp_msp_recipient_save(PDO $pdo, int $actorId, string $expected, string 
         $q->execute([$tenantId, $value]);
         mp_audit_write($pdo, $tenantId, $actorId, null, 'msp_alert_recipients_changed',
             json_encode(['count' => count($emails)], JSON_THROW_ON_ERROR), null, true);
+        $saved = $captureState ? mp_msp_recipient_state($pdo, $tenantId, true) : null;
         $pdo->commit();
+        return $saved;
     } catch (Throwable $error) {
         if ($pdo->inTransaction()) $pdo->rollBack();
         throw $error;

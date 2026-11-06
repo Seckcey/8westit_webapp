@@ -31,6 +31,14 @@ try {
     pc_check('private directory accepted', Cache::directory($path) !== null);
     pc_check('first write', Cache::write($path, 'first', 100));
     pc_check('read exact bytes', Cache::read($path, 100) === 'first');
+    pc_check('opt-in nonblocking read retains bytes', Cache::read($path, 100, true) === 'first');
+    $held = fopen($path, 'rb');
+    if (!is_resource($held) || !flock($held, LOCK_EX | LOCK_NB)) throw new RuntimeException('Fixture lock failed');
+    $started = microtime(true);
+    pc_check('contended nonblocking read refuses', Cache::read($path, 100, true) === null);
+    pc_check('contended read does not wait', microtime(true) - $started < 1);
+    flock($held, LOCK_UN); fclose($held);
+    pc_check('default read unchanged after release', Cache::read($path, 100) === 'first');
     pc_check('atomic replacement', Cache::write($path, 'second', 100) && Cache::read($path, 100) === 'second');
     clearstatcache(true, $path);
     pc_check('cache mode is 0600', (fileperms($path) & 07777) === 0600);
