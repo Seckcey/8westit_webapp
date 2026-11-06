@@ -62,13 +62,16 @@ sync changes no product grants, identity policy, login/denied/restore/revocation
 or onboarding behavior. Top-right placement and the account-menu contract below
 are preserved. Source vendoring is not evidence of production publication.
 
-An admitted ID session's account-menu My settings points to ID `/settings.php`;
+An admitted ID session's account-menu Settings points to ID `/settings.php`;
 local recovery keeps `account.php`, labeled My Milepost preferences.
 Host-rendered Personal, Workspaces and Platform groups use the package's optional
 group/label/hint hooks. Only an exact current destination gets `aria-current="page"`.
 The package provides bordered 44px menu items and keyboard focus; no navigation
 permissions or identity discovery are added. Existing account/Westy links remain usable.
 Milepost's current staff role renders its guarded Technician Workspace/MSP Admin
-links; only the house admin receives Platform Operations. A validated optional
-settings context can display the fixed ID Client Admin destination; it grants no
-resource authority. See [settings access](settings-access.md) for storage and roles.
+links; only the house admin receives Platform Operations. ID's Settings hub owns
+Client Admin discovery through its Organization and Clients and company sections;
+there is no separate host Client Admin shortcut. Local settings entries remain
+until equivalent authorized discovery is available. The host does not use ID
+panel hints to grant Milepost authority. See [settings access](settings-access.md)
+for storage, roles, remaining panels and ID-first release requirements.

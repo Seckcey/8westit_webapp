@@ -230,9 +230,36 @@ mciu_check($applied['exit_code'] === 0 && $applied['payload']['upgraded'] === tr
 
 $changesBeforeLink = $pdo->query('SELECT total_changes()')->fetchColumn();
 $upgradedLink = tenant_scope(1, static fn(): ?string => mp_managed_customer_web_owner_status_url($pdo, 1, $clientId));
-mciu_check($upgradedLink === 'https://id.8westit.com/client-people.php?provider=8west&customer_id=' . $customerId
+mciu_check($upgradedLink === 'https://id.8westit.com/settings.php?section=people&provider=8west&customer_id=' . $customerId
     && $pdo->query('SELECT total_changes()')->fetchColumn() === $changesBeforeLink,
     'previously upgraded v1 customer with exact binding and current history gets a read-only People link');
+
+// Bad/missing cross-app bindings must never become a guessed Settings target.
+foreach (['not-a-uuid', strtoupper($customerId), $customerId . "\n"] as $invalidId) {
+    $pdo->exec('SAVEPOINT settings_link_fixture');
+    foreach (['clients','managed_customer_identity_bindings','managed_customer_outbox','managed_customer_identity_outbox'] as $table) {
+        $pdo->exec("UPDATE $table SET suite_customer_id=" . $pdo->quote($invalidId)
+            . ' WHERE suite_customer_id=' . $pdo->quote($customerId));
+    }
+    $before = $pdo->query('SELECT total_changes()')->fetchColumn();
+    mciu_check(tenant_scope(1, static fn(): ?string => mp_managed_customer_web_owner_status_url($pdo, 1, $clientId)) === null
+        && $pdo->query('SELECT total_changes()')->fetchColumn() === $before,
+        'Malformed or noncanonical binding has no Settings link and is never repaired by a read');
+    $pdo->exec('ROLLBACK TO settings_link_fixture');
+    $pdo->exec('RELEASE settings_link_fixture');
+}
+foreach (['managed_customer_outbox','managed_customer_identity_outbox','managed_customer_identity_bindings'] as $table) {
+    $pdo->exec('SAVEPOINT settings_link_fixture');
+    $pdo->exec("DELETE FROM $table WHERE suite_customer_id=" . $pdo->quote($customerId));
+    mciu_check(tenant_scope(1, static fn(): ?string => mp_managed_customer_web_owner_status_url($pdo, 1, $clientId)) === null,
+        'Missing ' . $table . ' cannot produce a Settings link');
+    $pdo->exec('ROLLBACK TO settings_link_fixture');
+    $pdo->exec('RELEASE settings_link_fixture');
+}
+mciu_check(tenant_scope(1, static fn(): ?string => mp_managed_customer_web_owner_status_url($pdo, 1, 0)) === null
+    && tenant_scope(1, static fn(): ?string => mp_managed_customer_web_owner_status_url($pdo, 1, PHP_INT_MAX)) === null
+    && tenant_scope(2, static fn(): ?string => mp_managed_customer_web_owner_status_url($pdo, 2, $clientId)) === null,
+    'Invalid, unknown and foreign client selection cannot fall back to another Settings target');
 
 $pdo->exec("UPDATE managed_customer_identity_outbox SET delivered_at='2026-08-29 02:00:00',http_status=200
     WHERE suite_customer_id=" . $pdo->quote($customerId) . ' AND source_version=1');

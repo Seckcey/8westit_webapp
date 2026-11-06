@@ -1,7 +1,7 @@
 # Milepost settings and access
 
-The shared account menu has one personal settings entry: **My settings** in an ID
-session goes to ID's `settings.php`; **My Milepost preferences** in a local session
+The shared account menu has one suite **Settings** entry in an ID
+session, going to ID's `settings.php`; **My Milepost preferences** in a local session
 goes to Milepost `account.php`. The sidebar always names the local page
 **My Milepost preferences**. The existing
 Milepost page retains personal Westy preferences and local recovery controls,
@@ -25,6 +25,80 @@ permissions are unchanged. Email transport diagnostics use the house boundary
 before loading global transport data or sending a test.
 
 ## Settings presentation
+
+The ID hub owns personal settings, People, native Organization/report contact,
+and delegated Clients and company. Its Organization and Clients and company
+sections replace the separate account-menu **Client Admin in 8 West ID** shortcut.
+Milepost's normal support navigation stays in place. This is a staged entry-point
+consolidation: MSP Admin, Platform Operations and My Milepost preferences remain
+available until their app-owned controls have equivalent authorized discovery.
+The ID hub does not yet render all Milepost settings.
+
+On the house client's detail and client-management pages, **Manage Users for This
+Client** opens `https://id.8westit.com/settings.php?section=people&provider=8west&customer_id=<uuid>`.
+The existing Milepost admin, current tenant, unique identity binding and active
+current-version outbox checks are unchanged. Only canonical lowercase v4 UUIDs
+are emitted. Missing, malformed, ambiguous or foreign bindings produce no link;
+the page never guesses a customer or repairs identity data while rendering.
+ID resolves the exact provider/customer using the original signed-in actor's
+current grant to its opaque checked client reference. A URL supplies no authority.
+
+### Cross-app integration and release order
+
+The ID hub must be available first, including the checked selected-client GET
+resolver and equivalent native Organization/report-contact and delegated Clients
+and company discovery. Verify those routes at the exact ID candidate before
+integrating this Milepost navigation change. Publish Milepost only after ID's
+normal runtime and signed-in acceptance gates pass. Source tests do not establish
+that live state. The earlier People/launcher candidate `bc3f9af2` remains a separate
+release; this change does not amend it or its acceptance requirements. If ID must
+roll back the hub, restore compatible Milepost navigation first through the
+normal release procedure. Existing ID compatibility routes and all guarded
+Milepost endpoints remain available.
+
+### Remaining Milepost panels: contract draft, not implemented
+
+| Existing destination | Authority retained by Milepost | Remaining form/read surface |
+|---|---|---|
+| `account.php` | Current admitted user; password only for admitted house-local session | Personal Westy preference; local password recovery stays local |
+| `msp_settings.php` | Active own-MSP admin | Operational alert recipients, rendered-version save and audit |
+| `users.php` | Own-MSP admin | Local operator lifecycle and Westy preference controls; distinct from ID client People |
+| `branding.php` | Own-MSP admin and current provider | Multipart logo upload/reset, revision and shared branding delivery |
+| `policies.php` | Own-MSP admin | Groups, policy documents and assignments |
+| `westy_settings.php` | Own-MSP admin | Capability save; separate queue Resume under existing lock/revision |
+| `audit_trail.php` | Own-MSP admin | Scoped read-only filters and CSV export |
+| `customer_monitoring.php?id=…` | Own-MSP admin and scoped existing client | Client monitoring configuration and version checks |
+| `network_integrations.php?id=…` | Own-MSP admin and scoped existing client | Credentials, profiles, monitoring and distinct test/operation actions |
+| `tenants.php` | Existing house tenant 1 admin | Tenant registry and lifecycle |
+| `email_test.php` | Existing house tenant 1 admin | Transport diagnostics; test Send is a separate operation |
+
+These destinations retain their existing local discovery: personal/sidebar,
+MSP Admin/sidebar cards and client-specific navigation. Audit Trail stays in the
+sidebar. Per-client pages require their actual local selection; a numeric client
+ID must not be copied across applications. Operational alerts, updates and
+automation remain in normal support navigation.
+
+A future reviewed contract would let Milepost return fixed authorized panel keys,
+then structured state, to an ID renderer. Milepost must independently resolve the
+original principal to an existing active local operator and tenant, preserving
+signature, MFA, entitlement and revocation checks. ID roles and presentation hints
+cannot grant Milepost access. Do not provision, bind by email, invent a session,
+or reuse the customer-name-only company service as generic settings authority.
+The draft transport uses a fixed HTTPS origin, strict private JSON requests,
+bounded nonce and expected actor, with no CORS or HTML proxy; no endpoint or token
+forwarding for these panels is introduced here.
+
+Discovery/read should precede writes. The proposed first ordinary form is alert
+recipients using the existing `mp_msp_recipient_state/save` service, active locked
+admin checks, rendered version and tenant audit. Each later mutation needs its
+own reviewed actor/target, retry/receipt and transaction/lock contract. Client
+panels need exact provider plus immutable customer binding; legacy unbound
+clients keep their local route. Password recovery, local staff lifecycle, tenant
+lifecycle and diagnostic sends remain on their original routes during the first
+transition. No broad action dispatcher is proposed. For that later integration,
+sequence Milepost provider first, ID consumer second, and duplicate removal last
+after signed-in role parity. This draft grants no implementation or release
+authority for those additional surfaces.
 
 MSP Admin groups Team and company, Monitoring and integrations, and eligible
 Platform Operations destinations in labeled navigation cards. These remain real
@@ -76,8 +150,10 @@ previous application build to roll back code; no data reversal is required.
 
 ## Identity and compatibility
 
-Optional signed `8west:settings_context` v1 is display guidance only. Unknown or
-missing context preserves the existing local authorization. The original subject,
+ID's optional signed `8west:settings_context` v1 remains display guidance only.
+Milepost no longer consumes its panel hints after retiring the Client Admin
+shortcut; the unused local validator and its tests were removed. ID's outward
+claim is unchanged, and unknown or missing context preserves local authorization. The original subject,
 home tenant and raw role are never rewritten. Client contexts do not create
 Milepost operator accounts. ID's primary-owner provenance, rather than a CSA
 `client_owner` label, governs admin appointments/removals and subscription closure.

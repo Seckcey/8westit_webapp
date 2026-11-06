@@ -32,7 +32,7 @@ function mp_managed_customer_web_owner_status_url(PDO $pdo, int $tenantId, int $
         );
         $bindingIds = $bindingQuery->fetchAll(PDO::FETCH_COLUMN);
         if (count($bindingIds) === 1 && is_string($bindingIds[0]) && mp_managed_customer_uuidv4_valid($bindingIds[0])) {
-            return 'https://id.8westit.com/client-people.php?provider=8west&customer_id=' . rawurlencode($bindingIds[0]);
+            return 'https://id.8westit.com/settings.php?section=people&provider=8west&customer_id=' . rawurlencode($bindingIds[0]);
         }
     } catch (Throwable) { /* A missing or unreadable binding cannot supply an exact-client link. */ }
     return null;

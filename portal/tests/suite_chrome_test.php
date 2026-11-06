@@ -107,16 +107,42 @@ t('C3: the 8 West ID picture is rendered from id.8westit.com',
     str_contains($htmlSuite, '<img class="w365-avatar" src="https://id.8westit.com/uploads/avatars/u1-0123456789abcdef0123456789abcdef.png"'));
 t('C4: the button names the person for assistive tech', str_contains($htmlSuite, 'aria-label="Account menu for Frankie Gonzalez"'));
 t('C5: both session types have one personal settings entry',
-    substr_count($htmlSuite, 'href="https://id.8westit.com/settings.php">My settings<') === 1
+    substr_count($htmlSuite, 'href="https://id.8westit.com/settings.php">Settings<') === 1
     && substr_count($htmlLocal, 'href="account.php">My Milepost preferences<') === 1
     && !str_contains($htmlSuite, '>Suite settings<'));
 t('C6: a local login shows the Milepost account name and initials',
     str_contains($htmlLocal, '<strong>Local Person</strong>') && str_contains($htmlLocal, '<span class="w365-avatar" aria-hidden="true">LP</span>'));
-t('C7: Sign out and My settings are in the menu', str_contains($htmlSuite, 'href="logout.php">Sign out<') && str_contains($htmlSuite, 'href="https://id.8westit.com/settings.php">My settings<'));
+t('C7: Sign out and Settings are in the menu', str_contains($htmlSuite, 'href="logout.php">Sign out<') && str_contains($htmlSuite, 'href="https://id.8westit.com/settings.php">Settings<'));
 t('C8: technicians have support workspace without MSP administration',
     str_contains($htmlLocal, '>Technician Workspace<') && !str_contains($htmlLocal, '>MSP Admin<'));
 t('C9: administrators have both distinct workspaces',
     str_contains($htmlSuite, '>Technician Workspace<') && str_contains($htmlSuite, '>MSP Admin<'));
+
+// ID owns hub discovery. Its panel hints cannot create a local operator role.
+foreach ([1, 2] as $tenantId) {
+    foreach (['admin', 'tech', 'viewer'] as $role) {
+        $user = ['username'=>'synthetic', 'role'=>$role, 'tenant_id'=>$tenantId];
+        $session = $suite + ['suite_settings_context'=>['panels'=>['client_admin','platform_operations']]];
+        $html = render_cluster($session, $user);
+        t("C10[$tenantId/$role]: exactly one ID Settings entry, no competing Client Admin route",
+            substr_count($html, 'href="https://id.8westit.com/settings.php"') === 1
+            && !str_contains($html, 'admin.php?panel=client_admin'));
+        t("C11[$tenantId/$role]: local administration uses the actual Milepost role and house",
+            str_contains($html, 'href="msp_settings.php"') === ($role === 'admin')
+            && str_contains($html, 'href="tenants.php"') === ($role === 'admin' && $tenantId === 1)
+            && str_contains($html, 'href="work_queue.php"') === in_array($role, ['admin','tech'], true));
+        $localHtml = render_cluster([], $user);
+        t("C12[$tenantId/$role]: local login retains personal recovery and permitted local workspaces",
+            str_contains($localHtml, 'href="account.php">My Milepost preferences<')
+            && !str_contains($localHtml, 'href="https://id.8westit.com/settings.php"')
+            && str_contains($localHtml, 'href="msp_settings.php"') === ($role === 'admin')
+            && str_contains($localHtml, 'href="tenants.php"') === ($role === 'admin' && $tenantId === 1));
+    }
+}
+$_SERVER['SCRIPT_NAME'] = '/account.php';
+t('C13: local recovery keeps the exact current-page marker',
+    str_contains(render_cluster([], $local), 'href="account.php" aria-current="page"'));
+unset($_SERVER['SCRIPT_NAME']);
 
 /* ── D. The picture never comes from anywhere but 8 West ID or this origin. ───────────────────── */
 $evil = $suite; $evil['suite_avatar'] = 'https://evil.example/x.png';
