@@ -152,9 +152,10 @@ foreach (["UPDATE users SET role='tech' WHERE id=11","UPDATE users SET suite_sub
 }
 $feedBad=$feedPayload;$feedBad['authorizations'][0]['session_version']='1.3';$writeFeed($feedBad);
 mps_check('new published revocation rechecked inside transaction',mps_refused(fn()=>mp_suite_settings_run($pdo,$bound,$save),'not_permitted',403));$writeFeed();
-foreach ([-301,61,-1] as $delta) {
-    $bad=$feedPayload;$bad['generated_at']=gmdate('Y-m-d\TH:i:s\Z',$bound['generated_at']+$delta);$writeFeed($bad);
-    mps_check('freshness/future/monotonicity after admission',mps_refused(fn()=>mp_suite_settings_run($pdo,$bound,$save),'authorization_unavailable',503));
+// Wall-clock progress must not turn a future fixture into an allowed +60s snapshot.
+foreach (['stale'=>time()-301,'future'=>time()+120,'older'=>$bound['generated_at']-1] as $case=>$generatedAt) {
+    $bad=$feedPayload;$bad['generated_at']=gmdate('Y-m-d\TH:i:s\Z',$generatedAt);$writeFeed($bad);
+    mps_check('freshness/future/monotonicity after admission: '.$case,mps_refused(fn()=>mp_suite_settings_run($pdo,$bound,$save),'authorization_unavailable',503));
 }$writeFeed();
 $cache=$root.'/cache/feed.json';$held=fopen($cache,'rb');if(!flock($held,LOCK_EX|LOCK_NB))throw new RuntimeException('fixture lock');
 $started=microtime(true);$before=$snapshot();
