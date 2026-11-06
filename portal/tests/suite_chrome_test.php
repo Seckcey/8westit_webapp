@@ -65,7 +65,7 @@ function render_cluster(array $session, array $user, bool $allowRemoteAvatar = t
 
 $local = ['full_name' => 'Local Person', 'username' => 'lperson', 'role' => 'tech'];
 $suite = [
-    'suite_products' => ['milepost', 'safeharbor', 'coastmark', 'logbook'],
+    'suite_products' => ['milepost', 'central', 'safeharbor', 'coastmark', 'coastline_control_panel', 'logbook', 'missioncontrol'],
     'suite_subject' => 't1u1',
     'suite_name' => 'Frankie Gonzalez',
     'suite_email' => 'frank@8westventures.com',
@@ -84,8 +84,11 @@ foreach (['suite' => $htmlSuite, 'none' => $htmlNone, 'local' => $htmlLocal] as 
 
 /* ── B. The drawer: entitlement-driven, current app excluded, honest states, same-origin marks. ─── */
 t('B1: a suite session lists the OTHER licensed apps (Milepost itself excluded)',
-    substr_count($htmlSuite, 'class="w365-tile"') === 3
-    && str_contains($htmlSuite, '>Safeharbor<') && str_contains($htmlSuite, '>Logbook<') && !str_contains($htmlSuite, '>Milepost<'));
+    substr_count($htmlSuite, 'class="w365-tile"') === 4
+    && str_contains($htmlSuite, '>Central<') && str_contains($htmlSuite, '>Safeharbor<')
+    && str_contains($htmlSuite, '>Coastmark<') && str_contains($htmlSuite, '>Control Panel<')
+    && !str_contains($htmlSuite, '>Logbook<') && !str_contains($htmlSuite, '>Cloudline<')
+    && !str_contains($htmlSuite, '>Milepost<'));
 t('B2: every tile mark is a same-origin file under assets/w365/marks/',
     preg_match_all('/<img[^>]*src="([^"]+)"/', $htmlSuite, $m) > 0
     && count(array_filter($m[1], static fn (string $src): bool => !str_starts_with($src, 'assets/w365/marks/') && !str_starts_with($src, 'https://id.8westit.com/'))) === 0);

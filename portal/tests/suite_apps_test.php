@@ -55,7 +55,7 @@ $none = suite_apps_drawer(true, [], $REG);
 t('C3: a suite session entitled to nothing is "none", not a fabricated list',
     $none['state'] === 'none' && $none['apps'] === []);
 
-$apps = suite_apps_drawer(true, ['milepost', 'missioncontrol'], $REG);
+$apps = suite_apps_drawer(true, ['milepost', 'central'], $REG);
 t('C4: entitled products are listed', $apps['state'] === 'apps' && count($apps['apps']) === 2);
 t('C5: each app carries key/name/url/desc',
     ($apps['apps'][0]['key'] ?? '') === 'milepost'
@@ -80,7 +80,17 @@ $vendoredFile = dirname(__DIR__) . '/public/assets/w365/w365-products.json';
 $vendored = json_decode((string)file_get_contents($vendoredFile), true);
 $vendoredKeys = array_map(static fn (array $p): string => (string)$p['key'], (array)($vendored['products'] ?? []));
 t('E1: the registry is exactly the vendored package registry', array_keys($REG) === $vendoredKeys && $vendoredKeys !== []);
-t('E2: logbook is present (the hand-copied registry this replaced had lost it)', isset($REG['logbook']));
+t('E2: retired Logbook and Cloudline tiles are absent, including stale entitlements',
+    !isset($REG['logbook']) && !isset($REG['missioncontrol'])
+    && suite_apps_drawer(true, ['logbook', 'missioncontrol'], $REG)['state'] === 'none');
+t('E2a: the five active durable launch keys retain their canonical destinations',
+    array_map(static fn (array $entry): string => $entry['url'], $REG) === [
+        'central' => 'https://central.8westit.com/login.php',
+        'milepost' => 'https://support.8westit.com',
+        'safeharbor' => 'https://safeharbor.8westit.com',
+        'coastmark' => 'https://coastmark.8westit.com/auth/suite',
+        'coastline_control_panel' => 'https://cp.8westit.com',
+    ]);
 $marksOk = true;
 foreach ($REG as $key => $entry) {
     $mark = (string)($entry['mark'] ?? '');

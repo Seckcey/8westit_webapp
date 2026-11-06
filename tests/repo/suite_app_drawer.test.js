@@ -124,16 +124,16 @@ test('the waffle is always available to a signed-in user, and is wired up', () =
  */
 
 // Every consumer serves the actual reviewed release, including future Windows checkouts.
-test('w365 v0.5.0 is the exact published manifest and all ten payloads', () => {
+test('w365 v0.5.1 is the exact published manifest and all ten payloads', () => {
   const crypto = require('node:crypto');
   const base = path.join(REPO_ROOT, 'portal/public/assets/w365');
   const hash = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
   const bytes = fs.readFileSync(path.join(base, 'w365-manifest.json'));
   const publishedManifest =
-    '0f1af949fe0b9cce01014bb8ac63b05af6936c858710a222c875cb8e36f61f0f';
+    '6e53239e4b4973a7adc0385724b8f3ccc02c88adf3eaa2772907bce129dd74cf';
   assert.equal(hash(bytes), publishedManifest);
   const manifest = JSON.parse(bytes);
-  assert.equal(manifest.version, '0.5.0');
+  assert.equal(manifest.version, '0.5.1');
   assert.equal(Object.keys(manifest.files).length, 10);
   for (const [name, info] of Object.entries(manifest.files)) assert.equal(hash(fs.readFileSync(path.join(base, name))), info.sha256, name);
   const walk = root => fs.readdirSync(root, {withFileTypes:true}).flatMap(e => e.isDirectory() ? walk(path.join(root,e.name)) : [path.relative(base,path.join(root,e.name)).replace(/\\/g,'/')]);
