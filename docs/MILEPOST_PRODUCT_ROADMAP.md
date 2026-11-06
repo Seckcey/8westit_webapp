@@ -16,6 +16,39 @@ release log: do not add dated release entries. Git history keeps every earlier v
 
 ## Current features
 
+### First-owner invitation entry in production
+
+Production serves `c52036907661c4cc7164018f026275df5badbb5e`. House administrators
+can record an explicit first-owner address separately from the weekly report contact.
+The saved-client confirmation and client detail page link to ID's authorized invitation
+status/recovery route for the exact bound customer. Saving intent records the address.
+ID owns the separate authenticated request, sending and scope activation.
+
+The single stock publication changed only `lib/managed_customer_web_onboarding.php`,
+`public/client.php` and `public/clients.php`. All 497 deployed files matched the candidate.
+The retained source-only inverse contains exactly the three prior `7d24f0b7737a`
+files with their original ownership, permissions and ACLs. Its backup is
+`20261106T100925Z-7d24f0b7737a-to-c52036907661`. The inverse execution count was zero.
+Normal retention aged out the approved oldest source-only backup and preserved
+the distinct protected database capsule. The Milepost release scope was source-only.
+
+One supported scoped SNMP Stop and same-profile restart cancelled zero monitoring
+runs and zero one-time login tests across four tenants. Both saved devices then
+completed two healthy natural polling cycles, with the correct collector, targets,
+fresh samples and 300-second next-poll advances. The following actual scheduled
+rollup completed at **2026-11-06 10:22:01 UTC**. All seven original cron files and
+both timers were restored, natural scheduled services succeeded, and the original
+deployment lock was released. Polling and rollup acceptance used natural scheduled execution.
+
+Stock public/origin health checks passed. Independent origin checks returned login
+HTTP 200 and same-site sign-in redirects for protected client pages. The verification
+covered serving health and the anonymous access guard. The signed-in production form
+and customer acceptance are unverified. Verification created zero real requests,
+recipients, invitations, or emails.
+[Milepost PR #802](https://github.com/Seckcey/8westit_webapp/pull/802) ·
+[Managed customer behavior](MANAGED_CUSTOMER_DIRECTORY.md) ·
+[Identity contract](MANAGED_CUSTOMER_IDENTITY_CONTRACT_V2.md)
+
 ### Technician employee invitations — live
 
 An internal 8 West Technician with current MFA and an active Client Owner or
@@ -38,7 +71,8 @@ device. It offers PowerShell, Command Prompt, and Restart. Recent commands
 retain their results and history. The separate interactive PowerShell terminal
 and documented compatibility endpoints keep their existing routes.
 
-Production serves Console commit `7d24f0b7737a7c531f9710c2634a6a535d20bbb1`.
+The Console change shipped in `7d24f0b7737a7c531f9710c2634a6a535d20bbb1`
+and remains included in the current production revision above.
 A signed-in administrator verified the single form, its three choices, and
 populated Recent commands on a Windows device without submitting a command.
 [Milepost PR #801](https://github.com/Seckcey/8westit_webapp/pull/801)
