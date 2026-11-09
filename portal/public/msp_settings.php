@@ -48,10 +48,9 @@ layout_header('MSP Admin', $user);
   <a class="btn-ghost" href="branding.php">Suite company branding</a>
   <a class="btn-ghost" href="clients.php">Clients and shared operational details</a>
 </nav><p class="muted small">Customer people and personal settings do not create Milepost operator accounts.</p></section>
-<section class="card settings-section"><h2>Monitoring and integrations</h2><p>Configure monitoring and tools for your MSP, or choose a client for its monitoring settings.</p>
+<section class="card settings-section"><h2>Monitoring and integrations</h2><p>Configure monitoring and tools for your MSP. For client monitoring settings, select a client through Clients and shared operational details under Team and company.</p>
 <nav class="settings-links" aria-label="Monitoring and integrations">
   <a class="btn-ghost" href="alerts.php">Monitoring rules and maintenance</a>
-  <a class="btn-ghost" href="clients.php">Choose a client for monitoring</a>
   <a class="btn-ghost" href="policies.php">Policies</a>
   <a class="btn-ghost" href="patches.php">Updates</a>
   <a class="btn-ghost" href="automation.php">Automation</a>

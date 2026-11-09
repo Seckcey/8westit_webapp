@@ -10,7 +10,7 @@
  *      no-leak proofs) and is hermetic;
  *   2. workspace_enabled() is DEFAULT-ON with the kill-switch retained and honored (explicit enabled=false
  *      forces the classic layout), injectable for tests; the classic fallback path survives in agent.php;
- *   3. mp_workspace_summary() is PURE and its renderer links only to agent.php?id=&tab= (allowlisted tabs);
+ *   3. mp_workspace_summary() is PURE and its live attention rows link to agent.php?id=&tab=;
  *   4. the Workspace tab allowlist and the timeline endpoint's auth (session + internal roles, 404 for
  *      missing/archived) are unchanged;
  *   5. the Work Queue page's refresh is inert (timed location.reload only — still NO fetch/XHR/socket, no
@@ -143,14 +143,16 @@ test('mp_workspace_summary() is pure and leak-free by construction', () => {
   assert.match(fn, /found/, 'the quiet state must say "found" (never a health verdict)');
 });
 
-test('the summary renderer emits only agent.php tab links and is wired into the workspace shell', () => {
-  const fn = phpFunction(WS, 'mp_render_workspace_summary');
-  assert.match(fn, /href="agent\.php\?id=<\?= \$agentId \?>&amp;tab=<\?= e\(\(string\)\$c\['tab'\]\) \?>"/,
-    'chip links must go only to agent.php?id=&tab=');
-  assert.doesNotMatch(fn, /<form|<script|onclick/i, 'the strip must be inert markup');
-  assert.match(WS, /foreach \(\(\$ctx\['summary'\] \?\? \[\]\) as \$item\)/,
+test('the live attention renderer escapes tab links supplied by the workspace summary', () => {
+  const shell = phpFunction(WS, 'render_agent_workspace');
+  const fn = phpFunction(readN('portal/lib/endpoint_view.php'), 'mp_endpoint_attention');
+  assert.match(fn, /href="<\?= e\(\$target\) \?>"/,
+    'attention links must escape their target');
+  assert.doesNotMatch(fn, /<form|<script|onclick/i, 'attention markup must not submit or execute actions');
+  assert.match(shell, /foreach \(\(\$ctx\['summary'\] \?\? \[\]\) as \$item\)/,
     'attention rows must consume only the page-supplied summary');
-  assert.match(WS, /mp_endpoint_attention\(/, 'the overview must show actionable attention rows');
+  assert.match(shell, /mp_endpoint_attention\([^;]*'agent\.php\?id='\.\$id\.'&tab='\.\$item\['tab'\]\)/,
+    'the live attention rows must target this device and the summary-selected tab');
 });
 
 /* ── 4. Timeline endpoint auth unchanged. ──────────────────────────────────────────────────────────── */

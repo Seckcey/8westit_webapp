@@ -26,8 +26,8 @@ require_once __DIR__ . '/activity_events.php';
 require_once __DIR__ . '/endpoint_view.php';
 
 /**
- * PURE: build the device "work summary" chips shown above the Workspace tabs — what needs attention on
- * THIS device, each chip deep-linking to the tab that handles it. No database, network, filesystem, or
+ * PURE: build the device summary consumed by Overview's Needs attention section — what needs attention
+ * on THIS device, each item deep-linking to the tab that handles it. No database, network, filesystem, or
  * logging I/O; every input is injected (the page gathers via its existing reads), so the tests exercise
  * the same code path. Output is whitelisted — label/severity/tab/count only; no alert message bodies, job
  * payload/output, RustDesk fields, tokens, or IPs can leave through it.
@@ -98,25 +98,6 @@ function mp_workspace_summary(bool $online, array $openAlerts, ?array $patch, bo
         $chips[] = ['key' => 'quiet', 'label' => 'No open alerts or failed jobs found', 'severity' => 'info', 'tab' => null, 'count' => null];
     }
     return $chips;
-}
-
-/** Render the work-summary chips (server-rendered, above the tabs; links reuse the ?tab= allowlist). */
-function mp_render_workspace_summary(int $agentId, array $chips): void
-{
-    $cls = ['critical' => 'tag tag-sev-critical', 'warning' => 'tag tag-sev-warning',
-            'info' => 'tag tag-sev-info', 'ok' => 'tag tag-st-resolved'];
-    ?><div class="stat-pills ws-summary" aria-label="Open work on this device"><?php
-    foreach ($chips as $c) {
-        $klass = $cls[$c['severity']] ?? 'tag';
-        $label = (string)$c['label'];
-        if (!empty($c['tab'])) {
-            ?><a class="<?= e($klass) ?>" href="agent.php?id=<?= $agentId ?>&amp;tab=<?= e((string)$c['tab']) ?>"><?= e($label) ?></a><?php
-        } else {
-            ?><span class="<?= e($klass) ?>"><?= e($label) ?></span><?php
-        }
-        echo ' ';
-    }
-    ?></div><?php
 }
 
 function render_agent_workspace(array $ctx): void

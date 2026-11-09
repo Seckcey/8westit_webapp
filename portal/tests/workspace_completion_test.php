@@ -195,6 +195,12 @@ foreach ([true, false] as $admin) {
     t("D: $role Overview retains the Activity deep link", str_contains($overview, 'href="agent.php?id=1&amp;tab=timeline" data-ep-tab="timeline">View all activity</a>'));
     t("D: $role failed-job attention still reaches Commands", str_contains($overview, '2 failed jobs recently') && str_contains($overview, 'tab=console') && str_contains($overview, 'View results'));
     t("D: $role retains alert and update attention", str_contains($overview, 'View alerts') && str_contains($overview, 'Review updates'));
+    $attention = explode('</div></section>', explode('<div class="ep-attention">', $overview)[1])[0];
+    preg_match_all('/href="([^"]+)"/', $attention, $attentionLinks);
+    t("D: $role attention has only the three expected device tab links", $attentionLinks[1] === [
+        'agent.php?id=1&amp;tab=timeline', 'agent.php?id=1&amp;tab=software', 'agent.php?id=1&amp;tab=console',
+    ]);
+    t("D: $role attention has no form or script", !preg_match('/<form|<script|onclick/i', $attention));
     t("D: $role command history remains rendered once", substr_count($html, 'Retained command history') === 1);
     t("D: $role Activity feed remains mounted", str_contains($html, 'data-timeline="1"'));
 }
