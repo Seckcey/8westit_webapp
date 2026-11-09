@@ -176,6 +176,29 @@ t('C: alert deep-links to the Timeline tab', strpos($hrefByKind['alert'], 'agent
 t('C: failed job deep-links to the Console tab', strpos($hrefByKind['job'], '&tab=console') !== false);
 t('C: updates deep-link to the Software tab (regression)', strpos($hrefByKind['patch'], '&tab=software') !== false);
 
+/* ── D. Overview keeps navigation and attention without duplicating command history. ───────────── */
+$noop = static function (): void {};
+$ctx = array_fill_keys(['pagehead','flash','live','perf','patch','winget','system','quickactions',
+    'runcmd','runscript','inventory','archive'], $noop);
+$ctx += ['id' => 1, 'toolsOn' => false, 'csrf' => 'synthetic', 'activeTab' => 'overview',
+    'heartbeat' => 60, 'windowsSurface' => true, 'summary' => $chips,
+    // A stale caller passing the old projection must not resurrect the duplicate table.
+    'recentJobs' => [['job_type' => 'powershell', 'status' => 'error']],
+    'recent' => static function (): void { echo '<p>Retained command history</p>'; }];
+foreach ([true, false] as $admin) {
+    ob_start();
+    render_agent_workspace($ctx + ['isAdmin' => $admin]);
+    $html = ob_get_clean();
+    $overview = explode('id="ws-panel-performance"', explode('id="ws-panel-overview"', $html)[1])[0];
+    $role = $admin ? 'admin' : 'tech';
+    t("D: $role Overview has no duplicate job table", !str_contains($overview, '<table') && !str_contains($overview, 'Recent activity'));
+    t("D: $role Overview retains the Activity deep link", str_contains($overview, 'href="agent.php?id=1&amp;tab=timeline" data-ep-tab="timeline">View all activity</a>'));
+    t("D: $role failed-job attention still reaches Commands", str_contains($overview, '2 failed jobs recently') && str_contains($overview, 'tab=console') && str_contains($overview, 'View results'));
+    t("D: $role retains alert and update attention", str_contains($overview, 'View alerts') && str_contains($overview, 'Review updates'));
+    t("D: $role command history remains rendered once", substr_count($html, 'Retained command history') === 1);
+    t("D: $role Activity feed remains mounted", str_contains($html, 'data-timeline="1"'));
+}
+
 echo "\n";
 if ($FAIL > 0) { echo "PHASE 5.1 WORKSPACE COMPLETION TESTS FAILED: $FAIL of " . ($PASS + $FAIL) . " failed.\n"; exit(1); }
 echo "PHASE 5.1 WORKSPACE COMPLETION TESTS PASSED: all $PASS checks passed.\n";
