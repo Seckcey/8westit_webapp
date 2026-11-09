@@ -16,9 +16,9 @@ release log: do not add dated release entries. Git history keeps every earlier v
 
 ## Current features
 
-### Shared Settings and client People in production
+### Shared Settings, device navigation, and client People in production
 
-Production serves `49f1fee9ca85f090a1fd367bfeb761f5d1e45a85`. The account
+Production serves `a8132d70ae95d4e37937e9027b032a0271e77a36`. The account
 menu links suite sessions to **Settings** in 8 West ID. House administrators can
 use **Manage Users for This Client** on the bound-client detail page and saved
 client confirmation to open that client's People section in the ID hub. The
@@ -32,8 +32,8 @@ ordinary member controls. Ventures had no listed users or verified primary
 owner at the check. Actual owner transfer, populated-row changes, and
 invitation issuance and redemption remain separate from this verification.
 
-A signed-in Milepost house administrator saw the exact Ventures button
-and ID Settings destination. The local account menu showed **My Milepost
+During the preceding Settings release, a signed-in Milepost house administrator
+saw the exact Ventures button and ID Settings destination. The local account menu showed **My Milepost
 preferences**. A separate existing suite technician session showed
 **Settings** linking to ID and kept the client management button scoped to
 administrators. Both checks left accounts and forms untouched.
@@ -42,20 +42,29 @@ Milepost's local preferences and recovery, MSP Admin, and Platform Operations
 still serve their Milepost-owned controls. The shared launcher serves `v0.5.1`,
 with the current entitlement checks and retired tiles removed from the registry.
 
-The single Milepost stock publication replaced three library files. All 497
-serving files matched the candidate. The verified source inverse is
-`20261106T165220Z-bc3f9af2017d-to-49f1fee9ca85`. It retains the three prior
-files with their original ownership and permissions. Normal rotation removed
-the approved source-only archive and retained the protected database capsule.
-ID independently preserved its exact November 1 database-bearing backup before
-normal rotation and verified the protected copy again afterward.
+Home’s **Your clients** section and the **MSP Admin** page each offer one
+client-directory link. **My Milepost preferences** offers one page-content link
+for suite security and preferences, with a separate Milepost password form for
+house-local recovery. On Windows devices, Overview links to Activity and
+Commands displays the recent job history and output.
 
-One scoped monitor pause stopped the two approved profiles for 23 seconds
-and cancelled zero runs or credential tests. Both monitors resumed and
-completed two healthy natural polls each. The following scheduled rollup
-completed at **2026-11-06 17:07:02 UTC**. The original cron files and timers
-were restored, and the original deployment locks were free after verification.
+The runtime update replaced six existing files. All 497 deployed files matched
+the candidate, and the verified rollback archive
+`20261109T225007Z-49f1fee9ca85-to-a8132d70ae95` preserves the six preimages
+with their ownership, modes, timestamps, and access-control lists. Normal
+rotation removed the reviewed source-only archive. Production verification
+covered deployed file hashes, the public sign-in page, and signed-out redirects.
+The navigation checks used synthetic role sessions.
 
+The two approved SNMP monitors resumed 37 seconds after the scoped Stop
+began, with zero canceled runs or credential tests. Each monitor completed
+two healthy scheduled polls. The following scheduled rollup completed at
+**2026-11-09 23:07:02 UTC**. The deployment restored the original cron files
+and timers.
+
+[Milepost PR #811](https://github.com/Seckcey/8westit_webapp/pull/811) ·
+[Milepost PR #812](https://github.com/Seckcey/8westit_webapp/pull/812) ·
+[Milepost PR #813](https://github.com/Seckcey/8westit_webapp/pull/813) ·
 [Milepost Settings PR #807](https://github.com/Seckcey/8westit_webapp/pull/807) ·
 [ID Settings PR #222](https://github.com/Seckcey/8_west_id/pull/222) ·
 [Settings and access](settings-access.md) ·
