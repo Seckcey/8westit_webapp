@@ -178,11 +178,7 @@ function render_agent_workspace(array $ctx): void
     <?php foreach (($ctx['summary'] ?? []) as $item) if ($item['key']==='quiet'): ?><p class="ep-quiet"><?= mp_endpoint_icon('check') ?><?= e($item['label']) ?></p><?php endif; ?>
     </div></section>
     <?php $C['live'](); ?>
-    <?php if ($windowsSurface): ?><section class="ep-section"><div class="ep-section-head"><h2>Recent activity</h2><a href="agent.php?id=<?= $id ?>&amp;tab=timeline" data-ep-tab="timeline">View all activity</a></div>
-      <div class="ep-table-scroll"><table class="ep-table"><thead><tr><th scope="col">Action</th><th scope="col">Result</th><th scope="col">Requested</th></tr></thead><tbody>
-      <?php foreach (($ctx['recentJobs']??[]) as $job): $state=mp_endpoint_status($job); ?><tr><td><a href="agent.php?id=<?= $id ?>&amp;tab=console" data-ep-tab="console"><?= e(mp_job_type_label((string)($job['job_type']??''))) ?></a></td><td><span class="ep-status ep-status-<?= e($state[1]) ?>"><?= e($state[0]) ?></span></td><td><?= mp_endpoint_time($job['created_at']??null) ?></td></tr><?php endforeach; ?>
-      <?php if (empty($ctx['recentJobs'])): ?><tr><td colspan="3" class="ep-muted">No checks or actions have been requested for this device yet.</td></tr><?php endif; ?>
-      </tbody></table></div></section>
+    <?php if ($windowsSurface): ?><p><a href="agent.php?id=<?= $id ?>&amp;tab=timeline" data-ep-tab="timeline">View all activity</a></p>
     <?php else: $C['system'](); $C['inventory'](); $C['archive'](); endif; ?>
   </div>
 

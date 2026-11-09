@@ -1565,7 +1565,7 @@ if (workspace_enabled()) {
             $isWindows ? array_map('mp_event_from_job', $jobRows) : []
         ),
         'windowsSurface' => $isWindows,
-        'recentJobs' => array_slice($jobRows, 0, 3), 'agentVersion' => (string)$agent['agent_version'],
+        'agentVersion' => (string)$agent['agent_version'],
         'pagehead' => $render_pagehead, 'flash' => $render_flash, 'live' => $render_live,
         'perf' => $render_perf, 'patch' => $render_patch, 'winget' => $render_winget,
         'system' => $render_system, 'quickactions' => $render_quickactions, 'runcmd' => $render_runcmd,
