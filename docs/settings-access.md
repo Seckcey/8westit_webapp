@@ -34,6 +34,12 @@ consolidation: MSP Admin, Platform Operations and My Milepost preferences remain
 available until their app-owned controls have equivalent authorized discovery.
 The ID hub does not yet render all Milepost settings.
 
+My Milepost preferences offers one page-content link to the ID Settings hub for
+suite profile, security and preferences. Suite sessions keep their identity-provider
+password-recovery and ID passkey/MFA guidance beside that link. House-local recovery
+keeps its separate Milepost password form and the same suite-preferences link.
+Personal Westy controls and the shared account menu remain available.
+
 On the house client's detail and client-management pages, **Manage Users for This
 Client** opens `https://id.8westit.com/settings.php?section=people&provider=8west&customer_id=<uuid>`.
 The existing Milepost admin, current tenant, unique identity binding and active

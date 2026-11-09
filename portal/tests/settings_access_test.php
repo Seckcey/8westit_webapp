@@ -68,6 +68,21 @@ $run=static function(string $page,array $user,array $session,array $post=[],stri
 };
 $password=['csrf'=>'synthetic-csrf','current'=>'old-password-123','new'=>'new-password-123','confirm'=>'new-password-123'];
 foreach ([1,2] as $tenant) {
+    foreach (['admin','tech','viewer'] as $role) {
+        foreach ([['auth_origin'=>'local'],['auth_origin'=>'sso'],['suite_subject'=>'t1u1']] as $session) {
+            $actor=['tenant_id'=>$tenant,'role'=>$role];
+            $localRecovery=mp_settings_local_password($actor,$session);
+            $r=$run('account.php',$actor,$session,[],'GET');
+            access_check($r['status']===200 && $r['password_writes']===0 && $r['westy_writes']===[], 'Opening preferences remains read-only for every admitted role/session');
+            access_check(substr_count($r['html'],'href="https://id.8westit.com/settings.php"')===1, 'One page-content entry to suite settings for local and suite sessions');
+            access_check(str_contains($r['html'],'name="current"')===$localRecovery, 'Only house-local recovery renders its existing password form');
+            access_check(str_contains($r['html'],'Manage supported passkeys, MFA and recovery in 8 West ID.')===!$localRecovery, 'Suite sessions retain sign-in recovery guidance');
+            access_check(str_contains($r['html'],'Theme, density, contrast, motion, regional formats, notifications, avatar, default app, and Westy detail'), 'All sessions retain suite-preferences guidance');
+            access_check(str_contains($r['html'],'name="section" value="westy_permission"') && str_contains($r['html'],'id="westy"'), 'Personal Westy form and direct fragment remain available');
+        }
+    }
+}
+foreach ([1,2] as $tenant) {
     $r=$run('account.php',['tenant_id'=>$tenant,'role'=>'admin'],['auth_origin'=>'sso'],$password);
     access_check($r['status']===403 && $r['password_writes']===0,'Direct issuer password POST refused');
     access_check(!str_contains($r['html'],'name="current"') && str_contains($r['html'],'identity provider'),'Issuer security guidance and no misleading form');
