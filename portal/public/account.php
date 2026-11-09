@@ -67,9 +67,9 @@ layout_header('My Milepost preferences', $user);
 <?php if ($err): ?><div class="alert" role="alert"><?= e($err) ?></div><?php endif; ?>
 
 <div class="settings-layout">
+<?php if ($localPassword): ?>
 <section class="card settings-section">
   <h2>Sign-in security</h2>
-  <?php if ($localPassword): ?>
   <p>This is a local Milepost recovery session. This password belongs to Milepost and does not change your 8 West ID or identity-provider password.</p>
   <dl class="kv">
     <dt>Signed in as</dt><dd><?= e($user['username']) ?> (<?= e(mp_settings_role_label((string)$user['role'])) ?>)</dd>
@@ -82,11 +82,8 @@ layout_header('My Milepost preferences', $user);
     <label>Confirm new password<input type="password" name="confirm" required></label>
     <div class="settings-actions"><button class="btn-primary" type="submit">Update password</button><button class="btn-ghost" type="reset">Cancel changes</button></div>
   </form>
-  <?php else: ?>
-  <p>Your sign-in is managed by 8 West ID. For a Microsoft or other federated account, reset its password with that identity provider. Manage supported passkeys, MFA and recovery in 8 West ID.</p>
-  <a class="btn-primary" href="https://id.8westit.com/settings.php">Open account security in 8 West ID</a>
-  <?php endif; ?>
 </section>
+<?php endif; ?>
 
 <?php
 // Phase 6.3 §3: Westy permission level. Display reflects the user's CURRENT level — the users row
@@ -120,7 +117,10 @@ $westyLevels = [
 </section>
 
 <section class="card settings-section">
-  <h2>Suite profile and preferences</h2>
+  <h2>Suite profile, security and preferences</h2>
+  <?php if (!$localPassword): ?>
+  <p>Your sign-in is managed by 8 West ID. For a Microsoft or other federated account, reset its password with that identity provider. Manage supported passkeys, MFA and recovery in 8 West ID.</p>
+  <?php endif; ?>
   <p class="muted small">Theme, density, contrast, motion, regional formats, notifications, avatar, default app, and Westy detail are managed once in 8 West ID.</p>
   <a class="btn-primary" href="https://id.8westit.com/settings.php">Open My settings in 8 West ID</a>
 </section>
