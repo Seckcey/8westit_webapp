@@ -88,7 +88,7 @@ still serve their Milepost-owned controls. The shared launcher serves `v0.5.1`,
 with the current entitlement checks and retired tiles removed from the registry.
 
 Home’s **Your clients** section and the **MSP Admin** page each offer one
-client-directory link. **My Milepost preferences** offers one page-content link
+client-directory link. **My preferences** offers one page-content link
 for suite security and preferences, with a separate Milepost password form for
 house-local recovery. On Windows devices, Overview links to Activity and
 Commands displays the recent job history and output. These shipped in the

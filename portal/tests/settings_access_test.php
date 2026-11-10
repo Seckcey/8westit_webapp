@@ -94,7 +94,7 @@ access_check($r['status']===403 && $r['password_writes']===0,'Forged CSRF cannot
 $r=$run('account.php',['tenant_id'=>2,'role'=>'tech'],['auth_origin'=>'sso'],['csrf'=>'synthetic-csrf','section'=>'westy_permission','level'=>'ask']);
 access_check($r['westy_writes']===['ask'] && $r['password_writes']===0,'Personal Ask survives issuer account ownership');
 access_check(str_contains($r['html'],'role="status"') && str_contains($r['html'],'type="reset"'),'Successful save is announced and edits can be cancelled');
-access_check(str_contains($r['html'],'My Milepost preferences') && str_contains($r['html'],'https://id.8westit.com/settings.php'),'Local and suite settings have distinct destinations');
+access_check(str_contains($r['html'],'My preferences') && str_contains($r['html'],'https://id.8westit.com/settings.php'),'Local and suite settings have distinct destinations');
 foreach (['auto','yolo'] as $level) {
     $r=$run('account.php',['tenant_id'=>2,'role'=>'tech'],['auth_origin'=>'sso'],['csrf'=>'synthetic-csrf','section'=>'westy_permission','level'=>$level]);
     access_check($r['westy_writes']===[$level],'Automatic choices retain their exact existing saved value');

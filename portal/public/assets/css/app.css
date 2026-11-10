@@ -113,8 +113,8 @@ h1,h2,h3,h4{font-family:var(--font-display)}
 .topnav a{display:inline-flex;align-items:center;gap:10px;color:var(--rail-ink);transition:color .15s ease,background .15s ease}
 .topnav a:hover{color:#fff;text-decoration:none}
 .nav-ico{width:18px;height:18px;flex:0 0 auto;opacity:.9}
-/* a rail label is one line, always: a long one ("My Milepost preferences", bolder when it is the current
-   page) is cut with an ellipsis on a wide font before it is allowed to make its row two lines tall */
+/* a rail label is one line, always: one too long for the rail is cut with an ellipsis (and gets its
+   full name as a tooltip, app.js) before it is allowed to make its row two lines tall */
 .nav-txt{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 /* The 8 West IT 365 app drawer and the account menu are the vendored shared package (assets/w365). */
 
@@ -1050,6 +1050,11 @@ html[data-motion="reduce"] *,html[data-motion="reduce"] *::before,html[data-moti
    they take the column the first line made and wrap inside it, so the table needs only what its names,
    boxes and buttons need */
 .users-quiet{width:0;min-width:100%;overflow-wrap:anywhere}
+/* the row of actions is the widest thing in the table: cells and row buttons are a little tighter
+   here, so Disable / Reset password / Delete stay on one line on every row, also in a wide font */
+.users-grid th,.users-grid td{padding-left:12px;padding-right:12px}
+.users-grid .users-actions{gap:4px}
+.users-grid .users-actions .btn-sm{padding-left:8px;padding-right:8px}
 /* two classes on purpose: the phone rule ".inline-form label{min-width:100%}" would otherwise win and, inside
    a table cell, squeeze the box down to a few letters */
 .inline-form .users-email{flex:1 1 240px;min-width:240px;margin:0}

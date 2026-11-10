@@ -102,7 +102,7 @@ test('buttons in a row of actions and table headers do not break inside a word',
   assert.match(head, /word-break:normal/);
 });
 
-test('My Milepost preferences has one filled button', () => {
+test('My preferences has one filled button', () => {
   const page = read('portal/public/account.php');
   assert.strictEqual(filledButtons(page), 1);
   assert.match(page, /<button class="btn-ghost" type="submit">Update password<\/button>/);
@@ -330,4 +330,31 @@ test('the gallery measures button lines, and the listed screens are checked at t
   assert.ok(check.buttonProblems({ shots: [phone] }, ['tenants.php']).some((p) => p.includes('no reading at 1280 wide')));
   // a screen a technician is refused, or one that failed to render, is not counted as checked
   assert.ok(check.buttonProblems({ shots: [shot({ tech_refused: true })] }, ['tenants.php'])[0].includes('no screenshot'));
+});
+
+// ── Release fixes from the desktop sweep ─────────────────────────────────────────────────────────
+
+test('the personal page is "My preferences" on the rail, in search, in the menu and as its heading', () => {
+  assert.ok(RENDER.includes("mp_nav_link('account.php', 'person', 'My preferences', $mpActive, 'nav-settings')"), 'rail');
+  assert.ok(RENDER.includes("['label' => 'My preferences', 'href' => 'account.php', 'keys' => 'settings account password profile milepost']"), 'search, still found by "milepost"');
+  const page = read('portal/public/account.php');
+  assert.ok(page.includes("layout_header('My preferences', $user);"), 'tab title');
+  assert.ok(page.includes('<div class="page-head"><h1>My preferences</h1></div>'), 'heading');
+  for (const file of ['portal/lib/render.php', 'portal/public/account.php', 'portal/public/msp_settings.php', 'portal/public/westy_diag.php', 'portal/public/westy_settings.php']) {
+    assert.ok(!read(file).includes('My Milepost preferences'), `${file} no longer uses the old, longer name`);
+  }
+});
+
+test('Team: no email broken under a name, and the row of actions has room for all three buttons', () => {
+  const users = read('portal/public/users.php');
+  assert.ok(users.includes("!($hasEmail && strcasecmp((string)$u['username'], (string)($u['email'] ?? '')) === 0)"), 'a username that is the sign-in email is not printed again');
+  assert.ok(users.includes('<table class="grid users-grid" data-phone="stack">'));
+  assert.match(rule(APP_CSS, '.users-grid th,.users-grid td'), /padding-left:12px;padding-right:12px/);
+  assert.match(rule(APP_CSS, '.users-grid .users-actions .btn-sm'), /padding-left:8px;padding-right:8px/);
+});
+
+test('Platform operations: the hint in the alert-email box fits the box', () => {
+  const page = read('portal/public/tenants.php');
+  assert.ok(page.includes('placeholder="None: in-app alerts only"'));
+  assert.ok(!page.includes('in-app only until addresses are stored'));
 });
