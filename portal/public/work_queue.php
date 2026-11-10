@@ -76,138 +76,184 @@ if (in_array($user['role'] ?? '', ['admin','tech'],true)) {
 }
 $t = $historyView ? array_merge($snap['totals'], ['items' => count($items), 'alerts' => 0, 'offline' => 0, 'patches' => 0, 'jobs' => count($items), 'critical' => 0, 'warning' => count($items)]) : $snap['totals'];
 
-// Presentation maps (reuse the shared severity/status pill classes).
+// Presentation maps. CSS classes keep the raw severity; people read plain words.
 $sevClass = ['critical' => 'tag-sev-critical', 'warning' => 'tag-sev-warning', 'info' => 'tag-sev-info'];
+$sevLabel = ['critical' => 'Urgent', 'warning' => 'Can wait', 'info' => 'For information'];
 $kindLabel = ['alert' => 'Alert', 'offline' => 'Computer check-in', 'patch' => 'Updates', 'job' => 'Command'];
+$currentView = !$historyView && !$ignoredView;
+$canSelect = $queueReady && $currentView && !$activeQueue;   // tick alerts for a Westy queue
+$columns = $canSelect ? 6 : 5;
+$openCount = (int)$snap['totals']['items'];
+$urgentCount = (int)$snap['totals']['critical'];
+$truncated = $historyView ? $snap['history_truncated'] : $snap['truncated'];
 
-layout_header('Technician Workspace · Needs attention', $user);
-?>
-<link rel="stylesheet" href="assets/css/attention.css?v=<?= e(MP_ASSET_VER) ?>-ignore1">
-<link rel="stylesheet" href="assets/css/westy_queue.css?v=20261002">
-<div class="attention-page">
-<div class="page-head attention-head">
-  <div><p class="attention-eyebrow">Technician Workspace</p><h2>Needs attention</h2></div>
-  <a class="btn-sm btn-ghost" href="alerts.php">View all alerts</a>
-</div>
-<p class="page-sub">A clear place to start. Review an item to see what happened and decide what comes next.</p>
-<?php if ($queueNotice !== ''): ?><p class="alert" role="status"><?= e($queueNotice) ?></p><?php endif; ?>
-<?php if($automaticStatus!==null):?><p class="alert alert-info" role="status">Automatic alert investigation is <?= e($automaticStatus) ?>. Supported Windows alerts enter a bounded queue when access, connectivity and service setup are ready. Updated computers can run ordinary maintenance after an independent review; dangerous or disruptive actions wait for exact approval. Older computers retain their reviewed-check restrictions. <?php if($automaticStatus==='waiting for AI setup'):?><a href="https://id.8westit.com/ai-settings.php">Set up your workspace AI connection</a>.<?php endif;?> <?php if(($user['role']??'')==='admin'):?><a href="westy_settings.php">Manage Westy settings</a>.<?php endif;?></p><?php endif;?>
-<?php if ($activeQueue): ?><p class="alert" role="status">A Westy queue is <?= e($activeQueue['status']) ?> and reserves this team. <a href="westy_queue.php?id=<?= e($activeQueue['id']) ?>">Open queue to review, resume, or stop it</a>.</p><?php endif; ?>
-<?php if ($queueReady && !$historyView && !$ignoredView && !$activeQueue): ?>
-<section class="card westy-selection" id="westy-selection" data-csrf="<?= e(csrf_token()) ?>" data-scope="<?= tenant_require() ?>:<?= (int)$user['id'] ?>" aria-labelledby="westy-selection-title">
-  <h3 id="westy-selection-title">Let Westy work through your alerts</h3>
-  <p>Choose one or more alerts below to start a manual queue, up to 50. The Start button becomes available after you select an alert. Westy follows the order shown here. When one computer waits for approval or its runtime, work on other available computers can continue. Review each exact action before approving it.</p>
-  <div class="westy-selection-controls"><button class="btn-sm btn-ghost" type="button" id="westy-select-visible">Select visible alerts</button><button class="btn-sm btn-ghost" type="button" id="westy-clear-selection">Clear selection</button><span id="westy-selected-count" role="status" aria-live="polite">0 selected</span></div>
-  <ol id="westy-selection-list" class="westy-selection-list" aria-label="Selected alerts in execution order"></ol>
-  <button class="btn-sm btn-primary" type="button" id="westy-start-queue" disabled>Start Westy</button>
-  <p class="muted small">Offline or unconfigured items will be deferred with a reason. Existing sessions must finish first. Automatic refresh pauses while you have alerts selected.</p>
-  <p id="westy-selection-error" class="alert" role="alert" hidden></p>
-</section>
-<?php endif; ?>
-<?php if (is_array($notice) && ($notice['tenant_id'] ?? null) === tenant_require()): ?><p role="status"><?= e($notice['message']) ?></p><?php endif; ?>
-<div class="attention-summary">
-  <div class="stat-pills">
-    <span class="pill"><b><?= (int)$snap['totals']['items'] ?></b> current items</span>
-    <?php if ($snap['totals']['critical'] > 0): ?><span class="pill pill-off"><b><?= (int)$snap['totals']['critical'] ?></b> critical</span><?php endif; ?>
-  </div>
-  <p class="muted small attention-updated">Updated <?= e(gmdate('H:i')) ?> UTC <button type="button" id="wq-refresh" class="btn-sm btn-ghost">Refresh</button></p>
-</div>
-<nav class="attention-view-tabs" aria-label="Work queue view">
-  <a href="work_queue.php"<?= !$historyView && !$ignoredView ? ' aria-current="page"' : '' ?>>Current work <span><?= (int)$snap['totals']['items'] ?></span></a>
+// The three views of this page. Current work lists them under the list (they are rare destinations);
+// History and Ignored show them first, because there they are the way back.
+$renderViews = static function (bool $first) use ($snap, $ignoredRules, $historyView, $ignoredView, $currentView): void { ?>
+<nav class="attention-view-tabs<?= $first ? ' is-first' : '' ?>" aria-label="Work queue view">
+  <a href="work_queue.php"<?= $currentView ? ' aria-current="page"' : '' ?>>Current work <span><?= (int)$snap['totals']['items'] ?></span></a>
   <a href="work_queue.php?view=history"<?= $historyView ? ' aria-current="page"' : '' ?>>Older command history <span><?= (int)$snap['history_totals']['items'] ?></span></a>
   <a href="work_queue.php?view=ignored"<?= $ignoredView ? ' aria-current="page"' : '' ?>>Manage ignored alerts <span><?= count($ignoredRules) ?></span></a>
 </nav>
-<p class="muted small attention-scope"><?php if ($historyView): ?>Command failures more than <?= (int)$snap['recent_failure_days'] ?> days old from the latest 40 recorded failures. This is history, not a claim that a computer still has a problem. Each computer’s Timeline keeps its earlier activity.<?php else: ?>Open computer alerts, missing check-ins, outstanding updates, and commands that failed in the last <?= (int)$snap['recent_failure_days'] ?> days. Unresolved alerts stay here regardless of age. <a href="alerts.php">Network incidents are in All alerts.</a><?php endif; ?></p>
+<?php };
+
+layout_header('Technician Workspace · Needs attention', $user);
+?>
+<link rel="stylesheet" href="assets/css/attention.css?v=<?= e(MP_ASSET_VER) ?>-workfirst1">
+<link rel="stylesheet" href="assets/css/westy_queue.css?v=20261002">
+<div class="attention-page">
+<div class="page-head attention-head">
+  <div class="attention-head-copy">
+    <h2>Needs attention</h2>
+    <p class="attention-summary-line"><?php if ($ignoredView): ?>Alerts your team chose to ignore. Monitoring and alert history continue.<?php
+      elseif ($historyView): ?>Command failures more than <?= (int)$snap['recent_failure_days'] ?> days old. This is history, not a sign that a computer still has a problem.<?php
+      elseif ($openCount === 0): ?>Open alerts, missed check-ins, waiting updates and failed commands, most urgent first.<?php
+      else: ?><?= $openCount ?> <?= $openCount === 1 ? 'thing needs' : 'things need' ?> a look.<?php if ($urgentCount > 0): ?> <?= $urgentCount ?> <?= $urgentCount === 1 ? 'is' : 'are' ?> urgent.<?php endif; ?><?php endif; ?></p>
+  </div>
+  <div class="attention-head-actions">
+    <span class="attention-updated">Updated <span data-utc="<?= e(gmdate('Y-m-d H:i')) ?>"><?= e(gmdate('H:i')) ?> UTC</span></span>
+    <button type="button" id="wq-refresh" class="btn-sm btn-ghost">Refresh</button>
+    <a class="btn-sm btn-ghost" href="alerts.php">View all alerts</a>
+  </div>
+</div>
+<?php if (is_array($notice) && ($notice['tenant_id'] ?? null) === tenant_require()): ?><p class="alert alert-ok" role="status"><?= e($notice['message']) ?></p><?php endif; ?>
+<?php if ($queueNotice !== ''): ?><p class="alert" role="status"><?= e($queueNotice) ?></p><?php endif; ?>
+<?php if ($automaticStatus !== null): ?>
+<div class="attention-callout" role="status">
+  <div class="attention-callout-copy"><b>Automatic alert investigation is <?= e($automaticStatus) ?>.</b>
+    <?php if ($automaticStatus === 'waiting for AI setup'): ?><a href="https://id.8westit.com/ai-settings.php">Set up your workspace AI connection</a><?php endif; ?>
+    <details class="attention-more"><summary>How this works</summary>
+      <p>Supported Windows alerts enter a bounded queue when access, connectivity and service setup are ready. Updated computers can run ordinary maintenance after an independent review; dangerous or disruptive actions wait for exact approval. Older computers retain their reviewed-check restrictions.</p>
+    </details>
+  </div>
+  <?php if (($user['role'] ?? '') === 'admin'): ?><a class="btn-sm btn-ghost" href="westy_settings.php">Manage Westy settings</a><?php endif; ?>
+</div>
+<?php endif; ?>
+<?php if ($activeQueue): ?><p class="alert" role="status">A Westy queue is <?= e($activeQueue['status']) ?> and reserves this team. <a href="westy_queue.php?id=<?= e($activeQueue['id']) ?>">Open queue to review, resume, or stop it</a>.</p><?php endif; ?>
+<?php if (!$currentView) $renderViews(true); ?>
 
 <?php if ($ignoredView): ?>
-  <section class="card attention-list" aria-label="Ignored alerts">
-  <h3>Ignored alerts</h3><p>Decisions apply to everyone working in this tenant. Monitoring and alert history continue. Restore a decision to show matching active alerts again.</p>
-  <?php if (!$ignoredRules): ?><p>No ignored alerts.</p><?php endif; ?>
-  <?php foreach ($ignoredRules as $rule):
-      $target = $rule['scope'] === 'client' ? 'Client #' . (int)$rule['client_id'] : 'Device #' . (int)$rule['agent_id'];
-      foreach ($agents as $agent) {
-          if ($rule['scope'] === 'client' && (int)($agent['client_id'] ?? 0) === (int)$rule['client_id']) $target = (string)$agent['client_name'];
-          elseif ($rule['scope'] !== 'client' && (int)$agent['id'] === (int)$rule['agent_id']) $target = (string)(($agent['display_name'] ?? '') ?: $agent['hostname']);
-      }
-  ?>
-    <div class="attention-ignored-rule"><strong><?= e($rule['rule_key']) ?></strong> · <?= e($target) ?> · <?= e(['once'=>'This occurrence','device'=>'This device','client'=>'This client'][$rule['scope']] ?? '') ?>
-      <span class="muted small">Ignored <?= e($rule['created_at']) ?> UTC</span>
+  <section class="attention-list attention-ignored" aria-label="Ignored alerts">
+    <div class="attention-ignored-head">
+      <h3>Ignored alerts</h3>
+      <p>Decisions apply to everyone on your team. Restore a decision to show matching alerts again.</p>
+    </div>
+    <?php if (!$ignoredRules): ?><p class="attention-ignored-empty">No ignored alerts.</p><?php endif; ?>
+    <?php foreach ($ignoredRules as $rule):
+        $target = $rule['scope'] === 'client' ? 'Client #' . (int)$rule['client_id'] : 'Computer #' . (int)$rule['agent_id'];
+        foreach ($agents as $agent) {
+            if ($rule['scope'] === 'client' && (int)($agent['client_id'] ?? 0) === (int)$rule['client_id']) $target = (string)$agent['client_name'];
+            elseif ($rule['scope'] !== 'client' && (int)$agent['id'] === (int)$rule['agent_id']) $target = (string)(($agent['display_name'] ?? '') ?: $agent['hostname']);
+        }
+        // Plain name for the alert type where one exists; the stored rule key stays one hover away.
+        $plain = mp_operator_alert_language(['rule_key' => (string)$rule['rule_key']])['title'];
+        if ($plain === 'A monitoring rule needs review') $plain = (string)$rule['rule_key'];
+    ?>
+    <div class="attention-ignored-rule">
+      <div class="attention-ignored-copy"><strong title="Rule: <?= e($rule['rule_key']) ?>"><?= e($plain) ?></strong>
+        <span><?= e($target) ?>, <?= e(['once' => 'this occurrence only', 'device' => 'this computer', 'client' => 'every computer of this client'][$rule['scope']] ?? '') ?></span></div>
+      <span class="attention-ignored-when">Ignored <span data-utc="<?= e($rule['created_at']) ?>"><?= e($rule['created_at']) ?> UTC</span></span>
       <?php if ($canIgnore): ?><form method="post" action="attention_action.php"><input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>"><input type="hidden" name="action" value="restore"><input type="hidden" name="id" value="<?= (int)$rule['id'] ?>"><button class="btn-sm btn-ghost" type="submit">Restore</button></form><?php endif; ?>
     </div>
-  <?php endforeach; ?>
+    <?php endforeach; ?>
   </section>
 <?php elseif ($items === []): ?>
-  <div class="mp-panel is-info attention-empty">
-    <div class="mp-panel-title"><?= $historyView ? 'No older command failures in this view' : 'No current items in the available reports' ?></div>
-    <div class="mp-panel-sub muted"><?= $historyView ? 'Open a computer’s Timeline to review its earlier activity.' : 'A source can be temporarily unavailable. Check the computer and alert pages if you are expecting an issue.' ?></div>
-    <a class="btn-sm btn-primary" href="<?= $historyView ? 'work_queue.php' : 'clients.php' ?>"><?= $historyView ? 'Back to current work' : 'View clients & computers' ?></a>
+  <div class="attention-empty">
+    <span class="attention-empty-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4a5.5 5.5 0 0 0-5.5 5.5c0 4.2-1.6 5.6-2.3 6.5h15.6c-.7-.9-2.3-2.3-2.3-6.5A5.5 5.5 0 0 0 12 4z"/><path d="M10 19a2 2 0 0 0 4 0"/></svg></span>
+    <h3><?= $historyView ? 'No older command failures' : 'Nothing needs a look right now' ?></h3>
+    <p><?= $historyView ? 'Open a computer’s Activity to review what ran on it earlier.' : 'A report can be temporarily unavailable. Check the computer and alert pages if you are expecting an issue.' ?></p>
+    <a class="btn-sm btn-ghost" href="<?= $historyView ? 'work_queue.php' : 'clients.php' ?>"><?= $historyView ? 'Back to current work' : 'View clients &amp; computers' ?></a>
   </div>
 <?php else: ?>
-  <?php if ($historyView ? $snap['history_truncated'] : $snap['truncated']): ?>
-    <div class="mp-panel is-warn">
-      <div class="mp-panel-title">Showing the top <?= (int)$snap['cap'] ?> of <?= (int)($historyView ? $snap['history_total_before_cap'] : $snap['total_before_cap']) ?> items</div>
-      <div class="mp-panel-sub"><?= e('The most urgent items are shown first. Use the filters below to narrow the list.') ?></div>
-    </div>
-  <?php endif; ?>
-
-  <?php if (!$historyView): $top = $items[0]; ?>
+  <?php if ($truncated): ?>
   <div class="mp-next attention-next">
     <div class="mp-next-body">
-      <span class="mp-next-label">Start here</span>
-      <span class="mp-next-text"><?= e(ucfirst($top['severity'])) ?>: <?= e($top['title']) ?><?php if ($top['device'] !== ''): ?> — <?= e($top['device']) ?><?php endif; ?><?php if ($top['client'] !== ''): ?> (<?= e($top['client']) ?>)<?php endif; ?></span>
+      <span class="mp-next-label">Showing the <?= (int)$snap['cap'] ?> most urgent of <?= (int)($historyView ? $snap['history_total_before_cap'] : $snap['total_before_cap']) ?></span>
+      <span class="mp-next-text">Use the filters below to narrow the list.</span>
     </div>
-    <a class="btn-sm btn-primary" href="<?= e($top['href']) ?>"><?= e($top['review_label']) ?></a>
   </div>
   <?php endif; ?>
 
   <div class="attention-filter-row">
-  <div class="seg" role="group" aria-label="Filter work items by type">
-    <button type="button" class="seg-btn is-on" data-filter="all" aria-pressed="true">All <span class="muted small">(<?= (int)$t['items'] ?>)</span></button>
-    <?php if (!$historyView): ?>
-    <button type="button" class="seg-btn" data-filter="alert">Alerts <span class="muted small">(<?= (int)$t['alerts'] ?>)</span></button>
-    <button type="button" class="seg-btn" data-filter="offline">Offline <span class="muted small">(<?= (int)$t['offline'] ?>)</span></button>
-    <button type="button" class="seg-btn" data-filter="patch">Updates <span class="muted small">(<?= (int)$t['patches'] ?>)</span></button>
-    <button type="button" class="seg-btn" data-filter="job">Commands <span class="muted small">(<?= (int)$t['jobs'] ?>)</span></button>
-    <?php endif; ?>
-  </div>
-  <div class="attention-search">
-    <input type="search" id="wq-search" placeholder="Filter by computer, client, or text…" aria-label="Filter work items by text"
-           class="attention-search-input">
-    <span id="wq-count" class="muted small" role="status" aria-live="polite"></span>
-  </div>
+    <div class="seg" role="group" aria-label="Filter work items by type">
+      <button type="button" class="seg-btn is-on" data-filter="all" aria-pressed="true">All <small><?= (int)$t['items'] ?></small></button>
+      <?php if (!$historyView): ?>
+      <button type="button" class="seg-btn" data-filter="alert" aria-pressed="false">Alerts <small><?= (int)$t['alerts'] ?></small></button>
+      <button type="button" class="seg-btn" data-filter="offline" aria-pressed="false">Offline <small><?= (int)$t['offline'] ?></small></button>
+      <button type="button" class="seg-btn" data-filter="patch" aria-pressed="false">Updates <small><?= (int)$t['patches'] ?></small></button>
+      <button type="button" class="seg-btn" data-filter="job" aria-pressed="false">Commands <small><?= (int)$t['jobs'] ?></small></button>
+      <?php endif; ?>
+    </div>
+    <div class="attention-search">
+      <span id="wq-count" class="attention-count" role="status" aria-live="polite"></span>
+      <label class="attention-search-field"><span class="attention-sr">Filter work items by text</span>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="m16 16 4 4"/></svg>
+        <input type="search" id="wq-search" placeholder="Filter by computer, client or issue" autocomplete="off" class="attention-search-input"></label>
+    </div>
   </div>
 
-  <section class="card attention-list" aria-label="<?= $historyView ? 'Older command history' : 'Current work items' ?>">
-    <table class="grid" id="wq-table">
-      <thead><tr><th scope="col">Priority</th><th scope="col">What needs a look</th><th scope="col">Computer &amp; client</th><th scope="col">When</th><th scope="col">Next step</th></tr></thead>
+  <?php if ($canSelect): ?>
+  <section class="attention-westy westy-selection" id="westy-selection" data-csrf="<?= e(csrf_token()) ?>" data-scope="<?= tenant_require() ?>:<?= (int)$user['id'] ?>" aria-labelledby="westy-selection-title">
+    <div class="attention-westy-bar">
+      <div class="attention-westy-copy"><h3 id="westy-selection-title">Let Westy work through your alerts</h3>
+        <p>Tick alerts in the list, then start.</p>
+        <details class="attention-more"><summary>How a Westy queue works</summary>
+          <p>Choose one or more alerts to start a manual queue, up to 50. Westy follows the order you tick them in. The Start button becomes available after you select an alert. When one computer waits for approval or its runtime, work on other available computers can continue. Review each exact action before approving it.</p>
+          <p>Offline or unconfigured items will be deferred with a reason. Existing sessions must finish first. Automatic refresh pauses while you have alerts selected.</p>
+        </details></div>
+      <div class="westy-selection-controls"><button class="btn-sm btn-ghost" type="button" id="westy-select-visible">Select visible alerts</button><button class="btn-sm btn-ghost" type="button" id="westy-clear-selection">Clear selection</button><span id="westy-selected-count" role="status" aria-live="polite">0 selected</span>
+        <button class="btn-sm btn-primary" type="button" id="westy-start-queue" disabled>Start Westy</button></div>
+    </div>
+    <ol id="westy-selection-list" class="westy-selection-list" aria-label="Selected alerts in execution order"></ol>
+    <p id="westy-selection-error" class="alert" role="alert" hidden></p>
+  </section>
+  <?php endif; ?>
+
+  <section class="attention-list" aria-label="<?= $historyView ? 'Older command history' : 'Current work items' ?>">
+    <table class="grid<?= $canSelect ? ' has-select' : '' ?>" id="wq-table">
+      <thead><tr><?php if ($canSelect): ?><th scope="col" class="attention-c-select"><span class="attention-sr">Select for Westy</span></th><?php endif; ?><th scope="col" class="attention-c-priority">Priority</th><th scope="col">What needs a look</th><th scope="col" class="attention-c-computer">Computer and client</th><th scope="col" class="attention-c-when">When</th><th scope="col" class="attention-c-action"><span class="attention-sr">Actions</span></th></tr></thead>
       <tbody>
-      <?php foreach ($items as $it):
+      <?php foreach ($items as $index => $it):
         $sc = $sevClass[$it['severity']] ?? 'tag';
         $kl = $kindLabel[$it['kind']] ?? $it['kind'];
-        $aid = (int)$it['agent_id']; ?>
+        $aid = (int)$it['agent_id'];
+        $alertId = $it['kind'] === 'alert' ? (int)($it['alert_id'] ?? 0) : 0; ?>
         <tr data-kind="<?= e($it['kind']) ?>" data-search="<?= e($it['search']) ?>">
-          <td data-label="Priority"><span class="tag <?= e($historyView ? 'tag-sev-info' : $sc) ?>"><?= $historyView ? 'History' : e(ucfirst($it['severity'])) ?></span></td>
-          <td class="attention-item-copy" data-label="Issue"><span class="attention-kind muted small"><?= e($kl) ?></span><a class="attention-item-title" href="<?= e($it['href']) ?>"><?= e($it['title']) ?></a><p class="muted small"><?= e($it['detail']) ?></p><?php if ($it['kind'] === 'alert'): ?><span class="tag tag-st-<?= e($it['status_label']) ?>"><?= $it['status_label'] === 'acked' ? 'Being reviewed' : 'Open' ?></span><?php endif; ?><?php if ($it['technical_detail'] !== ''): ?><details class="attention-technical"><summary>Technical details</summary><p><?= nl2br(e($it['technical_detail'])) ?></p></details><?php endif; ?></td>
-          <td data-label="Computer &amp; client"><?php if ($aid > 0): ?><a href="agent.php?id=<?= $aid ?>"><?= e($it['device']) ?></a><?php else: ?><?= e($it['device']) ?><?php endif; ?><span class="attention-client muted small"><?= e($it['client'] !== '' ? $it['client'] : 'No client assigned') ?></span></td>
-          <td class="muted small attention-age" data-label="When"><span><?= e($it['age_context']) ?></span><time title="<?= e($it['at'] !== '' ? $it['at'] . ' UTC' : 'Time unavailable') ?>"><?= e($it['age_label']) ?></time></td>
-          <td class="attention-action"><a class="btn-sm btn-primary" href="<?= e($it['href']) ?>"><?= e($it['review_label']) ?></a><?php if ($it['kind'] === 'alert' && (int)($it['alert_id'] ?? 0) > 0): ?> <a class="btn-sm btn-ghost" href="westy_diag.php?alert_id=<?= (int)$it['alert_id'] ?>">Troubleshoot with Westy</a>
-          <?php if ($queueReady && !$activeQueue): ?><label class="westy-select-label"><input type="checkbox" class="westy-alert-select" value="<?= (int)$it['alert_id'] ?>" data-summary="<?= e(($it['client'] ?: 'No client assigned').' · '.$it['device'].' (device #'.$aid.') · '.$it['title']) ?>">Select alert <?= (int)$it['alert_id'] ?></label><?php foreach ($queueReadiness[(int)$it['alert_id']] ?? [] as $queueReason): ?><p class="muted small"><?= e(westy_queue_reason($queueReason)) ?></p><?php endforeach; ?><?php endif; ?>
-          <?php if ($canIgnore): ?><details class="attention-ignore"><summary class="btn-sm btn-ghost">Ignore</summary><form method="post" action="attention_action.php">
-            <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>"><input type="hidden" name="action" value="ignore"><input type="hidden" name="id" value="<?= (int)$it['alert_id'] ?>">
-            <p class="muted small">Applies only to this alert type.</p>
-            <button type="submit" name="scope" value="once">Ignore Once</button><button type="submit" name="scope" value="device">Ignore for this Device</button><button type="submit" name="scope" value="client"<?= $it['client'] === '' ? ' disabled title="Assign this device to a client first"' : '' ?>>Ignore for this Client</button>
-          </form></details><?php endif; ?>
-          <?php endif; ?></td>
+          <?php if ($canSelect): ?><td class="attention-c-select"><?php if ($alertId > 0): ?><label class="westy-select-label"><input type="checkbox" class="westy-alert-select" value="<?= $alertId ?>" data-summary="<?= e(($it['client'] ?: 'No client assigned').' · '.$it['device'].' (device #'.$aid.') · '.$it['title']) ?>"><span class="attention-sr">Select alert <?= $alertId ?></span></label><?php endif; ?></td><?php endif; ?>
+          <td class="attention-c-priority" data-label="Priority"><span class="tag <?= e($historyView ? 'tag-sev-info' : $sc) ?>"><?= $historyView ? 'History' : e($sevLabel[$it['severity']] ?? ucfirst($it['severity'])) ?></span></td>
+          <td class="attention-item-copy" data-label="Issue"><a class="attention-item-title" href="<?= e($it['href']) ?>"><?= e($it['title']) ?></a><p class="attention-item-detail"><?= e($it['detail']) ?></p>
+            <div class="attention-item-meta"><span class="attention-kind"><?= e($kl) ?></span><?php if ($it['kind'] === 'alert'): ?><span class="tag tag-st-<?= e($it['status_label']) ?>"><?= $it['status_label'] === 'acked' ? 'Being reviewed' : 'Open' ?></span><?php endif; ?>
+              <?php if ($it['technical_detail'] !== ''): ?><details class="attention-technical"><summary>Technical details</summary><p><?= nl2br(e($it['technical_detail'])) ?></p></details><?php endif; ?></div>
+            <?php if ($canSelect && $alertId > 0): foreach ($queueReadiness[$alertId] ?? [] as $queueReason): ?><p class="attention-item-note"><?= e(westy_queue_reason($queueReason)) ?></p><?php endforeach; endif; ?></td>
+          <td class="attention-c-computer" data-label="Computer and client"><?php if ($aid > 0): ?><a href="agent.php?id=<?= $aid ?>"><?= e($it['device']) ?></a><?php else: ?><?= e($it['device']) ?><?php endif; ?><span class="attention-client"><?= e($it['client'] !== '' ? $it['client'] : 'No client assigned') ?></span></td>
+          <td class="attention-age" data-label="When"><span><?= e($it['age_context']) ?></span><time title="<?= e($it['at'] !== '' ? $it['at'] . ' UTC' : 'Time unavailable') ?>"><?= e($it['age_label']) ?></time></td>
+          <td class="attention-action"><a class="btn-sm <?= $index === 0 && !$historyView ? 'btn-primary' : 'btn-ghost' ?>" href="<?= e($it['href']) ?>" aria-label="<?= e($it['review_label'] . ($it['device'] !== '' ? ': ' . $it['device'] : '')) ?>">Review</a><?php if ($alertId > 0): ?>
+            <details class="attention-menu attention-ignore"><summary aria-label="More actions"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg></summary>
+              <div class="attention-menu-panel">
+                <a class="attention-menu-item" href="westy_diag.php?alert_id=<?= $alertId ?>">Troubleshoot with Westy</a>
+                <?php if ($canIgnore): ?><form method="post" action="attention_action.php">
+                  <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>"><input type="hidden" name="action" value="ignore"><input type="hidden" name="id" value="<?= $alertId ?>">
+                  <p class="attention-menu-note">Ignoring hides this type of alert here. Monitoring continues.</p>
+                  <button type="submit" name="scope" value="once">Ignore Once</button><button type="submit" name="scope" value="device">Ignore for this Device</button><button type="submit" name="scope" value="client"<?= $it['client'] === '' ? ' disabled title="Assign this computer to a client first"' : '' ?>>Ignore for this Client</button>
+                </form><?php endif; ?>
+              </div>
+            </details><?php endif; ?></td>
         </tr>
       <?php endforeach; ?>
-      <tr id="wq-nomatch" style="display:none"><td colspan="5" class="muted small"><?= e('No items match. Try another computer, client, or issue.') ?></td></tr>
+      <tr id="wq-nomatch" style="display:none"><td colspan="<?= $columns ?>" class="attention-nomatch"><?= e('No items match. Try another computer, client, or issue.') ?></td></tr>
       </tbody>
     </table>
   </section>
 
 <?php endif; ?>
-<?php if (!$patchOn): ?><p class="muted small attention-scope">Update reporting is off, so this page cannot show outstanding updates.</p><?php endif; ?>
-<p class="muted small attention-scope">This view refreshes every minute while you are not reading details or using a control. Opening an item only shows its details.</p>
+<?php if ($currentView) $renderViews(false); ?>
+<?php if (!$ignoredView): ?>
+<details class="attention-more attention-scope"><summary>What is shown here</summary>
+  <p><?php if ($historyView): ?>Command failures more than <?= (int)$snap['recent_failure_days'] ?> days old, from the latest 40 recorded failures. Each computer’s Activity keeps its earlier history.<?php else: ?>Open computer alerts, missing check-ins, outstanding updates, and commands that failed in the last <?= (int)$snap['recent_failure_days'] ?> days. Unresolved alerts stay here regardless of age. <a href="alerts.php">Network incidents are in All alerts.</a><?php endif; ?></p>
+  <p>This view refreshes every minute while you are not reading details or using a control. Opening an item only shows its details.</p>
+</details>
+<?php endif; ?>
+<?php if (!$patchOn): ?><p class="attention-note">Update reporting is off, so this page cannot show outstanding updates.</p><?php endif; ?>
 </div>
 <script>
   (function () {
@@ -269,7 +315,7 @@ layout_header('Technician Workspace · Needs attention', $user);
         if (show) shown++;
       });
       if (nomatch) nomatch.style.display = shown === 0 ? '' : 'none';
-      if (count) count.textContent = shown + ' shown';
+      if (count) count.textContent = (kind !== 'all' || q !== '') && shown > 0 ? (shown + ' of ' + rows.length + ' shown') : '';
       setHash();
     }
 
@@ -302,6 +348,27 @@ layout_header('Technician Workspace · Needs attention', $user);
       if (q !== null && search) search.value = q;
     })();
     apply();
+
+    /* Row menus: one open at a time; a click elsewhere or Escape closes it. */
+    var menus = Array.prototype.slice.call(document.querySelectorAll('.attention-menu'));
+    menus.forEach(function (menu) {
+      menu.addEventListener('toggle', function () {
+        if (!menu.open) return;
+        menus.forEach(function (other) { if (other !== menu) other.open = false; });
+      });
+    });
+    document.addEventListener('click', function (ev) {
+      menus.forEach(function (menu) { if (menu.open && !menu.contains(ev.target)) menu.open = false; });
+    });
+    document.addEventListener('keydown', function (ev) {
+      if (ev.key !== 'Escape') return;
+      menus.forEach(function (menu) {
+        if (!menu.open) return;
+        menu.open = false;
+        var opener = menu.querySelector('summary');
+        if (opener) opener.focus();
+      });
+    });
   })();
 </script>
 <script src="assets/js/westy_queue_selection.js?v=20261002" defer></script>

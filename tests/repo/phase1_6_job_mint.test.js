@@ -167,6 +167,9 @@ const RAW_INSERT_ALLOWLIST = new Set([
   // Its synthetic completed jobs are historical evidence, not production job creation.
   'portal/tests/westy_workflow_learning_test.php',
   'portal/tests/westy_diag_test.php', // CLI-only, private config, in-memory projection fixture; pinned below.
+  // The Needs attention page test seeds three already-failed commands into in-memory SQLite so the
+  // page has a Command row to render. CLI-only, no portal bootstrap, no config, no real database.
+  'portal/tests/work_queue_page_test.php',
   // Legacy reconciliation must seed already-delivered jobs, which cannot be minted through
   // the live queue. This CLI suite creates a new synthetic MySQL schema and copied config.
   'portal/tests/repair_execution_mysql_test.php',
