@@ -104,6 +104,10 @@
   .upd-callout{flex-wrap:wrap}
   .upd-callout>.btn-sm{margin-left:32px}
   .upd-toolbar{align-items:stretch}
+  /* the three filter choices share one row on a phone, whatever the font */
+  .upd-toolbar .seg{display:flex;flex-wrap:nowrap;width:100%}
+  .upd-toolbar .seg a.seg-btn{flex:1 1 auto;justify-content:center;padding:4px 6px;white-space:nowrap}
+  .upd-toolbar .seg-btn small{margin-left:4px}
   .upd-search{flex:1 1 100%}
   .upd-search input{min-height:44px}
   .upd-table tbody tr{grid-template-columns:repeat(3,minmax(0,1fr));padding:14px}

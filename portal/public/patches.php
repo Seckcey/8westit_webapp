@@ -95,7 +95,7 @@ $meter = static function (array $r) use ($pct): string {
 
 layout_header('Updates', $user);
 ?>
-<link rel="stylesheet" href="assets/css/updates.css?v=<?= e(MP_ASSET_VER) ?>-updates1">
+<link rel="stylesheet" href="assets/css/updates.css?v=<?= e(MP_ASSET_VER) ?>-updates2">
 <div class="updates-page">
 <div class="page-head">
   <div>
