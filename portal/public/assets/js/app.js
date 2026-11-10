@@ -53,10 +53,16 @@
   // content column can keep clear of it (experience.css). No helper, no reserved room.
   if (document.getElementById('westy-root')) document.body.classList.add('has-westy-helper');
 
-  // Page head: title, then the line under it, then the controls, at every width. Many pages write
-  // their summary line after the head; it belongs with the title. Before the head lays out, the line
-  // is moved in under the title, so when the head runs out of room the controls go below the summary
-  // and never between the title and it. (This script runs at the end of the body, before first paint.)
+  // Page head. A head with a title, a line under it and controls has two shapes:
+  //   - in a row, when the controls fit beside the title: a small line above the title (if the page has
+  //     one), then title and controls level with each other, then the line under the title at the full
+  //     width of the head;
+  //   - stacked, when they do not fit, and always on a phone: title, the line under it, the controls.
+  // Controls are never between the title and its line, and never level with a small line above the
+  // title. Many pages write the summary line after the head; it is moved in under the title. Several
+  // controls are grouped so they sit beside the title as one thing. Whether the controls fit is measured,
+  // not guessed from the screen width. (This script runs at the end of the body, before first paint.)
+  var mpHeads = [];
   Array.prototype.forEach.call(document.querySelectorAll('main .page-head'), function (head) {
     var title = head.querySelector('h1, h2');
     if (!title) return;
@@ -64,50 +70,90 @@
     if (line && !line.classList.contains('page-sub')) line = null;
     var copy = title.parentNode;
     if (copy === head) {
-      if (!line) return;                       // a bare title with nothing under it needs no block
+      if (!line) return;                       // a bare title with nothing under it keeps the plain head
       copy = document.createElement('div');
       head.insertBefore(copy, title);
       copy.appendChild(title);
     } else if (copy.parentNode !== head) {
       return;                                  // a title nested deeper is that page's own layout
     }
-    // the title block, whether this script made it or the page wrote it: it gives up width (its summary
-    // wraps) before the controls beside it are pushed under it
     copy.classList.add('page-head-copy');
     if (line) copy.appendChild(line);
+    var rest = Array.prototype.filter.call(head.children, function (el) { return el !== copy; });
+    var actions = rest.length === 1 ? rest[0] : null;
+    if (rest.length > 1) {
+      actions = document.createElement('div');
+      actions.className = 'page-head-actions';
+      rest.forEach(function (el) { actions.appendChild(el); });
+      head.appendChild(actions);
+    }
+    head.classList.add('page-head-set');
+    mpHeads.push({ head: head, title: title, actions: actions });
   });
+  var mpHeadWide = window.matchMedia('(min-width: 781px)');
+  var mpHeadFit = function () {
+    mpHeads.forEach(function (h) {
+      h.head.classList.remove('is-row');                 // measured in the stacked shape
+      if (!h.actions || !mpHeadWide.matches) return;
+      var text = document.createRange();
+      text.selectNodeContents(h.title);
+      var need = text.getBoundingClientRect().width + 24 + h.actions.getBoundingClientRect().width;
+      if (need <= h.head.clientWidth) h.head.classList.add('is-row');
+    });
+  };
+  if (mpHeads.length) {
+    mpHeadFit();
+    var mpHeadTimer = null;
+    var mpHeadLater = function () { clearTimeout(mpHeadTimer); mpHeadTimer = setTimeout(mpHeadFit, 120); };
+    window.addEventListener('resize', mpHeadLater);
+    window.addEventListener('load', mpHeadLater);
+  }
 
   // The Westy helper floats over the bottom corner of a phone screen. Whenever it would rest on a
-  // control (a link, a button, a box), it steps aside into the page's side margin, small, where no
-  // content is, and comes back when the control has scrolled away. It stays tappable while it is aside.
+  // control (a link, a button, a box), it steps aside: it becomes a 32px mark at the screen edge, in the
+  // strip where a card keeps its controls away from the edge, and it moves up along that edge until it
+  // rests on no control. It comes back when the control has scrolled away. 32px is the smallest it gets:
+  // it stays easy to tap wherever it rests.
   var westyRoot = document.getElementById('westy-root');
   if (westyRoot && typeof document.elementsFromPoint === 'function' && window.matchMedia) {
     var westyPhone = window.matchMedia('(max-width: 780px)');
     var westyControl = 'a[href],button,input,select,textarea,summary,label,[role="button"]';
-    var westyAside = function () {
-      var bubble = document.getElementById('westy-bubble');
-      var open = !bubble || bubble.getAttribute('aria-expanded') === 'true';
-      var covers = false;
-      var box = westyRoot.getBoundingClientRect();   // where the helper rests (the slide moves the bubble, not this box)
-      if (westyPhone.matches && !open && box.width > 0) {
-        for (var ix = 0; ix < 3 && !covers; ix++) {
-          for (var iy = 0; iy < 3 && !covers; iy++) {
-            var x = box.left + 4 + (box.width - 8) * ix / 2, y = box.top + 4 + (box.height - 8) * iy / 2;
-            var under = document.elementsFromPoint(x, y);
-            for (var k = 0; k < under.length; k++) {
-              if (westyRoot.contains(under[k])) continue;
-              covers = typeof under[k].closest === 'function' && !!under[k].closest(westyControl);
-              break;   // only what is directly under the helper counts
-            }
+    var WESTY_SMALL = 32;
+    // how many of nine points inside a box lie directly on a control (the helper itself does not count)
+    var westyHits = function (left, top, size) {
+      var hits = 0;
+      for (var ix = 0; ix < 3; ix++) {
+        for (var iy = 0; iy < 3; iy++) {
+          var under = document.elementsFromPoint(left + 3 + (size - 6) * ix / 2, top + 3 + (size - 6) * iy / 2);
+          for (var k = 0; k < under.length; k++) {
+            if (westyRoot.contains(under[k])) continue;
+            if (typeof under[k].closest === 'function' && under[k].closest(westyControl)) hits++;
+            break;   // only what is directly under the helper counts
           }
         }
       }
+      return hits;
+    };
+    var westyAside = function () {
+      var bubble = document.getElementById('westy-bubble');
+      var open = !bubble || bubble.getAttribute('aria-expanded') === 'true';
+      var box = westyRoot.getBoundingClientRect();   // where the helper rests (stepping aside moves the bubble, not this box)
+      var covers = westyPhone.matches && !open && box.width > 0 && westyHits(box.left, box.top, box.width) > 0;
       if (covers) {
         var toRight = box.left + box.width / 2 >= window.innerWidth / 2;
-        // it moves to the nearer screen edge and shrinks to fit the page's 16px side margin: nothing of
-        // it is over content, and nothing of it is past the edge of the screen
-        var slide = toRight ? window.innerWidth - box.right : -box.left;
-        westyRoot.style.setProperty('--mp-westy-aside', Math.round(slide) + 'px');
+        var left = toRight ? window.innerWidth - WESTY_SMALL : 0;
+        // the first resting place along the edge with no control under it; if every one has, the least bad
+        var best = 0, bestHits = Infinity;
+        for (var step = 0; step <= 4 && bestHits > 0; step++) {
+          var up = step * 52;
+          var top = box.bottom - WESTY_SMALL - up;
+          if (top < 60) break;                               // not up into the header
+          var found = westyHits(left, top, WESTY_SMALL);
+          if (found < bestHits) { bestHits = found; best = up; }
+        }
+        westyRoot.style.setProperty('--mp-westy-dx', Math.round(toRight ? window.innerWidth - box.right : -box.left) + 'px');
+        westyRoot.style.setProperty('--mp-westy-dy', (-best) + 'px');
+        westyRoot.style.setProperty('--mp-westy-scale', String(Math.round(WESTY_SMALL / box.width * 1000) / 1000));
         westyRoot.style.setProperty('--mp-westy-origin', toRight ? 'right' : 'left');
       }
       westyRoot.classList.toggle('mp-aside', covers);
@@ -189,22 +235,7 @@
         box.insertAdjacentElement('beforebegin', hint);
       }
       if (!cut && hint) hint.parentNode.removeChild(hint);
-      var atEnd = cut && box.scrollLeft + box.clientWidth >= box.scrollWidth - 4;
       box.classList.toggle('mp-scrolls', cut);
-      box.classList.toggle('is-at-end', atEnd);
-      // The fade at the right edge covers only the column the edge really cuts through. A column that
-      // ends before the edge is whole and stays clear; so does a note that wraps inside the box.
-      var fade = 0;
-      if (cut && !atEnd) {
-        var table = box.tagName === 'TABLE' ? box : box.querySelector('table');
-        var row = table && (table.tHead && table.tHead.rows[0] || table.rows[0]);
-        var edge = box.getBoundingClientRect().right;
-        for (var c = 0; row && c < row.cells.length; c++) {
-          var cellBox = row.cells[c].getBoundingClientRect();
-          if (cellBox.left < edge - 1 && cellBox.right > edge + 1) { fade = Math.min(44, Math.max(0, edge - cellBox.left)); break; }
-        }
-      }
-      box.style.setProperty('--mp-fade', Math.round(fade) + 'px');
     };
     var mpScrollScan = function () {
       Array.prototype.forEach.call(mpMain.querySelectorAll('table:not([data-phone="stack"])'), function (table) {

@@ -193,13 +193,12 @@ test('a table that is cut off says it scrolls sideways', () => {
   const { before, inside } = phoneTableBlock();
   assert.match(before, /\.mp-scroll-hint\{display:none\}/, 'the hint is never drawn on a wide screen');
   assert.match(inside, /\.mp-scroll-hint\{display:block/);
-  assert.match(inside, /\.mp-scrolls:not\(\.is-at-end\)\{-webkit-mask-image:linear-gradient\(to right/);
-  assert.match(APPJS, /hint\.textContent = 'Scroll sideways to see more \\u2192'/);
-  assert.match(APPJS, /var cut = mpPhone\.matches && box\.scrollWidth - box\.clientWidth > 4;/, 'only on a phone, and only where content really is cut off');
-  assert.match(APPJS, /var mpPhone = window\.matchMedia\('\(max-width: 780px\)'\);/);
-  assert.match(APPJS, /if \(!cut && hint\) hint\.parentNode\.removeChild\(hint\);/, 'on a wider screen the line is not in the page at all');
-  assert.match(APPJS, /mpPhone\.addEventListener\('change', mpScrollLater\)/);
-  assert.match(APPJS, /mpMain\.querySelectorAll\('table:not\(\[data-phone="stack"\]\)'\)/, 'every other table is looked at');
+  assert.ok(APPJS.includes("hint.textContent = 'Scroll sideways to see more \\u2192';"));
+  assert.ok(APPJS.includes('var cut = mpPhone.matches && box.scrollWidth - box.clientWidth > 4;'), 'only on a phone, and only where content really is cut off');
+  assert.ok(APPJS.includes("var mpPhone = window.matchMedia('(max-width: 780px)');"));
+  assert.ok(APPJS.includes('if (!cut && hint) hint.parentNode.removeChild(hint);'), 'on a wider screen the line is not in the page at all');
+  assert.ok(APPJS.includes("mpPhone.addEventListener('change', mpScrollLater)"));
+  assert.ok(APPJS.includes("mpMain.querySelectorAll('table:not([data-phone=\"stack\"])')"), 'every other table is looked at');
 });
 
 test('the tables people act on from a phone are stacked', () => {
@@ -286,7 +285,6 @@ test('a button keeps its label whole: no break inside a word, no shrinking in a 
   const inForm = rule(APP_CSS, '.inline-form :is(button,.btn-sm,.btn-ghost,.btn-primary)');
   assert.match(inForm, /flex-shrink:0/, 'the box beside the button yields, not the button');
   assert.match(inForm, /max-width:100%/, 'and on a phone a long label can still wrap between words');
-  assert.doesNotMatch(APP_CSS, /\.tenants-grid \.row-actions\{flex-wrap:nowrap\}/, 'the workspace actions may wrap rather than squeeze the row');
 });
 
 test('last gallery pass: small things that looked unfinished', () => {
@@ -384,24 +382,25 @@ test('Platform operations: the hint in the alert-email box fits the box', () => 
 
 // ── Release fixes from the phone and dark sweeps ─────────────────────────────────────────────────
 
-test('the scroll hint sits above the table, and the fade covers only the column that is cut', () => {
+test('the scroll hint sits above the table, and nothing fades the table\'s edge', () => {
   assert.ok(APPJS.includes("box.insertAdjacentElement('beforebegin', hint);"), 'above: a long table\'s foot can be far below its first row');
   assert.ok(!APPJS.includes("box.insertAdjacentElement('afterend', hint);"));
   assert.ok(APPJS.includes('var hint = box.previousElementSibling;'));
-  // the fade's width is measured, never a fixed strip over text that is whole
-  assert.ok(APPJS.includes('if (cellBox.left < edge - 1 && cellBox.right > edge + 1) { fade = Math.min(44, Math.max(0, edge - cellBox.left)); break; }'));
-  assert.ok(APPJS.includes("box.style.setProperty('--mp-fade', Math.round(fade) + 'px');"));
   const { inside } = phoneTableBlock();
-  assert.ok(inside.includes('mask-image:linear-gradient(to right,#000 calc(100% - var(--mp-fade,0px)),transparent)'));
-  assert.ok(!inside.includes('calc(100% - 44px)'), 'no fixed 44px fade');
-  assert.ok(inside.includes('.mp-scroll-hint{display:block;margin:0 2px 6px;'), 'the gap is under the hint now');
+  assert.ok(inside.includes('.mp-scroll-hint{display:block;margin:0 2px 6px;'), 'the gap is under the hint');
+  // the fade washed out text that was whole; the hint alone says the table scrolls
+  assert.ok(!APP_CSS.includes('mask-image'), 'no fade over a table');
+  assert.ok(!APPJS.includes('--mp-fade'));
 });
 
-test('a stacked value too wide for half a card takes the full width, and a tag never leaves the card', () => {
+test('a stacked value too wide for half a card takes the full width, and a pill is not broken inside a word', () => {
   assert.ok(APPJS.includes("if (cell.scrollWidth > cell.clientWidth + 1) cell.setAttribute('data-wide', '');"));
   assert.ok(APPJS.includes('if (mpPhone.matches) mpStackFit();'), 'measured while the table is drawn as cards');
   const { inside } = phoneTableBlock();
-  assert.ok(inside.includes('table[data-phone="stack"] .tag{max-width:100%;white-space:normal;overflow-wrap:anywhere;text-align:left}'));
+  // a tag wraps only inside a cell that already has the full width; in a half-width cell it stays on one
+  // line, which is what makes the cell measurably too narrow
+  assert.ok(inside.includes('table[data-phone="stack"] td[data-wide] .tag{max-width:100%;white-space:normal;overflow-wrap:anywhere;text-align:left}'));
+  assert.ok(!inside.includes('table[data-phone="stack"] .tag{'), 'no rule lets a tag in a half-width cell break inside a word');
 });
 
 test('Audit trail keeps "(UTC)" on its time, and Enrollment keys labels the state "Status"', () => {
@@ -411,28 +410,83 @@ test('Audit trail keeps "(UTC)" on its time, and Enrollment keys labels the stat
   assert.ok(!keys.includes('<th>Active</th>'), 'a disabled key no longer reads "Active: disabled"');
 });
 
-test('page head: title, then the line under it, then the controls', () => {
+test('page head: controls level with the title, the line under it at full width, stacked when they do not fit', () => {
+  // app.js shapes the head
   assert.ok(APPJS.includes("if (line && !line.classList.contains('page-sub')) line = null;"), 'a summary written after the head is moved in under the title');
-  assert.ok(APPJS.includes("copy.classList.add('page-head-copy');"), 'the block a page wrote itself gets the same rule');
+  assert.ok(APPJS.includes("copy.classList.add('page-head-copy');"));
   assert.ok(APPJS.includes('if (line) copy.appendChild(line);'));
-  assert.ok(rule(APP_CSS, '.page-head-copy').includes('flex:1 1 0%;min-width:min(420px,100%)'), 'a basis of 0: in a stacked head a length would become a height');
-  // the head stays in line with the cards under it: no negative margin into the helper's clear space
+  assert.ok(APPJS.includes("actions.className = 'page-head-actions';"), 'several controls are grouped');
+  assert.ok(APPJS.includes('var need = text.getBoundingClientRect().width + 24 + h.actions.getBoundingClientRect().width;'), 'whether the controls fit is measured');
+  assert.ok(APPJS.includes("if (need <= h.head.clientWidth) h.head.classList.add('is-row');"));
+  assert.ok(APPJS.includes('if (!h.actions || !mpHeadWide.matches) return;'), 'a phone always stacks');
+  // stacked: title, line, controls
+  assert.match(rule(APP_CSS, 'main .page-head.page-head-set'), /flex-direction:column;align-items:flex-start/);
+  // in a row: a small line above the title on its own row, title and controls level, the line under at full width
+  assert.match(rule(APP_CSS, 'main .page-head.page-head-set.is-row'), /display:grid;grid-template-columns:minmax\(0,1fr\) auto;align-items:center/);
+  assert.match(rule(APP_CSS, 'main .page-head.is-row>.page-head-copy'), /display:contents/);
+  assert.match(rule(APP_CSS, 'main .page-head.is-row>.page-head-copy>*'), /grid-column:1 \/ -1;order:-2/);
+  assert.match(rule(APP_CSS, 'main .page-head.is-row>.page-head-copy>:is(h1,h2)'), /grid-column:1;order:-1/);
+  assert.match(rule(APP_CSS, 'main .page-head.is-row>.page-head-copy>:is(h1,h2)~*'), /order:0/);
+  assert.match(rule(APP_CSS, 'main .page-head.is-row>:not(.page-head-copy)'), /grid-column:2;order:-1/);
+  // no minimum width that makes controls drop on a small laptop, and no one-word last line
+  assert.ok(!APP_CSS.includes('min-width:min(420px,100%)'));
+  assert.match(rule(APP_CSS, '.page-head-copy>:is(h1,h2)~*'), /text-wrap:pretty/);
+  // the head stays in line with the cards under it
   assert.ok(!SHELL_CSS.includes('main.container > .page-head'), 'the head is not widened past the page content');
 });
 
-test('on a phone the Westy helper slides aside while it would rest on a control', () => {
+test('on a phone the Westy helper steps aside while it would rest on a control, and stays 32px or more', () => {
   assert.ok(APPJS.includes("var westyControl = 'a[href],button,input,select,textarea,summary,label,[role=\"button\"]';"));
+  assert.ok(APPJS.includes('var WESTY_SMALL = 32;'), 'the smallest it gets');
+  assert.ok(APPJS.includes("westyRoot.style.setProperty('--mp-westy-scale', String(Math.round(WESTY_SMALL / box.width * 1000) / 1000));"));
+  assert.ok(APPJS.includes('var found = westyHits(left, top, WESTY_SMALL);'), 'it looks for a resting place with no control under it');
   assert.ok(APPJS.includes("westyRoot.classList.toggle('mp-aside', covers);"));
   assert.ok(APPJS.includes("var open = !bubble || bubble.getAttribute('aria-expanded') === 'true';"), 'never while its panel is open');
-  assert.ok(APPJS.includes('if (westyPhone.matches && !open && box.width > 0) {'), 'phones only');
+  assert.ok(APPJS.includes('var covers = westyPhone.matches && !open && box.width > 0 && westyHits(box.left, box.top, box.width) > 0;'), 'phones only');
   assert.ok(APPJS.includes("window.addEventListener('scroll', westyLater, { passive: true });"));
   const { inside } = phoneTableBlock();
-  assert.ok(inside.includes('#westy-root.mp-aside #westy-bubble{transform:translateX(var(--mp-westy-aside,0px)) scale(.26);'), 'the rule lives inside the phone breakpoint');
-  assert.ok(APPJS.includes('var slide = toRight ? window.innerWidth - box.right : -box.left;'), 'to the screen edge, never past it');
+  assert.ok(inside.includes('#westy-root.mp-aside #westy-bubble{transform:translate(var(--mp-westy-dx,0px),var(--mp-westy-dy,0px)) scale(var(--mp-westy-scale,.571));'), 'the rule lives inside the phone breakpoint');
+  assert.ok(!APP_CSS.includes('scale(.26)'), 'the 15px mark is gone');
 });
 
 test('the first-run setup form shows a made-up name', () => {
   const setup = read('portal/public/setup.php');
   assert.ok(setup.includes('placeholder="Avery Quinn"'));
   assert.ok(!/placeholder="Frank/.test(setup));
+});
+
+test('Platform operations keeps Suspend and Close side by side', () => {
+  assert.match(rule(APP_CSS, '.tenants-grid .row-actions'), /flex-wrap:nowrap/);
+  assert.match(rule(APP_CSS, '.tenants-grid th,.tenants-grid td'), /padding-left:12px;padding-right:12px/, 'the row gets its room from tighter cells');
+});
+
+test('the gallery fails a table that is wider than its card', async () => {
+  const { pathToFileURL } = require('node:url');
+  const check = await import(pathToFileURL(path.join(REPO_ROOT, 'portal', 'tests', 'screens_gallery_table_check.mjs')).href);
+  const gallery = read('portal/tests/screens_gallery.mjs');
+  assert.ok(gallery.includes('entry.wide_tables = await page.evaluate(scanWideTables);'), 'read for every screenshot');
+  assert.ok(read('.github/workflows/browser.yml').includes('node portal/tests/screens_gallery_table_check.mjs "${RUNNER_TEMP:?}/screens-gallery/manifest.json"'), 'the workflow runs the check');
+
+  const shot = (over) => ({ screen: 'tenants.php', file: 'x.png', role: 'admin', state: 'default', viewport: '1440x900', theme: 'light', ok: true,
+    wide_tables: { tables: 1, wide: [] }, ...over });
+  const wide = (t) => ({ tables: 1, wide: [{ table: 'MSP, Status, In use', sticks_out: 0, clipped: 0, scrolls: 0, hinted: false, ...t }] });
+  assert.deepStrictEqual(check.tableProblems({ shots: [shot({})] }, {}), [], 'a table that fits: no problem');
+
+  // drawn over the page: fails at every width
+  const out = check.tableProblems({ shots: [shot({ wide_tables: wide({ sticks_out: 162 }) })] }, {});
+  assert.ok(out.length === 1 && out[0].includes('sticks 162px out of its card'), out[0]);
+  // cut off with no way to reach the rest: fails at every width
+  assert.ok(check.tableProblems({ shots: [shot({ wide_tables: wide({ clipped: 80 }) })] }, {})[0].includes('is cut off'));
+  // scrolling inside its card on a desktop screen: the fault a page-width check misses
+  const scroll = check.tableProblems({ shots: [shot({ wide_tables: wide({ scrolls: 48 }) })] }, {});
+  assert.ok(scroll.length === 1 && scroll[0].includes('48px wider than its card'), scroll[0]);
+  // unless that screen is listed, with a reason, as meant to scroll
+  assert.deepStrictEqual(check.tableProblems({ shots: [shot({ wide_tables: wide({ scrolls: 48 }) })] }, { 'tenants.php': 'a reason' }), []);
+  // on a phone a table may scroll, but only with the hint
+  const phone = { viewport: '390x844' };
+  assert.deepStrictEqual(check.tableProblems({ shots: [shot({ ...phone, wide_tables: wide({ scrolls: 300, hinted: true }) })] }, {}), []);
+  assert.ok(check.tableProblems({ shots: [shot({ ...phone, wide_tables: wide({ scrolls: 300 }) })] }, {})[0].includes('without the hint'));
+  // a screenshot without a reading is a problem, a refused or failed screen is not counted
+  assert.ok(check.tableProblems({ shots: [shot({ wide_tables: undefined })] }, {})[0].includes('no table reading'));
+  assert.deepStrictEqual(check.tableProblems({ shots: [shot({ tech_refused: true, file: null, wide_tables: undefined })] }, {}), []);
 });

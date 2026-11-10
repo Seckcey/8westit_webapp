@@ -38,6 +38,7 @@
  */
 import { spawn, spawnSync } from 'node:child_process';
 import { ONE_LINE_BUTTON_SCREENS, scanWrappedButtons } from './screens_gallery_button_check.mjs';
+import { scanWideTables } from './screens_gallery_table_check.mjs';
 import { createHmac, randomBytes } from 'node:crypto';
 import { cp, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, writeFile, copyFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
@@ -608,6 +609,9 @@ async function capture(ctx, { screen, role, state, dataset, view, query, openDet
     // Buttons whose label takes more than one line (a squeezed button stands one letter per line).
     // Read for every screenshot; screens_gallery_button_check.mjs fails the job for the screens it lists.
     entry.wrapped_buttons = await page.evaluate(scanWrappedButtons);
+    // Tables that do not fit the card they sit in: sticking out, cut off, or scrolling sideways.
+    // Read for every screenshot; screens_gallery_table_check.mjs decides which of them fail the job.
+    entry.wide_tables = await page.evaluate(scanWideTables);
     // Very tall pages also get viewport-height slices, readable at full size.
     if (png.height > SLICE_ABOVE) {
       entry.parts = [];

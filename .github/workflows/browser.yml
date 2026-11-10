@@ -153,6 +153,12 @@ jobs:
         if: success() || failure()
         shell: bash
         run: node portal/tests/screens_gallery_button_check.mjs "${RUNNER_TEMP:?}/screens-gallery/manifest.json"
+      # A table wider than its card: sticking out, cut off, scrolling sideways on a desktop screen, or
+      # scrolling on a phone without the hint. Fails this (not required) job. The rules are in the script.
+      - name: Check that every table fits its card
+        if: success() || failure()
+        shell: bash
+        run: node portal/tests/screens_gallery_table_check.mjs "${RUNNER_TEMP:?}/screens-gallery/manifest.json"
       - name: Write the gallery findings to the job summary
         if: always()
         shell: bash
