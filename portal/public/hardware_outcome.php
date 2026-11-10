@@ -49,12 +49,12 @@ layout_header('Hardware upgrade outcome',$user);
 <section class="card">
   <h2>Email for this computer</h2>
   <p>Designate the person who should receive hardware upgrade options for this computer. Safeharbor checks this address again before sending. Leave it blank to remove the link.</p>
-  <p><?= $contactCurrent&&$contact['email']!==null?'A device email is linked.':($contact&&!$contactCurrent?'The old email link belongs to an earlier device assignment. Save a current link before sending.':'No device email is linked.') ?></p>
+  <p><?= $contactCurrent&&$contact['email']!==null?'An email for this computer is linked.':($contact&&!$contactCurrent?'The old email link belongs to an earlier assignment of this computer. Save a current link before sending.':'No email for this computer is linked.') ?></p>
   <form method="post" class="stack">
     <input type="hidden" name="csrf" value="<?= e($csrf) ?>"><input type="hidden" name="action" value="contact">
     <input type="hidden" name="revision" value="<?= $contact?(int)$contact['revision']:0 ?>">
-    <label>Device email<input type="email" name="email" maxlength="190" value="<?= e($contactCurrent?($contact['email']??''):'') ?>" autocomplete="off"></label>
-    <button class="btn btn-primary">Save device email</button>
+    <label>Email for this computer<input type="email" name="email" maxlength="190" value="<?= e($contactCurrent?($contact['email']??''):'') ?>" autocomplete="off"></label>
+    <button class="btn btn-primary">Save email</button>
   </form>
 </section>
 <section class="card">

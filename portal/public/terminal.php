@@ -74,38 +74,39 @@ layout_header('Terminal', $user, true, false, $wsOrigin);
 ?>
 <link rel="stylesheet" href="assets/vendor/xterm/xterm.css?v=5.5.0">
 <div class="page-head"><h2>Terminal</h2></div>
-<p class="page-sub">A live PowerShell console on a managed Windows device, streamed over the real-time
-  channel. The console runs as the device's SYSTEM service account — the same trust class as running a
+<p class="page-sub">A live PowerShell console on a managed Windows computer, streamed over the real-time
+  channel. The console runs as the computer's SYSTEM service account — the same trust class as running a
   script. Sessions close after 15 minutes without input and never run longer than 2 hours.</p>
 
 <div class="mp-panel is-info" role="note">
   <div class="mp-panel-title">Sessions are not recorded</div>
   <div class="mp-panel-sub">Keystrokes and console output are relayed in memory only — they are never
     written to the database or to logs. Milepost records only who opened and closed the session, on
-    which device, how long it lasted, and why it ended.</div>
+    which computer, how long it lasted, and why it ended.</div>
 </div>
 
 <?php if (!$rtOn || $wsUrl === ''): ?>
   <p class="alert alert-info">The real-time channel is not configured on this Milepost installation, so the
-    terminal is unavailable. This changes nothing else — every other device workflow keeps working.</p>
+    terminal is unavailable. This changes nothing else — every other computer workflow keeps working.</p>
 <?php endif; ?>
 
 <div id="mp-term" data-csrf="<?= e($csrf) ?>" data-ws-url="<?= e($wsUrl) ?>"
      data-idle-secs="<?= MP_TERM_IDLE_SECS ?>" data-max-age-secs="<?= MP_TERM_MAX_AGE_SECS ?>">
 
   <section class="card">
-    <div class="card-head"><h3>Pick a device</h3></div>
+    <div class="card-head"><h3>Pick a computer</h3></div>
     <?php if (!$devices): ?>
-      <p class="muted">No devices can run a terminal yet. The terminal needs a Windows device running
+      <p class="muted">No computers can run a terminal yet. The terminal needs a Windows computer running
         agent 1.24.0 or newer (the agent advertises the <code>terminal</code> capability), connected
         to the real-time channel.</p>
     <?php else: ?>
       <?php if (!$anyOnline): ?>
-        <p class="alert alert-info">Every terminal-capable device is offline right now — a terminal
+        <p class="alert alert-info">Every terminal-capable computer is offline right now — a terminal
           needs a live real-time connection.</p>
       <?php endif; ?>
       <div class="mp-term-grid">
-        <?php foreach ($devices as $a):
+        <?php $primaryGiven = false;   // one filled button on the page: the first computer that can open a terminal
+        foreach ($devices as $a):
           $name    = (string)(($a['display_name'] ?? '') ?: ($a['hostname'] ?? 'Computer'));
           $version = trim((string)($a['agent_version'] ?? ''));
           $online  = !empty($a['_rt_online']); ?>
@@ -118,7 +119,8 @@ layout_header('Terminal', $user, true, false, $wsOrigin);
               · agent <?= e($version !== '' ? $version : 'unknown') ?>
               <?= $online ? '' : ' · offline' ?>
             </div>
-            <button type="button" class="btn-sm btn-primary" data-term-open="<?= (int)$a['id'] ?>"
+            <?php $filled = $online && $wsUrl !== '' && !$primaryGiven; if ($filled) $primaryGiven = true; ?>
+            <button type="button" class="btn-sm <?= $filled ? 'btn-primary' : 'btn-ghost' ?>" data-term-open="<?= (int)$a['id'] ?>"
                     data-name="<?= e($name) ?>"<?= ($online && $wsUrl !== '') ? '' : ' disabled' ?>>
               Open terminal
             </button>

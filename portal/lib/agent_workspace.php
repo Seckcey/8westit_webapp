@@ -124,7 +124,7 @@ function render_agent_workspace(array $ctx): void
             'console'  => 'Commands',
             'scripts'  => 'Scripts',
             'timeline' => 'Activity',
-            'details' => 'Device details',
+            'details' => 'Computer details',
         ]
         : ['overview' => 'Overview', 'timeline' => 'Timeline'];
     if (!isset($tabs[$active])) $active = 'overview';
@@ -137,7 +137,7 @@ function render_agent_workspace(array $ctx): void
     // ── Phase 5.1: device work summary (what needs attention here, deep-linked to the right tab). ──
     ?>
 <div class="ws" data-ws>
-  <div class="ws-tabs" role="tablist" aria-label="Device sections">
+  <div class="ws-tabs" role="tablist" aria-label="Computer sections">
     <?php foreach ($tabs as $key => $label): $on = ($key === $active); ?>
       <button type="button" class="ws-tab<?= $on ? ' active' : '' ?>" role="tab"
               id="ws-tab-<?= $key ?>" data-ws-tab="<?= $key ?>"
@@ -168,7 +168,7 @@ function render_agent_workspace(array $ctx): void
     <?php $C['perf'](); ?>
   </div>
   <div class="ws-panel<?= $active === 'details' ? ' active' : '' ?>" id="ws-panel-details" role="tabpanel" aria-labelledby="ws-tab-details" data-ws-panel="details">
-    <?php $C['system'](); $C['inventory'](); ?><details class="ep-disclosure"><summary>Remove this device</summary><?php $C['archive'](); ?></details>
+    <?php $C['system'](); $C['inventory'](); ?><details class="ep-disclosure"><summary>Remove this computer</summary><?php $C['archive'](); ?></details>
   </div>
   <?php // ── ACTIONS (Governed Quick Actions; same tools.enabled behavior) ── ?>
   <div class="ws-panel<?= $active === 'actions' ? ' active' : '' ?>" id="ws-panel-actions"
@@ -221,7 +221,7 @@ function render_agent_workspace(array $ctx): void
     <section class="card">
       <div class="card-head"><h3>Activity</h3>
         <button type="button" class="btn-sm btn-ghost" data-tl-refresh>Refresh</button></div>
-      <p class="muted small">Checks, updates, alerts, repairs, and administrator actions for this device.</p>
+      <p class="muted small">Checks, updates, alerts, repairs, and administrator actions for this computer.</p>
       <div class="ws-timeline" data-timeline="<?= $id ?>">
         <ol class="ws-tl-list" data-tl-list></ol>
         <p class="muted small" data-tl-status>Loading…</p>
@@ -239,7 +239,7 @@ function render_agent_workspace(array $ctx): void
   </div>
   <pre id="qa-output" class="mp-code"></pre>
 </section>
-<footer class="ep-footer"><span>Milepost agent <?= e((string)($ctx['agentVersion']??'—')) ?></span><span>Choose a section above to inspect or manage this device.</span></footer>
+<footer class="ep-footer"><span><?= trim((string)($ctx['agentVersion'] ?? '')) !== '' ? 'Milepost agent ' . e((string)$ctx['agentVersion']) : 'Milepost agent version not reported yet' ?></span><span>Choose a section above to inspect or manage this computer.</span></footer>
 </div>
 <script src="assets/js/endpoint.js?v=<?= MP_ASSET_VER ?>" defer></script>
 
@@ -341,7 +341,7 @@ function render_agent_workspace(array $ctx): void
           showOutput(title || j.action_name || j.job_type, j.output || (j.running ? 'Running…' : '(no output)'), j.status === 'error');
           if (j.running) {
             if (attempts >= POLL_MAX) { showOutput(title || j.job_type,
-              (j.output ? j.output + '\n\n' : '') + '… still running — reopen this device later to see the result.', false);
+              (j.output ? j.output + '\n\n' : '') + '… still running — reopen this computer later to see the result.', false);
               activeJob = null; return; }
             var delay = Math.min(1500 + attempts * 250, 6000);   // backoff so a queued/offline job never hammers
             timer = setTimeout(function () { pollJob(title); }, delay); return;
@@ -385,7 +385,7 @@ function render_agent_workspace(array $ctx): void
     });
     btn.addEventListener('click', function () { runAction(a, inputs, btn); });
     head.appendChild(el('strong', null, a.display_name));
-    head.appendChild(el('span', 'tag ' + (RISK[a.tier] || 'tag-sev-info'), {read:'Checks only',standard:'Changes this device',elevated:'Administrator action',destructive:'May interrupt work'}[a.tier] || 'Review before running'));
+    head.appendChild(el('span', 'tag ' + (RISK[a.tier] || 'tag-sev-info'), {read:'Checks only',standard:'Changes this computer',elevated:'Administrator action',destructive:'May interrupt work'}[a.tier] || 'Review before running'));
     if (a.description) head.appendChild(el('span', 'muted small', a.description));
     wrapEl.appendChild(head);
     if ((a.params || []).length) wrapEl.appendChild(pbox);
@@ -394,7 +394,7 @@ function render_agent_workspace(array $ctx): void
     return wrapEl;
   }
   function runAction(a, inputs, btn) {
-    if (a.requires_confirm && !confirm('Run "' + a.display_name + '" on this device now?')) return;
+    if (a.requires_confirm && !confirm('Run "' + a.display_name + '" on this computer now?')) return;
     var params = {}; for (var k in inputs) params[k] = inputs[k].value;
     btn.disabled = true; showOutput(a.display_name, 'Sending…', false); revealOutput();
     fetch('tools_action.php', {
@@ -435,13 +435,40 @@ function render_agent_workspace(array $ctx): void
   function humanAge(sec) { sec = Math.max(0, Math.floor(sec));
     if (sec < 60) return sec + 's ago'; if (sec < 3600) return Math.floor(sec / 60) + 'm ago';
     if (sec < 86400) return Math.floor(sec / 3600) + 'h ago'; return Math.floor(sec / 86400) + 'd ago'; }
-  function tlRow(ev) {
+  // Plain words for what the activity feed sends as keys. Display only: the feed itself is unchanged.
+  var TL_STATUS = { done: 'Finished', error: 'Failed', expired: 'Expired', queued: 'Waiting', running: 'Running',
+                    open: 'Open', acked: 'Being reviewed', resolved: 'Resolved', ran: 'Ran' };
+  var TL_JOB = { script: 'Saved script', agent_update: 'Milepost agent update', winget_upgrade: 'App upgrades' };
+  // The feed's own fixed sentences, one by one. Nothing else is reworded: a quick action, a script or
+  // an automation keeps the name a person gave it, whatever words it contains.
+  var TL_TITLE = { 'Device enrolled': 'Computer enrolled', 'Device archived': 'Computer archived' };
+  var TL_DETAIL = { 'Automated self-heal script ran on this device.': 'Automated self-heal script ran on this computer.',
+                    'Current endpoint generation passed.': 'This computer passed verification as it is set up now.' };
+  function tlPlain(ev) {
+    var title = ev.title || '', detail = ev.detail || '';
+    if (ev.type === 'alert') return { title: 'Alert', detail: detail };          // the reading itself says what it was about
+    if (ev.type === 'command') {
+      // a command with no label in the feed arrives as its job type key
+      if (/^[a-z0-9_]+$/.test(title)) title = TL_JOB[title] || (title.charAt(0).toUpperCase() + title.slice(1).replace(/_/g, ' '));
+    }
+    if (ev.source === 'jobs') {
+      var code = / · exit (-?[0-9]+)$/.exec(detail);
+      detail = !code ? '' : (code[1] === '0' ? 'Completed without an error.' : 'Ended with error code ' + code[1] + '.');
+    }
+    if (ev.source === 'audit' && Object.prototype.hasOwnProperty.call(TL_TITLE, title)) title = TL_TITLE[title];
+    if ((ev.source === 'audit' || ev.source === 'automation') && Object.prototype.hasOwnProperty.call(TL_DETAIL, detail)) detail = TL_DETAIL[detail];
+    return { title: title, detail: detail };
+  }
+  function tlRow(rawEvent) {
+    var plain = tlPlain(rawEvent), ev = {};
+    for (var key in rawEvent) ev[key] = rawEvent[key];
+    ev.title = plain.title; ev.detail = plain.detail;
     var li = el('li', 'ws-tl-item');
     var ic = el('span', 'ws-tl-icon', ICON[ev.icon] || ICON[ev.source] || '•'); li.appendChild(ic);
     var body = el('div', 'ws-tl-body');
     var line = el('div', 'ws-tl-title');
     line.appendChild(el('span', 'ws-tl-name', ev.title || ''));
-    if (ev.severity && SEV[ev.severity]) line.appendChild(el('span', 'tag ' + SEV[ev.severity], ev.status || ev.severity));
+    if (ev.severity && SEV[ev.severity]) line.appendChild(el('span', 'tag ' + SEV[ev.severity], TL_STATUS[ev.status] || ev.status || ev.severity));
     body.appendChild(line);
     if (ev.detail) body.appendChild(el('div', 'ws-tl-detail muted small', ev.detail));
     var meta = el('div', 'ws-tl-meta muted small');
@@ -472,7 +499,7 @@ function render_agent_workspace(array $ctx): void
         (d.events || []).forEach(function (ev) { tlList.appendChild(tlRow(ev)); });
         tlNext = d.next_before || null;
         if (tlMore) tlMore.hidden = !d.has_more;
-        if (tlStatus) tlStatus.textContent = tlList.children.length ? '' : 'No recent activity for this device.';
+        if (tlStatus) tlStatus.textContent = tlList.children.length ? '' : 'No recent activity for this computer.';
       })
       .catch(function () { tlLoading = false; if (tlStatus) tlStatus.textContent = 'Could not load activity.'; });
   }

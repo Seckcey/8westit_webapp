@@ -16,8 +16,8 @@ layout_header('Westy alert queue',$user);
 ?>
 <link rel="stylesheet" href="assets/css/westy_queue.css?v=20261002">
 <main class="westy-queue" id="westy-queue" data-queue="<?= e($queue['id']) ?>" data-csrf="<?= e(csrf_token()) ?>">
-  <div class="page-head"><div><p class="muted small">Each device stays tracked</p><h2>Westy alert queue</h2></div><a class="btn-sm btn-ghost" href="work_queue.php">Needs attention</a></div>
-  <p class="page-sub">Westy investigates alerts and performs ordinary authorized repairs on supported devices. Actions that need approval hold only that device while other devices continue. You can leave this page; the background worker continues.</p>
+  <div class="page-head"><div><p class="muted small">Each computer stays tracked</p><h2>Westy alert queue</h2></div><a class="btn-sm btn-ghost" href="work_queue.php">Needs attention</a></div>
+  <p class="page-sub">Westy investigates alerts and performs ordinary authorized repairs on supported computers. Actions that need approval hold only that computer while other computers continue. You can leave this page; the background worker continues.</p>
   <div id="westy-queue-error" class="alert" role="alert" hidden></div>
   <section class="card westy-queue-summary" aria-labelledby="westy-queue-state">
     <h3 id="westy-queue-state">Loading your queue…</h3><p id="westy-queue-message" role="status" aria-live="polite"></p>

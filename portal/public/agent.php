@@ -281,7 +281,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             try {
                 $repairJobId = mp_job_insert(db(), $id, (int)$user['id'], 'rustdesk_refresh', '');
                 audit((int)$user['id'], $id, 'rustdesk_repair', 'job=' . $repairJobId);
-                $_SESSION['mp_flash'] = ['ok', 'Remote-access repair is queued — if one was already pending, Milepost safely reused it. The endpoint rechecks RustDesk and verifies a new password and current device ID on its next check-in.'];
+                $_SESSION['mp_flash'] = ['ok', 'Remote-access repair is queued — if one was already pending, Milepost safely reused it. The computer rechecks RustDesk and verifies a new password and current device ID on its next check-in.'];
             } catch (MpRustDeskRepairRefused $e) {
                 $_SESSION['mp_flash'] = ['err', 'This computer changed before the repair could be queued and no password was rotated. Update or reinstall Milepost agent '
                     . rustdesk_readiness_repair_min_version() . ' or newer, let it report the remote-access capability, then try again.'];
@@ -623,6 +623,8 @@ $metricsOrigin = parse_url(rt_metrics_ws_url(), PHP_URL_HOST);
 $metricsPort = parse_url(rt_metrics_ws_url(), PHP_URL_PORT);
 layout_header($agent['display_name'] ?: $agent['hostname'], $user, true, false,
     is_string($metricsOrigin) ? 'wss://' . $metricsOrigin . ($metricsPort ? ':' . $metricsPort : '') : '');
+// Page fixes on top of endpoint.css; its own version suffix, so a change here needs no shared version bump.
+echo '<link rel="stylesheet" href="assets/css/computer.css?v=' . e(MP_ASSET_VER) . '-c1">';
 
 /* ── Phase 5 Tier B: per-card render closures. Each emits its section's EXACT original
    markup; the classic composition below concatenates them byte-for-byte, and the Technician
@@ -690,7 +692,7 @@ $render_live = function () use ($id, $agent, $liveStale, $liveSrc, $fmtAge, $liv
     <span class="mp-fresh<?= $liveStale ? ' mp-stale' : '' ?>" data-live-fresh><?php
       if ($liveSrc === 'realtime') { echo 'Connecting to current readings'; }
       elseif ($liveSrc === 'snapshot') { echo 'Updated ' . e($fmtAge($liveAge)); }
-      else { echo '—'; }
+      else { echo 'No reading yet'; }
     ?></span>
     <span class="dot <?= $liveOnline ? 'dot-on' : 'dot-off' ?>" data-live-dot></span>
   </h3>
@@ -727,7 +729,7 @@ $render_live = function () use ($id, $agent, $liveStale, $liveSrc, $fmtAge, $liv
     </div>
   </div>
   <p class="muted small" data-live-time>Reading and report times appear when available.</p>
-  <p class="muted small mp-live-hint" data-live-empty<?= $liveSrc === 'none' ? '' : ' hidden' ?>>Waiting for current usage readings. The device will report them when it checks in.</p>
+  <p class="muted small mp-live-hint" data-live-empty<?= $liveSrc === 'none' ? '' : ' hidden' ?>>Waiting for current usage readings. The computer will report them when it checks in.</p>
 </section>
 <?php
 };
@@ -819,7 +821,7 @@ $pList    = $patch ? (json_decode((string)$patch['pending_json'], true) ?: []) :
         <?php if ($anyNoKb): ?><p class="muted small" style="margin-top:8px">Greyed rows have no KB number, so this KB selection cannot install them. Their installation is not confirmed. Westy can assess supported computers using the full Windows Update identity.</p><?php endif; ?>
         <?php if (($user['role'] ?? '') === 'admin'): ?>
           <div class="rule-editor-actions">
-            <button class="btn-sm btn-primary" onclick="return confirm('Install the selected updates on this device now? It runs in the background and may require a reboot afterward.');">Install selected</button>
+            <button class="btn-sm btn-primary" onclick="return confirm('Install the selected updates on this computer now? It runs in the background and may require a reboot afterward.');">Install selected</button>
             <span class="muted small">Installation can take several minutes. Restart remains a separate action in Commands.</span>
           </div>
         <?php else: ?>
@@ -831,7 +833,7 @@ $pList    = $patch ? (json_decode((string)$patch['pending_json'], true) ?: []) :
       <details style="margin-top:16px">
         <summary class="muted small" style="cursor:pointer">Roll back — updates Milepost installed here (<?= count($pInstalled) ?>)</summary>
         <p class="muted small" style="margin:8px 0 4px">Best-effort uninstall (DISM, then wusa). Servicing-stack, feature, and many cumulative updates
-          <b>cannot be removed</b> — the result reports that per-KB (fix-forward is the primary path). If this device is in a
+          <b>cannot be removed</b> — the result reports that per-KB (fix-forward is the primary path). If this computer is in a
           running rollout, pause it first so the update isn't re-installed.</p>
         <form method="post">
           <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
@@ -849,7 +851,7 @@ $pList    = $patch ? (json_decode((string)$patch['pending_json'], true) ?: []) :
             </tbody>
           </table>
           <div class="rule-editor-actions">
-            <button class="btn-sm btn-ghost" onclick="return confirm('Roll back the selected updates on this device? Best-effort — some updates cannot be uninstalled — and it may require a reboot afterward.');">Roll back selected</button>
+            <button class="btn-sm btn-ghost" onclick="return confirm('Roll back the selected updates on this computer? Best-effort — some updates cannot be uninstalled — and it may require a reboot afterward.');">Roll back selected</button>
           </div>
         </form>
       </details>
@@ -906,7 +908,7 @@ $wgList = $wg ? (json_decode((string)$wg['apps_json'], true) ?: []) : [];
         </table>
         <?php if (($user['role'] ?? '') === 'admin'): ?>
           <div class="rule-editor-actions">
-            <button class="btn-sm btn-primary" onclick="return confirm('Upgrade the selected apps on this device now? Updates run in the background.');">Upgrade selected</button>
+            <button class="btn-sm btn-primary" onclick="return confirm('Upgrade the selected apps on this computer now? Updates run in the background.');">Upgrade selected</button>
             <span class="muted small">App updates run as the system account; apps installed for a single user only may not appear.</span>
           </div>
         <?php else: ?>
@@ -937,7 +939,7 @@ $render_rd_repair = function () use ($csrf): void {
 $render_system = function () use ($au, $online, $agent, $id, $curVer, $auEnabled, $globalTarget, $updatePending, $devTarget, $canPushUpdate, $csrf, $clients, $isAdmin, $rdVer, $rdStatus, $rdProv, $rdCredentialCurrent, $rdFailed, $rdDegraded, $rdRepairRequired, $rdWarnings, $rdTarget, $canRdUpdate, $rdRepairAgentOk, $rdRepairBlockedCopy, $rdUpdStatus, $rdUpdDetail, $render_rd_repair, $isWindows, $hasRemoteSurface, $agentPlatform, $remoteDecision): void {
 ?>
   <section class="card" style="align-self:start">
-    <h3>Device details</h3>
+    <h3>Computer details</h3>
     <?php if ($hasRemoteSurface && $rdFailed): ?>
       <div class="alert alert-warning">Remote-access setup is
         <b><?= $rdRepairRequired ? 'waiting for administrator repair' : ($rdDegraded ? 'degraded and retrying' : 'failed') ?></b> on this computer —
@@ -1005,7 +1007,7 @@ $render_system = function () use ($au, $online, $agent, $id, $curVer, $auEnabled
       <dt>Logged-in user</dt><dd><?= e($agent['last_user'] ?: '—') ?></dd>
     </dl>
     <details class="mp-adv">
-      <summary>Advanced device details</summary>
+      <summary>Advanced computer details</summary>
       <dl class="kv">
         <dt>Hostname</dt><dd><?= e($agent['hostname']) ?></dd>
         <dt>Public IP</dt><dd><?= e($agent['public_ip'] ?: '—') ?></dd>
@@ -1293,7 +1295,7 @@ $render_runcmd = function () use ($isAdmin, $csrf, $agent): void {
   <?php if ($isAdmin): ?>
   <section class="card">
     <h3>Run a command</h3>
-    <p class="muted small">Advanced — commands run with full system rights on this device.</p>
+    <p class="muted small">Advanced — commands run with full system rights on this computer.</p>
     <form method="post">
       <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
       <input type="hidden" name="action" value="queue_job">
@@ -1330,7 +1332,7 @@ $render_runscript = function () use ($user, $csrf): void {
           <?php endforeach; ?>
         </select>
       </label>
-      <button class="btn-primary" onclick="return confirm('Run this saved script on this device now?');">Run script</button>
+      <button class="btn-primary" onclick="return confirm('Run this saved script on this computer now?');">Run script</button>
       <p class="muted small">Runs on the next check-in. Manage scripts under <a href="automation.php">Automation</a>.</p>
     </form>
   </section>
@@ -1489,7 +1491,7 @@ $render_qascript = function () use ($id, $csrf, $toolsOn, $isAdmin): void {
   }
 
   async function runAction(a, inputs, btn) {
-    if (a.requires_confirm && !confirm('Run "' + a.display_name + '" on this device now?')) return;
+    if (a.requires_confirm && !confirm('Run "' + a.display_name + '" on this computer now?')) return;
     const params = {}; for (const k in inputs) params[k] = inputs[k].value;
     btn.disabled = true;
     showOutput(a.display_name, 'Sending…', false);

@@ -291,7 +291,7 @@ list_check(str_contains($row, 'data-cl-user title="TANNER\luis.r">luis.r</td>') 
 list_check(!str_contains($rowOf($h, 13), 'test-patch'), 'A Mac has no Windows update scan to wait for, so it gets no "no scan" tag');
 
 list_check(preg_match('/<div class="cl-callout"[\s\S]*?1 computer needs critical updates\.[\s\S]*?href="patches\.php">Go to Updates<\/a>/', $h) === 1, 'Critical updates keep their one-click link to Updates');
-list_check(substr_count($h, 'btn-primary" href="deploy.php">Add computer</a>') === 1, 'One Add computer button');
+list_check(!str_contains($h, 'href="deploy.php">Add computer</a>'), 'No Add computer button of its own beside the one in the top bar');
 list_check(str_contains($h, 'assets/css/computers.css?v=synthetic') && str_contains($h, 'assets/js/computers.js?v=synthetic'), 'Page stylesheet and script, versioned');
 list_check(stripos($h, '<form') === false, 'A read-only list: no form');
 list_check(!str_contains($h, 'data-mp-onboarding-reminder'), 'A technician gets no setup reminder');
