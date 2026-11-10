@@ -61,7 +61,7 @@ test('the "no scan" chip is the plain tag at full strength', () => {
 
 test('a line inside a page head sits under the title, never pulled up into it', () => {
   assert.match(rule(SHELL_CSS, '.experience-shell .page-head h1,.experience-shell .page-head h2'), /margin:0/);
-  const sub = rule(SHELL_CSS, '.experience-shell .page-head .page-sub,.experience-shell .page-head p');
+  const sub = rule(SHELL_CSS, '.experience-shell .page-head .page-sub,.experience-shell .page-head :is(h1,h2)+p');
   assert.match(sub, /margin:4px 0 0/);
   // order matters: this must come after the general .page-sub rule with the negative top margin
   assert.ok(SHELL_CSS.indexOf('.experience-shell .page-head .page-sub') > SHELL_CSS.indexOf('.experience-shell .page-sub {'));
@@ -94,8 +94,9 @@ test('screen-reader text is hidden by the shared sheet on every page', () => {
   assert.match(hidden, /clip:rect\(0,0,0,0\)/);
 });
 
-test('small buttons and table headers do not break inside a word', () => {
-  assert.match(rule(APP_CSS, '.btn-sm'), /white-space:nowrap/);
+test('buttons in a row of actions and table headers do not break inside a word', () => {
+  assert.match(rule(APP_CSS, '.row-actions .btn-sm'), /white-space:nowrap/);
+  assert.doesNotMatch(rule(APP_CSS, '.btn-sm'), /nowrap/, 'a long label alone on a phone must be able to wrap');
   const head = rule(APP_CSS, '.grid thead th');
   assert.match(head, /overflow-wrap:normal/);
   assert.match(head, /word-break:normal/);

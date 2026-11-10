@@ -16,7 +16,7 @@
    INSIDE the head has the title directly above it, so there it gets a small positive gap instead, and
    the title keeps no bottom margin of its own. No page can make the two collide. */
 .experience-shell .page-head h1,.experience-shell .page-head h2 {margin:0}
-.experience-shell .page-head .page-sub,.experience-shell .page-head p {margin:4px 0 0}
+.experience-shell .page-head .page-sub,.experience-shell .page-head :is(h1,h2)+p {margin:4px 0 0}
 .experience-shell .panel {background:var(--surface);border:1px solid var(--line);border-radius:var(--r-lg);box-shadow:var(--shadow-sm);padding:20px 22px}
 .experience-shell .panel .panel,.experience-shell .card .card {box-shadow:none}
 .experience-shell .muted {color:var(--slate)}
