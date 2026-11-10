@@ -267,6 +267,19 @@ test('diagnostic outcome job fixtures stay CLI-only, private-config and in-memor
   assert.equal((stripPhpComments(source).match(/INSERT INTO jobs/gi) || []).length, 1);
 });
 
+test('Needs attention page job fixtures stay CLI-only, in-memory and without a portal bootstrap', () => {
+  const source = readN('portal/tests/work_queue_page_test.php');
+  assert.match(source, /PHP_SAPI !== 'cli'/);
+  assert.match(source, /new PDO\('sqlite::memory:'/);
+  // The page under test runs behind stubs written into a temp folder: no bootstrap, no config file,
+  // no MySQL. Its three seeded rows are already-failed commands, never a job an agent could receive.
+  assert.doesNotMatch(stripPhpComments(source), /(?:bootstrap|config)\.php|mysql:/i);
+  assert.match(source, /sys_get_temp_dir\(\) \. '\/mp-work-queue-page-'/);
+  assert.equal((stripPhpComments(source).match(/INSERT INTO jobs/gi) || []).length, 1);
+  assert.doesNotMatch(stripPhpComments(source), /INSERT INTO jobs[^;]*'(?:queued|running)'/i,
+    'the fixture seeds finished failures only');
+});
+
 test('no production PHP outside jobs.php contains a raw jobs INSERT', () => {
   const offenders = [];
   for (const rel of phpFilesUnder('portal')) {

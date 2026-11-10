@@ -74,7 +74,7 @@
 .attention-list th.attention-c-priority{width:118px}
 .attention-list th.attention-c-computer{width:22%}
 .attention-list th.attention-c-when{width:132px}
-.attention-list th.attention-c-action{width:148px}
+.attention-list th.attention-c-action{width:204px}
 .attention-list .grid td.attention-c-select{padding-right:0}
 .attention-page .westy-select-label{display:inline-flex;align-items:center;justify-content:center;min-width:28px;min-height:28px;margin:-3px 0 0;cursor:pointer}
 .attention-item-title{display:block;font:600 14.5px/1.4 var(--font-ui);color:var(--ink)}
@@ -90,11 +90,14 @@
 .attention-age span,.attention-age time{display:block}
 .attention-age time{margin-top:2px;color:var(--ink);font-size:13.5px}
 .attention-list .grid td.attention-action{white-space:nowrap}
-.attention-action>.btn-sm{min-width:76px;min-height:36px;vertical-align:top}
+.attention-action-main{display:flex;align-items:flex-start;gap:6px}
+.attention-action-main>.btn-sm{flex:1 1 auto;min-width:76px;min-height:36px}
+/* asking Westy stays one click away on every alert row: a quiet button under Review */
+.attention-westy-link{display:flex;width:100%;min-height:36px;margin-top:6px;white-space:normal}
 .attention-nomatch{color:var(--slate);text-align:center}
 
 /* row menu: a 36px button with a border at rest; the panel is a popover, not an in-flow disclosure */
-.attention-menu{position:relative;display:inline-block;margin-left:6px;vertical-align:top;text-align:left;white-space:normal}
+.attention-menu{position:relative;flex:none;text-align:left;white-space:normal}
 .attention-menu>summary{display:grid;place-items:center;width:36px;height:36px;border:1px solid var(--line-strong);border-radius:var(--r-md);
   background:var(--surface);color:var(--slate);cursor:pointer;list-style:none}
 .attention-menu>summary::-webkit-details-marker{display:none}
@@ -150,7 +153,7 @@
   .experience-shell .attention-list .grid,.attention-list .grid tbody{display:block}
   .attention-list .grid thead{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
   .attention-list .grid tbody tr{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 12px;padding:16px;border-bottom:1px solid var(--line)}
-  .attention-list .grid.has-select tbody tr{grid-template-columns:28px minmax(0,1fr) auto}
+  .attention-list .grid.has-select tbody tr{grid-template-columns:44px minmax(0,1fr) auto}
   .attention-list .grid tbody tr:last-child{border-bottom:0}
   .attention-list .grid td{display:block;padding:0;border:0;min-width:0;width:auto}
   .attention-list .grid td.attention-c-select{grid-column:1;grid-row:1}
@@ -161,10 +164,15 @@
   .attention-age time{display:inline;margin:0 0 0 4px;font-size:12.5px}
   .attention-list .grid td.attention-item-copy,.attention-list .grid td.attention-c-computer,.attention-list .grid td.attention-action{grid-column:1/-1}
   .attention-client{display:inline;margin:0 0 0 8px}
-  .attention-list .grid td.attention-action{display:flex;gap:8px;text-align:left;margin-top:4px}
-  .attention-action>.btn-sm{flex:1 1 auto;min-height:44px}
-  .attention-menu{margin-left:0}
+  .attention-list .grid td.attention-action{margin-top:4px}
+  .attention-action-main{gap:8px}
+  .attention-action-main>.btn-sm,.attention-westy-link{min-height:44px}
+  .attention-westy-link{margin-top:8px}
   .attention-menu>summary{width:44px;height:44px}
+  /* 44px targets inside a card: menu choices, the Westy tick box and the details toggle */
+  .attention-menu-item,.attention-menu-panel button{min-height:44px}
+  .attention-page .westy-select-label{min-width:44px;min-height:44px;margin:-8px 0 0 -8px}
+  .attention-page .attention-technical summary{min-height:44px}
   .attention-list .grid #wq-nomatch td{grid-column:1/-1}
 }
 @media(max-width:780px){

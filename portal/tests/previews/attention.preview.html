@@ -2,13 +2,13 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<base href="../../">
+<base href="../../public/">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Milepost: Needs attention preview</title>
 <!-- Static preview of Needs attention (work_queue.php). The page below is the real page's own output for a made-up
      workspace with a Westy queue available, generated through the page-test harness; every name and number is invented.
-     The shell is copied from _style-preview.html. Open it from a static server: php -S 127.0.0.1:8765 -t portal/public,
-     then /assets/css/attention.preview.html -->
+     The shell is copied from _style-preview.html. Open it from a static server: php -S 127.0.0.1:8765 -t portal,
+     then /tests/previews/attention.preview.html. It lives beside the tests so it is never served in production. -->
 <script>(function(){try{var t=localStorage.getItem('mp-theme')||'system';document.documentElement.setAttribute('data-theme',t);}catch(e){document.documentElement.setAttribute('data-theme','system');}})();</script>
 <link rel="stylesheet" href="assets/w365/w365.css">
 <link rel="stylesheet" href="assets/css/app.css">
@@ -92,7 +92,7 @@
     <p class="attention-summary-line">9 things need a look. 2 are urgent.</p>
   </div>
   <div class="attention-head-actions">
-    <span class="attention-updated">Updated <span data-utc="2026-11-10 03:50">03:50 UTC</span></span>
+    <span class="attention-updated">Updated <span data-utc="2026-11-10 05:21">05:21 UTC</span></span>
     <button type="button" id="wq-refresh" class="btn-sm btn-ghost">Refresh</button>
     <a class="btn-sm btn-ghost" href="alerts.php">View all alerts</a>
   </div>
@@ -149,16 +149,16 @@ rule: disk_pct:c:">
 Rule: disk_pct:C:</p></details></div>
             </td>
           <td class="attention-c-computer" data-label="Computer and client"><a href="agent.php?id=10">FRONTDESK-02</a><span class="attention-client">Harbor Dental</span></td>
-          <td class="attention-age" data-label="When"><span>Opened</span><time title="2026-11-10 00:50:45 UTC">3 hours ago</time></td>
-          <td class="attention-action"><a class="btn-sm btn-primary" href="agent.php?id=10&amp;tab=timeline" aria-label="Review issue: FRONTDESK-02">Review</a>            <details class="attention-menu attention-ignore"><summary aria-label="More actions"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg></summary>
+          <td class="attention-age" data-label="When"><span>Opened</span><time title="2026-11-10 02:21:33 UTC">3 hours ago</time></td>
+          <td class="attention-action"><div class="attention-action-main"><a class="btn-sm btn-primary" href="agent.php?id=10&amp;tab=timeline" aria-label="Review issue: FRONTDESK-02">Review</a>            <details class="attention-menu attention-ignore"><summary aria-label="More actions for FRONTDESK-02"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg></summary>
               <div class="attention-menu-panel">
-                <a class="attention-menu-item" href="westy_diag.php?alert_id=100">Troubleshoot with Westy</a>
                 <form method="post" action="attention_action.php">
                   <input type="hidden" name="csrf" value="synthetic-csrf"><input type="hidden" name="action" value="ignore"><input type="hidden" name="id" value="100">
                   <p class="attention-menu-note">Ignoring hides this type of alert here. Monitoring continues.</p>
                   <button type="submit" name="scope" value="once">Ignore Once</button><button type="submit" name="scope" value="device">Ignore for this Device</button><button type="submit" name="scope" value="client">Ignore for this Client</button>
-                </form>              </div>
-            </details></td>
+                </form>
+              </div>
+            </details></div>            <a class="btn-sm btn-ghost attention-westy-link" href="westy_diag.php?alert_id=100">Troubleshoot with Westy<span class="attention-sr">: FRONTDESK-02</span></a></td>
         </tr>
               <tr data-kind="patch" data-search="xray-station harbor dental 2 critical updates pending review the available updates and choose a suitable time with the client.">
           <td class="attention-c-select"></td>          <td class="attention-c-priority" data-label="Priority"><span class="tag tag-sev-critical">Urgent</span></td>
@@ -166,8 +166,8 @@ Rule: disk_pct:C:</p></details></div>
             <div class="attention-item-meta"><span class="attention-kind">Updates</span>              </div>
             </td>
           <td class="attention-c-computer" data-label="Computer and client"><a href="agent.php?id=15">XRAY-STATION</a><span class="attention-client">Harbor Dental</span></td>
-          <td class="attention-age" data-label="When"><span>Last scan</span><time title="2026-11-10 02:20:45 UTC">1 hour ago</time></td>
-          <td class="attention-action"><a class="btn-sm btn-ghost" href="agent.php?id=15&amp;tab=software" aria-label="Review updates: XRAY-STATION">Review</a></td>
+          <td class="attention-age" data-label="When"><span>Last scan</span><time title="2026-11-10 03:51:33 UTC">1 hour ago</time></td>
+          <td class="attention-action"><div class="attention-action-main"><a class="btn-sm btn-ghost" href="agent.php?id=15&amp;tab=software" aria-label="Review updates: XRAY-STATION">Review</a></div></td>
         </tr>
               <tr data-kind="job" data-search="tanner-ws-04 tanner engineering powershell command reported a failure review what happened before trying it again.">
           <td class="attention-c-select"></td>          <td class="attention-c-priority" data-label="Priority"><span class="tag tag-sev-warning">Can wait</span></td>
@@ -175,8 +175,8 @@ Rule: disk_pct:C:</p></details></div>
             <div class="attention-item-meta"><span class="attention-kind">Command</span>              <details class="attention-technical"><summary>Technical details</summary><p>Command #601 · error</p></details></div>
             </td>
           <td class="attention-c-computer" data-label="Computer and client"><a href="agent.php?id=14">TANNER-WS-04</a><span class="attention-client">Tanner Engineering</span></td>
-          <td class="attention-age" data-label="When"><span>Recorded</span><time title="2026-11-10 01:52:25 UTC">1 hour ago</time></td>
-          <td class="attention-action"><a class="btn-sm btn-ghost" href="agent.php?id=14&amp;tab=console" aria-label="Review command: TANNER-WS-04">Review</a></td>
+          <td class="attention-age" data-label="When"><span>Recorded</span><time title="2026-11-10 03:23:13 UTC">1 hour ago</time></td>
+          <td class="attention-action"><div class="attention-action-main"><a class="btn-sm btn-ghost" href="agent.php?id=14&amp;tab=console" aria-label="Review command: TANNER-WS-04">Review</a></div></td>
         </tr>
               <tr data-kind="alert" data-search="pos-front juniper bakery printing needs a check a watched service matched an alert rule. some services pause when idle; check its current state before taking action. service spooler 0 (≤ 1)
 rule: svc_running:spooler">
@@ -186,16 +186,16 @@ rule: svc_running:spooler">
 Rule: svc_running:spooler</p></details></div>
             </td>
           <td class="attention-c-computer" data-label="Computer and client"><a href="agent.php?id=16">POS-FRONT</a><span class="attention-client">Juniper Bakery</span></td>
-          <td class="attention-age" data-label="When"><span>Opened</span><time title="2026-11-10 03:25:45 UTC">25 minutes ago</time></td>
-          <td class="attention-action"><a class="btn-sm btn-ghost" href="agent.php?id=16&amp;tab=timeline" aria-label="Review issue: POS-FRONT">Review</a>            <details class="attention-menu attention-ignore"><summary aria-label="More actions"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg></summary>
+          <td class="attention-age" data-label="When"><span>Opened</span><time title="2026-11-10 04:56:33 UTC">25 minutes ago</time></td>
+          <td class="attention-action"><div class="attention-action-main"><a class="btn-sm btn-ghost" href="agent.php?id=16&amp;tab=timeline" aria-label="Review issue: POS-FRONT">Review</a>            <details class="attention-menu attention-ignore"><summary aria-label="More actions for POS-FRONT"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg></summary>
               <div class="attention-menu-panel">
-                <a class="attention-menu-item" href="westy_diag.php?alert_id=102">Troubleshoot with Westy</a>
                 <form method="post" action="attention_action.php">
                   <input type="hidden" name="csrf" value="synthetic-csrf"><input type="hidden" name="action" value="ignore"><input type="hidden" name="id" value="102">
                   <p class="attention-menu-note">Ignoring hides this type of alert here. Monitoring continues.</p>
                   <button type="submit" name="scope" value="once">Ignore Once</button><button type="submit" name="scope" value="device">Ignore for this Device</button><button type="submit" name="scope" value="client">Ignore for this Client</button>
-                </form>              </div>
-            </details></td>
+                </form>
+              </div>
+            </details></div>            <a class="btn-sm btn-ghost attention-westy-link" href="westy_diag.php?alert_id=102">Troubleshoot with Westy<span class="attention-sr">: POS-FRONT</span></a></td>
         </tr>
               <tr data-kind="alert" data-search="tanner-ws-04 tanner engineering computer activity needs a check processor use matched an alert rule. check whether an update or a busy app explains the reading. cpu 97% for 15 min
 rule: cpu">
@@ -205,16 +205,16 @@ rule: cpu">
 Rule: cpu</p></details></div>
             <p class="attention-item-note">This computer is offline, so Westy will wait.</p></td>
           <td class="attention-c-computer" data-label="Computer and client"><a href="agent.php?id=14">TANNER-WS-04</a><span class="attention-client">Tanner Engineering</span></td>
-          <td class="attention-age" data-label="When"><span>Opened</span><time title="2026-11-09 03:50:45 UTC">1 day ago</time></td>
-          <td class="attention-action"><a class="btn-sm btn-ghost" href="agent.php?id=14&amp;tab=timeline" aria-label="Review issue: TANNER-WS-04">Review</a>            <details class="attention-menu attention-ignore"><summary aria-label="More actions"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg></summary>
+          <td class="attention-age" data-label="When"><span>Opened</span><time title="2026-11-09 05:21:33 UTC">1 day ago</time></td>
+          <td class="attention-action"><div class="attention-action-main"><a class="btn-sm btn-ghost" href="agent.php?id=14&amp;tab=timeline" aria-label="Review issue: TANNER-WS-04">Review</a>            <details class="attention-menu attention-ignore"><summary aria-label="More actions for TANNER-WS-04"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg></summary>
               <div class="attention-menu-panel">
-                <a class="attention-menu-item" href="westy_diag.php?alert_id=101">Troubleshoot with Westy</a>
                 <form method="post" action="attention_action.php">
                   <input type="hidden" name="csrf" value="synthetic-csrf"><input type="hidden" name="action" value="ignore"><input type="hidden" name="id" value="101">
                   <p class="attention-menu-note">Ignoring hides this type of alert here. Monitoring continues.</p>
                   <button type="submit" name="scope" value="once">Ignore Once</button><button type="submit" name="scope" value="device">Ignore for this Device</button><button type="submit" name="scope" value="client">Ignore for this Client</button>
-                </form>              </div>
-            </details></td>
+                </form>
+              </div>
+            </details></div>            <a class="btn-sm btn-ghost attention-westy-link" href="westy_diag.php?alert_id=101">Troubleshoot with Westy<span class="attention-sr">: TANNER-WS-04</span></a></td>
         </tr>
               <tr data-kind="offline" data-search="tanner-srv-01 tanner engineering this computer has not checked in it may be turned off or disconnected. check with the person using it.">
           <td class="attention-c-select"></td>          <td class="attention-c-priority" data-label="Priority"><span class="tag tag-sev-warning">Can wait</span></td>
@@ -222,8 +222,8 @@ Rule: cpu</p></details></div>
             <div class="attention-item-meta"><span class="attention-kind">Computer check-in</span>              </div>
             </td>
           <td class="attention-c-computer" data-label="Computer and client"><a href="agent.php?id=11">TANNER-SRV-01</a><span class="attention-client">Tanner Engineering</span></td>
-          <td class="attention-age" data-label="When"><span>Last seen</span><time title="2026-11-09 22:50:45 UTC">5 hours ago</time></td>
-          <td class="attention-action"><a class="btn-sm btn-ghost" href="agent.php?id=11" aria-label="Review computer: TANNER-SRV-01">Review</a></td>
+          <td class="attention-age" data-label="When"><span>Last seen</span><time title="2026-11-10 00:21:33 UTC">5 hours ago</time></td>
+          <td class="attention-action"><div class="attention-action-main"><a class="btn-sm btn-ghost" href="agent.php?id=11" aria-label="Review computer: TANNER-SRV-01">Review</a></div></td>
         </tr>
               <tr data-kind="offline" data-search="desktop-7q2k1f  this computer has not checked in it may be turned off or disconnected. check with the person using it.">
           <td class="attention-c-select"></td>          <td class="attention-c-priority" data-label="Priority"><span class="tag tag-sev-warning">Can wait</span></td>
@@ -231,8 +231,8 @@ Rule: cpu</p></details></div>
             <div class="attention-item-meta"><span class="attention-kind">Computer check-in</span>              </div>
             </td>
           <td class="attention-c-computer" data-label="Computer and client"><a href="agent.php?id=17">DESKTOP-7Q2K1F</a><span class="attention-client">No client assigned</span></td>
-          <td class="attention-age" data-label="When"><span>Last seen</span><time title="2026-11-07 03:50:45 UTC">3 days ago</time></td>
-          <td class="attention-action"><a class="btn-sm btn-ghost" href="agent.php?id=17" aria-label="Review computer: DESKTOP-7Q2K1F">Review</a></td>
+          <td class="attention-age" data-label="When"><span>Last seen</span><time title="2026-11-07 05:21:33 UTC">3 days ago</time></td>
+          <td class="attention-action"><div class="attention-action-main"><a class="btn-sm btn-ghost" href="agent.php?id=17" aria-label="Review computer: DESKTOP-7Q2K1F">Review</a></div></td>
         </tr>
               <tr data-kind="patch" data-search="frontdesk-02 harbor dental restart needed to finish updates a restart is waiting. check with the person using this computer before restarting it.">
           <td class="attention-c-select"></td>          <td class="attention-c-priority" data-label="Priority"><span class="tag tag-sev-warning">Can wait</span></td>
@@ -240,8 +240,8 @@ Rule: cpu</p></details></div>
             <div class="attention-item-meta"><span class="attention-kind">Updates</span>              </div>
             </td>
           <td class="attention-c-computer" data-label="Computer and client"><a href="agent.php?id=10">FRONTDESK-02</a><span class="attention-client">Harbor Dental</span></td>
-          <td class="attention-age" data-label="When"><span>Last scan</span><time title="2026-11-10 03:35:45 UTC">15 minutes ago</time></td>
-          <td class="attention-action"><a class="btn-sm btn-ghost" href="agent.php?id=10&amp;tab=software" aria-label="Review restart: FRONTDESK-02">Review</a></td>
+          <td class="attention-age" data-label="When"><span>Last scan</span><time title="2026-11-10 05:06:33 UTC">15 minutes ago</time></td>
+          <td class="attention-action"><div class="attention-action-main"><a class="btn-sm btn-ghost" href="agent.php?id=10&amp;tab=software" aria-label="Review restart: FRONTDESK-02">Review</a></div></td>
         </tr>
               <tr data-kind="patch" data-search="tanner-ws-04 tanner engineering 3 updates pending review the available updates and choose a suitable time with the client.">
           <td class="attention-c-select"></td>          <td class="attention-c-priority" data-label="Priority"><span class="tag tag-sev-warning">Can wait</span></td>
@@ -249,8 +249,8 @@ Rule: cpu</p></details></div>
             <div class="attention-item-meta"><span class="attention-kind">Updates</span>              </div>
             </td>
           <td class="attention-c-computer" data-label="Computer and client"><a href="agent.php?id=14">TANNER-WS-04</a><span class="attention-client">Tanner Engineering</span></td>
-          <td class="attention-age" data-label="When"><span>Last scan</span><time title="2026-11-10 02:50:45 UTC">1 hour ago</time></td>
-          <td class="attention-action"><a class="btn-sm btn-ghost" href="agent.php?id=14&amp;tab=software" aria-label="Review updates: TANNER-WS-04">Review</a></td>
+          <td class="attention-age" data-label="When"><span>Last scan</span><time title="2026-11-10 04:21:33 UTC">1 hour ago</time></td>
+          <td class="attention-action"><div class="attention-action-main"><a class="btn-sm btn-ghost" href="agent.php?id=14&amp;tab=software" aria-label="Review updates: TANNER-WS-04">Review</a></div></td>
         </tr>
             <tr id="wq-nomatch" style="display:none"><td colspan="6" class="attention-nomatch">No items match. Try another computer, client, or issue.</td></tr>
       </tbody>
@@ -361,12 +361,18 @@ Rule: cpu</p></details></div>
     })();
     apply();
 
-    /* Row menus: one open at a time; a click elsewhere or Escape closes it. */
+    /* Row menus: one open at a time. A click elsewhere, Escape, or focus moving out closes it, so an
+       open panel never sits over the next row's controls while someone tabs on. */
     var menus = Array.prototype.slice.call(document.querySelectorAll('.attention-menu'));
     menus.forEach(function (menu) {
       menu.addEventListener('toggle', function () {
         if (!menu.open) return;
         menus.forEach(function (other) { if (other !== menu) other.open = false; });
+      });
+      menu.addEventListener('focusout', function (ev) {
+        // relatedTarget is where focus went; null means it left the page or a plain click, which the
+        // click handler below deals with.
+        if (menu.open && ev.relatedTarget && !menu.contains(ev.relatedTarget)) menu.open = false;
       });
     });
     document.addEventListener('click', function (ev) {
@@ -376,9 +382,12 @@ Rule: cpu</p></details></div>
       if (ev.key !== 'Escape') return;
       menus.forEach(function (menu) {
         if (!menu.open) return;
+        // Focus goes back to the menu's own button only when it was inside this menu; if the person
+        // has already moved on, Escape must not pull them back.
+        var inside = menu.contains(document.activeElement);
         menu.open = false;
         var opener = menu.querySelector('summary');
-        if (opener) opener.focus();
+        if (inside && opener) opener.focus();
       });
     });
   })();

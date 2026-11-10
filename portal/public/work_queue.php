@@ -83,16 +83,21 @@ $kindLabel = ['alert' => 'Alert', 'offline' => 'Computer check-in', 'patch' => '
 $currentView = !$historyView && !$ignoredView;
 $canSelect = $queueReady && $currentView && !$activeQueue;   // tick alerts for a Westy queue
 $columns = $canSelect ? 6 : 5;
-$openCount = (int)$snap['totals']['items'];
+// The headline and the view links count everything that needs a look; the list below shows at most
+// the cap. totals.items is counted after the cap, so it is the number of rows, not the amount of work.
+$openCount = (int)$snap['total_before_cap'];
+$historyCount = (int)$snap['history_total_before_cap'];
 $urgentCount = (int)$snap['totals']['critical'];
 $truncated = $historyView ? $snap['history_truncated'] : $snap['truncated'];
+// When every row shown is urgent and more work was cut off, the urgent count is a floor, and says so.
+$urgentIsFloor = $snap['truncated'] && $urgentCount >= (int)$snap['cap'];
 
 // The three views of this page. Current work lists them under the list (they are rare destinations);
 // History and Ignored show them first, because there they are the way back.
-$renderViews = static function (bool $first) use ($snap, $ignoredRules, $historyView, $ignoredView, $currentView): void { ?>
+$renderViews = static function (bool $first) use ($openCount, $historyCount, $ignoredRules, $historyView, $ignoredView, $currentView): void { ?>
 <nav class="attention-view-tabs<?= $first ? ' is-first' : '' ?>" aria-label="Work queue view">
-  <a href="work_queue.php"<?= $currentView ? ' aria-current="page"' : '' ?>>Current work <span><?= (int)$snap['totals']['items'] ?></span></a>
-  <a href="work_queue.php?view=history"<?= $historyView ? ' aria-current="page"' : '' ?>>Older command history <span><?= (int)$snap['history_totals']['items'] ?></span></a>
+  <a href="work_queue.php"<?= $currentView ? ' aria-current="page"' : '' ?>>Current work <span><?= $openCount ?></span></a>
+  <a href="work_queue.php?view=history"<?= $historyView ? ' aria-current="page"' : '' ?>>Older command history <span><?= $historyCount ?></span></a>
   <a href="work_queue.php?view=ignored"<?= $ignoredView ? ' aria-current="page"' : '' ?>>Manage ignored alerts <span><?= count($ignoredRules) ?></span></a>
 </nav>
 <?php };
@@ -108,7 +113,7 @@ layout_header('Technician Workspace · Needs attention', $user);
     <p class="attention-summary-line"><?php if ($ignoredView): ?>Alerts your team chose to ignore. Monitoring and alert history continue.<?php
       elseif ($historyView): ?>Command failures more than <?= (int)$snap['recent_failure_days'] ?> days old. This is history, not a sign that a computer still has a problem.<?php
       elseif ($openCount === 0): ?>Open alerts, missed check-ins, waiting updates and failed commands, most urgent first.<?php
-      else: ?><?= $openCount ?> <?= $openCount === 1 ? 'thing needs' : 'things need' ?> a look.<?php if ($urgentCount > 0): ?> <?= $urgentCount ?> <?= $urgentCount === 1 ? 'is' : 'are' ?> urgent.<?php endif; ?><?php endif; ?></p>
+      else: ?><?= $openCount ?> <?= $openCount === 1 ? 'thing needs' : 'things need' ?> a look.<?php if ($urgentCount > 0): ?> <?= $urgentIsFloor ? 'At least ' : '' ?><?= $urgentCount ?> <?= $urgentCount === 1 ? 'is' : 'are' ?> urgent.<?php endif; ?><?php endif; ?></p>
   </div>
   <div class="attention-head-actions">
     <span class="attention-updated">Updated <span data-utc="<?= e(gmdate('Y-m-d H:i')) ?>"><?= e(gmdate('H:i')) ?> UTC</span></span>
@@ -168,7 +173,7 @@ layout_header('Technician Workspace · Needs attention', $user);
   <?php if ($truncated): ?>
   <div class="mp-next attention-next">
     <div class="mp-next-body">
-      <span class="mp-next-label">Showing the <?= (int)$snap['cap'] ?> most urgent of <?= (int)($historyView ? $snap['history_total_before_cap'] : $snap['total_before_cap']) ?></span>
+      <span class="mp-next-label">Showing the <?= (int)$snap['cap'] ?> <?= $historyView ? 'most recent' : 'most urgent' ?> of <?= $historyView ? $historyCount : $openCount ?></span>
       <span class="mp-next-text">Use the filters below to narrow the list.</span>
     </div>
   </div>
@@ -227,17 +232,17 @@ layout_header('Technician Workspace · Needs attention', $user);
             <?php if ($canSelect && $alertId > 0): foreach ($queueReadiness[$alertId] ?? [] as $queueReason): ?><p class="attention-item-note"><?= e(westy_queue_reason($queueReason)) ?></p><?php endforeach; endif; ?></td>
           <td class="attention-c-computer" data-label="Computer and client"><?php if ($aid > 0): ?><a href="agent.php?id=<?= $aid ?>"><?= e($it['device']) ?></a><?php else: ?><?= e($it['device']) ?><?php endif; ?><span class="attention-client"><?= e($it['client'] !== '' ? $it['client'] : 'No client assigned') ?></span></td>
           <td class="attention-age" data-label="When"><span><?= e($it['age_context']) ?></span><time title="<?= e($it['at'] !== '' ? $it['at'] . ' UTC' : 'Time unavailable') ?>"><?= e($it['age_label']) ?></time></td>
-          <td class="attention-action"><a class="btn-sm <?= $index === 0 && !$historyView ? 'btn-primary' : 'btn-ghost' ?>" href="<?= e($it['href']) ?>" aria-label="<?= e($it['review_label'] . ($it['device'] !== '' ? ': ' . $it['device'] : '')) ?>">Review</a><?php if ($alertId > 0): ?>
-            <details class="attention-menu attention-ignore"><summary aria-label="More actions"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg></summary>
+          <td class="attention-action"><div class="attention-action-main"><a class="btn-sm <?= $index === 0 && !$historyView ? 'btn-primary' : 'btn-ghost' ?>" href="<?= e($it['href']) ?>" aria-label="<?= e($it['review_label'] . ($it['device'] !== '' ? ': ' . $it['device'] : '')) ?>">Review</a><?php if ($alertId > 0 && $canIgnore): ?>
+            <details class="attention-menu attention-ignore"><summary aria-label="More actions for <?= e($it['device'] !== '' ? $it['device'] : $it['title']) ?>"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg></summary>
               <div class="attention-menu-panel">
-                <a class="attention-menu-item" href="westy_diag.php?alert_id=<?= $alertId ?>">Troubleshoot with Westy</a>
-                <?php if ($canIgnore): ?><form method="post" action="attention_action.php">
+                <form method="post" action="attention_action.php">
                   <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>"><input type="hidden" name="action" value="ignore"><input type="hidden" name="id" value="<?= $alertId ?>">
                   <p class="attention-menu-note">Ignoring hides this type of alert here. Monitoring continues.</p>
                   <button type="submit" name="scope" value="once">Ignore Once</button><button type="submit" name="scope" value="device">Ignore for this Device</button><button type="submit" name="scope" value="client"<?= $it['client'] === '' ? ' disabled title="Assign this computer to a client first"' : '' ?>>Ignore for this Client</button>
-                </form><?php endif; ?>
+                </form>
               </div>
-            </details><?php endif; ?></td>
+            </details><?php endif; ?></div><?php if ($alertId > 0): ?>
+            <a class="btn-sm btn-ghost attention-westy-link" href="westy_diag.php?alert_id=<?= $alertId ?>">Troubleshoot with Westy<span class="attention-sr">: <?= e($it['device'] !== '' ? $it['device'] : $it['title']) ?></span></a><?php endif; ?></td>
         </tr>
       <?php endforeach; ?>
       <tr id="wq-nomatch" style="display:none"><td colspan="<?= $columns ?>" class="attention-nomatch"><?= e('No items match. Try another computer, client, or issue.') ?></td></tr>
@@ -349,12 +354,18 @@ layout_header('Technician Workspace · Needs attention', $user);
     })();
     apply();
 
-    /* Row menus: one open at a time; a click elsewhere or Escape closes it. */
+    /* Row menus: one open at a time. A click elsewhere, Escape, or focus moving out closes it, so an
+       open panel never sits over the next row's controls while someone tabs on. */
     var menus = Array.prototype.slice.call(document.querySelectorAll('.attention-menu'));
     menus.forEach(function (menu) {
       menu.addEventListener('toggle', function () {
         if (!menu.open) return;
         menus.forEach(function (other) { if (other !== menu) other.open = false; });
+      });
+      menu.addEventListener('focusout', function (ev) {
+        // relatedTarget is where focus went; null means it left the page or a plain click, which the
+        // click handler below deals with.
+        if (menu.open && ev.relatedTarget && !menu.contains(ev.relatedTarget)) menu.open = false;
       });
     });
     document.addEventListener('click', function (ev) {
@@ -364,9 +375,12 @@ layout_header('Technician Workspace · Needs attention', $user);
       if (ev.key !== 'Escape') return;
       menus.forEach(function (menu) {
         if (!menu.open) return;
+        // Focus goes back to the menu's own button only when it was inside this menu; if the person
+        // has already moved on, Escape must not pull them back.
+        var inside = menu.contains(document.activeElement);
         menu.open = false;
         var opener = menu.querySelector('summary');
-        if (opener) opener.focus();
+        if (inside && opener) opener.focus();
       });
     });
   })();

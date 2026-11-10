@@ -172,8 +172,11 @@ queue_check(str_contains($h, 'aria-label="Review updates: TANNER-WS-04"') && str
 
 // Row menu: the same actions as before, behind one button.
 queue_check(substr_count($h, '<details class="attention-menu attention-ignore">') === 2, 'Only alert rows get a menu');
-queue_check(substr_count($h, '<summary aria-label="More actions">') === 2, 'The menu button has a name');
-queue_check(substr_count($h, 'href="westy_diag.php?alert_id=100">Troubleshoot with Westy</a>') === 1, 'Troubleshoot with Westy is in the menu');
+queue_check(str_contains($h, '<summary aria-label="More actions for FRONTDESK-02">') && str_contains($h, '<summary aria-label="More actions for TANNER-WS-04">'), 'Each menu button names its computer');
+// Asking Westy is one click, as it was: a visible quiet button under Review on every alert row, outside the menu.
+queue_check(substr_count($h, 'class="btn-sm btn-ghost attention-westy-link" href="westy_diag.php?alert_id=') === 2
+    && str_contains($h, 'href="westy_diag.php?alert_id=100">Troubleshoot with Westy<span class="attention-sr">: FRONTDESK-02</span></a>'), 'Troubleshoot with Westy is a visible button on each alert row');
+queue_check(preg_match('/<div class="attention-menu-panel">[\s\S]*?<\/details>/', $h, $panel) === 1 && !str_contains($panel[0], 'westy_diag.php'), 'It is not inside the menu, which holds the Ignore choices only');
 queue_check(substr_count($h, '<form method="post" action="attention_action.php">') === 2 && substr_count($h, 'name="csrf" value="synthetic-csrf"') === 2, 'The ignore forms still post to attention_action.php with the token');
 foreach (['>Ignore Once<', '>Ignore for this Device<', '>Ignore for this Client<'] as $label) queue_check(substr_count($h, $label) === 2, "Ignore button $label");
 queue_check(str_contains($h, 'name="action" value="ignore"><input type="hidden" name="id" value="100">'), 'Same form fields');
@@ -188,7 +191,7 @@ queue_check(str_contains($h, 'assets/css/attention.css?v=synthetic-workfirst1'),
 // A customer-side viewer may read but not ignore: no form is offered.
 $r = $run(['tenant_id' => 1, 'role' => 'viewer'], $sql, $alerts, $patch);
 queue_check(substr_count($r['html'], '<tr data-kind=') === 5 && !str_contains($r['html'], 'attention_action.php') && !str_contains($r['html'], 'Ignore Once'), 'A role that cannot ignore is offered no ignore form');
-queue_check(substr_count($r['html'], 'Troubleshoot with Westy') === 2, 'Its menu still holds the Westy link');
+queue_check(substr_count($r['html'], 'Troubleshoot with Westy') === 2 && !str_contains($r['html'], 'attention-menu-panel'), 'It keeps the Westy button and gets no empty menu');
 
 // Westy queue set up: one quiet bar above the list, tick boxes in the list, every id the queue script needs.
 $r = $run(['tenant_id' => 1, 'role' => 'admin'], $sql, $alerts, $patch, true);
@@ -250,9 +253,14 @@ for ($i = 1; $i <= 251; $i++) $many .= "INSERT INTO agents (id,tenant_id,client_
 $r = $run($tech, $many, [], []);
 queue_check(str_contains($r['html'], 'class="mp-next attention-next"') && str_contains($r['html'], 'Showing the 250 most urgent of 251'), 'A capped list says how much it is showing');
 queue_check(substr_count($r['html'], '<tr data-kind=') === 250, 'And shows the cap');
+queue_check(str_contains($r['html'], '<p class="attention-summary-line">251 things need a look.</p>') && !str_contains($r['html'], '250 things'), 'The headline counts all the work, not the rows that fit');
+queue_check(str_contains($r['html'], '>Current work <span>251</span></a>'), 'So does the Current work link');
 
 // The page source keeps what the repository guards pin.
 $source = file_get_contents(__DIR__ . '/../public/work_queue.php');
+// History cannot reach the cap through this page today (its reader returns the latest 40 failures), so the
+// wording for a capped History is checked in the source: old failures are listed newest first, not by urgency.
+queue_check(str_contains($source, '<?= $historyView ? \'most recent\' : \'most urgent\' ?>'), 'A capped History would say "most recent", not "most urgent"');
 queue_check(stripos($source, 'mission') === false, 'No word containing "mission" in the page source (the guard matches the substring)');
 queue_check(preg_match('/href="<\?= e\(\$it\[\'href\'\]\) \?>">[\s\S]*?\$it\[\'review_label\'\]/', $source) === 1, 'Review still comes from the item href and review label');
 
