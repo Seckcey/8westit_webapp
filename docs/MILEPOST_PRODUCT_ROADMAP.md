@@ -18,36 +18,48 @@ release log: do not add dated release entries. Git history keeps every earlier v
 
 ### New look, search, and rebuilt technician pages in production
 
-Production serves `bd77e5c27e9c7cff7ae2f3705814b4c016c0dd88`. Every signed-in
+Production serves `97ae05068ecc46e8d8e49d42213255aa8a320ab4`. Every signed-in
 page uses one shared look: design tokens, a rail that marks the current page
 and groups its links, and a top bar with search (**Ctrl K**), **Add computer**,
 the app launcher and the account menu. Four areas have plain names in the rail,
 the search palette and their page headings: **Protection**, **Scripts and
-fixes**, **Team** and **Health board**.
+fixes**, **Team** and **Health board**. The account page is **My preferences**.
 
 **Needs attention** lists the work first, most urgent at the top, with one
 primary **Review** and a line that names open network alerts. **All computers**
 is one list that searches, filters, sorts and can group by client. **Updates**
 shows who is behind by client and site and keeps update plans on the same
-page. **Team** starts from an invitation, Home shows a new workspace its first
-steps, and the sign-in page explains a refused suite sign-in. The fleet screens
-(client report, policies, policy preview, automation, network, software,
-security, baselines and the script library) use plain words, and the automation
-review tables stay inside their cards.
+page. **Alerts** gives each description the width and has one primary **Review
+issue**. **Team** starts from an invitation, Home shows a new workspace its
+first steps and a **Recent computers** card, and the sign-in page explains a
+refused suite sign-in. The fleet screens (client report, policies, policy
+preview, automation, network, software, security, baselines and the script
+library) use plain words, and the automation review tables stay inside their
+cards.
 
-The runtime update replaced 56 files and added eight. All 505 files under
-`lib`, `public`, `resources` and `cron` match the commit by SHA-256, and the
-rollback archive `20261110T071528Z-a8132d70ae95-to-bd77e5c27e9c` holds the 56
-preimages. Production verification covered deployed file hashes, the public
+A second release on the same day fixed what a review of every screen in light,
+dark and phone views found. On a phone, a table wider than its card stacks into
+labelled rows or scrolls sideways with a hint; Alerts and the Health board's
+open alerts are cards; and the Health board fits the screen. The Updates
+clients table becomes cards whenever its own card is too narrow for it. The
+automation review pages say in plain words what is switched on and what must be
+approved before anything runs, and administrators find the server setting names
+in a closed **Technical details** fold.
+
+The latest runtime update replaced 68 files and added three. All 508 files
+under `lib`, `public`, `resources` and `cron` match the commit by SHA-256, and
+the rollback archive `20261110T103555Z-bd77e5c27e9c-to-97ae05068ecc` holds the
+68 preimages. Production verification covered deployed file hashes, the public
 sign-in page, signed-out redirects and a PHP error log with no new entries.
-Nobody signed in on production for this release. The screens were reviewed
+Nobody signed in on production for either release. The screens were reviewed
 from the screens gallery (`portal/tests/screens_gallery.mjs`), which renders
-every page screen with made-up data in light, dark and phone views.
+every page screen with made-up data in light, dark and phone views; before the
+second release every screen that changed was checked again in all three.
 
-The two approved SNMP monitors resumed 78 seconds after the scoped Stop
+The two approved SNMP monitors resumed 67 seconds after the scoped Stop
 began, with zero canceled runs or credential tests and no missed poll. Each
 monitor completed two healthy scheduled polls. The following scheduled rollup
-completed at **2026-11-10 07:22:02 UTC**. The deployment restored the original
+completed at **2026-11-10 10:37:01 UTC**. The deployment restored the original
 cron files and timers.
 
 [New look PR #815](https://github.com/Seckcey/8westit_webapp/pull/815) ·
@@ -60,7 +72,13 @@ cron files and timers.
 [PR #826](https://github.com/Seckcey/8westit_webapp/pull/826) ·
 [Review tables PR #823](https://github.com/Seckcey/8westit_webapp/pull/823) ·
 [Screens gallery PR #822](https://github.com/Seckcey/8westit_webapp/pull/822) and
-[PR #824](https://github.com/Seckcey/8westit_webapp/pull/824)
+[PR #824](https://github.com/Seckcey/8westit_webapp/pull/824) ·
+[Shared fixes PR #827](https://github.com/Seckcey/8westit_webapp/pull/827) ·
+[Fleet screens PR #829](https://github.com/Seckcey/8westit_webapp/pull/829) ·
+[Technician pages PR #830](https://github.com/Seckcey/8westit_webapp/pull/830) ·
+[Release fixes PR #832](https://github.com/Seckcey/8westit_webapp/pull/832),
+[PR #835](https://github.com/Seckcey/8westit_webapp/pull/835) and
+[PR #836](https://github.com/Seckcey/8westit_webapp/pull/836)
 
 ### Shared Settings, device navigation, and client People in production
 
