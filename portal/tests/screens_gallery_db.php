@@ -946,6 +946,14 @@ function mp_gallery_pdo(string $file, string $infoFile): PDO
             rt_last_connect_at = datetime('now', '-' || (SELECT seen_secs FROM gallery_fresh f WHERE f.agent_id = agents.id) || ' seconds')
             WHERE id IN (SELECT agent_id FROM gallery_fresh)");
         $pdo->exec("UPDATE agent_metrics_latest SET sampled_at = datetime('now', '-45 seconds') WHERE agent_id IN (SELECT agent_id FROM gallery_fresh)");
+        // A UniFi inventory counts as current for 15 minutes after its last refresh.
+        if ($pdo->query("SELECT 1 FROM unifi_connections LIMIT 1")->fetchColumn()) {
+            $pdo->exec("UPDATE unifi_connections SET last_attempt_at = datetime('now', '-2 minutes'), last_success_at = datetime('now', '-2 minutes') WHERE is_enabled = 1");
+            $pdo->exec("UPDATE unifi_accounts SET last_attempt_at = datetime('now', '-2 minutes'), last_success_at = datetime('now', '-2 minutes')");
+        }
+        // Remote-access readiness is judged on the age of the last RustDesk status report.
+        $pdo->exec("UPDATE agents SET rustdesk_status_json = json_set(rustdesk_status_json, '$.status_received_at', strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-40 seconds'))
+            WHERE id IN (SELECT agent_id FROM gallery_fresh) AND json_valid(rustdesk_status_json) AND json_extract(rustdesk_status_json, '$.status_received_at') IS NOT NULL");
     }
     return $pdo;
 }
