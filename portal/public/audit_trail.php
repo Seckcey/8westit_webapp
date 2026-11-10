@@ -117,7 +117,7 @@ be its own reviewed change.</p>
       <tbody>
       <?php foreach ($events as $ev): ?>
         <tr>
-          <td class="muted small"><?= e($ev['ts']) ?></td>
+          <td class="muted small" data-label="When (UTC)"><?= e($ev['ts']) ?></td>
           <td><?= e($ev['user']) ?></td>
           <td class="muted small"><?= e($ev['agent'] !== '' ? $ev['agent'] : '—') ?></td>
           <td><span class="tag"><?= e($ev['action']) ?></span></td>

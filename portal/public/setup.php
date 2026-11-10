@@ -55,7 +55,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
 <main class="login-card">
   <?php if ($msg): ?><div class="alert"><?= e($msg) ?></div><?php endif; ?>
   <form method="post">
-    <label>Full name<input name="full_name" placeholder="Frank Gonzalez" value="<?= e($typedName) ?>"></label>
+    <label>Full name<input name="full_name" placeholder="Avery Quinn" value="<?= e($typedName) ?>"></label>
     <label>Email <small>(you sign in with this)</small><input type="email" name="email" required autofocus autocomplete="username" value="<?= e($typedEmail) ?>"></label>
     <label>Password <small>(10+ characters)</small><input type="password" name="password" required minlength="10" autocomplete="new-password"></label>
     <label>Confirm password<input type="password" name="password_confirm" required minlength="10" autocomplete="new-password"></label>

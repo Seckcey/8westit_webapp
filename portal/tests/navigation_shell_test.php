@@ -166,7 +166,7 @@ t('B: the rail names its groups and pages in plain words',
     && ($houseLinks['audit_trail.php'] ?? '') === 'Audit trail' && ($houseLinks['computers.php'] ?? '') === 'All computers');
 t('B: names pinned elsewhere are unchanged',
     ($houseLinks['clients.php'] ?? '') === 'Clients & computers' && ($houseLinks['mobile_devices.php'] ?? '') === 'Phones & tablets'
-    && ($houseLinks['work_queue.php'] ?? '') === 'Needs attention' && ($houseLinks['account.php'] ?? '') === 'My Milepost preferences');
+    && ($houseLinks['work_queue.php'] ?? '') === 'Needs attention' && ($houseLinks['account.php'] ?? '') === 'My preferences');
 $homeRail = render_rail($house, 'index.php');
 t('B: the two groups are labelled Technician tools and MSP Admin',
     str_contains($homeRail, '<span class="nav-group-label">Technician tools</span>') && str_contains($homeRail, '<span class="nav-group-label">MSP Admin</span>'));
