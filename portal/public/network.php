@@ -409,7 +409,7 @@ layout_header('Network', $user);
         </label>
         <label class="small muted">Sign in with
           <select name="cred_id">
-            <option value="0">This computer's own account, then ask at the computer</option>
+            <option value="0"><?= e($sender['hostname'] ?: 'The sending computer') ?>'s own account, then a prompt at <?= e($sender['hostname'] ?: 'the sending computer') ?></option>
             <?php foreach (($credsByClient[$nodeClient] ?? []) as $cr): ?>
               <option value="<?= (int)$cr['id'] ?>"><?= e($cr['label']) ?> (<?= e($cr['username']) ?>)</option>
             <?php endforeach; ?>

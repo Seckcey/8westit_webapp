@@ -499,7 +499,7 @@ if ($mpGuide): ?>
 
 <details class="card mp-collapse" id="sec-sched"<?= $prefillScript > 0 ? ' open' : '' ?>>
   <summary class="card-head mp-collapse-sum"><h3>Scheduled tasks</h3> <span class="muted small mp-tile-sum">Run a saved fix on a timer.</span></summary>
-  <p class="muted small">Run a saved script automatically on a regular schedule, on the computers you choose. Times are shown in UTC. Runs automatically in the background.</p>
+  <p class="muted small">Run a saved script automatically on a regular schedule, on the computers you choose. Times are kept in UTC, with your own time beside each one. Runs automatically in the background.</p>
   <?php if ($prefillScript > 0): ?><p class="alert alert-ok">The script is already picked below<?= $prefillRecommended ? ' and the <b>recommended settings</b> are pre-filled' : '' ?> — check "How often", then <b>Save schedule</b>. It saves turned Off; the Setting-up bubble on your screen keeps walking you.</p><?php endif; ?>
   <?php if (!$schedules): ?>
     <div class="mp-empty"><span class="mp-empty-ico">⏰</span>No scheduled tasks yet.</div>
@@ -512,7 +512,7 @@ if ($mpGuide): ?>
           <td><b><?= e($sc['name'] !== '' ? $sc['name'] : ('#' . (int)$sc['id'])) ?></b></td>
           <td class="muted small"><?= e($sc['script_name']) ?></td>
           <td class="muted small"><?= e($fmtScope($sc)) ?></td>
-          <td class="muted small"><?= e($fmtCadence($sc)) ?></td>
+          <td class="muted small"><?= e($fmtCadence($sc)) ?><?php if ($sc['recurrence'] !== 'interval'): ?> <span data-local-time="<?= e(substr((string)($sc['at_time'] ?? '00:00:00'), 0, 5)) ?>"<?= $sc['recurrence'] === 'weekly' ? ' data-local-dow="' . (int)$sc['dow'] . '"' : '' ?>></span><?php endif; ?></td>
           <td class="muted small"><?= $sc['last_run_at'] ? '<span data-utc="' . e(substr((string)$sc['last_run_at'], 0, 16)) . '">' . e(time_ago($sc['last_run_at'])) . '</span>' : 'Never' ?></td>
           <td>
             <?php
@@ -618,7 +618,7 @@ if ($mpGuide): ?>
           <td class="muted small"><?= e($au['script_name']) ?></td>
           <td class="muted small"><?= e($fmtScope($au)) ?></td>
           <td class="muted small">
-            <?= (int)$au['cooldown_min'] > 0 ? ('At most once every ' . (int)$au['cooldown_min'] . ' minutes') : 'No wait between runs' ?><?= (int)$au['max_per_day'] > 0 ? (', ' . (int)$au['max_per_day'] . ' times a day') : '' ?>.
+            <?= (int)$au['cooldown_min'] > 0 ? ('At most once every ' . (int)$au['cooldown_min'] . ' minutes on each computer') : 'No wait between runs on a computer' ?><?= (int)$au['max_per_day'] > 0 ? (', and ' . (int)$au['max_per_day'] . ' times a day in total') : '' ?>.
             <?php if ($v2Policy !== null): ?>
             <details><summary>Safety limits</summary>
               Checks within <?= (int)$v2Policy['verification_timeout_min'] ?> minutes that the alert cleared.
@@ -823,6 +823,23 @@ if(document.getElementById('au-mode'))auModeChanged(<?= json_encode($prefillAuto
   at.addEventListener('change',updHint);
   window.scLocalHint=updHint;
   updHint();
+})();
+/* Display-only: beside each saved schedule's UTC time, the same moment on the viewer's own clock. For a
+   weekly schedule the day is worked out too, because 02:00 UTC on Sunday is still Saturday evening in
+   the Americas. Nothing stored or submitted changes. */
+(function(){
+  var days=['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
+  [].forEach.call(document.querySelectorAll('[data-local-time]'),function(el){
+    var m=/^(\d{1,2}):(\d{2})$/.exec(el.getAttribute('data-local-time')||'');
+    if(!m)return;
+    var d=new Date();d.setUTCHours(parseInt(m[1],10),parseInt(m[2],10),0,0);
+    var dow=el.getAttribute('data-local-dow'),day='';
+    if(dow!==null&&/^[0-6]$/.test(dow)){
+      d.setUTCDate(d.getUTCDate()+((parseInt(dow,10)-d.getUTCDay()+7)%7));
+      day=days[d.getDay()]+' ';
+    }
+    el.textContent='('+day+d.toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'})+' your time)';
+  });
 })();
 </script>
 <?php layout_footer();

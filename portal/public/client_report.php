@@ -135,7 +135,7 @@ layout_header('Report · ' . (string)$client['name'], $user, false);
     <a class="btn-sm btn-ghost" href="client.php?id=<?= (int)$clientId ?>">Open client</a>
   </div>
 </div>
-<p class="page-sub">Last <?= (int)$days ?> days. Created <?= e(gmdate('j M Y', $report['generated_ts'])) ?>.</p>
+<p class="page-sub">Last <?= (int)$days ?> days. Created <span data-utc="<?= e(gmdate('Y-m-d H:i', $report['generated_ts'])) ?>"><?= e(gmdate('j M Y, H:i', $report['generated_ts'])) ?> UTC</span>.</p>
 
 <?php if ($f['devices'] === 0): ?>
   <div class="mp-panel is-info">
@@ -225,13 +225,14 @@ layout_header('Report · ' . (string)$client['name'], $user, false);
 <section class="card">
   <h3>Devices</h3>
   <table class="grid mini">
-    <thead><tr><th>Computer</th><th>Site</th><th>Status</th><th>Updates waiting</th></tr></thead>
+    <thead><tr><th>Computer</th><th>Site</th><th>Status</th><th>Agent version</th><th>Updates waiting</th></tr></thead>
     <tbody>
     <?php foreach ($agents as $a): $aid = (int)$a['id']; $p = $patchFleet[$aid] ?? null; ?>
       <tr>
         <td><a href="agent.php?id=<?= $aid ?>"><?= e((string)($a['display_name'] ?: $a['hostname'])) ?></a></td>
         <td class="muted small"><?= e(trim((string)($a['site'] ?? '')) !== '' ? (string)$a['site'] : '—') ?></td>
         <td><?php if (!empty($a['_online'])): ?><span class="tag tag-done">Online</span><?php else: ?><span class="tag">Offline</span><?php endif; ?></td>
+        <td class="muted small"><?= e(trim((string)($a['agent_version'] ?? '')) !== '' ? (string)$a['agent_version'] : '—') ?></td>
         <td class="muted small"><?= $p !== null ? (int)($p['pending_count'] ?? 0) : '—' ?></td>
       </tr>
     <?php endforeach; ?>
