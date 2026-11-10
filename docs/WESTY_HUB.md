@@ -1,6 +1,6 @@
 # Westy hub and running Companion version
 
-The Milepost sidebar places **Westy** immediately below **Bitdefender** for the existing administrator and technician roles. `westy.php` collects the existing computer, active alert, saved diagnostic session, and task history entry points. Opening diagnostics or an alert queue keeps Westy selected in the sidebar.
+The Milepost sidebar places **Westy** immediately below **Protection** for the existing administrator and technician roles. `westy.php` collects the existing computer, active alert, saved diagnostic session, and task history entry points. Opening diagnostics or an alert queue keeps Westy selected in the sidebar.
 
 Search finds non-archived computers in the signed-in operator's tenant. A selected computer is resolved again on the server before any history is read; a missing, retired, malformed, or other-tenant ID returns 404. Computer/client joins require the same tenant and exclude broken customer bindings. Selecting a computer filters the recent results; every destination retains its own existing authorization and execution checks.
 

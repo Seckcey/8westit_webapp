@@ -141,17 +141,18 @@ foreach (mp_nav_pages($house) as $page) {
 /* ── 2. Names: the target tree, with every test-pinned name left exactly as it was. ───────────── */
 t('B: the rail names its groups and pages in plain words',
     ($houseLinks['noc.php'] ?? '') === 'Health board' && ($houseLinks['msp_settings.php'] ?? '') === 'Overview'
+    && ($houseLinks['bitdefender.php'] ?? '') === 'Protection' && ($houseLinks['automation.php'] ?? '') === 'Scripts and fixes'
     && ($houseLinks['users.php'] ?? '') === 'Team' && ($houseLinks['westy_settings.php'] ?? '') === 'Westy settings'
     && ($houseLinks['audit_trail.php'] ?? '') === 'Audit trail' && ($houseLinks['computers.php'] ?? '') === 'All computers');
 t('B: names pinned elsewhere are unchanged',
     ($houseLinks['clients.php'] ?? '') === 'Clients & computers' && ($houseLinks['mobile_devices.php'] ?? '') === 'Phones & tablets'
-    && ($houseLinks['bitdefender.php'] ?? '') === 'Bitdefender' && ($houseLinks['automation.php'] ?? '') === 'Automatic Fixes'
     && ($houseLinks['work_queue.php'] ?? '') === 'Needs attention' && ($houseLinks['account.php'] ?? '') === 'My Milepost preferences');
 $homeRail = render_rail($house, 'index.php');
 t('B: the two groups are labelled Technician tools and MSP Admin',
     str_contains($homeRail, '<span class="nav-group-label">Technician tools</span>') && str_contains($homeRail, '<span class="nav-group-label">MSP Admin</span>'));
 t('B: the old group name and its sub-labels are gone from the rail',
-    !str_contains($homeRail, 'Technician Workspace') && !str_contains($homeRail, 'nav-sec') && !str_contains($homeRail, 'NOC'));
+    !str_contains($homeRail, 'Technician Workspace') && !str_contains($homeRail, 'nav-sec') && !str_contains($homeRail, 'NOC')
+    && !str_contains($homeRail, 'Bitdefender') && !str_contains($homeRail, 'Automatic') && !str_contains($homeRail, 'Users'));
 $icons = array_column(rail_links($homeRail), 'icon');
 t('B: no two rail items share an icon', count($icons) === count(array_unique($icons)) && !in_array('', $icons, true));
 

@@ -398,7 +398,7 @@ function mp_nav_pages(array $u): array
     }
     $pages[] = ['label' => 'Reports', 'href' => 'reports.php', 'keys' => 'report summary'];
     if ($staff) {
-        $pages[] = ['label' => 'Bitdefender', 'href' => 'bitdefender.php', 'keys' => 'protection antivirus security'];
+        $pages[] = ['label' => 'Protection', 'href' => 'bitdefender.php', 'keys' => 'bitdefender antivirus security'];
         $pages[] = ['label' => 'Westy', 'href' => 'westy.php', 'keys' => 'assistant help troubleshoot'];
     }
     foreach ([
@@ -407,7 +407,7 @@ function mp_nav_pages(array $u): array
         ['Updates', 'patches.php', 'patches patching windows update'],
         ['Software', 'software.php', 'apps applications programs installed'],
         ['Network', 'network.php', 'lan discovery switches printers'],
-        ['Automatic Fixes', 'automation.php', 'scripts automation scheduled tasks repair'],
+        ['Scripts and fixes', 'automation.php', 'automatic fixes automation scheduled tasks repair'],
         ['Script assistant', 'automation_assistant.php', 'automation assistant write a script'],
         ['Health board', 'noc.php', 'noc status board wallboard'],
         ['Baselines', 'baselines.php', 'unusual behaviour behavior'],
@@ -533,7 +533,7 @@ function layout_header(
     <?php endif; ?>
     <?php mp_nav_link('reports.php', 'reports', 'Reports', $mpActive); ?>
     <?php if ($u && in_array((string)($u['role'] ?? ''), ['admin', 'tech'], true)): ?>
-      <?php mp_nav_link('bitdefender.php', 'security', 'Bitdefender', $mpActive); ?>
+      <?php mp_nav_link('bitdefender.php', 'security', 'Protection', $mpActive); ?>
       <?php mp_nav_link('westy.php', 'assistant', 'Westy', $mpActive); ?>
     <?php endif; ?>
     <?php /* A group is closed until a person opens it; it then stays open for them (remembered in
@@ -547,7 +547,7 @@ function layout_header(
     <?php mp_nav_link('patches.php', 'updates', 'Updates', $mpActive); ?>
     <?php mp_nav_link('software.php', 'software', 'Software', $mpActive); ?>
     <?php mp_nav_link('network.php', 'network', 'Network', $mpActive); ?>
-    <?php mp_nav_link('automation.php', 'fixes', 'Automatic&nbsp;Fixes', $mpActive); ?>
+    <?php mp_nav_link('automation.php', 'fixes', 'Scripts and fixes', $mpActive); ?>
     <?php mp_nav_link('automation_assistant.php', 'script', 'Script assistant', $mpActive); ?>
     <?php mp_nav_link('noc.php', 'noc', 'Health board', $mpActive); ?>
     <?php mp_nav_link('baselines.php', 'baseline', 'Baselines', $mpActive); ?>

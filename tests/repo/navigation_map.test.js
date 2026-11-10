@@ -180,7 +180,7 @@ test('the palette names pages as the rail does and finds computers, people and c
     assert.ok(pagesFn.includes(`'${href}'`) && pagesFn.includes(`'${label}'`),
       `mp_nav_pages() must list ${href} as "${label}", exactly as the rail does`);
   }
-  for (const stale of ['Dashboard', 'Work Queue', 'Add Computers', 'My account', "'Assistant'", "'NOC'"]) {
+  for (const stale of ['Dashboard', 'Work Queue', 'Add Computers', 'My account', "'Assistant'", "'NOC'", "'Bitdefender'", "'Automatic Fixes'", "'Users'"]) {
     assert.ok(!PALETTE.includes(stale), `the palette still uses the retired page name ${stale}`);
   }
   assert.match(PALETTE, /\['label' => 'Add computer', 'href' => 'deploy\.php'/);

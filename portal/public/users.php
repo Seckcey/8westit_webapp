@@ -86,9 +86,9 @@ $addFailed = is_array($flash) && ($flash[0] ?? '') === 'err' && ($flash[2] ?? ''
 $inviteUrl = suite_issuer_base_url() . '/users.php';
 $users = tenant_query(db(), 'SELECT * FROM users WHERE tenant_id = ? ORDER BY role, username', [tenant_require()])->fetchAll();
 $csrf = csrf_token();
-layout_header('Users', $user);
+layout_header('Team', $user);
 ?>
-<div class="page-head"><h2>Users &amp; Techs</h2>
+<div class="page-head"><h2>Team</h2>
   <a class="btn-primary" href="<?= e($inviteUrl) ?>" rel="noopener" data-users-invite>Invite a teammate</a></div>
 <p class="page-sub">Who on your team can sign in, and what they're allowed to do.</p>
 <?php if ($flash): ?><div class="alert<?= $flash[0] === 'ok' ? ' alert-ok' : '' ?>"><?= e($flash[1]) ?></div><?php endif; ?>
