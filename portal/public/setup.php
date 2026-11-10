@@ -16,6 +16,7 @@
  */
 declare(strict_types=1);
 require_once __DIR__ . '/../lib/auth.php';
+require_once __DIR__ . '/../lib/asset_version.php';
 require_once __DIR__ . '/../lib/user_accounts.php';
 enforce_https();
 security_headers();
@@ -42,15 +43,15 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
 <link rel="icon" href="assets/img/favicon.ico" sizes="any">
 <link rel="apple-touch-icon" href="assets/img/apple-touch-icon.png">
 <script>(function(){try{var t=localStorage.getItem('mp-theme')||'system';document.documentElement.setAttribute('data-theme',t);}catch(e){document.documentElement.setAttribute('data-theme','system');}})();</script>
-<link rel="stylesheet" href="assets/css/app.css?v=20261109-suite-look-v1"></head>
+<link rel="stylesheet" href="assets/css/app.css?v=<?= e(MP_ASSET_VER) ?>"></head>
 <body class="login-body">
-<div class="login-hero">
+<header class="login-hero">
   <div class="login-brand">
     <img src="assets/img/logo-stacked.png" alt="Milepost" class="login-logo">
     <span class="badge login-fallback-badge">8</span>
     <h1>Milepost</h1><p>First-run setup — create your admin account</p>
   </div>
-</div>
+</header>
 <main class="login-card">
   <?php if ($msg): ?><div class="alert"><?= e($msg) ?></div><?php endif; ?>
   <form method="post">

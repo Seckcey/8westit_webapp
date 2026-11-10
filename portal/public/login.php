@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__ . '/../lib/auth.php';
+require_once __DIR__ . '/../lib/asset_version.php';
 enforce_https();
 security_headers();
 
@@ -31,16 +32,16 @@ $csrf = csrf_token();
 <link rel="icon" href="assets/img/favicon.ico" sizes="any">
 <link rel="apple-touch-icon" href="assets/img/apple-touch-icon.png">
 <script>(function(){try{var t=localStorage.getItem('mp-theme')||'system';document.documentElement.setAttribute('data-theme',t);}catch(e){document.documentElement.setAttribute('data-theme','system');}})();</script>
-<link rel="stylesheet" href="assets/css/app.css?v=20261109-suite-look-v1">
+<link rel="stylesheet" href="assets/css/app.css?v=<?= e(MP_ASSET_VER) ?>">
 </head>
 <body class="login-body">
-<div class="login-hero">
+<header class="login-hero">
   <div class="login-brand">
     <img src="assets/brand/milepost-logo-square-20260907.png" alt="Milepost — 8 West IT 365" class="login-logo" width="1254" height="1254">
     <span class="badge login-fallback-badge">8</span>
     <h1>Milepost</h1><p>by 8 West IT · Remote Management</p>
   </div>
-</div>
+</header>
 <main class="login-card">
   <?php if ($error): ?><div class="alert"><?= e($error) ?></div><?php endif; ?>
   <?php if ($notice): ?><div class="alert alert-ok"><?= e($notice) ?></div><?php endif; ?>

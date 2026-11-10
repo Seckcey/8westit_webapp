@@ -9,8 +9,8 @@ require_once __DIR__ . '/suite_managed_provider.php';
 require_once __DIR__ . '/tenant_branding.php';
 require_once __DIR__ . '/settings_access.php';
 
-/** Cache-busting version for static assets. Hand-bump on css/js changes. */
-if (!defined('MP_ASSET_VER')) define('MP_ASSET_VER', '20261109-suite-look-v1');
+/** Cache-busting version for static assets: defined in asset_version.php, hand-bumped on css/js changes. */
+require_once __DIR__ . '/asset_version.php';
 
 /**
  * Technician Workspace (Phase 5.1) UI switch — DEFAULT ON since the Phase 5.1 completion sprint.

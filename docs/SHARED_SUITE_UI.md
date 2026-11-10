@@ -31,7 +31,7 @@ bash tools/w365/sync-suite-ui.sh --tag vX.Y.Z --dest portal/public/assets/w365
 
 (or `tools/w365/sync-suite-ui.ps1 -Tag vX.Y.Z -Dest portal/public/assets/w365`). The script
 downloads the release, checks every file against its manifest and swaps the folder in one step.
-Then bump `MP_ASSET_VER` in `portal/lib/render.php` so browsers fetch the new files, and commit.
+Then bump `MP_ASSET_VER` in `portal/lib/asset_version.php` so browsers fetch the new files, and commit.
 Never hand-edit anything under `assets/w365/`.
 
 ## Tests

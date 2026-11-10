@@ -42,7 +42,7 @@ register_shutdown_function(static function () use ($root): void {
         @rmdir($dir);
     }
 });
-foreach (['public/setup.php', 'lib/tenancy.php', 'lib/user_accounts.php'] as $file) {
+foreach (['public/setup.php', 'lib/tenancy.php', 'lib/user_accounts.php', 'lib/asset_version.php'] as $file) {
     if (!copy(__DIR__ . '/../' . $file, "$root/$file")) throw new RuntimeException("Could not copy $file.");
 }
 file_put_contents("$root/lib/bootstrap.php", <<<'PHP'

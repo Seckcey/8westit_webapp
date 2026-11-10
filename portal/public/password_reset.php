@@ -24,6 +24,7 @@
  */
 declare(strict_types=1);
 require_once __DIR__ . '/../lib/auth.php';
+require_once __DIR__ . '/../lib/asset_version.php';
 require_once __DIR__ . '/../lib/mailer.php';
 enforce_https();
 
@@ -162,15 +163,15 @@ $csrf = csrf_token();
 <title>Reset password · Milepost</title>
 <link rel="icon" href="assets/img/favicon.ico" sizes="any">
 <script>(function(){try{var t=localStorage.getItem('mp-theme')||'system';document.documentElement.setAttribute('data-theme',t);}catch(e){document.documentElement.setAttribute('data-theme','system');}})();</script>
-<link rel="stylesheet" href="assets/css/app.css?v=20261109-suite-look-v1">
+<link rel="stylesheet" href="assets/css/app.css?v=<?= e(MP_ASSET_VER) ?>">
 </head>
 <body class="login-body">
-<div class="login-hero">
+<header class="login-hero">
   <div class="login-brand">
     <h1>Reset password</h1>
     <p>Milepost · 8 West IT</p>
   </div>
-</div>
+</header>
 <main class="login-card">
   <?php if ($notice): ?><div class="alert<?= $notice[0] === 'ok' ? ' alert-ok' : '' ?>"><?= e($notice[1]) ?></div><?php endif; ?>
 

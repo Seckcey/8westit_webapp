@@ -83,6 +83,7 @@ $portalDir = dirname(__DIR__);
 require_once $portalDir . '/lib/remote_readiness.php';
 $libFiles = [
     'alerts.php',
+    'asset_version.php',
     'auth.php',
     'bootstrap.php',
     'capabilities.php',
