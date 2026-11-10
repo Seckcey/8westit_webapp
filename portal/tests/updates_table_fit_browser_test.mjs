@@ -6,15 +6,20 @@
  * REAL app.css, experience.css and updates.css inside a column as wide as the card is in the product:
  * the window less the 246px navigation rail and 64px of page padding, and never more than 1116px.
  *
- * It then checks, at 1280 and 1440, that the table fits its card, that the last column ("Update this
- * client" for an administrator, the status chip for a technician) is whole, and that a client name is on one
- * line at 1440. It repeats the width checks with every letter spaced a little wider, because the product
- * uses the reader's own system font and a table that only just fits one font is cut off in another.
+ * The page chooses between a table and one card per client by the width of that column (a container
+ * query), in the reader's own system font. So the rule this test holds the page to is about the layout,
+ * not about one font: WHATEVER it chose, nothing may be wider than the card. It checks that at 1280 and
+ * 1440, for both roles, three ways:
+ *   plain          the page as it is;
+ *   wider letters  every letter spaced wider, standing in for a wider font;
+ *   long name      a client whose name is one 36-letter word, which cannot wrap between words.
+ * At 1440 the clients must be a table, with every ordinary name on one line. At 1280 a table or cards are
+ * both right; the run prints which, with the measurements, so a log shows what a machine's font did.
  *
  * No server, no database, no network. Every name here is made up.
  *
  * Run: NODE_PATH=<dir>/node_modules node portal/tests/updates_table_fit_browser_test.mjs
- * MP_UPDATES_FIT_SPACING=.12em widens the letters further, to see how much room the table has left.
+ * MP_UPDATES_FIT_SPACING=.12em widens the letters further, to see how much room the layout has left.
  */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -29,8 +34,9 @@ const { chromium } = require('playwright');
 const portal = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const root = await mkdtemp(path.join(os.tmpdir(), 'mp-updates-fit-browser-'));
 const php = process.env.MP_PHP_BINARY || 'php';
-/** How much wider the second pass makes every letter. A larger value shows how much room is left. */
+/** How much wider the "wider letters" pass makes every letter. A larger value shows how much room is left. */
 const spacing = /^\.\d{1,2}em$/.test(process.env.MP_UPDATES_FIT_SPACING || '') ? process.env.MP_UPDATES_FIT_SPACING : '.06em';
+const LONG_NAME = 'Northbridgewaterfrontconservancytrust';
 let browser;
 let checks = 0;
 
@@ -69,15 +75,19 @@ $GLOBALS['test_report'] = [
     $client(14, 'Larkspur Architects', 12, 8, 6, 5, 4, 1, 6, [$site('Remote staff', 3, 1, 0, 2, 2, 1, 1), $site('Studio', 9, 7, 6, 3, 2, 0, 1)], 2),
     $client(15, 'Example Law', 12, 12, 12, 0, 0, 0, 0, [$site('(no site)', 12, 12, 12, 0, 0, 0)]),
 ];
+if (($argv[2] ?? '') === 'long') {
+    $GLOBALS['test_report'][] = $client(16, '${LONG_NAME}', 14, 13, 6, 31, 9, 3, 12, [$site('${LONG_NAME}annex', 14, 13, 6, 31, 9, 3, 5)], 5);
+}
 $_GET = []; $_SERVER['REQUEST_METHOD'] = 'GET';
 require __DIR__ . '/public/patches.php';
 `;
 
-function renderPage(role) {
-  const r = spawnSync(php, [path.join(root, 'run.php'), role], { encoding: 'utf8' });
+function renderPage(role, variant) {
+  const r = spawnSync(php, [path.join(root, 'run.php'), role, variant], { encoding: 'utf8' });
   assert.equal(r.status, 0, `patches.php renders for ${role}: ${r.stderr || r.stdout}`);
   assert.equal(r.stderr, '', `patches.php renders for ${role} without warnings`);
-  assert.match(r.stdout, /<table class="grid upd-table"/, `the ${role} page has the clients table`);
+  assert.match(r.stdout, /<div class="upd-fit">\s*<div class="upd-table-wrap" id="upd-table-wrap">\s*<table class="grid upd-table"/,
+    `the ${role} page has the clients table inside the box its width is measured on`);
   return r.stdout;
 }
 
@@ -90,27 +100,40 @@ function documentFor(html, column, wider) {
 <link rel="stylesheet" href="assets/css/app.css">
 <link rel="stylesheet" href="assets/css/experience.css">
 <style>html,body{margin:0}main.container{width:auto;max-width:none;margin:0;padding:0}
-#upd-table-wrap{box-sizing:border-box;width:${column}px;max-width:none}
-${wider ? '.upd-table,.upd-table *{letter-spacing:' + spacing + '}' : ''}</style>
+.upd-fit{box-sizing:border-box;width:${column}px;max-width:none}
+${wider ? '.upd-fit,.upd-fit *{letter-spacing:' + spacing + '}' : ''}</style>
 </head><body class="experience-shell"><main class="container">${html}</main></body></html>`;
 }
 
 async function measure(page) {
   return page.evaluate(() => {
+    const fit = document.querySelector('.upd-fit');
     const wrap = document.getElementById('upd-table-wrap');
     const table = wrap.querySelector('table.upd-table');
-    const w = wrap.getBoundingClientRect();
+    const edge = Math.round(fit.getBoundingClientRect().right);
+    const digit = document.createElement('span');
+    digit.style.cssText = 'display:inline-block;width:1ch;letter-spacing:0';
+    fit.appendChild(digit);
+    const ch = digit.getBoundingClientRect().width;
+    digit.remove();
+    let widest = { right: 0, what: '' };
+    for (const el of wrap.querySelectorAll('*')) {
+      const r = el.getBoundingClientRect();
+      if (r.width === 0 || r.height === 0) continue;
+      if (r.right > widest.right) widest = { right: r.right, what: el.tagName.toLowerCase() + (el.className ? '.' + String(el.className).split(' ')[0] : '') + ' "' + el.textContent.trim().slice(0, 30) + '"' };
+    }
     const last = Array.from(table.querySelectorAll('td.upd-act > *')).map((el) => {
       const r = el.getBoundingClientRect();
       return { text: el.textContent.trim(), right: Math.round(r.right), lines: el.getClientRects().length };
     });
     const names = Array.from(table.querySelectorAll('tbody[data-upd-client] tr:first-child th a')).map((a) => {
-      return { text: a.textContent.trim(), lines: a.getClientRects().length };
+      const r = a.getBoundingClientRect(), cell = a.closest('th').getBoundingClientRect();
+      return { text: a.textContent.trim(), lines: a.getClientRects().length, right: Math.round(r.right), cellRight: Math.round(cell.right) };
     });
     return {
-      display: getComputedStyle(table).display, sheet: getComputedStyle(wrap).overflowX,
-      have: wrap.clientWidth, need: wrap.scrollWidth, wrapRight: Math.round(w.right),
-      tableRight: Math.round(table.getBoundingClientRect().right), last, names,
+      container: getComputedStyle(fit).containerType, mode: getComputedStyle(table).display === 'table' ? 'table' : 'cards',
+      have: fit.clientWidth, need: Math.max(wrap.scrollWidth, table.scrollWidth), edge, ch: Math.round(ch * 100) / 100,
+      widestRight: Math.round(widest.right), widest: widest.what, pageWide: document.documentElement.scrollWidth, last, names,
     };
   });
 }
@@ -122,37 +145,61 @@ try {
   await writeFile(path.join(root, 'lib', 'render.php'), renderStub);
   await writeFile(path.join(root, 'lib', 'patch.php'), patchStub);
   await writeFile(path.join(root, 'run.php'), runner);
-  const pages = { admin: renderPage('admin'), tech: renderPage('tech') };
-  assert.ok(pages.admin.includes('>Update this client</button>'), 'an administrator is offered "Update this client"');
-  assert.ok(!pages.tech.includes('data-upd-plan='), 'a technician is not offered "Update this client"');
-  assert.ok(pages.tech.includes('<span class="tag tag-sev-warning">Needs updates</span>'), 'a technician sees the "Needs updates" chip in its place');
+  const pages = {};
+  for (const role of ['admin', 'tech']) for (const variant of ['plain', 'long']) pages[`${role}-${variant}`] = renderPage(role, variant);
+  assert.ok(pages['admin-plain'].includes('>Update this client</button>'), 'an administrator is offered "Update this client"');
+  assert.ok(!pages['tech-plain'].includes('data-upd-plan='), 'a technician is not offered "Update this client"');
+  assert.ok(pages['tech-plain'].includes('<span class="tag tag-sev-warning">Needs updates</span>'), 'a technician sees the "Needs updates" chip in its place');
+  assert.ok(pages['admin-long'].includes(`>${LONG_NAME}</a>`), 'the long-name page lists the one-word client');
 
   browser = await chromium.launch({ headless: true });
+  const cases = [
+    { key: 'plain', label: 'plain', variant: 'plain', wider: false },
+    { key: 'wider', label: `wider letters (${spacing})`, variant: 'plain', wider: true },
+    { key: 'long', label: 'one-word 36-letter name', variant: 'long', wider: false },
+    { key: 'long-wider', label: `one-word 36-letter name, wider letters (${spacing})`, variant: 'long', wider: true },
+  ];
   for (const role of ['admin', 'tech']) {
     for (const width of [1280, 1440]) {
-      for (const wider of [false, true]) {
+      for (const c of cases) {
         const context = await browser.newContext({ viewport: { width, height: 900 }, javaScriptEnabled: false, deviceScaleFactor: 1 });
         const page = await context.newPage();
-        const file = path.join(root, `${role}-${width}${wider ? '-wider' : ''}.html`);
-        await writeFile(file, documentFor(pages[role], cardWidth(width), wider));
+        const file = path.join(root, `${role}-${width}-${c.key}.html`);
+        await writeFile(file, documentFor(pages[`${role}-${c.variant}`], cardWidth(width), c.wider));
         await page.goto(pathToFileURL(file).href, { waitUntil: 'load' });
         const m = await measure(page);
-        const where = `${role}, ${width}px window (card ${cardWidth(width)}px)${wider ? ', wider letters' : ''}`;
-        assert.equal(m.sheet, 'auto', `${where}: updates.css is applied (the table sits in its scroll frame)`);
-        assert.equal(m.display, 'table', `${where}: the clients are a table at this width, not cards`);
+        const where = `${role}, ${width}px window (card ${cardWidth(width)}px), ${c.label}`;
+        console.log(`  ${where}: ${m.mode}, needs ${m.need}px of ${m.have}px, widest thing ends at ${m.widestRight}px of ${m.edge}px, 1ch = ${m.ch}px`);
+
+        assert.equal(m.container, 'inline-size', `${where}: updates.css is applied and the card measures its own width`);
         assert.equal(m.have, cardWidth(width), `${where}: the card is as wide as in the product`);
-        assert.ok(m.need <= m.have + 1, `${where}: the table needs ${m.need}px and its card has ${m.have}px`);
-        assert.ok(m.tableRight <= m.wrapRight + 1, `${where}: the table ends at ${m.tableRight}px, its card at ${m.wrapRight}px`);
+        // The rule: whatever the page chose, nothing is wider than the card and the page does not scroll sideways.
+        assert.ok(m.need <= m.have + 1, `${where}: the ${m.mode} needs ${m.need}px and the card has ${m.have}px`);
+        assert.ok(m.widestRight <= m.edge + 1, `${where}: ${m.widest} ends at ${m.widestRight}px, past the card's edge at ${m.edge}px`);
+        assert.ok(m.pageWide <= width, `${where}: the page is ${m.pageWide}px wide in a ${width}px window`);
         assert.ok(m.last.length > 0, `${where}: the last column has something in it`);
         for (const item of m.last) {
-          assert.ok(item.right <= m.wrapRight, `${where}: "${item.text}" in the last column ends at ${item.right}px, inside the card (${m.wrapRight}px)`);
+          assert.ok(item.right <= m.edge, `${where}: "${item.text}" in the last column ends at ${item.right}px, inside the card (${m.edge}px)`);
           assert.equal(item.lines, 1, `${where}: "${item.text}" in the last column is on one line`);
         }
-        if (width === 1440 && !wider) {
-          assert.ok(m.names.length >= 4, `${where}: the client names are links`);
-          for (const name of m.names) assert.equal(name.lines, 1, `${where}: the client name "${name.text}" is on one line`);
+        for (const name of m.names) {
+          assert.ok(name.right <= name.cellRight + 1, `${where}: the client name "${name.text}" ends at ${name.right}px, inside its cell (${name.cellRight}px)`);
         }
-        checks += 5 + m.last.length * 2 + (width === 1440 && !wider ? m.names.length : 0);
+        checks += 6 + m.last.length * 2 + m.names.length;
+        if (width === 1440) {
+          assert.equal(m.mode, 'table', `${where}: a 1116px card has room for the table`);
+          checks += 1;
+          if (c.key === 'plain') {
+            assert.ok(m.names.length >= 4, `${where}: the client names are links`);
+            for (const name of m.names) assert.equal(name.lines, 1, `${where}: the client name "${name.text}" is on one line`);
+            checks += 1 + m.names.length;
+          }
+        }
+        if (c.variant === 'long') {
+          const long = m.names.find((n) => n.text === LONG_NAME);
+          assert.ok(long, `${where}: the one-word client name is shown`);
+          checks += 1;
+        }
         await context.close();
       }
     }

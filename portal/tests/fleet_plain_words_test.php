@@ -352,7 +352,16 @@ words_check(!preg_match('/\.upd-table tbody th\{[^}]*min-width:(1[6-9]\d|[2-9]\d
 words_check(!str_contains($updatesSheet, '.upd-table thead th:first-child{width:'), 'Updates: no column of the clients table is given a share of the width');
 words_check(str_contains($updatesSheet, '.upd-table thead th{border-bottom:0;white-space:normal;'), 'Updates: a two-word heading may wrap');
 words_check(preg_match('/\.upd-avg\{[^}]*white-space:nowrap/', $updatesSheet) === 0, 'Updates: the average line may wrap');
-words_check(preg_match('/@media\(max-width:1250px\)\{\s*\.upd-table-wrap\{overflow:visible\}/', $updatesSheet) === 1, 'Updates: clients become cards below the width the table needs');
+// The switch between the table and the cards follows the card's own width (a container query), in the
+// card's own font, never the window's width: the same card is narrower with the navigation rail showing.
+words_check(str_contains($updatesSheet, '.upd-fit{container-type:inline-size;container-name:updclients;min-width:0}'), 'Updates: the card measures its own width');
+words_check(preg_match('/@container updclients \(max-width:calc\(300px \+ 84ch\)\)\{\s*\.upd-table-wrap\{overflow:visible\}/', $updatesSheet) === 1,
+    'Updates: clients become cards when the card is narrower than the table needs, with room to spare');
+words_check(preg_match('/@media\([^)]*\)\{\s*\.upd-table-wrap\{overflow:visible\}/', $updatesSheet) === 0, 'Updates: the switch no longer depends on the window width');
+words_check(str_contains($updatesSheet, '.upd-table tbody th{font-weight:600;text-align:left;overflow-wrap:anywhere;min-width:140px}'),
+    'Updates: a client name may break anywhere once it is down to its floor, so one long word cannot widen the table');
+words_check(preg_match('/<div class="upd-fit">\n\s*<div class="upd-table-wrap" id="upd-table-wrap"/', $src('public/patches.php')) === 1
+    && substr_count($src('public/patches.php'), 'class="upd-fit"') === 1, 'Updates: the clients table sits in the box its width is measured on');
 $fleetSheet = $src('public/assets/css/fleet-screens.css');
 words_check(str_contains($fleetSheet, '.sw-search .sw-search-field input[type="search"]{width:100%;margin:0;padding-left:34px !important}'),
     'Software: the search text starts clear of the magnifier, whatever the shell rule for text boxes says');
@@ -360,7 +369,7 @@ words_check(str_contains($src('public/policies.php'), "<label>Move to group\n   
     'Policies: the group picker says what it does, so a stacked row is not labelled "Group" twice');
 words_check(substr_count($src('public/automation_review.php'), '<td class="review-col-state"><span class="tag <?= e($cClass) ?>"><?= e($cLabel) ?></span></td>') === 2,
     'Automation safety review: both "can it run" cells may wrap their tag');
-foreach (['patches.php' => 'updates.css?v=<?= e(MP_ASSET_VER) ?>-updates7', 'software.php' => 'fleet-screens.css?v=<?= e(MP_ASSET_VER) ?>-fleet2',
+foreach (['patches.php' => 'updates.css?v=<?= e(MP_ASSET_VER) ?>-updates8', 'software.php' => 'fleet-screens.css?v=<?= e(MP_ASSET_VER) ?>-fleet2',
           'security.php' => 'fleet-screens.css?v=<?= e(MP_ASSET_VER) ?>-fleet2', 'policies.php' => 'fleet-screens.css?v=<?= e(MP_ASSET_VER) ?>-fleet2',
           'automation_review.php' => 'review-tables.css?v=<?= e(MP_ASSET_VER) ?>-review5', 'automation_closeout.php' => 'review-tables.css?v=<?= e(MP_ASSET_VER) ?>-review5',
           'script_audit.php' => 'review-tables.css?v=<?= e(MP_ASSET_VER) ?>-review5'] as $file => $link) {

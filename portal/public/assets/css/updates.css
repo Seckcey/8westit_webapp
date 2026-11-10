@@ -45,20 +45,27 @@
 .upd-search input{margin:0;flex:1 1 auto;min-width:0;width:auto}
 
 /* clients, worst first. Each client is one <tbody>: its own row, then its sites. */
+/* .upd-fit is the card's own width, measured by the browser: the table and the cards below switch on it
+   (a container query), so the choice follows the room there really is, whatever the window, the
+   navigation rail or the reader's role. */
+.upd-fit{container-type:inline-size;container-name:updclients;min-width:0}
 .upd-table-wrap{position:relative;overflow-x:auto;border-radius:var(--r-lg)}
 .upd-table{display:table;width:100%;max-width:none;overflow:hidden}
-/* The table must fit its card from a 1280px window up, in any font. Nothing here may set a floor wider
-   than its content needs: a 200px minimum on the name cell once made the whole table 87px wider than
-   its card. A heading of two words may wrap, the name cell keeps whole words, and the cells are 10px
-   apart, so the table needs about 800px on a narrow font where the card has 970px. The room to spare
-   is for wider fonts: the product uses the reader's own system font, and on the test runner's font
-   the same table is about a tenth wider. */
+/* The table is never wider than its card. Two things make that true in any font:
+   1. Nothing here sets a floor wider than its content needs (a 200px minimum on the name cell once made
+      the whole table 87px wider than its card). A heading of two words may wrap, the cells are 8px
+      apart, and a name may break anywhere once it is down to its 140px floor, so one very long word
+      cannot push the table wide.
+   2. Below the width the table needs, with room to spare, each client is a card instead (see the
+      container query further down). */
 .upd-table thead th{border-bottom:0;white-space:normal;padding-left:8px;padding-right:8px}
 .upd-table tbody tr>*{padding:12px 8px;border-bottom:0;border-top:1px solid var(--line)}
-/* in table mode the first and last columns keep the card's own inset (client cards set their own) */
-@media(min-width:1251px){.upd-table tr>*:first-child{padding-left:14px}.upd-table tr>*:last-child{padding-right:14px}}
-/* the name column takes the spare width: a client name stays on one line where it can */
-.upd-table tbody th{font-weight:600;text-align:left;overflow-wrap:break-word;min-width:140px}
+/* the first and last columns keep the card's own inset (client cards reset it) */
+.upd-table tr>*:first-child{padding-left:14px}
+.upd-table tr>*:last-child{padding-right:14px}
+/* a client name stays on one line where it can. "anywhere", not "break-word": only "anywhere" lowers
+   the narrowest the column may be, and the 140px floor is what stops ordinary words breaking */
+.upd-table tbody th{font-weight:600;text-align:left;overflow-wrap:anywhere;min-width:140px}
 .upd-table .upd-num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 .upd-table .upd-zero{color:var(--ink-3)}
 .upd-uptodate{display:flex;align-items:center;gap:10px;min-width:136px}
@@ -89,9 +96,12 @@
 .upd-empty p{margin:0 auto 14px;max-width:44ch}
 .upd-empty .mp-empty-ico .nav-ico{width:22px;height:22px;opacity:1}
 
-/* Below 1251px the content column can be too narrow for eight columns, so each client becomes a card:
-   name and meter on the first line, the numbers under their own labels, the next step last. */
-@media(max-width:1250px){
+/* When the card is too narrow for eight columns each client becomes a card: name and meter on the
+   first line, the numbers under their own labels, the next step last.
+   The threshold is the card's width, in the card's own font: 300px of spacing and meter plus 84 digit
+   widths of text. The table needs about 270px plus 70 digit widths, so there is room to spare. On a
+   narrow system font that is about 935px (the table needs 795px); on a wide one both grow together. */
+@container updclients (max-width:calc(300px + 84ch)){
   .upd-table-wrap{overflow:visible}
   .upd-table{display:block;border:0;background:transparent;box-shadow:none;overflow:visible}
   .upd-table thead{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0,0,0,0);border:0}
@@ -101,6 +111,7 @@
   .upd-table tbody tr.upd-site{padding-top:10px;padding-bottom:10px}
   .upd-table tbody tr+tr{border-top:1px solid var(--line)}
   .upd-table tbody tr>*{display:block;padding:0;border:0}
+  .upd-table tr>*:first-child,.upd-table tr>*:last-child{padding-left:0;padding-right:0}
   .upd-table tbody tr:hover{background:transparent}
   .upd-table tbody th{grid-column:1/4;align-self:center}
   .upd-table tbody .upd-site th{padding-left:0}
