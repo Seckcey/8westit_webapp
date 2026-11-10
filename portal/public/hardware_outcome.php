@@ -14,7 +14,7 @@ if(($_SERVER['REQUEST_METHOD']??'GET')==='POST'){
     try{
         if(($_POST['action']??'')==='contact'){
             mp_hw_save_contact(db(),$id,(int)$user['id'],(string)($_POST['email']??''),(int)($_POST['revision']??-1));
-            $message='Computer email saved.';
+            $message='Email for this computer saved.';
         }elseif(in_array($_POST['action']??'',['stop_cleanup','allow_cleanup'],true)){
             mp_cleanup_save_stop(db(),$id,(int)$user['id'],$_POST['action']==='stop_cleanup',(int)($_POST['revision']??-1),trim((string)($_POST['reason']??'')),'staff:'.(int)$user['id']);
             $message=$_POST['action']==='stop_cleanup'?'Known cleanup is stopped for this computer.':'The explicit cleanup stop has been cleared.';
