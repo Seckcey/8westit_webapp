@@ -47,11 +47,14 @@
 /* fixed column widths: the computer name takes what is left, so nothing pushes the row button off the card */
 .cl-list th.cl-c-status{width:92px}
 .cl-list th.cl-c-client{width:17%}
-.cl-list th.cl-c-user{width:128px}
-.cl-list th.cl-c-system{width:156px}
-.cl-list th.cl-c-needs{width:164px}
-.cl-list th.cl-c-seen{width:100px}
-.cl-list th.cl-c-action{width:140px}
+/* The computer's name has what the fixed columns leave, and that is enough for a name on one line at
+   1440. A row is two lines tall (name and host name, client and site), so a long system or sign-in
+   name may take its second line without making the row taller. */
+.cl-list th.cl-c-user{width:120px}
+.cl-list th.cl-c-system{width:128px}
+.cl-list th.cl-c-needs{width:160px}
+.cl-list th.cl-c-seen{width:92px}
+.cl-list th.cl-c-action{width:128px}
 .cl-list .agents-grid th,.cl-list .agents-grid td{padding:8px 12px;vertical-align:middle}
 @media(min-width:781px){
   .cl-list .agents-grid th:first-child,.cl-list .agents-grid td:first-child{padding-left:16px}

@@ -96,7 +96,7 @@ layout_header('Team', $user);
   <p>Invite someone there and choose which apps they can open. They appear on this list after they sign in to Milepost.</p></div></div>
 
 <section class="card">
-  <table class="grid" data-phone="stack">
+  <table class="grid users-grid" data-phone="stack">
     <thead><tr><th>Person</th><?php if ($hasEmail): ?><th>Sign-in email</th><?php endif; ?><th>Role</th><th>Status</th><th>Actions</th></tr></thead>
     <tbody>
     <?php foreach ($users as $u): $self = (int)$u['id'] === (int)$user['id']; $isAdminRole = $u['role'] === 'admin'; ?>

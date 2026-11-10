@@ -101,7 +101,7 @@ $meter = static function (array $r) use ($pct): string {
 
 layout_header('Updates', $user);
 ?>
-<link rel="stylesheet" href="assets/css/updates.css?v=<?= e(MP_ASSET_VER) ?>-updates5">
+<link rel="stylesheet" href="assets/css/updates.css?v=<?= e(MP_ASSET_VER) ?>-updates8">
 <div class="updates-page">
 <div class="page-head">
   <div>
@@ -229,6 +229,7 @@ layout_header('Updates', $user);
     </form>
   </div>
 
+  <div class="upd-fit">
   <div class="upd-table-wrap" id="upd-table-wrap"<?= $visible === 0 ? ' hidden' : '' ?>>
   <table class="grid upd-table" id="upd-clients">
     <thead><tr>
@@ -280,6 +281,7 @@ layout_header('Updates', $user);
     </tbody>
     <?php endforeach; ?>
   </table>
+  </div>
   </div>
   <p class="upd-none" id="upd-none"<?= $visible === 0 ? '' : ' hidden' ?>>No clients match. <a href="patches.php" data-upd-reset>Show all clients</a></p>
 <?php endif; ?>

@@ -270,7 +270,7 @@ function mp_account_menu(array $u, bool $allowRemoteAvatar = true): void
         <div class="w365-menu-who"><strong><?= e($name) ?></strong><span><?= e($secondary) ?><?= $roleLabel !== '' ? ' · ' . e($roleLabel) : '' ?></span></div>
         <div class="w365-menu-group" role="group" aria-label="Personal">
           <div class="w365-menu-label">Personal</div>
-          <a class="w365-menu-item" role="menuitem" href="<?= $hasSuite ? 'https://id.8westit.com/settings.php' : 'account.php' ?>"<?= !$hasSuite && $currentPage === 'account.php' ? ' aria-current="page"' : '' ?>><?= $hasSuite ? 'Settings' : 'My Milepost preferences' ?><?php if ($hasSuite): ?><span class="w365-menu-hint">In 8 West ID</span><?php endif; ?></a>
+          <a class="w365-menu-item" role="menuitem" href="<?= $hasSuite ? 'https://id.8westit.com/settings.php' : 'account.php' ?>"<?= !$hasSuite && $currentPage === 'account.php' ? ' aria-current="page"' : '' ?>><?= $hasSuite ? 'Settings' : 'My preferences' ?><?php if ($hasSuite): ?><span class="w365-menu-hint">In 8 West ID</span><?php endif; ?></a>
         </div>
         <?php if (in_array($role, ['admin','tech'], true)): ?>
         <div class="w365-menu-group" role="group" aria-label="Workspaces">
@@ -433,7 +433,7 @@ function mp_nav_pages(array $u): array
             $pages[] = ['label' => 'Platform operations', 'href' => 'tenants.php', 'keys' => 'msp tenancy'];
         }
     }
-    $pages[] = ['label' => 'My Milepost preferences', 'href' => 'account.php', 'keys' => 'settings account password profile'];
+    $pages[] = ['label' => 'My preferences', 'href' => 'account.php', 'keys' => 'settings account password profile milepost'];
     return $pages;
 }
 
@@ -580,7 +580,7 @@ function layout_header(
       <?php mp_nav_link('tenants.php', 'tenants', 'Platform operations', $mpActive); ?>
       <?php endif; ?>
     <?php endif; ?>
-    <?php mp_nav_link('account.php', 'person', 'My Milepost preferences', $mpActive, 'nav-settings'); ?>
+    <?php mp_nav_link('account.php', 'person', 'My preferences', $mpActive, 'nav-settings'); ?>
   </nav>
   <script>(function(){try{var g=document.querySelectorAll('#topnav details[data-nav-group]');for(var i=0;i<g.length;i++){if(localStorage.getItem('mp-nav-'+g[i].getAttribute('data-nav-group'))==='open')g[i].open=true;}}catch(e){}})();</script>
 </header>

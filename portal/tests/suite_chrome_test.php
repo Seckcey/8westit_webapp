@@ -108,7 +108,7 @@ t('C3: the 8 West ID picture is rendered from id.8westit.com',
 t('C4: the button names the person for assistive tech', str_contains($htmlSuite, 'aria-label="Account menu for Frankie Gonzalez"'));
 t('C5: both session types have one personal settings entry',
     substr_count($htmlSuite, 'href="https://id.8westit.com/settings.php">Settings<') === 1
-    && substr_count($htmlLocal, 'href="account.php">My Milepost preferences<') === 1
+    && substr_count($htmlLocal, 'href="account.php">My preferences<') === 1
     && !str_contains($htmlSuite, '>Suite settings<'));
 t('C6: a local login shows the Milepost account name and initials',
     str_contains($htmlLocal, '<strong>Local Person</strong>') && str_contains($htmlLocal, '<span class="w365-avatar" aria-hidden="true">LP</span>'));
@@ -133,7 +133,7 @@ foreach ([1, 2] as $tenantId) {
             && str_contains($html, 'href="work_queue.php"') === in_array($role, ['admin','tech'], true));
         $localHtml = render_cluster([], $user);
         t("C12[$tenantId/$role]: local login retains personal recovery and permitted local workspaces",
-            str_contains($localHtml, 'href="account.php">My Milepost preferences<')
+            str_contains($localHtml, 'href="account.php">My preferences<')
             && !str_contains($localHtml, 'href="https://id.8westit.com/settings.php"')
             && str_contains($localHtml, 'href="msp_settings.php"') === ($role === 'admin')
             && str_contains($localHtml, 'href="tenants.php"') === ($role === 'admin' && $tenantId === 1));

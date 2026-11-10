@@ -113,8 +113,8 @@ h1,h2,h3,h4{font-family:var(--font-display)}
 .topnav a{display:inline-flex;align-items:center;gap:10px;color:var(--rail-ink);transition:color .15s ease,background .15s ease}
 .topnav a:hover{color:#fff;text-decoration:none}
 .nav-ico{width:18px;height:18px;flex:0 0 auto;opacity:.9}
-/* a rail label is one line, always: a long one ("My Milepost preferences", bolder when it is the current
-   page) is cut with an ellipsis on a wide font before it is allowed to make its row two lines tall */
+/* a rail label is one line, always: one too long for the rail is cut with an ellipsis (and gets its
+   full name as a tooltip, app.js) before it is allowed to make its row two lines tall */
 .nav-txt{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 /* The 8 West IT 365 app drawer and the account menu are the vendored shared package (assets/w365). */
 
@@ -132,6 +132,13 @@ h1,h2,h3,h4{font-family:var(--font-display)}
 .container{max-width:1180px;margin:0 auto;padding:26px 32px 56px}
 .page-head{display:flex;align-items:flex-end;justify-content:space-between;margin:0 0 18px;gap:16px;flex-wrap:wrap}
 .page-head h2{margin:0;font:700 26px/1.2 var(--font-display);letter-spacing:-.01em}
+/* title and the line under it (app.js moves a summary written after the head in here): one block, so
+   the controls sit beside it or, when there is no room, under it. Never between the two. The block
+   takes the room the controls leave (its summary wraps) and asks for 420px before the controls drop.
+   A basis of 0, not a length: in a stacked head a length would become a height. */
+.page-head-copy{flex:1 1 0%;min-width:min(420px,100%)}
+/* controls beside a title block start level with the title, not with the last line of its summary */
+.page-head-copy~*{align-self:flex-start}
 .foot{text-align:center;color:var(--ink-3);padding:28px;font-size:12.5px}
 
 /* buttons: primary = the one filled action blue; ghost = secondary (surface + strong hairline);
@@ -1052,6 +1059,14 @@ html[data-motion="reduce"] *,html[data-motion="reduce"] *::before,html[data-moti
    they take the column the first line made and wrap inside it, so the table needs only what its names,
    boxes and buttons need */
 .users-quiet{width:0;min-width:100%;overflow-wrap:anywhere}
+/* the row of actions is the widest thing in the table: cells and row buttons are a little tighter
+   here, so Disable / Reset password / Delete stay on one line on every row, also in a wide font */
+.users-grid th,.users-grid td{padding-left:12px;padding-right:12px}
+.users-grid .users-actions{gap:4px}
+/* "you" sits under the name, not beside it: the Person column then needs only the name's width, and
+   that width goes to the row of actions */
+.users-person .tag{display:block;width:max-content;margin:3px 0 0}
+.users-grid .users-actions .btn-sm{padding-left:8px;padding-right:8px}
 /* two classes on purpose: the phone rule ".inline-form label{min-width:100%}" would otherwise win and, inside
    a table cell, squeeze the box down to a few letters */
 .inline-form .users-email{flex:1 1 240px;min-width:240px;margin:0}
@@ -1078,8 +1093,8 @@ form[data-email-form]{flex-wrap:nowrap;align-items:center;gap:8px}
       (data-label), marks cells that need the full width (data-wide: forms, buttons, long text) and
       cells with nothing in them (data-blank). The header row stays in the page for screen readers.
    2. Every other table that is wider than its box keeps scrolling sideways inside that box, and says so:
-      its right edge fades out and a line under it reads "Scroll sideways to see more". app.js adds
-      .mp-scrolls to the box and the line after it only where content really is cut off, and only while
+      the column its right edge cuts through fades out and a line above it reads "Scroll sideways to see more". app.js adds
+      .mp-scrolls to the box and the line before it only where content really is cut off, and only while
       the phone breakpoint matches (on a wider screen the line is taken out of the page again).
 
    Desktop is untouched: both blocks live inside the phone breakpoint. */
@@ -1109,7 +1124,16 @@ form[data-email-form]{flex-wrap:nowrap;align-items:center;gap:8px}
   /* identifiers (a workspace slug, a key) are one long word: inside a card they wrap, never run past it */
   table[data-phone="stack"] code{white-space:normal;overflow-wrap:anywhere}
 
-  .mp-scrolls:not(.is-at-end){-webkit-mask-image:linear-gradient(to right,#000 calc(100% - 44px),transparent);
-    mask-image:linear-gradient(to right,#000 calc(100% - 44px),transparent)}
-  .mp-scroll-hint{display:block;margin:6px 2px 0;text-align:right;font:600 12.5px/1.4 var(--font-ui);color:var(--ink-3)}
+  /* --mp-fade is set by app.js: the width of the column the right edge cuts through (0 when the edge
+     falls between two columns), so the fade never lies over text that is whole */
+  .mp-scrolls:not(.is-at-end){-webkit-mask-image:linear-gradient(to right,#000 calc(100% - var(--mp-fade,0px)),transparent);
+    mask-image:linear-gradient(to right,#000 calc(100% - var(--mp-fade,0px)),transparent)}
+  .mp-scroll-hint{display:block;margin:0 2px 6px;text-align:right;font:600 12.5px/1.4 var(--font-ui);color:var(--ink-3)}
+  /* a tag inside a stacked cell never runs past the card: a long code wraps inside it as a last resort */
+  table[data-phone="stack"] .tag{max-width:100%;white-space:normal;overflow-wrap:anywhere;text-align:left}
+  /* the Westy helper steps into the page's side margin, small, while it would rest on a control (app.js):
+     56px x .26 is under the 16px margin, and it stays inside the screen */
+  #westy-root.mp-aside #westy-bubble{transform:translateX(var(--mp-westy-aside,0px)) scale(.26);
+    transform-origin:var(--mp-westy-origin,right) center}
+  #westy-root #westy-bubble{transition:transform .18s ease}
 }

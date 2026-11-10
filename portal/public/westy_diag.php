@@ -17,7 +17,7 @@
  *   5. reads the final report card; any fix remains a link into the existing human-gated flows;
  *   6. can abort at any time (spec §7: jobs already running finish and are honestly reported).
  *
- * Personal permissions are edited in My Milepost preferences. This route retains its existing plain POST
+ * Personal permissions are edited in My preferences. This route retains its existing plain POST
  * for already-open pages and old links; it persists through westy_permission_set(). The level
  * is re-read from the DB on the next probe, including while a session is running.
  *
@@ -211,7 +211,7 @@ layout_header('Westy Troubleshooting', $user);
     <?php if ($level === 'yolo' && !$workflowMode): ?>
       <div class="westy-yolo-banner">
         Your legacy automatic preference uses the same current approval rules as Auto. Dangerous, disruptive or unknown actions
-        require exact approval. Every run is audit-logged. You can change it in My Milepost preferences.
+        require exact approval. Every run is audit-logged. You can change it in My preferences.
       </div>
     <?php endif; ?>
     <form id="wd-start-form">
@@ -246,7 +246,7 @@ layout_header('Westy Troubleshooting', $user);
       </label>
       <?php if (!$workflowMode): ?>
       <p class="muted small">Your Westy permission: <strong class="<?= $levelMeta['red'] ? 'westy-perm-yolo' : '' ?>"><?= e($levelMeta['label']) ?></strong>
-        — <?= e($levelMeta['desc']) ?> Change it in <a class="btn-ghost" href="account.php">My Milepost preferences</a>.</p>
+        — <?= e($levelMeta['desc']) ?> Change it in <a class="btn-ghost" href="account.php">My preferences</a>.</p>
       <?php endif; ?>
       <div id="wd-start-err"></div>
       <?php if ($workflowMode): ?><p class="muted small">Updated Windows computers can run ordinary checks and maintenance after an independent review. Dangerous or disruptive actions show their exact script for your approval. Older computers retain reviewed-check restrictions; an unavailable runtime waits until it reconnects.</p><?php endif; ?>
@@ -261,7 +261,7 @@ layout_header('Westy Troubleshooting', $user);
         <?php if ($workflowMode): ?>
         <span class="muted small">Dangerous or disruptive actions require exact approval</span>
         <?php else: ?>
-        <a class="btn-sm btn-ghost" href="account.php#westy">My Milepost preferences: <?= e($levelMeta['label']) ?></a>
+        <a class="btn-sm btn-ghost" href="account.php#westy">My preferences: <?= e($levelMeta['label']) ?></a>
         <?php endif; ?>
         <button class="btn-sm btn-danger" id="wd-abort" type="button">Abort session</button>
       </div>

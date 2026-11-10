@@ -131,7 +131,7 @@ layout_header('Enrollment keys', $user);
 
 <section class="card">
   <table class="grid" data-phone="stack">
-    <thead><tr><th>Label</th><th>Client</th><th>Key</th><th>Active</th><th>Created</th><th></th></tr></thead>
+    <thead><tr><th>Label</th><th>Client</th><th>Key</th><th>Status</th><th>Created</th><th></th></tr></thead>
     <tbody>
     <?php foreach ($keys as $k): ?>
       <tr>

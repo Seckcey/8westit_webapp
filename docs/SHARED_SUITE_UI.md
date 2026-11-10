@@ -64,7 +64,7 @@ or onboarding behavior. Top-right placement and the account-menu contract below
 are preserved. Source vendoring is not evidence of production publication.
 
 An admitted ID session's account-menu Settings points to ID `/settings.php`;
-local recovery keeps `account.php`, labeled My Milepost preferences.
+local recovery keeps `account.php`, labeled My preferences.
 Host-rendered Personal, Workspaces and Platform groups use the package's optional
 group/label/hint hooks. Only an exact current destination gets `aria-current="page"`.
 The package provides bordered 44px menu items and keyboard focus; no navigation
