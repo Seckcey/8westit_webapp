@@ -133,8 +133,11 @@ $pages = [
         ['<h2>Automatic Fixes</h2>', "layout_header('Automatic Fixes'", 'Times are shown in UTC', 'alarm clocks', 'smoke-alarm', '">Event-driven fixes:',
          'Automatic fixes triggered by alerts', "'Event automations'", '<div class="seg mp-sectionnav"', 'Legacy trigger', 'circuit <?=', 'tenant max']],
     ['public/automation_approvals.php',
-        ['<p class="page-sub"><b>Nothing automatic can run until a person approves it here.</b>', '<h3>Needs your OK (', '<h3>Alert-triggered fixes</h3>', '<h3>Script assistant (AI)</h3>'],
-        ['👉', '👀', 'seatbelt', '(event-driven)', 'Automation Assistant (AI)']],
+        ['<p class="page-sub">Nothing runs by itself until someone approves the exact version shown here. Approving does not turn anything on.</p>',
+         "'assistant' => 'Script assistant (AI)', 'script' => 'Script', 'schedule' => 'Scheduled task', 'automation' => 'Alert-triggered fix'",
+         "'waiting' => 'Waiting for you', 'approved' => 'Approved', 'rejected' => 'Rejected'", '<b>Nothing is waiting for approval</b>'],
+        ['👉', '👀', 'seatbelt', '(event-driven)', 'Automation Assistant (AI)', 'Needs your OK', 'is a singleton feature', 'production-approved only when',
+         'legacy trigger; alert recovery is not tracked', 'the dispatcher will not run it', 'never part of the fingerprint', 'Show script body', 'On but blocked by approval']],
     ['public/automation_assistant.php', ["layout_header('Script assistant'", '<h2>Script assistant</h2>'], ["layout_header('Automation Assistant'", '<h2>Automation Assistant</h2>']],
     ['public/automation_review.php',
         ['<h3>Alert-triggered fixes — review matrix</h3>', "'event' => 'Alert-triggered fixes master switch'", '<b>Ready for production use</b>', "? 'Yes' : 'No' ?>",
@@ -166,7 +169,9 @@ $pages = [
     ['public/automation.php',
         ["e('has its own master switch')", 'This switch is a server setting that only an administrator can change; turning it on remains a release decision.'],
         ["e('switch: ' . \$it['gate'])", '<code>automation.enabled</code>', '<code>automation.scheduled_enabled</code>']],
-    ['public/automation_approvals.php', ['its master switch stays separate', "<?= ai_enabled() ? 'switched on' : 'switched off' ?>"], ['<code>ai.enabled</code> stays a separate switch', '(ai.enabled on)', '(ai.enabled off)']],
+    ['public/automation_approvals.php', ['The assistant still needs its own master switch', "'. It is ' . (ai_enabled() ? 'switched on' : 'switched off') . '.'",
+         "\$tech[] = ['Master switch, server setting', 'ai.enabled'];", '<details class="mp-adv ap-tech"><summary>Technical details</summary>'],
+        ['<code>ai.enabled</code> stays a separate switch', '(ai.enabled on)', '(ai.enabled off)', '<code>ai.enabled</code>']],
     ['public/automation_assistant.php', ['An administrator can turn it on in the server settings.'], ['Administrator: set <code>ai.enabled</code>']],
     ['public/baselines.php', ['is <b>off</b>: unusual readings appear here and nowhere else.'], ['(no <code>alerts.baseline</code> configured)', 'anomalies appear here']],
     ['public/patches.php', ["+ ' (custom stage)' : '—');"], []],
@@ -187,7 +192,7 @@ $pages = [
          'An alert-triggered fix cannot be turned on while the Alert-triggered fixes master switch is off.'],
         ['not a Phase 4A sign-off', 'event-automation master switch', 'scheduled-script master switch', 'utomatic fix']],
     // One name for one thing: nothing on these pages or in the text they print says "automatic fix" or "event-driven" any more.
-    ['public/automation_approvals.php', ['<h3>Alert-triggered fixes</h3>', "'Alert-triggered fix — '"], ['utomatic fix', 'vent-driven']],
+    ['public/automation_approvals.php', ["'automation' => 'Alert-triggered fix'"], ['utomatic fix', 'vent-driven']],
     ['public/automation_closeout.php', ['<th>Alert-triggered&nbsp;fix</th><th>Computer</th>'], ['utomatic fix', '<th>Device</th>']],
     ['public/script_audit.php', ['an enabled schedule or alert-triggered fix'], ['utomatic fix']],
     ['lib/guide.php', ['Save alert-triggered fix'], ['utomatic fix']],
@@ -201,6 +206,9 @@ $pages = [
     ['lib/automation_closeout.php', [], ['utomatic fix']],
     ['lib/script_audit.php', [], ['utomatic fix']],
     ['public/compliance_pack.php', ['">Open client</a>'], ['Live board']],
+    // From the screenshot reviews of 2026-11-10: values read as words, and a chip on a phone is a 44px target.
+    ['public/script_catalog.php', ['<?= e(ucfirst((string)$e0[\'risk_level\'])) ?> risk</span>', '<summary>Show the script ('], ['">risk: <?=', 'Show script body (']],
+    ['public/compliance_pack.php', ['.stat-pills a.pill,.stat-pills button.pill{display:inline-flex;align-items:center;min-height:44px;', '</b> computers</span>'], ['</b> devices</span>']],
     ['public/bitdefender.php', ["layout_header('Protection'"], ["layout_header('Bitdefender'"]],
     ['lib/bitdefender_workspace_view.php', ['<h1>Protection</h1>', 'Provided by <img class="bd-vendor-logo"', 'alt="Bitdefender"', 'aria-label="Protection sections"'], ['<h1><img', 'aria-label="Bitdefender workspace"']],
     ['lib/unifi_account_view.php', ['UniFi is not set up on this Milepost server yet.'], ['additive database migration']],
@@ -219,7 +227,6 @@ $folds = [
     'public/automation.php'           => '<?php if ($isAdmin): ?>',
     'public/automation_assistant.php' => "<?php if ((\$user['role'] ?? '') === 'admin'): ?>",
     'public/baselines.php'            => "<?php if (\$bacfg === null && (\$user['role'] ?? '') === 'admin'): ?>",
-    'public/automation_approvals.php' => null,   // the whole page is administrators only
 ];
 foreach ($folds as $file => $adminCheck) {
     $text = $src($file);
@@ -248,7 +255,7 @@ words_check(str_contains($src('public/security.php'), '<a href="bitdefender.php"
 $pinned = [
     'public/automation.php'           => ['Outcome-verified v2', 'V2 blocked', '🧭 Setting up "', '🎉 All set!', '<h3>Scheduled tasks</h3>', 'Stop guiding me',
                                           'Alert-triggered fixes: master switch is ON.', 'Alert-triggered fixes: master switch is OFF.'],
-    'public/automation_approvals.php' => ['Approve current revision', 'Reject current revision', '🧭 Setting up "', '🎉 All set!'],
+    'public/automation_approvals.php' => ['Approve this version', 'Confirm reject', '🧭 Setting up "', '🎉 All set!'],
     'public/baselines.php'            => ['no <code>alerts.baseline</code> configured', 'alerting</b> is <b>on</b>', "layout_header('Baselines'"],
     'public/security.php'             => ['<h2>Computer security</h2>', 'pattern="QUICK SCAN"', "hash_equals('QUICK SCAN', \$confirmation)"],
     'public/script_library.php'       => ['<h2>Script Library</h2>', '<dt>Publication</dt>', '<dt>Publisher</dt>'],
@@ -421,8 +428,8 @@ words_check(substr_count($src('public/automation_review.php'), '<td class="revie
     'Automation safety review: both "can it run" cells may wrap their tag');
 foreach (['patches.php' => 'updates.css?v=<?= e(MP_ASSET_VER) ?>-updates10', 'software.php' => 'fleet-screens.css?v=<?= e(MP_ASSET_VER) ?>-fleet3',
           'security.php' => 'fleet-screens.css?v=<?= e(MP_ASSET_VER) ?>-fleet3', 'policies.php' => 'fleet-screens.css?v=<?= e(MP_ASSET_VER) ?>-fleet3',
-          'automation_review.php' => 'review-tables.css?v=<?= e(MP_ASSET_VER) ?>-review6', 'automation_closeout.php' => 'review-tables.css?v=<?= e(MP_ASSET_VER) ?>-review6',
-          'script_audit.php' => 'review-tables.css?v=<?= e(MP_ASSET_VER) ?>-review6'] as $file => $link) {
+          'automation_review.php' => 'review-tables.css?v=<?= e(MP_ASSET_VER) ?>-review7', 'automation_closeout.php' => 'review-tables.css?v=<?= e(MP_ASSET_VER) ?>-review7',
+          'script_audit.php' => 'review-tables.css?v=<?= e(MP_ASSET_VER) ?>-review7'] as $file => $link) {
     words_check(str_contains($src('public/' . $file), $link), "$file fetches the changed stylesheet under a new version");
 }
 

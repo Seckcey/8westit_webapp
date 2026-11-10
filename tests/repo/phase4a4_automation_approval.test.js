@@ -388,7 +388,11 @@ test('every operator-visible material field is rendered from the review context,
   // History + the "matches current revision" comparison use the SAME context — no separate current-fingerprint fetch.
   assert.ok(!/automation_approval_current_fingerprint\s*\(/.test(PAGE), 'the page must not perform a separate current-fingerprint fetch');
   assert.match(PAGE, /\$decisionUi\(\$ctx, \$token, \$focus === /, 'the decision UI + history are built from the review context (with a server-side focus flag)');
-  const dui = PAGE.slice(PAGE.indexOf('$decisionUi = static'), PAGE.indexOf('$issueReviewToken'));
+  // The history is its own closure now ($historyUi), called by $decisionUi and by the one-line rows; both
+  // closures sit between these two markers.
+  const dui = PAGE.slice(PAGE.indexOf('$historyUi = static'), PAGE.indexOf('$issueReviewToken = static'));
+  assert.match(dui, /\$decisionUi = static/, 'the decision UI is defined next to the history it shows');
+  assert.match(dui, /<\?= \$historyUi\(\$ctx\) \?>/, 'the decision UI shows the history of the same review context');
   assert.match(dui, /\$ctx\['history'\]/, 'the history table must use $ctx[history]');
   assert.match(dui, /\$ctx\['fingerprint'\]/, 'the "matches current" label must use $ctx[fingerprint]');
   // A non-reviewable subject renders a neutral unavailable state (no fall-back to a stale collection-row field).
@@ -473,16 +477,29 @@ test('the approval page uses one deliberate approve submit, exact server-side re
   assert.match(code, /csrf_check\s*\(/, 'POST must be CSRF-checked');
   // Post/Redirect/Get.
   assert.match(code, /header\('Location: automation_approvals\.php'\)/, 'must Post/Redirect/Get');
-  // The explicit Approve current revision submit is sufficient. The server still
+  // The explicit "Approve this version" submit is sufficient. The server still
   // binds the single-use review token, current actor, CSRF and exact fingerprint.
   const approveForm=PAGE.match(/<form\b[^>]*>\s*<input[^]*?name="action" value="approve"[^]*?<\/form>/)?.[0];
   assert.ok(approveForm, 'the exact-revision approval form remains present');
   assert.doesNotMatch(approveForm, /onsubmit|confirm\(/, 'approval does not open a second browser dialog');
   assert.match(approveForm, /name="csrf"/);
   assert.match(approveForm, /name="review_token"/);
-  assert.match(approveForm, /Approve current revision/);
+  assert.match(approveForm, /Approve this version/, 'the button says what is approved: the version shown');
   assert.doesNotMatch(PAGE, /After the OK/, 'copy does not promise a removed second dialog');
-  assert.match(PAGE, /onsubmit="return confirm\('Reject this exact revision\?/, 'reject must use a plain Are-you-sure popup');
+  // Reject is two deliberate steps without a browser dialog (the page runs no script at all): open the
+  // closed "Reject" fold, give the required reason, then "Confirm reject". What a rejection stops is said
+  // inside the fold, before the second step.
+  assert.doesNotMatch(PAGE, /onsubmit=|confirm\(/, 'no decision opens a browser dialog');
+  const rejectFold = PAGE.match(/<details class="ap-reject">[^]*?<\/details>/)?.[0];
+  assert.ok(rejectFold, 'Reject is a fold that starts closed');
+  assert.match(rejectFold, /<summary class="btn-sm btn-danger">Reject<\/summary>/, 'opening it is the first step');
+  assert.match(rejectFold, /name="csrf"/);
+  assert.match(rejectFold, /name="review_token"/);
+  assert.match(rejectFold, /name="action" value="reject"/);
+  assert.match(rejectFold, /<input name="note" maxlength="500" required>/, 'a rejection still needs its reason');
+  assert.match(rejectFold, /Rejecting this exact version stops anything that is switched on and depends on it from running\./,
+    'what a rejection stops is said before it is confirmed');
+  assert.match(rejectFold, /<button class="btn-sm btn-danger">Confirm reject<\/button>/, 'confirming is the second step');
   assert.doesNotMatch(PAGE, /confirm_phrase/, 'the typed-phrase input must be gone from the markup');
   assert.doesNotMatch(code, /\$phrase/, 'the server must no longer check a typed phrase');
   // Only approve/reject; NO master/enable/toggle/execution/history-mutation/AI/job control.
@@ -543,9 +560,10 @@ test('the approval page badges the EFFECTIVE state and flags an enabled-but-unap
   // The schedule/automation headline badge combines subject + referenced-script state, so it cannot read
   // "Approved" while the referenced script is not approved; the separate "script:" badge stays for detail.
   assert.match(PAGE, /automation_approval_effective_state\(/, 'the page must badge the effective (subject + script) state');
-  assert.match(PAGE, /'script: '/, 'the page must keep the separate referenced-script badge');
-  assert.match(PAGE, /On but blocked by approval/, 'an enabled-but-unapproved subject must be flagged');
-  assert.match(PAGE, /the referenced script is not approved/, 'the page must attribute a block to the referenced script when applicable');
+  assert.match(PAGE, /\[\$slbl, \$scls\] = \$badge\(\(string\)\$ctx\['script_state'\]\)/, 'the page must keep the referenced script\'s own state');
+  assert.match(PAGE, /'Its script is not approved yet \(' \. strtolower\(\$slbl\) \. '\)\. Decide the script first\.'/, 'and say it on the card of the task or fix that runs it');
+  assert.match(PAGE, /'It is switched on, but it will not run until ' \. \(\$own !== MP_APPROVAL_APPROVED \? 'this version is approved' : 'its script is approved'\)/,
+    'an enabled-but-unapproved subject must be flagged, and the block attributed to the script when that is the cause');
   // The page still activates nothing (no enablement writer anywhere on it).
   assert.ok(!/mp_set_row_enabled\s*\(/.test(stripPhpComments(PAGE)), 'the approval page must not enable anything');
 });
