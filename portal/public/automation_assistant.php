@@ -8,7 +8,7 @@ $user = require_login();
 
 // Internal-only page (mirrors assistant_action.php). Admin + tech today; future client/customer roles denied.
 $role = (string)($user['role'] ?? '');
-if (!in_array($role, ['admin', 'tech'], true)) { http_response_code(403); exit('The Automation Assistant is for internal staff only.'); }
+if (!in_array($role, ['admin', 'tech'], true)) { http_response_code(403); exit('The Script assistant is for internal staff only.'); }
 
 $isAdmin = $role === 'admin';
 $csrf    = csrf_token();
@@ -25,17 +25,23 @@ foreach (ai_provider_catalog() as $pk => $p) {
 $aiDefaultSel = ai_resolve_selection([]);
 $aiDefaultProvider = isset($aiCatalog[$aiDefaultSel['provider']]) ? $aiDefaultSel['provider'] : (string)array_key_first($aiCatalog);
 
-layout_header('Automation Assistant', $user);
+layout_header('Script assistant', $user);
 ?>
 <div class="page-head">
-  <h2>Automation Assistant</h2>
+  <h2>Script assistant</h2>
 </div>
 
 <?php if (!$enabled): ?>
   <div class="alert alert-info">
-    The Automation Assistant is not set up for this Milepost installation.
-    <span class="muted small">Administrator: set <code>ai.enabled</code> and <code>ai.api_key</code> in <code>config.php</code> to turn on AI-assisted scripting.</span>
+    The Script assistant is not set up for this Milepost installation.
+    <span class="muted small">An administrator can turn it on in the server settings.</span>
   </div>
+  <?php if (($user['role'] ?? '') === 'admin'): ?>
+  <details class="mp-adv">
+    <summary>Technical details: server setting names</summary>
+    <p class="muted small">Set <code>ai.enabled</code> and <code>ai.api_key</code> in <code>config.php</code> to turn on AI-assisted scripting.</p>
+  </details>
+  <?php endif; ?>
   <?php layout_footer(); return; ?>
 <?php endif; ?>
 

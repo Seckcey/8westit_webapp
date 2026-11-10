@@ -23,6 +23,77 @@ $user = require_admin();
 $agentId = (int)($_GET['agent_id'] ?? 0);
 
 /** Friendly label for a provenance scope row. */
+/**
+ * Plain name for one setting. Display only: the stored key is unchanged and is listed under
+ * "Technical details" on the page. A key this map does not know is shown as words, never as a path.
+ */
+function pv_setting_label(string $path): string
+{
+    static $names = [
+        'metrics_interval_s' => 'How often the computer sends its readings',
+        'allow_remote' => 'Remote control allowed',
+        'allowed_tools' => 'Tools allowed on this computer',
+        'deny' => 'Blocked tools',
+        'auto_approve_tiers' => 'Actions approved automatically',
+        'max_blast_radius' => 'Most computers one action may reach',
+        'monitor_services' => 'Windows services watched',
+        'services' => 'Windows services watched',
+        'offline_after_min' => 'Offline alert after',
+        'alert_dependency.gateway_device' => 'Gateway whose outage silences these alerts',
+        'sensor_av_posture.enabled' => 'Antivirus state checks',
+        'sensor_av_posture.interval_minutes' => 'Antivirus state checked every',
+        'patch_settings.ring' => 'Update stage',
+        'patch_settings.auto_approve' => 'Updates installed automatically',
+        'patch_settings.reboot.policy' => 'Restart after updates',
+        'patch_settings.reboot.grace_min' => 'Wait before a restart',
+        'patch_settings.reboot.prompt_user' => 'Warn people who are signed in before a restart',
+        'patch_settings.winget.auto_upgrade' => 'Update apps that are not from Microsoft',
+    ];
+    if (isset($names[$path])) return $names[$path];
+    if (preg_match('/^thresholds\.(cpu|mem|disk)\.(warn|crit)$/', $path, $m) === 1) {
+        return ['cpu' => 'Processor', 'mem' => 'Memory', 'disk' => 'Disk'][$m[1]] . ' alert: ' . ($m[2] === 'warn' ? 'warning at' : 'critical at');
+    }
+    // Other sensors: a readable name without listing each one here.
+    if (preg_match('/^sensor_([a-z0-9_]+)\.(enabled|interval_minutes)$/', $path, $m) === 1) {
+        return 'Sensor: ' . str_replace('_', ' ', $m[1]) . ($m[2] === 'enabled' ? '' : ', checked every');
+    }
+    return ucfirst(trim(str_replace(['.', '_'], [', ', ' '], $path)));
+}
+
+/** Plain words for one stored value: Yes and No, "None" for an empty list, units where the key has one. */
+function pv_value_plain(string $path, string|int|float|bool|null $leaf): string
+{
+    if ($leaf === true) return 'Yes';
+    if ($leaf === false) return 'No';
+    if ($leaf === null) return 'Cleared';
+    $text = policy_leaf_display($leaf);
+    if (is_string($leaf) && strncmp($leaf, MP_POLICY_LIST_TAG, strlen(MP_POLICY_LIST_TAG)) === 0) {
+        $items = json_decode($text, true);
+        if (!is_array($items)) return $text;
+        if ($items === []) return 'None';
+        static $words = [
+            'read' => 'Checks that change nothing', 'mutate' => 'Actions that change the computer',
+            'SecurityUpdates' => 'Security', 'CriticalUpdates' => 'Critical', 'UpdateRollups' => 'Rollups',
+            'Updates' => 'Updates', 'Drivers' => 'Drivers', 'FeaturePacks' => 'Feature packs',
+        ];
+        return implode(', ', array_map(
+            static fn ($item): string => is_scalar($item) ? ($words[(string)$item] ?? (string)$item) : (string)json_encode($item),
+            $items
+        ));
+    }
+    if ($path === 'metrics_interval_s') return 'Every ' . $text . ' seconds';
+    if (preg_match('/^thresholds\.(cpu|mem|disk)\./', $path) === 1) return $text . '%';
+    if (preg_match('/(_min|interval_minutes)$/', $path) === 1) return $text . ' minutes';
+    if ($path === 'max_blast_radius') return $text . ' at a time';
+    if ($path === 'patch_settings.ring') {
+        return ['canary' => 'Test computers', 'early' => 'Early group', 'broad' => 'Everyone', 'exclude' => 'Skip'][$text] ?? $text;
+    }
+    if ($path === 'patch_settings.reboot.policy') {
+        return ['if_required' => 'Only if needed', 'never' => 'Never', 'force' => 'Any time'][$text] ?? $text;
+    }
+    return $text;
+}
+
 function pv_scope_label(string $scope, ?int $sid, array $names): string
 {
     switch ($scope) {
@@ -49,6 +120,9 @@ if ($agentId > 0) {
 }
 
 layout_header('Rules for this computer', $user, false);
+?>
+<link rel="stylesheet" href="assets/css/fleet-screens.css?v=<?= e(MP_ASSET_VER) ?>-fleet1">
+<?php
 
 if ($agentId <= 0) {
     // Picker: read-only list of devices to inspect.
@@ -126,7 +200,7 @@ $deviceLabel = $agent['display_name'] ?: $agent['hostname'] ?: ('#' . (int)$agen
 ?>
 <a class="back-link" href="agent.php?id=<?= (int)$agentId ?>">&larr; <?= e($deviceLabel) ?></a>
 <div class="page-head"><h2>Rules for this computer</h2></div>
-<p class="page-sub">What <?= e($deviceLabel) ?> gets. The rule set closest to the computer applies: its own, then its group's, its site's, its client's. Block lists add up on the way down. Where nothing is set, the Milepost default applies. Nothing can be changed on this page.</p>
+<p class="page-sub">What <?= e($deviceLabel) ?> gets. The rule set closest to the computer applies: its own, then its group's, its site's, its client's, then the one for all computers. Block lists add up on the way down. Where nothing is set, the Milepost default applies. Nothing can be changed on this page.</p>
 
 <?php if (!$migrated): ?>
   <div class="mp-panel is-warn"><span class="mp-panel-title">Rule sets could not be read</span>
@@ -136,9 +210,9 @@ $deviceLabel = $agent['display_name'] ?: $agent['hostname'] ?: ('#' . (int)$agen
 <section class="card">
   <h3>Where this computer belongs</h3>
   <table class="grid mini"><thead><tr><th>Level</th><th>Name</th></tr></thead><tbody>
-    <tr><td>Client</td><td><?= !empty($chain['client_id']) ? e(pv_scope_label('client', (int)$chain['client_id'], $names)) : '<span class="muted">Not linked to a client</span>' ?></td></tr>
-    <tr><td>Site</td><td><?= !empty($chain['site_id']) ? e(pv_scope_label('site', (int)$chain['site_id'], $names)) : '<span class="muted">None, so the rules of its client apply</span>' ?></td></tr>
-    <tr><td>Group</td><td><?= !empty($chain['group_id']) ? e(pv_scope_label('group', (int)$chain['group_id'], $names)) : '<span class="muted">None, so the rules of its site or client apply</span>' ?></td></tr>
+    <tr><td>Client</td><td><?= !empty($chain['client_id']) ? e($names['client'][(int)$chain['client_id']] ?? ('Client #' . (int)$chain['client_id'])) : '<span class="muted">Not linked to a client</span>' ?></td></tr>
+    <tr><td>Site</td><td><?= !empty($chain['site_id']) ? e($names['site'][(int)$chain['site_id']] ?? ('Site #' . (int)$chain['site_id'])) : '<span class="muted">None, so the rules of its client apply</span>' ?></td></tr>
+    <tr><td>Group</td><td><?= !empty($chain['group_id']) ? e($names['group'][(int)$chain['group_id']] ?? ('Group #' . (int)$chain['group_id'])) : '<span class="muted">None, so the rules of its site or client apply</span>' ?></td></tr>
     <tr><td>Computer</td><td><?= e($deviceLabel) ?></td></tr>
   </tbody></table>
   <details class="mp-adv"><summary>Technical details</summary>
@@ -148,8 +222,9 @@ $deviceLabel = $agent['display_name'] ?: $agent['hostname'] ?: ('#' . (int)$agen
 
 <section class="card">
   <h3>Rules this computer gets</h3>
-  <table class="grid mini">
-    <thead><tr><th>Setting</th><th>Value</th><th>Set by</th><th>Note</th></tr></thead>
+  <?php $anyReplaced = false; foreach ($sources as $srcRow) { if (!empty($srcRow['overridden'])) { $anyReplaced = true; break; } } ?>
+  <table class="grid mini pv-rules fleet-stack fs-pv">
+    <thead><tr><th>Setting</th><th>Value</th><th>Set by</th></tr></thead>
     <tbody>
     <?php foreach ($leaves as $path => $val): ?>
       <?php
@@ -158,19 +233,23 @@ $deviceLabel = $agent['display_name'] ?: $agent['hostname'] ?: ('#' . (int)$agen
         $isServerOnly = in_array($top, $SERVER_ONLY, true);
       ?>
       <tr>
-        <td><code><?= e($path) ?></code><?php if ($isServerOnly): ?> <span class="tag" title="Milepost uses this setting itself. It is never sent to the computer, and changing it does not change the version of the rules the computer is sent.">Not sent to the computer</span><?php endif; ?></td>
-        <td><?= e(policy_leaf_display($val)) ?></td>
+        <td><?= e(pv_setting_label((string)$path)) ?><?php if ($isServerOnly): ?> <span class="tag" title="Milepost uses this setting itself. It is never sent to the computer, and changing it does not change the version of the rules the computer is sent.">Not sent to the computer</span><?php endif; ?></td>
+        <td><?= e(pv_value_plain((string)$path, $val)) ?></td>
         <td><?= e(pv_scope_label((string)$src['scope'], $src['scope_id'] ?? null, $names)) ?><?php
           if ($path === 'deny' && !empty($src['contributors']) && count($src['contributors']) > 1): ?>
-          <div class="small muted">union of: <?= e(implode(', ', $src['contributors'])) ?></div>
+          <div class="small muted">Combined from: <?= e(implode(', ', array_map(static fn ($c): string => pv_scope_label((string)$c, null, $names), $src['contributors']))) ?></div>
+        <?php endif; ?><?php if (!empty($src['overridden'])): ?>
+          <div><span class="tag tag-sev-info">Replaces a rule from higher up</span></div>
         <?php endif; ?></td>
-        <td><?= !empty($src['overridden'])
-            ? '<span class="tag tag-sev-info">Replaces a rule from higher up</span>'
-            : '' ?></td>
       </tr>
     <?php endforeach; ?>
     </tbody>
   </table>
-  <p class="muted small">"Replaces a rule from higher up" means that level changed a value set above it. A <code>deny</code> list only grows on the way down: a computer can never remove a restriction set above it.</p>
+  <p class="muted small">A level is named under "Set by" only when it changes a value. If it sets the same value it already receives, the level above keeps the credit.<?php if ($anyReplaced): ?> "Replaces a rule from higher up" means that level changed a value set above it.<?php endif; ?> Blocked tools only add up on the way down: a computer can never remove a block set above it.</p>
+  <details class="mp-adv"><summary>Technical details: stored setting names</summary>
+    <dl class="kv pv-keys">
+      <?php foreach ($leaves as $path => $val): ?><dt><?= e(pv_setting_label((string)$path)) ?></dt><dd><code><?= e((string)$path) ?></code> = <code><?= e(policy_leaf_display($val)) ?></code></dd><?php endforeach; ?>
+    </dl>
+  </details>
 </section>
 <?php layout_footer(); ?>

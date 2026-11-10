@@ -116,6 +116,38 @@ if(in_array($user['role']??'', ['admin','tech'],true)){
     catch(PDOException $error){$recommendationsUnavailable=true;}
 }
 
+/**
+ * Plain name for an alert rule in a report a client reads. Display only: the stored rule key
+ * ("disk_pct:C:") is unchanged. A key this list does not know is shown as words, never as a key.
+ */
+function cr_rule_name(string $key): string
+{
+    [$metric, $what] = array_pad(explode(':', $key, 2), 2, '');
+    $what = trim($what);
+    $on = $what !== '' ? ' ' . $what : '';
+    static $names = [
+        'cpu' => 'Processor use too high', 'cpu_pct' => 'Processor use too high',
+        'mem' => 'Memory use too high', 'mem_pct' => 'Memory use too high',
+        'disk_health' => 'Disk health problem', 'temp_c' => 'Temperature too high',
+        'offline' => 'Computer offline',
+        'patch_reboot' => 'Restart needed to finish updates', 'patch_critical' => 'Critical updates waiting',
+        'eventlog_error_count' => 'Errors in the Windows event log',
+        'av_rtp_enabled' => 'Antivirus real-time protection off', 'av_tamper_protected' => 'Antivirus tamper protection off',
+        'av_signature_age_days' => 'Antivirus definitions out of date',
+        'agent_update_stalled' => 'Milepost agent update stalled', 'usb_storage_present' => 'USB storage plugged in',
+        'net_up_kbps' => 'Upload speed problem', 'net_down_kbps' => 'Download speed problem',
+    ];
+    if (isset($names[$metric])) return $names[$metric] . ($what !== '' ? ' (' . $what . ')' : '');
+    if ($metric === 'disk_pct') return 'Disk' . $on . ' almost full';
+    if ($metric === 'disk_free_gb') return 'Disk' . $on . ' low on free space';
+    if ($metric === 'svc_running') return $what !== '' ? 'Service stopped: ' . $what : 'A watched service stopped';
+    if ($metric === 'proc_running') return $what !== '' ? 'Program not running: ' . $what : 'A watched program is not running';
+    if (preg_match('/^custom_(.+)$/', $metric, $m) === 1) return 'Custom check: ' . str_replace('_', ' ', $m[1]) . $on;
+    // Anything else: the name the Alerts page already uses for this measure, when it has one.
+    if (function_exists('alert_metric_label') && ($shared = alert_metric_label($metric, $what)) !== trim($metric . ' ' . $what)) return $shared;
+    return ucfirst(str_replace('_', ' ', $metric)) . $on;
+}
+
 layout_header('Report · ' . (string)$client['name'], $user, false);
 ?>
 <style media="print">
@@ -139,16 +171,16 @@ layout_header('Report · ' . (string)$client['name'], $user, false);
 
 <?php if ($f['devices'] === 0): ?>
   <div class="mp-panel is-info">
-    <div class="mp-panel-title">No devices to report on.</div>
-    <div class="mp-panel-sub muted">This client has no active devices — or the device reader was
-      temporarily unavailable. An empty report cannot tell those apart, and is never proof of health.</div>
+    <div class="mp-panel-title">No computers to report on.</div>
+    <div class="mp-panel-sub muted">This client has no active computers, or their records could not be
+      read just now. An empty report cannot tell those apart, and is never proof of health.</div>
   </div>
 <?php else: ?>
 
 <section class="card">
   <h3>Fleet</h3>
   <div class="stat-pills">
-    <span class="pill"><b><?= (int)$f['devices'] ?></b> devices</span>
+    <span class="pill"><b><?= (int)$f['devices'] ?></b> <?= (int)$f['devices'] === 1 ? 'computer' : 'computers' ?></span>
     <span class="pill"><b><?= (int)$f['online'] ?></b> online now</span>
     <span class="pill<?= $f['offline'] > 0 ? ' pill-off' : '' ?>"><b><?= (int)$f['offline'] ?></b> offline now</span>
     <span class="pill"><b><?= (int)$f['sites'] ?></b> site<?= $f['sites'] === 1 ? '' : 's' ?></span>
@@ -172,9 +204,9 @@ layout_header('Report · ' . (string)$client['name'], $user, false);
       <span class="pill"><b><?= (int)$cv['devices_partial'] ?></b> partial</span>
       <span class="pill<?= $cv['devices_none'] > 0 ? ' pill-off' : '' ?>"><b><?= (int)$cv['devices_none'] ?></b> none</span>
     </div>
-    <p class="muted small">Coverage is telemetry <em>presence</em> (<?= (int)$cv['expected_hours'] ?> expected
-      hourly buckets per device), not uptime: a device enrolled mid-period shows lower coverage without
-      having been down.</p>
+    <p class="muted small">Coverage counts the hours in which a computer sent its readings, out of the
+      <?= (int)$cv['expected_hours'] ?> hours in this period. It is not uptime: a computer added part-way through
+      shows lower coverage without having been down.</p>
   <?php endif; ?>
 </section>
 
@@ -191,10 +223,10 @@ layout_header('Report · ' . (string)$client['name'], $user, false);
     (resolved alerts with both timestamps only<?= $al['mttr_minutes'] === null ? '; none in this period' : '' ?>).</p>
   <?php if ($al['top_rules'] !== []): ?>
     <table class="grid mini">
-      <thead><tr><th>Most frequent alert rules</th><th>Count</th></tr></thead>
+      <thead><tr><th>Most frequent alerts</th><th>Count</th></tr></thead>
       <tbody>
       <?php foreach ($al['top_rules'] as $tr): ?>
-        <tr><td><?= e($tr['rule_key']) ?></td><td class="muted small"><?= (int)$tr['count'] ?></td></tr>
+        <tr><td><?= e(cr_rule_name((string)$tr['rule_key'])) ?></td><td class="muted small"><?= (int)$tr['count'] ?></td></tr>
       <?php endforeach; ?>
       </tbody>
     </table>
@@ -207,8 +239,8 @@ layout_header('Report · ' . (string)$client['name'], $user, false);
     <p class="muted small">Patch reporting is not enabled — no compliance numbers are available
       (unavailable is not the same as compliant).</p>
   <?php elseif ($pt['reporting'] === 0): ?>
-    <p class="muted small">No device reported patch status in this period — reporting may be off or
-      the devices have not scanned yet. This cannot tell those apart and is never proof of compliance.</p>
+    <p class="muted small">No computer reported its update status in this period. Reporting may be off, or
+      the computers have not scanned yet. This cannot tell those apart and is never proof of compliance.</p>
   <?php else: ?>
     <div class="stat-pills">
       <span class="pill"><b><?= (int)$pt['reporting'] ?></b> reporting</span>
@@ -217,13 +249,13 @@ layout_header('Report · ' . (string)$client['name'], $user, false);
       <span class="pill<?= $pt['devices_critical'] > 0 ? ' pill-off' : '' ?>"><b><?= (int)$pt['devices_critical'] ?></b> with critical</span>
       <span class="pill"><b><?= (int)$pt['reboot_pending'] ?></b> awaiting reboot</span>
     </div>
-    <p class="muted small">Average compliance across reporting devices: <b><?= e($fmtN($pt['avg_compliance'], '%')) ?></b>.</p>
+    <p class="muted small">Average compliance across reporting computers: <b><?= e($fmtN($pt['avg_compliance'], '%')) ?></b>.</p>
   <?php endif; ?>
 </section>
 
 <?php if(in_array($user['role']??'', ['admin','tech'],true))mp_westy_opportunities_render($recommendations,$recommendationsUnavailable); ?>
 <section class="card">
-  <h3>Devices</h3>
+  <h3>Computers</h3>
   <table class="grid mini">
     <thead><tr><th>Computer</th><th>Site</th><th>Status</th><th>Agent version</th><th>Updates waiting</th></tr></thead>
     <tbody>

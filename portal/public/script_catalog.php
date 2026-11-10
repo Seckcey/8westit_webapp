@@ -128,6 +128,7 @@ $riskMeta = ['low' => 'tag-st-resolved', 'medium' => 'tag-st-acked', 'high' => '
 
 layout_header('Script Catalog', $user);
 ?>
+<link rel="stylesheet" href="assets/css/fleet-screens.css?v=<?= e(MP_ASSET_VER) ?>-fleet1">
 <div class="page-head"><h2>Built-in Script Catalog</h2>
   <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
     <!-- Explorer-style view menu (UX sweep #3). Display-only; persisted as localStorage 'mp-lib-view'. -->

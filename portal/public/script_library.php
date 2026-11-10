@@ -182,15 +182,15 @@ layout_header('Script Library', $user, false, true);
 <section class="card">
   <div class="seg" role="navigation" aria-label="Script Library views">
     <?php foreach ($tabs as $tabKey => [$tabLabel, $tabTitle]): ?>
-      <a class="seg-btn<?= $view === $tabKey ? ' active' : '' ?>"
+      <a class="seg-btn<?= $view === $tabKey ? ' is-on' : '' ?>"
          href="script_library.php?view=<?= e($tabKey) ?>"
          title="<?= e($tabTitle) ?>"
          <?= $view === $tabKey ? 'aria-current="page"' : '' ?>><?= e($tabLabel) ?></a>
     <?php endforeach; ?>
   </div>
   <p class="muted small" style="margin:10px 0 0">
-    A shared publication cannot run directly. Saving makes a private tenant copy; import does not run it or
-    approve it for scheduled or automatic use. Administrators retain the existing confirmed per-device manual run.
+    A shared script cannot run directly. Saving makes a private copy for your company; saving does not run it or
+    approve it for scheduled or automatic use. Administrators can still run a saved script on one computer after confirming.
   </p>
 </section>
 
@@ -240,7 +240,7 @@ layout_header('Script Library', $user, false, true);
     <p class="muted small">Declared risk and derived signals are review evidence, not an approval or a safety verdict.</p>
     <?php if ($view === 'community'): ?>
       <div class="mp-panel" style="margin-top:14px">
-        <div class="mp-panel-title">Save a private tenant copy</div>
+        <div class="mp-panel-title">Save a private copy for your company</div>
         <?php if (is_array($importIntent)): ?>
           <p class="muted small">This copies the exact reviewed revision only. Import does not run the copy or approve it for scheduled or automatic use. Administrators can still run saved scripts manually from a device after confirming that action.</p>
           <form method="post" action="script_library_import.php" autocomplete="off">
