@@ -119,7 +119,7 @@ if (($p['kind'] ?? '') === 'automation') {
         'cooldown_min'   => (int)$a['cooldown_min'],
         'max_per_day'    => (int)$a['max_per_day'],
     ], $uid);
-    if (empty($r['ok'])) json_err('The automatic fix did not save: ' . (string)($r['error'] ?? 'unknown'), 409);
+    if (empty($r['ok'])) json_err('The alert-triggered fix did not save: ' . (string)($r['error'] ?? 'unknown'), 409);
     audit($uid, null, 'automation_save', 'automation=' . (int)$r['id'] . ' via=westy');
     $autoLabels = [];
     foreach ($res['scopes'] as $sc) $autoLabels[] = (string)$sc['label'];

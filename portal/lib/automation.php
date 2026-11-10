@@ -104,23 +104,23 @@ function phase4_readiness_snapshot(?array $config = null, ?array $evidence = nul
         ],
         [
             'key'       => 'scheduled_scripts',
-            'label'     => 'Scheduled scripts',
+            'label'     => 'Scheduled tasks',
             'status'    => $gatedStatus($scheduledOn),
             'gate'      => 'automation.scheduled_enabled',
             'switch_on' => $scheduledOn,
             'detail'    => $scheduledOn
-                ? 'The scheduled-script master switch is on, so the dispatcher can run — but it has not been signed off for production, and being on is not a sign-off.'
-                : 'The scheduled-script master switch is off, so no schedule can dispatch — not even one whose own status shows On.',
+                ? 'The Scheduled tasks master switch is on, so a scheduled task can run once it is turned on and both it and its script have approval for their current versions. The switch being on is not a sign-off for production.'
+                : 'The Scheduled tasks master switch is off, so no scheduled task can run — not even one whose own status shows On.',
         ],
         [
             'key'       => 'event_automations',
-            'label'     => 'Event-driven automatic fixes',
+            'label'     => 'Alert-triggered fixes',
             'status'    => $gatedStatus($automationOn),
             'gate'      => 'automation.enabled',
             'switch_on' => $automationOn,
             'detail'    => $automationOn
-                ? 'The master switch is on, but it is not signed off for production until the safety review and a controlled switch-on are complete.'
-                : 'The master switch is off, so nothing runs on its own.',
+                ? 'The Alert-triggered fixes master switch is on, so an alert-triggered fix can run once it is turned on and both it and its script have approval for their current versions. The switch being on is not a sign-off for production.'
+                : 'The Alert-triggered fixes master switch is off, so no alert-triggered fix can run.',
         ],
         [
             'key'       => 'self_healing_playbooks',
@@ -132,7 +132,7 @@ function phase4_readiness_snapshot(?array $config = null, ?array $evidence = nul
         ],
         [
             'key'       => 'ai_assistant',
-            'label'     => 'AI Automation Assistant',
+            'label'     => 'Script assistant',
             'status'    => $gatedStatus($aiOn),
             'gate'      => 'ai.enabled',
             'switch_on' => $aiOn,
@@ -200,7 +200,7 @@ function phase4_computed_readiness(array $evidence): array
     $reasons = [];
     $rollup  = $evidence['rollup'] ?? null;
     $assistantState = (string)($evidence['assistant_state'] ?? '');
-    $kindNames = ['script' => 'scripts', 'schedule' => 'scheduled scripts', 'automation' => 'event automations'];
+    $kindNames = ['script' => 'scripts', 'schedule' => 'scheduled tasks', 'automation' => 'alert-triggered fixes'];
 
     if (!is_array($rollup) || ($rollup['data_available'] ?? false) !== true) {
         $reasons[] = 'Approval coverage is unavailable (approval storage unreachable) — everything is treated as unverified.';
@@ -318,7 +318,7 @@ function automation_v2_save(array $in, ?int $uid): array
             if (!is_array($owner) || (int)$owner['id'] !== $id) throw new UnexpectedValueException('automation owner mismatch');
             if (!empty($owner['is_enabled'])) {
                 $pdo->rollBack();
-                return ['ok' => false, 'error' => 'Turn this automatic fix off before changing its v2 trigger or safety profile.'];
+                return ['ok' => false, 'error' => 'Turn this alert-triggered fix off before changing its v2 trigger or safety profile.'];
             }
         }
 
@@ -393,7 +393,7 @@ function automation_save_routed(array $in, ?int $uid): array
             'SELECT id FROM automations WHERE id=? AND tenant_id=? FOR UPDATE', [$id, $tid])->fetchColumn();
         if ((int)$owner !== $id) {
             $pdo->rollBack();
-            return ['ok' => false, 'error' => 'This automatic fix no longer exists.'];
+            return ['ok' => false, 'error' => 'This alert-triggered fix no longer exists.'];
         }
         $policy = self_healing_v2_policy_fetch($pdo, $id);
         if (is_array($policy)) {
@@ -458,18 +458,18 @@ function automation_delete(int $id): void
 /** Truthful delete route: database RESTRICT keeps every v2 outcome joined to its original parents. */
 function automation_delete_routed(int $id): array
 {
-    if ($id <= 0) return ['ok' => false, 'changed' => false, 'error' => 'Automatic fix not found.'];
+    if ($id <= 0) return ['ok' => false, 'changed' => false, 'error' => 'Alert-triggered fix not found.'];
     try {
         $st = tenant_query(db(), 'DELETE FROM automations WHERE id=? AND tenant_id=?', [$id, tenant_require()]);
         $changed = $st->rowCount() === 1;
         return ['ok' => true, 'changed' => $changed,
-                'error' => $changed ? null : 'Automatic fix not found.'];
+                'error' => $changed ? null : 'Alert-triggered fix not found.'];
     } catch (TenantScopeMissing|TenantNotScoped $e) {
         throw $e;
     } catch (PDOException $e) {
         if ((string)$e->getCode() === '23000') {
             return ['ok' => false, 'changed' => false,
-                    'error' => 'This automatic fix cannot be deleted because self-healing run history must be retained. Turn it off instead.'];
+                    'error' => 'This alert-triggered fix cannot be deleted because self-healing run history must be retained. Turn it off instead.'];
         }
         return ['ok' => false, 'changed' => false, 'error' => 'Delete failed.'];
     } catch (Throwable $e) {

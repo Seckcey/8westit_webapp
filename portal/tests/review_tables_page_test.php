@@ -66,8 +66,10 @@ foreach ([
     '.review-table-wrap{position:relative;max-width:100%;overflow-x:auto;'           => 'the frame scrolls sideways by itself, so the page never has to',
     '.review-table-wrap>.grid.review-table{display:table;width:100%;'                => 'the table fills its frame at every width',
     '.review-table .tag{white-space:nowrap;'                                         => 'a short status tag stays on one line',
-    '.review-table .review-col-signals .tag,.review-table .review-col-state .tag,.review-table .review-flags-row .tag{white-space:normal}'
-                                                                                     => 'a long tag (a risk signal, whether an item can run) wraps between words',
+    'container-type:inline-size;container-name:reviewframe;'                         => 'the frame measures its own width',
+    '@container reviewframe (max-width:900px){'                                      => 'in a narrow frame a tag may wrap again, so the table scrolls less',
+    '.review-table .review-col-signals .tag{white-space:normal;width:max-content;max-width:32ch}'
+                                                                                     => 'a risk signal stays on one line unless it is longer than 32 digit widths',
     '.review-table.grid.mini .review-col-name{min-width:120px;overflow-wrap:break-word}' => 'a name keeps whole words',
     '.review-table.grid.mini .review-col-text{min-width:110px;overflow-wrap:break-word}' => 'a rule key or scope keeps whole words: svc_running:Spooler is never cut in two',
     '.review-table.grid.mini tr.review-flags-row>td{padding-top:0;'                => 'the flags line is joined to the row above it',
