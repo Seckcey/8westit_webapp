@@ -37,6 +37,7 @@
  * are listed in summary.md); non-zero only when the gallery itself could not run.
  */
 import { spawn, spawnSync } from 'node:child_process';
+import { ONE_LINE_BUTTON_SCREENS, scanWrappedButtons } from './screens_gallery_button_check.mjs';
 import { createHmac, randomBytes } from 'node:crypto';
 import { cp, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, writeFile, copyFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
@@ -604,6 +605,9 @@ async function capture(ctx, { screen, role, state, dataset, view, query, openDet
     entry.content_right_edge = box.right;
     entry.horizontal_overflow = entry.page_width > view.width + 1 || box.right > view.width + 1;
     if (entry.horizontal_overflow) entry.overflowing_elements = box.wide;
+    // Buttons whose label takes more than one line (a squeezed button stands one letter per line).
+    // Read for every screenshot; screens_gallery_button_check.mjs fails the job for the screens it lists.
+    entry.wrapped_buttons = await page.evaluate(scanWrappedButtons);
     // Very tall pages also get viewport-height slices, readable at full size.
     if (png.height > SLICE_ABOVE) {
       entry.parts = [];
@@ -613,6 +617,13 @@ async function capture(ctx, { screen, role, state, dataset, view, query, openDet
           clip: { x: 0, y, width: png.width, height: Math.min(view.height, png.height - y) } });
         entry.parts.push(part);
       }
+    }
+    // The listed screens are read once more at 1280 wide (no screenshot), so each is checked at 1440,
+    // 1280 and 390. Last step on purpose: the window is resized after everything else was captured.
+    if (view.key === 'desktop-light' && ONE_LINE_BUTTON_SCREENS.includes(screen)) {
+      await page.setViewportSize({ width: 1280, height: view.height });
+      await page.waitForTimeout(300);
+      entry.wrapped_buttons_at_1280 = await page.evaluate(scanWrappedButtons);
     }
   } catch (e) {
     entry.capture_error = String(e && e.message || e).split('\n')[0];

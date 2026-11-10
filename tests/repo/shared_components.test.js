@@ -287,3 +287,47 @@ test('a button keeps its label whole: no break inside a word, no shrinking in a 
   assert.match(inForm, /max-width:100%/, 'and on a phone a long label can still wrap between words');
   assert.doesNotMatch(APP_CSS, /\.tenants-grid \.row-actions\{flex-wrap:nowrap\}/, 'the workspace actions may wrap rather than squeeze the row');
 });
+
+// ── Buttons stay on one line (measured in the screens gallery) ───────────────────────────────────
+// The source rules above keep a button from breaking inside a word. Whether a button really is one
+// line can only be measured in a browser: the screens gallery reads it for every screenshot, and
+// portal/tests/screens_gallery_button_check.mjs fails its job for the screens below at 1440, 1280
+// and 390 wide. These tests pin that wiring and the check's own logic.
+
+test('the gallery measures button lines, and the listed screens are checked at three widths', async () => {
+  const { pathToFileURL } = require('node:url');
+  const check = await import(pathToFileURL(path.join(REPO_ROOT, 'portal', 'tests', 'screens_gallery_button_check.mjs')).href);
+  for (const screen of ['tenants.php', 'users.php', 'policies.php', 'clients.php']) {
+    assert.ok(check.ONE_LINE_BUTTON_SCREENS.includes(screen), `${screen} is on the list`);
+  }
+  const gallery = read('portal/tests/screens_gallery.mjs');
+  assert.ok(gallery.includes('entry.wrapped_buttons = await page.evaluate(scanWrappedButtons);'), 'read for every screenshot (1440 and 390)');
+  assert.ok(gallery.includes("await page.setViewportSize({ width: 1280, height: view.height });"), 'and once more at 1280');
+  assert.ok(gallery.includes('entry.wrapped_buttons_at_1280 = await page.evaluate(scanWrappedButtons);'));
+  const workflow = read('.github/workflows/browser.yml');
+  assert.ok(workflow.includes('node portal/tests/screens_gallery_button_check.mjs "${RUNNER_TEMP:?}/screens-gallery/manifest.json"'), 'the workflow runs the check');
+
+  // the check itself, on made-up manifests
+  const shot = (over) => ({ screen: 'tenants.php', role: 'admin', state: 'default', viewport: '1440x900', theme: 'light', ok: true,
+    wrapped_buttons: { buttons: 6, wrapped: [] }, wrapped_buttons_at_1280: { buttons: 6, wrapped: [] }, ...over });
+  const phone = shot({ viewport: '390x844', wrapped_buttons_at_1280: undefined });
+  assert.deepStrictEqual(check.buttonProblems({ shots: [shot({}), phone] }, ['tenants.php']), [], 'one line everywhere: no problem');
+
+  const squeezed = { buttons: 6, wrapped: [{ label: 'Rename', lines: 6, size: '34x108' }] };
+  const at1440 = check.buttonProblems({ shots: [shot({ wrapped_buttons: squeezed }), phone] }, ['tenants.php']);
+  assert.strictEqual(at1440.length, 1);
+  assert.ok(at1440[0].includes('1440 wide') && at1440[0].includes('"Rename" takes 6 lines (34x108)'), at1440[0]);
+
+  const at1280 = check.buttonProblems({ shots: [shot({ wrapped_buttons_at_1280: squeezed }), phone] }, ['tenants.php']);
+  assert.ok(at1280.length === 1 && at1280[0].includes('1280 wide'), 'the 1280 reading is checked too');
+
+  const at390 = check.buttonProblems({ shots: [shot({}), { ...phone, wrapped_buttons: squeezed }] }, ['tenants.php']);
+  assert.ok(at390.length === 1 && at390[0].includes('390 wide'), 'and the phone reading');
+
+  // a check that silently skips its subject proves nothing
+  assert.ok(check.buttonProblems({ shots: [] }, ['tenants.php'])[0].includes('no screenshot'));
+  assert.ok(check.buttonProblems({ shots: [shot({ wrapped_buttons: undefined })] }, ['tenants.php']).some((p) => p.includes('no button reading')));
+  assert.ok(check.buttonProblems({ shots: [phone] }, ['tenants.php']).some((p) => p.includes('no reading at 1280 wide')));
+  // a screen a technician is refused, or one that failed to render, is not counted as checked
+  assert.ok(check.buttonProblems({ shots: [shot({ tech_refused: true })] }, ['tenants.php'])[0].includes('no screenshot'));
+});
