@@ -317,8 +317,8 @@ $actionClass = static fn (string $state): string => match ($state) {
 
 layout_header('Computer security', $user, false);
 ?>
-<link rel="stylesheet" href="assets/css/security.css?v=<?= e(MP_ASSET_VER) ?>-sec2">
-<link rel="stylesheet" href="assets/css/fleet-screens.css?v=<?= e(MP_ASSET_VER) ?>-fleet2">
+<link rel="stylesheet" href="assets/css/security.css?v=<?= e(MP_ASSET_VER) ?>-sec3">
+<link rel="stylesheet" href="assets/css/fleet-screens.css?v=<?= e(MP_ASSET_VER) ?>-fleet3">
 <div class="security-page">
 <div class="page-head">
   <h2>Computer security</h2>
