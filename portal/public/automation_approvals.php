@@ -143,7 +143,7 @@ foreach ($automations as $au) {
     $nk   = automation_approval_review_context('automation', $auid);
     $ns   = is_array($nk['subject'] ?? null) ? $nk['subject'] : null;
     if (automation_approval_effective_state((string)$nk['subject_state'], (string)$nk['script_state']) !== MP_APPROVAL_APPROVED)
-        $needsOk[] = ['automation-' . $auid, 'Automatic fix — ' . ($ns !== null && trim((string)($ns['name'] ?? '')) !== '' ? (string)$ns['name'] : ('#' . $auid))];
+        $needsOk[] = ['automation-' . $auid, 'Alert-triggered fix — ' . ($ns !== null && trim((string)($ns['name'] ?? '')) !== '' ? (string)$ns['name'] : ('#' . $auid))];
 }
 
 /* Server-side focus (this page runs NO JavaScript — the 4A.4 contract forbids any script tag here): a
@@ -395,9 +395,9 @@ if ($mpGuide): ?>
 
 <section class="card">
   <div class="card-head"><h3>Alert-triggered fixes</h3></div>
-  <p class="muted small">An automatic fix is production-approved only when both the rule and its referenced script are approved for their exact current revisions.</p>
+  <p class="muted small">An alert-triggered fix is production-approved only when both the rule and its referenced script are approved for their exact current revisions.</p>
   <?php if (!$automations): ?>
-    <div class="mp-empty"><span class="mp-empty-ico">🩹</span>No automatic fixes to review.</div>
+    <div class="mp-empty"><span class="mp-empty-ico">🩹</span>No alert-triggered fixes to review.</div>
   <?php else: foreach ($automations as $au):
     $auid = (int)$au['id'];           // list row used ONLY for iteration order + subject id
     // ONE consistent review context. EVERY material field, both badges, the history, and the token fingerprint
@@ -405,7 +405,7 @@ if ($mpGuide): ?>
     $ctx  = automation_approval_review_context('automation', $auid);
     $sub  = $ctx['subject'];          // fetched automation row
     $scr  = $ctx['script'];           // fetched referenced script row (may be null if missing)
-    // EFFECTIVE prerequisite for the headline badge (this automatic fix AND its referenced script); the
+    // EFFECTIVE prerequisite for the headline badge (this alert-triggered fix AND its referenced script); the
     // separate "script:" badge keeps the referenced script's own state visible for detail.
     $eff  = automation_approval_effective_state((string)$ctx['subject_state'], (string)$ctx['script_state']);
     [$lbl, $cls] = $badge($eff);
@@ -422,7 +422,7 @@ if ($mpGuide): ?>
     <div class="mp-panel<?= $focus === ('automation-' . $auid) ? ' mp-focus' : '' ?>" id="automation-<?= $auid ?>" style="margin-top:10px">
       <?php if ($sub === null): ?>
       <div class="mp-panel-title">#<?= $auid ?> <span class="tag tag-st-acked">Current revision unavailable</span></div>
-      <div class="mp-panel-sub muted small">This automatic fix's current revision could not be read for review — reload this page. No decision can be recorded for it.</div>
+      <div class="mp-panel-sub muted small">This alert-triggered fix's current revision could not be read for review — reload this page. No decision can be recorded for it.</div>
       <?php else: ?>
       <div class="mp-panel-title"><?= e(($sub['name'] ?? '') !== '' ? (string)$sub['name'] : ('#' . $auid)) ?> <span class="tag <?= e($cls) ?>"><?= e($lbl) ?></span></div>
       <div class="mp-panel-sub muted small">
@@ -437,7 +437,7 @@ if ($mpGuide): ?>
         <?php elseif ($v2Policy !== null): ?>
           · <b>V2 blocked: the saved script, trigger, or safety profile no longer matches the approved catalog entry</b>
         <?php else: ?> · legacy trigger; alert recovery is not tracked<?php endif; ?>
-        <?php if (!empty($sub['is_enabled']) && $eff !== MP_APPROVAL_APPROVED): ?> · <b>On but blocked by approval</b> (<?= e((string)$ctx['subject_state'] !== MP_APPROVAL_APPROVED ? 'this automatic fix is not approved' : 'the referenced script is not approved') ?> — the dispatcher will not run it)<?php endif; ?>
+        <?php if (!empty($sub['is_enabled']) && $eff !== MP_APPROVAL_APPROVED): ?> · <b>On but blocked by approval</b> (<?= e((string)$ctx['subject_state'] !== MP_APPROVAL_APPROVED ? 'this alert-triggered fix is not approved' : 'the referenced script is not approved') ?> — the dispatcher will not run it)<?php endif; ?>
       </div>
       <?= $decisionUi($ctx, $token, $focus === ('automation-' . $auid)) ?>
       <?php endif; ?>

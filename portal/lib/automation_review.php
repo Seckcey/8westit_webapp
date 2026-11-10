@@ -43,8 +43,8 @@ function mp_review_containment(bool $enabled, bool $gateOn): string
 /** Safe, non-sensitive scope label from type + id only (no name lookup, so the helper stays DB-free). */
 function mp_review_scope_label(string $type, $id): string
 {
-    if ($type === 'global') return 'All devices';
-    $known = ['client' => 'Client', 'site' => 'Site', 'group' => 'Group', 'device' => 'Device'];
+    if ($type === 'global') return 'All computers';
+    $known = ['client' => 'Client', 'site' => 'Site', 'group' => 'Group', 'device' => 'Computer'];
     $word = $known[$type] ?? 'Scope';
     $idN = ($id === null || $id === '') ? 0 : (int)$id;
     return $word . ' #' . $idN;
@@ -122,10 +122,10 @@ function automation_review_snapshot(array $config, array $scripts, array $schedu
             'on'     => $on,
             // ON is "operational but unverified" — never approved/healthy/safe/ready. OFF explains containment.
             'state'  => $on ? 'operational_unverified' : 'contained',
-            'label'  => $on ? 'On, not yet signed off' : 'Off — this execution path cannot run',
+            'label'  => $on ? 'On, not yet signed off' : 'Off — nothing that depends on it can run',
             'detail' => $on
-                ? 'The master switch is on, so this path can run — but it has not been signed off for production, and being on is not a sign-off.'
-                : 'The master switch is off, so this execution path is prevented: nothing on it can run, and a row on it cannot be turned on.',
+                ? 'The master switch is on. What depends on it still runs only after approval on the Automation Approvals page, and a scheduled task or alert-triggered fix must also be turned on itself. The switch being on is not a sign-off for production.'
+                : 'The master switch is off: nothing that depends on it can run, and an item that depends on it cannot be turned on.',
         ];
     };
 
@@ -167,7 +167,7 @@ function automation_review_snapshot(array $config, array $scripts, array $schedu
         $scopeType = (string)($sc['scope_type'] ?? 'global');
 
         $findings = [];
-        if ($scopeType === 'global') $findings[] = 'Global scope — applies to all devices; requires explicit review.';
+        if ($scopeType === 'global') $findings[] = 'Global scope — applies to all computers; requires explicit review.';
         if ($scriptMissing)          $findings[] = 'Missing referenced script; requires explicit review.';
         if (!$recValid)              $findings[] = 'Unrecognized recurrence data; requires explicit review.';
 
@@ -208,7 +208,7 @@ function automation_review_snapshot(array $config, array $scripts, array $schedu
         $scopeType = (string)($au['scope_type'] ?? 'global');
 
         $findings = [];
-        if ($scopeType === 'global') $findings[] = 'Global scope — applies to all devices; requires explicit review.';
+        if ($scopeType === 'global') $findings[] = 'Global scope — applies to all computers; requires explicit review.';
         if ($rule === '')            $findings[] = 'Blank alert-name condition — matches any alert name; requires explicit review.';
         if ($sevAny)                 $findings[] = 'Any severity — matches every severity; requires explicit review.';
         if (!$sevKnown)              $findings[] = 'Unrecognized severity condition; requires explicit review.';

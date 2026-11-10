@@ -99,9 +99,9 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
                 $r = automation_set_enabled($aid, $on);
                 if ($r['ok'] && !empty($r['changed'])) {
                     audit((int)$user['id'], null, 'automation_toggle', 'automation#' . $aid . ($on ? ' enabled' : ' disabled'));
-                    $_SESSION['mp_flash'] = ['ok', $on ? 'Automatic fix turned on.' : 'Automatic fix turned off.'];
+                    $_SESSION['mp_flash'] = ['ok', $on ? 'Alert-triggered fix turned on.' : 'Alert-triggered fix turned off.'];
                 } elseif ($r['ok']) {
-                    $_SESSION['mp_flash'] = ['ok', $on ? 'Automatic fix was already on. No change was made.' : 'Automatic fix was already off. No change was made.'];
+                    $_SESSION['mp_flash'] = ['ok', $on ? 'Alert-triggered fix was already on. No change was made.' : 'Alert-triggered fix was already off. No change was made.'];
                 } else {
                     $_SESSION['mp_flash'] = ['err', (string)($r['error'] ?? 'Update failed.')];
                 }
@@ -120,9 +120,9 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
                 if ($existing !== null) {
                     $xid = (int)$existing['id'];
                     $xOk = (string)(automation_approval_state('script', $xid)['state'] ?? '') === MP_APPROVAL_APPROVED;
-                    $use = null;   // first schedule/automatic fix that uses this script [kindLabel, name, enabled, id]
+                    $use = null;   // first schedule/alert-triggered fix that uses this script [kindLabel, name, enabled, id]
                     foreach (schedules_list() as $sc0) { if ((int)($sc0['script_id'] ?? 0) === $xid) { $use = ['schedule', (string)($sc0['name'] ?? ''), !empty($sc0['is_enabled']), (int)$sc0['id']]; break; } }
-                    if ($use === null) { foreach (automations_list() as $au0) { if ((int)($au0['script_id'] ?? 0) === $xid) { $use = ['automatic fix', (string)($au0['name'] ?? ''), !empty($au0['is_enabled']), (int)$au0['id']]; break; } } }
+                    if ($use === null) { foreach (automations_list() as $au0) { if ((int)($au0['script_id'] ?? 0) === $xid) { $use = ['alert-triggered fix', (string)($au0['name'] ?? ''), !empty($au0['is_enabled']), (int)$au0['id']]; break; } } }
                     if ($use !== null && $use[2]) {
                         $_SESSION['mp_flash'] = ['ok', '"' . $tpl['name'] . '" is already saved and already working — the ' . $use[0] . ' "' . ($use[1] !== '' ? $use[1] : ('#' . $use[3])) . '" that uses it is on. Nothing to do.'];
                     } elseif ($use !== null) {
@@ -190,7 +190,7 @@ foreach ($automations as $automationRow) {
         $autoScriptRows[(int)$automationRow['script_id']] ?? []
     );
 }
-// How many LIVE devices each automatic fix can actually reach. An automation aimed at an archived or
+// How many LIVE devices each alert-triggered fix can actually reach. An automation aimed at an archived or
 // deleted device is enabled and DEAD: measured 2026-08-08, "Low disk → clear temp" had been On since
 // 2026-07-02 pointing at device 1, which is archived, so the runner logged "nothing to do" every 24
 // minutes and nobody could tell. "Enabled" has to mean something.
@@ -222,7 +222,7 @@ $readyMeta   = [
     'audit_pending'      => ['Audit pending', 'tag-st-acked'],
     'review_available'   => ['Read-only review available', 'tag-st-acked'],
     'gate_off'           => ['Switch off', ''],
-    'gate_on_unverified' => ['Switch on · unverified', 'tag-st-acked'],
+    'gate_on_unverified' => ['Switch on · not signed off', 'tag-st-acked'],
 ];
 $editing   = (($eid = (int)($_GET['edit'] ?? 0)) > 0 && $isAdmin) ? script_get($eid) : null;
 /* UX sweep 2026-07-29 (founder: "it just jumped to the middle of the page — it needs to open the next
@@ -251,7 +251,7 @@ if ($prefillScript > 0) {
         if (isset($hint['interval_min'])) $prefillInt = (int)$hint['interval_min'];
     }
 }
-/* The SAME pre-fill for an alert-triggered fix (founder: "all automatic fixes, while in the tutorial,
+/* The SAME pre-fill for an alert-triggered fix (founder: "all alert-triggered fixes, while in the tutorial,
    should populate the recommended settings"): ?guide_automation=<script id> opens the tile + fold with
    the script picked, the name filled, and the recommended safety limits in place. Pre-fill only —
    saving is still the normal CSRF-protected automation_save and still saves turned Off. */
@@ -326,7 +326,7 @@ $approvalBadge = static function (string $state, string $kind = '', int $id = 0)
 
 layout_header('Scripts and fixes', $user);
 ?>
-<link rel="stylesheet" href="assets/css/fleet-screens.css?v=<?= e(MP_ASSET_VER) ?>-fleet2">
+<link rel="stylesheet" href="assets/css/fleet-screens.css?v=<?= e(MP_ASSET_VER) ?>-fleet3">
 <div class="page-head"><h2>Scripts and fixes</h2></div>
 <p class="page-sub">Organize saved fixes and routine tasks. Check each item’s approval and on/off status before making changes.</p>
 <div class="mp-panel is-info" aria-label="Automation activation status">
@@ -365,7 +365,7 @@ if ($mpGuide): ?>
   </ul>
   <?php endif; ?>
   <div class="mp-panel-sub"><?= e('This panel is informational only. It reports the current state and changes nothing: it enables no feature, queues no work, and contacts no AI provider. A switch being on is an operational state — it is not the same as reviewed and approved for production.') ?></div>
-  <div class="mp-panel-sub"><?= e('Version-bound approval enforcement is installed in code. Before a schedule or automatic fix can be turned on or run on its own, its exact current revision must be production-approved on the Automation Approvals page. Background dispatchers re-check that approval before every run. Approval is one prerequisite, and the master switches remain separate release controls. Reading this report changes no approvals or switch settings.') ?></div>
+  <div class="mp-panel-sub"><?= e('Version-bound approval enforcement is installed in code. Before a schedule or alert-triggered fix can be turned on or run on its own, its exact current revision must be production-approved on the Automation Approvals page. Background dispatchers re-check that approval before every run. Approval is one prerequisite, and the master switches remain separate release controls. Reading this report changes no approvals or switch settings.') ?></div>
   <table class="grid mini" style="margin-top:10px">
     <thead><tr><th>Automation surface</th><th>Readiness</th><th>What this means</th></tr></thead>
     <tbody>
@@ -418,16 +418,16 @@ if ($mpGuide): ?>
 <summary>How activation and approval work</summary>
 <div class="muted small" style="margin-top:8px">
 <?php if ($eventGateOn): ?>
-  <p><b>Event-driven automatic fixes: master switch is ON.</b> When an alert matches a rule below, Milepost can run a saved fix if that rule is on and its current versions have the required approvals. The switch does not approve individual fixes.</p>
+  <p><b>Alert-triggered fixes: master switch is ON.</b> When an alert matches a rule below, Milepost can run a saved fix if that rule is on and its current versions have the required approvals. The switch does not approve individual fixes.</p>
 <?php else: ?>
-  <p><b>Event-driven automatic fixes: master switch is OFF.</b> You can save rules, but they cannot run automatically or be turned on while this switch is off. Turning an item off always works. This switch is a server setting that only an administrator can change; turning it on remains a release decision.</p>
+  <p><b>Alert-triggered fixes: master switch is OFF.</b> You can save rules, but they cannot run automatically or be turned on while this switch is off. Turning an item off always works. This switch is a server setting that only an administrator can change; turning it on remains a release decision.</p>
 <?php endif; ?>
 <?php if ($schedGateOn): ?>
   <p><b>Scheduled tasks: master switch is ON.</b> Milepost can run a saved script at its scheduled time if the schedule is on and its current versions have the required approvals. The switch does not approve individual schedules.</p>
 <?php else: ?>
   <p><b>Scheduled tasks: master switch is OFF.</b> No schedule can run automatically, including one whose saved setting says On. A schedule cannot be turned on while this switch is off; turning it off always works. This switch is a server setting that only an administrator can change; turning it on remains a release decision.</p>
 <?php endif; ?>
-  <p><b>Saving never turns anything on.</b> A new scheduled task or automatic fix starts Off. Editing an existing item keeps its on/off setting, and changed versions must be approved again before they can run. Turning something on is a separate action and is refused while its master switch is off.</p>
+  <p><b>Saving never turns anything on.</b> A new scheduled task or alert-triggered fix starts Off. Editing an existing item keeps its on/off setting, and changed versions must be approved again before they can run. Turning something on is a separate action and is refused while its master switch is off.</p>
 </div>
 </details>
 
@@ -459,7 +459,7 @@ if ($mpGuide): ?>
           <td class="muted small mp-vd"><?= (int)$s['run_count'] ?></td>
           <td class="muted small mp-vd" data-sortval="<?= e((string)$s['updated_at']) ?>"><?= e(time_ago($s['updated_at'])) ?></td>
           <?php if ($isAdmin): ?>
-          <td style="white-space:nowrap">
+          <td class="fx-actions">
             <a class="btn-sm btn-ghost" href="automation.php?edit=<?= (int)$s['id'] ?>">Edit</a>
             <?php if (($s['tenant_id'] ?? null) !== null): ?><a class="btn-sm btn-ghost" href="script_library_publish_review.php?script=<?= (int)$s['id'] ?>">Share</a><?php endif; ?>
             <form method="post" style="display:inline" onsubmit="return confirm('Delete this script?')">
@@ -549,7 +549,7 @@ if ($mpGuide): ?>
             <?php endif; ?>
           </td>
           <?php if ($isAdmin): ?>
-          <td style="white-space:nowrap">
+          <td class="fx-actions">
             <button type="button" class="btn-sm btn-ghost" onclick="editSched(<?= e(json_encode(['id'=>(int)$sc['id'],'script_id'=>(int)$sc['script_id'],'name'=>$sc['name'],'scope_type'=>$sc['scope_type'],'scope_id'=>$sc['scope_id']!==null?(int)$sc['scope_id']:'','recurrence'=>$sc['recurrence'],'at_time'=>substr((string)($sc['at_time']??''),0,5),'dow'=>$sc['dow']!==null?(int)$sc['dow']:0,'interval_min'=>$sc['interval_min']!==null?(int)$sc['interval_min']:60,'is_enabled'=>(int)$sc['is_enabled']], JSON_UNESCAPED_SLASHES)) ?>)">Edit</button>
             <form method="post" style="display:inline" onsubmit="return confirm('Delete this schedule?')">
               <input type="hidden" name="csrf" value="<?= e($csrf) ?>"><input type="hidden" name="action" value="schedule_delete"><input type="hidden" name="id" value="<?= (int)$sc['id'] ?>">
@@ -605,12 +605,12 @@ if ($mpGuide): ?>
 <details class="card mp-collapse" id="sec-auto"<?= $prefillAuto > 0 ? ' open' : '' ?>>
   <summary class="card-head mp-collapse-sum"><h3>Alert-triggered fixes</h3> <span class="muted small mp-tile-sum">Run a saved fix when an alert opens.</span></summary>
   <p class="muted small">When an alert matches your conditions, Milepost runs a repair script on the affected computer automatically. Safety limits keep it from running too often. Runs automatically in the background.</p>
-  <?php if ($prefillAuto > 0): ?><p class="alert alert-ok">The script and the <b>recommended safety limits</b> are already filled in below — check them, then <b>Save automatic fix</b>. It saves turned Off; the Setting-up bubble on your screen keeps walking you.</p><?php endif; ?>
+  <?php if ($prefillAuto > 0): ?><p class="alert alert-ok">The script and the <b>recommended safety limits</b> are already filled in below — check them, then <b>Save alert-triggered fix</b>. It saves turned Off; the Setting-up bubble on your screen keeps walking you.</p><?php endif; ?>
   <?php if (!$automations): ?>
-    <div class="mp-empty"><span class="mp-empty-ico">🩹</span>No automatic fixes yet.</div>
+    <div class="mp-empty"><span class="mp-empty-ico">🩹</span>No alert-triggered fixes yet.</div>
   <?php else: ?>
     <table class="grid mini">
-      <thead><tr><th>Name</th><th>When&nbsp;this&nbsp;happens</th><th>Runs&nbsp;this&nbsp;script</th><th>Applies&nbsp;to</th><th>Safety&nbsp;limits</th><th>Status</th><?php if ($isAdmin): ?><th></th><?php endif; ?></tr></thead>
+      <thead><tr><th>Name</th><th>When this happens</th><th>Runs this script</th><th>Applies to</th><th>Safety limits</th><th>Status</th><?php if ($isAdmin): ?><th></th><?php endif; ?></tr></thead>
       <tbody>
       <?php foreach ($automations as $au):
         $v2Policy = is_array($au['v2_policy'] ?? null) ? $au['v2_policy'] : null;
@@ -642,7 +642,7 @@ if ($mpGuide): ?>
           <td>
             <?php
               // Truthful combined state (mirrors the scheduled-task cell): On / Off + the EFFECTIVE approval
-              // badge (this automatic fix AND its referenced script), and a plain "blocked" note naming the
+              // badge (this alert-triggered fix AND its referenced script), and a plain "blocked" note naming the
               // side that blocks it whenever it is On but not effectively approved.
               $auInfo = automation_approval_state('automation', (int)$au['id']);
               $auEff  = automation_approval_effective_state((string)$auInfo['state'], (string)$auInfo['script_state']);
@@ -662,16 +662,16 @@ if ($mpGuide): ?>
               <span class="muted small">· On but reaches no computer — its target is archived or gone, so it can never run</span>
             <?php endif; ?>
             <?php if ($au['is_enabled'] && $auEff !== MP_APPROVAL_APPROVED): ?>
-              <span class="muted small">· On but blocked by approval (<?= e((string)$auInfo['state'] !== MP_APPROVAL_APPROVED ? 'this automatic fix' : 'the referenced script') ?>)</span>
+              <span class="muted small">· On but blocked by approval (<?= e((string)$auInfo['state'] !== MP_APPROVAL_APPROVED ? 'this alert-triggered fix' : 'the referenced script') ?>)</span>
             <?php endif; ?>
             <?php if ($isAdmin): ?>
             <!-- Turning ON confirms; turning OFF is immediate. The server-side master gate in
                  automation_set_enabled() is the real boundary — never this confirm. -->
-            <form method="post" style="display:inline"<?= $au['is_enabled'] ? '' : ' onsubmit="return confirmEnable(\'automatic fix\')"' ?>><input type="hidden" name="csrf" value="<?= e($csrf) ?>"><input type="hidden" name="action" value="automation_toggle"><input type="hidden" name="id" value="<?= (int)$au['id'] ?>"><input type="hidden" name="on" value="<?= $au['is_enabled'] ? '0' : '1' ?>"><button class="btn-sm btn-ghost<?= !$au['is_enabled'] && $focusRow === ('automation-' . (int)$au['id']) ? ' mp-btn-highlight' : '' ?>"><?= $au['is_enabled'] ? 'Turn off' : 'Turn on' ?></button></form>
+            <form method="post" style="display:inline"<?= $au['is_enabled'] ? '' : ' onsubmit="return confirmEnable(\'alert-triggered fix\')"' ?>><input type="hidden" name="csrf" value="<?= e($csrf) ?>"><input type="hidden" name="action" value="automation_toggle"><input type="hidden" name="id" value="<?= (int)$au['id'] ?>"><input type="hidden" name="on" value="<?= $au['is_enabled'] ? '0' : '1' ?>"><button class="btn-sm btn-ghost<?= !$au['is_enabled'] && $focusRow === ('automation-' . (int)$au['id']) ? ' mp-btn-highlight' : '' ?>"><?= $au['is_enabled'] ? 'Turn off' : 'Turn on' ?></button></form>
             <?php endif; ?>
           </td>
           <?php if ($isAdmin): ?>
-          <td style="white-space:nowrap">
+          <td class="fx-actions">
             <button type="button" class="btn-sm btn-ghost"<?= $v2StorageUnavailable ? ' disabled title="Safety storage is unavailable; editing is refused."' : '' ?> onclick="editAuto(<?= e(json_encode(['id'=>(int)$au['id'],'name'=>$au['name'],'automation_mode'=>$v2Policy !== null ? 'v2' : 'legacy','match_rule'=>$v2Policy !== null ? (string)$v2Policy['match_rule_key'] : $au['match_rule'],'match_severity'=>$au['match_severity'],'scope_type'=>$au['scope_type'],'scope_id'=>$au['scope_id']!==null?(int)$au['scope_id']:'','script_id'=>(int)$au['script_id'],'cooldown_min'=>(int)$au['cooldown_min'],'max_per_day'=>(int)$au['max_per_day']], JSON_UNESCAPED_SLASHES)) ?>)">Edit</button>
             <form method="post" style="display:inline" onsubmit="return confirm('Delete this automation?')"><input type="hidden" name="csrf" value="<?= e($csrf) ?>"><input type="hidden" name="action" value="automation_delete"><input type="hidden" name="id" value="<?= (int)$au['id'] ?>"><button class="btn-sm btn-danger">Delete</button></form>
           </td>
@@ -707,13 +707,13 @@ if ($mpGuide): ?>
       <span class="muted small" id="au-v2-safety"></span>
     </div>
     <div class="rule-editor-actions mp-sticky-actions">
-      <button id="au-save" class="btn-sm btn-primary<?= $prefillAuto > 0 ? ' mp-btn-highlight' : '' ?>">Save automatic fix</button>
+      <button id="au-save" class="btn-sm btn-primary<?= $prefillAuto > 0 ? ' mp-btn-highlight' : '' ?>">Save alert-triggered fix</button>
       <button type="button" class="btn-sm btn-ghost" onclick="auReset()">Clear</button>
-      <span class="muted small">New automatic fixes stay Off; edits never change On/Off. V2 accepts only an exact canonical catalog script and exact alert identity, then records recovery separately from job completion.</span>
+      <span class="muted small">New alert-triggered fixes stay Off; edits never change On/Off. V2 accepts only an exact canonical catalog script and exact alert identity, then records recovery separately from job completion.</span>
     </div>
   </form>
   </details>
-  <?php elseif ($isAdmin): ?><p class="muted small">Add a repair script (or a ready-made fix below) first, then create an automatic fix.</p><?php endif; ?>
+  <?php elseif ($isAdmin): ?><p class="muted small">Add a repair script (or a ready-made fix below) first, then create an alert-triggered fix.</p><?php endif; ?>
 </details>
 
 <details class="card mp-collapse" id="sec-activity">
@@ -734,10 +734,10 @@ if ($mpGuide): ?>
         'not_healed' => 'Not healed', 'no_fresh_evidence' => 'No fresh evidence', 'failed' => 'Failed',
     ];
     if (!$runs): ?>
-    <p class="muted small">No automatic fixes have run yet.</p>
+    <p class="muted small">No alert-triggered fixes have run yet.</p>
   <?php else: ?>
     <table class="grid mini">
-      <thead><tr><th>When</th><th>Automatic&nbsp;fix</th><th>Computer</th><th>Triggered&nbsp;by</th><th>Result</th></tr></thead>
+      <thead><tr><th>When</th><th>Alert-triggered&nbsp;fix</th><th>Computer</th><th>Triggered&nbsp;by</th><th>Result</th></tr></thead>
       <tbody>
       <?php foreach ($runs as $r): $outcome = $runOutcomes[(int)($r['job_id'] ?? 0)] ?? null; ?>
         <tr>
@@ -774,7 +774,7 @@ if ($mpGuide): ?>
       <tr>
         <td><b><?= e($t['name']) ?></b></td>
         <td class="muted small"><?= e($t['desc']) ?></td>
-        <?php if ($isAdmin): ?><td style="white-space:nowrap">
+        <?php if ($isAdmin): ?><td class="fx-actions">
           <?php if (in_array(strtolower((string)$t['name']), $scriptNames, true)): ?>
             <span class="tag tag-st-resolved" title="Already in your script library — find it in the Repair scripts tile">In your library ✓</span>
           <?php else: ?>

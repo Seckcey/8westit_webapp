@@ -153,7 +153,7 @@
 
     card.appendChild(cardLine('westy-card-summary', prop.human_summary || ''));
     card.appendChild(cardLine('westy-card-name',
-      (isSchedule ? 'Scheduled task: ' : isAutomation ? 'Automatic fix: ' : isAlertRule ? 'Alert rule: ' : 'Policy: ') + (prop.name || '')));
+      (isSchedule ? 'Scheduled task: ' : isAutomation ? 'Alert-triggered fix: ' : isAlertRule ? 'Alert rule: ' : 'Policy: ') + (prop.name || '')));
     if ((isSchedule || isAutomation) && prop.script_label) {
       card.appendChild(cardLine('westy-card-scopes', 'Runs: ' + prop.script_label));
     }

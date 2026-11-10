@@ -60,8 +60,8 @@ function mp_toggle_decision(string $kind, bool $on, bool $gateOn): array
     if (!$on)    return ['ok' => true, 'error' => null];   // turning OFF is always allowed
     if ($gateOn) return ['ok' => true, 'error' => null];
     $msg = $kind === 'schedule'
-        ? 'Scheduled tasks cannot be turned on while the scheduled-script master switch is off. An administrator must turn that switch on first — doing so is a release decision, not a sign-off for production.'
-        : 'Automatic fixes cannot be turned on while the event-automation master switch is off. An administrator must turn that switch on first — doing so is a release decision, not a sign-off for production.';
+        ? 'A scheduled task cannot be turned on while the Scheduled tasks master switch is off. An administrator must turn that switch on first — doing so is a release decision, not a sign-off for production.'
+        : 'An alert-triggered fix cannot be turned on while the Alert-triggered fixes master switch is off. An administrator must turn that switch on first — doing so is a release decision, not a sign-off for production.';
     return ['ok' => false, 'error' => $msg];
 }
 
@@ -301,7 +301,7 @@ function script_delete_routed(int $id): array
     } catch (PDOException $e) {
         if ((string)$e->getCode() === '23000') {
             return ['ok' => false, 'changed' => false,
-                    'error' => 'This script cannot be deleted because self-healing run history must be retained. Turn its automatic fixes off instead.'];
+                    'error' => 'This script cannot be deleted because self-healing run history must be retained. Turn its alert-triggered fixes off instead.'];
         }
         return ['ok' => false, 'changed' => false, 'error' => 'Delete failed.'];
     } catch (Throwable $e) {
