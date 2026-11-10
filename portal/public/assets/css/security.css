@@ -34,8 +34,9 @@
   .security-page .kv{grid-template-columns:minmax(0,1fr);gap:6px}
   .security-page .kv dd{margin-bottom:12px}
 }
-/* On a phone the computer list stacks into labelled rows (fleet-screens.css), so it needs no minimum width */
-@media(max-width:780px){
+/* Up to 1150px the computer list stacks into labelled rows (fleet-screens.css), so it needs no minimum width.
+   Above that the card is wide enough for the 740px table even with the navigation rail showing. */
+@media(max-width:1150px){
   .security-table-wrap{overflow-x:visible}
   .security-table-wrap table{min-width:0}
 }

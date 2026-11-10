@@ -41,11 +41,11 @@ $snap = automation_review_snapshot(
 
 // Presentation maps — deliberately NO green "success" styling for a review result.
 $gateTag = static function (array $g): array {
-    return $g['on'] ? ['On · not yet signed off', 'tag-st-acked'] : ['Off · contained', ''];
+    return $g['on'] ? ['On · not yet signed off', 'tag-st-acked'] : ['Off · nothing on it can run', ''];
 };
 $containMeta = [
-    'individually_off'             => ['Individually Off', ''],
-    'contained_by_master_switch'   => ['Contained by master switch', 'tag-st-acked'],
+    'individually_off'             => ['Turned off', ''],
+    'contained_by_master_switch'   => ['Cannot run · master switch is off', 'tag-st-acked'],
     'execution_capable_unverified' => ['On · runs only once approved', 'tag-st-acked'],
 ];
 $t = $snap['totals'];
@@ -80,7 +80,7 @@ layout_header('Automation safety review', $user);
       <tr><td><b>Recent automatic runs shown</b></td><td><?= (int)$t['recent_runs'] ?> <span class="muted small"><?= e('(bounded to the most recent ' . MP_AUTOMATION_REVIEW_RECENT_LIMIT . ')') ?></span></td></tr>
     </tbody>
   </table>
-  <p class="muted small"><?= e('A switch that is On is described as “On, not yet signed off” — never approved, healthy, safe, or ready. A switch that is Off prevents that execution path entirely.') ?></p>
+  <p class="muted small"><?= e('A switch that is On is described as “On, not yet signed off” — never approved, healthy, safe, or ready. A switch that is Off stops everything that depends on it: nothing on it can run, and nothing on it can be turned on.') ?></p>
   <?php if (($user['role'] ?? '') === 'admin'): ?>
   <details class="mp-adv">
     <summary>Technical details: server setting names</summary>
@@ -95,7 +95,7 @@ layout_header('Automation safety review', $user);
 
 <section class="card">
   <div class="card-head"><h3>Saved scripts</h3></div>
-  <p class="muted small"><?= e('Safe metadata only — no script body, command text, environment, or payload is shown here or anywhere on this page. “Referenced” means a schedule or automatic fix currently points at the script.') ?></p>
+  <p class="muted small"><?= e('Safe metadata only — no script body, command text, environment, or payload is shown here or anywhere on this page. “Referenced” means a schedule or alert-triggered fix currently points at the script.') ?></p>
   <?php if (!$snap['scripts']): ?>
     <div class="mp-empty"><span class="mp-empty-ico">📄</span><?= e('No saved scripts.') ?></div>
   <?php else: ?>
@@ -125,7 +125,7 @@ layout_header('Automation safety review', $user);
   <?php else: ?>
     <div class="review-table-wrap" tabindex="0" role="region" aria-label="Scheduled tasks review matrix">
     <table class="grid mini review-table">
-      <thead><tr><th class="review-col-name">Name</th><th class="review-col-text">Script</th><th class="review-col-text">Applies&nbsp;to</th><th>Cadence</th><th>Last&nbsp;run</th><th>Individual</th><th>Effective state</th></tr></thead>
+      <thead><tr><th class="review-col-name">Name</th><th class="review-col-text">Script</th><th class="review-col-text">Applies&nbsp;to</th><th>Cadence</th><th>Last&nbsp;run</th><th>Its own switch</th><th>Can it run?</th></tr></thead>
       <tbody>
       <?php foreach ($snap['schedules'] as $sc):
         [$cLabel, $cClass] = $containMeta[$sc['containment']] ?? ['Unknown', '']; ?>
@@ -146,18 +146,18 @@ layout_header('Automation safety review', $user);
       </tbody>
     </table>
     </div>
-    <p class="muted small"><?= e('Off = Individually Off. On while the scheduled master switch is off = Contained by master switch (it cannot dispatch). On while the master switch is on = On, runs only once approved: the item and the script it runs must both be approved for their current versions.') ?></p>
+    <p class="muted small"><?= e('A task that is off shows “Turned off”. One that is on while the Scheduled tasks master switch is off shows “Cannot run · master switch is off”. One that is on while the master switch is on shows “On · runs only once approved”: the task and the script it runs must both be approved for their current versions.') ?></p>
   <?php endif; ?>
 </section>
 
 <section class="card">
   <div class="card-head"><h3>Alert-triggered fixes — review matrix</h3></div>
   <?php if (!$snap['automations']): ?>
-    <div class="mp-empty"><span class="mp-empty-ico">🩹</span><?= e('No event automatic fixes.') ?></div>
+    <div class="mp-empty"><span class="mp-empty-ico">🩹</span><?= e('No alert-triggered fixes.') ?></div>
   <?php else: ?>
     <div class="review-table-wrap" tabindex="0" role="region" aria-label="Alert-triggered fixes review matrix">
     <table class="grid mini review-table">
-      <thead><tr><th class="review-col-name">Name</th><th class="review-col-text">When</th><th>Severity</th><th class="review-col-text">Script</th><th class="review-col-text">Applies&nbsp;to</th><th>Cooldown</th><th>Max/day</th><th>Individual</th><th>Effective state</th></tr></thead>
+      <thead><tr><th class="review-col-name">Name</th><th class="review-col-text">When</th><th>Severity</th><th class="review-col-text">Script</th><th class="review-col-text">Applies&nbsp;to</th><th>Cooldown</th><th>Max/day</th><th>Its own switch</th><th>Can it run?</th></tr></thead>
       <tbody>
       <?php foreach ($snap['automations'] as $au):
         [$cLabel, $cClass] = $containMeta[$au['containment']] ?? ['Unknown', '']; ?>
@@ -191,7 +191,7 @@ layout_header('Automation safety review', $user);
     <div class="mp-empty"><span class="mp-empty-ico">🕒</span><?= e('No recent automatic runs.') ?></div>
   <?php else: ?>
     <table class="grid mini">
-      <thead><tr><th>When</th><th>Automatic&nbsp;fix</th><th>Device</th><th>Triggering&nbsp;rule</th><th>Severity</th><th>Job</th><th>Result</th></tr></thead>
+      <thead><tr><th>When</th><th>Alert-triggered&nbsp;fix</th><th>Computer</th><th>Triggering&nbsp;rule</th><th>Severity</th><th>Job</th><th>Result</th></tr></thead>
       <tbody>
       <?php foreach ($snap['recent'] as $r): ?>
         <tr>

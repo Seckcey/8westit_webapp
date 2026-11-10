@@ -48,7 +48,7 @@
 .upd-table-wrap{position:relative;overflow-x:auto;border-radius:var(--r-lg)}
 .upd-table{display:table;width:100%;max-width:none;overflow:hidden}
 .upd-table thead th{border-bottom:0;white-space:nowrap}
-.upd-table tbody tr>*{padding:12px 14px;border-bottom:0;border-top:1px solid var(--line)}
+.upd-table tbody tr>*{padding:12px 10px;border-bottom:0;border-top:1px solid var(--line)}
 /* the name column takes the spare width: a client name stays on one line where it can */
 .upd-table thead th:first-child{width:34%}
 .upd-table tbody th{font-weight:600;text-align:left;overflow-wrap:anywhere;min-width:200px}
@@ -57,7 +57,7 @@
 .upd-uptodate{display:flex;align-items:center;gap:10px;min-width:190px}
 .upd-uptodate .upd-meter{flex:1 1 70px;max-width:110px}
 .upd-uptodate span{white-space:nowrap;font-variant-numeric:tabular-nums}
-.upd-avg{margin-top:2px;font-size:12.5px;line-height:1.4;color:var(--ink-3);font-variant-numeric:tabular-nums;white-space:nowrap}
+.upd-avg{margin-top:2px;font-size:12.5px;line-height:1.4;color:var(--ink-3);font-variant-numeric:tabular-nums}
 .upd-act{text-align:right;white-space:nowrap}
 .upd-site>*{font-size:13px;color:var(--slate)}
 .upd-table tbody .upd-site th{font-weight:400;padding-left:34px}
@@ -68,7 +68,7 @@
 .upd-plans-intro{margin:0 0 12px}
 /* plan, schedule and rule rows: the buttons keep one line and an even gap on a wide screen */
 .upd-row-actions{gap:6px;justify-content:flex-end}
-@media(min-width:1081px){.upd-row-actions{flex-wrap:nowrap}}
+@media(min-width:1151px){.upd-row-actions{flex-wrap:nowrap}}
 #ro-schedule-list h4{margin:0 0 8px;font:700 14px/1.3 var(--font-display)}
 #ro-schedule-list .grid{margin-bottom:18px}
 .upd-skel-rows .mp-skel{display:block;height:44px;margin:0 0 8px;border-radius:var(--r-md)}
@@ -82,9 +82,10 @@
 .upd-empty p{margin:0 auto 14px;max-width:44ch}
 .upd-empty .mp-empty-ico .nav-ico{width:22px;height:22px;opacity:1}
 
-/* Below 1081px the content column is too narrow for eight columns, so each client becomes a card:
+/* Below 1321px the content column is too narrow for eight columns (the table needs about 990px and the
+   column is the window less about 310px), so each client becomes a card:
    name and meter on the first line, the numbers under their own labels, the next step last. */
-@media(max-width:1080px){
+@media(max-width:1320px){
   .upd-table-wrap{overflow:visible}
   .upd-table{display:block;border:0;background:transparent;box-shadow:none;overflow:visible}
   .upd-table thead{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0,0,0,0);border:0}
@@ -122,9 +123,10 @@
   .upd-act .btn-sm{width:100%}
 }
 
-/* Phone: the plan, schedule and rule tables become labelled rows too. They are built by the page script,
+/* The plan, schedule and rule tables become labelled rows too, up to 1150px: with the navigation rail
+   showing, a narrower window squeezes their columns to one word a line. They are built by the page script,
    so the labels are set here by column; they mirror the headings in patches.php (a test keeps them in step). */
-@media(max-width:780px){
+@media(max-width:1150px){
   .grid.upd-stack{display:block;border:0;border-radius:0;background:transparent;box-shadow:none;overflow:visible}
   .grid.upd-stack thead{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0,0,0,0);border:0}
   .grid.upd-stack tbody{display:block}

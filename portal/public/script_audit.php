@@ -79,7 +79,7 @@ layout_header('Script safety audit', $user);
       <tr><td><b>High-attention scripts</b></td><td><?= (int)$t['high_attention'] ?></td></tr>
     </tbody>
   </table>
-  <p class="muted small"><?= e('“High attention” = a script that carries risk signals, is AI-generated but not AI-approved, or is declared high risk, AND is already reachable by an enabled schedule or automatic fix. It is a review-priority hint, not a safety verdict.') ?></p>
+  <p class="muted small"><?= e('“High attention” = a script that carries risk signals, is AI-generated but not AI-approved, or is declared high risk, AND is already reachable by an enabled schedule or alert-triggered fix. It is a review-priority hint, not a safety verdict.') ?></p>
 </section>
 
 <section class="card">

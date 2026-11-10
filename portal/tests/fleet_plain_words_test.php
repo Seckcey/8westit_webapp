@@ -149,8 +149,12 @@ $pages = [
         ["e('Review only — this page approves nothing and turns nothing on')", '<b>Review status</b>', "['On · not yet signed off', 'tag-st-acked']", "['On · runs only once approved', 'tag-st-acked']",
          'The master switches below show whether scheduled tasks and alert-triggered fixes are switched on.',
          'the item and the script it runs must both be approved for their current versions on the Automation Approvals page',
-         'On while the master switch is on = On, runs only once approved: the item and the script it runs must both be approved for their current versions.'],
-        ['Phase 4A: Review required', 'Phase 4A status', 'Phase 4A-unverified', 'It does not complete Phase 4A', 'Server setting <code>', 'Can run', 'its current version must be approved']],
+         'One that is on while the master switch is on shows “On · runs only once approved”: the task and the script it runs must both be approved for their current versions.',
+         "['Off · nothing on it can run', '']", "=> ['Turned off', '']", "=> ['Cannot run · master switch is off', 'tag-st-acked']",
+         'A switch that is Off stops everything that depends on it: nothing on it can run, and nothing on it can be turned on.',
+         '<th>Its own switch</th><th>Can it run?</th>', '<th>Alert-triggered&nbsp;fix</th><th>Computer</th>', "e('No alert-triggered fixes.')"],
+        ['Phase 4A: Review required', 'Phase 4A status', 'Phase 4A-unverified', 'It does not complete Phase 4A', 'Server setting <code>', 'Can run ·', 'its current version must be approved',
+         'Individually Off', 'Contained by master switch', 'Off · contained', 'it cannot dispatch', 'prevents that execution path', '<th>Device</th>', 'event automatic fixes', 'utomatic fix']],
     ['public/automation_closeout.php',
         ["e('Review only — this page approves nothing and turns nothing on')", 'Scripts and fixes shows whether scheduled tasks and alert-triggered fixes are switched on.', 'the same risk signals as the Script safety audit',
          'the item and the script it runs must both be approved for their current versions on the Automation Approvals page'],
@@ -167,10 +171,29 @@ $pages = [
     ['public/baselines.php', ['is <b>off</b>: unusual readings appear here and nowhere else.'], ['(no <code>alerts.baseline</code> configured)', 'anomalies appear here']],
     ['public/patches.php', ["+ ' (custom stage)' : '—');"], []],
     ['public/policy_preview.php', ["array_map(static fn (\$c): string => pv_scope_label((string)\$c, null, \$names), \$src['contributors'])"], ["e(implode(', ', \$src['contributors']))"]],
-    ['lib/automation_review.php', ["'On, not yet signed off'", 'it has not been signed off for production'], ["Phase 4A-unverified'", 'not a Phase 4A production approval']],
-    ['lib/automation.php', ['built in but not yet approved for production use', 'Still not signed off for production.'], ['Phase 4 is installed in code', 'Phase 4A-unverified', '(Phase 4A.5)', '(Phase 4A.8)', 'until the Phase 4A audit']],
+    ['lib/automation_review.php', ["'On, not yet signed off'", "'Off — nothing that depends on it can run'",
+         'What depends on it still runs only after approval on the Automation Approvals page, and a scheduled task or alert-triggered fix must also be turned on itself.',
+         'The master switch is off: nothing that depends on it can run, and an item that depends on it cannot be turned on.', "return 'All computers';"],
+        ["Phase 4A-unverified'", 'not a Phase 4A production approval', 'so this path can run', 'this execution path', "return 'All devices';"]],
+    ['lib/automation.php', ['built in but not yet approved for production use', 'Still not signed off for production.',
+         "'label'     => 'Scheduled tasks',", "'label'     => 'Alert-triggered fixes',", "'label'     => 'Script assistant',",
+         'so a scheduled task can run once it is turned on and both it and its script have approval for their current versions.',
+         'so an alert-triggered fix can run once it is turned on and both it and its script have approval for their current versions.',
+         "'schedule' => 'scheduled tasks', 'automation' => 'alert-triggered fixes'];"],
+        ['Phase 4 is installed in code', 'Phase 4A-unverified', '(Phase 4A.5)', '(Phase 4A.8)', 'until the Phase 4A audit', 'so the dispatcher can run', 'no schedule can dispatch',
+         'Event-driven automatic fixes', 'AI Automation Assistant', "'event automations'", 'scheduled-script master switch']],
     ['lib/automation_closeout.php', ['reusing the risk signals of the Script safety audit'], ['the Phase 4A.5 signal catalogue']],
-    ['lib/scripts.php', ['doing so is a release decision, not a sign-off for production.'], ['not a Phase 4A sign-off']],
+    ['lib/scripts.php', ['doing so is a release decision, not a sign-off for production.', 'A scheduled task cannot be turned on while the Scheduled tasks master switch is off.',
+         'An alert-triggered fix cannot be turned on while the Alert-triggered fixes master switch is off.'],
+        ['not a Phase 4A sign-off', 'event-automation master switch', 'scheduled-script master switch', 'utomatic fix']],
+    // One name for one thing: nothing on these pages or in the text they print says "automatic fix" or "event-driven" any more.
+    ['public/automation_approvals.php', ['<h3>Alert-triggered fixes</h3>', "'Alert-triggered fix — '"], ['utomatic fix', 'vent-driven']],
+    ['public/automation_closeout.php', ['<th>Alert-triggered&nbsp;fix</th><th>Computer</th>'], ['utomatic fix', '<th>Device</th>']],
+    ['public/script_audit.php', ['an enabled schedule or alert-triggered fix'], ['utomatic fix']],
+    ['lib/guide.php', ['Save alert-triggered fix'], ['utomatic fix']],
+    ['lib/automation_approval.php', ["'schedule' : 'alert-triggered fix'"], ['utomatic fix']],
+    ['lib/automation_closeout.php', [], ['utomatic fix']],
+    ['lib/script_audit.php', [], ['utomatic fix']],
     ['public/compliance_pack.php', ['">Open client</a>'], ['Live board']],
     ['public/bitdefender.php', ["layout_header('Protection'"], ["layout_header('Bitdefender'"]],
     ['lib/bitdefender_workspace_view.php', ['<h1>Protection</h1>', 'Provided by <img class="bd-vendor-logo"', 'alt="Bitdefender"', 'aria-label="Protection sections"'], ['<h1><img', 'aria-label="Bitdefender workspace"']],
@@ -218,7 +241,7 @@ words_check(str_contains($src('public/security.php'), '<a href="bitdefender.php"
 // Strings other tests pin stay exactly as they were. Changing any of them is the owner's decision.
 $pinned = [
     'public/automation.php'           => ['Outcome-verified v2', 'V2 blocked', '🧭 Setting up "', '🎉 All set!', '<h3>Scheduled tasks</h3>', 'Stop guiding me',
-                                          'Event-driven automatic fixes: master switch is ON.', 'Event-driven automatic fixes: master switch is OFF.'],
+                                          'Alert-triggered fixes: master switch is ON.', 'Alert-triggered fixes: master switch is OFF.'],
     'public/automation_approvals.php' => ['Approve current revision', 'Reject current revision', '🧭 Setting up "', '🎉 All set!'],
     'public/baselines.php'            => ['no <code>alerts.baseline</code> configured', 'alerting</b> is <b>on</b>', "layout_header('Baselines'"],
     'public/security.php'             => ['<h2>Computer security</h2>', 'pattern="QUICK SCAN"', "hash_equals('QUICK SCAN', \$confirmation)"],
@@ -277,9 +300,25 @@ foreach (['upd-t-plans', 'upd-t-sched', 'upd-t-rules'] as $class) {
     }
 }
 foreach ([$stackCss, $updatesCss] as $sheet) {
-    words_check(preg_match('/@media\(max-width:780px\)\{\s*\.grid\.(fleet|upd)-stack\{display:block;/', $sheet) === 1, 'Tables stack only at phone width');
+    // 1150px, not a phone width: with the navigation rail showing, a card is about 410px narrower than the
+    // window, so a table that stopped stacking at 780px was cut off in every window up to about 1150px.
+    words_check(preg_match('/@media\(max-width:1150px\)\{\s*\.grid\.(fleet|upd)-stack\{display:block;/', $sheet) === 1, 'Tables stack in every window too narrow for them, rail included');
+    words_check(preg_match('/@media\(max-width:780px\)\{\s*\.grid\.(fleet|upd)-stack\{/', $sheet) === 0, 'The stack rule no longer stops at phone width');
     words_check(preg_match('/tbody td::before\{content:var\(--fs-label\);position:absolute;/', $sheet) === 1, 'A stacked cell shows its label beside the value');
 }
+// The other tables that were cut off between a phone and a wide desktop (measured at 820 to 1280px).
+$securityCss = $src('public/assets/css/security.css');
+words_check(preg_match('/@media\(max-width:1150px\)\{\s*\.security-table-wrap\{overflow-x:visible\}\s*\.security-table-wrap table\{min-width:0\}/', $securityCss) === 1,
+    'Computer security: the list drops its minimum width wherever it stacks');
+words_check(preg_match('/@media\(max-width:1320px\)\{\s*\.upd-table-wrap\{overflow:visible\}/', $updatesCss) === 1, 'Updates: clients become cards before the eight-column table is cut off');
+words_check(!str_contains($updatesCss, '.upd-avg{margin-top:2px;font-size:12.5px;line-height:1.4;color:var(--ink-3);font-variant-numeric:tabular-nums;white-space:nowrap}'),
+    'Updates: the average line may wrap inside a client card');
+words_check(str_contains($src('public/assets/css/bitdefender.css'), '@media(max-width:860px){.bd-computer-directory table,.bd-computer-directory tbody{display:block}'),
+    'Protection: the computer list stacks before its card is too narrow');
+words_check(str_contains($stackCss, '.fx-actions{white-space:nowrap}') && str_contains($stackCss, '@media(max-width:1240px){.fx-actions{white-space:normal}'),
+    'Scripts and fixes: row buttons wrap before the table runs past the page');
+words_check(substr_count($src('public/automation.php'), '<td class="fx-actions">') === 4 && !str_contains($src('public/automation.php'), '<td style="white-space:nowrap">'),
+    'Scripts and fixes: every row-button cell uses that rule');
 words_check(str_contains($stackCss, '.mp-cat label input[type="checkbox"]{flex:0 0 17px;'), 'The catalog checkbox keeps its size when a name wraps');
 words_check(preg_match('/assets\/css\/fleet-screens\.css\?v=<\?= e\(MP_ASSET_VER\) \?>-fleet\d+"/', $src('public/script_catalog.php')) === 1, 'The catalog page links that rule');
 // No page links the fleet stylesheet with a hand-kept number: a later edit must reach browsers by itself.

@@ -317,7 +317,7 @@ t('totals: 2 scripts, 3 schedules (2 on/1 off), 2 automations (1 on/1 off)',
     $snapSch['totals']['scripts'] === 2 && $snapSch['totals']['schedules'] === 3
     && $snapSch['totals']['schedules_on'] === 2 && $snapSch['totals']['schedules_off'] === 1
     && $snapEvt['totals']['automations'] === 2 && $snapEvt['totals']['automations_on'] === 1 && $snapEvt['totals']['automations_off'] === 1);
-t('scope label is safe id-based (no name lookup)', $sSchedOn['scope_display'] === 'Client #5' && $schGlobal['scope_display'] === 'All devices');
+t('scope label is safe id-based (no name lookup)', $sSchedOn['scope_display'] === 'Client #5' && $schGlobal['scope_display'] === 'All computers');
 t('cadence is deterministic display text', $sSchedOn['cadence'] === 'daily 02:00 UTC');
 
 echo "\n";
