@@ -53,6 +53,73 @@
   // content column can keep clear of it (experience.css). No helper, no reserved room.
   if (document.getElementById('westy-root')) document.body.classList.add('has-westy-helper');
 
+  // Page head: title, then the line under it, then the controls, at every width. Many pages write
+  // their summary line after the head; it belongs with the title. Before the head lays out, the line
+  // is moved in under the title, so when the head runs out of room the controls go below the summary
+  // and never between the title and it. (This script runs at the end of the body, before first paint.)
+  Array.prototype.forEach.call(document.querySelectorAll('main .page-head'), function (head) {
+    var line = head.nextElementSibling;
+    if (!line || !line.classList.contains('page-sub')) return;
+    var title = head.querySelector('h1, h2');
+    if (!title) return;
+    var copy = title.parentNode;
+    if (copy === head) {
+      copy = document.createElement('div');
+      copy.className = 'page-head-copy';
+      head.insertBefore(copy, title);
+      copy.appendChild(title);
+    }
+    copy.appendChild(line);
+  });
+
+  // The Westy helper floats over the bottom corner of a phone screen. Whenever it would rest on a
+  // control (a link, a button, a box), it slides aside into the page's side margin, where no content
+  // is, and comes back when the control has scrolled away. It stays tappable while it is aside.
+  var westyRoot = document.getElementById('westy-root');
+  if (westyRoot && typeof document.elementsFromPoint === 'function' && window.matchMedia) {
+    var westyPhone = window.matchMedia('(max-width: 780px)');
+    var westyControl = 'a[href],button,input,select,textarea,summary,label,[role="button"]';
+    var westyAside = function () {
+      var bubble = document.getElementById('westy-bubble');
+      var open = !bubble || bubble.getAttribute('aria-expanded') === 'true';
+      var covers = false;
+      var box = westyRoot.getBoundingClientRect();   // where the helper rests (the slide moves the bubble, not this box)
+      if (westyPhone.matches && !open && box.width > 0) {
+        for (var ix = 0; ix < 3 && !covers; ix++) {
+          for (var iy = 0; iy < 3 && !covers; iy++) {
+            var x = box.left + 4 + (box.width - 8) * ix / 2, y = box.top + 4 + (box.height - 8) * iy / 2;
+            var under = document.elementsFromPoint(x, y);
+            for (var k = 0; k < under.length; k++) {
+              if (westyRoot.contains(under[k])) continue;
+              covers = typeof under[k].closest === 'function' && !!under[k].closest(westyControl);
+              break;   // only what is directly under the helper counts
+            }
+          }
+        }
+      }
+      if (covers) {
+        var toRight = box.left + box.width / 2 >= window.innerWidth / 2;
+        // leave 14px of the helper showing at the edge, inside the page's 16px side margin
+        var slide = toRight ? window.innerWidth - box.left - 14 : -(box.right - 14);
+        westyRoot.style.setProperty('--mp-westy-aside', Math.round(slide) + 'px');
+      }
+      westyRoot.classList.toggle('mp-aside', covers);
+    };
+    var westyTick = false;
+    var westyLater = function () {
+      if (westyTick) return;
+      westyTick = true;
+      (window.requestAnimationFrame || window.setTimeout)(function () { westyTick = false; westyAside(); }, 16);
+    };
+    window.addEventListener('scroll', westyLater, { passive: true });
+    window.addEventListener('resize', westyLater);
+    window.addEventListener('load', westyLater);
+    westyRoot.addEventListener('click', function () { setTimeout(westyAside, 0); });
+    if (westyPhone.addEventListener) westyPhone.addEventListener('change', westyLater);
+    else if (westyPhone.addListener) westyPhone.addListener(westyLater); // Safari < 14
+    westyAside();
+  }
+
   // Tables on a phone (app.css, "Tables on a phone"). Two jobs, both harmless on a wide screen, where
   // the stylesheet ignores what they set:
   //  1. a table marked data-phone="stack" gets its column names copied onto its cells, so each cell
@@ -82,6 +149,14 @@
       });
     });
 
+    // A value too wide for half a card (a long code in a tag) gets the card's full width. This can only
+    // be measured once the table is drawn as cards, so it runs while the phone breakpoint matches.
+    var mpStackFit = function () {
+      Array.prototype.forEach.call(mpMain.querySelectorAll('table[data-phone="stack"] td:not([data-wide]):not([data-blank])'), function (cell) {
+        if (cell.scrollWidth > cell.clientWidth + 1) cell.setAttribute('data-wide', '');
+      });
+    };
+
     var mpScrollBoxes = [];
     // The hint is a phone thing. On a wider screen it is not merely hidden: it is not in the page, so no
     // page's :last-child spacing can shift because of it.
@@ -95,18 +170,34 @@
     };
     var mpScrollState = function (box) {
       var cut = mpPhone.matches && box.scrollWidth - box.clientWidth > 4;
-      var hint = box.nextElementSibling;
+      // the hint goes above the table, where the person first meets it: a long table's foot can be
+      // thousands of pixels below its first row
+      var hint = box.previousElementSibling;
       if (!hint || !hint.classList.contains('mp-scroll-hint')) hint = null;
       if (cut && !hint) {
         hint = document.createElement('p');
         hint.className = 'mp-scroll-hint';
         hint.setAttribute('aria-hidden', 'true'); // a screen reader reads the whole table already
         hint.textContent = 'Scroll sideways to see more \u2192';
-        box.insertAdjacentElement('afterend', hint);
+        box.insertAdjacentElement('beforebegin', hint);
       }
       if (!cut && hint) hint.parentNode.removeChild(hint);
+      var atEnd = cut && box.scrollLeft + box.clientWidth >= box.scrollWidth - 4;
       box.classList.toggle('mp-scrolls', cut);
-      box.classList.toggle('is-at-end', cut && box.scrollLeft + box.clientWidth >= box.scrollWidth - 4);
+      box.classList.toggle('is-at-end', atEnd);
+      // The fade at the right edge covers only the column the edge really cuts through. A column that
+      // ends before the edge is whole and stays clear; so does a note that wraps inside the box.
+      var fade = 0;
+      if (cut && !atEnd) {
+        var table = box.tagName === 'TABLE' ? box : box.querySelector('table');
+        var row = table && (table.tHead && table.tHead.rows[0] || table.rows[0]);
+        var edge = box.getBoundingClientRect().right;
+        for (var c = 0; row && c < row.cells.length; c++) {
+          var cellBox = row.cells[c].getBoundingClientRect();
+          if (cellBox.left < edge - 1 && cellBox.right > edge + 1) { fade = Math.min(44, Math.max(0, edge - cellBox.left)); break; }
+        }
+      }
+      box.style.setProperty('--mp-fade', Math.round(fade) + 'px');
     };
     var mpScrollScan = function () {
       Array.prototype.forEach.call(mpMain.querySelectorAll('table:not([data-phone="stack"])'), function (table) {
@@ -116,6 +207,7 @@
         box.addEventListener('scroll', function () { mpScrollState(box); }, { passive: true });
       });
       mpScrollBoxes.forEach(mpScrollState);
+      if (mpPhone.matches) mpStackFit();
     };
     mpScrollScan();
     var mpScrollTimer = null;

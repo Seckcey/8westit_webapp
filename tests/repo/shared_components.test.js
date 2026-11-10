@@ -70,7 +70,8 @@ test('a line inside a page head sits under the title, never pulled up into it', 
 test('page content keeps clear of the floating Westy helper', () => {
   assert.match(APPJS, /if \(document\.getElementById\('westy-root'\)\) document\.body\.classList\.add\('has-westy-helper'\)/);
   const clear = rule(SHELL_CSS, '  body.has-westy-helper.experience-shell main.container');
-  assert.match(clear, /padding-right:max\(32px, calc\(92px - /, 'the helper is 56px wide and 20px from the edge');
+  assert.ok(clear.includes('--mp-helper-clear:max(32px, calc(92px - '), 'the helper is 56px wide and 20px from the edge');
+  assert.ok(clear.includes('padding-right:var(--mp-helper-clear)'));
 });
 
 test('a rail label stays on one line', () => {
@@ -358,4 +359,59 @@ test('Platform operations: the hint in the alert-email box fits the box', () => 
   const page = read('portal/public/tenants.php');
   assert.ok(page.includes('placeholder="None: in-app alerts only"'));
   assert.ok(!page.includes('in-app only until addresses are stored'));
+});
+
+// ── Release fixes from the phone and dark sweeps ─────────────────────────────────────────────────
+
+test('the scroll hint sits above the table, and the fade covers only the column that is cut', () => {
+  assert.ok(APPJS.includes("box.insertAdjacentElement('beforebegin', hint);"), 'above: a long table\'s foot can be far below its first row');
+  assert.ok(!APPJS.includes("box.insertAdjacentElement('afterend', hint);"));
+  assert.ok(APPJS.includes('var hint = box.previousElementSibling;'));
+  // the fade's width is measured, never a fixed strip over text that is whole
+  assert.ok(APPJS.includes('if (cellBox.left < edge - 1 && cellBox.right > edge + 1) { fade = Math.min(44, Math.max(0, edge - cellBox.left)); break; }'));
+  assert.ok(APPJS.includes("box.style.setProperty('--mp-fade', Math.round(fade) + 'px');"));
+  const { inside } = phoneTableBlock();
+  assert.ok(inside.includes('mask-image:linear-gradient(to right,#000 calc(100% - var(--mp-fade,0px)),transparent)'));
+  assert.ok(!inside.includes('calc(100% - 44px)'), 'no fixed 44px fade');
+  assert.ok(inside.includes('.mp-scroll-hint{display:block;margin:0 2px 6px;'), 'the gap is under the hint now');
+});
+
+test('a stacked value too wide for half a card takes the full width, and a tag never leaves the card', () => {
+  assert.ok(APPJS.includes("if (cell.scrollWidth > cell.clientWidth + 1) cell.setAttribute('data-wide', '');"));
+  assert.ok(APPJS.includes('if (mpPhone.matches) mpStackFit();'), 'measured while the table is drawn as cards');
+  const { inside } = phoneTableBlock();
+  assert.ok(inside.includes('table[data-phone="stack"] .tag{max-width:100%;white-space:normal;overflow-wrap:anywhere;text-align:left}'));
+});
+
+test('Audit trail keeps "(UTC)" on its time, and Enrollment keys labels the state "Status"', () => {
+  assert.ok(read('portal/public/audit_trail.php').includes('<td class="muted small" data-label="When (UTC)"><?= e($ev[\'ts\']) ?></td>'));
+  const keys = read('portal/public/enroll-keys.php');
+  assert.ok(keys.includes('<th>Key</th><th>Status</th><th>Created</th>'));
+  assert.ok(!keys.includes('<th>Active</th>'), 'a disabled key no longer reads "Active: disabled"');
+});
+
+test('page head: title, then the line under it, then the controls', () => {
+  assert.ok(APPJS.includes("if (!line || !line.classList.contains('page-sub')) return;"), 'a summary written after the head is moved in under the title');
+  assert.ok(APPJS.includes("copy.className = 'page-head-copy';"));
+  assert.ok(APPJS.includes('copy.appendChild(line);'));
+  assert.ok(rule(APP_CSS, '.page-head-copy').includes('flex:1 1 auto;min-width:min(320px,100%)'), 'no fixed basis: in a stacked head a basis would become a height');
+  // the helper's clear space does not narrow the head
+  assert.ok(SHELL_CSS.includes('body.has-westy-helper.experience-shell main.container > .page-head,'));
+  assert.ok(SHELL_CSS.includes('{margin-right:calc(var(--mp-page-pad,32px) - var(--mp-helper-clear))}'));
+});
+
+test('on a phone the Westy helper slides aside while it would rest on a control', () => {
+  assert.ok(APPJS.includes("var westyControl = 'a[href],button,input,select,textarea,summary,label,[role=\"button\"]';"));
+  assert.ok(APPJS.includes("westyRoot.classList.toggle('mp-aside', covers);"));
+  assert.ok(APPJS.includes("var open = !bubble || bubble.getAttribute('aria-expanded') === 'true';"), 'never while its panel is open');
+  assert.ok(APPJS.includes('if (westyPhone.matches && !open && box.width > 0) {'), 'phones only');
+  assert.ok(APPJS.includes("window.addEventListener('scroll', westyLater, { passive: true });"));
+  const { inside } = phoneTableBlock();
+  assert.ok(inside.includes('#westy-root.mp-aside #westy-bubble{transform:translateX(var(--mp-westy-aside,0px))}'), 'the rule lives inside the phone breakpoint');
+});
+
+test('the first-run setup form shows a made-up name', () => {
+  const setup = read('portal/public/setup.php');
+  assert.ok(setup.includes('placeholder="Avery Quinn"'));
+  assert.ok(!/placeholder="Frank/.test(setup));
 });
