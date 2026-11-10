@@ -116,7 +116,7 @@
     var westyLater = function () {
       if (westyTick) return;
       westyTick = true;
-      (window.requestAnimationFrame || window.setTimeout)(function () { westyTick = false; westyAside(); }, 16);
+      window.setTimeout(function () { westyTick = false; westyAside(); }, 60);   // a timer, not a frame: it also runs while the tab is not being drawn
     };
     window.addEventListener('scroll', westyLater, { passive: true });
     window.addEventListener('resize', westyLater);
