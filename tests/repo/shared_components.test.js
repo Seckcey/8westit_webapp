@@ -391,13 +391,12 @@ test('Audit trail keeps "(UTC)" on its time, and Enrollment keys labels the stat
 });
 
 test('page head: title, then the line under it, then the controls', () => {
-  assert.ok(APPJS.includes("if (!line || !line.classList.contains('page-sub')) return;"), 'a summary written after the head is moved in under the title');
-  assert.ok(APPJS.includes("copy.className = 'page-head-copy';"));
-  assert.ok(APPJS.includes('copy.appendChild(line);'));
-  assert.ok(rule(APP_CSS, '.page-head-copy').includes('flex:1 1 auto;min-width:min(320px,100%)'), 'no fixed basis: in a stacked head a basis would become a height');
-  // the helper's clear space does not narrow the head
-  assert.ok(SHELL_CSS.includes('body.has-westy-helper.experience-shell main.container > .page-head,'));
-  assert.ok(SHELL_CSS.includes('{margin-right:calc(var(--mp-page-pad,32px) - var(--mp-helper-clear))}'));
+  assert.ok(APPJS.includes("if (line && !line.classList.contains('page-sub')) line = null;"), 'a summary written after the head is moved in under the title');
+  assert.ok(APPJS.includes("copy.classList.add('page-head-copy');"), 'the block a page wrote itself gets the same rule');
+  assert.ok(APPJS.includes('if (line) copy.appendChild(line);'));
+  assert.ok(rule(APP_CSS, '.page-head-copy').includes('flex:1 1 0%;min-width:min(420px,100%)'), 'a basis of 0: in a stacked head a length would become a height');
+  // the head stays in line with the cards under it: no negative margin into the helper's clear space
+  assert.ok(!SHELL_CSS.includes('main.container > .page-head'), 'the head is not widened past the page content');
 });
 
 test('on a phone the Westy helper slides aside while it would rest on a control', () => {
@@ -407,7 +406,8 @@ test('on a phone the Westy helper slides aside while it would rest on a control'
   assert.ok(APPJS.includes('if (westyPhone.matches && !open && box.width > 0) {'), 'phones only');
   assert.ok(APPJS.includes("window.addEventListener('scroll', westyLater, { passive: true });"));
   const { inside } = phoneTableBlock();
-  assert.ok(inside.includes('#westy-root.mp-aside #westy-bubble{transform:translateX(var(--mp-westy-aside,0px))}'), 'the rule lives inside the phone breakpoint');
+  assert.ok(inside.includes('#westy-root.mp-aside #westy-bubble{transform:translateX(var(--mp-westy-aside,0px)) scale(.26);'), 'the rule lives inside the phone breakpoint');
+  assert.ok(APPJS.includes('var slide = toRight ? window.innerWidth - box.right : -box.left;'), 'to the screen edge, never past it');
 });
 
 test('the first-run setup form shows a made-up name', () => {

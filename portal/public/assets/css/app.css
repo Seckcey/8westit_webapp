@@ -133,8 +133,10 @@ h1,h2,h3,h4{font-family:var(--font-display)}
 .page-head{display:flex;align-items:flex-end;justify-content:space-between;margin:0 0 18px;gap:16px;flex-wrap:wrap}
 .page-head h2{margin:0;font:700 26px/1.2 var(--font-display);letter-spacing:-.01em}
 /* title and the line under it (app.js moves a summary written after the head in here): one block, so
-   the controls sit beside it or, when there is no room, under it. Never between the two. */
-.page-head-copy{flex:1 1 auto;min-width:min(320px,100%)}
+   the controls sit beside it or, when there is no room, under it. Never between the two. The block
+   takes the room the controls leave (its summary wraps) and asks for 420px before the controls drop.
+   A basis of 0, not a length: in a stacked head a length would become a height. */
+.page-head-copy{flex:1 1 0%;min-width:min(420px,100%)}
 /* controls beside a title block start level with the title, not with the last line of its summary */
 .page-head-copy~*{align-self:flex-start}
 .foot{text-align:center;color:var(--ink-3);padding:28px;font-size:12.5px}
@@ -1127,7 +1129,9 @@ form[data-email-form]{flex-wrap:nowrap;align-items:center;gap:8px}
   .mp-scroll-hint{display:block;margin:0 2px 6px;text-align:right;font:600 12.5px/1.4 var(--font-ui);color:var(--ink-3)}
   /* a tag inside a stacked cell never runs past the card: a long code wraps inside it as a last resort */
   table[data-phone="stack"] .tag{max-width:100%;white-space:normal;overflow-wrap:anywhere;text-align:left}
-  /* the Westy helper slides into the page's side margin while it would rest on a control (app.js) */
-  #westy-root.mp-aside #westy-bubble{transform:translateX(var(--mp-westy-aside,0px))}
+  /* the Westy helper steps into the page's side margin, small, while it would rest on a control (app.js):
+     56px x .26 is under the 16px margin, and it stays inside the screen */
+  #westy-root.mp-aside #westy-bubble{transform:translateX(var(--mp-westy-aside,0px)) scale(.26);
+    transform-origin:var(--mp-westy-origin,right) center}
   #westy-root #westy-bubble{transition:transform .18s ease}
 }

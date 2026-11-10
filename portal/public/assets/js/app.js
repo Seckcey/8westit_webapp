@@ -58,23 +58,28 @@
   // is moved in under the title, so when the head runs out of room the controls go below the summary
   // and never between the title and it. (This script runs at the end of the body, before first paint.)
   Array.prototype.forEach.call(document.querySelectorAll('main .page-head'), function (head) {
-    var line = head.nextElementSibling;
-    if (!line || !line.classList.contains('page-sub')) return;
     var title = head.querySelector('h1, h2');
     if (!title) return;
+    var line = head.nextElementSibling;
+    if (line && !line.classList.contains('page-sub')) line = null;
     var copy = title.parentNode;
     if (copy === head) {
+      if (!line) return;                       // a bare title with nothing under it needs no block
       copy = document.createElement('div');
-      copy.className = 'page-head-copy';
       head.insertBefore(copy, title);
       copy.appendChild(title);
+    } else if (copy.parentNode !== head) {
+      return;                                  // a title nested deeper is that page's own layout
     }
-    copy.appendChild(line);
+    // the title block, whether this script made it or the page wrote it: it gives up width (its summary
+    // wraps) before the controls beside it are pushed under it
+    copy.classList.add('page-head-copy');
+    if (line) copy.appendChild(line);
   });
 
   // The Westy helper floats over the bottom corner of a phone screen. Whenever it would rest on a
-  // control (a link, a button, a box), it slides aside into the page's side margin, where no content
-  // is, and comes back when the control has scrolled away. It stays tappable while it is aside.
+  // control (a link, a button, a box), it steps aside into the page's side margin, small, where no
+  // content is, and comes back when the control has scrolled away. It stays tappable while it is aside.
   var westyRoot = document.getElementById('westy-root');
   if (westyRoot && typeof document.elementsFromPoint === 'function' && window.matchMedia) {
     var westyPhone = window.matchMedia('(max-width: 780px)');
@@ -99,9 +104,11 @@
       }
       if (covers) {
         var toRight = box.left + box.width / 2 >= window.innerWidth / 2;
-        // leave 14px of the helper showing at the edge, inside the page's 16px side margin
-        var slide = toRight ? window.innerWidth - box.left - 14 : -(box.right - 14);
+        // it moves to the nearer screen edge and shrinks to fit the page's 16px side margin: nothing of
+        // it is over content, and nothing of it is past the edge of the screen
+        var slide = toRight ? window.innerWidth - box.right : -box.left;
         westyRoot.style.setProperty('--mp-westy-aside', Math.round(slide) + 'px');
+        westyRoot.style.setProperty('--mp-westy-origin', toRight ? 'right' : 'left');
       }
       westyRoot.classList.toggle('mp-aside', covers);
     };
