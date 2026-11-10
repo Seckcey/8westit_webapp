@@ -17,7 +17,7 @@ html[data-theme="dark"] .setup-coast img { content: url('../img/experience-coast
 .setup-steps .is-current { color: var(--ink); font-weight: 600; }
 .setup-steps .is-current .setup-step-number { background: var(--mp-accent); color: #fff; border-color: var(--mp-accent); }
 .setup-steps .is-complete { color: var(--slate); }
-.setup-steps .is-complete .setup-step-number { background: var(--green); border-color: var(--green); color: #fff; }
+.setup-steps .is-complete .setup-step-number { background: var(--green); border-color: var(--green); color: var(--on-good); }
 .setup-layout { display: grid; grid-template-columns: minmax(0, 1fr) 285px; gap: 24px; align-items: start;position:relative; }
 .setup-main, .setup-connect, .setup-choice { min-width: 0; }
 .setup-connect.card, .setup-choice.card { margin:0;padding: 22px 24px; border: 1px solid var(--line); background: var(--surface); border-radius: var(--r-lg); box-shadow: var(--shadow-sm); }
@@ -143,4 +143,7 @@ html[data-theme="dark"] .setup-coast img { content: url('../img/experience-coast
   .setup-existing.card { padding: 1rem; }
   .client-review-summary { grid-template-columns: 1fr; gap: .3rem; }
   .client-review-summary dd { margin-bottom: .65rem; }
+}
+@media (max-width: 780px) {
+  .setup-actions .btn-primary, .setup-actions .btn-ghost, .setup-form > select, .setup-form [data-mp-tour="deploy-client"] > select, .setup-device-tabs button { min-height: 44px; }
 }

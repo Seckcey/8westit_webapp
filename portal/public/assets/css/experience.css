@@ -1,7 +1,7 @@
 /* Approved guided experience: shell and layout only. Central 8 West ID preferences remain authoritative.
    Colours, radii, shadows and fonts are the shared tokens in app.css; this file does not redefine them. */
 :root {
-  --mp-sidebar-w:248px;
+  --mp-sidebar-w:246px;
 }
 .experience-shell {font-size:14px;line-height:1.5}
 .experience-shell main.container {max-width:1180px;padding:26px 32px 36px;min-width:0}
@@ -42,7 +42,8 @@
 .workspace-add>span {font-size:18px;line-height:16px}
 
 /* navigation rail: night navy in both themes */
-.experience-shell .topbar {background:var(--rail);color:var(--rail-ink);scrollbar-width:thin;scrollbar-color:var(--rail-active) var(--rail)}
+.experience-shell .topbar,.experience-shell .topnav {scrollbar-width:thin;scrollbar-color:var(--rail-active) var(--rail)}
+.experience-shell .topbar {background:var(--rail);color:var(--rail-ink)}
 .experience-shell .topnav a {color:var(--rail-ink)}
 .rail-horizon {display:none}
 .nav-advanced {border-top:1px solid var(--rail-line);margin-top:10px;padding-top:8px}
@@ -89,7 +90,7 @@
   .experience-shell .nav-ico {width:18px;height:18px}
   .experience-shell .topnav .nav-settings {margin-top:auto}
   .experience-shell .nav-advanced {margin-top:10px}
-  .experience-shell .workspace-bar {grid-column:2;grid-row:1;position:sticky;top:0;z-index:30}
+  .experience-shell .workspace-bar {grid-column:2;grid-row:1}
   .experience-shell main.container {grid-row:2}
   .experience-shell .foot {grid-row:3}
 }
@@ -122,10 +123,7 @@ html[data-density="compact"] .experience-shell {font-size:13.5px}
 html[data-density="compact"] .experience-shell main {padding-top:20px;padding-bottom:20px}
 html[data-density="compact"] .experience-shell .panel {padding-top:16px;padding-bottom:16px}
 html[data-density="compact"] .experience-shell .grid td {padding-top:9px;padding-bottom:9px}
-html[data-density="compact"] .experience-shell .topnav>a,html[data-density="compact"] .nav-advanced-links>a {min-height:34px}
-html[data-contrast="high"] {--line:#677b96;--slate:#34455b}
-html[data-theme="dark"][data-contrast="high"] {--line:#a4b9d2;--slate:#e1eaf6}
-@media(prefers-color-scheme:dark) {html[data-theme="system"][data-contrast="high"] {--line:#a4b9d2;--slate:#e1eaf6}}
+@media(min-width:781px) {html[data-density="compact"] .experience-shell .topnav>a,html[data-density="compact"] .nav-advanced-links>a {min-height:34px}}
 @media(prefers-reduced-motion:reduce) {html[data-motion="system"] .experience-shell * {animation:none!important;transition:none!important}}
 html[data-motion="reduced"] .experience-shell *,html[data-motion="reduce"] .experience-shell * {animation:none!important;transition:none!important}
 @media print {

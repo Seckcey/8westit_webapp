@@ -1,7 +1,7 @@
 /* Home composition: useful work first, a coastal welcome, and recent endpoint shortcuts.
    Colours come from the shared tokens in app.css; the --home-* names are kept as aliases. */
 .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
-.mp-home{--home-soft-blue:var(--mp-accent-soft);--home-warm:var(--mp-caution-bg);--home-warm-line:transparent;--home-attention:var(--mp-urgent-ink);--home-warning:var(--mp-caution-ink);--home-positive:var(--green);
+.mp-home{--home-soft-blue:var(--mp-accent-soft);--home-positive:var(--green);
   max-width:1180px;margin:0 auto;display:flex;flex-direction:column;gap:18px}
 .mp-home h1,.mp-home h2,.mp-home h3,.mp-home p{margin:0}
 .mp-home h2{font:700 16px/1.3 var(--font-display);letter-spacing:-.005em}
@@ -80,7 +80,7 @@
 .home-setup-steps li.is-complete+li.is-complete:before{background:var(--green)}
 .home-step-dot{display:grid;place-items:center;width:28px;height:34px;border:2px solid var(--line-strong);background:var(--surface);border-radius:var(--r-tag);font:700 13px/1 var(--font-display);color:var(--ink-3);position:relative;z-index:1}
 .home-setup-steps .is-complete{color:var(--ink)}
-.home-setup-steps .is-complete .home-step-dot{background:var(--green);border-color:var(--green);color:#fff;font-size:15px}
+.home-setup-steps .is-complete .home-step-dot{background:var(--green);border-color:var(--green);color:var(--on-good);font-size:15px}
 .home-setup-steps .is-current{color:var(--ink);font-weight:600}
 .home-setup-steps .is-current .home-step-dot{background:var(--mp-accent);border-color:var(--mp-accent);color:#fff}
 .home-setup-client{font-size:14px;line-height:1.5;overflow-wrap:anywhere}
@@ -159,7 +159,7 @@ html[data-contrast="high"] .home-panel,html[data-contrast="high"] .home-client-t
   .home-summary-item{padding:12px 14px;flex-direction:column;gap:8px}.home-summary strong{font-size:24px}
   .home-panel-heading{padding:14px 16px 10px;gap:10px}
   .home-start-grid{gap:16px}.home-work-row{grid-template-columns:32px minmax(0,1fr);gap:12px;margin:0 16px;padding:14px 0}
-  .home-review{grid-column:2;justify-self:start}
+  .home-review{grid-column:2;justify-self:start;min-height:44px}
   .home-report-note{padding:10px 16px}.home-no-work{padding:20px 16px}
   .home-setup{display:block;padding:18px 16px 20px}.home-setup-steps{margin:20px 0}.home-continue{margin-top:16px}.home-setup-steps li{font-size:12.5px}
   .home-section-heading{padding:0 2px 10px;gap:8px}
