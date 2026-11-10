@@ -456,7 +456,7 @@ $decision = mp_remote_access_decision($agent, $receipt, agent_is_online($agent))
 $remotePlatform = mp_agent_platform($agent);
 if (!in_array($remotePlatform, ['windows', 'macos'], true)) {
     http_response_code(404);
-    exit('Remote access is not available for this computer.');
+    exit('Remote access is not available for this device.');
 }
 
 // Windows keeps a direct GET handoff, but only after a fresh tenant-scoped row lock and central
