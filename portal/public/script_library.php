@@ -175,7 +175,7 @@ layout_header('Script Library', $user, false, true);
 ?>
 <div class="page-head">
   <h2>Script Library</h2>
-  <a class="btn-sm btn-ghost" href="automation.php">Back to Automatic Fixes</a>
+  <a class="btn-sm btn-ghost" href="automation.php">Back to Scripts and fixes</a>
 </div>
 <p class="page-sub">Scripts built in to Milepost, and scripts other Milepost companies have shared.</p>
 

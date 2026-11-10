@@ -260,9 +260,9 @@ $fmtCadence = static function (array $row) use ($DOW): string {
 
 layout_header('Automation Approvals', $user);
 ?>
-<div class="page-head"><h2>Automation Approvals</h2><a class="btn-sm btn-ghost" href="automation.php">Back to Automatic Fixes</a></div>
+<div class="page-head"><h2>Automation Approvals</h2><a class="btn-sm btn-ghost" href="automation.php">Back to Scripts and fixes</a></div>
 <p class="page-sub"><b>Nothing automatic can run until a person approves it here.</b> Approving says you looked at this exact version; it <b>never turns anything on</b>.</p>
-<p class="muted small">Turning something on is a separate switch on the Automatic Fixes page, and approval is checked again before every run. If something changes after you approve it, the approval ends by itself and a new one is needed.</p>
+<p class="muted small">Turning something on is a separate switch on the Scripts and fixes page, and approval is checked again before every run. If something changes after you approve it, the approval ends by itself and a new one is needed.</p>
 <?php if ($flash): ?><div class="alert<?= $flash[0] === 'ok' ? ' alert-ok' : '' ?>"><?= e($flash[1]) ?></div><?php endif; ?>
 
 <?php
@@ -282,7 +282,7 @@ if ($mpGuide): ?>
 <?php if ($needsOk): ?>
 <section class="card" style="border:1px solid var(--blue)">
   <div class="card-head"><h3>Needs your OK (<?= count($needsOk) ?>)</h3></div>
-  <p class="muted small">Click a name — its panel below opens and gets a blue ring. Look at it, then click <b>Approve current revision</b> inside <b>Review &amp; approve / reject</b>. Approval records this revision. Activation is managed separately in Automatic Fixes.</p>
+  <p class="muted small">Click a name — its panel below opens and gets a blue ring. Look at it, then click <b>Approve current revision</b> inside <b>Review &amp; approve / reject</b>. Approval records this revision. Activation is managed separately in Scripts and fixes.</p>
   <ul class="muted small" style="margin:4px 0 0 18px">
     <?php foreach ($needsOk as [$anchor, $label]): ?>
     <li style="margin:2px 0"><a href="?focus=<?= e($anchor) ?>#<?= e($anchor) ?>"><?= e($label) ?></a></li>

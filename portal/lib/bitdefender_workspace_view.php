@@ -50,11 +50,12 @@ function mp_bd_workspace_render(array $m): void
         if ($endpoint['milepost_linked']) $byAgent[$endpoint['milepost_agent_id']] = $endpoint;
     }
     ?>
-<link rel="stylesheet" href="assets/css/bitdefender.css?v=6">
+<link rel="stylesheet" href="assets/css/bitdefender.css?v=7">
 <div class="bd-workspace">
   <div class="bd-heading">
-    <div><h1><img class="bd-vendor-logo" src="assets/img/bitdefender-logo.png" alt="Bitdefender" width="192" height="30"></h1>
-      <p class="bd-subtitle">Protection, deployment, and licenses</p></div>
+    <div><h1>Protection</h1>
+      <p class="bd-subtitle">Antivirus installs, coverage and licenses for your clients.</p>
+      <p class="bd-provider">Provided by <img class="bd-vendor-logo" src="assets/img/bitdefender-logo.png" alt="Bitdefender" width="192" height="30"></p></div>
     <form method="get" action="bitdefender.php" class="bd-client-picker">
       <input type="hidden" name="tab" value="<?= e($tab) ?>">
       <label for="bd-client">Client</label>
@@ -69,7 +70,7 @@ function mp_bd_workspace_render(array $m): void
   <p class="bd-connection">Account report: <?= e(mp_bd_workspace_connection($summary)) ?>
     <?php if ($summary !== null): ?> · Last account refresh <?= e(mp_bd_workspace_time($summary['sync_health']['last_success_at'] ?? null)) ?><?php endif; ?>
   </p>
-  <nav class="bd-tabs" aria-label="Bitdefender workspace">
+  <nav class="bd-tabs" aria-label="Protection sections">
     <?php foreach (MP_BD_WORKSPACE_TABS as $key => $label): ?>
       <a href="<?= e(mp_bd_workspace_url($key, $clientId)) ?>"<?= $tab === $key ? ' aria-current="page"' : '' ?>><?= e($label) ?></a>
     <?php endforeach; ?>

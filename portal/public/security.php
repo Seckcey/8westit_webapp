@@ -338,7 +338,7 @@ layout_header('Computer security', $user, false);
     </div>
   <?php endif; ?>
 </div>
-<p class="page-sub"><a href="bitdefender.php">Bitdefender workspace</a> · Review security software and the latest reports. Select a computer to see what needs a closer look.</p>
+<p class="page-sub"><a href="bitdefender.php">Protection</a> · Review security software and the latest reports. Select a computer to see what needs a closer look.</p>
 <p class="security-scope">Current software does not confirm a computer is threat-free. Opening this page does not run a scan or change protection.
   <a href="#security-provider-details">What Milepost can show and do</a></p>
 

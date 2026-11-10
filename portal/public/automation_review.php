@@ -52,7 +52,7 @@ $t = $snap['totals'];
 
 layout_header('Automation safety review', $user);
 ?>
-<div class="page-head"><h2>Automation safety review</h2><a class="btn-sm btn-ghost" href="automation.php">Back to Automatic Fixes</a></div>
+<div class="page-head"><h2>Automation safety review</h2><a class="btn-sm btn-ghost" href="automation.php">Back to Scripts and fixes</a></div>
 
 <section class="mp-panel is-warn" aria-label="Read-only review notice">
   <div class="mp-panel-title"><?= e('Phase 4A: Review required — this page approves nothing') ?></div>

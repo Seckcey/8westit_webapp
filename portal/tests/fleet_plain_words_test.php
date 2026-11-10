@@ -112,11 +112,13 @@ $pages = [
         [' report</h2>', 'Print or save as PDF', '>Open client</a>', "gmdate('j M Y'", '<th>Updates waiting</th>'],
         ['Executive report', 'Print / PDF', 'Live board', '<th>Agent</th>', "UTC · Milepost by"]],
     ['public/automation.php',
-        ['Run a saved fix on a timer.', 'Run a saved fix when an alert opens.', "'Risk not set'", "'PowerShell'", 'Does not check the result', '<summary>Safety limits</summary>'],
-        ['alarm clocks', 'smoke-alarm', 'Legacy trigger', 'circuit <?=', 'tenant max']],
+        ["layout_header('Scripts and fixes'", '<h2>Scripts and fixes</h2>', 'Run a saved fix on a timer.', 'Run a saved fix when an alert opens.', "'Risk not set'", "'PowerShell'", 'Does not check the result', '<summary>Safety limits</summary>'],
+        ['<h2>Automatic Fixes</h2>', "layout_header('Automatic Fixes'", 'alarm clocks', 'smoke-alarm', 'Legacy trigger', 'circuit <?=', 'tenant max']],
     ['public/automation_approvals.php',
         ['<p class="page-sub"><b>Nothing automatic can run until a person approves it here.</b>', '<h3>Needs your OK ('],
         ['👉', '👀', 'seatbelt']],
+    ['public/bitdefender.php', ["layout_header('Protection'"], ["layout_header('Bitdefender'"]],
+    ['lib/bitdefender_workspace_view.php', ['<h1>Protection</h1>', 'Provided by <img class="bd-vendor-logo"', 'alt="Bitdefender"', 'aria-label="Protection sections"'], ['<h1><img', 'aria-label="Bitdefender workspace"']],
     ['lib/unifi_account_view.php', ['UniFi is not set up on this Milepost server yet.'], ['additive database migration']],
     ['public/repair_reconciliation.php', ['class="btn-primary">Record ended'], ['class="btn">']],
 ];
@@ -125,6 +127,15 @@ foreach ($pages as [$file, $present, $gone]) {
     foreach ($present as $s) words_check(str_contains($text, $s), "$file should say: $s");
     foreach ($gone as $s) words_check(!str_contains($text, $s), "$file should no longer say: $s");
 }
+
+// The two areas the owner renamed on 2026-11-10: every page that names them uses the new name.
+foreach (['automation_approvals.php', 'automation_closeout.php', 'automation_review.php', 'script_audit.php', 'script_catalog.php',
+          'script_library.php', 'script_library_publish_review.php'] as $file) {
+    $text = $src('public/' . $file);
+    words_check(str_contains($text, 'href="automation.php">Back to Scripts and fixes</a>'), "$file links back to Scripts and fixes");
+    words_check(!str_contains($text, 'Back to Automatic Fixes'), "$file no longer says Back to Automatic Fixes");
+}
+words_check(str_contains($src('public/security.php'), '<a href="bitdefender.php">Protection</a>'), 'Computer security links to Protection by its new name');
 
 // Strings other tests pin stay exactly as they were. Changing any of them is the owner's decision.
 $pinned = [

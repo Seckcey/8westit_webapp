@@ -324,9 +324,9 @@ $approvalBadge = static function (string $state, string $kind = '', int $id = 0)
     return $badge;
 };
 
-layout_header('Automatic Fixes', $user);
+layout_header('Scripts and fixes', $user);
 ?>
-<div class="page-head"><h2>Automatic Fixes</h2></div>
+<div class="page-head"><h2>Scripts and fixes</h2></div>
 <p class="page-sub">Organize saved fixes and routine tasks. Check each item’s approval and on/off status before making changes.</p>
 <div class="mp-panel is-info" aria-label="Automation activation status">
   <div class="mp-panel-title">Current master switches</div>
