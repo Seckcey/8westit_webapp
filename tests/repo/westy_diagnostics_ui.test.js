@@ -40,7 +40,11 @@ test('Westy hub reuses operator authority, scoped reads and existing action dest
   const hub = read('portal/public/westy.php');
   const service = read('portal/lib/westy_hub.php');
   const nav = read('portal/lib/render.php');
-  assert.match(nav, /mp_nav_link\('bitdefender\.php'[^\n]+\n\s*<\?php mp_nav_link\('westy\.php'/);
+  // Westy stays an everyday rail item for administrators and technicians only: its link is the first
+  // thing inside the staff role test (Protection moved above Reports, so the two are no longer adjacent).
+  assert.match(nav, /if \(\$u && in_array\(\(string\)\(\$u\['role'\] \?\? ''\), \['admin', 'tech'\], true\)\): \?>\s*<\?php mp_nav_link\('westy\.php', 'assistant', 'Westy', \$mpActive\); \?>\s*<\?php endif; \?>/);
+  assert.match(nav, /mp_nav_link\('mobile_devices\.php'[^\n]+\n\s*<\?php mp_nav_link\('bitdefender\.php'/,
+    'Protection sits in the same staff-only block as Phones & tablets');
   assert.match(nav, /'westy_diag\.php' => 'westy\.php', 'westy_queue\.php' => 'westy\.php'/);
   assert.match(hub, /require_login\(\)/);
   assert.match(hub, /\['admin','tech'\]/);

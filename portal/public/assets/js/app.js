@@ -49,6 +49,30 @@
     else if (mqNav.addListener) mqNav.addListener(syncToViewport); // Safari < 14
   }
 
+  // Rail groups (Technician tools, MSP Admin) stay open once a person opens them. The server opens a
+  // group whenever the current page is inside it; this stores only what the person chose by clicking
+  // the group's name, in this browser. The small script after the nav in render.php reads it back
+  // before the page paints, so the rail does not jump.
+  if (topnav) {
+    // On a short screen the current page's link can sit below the fold of the rail: bring it into
+    // view (the rail scrolls on its own; the page does not move).
+    var navCurrent = topnav.querySelector('a[aria-current="page"]');
+    if (navCurrent && topnav.scrollHeight > topnav.clientHeight) {
+      var navBox = topnav.getBoundingClientRect(), curBox = navCurrent.getBoundingClientRect();
+      if (curBox.bottom > navBox.bottom || curBox.top < navBox.top) {
+        topnav.scrollTop += curBox.top - navBox.top - (navBox.height - curBox.height) / 2;
+      }
+    }
+    topnav.addEventListener('click', function (ev) {
+      var t = ev.target;
+      var sum = t && typeof t.closest === 'function' ? t.closest('details[data-nav-group] > summary') : null;
+      if (!sum) return;
+      var group = sum.parentNode;
+      // This handler runs before the browser toggles the group, so the new state is the opposite.
+      try { localStorage.setItem('mp-nav-' + group.getAttribute('data-nav-group'), group.open ? 'closed' : 'open'); } catch (e) {}
+    });
+  }
+
   // Appearance: authenticated pages are governed by 8 West ID. Public setup/login
   // pages may use the last central value cached for pre-paint fallback.
   var root = document.documentElement;
@@ -664,92 +688,235 @@
   });
 
   // ── Phase 5.4: global command palette (Ctrl/Cmd-K) ─────────────────────────────────────────
-  // Keyboard-first jump to any page or device. Data comes from palette_data.php (session-authed,
+  // Search: find a computer, a person or a client, or go to a page. Opened by the field in the top
+  // bar ([data-mp-palette-open]) or Ctrl/Cmd-K. Data comes from palette_data.php (session-authed,
   // labels only) fetched lazily on first open and cached for the page's lifetime. All rows are
-  // built with createElement/textContent — server strings never reach innerHTML.
-  var palEl = null, palInput = null, palList = null, palData = null, palSel = 0, palItems = [];
+  // built with createElement/textContent — server strings never reach innerHTML. The palette only
+  // navigates: every row is a link to a page that keeps its own checks.
+  var PAL_TITLE = 'Find a computer, person or client';
+  var PAL_MAX = { computer: 8, client: 5, page: 6 };
+  var palEl = null, palInput = null, palList = null, palNote = null, palData = null, palLoading = false;
+  var palSel = 0, palItems = [], palRows = [], palOpener = null;
+
+  function palNode(tag, cls, text) {
+    var el = document.createElement(tag);
+    if (cls) el.className = cls;
+    if (text) el.textContent = text;
+    return el;
+  }
 
   function palBuild() {
-    palEl = document.createElement('div');
-    palEl.className = 'mp-palette';
+    palEl = palNode('div', 'mp-palette');
     palEl.setAttribute('role', 'dialog');
-    palEl.setAttribute('aria-label', 'Command palette');
-    var box = document.createElement('div');
-    box.className = 'mp-palette-box';
+    palEl.setAttribute('aria-modal', 'true');
+    palEl.setAttribute('aria-label', 'Search Milepost');
+    var box = palNode('div', 'mp-palette-box');
+    var field = palNode('div', 'mp-palette-field');
+    var ns = 'http://www.w3.org/2000/svg';
+    var ico = document.createElementNS(ns, 'svg');
+    ico.setAttribute('viewBox', '0 0 24 24');
+    ico.setAttribute('aria-hidden', 'true');
+    var ring = document.createElementNS(ns, 'circle');
+    ring.setAttribute('cx', '11'); ring.setAttribute('cy', '11'); ring.setAttribute('r', '6');
+    var handle = document.createElementNS(ns, 'path');
+    handle.setAttribute('d', 'm16 16 4 4');
+    ico.appendChild(ring); ico.appendChild(handle);
     palInput = document.createElement('input');
-    palInput.type = 'search';
-    palInput.placeholder = 'Jump to a page or computer…';
-    palInput.setAttribute('aria-label', 'Search pages and computers');
-    palList = document.createElement('ul');
-    palList.className = 'mp-palette-list';
-    box.appendChild(palInput);
-    box.appendChild(palList);
+    palInput.type = 'text';
+    palInput.id = 'mp-palette-input';
+    palInput.placeholder = PAL_TITLE;
+    palInput.autocomplete = 'off';
+    palInput.spellcheck = false;
+    palInput.setAttribute('aria-label', PAL_TITLE);
+    palInput.setAttribute('role', 'combobox');
+    palInput.setAttribute('aria-expanded', 'true');
+    palInput.setAttribute('aria-autocomplete', 'list');
+    palInput.setAttribute('aria-controls', 'mp-palette-list');
+    field.appendChild(ico); field.appendChild(palInput);
+    palList = palNode('ul', 'mp-palette-list');
+    palList.id = 'mp-palette-list';
+    palList.setAttribute('role', 'listbox');
+    palList.setAttribute('aria-label', 'Search results');
+    var foot = palNode('div', 'mp-palette-foot');
+    palNote = palNode('span', 'mp-palette-note');
+    palNote.setAttribute('role', 'status');
+    var keys = palNode('span', 'mp-palette-keys');
+    keys.appendChild(palNode('kbd', '', 'Enter'));
+    keys.appendChild(palNode('span', '', 'open'));
+    keys.appendChild(palNode('kbd', '', 'Esc'));
+    keys.appendChild(palNode('span', '', 'close'));
+    foot.appendChild(palNote); foot.appendChild(keys);
+    box.appendChild(field); box.appendChild(palList); box.appendChild(foot);
     palEl.appendChild(box);
     document.body.appendChild(palEl);
     palEl.addEventListener('mousedown', function (ev) { if (ev.target === palEl) palClose(); });
-    palInput.addEventListener('input', palRender);
+    palInput.addEventListener('input', function () { palSel = 0; palRender(); });
     palInput.addEventListener('keydown', function (ev) {
       if (ev.key === 'ArrowDown') { ev.preventDefault(); palMove(1); }
       else if (ev.key === 'ArrowUp') { ev.preventDefault(); palMove(-1); }
       else if (ev.key === 'Enter') { ev.preventDefault(); palGo(); }
-      else if (ev.key === 'Escape') { palClose(); }
+      else if (ev.key === 'Escape') { ev.preventDefault(); palClose(); }
+      else if (ev.key === 'Tab') { ev.preventDefault(); }   // the field is the dialog's one control
     });
+  }
+
+  // Lower-case once what each row is searched by: `main` is its name, `extra` the supporting facts.
+  function palPrepare(d) {
+    var i, r;
+    d.pages = d.pages || []; d.clients = d.clients || []; d.devices = d.devices || [];
+    for (i = 0; i < d.pages.length; i++) {
+      r = d.pages[i];
+      r.main = String(r.label).toLowerCase();
+      r.extra = ((r.keys || '') + ' ' + (r.group || '')).toLowerCase();
+    }
+    for (i = 0; i < d.clients.length; i++) {
+      r = d.clients[i];
+      r.main = String(r.label).toLowerCase(); r.extra = '';
+    }
+    for (i = 0; i < d.devices.length; i++) {
+      r = d.devices[i];
+      r.main = (r.label + ' ' + (r.host || '')).toLowerCase();
+      r.extra = ((r.user || '') + ' ' + (r.client || '')).toLowerCase();
+    }
+    return d;
   }
 
   function palOpen() {
     if (!palEl) palBuild();
+    if (!palEl.classList.contains('open')) palOpener = document.activeElement;
     palEl.classList.add('open');
     palInput.value = '';
     palSel = 0;
-    if (palData) { palRender(); }
-    else {
+    if (!palData && !palLoading) {
+      palLoading = true;
       fetch('palette_data.php', { credentials: 'same-origin' })
         .then(function (r) { return r.json(); })
-        .then(function (d) { if (d && d.ok) { palData = d; palRender(); } })
-        .catch(function () {});
+        .then(function (d) {
+          palLoading = false;
+          if (d && d.ok) palData = palPrepare(d);
+          palRender();
+        })
+        .catch(function () { palLoading = false; palRender(); });
     }
+    // Draw once, after the loading flag is set, so the status line never flashes the wrong message.
+    palRender();
     palInput.focus();
   }
-  function palClose() { if (palEl) palEl.classList.remove('open'); }
+  function palClose() {
+    if (!palEl || !palEl.classList.contains('open')) return;
+    palEl.classList.remove('open');
+    if (palOpener && typeof palOpener.focus === 'function' && document.contains(palOpener)) palOpener.focus();
+    palOpener = null;
+  }
+
+  // Every typed word must be found. A word that starts the name ranks above one that starts a later
+  // word of it, then one inside it, then one found only in the supporting facts.
+  function palScore(words, main, extra) {
+    var score = 0;
+    for (var i = 0; i < words.length; i++) {
+      var at = main.indexOf(words[i]);
+      if (at === 0) score += 4;
+      else if (at > 0) score += /[\s\-_.]/.test(main.charAt(at - 1)) ? 3 : 2;
+      else if (extra.indexOf(words[i]) !== -1) score += 1;
+      else return 0;
+    }
+    return score;
+  }
+
+  // The best `max` rows of one kind, best first; equal scores keep the server's order.
+  function palPick(rows, words, max, toItem) {
+    var hits = [], i, s;
+    for (i = 0; i < rows.length; i++) {
+      s = palScore(words, rows[i].main, rows[i].extra);
+      if (s > 0) hits.push({ s: s, i: i });
+    }
+    hits.sort(function (a, b) { return b.s - a.s || a.i - b.i; });
+    var out = [];
+    for (i = 0; i < hits.length && i < max; i++) out.push(toItem(rows[hits[i].i]));
+    return out;
+  }
+
+  function palComputer(dv) {
+    var meta = [];
+    if (dv.client) meta.push(dv.client);
+    if (dv.user) meta.push('Signed in: ' + dv.user);
+    if (dv.host) meta.push('Host name ' + dv.host);
+    return { kind: 'computer', label: dv.label, meta: meta.join(', '), sub: dv.online ? 'Online' : 'Offline',
+             online: !!dv.online, href: 'agent.php?id=' + dv.id };
+  }
+  function palClient(c) { return { kind: 'client', label: c.label, meta: '', sub: 'Client', href: 'client.php?id=' + c.id }; }
+  function palPage(p) { return { kind: 'page', label: p.label, meta: '', sub: p.group || '', href: p.href }; }
 
   function palRender() {
-    if (!palData) return;
-    var q = (palInput.value || '').toLowerCase().trim();
-    palItems = [];
-    var i;
-    for (i = 0; i < palData.pages.length; i++) {
-      var p = palData.pages[i];
-      if (q === '' || p.label.toLowerCase().indexOf(q) !== -1) {
-        palItems.push({ kind: 'Page', label: p.label, sub: '', href: p.href });
-      }
+    var raw = (palInput.value || '').trim();
+    var words = raw.toLowerCase().split(/\s+/);
+    var groups = [], note = '', i, j;
+    if (!palData) {
+      note = palLoading ? 'Loading…' : 'Search is not available on this page right now. Use the menu to move around.';
+    } else if (raw === '') {
+      var all = [];
+      for (i = 0; i < palData.pages.length; i++) all.push(palPage(palData.pages[i]));
+      groups.push(['Go to', all]);
+      note = 'Type a computer name, a person’s sign-in name or a client.';
+    } else {
+      groups.push(['Computers', palPick(palData.devices, words, PAL_MAX.computer, palComputer)]);
+      groups.push(['Clients', palPick(palData.clients, words, PAL_MAX.client, palClient)]);
+      groups.push(['Go to', palPick(palData.pages, words, PAL_MAX.page, palPage)]);
+      if (palData.devices_capped && palData.clients_capped) note = 'Searching the first 500 computers and the first 500 clients.';
+      else if (palData.devices_capped) note = 'Searching the first 500 computers.';
+      else if (palData.clients_capped) note = 'Searching the first 500 clients.';
     }
-    for (i = 0; i < palData.devices.length && palItems.length < 12; i++) {
-      var dv = palData.devices[i];
-      var hay = (dv.label + ' ' + (dv.client || '')).toLowerCase();
-      if (q !== '' && hay.indexOf(q) !== -1) {
-        palItems.push({ kind: 'Device', label: dv.label, sub: dv.client || '', href: 'agent.php?id=' + dv.id });
-      }
-    }
-    palItems = palItems.slice(0, 12);
-    if (palSel >= palItems.length) palSel = Math.max(0, palItems.length - 1);
+    palItems = []; palRows = [];
     palList.textContent = '';
-    for (i = 0; i < palItems.length; i++) {
-      (function (it, idx) {
-        var li = document.createElement('li');
-        li.className = idx === palSel ? 'active' : '';
-        var kind = document.createElement('span'); kind.className = 'mp-pal-kind'; kind.textContent = it.kind;
-        var lbl = document.createElement('span'); lbl.textContent = it.label;
-        li.appendChild(kind); li.appendChild(lbl);
-        if (it.sub) { var sub = document.createElement('span'); sub.className = 'mp-pal-sub'; sub.textContent = it.sub; li.appendChild(sub); }
-        li.addEventListener('mousedown', function (ev) { ev.preventDefault(); palSel = idx; palGo(); });
-        palList.appendChild(li);
-      })(palItems[i], i);
+    for (i = 0; i < groups.length; i++) {
+      if (!groups[i][1].length) continue;
+      var head = palNode('li', 'mp-pal-group', groups[i][0]);
+      head.setAttribute('role', 'presentation');
+      palList.appendChild(head);
+      for (j = 0; j < groups[i][1].length; j++) palRow(groups[i][1][j]);
+    }
+    if (palData && raw !== '' && !palItems.length) {
+      note = 'Nothing matches “' + raw + '”. Try a computer name, a person’s sign-in name or a client.';
+    }
+    palNote.textContent = note;
+    if (palSel >= palItems.length) palSel = Math.max(0, palItems.length - 1);
+    palMark();
+  }
+
+  function palRow(it) {
+    var idx = palItems.length;
+    var li = palNode('li', 'mp-pal-row');
+    li.id = 'mp-pal-' + idx;
+    li.setAttribute('role', 'option');
+    if (it.kind === 'computer') li.appendChild(palNode('span', 'mp-pal-dot' + (it.online ? ' is-on' : '')));
+    var main = palNode('span', 'mp-pal-main');
+    var lbl = palNode('span', 'mp-pal-label'); lbl.textContent = it.label;
+    main.appendChild(lbl);
+    if (it.meta) main.appendChild(palNode('span', 'mp-pal-meta', it.meta));
+    li.appendChild(main);
+    if (it.sub) li.appendChild(palNode('span', 'mp-pal-sub', it.sub));
+    li.addEventListener('mousedown', function (ev) { ev.preventDefault(); palSel = idx; palGo(); });
+    palList.appendChild(li);
+    palItems.push(it); palRows.push(li);
+  }
+
+  // Show which row Enter will open, and tell assistive technology the same thing.
+  function palMark() {
+    for (var i = 0; i < palRows.length; i++) {
+      palRows[i].classList.toggle('active', i === palSel);
+      palRows[i].setAttribute('aria-selected', i === palSel ? 'true' : 'false');
+    }
+    if (palRows[palSel]) {
+      palInput.setAttribute('aria-activedescendant', palRows[palSel].id);
+      if (palRows[palSel].scrollIntoView) palRows[palSel].scrollIntoView({ block: 'nearest' });
+    } else {
+      palInput.removeAttribute('aria-activedescendant');
     }
   }
   function palMove(delta) {
     if (!palItems.length) return;
     palSel = (palSel + delta + palItems.length) % palItems.length;
-    palRender();
+    palMark();
   }
   function palGo() {
     var it = palItems[palSel];
@@ -762,6 +929,16 @@
       if (palEl && palEl.classList.contains('open')) palClose(); else palOpen();
     }
   });
+  // The search field in the top bar is a button that opens the same palette.
+  document.addEventListener('click', function (ev) {
+    var t = ev.target;
+    if (t && typeof t.closest === 'function' && t.closest('[data-mp-palette-open]')) palOpen();
+  });
+  // Show the shortcut this keyboard really has.
+  if (/Mac|iPhone|iPad/.test(navigator.platform || '')) {
+    var palKeys = document.querySelectorAll('[data-mp-palette-key]');
+    for (var pk = 0; pk < palKeys.length; pk++) palKeys[pk].textContent = '⌘K';
+  }
 
   // Local-time display: any <span data-utc="YYYY-MM-DD HH:MM[:SS]"> gets its text replaced with the
   // viewer's local date/time (title keeps the original UTC for reference). Display only — every

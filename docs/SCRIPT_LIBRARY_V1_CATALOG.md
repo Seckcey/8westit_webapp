@@ -23,7 +23,7 @@ publish/import/upgrade gates are live, while the Community shelf starts at zero 
 
 A curated catalog of **47 common operational scripts** for the fleet, defined **in code**
 (`portal/lib/script_catalog.php`) and imported into the database script library only by an explicit
-admin action on the new **`portal/public/script_catalog.php`** page (linked from the Automatic Fixes
+admin action on the new **`portal/public/script_catalog.php`** page (linked from the Scripts and fixes
 hub, admin-only). The repository is the catalog's source of truth — versioned and reviewable in PRs.
 Each explicit import creates or updates a copy owned by the importing tenant and records the built-in
 entry's stable key, its exact source revision, and when that revision was imported. This foundation does

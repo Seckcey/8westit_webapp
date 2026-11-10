@@ -46,7 +46,7 @@ new endpoint file that is not added here — or that matches no known auth class
 | `agent.php` | session-page | Device detail page (workspace/classic) + operator actions. |
 | `bitdefender.php` | session-page | Branded Bitdefender workspace for authenticated admin/tech users. Canonical GET tab/client selection; tenant/client inventory and receipt queries. A separate default-off client/company connection permits admin-only, CSRF-checked POST with exact confirmation and a dedicated gateway identity. Customer UUID comes from the owned client record; browser tenant/customer/actor overrides are refused. The client installation section accepts admin/tech, CSRF-checked `install_computer` and the three named replacement forms (`replacement_propose`, `replacement_install`, `replacement_finalize`) with exact fields. Recording (`replacement_propose`) and INSTALL (`replacement_install`) need `customer_protection.replacement_enabled` on, and INSTALL needs a fresh Security Gateway prepare grant first; finishing an already started replacement (`replacement_finalize`) stays available while it is off. GET or reload performs none of them. No product purchase or billing mutation. |
 | `alerts.php` | session-page | Alerts dashboard. |
-| `automation.php` | session-page | Automatic Fixes page + Phase 4A readiness panel. |
+| `automation.php` | session-page | Scripts and fixes page + Phase 4A readiness panel. |
 | `baselines.php` | session-page | Dynamic-baseline anomaly review (read-only; detects and reports, never alerts). |
 | `automation_assistant.php` | session-page | AI Automation Assistant page (gated by `ai.enabled`). |
 | `automation_closeout.php` | session-page | Read-only Phase 4A.6 review closeout surface. |
@@ -58,7 +58,7 @@ new endpoint file that is not added here — or that matches no known auth class
 | `deploy.php` | session-page | Guided client/system/computer setup. Creating or toggling a setup link remains session-authenticated, tenant-scoped and CSRF-protected; GET resume exposes only an owned active unexpired link, using the sensitive-response policy. |
 | `enroll-keys.php` | session-page | Enrollment-key management (staff; key values are the sensitive output). |
 | `index.php` | session-page | Read-only staff Home: tenant-scoped current work, client connection facts and resumable setup links. No commands or enrollment are triggered by viewing Home. |
-| `noc.php` | session-page | NOC dashboard: fleet KPIs, per-client health, fleet performance graph (read-only). |
+| `noc.php` | session-page | Health board: fleet KPIs, per-client health, fleet performance graph (read-only). |
 | `network.php` | session-page | LAN discovery fleet page: discovered nodes by client/network, on-demand scan + Wake-on-LAN queueing (gated by `lan_discovery.enabled`). |
 | `onboarding.php` | session-page | Fact-derived setup checklist for automatically provisioned external admins. |
 | `patches.php` | session-page | Patch & app-update management. |

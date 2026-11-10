@@ -96,6 +96,35 @@ function mp_security_gateway_request($tenant,$route,$config,$transport=null,$tim
   assert.equal(await page.locator('#westy-selection').count(),0,'unavailable policy does not expose queue controls');
   assert.equal(await page.getByText(/^Automatic alert investigation is/).count(),0,'unavailable policy does not claim automatic investigation');
   assert.equal(await page.locator('tr[data-kind="alert"]').count(),2);
+  // Asking Westy is a visible button on each alert row, one click, without opening anything.
+  assert.equal(await page.getByRole('link',{name:/^Troubleshoot with Westy/}).count(),2,'Westy button on each alert row');
+  assert.ok(await page.getByRole('link',{name:/^Troubleshoot with Westy/}).first().isVisible(),'Westy button is visible without opening the menu');
+  // The row menu from the keyboard: open, move through the choices, Escape, and focus leaving.
+  {
+   const menu=page.locator('.attention-menu').first(),opener=menu.locator('summary');
+   const isOpen=()=>menu.evaluate(el=>el.open),focusText=()=>page.evaluate(()=>(document.activeElement.textContent||'').trim());
+   assert.match(await opener.getAttribute('aria-label'),/^More actions for \S/,'the menu button names its computer');
+   await opener.focus();await page.keyboard.press('Enter');
+   assert.equal(await isOpen(),true,'Enter opens the menu');
+   await page.keyboard.press('Tab');assert.equal(await focusText(),'Ignore Once','Tab moves to the first choice');
+   await page.keyboard.press('Tab');assert.equal(await focusText(),'Ignore for this Device','and on to the next');
+   await page.keyboard.press('Escape');
+   assert.equal(await isOpen(),false,'Escape closes the menu');
+   assert.ok(await opener.evaluate(el=>el===document.activeElement),'Escape returns focus to the menu button when focus was inside');
+   await page.keyboard.press('Enter');assert.equal(await isOpen(),true);
+   await page.keyboard.press('Shift+Tab');
+   assert.equal(await isOpen(),false,'moving focus back out of the menu closes it');
+   await opener.focus();await page.keyboard.press('Enter');
+   for(let i=0;i<4;i++) await page.keyboard.press('Tab');
+   assert.equal(await isOpen(),false,'tabbing past the last choice closes it');
+   assert.equal(await menu.evaluate(el=>el.contains(document.activeElement)),false,'focus has moved on');
+   const resting=await page.evaluate(()=>{const el=document.activeElement;el.setAttribute('data-test-resting','1');return el.tagName;});
+   await page.keyboard.press('Escape');
+   assert.ok(await page.evaluate(()=>document.activeElement.hasAttribute('data-test-resting')),'Escape does not pull focus back after it has left ('+resting+')');
+   await opener.click();assert.equal(await isOpen(),true);
+   await page.locator('h2').first().click();
+   assert.equal(await isOpen(),false,'a click elsewhere closes the menu');
+  }
   await page.locator('.attention-ignore summary').first().click();
   for(const name of ['Ignore Once','Ignore for this Device','Ignore for this Client']) assert.ok(await page.getByRole('button',{name,exact:true}).first().isVisible());
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'attention horizontal overflow');

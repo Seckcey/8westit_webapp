@@ -43,7 +43,7 @@ test('the release gate is literal-true, default-off, allowlisted, and separately
   assert.match(RENDER, /in_array\(\(string\)\(\$u\['role'\]\s*\?\?\s*''\),\s*\['admin', 'tech'\],\s*true\)/);
   // The branded destination stays discoverable while disabled. Provider reads retain their
   // server-side configuration gate; navigation is not a provider permission boundary.
-  assert.match(RENDER, /mp_nav_link\('bitdefender\.php', 'security', 'Bitdefender'/);
+  assert.match(RENDER, /mp_nav_link\('bitdefender\.php', 'security', 'Protection'/);
   assert.match(PAGE, /mp_security_gateway_config\(\$rawConfig\) === null/);
 });
 

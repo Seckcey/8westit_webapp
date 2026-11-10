@@ -167,6 +167,9 @@ const RAW_INSERT_ALLOWLIST = new Set([
   // Its synthetic completed jobs are historical evidence, not production job creation.
   'portal/tests/westy_workflow_learning_test.php',
   'portal/tests/westy_diag_test.php', // CLI-only, private config, in-memory projection fixture; pinned below.
+  // The Needs attention page test seeds three already-failed commands into in-memory SQLite so the
+  // page has a Command row to render. CLI-only, no portal bootstrap, no config, no real database.
+  'portal/tests/work_queue_page_test.php',
   // Legacy reconciliation must seed already-delivered jobs, which cannot be minted through
   // the live queue. This CLI suite creates a new synthetic MySQL schema and copied config.
   'portal/tests/repair_execution_mysql_test.php',
@@ -262,6 +265,19 @@ test('diagnostic outcome job fixtures stay CLI-only, private-config and in-memor
   assert.match(source, /require_once \$root \. '\/portal\/lib\/westy_diag.php'/);
   assert.doesNotMatch(stripPhpComments(source), /\bdb\s*\(/);
   assert.equal((stripPhpComments(source).match(/INSERT INTO jobs/gi) || []).length, 1);
+});
+
+test('Needs attention page job fixtures stay CLI-only, in-memory and without a portal bootstrap', () => {
+  const source = readN('portal/tests/work_queue_page_test.php');
+  assert.match(source, /PHP_SAPI !== 'cli'/);
+  assert.match(source, /new PDO\('sqlite::memory:'/);
+  // The page under test runs behind stubs written into a temp folder: no bootstrap, no config file,
+  // no MySQL. Its three seeded rows are already-failed commands, never a job an agent could receive.
+  assert.doesNotMatch(stripPhpComments(source), /(?:bootstrap|config)\.php|mysql:/i);
+  assert.match(source, /sys_get_temp_dir\(\) \. '\/mp-work-queue-page-'/);
+  assert.equal((stripPhpComments(source).match(/INSERT INTO jobs/gi) || []).length, 1);
+  assert.doesNotMatch(stripPhpComments(source), /INSERT INTO jobs[^;]*'(?:queued|running)'/i,
+    'the fixture seeds finished failures only');
 });
 
 test('no production PHP outside jobs.php contains a raw jobs INSERT', () => {
