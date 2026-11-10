@@ -17,7 +17,7 @@ if ($reminderClients === []) $rcfg = null;
 
 layout_header('Alerts', $user);
 ?>
-<link rel="stylesheet" href="assets/css/attention.css?v=<?= e(MP_ASSET_VER) ?>-alerts2">
+<link rel="stylesheet" href="assets/css/attention.css?v=<?= e(MP_ASSET_VER) ?>-alerts3">
 <div class="alerts-page">
 <div class="page-head">
   <h2>Alerts</h2>

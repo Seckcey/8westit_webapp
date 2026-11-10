@@ -120,7 +120,7 @@ function agent_row(array $r, array $v): void {
 
 layout_header('All computers', $user);
 ?>
-<link rel="stylesheet" href="assets/css/computers.css?v=<?= e(MP_ASSET_VER) ?>-cl3">
+<link rel="stylesheet" href="assets/css/computers.css?v=<?= e(MP_ASSET_VER) ?>-cl4">
 <div class="cl-page" data-computer-list>
 <div class="page-head">
   <div class="cl-head">

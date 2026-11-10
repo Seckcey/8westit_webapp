@@ -219,6 +219,11 @@
 .alerts-page .alert-review-meta{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;margin-top:8px}
 .alerts-page .alert-review-meta time.alert-age{display:inline;color:var(--ink-3);font-size:12.5px;white-space:nowrap}
 .alerts-page .alert-review-meta .attention-technical[open]{flex:1 1 100%}
+/* "Technical details" sits on the same line as the status and the age, not a few pixels under it */
+.alerts-page .alert-review-meta .attention-technical{margin:0;font-size:12.5px}
+.alerts-page .alert-review-meta .attention-technical summary{display:inline-flex;align-items:center;min-height:24px}
+.alerts-page .alert-review-meta .attention-technical p{margin:6px 0 2px}
+/* Owner is wide enough for its longest option ("Unassigned", or a full name) */
 .alerts-page .alerts-table th.alert-c-owner{width:196px}
 .alerts-page .alerts-table td.alert-c-owner select{width:100%;min-width:0}
 .alerts-page .alerts-table th.alert-c-actions{width:1%}
