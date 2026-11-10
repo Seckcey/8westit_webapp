@@ -86,7 +86,7 @@ if (($p['kind'] ?? '') === 'schedule') {
         'schedule_id' => (int)$r['id'],
         'message'     => "Saved '" . $p['name'] . "' — it runs '" . (string)$script['label'] . "' on "
             . implode(', ', $schedLabels) . ". It is saved turned OFF, and nothing ran. To get it going: "
-            . "approve it on the Approvals page (top menu), then turn it on in Automatic Fixes → Scheduled tasks.",
+            . "approve it on the Approvals page (top menu), then turn it on in Scripts and fixes → Scheduled tasks.",
     ]);
 }
 
@@ -125,7 +125,7 @@ if (($p['kind'] ?? '') === 'automation') {
     foreach ($res['scopes'] as $sc) $autoLabels[] = (string)$sc['label'];
     $pre  = westy_proposal_fix_prereqs((int)$a['script_id']);
     $next = " It is saved turned OFF, and nothing ran. To get it going: approve it on the Approvals page"
-          . " (top menu), then turn it on in Automatic Fixes → Alert-triggered fixes.";
+          . " (top menu), then turn it on in Scripts and fixes → Alert-triggered fixes.";
     if (!empty($pre['missing'])) {
         $next .= " Before it can run: " . implode(' ', array_map(static function ($m) { return (string)$m; }, $pre['missing']));
     }
