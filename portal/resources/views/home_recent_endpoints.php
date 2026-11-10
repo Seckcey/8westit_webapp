@@ -9,7 +9,7 @@ declare(strict_types=1);
   <?php elseif ($recentEndpoints === []): ?>
   <div class="home-no-work"><h3>Your recent computers will appear here.</h3><p>Open remote access to a computer and it will be saved here for your next visit.</p><a class="btn btn-ghost" href="computers.php">View computers</a></div>
   <?php else: ?>
-  <ol class="home-recent-list" aria-label="Your most recently accessed endpoints">
+  <ol class="home-recent-list" aria-label="Your most recently accessed computers">
     <?php foreach ($recentEndpoints as $endpoint):
         $name = $endpoint['display_name'] ?: $endpoint['hostname'];
         $online = !empty($endpoint['_online']);

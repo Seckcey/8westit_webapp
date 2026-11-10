@@ -194,7 +194,10 @@ test('a table that is cut off says it scrolls sideways', () => {
   assert.match(inside, /\.mp-scroll-hint\{display:block/);
   assert.match(inside, /\.mp-scrolls:not\(\.is-at-end\)\{-webkit-mask-image:linear-gradient\(to right/);
   assert.match(APPJS, /hint\.textContent = 'Scroll sideways to see more \\u2192'/);
-  assert.match(APPJS, /var cut = box\.scrollWidth - box\.clientWidth > 4;/, 'only where content really is cut off');
+  assert.match(APPJS, /var cut = mpPhone\.matches && box\.scrollWidth - box\.clientWidth > 4;/, 'only on a phone, and only where content really is cut off');
+  assert.match(APPJS, /var mpPhone = window\.matchMedia\('\(max-width: 780px\)'\);/);
+  assert.match(APPJS, /if \(!cut && hint\) hint\.parentNode\.removeChild\(hint\);/, 'on a wider screen the line is not in the page at all');
+  assert.match(APPJS, /mpPhone\.addEventListener\('change', mpScrollLater\)/);
   assert.match(APPJS, /mpMain\.querySelectorAll\('table:not\(\[data-phone="stack"\]\)'\)/, 'every other table is looked at');
 });
 
@@ -240,4 +243,39 @@ test('the screens gallery shows the phone menu and the search panel', () => {
   assert.match(gallery, /await page\.click\('\[data-mp-palette-open\]'/);
   assert.match(gallery, /search_has_focus: document\.activeElement === input/);
   assert.match(gallery, /if \(job\.views && !job\.views\.includes\(view\.key\)\) continue;/);
+});
+
+// ── Review round on #827 ────────────────────────────────────────────────────────────────────────
+
+test('a rail label that is cut says its full name', () => {
+  assert.match(APPJS, /if \(label\.scrollWidth > label\.clientWidth \+ 1\) link\.title = label\.textContent\.replace\(\/\\s\+\/g, ' '\)\.trim\(\);/);
+  assert.match(APPJS, /else link\.removeAttribute\('title'\);/, 'a label that fits gets no tooltip');
+  assert.match(APPJS, /topnav\.addEventListener\('mouseover', navFullName\);/);
+  assert.match(APPJS, /topnav\.addEventListener\('focusin', navFullName\);/);
+});
+
+test('an identifier wraps inside a stacked card', () => {
+  const { inside } = phoneTableBlock();
+  assert.match(inside, /table\[data-phone="stack"\] code\{white-space:normal;overflow-wrap:anywhere\}/);
+});
+
+test('on a phone the page ends with room under its last control for the Westy helper', () => {
+  const at = SHELL_CSS.indexOf('body.has-westy-helper.experience-shell main.container {padding-bottom:96px}');
+  assert.ok(at > 0, 'the phone rule exists');
+  assert.match(SHELL_CSS.slice(0, at).split('@media').pop(), /^\(max-width:780px\)/, 'and sits inside the phone breakpoint');
+});
+
+test('the screens gallery also closes the menu and the search panel with Escape', () => {
+  const gallery = read('portal/tests/screens_gallery.mjs');
+  assert.match(gallery, /\{ state: 'menu-closed-by-escape', open: 'menu', escape: true, views: \['mobile-light'\] \}/);
+  assert.match(gallery, /\{ state: 'search-closed-by-escape', open: 'search', type: 'ca', escape: true,/);
+  assert.strictEqual((gallery.match(/await page\.keyboard\.press\('Escape'\);/g) || []).length, 2);
+  assert.match(gallery, /focus_on_menu_button: document\.activeElement === button/);
+  assert.match(gallery, /focus_on_search_button:/);
+});
+
+test('the Home card speaks of computers to a screen reader too', () => {
+  const view = read('portal/resources/views/home_recent_endpoints.php');
+  assert.match(view, /aria-label="Your most recently accessed computers"/);
+  assert.doesNotMatch(view, /endpoints</, 'no sentence on the card still says endpoints');
 });

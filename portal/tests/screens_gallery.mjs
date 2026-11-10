@@ -167,6 +167,7 @@ const PUBLIC_SCREENS = ['login.php', 'setup.php', 'password_reset.php'];
  *   open: 'menu'    presses the phone menu button (the rail, with the current page marked and its
  *                   links grouped); use with views: ['mobile-light'], the button exists only there
  *   open: 'search'  presses the search field in the top bar and types `type` into the panel
+ *   escape: true    then presses Escape and records that it closed and where the focus went
  * and `views: [...]` limits a state to some viewports. What was found is written to the manifest
  * (`shell`), so a missing mark or a panel without focus shows up as a fact, not only as a picture.
  */
@@ -175,7 +176,9 @@ const SCREEN_STATES = {
   'computers.php': [{ state: 'default' },
     { state: 'menu-open', open: 'menu', views: ['mobile-light'] },
     { state: 'search-open', open: 'search' },
-    { state: 'search-typed', open: 'search', type: 'ca' }],
+    { state: 'search-typed', open: 'search', type: 'ca' },
+    { state: 'menu-closed-by-escape', open: 'menu', escape: true, views: ['mobile-light'] },
+    { state: 'search-closed-by-escape', open: 'search', type: 'ca', escape: true, views: ['desktop-light', 'mobile-light'] }],
   'agent.php': [
     { state: 'online', query: 'id={agent.online_windows}' },
     { state: 'offline', query: 'id={agent.offline_windows}' },
@@ -461,7 +464,7 @@ function gitHead() {
   return r.status === 0 ? r.stdout.trim() : null;
 }
 
-async function capture(ctx, { screen, role, state, dataset, view, query, openDetails, connected, sso, open, type }) {
+async function capture(ctx, { screen, role, state, dataset, view, query, openDetails, connected, sso, open, type, escape }) {
   const name = `${screen.replace(/\.php$/, '')}__${role || 'signed-out'}__${state}__${view.key}`;
   const file = `${name}.png`;
   const url = `/${screen}${query ? `?${query}` : ''}`;
@@ -511,6 +514,19 @@ async function capture(ctx, { screen, role, state, dataset, view, query, openDet
           groups: nav ? [...nav.querySelectorAll('details[data-nav-group] > summary')].map((s) => s.textContent.replace(/\s+/g, ' ').trim()) : [],
         };
       });
+      if (escape) {
+        await page.keyboard.press('Escape');
+        await page.waitForTimeout(300);
+        entry.shell.after_escape = await page.evaluate(() => {
+          const nav = document.getElementById('topnav');
+          const button = document.getElementById('nav-toggle');
+          return {
+            menu_open: Boolean(nav && nav.classList.contains('is-open')),
+            menu_button_expanded: button.getAttribute('aria-expanded'),
+            focus_on_menu_button: document.activeElement === button,
+          };
+        });
+      }
     }
     if (open === 'search') {
       await page.click('[data-mp-palette-open]', { timeout: 5000 });
@@ -526,6 +542,17 @@ async function capture(ctx, { screen, role, state, dataset, view, query, openDet
           search_results: document.querySelectorAll('[role="option"]').length,
         };
       });
+      if (escape) {
+        await page.keyboard.press('Escape');
+        await page.waitForTimeout(300);
+        entry.shell.after_escape = await page.evaluate(() => {
+          const input = document.getElementById('mp-palette-input');
+          return {
+            search_open: Boolean(input && input.getBoundingClientRect().height > 0),
+            focus_on_search_button: Boolean(document.activeElement && document.activeElement.matches('[data-mp-palette-open]')),
+          };
+        });
+      }
     }
     const chain = [];
     for (let req = response?.request(); req; req = req.redirectedFrom()) chain.unshift(new URL(req.url()).pathname);

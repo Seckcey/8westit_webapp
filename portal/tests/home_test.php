@@ -116,7 +116,7 @@ $pdo->exec("INSERT INTO audit_log VALUES
     (14,1,7,112,'remote_test_launch','2026-09-11 00:00:00','test only')");
 $recent = mp_home_recent_endpoints_read($pdo, 1, 7);
 $recentIds = static fn(array $rows): array => array_map(static fn(array $row): int => (int)$row['id'], $rows);
-home_check('recent endpoints return five unique computers in latest-access order', $recentIds($recent) === [111, 116, 115, 114, 113]);
+home_check('Recent computers: five unique computers in latest-access order', $recentIds($recent) === [111, 116, 115, 114, 113]);
 home_check('repeated remote openings update the date without duplicating a computer', $recent[0]['last_opened_at'] === '2026-09-09 00:00:00');
 home_check('another operator has only their own history', $recentIds(mp_home_recent_endpoints_read($pdo, 1, 8)) === [112]);
 home_check('both audit and agent ownership are enforced across tenants', $recentIds(mp_home_recent_endpoints_read($pdo, 2, 7)) === [201]);

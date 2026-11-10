@@ -125,6 +125,12 @@
 @media(min-width:781px) {
   body.has-westy-helper.experience-shell main.container {padding-right:max(32px, calc(92px - max(0px, (100vw - var(--mp-sidebar-w,248px) - 1180px) / 2)))}
 }
+/* A phone has no 92px to give away at the side. There the guarantee is at the bottom: the page ends with
+   96px under its last control (the helper is 56px tall, 20px from the bottom edge), so whatever the
+   helper is floating over can always be scrolled out from under it, down to the very last button. */
+@media(max-width:780px) {
+  body.has-westy-helper.experience-shell main.container {padding-bottom:96px}
+}
 @media(max-width:780px) {
   /* phone: the logo row and the top bar together stay near 120px, so the page starts high */
   .experience-shell .topbar {padding:8px 16px;position:relative;z-index:50;min-height:60px}

@@ -83,6 +83,9 @@
     });
 
     var mpScrollBoxes = [];
+    // The hint is a phone thing. On a wider screen it is not merely hidden: it is not in the page, so no
+    // page's :last-child spacing can shift because of it.
+    var mpPhone = window.matchMedia('(max-width: 780px)');
     var mpScrollBoxOf = function (table) {
       for (var el = table; el && el !== mpMain; el = el.parentElement) {
         var ox = window.getComputedStyle(el).overflowX;
@@ -91,7 +94,7 @@
       return null;
     };
     var mpScrollState = function (box) {
-      var cut = box.scrollWidth - box.clientWidth > 4;
+      var cut = mpPhone.matches && box.scrollWidth - box.clientWidth > 4;
       var hint = box.nextElementSibling;
       if (!hint || !hint.classList.contains('mp-scroll-hint')) hint = null;
       if (cut && !hint) {
@@ -101,7 +104,7 @@
         hint.textContent = 'Scroll sideways to see more \u2192';
         box.insertAdjacentElement('afterend', hint);
       }
-      if (hint) hint.hidden = !cut;
+      if (!cut && hint) hint.parentNode.removeChild(hint);
       box.classList.toggle('mp-scrolls', cut);
       box.classList.toggle('is-at-end', cut && box.scrollLeft + box.clientWidth >= box.scrollWidth - 4);
     };
@@ -119,6 +122,8 @@
     var mpScrollLater = function () { clearTimeout(mpScrollTimer); mpScrollTimer = setTimeout(mpScrollScan, 120); };
     window.addEventListener('resize', mpScrollLater);
     window.addEventListener('load', mpScrollLater);
+    if (mpPhone.addEventListener) mpPhone.addEventListener('change', mpScrollLater);
+    else if (mpPhone.addListener) mpPhone.addListener(mpScrollLater); // Safari < 14
     // a table inside a closed <details> has no width until it is opened
     mpMain.addEventListener('toggle', mpScrollLater, true);
   }
@@ -128,6 +133,20 @@
   // the group's name, in this browser. The small script after the nav in render.php reads it back
   // before the page paints, so the rail does not jump.
   if (topnav) {
+    // A rail label is one line and ends in "…" when the rail is too narrow for it (dragged narrow, or
+    // a wide font). When the pointer or the keyboard reaches a link whose label is cut, the link gets
+    // its full name as a tooltip; a label that fits gets none, so nothing is said twice.
+    var navFullName = function (ev) {
+      var t = ev.target;
+      var link = t && typeof t.closest === 'function' ? t.closest('a') : null;
+      var label = link ? link.querySelector('.nav-txt') : null;
+      if (!label) return;
+      if (label.scrollWidth > label.clientWidth + 1) link.title = label.textContent.replace(/\s+/g, ' ').trim();
+      else link.removeAttribute('title');
+    };
+    topnav.addEventListener('mouseover', navFullName);
+    topnav.addEventListener('focusin', navFullName);
+
     // On a short screen the current page's link can sit below the fold of the rail: bring it into
     // view (the rail scrolls on its own; the page does not move).
     var navCurrent = topnav.querySelector('a[aria-current="page"]');

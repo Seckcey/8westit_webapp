@@ -1072,7 +1072,8 @@ form[data-email-form]{flex-wrap:nowrap;align-items:center;gap:8px}
       cells with nothing in them (data-blank). The header row stays in the page for screen readers.
    2. Every other table that is wider than its box keeps scrolling sideways inside that box, and says so:
       its right edge fades out and a line under it reads "Scroll sideways to see more". app.js adds
-      .mp-scrolls to the box and the line after it only where content really is cut off.
+      .mp-scrolls to the box and the line after it only where content really is cut off, and only while
+      the phone breakpoint matches (on a wider screen the line is taken out of the page again).
 
    Desktop is untouched: both blocks live inside the phone breakpoint. */
 .mp-scroll-hint{display:none}
@@ -1098,9 +1099,10 @@ form[data-email-form]{flex-wrap:nowrap;align-items:center;gap:8px}
   table[data-phone="stack"] :is(input,select,textarea){min-width:0;max-width:100%}
   table[data-phone="stack"] .inline-form label,table[data-phone="stack"] .inline-form .users-email{min-width:0;flex:1 1 180px}
   table[data-phone="stack"] :is(.row-actions,.inline-form){flex-wrap:wrap}
+  /* identifiers (a workspace slug, a key) are one long word: inside a card they wrap, never run past it */
+  table[data-phone="stack"] code{white-space:normal;overflow-wrap:anywhere}
 
   .mp-scrolls:not(.is-at-end){-webkit-mask-image:linear-gradient(to right,#000 calc(100% - 44px),transparent);
     mask-image:linear-gradient(to right,#000 calc(100% - 44px),transparent)}
   .mp-scroll-hint{display:block;margin:6px 2px 0;text-align:right;font:600 12.5px/1.4 var(--font-ui);color:var(--ink-3)}
-  .mp-scroll-hint[hidden]{display:none}
 }
