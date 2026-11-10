@@ -75,16 +75,14 @@ layout_header('Audit trail', $user);
 ?>
 <div class="page-head">
   <h2>Audit trail</h2>
-  <div class="stat-pills">
-    <?php foreach ([1 => '24 h', 7 => '7 days', 30 => '30 days', 90 => '90 days'] as $d => $label): ?>
+  <div class="row-actions">
+    <div class="seg" role="group" aria-label="Time range">
+    <?php foreach ([1 => '24 hours', 7 => '7 days', 30 => '30 days', 90 => '90 days'] as $d => $label): ?>
       <?php $dqs = preg_replace('/^days=\d+/', 'days=' . $d, $qs); ?>
-      <?php if ($d === $f['days']): ?>
-        <span class="pill"><b><?= e($label) ?></b></span>
-      <?php else: ?>
-        <a class="pill" href="audit_trail.php?<?= e($dqs) ?>"><?= e($label) ?></a>
-      <?php endif; ?>
+      <a class="seg-btn<?= $d === $f['days'] ? ' is-on' : '' ?>" href="audit_trail.php?<?= e($dqs) ?>"<?= $d === $f['days'] ? ' aria-current="true"' : '' ?>><?= e($label) ?></a>
     <?php endforeach; ?>
-    <a class="pill" href="audit_export.php?<?= e($qs) ?>">Export CSV</a>
+    </div>
+    <a class="btn-ghost" href="audit_export.php?<?= e($qs) ?>">Export CSV</a>
   </div>
 </div>
 <p class="page-sub">Who did what, on which computer, from where — newest first.</p>
@@ -92,16 +90,16 @@ layout_header('Audit trail', $user);
 redaction, no retention control. Retention stays as configured; a retention/redaction surface would
 be its own reviewed change.</p>
 
-<form method="get" action="audit_trail.php" class="card">
+<form method="get" action="audit_trail.php" class="card inline-form">
   <input type="hidden" name="days" value="<?= (int)$f['days'] ?>">
   <label>Action <input type="text" name="action" value="<?= e((string)($f['action'] ?? '')) ?>"
     placeholder="e.g. login" maxlength="64" pattern="[A-Za-z0-9_.\-]{1,64}"></label>
-  <label>User id <input type="number" name="user_id" min="1"
+  <label>Person number <input type="number" name="user_id" min="1"
     value="<?= $f['user_id'] !== null ? (int)$f['user_id'] : '' ?>"></label>
-  <label>Device id <input type="number" name="agent_id" min="1"
+  <label>Computer number <input type="number" name="agent_id" min="1"
     value="<?= $f['agent_id'] !== null ? (int)$f['agent_id'] : '' ?>"></label>
-  <button type="submit" class="pill">Filter</button>
-  <a class="pill" href="audit_trail.php?days=<?= (int)$f['days'] ?>">Clear</a>
+  <button type="submit" class="btn-primary">Filter</button>
+  <a class="btn-ghost" href="audit_trail.php?days=<?= (int)$f['days'] ?>">Clear</a>
 </form>
 
 <?php if ($events === []): ?>
@@ -114,7 +112,7 @@ be its own reviewed change.</p>
 <?php else: ?>
   <p class="muted small">Showing <?= count($events) ?> of <?= (int)$total ?> matching event<?= $total === 1 ? '' : 's' ?><?= $total > count($events) ? ' (newest ' . MP_AUDIT_PAGE_LIMIT . ' shown — narrow the filters or export the CSV for the rest)' : '' ?>.</p>
   <section class="card">
-    <table class="grid mini">
+    <table class="grid mini" data-phone="stack">
       <thead><tr><th>When (UTC)</th><th>User</th><th>Computer</th><th>Action</th><th>Detail</th><th>IP</th></tr></thead>
       <tbody>
       <?php foreach ($events as $ev): ?>

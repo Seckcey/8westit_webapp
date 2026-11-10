@@ -270,7 +270,7 @@ layout_header('Clients & computers', $user);
 
 <section class="card" <?= $onboardingEligible && $onboardingState['client_created'] ? 'data-mp-tour="clients-success"' : '' ?>>
   <div class="card-head"><h3>Your clients</h3><span class="muted small"><?= $businessCount ?> business<?= $businessCount === 1 ? '' : 'es' ?><?= $internalCount > 0 ? ' · ' . $internalCount . ' internal' : '' ?></span></div>
-  <div class="setup-table-scroll"><table class="grid">
+  <div class="setup-table-scroll"><table class="grid" data-phone="stack">
     <thead><tr><th>Client</th><th>Computers</th><th>Needs attention</th><th>Next step</th><th></th></tr></thead><tbody>
     <?php foreach ($clients as $c):
         $h = $health[(int)$c['id']] ?? null;

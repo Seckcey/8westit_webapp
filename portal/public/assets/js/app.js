@@ -53,6 +53,76 @@
   // content column can keep clear of it (experience.css). No helper, no reserved room.
   if (document.getElementById('westy-root')) document.body.classList.add('has-westy-helper');
 
+  // Tables on a phone (app.css, "Tables on a phone"). Two jobs, both harmless on a wide screen, where
+  // the stylesheet ignores what they set:
+  //  1. a table marked data-phone="stack" gets its column names copied onto its cells, so each cell
+  //     can show its own label when the row is drawn as a card;
+  //  2. any other table that is cut off inside a sideways-scrolling box gets a visible hint.
+  var mpMain = document.querySelector('main');
+  if (mpMain) {
+    Array.prototype.forEach.call(mpMain.querySelectorAll('table[data-phone="stack"]'), function (table) {
+      var heads = [];
+      Array.prototype.forEach.call(table.querySelectorAll('thead tr:first-child > *'), function (th) {
+        var name = th.textContent.replace(/\s+/g, ' ').trim();
+        for (var i = 0; i < (th.colSpan || 1); i++) heads.push(name);
+      });
+      Array.prototype.forEach.call(table.tBodies, function (body) {
+        Array.prototype.forEach.call(body.rows, function (row) {
+          var col = 0;
+          Array.prototype.forEach.call(row.cells, function (cell) {
+            var span = cell.colSpan || 1;
+            var label = cell.getAttribute('data-label') || (col > 0 && span === 1 ? heads[col] : '') || '';
+            var text = cell.textContent.replace(/\s+/g, ' ').trim();
+            if (label && cell.tagName === 'TD') cell.setAttribute('data-label', label);
+            if (!text && !cell.firstElementChild) cell.setAttribute('data-blank', '');
+            else if (!label || text.length > 18 || cell.querySelector('form,input,select,textarea,button,.row-actions,.btn-sm,code')) cell.setAttribute('data-wide', '');
+            col += span;
+          });
+        });
+      });
+    });
+
+    var mpScrollBoxes = [];
+    var mpScrollBoxOf = function (table) {
+      for (var el = table; el && el !== mpMain; el = el.parentElement) {
+        var ox = window.getComputedStyle(el).overflowX;
+        if (ox === 'auto' || ox === 'scroll') return el;
+      }
+      return null;
+    };
+    var mpScrollState = function (box) {
+      var cut = box.scrollWidth - box.clientWidth > 4;
+      var hint = box.nextElementSibling;
+      if (!hint || !hint.classList.contains('mp-scroll-hint')) hint = null;
+      if (cut && !hint) {
+        hint = document.createElement('p');
+        hint.className = 'mp-scroll-hint';
+        hint.setAttribute('aria-hidden', 'true'); // a screen reader reads the whole table already
+        hint.textContent = 'Scroll sideways to see more \u2192';
+        box.insertAdjacentElement('afterend', hint);
+      }
+      if (hint) hint.hidden = !cut;
+      box.classList.toggle('mp-scrolls', cut);
+      box.classList.toggle('is-at-end', cut && box.scrollLeft + box.clientWidth >= box.scrollWidth - 4);
+    };
+    var mpScrollScan = function () {
+      Array.prototype.forEach.call(mpMain.querySelectorAll('table:not([data-phone="stack"])'), function (table) {
+        var box = mpScrollBoxOf(table);
+        if (!box || mpScrollBoxes.indexOf(box) >= 0) return;
+        mpScrollBoxes.push(box);
+        box.addEventListener('scroll', function () { mpScrollState(box); }, { passive: true });
+      });
+      mpScrollBoxes.forEach(mpScrollState);
+    };
+    mpScrollScan();
+    var mpScrollTimer = null;
+    var mpScrollLater = function () { clearTimeout(mpScrollTimer); mpScrollTimer = setTimeout(mpScrollScan, 120); };
+    window.addEventListener('resize', mpScrollLater);
+    window.addEventListener('load', mpScrollLater);
+    // a table inside a closed <details> has no width until it is opened
+    mpMain.addEventListener('toggle', mpScrollLater, true);
+  }
+
   // Rail groups (Technician tools, MSP Admin) stay open once a person opens them. The server opens a
   // group whenever the current page is inside it; this stores only what the person chose by clicking
   // the group's name, in this browser. The small script after the nav in render.php reads it back

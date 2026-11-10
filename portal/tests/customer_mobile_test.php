@@ -199,7 +199,7 @@ $techRow=static fn(string $label,string $compliance): array=>['id'=>$uuid(50),'l
 $techMany=['state'=>'connected','items'=>[$techRow('Fine Mac <ok>','compliant'),$techRow('Late Mac 1 <x>','attention')]];
 for($i=2;$i<=7;$i++)$techMany['items'][]=$techRow('Late Mac '.$i,'attention');
 ob_start();mp_mobile_tech_render($techClients,$techClients[0],$techMany);$html=(string)ob_get_clean();
-$callout=(string)strstr((string)strstr($html,'mp-panel is-warn'),'</p>',true);$table=(string)strstr($html,'<table class="grid"><thead><tr><th>Device');
+$callout=(string)strstr((string)strstr($html,'mp-panel is-warn'),'</p>',true);$table=(string)strstr($html,'<table class="grid" data-phone="stack"><thead><tr><th>Device');
 cm_check(str_contains($callout,'7 devices need attention')&&str_contains($callout,'Late Mac 1 &lt;x&gt;')&&!str_contains($callout,'<x>')
     &&str_contains($callout,'Late Mac 5</strong> and 2 more')&&!str_contains($callout,'Late Mac 6')&&str_contains($html,'<b>8</b> Macs</span>')
     &&strpos($table,'Late Mac 7')<strpos($table,'Fine Mac &lt;ok&gt;'),'devices that need attention are named (at most five) and listed first');

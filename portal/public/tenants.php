@@ -222,7 +222,7 @@ here are not billing, and closing never deletes anything.</p>
 <?php if ($flash): ?><div role="<?= $flash[0] === 'ok' ? 'status' : 'alert' ?>" class="alert<?= $flash[0] === 'ok' ? ' alert-ok' : '' ?>"><?= e($flash[1]) ?></div><?php endif; ?>
 
 <section class="card settings-section">
-  <div class="table-scroll" role="region" aria-label="MSP tenancy" tabindex="0"><table class="grid tenants-grid">
+  <div class="table-scroll" role="region" aria-label="MSP tenancy" tabindex="0"><table class="grid tenants-grid" data-phone="stack">
     <thead><tr><th>MSP</th><th>Status</th><th>In use</th><th>Alert email</th><th>Actions</th></tr></thead>
     <tbody>
     <?php foreach ($tenants as $t):

@@ -99,7 +99,7 @@ users_check(preg_match('/<details class="[^"]*users-backup"\s+data-users-backup>
 users_check(str_contains($r['html'], '<summary>Local Milepost sign-in (backup)</summary>'), 'Backup summary text');
 users_check(str_contains($r['html'], 'A username and password that still work if 8 West ID is unreachable.'), 'Backup helper line');
 users_check(str_contains($r['html'], 'name="action" value="add"') && str_contains($r['html'], 'name="password"'), 'Same add form fields');
-users_check(strpos($r['html'], 'data-users-backup') > strpos($r['html'], '<table class="grid">'), 'Backup form sits below the user table');
+users_check(strpos($r['html'], 'data-users-backup') > strpos($r['html'], '<table class="grid" data-phone="stack">'), 'Backup form sits below the user table');
 users_check(!str_contains($r['html'], 'data-users-no-local'), 'House admin does not get the no-local sentence');
 
 // The backup form reopens after a failed add, and only then.

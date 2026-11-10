@@ -141,7 +141,7 @@ test('Team and MSPs: boxes show whole values and a row of buttons shares one lin
   assert.match(rule(APP_CSS, '.users-actions'), /flex-wrap:nowrap/);
 
   const tenants = read('portal/public/tenants.php');
-  assert.match(tenants, /<table class="grid tenants-grid">/);
+  assert.match(tenants, /<table class="grid tenants-grid" data-phone="stack">/);
   assert.match(tenants, /<thead><tr><th>MSP<\/th><th>Status<\/th><th>In use<\/th><th>Alert email<\/th><th>Actions<\/th><\/tr><\/thead>/);
   assert.match(rule(APP_CSS, '.tenants-grid th,.tenants-grid code,.tenants-use'), /white-space:nowrap/);
   // every action the page had is still a POST form with its confirmation
@@ -156,4 +156,87 @@ test('UniFi: status is a word in a tag, and the caption is not drawn twice', () 
   const sheet = read('portal/public/assets/css/provider-views.css');
   assert.match(sheet, /\.unifi-stack \.unifi-actions :is\(a,button\):is\(\.btn-primary,\.btn-ghost\)\{min-height:36px\}/);
   assert.match(sheet, /\.unifi-account \.unifi-account-form :is\(input,select,button\)\{min-height:40px\}/);
+});
+
+// ── Tables on a phone ────────────────────────────────────────────────────────────────────────────
+// One shared behaviour, set in app.css and app.js: a table marked data-phone="stack" becomes one card per
+// row with each value under its column's name; every other table that is cut off scrolls sideways and
+// says so. Both live inside the phone breakpoint, so a wide screen is untouched.
+
+/** The body of the "Tables on a phone" @media block in app.css. */
+function phoneTableBlock() {
+  const start = APP_CSS.indexOf('/* ══ Tables on a phone');
+  assert.ok(start >= 0, 'app.css has the "Tables on a phone" section');
+  const media = APP_CSS.indexOf('@media(max-width:780px){', start);
+  assert.ok(media > start, 'the section has a phone breakpoint');
+  return { before: APP_CSS.slice(start, media), inside: APP_CSS.slice(media) };
+}
+
+test('a stacked table is a card per row, only on a phone', () => {
+  const { before, inside } = phoneTableBlock();
+  assert.doesNotMatch(before, /table\[data-phone="stack"\][^{]*\{/, 'no stacking rule applies outside the phone breakpoint');
+  assert.match(inside, /table\[data-phone="stack"\] thead\{position:absolute;width:1px;height:1px/, 'the header row stays for screen readers');
+  assert.match(inside, /table\[data-phone="stack"\] tbody tr\{display:grid/);
+  assert.match(inside, /table\[data-phone="stack"\] td\[data-label\]::before\{content:attr\(data-label\)/);
+  assert.match(inside, /table\[data-phone="stack"\] td\[data-blank\]\{display:none\}/);
+});
+
+test('app.js names each stacked cell after its column', () => {
+  assert.match(APPJS, /mpMain\.querySelectorAll\('table\[data-phone="stack"\]'\)/);
+  assert.match(APPJS, /cell\.setAttribute\('data-label', label\)/);
+  assert.match(APPJS, /cell\.getAttribute\('data-label'\) \|\| \(col > 0 && span === 1 \? heads\[col\] : ''\)/, 'a label written by the page wins; the first cell is the row title');
+});
+
+test('a table that is cut off says it scrolls sideways', () => {
+  const { before, inside } = phoneTableBlock();
+  assert.match(before, /\.mp-scroll-hint\{display:none\}/, 'the hint is never drawn on a wide screen');
+  assert.match(inside, /\.mp-scroll-hint\{display:block/);
+  assert.match(inside, /\.mp-scrolls:not\(\.is-at-end\)\{-webkit-mask-image:linear-gradient\(to right/);
+  assert.match(APPJS, /hint\.textContent = 'Scroll sideways to see more \\u2192'/);
+  assert.match(APPJS, /var cut = box\.scrollWidth - box\.clientWidth > 4;/, 'only where content really is cut off');
+  assert.match(APPJS, /mpMain\.querySelectorAll\('table:not\(\[data-phone="stack"\]\)'\)/, 'every other table is looked at');
+});
+
+test('the tables people act on from a phone are stacked', () => {
+  const stacked = {
+    'portal/public/clients.php': 1,
+    'portal/public/users.php': 1,
+    'portal/public/tenants.php': 1,
+    'portal/public/enroll-keys.php': 1,
+    'portal/public/deploy.php': 1,
+    'portal/public/audit_trail.php': 1,
+    'portal/public/customer_monitoring.php': 1,
+    'portal/lib/mobile_devices.php': 2,
+    'portal/lib/android_management_view.php': 2,
+  };
+  for (const [file, count] of Object.entries(stacked)) {
+    assert.strictEqual((read(file).match(/<table[^>]*\bdata-phone="stack"/g) || []).length, count, file);
+  }
+  // a stacked table cannot also be sortable: its header row is not on screen on a phone
+  for (const file of Object.keys(stacked)) assert.doesNotMatch(read(file), /<table[^>]*data-phone="stack"[^>]*data-sortable|<table[^>]*data-sortable[^>]*data-phone="stack"/, file);
+});
+
+test('Audit trail: full-height controls in one font, the product\'s words, every column on a phone', () => {
+  const page = read('portal/public/audit_trail.php');
+  assert.match(page, /<div class="seg" role="group" aria-label="Time range">/);
+  assert.match(page, /<a class="seg-btn<\?= \$d === \$f\['days'\] \? ' is-on' : '' \?>"/);
+  assert.match(page, /<button type="submit" class="btn-primary">Filter<\/button>/);
+  assert.match(page, /<a class="btn-ghost" href="audit_trail\.php\?days=<\?= \(int\)\$f\['days'\] \?>">Clear<\/a>/);
+  assert.match(page, /<a class="btn-ghost" href="audit_export\.php\?<\?= e\(\$qs\) \?>">Export CSV<\/a>/);
+  assert.doesNotMatch(page, /class="pill"/, 'a pill is a 24px status chip, not a control');
+  assert.match(page, /<label>Computer number <input type="number" name="agent_id"/);
+  assert.match(page, /<label>Person number <input type="number" name="user_id"/);
+  assert.doesNotMatch(page, /Device id|User id/);
+  // the filter still sends the same three fields
+  for (const field of ['name="days"', 'name="action"', 'name="user_id"', 'name="agent_id"']) assert.ok(page.includes(field), field);
+});
+
+test('the screens gallery shows the phone menu and the search panel', () => {
+  const gallery = read('portal/tests/screens_gallery.mjs');
+  assert.match(gallery, /\{ state: 'menu-open', open: 'menu', views: \['mobile-light'\] \}/);
+  assert.match(gallery, /\{ state: 'search-open', open: 'search' \}/);
+  assert.match(gallery, /await page\.click\('#nav-toggle'/);
+  assert.match(gallery, /await page\.click\('\[data-mp-palette-open\]'/);
+  assert.match(gallery, /search_has_focus: document\.activeElement === input/);
+  assert.match(gallery, /if \(job\.views && !job\.views\.includes\(view\.key\)\) continue;/);
 });

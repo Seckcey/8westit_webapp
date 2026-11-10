@@ -376,7 +376,7 @@ layout_header('Add a computer', $user, true, $newReady);
   <details class="card setup-existing" data-mp-tour="deploy-existing" <?= !$newReady && $keys ? 'open' : '' ?>>
     <summary>Your existing setup links <span class="muted small"><?= count($keys) ?></span></summary>
     <p class="muted small">Continue a setup without making another link. Disabling a link stops future installs; it does not remove computers already added.</p>
-    <div class="setup-table-scroll"><table class="grid">
+    <div class="setup-table-scroll"><table class="grid" data-phone="stack">
       <thead><tr><th>Client · Site</th><th>Link status</th><th>Enrollments</th><th>Next step</th><th>Manage link</th></tr></thead><tbody>
       <?php foreach ($keys as $k): $expired = !empty($k['expires_at']) && strtotime($k['expires_at'] . ' UTC') <= time(); $usable = $k['is_active'] && !$expired && $k['client_id'] !== null; ?>
         <tr><td><strong><?= e($k['client_name'] ?? 'No client assigned') ?></strong><?php if (!empty($k['site'])): ?><span class="muted small"><?= e($k['site']) ?></span><?php endif; ?></td>
