@@ -32,7 +32,7 @@ explicit admin/tech decision, a reviewable target list and individual receipts.
 
 ## Connect a new client
 
-1. In Milepost, open **Bitdefender → Clients & computers**. Search the client directory and use
+1. In Milepost, open **Protection → Clients & computers**. Search the client directory and use
    its setup/review filter. The counters distinguish connected clients from those needing setup.
 2. Select the exact client. If its suite customer identity is missing, finish the client's
    normal 8 West onboarding before mapping it; never invent a customer UUID or tenant.

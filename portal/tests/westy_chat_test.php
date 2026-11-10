@@ -46,7 +46,7 @@ t('A: schema is a closed object requiring reply:string + the nullable proposal',
 
 /* ── 2. Grounding: the prompt names REAL UI surfaces and carries the constitution. ───────────── */
 $p = westy_chat_system_prompt();
-foreach (['Automatic Fixes', 'Scheduled tasks', 'Advanced: schedule settings', 'Approvals',
+foreach (['Scripts and fixes', 'Scheduled tasks', 'Advanced: schedule settings', 'Approvals',
           'Home', 'Needs attention', 'Clients & computers', 'Reports', 'Settings',
           'Troubleshoot with Westy', 'MP-ALERT:', 'Safeharbor', 'Coastmark'] as $name) {
     t('B: prompt grounds the real surface "' . $name . '"', str_contains($p, $name));

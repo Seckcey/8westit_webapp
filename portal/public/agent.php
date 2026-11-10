@@ -1154,14 +1154,14 @@ $render_bitdefender = function () use ($bdContext, $csrf, $agent): void {
         echo '<section class="card" id="bitdefender-deploy"><h3>Bitdefender protection</h3>'
             . '<p>Deployment is not available for this computer right now. '
             . 'An administrator can review the connection and deployment requirements in '
-            . '<a href="bitdefender.php">Bitdefender</a>.</p></section>';
+            . '<a href="bitdefender.php">Protection</a>.</p></section>';
         return;
     }
     $deployment = $bdContext['deployment'];
 ?>
   <section class="card" id="bitdefender-deploy">
     <h3>Bitdefender protection</h3>
-    <p class="muted small"><a href="bitdefender.php">Open Bitdefender workspace</a></p>
+    <p class="muted small"><a href="bitdefender.php">Open Protection</a></p>
 
     <?php if (is_array($deployment)): ?>
       <p>
@@ -1225,7 +1225,7 @@ $render_bitdefender = function () use ($bdContext, $csrf, $agent): void {
     <?php elseif (!$bdContext['may_request']): ?>
       <p class="muted">An admin or technician must confirm a Bitdefender installation on this computer.</p>
     <?php elseif (($bdContext['customer'] ?? null) !== null): ?>
-      <p><a class="btn" href="<?= e('bitdefender.php?tab=computers&client_id=' . (int)$agent['client_id'] . '&agent_id=' . (int)$agent['id'] . '#client-installation') ?>">Review client installation in Bitdefender</a></p>
+      <p><a class="btn" href="<?= e('bitdefender.php?tab=computers&client_id=' . (int)$agent['client_id'] . '&agent_id=' . (int)$agent['id'] . '#client-installation') ?>">Review client installation in Protection</a></p>
     <?php else: ?>
       <form method="post" onsubmit="return confirm('Install Bitdefender on this computer?');">
         <input type="hidden" name="csrf" value="<?= e($csrf) ?>">

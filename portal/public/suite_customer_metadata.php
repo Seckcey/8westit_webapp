@@ -123,7 +123,28 @@ $pendingItems = $actor !== null ? ($_SESSION['mp_metadata_pending'][$customerId]
 $pendingItems = is_array($pendingItems) ? array_filter($pendingItems, static fn($item): bool =>
     is_array($item) && ($item['expected_subject'] ?? null) === ($actor['subject'] ?? null)) : [];
 if ($user === null) {
-    ?><!doctype html><html lang="en"><meta charset="utf-8"><title>Shared client details</title><main><h1>Shared client details</h1><p><?= e($error) ?></p><a href="/login.php">Sign in to Milepost</a></main></html><?php exit;
+    // Nobody is signed in to Milepost here, so there is no shell to draw: the same standalone page the
+    // sign-in and password-reset screens use. Same words, same status code as before.
+    ?><!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shared client details</title>
+<link rel="icon" href="/assets/img/favicon.ico" sizes="any">
+<script>(function(){try{var t=localStorage.getItem('mp-theme')||'system';document.documentElement.setAttribute('data-theme',t);}catch(e){document.documentElement.setAttribute('data-theme','system');}})();</script>
+<link rel="stylesheet" href="/assets/css/app.css?v=<?= e(MP_ASSET_VER) ?>">
+</head>
+<body class="login-body">
+<header class="login-hero">
+  <div class="login-brand"><h1>Shared client details</h1></div>
+</header>
+<main class="login-card">
+  <p><?= e($error) ?></p>
+  <a class="btn-primary btn-lg login-sso" href="/login.php">Sign in to Milepost</a>
+</main>
+</body>
+</html><?php exit;
 }
 tenant_bind($actor['tenant_id']);
 $sharedChrome = false; $renderClaims = null;

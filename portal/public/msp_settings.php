@@ -24,7 +24,7 @@ try {
 layout_header('MSP Admin', $user);
 ?>
 <div class="page-head"><h1>MSP Admin</h1></div>
-<p class="page-sub">Configuration for your current MSP. Normal support tools remain in Technician Workspace.</p>
+<p class="page-sub">Configuration for your current MSP. Everyday support tools are under Technician tools.</p>
 <p class="settings-actions"><a class="btn-ghost" href="account.php">My Milepost preferences</a></p>
 <?php if ($saved): ?><p class="alert alert-ok" role="status">Operational alert recipients saved. No test email was sent.</p><?php endif; ?>
 <?php if ($error !== ''): ?><div class="alert" role="alert"><p><?= e($error) ?></p><a class="btn-ghost" href="msp_settings.php">Reload current settings</a></div><?php endif; ?>
@@ -43,7 +43,7 @@ layout_header('MSP Admin', $user);
 </section>
 <section class="card settings-section"><h2>Team and company</h2><p>Manage staff access, company appearance and client details. Suite identities belong to 8 West ID; invoice branding and billing details belong to Coastmark.</p>
 <nav class="settings-links" aria-label="Team and company">
-  <a class="btn-ghost" href="users.php">Milepost staff access</a>
+  <a class="btn-ghost" href="users.php">Team</a>
   <a class="btn-ghost" href="https://id.8westit.com/users.php">Suite team <span class="settings-link-hint">In 8 West ID</span></a>
   <a class="btn-ghost" href="branding.php">Suite company branding</a>
   <a class="btn-ghost" href="clients.php">Clients and shared operational details</a>
@@ -53,8 +53,8 @@ layout_header('MSP Admin', $user);
   <a class="btn-ghost" href="alerts.php">Monitoring rules and maintenance</a>
   <a class="btn-ghost" href="policies.php">Policies</a>
   <a class="btn-ghost" href="patches.php">Updates</a>
-  <a class="btn-ghost" href="automation.php">Automation</a>
-  <a class="btn-ghost" href="westy_settings.php">Westy capabilities</a>
+  <a class="btn-ghost" href="automation.php">Scripts and fixes</a>
+  <a class="btn-ghost" href="westy_settings.php">Westy settings</a>
   <a class="btn-ghost" href="https://id.8westit.com/ai-settings.php">AI connection <span class="settings-link-hint">In 8 West ID</span></a>
   <a class="btn-ghost" href="network_integrations.php">Network integrations</a>
 </nav></section>

@@ -140,6 +140,8 @@ jobs:
           php portal/tests/alert_workflow_test.php
           php portal/tests/suite_apps_test.php
           php portal/tests/suite_chrome_test.php
+          php portal/tests/navigation_shell_test.php
+          php portal/tests/palette_data_test.php
           php portal/tests/vuln_test.php
           php portal/tests/isolation_test.php
           php portal/tests/compliance_pack_test.php
