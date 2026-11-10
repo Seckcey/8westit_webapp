@@ -48,6 +48,8 @@
 /* .upd-fit is the card's own width, measured by the browser: the table and the cards below switch on it
    (a container query), so the choice follows the room there really is, whatever the window, the
    navigation rail or the reader's role. */
+/* A browser without container queries never applies the cards rule: it keeps the table and scrolls it
+   sideways inside .upd-table-wrap below. */
 .upd-fit{container-type:inline-size;container-name:updclients;min-width:0}
 .upd-table-wrap{position:relative;overflow-x:auto;border-radius:var(--r-lg)}
 .upd-table{display:table;width:100%;max-width:none;overflow:hidden}

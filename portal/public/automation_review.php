@@ -44,15 +44,15 @@ $gateTag = static function (array $g): array {
     return $g['on'] ? ['On · not yet signed off', 'tag-st-acked'] : ['Off · nothing on it can run', ''];
 };
 $containMeta = [
-    'individually_off'             => ['Turned off', ''],
-    'contained_by_master_switch'   => ['Cannot run · master switch is off', 'tag-st-acked'],
-    'execution_capable_unverified' => ['On · runs only once approved', 'tag-st-acked'],
+    'individually_off'             => ['No · turned off', ''],
+    'contained_by_master_switch'   => ['No · master switch is off', 'tag-st-acked'],
+    'execution_capable_unverified' => ['Only once approved', 'tag-st-acked'],
 ];
 $t = $snap['totals'];
 
 layout_header('Automation safety review', $user);
 ?>
-<link rel="stylesheet" href="assets/css/review-tables.css?v=<?= e(MP_ASSET_VER) ?>-review5">
+<link rel="stylesheet" href="assets/css/review-tables.css?v=<?= e(MP_ASSET_VER) ?>-review6">
 <div class="page-head"><h2>Automation safety review</h2><a class="btn-sm btn-ghost" href="automation.php">Back to Scripts and fixes</a></div>
 
 <section class="mp-panel is-warn" aria-label="Read-only review notice">
@@ -125,7 +125,7 @@ layout_header('Automation safety review', $user);
   <?php else: ?>
     <div class="review-table-wrap" tabindex="0" role="region" aria-label="Scheduled tasks review matrix">
     <table class="grid mini review-table">
-      <thead><tr><th class="review-col-name">Name</th><th class="review-col-text">Script</th><th class="review-col-text">Applies&nbsp;to</th><th>Cadence</th><th>Last&nbsp;run</th><th>Its own switch</th><th>Can it run?</th></tr></thead>
+      <thead><tr><th class="review-col-name">Name</th><th class="review-col-text">Script</th><th class="review-col-text">Applies&nbsp;to</th><th>Cadence</th><th>Last&nbsp;run</th><th>Switch</th><th>Can it run?</th></tr></thead>
       <tbody>
       <?php foreach ($snap['schedules'] as $sc):
         [$cLabel, $cClass] = $containMeta[$sc['containment']] ?? ['Unknown', '']; ?>
@@ -146,7 +146,7 @@ layout_header('Automation safety review', $user);
       </tbody>
     </table>
     </div>
-    <p class="muted small"><?= e('A task that is off shows “Turned off”. One that is on while the Scheduled tasks master switch is off shows “Cannot run · master switch is off”. One that is on while the master switch is on shows “On · runs only once approved”: the task and the script it runs must both be approved for their current versions.') ?></p>
+    <p class="muted small"><?= e('“Switch” is the task’s own on/off setting. “Can it run?” answers for each task. “No · turned off”: the task itself is off. “No · master switch is off”: the task is on, but the Scheduled tasks master switch is off. “Only once approved”: the task and the master switch are on, and it runs only when the task and the script it runs are both approved for their current versions.') ?></p>
   <?php endif; ?>
 </section>
 
@@ -157,7 +157,7 @@ layout_header('Automation safety review', $user);
   <?php else: ?>
     <div class="review-table-wrap" tabindex="0" role="region" aria-label="Alert-triggered fixes review matrix">
     <table class="grid mini review-table">
-      <thead><tr><th class="review-col-name">Name</th><th class="review-col-text">When</th><th>Severity</th><th class="review-col-text">Script</th><th class="review-col-text">Applies&nbsp;to</th><th>Cooldown</th><th>Max/day</th><th>Its own switch</th><th>Can it run?</th></tr></thead>
+      <thead><tr><th class="review-col-name">Name</th><th class="review-col-text">When</th><th>Severity</th><th class="review-col-text">Script</th><th class="review-col-text">Applies&nbsp;to</th><th>Cooldown</th><th>Max/day</th><th>Switch</th><th>Can it run?</th></tr></thead>
       <tbody>
       <?php foreach ($snap['automations'] as $au):
         [$cLabel, $cClass] = $containMeta[$au['containment']] ?? ['Unknown', '']; ?>

@@ -167,7 +167,7 @@ function automation_review_snapshot(array $config, array $scripts, array $schedu
         $scopeType = (string)($sc['scope_type'] ?? 'global');
 
         $findings = [];
-        if ($scopeType === 'global') $findings[] = 'Global scope — applies to all devices; requires explicit review.';
+        if ($scopeType === 'global') $findings[] = 'Global scope — applies to all computers; requires explicit review.';
         if ($scriptMissing)          $findings[] = 'Missing referenced script; requires explicit review.';
         if (!$recValid)              $findings[] = 'Unrecognized recurrence data; requires explicit review.';
 
@@ -208,7 +208,7 @@ function automation_review_snapshot(array $config, array $scripts, array $schedu
         $scopeType = (string)($au['scope_type'] ?? 'global');
 
         $findings = [];
-        if ($scopeType === 'global') $findings[] = 'Global scope — applies to all devices; requires explicit review.';
+        if ($scopeType === 'global') $findings[] = 'Global scope — applies to all computers; requires explicit review.';
         if ($rule === '')            $findings[] = 'Blank alert-name condition — matches any alert name; requires explicit review.';
         if ($sevAny)                 $findings[] = 'Any severity — matches every severity; requires explicit review.';
         if (!$sevKnown)              $findings[] = 'Unrecognized severity condition; requires explicit review.';

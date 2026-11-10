@@ -146,13 +146,13 @@ $pages = [
     // The internal phase name is gone from what people read (owner's decision, 2026-11-09): the pages say
     // whether automatic fixes are switched on and what has to happen before they are.
     ['public/automation_review.php',
-        ["e('Review only — this page approves nothing and turns nothing on')", '<b>Review status</b>', "['On · not yet signed off', 'tag-st-acked']", "['On · runs only once approved', 'tag-st-acked']",
+        ["e('Review only — this page approves nothing and turns nothing on')", '<b>Review status</b>', "['On · not yet signed off', 'tag-st-acked']", "=> ['Only once approved', 'tag-st-acked']",
          'The master switches below show whether scheduled tasks and alert-triggered fixes are switched on.',
          'the item and the script it runs must both be approved for their current versions on the Automation Approvals page',
-         'One that is on while the master switch is on shows “On · runs only once approved”: the task and the script it runs must both be approved for their current versions.',
-         "['Off · nothing on it can run', '']", "=> ['Turned off', '']", "=> ['Cannot run · master switch is off', 'tag-st-acked']",
+         '“Only once approved”: the task and the master switch are on, and it runs only when the task and the script it runs are both approved for their current versions.',
+         "['Off · nothing on it can run', '']", "=> ['No · turned off', '']", "=> ['No · master switch is off', 'tag-st-acked']",
          'A switch that is Off stops everything that depends on it: nothing on it can run, and nothing on it can be turned on.',
-         '<th>Its own switch</th><th>Can it run?</th>', '<th>Alert-triggered&nbsp;fix</th><th>Computer</th>', "e('No alert-triggered fixes.')"],
+         '<th>Switch</th><th>Can it run?</th>', '“Switch” is the task’s own on/off setting.', '<th>Alert-triggered&nbsp;fix</th><th>Computer</th>', "e('No alert-triggered fixes.')"],
         ['Phase 4A: Review required', 'Phase 4A status', 'Phase 4A-unverified', 'It does not complete Phase 4A', 'Server setting <code>', 'Can run ·', 'its current version must be approved',
          'Individually Off', 'Contained by master switch', 'Off · contained', 'it cannot dispatch', 'prevents that execution path', '<th>Device</th>', 'event automatic fixes', 'utomatic fix']],
     ['public/automation_closeout.php',
@@ -173,8 +173,8 @@ $pages = [
     ['public/policy_preview.php', ["array_map(static fn (\$c): string => pv_scope_label((string)\$c, null, \$names), \$src['contributors'])"], ["e(implode(', ', \$src['contributors']))"]],
     ['lib/automation_review.php', ["'On, not yet signed off'", "'Off — nothing that depends on it can run'",
          'What depends on it still runs only after approval on the Automation Approvals page, and a scheduled task or alert-triggered fix must also be turned on itself.',
-         'The master switch is off: nothing that depends on it can run, and an item that depends on it cannot be turned on.', "return 'All computers';"],
-        ["Phase 4A-unverified'", 'not a Phase 4A production approval', 'so this path can run', 'this execution path', "return 'All devices';"]],
+         'The master switch is off: nothing that depends on it can run, and an item that depends on it cannot be turned on.', "return 'All computers';", 'Global scope — applies to all computers; requires explicit review.'],
+        ["Phase 4A-unverified'", 'not a Phase 4A production approval', 'so this path can run', 'this execution path', "return 'All devices';", 'applies to all devices']],
     ['lib/automation.php', ['built in but not yet approved for production use', 'Still not signed off for production.',
          "'label'     => 'Scheduled tasks',", "'label'     => 'Alert-triggered fixes',", "'label'     => 'Script assistant',",
          'so a scheduled task can run once it is turned on and both it and its script have approval for their current versions.',
@@ -392,6 +392,10 @@ words_check(str_contains($updatesSheet, '.upd-table thead th{border-bottom:0;whi
 words_check(preg_match('/\.upd-avg\{[^}]*white-space:nowrap/', $updatesSheet) === 0, 'Updates: the average line may wrap');
 // The switch between the table and the cards follows the card's own width (a container query), in the
 // card's own font, never the window's width: the same card is narrower with the navigation rail showing.
+// A browser without container queries (before 2023) never applies the cards rule: it keeps the table at
+// every width and scrolls it sideways inside its own frame (.upd-table-wrap is overflow-x:auto). That is
+// accepted; the page never scrolls sideways, and the check below keeps the frame's scrolling in place.
+words_check(str_contains($updatesSheet, '.upd-table-wrap{position:relative;overflow-x:auto;'), 'Updates: without container queries the table still scrolls inside its own frame');
 words_check(str_contains($updatesSheet, '.upd-fit{container-type:inline-size;container-name:updclients;min-width:0}'), 'Updates: the card measures its own width');
 words_check(preg_match('/@container updclients \(max-width:calc\(300px \+ 84ch\)\)\{\s*\.upd-table-wrap\{overflow:visible\}/', $updatesSheet) === 1,
     'Updates: clients become cards when the card is narrower than the table needs, with room to spare');
@@ -407,10 +411,10 @@ words_check(str_contains($src('public/policies.php'), "<label>Move to group\n   
     'Policies: the group picker says what it does, so a stacked row is not labelled "Group" twice');
 words_check(substr_count($src('public/automation_review.php'), '<td class="review-col-state"><span class="tag <?= e($cClass) ?>"><?= e($cLabel) ?></span></td>') === 2,
     'Automation safety review: both "can it run" cells may wrap their tag');
-foreach (['patches.php' => 'updates.css?v=<?= e(MP_ASSET_VER) ?>-updates9', 'software.php' => 'fleet-screens.css?v=<?= e(MP_ASSET_VER) ?>-fleet3',
+foreach (['patches.php' => 'updates.css?v=<?= e(MP_ASSET_VER) ?>-updates10', 'software.php' => 'fleet-screens.css?v=<?= e(MP_ASSET_VER) ?>-fleet3',
           'security.php' => 'fleet-screens.css?v=<?= e(MP_ASSET_VER) ?>-fleet3', 'policies.php' => 'fleet-screens.css?v=<?= e(MP_ASSET_VER) ?>-fleet3',
-          'automation_review.php' => 'review-tables.css?v=<?= e(MP_ASSET_VER) ?>-review5', 'automation_closeout.php' => 'review-tables.css?v=<?= e(MP_ASSET_VER) ?>-review5',
-          'script_audit.php' => 'review-tables.css?v=<?= e(MP_ASSET_VER) ?>-review5'] as $file => $link) {
+          'automation_review.php' => 'review-tables.css?v=<?= e(MP_ASSET_VER) ?>-review6', 'automation_closeout.php' => 'review-tables.css?v=<?= e(MP_ASSET_VER) ?>-review6',
+          'script_audit.php' => 'review-tables.css?v=<?= e(MP_ASSET_VER) ?>-review6'] as $file => $link) {
     words_check(str_contains($src('public/' . $file), $link), "$file fetches the changed stylesheet under a new version");
 }
 
