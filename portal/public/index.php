@@ -136,7 +136,8 @@ layout_header('Home', $user);
       <div class="home-no-work home-first-run">
         <span class="home-empty-icon" aria-hidden="true"><?= mp_nav_icon('deploy') ?></span>
         <h3>Let’s connect your first computer.</h3>
-        <?php $hasClient = $home['clients'] !== []; $inviteUrl = suite_issuer_base_url() . '/users.php';
+        <?php ['known' => $clientsKnown, 'has_client' => $hasClient] = mp_home_first_step_clients($home);
+              $inviteUrl = suite_issuer_base_url() . '/users.php';
               require __DIR__ . '/../resources/views/home_first_steps.php'; ?>
       </div>
       <?php else: ?>

@@ -3,21 +3,25 @@
  * Home's first-run steps for a workspace with no computer yet: add a client, connect its first
  * computer, invite the team. Presentation only; the caller decides when to show it.
  *
- * Inputs: bool $canAddClient (administrator), bool $hasClient (the workspace has at least one client),
- * string $inviteUrl (8 West ID's people page). Uses e() from render.php.
+ * Inputs: bool $canAddClient (administrator); bool $clientsKnown (the client list loaded);
+ * bool $hasClient (at least one client can take a computer, so step 1 is done; only meaningful when
+ * $clientsKnown); string $inviteUrl (8 West ID's people page). Uses e() from render.php.
  */
 declare(strict_types=1);
-$firstDone = $hasClient;
+$clientsKnown = $clientsKnown ?? true;
+$firstDone = $clientsKnown && $hasClient;
+$firstNow = $clientsKnown && !$hasClient;
 ?>
 <ol class="home-route" aria-label="First steps" data-home-first-steps>
-  <li class="<?= $firstDone ? 'is-done' : 'is-now' ?>">
+  <li class="<?= $firstDone ? 'is-done' : ($firstNow ? 'is-now' : '') ?>">
     <span class="home-route-mark" aria-hidden="true"><?= $firstDone ? '✓' : '1' ?></span>
     <div class="home-route-copy">
       <b><?php if ($firstDone): ?><span class="sr-only">Done: </span><?php endif; ?>Add a client</b>
       <p>A client is a business you support.</p>
-      <?php if (!$firstDone && !$canAddClient): ?><p class="home-route-note">Ask an administrator to add the client first.</p><?php endif; ?>
+      <?php if (!$clientsKnown): ?><p class="home-route-note">The client list could not load. Refresh to try again.</p>
+      <?php elseif (!$firstDone && !$canAddClient): ?><p class="home-route-note">Ask an administrator to add the client first.</p><?php endif; ?>
     </div>
-    <?php if (!$firstDone && $canAddClient): ?><a class="btn-primary btn-sm" href="clients.php?add=1">Add client</a><?php endif; ?>
+    <?php if ($firstNow && $canAddClient): ?><a class="btn-primary btn-sm" href="clients.php?add=1">Add client</a><?php endif; ?>
   </li>
   <li class="<?= $firstDone ? 'is-now' : '' ?>">
     <span class="home-route-mark" aria-hidden="true">2</span>
