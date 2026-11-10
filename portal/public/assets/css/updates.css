@@ -50,14 +50,18 @@
 /* The table must fit its card from a 1280px window up, in any font. Nothing here may set a floor wider
    than its content needs: a 200px minimum on the name cell once made the whole table 87px wider than
    its card. A heading of two words may wrap, the name cell keeps whole words, and the cells are 10px
-   apart, so the table needs about 830px where the card has 970px. */
-.upd-table thead th{border-bottom:0;white-space:normal;padding-left:10px;padding-right:10px}
-.upd-table tbody tr>*{padding:12px 10px;border-bottom:0;border-top:1px solid var(--line)}
+   apart, so the table needs about 800px on a narrow font where the card has 970px. The room to spare
+   is for wider fonts: the product uses the reader's own system font, and on the test runner's font
+   the same table is about a tenth wider. */
+.upd-table thead th{border-bottom:0;white-space:normal;padding-left:8px;padding-right:8px}
+.upd-table tbody tr>*{padding:12px 8px;border-bottom:0;border-top:1px solid var(--line)}
+/* in table mode the first and last columns keep the card's own inset (client cards set their own) */
+@media(min-width:1251px){.upd-table tr>*:first-child{padding-left:14px}.upd-table tr>*:last-child{padding-right:14px}}
 /* the name column takes the spare width: a client name stays on one line where it can */
-.upd-table tbody th{font-weight:600;text-align:left;overflow-wrap:break-word;min-width:150px}
+.upd-table tbody th{font-weight:600;text-align:left;overflow-wrap:break-word;min-width:140px}
 .upd-table .upd-num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 .upd-table .upd-zero{color:var(--ink-3)}
-.upd-uptodate{display:flex;align-items:center;gap:10px;min-width:160px}
+.upd-uptodate{display:flex;align-items:center;gap:10px;min-width:136px}
 .upd-uptodate .upd-meter{flex:1 1 70px;max-width:110px}
 .upd-uptodate span{white-space:nowrap;font-variant-numeric:tabular-nums}
 .upd-avg{margin-top:2px;font-size:12.5px;line-height:1.4;color:var(--ink-3);font-variant-numeric:tabular-nums}

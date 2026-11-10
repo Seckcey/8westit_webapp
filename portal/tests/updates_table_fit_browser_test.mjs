@@ -14,6 +14,7 @@
  * No server, no database, no network. Every name here is made up.
  *
  * Run: NODE_PATH=<dir>/node_modules node portal/tests/updates_table_fit_browser_test.mjs
+ * MP_UPDATES_FIT_SPACING=.12em widens the letters further, to see how much room the table has left.
  */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -28,6 +29,8 @@ const { chromium } = require('playwright');
 const portal = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const root = await mkdtemp(path.join(os.tmpdir(), 'mp-updates-fit-browser-'));
 const php = process.env.MP_PHP_BINARY || 'php';
+/** How much wider the second pass makes every letter. A larger value shows how much room is left. */
+const spacing = /^\.\d{1,2}em$/.test(process.env.MP_UPDATES_FIT_SPACING || '') ? process.env.MP_UPDATES_FIT_SPACING : '.06em';
 let browser;
 let checks = 0;
 
@@ -88,7 +91,7 @@ function documentFor(html, column, wider) {
 <link rel="stylesheet" href="assets/css/experience.css">
 <style>html,body{margin:0}main.container{width:auto;max-width:none;margin:0;padding:0}
 #upd-table-wrap{box-sizing:border-box;width:${column}px;max-width:none}
-${wider ? '.upd-table,.upd-table *{letter-spacing:.06em}' : ''}</style>
+${wider ? '.upd-table,.upd-table *{letter-spacing:' + spacing + '}' : ''}</style>
 </head><body class="experience-shell"><main class="container">${html}</main></body></html>`;
 }
 
