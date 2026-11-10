@@ -118,6 +118,7 @@ jobs:
           php portal/tests/script_community_management_session_test.php
           php portal/tests/script_community_review_token_test.php
           php portal/tests/script_risk_declaration_test.php
+          php portal/tests/review_tables_page_test.php
           php portal/tests/jobs_lib_test.php
           php portal/tests/self_healing_test.php
           php portal/tests/self_healing_integration_test.php

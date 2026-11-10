@@ -115,6 +115,11 @@ jobs:
           NODE_PATH="$playwright_root/node_modules" \
             PLAYWRIGHT_BROWSERS_PATH="$browsers_root" \
             node portal/tests/screens_gallery.mjs --out "${RUNNER_TEMP:?}/screens-gallery"
+      # Screens whose wide tables were fixed to stay inside their card: fail this (not required) job
+      # when one of them is wider than its window again. The list is in the script.
+      - name: Check the screens that must not scroll sideways
+        shell: bash
+        run: node portal/tests/screens_gallery_overflow_check.mjs "${RUNNER_TEMP:?}/screens-gallery/manifest.json"
       - name: Write the gallery findings to the job summary
         if: always()
         shell: bash
