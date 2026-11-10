@@ -96,32 +96,32 @@ layout_header('Team', $user);
   <p>Invite someone there and choose which apps they can open. They appear on this list after they sign in to Milepost.</p></div></div>
 
 <section class="card">
-  <table class="grid">
-    <thead><tr><th>Username</th><th>Name</th><?php if ($hasEmail): ?><th>Sign-in email</th><?php endif; ?><th>Role</th><th>Status</th><th>Last login</th><th>Actions</th></tr></thead>
+  <table class="grid" data-phone="stack">
+    <thead><tr><th>Person</th><?php if ($hasEmail): ?><th>Sign-in email</th><?php endif; ?><th>Role</th><th>Status</th><th>Actions</th></tr></thead>
     <tbody>
     <?php foreach ($users as $u): $self = (int)$u['id'] === (int)$user['id']; $isAdminRole = $u['role'] === 'admin'; ?>
       <tr>
-        <td><?= e($u['username']) ?><?= $self ? ' <span class="tag">you</span>' : '' ?></td>
-        <td><?= e($u['full_name'] ?: '—') ?></td>
+        <td class="users-person"><strong><?= e($u['full_name'] ?: $u['username']) ?></strong><?= $self ? ' <span class="tag">you</span>' : '' ?>
+          <?php if ((string)$u['full_name'] !== ''): ?><div class="small muted users-quiet"><?= e($u['username']) ?></div><?php endif; ?></td>
         <?php if ($hasEmail): ?>
         <td>
           <form method="post" class="inline-form" autocomplete="off" data-email-form>
             <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
             <input type="hidden" name="action" value="set_email">
             <input type="hidden" name="id" value="<?= (int)$u['id'] ?>">
-            <label style="min-width:180px">Sign-in email<input type="email" name="email" value="<?= e((string)($u['email'] ?? '')) ?>" data-saved="<?= e((string)($u['email'] ?? '')) ?>" placeholder="none — cannot sign in with a password"></label>
+            <label class="users-email"><span class="mp-visually-hidden">Sign-in email</span><input type="email" name="email" value="<?= e((string)($u['email'] ?? '')) ?>" data-saved="<?= e((string)($u['email'] ?? '')) ?>" placeholder="none — cannot sign in with a password"></label>
             <button class="btn-sm btn-ghost">Save</button>
           </form>
         </td>
         <?php endif; ?>
         <td>
           <?= $isAdminRole ? 'Administrator' : 'Technician' ?>
-          <div class="small muted"><?= $isAdminRole ? 'Can manage users, keys, and settings' : 'Can view devices and run approved actions' ?></div>
+          <div class="small muted users-quiet"><?= $isAdminRole ? 'Can manage users, keys, and settings' : 'Can view devices and run approved actions' ?></div>
         </td>
-        <td><?= $u['is_active'] ? '<span class="tag tag-done">Active</span>' : '<span class="tag">Disabled</span>' ?></td>
-        <td class="muted"><?= e($u['last_login_at'] ? time_ago($u['last_login_at']) : 'never') ?></td>
+        <td><?= $u['is_active'] ? '<span class="tag tag-done">Active</span>' : '<span class="tag">Disabled</span>' ?>
+          <div class="small muted users-quiet"><?= e($u['last_login_at'] ? 'Last sign-in ' . time_ago($u['last_login_at']) : 'Never signed in') ?></div></td>
         <td>
-          <div class="row-actions">
+          <div class="row-actions users-actions">
             <?php if (!$self): ?>
               <form method="post">
                 <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
@@ -144,7 +144,7 @@ layout_header('Team', $user);
         </td>
       </tr>
       <tr class="reset-row" id="reset-row-<?= (int)$u['id'] ?>" hidden>
-        <td colspan="<?= $hasEmail ? 7 : 6 ?>">
+        <td colspan="<?= $hasEmail ? 5 : 4 ?>">
           <form method="post" class="inline-form" autocomplete="off">
             <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
             <input type="hidden" name="action" value="reset">

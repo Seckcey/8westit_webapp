@@ -12,6 +12,11 @@
 .experience-shell h3 {font-size:16px;font-weight:700}
 .experience-shell .page-head h2 {font-size:26px;margin:0}
 .experience-shell .page-sub {font-size:14px;line-height:1.5;margin:-8px 0 22px;max-width:78ch;color:var(--slate)}
+/* The negative top margin above tucks a summary under a page head that precedes it. A summary written
+   INSIDE the head has the title directly above it, so there it gets a small positive gap instead, and
+   the title keeps no bottom margin of its own. No page can make the two collide. */
+.experience-shell .page-head h1,.experience-shell .page-head h2 {margin:0}
+.experience-shell .page-head .page-sub,.experience-shell .page-head :is(h1,h2)+p {margin:4px 0 0}
 .experience-shell .panel {background:var(--surface);border:1px solid var(--line);border-radius:var(--r-lg);box-shadow:var(--shadow-sm);padding:20px 22px}
 .experience-shell .panel .panel,.experience-shell .card .card {box-shadow:none}
 .experience-shell .muted {color:var(--slate)}
@@ -113,6 +118,18 @@
 }
 @media(min-width:781px) and (max-width:1150px) {
   .experience-shell main.container {padding:24px 24px}
+}
+/* The floating Westy helper is 56px wide, 20px from the right edge. When it is on the page (app.js
+   marks the body), the content column keeps 92px clear on that side, less whatever empty margin the
+   centred column already has on a wide screen, so the helper never covers a control. */
+@media(min-width:781px) {
+  body.has-westy-helper.experience-shell main.container {padding-right:max(32px, calc(92px - max(0px, (100vw - var(--mp-sidebar-w,248px) - 1180px) / 2)))}
+}
+/* A phone has no 92px to give away at the side. There the guarantee is at the bottom: the page ends with
+   96px under its last control (the helper is 56px tall, 20px from the bottom edge), so whatever the
+   helper is floating over can always be scrolled out from under it, down to the very last button. */
+@media(max-width:780px) {
+  body.has-westy-helper.experience-shell main.container {padding-bottom:96px}
 }
 @media(max-width:780px) {
   /* phone: the logo row and the top bar together stay near 120px, so the page starts high */

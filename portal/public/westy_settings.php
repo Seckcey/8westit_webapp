@@ -28,9 +28,9 @@ if(($_SERVER['REQUEST_METHOD']??'')==='POST'){
 }
 $intake=$policy===null?null:westy_intake_state(db());
 $assistantApproval=function_exists('ai_assistant_approval_state')?ai_assistant_approval_state():null;
-layout_header('MSP Admin · Westy capabilities',$user);
+layout_header('Westy settings',$user);
 ?>
-<div class="page-head"><div><h1>MSP Admin · Westy capabilities</h1><p class="muted">Set what Westy may do for this workspace.</p></div><a class="btn-ghost" href="work_queue.php">View work queue</a></div>
+<div class="page-head"><div><h1>Westy settings</h1><p class="muted">Set what Westy may do for this workspace.</p></div><a class="btn-ghost" href="work_queue.php">View work queue</a></div>
 <?php if($saved):?><p class="alert alert-ok" role="status">Westy settings saved. New work and command delivery use these restrictions.</p><?php endif;?>
 <?php if($resumed):?><p class="alert alert-ok" role="status">Automatic alert investigation resumed. New eligible alerts can enter the queue.</p><?php endif;?>
 <?php if($error!==null):?><div class="alert" role="alert"><p><?= e($error) ?></p><a class="btn-ghost" href="westy_settings.php">Reload current settings</a></div><?php endif;?>

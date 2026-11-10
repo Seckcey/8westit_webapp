@@ -80,7 +80,7 @@ layout_header('My Milepost preferences', $user);
     <label>New password<input type="password" name="new" required aria-describedby="new-password-hint"></label>
     <p class="muted small" id="new-password-hint">At least 10 characters.</p>
     <label>Confirm new password<input type="password" name="confirm" required></label>
-    <div class="settings-actions"><button class="btn-primary" type="submit">Update password</button><button class="btn-ghost" type="reset">Cancel changes</button></div>
+    <div class="settings-actions"><button class="btn-ghost" type="submit">Update password</button><button class="btn-ghost" type="reset">Cancel changes</button></div>
   </form>
 </section>
 <?php endif; ?>
@@ -122,7 +122,7 @@ $westyLevels = [
   <p>Your sign-in is managed by 8 West ID. For a Microsoft or other federated account, reset its password with that identity provider. Manage supported passkeys, MFA and recovery in 8 West ID.</p>
   <?php endif; ?>
   <p class="muted small">Theme, density, contrast, motion, regional formats, notifications, avatar, default app, and Westy detail are managed once in 8 West ID.</p>
-  <a class="btn-primary" href="https://id.8westit.com/settings.php">Open My settings in 8 West ID</a>
+  <a class="btn-ghost" href="https://id.8westit.com/settings.php">Open My settings in 8 West ID</a>
 </section>
 </div>
 <?php layout_footer();

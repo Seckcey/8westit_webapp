@@ -82,7 +82,8 @@ function render_unifi_page(array $client, array $rows, array $sites, array $matc
           <div class="unifi-table unifi-device-table"><table><caption class="sr-only">Network devices</caption><thead><tr><th scope="col">Device</th><th scope="col">Status</th><th scope="col">Address</th><th scope="col">Firmware</th><th scope="col">Saved history</th></tr></thead><tbody>
           <?php foreach ($devices as $device): $snmpId = $matches[$id][$device['mac']] ?? null; ?>
             <tr><td><?= e($device['name'] ?: $device['model']) ?><br><span class="unifi-meta"><?= e($device['model']) ?></span></td>
-              <td data-label="Reported status"><?= e(str_replace('_', ' ', $device['state'])) ?></td><td data-label="Address"><?= e($device['ip'] ?: 'Unavailable') ?><br><span class="unifi-meta"><?= e($device['mac']) ?></span></td>
+              <?php $deviceState = strtolower(str_replace('_', ' ', (string)$device['state'])); ?>
+              <td data-label="Reported status"><span class="tag <?= $deviceState === 'online' ? 'tag-done' : ($deviceState === 'offline' ? 'tag-error' : '') ?>"><?= e(ucfirst($deviceState)) ?></span></td><td data-label="Address"><?= e($device['ip'] ?: 'Unavailable') ?><br><span class="unifi-meta"><?= e($device['mac']) ?></span></td>
               <td data-label="Firmware"><?= e($device['firmware'] ?: 'Unavailable') ?><?= $device['update_available'] ? '<br><span class="unifi-meta">Update available</span>' : '' ?></td>
               <td data-label="Saved history"><?php if ($snmpId): ?><a href="network_integrations.php?id=<?= $clientId ?>#network-device-<?= (int)$snmpId ?>">SNMP record</a><?php else: ?>No linked SNMP record<?php endif; ?></td></tr>
           <?php endforeach; ?>

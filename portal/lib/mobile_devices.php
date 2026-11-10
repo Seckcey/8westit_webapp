@@ -65,7 +65,7 @@ function mp_mobile_tech_render(array $clients, ?array $selected, ?array $invento
     <?php if ($connected === []): ?>
       <div class="mp-panel is-info" role="status"><div class="mp-panel-title">No customer is connected yet</div><p>A customer appears here after the steps under <strong>How to connect a customer</strong> are done and a service administrator records the reviewed connection. Until then Milepost does not contact Microsoft.</p></div>
     <?php else: ?>
-      <div class="table-wrap"><table class="grid"><thead><tr><th>Customer</th><th></th></tr></thead><tbody>
+      <div class="table-wrap"><table class="grid" data-phone="stack"><thead><tr><th>Customer</th><th></th></tr></thead><tbody>
       <?php foreach ($connected as $c): ?><tr><td><?= e($c['name']) ?></td><td><a class="btn-sm" href="mobile_devices.php?client=<?= (int)$c['id'] ?>">View devices</a></td></tr><?php endforeach ?>
       </tbody></table></div>
     <?php endif ?>
@@ -100,7 +100,7 @@ function mp_mobile_tech_render(array $clients, ?array $selected, ?array $invento
         <p>Intune reports <?= count($attention) === 1 ? 'this device' : 'these devices' ?> as not meeting the customer&rsquo;s compliance policy: <?= implode(', ', $named) ?><?= $more > 0 ? ' and '.$more.' more' : '' ?>. <?= count($attention) === 1 ? 'It is' : 'They are' ?> listed first below. Check the details in the customer&rsquo;s Intune admin center.</p></div>
       <?php endif ?>
       <p class="muted">“Last reported” is the device's last Intune sync. It is not an online/offline indicator. Macs listed here are Intune records; the Milepost Mac agent is listed with computers.</p>
-      <div class="table-wrap"><table class="grid"><thead><tr><th>Device</th><th>Type</th><th>Ownership</th><th>Compliance</th><th>OS version</th><th>Last reported</th></tr></thead><tbody>
+      <div class="table-wrap"><table class="grid" data-phone="stack"><thead><tr><th>Device</th><th>Type</th><th>Ownership</th><th>Compliance</th><th>OS version</th><th>Last reported</th></tr></thead><tbody>
       <?php foreach ($items as $d): ?><tr>
         <td><strong><?= e($d['label']) ?></strong><?php if ($d['hardware'] !== '' && $d['hardware'] !== $d['label']): ?><br><span class="muted small"><?= e($d['hardware']) ?></span><?php endif ?></td>
         <td><?= e($platformLabel($d['platform'])) ?></td>
