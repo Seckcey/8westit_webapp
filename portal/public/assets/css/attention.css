@@ -171,7 +171,7 @@
   .attention-head-actions{width:100%}
   .attention-updated{flex:1 1 100%;margin:0}
   .attention-filter-row .seg{width:100%;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
-  .attention-filter-row .seg-btn{flex:1 0 auto;justify-content:center;padding-left:8px;padding-right:8px}
+  .attention-filter-row .seg-btn{flex:1 0 auto;justify-content:center;gap:4px;padding-left:6px;padding-right:6px;font-size:12.5px}
   .attention-search{flex:1 1 100%}
   .experience-shell .attention-search-field #wq-search{min-height:44px}
   .attention-westy .westy-selection-controls>button{min-height:44px;flex:1 1 150px}

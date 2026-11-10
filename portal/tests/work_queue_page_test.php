@@ -74,7 +74,7 @@ function westy_policy_read(PDO $p): ?array {
 function westy_intake_state(PDO $p): array { return ['stopped' => false]; }
 function westy_queue_enabled(): bool { return !empty($GLOBALS['test_westy']); }
 function westy_queue_installed(PDO $p): bool { return !empty($GLOBALS['test_westy']); }
-function westy_queue_active(PDO $p): ?array { return null; }
+function westy_queue_active(PDO $p): ?array { return ($GLOBALS['test_westy'] ?? false) === 'running' ? ['id' => 'synthetic-queue', 'status' => 'running'] : null; }
 function westy_queue_reason(string $reason): string { return $reason === 'device_offline' ? 'This computer is offline, so Westy will wait.' : $reason; }
 PHP);
 file_put_contents($root . '/lib/ai.php', "<?php\nfunction ai_tenant_readiness(int \$tenantId): array { return ['ready' => true]; }\n");
@@ -89,7 +89,7 @@ $_SESSION = []; $_GET = $input['get']; $_SERVER['REQUEST_METHOD'] = 'GET';
 register_shutdown_function(static function (): void { echo "\n__TEST_STATE__" . json_encode(['status' => http_response_code() ?: 200]); });
 require __DIR__ . '/public/work_queue.php';
 PHP);
-$run = static function (array $user, string $sql, array $alerts, ?array $patch = [], bool $westy = false, array $get = []) use ($root): array {
+$run = static function (array $user, string $sql, array $alerts, ?array $patch = [], bool|string $westy = false, array $get = []) use ($root): array {
     $input = json_encode(compact('user', 'sql', 'alerts', 'patch', 'westy', 'get'), JSON_THROW_ON_ERROR);
     $pipes = [];
     $proc = proc_open([PHP_BINARY, $root . '/run.php'], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
@@ -206,6 +206,11 @@ queue_check(str_contains($h, 'href="westy_settings.php">Manage Westy settings</a
 queue_check(substr_count($h, 'btn-primary') === 2, 'With a queue available the filled buttons are Review and Start Westy');
 $r = $run($tech, $sql, $alerts, $patch, true);
 queue_check(str_contains($r['html'], 'Automatic alert investigation is enabled.') && !str_contains($r['html'], 'westy_settings.php'), 'A technician sees the status without the settings link');
+
+// A queue that is already running is information, not an error, and it takes the place of the selection controls.
+$r = $run($tech, $sql, $alerts, $patch, 'running');
+queue_check(str_contains($r['html'], '<p class="alert alert-info" role="status">A Westy queue is running and reserves this team.')
+    && str_contains($r['html'], 'href="westy_queue.php?id=synthetic-queue"') && !str_contains($r['html'], 'id="westy-selection"'), 'A running queue is shown as information with its link, without the selection bar');
 
 // History: the way back comes first; nothing here is a filled button.
 $r = $run($tech, $sql, $alerts, $patch, true, ['view' => 'history']);

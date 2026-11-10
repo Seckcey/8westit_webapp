@@ -129,7 +129,7 @@ layout_header('Technician Workspace · Needs attention', $user);
   <?php if (($user['role'] ?? '') === 'admin'): ?><a class="btn-sm btn-ghost" href="westy_settings.php">Manage Westy settings</a><?php endif; ?>
 </div>
 <?php endif; ?>
-<?php if ($activeQueue): ?><p class="alert" role="status">A Westy queue is <?= e($activeQueue['status']) ?> and reserves this team. <a href="westy_queue.php?id=<?= e($activeQueue['id']) ?>">Open queue to review, resume, or stop it</a>.</p><?php endif; ?>
+<?php if ($activeQueue): ?><p class="alert alert-info" role="status">A Westy queue is <?= e($activeQueue['status']) ?> and reserves this team. <a href="westy_queue.php?id=<?= e($activeQueue['id']) ?>">Open queue to review, resume, or stop it</a>.</p><?php endif; ?>
 <?php if (!$currentView) $renderViews(true); ?>
 
 <?php if ($ignoredView): ?>
