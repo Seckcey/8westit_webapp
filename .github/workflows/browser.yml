@@ -80,7 +80,7 @@ jobs:
     name: Screens gallery (visual review, not required)
     if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 25
     continue-on-error: true
     permissions:
       contents: read
@@ -100,7 +100,16 @@ jobs:
           GALLERY_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           set -euo pipefail
-          php -r 'exit(PHP_MAJOR_VERSION === 8 && PHP_MINOR_VERSION === 3 && extension_loaded("pdo_sqlite") ? 0 : 1);'
+          # The gallery needs PHP 8.3 (production's version) with pdo_sqlite. The ubuntu-24.04 image
+          # ships both today; if that ever changes, say so plainly instead of failing somewhere later.
+          if ! command -v php > /dev/null; then
+            echo '::error title=Screens gallery::PHP is not installed on this runner; the gallery needs PHP 8.3 with pdo_sqlite.'
+            exit 1
+          fi
+          if ! php -r 'exit(PHP_MAJOR_VERSION === 8 && PHP_MINOR_VERSION === 3 && extension_loaded("pdo_sqlite") ? 0 : 1);'; then
+            echo "::error title=Screens gallery::The gallery needs PHP 8.3 with pdo_sqlite; this runner has PHP $(php -r 'echo PHP_VERSION;') with pdo_sqlite $(php -r 'echo extension_loaded("pdo_sqlite") ? "loaded" : "missing";')."
+            exit 1
+          fi
           playwright_root="${RUNNER_TEMP:?}/milepost-playwright"
           browsers_root="${RUNNER_TEMP:?}/milepost-playwright-browsers"
           npm install \
