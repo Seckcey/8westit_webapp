@@ -113,7 +113,7 @@ $westyLevels = [
     </fieldset>
     <div class="settings-actions"><button class="btn-primary" type="submit">Save Westy permission</button><button class="btn-ghost" type="reset">Cancel changes</button></div>
   </form>
-  <nav class="settings-actions" aria-label="Related Westy settings"><a class="btn-ghost" href="westy_diag.php">Open Westy Diagnostics</a><?php if(($user['role']??'')==='admin'):?><a class="btn-ghost" href="westy_settings.php">MSP Admin: Westy capabilities</a><?php endif;?></nav>
+  <nav class="settings-actions" aria-label="Related Westy settings"><a class="btn-ghost" href="westy_diag.php">Open Westy Diagnostics</a><?php if(($user['role']??'')==='admin'):?><a class="btn-ghost" href="westy_settings.php">MSP Admin: Westy settings</a><?php endif;?></nav>
 </section>
 
 <section class="card settings-section">
