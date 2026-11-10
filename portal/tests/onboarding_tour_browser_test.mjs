@@ -336,7 +336,7 @@ try {
     color: getComputedStyle(el).color
   }));
   check('the tutorial follows Milepost dark-theme tokens',
-    darkColors.background === 'rgb(20, 27, 44)' && darkColors.color === 'rgb(231, 236, 245)',
+    darkColors.background === 'rgb(14, 33, 56)' && darkColors.color === 'rgb(237, 243, 252)',
     `${darkColors.background} / ${darkColors.color}`);
   await dark.page.screenshot({ path: path.join(SCREENSHOTS, 'westy-onboarding-dark.png'), fullPage: true });
   await dark.context.close();

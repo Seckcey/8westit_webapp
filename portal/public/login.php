@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__ . '/../lib/auth.php';
+require_once __DIR__ . '/../lib/asset_version.php';
 enforce_https();
 security_headers();
 
@@ -31,27 +32,30 @@ $csrf = csrf_token();
 <link rel="icon" href="assets/img/favicon.ico" sizes="any">
 <link rel="apple-touch-icon" href="assets/img/apple-touch-icon.png">
 <script>(function(){try{var t=localStorage.getItem('mp-theme')||'system';document.documentElement.setAttribute('data-theme',t);}catch(e){document.documentElement.setAttribute('data-theme','system');}})();</script>
-<link rel="stylesheet" href="assets/css/app.css">
+<link rel="stylesheet" href="assets/css/app.css?v=<?= e(MP_ASSET_VER) ?>">
 </head>
 <body class="login-body">
-<div class="login-card">
+<header class="login-hero">
   <div class="login-brand">
     <img src="assets/brand/milepost-logo-square-20260907.png" alt="Milepost — 8 West IT 365" class="login-logo" width="1254" height="1254">
     <span class="badge login-fallback-badge">8</span>
     <h1>Milepost</h1><p>by 8 West IT · Remote Management</p>
   </div>
+</header>
+<main class="login-card">
   <?php if ($error): ?><div class="alert"><?= e($error) ?></div><?php endif; ?>
   <?php if ($notice): ?><div class="alert alert-ok"><?= e($notice) ?></div><?php endif; ?>
+  <a class="btn-primary btn-lg login-sso" href="<?= e(suite_login_handoff_url($returnTo)) ?>" rel="noopener">Continue with 8 West ID</a>
+  <div class="login-or">or use a Milepost password</div>
   <form method="post" autocomplete="off">
     <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
     <?php if ($returnTo !== null): ?><input type="hidden" name="return" value="<?= e($returnTo) ?>"><?php endif; ?>
     <label>Email<input name="username" type="email" required autofocus autocomplete="username"></label>
     <label>Password<input name="password" type="password" required></label>
-    <button class="btn-primary" type="submit">Sign in</button>
+    <button class="btn-ghost" type="submit">Sign in</button>
   </form>
   <p class="small" style="text-align:center;margin:14px 0 0"><a href="password_reset.php">Forgot password?</a></p>
-  <p class="small" style="text-align:center;margin:10px 0 0"><a href="<?= e(suite_login_handoff_url($returnTo)) ?>" rel="noopener">Continue with 8 West ID</a></p>
-</div>
+</main>
 <script>
 (function () {
   var img = document.querySelector('.login-logo');

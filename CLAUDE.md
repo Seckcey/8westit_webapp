@@ -105,7 +105,8 @@ cron `/etc/cron.d/milepost`. The real-time backend runs on its own VPS; agents c
   `enforce_https(); if (!current_user()) json_err('Unauthorized', 401);` then `json_out([...])`, with
   404 for missing or archived ids. It must `require` `render.php` or `auth.php`, or it fails with a 500
   that `php -l` cannot catch, so test new endpoints by calling them.
-- Bump `MP_ASSET_VER` in `lib/render.php` whenever `app.css` or `app.js` changes.
+- Bump `MP_ASSET_VER` in `lib/asset_version.php` whenever `app.css`, `app.js` or a page stylesheet
+  changes. `render.php` and the standalone sign-in, setup and password-reset pages read it from there.
 - The app drawer and account menu are the shared suite package vendored in
   `portal/public/assets/w365/`. Never edit it in place: change the package repo, tag it and run
   `tools/w365/sync-suite-ui.sh` ([shared suite UI](docs/SHARED_SUITE_UI.md)).

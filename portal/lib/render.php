@@ -9,8 +9,8 @@ require_once __DIR__ . '/suite_managed_provider.php';
 require_once __DIR__ . '/tenant_branding.php';
 require_once __DIR__ . '/settings_access.php';
 
-/** Cache-busting version for static assets. Hand-bump on css/js changes. */
-if (!defined('MP_ASSET_VER')) define('MP_ASSET_VER', '20261105-launcher-v051');
+/** Cache-busting version for static assets: defined in asset_version.php, hand-bumped on css/js changes. */
+require_once __DIR__ . '/asset_version.php';
 
 /**
  * Technician Workspace (Phase 5.1) UI switch — DEFAULT ON since the Phase 5.1 completion sprint.
@@ -418,6 +418,7 @@ function layout_header(
       <span class="brand-name">Milepost <small>by 8 West IT</small></span>
     </span>
   </a>
+  <span class="rail-horizon" aria-hidden="true"></span>
   <button type="button" class="nav-toggle" id="nav-toggle" aria-expanded="false" aria-controls="topnav" aria-label="Open menu">
     <span class="nav-toggle-bars" aria-hidden="true"><span></span><span></span><span></span></span>
   </button>

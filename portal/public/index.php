@@ -124,13 +124,13 @@ layout_header('Home', $user);
         <div class="home-work-copy"><h3><?= e($item['title']) ?></h3><p><?= e($context) ?></p>
           <p class="home-work-age"><?php if ($isRestart): ?>Check with the person using it first<?php elseif (!empty($item['age_label'])): ?><?= e(($item['age_context'] ?? 'Reported') . ' ' . $item['age_label']) ?><?php elseif (!empty($item['at'])): ?>Reported <?= e(time_ago($item['at'])) ?><?php else: ?>Report time unavailable<?php endif; ?></p>
         </div>
-        <a class="btn btn-primary home-review" href="<?= e($item['href']) ?>"><?= e($label) ?><span class="sr-only">: <?= e($item['device']) ?></span></a>
+        <a class="btn btn-ghost btn-sm home-review" href="<?= e($item['href']) ?>"><?= e($label) ?><span class="sr-only">: <?= e($item['device']) ?></span></a>
       </article>
       <?php endforeach; ?>
       <?php if ($home['network_alerts'] > 0): ?>
       <article class="home-work-row"><span class="home-work-icon is-attention" aria-hidden="true">!</span>
         <div class="home-work-copy"><h3><?= (int)$home['network_alerts'] ?> open network <?= $home['network_alerts'] === 1 ? 'alert' : 'alerts' ?></h3><p>Review the reported network equipment issue.</p></div>
-        <a class="btn btn-primary home-review" href="alerts.php">Review alerts</a></article>
+        <a class="btn btn-ghost btn-sm home-review" href="alerts.php">Review alerts</a></article>
       <?php endif; ?>
       <?php if ($home['top_items'] === [] && $home['network_alerts'] === 0): ?>
       <div class="home-no-work">
