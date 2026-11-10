@@ -81,7 +81,7 @@
 .home-route-mark{width:28px;height:34px;border-radius:var(--r-tag);display:grid;place-items:center;border:2px solid var(--mp-control-border);
   background:var(--surface);color:var(--ink-3);font:700 13px/1 var(--font-display);position:relative;z-index:1}
 .home-route .is-done .home-route-mark{background:var(--green);border-color:var(--green);color:var(--on-good)}
-.home-route .is-now .home-route-mark{background:var(--mp-accent);border-color:var(--mp-accent);color:#fff}
+.home-route .is-now .home-route-mark{background:var(--mp-accent);border-color:var(--mp-accent);color:var(--on-accent)}
 .home-route-copy{min-width:0;overflow-wrap:anywhere}
 .home-route-copy b{display:flex;align-items:center;flex-wrap:wrap;gap:8px;font:650 14.5px/1.35 var(--font-ui)}
 .home-route-copy p{margin:2px 0 0;color:var(--slate);font-size:13.5px}
@@ -99,7 +99,7 @@
 .home-setup-steps .is-complete{color:var(--ink)}
 .home-setup-steps .is-complete .home-step-dot{background:var(--green);border-color:var(--green);color:var(--on-good);font-size:15px}
 .home-setup-steps .is-current{color:var(--ink);font-weight:600}
-.home-setup-steps .is-current .home-step-dot{background:var(--mp-accent);border-color:var(--mp-accent);color:#fff}
+.home-setup-steps .is-current .home-step-dot{background:var(--mp-accent);border-color:var(--mp-accent);color:var(--on-accent)}
 .home-setup-client{font-size:14px;line-height:1.5;overflow-wrap:anywhere}
 .home-setup-client strong{display:block;font-size:15px}
 .home-setup-client span{color:var(--slate)}

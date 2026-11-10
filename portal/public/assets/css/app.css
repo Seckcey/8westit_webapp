@@ -14,7 +14,7 @@
   --mp-control-border:#8494A8;
   /* action blue: links and icons (--blue), primary button (--mp-accent) */
   --blue:#1463E0; --blue-light:#2D7BF0;
-  --mp-accent:#1463E0; --mp-accent-hover:#0E52C2; --mp-accent-soft:#E6F0FF; --mp-accent-ink:#0B4BB5;
+  --mp-accent:#1463E0; --mp-accent-hover:#0E52C2; --on-accent:#FFFFFF; --mp-accent-soft:#E6F0FF; --mp-accent-ink:#0B4BB5;
   /* status: --red is danger text and borders; --green/--amber are solid marks only, never text */
   --red:#A32231; --red-dark:#8A1B28; --mp-urgent:#D23B4B; --green:#1C9A62; --amber:#E0A100;
   --mp-urgent-bg:#FDE8EA; --mp-urgent-ink:#A32231; --mp-caution-bg:#FFF2D1; --mp-caution-ink:#7A4E06;
@@ -103,7 +103,7 @@ h1,h2,h3,h4{font-family:var(--font-display)}
 .brand-logo{height:44px;width:auto;display:block}
 .brand-fallback{display:none;align-items:center;gap:12px}
 .badge{display:grid;place-items:center;width:38px;height:38px;border-radius:var(--r-md);
-  background:var(--mp-accent);color:#fff;font-weight:800;font-size:20px;font-family:var(--font-display)}
+  background:var(--mp-accent);color:var(--on-accent);font-weight:800;font-size:20px;font-family:var(--font-display)}
 .brand-name{font-weight:700;line-height:1.05;font-family:var(--font-display)}
 .brand-name small{display:block;font-weight:500;font-size:11.5px;color:var(--rail-muted);font-family:var(--font-ui)}
 .topnav{display:flex;align-items:center;gap:14px}
@@ -136,8 +136,8 @@ h1,h2,h3,h4{font-family:var(--font-display)}
   border:1px solid transparent;border-radius:var(--r-md);min-height:36px;padding:7px 14px;
   font:600 14px/1.25 var(--font-ui);cursor:pointer;text-align:center;vertical-align:middle;text-decoration:none;
   transition:background-color .14s ease,color .14s ease,border-color .14s ease}
-.btn-primary{background:var(--mp-accent);border-color:var(--mp-accent);color:#fff;box-shadow:0 1px 2px rgba(13,34,64,.25)}
-.btn-primary:hover{background:var(--mp-accent-hover);border-color:var(--mp-accent-hover);color:#fff;text-decoration:none}
+.btn-primary{background:var(--mp-accent);border-color:var(--mp-accent);color:var(--on-accent);box-shadow:0 1px 2px rgba(13,34,64,.25)}
+.btn-primary:hover{background:var(--mp-accent-hover);border-color:var(--mp-accent-hover);color:var(--on-accent);text-decoration:none}
 .btn-ghost{background:var(--surface);color:var(--ink);border-color:var(--line-strong)}
 .btn-ghost:hover{background:var(--surface-2);color:var(--ink);text-decoration:none}
 .btn-danger{background:var(--mp-urgent-bg);color:var(--mp-urgent-ink);border-color:transparent}
@@ -490,6 +490,8 @@ tr.mp-focus td{background:rgba(31,143,214,.14)}
   .container{padding:20px 16px 50px}
   .btn-primary,.btn-ghost,.btn-danger{min-height:44px}
   .btn-sm{min-height:44px}
+  .mp-adv>summary{min-height:44px}
+  .mp-callout a{display:inline-flex;align-items:center;min-height:44px;margin-top:0}
   .seg-btn,.mp-range button,.appearance-pick button{min-height:44px}
   .page-head{flex-direction:column;align-items:flex-start;gap:10px}
   .page-head h2{font-size:22px}
@@ -622,6 +624,7 @@ html[data-theme="dark"] .mp-skel::after{background:linear-gradient(90deg,transpa
 /* keyboard focus ring — matches the existing form-control focus style. Scoped with :not() so it
    never fights .ws-tab / .nav-toggle, which keep their own dedicated outline-based focus rings. */
 a:not(.ws-tab):not(.nav-toggle):focus-visible,
+summary:not(.ws-tab):not(.nav-toggle):focus-visible,
 button:not(.ws-tab):not(.nav-toggle):focus-visible,
 [tabindex]:not(.ws-tab):not(.nav-toggle):focus-visible{outline:2px solid var(--mp-focus);outline-offset:2px}
 /* on the navy rail the action blue disappears: use the light focus blue there, in both themes */
@@ -753,7 +756,7 @@ details.mp-collapse > summary.mp-collapse-sum .mp-tile-sum { font-weight: 400; }
 .westy-msg { max-width: 88%; padding: 8px 12px; border-radius: var(--r-sm); font-size: .86rem;
   line-height: 1.45; white-space: pre-wrap; word-break: break-word; }
 .westy-westy { align-self: flex-start; background: var(--surface-2); color: var(--ink); }
-.westy-me { align-self: flex-end; background: var(--mp-accent); color: #fff; }
+.westy-me { align-self: flex-end; background: var(--mp-accent); color: var(--on-accent); }
 .westy-thinking { color: var(--slate); font-style: italic; }
 #westy-form { display: flex; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--line); }
 #westy-input { flex: 1; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--r-sm);
@@ -821,7 +824,7 @@ details.mp-collapse > summary.mp-collapse-sum .mp-tile-sum { font-weight: 400; }
 .network-interface-history-head{display:flex;justify-content:space-between;align-items:flex-start;gap:16px}
 .network-interface-history-head strong,.network-interface-history-head span{display:block}
 .network-interface-history-ranges{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:6px}
-.network-interface-history-ranges .is-on{background:var(--mp-accent);border-color:var(--mp-accent);color:#fff}
+.network-interface-history-ranges .is-on{background:var(--mp-accent);border-color:var(--mp-accent);color:var(--on-accent)}
 .network-interface-chart-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin-top:12px}
 .network-interface-chart-grid figure{min-width:0;margin:0;padding:12px;border:1px solid var(--line);border-radius:var(--r-sm);background:var(--surface)}
 .network-interface-chart-grid figcaption{margin-bottom:8px;font-weight:700;color:var(--ink)}
@@ -849,7 +852,7 @@ details.mp-collapse > summary.mp-collapse-sum .mp-tile-sum { font-weight: 400; }
 .network-lldp-adjacency li{display:flex;align-items:center;gap:9px;padding:9px 12px;border:1px solid var(--line);border-radius:var(--r-sm);background:var(--surface)}
 .network-steps{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:22px;margin:16px 0;padding:0;list-style:none}
 .network-steps li{display:flex;gap:12px;align-items:flex-start}
-.network-steps li>span{display:grid;place-items:center;width:28px;height:34px;flex:0 0 auto;border-radius:var(--r-tag);background:var(--mp-accent);color:#fff;font:700 13px/1 var(--font-display)}
+.network-steps li>span{display:grid;place-items:center;width:28px;height:34px;flex:0 0 auto;border-radius:var(--r-tag);background:var(--mp-accent);color:var(--on-accent);font:700 13px/1 var(--font-display)}
 .network-steps strong{display:block;color:var(--ink)}
 .network-steps p{margin:3px 0 0;color:var(--slate);font-size:.86rem;line-height:1.45}
 .network-safety-note,.network-form-help{margin:14px 0 0;padding:12px 14px;border-radius:var(--r-sm);background:var(--surface-2);color:var(--slate);font-size:.86rem}
