@@ -33,6 +33,8 @@
   function text(a, b) { a = a || ''; b = b || ''; return collator ? collator.compare(a, b) : (a < b ? -1 : (a > b ? 1 : 0)); }
   function num(row, key) { return parseInt(row.getAttribute('data-' + key), 10) || 0; }
   function str(row, key) { return row.getAttribute('data-' + key) || ''; }
+  // "HARBOR\dana.w" reads as "dana.w" (mirrors mp_computer_list_person() in lib/computer_list.php).
+  function person(user) { var at = user.lastIndexOf('\\'); return at !== -1 && at < user.length - 1 ? user.slice(at + 1) : user; }
   // Rows with nothing to compare (no person, no system, no client) go last in the natural order.
   function textLast(a, b) { if (!a !== !b) return a ? -1 : 1; return text(a, b); }
 
@@ -43,7 +45,7 @@
       case 'needs':  c = num(b, 'needs') - num(a, 'needs'); break;
       case 'seen':   c = num(b, 'seen') - num(a, 'seen'); break;
       case 'client': c = textLast(num(a, 'client') ? str(a, 'client-name') : '', num(b, 'client') ? str(b, 'client-name') : ''); break;
-      case 'user':   c = textLast(str(a, 'user'), str(b, 'user')); break;
+      case 'user':   c = textLast(person(str(a, 'user')), person(str(b, 'user'))); break;
       case 'system': c = textLast(str(a, 'system'), str(b, 'system')); break;
       default:       c = 0;
     }
@@ -275,8 +277,11 @@
       if (user !== str(row, 'user')) {
         row.setAttribute('data-user', user);
         [].forEach.call(row.querySelectorAll('[data-cl-user]'), function (cell) {
-          if (cell.tagName === 'TD') cell.textContent = user !== '' ? user : '—';
-          else { cell.textContent = user; cell.hidden = user === ''; }
+          var shown = person(user);
+          if (cell.tagName === 'TD') {
+            cell.textContent = shown !== '' ? shown : '—';
+            if (shown !== user) cell.title = user; else cell.removeAttribute('title');
+          } else { cell.textContent = shown; cell.hidden = user === ''; }
         });
         changed = true;
       }

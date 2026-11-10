@@ -57,6 +57,20 @@ function mp_computer_list_system(?string $osName): string
 }
 
 /**
+ * The person part of a Windows sign-in name: "HARBOR\dana.w" reads as "dana.w". The domain or computer
+ * prefix is what makes the column too long to read; the full name stays in `user` for the filter and
+ * the tooltip. A name without a prefix is returned as it is.
+ */
+function mp_computer_list_person(string $user): string
+{
+    $user = trim($user);
+    $at = strrpos($user, '\\');
+    if ($at === false) return $user;
+    $person = substr($user, $at + 1);
+    return $person !== '' ? $person : $user;
+}
+
+/**
  * PURE: what on this computer needs a person, as at most a handful of plain tags.
  *
  * Each tag: ['kind' => isolated|alerts|updates, 'tone' => urgent|caution, 'label', 'title', 'tab'].
@@ -127,6 +141,7 @@ function mp_computer_list_row(array $agent, bool $isolated, ?array $alerts, ?arr
         'client_id' => $client !== '' ? (int)($agent['client_id'] ?? 0) : 0,
         'site' => $site,
         'user' => $user,
+        'person' => mp_computer_list_person($user),
         'system' => $system,
         'system_title' => trim((string)($agent['os_name'] ?? '') . ' ' . (string)($agent['os_version'] ?? '')),
         'online' => !empty($agent['_online']),

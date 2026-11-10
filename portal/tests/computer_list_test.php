@@ -34,7 +34,7 @@ INSERT INTO agents (id,tenant_id,client_id,is_archived,hostname,display_name,sit
  (11,1,3,0,'TANNER-SRV-01','','','','Microsoft Windows Server 2022','','2026-11-09 09:12:00',0,'203.0.113.11','10.0.5.2','',0,0),
  (12,1,1,1,'HD-OLD-01','','','','Windows 10','','2026-01-01 00:00:00',0,'','','',0,0),
  (13,1,NULL,0,'LOOSE-LT-07','Loose <b>LT</b>','','omar.h','macOS','15.1',NULL,1,'','','',0,0),
- (14,1,3,0,'TANNER-WS-04','','','luis.r','Microsoft Windows 11 Pro','','2026-11-09 13:58:00',0,'','','',1,0),
+ (14,1,3,0,'TANNER-WS-04','','','TANNER\luis.r','Microsoft Windows 11 Pro','','2026-11-09 13:58:00',0,'','','',1,0),
  (20,2,2,0,'BAYSIDE-LT-01','','','erin.k','Microsoft Windows 11 Pro','','2026-11-09 13:00:00',0,'198.51.100.7','','',1,1),
  (21,2,1,0,'BAYSIDE-LT-02','','','','Microsoft Windows 11 Pro','','2026-11-09 13:00:00',0,'','','',0,0);
 INSERT INTO alerts VALUES
@@ -103,6 +103,8 @@ $tags = mp_computer_list_needs(false, ['open' => 1, 'critical' => 0], ['pending_
 list_check(array_column($tags, 'label') === ['1 alert', '1 update'] && array_column($tags, 'tone') === ['caution', 'caution'], 'Singular wording; warnings are amber, not red');
 $tags = mp_computer_list_needs(false, null, ['pending_count' => 0, 'critical_count' => 0, 'reboot_pending' => 1]);
 list_check(array_column($tags, 'label') === ['Restart needed'], 'A waiting restart is named');
+list_check(mp_computer_list_person('HARBOR\dana.w') === 'dana.w' && mp_computer_list_person('dana.w') === 'dana.w' && mp_computer_list_person('') === ''
+    && mp_computer_list_person('ODD\\') === 'ODD\\', 'A sign-in name shows the person; an odd one is left as it is');
 
 $row = mp_computer_list_row(['id' => 10, 'hostname' => 'HD-FD-02', 'display_name' => 'FRONTDESK-02', 'client_id' => 1, 'client_name' => 'Harbor Dental',
     'site' => 'Main office', 'last_user' => 'dana.w', 'os_name' => 'Microsoft Windows 11 Pro', 'os_version' => '10.0.26100',
@@ -258,6 +260,7 @@ list_check(str_contains($row, '<span class="cl-quiet">Not linked to a client yet
 $row = $rowOf($h, 14);
 list_check(str_contains($row, '<a class="cl-tag is-caution" href="agent.php?id=14&amp;tab=software" title="3 updates are waiting">3 updates</a>'), 'Ordinary updates are amber');
 list_check(!str_contains($row, 'test-patch'), 'A computer that has reported gets no "no scan" tag');
+list_check(str_contains($row, 'data-cl-user title="TANNER\luis.r">luis.r</td>') && str_contains($row, 'data-user="TANNER\luis.r"'), 'A domain sign-in shows the person; the full name stays in the tooltip and the filter');
 list_check(!str_contains($rowOf($h, 13), 'test-patch'), 'A Mac has no Windows update scan to wait for, so it gets no "no scan" tag');
 
 list_check(preg_match('/<div class="cl-callout"[\s\S]*?1 computer needs critical updates\.[\s\S]*?href="patches\.php">Go to Updates<\/a>/', $h) === 1, 'Critical updates keep their one-click link to Updates');
