@@ -155,14 +155,20 @@ test('the rail scrolls under a fixed logo, and the phone header stays short', ()
   assert.match(phone, /\.experience-shell \.topnav \{[^}]*max-height:calc\(100dvh - 62px\);overflow-y:auto;/, 'the phone menu scrolls too');
 });
 
-test('each rail count follows the rule of the page it sits on', () => {
+test('the rail never shows a second number for Needs attention', () => {
   assert.match(NAV, /\$attentionAlerts = \(\$u && \$showGlobalAlertCount\) \? alerts_attention_count\(\) : 0;/,
-    'Needs attention counts what its page lists; skipped when the page opts out or nobody is signed in');
+    'one cheap read lights the dot; skipped when the page opts out or nobody is signed in');
   assert.match(NAV, /\$openAlerts = \(\$u && \$showGlobalAlertCount\) \? alerts_open_count\(\) : 0;/,
     'Alerts keeps the open-alert count it always had');
   assert.equal((RENDER.match(/alerts_attention_count\(\)/g) || []).length, 1, 'the shell reads the attention count once');
   assert.equal((RENDER.match(/alerts_open_count\(\)/g) || []).length, 1, 'the shell reads the open-alert count once');
-  assert.match(NAV, /mp_nav_link\('work_queue\.php', 'alerts', 'Needs attention', \$mpActive, '', \$attentionAlerts, \$attentionAlertsLabel\)/);
+  assert.match(NAV, /mp_nav_link\('work_queue\.php', 'alerts', 'Needs attention', \$mpActive, '', \$attentionAlerts, 'Alerts need attention', true\)/,
+    'Needs attention gets a dot: Home and the page show the full item count, and the rail must not show a different one');
+  assert.doesNotMatch(NAV, /work_queue_snapshot|patch_fleet|rt_presence|alerts_list\(/, 'the shell never builds the work snapshot');
+  const linkFn = RENDER.slice(RENDER.indexOf('function mp_nav_link('), RENDER.indexOf('function mp_nav_pages('));
+  assert.match(linkFn, /if \(\$badge > 0 && \$dotOnly\) \{\s*echo '<span class="nav-dot" title="' \. e\(\$badgeLabel\) \. '"><span class="mp-visually-hidden">, ' \. e\(\$badgeLabel\) \. '<\/span><\/span>';/,
+    'the dot carries no digits, only its meaning in words');
+  assert.match(SHELL_CSS, /\.nav-dot \{[^}]*background:var\(--rail-count\)\}/);
   assert.match(NAV, /mp_nav_link\('alerts\.php', 'alert', 'Alerts', \$mpActive, 'nav-alerts', \$openAlerts, \$openAlertsLabel\)/);
   assert.ok(NAV.indexOf('$attentionAlerts =') < NAV.indexOf("mp_nav_link('work_queue.php'"), 'the count is read before the link that shows it');
   assert.match(SHELL_CSS, /\.nav-alerts \.nav-badge \{background:var\(--rail-count-quiet\);color:var\(--rail-count-quiet-ink\)\}/,

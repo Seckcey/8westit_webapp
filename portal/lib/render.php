@@ -359,14 +359,18 @@ function mp_app_drawer(): void
  * One sidebar/topbar nav link with icon, label, optional badge, and active state.
  * $badgeLabel says in words what the number counts ("3 open alerts"): it becomes the pill's tooltip
  * and what a screen reader hears, so the count is never a bare number beside a link name.
+ * $dotOnly draws a plain dot instead of the number, for a link whose page shows a different, fuller
+ * number that the shell cannot afford to compute: the rail then never contradicts the page.
  */
-function mp_nav_link(string $href, string $icon, string $label, string $active, string $extraClass = '', int $badge = 0, string $badgeLabel = ''): void
+function mp_nav_link(string $href, string $icon, string $label, string $active, string $extraClass = '', int $badge = 0, string $badgeLabel = '', bool $dotOnly = false): void
 {
     $cls = trim(($extraClass !== '' ? $extraClass . ' ' : '') . ($active === $href ? 'active' : ''));
     echo '<a href="' . e($href) . '"' . ($cls !== '' ? ' class="' . e($cls) . '"' : '')
         . ($active === $href ? ' aria-current="page"' : '') . '>'
         . mp_nav_icon($icon) . '<span class="nav-txt">' . $label . '</span>';
-    if ($badge > 0) {
+    if ($badge > 0 && $dotOnly) {
+        echo '<span class="nav-dot" title="' . e($badgeLabel) . '"><span class="mp-visually-hidden">, ' . e($badgeLabel) . '</span></span>';
+    } elseif ($badge > 0) {
         $shown = $badge > 99 ? '99+' : (string)$badge;
         echo $badgeLabel === ''
             ? '<span class="nav-badge">' . $shown . '</span>'
@@ -521,15 +525,18 @@ function layout_header(
   </button>
   <nav class="topnav" id="topnav" aria-label="Main navigation">
     <?php $mpActive = mp_nav_active(); ?>
-    <?php /* Two counts, each by the rule of the page it sits on. Needs attention: the alerts that page
-             lists (not ignored, not on an archived computer). Alerts: every open alert, as before, as
-             the quiet pill. Each is one tenant-scoped read; pages that opt out show no pill. */ ?>
+    <?php /* Needs attention shows a dot, never a number. The number people see on Home and on that page
+             counts every item (alerts, computers that stopped checking in, waiting updates, failed
+             commands) and takes the whole work snapshot to compute: about five reads and a real-time
+             call, too much for every page. A second, different number here would contradict it. The
+             dot is lit by one tenant-scoped count of the alerts that page lists (not ignored, not on an
+             archived computer). Alerts keeps its own open-alert count, as before, as the quiet pill.
+             Pages that opt out show neither. */ ?>
     <?php $attentionAlerts = ($u && $showGlobalAlertCount) ? alerts_attention_count() : 0; ?>
-    <?php $attentionAlertsLabel = $attentionAlerts === 1 ? '1 alert needs attention' : $attentionAlerts . ' alerts need attention'; ?>
     <?php $openAlerts = ($u && $showGlobalAlertCount) ? alerts_open_count() : 0; ?>
     <?php $openAlertsLabel = $openAlerts === 1 ? '1 open alert' : $openAlerts . ' open alerts'; ?>
     <?php mp_nav_link('index.php', 'home', 'Home', $mpActive); ?>
-    <?php mp_nav_link('work_queue.php', 'alerts', 'Needs attention', $mpActive, '', $attentionAlerts, $attentionAlertsLabel); ?>
+    <?php mp_nav_link('work_queue.php', 'alerts', 'Needs attention', $mpActive, '', $attentionAlerts, 'Alerts need attention', true); ?>
     <?php mp_nav_link('clients.php', 'clients', 'Clients &amp; computers', $mpActive); ?>
     <?php if ($u && in_array((string)($u['role'] ?? ''), ['admin', 'tech'], true)): ?>
       <?php mp_nav_link('mobile_devices.php', 'mobile', 'Phones &amp; tablets', $mpActive); ?>

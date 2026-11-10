@@ -240,33 +240,44 @@ foreach (['tools' => $homeRail, 'admin' => $homeRail] as $group => $html) {
 t('D: a remembered group is re-opened before paint by the script after the nav',
     str_contains($homeRail, "localStorage.getItem('mp-nav-'+g[i].getAttribute('data-nav-group'))==='open'"));
 
-/* ── 5. The counts: each by the rule of its own page, in words as well as a number. ────────────── */
-// Five alerts are open; two of them are ignored, so the Needs attention page lists three.
+/* ── 5. Needs attention shows a dot, never a number; Alerts keeps its count. ───────────────────── */
+// Home and the Needs attention page show one number for every item (alerts, computers that stopped
+// checking in, waiting updates, failed commands). The rail cannot afford that number on every page,
+// so it must not show a different one: a dot when at least one alert needs attention, nothing else.
+$needsAttention = static function (string $html): string {
+    return preg_match('~<a href="work_queue\.php"[^>]*>.*?</a>~s', $html, $m) === 1 ? $m[0] : '';
+};
+// Five alerts are open; two of them are ignored, so three need attention.
 $GLOBALS['test_open_alerts'] = 5; $GLOBALS['test_attention_alerts'] = 3;
 $counted = render_rail($tech, 'index.php');
-t('E: Needs attention carries the number its own page lists, with the meaning in words',
-    preg_match('~<a href="work_queue\.php"[^>]*>.*?Needs attention</span><span class="nav-badge" title="3 alerts need attention"><span aria-hidden="true">3</span><span class="mp-visually-hidden">, 3 alerts need attention</span></span></a>~s', $counted) === 1);
+$link = $needsAttention($counted);
+t('E: Needs attention carries a dot with its meaning in words',
+    str_ends_with($link, 'Needs attention</span><span class="nav-dot" title="Alerts need attention"><span class="mp-visually-hidden">, Alerts need attention</span></span></a>'));
+t('E: no number is shown beside Needs attention, so it cannot disagree with Home or the page',
+    preg_match('~[0-9]~', strip_tags(substr($link, strpos($link, '<span class="nav-txt">')))) === 0 && !str_contains($link, 'nav-badge'));
 t('E: Alerts carries the open-alert count as the quiet pill',
     preg_match('~<a href="alerts\.php" class="nav-alerts">.*?Alerts</span><span class="nav-badge" title="5 open alerts"><span aria-hidden="true">5</span>~s', $counted) === 1);
-t('E: no other rail item carries a count', substr_count($counted, 'class="nav-badge"') === 2);
-// Every alert is ignored: nothing needs attention, so that item shows no pill while Alerts still counts.
+t('E: no other rail item carries a count or a dot', substr_count($counted, 'class="nav-badge"') === 1 && substr_count($counted, 'class="nav-dot"') === 1);
+// Every alert is ignored: no alert needs attention, so no dot, while Alerts still counts them.
 $GLOBALS['test_open_alerts'] = 3; $GLOBALS['test_attention_alerts'] = 0;
 $ignored = render_rail($tech, 'index.php');
-t('E: when every alert is ignored, Needs attention shows no pill',
-    preg_match('~<a href="work_queue\.php"[^>]*>.*?Needs attention</span></a>~s', $ignored) === 1 && substr_count($ignored, 'class="nav-badge"') === 1
-    && str_contains($ignored, 'title="3 open alerts"'));
+t('E: when every alert is ignored, Needs attention shows no dot',
+    str_ends_with($needsAttention($ignored), 'Needs attention</span></a>') && !str_contains($ignored, 'nav-dot') && str_contains($ignored, 'title="3 open alerts"'));
 $GLOBALS['test_open_alerts'] = 1; $GLOBALS['test_attention_alerts'] = 1;
 $one = render_rail($tech, 'index.php');
-t('E: one alert is singular in both places', str_contains($one, 'title="1 alert needs attention"') && str_contains($one, 'title="1 open alert"'));
+t('E: one alert lights the same dot, and Alerts says "1 open alert"', substr_count($one, 'class="nav-dot"') === 1 && str_contains($one, 'title="1 open alert"'));
 $GLOBALS['test_open_alerts'] = 250; $GLOBALS['test_attention_alerts'] = 250;
 $many = render_rail($tech, 'index.php');
-t('E: a large count is capped in the pill and exact in words',
-    substr_count($many, '<span aria-hidden="true">99+</span>') === 2 && str_contains($many, 'title="250 alerts need attention"') && str_contains($many, 'title="250 open alerts"'));
+t('E: many alerts still light one dot; the Alerts pill is capped and exact in words',
+    substr_count($many, 'class="nav-dot"') === 1 && substr_count($many, '<span aria-hidden="true">99+</span>') === 1 && str_contains($many, 'title="250 open alerts"'));
 $GLOBALS['test_open_alerts'] = 0; $GLOBALS['test_attention_alerts'] = 0;
-t('E: no alerts (or a failed read, which reports none) means no pill', !str_contains(render_rail($tech, 'index.php'), 'nav-badge'));
+$none = render_rail($tech, 'index.php');
+t('E: no alerts (or a failed read, which reports none) means no dot and no pill', !str_contains($none, 'nav-badge') && !str_contains($none, 'nav-dot'));
 $GLOBALS['test_open_alerts'] = 3; $GLOBALS['test_attention_alerts'] = 3;
-t('E: a page that opts out of the count shows no pill', !str_contains(render_rail($tech, 'mobile_devices.php', false), 'nav-badge'));
-t('E: a signed-out shell never reads the count', !str_contains(render_rail(null, 'index.php'), 'nav-badge'));
+$optedOut = render_rail($tech, 'mobile_devices.php', false);
+t('E: a page that opts out shows neither', !str_contains($optedOut, 'nav-badge') && !str_contains($optedOut, 'nav-dot'));
+$signedOut = render_rail(null, 'index.php');
+t('E: a signed-out shell never reads a count', !str_contains($signedOut, 'nav-badge') && !str_contains($signedOut, 'nav-dot'));
 $GLOBALS['test_open_alerts'] = 0; $GLOBALS['test_attention_alerts'] = 0;
 
 /* ── 6. The top bar: search on every screen, one quiet Add computer, no repeated area label. ───── */

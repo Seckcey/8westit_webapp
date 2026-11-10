@@ -66,7 +66,9 @@
 .nav-group-label {min-width:0}
 .nav-chevron {width:16px;height:16px;flex:none;margin-left:auto;transition:transform .15s ease}
 .nav-advanced[open] .nav-chevron {transform:rotate(180deg)}
-/* the count on Alerts repeats the one on Needs attention, so it is the quiet pill */
+/* Needs attention: a dot, not a number (the full number is on Home and on the page itself) */
+.nav-dot {flex:none;width:8px;height:8px;margin:0 7px 0 auto;border-radius:50%;background:var(--rail-count)}
+/* the count on Alerts is the quiet pill */
 .nav-alerts .nav-badge {background:var(--rail-count-quiet);color:var(--rail-count-quiet-ink)}
 .nav-advanced-links {display:flex;flex-direction:column;gap:2px;padding:0 0 8px}
 .nav-advanced-links>a {display:flex;align-items:center;min-height:38px;padding:8px 10px;gap:10px;border-radius:var(--r-md);font-size:14px;font-weight:500;color:var(--rail-ink)}

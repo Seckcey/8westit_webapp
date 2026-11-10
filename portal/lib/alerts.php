@@ -861,9 +861,11 @@ function alerts_open_count(): int
 }
 
 /**
- * How many alerts the Needs attention page lists: the number beside "Needs attention" in the rail.
+ * How many alerts the Needs attention page lists. The rail lights its dot beside "Needs attention"
+ * when this is above zero; it shows no number there, because that page's own number also counts
+ * computers that stopped checking in, waiting updates and failed commands.
  * It uses the SAME rule as alerts_list('active', ..., true) below (open or acknowledged, on a computer
- * that is not archived, and not covered by an ignore rule), so the rail and the page cannot disagree.
+ * that is not archived, and not covered by an ignore rule), so an ignored alert never lights the dot.
  * Network alerts are left out because that page does not list them (they are in Alerts).
  * tests/repo/navigation_map.test.js fails if this predicate and alerts_list()'s drift apart.
  *
