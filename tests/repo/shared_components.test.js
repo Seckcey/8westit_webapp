@@ -279,3 +279,11 @@ test('the Home card speaks of computers to a screen reader too', () => {
   assert.match(view, /aria-label="Your most recently accessed computers"/);
   assert.doesNotMatch(view, /endpoints</, 'no sentence on the card still says endpoints');
 });
+
+test('a button keeps its label whole: no break inside a word, no shrinking in a one-line form', () => {
+  assert.match(rule(APP_CSS, '.btn-primary,.btn-ghost,.btn-danger,.btn-sm'), /overflow-wrap:normal;word-break:normal/);
+  const inForm = rule(APP_CSS, '.inline-form :is(button,.btn-sm,.btn-ghost,.btn-primary)');
+  assert.match(inForm, /flex-shrink:0/, 'the box beside the button yields, not the button');
+  assert.match(inForm, /max-width:100%/, 'and on a phone a long label can still wrap between words');
+  assert.doesNotMatch(APP_CSS, /\.tenants-grid \.row-actions\{flex-wrap:nowrap\}/, 'the workspace actions may wrap rather than squeeze the row');
+});
