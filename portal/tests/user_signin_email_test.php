@@ -290,7 +290,10 @@ t('G3: setup sends the admin to sign-in with the notice login.php shows',
     str_contains($setup, "header('Location: login.php?setup=done')")
     && str_contains($login, "(\$_GET['setup'] ?? '') === 'done'"));
 
-$usersEmail = inputs_named($users, 'email');
+// The Add form's own inputs: it sits below the user list, whose per-row email forms come first on the page.
+$usersAddForm = substr($users, (int)strpos($users, 'name="action" value="add"'));
+$usersAddForm = substr($usersAddForm, 0, (int)strpos($usersAddForm, '</form>'));
+$usersEmail = inputs_named($usersAddForm, 'email');
 t('G4: the Users page adds through mp_user_create() and saves emails through mp_user_set_email()',
     str_contains($users, 'mp_user_create(db(), tenant_require(), $_POST)')
     && str_contains($users, 'mp_user_set_email(db(), tenant_require(), $id, $_POST[\'email\'] ?? \'\')'));

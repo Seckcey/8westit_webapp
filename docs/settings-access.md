@@ -40,6 +40,13 @@ password-recovery and ID passkey/MFA guidance beside that link. House-local reco
 keeps its separate Milepost password form and the same suite-preferences link.
 Personal Westy controls and the shared account menu remain available.
 
+People are added once, in 8 West ID: `users.php` leads with **Invite a teammate**, which
+opens ID's People page, and lists everyone who has signed in to Milepost. A local password
+signs in only for the house workspace, so only the house workspace is offered the
+**Local Milepost sign-in (backup)** form, folded below the list. Other workspaces are told
+their team signs in with 8 West ID; their add handler is unchanged and no decision about who
+may sign in has changed.
+
 On the house client's detail and client-management pages, **Manage Users for This
 Client** opens `https://id.8westit.com/settings.php?section=people&provider=8west&customer_id=<uuid>`.
 The existing Milepost admin, current tenant, unique identity binding and active
@@ -68,7 +75,7 @@ Milepost endpoints remain available.
 |---|---|---|
 | `account.php` | Current admitted user; password only for admitted house-local session | Personal Westy preference; local password recovery stays local |
 | `msp_settings.php` | Active own-MSP admin | Operational alert recipients, rendered-version save and audit |
-| `users.php` | Own-MSP admin | Local operator lifecycle and Westy preference controls; distinct from ID client People |
+| `users.php` | Own-MSP admin | **Invite a teammate** opens ID's People page; local operator lifecycle and Westy preference controls; the house workspace alone keeps a folded local backup sign-in form; distinct from ID client People |
 | `branding.php` | Own-MSP admin and current provider | Multipart logo upload/reset, revision and shared branding delivery |
 | `policies.php` | Own-MSP admin | Groups, policy documents and assignments |
 | `westy_settings.php` | Own-MSP admin | Capability save; separate queue Resume under existing lock/revision |

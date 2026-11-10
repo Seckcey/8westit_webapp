@@ -20,7 +20,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         if (!$hasEmail) {
             // Pre-email DBs are also pre-T-2 DBs, so there is no honest way to stamp the row's
             // tenant there — refuse, exactly as set_email already does for that schema.
-            $_SESSION['mp_flash'] = ['err', 'Creating users needs the 2026-07-22 user-email migration first.'];
+            $_SESSION['mp_flash'] = ['err', 'Creating users needs the 2026-07-22 user-email migration first.', 'add'];
         } else {
             // The sign-in email is required: an account saved without one could never sign in.
             $added = mp_user_create(db(), tenant_require(), $_POST);
@@ -28,7 +28,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
                 audit((int)$user['id'], null, 'user_add', "username={$added['username']} role={$added['role']}");
                 $_SESSION['mp_flash'] = ['ok', "User '{$added['username']}' created. They sign in with {$added['email']}."];
             } else {
-                $_SESSION['mp_flash'] = ['err', $added['error']];
+                $_SESSION['mp_flash'] = ['err', $added['error'], 'add'];
             }
         }
     } elseif ($action === 'toggle') {
@@ -79,33 +79,21 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     exit;
 }
 
+// Local passwords only sign in for the house workspace (local_password_tenant_decision()), so only the
+// house workspace is offered the backup form. Display only: the POST handler above is unchanged.
+$localSignInWorks = tenant_require() === MP_SINGLE_TENANT_ID;
+$addFailed = is_array($flash) && ($flash[0] ?? '') === 'err' && ($flash[2] ?? '') === 'add';
+$inviteUrl = suite_issuer_base_url() . '/users.php';
 $users = tenant_query(db(), 'SELECT * FROM users WHERE tenant_id = ? ORDER BY role, username', [tenant_require()])->fetchAll();
 $csrf = csrf_token();
 layout_header('Users', $user);
 ?>
-<div class="page-head"><h2>Users &amp; Techs</h2></div>
+<div class="page-head"><h2>Users &amp; Techs</h2>
+  <a class="btn-primary" href="<?= e($inviteUrl) ?>" rel="noopener" data-users-invite>Invite a teammate</a></div>
 <p class="page-sub">Who on your team can sign in, and what they're allowed to do.</p>
 <?php if ($flash): ?><div class="alert<?= $flash[0] === 'ok' ? ' alert-ok' : '' ?>"><?= e($flash[1]) ?></div><?php endif; ?>
-
-<section class="card">
-  <h3>Add a user</h3>
-  <form method="post" class="inline-form" autocomplete="off">
-    <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
-    <input type="hidden" name="action" value="add">
-    <?php if ($hasEmail): ?><label>Sign-in email <small>(used to sign in and to reset the password)</small><input type="email" name="email" required placeholder="jsmith@8westit.com"></label><?php endif; ?>
-    <label>Username <small>(usually their email prefix)</small><input name="username" required placeholder="jsmith"></label>
-    <label>Full name<input name="full_name" placeholder="Jane Smith"></label>
-    <label>Role
-      <select name="role">
-        <option value="tech">Technician</option>
-        <option value="admin">Administrator</option>
-      </select>
-    </label>
-    <label>Password <small>(10+ characters)</small><input type="password" name="password" required></label>
-    <button class="btn-primary">Create</button>
-  </form>
-  <p class="muted small">Administrators can manage users, keys, and settings. Technicians can use the dashboard, run approved actions, and connect to devices.</p>
-</section>
+<div class="mp-callout"><div><strong>People are added once, in 8 West ID.</strong>
+  <p>Invite someone there and choose which apps they can open. They appear on this list after they sign in to Milepost.</p></div></div>
 
 <section class="card">
   <table class="grid">
@@ -173,6 +161,31 @@ layout_header('Users', $user);
     </tbody>
   </table>
 </section>
+
+<?php if ($localSignInWorks): ?>
+<details class="card mp-adv users-backup"<?= $addFailed ? ' open' : '' ?> data-users-backup>
+  <summary>Local Milepost sign-in (backup)</summary>
+  <p class="muted small">A username and password that still work if 8 West ID is unreachable.</p>
+  <form method="post" class="inline-form" autocomplete="off">
+    <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
+    <input type="hidden" name="action" value="add">
+    <?php if ($hasEmail): ?><label>Sign-in email <small>(used to sign in and to reset the password)</small><input type="email" name="email" required placeholder="jsmith@8westit.com"></label><?php endif; ?>
+    <label>Username <small>(usually their email prefix)</small><input name="username" required placeholder="jsmith"></label>
+    <label>Full name<input name="full_name" placeholder="Jane Smith"></label>
+    <label>Role
+      <select name="role">
+        <option value="tech">Technician</option>
+        <option value="admin">Administrator</option>
+      </select>
+    </label>
+    <label>Password <small>(10+ characters)</small><input type="password" name="password" required></label>
+    <button class="btn-ghost">Create</button>
+  </form>
+  <p class="muted small">Administrators can manage users, keys, and settings. Technicians can use the dashboard, run approved actions, and connect to devices.</p>
+</details>
+<?php else: ?>
+<p class="muted" data-users-no-local>Your team signs in with 8 West ID, so there is no local password to set up here.</p>
+<?php endif; ?>
 
 <script>
 document.addEventListener('click', function (ev) {
