@@ -167,6 +167,8 @@ button:disabled,.btn-primary[aria-disabled="true"],.btn-ghost[aria-disabled="tru
 /* offline: a ring, not a pale fill. --ink-3 is at least 4.5:1 on every surface in both themes, and the
    shape differs from the filled online dot, so the state does not rest on colour alone */
 .dot-off{background:transparent;box-shadow:inset 0 0 0 2px var(--ink-3)}
+/* a dot written directly in front of its words keeps a gap from them */
+.dot-lead{margin-right:6px}
 .tag{display:inline-block;padding:2px 8px;border-radius:var(--r-tag);font-size:12px;font-weight:600;
   background:var(--mp-neutral-bg);color:var(--mp-neutral-ink)}
 .tag-done{background:var(--mp-good-bg);color:var(--mp-good-ink)}

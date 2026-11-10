@@ -254,7 +254,7 @@ here are not billing, and closing never deletes anything.</p>
               <input type="hidden" name="action" value="tenant_recipients">
               <input type="hidden" name="id" value="<?= $tid ?>">
               <input type="text" name="emails" aria-label="Operational alert recipients" value="<?= e(implode(', ', $recipients[$tid] ?? [])) ?>"
-                     placeholder="in-app only until addresses are stored">
+                     placeholder="None: in-app alerts only">
               <button class="btn-sm btn-ghost" type="submit">Save</button>
             </form>
           <?php endif; ?>

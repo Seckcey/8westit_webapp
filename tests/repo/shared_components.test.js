@@ -287,3 +287,23 @@ test('a button keeps its label whole: no break inside a word, no shrinking in a 
   assert.match(inForm, /max-width:100%/, 'and on a phone a long label can still wrap between words');
   assert.doesNotMatch(APP_CSS, /\.tenants-grid \.row-actions\{flex-wrap:nowrap\}/, 'the workspace actions may wrap rather than squeeze the row');
 });
+
+test('last gallery pass: small things that looked unfinished', () => {
+  // Westy: the search button sits beside its box at the same size, not under it
+  const westy = read('portal/public/westy.php');
+  assert.match(westy, /<form method="get" action="westy\.php" class="inline-form">\n    <label for="westy-search">Find a computer or client\n      <input id="westy-search" name="q"/);
+  assert.match(westy, /<button type="submit" class="btn-ghost">Search<\/button>/);
+  const feedback = read('portal/lib/westy_feedback_render.php');
+  assert.match(feedback, /<button class="btn-ghost" type="submit">Apply filters<\/button>/);
+  assert.match(feedback, /placeholder="Any model"/);
+  // Platform operations: the hint fits its box
+  assert.match(read('portal/public/tenants.php'), /placeholder="None: in-app alerts only"/);
+  // Clients: the dot keeps a gap from the words after it
+  assert.match(read('portal/public/clients.php'), /<span class="dot dot-lead <\?= \$online > 0 \? 'dot-on' : 'dot-off' \?>"/);
+  assert.match(rule(APP_CSS, '.dot-lead'), /margin-right:6px/);
+  // Add a computer on a phone: the help control is a button, not a bare strip
+  const setup = read('portal/public/assets/css/setup.css');
+  assert.doesNotMatch(setup, /\.setup-helper summary \{ padding: \.3rem 0; border: 0;/);
+  // Team: a username that is the sign-in email is not printed a second time
+  assert.match(read('portal/public/users.php'), /!\(\$hasEmail && strcasecmp\(\(string\)\$u\['username'\], \(string\)\(\$u\['email'\] \?\? ''\)\) === 0\)/);
+});
