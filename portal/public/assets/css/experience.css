@@ -67,7 +67,7 @@
 .nav-chevron {width:16px;height:16px;flex:none;margin-left:auto;transition:transform .15s ease}
 .nav-advanced[open] .nav-chevron {transform:rotate(180deg)}
 /* the count on Alerts repeats the one on Needs attention, so it is the quiet pill */
-.nav-alerts .nav-badge {background:rgba(255,255,255,.14);color:#fff}
+.nav-alerts .nav-badge {background:var(--rail-count-quiet);color:var(--rail-count-quiet-ink)}
 .nav-advanced-links {display:flex;flex-direction:column;gap:2px;padding:0 0 8px}
 .nav-advanced-links>a {display:flex;align-items:center;min-height:38px;padding:8px 10px;gap:10px;border-radius:var(--r-md);font-size:14px;font-weight:500;color:var(--rail-ink)}
 .nav-advanced-links>a:hover {background:var(--rail-hover);color:#fff;text-decoration:none}

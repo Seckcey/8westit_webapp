@@ -13,7 +13,9 @@
  *   - pages by the rail's names, admin pages only for an administrator;
  *   - clients and computers of the signed-in person's MSP only, archived computers left out;
  *   - a computer carries its client, who is signed in, whether it is online, and its host name only
- *     when it was renamed;
+ *     when it was renamed; online means what it means on the lists (real-time presence, read once for
+ *     all rows, or a recent check-in);
+ *   - both lists say whether they were cut;
  *   - names and status only: no address, key, credential or job content.
  *
  * `php -l` cannot catch a JSON endpoint that fatals at run time, so this calls it.
@@ -45,7 +47,7 @@ function lift_function(string $src, string $name): string
 $root = sys_get_temp_dir() . '/mp-palette-data-' . bin2hex(random_bytes(8));
 mkdir($root . '/public', 0700, true); mkdir($root . '/lib', 0700);
 register_shutdown_function(static function () use ($root): void {
-    foreach (['public/palette_data.php', 'lib/render.php', 'lib/tenancy.php', 'lib/settings_access.php', 'run.php'] as $file) { @unlink($root . '/' . $file); }
+    foreach (['public/palette_data.php', 'lib/render.php', 'lib/tenancy.php', 'lib/realtime.php', 'lib/settings_access.php', 'run.php'] as $file) { @unlink($root . '/' . $file); }
     @rmdir($root . '/public'); @rmdir($root . '/lib'); @rmdir($root);
 });
 copy(__DIR__ . '/../public/palette_data.php', $root . '/public/palette_data.php');
@@ -62,6 +64,15 @@ class TenantNotScoped extends RuntimeException {}
 function enforce_https(): void {}
 function current_user(): ?array { return $GLOBALS['test_user']; }
 function tenant_require(): int { return (int)$GLOBALS['test_user']['tenant_id']; }
+function tenant_effective(): ?int { return tenant_require(); }
+// Real-time presence: off unless the run asks for it; when on, it reports one renamed computer as
+// connected although its last check-in is a day old, and records how it was asked.
+function rt_enabled(): bool { return !empty($GLOBALS['test_realtime']); }
+function rt_presence(array $agentIds, ?int $tenantId = null): array
+{
+    $GLOBALS['rt_calls'][] = ['ids' => array_map('intval', $agentIds), 'tenant' => $tenantId];
+    return [101 => ['online' => true], 102 => ['online' => false]];
+}
 function json_out($data, int $code = 200): void { http_response_code($code); echo json_encode($data, JSON_UNESCAPED_SLASHES); exit; }
 function json_err(string $msg, int $code = 400): void { json_out(['ok' => false, 'error' => $msg], $code); }
 function tenant_query(PDO $pdo, string $sql, array $params = []): PDOStatement { $st = $pdo->prepare($sql); $st->execute($params); return $st; }
@@ -89,26 +100,34 @@ function db(): PDO
     return $pdo;
 }
 PHP;
-file_put_contents($root . '/lib/render.php', $stub . "\n" . lift_function($render, 'agent_is_online') . "\n" . lift_function($render, 'mp_nav_pages') . "\n");
+file_put_contents($root . '/lib/render.php', $stub . "\n" . lift_function($render, 'agent_is_online') . "\n"
+    . lift_function($render, 'agent_is_online_with_presence') . "\n" . lift_function($render, 'mp_nav_pages') . "\n");
 file_put_contents($root . '/lib/tenancy.php', "<?php\n");
+file_put_contents($root . '/lib/realtime.php', "<?php\n");
 file_put_contents($root . '/run.php', <<<'PHP'
 <?php
-$GLOBALS['test_user'] = json_decode(base64_decode($argv[1]), true);
-register_shutdown_function(static function (): void { echo "\n__STATUS__" . (http_response_code() ?: 200); });
+$input = json_decode(base64_decode($argv[1]), true);
+$GLOBALS['test_user'] = $input['user'];
+$GLOBALS['test_realtime'] = $input['realtime'];
+$GLOBALS['rt_calls'] = [];
+register_shutdown_function(static function (): void {
+    echo "\n__STATUS__" . json_encode(['status' => http_response_code() ?: 200, 'rt_calls' => $GLOBALS['rt_calls']]);
+});
 require __DIR__ . '/public/palette_data.php';
 PHP);
 
-$run = static function (?array $user) use ($root): array {
+$run = static function (?array $user, bool $realtime = false) use ($root): array {
     $pipes = [];
-    $proc = proc_open([PHP_BINARY, $root . '/run.php', base64_encode(json_encode($user))], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+    $proc = proc_open([PHP_BINARY, $root . '/run.php', base64_encode(json_encode(['user' => $user, 'realtime' => $realtime]))], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
     if (!is_resource($proc)) { throw new RuntimeException('Child process unavailable'); }
     fclose($pipes[0]);
     $out = (string)stream_get_contents($pipes[1]); fclose($pipes[1]);
     $err = (string)stream_get_contents($pipes[2]); fclose($pipes[2]);
     proc_close($proc);
     if ($err !== '' || !str_contains($out, '__STATUS__')) { throw new RuntimeException('palette_data.php failed: ' . $err . $out); }
-    [$json, $status] = explode("\n__STATUS__", $out, 2);
-    return ['status' => (int)$status, 'raw' => $json, 'data' => json_decode($json, true)];
+    [$json, $state] = explode("\n__STATUS__", $out, 2);
+    $state = json_decode($state, true);
+    return ['status' => (int)$state['status'], 'rt_calls' => $state['rt_calls'], 'raw' => $json, 'data' => json_decode($json, true)];
 };
 
 /* ── 1. No session. ──────────────────────────────────────────────────────────────────────────── */
@@ -137,19 +156,39 @@ t('B: a renamed computer sends its host name too, so either name finds it',
     ($byId[101] ?? null) === ['id' => 101, 'label' => 'Front desk 2', 'host' => 'PELICAN-FD-02', 'client' => 'Pelican Dental', 'user' => 'dana.w', 'online' => false]);
 t('B: a computer that never checked in is offline with no signed-in person',
     ($byId[102] ?? null) === ['id' => 102, 'label' => 'OFFICE-PC', 'host' => '', 'client' => 'Juniper Bakery', 'user' => '', 'online' => false]);
-t('B: the list says it was not cut', ($d['devices_capped'] ?? null) === false);
+t('B: both lists say they were not cut', ($d['devices_capped'] ?? null) === false && ($d['clients_capped'] ?? null) === false);
+t('B: with real-time off, presence is never asked', $tech['rt_calls'] === []);
 t('B: nothing of another MSP, no address and no secret reaches the browser',
     !str_contains($tech['raw'], 'OTHER-MSP') && !str_contains($tech['raw'], 'Other MSP') && !str_contains($tech['raw'], 'someone.else')
     && !str_contains($tech['raw'], '10.0.0.9') && !str_contains($tech['raw'], 'do-not-send') && !str_contains($tech['raw'], 'RETIRED-PC'));
 
-/* ── 3. Administrators. ──────────────────────────────────────────────────────────────────────── */
+/* ── 3. Online means what it means on the lists: real-time presence, or a recent check-in. ─────── */
+$live = $run(['id' => 7, 'tenant_id' => 2, 'role' => 'tech'], true);
+$liveById = array_column($live['data']['devices'], null, 'id');
+t('C: presence is read once for all rows, for this MSP, never once per computer',
+    count($live['rt_calls']) === 1 && $live['rt_calls'][0]['tenant'] === 2
+    && array_diff([100, 101, 102], $live['rt_calls'][0]['ids']) === [] && count($live['rt_calls'][0]['ids']) === 3);
+t('C: a computer connected in real time is online although its last check-in is old', ($liveById[101]['online'] ?? null) === true);
+t('C: a computer with a recent check-in stays online without presence', ($liveById[100]['online'] ?? null) === true);
+t('C: a computer that is neither connected nor recently seen is offline', ($liveById[102]['online'] ?? null) === false);
+
+/* ── 4. A viewer (no session can hold this role today; the list is pinned for it anyway). ──────── */
+$viewerRun = $run(['id' => 9, 'tenant_id' => 2, 'role' => 'viewer']);
+$viewerPages = array_column($viewerRun['data']['pages'], 'label', 'href');
+t('D: a viewer gets a 200 and the pages drawn for every signed-in person',
+    $viewerRun['status'] === 200 && isset($viewerPages['index.php'], $viewerPages['work_queue.php'], $viewerPages['clients.php'], $viewerPages['reports.php'], $viewerPages['account.php']));
+t('D: a viewer is offered no staff-only page and no admin page',
+    !isset($viewerPages['mobile_devices.php']) && !isset($viewerPages['bitdefender.php']) && !isset($viewerPages['westy.php'])
+    && !isset($viewerPages['users.php']) && !isset($viewerPages['msp_settings.php']) && !isset($viewerPages['script_library.php']) && !isset($viewerPages['tenants.php']));
+
+/* ── 5. Administrators. ──────────────────────────────────────────────────────────────────────── */
 $admin = array_column($run(['id' => 8, 'tenant_id' => 2, 'role' => 'admin'])['data']['pages'], 'label', 'href');
-t('C: an administrator also gets MSP Admin pages and the script library',
+t('E: an administrator also gets MSP Admin pages and the script library',
     ($admin['users.php'] ?? '') === 'Team' && ($admin['msp_settings.php'] ?? '') === 'Overview' && ($admin['script_library.php'] ?? '') === 'Script Library' && !isset($admin['tenants.php']));
 $houseRun = $run(['id' => 1, 'tenant_id' => 1, 'role' => 'admin']);
 $house = array_column($houseRun['data']['pages'], 'label', 'href');
-t('C: only a house administrator gets Platform operations', ($house['tenants.php'] ?? '') === 'Platform operations');
-t('C: an MSP with no clients or computers gets empty lists, not an error',
+t('E: only a house administrator gets Platform operations', ($house['tenants.php'] ?? '') === 'Platform operations');
+t('E: an MSP with no clients or computers gets empty lists, not an error',
     $houseRun['status'] === 200 && $houseRun['data']['clients'] === [] && $houseRun['data']['devices'] === []);
 
 echo "\n$PASS passed, $FAIL failed\n";

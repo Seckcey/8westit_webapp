@@ -16,6 +16,7 @@
 declare(strict_types=1);
 require_once __DIR__ . '/../lib/render.php';
 require_once __DIR__ . '/../lib/tenancy.php';   // Phase 7 / T-1: the scoping seam
+require_once __DIR__ . '/../lib/realtime.php';  // additive presence, exactly as the computer lists read it
 enforce_https();
 $u = current_user();
 if (!$u) json_err('Unauthorized', 401);
@@ -50,6 +51,10 @@ try {
           LIMIT 500',
         [tenant_require(), tenant_require()]
     )->fetchAll();
+    // Online here must mean what it means on the lists: connected in real time, or seen within its
+    // heartbeat window. One batched presence read for the rows above, never one per computer; when
+    // real-time is off or unreachable it is empty and the check-in time decides alone.
+    $presence = rt_enabled() ? rt_presence(array_column($rows, 'id'), tenant_effective()) : [];
     foreach ($rows as $r) {
         $host  = (string)($r['hostname'] ?? '');
         $label = (string)(($r['display_name'] ?? '') !== '' ? $r['display_name'] : $host);
@@ -61,7 +66,7 @@ try {
             'host'   => $host !== $label ? $host : '',
             'client' => (string)($r['client_name'] ?? ''),
             'user'   => (string)($r['last_user'] ?? ''),
-            'online' => agent_is_online($r),
+            'online' => agent_is_online_with_presence($r, $presence),
         ];
     }
 } catch (TenantScopeMissing|TenantNotScoped $e) { throw $e;   // a refusal must never read as "no devices"
@@ -72,6 +77,7 @@ json_out([
     'pages' => $pages,
     'clients' => $clients,
     'devices' => $devices,
-    // The list is bounded; when the bound is reached the palette says so instead of silently missing computers.
+    // Both lists are bounded; when a bound is reached the palette says so instead of silently missing rows.
+    'clients_capped' => count($clients) >= 500,
     'devices_capped' => count($devices) >= 500,
 ]);

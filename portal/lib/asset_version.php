@@ -6,4 +6,4 @@
  */
 declare(strict_types=1);
 
-if (!defined('MP_ASSET_VER')) define('MP_ASSET_VER', '20261109-search-rail-v1');
+if (!defined('MP_ASSET_VER')) define('MP_ASSET_VER', '20261110-search-rail-v2');

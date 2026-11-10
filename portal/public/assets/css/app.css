@@ -28,6 +28,7 @@
   /* navigation rail: night navy in both themes */
   --rail:#0A1E3B; --rail-hover:rgba(255,255,255,.07); --rail-active:#173A6B; --rail-ink:#DCE8F8; --rail-muted:#9DB2CF;
   --rail-line:rgba(255,255,255,.1); --rail-count:#F9843C; --rail-count-ink:#3A1500;
+  --rail-count-quiet:rgba(255,255,255,.14); --rail-count-quiet-ink:#FFFFFF;
   /* the one warm accent: the line under the logo and progress bars only */
   --horizon:linear-gradient(90deg,#FFC857,#F9843C 55%,#E8505B);
   --r-lg:14px; --r-md:10px; --r-sm:8px; --r-tag:6px; --r-hero:20px; --r-pill:999px;

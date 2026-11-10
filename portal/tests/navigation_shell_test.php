@@ -43,6 +43,8 @@ if (!function_exists('e')) {
 }
 /** The shell's one count. The real function reads the database; the test sets the number. */
 function alerts_open_count(): int { return (int)($GLOBALS['test_open_alerts'] ?? 0); }
+/** The alerts the Needs attention page lists (not ignored, not on an archived computer). */
+function alerts_attention_count(): int { return (int)($GLOBALS['test_attention_alerts'] ?? 0); }
 
 /** Lift one top-level function's source out of render.php by brace matching (no bootstrap needed). */
 function lift_function(string $src, string $name): string
@@ -115,14 +117,32 @@ function rail_group(string $html, string $name): string
 $tech  = ['id' => 7, 'tenant_id' => 2, 'role' => 'tech',  'username' => 'jordan'];
 $admin = ['id' => 8, 'tenant_id' => 2, 'role' => 'admin', 'username' => 'maya'];
 $house = ['id' => 1, 'tenant_id' => 1, 'role' => 'admin', 'username' => 'house'];
-$people = ['technician' => $tech, 'administrator' => $admin, 'house administrator' => $house];
+// No session can hold the viewer role today (sign-in admits administrators and technicians), but the
+// role still has a label, so the rail and the search list are pinned for it too: a viewer is offered
+// nothing that is drawn for staff only.
+$viewer = ['id' => 9, 'tenant_id' => 2, 'role' => 'viewer', 'username' => 'sam'];
+$people = ['technician' => $tech, 'administrator' => $admin, 'house administrator' => $house, 'viewer' => $viewer];
 
 /* ── 1. The search palette's pages ARE the rail: same pages, order, names and roles. ──────────── */
 foreach ($people as $who => $u) {
     $rail = array_map(static fn(array $l): array => [$l['href'], $l['label']], rail_links(render_rail($u, 'index.php')));
     $list = array_map(static fn(array $p): array => [$p['href'], $p['label']], mp_nav_pages($u));
-    t("A: a $who's search pages are the rail's links, in the rail's order, by the rail's names", $rail === $list && count($rail) >= 16);
+    t("A: a $who's search pages are the rail's links, in the rail's order, by the rail's names", $rail === $list && count($rail) >= 13);
 }
+$viewerRail = render_rail($viewer, 'index.php');
+$viewerLinks = array_column(rail_links($viewerRail), 'label', 'href');
+t('A: a viewer gets no staff-only item and no admin page',
+    !isset($viewerLinks['mobile_devices.php']) && !isset($viewerLinks['bitdefender.php']) && !isset($viewerLinks['westy.php'])
+    && !isset($viewerLinks['users.php']) && !isset($viewerLinks['msp_settings.php']) && !isset($viewerLinks['policies.php'])
+    && !isset($viewerLinks['audit_trail.php']) && !isset($viewerLinks['tenants.php']) && rail_group($viewerRail, 'admin') === '');
+t('A: a viewer still gets the items drawn for every signed-in person, exactly as before',
+    array_keys($viewerLinks) === ['index.php', 'work_queue.php', 'clients.php', 'reports.php', 'computers.php', 'alerts.php', 'patches.php',
+        'software.php', 'network.php', 'automation.php', 'automation_assistant.php', 'noc.php', 'baselines.php', 'account.php']);
+t('A: a viewer is offered search but not Add computer in the top bar',
+    str_contains(render_bar($viewer), 'data-mp-palette-open') && !str_contains(render_bar($viewer), 'deploy.php'));
+$order = array_keys(array_column(rail_links(render_rail($house, 'index.php')), 'label', 'href'));
+t('A: the everyday items run Home, Needs attention, Clients, Phones, Protection, Reports, Westy',
+    array_slice($order, 0, 7) === ['index.php', 'work_queue.php', 'clients.php', 'mobile_devices.php', 'bitdefender.php', 'reports.php', 'westy.php']);
 $techLinks  = array_column(rail_links(render_rail($tech, 'index.php')), 'label', 'href');
 $adminLinks = array_column(rail_links(render_rail($admin, 'index.php')), 'label', 'href');
 $houseLinks = array_column(rail_links(render_rail($house, 'index.php')), 'label', 'href');
@@ -220,25 +240,34 @@ foreach (['tools' => $homeRail, 'admin' => $homeRail] as $group => $html) {
 t('D: a remembered group is re-opened before paint by the script after the nav',
     str_contains($homeRail, "localStorage.getItem('mp-nav-'+g[i].getAttribute('data-nav-group'))==='open'"));
 
-/* ── 5. The count: open alerts, on Needs attention and (quietly) on Alerts, in words too. ───────── */
-$GLOBALS['test_open_alerts'] = 3;
+/* ── 5. The counts: each by the rule of its own page, in words as well as a number. ────────────── */
+// Five alerts are open; two of them are ignored, so the Needs attention page lists three.
+$GLOBALS['test_open_alerts'] = 5; $GLOBALS['test_attention_alerts'] = 3;
 $counted = render_rail($tech, 'index.php');
-t('E: Needs attention carries the open-alert count with its meaning in words',
-    preg_match('~<a href="work_queue\.php"[^>]*>.*?Needs attention</span><span class="nav-badge" title="3 open alerts"><span aria-hidden="true">3</span><span class="mp-visually-hidden">, 3 open alerts</span></span></a>~s', $counted) === 1);
-t('E: Alerts carries the same count as the quiet pill',
-    preg_match('~<a href="alerts\.php" class="nav-alerts">.*?Alerts</span><span class="nav-badge" title="3 open alerts">~s', $counted) === 1);
+t('E: Needs attention carries the number its own page lists, with the meaning in words',
+    preg_match('~<a href="work_queue\.php"[^>]*>.*?Needs attention</span><span class="nav-badge" title="3 alerts need attention"><span aria-hidden="true">3</span><span class="mp-visually-hidden">, 3 alerts need attention</span></span></a>~s', $counted) === 1);
+t('E: Alerts carries the open-alert count as the quiet pill',
+    preg_match('~<a href="alerts\.php" class="nav-alerts">.*?Alerts</span><span class="nav-badge" title="5 open alerts"><span aria-hidden="true">5</span>~s', $counted) === 1);
 t('E: no other rail item carries a count', substr_count($counted, 'class="nav-badge"') === 2);
-$GLOBALS['test_open_alerts'] = 1;
-t('E: one alert is singular', str_contains(render_rail($tech, 'index.php'), 'title="1 open alert"'));
-$GLOBALS['test_open_alerts'] = 250;
+// Every alert is ignored: nothing needs attention, so that item shows no pill while Alerts still counts.
+$GLOBALS['test_open_alerts'] = 3; $GLOBALS['test_attention_alerts'] = 0;
+$ignored = render_rail($tech, 'index.php');
+t('E: when every alert is ignored, Needs attention shows no pill',
+    preg_match('~<a href="work_queue\.php"[^>]*>.*?Needs attention</span></a>~s', $ignored) === 1 && substr_count($ignored, 'class="nav-badge"') === 1
+    && str_contains($ignored, 'title="3 open alerts"'));
+$GLOBALS['test_open_alerts'] = 1; $GLOBALS['test_attention_alerts'] = 1;
+$one = render_rail($tech, 'index.php');
+t('E: one alert is singular in both places', str_contains($one, 'title="1 alert needs attention"') && str_contains($one, 'title="1 open alert"'));
+$GLOBALS['test_open_alerts'] = 250; $GLOBALS['test_attention_alerts'] = 250;
 $many = render_rail($tech, 'index.php');
-t('E: a large count is capped in the pill and exact in words', str_contains($many, '<span aria-hidden="true">99+</span>') && str_contains($many, 'title="250 open alerts"'));
-$GLOBALS['test_open_alerts'] = 0;
-t('E: no open alerts means no pill', !str_contains(render_rail($tech, 'index.php'), 'nav-badge'));
-$GLOBALS['test_open_alerts'] = 3;
+t('E: a large count is capped in the pill and exact in words',
+    substr_count($many, '<span aria-hidden="true">99+</span>') === 2 && str_contains($many, 'title="250 alerts need attention"') && str_contains($many, 'title="250 open alerts"'));
+$GLOBALS['test_open_alerts'] = 0; $GLOBALS['test_attention_alerts'] = 0;
+t('E: no alerts (or a failed read, which reports none) means no pill', !str_contains(render_rail($tech, 'index.php'), 'nav-badge'));
+$GLOBALS['test_open_alerts'] = 3; $GLOBALS['test_attention_alerts'] = 3;
 t('E: a page that opts out of the count shows no pill', !str_contains(render_rail($tech, 'mobile_devices.php', false), 'nav-badge'));
 t('E: a signed-out shell never reads the count', !str_contains(render_rail(null, 'index.php'), 'nav-badge'));
-$GLOBALS['test_open_alerts'] = 0;
+$GLOBALS['test_open_alerts'] = 0; $GLOBALS['test_attention_alerts'] = 0;
 
 /* ── 6. The top bar: search on every screen, one quiet Add computer, no repeated area label. ───── */
 $bar = render_bar($tech);

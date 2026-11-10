@@ -860,6 +860,41 @@ function alerts_open_count(): int
         + (function_exists('snmp_network_rule_alerts_open_count')?snmp_network_rule_alerts_open_count():0);
 }
 
+/**
+ * How many alerts the Needs attention page lists: the number beside "Needs attention" in the rail.
+ * It uses the SAME rule as alerts_list('active', ..., true) below (open or acknowledged, on a computer
+ * that is not archived, and not covered by an ignore rule), so the rail and the page cannot disagree.
+ * Network alerts are left out because that page does not list them (they are in Alerts).
+ * tests/repo/navigation_map.test.js fails if this predicate and alerts_list()'s drift apart.
+ *
+ * One tenant-scoped COUNT. A failed read shows no badge (0); a tenancy refusal is never swallowed.
+ */
+function alerts_attention_count(): int
+{
+    try {
+        if (function_exists('alert_ignore_available') && alert_ignore_available(db())) {
+            $st = tenant_prepare(db(),
+                "SELECT COUNT(*)
+                   FROM alerts a
+                   JOIN agents ag ON ag.id = a.agent_id AND ag.tenant_id = ?
+                  WHERE a.status IN('open','acked') AND ag.is_archived=0
+                    AND NOT EXISTS (SELECT 1 FROM alert_ignores i WHERE i.tenant_id=ag.tenant_id
+            AND i.restored_at IS NULL AND BINARY i.rule_key=BINARY a.rule_key
+            AND ((i.scope='once' AND i.agent_id=a.agent_id AND i.alert_id=a.id)
+              OR (i.scope='device' AND i.agent_id=a.agent_id)
+              OR (i.scope='client' AND i.client_id=ag.client_id)))");
+        } else {
+            // Before the ignore table exists there is nothing to leave out (same as alerts_list()).
+            $st = db()->prepare("SELECT COUNT(*) FROM alerts a JOIN agents ag ON ag.id = a.agent_id AND ag.tenant_id = ?
+                                  WHERE a.status IN('open','acked') AND ag.is_archived=0");
+        }
+        $st->execute([tenant_require()]);
+        return (int)$st->fetchColumn();
+    }
+    catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }   // a refusal must never read as "nothing needs attention"
+    catch (Throwable $e) { return 0; }
+}
+
 /** List alerts for the UI, joined to agent names. $status: 'active' (open+acked) | 'resolved' | 'all'.
  *  SQL is INLINE in the seam call (T-7, pre-flight finding #5: assembled-into-a-variable SQL is
  *  invisible to every static guard, and this query joins the scoped `users` table). $where comes

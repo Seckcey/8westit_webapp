@@ -395,10 +395,10 @@ function mp_nav_pages(array $u): array
     ];
     if ($staff) {
         $pages[] = ['label' => 'Phones & tablets', 'href' => 'mobile_devices.php', 'keys' => 'mobile iphone ipad android intune'];
+        $pages[] = ['label' => 'Protection', 'href' => 'bitdefender.php', 'keys' => 'bitdefender antivirus security'];
     }
     $pages[] = ['label' => 'Reports', 'href' => 'reports.php', 'keys' => 'report summary'];
     if ($staff) {
-        $pages[] = ['label' => 'Protection', 'href' => 'bitdefender.php', 'keys' => 'bitdefender antivirus security'];
         $pages[] = ['label' => 'Westy', 'href' => 'westy.php', 'keys' => 'assistant help troubleshoot'];
     }
     foreach ([
@@ -521,19 +521,22 @@ function layout_header(
   </button>
   <nav class="topnav" id="topnav" aria-label="Main navigation">
     <?php $mpActive = mp_nav_active(); ?>
-    <?php /* The one count in the rail: open alerts, shown where people look first (Needs attention)
-             and again, quietly, on Alerts. Read once per page; pages that opt out show no pill. */ ?>
+    <?php /* Two counts, each by the rule of the page it sits on. Needs attention: the alerts that page
+             lists (not ignored, not on an archived computer). Alerts: every open alert, as before, as
+             the quiet pill. Each is one tenant-scoped read; pages that opt out show no pill. */ ?>
+    <?php $attentionAlerts = ($u && $showGlobalAlertCount) ? alerts_attention_count() : 0; ?>
+    <?php $attentionAlertsLabel = $attentionAlerts === 1 ? '1 alert needs attention' : $attentionAlerts . ' alerts need attention'; ?>
     <?php $openAlerts = ($u && $showGlobalAlertCount) ? alerts_open_count() : 0; ?>
     <?php $openAlertsLabel = $openAlerts === 1 ? '1 open alert' : $openAlerts . ' open alerts'; ?>
     <?php mp_nav_link('index.php', 'home', 'Home', $mpActive); ?>
-    <?php mp_nav_link('work_queue.php', 'alerts', 'Needs attention', $mpActive, '', $openAlerts, $openAlertsLabel); ?>
+    <?php mp_nav_link('work_queue.php', 'alerts', 'Needs attention', $mpActive, '', $attentionAlerts, $attentionAlertsLabel); ?>
     <?php mp_nav_link('clients.php', 'clients', 'Clients &amp; computers', $mpActive); ?>
     <?php if ($u && in_array((string)($u['role'] ?? ''), ['admin', 'tech'], true)): ?>
       <?php mp_nav_link('mobile_devices.php', 'mobile', 'Phones &amp; tablets', $mpActive); ?>
+      <?php mp_nav_link('bitdefender.php', 'security', 'Protection', $mpActive); ?>
     <?php endif; ?>
     <?php mp_nav_link('reports.php', 'reports', 'Reports', $mpActive); ?>
     <?php if ($u && in_array((string)($u['role'] ?? ''), ['admin', 'tech'], true)): ?>
-      <?php mp_nav_link('bitdefender.php', 'security', 'Protection', $mpActive); ?>
       <?php mp_nav_link('westy.php', 'assistant', 'Westy', $mpActive); ?>
     <?php endif; ?>
     <?php /* A group is closed until a person opens it; it then stays open for them (remembered in

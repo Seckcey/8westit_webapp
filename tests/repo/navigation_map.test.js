@@ -28,6 +28,8 @@ const RENDER = read('portal/lib/render.php');
 const PALETTE = read('portal/public/palette_data.php');
 const APPJS = read('portal/public/assets/js/app.js');
 const SHELL_CSS = read('portal/public/assets/css/experience.css');
+const APP_CSS = read('portal/public/assets/css/app.css');
+const ALERTS_LIB = read('portal/lib/alerts.php');
 
 /** Pages that draw their own document and no rail, on purpose. Keep this list short and explained. */
 const STANDALONE = {
@@ -153,14 +155,45 @@ test('the rail scrolls under a fixed logo, and the phone header stays short', ()
   assert.match(phone, /\.experience-shell \.topnav \{[^}]*max-height:calc\(100dvh - 62px\);overflow-y:auto;/, 'the phone menu scrolls too');
 });
 
-test('the count sits on Needs attention and, quietly, on Alerts', () => {
+test('each rail count follows the rule of the page it sits on', () => {
+  assert.match(NAV, /\$attentionAlerts = \(\$u && \$showGlobalAlertCount\) \? alerts_attention_count\(\) : 0;/,
+    'Needs attention counts what its page lists; skipped when the page opts out or nobody is signed in');
   assert.match(NAV, /\$openAlerts = \(\$u && \$showGlobalAlertCount\) \? alerts_open_count\(\) : 0;/,
-    'one tenant-scoped count per page, skipped when the page opts out or nobody is signed in');
-  assert.equal((RENDER.match(/alerts_open_count\(\)/g) || []).length, 1, 'the shell reads the count once');
-  assert.match(NAV, /mp_nav_link\('work_queue\.php', 'alerts', 'Needs attention', \$mpActive, '', \$openAlerts, \$openAlertsLabel\)/);
+    'Alerts keeps the open-alert count it always had');
+  assert.equal((RENDER.match(/alerts_attention_count\(\)/g) || []).length, 1, 'the shell reads the attention count once');
+  assert.equal((RENDER.match(/alerts_open_count\(\)/g) || []).length, 1, 'the shell reads the open-alert count once');
+  assert.match(NAV, /mp_nav_link\('work_queue\.php', 'alerts', 'Needs attention', \$mpActive, '', \$attentionAlerts, \$attentionAlertsLabel\)/);
   assert.match(NAV, /mp_nav_link\('alerts\.php', 'alert', 'Alerts', \$mpActive, 'nav-alerts', \$openAlerts, \$openAlertsLabel\)/);
-  assert.ok(NAV.indexOf('$openAlerts =') < NAV.indexOf("mp_nav_link('work_queue.php'"), 'the count is read before the first link that shows it');
-  assert.match(SHELL_CSS, /\.nav-alerts \.nav-badge \{/, 'the repeated count on Alerts is the quiet pill');
+  assert.ok(NAV.indexOf('$attentionAlerts =') < NAV.indexOf("mp_nav_link('work_queue.php'"), 'the count is read before the link that shows it');
+  assert.match(SHELL_CSS, /\.nav-alerts \.nav-badge \{background:var\(--rail-count-quiet\);color:var\(--rail-count-quiet-ink\)\}/,
+    'the count on Alerts is the quiet pill, drawn from tokens');
+  assert.match(APP_CSS, /--rail-count-quiet:rgba\(255,255,255,\.14\); --rail-count-quiet-ink:#FFFFFF;/);
+});
+
+test('the Needs attention count uses the same rule as the Needs attention list', () => {
+  const fn = (name) => {
+    const at = ALERTS_LIB.indexOf(`function ${name}(`);
+    assert.ok(at >= 0, `lib/alerts.php must define ${name}()`);
+    return ALERTS_LIB.slice(at, ALERTS_LIB.indexOf('\n}\n', at));
+  };
+  const squash = (s) => s.replace(/\s+/g, ' ').trim();
+  const ignoreRule = (src) => {
+    const m = src.match(/AND NOT EXISTS \(SELECT 1 FROM alert_ignores i WHERE[\s\S]*?OR \(i\.scope='client' AND i\.client_id=ag\.client_id\)\)\)/);
+    assert.ok(m, 'the ignore rule must be present');
+    return squash(m[0]);
+  };
+  const list = fn('alerts_list');
+  const count = fn('alerts_attention_count');
+  assert.equal(ignoreRule(count), ignoreRule(list), 'an ignored alert is left out of the count exactly as it is left out of the list');
+  assert.match(list, /\$where = "a\.status IN\('open','acked'\)";/, 'the list shows open and acknowledged alerts');
+  assert.match(list, /if \(\$attentionOnly\) \$where \.= ' AND ag\.is_archived=0';/, 'the list leaves out archived computers');
+  assert.equal((count.match(/WHERE a\.status IN\('open','acked'\) AND ag\.is_archived=0/g) || []).length, 2,
+    'the count uses the same statuses and leaves out archived computers, with or without the ignore table');
+  assert.equal((count.match(/ag\.tenant_id = \?/g) || []).length, 2, 'both forms of the count are scoped to the signed-in MSP');
+  assert.match(count, /\$st->execute\(\[tenant_require\(\)\]\);/);
+  assert.match(count, /catch \(TenantScopeMissing\|TenantNotScoped \$e\) \{ throw \$e; \}/, 'a tenancy refusal is never read as zero');
+  assert.match(count, /catch \(Throwable \$e\) \{ return 0; \}/, 'any other failed read shows no badge');
+  assert.doesNotMatch(count, /snmp_/, 'network alerts are not on the Needs attention page, so they are not in its count');
 });
 
 test('no two rail items share an icon, and every icon exists', () => {
@@ -202,8 +235,11 @@ test('the palette names pages as the rail does and finds computers, people and c
   assert.match(PALETTE, /FROM clients c WHERE c\.tenant_id = \? ORDER BY c\.name LIMIT 500/, 'clients are results, read for this MSP only');
   assert.match(PALETTE, /a\.hostname, a\.display_name, a\.last_user, a\.last_seen_at, a\.heartbeat_secs/,
     'host name, signed-in person and check-in time come from the row the palette already reads');
-  assert.match(PALETTE, /'online' => agent_is_online\(\$r\)/, 'online is the same test the lists use');
-  assert.match(PALETTE, /'devices_capped' => count\(\$devices\) >= 500/, 'the palette says when the list was cut');
+  assert.match(PALETTE, /\$presence = rt_enabled\(\) \? rt_presence\(array_column\(\$rows, 'id'\), tenant_effective\(\)\) : \[\];/,
+    'one batched presence read, as the computer lists do, never one per computer');
+  assert.match(PALETTE, /'online' => agent_is_online_with_presence\(\$r, \$presence\)/, 'online is the same test the lists use');
+  assert.match(PALETTE, /'devices_capped' => count\(\$devices\) >= 500/, 'the palette says when the computer list was cut');
+  assert.match(PALETTE, /'clients_capped' => count\(\$clients\) >= 500/, 'and when the client list was cut');
   assert.equal((PALETTE.match(/tenant_query\(db\(\),/g) || []).length, 2, 'two reads, both through the tenant seam');
   assert.doesNotMatch(PALETTE, /public_ip|local_ip|serial|mac_address/, 'names and status only: no addresses or hardware identifiers');
 
@@ -216,4 +252,5 @@ test('the palette names pages as the rail does and finds computers, people and c
   assert.doesNotMatch(section, /'Device'|Jump to a page/, 'a result is a computer, never a "Device"');
   assert.doesNotMatch(section, /method:\s*'POST'|XMLHttpRequest|\.submit\(/, 'the palette only navigates');
   assert.match(section, /Nothing matches “' \+ raw \+ '”\./, 'an empty result says so and says what to try');
+  assert.match(section, /palData\.clients_capped\) note = 'Searching the first 500 clients\.'/, 'a cut client list is announced like a cut computer list');
 });

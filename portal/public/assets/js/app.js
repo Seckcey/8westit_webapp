@@ -861,7 +861,9 @@
       groups.push(['Computers', palPick(palData.devices, words, PAL_MAX.computer, palComputer)]);
       groups.push(['Clients', palPick(palData.clients, words, PAL_MAX.client, palClient)]);
       groups.push(['Go to', palPick(palData.pages, words, PAL_MAX.page, palPage)]);
-      if (palData.devices_capped) note = 'Searching the first 500 computers.';
+      if (palData.devices_capped && palData.clients_capped) note = 'Searching the first 500 computers and the first 500 clients.';
+      else if (palData.devices_capped) note = 'Searching the first 500 computers.';
+      else if (palData.clients_capped) note = 'Searching the first 500 clients.';
     }
     palItems = []; palRows = [];
     palList.textContent = '';
