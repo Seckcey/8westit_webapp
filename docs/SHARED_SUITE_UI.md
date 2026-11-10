@@ -50,7 +50,8 @@ The official `w365-v0.5.1.zip` is 161,410 bytes, SHA-256
 `c9d97ed74f6ed02ad1b15e85589317d53c8fcafda86c9d83ed1db4c9eb392b26`.
 All 10 payload files match the manifest; manifest SHA-256 is
 `6e53239e4b4973a7adc0385724b8f3ccc02c88adf3eaa2772907bce129dd74cf`.
-`MP_ASSET_VER=20261105-launcher-v051` refreshes browser assets.
+That sync set `MP_ASSET_VER` to `20261105-launcher-v051` to refresh browser assets. Later changes have
+bumped it again; the current value is in `portal/lib/asset_version.php`.
 
 The display registry omits retired Logbook and Cloudline tiles, including when an
 older token still carries their durable keys. It retains Central, Milepost,
