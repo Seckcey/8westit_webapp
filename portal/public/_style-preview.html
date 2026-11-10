@@ -273,6 +273,93 @@
   <div class="setup-device-tabs"><button type="button" class="is-selected">Windows</button><button type="button">Mac</button><button type="button">Linux</button></div>
 </div>
 
+<div class="pv-sec"><h2>Home, first run (markup from resources/views/home_first_steps.php)</h2><p class="pv-note">Administrator with no client yet, then with a client.</p></div>
+<div class="cols">
+  <section class="home-panel"><div class="home-no-work home-first-run">
+    <span class="home-empty-icon" aria-hidden="true"><svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2.5"/><path d="M12 8v4M10 10h4"/><path d="M8.5 20h7M12 16v4"/></svg></span>
+    <h3>Let’s connect your first computer.</h3>
+    <ol class="home-route" aria-label="First steps" data-home-first-steps>
+  <li class="is-now">
+    <span class="home-route-mark" aria-hidden="true">1</span>
+    <div class="home-route-copy">
+      <b>Add a client</b>
+      <p>A client is a business you support.</p>
+          </div>
+    <a class="btn-primary btn-sm" href="clients.php?add=1">Add client</a>  </li>
+  <li class="">
+    <span class="home-route-mark" aria-hidden="true">2</span>
+    <div class="home-route-copy">
+      <b>Connect its first computer</b>
+      <p>Choose the client, then follow the setup steps on that computer.</p>
+    </div>
+    <a class="btn-ghost btn-sm" href="deploy.php">Add computer</a>
+  </li>
+  <li>
+    <span class="home-route-mark" aria-hidden="true">3</span>
+    <div class="home-route-copy">
+      <b>Invite your team <span class="tag">Optional</span></b>
+      <p>Each person signs in with their own 8 West ID account.</p>
+    </div>
+    <a class="btn-ghost btn-sm" href="https://id.example.test/users.php" rel="noopener">Invite a teammate</a>  </li>
+</ol>
+  </div></section>
+  <section class="home-panel"><div class="home-no-work home-first-run">
+    <span class="home-empty-icon" aria-hidden="true"><svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2.5"/><path d="M12 8v4M10 10h4"/><path d="M8.5 20h7M12 16v4"/></svg></span>
+    <h3>Let’s connect your first computer.</h3>
+    <ol class="home-route" aria-label="First steps" data-home-first-steps>
+  <li class="is-done">
+    <span class="home-route-mark" aria-hidden="true">✓</span>
+    <div class="home-route-copy">
+      <b><span class="sr-only">Done: </span>Add a client</b>
+      <p>A client is a business you support.</p>
+          </div>
+      </li>
+  <li class="is-now">
+    <span class="home-route-mark" aria-hidden="true">2</span>
+    <div class="home-route-copy">
+      <b>Connect its first computer</b>
+      <p>Choose the client, then follow the setup steps on that computer.</p>
+    </div>
+    <a class="btn-primary btn-sm" href="deploy.php">Add computer</a>
+  </li>
+  <li>
+    <span class="home-route-mark" aria-hidden="true">3</span>
+    <div class="home-route-copy">
+      <b>Invite your team <span class="tag">Optional</span></b>
+      <p>Each person signs in with their own 8 West ID account.</p>
+    </div>
+    <a class="btn-ghost btn-sm" href="https://id.example.test/users.php" rel="noopener">Invite a teammate</a>  </li>
+</ol>
+  </div></section>
+</div>
+
+<div class="pv-sec"><h2>Users page head (markup from users.php)</h2></div>
+<div class="page-head"><h2>Users &amp; Techs</h2>
+  <a class="btn-primary" href="#" data-users-invite>Invite a teammate</a></div>
+<p class="page-sub">Who on your team can sign in, and what they're allowed to do.</p>
+<div class="mp-callout"><div><strong>People are added once, in 8 West ID.</strong>
+  <p>Invite someone there and choose which apps they can open. They appear on this list after they sign in to Milepost.</p></div></div>
+<section class="card">
+  <table class="grid">
+    <thead><tr><th>Username</th><th>Name</th><th>Sign-in email</th><th>Role</th><th>Status</th><th>Last login</th></tr></thead>
+    <tbody>
+      <tr><td>rhale <span class="tag">you</span></td><td>Robin Hale</td><td>robin@harborline.example</td><td>Administrator<div class="small muted">Can manage users, keys, and settings</div></td><td><span class="tag tag-done">Active</span></td><td class="muted">2 hours ago</td></tr>
+      <tr><td>dokafor</td><td>Dana Okafor</td><td>dana@harborline.example</td><td>Technician<div class="small muted">Can view devices and run approved actions</div></td><td><span class="tag tag-done">Active</span></td><td class="muted">yesterday</td></tr>
+    </tbody>
+  </table>
+</section>
+<details class="card mp-adv users-backup" data-users-backup>
+  <summary>Local Milepost sign-in (backup)</summary>
+  <p class="muted small">A username and password that still work if 8 West ID is unreachable.</p>
+  <form method="post" class="inline-form" autocomplete="off" onsubmit="return false">
+    <label>Sign-in email <small>(used to sign in and to reset the password)</small><input type="email" name="email" placeholder="jsmith@8westit.com"></label>
+    <label>Username <small>(usually their email prefix)</small><input name="username" placeholder="jsmith"></label>
+    <label>Password <small>(10+ characters)</small><input type="password" name="password"></label>
+    <button class="btn-ghost" type="button">Create</button>
+  </form>
+</details>
+<p class="muted">In any workspace but the house one: Your team signs in with 8 West ID, so there is no local password to set up here.</p>
+
 <div class="pv-sec"><h2>Command palette and toast</h2></div>
 <div class="mp-palette pv-palette"><div class="mp-palette-box">
   <input type="text" value="pel" aria-label="Search">
@@ -283,7 +370,7 @@
 </div></div>
 <p style="margin-top:14px"><span class="mp-toast show pv-toast" role="status">Saved</span></p>
 
-<div class="pv-sec"><h2>Sign in (markup from login.php)</h2><p class="pv-note">The real page fills the window; open /login.php on a PHP server to see it.</p></div>
+<div class="pv-sec"><h2>Sign in (markup from login.php)</h2><p class="pv-note">Shown with the notice a visitor sees when 8 West ID refused them. The real page fills the window; open /login.php on a PHP server to see it.</p></div>
 <div class="login-body pv-login">
   <header class="login-hero">
     <div class="login-brand">
@@ -292,6 +379,11 @@
     </div>
   </header>
   <div class="login-card">
+    <div class="mp-callout mp-callout-caution" role="status" data-signin-sso-refused>
+      <div><strong>8 West ID couldn't sign you in to Milepost.</strong>
+        <p>Sign in to 8 West ID again, then retry. If it keeps happening, ask your administrator to check your Milepost access.</p>
+        <a href="#">Open 8 West ID</a></div>
+    </div>
     <a class="btn-primary btn-lg login-sso" href="#">Continue with 8 West ID</a>
     <div class="login-or">or use a Milepost password</div>
     <form method="post" autocomplete="off" onsubmit="return false">

@@ -70,7 +70,6 @@ $preferences = is_array($_SESSION['suite_preferences'] ?? null) ? $_SESSION['sui
 $greeting = mp_home_greeting($user, (string)($preferences['time_zone'] ?? 'UTC'), time());
 $hasWesty = in_array($user['role'] ?? '', ['admin', 'tech'], true) && ai_enabled();
 $canAddClient = ($user['role'] ?? '') === 'admin';
-$hasSetupClient = array_filter($home['clients'], static fn(array $client): bool => $client['setup_allowed']) !== [];
 $setup = $home['setup'];
 $showFirstComputer = $home['computer_count'] === 0 && $home['sources']['agents'];
 layout_header('Home', $user);
@@ -133,12 +132,22 @@ layout_header('Home', $user);
         <a class="btn btn-ghost btn-sm home-review" href="alerts.php">Review alerts</a></article>
       <?php endif; ?>
       <?php if ($home['top_items'] === [] && $home['network_alerts'] === 0): ?>
+      <?php if ($showFirstComputer): ?>
+      <div class="home-no-work home-first-run">
+        <span class="home-empty-icon" aria-hidden="true"><?= mp_nav_icon('deploy') ?></span>
+        <h3>Let’s connect your first computer.</h3>
+        <?php ['known' => $clientsKnown, 'has_client' => $hasClient] = mp_home_first_step_clients($home);
+              $inviteUrl = suite_issuer_base_url() . '/users.php';
+              require __DIR__ . '/../resources/views/home_first_steps.php'; ?>
+      </div>
+      <?php else: ?>
       <div class="home-no-work">
         <span class="home-empty-icon" aria-hidden="true"><?= mp_nav_icon('deploy') ?></span>
-        <h3><?= $showFirstComputer ? 'Let’s connect your first computer.' : 'No work found in the available reports.' ?></h3>
-        <p><?= $showFirstComputer ? ($hasSetupClient || $canAddClient ? 'Choose its client, then follow the setup steps.' : 'Ask an administrator to add the client first. You can then connect its computer.') : 'You can check the computers or review all alerts for more detail.' ?></p>
-        <a class="btn btn-primary" href="<?= $showFirstComputer ? ($hasSetupClient || $canAddClient ? 'deploy.php' : 'clients.php') : 'computers.php' ?>"><?= $showFirstComputer ? ($hasSetupClient || $canAddClient ? 'Add computer' : 'View clients') : 'View computers' ?></a>
+        <h3>No work found in the available reports.</h3>
+        <p>You can check the computers or review all alerts for more detail.</p>
+        <a class="btn btn-primary" href="computers.php">View computers</a>
       </div>
+      <?php endif; ?>
       <?php endif; ?>
       <div class="home-report-note">Based on the latest available reports. <a href="index.php" aria-label="Refresh Home reports">Refresh</a><?php if (!alerts_enabled()): ?> · New alert checking is off.<?php endif; ?><?php if (!$patchOn): ?> · Update reporting is off.<?php elseif ($patchFleet === [] && $home['computer_count'] > 0): ?> · No update reports available.<?php endif; ?></div>
     </section>
