@@ -137,9 +137,15 @@ test('Row menus: plain labels, a note under the choices, and an honest screensho
   const gallery = read('portal/tests/screens_gallery.mjs');
   assert.match(gallery, /await page\.click\(click, \{ timeout: 5000 \}\);[\s\S]{0,700}await page\.evaluate\(\(\) => window\.scrollTo\(0, 0\)\);/, 'the gallery returns to the top after a click, so the parked skip link is not drawn on the page');
   assert.ok(gallery.includes('skip_link_focused'), 'and records whether the skip link has focus');
-  // Needs attention: the menu opens under the whole action cell, so it hides no button of its own row
-  assert.ok(attentionCss.includes('.attention-list .grid td.attention-action{position:relative;white-space:nowrap}'));
-  assert.ok(attentionCss.includes('.attention-list .attention-menu{position:static}') && attentionCss.includes('.attention-list .attention-menu-panel{top:calc(100% - 8px);right:14px}'));
+  // Needs attention: the menu is anchored to its own "…" button, 6px under it, as the Alerts menu is
+  assert.ok(attentionCss.includes('.attention-menu{position:relative;') && attentionCss.includes('.attention-menu-panel{position:absolute;z-index:20;right:0;top:calc(100% + 6px);'));
+  assert.ok(!attentionCss.includes('.attention-list .attention-menu{position:static}') && !attentionCss.includes('top:calc(100% - 8px)'), 'not to the bottom of the row');
+  assert.ok(attentionCss.includes('background:var(--surface);box-shadow:var(--shadow-pop)') , 'an opaque surface with a shadow');
+  // the button it covers is not drawn while it is open, so no edge shows around the menu; it can still take focus
+  assert.ok(attentionCss.includes('.attention-list td.attention-action:has(.attention-menu[open]:not(.opens-up)) .attention-westy-link{opacity:0}'));
+  // on the last rows it opens upward when there is no room under the button inside the list
+  assert.ok(attentionCss.includes('.attention-menu.opens-up .attention-menu-panel{top:auto;bottom:calc(100% + 6px)}'));
+  assert.ok(queue.includes("if (box.bottom > frame.bottom && opener.top - box.height - 6 >= frame.top) menu.classList.add('opens-up');"));
   // and the gallery opens a menu on the last row of both lists, where a clipped panel would show
   assert.ok(gallery.includes("state: 'row-menu-last', click: '#alerts-body tr:last-child .attention-menu > summary'") && gallery.includes("state: 'row-menu-last', click: '#wq-table tbody tr:nth-last-child(1 of :has(.attention-menu)) .attention-menu > summary'"));
 });
