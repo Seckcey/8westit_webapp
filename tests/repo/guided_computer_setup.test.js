@@ -51,3 +51,79 @@ test('scoped resume and honest progress work against a real isolated database', 
     assert.fail(`Setup scope tests failed: ${error.stdout || ''}${error.stderr || error.message}`);
   }
 });
+
+test('step 3 keeps checking only when asked, for a bounded time, with nothing secret in the address', () => {
+  // started by the person, counted down on the server, clamped to a whole number in range
+  assert.match(deploy, /const MP_SETUP_WATCH_MAX = 30;/);
+  assert.match(deploy, /\$watch = \$newReady && is_string\(\$watchRaw\) && ctype_digit\(\$watchRaw\) \? min\(MP_SETUP_WATCH_MAX, \(int\)\$watchRaw\) : 0;/);
+  assert.match(deploy, /if \(\$watch > 0\) \{\s*header\('Refresh: 10; url=' \. \$stepUrl\(\$watch > 1 \? \['watch' => \$watch - 1\] : \[\]\) \. '#setup-status'\);/);
+  assert.ok(deploy.indexOf("header('Refresh: 10;") < deploy.indexOf("layout_header('Add a computer'"), 'sent before the page is drawn');
+  // the address it reloads carries the link's row number and nothing else about the link
+  const stepUrl = deploy.slice(deploy.indexOf('$stepUrl = static function'), deploy.indexOf('if ($watch > 0)'));
+  assert.match(stepUrl, /http_build_query\(\['resume' => \$newKeyId, 'system' => \$system\]/);
+  assert.doesNotMatch(stepUrl, /\$newKey\b|\$newUrl|\$url\b|key_value|token|\$deployLink|OneLiner/);
+  // no script does the checking, and nothing reloads by a tag in the page
+  const js = read('portal/public/assets/js/setup.js');
+  assert.doesNotMatch(js, /fetch\(|XMLHttpRequest|innerHTML|setInterval|setTimeout|location\.reload|location\.href/);
+  assert.doesNotMatch(deploy, /http-equiv/i);
+  // the person can start it and stop it, and is told how long it runs
+  assert.match(deploy, /<a href="<\?= e\(\$stepUrl\(\['watch' => MP_SETUP_WATCH_MAX\]\)\) \?>#setup-status">Keep checking for me<\/a>/);
+  assert.match(deploy, /<a href="<\?= e\(\$stepUrl\(\)\) \?>#setup-status">Stop checking<\/a>/);
+  assert.match(deploy, /Checking every 10 seconds, for about <\?= \$minutes \?> more minute/);
+  assert.match(deploy, /Checked when this page opened\./);
+  assert.match(deploy, /<a class="btn-sm btn-ghost" href="<\?= e\(\$stepUrl\(\)\) \?>#setup-status">Refresh status<\/a>/);
+});
+
+test('step 3 lists each computer on one row and says plainly what is known', () => {
+  const step3 = deploy.slice(deploy.indexOf('<?php if ($newReady): $url = $newUrl;'), deploy.indexOf('<?php elseif ($step === 1): ?>'));
+  assert.match(step3, /<h4>Computers connected with this link<\/h4>/);
+  assert.match(step3, /<strong>Waiting for the first computer\.<\/strong>\s*<p>If the installer shows an error, it stays on that computer’s screen\.<\/p>/);
+  assert.match(step3, /\['reporting' => 'tag-done', 'inventory' => 'tag-queued', 'waiting' => 'tag-queued', 'stale' => 'tag-error'\]/);
+  assert.match(step3, /<a class="setup-computer-name" href="agent\.php\?id=<\?= \(int\)\$receipt\['agent_id'\] \?>">/);
+  assert.match(step3, /'checked in ' \. \$agoWords\(\$receipt\['last_seen_at'\] \?\? null\)/);
+  assert.doesNotMatch(step3, /mp-panel is-info|Last check-in \(UTC\): <\?=/, 'no left-bar panels, no raw UTC line in the row');
+  // the system switch is a filter of links to the same link, shown when more than one system is on
+  assert.match(step3, /<div class="seg setup-system-seg" role="group" aria-label="Which system does the computer use\?">/);
+  assert.match(step3, /href="<\?= e\(\$stepUrl\(\['system' => \$key\]\)\) \?>"/);
+  assert.doesNotMatch(deploy, /setup-system-picker|selected<\/span>|>Change<\/summary>/);
+  // the pinned sentences: once each, the link note as a quiet line, the release notes in Technical details
+  for (const once of ['A link is ready. Creating a link does not connect a computer.', 'Older computers are still available in the client’s computer list.',
+    'Milepost for Mac 0.5 adds health reports', 'Milepost for Linux 0.2 supports', 'A computer administrator must run the first upgrade from an older agent locally.',
+    'Run a downloaded Windows installer within four hours.']) {
+    assert.strictEqual(step3.split(once).length - 1, 1, once);
+  }
+  const technical = step3.slice(step3.indexOf('<summary>Technical details</summary>'));
+  for (const inside of ['Milepost for Mac 0.5 adds health reports', 'Milepost for Linux 0.2 supports', 'A computer administrator must run the first upgrade',
+    'automatically asks for administrator approval', 'error stays visible and gives the location of a local result log', 'within four hours']) {
+    assert.ok(technical.includes(inside), `${inside} is inside Technical details`);
+  }
+  assert.match(step3, /<p class="setup-quiet">A link is ready\. Creating a link does not connect a computer\.<\/p>/);
+  // the setup link is printed where it always was and nowhere new: the download button, the QR
+  // code's data, and the copy box inside Technical details
+  assert.strictEqual(step3.split('e($url)').length - 1, 3);
+  assert.ok(technical.includes('<code id="dl-url"><?= e($url) ?></code>'));
+  assert.ok(step3.indexOf('<details class="setup-details setup-not-showing">') < step3.indexOf('<summary>Technical details</summary>'));
+});
+
+test('"It didn\'t show up?" says what to check, in order, without blame or a secret', () => {
+  const help = read('portal/resources/views/setup_not_showing.php');
+  const order = ['Look at that computer first.', 'Was the installer downloaded more than four hours ago?', 'Is the computer online?', 'Was it already in Milepost under another client?', 'Still stuck?'];
+  let at = -1;
+  for (const line of order) { const next = help.indexOf(line); assert.ok(next > at, line); at = next; }
+  assert.match(help, /It has to reach <strong><\?= e\(\$notShowingHost\) \?><\/strong>/);
+  assert.match(help, /<a href="westy\.php">Ask Westy<\/a>/, 'a plain link: step 3 never loads Westy');
+  assert.doesNotMatch(help, /\$url|download\.php|key_value|token|<script|data-mp-ask-westy/);
+  assert.doesNotMatch(help, /you forgot|your fault|you failed|wrong|should have/i);
+  for (const page of [deploy, read('portal/public/client.php')]) {
+    assert.match(page, /<summary>It didn’t show up\?<\/summary>/);
+    assert.match(page, /require __DIR__ \. '\/\.\.\/resources\/views\/setup_not_showing\.php';/);
+  }
+  // the helper beside step 3 no longer sends the person to "an experienced teammate"
+  assert.doesNotMatch(deploy, /ask an experienced teammate/);
+  assert.match(deploy, /If the computer does not appear: look at that computer first\./);
+  // the client page shows it only for a client with a waiting link and no computer, and reads no link secret
+  const client = read('portal/public/client.php');
+  assert.match(client, /if \(\$total === 0\) \{/);
+  assert.match(client, /\$notShowingFresh = 'deploy\.php\?resume=' \. \$waitingLink;/);
+  assert.doesNotMatch(client, /key_value|id_make_share_token/);
+});

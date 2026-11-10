@@ -22,12 +22,6 @@ html[data-theme="dark"] .setup-coast img { content: url('../img/experience-coast
 .setup-main, .setup-connect, .setup-choice { min-width: 0; }
 .setup-connect.card, .setup-choice.card { margin:0;padding: 22px 24px; border: 1px solid var(--line); background: var(--surface); border-radius: var(--r-lg); box-shadow: var(--shadow-sm); }
 .setup-connect h3, .setup-choice h3 { font: 700 20px/1.3 var(--font-display); letter-spacing: -.01em; margin: 0 0 .5rem; }
-.setup-system-selected {display:flex;align-items:center;gap:12px; margin: 0 0 1.3rem; }
-.setup-system-picker {position:relative;z-index:3;font-size:.94rem}
-.setup-system-picker>summary {color:var(--blue);font-weight:600;cursor:pointer;padding:4px}
-.setup-system-options {position:absolute;top:100%;left:0;min-width:145px;display:grid;gap:2px;padding:6px;border:1px solid var(--line);border-radius:var(--r-md);background:var(--surface);box-shadow:var(--shadow-pop)}
-.setup-system-options>a {display:block;padding:8px 10px;border-radius:var(--r-sm)}
-.setup-system-options>a:hover {background:var(--surface-2)}
 .setup-device-tabs { display: inline-flex; gap: 2px; padding: 3px; margin-bottom: 1.2rem; flex-wrap: wrap; border-radius: var(--r-md); background: var(--surface-3); }
 .setup-device-tabs button { min-height: 32px; padding: 6px 14px; border: 0; border-radius: var(--r-sm); color: var(--slate); background: transparent; font: 600 13.5px/1.2 var(--font-ui); cursor: pointer; }
 .setup-device-tabs .is-selected { color: var(--ink); background: var(--surface); box-shadow: var(--shadow-sm); }
@@ -39,12 +33,27 @@ html[data-theme="dark"] .setup-coast img { content: url('../img/experience-coast
 .setup-computer-art { display: block; width: 115%;max-width:115%;height:200px; margin-left:-12%;object-fit: contain; }
 .setup-actions { display: flex; align-items: center; flex-wrap: wrap; gap: .7rem; margin: .75rem 0; }
 .setup-actions .btn-primary, .setup-actions .btn-ghost { min-height: 40px; }
-.setup-note { display: flex; gap: .5rem; color: var(--slate); font-size: .88rem; margin: 1rem 0 1.3rem; }
-.setup-note > span { color: var(--blue); }
-.setup-connection-state { display: flex; gap: .85rem; align-items: center; padding: 12px 14px; border: 0; border-radius: 12px; background: var(--mp-info-bg); margin: 1rem 0; }
-.setup-connection-state > div { flex: 1; min-width: 0; }
-.setup-connection-state p { font-size: .82rem; line-height: 1.5; margin: .3rem 0 0; color: var(--slate); }
 .setup-clock { font-size: 2rem; line-height: 1; color: var(--blue); }
+/* Step 3: the install screen is also the waiting screen. One hairline row per computer that reached
+   Milepost through this link; a quiet line says when the page last looked. */
+.setup-system-seg { margin: 0 0 1rem; }
+.setup-status { margin: 1.4rem 0 1rem; padding-top: 1.1rem; border-top: 1px solid var(--line); scroll-margin-top: 80px; }
+.setup-status-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: .7rem; }
+.setup-status-head h4 { margin: 0; font: 700 15px/1.35 var(--font-display); color: var(--ink); }
+.setup-waiting { display: flex; gap: .85rem; align-items: center; padding: 12px 14px; border-radius: 12px; background: var(--mp-info-bg); }
+.setup-waiting > div { flex: 1; min-width: 0; }
+.setup-waiting p { font-size: 13.5px; line-height: 1.5; margin: .2rem 0 0; color: var(--slate); }
+.setup-computers { list-style: none; margin: 0; padding: 0; }
+.setup-computers li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; padding: 10px 0; border-bottom: 1px solid var(--line); min-width: 0; }
+.setup-computers li:first-child { border-top: 1px solid var(--line); }
+.setup-computer-name { font-weight: 650; overflow-wrap: anywhere; }
+.setup-computer-facts { color: var(--slate); font-size: 13.5px; }
+.setup-computer-help { flex-basis: 100%; color: var(--slate); font-size: 13px; }
+.setup-checking { margin: .75rem 0 0; font-size: 13.5px; color: var(--slate); }
+.setup-quiet { margin: .45rem 0 0; font-size: 13px; color: var(--slate); }
+.setup-not-showing-list { margin: .2rem 0 0; padding-left: 1.3rem; font-size: 14px; line-height: 1.55; }
+.setup-not-showing-list li { margin: .55rem 0; }
+.setup-not-showing-more { margin: .9rem 0 0; font-size: 14px; }
 .setup-details { border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface-2); margin-top: .9rem; min-width: 0; }
 .setup-details > summary { cursor: pointer; padding: .8rem 1rem; color: var(--slate); font-size: 14px; font-weight: 600; }
 .setup-details-content { padding: 0 1rem 1rem; min-width: 0; }
@@ -112,8 +121,6 @@ html[data-theme="dark"] .setup-coast img { content: url('../img/experience-coast
   .setup-layout { grid-template-columns: minmax(0, 1fr) 205px; gap: 16px; }
   .setup-connect.card, .setup-choice.card { padding: 1.3rem; }
   .setup-install-body { grid-template-columns: minmax(0, 1fr) 25%; }
-  .setup-connection-state { flex-wrap: wrap; }
-  .setup-connection-state > div { flex-basis: calc(100% - 50px); }
   .setup-coast { width: 220px; height: 125px; }
 }
 @media (max-width: 800px) {

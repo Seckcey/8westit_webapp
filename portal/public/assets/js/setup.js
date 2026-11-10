@@ -18,10 +18,4 @@
   });
   var qr = document.querySelector('[data-qr-text]');
   if (qr && window.QRCode) new QRCode(qr, { text: qr.getAttribute('data-qr-text'), width: 160, height: 160 });
-  document.querySelectorAll('a[href="#setup-system-change"]').forEach(function (link) {
-    link.addEventListener('click', function () {
-      var details = document.getElementById('setup-system-change');
-      if (details) details.open = true;
-    });
-  });
 })();

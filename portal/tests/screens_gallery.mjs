@@ -179,6 +179,9 @@ const PUBLIC_SCREENS = ['login.php', 'setup.php', 'password_reset.php'];
  *                   { fill: ['<css>', 'text'] }, { check: '<css>' }, { click: '<css>' } or
  *                   { submit: '<css>' } (a click that loads the next page). A filled form and the page a
  *                   form leads to can then be photographed, not only an empty one.
+ *   holdRefresh: true  for a page that asks the browser to open it again after some seconds (a
+ *                   "Refresh" header): the header is written to the manifest and taken off, so the
+ *                   picture is of this page and not of the next one
  *   own: true       gives the state a browser context of its own, so what its steps leave behind on the
  *                   server (a review in progress, say) cannot show up in another screen's picture
  * and `views: [...]` limits a state to some viewports. What was found is written to the manifest
@@ -221,7 +224,8 @@ const SCREEN_STATES = {
   'index.php': [{ state: 'default' }, { state: 'new-msp-setup-set-aside', sso: 'msp-admin', roles: ['admin'] }],
   'policy_preview.php': [{ state: 'default', query: 'agent_id={agent.server}' }],
   'hardware_outcome.php': [{ state: 'default', query: 'id={agent.online_windows}' }],
-  'client.php': [{ state: 'default', query: 'id=10' }],
+  'client.php': [{ state: 'default', query: 'id=10' },
+    { state: 'setup-link-and-no-computer', query: 'id=60', sso: 'msp-waiting', roles: ['admin'] }],
   'client_report.php': [{ state: 'default', query: 'id=10' }],
   'customer_monitoring.php': [{ state: 'default', query: 'id=10' }],
   'unifi_network.php': [{ state: 'default', query: 'id=30' }, { state: 'connected', query: 'id=30', connected: true }],
@@ -236,7 +240,14 @@ const SCREEN_STATES = {
       steps: [{ fill: ['#customer-name', 'Harbor Dental'] }, { fill: ['#customer-report-email', 'office@harbor-dental.example.test'] }, { click: '#customer-more-options > summary' }] },
     { state: 'add-client-review', query: 'onboarding=1', sso: 'msp-new', roles: ['admin'], own: true,
       steps: [{ fill: ['#customer-name', 'Harbor Dental'] }, { fill: ['#customer-report-email', 'office@harbor-dental.example.test'] }, { submit: '#customer-onboarding-form button.btn-primary' }] }],
-  'deploy.php': [{ state: 'default' }],
+  // Step 3 of Add a computer on the first-run path: waiting, checking by itself, the first computer
+  // reporting, and the "It didn't show up?" help open. Technical details stays closed in every one of
+  // them: it holds the setup link. (The links here belong to made-up MSPs and are made-up words.)
+  'deploy.php': [{ state: 'default' },
+    { state: 'step-3-waiting', query: 'resume=60&onboarding=1', sso: 'msp-waiting', roles: ['admin'] },
+    { state: 'step-3-checking', query: 'resume=60&onboarding=1&watch=30', sso: 'msp-waiting', roles: ['admin'], holdRefresh: true },
+    { state: 'step-3-first-computer-reporting', query: 'resume=70&onboarding=1', sso: 'msp-reporting', roles: ['admin'] },
+    { state: 'step-3-not-showing-help', query: 'resume=60&onboarding=1', sso: 'msp-waiting', roles: ['admin'], click: 'details.setup-not-showing > summary' }],
   'westy_diag.php': [{ state: 'report', query: 'session=1' }, { state: 'report-connected', query: 'session=1', connected: true }],
   'westy_queue.php': [{ state: 'awaiting-approval', query: 'id=7e57a11e-0b5e-4c1a-9d2e-00000000a11e' }],
   'compliance_pack.php': [{ state: 'default', query: 'id=10' }],
@@ -507,7 +518,7 @@ function gitHead() {
   return r.status === 0 ? r.stdout.trim() : null;
 }
 
-async function capture(ctx, { screen, role, state, dataset, view, query, openDetails, connected, sso, open, type, escape, click, steps }) {
+async function capture(ctx, { screen, role, state, dataset, view, query, openDetails, connected, sso, open, type, escape, click, steps, holdRefresh }) {
   const name = `${screen.replace(/\.php$/, '')}__${role || 'signed-out'}__${state}__${view.key}`;
   const file = `${name}.png`;
   const url = `/${screen}${query ? `?${query}` : ''}`;
@@ -536,6 +547,15 @@ async function capture(ctx, { screen, role, state, dataset, view, query, openDet
     pendingBodies.push(r.text().then((t) => { item.body = t.replace(/\s+/g, ' ').slice(0, 300); }).catch(() => {}));
   });
   const entry = { file, screen, url, role: role || 'signed-out', state, dataset, viewport: `${view.width}x${view.height}`, theme: view.theme, connected: Boolean(connected), sign_in: sso ? `8 West ID (${sso})` : (role ? 'local' : 'none') };
+  if (holdRefresh) {
+    await page.route((u) => u.origin === BASE && u.pathname === `/${screen}`, async (route) => {
+      const answer = await route.fetch();
+      const headers = { ...answer.headers() };
+      entry.refresh_header = headers.refresh || null;
+      delete headers.refresh;
+      await route.fulfill({ response: answer, headers });
+    });
+  }
   try {
     const response = await page.goto(BASE + url, { waitUntil: 'load', timeout: 45000 });
     await page.waitForLoadState('networkidle', { timeout: 2500 }).catch(() => {});
