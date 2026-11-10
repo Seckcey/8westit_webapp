@@ -219,7 +219,12 @@
 .alerts-page .alert-review-meta{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;margin-top:8px}
 .alerts-page .alert-review-meta time.alert-age{display:inline;color:var(--ink-3);font-size:12.5px;white-space:nowrap}
 .alerts-page .alert-review-meta .attention-technical[open]{flex:1 1 100%}
-.alerts-page .alerts-table th.alert-c-owner{width:148px}
+/* "Technical details" sits on the same line as the status and the age, not a few pixels under it */
+.alerts-page .alert-review-meta .attention-technical{margin:0;font-size:12.5px}
+.alerts-page .alert-review-meta .attention-technical summary{display:inline-flex;align-items:center;min-height:24px}
+.alerts-page .alert-review-meta .attention-technical p{margin:6px 0 2px}
+/* Owner is wide enough for its longest option ("Unassigned", or a full name) */
+.alerts-page .alerts-table th.alert-c-owner{width:196px}
 .alerts-page .alerts-table td.alert-c-owner select{width:100%;min-width:0}
 .alerts-page .alerts-table th.alert-c-actions{width:236px}
 .alerts-page .alerts-table td.alert-c-device,.alerts-page .alerts-table td.alert-c-problem{overflow-wrap:anywhere}
@@ -227,6 +232,10 @@
 .alerts-page .alerts-table .alert-actions{min-width:0}
 .alerts-page .alerts-table .alert-actions>a.btn-sm{flex:1 1 100%}
 .alerts-page .alerts-table .alert-actions>button.btn-sm{flex:1 1 auto}
+/* the mute length belongs to Mute: the two share a line and never split across lines */
+.alerts-page .alerts-table .alert-mute{display:flex;flex:1 1 100%;flex-wrap:nowrap;gap:8px;min-width:0}
+.alerts-page .alerts-table .alert-mute select{flex:none;width:auto}
+.alerts-page .alerts-table .alert-mute .btn-sm{flex:1 1 auto}
 
 /* narrow list (a phone, or a small screen beside the rail): each alert is a card, as on Needs attention */
 @container alertslist (max-width:860px){
@@ -241,5 +250,5 @@
   .alerts-page .alerts-table td.alert-c-owner{grid-row:4;max-width:260px}
   .alerts-page .alerts-table td.alert-c-actions{grid-row:5}
   .alerts-page .alerts-table td.alert-c-owner select,.alerts-page .alerts-table .alert-actions select{min-height:44px}
-  .alerts-page .alerts-table .alert-actions>.btn-sm{min-height:44px}
+  .alerts-page .alerts-table .alert-actions>.btn-sm,.alerts-page .alerts-table .alert-mute .btn-sm{min-height:44px}
 }

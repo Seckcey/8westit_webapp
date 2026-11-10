@@ -43,7 +43,15 @@ test('Needs attention: every filter tab is in view on a phone', () => {
 });
 
 test('Health board: plain words, and each card has the width its content needs', () => {
-  assert.ok(noc.includes('assets/css/noc.css?v=<?= e(MP_ASSET_VER) ?>-noc1">'), 'the page links its own stylesheet, with its own version suffix');
+  assert.ok(noc.includes('assets/css/noc.css?v=<?= e(MP_ASSET_VER) ?>-noc2">'), 'the page links its own stylesheet, with its own version suffix');
+  // Open alerts on a phone: cards, so Condition (what is wrong) is read in full
+  assert.ok(noc.includes('<table class="grid mini noc-alerts">'));
+  for (const cell of ['na-severity', 'na-device', 'na-condition', 'na-age', 'na-owner', 'na-actions']) {
+    assert.ok(noc.includes(cell + '"'), `the ${cell} cell is named`);
+  }
+  assert.ok(nocCss.includes('.noc-page .noc-alerts tbody tr{display:grid;grid-template-columns:auto minmax(0,1fr);'), 'each alert is a card on a phone');
+  assert.ok(nocCss.includes('.noc-page .noc-alerts td.na-condition{grid-column:1/-1;grid-row:3;'), 'Condition has the full width of the card');
+  assert.ok(noc.includes('data-owner data-source=') && noc.includes('data-ack="<?= (int)$al[\'id\'] ?>" data-ack-action=') && noc.includes('data-mute="60" data-source='), 'the controls keep the attributes their script reads');
   for (const raw of ['agent_update.target_version</code>', 'Phase 6.1', "textContent = 'acked'", '<th>Devices</th>', '<th>Device</th>', 'No devices to show']) {
     assert.ok(!noc.includes(raw), `"${raw}" is not shown`);
   }
@@ -120,4 +128,28 @@ test('All computers and the client page: no second Add computer, quiet row butto
   assert.ok(dashboard.includes('assets/css/computers.css?v='), 'the client page loads the same stylesheet');
   assert.match(computersCss, /\.client-dashboard-site \.agents-grid td:last-child \.btn-sm\.btn-primary\{background:var\(--surface\)/);
   assert.match(computersCss, /\.client-dashboard-site \.agents-grid th,[^{]*td\.cell-lastseen\{white-space:nowrap\}/, 'Status and Last seen stay on one line');
+});
+
+test('Release fixes: Mute keeps its length beside it, Owner fits, and a computer name stays on one line', () => {
+  // Alerts: the mute length and Mute are one group that never splits across lines
+  assert.match(alerts, /const mute = el\('span', 'alert-mute'\);\s*mute\.appendChild\(choices\);\s*mute\.appendChild\(btn\('Mute', 'btn-sm btn-ghost', \(\) => workflowMute\(a, Number\(choices\.value\)\)\)\);\s*actions\.appendChild\(mute\);/);
+  assert.match(attentionCss, /\.alerts-page \.alerts-table \.alert-mute\{display:flex;flex:1 1 100%;flex-wrap:nowrap;/);
+  // Owner: wide enough for "Unassigned" or a full name
+  assert.match(attentionCss, /\.alerts-page \.alerts-table th\.alert-c-owner\{width:196px\}/);
+  // "Technical details" shares the line of the status and the age
+  assert.match(attentionCss, /\.alerts-page \.alert-review-meta \.attention-technical\{margin:0;/);
+  // All computers at 1440: the list is 1116 wide; the fixed columns leave the name at least 200.
+  const width = (col) => Number((computersCss.match(new RegExp('\\.cl-list th\\.cl-c-' + col + '\\{width:(\\d+)px\\}')) || [])[1]);
+  const fixed = ['status', 'user', 'system', 'needs', 'seen', 'action'].reduce((sum, col) => sum + width(col), 0);
+  assert.ok(Number.isFinite(fixed), 'every fixed column has a pixel width');
+  assert.match(computersCss, /\.cl-list th\.cl-c-client\{width:17%\}/);
+  const name = 1116 - fixed - Math.round(1116 * 0.17);
+  assert.ok(name >= 200, 'the Computer column keeps at least 200px at 1440: ' + name);
+  assert.ok(width('user') >= 120 && width('system') >= 128, 'Signed in and System keep room for their values');
+  // the Mac and Linux page's button matches its tab
+  const native = read('portal/lib/native_workspace.php');
+  assert.ok(native.includes("'View computer details'") && !native.includes("'View device details'"));
+  // changed stylesheets carry a new suffix
+  assert.ok(alerts.includes('attention.css?v=<?= e(MP_ASSET_VER) ?>-alerts2">'));
+  assert.ok(computers.includes('computers.css?v=<?= e(MP_ASSET_VER) ?>-cl3">') && dashboard.includes('-cl3">'));
 });
