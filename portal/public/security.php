@@ -317,7 +317,8 @@ $actionClass = static fn (string $state): string => match ($state) {
 
 layout_header('Computer security', $user, false);
 ?>
-<link rel="stylesheet" href="assets/css/security.css?v=<?= e(MP_ASSET_VER) ?>">
+<link rel="stylesheet" href="assets/css/security.css?v=<?= e(MP_ASSET_VER) ?>-sec2">
+<link rel="stylesheet" href="assets/css/fleet-screens.css?v=<?= e(MP_ASSET_VER) ?>-fleet1">
 <div class="security-page">
 <div class="page-head">
   <h2>Computer security</h2>
@@ -349,9 +350,9 @@ layout_header('Computer security', $user, false);
 
 <?php if ($summary === null): ?>
   <div class="mp-panel is-info">
-    <div class="mp-panel-title">Security evidence could not be read.</div>
-    <div class="mp-panel-sub muted">No provider status is inferred. The gateway may be unavailable, unsynchronized,
-      or refusing this reader. Milepost monitoring and jobs remain operational.</div>
+    <div class="mp-panel-title">Protection reports could not be read.</div>
+    <div class="mp-panel-sub muted">Nothing is assumed about your computers' protection. The connection to the security
+      provider may be down, may not have synced yet, or may not be allowed for this workspace. The rest of Milepost keeps working.</div>
   </div>
 <?php else: ?>
   <?php $health = $summary['sync_health']; $license = $summary['license_evidence']; ?>
@@ -416,7 +417,7 @@ layout_header('Computer security', $user, false);
       <p class="muted small">No computers match this view. That does not mean every computer is protected.</p>
     <?php else: ?>
       <div class="security-table-wrap" tabindex="0" role="region" aria-label="Computer security reports">
-      <table class="grid mini" style="margin-top:14px">
+      <table class="grid mini fleet-stack fs-sec" style="margin-top:14px">
         <thead><tr><th>Computer</th><th>Operating system</th><th>Protection</th><th>Managed by Milepost</th><th>Last report</th></tr></thead>
         <tbody><?php foreach ($filteredEndpoints as $endpoint): ?>
           <?php $detailQuery = http_build_query(['endpoint' => $endpoint['endpoint_ref'], 'q' => $query, 'filter' => $filter], '', '&', PHP_QUERY_RFC3986); ?>

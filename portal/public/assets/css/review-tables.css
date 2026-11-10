@@ -17,6 +17,14 @@
 .review-table.grid.mini .review-col-name{min-width:120px;overflow-wrap:anywhere}
 .review-table.grid.mini .review-col-text{min-width:110px;overflow-wrap:anywhere}
 .review-table .review-col-signals{min-width:140px}
-/* the sentences: wide enough to read as sentences, not one word per line */
-.review-table .review-col-flags{min-width:200px}
-.review-table .review-col-flags>div+div,.review-table .review-col-signals>div+div{margin-top:6px}
+/* Review flags are sentences, so they get the full width of the table: one line under the row they
+     belong to, joined to it (no rule between the two). */
+.review-table.grid.mini tr.has-flags>td{border-bottom:0}
+.review-table.grid.mini tr.review-flags-row>td{padding-top:0;color:var(--slate);font-size:13px}
+.review-table tr.review-flags-row:hover,.review-table tr.has-flags:hover{background:transparent}
+.review-table .review-flags-row div+div,.review-table .review-col-signals>div+div{margin-top:6px}
+/* On a phone the table is wider than its frame, so a flags line would run off to the right with it.
+   Keep each flag inside the visible width instead. */
+@media(max-width:780px){.review-table .review-flags-row div{max-width:calc(100vw - 96px)}}
+/* a row with nothing to review still says so, quietly */
+.review-table .review-flags-none{color:var(--ink-3)}

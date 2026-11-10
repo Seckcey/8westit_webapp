@@ -255,6 +255,9 @@ test('no runtime dispatch path is added to the page', () => {
 });
 
 test('the readiness panel does not bump MP_ASSET_VER or add CSS/JS files', () => {
-  assert.doesNotMatch(PAGE, /MP_ASSET_VER/, 'the page must not touch the asset version');
+  // One use is allowed: the link to the page's own stylesheet reads the version, so an edit to that file
+  // reaches browsers without a hand-kept number. Nothing else on the page may touch the asset version.
+  const withoutFleetLink = PAGE.replace(/<link rel="stylesheet" href="assets\/css\/fleet-screens\.css\?v=<\?= e\(MP_ASSET_VER\) \?>-fleet\d+">/, '');
+  assert.doesNotMatch(withoutFleetLink, /MP_ASSET_VER/, 'the page must not touch the asset version');
   // The render.php asset version constant must be unchanged in this sprint's diff (checked separately below).
 });

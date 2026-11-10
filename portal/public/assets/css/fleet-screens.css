@@ -1,0 +1,125 @@
+/* Fleet screens: small page-scoped rules for Policies, Rules for a computer, Scripts and fixes and
+   Software. Built from the shared tokens in app.css; nothing here redefines a token or a shared class. */
+
+/* Policies: the Rename box, Save and Delete share one baseline and one height */
+.pol-actions{align-items:flex-end;flex-wrap:nowrap}
+.pol-actions .inline-form{align-items:flex-end;gap:8px;flex-wrap:nowrap}
+.pol-actions .inline-form label{min-width:180px}
+.pol-actions .btn-sm{min-height:38px}
+@media(max-width:780px){
+  .pol-actions,.pol-actions .inline-form{flex-wrap:wrap}
+  .pol-actions .btn-sm{min-height:44px}
+}
+
+/* Rules for a computer: the setting name gets room; stored names sit in the details list */
+.pv-rules td:first-child{min-width:240px}
+.pv-rules td:nth-child(2){overflow-wrap:anywhere}
+.pv-keys{margin-top:8px;font-size:12.5px}
+.pv-keys dt{font-weight:400}
+.pv-keys dd{font-weight:400}
+
+/* Scripts and fixes: every section bar reads the same way, left to right: marker, title, one line */
+details.mp-collapse>summary.card-head.mp-collapse-sum{justify-content:flex-start;align-items:baseline;gap:4px 10px;flex-wrap:wrap}
+details.mp-collapse>summary.card-head.mp-collapse-sum h3{margin:0;text-align:left}
+details.mp-collapse>summary.card-head.mp-collapse-sum .mp-tile-sum{flex:1 1 200px;min-width:0}
+/* the links that jump down this page are plain links, not a tab strip: none of them is "current" */
+.fx-jump{display:flex;flex-wrap:wrap;align-items:center;gap:2px 16px;margin:0 0 14px;font-size:13px}
+.fx-jump>span{color:var(--ink-3);font-weight:600}
+.fx-jump a{display:inline-flex;align-items:center;min-height:30px;font-weight:600}
+@media(max-width:780px){.fx-jump a{min-height:44px}}
+
+/* Software: the search box and its button share one height */
+.sw-search{display:flex;gap:8px;align-items:stretch;max-width:420px;margin:0 0 10px}
+.sw-search-field{position:relative;flex:1 1 auto;min-width:0}
+.sw-search-field svg{position:absolute;left:10px;top:50%;transform:translateY(-50%);opacity:.55;pointer-events:none}
+.sw-search .sw-search-field input{width:100%;margin:0;padding-left:30px}
+.sw-search .btn-ghost{min-height:38px}
+@media(max-width:780px){.sw-search{max-width:none}}
+
+/* Script catalog: the checkbox keeps its size when the script's name wraps onto two lines */
+.mp-cat label input[type="checkbox"]{flex:0 0 17px;width:17px;height:17px;margin:0}
+
+/* Phone: a table that cannot fit becomes a list of labelled rows, so no column is ever the one cut off.
+   The labels mirror each table's column headings; portal/tests/fleet_plain_words_test.php keeps the two
+   in step. The headings stay in the page for assistive technology. */
+@media(max-width:780px){
+  .grid.fleet-stack{display:block;border:0;border-radius:0;background:transparent;box-shadow:none;overflow:visible}
+  .grid.fleet-stack thead{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0,0,0,0);border:0}
+  .grid.fleet-stack tbody{display:block}
+  .grid.fleet-stack tbody tr{display:block;padding:10px 0;border-bottom:1px solid var(--line)}
+  .grid.fleet-stack tbody tr:last-child{border-bottom:0}
+  .grid.fleet-stack tbody tr:hover{background:transparent}
+  /* label at the left, value at the right; a cell may hold several elements, so no grid or flex here */
+  .grid.fleet-stack tbody td{display:block;position:relative;min-height:30px;padding:4px 0 4px 42%;border:0;font-size:14px;
+    white-space:normal;overflow-wrap:break-word;text-align:left}
+  .grid.fleet-stack tbody td::before{content:var(--fs-label);position:absolute;left:0;top:5px;width:39%;font-size:12.5px;font-weight:600;line-height:1.6;color:var(--ink-3)}
+  .grid.fleet-stack tbody td:empty{display:none}
+  /* the row's own name, and a cell of buttons, take the full width and carry no label */
+  .grid.fleet-stack.fs-network tbody td:nth-child(8),
+  .grid.fleet-stack.fs-pv tbody td:nth-child(1),
+  .grid.fleet-stack.fs-lic tbody td:nth-child(1),
+  .grid.fleet-stack.fs-lic tbody td:nth-child(7),
+  .grid.fleet-stack.fs-inv tbody td:nth-child(1),
+  .grid.fleet-stack.fs-sec tbody td:nth-child(1),
+  .grid.fleet-stack.fs-groups tbody td:nth-child(1),
+  .grid.fleet-stack.fs-groups tbody td:nth-child(5),
+  .grid.fleet-stack.fs-members tbody td:nth-child(1),
+  .grid.fleet-stack.fs-members tbody td:nth-child(4),
+  .grid.fleet-stack.fs-rulesets tbody td:nth-child(1),
+  .grid.fleet-stack.fs-rulesets tbody td:nth-child(5),
+  .grid.fleet-stack.fs-assign tbody td:nth-child(1),
+  .grid.fleet-stack.fs-assign tbody td:nth-child(5){padding-left:0;min-height:0}
+  .grid.fleet-stack.fs-network tbody td:nth-child(8)::before,
+  .grid.fleet-stack.fs-pv tbody td:nth-child(1)::before,
+  .grid.fleet-stack.fs-lic tbody td:nth-child(1)::before,
+  .grid.fleet-stack.fs-lic tbody td:nth-child(7)::before,
+  .grid.fleet-stack.fs-inv tbody td:nth-child(1)::before,
+  .grid.fleet-stack.fs-sec tbody td:nth-child(1)::before,
+  .grid.fleet-stack.fs-groups tbody td:nth-child(1)::before,
+  .grid.fleet-stack.fs-groups tbody td:nth-child(5)::before,
+  .grid.fleet-stack.fs-members tbody td:nth-child(1)::before,
+  .grid.fleet-stack.fs-members tbody td:nth-child(4)::before,
+  .grid.fleet-stack.fs-rulesets tbody td:nth-child(1)::before,
+  .grid.fleet-stack.fs-rulesets tbody td:nth-child(5)::before,
+  .grid.fleet-stack.fs-assign tbody td:nth-child(1)::before,
+  .grid.fleet-stack.fs-assign tbody td:nth-child(5)::before{content:none}
+  .fs-network td:nth-child(1){--fs-label:"Status"}
+  .fs-network td:nth-child(2){--fs-label:"IP address"}
+  .fs-network td:nth-child(3){--fs-label:"MAC address"}
+  .fs-network td:nth-child(4){--fs-label:"Name"}
+  .fs-network td:nth-child(5){--fs-label:"Type"}
+  .fs-network td:nth-child(6){--fs-label:"Open ports"}
+  .fs-network td:nth-child(7){--fs-label:"Last seen"}
+  .fs-pv td:nth-child(2){--fs-label:"Value"}
+  .fs-pv td:nth-child(3){--fs-label:"Set by"}
+  .fs-lic td:nth-child(2){--fs-label:"Vendor"}
+  .fs-lic td:nth-child(3){--fs-label:"Counts installs named"}
+  .fs-lic td:nth-child(4){--fs-label:"Seats"}
+  .fs-lic td:nth-child(5){--fs-label:"Expires"}
+  .fs-lic td:nth-child(6){--fs-label:"Notes"}
+  .fs-inv td:nth-child(2){--fs-label:"Publisher"}
+  .fs-inv td:nth-child(3){--fs-label:"Computers"}
+  .fs-inv td:nth-child(4){--fs-label:"Versions"}
+  .fs-sec td:nth-child(2){--fs-label:"Operating system"}
+  .fs-sec td:nth-child(3){--fs-label:"Protection"}
+  .fs-sec td:nth-child(4){--fs-label:"Managed by Milepost"}
+  .fs-sec td:nth-child(5){--fs-label:"Last report"}
+  .fs-groups td:nth-child(2){--fs-label:"Client"}
+  .fs-groups td:nth-child(3){--fs-label:"Site"}
+  .fs-groups td:nth-child(4){--fs-label:"Computers"}
+  .fs-members td:nth-child(2){--fs-label:"Client"}
+  .fs-members td:nth-child(3){--fs-label:"Group"}
+  .fs-rulesets td:nth-child(2){--fs-label:"Description"}
+  .fs-rulesets td:nth-child(3){--fs-label:"Settings"}
+  .fs-rulesets td:nth-child(4){--fs-label:"Updated"}
+  .fs-assign td:nth-child(2){--fs-label:"Applies to"}
+  .fs-assign td:nth-child(3){--fs-label:"Priority"}
+  .fs-assign td:nth-child(4){--fs-label:"Status"}
+  .grid.fleet-stack tbody td:first-child{font-weight:600}
+  .grid.fleet-stack tbody td:first-child .muted{font-weight:400}
+  .fs-network tbody td:first-child{font-weight:400}
+  .pv-rules td:first-child{min-width:0}
+  .grid.fleet-stack .inline-form,.grid.fleet-stack .pol-actions{flex-wrap:wrap}
+  .grid.fleet-stack .inline-form label{min-width:0;flex:1 1 160px}
+  .grid.fleet-stack select,.grid.fleet-stack input{max-width:100%}
+}

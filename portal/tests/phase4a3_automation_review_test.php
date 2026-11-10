@@ -154,7 +154,7 @@ $gateText = strtolower(json_encode([$snapEvt['gates'], $snapSch['gates']]));
 foreach (['approved', 'healthy', ' ready', 'production-ready', 'production ready'] as $bad) {
     t("gate text never says '$bad'", strpos($gateText, $bad) === false);
 }
-t('gate on label is the unverified wording', stripos($snapEvt['gates']['event']['label'], 'unverified') !== false);
+t('gate on label is the not-signed-off wording', stripos($snapEvt['gates']['event']['label'], 'not yet signed off') !== false);
 
 /* ── 7-9. Row containment: off stays off; on+gate-off contained; on+gate-on execution-capable. ─────── */
 $sSchedOn  = null; foreach ($snapSch['schedules'] as $r) { if ($r['name'] === 'Nightly cleanup') $sSchedOn = $r; }

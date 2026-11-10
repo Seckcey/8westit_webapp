@@ -60,8 +60,8 @@ function mp_toggle_decision(string $kind, bool $on, bool $gateOn): array
     if (!$on)    return ['ok' => true, 'error' => null];   // turning OFF is always allowed
     if ($gateOn) return ['ok' => true, 'error' => null];
     $msg = $kind === 'schedule'
-        ? 'Scheduled tasks cannot be turned on while the scheduled-script master switch is off. An administrator must turn that switch on first — doing so is a release, not a Phase 4A sign-off.'
-        : 'Automatic fixes cannot be turned on while the event-automation master switch is off. An administrator must turn that switch on first — doing so is a release, not a Phase 4A sign-off.';
+        ? 'Scheduled tasks cannot be turned on while the scheduled-script master switch is off. An administrator must turn that switch on first — doing so is a release decision, not a sign-off for production.'
+        : 'Automatic fixes cannot be turned on while the event-automation master switch is off. An administrator must turn that switch on first — doing so is a release decision, not a sign-off for production.';
     return ['ok' => false, 'error' => $msg];
 }
 

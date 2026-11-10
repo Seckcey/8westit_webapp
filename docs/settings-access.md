@@ -14,7 +14,7 @@ local password recovery/change path. No role or login admission is changed.
 |---|---|---|
 | My Milepost preferences | All existing Milepost users | Personal Westy preference; ID profile/preferences link; house-local password only |
 | Technician Workspace | Admin and technician | Normal support, deployment/enrollment, monitoring views, rename, existing client tools |
-| MSP Admin | Own-MSP admin | Operational recipients, staff access, company branding, policies, monitoring rules, integrations and Westy capabilities |
+| MSP Admin | Own-MSP admin | Operational recipients, staff access, company branding, policies, monitoring rules, integrations and Westy settings |
 | Platform Operations | Existing house tenant 1 admin | MSP tenancy and global mail diagnostics |
 | Client Admin in ID | Current native or personal CSA client owner/admin | ID owns delegated ordinary-member People/report-contact operations; MP service owns operational name only |
 

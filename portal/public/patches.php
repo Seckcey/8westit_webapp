@@ -23,10 +23,10 @@ $loadFailed = $report === null;   // the query could not run: unknown, not "no c
 $compliance = $report ?? [];
 
 // Fleet totals from the rows already loaded.
-$fDevices = 0; $fReporting = 0; $fCompliant = 0; $fPending = 0; $fCritical = 0; $fReboots = 0;
+$fDevices = 0; $fReporting = 0; $fCompliant = 0; $fReboots = 0;
 foreach ($compliance as $c) {
     $fDevices   += (int)$c['devices'];  $fReporting += (int)$c['reporting']; $fCompliant += (int)$c['compliant'];
-    $fPending   += (int)$c['pending'];  $fCritical  += (int)$c['critical'];  $fReboots   += (int)$c['reboots'];
+    $fReboots   += (int)$c['reboots'];
 }
 $fNotReporting = max(0, $fDevices - $fReporting);   // no update report yet: unknown, never counted as up to date
 $fWaiting      = max(0, $fReporting - $fCompliant); // reported, and at least one update is waiting
@@ -101,7 +101,7 @@ $meter = static function (array $r) use ($pct): string {
 
 layout_header('Updates', $user);
 ?>
-<link rel="stylesheet" href="assets/css/updates.css?v=<?= e(MP_ASSET_VER) ?>-updates3">
+<link rel="stylesheet" href="assets/css/updates.css?v=<?= e(MP_ASSET_VER) ?>-updates5">
 <div class="updates-page">
 <div class="page-head">
   <div>
@@ -134,7 +134,7 @@ layout_header('Updates', $user);
       <strong>Update figures could not be loaded.</strong>
       <p>Milepost could not read which computers are behind just now. Nothing here says they are up to date. Check your connection and try again.</p>
     </div>
-    <a class="btn-sm btn-ghost" href="patches.php">Try again</a>
+    <a class="btn-sm btn-ghost" href="patches.php<?= e(($show !== 'all' || $q !== '') ? '?' . http_build_query(array_filter(['show' => $show !== 'all' ? $show : null, 'q' => $q !== '' ? $q : null], static fn ($v) => $v !== null)) : '') ?>">Try again</a>
   </div>
 <?php elseif ($fDevices === 0): ?>
   <div class="mp-empty upd-empty" data-upd-empty>
@@ -435,7 +435,8 @@ layout_header('Updates', $user);
   const RO_STATUS_TAG = { running: 'tag-sev-info', paused: 'tag-st-acked', halted: 'tag-sev-critical', completed: 'tag-st-resolved', draft: 'tag-st-acked' };
   // Display-only labels — the underlying stage/reboot/classification values sent to the server are unchanged.
   const STAGE = { canary: 'Test computers', early: 'Early group', broad: 'Everyone', exclude: 'Skip' };
-  const stageLbl = (s) => STAGE[s] || s || '—';
+  // a stage Milepost has no name for is shown by its own name and marked, so it never reads as a built-in one
+  const stageLbl = (s) => STAGE[s] || (s ? String(s).charAt(0).toUpperCase() + String(s).slice(1).replace(/_/g, ' ') + ' (custom stage)' : '—');
   const REBOOT = { if_required: 'Restart only if needed', never: 'Never restart', force: 'Restart any time' };
   const DOW = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
   const CLS = { SecurityUpdates: 'Security', CriticalUpdates: 'Critical', UpdateRollups: 'Rollups', Updates: 'Updates', Drivers: 'Drivers', FeaturePacks: 'Feature' };
@@ -454,7 +455,7 @@ layout_header('Updates', $user);
       em.appendChild(el('span', 'muted small', ADMIN ? ' Use "New update plan" at the top of this page, or "Update this client" on a row, to install updates in stages.' : ' An administrator can create one to install updates in stages.'));
       w.appendChild(em); return;
     }
-    const tb = el('table', 'grid mini'), th = el('thead'), htr = el('tr');
+    const tb = el('table', 'grid mini upd-stack upd-t-plans'), th = el('thead'), htr = el('tr');
     ['Plan', 'Applies to', 'Stage', 'Status', 'Progress', ''].forEach(h => htr.appendChild(el('th', null, h)));
     th.appendChild(htr); tb.appendChild(th);
     const body = el('tbody');
@@ -471,7 +472,7 @@ layout_header('Updates', $user);
       const inprog = (p.pending || 0) + (p.installing || 0) + (p.installed || 0);
       const progTd = el('td', 'muted small', `${p.verified || 0} of ${ro.total} done, ${p.failed || 0} failed, ${inprog} in progress`);
       if (gate.held) {
-        progTd.appendChild(el('div', 'muted small', 'Held because computers in this plan have open alerts'));
+        progTd.appendChild(el('div', 'muted small', 'Held because computers in this stage have open or acknowledged alerts'));
         progTd.appendChild(el('div', null, gate.reason));
         const age = gate.age_seconds == null ? 'Age unknown' : `Observed for ${Math.floor(gate.age_seconds / 60)} min`;
         progTd.appendChild(el('div', 'muted small', `${age} · first observed ${gate.started_at || 'unknown'} UTC`));
@@ -480,7 +481,7 @@ layout_header('Updates', $user);
       } else if (gate.state === 'unavailable') {
         progTd.appendChild(el('div', 'muted small', 'Health-gate history unavailable; current hold state is unknown.'));
       } else if (gate.state === 'not_recorded') {
-        progTd.appendChild(el('div', 'muted small', 'No health-gate observations recorded; any earlier hold start is unknown.'));
+        progTd.appendChild(el('div', 'muted small', 'No health check has been recorded for this plan, so any earlier hold start is unknown.'));
       }
       if ((gate.history || []).length) {
         const history = el('details'), summary = el('summary', null, 'Health-gate history (latest 20 records)');
@@ -498,7 +499,7 @@ layout_header('Updates', $user);
         if (note) progTd.appendChild(el('div', 'muted small', note));
       }
       tr.appendChild(progTd);
-      const act = el('td');
+      const actTd = el('td'), act = el('div', 'row-actions upd-row-actions'); actTd.appendChild(act);
       if (ADMIN) {
         if (ro.status === 'draft' || ro.status === 'paused') act.appendChild(btn('Start', 'btn-sm btn-primary', () => post({ action: 'rollout_status', id: ro.id, to: 'running' }).then(load)));
         if (ro.status === 'running') act.appendChild(btn('Pause', 'btn-sm btn-ghost', () => post({ action: 'rollout_status', id: ro.id, to: 'paused' }).then(load)));
@@ -508,7 +509,7 @@ layout_header('Updates', $user);
         }
         act.appendChild(btn('Delete', 'btn-sm btn-danger', () => { if (confirm('Delete this plan?')) post({ action: 'rollout_delete', id: ro.id }).then(load); }));
       }
-      tr.appendChild(act); body.appendChild(tr);
+      tr.appendChild(actTd); body.appendChild(tr);
     }
     tb.appendChild(body); w.appendChild(tb);
   }
@@ -517,7 +518,7 @@ layout_header('Updates', $user);
     const w = $('ro-schedule-list'); if (!w) return; w.textContent = '';
     if (!(data.schedules || []).length) return;
     w.appendChild(el('h4', null, 'Recurring plans'));
-    const tb = el('table', 'grid mini'), th = el('thead'), hr = el('tr');
+    const tb = el('table', 'grid mini upd-stack upd-t-sched'), th = el('thead'), hr = el('tr');
     ['Plan', 'Applies to', 'Schedule', 'Last run', 'On', ''].forEach(x => hr.appendChild(el('th', null, x)));
     th.appendChild(hr); tb.appendChild(th); const body = el('tbody');
     for (const s of data.schedules) {
@@ -532,13 +533,13 @@ layout_header('Updates', $user);
       tr.appendChild(when);
       tr.appendChild(el('td', 'muted small', localStamp(s.last_run_at)));
       const on = el('td'); on.appendChild(onOff(!!s.is_enabled)); tr.appendChild(on);
-      const act = el('td');
+      const actTd = el('td'), act = el('div', 'row-actions upd-row-actions'); actTd.appendChild(act);
       if (ADMIN) {
         act.appendChild(btn(s.is_enabled ? 'Turn off' : 'Turn on', s.is_enabled ? 'btn-sm btn-ghost' : 'btn-sm btn-primary',
           () => post({ action: 'schedule_toggle', id: s.id, enabled: s.is_enabled ? 0 : 1 }).then(load)));
         act.appendChild(btn('Delete', 'btn-sm btn-danger', () => { if (confirm('Delete this recurring plan? Existing run history stays.')) post({ action: 'schedule_delete', id: s.id }).then(load); }));
       }
-      tr.appendChild(act); body.appendChild(tr);
+      tr.appendChild(actTd); body.appendChild(tr);
     }
     tb.appendChild(body); w.appendChild(tb);
   }
@@ -551,7 +552,7 @@ layout_header('Updates', $user);
       em.appendChild(el('span', 'muted small', ' Every computer is in stage Everyone and installs Security and Critical updates automatically.'));
       w.appendChild(em); return;
     }
-    const tb = el('table', 'grid mini'), th = el('thead'), htr = el('tr');
+    const tb = el('table', 'grid mini upd-stack upd-t-rules'), th = el('thead'), htr = el('tr');
     ['Rule', 'Applies to', 'Stage', 'Installs automatically', 'Restart', 'On', ''].forEach(h => htr.appendChild(el('th', null, h)));
     th.appendChild(htr); tb.appendChild(th);
     const body = el('tbody');
@@ -569,12 +570,12 @@ layout_header('Updates', $user);
       tr.appendChild(el('td', 'muted small', (((ps.auto_approve || []).map(a => CLS[a] || a).join(', ')) || '—') + (ps.winget && ps.winget.auto_upgrade ? ' + non-Microsoft apps' : '')));
       tr.appendChild(el('td', 'muted small', REBOOT[(ps.reboot && ps.reboot.policy) || 'if_required'] || 'Restart only if needed'));
       const on = el('td'); on.appendChild(onOff(!!r.is_enabled)); tr.appendChild(on);
-      const act = el('td');
+      const actTd = el('td'), act = el('div', 'row-actions upd-row-actions'); actTd.appendChild(act);
       if (ADMIN) {
         act.appendChild(btn('Edit', 'btn-sm btn-ghost', () => openRule(r)));
         act.appendChild(btn('Delete', 'btn-sm btn-danger', () => { if (confirm('Delete this update rule?')) post({ action: 'prule_delete', policy_id: r.policy_id }).then(load); }));
       }
-      tr.appendChild(act); body.appendChild(tr);
+      tr.appendChild(actTd); body.appendChild(tr);
     }
     tb.appendChild(body); w.appendChild(tb);
   }

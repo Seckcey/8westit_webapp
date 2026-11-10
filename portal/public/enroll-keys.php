@@ -130,7 +130,7 @@ layout_header('Agents & Keys', $user);
 </section>
 
 <section class="card">
-  <table class="grid">
+  <table class="grid" data-phone="stack">
     <thead><tr><th>Label</th><th>Client</th><th>Key</th><th>Active</th><th>Created</th><th></th></tr></thead>
     <tbody>
     <?php foreach ($keys as $k): ?>

@@ -100,7 +100,7 @@ function phase4_readiness_snapshot(?array $config = null, ?array $evidence = nul
             'status'    => 'review_available',
             'gate'      => null,
             'switch_on' => false,
-            'detail'    => 'Read-only Script Library Safety Audit is available (Phase 4A.5): each saved script\'s content-risk signals, AI-review status, declared risk, and reachability are classified. A review surface existing does not mean the scripts are reviewed, approved, safe, or production-ready — explicit human review and controlled activation remain required.',
+            'detail'    => 'Read-only Script Library Safety Audit is available: each saved script\'s content-risk signals, AI-review status, declared risk, and reachability are classified. A review surface existing does not mean the scripts are reviewed, approved, safe, or production-ready — explicit human review and controlled activation remain required.',
         ],
         [
             'key'       => 'scheduled_scripts',
@@ -109,7 +109,7 @@ function phase4_readiness_snapshot(?array $config = null, ?array $evidence = nul
             'gate'      => 'automation.scheduled_enabled',
             'switch_on' => $scheduledOn,
             'detail'    => $scheduledOn
-                ? 'The scheduled-script master switch is on, so the dispatcher can run — but it is still Phase 4A-unverified, and being on is not a production sign-off.'
+                ? 'The scheduled-script master switch is on, so the dispatcher can run — but it has not been signed off for production, and being on is not a sign-off.'
                 : 'The scheduled-script master switch is off, so no schedule can dispatch — not even one whose own status shows On.',
         ],
         [
@@ -119,7 +119,7 @@ function phase4_readiness_snapshot(?array $config = null, ?array $evidence = nul
             'gate'      => 'automation.enabled',
             'switch_on' => $automationOn,
             'detail'    => $automationOn
-                ? 'The master switch is on, but production readiness is unverified until the Phase 4A audit and controlled activation.'
+                ? 'The master switch is on, but it is not signed off for production until the safety review and a controlled switch-on are complete.'
                 : 'The master switch is off, so nothing runs on its own.',
         ],
         [
@@ -137,8 +137,8 @@ function phase4_readiness_snapshot(?array $config = null, ?array $evidence = nul
             'gate'      => 'ai.enabled',
             'switch_on' => $aiOn,
             'detail'    => $aiOn
-                ? 'The separate AI switch is on, and the assistant also requires version-bound approval of its exact current configuration on the Automation Approvals page (Phase 4A.8); it is unverified for production.'
-                : 'The separate AI switch is off; the assistant is activation-pending and also requires version-bound approval of its configuration (Phase 4A.8).',
+                ? 'The separate AI switch is on, and the assistant also requires version-bound approval of its exact current configuration on the Automation Approvals page; it is unverified for production.'
+                : 'The separate AI switch is off; the assistant is activation-pending and also requires version-bound approval of its configuration.',
         ],
         [
             'key'       => 'activity_history',
@@ -146,14 +146,14 @@ function phase4_readiness_snapshot(?array $config = null, ?array $evidence = nul
             'status'    => 'review_available',
             'gate'      => null,
             'switch_on' => false,
-            'detail'    => 'Read-only activity-history verification is available (Automation Review Closeout): recent runs are classified from real job evidence (dispatched / succeeded / failed / pending / missing / no-job). Still Phase 4A-unverified for production.',
+            'detail'    => 'Read-only activity-history verification is available (Automation Review Closeout): recent runs are classified from real job evidence (dispatched / succeeded / failed / pending / missing / no-job). Still not signed off for production.',
         ],
     ];
 
     $snapshot = [
         'phase'            => '4A',
         'production_ready' => false,   // default (no evidence): a switch state never means Phase 4A-approved.
-        'summary'          => 'Phase 4 is installed in code but is not yet approved for production automation. The items below are reviewed and activated one controlled step at a time.',
+        'summary'          => 'Scheduled tasks, alert-triggered fixes and the script assistant are built in but not yet approved for production use. The items below are reviewed and switched on one controlled step at a time.',
         'gates'            => [
             'automation.enabled'           => $automationOn,
             'automation.scheduled_enabled' => $scheduledOn,

@@ -59,18 +59,19 @@ $at = $activitySnap['totals'];
 
 layout_header('Automation review closeout', $user);
 ?>
+<link rel="stylesheet" href="assets/css/review-tables.css?v=<?= e(MP_ASSET_VER) ?>-review4">
 <div class="page-head"><h2>Automation review closeout</h2><a class="btn-sm btn-ghost" href="automation.php">Back to Scripts and fixes</a></div>
 
 <section class="mp-panel is-warn" aria-label="Read-only closeout notice">
-  <div class="mp-panel-title"><?= e('Phase 4A: Review required — this page approves nothing') ?></div>
-  <div class="mp-panel-sub"><?= e('This page is informational and read-only. It changes nothing, runs nothing, wires no playbook to run on its own, and does not approve or activate any automation. It does not complete Phase 4A. Activation remains a separate release decision by the product owners.') ?></div>
+  <div class="mp-panel-title"><?= e('Review only — this page approves nothing and turns nothing on') ?></div>
+  <div class="mp-panel-sub"><?= e('This page is informational and read-only. It changes nothing, runs nothing, wires no playbook to run on its own, and does not approve or activate any automation. Scripts and fixes shows whether scheduled tasks and alert-triggered fixes are switched on. Before one can run on its own, its master switch must be on, the item and the script it runs must both be approved for their current versions on the Automation Approvals page, and the item itself must be turned on. Turning a master switch on remains a separate release decision by the product owners.') ?></div>
   <div class="mp-panel-sub"><?= e('Automation activity below is verified from real job evidence: success is shown only for a job whose status is exactly “done”. A missing or absent job is never counted as a success.') ?></div>
 </section>
 
 <!-- ── Section 1: Self-healing playbook review ─────────────────────────────────────────────────────── -->
 <section class="card">
   <div class="card-head"><h3>Self-healing playbooks — review</h3></div>
-  <p class="muted small"><?= e('Every built-in playbook, with its actions classified using the Phase 4A.5 risk-signal catalogue and a coarse operational-impact estimate. “In library” means the playbook has been saved as a script; “referenced by” lists any schedule or automatic fix that points at that saved script. No script body is shown.') ?></p>
+  <p class="muted small"><?= e('Every built-in playbook, with its actions classified using the same risk signals as the Script safety audit and a coarse operational-impact estimate. “In library” means the playbook has been saved as a script; “referenced by” lists any schedule or automatic fix that points at that saved script. No script body is shown.') ?></p>
   <table class="grid mini">
     <tbody>
       <tr><td><b>Built-in playbooks</b></td><td><?= (int)$pt['playbooks'] ?></td></tr>
@@ -82,13 +83,14 @@ layout_header('Automation review closeout', $user);
   <?php if (!$playbookSnap['playbooks']): ?>
     <div class="mp-empty"><span class="mp-empty-ico">🩹</span><?= e('No built-in playbooks.') ?></div>
   <?php else: ?>
-    <table class="grid mini">
-      <thead><tr><th>Playbook</th><th>Type</th><th>What&nbsp;it&nbsp;does</th><th>Actions&nbsp;(signals)</th><th>Impact</th><th>In&nbsp;library</th><th>Referenced&nbsp;by</th><th>Review flags</th></tr></thead>
+    <div class="review-table-wrap" tabindex="0" role="region" aria-label="Self-healing playbooks review">
+    <table class="grid mini review-table">
+      <thead><tr><th class="review-col-name">Playbook</th><th>Type</th><th class="review-col-text">What&nbsp;it&nbsp;does</th><th class="review-col-signals">Actions&nbsp;(signals)</th><th>Impact</th><th>In&nbsp;library</th><th class="review-col-text">Referenced&nbsp;by</th></tr></thead>
       <tbody>
       <?php foreach ($playbookSnap['playbooks'] as $p):
         [$iLabel, $iClass] = $impactMeta[$p['impact']] ?? ['Unknown', '']; ?>
-        <tr>
-          <td><b><?= e($p['name']) ?></b></td>
+        <tr class="has-flags">
+          <td class="review-col-name"><b><?= e($p['name']) ?></b></td>
           <td class="muted small"><?= e($p['language']) ?></td>
           <td class="muted small"><?= e($p['description']) ?></td>
           <td><?php if (!$p['signals']): ?><span class="muted small"><?= e('none detected') ?></span><?php else: ?>
@@ -99,13 +101,15 @@ layout_header('Automation review closeout', $user);
           <td class="muted small"><?php if (!$p['referenced_by']): ?>—<?php else: ?>
             <?php foreach ($p['referenced_by'] as $rf): ?><div><?= e($rf['name']) ?> <span class="muted small"><?= e('(' . $rf['type'] . ($rf['enabled'] ? ', enabled' : ', off') . ')') ?></span></div><?php endforeach; ?>
           <?php endif; ?></td>
-          <td class="muted small"><?php if (!$p['findings']): ?><?= e('none') ?><?php else: ?>
-            <?php foreach ($p['findings'] as $f): ?><div><span class="tag tag-st-acked"><?= e('Review') ?></span> <?= e($f) ?></div><?php endforeach; ?>
-          <?php endif; ?></td>
         </tr>
+        <tr class="review-flags-row"><td colspan="7">
+          <?php if (!$p['findings']): ?><div class="review-flags-none"><?= e('Review flags: None') ?></div><?php endif; ?>
+          <?php foreach ($p['findings'] as $f): ?><div><span class="tag tag-st-acked"><?= e('Review') ?></span> <?= e($f) ?></div><?php endforeach; ?>
+        </td></tr>
       <?php endforeach; ?>
       </tbody>
     </table>
+    </div>
   <?php endif; ?>
 </section>
 

@@ -165,6 +165,11 @@ foreach (['admin', 'tech'] as $role) {
     updates_check(str_contains($r['html'], 'id="deploy-plans"') && str_contains($r['html'], 'id="upd-retry"'), "$role: the plans section still loads on its own");
 }
 
+$r = $run('admin', ['show' => 'needs', 'q' => 'Harbor & "Sons"'], false);
+updates_check(str_contains($r['html'], 'href="patches.php?show=needs&amp;q=Harbor+%26+%22Sons%22">Try again</a>'), 'Try again keeps the filter and the search, safely encoded');
+$r = $run('admin', ['show' => 'bogus'], false);
+updates_check(str_contains($r['html'], 'href="patches.php">Try again</a>'), 'Try again carries nothing when there is no filter or search');
+
 // Technician: same answer, no plan controls (plans are an administrator action today).
 $r = $run('tech');
 $h = $r['html'];

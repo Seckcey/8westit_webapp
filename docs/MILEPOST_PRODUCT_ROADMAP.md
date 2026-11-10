@@ -16,10 +16,55 @@ release log: do not add dated release entries. Git history keeps every earlier v
 
 ## Current features
 
+### New look, search, and rebuilt technician pages in production
+
+Production serves `bd77e5c27e9c7cff7ae2f3705814b4c016c0dd88`. Every signed-in
+page uses one shared look: design tokens, a rail that marks the current page
+and groups its links, and a top bar with search (**Ctrl K**), **Add computer**,
+the app launcher and the account menu. Four areas have plain names in the rail,
+the search palette and their page headings: **Protection**, **Scripts and
+fixes**, **Team** and **Health board**.
+
+**Needs attention** lists the work first, most urgent at the top, with one
+primary **Review** and a line that names open network alerts. **All computers**
+is one list that searches, filters, sorts and can group by client. **Updates**
+shows who is behind by client and site and keeps update plans on the same
+page. **Team** starts from an invitation, Home shows a new workspace its first
+steps, and the sign-in page explains a refused suite sign-in. The fleet screens
+(client report, policies, policy preview, automation, network, software,
+security, baselines and the script library) use plain words, and the automation
+review tables stay inside their cards.
+
+The runtime update replaced 56 files and added eight. All 505 files under
+`lib`, `public`, `resources` and `cron` match the commit by SHA-256, and the
+rollback archive `20261110T071528Z-a8132d70ae95-to-bd77e5c27e9c` holds the 56
+preimages. Production verification covered deployed file hashes, the public
+sign-in page, signed-out redirects and a PHP error log with no new entries.
+Nobody signed in on production for this release. The screens were reviewed
+from the screens gallery (`portal/tests/screens_gallery.mjs`), which renders
+every page screen with made-up data in light, dark and phone views.
+
+The two approved SNMP monitors resumed 78 seconds after the scoped Stop
+began, with zero canceled runs or credential tests and no missed poll. Each
+monitor completed two healthy scheduled polls. The following scheduled rollup
+completed at **2026-11-10 07:22:02 UTC**. The deployment restored the original
+cron files and timers.
+
+[New look PR #815](https://github.com/Seckcey/8westit_webapp/pull/815) ·
+[Team, Home and sign-in PR #816](https://github.com/Seckcey/8westit_webapp/pull/816) ·
+[Updates PR #817](https://github.com/Seckcey/8westit_webapp/pull/817) ·
+[Search and rail PR #818](https://github.com/Seckcey/8westit_webapp/pull/818) ·
+[All computers PR #819](https://github.com/Seckcey/8westit_webapp/pull/819) ·
+[Plain words PR #820](https://github.com/Seckcey/8westit_webapp/pull/820) ·
+[Needs attention PR #821](https://github.com/Seckcey/8westit_webapp/pull/821) and
+[PR #826](https://github.com/Seckcey/8westit_webapp/pull/826) ·
+[Review tables PR #823](https://github.com/Seckcey/8westit_webapp/pull/823) ·
+[Screens gallery PR #822](https://github.com/Seckcey/8westit_webapp/pull/822) and
+[PR #824](https://github.com/Seckcey/8westit_webapp/pull/824)
+
 ### Shared Settings, device navigation, and client People in production
 
-Production serves `a8132d70ae95d4e37937e9027b032a0271e77a36`. The account
-menu links suite sessions to **Settings** in 8 West ID. House administrators can
+The account menu links suite sessions to **Settings** in 8 West ID. House administrators can
 use **Manage Users for This Client** on the bound-client detail page and saved
 client confirmation to open that client's People section in the ID hub. The
 separate Client Admin shortcut was removed. ID's Organization and Clients and
@@ -46,21 +91,9 @@ Home’s **Your clients** section and the **MSP Admin** page each offer one
 client-directory link. **My Milepost preferences** offers one page-content link
 for suite security and preferences, with a separate Milepost password form for
 house-local recovery. On Windows devices, Overview links to Activity and
-Commands displays the recent job history and output.
-
-The runtime update replaced six existing files. All 497 deployed files matched
-the candidate, and the verified rollback archive
-`20261109T225007Z-49f1fee9ca85-to-a8132d70ae95` preserves the six preimages
-with their ownership, modes, timestamps, and access-control lists. Normal
-rotation removed the reviewed source-only archive. Production verification
-covered deployed file hashes, the public sign-in page, and signed-out redirects.
-The navigation checks used synthetic role sessions.
-
-The two approved SNMP monitors resumed 37 seconds after the scoped Stop
-began, with zero canceled runs or credential tests. Each monitor completed
-two healthy scheduled polls. The following scheduled rollup completed at
-**2026-11-09 23:07:02 UTC**. The deployment restored the original cron files
-and timers.
+Commands displays the recent job history and output. These shipped in the
+release before the current one, at `a8132d70ae95d4e37937e9027b032a0271e77a36`;
+its navigation checks used synthetic role sessions.
 
 [Milepost PR #811](https://github.com/Seckcey/8westit_webapp/pull/811) ·
 [Milepost PR #812](https://github.com/Seckcey/8westit_webapp/pull/812) ·
@@ -488,7 +521,7 @@ reports now link to the exact client rather than claiming the computer is unlink
 The initial mapping release `b6d16890b2eee52aa429cfa59be7337a524fbc32` is retained as historical
 evidence; the current accepted portal version is recorded below.
 
-### Recent endpoints — deployed and verified
+### Recent computers (first shipped as "Recent endpoints") — deployed and verified
 
 The founder-requested Home change replaces the right-hand Continue setup tile with
 the signed-in operator's five most recently accessed, distinct, non-archived computers.

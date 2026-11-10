@@ -97,7 +97,7 @@ layout_header('Compliance pack · ' . (string)$client['name'], $user, false);
       <button type="button" class="pill" id="mp-print-btn">Print / PDF</button>
     <?php endif; ?>
     <a class="pill" href="client_report.php?id=<?= (int)$clientId ?>">Client report</a>
-    <a class="pill" href="client.php?id=<?= (int)$clientId ?>">Live board</a>
+    <a class="pill" href="client.php?id=<?= (int)$clientId ?>">Open client</a>
   </div>
 </div>
 

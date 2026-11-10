@@ -58,6 +58,7 @@ $licenses = licenses_list();
 
 layout_header('Software', $user);
 ?>
+<link rel="stylesheet" href="assets/css/fleet-screens.css?v=<?= e(MP_ASSET_VER) ?>-fleet1">
 <div class="page-head"><h2>Software</h2></div>
 <p class="page-sub">Every app installed on your computers, and the licenses you track.</p>
 <?php if ($flash): ?><div class="alert<?= $flash[0] === 'ok' ? ' alert-ok' : '' ?>"><?= e($flash[1]) ?></div><?php endif; ?>
@@ -68,7 +69,7 @@ layout_header('Software', $user);
   <?php if (!$licenses): ?>
     <div class="mp-empty"><span class="mp-empty-ico">📋</span>No licenses tracked yet.<?php if ($isAdmin): ?> Add one below to count seats automatically from installed software.<?php endif; ?></div>
   <?php else: ?>
-    <table class="grid mini">
+    <table class="grid mini fleet-stack fs-lic">
       <thead><tr><th>Product</th><th>Vendor</th><th>Counts installs named</th><th>Seats</th><th>Expires</th><th>Notes</th><?php if ($isAdmin): ?><th></th><?php endif; ?></tr></thead>
       <tbody>
       <?php foreach ($licenses as $l):
@@ -128,17 +129,17 @@ layout_header('Software', $user);
 <section class="card">
   <div class="card-head"><h3>Software inventory</h3></div>
   <p class="muted small">Every app installed on your computers, most common first.</p>
-  <form method="get" style="margin-bottom:10px">
-    <span style="position:relative;display:inline-block;max-width:280px;width:100%">
-      <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="position:absolute;left:10px;top:50%;transform:translateY(-50%);opacity:.55;pointer-events:none"><circle cx="11" cy="11" r="7"></circle><line x1="21" y1="21" x2="16.5" y2="16.5"></line></svg>
-      <input type="search" name="q" value="<?= e($q) ?>" placeholder="Search software…" style="width:100%;padding-left:30px">
+  <form method="get" class="sw-search" role="search">
+    <span class="sw-search-field">
+      <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><line x1="21" y1="21" x2="16.5" y2="16.5"></line></svg>
+      <input type="search" name="q" value="<?= e($q) ?>" placeholder="Search software…" aria-label="Search software">
     </span>
-    <button class="btn-sm btn-ghost">Search</button>
+    <button class="btn-ghost">Search</button>
   </form>
   <?php if (!$software): ?>
     <div class="mp-empty"><span class="mp-empty-ico">💿</span><?= $q !== '' ? 'No apps match “' . e($q) . '”.' : 'No apps listed yet. They appear once a computer reports what is installed.' ?></div>
   <?php else: ?>
-    <table class="grid mini">
+    <table class="grid mini fleet-stack fs-inv">
       <thead><tr><th>App</th><th>Publisher</th><th>Computers</th><th>Versions</th></tr></thead>
       <tbody>
       <?php foreach ($software as $s): ?>

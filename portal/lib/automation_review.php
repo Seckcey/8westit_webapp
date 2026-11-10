@@ -122,9 +122,9 @@ function automation_review_snapshot(array $config, array $scripts, array $schedu
             'on'     => $on,
             // ON is "operational but unverified" — never approved/healthy/safe/ready. OFF explains containment.
             'state'  => $on ? 'operational_unverified' : 'contained',
-            'label'  => $on ? 'Operational but Phase 4A-unverified' : 'Off — this execution path cannot run',
+            'label'  => $on ? 'On, not yet signed off' : 'Off — this execution path cannot run',
             'detail' => $on
-                ? 'The master switch is on, so this path can run — but it is Phase 4A-unverified, and being on is not a production sign-off.'
+                ? 'The master switch is on, so this path can run — but it has not been signed off for production, and being on is not a sign-off.'
                 : 'The master switch is off, so this execution path is prevented: nothing on it can run, and a row on it cannot be turned on.',
         ];
     };
@@ -255,7 +255,7 @@ function automation_review_snapshot(array $config, array $scripts, array $schedu
         'phase'            => '4A',
         'status'           => 'Review required',
         'production_ready' => false,   // ALWAYS false — a switch state never means Phase 4A-approved.
-        'summary'          => 'Read-only inventory of the current automation configuration. It changes nothing and runs nothing. A master switch that is on is an operational state, not a Phase 4A production approval — activation remains a separate release decision by the product owners.',
+        'summary'          => 'Read-only inventory of the current automation configuration. It changes nothing and runs nothing. A master switch that is on is an operational state, not a production approval — activation remains a separate release decision by the product owners.',
         'gates'            => [
             'event'     => $gate('automation.enabled', $eventOn),
             'scheduled' => $gate('automation.scheduled_enabled', $schedOn),
