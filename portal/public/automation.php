@@ -373,7 +373,7 @@ if ($mpGuide): ?>
       [$stLabel, $stClass] = $readyMeta[$it['status']] ?? ['Unknown', ''];
     ?>
       <tr>
-        <td><b><?= e($it['label']) ?></b><?php if ($it['gate']): ?> <span class="muted small"><?= e('switch: ' . $it['gate']) ?></span><?php endif; ?></td>
+        <td><b><?= e($it['label']) ?></b><?php if ($it['gate']): ?> <span class="muted small"><?= e('has its own master switch') ?></span><?php endif; ?></td>
         <td><span class="tag <?= e($stClass) ?>"><?= e($stLabel) ?></span></td>
         <td class="muted small"><?= e($it['detail']) ?></td>
       </tr>
@@ -410,12 +410,12 @@ if ($mpGuide): ?>
 <?php if ($eventGateOn): ?>
   <p><b>Event-driven automatic fixes: master switch is ON.</b> When an alert matches a rule below, Milepost can run a saved fix if that rule is on and its current versions have the required approvals. The switch does not approve individual fixes.</p>
 <?php else: ?>
-  <p><b>Event-driven automatic fixes: master switch is OFF.</b> You can save rules, but they cannot run automatically or be turned on while this switch is off. Turning an item off always works. The administrator control is <code>automation.enabled</code>; enabling it remains a release decision.</p>
+  <p><b>Event-driven automatic fixes: master switch is OFF.</b> You can save rules, but they cannot run automatically or be turned on while this switch is off. Turning an item off always works. This switch is a server setting that only an administrator can change; turning it on remains a release decision.</p>
 <?php endif; ?>
 <?php if ($schedGateOn): ?>
   <p><b>Scheduled tasks: master switch is ON.</b> Milepost can run a saved script at its scheduled time if the schedule is on and its current versions have the required approvals. The switch does not approve individual schedules.</p>
 <?php else: ?>
-  <p><b>Scheduled tasks: master switch is OFF.</b> No schedule can run automatically, including one whose saved setting says On. A schedule cannot be turned on while this switch is off; turning it off always works. The administrator control is <code>automation.scheduled_enabled</code>; enabling it remains a release decision.</p>
+  <p><b>Scheduled tasks: master switch is OFF.</b> No schedule can run automatically, including one whose saved setting says On. A schedule cannot be turned on while this switch is off; turning it off always works. This switch is a server setting that only an administrator can change; turning it on remains a release decision.</p>
 <?php endif; ?>
   <p><b>Saving never turns anything on.</b> A new scheduled task or automatic fix starts Off. Editing an existing item keeps its on/off setting, and changed versions must be approved again before they can run. Turning something on is a separate action and is refused while its master switch is off.</p>
 </div>

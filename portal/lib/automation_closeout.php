@@ -128,7 +128,7 @@ function playbook_review_snapshot(array $playbooks, array $scripts, array $sched
         'phase'            => '4A',
         'status'           => 'Review required',
         'production_ready' => false,
-        'summary'          => 'Read-only review of every built-in self-healing playbook. It classifies each playbook\'s actions and likely operational impact (reusing the Phase 4A.5 signal catalogue), and shows whether it has been saved to the library and whether any schedule or automatic fix references it. It changes nothing, wires nothing to run, and approves nothing.',
+        'summary'          => 'Read-only review of every built-in self-healing playbook. It classifies each playbook\'s actions and likely operational impact (reusing the risk signals of the Script safety audit), and shows whether it has been saved to the library and whether any schedule or automatic fix references it. It changes nothing, wires nothing to run, and approves nothing.',
         'totals'           => [
             'playbooks'         => count($rows),
             'with_signals'      => $withSignals,

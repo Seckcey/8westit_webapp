@@ -85,7 +85,7 @@ t('null evidence behaves exactly like the one-argument call', $a === $b);
 t('null evidence: production_ready is false', $a['production_ready'] === false);
 t('null evidence: no readiness_reasons key (the pre-4A.9 shape)', !array_key_exists('readiness_reasons', $a));
 t('null evidence: the summary is unchanged',
-    $a['summary'] === 'Phase 4 is installed in code but is not yet approved for production automation. The items below are reviewed and activated one controlled step at a time.');
+    $a['summary'] === 'Scheduled tasks, alert-triggered fixes and the script assistant are built in but not yet approved for production use. The items below are reviewed and switched on one controlled step at a time.');
 t('null evidence: items/gates still present and unchanged in count',
     count($a['items']) === 6 && count($a['gates']) === 3 && $a['phase'] === '4A');
 

@@ -41,12 +41,12 @@ $snap = automation_review_snapshot(
 
 // Presentation maps — deliberately NO green "success" styling for a review result.
 $gateTag = static function (array $g): array {
-    return $g['on'] ? ['Operational · Phase 4A-unverified', 'tag-st-acked'] : ['Off · contained', ''];
+    return $g['on'] ? ['On · not yet signed off', 'tag-st-acked'] : ['Off · contained', ''];
 };
 $containMeta = [
     'individually_off'             => ['Individually Off', ''],
     'contained_by_master_switch'   => ['Contained by master switch', 'tag-st-acked'],
-    'execution_capable_unverified' => ['Execution-capable · Phase 4A-unverified', 'tag-st-acked'],
+    'execution_capable_unverified' => ['Can run · not yet signed off', 'tag-st-acked'],
 ];
 $t = $snap['totals'];
 
@@ -56,8 +56,8 @@ layout_header('Automation safety review', $user);
 <div class="page-head"><h2>Automation safety review</h2><a class="btn-sm btn-ghost" href="automation.php">Back to Scripts and fixes</a></div>
 
 <section class="mp-panel is-warn" aria-label="Read-only review notice">
-  <div class="mp-panel-title"><?= e('Phase 4A: Review required — this page approves nothing') ?></div>
-  <div class="mp-panel-sub"><?= e('This page is informational and read-only. It changes nothing, runs nothing, and does not approve any automation. It does not complete Phase 4A. Activation remains a separate release decision by the product owners.') ?></div>
+  <div class="mp-panel-title"><?= e('Review only — this page approves nothing and turns nothing on') ?></div>
+  <div class="mp-panel-sub"><?= e('This page is informational and read-only. It changes nothing, runs nothing, and does not approve any automation. The master switches below show whether scheduled tasks and alert-triggered fixes are switched on. Before one can run on its own, its master switch must be on, its current version must be approved on the Automation Approvals page, and the item itself must be turned on. Turning a master switch on remains a separate release decision by the product owners.') ?></div>
   <div class="mp-panel-sub"><?= e('A master switch that shows as on is an operational state — it is not the same as reviewed and approved for production. Historical success below does not mean production approval.') ?></div>
 </section>
 
@@ -65,12 +65,12 @@ layout_header('Automation safety review', $user);
   <div class="card-head"><h3>Overall review summary</h3></div>
   <table class="grid mini">
     <tbody>
-      <tr><td><b>Phase 4A status</b></td><td><span class="tag tag-st-acked"><?= e($snap['status']) ?></span></td></tr>
+      <tr><td><b>Review status</b></td><td><span class="tag tag-st-acked"><?= e($snap['status']) ?></span></td></tr>
       <tr><td><b>Ready for production use</b></td><td><span class="tag"><?= $snap['production_ready'] ? 'Yes' : 'No' ?></span> <span class="muted small"><?= e('This page never says yes: it reviews, it does not approve.') ?></span></td></tr>
       <?php foreach (['event' => 'Alert-triggered fixes master switch', 'scheduled' => 'Scheduled tasks master switch', 'ai' => 'Script assistant master switch'] as $gk => $glabel):
         $g = $snap['gates'][$gk]; [$gLabel, $gClass] = $gateTag($g); ?>
       <tr>
-        <td><b><?= e($glabel) ?></b><?php if (($user['role'] ?? '') === 'admin'): ?> <span class="muted small">Server setting <code><?= e($g['key']) ?></code></span><?php endif; ?></td>
+        <td><b><?= e($glabel) ?></b></td>
         <td><span class="tag <?= e($gClass) ?>"><?= e($gLabel) ?></span> <span class="muted small"><?= e($g['detail']) ?></span></td>
       </tr>
       <?php endforeach; ?>
@@ -80,7 +80,7 @@ layout_header('Automation safety review', $user);
       <tr><td><b>Recent automatic runs shown</b></td><td><?= (int)$t['recent_runs'] ?> <span class="muted small"><?= e('(bounded to the most recent ' . MP_AUTOMATION_REVIEW_RECENT_LIMIT . ')') ?></span></td></tr>
     </tbody>
   </table>
-  <p class="muted small"><?= e('A switch that is On is described as “Operational but Phase 4A-unverified” — never approved, healthy, safe, or ready. A switch that is Off prevents that execution path entirely.') ?></p>
+  <p class="muted small"><?= e('A switch that is On is described as “On, not yet signed off” — never approved, healthy, safe, or ready. A switch that is Off prevents that execution path entirely.') ?></p>
 </section>
 
 <section class="card">
@@ -137,7 +137,7 @@ layout_header('Automation safety review', $user);
       </tbody>
     </table>
     </div>
-    <p class="muted small"><?= e('Off = Individually Off. On while the scheduled master switch is off = Contained by master switch (it cannot dispatch). On while the master switch is on = Execution-capable, Phase 4A-unverified.') ?></p>
+    <p class="muted small"><?= e('Off = Individually Off. On while the scheduled master switch is off = Contained by master switch (it cannot dispatch). On while the master switch is on = Can run, not yet signed off.') ?></p>
   <?php endif; ?>
 </section>
 

@@ -60,8 +60,8 @@ layout_header('Script safety audit', $user);
 <div class="page-head"><h2>Script safety audit</h2><a class="btn-sm btn-ghost" href="automation.php">Back to Scripts and fixes</a></div>
 
 <section class="mp-panel is-warn" aria-label="Read-only audit notice">
-  <div class="mp-panel-title"><?= e('Phase 4A: Review required — this page approves nothing') ?></div>
-  <div class="mp-panel-sub"><?= e('This page is informational and read-only. It reads each script only to derive risk signals — it never shows a script body, command text, or secret — and it changes nothing, runs nothing, and does not approve or activate any script. It does not complete Phase 4A. Activation remains a separate release decision by the product owners.') ?></div>
+  <div class="mp-panel-title"><?= e('Review only — this page approves nothing and turns nothing on') ?></div>
+  <div class="mp-panel-sub"><?= e('This page is informational and read-only. It reads each script only to derive risk signals — it never shows a script body, command text, or secret — and it changes nothing, runs nothing, and does not approve or activate any script. Scripts and fixes shows whether scheduled tasks and alert-triggered fixes are switched on. Before one can run on its own, its master switch must be on, its current version must be approved on the Automation Approvals page, and the item itself must be turned on. Turning a master switch on remains a separate release decision by the product owners.') ?></div>
   <div class="mp-panel-sub"><?= e('A detected signal is a prompt for human review, not a verdict that a script is unsafe. The absence of signals is not a verdict that a script is safe or approved — every script still requires human review before activation.') ?></div>
 </section>
 
@@ -69,7 +69,7 @@ layout_header('Script safety audit', $user);
   <div class="card-head"><h3>Overall audit summary</h3></div>
   <table class="grid mini">
     <tbody>
-      <tr><td><b>Phase 4A status</b></td><td><span class="tag tag-st-acked"><?= e($snap['status']) ?></span></td></tr>
+      <tr><td><b>Review status</b></td><td><span class="tag tag-st-acked"><?= e($snap['status']) ?></span></td></tr>
       <tr><td><b>Ready for production use</b></td><td><span class="tag"><?= $snap['production_ready'] ? 'Yes' : 'No' ?></span> <span class="muted small"><?= e('This page never says yes: it reviews, it does not approve.') ?></span></td></tr>
       <tr><td><b>Saved scripts</b></td><td><?= (int)$t['scripts'] ?></td></tr>
       <tr><td><b>With risk signals</b></td><td><?= (int)$t['with_risk_signals'] ?></td></tr>

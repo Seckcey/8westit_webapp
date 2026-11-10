@@ -63,15 +63,15 @@ layout_header('Automation review closeout', $user);
 <div class="page-head"><h2>Automation review closeout</h2><a class="btn-sm btn-ghost" href="automation.php">Back to Scripts and fixes</a></div>
 
 <section class="mp-panel is-warn" aria-label="Read-only closeout notice">
-  <div class="mp-panel-title"><?= e('Phase 4A: Review required — this page approves nothing') ?></div>
-  <div class="mp-panel-sub"><?= e('This page is informational and read-only. It changes nothing, runs nothing, wires no playbook to run on its own, and does not approve or activate any automation. It does not complete Phase 4A. Activation remains a separate release decision by the product owners.') ?></div>
+  <div class="mp-panel-title"><?= e('Review only — this page approves nothing and turns nothing on') ?></div>
+  <div class="mp-panel-sub"><?= e('This page is informational and read-only. It changes nothing, runs nothing, wires no playbook to run on its own, and does not approve or activate any automation. Scripts and fixes shows whether scheduled tasks and alert-triggered fixes are switched on. Before one can run on its own, its master switch must be on, its current version must be approved on the Automation Approvals page, and the item itself must be turned on. Turning a master switch on remains a separate release decision by the product owners.') ?></div>
   <div class="mp-panel-sub"><?= e('Automation activity below is verified from real job evidence: success is shown only for a job whose status is exactly “done”. A missing or absent job is never counted as a success.') ?></div>
 </section>
 
 <!-- ── Section 1: Self-healing playbook review ─────────────────────────────────────────────────────── -->
 <section class="card">
   <div class="card-head"><h3>Self-healing playbooks — review</h3></div>
-  <p class="muted small"><?= e('Every built-in playbook, with its actions classified using the Phase 4A.5 risk-signal catalogue and a coarse operational-impact estimate. “In library” means the playbook has been saved as a script; “referenced by” lists any schedule or automatic fix that points at that saved script. No script body is shown.') ?></p>
+  <p class="muted small"><?= e('Every built-in playbook, with its actions classified using the same risk signals as the Script safety audit and a coarse operational-impact estimate. “In library” means the playbook has been saved as a script; “referenced by” lists any schedule or automatic fix that points at that saved script. No script body is shown.') ?></p>
   <table class="grid mini">
     <tbody>
       <tr><td><b>Built-in playbooks</b></td><td><?= (int)$pt['playbooks'] ?></td></tr>
