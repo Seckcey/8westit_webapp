@@ -114,9 +114,9 @@ t('C6: a local login shows the Milepost account name and initials',
     str_contains($htmlLocal, '<strong>Local Person</strong>') && str_contains($htmlLocal, '<span class="w365-avatar" aria-hidden="true">LP</span>'));
 t('C7: Sign out and Settings are in the menu', str_contains($htmlSuite, 'href="logout.php">Sign out<') && str_contains($htmlSuite, 'href="https://id.8westit.com/settings.php">Settings<'));
 t('C8: technicians have support workspace without MSP administration',
-    str_contains($htmlLocal, '>Technician Workspace<') && !str_contains($htmlLocal, '>MSP Admin<'));
+    str_contains($htmlLocal, '>Needs attention<') && !str_contains($htmlLocal, '>MSP settings<'));
 t('C9: administrators have both distinct workspaces',
-    str_contains($htmlSuite, '>Technician Workspace<') && str_contains($htmlSuite, '>MSP Admin<'));
+    str_contains($htmlSuite, '>Needs attention<') && str_contains($htmlSuite, '>MSP settings<'));
 
 // ID owns hub discovery. Its panel hints cannot create a local operator role.
 foreach ([1, 2] as $tenantId) {

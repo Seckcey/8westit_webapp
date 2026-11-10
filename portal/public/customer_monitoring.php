@@ -17,7 +17,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         $revision = $_POST['revision'] ?? '';
         if (!is_string($revision)) throw new DomainException('Monitoring form unavailable. Reload this page before saving.');
         mp_customer_monitoring_save(db(), $tid, $clientId, (int)$user['id'], $revision, $_POST);
-        $_SESSION['mp_flash'] = ['ok', 'Monitoring settings saved for this customer. Fresh device reports confirm coverage below.'];
+        $_SESSION['mp_flash'] = ['ok', 'Monitoring settings saved for this customer. Fresh computer reports confirm coverage below.'];
         header('Location: customer_monitoring.php?id=' . $clientId); exit;
     } catch (DomainException $e) { $error = $e->getMessage(); }
     catch (Throwable $e) { $error = 'Monitoring settings could not be saved. Reload and try again.'; }
@@ -64,8 +64,8 @@ layout_header('Customer monitoring', $user);
   <?php if ($row && (int)$row['assignment']['is_enabled'] !== 1): ?><p>This policy is disabled. Review it in Policies before enabling it.</p><?php endif; ?>
 </form>
 <?php endif; ?>
-<section class="card"><h2>Device coverage</h2>
-<p>These are current device reports, separate from saved settings. Times are UTC. A recent reading shows data is arriving; it does not mean every condition is healthy.</p>
+<section class="card"><h2>Computer coverage</h2>
+<p>These are current computer reports, separate from saved settings. Times are UTC. A recent reading shows data is arriving; it does not mean every condition is healthy.</p>
 <p class="muted small">Windows sends computer details every six hours. Mac and Linux normally send them every 30 minutes.</p>
 <?php if ($assignments === null): ?><p role="alert">Effective policies are unavailable. Coverage cannot be confirmed.</p><?php endif; ?>
 <?php if (!$devices): ?><p>No computers are assigned to this customer yet. <a href="deploy.php?client_id=<?= $clientId ?>">Add a computer</a>.</p><?php else: ?>

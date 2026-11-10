@@ -160,7 +160,7 @@ foreach (mp_nav_pages($house) as $page) {
 
 /* ── 2. Names: the target tree, with every test-pinned name left exactly as it was. ───────────── */
 t('B: the rail names its groups and pages in plain words',
-    ($houseLinks['noc.php'] ?? '') === 'Health board' && ($houseLinks['msp_settings.php'] ?? '') === 'Overview'
+    ($houseLinks['noc.php'] ?? '') === 'Health board' && ($houseLinks['msp_settings.php'] ?? '') === 'MSP settings'
     && ($houseLinks['bitdefender.php'] ?? '') === 'Protection' && ($houseLinks['automation.php'] ?? '') === 'Scripts and fixes'
     && ($houseLinks['users.php'] ?? '') === 'Team' && ($houseLinks['westy_settings.php'] ?? '') === 'Westy settings'
     && ($houseLinks['audit_trail.php'] ?? '') === 'Audit trail' && ($houseLinks['computers.php'] ?? '') === 'All computers');

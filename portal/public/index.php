@@ -82,7 +82,11 @@ layout_header('Home', $user);
       <p>A clear next step for every client.</p>
       <div class="home-summary" aria-label="Your work at a glance">
         <a href="work_queue.php" class="home-summary-item"><span class="home-summary-icon is-attention" aria-hidden="true">!</span>
-          <span><?php if ($home['can_show_empty']): ?><strong><?= (int)$home['attention_count'] ?><?= $home['attention_limited'] ? '+' : '' ?></strong> <?= $home['attention_count'] === 1 ? 'item needs' : 'items need' ?> attention<?php else: ?>Some reports unavailable<?php endif; ?></span></a>
+          <span><?php if ($home['can_show_empty']): ?><?php /* The same words and the same split as the Needs attention headline: things on computers, then
+                network alerts named on their own, so the two pages visibly agree. */
+            $homeNetwork = max(0, (int)($home['network_alerts'] ?? 0)); $homeThings = max(0, (int)$home['attention_count'] - $homeNetwork); ?><strong><?= $homeThings ?><?= $home['attention_limited'] ? '+' : '' ?></strong> <?= $homeNetwork > 0
+              ? ($homeThings === 1 ? 'thing on a computer needs' : 'things on computers need')
+              : ($homeThings === 1 ? 'thing needs' : 'things need') ?> a look<?php if ($homeNetwork > 0): ?><small class="home-summary-more"><?= $homeNetwork ?> network <?= $homeNetwork === 1 ? 'alert is' : 'alerts are' ?> open</small><?php endif; ?><?php else: ?>Some reports unavailable<?php endif; ?></span></a>
         <?php if ($home['sources']['setups'] && $home['sources']['agents'] && $home['sources']['clients']): ?>
         <a href="<?= e($setup['href'] ?? 'clients.php') ?>" class="home-summary-item"><span class="home-summary-icon is-setup" aria-hidden="true"><?= mp_nav_icon('settings') ?></span>
           <span><strong><?= (int)$home['setup_count'] ?></strong> <?= $home['setup_count'] === 1 ? 'client' : 'clients' ?> to finish setting up</span></a>

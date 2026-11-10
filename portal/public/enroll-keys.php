@@ -87,9 +87,9 @@ $keys = tenant_query(db(), 'SELECT k.*, c.name AS client_name FROM enrollment_ke
 $clients = tenant_query(db(), 'SELECT id, name FROM clients WHERE tenant_id = ? ORDER BY name', [tenant_require()])->fetchAll();
 $csrf = csrf_token();
 $baseUrl = cfg('base_url', '');
-layout_header('Agents & Keys', $user);
+layout_header('Enrollment keys', $user);
 ?>
-<div class="page-head"><h2>Agents &amp; Enrollment Keys</h2></div>
+<div class="page-head"><h2>Enrollment keys</h2></div>
 <p class="page-sub">Create and manage the keys that let a new computer join Milepost.</p>
 <div class="mp-panel is-warn">This is the advanced enrollment page. For the normal guided flow, use
   <a href="deploy.php">Add Computers</a>.</div>

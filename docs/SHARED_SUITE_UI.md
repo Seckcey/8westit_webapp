@@ -69,8 +69,8 @@ Host-rendered Personal, Workspaces and Platform groups use the package's optiona
 group/label/hint hooks. Only an exact current destination gets `aria-current="page"`.
 The package provides bordered 44px menu items and keyboard focus; no navigation
 permissions or identity discovery are added. Existing account/Westy links remain usable.
-Milepost's current staff role renders its guarded Technician Workspace/MSP Admin
-links; only the house admin receives Platform Operations. ID's Settings hub owns
+Milepost's current staff role renders its guarded Needs attention/MSP settings
+links; only the house admin receives Platform operations. ID's Settings hub owns
 Client Admin discovery through its Organization and Clients and company sections;
 there is no separate host Client Admin shortcut. Local settings entries remain
 until equivalent authorized discovery is available. The host does not use ID
