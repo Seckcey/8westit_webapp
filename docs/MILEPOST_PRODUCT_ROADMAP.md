@@ -488,7 +488,7 @@ reports now link to the exact client rather than claiming the computer is unlink
 The initial mapping release `b6d16890b2eee52aa429cfa59be7337a524fbc32` is retained as historical
 evidence; the current accepted portal version is recorded below.
 
-### Recent endpoints — deployed and verified
+### Recent computers (first shipped as "Recent endpoints") — deployed and verified
 
 The founder-requested Home change replaces the right-hand Continue setup tile with
 the signed-in operator's five most recently accessed, distinct, non-archived computers.

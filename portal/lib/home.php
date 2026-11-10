@@ -5,7 +5,7 @@ declare(strict_types=1);
 /** Last five distinct remote handoffs for this operator, never a claim of session success. */
 function mp_home_recent_endpoints_read(PDO $pdo, int $tenantId, int $userId): array
 {
-    if ($userId <= 0) throw new InvalidArgumentException('Recent endpoints require an operator.');
+    if ($userId <= 0) throw new InvalidArgumentException('Recent computers require an operator.');
     return tenant_query($pdo,
         "SELECT a.id, a.hostname, a.display_name, a.last_seen_at, a.heartbeat_secs,
                 c.name AS client_name, MAX(l.created_at) AS last_opened_at
