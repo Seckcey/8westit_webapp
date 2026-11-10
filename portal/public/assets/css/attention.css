@@ -63,18 +63,21 @@
 /* the list: one card, one table; the row menu opens over it, so the card does not clip */
 .attention-list{background:var(--surface);border:1px solid var(--line);border-radius:var(--r-lg);box-shadow:var(--shadow-sm);
   min-width:0;container-type:inline-size;container-name:attention}
-.experience-shell .attention-list .grid{display:table;table-layout:fixed;width:100%;margin:0;border:0;border-radius:0;box-shadow:none;background:transparent;overflow:visible}
+/* Columns size themselves. Priority, When and the actions take exactly the width of their longest
+   content (a 1% wish that their unwrappable content overrides), whatever the font; the computer keeps
+   its share and the issue text takes the rest. No label, time or button text wraps or is clipped. */
+.experience-shell .attention-list .grid{display:table;table-layout:auto;width:100%;margin:0;border:0;border-radius:0;box-shadow:none;background:transparent;overflow:visible}
 .attention-list .grid th{height:40px;padding:0 14px;background:var(--thead);font:600 12.5px/1.3 var(--font-ui);color:var(--ink-3);white-space:nowrap}
 .attention-list .grid thead th:first-child{border-top-left-radius:calc(var(--r-lg) - 1px)}
 .attention-list .grid thead th:last-child{border-top-right-radius:calc(var(--r-lg) - 1px)}
 .attention-list .grid td{padding:14px;vertical-align:top;overflow-wrap:break-word}
+.attention-list .grid td.attention-item-copy,.attention-list .grid td.attention-c-computer{overflow-wrap:anywhere}
 .attention-list .grid tbody tr:last-child td:first-child{border-bottom-left-radius:calc(var(--r-lg) - 1px)}
 .attention-list .grid tbody tr:last-child td:last-child{border-bottom-right-radius:calc(var(--r-lg) - 1px)}
 .attention-list th.attention-c-select{width:44px}
-.attention-list th.attention-c-priority{width:118px}
+.attention-list th.attention-c-priority,.attention-list th.attention-c-when,.attention-list th.attention-c-action{width:1%}
+.attention-list .grid td.attention-c-priority{white-space:nowrap}
 .attention-list th.attention-c-computer{width:22%}
-.attention-list th.attention-c-when{width:132px}
-.attention-list th.attention-c-action{width:204px}
 .attention-list .grid td.attention-c-select{padding-right:0}
 .attention-page .westy-select-label{display:inline-flex;align-items:center;justify-content:center;min-width:28px;min-height:28px;margin:-3px 0 0;cursor:pointer}
 .attention-item-title{display:block;font:600 14.5px/1.4 var(--font-ui);color:var(--ink)}
@@ -87,13 +90,13 @@
 .attention-c-computer a:hover{color:var(--blue)}
 .attention-client{display:block;margin-top:2px;color:var(--ink-3);font-size:12.5px}
 .attention-age{color:var(--ink-3);font-size:12.5px}
-.attention-age span,.attention-age time{display:block}
+.attention-age span,.attention-age time{display:block;white-space:nowrap}
 .attention-age time{margin-top:2px;color:var(--ink);font-size:13.5px}
 .attention-list .grid td.attention-action{white-space:nowrap}
 .attention-action-main{display:flex;align-items:flex-start;gap:6px}
 .attention-action-main>.btn-sm{flex:1 1 auto;min-width:76px;min-height:36px}
 /* asking Westy stays one click away on every alert row: a quiet button under Review */
-.attention-westy-link{display:flex;width:100%;min-height:36px;margin-top:6px;white-space:normal}
+.attention-westy-link{display:flex;width:100%;min-height:36px;margin-top:6px;white-space:nowrap}
 .attention-nomatch{color:var(--slate);text-align:center}
 
 /* row menu: a 36px button with a border at rest; the panel is a popover, not an in-flow disclosure */
@@ -149,11 +152,13 @@
 .attention-page a:focus-visible,.attention-page button:focus-visible,.attention-page summary:focus-visible,.alerts-page summary:focus-visible{outline:2px solid var(--mp-focus);outline-offset:2px}
 
 /* narrow list (a phone, or a wide rail on a small screen): each item is a card */
-@container attention (max-width:760px){
+@container attention (max-width:860px){
   .experience-shell .attention-list .grid,.attention-list .grid tbody{display:block}
   .attention-list .grid thead{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
-  .attention-list .grid tbody tr{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 12px;padding:16px;border-bottom:1px solid var(--line)}
-  .attention-list .grid.has-select tbody tr{grid-template-columns:44px minmax(0,1fr) auto}
+  /* the priority label's column is as wide as the label; When has the rest of the line, to the right,
+     and gives way by breaking between its two parts */
+  .attention-list .grid tbody tr{display:grid;grid-template-columns:auto minmax(0,1fr);gap:8px 12px;padding:16px;border-bottom:1px solid var(--line)}
+  .attention-list .grid.has-select tbody tr{grid-template-columns:44px auto minmax(0,1fr)}
   .attention-list .grid tbody tr:last-child{border-bottom:0}
   .attention-list .grid td{display:block;padding:0;border:0;min-width:0;width:auto}
   .attention-list .grid td.attention-c-select{grid-column:1;grid-row:1}

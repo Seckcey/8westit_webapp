@@ -91,6 +91,18 @@ $urgentCount = (int)$snap['totals']['critical'];
 $truncated = $historyView ? $snap['history_truncated'] : $snap['truncated'];
 // When every row shown is urgent and more work was cut off, the urgent count is a floor, and says so.
 $urgentIsFloor = $snap['truncated'] && $urgentCount >= (int)$snap['cap'];
+// Home's total also counts open network alerts. They are about network equipment, not a computer, and
+// are handled on the Alerts page, so the headline names them: the two numbers then visibly add up.
+// The same two workspace-scoped counters Home uses; a count that cannot be read is left out.
+$networkAlerts = 0;
+try {
+    $networkAlerts = (function_exists('snmp_network_alerts_open_count') ? snmp_network_alerts_open_count() : 0)
+        + (function_exists('snmp_network_rule_alerts_open_count') ? snmp_network_rule_alerts_open_count() : 0);
+} catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }   // a refusal must never read as "no network alerts"
+catch (Throwable $e) { $networkAlerts = 0; }
+$networkAlerts = max(0, $networkAlerts);
+$networkLine = $networkAlerts > 0 && $currentView
+    ? ' <a href="alerts.php">' . $networkAlerts . ' network ' . ($networkAlerts === 1 ? 'alert is' : 'alerts are') . ' open</a>.' : '';
 
 // The three views of this page. Current work lists them under the list (they are rare destinations);
 // History and Ignored show them first, because there they are the way back.
@@ -104,7 +116,7 @@ $renderViews = static function (bool $first) use ($openCount, $historyCount, $ig
 
 layout_header('Technician Workspace · Needs attention', $user);
 ?>
-<link rel="stylesheet" href="assets/css/attention.css?v=<?= e(MP_ASSET_VER) ?>-workfirst1">
+<link rel="stylesheet" href="assets/css/attention.css?v=<?= e(MP_ASSET_VER) ?>-workfirst2">
 <link rel="stylesheet" href="assets/css/westy_queue.css?v=20261002">
 <div class="attention-page">
 <div class="page-head attention-head">
@@ -112,7 +124,9 @@ layout_header('Technician Workspace · Needs attention', $user);
     <h2>Needs attention</h2>
     <p class="attention-summary-line"><?php if ($ignoredView): ?>Alerts your team chose to ignore. Monitoring and alert history continue.<?php
       elseif ($historyView): ?>Command failures more than <?= (int)$snap['recent_failure_days'] ?> days old. This is history, not a sign that a computer still has a problem.<?php
+      elseif ($openCount === 0 && $networkLine !== ''): ?>Nothing on a computer needs a look right now.<?= $networkLine ?><?php
       elseif ($openCount === 0): ?>Open alerts, missed check-ins, waiting updates and failed commands, most urgent first.<?php
+      elseif ($networkLine !== ''): ?><?= $openCount ?> <?= $openCount === 1 ? 'thing on a computer needs' : 'things on computers need' ?> a look.<?php if ($urgentCount > 0): ?> <?= $urgentIsFloor ? 'At least ' : '' ?><?= $urgentCount ?> <?= $urgentCount === 1 ? 'is' : 'are' ?> urgent.<?php endif; ?><?= $networkLine ?><?php
       else: ?><?= $openCount ?> <?= $openCount === 1 ? 'thing needs' : 'things need' ?> a look.<?php if ($urgentCount > 0): ?> <?= $urgentIsFloor ? 'At least ' : '' ?><?= $urgentCount ?> <?= $urgentCount === 1 ? 'is' : 'are' ?> urgent.<?php endif; ?><?php endif; ?></p>
   </div>
   <div class="attention-head-actions">
@@ -165,7 +179,7 @@ layout_header('Technician Workspace · Needs attention', $user);
 <?php elseif ($items === []): ?>
   <div class="attention-empty">
     <span class="attention-empty-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4a5.5 5.5 0 0 0-5.5 5.5c0 4.2-1.6 5.6-2.3 6.5h15.6c-.7-.9-2.3-2.3-2.3-6.5A5.5 5.5 0 0 0 12 4z"/><path d="M10 19a2 2 0 0 0 4 0"/></svg></span>
-    <h3><?= $historyView ? 'No older command failures' : 'Nothing needs a look right now' ?></h3>
+    <h3><?= $historyView ? 'No older command failures' : ($networkLine !== '' ? 'Nothing on a computer needs a look right now' : 'Nothing needs a look right now') ?></h3>
     <p><?= $historyView ? 'Open a computer’s Activity to review what ran on it earlier.' : 'A report can be temporarily unavailable. Check the computer and alert pages if you are expecting an issue.' ?></p>
     <a class="btn-sm btn-ghost" href="<?= $historyView ? 'work_queue.php' : 'clients.php' ?>"><?= $historyView ? 'Back to current work' : 'View clients &amp; computers' ?></a>
   </div>

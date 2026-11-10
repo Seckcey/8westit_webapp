@@ -46,6 +46,14 @@ function alerts_list(string $status = 'active', int $limit = 200, bool $attentio
     return array_values(array_filter($rows, static fn(array $a): bool => empty($a['is_ignored'])));
 }
 function layout_header(string $title, ?array $user): void { echo '<title>' . e($title) . '</title>'; }
+/** Home's two network alert counters, reduced to the signed-in workspace's seeded numbers. */
+function test_network_count(int $which): int {
+    $mine = $GLOBALS['test_network'][(string)tenant_require()] ?? [0, 0];
+    if ($mine === 'unavailable') throw new RuntimeException('network alert count unavailable');
+    return (int)$mine[$which];
+}
+function snmp_network_alerts_open_count(): int { return test_network_count(0); }
+function snmp_network_rule_alerts_open_count(): int { return test_network_count(1); }
 function layout_footer(): void {}
 PHP);
 file_put_contents($root . '/lib/tenancy.php', <<<'PHP'
@@ -83,14 +91,14 @@ file_put_contents($root . '/run.php', <<<'PHP'
 $input = json_decode(stream_get_contents(STDIN), true, 16, JSON_THROW_ON_ERROR);   // stdin: a long fixture does not fit a command line
 $GLOBALS['test_user'] = $input['user'] + ['id' => 1, 'username' => 'synthetic'];
 $GLOBALS['test_sql'] = $input['sql']; $GLOBALS['test_alerts'] = $input['alerts']; $GLOBALS['test_westy'] = $input['westy'];
-$GLOBALS['test_patch'] = null;
+$GLOBALS['test_patch'] = null; $GLOBALS['test_network'] = $input['network'];
 if (is_array($input['patch'])) { $GLOBALS['test_patch'] = []; foreach ($input['patch'] as $id => $row) $GLOBALS['test_patch'][(int)$id] = $row; }
 $_SESSION = []; $_GET = $input['get']; $_SERVER['REQUEST_METHOD'] = 'GET';
 register_shutdown_function(static function (): void { echo "\n__TEST_STATE__" . json_encode(['status' => http_response_code() ?: 200]); });
 require __DIR__ . '/public/work_queue.php';
 PHP);
-$run = static function (array $user, string $sql, array $alerts, ?array $patch = [], bool|string $westy = false, array $get = []) use ($root): array {
-    $input = json_encode(compact('user', 'sql', 'alerts', 'patch', 'westy', 'get'), JSON_THROW_ON_ERROR);
+$run = static function (array $user, string $sql, array $alerts, ?array $patch = [], bool|string $westy = false, array $get = [], array $network = []) use ($root): array {
+    $input = json_encode(compact('user', 'sql', 'alerts', 'patch', 'westy', 'get', 'network'), JSON_THROW_ON_ERROR);
     $pipes = [];
     $proc = proc_open([PHP_BINARY, $root . '/run.php'], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
     if (!is_resource($proc)) throw new RuntimeException('Child process unavailable');
@@ -186,7 +194,7 @@ queue_check(substr_count($h, 'aria-current="page"') === 1 && preg_match('/<a hre
 queue_check(str_contains($h, '<a href="work_queue.php?view=history">Older command history <span>1</span></a>') && str_contains($h, '<a href="work_queue.php?view=ignored">Manage ignored alerts <span>0</span></a>'), 'History and Ignored links with counts');
 queue_check(!str_contains($h, 'id="westy-selection"') && !str_contains($h, 'Automatic alert investigation is') && !str_contains($h, 'class="westy-alert-select"'), 'No Westy controls where Westy is not set up');
 queue_check(stripos($h, 'innerHTML') === false && !str_contains($h, 'fetch(') && !str_contains($h, 'href="remote.php'), 'No network request and no remote launch from this page');
-queue_check(str_contains($h, 'assets/css/attention.css?v=synthetic-workfirst1'), 'The stylesheet link carries its own version suffix');
+queue_check(str_contains($h, 'assets/css/attention.css?v=synthetic-workfirst2'), 'The stylesheet link carries its own version suffix');
 
 // A customer-side viewer may read but not ignore: no form is offered.
 $r = $run(['tenant_id' => 1, 'role' => 'viewer'], $sql, $alerts, $patch);
@@ -255,6 +263,39 @@ queue_check(str_contains($r['html'], 'class="mp-next attention-next"') && str_co
 queue_check(substr_count($r['html'], '<tr data-kind=') === 250, 'And shows the cap');
 queue_check(str_contains($r['html'], '<p class="attention-summary-line">251 things need a look.</p>') && !str_contains($r['html'], '250 things'), 'The headline counts all the work, not the rows that fit');
 queue_check(str_contains($r['html'], '>Current work <span>251</span></a>'), 'So does the Current work link');
+
+// Home's total also counts open network alerts, which this list does not show. The headline names them,
+// with a link to where they are handled, so the two numbers add up. Only this workspace's are counted.
+$net = static fn(array $mine): array => ['1' => $mine, '2' => [40, 2]];
+$r = $run($tech, $sql, $alerts, $patch, false, [], $net([1, 0]));
+$h = $r['html'];
+queue_check(str_contains($h, '<p class="attention-summary-line">5 things on computers need a look. 1 is urgent. <a href="alerts.php">1 network alert is open</a>.</p>'),
+    'One open network alert is named and linked: ' . (preg_match('/attention-summary-line">(.*?)<\/p>/s', $h, $m) ? $m[1] : 'no line'));
+queue_check(!str_contains($h, '42 network') && !str_contains($h, '43 network'), "Another workspace's network alerts are not counted");
+queue_check(str_contains($h, '>Current work <span>5</span></a>') && substr_count($h, '<tr data-kind=') === 5, 'The list and its count are unchanged by network alerts');
+$r = $run($tech, $sql, $alerts, $patch, false, [], $net([1, 2]));
+queue_check(str_contains($r['html'], ' are urgent.') === false && str_contains($r['html'], '1 is urgent. <a href="alerts.php">3 network alerts are open</a>.</p>'), 'Availability and interface-rule alerts are added together, in the plural');
+$r = $run($tech, $sql, $alerts, $patch, false, [], ['1' => 'unavailable']);
+queue_check($r['status'] === 200 && str_contains($r['html'], '<p class="attention-summary-line">5 things need a look. 1 is urgent.</p>'), 'A network count that cannot be read is left out; the page still loads');
+$r = $run($tech, $sql, $alerts, $patch, false, ['view' => 'history'], $net([1, 0]));
+queue_check(!str_contains($r['html'], 'network alert'), 'History does not mention network alerts');
+$r = $run($tech, $sql, $alerts, $patch, false, ['view' => 'ignored'], $net([1, 0]));
+queue_check(!str_contains($r['html'], 'network alert'), 'Nor does the ignored-alerts view');
+$r = $run($tech, $quiet, [], [], false, [], $net([2, 0]));
+$h = $r['html'];
+queue_check(str_contains($h, '<p class="attention-summary-line">Nothing on a computer needs a look right now. <a href="alerts.php">2 network alerts are open</a>.</p>'), 'A quiet list with network alerts open says both');
+queue_check(str_contains($h, '<h3>Nothing on a computer needs a look right now</h3>') && !str_contains($h, '<h3>Nothing needs a look right now</h3>'), 'And the quiet card does not claim nothing needs a look');
+$one = $schema . "INSERT INTO agents (id,tenant_id,client_id,hostname,last_seen_at,test_online) VALUES (10,1,1,'HD-FD-02','" . $ago(86400) . "',0);";
+$r = $run($tech, $one, [], [], false, [], $net([1, 0]));
+queue_check(str_contains($r['html'], '<p class="attention-summary-line">1 thing on a computer needs a look.'), 'One thing is singular: ' . (preg_match('/attention-summary-line">(.*?)<\/p>/s', $r['html'], $m) ? $m[1] : 'no line'));
+
+// Columns fit their content: no fixed pixel width for Priority, When or the actions, and no text in them may wrap.
+$css = str_replace("\r\n", "\n", (string)file_get_contents(__DIR__ . '/../public/assets/css/attention.css'));
+queue_check(str_contains($css, '.experience-shell .attention-list .grid{display:table;table-layout:auto;width:100%;'), 'The list table sizes its columns from their content');
+queue_check(preg_match('/th\.attention-c-(priority|when|action)\{width:\d+px\}/', $css) === 0, 'No pixel width on Priority, When or the actions');
+queue_check(str_contains($css, '.attention-westy-link{display:flex;width:100%;min-height:36px;margin-top:6px;white-space:nowrap}')
+    && str_contains($css, '.attention-age span,.attention-age time{display:block;white-space:nowrap}')
+    && str_contains($css, '.attention-list .grid td.attention-c-priority{white-space:nowrap}'), 'The Westy button, the When values and the priority label do not wrap');
 
 // The page source keeps what the repository guards pin.
 $source = file_get_contents(__DIR__ . '/../public/work_queue.php');

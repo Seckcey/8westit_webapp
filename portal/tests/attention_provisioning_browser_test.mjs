@@ -37,7 +37,7 @@ function westy_queue_installed(PDO $pdo):bool{return false;}
 // This attention/provisioning fixture has no installed Westy policy or queue schema.
 function westy_policy_read(PDO $pdo):?array{return null;}
 function alerts_list(...$args):array{return alert_ignore_attach(db(),1,db()->query('SELECT a.*,g.tenant_id,g.client_id FROM alerts a JOIN agents g ON g.id=a.agent_id')->fetchAll());}
-function layout_header(string $title,array $user):void{echo '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'.e($title).'</title><link rel="stylesheet" href="assets/css/app.css"><link rel="stylesheet" href="assets/css/experience.css"></head><body><main class="container">';}
+function layout_header(string $title,array $user):void{echo '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'.e($title).'</title><link rel="stylesheet" href="assets/css/app.css"><link rel="stylesheet" href="assets/css/experience.css"></head><body class="experience-shell"><main class="container">';}
 function layout_footer():void{echo '</main></body></html>';}
 `;
 try {
@@ -71,7 +71,7 @@ function mp_security_gateway_request($tenant,$route,$config,$transport=null,$tim
  await writeFile(path.join(root,'lib','bitdefender_workspace_store.php'),"<?php require_once __DIR__.'/fixture.php';require_once __DIR__.'/bitdefender_customers.php';");
  await copyFile(path.join(portal,'public','bitdefender_provision_review.php'),path.join(root,'public','bitdefender_provision_review.php'));
  await copyFile(path.join(portal,'public','bitdefender_provision.php'),path.join(root,'public','bitdefender_provision.php'));
- await writeFile(path.join(root,'public','fixture_control.php'),`<?php require_once __DIR__.'/../lib/fixture.php';$action=$_GET['action']??'';if($action==='expire')$_SESSION['bd_provision_review']['expires']=time()-1;if($action==='tech')$_SESSION['fixture_role']='tech';if($action==='admin')$_SESSION['fixture_role']='admin';header('Content-Type: application/json');echo json_encode(['adoptions'=>$_SESSION['fixture_adoptions']??0]);`);
+ await writeFile(path.join(root,'public','fixture_control.php'),`<?php require_once __DIR__.'/../lib/fixture.php';$action=$_GET['action']??'';if($action==='expire')$_SESSION['bd_provision_review']['expires']=time()-1;if($action==='tech')$_SESSION['fixture_role']='tech';if($action==='admin')$_SESSION['fixture_role']='admin';if($action==='layout')db()->exec("INSERT OR IGNORE INTO alerts VALUES(102,10,'mem_pct','open','info','Memory use needs a check',''),(103,11,'cpu_pct','open','critical','Processor is very busy','2026-09-22 12:00:00')");if($action==='layout_done')db()->exec('DELETE FROM alerts WHERE id IN (102,103)');header('Content-Type: application/json');echo json_encode(['adoptions'=>$_SESSION['fixture_adoptions']??0]);`);
  await writeFile(path.join(root,'public','bitdefender.php'),`<?php require_once __DIR__.'/../lib/fixture.php';layout_header('Products',require_login());echo '<p>'.e($_SESSION['bd_provision_notice']['message']??'').'</p>';layout_footer();`);
  for(const name of ['work_queue','attention_action']) await copyFile(path.join(portal,'public',name+'.php'),path.join(root,'public',name+'.php'));
  await writeFile(path.join(root,'public','readiness_fixture.php'),`<?php ob_start();require __DIR__.'/work_queue.php';ob_end_clean();header('Content-Type: application/json');echo json_encode(ai_tenant_readiness(tenant_require()));`);
@@ -89,6 +89,48 @@ function mp_security_gateway_request($tenant,$route,$config,$transport=null,$tim
  const readiness=await fetch(base+'/readiness_fixture.php');assert.equal(readiness.status,200,'cold real page loads its AI readiness dependency: '+stderr);
  assert.deepEqual(await readiness.json(),{status:'disabled',ready:false},'real readiness preserves the fixture disabled-AI state without provider calls');
  browser=await chromium.launch({headless:true});
+ // Layout of the list at 1440, 1280 and a phone, and at 1180 (the narrowest the table gets beside the
+ // navigation rail, whose space the shell keeps) and 1052 (cards on a desktop screen).
+ // Seeded for it: the longest priority label ("For information") and an alert with no time.
+ assert.equal((await fetch(base+'/fixture_control.php?action=layout')).status,200);
+ for(const width of [1440,1280,1180,1052,390]){
+  const page=await browser.newPage({viewport:{width,height:1000}});page.on('pageerror',e=>errors.push(e.message));
+  await page.goto(base+'/work_queue.php');
+  assert.equal(await page.locator('tr[data-kind="alert"]').count(),4);
+  assert.equal(await page.locator('.attention-c-priority .tag',{hasText:'For information'}).count(),1,'the longest priority label is on the page');
+  assert.equal(await page.locator('.attention-age time',{hasText:'Time unavailable'}).count(),1,'so is a When with no time');
+  assert.equal(await page.locator('#wq-table').evaluate(el=>getComputedStyle(el).display),width>=1180?'table':'block','a table from 1180 up, cards below: '+width);
+  const problems=await page.evaluate(()=>{
+   const out=[],box=el=>el.getBoundingClientRect();
+   // how many lines the element's own text takes (text for screen readers only is in a child and not counted)
+   const lines=el=>{const tops=new Set();for(const node of el.childNodes){if(node.nodeType!==3||!node.textContent.trim())continue;const r=document.createRange();r.selectNodeContents(node);for(const b of r.getClientRects())if(b.width>0&&b.height>0)tops.add(Math.round(b.top));}return tops.size;};
+   const apart=(a,b)=>a.right<=b.left+.5||b.right<=a.left+.5||a.bottom<=b.top+.5||b.bottom<=a.top+.5;
+   const card=box(document.querySelector('.attention-list'));
+   document.querySelectorAll('#wq-table tbody tr[data-kind]').forEach((tr,i)=>{
+    const tag=tr.querySelector('.attention-c-priority .tag'),cell=tr.querySelector('.attention-c-priority'),copy=tr.querySelector('.attention-item-copy'),age=tr.querySelector('.attention-age');
+    const name='row '+(i+1)+' ('+tag.textContent.trim()+')';
+    if(lines(tag)!==1)out.push(name+': the priority label wraps');
+    if(box(tag).right>box(cell).right+.5||box(tag).left<box(cell).left-.5)out.push(name+': the priority label leaves its cell');
+    if(tag.scrollWidth>tag.clientWidth)out.push(name+': the priority label is clipped');
+    if(!apart(box(tag),box(copy)))out.push(name+': the priority label touches the issue text');
+    if(!apart(box(cell),box(copy)))out.push(name+': the priority cell overlaps the issue cell');
+    if(!apart(box(tag),box(age)))out.push(name+': the priority label touches the When');
+    for(const el of age.children)if(lines(el)!==1)out.push(name+': "'+el.textContent+'" in When wraps');
+    tr.querySelectorAll('.attention-action a.btn-sm').forEach(btn=>{
+     const label=btn.childNodes[0].textContent.trim();
+     if(lines(btn)!==1)out.push(name+': the "'+label+'" button text wraps');
+     if(btn.scrollWidth>btn.clientWidth+1)out.push(name+': the "'+label+'" button text is clipped');
+     if(box(btn).right>card.right+.5)out.push(name+': the "'+label+'" button leaves the list');
+    });
+   });
+   if(document.documentElement.scrollWidth>innerWidth+1)out.push('the page scrolls sideways');
+   return out;
+  });
+  await page.screenshot({path:path.join(shots,'attention-layout-'+width+'.png'),fullPage:true});
+  assert.deepEqual(problems,[],'list layout at '+width);
+  await page.close();
+ }
+ assert.equal((await fetch(base+'/fixture_control.php?action=layout_done')).status,200);
  for(const width of [1440,390]){
   const page=await browser.newPage({viewport:{width,height:1000}});page.on('pageerror',e=>errors.push(e.message));
   page.on('console',message=>{if(message.type()==='error')errors.push(message.text());});
@@ -182,5 +224,5 @@ function mp_security_gateway_request($tenant,$route,$config,$transport=null,$tim
   await page.close();
  }
  assert.deepEqual(errors,[]);assert.ok(!/PHP (Warning|Fatal|Parse)/.test(stderr),stderr);
- console.log('PASS: cold real AI readiness; desktop/mobile attention, creation and actual recovery page/handler; unknown EDR, acknowledgement, CSRF, one-use/session/expiry/tenant/role fences; no provider calls or PHP/browser errors.');
+ console.log('PASS: cold real AI readiness; list layout at 1440, 1280, 1180, 1052 and 390 (no label, time or button text wraps, clips or overlaps); desktop/mobile attention, creation and actual recovery page/handler; unknown EDR, acknowledgement, CSRF, one-use/session/expiry/tenant/role fences; no provider calls or PHP/browser errors.');
 } finally {await browser?.close();server?.kill();await rm(root,{recursive:true,force:true});}
