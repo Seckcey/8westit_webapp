@@ -18,7 +18,7 @@ rail. The generated script is **editable before it is saved** (the "edit scripts
   **pure response parser** so the request shape and error handling are unit-tested without a network call.
 - **Editable generated script.** Admins get the generated script in an editable box; the edited text is
   exactly what "Save to script library" stores. (Saved scripts remain editable afterwards via the existing
-  admin editor on the Automatic Fixes page.)
+  admin editor on the Scripts and fixes page.)
 - **Config, not code, owns model IDs.** The built-in catalog seeds sensible models per provider, but
   `config.php` can override a provider's `default_model` and replace its `models[]` list — so drifting
   OpenAI/xAI model IDs are corrected without a code change.

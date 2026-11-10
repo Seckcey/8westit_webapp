@@ -62,6 +62,7 @@ jobs:
           php portal/tests/bitdefender_workspace_test.php
           php portal/tests/bitdefender_customers_test.php
           php portal/tests/alert_ignore_test.php
+          php portal/tests/work_queue_page_test.php
           php portal/tests/bitdefender_provisioning_test.php
           php portal/tests/bitdefender_customer_deployment_test.php
           php portal/tests/customer_benefit_protection_test.php
@@ -88,6 +89,7 @@ jobs:
           php portal/tests/repair_recipes_test.php
           pwsh -NoProfile -NonInteractive -File portal/tests/westy_adaptive_install_test.ps1
           php portal/tests/customer_health_result_test.php
+          php portal/tests/fleet_plain_words_test.php
           php portal/tests/customer_security_order_contract_test.php
           php portal/tests/remote_readiness_test.php
           php portal/tests/suite_sso_email_test.php
@@ -141,9 +143,12 @@ jobs:
           php portal/tests/alert_workflow_test.php
           php portal/tests/suite_apps_test.php
           php portal/tests/suite_chrome_test.php
+          php portal/tests/navigation_shell_test.php
+          php portal/tests/palette_data_test.php
           php portal/tests/vuln_test.php
           php portal/tests/isolation_test.php
           php portal/tests/compliance_pack_test.php
+          php portal/tests/updates_page_test.php
           php portal/tests/tenancy_test.php
           php portal/tests/tenant_cron_fanout_test.php
           php portal/tests/tenancy_pool_preflight_test.php

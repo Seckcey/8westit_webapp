@@ -6,15 +6,22 @@
  * How it works (the same approach as the portal browser tests):
  *   1. Copy portal/lib, portal/public and portal/resources into a temporary folder.
  *   2. Build a SQLite database from db/schema.sql + db/migrations (screens_gallery_db.php) and fill
- *      three copies with screens_gallery_seed.php: "full" (a working day), "empty" and "first_run".
+ *      copies with screens_gallery_seed.php: "full" (a working day), "connected" (full plus UniFi),
+ *      "empty", "first_run" and "fresh_install".
  *   3. In the COPY only: point db() at that SQLite file through a small MySQL-dialect shim, write a
- *      throwaway config.php (sample config, features on, every outside URL made unreachable), and
- *      add a synthetic sign-in page for the two seeded people. Production code is otherwise unchanged.
+ *      throwaway config.php (sample config, features on, every outside URL made unreachable), add a
+ *      synthetic sign-in page for the two seeded people, and swap in the local stand-ins from
+ *      screens_gallery_stubs.php (8 West ID AI context and authorization feed, real-time channel,
+ *      Bitdefender Security Gateway, Microsoft Intune). Production code is otherwise unchanged.
+ *      "connected" states set a gallery cookie that turns those stand-ins on; "default" states keep
+ *      the not-set-up screen. 8 West ID sign-in uses tokens this script signs with a per-run key.
  *   4. Serve the copy with PHP's built-in server and visit every screen with Playwright (Chromium) as
  *      the administrator and, where the page lets them in, the technician: 1440x900 light, 1440x900
  *      dark and 390x844 light, full page. Requests to any other host are blocked.
- *   5. Write <out>/<screen>__<role>__<state>__<viewport>-<theme>.png, manifest.json (status, title,
- *      console and page errors, PHP errors and refused SQL per screenshot), summary.md and index.html.
+ *   5. Write <out>/<screen>__<role>__<state>__<viewport>-<theme>.png (plus …__part01.png, … slices of
+ *      one viewport height each for pages taller than 3,000px), manifest.json (status, title, page
+ *      width and height, horizontal overflow with the widest elements, console and page errors,
+ *      failed requests, PHP errors and refused SQL per screenshot), summary.md and index.html.
  *
  * Run it (Playwright 1.62.0 + Chromium, PHP 8.3 with pdo_sqlite):
  *   NODE_PATH=<dir>/node_modules node portal/tests/screens_gallery.mjs --out <folder>
@@ -23,15 +30,17 @@
  *   --only a.php,b.php render just these screens
  *   --views desktop-light,desktop-dark,mobile-light   pick viewports (default all three)
  *   --serve            build the copy, print the URL and keep serving (no screenshots)
- * Environment: MP_PHP_BINARY (php), MP_GALLERY_PORT (18990), MP_GALLERY_KEEP=1 keeps the temp copy.
+ * Environment: MP_PHP_BINARY (php), MP_GALLERY_PORT (default: a free port), MP_GALLERY_KEEP=1 keeps the temp copy.
+ * --out must be empty, new, or an earlier gallery; anything else stops the run before a file is touched.
  *
  * Exit code: 0 when the gallery was produced, even if some screens failed (those are findings and
  * are listed in summary.md); non-zero only when the gallery itself could not run.
  */
 import { spawn, spawnSync } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
+import { createHmac, randomBytes } from 'node:crypto';
 import { cp, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, writeFile, copyFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -46,7 +55,15 @@ const arg = (name, fallback = null) => {
 };
 const PORTAL = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PHP = process.env.MP_PHP_BINARY || 'php';
-const PORT = Number(process.env.MP_GALLERY_PORT || 18990);
+// A free loopback port chosen now, so the gallery never talks to some other server that happens to listen.
+const PORT = process.env.MP_GALLERY_PORT ? Number(process.env.MP_GALLERY_PORT) : await freePort();
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const probe = net.createServer();
+    probe.once('error', reject);
+    probe.listen(0, '127.0.0.1', () => { const { port } = probe.address(); probe.close(() => resolve(port)); });
+  });
+}
 const BASE = `http://127.0.0.1:${PORT}`;
 const OUT = path.resolve(arg('--out', path.join(os.tmpdir(), 'milepost-screens-gallery')));
 const ONLY = (arg('--only', '') || '').split(',').map((s) => s.trim()).filter(Boolean);
@@ -59,6 +76,28 @@ const VIEWS = [
 
 // The two seeded people (screens_gallery_seed.php).
 const ROLES = { admin: 1, tech: 2 };
+
+/**
+ * 8 West ID sign-in for the copy. The copy trusts a per-run random HS256 key at an unreachable issuer,
+ * so the only tokens it accepts are these, signed here for the seeded made-up people.
+ */
+const SUITE_ISSUER = 'https://gallery-blocked.invalid';
+const SUITE_SECRET = randomBytes(48).toString('hex');
+const SUITE_PEOPLE = {
+  'house-admin': { sub: 't1u1', email: 'avery.quinn@example.test', name: 'Avery Quinn', tenant: '8west', role: 'owner' },
+  'msp-admin': { sub: 't2u3', email: 'morgan.ellis@tidewater.example.test', name: 'Morgan Ellis', tenant: 'tidewater-tech', role: 'msp_owner' },
+};
+function suiteToken(who) {
+  const p = SUITE_PEOPLE[who];
+  if (!p) throw new Error(`unknown gallery suite person ${who}`);
+  const now = Math.floor(Date.now() / 1000);
+  const b64 = (v) => Buffer.from(typeof v === 'string' ? v : JSON.stringify(v)).toString('base64url');
+  const head = b64({ alg: 'HS256', typ: 'JWT' });
+  const body = b64({ iss: SUITE_ISSUER, sub: p.sub, email: p.email, name: p.name, iat: now, auth_time: now, exp: now + 6 * 3600,
+    amr: ['pwd', 'otp'], '8west:tenant': p.tenant, '8west:role': p.role,
+    '8west:products': ['milepost', 'safeharbor', 'coastmark', 'cloudline'] });
+  return `${head}.${body}.${createHmac('sha256', SUITE_SECRET).update(`${head}.${body}`).digest('base64url')}`;
+}
 
 /**
  * Files in portal/public that are not screens a signed-in person looks at. Everything else in
@@ -114,7 +153,7 @@ const SKIP = {
 
 /** Screens that need something the gallery cannot provide: captured anyway, reported apart from failures. */
 const NEEDS = {
-  'suite_customer_metadata.php': 'needs an 8 West ID (suite) session; the gallery signs in locally, so the editor answers 503',
+  'suite_customer_metadata.php': 'opened from 8 West ID: with a local Milepost sign-in it answers 401 (the "8west-id-sign-in" state shows the real editor)',
 };
 
 /** Screens that are reached signed out. */
@@ -137,24 +176,33 @@ const SCREEN_STATES = {
     { state: 'mac', query: 'id={agent.mac}' },
     { state: 'linux', query: 'id={agent.linux}' },
   ],
-  'remote.php': [{ state: 'default', query: 'id={agent.online_windows}' }],
-  'terminal.php': [{ state: 'default', query: 'id={agent.online_windows}' }],
+  // "connected": the same screen with its outside service stood in for locally (screens_gallery_stubs.php)
+  // and the "connected" dataset (the full workspace plus UniFi). "default" keeps the not-set-up state.
+  'remote.php': [{ state: 'default', query: 'id={agent.online_windows}' }, { state: 'ready', query: 'id={agent.remote_ready}' }],
+  'terminal.php': [{ state: 'default' }, { state: 'connected', connected: true }],
+  'automation_assistant.php': [{ state: 'default' }, { state: 'connected', connected: true }],
+  'bitdefender.php': [{ state: 'default' }, { state: 'connected', connected: true }, { state: 'connected-computers', query: 'tab=computers', connected: true }],
+  'unifi_account.php': [{ state: 'default' }, { state: 'connected', connected: true }],
+  // A newly provisioned MSP that is still in onboarding, signed in through 8 West ID (a gallery-signed token).
+  'onboarding.php': [{ state: 'msp-in-onboarding', sso: 'msp-admin', roles: ['admin'] }],
   'policy_preview.php': [{ state: 'default', query: 'agent_id={agent.server}' }],
   'hardware_outcome.php': [{ state: 'default', query: 'id={agent.online_windows}' }],
   'client.php': [{ state: 'default', query: 'id=10' }],
   'client_report.php': [{ state: 'default', query: 'id=10' }],
   'customer_monitoring.php': [{ state: 'default', query: 'id=10' }],
-  'unifi_network.php': [{ state: 'default', query: 'id=30' }],
+  'unifi_network.php': [{ state: 'default', query: 'id=30' }, { state: 'connected', query: 'id=30', connected: true }],
   'network_integrations.php': [{ state: 'default', query: 'id=30' }],
   'clients.php': [{ state: 'default' }, { state: 'add-client', query: 'add=1' }],
   'deploy.php': [{ state: 'default' }],
-  'westy_diag.php': [{ state: 'report', query: 'session=1' }],
+  'westy_diag.php': [{ state: 'report', query: 'session=1' }, { state: 'report-connected', query: 'session=1', connected: true }],
   'westy_queue.php': [{ state: 'awaiting-approval', query: 'id=7e57a11e-0b5e-4c1a-9d2e-00000000a11e' }],
   'compliance_pack.php': [{ state: 'default', query: 'id=10' }],
   'setup.php': [],
-  'suite_customer_metadata.php': [{ state: 'default', query: 'customer_id={client10.customer_id}' }],
-  'mobile_devices.php': [{ state: 'default' }, { state: 'clinic', query: 'client=40' }],
-  'security.php': [{ state: 'default' }],
+  'suite_customer_metadata.php': [{ state: 'default', query: 'customer_id={client10.customer_id}' },
+    { state: '8west-id-sign-in', query: 'customer_id={client10.customer_id}', sso: 'house-admin', roles: ['admin'] }],
+  'mobile_devices.php': [{ state: 'default' }, { state: 'clinic', query: 'client=40' },
+    { state: 'connected', connected: true }, { state: 'connected-clinic', query: 'client=40', connected: true }],
+  'security.php': [{ state: 'default' }, { state: 'connected', connected: true }],
   'work_queue.php': [{ state: 'default' }],
   'automation.php': [{ state: 'default' }],
 };
@@ -166,7 +214,6 @@ const DATASET_STATES = [
   ['computers.php', 'empty', 'empty-workspace'],
   ['work_queue.php', 'empty', 'empty-workspace'],
   ['index.php', 'first_run', 'first-run'],
-  ['onboarding.php', 'first_run', 'first-run'],
   ['deploy.php', 'first_run', 'first-run'],
   ['setup.php', 'fresh_install', 'fresh-install'],
 ];
@@ -194,6 +241,20 @@ async function prepareCopy() {
   await mkdir(path.join(root, 'logs'));
   await copyFile(path.join(PORTAL, 'config', 'config.sample.php'), path.join(root, 'config', 'config.sample.php'));
   await copyFile(path.join(PORTAL, 'tests', 'screens_gallery_db.php'), path.join(root, 'gallery', 'db.php'));
+  await copyFile(path.join(PORTAL, 'tests', 'screens_gallery_stubs.php'), path.join(root, 'gallery', 'stubs.php'));
+  // Each stubbed function is renamed in the COPY's lib file so the stand-in can take its name.
+  const stubs = JSON.parse(runPhp(['-r', "require $argv[1]; echo json_encode(MP_GALLERY_STUBS);", path.join(PORTAL, 'tests', 'screens_gallery_stubs.php')]));
+  for (const [rel, names] of Object.entries(stubs)) {
+    const file = path.join(root, ...rel.split('/'));
+    let src = await readFile(file, 'utf8');
+    for (const name of names) {
+      const re = new RegExp('\\bfunction\\s+' + name + '\\s*\\(', 'g');
+      const hits = src.match(re) || [];
+      if (hits.length !== 1) throw new Error(`${rel} should define ${name} once (found ${hits.length}); update screens_gallery_stubs.php`);
+      src = src.replace(re, `function mp_gallery_real_${name}(`);
+    }
+    await writeFile(file, src);
+  }
   // Production's .user.ini sends errors to a server path; the copy logs to its own file instead.
   await rm(path.join(root, 'public', '.user.ini'), { force: true });
 
@@ -205,11 +266,14 @@ async function prepareCopy() {
   await writeFile(bootstrapFile, bootstrap.replace(signature, 'function mp_gallery_unused_mysql_db(): PDO\n{') + `
 // ── screens gallery (temporary copy only) ──
 require_once APP_ROOT . '/gallery/db.php';
+require_once APP_ROOT . '/gallery/stubs.php';
+// No request leaves the machine through PHP's http/https stream wrappers: they all go to a dead proxy.
+stream_context_set_default(['http' => ['proxy' => 'tcp://127.0.0.1:9', 'request_fulluri' => true, 'timeout' => 2]]);
 function db(): PDO
 {
     static $pdo = [];
     $set = (string)($_COOKIE['mp_gallery_dataset'] ?? 'full');
-    if (!in_array($set, ['full', 'empty', 'first_run', 'fresh_install'], true)) $set = 'full';
+    if (!in_array($set, ['full', 'connected', 'empty', 'first_run', 'fresh_install'], true)) $set = 'full';
     return $pdo[$set] ??= mp_gallery_pdo(APP_ROOT . '/data/' . $set . '.sqlite', APP_ROOT . '/data/information_schema.sqlite');
 }
 `);
@@ -226,8 +290,12 @@ function db(): PDO
     force_https: false,
     tenancy: { mode: 'pool' },
     realtime: { enabled: false },
-    suite_sso: { enabled: false },
-    alerts: on, patch: on, winget: on, lan_discovery: on, unifi_network: on,
+    // 8 West ID sign-in works only with tokens the gallery itself signs (see suiteToken()).
+    suite_sso: { enabled: true, issuer: SUITE_ISSUER, sso_secret: SUITE_SECRET, authorization_feed_secret: randomKey(),
+      token_algorithms: ['HS256'], revocation_url: SUITE_ISSUER + '/suite-revocations.php', mfa_policy_mode: 'report',
+      revocation_cache_path: path.join(root, 'logs', 'suite-revocations.json').replace(/\\/g, '/') },
+    alerts: on, patch: on, winget: on, lan_discovery: on,
+    unifi_network: { enabled: true, credential_master_key_b64: randomKey('base64') },
     automation: { enabled: true, scheduled_enabled: true },
     tools: on, terminal: on, vuln: on, compliance: on,
     mac_agent: on, linux_agent: on,
@@ -268,11 +336,19 @@ async function buildData() {
   const report = JSON.parse(runPhp([path.join(root, 'gallery', 'db.php'), 'build', PORTAL, path.join(root, 'data', 'schema.sqlite'), path.join(root, 'data', 'information_schema.sqlite')]));
   log(`schema: ${report.tables} tables${report.notes.length ? `, notes: ${report.notes.join('; ')}` : ''}`);
   const seeds = {};
-  for (const set of ['full', 'empty', 'first_run', 'fresh_install']) {
+  for (const set of ['full', 'connected', 'empty', 'first_run', 'fresh_install']) {
     seeds[set] = JSON.parse(runPhp([path.join(PORTAL, 'tests', 'screens_gallery_seed.php'), path.join(root, 'data', 'schema.sqlite'), path.join(root, 'data', `${set}.sqlite`), set]).trim().split('\n').pop());
   }
   return { schema: report, seeds };
 }
+
+/**
+ * The PHP process gets a proxy that points nowhere, so no request can leave the machine even if some
+ * library code names a real host (libcurl reads these variables; the copy's bootstrap sends PHP's own
+ * http/https stream wrappers to the same dead proxy).
+ */
+const NO_NETWORK = Object.fromEntries(['http_proxy', 'https_proxy', 'all_proxy', 'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY']
+  .map((k) => [k, 'http://127.0.0.1:9']).concat([['no_proxy', ''], ['NO_PROXY', '']]));
 
 async function startServer() {
   const phpLog = path.join(root, 'logs', 'php.log');
@@ -280,16 +356,24 @@ async function startServer() {
     '-d', 'display_errors=0', '-d', 'log_errors=1', '-d', `error_log=${phpLog}`, '-d', 'error_reporting=E_ALL',
     '-d', `session.save_path=${path.join(root, 'logs')}`, '-d', 'max_execution_time=60',
     '-S', `127.0.0.1:${PORT}`, '-t', path.join(root, 'public'),
-  ], { cwd: root, stdio: ['ignore', 'ignore', 'pipe'], env: { ...process.env, MP_GALLERY_FAILURES: path.join(root, 'logs', 'sql-failures.jsonl') } });
+  ], { cwd: root, stdio: ['ignore', 'ignore', 'pipe'], env: { ...process.env, ...NO_NETWORK, MP_GALLERY_FAILURES: path.join(root, 'logs', 'sql-failures.jsonl') } });
   server.stderr.on('data', (d) => { serverLog += d; });
   for (let i = 0; i < 100; i++) {
-    try { const r = await fetch(`${BASE}/login.php`); if (r.status < 500) return; } catch {}
+    if (server.exitCode !== null) break;
+    // Only the copy has this page; its exact refusal proves the answer comes from our own server.
+    try { const r = await fetch(`${BASE}/__gallery_signin.php?uid=0`); if (r.status === 400 && (await r.text()) === 'unknown gallery user') return; } catch {}
     await new Promise((r) => setTimeout(r, 100));
   }
   throw new Error(`PHP server did not start:\n${serverLog}`);
 }
 
 async function fileSize(file) { try { return (await stat(file)).size; } catch { return 0; } }
+/** Width and height from a PNG's IHDR chunk (bytes 16..23). */
+async function pngSize(file) {
+  try { const b = await readFile(file); return { width: b.readUInt32BE(16), height: b.readUInt32BE(20) }; } catch { return { width: 0, height: 0 }; }
+}
+/** Pages taller than this also get viewport-height slices (…__part01.png, …). */
+const SLICE_ABOVE = 3000;
 async function readFrom(file, offset) {
   try { const buf = await readFile(file); return buf.subarray(offset).toString('utf8'); } catch { return ''; }
 }
@@ -313,12 +397,15 @@ function fill(query, seed) {
   });
 }
 
-async function signedInContext(role, view, dataset) {
+async function signedInContext(role, view, dataset, { connected = false, sso = null } = {}) {
   const context = await browser.newContext({
     viewport: { width: view.width, height: view.height }, colorScheme: view.theme, reducedMotion: 'reduce',
     deviceScaleFactor: 1, locale: 'en-US', timezoneId: 'UTC', isMobile: view.width < 768, hasTouch: view.width < 768,
   });
-  await context.addCookies([{ name: 'mp_gallery_dataset', value: dataset, url: BASE }]);
+  const cookies = [{ name: 'mp_gallery_dataset', value: dataset, url: BASE }];
+  if (connected) cookies.push({ name: 'mp_gallery_setup', value: '1', url: BASE });
+  if (sso) cookies.push({ name: 'ewid_token', value: suiteToken(sso), url: BASE });
+  await context.addCookies(cookies);
   await context.addInitScript((theme) => { try { localStorage.setItem('mp-theme', theme); } catch {} }, view.theme);
   const blocked = [];
   await context.route('**/*', (route) => {
@@ -327,20 +414,42 @@ async function signedInContext(role, view, dataset) {
     blocked.push(u.origin + u.pathname);
     return route.abort('blockedbyclient');
   });
-  if (role) {
+  if (role && !sso) {
     const r = await context.request.get(`${BASE}/__gallery_signin.php?uid=${ROLES[role]}`);
     if (r.status() !== 200) throw new Error(`synthetic sign-in failed for ${role}: ${r.status()} ${await r.text()}`);
   }
   return { context, blocked };
 }
 
-const manifest = { generated_at: new Date().toISOString(), base: BASE, commit: process.env.GITHUB_SHA || gitHead(), screens: [], skipped: [], shots: [] };
+/**
+ * --out must be empty or hold an earlier gallery. Only gallery files are replaced, so pointing it at a
+ * folder with anything else in it (the repository root, say) stops the run instead of deleting files.
+ */
+async function prepareOut() {
+  await mkdir(OUT, { recursive: true });
+  const entries = await readdir(OUT);
+  if (entries.length === 0) return;
+  let previous = false;
+  try {
+    const m = JSON.parse(await readFile(path.join(OUT, 'manifest.json'), 'utf8'));
+    previous = Array.isArray(m.shots) && Array.isArray(m.screens) && Array.isArray(m.skipped);
+  } catch {}
+  const galleryFile = (f) => ['manifest.json', 'summary.md', 'index.html'].includes(f)
+    || /^[A-Za-z0-9_.-]+__[a-z-]+__[a-z0-9-]+__[a-z]+-[a-z]+(__part\d\d)?\.png$/.test(f);
+  const strangers = entries.filter((f) => !galleryFile(f));
+  if (!previous || strangers.length) {
+    throw new Error(`--out ${OUT} is not empty and is not a previous gallery (${strangers.slice(0, 3).join(', ') || 'no gallery manifest.json'}); choose an empty or new folder`);
+  }
+  for (const f of entries) await rm(path.join(OUT, f));
+}
+
+const manifest = { generator: 'milepost-screens-gallery', generated_at: new Date().toISOString(), base: BASE, commit: process.env.GITHUB_SHA || gitHead(), screens: [], skipped: [], shots: [] };
 function gitHead() {
   const r = spawnSync('git', ['-C', PORTAL, 'rev-parse', 'HEAD'], { encoding: 'utf8' });
   return r.status === 0 ? r.stdout.trim() : null;
 }
 
-async function capture(ctx, { screen, role, state, dataset, view, query, openDetails }) {
+async function capture(ctx, { screen, role, state, dataset, view, query, openDetails, connected, sso }) {
   const name = `${screen.replace(/\.php$/, '')}__${role || 'signed-out'}__${state}__${view.key}`;
   const file = `${name}.png`;
   const url = `/${screen}${query ? `?${query}` : ''}`;
@@ -368,7 +477,7 @@ async function capture(ctx, { screen, role, state, dataset, view, query, openDet
     failedRequests.push(item);
     pendingBodies.push(r.text().then((t) => { item.body = t.replace(/\s+/g, ' ').slice(0, 300); }).catch(() => {}));
   });
-  const entry = { file, screen, url, role: role || 'signed-out', state, dataset, viewport: `${view.width}x${view.height}`, theme: view.theme };
+  const entry = { file, screen, url, role: role || 'signed-out', state, dataset, viewport: `${view.width}x${view.height}`, theme: view.theme, connected: Boolean(connected), sign_in: sso ? `8 West ID (${sso})` : (role ? 'local' : 'none') };
   try {
     const response = await page.goto(BASE + url, { waitUntil: 'load', timeout: 45000 });
     await page.waitForLoadState('networkidle', { timeout: 2500 }).catch(() => {});
@@ -380,10 +489,60 @@ async function capture(ctx, { screen, role, state, dataset, view, query, openDet
     entry.final_path = new URL(page.url()).pathname + new URL(page.url()).search;
     entry.redirected = chain.length > 1 ? chain : undefined;
     entry.title = await page.title();
+    // Layout facts before the capture. The widest-element scan catches content that pokes out of a
+    // body with overflow-x hidden, which documentElement.scrollWidth alone does not report.
+    const box = await page.evaluate(() => {
+      const de = document.documentElement;
+      const iw = de.clientWidth || innerWidth;
+      const wide = [];
+      let right = 0;
+      // Content inside a box that scrolls or clips horizontally (a wide table in its own scroller)
+      // does not widen the page, so it is not counted.
+      const clipped = new Map();
+      const isClipped = (el) => {
+        const p = el.parentElement;
+        if (!p || p === document.body || p === de) return false;
+        if (clipped.has(p)) return clipped.get(p);
+        const ox = getComputedStyle(p).overflowX;
+        const v = ox !== 'visible' || isClipped(p);
+        clipped.set(p, v);
+        return v;
+      };
+      for (const el of document.body ? document.body.querySelectorAll('*') : []) {
+        const r = el.getBoundingClientRect();
+        if (r.width === 0 || r.height === 0) continue;
+        if (isClipped(el)) continue;
+        const edge = r.right + scrollX;
+        if (edge > right) right = edge;
+        if (edge > iw + 1 && wide.length < 400) {
+          const cls = typeof el.className === 'string' && el.className.trim() ? '.' + el.className.trim().split(/\s+/).slice(0, 2).join('.') : '';
+          wide.push({ sel: el.tagName.toLowerCase() + (el.id ? '#' + el.id : '') + cls, right: Math.round(edge), depth: (() => { let d = 0; for (let p = el; p; p = p.parentElement) d++; return d; })() });
+        }
+      }
+      // Report the outermost offenders: the shallowest elements, widest first.
+      wide.sort((a, b) => a.depth - b.depth || b.right - a.right);
+      return { sw: Math.max(de.scrollWidth, document.body ? document.body.scrollWidth : 0), sh: Math.max(de.scrollHeight, document.body ? document.body.scrollHeight : 0), iw, right: Math.round(right), wide: wide.slice(0, 5).map(({ sel, right: r }) => `${sel} → ${r}px`) };
+    });
     await page.screenshot({ path: path.join(OUT, file), fullPage: true, animations: 'disabled', caret: 'hide', timeout: 60000 });
-    const box = await page.evaluate(() => ({ w: document.documentElement.scrollWidth, h: document.documentElement.scrollHeight, iw: innerWidth }));
-    entry.page_size = `${box.w}x${box.h}`;
-    entry.horizontal_overflow = box.w > box.iw + 1;
+    const png = await pngSize(path.join(OUT, file));
+    entry.viewport_width = view.width;
+    entry.page_width = Math.max(png.width, box.sw);
+    entry.page_height = Math.max(png.height, box.sh);
+    entry.page_size = `${entry.page_width}x${entry.page_height}`;
+    entry.document_scroll_width = box.sw;
+    entry.content_right_edge = box.right;
+    entry.horizontal_overflow = entry.page_width > view.width + 1 || box.right > view.width + 1;
+    if (entry.horizontal_overflow) entry.overflowing_elements = box.wide;
+    // Very tall pages also get viewport-height slices, readable at full size.
+    if (png.height > SLICE_ABOVE) {
+      entry.parts = [];
+      for (let i = 0, y = 0; y < png.height; i++, y += view.height) {
+        const part = `${name}__part${String(i + 1).padStart(2, '0')}.png`;
+        await page.screenshot({ path: path.join(OUT, part), fullPage: true, animations: 'disabled', caret: 'hide', timeout: 60000,
+          clip: { x: 0, y, width: png.width, height: Math.min(view.height, png.height - y) } });
+        entry.parts.push(part);
+      }
+    }
   } catch (e) {
     entry.capture_error = String(e && e.message || e).split('\n')[0];
   }
@@ -410,8 +569,7 @@ function sqliteLimit(entry) {
 }
 
 async function main() {
-  await mkdir(OUT, { recursive: true });
-  for (const f of await readdir(OUT)) if (/\.(png|json|md|html)$/.test(f)) await rm(path.join(OUT, f));
+  await prepareOut();
   await prepareCopy();
   const data = await buildData();
   const seed = data.seeds.full;
@@ -431,11 +589,11 @@ async function main() {
   const jobs = [];
   for (const screen of screens) {
     const isPublic = PUBLIC_SCREENS.includes(screen);
-    const states = (SCREEN_STATES[screen] || [{ state: 'default' }]).map((s) => ({ ...s, dataset: 'full' }));
+    const states = (SCREEN_STATES[screen] || [{ state: 'default' }]).map((s) => ({ ...s, dataset: s.dataset || (s.connected ? 'connected' : 'full') }));
     for (const [s, dataset, state] of DATASET_STATES) if (s === screen) states.push({ state, dataset, query: '' });
     manifest.screens.push({ screen, public: isPublic, states: states.map((s) => s.state) });
     for (const s of states) {
-      for (const role of isPublic ? [null] : ['admin', 'tech']) jobs.push({ screen, role, ...s, query: fill(s.query, seed) });
+      for (const role of isPublic ? [null] : (s.roles || ['admin', 'tech'])) jobs.push({ screen, role, ...s, query: fill(s.query, seed) });
     }
   }
   if (PUBLIC_SCREENS.some((s) => screens.includes(s))) {
@@ -448,12 +606,13 @@ async function main() {
   let n = 0;
   for (const view of VIEWS) {
     for (const job of jobs) {
-      const key = `${job.role}|${view.key}|${job.dataset}`;
+      const key = `${job.role}|${view.key}|${job.dataset}|${job.connected ? 'connected' : ''}|${job.sso || ''}`;
       if (job.role === 'tech') {
         const refusedKey = `${job.screen}|${job.state}`;
         if (techRefused.has(refusedKey)) continue;
       }
-      if (!contexts.has(key)) contexts.set(key, await signedInContext(job.role, view, job.dataset));
+      if (!contexts.has(key)) contexts.set(key, await signedInContext(job.role, view, job.dataset, job));
+      if (server.exitCode !== null) throw new Error(`the gallery's PHP server stopped (exit ${server.exitCode})`);
       const entry = await capture(contexts.get(key), { ...job, view });
       n++;
       if (job.role === 'tech' && view === VIEWS[0]) {
@@ -462,8 +621,9 @@ async function main() {
           techRefused.set(`${job.screen}|${job.state}`, entry.status);
           entry.tech_refused = true;
           entry.ok = true;
-          await rm(path.join(OUT, entry.file), { force: true });
+          for (const f of [entry.file, ...(entry.parts || [])]) await rm(path.join(OUT, f), { force: true });
           entry.file = null;
+          entry.parts = undefined;
         }
       }
       const flag = entry.tech_refused ? 'TECH' : entry.limitation ? 'NEED' : entry.ok ? (entry.console_errors.length || entry.page_errors.length ? 'WARN' : 'OK  ') : 'FAIL';
@@ -496,6 +656,12 @@ function summary() {
       const why = s.capture_error || (s.sqlite_limitation ? `SQLite cannot run this SQL: ${String(s.sqlite_limitation.error).slice(0, 160)}` : (s.php_errors.find((l) => /Fatal/.test(l)) || '').slice(0, 200)) || `HTTP ${s.status}`;
       lines.push(`| ${s.screen} | ${s.role} | ${s.state} | ${s.viewport} ${s.theme} | ${s.status ?? '-'} | ${why.replace(/\|/g, '\\|')} |`);
     }
+    lines.push('');
+  }
+  const overflow = shots.filter((s) => s.horizontal_overflow);
+  if (overflow.length) {
+    lines.push('## Pages wider than the screen (horizontal scrolling)', '', '| Screen | Role | State | View | Page width | Widest elements |', '|---|---|---|---|---|---|');
+    for (const s of overflow) lines.push(`| ${s.screen} | ${s.role} | ${s.state} | ${s.viewport} ${s.theme} | ${s.page_width}px (content to ${s.content_right_edge}px) | ${(s.overflowing_elements || []).slice(0, 3).join('; ').replace(/\|/g, '\\|')} |`);
     lines.push('');
   }
   if (limited.size) {
@@ -539,7 +705,7 @@ function contactSheet() {
   }
   const sections = [...groups].map(([screen, shots]) => `<section id="${esc(screen)}"><h2>${esc(screen)}</h2><div class="row">${shots.map((s) => `
     <figure class="${s.ok ? '' : 'bad'}${s.console_errors.length || s.page_errors.length ? ' warn' : ''}"><a href="${esc(s.file)}"><img loading="lazy" src="${esc(s.file)}" alt="${esc(s.file)}"></a>
-    <figcaption>${esc(s.role)} · ${esc(s.state)} · ${esc(s.viewport)} ${esc(s.theme)} · ${esc(s.status ?? '-')}${s.title ? ` · ${esc(s.title)}` : ''}${s.page_errors.length + s.console_errors.length ? ` · ${s.page_errors.length + s.console_errors.length} errors` : ''}</figcaption></figure>`).join('')}</div></section>`).join('\n');
+    <figcaption>${esc(s.role)} · ${esc(s.state)} · ${esc(s.viewport)} ${esc(s.theme)} · ${esc(s.status ?? '-')}${s.title ? ` · ${esc(s.title)}` : ''}${s.page_errors.length + s.console_errors.length ? ` · ${s.page_errors.length + s.console_errors.length} errors` : ''}${s.horizontal_overflow ? ` · <b>${esc(s.page_width)}px wide</b>` : ''}${s.parts ? ` · parts ${s.parts.map((p, i) => `<a href="${esc(p)}">${i + 1}</a>`).join(' ')}` : ''}</figcaption></figure>`).join('')}</div></section>`).join('\n');
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Milepost screens gallery</title>
 <style>:root{color-scheme:light dark;--bg:#f6f7f9;--fg:#18202b;--card:#fff;--line:#d9dee5}@media (prefers-color-scheme:dark){:root{--bg:#0f141b;--fg:#e6ebf2;--card:#18202b;--line:#2a3441}}
 body{margin:0;padding:16px 24px;background:var(--bg);color:var(--fg);font:14px/1.4 system-ui,sans-serif}h1{font-size:20px}h2{font-size:16px;margin:28px 0 8px}

@@ -195,6 +195,6 @@ $model = compact('query', 'clientId', 'client', 'clients', 'clientNames', 'visib
     'ledgerAvailable', 'agentLimitReached', 'customerVisible', 'customerCanMap', 'customerCatalogue',
     'customerError', 'customerNotice', 'customerInventory', 'installationAgent', 'installationContext', 'installationReview', 'installationFlash',
     'installationReplacement', 'canProvision','provisionNotice','provisionOperations','waitingRequests');
-layout_header('Bitdefender', $user, false);
+layout_header('Protection', $user, false);
 mp_bd_workspace_render($model);
 layout_footer();

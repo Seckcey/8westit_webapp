@@ -15,12 +15,14 @@
  *  empty      the house workspace with its two people and nothing else (no clients, no computers).
  *  first_run  like empty, with nobody having finished or skipped the setup guide.
  *  fresh_install  the house tenant and no people at all (what setup.php shows).
+ *  connected  full, plus the integrations whose data lives in Milepost's own tables (UniFi account and
+ *             site inventory). Used with the gallery's "connected" stand-ins (screens_gallery_stubs.php).
  */
 declare(strict_types=1);
 
 [$self, $schemaFile, $outFile, $dataset] = $argv + [null, null, null, null];
-if (!$schemaFile || !$outFile || !in_array($dataset, ['full', 'empty', 'first_run', 'fresh_install'], true)) {
-    fwrite(STDERR, "usage: php screens_gallery_seed.php <schema.sqlite> <out.sqlite> <full|empty|first_run|fresh_install>\n");
+if (!$schemaFile || !$outFile || !in_array($dataset, ['full', 'connected', 'empty', 'first_run', 'fresh_install'], true)) {
+    fwrite(STDERR, "usage: php screens_gallery_seed.php <schema.sqlite> <out.sqlite> <full|connected|empty|first_run|fresh_install>\n");
     exit(2);
 }
 @unlink($outFile);
@@ -62,7 +64,7 @@ if ($dataset === 'fresh_install') {
     echo json_encode(['dataset' => $dataset, 'agents' => 0]), "\n";
     exit(0);
 }
-put($pdo, 'users', ['id' => 1, 'tenant_id' => 1, 'username' => 'avery.quinn@example.test', 'email' => 'avery.quinn@example.test', 'password_hash' => $hash, 'full_name' => 'Avery Quinn', 'role' => 'admin', 'is_active' => 1, 'created_at' => at(86400 * 400), 'last_login_at' => at(3600), 'westy_permission' => 'ask']);
+put($pdo, 'users', ['id' => 1, 'tenant_id' => 1, 'username' => 'avery.quinn@example.test', 'email' => 'avery.quinn@example.test', 'password_hash' => $hash, 'full_name' => 'Avery Quinn', 'role' => 'admin', 'is_active' => 1, 'created_at' => at(86400 * 400), 'last_login_at' => at(3600), 'westy_permission' => 'ask', 'suite_subject' => 't1u1']);
 put($pdo, 'users', ['id' => 2, 'tenant_id' => 1, 'username' => 'jordan.reyes@example.test', 'email' => 'jordan.reyes@example.test', 'password_hash' => $hash, 'full_name' => 'Jordan Reyes', 'role' => 'tech', 'is_active' => 1, 'created_at' => at(86400 * 200), 'last_login_at' => at(7200), 'westy_permission' => 'ask']);
 
 $tutorialDone = $dataset !== 'first_run';
@@ -71,7 +73,7 @@ if ($tutorialDone) {
         put($pdo, 'onboarding_tutorial_state', ['tenant_id' => 1, 'user_id' => $uid, 'tutorial_key' => 'first_endpoint', 'tutorial_version' => 1, 'status' => 'completed', 'last_scene' => 'agent_seen', 'created_at' => at(86400 * 90), 'updated_at' => at(86400 * 90)]);
     }
 }
-if ($dataset !== 'full') {
+if (!in_array($dataset, ['full', 'connected'], true)) {
     put($pdo, 'audit_log', ['tenant_id' => 1, 'user_id' => 1, 'action' => 'login', 'detail' => 'success', 'ip' => '198.51.100.24', 'created_at' => at(3600)]);
     echo json_encode(['dataset' => $dataset, 'agents' => 0]), "\n";
     exit(0);
@@ -79,7 +81,12 @@ if ($dataset !== 'full') {
 
 // A second, independent MSP so Platform Operations has more than one row. It owns nothing here.
 put($pdo, 'tenants', ['id' => 2, 'slug' => 'tidewater-tech', 'name' => 'Tidewater Tech Partners', 'status' => 'active', 'created_at' => at(86400 * 60), 'updated_at' => at(86400 * 60)]);
-put($pdo, 'users', ['id' => 3, 'tenant_id' => 2, 'username' => 'morgan.ellis@tidewater.example.test', 'email' => 'morgan.ellis@tidewater.example.test', 'password_hash' => $hash, 'full_name' => 'Morgan Ellis', 'role' => 'admin', 'is_active' => 1, 'created_at' => at(86400 * 60)]);
+put($pdo, 'users', ['id' => 3, 'tenant_id' => 2, 'username' => 'morgan.ellis@tidewater.example.test', 'email' => 'morgan.ellis@tidewater.example.test', 'password_hash' => $hash, 'full_name' => 'Morgan Ellis', 'role' => 'admin', 'is_active' => 1, 'created_at' => at(86400 * 2), 'suite_subject' => 't2u3']);
+// Tidewater signed up through 8 West IT 365 two days ago and is part-way through onboarding:
+// its first client exists, no installer link yet, no computer yet.
+put($pdo, 'tenant_provision_requests', ['correlation_id' => uuid(2002), 'request_hash' => hash('sha256', 'tidewater-signup'), 'tenant_id' => 2, 'slug' => 'tidewater-tech', 'name' => 'Tidewater Tech Partners', 'created_at' => at(86400 * 2)]);
+put($pdo, 'clients', ['id' => 50, 'tenant_id' => 2, 'name' => 'Seabright Bakery', 'notes' => '', 'created_at' => at(86400), 'suite_customer_id' => uuid(50), 'suite_customer_version' => 1]);
+put($pdo, 'onboarding_tutorial_state', ['tenant_id' => 2, 'user_id' => 3, 'tutorial_key' => 'first_endpoint', 'tutorial_version' => 1, 'status' => 'paused', 'last_scene' => 'create_deployment', 'created_at' => at(86400 * 2), 'updated_at' => at(86400)]);
 put($pdo, 'users', ['id' => 4, 'tenant_id' => 1, 'username' => 'sam.okafor@example.test', 'email' => 'sam.okafor@example.test', 'password_hash' => $hash, 'full_name' => 'Sam Okafor', 'role' => 'tech', 'is_active' => 0, 'created_at' => at(86400 * 300), 'last_login_at' => at(86400 * 120)]);
 
 // ───────────────────────── clients and sites ─────────────────────────
@@ -92,9 +99,12 @@ $clients = [
 $siteIds = [];
 $sid = 100;
 foreach ($clients as $cid => [$name, $notes, $sites]) {
-    put($pdo, 'clients', ['id' => $cid, 'tenant_id' => 1, 'name' => $name, 'notes' => $notes, 'created_at' => at(86400 * (200 - $cid)), 'suite_customer_id' => uuid($cid), 'suite_customer_version' => 3]);
-    // The client's 8 West IT 365 customer record, as delivered to the suite (no network involved here).
-    put($pdo, 'managed_customer_outbox', ['tenant_id' => 1, 'suite_customer_id' => uuid($cid), 'event_id' => uuid(700 + $cid), 'source_version' => 3, 'status' => 'active', 'payload_json' => ['customer_id' => uuid($cid), 'name' => $name], 'attempts' => 1, 'max_attempts' => 10, 'delivered_at' => at(86400 * 30), 'created_at' => at(86400 * 30)]);
+    put($pdo, 'clients', ['id' => $cid, 'tenant_id' => 1, 'name' => $name, 'notes' => $notes, 'created_at' => at(86400 * (200 - $cid)), 'suite_customer_id' => uuid($cid), 'suite_customer_version' => 1]);
+    // The client's 8 West IT 365 customer record: version 1 of its frozen lifecycle event, already
+    // delivered to the suite (schema v1, exactly the shape mp_managed_customer_payload() builds).
+    $event = ['schema_version' => 1, 'tenant_slug' => '8west', 'customer_id' => uuid($cid), 'source_version' => 1,
+        'display_name' => $name, 'status' => 'active', 'event_id' => uuid(700 + $cid), 'occurred_at' => gmdate('Y-m-d\TH:i:s\Z', $NOW - 86400 * 30)];
+    put($pdo, 'managed_customer_outbox', ['tenant_id' => 1, 'suite_customer_id' => uuid($cid), 'event_id' => uuid(700 + $cid), 'source_version' => 1, 'status' => 'active', 'payload_json' => json_encode($event, JSON_UNESCAPED_SLASHES), 'attempts' => 1, 'max_attempts' => 10, 'delivered_at' => at(86400 * 30), 'created_at' => at(86400 * 30)]);
     put($pdo, 'managed_customer_identity_bindings', ['tenant_id' => 1, 'suite_customer_id' => uuid($cid), 'identity_tenant_slug' => 'c' . $cid . '-' . strtolower(preg_replace('/[^a-z]+/i', '-', explode(' ', $name)[0])), 'weekly_report_email' => 'office@' . strtolower(explode(' ', $name)[0]) . '.example.test', 'owner_invite_email' => null, 'owner_role' => null, 'created_at' => at(86400 * 30)]);
     foreach ($sites as $s) {
         $siteIds[$cid][$s] = ++$sid;
@@ -203,8 +213,12 @@ foreach ($fleet as $i => [$cid, $site, $host, $display, $osKey, $state, $user, $
         'os_name' => $osName, 'os_version' => $osVersion, 'last_user' => $state === 'never' ? '' : (($platform === 'windows' ? strtoupper(substr($host, 0, 3)) . '\\' : '') . $user),
         'public_ip' => $state === 'never' ? '' : $publicIp, 'local_ip' => $state === 'never' ? '' : $lan . (20 + $i),
         'agent_version' => $state === 'never' ? '' : $version, 'rustdesk_id' => $platform === 'linux' || $state === 'never' ? null : (string)(318000000 + $id * 37),
-        'rustdesk_pass' => null, 'rustdesk_version' => $platform === 'linux' || $state === 'never' ? null : '1.4.2',
-        'rustdesk_status_json' => $platform === 'linux' || $state === 'never' ? null : ['installed' => true, 'running' => $state !== 'offline_days', 'version' => '1.4.2', 'id' => (string)(318000000 + $id * 37), 'reported_at' => $NOW - 120],
+        'rustdesk_pass' => $host === 'CRD-OFFICE-MGR' ? 'gallery-' . bin2hex(random_bytes(5)) : null, 'rustdesk_version' => $platform === 'linux' || $state === 'never' ? null : '1.4.2',
+        'rustdesk_status_json' => $host === 'CRD-OFFICE-MGR'
+            // The one computer whose Remote In is fully ready (Windows private-relay readiness v3).
+            ? ['status_received_at' => gmdate('Y-m-d\TH:i:s\Z', $NOW - 40), 'id_present' => true, 'device_id_binding' => hash('sha256', (string)(318000000 + $id * 37)),
+               'credential_present_current_heartbeat' => true, 'service' => 'running', 'readiness_contract' => 'windows_private_relay_v3', 'provision_status' => 'ok']
+            : ($platform === 'linux' || $state === 'never' ? null : ['installed' => true, 'running' => $state !== 'offline_days', 'version' => '1.4.2', 'id' => (string)(318000000 + $id * 37), 'reported_at' => $NOW - 120]),
         'enrolled_at' => $enrolled, 'last_seen_at' => $seen, 'heartbeat_secs' => 60, 'is_archived' => 0,
         'presence' => $seen !== null && $state !== 'offline_days' ? 'online' : 'offline', 'rt_supported' => $platform === 'windows' ? 1 : 0,
         'rt_last_connect_at' => $seen, 'capabilities_json' => $state === 'never' ? null : $caps, 'isolated' => 0, 'update_held' => 0,
@@ -420,5 +434,39 @@ foreach ($audit as [$uid, $host, $action, $detail, $ago]) {
     put($pdo, 'audit_log', ['tenant_id' => 1, 'user_id' => $uid, 'agent_id' => $host === null ? null : $agentIds[$host], 'action' => $action, 'detail' => $detail, 'ip' => $uid === null ? '' : '198.51.100.24', 'created_at' => at($ago)]);
 }
 
+// ───────────────────────── connected: UniFi ─────────────────────────
+if ($dataset === 'connected') {
+    // The encrypted-key columns hold a marker, not a key: the screens never open them, and only a
+    // refresh (never run by the gallery) would. Inventory is what the hourly refresh would have saved.
+    $siteStudio = '0a7c1e52-3b9d-4f60-8e21-5d4c3b2a1f09';
+    $siteBay = '1b8d2f63-4cae-4071-9f32-6e5d4c3b2a10';
+    $sites = [
+        ['id' => '61f0aa01studio', 'host_id' => '0A1B2C3D4E5F60718293A4B5:1234567890', 'name' => 'Larkspur Studio', 'permission' => 'admin', 'host_name' => 'Larkspur UDM Pro',
+            'counts' => ['totalDevice' => 4, 'offlineDevice' => 1, 'pendingUpdateDevice' => 2, 'wifiClient' => 23, 'wiredClient' => 11, 'guestClient' => 2]],
+        ['id' => '61f0aa02harbor', 'host_id' => '1B2C3D4E5F60718293A4B5C6:2345678901', 'name' => 'Bayside Harbor Office', 'permission' => 'admin', 'host_name' => 'Bayside UCG Max',
+            'counts' => ['totalDevice' => 3, 'offlineDevice' => 0, 'pendingUpdateDevice' => 0, 'wifiClient' => 14, 'wiredClient' => 9, 'guestClient' => 0]],
+        ['id' => '61f0aa03clinic', 'host_id' => '2C3D4E5F60718293A4B5C6D7:3456789012', 'name' => 'Pinecrest Clinic', 'permission' => 'viewer', 'host_name' => 'Pinecrest Express',
+            'counts' => ['totalDevice' => 2, 'offlineDevice' => 0, 'pendingUpdateDevice' => 1, 'wifiClient' => 8, 'wiredClient' => 4, 'guestClient' => 5]],
+    ];
+    put($pdo, 'unifi_accounts', ['tenant_id' => 1, 'public_ref' => 'ua_' . substr(hash('sha256', 'gallery-unifi'), 0, 24), 'key_enc' => 'gallery-placeholder', 'sites_json' => $sites,
+        'revision' => 3, 'last_attempt_at' => at(120), 'last_success_at' => at(120), 'failure_code' => '', 'created_by' => 1, 'updated_at' => at(120)]);
+    put($pdo, 'unifi_account_site_maps', ['tenant_id' => 1, 'site_id' => '61f0aa01studio', 'client_id' => 30, 'created_by' => 1, 'created_at' => at(86400 * 9)]);
+    put($pdo, 'unifi_account_site_maps', ['tenant_id' => 1, 'site_id' => '61f0aa02harbor', 'client_id' => 20, 'created_by' => 1, 'created_at' => at(86400 * 9)]);
+    $devices = [
+        ['3f0e1d2c-0001-4a00-8000-000000000001', 'Studio gateway', 'UDM Pro', 'ONLINE', '10.30.1.1', '74:ac:b9:10:00:01', '4.3.6', false, ['gateway']],
+        ['3f0e1d2c-0002-4a00-8000-000000000002', 'Core switch', 'USW Pro 24 PoE', 'ONLINE', '10.30.1.2', '74:ac:b9:10:00:02', '7.2.123', true, ['switching']],
+        ['3f0e1d2c-0003-4a00-8000-000000000003', 'Studio AP', 'U7 Pro', 'ONLINE', '10.30.1.3', '74:ac:b9:10:00:03', '8.0.24', true, ['accessPoint']],
+        ['3f0e1d2c-0004-4a00-8000-000000000004', 'Conference AP', 'U6 Lite', 'OFFLINE', '10.30.1.4', '74:ac:b9:10:00:04', '6.6.77', false, ['accessPoint']],
+    ];
+    $snapshot = ['version' => 1, 'devices' => array_map(static fn ($d) => ['id' => $d[0], 'name' => $d[1], 'model' => $d[2], 'state' => $d[3], 'ip' => $d[4], 'mac' => $d[5], 'firmware' => $d[6], 'update_available' => $d[7], 'features' => $d[8]], $devices),
+        'clients' => array_map(static fn ($i) => ['id' => sprintf('5e6f7a8b-%04x-4b00-9000-%012x', $i, $i), 'name' => ['Priya laptop', 'Tomás phone', 'Plotter', 'CAD 3', 'Conference TV', 'Hana iPad'][$i % 6], 'type' => $i % 3 === 2 ? 'WIRED' : 'WIRELESS',
+            'ip' => '10.30.1.' . (100 + $i), 'mac' => sprintf('3c:52:82:aa:%02x:%02x', $i, $i * 3 % 256), 'uplink_id' => $i % 3 === 2 ? '3f0e1d2c-0002-4a00-8000-000000000002' : '3f0e1d2c-0003-4a00-8000-000000000003'], range(1, 12))];
+    put($pdo, 'unifi_connections', ['id' => 1, 'tenant_id' => 1, 'client_id' => 30, 'public_ref' => 'uc_' . substr(hash('sha256', 'gallery-unifi-30'), 0, 24), 'label' => 'Larkspur Studio network',
+        'console_id' => '0A1B2C3D4E5F60718293A4B5:1234567890', 'unifi_site_id' => $siteStudio, 'local_site_id' => $siteIds[30]['Studio'],
+        'available_sites_json' => [['id' => $siteStudio, 'name' => 'Studio', 'reference' => 'default'], ['id' => $siteBay, 'name' => 'Guest network', 'reference' => 'guest']],
+        'key_enc' => 'gallery-placeholder', 'revision' => 2, 'is_enabled' => 1, 'last_attempt_at' => at(120), 'last_success_at' => at(120), 'next_sync_at' => ahead(3480),
+        'failure_code' => '', 'snapshot_json' => $snapshot, 'created_by' => 1, 'created_at' => at(86400 * 9), 'updated_at' => at(120)]);
+}
+
 echo json_encode(['dataset' => $dataset, 'agents' => count($agentIds), 'alerts' => $alertId - 5000, 'jobs' => $jobId - 9000, 'failed_job' => $failedJob,
-    'agent' => ['online_windows' => $agentIds['CRD-FRONT-01'], 'offline_windows' => $agentIds['CRD-OP2'], 'mac' => $agentIds['CRD-DR-LAPTOP'], 'linux' => $agentIds['BAG-BACKUP'], 'never' => $agentIds['CRD-SPARE'], 'server' => $agentIds['CRD-SERVER'], 'fs' => $agentIds['BAG-FS01']]], JSON_UNESCAPED_SLASHES), "\n";
+    'agent' => ['remote_ready' => $agentIds['CRD-OFFICE-MGR'],'online_windows' => $agentIds['CRD-FRONT-01'], 'offline_windows' => $agentIds['CRD-OP2'], 'mac' => $agentIds['CRD-DR-LAPTOP'], 'linux' => $agentIds['BAG-BACKUP'], 'never' => $agentIds['CRD-SPARE'], 'server' => $agentIds['CRD-SERVER'], 'fs' => $agentIds['BAG-FS01']]], JSON_UNESCAPED_SLASHES), "\n";

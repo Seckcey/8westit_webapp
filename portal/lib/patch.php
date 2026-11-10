@@ -135,6 +135,17 @@ function patch_fleet(?int $clientId = null): array
  */
 function patch_compliance_report(): array
 {
+    return patch_compliance_report_or_null() ?? [];
+}
+
+/**
+ * The same rollup, for a caller that must tell "the read failed" from "there is nothing to report":
+ * null when the query could not run (the case patch_compliance_report() folds into an empty list),
+ * otherwise the rows. Each client and site row also carries `critical_devices`, the number of
+ * computers with at least one critical update pending, counted in the same query.
+ */
+function patch_compliance_report_or_null(): ?array
+{
     try {
         $rows = tenant_query(db(),
             "SELECT a.client_id,
@@ -145,6 +156,7 @@ function patch_compliance_report(): array
                     AVG(aps.compliance_pct)                          AS avg_compliance,
                     SUM(COALESCE(aps.pending_count, 0))              AS pending,
                     SUM(COALESCE(aps.critical_count, 0))             AS critical,
+                    SUM(CASE WHEN COALESCE(aps.critical_count, 0) > 0 THEN 1 ELSE 0 END) AS critical_devices,
                     SUM(COALESCE(aps.reboot_pending, 0))             AS reboots,
                     SUM(COALESCE(aau.update_count, 0))               AS app_updates,
                     SUM(CASE WHEN aps.agent_id IS NOT NULL AND COALESCE(aps.pending_count, 0) = 0 THEN 1 ELSE 0 END) AS compliant
@@ -158,23 +170,24 @@ function patch_compliance_report(): array
             [tenant_require(), tenant_require()]
         )->fetchAll();
     } catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }   // a refusal must never blank the compliance report
-    catch (Throwable $e) { return []; }
+    catch (Throwable $e) { return null; }
 
     $clients = [];
     foreach ($rows as $r) {
         $cid = (int)$r['client_id'];
         if (!isset($clients[$cid])) {
             $clients[$cid] = ['client_id' => $cid, 'name' => (string)$r['client_name'],
-                              'devices' => 0, 'reporting' => 0, 'pending' => 0, 'critical' => 0,
+                              'devices' => 0, 'reporting' => 0, 'pending' => 0, 'critical' => 0, 'critical_devices' => 0,
                               'reboots' => 0, 'app_updates' => 0, 'compliant' => 0, '_wsum' => 0.0, '_wn' => 0, 'sites' => []];
         }
         $c =& $clients[$cid];
-        foreach (['devices','reporting','pending','critical','reboots','app_updates','compliant'] as $k) $c[$k] += (int)$r[$k];
+        foreach (['devices','reporting','pending','critical','critical_devices','reboots','app_updates','compliant'] as $k) $c[$k] += (int)$r[$k];
         if ($r['avg_compliance'] !== null) { $c['_wsum'] += (float)$r['avg_compliance'] * (int)$r['reporting']; $c['_wn'] += (int)$r['reporting']; }
         $c['sites'][] = [
             'site' => (string)$r['site'], 'devices' => (int)$r['devices'], 'reporting' => (int)$r['reporting'],
             'avg_compliance' => $r['avg_compliance'] !== null ? round((float)$r['avg_compliance'], 1) : null,
-            'pending' => (int)$r['pending'], 'critical' => (int)$r['critical'], 'reboots' => (int)$r['reboots'],
+            'pending' => (int)$r['pending'], 'critical' => (int)$r['critical'], 'critical_devices' => (int)$r['critical_devices'],
+            'reboots' => (int)$r['reboots'],
             'app_updates' => (int)$r['app_updates'], 'compliant' => (int)$r['compliant'],
         ];
         unset($c);

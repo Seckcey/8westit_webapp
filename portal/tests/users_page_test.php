@@ -91,7 +91,7 @@ $other = ['tenant_id' => 2, 'role' => 'admin'];
 // House workspace administrator.
 $r = $run($house);
 users_check($r['status'] === 200, 'House admin opens the page');
-users_check(str_contains($r['html'], 'Users &amp; Techs'), 'Page head keeps its title');
+users_check(str_contains($r['html'], '<h2>Team</h2>'), 'Page head keeps its title');
 users_check(substr_count($r['html'], $invite) === 1 && str_contains($r['html'], '>Invite a teammate</a>'), 'One Invite a teammate link to 8 West ID');
 users_check(preg_match('/class="btn-primary"[^>]*data-users-invite/', $r['html']) === 1, 'The invite link is the primary button');
 users_check(str_contains($r['html'], 'People are added once, in 8 West ID.'), 'The info callout explains where people are added');

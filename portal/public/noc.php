@@ -150,10 +150,10 @@ try {
 
 $healthTag = ['critical' => 'tag-sev-critical', 'warning' => 'tag-sev-warning', 'ok' => 'tag-done'];
 
-layout_header('NOC', $user);
+layout_header('Health board', $user);
 ?>
 <div class="page-head">
-  <h2>NOC</h2>
+  <h2>Health board</h2>
   <div class="stat-pills">
     <span class="pill" title="Devices online / total"><b><?= (int)$k['online'] ?></b>/<?= (int)$k['devices'] ?> online</span>
     <span class="pill pill-off" title="Devices offline"><b><?= (int)$k['offline'] ?></b> offline</span>

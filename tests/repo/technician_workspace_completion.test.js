@@ -193,7 +193,13 @@ test('the queue refresh is a timed visible-only reload with explicit ignore form
   assert.match(WQ_PAGE, /window\.location\.hash/, 'filter state must restore from the URL hash');
   assert.match(WQ_PAGE, /history\.replaceState/, 'filter state must persist to the URL hash');
   assert.match(WQ_PAGE, /gmdate\('H:i'\)/, 'the page must stamp when it was rendered (UTC)');
-  assert.match(WQ_PAGE, /mp-next/, 'the most-urgent next-step banner must exist');
+  assert.match(WQ_PAGE, /mp-next/, 'the capped-list notice must exist');
+  // The list is sorted most urgent first, so the first row is where to start: its Review is the
+  // page's one filled action (this replaced the separate "Start here" banner), and never on History.
+  assert.match(WQ_PAGE, /\$index === 0 && !\$historyView \? 'btn-primary' : 'btn-ghost'/,
+    "the first item's Review must be the page's filled action");
+  assert.equal((WQ_PAGE.match(/btn-primary/g) || []).length, 2,
+    'the only filled buttons are the first Review and Start Westy');
 });
 
 /* ── 6. Sample config + CLAUDE.md record the semantics honestly. ───────────────────────────────────── */
