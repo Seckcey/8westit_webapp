@@ -16,7 +16,7 @@
 .unifi-tile-heading{display:grid;grid-template-columns:1fr auto;gap:10px;padding:18px 18px 14px;border-bottom:1px solid var(--line)}
 .unifi-tile-heading h4,.unifi-tile-heading>p{grid-column:1/-1;margin:0!important}
 .unifi-tile-heading h4{font-size:18px;line-height:1.35;font-weight:650;overflow-wrap:anywhere}
-.unifi-tile-eyebrow{color:var(--slate);font-size:11px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;margin:0 0 8px}
+.unifi-tile-eyebrow{color:var(--slate);font-size:13px;font-weight:600;margin:0 0 8px}
 .unifi-tile-heading .unifi-tile-eyebrow{align-self:center;margin:0}
 .unifi-tile-heading .provider-status{font-size:11px;padding:4px 8px}
 .unifi-tile-report{padding:16px 18px;background:var(--surface-2)}
