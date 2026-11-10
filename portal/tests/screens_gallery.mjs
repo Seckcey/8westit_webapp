@@ -170,6 +170,7 @@ const PUBLIC_SCREENS = ['login.php', 'setup.php', 'password_reset.php'];
  *                   links grouped); use with views: ['mobile-light'], the button exists only there
  *   open: 'search'  presses the search field in the top bar and types `type` into the panel
  *   escape: true    then presses Escape and records that it closed and where the focus went
+ *   click: '<css>'  presses the first element that matches once the page has loaded (a row's "…" menu, say)
  * and `views: [...]` limits a state to some viewports. What was found is written to the manifest
  * (`shell`), so a missing mark or a panel without focus shows up as a fact, not only as a picture.
  */
@@ -220,7 +221,8 @@ const SCREEN_STATES = {
   'mobile_devices.php': [{ state: 'default' }, { state: 'clinic', query: 'client=40' },
     { state: 'connected', connected: true }, { state: 'connected-clinic', query: 'client=40', connected: true }],
   'security.php': [{ state: 'default' }, { state: 'connected', connected: true }],
-  'work_queue.php': [{ state: 'default' }],
+  'work_queue.php': [{ state: 'default' }, { state: 'row-menu', click: '#wq-table .attention-menu > summary' }],
+  'alerts.php': [{ state: 'default' }, { state: 'row-menu', click: '#alerts-body .attention-menu > summary' }],
   'automation.php': [{ state: 'default' }],
 };
 
@@ -466,7 +468,7 @@ function gitHead() {
   return r.status === 0 ? r.stdout.trim() : null;
 }
 
-async function capture(ctx, { screen, role, state, dataset, view, query, openDetails, connected, sso, open, type, escape }) {
+async function capture(ctx, { screen, role, state, dataset, view, query, openDetails, connected, sso, open, type, escape, click }) {
   const name = `${screen.replace(/\.php$/, '')}__${role || 'signed-out'}__${state}__${view.key}`;
   const file = `${name}.png`;
   const url = `/${screen}${query ? `?${query}` : ''}`;
@@ -500,6 +502,7 @@ async function capture(ctx, { screen, role, state, dataset, view, query, openDet
     await page.waitForLoadState('networkidle', { timeout: 2500 }).catch(() => {});
     await page.evaluate(() => document.fonts && document.fonts.ready).catch(() => {});
     if (openDetails) { await page.evaluate(() => document.querySelectorAll('main details').forEach((d) => { d.open = true; })); await page.waitForTimeout(300); }
+    if (click) { await page.click(click, { timeout: 5000 }); await page.waitForTimeout(300); }
     if (open === 'menu') {
       await page.click('#nav-toggle', { timeout: 5000 });
       await page.waitForTimeout(300);

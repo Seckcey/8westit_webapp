@@ -95,7 +95,7 @@ function agent_row(array $r, array $v): void {
       <td class="cl-c-status"><span class="cl-status"><span class="dot <?= $on ? 'dot-on' : 'dot-off' ?>" aria-hidden="true"></span><span data-cl-status-text><?= $on ? 'Online' : 'Offline' ?></span></span></td>
       <td class="cl-c-name"><a class="cl-name" href="agent.php?id=<?= $v['id'] ?>"><?= e($v['name']) ?></a><?php if ($v['host'] !== ''): ?><span class="cl-sub"><?= e($v['host']) ?></span><?php endif; ?><?php if ($v['client'] !== ''): ?><span class="cl-sub cl-narrow"><?= e($v['client']) ?></span><?php endif; ?><span class="cl-sub cl-narrow" data-cl-user<?= $v['user'] === '' ? ' hidden' : '' ?>><?= e($v['person']) ?></span></td>
       <td class="cl-c-client" data-label="Client"><?php if ($v['client_id'] > 0): ?><a href="client.php?id=<?= $v['client_id'] ?>"><?= e($v['client']) ?></a><?php else: ?><span class="cl-quiet">Not linked to a client yet</span><?php endif; ?><?php if ($v['site'] !== ''): ?><span class="cl-sub"><?= e($v['site']) ?></span><?php endif; ?></td>
-      <td class="cl-c-user" data-label="Signed in" data-cl-user<?= $v['person'] !== $v['user'] ? ' title="' . e($v['user']) . '"' : '' ?>><?= e($v['person'] !== '' ? $v['person'] : '—') ?></td>
+      <td class="cl-c-user" data-label="Signed in" data-cl-user<?= $v['person'] !== $v['user'] ? ' title="' . e($v['user']) . '"' : '' ?>><?= $v['person'] !== '' ? mp_computer_list_breakable($v['person']) : '—' ?></td>
       <td class="cl-c-system" data-label="System"<?= $v['system_title'] !== '' ? ' title="' . e($v['system_title']) . '"' : '' ?>><?= e($v['system'] !== '' ? $v['system'] : '—') ?></td>
       <td class="cl-c-needs" data-label="Needs you"><?php
         foreach ($shown as $tag) {
@@ -120,7 +120,7 @@ function agent_row(array $r, array $v): void {
 
 layout_header('All computers', $user);
 ?>
-<link rel="stylesheet" href="assets/css/computers.css?v=<?= e(MP_ASSET_VER) ?>-cl3">
+<link rel="stylesheet" href="assets/css/computers.css?v=<?= e(MP_ASSET_VER) ?>-cl4">
 <div class="cl-page" data-computer-list>
 <div class="page-head">
   <div class="cl-head">
@@ -231,5 +231,5 @@ layout_header('All computers', $user);
   <p class="cl-foot"><span id="cl-fresh" hidden>Status updates every 20 seconds.</span><span id="cl-stale" class="cl-stale" role="status" hidden>Status may be out of date. Milepost keeps trying to reach the server.</span></p>
 <?php endif; ?>
 </div>
-<script src="assets/js/computers.js?v=<?= e(MP_ASSET_VER) ?>" defer></script>
+<script src="assets/js/computers.js?v=<?= e(MP_ASSET_VER) ?>-cl4" defer></script>
 <?php layout_footer();

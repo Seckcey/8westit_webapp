@@ -17,7 +17,7 @@ if ($reminderClients === []) $rcfg = null;
 
 layout_header('Alerts', $user);
 ?>
-<link rel="stylesheet" href="assets/css/attention.css?v=<?= e(MP_ASSET_VER) ?>-alerts2">
+<link rel="stylesheet" href="assets/css/attention.css?v=<?= e(MP_ASSET_VER) ?>-alerts3">
 <div class="alerts-page">
 <div class="page-head">
   <h2>Alerts</h2>
@@ -312,25 +312,28 @@ layout_header('Alerts', $user);
       first = false;
       review.href = a.resource_kind === 'agent' ? ('agent.php?id=' + Number(a.agent_id) + '&tab=timeline') : (a.resource_url || 'network.php');
       actions.appendChild(review);
-      if (a.status === 'open') actions.appendChild(btn('Acknowledge', 'btn-sm btn-ghost', () => act1(a.ack_action || 'ack', a.id)));
-      if (a.can_resolve && (a.status === 'open' || a.status === 'acked')) actions.appendChild(btn('Resolve', 'btn-sm btn-ghost', () => act1('resolve', a.id)));
+      // Everything else a technician can do with this alert is in the row menu, one click away:
+      // the same buttons with the same requests as before, no longer stacked in every row.
+      const more = [];
+      if (a.status === 'open') more.push(btn('Acknowledge', 'alert-menu-item', () => act1(a.ack_action || 'ack', a.id)));
+      if (a.can_resolve && (a.status === 'open' || a.status === 'acked')) more.push(btn('Resolve', 'alert-menu-item', () => act1('resolve', a.id)));
       if (data.workflow_ready && (a.status === 'open' || a.status === 'acked')) {
         if (a.is_muted) {
-          const unmute = btn('Unmute', 'btn-sm btn-ghost', () => workflowMute(a, 0));
+          const unmute = btn('Unmute', 'alert-menu-item', () => workflowMute(a, 0));
           unmute.title = a.muted_until ? ('Muted until ' + a.muted_until + ' UTC') : 'Muted';
-          actions.appendChild(unmute);
+          more.push(unmute);
         } else {
+          const mute = el('div', 'alert-menu-mute');
           const choices = el('select', 'small');
           choices.setAttribute('aria-label', 'Pause notifications for ' + a.device);
-          [['15','15m'],['60','1h'],['240','4h'],['1440','1d']].forEach(([v,l]) => { const o=el('option',null,l);o.value=v;choices.appendChild(o); });
+          [['15','15 minutes'],['60','1 hour'],['240','4 hours'],['1440','1 day']].forEach(([v,l]) => { const o=el('option',null,l);o.value=v;choices.appendChild(o); });
           choices.value = '60';
-          // The length and the Mute button are one control: they stay side by side on a line of their own.
-          const mute = el('span', 'alert-mute');
+          mute.appendChild(btn('Mute for', 'alert-menu-item', () => workflowMute(a, Number(choices.value))));
           mute.appendChild(choices);
-          mute.appendChild(btn('Mute', 'btn-sm btn-ghost', () => workflowMute(a, Number(choices.value))));
-          actions.appendChild(mute);
+          more.push(mute);
         }
       }
+      if (more.length) actions.appendChild(rowMenu(a.device, more));
       act.appendChild(actions); tr.appendChild(act);
       body.appendChild(tr);
     }
@@ -346,6 +349,50 @@ layout_header('Alerts', $user);
     return s;
   }
   function btn(label, cls, onclick) { const b = el('button', cls, label); b.type = 'button'; b.addEventListener('click', onclick); return b; }
+  /** The "…" menu of one row: a details element, as on Needs attention, holding the given controls. */
+  function rowMenu(device, controls) {
+    const menu = el('details', 'attention-menu alert-menu');
+    const opener = el('summary');
+    opener.setAttribute('aria-label', 'More actions for ' + device);
+    const svgNs = 'http://www.w3.org/2000/svg';
+    const icon = document.createElementNS(svgNs, 'svg');
+    icon.setAttribute('viewBox', '0 0 24 24'); icon.setAttribute('fill', 'currentColor'); icon.setAttribute('aria-hidden', 'true');
+    for (const cx of ['5', '12', '19']) {
+      const dot = document.createElementNS(svgNs, 'circle');
+      dot.setAttribute('cx', cx); dot.setAttribute('cy', '12'); dot.setAttribute('r', '1.8');
+      icon.appendChild(dot);
+    }
+    opener.appendChild(icon);
+    const panel = el('div', 'attention-menu-panel');
+    for (const control of controls) panel.appendChild(control);
+    menu.appendChild(opener); menu.appendChild(panel);
+    return menu;
+  }
+  // Row menus: one open at a time. A click elsewhere, Escape, or focus moving out closes it. The rows
+  // are rebuilt on every refresh, so these listen on the page, not on each menu. (The 20-second
+  // refresh already waits while any details element on the page is open.)
+  const openMenus = () => Array.from(document.querySelectorAll('#alerts-body .attention-menu[open]'));
+  document.addEventListener('toggle', (ev) => {
+    const menu = ev.target;
+    if (!(menu instanceof HTMLDetailsElement) || !menu.open || !menu.matches('#alerts-body .attention-menu')) return;
+    openMenus().forEach((other) => { if (other !== menu) other.open = false; });
+  }, true);
+  $('alerts-body').addEventListener('focusout', (ev) => {
+    const menu = ev.target instanceof Element ? ev.target.closest('.attention-menu') : null;
+    if (menu && menu.open && ev.relatedTarget && !menu.contains(ev.relatedTarget)) menu.open = false;
+  });
+  document.addEventListener('click', (ev) => {
+    openMenus().forEach((menu) => { if (!menu.contains(ev.target)) menu.open = false; });
+  });
+  document.addEventListener('keydown', (ev) => {
+    if (ev.key !== 'Escape') return;
+    openMenus().forEach((menu) => {
+      const inside = menu.contains(document.activeElement);
+      menu.open = false;
+      const opener = menu.querySelector('summary');
+      if (inside && opener) opener.focus();   // only when focus was in this menu: never pull a person back
+    });
+  });
 
   async function act1(action, id) {
     const res = await post({ action, id });
