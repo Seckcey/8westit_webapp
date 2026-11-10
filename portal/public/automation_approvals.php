@@ -249,7 +249,7 @@ $issueReviewToken = static function (array $ctx) use ($user, $nowTs, $MP_REVIEW_
 
 $DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 $fmtScope = static function (array $row): string {
-    if (($row['scope_type'] ?? 'global') === 'global') return 'All devices';
+    if (($row['scope_type'] ?? 'global') === 'global') return 'All computers';
     return ucfirst((string)$row['scope_type']) . ' #' . (int)($row['scope_id'] ?? 0);
 };
 $fmtCadence = static function (array $row) use ($DOW): string {

@@ -230,7 +230,7 @@ function render_client_dashboard_content(
     $offline = max(0, $total - $online);
     $canAddComputers = !mp_house_reclaim_client_name_reserved(tenant_require(), (string)($client['name'] ?? ''));
     ?>
-    <link rel="stylesheet" href="assets/css/computers.css?v=<?= e(defined('MP_ASSET_VER') ? MP_ASSET_VER : '') ?>-cl3">
+    <link rel="stylesheet" href="assets/css/computers.css?v=<?= e(defined('MP_ASSET_VER') ? MP_ASSET_VER : '') ?>-cl4">
     <div class="page-head client-dashboard-head">
       <div>
         <p class="muted small">Client dashboard</p>
@@ -271,13 +271,13 @@ function render_client_dashboard_content(
             <tbody>
             <?php foreach ($agents as $agent): $isOnline = !empty($agent['_online']); ?>
               <tr>
-                <td><span class="dot <?= $isOnline ? 'dot-on' : 'dot-off' ?>" aria-hidden="true"></span> <?= $isOnline ? 'Online' : 'Offline' ?></td>
-                <td><a href="agent.php?id=<?= (int)($agent['id'] ?? 0) ?>"><?= e((string)(($agent['display_name'] ?? '') ?: ($agent['hostname'] ?? ''))) ?></a></td>
-                <td><?= e((string)(($agent['last_user'] ?? '') ?: '—')) ?></td>
-                <td><?= e((string)(($agent['os_name'] ?? '') ?: '—')) ?></td>
-                <td><?php render_agent_patch_state($agent['_patch'] ?? null, $patchActive); ?></td>
-                <td class="muted cell-lastseen"><?= e(time_ago($agent['last_seen_at'] ?? null)) ?></td>
-                <td><?php render_agent_operator_action($agent, $isOnline); ?></td>
+                <td class="cd-status"><span class="dot <?= $isOnline ? 'dot-on' : 'dot-off' ?>" aria-hidden="true"></span> <?= $isOnline ? 'Online' : 'Offline' ?></td>
+                <td class="cd-name"><a href="agent.php?id=<?= (int)($agent['id'] ?? 0) ?>"><?= e((string)(($agent['display_name'] ?? '') ?: ($agent['hostname'] ?? ''))) ?></a></td>
+                <td class="cd-user" data-label="User"><?= e((string)(($agent['last_user'] ?? '') ?: '—')) ?></td>
+                <td class="cd-os"><?= e((string)(($agent['os_name'] ?? '') ?: '—')) ?></td>
+                <td class="cd-updates"><?php render_agent_patch_state($agent['_patch'] ?? null, $patchActive); ?></td>
+                <td class="muted cell-lastseen" data-label="Last seen"><?= e(time_ago($agent['last_seen_at'] ?? null)) ?></td>
+                <td class="cd-action"><?php render_agent_operator_action($agent, $isOnline); ?></td>
               </tr>
             <?php endforeach; ?>
             </tbody>

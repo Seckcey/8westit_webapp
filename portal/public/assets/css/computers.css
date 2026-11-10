@@ -50,10 +50,10 @@
 /* The computer's name has what the fixed columns leave, and that is enough for a name on one line at
    1440. A row is two lines tall (name and host name, client and site), so a long system or sign-in
    name may take its second line without making the row taller. */
-.cl-list th.cl-c-user{width:120px}
-.cl-list th.cl-c-system{width:128px}
-.cl-list th.cl-c-needs{width:160px}
-.cl-list th.cl-c-seen{width:92px}
+.cl-list th.cl-c-user{width:118px}
+.cl-list th.cl-c-system{width:146px}
+.cl-list th.cl-c-needs{width:154px}
+.cl-list th.cl-c-seen{width:82px}
 .cl-list th.cl-c-action{width:128px}
 .cl-list .agents-grid th,.cl-list .agents-grid td{padding:8px 12px;vertical-align:middle}
 @media(min-width:781px){
@@ -76,7 +76,9 @@ th[aria-sort="descending"] .cl-sort::after{border-top:5px solid currentColor}
 .cl-c-status{white-space:nowrap}
 .cl-list .agents-grid td.cl-c-name,.cl-list .agents-grid td.cl-c-client{overflow-wrap:break-word}
 /* the whole value is always on screen: a long system or sign-in name takes a second line, never an ellipsis */
-.cl-list .agents-grid td.cl-c-system,.cl-list .agents-grid td.cl-c-user{white-space:normal;overflow-wrap:anywhere}
+.cl-list .agents-grid td.cl-c-system{white-space:normal;overflow-wrap:anywhere}
+/* a sign-in name wraps only where the page allows it (after a dot and the like), never inside a word */
+.cl-list .agents-grid td.cl-c-user{white-space:normal;overflow-wrap:normal;word-break:normal}
 .cl-name{font-weight:600;color:var(--ink)}
 .cl-name:hover{color:var(--blue)}
 .cl-c-client a{color:var(--ink)}
@@ -204,3 +206,23 @@ a.cl-tag:hover{text-decoration:none;box-shadow:inset 0 0 0 1px currentColor}
 .client-dashboard-site .agents-grid td:last-child .btn-sm{min-width:104px}
 .client-dashboard-site .agents-grid td:last-child .btn-sm.btn-primary{background:var(--surface);border-color:var(--line-strong);color:var(--ink);box-shadow:none}
 .client-dashboard-site .agents-grid td:last-child .btn-sm.btn-primary:hover{background:var(--surface-2);border-color:var(--line-strong);color:var(--ink)}
+
+@media(max-width:780px){
+  /* Client page on a phone: each computer is a card with its button in view, not a table that has to
+     be scrolled sideways to reach it. */
+  .experience-shell .client-dashboard-site .agents-grid,.client-dashboard-site .agents-grid tbody{display:block;overflow:visible;border:0}
+  .client-dashboard-site .agents-grid thead{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+  .client-dashboard-site .agents-grid tbody tr{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;align-items:center;padding:14px 0;border-bottom:1px solid var(--line)}
+  .client-dashboard-site .agents-grid tbody tr:last-child{border-bottom:0;padding-bottom:2px}
+  .client-dashboard-site .agents-grid tbody td{display:block;padding:0;border:0;min-width:0;width:auto}
+  .client-dashboard-site .agents-grid td.cd-name{grid-column:1;grid-row:1;font-weight:600;overflow-wrap:anywhere}
+  .client-dashboard-site .agents-grid td.cd-status{grid-column:2;grid-row:1}
+  .client-dashboard-site .agents-grid td.cd-user,.client-dashboard-site .agents-grid td.cd-os{grid-column:1/-1;color:var(--slate);font-size:13px;overflow-wrap:anywhere}
+  .client-dashboard-site .agents-grid td.cd-user{grid-row:2}
+  .client-dashboard-site .agents-grid td.cd-os{grid-row:3}
+  .client-dashboard-site .agents-grid td.cd-updates{grid-column:1;grid-row:4;margin-top:4px}
+  .client-dashboard-site .agents-grid td.cell-lastseen{grid-column:2;grid-row:4;margin-top:4px;text-align:right;font-size:13px}
+  .client-dashboard-site .agents-grid td.cd-user::before,.client-dashboard-site .agents-grid td.cell-lastseen::before{content:attr(data-label) " ";color:var(--ink-3)}
+  .client-dashboard-site .agents-grid td.cd-action{grid-column:1/-1;grid-row:5;margin-top:8px}
+  .client-dashboard-site .agents-grid td.cd-action .btn-sm{display:flex;width:100%;min-height:44px}
+}

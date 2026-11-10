@@ -671,7 +671,7 @@ m1_db_ok(strpos($archivedGet, 'Agent not found.') !== false
 $linuxGet = m1_db_route($runner, $target, [
     'method' => 'GET', 'get' => ['id' => 103], 'session' => $adminSession,
 ], 'Linux GET');
-m1_db_ok(strpos($linuxGet, 'Remote access is not available for this device.') !== false
+m1_db_ok(strpos($linuxGet, 'Remote access is not available for this computer.') !== false
     && strpos($linuxGet, $linuxId) === false
     && strpos($linuxGet, $linuxPassword) === false,
     'Linux cannot inherit the Mac or Windows Remote In surface');

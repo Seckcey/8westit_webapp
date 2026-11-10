@@ -291,7 +291,7 @@ foreach (['client' => 'clients', 'site' => 'sites', 'group' => 'groups', 'device
     foreach ($scopes[$k] as $row) $scopeName[$t][(int)$row['id']] = (string)$row['name'];
 }
 $fmtScope = static function (array $s) use ($scopeName): string {
-    if ($s['scope_type'] === 'global') return 'All devices';
+    if ($s['scope_type'] === 'global') return 'All computers';
     $nm = $scopeName[$s['scope_type']][(int)$s['scope_id']] ?? ('#' . (int)$s['scope_id']);
     return ucfirst((string)$s['scope_type']) . ': ' . $nm;
 };
@@ -576,7 +576,7 @@ if ($mpGuide): ?>
       </select></label>
       <label>Name<input name="name" id="sc-name" value="<?= e($prefillName) ?>" placeholder="Nightly cleanup"></label>
       <label>Applies to<select name="scope_type" id="sc-scope-type" onchange="scFillTarget()">
-        <option value="global">All devices</option><option value="client">Client</option><option value="site">Site</option><option value="group">Group</option><option value="device">Device</option>
+        <option value="global">All computers</option><option value="client">Client</option><option value="site">Site</option><option value="group">Group</option><option value="device">Device</option>
       </select></label>
       <label id="sc-target-wrap" hidden>Target<select name="scope_id" id="sc-scope-id"></select></label>
     </div>
@@ -698,7 +698,7 @@ if ($mpGuide): ?>
     </div>
     <div class="rule-editor-row">
       <label>Run script<select name="script_id" id="au-script" onchange="auModeChanged()"><?php foreach ($scripts as $s): ?><option value="<?= (int)$s['id'] ?>" data-v2="<?= isset($autoProfiles[(string)(int)$s['id']]) ? '1' : '0' ?>"<?= (int)$s['id'] === $prefillAuto ? ' selected' : '' ?>><?= e($s['name']) ?><?= isset($autoProfiles[(string)(int)$s['id']]) ? ' · v2 eligible' : '' ?></option><?php endforeach; ?></select></label>
-      <label>Applies to<select name="scope_type" id="au-scope-type" onchange="auFillTarget()"><option value="global">All devices</option><option value="client">Client</option><option value="site">Site</option><option value="group">Group</option><option value="device">Device</option></select></label>
+      <label>Applies to<select name="scope_type" id="au-scope-type" onchange="auFillTarget()"><option value="global">All computers</option><option value="client">Client</option><option value="site">Site</option><option value="group">Group</option><option value="device">Device</option></select></label>
       <label id="au-target-wrap" hidden>Target<select name="scope_id" id="au-scope-id"></select></label>
     </div>
     <div class="rule-editor-row">

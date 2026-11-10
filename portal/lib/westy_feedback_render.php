@@ -10,7 +10,7 @@ function mp_feedback_render(array $query, ?array $data, ?string $error = null): 
   <h3 id="westy-feedback-title">Reply feedback</h3>
   <p class="muted small">Review the latest reaction to each saved response. Changed and cleared reactions keep their original history in Safeharbor.</p>
   <form method="get" action="westy.php#westy-feedback" class="inline-form">
-    <label>Model <input name="fb_model" value="<?= $value('model') ?>" maxlength="64" placeholder="Any recorded model"></label>
+    <label>Model <input name="fb_model" value="<?= $value('model') ?>" maxlength="64" placeholder="Any model"></label>
     <label>Model version <select name="fb_model_version">
       <?php foreach ([''=>'Any','unknown'=>'Unknown (not recorded)'] as $key=>$label): ?>
       <option value="<?= e($key) ?>"<?= $query['filters']['model_version']===$key?' selected':'' ?>><?= e($label) ?></option>
@@ -38,7 +38,7 @@ function mp_feedback_render(array $query, ?array $data, ?string $error = null): 
       <option value="<?= e($key) ?>"<?= $query['sort']===$key?' selected':'' ?>><?= e($label) ?></option>
       <?php endforeach; ?>
     </select></label>
-    <button class="btn-sm" type="submit">Apply filters</button>
+    <button class="btn-ghost" type="submit">Apply filters</button>
     <a href="westy.php#westy-feedback">Clear filters</a>
   </form>
   <?php if ($error!==null): ?><p role="status"><?= e($error) ?></p>

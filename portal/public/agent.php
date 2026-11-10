@@ -152,7 +152,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             $cid = $curCid;
         }
         if ($cid === null) {
-            $_SESSION['mp_flash'] = ['err', 'Every device must belong to a client.'];
+            $_SESSION['mp_flash'] = ['err', 'Every computer must belong to a client.'];
             header('Location: agent.php?id=' . $id); exit;
         }
         // T-SR remediation round 2 (2026-08-10): the DEVICE is ownership-checked upstream, but the
@@ -624,7 +624,7 @@ $metricsPort = parse_url(rt_metrics_ws_url(), PHP_URL_PORT);
 layout_header($agent['display_name'] ?: $agent['hostname'], $user, true, false,
     is_string($metricsOrigin) ? 'wss://' . $metricsOrigin . ($metricsPort ? ':' . $metricsPort : '') : '');
 // Page fixes on top of endpoint.css; its own version suffix, so a change here needs no shared version bump.
-echo '<link rel="stylesheet" href="assets/css/computer.css?v=' . e(MP_ASSET_VER) . '-c1">';
+echo '<link rel="stylesheet" href="assets/css/computer.css?v=' . e(MP_ASSET_VER) . '-c2">';
 
 /* ── Phase 5 Tier B: per-card render closures. Each emits its section's EXACT original
    markup; the classic composition below concatenates them byte-for-byte, and the Technician
@@ -708,14 +708,14 @@ $render_live = function () use ($id, $agent, $liveStale, $liveSrc, $fmtAge, $liv
       <div class="mp-tile">
         <div class="mp-tile-label"><?= $lbl ?></div>
         <div class="mp-tile-val"><span data-metric="<?= $k ?>"><?= e($fmtPct($val)) ?></span><span class="mp-unit" data-unit="<?= $k ?>"<?= $val === null ? ' hidden' : '' ?>>%</span></div>
-        <div class="mp-bar"><span class="mp-bar-fill" data-bar="<?= $k ?>" style="width:<?= $val !== null ? max(0, min(100, $val)) : 0 ?>%"></span></div>
+        <div class="mp-bar"><span class="mp-bar-fill<?= $val !== null && $val >= 90 ? ' is-full' : ($val !== null && $val >= 75 ? ' is-high' : '') ?>" data-bar="<?= $k ?>" style="width:<?= $val !== null ? max(0, min(100, $val)) : 0 ?>%"></span></div>
         <svg class="mp-spark" data-spark="<?= $k ?>" viewBox="0 0 160 32" role="img" aria-label="<?= e($lbl) ?> recent readings"></svg>
       </div>
     <?php endforeach; ?>
     <?php foreach (['disk_read_bps'=>'Disk read', 'disk_write_bps'=>'Disk write', 'net_down_kbps'=>'Download', 'net_up_kbps'=>'Upload'] as $key=>$label): ?>
     <div class="mp-tile mp-tile-rate">
       <div class="mp-tile-label"><?= e($label) ?></div>
-      <div class="mp-tile-val" data-rate="<?= e($key) ?>">Unavailable</div>
+      <div class="mp-tile-val" data-rate="<?= e($key) ?>">—</div>
       <svg class="mp-spark" data-spark="<?= e($key) ?>" viewBox="0 0 160 32" role="img" aria-label="<?= e($label) ?> recent readings"></svg>
     </div>
     <?php endforeach; ?>
@@ -1119,7 +1119,7 @@ $render_system = function () use ($au, $online, $agent, $id, $curVer, $auEnabled
         <?php else: ?><input type="hidden" name="client_id" value="<?= (int)$agent['client_id'] ?>"><p class="muted small">Client: <?= e($agent['client_name'] ?? '—') ?>. An MSP administrator can reassign this computer.</p><?php endif; ?>
         <button class="btn-sm btn-primary">Save</button>
       </form>
-      <p><a class="btn-sm" href="hardware_outcome.php?id=<?= (int)$agent['id'] ?>">Device email and hardware outcome</a></p>
+      <p><a class="btn-sm" href="hardware_outcome.php?id=<?= (int)$agent['id'] ?>">Computer email and hardware outcome</a></p>
     </details>
   </section>
 <?php

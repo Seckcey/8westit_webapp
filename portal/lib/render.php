@@ -275,11 +275,11 @@ function mp_account_menu(array $u, bool $allowRemoteAvatar = true): void
         <?php if (in_array($role, ['admin','tech'], true)): ?>
         <div class="w365-menu-group" role="group" aria-label="Workspaces">
           <div class="w365-menu-label">Workspaces</div>
-          <a class="w365-menu-item" role="menuitem" href="work_queue.php"<?= $currentPage === 'work_queue.php' ? ' aria-current="page"' : '' ?>>Technician Workspace<span class="w365-menu-hint">Needs attention</span></a>
-          <?php if ($role === 'admin'): ?><a class="w365-menu-item" role="menuitem" href="msp_settings.php"<?= $currentPage === 'msp_settings.php' ? ' aria-current="page"' : '' ?>>MSP Admin<span class="w365-menu-hint">Current MSP</span></a><?php endif; ?>
+          <a class="w365-menu-item" role="menuitem" href="work_queue.php"<?= $currentPage === 'work_queue.php' ? ' aria-current="page"' : '' ?>>Needs attention<span class="w365-menu-hint">Today's work</span></a>
+          <?php if ($role === 'admin'): ?><a class="w365-menu-item" role="menuitem" href="msp_settings.php"<?= $currentPage === 'msp_settings.php' ? ' aria-current="page"' : '' ?>>MSP settings<span class="w365-menu-hint">Current MSP</span></a><?php endif; ?>
         </div>
         <?php endif; ?>
-        <?php if ($role === 'admin' && (int)($u['tenant_id'] ?? 0) === 1): ?><div class="w365-menu-group" role="group" aria-label="Platform"><div class="w365-menu-label">Platform</div><a class="w365-menu-item" role="menuitem" href="tenants.php"<?= $currentPage === 'tenants.php' ? ' aria-current="page"' : '' ?>>Platform Operations<span class="w365-menu-hint">House platform administrators</span></a></div><?php endif; ?>
+        <?php if ($role === 'admin' && (int)($u['tenant_id'] ?? 0) === 1): ?><div class="w365-menu-group" role="group" aria-label="Platform"><div class="w365-menu-label">Platform</div><a class="w365-menu-item" role="menuitem" href="tenants.php"<?= $currentPage === 'tenants.php' ? ' aria-current="page"' : '' ?>>Platform operations<span class="w365-menu-hint">House platform administrators</span></a></div><?php endif; ?>
         <hr class="w365-menu-sep">
         <a class="w365-menu-item" role="menuitem" href="logout.php">Sign out</a>
       </div>
@@ -420,7 +420,7 @@ function mp_nav_pages(array $u): array
     }
     if (($u['role'] ?? '') === 'admin') {
         foreach ([
-            ['Overview', 'msp_settings.php', 'msp admin settings alert email recipients'],
+            ['MSP settings', 'msp_settings.php', 'msp admin overview settings alert email recipients'],
             ['Team', 'users.php', 'users techs technicians staff people invite a teammate'],
             ['Company branding', 'branding.php', 'logo brand'],
             ['Policies', 'policies.php', 'policy groups assignments'],
@@ -568,7 +568,7 @@ function layout_header(
     <details class="nav-advanced" data-nav-group="admin"<?= in_array($mpActive, $mpAdminPages, true) ? ' open data-nav-current' : '' ?>>
     <summary><span class="nav-group-label">MSP Admin</span><?= mp_nav_chevron() ?></summary>
     <div class="nav-advanced-links">
-      <?php mp_nav_link('msp_settings.php', 'settings', 'Overview', $mpActive); ?>
+      <?php mp_nav_link('msp_settings.php', 'settings', 'MSP settings', $mpActive); ?>
       <?php mp_nav_link('users.php', 'users', 'Team', $mpActive); ?>
       <?php mp_nav_link('branding.php', 'brand', 'Company branding', $mpActive); ?>
       <?php mp_nav_link('policies.php', 'policies', 'Policies', $mpActive); ?>

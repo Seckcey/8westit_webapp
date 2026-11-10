@@ -126,12 +126,12 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
                     .(int)$result['network_rule_policies_disabled'].' interface policy row(s)';
                 if ($transition === 'suspend') {
                     $_SESSION['mp_flash'] = ['ok', 'Suspended. ' . (int)$result['agents_reclaimed']
-                        . ' device(s) moved to the reserved 8 West client; enrollment and pending work were stopped. SNMP stopped: '
+                        . ' computer(s) moved to the reserved 8 West client; enrollment and pending work were stopped. SNMP stopped: '
                         . $snmpRunSummary . '; rules stopped: '.$networkRuleSummary.'.'];
                 } elseif ($transition === 'reactivate') {
-                    $_SESSION['mp_flash'] = ['ok', 'Reactivated. Reclaimed devices and disabled enrollment keys stay under 8 West until an operator deliberately assigns or replaces them.'];
+                    $_SESSION['mp_flash'] = ['ok', 'Reactivated. Reclaimed computers and disabled enrollment keys stay under 8 West until an operator deliberately assigns or replaces them.'];
                 } else {
-                    $_SESSION['mp_flash'] = ['ok', 'Closed. The slug and data remain for history; devices are held under the reserved 8 West client. SNMP stopped: '
+                    $_SESSION['mp_flash'] = ['ok', 'Closed. The slug and data remain for history; computers are held under the reserved 8 West client. SNMP stopped: '
                         . $snmpRunSummary . '; rules stopped: '.$networkRuleSummary.'.'];
                 }
             } catch (TenantLifecycleInvalid $e) {
@@ -145,7 +145,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             $t = tn_get($id);
             if (!$t) { $_SESSION['mp_flash'] = ['err', 'No such tenant.']; tn_redirect(); }
             if ($id === MP_SINGLE_TENANT_ID) {
-                $_SESSION['mp_flash'] = ['err', "Edit the house tenant's operational recipients in MSP Admin. Until an explicit save there, alerts.email_to remains the fallback."];
+                $_SESSION['mp_flash'] = ['err', "Edit the house tenant's operational recipients in MSP settings. Until an explicit save there, alerts.email_to remains the fallback."];
                 tn_redirect();
             }
             $clean = [];
@@ -213,9 +213,9 @@ try {
 $houseCfg = mp_alert_recipients(db(), MP_SINGLE_TENANT_ID);
 
 $csrf = csrf_token();
-layout_header('Platform Operations · MSP tenancy', $user);
+layout_header('Platform operations', $user);
 ?>
-<div class="page-head"><h1>Platform Operations · MSP tenancy</h1></div>
+<div class="page-head"><h1>Platform operations</h1></div>
 <p class="page-sub">The MSPs this Milepost serves. One row per tenant; 8 West is the house tenant.
 Customer tenants are created automatically from verified 8 West ID provisioning. Lifecycle actions
 here are not billing, and closing never deletes anything.</p>
@@ -247,7 +247,7 @@ here are not billing, and closing never deletes anything.</p>
         <td>
           <?php if ($isHouse): ?>
             <div class="muted"><?= e($houseCfg['email_to'] ? implode(', ', $houseCfg['email_to']) : 'none configured') ?> — effective house recipients</div>
-            <a class="btn-sm btn-ghost" href="msp_settings.php">Edit in MSP Admin</a>
+            <a class="btn-sm btn-ghost" href="msp_settings.php">Edit in MSP settings</a>
           <?php else: ?>
             <form method="post" class="inline-form">
               <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
@@ -277,7 +277,7 @@ here are not billing, and closing never deletes anything.</p>
             </form>
             <?php endif; ?>
             <?php if ($status !== 'closed'): ?>
-            <form method="post" data-confirm="Close <?= e((string)$t['name']) ?>? Closing is terminal (the slug is never recycled) and is refused while it still owns devices or active users.">
+            <form method="post" data-confirm="Close <?= e((string)$t['name']) ?>? Closing is terminal (the slug is never recycled) and is refused while it still owns computers or active users.">
               <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
               <input type="hidden" name="action" value="tenant_close">
               <input type="hidden" name="id" value="<?= $tid ?>">

@@ -312,7 +312,7 @@ test('admin and client surfaces delegate to the protected lifecycle helpers', ()
     'setup keys must be removed before the client can be deleted');
 
   const agent = readN('portal/public/agent.php');
-  assert.match(agent, /if \(\$cid === null\)[\s\S]*Every device must belong to a client/,
+  assert.match(agent, /if \(\$cid === null\)[\s\S]*Every computer must belong to a client/,
     'manual device editing must not create a clientless endpoint');
 });
 

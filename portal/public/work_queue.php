@@ -114,9 +114,9 @@ $renderViews = static function (bool $first) use ($openCount, $historyCount, $ig
 </nav>
 <?php };
 
-layout_header('Technician Workspace · Needs attention', $user);
+layout_header('Needs attention', $user);
 ?>
-<link rel="stylesheet" href="assets/css/attention.css?v=<?= e(MP_ASSET_VER) ?>-workfirst3">
+<link rel="stylesheet" href="assets/css/attention.css?v=<?= e(MP_ASSET_VER) ?>-workfirst4">
 <link rel="stylesheet" href="assets/css/westy_queue.css?v=20261002">
 <div class="attention-page">
 <div class="page-head attention-head">
@@ -238,7 +238,7 @@ layout_header('Technician Workspace · Needs attention', $user);
         $aid = (int)$it['agent_id'];
         $alertId = $it['kind'] === 'alert' ? (int)($it['alert_id'] ?? 0) : 0; ?>
         <tr data-kind="<?= e($it['kind']) ?>" data-search="<?= e($it['search']) ?>">
-          <?php if ($canSelect): ?><td class="attention-c-select"><?php if ($alertId > 0): ?><label class="westy-select-label"><input type="checkbox" class="westy-alert-select" value="<?= $alertId ?>" data-summary="<?= e(($it['client'] ?: 'No client assigned').' · '.$it['device'].' (device #'.$aid.') · '.$it['title']) ?>"><span class="attention-sr">Select alert <?= $alertId ?></span></label><?php endif; ?></td><?php endif; ?>
+          <?php if ($canSelect): ?><td class="attention-c-select"><?php if ($alertId > 0): ?><label class="westy-select-label"><input type="checkbox" class="westy-alert-select" value="<?= $alertId ?>" data-summary="<?= e(($it['client'] ?: 'No client assigned').' · '.$it['device'].' (computer #'.$aid.') · '.$it['title']) ?>"><span class="attention-sr">Select alert <?= $alertId ?></span></label><?php endif; ?></td><?php endif; ?>
           <td class="attention-c-priority" data-label="Priority"><span class="tag <?= e($historyView ? 'tag-sev-info' : $sc) ?>"><?= $historyView ? 'History' : e($sevLabel[$it['severity']] ?? ucfirst($it['severity'])) ?></span></td>
           <td class="attention-item-copy" data-label="Issue"><a class="attention-item-title" href="<?= e($it['href']) ?>"><?= e($it['title']) ?></a><p class="attention-item-detail"><?= e($it['detail']) ?></p>
             <div class="attention-item-meta"><span class="attention-kind"><?= e($kl) ?></span><?php if ($it['kind'] === 'alert'): ?><span class="tag tag-st-<?= e($it['status_label']) ?>"><?= $it['status_label'] === 'acked' ? 'Being reviewed' : 'Open' ?></span><?php endif; ?>
@@ -251,8 +251,8 @@ layout_header('Technician Workspace · Needs attention', $user);
               <div class="attention-menu-panel">
                 <form method="post" action="attention_action.php">
                   <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>"><input type="hidden" name="action" value="ignore"><input type="hidden" name="id" value="<?= $alertId ?>">
+                  <button type="submit" name="scope" value="once">Ignore once</button><button type="submit" name="scope" value="device">Ignore for this computer</button><button type="submit" name="scope" value="client"<?= $it['client'] === '' ? ' disabled title="Assign this computer to a client first"' : '' ?>>Ignore for this client</button>
                   <p class="attention-menu-note">Ignoring hides this type of alert here. Monitoring continues.</p>
-                  <button type="submit" name="scope" value="once">Ignore Once</button><button type="submit" name="scope" value="device">Ignore for this Device</button><button type="submit" name="scope" value="client"<?= $it['client'] === '' ? ' disabled title="Assign this computer to a client first"' : '' ?>>Ignore for this Client</button>
                 </form>
               </div>
             </details><?php endif; ?></div><?php if ($alertId > 0): ?>

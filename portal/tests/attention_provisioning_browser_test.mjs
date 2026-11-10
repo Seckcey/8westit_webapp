@@ -148,8 +148,8 @@ function mp_security_gateway_request($tenant,$route,$config,$transport=null,$tim
    assert.match(await opener.getAttribute('aria-label'),/^More actions for \S/,'the menu button names its computer');
    await opener.focus();await page.keyboard.press('Enter');
    assert.equal(await isOpen(),true,'Enter opens the menu');
-   await page.keyboard.press('Tab');assert.equal(await focusText(),'Ignore Once','Tab moves to the first choice');
-   await page.keyboard.press('Tab');assert.equal(await focusText(),'Ignore for this Device','and on to the next');
+   await page.keyboard.press('Tab');assert.equal(await focusText(),'Ignore once','Tab moves to the first choice');
+   await page.keyboard.press('Tab');assert.equal(await focusText(),'Ignore for this computer','and on to the next');
    await page.keyboard.press('Escape');
    assert.equal(await isOpen(),false,'Escape closes the menu');
    assert.ok(await opener.evaluate(el=>el===document.activeElement),'Escape returns focus to the menu button when focus was inside');
@@ -164,14 +164,19 @@ function mp_security_gateway_request($tenant,$route,$config,$transport=null,$tim
    await page.keyboard.press('Escape');
    assert.ok(await page.evaluate(()=>document.activeElement.hasAttribute('data-test-resting')),'Escape does not pull focus back after it has left ('+resting+')');
    await opener.click();assert.equal(await isOpen(),true);
+   // The open menu sits under its row's buttons: it hides neither Review nor "Troubleshoot with Westy".
+   const covers=await menu.evaluate(el=>{const panel=el.querySelector('.attention-menu-panel').getBoundingClientRect(),cell=el.closest('td');
+    return [...cell.querySelectorAll('a.btn-sm')].filter(a=>{const b=a.getBoundingClientRect();return !(panel.top>=b.bottom-.5||panel.bottom<=b.top+.5||panel.left>=b.right-.5||panel.right<=b.left+.5);}).map(a=>a.childNodes[0].textContent.trim());});
+   assert.deepEqual(covers,[],'the open menu covers no button of its own row at '+width);
+   assert.ok(await menu.evaluate(el=>{const p=el.querySelector('.attention-menu-panel').getBoundingClientRect();return p.left>=0&&p.right<=innerWidth;}),'the open menu is inside the window at '+width);
    await page.locator('h2').first().click();
    assert.equal(await isOpen(),false,'a click elsewhere closes the menu');
   }
   await page.locator('.attention-ignore summary').first().click();
-  for(const name of ['Ignore Once','Ignore for this Device','Ignore for this Client']) assert.ok(await page.getByRole('button',{name,exact:true}).first().isVisible());
+  for(const name of ['Ignore once','Ignore for this computer','Ignore for this client']) assert.ok(await page.getByRole('button',{name,exact:true}).first().isVisible());
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'attention horizontal overflow');
   await page.screenshot({path:path.join(shots,'attention-'+width+'.png'),fullPage:true});
-  await page.getByRole('button',{name:'Ignore for this Client',exact:true}).first().click();
+  await page.getByRole('button',{name:'Ignore for this client',exact:true}).first().click();
   assert.equal(await page.locator('tr[data-kind="alert"]').count(),0);
   await page.reload();assert.equal(await page.locator('tr[data-kind="alert"]').count(),0);
   await page.getByRole('link',{name:/Manage ignored alerts/}).click();

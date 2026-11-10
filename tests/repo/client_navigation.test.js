@@ -79,8 +79,8 @@ test('MSP Admin keeps one client directory link, monitoring guidance and indepen
       const html = render(t, template, { user: { platform }, state, saved: false, error: '' });
       if (html === null) return;
       assert.equal((html.match(/href="clients\.php"/g) || []).length, 1);
-      assert.match(html, /href="clients\.php">Clients and shared operational details/);
-      assert.match(html, /For client monitoring settings, select a client through Clients and shared operational details under Team and company/);
+      assert.match(html, /href="clients\.php">Clients &amp; computers/);
+      assert.match(html, /For client monitoring settings, select a client through Clients &amp; computers under Team and company/);
       assert.match(html, /href="alerts\.php">Monitoring rules and maintenance/);
       assert.equal(html.includes('href="tenants.php"'), platform);
       assert.equal(html.includes('href="email_test.php"'), platform);
