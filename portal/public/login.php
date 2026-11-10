@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require_once __DIR__ . '/../lib/auth.php';
 require_once __DIR__ . '/../lib/asset_version.php';
+require_once __DIR__ . '/../lib/signin_notice.php';
 enforce_https();
 security_headers();
 
@@ -10,7 +11,14 @@ $returnCandidate = ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST'
     : ($_GET['return'] ?? null);
 $returnTo = safe_login_return_path($returnCandidate);
 
-if (current_user() || suite_sso_attempt()) { header('Location: ' . ($returnTo ?? 'index.php')); exit; }
+// The same short-circuit as before (an existing session never triggers an SSO attempt), kept as two
+// steps so the page knows whether a presented 8 West ID cookie was refused.
+$signedIn = current_user() !== null;
+$ssoAdmitted = !$signedIn && suite_sso_attempt();
+if ($signedIn || $ssoAdmitted) { header('Location: ' . ($returnTo ?? 'index.php')); exit; }
+// One fixed sentence on a GET; the refusal reason stays in the audit log only.
+$ssoRefused = ($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST'
+    && mp_signin_sso_refused($signedIn, cfg('suite_sso', []), $_COOKIE, $ssoAdmitted);
 
 $error = '';
 if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
@@ -45,6 +53,13 @@ $csrf = csrf_token();
 <main class="login-card">
   <?php if ($error): ?><div class="alert"><?= e($error) ?></div><?php endif; ?>
   <?php if ($notice): ?><div class="alert alert-ok"><?= e($notice) ?></div><?php endif; ?>
+  <?php if ($ssoRefused): ?>
+  <div class="mp-callout mp-callout-caution" role="status" data-signin-sso-refused>
+    <div><strong>8 West ID couldn't sign you in to Milepost.</strong>
+      <p>Sign in to 8 West ID again, then retry. If it keeps happening, ask your administrator to check your Milepost access.</p>
+      <a href="<?= e(suite_issuer_base_url()) ?>" rel="noopener">Open 8 West ID</a></div>
+  </div>
+  <?php endif; ?>
   <a class="btn-primary btn-lg login-sso" href="<?= e(suite_login_handoff_url($returnTo)) ?>" rel="noopener">Continue with 8 West ID</a>
   <div class="login-or">or use a Milepost password</div>
   <form method="post" autocomplete="off">

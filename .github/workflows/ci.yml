@@ -83,6 +83,7 @@ jobs:
           php portal/tests/client_dashboard_test.php
           php portal/tests/computer_list_test.php
           php portal/tests/home_test.php
+          php portal/tests/home_first_steps_test.php
           php portal/tests/computer_setup_test.php
           php portal/tests/customer_monitoring_test.php
           php portal/tests/repair_recipes_test.php
@@ -92,6 +93,7 @@ jobs:
           php portal/tests/remote_readiness_test.php
           php portal/tests/suite_sso_email_test.php
           php portal/tests/user_signin_email_test.php
+          php portal/tests/signin_notice_test.php
           php portal/tests/setup_gate_test.php
           php portal/tests/private_file_cache_test.php
           php portal/tests/trusted_jwks_test.php
@@ -99,6 +101,7 @@ jobs:
           php portal/tests/suite_logout_test.php
           php portal/tests/suite_auth_policy_test.php
           php portal/tests/settings_access_test.php
+          php portal/tests/users_page_test.php
           php portal/tests/msp_settings_test.php
           php portal/tests/suite_client_company_test.php
           php portal/tests/employee_invitation_authority_test.php
