@@ -63,7 +63,7 @@ layout_header('Automation review closeout', $user);
 
 <section class="mp-panel is-warn" aria-label="Read-only closeout notice">
   <div class="mp-panel-title"><?= e('Phase 4A: Review required — this page approves nothing') ?></div>
-  <div class="mp-panel-sub"><?= e('This page is informational and read-only. It changes nothing, runs nothing, wires no playbook to run on its own, and does not approve or activate any automation. It does not complete Phase 4A. Activation remains a separate Mary + Frankie release decision.') ?></div>
+  <div class="mp-panel-sub"><?= e('This page is informational and read-only. It changes nothing, runs nothing, wires no playbook to run on its own, and does not approve or activate any automation. It does not complete Phase 4A. Activation remains a separate release decision by the product owners.') ?></div>
   <div class="mp-panel-sub"><?= e('Automation activity below is verified from real job evidence: success is shown only for a job whose status is exactly “done”. A missing or absent job is never counted as a success.') ?></div>
 </section>
 

@@ -56,11 +56,12 @@ $riskMeta = [
 
 layout_header('Script safety audit', $user);
 ?>
+<link rel="stylesheet" href="assets/css/review-tables.css?v=<?= e(MP_ASSET_VER) ?>-review2">
 <div class="page-head"><h2>Script safety audit</h2><a class="btn-sm btn-ghost" href="automation.php">Back to Scripts and fixes</a></div>
 
 <section class="mp-panel is-warn" aria-label="Read-only audit notice">
   <div class="mp-panel-title"><?= e('Phase 4A: Review required — this page approves nothing') ?></div>
-  <div class="mp-panel-sub"><?= e('This page is informational and read-only. It reads each script only to derive risk signals — it never shows a script body, command text, or secret — and it changes nothing, runs nothing, and does not approve or activate any script. It does not complete Phase 4A. Activation remains a separate Mary + Frankie release decision.') ?></div>
+  <div class="mp-panel-sub"><?= e('This page is informational and read-only. It reads each script only to derive risk signals — it never shows a script body, command text, or secret — and it changes nothing, runs nothing, and does not approve or activate any script. It does not complete Phase 4A. Activation remains a separate release decision by the product owners.') ?></div>
   <div class="mp-panel-sub"><?= e('A detected signal is a prompt for human review, not a verdict that a script is unsafe. The absence of signals is not a verdict that a script is safe or approved — every script still requires human review before activation.') ?></div>
 </section>
 
@@ -87,30 +88,32 @@ layout_header('Script safety audit', $user);
   <?php if (!$snap['scripts']): ?>
     <div class="mp-empty"><span class="mp-empty-ico">📄</span><?= e('No saved scripts.') ?></div>
   <?php else: ?>
-    <table class="grid mini">
-      <thead><tr><th>Name</th><th>Type</th><th>Version</th><th>Declared&nbsp;risk</th><th>AI</th><th>Reachable</th><th>Risk&nbsp;signals</th><th>Attention</th><th>Review flags</th></tr></thead>
+    <div class="review-table-wrap" tabindex="0" role="region" aria-label="Script library risk posture">
+    <table class="grid mini review-table">
+      <thead><tr><th class="review-col-name">Name</th><th>Type</th><th>Version</th><th>Declared&nbsp;risk</th><th>AI</th><th>Reachable</th><th class="review-col-signals">Risk&nbsp;signals</th><th>Attention</th><th class="review-col-flags">Review flags</th></tr></thead>
       <tbody>
       <?php foreach ($snap['scripts'] as $s):
         [$aLabel, $aClass] = $attentionMeta[$s['attention']] ?? ['Unknown', ''];
         [$rLabel, $rClass] = $riskMeta[$s['declared_risk']] ?? [ucfirst($s['declared_risk']), '']; ?>
         <tr>
-          <td><b><?= e($s['name']) ?></b> <span class="muted small"><?= e('v' . (int)$s['version']) ?></span></td>
+          <td class="review-col-name"><b><?= e($s['name']) ?></b> <span class="muted small"><?= e('v' . (int)$s['version']) ?></span></td>
           <td class="muted small"><?= e($s['platform'] !== '' ? $s['platform'] : $s['language']) ?></td>
           <td class="muted small"><?= (int)$s['run_count'] ?> run<?= (int)$s['run_count'] === 1 ? '' : 's' ?></td>
           <td><span class="tag <?= e($rClass) ?>"><?= e($rLabel) ?></span></td>
           <td class="muted small"><?php if ($s['ai_generated']): ?><?= e('AI · ' . $s['ai_review_status']) ?><?php if ($s['ai_unreviewed']): ?> <span class="tag tag-st-acked"><?= e('not approved') ?></span><?php endif; ?><?php else: ?><?= e('hand-authored') ?><?php endif; ?></td>
           <td class="muted small"><?php if ($s['referenced_by_enabled']): ?><span class="tag tag-st-acked"><?= e('enabled') ?></span><?php elseif ($s['referenced']): ?><span class="tag"><?= e('referenced') ?></span><?php else: ?><?= e('not referenced') ?><?php endif; ?></td>
-          <td><?php if (!$s['signals']): ?><span class="muted small"><?= e('none detected') ?></span><?php else: ?>
+          <td class="review-col-signals"><?php if (!$s['signals']): ?><span class="muted small"><?= e('none detected') ?></span><?php else: ?>
             <?php foreach ($s['signals'] as $sig): ?><div><span class="tag tag-st-acked"><?= e($sig) ?></span></div><?php endforeach; ?>
           <?php endif; ?></td>
           <td><span class="tag <?= e($aClass) ?>"><?= e($aLabel) ?></span></td>
-          <td class="muted small"><?php if (!$s['findings']): ?><?= e('none') ?><?php else: ?>
+          <td class="muted small review-col-flags"><?php if (!$s['findings']): ?><?= e('none') ?><?php else: ?>
             <?php foreach ($s['findings'] as $f): ?><div><span class="tag tag-st-acked"><?= e('Review') ?></span> <?= e($f) ?></div><?php endforeach; ?>
           <?php endif; ?></td>
         </tr>
       <?php endforeach; ?>
       </tbody>
     </table>
+    </div>
   <?php endif; ?>
 </section>
 

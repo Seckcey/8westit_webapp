@@ -207,7 +207,7 @@ function script_safety_snapshot(array $scripts, array $schedules, array $automat
         'phase'            => '4A',
         'status'           => 'Review required',
         'production_ready' => false,   // ALWAYS false — a risk audit is not a production approval.
-        'summary'          => 'Read-only risk posture of every saved library script. It reads each script only to derive risk signals; it never shows a script body, command, or secret, and it changes nothing, runs nothing, and approves nothing. A detected signal is a prompt for human review, not a verdict; the absence of signals is not a verdict of "safe". Activation remains a separate Mary + Frankie release decision.',
+        'summary'          => 'Read-only risk posture of every saved library script. It reads each script only to derive risk signals; it never shows a script body, command, or secret, and it changes nothing, runs nothing, and approves nothing. A detected signal is a prompt for human review, not a verdict; the absence of signals is not a verdict of "safe". Activation remains a separate release decision by the product owners.',
         'legend'           => $legend,
         'totals'           => [
             'scripts'               => count($rows),

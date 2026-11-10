@@ -52,11 +52,12 @@ $t = $snap['totals'];
 
 layout_header('Automation safety review', $user);
 ?>
+<link rel="stylesheet" href="assets/css/review-tables.css?v=<?= e(MP_ASSET_VER) ?>-review2">
 <div class="page-head"><h2>Automation safety review</h2><a class="btn-sm btn-ghost" href="automation.php">Back to Scripts and fixes</a></div>
 
 <section class="mp-panel is-warn" aria-label="Read-only review notice">
   <div class="mp-panel-title"><?= e('Phase 4A: Review required — this page approves nothing') ?></div>
-  <div class="mp-panel-sub"><?= e('This page is informational and read-only. It changes nothing, runs nothing, and does not approve any automation. It does not complete Phase 4A. Activation remains a separate Mary + Frankie release decision.') ?></div>
+  <div class="mp-panel-sub"><?= e('This page is informational and read-only. It changes nothing, runs nothing, and does not approve any automation. It does not complete Phase 4A. Activation remains a separate release decision by the product owners.') ?></div>
   <div class="mp-panel-sub"><?= e('A master switch that shows as on is an operational state — it is not the same as reviewed and approved for production. Historical success below does not mean production approval.') ?></div>
 </section>
 
@@ -112,26 +113,28 @@ layout_header('Automation safety review', $user);
   <?php if (!$snap['schedules']): ?>
     <div class="mp-empty"><span class="mp-empty-ico">⏰</span><?= e('No scheduled tasks.') ?></div>
   <?php else: ?>
-    <table class="grid mini">
-      <thead><tr><th>Name</th><th>Script</th><th>Applies&nbsp;to</th><th>Cadence</th><th>Last&nbsp;run</th><th>Individual</th><th>Effective state</th><th>Review flags</th></tr></thead>
+    <div class="review-table-wrap" tabindex="0" role="region" aria-label="Scheduled tasks review matrix">
+    <table class="grid mini review-table">
+      <thead><tr><th class="review-col-name">Name</th><th class="review-col-text">Script</th><th class="review-col-text">Applies&nbsp;to</th><th>Cadence</th><th>Last&nbsp;run</th><th>Individual</th><th>Effective state</th><th class="review-col-flags">Review flags</th></tr></thead>
       <tbody>
       <?php foreach ($snap['schedules'] as $sc):
         [$cLabel, $cClass] = $containMeta[$sc['containment']] ?? ['Unknown', '']; ?>
         <tr>
-          <td><b><?= e($sc['name']) ?></b></td>
-          <td class="muted small"><?= $sc['script_missing'] ? e('(missing)') : e($sc['script_name']) ?></td>
-          <td class="muted small"><?= e($sc['scope_display']) ?></td>
+          <td class="review-col-name"><b><?= e($sc['name']) ?></b></td>
+          <td class="muted small review-col-text"><?= $sc['script_missing'] ? e('(missing)') : e($sc['script_name']) ?></td>
+          <td class="muted small review-col-text"><?= e($sc['scope_display']) ?></td>
           <td class="muted small"><?= e($sc['cadence']) ?></td>
           <td class="muted small"><?= $sc['last_run'] !== '' ? e(time_ago($sc['last_run'])) : 'never' ?></td>
           <td><span class="tag"><?= $sc['enabled'] ? 'On' : 'Off' ?></span></td>
           <td><span class="tag <?= e($cClass) ?>"><?= e($cLabel) ?></span></td>
-          <td class="muted small"><?php if (!$sc['findings']): ?><?= e('none') ?><?php else: ?>
+          <td class="muted small review-col-flags"><?php if (!$sc['findings']): ?><?= e('none') ?><?php else: ?>
             <?php foreach ($sc['findings'] as $f): ?><div><span class="tag tag-st-acked"><?= e('Review') ?></span> <?= e($f) ?></div><?php endforeach; ?>
           <?php endif; ?></td>
         </tr>
       <?php endforeach; ?>
       </tbody>
     </table>
+    </div>
     <p class="muted small"><?= e('Off = Individually Off. On while the scheduled master switch is off = Contained by master switch (it cannot dispatch). On while the master switch is on = Execution-capable, Phase 4A-unverified.') ?></p>
   <?php endif; ?>
 </section>
@@ -141,28 +144,30 @@ layout_header('Automation safety review', $user);
   <?php if (!$snap['automations']): ?>
     <div class="mp-empty"><span class="mp-empty-ico">🩹</span><?= e('No event automatic fixes.') ?></div>
   <?php else: ?>
-    <table class="grid mini">
-      <thead><tr><th>Name</th><th>When</th><th>Severity</th><th>Script</th><th>Applies&nbsp;to</th><th>Cooldown</th><th>Max/day</th><th>Individual</th><th>Effective state</th><th>Review flags</th></tr></thead>
+    <div class="review-table-wrap" tabindex="0" role="region" aria-label="Event automatic fixes review matrix">
+    <table class="grid mini review-table">
+      <thead><tr><th class="review-col-name">Name</th><th class="review-col-text">When</th><th>Severity</th><th class="review-col-text">Script</th><th class="review-col-text">Applies&nbsp;to</th><th>Cooldown</th><th>Max/day</th><th>Individual</th><th>Effective state</th><th class="review-col-flags">Review flags</th></tr></thead>
       <tbody>
       <?php foreach ($snap['automations'] as $au):
         [$cLabel, $cClass] = $containMeta[$au['containment']] ?? ['Unknown', '']; ?>
         <tr>
-          <td><b><?= e($au['name']) ?></b></td>
-          <td class="muted small"><?= $au['match_any'] ? e('any alert name') : e('contains “' . $au['match_rule'] . '”') ?></td>
+          <td class="review-col-name"><b><?= e($au['name']) ?></b></td>
+          <td class="muted small review-col-text"><?= $au['match_any'] ? e('any alert name') : e('contains “' . $au['match_rule'] . '”') ?></td>
           <td class="muted small"><?= e($au['severity']) ?></td>
-          <td class="muted small"><?= $au['script_missing'] ? e('(missing)') : e($au['script_name']) ?></td>
-          <td class="muted small"><?= e($au['scope_display']) ?></td>
+          <td class="muted small review-col-text"><?= $au['script_missing'] ? e('(missing)') : e($au['script_name']) ?></td>
+          <td class="muted small review-col-text"><?= e($au['scope_display']) ?></td>
           <td class="muted small"><?= (int)$au['cooldown_min'] ?> min</td>
           <td class="muted small"><?= (int)$au['max_per_day'] === 0 ? e('none') : (int)$au['max_per_day'] ?></td>
           <td><span class="tag"><?= $au['enabled'] ? 'On' : 'Off' ?></span></td>
           <td><span class="tag <?= e($cClass) ?>"><?= e($cLabel) ?></span></td>
-          <td class="muted small"><?php if (!$au['findings']): ?><?= e('none') ?><?php else: ?>
+          <td class="muted small review-col-flags"><?php if (!$au['findings']): ?><?= e('none') ?><?php else: ?>
             <?php foreach ($au['findings'] as $f): ?><div><span class="tag tag-st-acked"><?= e('Review') ?></span> <?= e($f) ?></div><?php endforeach; ?>
           <?php endif; ?></td>
         </tr>
       <?php endforeach; ?>
       </tbody>
     </table>
+    </div>
     <p class="muted small"><?= e('A flagged condition (global scope, any alert name, any severity, zero cooldown, no daily cap, or a missing script) is not automatically unsafe — it Requires explicit review before any activation.') ?></p>
   <?php endif; ?>
 </section>

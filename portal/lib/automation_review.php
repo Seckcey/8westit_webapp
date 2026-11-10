@@ -255,7 +255,7 @@ function automation_review_snapshot(array $config, array $scripts, array $schedu
         'phase'            => '4A',
         'status'           => 'Review required',
         'production_ready' => false,   // ALWAYS false — a switch state never means Phase 4A-approved.
-        'summary'          => 'Read-only inventory of the current automation configuration. It changes nothing and runs nothing. A master switch that is on is an operational state, not a Phase 4A production approval — activation remains a separate Mary + Frankie release decision.',
+        'summary'          => 'Read-only inventory of the current automation configuration. It changes nothing and runs nothing. A master switch that is on is an operational state, not a Phase 4A production approval — activation remains a separate release decision by the product owners.',
         'gates'            => [
             'event'     => $gate('automation.enabled', $eventOn),
             'scheduled' => $gate('automation.scheduled_enabled', $schedOn),
