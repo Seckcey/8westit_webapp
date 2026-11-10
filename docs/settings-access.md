@@ -120,7 +120,7 @@ The account menu groups Personal, Workspaces and eligible Platform controls, wit
 an exact current-page marker only on the matching destination. Scope hints use
 existing context, not a new company or membership lookup.
 
-At narrow widths the workspace title sits above Add computer and the suite menu.
+The top bar holds search (one icon button at narrow widths), Add computer and the suite menu.
 Settings controls have 44px targets, visible keyboard focus and selected-state
 radio cards. Cancel changes resets a form to its rendered values without saving
 or showing a new confirmation. Recipient failures offer Reload current settings;

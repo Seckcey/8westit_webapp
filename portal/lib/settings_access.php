@@ -15,15 +15,6 @@ function mp_settings_platform(array $user): bool
         && (int)($user['tenant_id'] ?? 0) === MP_SINGLE_TENANT_ID;
 }
 
-function mp_settings_workspace_label(string $page, array $user): string
-{
-    if ($page === 'account.php') return 'My Milepost preferences';
-    if (mp_settings_platform($user) && in_array($page, ['tenants.php','email_test.php'], true)) return 'Platform Operations';
-    if (($user['role'] ?? '') === 'admin' && in_array($page,
-        ['msp_settings.php','users.php','branding.php','policies.php','audit_trail.php','westy_settings.php','customer_monitoring.php'], true)) return 'MSP Admin';
-    return 'Technician Workspace';
-}
-
 /** Display only: retain the stored role and all authorization checks. */
 function mp_settings_role_label(string $role): string
 {

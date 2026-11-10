@@ -111,7 +111,6 @@ h1,h2,h3,h4{font-family:var(--font-display)}
 .topnav a:hover{color:#fff;text-decoration:none}
 .nav-ico{width:18px;height:18px;flex:0 0 auto;opacity:.9}
 .nav-txt{min-width:0}
-.nav-sec{display:block;font-size:12px;font-weight:600;color:var(--rail-muted);padding:14px 10px 6px;user-select:none}
 /* The 8 West IT 365 app drawer and the account menu are the vendored shared package (assets/w365). */
 
 .row-actions{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
@@ -692,22 +691,42 @@ html[data-theme="dark"] #ai-picker select{background-image:url("data:image/svg+x
 div.mp-sticky-actions{padding:12px 0;border-top:1px solid var(--line)}
 .card.mp-sticky-actions{margin-bottom:0}
 
-/* ── Phase 5.4: command palette (Ctrl/Cmd-K) ─────────────────────────────────────────────── */
+/* ── Phase 5.4: search palette (the top-bar field or Ctrl/Cmd-K) ─────────────────────────── */
 .mp-palette{display:none;position:fixed;inset:0;background:rgba(7,22,42,.5);z-index:200;
   padding:12vh 16px 0;justify-content:center;align-items:flex-start}
 .mp-palette.open{display:flex}
 .mp-palette-box{background:var(--surface);border:1px solid var(--line);border-radius:var(--r-hero);
-  width:100%;max-width:560px;box-shadow:var(--shadow-pop);overflow:hidden}
-.mp-palette-box input{width:100%;border:0;border-bottom:1px solid var(--line);background:transparent;
-  color:var(--ink);font-size:15px;padding:16px 18px;outline:none;min-height:52px}
-.mp-palette-list{list-style:none;margin:0;padding:6px;max-height:46vh;overflow-y:auto}
-.mp-palette-list li{display:flex;align-items:center;gap:10px;min-height:40px;padding:8px 12px;border-radius:var(--r-md);
+  width:100%;max-width:600px;box-shadow:var(--shadow-pop);overflow:hidden}
+/* the field: the dialog's one control, so its focus sign is the row's underline in the focus colour */
+.mp-palette-field{display:flex;align-items:center;gap:10px;padding:0 18px;border-bottom:2px solid var(--line)}
+.mp-palette-field:focus-within{border-bottom-color:var(--mp-focus)}
+.mp-palette-field svg{width:18px;height:18px;flex:none;fill:none;stroke:var(--ink-3);stroke-width:1.8;stroke-linecap:round}
+#mp-palette-input{flex:1 1 auto;min-width:0;width:auto;min-height:54px;margin:0;padding:0;border:0;border-radius:0;
+  background:transparent;color:var(--ink);font:400 16px/1.4 var(--font-ui);outline:0;box-shadow:none}
+#mp-palette-input:focus,#mp-palette-input:focus-visible{outline:0;border:0;box-shadow:none}
+#mp-palette-input::placeholder{color:var(--ink-3);opacity:1}
+.mp-palette-list{list-style:none;margin:0;padding:6px;max-height:min(52vh,460px);overflow-y:auto}
+.mp-palette-list:empty{display:none}
+.mp-pal-group{padding:10px 12px 4px;font:600 12px/1.3 var(--font-ui);color:var(--ink-3)}
+.mp-pal-row{display:flex;align-items:center;gap:10px;min-height:44px;padding:6px 12px;border-radius:var(--r-md);
   cursor:pointer;color:var(--ink)}
-.mp-palette-list li.active{background:var(--mp-accent-soft);color:var(--ink)}
-.mp-pal-kind{display:inline-flex;align-items:center;height:22px;padding:0 8px;border-radius:var(--r-tag);font-size:12px;font-weight:600;
-  background:var(--mp-neutral-bg);color:var(--mp-neutral-ink);min-width:52px;justify-content:center}
-.mp-pal-sub{margin-left:auto;color:var(--ink-3);font-size:12.5px}
-.mp-palette-list li.active .mp-pal-sub{color:var(--slate)}
+.mp-pal-row:hover{background:var(--surface-2)}
+.mp-pal-row.active{background:var(--mp-accent-soft)}
+.mp-pal-main{display:flex;flex-direction:column;flex:1 1 auto;min-width:0}
+.mp-pal-label{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mp-pal-meta{font-size:12.5px;color:var(--ink-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mp-pal-sub{flex:none;margin-left:auto;color:var(--ink-3);font-size:12.5px;white-space:nowrap}
+.mp-pal-row.active .mp-pal-meta,.mp-pal-row.active .mp-pal-sub{color:var(--slate)}
+.mp-pal-dot{flex:none;width:8px;height:8px;border-radius:50%;background:var(--line-strong)}
+.mp-pal-dot.is-on{background:var(--green)}
+.mp-palette-foot{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:40px;padding:8px 16px;
+  border-top:1px solid var(--line);background:var(--surface-2);color:var(--ink-3);font-size:12.5px}
+.mp-palette-note{min-width:0}
+.mp-palette-keys{display:flex;align-items:center;gap:6px;flex:none;white-space:nowrap}
+.mp-palette-keys span+kbd{margin-left:8px}
+.mp-palette-note:empty{display:none}
+/* phone: no key hints; the foot is only as tall as the note it carries */
+@media(max-width:780px){.mp-palette{padding-top:16px}.mp-palette-keys{display:none}.mp-palette-foot{min-height:0;padding:0}.mp-palette-note{padding:8px 16px}}
 
 /* ── Network discovery (LAN) ─────────────────────────────────────────────── */
 .lan-net{margin-top:18px}

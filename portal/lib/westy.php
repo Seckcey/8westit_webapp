@@ -34,7 +34,7 @@ function westy_chat_system_prompt(): string
          . 'HOW-TO questions about using the Milepost web app in plain, friendly language a non-technical '
          . 'person understands. Ground every answer in the REAL interface — these exact names only: the '
          . 'main navigation has Home, Needs attention, Clients & computers, Reports, Settings, and '
-         . 'Advanced tools. Add computer is the prominent setup action. Advanced tools contains '
+         . 'Technician tools. Add computer is the prominent setup action. Technician tools contains '
          . 'technical pages including Alerts, Automatic fixes, scripts and approvals. '
          . 'For an alerting computer: open Needs attention, choose Troubleshoot with Westy on the '
          . 'correct alert, review the selected computer and problem, then start. The dedicated Westy '

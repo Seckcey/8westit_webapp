@@ -168,31 +168,61 @@ function mp_nav_icon(string $name): string
         'baseline'  => '<path d="M3 17c3-6 6-6 9 0s6 6 9 0"/><path d="M3 8h18" stroke-dasharray="2.5 2.5"/>',
         'audit'     => '<path d="M7 3.5h8.5a2 2 0 0 1 2 2V20.5H7a2 2 0 0 1-2-2v-13a2 2 0 0 1 2-2z"/><path d="M8.5 8h6M8.5 11.5h6M8.5 15h3.5"/>',
         'tenants'   => '<path d="M3.5 20.5V6a1.5 1.5 0 0 1 1.5-1.5h5A1.5 1.5 0 0 1 11.5 6v14.5"/><path d="M11.5 20.5V11a1.5 1.5 0 0 1 1.5-1.5h6A1.5 1.5 0 0 1 20.5 11v9.5"/><path d="M6 8h2.5M6 11.5h2.5M6 15h2.5M14.5 13h3.5M14.5 16.5h3.5"/>',
+        // One icon per rail item: no two destinations a person can see at once share a picture.
+        'computers' => '<rect x="4.5" y="5" width="15" height="10.5" rx="2"/><path d="M2.5 19h19"/>',
+        'alert'     => '<path d="M12 4.5 3.5 19h17z"/><path d="M12 10v4.2M12 16.7v.3"/>',
+        'script'    => '<path d="M8.5 8 4.5 12l4 4M15.5 8l4 4-4 4M13.2 6l-2.4 12"/>',
+        'brand'     => '<rect x="3.5" y="4.5" width="17" height="15" rx="3"/><circle cx="9" cy="10" r="1.8"/><path d="m5 17.5 4.5-4.5 3 3 2.5-2.5 4 4"/>',
+        'tune'      => '<path d="M4 7h9M17 7h3M4 12h3M11 12h9M4 17h11M19 17h1"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="17" r="2"/>',
+        'person'    => '<circle cx="12" cy="8.5" r="3.5"/><path d="M5 20c.8-3.8 3.5-5.5 7-5.5s6.2 1.7 7 5.5"/>',
+        'search'    => '<circle cx="11" cy="11" r="6"/><path d="m16 16 4 4"/>',
     ];
     $d = $paths[$name] ?? '';
     return '<svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' . $d . '</svg>';
 }
 
+/** The open/closed mark on a rail group. Decorative: the <summary> itself is the control. */
+function mp_nav_chevron(): string
+{
+    return '<svg class="nav-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg>';
+}
+
 /**
  * Which nav item the current request belongs to (deep pages highlight their parent section),
  * so the navigation always answers "where am I?". Returns a public/*.php basename.
+ *
+ * Every screen is either a rail item (it selects itself and is not listed here) or a child listed
+ * here under the rail item it is reached from. tests/repo/navigation_map.test.js fails when a screen
+ * has no place. This map decides only which link is highlighted; it is never an access check.
  */
 function mp_nav_active(): string
 {
     $page = basename((string)($_SERVER['SCRIPT_NAME'] ?? ''));
     $map = [
+        // one client, and one computer of a client
         'agent.php' => 'clients.php', 'native_device.php' => 'clients.php', 'remote.php' => 'clients.php',
-        'terminal.php' => 'clients.php', 'computers.php' => 'clients.php',
+        'terminal.php' => 'clients.php',
         'client.php' => 'clients.php',
-        'security.php' => 'bitdefender.php',
-        'android_devices.php' => 'mobile_devices.php',
-        'westy_diag.php' => 'westy.php', 'westy_queue.php' => 'westy.php',
+        'customer_monitoring.php' => 'clients.php', 'suite_customer_metadata.php' => 'clients.php',
+        'network_integrations.php' => 'clients.php', 'unifi_account.php' => 'clients.php',
+        'unifi_network.php' => 'clients.php',
+        'hardware_outcome.php' => 'clients.php', 'repair_reconciliation.php' => 'clients.php',
         'deploy.php' => 'clients.php', 'enroll-keys.php' => 'clients.php',
-        'client_report.php' => 'reports.php',
+        'onboarding.php' => 'index.php',
+        'security.php' => 'bitdefender.php', 'bitdefender_provision_review.php' => 'bitdefender.php',
+        'android_devices.php' => 'mobile_devices.php',
+        // the two Android result screens under api/admin/ (matched by file name, like every row here)
+        'android_enrollment.php' => 'mobile_devices.php', 'android_reconcile.php' => 'mobile_devices.php',
+        'westy_diag.php' => 'westy.php', 'westy_queue.php' => 'westy.php',
+        'client_report.php' => 'reports.php', 'compliance_pack.php' => 'reports.php',
         'automation_review.php' => 'automation.php', 'automation_closeout.php' => 'automation.php',
         'script_audit.php' => 'automation.php', 'automation_approvals.php' => 'automation.php',
-        'script_library.php' => 'automation.php',
+        'script_library.php' => 'automation.php', 'script_catalog.php' => 'automation.php',
+        'script_library_import.php' => 'automation.php', 'script_library_publish.php' => 'automation.php',
+        'script_library_publish_review.php' => 'automation.php', 'script_library_upgrade.php' => 'automation.php',
+        'script_library_upgrade_review.php' => 'automation.php', 'script_library_withdraw.php' => 'automation.php',
         'policy_preview.php' => 'policies.php',
+        'email_test.php' => 'tenants.php',
     ];
     return $map[$page] ?? $page;
 }
@@ -325,15 +355,82 @@ function mp_app_drawer(): void
     <?php
 }
 
-/** One sidebar/topbar nav link with icon, label, optional badge, and active state. */
-function mp_nav_link(string $href, string $icon, string $label, string $active, string $extraClass = '', int $badge = 0): void
+/**
+ * One sidebar/topbar nav link with icon, label, optional badge, and active state.
+ * $badgeLabel says in words what the number counts ("3 open alerts"): it becomes the pill's tooltip
+ * and what a screen reader hears, so the count is never a bare number beside a link name.
+ */
+function mp_nav_link(string $href, string $icon, string $label, string $active, string $extraClass = '', int $badge = 0, string $badgeLabel = ''): void
 {
     $cls = trim(($extraClass !== '' ? $extraClass . ' ' : '') . ($active === $href ? 'active' : ''));
     echo '<a href="' . e($href) . '"' . ($cls !== '' ? ' class="' . e($cls) . '"' : '')
         . ($active === $href ? ' aria-current="page"' : '') . '>'
         . mp_nav_icon($icon) . '<span class="nav-txt">' . $label . '</span>';
-    if ($badge > 0) echo '<span class="nav-badge">' . $badge . '</span>';
+    if ($badge > 0) {
+        $shown = $badge > 99 ? '99+' : (string)$badge;
+        echo $badgeLabel === ''
+            ? '<span class="nav-badge">' . $shown . '</span>'
+            : '<span class="nav-badge" title="' . e($badgeLabel) . '"><span aria-hidden="true">' . $shown
+                . '</span><span class="mp-visually-hidden">, ' . e($badgeLabel) . '</span></span>';
+    }
     echo '</a>';
+}
+
+/**
+ * The rail's destinations as data, for the search palette (palette_data.php): the same pages, in the
+ * same order, under the same conditions and with exactly the same names as the links layout_header()
+ * prints. `group` is the rail group a page sits in; `keys` are extra words a person may type for it
+ * (older names and the job it does) and are never shown. tests/repo/navigation_map.test.js and
+ * portal/tests/navigation_shell_test.php fail when this list and the rail drift apart.
+ *
+ * A row decides only whether a link is offered. Every page keeps its own sign-in and role check.
+ */
+function mp_nav_pages(array $u): array
+{
+    $staff = in_array((string)($u['role'] ?? ''), ['admin', 'tech'], true);
+    $pages = [
+        ['label' => 'Home', 'href' => 'index.php', 'keys' => 'dashboard start'],
+        ['label' => 'Needs attention', 'href' => 'work_queue.php', 'keys' => 'work queue problems to do'],
+        ['label' => 'Clients & computers', 'href' => 'clients.php', 'keys' => 'customers businesses companies'],
+    ];
+    if ($staff) {
+        $pages[] = ['label' => 'Phones & tablets', 'href' => 'mobile_devices.php', 'keys' => 'mobile iphone ipad android intune'];
+    }
+    $pages[] = ['label' => 'Reports', 'href' => 'reports.php', 'keys' => 'report summary'];
+    if ($staff) {
+        $pages[] = ['label' => 'Bitdefender', 'href' => 'bitdefender.php', 'keys' => 'protection antivirus security'];
+        $pages[] = ['label' => 'Westy', 'href' => 'westy.php', 'keys' => 'assistant help troubleshoot'];
+    }
+    foreach ([
+        ['All computers', 'computers.php', 'devices list every computer'],
+        ['Alerts', 'alerts.php', 'alert rules maintenance windows'],
+        ['Updates', 'patches.php', 'patches patching windows update'],
+        ['Software', 'software.php', 'apps applications programs installed'],
+        ['Network', 'network.php', 'lan discovery switches printers'],
+        ['Automatic Fixes', 'automation.php', 'scripts automation scheduled tasks repair'],
+        ['Script assistant', 'automation_assistant.php', 'automation assistant write a script'],
+        ['Health board', 'noc.php', 'noc status board wallboard'],
+        ['Baselines', 'baselines.php', 'unusual behaviour behavior'],
+    ] as [$label, $href, $keys]) {
+        $pages[] = ['label' => $label, 'href' => $href, 'group' => 'Technician tools', 'keys' => $keys];
+    }
+    if (($u['role'] ?? '') === 'admin') {
+        foreach ([
+            ['Overview', 'msp_settings.php', 'msp admin settings alert email recipients'],
+            ['Team', 'users.php', 'users techs technicians staff people invite a teammate'],
+            ['Company branding', 'branding.php', 'logo brand'],
+            ['Policies', 'policies.php', 'policy groups assignments'],
+            ['Westy settings', 'westy_settings.php', 'westy capabilities assistant'],
+            ['Audit trail', 'audit_trail.php', 'audit log history who did what'],
+        ] as [$label, $href, $keys]) {
+            $pages[] = ['label' => $label, 'href' => $href, 'group' => 'MSP Admin', 'keys' => $keys];
+        }
+        if (mp_settings_platform($u)) {
+            $pages[] = ['label' => 'Platform operations', 'href' => 'tenants.php', 'keys' => 'msp tenancy'];
+        }
+    }
+    $pages[] = ['label' => 'My Milepost preferences', 'href' => 'account.php', 'keys' => 'settings account password profile'];
+    return $pages;
 }
 
 function layout_header(
@@ -424,9 +521,13 @@ function layout_header(
   </button>
   <nav class="topnav" id="topnav" aria-label="Main navigation">
     <?php $mpActive = mp_nav_active(); ?>
+    <?php /* The one count in the rail: open alerts, shown where people look first (Needs attention)
+             and again, quietly, on Alerts. Read once per page; pages that opt out show no pill. */ ?>
+    <?php $openAlerts = ($u && $showGlobalAlertCount) ? alerts_open_count() : 0; ?>
+    <?php $openAlertsLabel = $openAlerts === 1 ? '1 open alert' : $openAlerts . ' open alerts'; ?>
     <?php mp_nav_link('index.php', 'home', 'Home', $mpActive); ?>
-    <?php mp_nav_link('work_queue.php', 'alerts', 'Needs attention', $mpActive); ?>
-    <?php mp_nav_link('clients.php', 'deploy', 'Clients &amp; computers', $mpActive); ?>
+    <?php mp_nav_link('work_queue.php', 'alerts', 'Needs attention', $mpActive, '', $openAlerts, $openAlertsLabel); ?>
+    <?php mp_nav_link('clients.php', 'clients', 'Clients &amp; computers', $mpActive); ?>
     <?php if ($u && in_array((string)($u['role'] ?? ''), ['admin', 'tech'], true)): ?>
       <?php mp_nav_link('mobile_devices.php', 'mobile', 'Phones &amp; tablets', $mpActive); ?>
     <?php endif; ?>
@@ -435,48 +536,58 @@ function layout_header(
       <?php mp_nav_link('bitdefender.php', 'security', 'Bitdefender', $mpActive); ?>
       <?php mp_nav_link('westy.php', 'assistant', 'Westy', $mpActive); ?>
     <?php endif; ?>
-    <?php $mpAdvancedPages = ['noc.php', 'baselines.php', 'alerts.php', 'patches.php', 'software.php', 'network.php', 'automation.php', 'automation_assistant.php']; ?>
-    <details class="nav-advanced"<?= in_array($mpActive, $mpAdvancedPages, true) ? ' open' : '' ?>>
-    <summary><?= mp_nav_icon('fixes') ?><span>Technician Workspace</span><span class="nav-chevron" aria-hidden="true">⌄</span></summary>
+    <?php /* A group is closed until a person opens it; it then stays open for them (remembered in
+             this browser by the script below) and is always open while the current page is inside it. */ ?>
+    <?php $mpToolPages = ['computers.php', 'alerts.php', 'patches.php', 'software.php', 'network.php', 'automation.php', 'automation_assistant.php', 'noc.php', 'baselines.php']; ?>
+    <details class="nav-advanced" data-nav-group="tools"<?= in_array($mpActive, $mpToolPages, true) ? ' open data-nav-current' : '' ?>>
+    <summary><span class="nav-group-label">Technician tools</span><?= mp_nav_chevron() ?></summary>
     <div class="nav-advanced-links">
-    <span class="nav-sec">Monitor &amp; manage</span>
-    <?php mp_nav_link('computers.php', 'deploy', 'All computers', $mpActive); ?>
-    <?php mp_nav_link('noc.php', 'noc', 'NOC', $mpActive); ?>
-    <?php mp_nav_link('baselines.php', 'baseline', 'Baselines', $mpActive); ?>
-    <?php $openAlerts = ($u && $showGlobalAlertCount) ? alerts_open_count() : 0; ?>
-    <?php mp_nav_link('alerts.php', 'alerts', 'Alerts', $mpActive, 'nav-alerts', $openAlerts); ?>
+    <?php mp_nav_link('computers.php', 'computers', 'All computers', $mpActive); ?>
+    <?php mp_nav_link('alerts.php', 'alert', 'Alerts', $mpActive, 'nav-alerts', $openAlerts, $openAlertsLabel); ?>
     <?php mp_nav_link('patches.php', 'updates', 'Updates', $mpActive); ?>
     <?php mp_nav_link('software.php', 'software', 'Software', $mpActive); ?>
     <?php mp_nav_link('network.php', 'network', 'Network', $mpActive); ?>
-    <span class="nav-sec">Tools</span>
     <?php mp_nav_link('automation.php', 'fixes', 'Automatic&nbsp;Fixes', $mpActive); ?>
-    <?php mp_nav_link('automation_assistant.php', 'assistant', 'Script assistant', $mpActive); ?>
+    <?php mp_nav_link('automation_assistant.php', 'script', 'Script assistant', $mpActive); ?>
+    <?php mp_nav_link('noc.php', 'noc', 'Health board', $mpActive); ?>
+    <?php mp_nav_link('baselines.php', 'baseline', 'Baselines', $mpActive); ?>
     </div>
     </details>
     <?php if ($u && ($u['role'] ?? '') === 'admin'): ?>
-    <details class="nav-advanced"<?= in_array($mpActive, ['msp_settings.php','users.php','branding.php','policies.php','audit_trail.php','westy_settings.php'], true) ? ' open' : '' ?>>
-    <summary><?= mp_nav_icon('settings') ?><span>MSP Admin</span><span class="nav-chevron" aria-hidden="true">⌄</span></summary>
+    <?php $mpAdminPages = ['msp_settings.php', 'users.php', 'branding.php', 'policies.php', 'westy_settings.php', 'audit_trail.php']; ?>
+    <details class="nav-advanced" data-nav-group="admin"<?= in_array($mpActive, $mpAdminPages, true) ? ' open data-nav-current' : '' ?>>
+    <summary><span class="nav-group-label">MSP Admin</span><?= mp_nav_chevron() ?></summary>
     <div class="nav-advanced-links">
-      <?php mp_nav_link('msp_settings.php', 'settings', 'Overview &amp; recipients', $mpActive); ?>
-      <?php mp_nav_link('users.php', 'users', 'Users', $mpActive); ?>
-      <?php mp_nav_link('branding.php', 'settings', 'Company branding', $mpActive); ?>
+      <?php mp_nav_link('msp_settings.php', 'settings', 'Overview', $mpActive); ?>
+      <?php mp_nav_link('users.php', 'users', 'Team', $mpActive); ?>
+      <?php mp_nav_link('branding.php', 'brand', 'Company branding', $mpActive); ?>
       <?php mp_nav_link('policies.php', 'policies', 'Policies', $mpActive); ?>
-      <?php mp_nav_link('westy_settings.php', 'assistant', 'Westy capabilities', $mpActive); ?>
-      <?php mp_nav_link('audit_trail.php', 'audit', 'Audit&nbsp;Trail', $mpActive); ?>
+      <?php mp_nav_link('westy_settings.php', 'tune', 'Westy settings', $mpActive); ?>
+      <?php mp_nav_link('audit_trail.php', 'audit', 'Audit trail', $mpActive); ?>
     </div>
     </details>
       <?php if (mp_settings_platform($u)): ?>
-      <?php mp_nav_link('tenants.php', 'tenants', 'Platform Operations', $mpActive); ?>
+      <?php mp_nav_link('tenants.php', 'tenants', 'Platform operations', $mpActive); ?>
       <?php endif; ?>
     <?php endif; ?>
-    <?php mp_nav_link('account.php', 'settings', 'My Milepost preferences', $mpActive, 'nav-settings'); ?>
+    <?php mp_nav_link('account.php', 'person', 'My Milepost preferences', $mpActive, 'nav-settings'); ?>
   </nav>
+  <script>(function(){try{var g=document.querySelectorAll('#topnav details[data-nav-group]');for(var i=0;i<g.length;i++){if(localStorage.getItem('mp-nav-'+g[i].getAttribute('data-nav-group'))==='open')g[i].open=true;}}catch(e){}})();</script>
 </header>
 <div class="workspace-bar">
-  <a class="workspace-name" href="index.php">Milepost · <?= e(mp_settings_workspace_label(basename($_SERVER['SCRIPT_NAME'] ?? ''), $u ?? [])) ?></a>
+  <?php /* Search sits where people look for it, on every screen. It is a button that opens the Ctrl/Cmd-K
+           palette (app.js), which reads palette_data.php. A secret-bearing response may not connect
+           anywhere (connect-src 'none'), so it has no search to offer and shows none. */ ?>
+  <?php if ($u && (!$sensitiveResponse || $allowSensitiveLocalPolling)): ?>
+    <button type="button" class="mp-search" data-mp-palette-open aria-haspopup="dialog" aria-keyshortcuts="Control+K Meta+K">
+      <?= mp_nav_icon('search') ?><span class="mp-search-text">Find a computer, person or client</span><kbd data-mp-palette-key>Ctrl K</kbd>
+    </button>
+  <?php else: ?>
+    <span class="mp-search-gap"></span>
+  <?php endif; ?>
   <div class="workspace-actions">
     <?php if ($u && in_array((string)($u['role'] ?? ''), ['admin', 'tech'], true)): ?>
-      <a class="btn-primary workspace-add" href="deploy.php"><span aria-hidden="true">＋</span> Add computer</a>
+      <a class="btn-ghost workspace-add" href="deploy.php"><span aria-hidden="true">＋</span> Add computer</a>
     <?php endif; ?>
     <?php /* The shared suite cluster (w365): the app drawer, then the account menu, at the right end of
              the page header — the same place in every 8 West IT 365 app. */ ?>
