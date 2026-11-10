@@ -153,9 +153,9 @@ try {
    const context=await browser.newContext({viewport:{width,height:1000}});const page=await context.newPage();
    page.on('pageerror',e=>errors.push(e.message));page.on('console',m=>{if(m.type()==='error')errors.push(m.text());});
    await page.goto(base+'/work_queue.php');
-   check(await page.title()==='Technician Workspace · Needs attention','correct rendered attention route '+width);
+   check(await page.title()==='Needs attention','correct rendered attention route '+width);
    await page.getByLabel('Select alert 101',{exact:true}).check();await page.getByLabel('Select alert 100',{exact:true}).check();
-   check((await page.locator('#westy-selection-list li').allTextContents()).join('|').includes('Example Accounting · Front desk (device #11)'), 'selection identifies duplicate computer names by client and device '+width);
+   check((await page.locator('#westy-selection-list li').allTextContents()).join('|').includes('Example Accounting · Front desk (computer #11)'), 'selection identifies duplicate computer names by client and device '+width);
    check((await page.locator('#westy-selection-list li').first().textContent()).includes('Example Accounting'),'selection follows click order '+width);
    await page.reload();check(await page.getByLabel('Select alert 101',{exact:true}).isChecked(),'selection survives reload '+width);
    await page.locator('#wq-search').fill('Dental');await page.getByRole('button',{name:'Clear selection',exact:true}).click();await page.getByRole('button',{name:'Select visible alerts',exact:true}).click();
@@ -166,7 +166,7 @@ try {
    await page.getByRole('button',{name:'Start Westy',exact:true}).click();await page.waitForURL('**/westy_queue.php?id=*');
    await page.locator('#westy-approval-script').waitFor();
    check(starts.length===1&&starts[0].get('alert_ids')==='[100]'&&!!starts[0].get('request_key'),'one Start carries exact selection and retry key '+width);
-   check((await page.locator('#westy-approval-target').textContent()).includes('Example Dental · Front desk (device #10)'),'approval binds client and stable device '+width);
+   check((await page.locator('#westy-approval-target').textContent()).includes('Example Dental · Front desk (computer #10)'),'approval binds client and stable device '+width);
    check(await page.locator('#westy-approval-script img').count()===0&&(await page.locator('#westy-approval-script').textContent()).includes('<img'),'script renders only as text '+width);
    check((await page.locator('#westy-approval-impact').textContent()).includes('needs human approval'),'approval reason and unresolved impact are honest '+width);
    check(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'approval fits viewport '+width);

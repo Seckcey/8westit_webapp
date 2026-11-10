@@ -17,7 +17,7 @@
     b.dataset.command = action; b.dataset.item = id; return b;
   }
   function targetName(item) {
-    return (item.client_name || 'Client #' + item.client_id) + ' · ' + item.device_name + ' (device #' + item.agent_id + ')';
+    return (item.client_name || 'Client #' + item.client_id) + ' · ' + item.device_name + ' (computer #' + item.agent_id + ')';
   }
   function render(data) {
     var focused = document.activeElement && document.activeElement.closest('button[data-command]');

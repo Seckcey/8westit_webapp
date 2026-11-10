@@ -77,11 +77,11 @@ layout_header('Westy',$user);
 <?php mp_westy_opportunities_render($recommendations,$recommendationsUnavailable); ?>
 <section class="card" id="westy-computers" aria-labelledby="westy-computers-title">
   <h3 id="westy-computers-title">Computers</h3>
-  <form method="get" action="westy.php" class="filters">
-    <label for="westy-search">Find a computer or client</label>
-    <input id="westy-search" name="q" value="<?= e($search) ?>" maxlength="128" type="search">
+  <form method="get" action="westy.php" class="inline-form">
+    <label for="westy-search">Find a computer or client
+      <input id="westy-search" name="q" value="<?= e($search) ?>" maxlength="128" type="search"></label>
     <?php if ($agentId): ?><input type="hidden" name="agent_id" value="<?= $agentId ?>"><?php endif; ?>
-    <button type="submit" class="btn-sm">Search</button>
+    <button type="submit" class="btn-ghost">Search</button>
   </form>
   <?php if (!$devices): ?><p class="muted">No permitted computers match this search.</p><?php endif; ?>
   <ul><?php foreach ($devices as $device): ?><li>

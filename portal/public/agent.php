@@ -152,7 +152,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             $cid = $curCid;
         }
         if ($cid === null) {
-            $_SESSION['mp_flash'] = ['err', 'Every device must belong to a client.'];
+            $_SESSION['mp_flash'] = ['err', 'Every computer must belong to a client.'];
             header('Location: agent.php?id=' . $id); exit;
         }
         // T-SR remediation round 2 (2026-08-10): the DEVICE is ownership-checked upstream, but the
@@ -1119,7 +1119,7 @@ $render_system = function () use ($au, $online, $agent, $id, $curVer, $auEnabled
         <?php else: ?><input type="hidden" name="client_id" value="<?= (int)$agent['client_id'] ?>"><p class="muted small">Client: <?= e($agent['client_name'] ?? '—') ?>. An MSP administrator can reassign this computer.</p><?php endif; ?>
         <button class="btn-sm btn-primary">Save</button>
       </form>
-      <p><a class="btn-sm" href="hardware_outcome.php?id=<?= (int)$agent['id'] ?>">Device email and hardware outcome</a></p>
+      <p><a class="btn-sm" href="hardware_outcome.php?id=<?= (int)$agent['id'] ?>">Computer email and hardware outcome</a></p>
     </details>
   </section>
 <?php

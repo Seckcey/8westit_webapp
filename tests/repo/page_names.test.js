@@ -1,0 +1,125 @@
+'use strict';
+/**
+ * Page names guard: one name per page, the same wherever a person meets it.
+ *
+ *   - A page a rail item opens carries that item's name: its browser-tab title (the first argument of
+ *     layout_header(); render.php adds " · Milepost") and its heading.
+ *   - Search (the palette's page list) and the account menu use the same name.
+ *   - No tab title carries an old product phrase in front of the page name.
+ *   - A computer is called a computer in the sentences this guard lists; phones and tablets keep
+ *     their own words.
+ *   - Home's attention tile uses the words of the Needs attention headline.
+ *
+ * Source-only. portal/tests/navigation_shell_test.php and palette_data_test.php render the rail and
+ * the search list and check the same names there.
+ */
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const path = require('node:path');
+const { REPO_ROOT } = require('./_helpers');
+
+const read = (rel) => fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8').replace(/\r\n/g, '\n');
+const plain = (html) => html.replace(/&amp;/g, '&').replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
+
+const RENDER = read('portal/lib/render.php');
+
+/** Every rail item: [page file, the name the rail shows]. */
+const RAIL = [...RENDER.matchAll(/mp_nav_link\('([^']+)',\s*'[^']*',\s*'([^']+)'/g)].map((m) => [m[1], plain(m[2])]);
+
+/** Pages whose heading is drawn by a shared view, not in the page file: [page, file with the heading]. */
+const HEADING_ELSEWHERE = {
+  'mobile_devices.php': 'portal/lib/mobile_devices.php',
+  'bitdefender.php': 'portal/lib/bitdefender_workspace_view.php',
+};
+/** Home greets the person by name instead of repeating "Home"; its tab title still says Home. */
+const GREETING = new Set(['index.php']);
+
+test('the rail was read', () => {
+  assert.ok(RAIL.length >= 20, `found ${RAIL.length} rail items`);
+  assert.ok(RAIL.some(([file, name]) => file === 'msp_settings.php' && name === 'MSP settings'));
+});
+
+test('a page a rail item opens has that item\'s name as its tab title', () => {
+  for (const [file, name] of RAIL) {
+    const page = read(`portal/public/${file}`);
+    const title = page.match(/layout_header\(\s*'((?:[^'\\]|\\.)*)'/);
+    assert.ok(title, `${file} passes a literal title to layout_header()`);
+    assert.strictEqual(plain(title[1]), name, `${file}: the tab title is the rail item's name`);
+  }
+});
+
+test('a page a rail item opens has that item\'s name as its heading', () => {
+  for (const [file, name] of RAIL) {
+    if (GREETING.has(file)) continue;
+    const source = read(HEADING_ELSEWHERE[file] || `portal/public/${file}`);
+    const headings = [...source.matchAll(/<h([12])[^>]*>([\s\S]*?)<\/h\1>/g)].map((m) => plain(m[2]));
+    assert.ok(headings.includes(name), `${file}: one of its headings is "${name}" (found: ${headings.slice(0, 3).join(' | ')})`);
+  }
+});
+
+test('search and the account menu use the page names', () => {
+  // the palette's page list is built from [name, file, keywords] rows in render.php
+  assert.match(RENDER, /\['MSP settings', 'msp_settings\.php', '[^']*overview[^']*'\]/, 'searching "overview" still finds it');
+  assert.match(RENDER, /href="work_queue\.php"[\s\S]{0,120}?>Needs attention<span class="w365-menu-hint">/);
+  assert.match(RENDER, /href="msp_settings\.php"[\s\S]{0,120}?>MSP settings<span class="w365-menu-hint">/);
+  assert.match(RENDER, /href="tenants\.php"[\s\S]{0,120}?>Platform operations<span class="w365-menu-hint">/);
+});
+
+test('no tab title carries an old product phrase', () => {
+  const dir = path.join(REPO_ROOT, 'portal', 'public');
+  for (const file of fs.readdirSync(dir).filter((f) => f.endsWith('.php'))) {
+    const page = read(`portal/public/${file}`);
+    for (const m of page.matchAll(/layout_header\(\s*'((?:[^'\\]|\\.)*)'/g)) {
+      assert.doesNotMatch(m[1], /Technician Workspace|Platform Operations ·|MSP Admin ·/, `${file}: "${m[1]}"`);
+    }
+  }
+  assert.doesNotMatch(RENDER, />Technician Workspace</, 'the account menu names the page, not the old workspace');
+});
+
+test('a link that opens a page says that page\'s name', () => {
+  assert.match(read('portal/public/tenants.php'), /href="msp_settings\.php">Edit in MSP settings<\/a>/);
+  assert.match(read('portal/public/msp_settings.php'), /href="tenants\.php">Platform operations<\/a>/);
+  const keys = read('portal/public/enroll-keys.php');
+  assert.match(keys, /layout_header\('Enrollment keys', \$user\);/);
+  assert.match(keys, /<h2>Enrollment keys<\/h2>/);
+});
+
+test('a computer is called a computer', () => {
+  const gone = {
+    'portal/public/agent.php': [/Every device must belong/, />Device email and hardware outcome</],
+    'portal/public/hardware_outcome.php': [/[Dd]evice email/, /earlier device assignment/],
+    'portal/public/users.php': [/Can view devices/, /connect to devices/],
+    'portal/public/customer_monitoring.php': [/<h2>Device coverage<\/h2>/, /device reports/],
+    'portal/public/westy_settings.php': [/read device facts/],
+    'portal/public/work_queue.php': [/\(device #/],
+    'portal/public/assets/js/westy_queue.js': [/\(device #/],
+    'portal/public/audit_trail.php': [/Device id/],
+  };
+  for (const [file, patterns] of Object.entries(gone)) {
+    const source = read(file);
+    for (const pattern of patterns) assert.doesNotMatch(source, pattern, `${file} still says ${pattern}`);
+  }
+  assert.match(read('portal/public/agent.php'), /'Every computer must belong to a client\.'/);
+  // a role's line says everything the role can see, not only computers
+  assert.ok(read('portal/public/users.php').includes("'Can view clients, computers, phones, tablets and network devices, and run approved actions'"));
+  assert.match(read('portal/public/customer_monitoring.php'), /<h2>Computer coverage<\/h2>/);
+  assert.match(read('portal/public/work_queue.php'), /' \(computer #'\.\$aid\.'\) · '/);
+  // phones and tablets keep their own words
+  assert.match(read('portal/lib/mobile_devices.php'), /<h2>Phones &amp; tablets<\/h2>/);
+});
+
+test('Home\'s attention tile uses the words of the Needs attention headline', () => {
+  const home = read('portal/public/index.php');
+  const page = read('portal/public/work_queue.php');
+  // the headline's phrases, and the same phrases on the tile
+  for (const phrase of ['thing on a computer needs', 'things on computers need', 'thing needs', 'things need']) {
+    assert.ok(page.includes(`'${phrase}'`), `Needs attention says "${phrase}"`);
+    assert.ok(home.includes(`'${phrase}'`), `Home says "${phrase}"`);
+  }
+  assert.match(page, /' network ' \. \(\$networkAlerts === 1 \? 'alert is' : 'alerts are'\) \. ' open<\/a>\.'/);
+  assert.match(home, /network <\?= \$homeNetwork === 1 \? 'alert is' : 'alerts are' \?> open<\/small>/);
+  // the big number is the computers' share; network alerts are named beside it, never folded in
+  assert.match(home, /\$homeThings = max\(0, \(int\)\$home\['attention_count'\] - \$homeNetwork\);/);
+  assert.doesNotMatch(home, /items need|item needs/);
+});
