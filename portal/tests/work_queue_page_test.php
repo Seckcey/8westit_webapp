@@ -1,0 +1,267 @@
+<?php
+/**
+ * Needs attention (work_queue.php) puts the work first.
+ *
+ * Runs the real page in a child process behind a synthetic signed-in session. The real work-queue
+ * model, plain-language helper and ignore rules are used (lib/work_queue.php, operator_language.php,
+ * activity_events.php, alert_ignore.php); layout, tenancy, presence, update and Westy readers are
+ * stubbed; SQLite in memory. The page's ignore and restore forms post to attention_action.php, which
+ * this test does not touch: it checks that the forms are still there, unchanged.
+ */
+declare(strict_types=1);
+if (PHP_SAPI !== 'cli') exit(2);
+$count = 0;
+function queue_check(bool $ok, string $why): void { global $count; if (!$ok) throw new RuntimeException($why); ++$count; }
+
+$root = sys_get_temp_dir() . '/mp-work-queue-page-' . bin2hex(random_bytes(8));
+mkdir($root . '/public', 0700, true); mkdir($root . '/lib', 0700);
+copy(__DIR__ . '/../public/work_queue.php', $root . '/public/work_queue.php');
+foreach (['work_queue', 'operator_language', 'activity_events', 'alert_ignore'] as $lib) copy(__DIR__ . "/../lib/$lib.php", $root . "/lib/$lib.php");
+$written = ['public/work_queue.php', 'lib/work_queue.php', 'lib/operator_language.php', 'lib/activity_events.php', 'lib/alert_ignore.php',
+    'lib/render.php', 'lib/tenancy.php', 'lib/realtime.php', 'lib/patch.php', 'lib/westy_workflow.php', 'lib/westy_alert_queue.php', 'lib/ai.php', 'run.php'];
+register_shutdown_function(static function () use ($root, $written): void {
+    foreach ($written as $file) @unlink($root . '/' . $file);
+    @rmdir($root . '/public'); @rmdir($root . '/lib'); @rmdir($root);
+});
+file_put_contents($root . '/lib/render.php', <<<'PHP'
+<?php
+const MP_ASSET_VER = 'synthetic';
+function enforce_https(): void {}
+function require_login(): array { return $GLOBALS['test_user']; }
+function e(mixed $v): string { return htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8'); }
+function csrf_token(): string { return 'synthetic-csrf'; }
+function db(): PDO {
+    static $p;
+    if ($p) return $p;
+    $p = new PDO('sqlite::memory:', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
+    $p->exec($GLOBALS['test_sql']);
+    return $p;
+}
+function agent_is_online_with_presence(array $a, array $presence): bool { return !empty($a['test_online']); }
+/** The page's alert reader, reduced to the seeded rows of the signed-in workspace. */
+function alerts_list(string $status = 'active', int $limit = 200, bool $attentionOnly = false): array {
+    $rows = [];
+    foreach ($GLOBALS['test_alerts'] as $alert) if ((int)$alert['tenant_id'] === tenant_require()) $rows[] = $alert;
+    $rows = alert_ignore_attach(db(), tenant_require(), $rows);
+    return array_values(array_filter($rows, static fn(array $a): bool => empty($a['is_ignored'])));
+}
+function layout_header(string $title, ?array $user): void { echo '<title>' . e($title) . '</title>'; }
+function layout_footer(): void {}
+PHP);
+file_put_contents($root . '/lib/tenancy.php', <<<'PHP'
+<?php
+class TenantScopeMissing extends RuntimeException {}
+class TenantNotScoped extends LogicException {}
+function tenant_require(): int { return (int)$GLOBALS['test_user']['tenant_id']; }
+function tenant_effective(): ?int { return tenant_require(); }
+function tenant_prepare(PDO $p, string $sql, ?int $tenantId = null): PDOStatement { return $p->prepare($sql); }
+function tenant_query(PDO $p, string $sql, array $args = [], ?int $tenantId = null): PDOStatement { $s = $p->prepare($sql); $s->execute($args); return $s; }
+PHP);
+file_put_contents($root . '/lib/realtime.php', "<?php\nfunction rt_enabled(): bool { return false; }\nfunction rt_presence(array \$ids, ?int \$tenantId = null): array { return []; }\n");
+file_put_contents($root . '/lib/patch.php', "<?php\nfunction patch_enabled(): bool { return \$GLOBALS['test_patch'] !== null; }\nfunction patch_fleet(): array { return \$GLOBALS['test_patch'] ?? []; }\n");
+file_put_contents($root . '/lib/westy_workflow.php', <<<'PHP'
+<?php
+function westy_workflow_alert(PDO $p, int $alertId): ?array { return ['alert_id' => $alertId]; }
+function westy_workflow_current_readiness(PDO $p, array $context): array { return $context['alert_id'] === 101 ? ['device_offline'] : []; }
+PHP);
+file_put_contents($root . '/lib/westy_alert_queue.php', <<<'PHP'
+<?php
+class WestyQueueRefused extends RuntimeException {}
+function westy_policy_read(PDO $p): ?array {
+    if (empty($GLOBALS['test_westy'])) return null;
+    return ['capabilities' => ['diagnostics' => true, 'automatic_diagnostics' => true, 'alert_automation' => true]];
+}
+function westy_intake_state(PDO $p): array { return ['stopped' => false]; }
+function westy_queue_enabled(): bool { return !empty($GLOBALS['test_westy']); }
+function westy_queue_installed(PDO $p): bool { return !empty($GLOBALS['test_westy']); }
+function westy_queue_active(PDO $p): ?array { return ($GLOBALS['test_westy'] ?? false) === 'running' ? ['id' => 'synthetic-queue', 'status' => 'running'] : null; }
+function westy_queue_reason(string $reason): string { return $reason === 'device_offline' ? 'This computer is offline, so Westy will wait.' : $reason; }
+PHP);
+file_put_contents($root . '/lib/ai.php', "<?php\nfunction ai_tenant_readiness(int \$tenantId): array { return ['ready' => true]; }\n");
+file_put_contents($root . '/run.php', <<<'PHP'
+<?php
+$input = json_decode(stream_get_contents(STDIN), true, 16, JSON_THROW_ON_ERROR);   // stdin: a long fixture does not fit a command line
+$GLOBALS['test_user'] = $input['user'] + ['id' => 1, 'username' => 'synthetic'];
+$GLOBALS['test_sql'] = $input['sql']; $GLOBALS['test_alerts'] = $input['alerts']; $GLOBALS['test_westy'] = $input['westy'];
+$GLOBALS['test_patch'] = null;
+if (is_array($input['patch'])) { $GLOBALS['test_patch'] = []; foreach ($input['patch'] as $id => $row) $GLOBALS['test_patch'][(int)$id] = $row; }
+$_SESSION = []; $_GET = $input['get']; $_SERVER['REQUEST_METHOD'] = 'GET';
+register_shutdown_function(static function (): void { echo "\n__TEST_STATE__" . json_encode(['status' => http_response_code() ?: 200]); });
+require __DIR__ . '/public/work_queue.php';
+PHP);
+$run = static function (array $user, string $sql, array $alerts, ?array $patch = [], bool|string $westy = false, array $get = []) use ($root): array {
+    $input = json_encode(compact('user', 'sql', 'alerts', 'patch', 'westy', 'get'), JSON_THROW_ON_ERROR);
+    $pipes = [];
+    $proc = proc_open([PHP_BINARY, $root . '/run.php'], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+    if (!is_resource($proc)) throw new RuntimeException('Child process unavailable');
+    fwrite($pipes[0], $input); fclose($pipes[0]); $html = stream_get_contents($pipes[1]); fclose($pipes[1]); $err = stream_get_contents($pipes[2]); fclose($pipes[2]);
+    proc_close($proc);
+    if ($err !== '' || !str_contains($html, '__TEST_STATE__')) throw new RuntimeException('Page failed: ' . $err . $html);
+    [$html, $state] = explode('__TEST_STATE__', $html, 2);
+    return ['html' => $html] + json_decode($state, true, 16, JSON_THROW_ON_ERROR);
+};
+
+// Two workspaces; every name is made up. Timestamps are relative to now so ages stay current.
+$ago = static fn(int $secs): string => gmdate('Y-m-d H:i:s', time() - $secs);
+$schema = "
+CREATE TABLE clients (id INTEGER PRIMARY KEY, tenant_id INTEGER, name TEXT);
+CREATE TABLE agents (id INTEGER PRIMARY KEY, tenant_id INTEGER, client_id INTEGER, is_archived INTEGER DEFAULT 0, hostname TEXT,
+  display_name TEXT DEFAULT '', os_name TEXT DEFAULT 'Microsoft Windows 11 Pro', rustdesk_id TEXT DEFAULT '', last_seen_at TEXT,
+  heartbeat_secs INTEGER DEFAULT 60, test_online INTEGER DEFAULT 1);
+CREATE TABLE jobs (id INTEGER PRIMARY KEY, agent_id INTEGER, job_type TEXT, status TEXT, created_at TEXT, finished_at TEXT);
+CREATE TABLE alerts (id INTEGER PRIMARY KEY, agent_id INTEGER, rule_key TEXT, status TEXT);
+CREATE TABLE alert_ignores (id INTEGER PRIMARY KEY AUTOINCREMENT, tenant_id INTEGER, scope TEXT, agent_id INTEGER, client_id INTEGER,
+  alert_id INTEGER, rule_key TEXT, created_by INTEGER, created_at TEXT DEFAULT CURRENT_TIMESTAMP, restored_by INTEGER, restored_at TEXT);
+INSERT INTO clients VALUES (1,1,'Harbor Dental'),(3,1,'Tanner Engineering'),(2,2,'Bayside Realty');
+";
+$sql = $schema . "INSERT INTO agents (id,tenant_id,client_id,hostname,display_name,last_seen_at,test_online) VALUES
+ (10,1,1,'HD-FD-02','FRONTDESK-02','" . $ago(30) . "',1),
+ (11,1,3,'TANNER-SRV-01','','" . $ago(4 * 3600) . "',0),
+ (14,1,3,'TANNER-WS-04','','" . $ago(40) . "',1),
+ (20,2,2,'BAYSIDE-LT-01','','" . $ago(20) . "',1);
+INSERT INTO jobs VALUES (601,14,'powershell','error','" . $ago(7200) . "','" . $ago(7100) . "'),(602,14,'powershell','error','" . $ago(40 * 86400) . "','" . $ago(40 * 86400) . "'),
+ (700,20,'powershell','error','" . $ago(600) . "','" . $ago(500) . "');
+";
+$alerts = [
+    ['id' => 100, 'agent_id' => 10, 'tenant_id' => 1, 'client_id' => 1, 'rule_key' => 'disk_pct:C:', 'metric_key' => 'disk_pct', 'instance' => 'C:',
+     'severity' => 'critical', 'status' => 'open', 'message' => 'Disk C: 6% free (<10%)', 'opened_at' => $ago(3 * 3600)],
+    ['id' => 101, 'agent_id' => 14, 'tenant_id' => 1, 'client_id' => 3, 'rule_key' => 'cpu', 'metric_key' => 'cpu', 'instance' => '',
+     'severity' => 'warning', 'status' => 'acked', 'message' => 'CPU 97% for 15 min', 'opened_at' => $ago(86400)],
+    ['id' => 200, 'agent_id' => 20, 'tenant_id' => 2, 'client_id' => 2, 'rule_key' => 'mem', 'metric_key' => 'mem', 'instance' => '',
+     'severity' => 'critical', 'status' => 'open', 'message' => 'Memory 99%', 'opened_at' => $ago(60)],
+];
+$patch = [14 => ['pending_count' => 3, 'critical_count' => 0, 'reboot_pending' => 0, 'last_scan_at' => $ago(3600)]];
+$tech = ['tenant_id' => 1, 'role' => 'tech'];
+
+// ── Checks ──
+// A technician in workspace 1, Westy queue not set up: five things, most urgent first.
+$r = $run($tech, $sql, $alerts, $patch);
+$h = $r['html'];
+queue_check($r['status'] === 200 && str_contains($h, '<title>Technician Workspace · Needs attention</title>'), 'The page title the browser tests rely on is unchanged');
+queue_check(str_contains($h, '<h2>Needs attention</h2>') && !str_contains($h, 'attention-eyebrow'), 'One heading, no eyebrow above it');
+queue_check(str_contains($h, '<p class="attention-summary-line">5 things need a look. 1 is urgent.</p>'), 'One summary sentence: ' . (preg_match('/attention-summary-line">[^<]*/', $h, $m) ? $m[0] : 'missing'));
+queue_check(preg_match('/Updated <span data-utc="\d{4}-\d\d-\d\d \d\d:\d\d">\d\d:\d\d UTC<\/span>/', $h) === 1, 'The update time is marked up for local display');
+queue_check(str_contains($h, 'id="wq-refresh"') && str_contains($h, 'href="alerts.php">View all alerts</a>'), 'Refresh and View all alerts stay in the page head');
+queue_check(substr_count($h, '<tr data-kind=') === 5 && substr_count($h, '<tr data-kind="alert"') === 2, 'Five rows, two of them alerts');
+foreach (['offline' => 1, 'patch' => 1, 'job' => 1] as $kind => $n) queue_check(substr_count($h, '<tr data-kind="' . $kind . '"') === $n, "One $kind row");
+queue_check(!str_contains($h, 'BAYSIDE') && !str_contains($h, 'Bayside Realty') && !str_contains($h, 'Memory use needs a check'), "Nothing of workspace 2 is on workspace 1's page");
+
+// Work first: nothing long stands between the head and the list.
+$table = strpos($h, '<table class="grid" id="wq-table">');
+queue_check($table !== false && $table < strpos($h, 'What is shown here') && $table < strpos($h, 'attention-view-tabs'), 'The list comes before the explanation and the view links');
+queue_check(!str_contains($h, 'Start here') && !str_contains($h, 'class="mp-next'), 'No "Start here" banner: the first row is where to start');
+queue_check(preg_match('/<details class="attention-more attention-scope"><summary>What is shown here<\/summary>/', $h) === 1
+    && str_contains($h, 'Unresolved alerts stay here regardless of age.') && str_contains($h, 'This view refreshes every minute'), 'The scope text is kept, folded away');
+foreach (['all' => 5, 'alert' => 2, 'offline' => 1, 'patch' => 1, 'job' => 1] as $kind => $n) {
+    queue_check(preg_match('/data-filter="' . $kind . '"[^>]*>[A-Za-z]+ <small>' . $n . '<\/small>/', $h) === 1, "Segment $kind shows $n");
+}
+queue_check(str_contains($h, 'id="wq-search" placeholder="Filter by computer, client or issue"'), 'The filter field keeps its id');
+
+// One filled button, on the most urgent row; every other row has a secondary Review.
+queue_check(substr_count($h, 'btn-primary') === 1, 'Exactly one filled button on the page');
+$first = substr($h, strpos($h, '<tr data-kind='), 4000);
+queue_check(str_contains($first, 'tag-sev-critical">Urgent</span>') && str_contains($first, 'Storage space needs a check (C:)'), 'The urgent alert is first and says "Urgent"');
+queue_check(preg_match('/<a class="btn-sm btn-primary" href="agent\.php\?id=10&amp;tab=timeline" aria-label="Review issue: FRONTDESK-02">Review<\/a>/', $first) === 1, 'Its Review is the filled button and still names what it reviews');
+queue_check(substr_count($h, '>Review</a>') === 5 && substr_count($h, 'class="btn-sm btn-ghost" href="agent.php?id=') === 4, 'Every row has Review');
+queue_check(str_contains($h, 'tag-sev-warning">Can wait</span>') && !str_contains($h, '>Critical<') && !str_contains($h, '>Warning<'), 'Priority is in plain words');
+queue_check(str_contains($h, 'tag-st-acked">Being reviewed</span>') && str_contains($h, 'tag-st-open">Open</span>'), 'Alert status tags');
+queue_check(str_contains($h, '<a href="agent.php?id=10">FRONTDESK-02</a><span class="attention-client">Harbor Dental</span>'), 'Computer and client');
+queue_check(str_contains($h, 'Command #601') && !str_contains($h, 'Command #602'), 'A recent failed command is current work; a 40-day-old one is not');
+queue_check(str_contains($h, '<summary>Technical details</summary><p>Disk C: 6% free (&lt;10%)'), 'The original reading stays one click away');
+queue_check(str_contains($h, 'aria-label="Review updates: TANNER-WS-04"') && str_contains($h, 'href="agent.php?id=14&amp;tab=software"'), 'Update rows go to the updates section');
+
+// Row menu: the same actions as before, behind one button.
+queue_check(substr_count($h, '<details class="attention-menu attention-ignore">') === 2, 'Only alert rows get a menu');
+queue_check(str_contains($h, '<summary aria-label="More actions for FRONTDESK-02">') && str_contains($h, '<summary aria-label="More actions for TANNER-WS-04">'), 'Each menu button names its computer');
+// Asking Westy is one click, as it was: a visible quiet button under Review on every alert row, outside the menu.
+queue_check(substr_count($h, 'class="btn-sm btn-ghost attention-westy-link" href="westy_diag.php?alert_id=') === 2
+    && str_contains($h, 'href="westy_diag.php?alert_id=100">Troubleshoot with Westy<span class="attention-sr">: FRONTDESK-02</span></a>'), 'Troubleshoot with Westy is a visible button on each alert row');
+queue_check(preg_match('/<div class="attention-menu-panel">[\s\S]*?<\/details>/', $h, $panel) === 1 && !str_contains($panel[0], 'westy_diag.php'), 'It is not inside the menu, which holds the Ignore choices only');
+queue_check(substr_count($h, '<form method="post" action="attention_action.php">') === 2 && substr_count($h, 'name="csrf" value="synthetic-csrf"') === 2, 'The ignore forms still post to attention_action.php with the token');
+foreach (['>Ignore Once<', '>Ignore for this Device<', '>Ignore for this Client<'] as $label) queue_check(substr_count($h, $label) === 2, "Ignore button $label");
+queue_check(str_contains($h, 'name="action" value="ignore"><input type="hidden" name="id" value="100">'), 'Same form fields');
+
+// The view links sit under the list and keep their names.
+queue_check(substr_count($h, 'aria-current="page"') === 1 && preg_match('/<a href="work_queue\.php" aria-current="page">Current work <span>5<\/span><\/a>/', $h) === 1, 'Current work is the current view');
+queue_check(str_contains($h, '<a href="work_queue.php?view=history">Older command history <span>1</span></a>') && str_contains($h, '<a href="work_queue.php?view=ignored">Manage ignored alerts <span>0</span></a>'), 'History and Ignored links with counts');
+queue_check(!str_contains($h, 'id="westy-selection"') && !str_contains($h, 'Automatic alert investigation is') && !str_contains($h, 'class="westy-alert-select"'), 'No Westy controls where Westy is not set up');
+queue_check(stripos($h, 'innerHTML') === false && !str_contains($h, 'fetch(') && !str_contains($h, 'href="remote.php'), 'No network request and no remote launch from this page');
+queue_check(str_contains($h, 'assets/css/attention.css?v=synthetic-workfirst1'), 'The stylesheet link carries its own version suffix');
+
+// A customer-side viewer may read but not ignore: no form is offered.
+$r = $run(['tenant_id' => 1, 'role' => 'viewer'], $sql, $alerts, $patch);
+queue_check(substr_count($r['html'], '<tr data-kind=') === 5 && !str_contains($r['html'], 'attention_action.php') && !str_contains($r['html'], 'Ignore Once'), 'A role that cannot ignore is offered no ignore form');
+queue_check(substr_count($r['html'], 'Troubleshoot with Westy') === 2 && !str_contains($r['html'], 'attention-menu-panel'), 'It keeps the Westy button and gets no empty menu');
+
+// Westy queue set up: one quiet bar above the list, tick boxes in the list, every id the queue script needs.
+$r = $run(['tenant_id' => 1, 'role' => 'admin'], $sql, $alerts, $patch, true);
+$h = $r['html'];
+queue_check(preg_match('/<section class="attention-westy westy-selection" id="westy-selection" data-csrf="synthetic-csrf" data-scope="1:1"/', $h) === 1, 'The selection section keeps its id and data');
+foreach (['id="westy-select-visible">Select visible alerts<', 'id="westy-clear-selection">Clear selection<', 'id="westy-selected-count"', 'id="westy-start-queue" disabled>Start Westy<',
+          'id="westy-selection-list"', 'id="westy-selection-error"'] as $needle) queue_check(str_contains($h, $needle), "Queue control: $needle");
+queue_check(strpos($h, 'id="westy-selection"') < strpos($h, 'id="wq-table"'), 'The Westy bar is above the list it selects from');
+queue_check(preg_match('/<input type="checkbox" class="westy-alert-select" value="100" data-summary="Harbor Dental · FRONTDESK-02 \(device #10\) · Storage space needs a check \(C:\)"><span class="attention-sr">Select alert 100<\/span>/', $h) === 1, 'Alert rows carry a tick box named "Select alert <id>"');
+queue_check(substr_count($h, 'class="westy-alert-select"') === 2 && str_contains($h, '<table class="grid has-select" id="wq-table">'), 'Only alerts can be ticked');
+queue_check(str_contains($h, '<td colspan="6"'), 'The no-match row spans the extra column');
+queue_check(str_contains($h, 'This computer is offline, so Westy will wait.'), 'A reason Westy would defer an alert is shown on its row');
+queue_check(str_contains($h, '<b>Automatic alert investigation is enabled.</b>') && str_contains($h, '<summary>How this works</summary>'), 'Automatic investigation: one line, details folded away');
+queue_check(str_contains($h, 'href="westy_settings.php">Manage Westy settings</a>'), 'An administrator keeps the settings link');
+queue_check(substr_count($h, 'btn-primary') === 2, 'With a queue available the filled buttons are Review and Start Westy');
+$r = $run($tech, $sql, $alerts, $patch, true);
+queue_check(str_contains($r['html'], 'Automatic alert investigation is enabled.') && !str_contains($r['html'], 'westy_settings.php'), 'A technician sees the status without the settings link');
+
+// A queue that is already running is information, not an error, and it takes the place of the selection controls.
+$r = $run($tech, $sql, $alerts, $patch, 'running');
+queue_check(str_contains($r['html'], '<p class="alert alert-info" role="status">A Westy queue is running and reserves this team.')
+    && str_contains($r['html'], 'href="westy_queue.php?id=synthetic-queue"') && !str_contains($r['html'], 'id="westy-selection"'), 'A running queue is shown as information with its link, without the selection bar');
+
+// History: the way back comes first; nothing here is a filled button.
+$r = $run($tech, $sql, $alerts, $patch, true, ['view' => 'history']);
+$h = $r['html'];
+queue_check(str_contains($h, 'This is history, not a sign that a computer still has a problem.') && str_contains($h, 'Command #602'), 'History says what it is and lists the old failure');
+queue_check(substr_count($h, 'aria-current="page"') === 1 && str_contains($h, '<a href="work_queue.php?view=history" aria-current="page">Older command history'), 'History is the current view');
+queue_check(strpos($h, 'attention-view-tabs is-first') < strpos($h, 'id="wq-table"'), 'On History the view links come first');
+queue_check(str_contains($h, 'tag-sev-info">History</span>') && !str_contains($h, 'btn-primary') && !str_contains($h, 'id="westy-selection"'), 'History rows are marked; no filled button and no queue controls');
+
+// Ignored alerts: plain names, whose decision it covers, and Restore.
+$ignored = $sql . "INSERT INTO alert_ignores (tenant_id,scope,agent_id,client_id,alert_id,rule_key,created_by,created_at) VALUES
+ (1,'device',10,NULL,NULL,'disk_pct:C:',1,'2026-11-01 12:00:00'),(1,'client',NULL,3,NULL,'custom_backup_age_hours',1,'2026-11-02 08:30:00'),
+ (2,'device',20,NULL,NULL,'mem',9,'2026-11-03 09:00:00');";
+$r = $run($tech, $ignored, $alerts, $patch, false, ['view' => 'ignored']);
+$h = $r['html'];
+queue_check(str_contains($h, 'Decisions apply to everyone on your team.') && !str_contains($h, 'tenant'), 'The ignored list speaks of the team, not the tenant');
+queue_check(str_contains($h, '<strong title="Rule: disk_pct:C:">Storage space needs a check (C:)</strong>') && str_contains($h, '<span>FRONTDESK-02, this computer</span>'), 'A known alert type has a plain name and a named computer');
+queue_check(str_contains($h, '<strong title="Rule: custom_backup_age_hours">custom_backup_age_hours</strong>') && str_contains($h, '<span>Tanner Engineering, every computer of this client</span>'), 'A custom rule keeps its own name; a client decision names the client');
+queue_check(substr_count($h, 'attention-ignored-rule') === 2 && !str_contains($h, 'BAYSIDE'), "Workspace 2's decision is not listed");
+queue_check(str_contains($h, 'Ignored <span data-utc="2026-11-01 12:00:00">2026-11-01 12:00:00 UTC</span>'), 'The decision time is marked up for local display');
+queue_check(substr_count($h, 'name="action" value="restore"') === 2 && substr_count($h, '<button class="btn-sm btn-ghost" type="submit">Restore</button>') === 2, 'Restore forms are unchanged');
+queue_check(substr_count($h, 'aria-current="page"') === 1 && str_contains($h, '>Current work <span>4</span></a>'), 'One current view; the ignored alert has left Current work');
+
+// Nothing open: says so plainly and offers one way on. It does not claim that everything is healthy.
+$quiet = $schema . "INSERT INTO agents (id,tenant_id,client_id,hostname,last_seen_at,test_online) VALUES (10,1,1,'HD-FD-02','" . $ago(30) . "',1);";
+$r = $run($tech, $quiet, [], []);
+$h = $r['html'];
+queue_check(str_contains($h, '<h3>Nothing needs a look right now</h3>') && str_contains($h, 'A report can be temporarily unavailable.'), 'The quiet state says the plain thing and keeps the honest caveat');
+queue_check(!str_contains($h, 'id="wq-table"') && substr_count($h, 'href="clients.php">View clients &amp; computers</a>') === 1 && !str_contains($h, 'btn-primary'), 'One secondary button, no empty table');
+queue_check(stripos($h, 'healthy') === false && stripos($h, 'all clear') === false, 'No healthy verdict');
+$r = $run($tech, $quiet, [], null);
+queue_check(str_contains($r['html'], 'Update reporting is off, so this page cannot show outstanding updates.'), 'Update reporting off is said');
+
+// More work than the page shows: said once, above the list.
+$many = $schema;
+for ($i = 1; $i <= 251; $i++) $many .= "INSERT INTO agents (id,tenant_id,client_id,hostname,last_seen_at,test_online) VALUES ($i,1,1,'PC-$i','" . $ago(86400) . "',0);";
+$r = $run($tech, $many, [], []);
+queue_check(str_contains($r['html'], 'class="mp-next attention-next"') && str_contains($r['html'], 'Showing the 250 most urgent of 251'), 'A capped list says how much it is showing');
+queue_check(substr_count($r['html'], '<tr data-kind=') === 250, 'And shows the cap');
+queue_check(str_contains($r['html'], '<p class="attention-summary-line">251 things need a look.</p>') && !str_contains($r['html'], '250 things'), 'The headline counts all the work, not the rows that fit');
+queue_check(str_contains($r['html'], '>Current work <span>251</span></a>'), 'So does the Current work link');
+
+// The page source keeps what the repository guards pin.
+$source = file_get_contents(__DIR__ . '/../public/work_queue.php');
+// History cannot reach the cap through this page today (its reader returns the latest 40 failures), so the
+// wording for a capped History is checked in the source: old failures are listed newest first, not by urgency.
+queue_check(str_contains($source, '<?= $historyView ? \'most recent\' : \'most urgent\' ?>'), 'A capped History would say "most recent", not "most urgent"');
+queue_check(stripos($source, 'mission') === false, 'No word containing "mission" in the page source (the guard matches the substring)');
+queue_check(preg_match('/href="<\?= e\(\$it\[\'href\'\]\) \?>">[\s\S]*?\$it\[\'review_label\'\]/', $source) === 1, 'Review still comes from the item href and review label');
+
+echo "Needs attention page: $count checks passed\n";

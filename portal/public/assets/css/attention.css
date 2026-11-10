@@ -1,44 +1,193 @@
-/* Needs attention and alert review: presentation only, shared appearance tokens stay authoritative. */
-.attention-page{max-width:1440px;margin:0 auto;min-width:0}
-.attention-head{align-items:center;margin-bottom:8px}
-.attention-head h2{margin:0}
-.attention-eyebrow{margin:0 0 6px;color:var(--ink-3);font-size:12.5px;font-weight:600}
-.attention-summary{display:flex;align-items:center;justify-content:space-between;gap:16px;margin:22px 0 12px;flex-wrap:wrap}
-.attention-updated{display:flex;align-items:center;gap:12px;margin:0}
-.attention-view-tabs{display:flex;gap:24px;border-bottom:1px solid var(--line);margin-top:20px;overflow-x:auto}
-.attention-view-tabs a{display:inline-flex;align-items:center;gap:8px;padding:14px 0;color:var(--slate);font-weight:650;border-bottom:3px solid transparent;white-space:nowrap}
-.attention-view-tabs a[aria-current="page"]{color:var(--blue);border-bottom-color:var(--blue)}
-.attention-view-tabs a span{border-radius:6px;padding:0 7px;background:var(--surface-2);font-size:.8rem;color:var(--ink)}
-.attention-scope{max-width:95ch;line-height:1.65;margin:15px 0 22px}
-.attention-next{margin:22px 0;padding:20px 24px;background:var(--surface-2);border:1px solid var(--line);border-radius:16px;box-shadow:none}
-.attention-next .mp-next-text{font-weight:650;color:var(--ink)}
-.attention-next .btn-primary{flex-shrink:0}
-.attention-filter-row{display:flex;align-items:center;justify-content:space-between;gap:18px;flex-wrap:wrap;margin:22px 0 16px}
+/* Needs attention (work_queue.php) and alert review (alerts.php): presentation only. Colours, radii and
+   shadows are the shared tokens in app.css. The .alerts-* rules at the foot belong to alerts.php.
+   Components built here that app.css does not have yet, named so they can be lifted later:
+   .attention-search-field (filter field with an icon), .attention-menu (a row menu that opens as a
+   popover), .attention-callout, .attention-empty, .attention-more (a quiet disclosure). */
+.attention-page{max-width:1180px;margin:0 auto;min-width:0}
+.attention-sr{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+
+/* page head: title, one summary sentence, then when it was read and the two page actions */
+.attention-head{align-items:flex-end;margin-bottom:16px}
+.attention-head-copy{min-width:0}
+.attention-summary-line{margin:4px 0 0;color:var(--slate);font-size:14px;line-height:1.5;max-width:78ch}
+.attention-head-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.attention-updated{color:var(--ink-3);font-size:12.5px;margin-right:4px;white-space:nowrap}
+
+/* callout: tinted background, bold first line, optional small button at the right */
+.attention-callout{display:flex;align-items:center;justify-content:space-between;gap:6px 16px;flex-wrap:wrap;
+  margin:0 0 14px;padding:6px 14px;border-radius:12px;background:var(--mp-info-bg);color:var(--ink)}
+.attention-callout-copy{display:flex;align-items:center;flex-wrap:wrap;gap:0 12px}
+.attention-callout>div{flex:1 1 320px;min-width:0}
+.attention-callout b{font-weight:650}
+.attention-callout .btn-sm{flex:none}
+.attention-page>.alert{margin:0 0 14px}
+.attention-next{margin:0 0 14px}
+
+/* a quiet disclosure for the explanation people need once */
+.attention-more{margin:6px 0 0;font-size:13px;color:var(--slate)}
+.attention-more>summary{display:inline-flex;align-items:center;gap:6px;min-height:36px;cursor:pointer;color:var(--blue);font-weight:600;list-style:none;border-radius:var(--r-sm)}
+.attention-more>summary::-webkit-details-marker{display:none}
+.attention-more>summary::before{content:"";width:0;height:0;border-top:4px solid transparent;border-bottom:4px solid transparent;border-left:5px solid currentColor;transition:transform .15s ease}
+.attention-more[open]>summary::before{transform:rotate(90deg)}
+.attention-more p{margin:2px 0 10px;max-width:92ch;line-height:1.6}
+.attention-callout .attention-more,.attention-westy .attention-more{margin:0}
+.attention-callout .attention-more[open],.attention-westy .attention-more[open]{flex:1 1 100%}
+.attention-scope{margin-top:10px}
+.attention-note{margin:8px 0 0;color:var(--ink-3);font-size:12.5px}
+
+/* filter row: segments with quiet counts, then the filter field */
+.attention-filter-row{display:flex;align-items:center;justify-content:space-between;gap:10px 16px;flex-wrap:wrap;margin:0 0 14px}
 .attention-filter-row .seg{flex-wrap:wrap}
-.attention-search{display:flex;align-items:center;gap:10px;max-width:100%;flex:0 1 420px}
-.attention-search-input{width:100%;min-width:100px}
-.attention-search [role="status"]{white-space:nowrap}
-.attention-list.card{padding:0;overflow:hidden;box-shadow:none;border-radius:16px}
-.attention-list .grid{margin:0;table-layout:fixed;width:100%}
-.attention-list .grid th:first-child{width:100px}
-.attention-list .grid th:nth-child(2){width:38%}
-.attention-list .grid th:nth-child(3){width:21%}
-.attention-list .grid th:nth-child(4){width:15%}
-.attention-list .grid th:last-child{width:150px}
-.attention-list .grid th{background:var(--thead);font-size:12.5px;font-weight:600;color:var(--ink-3);padding:11px 16px}
-.attention-list .grid td{padding:22px 16px;vertical-align:top;overflow-wrap:anywhere}
-.attention-kind{display:block;margin-bottom:5px}
-.attention-item-title{display:block;font-weight:700;color:var(--ink);font-size:1rem;line-height:1.4}
-.attention-item-copy p{margin:8px 0;line-height:1.55;max-width:62ch}
-.attention-client{display:block;margin-top:5px}
+.attention-filter-row .seg-btn{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.attention-filter-row .seg-btn small{font:600 12px/1 var(--font-ui);color:var(--ink-3);font-variant-numeric:tabular-nums}
+.attention-search{display:flex;align-items:center;gap:10px;max-width:100%;flex:0 1 380px;min-width:0}
+.attention-count{color:var(--ink-3);font-size:12.5px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.attention-count:empty{display:none}
+.attention-search-field{position:relative;display:block;flex:1 1 auto;min-width:0}
+.attention-search-field svg{position:absolute;left:12px;top:50%;width:16px;height:16px;margin-top:-8px;color:var(--ink-3);pointer-events:none}
+.experience-shell .attention-search-field #wq-search{display:block;width:100%;min-width:100px;padding-left:36px}
+
+/* Westy queue: one quiet bar above the list. Ticking alerts in the list fills it. */
+.attention-page .attention-westy{margin:0 0 14px;padding:6px 16px;border:1px solid var(--line);border-radius:var(--r-lg);background:var(--surface-2)}
+.attention-westy-bar{display:flex;align-items:center;justify-content:space-between;gap:10px 16px;flex-wrap:wrap}
+.attention-westy-copy{display:flex;align-items:center;flex-wrap:wrap;gap:0 12px;min-width:0;flex:1 1 320px}
+.attention-westy-copy h3{margin:0;font:700 14px/1.4 var(--font-display)}
+.attention-westy-copy>p{margin:0;color:var(--slate);font-size:13px}
+.attention-westy .westy-selection-controls{gap:8px}
+.attention-westy #westy-selected-count{color:var(--ink-3);font-size:12.5px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.attention-westy #westy-start-queue:disabled{background:var(--surface);border-color:var(--line-strong);color:var(--ink-3);box-shadow:none;opacity:1}
+.attention-page .attention-westy .westy-selection-list{max-height:180px;margin:4px 0 8px;padding-left:22px;font-size:13px;color:var(--slate)}
+.attention-westy .westy-selection-list:empty{display:none}
+.attention-westy>.alert{margin:10px 0 0}
+
+/* the list: one card, one table; the row menu opens over it, so the card does not clip */
+.attention-list{background:var(--surface);border:1px solid var(--line);border-radius:var(--r-lg);box-shadow:var(--shadow-sm);
+  min-width:0;container-type:inline-size;container-name:attention}
+.experience-shell .attention-list .grid{display:table;table-layout:fixed;width:100%;margin:0;border:0;border-radius:0;box-shadow:none;background:transparent;overflow:visible}
+.attention-list .grid th{height:40px;padding:0 14px;background:var(--thead);font:600 12.5px/1.3 var(--font-ui);color:var(--ink-3);white-space:nowrap}
+.attention-list .grid thead th:first-child{border-top-left-radius:calc(var(--r-lg) - 1px)}
+.attention-list .grid thead th:last-child{border-top-right-radius:calc(var(--r-lg) - 1px)}
+.attention-list .grid td{padding:14px;vertical-align:top;overflow-wrap:break-word}
+.attention-list .grid tbody tr:last-child td:first-child{border-bottom-left-radius:calc(var(--r-lg) - 1px)}
+.attention-list .grid tbody tr:last-child td:last-child{border-bottom-right-radius:calc(var(--r-lg) - 1px)}
+.attention-list th.attention-c-select{width:44px}
+.attention-list th.attention-c-priority{width:118px}
+.attention-list th.attention-c-computer{width:22%}
+.attention-list th.attention-c-when{width:132px}
+.attention-list th.attention-c-action{width:204px}
+.attention-list .grid td.attention-c-select{padding-right:0}
+.attention-page .westy-select-label{display:inline-flex;align-items:center;justify-content:center;min-width:28px;min-height:28px;margin:-3px 0 0;cursor:pointer}
+.attention-item-title{display:block;font:600 14.5px/1.4 var(--font-ui);color:var(--ink)}
+.attention-item-title:hover{color:var(--blue)}
+.attention-item-detail{margin:3px 0 0;color:var(--slate);font-size:13.5px;line-height:1.5;max-width:68ch}
+.attention-item-meta{display:flex;align-items:center;gap:4px 10px;flex-wrap:wrap;margin:6px 0 0}
+.attention-kind{color:var(--ink-3);font-size:12.5px}
+.attention-item-note{margin:6px 0 0;color:var(--mp-caution-ink);font-size:12.5px}
+.attention-c-computer a{font-weight:600;color:var(--ink)}
+.attention-c-computer a:hover{color:var(--blue)}
+.attention-client{display:block;margin-top:2px;color:var(--ink-3);font-size:12.5px}
+.attention-age{color:var(--ink-3);font-size:12.5px}
 .attention-age span,.attention-age time{display:block}
-.attention-age time{margin-top:5px;color:var(--ink)}
-.attention-action .btn-sm{white-space:normal;text-align:center;line-height:1.4}
+.attention-age time{margin-top:2px;color:var(--ink);font-size:13.5px}
+.attention-list .grid td.attention-action{white-space:nowrap}
+.attention-action-main{display:flex;align-items:flex-start;gap:6px}
+.attention-action-main>.btn-sm{flex:1 1 auto;min-width:76px;min-height:36px}
+/* asking Westy stays one click away on every alert row: a quiet button under Review */
+.attention-westy-link{display:flex;width:100%;min-height:36px;margin-top:6px;white-space:normal}
+.attention-nomatch{color:var(--slate);text-align:center}
+
+/* row menu: a 36px button with a border at rest; the panel is a popover, not an in-flow disclosure */
+.attention-menu{position:relative;flex:none;text-align:left;white-space:normal}
+.attention-menu>summary{display:grid;place-items:center;width:36px;height:36px;border:1px solid var(--line-strong);border-radius:var(--r-md);
+  background:var(--surface);color:var(--slate);cursor:pointer;list-style:none}
+.attention-menu>summary::-webkit-details-marker{display:none}
+.attention-menu>summary svg{width:18px;height:18px}
+.attention-menu>summary:hover,.attention-menu[open]>summary{background:var(--surface-2);color:var(--ink)}
+.attention-menu-panel{position:absolute;z-index:20;right:0;top:calc(100% + 6px);width:248px;padding:6px;border:1px solid var(--line);
+  border-radius:var(--r-lg);background:var(--surface);box-shadow:var(--shadow-pop)}
+.attention-menu-panel form{margin:0;padding:0;border:0;min-width:0}
+.attention-menu-item,.attention-menu-panel button{display:flex;align-items:center;width:100%;min-height:38px;padding:8px 10px;border:0;border-radius:var(--r-sm);
+  background:transparent;color:var(--ink);font:500 14px/1.3 var(--font-ui);text-align:left;text-decoration:none;cursor:pointer}
+.attention-menu-item:hover,.attention-menu-panel button:hover,.attention-menu-panel button:focus-visible{background:var(--surface-2);color:var(--ink);text-decoration:none}
+.attention-menu-panel button:disabled{color:var(--ink-3);cursor:not-allowed;background:transparent}
+.attention-menu-note{margin:6px 0 2px;padding:8px 10px 0;border-top:1px solid var(--line);color:var(--ink-3);font-size:12.5px;line-height:1.45}
+
+/* History and Ignored: quiet links (under the list on Current work, first on their own views) */
+.attention-view-tabs{display:flex;gap:6px 22px;flex-wrap:wrap;margin:14px 0 0}
+.attention-view-tabs.is-first{margin:0 0 14px}
+.attention-view-tabs a{display:inline-flex;align-items:center;gap:6px;min-height:36px;color:var(--slate);font-size:13px;font-weight:600;white-space:nowrap}
+.attention-view-tabs a:hover{color:var(--ink);text-decoration:none}
+.attention-view-tabs a[aria-current="page"]{color:var(--ink)}
+.attention-view-tabs a span{min-width:20px;padding:1px 6px;border-radius:var(--r-tag);background:var(--mp-neutral-bg);color:var(--mp-neutral-ink);font-size:12px;text-align:center;font-variant-numeric:tabular-nums}
+
+/* ignored alerts */
+.attention-ignored-head{padding:16px 18px 12px}
+.attention-ignored-head h3{margin:0;font:700 16px/1.3 var(--font-display)}
+.attention-ignored-head p{margin:4px 0 0;color:var(--slate)}
+.attention-ignored-empty{margin:0;padding:14px 18px 18px;color:var(--slate);border-top:1px solid var(--line)}
+.attention-ignored-rule{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;min-height:60px;padding:10px 18px;border-top:1px solid var(--line)}
+.attention-ignored-copy{flex:1 1 260px;min-width:0;overflow-wrap:anywhere}
+.attention-ignored-copy strong{display:block;font-weight:600}
+.attention-ignored-copy span,.attention-ignored-when{color:var(--ink-3);font-size:12.5px}
+.attention-ignored-rule form{margin:0}
+
+/* empty state: icon, 16px title, one sentence, one button */
+.attention-empty{display:flex;flex-direction:column;align-items:center;text-align:center;gap:8px;padding:34px 20px;
+  background:var(--surface);border:1px solid var(--line);border-radius:var(--r-lg);box-shadow:var(--shadow-sm)}
+.attention-empty h3{margin:4px 0 0;font:700 16px/1.3 var(--font-display)}
+.attention-empty p{margin:0 0 6px;color:var(--slate);max-width:52ch}
+.attention-empty-icon{display:inline-grid;place-items:center;width:48px;height:48px;border-radius:14px;color:var(--blue);background:var(--mp-accent-soft)}
+.attention-empty-icon svg{width:24px;height:24px}
+
 .attention-technical{font-size:.82rem;margin-top:12px;color:var(--slate)}
 .attention-technical summary{cursor:pointer;color:var(--blue);width:fit-content}
 .attention-technical p{padding:10px 12px;background:var(--surface-2);border-radius:8px;color:var(--ink);white-space:normal;overflow-wrap:anywhere}
-.attention-empty{padding:32px;max-width:800px;margin:28px 0}
-.attention-empty .btn-sm{margin-top:18px}
+.attention-page .attention-technical{margin:0;font-size:12.5px}
+.attention-page .attention-technical[open]{flex:1 1 100%}
+.attention-page .attention-technical summary{min-height:28px;display:inline-flex;align-items:center;font-weight:600}
+.attention-page .attention-technical p{margin:4px 0 2px}
+.attention-page a:focus-visible,.attention-page button:focus-visible,.attention-page summary:focus-visible,.alerts-page summary:focus-visible{outline:2px solid var(--mp-focus);outline-offset:2px}
+
+/* narrow list (a phone, or a wide rail on a small screen): each item is a card */
+@container attention (max-width:760px){
+  .experience-shell .attention-list .grid,.attention-list .grid tbody{display:block}
+  .attention-list .grid thead{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+  .attention-list .grid tbody tr{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 12px;padding:16px;border-bottom:1px solid var(--line)}
+  .attention-list .grid.has-select tbody tr{grid-template-columns:44px minmax(0,1fr) auto}
+  .attention-list .grid tbody tr:last-child{border-bottom:0}
+  .attention-list .grid td{display:block;padding:0;border:0;min-width:0;width:auto}
+  .attention-list .grid td.attention-c-select{grid-column:1;grid-row:1}
+  .attention-list .grid td.attention-c-priority{grid-column:1;grid-row:1}
+  .attention-list .grid.has-select td.attention-c-priority{grid-column:2}
+  .attention-list .grid td.attention-age{grid-column:-2/-1;grid-row:1;text-align:right}
+  .attention-age span{display:inline}
+  .attention-age time{display:inline;margin:0 0 0 4px;font-size:12.5px}
+  .attention-list .grid td.attention-item-copy,.attention-list .grid td.attention-c-computer,.attention-list .grid td.attention-action{grid-column:1/-1}
+  .attention-client{display:inline;margin:0 0 0 8px}
+  .attention-list .grid td.attention-action{margin-top:4px}
+  .attention-action-main{gap:8px}
+  .attention-action-main>.btn-sm,.attention-westy-link{min-height:44px}
+  .attention-westy-link{margin-top:8px}
+  .attention-menu>summary{width:44px;height:44px}
+  /* 44px targets inside a card: menu choices, the Westy tick box and the details toggle */
+  .attention-menu-item,.attention-menu-panel button{min-height:44px}
+  .attention-page .westy-select-label{min-width:44px;min-height:44px;margin:-8px 0 0 -8px}
+  .attention-page .attention-technical summary{min-height:44px}
+  .attention-list .grid #wq-nomatch td{grid-column:1/-1}
+}
+@media(max-width:780px){
+  .attention-head-actions{width:100%}
+  .attention-updated{flex:1 1 100%;margin:0}
+  .attention-filter-row .seg{width:100%;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
+  .attention-filter-row .seg-btn{flex:1 0 auto;justify-content:center;gap:4px;padding-left:6px;padding-right:6px;font-size:12.5px}
+  .attention-search{flex:1 1 100%}
+  .experience-shell .attention-search-field #wq-search{min-height:44px}
+  .attention-westy .westy-selection-controls>button{min-height:44px;flex:1 1 150px}
+  .attention-view-tabs a{min-height:44px}
+  .attention-more>summary{min-height:44px}
+  .attention-callout{padding-top:8px;padding-bottom:8px}
+}
+
 .alerts-explainer{margin:10px 0 24px;padding:12px 16px;border:1px solid var(--line);border-radius:12px;color:var(--slate);font-size:.9rem}
 .alerts-explainer summary{font-weight:650;color:var(--ink);cursor:pointer}
 .alerts-explainer p{margin:12px 0 0;max-width:100ch;line-height:1.65}
@@ -51,35 +200,3 @@
 .alerts-page .alert-age time{display:block;white-space:nowrap}
 .alerts-page .alert-freshness{margin:0;color:var(--slate);font-size:.83rem}
 .alerts-page .alert-load-error{margin:10px 0 18px;padding:14px 16px;border:1px solid var(--alert-border);background:var(--alert-bg);color:var(--alert-text);border-radius:12px}
-.attention-page a:focus-visible,.attention-page button:focus-visible,.attention-page summary:focus-visible,.alerts-page summary:focus-visible{outline:3px solid var(--blue);outline-offset:4px}
-@media(max-width:1100px){
-  .attention-list .grid th:first-child{width:90px}
-  .attention-list .grid th:nth-child(2){width:34%}
-  .attention-list .grid th:last-child{width:125px}
-  .attention-list .grid td{padding:18px 12px}
-}
-@media(max-width:760px){
-  .attention-head{gap:12px;align-items:flex-start}
-  .attention-next{padding:18px;align-items:flex-start;gap:16px;flex-direction:column}
-  .attention-summary{gap:12px;margin-top:18px}
-  .attention-view-tabs{gap:18px;margin-top:14px;font-size:.88rem}
-  .attention-filter-row{gap:12px}
-  .attention-search{flex-basis:100%}
-  .attention-list .grid,.attention-list .grid tbody{display:block}
-  .attention-list .grid thead{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
-  .attention-list .grid tbody tr{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;padding:20px;border-bottom:1px solid var(--line)}
-  .attention-list .grid tbody tr:last-child{border-bottom:0}
-  .attention-list .grid td{display:block;padding:0;border:0;min-width:0;width:auto}
-  .attention-list .grid td:first-child,.attention-list .grid .attention-item-copy,.attention-list .grid .attention-action{grid-column:1/-1}
-  .attention-list .grid .attention-action .btn-sm{display:inline-flex;margin-top:4px}
-  .attention-list .attention-age{font-size:.8rem}
-  .attention-list .attention-item-title{font-size:1.02rem}
-  .attention-empty{padding:24px}
-  .attention-updated{font-size:.8rem}
-}
-.attention-ignore { position:relative; display:inline-block; }
-.attention-ignore summary { cursor:pointer; }
-.attention-ignore form { min-width:210px; padding:12px; border:1px solid var(--line); border-radius:8px; background:var(--surface); }
-.attention-ignore button { display:block; width:100%; padding:9px; text-align:left; border:0; border-radius:4px; background:transparent; color:inherit; cursor:pointer; }
-.attention-ignore button:hover,.attention-ignore button:focus-visible { background:var(--surface-hover); }
-.attention-ignored-rule { display:flex; flex-wrap:wrap; align-items:center; gap:10px; padding:14px; border-bottom:1px solid var(--border, #d9dfe8); }
