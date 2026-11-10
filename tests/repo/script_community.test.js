@@ -241,7 +241,7 @@ test('the Script Library review route stays admin-only, GET-only, escaped, and m
   assert.match(page, /layout_footer\(true\)/,
     'the sensitive review page must not widen its cross-origin surface in the footer');
   assert.match(page,
-    /<div class="page-head">\s*<h2>Script Library<\/h2>\s*<a[^>]*>Back to Automatic Fixes<\/a>\s*<\/div>\s*<p class="page-sub">/s,
+    /<div class="page-head">\s*<h2>Script Library<\/h2>\s*<a[^>]*>Back to Scripts and fixes<\/a>\s*<\/div>\s*<p class="page-sub">/s,
     'the shared page subtitle must follow the header row so Milepost CSS cannot overlap the heading');
   assert.match(page, /e\(\(string\)\(\$item\['body'\] \?\? ''\)\)/,
     'frozen bodies must cross the HTML boundary only through the shared escaper');

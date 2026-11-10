@@ -20,7 +20,7 @@ layout_header('Reports', $user);
     <label class="reports-search">Find a client<input type="search" id="report-search" placeholder="Search by client name" autocomplete="off" aria-controls="report-clients"></label>
     <ul class="report-clients" id="report-clients">
       <?php foreach ($clients as $client): ?>
-      <li data-report-name="<?= e(mb_strtolower($client['name'])) ?>"><span class="report-client-initial" aria-hidden="true"><?= e(mb_strtoupper(mb_substr($client['name'], 0, 1))) ?></span><strong><?= e($client['name']) ?></strong><a class="btn-ghost" href="client_report.php?id=<?= (int)$client['id'] ?>" aria-label="View report for <?= e($client['name']) ?>">View report <span aria-hidden="true">↗</span></a></li>
+      <li data-report-name="<?= e(mb_strtolower($client['name'])) ?>"><span class="report-client-initial" aria-hidden="true"><?= e(mb_strtoupper(mb_substr($client['name'], 0, 1))) ?></span><strong><?= e($client['name']) ?></strong><a class="btn-ghost" href="client_report.php?id=<?= (int)$client['id'] ?>" aria-label="View report for <?= e($client['name']) ?>">View report</a></li>
       <?php endforeach; ?>
     </ul>
     <p id="reports-no-match" class="muted" role="status" hidden>No clients match that name.</p>
