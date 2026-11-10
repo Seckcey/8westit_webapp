@@ -297,22 +297,25 @@ if ($isAdmin && $deployOn && $lanOn && $tree) {
 $csrf = csrf_token();
 layout_header('Network', $user);
 ?>
-<div class="page-head"><h2>Network discovery</h2></div>
+<div class="page-head"><h2>Network</h2></div>
 <?php if ($flash): ?><div class="alert<?= $flash[0] === 'ok' ? ' alert-ok' : '' ?>"><?= e($flash[1]) ?></div><?php endif; ?>
 
 <?php if (!$lanOn): ?>
 <section class="card">
-  <h3>LAN discovery is off</h3>
-  <p class="muted">Set <code>lan_discovery.enabled = true</code> in <code>config.php</code> to let
-    1.7.0+ agents scan their own /24 subnets and report what they find here. Wake-on-LAN and
-    on-demand scans stay hidden while the gate is off.</p>
+  <h3>Network scanning is turned off</h3>
+  <p class="muted">Nothing is scanned while it is off, and Scan now and Wake are hidden. When it is on,
+    each computer looks at its own network and what it finds is listed here.</p>
+  <?php if ($isAdmin): ?>
+  <details class="mp-adv"><summary>Administrator details</summary>
+    <p class="muted small">Set <code>lan_discovery.enabled = true</code> in <code>config.php</code>. Computers need Milepost agent 1.7.0 or newer to scan.</p>
+  </details>
+  <?php endif; ?>
 </section>
 <?php elseif (!$tree): ?>
 <section class="card">
-  <h3>No discoveries yet</h3>
-  <p class="muted">Nodes appear after an agent on that network finishes a scan (every
-    <?= lan_scan_interval_hours() ?>h once it runs 1.7.0+, or sooner via a scheduled scan). The
-    first scan happens on the agent's next heartbeat after the gate is enabled.</p>
+  <h3>Nothing found yet</h3>
+  <p class="muted">Devices appear here after a computer on that network finishes a scan. Scans run every
+    <?= lan_scan_interval_hours() ?> hours, and the first one starts the next time a computer checks in.</p>
 </section>
 <?php endif; ?>
 
@@ -371,7 +374,7 @@ layout_header('Network', $user);
       $sender = $senders[(string)($nodes[0]['client_id'] ?? 0) . '|' . $s24] ?? null; ?>
     <div class="lan-net">
       <div class="lan-net-head">
-        <h4><?= e($s24) ?>.0/24 <span class="muted small">(<?= count($nodes) ?> node<?= count($nodes) === 1 ? '' : 's' ?>)</span></h4>
+        <h4><span title="<?= e($s24) ?>.0/24"><?= e($s24) ?>.x</span> <span class="muted small"><?= count($nodes) ?> device<?= count($nodes) === 1 ? '' : 's' ?></span></h4>
         <?php if ($sender): ?>
         <form method="post" class="inline-form">
           <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
@@ -380,7 +383,7 @@ layout_header('Network', $user);
           <button class="btn-sm btn-ghost" title="Queue a fresh scan via <?= e($sender['hostname'] ?: ('agent #' . $sender['id'])) ?>">Scan now</button>
         </form>
         <?php else: ?>
-        <span class="muted small">no online agent on this network</span>
+        <span class="muted small">No online computer on this network to run a scan</span>
         <?php endif; ?>
       </div>
       <?php
@@ -397,37 +400,37 @@ layout_header('Network', $user);
         <input type="hidden" name="action" value="deploy">
         <input type="hidden" name="client_id" value="<?= $nodeClient ?>">
         <input type="hidden" name="s24" value="<?= e($s24) ?>">
-        <label class="small muted">enroll under
+        <label class="small muted">Add to
           <select name="deployment_id">
             <?php foreach ($depsByClient[$nodeClient] as $d): ?>
-              <option value="<?= (int)$d['id'] ?>"><?= e($d['label'] . ($d['site'] !== '' ? ' · ' . $d['site'] : '')) ?><?= ((int)($d['bundle_rustdesk'] ?? 1) === 1) ? ' (full)' : ' (lite)' ?></option>
+              <option value="<?= (int)$d['id'] ?>"><?= e($d['label'] . ($d['site'] !== '' ? ' · ' . $d['site'] : '')) ?><?= ((int)($d['bundle_rustdesk'] ?? 1) === 1) ? ' (with remote control)' : ' (without remote control)' ?></option>
             <?php endforeach; ?>
           </select>
         </label>
-        <label class="small muted">auth
+        <label class="small muted">Sign in with
           <select name="cred_id">
-            <option value="0">identity → console prompt</option>
+            <option value="0">This computer's own account, then ask at the computer</option>
             <?php foreach (($credsByClient[$nodeClient] ?? []) as $cr): ?>
               <option value="<?= (int)$cr['id'] ?>"><?= e($cr['label']) ?> (<?= e($cr['username']) ?>)</option>
             <?php endforeach; ?>
           </select>
         </label>
-        <label class="check small muted"><input type="checkbox" name="allow_interactive" checked> prompt at <?= e($sender['hostname'] ?: 'source') ?> if needed</label>
+        <label class="check small muted"><input type="checkbox" name="allow_interactive" checked> Ask at <?= e($sender['hostname'] ?: 'the sending computer') ?> if a sign-in is needed</label>
         <button class="btn-sm btn-primary" name="target_all" value="1">Deploy to all (<?= count($deployables) ?>)</button>
       </form>
       <?php endif; ?>
       <table class="grid">
-        <thead><tr><th></th><th>IP</th><th>MAC</th><th>Hostname</th><th>Type</th><th>Open ports</th><th>Last seen</th><th></th></tr></thead>
+        <thead><tr><th><span title="Responding or not">Status</span></th><th>IP address</th><th>MAC address</th><th>Name</th><th>Type</th><th>Open ports</th><th>Last seen</th><th></th></tr></thead>
         <tbody>
         <?php foreach ($nodes as $n): ?>
           <tr class="<?= $n['is_online'] ? '' : 'row-off' ?>">
-            <td><span class="dot <?= $n['is_online'] ? 'dot-on' : 'dot-off' ?>" title="<?= $n['is_online'] ? 'responding' : 'not seen in last scan' ?>"></span></td>
-            <td><code><?= e($n['ip']) ?></code><?= $n['is_gateway'] ? ' <span class="tag" title="default gateway">gw</span>' : '' ?></td>
+            <td><span class="dot <?= $n['is_online'] ? 'dot-on' : 'dot-off' ?>" title="<?= $n['is_online'] ? 'Responding' : 'Not seen in the last scan' ?>"></span></td>
+            <td><code><?= e($n['ip']) ?></code><?= $n['is_gateway'] ? ' <span class="tag" title="The router this network uses to reach the internet">Gateway</span>' : '' ?></td>
             <td class="small"><code><?= e($n['mac'] !== '' ? $n['mac'] : '—') ?></code></td>
             <td><?= e($n['hostname'] !== '' ? $n['hostname'] : '—') ?></td>
             <td><?php if ($n['matched_agent_id']): ?>
                   <a class="tag tag-done" href="agent.php?id=<?= (int)$n['matched_agent_id'] ?>" title="Already managed by Milepost">Milepost</a>
-                <?php else: ?><span class="tag"><?= e($n['os_guess'] !== '' ? $n['os_guess'] : 'unknown') ?></span><?php endif; ?>
+                <?php else: ?><span class="tag"><?= e($n['os_guess'] !== '' ? $n['os_guess'] : 'Unknown') ?></span><?php endif; ?>
                 <?php
                 // PR 2 verification: when a deploy job has touched this node, say whether the
                 // install actually turned into an enrollment (verdict text names the suspects).

@@ -26,12 +26,12 @@ $agentId = (int)($_GET['agent_id'] ?? 0);
 function pv_scope_label(string $scope, ?int $sid, array $names): string
 {
     switch ($scope) {
-        case 'default': return 'Platform default';
-        case 'global':  return 'Global policy';
+        case 'default': return 'Milepost default';
+        case 'global':  return 'All computers';
         case 'client':  return 'Client' . (isset($names['client'][$sid]) ? ' — ' . $names['client'][$sid] : ($sid !== null ? " #$sid" : ''));
         case 'site':    return 'Site' . (isset($names['site'][$sid]) ? ' — ' . $names['site'][$sid] : ($sid !== null ? " #$sid" : ''));
         case 'group':   return 'Group' . (isset($names['group'][$sid]) ? ' — ' . $names['group'][$sid] : ($sid !== null ? " #$sid" : ''));
-        case 'device':  return 'This device';
+        case 'device':  return 'This computer';
     }
     return $scope;
 }
@@ -48,7 +48,7 @@ if ($agentId > 0) {
     if (!$agent) http_response_code(404);
 }
 
-layout_header('Effective policy', $user, false);
+layout_header('Rules for this computer', $user, false);
 
 if ($agentId <= 0) {
     // Picker: read-only list of devices to inspect.
@@ -62,8 +62,8 @@ if ($agentId <= 0) {
     } catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }   // a refusal must never read as "no devices"
     catch (Throwable $e) { $rows = []; }
     ?>
-    <div class="page-head"><h2>Effective policy</h2></div>
-    <p class="page-sub">Read-only: what policy each computer actually gets, and which level of your Client &rsaquo; Site &rsaquo; Group &rsaquo; Device hierarchy decided each value.</p>
+    <div class="page-head"><h2>Rules for a computer</h2></div>
+    <p class="page-sub">See which rules a computer gets, and whether each one comes from its client, its site, its group or the computer itself. Nothing can be changed on this page.</p>
     <section class="card">
       <h3>Pick a computer</h3>
       <?php if (!$rows): ?>
@@ -74,7 +74,7 @@ if ($agentId <= 0) {
           <tr>
             <td><?= e($r['display_name'] ?: $r['hostname'] ?: ('#' . (int)$r['id'])) ?></td>
             <td class="muted"><?= e($r['client_name'] ?: '—') ?></td>
-            <td><a class="btn-sm btn-ghost" href="policy_preview.php?agent_id=<?= (int)$r['id'] ?>">View effective policy</a></td>
+            <td><a class="btn-sm btn-ghost" href="policy_preview.php?agent_id=<?= (int)$r['id'] ?>">See rules</a></td>
           </tr>
         <?php endforeach; ?>
         </tbody></table>
@@ -125,28 +125,31 @@ $leaves = policy_flatten_leaves($effective);
 $deviceLabel = $agent['display_name'] ?: $agent['hostname'] ?: ('#' . (int)$agent['id']);
 ?>
 <a class="back-link" href="agent.php?id=<?= (int)$agentId ?>">&larr; <?= e($deviceLabel) ?></a>
-<div class="page-head"><h2>Effective policy</h2></div>
-<p class="page-sub">What <?= e($deviceLabel) ?> actually gets after inheritance — strongest wins: Device &rsaquo; Group &rsaquo; Site &rsaquo; Client &rsaquo; Platform default. Read-only.</p>
+<div class="page-head"><h2>Rules for this computer</h2></div>
+<p class="page-sub">What <?= e($deviceLabel) ?> gets. A rule set for the computer beats one for its group, then its site, then its client. Where nothing is set, the Milepost default applies. Nothing can be changed on this page.</p>
 
 <?php if (!$migrated): ?>
   <div class="mp-panel is-info"><span class="mp-panel-title">Defaults only</span>
-  <div class="mp-panel-sub">The policy tables are not present in this database yet, so every value below is the platform default.</div></div>
+  <div class="mp-panel-sub">No rule sets are stored on this Milepost server yet, so every value below is the Milepost default.</div></div>
 <?php endif; ?>
 
 <section class="card">
-  <div class="card-head"><h3>Inheritance chain</h3><span class="tag"><?= e($etag) ?></span></div>
-  <table class="grid mini"><thead><tr><th>Level</th><th>Value</th></tr></thead><tbody>
-    <tr><td>Client</td><td><?= !empty($chain['client_id']) ? e(pv_scope_label('client', (int)$chain['client_id'], $names)) : '<span class="muted">none</span>' ?></td></tr>
-    <tr><td>Site</td><td><?= !empty($chain['site_id']) ? e(pv_scope_label('site', (int)$chain['site_id'], $names)) : '<span class="muted">none — inheritance skips to client</span>' ?></td></tr>
-    <tr><td>Group</td><td><?= !empty($chain['group_id']) ? e(pv_scope_label('group', (int)$chain['group_id'], $names)) : '<span class="muted">none — inheritance skips to site/client</span>' ?></td></tr>
-    <tr><td>Device</td><td><?= e($deviceLabel) ?></td></tr>
+  <h3>Where this computer belongs</h3>
+  <table class="grid mini"><thead><tr><th>Level</th><th>Name</th></tr></thead><tbody>
+    <tr><td>Client</td><td><?= !empty($chain['client_id']) ? e(pv_scope_label('client', (int)$chain['client_id'], $names)) : '<span class="muted">Not linked to a client</span>' ?></td></tr>
+    <tr><td>Site</td><td><?= !empty($chain['site_id']) ? e(pv_scope_label('site', (int)$chain['site_id'], $names)) : '<span class="muted">None, so the rules of its client apply</span>' ?></td></tr>
+    <tr><td>Group</td><td><?= !empty($chain['group_id']) ? e(pv_scope_label('group', (int)$chain['group_id'], $names)) : '<span class="muted">None, so the rules of its site or client apply</span>' ?></td></tr>
+    <tr><td>Computer</td><td><?= e($deviceLabel) ?></td></tr>
   </tbody></table>
+  <details class="mp-adv"><summary>Technical details</summary>
+    <p class="muted small">Version of the rules this computer is sent: <code><?= e($etag) ?></code></p>
+  </details>
 </section>
 
 <section class="card">
-  <h3>Effective values</h3>
+  <h3>Rules in effect</h3>
   <table class="grid mini">
-    <thead><tr><th>Setting</th><th>Value</th><th>Decided by</th><th>State</th></tr></thead>
+    <thead><tr><th>Setting</th><th>Value</th><th>Set by</th><th>Note</th></tr></thead>
     <tbody>
     <?php foreach ($leaves as $path => $val): ?>
       <?php
@@ -155,19 +158,19 @@ $deviceLabel = $agent['display_name'] ?: $agent['hostname'] ?: ('#' . (int)$agen
         $isServerOnly = in_array($top, $SERVER_ONLY, true);
       ?>
       <tr>
-        <td><code><?= e($path) ?></code><?php if ($isServerOnly): ?> <span class="tag" title="Server-side setting: stripped from every agent payload and excluded from the policy etag.">server-only</span><?php endif; ?></td>
+        <td><code><?= e($path) ?></code><?php if ($isServerOnly): ?> <span class="tag" title="Server-side setting: stripped from every agent payload and excluded from the policy etag.">Not sent to the computer</span><?php endif; ?></td>
         <td><?= e(policy_leaf_display($val)) ?></td>
         <td><?= e(pv_scope_label((string)$src['scope'], $src['scope_id'] ?? null, $names)) ?><?php
           if ($path === 'deny' && !empty($src['contributors']) && count($src['contributors']) > 1): ?>
           <div class="small muted">union of: <?= e(implode(', ', $src['contributors'])) ?></div>
         <?php endif; ?></td>
         <td><?= !empty($src['overridden'])
-            ? '<span class="tag tag-sev-info">overridden</span>'
-            : '<span class="tag">inherited</span>' ?></td>
+            ? '<span class="tag tag-sev-info">Replaces a rule from higher up</span>'
+            : '' ?></td>
       </tr>
     <?php endforeach; ?>
     </tbody>
   </table>
-  <p class="muted small">"Inherited" = the value flowed down unchanged from the level shown. "Overridden" = that level replaced a value set higher up. Attribution follows <em>values</em>: a level that sets a value identical to what it already inherits is not credited — the earlier source keeps the attribution. The <code>deny</code> list only ever grows down the chain — a device can never remove a restriction set above it. Server-only settings never reach the computer itself.</p>
+  <p class="muted small">"Replaces a rule from higher up" means that level changed a value set above it. A <code>deny</code> list only grows on the way down: a computer can never remove a restriction set above it.</p>
 </section>
 <?php layout_footer(); ?>

@@ -307,27 +307,27 @@ $agents = tenant_query(db(), 'SELECT a.id, a.display_name, a.hostname, a.client_
 )->fetchAll();
 
 $scopeName = static function (string $type, ?int $id) use ($clients, $sites, $groups, $agents): string {
-    if ($type === 'global') return 'Everyone (global)';
+    if ($type === 'global') return 'All computers';
     $pools = ['client' => [$clients, 'Client'], 'site' => [$sites, 'Site'], 'group' => [$groups, 'Group']];
     if (isset($pools[$type])) {
         [$pool, $label] = $pools[$type];
         foreach ($pool as $row) if ((int)$row['id'] === (int)$id) return $label . ' — ' . $row['name'];
         return $label . " #$id";
     }
-    foreach ($agents as $a) if ((int)$a['id'] === (int)$id) return 'Device — ' . ($a['display_name'] ?: $a['hostname']);
-    return "Device #$id";
+    foreach ($agents as $a) if ((int)$a['id'] === (int)$id) return 'Computer — ' . ($a['display_name'] ?: $a['hostname']);
+    return "Computer #$id";
 };
 
 $csrf = csrf_token();
 layout_header('Policies', $user);
 ?>
-<div class="page-head"><h2>Policies</h2></div>
-<p class="page-sub">Set policy values once at the client, site, or group level and override only where needed — strongest wins: Device &rsaquo; Group &rsaquo; Site &rsaquo; Client. See exactly what any computer resolves on its <a href="policy_preview.php">effective-policy preview</a>.</p>
+<div class="page-head"><h2>Policies</h2><a class="btn-ghost" href="policy_preview.php">See rules for a computer</a></div>
+<p class="page-sub">Set rules once for a client, site or group, and change them only where needed. A rule set for one computer beats a rule set for its group, site or client.</p>
 <?php if ($flash): ?><div class="alert<?= $flash[0] === 'ok' ? ' alert-ok' : '' ?>"><?= e($flash[1]) ?></div><?php endif; ?>
 
 <div class="seg" role="tablist">
   <a class="seg-btn<?= $tab === 'groups' ? ' is-on' : '' ?>" href="policies.php?tab=groups">Groups</a>
-  <a class="seg-btn<?= $tab === 'policies' ? ' is-on' : '' ?>" href="policies.php?tab=policies">Policy documents</a>
+  <a class="seg-btn<?= $tab === 'policies' ? ' is-on' : '' ?>" href="policies.php?tab=policies">Rule sets</a>
   <a class="seg-btn<?= $tab === 'assignments' ? ' is-on' : '' ?>" href="policies.php?tab=assignments">Assignments</a>
 </div>
 
@@ -429,9 +429,9 @@ layout_header('Policies', $user);
 
 <?php elseif ($tab === 'policies'): ?>
 <section class="card">
-  <h3>Policy documents</h3>
+  <h3>Rule sets</h3>
   <?php if (!$policies): ?>
-    <div class="mp-empty"><span class="mp-empty-ico" aria-hidden="true">&#128196;</span>No policies yet — create one below, then assign it on the Assignments tab.</div>
+    <div class="mp-empty"><span class="mp-empty-ico" aria-hidden="true">&#128196;</span>No rule sets yet. Create one below, then assign it on the Assignments tab.</div>
   <?php else: ?>
   <table class="grid mini"><thead><tr><th>Name</th><th>Description</th><th>Settings</th><th>Updated</th><th>Actions</th></tr></thead><tbody>
     <?php foreach ($policies as $p): ?>
@@ -455,12 +455,12 @@ layout_header('Policies', $user);
 </section>
 
 <section class="card">
-  <h3>Create or update a policy</h3>
+  <h3>Create or update a rule set</h3>
   <form method="post">
     <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
     <input type="hidden" name="action" value="policy_save">
     <div class="cols">
-      <label>Existing policy to update (optional)
+      <label>Rule set to update (optional)
         <select name="id">
           <option value="0">— create new —</option>
           <?php foreach ($policies as $p): ?><option value="<?= (int)$p['id'] ?>"><?= e($p['name']) ?></option><?php endforeach; ?>
@@ -469,23 +469,23 @@ layout_header('Policies', $user);
       <label>Name<input name="name" required placeholder="Locked-down kiosks"></label>
     </div>
     <label>Description (optional)<input name="description" placeholder="What this policy is for"></label>
-    <label>Policy document (JSON)
+    <label>Rules (JSON)
       <textarea name="doc_json" rows="5" required placeholder='{"allow_remote": false, "deny": ["cmd"]}'></textarea>
     </label>
     <!-- Sticky submit (UX sweep #7): stays visible while editing the JSON on a small viewport. -->
     <div class="mp-sticky-actions"><button class="btn-primary">Save policy</button></div>
   </form>
   <p class="muted small">Authorable settings: <code>metrics_interval_s</code> (15–3600), <code>allow_remote</code> (true/false), <code>allowed_tools</code>, <code>deny</code> (lists of tool names — in resolution, deny only ever grows down the chain), <code>auto_approve_tiers</code> (<code>read</code>/<code>mutate</code>), <code>max_blast_radius</code> (1–100), <code>monitor_services</code> (up to 32 Windows service names — watched devices report each as running/stopped, and a stopped watched service raises a critical alert after 3 minutes by default), <code>alert_dependency</code> (<code>{"gateway_device": &lt;device id&gt;}</code> — while that gateway is offline, alert notifications for devices in this scope are recorded as skipped instead of sent; the alerts themselves still open, the gateway's own alert always pages, and a cross-client gateway is structurally ignored). <code>sensor_av_posture</code> (<code>{"enabled": true, "interval_minutes": 15}</code> — Phase 6.1a AV/EDR posture sensing on Windows agents 1.10.0+: real-time protection, tamper protection, and signature age sampled every 5–1440 minutes and alerted through the standard engine; sensing only, never remediation). <code>sensor_rw_canary</code> (<code>{"enabled": true, "interval_minutes": 5}</code> — Phase 6.1b ransomware canary + write-velocity sensing on Windows agents: the agent plants a few decoy documents per volume and reports a critical alert the moment one is touched, plus a critical-only file-write-velocity gauge at ≥200 writes/min sustained 2 minutes; checked every 1–60 minutes; sensing only, never any response action). Alert thresholds and update rings are managed on their own pages, not here. Unknown settings are refused.</p>
-  <p class="mp-panel is-info" style="margin-top:12px"><span class="mp-panel-title">These operational settings are resolved, not yet enforced.</span><span class="mp-panel-sub">Today they are computed per device and shown on the effective-policy preview; agents and job queues begin honoring them in a later phase — they do not block or change any action yet. <strong>Alert thresholds and update rings</strong> (on their own pages) are the settings that change device behavior right now.</span></p>
+  <p class="mp-panel is-info" style="margin-top:12px"><span class="mp-panel-title">These operational settings are resolved, not yet enforced.</span><span class="mp-panel-sub">Today they are computed per device and shown under "See rules for a computer"; agents and job queues begin honoring them in a later phase — they do not block or change any action yet. <strong>Alert thresholds and update rings</strong> (on their own pages) are the settings that change device behavior right now.</span></p>
 </section>
 
 <?php else: ?>
 <section class="card">
   <h3>Assignments</h3>
   <?php if (!$assigns): ?>
-    <div class="mp-empty"><span class="mp-empty-ico" aria-hidden="true">&#128279;</span>Nothing assigned yet — a policy only applies once it is assigned to a scope below.</div>
+    <div class="mp-empty"><span class="mp-empty-ico" aria-hidden="true">&#128279;</span>Nothing assigned yet. A rule set only applies once it is assigned below.</div>
   <?php else: ?>
-  <table class="grid mini"><thead><tr><th>Policy</th><th>Applies to</th><th>Priority</th><th>Status</th><th>Actions</th></tr></thead><tbody>
+  <table class="grid mini"><thead><tr><th>Rule set</th><th>Applies to</th><th>Priority</th><th>Status</th><th>Actions</th></tr></thead><tbody>
     <?php foreach ($assigns as $a): ?>
     <tr>
       <td><?= e($a['policy_name']) ?></td>
@@ -516,33 +516,33 @@ layout_header('Policies', $user);
 </section>
 
 <section class="card">
-  <h3>Assign a policy</h3>
+  <h3>Assign a rule set</h3>
   <form method="post" class="inline-form">
     <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
     <input type="hidden" name="action" value="assign_add">
-    <label>Policy
+    <label>Rule set
       <select name="policy_id" required>
         <?php foreach ($policies as $p): ?><option value="<?= (int)$p['id'] ?>"><?= e($p['name']) ?></option><?php endforeach; ?>
       </select>
     </label>
-    <label>Scope type
+    <label>Applies to
       <select name="scope_type" id="pol-scope-type" required>
-        <option value="global">Everyone (global)</option>
+        <option value="global">All computers</option>
         <option value="client">Client</option>
         <option value="site">Site</option>
         <option value="group">Group</option>
-        <option value="device">Device</option>
+        <option value="device">Computer</option>
       </select>
     </label>
     <label>Client<select name="scope_id_client"><?php foreach ($clients as $c): ?><option value="<?= (int)$c['id'] ?>"><?= e($c['name']) ?></option><?php endforeach; ?></select></label>
     <label>Site<select name="scope_id_site"><?php foreach ($sites as $s): ?><option value="<?= (int)$s['id'] ?>"><?= e($s['name']) ?></option><?php endforeach; ?></select></label>
     <label>Group<select name="scope_id_group"><?php foreach ($groups as $g): ?><option value="<?= (int)$g['id'] ?>"><?= e($g['client_name'] . ' — ' . $g['name']) ?></option><?php endforeach; ?></select></label>
-    <label>Device<select name="scope_id_device"><?php foreach ($agents as $a): ?><option value="<?= (int)$a['id'] ?>"><?= e($a['display_name'] ?: $a['hostname'] ?: ('#' . (int)$a['id'])) ?></option><?php endforeach; ?></select></label>
+    <label>Computer<select name="scope_id_device"><?php foreach ($agents as $a): ?><option value="<?= (int)$a['id'] ?>"><?= e($a['display_name'] ?: $a['hostname'] ?: ('#' . (int)$a['id'])) ?></option><?php endforeach; ?></select></label>
     <input type="hidden" name="scope_id" id="pol-scope-id" value="0">
     <label>Priority<input type="number" name="priority" value="100" min="0" max="10000"></label>
     <button class="btn-primary">Assign</button>
   </form>
-  <p class="muted small">Priority matters only when two assignments hit the SAME scope level — the higher number wins there. Between levels, the closer level always wins (Device &rsaquo; Group &rsaquo; Site &rsaquo; Client &rsaquo; Everyone). Check the result on any device's <a href="policy_preview.php">effective-policy preview</a>.</p>
+  <p class="muted small">Priority matters only when two assignments are at the same level: the higher number wins there. Between levels the closer one always wins: the computer, then its group, then its site, then its client, then all computers. Check the result under <a href="policy_preview.php">See rules for a computer</a>.</p>
 </section>
 <script>
 (function () {

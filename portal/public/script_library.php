@@ -177,7 +177,7 @@ layout_header('Script Library', $user, false, true);
   <h2>Script Library</h2>
   <a class="btn-sm btn-ghost" href="automation.php">Back to Automatic Fixes</a>
 </div>
-<p class="page-sub">Review Milepost built-ins and immutable script publications shared between tenants.</p>
+<p class="page-sub">Scripts built in to Milepost, and scripts other Milepost companies have shared.</p>
 
 <section class="card">
   <div class="seg" role="navigation" aria-label="Script Library views">
@@ -218,6 +218,8 @@ layout_header('Script Library', $user, false, true);
       <?php if ($view === 'mine' && !empty($item['withdrawn'])): ?><span class="tag tag-st-open">withdrawn</span><?php endif; ?>
     </p>
     <?php if ($view !== 'built-in'): ?>
+      <p class="muted small"><?= $view === 'mine' ? 'Shared by your company' : 'Shared by another Milepost company' ?><?php if (!empty($item['published_at'])): ?> on <span data-utc="<?= e(substr((string)$item['published_at'], 0, 16)) ?>"><?= e((string)$item['published_at']) ?> UTC</span><?php endif; ?>.</p>
+      <details class="mp-adv"><summary>Technical details</summary>
       <dl class="muted small" style="display:grid;grid-template-columns:max-content 1fr;gap:4px 12px">
         <dt>Publication</dt><dd><?= e((string)($item['id'] ?? '')) ?></dd>
         <dt>Publisher</dt><dd><?= e('Tenant #' . (string)($item['publisher_tenant_id'] ?? '')) ?></dd>
@@ -229,10 +231,11 @@ layout_header('Script Library', $user, false, true);
           <dt>Reason</dt><dd><?= e((string)($item['withdrawal_reason'] ?? '')) ?></dd>
         <?php endif; ?>
       </dl>
+      </details>
     <?php else: ?>
       <p class="muted small">Category: <?= e((string)($item['category'] ?? '')) ?> · catalog key: <?= e((string)($item['key'] ?? '')) ?></p>
     <?php endif; ?>
-    <h4>Frozen script body</h4>
+    <h4>Script</h4>
     <pre style="white-space:pre-wrap;word-break:break-word;overflow:auto;max-height:520px;border:1px solid var(--border,#ccc);padding:10px;border-radius:6px"><?= e((string)($item['body'] ?? '')) ?></pre>
     <p class="muted small">Declared risk and derived signals are review evidence, not an approval or a safety verdict.</p>
     <?php if ($view === 'community'): ?>

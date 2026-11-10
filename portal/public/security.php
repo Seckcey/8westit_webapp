@@ -401,7 +401,7 @@ layout_header('Computer security', $user, false);
           <?php foreach ([
               'all' => 'All computers', 'current' => 'Security software current', 'attention' => 'Needs attention',
               'not_enrolled' => 'Not enrolled', 'stale' => 'Report is out of date', 'unknown' => 'Status unknown',
-              'linked' => 'Linked to Milepost', 'unlinked' => 'Not linked', 'outdated' => 'Product outdated',
+              'linked' => 'Managed by Milepost', 'unlinked' => 'Not managed by Milepost', 'outdated' => 'Product outdated',
           ] as $value => $label): ?>
             <option value="<?= e($value) ?>"<?= $filter === $value ? ' selected' : '' ?>><?= e($label) ?></option>
           <?php endforeach; ?>
@@ -413,11 +413,11 @@ layout_header('Computer security', $user, false);
     <?php if ($filteredEndpoints === null): ?>
       <p class="muted small">Endpoint details are unavailable. The component summary remains the last accepted evidence.</p>
     <?php elseif ($filteredEndpoints === []): ?>
-      <p class="muted small">No endpoints match this view. This does not prove the environment is empty or fully protected.</p>
+      <p class="muted small">No computers match this view. That does not mean every computer is protected.</p>
     <?php else: ?>
       <div class="security-table-wrap" tabindex="0" role="region" aria-label="Computer security reports">
       <table class="grid mini" style="margin-top:14px">
-        <thead><tr><th>Computer</th><th>Operating system</th><th>Security report</th><th>Milepost link</th><th>Last report</th></tr></thead>
+        <thead><tr><th>Computer</th><th>Operating system</th><th>Protection</th><th>Managed by Milepost</th><th>Last report</th></tr></thead>
         <tbody><?php foreach ($filteredEndpoints as $endpoint): ?>
           <?php $detailQuery = http_build_query(['endpoint' => $endpoint['endpoint_ref'], 'q' => $query, 'filter' => $filter], '', '&', PHP_QUERY_RFC3986); ?>
           <tr>
@@ -426,7 +426,7 @@ layout_header('Computer security', $user, false);
             <td class="muted small"><?= $endpoint['operating_system'] !== '' ? e((string)$endpoint['operating_system']) : 'Not reported' ?></td>
             <td><span class="tag <?= e($protectionClass((string)$endpoint['protection_state'])) ?>"><?= e(mp_security_gateway_protection_label((string)$endpoint['protection_state'])) ?></span>
               <?php if ($endpoint['product_outdated']): ?><div class="muted small">Product reported outdated</div><?php endif; ?></td>
-            <td><?= $endpoint['milepost_linked'] ? 'Linked' : 'Not linked' ?></td>
+            <td><?= $endpoint['milepost_linked'] ? 'Yes' : 'No' ?></td>
             <td class="muted small"><?= e(mp_security_page_utc((string)$endpoint['observed_at'])) ?></td>
           </tr>
         <?php endforeach; ?></tbody>
@@ -468,7 +468,7 @@ layout_header('Computer security', $user, false);
         <details class="mp-adv security-technical">
           <summary>Technical details: software versions and protection modules</summary>
           <dl class="kv">
-            <dt>BEST version</dt><dd><?= $selected['security_agent']['product_version'] === null ? 'Not reported' : e((string)$selected['security_agent']['product_version']) ?></dd>
+            <dt>Bitdefender app version</dt><dd><?= $selected['security_agent']['product_version'] === null ? 'Not reported' : e((string)$selected['security_agent']['product_version']) ?></dd>
             <dt>Engine version</dt><dd><?= $selected['security_agent']['engine_version'] === null ? 'Not reported' : e((string)$selected['security_agent']['engine_version']) ?></dd>
             <dt>Last product update</dt><dd><?= e(mp_security_page_utc($selected['security_agent']['last_update_at'])) ?></dd>
             <dt>Signatures outdated</dt><dd><?= e(mp_security_gateway_fact_label((string)$selected['security_agent']['signatures_outdated'])) ?></dd>

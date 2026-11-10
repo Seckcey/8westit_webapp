@@ -79,7 +79,7 @@ function render_unifi_account(?array $account, array $maps, array $clients, bool
 <div class="page-head"><div><h2>UniFi account sites</h2><p class="page-sub">Discover once, then assign each site to the right Milepost client.</p></div><a class="btn-ghost" href="clients.php">Back to clients</a></div>
 <div class="unifi-account" data-provider-forms>
   <?php if ($flash): ?><p class="unifi-account-note" role="status"><?= e((string)$flash[1]) ?></p><?php endif; ?>
-  <?php if (!$ready || !$schemaReady): ?><p class="unifi-account-note">Site Manager setup is waiting for server configuration and the additive database migration.</p><?php endif; ?>
+  <?php if (!$ready || !$schemaReady): ?><p class="unifi-account-note">UniFi is not set up on this Milepost server yet.</p><?php endif; ?>
   <section class="unifi-account-card"><div class="provider-heading"><h3>Account connection</h3><span class="provider-status"><?= $account === null ? 'Not connected' : ($recent ? 'Recent saved discovery' : 'Discovery needs review') ?></span></div>
     <p>Use a Site Manager API key with access to the intended UniFi sites. Discovery reads sites and console names. An account key cannot guarantee detailed Network access to every console.</p>
     <?php if ($account !== null): ?><p class="unifi-account-meta">Last successful discovery: <?= e($account['last_success_at'] ? $account['last_success_at'] . ' UTC' : 'Never verified') ?>. Refresh discovery before using saved counts to assess the network.</p>

@@ -59,17 +59,17 @@ $licenses = licenses_list();
 layout_header('Software', $user);
 ?>
 <div class="page-head"><h2>Software</h2></div>
-<p class="page-sub">Every application installed across your fleet, and the licenses you track.</p>
+<p class="page-sub">Every app installed on your computers, and the licenses you track.</p>
 <?php if ($flash): ?><div class="alert<?= $flash[0] === 'ok' ? ' alert-ok' : '' ?>"><?= e($flash[1]) ?></div><?php endif; ?>
 
 <section class="card">
   <div class="card-head"><h3>Licenses</h3></div>
-  <p class="muted small">Track paid licenses. "Seats used" is auto-counted from installed-software inventory via the match text (a case-insensitive substring of the app name).</p>
+  <p class="muted small">Track paid licenses. Seats used are counted for you from the apps installed on your computers.</p>
   <?php if (!$licenses): ?>
     <div class="mp-empty"><span class="mp-empty-ico">📋</span>No licenses tracked yet.<?php if ($isAdmin): ?> Add one below to count seats automatically from installed software.<?php endif; ?></div>
   <?php else: ?>
     <table class="grid mini">
-      <thead><tr><th>Product</th><th>Vendor</th><th>Match</th><th>Seats</th><th>Expires</th><th>Notes</th><?php if ($isAdmin): ?><th></th><?php endif; ?></tr></thead>
+      <thead><tr><th>Product</th><th>Vendor</th><th>Counts installs named</th><th>Seats</th><th>Expires</th><th>Notes</th><?php if ($isAdmin): ?><th></th><?php endif; ?></tr></thead>
       <tbody>
       <?php foreach ($licenses as $l):
         $seats = (int)$l['seats']; $used = (int)$l['seats_used'];
@@ -108,7 +108,7 @@ layout_header('Software', $user);
     <div class="rule-editor-row">
       <label>Product<input name="product" id="lic-product" placeholder="Adobe Acrobat Pro" required></label>
       <label>Vendor<input name="vendor" id="lic-vendor" placeholder="Adobe"></label>
-      <label>Match text<input name="match_name" id="lic-match" placeholder="Acrobat"></label>
+      <label>Count installs whose name contains<input name="match_name" id="lic-match" placeholder="Acrobat"></label>
       <label>Seats<input type="number" name="seats" id="lic-seats" value="0" min="0" step="1" style="width:80px"></label>
     </div>
     <div class="rule-editor-row">
@@ -119,7 +119,7 @@ layout_header('Software', $user);
     <div class="rule-editor-actions">
       <button class="btn-sm btn-primary">Save license</button>
       <button type="button" class="btn-sm btn-ghost" data-lic-reset>Clear</button>
-      <span class="muted small">"Match text" auto-counts seats from installed software (leave blank to track manually).</span>
+      <span class="muted small">Leave "Count installs whose name contains" blank to keep the seat count by hand.</span>
     </div>
   </form>
   <?php endif; ?>
@@ -127,7 +127,7 @@ layout_header('Software', $user);
 
 <section class="card">
   <div class="card-head"><h3>Software inventory</h3></div>
-  <p class="muted small">Installed applications across the fleet (from device inventory), most-installed first.</p>
+  <p class="muted small">Every app installed on your computers, most common first.</p>
   <form method="get" style="margin-bottom:10px">
     <span style="position:relative;display:inline-block;max-width:280px;width:100%">
       <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="position:absolute;left:10px;top:50%;transform:translateY(-50%);opacity:.55;pointer-events:none"><circle cx="11" cy="11" r="7"></circle><line x1="21" y1="21" x2="16.5" y2="16.5"></line></svg>
@@ -136,10 +136,10 @@ layout_header('Software', $user);
     <button class="btn-sm btn-ghost">Search</button>
   </form>
   <?php if (!$software): ?>
-    <div class="mp-empty"><span class="mp-empty-ico">💿</span><?= $q !== '' ? 'No apps match “' . e($q) . '”.' : 'No software inventory yet. It appears as agents report installed applications.' ?></div>
+    <div class="mp-empty"><span class="mp-empty-ico">💿</span><?= $q !== '' ? 'No apps match “' . e($q) . '”.' : 'No apps listed yet. They appear once a computer reports what is installed.' ?></div>
   <?php else: ?>
     <table class="grid mini">
-      <thead><tr><th>Application</th><th>Publisher</th><th>Devices</th><th>Versions</th></tr></thead>
+      <thead><tr><th>App</th><th>Publisher</th><th>Computers</th><th>Versions</th></tr></thead>
       <tbody>
       <?php foreach ($software as $s): ?>
         <tr>

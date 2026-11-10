@@ -174,7 +174,7 @@ $decisionUi = static function (array $ctx, string $token, bool $open = false) us
     $curFp = (string)($ctx['fingerprint'] ?? '');     // the reviewed-revision fingerprint (no separate fetch)
     ob_start(); ?>
     <details class="mp-adv mp-decide"<?= $open ? ' open' : '' ?>>
-      <summary>👀 Review &amp; approve / reject</summary>
+      <summary>Review &amp; approve / reject</summary>
       <div class="rule-editor" style="margin-top:8px">
         <p class="muted small">Look over the exact current version shown above, then click <b>Approve</b>. Approving only records your OK — it <b>never turns anything on</b>. If it changes later, your OK expires by itself and it will need a new one.</p>
         <?php if ($token === ''): ?>
@@ -261,7 +261,8 @@ $fmtCadence = static function (array $row) use ($DOW): string {
 layout_header('Automation Approvals', $user);
 ?>
 <div class="page-head"><h2>Automation Approvals</h2><a class="btn-sm btn-ghost" href="automation.php">Back to Automatic Fixes</a></div>
-<p class="muted small">This page is the safety OK list: <b>nothing automatic can run until a person clicks Approve here</b>. Approving only says “I looked at this exact version” — it <b>never turns anything on</b> (turning on is the separate switch back on the Automatic Fixes page, and the background dispatcher re-checks approval before every run). If something changes after you approve it, your OK expires by itself and it needs a new one — that is the seatbelt working, not a bug.</p>
+<p class="page-sub"><b>Nothing automatic can run until a person approves it here.</b> Approving says you looked at this exact version; it <b>never turns anything on</b>.</p>
+<p class="muted small">Turning something on is a separate switch on the Automatic Fixes page, and approval is checked again before every run. If something changes after you approve it, the approval ends by itself and a new one is needed.</p>
 <?php if ($flash): ?><div class="alert<?= $flash[0] === 'ok' ? ' alert-ok' : '' ?>"><?= e($flash[1]) ?></div><?php endif; ?>
 
 <?php
@@ -280,7 +281,7 @@ if ($mpGuide): ?>
 
 <?php if ($needsOk): ?>
 <section class="card" style="border:1px solid var(--blue)">
-  <div class="card-head"><h3>👉 Needs your OK (<?= count($needsOk) ?>)</h3></div>
+  <div class="card-head"><h3>Needs your OK (<?= count($needsOk) ?>)</h3></div>
   <p class="muted small">Click a name — its panel below opens and gets a blue ring. Look at it, then click <b>Approve current revision</b> inside <b>Review &amp; approve / reject</b>. Approval records this revision. Activation is managed separately in Automatic Fixes.</p>
   <ul class="muted small" style="margin:4px 0 0 18px">
     <?php foreach ($needsOk as [$anchor, $label]): ?>

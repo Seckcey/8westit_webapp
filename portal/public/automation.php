@@ -421,7 +421,7 @@ if ($mpGuide): ?>
 </details>
 
 <details class="card mp-collapse" id="sec-scripts">
-  <summary class="card-head mp-collapse-sum"><h3>Reusable repair scripts</h3> <span class="muted small mp-tile-sum">— your saved fixes. Add, edit, or delete them here.</span></summary>
+  <summary class="card-head mp-collapse-sum"><h3>Reusable repair scripts</h3> <span class="muted small mp-tile-sum">Your saved fixes. Add, edit or delete them here.</span></summary>
   <div style="display:flex;justify-content:flex-end">
     <!-- Explorer-style view menu (UX sweep #3). Display-only: it toggles data-view / reorders
          existing rows client-side; the persisted choice is localStorage 'mp-lib-view'. -->
@@ -441,8 +441,8 @@ if ($mpGuide): ?>
       <?php foreach ($scripts as $s): ?>
         <tr>
           <td><b><?= e($s['name']) ?></b> <?= $approvalBadge($approvalStateOf('script', (int)$s['id']), 'script', (int)$s['id']) ?></td>
-          <td class="muted small"><?= e($s['language']) ?></td>
-          <td class="muted small"><?= e((string)($s['risk_level'] ?? 'not set')) ?></td>
+          <td class="muted small"><?= e(['powershell' => 'PowerShell', 'cmd' => 'Command Prompt'][(string)$s['language']] ?? (string)$s['language']) ?></td>
+          <td class="muted small"><?= e(['low' => 'Low risk', 'medium' => 'Medium risk', 'high' => 'High risk'][(string)($s['risk_level'] ?? '')] ?? 'Risk not set') ?></td>
           <td class="muted small mp-vl"><?= e($s['description']) ?></td>
           <td class="muted small mp-vd">v<?= (int)$s['version'] ?></td>
           <td class="muted small mp-vd"><?= (int)$s['run_count'] ?></td>
@@ -498,9 +498,9 @@ if ($mpGuide): ?>
 </details>
 
 <details class="card mp-collapse" id="sec-sched"<?= $prefillScript > 0 ? ' open' : '' ?>>
-  <summary class="card-head mp-collapse-sum"><h3>Scheduled tasks</h3> <span class="muted small mp-tile-sum">— alarm clocks. Run a saved fix on a timer.</span></summary>
+  <summary class="card-head mp-collapse-sum"><h3>Scheduled tasks</h3> <span class="muted small mp-tile-sum">Run a saved fix on a timer.</span></summary>
   <p class="muted small">Run a saved script automatically on a regular schedule, on the computers you choose. Times are shown in UTC. Runs automatically in the background.</p>
-  <?php if ($prefillScript > 0): ?><p class="alert alert-ok">🧭 The script is already picked below<?= $prefillRecommended ? ' and the <b>recommended settings</b> are pre-filled' : '' ?> — check "How often", then <b>Save schedule</b>. It saves turned Off; the Setting-up bubble on your screen keeps walking you.</p><?php endif; ?>
+  <?php if ($prefillScript > 0): ?><p class="alert alert-ok">The script is already picked below<?= $prefillRecommended ? ' and the <b>recommended settings</b> are pre-filled' : '' ?> — check "How often", then <b>Save schedule</b>. It saves turned Off; the Setting-up bubble on your screen keeps walking you.</p><?php endif; ?>
   <?php if (!$schedules): ?>
     <div class="mp-empty"><span class="mp-empty-ico">⏰</span>No scheduled tasks yet.</div>
   <?php else: ?>
@@ -592,9 +592,9 @@ if ($mpGuide): ?>
 </details>
 
 <details class="card mp-collapse" id="sec-auto"<?= $prefillAuto > 0 ? ' open' : '' ?>>
-  <summary class="card-head mp-collapse-sum"><h3>Automatic fixes triggered by alerts</h3> <span class="muted small mp-tile-sum">— smoke-alarm reactions. Run a fix when an alert fires.</span></summary>
+  <summary class="card-head mp-collapse-sum"><h3>Automatic fixes triggered by alerts</h3> <span class="muted small mp-tile-sum">Run a saved fix when an alert opens.</span></summary>
   <p class="muted small">When an alert matches your conditions, Milepost runs a repair script on the affected computer automatically. Safety limits keep it from running too often. Runs automatically in the background.</p>
-  <?php if ($prefillAuto > 0): ?><p class="alert alert-ok">🧭 The script and the <b>recommended safety limits</b> are already filled in below — check them, then <b>Save automatic fix</b>. It saves turned Off; the Setting-up bubble on your screen keeps walking you.</p><?php endif; ?>
+  <?php if ($prefillAuto > 0): ?><p class="alert alert-ok">The script and the <b>recommended safety limits</b> are already filled in below — check them, then <b>Save automatic fix</b>. It saves turned Off; the Setting-up bubble on your screen keeps walking you.</p><?php endif; ?>
   <?php if (!$automations): ?>
     <div class="mp-empty"><span class="mp-empty-ico">🩹</span>No automatic fixes yet.</div>
   <?php else: ?>
@@ -618,12 +618,14 @@ if ($mpGuide): ?>
           <td class="muted small"><?= e($au['script_name']) ?></td>
           <td class="muted small"><?= e($fmtScope($au)) ?></td>
           <td class="muted small">
-            <?= (int)$au['cooldown_min'] ?> min between runs<?= (int)$au['max_per_day'] > 0 ? (' · max ' . (int)$au['max_per_day'] . '/day') : '' ?>
+            <?= (int)$au['cooldown_min'] > 0 ? ('At most once every ' . (int)$au['cooldown_min'] . ' minutes') : 'No wait between runs' ?><?= (int)$au['max_per_day'] > 0 ? (', ' . (int)$au['max_per_day'] . ' times a day') : '' ?>.
             <?php if ($v2Policy !== null): ?>
-              · verify <?= (int)$v2Policy['verification_timeout_min'] ?> min
-              · circuit <?= (int)$v2Policy['circuit_failure_limit'] ?> failures/<?= (int)$v2Policy['circuit_window_min'] ?> min
-              · tenant max <?= (int)$v2Policy['tenant_hourly_cap'] ?>/hour
-              · online within <?= (int)$v2Policy['eligible_seen_within_min'] ?> min
+            <details><summary>Safety limits</summary>
+              Checks within <?= (int)$v2Policy['verification_timeout_min'] ?> minutes that the alert cleared.
+              Stops after <?= (int)$v2Policy['circuit_failure_limit'] ?> failures in <?= (int)$v2Policy['circuit_window_min'] ?> minutes.
+              At most <?= (int)$v2Policy['tenant_hourly_cap'] ?> runs an hour across all your computers.
+              Only runs on a computer seen in the last <?= (int)$v2Policy['eligible_seen_within_min'] ?> minutes.
+            </details>
             <?php endif; ?>
           </td>
           <td>
@@ -642,7 +644,7 @@ if ($mpGuide): ?>
             <?php elseif ($invalidV2): ?>
               <span class="tag tag-st-open">V2 blocked · catalog/profile drift</span>
             <?php else: ?>
-              <span class="tag tag-st-acked">Legacy trigger</span>
+              <span class="tag tag-st-acked">Does not check the result</span>
             <?php endif; ?>
             <?= $approvalBadge($auEff, 'automation', (int)$au['id']) ?>
             <?php if ($au['is_enabled'] && ($auTargets[(int)$au['id']] ?? 0) === 0): ?>
@@ -704,7 +706,7 @@ if ($mpGuide): ?>
 </details>
 
 <details class="card mp-collapse" id="sec-activity">
-  <summary class="card-head mp-collapse-sum"><h3>Recent activity</h3> <span class="muted small mp-tile-sum">— what ran, and what happened.</span></summary>
+  <summary class="card-head mp-collapse-sum"><h3>Recent activity</h3> <span class="muted small mp-tile-sum">What ran, and what happened.</span></summary>
   <p class="muted small">A job finishing is not the same as the alert recovering. V2 shows “Healed” only after fresh post-job alert evidence proves recovery.</p>
   <?php
     $runs = automation_recent_runs(30);
@@ -749,7 +751,7 @@ if ($mpGuide): ?>
 </details>
 
 <details class="card mp-collapse" id="sec-playbooks">
-  <summary class="card-head mp-collapse-sum"><h3>Ready-made fixes</h3> <span class="muted small mp-tile-sum">— fixes we built for you. Save one to use it.</span></summary>
+  <summary class="card-head mp-collapse-sum"><h3>Ready-made fixes</h3> <span class="muted small mp-tile-sum">Fixes we built for you. Save one to use it.</span></summary>
   <p class="muted small">Ready-to-use fixes for common problems. Save one to reuse it — then run it on demand, on a schedule, or automatically when an alert happens.</p>
   <?php /* UX sweep 2026-07-29: a fix already in the library shows "In your library" instead of a Save
        button that would just bounce off the duplicate-name check (founder hit this same evening). */ ?>
