@@ -2,9 +2,10 @@
 /**
  * Updates: which computers are behind on Windows updates, at which client, and the plans that install them.
  *
- * Read side only. Every figure comes from patch_compliance_report() (one row per client, with its sites),
- * plus one patch_fleet($clientId) read for each client that has critical updates, to count computers
- * rather than updates. Plans and rules load from patches_data.php and post to patches_action.php.
+ * Read side only. Every figure comes from one query, patch_compliance_report_or_null() (one row per
+ * client, with its sites, including how many computers need a critical update). null means the read
+ * failed, which is shown as a failure with a retry and never as an empty workspace.
+ * Plans and rules load from patches_data.php and post to patches_action.php.
  */
 declare(strict_types=1);
 require_once __DIR__ . '/../lib/render.php';
@@ -17,7 +18,9 @@ $isAdmin = ($user['role'] ?? '') === 'admin';
 $canAddComputer = in_array((string)($user['role'] ?? ''), ['admin', 'tech'], true);
 $patchOn = patch_enabled();
 
-$compliance = patch_compliance_report() ?: [];
+$report     = patch_compliance_report_or_null();
+$loadFailed = $report === null;   // the query could not run: unknown, not "no computers"
+$compliance = $report ?? [];
 
 // Fleet totals from the rows already loaded.
 $fDevices = 0; $fReporting = 0; $fCompliant = 0; $fPending = 0; $fCritical = 0; $fReboots = 0;
@@ -53,16 +56,15 @@ usort($clientRows, static fn (array $a, array $b): int =>
     [(int)$b['critical'], (int)$b['pending'], $b['_behind']] <=> [(int)$a['critical'], (int)$a['pending'], $a['_behind']]
         ?: strcasecmp($a['_name'], $b['_name']));
 
-// Computers (not updates) that need a critical update: patch_fleet() per client that has any.
+// Computers (not updates) that need a critical update, counted by the same query as everything else.
 $critComputers = 0; $critClients = 0; $critUnlinked = 0; $worstClient = '';
 foreach ($clientRows as $c) {
-    if ((int)$c['critical'] <= 0) continue;
-    if (!$c['_linked']) { $critUnlinked = (int)$c['critical']; continue; }
+    $n = (int)($c['critical_devices'] ?? 0);
+    if ($n <= 0) continue;
+    $critComputers += $n;
+    if (!$c['_linked']) { $critUnlinked = $n; continue; }
     $critClients++;
     if ($worstClient === '') $worstClient = $c['_name'];
-    foreach (patch_fleet((int)$c['client_id']) as $row) {
-        if ((int)($row['critical_count'] ?? 0) > 0) $critComputers++;
-    }
 }
 
 // Filter and search work without JavaScript through the query string; the script below makes them instant.
@@ -78,24 +80,28 @@ foreach ($clientRows as $i => $c) {
     if ($clientRows[$i]['_visible']) $visible++;
 }
 
-$pct = static fn ($v): string => $v === null ? 'not known yet' : rtrim(rtrim(number_format((float)$v, 1), '0'), '.') . '%';
+$pct = static fn ($v): string => rtrim(rtrim(number_format((float)$v, 1), '0'), '.') . '%';
 $plural = static fn (int $n, string $one, string $many): string => $n . ' ' . ($n === 1 ? $one : $many);
 /** One number cell; a zero is quiet, and critical is the only red. */
 $num = static function (int $n, string $label, string $class = '', bool $critical = false): string {
     $inner = ($critical && $n > 0) ? '<span class="tag tag-sev-critical">' . $n . '</span>' : (string)$n;
     return '<td class="upd-num' . ($class !== '' ? ' ' . $class : '') . ($n === 0 ? ' upd-zero' : '') . '" data-label="' . e($label) . '">' . $inner . '</td>';
 };
-/** Up to date as a meter with the count beside it; the average installed share stays on hover. */
+/** Up to date as a meter with the count beside it, and the average installed share as text beneath. */
 $meter = static function (array $r) use ($pct): string {
     $devices = max(1, (int)$r['devices']); $ok = min($devices, (int)$r['compliant']);
-    return '<td class="upd-cell-meter" data-label="Up to date" title="Average share of updates installed: ' . e($pct($r['avg_compliance'] ?? null)) . '">'
+    $avg = ($r['avg_compliance'] ?? null) === null
+        ? 'No average yet'
+        : e($pct($r['avg_compliance'])) . ' of updates installed, on average';
+    return '<td class="upd-cell-meter" data-label="Up to date">'
         . '<div class="upd-uptodate"><progress class="upd-meter" max="' . $devices . '" value="' . $ok . '" aria-hidden="true"></progress>'
-        . '<span>' . $ok . ' of ' . (int)$r['devices'] . '</span></div></td>';
+        . '<span>' . $ok . ' of ' . (int)$r['devices'] . '</span></div>'
+        . '<div class="upd-avg">' . $avg . '</div></td>';
 };
 
 layout_header('Updates', $user);
 ?>
-<link rel="stylesheet" href="assets/css/updates.css?v=<?= e(MP_ASSET_VER) ?>-updates2">
+<link rel="stylesheet" href="assets/css/updates.css?v=<?= e(MP_ASSET_VER) ?>-updates3">
 <div class="updates-page">
 <div class="page-head">
   <div>
@@ -122,7 +128,15 @@ layout_header('Updates', $user);
   </div>
 <?php endif; ?>
 
-<?php if ($fDevices === 0): ?>
+<?php if ($loadFailed): ?>
+  <div class="upd-callout is-caution" role="alert" data-upd-report-failed>
+    <div>
+      <strong>Update figures could not be loaded.</strong>
+      <p>Milepost could not read which computers are behind just now. Nothing here says they are up to date. Check your connection and try again.</p>
+    </div>
+    <a class="btn-sm btn-ghost" href="patches.php">Try again</a>
+  </div>
+<?php elseif ($fDevices === 0): ?>
   <div class="mp-empty upd-empty" data-upd-empty>
     <span class="mp-empty-ico" aria-hidden="true"><?= mp_nav_icon('updates') ?></span>
     <strong>No computers yet</strong>
@@ -135,19 +149,19 @@ layout_header('Updates', $user);
       <span class="mp-stat-label">Up to date</span>
       <span class="mp-stat-val"><?= $pctUpToDate ?>%</span>
       <progress class="upd-meter" max="<?= $fDevices ?>" value="<?= $fCompliant ?>" aria-hidden="true"></progress>
-      <span class="upd-tile-note"><?= $fCompliant ?> of <?= e($plural($fDevices, 'computer', 'computers')) ?></span>
+      <span class="upd-tile-note"><?= $fCompliant ?> of <?= e($plural($fDevices, 'computer', 'computers')) ?> have nothing waiting to install. A restart may still be owed.</span>
     </div>
     <div class="mp-stat" data-upd-tile="critical">
       <span class="mp-stat-label">Critical updates</span>
-      <?php if ($fCritical === 0): ?>
+      <?php if ($critComputers === 0): ?>
         <span class="mp-stat-val">0</span>
         <span class="upd-tile-note"><?= $fReporting === 0 ? 'No update report yet' : 'None waiting on computers that have reported' ?></span>
-      <?php elseif ($critComputers > 0): ?>
-        <span class="mp-stat-val"><?= $critComputers ?> <small><?= $critComputers === 1 ? 'computer' : 'computers' ?></small></span>
-        <span class="upd-tile-note">at <?= e($plural($critClients, 'client', 'clients')) ?><?= $critUnlinked > 0 ? ', plus computers not linked to a client' : '' ?></span>
       <?php else: ?>
-        <span class="mp-stat-val"><?= $critUnlinked ?> <small><?= $critUnlinked === 1 ? 'update' : 'updates' ?></small></span>
-        <span class="upd-tile-note">on computers not linked to a client</span>
+        <span class="mp-stat-val"><?= $critComputers ?> <small><?= $critComputers === 1 ? 'computer' : 'computers' ?></small></span>
+        <span class="upd-tile-note"><?php
+          if ($critClients > 0) echo 'at ' . e($plural($critClients, 'client', 'clients')) . ($critUnlinked > 0 ? ', and ' . $critUnlinked . ' not linked to a client' : '');
+          else echo 'not linked to a client';
+        ?></span>
       <?php endif; ?>
     </div>
     <div class="mp-stat" data-upd-tile="restart">
@@ -166,15 +180,14 @@ layout_header('Updates', $user);
   // One line, and only when something needs saying. Critical keeps red; waiting is amber.
   $showThem = ($show !== 'needs' || $q !== '')
       ? '<a class="btn-sm btn-ghost" href="patches.php?show=needs" data-upd-filter="needs" data-upd-jump>Show them</a>' : '';
-  if ($fCritical > 0): ?>
+  if ($critComputers > 0): ?>
     <div class="upd-callout is-urgent" data-upd-callout="critical">
       <div>
-        <?php if ($critComputers > 0): ?>
-          <strong><?= e($plural($critComputers, 'computer needs', 'computers need')) ?> critical security updates.</strong>
+        <strong><?= e($plural($critComputers, 'computer needs', 'computers need')) ?> critical security updates.</strong>
+        <?php if ($worstClient !== ''): ?>
           <p>Start with <?= e($worstClient) ?>.</p>
         <?php else: ?>
-          <strong>Critical security updates are waiting on computers that are not linked to a client.</strong>
-          <p>Link them to a client so an update plan can reach them.</p>
+          <p>They are not linked to a client. Link them so an update plan can reach them.</p>
         <?php endif; ?>
       </div>
       <?= $showThem ?>
@@ -220,7 +233,7 @@ layout_header('Updates', $user);
   <table class="grid upd-table" id="upd-clients">
     <thead><tr>
       <th scope="col">Client and site</th>
-      <th scope="col" title="Computers with nothing waiting to install, out of all computers">Up to date</th>
+      <th scope="col" title="Computers with nothing waiting to install, out of all computers. A restart may still be owed.">Up to date</th>
       <th scope="col" class="upd-num" title="Urgent security updates waiting to install">Critical</th>
       <th scope="col" class="upd-num" title="All updates waiting to install">Waiting</th>
       <th scope="col" class="upd-num" title="Computers that need a restart to finish updating">Restart</th>
@@ -458,7 +471,7 @@ layout_header('Updates', $user);
       const inprog = (p.pending || 0) + (p.installing || 0) + (p.installed || 0);
       const progTd = el('td', 'muted small', `${p.verified || 0} of ${ro.total} done, ${p.failed || 0} failed, ${inprog} in progress`);
       if (gate.held) {
-        progTd.appendChild(el('div', 'muted small', 'Paused because computers in this plan have open alerts'));
+        progTd.appendChild(el('div', 'muted small', 'Held because computers in this plan have open alerts'));
         progTd.appendChild(el('div', null, gate.reason));
         const age = gate.age_seconds == null ? 'Age unknown' : `Observed for ${Math.floor(gate.age_seconds / 60)} min`;
         progTd.appendChild(el('div', 'muted small', `${age} · first observed ${gate.started_at || 'unknown'} UTC`));
@@ -625,6 +638,13 @@ layout_header('Updates', $user);
   }
 
   // The plan editor opens from the page head, or from a client row with that client already chosen.
+  // From the page head it always starts clean, so a client picked earlier on a row cannot linger.
+  function newPlan() {
+    $('ro-name').value = '';
+    $('ro-scope-type').value = 'global';
+    $('ro-scope-id').textContent = '';
+    openPlanEditor();
+  }
   function openPlanEditor() {
     $('ro-editor').hidden = false; $('ro-msg').textContent = '';
     fillTarget('ro-scope-type', 'ro-target-wrap', 'ro-scope-id'); updateRoWindowWarn(); updateRoRecurrence();
@@ -684,7 +704,7 @@ layout_header('Updates', $user);
   }
 
   if (ADMIN) {
-    $('ro-add').addEventListener('click', openPlanEditor);
+    $('ro-add').addEventListener('click', newPlan);
     $('ro-cancel').addEventListener('click', () => { $('ro-editor').hidden = true; });
     $('ro-scope-type').addEventListener('change', () => fillTarget('ro-scope-type', 'ro-target-wrap', 'ro-scope-id'));
     $('ro-window').addEventListener('change', updateRoWindowWarn);

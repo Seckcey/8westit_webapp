@@ -52,9 +52,10 @@
 .upd-table tbody th{font-weight:600;text-align:left;overflow-wrap:anywhere}
 .upd-table .upd-num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 .upd-table .upd-zero{color:var(--ink-3)}
-.upd-uptodate{display:flex;align-items:center;gap:10px;min-width:150px}
+.upd-uptodate{display:flex;align-items:center;gap:10px;min-width:205px}
 .upd-uptodate .upd-meter{flex:1 1 80px;max-width:130px}
 .upd-uptodate span{white-space:nowrap;font-variant-numeric:tabular-nums}
+.upd-avg{margin-top:2px;font-size:12.5px;line-height:1.4;color:var(--ink-3);font-variant-numeric:tabular-nums;white-space:nowrap}
 .upd-act{text-align:right;white-space:nowrap}
 .upd-site>*{font-size:13px;color:var(--slate)}
 .upd-table tbody .upd-site th{font-weight:400;padding-left:34px}

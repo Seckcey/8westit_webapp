@@ -1,0 +1,214 @@
+'use strict';
+/**
+ * UPDATES PAGE — what the page script does, not what it says.
+ *
+ * Runs the real inline script of portal/public/patches.php in a small stand-in for the browser and
+ * drives it the way a person would. These are the behaviours a string check cannot protect:
+ *
+ *   1. "Update this client" only fills the plan editor. It sends nothing by itself.
+ *   2. Only submitting the editor posts, and what it posts is a draft (rollout_create). Nothing starts.
+ *   3. "New update plan" always opens a clean editor, even after a client row had filled it.
+ *   4. A failed load ends in a message, and "Try again" really loads again.
+ *   5. A technician's page wires no plan controls at all.
+ */
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const PAGE = fs.readFileSync(path.resolve(__dirname, '../../portal/public/patches.php'), 'utf8').replace(/\r\n/g, '\n');
+
+/** The page's one inline script, with its three PHP values filled in. */
+function pageScript(admin) {
+  const start = PAGE.indexOf('<script>\n(function () {');
+  const end = PAGE.indexOf('</script>', start);
+  assert.ok(start > 0 && end > start, 'the page has its inline script');
+  const values = ['"synthetic-csrf"', admin ? 'true' : 'false', '"all"'];
+  let seen = 0;
+  const js = PAGE.slice(start + '<script>'.length, end).replace(/<\?=[\s\S]*?\?>/g, () => values[seen++]);
+  assert.strictEqual(seen, 3, 'the script takes exactly three values from PHP: the CSRF token, the admin flag, the filter');
+  return js;
+}
+
+class El {
+  constructor(tag, id) { this.tag = tag; this.id = id || ''; this.children = []; this.options = []; this.handlers = {}; this.attrs = {}; this.hidden = false; this.value = ''; this.className = ''; this._text = ''; this.checked = false; }
+  get textContent() { return this._text + this.children.map((c) => c.textContent).join(''); }
+  set textContent(v) { this._text = String(v); this.children = []; this.options = []; }
+  get length() { return this.options.length; }
+  set length(n) { this.options.length = n; }
+  appendChild(c) { this.children.push(c); if (c.tag === 'option') this.options.push(c); return c; }
+  addEventListener(type, fn) { (this.handlers[type] = this.handlers[type] || []).push(fn); }
+  async fire(type, ev = {}) { for (const fn of this.handlers[type] || []) await fn({ preventDefault() {}, target: this, ...ev }); }
+  setAttribute(k, v) { this.attrs[k] = String(v); }
+  getAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k) ? this.attrs[k] : null; }
+  hasAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k); }
+  removeAttribute(k) { delete this.attrs[k]; }
+  querySelectorAll() { return []; }
+  closest() { return null; }
+  scrollIntoView() { this.scrolledTo = (this.scrolledTo || 0) + 1; }
+  focus() { this.focused = true; }
+  get classList() { return { toggle() {}, add() {}, remove() {} }; }
+}
+
+const EVERYONE = ['upd-load-error', 'upd-load-error-title', 'upd-load-error-text', 'upd-retry', 'ro-list', 'ro-schedule-list', 'pr-list', 'deploy-plans'];
+const ADMIN_ONLY = ['ro-add', 'ro-editor', 'ro-msg', 'ro-name', 'ro-scope-type', 'ro-target-wrap', 'ro-scope-id', 'ro-window', 'ro-window-warn', 'ro-recurrence',
+  'ro-at', 'ro-at-wrap', 'ro-at-local', 'ro-dow', 'ro-dow-wrap', 'ro-dom', 'ro-dom-wrap', 'ro-advance', 'ro-maxfail', 'ro-cancel',
+  'pr-add', 'pr-editor', 'pr-msg', 'pr-policy-id', 'pr-name', 'pr-scope-type', 'pr-target-wrap', 'pr-scope-id', 'pr-ring', 'pr-enabled', 'pr-reboot',
+  'pr-grace', 'pr-prompt', 'pr-winget', 'pr-cancel'];
+
+const GOOD = () => ({
+  ok: true, enabled: true,
+  rollouts: [{ id: 3, name: 'Synthetic plan', scope_label: 'Client: Harbor Dental', current_ring: 'canary', status: 'draft', ring_order: ['canary', 'broad'],
+    health_gate: { held: false, state: 'inactive', history: [] }, window_resolvable: true, window_active: true, progress: {}, total: 0 }],
+  schedules: [], rules: [],
+  scopes: { clients: [{ id: 5, name: 'Tanner Engineering' }, { id: 12, name: 'Harbor Dental' }], sites: [], groups: [], agents: [] },
+  windows: [{ id: 1, name: 'Weeknights' }], windows_any_enabled: true,
+});
+
+/** Runs the page script. `replies` is a queue of replies for fetch; the last one repeats. */
+function open({ admin = true, replies = [GOOD()] } = {}) {
+  const els = new Map();
+  for (const id of [...EVERYONE, ...(admin ? ADMIN_ONLY : [])]) els.set(id, new El(id.includes('scope') || id === 'ro-window' ? 'select' : 'div', id));
+  if (admin) { els.get('ro-recurrence').value = 'once'; els.get('ro-scope-type').value = 'global'; els.get('ro-at').value = '03:00'; els.get('ro-advance').value = '1440'; els.get('ro-maxfail').value = '20'; els.get('ro-editor').hidden = true; els.get('ro-window').appendChild(new El('option')); }
+  els.get('upd-load-error').hidden = true;
+  const calls = [];
+  const docHandlers = [];
+  let timer = null;
+  const rings = [Object.assign(new El('input'), { checked: true, value: 'canary' }), Object.assign(new El('input'), { checked: true, value: 'broad' })];
+  const context = {
+    document: {
+      getElementById: (id) => els.get(id) || null,
+      createElement: (tag) => new El(tag),
+      querySelectorAll: (sel) => (sel === '.ro-ring' ? rings : []),
+      addEventListener: (type, fn) => { if (type === 'click') docHandlers.push(fn); },
+      documentElement: { getAttribute: () => 'system' },
+    },
+    window: { mpToast: (m) => { context.toasts.push(m); }, matchMedia: () => ({ matches: true }), location: { href: 'https://portal.example.test/patches.php' }, history: { replaceState() {} } },
+    toasts: [],
+    fetch: async (url, opts = {}) => {
+      calls.push({ url, method: (opts.method || 'GET').toUpperCase(), body: opts.body || null });
+      if ((opts.method || 'GET').toUpperCase() === 'POST') return { ok: true, status: 200, json: async () => ({ ok: true, id: 9 }) };
+      const reply = replies.length > 1 ? replies.shift() : replies[0];
+      if (reply === 'network') throw new Error('offline');
+      if (reply === 'http500') return { ok: false, status: 500, json: async () => { throw new Error('not json'); } };
+      return { ok: true, status: 200, json: async () => reply };
+    },
+    setInterval: (fn) => { timer = fn; return 1; },
+    URLSearchParams, URL, Date, console,
+    confirm: () => { throw new Error('nothing in these tests should ask for confirmation'); },
+    alert: () => { throw new Error('nothing in these tests should raise an alert'); },
+  };
+  vm.createContext(context);
+  vm.runInContext(pageScript(admin), context);
+  const settle = async () => { for (let i = 0; i < 6; i++) await new Promise((r) => setImmediate(r)); };
+  const click = async (attrs) => {
+    const target = { closest: (sel) => { const key = sel.replace(/^\[|\]$/g, ''); return Object.prototype.hasOwnProperty.call(attrs, key) ? Object.assign(new El('button'), { attrs }) : null; } };
+    for (const fn of docHandlers) await fn({ target, preventDefault() {} });
+    await settle();
+  };
+  return { $: (id) => els.get(id), calls, click, settle, tick: async () => { await timer(); await settle(); }, replies, toasts: context.toasts,
+    gets: () => calls.filter((c) => c.method === 'GET'), posts: () => calls.filter((c) => c.method === 'POST') };
+}
+
+const ROW = { 'data-upd-plan': '12', 'data-upd-plan-name': 'Harbor Dental' };
+
+test('"Update this client" fills the plan editor and sends nothing by itself', async () => {
+  const p = open();
+  await p.settle();
+  assert.strictEqual(p.calls.length, 1, 'opening the page makes one request: the plan data');
+  await p.click(ROW);
+  assert.strictEqual(p.calls.length, 1, 'clicking "Update this client" makes no request of any kind');
+  assert.strictEqual(p.posts().length, 0, 'nothing is posted');
+  assert.strictEqual(p.$('ro-editor').hidden, false, 'the editor opens');
+  assert.strictEqual(p.$('ro-scope-type').value, 'client');
+  assert.strictEqual(p.$('ro-scope-id').value, '12', 'the target is the client on that row');
+  assert.match(p.$('ro-name').value, /^Harbor Dental updates, /, 'the name starts with the client');
+  assert.strictEqual(p.$('ro-target-wrap').hidden, false);
+});
+
+test('"Update this client" works before the plan data has loaded, and still sends nothing', async () => {
+  const p = open({ replies: ['http500'] });
+  await p.settle();
+  await p.click(ROW);
+  assert.strictEqual(p.posts().length, 0);
+  assert.strictEqual(p.$('ro-scope-id').value, '12', 'the row itself supplies the client');
+  assert.strictEqual(p.$('ro-scope-id').options.length, 1);
+  assert.strictEqual(p.$('ro-window-warn').hidden, true, 'no "would never start" warning while the data is unknown');
+});
+
+test('only submitting the editor posts, and it posts a draft that nothing starts', async () => {
+  const p = open();
+  await p.settle();
+  await p.click(ROW);
+  await p.$('ro-editor').fire('submit');
+  await p.settle();
+  const posts = p.posts();
+  assert.strictEqual(posts.length, 1, 'one post, made by the submit');
+  assert.strictEqual(posts[0].url, 'patches_action.php');
+  assert.strictEqual(posts[0].body.get('action'), 'rollout_create', 'the existing create action: a draft');
+  assert.strictEqual(posts[0].body.get('scope_type'), 'client');
+  assert.strictEqual(posts[0].body.get('scope_id'), '12');
+  assert.strictEqual(posts[0].body.get('ring_order'), 'canary,broad');
+  assert.strictEqual(posts[0].body.get('csrf'), 'synthetic-csrf');
+  assert.ok(!p.calls.some((c) => c.body && c.body.get('action') === 'rollout_status'), 'the plan is not started: Start stays a separate press');
+  assert.deepStrictEqual(p.toasts, ['Plan saved. Press Start to begin.']);
+  assert.strictEqual(p.$('ro-editor').hidden, true);
+});
+
+test('"New update plan" always opens a clean editor', async () => {
+  const p = open();
+  await p.settle();
+  await p.click(ROW);
+  await p.$('ro-cancel').fire('click');
+  assert.strictEqual(p.$('ro-editor').hidden, true, 'Cancel closes the editor');
+  await p.$('ro-add').fire('click');
+  assert.strictEqual(p.$('ro-editor').hidden, false);
+  assert.strictEqual(p.$('ro-name').value, '', 'the name no longer names the client from the row');
+  assert.strictEqual(p.$('ro-scope-type').value, 'global', 'Applies to is back to all computers');
+  assert.strictEqual(p.$('ro-target-wrap').hidden, true, 'no target is offered for all computers');
+  assert.strictEqual(p.$('ro-scope-id').options.length, 0, 'no stale target is left selected');
+  assert.strictEqual(p.posts().length, 0);
+  // and the other way round: a row after "New update plan" names its own client
+  await p.click({ 'data-upd-plan': '5', 'data-upd-plan-name': 'Tanner Engineering' });
+  assert.strictEqual(p.$('ro-scope-id').value, '5');
+  assert.match(p.$('ro-name').value, /^Tanner Engineering updates, /);
+});
+
+for (const failure of ['http500', 'network', { ok: false }, { ok: true }]) {
+  test(`a failed load (${typeof failure === 'string' ? failure : JSON.stringify(failure)}) ends in a message, and "Try again" loads again`, async () => {
+    const p = open({ replies: [failure, GOOD()] });
+    await p.settle();
+    assert.strictEqual(p.$('upd-load-error').hidden, false, 'the failure is shown');
+    assert.strictEqual(p.$('upd-load-error-title').textContent, 'Update plans could not be loaded.');
+    assert.strictEqual(p.$('ro-list').children.length, 0, 'no loading rows are left behind');
+    assert.match(p.$('pr-list').textContent, /could not be loaded/);
+    const retry = p.$('upd-retry').fire('click');   // not awaited: look at the page while it is loading
+    assert.strictEqual(p.$('upd-load-error').hidden, true, 'the message clears as the retry starts');
+    assert.strictEqual(p.$('ro-list').children[0].className, 'upd-skel-rows', 'loading rows show while it loads');
+    await retry; await p.settle();
+    assert.strictEqual(p.gets().length, 2, '"Try again" made a second request');
+    assert.strictEqual(p.$('upd-load-error').hidden, true);
+    assert.strictEqual(p.$('ro-list').children[0].tag, 'table', 'the plans are on the page');
+    assert.match(p.$('ro-list').textContent, /Synthetic plan/);
+  });
+}
+
+test('a refresh that fails keeps the last list and says so', async () => {
+  const p = open({ replies: [GOOD(), 'http500'] });
+  await p.settle();
+  assert.strictEqual(p.$('ro-list').children[0].tag, 'table');
+  await p.tick();   // the 30 second refresh
+  assert.strictEqual(p.$('upd-load-error').hidden, false);
+  assert.strictEqual(p.$('upd-load-error-title').textContent, 'Update plans could not be refreshed.');
+  assert.strictEqual(p.$('ro-list').children[0].tag, 'table', 'the last list stays on the page');
+});
+
+test('a technician page wires no plan controls', async () => {
+  const p = open({ admin: false });
+  await p.settle();
+  await p.click(ROW);
+  assert.strictEqual(p.calls.length, 1, 'a row click does nothing for a technician');
+  assert.strictEqual(p.posts().length, 0);
+  assert.match(p.$('ro-list').textContent, /Synthetic plan/, 'the plan list still shows');
+});

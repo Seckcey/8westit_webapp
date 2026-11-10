@@ -31,40 +31,41 @@ PHP);
 file_put_contents($root . '/lib/patch.php', <<<'PHP'
 <?php
 function patch_enabled(): bool { return (bool)$GLOBALS['test_on']; }
-function patch_compliance_report(): array { return $GLOBALS['test_report']; }
-function patch_fleet(?int $clientId = null): array { $GLOBALS['fleet_calls'][] = $clientId; return $GLOBALS['test_fleet'][(string)$clientId] ?? []; }
+function patch_compliance_report_or_null(): ?array { $GLOBALS['report_calls']++; return $GLOBALS['test_report']; }
+function patch_compliance_report(): array { throw new LogicException('The page must use the read that can report a failure'); }
+function patch_fleet(?int $clientId = null): array { $GLOBALS['fleet_calls'][] = $clientId; return []; }
 PHP);
 file_put_contents($root . '/run.php', <<<'PHP'
 <?php
 $input = json_decode(base64_decode($argv[1]), true, 16, JSON_THROW_ON_ERROR);
 $GLOBALS['test_user'] = $input['user'] + ['id' => 1, 'username' => 'synthetic'];
 $GLOBALS['test_on'] = $input['on']; $GLOBALS['test_report'] = $input['report']; $GLOBALS['test_fleet'] = $input['fleet'];
-$GLOBALS['fleet_calls'] = []; $GLOBALS['title'] = '';
+$GLOBALS['fleet_calls'] = []; $GLOBALS['report_calls'] = 0; $GLOBALS['title'] = '';
 $_GET = $input['get']; $_SERVER['REQUEST_METHOD'] = 'GET';
 register_shutdown_function(static function (): void {
-    echo "\n__TEST_STATE__" . json_encode(['status' => http_response_code() ?: 200, 'fleet_calls' => $GLOBALS['fleet_calls'], 'title' => $GLOBALS['title']]);
+    echo "\n__TEST_STATE__" . json_encode(['status' => http_response_code() ?: 200, 'fleet_calls' => $GLOBALS['fleet_calls'], 'report_calls' => $GLOBALS['report_calls'], 'title' => $GLOBALS['title']]);
 });
 require __DIR__ . '/public/patches.php';
 PHP);
 
-$site = static fn (string $name, int $devices, int $reporting, int $compliant, int $pending, int $critical, int $reboots): array =>
-    ['site' => $name, 'devices' => $devices, 'reporting' => $reporting, 'avg_compliance' => 90.0, 'pending' => $pending,
-     'critical' => $critical, 'reboots' => $reboots, 'app_updates' => 0, 'compliant' => $compliant];
-$client = static fn (int $id, string $name, int $devices, int $reporting, int $compliant, int $pending, int $critical, int $reboots, int $apps, array $sites): array =>
+$site = static fn (string $name, int $devices, int $reporting, int $compliant, int $pending, int $critical, int $reboots, int $critDevices = 0): array =>
+    ['site' => $name, 'devices' => $devices, 'reporting' => $reporting, 'avg_compliance' => $reporting > 0 ? 90.0 : null, 'pending' => $pending,
+     'critical' => $critical, 'critical_devices' => $critDevices, 'reboots' => $reboots, 'app_updates' => 0, 'compliant' => $compliant];
+$client = static fn (int $id, string $name, int $devices, int $reporting, int $compliant, int $pending, int $critical, int $reboots, int $apps, array $sites, int $critDevices = 0): array =>
     ['client_id' => $id, 'name' => $name, 'devices' => $devices, 'reporting' => $reporting, 'pending' => $pending, 'critical' => $critical,
-     'reboots' => $reboots, 'app_updates' => $apps, 'compliant' => $compliant, 'avg_compliance' => 91.5, 'sites' => $sites];
+     'critical_devices' => $critDevices, 'reboots' => $reboots, 'app_updates' => $apps, 'compliant' => $compliant,
+     'avg_compliance' => $reporting > 0 ? 91.5 : null, 'sites' => $sites];
 // Deliberately not in worst-first order: the page has to sort.
 $report = [
     $client(7, 'Example Law', 12, 12, 12, 0, 0, 0, 0, [$site('(no site)', 12, 12, 12, 0, 0, 0)]),
-    $client(12, 'Harbor Dental', 22, 21, 18, 9, 3, 2, 4, [$site('Main office', 14, 14, 11, 6, 3, 1), $site('Annex', 8, 7, 7, 3, 0, 1)]),
+    $client(12, 'Harbor Dental', 22, 21, 18, 9, 3, 2, 4, [$site('Main office', 14, 14, 11, 6, 3, 1, 2), $site('Annex', 8, 7, 7, 3, 0, 1)], 2),
     $client(0, '(unassigned)', 2, 1, 1, 0, 0, 0, 0, [$site('(no site)', 2, 1, 1, 0, 0, 0)]),
     $client(5, 'Tanner & <b>Sons</b>', 15, 15, 13, 4, 0, 0, 1, [$site('(no site)', 15, 15, 13, 4, 0, 0)]),
 ];
-$fleet = ['12' => [101 => ['critical_count' => 2], 102 => ['critical_count' => 1], 103 => ['critical_count' => 0]]];
-
-$run = static function (string $role, array $get = [], ?array $rows = null, bool $on = true, array $fleetRows = null) use ($root, $report, $fleet): array {
-    $arg = base64_encode(json_encode(['user' => ['role' => $role, 'tenant_id' => 1], 'get' => $get, 'report' => $rows ?? $report,
-        'fleet' => $fleetRows ?? $fleet, 'on' => $on], JSON_THROW_ON_ERROR));
+/** $rows: null = the fixture above, false = the report read failed, [] = a workspace with no computers. */
+$run = static function (string $role, array $get = [], array|false|null $rows = null, bool $on = true) use ($root, $report): array {
+    $arg = base64_encode(json_encode(['user' => ['role' => $role, 'tenant_id' => 1], 'get' => $get,
+        'report' => $rows === false ? null : ($rows ?? $report), 'fleet' => [], 'on' => $on], JSON_THROW_ON_ERROR));
     $pipes = [];
     $proc = proc_open([PHP_BINARY, $root . '/run.php', $arg], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
     if (!is_resource($proc)) throw new RuntimeException('Child process unavailable');
@@ -91,10 +92,11 @@ updates_check(str_contains($h, 'See which computers are behind on updates and ge
 updates_check(str_contains($h, 'href="patches_export.php"'), 'The CSV export link stays');
 updates_check(preg_match('/<button type="button" class="btn-primary" id="ro-add">New update plan<\/button>/', $h) === 1, 'New update plan is the primary button');
 updates_check(substr_count($h, 'class="btn-primary"') === 1, 'One filled button in the page head');
-updates_check(str_contains($h, '<span class="mp-stat-val">86%</span>') && str_contains($h, '44 of 51 computers'), 'Up to date tile: 44 of 51 is 86%');
+updates_check(str_contains($h, '<span class="mp-stat-val">86%</span>') && str_contains($h, '44 of 51 computers have nothing waiting to install. A restart may still be owed.'),
+    'Up to date tile: 44 of 51 is 86%, and it says what the figure counts');
 updates_check(str_contains($h, '<progress class="upd-meter" max="51" value="44"'), 'Up to date tile has a meter');
 updates_check(str_contains($h, '<span class="mp-stat-val">2 <small>computers</small></span>') && str_contains($h, 'at 1 client'), 'Critical tile counts computers, not updates');
-updates_check($r['fleet_calls'] === [12], 'Computers are counted only for the client that has critical updates');
+updates_check($r['report_calls'] === 1 && $r['fleet_calls'] === [], 'One read feeds the whole page: no query per client');
 updates_check(preg_match('/data-upd-tile="restart">.*?<span class="mp-stat-val">2<\/span>/s', $h) === 1, 'Waiting to restart tile');
 updates_check(preg_match('/data-upd-tile="not-reporting">.*?<span class="mp-stat-val">2<\/span>/s', $h) === 1, 'Not reporting tile');
 updates_check(str_contains($h, '<strong>2 computers need critical security updates.</strong>') && str_contains($h, 'Start with Harbor Dental.'), 'One callout names where to start');
@@ -110,6 +112,8 @@ updates_check(!str_contains($h, '<b>Sons</b>'), 'A client name is escaped');
 $harbor = $body($h, 'harbor dental');
 updates_check(str_contains($harbor, '<a href="client.php?id=12"'), 'The client name opens the client');
 updates_check(str_contains($harbor, '<progress class="upd-meter" max="22" value="18"') && str_contains($harbor, '<span>18 of 22</span>'), 'Row meter: 18 of 22');
+updates_check(str_contains($harbor, '<div class="upd-avg">91.5% of updates installed, on average</div>') && !str_contains($harbor, 'title="Average'),
+    'The average is text a touch or keyboard user can read, not a hover title');
 updates_check(str_contains($harbor, '<span class="tag tag-sev-critical">3</span>'), 'Critical is red only when it is above zero');
 updates_check(str_contains($harbor, 'data-label="Not reporting">1</td>'), 'Not reporting is devices minus reporting');
 updates_check(str_contains($harbor, 'data-upd-plan="12" data-upd-plan-name="Harbor Dental">Update this client</button>'), 'Update this client carries the client to the plan editor');
@@ -150,6 +154,17 @@ updates_check(preg_match('/id="upd-table-wrap" hidden>/', $r['html']) === 1 && p
 $r = $run('admin', ['show' => 'bogus', 'q' => '"><script>']);
 updates_check(preg_match('/class="seg-btn is-on" href="patches\.php"/', $r['html']) === 1 && !str_contains($r['html'], '"><script>'), 'Unknown filter falls back; the search text is escaped');
 
+// The report read failed: never "No computers yet", always a message with a way to try again.
+foreach (['admin', 'tech'] as $role) {
+    $r = $run($role, [], false);
+    updates_check($r['status'] === 200 && str_contains($r['html'], '<strong>Update figures could not be loaded.</strong>')
+        && preg_match('/data-upd-report-failed>.*?<a class="btn-sm btn-ghost" href="patches\.php">Try again<\/a>/s', $r['html']) === 1,
+        "$role: a failed read shows the failure and a retry");
+    updates_check(!str_contains($r['html'], 'No computers yet') && !str_contains($r['html'], 'deploy.php') && !str_contains($r['html'], 'data-upd-tiles')
+        && !str_contains($r['html'], 'id="upd-clients"'), "$role: a failed read is not shown as an empty workspace or as zeros");
+    updates_check(str_contains($r['html'], 'id="deploy-plans"') && str_contains($r['html'], 'id="upd-retry"'), "$role: the plans section still loads on its own");
+}
+
 // Technician: same answer, no plan controls (plans are an administrator action today).
 $r = $run('tech');
 $h = $r['html'];
@@ -170,7 +185,8 @@ updates_check(str_contains($r['html'], 'Update management is turned off.') && !s
 $r = $run('admin', [], []);
 updates_check(str_contains($r['html'], '<strong>No computers yet</strong>') && str_contains($r['html'], 'Updates appear here once a computer is connected.')
     && str_contains($r['html'], '<a class="btn-ghost" href="deploy.php">Add computer</a>'), 'Empty state: title, sentence, one button');
-updates_check(!str_contains($r['html'], 'data-upd-tiles') && !str_contains($r['html'], 'id="upd-clients"') && $r['fleet_calls'] === [], 'Empty state shows no tiles and reads nothing more');
+updates_check(!str_contains($r['html'], 'data-upd-tiles') && !str_contains($r['html'], 'id="upd-clients"') && !str_contains($r['html'], 'data-upd-report-failed'),
+    'Empty state shows no tiles, and is not confused with a failed read');
 $r = $run('viewer', [], []);
 updates_check(str_contains($r['html'], 'No computers yet') && !str_contains($r['html'], 'deploy.php'), 'Add computer is offered only to the roles the top bar offers it to');
 
@@ -179,12 +195,18 @@ $silent = [$client(7, 'Example Law', 3, 0, 0, 0, 0, 0, 0, [$site('(no site)', 3,
 $r = $run('admin', [], $silent);
 updates_check(str_contains($r['html'], '<span class="mp-stat-val">0%</span>') && str_contains($r['html'], 'data-upd-callout="no-reports"')
     && str_contains($r['html'], 'No update report yet'), 'No reports: 0% up to date and a plain explanation');
-updates_check(!str_contains($body($r['html'], 'example law'), 'tag-done'), 'A silent client is not marked up to date');
+updates_check(!str_contains($body($r['html'], 'example law'), 'tag-done') && str_contains($body($r['html'], 'example law'), '<div class="upd-avg">No average yet</div>'),
+    'A silent client is not marked up to date, and has no average');
 
 // Critical updates only on computers that are not linked to a client.
-$r = $run('admin', [], [$client(0, '(unassigned)', 2, 2, 0, 5, 4, 0, 0, [$site('(no site)', 2, 2, 0, 5, 4, 0)])], true, []);
-updates_check(str_contains($r['html'], '<span class="mp-stat-val">4 <small>updates</small></span>') && str_contains($r['html'], 'on computers not linked to a client')
-    && $r['fleet_calls'] === [], 'Unlinked computers: the tile says what is known and counts nothing it cannot');
+$r = $run('admin', [], [$client(0, '(unassigned)', 2, 2, 0, 5, 4, 0, 0, [$site('(no site)', 2, 2, 0, 5, 4, 0, 2)], 2)]);
+updates_check(str_contains($r['html'], '<span class="mp-stat-val">2 <small>computers</small></span>') && str_contains($r['html'], '<span class="upd-tile-note">not linked to a client</span>')
+    && str_contains($r['html'], 'They are not linked to a client. Link them so an update plan can reach them.'), 'Unlinked computers are counted, and the callout says what to do');
+updates_check(!str_contains($r['html'], '0 <small>updates</small>') && !str_contains($r['html'], 'Start with'), 'The critical tile never reads as a zero when critical updates exist');
+$r = $run('admin', [], [$client(12, 'Harbor Dental', 4, 4, 2, 3, 2, 0, 0, [$site('(no site)', 4, 4, 2, 3, 2, 0, 1)], 1),
+                        $client(0, '(unassigned)', 2, 2, 0, 5, 4, 0, 0, [$site('(no site)', 2, 2, 0, 5, 4, 0, 2)], 2)]);
+updates_check(str_contains($r['html'], '<span class="mp-stat-val">3 <small>computers</small></span>') && str_contains($r['html'], 'at 1 client, and 2 not linked to a client'),
+    'Linked and unlinked computers add up in the critical tile');
 
 // Waiting but nothing critical: amber, not red.
 $r = $run('admin', [], [$client(5, 'Tanner Engineering', 15, 15, 13, 4, 0, 0, 1, [$site('(no site)', 15, 15, 13, 4, 0, 0)])]);
