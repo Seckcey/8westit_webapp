@@ -45,19 +45,33 @@
 .upd-search input{margin:0;flex:1 1 auto;min-width:0;width:auto}
 
 /* clients, worst first. Each client is one <tbody>: its own row, then its sites. */
+/* .upd-fit is the card's own width, measured by the browser: the table and the cards below switch on it
+   (a container query), so the choice follows the room there really is, whatever the window, the
+   navigation rail or the reader's role. */
+.upd-fit{container-type:inline-size;container-name:updclients;min-width:0}
 .upd-table-wrap{position:relative;overflow-x:auto;border-radius:var(--r-lg)}
 .upd-table{display:table;width:100%;max-width:none;overflow:hidden}
-.upd-table thead th{border-bottom:0;white-space:nowrap}
-.upd-table tbody tr>*{padding:12px 14px;border-bottom:0;border-top:1px solid var(--line)}
-/* the name column takes the spare width: a client name stays on one line where it can */
-.upd-table thead th:first-child{width:34%}
-.upd-table tbody th{font-weight:600;text-align:left;overflow-wrap:anywhere;min-width:200px}
+/* The table is never wider than its card. Two things make that true in any font:
+   1. Nothing here sets a floor wider than its content needs (a 200px minimum on the name cell once made
+      the whole table 87px wider than its card). A heading of two words may wrap, the cells are 8px
+      apart, and a name may break anywhere once it is down to its 140px floor, so one very long word
+      cannot push the table wide.
+   2. Below the width the table needs, with room to spare, each client is a card instead (see the
+      container query further down). */
+.upd-table thead th{border-bottom:0;white-space:normal;padding-left:8px;padding-right:8px}
+.upd-table tbody tr>*{padding:12px 8px;border-bottom:0;border-top:1px solid var(--line)}
+/* the first and last columns keep the card's own inset (client cards reset it) */
+.upd-table tr>*:first-child{padding-left:14px}
+.upd-table tr>*:last-child{padding-right:14px}
+/* a client name stays on one line where it can. "anywhere", not "break-word": only "anywhere" lowers
+   the narrowest the column may be, and the 140px floor is what stops ordinary words breaking */
+.upd-table tbody th{font-weight:600;text-align:left;overflow-wrap:anywhere;min-width:140px}
 .upd-table .upd-num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 .upd-table .upd-zero{color:var(--ink-3)}
-.upd-uptodate{display:flex;align-items:center;gap:10px;min-width:190px}
+.upd-uptodate{display:flex;align-items:center;gap:10px;min-width:136px}
 .upd-uptodate .upd-meter{flex:1 1 70px;max-width:110px}
 .upd-uptodate span{white-space:nowrap;font-variant-numeric:tabular-nums}
-.upd-avg{margin-top:2px;font-size:12.5px;line-height:1.4;color:var(--ink-3);font-variant-numeric:tabular-nums;white-space:nowrap}
+.upd-avg{margin-top:2px;font-size:12.5px;line-height:1.4;color:var(--ink-3);font-variant-numeric:tabular-nums}
 .upd-act{text-align:right;white-space:nowrap}
 .upd-site>*{font-size:13px;color:var(--slate)}
 .upd-table tbody .upd-site th{font-weight:400;padding-left:34px}
@@ -82,9 +96,12 @@
 .upd-empty p{margin:0 auto 14px;max-width:44ch}
 .upd-empty .mp-empty-ico .nav-ico{width:22px;height:22px;opacity:1}
 
-/* Below 1081px the content column is too narrow for eight columns, so each client becomes a card:
-   name and meter on the first line, the numbers under their own labels, the next step last. */
-@media(max-width:1080px){
+/* When the card is too narrow for eight columns each client becomes a card: name and meter on the
+   first line, the numbers under their own labels, the next step last.
+   The threshold is the card's width, in the card's own font: 300px of spacing and meter plus 84 digit
+   widths of text. The table needs about 270px plus 70 digit widths, so there is room to spare. On a
+   narrow system font that is about 935px (the table needs 795px); on a wide one both grow together. */
+@container updclients (max-width:calc(300px + 84ch)){
   .upd-table-wrap{overflow:visible}
   .upd-table{display:block;border:0;background:transparent;box-shadow:none;overflow:visible}
   .upd-table thead{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0,0,0,0);border:0}
@@ -94,6 +111,7 @@
   .upd-table tbody tr.upd-site{padding-top:10px;padding-bottom:10px}
   .upd-table tbody tr+tr{border-top:1px solid var(--line)}
   .upd-table tbody tr>*{display:block;padding:0;border:0}
+  .upd-table tr>*:first-child,.upd-table tr>*:last-child{padding-left:0;padding-right:0}
   .upd-table tbody tr:hover{background:transparent}
   .upd-table tbody th{grid-column:1/4;align-self:center}
   .upd-table tbody .upd-site th{padding-left:0}
@@ -128,13 +146,17 @@
   .grid.upd-stack{display:block;border:0;border-radius:0;background:transparent;box-shadow:none;overflow:visible}
   .grid.upd-stack thead{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0,0,0,0);border:0}
   .grid.upd-stack tbody{display:block}
-  .grid.upd-stack tbody tr{display:block;padding:10px 0;border-bottom:1px solid var(--line)}
+  .grid.upd-stack tbody tr{display:table;width:100%;border-collapse:separate;border-spacing:0 6px;padding:0 0 4px;border-bottom:1px solid var(--line)}
   .grid.upd-stack tbody tr:last-child{border-bottom:0}
   .grid.upd-stack tbody tr:hover{background:transparent}
-  /* label at the left, value at the right; a cell may hold several elements, so no grid or flex here */
-  .grid.upd-stack tbody td{display:block;position:relative;min-height:30px;padding:4px 0 4px 42%;border:0;font-size:14px;
-    white-space:normal;overflow-wrap:break-word;text-align:left}
-  .grid.upd-stack tbody td::before{content:var(--fs-label);position:absolute;left:0;top:5px;width:39%;font-size:12.5px;font-weight:600;line-height:1.6;color:var(--ink-3)}
+  /* Each cell is one row of a small two-column table: its label, then its value. The label column is as
+     wide as the longest label in that table, so a label never wraps into the row below it, and a row is
+     as tall as its value. A cell may hold several elements; together they are the value. */
+  .grid.upd-stack tbody td{display:table-row;border:0;font-size:14px;white-space:normal;overflow-wrap:anywhere;text-align:left}
+  .grid.upd-stack tbody td::before{content:var(--fs-label);display:table-cell;width:1%;padding-right:14px;white-space:nowrap;vertical-align:baseline;
+    font-size:12.5px;font-weight:600;color:var(--ink-3)}
+  /* a status tag wraps between words before it may run past its column */
+  .grid.upd-stack tbody td .tag{white-space:normal;text-align:left}
   .grid.upd-stack tbody td:empty{display:none}
   /* the row's own name, and a cell of buttons, take the full width and carry no label */
   .grid.upd-stack.upd-t-plans tbody td:nth-child(1),
@@ -142,7 +164,16 @@
   .grid.upd-stack.upd-t-sched tbody td:nth-child(1),
   .grid.upd-stack.upd-t-sched tbody td:nth-child(6),
   .grid.upd-stack.upd-t-rules tbody td:nth-child(1),
-  .grid.upd-stack.upd-t-rules tbody td:nth-child(7){padding-left:0;min-height:0}
+  .grid.upd-stack.upd-t-rules tbody td:nth-child(7){display:table-caption;caption-side:top;padding:10px 0 2px;overflow-wrap:break-word}
+  /* A row's buttons come last, full width, and the line that separates one item from the next sits under
+     them. A cell that is empty for this reader still draws that line. */
+  .grid.upd-stack.upd-t-plans tbody td:nth-child(6),
+  .grid.upd-stack.upd-t-sched tbody td:nth-child(6),
+  .grid.upd-stack.upd-t-rules tbody td:nth-child(7){display:table-caption;caption-side:bottom;padding:2px 0 10px;border-bottom:1px solid var(--line)}
+  .grid.upd-stack.upd-t-plans tbody tr,
+  .grid.upd-stack.upd-t-sched tbody tr,
+  .grid.upd-stack.upd-t-rules tbody tr{border-bottom:0}
+  .grid.upd-stack tbody tr:last-child td:nth-child(n){border-bottom:0}
   .grid.upd-stack.upd-t-plans tbody td:nth-child(1)::before,
   .grid.upd-stack.upd-t-plans tbody td:nth-child(6)::before,
   .grid.upd-stack.upd-t-sched tbody td:nth-child(1)::before,
