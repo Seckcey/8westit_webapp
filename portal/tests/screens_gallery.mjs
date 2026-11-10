@@ -171,6 +171,9 @@ const PUBLIC_SCREENS = ['login.php', 'setup.php', 'password_reset.php'];
  *   open: 'search'  presses the search field in the top bar and types `type` into the panel
  *   escape: true    then presses Escape and records that it closed and where the focus went
  *   click: '<css>'  presses the first element that matches once the page has loaded (a row's "…" menu, say)
+ *   waitFor: '<css>' waits for that element before the screenshot (something a script builds after the page loads)
+ *   holdTimers: true  the page's timers of two seconds or more do not fire, so a mark that is shown briefly
+ *                   (the outline on a row a link points at) is still there when the screenshot is taken
  * and `views: [...]` limits a state to some viewports. What was found is written to the manifest
  * (`shell`), so a missing mark or a panel without focus shows up as a fact, not only as a picture.
  */
@@ -188,11 +191,16 @@ const SCREEN_STATES = {
     { state: 'server-disk-full', query: 'id={agent.server}' },
     { state: 'never-checked-in', query: 'id={agent.never}' },
     { state: 'failed-script-run', query: 'id={agent.fs}&tab=console', openDetails: true },
-    { state: 'activity', query: 'id={agent.online_windows}&tab=timeline' },
+    { state: 'activity', query: 'id={agent.online_windows}&tab=timeline' },   // no open alert: the block is absent
+    // Open alerts on this computer: one unassigned, one being reviewed; then the row a link points at
+    { state: 'open-alerts', query: 'id={agent.server}&tab=timeline', waitFor: '.oa-row' },
+    { state: 'alert-deep-link', query: 'id={agent.server}&tab=timeline#alert-{alert.server_open}', waitFor: '.oa-row.is-target', holdTimers: true },
   ],
   'native_device.php': [
     { state: 'mac', query: 'id={agent.mac}' },
     { state: 'linux', query: 'id={agent.linux}' },
+    { state: 'mac-open-alert', query: 'id={agent.mac}&tab=activity', waitFor: '.oa-row' },
+    { state: 'linux-activity', query: 'id={agent.linux}&tab=activity' },      // no open alert: the block is absent
   ],
   // "connected": the same screen with its outside service stood in for locally (screens_gallery_stubs.php)
   // and the "connected" dataset (the full workspace plus UniFi). "default" keeps the not-set-up state.
@@ -471,7 +479,7 @@ function gitHead() {
   return r.status === 0 ? r.stdout.trim() : null;
 }
 
-async function capture(ctx, { screen, role, state, dataset, view, query, openDetails, connected, sso, open, type, escape, click }) {
+async function capture(ctx, { screen, role, state, dataset, view, query, openDetails, connected, sso, open, type, escape, click, waitFor, holdTimers }) {
   const name = `${screen.replace(/\.php$/, '')}__${role || 'signed-out'}__${state}__${view.key}`;
   const file = `${name}.png`;
   const url = `/${screen}${query ? `?${query}` : ''}`;
@@ -501,7 +509,14 @@ async function capture(ctx, { screen, role, state, dataset, view, query, openDet
   });
   const entry = { file, screen, url, role: role || 'signed-out', state, dataset, viewport: `${view.width}x${view.height}`, theme: view.theme, connected: Boolean(connected), sign_in: sso ? `8 West ID (${sso})` : (role ? 'local' : 'none') };
   try {
+    if (holdTimers) {
+      await page.addInitScript(() => {
+        const real = window.setTimeout;
+        window.setTimeout = (fn, ms, ...rest) => (Number(ms) >= 2000 ? 0 : real(fn, ms, ...rest));
+      });
+    }
     const response = await page.goto(BASE + url, { waitUntil: 'load', timeout: 45000 });
+    if (waitFor) entry.waited_for = await page.waitForSelector(waitFor, { timeout: 8000 }).then(() => true).catch(() => false);
     await page.waitForLoadState('networkidle', { timeout: 2500 }).catch(() => {});
     await page.evaluate(() => document.fonts && document.fonts.ready).catch(() => {});
     if (openDetails) { await page.evaluate(() => document.querySelectorAll('main details').forEach((d) => { d.open = true; })); await page.waitForTimeout(300); }
@@ -615,6 +630,9 @@ async function capture(ctx, { screen, role, state, dataset, view, query, openDet
       wide.sort((a, b) => a.depth - b.depth || b.right - a.right);
       return { sw: Math.max(de.scrollWidth, document.body ? document.body.scrollWidth : 0), sh: Math.max(de.scrollHeight, document.body ? document.body.scrollHeight : 0), iw, right: Math.round(right), wide: wide.slice(0, 5).map(({ sel, right: r }) => `${sel} → ${r}px`) };
     });
+    // From the top of the page: a full-page screenshot of a scrolled page also draws what is parked just above
+    // the window (the skip link), and a link to a row (#alert-…) scrolls the page as it opens.
+    await page.evaluate(() => window.scrollTo(0, 0));
     await page.screenshot({ path: path.join(OUT, file), fullPage: true, animations: 'disabled', caret: 'hide', timeout: 60000 });
     const png = await pngSize(path.join(OUT, file));
     entry.viewport_width = view.width;

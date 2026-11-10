@@ -222,6 +222,15 @@ function render_agent_workspace(array $ctx): void
       <div class="card-head"><h3>Activity</h3>
         <button type="button" class="btn-sm btn-ghost" data-tl-refresh>Refresh</button></div>
       <p class="muted small">Checks, updates, alerts, repairs, and administrator actions for this computer.</p>
+      <?php // Open alerts on this computer: filled by assets/js/computer_alerts.js the first time this panel opens,
+            // and not shown at all while there is none. ?>
+      <div class="oa-block" data-open-alerts data-agent-id="<?= $id ?>" data-csrf="<?= e($csrf) ?>" hidden>
+        <h4 class="oa-heading">Open alerts on this computer</h4>
+        <ol class="oa-list" data-oa-list></ol>
+        <p class="oa-problem" data-oa-problem hidden>Open alerts could not be read just now. <a href="alerts.php">View alerts</a></p>
+        <p class="oa-note">Resolving closes the alert after you have checked the computer. It does not change the computer.</p>
+        <h4 class="oa-heading oa-history">History</h4>
+      </div>
       <div class="ws-timeline" data-timeline="<?= $id ?>">
         <ol class="ws-tl-list" data-tl-list></ol>
         <p class="muted small" data-tl-status>Loading…</p>
@@ -242,6 +251,7 @@ function render_agent_workspace(array $ctx): void
 <footer class="ep-footer"><span><?= trim((string)($ctx['agentVersion'] ?? '')) !== '' ? 'Milepost agent ' . e((string)$ctx['agentVersion']) : 'Milepost agent version not reported yet' ?></span><span>Choose a section above to inspect or manage this computer.</span></footer>
 </div>
 <script src="assets/js/endpoint.js?v=<?= MP_ASSET_VER ?>" defer></script>
+<script src="assets/js/computer_alerts.js?v=<?= MP_ASSET_VER ?>-oa1" defer></script>
 
 <script>
 /* Phase 5 Tier B — Technician Workspace controller (vanilla JS; textContent/createElement only). */
@@ -503,7 +513,15 @@ function render_agent_workspace(array $ctx): void
       })
       .catch(function () { tlLoading = false; if (tlStatus) tlStatus.textContent = 'Could not load activity.'; });
   }
-  function timelineInit() { if (tlInited) return; tlInited = true; timelineLoad(true); }
+  function timelineInit() {
+    if (tlInited) return; tlInited = true; timelineLoad(true);
+    // The open alerts block above the history loads with it (assets/js/computer_alerts.js).
+    var openAlerts = document.querySelector('[data-open-alerts]');
+    if (openAlerts) openAlerts.setAttribute('data-oa-wanted', '1');
+    document.dispatchEvent(new CustomEvent('mp:activity-open'));
+  }
+  // An alert that was just resolved leaves that block; read the history again so it shows there as resolved.
+  document.addEventListener('mp:open-alerts-changed', function () { if (tlInited) timelineLoad(true); });
   if (tlMore) tlMore.addEventListener('click', function () { timelineLoad(false); });
   if (tlRefreshBtn) tlRefreshBtn.addEventListener('click', function () { tlNext = null; timelineLoad(true); });
 

@@ -174,8 +174,8 @@ layout_header('Health board', $user);
   </div>
 </div>
 <p class="page-sub">Fleet health at a glance — performance, per-client status, and who needs attention.</p>
-<p class="muted small">This board lets technicians acknowledge, assign, and temporarily mute alert notifications. Muting never hides or resolves the alert, and every action is audited. Counts can read low while a data source is temporarily unavailable — an empty section cannot tell "healthy" from "not reporting."</p>
-<?php if (!$workflowReady): ?><div class="alert">Alert assignment and muting are waiting for the Smarter Alerts database foundation; alert detection and acknowledgement still work.</div><?php endif; ?>
+<p class="muted small">On this board a technician can say “I'm on it”, assign an alert, and temporarily mute its notifications. Muting never hides or resolves the alert, and every action is audited. Counts can read low while a data source is temporarily unavailable — an empty section cannot tell "healthy" from "not reporting."</p>
+<?php if (!$workflowReady): ?><div class="alert">Alert assignment and muting are waiting for the Smarter Alerts database foundation; alert detection and “I'm on it” still work.</div><?php endif; ?>
 <?php if (!$networkAlertsReady || !$networkRulesReady): ?><div class="alert">One or more network alert readers are not ready yet; computer health below is still current.</div><?php endif; ?>
 
 <?php if ($snap['empty']): ?>
@@ -221,7 +221,7 @@ layout_header('Health board', $user);
         </td>
         <td class="muted small na-actions">
           <?php if ($al['status'] === 'open'): ?>
-            <button type="button" class="btn-sm btn-ghost" data-ack="<?= (int)$al['id'] ?>" data-ack-action="<?= e($al['ack_action']) ?>">Acknowledge</button>
+            <button type="button" class="btn-sm btn-ghost" data-ack="<?= (int)$al['id'] ?>" data-ack-action="<?= e($al['ack_action']) ?>">I'm on it</button>
           <?php else: ?>
             <span class="noc-reviewed">Being reviewed</span>
           <?php endif; ?>
@@ -234,7 +234,7 @@ layout_header('Health board', $user);
     <?php endforeach; ?>
     </tbody>
   </table>
-  <p class="muted small">Acknowledging here uses the same reviewed action (and audit trail) as the <a href="alerts.php">Alerts</a> page; resolving and rule changes stay there.</p>
+  <p class="muted small">“I'm on it” here uses the same reviewed action (and audit trail) as the <a href="alerts.php">Alerts</a> page; “Mark resolved” and rule changes stay there.</p>
   <?php endif; ?>
 </section>
 
@@ -424,7 +424,7 @@ layout_header('Health board', $user);
         cell.appendChild(s);
       } else {
         btn.disabled = false;
-        btn.textContent = 'Retry acknowledge';
+        btn.textContent = 'Try again';
       }
     });
   });
