@@ -72,7 +72,7 @@ function render_agent_patch_state(
                 . ($compact ? '' : ' up to date') . '</span>';
         }
     } elseif ($patchActive) {
-        echo '<span class="tag" title="No update scan reported yet — update status unknown" style="opacity:.55">no scan</span>';
+        echo '<span class="tag" title="No update scan reported yet — update status unknown">no scan</span>';
     } elseif ($showUnavailable) {
         echo '<span class="muted small">Not available</span>';
     }

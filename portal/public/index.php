@@ -159,7 +159,7 @@ layout_header('Home', $user);
     <div class="home-section-heading"><h2 id="home-clients-title">Your clients</h2><a href="clients.php">View all <?= count($home['clients']) > 6 ? count($home['clients']) . ' ' : '' ?>clients <span aria-hidden="true">›</span></a></div>
     <div class="home-client-table-wrap">
       <?php if (!$home['sources']['clients']): ?><p class="home-client-empty">The client list could not load. Use View all clients to try again.</p>
-      <?php elseif ($home['clients'] === []): ?><div class="home-client-empty"><p><?= $canAddClient ? 'Add the first business you support, then connect its computers.' : 'Ask an administrator to add the first client. You can then connect its computers.' ?></p><?php if ($canAddClient): ?><a class="btn btn-primary" href="clients.php?add=1">Add client</a><?php endif; ?></div>
+      <?php elseif ($home['clients'] === []): ?><div class="home-client-empty"><p><?= $canAddClient ? 'Add the first business you support, then connect its computers.' : 'Ask an administrator to add the first client. You can then connect its computers.' ?></p><?php if ($canAddClient): ?><a class="btn btn-ghost" href="clients.php?add=1">Add client</a><?php endif; ?></div>
       <?php else: ?>
       <table class="home-client-table"><thead><tr><th scope="col">Client</th><th scope="col">Computers</th><th scope="col">Status</th><th scope="col"><span class="sr-only">Open client</span></th></tr></thead><tbody>
         <?php foreach (array_slice($home['clients'], 0, 6) as $i => $client): ?>

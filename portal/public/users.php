@@ -97,19 +97,19 @@ layout_header('Team', $user);
 
 <section class="card">
   <table class="grid">
-    <thead><tr><th>Username</th><th>Name</th><?php if ($hasEmail): ?><th>Sign-in email</th><?php endif; ?><th>Role</th><th>Status</th><th>Last login</th><th>Actions</th></tr></thead>
+    <thead><tr><th>Person</th><?php if ($hasEmail): ?><th>Sign-in email</th><?php endif; ?><th>Role</th><th>Status</th><th>Last sign-in</th><th>Actions</th></tr></thead>
     <tbody>
     <?php foreach ($users as $u): $self = (int)$u['id'] === (int)$user['id']; $isAdminRole = $u['role'] === 'admin'; ?>
       <tr>
-        <td><?= e($u['username']) ?><?= $self ? ' <span class="tag">you</span>' : '' ?></td>
-        <td><?= e($u['full_name'] ?: '—') ?></td>
+        <td class="users-person"><strong><?= e($u['full_name'] ?: $u['username']) ?></strong><?= $self ? ' <span class="tag">you</span>' : '' ?>
+          <?php if ((string)$u['full_name'] !== ''): ?><div class="small muted"><?= e($u['username']) ?></div><?php endif; ?></td>
         <?php if ($hasEmail): ?>
         <td>
           <form method="post" class="inline-form" autocomplete="off" data-email-form>
             <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
             <input type="hidden" name="action" value="set_email">
             <input type="hidden" name="id" value="<?= (int)$u['id'] ?>">
-            <label style="min-width:180px">Sign-in email<input type="email" name="email" value="<?= e((string)($u['email'] ?? '')) ?>" data-saved="<?= e((string)($u['email'] ?? '')) ?>" placeholder="none — cannot sign in with a password"></label>
+            <label class="users-email"><span class="mp-visually-hidden">Sign-in email</span><input type="email" name="email" value="<?= e((string)($u['email'] ?? '')) ?>" data-saved="<?= e((string)($u['email'] ?? '')) ?>" placeholder="none — cannot sign in with a password"></label>
             <button class="btn-sm btn-ghost">Save</button>
           </form>
         </td>
@@ -121,7 +121,7 @@ layout_header('Team', $user);
         <td><?= $u['is_active'] ? '<span class="tag tag-done">Active</span>' : '<span class="tag">Disabled</span>' ?></td>
         <td class="muted"><?= e($u['last_login_at'] ? time_ago($u['last_login_at']) : 'never') ?></td>
         <td>
-          <div class="row-actions">
+          <div class="row-actions users-actions">
             <?php if (!$self): ?>
               <form method="post">
                 <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
@@ -144,7 +144,7 @@ layout_header('Team', $user);
         </td>
       </tr>
       <tr class="reset-row" id="reset-row-<?= (int)$u['id'] ?>" hidden>
-        <td colspan="<?= $hasEmail ? 7 : 6 ?>">
+        <td colspan="<?= $hasEmail ? 6 : 5 ?>">
           <form method="post" class="inline-form" autocomplete="off">
             <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
             <input type="hidden" name="action" value="reset">

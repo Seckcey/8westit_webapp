@@ -49,6 +49,10 @@
     else if (mqNav.addListener) mqNav.addListener(syncToViewport); // Safari < 14
   }
 
+  // The floating Westy helper is drawn after the page content; tell the stylesheet it is here so the
+  // content column can keep clear of it (experience.css). No helper, no reserved room.
+  if (document.getElementById('westy-root')) document.body.classList.add('has-westy-helper');
+
   // Rail groups (Technician tools, MSP Admin) stay open once a person opens them. The server opens a
   // group whenever the current page is inside it; this stores only what the person chose by clicking
   // the group's name, in this browser. The small script after the nav in render.php reads it back

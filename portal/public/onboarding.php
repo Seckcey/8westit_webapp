@@ -57,16 +57,21 @@ layout_header('Get started', $user);
     : 'Follow these steps to start managing your first computer.' ?></p>
 
 <section class="card" data-mp-tour="onboarding-overview">
-  <ol class="mp-onboarding-list">
-  <?php foreach ($steps as $step): ?>
-    <li style="margin-bottom:1.25rem;">
-      <div class="mp-panel-title">
-        <?= !empty($step['done']) ? '&#10003;' : (!empty($step['optional']) ? '&#9675;' : '&#8226;') ?>
-        <?= e($step['title']) ?><?= !empty($step['optional']) ? ' <span class="muted small">Optional</span>' : '' ?>
+  <?php /* A route of mile markers: done steps are green with a check, the step you are on is blue with
+           its number, later steps are outlined. Only the step you are on has the filled button. */ ?>
+  <ol class="mp-route" aria-label="Setup steps">
+  <?php $nowShown = false; foreach ($steps as $number => $step):
+      $done = !empty($step['done']); $optional = !empty($step['optional']);
+      $isNow = !$done && !$optional && !$nowShown;
+      if ($isNow) $nowShown = true; ?>
+    <li class="<?= $done ? 'is-done' : ($isNow ? 'is-now' : '') ?>">
+      <span class="mp-route-mark" aria-hidden="true"><?= $done ? '&#10003;' : $number + 1 ?></span>
+      <div class="mp-route-copy">
+        <b><?php if ($done): ?><span class="mp-visually-hidden">Done: </span><?php endif; ?><?= e($step['title']) ?><?= $optional ? ' <span class="tag">Optional</span>' : '' ?></b>
+        <p><?= e($step['text']) ?></p>
       </div>
-      <p class="muted"><?= e($step['text']) ?></p>
-      <a class="btn-sm <?= !empty($step['done']) ? 'btn-ghost' : 'btn-primary' ?>" href="<?= e($step['href']) ?>" <?= empty($step['done']) && empty($step['optional']) ? 'data-mp-tour="onboarding-navigate"' : '' ?>>
-        <?= !empty($step['done']) ? 'Review' : e($step['action']) ?>
+      <a class="btn-sm <?= $isNow ? 'btn-primary' : 'btn-ghost' ?>" href="<?= e($step['href']) ?>" <?= !$done && !$optional ? 'data-mp-tour="onboarding-navigate"' : '' ?>>
+        <?= $done ? 'Review' : e($step['action']) ?>
       </a>
     </li>
   <?php endforeach; ?>

@@ -161,7 +161,10 @@ if ($sharedChrome) {
     suite_sso_refresh_claims($renderClaims);
     layout_header('Shared client details', $renderUser);
 } else {
-    ?><!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Shared client details · Milepost</title><link rel="stylesheet" href="assets/css/app.css"></head><body><main class="container" id="main-content"><?php
+    // No rail and no top bar here (the suite session cannot draw Milepost's shell), so this is a plain
+    // one-column page: body.mp-plain opts out of the rail's grid, and the theme script lets it follow
+    // light and dark like every other page.
+    ?><!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Shared client details · Milepost</title><link rel="icon" href="/assets/img/favicon.ico" sizes="any"><script>(function(){try{var t=localStorage.getItem('mp-theme')||'system';document.documentElement.setAttribute('data-theme',t);}catch(e){document.documentElement.setAttribute('data-theme','system');}})();</script><link rel="stylesheet" href="/assets/css/app.css?v=<?= e(MP_ASSET_VER) ?>"></head><body class="mp-plain"><main class="container" id="main-content"><?php
 }
 ?>
 <div class="page-head"><h2>Shared client details</h2></div>

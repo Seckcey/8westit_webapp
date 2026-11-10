@@ -222,8 +222,8 @@ here are not billing, and closing never deletes anything.</p>
 <?php if ($flash): ?><div role="<?= $flash[0] === 'ok' ? 'status' : 'alert' ?>" class="alert<?= $flash[0] === 'ok' ? ' alert-ok' : '' ?>"><?= e($flash[1]) ?></div><?php endif; ?>
 
 <section class="card settings-section">
-  <div class="table-scroll" role="region" aria-label="MSP tenancy" tabindex="0"><table class="grid">
-    <thead><tr><th>Id</th><th>Slug</th><th>Name</th><th>Status</th><th>Clients</th><th>Devices</th><th>Users</th><th>Alert email</th><th>Actions</th></tr></thead>
+  <div class="table-scroll" role="region" aria-label="MSP tenancy" tabindex="0"><table class="grid tenants-grid">
+    <thead><tr><th>MSP</th><th>Status</th><th>In use</th><th>Alert email</th><th>Actions</th></tr></thead>
     <tbody>
     <?php foreach ($tenants as $t):
         $tid = (int)$t['id'];
@@ -231,8 +231,6 @@ here are not billing, and closing never deletes anything.</p>
         $status = (string)$t['status'];
     ?>
       <tr>
-        <td><?= $tid ?></td>
-        <td><code><?= e((string)$t['slug']) ?></code></td>
         <td>
           <form method="post" class="inline-form">
             <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
@@ -241,15 +239,15 @@ here are not billing, and closing never deletes anything.</p>
             <input type="text" name="name" aria-label="MSP name" value="<?= e((string)$t['name']) ?>" maxlength="128">
             <button class="btn-sm btn-ghost" type="submit">Rename</button>
           </form>
+          <div class="muted small tenants-id"><code><?= e((string)$t['slug']) ?></code> (number <?= $tid ?>)</div>
         </td>
-        <td><?= e($status) ?><?= $isHouse ? ' <span class="muted">(house)</span>' : '' ?></td>
-        <td><?= (int)($clientCounts[$tid] ?? 0) ?></td>
-        <td><?= (int)($agentCounts[$tid] ?? 0) ?></td>
-        <td><?= (int)($userCounts[$tid] ?? 0) ?></td>
+        <td><span class="tag <?= $status === 'active' ? 'tag-done' : ($status === 'suspended' ? 'tag-queued' : '') ?>"><?= e(ucfirst($status)) ?></span><?= $isHouse ? '<div class="muted small">House</div>' : '' ?></td>
+        <td class="tenants-use"><?php $inUse = [[(int)($clientCounts[$tid] ?? 0), 'client', 'clients'], [(int)($agentCounts[$tid] ?? 0), 'computer', 'computers'], [(int)($userCounts[$tid] ?? 0), 'person', 'people']];
+            foreach ($inUse as [$count, $one, $many]): ?><div><b><?= $count ?></b> <?= $count === 1 ? $one : $many ?></div><?php endforeach; ?></td>
         <td>
           <?php if ($isHouse): ?>
-            <span class="muted"><?= e($houseCfg['email_to'] ? implode(', ', $houseCfg['email_to']) : 'none configured') ?> — effective house recipients</span>
-            <a class="btn-ghost" href="msp_settings.php">Edit in MSP Admin</a>
+            <div class="muted"><?= e($houseCfg['email_to'] ? implode(', ', $houseCfg['email_to']) : 'none configured') ?> — effective house recipients</div>
+            <a class="btn-sm btn-ghost" href="msp_settings.php">Edit in MSP Admin</a>
           <?php else: ?>
             <form method="post" class="inline-form">
               <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
@@ -262,16 +260,16 @@ here are not billing, and closing never deletes anything.</p>
           <?php endif; ?>
         </td>
         <td>
-          <?php if (!$isHouse): ?>
+          <?php if (!$isHouse): ?><div class="row-actions">
             <?php if ($status === 'active'): ?>
-            <form method="post" class="inline-form" data-confirm="Suspend <?= e((string)$t['name']) ?>? Sign-in and enrollment will refuse and no cron work will run for it until reactivated.">
+            <form method="post" data-confirm="Suspend <?= e((string)$t['name']) ?>? Sign-in and enrollment will refuse and no cron work will run for it until reactivated.">
               <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
               <input type="hidden" name="action" value="tenant_suspend">
               <input type="hidden" name="id" value="<?= $tid ?>">
               <button class="btn-sm btn-danger" type="submit">Suspend</button>
             </form>
             <?php elseif ($status === 'suspended'): ?>
-            <form method="post" class="inline-form">
+            <form method="post">
               <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
               <input type="hidden" name="action" value="tenant_reactivate">
               <input type="hidden" name="id" value="<?= $tid ?>">
@@ -279,13 +277,13 @@ here are not billing, and closing never deletes anything.</p>
             </form>
             <?php endif; ?>
             <?php if ($status !== 'closed'): ?>
-            <form method="post" class="inline-form" data-confirm="Close <?= e((string)$t['name']) ?>? Closing is terminal (the slug is never recycled) and is refused while it still owns devices or active users.">
+            <form method="post" data-confirm="Close <?= e((string)$t['name']) ?>? Closing is terminal (the slug is never recycled) and is refused while it still owns devices or active users.">
               <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
               <input type="hidden" name="action" value="tenant_close">
               <input type="hidden" name="id" value="<?= $tid ?>">
               <button class="btn-sm btn-danger" type="submit">Close</button>
             </form>
-            <?php endif; ?>
+            <?php endif; ?></div>
           <?php else: ?>
             <span class="muted">house — always active</span>
           <?php endif; ?>

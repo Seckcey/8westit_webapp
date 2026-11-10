@@ -211,7 +211,7 @@ layout_header('Clients & computers', $user);
 ?>
 <link rel="stylesheet" href="assets/css/setup.css?v=<?= e(MP_ASSET_VER) ?>">
 <div class="page-head"><div><p class="setup-eyebrow">THE BUSINESSES YOU SUPPORT</p><h2>Clients &amp; computers</h2></div>
-  <div class="clients-toolbar"><a class="btn-ghost" href="computers.php">All computers</a><?php if ($isAdmin): ?><a class="btn-primary" href="clients.php?<?= e($addQuery) ?>#add-client">+ Add client</a><?php endif; ?></div>
+  <div class="clients-toolbar"><a class="btn-ghost" href="computers.php">All computers</a><?php if ($isAdmin): /* filled only while no add form or review is open: those carry the page's one primary */ ?><a class="<?= $showAdd || $customerOnboardingPlan !== null ? 'btn-ghost' : 'btn-primary' ?>" href="clients.php?<?= e($addQuery) ?>#add-client">+ Add client</a><?php endif; ?></div>
 </div>
 <p class="page-sub">Choose a client to see its computers, or add a business you support.</p>
 <?php if ($fromOnboarding): ?><p><a class="btn-sm btn-ghost" href="onboarding.php">Back to setup checklist</a></p><?php endif; ?>
@@ -289,7 +289,7 @@ layout_header('Clients & computers', $user);
         <td><?php if ($isAdmin && !mp_house_reclaim_client_row_reserved($c)): ?><details class="client-row-menu"><summary aria-label="Manage <?= e($c['name']) ?>">Manage</summary><form method="post" data-confirm="Remove <?= e($c['name']) ?>? Only a client with no assigned computers can be removed. All its enrollment keys will be deleted and existing setup links will stop working."><input type="hidden" name="csrf" value="<?= e($csrf) ?>"><input type="hidden" name="action" value="delete"><input type="hidden" name="id" value="<?= (int)$c['id'] ?>"><button class="btn-sm btn-ghost">Remove client</button></form></details><?php endif; ?></td>
       </tr>
     <?php endforeach; ?>
-    <?php if (!$clients): ?><tr><td colspan="5"><div class="mp-empty"><b>Your first client starts here</b><span class="muted">Add a business you support, then connect its first computer.</span><?php if ($isAdmin): ?><a class="btn-primary" href="clients.php?add=1#add-client">Add client →</a><?php endif; ?></div></td></tr><?php endif; ?>
+    <?php if (!$clients): ?><tr><td colspan="5"><div class="mp-empty"><b>Your first client starts here</b><span class="muted">Add a business you support, then connect its first computer.</span><?php if ($isAdmin): ?><a class="btn-ghost" href="clients.php?add=1#add-client">Add client →</a><?php endif; ?></div></td></tr><?php endif; ?>
     </tbody>
   </table></div>
 </section>

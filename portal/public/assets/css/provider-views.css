@@ -59,3 +59,13 @@
   .unifi-stack .unifi-device-table td{display:block;padding:0;border:0}
   .unifi-device-table td[data-label]::before{content:attr(data-label);display:block;font-size:12px;color:var(--slate);margin-bottom:3px}
 }
+
+/* UniFi forms and tables: one height for boxes and buttons on a row, a real table header */
+.unifi-stack .unifi-form label,.unifi-account .unifi-account-form label{margin:0}
+.unifi-stack .unifi-form :is(input,select,button),.unifi-account .unifi-account-form :is(input,select,button){min-height:40px}
+.unifi-stack .unifi-actions :is(a,button):is(.btn-primary,.btn-ghost){min-height:36px}
+.unifi-table thead th{background:var(--thead);font:600 12.5px/1.3 var(--font-ui);color:var(--ink-3)}
+@media(max-width:780px){
+  .unifi-stack .unifi-form :is(input,select,button),.unifi-account .unifi-account-form :is(input,select,button),
+  .unifi-stack .unifi-actions :is(a,button):is(.btn-primary,.btn-ghost){min-height:44px}
+}
