@@ -777,10 +777,8 @@
     palEl.classList.add('open');
     palInput.value = '';
     palSel = 0;
-    palRender();
     if (!palData && !palLoading) {
       palLoading = true;
-      palRender();
       fetch('palette_data.php', { credentials: 'same-origin' })
         .then(function (r) { return r.json(); })
         .then(function (d) {
@@ -790,6 +788,8 @@
         })
         .catch(function () { palLoading = false; palRender(); });
     }
+    // Draw once, after the loading flag is set, so the status line never flashes the wrong message.
+    palRender();
     palInput.focus();
   }
   function palClose() {
