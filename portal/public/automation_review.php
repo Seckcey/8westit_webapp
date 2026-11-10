@@ -46,18 +46,18 @@ $gateTag = static function (array $g): array {
 $containMeta = [
     'individually_off'             => ['Individually Off', ''],
     'contained_by_master_switch'   => ['Contained by master switch', 'tag-st-acked'],
-    'execution_capable_unverified' => ['Can run · not yet signed off', 'tag-st-acked'],
+    'execution_capable_unverified' => ['On · runs only once approved', 'tag-st-acked'],
 ];
 $t = $snap['totals'];
 
 layout_header('Automation safety review', $user);
 ?>
-<link rel="stylesheet" href="assets/css/review-tables.css?v=<?= e(MP_ASSET_VER) ?>-review3">
+<link rel="stylesheet" href="assets/css/review-tables.css?v=<?= e(MP_ASSET_VER) ?>-review4">
 <div class="page-head"><h2>Automation safety review</h2><a class="btn-sm btn-ghost" href="automation.php">Back to Scripts and fixes</a></div>
 
 <section class="mp-panel is-warn" aria-label="Read-only review notice">
   <div class="mp-panel-title"><?= e('Review only — this page approves nothing and turns nothing on') ?></div>
-  <div class="mp-panel-sub"><?= e('This page is informational and read-only. It changes nothing, runs nothing, and does not approve any automation. The master switches below show whether scheduled tasks and alert-triggered fixes are switched on. Before one can run on its own, its master switch must be on, its current version must be approved on the Automation Approvals page, and the item itself must be turned on. Turning a master switch on remains a separate release decision by the product owners.') ?></div>
+  <div class="mp-panel-sub"><?= e('This page is informational and read-only. It changes nothing, runs nothing, and does not approve any automation. The master switches below show whether scheduled tasks and alert-triggered fixes are switched on. Before one can run on its own, its master switch must be on, the item and the script it runs must both be approved for their current versions on the Automation Approvals page, and the item itself must be turned on. Turning a master switch on remains a separate release decision by the product owners.') ?></div>
   <div class="mp-panel-sub"><?= e('A master switch that shows as on is an operational state — it is not the same as reviewed and approved for production. Historical success below does not mean production approval.') ?></div>
 </section>
 
@@ -81,6 +81,16 @@ layout_header('Automation safety review', $user);
     </tbody>
   </table>
   <p class="muted small"><?= e('A switch that is On is described as “On, not yet signed off” — never approved, healthy, safe, or ready. A switch that is Off prevents that execution path entirely.') ?></p>
+  <?php if (($user['role'] ?? '') === 'admin'): ?>
+  <details class="mp-adv">
+    <summary>Technical details: server setting names</summary>
+    <ul class="muted small">
+      <?php foreach (['event' => 'Alert-triggered fixes master switch', 'scheduled' => 'Scheduled tasks master switch', 'ai' => 'Script assistant master switch'] as $gk => $glabel): ?>
+      <li><?= e($glabel) ?>: <code><?= e($snap['gates'][$gk]['key']) ?></code></li>
+      <?php endforeach; ?>
+    </ul>
+  </details>
+  <?php endif; ?>
 </section>
 
 <section class="card">
@@ -119,7 +129,7 @@ layout_header('Automation safety review', $user);
       <tbody>
       <?php foreach ($snap['schedules'] as $sc):
         [$cLabel, $cClass] = $containMeta[$sc['containment']] ?? ['Unknown', '']; ?>
-        <tr<?= $sc['findings'] ? ' class="has-flags"' : '' ?>>
+        <tr class="has-flags">
           <td class="review-col-name"><b><?= e($sc['name']) ?></b></td>
           <td class="muted small review-col-text"><?= $sc['script_missing'] ? e('(missing)') : e($sc['script_name']) ?></td>
           <td class="muted small review-col-text"><?= e($sc['scope_display']) ?></td>
@@ -128,16 +138,15 @@ layout_header('Automation safety review', $user);
           <td><span class="tag"><?= $sc['enabled'] ? 'On' : 'Off' ?></span></td>
           <td><span class="tag <?= e($cClass) ?>"><?= e($cLabel) ?></span></td>
         </tr>
-        <?php if ($sc['findings']): ?>
         <tr class="review-flags-row"><td colspan="7">
+          <?php if (!$sc['findings']): ?><div class="review-flags-none"><?= e('Review flags: None') ?></div><?php endif; ?>
           <?php foreach ($sc['findings'] as $f): ?><div><span class="tag tag-st-acked"><?= e('Review') ?></span> <?= e($f) ?></div><?php endforeach; ?>
         </td></tr>
-        <?php endif; ?>
       <?php endforeach; ?>
       </tbody>
     </table>
     </div>
-    <p class="muted small"><?= e('Off = Individually Off. On while the scheduled master switch is off = Contained by master switch (it cannot dispatch). On while the master switch is on = Can run, not yet signed off.') ?></p>
+    <p class="muted small"><?= e('Off = Individually Off. On while the scheduled master switch is off = Contained by master switch (it cannot dispatch). On while the master switch is on = On, runs only once approved: the item and the script it runs must both be approved for their current versions.') ?></p>
   <?php endif; ?>
 </section>
 
@@ -152,7 +161,7 @@ layout_header('Automation safety review', $user);
       <tbody>
       <?php foreach ($snap['automations'] as $au):
         [$cLabel, $cClass] = $containMeta[$au['containment']] ?? ['Unknown', '']; ?>
-        <tr<?= $au['findings'] ? ' class="has-flags"' : '' ?>>
+        <tr class="has-flags">
           <td class="review-col-name"><b><?= e($au['name']) ?></b></td>
           <td class="muted small review-col-text"><?= $au['match_any'] ? e('any alert name') : e('contains “' . $au['match_rule'] . '”') ?></td>
           <td class="muted small"><?= e($au['severity']) ?></td>
@@ -163,11 +172,10 @@ layout_header('Automation safety review', $user);
           <td><span class="tag"><?= $au['enabled'] ? 'On' : 'Off' ?></span></td>
           <td><span class="tag <?= e($cClass) ?>"><?= e($cLabel) ?></span></td>
         </tr>
-        <?php if ($au['findings']): ?>
         <tr class="review-flags-row"><td colspan="9">
+          <?php if (!$au['findings']): ?><div class="review-flags-none"><?= e('Review flags: None') ?></div><?php endif; ?>
           <?php foreach ($au['findings'] as $f): ?><div><span class="tag tag-st-acked"><?= e('Review') ?></span> <?= e($f) ?></div><?php endforeach; ?>
         </td></tr>
-        <?php endif; ?>
       <?php endforeach; ?>
       </tbody>
     </table>

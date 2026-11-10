@@ -435,7 +435,8 @@ layout_header('Updates', $user);
   const RO_STATUS_TAG = { running: 'tag-sev-info', paused: 'tag-st-acked', halted: 'tag-sev-critical', completed: 'tag-st-resolved', draft: 'tag-st-acked' };
   // Display-only labels — the underlying stage/reboot/classification values sent to the server are unchanged.
   const STAGE = { canary: 'Test computers', early: 'Early group', broad: 'Everyone', exclude: 'Skip' };
-  const stageLbl = (s) => STAGE[s] || (s ? String(s).charAt(0).toUpperCase() + String(s).slice(1).replace(/_/g, ' ') : '—');
+  // a stage Milepost has no name for is shown by its own name and marked, so it never reads as a built-in one
+  const stageLbl = (s) => STAGE[s] || (s ? String(s).charAt(0).toUpperCase() + String(s).slice(1).replace(/_/g, ' ') + ' (custom stage)' : '—');
   const REBOOT = { if_required: 'Restart only if needed', never: 'Never restart', force: 'Restart any time' };
   const DOW = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
   const CLS = { SecurityUpdates: 'Security', CriticalUpdates: 'Critical', UpdateRollups: 'Rollups', Updates: 'Updates', Drivers: 'Drivers', FeaturePacks: 'Feature' };

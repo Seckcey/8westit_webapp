@@ -121,7 +121,7 @@ if ($agentId > 0) {
 
 layout_header('Rules for this computer', $user, false);
 ?>
-<link rel="stylesheet" href="assets/css/fleet-screens.css?v=20261110-2">
+<link rel="stylesheet" href="assets/css/fleet-screens.css?v=<?= e(MP_ASSET_VER) ?>-fleet1">
 <?php
 
 if ($agentId <= 0) {
@@ -237,7 +237,7 @@ $deviceLabel = $agent['display_name'] ?: $agent['hostname'] ?: ('#' . (int)$agen
         <td><?= e(pv_value_plain((string)$path, $val)) ?></td>
         <td><?= e(pv_scope_label((string)$src['scope'], $src['scope_id'] ?? null, $names)) ?><?php
           if ($path === 'deny' && !empty($src['contributors']) && count($src['contributors']) > 1): ?>
-          <div class="small muted">Combined from: <?= e(implode(', ', $src['contributors'])) ?></div>
+          <div class="small muted">Combined from: <?= e(implode(', ', array_map(static fn ($c): string => pv_scope_label((string)$c, null, $names), $src['contributors']))) ?></div>
         <?php endif; ?><?php if (!empty($src['overridden'])): ?>
           <div><span class="tag tag-sev-info">Replaces a rule from higher up</span></div>
         <?php endif; ?></td>

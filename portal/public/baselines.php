@@ -119,12 +119,18 @@ layout_header('Baselines', $user);
 <p class="muted small">
   This page only shows information. It raises no alert and changes nothing.
   <?php if ($bacfg === null): ?>
-    Baseline <b>alerting</b> is <b>off</b> (no <code>alerts.baseline</code> configured) — anomalies appear here and nowhere else.
+    Baseline <b>alerting</b> is <b>off</b>: unusual readings appear here and nowhere else.
   <?php else: ?>
     Baseline <b>alerting</b> is <b>on</b>: a <b><?= e($bacfg['severity']) ?></b> alert opens while <?= e(implode(' or ', array_map(static fn ($m) => $mLabel[$m] ?? (string)$m, $bacfg['metrics']))) ?> use stays unusual, and closes by itself when it returns to normal.
   <?php endif; ?>
   "No recent data" can mean the computer is off or that its readings did not arrive. It is never counted as healthy.
 </p>
+<?php if ($bacfg === null && ($user['role'] ?? '') === 'admin'): ?>
+<details class="mp-adv">
+  <summary>Technical details: server setting names</summary>
+  <p class="muted small">Baseline alerting is off: no <code>alerts.baseline</code> configured, or alerts as a whole are switched off (<code>alerts.enabled</code>).</p>
+</details>
+<?php endif; ?>
 
 
 <?php if ($rows === []): ?>

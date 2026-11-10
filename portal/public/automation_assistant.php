@@ -34,8 +34,14 @@ layout_header('Script assistant', $user);
 <?php if (!$enabled): ?>
   <div class="alert alert-info">
     The Script assistant is not set up for this Milepost installation.
-    <span class="muted small">Administrator: set <code>ai.enabled</code> and <code>ai.api_key</code> in <code>config.php</code> to turn on AI-assisted scripting.</span>
+    <span class="muted small">An administrator can turn it on in the server settings.</span>
   </div>
+  <?php if (($user['role'] ?? '') === 'admin'): ?>
+  <details class="mp-adv">
+    <summary>Technical details: server setting names</summary>
+    <p class="muted small">Set <code>ai.enabled</code> and <code>ai.api_key</code> in <code>config.php</code> to turn on AI-assisted scripting.</p>
+  </details>
+  <?php endif; ?>
   <?php layout_footer(); return; ?>
 <?php endif; ?>
 

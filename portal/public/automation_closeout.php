@@ -59,12 +59,12 @@ $at = $activitySnap['totals'];
 
 layout_header('Automation review closeout', $user);
 ?>
-<link rel="stylesheet" href="assets/css/review-tables.css?v=<?= e(MP_ASSET_VER) ?>-review3">
+<link rel="stylesheet" href="assets/css/review-tables.css?v=<?= e(MP_ASSET_VER) ?>-review4">
 <div class="page-head"><h2>Automation review closeout</h2><a class="btn-sm btn-ghost" href="automation.php">Back to Scripts and fixes</a></div>
 
 <section class="mp-panel is-warn" aria-label="Read-only closeout notice">
   <div class="mp-panel-title"><?= e('Review only — this page approves nothing and turns nothing on') ?></div>
-  <div class="mp-panel-sub"><?= e('This page is informational and read-only. It changes nothing, runs nothing, wires no playbook to run on its own, and does not approve or activate any automation. Scripts and fixes shows whether scheduled tasks and alert-triggered fixes are switched on. Before one can run on its own, its master switch must be on, its current version must be approved on the Automation Approvals page, and the item itself must be turned on. Turning a master switch on remains a separate release decision by the product owners.') ?></div>
+  <div class="mp-panel-sub"><?= e('This page is informational and read-only. It changes nothing, runs nothing, wires no playbook to run on its own, and does not approve or activate any automation. Scripts and fixes shows whether scheduled tasks and alert-triggered fixes are switched on. Before one can run on its own, its master switch must be on, the item and the script it runs must both be approved for their current versions on the Automation Approvals page, and the item itself must be turned on. Turning a master switch on remains a separate release decision by the product owners.') ?></div>
   <div class="mp-panel-sub"><?= e('Automation activity below is verified from real job evidence: success is shown only for a job whose status is exactly “done”. A missing or absent job is never counted as a success.') ?></div>
 </section>
 
@@ -89,8 +89,8 @@ layout_header('Automation review closeout', $user);
       <tbody>
       <?php foreach ($playbookSnap['playbooks'] as $p):
         [$iLabel, $iClass] = $impactMeta[$p['impact']] ?? ['Unknown', '']; ?>
-        <tr<?= $p['findings'] ? ' class="has-flags"' : '' ?>>
-          <td><b><?= e($p['name']) ?></b></td>
+        <tr class="has-flags">
+          <td class="review-col-name"><b><?= e($p['name']) ?></b></td>
           <td class="muted small"><?= e($p['language']) ?></td>
           <td class="muted small"><?= e($p['description']) ?></td>
           <td><?php if (!$p['signals']): ?><span class="muted small"><?= e('none detected') ?></span><?php else: ?>
@@ -102,11 +102,10 @@ layout_header('Automation review closeout', $user);
             <?php foreach ($p['referenced_by'] as $rf): ?><div><?= e($rf['name']) ?> <span class="muted small"><?= e('(' . $rf['type'] . ($rf['enabled'] ? ', enabled' : ', off') . ')') ?></span></div><?php endforeach; ?>
           <?php endif; ?></td>
         </tr>
-        <?php if ($p['findings']): ?>
         <tr class="review-flags-row"><td colspan="7">
+          <?php if (!$p['findings']): ?><div class="review-flags-none"><?= e('Review flags: None') ?></div><?php endif; ?>
           <?php foreach ($p['findings'] as $f): ?><div><span class="tag tag-st-acked"><?= e('Review') ?></span> <?= e($f) ?></div><?php endforeach; ?>
         </td></tr>
-        <?php endif; ?>
       <?php endforeach; ?>
       </tbody>
     </table>

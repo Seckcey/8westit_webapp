@@ -26,3 +26,5 @@
 /* On a phone the table is wider than its frame, so a flags line would run off to the right with it.
    Keep each flag inside the visible width instead. */
 @media(max-width:780px){.review-table .review-flags-row div{max-width:calc(100vw - 96px)}}
+/* a row with nothing to review still says so, quietly */
+.review-table .review-flags-none{color:var(--ink-3)}

@@ -326,7 +326,7 @@ $approvalBadge = static function (string $state, string $kind = '', int $id = 0)
 
 layout_header('Scripts and fixes', $user);
 ?>
-<link rel="stylesheet" href="assets/css/fleet-screens.css?v=20261110-2">
+<link rel="stylesheet" href="assets/css/fleet-screens.css?v=<?= e(MP_ASSET_VER) ?>-fleet1">
 <div class="page-head"><h2>Scripts and fixes</h2></div>
 <p class="page-sub">Organize saved fixes and routine tasks. Check each item’s approval and on/off status before making changes.</p>
 <div class="mp-panel is-info" aria-label="Automation activation status">
@@ -380,6 +380,16 @@ if ($mpGuide): ?>
     <?php endforeach; ?>
     </tbody>
   </table>
+  <?php if ($isAdmin): ?>
+  <details class="mp-adv">
+    <summary>Technical details: server setting names</summary>
+    <ul class="muted small">
+      <?php foreach ($readiness['items'] as $it): if (!$it['gate']) continue; ?>
+      <li><?= e($it['label']) ?>: <code><?= e($it['gate']) ?></code></li>
+      <?php endforeach; ?>
+    </ul>
+  </details>
+  <?php endif; ?>
   <div class="mp-panel-sub" style="margin-top:10px"><b>Approval coverage for current versions</b></div>
   <?php if (!$coverage['data_available']): ?>
     <div class="mp-panel-sub"><?= e('Approval status unavailable — treated as unverified. Coverage cannot be reported while approval storage is unreachable.') ?></div>

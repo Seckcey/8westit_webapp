@@ -73,7 +73,7 @@ words_check(str_contains($h, 'name="action" value="license_save"') && str_contai
 words_check(str_contains($h, '<span class="tag tag-sev-critical">6 / 5</span>'), 'Software: an over-used license is still red');
 words_check(preg_match('/<form method="get" class="sw-search" role="search">\s*<span class="sw-search-field">.*?<input type="search" name="q"[^>]*aria-label="Search software">\s*<\/span>\s*<button class="btn-ghost">Search<\/button>/s', $h) === 1,
     'Software: the search box and a full-height Search button sit in one row');
-words_check(str_contains($h, 'assets/css/fleet-screens.css?v=2026'), 'Software: the page stylesheet is linked');
+words_check(preg_match('/assets\/css\/fleet-screens\.css\?v=[^"<>]+-fleet\d+"/', $h) === 1, 'Software: the page stylesheet is linked with the shared asset version');
 $h = $run('software.php', 'tech', ['licenses' => [$license]]);
 words_check(!str_contains($h, 'license_save') && !str_contains($h, 'license_delete'), 'Software: a technician still gets no license forms');
 words_check(str_contains($h, 'No apps listed yet. They appear once a computer reports what is installed.'), 'Software: empty inventory says what will appear');
@@ -146,18 +146,27 @@ $pages = [
     // The internal phase name is gone from what people read (owner's decision, 2026-11-09): the pages say
     // whether automatic fixes are switched on and what has to happen before they are.
     ['public/automation_review.php',
-        ["e('Review only — this page approves nothing and turns nothing on')", '<b>Review status</b>', "['On · not yet signed off', 'tag-st-acked']", "['Can run · not yet signed off', 'tag-st-acked']",
-         'The master switches below show whether scheduled tasks and alert-triggered fixes are switched on.', 'its current version must be approved on the Automation Approvals page'],
-        ['Phase 4A: Review required', 'Phase 4A status', 'Phase 4A-unverified', 'It does not complete Phase 4A', 'Server setting <code>']],
+        ["e('Review only — this page approves nothing and turns nothing on')", '<b>Review status</b>', "['On · not yet signed off', 'tag-st-acked']", "['On · runs only once approved', 'tag-st-acked']",
+         'The master switches below show whether scheduled tasks and alert-triggered fixes are switched on.',
+         'the item and the script it runs must both be approved for their current versions on the Automation Approvals page',
+         'On while the master switch is on = On, runs only once approved: the item and the script it runs must both be approved for their current versions.'],
+        ['Phase 4A: Review required', 'Phase 4A status', 'Phase 4A-unverified', 'It does not complete Phase 4A', 'Server setting <code>', 'Can run', 'its current version must be approved']],
     ['public/automation_closeout.php',
-        ["e('Review only — this page approves nothing and turns nothing on')", 'Scripts and fixes shows whether scheduled tasks and alert-triggered fixes are switched on.', 'the same risk signals as the Script safety audit'],
-        ['Phase 4A: Review required', 'It does not complete Phase 4A', 'Phase 4A.5 risk-signal catalogue']],
+        ["e('Review only — this page approves nothing and turns nothing on')", 'Scripts and fixes shows whether scheduled tasks and alert-triggered fixes are switched on.', 'the same risk signals as the Script safety audit',
+         'the item and the script it runs must both be approved for their current versions on the Automation Approvals page'],
+        ['Phase 4A: Review required', 'It does not complete Phase 4A', 'Phase 4A.5 risk-signal catalogue', 'its current version must be approved']],
     ['public/script_audit.php',
-        ["e('Review only — this page approves nothing and turns nothing on')", '<b>Review status</b>', 'Scripts and fixes shows whether scheduled tasks and alert-triggered fixes are switched on.'],
-        ['Phase 4A: Review required', 'Phase 4A status', 'It does not complete Phase 4A']],
+        ["e('Review only — this page approves nothing and turns nothing on')", '<b>Review status</b>', 'Scripts and fixes shows whether scheduled tasks and alert-triggered fixes are switched on.',
+         'the item and the script it runs must both be approved for their current versions on the Automation Approvals page'],
+        ['Phase 4A: Review required', 'Phase 4A status', 'It does not complete Phase 4A', 'its current version must be approved']],
     ['public/automation.php',
         ["e('has its own master switch')", 'This switch is a server setting that only an administrator can change; turning it on remains a release decision.'],
         ["e('switch: ' . \$it['gate'])", '<code>automation.enabled</code>', '<code>automation.scheduled_enabled</code>']],
+    ['public/automation_approvals.php', ['its master switch stays separate', "<?= ai_enabled() ? 'switched on' : 'switched off' ?>"], ['<code>ai.enabled</code> stays a separate switch', '(ai.enabled on)', '(ai.enabled off)']],
+    ['public/automation_assistant.php', ['An administrator can turn it on in the server settings.'], ['Administrator: set <code>ai.enabled</code>']],
+    ['public/baselines.php', ['is <b>off</b>: unusual readings appear here and nowhere else.'], ['(no <code>alerts.baseline</code> configured)', 'anomalies appear here']],
+    ['public/patches.php', ["+ ' (custom stage)' : '—');"], []],
+    ['public/policy_preview.php', ["array_map(static fn (\$c): string => pv_scope_label((string)\$c, null, \$names), \$src['contributors'])"], ["e(implode(', ', \$src['contributors']))"]],
     ['lib/automation_review.php', ["'On, not yet signed off'", 'it has not been signed off for production'], ["Phase 4A-unverified'", 'not a Phase 4A production approval']],
     ['lib/automation.php', ['built in but not yet approved for production use', 'Still not signed off for production.'], ['Phase 4 is installed in code', 'Phase 4A-unverified', '(Phase 4A.5)', '(Phase 4A.8)', 'until the Phase 4A audit']],
     ['lib/automation_closeout.php', ['reusing the risk signals of the Script safety audit'], ['the Phase 4A.5 signal catalogue']],
@@ -172,6 +181,29 @@ foreach ($pages as [$file, $present, $gone]) {
     $text = $src($file);
     foreach ($present as $s) words_check(str_contains($text, $s), "$file should say: $s");
     foreach ($gone as $s) words_check(!str_contains($text, $s), "$file should no longer say: $s");
+}
+
+// A server setting name is for administrators only, and only inside a closed "Technical details" fold:
+// never in a sentence everyone reads.
+$folds = [
+    'public/automation_review.php'    => "<?php if ((\$user['role'] ?? '') === 'admin'): ?>",
+    'public/automation.php'           => '<?php if ($isAdmin): ?>',
+    'public/automation_assistant.php' => "<?php if ((\$user['role'] ?? '') === 'admin'): ?>",
+    'public/baselines.php'            => "<?php if (\$bacfg === null && (\$user['role'] ?? '') === 'admin'): ?>",
+    'public/automation_approvals.php' => null,   // the whole page is administrators only
+];
+foreach ($folds as $file => $adminCheck) {
+    $text = $src($file);
+    $n = preg_match_all('~(\S[^\n]*)\n\s*<details class="mp-adv">\n\s*<summary>Technical details: server setting names</summary>.*?</details>~s', $text, $m);
+    words_check($n === 1, "$file has one closed Technical details fold for the setting names");
+    words_check(!str_contains($m[0][0], '<details class="mp-adv" open'), "$file: the fold starts closed");
+    words_check(str_contains($m[0][0], '<code>'), "$file: the fold names the setting");
+    if ($adminCheck !== null) words_check(trim($m[1][0]) === $adminCheck, "$file: the fold is shown to administrators only");
+    else words_check(str_contains($text, '$user = require_admin();'), "$file is an administrators-only page");
+    $outside = str_replace($m[0][0], '', $text);
+    foreach (['<code>ai.enabled</code>', '<code>ai.api_key</code>', '<code>automation.', '<code>alerts.', "['key']) ?></code>", "['gate']) ?></code>", "'switch: '"] as $raw) {
+        words_check(!str_contains($outside, $raw), "$file shows no setting name outside the fold: $raw");
+    }
 }
 
 // The two areas the owner renamed on 2026-11-10: every page that names them uses the new name.
@@ -231,7 +263,7 @@ foreach ([
     foreach ($labels as [, $n, $label]) {
         words_check(($heads[(int)$n - 1] ?? null) === $label, "$class column $n is labelled \"$label\" like its heading \"" . ($heads[(int)$n - 1] ?? 'missing') . '"');
     }
-    words_check(str_contains($page, 'assets/css/fleet-screens.css?v='), "$file links the stylesheet that stacks it");
+    words_check(preg_match('/assets\/css\/fleet-screens\.css\?v=<\?= e\(MP_ASSET_VER\) \?>-fleet\d+"/', $page) === 1, "$file links the stylesheet that stacks it, with the shared asset version");
 }
 $updatesCss = $src('public/assets/css/updates.css');
 $updatesPage = $src('public/patches.php');
@@ -249,7 +281,11 @@ foreach ([$stackCss, $updatesCss] as $sheet) {
     words_check(preg_match('/tbody td::before\{content:var\(--fs-label\);position:absolute;/', $sheet) === 1, 'A stacked cell shows its label beside the value');
 }
 words_check(str_contains($stackCss, '.mp-cat label input[type="checkbox"]{flex:0 0 17px;'), 'The catalog checkbox keeps its size when a name wraps');
-words_check(str_contains($src('public/script_catalog.php'), 'assets/css/fleet-screens.css?v='), 'The catalog page links that rule');
+words_check(preg_match('/assets\/css\/fleet-screens\.css\?v=<\?= e\(MP_ASSET_VER\) \?>-fleet\d+"/', $src('public/script_catalog.php')) === 1, 'The catalog page links that rule');
+// No page links the fleet stylesheet with a hand-kept number: a later edit must reach browsers by itself.
+foreach (['automation.php', 'network.php', 'policies.php', 'policy_preview.php', 'script_catalog.php', 'security.php', 'software.php'] as $file) {
+    words_check(preg_match('/fleet-screens\.css\?v=\d/', $src('public/' . $file)) === 0, "$file does not pin the fleet stylesheet to a fixed number");
+}
 
 /* ── Part 3: the display helpers, run for real ──────────────────────────────────────────────────── */
 // The three helpers live in page files, so they are lifted out by name and run here with the one

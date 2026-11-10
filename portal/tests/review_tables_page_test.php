@@ -26,10 +26,10 @@ $tables = [
         'Alert-triggered fixes review matrix' => ['au', 9, ['<th class="review-col-name">Name</th>', '<td class="review-col-name"><b>']],
     ],
     'public/script_audit.php' => [
-        'Script library risk posture' => ['s', 8, ['<th class="review-col-name">Name</th>', '<th>Times&nbsp;run</th>', '<th class="review-col-signals">Risk&nbsp;signals</th>']],
+        'Script library risk posture' => ['s', 8, ['<th class="review-col-name">Name</th>', '<td class="review-col-name"><b>', '<th>Times&nbsp;run</th>', '<th class="review-col-signals">Risk&nbsp;signals</th>']],
     ],
     'public/automation_closeout.php' => [
-        'Self-healing playbooks review' => ['p', 7, ['<th class="review-col-name">Playbook</th>']],
+        'Self-healing playbooks review' => ['p', 7, ['<th class="review-col-name">Playbook</th>', '<td class="review-col-name"><b>']],
     ],
 ];
 foreach ($tables as $file => $frames) {
@@ -49,8 +49,11 @@ foreach ($tables as $file => $frames) {
         // Review flags are a full-width line under their row, never a squeezed last column.
         tables_check(!str_contains($block, 'Review flags</th>') && !str_contains($block, 'review-col-flags'), "$file: \"$label\" has no Review flags column");
         tables_check(substr_count($block, '</th>') === $cols, "$file: \"$label\" has $cols columns");
-        tables_check(str_contains($block, '<tr<?= $' . $var . "['findings'] ? ' class=\"has-flags\"' : '' ?>>"), "$file: a row of \"$label\" with flags is marked");
-        tables_check(str_contains($block, '<?php if ($' . $var . "['findings']): ?>\n        <tr class=\"review-flags-row\"><td colspan=\"$cols\">"), "$file: the flags of \"$label\" span all $cols columns, and only when there are any");
+        // Every row is followed by its flags line, and a row with nothing to review says "None" instead of saying nothing.
+        tables_check(str_contains($block, '<tr class="has-flags">') && !str_contains($block, "['findings'] ? ' class="), "$file: every row of \"$label\" is joined to its flags line");
+        tables_check(substr_count($block, '<tr class="has-flags">') === 1 && substr_count($block, '<tr class="review-flags-row">') === 1, "$file: \"$label\" has one flags line per row");
+        tables_check(str_contains($block, "<tr class=\"review-flags-row\"><td colspan=\"$cols\">\n          <?php if (!$" . $var . "['findings']): ?><div class=\"review-flags-none\"><?= e('Review flags: None') ?></div><?php endif; ?>\n"),
+            "$file: the flags line of \"$label\" spans all $cols columns and says None when there are no flags");
         tables_check(str_contains($block, '<?php foreach ($' . $var . '[\'findings\'] as $f): ?><div><span class="tag tag-st-acked"><?= e(\'Review\') ?></span> <?= e($f) ?></div>'), "$file: every flag of \"$label\" is still printed, escaped");
     }
     // The other tables on the page are untouched, and nothing was added to the page but the frames.
@@ -67,6 +70,7 @@ foreach ([
     '.review-table.grid.mini .review-col-text{min-width:110px;overflow-wrap:anywhere}' => 'a long rule key or scope can break',
     '.review-table.grid.mini tr.review-flags-row>td{padding-top:0;'                => 'the flags line is joined to the row above it',
     '.review-table.grid.mini tr.has-flags>td{border-bottom:0}'                     => 'no rule between a row and its flags line',
+    '.review-table .review-flags-none{color:var(--ink-3)}'                          => 'a row with no flags says so quietly',
     '.review-table-wrap:focus-visible{outline:2px solid var(--mp-focus)'             => 'the frame shows keyboard focus',
 ] as $rule => $why) {
     tables_check(str_contains($css, $rule), "review-tables.css: $why");

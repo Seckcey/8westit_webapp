@@ -293,7 +293,11 @@ if ($mpGuide): ?>
 
 <section class="card">
   <div class="card-head"><h3>Script assistant (AI)</h3></div>
-  <p class="muted small">The Assistant is a singleton feature — its approval binds the <b>exact current non-secret configuration</b>: the resolved provider and model, the system prompt, and the script-type catalog. Changing any of them makes the approval stale. API keys and endpoints are never part of the fingerprint and are never shown here. Approving does not turn the Assistant on — <code>ai.enabled</code> stays a separate switch, and the Assistant re-checks approval on every request.</p>
+  <p class="muted small">The Assistant is a singleton feature — its approval binds the <b>exact current non-secret configuration</b>: the resolved provider and model, the system prompt, and the script-type catalog. Changing any of them makes the approval stale. API keys and endpoints are never part of the fingerprint and are never shown here. Approving does not turn the Assistant on — its master switch stays separate, and the Assistant re-checks approval on every request.</p>
+  <details class="mp-adv">
+    <summary>Technical details: server setting names</summary>
+    <ul class="muted small"><li>Script assistant master switch: <code>ai.enabled</code></li></ul>
+  </details>
   <?php
     // $aCtx was fetched once above (shared with the "Needs your OK" list) — do not fetch it again here.
     $aMat   = is_array($aCtx['subject'] ?? null) ? $aCtx['subject'] : [];
@@ -309,7 +313,7 @@ if ($mpGuide): ?>
       provider: <?= e($aProvLabel) ?> · model: <?= e((string)($aMat['model'] ?? '')) ?>
       · system prompt: sha-256 <?= e(substr(hash('sha256', (string)($aMat['system_prompt'] ?? '')), 0, 12)) ?>…
       · script types: <?= e(implode(', ', array_map('strval', (array)($aMat['script_types'] ?? [])))) ?>
-      · currently <?= ai_enabled() ? 'configured (ai.enabled on)' : 'not configured (ai.enabled off)' ?>
+      · currently <?= ai_enabled() ? 'switched on' : 'switched off' ?>
     </div>
     <?= $decisionUi($aCtx, $aToken, $focus === 'assistant') ?>
   </div>
