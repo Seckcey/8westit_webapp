@@ -146,6 +146,8 @@
             var ls = tr.querySelector('.cell-lastseen');
             if (ls) ls.textContent = a.last_seen;
           });
+          // A page that shows more than the dot and "Last seen" (All computers) listens for the whole answer.
+          try { document.dispatchEvent(new CustomEvent('mp:fleet-status', { detail: d.agents })); } catch (e) {}
         }).catch(function () {});
     }, 20000);
   }

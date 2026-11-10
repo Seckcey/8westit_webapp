@@ -1,0 +1,177 @@
+/* All computers (computers.php): one list that searches, filters and sorts.
+   Page-scoped. Every colour, radius and shadow is a shared token from app.css; nothing is redefined here.
+   Components built here that app.css does not have yet, named so they can be lifted later:
+   .cl-search (filter field with an icon), .cl-toggle (a pressed/unpressed button), .cl-sort (sortable
+   column head), .cl-status and .cl-tag (status tags with a dot), .cl-callout, .cl-empty / .cl-nomatch. */
+.cl-page{min-width:0}
+.cl-sr{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+.cl-head{min-width:0}
+.cl-summary{margin:4px 0 0;color:var(--slate);font-size:14px;line-height:1.5}
+.cl-summary span{font-variant-numeric:tabular-nums}
+.cl-summary a{font-weight:600}
+
+/* callout: tinted background, bold first line, one small button at the right */
+.cl-callout{display:flex;align-items:center;justify-content:space-between;gap:10px 16px;flex-wrap:wrap;
+  margin:0 0 16px;padding:12px 14px;border-radius:12px;background:var(--mp-caution-bg);color:var(--ink)}
+.cl-callout>div{flex:1 1 320px;min-width:0}
+.cl-callout b{font-weight:650}
+.cl-callout .btn-sm{flex:none}
+
+/* toolbar: the filter field, then status, client and grouping */
+.cl-toolbar{display:flex;flex-direction:column;gap:10px;margin:0 0 14px}
+.cl-toolbar-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-width:0}
+.cl-search{position:relative;display:block;max-width:440px}
+.cl-search svg{position:absolute;left:12px;top:50%;width:16px;height:16px;margin-top:-8px;color:var(--ink-3);pointer-events:none}
+.experience-shell .cl-search #cl-search{display:block;width:100%;padding-left:36px}
+.cl-toolbar .seg-btn{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.cl-toolbar .seg-btn small{font:600 12px/1 var(--font-ui);color:var(--ink-3);font-variant-numeric:tabular-nums}
+.experience-shell .cl-client select{min-width:170px;max-width:260px;min-height:36px;padding-top:6px;padding-bottom:6px;font-weight:500}
+.cl-toggle{display:inline-flex;align-items:center;gap:8px;min-height:36px;padding:6px 12px;border:1px solid var(--line-strong);
+  border-radius:var(--r-md);background:var(--surface);color:var(--ink);font:600 13px/1.25 var(--font-ui);cursor:pointer;white-space:nowrap;
+  transition:background-color .14s ease,color .14s ease,border-color .14s ease}
+.cl-toggle::before{content:"";width:14px;height:14px;border-radius:4px;border:1.5px solid var(--mp-control-border);background:var(--surface);flex:none}
+.cl-toggle:hover{background:var(--surface-2)}
+.cl-toggle[aria-pressed="true"]{background:var(--mp-accent-soft);border-color:transparent;color:var(--mp-accent-ink)}
+.cl-toggle[aria-pressed="true"]::before{border-color:var(--mp-accent);background:var(--mp-accent);
+  box-shadow:inset 0 0 0 2.5px var(--mp-accent-soft)}
+.cl-shown{margin-left:auto;color:var(--ink-3);font-size:12.5px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.cl-shown:empty{display:none}
+
+/* the list: one card, one table. The shared .grid look is kept; its phone and tablet scroll-box
+   rules are replaced here by hiding the least needed columns, then by card rows. */
+.cl-list{background:var(--surface);border:1px solid var(--line);border-radius:var(--r-lg);box-shadow:var(--shadow-sm);
+  overflow:hidden;min-width:0;container-type:inline-size;container-name:cl}
+.experience-shell .cl-list .agents-grid{display:table;table-layout:fixed;width:100%;border:0;border-radius:0;box-shadow:none;background:transparent;overflow:visible}
+/* fixed column widths: the computer name takes what is left, so nothing pushes the row button off the card */
+.cl-list th.cl-c-status{width:92px}
+.cl-list th.cl-c-client{width:15%}
+.cl-list th.cl-c-user{width:112px}
+.cl-list th.cl-c-system{width:152px}
+.cl-list th.cl-c-needs{width:176px}
+.cl-list th.cl-c-seen{width:100px}
+.cl-list th.cl-c-action{width:122px}
+.cl-list .agents-grid th,.cl-list .agents-grid td{padding:8px 12px;vertical-align:middle}
+@media(min-width:781px){
+  .cl-list .agents-grid th:first-child,.cl-list .agents-grid td:first-child{padding-left:16px}
+  .cl-list .agents-grid th:last-child,.cl-list .agents-grid td:last-child{padding-right:16px}
+}
+.cl-list .agents-grid thead th{height:40px;padding-top:0;padding-bottom:0;white-space:nowrap}
+.cl-list .agents-grid tbody td{height:56px}
+.cl-list .agents-grid tbody:last-of-type tr:last-child td{border-bottom:0}
+.cl-list .agents-grid tbody:not(:last-of-type) tr:last-child td{border-bottom:1px solid var(--line)}
+
+.cl-sort{display:inline-flex;align-items:center;gap:6px;min-height:36px;margin:0 -8px;padding:0 8px;border:0;border-radius:var(--r-sm);
+  background:none;color:inherit;font:inherit;cursor:pointer;white-space:nowrap}
+.cl-sort:hover{color:var(--ink);background:var(--surface-3)}
+.cl-sort::after{content:"";width:0;height:0;border-left:4px solid transparent;border-right:4px solid transparent;flex:none}
+th[aria-sort] .cl-sort{color:var(--ink)}
+th[aria-sort="ascending"] .cl-sort::after{border-bottom:5px solid currentColor}
+th[aria-sort="descending"] .cl-sort::after{border-top:5px solid currentColor}
+
+.cl-c-status{white-space:nowrap}
+.cl-list .agents-grid td.cl-c-name,.cl-list .agents-grid td.cl-c-client{overflow-wrap:break-word}
+.cl-list .agents-grid td.cl-c-system,.cl-list .agents-grid td.cl-c-user{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cl-name{font-weight:600;color:var(--ink)}
+.cl-name:hover{color:var(--blue)}
+.cl-c-client a{color:var(--ink)}
+.cl-c-client a:hover{color:var(--blue)}
+.cl-sub{display:block;margin-top:1px;font-size:12.5px;line-height:1.35;color:var(--ink-3);font-weight:400}
+.cl-narrow{display:none}
+.cl-quiet{color:var(--ink-3)}
+.cl-list .agents-grid td.cl-c-user,.cl-list .agents-grid td.cl-c-system{color:var(--slate)}
+.cl-c-seen{white-space:nowrap;font-variant-numeric:tabular-nums}
+.cl-c-action{white-space:nowrap;text-align:right}
+
+/* status tag: soft background, strong ink, 6px dot. Offline is neutral, never red: it is normal for many rows. */
+.cl-status{display:inline-flex;align-items:center;gap:6px;min-height:22px;padding:2px 8px;border-radius:var(--r-tag);
+  font:600 12px/1.5 var(--font-ui);background:var(--mp-neutral-bg);color:var(--mp-neutral-ink);white-space:nowrap}
+.cl-status .dot{width:6px;height:6px;background:currentColor;box-shadow:none}
+.cl-row.is-online .cl-status{background:var(--mp-good-bg);color:var(--mp-good-ink)}
+
+/* "Needs you" tags. A tag that leads somewhere is a link with a 36px tall hit area. */
+.cl-tag{position:relative;display:inline-flex;align-items:center;gap:6px;min-height:22px;margin:2px 4px 2px 0;padding:2px 8px;
+  border-radius:var(--r-tag);font:600 12px/1.5 var(--font-ui);white-space:nowrap;text-decoration:none;
+  background:var(--mp-neutral-bg);color:var(--mp-neutral-ink)}
+.cl-tag::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor;flex:none}
+.cl-tag.is-urgent{background:var(--mp-urgent-bg);color:var(--mp-urgent-ink)}
+.cl-tag.is-caution{background:var(--mp-caution-bg);color:var(--mp-caution-ink)}
+a.cl-tag::after{content:"";position:absolute;left:0;right:0;top:-7px;bottom:-7px}
+a.cl-tag:hover{text-decoration:none;box-shadow:inset 0 0 0 1px currentColor}
+.cl-c-needs .tag{margin:2px 6px 2px 0}
+.cl-more{font-size:12.5px;color:var(--ink-3);white-space:nowrap}
+
+/* row action: a small secondary button, so "Add computer" stays the one filled button on the page */
+.cl-c-action .btn-sm{position:relative;min-width:88px;min-height:32px}
+.cl-c-action .btn-sm::after{content:"";position:absolute;left:0;right:0;top:-3px;bottom:-3px}
+.cl-c-action .btn-sm.btn-primary{background:var(--surface);border-color:var(--line-strong);color:var(--blue);box-shadow:none}
+.cl-c-action .btn-sm.btn-primary:hover{background:var(--mp-accent-soft);border-color:transparent;color:var(--mp-accent-ink)}
+
+/* grouping by client: a heading row per client inside the same table */
+.cl-list .agents-grid .cl-group-head th{height:40px;padding:0 14px;background:var(--surface-2);border-bottom:1px solid var(--line);
+  text-align:left;font:600 13.5px/1.3 var(--font-ui);color:var(--ink)}
+.cl-list .agents-grid .cl-group-head th:first-child{padding-left:16px}
+.cl-group-meta{margin-left:10px;font:500 12.5px/1.3 var(--font-ui);color:var(--ink-3);font-variant-numeric:tabular-nums}
+
+/* empty states: icon, 16px title, one sentence, one button */
+.cl-nomatch,.cl-empty{display:flex;flex-direction:column;align-items:center;text-align:center;gap:8px;padding:34px 20px}
+.cl-empty{background:var(--surface);border:1px solid var(--line);border-radius:var(--r-lg);box-shadow:var(--shadow-sm)}
+.cl-nomatch h3,.cl-empty h3{margin:4px 0 0;font:700 16px/1.3 var(--font-display)}
+.cl-nomatch p,.cl-empty p{margin:0 0 6px;color:var(--slate);max-width:44ch}
+.cl-empty-icon{display:inline-grid;place-items:center;width:48px;height:48px;border-radius:14px;color:var(--blue);background:var(--mp-accent-soft)}
+.cl-empty-icon .nav-ico{width:24px;height:24px}
+.cl-foot{margin:12px 2px 0;color:var(--ink-3);font-size:12.5px}
+
+/* the list measures its own width, so it adapts whatever width the rail is dragged to: first the
+   system column goes, then client and person move under the computer name */
+@container cl (max-width:1040px){
+  .cl-list .cl-c-system{display:none}
+}
+@container cl (max-width:860px){
+  .cl-list .cl-c-user,.cl-list .cl-c-client{display:none}
+  .cl-narrow{display:block}
+  .cl-narrow[hidden]{display:none}
+}
+
+/* phone: each computer is a card. Name and status first, client and person next, Connect full width. */
+@media(max-width:780px){
+  .cl-search{max-width:none}
+  .experience-shell .cl-search #cl-search{min-height:44px}
+  .cl-toolbar-row{gap:10px}
+  .cl-toolbar .seg{width:100%}
+  .cl-toolbar .seg-btn{flex:1 1 auto;justify-content:center}
+  .cl-client{flex:1 1 160px;min-width:0}
+  .experience-shell .cl-client select{width:100%;max-width:none;min-height:44px}
+  .cl-toggle{min-height:44px}
+  .cl-shown{flex-basis:100%;margin-left:0}
+  .experience-shell .cl-list .agents-grid,.cl-list .agents-grid tbody{display:block}
+  .cl-list .agents-grid tbody[hidden]{display:none}
+  .cl-list .agents-grid thead{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+  .cl-list .agents-grid tr.cl-row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:6px 12px;
+    padding:14px 16px;border-bottom:1px solid var(--line)}
+  .cl-list .agents-grid tr.cl-row[hidden]{display:none}
+  .cl-list .agents-grid tbody:last-of-type tr.cl-row:last-child{border-bottom:0}
+  .cl-list .agents-grid tbody td{display:block;height:auto;width:auto;padding:0;border:0;white-space:normal}
+  .cl-list .agents-grid tbody:not(:last-of-type) tr:last-child td{border-bottom:0}
+  .cl-list td.cl-c-name{grid-column:1;grid-row:1;font-size:15px}
+  .cl-list td.cl-c-status{grid-column:2;grid-row:1;justify-self:end}
+  .cl-list td.cl-c-client{grid-column:1/-1;grid-row:2}
+  .cl-list td.cl-c-client .cl-sub{display:inline;margin-left:8px}
+  /* grouped: the heading row already names the client, so the card keeps only the site */
+  .cl-list .is-grouped td.cl-c-client>a,.cl-list .is-grouped td.cl-c-client>.cl-quiet{display:none}
+  .cl-list .is-grouped td.cl-c-client .cl-sub{margin-left:0}
+  .cl-list .agents-grid td.cl-c-user,.cl-list td.cl-c-seen{font-size:12.5px;color:var(--ink-3)}
+  .cl-list .agents-grid td.cl-c-user{display:block;grid-column:1/-1;grid-row:3;white-space:normal;overflow:visible}
+  .cl-list .agents-grid .cl-c-system{display:none}
+  .cl-list td.cl-c-user::before,.cl-list td.cl-c-seen::before{content:attr(data-label) " ";color:var(--ink-3)}
+  .cl-list td.cl-c-needs{grid-column:1/-1;grid-row:4;white-space:normal}
+  .cl-list td.cl-c-needs:empty{display:none}
+  .cl-list td.cl-c-seen{grid-column:1/-1;grid-row:5}
+  .cl-list td.cl-c-action{grid-column:1/-1;grid-row:6;margin-top:6px;text-align:left}
+  .cl-list .cl-c-action .btn-sm{display:flex;width:100%;min-height:44px}
+  .cl-narrow,.cl-narrow[hidden]{display:none}
+  .cl-list .agents-grid tr.cl-group-head{display:block}
+  .cl-list .agents-grid .cl-group-head th{display:flex;align-items:center;height:auto;min-height:40px;padding:8px 16px}
+  .cl-sub{overflow-wrap:anywhere}
+  .cl-callout .btn-sm{width:100%}
+}
+@media(min-width:781px){html[data-density="compact"] .cl-list .agents-grid tbody td{height:46px;padding-top:6px;padding-bottom:6px}}
