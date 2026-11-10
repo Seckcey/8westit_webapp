@@ -102,7 +102,7 @@ function playbook_review_snapshot(array $playbooks, array $scripts, array $sched
         $findings = [];
         if ($impact === 'high')     { $findings[] = 'High operational impact (changes system state); requires explicit review before wiring it to run on its own.'; }
         elseif ($impact === 'moderate') { $findings[] = 'Moderate operational impact; requires explicit review before wiring it to run on its own.'; }
-        if ($reachEnabled)          { $findings[] = 'Already reachable by an ENABLED schedule or automatic fix; requires explicit review.'; }
+        if ($reachEnabled)          { $findings[] = 'Already reachable by an ENABLED schedule or alert-triggered fix; requires explicit review.'; }
 
         if ($signals !== []) { $withSignals++; }
         if ($isInLibrary)    { $inLibrary++; }
@@ -128,7 +128,7 @@ function playbook_review_snapshot(array $playbooks, array $scripts, array $sched
         'phase'            => '4A',
         'status'           => 'Review required',
         'production_ready' => false,
-        'summary'          => 'Read-only review of every built-in self-healing playbook. It classifies each playbook\'s actions and likely operational impact (reusing the risk signals of the Script safety audit), and shows whether it has been saved to the library and whether any schedule or automatic fix references it. It changes nothing, wires nothing to run, and approves nothing.',
+        'summary'          => 'Read-only review of every built-in self-healing playbook. It classifies each playbook\'s actions and likely operational impact (reusing the risk signals of the Script safety audit), and shows whether it has been saved to the library and whether any schedule or alert-triggered fix references it. It changes nothing, wires nothing to run, and approves nothing.',
         'totals'           => [
             'playbooks'         => count($rows),
             'with_signals'      => $withSignals,

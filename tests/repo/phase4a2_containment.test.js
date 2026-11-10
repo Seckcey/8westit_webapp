@@ -459,7 +459,7 @@ test('the readiness panel reports the scheduled gate, and both operational banne
 
   // Both banners: scheduled + event, each stating what OFF means.
   assert.match(PAGE, /Scheduled tasks: master switch is (ON|OFF)/, 'a scheduled-task banner must exist');
-  assert.match(PAGE, /Event-driven automatic fixes: master switch is (ON|OFF)/, 'the event banner must remain');
+  assert.match(PAGE, /Alert-triggered fixes: master switch is (ON|OFF)/, 'the event banner must remain');
   assert.match(PAGE, /including one whose saved setting says On/i,
     'the OFF banner must say an individually-On schedule still cannot dispatch');
   // The page must keep distinguishing switch-on from production-approved.

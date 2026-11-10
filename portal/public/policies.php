@@ -321,7 +321,7 @@ $scopeName = static function (string $type, ?int $id) use ($clients, $sites, $gr
 $csrf = csrf_token();
 layout_header('Policies', $user);
 ?>
-<link rel="stylesheet" href="assets/css/fleet-screens.css?v=<?= e(MP_ASSET_VER) ?>-fleet2">
+<link rel="stylesheet" href="assets/css/fleet-screens.css?v=<?= e(MP_ASSET_VER) ?>-fleet3">
 <div class="page-head"><h2>Policies</h2><a class="btn-ghost" href="policy_preview.php">See rules for a computer</a></div>
 <p class="page-sub">Set rules once for a client, site or group, and change them only where needed. The rule set closest to the computer applies: its own, then its group's, its site's, its client's, then the one for all computers. Block lists are the exception: they add up, and a closer rule set can never remove a block set above it.</p>
 <?php if ($flash): ?><div class="alert<?= $flash[0] === 'ok' ? ' alert-ok' : '' ?>"><?= e($flash[1]) ?></div><?php endif; ?>

@@ -56,7 +56,7 @@ $riskMeta = [
 
 layout_header('Script safety audit', $user);
 ?>
-<link rel="stylesheet" href="assets/css/review-tables.css?v=<?= e(MP_ASSET_VER) ?>-review5">
+<link rel="stylesheet" href="assets/css/review-tables.css?v=<?= e(MP_ASSET_VER) ?>-review6">
 <div class="page-head"><h2>Script safety audit</h2><a class="btn-sm btn-ghost" href="automation.php">Back to Scripts and fixes</a></div>
 
 <section class="mp-panel is-warn" aria-label="Read-only audit notice">
@@ -79,7 +79,7 @@ layout_header('Script safety audit', $user);
       <tr><td><b>High-attention scripts</b></td><td><?= (int)$t['high_attention'] ?></td></tr>
     </tbody>
   </table>
-  <p class="muted small"><?= e('“High attention” = a script that carries risk signals, is AI-generated but not AI-approved, or is declared high risk, AND is already reachable by an enabled schedule or automatic fix. It is a review-priority hint, not a safety verdict.') ?></p>
+  <p class="muted small"><?= e('“High attention” = a script that carries risk signals, is AI-generated but not AI-approved, or is declared high risk, AND is already reachable by an enabled schedule or alert-triggered fix. It is a review-priority hint, not a safety verdict.') ?></p>
 </section>
 
 <section class="card">

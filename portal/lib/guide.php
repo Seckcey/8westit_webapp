@@ -2,12 +2,12 @@
 /**
  * Milepost — Guided setup ("wizard"). UX sweep 2026-07-29.
  *
- * Founder directive, verbatim: "When beginning an automatic fix, it should automatically navigate from
- * step to step to get the automatic fix working… I don't know where to look, how to look, what to look
+ * Founder directive, verbatim: "When beginning an alert-triggered fix, it should automatically navigate from
+ * step to step to get the alert-triggered fix working… I don't know where to look, how to look, what to look
  * at, or what I'm looking at."
  *
  * A tiny session pointer remembers the ONE thing being set up (a just-saved script, schedule, or
- * automatic fix). On every page load the CURRENT step is recomputed from real approval + enabled state —
+ * alert-triggered fix). On every page load the CURRENT step is recomputed from real approval + enabled state —
  * never from a stored step number — so the bar always tells the truth, follows the operator between the
  * Automatic Fixes hub and the Approvals page, and advances itself the moment a step is done. It NEVER
  * approves, enables, schedules, or changes anything by itself; it only points at the exact next click.
@@ -69,7 +69,7 @@ function mp_guide_current(): ?array
 
 /**
  * The no-pointer fallback: the newest item whose ONLY remaining step is "put it on a timer" or "turn
- * it on" — an approved script that has no schedule yet, or a fully-approved schedule / automatic fix
+ * it on" — an approved script that has no schedule yet, or a fully-approved schedule / alert-triggered fix
  * that is still Off. Uses the same list fetchers + ONE review context per candidate as the Approvals
  * page; this file itself never queries the database (the UX guard forbids it) and never approves,
  * enables, or changes anything — it only points.
@@ -105,7 +105,7 @@ function mp_guide_unfinished(): ?array
         $ctx = automation_approval_review_context('schedule', $scid);
         if (automation_approval_effective_state((string)($ctx['subject_state'] ?? ''), (string)($ctx['script_state'] ?? '')) === MP_APPROVAL_APPROVED) return ['schedule', $scid];
     }
-    // 3) newest fully-approved automatic fix that is still Off — only "turn it on" is left.
+    // 3) newest fully-approved alert-triggered fix that is still Off — only "turn it on" is left.
     $ids = [];
     foreach ($automations as $au) if (empty($au['is_enabled'])) $ids[] = (int)($au['id'] ?? 0);
     rsort($ids);
@@ -149,7 +149,7 @@ function mp_guide_bar_for(string $kind, int $id): ?array
                     'text' => 'Now hook "' . $name . '" to an alert, so it runs when something breaks.',
                     'href' => 'automation.php?guide_automation=' . $id . '#sec-auto',
                     'cta'  => 'Open Alert-triggered fixes',
-                    'detail' => 'The form opens with the recommended settings already filled in — check them, then Save automatic fix. It saves turned Off; the bubble keeps walking you.'];
+                    'detail' => 'The form opens with the recommended settings already filled in — check them, then Save alert-triggered fix. It saves turned Off; the bubble keeps walking you.'];
         }
         return ['name' => $name, 'done' => false, 'step' => 2, 'total' => 2,
                 'text' => 'Now put "' . $name . '" on a timer.',
@@ -161,7 +161,7 @@ function mp_guide_bar_for(string $kind, int $id): ?array
     // schedule | automation — 3 steps: approve the script, approve the thing itself, turn it on.
     $sub = is_array($ctx['subject'] ?? null) ? $ctx['subject'] : null;
     if ($sub === null) { mp_guide_clear(); return null; }
-    $kindLabel = $kind === 'schedule' ? 'schedule' : 'automatic fix';
+    $kindLabel = $kind === 'schedule' ? 'schedule' : 'alert-triggered fix';
     $name = trim((string)($sub['name'] ?? '')) !== '' ? (string)$sub['name'] : ($kindLabel . ' #' . $id);
     $scrId = (int)($sub['script_id'] ?? 0);
     $scr  = is_array($ctx['script'] ?? null) ? $ctx['script'] : null;

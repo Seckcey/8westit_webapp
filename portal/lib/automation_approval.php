@@ -416,7 +416,7 @@ function mp_approval_activation_guard(string $kind, string $decision, int $subje
     if ($decision !== 'approved') return null;   // rejection safely blocks execution — always allowed
     if ($kind === 'script') {
         if ($enabledReferencingCount > 0) {
-            return 'This script is referenced by a schedule or automatic fix that is currently On. Turn those Off first, then approve this script — approving must not be the step that lets a live item run.';
+            return 'This script is referenced by a schedule or alert-triggered fix that is currently On. Turn those Off first, then approve this script — approving must not be the step that lets a live item run.';
         }
         return null;
     }
@@ -653,7 +653,7 @@ function automation_approval_review_context(string $kind, int $id): array
  */
 function mp_named_enable_refusal(string $kind, array $subject, array $script, string $subjectState, string $scriptState, string $fallback): string
 {
-    $kindLabel = $kind === 'schedule' ? 'schedule' : 'automatic fix';
+    $kindLabel = $kind === 'schedule' ? 'schedule' : 'alert-triggered fix';
     $sName = trim((string)($subject['name'] ?? '')) !== '' ? (string)$subject['name'] : ('#' . (int)($subject['id'] ?? 0));
     $xName = trim((string)($script['name'] ?? '')) !== '' ? (string)$script['name'] : ('#' . (int)($script['id'] ?? 0));
     $need = [];

@@ -269,6 +269,6 @@ test('the tutorial pre-fills the alert-triggered fix form with recommended setti
   assert.match(HUB, /\$s\['id'\] === \$prefillAuto \? ' selected' : ''/, 'the script is pre-picked');
   assert.match(HUB, /id="au-cool" value="<\?= \(int\)\$prefillAutoCool \?>"/, 'recommended cooldown is pre-filled');
   assert.match(HUB, /id="au-max" value="<\?= \(int\)\$prefillAutoMax \?>"/, 'recommended daily cap is pre-filled');
-  assert.match(HUB, /btn-sm btn-primary<\?= \$prefillAuto > 0 \? ' mp-btn-highlight' : '' \?>">Save automatic fix/,
+  assert.match(HUB, /btn-sm btn-primary<\?= \$prefillAuto > 0 \? ' mp-btn-highlight' : '' \?>">Save alert-triggered fix/,
     'Save automatic fix glows when the tutorial sent you there');
 });
