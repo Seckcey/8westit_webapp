@@ -160,3 +160,20 @@ function mp_home_snapshot(
         'computer_count' => count($ownedAgents),
     ];
 }
+
+/**
+ * First-run step 1 ("Add a client") from mp_home_snapshot(): whether the client list loaded, and whether
+ * at least one client can take a computer. The reserved house row cannot (setup_allowed is false), so a
+ * workspace whose only client is that row has not done step 1. When the list did not load, nothing is claimed.
+ *
+ * @return array{known: bool, has_client: bool}
+ */
+function mp_home_first_step_clients(array $home): array
+{
+    $known = (bool)($home['sources']['clients'] ?? false);
+    $ready = $known && array_filter(
+        is_array($home['clients'] ?? null) ? $home['clients'] : [],
+        static fn(array $client): bool => !empty($client['setup_allowed'])
+    ) !== [];
+    return ['known' => $known, 'has_client' => $ready];
+}

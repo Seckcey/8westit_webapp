@@ -15,7 +15,7 @@ html[data-theme="dark"] .setup-coast img { content: url('../img/experience-coast
 .setup-steps li.is-complete:not(:last-child)::after { background: var(--green); }
 .setup-step-number { border-radius: var(--r-tag); width: 28px; height: 34px; display: inline-flex; align-items: center; justify-content: center; border: 2px solid var(--line-strong); background: var(--surface); color: var(--ink-3); flex-shrink: 0; font: 700 13px/1 var(--font-display); }
 .setup-steps .is-current { color: var(--ink); font-weight: 600; }
-.setup-steps .is-current .setup-step-number { background: var(--mp-accent); color: #fff; border-color: var(--mp-accent); }
+.setup-steps .is-current .setup-step-number { background: var(--mp-accent); color: var(--on-accent); border-color: var(--mp-accent); }
 .setup-steps .is-complete { color: var(--slate); }
 .setup-steps .is-complete .setup-step-number { background: var(--green); border-color: var(--green); color: var(--on-good); }
 .setup-layout { display: grid; grid-template-columns: minmax(0, 1fr) 285px; gap: 24px; align-items: start;position:relative; }
