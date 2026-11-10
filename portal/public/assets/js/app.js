@@ -91,22 +91,37 @@
     mpHeads.push({ head: head, title: title, actions: actions });
   });
   var mpHeadWide = window.matchMedia('(min-width: 781px)');
-  var mpHeadFit = function () {
-    mpHeads.forEach(function (h) {
-      h.head.classList.remove('is-row');                 // measured in the stacked shape
-      if (!h.actions || !mpHeadWide.matches) return;
-      var text = document.createRange();
-      text.selectNodeContents(h.title);
-      var need = text.getBoundingClientRect().width + 24 + h.actions.getBoundingClientRect().width;
-      if (need <= h.head.clientWidth) h.head.classList.add('is-row');
-    });
+  var mpHeadFitOne = function (h) {
+    h.head.classList.remove('is-row');                   // measured in the stacked shape
+    h.width = h.head.clientWidth;
+    if (!h.actions || !mpHeadWide.matches) return;
+    var text = document.createRange();
+    text.selectNodeContents(h.title);
+    var need = text.getBoundingClientRect().width + 24 + h.actions.getBoundingClientRect().width;
+    if (need <= h.width) h.head.classList.add('is-row');
   };
+  var mpHeadFit = function () { mpHeads.forEach(mpHeadFitOne); };
   if (mpHeads.length) {
     mpHeadFit();
-    var mpHeadTimer = null;
-    var mpHeadLater = function () { clearTimeout(mpHeadTimer); mpHeadTimer = setTimeout(mpHeadFit, 120); };
-    window.addEventListener('resize', mpHeadLater);
-    window.addEventListener('load', mpHeadLater);
+    window.addEventListener('load', mpHeadFit);          // fonts and images can change what fits
+    if (typeof window.ResizeObserver === 'function') {
+      // The head is measured again whenever its own width changes: a window resize, the rail being
+      // dragged wider or narrower, a panel opening beside the page. The browser tells us; nothing polls.
+      // Only a change of width counts: changing shape changes the head's height, and reacting to that
+      // would measure in a circle.
+      var mpHeadWatch = new window.ResizeObserver(function (entries) {
+        entries.forEach(function (entry) {
+          for (var i = 0; i < mpHeads.length; i++) {
+            if (mpHeads[i].head !== entry.target) continue;
+            if (Math.abs(mpHeads[i].head.clientWidth - mpHeads[i].width) >= 1) mpHeadFitOne(mpHeads[i]);
+          }
+        });
+      });
+      mpHeads.forEach(function (h) { mpHeadWatch.observe(h.head); });
+    } else {
+      var mpHeadTimer = null;
+      window.addEventListener('resize', function () { clearTimeout(mpHeadTimer); mpHeadTimer = setTimeout(mpHeadFit, 120); });
+    }
   }
 
   // The Westy helper floats over the bottom corner of a phone screen. Whenever it would rest on a

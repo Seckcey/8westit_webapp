@@ -117,7 +117,7 @@ layout_header('Team', $user);
         <?php endif; ?>
         <td>
           <?= $isAdminRole ? 'Administrator' : 'Technician' ?>
-          <div class="small muted users-quiet"><?= $isAdminRole ? 'Can manage users, keys, and settings' : 'Can view computers and run approved actions' ?></div>
+          <div class="small muted users-quiet"><?= $isAdminRole ? 'Can manage users, keys, and settings' : 'Can view clients, computers, phones, tablets and network devices, and run approved actions' ?></div>
         </td>
         <td><?= $u['is_active'] ? '<span class="tag tag-done">Active</span>' : '<span class="tag">Disabled</span>' ?>
           <div class="small muted users-quiet"><?= e($u['last_login_at'] ? 'Last sign-in ' . time_ago($u['last_login_at']) : 'Never signed in') ?></div></td>

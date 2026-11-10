@@ -101,7 +101,8 @@ test('a computer is called a computer', () => {
     for (const pattern of patterns) assert.doesNotMatch(source, pattern, `${file} still says ${pattern}`);
   }
   assert.match(read('portal/public/agent.php'), /'Every computer must belong to a client\.'/);
-  assert.match(read('portal/public/users.php'), /'Can view computers and run approved actions'/);
+  // a role's line says everything the role can see, not only computers
+  assert.ok(read('portal/public/users.php').includes("'Can view clients, computers, phones, tablets and network devices, and run approved actions'"));
   assert.match(read('portal/public/customer_monitoring.php'), /<h2>Computer coverage<\/h2>/);
   assert.match(read('portal/public/work_queue.php'), /' \(computer #'\.\$aid\.'\) · '/);
   // phones and tablets keep their own words

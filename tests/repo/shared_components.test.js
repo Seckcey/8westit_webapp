@@ -417,14 +417,19 @@ test('page head: controls level with the title, the line under it at full width,
   assert.ok(APPJS.includes('if (line) copy.appendChild(line);'));
   assert.ok(APPJS.includes("actions.className = 'page-head-actions';"), 'several controls are grouped');
   assert.ok(APPJS.includes('var need = text.getBoundingClientRect().width + 24 + h.actions.getBoundingClientRect().width;'), 'whether the controls fit is measured');
-  assert.ok(APPJS.includes("if (need <= h.head.clientWidth) h.head.classList.add('is-row');"));
+  assert.ok(APPJS.includes("if (need <= h.width) h.head.classList.add('is-row');"));
+  // measured again whenever the head's own width changes (the rail being dragged), without polling
+  assert.ok(APPJS.includes('var mpHeadWatch = new window.ResizeObserver(function (entries) {'));
+  assert.ok(APPJS.includes('mpHeads.forEach(function (h) { mpHeadWatch.observe(h.head); });'));
+  assert.ok(APPJS.includes('if (Math.abs(mpHeads[i].head.clientWidth - mpHeads[i].width) >= 1) mpHeadFitOne(mpHeads[i]);'), 'only a change of width counts');
+  assert.ok(!/setInterval\([^)]*mpHead/.test(APPJS), 'nothing polls');
   assert.ok(APPJS.includes('if (!h.actions || !mpHeadWide.matches) return;'), 'a phone always stacks');
   // stacked: title, line, controls
   assert.match(rule(APP_CSS, 'main .page-head.page-head-set'), /flex-direction:column;align-items:flex-start/);
   // in a row: a small line above the title on its own row, title and controls level, the line under at full width
   assert.match(rule(APP_CSS, 'main .page-head.page-head-set.is-row'), /display:grid;grid-template-columns:minmax\(0,1fr\) auto;align-items:center/);
   assert.match(rule(APP_CSS, 'main .page-head.is-row>.page-head-copy'), /display:contents/);
-  assert.match(rule(APP_CSS, 'main .page-head.is-row>.page-head-copy>*'), /grid-column:1 \/ -1;order:-2/);
+  assert.match(rule(APP_CSS, 'main .page-head.is-row>.page-head-copy>*'), /grid-column:1 \/ -1;order:-2;justify-self:start;max-width:100%/, 'nothing in the title block is stretched across the head');
   assert.match(rule(APP_CSS, 'main .page-head.is-row>.page-head-copy>:is(h1,h2)'), /grid-column:1;order:-1/);
   assert.match(rule(APP_CSS, 'main .page-head.is-row>.page-head-copy>:is(h1,h2)~*'), /order:0/);
   assert.match(rule(APP_CSS, 'main .page-head.is-row>:not(.page-head-copy)'), /grid-column:2;order:-1/);
