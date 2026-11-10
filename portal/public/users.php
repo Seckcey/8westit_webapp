@@ -96,13 +96,14 @@ layout_header('Team', $user);
   <p>Invite someone there and choose which apps they can open. They appear on this list after they sign in to Milepost.</p></div></div>
 
 <section class="card">
-  <table class="grid" data-phone="stack">
+  <table class="grid users-grid" data-phone="stack">
     <thead><tr><th>Person</th><?php if ($hasEmail): ?><th>Sign-in email</th><?php endif; ?><th>Role</th><th>Status</th><th>Actions</th></tr></thead>
     <tbody>
     <?php foreach ($users as $u): $self = (int)$u['id'] === (int)$user['id']; $isAdminRole = $u['role'] === 'admin'; ?>
       <tr>
         <td class="users-person"><strong><?= e($u['full_name'] ?: $u['username']) ?></strong><?= $self ? ' <span class="tag">you</span>' : '' ?>
-          <?php if ((string)$u['full_name'] !== ''): ?><div class="small muted users-quiet"><?= e($u['username']) ?></div><?php endif; ?></td>
+          <?php /* the username is shown under the name unless it is the sign-in email, which the next column shows */
+          if ((string)$u['full_name'] !== '' && !($hasEmail && strcasecmp((string)$u['username'], (string)($u['email'] ?? '')) === 0)): ?><div class="small muted users-quiet"><?= e($u['username']) ?></div><?php endif; ?></td>
         <?php if ($hasEmail): ?>
         <td>
           <form method="post" class="inline-form" autocomplete="off" data-email-form>

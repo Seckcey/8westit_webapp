@@ -25,7 +25,7 @@ layout_header('MSP Admin', $user);
 ?>
 <div class="page-head"><h1>MSP Admin</h1></div>
 <p class="page-sub">Configuration for your current MSP. Everyday support tools are under Technician tools.</p>
-<p class="settings-actions"><a class="btn-ghost" href="account.php">My Milepost preferences</a></p>
+<p class="settings-actions"><a class="btn-ghost" href="account.php">My preferences</a></p>
 <?php if ($saved): ?><p class="alert alert-ok" role="status">Operational alert recipients saved. No test email was sent.</p><?php endif; ?>
 <?php if ($error !== ''): ?><div class="alert" role="alert"><p><?= e($error) ?></p><a class="btn-ghost" href="msp_settings.php">Reload current settings</a></div><?php endif; ?>
 <div class="settings-layout">
