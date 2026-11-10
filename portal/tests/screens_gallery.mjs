@@ -112,6 +112,11 @@ const SKIP = {
   'bitdefender_provision_review.php': 'form step: review page that needs the operation reference bitdefender_provision.php creates (GET answers 404)',
 };
 
+/** Screens that need something the gallery cannot provide: captured anyway, reported apart from failures. */
+const NEEDS = {
+  'suite_customer_metadata.php': 'needs an 8 West ID (suite) session; the gallery signs in locally, so the editor answers 503',
+};
+
 /** Screens that are reached signed out. */
 const PUBLIC_SCREENS = ['login.php', 'setup.php', 'password_reset.php'];
 
@@ -125,7 +130,8 @@ const SCREEN_STATES = {
     { state: 'offline', query: 'id={agent.offline_windows}' },
     { state: 'server-disk-full', query: 'id={agent.server}' },
     { state: 'never-checked-in', query: 'id={agent.never}' },
-    { state: 'failed-script-run', query: 'id={agent.fs}&tab=activity' },
+    { state: 'failed-script-run', query: 'id={agent.fs}&tab=console', openDetails: true },
+    { state: 'activity', query: 'id={agent.online_windows}&tab=timeline' },
   ],
   'native_device.php': [
     { state: 'mac', query: 'id={agent.mac}' },
@@ -208,33 +214,39 @@ function db(): PDO
 }
 `);
 
-  // Throwaway config: the sample config, features on, every outside service unreachable.
+  // Throwaway config: the sample config, features on, every outside service unreachable. Random keys
+  // are made per run and written next to the copy's config only.
+  const on = { enabled: true };
+  const randomKey = (encoding = 'hex') => randomBytes(32).toString(encoding);
+  const overrides = {
+    db: { host: 'gallery-sqlite.invalid', name: 'gallery', user: 'gallery', pass: '', charset: 'utf8mb4' },
+    app_secret: randomKey(),
+    service_secret: randomKey(),
+    base_url: BASE,
+    force_https: false,
+    tenancy: { mode: 'pool' },
+    realtime: { enabled: false },
+    suite_sso: { enabled: false },
+    alerts: on, patch: on, winget: on, lan_discovery: on, unifi_network: on,
+    automation: { enabled: true, scheduled_enabled: true },
+    tools: on, terminal: on, vuln: on, compliance: on,
+    mac_agent: on, linux_agent: on,
+    network_snmp: { discovery_enabled: true, polling_enabled: true, interfaces_enabled: true, lldp_topology_enabled: true,
+      allow_v2c: true, alerts_enabled: true, rules_enabled: true, credential_master_key_b64: randomKey('base64') },
+    westy_queue: on, westy_workflow: on,
+    // Westy and the script assistant answer from the portal's built-in test provider, never a real model.
+    ai: { enabled: true, provider: 'stub', allow_stub: true, api_key: '' },
+    // Bitdefender pages read the gateway at an unreachable address, so they show their real "cannot reach" states.
+    security_gateway: { enabled: true, base_url: 'https://gallery-blocked.invalid', key_id: 'gallery-reader', hmac_secret: randomKey(), tenant_slugs: ['8west'], timeout_seconds: 1 },
+  };
+  await writeFile(path.join(root, 'config', 'gallery-overrides.json'), JSON.stringify(overrides, null, 2));
   await writeFile(path.join(root, 'config', 'config.php'), `<?php
 $c = require __DIR__ . '/config.sample.php';
 // Every absolute URL in the sample becomes unreachable: nothing the copy does can reach a real host.
 array_walk_recursive($c, static function (&$v): void {
     if (is_string($v) && preg_match('~^(https?|wss?)://~i', $v)) $v = preg_replace('~^((?:https?|wss?)://)[^/]+~i', '$1gallery-blocked.invalid', $v);
 });
-$on = ['enabled' => true];
-return array_replace_recursive($c, [
-    'db' => ['host' => 'gallery-sqlite.invalid', 'name' => 'gallery', 'user' => 'gallery', 'pass' => '', 'charset' => 'utf8mb4'],
-    'app_secret' => '${randomBytes(32).toString('hex')}',
-    'service_secret' => '${randomBytes(32).toString('hex')}',
-    'base_url' => '${BASE}',
-    'force_https' => false,
-    'tenancy' => ['mode' => 'pool'],
-    'realtime' => ['enabled' => false],
-    'suite_sso' => ['enabled' => false],
-    'alerts' => $on, 'patch' => $on, 'winget' => $on, 'lan_discovery' => $on, 'unifi_network' => $on,
-    'automation' => ['enabled' => true, 'scheduled_enabled' => true],
-    'tools' => $on, 'terminal' => $on, 'vuln' => $on, 'compliance' => $on,
-    'mac_agent' => $on, 'linux_agent' => $on,
-    'westy_queue' => $on, 'westy_workflow' => $on,
-    // Westy and the script assistant answer from the portal's built-in test provider, never a real model.
-    'ai' => ['enabled' => true, 'provider' => 'stub', 'allow_stub' => true, 'api_key' => ''],
-    // Bitdefender pages read the gateway at an unreachable address, so they show their real "cannot reach" states.
-    'security_gateway' => ['enabled' => true, 'base_url' => 'https://gallery-blocked.invalid', 'key_id' => 'gallery-reader', 'hmac_secret' => '${randomBytes(32).toString('hex')}', 'tenant_slugs' => ['8west'], 'timeout_seconds' => 1],
-]);
+return array_replace_recursive($c, json_decode((string)file_get_contents(__DIR__ . '/gallery-overrides.json'), true, 32, JSON_THROW_ON_ERROR));
 `);
 
   // Synthetic sign-in for the seeded people only (the copy's public folder; never in the repo tree).
@@ -328,7 +340,7 @@ function gitHead() {
   return r.status === 0 ? r.stdout.trim() : null;
 }
 
-async function capture(ctx, { screen, role, state, dataset, view, query }) {
+async function capture(ctx, { screen, role, state, dataset, view, query, openDetails }) {
   const name = `${screen.replace(/\.php$/, '')}__${role || 'signed-out'}__${state}__${view.key}`;
   const file = `${name}.png`;
   const url = `/${screen}${query ? `?${query}` : ''}`;
@@ -348,15 +360,20 @@ async function capture(ctx, { screen, role, state, dataset, view, query }) {
     consoleErrors.push(t);
   });
   page.on('pageerror', (e) => pageErrors.push(String(e && e.message || e)));
+  const pendingBodies = [];
   page.on('response', (r) => {
     const u = new URL(r.url());
-    if (u.origin === BASE && r.status() >= 400 && r.request().resourceType() !== 'document') failedRequests.push(`${r.status()} ${u.pathname}${u.search}`);
+    if (u.origin !== BASE || r.status() < 400 || r.request().resourceType() === 'document') return;
+    const item = { status: r.status(), method: r.request().method(), path: u.pathname + u.search, action: new URLSearchParams(r.request().postData() || '').get('action') || undefined };
+    failedRequests.push(item);
+    pendingBodies.push(r.text().then((t) => { item.body = t.replace(/\s+/g, ' ').slice(0, 300); }).catch(() => {}));
   });
   const entry = { file, screen, url, role: role || 'signed-out', state, dataset, viewport: `${view.width}x${view.height}`, theme: view.theme };
   try {
     const response = await page.goto(BASE + url, { waitUntil: 'load', timeout: 45000 });
     await page.waitForLoadState('networkidle', { timeout: 2500 }).catch(() => {});
     await page.evaluate(() => document.fonts && document.fonts.ready).catch(() => {});
+    if (openDetails) { await page.evaluate(() => document.querySelectorAll('main details').forEach((d) => { d.open = true; })); await page.waitForTimeout(300); }
     const chain = [];
     for (let req = response?.request(); req; req = req.redirectedFrom()) chain.unshift(new URL(req.url()).pathname);
     entry.status = response ? response.status() : null;
@@ -370,6 +387,7 @@ async function capture(ctx, { screen, role, state, dataset, view, query }) {
   } catch (e) {
     entry.capture_error = String(e && e.message || e).split('\n')[0];
   }
+  await Promise.all(pendingBodies);
   await page.close();
   await new Promise((r) => setTimeout(r, 50));
   entry.console_errors = consoleErrors;
@@ -378,6 +396,7 @@ async function capture(ctx, { screen, role, state, dataset, view, query }) {
   entry.blocked_requests = [...new Set(ctx.blocked.slice(blockedStart))];
   entry.php_errors = (await readFrom(phpLog, phpStart)).split('\n').map((l) => l.replace(/^\[[^\]]+\]\s*/, '').trim()).filter(Boolean);
   entry.sql_refused = (await readFrom(sqlLog, sqlStart)).split('\n').filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return { error: l }; } });
+  if (NEEDS[screen] && entry.status >= 400) entry.limitation = NEEDS[screen];
   entry.ok = !entry.capture_error && entry.status !== null && entry.status < 400 && entry.php_errors.every((l) => !/PHP (Fatal|Parse) error/.test(l));
   manifest.shots.push(entry);
   return entry;
@@ -438,7 +457,7 @@ async function main() {
       const entry = await capture(contexts.get(key), { ...job, view });
       n++;
       if (job.role === 'tech' && view === VIEWS[0]) {
-        const refused = entry.status === 403 || entry.status === 401 || (entry.redirected && /login\.php|index\.php/.test(entry.final_path) && !entry.url.startsWith(entry.final_path));
+        const refused = entry.status === 403 || entry.status === 401 || entry.status === 409 || (entry.redirected && /login\.php|index\.php/.test(entry.final_path) && !entry.url.startsWith(entry.final_path));
         if (refused) {
           techRefused.set(`${job.screen}|${job.state}`, entry.status);
           entry.tech_refused = true;
@@ -447,8 +466,8 @@ async function main() {
           entry.file = null;
         }
       }
-      const flag = entry.tech_refused ? 'TECH' : entry.ok ? (entry.console_errors.length || entry.page_errors.length ? 'WARN' : 'OK  ') : 'FAIL';
-      log(`${flag} ${String(n).padStart(4)} ${entry.file} ${entry.status ?? '-'}${entry.capture_error ? ` ${entry.capture_error}` : ''}`);
+      const flag = entry.tech_refused ? 'TECH' : entry.limitation ? 'NEED' : entry.ok ? (entry.console_errors.length || entry.page_errors.length ? 'WARN' : 'OK  ') : 'FAIL';
+      log(`${flag} ${String(n).padStart(4)} ${entry.file || entry.url} ${entry.status ?? '-'}${entry.capture_error ? ` ${entry.capture_error}` : ''}`);
     }
     for (const [k, c] of [...contexts]) if (k.includes(`|${view.key}|`)) { await c.context.close(); contexts.delete(k); }
   }
@@ -463,9 +482,9 @@ async function main() {
 
 function summary() {
   const shots = manifest.shots.filter((s) => !s.tech_refused);
-  const failed = shots.filter((s) => !s.ok);
-  const byScreen = (list) => [...new Set(list.map((s) => `${s.screen} (${s.role}, ${s.state})`))];
-  const errs = shots.filter((s) => s.ok && (s.console_errors.length || s.page_errors.length));
+  const failed = shots.filter((s) => !s.ok && !s.limitation);
+  const limited = new Map(shots.filter((s) => s.limitation).map((s) => [s.screen, s.limitation]));
+  const errs = shots.filter((s) => s.ok && (s.console_errors.length || s.page_errors.length || s.failed_requests.length));
   const php = shots.filter((s) => s.php_errors.length);
   const lines = [
     `# Milepost screens gallery`, '',
@@ -479,10 +498,13 @@ function summary() {
     }
     lines.push('');
   }
+  if (limited.size) {
+    lines.push('## Screens the gallery cannot fully show', '', ...[...limited].map(([screen, why]) => `- \`${screen}\`: ${why}`), '');
+  }
   if (errs.length) {
-    lines.push('## Console and page errors', '');
+    lines.push('## Console errors, page errors and failed requests', '');
     const seen = new Set();
-    for (const s of errs) for (const e of [...s.page_errors.map((x) => `page error: ${x}`), ...s.console_errors.map((x) => `console: ${x}`)]) {
+    for (const s of errs) for (const e of [...s.page_errors.map((x) => `page error: ${x}`), ...s.console_errors.filter((x) => !/^Failed to load resource/.test(x)).map((x) => `console: ${x}`), ...s.failed_requests.map((r) => `request failed: ${r.status} ${r.method} ${r.path}${r.action ? ` (action ${r.action})` : ''}${r.body ? ` → ${r.body}` : ''}`)]) {
       const k = `${s.screen}|${e}`;
       if (seen.has(k)) continue;
       seen.add(k);
@@ -502,7 +524,7 @@ function summary() {
     lines.push('');
   }
   if (manifest.tech_refused.length) {
-    lines.push('## Screens the technician may not open (captured as administrator only)', '', manifest.tech_refused.map((t) => `\`${t.screen}\` (${t.status ?? 'redirect'})`).join(', '), '');
+    lines.push('## Screens the technician may not open (captured as administrator only)', '', [...new Set(manifest.tech_refused.map((t) => `\`${t.screen}\` (${t.status === 200 ? 'redirected away' : t.status})`))].join(', '), '');
   }
   lines.push('## Skipped files', '', '| File | Why |', '|---|---|', ...manifest.skipped.map((s) => `| ${s.file} | ${s.reason} |`), '');
   return lines.join('\n');

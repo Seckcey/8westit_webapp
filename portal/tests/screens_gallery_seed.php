@@ -45,6 +45,8 @@ function put(PDO $pdo, string $table, array $row): int
     }
     $row = array_intersect_key($row, array_flip($cols[$table]));
     foreach ($row as $k => $v) if (is_array($v)) $row[$k] = json_encode($v, JSON_UNESCAPED_SLASHES);
+    // A NULL leaves the column to its default, as MySQL's NOT NULL columns require.
+    $row = array_filter($row, static fn ($v) => $v !== null);
     $names = array_keys($row);
     $pdo->prepare('INSERT INTO "' . $table . '" ("' . implode('","', $names) . '") VALUES (' . implode(',', array_fill(0, count($names), '?')) . ')')
         ->execute(array_values($row));
@@ -159,7 +161,7 @@ $os = [
     'mac' => ['macOS Sequoia', '15.7.1', 'macos'],
     'linux' => ['Ubuntu 24.04.3 LTS', '6.8.0-79-generic', 'linux'],
 ];
-$winCaps = ['heartbeat_presence', 'inventory', 'powershell_jobs', 'metrics_stream', 'rustdesk_remote_in', 'service_monitoring', 'patch_scan', 'action_patch_install', 'action_patch_reboot', 'winget_scan', 'action_winget_install', 'lan_scan', 'snmp_collector', 'snmp_interface_polling', 'snmp_lldp_topology', 'self_update_signed', 'realtime_ws', 'sensor_av_posture', 'sensor_rw_canary', 'action_host_isolate', 'sensor_usb_storage', 'terminal', 'bitdefender_install'];
+$winCaps = ['heartbeat_presence', 'inventory', 'powershell_jobs', 'metrics_stream', 'rustdesk_remote_in', 'service_monitoring', 'patch_scan', 'action_patch_install', 'action_patch_reboot', 'winget_scan', 'action_winget_install', 'lan_scan', 'snmp_collector', 'snmp_interface_polling', 'snmp_lldp_topology', 'self_update_signed', 'realtime_ws', 'sensor_av_posture', 'sensor_usb_storage', 'terminal', 'bitdefender_install'];
 $macCaps = ['heartbeat_presence', 'inventory', 'macos_host_health', 'native_jobs_macos', 'native_telemetry_macos', 'native_command_macos', 'native_privileged_macos', 'native_update_macos', 'macos_rustdesk_remote_in', 'macos_rustdesk_managed_credential', 'macos_rustdesk_attended', 'macos_westy_companion'];
 $linuxCaps = ['heartbeat_presence', 'inventory', 'linux_host_health', 'native_jobs_linux', 'native_telemetry_linux', 'native_command_linux', 'native_privileged_linux', 'native_update_linux'];
 
@@ -208,6 +210,12 @@ foreach ($fleet as $i => [$cid, $site, $host, $display, $osKey, $state, $user, $
         'rt_last_connect_at' => $seen, 'capabilities_json' => $state === 'never' ? null : $caps, 'isolated' => 0, 'update_held' => 0,
     ]);
     $agentIds[$host] = $id;
+    if ($seen !== null && $state !== 'offline_days') {
+        // Online computers must still look online minutes into a gallery run: the gallery's db()
+        // re-stamps these "seconds ago" values on every request (gallery_fresh is gallery-only).
+        $pdo->exec('CREATE TABLE IF NOT EXISTS gallery_fresh (agent_id INTEGER PRIMARY KEY, seen_secs INTEGER)');
+        $pdo->prepare('INSERT INTO gallery_fresh VALUES (?, ?)')->execute([$id, 20 + ($i * 7) % 50]);
+    }
     $agentRows[$id] = compact('cid', 'site', 'host', 'display', 'osKey', 'state', 'user', 'cpu', 'mem', 'disk', 'platform', 'osName');
     if ($state === 'never') continue;
 
@@ -287,7 +295,7 @@ $alert('CRD-FRONT-01', 'cpu_pct', 'cpu', '', 'warning', 'resolved', 'CPU above 9
 $alert('BAG-TAX-02', 'disk_pct:C:', 'disk_pct', 'C:', 'warning', 'resolved', 'Drive C: is 91% full (threshold 90%)', 86400 * 2, 91, 90);
 $alert('LRK-CONF', 'offline', 'offline', '', 'warning', 'resolved', 'Computer has not checked in for 1 day', 86400 * 3);
 $alert('PAC-FRONT', 'svc_running:Spooler', 'svc_running', 'Spooler', 'warning', 'resolved', 'Service "Print Spooler" is not running', 86400 * 5);
-$alert('LRK-CAD-02', 'rw_canary_tripped', 'rw_canary_tripped', '', 'critical', 'resolved', 'Ransomware canary file was modified (test drill)', 86400 * 12, 1, 0);
+$alert('LRK-CAD-02', 'usb_storage_present', 'usb_storage_present', '', 'info', 'resolved', 'A USB storage device was connected', 86400 * 12, 1, 0);
 put($pdo, 'alert_workflows', ['tenant_id' => 1, 'source_type' => 'endpoint', 'source_id' => 5001, 'assigned_user_id' => 2, 'muted_until' => null, 'updated_by' => 1, 'created_at' => at(3600 * 4), 'updated_at' => at(3600 * 4)]);
 put($pdo, 'alert_ignores', ['tenant_id' => 1, 'scope' => 'device', 'agent_id' => $agentIds['LRK-RENDER'], 'client_id' => 30, 'alert_id' => null, 'rule_key' => 'cpu_pct', 'created_by' => 1, 'created_at' => at(86400 * 8)]);
 foreach ([5001, 5007, 5008] as $aid) {
@@ -388,7 +396,7 @@ put($pdo, 'westy_alert_queue_items', ['id' => 1, 'tenant_id' => 1, 'queue_id' =>
 put($pdo, 'westy_alert_queue_items', ['id' => 2, 'tenant_id' => 1, 'queue_id' => $queueId, 'position' => 2, 'alert_id' => 5002, 'agent_id' => $agentIds['BAG-SCAN'], 'client_id' => 20, 'customer_id' => uuid(20), 'rule_key' => 'disk_pct:C:', 'device_name' => 'Scanner station', 'alert_message' => 'Drive C: is 94% full (threshold 90%)', 'status' => 'pending', 'reason' => null, 'session_id' => null, 'rule_sha256' => token()]);
 put($pdo, 'westy_alert_queue_items', ['id' => 3, 'tenant_id' => 1, 'queue_id' => $queueId, 'position' => 3, 'alert_id' => 5004, 'agent_id' => $agentIds['CRD-OP2'], 'client_id' => 10, 'customer_id' => uuid(10), 'rule_key' => 'offline', 'device_name' => 'Operatory 2', 'alert_message' => 'Computer has not checked in for 3 days', 'status' => 'deferred', 'reason' => 'device_offline', 'session_id' => null, 'rule_sha256' => token()]);
 $cleanup = "Get-ChildItem C:\\Windows\\Temp -Recurse -ErrorAction SilentlyContinue | Where-Object { \$_.LastWriteTime -lt (Get-Date).AddDays(-7) } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue";
-put($pdo, 'westy_queue_approvals', ['id' => 1, 'tenant_id' => 1, 'item_id' => 1, 'session_id' => 2, 'kind' => 'probe', 'subject_id' => null, 'script' => $cleanup, 'script_sha256' => hash('sha256', $cleanup), 'policy_sha256' => token(), 'approval_fingerprint' => token(), 'reason' => 'Free space by removing Windows temp files older than 7 days.', 'impact' => 'Deletes old temporary files only. No restart. Programs that are open keep working.', 'status' => 'pending', 'expires_at' => ahead(900), 'created_at' => at(120)]);
+put($pdo, 'westy_queue_approvals', ['id' => 1, 'tenant_id' => 1, 'item_id' => 1, 'session_id' => 2, 'kind' => 'probe', 'subject_id' => null, 'script' => $cleanup, 'script_sha256' => hash('sha256', $cleanup), 'policy_sha256' => token(), 'approval_fingerprint' => token(), 'reason' => 'Free space by removing Windows temp files older than 7 days.', 'impact' => 'Deletes old temporary files only. No restart. Programs that are open keep working.', 'status' => 'pending', 'expires_at' => ahead(3 * 3600), 'created_at' => at(120)]);
 put($pdo, 'westy_automatic_intake', ['tenant_id' => 1, 'revision' => 2, 'after_alert_id' => 5000, 'stopped' => 0, 'changed_by' => 1, 'updated_at' => at(86400 * 6)]);
 put($pdo, 'westy_diag_sessions', ['id' => 1, 'tenant_id' => 1, 'user_id' => 2, 'agent_id' => $agentIds['BAG-FS01'], 'problem' => 'Print Spooler keeps stopping on the file server.', 'status' => 'done', 'permission_snapshot' => 'ask', 'report' => "Summary: the Print Spooler service stops within a minute of starting.\n\nEvidence: Event ID 7031 (service terminated unexpectedly) six times today; a third-party driver 'Larkspur Plotter v3' is loaded by spoolsv.exe.\n\nLikely cause: a faulty printer driver.\n\nSuggested next step: remove the old plotter driver, then restart the spooler. This needs your approval.", 'created_at' => at(3600 * 2), 'closed_at' => at(3600 * 2 - 600)]);
 put($pdo, 'westy_diag_probes', ['id' => 1, 'session_id' => 1, 'seq' => 1, 'hypothesis' => 'A printer driver crashes the spooler.', 'explanation' => 'Read recent Service Control Manager events.', 'script' => "Get-WinEvent -FilterHashtable @{LogName='System'; Id=7031} -MaxEvents 10 | Select TimeCreated,Message", 'script_sha256' => token(), 'class' => 'read_only', 'decision' => 'auto', 'job_id' => null, 'result_excerpt' => "TimeCreated: 11/9 08:12 — The Print Spooler service terminated unexpectedly. It has done this 6 time(s).", 'created_at' => at(3600 * 2), 'decided_at' => at(3600 * 2)]);
@@ -406,7 +414,7 @@ $audit = [
     [1, null, 'user_update', 'user=4 deactivated', 86400 * 100],
     [1, 'CRD-SPARE', 'enroll_key_create', 'client=10 site="Main Street Office"', 86400 * 120],
     [2, 'BAG-FS01', 'westy_diag_start', 'session=1', 3600 * 2],
-    [null, 'LRK-CAD-02', 'alert_resolve', 'alert=5018 rw_canary_tripped (drill)', 86400 * 12 - 3600],
+    [null, 'LRK-CAD-02', 'alert_resolve', 'alert=5018 usb_storage_present', 86400 * 12 - 3600],
 ];
 foreach ($audit as [$uid, $host, $action, $detail, $ago]) {
     put($pdo, 'audit_log', ['tenant_id' => 1, 'user_id' => $uid, 'agent_id' => $host === null ? null : $agentIds[$host], 'action' => $action, 'detail' => $detail, 'ip' => $uid === null ? '' : '198.51.100.24', 'created_at' => at($ago)]);

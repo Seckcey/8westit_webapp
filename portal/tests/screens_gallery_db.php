@@ -940,6 +940,13 @@ function mp_gallery_pdo(string $file, string $infoFile): PDO
     mpg_register($pdo);
     $pdo->exec("ATTACH DATABASE '" . str_replace("'", "''", $infoFile) . "' AS information_schema");
     $pdo->exec('PRAGMA busy_timeout = 10000');
+    // Keep the seed's "online a minute ago" computers online however long the run takes.
+    if ($pdo->query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='gallery_fresh'")->fetchColumn()) {
+        $pdo->exec("UPDATE agents SET last_seen_at = datetime('now', '-' || (SELECT seen_secs FROM gallery_fresh f WHERE f.agent_id = agents.id) || ' seconds'),
+            rt_last_connect_at = datetime('now', '-' || (SELECT seen_secs FROM gallery_fresh f WHERE f.agent_id = agents.id) || ' seconds')
+            WHERE id IN (SELECT agent_id FROM gallery_fresh)");
+        $pdo->exec("UPDATE agent_metrics_latest SET sampled_at = datetime('now', '-45 seconds') WHERE agent_id IN (SELECT agent_id FROM gallery_fresh)");
+    }
     return $pdo;
 }
 
