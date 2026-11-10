@@ -132,6 +132,11 @@ $tags = mp_computer_list_needs(false, null, ['pending_count' => 0, 'critical_cou
 list_check(array_column($tags, 'label') === ['Restart needed'], 'A waiting restart is named');
 list_check(mp_computer_list_person('HARBOR\dana.w') === 'dana.w' && mp_computer_list_person('dana.w') === 'dana.w' && mp_computer_list_person('') === ''
     && mp_computer_list_person('ODD\\') === 'ODD\\', 'A sign-in name shows the person; an odd one is left as it is');
+list_check(mp_computer_list_breakable('dana.whitfield') === 'dana.<wbr>whitfield' && mp_computer_list_breakable('svc_backup') === 'svc_<wbr>backup'
+    && mp_computer_list_breakable('administrator') === 'administrator' && mp_computer_list_breakable('x@y.z') === 'x@<wbr>y.<wbr>z',
+    'A sign-in name may wrap after a dot, underscore or @, and nowhere else');
+list_check(mp_computer_list_breakable('<b>.x') === '&lt;b&gt;.<wbr>x' && mp_computer_list_breakable('a. b') === 'a. b' && mp_computer_list_breakable('end.') === 'end.',
+    'The name is escaped before the break places go in; none goes before a space or at the end');
 
 $row = mp_computer_list_row(['id' => 10, 'hostname' => 'HD-FD-02', 'display_name' => 'FRONTDESK-02', 'client_id' => 1, 'client_name' => 'Harbor Dental',
     'site' => 'Main office', 'last_user' => 'dana.w', 'os_name' => 'Microsoft Windows 11 Pro', 'os_version' => '10.0.26100',
@@ -267,7 +272,7 @@ $row = $rowOf($h, 10);
 list_check(str_contains($row, 'class="cl-row is-online"') && str_contains($row, 'data-online="1"') && str_contains($row, '<span data-cl-status-text>Online</span>'), 'Status is written out, not only a coloured dot');
 list_check(str_contains($row, '<a class="cl-name" href="agent.php?id=10">FRONTDESK-02</a><span class="cl-sub">HD-FD-02</span>'), 'Name links to the computer; a different host name is shown under it');
 list_check(str_contains($row, '<a href="client.php?id=1">Harbor Dental</a><span class="cl-sub">Main office</span>'), 'Client and site');
-list_check(str_contains($row, 'data-cl-user>dana.w</td>') && str_contains($row, '>Windows 11 Pro</td>'), 'Signed-in person and system');
+list_check(str_contains($row, 'data-cl-user>dana.<wbr>w</td>') && str_contains($row, '>Windows 11 Pro</td>'), 'Signed-in person and system');
 list_check(str_contains($row, '<a class="cl-tag is-urgent" href="agent.php?id=10&amp;tab=timeline" title="2 open alerts, 1 urgent">2 alerts</a>'), 'Alert tag leads to the alerts on that computer');
 list_check(str_contains($row, '<a class="cl-tag is-urgent" href="agent.php?id=10&amp;tab=software"') && str_contains($row, '>2 critical updates</a>'), 'Update tag leads to its updates');
 list_check(str_contains($row, 'data-attn="1"') && str_contains($row, 'data-remote="1"') && str_contains($row, 'href="remote.php?id=10">Connect</a>'), 'Connect stays one click away');
@@ -287,7 +292,7 @@ list_check(str_contains($row, '<span class="cl-quiet">Not linked to a client yet
 $row = $rowOf($h, 14);
 list_check(str_contains($row, '<a class="cl-tag is-caution" href="agent.php?id=14&amp;tab=software" title="3 updates are waiting">3 updates</a>'), 'Ordinary updates are amber');
 list_check(!str_contains($row, 'test-patch'), 'A computer that has reported gets no "no scan" tag');
-list_check(str_contains($row, 'data-cl-user title="TANNER\luis.r">luis.r</td>') && str_contains($row, 'data-user="TANNER\luis.r"'), 'A domain sign-in shows the person; the full name stays in the tooltip and the filter');
+list_check(str_contains($row, 'data-cl-user title="TANNER\luis.r">luis.<wbr>r</td>') && str_contains($row, 'data-user="TANNER\luis.r"'), 'A domain sign-in shows the person; the full name stays in the tooltip and the filter');
 list_check(!str_contains($rowOf($h, 13), 'test-patch'), 'A Mac has no Windows update scan to wait for, so it gets no "no scan" tag');
 
 list_check(preg_match('/<div class="cl-callout"[\s\S]*?1 computer needs critical updates\.[\s\S]*?href="patches\.php">Go to Updates<\/a>/', $h) === 1, 'Critical updates keep their one-click link to Updates');

@@ -170,6 +170,7 @@ const PUBLIC_SCREENS = ['login.php', 'setup.php', 'password_reset.php'];
  *                   links grouped); use with views: ['mobile-light'], the button exists only there
  *   open: 'search'  presses the search field in the top bar and types `type` into the panel
  *   escape: true    then presses Escape and records that it closed and where the focus went
+ *   click: '<css>'  presses the first element that matches once the page has loaded (a row's "…" menu, say)
  * and `views: [...]` limits a state to some viewports. What was found is written to the manifest
  * (`shell`), so a missing mark or a panel without focus shows up as a fact, not only as a picture.
  */
@@ -220,7 +221,11 @@ const SCREEN_STATES = {
   'mobile_devices.php': [{ state: 'default' }, { state: 'clinic', query: 'client=40' },
     { state: 'connected', connected: true }, { state: 'connected-clinic', query: 'client=40', connected: true }],
   'security.php': [{ state: 'default' }, { state: 'connected', connected: true }],
-  'work_queue.php': [{ state: 'default' }],
+  'work_queue.php': [{ state: 'default' }, { state: 'row-menu', click: '#wq-table .attention-menu > summary' },
+    // the last row that has a menu: the panel must not be clipped by the card or the page
+    { state: 'row-menu-last', click: '#wq-table tbody tr:nth-last-child(1 of :has(.attention-menu)) .attention-menu > summary' }],
+  'alerts.php': [{ state: 'default' }, { state: 'row-menu', click: '#alerts-body .attention-menu > summary' },
+    { state: 'row-menu-last', click: '#alerts-body tr:last-child .attention-menu > summary' }],
   'automation.php': [{ state: 'default' }],
 };
 
@@ -466,7 +471,7 @@ function gitHead() {
   return r.status === 0 ? r.stdout.trim() : null;
 }
 
-async function capture(ctx, { screen, role, state, dataset, view, query, openDetails, connected, sso, open, type, escape }) {
+async function capture(ctx, { screen, role, state, dataset, view, query, openDetails, connected, sso, open, type, escape, click }) {
   const name = `${screen.replace(/\.php$/, '')}__${role || 'signed-out'}__${state}__${view.key}`;
   const file = `${name}.png`;
   const url = `/${screen}${query ? `?${query}` : ''}`;
@@ -500,6 +505,20 @@ async function capture(ctx, { screen, role, state, dataset, view, query, openDet
     await page.waitForLoadState('networkidle', { timeout: 2500 }).catch(() => {});
     await page.evaluate(() => document.fonts && document.fonts.ready).catch(() => {});
     if (openDetails) { await page.evaluate(() => document.querySelectorAll('main details').forEach((d) => { d.open = true; })); await page.waitForTimeout(300); }
+    if (click) {
+      await page.click(click, { timeout: 5000 });
+      // The click scrolls its target into view. A full-page screenshot of a scrolled page also draws what
+      // sits just above the window: the skip link, which is parked there until it has keyboard focus,
+      // would show as a chip on the page although nobody can see it. Back to the top, as a person who
+      // opens the first row's menu would be; what the click opened stays open.
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await page.waitForTimeout(300);
+      entry.after_click = await page.evaluate(() => {
+        const skip = document.querySelector('.skip-link');
+        return { scroll_y: Math.round(window.scrollY), skip_link_focused: Boolean(skip) && document.activeElement === skip,
+          focus: document.activeElement ? document.activeElement.tagName.toLowerCase() : null };
+      });
+    }
     if (open === 'menu') {
       await page.click('#nav-toggle', { timeout: 5000 });
       await page.waitForTimeout(300);

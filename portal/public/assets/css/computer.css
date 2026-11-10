@@ -1,15 +1,20 @@
-/* Computer page (agent.php) and its remote page. Fixes on top of endpoint.css, which every page loads;
-   this file is linked by those two pages alone, with its own version suffix. */
+/* Computer page (agent.php), its Mac and Linux form (native_device.php) and its remote page. Fixes on
+   top of endpoint.css, which every page loads; this file is linked by those pages alone, with its own
+   version suffix. */
 
 /* Current usage: every tile starts at the left edge of its column, on every row. Space separates the
    columns; the first row no longer has rules and insets that the rows under it do not. */
 .ep-windows .mp-live-grid{gap:24px 36px}
 .ep-windows .mp-tile,.ep-windows .mp-tile:first-child,.ep-windows .mp-tile:nth-child(2),.ep-windows .mp-tile:nth-child(3),.ep-windows .mp-tile-nobar{padding:0;border-left:0}
-/* One bar colour. A fixed amber for the disk read as a warning at 52% and at 96% alike. */
+/* The bar's colour says how full it is, the same for all three: calm below 75%, amber from 75%, red
+   from 90%. (It used to be a fixed colour per reading, so the disk was amber at 52% and at 96% alike.) */
 .ep-windows .mp-bar-fill[data-bar=cpu],.ep-windows .mp-bar-fill[data-bar=mem],.ep-windows .mp-bar-fill[data-bar=disk_c]{background:var(--blue)}
-/* Rates are secondary readings: smaller than the three percentages, so a rate that is not reported
-   is not the loudest thing in the card. */
-.ep-windows .mp-tile-rate .mp-tile-val{font:600 17px/1.3 var(--font-ui);color:var(--ink)}
+.ep-windows .mp-bar-fill[data-bar].is-high{background:var(--amber)}
+.ep-windows .mp-bar-fill[data-bar].is-full{background:var(--mp-urgent)}
+/* A tile with no recent readings has no sparkline to draw: it does not keep an empty band under its value. */
+.ep-windows .mp-spark:empty{display:none}
+/* Mac and Linux page (native_device.php): the line that says a list is empty reads from the left, full width. */
+.ep-table td[colspan]{max-width:none;text-align:left}
 /* Before the first reading there is nothing to say about freshness: the line under the tiles says it. */
 .mp-live:has([data-live-empty]:not([hidden])) .mp-fresh{display:none}
 

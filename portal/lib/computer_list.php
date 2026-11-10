@@ -71,6 +71,16 @@ function mp_computer_list_person(string $user): string
 }
 
 /**
+ * PURE: a sign-in name as HTML that may wrap after a dot, underscore, hyphen, backslash or @, and
+ * nowhere else inside a word ("dana.whitfield" wraps as "dana." / "whitfield", never "dana.whitfiel" / "d").
+ * The text is escaped first; the only markup added is <wbr>. computers.js mirrors it for live updates.
+ */
+function mp_computer_list_breakable(string $text): string
+{
+    return (string)preg_replace('/([._\-\\\\@])(?=\S)/', '$1<wbr>', htmlspecialchars($text, ENT_QUOTES, 'UTF-8'));
+}
+
+/**
  * PURE: what on this computer needs a person, as at most a handful of plain tags.
  *
  * Each tag: ['kind' => isolated|alerts|updates, 'tone' => urgent|caution, 'label', 'title', 'tab'].

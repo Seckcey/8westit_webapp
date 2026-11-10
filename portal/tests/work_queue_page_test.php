@@ -186,7 +186,7 @@ queue_check(substr_count($h, 'class="btn-sm btn-ghost attention-westy-link" href
     && str_contains($h, 'href="westy_diag.php?alert_id=100">Troubleshoot with Westy<span class="attention-sr">: FRONTDESK-02</span></a>'), 'Troubleshoot with Westy is a visible button on each alert row');
 queue_check(preg_match('/<div class="attention-menu-panel">[\s\S]*?<\/details>/', $h, $panel) === 1 && !str_contains($panel[0], 'westy_diag.php'), 'It is not inside the menu, which holds the Ignore choices only');
 queue_check(substr_count($h, '<form method="post" action="attention_action.php">') === 2 && substr_count($h, 'name="csrf" value="synthetic-csrf"') === 2, 'The ignore forms still post to attention_action.php with the token');
-foreach (['>Ignore Once<', '>Ignore for this Device<', '>Ignore for this Client<'] as $label) queue_check(substr_count($h, $label) === 2, "Ignore button $label");
+foreach (['>Ignore once<', '>Ignore for this computer<', '>Ignore for this client<'] as $label) queue_check(substr_count($h, $label) === 2, "Ignore button $label");
 queue_check(str_contains($h, 'name="action" value="ignore"><input type="hidden" name="id" value="100">'), 'Same form fields');
 
 // The view links sit under the list and keep their names.
@@ -194,11 +194,11 @@ queue_check(substr_count($h, 'aria-current="page"') === 1 && preg_match('/<a hre
 queue_check(str_contains($h, '<a href="work_queue.php?view=history">Older command history <span>1</span></a>') && str_contains($h, '<a href="work_queue.php?view=ignored">Manage ignored alerts <span>0</span></a>'), 'History and Ignored links with counts');
 queue_check(!str_contains($h, 'id="westy-selection"') && !str_contains($h, 'Automatic alert investigation is') && !str_contains($h, 'class="westy-alert-select"'), 'No Westy controls where Westy is not set up');
 queue_check(stripos($h, 'innerHTML') === false && !str_contains($h, 'fetch(') && !str_contains($h, 'href="remote.php'), 'No network request and no remote launch from this page');
-queue_check(str_contains($h, 'assets/css/attention.css?v=synthetic-workfirst3'), 'The stylesheet link carries its own version suffix');
+queue_check(str_contains($h, 'assets/css/attention.css?v=synthetic-workfirst4'), 'The stylesheet link carries its own version suffix');
 
 // A customer-side viewer may read but not ignore: no form is offered.
 $r = $run(['tenant_id' => 1, 'role' => 'viewer'], $sql, $alerts, $patch);
-queue_check(substr_count($r['html'], '<tr data-kind=') === 5 && !str_contains($r['html'], 'attention_action.php') && !str_contains($r['html'], 'Ignore Once'), 'A role that cannot ignore is offered no ignore form');
+queue_check(substr_count($r['html'], '<tr data-kind=') === 5 && !str_contains($r['html'], 'attention_action.php') && !str_contains($r['html'], 'Ignore once'), 'A role that cannot ignore is offered no ignore form');
 queue_check(substr_count($r['html'], 'Troubleshoot with Westy') === 2 && !str_contains($r['html'], 'attention-menu-panel'), 'It keeps the Westy button and gets no empty menu');
 
 // Westy queue set up: one quiet bar above the list, tick boxes in the list, every id the queue script needs.

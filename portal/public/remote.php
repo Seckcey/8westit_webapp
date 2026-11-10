@@ -83,7 +83,7 @@ function mp_remote_page_render_attended_handoff(array $user, array $agent, array
     </div>
     <p class="page-sub">No password is used. The person signed in at the Mac must click <b>Accept</b> in the RustDesk window that appears.</p>
 
-    <link rel="stylesheet" href="assets/css/computer.css?v=<?= e(MP_ASSET_VER) ?>-c1">
+    <link rel="stylesheet" href="assets/css/computer.css?v=<?= e(MP_ASSET_VER) ?>-c2">
     <section class="card remote-card">
       <div class="creds">
         <div class="cred">
@@ -175,7 +175,7 @@ function mp_remote_page_render_handoff(
             ? 'Open a remote-desktop session to see and control this computer’s screen.'
             : 'This credential is shown only after this computer passed verification as it is set up now.') ?></p>
 
-    <link rel="stylesheet" href="assets/css/computer.css?v=<?= e(MP_ASSET_VER) ?>-c1">
+    <link rel="stylesheet" href="assets/css/computer.css?v=<?= e(MP_ASSET_VER) ?>-c2">
     <section class="card remote-card">
       <div class="creds">
         <div class="cred">
@@ -456,7 +456,7 @@ $decision = mp_remote_access_decision($agent, $receipt, agent_is_online($agent))
 $remotePlatform = mp_agent_platform($agent);
 if (!in_array($remotePlatform, ['windows', 'macos'], true)) {
     http_response_code(404);
-    exit('Remote access is not available for this device.');
+    exit('Remote access is not available for this computer.');
 }
 
 // Windows keeps a direct GET handoff, but only after a fresh tenant-scoped row lock and central

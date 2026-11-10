@@ -116,7 +116,7 @@ $renderViews = static function (bool $first) use ($openCount, $historyCount, $ig
 
 layout_header('Needs attention', $user);
 ?>
-<link rel="stylesheet" href="assets/css/attention.css?v=<?= e(MP_ASSET_VER) ?>-workfirst3">
+<link rel="stylesheet" href="assets/css/attention.css?v=<?= e(MP_ASSET_VER) ?>-workfirst4">
 <link rel="stylesheet" href="assets/css/westy_queue.css?v=20261002">
 <div class="attention-page">
 <div class="page-head attention-head">
@@ -251,8 +251,8 @@ layout_header('Needs attention', $user);
               <div class="attention-menu-panel">
                 <form method="post" action="attention_action.php">
                   <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>"><input type="hidden" name="action" value="ignore"><input type="hidden" name="id" value="<?= $alertId ?>">
+                  <button type="submit" name="scope" value="once">Ignore once</button><button type="submit" name="scope" value="device">Ignore for this computer</button><button type="submit" name="scope" value="client"<?= $it['client'] === '' ? ' disabled title="Assign this computer to a client first"' : '' ?>>Ignore for this client</button>
                   <p class="attention-menu-note">Ignoring hides this type of alert here. Monitoring continues.</p>
-                  <button type="submit" name="scope" value="once">Ignore Once</button><button type="submit" name="scope" value="device">Ignore for this Device</button><button type="submit" name="scope" value="client"<?= $it['client'] === '' ? ' disabled title="Assign this computer to a client first"' : '' ?>>Ignore for this Client</button>
                 </form>
               </div>
             </details><?php endif; ?></div><?php if ($alertId > 0): ?>
