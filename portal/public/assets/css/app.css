@@ -214,6 +214,19 @@ form textarea{resize:vertical;font-family:ui-monospace,Consolas,monospace}
 .alert-ok{background:var(--ok-bg);border-color:var(--ok-border);color:var(--ok-text)}
 .alert-info{background:var(--mp-info-bg);border-color:transparent;color:var(--mp-info-ink)}
 .empty{background:var(--surface);border:1px solid var(--line);border-radius:var(--r-lg);padding:40px 24px;text-align:center;color:var(--slate);box-shadow:var(--shadow-sm)}
+/* callout: tinted background, bold first line, one plain sentence, an optional link or small button */
+.mp-callout{display:flex;align-items:flex-start;gap:12px;margin:14px 0;padding:12px 14px;border-radius:12px;
+  background:var(--mp-info-bg);color:var(--ink);font-size:14px;line-height:1.5}
+.mp-callout::before{content:"i";flex:none;display:grid;place-items:center;width:20px;height:20px;margin-top:1px;border-radius:50%;
+  background:var(--mp-info-ink);color:var(--surface);font:700 12px/1 var(--font-display)}
+.mp-callout>div{min-width:0;flex:1}
+.mp-callout strong{display:block;font-weight:650}
+.mp-callout p{margin:2px 0 0;color:var(--ink)}
+.mp-callout a{display:inline-block;margin-top:6px;font-weight:600}
+.mp-callout .btn-primary,.mp-callout .btn-ghost{margin-left:auto;align-self:center;flex:none}
+.mp-callout-caution{background:var(--mp-caution-bg)}
+.mp-callout-caution::before{content:"!";background:var(--mp-caution-ink)}
+.mp-callout-caution a{color:var(--mp-caution-ink);text-decoration:underline}
 
 /* remote credentials */
 .creds{display:flex;gap:24px;flex-wrap:wrap}
