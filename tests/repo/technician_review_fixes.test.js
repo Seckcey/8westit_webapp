@@ -175,7 +175,29 @@ test('Terminal: one filled button on the page', () => {
 
 test('All computers and the client page: no second Add computer, quiet row buttons, whole values', () => {
   assert.equal((computers.match(/>Add computer<\/a>/g) || []).length, 1, 'only the empty state offers Add computer; the top bar has the other');
-  assert.match(computersCss, /td\.cl-c-system,\.cl-list \.agents-grid td\.cl-c-user\{white-space:normal;overflow-wrap:anywhere\}/, 'System and Signed in are not cut');
+  assert.match(computersCss, /\.cl-list \.agents-grid td\.cl-c-system\{white-space:normal;overflow-wrap:anywhere\}/, 'System is not cut');
+  assert.match(computersCss, /\.cl-list \.agents-grid td\.cl-c-user\{white-space:normal;overflow-wrap:normal;word-break:normal\}/, 'Signed in is not cut and never breaks inside a word');
+  // a sign-in name may wrap after a dot and the like: the server marks the places, and the live update mirrors it
+  assert.ok(computers.includes("mp_computer_list_breakable($v['person'])"), 'the page writes the sign-in name with its break places');
+  const listJs = read('portal/public/assets/js/computers.js');
+  const from = listJs.indexOf('  function setBreakable(cell, text) {'), to = listJs.indexOf('\n  }\n', from) + 5;
+  const setBreakable = new Function(listJs.slice(from, to) + '\nreturn setBreakable;')();
+  const written = (text) => {
+    const cell = { parts: [], set textContent(v) { this.parts = v === '' ? [] : [v]; }, appendChild(node) { this.parts.push(node); } };
+    const saved = global.document;
+    global.document = { createTextNode: (v) => v, createElement: (tag) => '<' + tag + '>' };
+    try { setBreakable(cell, text); } finally { global.document = saved; }
+    return cell.parts.join('');
+  };
+  assert.equal(written('dana.whitfield'), 'dana.<wbr>whitfield', 'wraps after the dot, not inside "whitfield"');
+  assert.equal(written('svc_backup'), 'svc_<wbr>backup');
+  assert.equal(written('administrator'), 'administrator', 'a name with no such place is one piece');
+  assert.equal(written('x@y.z'), 'x@<wbr>y.<wbr>z');
+  // System has room for "Windows 11 Pro" on one line, also in a wider font; the room comes from Needs you,
+  // which keeps just enough for its longest tag ("2 critical updates") on one line.
+  assert.match(computersCss, /\.cl-list th\.cl-c-system\{width:146px\}/);
+  assert.match(computersCss, /\.cl-list th\.cl-c-needs\{width:154px\}/);
+  assert.ok(!/td\.cl-c-needs \.cl-tag[^{]*\{[^}]*white-space:normal/.test(computersCss), 'a tag stays on one line inside its pill');
   assert.ok(!/text-overflow:ellipsis/.test(computersCss.split('@media')[0].split('\n').filter((l) => l.includes('cl-c-system')).join('\n')));
   assert.match(computersCss, /\.cl-c-action \.btn-sm\.btn-primary\{background:var\(--surface\);border-color:var\(--line-strong\);color:var\(--ink\)/, 'Connect is the quiet row style');
   assert.ok(dashboard.includes('assets/css/computers.css?v='), 'the client page loads the same stylesheet');
@@ -198,7 +220,8 @@ test('Release fixes: Mute keeps its length beside it, Owner fits, and a computer
   assert.match(computersCss, /\.cl-list th\.cl-c-client\{width:17%\}/);
   const name = 1116 - fixed - Math.round(1116 * 0.17);
   assert.ok(name >= 200, 'the Computer column keeps at least 200px at 1440: ' + name);
-  assert.ok(width('user') >= 120 && width('system') >= 128, 'Signed in and System keep room for their values');
+  assert.ok(width('user') >= 116 && width('system') >= 140, 'Signed in and System keep room for their values');
+  assert.ok(width('action') >= 128, 'the row button keeps its width');
   // the Mac and Linux page's button matches its tab
   const native = read('portal/lib/native_workspace.php');
   assert.ok(native.includes("'View computer details'") && !native.includes("'View device details'"));

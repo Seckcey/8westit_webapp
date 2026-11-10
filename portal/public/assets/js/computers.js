@@ -36,6 +36,19 @@
   function str(row, key) { return row.getAttribute('data-' + key) || ''; }
   // "HARBOR\dana.w" reads as "dana.w" (mirrors mp_computer_list_person() in lib/computer_list.php).
   function person(user) { var at = user.lastIndexOf('\\'); return at !== -1 && at < user.length - 1 ? user.slice(at + 1) : user; }
+  // A sign-in name may wrap after a dot, underscore, hyphen, backslash or @ and nowhere else inside a
+  // word (mirrors mp_computer_list_breakable() in lib/computer_list.php). Text nodes and <wbr> only.
+  function setBreakable(cell, text) {
+    cell.textContent = '';
+    var start = 0;
+    for (var i = 0; i < text.length - 1; i++) {
+      if ('._-\\@'.indexOf(text.charAt(i)) === -1 || /\s/.test(text.charAt(i + 1))) continue;
+      cell.appendChild(document.createTextNode(text.slice(start, i + 1)));
+      cell.appendChild(document.createElement('wbr'));
+      start = i + 1;
+    }
+    cell.appendChild(document.createTextNode(text.slice(start)));
+  }
   // Rows with nothing to compare (no person, no system, no client) go last in the natural order.
   function textLast(a, b) { if (!a !== !b) return a ? -1 : 1; return text(a, b); }
 
@@ -351,7 +364,7 @@
         [].forEach.call(row.querySelectorAll('[data-cl-user]'), function (cell) {
           var shown = person(user);
           if (cell.tagName === 'TD') {
-            cell.textContent = shown !== '' ? shown : '—';
+            if (shown !== '') setBreakable(cell, shown); else cell.textContent = '—';
             if (shown !== user) cell.title = user; else cell.removeAttribute('title');
           } else { cell.textContent = shown; cell.hidden = user === ''; }
         });

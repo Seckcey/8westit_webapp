@@ -50,10 +50,10 @@
 /* The computer's name has what the fixed columns leave, and that is enough for a name on one line at
    1440. A row is two lines tall (name and host name, client and site), so a long system or sign-in
    name may take its second line without making the row taller. */
-.cl-list th.cl-c-user{width:120px}
-.cl-list th.cl-c-system{width:128px}
-.cl-list th.cl-c-needs{width:160px}
-.cl-list th.cl-c-seen{width:92px}
+.cl-list th.cl-c-user{width:118px}
+.cl-list th.cl-c-system{width:146px}
+.cl-list th.cl-c-needs{width:154px}
+.cl-list th.cl-c-seen{width:82px}
 .cl-list th.cl-c-action{width:128px}
 .cl-list .agents-grid th,.cl-list .agents-grid td{padding:8px 12px;vertical-align:middle}
 @media(min-width:781px){
@@ -76,7 +76,9 @@ th[aria-sort="descending"] .cl-sort::after{border-top:5px solid currentColor}
 .cl-c-status{white-space:nowrap}
 .cl-list .agents-grid td.cl-c-name,.cl-list .agents-grid td.cl-c-client{overflow-wrap:break-word}
 /* the whole value is always on screen: a long system or sign-in name takes a second line, never an ellipsis */
-.cl-list .agents-grid td.cl-c-system,.cl-list .agents-grid td.cl-c-user{white-space:normal;overflow-wrap:anywhere}
+.cl-list .agents-grid td.cl-c-system{white-space:normal;overflow-wrap:anywhere}
+/* a sign-in name wraps only where the page allows it (after a dot and the like), never inside a word */
+.cl-list .agents-grid td.cl-c-user{white-space:normal;overflow-wrap:normal;word-break:normal}
 .cl-name{font-weight:600;color:var(--ink)}
 .cl-name:hover{color:var(--blue)}
 .cl-c-client a{color:var(--ink)}
