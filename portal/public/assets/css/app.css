@@ -139,7 +139,8 @@ h1,h2,h3,h4{font-family:var(--font-display)}
 .btn-primary,.btn-ghost,.btn-danger,.btn-sm{display:inline-flex;align-items:center;justify-content:center;gap:8px;
   border:1px solid transparent;border-radius:var(--r-md);min-height:36px;padding:7px 14px;
   font:600 14px/1.25 var(--font-ui);cursor:pointer;text-align:center;vertical-align:middle;text-decoration:none;
-  transition:background-color .14s ease,color .14s ease,border-color .14s ease}
+  transition:background-color .14s ease,color .14s ease,border-color .14s ease;
+  overflow-wrap:normal;word-break:normal}
 .btn-primary{background:var(--mp-accent);border-color:var(--mp-accent);color:var(--on-accent);box-shadow:0 1px 2px rgba(13,34,64,.25)}
 .btn-primary:hover{background:var(--mp-accent-hover);border-color:var(--mp-accent-hover);color:var(--on-accent);text-decoration:none}
 .btn-ghost{background:var(--surface);color:var(--ink);border-color:var(--line-strong)}
@@ -214,6 +215,11 @@ form textarea{resize:vertical;font-family:ui-monospace,Consolas,monospace}
 .inline-form{display:flex;flex-wrap:wrap;align-items:flex-end;gap:14px}
 .inline-form label{flex:1;min-width:160px;margin:0}
 .inline-form button{margin-bottom:0}
+/* A button never breaks inside a word, wherever it sits (the base button rule: .settings-section lets
+   long values break anywhere, and its buttons inherited that). In a one-line form the button also keeps
+   its width: the box beside it yields, not the button. Without this a squeezed "Rename" stood one
+   letter per line. */
+.inline-form :is(button,.btn-sm,.btn-ghost,.btn-primary){flex-shrink:0;max-width:100%}
 .out{background:#0a1020;color:#dce7f7;padding:14px;border-radius:var(--r-md);max-height:320px;overflow:auto;
   white-space:pre-wrap;font-size:.82rem;border:1px solid var(--line)}
 .steps li,.kv{margin-bottom:4px}
@@ -1056,10 +1062,9 @@ form[data-email-form]{flex-wrap:nowrap;align-items:center;gap:8px}
 .tenants-grid th,.tenants-grid code,.tenants-use{white-space:nowrap}
 .tenants-grid .inline-form{flex-wrap:nowrap;align-items:center;gap:8px}
 .tenants-grid .inline-form input{margin-top:0;flex:1 1 auto}
-.tenants-grid input[name="name"]{min-width:230px}
-.tenants-grid input[name="emails"]{min-width:270px}
+.tenants-grid input[name="name"]{min-width:180px}
+.tenants-grid input[name="emails"]{min-width:220px}
 .tenants-id{margin-top:6px}
-.tenants-grid .row-actions{flex-wrap:nowrap}
 .tenants-use b{font-variant-numeric:tabular-nums}
 
 /* ══ Tables on a phone: one shared behaviour ═══════════════════════════════════════════════════════
