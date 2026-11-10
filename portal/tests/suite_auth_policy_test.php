@@ -118,8 +118,9 @@ function policy_approved_consumer_source(
 $approvedConsumerSources = [
     [__DIR__ . '/../lib/auth.php', 53958,
         '6a81fe3ca4d6c3745afffc4c2e05dc01294577269c7868ecb914da365523f987'],
-    [__DIR__ . '/../lib/suite_revocation.php', 23776,
-        'f7db2e8c68bf5132505a0e0122a4b1f04b3e78cbef9de8fe182f2be3299f0d87'],
+    // Reviewed opt-in nonblocking cache read; default consumers retain the same behavior.
+    [__DIR__ . '/../lib/suite_revocation.php', 23858,
+        '9a7eef5b0eb0ee2725d12242322d4d1860cbc2e83d8b80b570b2a6c64cb60097'],
 ];
 $transportFixture = sys_get_temp_dir() . '/milepost-policy-source-' . bin2hex(random_bytes(12));
 policy_check(mkdir($transportFixture, 0700), 'private source fixture could not be created');

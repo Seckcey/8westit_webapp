@@ -105,6 +105,7 @@ jobs:
           php portal/tests/settings_access_test.php
           php portal/tests/users_page_test.php
           php portal/tests/msp_settings_test.php
+          php portal/tests/suite_milepost_settings_test.php
           php portal/tests/suite_client_company_test.php
           php portal/tests/employee_invitation_authority_test.php
           php portal/tests/suite_revocation_test.php
@@ -238,6 +239,7 @@ jobs:
           php portal/tests/agent_update_policy_mysql_test.php
           php portal/tests/tenant_branding_mysql_test.php
           MP_EIA_MYSQL=YES php portal/tests/employee_invitation_authority_test.php
+          MP_SETTINGS_MYSQL=YES php portal/tests/suite_milepost_settings_test.php
           php portal/tests/android_operations_mysql_test.php
           php portal/tests/bitdefender_deployments_migration_mysql_test.php
           php portal/tests/bitdefender_customer_deployments_migration_mysql_test.php

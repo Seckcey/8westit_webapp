@@ -31,7 +31,7 @@ const readN = (rel) => fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8').replac
 const DOC = readN('docs/contracts/CONTROL_PLANE_API_V1.md');
 
 const CLASSES = new Set([
-  'suite-customer-metadata', 'suite-client-company',
+  'suite-customer-metadata', 'suite-client-company', 'suite-milepost-settings',
   'tenant-brand-media', 'tenant-branding-service',
   'session-page', 'session-page-admin', 'session-json-read', 'session-json-action',
   'agent', 'service', 'provisioning-service', 'export-service', 'billing-export-service', 'central-read-service', 'customer-portal-service', 'customer-mobile-service', 'desktop-native-capability', 'desktop-session-service', 'suite-feedback-scope', 'public-special',
@@ -64,6 +64,42 @@ const COMPANY_BOUNDARY = [
   '$request=mp_client_company_decode($body);',
   'json_out(mp_client_company_dispatch(db(),$matches[1],$request));',
 ];
+const SETTINGS_BOUNDARY = [
+  'enforce_https();', "header('Cache-Control: no-store, private');",
+  "($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST'", "!== 'application/json'",
+  "$_SERVER['HTTP_AUTHORIZATION']", 'strlen($authorization) > 16400',
+  "preg_match('/\\ABearer ([A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+)\\z/D', $authorization, $matches) !== 1",
+  "file_get_contents('php://input', false, null, 0, MP_SUITE_SETTINGS_BODY_BYTES + 1)",
+  '$response = mp_suite_settings_dispatch(db(), $matches[1], $body);',
+];
+const SETTINGS_AUTH = [
+  'suite_jwt_verify_configured($token, $sso)', "!$version['present'] || !$version['valid']",
+  "!in_array('milepost', $claims['8west:products'], true)",
+  "($snapshot['mode'] ?? null) !== 'versioned'", "$snapshot['generated_at'] < $now - 300",
+  "$snapshot['generated_at'] > $now + 60", "$snapshot['generated_at'] < $minimumGeneratedAt",
+  "suite_revocation_decision($feed, $claims['sub'], $claims['8west:session_version'])",
+  "($user['suite_subject'] ?? null) !== $claims['sub']", "($tenant['slug'] ?? null) !== $claims['8west:tenant']",
+  'suite_revocation_read_cache($path, $secret, $now, true)',
+  'static fn(array $tenant, array $user) => mp_suite_settings_locked_check($bound, $tenant, $user)',
+];
+function milepostSettingsAuthClass(endpoint, src, lib = readN('portal/lib/suite_milepost_settings.php')) {
+  if (endpoint !== 'suite_milepost_settings.php' || /\$_(?:COOKIE|POST|GET|REQUEST|FILES)\b/.test(src)
+      || /\b(?:require_login|require_admin|current_user|require_service|require_agent|suite_sso_attempt|mp_suite_settings_run|mp_suite_settings_bind)\s*\(/.test(src)
+      || /\b(?:INSERT INTO|DELETE FROM|UPDATE \w+ SET)\b/i.test(src)
+      || (src.match(/mp_suite_settings_dispatch\s*\(/g) || []).length !== 1
+      || !orderedBoundary(src, SETTINGS_BOUNDARY) || !SETTINGS_AUTH.every(m => lib.includes(m))) return null;
+  return 'suite-milepost-settings';
+}
+test('Milepost settings requires the exact original-principal route and locked authority recheck', () => {
+  const src=readN('portal/public/suite_milepost_settings.php');
+  const lib=readN('portal/lib/suite_milepost_settings.php');
+  assert.equal(milepostSettingsAuthClass('suite_milepost_settings.php',src),'suite-milepost-settings');
+  assert.equal(milepostSettingsAuthClass('api/unreviewed.php',src),null);
+  for(const marker of SETTINGS_BOUNDARY) assert.equal(milepostSettingsAuthClass('suite_milepost_settings.php',src.replace(marker,'unchecked')),null);
+  for(const marker of SETTINGS_AUTH) assert.equal(milepostSettingsAuthClass('suite_milepost_settings.php',src,lib.replace(marker,'unchecked')),null);
+  for(const extra of ["$_COOKIE['ewid_token']",'require_login();','current_user();','mp_suite_settings_run($pdo,$bound,$request);',
+    'mp_suite_settings_dispatch(db(),$token,$body);']) assert.equal(milepostSettingsAuthClass('suite_milepost_settings.php',src+'\n'+extra),null);
+});
 const COMPANY_AUTH = [
   'suite_jwt_verify_configured($token,$sso)', "!$version['present'] || !$version['valid']",
   "!in_array('safeharbor',$claims['8west:products'],true)",
@@ -570,6 +606,9 @@ test('each documented class matches the auth markers actually present in the cod
       case 'suite-client-company':
         if (clientCompanyAuthClass(endpoint, src) !== cls) bad.push(`${endpoint}: client company requires reviewed original-principal boundary`);
         break;
+      case 'suite-milepost-settings':
+        if (milepostSettingsAuthClass(endpoint, src) !== cls) bad.push(`${endpoint}: settings requires reviewed original-principal and locked authority boundary`);
+        break;
       case 'suite-customer-metadata':
         if (customerMetadataAuthClass(endpoint, src) !== cls) {
           bad.push(`${endpoint}: metadata requires its exact original-JWT route and ordered JSON-read/HTML-admin boundary`);
@@ -685,6 +724,7 @@ test('auth mechanisms stay contained to their trees, and nothing new is silently
       bad.push(`${endpoint}: feedback scope authorizer outside its one reviewed endpoint`);
     }
     if (/mp_client_company_(?:dispatch|actor|target)\s*\(/.test(src) && endpoint !== 'suite_client_company.php') bad.push(`${endpoint}: client company helper outside its reviewed route`);
+    if (/mp_suite_settings_\w+\s*\(/.test(src) && endpoint !== 'suite_milepost_settings.php') bad.push(`${endpoint}: Milepost settings helper outside its reviewed route`);
     if (customerMetadataOutsideBoundary(endpoint, src)) {
       bad.push(`${endpoint}: customer metadata helpers outside their one reviewed endpoint`);
     }
@@ -700,7 +740,7 @@ test('auth mechanisms stay contained to their trees, and nothing new is silently
     }
     const authed = /require_login\(|require_admin\(|current_user\(|require_agent\(|require_service\(|mp_tenant_provision_authenticate\(|mp_logbook_export_authenticate\(|mp_coastmark_billing_authenticate\(|central_devices_auth\(|mp_cp_auth\(|mp_mobile_auth\(/.test(src);
     if (/mp_hw_contact_auth\(/.test(src) && endpoint !== HW_CONTACT_PATH) bad.push(`${endpoint}: contact authenticator outside its one route`);
-    if (!authed && employeeAuthority === null && hardwareContactAuthClass(endpoint, src) === null && clientCompanyAuthClass(endpoint, src) === null && desktopAuthClass(endpoint, src) === null && feedbackScopeAuthClass(endpoint, src) === null && tenantBrandAuthClass(endpoint, src) === null && customerMetadataAuthClass(endpoint, src) === null && customerProtectionBridgeAuthClass(endpoint, src) === null && map.get(endpoint) !== 'public-special') {
+    if (!authed && employeeAuthority === null && hardwareContactAuthClass(endpoint, src) === null && clientCompanyAuthClass(endpoint, src) === null && milepostSettingsAuthClass(endpoint, src) === null && desktopAuthClass(endpoint, src) === null && feedbackScopeAuthClass(endpoint, src) === null && tenantBrandAuthClass(endpoint, src) === null && customerMetadataAuthClass(endpoint, src) === null && customerProtectionBridgeAuthClass(endpoint, src) === null && map.get(endpoint) !== 'public-special') {
       bad.push(`${endpoint}: no auth marker and not on the closed public-special list`);
     }
     // And the closed list is CLOSED: a public-special row must be one of the known mechanisms below.

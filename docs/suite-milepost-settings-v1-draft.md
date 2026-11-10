@@ -1,5 +1,11 @@
 # Milepost settings provider v1 — review draft
 
+Historical design draft from the navigation-only change. The additive provider
+candidate and current consumer obligations are in
+[suite-milepost-settings-v1.md](suite-milepost-settings-v1.md). The original text
+below records the preimplementation review, not remaining implementation work or
+deployment approval. The provider still requires its own review and release.
+
 Status: contract and test plan only. No provider endpoint, helper refactor, ID
 consumer, grant, configuration, schema or runtime change is included in the
 Settings navigation PR. Both application owners must review this exact draft

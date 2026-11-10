@@ -70,7 +70,7 @@ final class PrivateFileCache
             && $left['dev'] === $right['dev'] && $left['ino'] === $right['ino'];
     }
 
-    public static function read(string $path, int $maximumBytes): ?string
+    public static function read(string $path, int $maximumBytes, bool $nonBlocking = false): ?string
     {
         if ($maximumBytes < 1 || $maximumBytes > 67108864) return null;
         $directory = self::directory($path);
@@ -81,7 +81,7 @@ final class PrivateFileCache
         try {
             $opened = @fstat($handle);
             if (!self::validFile($opened) || !self::same($before, $opened)
-                || !@flock($handle, LOCK_SH)) return null;
+                || !@flock($handle, LOCK_SH | ($nonBlocking ? LOCK_NB : 0))) return null;
             $body = stream_get_contents($handle, $maximumBytes + 1);
             $after = @fstat($handle);
             if (!is_string($body) || strlen($body) > $maximumBytes
