@@ -124,20 +124,18 @@ layout_header('Report · ' . (string)$client['name'], $user, false);
   .card { break-inside: avoid; }
 </style>
 <div class="page-head">
-  <h2><?= e((string)$client['name']) ?> — Executive report</h2>
-  <div class="stat-pills no-print">
+  <h2><?= e((string)$client['name']) ?> report</h2>
+  <div class="row-actions no-print">
+    <div class="seg" role="group" aria-label="Report period">
     <?php foreach (MP_CLIENT_REPORT_RANGES as $d): $label = $d . ' days'; ?>
-      <?php if ($d === $days): ?>
-        <span class="pill"><b><?= e($label) ?></b></span>
-      <?php else: ?>
-        <a class="pill" href="client_report.php?id=<?= (int)$clientId ?>&amp;range=<?= (int)$d ?>"><?= e($label) ?></a>
-      <?php endif; ?>
+      <a class="seg-btn<?= $d === $days ? ' is-on' : '' ?>" href="client_report.php?id=<?= (int)$clientId ?>&amp;range=<?= (int)$d ?>"<?= $d === $days ? ' aria-current="true"' : '' ?>><?= e($label) ?></a>
     <?php endforeach; ?>
-    <button type="button" class="pill" id="mp-print-btn">Print / PDF</button>
-    <a class="pill" href="client.php?id=<?= (int)$clientId ?>">Live board</a>
+    </div>
+    <button type="button" class="btn-sm btn-ghost" id="mp-print-btn">Print or save as PDF</button>
+    <a class="btn-sm btn-ghost" href="client.php?id=<?= (int)$clientId ?>">Open client</a>
   </div>
 </div>
-<p class="page-sub">Last <?= (int)$days ?> days · generated <?= e(gmdate('Y-m-d H:i', $report['generated_ts'])) ?> UTC · Milepost by 8 West IT</p>
+<p class="page-sub">Last <?= (int)$days ?> days. Created <span data-utc="<?= e(gmdate('Y-m-d H:i', $report['generated_ts'])) ?>"><?= e(gmdate('j M Y, H:i', $report['generated_ts'])) ?> UTC</span>.</p>
 
 <?php if ($f['devices'] === 0): ?>
   <div class="mp-panel is-info">
@@ -227,7 +225,7 @@ layout_header('Report · ' . (string)$client['name'], $user, false);
 <section class="card">
   <h3>Devices</h3>
   <table class="grid mini">
-    <thead><tr><th>Computer</th><th>Site</th><th>Status</th><th>Agent</th><th>Pending updates</th></tr></thead>
+    <thead><tr><th>Computer</th><th>Site</th><th>Status</th><th>Agent version</th><th>Updates waiting</th></tr></thead>
     <tbody>
     <?php foreach ($agents as $a): $aid = (int)$a['id']; $p = $patchFleet[$aid] ?? null; ?>
       <tr>

@@ -88,6 +88,7 @@ jobs:
           php portal/tests/repair_recipes_test.php
           pwsh -NoProfile -NonInteractive -File portal/tests/westy_adaptive_install_test.ps1
           php portal/tests/customer_health_result_test.php
+          php portal/tests/fleet_plain_words_test.php
           php portal/tests/customer_security_order_contract_test.php
           php portal/tests/remote_readiness_test.php
           php portal/tests/suite_sso_email_test.php

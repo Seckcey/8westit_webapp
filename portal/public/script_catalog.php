@@ -136,7 +136,7 @@ layout_header('Script Catalog', $user);
       <button type="button" class="seg-btn" data-view-set="details">Details</button>
       <button type="button" class="seg-btn" data-view-set="grid">Grid</button>
     </div>
-    <a class="btn-sm btn-ghost" href="automation.php">Back to Automatic Fixes</a>
+    <a class="btn-sm btn-ghost" href="automation.php">Back to Scripts and fixes</a>
   </div>
 </div>
 <p class="muted small">A curated, versioned catalog of common operational scripts, defined in the Milepost codebase. Review the full body of each entry, then import the ones you want into the script library. <b>Importing only saves them into your Scripts list</b> — nothing is turned on, scheduled, or run; running a script stays a per-device manual action, and scheduling/automation stays behind its master switches and version-bound approval. Every script is written for the agent's execution context: SYSTEM account, non-interactive, hard 5-minute job window (long operations start detached). Re-importing an entry marked "differs" <b>overwrites</b> that library script with the catalog version.</p>

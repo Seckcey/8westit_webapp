@@ -71,7 +71,7 @@ layout_header('Historical task closeout', $user);
       <input type="hidden" name="action" value="record">
       <input type="hidden" name="review_token" value="<?= e($card['token']) ?>">
       <p><label><input type="checkbox" name="confirm_unknown" value="yes" required> I reviewed task <?= $card['id'] ?>: it ended, but its original result is still unknown. Recording this may release its hold on future approved work.</label></p>
-      <button type="submit" class="btn">Record ended — result unknown</button>
+      <button type="submit" class="btn-primary">Record ended — result unknown</button>
     </form>
     <?php endif; ?>
   <?php endif; ?>

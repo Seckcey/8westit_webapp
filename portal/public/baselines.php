@@ -99,41 +99,43 @@ foreach ($rows as $r) $counts[$r['status']]++;
 
 $stTag = ['anomalous' => 'tag-sev-critical', 'elevated' => 'tag-sev-warning', 'normal' => 'tag-done',
           'insufficient' => 'tag', 'no_data' => 'tag'];
-$stLabel = ['anomalous' => 'Anomalous', 'elevated' => 'Elevated', 'normal' => 'Normal',
-            'insufficient' => 'Learning', 'no_data' => 'No recent data'];
-$mLabel = ['cpu' => 'CPU', 'mem' => 'Memory'];
+// Display words only: the stored status values (anomalous, elevated, …) are unchanged.
+$stLabel = ['anomalous' => 'Unusual', 'elevated' => 'Higher than normal', 'normal' => 'Normal',
+            'insufficient' => 'Still learning', 'no_data' => 'No recent data'];
+$mLabel = ['cpu' => 'processor', 'mem' => 'memory'];
 
 layout_header('Baselines', $user);
 ?>
 <div class="page-head">
   <h2>Baselines</h2>
   <div class="stat-pills">
-    <span class="pill pill-off" title="Behaving unlike this device's own history"><b><?= (int)$counts['anomalous'] ?></b> anomalous</span>
-    <span class="pill" title="Noticeably above the learned band"><b><?= (int)$counts['elevated'] ?></b> elevated</span>
-    <span class="pill" title="Within the learned band"><b><?= (int)$counts['normal'] ?></b> normal</span>
-    <span class="pill" title="Not enough history yet (needs ~3 days)"><b><?= (int)$counts['insufficient'] ?></b> learning</span>
+    <span class="pill pill-off" title="Behaving unlike this computer's own history"><b><?= (int)$counts['anomalous'] ?></b> unusual</span>
+    <span class="pill" title="Noticeably above this computer's usual range"><b><?= (int)$counts['elevated'] ?></b> higher than normal</span>
+    <span class="pill" title="Within this computer's usual range"><b><?= (int)$counts['normal'] ?></b> normal</span>
+    <span class="pill" title="Not enough history yet (about 3 days are needed)"><b><?= (int)$counts['insufficient'] ?></b> still learning</span>
   </div>
 </div>
-<p class="page-sub">Each computer compared with its <em>own</em> learned behaviour — hour-of-day aware, from 14 days of telemetry.</p>
+<p class="page-sub">Each computer compared with its <em>own</em> usual behaviour at this time of day, learned from the last 14 days.</p>
 <p class="muted small">
-  This page detects and reports only — it raises no alert and changes nothing.
+  This page only shows information. It raises no alert and changes nothing.
   <?php if ($bacfg === null): ?>
     Baseline <b>alerting</b> is <b>off</b> (no <code>alerts.baseline</code> configured) — anomalies appear here and nowhere else.
   <?php else: ?>
-    Baseline <b>alerting</b> is <b>on</b>: the dispatch cron opens a <b><?= e($bacfg['severity']) ?></b> alert while <?= e(strtoupper(implode(' / ', $bacfg['metrics']))) ?> stays anomalous, and auto-resolves it on return to normal.
+    Baseline <b>alerting</b> is <b>on</b>: a <b><?= e($bacfg['severity']) ?></b> alert opens while <?= e(implode(' or ', array_map(static fn ($m) => $mLabel[$m] ?? (string)$m, $bacfg['metrics']))) ?> use stays unusual, and closes by itself when it returns to normal.
   <?php endif; ?>
-  A "No recent data" row cannot tell an offline device from unavailable telemetry apart, and is never presented as healthy.
+  "No recent data" can mean the computer is off or that its readings did not arrive. It is never counted as healthy.
 </p>
+
 
 <?php if ($rows === []): ?>
   <div class="mp-panel is-info">
-    <div class="mp-panel-title">No baselines yet.</div>
-    <div class="mp-panel-sub muted">Baselines need hourly telemetry rollups (about 3 days of history per device). Either no device has enough history yet, telemetry is off, or the rollup reader was temporarily unavailable — an empty list cannot tell those apart.</div>
+    <div class="mp-panel-title">Nothing to compare yet.</div>
+    <div class="mp-panel-sub muted">Milepost needs about 3 days of readings from a computer before it knows what is usual for it. Either no computer has that much yet, readings are turned off, or they could not be read just now. An empty list cannot tell those apart.</div>
   </div>
 <?php else: ?>
   <section class="card">
     <table class="grid mini">
-      <thead><tr><th>Status</th><th>Computer</th><th>Client</th><th>CPU (now vs expected)</th><th>Memory (now vs expected)</th></tr></thead>
+      <thead><tr><th>Status</th><th>Computer</th><th>Client</th><th>Processor (now and usual)</th><th>Memory (now and usual)</th></tr></thead>
       <tbody>
       <?php foreach ($rows as $r): ?>
         <tr>
@@ -148,10 +150,10 @@ layout_header('Baselines', $user);
               no recent samples
             <?php else: ?>
               <b><?= e(number_format((float)$m['current'], 0)) ?>%</b>
-              vs <?= e(number_format((float)$m['expected'], 0)) ?>%
-              <span class="muted">(band <?= e(number_format((float)$m['band_lo'], 0)) ?>–<?= e(number_format((float)$m['band_hi'], 0)) ?>%<?= $m['sigma'] !== null ? ', ' . e(number_format((float)$m['sigma'], 1)) . 'σ' : '' ?>)</span>
+              now, usually <?= e(number_format((float)$m['expected'], 0)) ?>%
+              <span class="muted"<?= $m['sigma'] !== null ? ' title="' . e(number_format((float)$m['sigma'], 1)) . ' standard deviations from usual"' : '' ?>>(usual range <?= e(number_format((float)$m['band_lo'], 0)) ?>–<?= e(number_format((float)$m['band_hi'], 0)) ?>%)</span>
               <?php if ($m['status'] !== 'normal'): ?>
-                <span class="tag <?= e($m['status'] === 'anomalous' ? 'tag-sev-critical' : 'tag-sev-warning') ?>"><?= e($m['status']) ?></span>
+                <span class="tag <?= e($m['status'] === 'anomalous' ? 'tag-sev-critical' : 'tag-sev-warning') ?>"><?= e($stLabel[$m['status']] ?? $m['status']) ?></span>
               <?php endif; ?>
             <?php endif; ?>
           </td>
