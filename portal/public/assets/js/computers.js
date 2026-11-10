@@ -1,7 +1,7 @@
 /* All computers (computers.php): filter, sort, group and live status for the one computer list.
    Vanilla JS, no build step. Rows are server-rendered; this only hides, reorders and relabels them.
-   Text reaches the page through textContent only. Nothing here sends a request: the 20 second status
-   read stays in app.js, which hands its answer over as the "mp:fleet-status" event. */
+   Text reaches the page through textContent only. The only requests are reads: status.php every 20
+   seconds, and this page itself when a Mac's row button has to be asked of the server. */
 (function () {
   'use strict';
   var root = document.querySelector('[data-computer-list]');
@@ -17,6 +17,7 @@
   var shown = document.getElementById('cl-shown');
   var nomatch = document.getElementById('cl-nomatch');
   var clearBtn = document.getElementById('cl-clear');
+  var sortSel = document.getElementById('cl-sort');
   var segs = [].slice.call(root.querySelectorAll('[data-cl-filter]'));
   var sorts = [].slice.call(table.querySelectorAll('[data-cl-sort]'));
   var columns = table.querySelectorAll('thead th').length;
@@ -47,7 +48,7 @@
       case 'client': c = textLast(num(a, 'client') ? str(a, 'client-name') : '', num(b, 'client') ? str(b, 'client-name') : ''); break;
       case 'user':   c = textLast(person(str(a, 'user')), person(str(b, 'user'))); break;
       case 'system': c = textLast(str(a, 'system'), str(b, 'system')); break;
-      default:       c = 0;
+      default:       c = text(str(a, 'name'), str(b, 'name'));
     }
     if (state.d === 'desc') c = -c;
     return c || text(str(a, 'name'), str(b, 'name')) || (num(a, 'id') - num(b, 'id'));
@@ -157,6 +158,10 @@
       th.setAttribute('aria-sort', state.d === 'asc' ? natural : (natural === 'ascending' ? 'descending' : 'ascending'));
     });
     if (groupBtn) groupBtn.setAttribute('aria-pressed', state.g ? 'true' : 'false');
+    if (sortSel) {
+      var want = state.s + (state.d === 'desc' ? '.desc' : '');
+      sortSel.value = sortSel.querySelector('option[value="' + want + '"]') ? want : state.s;
+    }
     if (search && search.value !== state.q) search.value = state.q;
     if (clientSel && clientSel.value !== state.c) clientSel.value = state.c;
   }
@@ -205,6 +210,13 @@
       paint(); layout(); apply();
     });
   });
+  // Phones have no column heads to press, so the same sort is offered as a labelled select there.
+  if (sortSel) sortSel.addEventListener('change', function () {
+    var bits = sortSel.value.split('.');
+    if (!NATURAL[bits[0]]) return;
+    state.s = bits[0]; state.d = bits[1] === 'desc' ? 'desc' : 'asc';
+    paint(); layout(); apply();
+  });
   if (search) {
     search.addEventListener('input', function () { state.q = search.value; apply(); });
     search.addEventListener('keydown', function (ev) {
@@ -240,24 +252,53 @@
     });
   }
 
-  /* ── Live status: everything status.php answers, not only the dot and "Last seen" ── */
-  function actionLink(id, canRemote) {
+  /* ── Live status. This page reads status.php itself every 20 seconds and updates everything the answer
+        carries: status, last seen, signed-in person, the row button and every count. app.js stands down
+        for a table marked data-status-poll="page"; a browser still holding an older app.js simply polls
+        as well, so the list never depends on which app.js is cached. ── */
+  var POLL_MS = 20000;
+  var freshLine = document.getElementById('cl-fresh');
+  var staleLine = document.getElementById('cl-stale');
+  var failures = 0, polling = false, lastPollAt = Date.now();
+
+  function link(className, href, text, title) {
     var a = document.createElement('a');
-    if (canRemote) {
-      a.className = 'btn-sm btn-primary';
-      a.href = 'remote.php?id=' + id;
-      a.title = "Connect to this computer's screen.";
-      a.textContent = 'Connect';
-    } else {
-      a.className = 'btn-sm btn-ghost';
-      a.href = 'agent.php?id=' + id;
-      a.textContent = 'View details';
-    }
+    a.className = className;
+    a.href = href;
+    if (title) a.title = title;
+    a.textContent = text;
     return a;
   }
-  document.addEventListener('mp:fleet-status', function (ev) {
-    var list = ev.detail;
-    if (!list || !list.length) return;
+  function setAction(row, node) {
+    var cell = row.querySelector('.cl-c-action');
+    if (!cell) return;
+    cell.textContent = '';
+    cell.appendChild(node);
+  }
+
+  /* What the server would show for these rows. Used where the status answer cannot say: a Mac that may
+     no longer be connected to unattended can still be "Connect" (with the person there), "Set up" or
+     "View details", and only the server's remote-access decision knows which. The row's own link is
+     rebuilt from the fresh page's link; nothing else is copied. */
+  function refreshActions(pending) {
+    fetch('computers.php', { credentials: 'same-origin', headers: { 'Accept': 'text/html' } })
+      .then(function (r) { if (!r.ok) throw new Error('page ' + r.status); return r.text(); })
+      .then(function (html) {
+        var doc = new DOMParser().parseFromString(html, 'text/html');
+        pending.forEach(function (row) {
+          var fresh = doc.querySelector('tr[data-cl-row][data-id="' + num(row, 'id') + '"]');
+          var a = fresh ? fresh.querySelector('.cl-c-action a') : null;
+          var href = a ? (a.getAttribute('href') || '') : '';
+          if (!a || !/^(remote|agent)\.php\?id=[0-9]+$/.test(href)) return;
+          setAction(row, link(a.className, href, a.textContent, a.getAttribute('title') || ''));
+          row.setAttribute('data-remote', fresh.getAttribute('data-remote') === '1' ? '1' : '0');
+          row.removeAttribute('data-action-pending');
+        });
+      })
+      .catch(function () { /* the rows stay marked and are asked about again on the next poll */ });
+  }
+
+  function applyStatus(list) {
     var byId = {};
     rows.forEach(function (row) { byId[str(row, 'id')] = row; });
     var changed = false;
@@ -268,11 +309,15 @@
       if ((str(row, 'online') === '1') !== on) {
         row.setAttribute('data-online', on ? '1' : '0');
         row.classList.toggle('is-online', on);
+        var dot = row.querySelector('.dot');
+        if (dot) dot.className = 'dot ' + (on ? 'dot-on' : 'dot-off');
         var label = row.querySelector('[data-cl-status-text]');
         if (label) label.textContent = on ? 'Online' : 'Offline';
         if (on) row.setAttribute('data-seen', String(Math.floor(Date.now() / 1000)));
         changed = true;
       }
+      var seen = row.querySelector('.cell-lastseen');
+      if (seen && typeof a.last_seen === 'string' && seen.textContent !== a.last_seen) seen.textContent = a.last_seen;
       var user = (typeof a.user === 'string' && a.user !== '—') ? a.user : '';
       if (user !== str(row, 'user')) {
         row.setAttribute('data-user', user);
@@ -285,15 +330,22 @@
         });
         changed = true;
       }
-      // Swap the row button only when the server's own verdict flips, so a state it rendered that this
-      // script cannot tell apart (a Mac waiting for setup, an attended connection) is never overwritten.
       var can = !!a.can_remote;
       if ((str(row, 'remote') === '1') !== can) {
         row.setAttribute('data-remote', can ? '1' : '0');
-        var cell = row.querySelector('.cl-c-action');
-        if (cell) { cell.textContent = ''; cell.appendChild(actionLink(num(row, 'id'), can)); }
+        var id = num(row, 'id');
+        if (can) {
+          row.removeAttribute('data-action-pending');
+          setAction(row, link('btn-sm btn-primary', 'remote.php?id=' + id, 'Connect', "Connect to this computer's screen."));
+        } else if (str(row, 'platform') === 'macos') {
+          row.setAttribute('data-action-pending', '1');
+        } else {
+          setAction(row, link('btn-sm btn-ghost', 'agent.php?id=' + id, 'View details', ''));
+        }
       }
     });
+    var pending = rows.filter(function (row) { return row.hasAttribute('data-action-pending'); });
+    if (pending.length) refreshActions(pending);
     if (!changed) return;
     var online = 0;
     rows.forEach(function (row) { if (str(row, 'online') === '1') online++; });
@@ -302,7 +354,36 @@
     if (totalOff) totalOff.textContent = String(rows.length - online);
     stampTitles();
     apply();   // refilter and recount; the order is left alone so rows do not jump under the pointer
-  });
+  }
+
+  /* Two failed reads in a row and the page says so; the next good read takes the line away. */
+  function setStale(on) {
+    if (staleLine) staleLine.hidden = !on;
+    if (freshLine) freshLine.hidden = on;
+  }
+  function poll() {
+    if (polling) return;
+    polling = true;
+    lastPollAt = Date.now();
+    fetch('status.php', { credentials: 'same-origin', headers: { 'Accept': 'application/json' } })
+      .then(function (r) { if (!r.ok) throw new Error('status ' + r.status); return r.json(); })
+      .then(function (d) {
+        if (!d || d.ok !== true || !Array.isArray(d.agents)) throw new Error('unexpected answer');
+        failures = 0;
+        setStale(false);
+        applyStatus(d.agents);
+      })
+      .catch(function () { failures++; if (failures >= 2) setStale(true); })
+      .then(function () { polling = false; });
+  }
+  if (rows.length) {
+    setStale(false);
+    window.setInterval(function () { if (document.visibilityState === 'visible') poll(); }, POLL_MS);
+    // A tab that was in the background reads again as soon as it is looked at.
+    document.addEventListener('visibilitychange', function () {
+      if (document.visibilityState === 'visible' && Date.now() - lastPollAt >= POLL_MS) poll();
+    });
+  }
 
   /* ── Start ── */
   try { state.g = window.localStorage.getItem(GROUP_KEY) === '1'; } catch (e) {}

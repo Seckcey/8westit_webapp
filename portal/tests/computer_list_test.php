@@ -82,6 +82,33 @@ list_check($read['tenant'] === 1 && str_contains($read['sql'], 'ag.tenant_id = ?
     'The read goes through the seam with the workspace named and both predicates in the SQL');
 list_check(preg_match('/\b(INSERT|UPDATE|DELETE|REPLACE)\b/i', $read['sql']) === 0, 'The read is a SELECT only');
 
+// The statement itself is scoped. mp_computer_list_alert_counts() also drops any row whose tenant differs, so
+// the counts above would still look right if a predicate went missing. These checks run the recorded SQL with
+// nothing behind it: every row it returns must already belong to the workspace that was bound.
+$rawRows = static function (array $params) use ($pdo, $read): array {
+    $st = $pdo->prepare($read['sql']);
+    $st->execute($params);
+    return $st->fetchAll(PDO::FETCH_ASSOC);
+};
+$raw1 = $rawRows([1, 1]);
+$raw2 = $rawRows([2, 2]);
+$agentsOf = static fn(array $rows): array => array_values(array_unique(array_map(static fn(array $r): int => (int)$r['agent_id'], $rows)));
+$ids1 = $agentsOf($raw1); sort($ids1);
+$ids2 = $agentsOf($raw2); sort($ids2);
+list_check($ids1 === [10, 11] && count($raw1) === 3, 'Bound to workspace 1 the SQL returns only its own computers: ' . json_encode($ids1));
+list_check($ids2 === [20, 21] && count($raw2) === 4, 'Bound to workspace 2 the SQL returns only its own computers: ' . json_encode($ids2));
+list_check(array_unique(array_column($raw1, 'tenant_id')) == [1] && array_unique(array_column($raw2, 'tenant_id')) == [2], 'Every returned row carries the bound workspace');
+// Agent 21 belongs to workspace 2 but points at workspace 1's client: the client must come back empty for it.
+$trap = array_values(array_filter($raw2, static fn(array $r): bool => (int)$r['agent_id'] === 21));
+list_check(count($trap) === 1 && $trap[0]['client_id'] === null, "A computer pointing at another workspace's client gets no client from the join");
+// And the proof has teeth: the same SQL with the agents predicate taken out does return foreign rows.
+$unscoped = str_replace('AND ag.tenant_id = ?', 'AND ? = ?', $read['sql']);
+list_check($unscoped !== $read['sql'], 'The agents predicate is in the statement');
+$st = $pdo->prepare($unscoped);
+$st->execute([1, 1]);
+$leak = $agentsOf($st->fetchAll(PDO::FETCH_ASSOC));
+list_check(in_array(20, $leak, true) && in_array(21, $leak, true), 'Without that predicate the statement would return workspace 2 computers, so these checks would fail');
+
 // Ignore decisions made on Needs attention apply here too, and only inside their own workspace.
 $pdo->exec("INSERT INTO alert_ignores (tenant_id,scope,agent_id,client_id,alert_id,rule_key,created_by) VALUES (1,'device',10,NULL,NULL,'cpu_high',1)");
 $pdo->exec("INSERT INTO alert_ignores (tenant_id,scope,agent_id,client_id,alert_id,rule_key,created_by) VALUES (2,'client',NULL,1,NULL,'disk_pct:C:',9)");
@@ -218,7 +245,7 @@ $r = $run(['tenant_id' => 1, 'role' => 'tech'], $sql, $patch);
 $h = $r['html'];
 list_check($r['status'] === 200 && $r['receipt_tenant'] === 1, 'Workspace 1 technician opens the page; receipts are read for workspace 1');
 list_check(str_contains($h, '<title>All computers</title>') && str_contains($h, '<h2>All computers</h2>'), 'Title says what the rail says');
-list_check(str_contains($h, '<table class="grid agents-grid" id="cl-table">'), 'One table, with the class the live refresh looks for');
+list_check(str_contains($h, '<table class="grid agents-grid" id="cl-table" data-status-poll="page">'), 'One table, with the class the client page shares, marked as reading its own status');
 list_check(substr_count($h, '<table') === 1 && substr_count($h, 'data-cl-row') === 4, 'Four computers, one table: no card per client');
 foreach (['FRONTDESK-02', 'TANNER-SRV-01', 'TANNER-WS-04', 'Loose &lt;b&gt;LT&lt;/b&gt;'] as $name) list_check(str_contains($h, $name), "Shows $name");
 list_check(!str_contains($h, 'BAYSIDE') && !str_contains($h, 'Bayside Realty') && !str_contains($h, 'erin.k'), "Nothing of workspace 2 is on workspace 1's page");
@@ -268,7 +295,10 @@ list_check(substr_count($h, 'btn-primary" href="deploy.php">Add computer</a>') =
 list_check(str_contains($h, 'assets/css/computers.css?v=synthetic') && str_contains($h, 'assets/js/computers.js?v=synthetic'), 'Page stylesheet and script, versioned');
 list_check(stripos($h, '<form') === false, 'A read-only list: no form');
 list_check(!str_contains($h, 'data-mp-onboarding-reminder'), 'A technician gets no setup reminder');
-list_check(str_contains($h, 'Status updates every 20 seconds.'), 'Says how fresh the list is');
+list_check(str_contains($h, '<span id="cl-fresh" hidden>Status updates every 20 seconds.</span>'), 'The freshness line waits for the script that keeps it true');
+list_check(str_contains($h, '<span id="cl-stale" class="cl-stale" role="status" hidden>Status may be out of date.'), 'A line for when status cannot be read, hidden until it is needed');
+list_check(preg_match('/<label class="cl-sortby">\s*<span>Sort by<\/span>\s*<select id="cl-sort">/', $h) === 1 && substr_count($h, '<option value="seen.desc">') === 1, 'A labelled sort select for screens without column heads');
+list_check(str_contains($rowOf($h, 10), 'data-platform="windows"') && str_contains($rowOf($h, 13), 'data-platform="macos"'), 'Each row says its platform, so the script knows when to ask the server');
 
 // An administrator in workspace 2 sees only workspace 2, including its own counts.
 $r = $run(['tenant_id' => 2, 'role' => 'admin'], $sql, $patch, true);
@@ -286,11 +316,11 @@ list_check(str_contains($h, 'data-mp-onboarding-reminder') && str_contains($h, '
 $r = $run(['tenant_id' => 1, 'role' => 'tech'], $sql . 'DROP TABLE alerts;', $patch);
 $h = $r['html'];
 list_check($r['status'] === 200 && substr_count($h, 'data-cl-row') === 4, 'The list still renders without alert counts');
-list_check(str_contains($h, 'Alert counts could not load.') && !str_contains($h, 'none with open alerts') && !str_contains($h, 'tab=timeline'), 'A failed count is said; no alert tag is invented');
+list_check(str_contains($h, 'Alert counts could not load. <a href="alerts.php">View alerts</a>.') && !str_contains($h, 'none with') && !str_contains($h, 'tab=timeline'), 'A failed count is said; no alert tag is invented; Alerts is still one click away');
 
 // A quiet workspace says "none" only because the read succeeded.
 $r = $run(['tenant_id' => 1, 'role' => 'tech'], $sql . 'DELETE FROM alerts;', []);
-list_check(str_contains($r['html'], 'none with open alerts.') && !str_contains($r['html'], 'cl-callout'), 'No alerts and no critical updates: one plain sentence, no callout');
+list_check(str_contains($r['html'], 'none with <a href="alerts.php">open alerts</a>.') && !str_contains($r['html'], 'cl-callout'), 'No alerts and no critical updates: one plain sentence, no callout, and the link to Alerts stays');
 list_check(!str_contains($r['html'], 'test-patch'), 'Update reporting off: no "no scan" tags');
 
 // No computers yet: what will appear, and one button.
@@ -298,5 +328,6 @@ $r = $run(['tenant_id' => 3, 'role' => 'tech'], $sql, []);
 $h = $r['html'];
 list_check($r['status'] === 200 && str_contains($h, '<h3>No computers yet</h3>') && str_contains($h, 'Add the first computer for a client and it appears here within a minute.'), 'Empty state says what will appear');
 list_check(substr_count($h, 'href="deploy.php">Add computer</a>') === 1 && !str_contains($h, 'cl-table') && !str_contains($h, 'data-cl-toolbar'), 'Empty state has one button and no empty table');
+list_check(substr_count($h, 'href="alerts.php"') === 1, 'Even an empty workspace keeps its link to Alerts');
 
 echo "Computer list: $count checks passed\n";

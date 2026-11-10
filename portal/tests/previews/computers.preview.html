@@ -2,13 +2,13 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<base href="../../">
+<base href="../../public/">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Milepost: All computers preview</title>
 <!-- Static preview of All computers (computers.php). The list below is the real page's own output for a made-up
      workspace, generated through the page-test harness; every name and number is invented. The shell is copied from
-     _style-preview.html. Open it from a static server: php -S 127.0.0.1:8765 -t portal/public, then
-     /assets/css/computers.preview.html -->
+     _style-preview.html. It lives beside the tests so it is never served in production. Open it from a static server
+     rooted at portal/: php -S 127.0.0.1:8765 -t portal, then /tests/previews/computers.preview.html -->
 <script>(function(){try{var t=localStorage.getItem('mp-theme')||'system';document.documentElement.setAttribute('data-theme',t);}catch(e){document.documentElement.setAttribute('data-theme','system');}})();</script>
 <link rel="stylesheet" href="assets/w365/w365.css">
 <link rel="stylesheet" href="assets/css/app.css">
@@ -125,12 +125,26 @@
                     <option value="0">Not linked to a client yet</option>        </select>
       </label>
       <button type="button" class="cl-toggle" id="cl-group" aria-pressed="false">Group by client</button>
+      <label class="cl-sortby">
+        <span>Sort by</span>
+        <select id="cl-sort">
+          <option value="name">Computer, A to Z</option>
+          <option value="name.desc">Computer, Z to A</option>
+          <option value="status">Online first</option>
+          <option value="needs">Needs attention first</option>
+          <option value="seen">Last seen, newest first</option>
+          <option value="seen.desc">Last seen, oldest first</option>
+          <option value="client">Client, A to Z</option>
+          <option value="user">Signed in, A to Z</option>
+          <option value="system">System, A to Z</option>
+        </select>
+      </label>
       <span class="cl-shown" id="cl-shown" role="status" aria-live="polite"></span>
     </div>
   </div>
 
   <div class="cl-list">
-    <table class="grid agents-grid" id="cl-table">
+    <table class="grid agents-grid" id="cl-table" data-status-poll="page">
       <thead><tr>
         <th scope="col" class="cl-c-status"><button type="button" class="cl-sort" data-cl-sort="status">Status</button></th>
         <th scope="col" class="cl-c-name" aria-sort="ascending"><button type="button" class="cl-sort" data-cl-sort="name">Computer</button></th>
@@ -143,7 +157,7 @@
       </tr></thead>
       <tbody id="cl-body">
             <tr class="cl-row is-online" data-cl-row data-id="11" data-online="1"
-        data-attn="1" data-remote="1"
+        data-attn="1" data-remote="1" data-platform="windows"
         data-client="3" data-client-name="Bayside Realty"
         data-name="BAYSIDE-FD-01" data-user="front.desk" data-system="Windows 11 Pro"
         data-needs="12" data-seen="1794258888" data-search="bayside-fd-01 bayside-fd-01 bayside realty windows 11 pro">
@@ -157,7 +171,7 @@
       <td class="cl-c-action"><a class="btn-sm btn-primary" href="remote.php?id=11" title="Connect to this computer's screen.">Connect</a></td>
     </tr>
     <tr class="cl-row" data-cl-row data-id="10" data-online="0"
-        data-attn="0" data-remote="0"
+        data-attn="0" data-remote="0" data-platform="windows"
         data-client="3" data-client-name="Bayside Realty"
         data-name="BAYSIDE-LT-07" data-user="dana.whitfield" data-system="Windows 11 Home"
         data-needs="0" data-seen="1793999700" data-search="bayside-lt-07 bayside-lt-07 bayside realty windows 11 home">
@@ -171,7 +185,7 @@
       <td class="cl-c-action"><a class="btn-sm btn-ghost" href="agent.php?id=10">View&nbsp;details</a></td>
     </tr>
     <tr class="cl-row is-online" data-cl-row data-id="9" data-online="1"
-        data-attn="0" data-remote="0"
+        data-attn="0" data-remote="0" data-platform="macos"
         data-client="3" data-client-name="Bayside Realty"
         data-name="BAYSIDE-MAC-03" data-user="omar.h" data-system="macOS 15"
         data-needs="0" data-seen="1794258850" data-search="bayside-mac-03 bayside-mac-03 bayside realty macos 15">
@@ -185,7 +199,7 @@
       <td class="cl-c-action"><a class="btn-sm btn-ghost" href="agent.php?id=9">View&nbsp;details</a></td>
     </tr>
     <tr class="cl-row is-online" data-cl-row data-id="8" data-online="1"
-        data-attn="1" data-remote="1"
+        data-attn="1" data-remote="1" data-platform="windows"
         data-client="2" data-client-name="Tanner Engineering"
         data-name="CAD-02 (plotter room)" data-user="mei.t" data-system="Windows 11 Pro for Workstations"
         data-needs="1" data-seen="1794258885" data-search="cad-02 (plotter room) tanner-cad-02 tanner engineering head office windows 11 pro for workstations">
@@ -199,7 +213,7 @@
       <td class="cl-c-action"><a class="btn-sm btn-primary" href="remote.php?id=8" title="Connect to this computer's screen.">Connect</a></td>
     </tr>
     <tr class="cl-row" data-cl-row data-id="14" data-online="0"
-        data-attn="0" data-remote="0"
+        data-attn="0" data-remote="0" data-platform="windows"
         data-client="0" data-client-name="Not linked to a client yet"
         data-name="DESKTOP-7Q2K1F" data-user="" data-system="Windows 11 Pro"
         data-needs="0" data-seen="0" data-search="desktop-7q2k1f desktop-7q2k1f windows 11 pro">
@@ -213,7 +227,7 @@
       <td class="cl-c-action"><a class="btn-sm btn-ghost" href="agent.php?id=14">View&nbsp;details</a></td>
     </tr>
     <tr class="cl-row is-online" data-cl-row data-id="1" data-online="1"
-        data-attn="1" data-remote="1"
+        data-attn="1" data-remote="1" data-platform="windows"
         data-client="1" data-client-name="Harbor Dental"
         data-name="FRONTDESK-02" data-user="dana.w" data-system="Windows 11 Pro"
         data-needs="10" data-seen="1794258880" data-search="frontdesk-02 hd-fd-02 harbor dental main office windows 11 pro">
@@ -227,7 +241,7 @@
       <td class="cl-c-action"><a class="btn-sm btn-primary" href="remote.php?id=1" title="Connect to this computer's screen.">Connect</a></td>
     </tr>
     <tr class="cl-row is-online" data-cl-row data-id="13" data-online="1"
-        data-attn="0" data-remote="0"
+        data-attn="0" data-remote="0" data-platform="linux"
         data-client="4" data-client-name="Juniper Bakery"
         data-name="JUNIPER-OFFICE" data-user="rosa.m" data-system="Ubuntu 24.04 LTS"
         data-needs="0" data-seen="1794258869" data-search="juniper-office juniper-office juniper bakery ubuntu 24.04 lts">
@@ -241,7 +255,7 @@
       <td class="cl-c-action"><a class="btn-sm btn-ghost" href="agent.php?id=13">View&nbsp;details</a></td>
     </tr>
     <tr class="cl-row is-online" data-cl-row data-id="2" data-online="1"
-        data-attn="1" data-remote="1"
+        data-attn="1" data-remote="1" data-platform="windows"
         data-client="1" data-client-name="Harbor Dental"
         data-name="OPERATORY-01" data-user="priya.n" data-system="Windows 11 Pro"
         data-needs="1" data-seen="1794258865" data-search="operatory-01 hd-op-01 harbor dental main office windows 11 pro">
@@ -255,7 +269,7 @@
       <td class="cl-c-action"><a class="btn-sm btn-primary" href="remote.php?id=2" title="Connect to this computer's screen.">Connect</a></td>
     </tr>
     <tr class="cl-row is-online" data-cl-row data-id="3" data-online="1"
-        data-attn="1" data-remote="1"
+        data-attn="1" data-remote="1" data-platform="windows"
         data-client="1" data-client-name="Harbor Dental"
         data-name="OPERATORY-02" data-user="" data-system="Windows 11 Pro"
         data-needs="1" data-seen="1794258859" data-search="operatory-02 hd-op-02 harbor dental main office windows 11 pro">
@@ -269,7 +283,7 @@
       <td class="cl-c-action"><a class="btn-sm btn-primary" href="remote.php?id=3" title="Connect to this computer's screen.">Connect</a></td>
     </tr>
     <tr class="cl-row is-online" data-cl-row data-id="12" data-online="1"
-        data-attn="0" data-remote="1"
+        data-attn="0" data-remote="1" data-platform="windows"
         data-client="4" data-client-name="Juniper Bakery"
         data-name="POS-FRONT" data-user="till" data-system="Windows 10 IoT Enterprise"
         data-needs="0" data-seen="1794258856" data-search="pos-front juniper-pos-1 juniper bakery windows 10 iot enterprise">
@@ -283,7 +297,7 @@
       <td class="cl-c-action"><a class="btn-sm btn-primary" href="remote.php?id=12" title="Connect to this computer's screen.">Connect</a></td>
     </tr>
     <tr class="cl-row" data-cl-row data-id="5" data-online="0"
-        data-attn="1" data-remote="0"
+        data-attn="1" data-remote="0" data-platform="windows"
         data-client="2" data-client-name="Tanner Engineering"
         data-name="TANNER-SRV-01" data-user="" data-system="Windows Server 2022 Standard"
         data-needs="1" data-seen="1794215700" data-search="tanner-srv-01 tanner-srv-01 tanner engineering head office windows server 2022 standard">
@@ -297,7 +311,7 @@
       <td class="cl-c-action"><a class="btn-sm btn-ghost" href="agent.php?id=5">View&nbsp;details</a></td>
     </tr>
     <tr class="cl-row is-online" data-cl-row data-id="6" data-online="1"
-        data-attn="1" data-remote="1"
+        data-attn="1" data-remote="1" data-platform="windows"
         data-client="2" data-client-name="Tanner Engineering"
         data-name="TANNER-WS-04" data-user="luis.r" data-system="Windows 11 Pro"
         data-needs="1" data-seen="1794258845" data-search="tanner-ws-04 tanner-ws-04 tanner engineering head office windows 11 pro">
@@ -311,7 +325,7 @@
       <td class="cl-c-action"><a class="btn-sm btn-primary" href="remote.php?id=6" title="Connect to this computer's screen.">Connect</a></td>
     </tr>
     <tr class="cl-row is-online" data-cl-row data-id="7" data-online="1"
-        data-attn="0" data-remote="1"
+        data-attn="0" data-remote="1" data-platform="windows"
         data-client="2" data-client-name="Tanner Engineering"
         data-name="TANNER-WS-07" data-user="sam.o" data-system="Windows 11 Pro"
         data-needs="0" data-seen="1794258872" data-search="tanner-ws-07 tanner-ws-07 tanner engineering field trailer windows 11 pro">
@@ -325,7 +339,7 @@
       <td class="cl-c-action"><a class="btn-sm btn-primary" href="remote.php?id=7" title="Connect to this computer's screen.">Connect</a></td>
     </tr>
     <tr class="cl-row" data-cl-row data-id="4" data-online="0"
-        data-attn="1" data-remote="0"
+        data-attn="1" data-remote="0" data-platform="windows"
         data-client="1" data-client-name="Harbor Dental"
         data-name="XRAY-STATION" data-user="lab" data-system="Windows 10 Pro"
         data-needs="10" data-seen="1794225800" data-search="xray-station hd-xray harbor dental main office windows 10 pro">
@@ -346,7 +360,7 @@
       <button type="button" class="btn-sm btn-ghost" id="cl-clear">Clear filter</button>
     </div>
   </div>
-  <p class="cl-foot">Status updates every 20 seconds.</p>
+  <p class="cl-foot"><span id="cl-fresh" hidden>Status updates every 20 seconds.</span><span id="cl-stale" class="cl-stale" role="status" hidden>Status may be out of date. Milepost keeps trying to reach the server.</span></p>
 </div>
 <script src="assets/js/computers.js" defer></script>
 </main>

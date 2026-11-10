@@ -66,7 +66,8 @@ foreach ($rows as $r) {
         $alertCountsReady ? ($alertCounts[$id] ?? null) : null, $r['_patch']);
     $view['can_remote'] = !empty(mp_remote_access_decision($r, $r['_remote_receipt'], $r['_online'])['launch_allowed']);
     // "No scan yet" is only meaningful where update scans exist: Windows computers.
-    $view['no_scan'] = $r['_patch'] === null && $patchActive && mp_agent_platform($r) === 'windows';
+    $view['platform'] = mp_agent_platform($r);
+    $view['no_scan'] = $r['_patch'] === null && $patchActive && $view['platform'] === 'windows';
     if ($view['online']) $online++;
     if ($view['attention']) $attention++;
     if (!empty($alertCounts[$id]['open'])) $withAlerts++;
@@ -87,7 +88,7 @@ function agent_row(array $r, array $v): void {
     $shown = array_slice($v['needs'], 0, 2);
     $more = array_slice($v['needs'], 2); ?>
     <tr class="cl-row<?= $on ? ' is-online' : '' ?>" data-cl-row data-id="<?= $v['id'] ?>" data-online="<?= $on ? '1' : '0' ?>"
-        data-attn="<?= $v['attention'] ? '1' : '0' ?>" data-remote="<?= $v['can_remote'] ? '1' : '0' ?>"
+        data-attn="<?= $v['attention'] ? '1' : '0' ?>" data-remote="<?= $v['can_remote'] ? '1' : '0' ?>" data-platform="<?= e($v['platform']) ?>"
         data-client="<?= $v['client_id'] ?>" data-client-name="<?= e($v['client'] !== '' ? $v['client'] : 'Not linked to a client yet') ?>"
         data-name="<?= e($v['name']) ?>" data-user="<?= e($v['user']) ?>" data-system="<?= e($v['system']) ?>"
         data-needs="<?= $v['needs_weight'] ?>" data-seen="<?= $v['seen_ts'] ?>" data-search="<?= e($v['search']) ?>">
@@ -128,11 +129,11 @@ layout_header('All computers', $user);
     <p class="cl-summary"><?= (int)$total ?> <?= $total === 1 ? 'computer' : 'computers' ?>.
       <span data-cl-total="online"><?= (int)$online ?></span> online,
       <span data-cl-total="offline"><?= (int)$offline ?></span> offline<?php if (!$alertCountsReady): ?>.
-      Alert counts could not load.<?php elseif ($withAlerts > 0): ?>,
+      Alert counts could not load. <a href="alerts.php">View alerts</a>.<?php elseif ($withAlerts > 0): ?>,
       <a href="alerts.php"><?= (int)$withAlerts ?> with open alerts</a>.<?php else: ?>,
-      none with open alerts.<?php endif; ?></p>
+      none with <a href="alerts.php">open alerts</a>.<?php endif; ?></p>
     <?php else: ?>
-    <p class="cl-summary">Every computer you manage, in one list.</p>
+    <p class="cl-summary">Every computer you manage, in one list. <a href="alerts.php">View alerts</a>.</p>
     <?php endif; ?>
   </div>
   <?php if ($total > 0): ?><a class="btn btn-primary" href="deploy.php">Add computer</a><?php endif; ?>
@@ -188,12 +189,26 @@ layout_header('All computers', $user);
         </select>
       </label>
       <button type="button" class="cl-toggle" id="cl-group" aria-pressed="false">Group by client</button>
+      <label class="cl-sortby">
+        <span>Sort by</span>
+        <select id="cl-sort">
+          <option value="name">Computer, A to Z</option>
+          <option value="name.desc">Computer, Z to A</option>
+          <option value="status">Online first</option>
+          <option value="needs">Needs attention first</option>
+          <option value="seen">Last seen, newest first</option>
+          <option value="seen.desc">Last seen, oldest first</option>
+          <option value="client">Client, A to Z</option>
+          <option value="user">Signed in, A to Z</option>
+          <option value="system">System, A to Z</option>
+        </select>
+      </label>
       <span class="cl-shown" id="cl-shown" role="status" aria-live="polite"></span>
     </div>
   </div>
 
   <div class="cl-list">
-    <table class="grid agents-grid" id="cl-table">
+    <table class="grid agents-grid" id="cl-table" data-status-poll="page">
       <thead><tr>
         <th scope="col" class="cl-c-status"><button type="button" class="cl-sort" data-cl-sort="status">Status</button></th>
         <th scope="col" class="cl-c-name" aria-sort="ascending"><button type="button" class="cl-sort" data-cl-sort="name">Computer</button></th>
@@ -214,7 +229,7 @@ layout_header('All computers', $user);
       <button type="button" class="btn-sm btn-ghost" id="cl-clear">Clear filter</button>
     </div>
   </div>
-  <p class="cl-foot">Status updates every 20 seconds.</p>
+  <p class="cl-foot"><span id="cl-fresh" hidden>Status updates every 20 seconds.</span><span id="cl-stale" class="cl-stale" role="status" hidden>Status may be out of date. Milepost keeps trying to reach the server.</span></p>
 <?php endif; ?>
 </div>
 <script src="assets/js/computers.js?v=<?= e(MP_ASSET_VER) ?>" defer></script>
