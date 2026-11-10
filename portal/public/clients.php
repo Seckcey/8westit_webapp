@@ -207,6 +207,8 @@ if ($isAdmin && $houseOwnerChoice && $createdClient !== null) {
     $houseOwnerStatusUrl = mp_managed_customer_web_owner_status_url(db(), tenant_require(), (int)$createdClient['id']);
 }
 $addQuery = 'add=1' . ($fromOnboarding ? '&onboarding=1' : '') . ($returnToDeploy ? '&return=deploy' : '');
+// The guided tour runs only for a person who started it: a saved position that is still active.
+$tourLive = !empty($onboardingPresentation['persisted']) && ($onboardingPresentation['status'] ?? '') === 'active';
 layout_header('Clients & computers', $user);
 ?>
 <link rel="stylesheet" href="assets/css/setup.css?v=<?= e(MP_ASSET_VER) ?>">
@@ -214,9 +216,9 @@ layout_header('Clients & computers', $user);
   <div class="clients-toolbar"><a class="btn-ghost" href="computers.php">All computers</a><?php if ($isAdmin): /* filled only while no add form or review is open: those carry the page's one primary */ ?><a class="<?= $showAdd || $customerOnboardingPlan !== null ? 'btn-ghost' : 'btn-primary' ?>" href="clients.php?<?= e($addQuery) ?>#add-client">+ Add client</a><?php endif; ?></div>
 </div>
 <p class="page-sub">Choose a client to see its computers, or add a business you support.</p>
-<?php if ($fromOnboarding): ?><p><a class="btn-sm btn-ghost" href="onboarding.php">Back to setup checklist</a></p><?php endif; ?>
+<?php if ($fromOnboarding): ?><p><a class="btn-sm btn-ghost" href="onboarding.php<?= $tourLive ? '?tour=1' : '' ?>">Back to Get set up</a></p><?php endif; ?>
 <?php if ($flash): ?><div class="alert<?= $flash[0] === 'ok' ? ' alert-ok' : '' ?>" role="status"><?= e($flash[1]) ?></div><?php endif; ?>
-<?php if ($createdClient !== null): ?><div class="card client-onboarding"><h3><?= e($createdClient['name']) ?> is saved</h3><p><?= $providerInvitations ? 'Portal setup continues automatically for an active MSP workspace. You can add its first computer while setup finishes.' : 'The next step creates a setup link for its first computer.' ?></p><a class="btn-primary" href="deploy.php?client_id=<?= (int)$createdClient['id'] ?>">Add first computer →</a><?php if ($providerInvitations): ?> <a class="btn-ghost" href="https://id.8westit.com/managed-clients.php">MSP owner: check client access &amp; invitations</a><?php endif; ?></div><?php endif; ?>
+<?php if ($createdClient !== null): ?><div class="card client-onboarding"><h3><?= e($createdClient['name']) ?> is saved</h3><p><?= $providerInvitations ? 'Portal setup continues automatically for an active MSP workspace. You can add its first computer while setup finishes.' : 'The next step creates a setup link for its first computer.' ?></p><a class="btn-primary" href="deploy.php?client_id=<?= (int)$createdClient['id'] ?><?= $fromOnboarding ? '&amp;onboarding=1' : '' ?>"<?= $onboardingEligible ? ' data-mp-tour="clients-navigate"' : '' ?>>Add first computer →</a><?php if ($providerInvitations): ?> <a class="btn-ghost" href="https://id.8westit.com/managed-clients.php">MSP owner: check client access &amp; invitations</a><?php endif; ?></div><?php endif; ?>
 <?php if ($houseOwnerStatusUrl !== null): ?><p><a class="btn-ghost" href="<?= e($houseOwnerStatusUrl) ?>">Manage Users for This Client</a><span class="muted small">8 West ID checks your current access to this client. Saving owner intent does not confirm delivery or acceptance.</span></p><?php endif; ?>
 
 <?php if ($customerOnboardingPlan !== null && !$editReview): ?>
@@ -295,9 +297,14 @@ layout_header('Clients & computers', $user);
 </section>
 
 <?php if ($onboardingEligible): ?>
-<p data-mp-tour="clients-navigate"><a class="btn-sm btn-primary" href="deploy.php?onboarding=1">Continue to Add Computers</a></p>
+<?php if ($createdClient === null && $onboardingState['client_created']):
+    /* Back on this page with a client and no "is saved" card: the next step is still one click away and
+       still knows the client, so Add a computer does not ask "Who is this computer for?" again. */
+    $nextClients = array_values(array_filter($clients, static fn(array $c): bool => !mp_house_reclaim_client_row_reserved($c))); ?>
+<p data-mp-tour="clients-navigate"><a class="btn-sm btn-ghost" href="deploy.php?onboarding=1<?= count($nextClients) === 1 ? '&amp;client_id=' . (int)$nextClients[0]['id'] : '' ?>">Add first computer</a></p>
+<?php endif; ?>
 <div id="mp-westy-onboarding"
-     data-page="clients" data-autostart="<?= $onboardingPresentation['status'] === 'active' ? '1' : '0' ?>"
+     data-page="clients" data-autostart="<?= $tourLive ? '1' : '0' ?>"
      data-status="<?= e($onboardingPresentation['status']) ?>" data-scene="<?= e($onboardingPresentation['last_scene']) ?>"
      data-state-url="onboarding_state.php" data-csrf="<?= e($csrf) ?>"
      data-client-created="<?= $onboardingState['client_created'] ? '1' : '0' ?>"

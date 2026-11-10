@@ -110,13 +110,18 @@ test('My preferences has one filled button', () => {
 });
 
 test('setup steps are a route, and only the step you are on is filled', () => {
+  // Get set up draws the shared route (the same view as Home's first run)
   const page = read('portal/public/onboarding.php');
-  assert.match(page, /<ol class="mp-route" aria-label="Setup steps">/);
-  assert.match(page, /\$isNow = !\$done && !\$optional && !\$nowShown;/);
-  assert.match(page, /class="btn-sm <\?= \$isNow \? 'btn-primary' : 'btn-ghost' \?>"/);
-  assert.doesNotMatch(page, /&#9675;|&#8226;/, 'no raw glyph beside the step number');
-  // the tour still finds the steps it could find before
-  assert.match(page, /<\?= !\$done && !\$optional \? 'data-mp-tour="onboarding-navigate"' : '' \?>/);
+  const view = read('portal/resources/views/home_first_steps.php');
+  assert.match(page, /'label' => 'Setup steps'/);
+  assert.match(page, /require __DIR__ \. '\/\.\.\/resources\/views\/home_first_steps\.php';/);
+  assert.match(view, /<ol class="mp-route" aria-label="<\?= e\(\$route\['label'\]\) \?>" data-home-first-steps>/);
+  assert.match(view, /class="<\?= \$secondNow \? 'btn-primary' : 'btn-ghost' \?> btn-sm"/);
+  assert.strictEqual((view.match(/btn-primary/g) || []).length, 2, 'step 1 or step 2 is filled, never the optional step');
+  assert.doesNotMatch(view, /&#9675;|&#8226;/, 'no raw glyph beside the step number');
+  // the tour still finds the step it could find before
+  assert.match(view, /\$tourTarget = !empty\(\$route\['tour'\]\) \? ' data-mp-tour="onboarding-navigate"' : '';/);
+  assert.match(rule(APP_CSS, '.mp-route .is-now .mp-route-mark'), /color:var\(--on-accent\)/);
   for (const part of ['.mp-route', '.mp-route-mark', '.mp-route .is-done .mp-route-mark', '.mp-route .is-now .mp-route-mark']) rule(APP_CSS, part);
 });
 
@@ -191,14 +196,18 @@ test('app.js names each stacked cell after its column', () => {
 
 test('a table that is cut off says it scrolls sideways', () => {
   const { before, inside } = phoneTableBlock();
-  assert.match(before, /\.mp-scroll-hint\{display:none\}/, 'the hint is never drawn on a wide screen');
-  assert.match(inside, /\.mp-scroll-hint\{display:block/);
+  // at every width: on a desktop screen a scrollbar alone does not say that more columns exist
+  assert.ok(before.includes('.mp-scroll-hint{margin:0 2px 6px;text-align:right;font:600 12.5px/1.4 var(--font-ui);color:var(--ink-3)}'), 'the rule is outside the phone breakpoint, and its colour is a token');
+  assert.ok(!inside.includes('.mp-scroll-hint'), 'nothing about the hint is phone-only');
+  assert.ok(!APP_CSS.includes('.mp-scroll-hint{display:none}'));
   assert.ok(APPJS.includes("hint.textContent = 'Scroll sideways to see more \\u2192';"));
-  assert.ok(APPJS.includes('var cut = mpPhone.matches && box.scrollWidth - box.clientWidth > 4;'), 'only on a phone, and only where content really is cut off');
-  assert.ok(APPJS.includes("var mpPhone = window.matchMedia('(max-width: 780px)');"));
-  assert.ok(APPJS.includes('if (!cut && hint) hint.parentNode.removeChild(hint);'), 'on a wider screen the line is not in the page at all');
+  assert.ok(!APPJS.includes('var cut = mpPhone.matches &&'));
+  assert.ok(APPJS.includes('if (!cut && hint) hint.parentNode.removeChild(hint);'), 'where nothing is cut the line is not in the page at all');
   assert.ok(APPJS.includes("mpPhone.addEventListener('change', mpScrollLater)"));
-  assert.ok(APPJS.includes("mpMain.querySelectorAll('table:not([data-phone=\"stack\"])')"), 'every other table is looked at');
+  assert.ok(APPJS.includes("Array.prototype.forEach.call(mpMain.querySelectorAll('table'), function (table) {"), 'every table is looked at');
+  // a table that stacks on a phone is skipped only while it is stacked: on a desktop screen it can be cut too
+  assert.ok(APPJS.includes("var stacked = mpPhone.matches && mpScrollStacks[typeof at === 'number' ? at : mpScrollBoxes.indexOf(box)];"));
+  assert.ok(APPJS.includes('var cut = !stacked && box.scrollWidth - box.clientWidth > 4;'));
 });
 
 test('the tables people act on from a phone are stacked', () => {
@@ -386,8 +395,7 @@ test('the scroll hint sits above the table, and nothing fades the table\'s edge'
   assert.ok(APPJS.includes("box.insertAdjacentElement('beforebegin', hint);"), 'above: a long table\'s foot can be far below its first row');
   assert.ok(!APPJS.includes("box.insertAdjacentElement('afterend', hint);"));
   assert.ok(APPJS.includes('var hint = box.previousElementSibling;'));
-  const { inside } = phoneTableBlock();
-  assert.ok(inside.includes('.mp-scroll-hint{display:block;margin:0 2px 6px;'), 'the gap is under the hint');
+  assert.ok(APP_CSS.includes('.mp-scroll-hint{margin:0 2px 6px;'), 'the gap is under the hint');
   // the fade washed out text that was whole; the hint alone says the table scrolls
   assert.ok(!APP_CSS.includes('mask-image'), 'no fade over a table');
   assert.ok(!APPJS.includes('--mp-fade'));
@@ -440,17 +448,20 @@ test('page head: controls level with the title, the line under it at full width,
   assert.ok(!SHELL_CSS.includes('main.container > .page-head'), 'the head is not widened past the page content');
 });
 
-test('on a phone the Westy helper steps aside while it would rest on a control, and stays 32px or more', () => {
+test('on a phone the Westy helper steps aside while it would rest on a control, and its picture stays 32px or more', () => {
   assert.ok(APPJS.includes("var westyControl = 'a[href],button,input,select,textarea,summary,label,[role=\"button\"]';"));
-  assert.ok(APPJS.includes('var WESTY_SMALL = 32;'), 'the smallest it gets');
-  assert.ok(APPJS.includes("westyRoot.style.setProperty('--mp-westy-scale', String(Math.round(WESTY_SMALL / box.width * 1000) / 1000));"));
+  assert.ok(APPJS.includes('var WESTY_SMALL = 40;'), 'the smallest it gets: the picture fills 81% of its square, so 40px draws it 32px tall');
+  // the picture really is that much of its square (256px canvas, the figure 246 by 207)
+  assert.ok(40 * 207 / 256 >= 32 && 32 * 207 / 256 < 32);
+  assert.ok(APPJS.includes("westyRoot.style.setProperty('--mp-westy-scale', String(Math.round(WESTY_SMALL / (bubble.offsetWidth || box.width) * 1000) / 1000));"),
+    'the size comes from the mark itself, so it is the same whatever else its holder contains');
   assert.ok(APPJS.includes('var found = westyHits(left, top, WESTY_SMALL);'), 'it looks for a resting place with no control under it');
   assert.ok(APPJS.includes("westyRoot.classList.toggle('mp-aside', covers);"));
   assert.ok(APPJS.includes("var open = !bubble || bubble.getAttribute('aria-expanded') === 'true';"), 'never while its panel is open');
   assert.ok(APPJS.includes('var covers = westyPhone.matches && !open && box.width > 0 && westyHits(box.left, box.top, box.width) > 0;'), 'phones only');
   assert.ok(APPJS.includes("window.addEventListener('scroll', westyLater, { passive: true });"));
   const { inside } = phoneTableBlock();
-  assert.ok(inside.includes('#westy-root.mp-aside #westy-bubble{transform:translate(var(--mp-westy-dx,0px),var(--mp-westy-dy,0px)) scale(var(--mp-westy-scale,.571));'), 'the rule lives inside the phone breakpoint');
+  assert.ok(inside.includes('#westy-root.mp-aside #westy-bubble{transform:translate(var(--mp-westy-dx,0px),var(--mp-westy-dy,0px)) scale(var(--mp-westy-scale,.714));'), 'the rule lives inside the phone breakpoint');
   assert.ok(!APP_CSS.includes('scale(.26)'), 'the 15px mark is gone');
 });
 

@@ -3,6 +3,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/../lib/render.php';
 require_once __DIR__ . '/../lib/tenancy.php';
 require_once __DIR__ . '/../lib/onboarding.php';
+require_once __DIR__ . '/../lib/home.php';
 enforce_https();
 $user = require_login();
 $tenantId = tenant_require();
@@ -17,84 +18,73 @@ $tenantStmt = db()->prepare('SELECT name FROM tenants WHERE id = ? AND status = 
 $tenantStmt->execute([$tenantId]);
 $tenantName = trim((string)($tenantStmt->fetchColumn() ?: 'your business'));
 
-$steps = [
-    [
-        'done' => $state['client_created'],
-        'title' => 'Add the first client',
-        'text' => 'Create the first business whose computers you will manage.',
-        'href' => 'clients.php?onboarding=1',
-        'action' => 'Add a client',
-    ],
-    [
-        'done' => $state['deployment_created'],
-        'title' => 'Create a deployment link',
-        'text' => 'Choose that client and create the secure installer link.',
-        'href' => 'deploy.php?onboarding=1',
-        'action' => 'Create deployment',
-    ],
-    [
-        'done' => $state['agent_seen'],
-        'title' => 'Connect the first computer',
-        'text' => 'Run the installer. This step completes after the computer checks in once.',
-        'href' => 'onboarding.php',
-        'action' => 'Check again',
-    ],
-    [
-        'done' => false,
-        'optional' => true,
-        'title' => 'Invite your team',
-        'text' => 'Optional: manage technicians and licensed seats in 8 West ID.',
-        'href' => mp_onboarding_team_url(),
-        'action' => 'Manage team',
-    ],
+// What is done comes only from $state. These two reads add a name and two addresses, so the route can
+// say which client step 1 made and step 2 can open Add a computer for it, or continue the setup link
+// that is already waiting, without asking "Who is this computer for?" again. Only row numbers enter an
+// address; a setup link's secret is never read here.
+$route = [
+    'client_href' => 'clients.php?onboarding=1', 'computer_href' => 'deploy.php?onboarding=1',
+    'client_name' => '', 'link_ready' => false, 'computer_done' => $state['agent_seen'],
+    'tour' => true, 'label' => 'Setup steps',
 ];
+try {
+    $usable = array_values(array_filter(
+        mp_home_clients_read(db(), $tenantId),
+        static fn(array $client): bool => !mp_house_reclaim_client_row_reserved($client)
+    ));
+    if (count($usable) === 1) {
+        $route['client_name'] = (string)$usable[0]['name'];
+        $route['computer_href'] = 'deploy.php?onboarding=1&client_id=' . (int)$usable[0]['id'];
+    } elseif (count($usable) > 1) {
+        $route['client_name'] = count($usable) . ' clients';
+    }
+    if (!$state['agent_seen']) {
+        $usableIds = array_map(static fn(array $client): int => (int)$client['id'], $usable);
+        foreach (mp_home_setups_read(db(), $tenantId, gmdate('Y-m-d H:i:s')) as $setup) {   // newest first
+            if (!in_array((int)$setup['client_id'], $usableIds, true)) continue;
+            $route['computer_href'] = 'deploy.php?onboarding=1&resume=' . (int)$setup['id'];
+            $route['link_ready'] = true;
+            break;
+        }
+    }
+} catch (TenantScopeMissing|TenantNotScoped $e) {
+    throw $e;
+} catch (Throwable $e) {
+    // The route still works without the name: step 2 asks which client, as it always could.
+}
 
-layout_header('Get started', $user);
+layout_header('Get set up', $user);
 ?>
-<div class="page-head"><h2><?php if ($state['complete']): ?><?= e($tenantName) ?> is ready in Milepost<?php else: ?>Set up <?= e($tenantName) ?> in Milepost<?php endif; ?></h2></div>
+<div class="page-head"><h2>Get set up</h2></div>
 <p class="page-sub"><?= $state['complete']
-    ? 'Your first computer has checked in. You can return here whenever you want.'
-    : 'Follow these steps to start managing your first computer.' ?></p>
+    ? e($tenantName) . ' is looking after its first computer. You can come back here whenever you want.'
+    : 'Three steps and ' . e($tenantName) . ' is looking after its first computer.' ?></p>
 
 <section class="card" data-mp-tour="onboarding-overview">
-  <?php /* A route of mile markers: done steps are green with a check, the step you are on is blue with
-           its number, later steps are outlined. Only the step you are on has the filled button. */ ?>
-  <ol class="mp-route" aria-label="Setup steps">
-  <?php $nowShown = false; foreach ($steps as $number => $step):
-      $done = !empty($step['done']); $optional = !empty($step['optional']);
-      $isNow = !$done && !$optional && !$nowShown;
-      if ($isNow) $nowShown = true; ?>
-    <li class="<?= $done ? 'is-done' : ($isNow ? 'is-now' : '') ?>">
-      <span class="mp-route-mark" aria-hidden="true"><?= $done ? '&#10003;' : $number + 1 ?></span>
-      <div class="mp-route-copy">
-        <b><?php if ($done): ?><span class="mp-visually-hidden">Done: </span><?php endif; ?><?= e($step['title']) ?><?= $optional ? ' <span class="tag">Optional</span>' : '' ?></b>
-        <p><?= e($step['text']) ?></p>
-      </div>
-      <a class="btn-sm <?= $isNow ? 'btn-primary' : 'btn-ghost' ?>" href="<?= e($step['href']) ?>" <?= !$done && !$optional ? 'data-mp-tour="onboarding-navigate"' : '' ?>>
-        <?= $done ? 'Review' : e($step['action']) ?>
-      </a>
-    </li>
-  <?php endforeach; ?>
-  </ol>
+  <?php /* The same route as Home's first run: one component, the same words. Done steps are green with
+           a check, the step you are on is blue with its number and has the one filled button. */
+        $canAddClient = true; $clientsKnown = true; $hasClient = $state['client_created'];
+        $inviteUrl = mp_onboarding_team_url();
+        require __DIR__ . '/../resources/views/home_first_steps.php'; ?>
 </section>
 
-<?php if (!$state['agent_seen']): ?>
-<section class="card mp-onboarding-wait" data-mp-tour="onboarding-wait">
-  <div class="mp-panel-title">Waiting for your first computer</div>
-  <p class="muted">Run the installer on the computer. Milepost will recognize it here after it connects.</p>
-  <button class="btn-sm btn-ghost" type="button" data-mp-tour="onboarding-poll" onclick="window.location.reload()">Check again</button>
-</section>
-<p class="muted small">Westy checks for the first connection automatically while this page is open.</p>
-<?php else: ?>
+<?php if ($state['agent_seen']): ?>
 <section class="card mp-onboarding-success" data-mp-tour="onboarding-success">
   <div class="mp-panel-title">Your first computer is connected</div>
   <p class="muted">Milepost received its first check-in. You can now see it in your computer list.</p>
   <p><a class="btn-primary" data-mp-tour="onboarding-dashboard" href="computers.php">Show me my computer</a></p>
 </section>
+<?php elseif ($state['deployment_created']): ?>
+<section class="card mp-onboarding-wait" data-mp-tour="onboarding-wait">
+  <div class="mp-panel-title">Waiting for the first computer</div>
+  <p class="muted">Run the installer on the computer. This page looks again every 10 seconds while it is open, and shows the computer as soon as it checks in.</p>
+  <a class="btn-sm btn-ghost" data-mp-tour="onboarding-poll" href="onboarding.php">Check now</a>
+</section>
 <?php endif; ?>
-<p><button type="button" class="btn-sm btn-ghost" data-mp-tour-replay>Show the Westy tutorial</button></p>
+<p class="mp-route-tour">Want a guided tour? <button type="button" class="btn-sm btn-ghost" data-mp-tour-replay>Show me around</button></p>
+<?php /* The tour starts only when the person asks for it: this button, or a link that carries tour=1. */ ?>
 <div id="mp-westy-onboarding"
-     data-page="onboarding" data-autostart="<?= $presentation['status'] === 'active' || (string)($_GET['tour'] ?? '') === '1' ? '1' : '0' ?>"
+     data-page="onboarding" data-autostart="<?= (string)($_GET['tour'] ?? '') === '1' ? '1' : '0' ?>"
      data-status="<?= e($presentation['status']) ?>" data-scene="<?= e($presentation['last_scene']) ?>"
      data-state-url="onboarding_state.php" data-csrf="<?= e(csrf_token()) ?>"
      data-client-created="<?= $state['client_created'] ? '1' : '0' ?>"

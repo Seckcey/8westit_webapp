@@ -1,7 +1,7 @@
 /* Milepost first-run onboarding tour.
  *
  * This file only explains and spotlights existing controls. It never clicks a
- * control, submits a product form, creates a client, creates a deployment, or
+ * control, submits a product form, creates a client, creates a setup link, or
  * enrolls a computer. Its only POST is the bounded tour-state update described
  * by #mp-westy-onboarding's data-state-url contract.
  */
@@ -27,34 +27,34 @@
   var SCENES = {
     'onboarding.welcome': {
       title: 'Welcome to Milepost',
-      description: 'I\'m Westy. I\'ll stay with you while you connect the first computer your team will manage. You stay in control of every click.',
+      description: 'I\'m Westy. I\'ll stay with you while you connect the first computer your team will look after. You stay in control of every click.',
       pose: 'westy-wave.png'
     },
     'onboarding.overview': {
       target: '[data-mp-tour="onboarding-overview"]',
-      title: 'Three small steps',
-      description: 'First add a client, then create a secure deployment, and finally run the installer on that client\'s computer. Milepost marks each real result as it happens.',
+      title: 'Three steps',
+      description: 'Add a client, connect its first computer, then invite your team if you want to. Milepost marks each step when it has really happened.',
       pose: 'westy-heal.png',
       side: 'bottom'
     },
     'onboarding.navigate': {
       target: '[data-mp-tour="onboarding-navigate"]',
       title: 'Start with the client',
-      description: 'Use this button when you are ready. Nothing is created until you choose the button and submit the client form yourself.',
+      description: 'Use this button when you are ready. Nothing is created until you fill in the form and add the client yourself.',
       pose: 'westy-point.png',
       side: 'top'
     },
     'onboarding.continue': {
       target: '[data-mp-tour="onboarding-navigate"]',
-      title: 'Continue with the deployment',
-      description: 'Your client is saved. Use this button when you are ready to create its secure computer deployment.',
+      title: 'Connect its first computer',
+      description: 'Your client is saved. Use this button when you are ready to make a setup link for its first computer.',
       pose: 'westy-point.png',
       side: 'top'
     },
     'clients.name': {
       target: '[data-mp-tour="clients-name"]',
       title: 'Name the client',
-      description: 'Enter the business whose computers you will manage. This keeps its endpoints and work organized inside your Milepost property.',
+      description: 'Enter the business whose computers you will look after. Its computers and work stay together under this client.',
       pose: 'westy-point.png',
       side: 'bottom'
     },
@@ -68,14 +68,14 @@
     'clients.success': {
       target: '[data-mp-tour="clients-success"]',
       title: 'Your first client is ready',
-      description: 'Milepost found the saved client record. The next step is to make a secure installer for one of that client\'s computers.',
+      description: 'The client is saved. The next step is a setup link for one of its computers.',
       pose: 'westy-wave.png',
       side: 'bottom'
     },
     'clients.navigate': {
       target: '[data-mp-tour="clients-navigate"]',
-      title: 'Continue to Add Computers',
-      description: 'Choose this link when you are ready to build the deployment. You can return to the client list at any time.',
+      title: 'Add its first computer',
+      description: 'Choose this when you are ready to connect a computer. You can come back to the client list at any time.',
       pose: 'westy-point.png',
       side: 'top'
     },
@@ -116,8 +116,8 @@
     },
     'deploy.ready': {
       target: '[data-mp-tour="deploy-ready"]',
-      title: 'The deployment is ready',
-      description: 'This is the newly prepared installer area. Keep it private: it is meant for computers that belong to this client.',
+      title: 'The setup link is ready',
+      description: 'This is where the installer is. Keep the setup link private: it is meant for computers that belong to this client.',
       pose: 'westy-wave.png',
       side: 'bottom'
     },
@@ -138,35 +138,35 @@
     'deploy.navigate': {
       target: '[data-mp-tour="deploy-navigate"]',
       title: 'Return to the setup page',
-      description: 'After starting the installer, return here to watch for the computer\'s first check-in. It can take a minute or two.',
+      description: 'After starting the installer, go back to Get set up to watch for the computer\'s first check-in. It can take a minute or two.',
       pose: 'westy-heal.png',
       side: 'top'
     },
     'onboarding.wait': {
       target: '[data-mp-tour="onboarding-wait"]',
       title: 'Waiting for the first computer',
-      description: 'The deployment exists. Milepost is now waiting for a computer using that installer to check in for the first time.',
+      description: 'The setup link is ready. Milepost is now waiting for a computer that used it to check in for the first time.',
       pose: 'westy-heal.png',
       side: 'bottom'
     },
     'onboarding.poll': {
       target: '[data-mp-tour="onboarding-poll"]',
       title: 'Milepost checks automatically',
-      description: 'You can leave this page open while the installer runs. Milepost checks again without creating another deployment or sending any command.',
+      description: 'You can leave this page open while the installer runs. Milepost looks again by itself; it makes no new setup link and sends nothing to the computer.',
       pose: 'westy-point.png',
       side: 'top'
     },
     'deploy.existing': {
       target: '[data-mp-tour="deploy-existing"]',
-      title: 'Your deployment is still here',
+      title: 'Your setup link is still here',
       description: 'Choose Continue setup beside an active link. You can return to the installer instructions without making another link.',
       pose: 'westy-heal.png',
       side: 'top'
     },
     'onboarding.success': {
       target: '[data-mp-tour="onboarding-success"]',
-      title: 'Your first endpoint is connected',
-      description: 'Milepost received a real check-in from the computer. Your first client, deployment, and endpoint are now connected.',
+      title: 'Your first computer is connected',
+      description: 'Milepost received a real check-in from the computer. Your first client and its first computer are set up.',
       pose: 'westy-approve.png',
       side: 'bottom'
     },

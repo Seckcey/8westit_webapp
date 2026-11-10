@@ -87,6 +87,29 @@ put($pdo, 'users', ['id' => 3, 'tenant_id' => 2, 'username' => 'morgan.ellis@tid
 put($pdo, 'tenant_provision_requests', ['correlation_id' => uuid(2002), 'request_hash' => hash('sha256', 'tidewater-signup'), 'tenant_id' => 2, 'slug' => 'tidewater-tech', 'name' => 'Tidewater Tech Partners', 'created_at' => at(86400 * 2)]);
 put($pdo, 'clients', ['id' => 50, 'tenant_id' => 2, 'name' => 'Seabright Bakery', 'notes' => '', 'created_at' => at(86400), 'suite_customer_id' => uuid(50), 'suite_customer_version' => 1]);
 put($pdo, 'onboarding_tutorial_state', ['tenant_id' => 2, 'user_id' => 3, 'tutorial_key' => 'first_endpoint', 'tutorial_version' => 1, 'status' => 'paused', 'last_scene' => 'create_deployment', 'created_at' => at(86400 * 2), 'updated_at' => at(86400)]);
+
+// Three more new MSPs, each stopped at one point of the first-run path, so Get set up, Add client and
+// Add a computer can be photographed at every step: nothing set up, a setup link waiting for its first
+// computer, and the first computer reporting. (Tidewater above is the point in between: a client and no
+// link.) Everyone and everything here is made up, and none of it belongs to the house workspace.
+// A setup link's key is a secret in a real workspace; these are plain made-up words on purpose.
+foreach ([
+    // tenant, slug, name, user, person, sign-in subject, client [id, name], computer
+    [3, 'northgate-it', 'Northgate IT Services', 5, 'Riley Tanaka', 't3u5', null, false],
+    [4, 'copperline-it', 'Copperline Managed IT', 6, 'Dana Whitfield', 't4u6', [60, 'Juniper Family Dental'], false],
+    [5, 'saltmarsh-it', 'Saltmarsh IT Group', 7, 'Priya Raman', 't5u7', [70, 'Alder Street Books'], true],
+] as [$tid, $slug, $mspName, $uid, $person, $subject, $firstClient, $reported]) {
+    $mail = strtolower(str_replace(' ', '.', $person)) . '@' . $slug . '.example.test';
+    put($pdo, 'tenants', ['id' => $tid, 'slug' => $slug, 'name' => $mspName, 'status' => 'active', 'created_at' => at(86400), 'updated_at' => at(86400)]);
+    put($pdo, 'users', ['id' => $uid, 'tenant_id' => $tid, 'username' => $mail, 'email' => $mail, 'password_hash' => $hash, 'full_name' => $person, 'role' => 'admin', 'is_active' => 1, 'created_at' => at(86400), 'suite_subject' => $subject]);
+    put($pdo, 'tenant_provision_requests', ['correlation_id' => uuid(2000 + $tid), 'request_hash' => hash('sha256', $slug . '-signup'), 'tenant_id' => $tid, 'slug' => $slug, 'name' => $mspName, 'created_at' => at(86400)]);
+    if ($firstClient === null) continue;
+    [$cid, $clientName] = $firstClient;
+    put($pdo, 'clients', ['id' => $cid, 'tenant_id' => $tid, 'name' => $clientName, 'notes' => '', 'created_at' => at(7200), 'suite_customer_id' => uuid($cid), 'suite_customer_version' => 1]);
+    put($pdo, 'enrollment_keys', ['id' => $cid, 'client_id' => $cid, 'label' => 'Deployment', 'site' => '', 'name_prefix' => '', 'tags' => '', 'bundle_rustdesk' => 1, 'expires_at' => null, 'use_count' => $reported ? 1 : 0, 'key_value' => 'made-up-gallery-setup-key-' . $cid . '-not-a-real-secret', 'is_active' => 1, 'created_at' => at(3600)]);
+    if (!$reported) continue;
+    put($pdo, 'agents', ['id' => 1200 + $tid, 'tenant_id' => $tid, 'client_id' => $cid, 'site' => '', 'agent_uid' => uuid(9000 + $tid), 'auth_token_hash' => token(), 'hostname' => 'ASB-FRONTDESK', 'display_name' => 'Front desk', 'os_name' => 'Microsoft Windows 11 Pro', 'os_version' => '10.0.26100', 'agent_version' => '1.25.2', 'enrolled_at' => at(600), 'last_seen_at' => at(40), 'heartbeat_secs' => 60, 'is_archived' => 0]);
+}
 put($pdo, 'users', ['id' => 4, 'tenant_id' => 1, 'username' => 'sam.okafor@example.test', 'email' => 'sam.okafor@example.test', 'password_hash' => $hash, 'full_name' => 'Sam Okafor', 'role' => 'tech', 'is_active' => 0, 'created_at' => at(86400 * 300), 'last_login_at' => at(86400 * 120)]);
 
 // ───────────────────────── clients and sites ─────────────────────────

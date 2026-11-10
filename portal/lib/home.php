@@ -177,3 +177,31 @@ function mp_home_first_step_clients(array $home): array
     ) !== [];
     return ['known' => $known, 'has_client' => $ready];
 }
+
+/**
+ * Names and addresses for the first-run route (resources/views/home_first_steps.php), from
+ * mp_home_snapshot(). It decides nothing about what is done: it only saves the person a question.
+ * One client that can take a computer: step 1 shows its name and step 2 opens Add a computer for it.
+ * A setup link that is still waiting: step 2 continues that link. $guided is true for an administrator
+ * of a new MSP that has not finished Get set up, so both buttons stay on that path.
+ *
+ * @return array{client_href: string, computer_href: string, client_name: string, link_ready: bool}
+ */
+function mp_home_first_steps_route(array $home, bool $guided = false): array
+{
+    $usable = array_values(array_filter(
+        is_array($home['clients'] ?? null) ? $home['clients'] : [],
+        static fn(array $client): bool => !empty($client['setup_allowed'])
+    ));
+    $query = $guided ? ['onboarding' => '1'] : [];
+    $link = 0;
+    foreach ($usable as $client) $link = max($link, (int)($client['enrollment_id'] ?? 0));
+    if ($link > 0) $query['resume'] = $link;
+    elseif (count($usable) === 1) $query['client_id'] = (int)$usable[0]['id'];
+    return [
+        'client_href' => $guided ? 'clients.php?onboarding=1' : 'clients.php?add=1',
+        'computer_href' => 'deploy.php' . ($query ? '?' . http_build_query($query) : ''),
+        'client_name' => count($usable) === 1 ? (string)$usable[0]['name'] : '',
+        'link_ready' => $link > 0,
+    ];
+}

@@ -104,8 +104,8 @@ layout_header('Home', $user);
       && in_array($onboardingPresentation['status'], ['paused', 'skipped'], true)): ?>
   <div class="mp-next" data-mp-onboarding-reminder>
     <div class="mp-next-body"><span class="mp-next-label">Finish setting up Milepost</span>
-      <span class="mp-next-text">Your guided introduction is ready when you are.</span></div>
-    <a class="btn-sm btn-primary" href="onboarding.php?tour=1">Continue setup</a>
+      <span class="mp-next-text"><?= $onboarding['client_created'] ? 'Next: connect its first computer.' : 'Next: add a client.' ?></span></div>
+    <a class="btn-sm <?= $showFirstComputer && $home['top_items'] === [] && $home['network_alerts'] === 0 ? 'btn-ghost' : 'btn-primary' ?>" href="onboarding.php">Continue setup</a>
   </div>
   <?php endif; ?>
 
@@ -142,6 +142,7 @@ layout_header('Home', $user);
         <h3>Let’s connect your first computer.</h3>
         <?php ['known' => $clientsKnown, 'has_client' => $hasClient] = mp_home_first_step_clients($home);
               $inviteUrl = suite_issuer_base_url() . '/users.php';
+              $route = mp_home_first_steps_route($home, ($user['role'] ?? '') === 'admin' && $onboarding['eligible'] && !$onboarding['complete']);
               require __DIR__ . '/../resources/views/home_first_steps.php'; ?>
       </div>
       <?php else: ?>
