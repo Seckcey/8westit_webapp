@@ -297,6 +297,7 @@ if ($isAdmin && $deployOn && $lanOn && $tree) {
 $csrf = csrf_token();
 layout_header('Network', $user);
 ?>
+<link rel="stylesheet" href="assets/css/fleet-screens.css?v=20261110-2">
 <div class="page-head"><h2>Network</h2></div>
 <?php if ($flash): ?><div class="alert<?= $flash[0] === 'ok' ? ' alert-ok' : '' ?>"><?= e($flash[1]) ?></div><?php endif; ?>
 
@@ -419,7 +420,7 @@ layout_header('Network', $user);
         <button class="btn-sm btn-primary" name="target_all" value="1">Deploy to all (<?= count($deployables) ?>)</button>
       </form>
       <?php endif; ?>
-      <table class="grid">
+      <table class="grid fleet-stack fs-network">
         <thead><tr><th><span title="Responding or not">Status</span></th><th>IP address</th><th>MAC address</th><th>Name</th><th>Type</th><th>Open ports</th><th>Last seen</th><th></th></tr></thead>
         <tbody>
         <?php foreach ($nodes as $n): ?>

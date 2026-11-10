@@ -317,7 +317,8 @@ $actionClass = static fn (string $state): string => match ($state) {
 
 layout_header('Computer security', $user, false);
 ?>
-<link rel="stylesheet" href="assets/css/security.css?v=<?= e(MP_ASSET_VER) ?>">
+<link rel="stylesheet" href="assets/css/security.css?v=<?= e(MP_ASSET_VER) ?>-sec2">
+<link rel="stylesheet" href="assets/css/fleet-screens.css?v=20261110-2">
 <div class="security-page">
 <div class="page-head">
   <h2>Computer security</h2>
@@ -416,7 +417,7 @@ layout_header('Computer security', $user, false);
       <p class="muted small">No computers match this view. That does not mean every computer is protected.</p>
     <?php else: ?>
       <div class="security-table-wrap" tabindex="0" role="region" aria-label="Computer security reports">
-      <table class="grid mini" style="margin-top:14px">
+      <table class="grid mini fleet-stack fs-sec" style="margin-top:14px">
         <thead><tr><th>Computer</th><th>Operating system</th><th>Protection</th><th>Managed by Milepost</th><th>Last report</th></tr></thead>
         <tbody><?php foreach ($filteredEndpoints as $endpoint): ?>
           <?php $detailQuery = http_build_query(['endpoint' => $endpoint['endpoint_ref'], 'q' => $query, 'filter' => $filter], '', '&', PHP_QUERY_RFC3986); ?>

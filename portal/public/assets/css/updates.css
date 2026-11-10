@@ -121,3 +121,47 @@
   .upd-table td.upd-cell-meter[data-label]::before{content:attr(data-label);display:block;margin-bottom:4px;font-size:12.5px;font-weight:600;color:var(--ink-3)}
   .upd-act .btn-sm{width:100%}
 }
+
+/* Phone: the plan, schedule and rule tables become labelled rows too. They are built by the page script,
+   so the labels are set here by column; they mirror the headings in patches.php (a test keeps them in step). */
+@media(max-width:780px){
+  .grid.upd-stack{display:block;border:0;border-radius:0;background:transparent;box-shadow:none;overflow:visible}
+  .grid.upd-stack thead{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0,0,0,0);border:0}
+  .grid.upd-stack tbody{display:block}
+  .grid.upd-stack tbody tr{display:block;padding:10px 0;border-bottom:1px solid var(--line)}
+  .grid.upd-stack tbody tr:last-child{border-bottom:0}
+  .grid.upd-stack tbody tr:hover{background:transparent}
+  /* label at the left, value at the right; a cell may hold several elements, so no grid or flex here */
+  .grid.upd-stack tbody td{display:block;position:relative;min-height:30px;padding:4px 0 4px 42%;border:0;font-size:14px;
+    white-space:normal;overflow-wrap:break-word;text-align:left}
+  .grid.upd-stack tbody td::before{content:var(--fs-label);position:absolute;left:0;top:5px;width:39%;font-size:12.5px;font-weight:600;line-height:1.6;color:var(--ink-3)}
+  .grid.upd-stack tbody td:empty{display:none}
+  /* the row's own name, and a cell of buttons, take the full width and carry no label */
+  .grid.upd-stack.upd-t-plans tbody td:nth-child(1),
+  .grid.upd-stack.upd-t-plans tbody td:nth-child(6),
+  .grid.upd-stack.upd-t-sched tbody td:nth-child(1),
+  .grid.upd-stack.upd-t-sched tbody td:nth-child(6),
+  .grid.upd-stack.upd-t-rules tbody td:nth-child(1),
+  .grid.upd-stack.upd-t-rules tbody td:nth-child(7){padding-left:0;min-height:0}
+  .grid.upd-stack.upd-t-plans tbody td:nth-child(1)::before,
+  .grid.upd-stack.upd-t-plans tbody td:nth-child(6)::before,
+  .grid.upd-stack.upd-t-sched tbody td:nth-child(1)::before,
+  .grid.upd-stack.upd-t-sched tbody td:nth-child(6)::before,
+  .grid.upd-stack.upd-t-rules tbody td:nth-child(1)::before,
+  .grid.upd-stack.upd-t-rules tbody td:nth-child(7)::before{content:none}
+  .upd-t-plans td:nth-child(2){--fs-label:"Applies to"}
+  .upd-t-plans td:nth-child(3){--fs-label:"Stage"}
+  .upd-t-plans td:nth-child(4){--fs-label:"Status"}
+  .upd-t-plans td:nth-child(5){--fs-label:"Progress"}
+  .upd-t-sched td:nth-child(2){--fs-label:"Applies to"}
+  .upd-t-sched td:nth-child(3){--fs-label:"Schedule"}
+  .upd-t-sched td:nth-child(4){--fs-label:"Last run"}
+  .upd-t-sched td:nth-child(5){--fs-label:"On"}
+  .upd-t-rules td:nth-child(2){--fs-label:"Applies to"}
+  .upd-t-rules td:nth-child(3){--fs-label:"Stage"}
+  .upd-t-rules td:nth-child(4){--fs-label:"Installs automatically"}
+  .upd-t-rules td:nth-child(5){--fs-label:"Restart"}
+  .upd-t-rules td:nth-child(6){--fs-label:"On"}
+  .grid.upd-stack tbody td:first-child{font-weight:600;color:var(--ink)}
+  .upd-stack .upd-row-actions{justify-content:flex-start;margin-top:4px}
+}

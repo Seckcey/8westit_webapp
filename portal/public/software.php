@@ -58,7 +58,7 @@ $licenses = licenses_list();
 
 layout_header('Software', $user);
 ?>
-<link rel="stylesheet" href="assets/css/fleet-screens.css?v=20261110-1">
+<link rel="stylesheet" href="assets/css/fleet-screens.css?v=20261110-2">
 <div class="page-head"><h2>Software</h2></div>
 <p class="page-sub">Every app installed on your computers, and the licenses you track.</p>
 <?php if ($flash): ?><div class="alert<?= $flash[0] === 'ok' ? ' alert-ok' : '' ?>"><?= e($flash[1]) ?></div><?php endif; ?>
@@ -69,7 +69,7 @@ layout_header('Software', $user);
   <?php if (!$licenses): ?>
     <div class="mp-empty"><span class="mp-empty-ico">📋</span>No licenses tracked yet.<?php if ($isAdmin): ?> Add one below to count seats automatically from installed software.<?php endif; ?></div>
   <?php else: ?>
-    <table class="grid mini">
+    <table class="grid mini fleet-stack fs-lic">
       <thead><tr><th>Product</th><th>Vendor</th><th>Counts installs named</th><th>Seats</th><th>Expires</th><th>Notes</th><?php if ($isAdmin): ?><th></th><?php endif; ?></tr></thead>
       <tbody>
       <?php foreach ($licenses as $l):
@@ -139,7 +139,7 @@ layout_header('Software', $user);
   <?php if (!$software): ?>
     <div class="mp-empty"><span class="mp-empty-ico">💿</span><?= $q !== '' ? 'No apps match “' . e($q) . '”.' : 'No apps listed yet. They appear once a computer reports what is installed.' ?></div>
   <?php else: ?>
-    <table class="grid mini">
+    <table class="grid mini fleet-stack fs-inv">
       <thead><tr><th>App</th><th>Publisher</th><th>Computers</th><th>Versions</th></tr></thead>
       <tbody>
       <?php foreach ($software as $s): ?>

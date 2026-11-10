@@ -121,7 +121,7 @@ if ($agentId > 0) {
 
 layout_header('Rules for this computer', $user, false);
 ?>
-<link rel="stylesheet" href="assets/css/fleet-screens.css?v=20261110-1">
+<link rel="stylesheet" href="assets/css/fleet-screens.css?v=20261110-2">
 <?php
 
 if ($agentId <= 0) {
@@ -223,7 +223,7 @@ $deviceLabel = $agent['display_name'] ?: $agent['hostname'] ?: ('#' . (int)$agen
 <section class="card">
   <h3>Rules this computer gets</h3>
   <?php $anyReplaced = false; foreach ($sources as $srcRow) { if (!empty($srcRow['overridden'])) { $anyReplaced = true; break; } } ?>
-  <table class="grid mini pv-rules">
+  <table class="grid mini pv-rules fleet-stack fs-pv">
     <thead><tr><th>Setting</th><th>Value</th><th>Set by</th></tr></thead>
     <tbody>
     <?php foreach ($leaves as $path => $val): ?>

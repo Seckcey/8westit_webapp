@@ -15,7 +15,8 @@
 .security-page .inline-form input,.security-page .inline-form select{width:100%;min-width:0}
 .security-table-wrap{max-width:100%;overflow-x:auto}
 .security-table-wrap table{min-width:740px}
-.security-page .grid td{overflow-wrap:anywhere;vertical-align:top}
+/* names break between words; only a single over-long word may break inside itself */
+.security-page .grid td{overflow-wrap:break-word;vertical-align:top}
 .security-page .kv dd{min-width:0;overflow-wrap:anywhere}
 .security-technical>summary{cursor:pointer;color:var(--ink);font-weight:650;line-height:1.5}
 .security-technical[open]>summary{margin-bottom:20px}
@@ -32,4 +33,9 @@
   .security-page .card{padding:20px 16px}
   .security-page .kv{grid-template-columns:minmax(0,1fr);gap:6px}
   .security-page .kv dd{margin-bottom:12px}
+}
+/* On a phone the computer list stacks into labelled rows (fleet-screens.css), so it needs no minimum width */
+@media(max-width:780px){
+  .security-table-wrap{overflow-x:visible}
+  .security-table-wrap table{min-width:0}
 }

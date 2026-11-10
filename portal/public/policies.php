@@ -321,7 +321,7 @@ $scopeName = static function (string $type, ?int $id) use ($clients, $sites, $gr
 $csrf = csrf_token();
 layout_header('Policies', $user);
 ?>
-<link rel="stylesheet" href="assets/css/fleet-screens.css?v=20261110-1">
+<link rel="stylesheet" href="assets/css/fleet-screens.css?v=20261110-2">
 <div class="page-head"><h2>Policies</h2><a class="btn-ghost" href="policy_preview.php">See rules for a computer</a></div>
 <p class="page-sub">Set rules once for a client, site or group, and change them only where needed. The rule set closest to the computer applies: its own, then its group's, its site's, its client's, then the one for all computers. Block lists are the exception: they add up, and a closer rule set can never remove a block set above it.</p>
 <?php if ($flash): ?><div class="alert<?= $flash[0] === 'ok' ? ' alert-ok' : '' ?>"><?= e($flash[1]) ?></div><?php endif; ?>
@@ -338,7 +338,7 @@ layout_header('Policies', $user);
   <?php if (!$groups): ?>
     <div class="mp-empty"><span class="mp-empty-ico" aria-hidden="true">&#9723;</span>No groups yet — create the first one below. Groups let a set of computers inside one client share policy overrides.</div>
   <?php else: ?>
-  <table class="grid mini"><thead><tr><th>Group</th><th>Client</th><th>Site</th><th>Computers</th><th>Actions</th></tr></thead><tbody>
+  <table class="grid mini fleet-stack fs-groups"><thead><tr><th>Group</th><th>Client</th><th>Site</th><th>Computers</th><th>Actions</th></tr></thead><tbody>
     <?php foreach ($groups as $g): ?>
     <tr>
       <td><?= e($g['name']) ?></td>
@@ -395,7 +395,7 @@ layout_header('Policies', $user);
   <?php if (!$agents): ?>
     <div class="mp-empty"><span class="mp-empty-ico" aria-hidden="true">&#128421;</span>No computers enrolled yet.</div>
   <?php else: ?>
-  <table class="grid mini"><thead><tr><th>Computer</th><th>Client</th><th>Group</th><th>Change</th></tr></thead><tbody>
+  <table class="grid mini fleet-stack fs-members"><thead><tr><th>Computer</th><th>Client</th><th>Group</th><th>Change</th></tr></thead><tbody>
     <?php foreach ($agents as $a): ?>
     <tr>
       <td><?= e($a['display_name'] ?: $a['hostname'] ?: ('#' . (int)$a['id'])) ?></td>
@@ -434,7 +434,7 @@ layout_header('Policies', $user);
   <?php if (!$policies): ?>
     <div class="mp-empty"><span class="mp-empty-ico" aria-hidden="true">&#128196;</span>No rule sets yet. Create one below, then assign it on the Assignments tab.</div>
   <?php else: ?>
-  <table class="grid mini"><thead><tr><th>Name</th><th>Description</th><th>Settings</th><th>Updated</th><th>Actions</th></tr></thead><tbody>
+  <table class="grid mini fleet-stack fs-rulesets"><thead><tr><th>Name</th><th>Description</th><th>Settings</th><th>Updated</th><th>Actions</th></tr></thead><tbody>
     <?php foreach ($policies as $p): ?>
     <tr>
       <td><?= e($p['name']) ?></td>
@@ -486,7 +486,7 @@ layout_header('Policies', $user);
   <?php if (!$assigns): ?>
     <div class="mp-empty"><span class="mp-empty-ico" aria-hidden="true">&#128279;</span>Nothing assigned yet. A rule set only applies once it is assigned below.</div>
   <?php else: ?>
-  <table class="grid mini"><thead><tr><th>Rule set</th><th>Applies to</th><th>Priority</th><th>Status</th><th>Actions</th></tr></thead><tbody>
+  <table class="grid mini fleet-stack fs-assign"><thead><tr><th>Rule set</th><th>Applies to</th><th>Priority</th><th>Status</th><th>Actions</th></tr></thead><tbody>
     <?php foreach ($assigns as $a): ?>
     <tr>
       <td><?= e($a['policy_name']) ?></td>

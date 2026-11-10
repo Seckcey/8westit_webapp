@@ -326,7 +326,7 @@ $approvalBadge = static function (string $state, string $kind = '', int $id = 0)
 
 layout_header('Scripts and fixes', $user);
 ?>
-<link rel="stylesheet" href="assets/css/fleet-screens.css?v=20261110-1">
+<link rel="stylesheet" href="assets/css/fleet-screens.css?v=20261110-2">
 <div class="page-head"><h2>Scripts and fixes</h2></div>
 <p class="page-sub">Organize saved fixes and routine tasks. Check each item’s approval and on/off status before making changes.</p>
 <div class="mp-panel is-info" aria-label="Automation activation status">

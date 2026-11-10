@@ -197,6 +197,44 @@ foreach ([
     foreach ($strings as $s) words_check(str_contains($text, $s), "$file keeps: $s");
 }
 
+/* ── Phone: stacked tables carry the same labels as their column headings ───────────────────────── */
+// On a phone these tables become labelled rows. The labels are set by column in the stylesheet, so
+// this keeps every label equal to the heading of the column it stands in for.
+$stackCss = $src('public/assets/css/fleet-screens.css');
+foreach ([
+    'fs-network' => 'public/network.php', 'fs-pv' => 'public/policy_preview.php', 'fs-lic' => 'public/software.php', 'fs-inv' => 'public/software.php',
+    'fs-sec' => 'public/security.php', 'fs-groups' => 'public/policies.php', 'fs-members' => 'public/policies.php',
+    'fs-rulesets' => 'public/policies.php', 'fs-assign' => 'public/policies.php',
+] as $class => $file) {
+    $page = $src($file);
+    words_check(preg_match('/<table class="[^"]*\bfleet-stack ' . $class . '"[^>]*>\s*<thead><tr>(.*?)<\/tr><\/thead>/s', $page, $m) === 1, "$file has one stacked table $class");
+    preg_match_all('/<th[^>]*>(.*?)<\/th>/s', $m[1], $ths);
+    $heads = array_map(static fn (string $h): string => trim(str_replace('&nbsp;', ' ', strip_tags($h))), $ths[1]);
+    preg_match_all('/\.' . preg_quote($class, '/') . ' td:nth-child\((\d+)\)\{--fs-label:"([^"]*)"\}/', $stackCss, $labels, PREG_SET_ORDER);
+    words_check($labels !== [], "$class has labels in the stylesheet");
+    foreach ($labels as [, $n, $label]) {
+        words_check(($heads[(int)$n - 1] ?? null) === $label, "$class column $n is labelled \"$label\" like its heading \"" . ($heads[(int)$n - 1] ?? 'missing') . '"');
+    }
+    words_check(str_contains($page, 'assets/css/fleet-screens.css?v='), "$file links the stylesheet that stacks it");
+}
+$updatesCss = $src('public/assets/css/updates.css');
+$updatesPage = $src('public/patches.php');
+foreach (['upd-t-plans', 'upd-t-sched', 'upd-t-rules'] as $class) {
+    words_check(preg_match("/el\\('table', 'grid mini upd-stack " . $class . "'\\)[^\\n]*\\n\\s*\\[([^\\]]*)\\]\\.forEach/", $updatesPage, $m) === 1, "patches.php builds the stacked table $class");
+    $heads = array_map(static fn (string $h): string => trim($h, " '"), explode(',', $m[1]));
+    preg_match_all('/\.' . preg_quote($class, '/') . ' td:nth-child\((\d+)\)\{--fs-label:"([^"]*)"\}/', $updatesCss, $labels, PREG_SET_ORDER);
+    words_check($labels !== [], "$class has labels in the stylesheet");
+    foreach ($labels as [, $n, $label]) {
+        words_check(($heads[(int)$n - 1] ?? null) === $label, "$class column $n is labelled \"$label\" like its heading");
+    }
+}
+foreach ([$stackCss, $updatesCss] as $sheet) {
+    words_check(preg_match('/@media\(max-width:780px\)\{\s*\.grid\.(fleet|upd)-stack\{display:block;/', $sheet) === 1, 'Tables stack only at phone width');
+    words_check(preg_match('/tbody td::before\{content:var\(--fs-label\);position:absolute;/', $sheet) === 1, 'A stacked cell shows its label beside the value');
+}
+words_check(str_contains($stackCss, '.mp-cat label input[type="checkbox"]{flex:0 0 17px;'), 'The catalog checkbox keeps its size when a name wraps');
+words_check(str_contains($src('public/script_catalog.php'), 'assets/css/fleet-screens.css?v='), 'The catalog page links that rule');
+
 /* ── Part 3: the display helpers, run for real ──────────────────────────────────────────────────── */
 // The three helpers live in page files, so they are lifted out by name and run here with the one
 // library function and constant they use (same tag and same behaviour as lib/policy.php).

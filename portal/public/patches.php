@@ -101,7 +101,7 @@ $meter = static function (array $r) use ($pct): string {
 
 layout_header('Updates', $user);
 ?>
-<link rel="stylesheet" href="assets/css/updates.css?v=<?= e(MP_ASSET_VER) ?>-updates4">
+<link rel="stylesheet" href="assets/css/updates.css?v=<?= e(MP_ASSET_VER) ?>-updates5">
 <div class="updates-page">
 <div class="page-head">
   <div>
@@ -454,7 +454,7 @@ layout_header('Updates', $user);
       em.appendChild(el('span', 'muted small', ADMIN ? ' Use "New update plan" at the top of this page, or "Update this client" on a row, to install updates in stages.' : ' An administrator can create one to install updates in stages.'));
       w.appendChild(em); return;
     }
-    const tb = el('table', 'grid mini'), th = el('thead'), htr = el('tr');
+    const tb = el('table', 'grid mini upd-stack upd-t-plans'), th = el('thead'), htr = el('tr');
     ['Plan', 'Applies to', 'Stage', 'Status', 'Progress', ''].forEach(h => htr.appendChild(el('th', null, h)));
     th.appendChild(htr); tb.appendChild(th);
     const body = el('tbody');
@@ -517,7 +517,7 @@ layout_header('Updates', $user);
     const w = $('ro-schedule-list'); if (!w) return; w.textContent = '';
     if (!(data.schedules || []).length) return;
     w.appendChild(el('h4', null, 'Recurring plans'));
-    const tb = el('table', 'grid mini'), th = el('thead'), hr = el('tr');
+    const tb = el('table', 'grid mini upd-stack upd-t-sched'), th = el('thead'), hr = el('tr');
     ['Plan', 'Applies to', 'Schedule', 'Last run', 'On', ''].forEach(x => hr.appendChild(el('th', null, x)));
     th.appendChild(hr); tb.appendChild(th); const body = el('tbody');
     for (const s of data.schedules) {
@@ -551,7 +551,7 @@ layout_header('Updates', $user);
       em.appendChild(el('span', 'muted small', ' Every computer is in stage Everyone and installs Security and Critical updates automatically.'));
       w.appendChild(em); return;
     }
-    const tb = el('table', 'grid mini'), th = el('thead'), htr = el('tr');
+    const tb = el('table', 'grid mini upd-stack upd-t-rules'), th = el('thead'), htr = el('tr');
     ['Rule', 'Applies to', 'Stage', 'Installs automatically', 'Restart', 'On', ''].forEach(h => htr.appendChild(el('th', null, h)));
     th.appendChild(htr); tb.appendChild(th);
     const body = el('tbody');
