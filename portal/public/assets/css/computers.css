@@ -3,7 +3,8 @@
    Components built here that app.css does not have yet, named so they can be lifted later:
    .cl-search (filter field with an icon), .cl-toggle (a pressed/unpressed button), .cl-sort (sortable
    column head), .cl-status and .cl-tag (status tags with a dot), .cl-callout, .cl-empty / .cl-nomatch. */
-.cl-page{min-width:0}
+/* the page is the container the list and its toolbar measure themselves against */
+.cl-page{min-width:0;container-type:inline-size;container-name:cl}
 .cl-sr{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 .cl-head{min-width:0}
 .cl-summary{margin:4px 0 0;color:var(--slate);font-size:14px;line-height:1.5}
@@ -41,7 +42,7 @@
 /* the list: one card, one table. The shared .grid look is kept; its phone and tablet scroll-box
    rules are replaced here by hiding the least needed columns, then by card rows. */
 .cl-list{background:var(--surface);border:1px solid var(--line);border-radius:var(--r-lg);box-shadow:var(--shadow-sm);
-  overflow:hidden;min-width:0;container-type:inline-size;container-name:cl}
+  overflow:hidden;min-width:0}
 .experience-shell .cl-list .agents-grid{display:table;table-layout:fixed;width:100%;border:0;border-radius:0;box-shadow:none;background:transparent;overflow:visible}
 /* fixed column widths: the computer name takes what is left, so nothing pushes the row button off the card */
 .cl-list th.cl-c-status{width:92px}
@@ -126,6 +127,10 @@ a.cl-tag:hover{text-decoration:none;box-shadow:inset 0 0 0 1px currentColor}
 /* the list measures its own width, so it adapts whatever width the rail is dragged to: first the
    system column goes, then client and person move under the computer name */
 @container cl (max-width:1040px){
+  /* a hidden column head cannot be pressed, so from here down the same sorts are offered as a select */
+  .cl-sortby{display:flex;align-items:center;gap:8px;min-width:0;font:600 13px/1.2 var(--font-ui);color:var(--slate)}
+  .cl-sortby span{flex:none}
+  .experience-shell .cl-sortby select{min-width:0;max-width:240px;min-height:36px;padding-top:6px;padding-bottom:6px;font-weight:500}
   .cl-list .cl-c-system{display:none}
 }
 @container cl (max-width:860px){
@@ -146,9 +151,8 @@ a.cl-tag:hover{text-decoration:none;box-shadow:inset 0 0 0 1px currentColor}
   .cl-toggle{min-height:44px}
   .cl-shown{flex-basis:100%;margin-left:0}
   /* no column heads on a phone: sorting is this labelled select, and the hidden heads leave the focus order */
-  .cl-sortby{display:flex;align-items:center;gap:8px;flex:1 1 100%;min-width:0;font:600 13px/1.2 var(--font-ui);color:var(--slate)}
-  .cl-sortby span{flex:none}
-  .experience-shell .cl-sortby select{flex:1 1 auto;min-width:0;min-height:44px;font-weight:500}
+  .cl-sortby{flex:1 1 100%}
+  .experience-shell .cl-sortby select{flex:1 1 auto;max-width:none;min-height:44px}
   .experience-shell .cl-list .agents-grid,.cl-list .agents-grid tbody{display:block}
   .cl-list .agents-grid tbody[hidden]{display:none}
   .cl-list .agents-grid thead{display:none}

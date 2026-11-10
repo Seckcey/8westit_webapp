@@ -92,7 +92,8 @@ function render_agent_patch_state(?array $patch, bool $active, bool $compact = f
 function render_agent_operator_action(array $a, bool $online): void {
     $id = (int)$a['id']; $now = fixture_agent($id);
     if ($now['remote']) echo '<a class="btn-sm btn-primary" href="remote.php?id=' . $id . '" title="Connect to this computer\\'s screen.">Connect</a>';
-    elseif (mp_agent_platform($a) === 'macos' && $now['mac'] === 'attended') echo '<a class="btn-sm btn-primary" href="remote.php?id=' . $id . '" title="Connect with the person at this Mac. They click Accept in RustDesk.">Connect</a>';
+    elseif (mp_agent_platform($a) === 'macos' && $now['mac'] === 'none') return;   // a cell with no link: nothing the page can settle the row with
+    elseif (mp_agent_platform($a) === 'macos' && $now['mac'] === 'attended' && $now['online']) echo '<a class="btn-sm btn-primary" href="remote.php?id=' . $id . '" title="Connect with the person at this Mac. They click Accept in RustDesk.">Connect</a>';
     elseif (mp_agent_platform($a) === 'macos' && $now['mac'] === 'setup') echo '<a class="btn-sm btn-ghost" href="remote.php?id=' . $id . '" title="Finish remote-access verification for this Mac.">Set&nbsp;up</a>';
     else echo '<a class="btn-sm btn-ghost" href="agent.php?id=' . $id . '">View&nbsp;details</a>';
 }
@@ -176,6 +177,8 @@ try {
     page.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource.*500/.test(m.text())) errors.push(width + ': ' + m.text()); });
     const statusReads = [];
     page.on('request', (r) => { if (r.url().endsWith('/status.php')) statusReads.push(r.url()); });
+    const pageReads = [];
+    page.on('request', (r) => { if (r.url().endsWith('/computers.php')) pageReads.push(r.url()); });
     await report(page, { mode: 'ok', agents: {} });
     await page.clock.install();
     await page.goto(base + '/computers.php');
@@ -234,7 +237,7 @@ try {
       assert.ok(page.url().endsWith('#s=name.desc'));
       await page.getByLabel('Sort by').selectOption('name');
     } else {
-      assert.equal(await page.getByLabel('Sort by').isVisible(), false, 'the select is for phones only');
+      assert.equal(await page.getByLabel('Sort by').isVisible(), false, 'no select while every column head is shown');
       await page.getByRole('button', { name: 'Status', exact: true }).click();
       assert.deepEqual((await visibleNames(page)).slice(0, 3), ['FRONTDESK-02', 'LOOSE-MBP-07', 'TANNER-WS-04'], 'online first');
       assert.equal(await page.locator('th.cl-c-status').getAttribute('aria-sort'), 'descending');
@@ -301,6 +304,79 @@ try {
     await row(page, 13).locator('.cl-c-action a[title^="Connect with the person"]').waitFor();
     assert.equal(await row(page, 13).locator('.cl-c-action a').textContent(), 'Connect');
 
+    // That answer depends on the Mac being online while "can be connected to" stays no, so going
+    // offline and coming back are both asked of the server.
+    const attendedMac = (online) => ({ online, remote: false, mac: 'attended' });
+    await report(page, { mode: 'ok', agents: { 13: attendedMac(false) } });
+    await nextPoll(page);
+    await row(page, 13).locator('.cl-c-action a[href="agent.php?id=13"]').waitFor();
+    assert.equal((await row(page, 13).locator('.cl-c-action a').textContent()).replace(/\s/g, ' '), 'View details', 'an attended Mac that goes offline loses Connect ' + width);
+    assert.equal(await row(page, 13).locator('[data-cl-status-text]').textContent(), 'Offline');
+    assert.equal(await row(page, 13).getAttribute('data-remote'), '0');
+    await report(page, { mode: 'ok', agents: { 13: attendedMac(true) } });
+    await nextPoll(page);
+    await row(page, 13).locator('.cl-c-action a[title^="Connect with the person"]').waitFor();
+    assert.equal(await row(page, 13).locator('.cl-c-action a').getAttribute('href'), 'remote.php?id=13', 'and gets it back when it returns ' + width);
+    assert.equal(await row(page, 13).getAttribute('data-remote'), '0', 'the verdict was "no" the whole time');
+
+    // Each step below also changes who is signed in on another computer, so the test can see that a
+    // status read has been applied before it counts the page reads that followed it.
+    const applied = async (state, mark) => {
+      await report(page, { mode: 'ok', agents: { ...state, 11: { online: false, remote: false, user: 'TANNER\\' + mark } } });
+      await nextPoll(page);
+      await row(page, 11).locator('td[data-cl-user]', { hasText: mark }).waitFor();
+    };
+    const pageAnswer = () => page.waitForResponse((r) => r.url().endsWith('/computers.php'));
+
+    // One page read at a time. While one is out, a further change waits; the late answer is not used
+    // for a row that changed after it was asked for, and the next status read asks again.
+    let release;
+    const held = new Promise((r) => { release = r; });
+    await page.route('**/computers.php', async (route) => { await held; await route.continue(); });
+    pageReads.length = 0;
+    await applied({ 13: attendedMac(false) }, 'mark.one');
+    assert.equal(pageReads.length, 1, 'the change is asked of the server ' + width);
+    await applied({ 13: { online: true, remote: false, mac: 'setup' } }, 'mark.two');
+    assert.equal(pageReads.length, 1, 'no second page read while the first is out ' + width);
+    const late = pageAnswer();
+    release();
+    await (await late).finished();
+    await page.unroute('**/computers.php');
+    const second = pageAnswer();
+    await applied({ 13: { online: true, remote: false, mac: 'setup' } }, 'mark.three');
+    await (await second).finished();
+    await row(page, 13).locator('.cl-c-action a', { hasText: 'Set' }).waitFor();
+    assert.equal(pageReads.length, 2, 'the row that changed meanwhile is asked about once more ' + width);
+    await applied({ 13: { online: true, remote: false, mac: 'setup' } }, 'mark.four');
+    assert.equal(pageReads.length, 2, 'a settled row is not asked about again ' + width);
+
+    // A row the fresh page cannot settle is asked about once, then left as it is.
+    pageReads.length = 0;
+    const unsettled = pageAnswer();
+    await applied({ 13: { online: false, remote: false, mac: 'none' } }, 'mark.five');
+    await (await unsettled).finished();
+    await applied({ 13: { online: false, remote: false, mac: 'none' } }, 'mark.six');
+    await applied({ 13: { online: false, remote: false, mac: 'none' } }, 'mark.seven');
+    assert.equal(pageReads.length, 1, 'one page read for a row it could not settle, not one every 20 seconds ' + width);
+    assert.equal(await row(page, 13).getAttribute('data-action-pending'), null);
+    assert.equal(await row(page, 13).locator('.cl-c-action a').count(), 1, 'the row keeps the button it had');
+
+    // The page itself cannot be read: tried on two status reads, then left alone until the row changes.
+    await page.route('**/computers.php', (route) => route.fulfill({ status: 500, contentType: 'text/plain', body: 'unavailable' }));
+    pageReads.length = 0;
+    await applied({ 13: attendedMac(true) }, 'mark.eight');
+    await applied({ 13: attendedMac(true) }, 'mark.nine');
+    await applied({ 13: attendedMac(true) }, 'mark.ten');
+    await applied({ 13: attendedMac(true) }, 'mark.eleven');
+    assert.equal(pageReads.length, 2, 'a page that cannot be read is tried twice, not for ever ' + width);
+    await page.unroute('**/computers.php');
+    await report(page, { mode: 'ok', agents: { 13: attendedMac(false) } });
+    await nextPoll(page);
+    await row(page, 13).locator('.cl-c-action a[href="agent.php?id=13"]').waitFor();
+    await report(page, { mode: 'ok', agents: { 13: attendedMac(true) } });
+    await nextPoll(page);
+    await row(page, 13).locator('.cl-c-action a[title^="Connect with the person"]').waitFor();
+
     // The server stops answering: one miss is ignored, two say so, and a good read takes the line away.
     await report(page, { mode: 'fail', agents: {} });
     await nextPoll(page);
@@ -327,6 +403,32 @@ try {
       const action = await row(page, 10).locator('.cl-c-action a').boundingBox();
       assert.ok(action.height >= 44, 'the row button is a 44px target');
     }
+    await context.close();
+  }
+
+  // Between the phone layout and the full table, columns leave to make room and their heads go with
+  // them. Whenever a sortable head is hidden the same sorts are offered as the labelled select.
+  for (const [width, gone] of [[900, ['client', 'user', 'system']], [1080, ['system']]]) {
+    const context = await browser.newContext({ viewport: { width, height: 1000 } });
+    const page = await context.newPage();
+    page.on('pageerror', (e) => errors.push(width + ': ' + e.message));
+    await report(page, { mode: 'ok', agents: {} });
+    await page.goto(base + '/computers.php');
+    await page.locator('[data-cl-toolbar]').waitFor();
+    const head = (key) => page.locator('button.cl-sort[data-cl-sort="' + key + '"]');
+    for (const key of gone) assert.equal(await head(key).isVisible(), false, 'the ' + key + ' head is hidden at ' + width);
+    for (const key of ['status', 'name', 'needs', 'seen']) assert.equal(await head(key).isVisible(), true, 'the ' + key + ' head still shows at ' + width);
+    assert.equal(await page.getByLabel('Sort by').isVisible(), true, 'the sort select is offered at ' + width);
+    await page.getByLabel('Sort by').selectOption('user');
+    assert.deepEqual(await visibleNames(page), ['FRONTDESK-02', 'TANNER-WS-04', 'LOOSE-MBP-07', 'OPERATORY-01', 'TANNER-SRV-01'], 'by person through the select at ' + width);
+    await page.getByLabel('Sort by').selectOption('client');
+    assert.deepEqual(await visibleNames(page), ['FRONTDESK-02', 'OPERATORY-01', 'TANNER-SRV-01', 'TANNER-WS-04', 'LOOSE-MBP-07'], 'by client through the select, no client last, at ' + width);
+    assert.ok(page.url().endsWith('#s=client'));
+    await page.getByLabel('Sort by').selectOption('system');
+    assert.ok(page.url().endsWith('#s=system'), 'by system through the select at ' + width);
+    await head('status').click();
+    assert.equal(await page.getByLabel('Sort by').inputValue(), 'status', 'a head that is shown and the select stay in step at ' + width);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'no sideways scrolling ' + width);
     await context.close();
   }
 
@@ -357,7 +459,7 @@ try {
 
   assert.deepEqual(errors, []);
   assert.ok(!/PHP (Warning|Fatal|Parse|Deprecated)/.test(stderr), stderr);
-  console.log('PASS: All computers in a browser at 1440 and 390: filter, segments, client, sort (heads and phone select), grouping, address state, live status (online, person, Connect, Mac server choice), failed reads, 44px targets, older app.js.');
+  console.log('PASS: All computers in a browser at 1440 and 390: filter, segments, client, sort (heads, phone select, select at 900 and 1080 where heads are hidden), grouping, address state, live status (online, person, Connect, Mac server choice both ways, one page read at a time), failed reads, 44px targets, older app.js.');
 } finally {
   await browser?.close();
   server?.kill();

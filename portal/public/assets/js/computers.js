@@ -276,26 +276,52 @@
     cell.appendChild(node);
   }
 
-  /* What the server would show for these rows. Used where the status answer cannot say: a Mac that may
-     no longer be connected to unattended can still be "Connect" (with the person there), "Set up" or
-     "View details", and only the server's remote-access decision knows which. The row's own link is
-     rebuilt from the fresh page's link; nothing else is copied. */
-  function refreshActions(pending) {
+  /* What the server would show for a Mac's row. The status answer cannot say: a Mac that cannot be
+     connected to unattended can still be "Connect" (with the person there, while it is online), "Set up"
+     or "View details", and only the server's remote-access decision knows which. So a Mac row is marked
+     whenever its connection verdict or its online status changes, and this reads the page once and
+     rebuilds each marked row's link from the fresh one; nothing else is copied.
+     One read at a time. A row the fresh page cannot settle (the computer was removed, its cell has no
+     link) is left as it is and not asked about again until its status next changes; if the page itself
+     cannot be read, the rows are tried once more on the next status read and then left alone. */
+  var refreshing = false, markSeq = 0;
+  function markForServer(row) {
+    row.setAttribute('data-action-pending', String(++markSeq));
+    row.removeAttribute('data-action-tries');
+  }
+  function refreshActions() {
+    if (refreshing) return;
+    var asked = rows.filter(function (row) { return row.hasAttribute('data-action-pending'); })
+      .map(function (row) { return { row: row, mark: row.getAttribute('data-action-pending') }; });
+    if (!asked.length) return;
+    refreshing = true;
     fetch('computers.php', { credentials: 'same-origin', headers: { 'Accept': 'text/html' } })
       .then(function (r) { if (!r.ok) throw new Error('page ' + r.status); return r.text(); })
       .then(function (html) {
         var doc = new DOMParser().parseFromString(html, 'text/html');
-        pending.forEach(function (row) {
+        asked.forEach(function (item) {
+          var row = item.row;
+          if (row.getAttribute('data-action-pending') !== item.mark) return;   // changed again meanwhile: the next read asks
+          row.removeAttribute('data-action-pending');
+          row.removeAttribute('data-action-tries');
           var fresh = doc.querySelector('tr[data-cl-row][data-id="' + num(row, 'id') + '"]');
           var a = fresh ? fresh.querySelector('.cl-c-action a') : null;
           var href = a ? (a.getAttribute('href') || '') : '';
           if (!a || !/^(remote|agent)\.php\?id=[0-9]+$/.test(href)) return;
           setAction(row, link(a.className, href, a.textContent, a.getAttribute('title') || ''));
           row.setAttribute('data-remote', fresh.getAttribute('data-remote') === '1' ? '1' : '0');
-          row.removeAttribute('data-action-pending');
         });
       })
-      .catch(function () { /* the rows stay marked and are asked about again on the next poll */ });
+      .catch(function () {
+        asked.forEach(function (item) {
+          var row = item.row;
+          if (row.getAttribute('data-action-pending') !== item.mark) return;
+          var tries = num(row, 'action-tries') + 1;
+          if (tries >= 2) { row.removeAttribute('data-action-pending'); row.removeAttribute('data-action-tries'); }
+          else row.setAttribute('data-action-tries', String(tries));
+        });
+      })
+      .then(function () { refreshing = false; });
   }
 
   function applyStatus(list) {
@@ -306,7 +332,8 @@
       var row = byId[String(a.id)];
       if (!row) return;
       var on = !!a.online;
-      if ((str(row, 'online') === '1') !== on) {
+      var onlineChanged = (str(row, 'online') === '1') !== on;
+      if (onlineChanged) {
         row.setAttribute('data-online', on ? '1' : '0');
         row.classList.toggle('is-online', on);
         var dot = row.querySelector('.dot');
@@ -331,21 +358,24 @@
         changed = true;
       }
       var can = !!a.can_remote;
-      if ((str(row, 'remote') === '1') !== can) {
-        row.setAttribute('data-remote', can ? '1' : '0');
-        var id = num(row, 'id');
-        if (can) {
+      var remoteChanged = (str(row, 'remote') === '1') !== can;
+      var id = num(row, 'id');
+      if (remoteChanged) row.setAttribute('data-remote', can ? '1' : '0');
+      if (can) {
+        if (remoteChanged) {
           row.removeAttribute('data-action-pending');
+          row.removeAttribute('data-action-tries');
           setAction(row, link('btn-sm btn-primary', 'remote.php?id=' + id, 'Connect', "Connect to this computer's screen."));
-        } else if (str(row, 'platform') === 'macos') {
-          row.setAttribute('data-action-pending', '1');
-        } else {
-          setAction(row, link('btn-sm btn-ghost', 'agent.php?id=' + id, 'View details', ''));
         }
+      } else if (str(row, 'platform') === 'macos') {
+        // "Connect with the person there" depends on the Mac being online, and the verdict stays "no"
+        // either way, so going online or offline is asked of the server just like a changed verdict.
+        if (remoteChanged || onlineChanged) markForServer(row);
+      } else if (remoteChanged) {
+          setAction(row, link('btn-sm btn-ghost', 'agent.php?id=' + id, 'View details', ''));
       }
     });
-    var pending = rows.filter(function (row) { return row.hasAttribute('data-action-pending'); });
-    if (pending.length) refreshActions(pending);
+    refreshActions();
     if (!changed) return;
     var online = 0;
     rows.forEach(function (row) { if (str(row, 'online') === '1') online++; });
