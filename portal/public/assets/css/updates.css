@@ -1,0 +1,113 @@
+/* Updates page (patches.php). Built from the shared tokens and components in app.css.
+   Three pieces here are not page-specific and can move to app.css when another page needs them:
+   .upd-callout (callout with a button), .upd-meter (a <progress> drawn as the 6px meter) and
+   .upd-toolbar (segmented filter plus search above a table). */
+
+.updates-page .page-head{align-items:flex-start}
+.upd-sub{margin:4px 0 0;color:var(--slate);max-width:70ch}
+.upd-head-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.upd-sr{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+
+/* meter: a native <progress>, so assistive technology reads "18 of 22" without extra markup */
+.upd-meter{-webkit-appearance:none;-moz-appearance:none;appearance:none;display:block;width:100%;height:6px;border:0;
+  border-radius:6px;background:var(--surface-3);overflow:hidden}
+.upd-meter::-webkit-progress-bar{background:var(--surface-3);border-radius:6px}
+.upd-meter::-webkit-progress-value{background:var(--green);border-radius:6px}
+.upd-meter::-moz-progress-bar{background:var(--green);border-radius:6px}
+
+/* number tiles: .mp-cards and .mp-stat from app.css, plus the meter and one quiet line */
+.upd-tiles{margin:0 0 18px}
+.upd-tiles .mp-stat{display:flex;flex-direction:column;gap:6px;min-width:0}
+.upd-tiles .mp-stat-val{margin-top:0}
+.upd-tile-note{font-size:12.5px;line-height:1.4;color:var(--ink-3)}
+
+/* callout: tinted background, bold first line, plain sentence, optional small button at the right */
+.upd-callout{display:flex;align-items:flex-start;gap:12px;margin:0 0 18px;padding:12px 14px;border-radius:12px;
+  background:var(--mp-info-bg);color:var(--ink)}
+.upd-callout::before{content:"i";flex:none;display:grid;place-items:center;width:20px;height:20px;margin-top:1px;
+  border-radius:50%;background:var(--mp-info-ink);color:var(--surface);font:700 12px/1 var(--font-ui)}
+.upd-callout>div{min-width:0;flex:1}
+.upd-callout strong{display:block;font-weight:650}
+.upd-callout p{margin:2px 0 0}
+.upd-callout>.btn-sm{flex:none;align-self:center}
+.upd-callout.is-caution{background:var(--mp-caution-bg)}
+.upd-callout.is-caution::before{content:"!";background:var(--mp-caution-ink)}
+.upd-callout.is-urgent{background:var(--mp-urgent-bg)}
+.upd-callout.is-urgent::before{content:"!";background:var(--mp-urgent-ink)}
+.upd-callout .mp-adv{margin-top:6px}
+.upd-callout .mp-adv p{color:var(--slate);font-size:12.5px}
+.card .upd-callout{margin:12px 0}
+
+/* toolbar: segmented filter at the left, search at the right */
+.upd-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:0 0 12px}
+.upd-toolbar .seg-btn small{margin-left:6px;font:600 12px/1 var(--font-ui);color:var(--ink-3);font-variant-numeric:tabular-nums}
+.upd-search{display:flex;gap:8px;align-items:center;margin:0;flex:0 1 300px;min-width:0}
+.upd-search input{margin:0;flex:1 1 auto;min-width:0;width:auto}
+
+/* clients, worst first. Each client is one <tbody>: its own row, then its sites. */
+.upd-table-wrap{position:relative;overflow-x:auto;border-radius:var(--r-lg)}
+.upd-table{display:table;width:100%;max-width:none;overflow:hidden}
+.upd-table thead th{border-bottom:0;white-space:nowrap}
+.upd-table tbody tr>*{padding:12px 14px;border-bottom:0;border-top:1px solid var(--line)}
+.upd-table tbody th{font-weight:600;text-align:left;overflow-wrap:anywhere}
+.upd-table .upd-num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.upd-table .upd-zero{color:var(--ink-3)}
+.upd-uptodate{display:flex;align-items:center;gap:10px;min-width:150px}
+.upd-uptodate .upd-meter{flex:1 1 80px;max-width:130px}
+.upd-uptodate span{white-space:nowrap;font-variant-numeric:tabular-nums}
+.upd-act{text-align:right;white-space:nowrap}
+.upd-site>*{font-size:13px;color:var(--slate)}
+.upd-table tbody .upd-site th{font-weight:400;padding-left:34px}
+.upd-none{margin:0;padding:22px 16px;text-align:center;color:var(--slate);background:var(--surface);
+  border:1px solid var(--line);border-radius:var(--r-lg)}
+
+/* update plans: loading rows, and narrow number fields in the plan and rule editors */
+.upd-plans-intro{margin:0 0 12px}
+#ro-schedule-list h4{margin:0 0 8px;font:700 14px/1.3 var(--font-display)}
+#ro-schedule-list .grid{margin-bottom:18px}
+.upd-skel-rows .mp-skel{display:block;height:44px;margin:0 0 8px;border-radius:var(--r-md)}
+.upd-skel-rows .mp-skel:last-child{margin-bottom:0}
+.rule-editor input.upd-narrow{width:90px}
+.upd-local-hint{font-weight:500;color:var(--ink-3)}
+.upd-rule-link{display:block;font-size:12.5px;font-weight:600}
+
+/* empty state: title, one sentence, one button */
+.upd-empty strong{display:block;margin:0 0 4px;font:700 16px/1.3 var(--font-display);color:var(--ink)}
+.upd-empty p{margin:0 auto 14px;max-width:44ch}
+.upd-empty .mp-empty-ico .nav-ico{width:22px;height:22px;opacity:1}
+
+/* Below 1081px the content column is too narrow for eight columns, so each client becomes a card:
+   name and meter on the first line, the numbers under their own labels, the next step last. */
+@media(max-width:1080px){
+  .upd-table-wrap{overflow:visible}
+  .upd-table{display:block;border:0;background:transparent;box-shadow:none;overflow:visible}
+  .upd-table thead{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0,0,0,0);border:0}
+  .upd-table tbody{display:block;margin:0 0 10px;border:1px solid var(--line);border-radius:var(--r-lg);background:var(--surface);
+    box-shadow:var(--shadow-sm);overflow:hidden}
+  .upd-table tbody tr{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px 12px;align-items:start;padding:14px 16px}
+  .upd-table tbody tr.upd-site{padding-top:10px;padding-bottom:10px}
+  .upd-table tbody tr+tr{border-top:1px solid var(--line)}
+  .upd-table tbody tr>*{display:block;padding:0;border:0}
+  .upd-table tbody tr:hover{background:transparent}
+  .upd-table tbody th{grid-column:1/4;align-self:center}
+  .upd-table tbody .upd-site th{padding-left:0}
+  .upd-table .upd-cell-meter{grid-column:4/-1;align-self:center}
+  .upd-table .upd-act{grid-column:1/-1}
+  .upd-table .upd-num{text-align:left}
+  .upd-table td.upd-num[data-label]::before{content:attr(data-label);display:block;font-size:12.5px;font-weight:600;color:var(--ink-3)}
+  .upd-uptodate{min-width:0}
+  .upd-uptodate .upd-meter{max-width:none}
+  .upd-act{text-align:left}
+  .upd-act:empty{display:none}
+}
+@media(max-width:780px){
+  .upd-callout{flex-wrap:wrap}
+  .upd-callout>.btn-sm{margin-left:32px}
+  .upd-toolbar{align-items:stretch}
+  .upd-search{flex:1 1 100%}
+  .upd-search input{min-height:44px}
+  .upd-table tbody tr{grid-template-columns:repeat(3,minmax(0,1fr));padding:14px}
+  .upd-table tbody th,.upd-table .upd-cell-meter{grid-column:1/-1}
+  .upd-table td.upd-cell-meter[data-label]::before{content:attr(data-label);display:block;margin-bottom:4px;font-size:12.5px;font-weight:600;color:var(--ink-3)}
+  .upd-act .btn-sm{width:100%}
+}
