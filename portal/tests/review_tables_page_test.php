@@ -20,19 +20,23 @@ $src = static function (string $rel): string {
 
 $css = $src('public/assets/css/review-tables.css');
 $tables = [
+    // file => [frame label => [loop variable, columns left after the flags column, text the table must hold]]
     'public/automation_review.php' => [
-        'Scheduled tasks review matrix'       => ['<th class="review-col-name">Name</th>', '<th class="review-col-flags">Review flags</th>', '$sc[\'findings\']'],
-        'Event automatic fixes review matrix' => ['<th class="review-col-name">Name</th>', '<th class="review-col-flags">Review flags</th>', '$au[\'findings\']'],
+        'Scheduled tasks review matrix'       => ['sc', 7, ['<th class="review-col-name">Name</th>', '<td class="review-col-name"><b>']],
+        'Alert-triggered fixes review matrix' => ['au', 9, ['<th class="review-col-name">Name</th>', '<td class="review-col-name"><b>']],
     ],
     'public/script_audit.php' => [
-        'Script library risk posture' => ['<th class="review-col-name">Name</th>', '<th class="review-col-signals">Risk&nbsp;signals</th>', '<th class="review-col-flags">Review flags</th>', '$s[\'findings\']'],
+        'Script library risk posture' => ['s', 8, ['<th class="review-col-name">Name</th>', '<th>Times&nbsp;run</th>', '<th class="review-col-signals">Risk&nbsp;signals</th>']],
+    ],
+    'public/automation_closeout.php' => [
+        'Self-healing playbooks review' => ['p', 7, ['<th class="review-col-name">Playbook</th>']],
     ],
 ];
 foreach ($tables as $file => $frames) {
     $page = $src($file);
     tables_check(preg_match('/layout_header\([^\n]*\n\?>\n<link rel="stylesheet" href="assets\/css\/review-tables\.css\?v=<\?= e\(MP_ASSET_VER\) \?>-review\d+">/', $page) === 1,
         "$file links the review-tables stylesheet right after the layout header");
-    foreach ($frames as $label => $needles) {
+    foreach ($frames as $label => [$var, $cols, $needles]) {
         $open = '<div class="review-table-wrap" tabindex="0" role="region" aria-label="' . $label . '">';
         $at = strpos($page, $open);
         tables_check($at !== false && substr_count($page, $open) === 1, "$file: \"$label\" sits in exactly one scroll frame a keyboard can reach");
@@ -42,8 +46,12 @@ foreach ($tables as $file => $frames) {
         $block = substr($page, (int)$at, $end - $at);
         tables_check(substr_count($block, '<table') === 1 && str_contains($block, '<table class="grid mini review-table">'), "$file: \"$label\" holds one table with the review-table class");
         foreach ($needles as $needle) tables_check(str_contains($block, $needle), "$file: \"$label\" keeps $needle");
-        tables_check(preg_match('/<td class="[^"]*review-col-flags[^"]*"><\?php if \(!\$\w+\[\'findings\'\]\)/', $block) === 1, "$file: the Review flags cells of \"$label\" carry the flags class");
-        tables_check(preg_match('/<td class="review-col-name"><b>/', $block) === 1, "$file: the Name cells of \"$label\" carry the name class");
+        // Review flags are a full-width line under their row, never a squeezed last column.
+        tables_check(!str_contains($block, 'Review flags</th>') && !str_contains($block, 'review-col-flags'), "$file: \"$label\" has no Review flags column");
+        tables_check(substr_count($block, '</th>') === $cols, "$file: \"$label\" has $cols columns");
+        tables_check(str_contains($block, '<tr<?= $' . $var . "['findings'] ? ' class=\"has-flags\"' : '' ?>>"), "$file: a row of \"$label\" with flags is marked");
+        tables_check(str_contains($block, '<?php if ($' . $var . "['findings']): ?>\n        <tr class=\"review-flags-row\"><td colspan=\"$cols\">"), "$file: the flags of \"$label\" span all $cols columns, and only when there are any");
+        tables_check(str_contains($block, '<?php foreach ($' . $var . '[\'findings\'] as $f): ?><div><span class="tag tag-st-acked"><?= e(\'Review\') ?></span> <?= e($f) ?></div>'), "$file: every flag of \"$label\" is still printed, escaped");
     }
     // The other tables on the page are untouched, and nothing was added to the page but the frames.
     tables_check(substr_count($page, 'review-table-wrap') === count($frames), "$file has no stray frame");
@@ -57,7 +65,8 @@ foreach ([
     '.review-table .tag{white-space:normal;'                                         => 'a long status tag wraps between words',
     '.review-table.grid.mini .review-col-name{min-width:120px;overflow-wrap:anywhere}' => 'a long unbroken name can break',
     '.review-table.grid.mini .review-col-text{min-width:110px;overflow-wrap:anywhere}' => 'a long rule key or scope can break',
-    '.review-table .review-col-flags{min-width:200px}'                               => 'Review flags reads as sentences, not one word per line',
+    '.review-table.grid.mini tr.review-flags-row>td{padding-top:0;'                => 'the flags line is joined to the row above it',
+    '.review-table.grid.mini tr.has-flags>td{border-bottom:0}'                     => 'no rule between a row and its flags line',
     '.review-table-wrap:focus-visible{outline:2px solid var(--mp-focus)'             => 'the frame shows keyboard focus',
 ] as $rule => $why) {
     tables_check(str_contains($css, $rule), "review-tables.css: $why");
@@ -96,15 +105,15 @@ if (!$haveNode) {
         @unlink($file);
         return [$code, $out];
     };
-    [$code, $out] = $runCheck([$shot('automation_review.php', false), $shot('automation_review.php', false, '390x844'), $shot('script_audit.php', false), $shot('index.php', true)]);
+    [$code, $out] = $runCheck([$shot('automation_review.php', false), $shot('automation_review.php', false, '390x844'), $shot('script_audit.php', false), $shot('automation_closeout.php', false), $shot('index.php', true)]);
     tables_check($code === 0 && str_contains($out, 'No sideways overflow'), 'Manifest check passes when both screens fit (another screen overflowing is not its business): ' . $out);
-    [$code, $out] = $runCheck([$shot('automation_review.php', true), $shot('script_audit.php', false)]);
+    [$code, $out] = $runCheck([$shot('automation_review.php', true), $shot('script_audit.php', false), $shot('automation_closeout.php', false)]);
     tables_check($code === 1 && str_contains($out, 'automation_review.php') && str_contains($out, '1526x2400'), 'Manifest check fails when the review page is wider than its window');
-    [$code, $out] = $runCheck([$shot('automation_review.php', false), $shot('script_audit.php', true, '390x844')]);
+    [$code, $out] = $runCheck([$shot('automation_review.php', false), $shot('script_audit.php', true, '390x844'), $shot('automation_closeout.php', false)]);
     tables_check($code === 1 && str_contains($out, 'script_audit.php') && str_contains($out, '390x844'), 'Manifest check fails at phone width too');
-    [$code, $out] = $runCheck([$shot('automation_review.php', false)]);
+    [$code, $out] = $runCheck([$shot('automation_review.php', false), $shot('automation_closeout.php', false)]);
     tables_check($code === 1 && str_contains($out, 'script_audit.php: no screenshot'), 'Manifest check fails when a listed screen was never captured');
-    [$code, $out] = $runCheck([$shot('automation_review.php', null), $shot('script_audit.php', false)]);
+    [$code, $out] = $runCheck([$shot('automation_review.php', null), $shot('script_audit.php', false), $shot('automation_closeout.php', false)]);
     tables_check($code === 1 && str_contains($out, 'no overflow reading'), 'Manifest check fails when a screenshot has no overflow reading');
     @rmdir($dir);
 }

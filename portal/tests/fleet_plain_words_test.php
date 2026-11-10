@@ -23,6 +23,7 @@ register_shutdown_function(static function () use ($root, $written): void {
 });
 file_put_contents($root . '/lib/render.php', <<<'PHP'
 <?php
+const MP_ASSET_VER = 'synthetic';
 function enforce_https(): void {}
 function require_login(): array { return $GLOBALS['test_user']; }
 function csrf_token(): string { return 'synthetic-csrf'; }
@@ -70,6 +71,9 @@ words_check(!str_contains($h, 'Match text') && !str_contains($h, 'substring'), '
 words_check(str_contains($h, '<th>App</th><th>Publisher</th><th>Computers</th><th>Versions</th>'), 'Software: inventory columns say app and computers');
 words_check(str_contains($h, 'name="action" value="license_save"') && str_contains($h, 'name="action" value="license_delete"') && str_contains($h, 'name="seats"'), 'Software: both license forms and their fields are unchanged');
 words_check(str_contains($h, '<span class="tag tag-sev-critical">6 / 5</span>'), 'Software: an over-used license is still red');
+words_check(preg_match('/<form method="get" class="sw-search" role="search">\s*<span class="sw-search-field">.*?<input type="search" name="q"[^>]*aria-label="Search software">\s*<\/span>\s*<button class="btn-ghost">Search<\/button>/s', $h) === 1,
+    'Software: the search box and a full-height Search button sit in one row');
+words_check(str_contains($h, 'assets/css/fleet-screens.css?v=2026'), 'Software: the page stylesheet is linked');
 $h = $run('software.php', 'tech', ['licenses' => [$license]]);
 words_check(!str_contains($h, 'license_save') && !str_contains($h, 'license_delete'), 'Software: a technician still gets no license forms');
 words_check(str_contains($h, 'No apps listed yet. They appear once a computer reports what is installed.'), 'Software: empty inventory says what will appear');
@@ -89,38 +93,57 @@ $src = static function (string $rel): string {
 $pages = [
     ['public/policies.php',
         ['See rules for a computer</a>', '>Rule sets</a>', '<h3>Rule sets</h3>', '<option value="global">All computers</option>', '<option value="device">Computer</option>',
-         'The rule set closest to the computer applies', 'they add up, and a closer rule set can never remove a block set above it.'],
-        ['strongest wins', 'Policy documents', 'Scope type', 'Everyone (global)', 'effective-policy preview', ' beats ']],
+         "its client's, then the one for all computers. Block lists are the exception: they add up, and a closer rule set can never remove a block set above it.",
+         '<h3>Computer groups</h3>', '<div class="row-actions pol-actions">', 'assets/css/fleet-screens.css'],
+        ['strongest wins', 'Policy documents', 'Scope type', 'Everyone (global)', 'effective-policy preview', ' beats ', '<h3>Device groups</h3>', '(<code>deny</code>)']],
     ['public/policy_preview.php',
-        ["layout_header('Rules for this computer'", '<h2>Rules for this computer</h2>', '<h2>Rules for a computer</h2>', '>See rules</a>', '<th>Set by</th>',
+        ["layout_header('Rules for this computer'", '<h2>Rules for this computer</h2>', '<h2>Rules for a computer</h2>', '>See rules</a>', '<th>Setting</th><th>Value</th><th>Set by</th></tr>',
+         '<td><?= e(pv_setting_label((string)$path)) ?>', '<td><?= e(pv_value_plain((string)$path, $val)) ?></td>', 'Combined from: ',
+         "its client's, then the one for all computers.", 'the level above keeps the credit.', '<summary>Technical details: stored setting names</summary>',
          'Replaces a rule from higher up', '<summary>Technical details</summary>', '<h3>Rules this computer gets</h3>',
          'Milepost could not read the rule sets just now', 'Block lists add up on the way down.'],
         ['Effective policy', 'Inheritance chain', 'Effective values', '>overridden<', '>inherited<', 'Platform default', '>server-only<',
-         'Rules in effect', 'No rule sets are stored', 'title="Server-side setting', ' beats ']],
+         'Rules in effect', 'No rule sets are stored', 'title="Server-side setting', ' beats ', '<th>Note</th>', 'union of:', '<td><code><?= e($path) ?></code>',
+         '<td><?= e(policy_leaf_display($val)) ?></td>']],
     ['public/baselines.php',
         ["'anomalous' => 'Unusual'", "'elevated' => 'Higher than normal'", "'insufficient' => 'Still learning'", 'usual range', 'It is never counted as healthy.'],
         ['the dispatch cron opens', 'Baselines need hourly', '> anomalous</span>', 'stays anomalous']],
     ['public/security.php',
-        ['<th>Protection</th><th>Managed by Milepost</th>', '<dt>Bitdefender app version</dt>', "'linked' => 'Managed by Milepost'"],
-        ['<th>Security report</th>', '<th>Milepost link</th>', 'BEST version</dt>', 'No endpoints match']],
+        ['<th>Protection</th><th>Managed by Milepost</th>', '<dt>Bitdefender app version</dt>', "'linked' => 'Managed by Milepost'", 'Protection reports could not be read.'],
+        ['<th>Security report</th>', '<th>Milepost link</th>', 'BEST version</dt>', 'No endpoints match', 'Security evidence could not be read', 'refusing this reader']],
     ['public/network.php',
         ['<h2>Network</h2>', 'Network scanning is turned off', '>Add to', '>Sign in with', '>Gateway</span>', 'No online computer on this network to run a scan',
          '\'s own account, then a prompt at <?= e($sender[\'hostname\'] ?: \'the sending computer\') ?></option>'],
         ['<h2>Network discovery</h2>', 'muted">enroll under', 'muted">auth', 'console prompt', '>gw<', 'no online agent on this network', ' node<']],
     ['public/script_library.php',
-        ['Scripts built in to Milepost, and scripts other Milepost companies have shared.', "'Shared by another Milepost company'", '<h4>Script</h4>', '<summary>Technical details</summary>'],
-        ['immutable script publications', 'Frozen script body', 'between tenants']],
+        ['Scripts built in to Milepost, and scripts other Milepost companies have shared.', "'Shared by another Milepost company'", '<h4>Script</h4>', '<summary>Technical details</summary>', 'Save a private copy for your company',
+         "<?= \$view === \$tabKey ? ' is-on' : '' ?>"],
+        ['immutable script publications', 'Frozen script body', 'between tenants', 'private tenant copy', "\$tabKey ? ' active'"]],
     ['public/client_report.php',
-        [' report</h2>', 'Print or save as PDF', '>Open client</a>', '<th>Agent version</th><th>Updates waiting</th>', '$a[\'agent_version\']',
+        [' report</h2>', 'Print or save as PDF', '>Open client</a>', '<th>Agent version</th><th>Updates waiting</th>', '$a[\'agent_version\']', '<h3>Computers</h3>', "=== 1 ? 'computer' : 'computers' ?></span>",
+         '<th>Most frequent alerts</th>', "e(cr_rule_name((string)\$tr['rule_key']))", 'out of the',
          'Created <span data-utc="<?= e(gmdate(\'Y-m-d H:i\', $report[\'generated_ts\'])) ?>">'],
-        ['Executive report', 'Print / PDF', 'Live board', "UTC · Milepost by"]],
+        ['Executive report', 'Print / PDF', 'Live board', "UTC · Milepost by", '</b> devices</span>', '<h3>Devices</h3>', 'hourly buckets per device',
+         'Most frequent alert rules', "<td><?= e(\$tr['rule_key']) ?></td>", 'No devices to report on']],
     ['public/automation.php',
         ["layout_header('Scripts and fixes'", '<h2>Scripts and fixes</h2>', 'Run a saved fix on a timer.', 'Run a saved fix when an alert opens.', "'Risk not set'", "'PowerShell'", 'Does not check the result', '<summary>Safety limits</summary>',
-         "' minutes on each computer'", "' times a day in total'", 'data-local-time="', 'with your own time beside each one'],
-        ['<h2>Automatic Fixes</h2>', "layout_header('Automatic Fixes'", 'Times are shown in UTC', 'alarm clocks', 'smoke-alarm', 'Legacy trigger', 'circuit <?=', 'tenant max']],
+         "' minutes on each computer'", "' times a day in total'", 'data-local-time="', 'with your own time beside each one',
+         '">Alert-triggered fixes: <?=', '<h3>Alert-triggered fixes</h3>', "'automation' => 'Alert-triggered fixes'",
+         '<a class="seg-btn is-on" href="automation.php" aria-current="page">Overview</a>', '<div class="fx-jump mp-sectionnav"', '<span>On this page:</span>'],
+        ['<h2>Automatic Fixes</h2>', "layout_header('Automatic Fixes'", 'Times are shown in UTC', 'alarm clocks', 'smoke-alarm', '">Event-driven fixes:',
+         'Automatic fixes triggered by alerts', "'Event automations'", '<div class="seg mp-sectionnav"', 'Legacy trigger', 'circuit <?=', 'tenant max']],
     ['public/automation_approvals.php',
-        ['<p class="page-sub"><b>Nothing automatic can run until a person approves it here.</b>', '<h3>Needs your OK ('],
-        ['👉', '👀', 'seatbelt']],
+        ['<p class="page-sub"><b>Nothing automatic can run until a person approves it here.</b>', '<h3>Needs your OK (', '<h3>Alert-triggered fixes</h3>', '<h3>Script assistant (AI)</h3>'],
+        ['👉', '👀', 'seatbelt', '(event-driven)', 'Automation Assistant (AI)']],
+    ['public/automation_assistant.php', ["layout_header('Script assistant'", '<h2>Script assistant</h2>'], ["layout_header('Automation Assistant'", '<h2>Automation Assistant</h2>']],
+    ['public/automation_review.php',
+        ['<h3>Alert-triggered fixes — review matrix</h3>', "'event' => 'Alert-triggered fixes master switch'", '<b>Ready for production use</b>', "? 'Yes' : 'No' ?>",
+         "<?php if ((\$user['role'] ?? '') === 'admin'): ?> <span class=\"muted small\">Server setting <code><?= e(\$g['key']) ?></code></span><?php endif; ?>"],
+        ['Event automatic fixes', 'Event-automation master switch', '<b>Production ready</b>', "? 'true' : 'false' ?>", "e('switch: ' . \$g['key'])"]],
+    ['public/script_audit.php',
+        ['<th>Times&nbsp;run</th>', '<b>Ready for production use</b>', '<td class="muted small"><?= (int)$s[\'run_count\'] ?></td>'],
+        ['<th>Version</th>', '<b>Production ready</b>', " run<?= (int)\$s['run_count'] === 1"]],
+    ['public/compliance_pack.php', ['">Open client</a>'], ['Live board']],
     ['public/bitdefender.php', ["layout_header('Protection'"], ["layout_header('Bitdefender'"]],
     ['lib/bitdefender_workspace_view.php', ['<h1>Protection</h1>', 'Provided by <img class="bd-vendor-logo"', 'alt="Bitdefender"', 'aria-label="Protection sections"'], ['<h1><img', 'aria-label="Bitdefender workspace"']],
     ['lib/unifi_account_view.php', ['UniFi is not set up on this Milepost server yet.'], ['additive database migration']],
@@ -143,9 +166,10 @@ words_check(str_contains($src('public/security.php'), '<a href="bitdefender.php"
 
 // Strings other tests pin stay exactly as they were. Changing any of them is the owner's decision.
 $pinned = [
-    'public/automation.php'           => ['Outcome-verified v2', 'V2 blocked', '🧭 Setting up "', '🎉 All set!', '<h3>Scheduled tasks</h3>', 'Stop guiding me'],
+    'public/automation.php'           => ['Outcome-verified v2', 'V2 blocked', '🧭 Setting up "', '🎉 All set!', '<h3>Scheduled tasks</h3>', 'Stop guiding me',
+                                          'Event-driven automatic fixes: master switch is ON.', 'Event-driven automatic fixes: master switch is OFF.'],
     'public/automation_approvals.php' => ['Approve current revision', 'Reject current revision', '🧭 Setting up "', '🎉 All set!'],
-    'public/automation_review.php'    => ['Phase 4A: Review required — this page approves nothing', 'Phase 4A status', 'Production ready'],
+    'public/automation_review.php'    => ['Phase 4A: Review required — this page approves nothing', 'Phase 4A status'],
     'public/automation_closeout.php'  => ['Phase 4A: Review required — this page approves nothing'],
     'public/script_audit.php'         => ['Phase 4A: Review required — this page approves nothing', 'Phase 4A status'],
     'public/baselines.php'            => ['no <code>alerts.baseline</code> configured', 'alerting</b> is <b>on</b>', "layout_header('Baselines'"],
@@ -171,6 +195,54 @@ foreach ([
 ] as $file => $strings) {
     $text = $src($file);
     foreach ($strings as $s) words_check(str_contains($text, $s), "$file keeps: $s");
+}
+
+/* ── Part 3: the display helpers, run for real ──────────────────────────────────────────────────── */
+// The three helpers live in page files, so they are lifted out by name and run here with the one
+// library function and constant they use (same tag and same behaviour as lib/policy.php).
+const MP_POLICY_LIST_TAG = "\x00mpL\x00";
+function policy_leaf_display(string|int|float|bool|null $leaf): string
+{
+    if (is_string($leaf) && strncmp($leaf, MP_POLICY_LIST_TAG, strlen(MP_POLICY_LIST_TAG)) === 0) return substr($leaf, strlen(MP_POLICY_LIST_TAG));
+    if ($leaf === null) return 'null (explicitly cleared)';
+    return is_bool($leaf) ? ($leaf ? 'true' : 'false') : (string)$leaf;
+}
+$lift = static function (string $file, string $name) use ($src): void {
+    if (preg_match('/^function ' . preg_quote($name, '/') . '\(.*?^}\n/ms', $src($file), $m) !== 1) throw new RuntimeException("$name not found in $file");
+    eval($m[0]);
+};
+$lift('public/policy_preview.php', 'pv_setting_label');
+$lift('public/policy_preview.php', 'pv_value_plain');
+$lift('public/client_report.php', 'cr_rule_name');
+$list = static fn (array $items): string => MP_POLICY_LIST_TAG . json_encode($items);
+
+foreach ([
+    'metrics_interval_s' => 'How often the computer sends its readings', 'allow_remote' => 'Remote control allowed', 'deny' => 'Blocked tools',
+    'thresholds.cpu.warn' => 'Processor alert: warning at', 'thresholds.disk.crit' => 'Disk alert: critical at',
+    'patch_settings.reboot.grace_min' => 'Wait before a restart', 'offline_after_min' => 'Offline alert after',
+    'something_new.sub_key' => 'Something new, sub key',
+] as $path => $label) {
+    words_check(pv_setting_label($path) === $label, "Setting name for $path: " . pv_setting_label($path));
+}
+foreach ([
+    ['allow_remote', true, 'Yes'], ['allow_remote', false, 'No'], ['deny', $list([]), 'None'], ['allowed_tools', $list(['cmd', 'powershell']), 'cmd, powershell'],
+    ['auto_approve_tiers', $list(['read']), 'Checks that change nothing'], ['auto_approve_tiers', $list(['read', 'mutate']), 'Checks that change nothing, Actions that change the computer'],
+    ['metrics_interval_s', 60, 'Every 60 seconds'], ['thresholds.cpu.warn', 90, '90%'], ['offline_after_min', 30, '30 minutes'],
+    ['max_blast_radius', 1, '1 at a time'], ['patch_settings.ring', 'canary', 'Test computers'], ['patch_settings.reboot.policy', 'if_required', 'Only if needed'],
+    ['patch_settings.auto_approve', $list(['SecurityUpdates', 'CriticalUpdates']), 'Security, Critical'], ['services', $list(['Spooler']), 'Spooler'],
+    ['anything', null, 'Cleared'], ['anything', 'as stored', 'as stored'],
+] as [$path, $value, $plain]) {
+    words_check(pv_value_plain($path, $value) === $plain, "Value for $path: " . pv_value_plain($path, $value));
+}
+foreach ([
+    'cpu_pct' => 'Processor use too high', 'disk_pct:C:' => 'Disk C: almost full', 'disk_free_gb:D:' => 'Disk D: low on free space', 'offline' => 'Computer offline',
+    'patch_reboot' => 'Restart needed to finish updates', 'svc_running:Spooler' => 'Service stopped: Spooler', 'svc_running' => 'A watched service stopped',
+    'av_rtp_enabled' => 'Antivirus real-time protection off', 'custom_backup_age:nas' => 'Custom check: backup age nas', 'brand_new_rule' => 'Brand new rule',
+] as $key => $name) {
+    words_check(cr_rule_name($key) === $name, "Alert name for $key: " . cr_rule_name($key));
+}
+foreach (['cpu_pct', 'disk_pct:C:', 'thresholds.cpu.warn', 'metrics_interval_s'] as $raw) {
+    words_check(!str_contains(cr_rule_name($raw) . pv_setting_label($raw), '_'), "No stored key leaks through for $raw");
 }
 
 echo "Fleet plain words: $count checks passed\n";
