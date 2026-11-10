@@ -83,10 +83,11 @@ function mp_remote_page_render_attended_handoff(array $user, array $agent, array
     </div>
     <p class="page-sub">No password is used. The person signed in at the Mac must click <b>Accept</b> in the RustDesk window that appears.</p>
 
+    <link rel="stylesheet" href="assets/css/computer.css?v=<?= e(MP_ASSET_VER) ?>-c1">
     <section class="card remote-card">
       <div class="creds">
         <div class="cred">
-          <label>Device ID</label>
+          <label>RustDesk ID</label>
           <div class="copy-row"><code id="rd-id"><?= e($rustDeskId) ?></code>
             <button type="button" class="btn-sm btn-ghost" data-copy="rd-id">Copy</button></div>
         </div>
@@ -119,9 +120,9 @@ function mp_remote_page_render_viewer_guidance(): void
     <div class="mp-panel is-info" style="margin-top:18px">
       <div class="mp-panel-title">Use the protected 8 West RustDesk viewer configuration</div>
       <div class="mp-panel-sub">
-        A manually installed RustDesk viewer uses RustDesk’s public network by default. Milepost endpoint
-        IDs use the private 8 West ID and relay service, so an unconfigured viewer can incorrectly report
-        a healthy endpoint as “Offline.” A stock viewer will not connect until its server profile is changed.
+        A manually installed RustDesk viewer uses RustDesk’s public network by default. Computers in Milepost
+        use the private 8 West ID and relay service, so an unconfigured viewer can incorrectly report
+        a healthy computer as “Offline.” A stock viewer will not connect until its server profile is changed.
         <ol class="small" style="margin:10px 0 0 20px">
           <li>In RustDesk, open <b>Settings → Network</b> and unlock the network settings.</li>
           <li>Import the protected 8 West viewer profile (ID server, relay server, and public key) from approved operator storage, then select <b>Apply</b>.</li>
@@ -172,12 +173,13 @@ function mp_remote_page_render_handoff(
         ? 'Use this one controlled attempt, then record whether unattended control worked.'
         : ($windowsDirect
             ? 'Open a remote-desktop session to see and control this computer’s screen.'
-            : 'This credential is shown only after the current endpoint generation passed verification.') ?></p>
+            : 'This credential is shown only after this computer passed verification as it is set up now.') ?></p>
 
+    <link rel="stylesheet" href="assets/css/computer.css?v=<?= e(MP_ASSET_VER) ?>-c1">
     <section class="card remote-card">
       <div class="creds">
         <div class="cred">
-          <label>Device ID</label>
+          <label>RustDesk ID</label>
           <div class="copy-row"><code id="rd-id"><?= e($rustDeskId) ?></code>
             <button type="button" class="btn-sm btn-ghost" data-copy="rd-id">Copy</button></div>
         </div>
@@ -201,7 +203,7 @@ function mp_remote_page_render_handoff(
 
       <?php if ($verificationTest): ?>
       <div class="mp-panel is-info" style="margin-top:18px">
-        <div class="mp-panel-title">Record the result for this exact endpoint generation</div>
+        <div class="mp-panel-title">Record the result for this computer as it is set up now</div>
         <div class="mp-panel-sub">Success enables normal Remote In. Failure keeps credentials withheld until a later successful retest.</div>
         <form method="post" class="inline-form" style="margin-top:12px">
           <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
@@ -254,7 +256,7 @@ if ($method === 'POST') {
             }
             if (!$isInitialCapture && !$isReplacement) {
                 $pdo->rollBack();
-                mp_remote_page_redirect($id, 'err', 'The endpoint changed or is not ready for credential entry. Review its readiness and try again.');
+                mp_remote_page_redirect($id, 'err', 'The computer changed or is not ready for credential entry. Review its readiness and try again.');
             }
             $password = is_string($_POST['password'] ?? null) ? (string)$_POST['password'] : '';
             if (!preg_match('/\A[\x21-\x7E]{8,128}\z/D', $password)) {
@@ -287,7 +289,7 @@ if ($method === 'POST') {
             $currentPassword = '';
             if ($update->rowCount() !== 1) {
                 $pdo->rollBack();
-                mp_remote_page_redirect($id, 'err', 'The credential or endpoint changed. Nothing was overwritten.');
+                mp_remote_page_redirect($id, 'err', 'The credential or the computer changed. Nothing was overwritten.');
             }
             // Re-read the locked row so the recorded audit follows a proven current write.
             $agent = mp_remote_page_find_agent($pdo, $tenantId, $id, true);
@@ -317,7 +319,7 @@ if ($method === 'POST') {
             if ((empty($decision['test_launch_allowed']) && empty($decision['launch_allowed']))
                 || empty($decision['credential_allowed'])) {
                 $pdo->rollBack();
-                mp_remote_page_redirect($id, 'err', 'The endpoint changed or is no longer eligible for a controlled test.');
+                mp_remote_page_redirect($id, 'err', 'The computer changed or is no longer eligible for a controlled test.');
             }
             $testDetail = 'provider=rustdesk mode=unattended_user generation=' . (string)$decision['generation']
                 . ' source=operator';
@@ -340,7 +342,7 @@ if ($method === 'POST') {
                 || empty($decision['endpoint_launchable'])
                 || empty($decision['credential_allowed'])) {
                 $pdo->rollBack();
-                mp_remote_page_redirect($id, 'err', 'The endpoint generation changed. Run a new controlled test before recording a result.');
+                mp_remote_page_redirect($id, 'err', 'The setup of this computer changed. Run a new controlled test before recording a result.');
             }
 
             // A receipt cannot be minted by posting the form fields directly: require this admin's
@@ -454,7 +456,7 @@ $decision = mp_remote_access_decision($agent, $receipt, agent_is_online($agent))
 $remotePlatform = mp_agent_platform($agent);
 if (!in_array($remotePlatform, ['windows', 'macos'], true)) {
     http_response_code(404);
-    exit('Remote access is not available for this device.');
+    exit('Remote access is not available for this computer.');
 }
 
 // Windows keeps a direct GET handoff, but only after a fresh tenant-scoped row lock and central
@@ -473,7 +475,7 @@ if ($remotePlatform === 'windows') {
         if (mp_agent_platform($lockedAgent) !== 'windows') {
             $pdo->rollBack();
             http_response_code(409);
-            exit('Remote access platform changed. Reload the device page.');
+            exit('Remote access platform changed. Reload the computer page.');
         }
         $lockedReceipt = mp_remote_latest_receipt($pdo, $tenantId, $id);
         $lockedDecision = mp_remote_access_decision(
@@ -502,11 +504,11 @@ if ($remotePlatform === 'windows') {
         ?>
         <div class="page-head">
           <h2>Remote access is not ready</h2>
-          <a class="btn-ghost" href="agent.php?id=<?= $id ?>">&larr; Device details</a>
+          <a class="btn-ghost" href="agent.php?id=<?= $id ?>">&larr; Computer details</a>
         </div>
         <div class="mp-panel is-warning" role="status">
           <div class="mp-panel-title">Milepost withheld the launch and stored credential</div>
-          <div class="mp-panel-sub">Every current endpoint check must pass before Remote In is offered.</div>
+          <div class="mp-panel-sub">Every current check on this computer must pass before Remote In is offered.</div>
           <ul>
           <?php foreach ((array)($decision['reason_codes'] ?? []) as $reasonCode): ?>
             <li><?= e(mp_remote_reason_text((string)$reasonCode)) ?></li>
@@ -514,7 +516,7 @@ if ($remotePlatform === 'windows') {
           </ul>
         </div>
         <?php mp_remote_page_render_viewer_guidance(); ?>
-        <p><a class="btn-ghost" href="agent.php?id=<?= $id ?>">&larr; Back to device details</a></p>
+        <p><a class="btn-ghost" href="agent.php?id=<?= $id ?>">&larr; Back to computer details</a></p>
         <?php
         layout_footer();
         exit;
@@ -548,7 +550,7 @@ layout_header(
 <?php endif; ?>
 <div class="page-head">
   <h2>Remote access · <?= e((string)(($agent['display_name'] ?? '') ?: ($agent['hostname'] ?? 'Computer'))) ?></h2>
-  <a class="btn-ghost" href="agent.php?id=<?= $id ?>">&larr; Device details</a>
+  <a class="btn-ghost" href="agent.php?id=<?= $id ?>">&larr; Computer details</a>
 </div>
 
 <section class="card remote-card">
@@ -653,7 +655,7 @@ layout_header(
 <?php elseif (!empty($decision['launch_allowed'])): ?>
   <section class="card remote-card">
     <h3>Verified and ready</h3>
-    <p>The endpoint and its latest verification receipt match the current generation. Continue to the private credential handoff.</p>
+    <p>This computer and its latest verification match how it is set up now. Continue to the private credential handoff.</p>
     <form method="post" class="inline-form">
       <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
       <input type="hidden" name="action" value="launch">

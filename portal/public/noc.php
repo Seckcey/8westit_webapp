@@ -150,17 +150,26 @@ try {
 
 $healthTag = ['critical' => 'tag-sev-critical', 'warning' => 'tag-sev-warning', 'ok' => 'tag-done'];
 
+/** A capability's name without the build-phase tag it carries in the catalogue ("(6.1a)", "(7.3)", "(2D)"). */
+$capabilityLabel = static function (string $label): string {
+    $planned = preg_match('/\((?:\d+\.[\dx]+[a-z]?|\d[A-Z]), planned\)\s*$/', $label) === 1;
+    $plain = rtrim((string)preg_replace('/\s*\((?:\d+\.[\dx]+[a-z]?|\d[A-Z])(?:, planned)?\)\s*$/', '', $label));
+    return $planned ? $plain . ' (planned)' : $plain;
+};
+
 layout_header('Health board', $user);
 ?>
+<link rel="stylesheet" href="assets/css/noc.css?v=<?= e(MP_ASSET_VER) ?>">
+<div class="noc-page">
 <div class="page-head">
   <h2>Health board</h2>
   <div class="stat-pills">
-    <span class="pill" title="Devices online / total"><b><?= (int)$k['online'] ?></b>/<?= (int)$k['devices'] ?> online</span>
-    <span class="pill pill-off" title="Devices offline"><b><?= (int)$k['offline'] ?></b> offline</span>
+    <span class="pill" title="Computers online / total"><b><?= (int)$k['online'] ?></b>/<?= (int)$k['devices'] ?> online</span>
+    <span class="pill pill-off" title="Computers offline"><b><?= (int)$k['offline'] ?></b> offline</span>
     <span class="pill" title="Active critical alerts"><b><?= (int)$k['alerts_critical'] ?></b> critical alerts</span>
     <span class="pill" title="Active warning alerts"><b><?= (int)$k['alerts_warning'] ?></b> warnings</span>
     <?php if ($k['patch_enabled']): ?>
-      <span class="pill" title="Devices with pending updates"><b><?= (int)$k['patch_devices_pending'] ?></b> need updates</span>
+      <span class="pill" title="Computers with pending updates"><b><?= (int)$k['patch_devices_pending'] ?></b> need updates</span>
     <?php endif; ?>
   </div>
 </div>
@@ -171,7 +180,7 @@ layout_header('Health board', $user);
 
 <?php if ($snap['empty']): ?>
   <div class="mp-panel is-info">
-    <div class="mp-panel-title">No devices to show.</div>
+    <div class="mp-panel-title">No computers to show.</div>
     <div class="mp-panel-sub muted">Either no computers are enrolled yet, or the fleet reader was temporarily unavailable — an empty board cannot tell the two apart. See <a href="deploy.php">Add Computers</a>.</div>
   </div>
 <?php else: ?>
@@ -198,7 +207,7 @@ layout_header('Health board', $user);
     <p class="muted small">No active alerts — or the alert reader was temporarily unavailable (an empty list cannot tell those apart). Full history on <a href="alerts.php">Alerts</a>.</p>
   <?php else: ?>
   <table class="grid mini">
-    <thead><tr><th>Severity</th><th>Device</th><th>Condition</th><th>Open for</th><th>Owner</th><th></th></tr></thead>
+    <thead><tr><th>Severity</th><th>Computer or device</th><th>Condition</th><th>Open for</th><th>Owner</th><th aria-label="Actions"></th></tr></thead>
     <tbody>
     <?php $sevTag = ['critical' => 'tag-sev-critical', 'warning' => 'tag-sev-warning', 'info' => 'tag'];
           foreach ($topAlerts['rows'] as $al): ?>
@@ -214,7 +223,7 @@ layout_header('Health board', $user);
           <?php if ($al['status'] === 'open'): ?>
             <button type="button" class="btn-sm btn-ghost" data-ack="<?= (int)$al['id'] ?>" data-ack-action="<?= e($al['ack_action']) ?>">Acknowledge</button>
           <?php else: ?>
-            acked
+            <span class="noc-reviewed">Being reviewed</span>
           <?php endif; ?>
           <?php if ($workflowReady): ?>
             <?php if (!empty($al['is_muted'])): ?><button type="button" class="btn-sm btn-ghost" data-mute="0" data-source="<?= e($al['workflow_source']) ?>" data-id="<?= (int)$al['id'] ?>">Unmute</button>
@@ -229,11 +238,11 @@ layout_header('Health board', $user);
   <?php endif; ?>
 </section>
 
-<div class="cols">
-<section class="card">
+<div class="cols noc-cols">
+<section class="card noc-clients">
   <h3>Client health</h3>
   <table class="grid mini">
-    <thead><tr><th>Health</th><th>Client</th><th>Devices</th><th>Offline</th><th>Alerts</th><?php if ($k['patch_enabled']): ?><th>Updates</th><?php endif; ?></tr></thead>
+    <thead><tr><th>Health</th><th>Client</th><th>Computers</th><th>Offline</th><th>Alerts</th><?php if ($k['patch_enabled']): ?><th>Updates</th><?php endif; ?></tr></thead>
     <tbody>
     <?php foreach ($snap['clients'] as $c): ?>
       <tr>
@@ -287,13 +296,13 @@ layout_header('Health board', $user);
   </table>
 </section>
 
-<section class="card">
+<section class="card noc-versions">
   <h3>Agent versions</h3>
   <?php if ($vers['versions'] === [] && $vers['unknown'] === 0): ?>
     <p class="muted small">No agents to report — none enrolled, or the fleet reader was unavailable (an empty list cannot tell those apart).</p>
   <?php else: ?>
   <table class="grid mini">
-    <thead><tr><th>Milepost agent</th><th>Devices</th></tr></thead>
+    <thead><tr><th>Milepost agent</th><th>Computers</th></tr></thead>
     <tbody>
     <?php foreach ($vers['versions'] as $v => $n): ?>
       <tr><td><?= e((string)$v) ?></td><td class="muted small"><?= (int)$n ?></td></tr>
@@ -305,48 +314,18 @@ layout_header('Health board', $user);
   </table>
   <?php if ($vers['target'] !== ''): ?>
     <p class="muted small">Auto-update target <b><?= e($vers['target']) ?></b>:
-      <?= (int)$vers['below_target'] ?> device(s) below target<?= $vers['unknown'] > 0 ? ' (devices with no reported version are not counted)' : '' ?>.
+      <?= (int)$vers['below_target'] ?> <?= (int)$vers['below_target'] === 1 ? 'computer is' : 'computers are' ?> below it<?= $vers['unknown'] > 0 ? ' (computers with no reported version are not counted)' : '' ?>.
       Rollout remains gated — see the Authenticode wider-rollout gate.</p>
   <?php else: ?>
-    <p class="muted small">No auto-update target configured (<code>agent_update.target_version</code>) — this card only reports; rollout stays gated.</p>
+    <p class="muted small">No version is set for automatic agent updates, so this card only reports. Rollout stays gated.</p>
   <?php endif; ?>
   <?php endif; ?>
 </section>
 
-<section class="card">
-  <h3>Agent capabilities</h3>
-  <p class="muted small">What each device reports it can do, carried on its own heartbeat. Read-only — visibility is not authorization.</p>
-  <?php if ($caps === null): ?>
-    <p class="muted small">Capability storage is not ready yet (the R3 migration has not been applied) — this card cannot tell "not ready" from "nothing reported", so it says so instead of guessing.</p>
-  <?php elseif ($caps['agents_total'] === 0): ?>
-    <p class="muted small">No agents to report — none enrolled, or the fleet reader was unavailable (an empty list cannot tell those apart).</p>
-  <?php else: ?>
-  <table class="grid mini">
-    <thead><tr><th>Capability</th><th>Platforms</th><th>Advertised</th><th>Not reported</th><th>Below min version</th></tr></thead>
-    <tbody>
-    <?php foreach ($caps['rows'] as $row): ?>
-      <tr>
-        <td><?= e($row['label']) ?></td>
-        <td class="muted small"><?= e(implode('/', $row['platforms'])) ?></td>
-        <td class="muted small"><?= (int)$row['advertised'] ?></td>
-        <td class="muted small"><?= (int)$row['not_reported'] ?></td>
-        <td class="muted small"><?= $row['min_version'] === null ? '—' : (int)$row['below_min'] . ' below ' . e($row['min_version']) ?></td>
-      </tr>
-    <?php endforeach; ?>
-    </tbody>
-  </table>
-  <p class="muted small">
-    <?= (int)$caps['agents_reporting'] ?> of <?= (int)$caps['agents_total'] ?> devices report a capability set — the rest run an agent that predates reporting (an empty set cannot tell "too old" from "not yet upgraded").
-    "Below min version" counts only capabilities with a recorded minimum (a — means none is recorded); devices with no reported version are never counted as below.
-    A capability with 0 advertised is shown, not hidden — the planned Phase 6.1 sensor row is the example.
-  </p>
-  <?php endif; ?>
-</section>
-
-<section class="card">
+<section class="card noc-busiest">
   <h3>Busiest right now <span class="muted small">(last 15 min)</span></h3>
   <?php if ($busiest === []): ?>
-    <p class="muted small">No recent samples — devices may be offline, telemetry may be off, or the reader was unavailable.</p>
+    <p class="muted small">No recent samples — computers may be offline, telemetry may be off, or the reader was unavailable.</p>
   <?php else: ?>
   <table class="grid mini">
     <thead><tr><th>Computer</th><th>Client</th><th>CPU</th><th>Memory</th></tr></thead>
@@ -363,9 +342,40 @@ layout_header('Health board', $user);
   </table>
   <?php endif; ?>
 </section>
+
+<section class="card noc-caps">
+  <h3>Agent capabilities</h3>
+  <p class="muted small">What each computer reports it can do, carried on its own heartbeat. Read-only — visibility is not authorization.</p>
+  <?php if ($caps === null): ?>
+    <p class="muted small">Capability storage is not ready yet (the R3 migration has not been applied) — this card cannot tell "not ready" from "nothing reported", so it says so instead of guessing.</p>
+  <?php elseif ($caps['agents_total'] === 0): ?>
+    <p class="muted small">No agents to report — none enrolled, or the fleet reader was unavailable (an empty list cannot tell those apart).</p>
+  <?php else: ?>
+  <table class="grid mini">
+    <thead><tr><th>Capability</th><th>Platforms</th><th>Advertised</th><th>Not reported</th><th>Below min version</th></tr></thead>
+    <tbody>
+    <?php foreach ($caps['rows'] as $row): ?>
+      <tr>
+        <td><?= e($capabilityLabel((string)$row['label'])) ?></td>
+        <td class="muted small"><?= e(implode('/', $row['platforms'])) ?></td>
+        <td class="muted small"><?= (int)$row['advertised'] ?></td>
+        <td class="muted small"><?= (int)$row['not_reported'] ?></td>
+        <td class="muted small"><?= $row['min_version'] === null ? '—' : (int)$row['below_min'] . ' below ' . e($row['min_version']) ?></td>
+      </tr>
+    <?php endforeach; ?>
+    </tbody>
+  </table>
+  <p class="muted small">
+    <?= (int)$caps['agents_reporting'] ?> of <?= (int)$caps['agents_total'] ?> computers report a capability set — the rest run an agent that predates reporting (an empty set cannot tell "too old" from "not yet upgraded").
+    "Below min version" counts only capabilities with a recorded minimum (a — means none is recorded); computers with no reported version are never counted as below.
+    A capability with 0 advertised is shown, not hidden: a planned sensor that no computer reports yet still has its row.
+  </p>
+  <?php endif; ?>
+</section>
 </div>
 
 <?php endif; ?>
+</div>
 <script>
 (function () {
   // Phase 2.4 slice 3 — acknowledge from the board. The mutation happens in the EXISTING,
@@ -409,8 +419,8 @@ layout_header('Health board', $user);
         const cell = btn.parentElement;
         btn.remove();
         const s = document.createElement('span');
-        s.className = 'muted small';
-        s.textContent = 'acked';
+        s.className = 'noc-reviewed';
+        s.textContent = 'Being reviewed';
         cell.appendChild(s);
       } else {
         btn.disabled = false;

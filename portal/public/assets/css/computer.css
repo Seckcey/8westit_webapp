@@ -1,0 +1,45 @@
+/* Computer page (agent.php) and its remote page. Fixes on top of endpoint.css, which every page loads;
+   this file is linked by those two pages alone, with its own version suffix. */
+
+/* Current usage: every tile starts at the left edge of its column, on every row. Space separates the
+   columns; the first row no longer has rules and insets that the rows under it do not. */
+.ep-windows .mp-live-grid{gap:24px 36px}
+.ep-windows .mp-tile,.ep-windows .mp-tile:first-child,.ep-windows .mp-tile:nth-child(2),.ep-windows .mp-tile:nth-child(3),.ep-windows .mp-tile-nobar{padding:0;border-left:0}
+/* One bar colour. A fixed amber for the disk read as a warning at 52% and at 96% alike. */
+.ep-windows .mp-bar-fill[data-bar=cpu],.ep-windows .mp-bar-fill[data-bar=mem],.ep-windows .mp-bar-fill[data-bar=disk_c]{background:var(--blue)}
+/* Rates are secondary readings: smaller than the three percentages, so a rate that is not reported
+   is not the loudest thing in the card. */
+.ep-windows .mp-tile-rate .mp-tile-val{font:600 17px/1.3 var(--font-ui);color:var(--ink)}
+/* Before the first reading there is nothing to say about freshness: the line under the tiles says it. */
+.mp-live:has([data-live-empty]:not([hidden])) .mp-fresh{display:none}
+
+/* Remote page (remote.php): Copy, Reveal and Copy sit on one line beside the ID and the password */
+.experience-shell .remote-card .copy-row{align-items:center}
+.experience-shell .remote-card .creds .copy-row code{flex:0 1 auto}
+
+/* Recent commands: the output opens under its row instead of stretching the row */
+.jobs-table td details[open]>pre.out{max-width:100%;overflow:auto}
+
+@media(max-width:780px){
+  /* Every section tab is in view, and so is the selected one: the tabs wrap instead of scrolling
+     out of sight. */
+  .ws-tabs{display:flex;flex-wrap:wrap;width:auto;max-width:100%;overflow:visible}
+  .ws-tabs .ws-tab{flex:1 1 auto;white-space:nowrap}
+
+  /* Recent commands: one card per command, with its output across the full width. */
+  .experience-shell .jobs-table,.jobs-table tbody{display:block;overflow:visible}
+  .jobs-table thead{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+  .jobs-table tbody tr{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:6px 12px;align-items:center;padding:14px;border-bottom:1px solid var(--line)}
+  .jobs-table tbody tr:last-child{border-bottom:0}
+  .jobs-table tbody td{display:block;padding:0;border:0;min-width:0;width:auto}
+  .jobs-table tbody td:nth-child(1){grid-column:1;grid-row:1;color:var(--ink-3);font-size:12.5px;font-variant-numeric:tabular-nums}
+  .jobs-table tbody td:nth-child(1)::before{content:"#"}
+  .jobs-table tbody td:nth-child(2){grid-column:2;grid-row:1;font-weight:600;overflow-wrap:anywhere}
+  .jobs-table tbody td:nth-child(3){grid-column:3;grid-row:1}
+  .jobs-table tbody td:nth-child(4){grid-column:1/3;grid-row:2;color:var(--slate);font-size:13px}
+  .jobs-table tbody td:nth-child(4)::before{content:"Exit code: "}
+  .jobs-table tbody td:nth-child(5){grid-column:3;grid-row:2;text-align:right;font-size:13px;white-space:nowrap}
+  .jobs-table tbody td:nth-child(6){grid-column:1/-1;grid-row:3}
+  .jobs-table tbody td:nth-child(6) summary{display:inline-flex;align-items:center;min-height:44px;color:var(--blue);font-weight:600;cursor:pointer}
+  .jobs-table tbody td:nth-child(6) pre.out{margin:4px 0 0;max-height:320px}
+}

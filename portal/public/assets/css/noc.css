@@ -1,0 +1,27 @@
+/* Health board (noc.php). Page styles only; shared components come from app.css. */
+.noc-page{min-width:0}
+.noc-page .card{min-width:0}
+.noc-reviewed{display:inline-block;margin-right:6px;color:var(--ink-3);font-size:12.5px;white-space:nowrap}
+
+/* Each card is as tall as its own content. Client health and the capability list are tables with many
+   columns, so they take the full width; the two short cards sit side by side between them. */
+.noc-page .noc-cols{align-items:start}
+.noc-page .noc-clients,.noc-page .noc-caps{grid-column:1/-1}
+.noc-page .noc-clients td:nth-child(2){min-width:220px}
+.noc-page .noc-clients td,.noc-page .noc-caps td{vertical-align:top}
+.noc-page .noc-caps td:first-child{min-width:240px}
+.noc-page .grid.mini td:last-child .btn-sm{margin:2px 0}
+
+@media(max-width:780px){
+  /* nothing may be wider than the screen: pills wrap, and a wide table scrolls inside its own card */
+  .noc-page .page-head{flex-wrap:wrap}
+  .noc-page .stat-pills{flex-wrap:wrap;min-width:0}
+  .noc-page .card{max-width:100%;overflow:hidden}
+  .experience-shell .noc-page .grid{display:block;position:relative;max-width:100%;overflow-x:auto}
+  .noc-page .noc-clients td:nth-child(2),.noc-page .noc-caps td:first-child{min-width:150px}
+  /* the chart keeps a readable size and scrolls sideways, instead of shrinking its labels to nothing */
+  .noc-page .mp-chart{aspect-ratio:auto;overflow-x:auto;-webkit-overflow-scrolling:touch}
+  .noc-page .mp-chart svg{width:640px;max-width:none}
+  .noc-page .mp-legend{flex-wrap:wrap}
+  .noc-page .mp-range{max-width:100%;overflow-x:auto}
+}

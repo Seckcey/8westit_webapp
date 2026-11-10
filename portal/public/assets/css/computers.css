@@ -47,8 +47,8 @@
 /* fixed column widths: the computer name takes what is left, so nothing pushes the row button off the card */
 .cl-list th.cl-c-status{width:92px}
 .cl-list th.cl-c-client{width:17%}
-.cl-list th.cl-c-user{width:112px}
-.cl-list th.cl-c-system{width:140px}
+.cl-list th.cl-c-user{width:128px}
+.cl-list th.cl-c-system{width:156px}
 .cl-list th.cl-c-needs{width:164px}
 .cl-list th.cl-c-seen{width:100px}
 .cl-list th.cl-c-action{width:140px}
@@ -72,7 +72,8 @@ th[aria-sort="descending"] .cl-sort::after{border-top:5px solid currentColor}
 
 .cl-c-status{white-space:nowrap}
 .cl-list .agents-grid td.cl-c-name,.cl-list .agents-grid td.cl-c-client{overflow-wrap:break-word}
-.cl-list .agents-grid td.cl-c-system,.cl-list .agents-grid td.cl-c-user{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* the whole value is always on screen: a long system or sign-in name takes a second line, never an ellipsis */
+.cl-list .agents-grid td.cl-c-system,.cl-list .agents-grid td.cl-c-user{white-space:normal;overflow-wrap:anywhere}
 .cl-name{font-weight:600;color:var(--ink)}
 .cl-name:hover{color:var(--blue)}
 .cl-c-client a{color:var(--ink)}
@@ -105,8 +106,9 @@ a.cl-tag:hover{text-decoration:none;box-shadow:inset 0 0 0 1px currentColor}
 /* row action: a small secondary button, so "Add computer" stays the one filled button on the page */
 .cl-c-action .btn-sm{position:relative;min-width:88px;max-width:100%;min-height:32px;padding-left:8px;padding-right:8px}
 .cl-c-action .btn-sm::after{content:"";position:absolute;left:0;right:0;top:-3px;bottom:-3px}
-.cl-c-action .btn-sm.btn-primary{background:var(--surface);border-color:var(--line-strong);color:var(--blue);box-shadow:none}
-.cl-c-action .btn-sm.btn-primary:hover{background:var(--mp-accent-soft);border-color:transparent;color:var(--mp-accent-ink)}
+/* row actions are one quiet style: Connect looks like every other row button */
+.cl-c-action .btn-sm.btn-primary{background:var(--surface);border-color:var(--line-strong);color:var(--ink);box-shadow:none}
+.cl-c-action .btn-sm.btn-primary:hover{background:var(--surface-2);border-color:var(--line-strong);color:var(--ink)}
 
 /* grouping by client: a heading row per client inside the same table */
 .cl-list .agents-grid .cl-group-head th{height:40px;padding:0 14px;background:var(--surface-2);border-bottom:1px solid var(--line);
@@ -190,3 +192,12 @@ a.cl-tag:hover{text-decoration:none;box-shadow:inset 0 0 0 1px currentColor}
   .cl-callout .btn-sm{width:100%}
 }
 @media(min-width:781px){html[data-density="compact"] .cl-list .agents-grid tbody td{height:46px;padding-top:6px;padding-bottom:6px}}
+
+/* Client page (client.php): the computer table of each site. Status and Last seen stay on one line,
+   and a row's Connect is the same quiet button as View details. */
+.client-dashboard-site .agents-grid th,.client-dashboard-site .agents-grid td:first-child,.client-dashboard-site .agents-grid td.cell-lastseen{white-space:nowrap}
+.client-dashboard-site .agents-grid td:first-child .dot{vertical-align:middle;margin-right:4px}
+.client-dashboard-site .agents-grid td:last-child{white-space:nowrap}
+.client-dashboard-site .agents-grid td:last-child .btn-sm{min-width:104px}
+.client-dashboard-site .agents-grid td:last-child .btn-sm.btn-primary{background:var(--surface);border-color:var(--line-strong);color:var(--ink);box-shadow:none}
+.client-dashboard-site .agents-grid td:last-child .btn-sm.btn-primary:hover{background:var(--surface-2);border-color:var(--line-strong);color:var(--ink)}

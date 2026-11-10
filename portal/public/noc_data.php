@@ -70,7 +70,7 @@ if ($src['source'] === 'rollup') {
 $series = [
     'cpu'     => ['key' => 'cpu',     'instance' => '', 'label' => 'Fleet CPU (avg)',    'points' => []],
     'mem'     => ['key' => 'mem',     'instance' => '', 'label' => 'Fleet Memory (avg)', 'points' => []],
-    'busiest' => ['key' => 'busiest', 'instance' => '', 'label' => 'Busiest device CPU', 'points' => []],
+    'busiest' => ['key' => 'busiest', 'instance' => '', 'label' => 'Busiest computer CPU', 'points' => []],
 ];
 foreach ($stmt->fetchAll() as $row) {
     $k  = (string)$row['metric_key'];
