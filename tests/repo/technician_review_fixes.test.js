@@ -43,7 +43,15 @@ test('Needs attention: every filter tab is in view on a phone', () => {
 });
 
 test('Health board: plain words, and each card has the width its content needs', () => {
-  assert.ok(noc.includes('assets/css/noc.css?v=<?= e(MP_ASSET_VER) ?>-noc1">'), 'the page links its own stylesheet, with its own version suffix');
+  assert.ok(noc.includes('assets/css/noc.css?v=<?= e(MP_ASSET_VER) ?>-noc2">'), 'the page links its own stylesheet, with its own version suffix');
+  // Open alerts on a phone: cards, so Condition (what is wrong) is read in full
+  assert.ok(noc.includes('<table class="grid mini noc-alerts">'));
+  for (const cell of ['na-severity', 'na-device', 'na-condition', 'na-age', 'na-owner', 'na-actions']) {
+    assert.ok(noc.includes(cell + '"'), `the ${cell} cell is named`);
+  }
+  assert.ok(nocCss.includes('.noc-page .noc-alerts tbody tr{display:grid;grid-template-columns:auto minmax(0,1fr);'), 'each alert is a card on a phone');
+  assert.ok(nocCss.includes('.noc-page .noc-alerts td.na-condition{grid-column:1/-1;grid-row:3;'), 'Condition has the full width of the card');
+  assert.ok(noc.includes('data-owner data-source=') && noc.includes('data-ack="<?= (int)$al[\'id\'] ?>" data-ack-action=') && noc.includes('data-mute="60" data-source='), 'the controls keep the attributes their script reads');
   for (const raw of ['agent_update.target_version</code>', 'Phase 6.1', "textContent = 'acked'", '<th>Devices</th>', '<th>Device</th>', 'No devices to show']) {
     assert.ok(!noc.includes(raw), `"${raw}" is not shown`);
   }
