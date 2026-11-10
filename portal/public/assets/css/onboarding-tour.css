@@ -76,7 +76,7 @@
 .mp-westy-tour-popover .driver-popover-close-btn:focus-visible {
   background: var(--surface-2, #eef2f8);
   color: var(--ink, #0c1830);
-  outline: 2px solid var(--blue, #1f8fd6);
+  outline: 2px solid var(--mp-focus, #1463e0);
   outline-offset: 2px;
 }
 
@@ -134,7 +134,7 @@
 
 .mp-westy-tour-popover .driver-popover-navigation-btns button:focus-visible,
 .mp-westy-tour-popover .mp-westy-tour-action:focus-visible {
-  outline: 3px solid color-mix(in srgb, var(--blue, #1f8fd6) 38%, transparent);
+  outline: 2px solid var(--mp-focus, #1463e0);
   outline-offset: 2px;
 }
 

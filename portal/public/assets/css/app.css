@@ -9,7 +9,9 @@
   /* canvas, surfaces, lines, ink */
   --bg-light:#F2F5FA; --surface:#FFFFFF; --surface-2:#F7F9FC; --surface-hover:#F7F9FC; --thead:#F7F9FC; --surface-3:#EAF0F8;
   --line:#DCE4EF; --line-strong:#C3CEDD;
-  --ink:#0D2240; --slate:#4A5E79; --ink-3:#5F7189;
+  --ink:#0D2240; --slate:#4A5E79; --ink-3:#56687F;
+  /* form controls: 3:1 against the surface; --line/--line-strong stay for dividers and secondary buttons */
+  --mp-control-border:#8494A8;
   /* action blue: links and icons (--blue), primary button (--mp-accent) */
   --blue:#1463E0; --blue-light:#2D7BF0;
   --mp-accent:#1463E0; --mp-accent-hover:#0E52C2; --mp-accent-soft:#E6F0FF; --mp-accent-ink:#0B4BB5;
@@ -21,6 +23,8 @@
   --alert-bg:#FDE8EA; --alert-border:#EFB5BC; --alert-text:#A32231;
   --ok-bg:#E3F5EC; --ok-border:#A6D9BF; --ok-text:#136B45;
   --mp-focus:#1463E0; --mp-ring:rgba(20,99,224,.4); --on-good:#FFFFFF;
+  /* keyboard focus on the navy rail and navy panels, both themes */
+  --mp-focus-on-navy:#9CC6FF;
   /* navigation rail: night navy in both themes */
   --rail:#0A1E3B; --rail-hover:rgba(255,255,255,.07); --rail-active:#173A6B; --rail-ink:#DCE8F8; --rail-muted:#9DB2CF;
   --rail-line:rgba(255,255,255,.1); --rail-count:#F9843C; --rail-count-ink:#3A1500;
@@ -44,7 +48,7 @@ html[data-theme="dark"]{
   --mp-neutral-bg:#1A3050; --mp-neutral-ink:#C2D0E3;
   --alert-bg:#45202A; --alert-border:#8C4A55; --alert-text:#FFB3BA;
   --ok-bg:#123A2E; --ok-border:#3F7E64; --ok-text:#7FE0AE;
-  --mp-focus:#6BABFF; --mp-ring:rgba(107,171,255,.55); --on-good:#06111F;
+  --mp-focus:#6BABFF; --mp-ring:rgba(107,171,255,.55); --on-good:#06111F; --mp-control-border:#6B82A3;
   --rail:#06111F; --rail-active:#15345E; --rail-muted:#8FA5C3;
   --shadow-sm:0 1px 0 rgba(0,0,0,.25); --shadow:0 8px 24px -10px rgba(0,0,0,.6); --shadow-pop:0 18px 48px -12px rgba(0,0,0,.7);
   color-scheme:dark;
@@ -63,7 +67,7 @@ html[data-theme="dark"]{
     --mp-neutral-bg:#1A3050; --mp-neutral-ink:#C2D0E3;
     --alert-bg:#45202A; --alert-border:#8C4A55; --alert-text:#FFB3BA;
     --ok-bg:#123A2E; --ok-border:#3F7E64; --ok-text:#7FE0AE;
-    --mp-focus:#6BABFF; --mp-ring:rgba(107,171,255,.55); --on-good:#06111F;
+    --mp-focus:#6BABFF; --mp-ring:rgba(107,171,255,.55); --on-good:#06111F; --mp-control-border:#6B82A3;
     --rail:#06111F; --rail-active:#15345E; --rail-muted:#8FA5C3;
     --shadow-sm:0 1px 0 rgba(0,0,0,.25); --shadow:0 8px 24px -10px rgba(0,0,0,.6); --shadow-pop:0 18px 48px -12px rgba(0,0,0,.7);
     color-scheme:dark;
@@ -137,7 +141,7 @@ h1,h2,h3,h4{font-family:var(--font-display)}
 .btn-ghost{background:var(--surface);color:var(--ink);border-color:var(--line-strong)}
 .btn-ghost:hover{background:var(--surface-2);color:var(--ink);text-decoration:none}
 .btn-danger{background:var(--mp-urgent-bg);color:var(--mp-urgent-ink);border-color:transparent}
-.btn-danger:hover{background:var(--mp-urgent-bg);color:var(--mp-urgent-ink);border-color:var(--alert-border);text-decoration:none}
+.btn-danger:hover{background:var(--mp-urgent-bg);color:var(--mp-urgent-ink);border-color:transparent;box-shadow:inset 0 0 0 1px currentColor;text-decoration:none}
 .btn-sm{min-height:30px;padding:4px 10px;font-size:13px;border-radius:var(--r-sm)}
 .btn-lg{min-height:44px;padding:10px 18px;font-size:15px;border-radius:12px}
 .btn-sm:not(.btn-primary):not(.btn-ghost):not(.btn-danger){background:var(--surface);color:var(--ink);border-color:var(--line-strong)}
@@ -192,7 +196,7 @@ button:disabled,.btn-primary[aria-disabled="true"],.btn-ghost[aria-disabled="tru
 form label{display:block;margin:0 0 14px;font-size:13px;color:var(--ink);font-weight:600}
 form label small{font-weight:500;color:var(--ink-3)}
 form input,form select,form textarea{display:block;width:100%;margin-top:6px;min-height:38px;padding:8px 12px;
-  border:1px solid var(--line-strong);border-radius:var(--r-md);font:400 14px/1.4 var(--font-ui);color:var(--ink);background:var(--surface);
+  border:1px solid var(--mp-control-border);border-radius:var(--r-md);font:400 14px/1.4 var(--font-ui);color:var(--ink);background:var(--surface);
   transition:border-color .15s ease,box-shadow .15s ease}
 form input[type="checkbox"],form input[type="radio"]{min-height:0;accent-color:var(--mp-accent)}
 form input::placeholder,form textarea::placeholder{color:var(--ink-3);opacity:1}
@@ -383,7 +387,7 @@ button.mp-leg{background:none;border:0;color:inherit;font:inherit;cursor:pointer
   transition:color .15s ease,background .15s ease,box-shadow .15s ease}
 .ws-tab:hover{color:var(--ink)}
 .ws-tab.active,.ws-tab[aria-selected="true"]{color:var(--ink);background:var(--surface);box-shadow:var(--shadow-sm)}
-.ws-tab:focus-visible{outline:3px solid var(--mp-ring);outline-offset:1px}
+.ws-tab:focus-visible{outline:2px solid var(--mp-focus);outline-offset:2px}
 .ws-panel{display:none}
 .ws-panel.active{display:block}
 .ws-panel.active > .card:first-child{margin-top:0}
@@ -421,7 +425,7 @@ button.mp-leg{background:none;border:0;color:inherit;font:inherit;cursor:pointer
 .mp-panel.is-bad{border-left-color:var(--red)}
 .mp-panel.is-info{border-left-color:var(--blue)}
 /* UX sweep 2026-07-29: blue ring on the panel a "Needs your OK" link jumped to */
-.mp-panel.mp-focus{outline:3px solid var(--mp-ring);outline-offset:2px}
+.mp-panel.mp-focus{outline:2px solid var(--mp-focus);outline-offset:2px}
 /* guided setup: the row the wizard's "Take me to the switch" link lands on */
 tr.mp-focus td{background:rgba(31,143,214,.14)}
 
@@ -452,7 +456,7 @@ tr.mp-focus td{background:rgba(31,143,214,.14)}
 .nav-toggle{display:none;align-items:center;justify-content:center;width:44px;height:44px;padding:0;
   border:1px solid rgba(255,255,255,.22);background:transparent;border-radius:var(--r-md);cursor:pointer;
   color:#fff;flex-shrink:0}
-.nav-toggle:focus-visible{outline:3px solid var(--mp-focus);outline-offset:2px}
+.nav-toggle:focus-visible{outline:2px solid var(--mp-focus-on-navy);outline-offset:2px}
 .nav-toggle-bars{display:flex;flex-direction:column;justify-content:center;gap:5px;width:20px;height:14px}
 .nav-toggle-bars span{display:block;height:2px;background:currentColor;border-radius:1px;
   transition:transform .2s ease,opacity .2s ease}
@@ -606,7 +610,9 @@ html[data-theme="dark"] .mp-skel::after{background:linear-gradient(90deg,transpa
    never fights .ws-tab / .nav-toggle, which keep their own dedicated outline-based focus rings. */
 a:not(.ws-tab):not(.nav-toggle):focus-visible,
 button:not(.ws-tab):not(.nav-toggle):focus-visible,
-[tabindex]:not(.ws-tab):not(.nav-toggle):focus-visible{outline:3px solid var(--mp-ring);outline-offset:2px}
+[tabindex]:not(.ws-tab):not(.nav-toggle):focus-visible{outline:2px solid var(--mp-focus);outline-offset:2px}
+/* on the navy rail the action blue disappears: use the light focus blue there, in both themes */
+.topbar a:not(.ws-tab):not(.nav-toggle):focus-visible,.topbar summary:not(.ws-tab):not(.nav-toggle):focus-visible,.topbar button:not(.ws-tab):not(.nav-toggle):focus-visible{outline:2px solid var(--mp-focus-on-navy);outline-offset:2px}
 
 /* stat-card values that are links (e.g. the open-alerts card) keep the ink color, not link blue */
 .mp-stat-val a{color:inherit}
@@ -651,7 +657,7 @@ table[data-viewtarget][data-view="grid"] td.mp-vd,table[data-viewtarget][data-vi
 /* #4: modern AI picker (Automation Assistant #ai-picker) — styling only; values/cascade unchanged. */
 #ai-picker label{flex:0 1 auto;min-width:150px}
 #ai-picker select{appearance:none;-webkit-appearance:none;-moz-appearance:none;width:auto;min-width:150px;
-  background-color:var(--surface);border:1px solid var(--line-strong);border-radius:var(--r-md);
+  background-color:var(--surface);border:1px solid var(--mp-control-border);border-radius:var(--r-md);
   padding:.55rem 2.2rem .55rem .9rem;font-weight:600;cursor:pointer;background-repeat:no-repeat;
   background-position:right 12px center;
   background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%235a6b85' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")}
@@ -739,7 +745,8 @@ details.mp-collapse > summary.mp-collapse-sum .mp-tile-sum { font-weight: 400; }
 #westy-form { display: flex; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--line); }
 #westy-input { flex: 1; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--r-sm);
   background: var(--surface); color: var(--ink); font-size: .86rem; }
-#westy-input:focus { outline: 3px solid var(--mp-ring); outline-offset: 0; border-color: var(--mp-focus); }
+#westy-input { border-color: var(--mp-control-border); }
+#westy-input:focus { outline: 0; border-color: var(--mp-focus); box-shadow: 0 0 0 3px var(--mp-ring); }
 
 
 /* Guided setup bubble (UX sweep 2026-07-29 — "it needs to be a bubble that pops up next to the next
