@@ -71,12 +71,10 @@ render_client_dashboard_content($client, $groups, $online, $total, $patchActive,
 if ($total === 0) {
     // A client with a setup link and no computer yet: the same "It didn't show up?" help as the setup
     // page, with the way back to that link. Only the link's row number is read, never the link itself.
-    require_once __DIR__ . '/../lib/home.php';
+    // (The lookup lives in lib/client_dashboard.php, which this page already loads: nothing else is required.)
     $waitingLink = 0;
     try {
-        foreach (mp_home_setups_read(db(), tenant_require(), gmdate('Y-m-d H:i:s')) as $setup) {   // newest first
-            if ((int)$setup['client_id'] === $clientId) { $waitingLink = (int)$setup['id']; break; }
-        }
+        $waitingLink = client_dashboard_waiting_setup_link(db(), $clientId);
     } catch (TenantScopeMissing|TenantNotScoped $e) {
         throw $e;
     } catch (Throwable $e) {

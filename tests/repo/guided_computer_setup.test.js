@@ -126,4 +126,13 @@ test('"It didn\'t show up?" says what to check, in order, without blame or a sec
   assert.match(client, /if \(\$total === 0\) \{/);
   assert.match(client, /\$notShowingFresh = 'deploy\.php\?resume=' \. \$waitingLink;/);
   assert.doesNotMatch(client, /key_value|id_make_share_token/);
+  // the lookup is in the library the page already loads (a page that needs a new file breaks every
+  // cut-down copy of the app), selects the row number only, and goes through the tenant seam
+  assert.doesNotMatch(client, /lib\/home\.php/);
+  assert.match(client, /\$waitingLink = client_dashboard_waiting_setup_link\(db\(\), \$clientId\);/);
+  const lookup = read('portal/lib/client_dashboard.php');
+  const body = lookup.slice(lookup.indexOf('function client_dashboard_waiting_setup_link'), lookup.indexOf('function client_dashboard_find_agents'));
+  assert.match(body, /tenant_prepare\(\$pdo,\s*'SELECT k\.id FROM enrollment_keys k JOIN clients c ON c\.id = k\.client_id AND c\.tenant_id = \?/);
+  assert.match(body, /WHERE c\.tenant_id = \? AND k\.client_id = \? AND k\.is_active = 1/);
+  assert.doesNotMatch(body, /key_value|k\.\*/);
 });
