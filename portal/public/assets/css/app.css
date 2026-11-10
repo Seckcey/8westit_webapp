@@ -1054,6 +1054,9 @@ html[data-motion="reduce"] *,html[data-motion="reduce"] *::before,html[data-moti
    here, so Disable / Reset password / Delete stay on one line on every row, also in a wide font */
 .users-grid th,.users-grid td{padding-left:12px;padding-right:12px}
 .users-grid .users-actions{gap:4px}
+/* "you" sits under the name, not beside it: the Person column then needs only the name's width, and
+   that width goes to the row of actions */
+.users-person .tag{display:block;width:max-content;margin:3px 0 0}
 .users-grid .users-actions .btn-sm{padding-left:8px;padding-right:8px}
 /* two classes on purpose: the phone rule ".inline-form label{min-width:100%}" would otherwise win and, inside
    a table cell, squeeze the box down to a few letters */

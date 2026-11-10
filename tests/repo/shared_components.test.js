@@ -351,6 +351,7 @@ test('Team: no email broken under a name, and the row of actions has room for al
   assert.ok(users.includes('<table class="grid users-grid" data-phone="stack">'));
   assert.match(rule(APP_CSS, '.users-grid th,.users-grid td'), /padding-left:12px;padding-right:12px/);
   assert.match(rule(APP_CSS, '.users-grid .users-actions .btn-sm'), /padding-left:8px;padding-right:8px/);
+  assert.match(rule(APP_CSS, '.users-person .tag'), /display:block;width:max-content/, 'the "you" tag does not widen the Person column');
 });
 
 test('Platform operations: the hint in the alert-email box fits the box', () => {
