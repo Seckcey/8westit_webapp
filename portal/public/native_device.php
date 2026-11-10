@@ -11,7 +11,7 @@ $id = (int)($_GET['id'] ?? 0);
 $q = tenant_prepare(db(), 'SELECT a.*,c.name AS client_name FROM agents a JOIN clients c ON c.id=a.client_id AND c.tenant_id=? WHERE a.tenant_id=? AND a.id=? AND a.is_archived=0');
 $q->execute([tenant_require(), tenant_require(), $id]);
 $agent = $q->fetch(PDO::FETCH_ASSOC);
-if (!is_array($agent) || !in_array(mp_agent_platform($agent), ['linux', 'macos'], true)) { http_response_code(404); exit('Device not found.'); }
+if (!is_array($agent) || !in_array(mp_agent_platform($agent), ['linux', 'macos'], true)) { http_response_code(404); exit('Computer not found.'); }
 $platform = mp_agent_platform($agent);
 $flash = null;
 $advice = null;
@@ -43,7 +43,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         $payload = ['schema' => 'milepost.native_job.v1', 'operation' => $op, 'args' => $args];
         if ($op === 'command') $payload['timeout_seconds'] = filter_var($_POST['timeout'] ?? 60, FILTER_VALIDATE_INT) ?: 60;
         $jobId = mp_native_request(db(), $id, (int)$user['id'], (string)($_POST['request_key'] ?? ''), $payload, (string)($_POST['confirmation'] ?? ''));
-        $_SESSION['mp_flash'] = ['ok', 'Request sent. This device will report its progress in Activity.'];
+        $_SESSION['mp_flash'] = ['ok', 'Request sent. This computer will report its progress in Activity.'];
         header('Location: native_device.php?id=' . $id . '&tab=activity&job=' . $jobId . '#result-' . $jobId); exit;
         }
     } catch (InvalidArgumentException|RuntimeException $e) { $flash = ['err', $e instanceof PDOException ? 'Operation could not be queued.' : $e->getMessage()]; }

@@ -1,0 +1,46 @@
+/* Health board (noc.php). Page styles only; shared components come from app.css. */
+.noc-page{min-width:0}
+.noc-page .card{min-width:0}
+.noc-reviewed{display:inline-block;margin-right:6px;color:var(--ink-3);font-size:12.5px;white-space:nowrap}
+
+/* Each card is as tall as its own content. Client health and the capability list are tables with many
+   columns, so they take the full width; the two short cards sit side by side between them. */
+.noc-page .noc-cols{align-items:start}
+.noc-page .noc-clients,.noc-page .noc-caps{grid-column:1/-1}
+.noc-page .noc-clients td:nth-child(2){min-width:220px}
+.noc-page .noc-clients td,.noc-page .noc-caps td{vertical-align:top}
+.noc-page .noc-caps td:first-child{min-width:240px}
+.noc-page .grid.mini td:last-child .btn-sm{margin:2px 0}
+
+@media(max-width:780px){
+  /* nothing may be wider than the screen: pills wrap, and a wide table scrolls inside its own card */
+  .noc-page .page-head{flex-wrap:wrap}
+  .noc-page .stat-pills{flex-wrap:wrap;min-width:0}
+  .noc-page .card{max-width:100%;overflow:hidden}
+  .experience-shell .noc-page .grid{display:block;position:relative;max-width:100%;overflow-x:auto}
+  .noc-page .noc-clients td:nth-child(2),.noc-page .noc-caps td:first-child{min-width:150px}
+  /* the chart keeps a readable size and scrolls sideways, instead of shrinking its labels to nothing */
+  .noc-page .mp-chart{aspect-ratio:auto;overflow-x:auto;-webkit-overflow-scrolling:touch}
+  .noc-page .mp-chart svg{width:640px;max-width:none}
+  .noc-page .mp-legend{flex-wrap:wrap}
+  .noc-page .mp-range{max-width:100%;overflow-x:auto}
+}
+
+@media(max-width:780px){
+  /* Open alerts on a phone: each alert is a card, so what is wrong (Condition) is always read in full
+     instead of being the column pushed off the right edge. */
+  .experience-shell .noc-page .noc-alerts,.noc-page .noc-alerts tbody{display:block;overflow:visible;border:0}
+  .noc-page .noc-alerts thead{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+  .noc-page .noc-alerts tbody tr{display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px 12px;align-items:center;padding:14px 0;border-bottom:1px solid var(--line)}
+  .noc-page .noc-alerts tbody tr:last-child{border-bottom:0}
+  .noc-page .noc-alerts tbody td{display:block;padding:0;border:0;min-width:0;width:auto}
+  .noc-page .noc-alerts td.na-severity{grid-column:1;grid-row:1}
+  .noc-page .noc-alerts td.na-age{grid-column:2;grid-row:1;text-align:right;white-space:nowrap}
+  .noc-page .noc-alerts td.na-age::before{content:attr(data-label) " "}
+  .noc-page .noc-alerts td.na-device{grid-column:1/-1;grid-row:2;font-weight:600;overflow-wrap:anywhere}
+  .noc-page .noc-alerts td.na-condition{grid-column:1/-1;grid-row:3;font-size:13.5px;color:var(--ink);overflow-wrap:anywhere}
+  .noc-page .noc-alerts td.na-owner{grid-column:1/-1;grid-row:4}
+  .noc-page .noc-alerts td.na-owner select{width:100%;max-width:260px;min-height:44px}
+  .noc-page .noc-alerts td.na-actions{grid-column:1/-1;grid-row:5;display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+  .noc-page .noc-alerts td.na-actions .btn-sm{flex:1 1 auto;min-height:44px;margin:0}
+}

@@ -123,11 +123,12 @@
    marks the body), the content column keeps 92px clear on that side, less whatever empty margin the
    centred column already has on a wide screen, so the helper never covers a control. */
 @media(min-width:781px) {
-  body.has-westy-helper.experience-shell main.container {padding-right:max(32px, calc(92px - max(0px, (100vw - var(--mp-sidebar-w,248px) - 1180px) / 2)))}
+  body.has-westy-helper.experience-shell main.container {--mp-helper-clear:max(32px, calc(92px - max(0px, (100vw - var(--mp-sidebar-w,248px) - 1180px) / 2)));padding-right:var(--mp-helper-clear)}
 }
 /* A phone has no 92px to give away at the side. There the guarantee is at the bottom: the page ends with
    96px under its last control (the helper is 56px tall, 20px from the bottom edge), so whatever the
-   helper is floating over can always be scrolled out from under it, down to the very last button. */
+   helper is floating over can always be scrolled out from under it, down to the very last button. And
+   while it would rest on a control it steps aside into the side margin, small (app.js, #westy-root.mp-aside). */
 @media(max-width:780px) {
   body.has-westy-helper.experience-shell main.container {padding-bottom:96px}
 }

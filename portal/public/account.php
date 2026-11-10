@@ -59,9 +59,9 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     }
 }
 $csrf = csrf_token();
-layout_header('My Milepost preferences', $user);
+layout_header('My preferences', $user);
 ?>
-<div class="page-head"><h1>My Milepost preferences</h1></div>
+<div class="page-head"><h1>My preferences</h1></div>
 <p class="page-sub">Personal settings for Milepost only. Your suite profile, appearance and security are managed in 8 West ID.</p>
 <?php if ($flash): ?><div class="alert alert-ok" role="status"><?= e($flash) ?></div><?php endif; ?>
 <?php if ($err): ?><div class="alert" role="alert"><?= e($err) ?></div><?php endif; ?>

@@ -230,6 +230,7 @@ function render_client_dashboard_content(
     $offline = max(0, $total - $online);
     $canAddComputers = !mp_house_reclaim_client_name_reserved(tenant_require(), (string)($client['name'] ?? ''));
     ?>
+    <link rel="stylesheet" href="assets/css/computers.css?v=<?= e(defined('MP_ASSET_VER') ? MP_ASSET_VER : '') ?>-cl3">
     <div class="page-head client-dashboard-head">
       <div>
         <p class="muted small">Client dashboard</p>

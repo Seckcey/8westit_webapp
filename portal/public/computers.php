@@ -120,7 +120,7 @@ function agent_row(array $r, array $v): void {
 
 layout_header('All computers', $user);
 ?>
-<link rel="stylesheet" href="assets/css/computers.css?v=<?= e(MP_ASSET_VER) ?>">
+<link rel="stylesheet" href="assets/css/computers.css?v=<?= e(MP_ASSET_VER) ?>-cl3">
 <div class="cl-page" data-computer-list>
 <div class="page-head">
   <div class="cl-head">
@@ -136,7 +136,6 @@ layout_header('All computers', $user);
     <p class="cl-summary">Every computer you manage, in one list. <a href="alerts.php">View alerts</a>.</p>
     <?php endif; ?>
   </div>
-  <?php if ($total > 0): ?><a class="btn btn-primary" href="deploy.php">Add computer</a><?php endif; ?>
 </div>
 <?php if (($user['role'] ?? '') === 'admin' && $onboarding['eligible'] && !$onboarding['complete']
     && in_array($onboardingPresentation['status'], ['paused', 'skipped'], true)): ?>

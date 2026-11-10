@@ -1,0 +1,155 @@
+'use strict';
+/**
+ * Screenshot-review fixes on the technician pages (Alerts, Health board, the computer page and its
+ * relatives, All computers, the client page). Source checks only: each one pins a fix that a later
+ * edit could quietly undo. Layout itself is looked at in the screens gallery.
+ */
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const root = path.resolve(__dirname, '..', '..');
+const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8').replace(/\r\n/g, '\n');
+
+const alerts = read('portal/public/alerts.php');
+const attentionCss = read('portal/public/assets/css/attention.css');
+const noc = read('portal/public/noc.php');
+const nocCss = read('portal/public/assets/css/noc.css');
+const workspace = read('portal/lib/agent_workspace.php');
+const computerCss = read('portal/public/assets/css/computer.css');
+const computers = read('portal/public/computers.php');
+const computersCss = read('portal/public/assets/css/computers.css');
+const terminal = read('portal/public/terminal.php');
+const dashboard = read('portal/lib/client_dashboard.php');
+
+test('Alerts: one filled Review, the description has the room, and a narrow list is cards', () => {
+  assert.match(alerts, /const review = el\('a', first \? 'btn-sm btn-primary' : 'btn-sm btn-ghost', 'Review issue'\);/, 'only the first Review is filled');
+  assert.equal((alerts.match(/'btn-sm btn-primary'/g) || []).length, 1, 'no other filled button is built for a row');
+  assert.match(alerts, /<table class="grid alerts-table">/);
+  for (const col of ['priority', 'device', 'problem', 'owner', 'actions']) {
+    assert.ok(alerts.includes(`class="alert-c-${col}"`), `the ${col} column head is named`);
+  }
+  assert.match(attentionCss, /\.alerts-page \.alerts-table th\.alert-c-priority\{width:1%\}/, 'Priority takes only the width of its label');
+  assert.match(alerts, /meta\.appendChild\(statusTag\(a\)\);[\s\S]*'Opened ' \+ ageWords/, 'status and age sit under the description, not in columns of their own');
+  assert.ok(!alerts.includes('>Opened</th>') && !alerts.includes('>Status</th><th scope="col" class="alert-c-owner"'), 'five columns, not seven');
+  assert.match(attentionCss, /@container alertslist \(max-width:860px\)\{[\s\S]*\.alerts-page \.alerts-table tbody tr\{display:grid/, 'cards in a narrow list');
+  assert.ok(alerts.includes("device:'this computer'") && !alerts.includes("device:'this device'"), 'an ignored alert says "this computer"');
+});
+
+test('Needs attention: every filter tab is in view on a phone', () => {
+  assert.match(attentionCss, /\.attention-filter-row \.seg\{width:100%;flex-wrap:wrap\}/);
+  assert.ok(!/\.attention-filter-row \.seg\{[^}]*overflow-x:auto/.test(attentionCss), 'the tabs do not scroll out of sight');
+});
+
+test('Health board: plain words, and each card has the width its content needs', () => {
+  assert.ok(noc.includes('assets/css/noc.css?v=<?= e(MP_ASSET_VER) ?>-noc2">'), 'the page links its own stylesheet, with its own version suffix');
+  // Open alerts on a phone: cards, so Condition (what is wrong) is read in full
+  assert.ok(noc.includes('<table class="grid mini noc-alerts">'));
+  for (const cell of ['na-severity', 'na-device', 'na-condition', 'na-age', 'na-owner', 'na-actions']) {
+    assert.ok(noc.includes(cell + '"'), `the ${cell} cell is named`);
+  }
+  assert.ok(nocCss.includes('.noc-page .noc-alerts tbody tr{display:grid;grid-template-columns:auto minmax(0,1fr);'), 'each alert is a card on a phone');
+  assert.ok(nocCss.includes('.noc-page .noc-alerts td.na-condition{grid-column:1/-1;grid-row:3;'), 'Condition has the full width of the card');
+  assert.ok(noc.includes('data-owner data-source=') && noc.includes('data-ack="<?= (int)$al[\'id\'] ?>" data-ack-action=') && noc.includes('data-mute="60" data-source='), 'the controls keep the attributes their script reads');
+  for (const raw of ['agent_update.target_version</code>', 'Phase 6.1', "textContent = 'acked'", '<th>Devices</th>', '<th>Device</th>', 'No devices to show']) {
+    assert.ok(!noc.includes(raw), `"${raw}" is not shown`);
+  }
+  assert.ok(!/^\s*acked\s*$/m.test(noc), 'a reviewed alert does not say "acked"');
+  assert.match(noc, /e\(\$capabilityLabel\(\(string\)\$row\['label'\]\)\)/, 'capability names are shown without their build-phase tag');
+  assert.ok(noc.indexOf('noc-busiest') < noc.indexOf('noc-caps'), '"Busiest right now" sits beside "Agent versions", before the capability list');
+  assert.match(nocCss, /\.noc-page \.noc-clients,\.noc-page \.noc-caps\{grid-column:1\/-1\}/, 'the two wide tables take the full width');
+  assert.match(nocCss, /\.noc-page \.noc-cols\{align-items:start\}/, 'a short card is not stretched to its neighbour');
+  assert.match(nocCss, /\.noc-page \.mp-chart svg\{width:640px;max-width:none\}/, 'the chart keeps a readable size on a phone');
+  assert.ok(read('portal/public/noc_data.php').includes("'label' => 'Busiest computer CPU'"));
+});
+
+test('Computer page: computer wording, plain Activity names, tabs and commands that fit a phone', () => {
+  assert.ok(workspace.includes("'details' => 'Computer details'") && !workspace.includes('Device details'));
+  assert.ok(!/inspect or manage this device/.test(workspace));
+  assert.match(workspace, /var TL_STATUS = \{ done: 'Finished', error: 'Failed'/, 'status keys get plain names');
+  assert.match(workspace, /if \(ev\.type === 'alert'\) return \{ title: 'Alert', detail: detail \};/, 'an alert is not titled with its rule key');
+  assert.match(workspace, /'Ended with error code ' \+ code\[1\]/, 'an exit code is said in words');
+  assert.ok(workspace.includes("'Milepost agent version not reported yet'"), 'a missing agent version is said, not left blank');
+  assert.ok(read('portal/public/agent.php').includes("assets/css/computer.css?v="), 'the page links its fixes');
+  assert.match(computerCss, /\.ws-tabs\{display:flex;flex-wrap:wrap;/, 'section tabs wrap on a phone');
+  assert.match(computerCss, /\.jobs-table tbody tr\{display:grid;/, 'a command is a card on a phone');
+  assert.match(computerCss, /\.ep-windows \.mp-tile,[^{]*\{padding:0;border-left:0\}/, 'usage tiles share one left edge');
+});
+
+test('Activity: only the feed\'s own fixed labels are reworded; a name a person or a script gave is left as written', () => {
+  // The display mapping is plain script inside the page: run it as it is.
+  const start = workspace.indexOf('  var TL_STATUS = {');
+  const end = workspace.indexOf('  function tlRow(rawEvent) {');
+  assert.ok(start > 0 && end > start, 'the mapping is where the test expects it');
+  const tlPlain = new Function(workspace.slice(start, end) + '\nreturn tlPlain;')();
+
+  // names given by a person: unchanged, whatever words they contain
+  assert.deepEqual(tlPlain({ source: 'jobs', type: 'quick_action', title: 'Restart audio device', detail: 'Done · exit 0' }),
+    { title: 'Restart audio device', detail: 'Completed without an error.' });
+  assert.equal(tlPlain({ source: 'jobs', type: 'quick_action', title: 'Reset RustDesk device ID', detail: 'Error · exit 3' }).title, 'Reset RustDesk device ID');
+  assert.equal(tlPlain({ source: 'jobs', type: 'quick_action', title: 'reboot_endpoint', detail: '' }).title, 'reboot_endpoint', 'a quick action named like a key keeps its name');
+  assert.deepEqual(tlPlain({ source: 'automation', type: 'self_heal', title: 'Self-healing: Clear device cache on endpoint', detail: 'Automated self-heal script ran on this device.' }),
+    { title: 'Self-healing: Clear device cache on endpoint', detail: 'Automated self-heal script ran on this computer.' });
+  assert.equal(tlPlain({ source: 'audit', type: 'audit:enroll', title: 'Device enrolled', detail: 'Host FRONT-device-01' }).detail, 'Host FRONT-device-01', 'a host name is not reworded');
+  assert.equal(tlPlain({ source: 'alerts', type: 'alert', title: 'Alert: usb_device', detail: 'USB device connected: endpoint reader' }).detail, 'USB device connected: endpoint reader', 'an alert reading is not reworded');
+  assert.equal(tlPlain({ source: 'audit', type: 'audit:tool_action_denied', title: 'Quick action blocked', detail: 'Reason: device_offline' }).detail, 'Reason: device_offline');
+
+  // the feed's own fixed labels: mapped one by one
+  assert.equal(tlPlain({ source: 'audit', type: 'audit:enroll', title: 'Device enrolled', detail: '' }).title, 'Computer enrolled');
+  assert.equal(tlPlain({ source: 'audit', type: 'audit:archive', title: 'Device archived', detail: '' }).title, 'Computer archived');
+  assert.equal(tlPlain({ source: 'audit', type: 'audit:remote_verification_receipt', title: 'Remote access verified', detail: 'Current endpoint generation passed.' }).detail,
+    'This computer passed verification as it is set up now.');
+  assert.equal(tlPlain({ source: 'jobs', type: 'command', title: 'script', detail: 'Error · exit 1' }).title, 'Saved script');
+  assert.equal(tlPlain({ source: 'jobs', type: 'command', title: 'script', detail: 'Error · exit 1' }).detail, 'Ended with error code 1.');
+  assert.equal(tlPlain({ source: 'alerts', type: 'alert', title: 'Alert: cpu_pct', detail: 'CPU above 90% for 15 minutes (93%)' }).title, 'Alert');
+
+  // and there is no general word replacement left to do it by accident
+  const mapping = workspace.slice(start, end);
+  assert.ok(!/\.replace\(/.test(mapping.replace(/title\.slice\(1\)\.replace\(\/_\/g, ' '\)/, '')), 'no general replace over titles or details');
+  assert.ok(!/tlWords/.test(workspace));
+  // every fixed sentence the mapping names is one the feed really sends
+  const feed = read('portal/lib/activity_events.php');
+  for (const fixed of ['Device enrolled', 'Device archived', 'Automated self-heal script ran on this device.', 'Current endpoint generation passed.']) {
+    assert.ok(feed.includes("'" + fixed + "'"), `the feed sends "${fixed}"`);
+  }
+});
+
+test('Terminal: one filled button on the page', () => {
+  assert.match(terminal, /class="btn-sm <\?= \$filled \? 'btn-primary' : 'btn-ghost' \?>" data-term-open=/);
+  assert.ok(terminal.includes('<h3>Pick a computer</h3>'));
+});
+
+test('All computers and the client page: no second Add computer, quiet row buttons, whole values', () => {
+  assert.equal((computers.match(/>Add computer<\/a>/g) || []).length, 1, 'only the empty state offers Add computer; the top bar has the other');
+  assert.match(computersCss, /td\.cl-c-system,\.cl-list \.agents-grid td\.cl-c-user\{white-space:normal;overflow-wrap:anywhere\}/, 'System and Signed in are not cut');
+  assert.ok(!/text-overflow:ellipsis/.test(computersCss.split('@media')[0].split('\n').filter((l) => l.includes('cl-c-system')).join('\n')));
+  assert.match(computersCss, /\.cl-c-action \.btn-sm\.btn-primary\{background:var\(--surface\);border-color:var\(--line-strong\);color:var\(--ink\)/, 'Connect is the quiet row style');
+  assert.ok(dashboard.includes('assets/css/computers.css?v='), 'the client page loads the same stylesheet');
+  assert.match(computersCss, /\.client-dashboard-site \.agents-grid td:last-child \.btn-sm\.btn-primary\{background:var\(--surface\)/);
+  assert.match(computersCss, /\.client-dashboard-site \.agents-grid th,[^{]*td\.cell-lastseen\{white-space:nowrap\}/, 'Status and Last seen stay on one line');
+});
+
+test('Release fixes: Mute keeps its length beside it, Owner fits, and a computer name stays on one line', () => {
+  // Alerts: the mute length and Mute are one group that never splits across lines
+  assert.match(alerts, /const mute = el\('span', 'alert-mute'\);\s*mute\.appendChild\(choices\);\s*mute\.appendChild\(btn\('Mute', 'btn-sm btn-ghost', \(\) => workflowMute\(a, Number\(choices\.value\)\)\)\);\s*actions\.appendChild\(mute\);/);
+  assert.match(attentionCss, /\.alerts-page \.alerts-table \.alert-mute\{display:flex;flex:1 1 100%;flex-wrap:nowrap;/);
+  // Owner: wide enough for "Unassigned" or a full name
+  assert.match(attentionCss, /\.alerts-page \.alerts-table th\.alert-c-owner\{width:196px\}/);
+  // "Technical details" shares the line of the status and the age
+  assert.match(attentionCss, /\.alerts-page \.alert-review-meta \.attention-technical\{margin:0;/);
+  // All computers at 1440: the list is 1116 wide; the fixed columns leave the name at least 200.
+  const width = (col) => Number((computersCss.match(new RegExp('\\.cl-list th\\.cl-c-' + col + '\\{width:(\\d+)px\\}')) || [])[1]);
+  const fixed = ['status', 'user', 'system', 'needs', 'seen', 'action'].reduce((sum, col) => sum + width(col), 0);
+  assert.ok(Number.isFinite(fixed), 'every fixed column has a pixel width');
+  assert.match(computersCss, /\.cl-list th\.cl-c-client\{width:17%\}/);
+  const name = 1116 - fixed - Math.round(1116 * 0.17);
+  assert.ok(name >= 200, 'the Computer column keeps at least 200px at 1440: ' + name);
+  assert.ok(width('user') >= 120 && width('system') >= 128, 'Signed in and System keep room for their values');
+  // the Mac and Linux page's button matches its tab
+  const native = read('portal/lib/native_workspace.php');
+  assert.ok(native.includes("'View computer details'") && !native.includes("'View device details'"));
+  // changed stylesheets carry a new suffix
+  assert.ok(alerts.includes('attention.css?v=<?= e(MP_ASSET_VER) ?>-alerts2">'));
+  assert.ok(computers.includes('computers.css?v=<?= e(MP_ASSET_VER) ?>-cl3">') && dashboard.includes('-cl3">'));
+});

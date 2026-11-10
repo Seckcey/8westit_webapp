@@ -194,7 +194,7 @@ queue_check(substr_count($h, 'aria-current="page"') === 1 && preg_match('/<a hre
 queue_check(str_contains($h, '<a href="work_queue.php?view=history">Older command history <span>1</span></a>') && str_contains($h, '<a href="work_queue.php?view=ignored">Manage ignored alerts <span>0</span></a>'), 'History and Ignored links with counts');
 queue_check(!str_contains($h, 'id="westy-selection"') && !str_contains($h, 'Automatic alert investigation is') && !str_contains($h, 'class="westy-alert-select"'), 'No Westy controls where Westy is not set up');
 queue_check(stripos($h, 'innerHTML') === false && !str_contains($h, 'fetch(') && !str_contains($h, 'href="remote.php'), 'No network request and no remote launch from this page');
-queue_check(str_contains($h, 'assets/css/attention.css?v=synthetic-workfirst2'), 'The stylesheet link carries its own version suffix');
+queue_check(str_contains($h, 'assets/css/attention.css?v=synthetic-workfirst3'), 'The stylesheet link carries its own version suffix');
 
 // A customer-side viewer may read but not ignore: no form is offered.
 $r = $run(['tenant_id' => 1, 'role' => 'viewer'], $sql, $alerts, $patch);

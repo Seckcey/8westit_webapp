@@ -17,7 +17,7 @@ if ($reminderClients === []) $rcfg = null;
 
 layout_header('Alerts', $user);
 ?>
-<link rel="stylesheet" href="assets/css/attention.css?v=<?= e(MP_ASSET_VER) ?>">
+<link rel="stylesheet" href="assets/css/attention.css?v=<?= e(MP_ASSET_VER) ?>-alerts2">
 <div class="alerts-page">
 <div class="page-head">
   <h2>Alerts</h2>
@@ -54,7 +54,7 @@ layout_header('Alerts', $user);
 </details>
 
 <div class="seg-switched" data-section="alerts">
-  <section class="card">
+  <section class="card alerts-list-card">
     <div class="card-head">
       <h3>Alerts</h3>
       <div class="seg" id="filter-tabs" role="group" aria-label="Filter alert status">
@@ -68,14 +68,14 @@ layout_header('Alerts', $user);
     <div id="alert-load-error" class="alert-load-error" role="status" hidden>Alerts could not be refreshed. Any rows below are from the last successful check. <button type="button" id="alert-retry" class="btn-sm btn-ghost">Try again</button></div>
     <div class="alert" id="network-alerts-unavailable" hidden>Network availability alerts are not ready yet; computer alerts below are still current.</div>
     <div class="alert" id="network-rules-unavailable" hidden>Interface alert rules are not ready yet; other alert sources below are still current.</div>
-    <table class="grid">
+    <table class="grid alerts-table">
       <thead>
-        <tr><th scope="col">Priority</th><th scope="col">Computer or device</th><th scope="col">What needs a look</th><th scope="col">Opened</th><th scope="col">Status</th><th scope="col">Owner</th><th scope="col">Next step</th></tr>
+        <tr><th scope="col" class="alert-c-priority">Priority</th><th scope="col" class="alert-c-device">Computer or device</th><th scope="col" class="alert-c-problem">What needs a look</th><th scope="col" class="alert-c-owner">Owner</th><th scope="col" class="alert-c-actions">Next step</th></tr>
       </thead>
       <tbody id="alerts-body">
-        <tr><td><span class="mp-skel"></span></td><td><span class="mp-skel"></span></td><td><span class="mp-skel"></span></td><td><span class="mp-skel"></span></td><td><span class="mp-skel"></span></td><td><span class="mp-skel"></span></td><td></td></tr>
-        <tr><td><span class="mp-skel"></span></td><td><span class="mp-skel"></span></td><td><span class="mp-skel"></span></td><td><span class="mp-skel"></span></td><td><span class="mp-skel"></span></td><td><span class="mp-skel"></span></td><td></td></tr>
-        <tr><td><span class="mp-skel"></span></td><td><span class="mp-skel"></span></td><td><span class="mp-skel"></span></td><td><span class="mp-skel"></span></td><td><span class="mp-skel"></span></td><td><span class="mp-skel"></span></td><td></td></tr>
+        <tr><td><span class="mp-skel"></span></td><td><span class="mp-skel"></span></td><td><span class="mp-skel"></span></td><td><span class="mp-skel"></span></td><td></td></tr>
+        <tr><td><span class="mp-skel"></span></td><td><span class="mp-skel"></span></td><td><span class="mp-skel"></span></td><td><span class="mp-skel"></span></td><td></td></tr>
+        <tr><td><span class="mp-skel"></span></td><td><span class="mp-skel"></span></td><td><span class="mp-skel"></span></td><td><span class="mp-skel"></span></td><td></td></tr>
       </tbody>
     </table>
   </section>
@@ -255,33 +255,39 @@ layout_header('Alerts', $user);
     const list = data.alerts || [];
     if (!list.length) {
       const tr = el('tr'); const td0 = el('td');
-      td0.colSpan = 7;
+      td0.colSpan = 5;
       td0.appendChild(emptyBox('—', state === 'active'
         ? 'No active alerts in the available reports.'
         : 'No alerts in this view.'));
       tr.appendChild(td0); body.appendChild(tr);
       return;
     }
+    // One filled button on the page: the first alert's Review. Every other Review is the quiet style.
+    let first = true;
     for (const a of list) {
       const tr = el('tr');
-      tr.appendChild(td(sevTag(a.severity)));
-      const dev = el('td');
+      tr.appendChild(td(sevTag(a.severity), 'alert-c-priority'));
+      const dev = el('td', 'alert-c-device');
       const link = el('a', null, a.device); link.href = a.resource_url || ('agent.php?id=' + a.agent_id);
       dev.appendChild(link); tr.appendChild(dev);
-      const problem = el('td');
+      const problem = el('td', 'alert-c-problem');
       problem.appendChild(el('div', 'alert-review-title', a.display_title || a.message || 'A monitoring rule needs review'));
       if (a.display_summary) problem.appendChild(el('p', 'alert-review-summary', a.display_summary));
       const technical = el('details', 'attention-technical');
       technical.appendChild(el('summary', null, 'Technical details'));
       technical.appendChild(el('p', null, a.technical_detail || a.message || 'No original reading available.'));
-      problem.appendChild(technical);
-      tr.appendChild(problem);
-      const age = el('td', 'muted small alert-age');
-      const ageTime = el('time', null, humanAge(a.age_secs));
+      // Status and age sit under the description, so the description has the width of three columns.
+      const meta = el('div', 'alert-review-meta');
+      meta.appendChild(statusTag(a));
+      const ageWords = humanAge(a.age_secs);
+      const ageTime = el('time', 'alert-age', ageWords === 'Time unavailable'
+        ? 'Opened: time unavailable' : 'Opened ' + ageWords.charAt(0).toLowerCase() + ageWords.slice(1));
       if (a.opened_at) ageTime.title = a.opened_at + ' UTC';
-      age.appendChild(ageTime); tr.appendChild(age);
-      tr.appendChild(td(statusTag(a)));
-      const owner = el('td', 'muted small');
+      meta.appendChild(ageTime);
+      meta.appendChild(technical);
+      problem.appendChild(meta);
+      tr.appendChild(problem);
+      const owner = el('td', 'muted small alert-c-owner');
       if (data.workflow_ready) {
         const select = el('select');
         select.setAttribute('aria-label', 'Person reviewing ' + a.device);
@@ -300,9 +306,10 @@ layout_header('Alerts', $user);
         owner.appendChild(select);
       } else owner.textContent = '—';
       tr.appendChild(owner);
-      const act = el('td');
+      const act = el('td', 'alert-c-actions');
       const actions = el('div', 'alert-actions');
-      const review = el('a', 'btn-sm btn-primary', 'Review issue');
+      const review = el('a', first ? 'btn-sm btn-primary' : 'btn-sm btn-ghost', 'Review issue');
+      first = false;
       review.href = a.resource_kind === 'agent' ? ('agent.php?id=' + Number(a.agent_id) + '&tab=timeline') : (a.resource_url || 'network.php');
       actions.appendChild(review);
       if (a.status === 'open') actions.appendChild(btn('Acknowledge', 'btn-sm btn-ghost', () => act1(a.ack_action || 'ack', a.id)));
@@ -317,8 +324,11 @@ layout_header('Alerts', $user);
           choices.setAttribute('aria-label', 'Pause notifications for ' + a.device);
           [['15','15m'],['60','1h'],['240','4h'],['1440','1d']].forEach(([v,l]) => { const o=el('option',null,l);o.value=v;choices.appendChild(o); });
           choices.value = '60';
-          actions.appendChild(choices);
-          actions.appendChild(btn('Mute', 'btn-sm btn-ghost', () => workflowMute(a, Number(choices.value))));
+          // The length and the Mute button are one control: they stay side by side on a line of their own.
+          const mute = el('span', 'alert-mute');
+          mute.appendChild(choices);
+          mute.appendChild(btn('Mute', 'btn-sm btn-ghost', () => workflowMute(a, Number(choices.value))));
+          actions.appendChild(mute);
         }
       }
       act.appendChild(actions); tr.appendChild(act);
@@ -326,11 +336,11 @@ layout_header('Alerts', $user);
     }
   }
 
-  function td(node) { const c = el('td'); c.appendChild(node); return c; }
+  function td(node, cls) { const c = el('td', cls || null); c.appendChild(node); return c; }
   function titleCase(s) { s = String(s || ''); return s ? s.charAt(0).toUpperCase() + s.slice(1) : s; }
   function sevTag(sev) { return el('span', 'tag tag-sev-' + sev, titleCase(sev)); }
   function statusTag(a) {
-    const lbl = a.is_ignored ? 'Ignored · ' + ({once:'this occurrence',device:'this device',client:'this client'}[a.ignore_scope] || '') : ({ open: 'Open', acked: 'Being reviewed', resolved: 'Resolved' }[a.status] || titleCase(a.status));
+    const lbl = a.is_ignored ? 'Ignored · ' + ({once:'this occurrence',device:'this computer',client:'this client'}[a.ignore_scope] || '') : ({ open: 'Open', acked: 'Being reviewed', resolved: 'Resolved' }[a.status] || titleCase(a.status));
     const s = el('span', 'tag tag-st-' + a.status, lbl);
     if (a.status === 'acked' && a.acked_by) s.title = 'by ' + a.acked_by;
     return s;

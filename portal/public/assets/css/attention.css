@@ -183,8 +183,9 @@
 @media(max-width:780px){
   .attention-head-actions{width:100%}
   .attention-updated{flex:1 1 100%;margin:0}
-  .attention-filter-row .seg{width:100%;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
-  .attention-filter-row .seg-btn{flex:1 0 auto;justify-content:center;gap:4px;padding-left:6px;padding-right:6px;font-size:12.5px}
+  /* every filter is in view: the tabs take a second line when their counts make them too wide for one */
+  .attention-filter-row .seg{width:100%;flex-wrap:wrap}
+  .attention-filter-row .seg-btn{flex:1 0 auto;justify-content:center;gap:4px;min-height:40px;padding-left:8px;padding-right:8px;font-size:12.5px}
   .attention-search{flex:1 1 100%}
   .experience-shell .attention-search-field #wq-search{min-height:44px}
   .attention-westy .westy-selection-controls>button{min-height:44px;flex:1 1 150px}
@@ -205,3 +206,49 @@
 .alerts-page .alert-age time{display:block;white-space:nowrap}
 .alerts-page .alert-freshness{margin:0;color:var(--slate);font-size:.83rem}
 .alerts-page .alert-load-error{margin:10px 0 18px;padding:14px 16px;border:1px solid var(--alert-border);background:var(--alert-bg);color:var(--alert-text);border-radius:12px}
+
+/* Alerts list. What happened gets the room: its status and age sit under it, Priority takes the width
+   of its label, Owner and the actions are held to what their controls need, and the description has
+   the rest. */
+.alerts-page .alerts-list-card{container-type:inline-size;container-name:alertslist}
+.experience-shell .alerts-page .alerts-table{display:table;table-layout:auto;width:100%;overflow:visible}
+.alerts-page .alerts-table th.alert-c-priority{width:1%}
+.alerts-page .alerts-table td.alert-c-priority{white-space:nowrap}
+.alerts-page .alerts-table td{vertical-align:top}
+.alerts-page .alerts-table th.alert-c-device{width:17%}
+.alerts-page .alert-review-meta{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;margin-top:8px}
+.alerts-page .alert-review-meta time.alert-age{display:inline;color:var(--ink-3);font-size:12.5px;white-space:nowrap}
+.alerts-page .alert-review-meta .attention-technical[open]{flex:1 1 100%}
+/* "Technical details" sits on the same line as the status and the age, not a few pixels under it */
+.alerts-page .alert-review-meta .attention-technical{margin:0;font-size:12.5px}
+.alerts-page .alert-review-meta .attention-technical summary{display:inline-flex;align-items:center;min-height:24px}
+.alerts-page .alert-review-meta .attention-technical p{margin:6px 0 2px}
+/* Owner is wide enough for its longest option ("Unassigned", or a full name) */
+.alerts-page .alerts-table th.alert-c-owner{width:196px}
+.alerts-page .alerts-table td.alert-c-owner select{width:100%;min-width:0}
+.alerts-page .alerts-table th.alert-c-actions{width:236px}
+.alerts-page .alerts-table td.alert-c-device,.alerts-page .alerts-table td.alert-c-problem{overflow-wrap:anywhere}
+.alerts-page .alerts-table .alert-review-summary{max-width:70ch}
+.alerts-page .alerts-table .alert-actions{min-width:0}
+.alerts-page .alerts-table .alert-actions>a.btn-sm{flex:1 1 100%}
+.alerts-page .alerts-table .alert-actions>button.btn-sm{flex:1 1 auto}
+/* the mute length belongs to Mute: the two share a line and never split across lines */
+.alerts-page .alerts-table .alert-mute{display:flex;flex:1 1 100%;flex-wrap:nowrap;gap:8px;min-width:0}
+.alerts-page .alerts-table .alert-mute select{flex:none;width:auto}
+.alerts-page .alerts-table .alert-mute .btn-sm{flex:1 1 auto}
+
+/* narrow list (a phone, or a small screen beside the rail): each alert is a card, as on Needs attention */
+@container alertslist (max-width:860px){
+  .experience-shell .alerts-page .alerts-table,.alerts-page .alerts-table tbody{display:block}
+  .alerts-page .alerts-table thead{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+  .alerts-page .alerts-table tbody tr{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;padding:16px 14px;border-bottom:1px solid var(--line)}
+  .alerts-page .alerts-table tbody tr:last-child{border-bottom:0}
+  .alerts-page .alerts-table td{display:block;padding:0;border:0;min-width:0;width:auto}
+  .alerts-page .alerts-table td.alert-c-priority{grid-row:1}
+  .alerts-page .alerts-table td.alert-c-problem{grid-row:2}
+  .alerts-page .alerts-table td.alert-c-device{grid-row:3;font-weight:600}
+  .alerts-page .alerts-table td.alert-c-owner{grid-row:4;max-width:260px}
+  .alerts-page .alerts-table td.alert-c-actions{grid-row:5}
+  .alerts-page .alerts-table td.alert-c-owner select,.alerts-page .alerts-table .alert-actions select{min-height:44px}
+  .alerts-page .alerts-table .alert-actions>.btn-sm,.alerts-page .alerts-table .alert-mute .btn-sm{min-height:44px}
+}
