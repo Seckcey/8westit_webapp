@@ -48,7 +48,7 @@ const row = (name, key) => `<tr class="has-flags">
   <td class="muted small">60 min</td>
   <td class="muted small">3</td>
   <td><span class="tag">Off</span></td>
-  <td class="review-col-state"><span class="tag tag-st-acked">Only once approved</span></td>
+  <td class="review-col-state"><span class="tag tag-st-acked">Runs if approved</span></td>
 </tr>
 <tr class="review-flags-row"><td colspan="9"><div><span class="tag tag-st-acked">Review</span> Global scope — applies to all computers; requires explicit review.</div></td></tr>`;
 

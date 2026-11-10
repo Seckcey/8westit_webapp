@@ -146,15 +146,15 @@ $pages = [
     // The internal phase name is gone from what people read (owner's decision, 2026-11-09): the pages say
     // whether automatic fixes are switched on and what has to happen before they are.
     ['public/automation_review.php',
-        ["e('Review only — this page approves nothing and turns nothing on')", '<b>Review status</b>', "['On · not yet signed off', 'tag-st-acked']", "=> ['Only once approved', 'tag-st-acked']",
+        ["e('Review only — this page approves nothing and turns nothing on')", '<b>Review status</b>', "['On · not yet signed off', 'tag-st-acked']", "=> ['Runs if approved', 'tag-st-acked']",
          'The master switches below show whether scheduled tasks and alert-triggered fixes are switched on.',
          'the item and the script it runs must both be approved for their current versions on the Automation Approvals page',
-         '“Only once approved”: the task and the master switch are on, and it runs only when the task and the script it runs are both approved for their current versions.',
+         '“Runs if approved”: the task and the master switch are on, so it runs whenever the task and the script it runs are both approved for their current versions. This page does not read approvals; the Automation Approvals page shows them.',
          "['Off · nothing on it can run', '']", "=> ['No · turned off', '']", "=> ['No · master switch is off', 'tag-st-acked']",
          'A switch that is Off stops everything that depends on it: nothing on it can run, and nothing on it can be turned on.',
          '<th>Switch</th><th>Can it run?</th>', '“Switch” is the task’s own on/off setting.', '<th>Alert-triggered&nbsp;fix</th><th>Computer</th>', "e('No alert-triggered fixes.')"],
         ['Phase 4A: Review required', 'Phase 4A status', 'Phase 4A-unverified', 'It does not complete Phase 4A', 'Server setting <code>', 'Can run ·', 'its current version must be approved',
-         'Individually Off', 'Contained by master switch', 'Off · contained', 'it cannot dispatch', 'prevents that execution path', '<th>Device</th>', 'event automatic fixes', 'utomatic fix']],
+         'Individually Off', 'Contained by master switch', 'Off · contained', 'Only once approved', 'once approved”', 'it cannot dispatch', 'prevents that execution path', '<th>Device</th>', 'event automatic fixes', 'utomatic fix']],
     ['public/automation_closeout.php',
         ["e('Review only — this page approves nothing and turns nothing on')", 'Scripts and fixes shows whether scheduled tasks and alert-triggered fixes are switched on.', 'the same risk signals as the Script safety audit',
          'the item and the script it runs must both be approved for their current versions on the Automation Approvals page'],
@@ -191,6 +191,12 @@ $pages = [
     ['public/automation_closeout.php', ['<th>Alert-triggered&nbsp;fix</th><th>Computer</th>'], ['utomatic fix', '<th>Device</th>']],
     ['public/script_audit.php', ['an enabled schedule or alert-triggered fix'], ['utomatic fix']],
     ['lib/guide.php', ['Save alert-triggered fix'], ['utomatic fix']],
+    // The assistant uses the same name. None of these lines is part of the prompt whose hash an approval
+    // records: that is ai_system_prompt() and the diagnostics prompts in lib/ai.php, not the chat prompt.
+    ['lib/westy.php', ['or alert-triggered fix is saved', 'scheduled tasks, alert-triggered fixes, and alert rules', 'An alert-triggered fix applies to exactly one place — one computer,'],
+        ["or automatic fix is saved", "scheduled tasks, automatic fixes,", "'An automatic fix applies", 'one device, one group']],
+    ['public/api/assistant_apply.php', ["json_err('The alert-triggered fix did not save: '"], ['The automatic fix did not save']],
+    ['public/assets/js/westy.js', ["isAutomation ? 'Alert-triggered fix: ' :"], ["'Automatic fix: '"]],
     ['lib/automation_approval.php', ["'schedule' : 'alert-triggered fix'"], ['utomatic fix']],
     ['lib/automation_closeout.php', [], ['utomatic fix']],
     ['lib/script_audit.php', [], ['utomatic fix']],
@@ -324,6 +330,8 @@ words_check(!str_contains($updatesCss, '.upd-avg{margin-top:2px;font-size:12.5px
     'Updates: the average line may wrap inside a client card');
 words_check(str_contains($src('public/assets/css/bitdefender.css'), '@media(max-width:860px){.bd-computer-directory table,.bd-computer-directory tbody{display:block}'),
     'Protection: the computer list stacks before its card is too narrow');
+words_check(str_contains($src('public/assets/css/bitdefender.css'), '.bd-computer-directory td{display:block;min-width:0;border:0;padding:0!important;overflow-wrap:break-word}'),
+    'Protection: a computer name in the stacked list keeps whole words');
 words_check(str_contains($stackCss, '.fx-actions{white-space:nowrap}') && str_contains($stackCss, '@media(max-width:1240px){.fx-actions{white-space:normal}'),
     'Scripts and fixes: row buttons wrap before the table runs past the page');
 words_check(substr_count($src('public/automation.php'), '<td class="fx-actions">') === 4 && !str_contains($src('public/automation.php'), '<td style="white-space:nowrap">'),

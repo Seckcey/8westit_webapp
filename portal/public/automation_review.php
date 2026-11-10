@@ -46,7 +46,7 @@ $gateTag = static function (array $g): array {
 $containMeta = [
     'individually_off'             => ['No · turned off', ''],
     'contained_by_master_switch'   => ['No · master switch is off', 'tag-st-acked'],
-    'execution_capable_unverified' => ['Only once approved', 'tag-st-acked'],
+    'execution_capable_unverified' => ['Runs if approved', 'tag-st-acked'],
 ];
 $t = $snap['totals'];
 
@@ -146,7 +146,7 @@ layout_header('Automation safety review', $user);
       </tbody>
     </table>
     </div>
-    <p class="muted small"><?= e('“Switch” is the task’s own on/off setting. “Can it run?” answers for each task. “No · turned off”: the task itself is off. “No · master switch is off”: the task is on, but the Scheduled tasks master switch is off. “Only once approved”: the task and the master switch are on, and it runs only when the task and the script it runs are both approved for their current versions.') ?></p>
+    <p class="muted small"><?= e('“Switch” is the task’s own on/off setting. “Can it run?” answers for each task. “No · turned off”: the task itself is off. “No · master switch is off”: the task is on, but the Scheduled tasks master switch is off. “Runs if approved”: the task and the master switch are on, so it runs whenever the task and the script it runs are both approved for their current versions. This page does not read approvals; the Automation Approvals page shows them.') ?></p>
   <?php endif; ?>
 </section>
 
