@@ -49,9 +49,10 @@ $gmap = []; foreach ($groups  as $x) $gmap[(int)$x['id']] = $x['name'];
 $amap = []; foreach ($agents  as $x) $amap[(int)$x['id']] = $x['name'];
 $wmap = []; foreach ($windows as $x) $wmap[(int)$x['id']] = $x['name'];
 $label = static function (string $t, ?int $id) use ($cmap, $smap, $gmap, $amap): string {
-    if ($t === 'global') return 'Global';
+    // Display words only; the stored scope_type values are unchanged.
+    if ($t === 'global') return 'All computers';
     $m = ['client' => $cmap, 'site' => $smap, 'group' => $gmap, 'device' => $amap][$t] ?? [];
-    return ucfirst($t) . ': ' . ($m[$id] ?? "#$id");
+    return ($t === 'device' ? 'Computer' : ucfirst($t)) . ': ' . ($m[$id] ?? "#$id");
 };
 
 // Rollouts with per-state progress.
