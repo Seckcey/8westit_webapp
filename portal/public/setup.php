@@ -42,14 +42,16 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
 <link rel="icon" href="assets/img/favicon.ico" sizes="any">
 <link rel="apple-touch-icon" href="assets/img/apple-touch-icon.png">
 <script>(function(){try{var t=localStorage.getItem('mp-theme')||'system';document.documentElement.setAttribute('data-theme',t);}catch(e){document.documentElement.setAttribute('data-theme','system');}})();</script>
-<link rel="stylesheet" href="assets/css/app.css"></head>
+<link rel="stylesheet" href="assets/css/app.css?v=20261109-suite-look-v1"></head>
 <body class="login-body">
-<div class="login-card">
+<div class="login-hero">
   <div class="login-brand">
     <img src="assets/img/logo-stacked.png" alt="Milepost" class="login-logo">
     <span class="badge login-fallback-badge">8</span>
     <h1>Milepost</h1><p>First-run setup — create your admin account</p>
   </div>
+</div>
+<main class="login-card">
   <?php if ($msg): ?><div class="alert"><?= e($msg) ?></div><?php endif; ?>
   <form method="post">
     <label>Full name<input name="full_name" placeholder="Frank Gonzalez" value="<?= e($typedName) ?>"></label>
@@ -58,7 +60,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     <label>Confirm password<input type="password" name="password_confirm" required minlength="10" autocomplete="new-password"></label>
     <button class="btn-primary">Create account</button>
   </form>
-</div>
+</main>
 <script>
 (function () {
   var img = document.querySelector('.login-logo');

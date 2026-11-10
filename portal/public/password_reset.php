@@ -162,14 +162,16 @@ $csrf = csrf_token();
 <title>Reset password · Milepost</title>
 <link rel="icon" href="assets/img/favicon.ico" sizes="any">
 <script>(function(){try{var t=localStorage.getItem('mp-theme')||'system';document.documentElement.setAttribute('data-theme',t);}catch(e){document.documentElement.setAttribute('data-theme','system');}})();</script>
-<link rel="stylesheet" href="assets/css/app.css">
+<link rel="stylesheet" href="assets/css/app.css?v=20261109-suite-look-v1">
 </head>
 <body class="login-body">
-<div class="login-card">
+<div class="login-hero">
   <div class="login-brand">
     <h1>Reset password</h1>
     <p>Milepost · 8 West IT</p>
   </div>
+</div>
+<main class="login-card">
   <?php if ($notice): ?><div class="alert<?= $notice[0] === 'ok' ? ' alert-ok' : '' ?>"><?= e($notice[1]) ?></div><?php endif; ?>
 
   <?php if ($mode === 'perform'): ?>
@@ -190,6 +192,6 @@ $csrf = csrf_token();
   </form>
   <p class="small" style="text-align:center;margin:14px 0 0"><a href="login.php">&larr; Back to sign in</a></p>
   <?php endif; ?>
-</div>
+</main>
 </body>
 </html>
