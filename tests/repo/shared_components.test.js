@@ -137,8 +137,9 @@ test('Team and MSPs: boxes show whole values and a row of buttons shares one lin
   const users = read('portal/public/users.php');
   assert.match(users, /<label class="users-email"><span class="mp-visually-hidden">Sign-in email<\/span><input type="email" name="email"/);
   assert.match(users, /<div class="row-actions users-actions">/);
-  assert.match(rule(APP_CSS, '.inline-form .users-email'), /min-width:260px/);
-  assert.match(rule(APP_CSS, '.users-actions'), /flex-wrap:nowrap/);
+  assert.match(rule(APP_CSS, '.inline-form .users-email'), /min-width:240px/);
+  assert.match(rule(APP_CSS, '.users-quiet'), /width:0;min-width:100%/);
+  assert.doesNotMatch(APP_CSS, /\.users-actions\{flex-wrap:nowrap\}/, 'on a wide font the row wraps; the table must stay inside its card');
 
   const tenants = read('portal/public/tenants.php');
   assert.match(tenants, /<table class="grid tenants-grid" data-phone="stack">/);

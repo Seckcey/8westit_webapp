@@ -515,7 +515,8 @@ async function capture(ctx, { screen, role, state, dataset, view, query, openDet
     if (open === 'search') {
       await page.click('[data-mp-palette-open]', { timeout: 5000 });
       await page.waitForSelector('#mp-palette-input', { state: 'visible', timeout: 5000 });
-      if (type) { await page.keyboard.type(type); await page.waitForTimeout(600); }
+      if (type) await page.keyboard.type(type);
+      await page.waitForTimeout(600); // the list is filled from palette_data.php after the panel opens
       entry.shell = await page.evaluate(() => {
         const input = document.getElementById('mp-palette-input');
         return {

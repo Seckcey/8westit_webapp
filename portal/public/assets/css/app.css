@@ -1040,12 +1040,16 @@ html[data-motion="reduce"] *,html[data-motion="reduce"] *::before,html[data-moti
 @media(max-width:560px){.mp-route li{grid-template-columns:28px minmax(0,1fr)}.mp-route li>.btn-sm{grid-column:2;justify-self:start}}
 
 /* -- Team (users.php): the email box is wide enough for an address; the row's buttons stay on one line -- */
-.users-person strong{overflow-wrap:anywhere}
+/* the quiet second lines (username, what a role may do, last sign-in) never ask for width of their own:
+   they take the column the first line made and wrap inside it, so the table needs only what its names,
+   boxes and buttons need */
+.users-quiet{width:0;min-width:100%;overflow-wrap:anywhere}
 /* two classes on purpose: the phone rule ".inline-form label{min-width:100%}" would otherwise win and, inside
    a table cell, squeeze the box down to a few letters */
-.inline-form .users-email{flex:1 1 260px;min-width:260px;margin:0}
+.inline-form .users-email{flex:1 1 240px;min-width:240px;margin:0}
 .users-email input{margin-top:0}
-.users-actions{flex-wrap:nowrap}
+/* the row of actions may wrap onto a second line on a wide font: each label still stays on one line
+   (.row-actions .btn-sm), and the table never grows wider than its card */
 form[data-email-form]{flex-wrap:nowrap;align-items:center;gap:8px}
 
 /* -- MSPs (tenants.php): five columns that fit; names and addresses are shown whole -- */
