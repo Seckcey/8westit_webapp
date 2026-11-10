@@ -141,6 +141,12 @@ jobs:
       - name: Check the screens that must not scroll sideways
         shell: bash
         run: node portal/tests/screens_gallery_overflow_check.mjs "${RUNNER_TEMP:?}/screens-gallery/manifest.json"
+      # Screens that put a text box and a button on one row: fail this (not required) job when a button
+      # there takes more than one line at 1440, 1280 or 390 wide. The list is in the script.
+      - name: Check the buttons that must stay on one line
+        if: success() || failure()
+        shell: bash
+        run: node portal/tests/screens_gallery_button_check.mjs "${RUNNER_TEMP:?}/screens-gallery/manifest.json"
       - name: Write the gallery findings to the job summary
         if: always()
         shell: bash

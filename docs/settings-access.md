@@ -1,9 +1,9 @@
 # Milepost settings and access
 
 The shared account menu has one suite **Settings** entry in an ID
-session, going to ID's `settings.php`; **My Milepost preferences** in a local session
+session, going to ID's `settings.php`; **My preferences** in a local session
 goes to Milepost `account.php`. The sidebar always names the local page
-**My Milepost preferences**. The existing
+**My preferences**. The existing
 Milepost page retains personal Westy preferences and local recovery controls,
 with links to ID for suite profile/preferences. An issuer
 session receives identity-provider password guidance, including on a direct
@@ -12,7 +12,7 @@ local password recovery/change path. No role or login admission is changed.
 
 | Area | Existing admitted audience | Controls |
 |---|---|---|
-| My Milepost preferences | All existing Milepost users | Personal Westy preference; ID profile/preferences link; house-local password only |
+| My preferences | All existing Milepost users | Personal Westy preference; ID profile/preferences link; house-local password only |
 | Technician Workspace | Admin and technician | Normal support, deployment/enrollment, monitoring views, rename, existing client tools |
 | MSP Admin | Own-MSP admin | Operational recipients, staff access, company branding, policies, monitoring rules, integrations and Westy settings |
 | Platform Operations | Existing house tenant 1 admin | MSP tenancy and global mail diagnostics |
@@ -30,11 +30,11 @@ The ID hub owns personal settings, People, native Organization/report contact,
 and delegated Clients and company. Its Organization and Clients and company
 sections replace the separate account-menu **Client Admin in 8 West ID** shortcut.
 Milepost's normal support navigation stays in place. This is a staged entry-point
-consolidation: MSP Admin, Platform Operations and My Milepost preferences remain
+consolidation: MSP Admin, Platform Operations and My preferences remain
 available until their app-owned controls have equivalent authorized discovery.
 The ID hub does not yet render all Milepost settings.
 
-My Milepost preferences offers one page-content link to the ID Settings hub for
+My preferences offers one page-content link to the ID Settings hub for
 suite profile, security and preferences. Suite sessions keep their identity-provider
 password-recovery and ID passkey/MFA guidance beside that link. House-local recovery
 keeps its separate Milepost password form and the same suite-preferences link.

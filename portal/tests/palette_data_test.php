@@ -142,7 +142,7 @@ $pageNames = array_column($d['pages'], 'label', 'href');
 t('B: pages carry the rail names',
     ($pageNames['index.php'] ?? '') === 'Home' && ($pageNames['work_queue.php'] ?? '') === 'Needs attention'
     && ($pageNames['clients.php'] ?? '') === 'Clients & computers' && ($pageNames['computers.php'] ?? '') === 'All computers'
-    && ($pageNames['noc.php'] ?? '') === 'Health board' && ($pageNames['account.php'] ?? '') === 'My Milepost preferences'
+    && ($pageNames['noc.php'] ?? '') === 'Health board' && ($pageNames['account.php'] ?? '') === 'My preferences'
     && ($pageNames['bitdefender.php'] ?? '') === 'Protection' && ($pageNames['automation.php'] ?? '') === 'Scripts and fixes'
     && ($pageNames['deploy.php'] ?? '') === 'Add computer');
 t('B: a technician is offered no admin page', !isset($pageNames['users.php']) && !isset($pageNames['msp_settings.php']) && !isset($pageNames['script_library.php']) && !isset($pageNames['tenants.php']));
