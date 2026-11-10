@@ -220,8 +220,11 @@ const SCREEN_STATES = {
   'mobile_devices.php': [{ state: 'default' }, { state: 'clinic', query: 'client=40' },
     { state: 'connected', connected: true }, { state: 'connected-clinic', query: 'client=40', connected: true }],
   'security.php': [{ state: 'default' }, { state: 'connected', connected: true }],
-  'work_queue.php': [{ state: 'default' }, { state: 'row-menu', click: '#wq-table .attention-menu > summary' }],
-  'alerts.php': [{ state: 'default' }, { state: 'row-menu', click: '#alerts-body .attention-menu > summary' }],
+  'work_queue.php': [{ state: 'default' }, { state: 'row-menu', click: '#wq-table .attention-menu > summary' },
+    // the last row that has a menu: the panel must not be clipped by the card or the page
+    { state: 'row-menu-last', click: '#wq-table tbody tr:nth-last-child(1 of :has(.attention-menu)) .attention-menu > summary' }],
+  'alerts.php': [{ state: 'default' }, { state: 'row-menu', click: '#alerts-body .attention-menu > summary' },
+    { state: 'row-menu-last', click: '#alerts-body tr:last-child .attention-menu > summary' }],
   'automation.php': [{ state: 'default' }],
 };
 

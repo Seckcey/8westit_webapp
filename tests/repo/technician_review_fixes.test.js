@@ -137,6 +137,11 @@ test('Row menus: plain labels, a note under the choices, and an honest screensho
   const gallery = read('portal/tests/screens_gallery.mjs');
   assert.match(gallery, /await page\.click\(click, \{ timeout: 5000 \}\);[\s\S]{0,700}await page\.evaluate\(\(\) => window\.scrollTo\(0, 0\)\);/, 'the gallery returns to the top after a click, so the parked skip link is not drawn on the page');
   assert.ok(gallery.includes('skip_link_focused'), 'and records whether the skip link has focus');
+  // Needs attention: the menu opens under the whole action cell, so it hides no button of its own row
+  assert.ok(attentionCss.includes('.attention-list .grid td.attention-action{position:relative;white-space:nowrap}'));
+  assert.ok(attentionCss.includes('.attention-list .attention-menu{position:static}') && attentionCss.includes('.attention-list .attention-menu-panel{top:calc(100% - 8px);right:14px}'));
+  // and the gallery opens a menu on the last row of both lists, where a clipped panel would show
+  assert.ok(gallery.includes("state: 'row-menu-last', click: '#alerts-body tr:last-child .attention-menu > summary'") && gallery.includes("state: 'row-menu-last', click: '#wq-table tbody tr:nth-last-child(1 of :has(.attention-menu)) .attention-menu > summary'"));
 });
 
 test('"Computer" where a computer is meant, in the sentences tests used to pin', () => {

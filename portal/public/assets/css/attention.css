@@ -92,7 +92,11 @@
 .attention-age{color:var(--ink-3);font-size:12.5px}
 .attention-age span,.attention-age time{display:block;white-space:nowrap}
 .attention-age time{margin-top:2px;color:var(--ink);font-size:13.5px}
-.attention-list .grid td.attention-action{white-space:nowrap}
+.attention-list .grid td.attention-action{position:relative;white-space:nowrap}
+/* The row menu opens under the whole action cell, below "Troubleshoot with Westy", so it never hides a
+   button of the row it belongs to and no button's edge shows around it. */
+.attention-list .attention-menu{position:static}
+.attention-list .attention-menu-panel{top:calc(100% - 8px);right:14px}
 .attention-action-main{display:flex;align-items:flex-start;gap:6px}
 .attention-action-main>.btn-sm{flex:1 1 auto;min-width:76px;min-height:36px}
 /* asking Westy stays one click away on every alert row: a quiet button under Review */
@@ -170,6 +174,7 @@
   .attention-list .grid td.attention-item-copy,.attention-list .grid td.attention-c-computer,.attention-list .grid td.attention-action{grid-column:1/-1}
   .attention-client{display:inline;margin:0 0 0 8px}
   .attention-list .grid td.attention-action{margin-top:4px}
+  .attention-list .attention-menu-panel{top:calc(100% + 6px);right:0}
   .attention-action-main{gap:8px}
   .attention-action-main>.btn-sm,.attention-westy-link{min-height:44px}
   .attention-westy-link{margin-top:8px}

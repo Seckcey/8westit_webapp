@@ -164,6 +164,11 @@ function mp_security_gateway_request($tenant,$route,$config,$transport=null,$tim
    await page.keyboard.press('Escape');
    assert.ok(await page.evaluate(()=>document.activeElement.hasAttribute('data-test-resting')),'Escape does not pull focus back after it has left ('+resting+')');
    await opener.click();assert.equal(await isOpen(),true);
+   // The open menu sits under its row's buttons: it hides neither Review nor "Troubleshoot with Westy".
+   const covers=await menu.evaluate(el=>{const panel=el.querySelector('.attention-menu-panel').getBoundingClientRect(),cell=el.closest('td');
+    return [...cell.querySelectorAll('a.btn-sm')].filter(a=>{const b=a.getBoundingClientRect();return !(panel.top>=b.bottom-.5||panel.bottom<=b.top+.5||panel.left>=b.right-.5||panel.right<=b.left+.5);}).map(a=>a.childNodes[0].textContent.trim());});
+   assert.deepEqual(covers,[],'the open menu covers no button of its own row at '+width);
+   assert.ok(await menu.evaluate(el=>{const p=el.querySelector('.attention-menu-panel').getBoundingClientRect();return p.left>=0&&p.right<=innerWidth;}),'the open menu is inside the window at '+width);
    await page.locator('h2').first().click();
    assert.equal(await isOpen(),false,'a click elsewhere closes the menu');
   }
