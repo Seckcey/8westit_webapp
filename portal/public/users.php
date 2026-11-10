@@ -166,21 +166,21 @@ layout_header('Users', $user);
 <details class="card mp-adv users-backup"<?= $addFailed ? ' open' : '' ?> data-users-backup>
   <summary>Local Milepost sign-in (backup)</summary>
   <p class="muted small">A username and password that still work if 8 West ID is unreachable.</p>
-  <form method="post" class="inline-form" autocomplete="off">
-    <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
-    <input type="hidden" name="action" value="add">
-    <?php if ($hasEmail): ?><label>Sign-in email <small>(used to sign in and to reset the password)</small><input type="email" name="email" required placeholder="jsmith@8westit.com"></label><?php endif; ?>
-    <label>Username <small>(usually their email prefix)</small><input name="username" required placeholder="jsmith"></label>
-    <label>Full name<input name="full_name" placeholder="Jane Smith"></label>
-    <label>Role
-      <select name="role">
-        <option value="tech">Technician</option>
-        <option value="admin">Administrator</option>
-      </select>
-    </label>
-    <label>Password <small>(10+ characters)</small><input type="password" name="password" required></label>
-    <button class="btn-ghost">Create</button>
-  </form>
+  <form method="post" class="inline-form" autocomplete="off">
+    <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
+    <input type="hidden" name="action" value="add">
+    <?php if ($hasEmail): ?><label>Sign-in email <small>(used to sign in and to reset the password)</small><input type="email" name="email" required placeholder="jsmith@8westit.com"></label><?php endif; ?>
+    <label>Username <small>(usually their email prefix)</small><input name="username" required placeholder="jsmith"></label>
+    <label>Full name<input name="full_name" placeholder="Jane Smith"></label>
+    <label>Role
+      <select name="role">
+        <option value="tech">Technician</option>
+        <option value="admin">Administrator</option>
+      </select>
+    </label>
+    <label>Password <small>(10+ characters)</small><input type="password" name="password" required></label>
+    <button class="btn-ghost">Create</button>
+  </form>
   <p class="muted small">Administrators can manage users, keys, and settings. Technicians can use the dashboard, run approved actions, and connect to devices.</p>
 </details>
 <?php else: ?>
