@@ -22,7 +22,7 @@ $user = require_admin();
 require_once __DIR__ . '/../lib/settings_access.php';
 if (!mp_settings_platform($user)) {
     http_response_code(403);
-    exit('Platform mail diagnostics are available only to the house platform administrator.');
+    exit('Email delivery checks are available only to the house platform administrator.');
 }
 $csrf = csrf_token();
 $flash = $_SESSION['mp_flash'] ?? null; unset($_SESSION['mp_flash']);
@@ -62,7 +62,7 @@ $emailTo = array_values(array_filter((array)($a['email_to'] ?? []), 'is_string')
 
 layout_header('Email delivery', $user);
 ?>
-<div class="page-head"><h2>Outbound email</h2><a class="btn-sm btn-ghost" href="alerts.php">Back to Alerts</a></div>
+<div class="page-head"><h2>Email delivery</h2><a class="btn-sm btn-ghost" href="alerts.php">Back to Alerts</a></div>
 <p class="page-sub">Verify the portal can send mail. Settings live server-side in <code>config.php</code>; this page only reads their state and sends a test.</p>
 <?php if ($flash): ?><div class="alert<?= $flash[0] === 'ok' ? ' alert-ok' : '' ?>"><?= e($flash[1]) ?></div><?php endif; ?>
 

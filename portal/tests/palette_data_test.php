@@ -184,7 +184,7 @@ t('D: a viewer is offered no staff-only page and no admin page',
 /* ── 5. Administrators. ──────────────────────────────────────────────────────────────────────── */
 $admin = array_column($run(['id' => 8, 'tenant_id' => 2, 'role' => 'admin'])['data']['pages'], 'label', 'href');
 t('E: an administrator also gets MSP Admin pages and the script library',
-    ($admin['users.php'] ?? '') === 'Team' && ($admin['msp_settings.php'] ?? '') === 'Overview' && ($admin['script_library.php'] ?? '') === 'Script Library' && !isset($admin['tenants.php']));
+    ($admin['users.php'] ?? '') === 'Team' && ($admin['msp_settings.php'] ?? '') === 'MSP settings' && ($admin['script_library.php'] ?? '') === 'Script Library' && !isset($admin['tenants.php']));
 $houseRun = $run(['id' => 1, 'tenant_id' => 1, 'role' => 'admin']);
 $house = array_column($houseRun['data']['pages'], 'label', 'href');
 t('E: only a house administrator gets Platform operations', ($house['tenants.php'] ?? '') === 'Platform operations');

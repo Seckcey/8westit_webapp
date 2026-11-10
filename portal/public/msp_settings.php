@@ -21,9 +21,9 @@ try {
 } catch (Throwable $exception) {
     http_response_code(409); $error = 'Settings could not be saved. Reload the current values and try again.';
 }
-layout_header('MSP Admin', $user);
+layout_header('MSP settings', $user);
 ?>
-<div class="page-head"><h1>MSP Admin</h1></div>
+<div class="page-head"><h1>MSP settings</h1></div>
 <p class="page-sub">Configuration for your current MSP. Everyday support tools are under Technician tools.</p>
 <p class="settings-actions"><a class="btn-ghost" href="account.php">My preferences</a></p>
 <?php if ($saved): ?><p class="alert alert-ok" role="status">Operational alert recipients saved. No test email was sent.</p><?php endif; ?>
@@ -45,10 +45,10 @@ layout_header('MSP Admin', $user);
 <nav class="settings-links" aria-label="Team and company">
   <a class="btn-ghost" href="users.php">Team</a>
   <a class="btn-ghost" href="https://id.8westit.com/users.php">Suite team <span class="settings-link-hint">In 8 West ID</span></a>
-  <a class="btn-ghost" href="branding.php">Suite company branding</a>
-  <a class="btn-ghost" href="clients.php">Clients and shared operational details</a>
+  <a class="btn-ghost" href="branding.php">Company branding</a>
+  <a class="btn-ghost" href="clients.php">Clients &amp; computers</a>
 </nav><p class="muted small">Customer people and personal settings do not create Milepost operator accounts.</p></section>
-<section class="card settings-section"><h2>Monitoring and integrations</h2><p>Configure monitoring and tools for your MSP. For client monitoring settings, select a client through Clients and shared operational details under Team and company.</p>
+<section class="card settings-section"><h2>Monitoring and integrations</h2><p>Configure monitoring and tools for your MSP. For client monitoring settings, select a client through Clients &amp; computers under Team and company.</p>
 <nav class="settings-links" aria-label="Monitoring and integrations">
   <a class="btn-ghost" href="alerts.php">Monitoring rules and maintenance</a>
   <a class="btn-ghost" href="policies.php">Policies</a>
@@ -58,6 +58,6 @@ layout_header('MSP Admin', $user);
   <a class="btn-ghost" href="https://id.8westit.com/ai-settings.php">AI connection <span class="settings-link-hint">In 8 West ID</span></a>
   <a class="btn-ghost" href="network_integrations.php">Network integrations</a>
 </nav></section>
-<?php if (mp_settings_platform($user)): ?><section class="card settings-section"><h2>Platform Operations</h2><p class="muted">House platform administrators only. These controls apply beyond the current MSP.</p><nav class="settings-links" aria-label="Platform Operations"><a class="btn-ghost" href="tenants.php">MSP tenancy</a><a class="btn-ghost" href="email_test.php">Platform mail diagnostics</a></nav></section><?php endif; ?>
+<?php if (mp_settings_platform($user)): ?><section class="card settings-section"><h2>Platform operations</h2><p class="muted">House platform administrators only. These controls apply beyond the current MSP.</p><nav class="settings-links" aria-label="Platform operations"><a class="btn-ghost" href="tenants.php">Platform operations</a><a class="btn-ghost" href="email_test.php">Email delivery</a></nav></section><?php endif; ?>
 </div>
 <?php layout_footer();

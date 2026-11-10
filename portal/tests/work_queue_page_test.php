@@ -145,7 +145,7 @@ $tech = ['tenant_id' => 1, 'role' => 'tech'];
 // A technician in workspace 1, Westy queue not set up: five things, most urgent first.
 $r = $run($tech, $sql, $alerts, $patch);
 $h = $r['html'];
-queue_check($r['status'] === 200 && str_contains($h, '<title>Technician Workspace · Needs attention</title>'), 'The page title the browser tests rely on is unchanged');
+queue_check($r['status'] === 200 && str_contains($h, '<title>Needs attention</title>'), 'The page title is the page name, the one the browser tests rely on');
 queue_check(str_contains($h, '<h2>Needs attention</h2>') && !str_contains($h, 'attention-eyebrow'), 'One heading, no eyebrow above it');
 queue_check(str_contains($h, '<p class="attention-summary-line">5 things need a look. 1 is urgent.</p>'), 'One summary sentence: ' . (preg_match('/attention-summary-line">[^<]*/', $h, $m) ? $m[0] : 'missing'));
 queue_check(preg_match('/Updated <span data-utc="\d{4}-\d\d-\d\d \d\d:\d\d">\d\d:\d\d UTC<\/span>/', $h) === 1, 'The update time is marked up for local display');
@@ -208,7 +208,7 @@ queue_check(preg_match('/<section class="attention-westy westy-selection" id="we
 foreach (['id="westy-select-visible">Select visible alerts<', 'id="westy-clear-selection">Clear selection<', 'id="westy-selected-count"', 'id="westy-start-queue" disabled>Start Westy<',
           'id="westy-selection-list"', 'id="westy-selection-error"'] as $needle) queue_check(str_contains($h, $needle), "Queue control: $needle");
 queue_check(strpos($h, 'id="westy-selection"') < strpos($h, 'id="wq-table"'), 'The Westy bar is above the list it selects from');
-queue_check(preg_match('/<input type="checkbox" class="westy-alert-select" value="100" data-summary="Harbor Dental · FRONTDESK-02 \(device #10\) · Storage space needs a check \(C:\)"><span class="attention-sr">Select alert 100<\/span>/', $h) === 1, 'Alert rows carry a tick box named "Select alert <id>"');
+queue_check(preg_match('/<input type="checkbox" class="westy-alert-select" value="100" data-summary="Harbor Dental · FRONTDESK-02 \(computer #10\) · Storage space needs a check \(C:\)"><span class="attention-sr">Select alert 100<\/span>/', $h) === 1, 'Alert rows carry a tick box named "Select alert <id>"');
 queue_check(substr_count($h, 'class="westy-alert-select"') === 2 && str_contains($h, '<table class="grid has-select" id="wq-table">'), 'Only alerts can be ticked');
 queue_check(str_contains($h, '<td colspan="6"'), 'The no-match row spans the extra column');
 queue_check(str_contains($h, 'This computer is offline, so Westy will wait.'), 'A reason Westy would defer an alert is shown on its row');

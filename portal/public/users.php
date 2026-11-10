@@ -117,7 +117,7 @@ layout_header('Team', $user);
         <?php endif; ?>
         <td>
           <?= $isAdminRole ? 'Administrator' : 'Technician' ?>
-          <div class="small muted users-quiet"><?= $isAdminRole ? 'Can manage users, keys, and settings' : 'Can view devices and run approved actions' ?></div>
+          <div class="small muted users-quiet"><?= $isAdminRole ? 'Can manage users, keys, and settings' : 'Can view all clients and run approved actions' ?></div>
         </td>
         <td><?= $u['is_active'] ? '<span class="tag tag-done">Active</span>' : '<span class="tag">Disabled</span>' ?>
           <div class="small muted users-quiet"><?= e($u['last_login_at'] ? 'Last sign-in ' . time_ago($u['last_login_at']) : 'Never signed in') ?></div></td>
@@ -182,7 +182,7 @@ layout_header('Team', $user);
     <label>Password <small>(10+ characters)</small><input type="password" name="password" required></label>
     <button class="btn-ghost">Create</button>
   </form>
-  <p class="muted small">Administrators can manage users, keys, and settings. Technicians can use the dashboard, run approved actions, and connect to devices.</p>
+  <p class="muted small">Administrators can manage users, keys, and settings. Technicians can view clients and their computers, phones, tablets and network devices, run approved actions, and connect to computers.</p>
 </details>
 <?php else: ?>
 <p class="muted" data-users-no-local>Your team signs in with 8 West ID, so there is no local password to set up here.</p>

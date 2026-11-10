@@ -21,7 +21,7 @@ layout_header('Alerts', $user);
 <div class="alerts-page">
 <div class="page-head">
   <h2>Alerts</h2>
-  <?php if (mp_settings_platform($user)): ?><a class="btn-sm btn-ghost" href="email_test.php" style="margin-left:auto">Platform mail diagnostics</a><?php endif; ?>
+  <?php if (mp_settings_platform($user)): ?><a class="btn-sm btn-ghost" href="email_test.php" style="margin-left:auto">Email delivery</a><?php endif; ?>
   <div class="seg" id="section-tabs" role="group" aria-label="Alert settings views">
     <button type="button" class="seg-btn is-on" data-section="alerts" aria-pressed="true">Alerts</button>
     <button type="button" class="seg-btn" data-section="rules" aria-pressed="false">Alert rules</button>
