@@ -193,7 +193,7 @@ layout_header('Westy Troubleshooting', $user);
 <p class="page-sub">Westy opens or claims the Safeharbor ticket, checks this computer, and asks you to approve proposed changes. Fresh monitoring must confirm recovery before the ticket closes. Coastmark handles reviewed billing.</p>
 <?php if (!$workflowReady): ?><div class="alert" role="status"><strong>Westy needs setup for this alert.</strong><ul><?php foreach ($workflowReasons as $reason): ?><li><?= e(westy_queue_reason($reason)) ?></li><?php endforeach; ?></ul><a href="westy_diag.php?agent_id=<?= $selectedAgent ?>">Open standalone diagnostics</a></div><?php endif; ?>
 <?php else: ?>
-<p class="page-sub">Describe the problem, pick a device, and Westy works the loop with you — form a
+<p class="page-sub">Describe the problem, pick a computer, and Westy works the loop with you — form a
   hypothesis, run a probe, read the result, repeat — up to 8 diagnostic steps, then a plain-English report.
   Supported Windows computers first receive OS, update and hardware checks; these preparation steps do not consume the diagnostic budget.
   Reviewed checks and ordinary task actions follow your permission level and workspace settings.
@@ -215,9 +215,9 @@ layout_header('Westy Troubleshooting', $user);
       </div>
     <?php endif; ?>
     <form id="wd-start-form">
-      <label>Device
+      <label>Computer
         <select id="wd-agent" required>
-          <option value="">Pick a Windows device…</option>
+          <option value="">Pick a Windows computer…</option>
           <?php $lastClient = null;
           foreach ($devices as $a):
             $client = (string)($a['client_name'] ?? '');
@@ -236,9 +236,9 @@ layout_header('Westy Troubleshooting', $user);
       </label>
     <?php if (!$devices): ?>
       <p class="alert alert-info">No Windows agents in your tenant can run PowerShell probes yet.
-        Diagnostics need an enrolled Windows device (Linux and macOS agents are out of scope for this phase).</p>
+        Diagnostics need an enrolled Windows computer (Linux and macOS agents are out of scope for this phase).</p>
     <?php elseif (!$anyOnline): ?>
-      <p class="alert alert-info">Every probe-capable device is offline right now — Westy can only work a live device.</p>
+      <p class="alert alert-info">Every computer Westy can check is offline right now — Westy can only work on one that is online.</p>
     <?php endif; ?>
       <label>What's wrong?
         <textarea id="wd-problem" rows="3" maxlength="2000" required
@@ -290,7 +290,7 @@ layout_header('Westy Troubleshooting', $user);
         <button class="btn-sm btn-primary" id="wd-followup-send">Ask Westy</button>
         <p class="muted small" id="wd-followup-left"></p>
         <p class="muted small">Westy answers from this session's evidence only — it cannot run new
-          checks here. To probe the device again, start a new diagnostic session above.</p>
+          checks here. To probe the computer again, start a new diagnostic session above.</p>
       </form>
     </div>
   </section>

@@ -43,7 +43,7 @@ function mp_review_containment(bool $enabled, bool $gateOn): string
 /** Safe, non-sensitive scope label from type + id only (no name lookup, so the helper stays DB-free). */
 function mp_review_scope_label(string $type, $id): string
 {
-    if ($type === 'global') return 'All devices';
+    if ($type === 'global') return 'All computers';
     $known = ['client' => 'Client', 'site' => 'Site', 'group' => 'Group', 'device' => 'Device'];
     $word = $known[$type] ?? 'Scope';
     $idN = ($id === null || $id === '') ? 0 : (int)$id;

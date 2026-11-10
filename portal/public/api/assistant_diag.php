@@ -190,7 +190,7 @@ case 'snapshot':
 case 'start':
     $agentId = (int)($_POST['agent_id'] ?? 0);
     $problem = trim((string)($_POST['problem'] ?? ''));
-    if ($agentId <= 0) json_err('Pick a device.', 400);
+    if ($agentId <= 0) json_err('Pick a computer.', 400);
     if ($problem === '') json_err('Describe the problem first.', 400);
     if (mb_strlen($problem) > 2000) json_err('Keep the problem under 2000 characters.', 400);
 

@@ -102,9 +102,20 @@ test('a computer is called a computer', () => {
   }
   assert.match(read('portal/public/agent.php'), /'Every computer must belong to a client\.'/);
   // a role's line says everything the role can see, not only computers
-  assert.ok(read('portal/public/users.php').includes("'Can view clients, computers, phones, tablets and network devices, and run approved actions'"));
+  const team = read('portal/public/users.php');
+  assert.ok(team.includes("'Can view all clients and run approved actions'"), 'short enough for its column, and not only computers');
+  assert.ok(team.includes('Technicians can view clients and their computers, phones, tablets and network devices,'), 'the full list is written out once');
   assert.match(read('portal/public/customer_monitoring.php'), /<h2>Computer coverage<\/h2>/);
   assert.match(read('portal/public/work_queue.php'), /' \(computer #'\.\$aid\.'\) · '/);
+  // the scope of a schedule or automatic fix, and the Westy diagnostics page
+  for (const file of ['portal/public/automation.php', 'portal/public/automation_approvals.php', 'portal/lib/automation_review.php']) {
+    assert.ok(!read(file).includes('All devices'), `${file} says "All computers"`);
+    assert.ok(read(file).includes('All computers'));
+  }
+  const diag = read('portal/public/westy_diag.php');
+  assert.ok(diag.includes('pick a computer') && diag.includes('Pick a Windows computer…') && diag.includes('<label>Computer'));
+  assert.ok(!/pick a device|Pick a Windows device|<label>Device|probe the device|live device/.test(diag));
+  assert.ok(read('portal/public/api/assistant_diag.php').includes("json_err('Pick a computer.', 400);"));
   // phones and tablets keep their own words
   assert.match(read('portal/lib/mobile_devices.php'), /<h2>Phones &amp; tablets<\/h2>/);
 });
