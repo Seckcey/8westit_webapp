@@ -17,7 +17,7 @@ if ($reminderClients === []) $rcfg = null;
 
 layout_header('Alerts', $user);
 ?>
-<link rel="stylesheet" href="assets/css/attention.css?v=<?= e(MP_ASSET_VER) ?>-alerts3">
+<link rel="stylesheet" href="assets/css/attention.css?v=<?= e(MP_ASSET_VER) ?>-alerts4">
 <div class="alerts-page">
 <div class="page-head">
   <h2>Alerts</h2>
@@ -328,8 +328,11 @@ layout_header('Alerts', $user);
           choices.setAttribute('aria-label', 'Pause notifications for ' + a.device);
           [['15','15 minutes'],['60','1 hour'],['240','4 hours'],['1440','1 day']].forEach(([v,l]) => { const o=el('option',null,l);o.value=v;choices.appendChild(o); });
           choices.value = '60';
-          mute.appendChild(btn('Mute for', 'alert-menu-item', () => workflowMute(a, Number(choices.value))));
-          mute.appendChild(choices);
+          mute.appendChild(el('span', 'alert-menu-mute-label', 'Mute notifications for'));
+          const controls = el('div', 'alert-menu-mute-controls');
+          controls.appendChild(choices);
+          controls.appendChild(btn('Mute', 'btn-sm btn-ghost alert-menu-mute-go', () => workflowMute(a, Number(choices.value))));
+          mute.appendChild(controls);
           more.push(mute);
         }
       }

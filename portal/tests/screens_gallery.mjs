@@ -501,7 +501,20 @@ async function capture(ctx, { screen, role, state, dataset, view, query, openDet
     await page.waitForLoadState('networkidle', { timeout: 2500 }).catch(() => {});
     await page.evaluate(() => document.fonts && document.fonts.ready).catch(() => {});
     if (openDetails) { await page.evaluate(() => document.querySelectorAll('main details').forEach((d) => { d.open = true; })); await page.waitForTimeout(300); }
-    if (click) { await page.click(click, { timeout: 5000 }); await page.waitForTimeout(300); }
+    if (click) {
+      await page.click(click, { timeout: 5000 });
+      // The click scrolls its target into view. A full-page screenshot of a scrolled page also draws what
+      // sits just above the window: the skip link, which is parked there until it has keyboard focus,
+      // would show as a chip on the page although nobody can see it. Back to the top, as a person who
+      // opens the first row's menu would be; what the click opened stays open.
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await page.waitForTimeout(300);
+      entry.after_click = await page.evaluate(() => {
+        const skip = document.querySelector('.skip-link');
+        return { scroll_y: Math.round(window.scrollY), skip_link_focused: Boolean(skip) && document.activeElement === skip,
+          focus: document.activeElement ? document.activeElement.tagName.toLowerCase() : null };
+      });
+    }
     if (open === 'menu') {
       await page.click('#nav-toggle', { timeout: 5000 });
       await page.waitForTimeout(300);

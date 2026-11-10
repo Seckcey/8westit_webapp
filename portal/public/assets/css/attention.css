@@ -234,9 +234,14 @@
 .alerts-page .alerts-table .alert-actions{display:flex;flex-wrap:nowrap;align-items:flex-start;gap:6px;min-width:0}
 .alerts-page .alerts-table .alert-actions>a.btn-sm{flex:1 1 auto;min-width:112px;min-height:36px;white-space:nowrap}
 .alerts-page .alert-menu .attention-menu-panel{width:232px}
-.alerts-page .alert-menu-mute{display:flex;align-items:center;gap:6px;padding-right:6px}
-.alerts-page .alert-menu-mute button{flex:1 1 auto;width:auto}
-.alerts-page .alert-menu-mute select{flex:none;width:auto;min-width:0;min-height:36px;padding-top:4px;padding-bottom:4px}
+/* Mute: what it does, how long, and a bordered button that is plainly the control that applies it */
+.alerts-page .alert-menu-mute{margin-top:6px;padding:8px 10px 6px;border-top:1px solid var(--line)}
+.alerts-page .alert-menu-mute-label{display:block;margin-bottom:6px;color:var(--slate);font-size:12.5px;font-weight:600}
+.alerts-page .alert-menu-mute-controls{display:flex;align-items:center;gap:8px}
+.alerts-page .alert-menu-mute select{flex:1 1 auto;width:auto;min-width:0;min-height:36px;padding-top:4px;padding-bottom:4px}
+.alerts-page .attention-menu-panel .alert-menu-mute-go{flex:none;width:auto;min-width:72px;min-height:36px;justify-content:center;padding:6px 14px;
+  border:1px solid var(--line-strong);border-radius:var(--r-md);background:var(--surface);font-weight:600}
+.alerts-page .attention-menu-panel .alert-menu-mute-go:hover{background:var(--surface-2)}
 
 /* narrow list (a phone, or a small screen beside the rail): each alert is a card, as on Needs attention */
 @container alertslist (max-width:860px){
@@ -250,7 +255,7 @@
   .alerts-page .alerts-table td.alert-c-device{grid-row:3;font-weight:600}
   .alerts-page .alerts-table td.alert-c-owner{grid-row:4;max-width:260px}
   .alerts-page .alerts-table td.alert-c-actions{grid-row:5}
-  .alerts-page .alerts-table td.alert-c-owner select,.alerts-page .alert-menu-mute select{min-height:44px}
+  .alerts-page .alerts-table td.alert-c-owner select,.alerts-page .alert-menu-mute select,.alerts-page .attention-menu-panel .alert-menu-mute-go{min-height:44px}
   .alerts-page .alerts-table .alert-actions>a.btn-sm{min-height:44px}
   .alerts-page .alert-menu>summary{width:44px;height:44px}
   .alerts-page .alert-menu .attention-menu-panel button{min-height:44px}

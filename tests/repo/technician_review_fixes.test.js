@@ -45,7 +45,10 @@ test('Alerts: a row shows Review and a menu; the menu holds the same actions wit
   assert.ok(alerts.includes("more.push(btn('Acknowledge', 'alert-menu-item', () => act1(a.ack_action || 'ack', a.id)));"), 'Acknowledge');
   assert.ok(alerts.includes("more.push(btn('Resolve', 'alert-menu-item', () => act1('resolve', a.id)));"), 'Resolve');
   assert.ok(alerts.includes("btn('Unmute', 'alert-menu-item', () => workflowMute(a, 0));"), 'Unmute');
-  assert.ok(alerts.includes("btn('Mute for', 'alert-menu-item', () => workflowMute(a, Number(choices.value)))"), 'Mute, with the chosen time');
+  assert.ok(alerts.includes("btn('Mute', 'btn-sm btn-ghost alert-menu-mute-go', () => workflowMute(a, Number(choices.value)))"), 'Mute, with the chosen time');
+  // Mute reads as a label, a length and a button that applies it: never a label with no control
+  assert.ok(alerts.includes("mute.appendChild(el('span', 'alert-menu-mute-label', 'Mute notifications for'));"), 'what the control does is said first');
+  assert.match(attentionCss, /\.alerts-page \.attention-menu-panel \.alert-menu-mute-go\{[^}]*border:1px solid var\(--line-strong\)/, 'the Mute button looks like a button');
   assert.match(alerts, /\[\['15','15 minutes'\],\['60','1 hour'\],\['240','4 hours'\],\['1440','1 day'\]\]/, 'the same four mute lengths, in words');
   assert.ok(alerts.includes("if (a.status === 'open') more.push(") && alerts.includes("if (a.can_resolve && (a.status === 'open' || a.status === 'acked')) more.push("), 'offered under the same conditions');
   assert.ok(alerts.includes("post({action:'workflow_mute', source:alert.workflow_source, id:alert.id, minutes})") && alerts.includes("post({action:'workflow_assign', source:a.workflow_source, id:a.id, assignee_id:select.value})"), 'the requests are unchanged');
@@ -121,6 +124,19 @@ test('Second look: client page cards on a phone, the Mac and Linux page, and til
   const gallery = read('portal/tests/screens_gallery.mjs');
   assert.ok(gallery.includes("{ state: 'row-menu', click: '#alerts-body .attention-menu > summary' }") && gallery.includes("{ state: 'row-menu', click: '#wq-table .attention-menu > summary' }"),
     'the screens gallery opens a row menu on Alerts and Needs attention, so a review sees it');
+});
+
+test('Row menus: plain labels, a note under the choices, and an honest screenshot', () => {
+  const queue = read('portal/public/work_queue.php');
+  assert.ok(queue.includes('value="once">Ignore once</button>') && queue.includes('value="device">Ignore for this computer</button>') && queue.includes('>Ignore for this client</button>'), 'sentence case, and "computer"');
+  assert.ok(!/Ignore Once|Ignore for this Device|Ignore for this Client/.test(queue));
+  assert.ok(queue.includes('name="scope" value="once"') && queue.includes('name="scope" value="device"') && queue.includes('name="scope" value="client"'), 'the values the server reads are unchanged');
+  assert.ok(queue.indexOf('>Ignore for this client</button>') < queue.indexOf('<p class="attention-menu-note">'), 'the note and its rule come after the choices, not before them');
+  const policy = read('portal/lib/westy_queue_policy.php');
+  assert.ok(policy.includes("'This computer is waiting for approval. Westy can continue on other computers.'") && !/This device is|other devices/.test(policy), 'the Westy queue says "computer"');
+  const gallery = read('portal/tests/screens_gallery.mjs');
+  assert.match(gallery, /await page\.click\(click, \{ timeout: 5000 \}\);[\s\S]{0,700}await page\.evaluate\(\(\) => window\.scrollTo\(0, 0\)\);/, 'the gallery returns to the top after a click, so the parked skip link is not drawn on the page');
+  assert.ok(gallery.includes('skip_link_focused'), 'and records whether the skip link has focus');
 });
 
 test('"Computer" where a computer is meant, in the sentences tests used to pin', () => {
@@ -208,7 +224,7 @@ test('All computers and the client page: no second Add computer, quiet row butto
 test('Release fixes: Mute keeps its length beside it, Owner fits, and a computer name stays on one line', () => {
   // Alerts: the mute length and Mute are one group, now inside the row menu
   assert.match(alerts, /const mute = el\('div', 'alert-menu-mute'\);/);
-  assert.match(attentionCss, /\.alerts-page \.alert-menu-mute\{display:flex;align-items:center;/);
+  assert.match(attentionCss, /\.alerts-page \.alert-menu-mute-controls\{display:flex;align-items:center;gap:8px\}/);
   // Owner: wide enough for "Unassigned" or a full name
   assert.match(attentionCss, /\.alerts-page \.alerts-table th\.alert-c-owner\{width:196px\}/);
   // "Technical details" shares the line of the status and the age
@@ -226,6 +242,6 @@ test('Release fixes: Mute keeps its length beside it, Owner fits, and a computer
   const native = read('portal/lib/native_workspace.php');
   assert.ok(native.includes("'View computer details'") && !native.includes("'View device details'"));
   // changed stylesheets carry a new suffix
-  assert.ok(alerts.includes('attention.css?v=<?= e(MP_ASSET_VER) ?>-alerts3">'));
+  assert.ok(alerts.includes('attention.css?v=<?= e(MP_ASSET_VER) ?>-alerts4">'));
   assert.ok(computers.includes('computers.css?v=<?= e(MP_ASSET_VER) ?>-cl4">') && dashboard.includes('-cl4">'));
 });
