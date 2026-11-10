@@ -159,7 +159,7 @@ $capabilityLabel = static function (string $label): string {
 
 layout_header('Health board', $user);
 ?>
-<link rel="stylesheet" href="assets/css/noc.css?v=<?= e(MP_ASSET_VER) ?>-noc1">
+<link rel="stylesheet" href="assets/css/noc.css?v=<?= e(MP_ASSET_VER) ?>-noc2">
 <div class="noc-page">
 <div class="page-head">
   <h2>Health board</h2>
@@ -206,20 +206,20 @@ layout_header('Health board', $user);
   <?php if ($topAlerts['rows'] === []): ?>
     <p class="muted small">No active alerts — or the alert reader was temporarily unavailable (an empty list cannot tell those apart). Full history on <a href="alerts.php">Alerts</a>.</p>
   <?php else: ?>
-  <table class="grid mini">
+  <table class="grid mini noc-alerts">
     <thead><tr><th>Severity</th><th>Computer or device</th><th>Condition</th><th>Open for</th><th>Owner</th><th aria-label="Actions"></th></tr></thead>
     <tbody>
     <?php $sevTag = ['critical' => 'tag-sev-critical', 'warning' => 'tag-sev-warning', 'info' => 'tag'];
           foreach ($topAlerts['rows'] as $al): ?>
       <tr>
-        <td><span class="tag <?= e($sevTag[$al['severity']] ?? 'tag') ?>"><?= e(ucfirst($al['severity'])) ?></span></td>
-        <td><a href="<?= e($al['resource_url']) ?>"><?= e($al['device']) ?></a></td>
-        <td class="muted small"><?= e($al['message']) ?></td>
-        <td class="muted small"><?= $al['age_min'] !== null ? e($al['age_min'] >= 60 ? intdiv($al['age_min'], 60) . 'h ' . ($al['age_min'] % 60) . 'm' : $al['age_min'] . 'm') : '(unknown)' ?></td>
-        <td class="muted small">
+        <td class="na-severity"><span class="tag <?= e($sevTag[$al['severity']] ?? 'tag') ?>"><?= e(ucfirst($al['severity'])) ?></span></td>
+        <td class="na-device"><a href="<?= e($al['resource_url']) ?>"><?= e($al['device']) ?></a></td>
+        <td class="muted small na-condition"><?= e($al['message']) ?></td>
+        <td class="muted small na-age" data-label="Open for"><?= $al['age_min'] !== null ? e($al['age_min'] >= 60 ? intdiv($al['age_min'], 60) . 'h ' . ($al['age_min'] % 60) . 'm' : $al['age_min'] . 'm') : '(unknown)' ?></td>
+        <td class="muted small na-owner">
           <?php if ($workflowReady): ?><select data-owner data-source="<?= e($al['workflow_source']) ?>" data-id="<?= (int)$al['id'] ?>"><option value="0">Unassigned</option><?php foreach($workflowUsers as $wu): ?><option value="<?= (int)$wu['id'] ?>"<?= (int)($al['assigned_user_id']??0)===(int)$wu['id']?' selected':'' ?>><?= e($wu['name']) ?></option><?php endforeach; ?></select><?php else: ?>—<?php endif; ?>
         </td>
-        <td class="muted small">
+        <td class="muted small na-actions">
           <?php if ($al['status'] === 'open'): ?>
             <button type="button" class="btn-sm btn-ghost" data-ack="<?= (int)$al['id'] ?>" data-ack-action="<?= e($al['ack_action']) ?>">Acknowledge</button>
           <?php else: ?>
