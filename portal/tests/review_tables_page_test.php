@@ -56,7 +56,7 @@ foreach ([
     '.review-table-wrap>.grid.review-table{display:table;width:100%;'                => 'the table fills its frame at every width',
     '.review-table .tag{white-space:normal;'                                         => 'a long status tag wraps between words',
     '.review-table.grid.mini .review-col-name{min-width:120px;overflow-wrap:anywhere}' => 'a long unbroken name can break',
-    '.review-table.grid.mini .review-col-text{min-width:90px;overflow-wrap:anywhere}'  => 'a long rule key or scope can break',
+    '.review-table.grid.mini .review-col-text{min-width:110px;overflow-wrap:anywhere}' => 'a long rule key or scope can break',
     '.review-table .review-col-flags{min-width:200px}'                               => 'Review flags reads as sentences, not one word per line',
     '.review-table-wrap:focus-visible{outline:2px solid var(--mp-focus)'             => 'the frame shows keyboard focus',
 ] as $rule => $why) {

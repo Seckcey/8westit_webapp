@@ -52,7 +52,7 @@ $t = $snap['totals'];
 
 layout_header('Automation safety review', $user);
 ?>
-<link rel="stylesheet" href="assets/css/review-tables.css?v=<?= e(MP_ASSET_VER) ?>-review1">
+<link rel="stylesheet" href="assets/css/review-tables.css?v=<?= e(MP_ASSET_VER) ?>-review2">
 <div class="page-head"><h2>Automation safety review</h2><a class="btn-sm btn-ghost" href="automation.php">Back to Automatic Fixes</a></div>
 
 <section class="mp-panel is-warn" aria-label="Read-only review notice">
