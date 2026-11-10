@@ -1,4 +1,4 @@
-/* Guided setup shares the experience palette and keeps credential text contained. */
+/* Guided setup uses the shared tokens in app.css and keeps credential text contained. */
 .setup-page { max-width: 1180px; margin: 0 auto; }
 .setup-heading { display: flex; position:relative; align-items: flex-start; justify-content: space-between; gap: 2rem; min-height: 110px; padding-top:5px; }
 .setup-heading>div:first-child {position:relative;z-index:1;max-width:70%}
