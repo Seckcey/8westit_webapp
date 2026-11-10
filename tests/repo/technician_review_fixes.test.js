@@ -142,7 +142,7 @@ test('Row menus: plain labels, a note under the choices, and an honest screensho
   assert.ok(!attentionCss.includes('.attention-list .attention-menu{position:static}') && !attentionCss.includes('top:calc(100% - 8px)'), 'not to the bottom of the row');
   assert.ok(attentionCss.includes('background:var(--surface);box-shadow:var(--shadow-pop)') , 'an opaque surface with a shadow');
   // the button it covers is not drawn while it is open, so no edge shows around the menu; it can still take focus
-  assert.ok(attentionCss.includes('.attention-list td.attention-action:has(.attention-menu[open]:not(.opens-up)) .attention-westy-link{opacity:0}'));
+  assert.ok(attentionCss.includes('.attention-list td.attention-action:has(.attention-menu[open]:not(.opens-up)) .attention-westy-link{opacity:0;pointer-events:none}'));
   // on the last rows it opens upward when there is no room under the button inside the list
   assert.ok(attentionCss.includes('.attention-menu.opens-up .attention-menu-panel{top:auto;bottom:calc(100% + 6px)}'));
   assert.ok(queue.includes("if (box.bottom > frame.bottom && opener.top - box.height - 6 >= frame.top) menu.classList.add('opens-up');"));

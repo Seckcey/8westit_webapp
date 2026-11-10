@@ -95,9 +95,10 @@
 .attention-list .grid td.attention-action{white-space:nowrap}
 /* The row menu opens directly under its own "…" button (6px below it, right edges level), as the Alerts
    menu does, and sits above everything in its row. While it is open the button it covers is not drawn,
-   so no edge of that button shows around the menu; it keeps its place and can still take focus, and it
-   is back the moment the menu closes. */
-.attention-list td.attention-action:has(.attention-menu[open]:not(.opens-up)) .attention-westy-link{opacity:0}
+   so no edge of that button shows around the menu, and it cannot be pressed: in a card it is wider than
+   the menu, and a tap beside the menu must only close the menu. It keeps its place and can still take
+   focus, and it is back the moment the menu closes. */
+.attention-list td.attention-action:has(.attention-menu[open]:not(.opens-up)) .attention-westy-link{opacity:0;pointer-events:none}
 /* On the last rows, where there is no room under the button inside the list, it opens upward instead
    (the page's script adds the class when the menu opens). */
 .attention-menu.opens-up .attention-menu-panel{top:auto;bottom:calc(100% + 6px)}

@@ -169,17 +169,19 @@ function mp_security_gateway_request($tenant,$route,$config,$transport=null,$tim
    const place=await menu.evaluate(el=>{const panel=el.querySelector('.attention-menu-panel').getBoundingClientRect(),button=el.querySelector('summary').getBoundingClientRect(),
     westy=el.closest('td').querySelector('.attention-westy-link'),up=el.classList.contains('opens-up');
     return {gap:Math.round(up?button.top-panel.bottom:panel.top-button.bottom),right:Math.round(panel.right-button.right),up,
-     westyShown:getComputedStyle(westy).opacity,review:getComputedStyle(el.closest('td').querySelector('.attention-action-main a')).opacity,
+     westyShown:getComputedStyle(westy).opacity,westyPress:getComputedStyle(westy).pointerEvents,review:getComputedStyle(el.closest('td').querySelector('.attention-action-main a')).opacity,
      surface:getComputedStyle(el.querySelector('.attention-menu-panel')).backgroundColor,shadow:getComputedStyle(el.querySelector('.attention-menu-panel')).boxShadow};});
    assert.equal(place.gap,6,'the menu opens 6px from its own button at '+width);
    assert.equal(place.right,0,'its right edge is level with the button at '+width);
    assert.equal(place.westyShown,place.up?'1':'0','the button under the open menu is not drawn, so none of it shows around the menu');
+   assert.equal(place.westyPress,place.up?'auto':'none','and it cannot be pressed while the menu is open: a tap beside the menu only closes it, at '+width);
    assert.equal(place.review,'1','Review beside the button stays');
    assert.ok(!/rgba\([^)]*,\s*0\)|transparent/.test(place.surface)&&place.shadow!=='none','an opaque surface with a shadow: '+place.surface);
    assert.ok(await menu.evaluate(el=>{const p=el.querySelector('.attention-menu-panel').getBoundingClientRect();return p.left>=0&&p.right<=innerWidth;}),'the open menu is inside the window at '+width);
    await page.locator('h2').first().click();
    assert.equal(await isOpen(),false,'a click elsewhere closes the menu');
    assert.equal(await menu.evaluate(el=>getComputedStyle(el.closest('td').querySelector('.attention-westy-link')).opacity),'1','and the button it covered is back');
+   assert.equal(await menu.evaluate(el=>getComputedStyle(el.closest('td').querySelector('.attention-westy-link')).pointerEvents),'auto','and can be pressed again at '+width);
    // Escape while the menu is open closes it and puts focus back on its button
    await opener.click();await page.keyboard.press('Escape');
    assert.equal(await isOpen(),false);assert.ok(await opener.evaluate(el=>el===document.activeElement),'Escape returns focus to the "…" button');
