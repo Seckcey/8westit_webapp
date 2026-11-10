@@ -439,16 +439,25 @@ function render_agent_workspace(array $ctx): void
   var TL_STATUS = { done: 'Finished', error: 'Failed', expired: 'Expired', queued: 'Waiting', running: 'Running',
                     open: 'Open', acked: 'Being reviewed', resolved: 'Resolved', ran: 'Ran' };
   var TL_JOB = { script: 'Saved script', agent_update: 'Milepost agent update', winget_upgrade: 'App upgrades' };
-  function tlWords(s) { return String(s || '').replace(/\bDevice\b/g, 'Computer').replace(/\b(device|endpoint)\b/g, 'computer'); }
+  // The feed's own fixed sentences, one by one. Nothing else is reworded: a quick action, a script or
+  // an automation keeps the name a person gave it, whatever words it contains.
+  var TL_TITLE = { 'Device enrolled': 'Computer enrolled', 'Device archived': 'Computer archived' };
+  var TL_DETAIL = { 'Automated self-heal script ran on this device.': 'Automated self-heal script ran on this computer.',
+                    'Current endpoint generation passed.': 'This computer passed verification as it is set up now.' };
   function tlPlain(ev) {
     var title = ev.title || '', detail = ev.detail || '';
     if (ev.type === 'alert') return { title: 'Alert', detail: detail };          // the reading itself says what it was about
-    if (/^[a-z0-9_]+$/.test(title)) title = TL_JOB[title] || (title.charAt(0).toUpperCase() + title.slice(1).replace(/_/g, ' '));
+    if (ev.type === 'command') {
+      // a command with no label in the feed arrives as its job type key
+      if (/^[a-z0-9_]+$/.test(title)) title = TL_JOB[title] || (title.charAt(0).toUpperCase() + title.slice(1).replace(/_/g, ' '));
+    }
     if (ev.source === 'jobs') {
       var code = / · exit (-?[0-9]+)$/.exec(detail);
       detail = !code ? '' : (code[1] === '0' ? 'Completed without an error.' : 'Ended with error code ' + code[1] + '.');
     }
-    return { title: tlWords(title), detail: tlWords(detail) };
+    if (ev.source === 'audit' && Object.prototype.hasOwnProperty.call(TL_TITLE, title)) title = TL_TITLE[title];
+    if ((ev.source === 'audit' || ev.source === 'automation') && Object.prototype.hasOwnProperty.call(TL_DETAIL, detail)) detail = TL_DETAIL[detail];
+    return { title: title, detail: detail };
   }
   function tlRow(rawEvent) {
     var plain = tlPlain(rawEvent), ev = {};

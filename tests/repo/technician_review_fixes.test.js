@@ -43,7 +43,7 @@ test('Needs attention: every filter tab is in view on a phone', () => {
 });
 
 test('Health board: plain words, and each card has the width its content needs', () => {
-  assert.ok(noc.includes('assets/css/noc.css?v='), 'the page links its own stylesheet');
+  assert.ok(noc.includes('assets/css/noc.css?v=<?= e(MP_ASSET_VER) ?>-noc1">'), 'the page links its own stylesheet, with its own version suffix');
   for (const raw of ['agent_update.target_version</code>', 'Phase 6.1', "textContent = 'acked'", '<th>Devices</th>', '<th>Device</th>', 'No devices to show']) {
     assert.ok(!noc.includes(raw), `"${raw}" is not shown`);
   }
@@ -67,6 +67,44 @@ test('Computer page: computer wording, plain Activity names, tabs and commands t
   assert.match(computerCss, /\.ws-tabs\{display:flex;flex-wrap:wrap;/, 'section tabs wrap on a phone');
   assert.match(computerCss, /\.jobs-table tbody tr\{display:grid;/, 'a command is a card on a phone');
   assert.match(computerCss, /\.ep-windows \.mp-tile,[^{]*\{padding:0;border-left:0\}/, 'usage tiles share one left edge');
+});
+
+test('Activity: only the feed\'s own fixed labels are reworded; a name a person or a script gave is left as written', () => {
+  // The display mapping is plain script inside the page: run it as it is.
+  const start = workspace.indexOf('  var TL_STATUS = {');
+  const end = workspace.indexOf('  function tlRow(rawEvent) {');
+  assert.ok(start > 0 && end > start, 'the mapping is where the test expects it');
+  const tlPlain = new Function(workspace.slice(start, end) + '\nreturn tlPlain;')();
+
+  // names given by a person: unchanged, whatever words they contain
+  assert.deepEqual(tlPlain({ source: 'jobs', type: 'quick_action', title: 'Restart audio device', detail: 'Done · exit 0' }),
+    { title: 'Restart audio device', detail: 'Completed without an error.' });
+  assert.equal(tlPlain({ source: 'jobs', type: 'quick_action', title: 'Reset RustDesk device ID', detail: 'Error · exit 3' }).title, 'Reset RustDesk device ID');
+  assert.equal(tlPlain({ source: 'jobs', type: 'quick_action', title: 'reboot_endpoint', detail: '' }).title, 'reboot_endpoint', 'a quick action named like a key keeps its name');
+  assert.deepEqual(tlPlain({ source: 'automation', type: 'self_heal', title: 'Self-healing: Clear device cache on endpoint', detail: 'Automated self-heal script ran on this device.' }),
+    { title: 'Self-healing: Clear device cache on endpoint', detail: 'Automated self-heal script ran on this computer.' });
+  assert.equal(tlPlain({ source: 'audit', type: 'audit:enroll', title: 'Device enrolled', detail: 'Host FRONT-device-01' }).detail, 'Host FRONT-device-01', 'a host name is not reworded');
+  assert.equal(tlPlain({ source: 'alerts', type: 'alert', title: 'Alert: usb_device', detail: 'USB device connected: endpoint reader' }).detail, 'USB device connected: endpoint reader', 'an alert reading is not reworded');
+  assert.equal(tlPlain({ source: 'audit', type: 'audit:tool_action_denied', title: 'Quick action blocked', detail: 'Reason: device_offline' }).detail, 'Reason: device_offline');
+
+  // the feed's own fixed labels: mapped one by one
+  assert.equal(tlPlain({ source: 'audit', type: 'audit:enroll', title: 'Device enrolled', detail: '' }).title, 'Computer enrolled');
+  assert.equal(tlPlain({ source: 'audit', type: 'audit:archive', title: 'Device archived', detail: '' }).title, 'Computer archived');
+  assert.equal(tlPlain({ source: 'audit', type: 'audit:remote_verification_receipt', title: 'Remote access verified', detail: 'Current endpoint generation passed.' }).detail,
+    'This computer passed verification as it is set up now.');
+  assert.equal(tlPlain({ source: 'jobs', type: 'command', title: 'script', detail: 'Error · exit 1' }).title, 'Saved script');
+  assert.equal(tlPlain({ source: 'jobs', type: 'command', title: 'script', detail: 'Error · exit 1' }).detail, 'Ended with error code 1.');
+  assert.equal(tlPlain({ source: 'alerts', type: 'alert', title: 'Alert: cpu_pct', detail: 'CPU above 90% for 15 minutes (93%)' }).title, 'Alert');
+
+  // and there is no general word replacement left to do it by accident
+  const mapping = workspace.slice(start, end);
+  assert.ok(!/\.replace\(/.test(mapping.replace(/title\.slice\(1\)\.replace\(\/_\/g, ' '\)/, '')), 'no general replace over titles or details');
+  assert.ok(!/tlWords/.test(workspace));
+  // every fixed sentence the mapping names is one the feed really sends
+  const feed = read('portal/lib/activity_events.php');
+  for (const fixed of ['Device enrolled', 'Device archived', 'Automated self-heal script ran on this device.', 'Current endpoint generation passed.']) {
+    assert.ok(feed.includes("'" + fixed + "'"), `the feed sends "${fixed}"`);
+  }
 });
 
 test('Terminal: one filled button on the page', () => {

@@ -159,7 +159,7 @@ $capabilityLabel = static function (string $label): string {
 
 layout_header('Health board', $user);
 ?>
-<link rel="stylesheet" href="assets/css/noc.css?v=<?= e(MP_ASSET_VER) ?>">
+<link rel="stylesheet" href="assets/css/noc.css?v=<?= e(MP_ASSET_VER) ?>-noc1">
 <div class="noc-page">
 <div class="page-head">
   <h2>Health board</h2>
