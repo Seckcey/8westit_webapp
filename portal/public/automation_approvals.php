@@ -123,7 +123,7 @@ $aCtx        = ai_assistant_review_context();   // hoisted: the "needs OK" list 
    human OK. Names come from each item's ONE review context (never the collection list row — the same
    discipline as the panels below); each entry links to its panel's anchor with a server-side focus. */
 $needsOk = [];
-if ((string)($aCtx['effective_state'] ?? '') !== MP_APPROVAL_APPROVED) $needsOk[] = ['assistant', 'Automation Assistant (AI)'];
+if ((string)($aCtx['effective_state'] ?? '') !== MP_APPROVAL_APPROVED) $needsOk[] = ['assistant', 'Script assistant (AI)'];
 foreach ($scripts as $s) {
     $sid = (int)$s['id'];   // list row: iteration order + subject id ONLY
     $nk  = automation_approval_review_context('script', $sid);
@@ -292,7 +292,7 @@ if ($mpGuide): ?>
 <?php endif; ?>
 
 <section class="card">
-  <div class="card-head"><h3>Automation Assistant (AI)</h3></div>
+  <div class="card-head"><h3>Script assistant (AI)</h3></div>
   <p class="muted small">The Assistant is a singleton feature — its approval binds the <b>exact current non-secret configuration</b>: the resolved provider and model, the system prompt, and the script-type catalog. Changing any of them makes the approval stale. API keys and endpoints are never part of the fingerprint and are never shown here. Approving does not turn the Assistant on — <code>ai.enabled</code> stays a separate switch, and the Assistant re-checks approval on every request.</p>
   <?php
     // $aCtx was fetched once above (shared with the "Needs your OK" list) — do not fetch it again here.
@@ -304,7 +304,7 @@ if ($mpGuide): ?>
     $aProvLabel = (string)($aCat[$aProv]['label'] ?? $aProv);
   ?>
   <div class="mp-panel<?= $focus === 'assistant' ? ' mp-focus' : '' ?>" id="assistant" style="margin-top:10px">
-    <div class="mp-panel-title"><?= e('Automation Assistant') ?> <span class="tag <?= e($acls) ?>"><?= e($albl) ?></span></div>
+    <div class="mp-panel-title"><?= e('Script assistant') ?> <span class="tag <?= e($acls) ?>"><?= e($albl) ?></span></div>
     <div class="mp-panel-sub muted small">
       provider: <?= e($aProvLabel) ?> · model: <?= e((string)($aMat['model'] ?? '')) ?>
       · system prompt: sha-256 <?= e(substr(hash('sha256', (string)($aMat['system_prompt'] ?? '')), 0, 12)) ?>…
@@ -390,7 +390,7 @@ if ($mpGuide): ?>
 </section>
 
 <section class="card">
-  <div class="card-head"><h3>Automatic fixes (event-driven)</h3></div>
+  <div class="card-head"><h3>Alert-triggered fixes</h3></div>
   <p class="muted small">An automatic fix is production-approved only when both the rule and its referenced script are approved for their exact current revisions.</p>
   <?php if (!$automations): ?>
     <div class="mp-empty"><span class="mp-empty-ico">🩹</span>No automatic fixes to review.</div>

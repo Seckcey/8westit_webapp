@@ -59,6 +59,7 @@ $at = $activitySnap['totals'];
 
 layout_header('Automation review closeout', $user);
 ?>
+<link rel="stylesheet" href="assets/css/review-tables.css?v=<?= e(MP_ASSET_VER) ?>-review3">
 <div class="page-head"><h2>Automation review closeout</h2><a class="btn-sm btn-ghost" href="automation.php">Back to Scripts and fixes</a></div>
 
 <section class="mp-panel is-warn" aria-label="Read-only closeout notice">
@@ -82,12 +83,13 @@ layout_header('Automation review closeout', $user);
   <?php if (!$playbookSnap['playbooks']): ?>
     <div class="mp-empty"><span class="mp-empty-ico">🩹</span><?= e('No built-in playbooks.') ?></div>
   <?php else: ?>
-    <table class="grid mini">
-      <thead><tr><th>Playbook</th><th>Type</th><th>What&nbsp;it&nbsp;does</th><th>Actions&nbsp;(signals)</th><th>Impact</th><th>In&nbsp;library</th><th>Referenced&nbsp;by</th><th>Review flags</th></tr></thead>
+    <div class="review-table-wrap" tabindex="0" role="region" aria-label="Self-healing playbooks review">
+    <table class="grid mini review-table">
+      <thead><tr><th class="review-col-name">Playbook</th><th>Type</th><th class="review-col-text">What&nbsp;it&nbsp;does</th><th class="review-col-signals">Actions&nbsp;(signals)</th><th>Impact</th><th>In&nbsp;library</th><th class="review-col-text">Referenced&nbsp;by</th></tr></thead>
       <tbody>
       <?php foreach ($playbookSnap['playbooks'] as $p):
         [$iLabel, $iClass] = $impactMeta[$p['impact']] ?? ['Unknown', '']; ?>
-        <tr>
+        <tr<?= $p['findings'] ? ' class="has-flags"' : '' ?>>
           <td><b><?= e($p['name']) ?></b></td>
           <td class="muted small"><?= e($p['language']) ?></td>
           <td class="muted small"><?= e($p['description']) ?></td>
@@ -99,13 +101,16 @@ layout_header('Automation review closeout', $user);
           <td class="muted small"><?php if (!$p['referenced_by']): ?>—<?php else: ?>
             <?php foreach ($p['referenced_by'] as $rf): ?><div><?= e($rf['name']) ?> <span class="muted small"><?= e('(' . $rf['type'] . ($rf['enabled'] ? ', enabled' : ', off') . ')') ?></span></div><?php endforeach; ?>
           <?php endif; ?></td>
-          <td class="muted small"><?php if (!$p['findings']): ?><?= e('none') ?><?php else: ?>
-            <?php foreach ($p['findings'] as $f): ?><div><span class="tag tag-st-acked"><?= e('Review') ?></span> <?= e($f) ?></div><?php endforeach; ?>
-          <?php endif; ?></td>
         </tr>
+        <?php if ($p['findings']): ?>
+        <tr class="review-flags-row"><td colspan="7">
+          <?php foreach ($p['findings'] as $f): ?><div><span class="tag tag-st-acked"><?= e('Review') ?></span> <?= e($f) ?></div><?php endforeach; ?>
+        </td></tr>
+        <?php endif; ?>
       <?php endforeach; ?>
       </tbody>
     </table>
+    </div>
   <?php endif; ?>
 </section>
 

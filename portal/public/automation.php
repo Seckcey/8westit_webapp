@@ -326,18 +326,19 @@ $approvalBadge = static function (string $state, string $kind = '', int $id = 0)
 
 layout_header('Scripts and fixes', $user);
 ?>
+<link rel="stylesheet" href="assets/css/fleet-screens.css?v=20261110-1">
 <div class="page-head"><h2>Scripts and fixes</h2></div>
 <p class="page-sub">Organize saved fixes and routine tasks. Check each item’s approval and on/off status before making changes.</p>
 <div class="mp-panel is-info" aria-label="Automation activation status">
   <div class="mp-panel-title">Current master switches</div>
-  <p><span class="tag <?= $eventGateOn ? 'tag-st-resolved' : 'tag-st-acked' ?>">Event-driven fixes: <?= $eventGateOn ? 'On' : 'Off' ?></span> <span class="tag <?= $schedGateOn ? 'tag-st-resolved' : 'tag-st-acked' ?>">Scheduled tasks: <?= $schedGateOn ? 'On' : 'Off' ?></span></p>
+  <p><span class="tag <?= $eventGateOn ? 'tag-st-resolved' : 'tag-st-acked' ?>">Alert-triggered fixes: <?= $eventGateOn ? 'On' : 'Off' ?></span> <span class="tag <?= $schedGateOn ? 'tag-st-resolved' : 'tag-st-acked' ?>">Scheduled tasks: <?= $schedGateOn ? 'On' : 'Off' ?></span></p>
   <div class="mp-panel-sub"><?php if ($eventGateOn || $schedGateOn): ?>A master switch is on. Items in that group can run only when their own switch is on and their current versions have the required approval.<?php else: ?>Both master switches are off, so saved schedules and alert-triggered fixes cannot run automatically.<?php endif; ?></div>
   <div class="mp-panel-sub"><b>Saving does not turn an item on.</b> New items start off. Editing keeps the existing on/off setting; a changed version needs approval again before it can run.</div>
 </div>
-<div class="seg" style="margin-bottom:12px"><a class="seg-btn" href="automation_review.php">Safety review</a><a class="seg-btn" href="script_audit.php">Script audit</a><a class="seg-btn" href="automation_closeout.php">Playbooks &amp; activity</a><?php if ($isAdmin): ?><a class="seg-btn" href="automation_approvals.php">Approvals</a><a class="seg-btn" href="script_library.php">Script library</a><a class="seg-btn" href="script_catalog.php">Import built-ins</a><?php endif; ?></div>
+<div class="seg" style="margin-bottom:12px" role="navigation" aria-label="Scripts and fixes pages"><a class="seg-btn is-on" href="automation.php" aria-current="page">Overview</a><a class="seg-btn" href="automation_review.php">Safety review</a><a class="seg-btn" href="script_audit.php">Script audit</a><a class="seg-btn" href="automation_closeout.php">Playbooks &amp; activity</a><?php if ($isAdmin): ?><a class="seg-btn" href="automation_approvals.php">Approvals</a><a class="seg-btn" href="script_library.php">Script library</a><a class="seg-btn" href="script_catalog.php">Import built-ins</a><?php endif; ?></div>
 <!-- UX sweep (founder directive 2026-07-29): the hub's sections stay collapsed until clicked; this row
      jumps to a section and opens it (see the data-open handler in this page's script block). -->
-<div class="seg mp-sectionnav" style="margin-bottom:12px" role="group" aria-label="Jump to a section on this page"><a class="seg-btn" href="#sec-scripts" data-open="sec-scripts">Repair scripts</a><a class="seg-btn" href="#sec-sched" data-open="sec-sched">Scheduled tasks</a><a class="seg-btn" href="#sec-auto" data-open="sec-auto">Alert-triggered fixes</a><a class="seg-btn" href="#sec-activity" data-open="sec-activity">Recent activity</a><a class="seg-btn" href="#sec-playbooks" data-open="sec-playbooks">Ready-made fixes</a><a class="seg-btn" href="#sec-readiness" data-open="sec-readiness">Approval details</a></div>
+<div class="fx-jump mp-sectionnav" role="group" aria-label="Jump to a section on this page"><span>On this page:</span><a href="#sec-scripts" data-open="sec-scripts">Repair scripts</a><a href="#sec-sched" data-open="sec-sched">Scheduled tasks</a><a href="#sec-auto" data-open="sec-auto">Alert-triggered fixes</a><a href="#sec-activity" data-open="sec-activity">Recent activity</a><a href="#sec-playbooks" data-open="sec-playbooks">Ready-made fixes</a><a href="#sec-readiness" data-open="sec-readiness">Approval details</a></div>
 <?php if ($flash): ?><div class="alert<?= $flash[0] === 'ok' ? ' alert-ok' : '' ?>"><?= e($flash[1]) ?></div><?php endif; ?>
 
 <?php
@@ -386,7 +387,7 @@ if ($mpGuide): ?>
     <table class="grid mini">
       <thead><tr><th>Automation surface</th><th>Items</th><th>Approval coverage</th></tr></thead>
       <tbody>
-      <?php foreach (['script' => 'Script library', 'schedule' => 'Scheduled scripts', 'automation' => 'Event automations'] as $ck => $cLabel):
+      <?php foreach (['script' => 'Script library', 'schedule' => 'Scheduled tasks', 'automation' => 'Alert-triggered fixes'] as $ck => $cLabel):
         $ckData = $coverage['kinds'][$ck];
         $parts  = [];
         foreach ($ckData['labels'] as $lbl => $n) { $parts[] = $lbl . ': ' . (int)$n; }
@@ -592,7 +593,7 @@ if ($mpGuide): ?>
 </details>
 
 <details class="card mp-collapse" id="sec-auto"<?= $prefillAuto > 0 ? ' open' : '' ?>>
-  <summary class="card-head mp-collapse-sum"><h3>Automatic fixes triggered by alerts</h3> <span class="muted small mp-tile-sum">Run a saved fix when an alert opens.</span></summary>
+  <summary class="card-head mp-collapse-sum"><h3>Alert-triggered fixes</h3> <span class="muted small mp-tile-sum">Run a saved fix when an alert opens.</span></summary>
   <p class="muted small">When an alert matches your conditions, Milepost runs a repair script on the affected computer automatically. Safety limits keep it from running too often. Runs automatically in the background.</p>
   <?php if ($prefillAuto > 0): ?><p class="alert alert-ok">The script and the <b>recommended safety limits</b> are already filled in below — check them, then <b>Save automatic fix</b>. It saves turned Off; the Setting-up bubble on your screen keeps walking you.</p><?php endif; ?>
   <?php if (!$automations): ?>

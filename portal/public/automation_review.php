@@ -52,7 +52,7 @@ $t = $snap['totals'];
 
 layout_header('Automation safety review', $user);
 ?>
-<link rel="stylesheet" href="assets/css/review-tables.css?v=<?= e(MP_ASSET_VER) ?>-review2">
+<link rel="stylesheet" href="assets/css/review-tables.css?v=<?= e(MP_ASSET_VER) ?>-review3">
 <div class="page-head"><h2>Automation safety review</h2><a class="btn-sm btn-ghost" href="automation.php">Back to Scripts and fixes</a></div>
 
 <section class="mp-panel is-warn" aria-label="Read-only review notice">
@@ -66,17 +66,17 @@ layout_header('Automation safety review', $user);
   <table class="grid mini">
     <tbody>
       <tr><td><b>Phase 4A status</b></td><td><span class="tag tag-st-acked"><?= e($snap['status']) ?></span></td></tr>
-      <tr><td><b>Production ready</b></td><td><span class="tag"><?= $snap['production_ready'] ? 'true' : 'false' ?></span> <span class="muted small"><?= e('Always false for this review surface.') ?></span></td></tr>
-      <?php foreach (['event' => 'Event-automation master switch', 'scheduled' => 'Scheduled-script master switch', 'ai' => 'AI master switch'] as $gk => $glabel):
+      <tr><td><b>Ready for production use</b></td><td><span class="tag"><?= $snap['production_ready'] ? 'Yes' : 'No' ?></span> <span class="muted small"><?= e('This page never says yes: it reviews, it does not approve.') ?></span></td></tr>
+      <?php foreach (['event' => 'Alert-triggered fixes master switch', 'scheduled' => 'Scheduled tasks master switch', 'ai' => 'Script assistant master switch'] as $gk => $glabel):
         $g = $snap['gates'][$gk]; [$gLabel, $gClass] = $gateTag($g); ?>
       <tr>
-        <td><b><?= e($glabel) ?></b> <span class="muted small"><?= e('switch: ' . $g['key']) ?></span></td>
+        <td><b><?= e($glabel) ?></b><?php if (($user['role'] ?? '') === 'admin'): ?> <span class="muted small">Server setting <code><?= e($g['key']) ?></code></span><?php endif; ?></td>
         <td><span class="tag <?= e($gClass) ?>"><?= e($gLabel) ?></span> <span class="muted small"><?= e($g['detail']) ?></span></td>
       </tr>
       <?php endforeach; ?>
       <tr><td><b>Saved scripts</b></td><td><?= (int)$t['scripts'] ?></td></tr>
       <tr><td><b>Scheduled tasks</b></td><td><?= (int)$t['schedules'] ?> total · <?= (int)$t['schedules_on'] ?> On · <?= (int)$t['schedules_off'] ?> Off</td></tr>
-      <tr><td><b>Event automatic fixes</b></td><td><?= (int)$t['automations'] ?> total · <?= (int)$t['automations_on'] ?> On · <?= (int)$t['automations_off'] ?> Off</td></tr>
+      <tr><td><b>Alert-triggered fixes</b></td><td><?= (int)$t['automations'] ?> total · <?= (int)$t['automations_on'] ?> On · <?= (int)$t['automations_off'] ?> Off</td></tr>
       <tr><td><b>Recent automatic runs shown</b></td><td><?= (int)$t['recent_runs'] ?> <span class="muted small"><?= e('(bounded to the most recent ' . MP_AUTOMATION_REVIEW_RECENT_LIMIT . ')') ?></span></td></tr>
     </tbody>
   </table>
@@ -115,11 +115,11 @@ layout_header('Automation safety review', $user);
   <?php else: ?>
     <div class="review-table-wrap" tabindex="0" role="region" aria-label="Scheduled tasks review matrix">
     <table class="grid mini review-table">
-      <thead><tr><th class="review-col-name">Name</th><th class="review-col-text">Script</th><th class="review-col-text">Applies&nbsp;to</th><th>Cadence</th><th>Last&nbsp;run</th><th>Individual</th><th>Effective state</th><th class="review-col-flags">Review flags</th></tr></thead>
+      <thead><tr><th class="review-col-name">Name</th><th class="review-col-text">Script</th><th class="review-col-text">Applies&nbsp;to</th><th>Cadence</th><th>Last&nbsp;run</th><th>Individual</th><th>Effective state</th></tr></thead>
       <tbody>
       <?php foreach ($snap['schedules'] as $sc):
         [$cLabel, $cClass] = $containMeta[$sc['containment']] ?? ['Unknown', '']; ?>
-        <tr>
+        <tr<?= $sc['findings'] ? ' class="has-flags"' : '' ?>>
           <td class="review-col-name"><b><?= e($sc['name']) ?></b></td>
           <td class="muted small review-col-text"><?= $sc['script_missing'] ? e('(missing)') : e($sc['script_name']) ?></td>
           <td class="muted small review-col-text"><?= e($sc['scope_display']) ?></td>
@@ -127,10 +127,12 @@ layout_header('Automation safety review', $user);
           <td class="muted small"><?= $sc['last_run'] !== '' ? e(time_ago($sc['last_run'])) : 'never' ?></td>
           <td><span class="tag"><?= $sc['enabled'] ? 'On' : 'Off' ?></span></td>
           <td><span class="tag <?= e($cClass) ?>"><?= e($cLabel) ?></span></td>
-          <td class="muted small review-col-flags"><?php if (!$sc['findings']): ?><?= e('none') ?><?php else: ?>
-            <?php foreach ($sc['findings'] as $f): ?><div><span class="tag tag-st-acked"><?= e('Review') ?></span> <?= e($f) ?></div><?php endforeach; ?>
-          <?php endif; ?></td>
         </tr>
+        <?php if ($sc['findings']): ?>
+        <tr class="review-flags-row"><td colspan="7">
+          <?php foreach ($sc['findings'] as $f): ?><div><span class="tag tag-st-acked"><?= e('Review') ?></span> <?= e($f) ?></div><?php endforeach; ?>
+        </td></tr>
+        <?php endif; ?>
       <?php endforeach; ?>
       </tbody>
     </table>
@@ -140,17 +142,17 @@ layout_header('Automation safety review', $user);
 </section>
 
 <section class="card">
-  <div class="card-head"><h3>Event automatic fixes — review matrix</h3></div>
+  <div class="card-head"><h3>Alert-triggered fixes — review matrix</h3></div>
   <?php if (!$snap['automations']): ?>
     <div class="mp-empty"><span class="mp-empty-ico">🩹</span><?= e('No event automatic fixes.') ?></div>
   <?php else: ?>
-    <div class="review-table-wrap" tabindex="0" role="region" aria-label="Event automatic fixes review matrix">
+    <div class="review-table-wrap" tabindex="0" role="region" aria-label="Alert-triggered fixes review matrix">
     <table class="grid mini review-table">
-      <thead><tr><th class="review-col-name">Name</th><th class="review-col-text">When</th><th>Severity</th><th class="review-col-text">Script</th><th class="review-col-text">Applies&nbsp;to</th><th>Cooldown</th><th>Max/day</th><th>Individual</th><th>Effective state</th><th class="review-col-flags">Review flags</th></tr></thead>
+      <thead><tr><th class="review-col-name">Name</th><th class="review-col-text">When</th><th>Severity</th><th class="review-col-text">Script</th><th class="review-col-text">Applies&nbsp;to</th><th>Cooldown</th><th>Max/day</th><th>Individual</th><th>Effective state</th></tr></thead>
       <tbody>
       <?php foreach ($snap['automations'] as $au):
         [$cLabel, $cClass] = $containMeta[$au['containment']] ?? ['Unknown', '']; ?>
-        <tr>
+        <tr<?= $au['findings'] ? ' class="has-flags"' : '' ?>>
           <td class="review-col-name"><b><?= e($au['name']) ?></b></td>
           <td class="muted small review-col-text"><?= $au['match_any'] ? e('any alert name') : e('contains “' . $au['match_rule'] . '”') ?></td>
           <td class="muted small"><?= e($au['severity']) ?></td>
@@ -160,10 +162,12 @@ layout_header('Automation safety review', $user);
           <td class="muted small"><?= (int)$au['max_per_day'] === 0 ? e('none') : (int)$au['max_per_day'] ?></td>
           <td><span class="tag"><?= $au['enabled'] ? 'On' : 'Off' ?></span></td>
           <td><span class="tag <?= e($cClass) ?>"><?= e($cLabel) ?></span></td>
-          <td class="muted small review-col-flags"><?php if (!$au['findings']): ?><?= e('none') ?><?php else: ?>
-            <?php foreach ($au['findings'] as $f): ?><div><span class="tag tag-st-acked"><?= e('Review') ?></span> <?= e($f) ?></div><?php endforeach; ?>
-          <?php endif; ?></td>
         </tr>
+        <?php if ($au['findings']): ?>
+        <tr class="review-flags-row"><td colspan="9">
+          <?php foreach ($au['findings'] as $f): ?><div><span class="tag tag-st-acked"><?= e('Review') ?></span> <?= e($f) ?></div><?php endforeach; ?>
+        </td></tr>
+        <?php endif; ?>
       <?php endforeach; ?>
       </tbody>
     </table>

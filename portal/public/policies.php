@@ -321,8 +321,9 @@ $scopeName = static function (string $type, ?int $id) use ($clients, $sites, $gr
 $csrf = csrf_token();
 layout_header('Policies', $user);
 ?>
+<link rel="stylesheet" href="assets/css/fleet-screens.css?v=20261110-1">
 <div class="page-head"><h2>Policies</h2><a class="btn-ghost" href="policy_preview.php">See rules for a computer</a></div>
-<p class="page-sub">Set rules once for a client, site or group, and change them only where needed. The rule set closest to the computer applies: its own, then its group's, its site's, its client's. Block lists (<code>deny</code>) are the exception: they add up, and a closer rule set can never remove a block set above it.</p>
+<p class="page-sub">Set rules once for a client, site or group, and change them only where needed. The rule set closest to the computer applies: its own, then its group's, its site's, its client's, then the one for all computers. Block lists are the exception: they add up, and a closer rule set can never remove a block set above it.</p>
 <?php if ($flash): ?><div class="alert<?= $flash[0] === 'ok' ? ' alert-ok' : '' ?>"><?= e($flash[1]) ?></div><?php endif; ?>
 
 <div class="seg" role="tablist">
@@ -333,7 +334,7 @@ layout_header('Policies', $user);
 
 <?php if ($tab === 'groups'): ?>
 <section class="card">
-  <h3>Device groups</h3>
+  <h3>Computer groups</h3>
   <?php if (!$groups): ?>
     <div class="mp-empty"><span class="mp-empty-ico" aria-hidden="true">&#9723;</span>No groups yet — create the first one below. Groups let a set of computers inside one client share policy overrides.</div>
   <?php else: ?>
@@ -345,7 +346,7 @@ layout_header('Policies', $user);
       <td class="muted"><?= e($g['site_name'] ?: '—') ?></td>
       <td><?= (int)$g['member_count'] ?></td>
       <td>
-        <div class="row-actions">
+        <div class="row-actions pol-actions">
           <form method="post" class="inline-form">
             <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
             <input type="hidden" name="action" value="group_rename">

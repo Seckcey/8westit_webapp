@@ -349,9 +349,9 @@ layout_header('Computer security', $user, false);
 
 <?php if ($summary === null): ?>
   <div class="mp-panel is-info">
-    <div class="mp-panel-title">Security evidence could not be read.</div>
-    <div class="mp-panel-sub muted">No provider status is inferred. The gateway may be unavailable, unsynchronized,
-      or refusing this reader. Milepost monitoring and jobs remain operational.</div>
+    <div class="mp-panel-title">Protection reports could not be read.</div>
+    <div class="mp-panel-sub muted">Nothing is assumed about your computers' protection. The connection to the security
+      provider may be down, may not have synced yet, or may not be allowed for this workspace. The rest of Milepost keeps working.</div>
   </div>
 <?php else: ?>
   <?php $health = $summary['sync_health']; $license = $summary['license_evidence']; ?>

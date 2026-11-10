@@ -1,0 +1,35 @@
+/* Fleet screens: small page-scoped rules for Policies, Rules for a computer, Scripts and fixes and
+   Software. Built from the shared tokens in app.css; nothing here redefines a token or a shared class. */
+
+/* Policies: the Rename box, Save and Delete share one baseline and one height */
+.pol-actions{align-items:flex-end;flex-wrap:nowrap}
+.pol-actions .inline-form{align-items:flex-end;gap:8px;flex-wrap:nowrap}
+.pol-actions .inline-form label{min-width:180px}
+.pol-actions .btn-sm{min-height:38px}
+@media(max-width:780px){
+  .pol-actions,.pol-actions .inline-form{flex-wrap:wrap}
+  .pol-actions .btn-sm{min-height:44px}
+}
+
+/* Rules for a computer: the setting name gets room; stored names sit in the details list */
+.pv-rules td:first-child{min-width:240px}
+.pv-rules td:nth-child(2){overflow-wrap:anywhere}
+.pv-keys{margin-top:8px;font-size:12.5px}
+.pv-keys dt{font-weight:400}
+.pv-keys dd{font-weight:400}
+
+/* Scripts and fixes: every section bar reads the same way, left to right: marker, title, one line */
+details.mp-collapse>summary.card-head.mp-collapse-sum{justify-content:flex-start;align-items:baseline;gap:4px 10px;flex-wrap:wrap}
+/* the links that jump down this page are plain links, not a tab strip: none of them is "current" */
+.fx-jump{display:flex;flex-wrap:wrap;align-items:center;gap:2px 16px;margin:0 0 14px;font-size:13px}
+.fx-jump>span{color:var(--ink-3);font-weight:600}
+.fx-jump a{display:inline-flex;align-items:center;min-height:30px;font-weight:600}
+@media(max-width:780px){.fx-jump a{min-height:44px}}
+
+/* Software: the search box and its button share one height */
+.sw-search{display:flex;gap:8px;align-items:stretch;max-width:420px;margin:0 0 10px}
+.sw-search-field{position:relative;flex:1 1 auto;min-width:0}
+.sw-search-field svg{position:absolute;left:10px;top:50%;transform:translateY(-50%);opacity:.55;pointer-events:none}
+.sw-search .sw-search-field input{width:100%;margin:0;padding-left:30px}
+.sw-search .btn-ghost{min-height:38px}
+@media(max-width:780px){.sw-search{max-width:none}}
