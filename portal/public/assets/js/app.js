@@ -261,6 +261,9 @@
             var tr = link.closest('tr');
             var dot = tr.querySelector('.dot');
             if (dot) dot.className = 'dot ' + (a.online ? 'dot-on' : 'dot-off');
+            // Where the dot is followed by the word (the client page), the word follows the dot.
+            var word = dot ? dot.nextSibling : null;
+            if (word && word.nodeType === 3 && /^\s*(Online|Offline)\s*$/.test(word.textContent)) word.textContent = a.online ? ' Online' : ' Offline';
             var ls = tr.querySelector('.cell-lastseen');
             if (ls) ls.textContent = a.last_seen;
           });
@@ -406,7 +409,13 @@
       var bar = box.querySelector('[data-bar="' + key + '"]');
       if (span) span.textContent = has ? fmtPct(v) : '—';
       if (unit) unit.hidden = !has; // keep the "%" in sync with the value (no "— %" drift)
-      if (bar) bar.style.width = (has ? Math.max(0, Math.min(100, v)) : 0) + '%';
+      if (bar) {
+        var pct = has ? Math.max(0, Math.min(100, v)) : 0;
+        bar.style.width = pct + '%';
+        // The bar's colour says how full it is: calm below 75%, amber from 75%, red from 90%.
+        bar.classList.toggle('is-high', has && pct >= 75 && pct < 90);
+        bar.classList.toggle('is-full', has && pct >= 90);
+      }
     });
     var u = box.querySelector('[data-metric="uptime"]');
     if (u) u.textContent = (d.uptime_secs === null || d.uptime_secs === undefined) ? '—' : humanUptime(d.uptime_secs);
@@ -431,7 +440,10 @@
     }
     Object.keys(d.rates || {}).forEach(function (key) {
       var target = box.querySelector('[data-rate="' + key + '"]');
-      if (target) target.textContent = metricValue(d.rates[key], key.indexOf('disk_') === 0 ? 'B/s' : 'kbps');
+      // No reading is the same dash every other tile shows, not a second word for the same thing.
+      var rate = d.rates[key];
+      if (target) target.textContent = (typeof rate === 'number' && isFinite(rate))
+        ? metricValue(rate, key.indexOf('disk_') === 0 ? 'B/s' : 'kbps') : '—';
     });
     var times = box.querySelector('[data-live-time]');
     if (times) times.textContent = 'Reading: ' + (d.sampled_at ? new Date(d.sampled_at * 1000).toLocaleString() : 'not reported') +

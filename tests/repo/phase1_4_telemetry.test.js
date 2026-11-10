@@ -91,8 +91,11 @@ test('visible telemetry uses real WSS readings, ages them without invented sampl
   assert.ok(start > 0 && end > start);
   const elements = new Map(), events = {}, windowEvents = {}, requests = [], sockets = [], intervals = [];
   const element = (key) => {
-    if (!elements.has(key)) elements.set(key, { textContent: '', innerHTML: '', style: {}, hidden: false,
-      classList: { toggle() {} }, setAttribute() {} });
+    if (!elements.has(key)) {
+      const classes = new Set();
+      elements.set(key, { textContent: '', innerHTML: '', style: {}, hidden: false, setAttribute() {},
+        classList: { toggle(name, on) { if (on) classes.add(name); else classes.delete(name); }, contains: (name) => classes.has(name) } });
+    }
     return elements.get(key);
   };
   const box = { getAttribute: (k) => k === 'data-agent-live' ? '42' : '60', getClientRects: () => [{}], querySelector: element };
@@ -120,13 +123,19 @@ test('visible telemetry uses real WSS readings, ages them without invented sampl
   await new Promise((r) => setImmediate(r));
   assert.equal(sockets.length, 1); assert.equal(sockets[0].url.includes('private-ticket'), false);
   sockets[0].onopen(); assert.equal(sockets[0].messages[0].d.ticket, 'private-ticket');
-  sockets[0].onmessage({ data: JSON.stringify({ t: 'metrics_view', d: { online: true, cpu: 42, mem: 20, disk_c: 30,
+  sockets[0].onmessage({ data: JSON.stringify({ t: 'metrics_view', d: { online: true, cpu: 42, mem: 80, disk_c: 96,
     received_at: 100, sampled_at: 91, server_time: 100, metrics_interval: 2,
     series: [{ k: 'disk_read_bps', i: '', v: 2048 }, { k: 'net_down_kbps', i: '', v: 1500 }] } }) });
   assert.equal(element('[data-metric="cpu"]').textContent, '42');
   assert.equal(element('[data-rate="disk_read_bps"]').textContent, '2.0 KiB/s');
   assert.equal(element('[data-rate="net_down_kbps"]').textContent, '1.5 Mbps');
-  assert.equal(element('[data-rate="net_up_kbps"]').textContent, 'Unavailable');
+  assert.equal(element('[data-rate="net_up_kbps"]').textContent, '—', 'a rate with no reading shows the same dash as every other tile');
+  // The bar's colour follows how full it is: calm below 75%, amber from 75%, red from 90%.
+  const level = (key) => ['is-high', 'is-full'].filter((name) => element('[data-bar="' + key + '"]').classList.contains(name)).join(' ');
+  assert.equal(level('cpu'), '', '42% is calm');
+  assert.equal(level('mem'), 'is-high', '80% is amber');
+  assert.equal(level('disk_c'), 'is-full', '96% is red');
+  assert.equal(element('[data-bar="disk_c"]').style.width, '96%');
   const spark = element('[data-spark="cpu"]').innerHTML;
   now += 20000; intervals[0]();
   assert.match(element('[data-live-fresh]').textContent, /Stale/);

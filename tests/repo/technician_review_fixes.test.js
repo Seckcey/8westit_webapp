@@ -37,6 +37,28 @@ test('Alerts: one filled Review, the description has the room, and a narrow list
   assert.ok(alerts.includes("device:'this computer'") && !alerts.includes("device:'this device'"), 'an ignored alert says "this computer"');
 });
 
+test('Alerts: a row shows Review and a menu; the menu holds the same actions with the same requests', () => {
+  // the visible row: Review, then the menu. No stack of buttons.
+  assert.match(alerts, /if \(more\.length\) actions\.appendChild\(rowMenu\(a\.device, more\)\);/);
+  assert.ok(!alerts.includes("'btn-sm btn-ghost', () => act1(") && !alerts.includes("'btn-sm btn-ghost', () => workflowMute("), 'no action button sits in the row itself');
+  // every action a technician had is still there, sending what it sent before
+  assert.ok(alerts.includes("more.push(btn('Acknowledge', 'alert-menu-item', () => act1(a.ack_action || 'ack', a.id)));"), 'Acknowledge');
+  assert.ok(alerts.includes("more.push(btn('Resolve', 'alert-menu-item', () => act1('resolve', a.id)));"), 'Resolve');
+  assert.ok(alerts.includes("btn('Unmute', 'alert-menu-item', () => workflowMute(a, 0));"), 'Unmute');
+  assert.ok(alerts.includes("btn('Mute for', 'alert-menu-item', () => workflowMute(a, Number(choices.value)))"), 'Mute, with the chosen time');
+  assert.match(alerts, /\[\['15','15 minutes'\],\['60','1 hour'\],\['240','4 hours'\],\['1440','1 day'\]\]/, 'the same four mute lengths, in words');
+  assert.ok(alerts.includes("if (a.status === 'open') more.push(") && alerts.includes("if (a.can_resolve && (a.status === 'open' || a.status === 'acked')) more.push("), 'offered under the same conditions');
+  assert.ok(alerts.includes("post({action:'workflow_mute', source:alert.workflow_source, id:alert.id, minutes})") && alerts.includes("post({action:'workflow_assign', source:a.workflow_source, id:a.id, assignee_id:select.value})"), 'the requests are unchanged');
+  // the menu is the Needs attention one, named for its row, and closes the same ways
+  assert.match(alerts, /const menu = el\('details', 'attention-menu alert-menu'\);/);
+  assert.match(alerts, /opener\.setAttribute\('aria-label', 'More actions for ' \+ device\);/);
+  assert.match(alerts, /if \(ev\.key !== 'Escape'\) return;\s*openMenus\(\)/, 'Escape closes it');
+  assert.match(alerts, /\$\('alerts-body'\)\.addEventListener\('focusout'/, 'so does focus moving out');
+  assert.match(alerts, /document\.querySelector\('\.alerts-page details\[open\]'\)\) return;/, 'the list does not refresh under an open menu');
+  // Owner shows its whole value
+  assert.match(attentionCss, /\.alerts-page \.alerts-table th\.alert-c-owner\{width:196px\}/);
+});
+
 test('Needs attention: every filter tab is in view on a phone', () => {
   assert.match(attentionCss, /\.attention-filter-row \.seg\{width:100%;flex-wrap:wrap\}/);
   assert.ok(!/\.attention-filter-row \.seg\{[^}]*overflow-x:auto/.test(attentionCss), 'the tabs do not scroll out of sight');
@@ -67,6 +89,37 @@ test('Computer page: computer wording, plain Activity names, tabs and commands t
   assert.match(computerCss, /\.ws-tabs\{display:flex;flex-wrap:wrap;/, 'section tabs wrap on a phone');
   assert.match(computerCss, /\.jobs-table tbody tr\{display:grid;/, 'a command is a card on a phone');
   assert.match(computerCss, /\.ep-windows \.mp-tile,[^{]*\{padding:0;border-left:0\}/, 'usage tiles share one left edge');
+  // one word for "no reading", and a bar whose colour follows its level (run in phase1_4_telemetry.test.js)
+  const agentPage = read('portal/public/agent.php');
+  assert.ok(agentPage.includes('data-rate="<?= e($key) ?>">—</div>') && !agentPage.includes('>Unavailable</div>'), 'a rate starts as the same dash as the other tiles');
+  assert.match(agentPage, /class="mp-bar-fill<\?= \$val !== null && \$val >= 90 \? ' is-full' : \(\$val !== null && \$val >= 75 \? ' is-high' : ''\) \?>"/, 'the first paint uses the same levels as the live update');
+  assert.match(computerCss, /\.ep-windows \.mp-bar-fill\[data-bar\]\.is-high\{background:var\(--amber\)\}/);
+  assert.match(computerCss, /\.ep-windows \.mp-bar-fill\[data-bar\]\.is-full\{background:var\(--mp-urgent\)\}/);
+});
+
+test('Second look: client page cards on a phone, the Mac and Linux page, and tiles with no sparkline', () => {
+  for (const cell of ['cd-status', 'cd-name', 'cd-user', 'cd-os', 'cd-updates', 'cd-action']) {
+    assert.ok(dashboard.includes(`<td class="${cell}"`), `the ${cell} cell is named`);
+  }
+  assert.match(computersCss, /@media\(max-width:780px\)\{\s*\/\*[^*]*\*\/\s*\.experience-shell \.client-dashboard-site \.agents-grid,[^{]*\{display:block;/, 'a phone gets cards, not a table to scroll sideways');
+  assert.match(computersCss, /\.client-dashboard-site \.agents-grid td\.cd-action \.btn-sm\{display:flex;width:100%;min-height:44px\}/, 'with the row button in view, 44px tall');
+  const app = read('portal/public/assets/js/app.js');
+  assert.match(app, /word\.textContent = a\.online \? ' Online' : ' Offline';/, 'the status word follows the dot when the status changes');
+  const native = read('portal/lib/native_workspace.php');
+  assert.ok(native.includes("'View computer details'") && !/[Dd]evice details/.test(native), 'the Mac and Linux page says "computer"');
+  assert.ok(read('portal/public/native_device.php').includes('assets/css/computer.css?v='));
+  assert.match(computerCss, /\.ep-windows \.mp-spark:empty\{display:none\}/, 'no empty band under a tile with no recent readings');
+  assert.match(computerCss, /\.ep-table td\[colspan\]\{max-width:none;text-align:left\}/);
+  const gallery = read('portal/tests/screens_gallery.mjs');
+  assert.ok(gallery.includes("{ state: 'row-menu', click: '#alerts-body .attention-menu > summary' }") && gallery.includes("{ state: 'row-menu', click: '#wq-table .attention-menu > summary' }"),
+    'the screens gallery opens a row menu on Alerts and Needs attention, so a review sees it');
+});
+
+test('"Computer" where a computer is meant, in the sentences tests used to pin', () => {
+  assert.ok(read('portal/public/remote.php').includes("exit('Remote access is not available for this computer.');"));
+  assert.ok(read('portal/public/assets/js/westy_queue.js').includes("' (computer #' + item.agent_id + ')'"));
+  assert.ok(read('portal/public/work_queue.php').includes(".' (computer #'.$aid.') · '"));
+  assert.ok(alerts.includes('>Computer or device</th>'), 'Alerts keeps "Computer or device": a row there can be a network device');
 });
 
 test('Activity: only the feed\'s own fixed labels are reworded; a name a person or a script gave is left as written', () => {
