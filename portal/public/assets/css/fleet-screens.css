@@ -32,7 +32,10 @@ details.mp-collapse>summary.card-head.mp-collapse-sum .mp-tile-sum{flex:1 1 200p
 .sw-search{display:flex;gap:8px;align-items:stretch;max-width:420px;margin:0 0 10px}
 .sw-search-field{position:relative;flex:1 1 auto;min-width:0}
 .sw-search-field svg{position:absolute;left:10px;top:50%;transform:translateY(-50%);opacity:.55;pointer-events:none}
-.sw-search .sw-search-field input{width:100%;margin:0;padding-left:30px}
+/* !important on purpose: the shell rule for every text box (.experience-shell input:not(…), experience.css)
+   carries six attribute tests and resets the left padding to 12px, which put the first letter of the
+   placeholder under the magnifier. The icon ends 24px from the edge, so the text starts at 34px. */
+.sw-search .sw-search-field input[type="search"]{width:100%;margin:0;padding-left:34px !important}
 .sw-search .btn-ghost{min-height:38px}
 @media(max-width:780px){.sw-search{max-width:none}}
 
@@ -46,13 +49,17 @@ details.mp-collapse>summary.card-head.mp-collapse-sum .mp-tile-sum{flex:1 1 200p
   .grid.fleet-stack{display:block;border:0;border-radius:0;background:transparent;box-shadow:none;overflow:visible}
   .grid.fleet-stack thead{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0,0,0,0);border:0}
   .grid.fleet-stack tbody{display:block}
-  .grid.fleet-stack tbody tr{display:block;padding:10px 0;border-bottom:1px solid var(--line)}
+  .grid.fleet-stack tbody tr{display:table;width:100%;border-collapse:separate;border-spacing:0 6px;padding:0 0 4px;border-bottom:1px solid var(--line)}
   .grid.fleet-stack tbody tr:last-child{border-bottom:0}
   .grid.fleet-stack tbody tr:hover{background:transparent}
-  /* label at the left, value at the right; a cell may hold several elements, so no grid or flex here */
-  .grid.fleet-stack tbody td{display:block;position:relative;min-height:30px;padding:4px 0 4px 42%;border:0;font-size:14px;
-    white-space:normal;overflow-wrap:break-word;text-align:left}
-  .grid.fleet-stack tbody td::before{content:var(--fs-label);position:absolute;left:0;top:5px;width:39%;font-size:12.5px;font-weight:600;line-height:1.6;color:var(--ink-3)}
+  /* Each cell is one row of a small two-column table: its label, then its value. The label column is as
+     wide as the longest label in that table, so a label never wraps into the row below it, and a row is
+     as tall as its value. A cell may hold several elements; together they are the value. */
+  .grid.fleet-stack tbody td{display:table-row;border:0;font-size:14px;white-space:normal;overflow-wrap:anywhere;text-align:left}
+  .grid.fleet-stack tbody td::before{content:var(--fs-label);display:table-cell;width:1%;padding-right:14px;white-space:nowrap;vertical-align:baseline;
+    font-size:12.5px;font-weight:600;color:var(--ink-3)}
+  /* a status tag wraps between words before it may run past its column */
+  .grid.fleet-stack tbody td .tag{white-space:normal;text-align:left}
   .grid.fleet-stack tbody td:empty{display:none}
   /* the row's own name, and a cell of buttons, take the full width and carry no label */
   .grid.fleet-stack.fs-network tbody td:nth-child(8),
@@ -68,7 +75,22 @@ details.mp-collapse>summary.card-head.mp-collapse-sum .mp-tile-sum{flex:1 1 200p
   .grid.fleet-stack.fs-rulesets tbody td:nth-child(1),
   .grid.fleet-stack.fs-rulesets tbody td:nth-child(5),
   .grid.fleet-stack.fs-assign tbody td:nth-child(1),
-  .grid.fleet-stack.fs-assign tbody td:nth-child(5){padding-left:0;min-height:0}
+  .grid.fleet-stack.fs-assign tbody td:nth-child(5){display:table-caption;caption-side:top;padding:10px 0 2px;overflow-wrap:break-word}
+  /* A row's buttons come last, full width, and the line that separates one item from the next sits under
+     them. A cell that is empty for this reader still draws that line. */
+  .grid.fleet-stack.fs-network tbody td:nth-child(8),
+  .grid.fleet-stack.fs-lic tbody td:nth-child(7),
+  .grid.fleet-stack.fs-groups tbody td:nth-child(5),
+  .grid.fleet-stack.fs-members tbody td:nth-child(4),
+  .grid.fleet-stack.fs-rulesets tbody td:nth-child(5),
+  .grid.fleet-stack.fs-assign tbody td:nth-child(5){display:table-caption;caption-side:bottom;padding:2px 0 10px;border-bottom:1px solid var(--line)}
+  .grid.fleet-stack.fs-network tbody tr,
+  .grid.fleet-stack.fs-lic tbody tr,
+  .grid.fleet-stack.fs-groups tbody tr,
+  .grid.fleet-stack.fs-members tbody tr,
+  .grid.fleet-stack.fs-rulesets tbody tr,
+  .grid.fleet-stack.fs-assign tbody tr{border-bottom:0}
+  .grid.fleet-stack tbody tr:last-child td:nth-child(n){border-bottom:0}
   .grid.fleet-stack.fs-network tbody td:nth-child(8)::before,
   .grid.fleet-stack.fs-pv tbody td:nth-child(1)::before,
   .grid.fleet-stack.fs-lic tbody td:nth-child(1)::before,

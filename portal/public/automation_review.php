@@ -52,7 +52,7 @@ $t = $snap['totals'];
 
 layout_header('Automation safety review', $user);
 ?>
-<link rel="stylesheet" href="assets/css/review-tables.css?v=<?= e(MP_ASSET_VER) ?>-review4">
+<link rel="stylesheet" href="assets/css/review-tables.css?v=<?= e(MP_ASSET_VER) ?>-review5">
 <div class="page-head"><h2>Automation safety review</h2><a class="btn-sm btn-ghost" href="automation.php">Back to Scripts and fixes</a></div>
 
 <section class="mp-panel is-warn" aria-label="Read-only review notice">
@@ -136,7 +136,7 @@ layout_header('Automation safety review', $user);
           <td class="muted small"><?= e($sc['cadence']) ?></td>
           <td class="muted small"><?= $sc['last_run'] !== '' ? e(time_ago($sc['last_run'])) : 'never' ?></td>
           <td><span class="tag"><?= $sc['enabled'] ? 'On' : 'Off' ?></span></td>
-          <td><span class="tag <?= e($cClass) ?>"><?= e($cLabel) ?></span></td>
+          <td class="review-col-state"><span class="tag <?= e($cClass) ?>"><?= e($cLabel) ?></span></td>
         </tr>
         <tr class="review-flags-row"><td colspan="7">
           <?php if (!$sc['findings']): ?><div class="review-flags-none"><?= e('Review flags: None') ?></div><?php endif; ?>
@@ -170,7 +170,7 @@ layout_header('Automation safety review', $user);
           <td class="muted small"><?= (int)$au['cooldown_min'] ?> min</td>
           <td class="muted small"><?= (int)$au['max_per_day'] === 0 ? e('none') : (int)$au['max_per_day'] ?></td>
           <td><span class="tag"><?= $au['enabled'] ? 'On' : 'Off' ?></span></td>
-          <td><span class="tag <?= e($cClass) ?>"><?= e($cLabel) ?></span></td>
+          <td class="review-col-state"><span class="tag <?= e($cClass) ?>"><?= e($cLabel) ?></span></td>
         </tr>
         <tr class="review-flags-row"><td colspan="9">
           <?php if (!$au['findings']): ?><div class="review-flags-none"><?= e('Review flags: None') ?></div><?php endif; ?>
