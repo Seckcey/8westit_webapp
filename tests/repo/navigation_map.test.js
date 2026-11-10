@@ -138,6 +138,21 @@ test('a group remembers being opened, in the browser only', () => {
   assert.doesNotMatch(RENDER, /data-nav-group[^\n]*\$_COOKIE|\$_COOKIE[^\n]*nav/, 'no server state is kept for the rail');
 });
 
+test('the rail scrolls under a fixed logo, and the phone header stays short', () => {
+  const desktop = SHELL_CSS.slice(SHELL_CSS.indexOf('@media(min-width:781px) {'), SHELL_CSS.indexOf('@media(min-width:781px) and (max-width:1150px)'));
+  assert.match(desktop, /\.experience-shell \.topbar \{[^}]*height:100dvh;[^}]*overflow:hidden\}/,
+    'the rail is one screen tall and does not scroll as a whole, so the logo stays put');
+  assert.match(desktop, /\.experience-shell \.topnav \{[^}]*flex:1 1 auto;min-height:0;[^}]*overflow-y:auto;/,
+    'the links scroll when an open group makes them taller than the screen');
+  assert.match(desktop, /\.experience-shell \.topnav>\* \{flex:none\}/, 'a link or group is never squeezed instead of scrolled');
+  assert.match(APPJS, /topnav\.scrollHeight > topnav\.clientHeight/, 'the current page\'s link is brought into view on a short screen');
+  const phone = SHELL_CSS.slice(SHELL_CSS.indexOf('@media(max-width:780px) {'));
+  // 8 + 44 + 8 for the logo row, 7 + 44 + 7 + a hairline for the top bar: about 120px together.
+  assert.match(phone, /\.experience-shell \.topbar \{padding:8px 16px;[^}]*min-height:60px\}/);
+  assert.match(phone, /\.experience-shell \.workspace-bar \{padding:7px 16px;[^}]*min-height:0\}/);
+  assert.match(phone, /\.experience-shell \.topnav \{[^}]*max-height:calc\(100dvh - 62px\);overflow-y:auto;/, 'the phone menu scrolls too');
+});
+
 test('the count sits on Needs attention and, quietly, on Alerts', () => {
   assert.match(NAV, /\$openAlerts = \(\$u && \$showGlobalAlertCount\) \? alerts_open_count\(\) : 0;/,
     'one tenant-scoped count per page, skipped when the page opts out or nobody is signed in');

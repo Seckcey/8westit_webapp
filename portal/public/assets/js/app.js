@@ -54,6 +54,15 @@
   // the group's name, in this browser. The small script after the nav in render.php reads it back
   // before the page paints, so the rail does not jump.
   if (topnav) {
+    // On a short screen the current page's link can sit below the fold of the rail: bring it into
+    // view (the rail scrolls on its own; the page does not move).
+    var navCurrent = topnav.querySelector('a[aria-current="page"]');
+    if (navCurrent && topnav.scrollHeight > topnav.clientHeight) {
+      var navBox = topnav.getBoundingClientRect(), curBox = navCurrent.getBoundingClientRect();
+      if (curBox.bottom > navBox.bottom || curBox.top < navBox.top) {
+        topnav.scrollTop += curBox.top - navBox.top - (navBox.height - curBox.height) / 2;
+      }
+    }
     topnav.addEventListener('click', function (ev) {
       var t = ev.target;
       var sum = t && typeof t.closest === 'function' ? t.closest('details[data-nav-group] > summary') : null;
