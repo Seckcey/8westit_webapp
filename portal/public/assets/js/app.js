@@ -155,7 +155,8 @@
   }
 
   // Live status refresh on the dashboard (works across client/site folders).
-  if (document.querySelector('.agents-grid')) {
+  // A list that reads status itself (All computers marks its table data-status-poll="page") is left to it.
+  if (document.querySelector('.agents-grid') && !document.querySelector('.agents-grid[data-status-poll="page"]')) {
     setInterval(function () {
       fetch('status.php', { credentials: 'same-origin' })
         .then(function (r) { return r.json(); })
