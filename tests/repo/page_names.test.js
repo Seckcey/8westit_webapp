@@ -134,3 +134,58 @@ test('Home\'s attention tile uses the words of the Needs attention headline', ()
   assert.match(home, /\$homeThings = max\(0, \(int\)\$home\['attention_count'\] - \$homeNetwork\);/);
   assert.doesNotMatch(home, /items need|item needs/);
 });
+
+test('Add a client asks one question up front, and the rest is in More options', () => {
+  const page = read('portal/public/clients.php');
+  const form = page.slice(page.indexOf('<details class="card client-onboarding" id="add-client"'), page.indexOf('<form method="post" id="customer-cancel-form">'));
+  const more = form.slice(form.indexOf('<details class="setup-details" id="customer-more-options"'), form.indexOf('</details>'));
+  // up front: the name, the report contact, and "later"
+  const front = form.slice(0, form.indexOf('<details class="setup-details" id="customer-more-options"'));
+  for (const id of ['customer-name', 'customer-report-email', 'customer-portal-only']) assert.ok(front.includes(`id="${id}"`), id);
+  assert.ok(front.includes('Who gets this client’s weekly report?') && front.includes('Add the report contact later'));
+  assert.ok(front.includes('No report is sent and nobody is invited until you add one.'));
+  // in More options: the client ID and who owns the customer portal
+  for (const id of ['customer-id-slug', 'customer-invite-owner', 'customer-owner-email']) {
+    assert.ok(more.includes(`id="${id}"`), id);
+    assert.ok(!front.includes(`id="${id}"`), `${id} is not asked up front`);
+  }
+  assert.ok(more.includes('<summary>More options</summary>') && more.includes('<label>Client ID<input id="customer-id-slug" name="identity_tenant_slug" required'));
+  assert.ok(more.includes("'Choose who owns the customer portal'") && more.includes("'Invite this contact to the customer portal as its owner'")
+    && more.includes("'Make this contact the customer portal owner later'"));
+  // the field names the server reads did not change
+  for (const name of ['name', 'weekly_report_email', 'portal_only', 'identity_tenant_slug', 'invite_owner', 'owner_invite_email']) assert.ok(form.includes(`name="${name}"`), name);
+  for (const action of ['plan_identity', 'apply_identity', 'cancel_identity']) assert.ok(page.includes(`name="action" value="${action}"`), action);
+  // a required box inside a closed section must open it, or the browser refuses the form without a word
+  assert.ok(page.includes("if (slug.value === '' && name.value.trim() !== '') reveal();"));
+  assert.ok(page.includes("box.addEventListener('invalid', reveal);"));
+  assert.ok(page.includes("$moreOpen = $editReview || ($flash !== null && ($flash[0] ?? '') === 'err' && $draft !== [])"));
+  // old words are gone, and no all-capital line sits above a title
+  for (const old of ['Permanent client ID name', 'No report contact yet (portal-only)', 'Review client →', '← Edit details',
+    'THE BUSINESSES YOU SUPPORT', 'ADD CLIENT · REVIEW', 'setup-eyebrow']) assert.ok(!page.includes(old), old);
+});
+
+test('the review shows four facts and one sentence; the caveats are in the disclosure, word for word', () => {
+  const page = read('portal/public/clients.php');
+  const review = page.slice(page.indexOf('<h3>Review <?= e($customerOnboardingPlan'), page.indexOf('<?php elseif ($isAdmin): ?>'));
+  const rows = [...review.matchAll(/<dt>([^<]+)<\/dt>/g)].map((m) => m[1]);
+  assert.deepStrictEqual(rows, ['Business name', 'Weekly report goes to', 'Customer portal owner', 'Client ID (permanent)']);
+  const beforeDisclosure = review.slice(0, review.indexOf('<details class="setup-details">'));
+  const disclosure = review.slice(review.indexOf('<details class="setup-details">'));
+  assert.ok(beforeDisclosure.includes('<p>Nothing has been created yet.</p>'));
+  assert.strictEqual((beforeDisclosure.match(/<p[ >]/g) || []).length, 1, 'one sentence above the buttons, no caveats');
+  assert.ok(disclosure.includes('<summary>What else does Add client do?</summary>'));
+  for (const sentence of [
+    'This adds a client inside your current Milepost organization. It does not create another Milepost tenant.',
+    'The client ID name cannot be renamed later. No invitation email is sent by this step.',
+    'This saves the selected first-owner address separately from the report contact. The initial owner choice cannot be changed here after saving. It does not queue or send an owner invitation. After saving, review the invitation in 8 West ID, which checks your access before you send it. Delivery and acceptance are separate.',
+    'It creates the client record and records the shared customer setup for Safeharbor and 8 West ID together. Their existing delivery rules still apply. This step does not create billing, post an invoice, or control a computer.',
+  ]) {
+    assert.ok(disclosure.includes(sentence), sentence.slice(0, 40));
+    assert.ok(!beforeDisclosure.includes(sentence));
+  }
+  assert.ok(review.includes('>Edit details</a>') && review.includes('data-mp-tour="clients-submit">Add client<'));
+  // after adding: one callout with one button, and the head button steps back
+  assert.match(page, /<div class="mp-callout client-saved"><div><h3><\?= e\(\$createdClient\['name'\]\) \?> is saved<\/h3>/);
+  assert.ok(page.includes('>Add first computer</a></div>'));
+  assert.ok(page.includes("$showAdd = (string)($_GET['add'] ?? '') === '1' || !$clients || $editReview || $draft !== [];"), 'a second empty form does not open under the saved step');
+});

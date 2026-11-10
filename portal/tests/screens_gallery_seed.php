@@ -103,6 +103,8 @@ foreach ([
     put($pdo, 'tenants', ['id' => $tid, 'slug' => $slug, 'name' => $mspName, 'status' => 'active', 'created_at' => at(86400), 'updated_at' => at(86400)]);
     put($pdo, 'users', ['id' => $uid, 'tenant_id' => $tid, 'username' => $mail, 'email' => $mail, 'password_hash' => $hash, 'full_name' => $person, 'role' => 'admin', 'is_active' => 1, 'created_at' => at(86400), 'suite_subject' => $subject]);
     put($pdo, 'tenant_provision_requests', ['correlation_id' => uuid(2000 + $tid), 'request_hash' => hash('sha256', $slug . '-signup'), 'tenant_id' => $tid, 'slug' => $slug, 'name' => $mspName, 'created_at' => at(86400)]);
+    // Admitted to add clients, as 8 West ID does for a new MSP (the lease is the registry's own field).
+    put($pdo, 'suite_managed_providers', ['tenant_id' => $tid, 'issuer_tenant_id' => $tid, 'provider_slug' => $slug, 'owner_user_id' => $uid, 'owner_subject' => $subject, 'lease_until' => ahead(86400 * 30)]);
     if ($firstClient === null) continue;
     [$cid, $clientName] = $firstClient;
     put($pdo, 'clients', ['id' => $cid, 'tenant_id' => $tid, 'name' => $clientName, 'notes' => '', 'created_at' => at(7200), 'suite_customer_id' => uuid($cid), 'suite_customer_version' => 1]);

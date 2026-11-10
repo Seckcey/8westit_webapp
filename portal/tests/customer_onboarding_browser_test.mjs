@@ -91,6 +91,9 @@ try {
   browser=await chromium.launch({headless:true});
   const getState=async context=>(await context.request.get(base+'/probe.php')).json();
   const statusLink=page=>page.getByRole('link',{name:'Manage Users for This Client'});
+  // The client ID and the owner choice sit in "More options", closed on a fresh form.
+  const moreOpen=page=>page.locator('#customer-more-options').evaluate(el=>el.open);
+  const openMore=async page=>{if(!(await moreOpen(page)))await page.locator('#customer-more-options > summary').click();};
   const checkEntry=async(context,page,url,customerId)=>{
     const before=(await getState(context)).database_sha256;
     const response=await page.goto(url);
@@ -104,8 +107,11 @@ try {
     await page.goto(base+'/clients.php?add=1');
     await page.locator('#customer-name').fill('House Client '+width);
     await page.locator('#customer-report-email').fill('Reports@Example.test');
+    assert.equal(await moreOpen(page),false,'a fresh form asks for the name and the report contact only');
+    assert.equal(await page.locator('#customer-id-slug').inputValue(),'house-client-'+width,'the client ID is still suggested while its section is closed');
     assert.equal(await page.locator('#customer-owner-email').inputValue(),'','report never prefills owner');
     assert.equal(await page.locator('#customer-invite-owner').isChecked(),false,'house owner is opt-in');
+    await openMore(page);
     await page.locator('#customer-invite-owner').check();
     assert.equal(await page.locator('#customer-owner-email').evaluate(el=>el.required),true);
     await page.locator('#customer-owner-email').fill('First.Owner@Example.test');
@@ -114,8 +120,14 @@ try {
     assert.equal((await getState(context)).bindings.length,width===1440?0:3,'review writes no binding');
     assert.match(await page.locator('.client-review-summary').innerText(),/reports@example.test/);
     assert.match(await page.locator('.client-review-summary').innerText(),/first.owner@example.test/);
+    assert.match(await page.locator('body').innerText(),/Nothing has been created yet\./);
+    // the caveats are one click away, word for word, in "What else does Add client do?"
+    await page.getByText('What else does Add client do?').click();
     assert.match(await page.locator('body').innerText(),/It does not queue or send an owner invitation/);
+    assert.match(await page.locator('body').innerText(),/It does not create another Milepost tenant\./);
+    assert.match(await page.locator('body').innerText(),/The client ID name cannot be renamed later\. No invitation email is sent by this step\./);
     await page.getByRole('link',{name:'Edit details'}).click();
+    assert.equal(await moreOpen(page),true,'editing a review opens More options');
     assert.equal(await page.locator('#customer-owner-email').inputValue(),'first.owner@example.test');
     assert.equal(await page.locator('#customer-report-email').inputValue(),'reports@example.test');
     await page.locator('#customer-owner-email').fill('Selected.Owner@Example.test');
@@ -160,7 +172,7 @@ try {
     await page.goto(detailUrl);assert.equal(await statusLink(page).count(),0);
     for(const mode of ['report','portal']) {
       await page.goto(base+'/clients.php?add=1');await page.locator('#customer-name').fill(mode+' '+width);
-      await page.locator('#customer-report-email').fill('reports@example.test');await page.locator('#customer-invite-owner').check();await page.locator('#customer-owner-email').fill('ignored@example.test');
+      await page.locator('#customer-report-email').fill('reports@example.test');await openMore(page);await page.locator('#customer-invite-owner').check();await page.locator('#customer-owner-email').fill('ignored@example.test');
       if(mode==='report')await page.locator('#customer-invite-owner').uncheck();else await page.locator('#customer-portal-only').check();
       assert.equal(await page.locator('#customer-owner-email').isDisabled(),true);
       await page.getByRole('button',{name:'Review client'}).click();await page.getByRole('heading',{name:'Review '+mode+' '+width}).waitFor();
