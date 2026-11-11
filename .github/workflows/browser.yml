@@ -104,7 +104,8 @@ jobs:
     name: Screens gallery (visual review, not required)
     if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    # Room for the render step below, the setup before it and the checks and upload after it.
+    timeout-minutes: 45
     continue-on-error: true
     permissions:
       contents: read
@@ -147,7 +148,11 @@ jobs:
           PLAYWRIGHT_BROWSERS_PATH="${RUNNER_TEMP:?}/milepost-playwright-browsers" \
             "${RUNNER_TEMP:?}/milepost-playwright/node_modules/.bin/playwright" install --with-deps chromium
       - name: Render every screen
-        timeout-minutes: 15
+        # The gallery had grown to about 735 screenshots, which take the runner about 18 minutes; at 15
+        # the step was cut off part-way, and the checks below then read a manifest that did not hold
+        # every screen. 30 leaves room to grow. If it is ever reached again, split the render (by view)
+        # before raising it further.
+        timeout-minutes: 30
         shell: bash
         env:
           GALLERY_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
