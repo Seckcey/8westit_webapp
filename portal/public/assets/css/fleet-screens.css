@@ -22,11 +22,63 @@
 details.mp-collapse>summary.card-head.mp-collapse-sum{justify-content:flex-start;align-items:baseline;gap:4px 10px;flex-wrap:wrap}
 details.mp-collapse>summary.card-head.mp-collapse-sum h3{margin:0;text-align:left}
 details.mp-collapse>summary.card-head.mp-collapse-sum .mp-tile-sum{flex:1 1 200px;min-width:0}
-/* the links that jump down this page are plain links, not a tab strip: none of them is "current" */
-.fx-jump{display:flex;flex-wrap:wrap;align-items:center;gap:2px 16px;margin:0 0 14px;font-size:13px}
-.fx-jump>span{color:var(--ink-3);font-weight:600}
-.fx-jump a{display:inline-flex;align-items:center;min-height:30px;font-weight:600}
-@media(max-width:780px){.fx-jump a{min-height:44px}}
+/* Scripts and fixes: four tabs. Every tab is in the page; the one that is not showing is hidden. */
+.fx-tabs{display:flex;flex-wrap:wrap;width:fit-content;max-width:100%;margin:0 0 14px}
+.fx-tabs .seg-btn small{margin-left:5px;font-size:12px;font-weight:600;color:var(--ink-3)}
+.fx-panel[hidden]{display:none}
+.fx-panel-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 16px;margin:0 0 12px}
+.fx-panel-actions{display:flex;flex-wrap:wrap;gap:8px}
+/* the one list of what runs by itself: a second, quieter line under a name, a time or a status */
+.fx-sub{display:block;margin-top:2px;font-size:12.5px;font-weight:400;line-height:1.45;color:var(--slate);white-space:normal;text-wrap:pretty}
+.fs-runs td{vertical-align:top}
+.fs-runs td:nth-child(1){min-width:210px}
+.fs-runs td:nth-child(2){min-width:190px}
+.fs-runs td:nth-child(4){min-width:210px;max-width:320px}
+.fs-runs .tag{white-space:normal}
+.fx-limits{margin-top:2px;font-size:12.5px;line-height:1.45;color:var(--slate)}
+.fx-limits>summary{display:inline-flex;align-items:center;min-height:28px;cursor:pointer;font-weight:600;color:var(--blue)}
+.fx-limits:not([open])>:not(summary){display:none}
+/* The forms: a reading width, not the whole card. They are short, so Save sits at the end of the form
+   and is not pinned to the bottom of the window, where it lay over the fields above it. */
+.fx-form{max-width:820px}
+.fx-form .mp-sticky-actions,#script-form .mp-sticky-actions{position:static;box-shadow:none;flex-wrap:wrap}
+.fx-form .mp-sticky-actions>.muted,#script-form .mp-sticky-actions>.muted{flex:1 1 260px;min-width:0}
+/* the read-only reports: a name, then one sentence */
+.fx-links{display:grid;gap:12px;margin:10px 0 0;padding:0;list-style:none}
+.fx-links li{display:grid;gap:2px}
+.fx-links a{font-weight:600;width:fit-content}
+.fx-links span{font-size:13.5px;color:var(--slate)}
+/* a callout's button sits under its text on a phone, not squeezed beside it */
+@media(max-width:640px){
+  .fx-callout{flex-wrap:wrap}
+  .fx-callout>div{flex:1 1 0;min-width:calc(100% - 40px)}
+  .fx-callout .btn-ghost{margin-left:32px}
+}
+@media(max-width:780px){
+  .fx-tabs .seg-btn{min-height:44px}
+  .fx-limits>summary{min-height:44px}
+  .fx-links a{display:inline-flex;align-items:center;min-height:44px}
+}
+/* Narrow screens: the tables the tabs show open (your scripts, ready-made fixes, the two readiness tables)
+   become one block per row, so nothing scrolls sideways. A cell that needs its column's name carries it
+   (data-label). The library's Grid view already is a set of cards and keeps its own rules. */
+@media(max-width:1150px){
+  table.fx-cardrows:not([data-view="grid"]){display:block;border:0;border-radius:0;background:transparent;box-shadow:none;overflow:visible}
+  table.fx-cardrows:not([data-view="grid"]) thead{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0,0,0,0);border:0}
+  table.fx-cardrows:not([data-view="grid"]) tbody{display:block}
+  table.fx-cardrows:not([data-view="grid"]) tbody tr{display:block;padding:10px 0;border-bottom:1px solid var(--line)}
+  table.fx-cardrows:not([data-view="grid"]) tbody tr:last-child{border-bottom:0}
+  table.fx-cardrows:not([data-view="grid"]) tbody tr:hover{background:transparent}
+  table.fx-cardrows:not([data-view="grid"]) tbody td{display:block;border:0;padding:2px 0;font-size:14px;white-space:normal;overflow-wrap:anywhere}
+  table.fx-cardrows:not([data-view="grid"]) tbody td[data-label]::before{content:attr(data-label) ": ";font-size:12.5px;font-weight:600;color:var(--ink-3)}
+  table.fx-cardrows:not([data-view="grid"]) tbody td:empty{display:none}
+  table.fx-cardrows:not([data-view="grid"]) tbody td.fx-actions{padding-top:6px}
+}
+/* the Setting-up card: blue while there is a step left, green when it is done */
+.mp-guide{border:1px solid var(--blue)}
+.mp-guide.is-done{border-color:var(--green)}
+/* on Scripts and fixes the card sits in the page above its step (see the page's script) */
+.mp-guide.is-docked{position:relative;inset:auto;width:auto;max-width:none;margin:0 0 16px;box-shadow:none;animation:none;z-index:auto}
 
 /* the buttons at the end of a row stay on one line while there is room, and wrap before the table would
    run past the page */
@@ -82,6 +134,9 @@ details.mp-collapse>summary.card-head.mp-collapse-sum .mp-tile-sum{flex:1 1 200p
   .grid.fleet-stack.fs-rulesets tbody td:nth-child(1),
   .grid.fleet-stack.fs-rulesets tbody td:nth-child(5),
   .grid.fleet-stack.fs-assign tbody td:nth-child(1),
+  .grid.fleet-stack.fs-runs tbody td:nth-child(1),
+  .grid.fleet-stack.fs-runs tbody td:nth-child(5),
+  .grid.fleet-stack.fs-activity tbody td:nth-child(1),
   .grid.fleet-stack.fs-assign tbody td:nth-child(5){display:table-caption;caption-side:top;padding:10px 0 2px;overflow-wrap:break-word}
   /* A row's buttons come last, full width, and the line that separates one item from the next sits under
      them. A cell that is empty for this reader still draws that line. */
@@ -90,12 +145,14 @@ details.mp-collapse>summary.card-head.mp-collapse-sum .mp-tile-sum{flex:1 1 200p
   .grid.fleet-stack.fs-groups tbody td:nth-child(5),
   .grid.fleet-stack.fs-members tbody td:nth-child(4),
   .grid.fleet-stack.fs-rulesets tbody td:nth-child(5),
+  .grid.fleet-stack.fs-runs tbody td:nth-child(5),
   .grid.fleet-stack.fs-assign tbody td:nth-child(5){display:table-caption;caption-side:bottom;padding:2px 0 10px;border-bottom:1px solid var(--line)}
   .grid.fleet-stack.fs-network tbody tr,
   .grid.fleet-stack.fs-lic tbody tr,
   .grid.fleet-stack.fs-groups tbody tr,
   .grid.fleet-stack.fs-members tbody tr,
   .grid.fleet-stack.fs-rulesets tbody tr,
+  .grid.fleet-stack.fs-runs tbody tr,
   .grid.fleet-stack.fs-assign tbody tr{border-bottom:0}
   .grid.fleet-stack tbody tr:last-child td:nth-child(n){border-bottom:0}
   .grid.fleet-stack.fs-network tbody td:nth-child(8)::before,
@@ -111,6 +168,9 @@ details.mp-collapse>summary.card-head.mp-collapse-sum .mp-tile-sum{flex:1 1 200p
   .grid.fleet-stack.fs-rulesets tbody td:nth-child(1)::before,
   .grid.fleet-stack.fs-rulesets tbody td:nth-child(5)::before,
   .grid.fleet-stack.fs-assign tbody td:nth-child(1)::before,
+  .grid.fleet-stack.fs-runs tbody td:nth-child(1)::before,
+  .grid.fleet-stack.fs-runs tbody td:nth-child(5)::before,
+  .grid.fleet-stack.fs-activity tbody td:nth-child(1)::before,
   .grid.fleet-stack.fs-assign tbody td:nth-child(5)::before{content:none}
   .fs-network td:nth-child(1){--fs-label:"Status"}
   .fs-network td:nth-child(2){--fs-label:"IP address"}
@@ -144,6 +204,15 @@ details.mp-collapse>summary.card-head.mp-collapse-sum .mp-tile-sum{flex:1 1 200p
   .fs-assign td:nth-child(2){--fs-label:"Applies to"}
   .fs-assign td:nth-child(3){--fs-label:"Priority"}
   .fs-assign td:nth-child(4){--fs-label:"Status"}
+  .fs-runs td:nth-child(2){--fs-label:"Runs"}
+  .fs-runs td:nth-child(3){--fs-label:"Applies to"}
+  .fs-runs td:nth-child(4){--fs-label:"Status"}
+  .fs-activity td:nth-child(2){--fs-label:"When"}
+  .fs-activity td:nth-child(3){--fs-label:"Computer"}
+  .fs-activity td:nth-child(4){--fs-label:"Triggered by"}
+  .fs-activity td:nth-child(5){--fs-label:"Result"}
+  .fs-runs td:nth-child(n){min-width:0;max-width:none}
+  .fs-runs .fx-actions .btn-sm,.fs-runs .fx-actions form{margin:3px 6px 3px 0}
   .grid.fleet-stack tbody td:first-child{font-weight:600}
   .grid.fleet-stack tbody td:first-child .muted{font-weight:400}
   .fs-network tbody td:first-child{font-weight:400}

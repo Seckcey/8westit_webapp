@@ -129,7 +129,7 @@ $riskMeta = ['low' => 'tag-st-resolved', 'medium' => 'tag-st-acked', 'high' => '
 
 layout_header('Script library', $user);
 ?>
-<link rel="stylesheet" href="assets/css/fleet-screens.css?v=<?= e(MP_ASSET_VER) ?>-fleet3">
+<link rel="stylesheet" href="assets/css/fleet-screens.css?v=<?= e(MP_ASSET_VER) ?>-fleet4">
 <div class="page-head"><h2>Script library</h2>
   <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
     <!-- Explorer-style view menu (UX sweep #3). Display-only; persisted as localStorage 'mp-lib-view'. -->
@@ -151,9 +151,9 @@ layout_header('Script library', $user);
    Fixes pages. Recomputed from live state; it never approves or changes anything itself. */
 $mpGuide = mp_guide_current();
 if ($mpGuide): ?>
-<section class="card mp-guide" id="mp-guide" data-target="<?= e((string)($mpGuide['target'] ?? '')) ?>" style="border:1px solid <?= $mpGuide['done'] ? 'var(--green)' : 'var(--blue)' ?>">
+<section class="card mp-guide<?= $mpGuide['done'] ? ' is-done' : '' ?>" id="mp-guide" data-target="<?= e((string)($mpGuide['target'] ?? '')) ?>">
   <a class="mp-guide-x" href="?guide_dismiss=1" title="Stop the tutorial" aria-label="Stop the tutorial">✕</a>
-  <div class="card-head"><h3><?= $mpGuide['done'] ? '🎉 All set!' : ('🧭 Setting up "' . e($mpGuide['name']) . '" — step ' . (int)$mpGuide['step'] . ' of ' . (int)$mpGuide['total']) ?></h3></div>
+  <div class="card-head"><h3><?= $mpGuide['done'] ? 'All set!' : ('Setting up "' . e($mpGuide['name']) . '" — step ' . (int)$mpGuide['step'] . ' of ' . (int)$mpGuide['total']) ?></h3></div>
   <p class="muted small" style="margin:6px 0"><?= e($mpGuide['text']) ?> <span class="muted"><?= e($mpGuide['detail']) ?></span></p>
   <p style="margin:6px 0"><a class="btn-sm btn-primary" href="<?= e($mpGuide['href']) ?>"><?= e($mpGuide['cta']) ?></a>
   <?php if (!$mpGuide['done']): ?><a class="btn-sm btn-ghost" href="?guide_dismiss=1">Stop guiding me</a><?php endif; ?></p>

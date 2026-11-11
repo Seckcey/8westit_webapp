@@ -82,7 +82,8 @@ try {
             // Resolve the current in-scope, non-archived targets from the LOCKED schedule row BEFORE claiming.
             // A zero-target schedule must NOT claim last_run_at and must NOT be counted as fired: return skipped
             // so the whole transaction rolls back (no claim, no job, no run_count, last_run_at unchanged).
-            $agents = schedule_scope_agents((string)$s['scope_type'], $s['scope_id'] !== null ? (int)$s['scope_id'] : null);
+            // The targets are bounded to the workspace that owns the locked schedule row.
+            $agents = schedule_scope_agents((string)$s['scope_type'], $s['scope_id'] !== null ? (int)$s['scope_id'] : null, (int)$s['tenant_id']);
             $agents = schedule_runnable_agents($pdo, $agents, $ctx['script']);
             if (!$agents) return ['ok' => false, 'reason' => 'skipped'];                                   // no targets → nothing fires
             require_once __DIR__ . '/../lib/repair_execution.php';

@@ -30,7 +30,29 @@ const MP_GALLERY_STUBS = [
     'lib/intune_management.php' => ['mp_intune_binding'],
     'lib/mobile_devices.php' => ['mp_mobile_tech_inventory'],
     'lib/suite_revocation.php' => ['suite_revocation_current'],
+    'lib/automation.php' => ['automation_enabled'],
+    'lib/scripts.php' => ['scheduled_scripts_enabled'],
 ];
+
+/**
+ * The two server switches for alert-triggered fixes and scheduled tasks. With the gallery cookie
+ * mp_gallery_paused=1 both read off, so Scripts and fixes can be seen "paused by server setting"; without
+ * it the copy's own config answers, as everywhere else.
+ */
+function mp_gallery_paused(): bool
+{
+    return ($_COOKIE['mp_gallery_paused'] ?? '') === '1';
+}
+function automation_enabled(): bool
+{
+    return mp_gallery_paused() ? false : mp_gallery_real_automation_enabled();
+}
+function scheduled_scripts_enabled($section = null): bool
+{
+    if (mp_gallery_paused()) return false;
+    // the real function reads the live config only when it is called with no argument at all
+    return func_num_args() === 0 ? mp_gallery_real_scheduled_scripts_enabled() : mp_gallery_real_scheduled_scripts_enabled($section);
+}
 
 function mp_gallery_connected(): bool
 {
