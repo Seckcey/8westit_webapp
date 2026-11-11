@@ -23,7 +23,20 @@ security_headers();
 
 if (mp_setup_any_user_exists(db())) {
     http_response_code(403);
-    exit('Setup is already complete. Delete setup.php if you like.');
+    ?><!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Setup is finished · Milepost</title>
+<link rel="icon" href="assets/img/favicon.ico" sizes="any">
+<script>(function(){try{var t=localStorage.getItem('mp-theme')||'system';document.documentElement.setAttribute('data-theme',t);}catch(e){document.documentElement.setAttribute('data-theme','system');}})();</script>
+<link rel="stylesheet" href="assets/css/app.css?v=<?= e(MP_ASSET_VER) ?>"></head>
+<body class="login-body mp-entry-page mp-entry-finished">
+<main class="login-card">
+  <h1>Setup is finished.</h1>
+  <a class="btn-primary" href="login.php">Go to sign in.</a>
+</main>
+</body></html><?php
+    exit;
 }
 
 $msg = '';
@@ -44,18 +57,23 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
 <link rel="apple-touch-icon" href="assets/img/apple-touch-icon.png">
 <script>(function(){try{var t=localStorage.getItem('mp-theme')||'system';document.documentElement.setAttribute('data-theme',t);}catch(e){document.documentElement.setAttribute('data-theme','system');}})();</script>
 <link rel="stylesheet" href="assets/css/app.css?v=<?= e(MP_ASSET_VER) ?>"></head>
-<body class="login-body">
+<body class="login-body mp-entry-page">
 <header class="login-hero">
   <div class="login-brand">
-    <img src="assets/img/logo-stacked.png" alt="Milepost" class="login-logo">
+    <img src="assets/brand/milepost-logo-square-20260907.png" alt="Milepost — 8 West IT 365" class="login-logo" width="1254" height="1254">
     <span class="badge login-fallback-badge">8</span>
-    <h1>Milepost</h1><p>First-run setup — create your admin account</p>
+    <div class="mp-entry-wordmark">Milepost<small>by 8 West IT</small></div>
+  </div>
+  <div class="mp-entry-intro">
+    <h2>Every computer you look after, in one place.</h2>
+    <p>See what needs attention, connect in a click, and keep clients' machines healthy.</p>
   </div>
 </header>
 <main class="login-card">
+  <h1>Create the first administrator</h1>
   <?php if ($msg): ?><div class="alert"><?= e($msg) ?></div><?php endif; ?>
   <form method="post">
-    <label>Full name<input name="full_name" placeholder="Avery Quinn" value="<?= e($typedName) ?>"></label>
+    <label>Full name<input name="full_name" placeholder="Avery Quinn" autocomplete="name" value="<?= e($typedName) ?>"></label>
     <label>Email <small>(you sign in with this)</small><input type="email" name="email" required autofocus autocomplete="username" value="<?= e($typedEmail) ?>"></label>
     <label>Password <small>(10+ characters)</small><input type="password" name="password" required minlength="10" autocomplete="new-password"></label>
     <label>Confirm password<input type="password" name="password_confirm" required minlength="10" autocomplete="new-password"></label>

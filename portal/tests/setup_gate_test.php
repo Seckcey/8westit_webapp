@@ -161,13 +161,13 @@ t('A2: a complete form makes the one house admin and sends them to sign in',
     $r['clean'] && $r['status'] === 302 && gate_accounts($fresh) === ['1:pat.admin@example.com:admin'], $r);
 $r = setup_request($root, $fresh, 'GET');
 t('A3: once that admin exists, setup refuses with 403',
-    $r['clean'] && $r['status'] === 403 && str_contains($r['html'], 'Setup is already complete'), $r);
+    $r['clean'] && $r['status'] === 403 && str_contains($r['html'], 'Setup is finished.'), $r);
 
 /* ── B. The house tenant has no account but another MSP does: setup stays closed. ───────────── */
 $otherMsp = gate_db($root, 'other_msp', [[2, 'tech@drill.example', true]]);
 $r = setup_request($root, $otherMsp, 'GET');
 t('B1: an account in another MSP alone keeps setup closed: 403 and no form',
-    $r['clean'] && $r['status'] === 403 && str_contains($r['html'], 'Setup is already complete')
+    $r['clean'] && $r['status'] === 403 && str_contains($r['html'], 'Setup is finished.')
     && !str_contains($r['html'], '<form'), $r);
 $r = setup_request($root, $otherMsp, 'POST', $form);
 t('B2: a complete form posted anyway is refused and makes no house admin',
