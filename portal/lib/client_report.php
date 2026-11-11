@@ -159,8 +159,10 @@ function mp_client_report(array $client, array $agents, array $alerts, array $pa
         // Patch reporting is switched off: report UNAVAILABLE, never zeros pretending to be health.
         $patch = ['enabled' => false];
     } else {
+        // installed_restart_pending: nothing waiting to install, but a restart is still owed. Those are in
+        // 'compliant' (as they always were); a reader must not be told they are "fully up to date".
         $patch = ['enabled' => true, 'reporting' => 0, 'compliant' => 0, 'devices_pending' => 0,
-                  'devices_critical' => 0, 'reboot_pending' => 0, 'avg_compliance' => null];
+                  'devices_critical' => 0, 'reboot_pending' => 0, 'installed_restart_pending' => 0, 'avg_compliance' => null];
         $cSum = 0.0; $cN = 0;
         foreach ($patchFleet as $aid => $p) {
             if (!isset($ids[(int)$aid]) || !is_array($p)) continue;   // cross-client drop
@@ -168,6 +170,7 @@ function mp_client_report(array $client, array $agents, array $alerts, array $pa
             if ((int)($p['pending_count'] ?? 0) > 0) $patch['devices_pending']++; else $patch['compliant']++;
             if ((int)($p['critical_count'] ?? 0) > 0) $patch['devices_critical']++;
             if ((int)($p['reboot_pending'] ?? 0) === 1) $patch['reboot_pending']++;
+            if ((int)($p['pending_count'] ?? 0) === 0 && (int)($p['reboot_pending'] ?? 0) === 1) $patch['installed_restart_pending']++;
             if (isset($p['compliance_pct']) && $p['compliance_pct'] !== null && $p['compliance_pct'] !== '') {
                 $cSum += (float)$p['compliance_pct']; $cN++;
             }

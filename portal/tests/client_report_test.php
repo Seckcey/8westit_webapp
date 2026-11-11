@@ -110,6 +110,12 @@ t('E1: reporting count', $r['patch']['reporting'] === 3);
 t('E2: compliant = zero-pending reporters', $r['patch']['compliant'] === 1 && $r['patch']['devices_pending'] === 2);
 t('E3: critical/reboot device counts', $r['patch']['devices_critical'] === 1 && $r['patch']['reboot_pending'] === 1);
 t('E4: avg over NON-NULL values only', $r['patch']['avg_compliance'] === 90.0);
+t('E4a: a computer with updates waiting AND a restart owed is not counted as installed-and-waiting', $r['patch']['installed_restart_pending'] === 0);
+$restartMap = $patchMap; $restartMap[1]['reboot_pending'] = 1;
+$rr = mp_client_report($CLIENT, $agents, [], $restartMap, [], ['now' => $NOW, 'days' => 30]);
+t('E4b: nothing waiting but a restart owed: still in compliant, and counted apart so it is never called fully up to date',
+    $rr['patch']['compliant'] === 1 && $rr['patch']['installed_restart_pending'] === 1 && $rr['patch']['reboot_pending'] === 2);
+t('E4c: another client\'s restart is never counted', mp_client_report($CLIENT, $agents, [], $restartMap + [99 => ['pending_count' => 0, 'reboot_pending' => 1]], [], ['now' => $NOW, 'days' => 30])['patch']['installed_restart_pending'] === 1);
 $r = mp_client_report($CLIENT, $agents, [], $patchMap, [], ['now' => $NOW, 'days' => 30, 'patch_on' => false]);
 t('E5: patch off -> unavailable, no numbers', $r['patch'] === ['enabled' => false]);
 

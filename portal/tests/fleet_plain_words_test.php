@@ -135,8 +135,8 @@ $pages = [
          "mp_script_library_source_nav(\$view)"],
         ['immutable script publications', 'Frozen script body', 'between tenants', 'private tenant copy', "\$tabKey ? ' active'"]],
     ['public/client_report.php',
-        [' report</h2>', 'Print or save as PDF', '>Open client</a>', '<th>Computer</th><th>Site</th><th>Status</th><th>Updates waiting</th>', '<h3>Your computers</h3>', "'Your 1 computer is'", 'id="cr-short-title">In short</h3>',
-         '<h3>What we watched for</h3>', '<h3>Updates</h3>', 'Prepared <?= e(gmdate(\'j F Y\', $report[\'generated_ts\'])) ?>', '<details class="cr-staff no-print">',
+        [' report</h2>', 'Print or save as PDF', '>Open client</a>', '<th>Computer</th><th>Site</th><th>Status</th><th>Updates waiting</th>', '<h3>Your computers</h3>', "'This report covers '", 'id="cr-short-title">In short</h3>',
+         '<h3>What we watched for</h3>', '<h3>Updates</h3>', 'Prepared <span data-cr-date="<?= e(gmdate(\'Y-m-d\TH:i:s\Z\', $report[\'generated_ts\'])) ?>"><?= e(gmdate(\'j F Y\', $report[\'generated_ts\'])) ?></span>', '<details class="cr-staff no-print">',
          '<th>Most frequent alerts</th>', "e(cr_rule_name((string)\$tr['rule_key']))", 'out of the',
          'Created <span data-utc="<?= e(gmdate(\'Y-m-d H:i\', $report[\'generated_ts\'])) ?>">'],
         ['Executive report', 'Print / PDF', 'Live board', "UTC · Milepost by", '</b> devices</span>', '<h3>Devices</h3>', 'hourly buckets per device',
@@ -458,14 +458,41 @@ foreach ([[0.4, 'under a minute'], [1.0, '1 minute'], [1.4, '1 minute'], [42.4, 
     words_check(cr_duration($minutes) === $words, "Client report: $minutes minutes reads \"$words\"");
 }
 $fleet = ['devices' => 22]; $patch = ['enabled' => true, 'reporting' => 22, 'compliant' => 18]; $alerts = ['opened' => 15, 'resolved' => 14, 'still_open' => 1, 'mttr_minutes' => 42.3];
-words_check(cr_in_short($fleet, $patch, $alerts) === 'All 22 computers are monitored. 18 are fully up to date. 14 of 15 issues were resolved, in 42 minutes on average. 1 issue is still open.', 'Client report: the summary with every figure known');
-words_check(cr_in_short($fleet, ['reporting' => 20] + $patch, $alerts) === 'All 22 computers are monitored. 18 of the 20 that reported are fully up to date. 14 of 15 issues were resolved, in 42 minutes on average. 1 issue is still open.', 'It says so when not every computer reported its updates');
-words_check(cr_in_short(['devices' => 1], ['enabled' => true, 'reporting' => 1, 'compliant' => 1], ['opened' => 1, 'resolved' => 1, 'still_open' => 0, 'mttr_minutes' => 0.2]) === 'Your 1 computer is monitored. 1 is fully up to date. 1 of 1 issue was resolved, in under a minute on average.', 'One of each reads as one');
-words_check(cr_in_short($fleet, ['enabled' => false, 'reporting' => 22, 'compliant' => 22], $alerts) === 'All 22 computers are monitored. 14 of 15 issues were resolved, in 42 minutes on average. 1 issue is still open.'
-    && cr_in_short($fleet, ['enabled' => true, 'reporting' => 0, 'compliant' => 0], $alerts) === 'All 22 computers are monitored. 14 of 15 issues were resolved, in 42 minutes on average. 1 issue is still open.', 'Update reporting off, or nobody reported: updates are not mentioned, never "0 are up to date"');
-words_check(cr_in_short($fleet, $patch, ['opened' => 0, 'resolved' => 0, 'still_open' => 0, 'mttr_minutes' => null]) === 'All 22 computers are monitored. 18 are fully up to date.', 'No issue opened, or the list could not be read: issues are not mentioned, never "no issues"');
-words_check(cr_in_short($fleet, $patch, ['opened' => 3, 'resolved' => 0, 'still_open' => 3, 'mttr_minutes' => null]) === 'All 22 computers are monitored. 18 are fully up to date. 0 of 3 issues were resolved. 3 issues are still open.', 'Nothing resolved: no average is invented');
+words_check(cr_in_short($fleet, $patch, $alerts) === 'This report covers 22 computers. 18 are fully up to date. 14 of 15 issues were resolved, in 42 minutes on average. 1 issue is still open.', 'Client report: the summary with every figure known');
+words_check(cr_in_short($fleet, ['reporting' => 20] + $patch, $alerts) === 'This report covers 22 computers. 18 of the 20 that reported are fully up to date. 14 of 15 issues were resolved, in 42 minutes on average. 1 issue is still open.', 'It says so when not every computer reported its updates');
+words_check(cr_in_short(['devices' => 1], ['enabled' => true, 'reporting' => 1, 'compliant' => 1], ['opened' => 1, 'resolved' => 1, 'still_open' => 0, 'mttr_minutes' => 0.2]) === 'This report covers 1 computer. 1 is fully up to date. 1 of 1 issue was resolved, in under a minute on average.', 'One of each reads as one');
+words_check(cr_in_short($fleet, ['enabled' => false, 'reporting' => 22, 'compliant' => 22], $alerts) === 'This report covers 22 computers. 14 of 15 issues were resolved, in 42 minutes on average. 1 issue is still open.'
+    && cr_in_short($fleet, ['enabled' => true, 'reporting' => 0, 'compliant' => 0], $alerts) === 'This report covers 22 computers. 14 of 15 issues were resolved, in 42 minutes on average. 1 issue is still open.', 'Update reporting off, or nobody reported: updates are not mentioned, never "0 are up to date"');
+words_check(cr_in_short($fleet, $patch, ['opened' => 0, 'resolved' => 0, 'still_open' => 0, 'mttr_minutes' => null]) === 'This report covers 22 computers. 18 are fully up to date.', 'No issue opened, or the list could not be read: issues are not mentioned, never "no issues"');
+words_check(cr_in_short($fleet, $patch, ['opened' => 3, 'resolved' => 0, 'still_open' => 3, 'mttr_minutes' => null]) === 'This report covers 22 computers. 18 are fully up to date. 0 of 3 issues were resolved. 3 issues are still open.', 'Nothing resolved: no average is invented');
 words_check(cr_in_short(['devices' => 0], $patch, $alerts) === '' && cr_in_short([], [], []) === '', 'No computers: no summary at all');
+// The four review points. (3) "monitored" is a count of computers whose readings arrived, or it is not said.
+$none = ['opened' => 0];
+words_check(cr_in_short($fleet, [], $none) === 'This report covers 22 computers.' && cr_in_short($fleet, [], $none, ['available' => false, 'devices_full' => 22]) === 'This report covers 22 computers.',
+    'Client report: with no figure for readings, nothing is said about monitoring');
+words_check(cr_in_short($fleet, [], $none, ['available' => true, 'devices_full' => 15, 'devices_partial' => 7, 'devices_none' => 0]) === 'This report covers 22 computers. All of them sent monitoring data in this period.'
+    && cr_in_short($fleet, [], $none, ['available' => true, 'devices_full' => 15, 'devices_partial' => 4, 'devices_none' => 3]) === 'This report covers 22 computers. 19 of them sent monitoring data in this period.'
+    && cr_in_short(['devices' => 1], [], $none, ['available' => true, 'devices_full' => 1]) === 'This report covers 1 computer. It sent monitoring data in this period.',
+    'Only the computers that sent readings are said to have sent them');
+words_check(!str_contains($src('public/client_report.php'), 'are monitored') && !str_contains($src('public/client_report.php'), 'is monitored'), 'The report never says a computer is monitored because it is in the list');
+// (2) "fully up to date" leaves out a computer that still owes a restart.
+words_check(cr_in_short($fleet, ['installed_restart_pending' => 3] + $patch, $none) === 'This report covers 22 computers. 15 are fully up to date. 3 more have their updates installed and need a restart.'
+    && cr_in_short($fleet, ['installed_restart_pending' => 1] + $patch, $none) === 'This report covers 22 computers. 17 are fully up to date. 1 more has its updates installed and needs a restart.'
+    && cr_in_short($fleet, ['installed_restart_pending' => 99] + $patch, $none) === 'This report covers 22 computers. 0 are fully up to date. 99 more have their updates installed and need a restart.',
+    'A computer waiting for a restart is not "fully up to date"; it is said apart, and the count never goes below zero');
+$crPage = $src('public/client_report.php');
+words_check(str_contains($crPage, "\$upToDate = \$updatesKnown ? max(0, (int)\$pt['compliant'] - \$restartOwed) : 0;") && str_contains($crPage, '<progress class="cr-meter" max="<?= (int)$pt[\'reporting\'] ?>" value="<?= $upToDate ?>"')
+    && str_contains($crPage, '<b><?= $upToDate ?></b> up to date') && !str_contains($crPage, "<?= (int)\$pt['compliant'] ?></b> up to date"), 'The tile, its bar and the Updates line use the same count');
+words_check(str_contains($src('lib/client_report.php'), "if ((int)(\$p['pending_count'] ?? 0) === 0 && (int)(\$p['reboot_pending'] ?? 0) === 1) \$patch['installed_restart_pending']++;"), 'The pure report counts nothing-waiting-but-restart-owed computers');
+// (1) "none" and "could not be read" are told apart.
+words_check(str_contains($crPage, '} catch (Throwable $e) { $alerts = []; $alertsRead = false; }') && str_contains($crPage, '$alertsRead = true;')
+    && str_contains($crPage, "<?php elseif (!\$alertsRead): ?>\n      <span class=\"mp-stat-val cr-na\">Not available</span><span class=\"cr-tile-note\">Couldn't read issues for this period</span>")
+    && str_contains($crPage, '<span class="mp-stat-val cr-na">None recorded</span><span class="cr-tile-note">No issues recorded in this period</span>')
+    && str_contains($crPage, "<p class=\"cr-line\">Couldn't read issues for this period. That is not the same as none.</p>") && !str_contains($crPage, 'no issue was opened'),
+    'A failed read of the issues says so; an empty list says "No issues recorded", never that none was opened');
+// (4) the date is the reader's, not UTC's.
+words_check(str_contains($crPage, "var when = document.querySelector('[data-cr-date]');") && str_contains($crPage, "when.textContent = at.toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' });")
+    && substr_count($crPage, 'data-cr-date=') === 1, '"Prepared" is shown as a date in the reader\'s own time zone, with the UTC date as the fallback');
 $cr = $src('public/client_report.php');
 words_check(!str_contains(cr_in_short($fleet, $patch, $alerts), 'We ') && !str_contains($cr, 'We resolved'), 'The report does not claim the provider resolved what may have cleared by itself');
 words_check(str_contains($cr, '$brand = mp_brand_descriptor($user);') && str_contains($cr, '<img class="cr-logo" src="<?= e((string)$brand[\'src\']) ?>" alt="<?= e((string)$brand[\'alt\']) ?>">'), 'The provider\'s logo is in the report itself, so it prints');
