@@ -49,6 +49,29 @@ settings_check((int)$pdo->query('SELECT brand_revision FROM tenant_settings WHER
 tenant_unbind(); tenant_bind(2);
 $state=mp_msp_recipient_state($pdo,2);
 settings_check($state['email_to']===[],'External absence never reads house config');
+// What is set, for the settings list: this MSP's own numbers, and null where a read cannot be made.
+$before=[$pdo->query('SELECT COUNT(*) FROM audit_log')->fetchColumn(),$pdo->query('SELECT COUNT(*) FROM tenant_settings')->fetchColumn()];
+settings_check(mp_msp_settings_summary($pdo,2)===['people'=>2,'clients'=>null,'logo'=>null],'People switched on are counted; a read that cannot be made is left out, never guessed');
+foreach ([3,1,0,-2] as $other) settings_check(settings_refuses(fn()=>mp_msp_settings_summary($pdo,$other)),'Another MSP, or none, is refused');
+if (!isset($settingsTestPdo)) {
+    $pdo->exec("ALTER TABLE users ADD COLUMN removed_at TEXT; ALTER TABLE tenant_settings ADD COLUMN brand_logo BLOB;
+    CREATE TABLE clients(id INTEGER PRIMARY KEY,tenant_id INTEGER,name TEXT);
+    INSERT INTO clients VALUES(1,2,'a'),(2,2,'b'),(3,3,'c'),(4,1,'d'),(5,1,'e'),(6,1,'f');
+    INSERT INTO users VALUES(6,2,'tech',1,'2026-11-01 00:00:00'),(7,3,'tech',1,NULL),(8,2,'tech',0,NULL);
+    INSERT INTO tenant_settings(tenant_id,alert_email_to,brand_revision,brand_logo) VALUES(3,NULL,1,x'89504e47');");
+    settings_check(mp_msp_settings_summary($pdo,2)===['people'=>2,'clients'=>2,'logo'=>false],'A removed person is not counted even if still switched on; only own clients; no settings row is no logo');
+    $pdo->exec("INSERT INTO tenant_settings(tenant_id,alert_email_to,brand_revision) VALUES(2,NULL,0)");
+    settings_check(mp_msp_settings_summary($pdo,2)['logo']===false,'A settings row without a logo is no logo');
+    $pdo->exec("UPDATE tenant_settings SET brand_logo=x'89504e47' WHERE tenant_id=2");
+    settings_check(mp_msp_settings_summary($pdo,2)['logo']===true,'A stored logo is a logo');
+    $pdo->exec("DELETE FROM tenant_settings WHERE tenant_id=2");
+    tenant_unbind(); tenant_bind(3);
+    settings_check(mp_msp_settings_summary($pdo,3)===['people'=>2,'clients'=>1,'logo'=>true],'The other MSP gets its own numbers');
+    settings_check(settings_refuses(fn()=>mp_msp_settings_summary($pdo,2)),'And is refused ours');
+    tenant_unbind(); tenant_bind(2);
+    $pdo->exec("DELETE FROM tenant_settings WHERE tenant_id=3");
+}
+settings_check($before===[$pdo->query('SELECT COUNT(*) FROM audit_log')->fetchColumn(),$pdo->query('SELECT COUNT(*) FROM tenant_settings')->fetchColumn()],'Reading what is set writes nothing');
 foreach ([3,4,5] as $actor) settings_check(settings_refuses(fn()=>mp_msp_recipient_save($pdo,$actor,$state['version'],'bad@example.invalid')),'Foreign, technician or inactive actor rejected');
 settings_check(settings_refuses(fn()=>mp_msp_recipient_state($pdo,3)),'Foreign read rejected');
 settings_check(settings_refuses(fn()=>mp_msp_recipient_save($pdo,2,$state['version'],'not-an-email')),'Invalid list preserves prior state');

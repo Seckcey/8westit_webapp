@@ -215,6 +215,32 @@ test('Enrollment keys is for administrators only, and is offered to administrato
   assert.ok(!read('portal/lib/render.php').includes("'href' => 'enroll-keys.php'"), 'the rail has no link to it');
 });
 
+test('MSP settings calls each page by the name the rail gives it', () => {
+  const page = read('portal/public/msp_settings.php');
+  const rows = [...page.matchAll(/<a class="settings-row-name" href="([^"]+)">([^<]+)<\/a>/g)].map((m) => [m[1], plain(m[2])]);
+  assert.strictEqual(rows.length, 15);
+  // Alerts is the one page listed here by what it holds for an administrator, not by its rail name
+  // (tests/repo/client_navigation.test.js pins that link text).
+  const byWhatItHolds = new Set(['alerts.php']);
+  let checked = 0;
+  for (const [href, name] of rows) {
+    const rail = RAIL.find(([file]) => file === href);
+    if (!rail || byWhatItHolds.has(href)) continue;
+    assert.strictEqual(name, rail[1], `${href} is "${rail[1]}" on the rail`);
+    checked++;
+  }
+  assert.ok(checked >= 8, `compared ${checked} rows with the rail`);
+  // and by the tab title of the page it opens
+  for (const [href, name] of rows) {
+    if (!/^[a-z_]+\.php$/.test(href) || byWhatItHolds.has(href)) continue;
+    const title = read(`portal/public/${href}`).match(/layout_header\('([^']+)'/);
+    assert.ok(title, href);
+    if (href === 'network_integrations.php') continue;   // its first layout_header() is the "unavailable" page
+    assert.strictEqual(name, title[1], `${href} is titled "${title[1]}"`);
+  }
+  assert.doesNotMatch(page, /Milepost staff access|Suite company branding|Overview &amp; recipients|Operational alert recipients/);
+});
+
 test('the audit pages read computer names for the viewer\'s workspace only', () => {
   const lib = read('portal/lib/audit_trail.php');
   assert.ok(lib.includes("$st = $pdo->prepare('SELECT id, hostname, display_name FROM agents WHERE tenant_id = ?');"));

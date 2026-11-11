@@ -39,6 +39,7 @@ function db():PDO {static $p;return $p??=new PDO('sqlite::memory:');}
 function set_password(int $id,string $password):void {$GLOBALS['password_writes']++;}
 function audit(...$args):void {}
 function layout_header(...$args):void {}
+function mp_nav_icon(string $name):string {return '<svg data-icon="'.$name.'"></svg>';}
 function layout_footer(...$args):void {}
 function mailer_send(...$args):bool {throw new RuntimeException('Mail must never be invoked.');}
 PHP;

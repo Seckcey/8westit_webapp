@@ -66,3 +66,35 @@ function mp_msp_recipient_save(PDO $pdo, int $actorId, string $expected, string 
         throw $error;
     }
 }
+
+/**
+ * What is set today, for the settings list on MSP settings: how many people can sign in, how many
+ * clients there are, and whether a company logo is set. Reads only, each for this MSP alone. A
+ * value whose read fails is null, so the list leaves it out; it never blocks the page. A refusal by
+ * the tenancy seam is not a failed read and is passed on.
+ *
+ * @return array{people:?int,clients:?int,logo:?bool}
+ */
+function mp_msp_settings_summary(PDO $pdo, int $tenantId): array
+{
+    if ($tenantId < 1 || $tenantId !== tenant_require()) throw new InvalidArgumentException('Invalid MSP scope.');
+    // Each read is written out where it is made, so the SQL the seam checks is visible in the source.
+    $count = static function (callable $read) use ($tenantId): ?int {
+        try {
+            $q = $read();
+            $q->execute([$tenantId]);
+            return (int)$q->fetchColumn();
+        } catch (TenantScopeMissing|TenantNotScoped $refusal) {
+            throw $refusal;
+        } catch (Throwable) {
+            return null;
+        }
+    };
+    // People who can sign in: switched on and not removed. Before the removed_at column exists the
+    // first read fails, and switched on is the whole rule.
+    $people = $count(static fn(): PDOStatement => tenant_prepare($pdo, 'SELECT COUNT(*) FROM users WHERE tenant_id=? AND is_active=1 AND removed_at IS NULL', $tenantId))
+        ?? $count(static fn(): PDOStatement => tenant_prepare($pdo, 'SELECT COUNT(*) FROM users WHERE tenant_id=? AND is_active=1', $tenantId));
+    $clients = $count(static fn(): PDOStatement => tenant_prepare($pdo, 'SELECT COUNT(*) FROM clients WHERE tenant_id=?', $tenantId));
+    $logo = $count(static fn(): PDOStatement => tenant_prepare($pdo, 'SELECT COUNT(*) FROM tenant_settings WHERE tenant_id=? AND brand_logo IS NOT NULL', $tenantId));
+    return ['people' => $people, 'clients' => $clients, 'logo' => $logo === null ? null : $logo > 0];
+}
