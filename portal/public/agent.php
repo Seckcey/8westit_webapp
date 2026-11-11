@@ -624,52 +624,140 @@ $metricsPort = parse_url(rt_metrics_ws_url(), PHP_URL_PORT);
 layout_header($agent['display_name'] ?: $agent['hostname'], $user, true, false,
     is_string($metricsOrigin) ? 'wss://' . $metricsOrigin . ($metricsPort ? ':' . $metricsPort : '') : '');
 // Page fixes on top of endpoint.css; its own version suffix, so a change here needs no shared version bump.
-echo '<link rel="stylesheet" href="assets/css/computer.css?v=' . e(MP_ASSET_VER) . '-c3">';
+echo '<link rel="stylesheet" href="assets/css/computer.css?v=' . e(MP_ASSET_VER) . '-c4">';
 
 /* ── Phase 5 Tier B: per-card render closures. Each emits its section's EXACT original
    markup; the classic composition below concatenates them byte-for-byte, and the Technician
    Workspace (lib/agent_workspace.php) arranges the same closures into tabs. ── */
 
-$render_pagehead = function () use ($online, $agent, $id, $wolMac, $wolSender, $wolVerdict, $csrf, $isoBadge, $canWake, $agentPlatform, $remoteDecision): void {
+$render_pagehead = function () use ($online, $agent, $id, $wolMac, $wolSender, $wolVerdict, $csrf, $isoBadge, $canWake, $agentPlatform, $remoteDecision, $isAdmin, $toolsOn, $isWindows, $liveUptime, $liveUser, $fmtUp, $rdRepairAgentOk, $curVer): void {
+    require_once __DIR__ . '/../lib/endpoint_view.php';   // mp_endpoint_icon()
+    // What the head shows is decided here from facts this page already has. Nothing in the head acts by
+    // itself: every button is a link to where the action lives, or the existing wake form. The POST
+    // handlers above remain the only authority on who may do what.
+    $neverSeen   = empty($agent['last_seen_at']);
+    $canConnect  = !empty($remoteDecision['launch_allowed']);
+    // Remote access is not ready, and there is something to do about it: more than "the computer is offline".
+    $remoteReasons = $isWindows && !$canConnect && !$neverSeen
+        ? array_values(array_diff(array_map('strval', (array)($remoteDecision['reason_codes'] ?? [])), ['agent_offline']))
+        : [];
+    // Said only while the computer is online: offline, every reason is "the last report is old", which
+    // the Offline tag already says. The Remote access button still opens the full list.
+    $remoteCallout = $isWindows && !$canConnect && !$neverSeen && $online;
+    $canRun      = $isWindows && $online && ($toolsOn || $isAdmin);
+    $canWakeNow  = $canWake && !$online && $wolMac !== '' && $wolSender;
+    $seenIso     = $neverSeen ? '' : gmdate('Y-m-d\TH:i:s\Z', (int)strtotime($agent['last_seen_at'] . ' UTC'));
+    $osName      = trim((string)$agent['os_name']);
+    $osFull      = trim($agent['os_name'] . ' ' . $agent['os_version']);
 ?>
 <nav class="ep-breadcrumb" aria-label="Breadcrumb"><a href="clients.php">Clients &amp; computers</a><span>/</span><a href="client.php?id=<?= (int)$agent['client_id'] ?>"><?= e($agent['client_name'] ?? 'Client') ?></a></nav>
-<div class="page-head ep-heading">
-  <div><div class="ep-title-line"><h1>
+<div class="page-head ep-heading cp-head">
+  <div class="cp-head-name"><div class="ep-title-line"><h1>
     <?= e($agent['display_name'] ?: $agent['hostname']) ?>
     <?php if ($isoBadge): ?>
       <span class="tag tag-sev-critical" title="<?= e($isoBadge['title']) ?>"><?= e($isoBadge['label']) ?></span>
     <?php endif; ?>
-  </h1><span class="ep-presence<?= $online ? ' is-online' : '' ?>"><i></i><?= $online ? 'Online' : 'Offline' ?></span></div><p><?= e(trim($agent['os_name'].' '.$agent['os_version'])) ?> · Last seen <?= e(time_ago($agent['last_seen_at'])) ?></p></div>
-  <div class="ep-heading-actions">
+  </h1><span class="ep-presence<?= $online ? ' is-online' : '' ?>"><i></i><?= $online ? 'Online' : 'Offline' ?></span></div></div>
+  <div class="ep-heading-actions cp-actions">
     <?php if (in_array($agentPlatform, ['linux', 'macos'], true)): ?>
       <a class="btn-primary" href="native_device.php?id=<?= $id ?>">Native management</a>
     <?php endif; ?>
     <?php if (!empty($remoteDecision['launch_allowed'])): ?>
-      <a class="btn-primary ep-button ep-button-primary" href="remote.php?id=<?= $id ?>" title="Connect to this computer's screen.">Connect to computer</a>
+      <a class="btn-primary ep-button ep-button-primary" href="remote.php?id=<?= $id ?>" title="Connect to this computer's screen.">Connect</a>
     <?php elseif ($agentPlatform === 'macos' && !empty($remoteDecision['attended_launch_allowed'])): ?>
       <a class="btn-primary ep-button ep-button-primary" href="remote.php?id=<?= $id ?>" title="Connect with the person at this Mac. They click Accept in RustDesk.">Connect (attended)</a>
     <?php elseif ($agentPlatform === 'macos'
         && (($remoteDecision['state'] ?? 'blocked') === 'verification_required'
             || !empty($remoteDecision['credential_entry_allowed']))): ?>
       <a class="btn-ghost" href="remote.php?id=<?= $id ?>" title="Finish remote-access verification for this Mac.">Remote setup</a>
+    <?php elseif ($isWindows && !$neverSeen): ?>
+      <?php // Not ready: a quiet button, never the filled one. The callout under the head carries the next step. ?>
+      <a class="ep-button" href="remote.php?id=<?= $id ?>"><?= $remoteCallout ? 'Set up remote access' : 'Remote access' ?></a>
     <?php endif; ?>
-    <?php if ($canWake && !$online && $wolMac !== '' && $wolSender): ?>
-      <form method="post" class="inline-form" style="display:inline">
+    <?php if ($canRun): ?>
+      <details class="ep-actions-menu cp-menu" data-cp-menu>
+        <summary class="ep-button">Run a tool <?= mp_endpoint_icon('chevron') ?></summary>
+        <div>
+          <?php // The tools this person may run are added here from tools_data.php, the list the Run tab shows. ?>
+          <span class="cp-menu-tools" data-cp-tools hidden></span>
+          <?php if ($toolsOn): ?><a href="agent.php?id=<?= $id ?>&amp;tab=actions" data-cp-go="actions">All tools</a><?php endif; ?>
+          <?php if ($isAdmin): ?>
+            <a href="agent.php?id=<?= $id ?>&amp;tab=console" data-cp-go="console">Run a command</a>
+            <a href="agent.php?id=<?= $id ?>&amp;tab=scripts" data-cp-go="scripts">Run a saved script</a>
+          <?php endif; ?>
+        </div>
+      </details>
+    <?php endif; ?>
+    <?php if ($isWindows && $online && $isAdmin): ?>
+      <?php // Opens the Run a command form with Restart chosen. Nothing restarts until that form is sent. ?>
+      <a class="ep-button" href="agent.php?id=<?= $id ?>&amp;tab=console" data-cp-go="console" data-cp-restart>Restart</a>
+    <?php endif; ?>
+    <?php if ($canWakeNow): ?>
+      <form method="post" class="inline-form cp-wake">
         <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
         <input type="hidden" name="action" value="wol_send">
-        <button class="btn-primary" title="Broadcast a Wake-on-LAN packet to this computer's NIC via <?= e($wolSender['hostname'] ?: ('agent #' . $wolSender['id'])) ?> (online on the same /24). The machine must have WoL enabled in BIOS/NIC settings.">Wake</button>
+        <button class="<?= $canConnect ? 'ep-button' : 'btn-primary ep-button ep-button-primary' ?>" title="Broadcast a Wake-on-LAN packet to this computer's NIC via <?= e($wolSender['hostname'] ?: ('agent #' . $wolSender['id'])) ?> (online on the same /24). The machine must have WoL enabled in BIOS/NIC settings.">Wake</button>
       </form>
-    <?php elseif ($canWake && !$online && lan_enabled()): ?>
-      <span class="muted small"><?= $wolMac === ''
-          ? 'No wake: no MAC on record yet (needs one inventory report).'
-          : 'No wake: no online agent on this computer\'s /24 to send the packet.' ?></span>
     <?php endif; ?>
-    <?php if ($canWake && $wolVerdict['state'] !== 'none'): ?>
-      <span class="muted small" style="display:block;margin-top:.35rem"><?= e(lan_wake_verdict_text($wolVerdict)) ?></span>
+    <details class="ep-actions-menu cp-menu" data-cp-menu>
+      <summary class="ep-button">More actions <?= mp_endpoint_icon('chevron') ?></summary>
+      <div>
+        <?php if ($isWindows && $neverSeen): ?><a href="remote.php?id=<?= $id ?>">Remote access</a><?php endif; ?>
+        <a href="agent.php?id=<?= $id ?>&amp;tab=details#rename" data-cp-go="details" data-cp-target="rename"><?= $isAdmin ? 'Rename or move' : 'Rename' ?></a>
+        <?php if ($isAdmin): ?><a href="agent.php?id=<?= $id ?>&amp;tab=details#remove-computer" data-cp-go="details" data-cp-target="remove-computer">Remove this computer</a><?php endif; ?>
+      </div>
+    </details>
+  </div>
+  <?php // The facts a technician asks for first, on every tab. Uptime and the signed-in person keep the hooks
+        // the live readings update (app.js looks for them page-wide). ?>
+  <dl class="cp-facts">
+    <div><dt>Signed in</dt><dd><span data-metric="user"><?= $liveUser !== null ? e($liveUser) : 'Not reported' ?></span></dd></div>
+    <div><dt>Client</dt><dd><?php if ($agent['client_id'] !== null): ?><a href="client.php?id=<?= (int)$agent['client_id'] ?>"><?= e($agent['client_name'] ?? 'Client') ?></a><?php else: ?>No client<?php endif; ?></dd></div>
+    <div><dt>System</dt><dd<?= $osFull !== $osName && $osFull !== '' ? ' title="' . e($osFull) . '"' : '' ?>><?= $osName !== '' ? e($osName) : 'Not reported' ?></dd></div>
+    <div><dt>Address</dt><dd><?= trim((string)$agent['local_ip']) !== '' ? e($agent['local_ip']) : 'Not reported' ?></dd></div>
+    <?php if ($online): ?><div><dt>Up for</dt><dd><span data-metric="uptime"><?= e($fmtUp($liveUptime)) ?></span></dd></div><?php endif; ?>
+    <div><dt><?= $online ? 'Last report' : 'Last seen' ?></dt><dd><?php if ($neverSeen): ?>Never<?php else: ?><time datetime="<?= e($seenIso) ?>"<?= $online ? '' : ' data-cp-when' ?>><?= e(time_ago($agent['last_seen_at'])) ?></time><?php endif; ?></dd></div>
+    <div><dt>Agent</dt><dd><?= $curVer !== '' ? e($curVer) : 'Not reported' ?></dd></div>
+  </dl>
+  <?php if ($neverSeen): ?>
+    <p class="cp-head-note">This computer has not reported yet.</p>
+  <?php endif; ?>
+  <?php if ($canWake && !$online && !$canWakeNow && lan_enabled()): ?>
+    <p class="cp-head-note"><?= $wolMac === ''
+        ? 'No wake: no MAC on record yet (needs one inventory report).'
+        : 'No wake: no online agent on this computer\'s /24 to send the packet.' ?></p>
+  <?php endif; ?>
+  <?php if ($canWake && $wolVerdict['state'] !== 'none'): ?>
+    <p class="cp-head-note"><?= e(lan_wake_verdict_text($wolVerdict)) ?></p>
+  <?php endif; ?>
+</div>
+<?php if ($remoteCallout): ?>
+<?php // Why Connect is not offered, said once under the head instead of inside Computer details. ?>
+<div class="cp-callout" role="note">
+  <div><p class="cp-callout-title">Remote access isn't ready on this computer</p>
+    <?php if ($remoteReasons): ?>
+      <?php // The first three reasons are in view; a longer list waits behind one line, so the callout
+            // stays short above every tab. ?>
+      <ul><?php foreach (array_slice($remoteReasons, 0, 3) as $reasonCode): ?>
+        <li><?= e(mp_remote_reason_text($reasonCode)) ?></li>
+      <?php endforeach; ?></ul>
+      <?php if (count($remoteReasons) > 3): $moreReasons = count($remoteReasons) - 3; ?>
+      <details class="cp-callout-more"><summary><?= $moreReasons ?> more <?= $moreReasons === 1 ? 'reason' : 'reasons' ?></summary>
+        <ul><?php foreach (array_slice($remoteReasons, 3) as $reasonCode): ?>
+          <li><?= e(mp_remote_reason_text($reasonCode)) ?></li>
+        <?php endforeach; ?></ul>
+      </details>
+      <?php endif; ?>
+    <?php else: ?>
+      <p>Milepost connects only after this computer reports a current remote-access ID, a running remote-access service and a verified setup.</p>
     <?php endif; ?>
-    <?php if ($agentPlatform === 'windows' && empty($remoteDecision['launch_allowed'])): ?><a class="ep-button" href="remote.php?id=<?= $id ?>">Review remote access</a><?php endif; ?>
+  </div>
+  <div class="cp-callout-actions">
+    <a class="btn-sm" href="remote.php?id=<?= $id ?>">See how to fix it</a>
+    <?php if ($isAdmin && $rdRepairAgentOk): ?><a class="btn-sm btn-ghost" href="agent.php?id=<?= $id ?>&amp;tab=details#remote-repair" data-cp-go="details" data-cp-target="remote-repair">Repair remote access</a><?php endif; ?>
   </div>
 </div>
+<?php endif; ?>
 <?php
 };
 
@@ -679,7 +767,7 @@ $render_flash = function () use ($flash): void {
 <?php
 };
 
-$render_live = function () use ($id, $agent, $liveStale, $liveSrc, $fmtAge, $liveAge, $liveOnline, $liveCpu, $liveMem, $liveDisk, $fmtPct, $fmtUp, $liveUptime, $liveUser): void {
+$render_live = function () use ($id, $agent, $liveStale, $liveSrc, $fmtAge, $liveAge, $liveOnline, $liveCpu, $liveMem, $liveDisk, $fmtPct): void {
     if (in_array(mp_agent_platform($agent), ['linux', 'macos'], true)) {
         require_once __DIR__ . '/../lib/native_view.php';
         try { $snapshot = mp_native_snapshot(db(), $id); } catch (Throwable $e) { $snapshot = null; }
@@ -688,7 +776,7 @@ $render_live = function () use ($id, $agent, $liveStale, $liveSrc, $fmtAge, $liv
     }
 ?>
 <section class="card mp-live" data-agent-live="<?= $id ?>" data-heartbeat="<?= (int)$agent['heartbeat_secs'] ?>">
-  <h3>Current usage
+  <h3>Right now
     <span class="mp-fresh<?= $liveStale ? ' mp-stale' : '' ?>" data-live-fresh><?php
       if ($liveSrc === 'realtime') { echo 'Connecting to current readings'; }
       elseif ($liveSrc === 'snapshot') { echo 'Updated ' . e($fmtAge($liveAge)); }
@@ -697,13 +785,13 @@ $render_live = function () use ($id, $agent, $liveStale, $liveSrc, $fmtAge, $liv
     <span class="dot <?= $liveOnline ? 'dot-on' : 'dot-off' ?>" data-live-dot></span>
   </h3>
   <?php
-    // Always render the tile grid (with em-dash placeholders when a value is null) so the
-    // visible viewer can fill it in place — including the brand-new agent / fresh-DB case, where
-    // the page starts in 'none' and becomes live with no reload. The hint below is just
-    // toggled. Each metric tile carries a (possibly hidden) unit span the poller reconciles.
+    // The three readings are always on the page (with "Not reported" when a value is missing) so the
+    // live viewer can fill them in place, including for a computer that has not reported yet. Each
+    // carries a (possibly hidden) unit span the poller reconciles. Uptime and the signed-in person are
+    // in the facts under the computer's name (the page head), with the same hooks.
     $tiles = [['cpu', 'Processor used', $liveCpu], ['mem', 'Memory used', $liveMem], ['disk_c', 'Main disk used (C:)', $liveDisk]];
   ?>
-  <div class="mp-live-grid">
+  <div class="mp-live-grid cp-now">
     <?php foreach ($tiles as [$k, $lbl, $val]): ?>
       <div class="mp-tile">
         <div class="mp-tile-label"><?= $lbl ?></div>
@@ -712,22 +800,20 @@ $render_live = function () use ($id, $agent, $liveStale, $liveSrc, $fmtAge, $liv
         <svg class="mp-spark" data-spark="<?= $k ?>" viewBox="0 0 160 32" role="img" aria-label="<?= e($lbl) ?> recent readings"></svg>
       </div>
     <?php endforeach; ?>
-    <?php foreach (['disk_read_bps'=>'Disk read', 'disk_write_bps'=>'Disk write', 'net_down_kbps'=>'Download', 'net_up_kbps'=>'Upload'] as $key=>$label): ?>
-    <div class="mp-tile mp-tile-rate">
-      <div class="mp-tile-label"><?= e($label) ?></div>
-      <div class="mp-tile-val" data-rate="<?= e($key) ?>">Not reported</div>
-      <svg class="mp-spark" data-spark="<?= e($key) ?>" viewBox="0 0 160 32" role="img" aria-label="<?= e($label) ?> recent readings"></svg>
-    </div>
-    <?php endforeach; ?>
-    <div class="mp-tile mp-tile-nobar">
-      <div class="mp-tile-label">Uptime</div>
-      <div class="mp-tile-val"><span data-metric="uptime"><?= e($fmtUp($liveUptime)) ?></span></div>
-    </div>
-    <div class="mp-tile mp-tile-nobar">
-      <div class="mp-tile-label">Logged-in user</div>
-      <div class="mp-tile-val mp-user"><span data-metric="user"><?= $liveUser !== null ? e($liveUser) : 'Not reported' ?></span></div>
-    </div>
   </div>
+  <?php // Disk and network rates are empty until a live stream connects, so they wait behind one line. ?>
+  <details class="mp-adv cp-rates">
+    <summary>Disk and network activity</summary>
+    <div class="mp-live-grid">
+      <?php foreach (['disk_read_bps'=>'Disk read', 'disk_write_bps'=>'Disk write', 'net_down_kbps'=>'Download', 'net_up_kbps'=>'Upload'] as $key=>$label): ?>
+      <div class="mp-tile mp-tile-rate">
+        <div class="mp-tile-label"><?= e($label) ?></div>
+        <div class="mp-tile-val" data-rate="<?= e($key) ?>">Not reported</div>
+        <svg class="mp-spark" data-spark="<?= e($key) ?>" viewBox="0 0 160 32" role="img" aria-label="<?= e($label) ?> recent readings"></svg>
+      </div>
+      <?php endforeach; ?>
+    </div>
+  </details>
   <p class="muted small" data-live-time>Reading and report times appear when available.</p>
   <p class="muted small mp-live-hint" data-live-empty<?= $liveSrc === 'none' ? '' : ' hidden' ?>>Waiting for current usage readings. The computer will report them when it checks in.</p>
 </section>
@@ -774,7 +860,7 @@ $pList    = $patch ? (json_decode((string)$patch['pending_json'], true) ?: []) :
   <div class="card-head">
     <h3>Patch status<?php if ($patch): ?> <small class="muted">scanned <?= e(time_ago($patch['last_scan_at'])) ?></small><?php endif; ?></h3>
     <?php if (patch_enabled()): ?>
-      <form method="post" style="margin:0">
+      <form method="post" class="cp-flush">
         <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
         <input type="hidden" name="action" value="patch_scan">
         <button class="btn-sm btn-ghost">Scan now</button>
@@ -787,7 +873,7 @@ $pList    = $patch ? (json_decode((string)$patch['pending_json'], true) ?: []) :
   <?php elseif (!$patch): ?>
     <p class="muted">No scan reported yet — waiting for this computer's first update report.</p>
   <?php else: ?>
-    <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center">
+    <div class="cp-row">
       <span class="pill"><b><?= $pPending === 0 ? ($pReboot ? 'Updates installed · restart needed' : 'Up to date') : $pPending . ($pPending === 1 ? ' update waiting' : ' updates waiting') ?></b></span>
       <?php if ($pCrit > 0): ?><span class="tag tag-sev-critical"><?= $pCrit ?> critical/security</span><?php endif; ?>
       <?php if ($pReboot): ?><span class="tag tag-sev-warning">Restart needed</span><?php endif; ?>
@@ -801,14 +887,14 @@ $pList    = $patch ? (json_decode((string)$patch['pending_json'], true) ?: []) :
       <form method="post">
         <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
         <input type="hidden" name="action" value="patch_install">
-        <table class="grid mini" style="margin-top:14px">
-          <thead><tr><th style="width:34px"></th><th>Update</th><th>KB</th><th>Classification</th><th>Severity</th></tr></thead>
+        <table class="grid mini cp-gap-14">
+          <thead><tr><th class="cp-check-col"></th><th>Update</th><th>KB</th><th>Classification</th><th>Severity</th></tr></thead>
           <tbody>
           <?php $anyNoKb = false; foreach (array_slice($pList, 0, 100) as $u):
             $ukb   = strtoupper(trim((string)($u['kb'] ?? '')));
             $hasKb = (bool)preg_match('/^KB[0-9]{4,10}$/', $ukb);
             if (!$hasKb) $anyNoKb = true; ?>
-            <tr<?= $hasKb ? '' : ' style="opacity:.5"' ?>>
+            <tr<?= $hasKb ? '' : ' class="cp-dim"' ?>>
               <td><?php if ($hasKb): ?><input type="checkbox" name="kb[]" value="<?= e($ukb) ?>"><?php else: ?><span class="muted small" title="No KB — can't be installed individually; Windows Update installs it automatically">—</span><?php endif; ?></td>
               <td><?= e((string)($u['title'] ?? '')) ?></td>
               <td class="muted"><?= e((string)($u['kb'] ?? '')) ?></td>
@@ -818,28 +904,28 @@ $pList    = $patch ? (json_decode((string)$patch['pending_json'], true) ?: []) :
           <?php endforeach; ?>
           </tbody>
         </table>
-        <?php if ($anyNoKb): ?><p class="muted small" style="margin-top:8px">Greyed rows have no KB number, so this KB selection cannot install them. Their installation is not confirmed. Westy can assess supported computers using the full Windows Update identity.</p><?php endif; ?>
+        <?php if ($anyNoKb): ?><p class="muted small cp-gap-8">Greyed rows have no KB number, so this KB selection cannot install them. Their installation is not confirmed. Westy can assess supported computers using the full Windows Update identity.</p><?php endif; ?>
         <?php if (($user['role'] ?? '') === 'admin'): ?>
           <div class="rule-editor-actions">
             <button class="btn-sm btn-primary" onclick="return confirm('Install the selected updates on this computer now? It runs in the background and may require a reboot afterward.');">Install selected</button>
             <span class="muted small">Installation can take several minutes. Restart remains a separate action in Commands.</span>
           </div>
         <?php else: ?>
-          <p class="muted small" style="margin-top:10px">Only admins can install updates.</p>
+          <p class="muted small cp-gap-10">Only admins can install updates.</p>
         <?php endif; ?>
       </form>
     <?php endif; ?>
     <?php $pInstalled = patch_installed_kbs_for_agent($id); if ($pInstalled && ($user['role'] ?? '') === 'admin'): ?>
-      <details style="margin-top:16px">
-        <summary class="muted small" style="cursor:pointer">Roll back — updates Milepost installed here (<?= count($pInstalled) ?>)</summary>
-        <p class="muted small" style="margin:8px 0 4px">Best-effort uninstall (DISM, then wusa). Servicing-stack, feature, and many cumulative updates
+      <details class="cp-gap-16">
+        <summary class="muted small cp-click">Roll back — updates Milepost installed here (<?= count($pInstalled) ?>)</summary>
+        <p class="muted small cp-note-tight">Best-effort uninstall (DISM, then wusa). Servicing-stack, feature, and many cumulative updates
           <b>cannot be removed</b> — the result reports that per-KB (fix-forward is the primary path). If this computer is in a
           running rollout, pause it first so the update isn't re-installed.</p>
         <form method="post">
           <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
           <input type="hidden" name="action" value="patch_rollback">
           <table class="grid mini">
-            <thead><tr><th style="width:34px"></th><th>KB</th><th>Installed</th></tr></thead>
+            <thead><tr><th class="cp-check-col"></th><th>KB</th><th>Installed</th></tr></thead>
             <tbody>
             <?php foreach ($pInstalled as $u): ?>
               <tr>
@@ -871,7 +957,7 @@ $wgList = $wg ? (json_decode((string)$wg['apps_json'], true) ?: []) : [];
   <div class="card-head">
     <h3>Third-party apps<?php if ($wg): ?> <small class="muted">scanned <?= e(time_ago($wg['last_scan_at'])) ?></small><?php endif; ?></h3>
     <?php if (winget_enabled()): ?>
-      <form method="post" style="margin:0">
+      <form method="post" class="cp-flush">
         <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
         <input type="hidden" name="action" value="winget_scan">
         <button class="btn-sm btn-ghost">Scan now</button>
@@ -884,15 +970,15 @@ $wgList = $wg ? (json_decode((string)$wg['apps_json'], true) ?: []) : [];
   <?php elseif (!$wg): ?>
     <p class="muted">No app-update scan reported yet — waiting for this computer's first update report.</p>
   <?php else: ?>
-    <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center">
+    <div class="cp-row">
       <span class="pill"><b><?= count($wgList) === 0 ? 'All apps up to date' : count($wgList) . ' upgrade' . (count($wgList) === 1 ? '' : 's') . ' available' ?></b></span>
     </div>
     <?php if ($wgList): ?>
       <form method="post">
         <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
         <input type="hidden" name="action" value="winget_install">
-        <table class="grid mini" style="margin-top:14px">
-          <thead><tr><th style="width:34px"></th><th>App</th><th>Id</th><th>Installed</th><th>Available</th><th>Source</th></tr></thead>
+        <table class="grid mini cp-gap-14">
+          <thead><tr><th class="cp-check-col"></th><th>App</th><th>Id</th><th>Installed</th><th>Available</th><th>Source</th></tr></thead>
           <tbody>
           <?php foreach (array_slice($wgList, 0, 200) as $a): $aid = (string)($a['id'] ?? ''); ?>
             <tr>
@@ -912,7 +998,7 @@ $wgList = $wg ? (json_decode((string)$wg['apps_json'], true) ?: []) : [];
             <span class="muted small">App updates run as the system account; apps installed for a single user only may not appear.</span>
           </div>
         <?php else: ?>
-          <p class="muted small" style="margin-top:10px">Only admins can upgrade apps.</p>
+          <p class="muted small cp-gap-10">Only admins can upgrade apps.</p>
         <?php endif; ?>
       </form>
     <?php endif; ?>
@@ -938,10 +1024,10 @@ $render_rd_repair = function () use ($csrf): void {
 
 $render_system = function () use ($au, $online, $agent, $id, $curVer, $auEnabled, $globalTarget, $updatePending, $devTarget, $canPushUpdate, $csrf, $clients, $isAdmin, $rdVer, $rdStatus, $rdProv, $rdCredentialCurrent, $rdFailed, $rdDegraded, $rdRepairRequired, $rdWarnings, $rdTarget, $canRdUpdate, $rdRepairAgentOk, $rdRepairBlockedCopy, $rdUpdStatus, $rdUpdDetail, $render_rd_repair, $isWindows, $hasRemoteSurface, $agentPlatform, $remoteDecision): void {
 ?>
-  <section class="card" style="align-self:start">
+  <section class="card cp-start">
     <h3>Computer details</h3>
     <?php if ($hasRemoteSurface && $rdFailed): ?>
-      <div class="alert alert-warning">Remote-access setup is
+      <div class="alert alert-warning" id="remote-repair">Remote-access setup is
         <b><?= $rdRepairRequired ? 'waiting for administrator repair' : ($rdDegraded ? 'degraded and retrying' : 'failed') ?></b> on this computer —
         <?= $rdRepairRequired
             ? 'automatic retry cannot safely change this state. Use Repair remote access below.'
@@ -983,21 +1069,15 @@ $render_system = function () use ($au, $online, $agent, $id, $curVer, $auEnabled
         <?php endforeach; ?>
         <a href="remote.php?id=<?= $id ?>">Open the safe setup checklist</a>.
       </div>
-    <?php elseif ($agentPlatform === 'windows' && empty($remoteDecision['launch_allowed'])): ?>
-      <div class="alert alert-warning">
-        <b>Windows Remote In is withheld.</b> Milepost requires a current endpoint ID, a running RustDesk
-        service, and verified-ready provisioning before it will reveal the stored credential or launch.
-        <?php if (!empty($remoteDecision['reason_codes'])): ?>
-          <ul><?php foreach ((array)$remoteDecision['reason_codes'] as $reasonCode): ?>
-            <li><?= e(mp_remote_reason_text((string)$reasonCode)) ?></li>
-          <?php endforeach; ?></ul>
-        <?php endif; ?>
-        <?php if ($isAdmin && $rdRepairAgentOk && !$rdFailed): ?>
+    <?php elseif ($agentPlatform === 'windows' && empty($remoteDecision['launch_allowed']) && $isAdmin && !$rdFailed): ?>
+      <?php // Why remote access is not ready is said once, under the page head, on every tab (the page-head
+            // closure). What stays here is the administrator's repair, where it has always been. ?>
+      <div class="cp-remote-repair" id="remote-repair">
+        <?php if ($rdRepairAgentOk): ?>
           <?php $render_rd_repair(); ?>
-        <?php elseif ($isAdmin && !$rdRepairAgentOk && !$rdFailed): ?>
+        <?php else: ?>
           <p class="muted small"><?= e($rdRepairBlockedCopy) ?></p>
         <?php endif; ?>
-        <a href="remote.php?id=<?= $id ?>">Open remote-access readiness and viewer setup guidance</a>.
       </div>
     <?php endif; ?>
     <dl class="kv">
@@ -1103,7 +1183,7 @@ $render_system = function () use ($au, $online, $agent, $id, $curVer, $auEnabled
         <p class="muted small">Sets the version we want installed on this computer. It updates itself on its next check-in.</p>
       </form>
       <?php endif; ?>
-      <form method="post" class="inline-form">
+      <form method="post" class="inline-form" id="rename">
         <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
         <input type="hidden" name="action" value="update_agent">
         <label>Display name<input name="display_name" value="<?= e($agent['display_name']) ?>"></label>
@@ -1129,7 +1209,7 @@ $render_quickactions = function () use ($toolsOn, $isAdmin): void {
 ?>
   <?php if ($toolsOn): ?>
   <section class="card">
-    <h3>Actions for this computer</h3>
+    <h3>Tools</h3>
     <p class="muted small">These actions run with full system rights on this computer. Read the description and check the impact before choosing one.
       <?php if (!$isAdmin): ?>Your role shows only permitted actions; actions with greater impact require an administrator.<?php endif; ?></p>
     <?php if ($isAdmin): ?>
@@ -1191,13 +1271,13 @@ $render_bitdefender = function () use ($bdContext, $csrf, $agent): void {
 
       <?php if (in_array((string)$deployment['state'], bd_deploy_reconcile_states(), true)): ?>
         <?php if ($bdContext['may_confirm_match']): ?>
-          <form method="post" style="margin-top:8px">
+          <form method="post" class="cp-gap-8">
             <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
             <input type="hidden" name="action" value="bitdefender_confirm_match">
             <p class="muted small">Bitdefender shows more than one computer that could be this one.
               Milepost will not guess. Pick the right one, or leave it until you are sure.</p>
             <?php foreach ($bdContext['match_choices'] as $choice): ?>
-              <label class="lbl" style="display:block">
+              <label class="lbl cp-block">
                 <input type="radio" name="endpoint_ref" value="<?= e((string)$choice['endpoint_ref']) ?>" required>
                 <?= e((string)$choice['name']) ?>
                 <?php if ((string)$choice['fqdn'] !== ''): ?>
@@ -1243,7 +1323,7 @@ $render_bitdefender = function () use ($bdContext, $csrf, $agent): void {
 
         <?php foreach ($bdContext['packages'] as $package): ?>
           <?php if (($package['warnings'] ?? []) === []) continue; ?>
-          <div class="muted small" style="margin-top:8px">
+          <div class="muted small cp-gap-8">
             <b><?= e((string)$package['name']) ?></b>
             <ul>
               <?php foreach ($package['warnings'] as $warning): ?>
@@ -1266,7 +1346,7 @@ $render_bitdefender = function () use ($bdContext, $csrf, $agent): void {
     <?php endif; ?>
 
     <?php if ($bdContext['history'] !== []): ?>
-      <details class="mp-adv" style="margin-top:16px">
+      <details class="mp-adv cp-gap-16">
         <summary>Deployment history</summary>
         <table class="tbl">
           <thead><tr><th>When</th><th>Change</th><th>Reason</th><th>Reported by</th></tr></thead>
@@ -1321,7 +1401,7 @@ $render_runscript = function () use ($user, $csrf): void {
 ?>
   <?php if (($user['role'] ?? '') === 'admin' && ($scriptList = scripts_list())): ?>
   <section class="card">
-    <h3>Run saved script</h3>
+    <h3>Run a saved script</h3>
     <form method="post">
       <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
       <input type="hidden" name="action" value="run_script">
@@ -1333,7 +1413,7 @@ $render_runscript = function () use ($user, $csrf): void {
         </select>
       </label>
       <button class="btn-primary" onclick="return confirm('Run this saved script on this computer now?');">Run script</button>
-      <p class="muted small">Runs on the next check-in. Manage scripts under <a href="automation.php">Automation</a>.</p>
+      <p class="muted small">Runs on the next check-in. Manage scripts under <a href="automation.php">Scripts and fixes</a>.</p>
     </form>
   </section>
   <?php endif; ?>
@@ -1460,7 +1540,7 @@ $render_qascript = function () use ($id, $csrf, $toolsOn, $isAdmin): void {
       const d = await r.json();
       qaWrap.textContent = '';
       if (!d.ok || !d.enabled || !(d.actions || []).length) {
-        qaWrap.appendChild(el('p', 'muted small', d.enabled === false ? 'Quick Actions are turned off.' : 'No quick actions available for your role.'));
+        qaWrap.appendChild(el('p', 'muted small', d.enabled === false ? 'Tools are turned off.' : 'No tools are available for your role.'));
         return;
       }
       for (const a of d.actions) qaWrap.appendChild(actionRow(a));

@@ -90,7 +90,8 @@ test('Health board: plain words, and each card has the width its content needs',
 });
 
 test('Computer page: computer wording, plain Activity names, tabs and commands that fit a phone', () => {
-  assert.ok(workspace.includes("'details' => 'Computer details'") && !workspace.includes('Device details'));
+  assert.ok(workspace.includes("'details'  => ['Details', '', ['details', 'performance']],") && !workspace.includes('Device details'));
+  assert.ok(read('portal/public/agent.php').includes('<h3>Computer details</h3>'), 'the section under the Details tab keeps its full name');
   assert.ok(!/inspect or manage this device/.test(workspace));
   assert.match(workspace, /var TL_STATUS = \{ done: 'Finished', error: 'Failed'/, 'status keys get plain names');
   assert.match(workspace, /if \(ev\.type === 'alert'\) return \{ title: 'Alert', detail: detail \};/, 'an alert is not titled with its rule key');
@@ -336,12 +337,85 @@ test('Open alerts on this computer: one computer from the server, a press that f
   assert.ok(workspace.includes('<div class="oa-block" id="open-alerts" data-open-alerts') && nativePage.includes('<section class="ep-section oa-block" id="device-alerts" data-open-alerts'));
   assert.ok(script.includes("if (!anchorShown && box.id && hash === '#' + box.id) { anchorShown = true; box.scrollIntoView({ block: 'start' }); }"));
   assert.ok(nativePage.includes("'View alerts', $url . '&tab=activity#device-alerts'"), 'the Mac and Linux Overview links to the block');
-  assert.ok(workspace.includes("'agent.php?id='.$id.'&tab='.$item['tab'].($item['key']==='alerts'?'#open-alerts':'')"), 'the Overview attention row keeps &tab=timeline and adds the block');
+  assert.ok(workspace.includes("'agent.php?id='.$id.'&tab='.$item['tab'].(['alerts'=>'#open-alerts','jobs'=>'#recent-commands'][$item['key']] ?? '')"), 'the Overview attention row keeps &tab=timeline and adds the block');
   assert.match(computerCss, /\.oa-block\{scroll-margin-top:96px\}/);
 
   // one vocabulary in the update gate too
   const gate = read('portal/lib/patch_health_gate.php');
   assert.ok(gate.includes("“I\\'m on it” does not clear an alert.") && !gate.includes('Acknowledging an alert'), 'no old word for the action');
+});
+
+test('Computer page: an action bar by state, a facts strip, and five tabs over the same eight panels', () => {
+  const page = read('portal/public/agent.php');
+  const head = page.slice(page.indexOf('$render_pagehead = function'), page.indexOf('$render_flash = function'));
+  const app = read('portal/public/assets/js/app.js');
+
+  // must not change: the allowlist, the classic layout, every handler and its role check
+  assert.ok(page.includes("$WS_TAB_ALLOW = ['overview','actions','console','software','scripts','timeline','performance','details'];"));
+  assert.ok(page.includes("in_array($_GET['tab'] ?? '', $WS_TAB_ALLOW, true)") && page.includes('if (workspace_enabled()) {'));
+  assert.ok(workspace.includes("var TABS  = ['overview','actions','console','software','scripts','timeline','performance','details'];"), 'the page script keeps the same eight keys');
+  for (const action of ['queue_job', 'run_script', 'wol_send', 'rustdesk_repair', 'rustdesk_update', 'update_agent', 'update_agent_version', 'reset_token', 'archive']) {
+    assert.ok(page.includes('name="action" value="' + action + '"'), 'the ' + action + ' form is still on the page');
+  }
+
+  // five visible tabs; each names the panels it shows; every panel says which tab it is under
+  for (const tab of ["'overview' => ['Overview', '', ['overview']],", "'software' => ['Updates', ' and software', ['software']],", "'actions'  => ['Run', '', ['actions', 'console', 'scripts']],", "'timeline' => ['Activity', '', ['timeline']],", "'details'  => ['Details', '', ['details', 'performance']],"]) {
+    assert.ok(workspace.includes(tab), 'tab: ' + tab);
+  }
+  for (const [panel, tab] of [['overview', 'overview'], ['software', 'software'], ['actions', 'actions'], ['console', 'actions'], ['scripts', 'actions'], ['recent', 'actions'], ['timeline', 'timeline'], ['details', 'details'], ['performance', 'details']]) {
+    assert.ok(workspace.includes('data-ws-panel="' + panel + '" data-ws-in="' + tab + '"'), panel + ' is shown under ' + tab);
+  }
+  // Run reads: tools, a command, a saved script, recent commands; Details ends with the chart
+  const order = ['id="ws-panel-overview"', 'id="ws-panel-software"', 'id="ws-panel-actions"', 'id="ws-panel-console"', 'id="ws-panel-scripts"', 'id="recent-commands"', 'id="ws-panel-timeline"', 'id="ws-panel-details"', 'id="ws-panel-performance"'].map((id) => workspace.indexOf(id));
+  assert.ok(order.every((at, i) => at > 0 && (i === 0 || at > order[i - 1])), 'the panels are in reading order: ' + order.join(','));
+  assert.ok(page.includes('<h3>Tools</h3>') && page.includes('<h3>Run a command</h3>') && page.includes('<h3>Run a saved script</h3>') && page.includes('<h3>Recent commands</h3>'));
+  // an old link opens its tab and lands on its panel; the address keeps an allowlisted key
+  assert.ok(workspace.includes("panels[j].classList.toggle('active', panels[j].getAttribute('data-ws-in') === tab);"));
+  assert.ok(workspace.includes('else if (key !== tab) reveal(panelOf(key));') && workspace.includes('else if (START !== tabOf(START)) reveal(panelOf(START));'));
+  assert.ok(workspace.includes("u.searchParams.set('tab', key);") && workspace.includes('var START = <?= json_encode($active) ?>;'));
+  assert.ok(workspace.includes("if (TABS.indexOf(pk) === -1) pk = panels[p].getAttribute('data-ws-in');"), 'a form returns to a key the page allows');
+
+  // the action bar: one filled button, and nothing in it acts by itself
+  assert.ok(head.includes(`title="Connect to this computer's screen.">Connect</a>`) && !head.includes('Connect to computer'));
+  assert.ok(head.includes("<?= $remoteCallout ? 'Set up remote access' : 'Remote access' ?>") && !page.includes('Review remote access'));
+  assert.match(head, /<a class="ep-button" href="remote\.php\?id=<\?= \$id \?>"><\?= \$remoteCallout/, 'not ready: a quiet button, never the filled one');
+  assert.ok(head.includes("$canRun      = $isWindows && $online && ($toolsOn || $isAdmin);"), 'Run a tool only where something can run');
+  assert.ok(head.includes('<?php if ($isWindows && $online && $isAdmin): ?>') && head.includes('data-cp-go="console" data-cp-restart>Restart</a>'), 'Restart: administrators, a link to the command form');
+  assert.ok(workspace.includes("if (type) { type.value = 'restart'; type.dispatchEvent(new Event('change', { bubbles: true })); type.focus(); }"), 'Restart chooses the option; the form is what sends it');
+  assert.equal((head.match(/<form /g) || []).length, 1, 'the only form in the head is the wake form');
+  assert.ok(head.includes('<input type="hidden" name="action" value="wol_send">') && head.includes('$canWakeNow  = $canWake && !$online && $wolMac !== \'\' && $wolSender;'), 'Wake stays one click, on its existing conditions');
+  assert.ok(!/terminal\.php/.test(head), 'no link to the terminal');
+  assert.ok(head.includes("<?= $isAdmin ? 'Rename or move' : 'Rename' ?>") && head.includes('<?php if ($isAdmin): ?><a href="agent.php?id=<?= $id ?>&amp;tab=details#remove-computer"'));
+  assert.ok(page.includes('class="inline-form" id="rename"') && workspace.includes('<details class="ep-disclosure" id="remove-computer">'));
+  // the menu's tools come from the list the Run tab shows, and open a row there; they do not run
+  assert.ok(workspace.includes("if (menuTools) menuTools.appendChild(menuTool(d.actions[i], toolRow));"));
+  const menuTool = workspace.slice(workspace.indexOf('function menuTool('), workspace.indexOf('function actionRow('));
+  assert.ok(menuTool.includes("activate('actions', true);") && !/runAction|fetch\(/.test(menuTool), 'a menu entry opens the tool; it does not run it');
+
+  // the facts strip, with the two hooks the live readings update
+  for (const fact of ['<dt>Signed in</dt>', '<dt>Client</dt>', '<dt>System</dt>', '<dt>Address</dt>', '<dt>Up for</dt>', "<dt><?= $online ? 'Last report' : 'Last seen' ?></dt>", '<dt>Agent</dt>']) {
+    assert.ok(head.includes(fact), 'fact: ' + fact);
+  }
+  assert.ok(head.includes('<span data-metric="user">') && head.includes('<?php if ($online): ?><div><dt>Up for</dt><dd><span data-metric="uptime">'));
+  assert.ok(!/Last seen <\?= e\(time_ago/.test(head), 'no chain joined with a middle dot under the name');
+  assert.ok(app.includes(`box.querySelector('[data-metric="uptime"]') || document.querySelector('[data-metric="uptime"]')`) && app.includes(`box.querySelector('[data-metric="user"]') || document.querySelector('[data-metric="user"]')`), 'app.js finds the two hooks page-wide');
+  const live = page.slice(page.indexOf('$render_live = function'), page.indexOf('$render_perf = function'));
+  assert.ok(live.includes('<h3>Right now') && live.includes('<summary>Disk and network activity</summary>') && !live.includes('data-metric="uptime"') && !live.includes('data-metric="user"'));
+  assert.ok(live.includes('data-agent-live="<?= $id ?>"') && ['disk_read_bps', 'disk_write_bps', 'net_down_kbps', 'net_up_kbps'].every((k) => live.includes("'" + k + "'")), 'the readings keep their hooks');
+
+  // remote access not ready: one callout under the head; the administrator's repair stays in Details
+  assert.ok(head.includes(`<p class="cp-callout-title">Remote access isn't ready on this computer</p>`) && head.includes('>See how to fix it</a>'));
+  assert.ok(head.includes('<li><?= e(mp_remote_reason_text($reasonCode)) ?></li>'), 'the reasons are the fixed texts, escaped');
+  assert.ok(head.includes('<?php if ($isAdmin && $rdRepairAgentOk): ?><a class="btn-sm btn-ghost" href="agent.php?id=<?= $id ?>&amp;tab=details#remote-repair"'), 'the repair link shows only where a repair button exists');
+  assert.ok(!page.includes('Windows Remote In is withheld') && page.includes('<div class="cp-remote-repair" id="remote-repair">'));
+  assert.equal((page.match(/\$render_rd_repair\(\);/g) || []).length, 3, 'the repair form is offered in the same three places');
+
+  // housekeeping: one style attribute left (the bar's width, a value), and the page's own stylesheet version
+  assert.equal((page.match(/style="/g) || []).length, 1);
+  assert.ok(page.includes("assets/css/computer.css?v=' . e(MP_ASSET_VER) . '-c4\">';"));
+  assert.match(computerCss, /@media\(max-width:640px\)\{[\s\S]*\.cp-actions\{position:relative;display:grid;grid-template-columns:1fr 1fr;/, 'a phone gets two columns of buttons');
+  assert.match(computerCss, /\.cp-tab-more\{display:none\}/, 'and the short tab label');
+  assert.match(computerCss, /\.ep-windows \.ws-tabs\{flex-wrap:nowrap;width:100%\}\s*\.ep-windows \.ws-tabs \.ws-tab\{flex:1 1 auto;min-width:0;/, 'the five tabs share one row on a phone, whatever its font');
 });
 
 test('Small fixes: "Not reported" on usage tiles, a head level with the title, tabs and bars', () => {

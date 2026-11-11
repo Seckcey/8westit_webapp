@@ -204,6 +204,18 @@ const SCREEN_STATES = {
     { state: 'offline', query: 'id={agent.offline_windows}' },
     { state: 'server-disk-full', query: 'id={agent.server}' },
     { state: 'never-checked-in', query: 'id={agent.never}' },
+    // The page head by state: Connect when remote access is ready; otherwise the callout carries the next step
+    { state: 'remote-ready', query: 'id={agent.remote_ready}' },
+    { state: 'run-a-tool-menu', query: 'id={agent.online_windows}', click: '[data-cp-menu] > summary' },
+    { state: 'more-actions-menu', query: 'id={agent.offline_windows}', click: '[data-cp-menu]:last-of-type > summary' },
+    { state: 'restart-chosen', query: 'id={agent.online_windows}', click: '[data-cp-restart]', views: ['desktop-light', 'mobile-light'], roles: ['admin'] },
+    // The five tabs: Run shows tools, a command, a saved script and recent commands; Details ends with the chart
+    { state: 'updates-tab', query: 'id={agent.online_windows}&tab=software' },
+    { state: 'run-tab', query: 'id={agent.online_windows}&tab=actions' },
+    { state: 'details-tab', query: 'id={agent.online_windows}&tab=details' },
+    // Links from before the five tabs still open the right tab, at their section
+    { state: 'old-link-scripts', query: 'id={agent.online_windows}&tab=scripts', views: ['desktop-light'] },
+    { state: 'old-link-performance', query: 'id={agent.online_windows}&tab=performance', views: ['desktop-light'] },
     { state: 'failed-script-run', query: 'id={agent.fs}&tab=console', openDetails: true },
     { state: 'activity', query: 'id={agent.online_windows}&tab=timeline' },   // no open alert: the block is absent
     // Open alerts on this computer: one unassigned, one being reviewed; then the row a link points at

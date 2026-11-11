@@ -1,0 +1,300 @@
+/**
+ * The computer page (agent.php) in a real browser, against the real page: the action bar by state, the
+ * facts under the name, and five tabs over the same eight panels.
+ *
+ * Served by the screens gallery's own server (portal/tests/screens_gallery.mjs --serve) over its seeded
+ * SQLite data. Nothing is stubbed in the page; no outside host is contacted. Names in the data are made
+ * up. One case rewrites one response on its way to the page (a live reading with a known uptime and
+ * signed-in name) and says so.
+ *
+ * What it proves:
+ *   - five tabs, named Overview, Updates and software, Run, Activity, Details; Run shows tools, a command,
+ *     a saved script and recent commands, in that order; Details ends with the performance chart;
+ *   - a link from before the five tabs (?tab=console, scripts, actions, performance) opens the right tab
+ *     with its section in view, and a tab the page does not know falls back to Overview;
+ *   - the bar by state: Connect is the only filled button when remote access is ready; when it is not,
+ *     nothing is filled and one callout under the name says why, with the next step; offline shows Wake
+ *     and neither Run a tool nor Restart; a computer that has not reported shows neither;
+ *   - Restart opens the command form with Restart chosen and sends nothing; a menu entry opens a section
+ *     and sends nothing; the menus close on Escape and on a click elsewhere;
+ *   - a technician sees no Restart, no command or saved-script entry, no repair link, and "Rename" where
+ *     an administrator sees "Rename or move" and "Remove this computer";
+ *   - the facts under the name, and that a live reading updates "Up for" and "Signed in" there;
+ *   - a form on a panel under Run or Details still returns to its own panel;
+ *   - a phone gets two columns of 44px buttons, short tab names that all fit, and no sideways scrolling.
+ *
+ * Run: NODE_PATH=<dir>/node_modules node portal/tests/computer_page_browser_test.mjs
+ * Port: MP_COMPUTER_PAGE_PORT (default 18979).
+ */
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const require = createRequire(import.meta.url);
+const { chromium } = require('playwright');
+const here = path.dirname(fileURLToPath(import.meta.url));
+const port = Number(process.env.MP_COMPUTER_PAGE_PORT || 18979);
+assert.ok(Number.isInteger(port) && port >= 1024 && port <= 65535);
+const base = 'http://127.0.0.1:' + port;
+const out = await mkdtemp(path.join(os.tmpdir(), 'mp-computer-page-'));
+let browser, log = '';
+const errors = [];
+
+const gallery = spawn(process.execPath, [path.join(here, 'screens_gallery.mjs'), '--serve', '--out', out],
+  { env: { ...process.env, MP_GALLERY_PORT: String(port) }, stdio: ['ignore', 'pipe', 'pipe'] });
+gallery.stdout.on('data', (v) => { log += v; });
+gallery.stderr.on('data', (v) => { log += v; });
+
+try {
+  for (let i = 0; i < 600 && !/sign in:/.test(log); i++) await new Promise((r) => setTimeout(r, 200));
+  assert.match(log, /sign in:/, 'the screens gallery server started: ' + log.slice(-800));
+  browser = await chromium.launch({ headless: true });
+
+  async function open(width, uid) {
+    const context = await browser.newContext({ viewport: { width, height: 900 } });
+    const page = await context.newPage();
+    page.on('pageerror', (e) => errors.push(width + ': ' + e.message));
+    const posts = [];
+    page.on('request', (r) => { if (r.method() === 'POST') posts.push(r.url()); });
+    await page.goto(base + '/__gallery_signin.php?uid=' + uid);
+    return { context, page, posts };
+  }
+  async function computerId(page, name) {
+    await page.goto(base + '/computers.php');
+    const href = await page.locator('a.cl-name').filter({ hasText: name }).first().getAttribute('href');
+    return Number(/id=(\d+)/.exec(href)[1]);
+  }
+  const texts = (locator) => locator.evaluateAll((list) => list.map((n) => n.innerText.replace(/\s+/g, ' ').trim()));
+  const tabs = (page) => texts(page.locator('.ws-tabs [role=tab]'));
+  const selected = (page) => page.locator('.ws-tabs [role=tab][aria-selected=true]').innerText();
+  const shownPanels = (page) => page.locator('.ws-panel.active').evaluateAll((list) => list.map((n) => n.getAttribute('data-ws-panel')));
+  const bar = (page) => texts(page.locator('.cp-actions > a, .cp-actions > form button, .cp-actions > details > summary'));
+  const filled = (page) => texts(page.locator('.cp-actions .ep-button-primary, .cp-actions > .btn-primary'));
+  const inView = (page, css) => page.locator(css).first().evaluate((el) => { const r = el.getBoundingClientRect(); return r.top >= -1 && r.top < innerHeight; });
+  const facts = (page) => page.locator('.cp-facts > div').evaluateAll((list) => Object.fromEntries(list.map((d) => [d.querySelector('dt').textContent.trim(), d.querySelector('dd').innerText.trim()])));
+  // a menu's entries, whether or not it is open (textContent: a closed menu has no rendered text)
+  const menuItems = (page, label) => page.locator('.cp-actions > details', { has: page.locator('summary', { hasText: label }) }).locator(':scope > div :is(a, button)')
+    .evaluateAll((list) => list.map((n) => n.textContent.replace(/\s+/g, ' ').trim()));
+
+  // ---- an administrator, a Windows computer that is online and whose remote access is not ready
+  {
+    const { context, page, posts } = await open(1440, 1);
+    const front = await computerId(page, 'Front desk 1');
+    const ready = await computerId(page, 'Office manager');
+    const offline = await computerId(page, 'Operatory 2');
+    const never = await computerId(page, 'Spare front-desk PC');
+    const url = base + '/agent.php?id=' + front;
+
+    await page.goto(url);
+    assert.deepEqual(await tabs(page), ['Overview', 'Updates and software', 'Run', 'Activity', 'Details'], 'five tabs');
+    assert.equal(await selected(page), 'Overview');
+    assert.deepEqual(await shownPanels(page), ['overview']);
+    assert.equal(await page.locator('[data-ws-panel]').count(), 9, 'the eight panels and recent commands are all on the page');
+
+    // the facts under the name
+    const f = await facts(page);
+    assert.deepEqual(Object.keys(f), ['Signed in', 'Client', 'System', 'Address', 'Up for', 'Last report', 'Agent']);
+    assert.equal(f['Signed in'], 'maria.lopez'); assert.equal(f['Client'], 'Cedar Ridge Dental');
+    assert.match(f['System'], /^Microsoft Windows 11/); assert.match(f['Address'], /^\d+\.\d+\.\d+\.\d+$/); assert.match(f['Agent'], /^\d+\.\d+/);
+    assert.equal(await page.locator('.cp-facts dd a').getAttribute('href'), await page.locator('.ep-breadcrumb a').nth(1).getAttribute('href'), 'the client fact links to the client');
+    assert.equal(await page.locator('.cp-head p:not(.cp-head-note)').count(), 0, 'no line of facts joined by dots under the name');
+    assert.equal(await page.locator('[data-metric="uptime"]').count(), 1); assert.equal(await page.locator('[data-metric="user"]').count(), 1);
+
+    // the bar: nothing filled when remote access is not ready; the callout carries the next step
+    assert.deepEqual(await bar(page), ['Set up remote access', 'Run a tool', 'Restart', 'More actions']);
+    assert.deepEqual(await filled(page), [], 'nothing in the bar is filled');
+    const callout = page.locator('.cp-callout');
+    assert.equal(await callout.locator('.cp-callout-title').innerText(), "Remote access isn't ready on this computer");
+    assert.ok(await callout.locator(':scope > div > ul > li').count() <= 3, 'at most three reasons in view');
+    assert.equal(await callout.locator('a', { hasText: 'See how to fix it' }).getAttribute('href'), 'remote.php?id=' + front);
+    if (await callout.locator('details').count()) {
+      assert.match(await callout.locator('summary').innerText(), /^\d+ more reasons?$/);
+      assert.equal(await callout.locator('details li').first().isVisible(), false);
+      await callout.locator('summary').click();
+      assert.equal(await callout.locator('details li').first().isVisible(), true, 'the rest of the reasons open in place');
+    }
+    assert.equal(await page.getByText('Windows Remote In is withheld').count(), 0);
+
+    // Right now: three readings; rates behind one line
+    assert.equal(await page.locator('.mp-live h3').evaluate((h) => h.firstChild.textContent.trim()), 'Right now');
+    assert.deepEqual(await texts(page.locator('.cp-now .mp-tile-label')), ['Processor used', 'Memory used', 'Main disk used (C:)']);
+    assert.equal(await page.locator('.cp-rates [data-rate]').first().isVisible(), false);
+    await page.locator('.cp-rates > summary').click();
+    assert.deepEqual(await texts(page.locator('.cp-rates .mp-tile-label')), ['Disk read', 'Disk write', 'Download', 'Upload']);
+
+    // Run: tools, a command, a saved script, recent commands, in that order
+    await page.getByRole('tab', { name: 'Run', exact: true }).click();
+    assert.deepEqual(await shownPanels(page), ['actions', 'console', 'scripts', 'recent']);
+    assert.match(page.url(), /[?&]tab=actions(&|$)/, 'the address keeps a key the page allows');
+    const runHeads = await texts(page.locator('.ws-panel.active .card > h3, .ws-panel.active .card > .card-head > h3'));
+    const order = ['Tools', 'Run a command', 'Run a saved script', 'Recent commands'].map((h) => runHeads.indexOf(h));
+    assert.ok(order.every((at, i) => at >= 0 && (i === 0 || at > order[i - 1])), 'Run reads in order: ' + runHeads.join(' | '));
+    assert.equal(await page.locator('#ws-panel-console form input[name=tab]').getAttribute('value'), 'console', 'the command form returns to its own panel');
+    assert.equal(await page.locator('#ws-panel-scripts form input[name=tab]').getAttribute('value'), 'scripts');
+
+    // Details: the record, then the chart
+    await page.getByRole('tab', { name: 'Details', exact: true }).click();
+    assert.deepEqual(await shownPanels(page), ['details', 'performance']);
+    const detailHeads = await texts(page.locator('.ws-panel.active .card > h3'));
+    assert.ok(detailHeads.indexOf('Computer details') === 0 && detailHeads.some((h) => /^Performance/.test(h)), 'Details: ' + detailHeads.join(' | '));
+    assert.equal(await page.locator('#rename input[name=tab]').getAttribute('value'), 'details');
+    assert.equal(await page.locator('#ws-panel-details .alert', { hasText: 'withheld.' }).count(), 0, 'the reasons are no longer repeated inside Computer details');
+
+    // links from before the five tabs
+    for (const [key, tab, target] of [['console', 'Run', '#ws-panel-console'], ['scripts', 'Run', '#ws-panel-scripts'], ['actions', 'Run', '#ws-panel-actions'], ['performance', 'Details', '#ws-panel-performance'], ['software', 'Updates and software', '#ws-panel-software'], ['timeline', 'Activity', '#ws-panel-timeline'], ['details', 'Details', '#ws-panel-details']]) {
+      await page.goto(url + '&tab=' + key);
+      assert.equal(await selected(page), tab, '?tab=' + key + ' opens ' + tab);
+      assert.equal(await page.locator(target).isVisible(), true);
+      if (['console', 'scripts', 'performance'].includes(key)) assert.ok(await inView(page, target), '?tab=' + key + ' lands on its section');
+    }
+    await page.goto(url + '&tab=nonsense%22%3E');
+    assert.equal(await selected(page), 'Overview', 'a tab the page does not know is Overview');
+
+    // Restart: opens the command form with Restart chosen; nothing is sent
+    await page.goto(url);
+    posts.length = 0;
+    await page.locator('.cp-actions a', { hasText: 'Restart' }).click();
+    assert.equal(await selected(page), 'Run');
+    assert.equal(await page.locator('#job_type').inputValue(), 'restart');
+    assert.equal(await page.locator('#payload_wrap').isVisible(), false, 'no command box for a restart');
+    assert.ok(await inView(page, '#ws-panel-console'));
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'job_type', 'focus is on the choice');
+    assert.deepEqual(posts, [], 'nothing was sent');
+
+    // Run a tool: entries open a section; Escape and a click elsewhere close the menu
+    await page.goto(url);
+    const runMenu = page.locator('.cp-actions > details', { has: page.locator('summary', { hasText: 'Run a tool' }) });
+    await runMenu.locator('summary').click();
+    assert.equal(await runMenu.evaluate((d) => d.open), true);
+    const items = await menuItems(page, 'Run a tool');
+    assert.deepEqual(items.slice(-2), ['Run a command', 'Run a saved script'], 'an administrator can open the two forms: ' + items.join(' | '));
+    await page.keyboard.press('Escape');
+    assert.equal(await runMenu.evaluate((d) => d.open), false, 'Escape closes it');
+    assert.equal(await page.evaluate(() => document.activeElement.textContent.trim()), 'Run a tool', 'and focus is back on its button');
+    await runMenu.locator('summary').click();
+    await page.locator('.cp-facts').click();
+    assert.equal(await runMenu.evaluate((d) => d.open), false, 'a click elsewhere closes it');
+    await runMenu.locator('summary').click();
+    await runMenu.locator('a', { hasText: 'Run a saved script' }).click();
+    assert.equal(await selected(page), 'Run'); assert.ok(await inView(page, '#ws-panel-scripts'));
+    assert.equal(await runMenu.evaluate((d) => d.open), false);
+    assert.match(page.url(), /[?&]tab=scripts(&|$)/);
+
+    // More actions: rename or move, and remove, are where they always were, one click nearer
+    const more = page.locator('.cp-actions > details', { has: page.locator('summary', { hasText: 'More actions' }) });
+    assert.deepEqual(await menuItems(page, 'More actions'), ['Rename or move', 'Remove this computer']);
+    await more.locator('summary').click();
+    await more.locator('a', { hasText: 'Rename or move' }).click();
+    assert.equal(await selected(page), 'Details');
+    assert.equal(await page.locator('#rename input[name=display_name]').isVisible(), true, 'the form is open');
+    assert.ok(await page.evaluate(() => document.getElementById('rename').contains(document.activeElement)), 'and has focus');
+    await more.locator('summary').click();
+    await more.locator('a', { hasText: 'Remove this computer' }).click();
+    assert.equal(await page.locator('#remove-computer').evaluate((d) => d.open), true);
+    assert.deepEqual(posts, [], 'no menu entry sent anything');
+
+    // a live reading updates the facts under the name (test: one reading with a known uptime and name)
+    await page.route('**/agent_live.php*', async (route) => {
+      const real = await route.fetch(); let data;
+      try { data = await real.json(); } catch { return route.fulfill({ response: real }); }
+      data.uptime_secs = 90061; data.logged_user = 'test.person';
+      await route.fulfill({ response: real, json: data });
+    });
+    await page.goto(url);
+    await page.locator('.cp-facts [data-metric="uptime"]', { hasText: '1d 1h' }).waitFor({ timeout: 30000 });
+    assert.equal(await page.locator('.cp-facts [data-metric="user"]').innerText(), 'test.person');
+    await page.unroute('**/agent_live.php*');
+
+    // remote access ready: Connect is the one filled button, and there is no callout
+    await page.goto(base + '/agent.php?id=' + ready);
+    assert.deepEqual(await filled(page), ['Connect']);
+    assert.equal((await bar(page))[0], 'Connect');
+    assert.equal(await page.locator('.cp-actions a', { hasText: 'Connect' }).getAttribute('href'), 'remote.php?id=' + ready);
+    assert.equal(await page.locator('.cp-callout').count(), 0);
+
+    // offline: Wake, as one click; nothing that needs the computer to be on; no callout; when it was last seen
+    await page.goto(base + '/agent.php?id=' + offline);
+    const offBar = await bar(page);
+    assert.ok(offBar.includes('Wake') && offBar.includes('Remote access') && offBar.includes('More actions'), 'offline bar: ' + offBar.join(' | '));
+    assert.ok(!offBar.includes('Run a tool') && !offBar.includes('Restart') && !offBar.includes('Set up remote access'));
+    assert.deepEqual(await filled(page), ['Wake']);
+    assert.equal(await page.locator('.cp-actions form input[name=action]').getAttribute('value'), 'wol_send');
+    assert.equal(await page.locator('.cp-callout').count(), 0, 'offline says it once, with the Offline tag');
+    const off = await facts(page);
+    assert.ok(!('Up for' in off) && 'Last seen' in off && !('Last report' in off));
+    assert.match(off['Last seen'], /^(today, |[A-Z][a-z]{2} \d)/, 'a date and time, not an age: ' + off['Last seen']);
+    // the failed-job row opens Run at what was run
+    const results = page.locator('.ep-attention-row a.ep-button', { hasText: 'View results' });
+    assert.equal(await results.getAttribute('href'), 'agent.php?id=' + offline + '&tab=console#recent-commands');
+    await results.click();
+    assert.equal(await selected(page), 'Run'); assert.ok(await inView(page, '#recent-commands'));
+
+    // has not reported yet
+    await page.goto(base + '/agent.php?id=' + never);
+    assert.deepEqual(await bar(page), ['More actions']);
+    assert.equal(await page.locator('.cp-head-note').first().innerText(), 'This computer has not reported yet.');
+    assert.equal((await facts(page))['Last seen'], 'Never');
+    assert.deepEqual(await menuItems(page, 'More actions'), ['Remote access', 'Rename or move', 'Remove this computer']);
+    assert.equal(await page.locator('.cp-callout').count(), 0);
+    await context.close();
+  }
+
+  // ---- a technician: what an administrator alone may do is not offered
+  {
+    const { context, page } = await open(1440, 2);
+    const front = await computerId(page, 'Front desk 1');
+    await page.goto(base + '/agent.php?id=' + front);
+    const techBar = await bar(page);
+    assert.ok(!techBar.includes('Restart'), 'no Restart for a technician: ' + techBar.join(' | '));
+    if (techBar.includes('Run a tool')) {
+      const items = await menuItems(page, 'Run a tool');
+      assert.ok(!items.includes('Run a command') && !items.includes('Run a saved script'), 'no administrator forms in the menu');
+    }
+    assert.deepEqual(await menuItems(page, 'More actions'), ['Rename']);
+    assert.equal(await page.locator('.cp-callout a', { hasText: 'Repair remote access' }).count(), 0);
+    assert.equal(await page.locator('.cp-callout a', { hasText: 'See how to fix it' }).count(), 1);
+    await page.getByRole('tab', { name: 'Run', exact: true }).click();
+    assert.equal(await page.locator('#ws-panel-console form').count(), 0); assert.equal(await page.locator('#ws-panel-scripts form').count(), 0);
+    assert.match(await page.locator('#ws-panel-console').innerText(), /An administrator is needed to run a command/);
+    assert.match(await page.locator('#ws-panel-scripts').innerText(), /An administrator is needed to run a saved script/);
+    await context.close();
+  }
+
+  // ---- a phone
+  {
+    const { context, page } = await open(390, 1);
+    const front = await computerId(page, 'Front desk 1');
+    await page.goto(base + '/agent.php?id=' + front);
+    assert.deepEqual(await tabs(page), ['Overview', 'Updates', 'Run', 'Activity', 'Details'], 'short names on a phone');
+    const inside = await page.locator('.ws-tabs [role=tab]').evaluateAll((list) => list.map((b) => { const r = b.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth + 1; }));
+    assert.ok(inside.every(Boolean), 'every tab is on the screen');
+    const tops = await page.locator('.ws-tabs [role=tab]').evaluateAll((list) => list.map((b) => Math.round(b.getBoundingClientRect().top)));
+    assert.equal(new Set(tops).size, 1, 'on one line');
+    for (const b of await page.locator('.cp-actions > a, .cp-actions > details > summary').all()) assert.ok((await b.boundingBox()).height >= 44, 'a 44px button');
+    const cols = await page.locator('.cp-actions > *').evaluateAll((list) => new Set(list.map((n) => Math.round(n.getBoundingClientRect().left))).size);
+    assert.equal(cols, 2, 'two columns of buttons');
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'no sideways scrolling');
+    const more = page.locator('.cp-actions > details', { has: page.locator('summary', { hasText: 'More actions' }) });
+    await more.locator('summary').click();
+    const panel = await more.locator(':scope > div').boundingBox();
+    assert.ok(panel.x >= 0 && panel.x + panel.width <= 391, 'the menu is on the screen');
+    for (const key of ['actions', 'details', 'software', 'timeline']) {
+      await page.goto(base + '/agent.php?id=' + front + '&tab=' + key);
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'no sideways scrolling on ' + key);
+    }
+    await context.close();
+  }
+
+  assert.deepEqual(errors, []);
+  console.log('PASS: the computer page: five tabs over the same panels, Run and Details in reading order; old links land on their section; the bar by state (Connect the one filled button, nothing filled and a callout when remote access is not ready, Wake when offline, neither when it has not reported); Restart and the menus open a section and send nothing; a technician is offered nothing an administrator alone may do; the facts under the name follow a live reading; forms return to their own panel; a phone gets two columns of 44px buttons, short tab names on one line and no sideways scroll.');
+} finally {
+  await browser?.close();
+  gallery.kill('SIGINT');
+  await new Promise((r) => setTimeout(r, 800));
+  try { gallery.kill(); } catch {}
+  await rm(out, { recursive: true, force: true }).catch(() => {});
+}

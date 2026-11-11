@@ -320,8 +320,9 @@ echo "== agent.php render (status visibility + gating) ==\n";
 ok(strpos($html, 'setup failed') !== false || strpos($html, 'credential setup') !== false,
     'failed provisioning is VISIBLE to the administrator on the device page');
 ok(strpos($html, 'Repair remote access') !== false, 'admin sees the Repair button');
-ok(strpos($html, '>Remote In</a>') === false && strpos($html, 'Windows Remote In is withheld') !== false,
-    'failed provisioning withholds the Windows Remote In action and explains why');
+ok(strpos($html, '>Remote In</a>') === false && strpos($html, "Remote access isn't ready on this computer") !== false
+   && strpos($html, 'RustDesk setup failed.') !== false && strpos($html, '>Connect</a>') === false,
+    'failed provisioning withholds the Windows Remote In action and explains why under the page head');
 [, $html] = run_page('agent.php', ['method' => 'GET', 'get' => ['id' => 4], 'session' => $TECH]);
 ok(strpos($html, 'Repair remote access') === false, 'tech does NOT see the Repair button');
 [, $html] = run_page('agent.php', ['method' => 'GET', 'get' => ['id' => 1], 'session' => $ADMIN]);

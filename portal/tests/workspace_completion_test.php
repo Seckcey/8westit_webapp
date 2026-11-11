@@ -189,7 +189,7 @@ foreach ([true, false] as $admin) {
     ob_start();
     render_agent_workspace($ctx + ['isAdmin' => $admin]);
     $html = ob_get_clean();
-    $overview = explode('id="ws-panel-performance"', explode('id="ws-panel-overview"', $html)[1])[0];
+    $overview = explode('id="ws-panel-software"', explode('id="ws-panel-overview"', $html)[1])[0];
     $role = $admin ? 'admin' : 'tech';
     t("D: $role Overview has no duplicate job table", !str_contains($overview, '<table') && !str_contains($overview, 'Recent activity'));
     t("D: $role Overview retains the Activity deep link", str_contains($overview, 'href="agent.php?id=1&amp;tab=timeline" data-ep-tab="timeline">View all activity</a>'));
@@ -198,7 +198,7 @@ foreach ([true, false] as $admin) {
     $attention = explode('</div></section>', explode('<div class="ep-attention">', $overview)[1])[0];
     preg_match_all('/href="([^"]+)"/', $attention, $attentionLinks);
     t("D: $role attention has only the three expected device tab links", $attentionLinks[1] === [
-        'agent.php?id=1&amp;tab=timeline#open-alerts', 'agent.php?id=1&amp;tab=software', 'agent.php?id=1&amp;tab=console',
+        'agent.php?id=1&amp;tab=timeline#open-alerts', 'agent.php?id=1&amp;tab=software', 'agent.php?id=1&amp;tab=console#recent-commands',
     ]);
     t("D: $role attention has no form or script", !preg_match('/<form|<script|onclick/i', $attention));
     t("D: $role command history remains rendered once", substr_count($html, 'Retained command history') === 1);
