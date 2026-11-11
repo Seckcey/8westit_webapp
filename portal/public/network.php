@@ -23,6 +23,7 @@ require_once __DIR__ . '/../lib/lan_deploy.php';
 require_once __DIR__ . '/../lib/installer_delivery.php';
 require_once __DIR__ . '/../lib/update.php';
 require_once __DIR__ . '/../lib/jobs.php';
+require_once __DIR__ . '/../lib/network_navigation.php';
 enforce_https();
 $user = require_login();
 
@@ -294,11 +295,44 @@ if ($isAdmin && $deployOn && $lanOn && $tree) {
     }
 }
 
+// Navigation metadata uses the same client list boundary as the existing client picker.
+$networkClients = tenant_query(db(), 'SELECT id, name FROM clients WHERE tenant_id = ? ORDER BY name', [tenant_require()])->fetchAll();
+$selectedClient = isset($_GET['client']) && is_string($_GET['client']) && ctype_digit($_GET['client']) ? (int)$_GET['client'] : null;
+$networkClient = null;
+foreach ($networkClients as $candidate) if ((int)$candidate['id'] === $selectedClient) $networkClient = $candidate;
+$scanCounts = [];
+foreach ($tree as $nets) foreach ($nets as $nodes) foreach ($nodes as $node) {
+    $cid = (int)($node['client_id'] ?? 0);
+    $scanCounts[$cid] = ($scanCounts[$cid] ?? 0) + 1;
+}
+if (isset($scanCounts[0])) {
+    $networkClients[] = ['id' => 0, 'name' => 'Unassigned'];
+    if ($selectedClient === 0) $networkClient = ['id' => 0, 'name' => 'Unassigned'];
+}
+$displayTree = $networkClient === null ? [] : network_scan_tree_for_client($tree, $selectedClient);
+
 $csrf = csrf_token();
 layout_header('Network', $user);
 ?>
 <link rel="stylesheet" href="assets/css/fleet-screens.css?v=<?= e(MP_ASSET_VER) ?>-fleet3">
-<div class="page-head"><h2>Network</h2></div>
+<link rel="stylesheet" href="assets/css/network-navigation.css?v=<?= e(MP_ASSET_VER) ?>-network1">
+<?php if ($networkClient !== null): render_network_navigation($networkClient, 'scan', $isAdmin); else: ?>
+<div class="page-head"><h2>Network</h2></div><p class="page-sub">Choose a client to see its network sources.</p>
+<?php endif; ?>
+<form method="get" class="network-client-picker">
+  <label>Client<select name="client"><option value="">All clients</option><?php foreach ($networkClients as $c): ?><option value="<?= (int)$c['id'] ?>" <?= (int)$c['id'] === $selectedClient ? 'selected' : '' ?>><?= e($c['name']) ?></option><?php endforeach; ?></select></label>
+  <button class="btn-ghost">Open network</button>
+</form>
+<?php if ($selectedClient !== null && $networkClient === null): ?><p role="status">Choose a client from the list to view its network.</p><?php endif; ?>
+<?php if ($networkClient === null): ?>
+<section class="card"><h3>Client networks</h3>
+  <?php if (!$networkClients): ?><p>No clients yet. <a href="clients.php">Open clients</a> to get started.</p><?php else: ?>
+  <ul class="network-client-list"><?php foreach ($networkClients as $c): $cid = (int)$c['id']; ?><li>
+    <a href="<?= $isAdmin && $cid > 0 ? 'network_integrations.php?id=' : 'network.php?client=' ?><?= $cid ?>"><?= e($c['name']) ?></a>
+    <span class="muted"><?= (int)($scanCounts[$cid] ?? 0) ?> found by scan</span>
+  </li><?php endforeach; ?></ul><?php endif; ?>
+</section>
+<?php endif; ?>
 <?php if ($flash): ?><div class="alert<?= $flash[0] === 'ok' ? ' alert-ok' : '' ?>"><?= e($flash[1]) ?></div><?php endif; ?>
 
 <?php if (!$lanOn): ?>
@@ -312,7 +346,7 @@ layout_header('Network', $user);
   </details>
   <?php endif; ?>
 </section>
-<?php elseif (!$tree): ?>
+<?php elseif ($networkClient !== null && !$displayTree): ?>
 <section class="card">
   <h3>Nothing found yet</h3>
   <p class="muted">Devices appear here after a computer on that network finishes a scan. Scans run every
@@ -366,7 +400,7 @@ layout_header('Network', $user);
 </section>
 <?php endif; ?>
 
-<?php foreach ($tree as $clientName => $nets): ?>
+<?php foreach ($displayTree as $clientName => $nets): ?>
 <section class="card">
   <h3><?= e($clientName) ?></h3>
   <?php foreach ($nets as $s24 => $nodes):

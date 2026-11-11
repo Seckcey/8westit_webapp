@@ -1,0 +1,19 @@
+/* The source pages share navigation, never inventory or setup handlers. */
+.network-source-head { align-items: flex-start; flex-wrap: wrap; gap: 12px; }
+.network-source-head h2 { min-width: 0; overflow-wrap: anywhere; }
+.network-source-head > a { flex-shrink: 0; }
+.network-source-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 20px; }
+.network-source-tabs a { display: inline-flex; align-items: center; min-height: 36px; padding: 8px 16px; border: 1px solid var(--line-strong); border-radius: var(--r-md); background: var(--surface); font-weight: 600; }
+.network-source-tabs a[aria-current] { border-color: var(--blue); background: var(--mp-accent-soft); color: var(--mp-accent-ink); }
+.network-source-tabs a:focus-visible, .network-client-picker :is(select,button):focus-visible { outline: 2px solid var(--mp-focus); outline-offset: 2px; }
+.network-client-picker { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; margin-bottom: 20px; }
+.network-client-picker label { display: flex; flex-direction: column; gap: 6px; min-width: 0; flex: 0 1 360px; }
+.network-client-picker select { margin: 0; width: 100%; }
+.network-client-list { list-style: none; padding: 0; margin: 0; }
+.network-client-list li { display: flex; align-items: center; justify-content: space-between; gap: 16px; border-bottom: 1px solid var(--line); padding: 12px 0; }
+.network-client-list li:last-child { border: 0; }
+.network-client-list a { display: inline-flex; align-items: center; min-height: 36px; font-weight: 600; }
+@media(max-width:780px) {
+  .network-source-tabs a, .network-client-list a { min-height: 44px; }
+  .network-client-list li { flex-wrap: wrap; gap: 4px; }
+}
