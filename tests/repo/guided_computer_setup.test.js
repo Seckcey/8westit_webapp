@@ -189,6 +189,70 @@ test('the status check answers one yes-or-no question, to the same people as res
   assert.match(evidence, /foreach \(mp_enrollment_receipts\(\$pdo, \$tenantId, \$clientId, \$keyId\) as \$receipt\) \{\s*if \(mp_enrollment_connection_state\(\$receipt, \$now\)\['state'\] !== 'waiting'\) return true;/);
 });
 
+test('many computers: a third tab on the one link, a count above the list, and a Setup links list with one menu a row', () => {
+  const step3 = deploy.slice(deploy.indexOf('<?php if ($newReady): $url = $newUrl;'), deploy.indexOf('<?php elseif ($step === 1): ?>'));
+  // three ways to install, in this order, and only the first is selected when the page opens
+  const tabs = [...step3.matchAll(/<button type="button"( class="is-selected")? data-setup-target="(\w+)" aria-pressed="(true|false)">([^<]+)<\/button>/g)].map((m) => [m[2], m[3], m[4]]);
+  assert.deepStrictEqual(tabs, [['this', 'true', 'This computer'], ['another', 'false', 'Another computer'], ['many', 'false', 'Many computers']]);
+  const many = step3.slice(step3.indexOf('<div class="setup-install-body" data-setup-panel="many" hidden>'), step3.indexOf('<div class="setup-actions" data-mp-tour="deploy-windows">'));
+  assert.ok(many.length > 300, 'the Many computers panel is there, and starts hidden');
+  assert.ok(many.includes('<li><span>Copy the setup link and send it to everyone who needs Milepost</span></li>'));
+  assert.ok(many.includes('every computer added with it goes under <?= e($selectedClient[\'name\']) ?>.'));
+  assert.ok(many.includes("'The link keeps working until an administrator turns it off.'") && many.includes("'The link stops working on ' . e(gmdate('j M Y', $linkEndsAt)) . ' (UTC).'"));
+  assert.ok(many.includes('Each downloaded installer must be run within four hours.'));
+  // the link is written on this step exactly where it was: the download button, the one code, the one copy box
+  assert.doesNotMatch(many, /\$url|\$newUrl|\$newKey\b|data-qr-text|data-copy|href=/, 'the panel does not write the link, or anything to press, a second time');
+  assert.strictEqual(step3.split('<?= e($url) ?>').length - 1, 3);
+  assert.strictEqual(step3.split('data-qr-text=').length - 1, 1);
+  assert.strictEqual(step3.split('data-copy="dl-url"').length - 1, 2);
+  // the script moves the one code to the panel that shares the link, and Download is for this computer only
+  const js = read('portal/public/assets/js/setup.js');
+  assert.ok(js.includes("if (shown && qr && target !== 'this' && qr.parentNode !== panel) panel.appendChild(qr);"));
+  assert.ok(js.includes("if (download) download.hidden = target !== 'this';"));
+  assert.strictEqual(js.split("querySelector('[data-qr-text]')").length - 1, 1);
+  assert.strictEqual(js.split('new QRCode(').length - 1, 1, 'the code is drawn once');
+
+  // the count sits above the list, and says when the list is not all of them
+  const count = step3.indexOf('<p class="setup-count">');
+  assert.ok(count > step3.indexOf('<h4>Computers connected with this link</h4>') && count < step3.indexOf('<ul class="setup-computers"'));
+  assert.ok(step3.includes("<?php else: $connectedCount = count($enrollmentReceipts);"));
+  assert.ok(step3.includes("<strong><?= $connectedCount >= 50 ? '50+' : $connectedCount ?></strong>"));
+  assert.ok(step3.includes("<?= $connectedCount === 1 ? 'computer' : 'computers' ?> so far<?= $connectedCount >= 50 ? '. The latest 50 are listed.' : '' ?>"));
+  assert.match(read('portal/lib/enrollment_evidence.php'), /ORDER BY r\.id DESC LIMIT 50/, 'fifty is the most the list holds');
+
+  // step 2 says when a system is not offered here, and says nothing when both are
+  assert.ok(deploy.includes("<?php if (!$macEnabled || !$linuxEnabled): ?><p class=\"muted small setup-systems-note\"><?= !$macEnabled && !$linuxEnabled"));
+  for (const line of ['macOS and Linux setup are not switched on for this Milepost.', 'macOS setup is not switched on for this Milepost.', 'Linux setup is not switched on for this Milepost.']) {
+    assert.ok(deploy.includes(`'${line}'`), line);
+  }
+
+  // Setup links: a column each, status as a tag, one button to carry on and the switch behind Manage
+  const list = deploy.slice(deploy.indexOf('<details class="card setup-existing" data-mp-tour="deploy-existing"'));
+  assert.ok(list.includes('<summary>Setup links <span class="muted small"><?= count($keys) ?></span></summary>'));
+  assert.ok(list.includes('<thead><tr><th>Client</th><th>Site</th><th>Status</th><th>Computers added</th><th>Next step</th></tr></thead>'));
+  for (const tag of ['<span class="tag tag-error">No client. This link can’t be used.</span>', '<span class="tag">Turned off</span>', '<span class="tag tag-queued">Expired</span>', '<span class="tag tag-done">Ready to use</span>']) {
+    assert.ok(list.includes(tag), tag);
+  }
+  assert.doesNotMatch(deploy.slice(deploy.indexOf('layout_header(')), /enrollment refused|Your existing setup links|>Enrollments<|Manage link|'Disable' : 'Enable'|Disabling a link/);
+  assert.strictEqual(list.split('<details class="setup-link-manage">').length - 1, 1);
+  const menu = list.slice(list.indexOf('<details class="setup-link-manage">'), list.indexOf('</details>', list.indexOf('<details class="setup-link-manage">')));
+  // the form is the form it was: the same four fields, the same absolute on/off value
+  assert.ok(menu.includes('<form method="post"><input type="hidden" name="csrf" value="<?= e($csrf) ?>"><input type="hidden" name="action" value="toggle"><input type="hidden" name="id" value="<?= (int)$k[\'id\'] ?>"><input type="hidden" name="is_active" value="<?= $k[\'is_active\'] ? 0 : 1 ?>"><button class="btn-sm btn-ghost"><?= $k[\'is_active\'] ? \'Turn off\' : \'Turn on\' ?></button></form>'));
+  assert.ok(menu.includes('<summary class="btn-sm btn-ghost" aria-label="Manage the setup link for <?= e($linkFor) ?>">Manage</summary>'));
+  assert.strictEqual(list.split('name="action" value="toggle"').length - 1, 1, 'one switch a row, and no other');
+  assert.ok(list.includes('<?php if ($usable): ?><a class="btn-sm btn-ghost" href="deploy.php?resume=<?= (int)$k[\'id\'] ?>">Continue setup →</a><?php endif; ?>'));
+  // the list reads no link and no key: the columns it selects are the ones it had
+  assert.match(deploy, /if \(\$canAddClient\) \$keys = tenant_query\(db\(\), 'SELECT k\.id, k\.client_id, k\.site, k\.name_prefix, k\.bundle_rustdesk,\r?\n\s+k\.expires_at, k\.use_count, k\.is_active, k\.created_at, c\.name AS client_name FROM enrollment_keys k\r?\n/);
+  // the menu opens in place, so it cannot cover the row under it or widen a phone
+  const sheet = read('portal/public/assets/css/setup.css');
+  const rules = sheet.slice(sheet.indexOf('.setup-link-actions'), sheet.indexOf('.setup-link-manage form'));
+  assert.ok(rules.length > 100);
+  assert.doesNotMatch(rules, /position:\s*(absolute|fixed)/);
+  // nothing above the page head changed: the handlers are where they were
+  const head = deploy.slice(0, deploy.indexOf("layout_header('Add a computer'"));
+  assert.doesNotMatch(head, /Many computers|setup-link-manage|setup-count|Turn off|Turn on/);
+});
+
 test('step 3 lists each computer on one row and says plainly what is known', () => {
   const step3 = deploy.slice(deploy.indexOf('<?php if ($newReady): $url = $newUrl;'), deploy.indexOf('<?php elseif ($step === 1): ?>'));
   assert.match(step3, /<h4>Computers connected with this link<\/h4>/);

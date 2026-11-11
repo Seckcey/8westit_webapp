@@ -203,6 +203,42 @@ echo 'ok';`);
     assert.ok(await page.getByRole('link',{name:'Front desk',exact:true}).isVisible());
     await page.screenshot({path:path.join(shots,'enrollment-'+width+'.png'),fullPage:true});
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'enrollment page overflow');
+
+    // P7. The count above the list, and the Many computers tab. The tab shares the link the step already
+    // shows: the one code moves into it, nothing writes the link a second time, and Download is for
+    // "This computer" only.
+    assert.equal((await page.locator('.setup-count').innerText()).replace(/\s+/g,' ').trim(),'1 computer so far');
+    const linkShown=()=>page.evaluate(()=>{const on=name=>!document.querySelector('[data-setup-panel="'+name+'"]').hidden;
+      return {codes:document.querySelectorAll('[data-qr-text]').length,
+        codeIn:(document.querySelector('[data-qr-text]').closest('[data-setup-panel]')||document.body).getAttribute('data-setup-panel'),
+        open:['this','another','many'].filter(on).join(','),download:!document.querySelector('[data-setup-download]').hidden,
+        pressed:Array.from(document.querySelectorAll('[data-setup-target][aria-pressed="true"]')).map(b=>b.textContent).join(',')};});
+    assert.deepEqual(await linkShown(),{codes:1,codeIn:'another',open:'this',download:true,pressed:'This computer'});
+    await page.getByRole('button',{name:'Many computers',exact:true}).click();
+    assert.deepEqual(await linkShown(),{codes:1,codeIn:'many',open:'many',download:false,pressed:'Many computers'},'the one code moves to the panel that shares the link');
+    assert.ok(await page.getByText('Copy the setup link and send it to everyone who needs Milepost',{exact:true}).isVisible());
+    assert.ok(await page.getByText('The link keeps working until an administrator turns it off.',{exact:false}).isVisible());
+    assert.ok(await page.getByRole('button',{name:'Copy setup link',exact:true}).isVisible(),'the Copy button the step already had');
+    assert.ok(await page.locator('[data-setup-panel="many"] [data-qr-text]').isVisible(),'the code is shown in the panel');
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'the Many computers panel fits the width');
+    await page.screenshot({path:path.join(shots,'enrollment-many-'+width+'.png'),fullPage:true});
+    await page.getByRole('button',{name:'Another computer',exact:true}).click();
+    assert.deepEqual(await linkShown(),{codes:1,codeIn:'another',open:'another',download:false,pressed:'Another computer'});
+    await page.getByRole('button',{name:'This computer',exact:true}).click();
+    assert.deepEqual(await linkShown(),{codes:1,codeIn:'another',open:'this',download:true,pressed:'This computer'});
+    // Setup links: each row has one Manage menu, shut until asked for, that opens in place with the switch in it.
+    const links=page.locator('details.setup-existing');
+    assert.equal(await links.count(),1);
+    await links.locator('> summary').click();
+    assert.match(await links.locator('> summary').innerText(),/^Setup links\s+\d+$/);
+    const manage=links.locator('details.setup-link-manage').first();
+    assert.equal(await manage.locator('button').isVisible(),false,'the switch is behind Manage');
+    await manage.locator('> summary').click();
+    assert.match(await manage.locator('button').innerText(),/^Turn (off|on)$/);
+    assert.match(await manage.locator('> summary').getAttribute('aria-label'),/^Manage the setup link for \S/);
+    assert.equal(await manage.evaluate(el=>getComputedStyle(el.querySelector('form')).position),'static','the menu opens in place');
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'the open Manage menu fits the width');
+    await page.screenshot({path:path.join(shots,'setup-links-'+width+'.png'),fullPage:true});
     assert.equal(await page.locator('[data-setup-check-toggle]').count(),0,'a link whose computer has checked in offers no checking');
 
     // Step 3 keeps checking without reloading the page. Link 102 has no computer yet. The person opens

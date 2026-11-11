@@ -304,7 +304,10 @@ const SCREEN_STATES = {
     { state: 'step-3-waiting', query: 'resume=60&onboarding=1', sso: 'msp-waiting', roles: ['admin'] },
     { state: 'step-3-checking', query: 'resume=60&onboarding=1', sso: 'msp-waiting', roles: ['admin'], waitFor: '[data-setup-check-toggle]:not([hidden])', click: '[data-setup-check-toggle]' },
     { state: 'step-3-first-computer-reporting', query: 'resume=70&onboarding=1', sso: 'msp-reporting', roles: ['admin'] },
-    { state: 'step-3-not-showing-help', query: 'resume=60&onboarding=1', sso: 'msp-waiting', roles: ['admin'], click: 'details.setup-not-showing > summary' }],
+    { state: 'step-3-not-showing-help', query: 'resume=60&onboarding=1', sso: 'msp-waiting', roles: ['admin'], click: 'details.setup-not-showing > summary' },
+    // P7: the Many computers tab on the same link, and the Setup links list with one row's Manage menu open.
+    { state: 'step-3-many-computers', query: 'resume=60&onboarding=1', sso: 'msp-waiting', roles: ['admin'], click: '[data-setup-target="many"]' },
+    { state: 'setup-links-manage-open', roles: ['admin'], click: 'details.setup-link-manage > summary' }],
   // The Audit trail in plain words: a 90-day window (every made-up entry), one entry's stored values opened,
   // and a filter that matches nothing.
   'audit_trail.php': [{ state: 'default' },
