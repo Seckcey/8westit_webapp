@@ -142,7 +142,7 @@ function mp_remote_page_who(array $agent): string
  * every time. It stays on the page: it is the only place that explains a false "Offline" in the viewer.
  * No relay setting is rendered here: operators obtain the protected profile out of band.
  */
-function mp_remote_page_render_viewer_guidance(string $summary): void
+function mp_remote_page_render_viewer_guidance(string $summary, bool $canOpenHere = true): void
 {
     ?>
     <details class="mp-adv rc-viewer">
@@ -156,7 +156,8 @@ function mp_remote_page_render_viewer_guidance(string $summary): void
           <ol class="small rc-steps">
             <li>In RustDesk, open <b>Settings → Network</b> and unlock the network settings.</li>
             <li>Import the protected 8 West viewer profile (ID server, relay server, and public key) from approved operator storage, then select <b>Apply</b>.</li>
-            <li>Return here and select <b>Open RustDesk</b>.</li>
+            <?php // The last step is only true where this page has the button. A computer that is not ready has none. ?>
+            <li><?php if ($canOpenHere): ?>Return here and select <b>Open RustDesk</b>.<?php else: ?>When this computer is ready, open Connect for it again and select <b>Open RustDesk</b>.<?php endif; ?></li>
           </ol>
           Milepost intentionally does not display or embed the protected server profile here. Ask an 8 West
           administrator for that profile if it is not already installed on this support computer.
@@ -554,7 +555,7 @@ if ($remotePlatform === 'windows') {
           <?php endforeach; ?>
           </ul>
         </div>
-        <?php mp_remote_page_render_viewer_guidance('Does the RustDesk viewer say this computer is offline? Set up the viewer'); ?>
+        <?php mp_remote_page_render_viewer_guidance('Does the RustDesk viewer say this computer is offline? Set up the viewer', false); ?>
         <p class="rc-back"><a class="btn-ghost" href="agent.php?id=<?= $id ?>">Back to <?= e(mp_remote_page_name($agent)) ?></a></p>
         <?php
         layout_footer();

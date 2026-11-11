@@ -65,7 +65,7 @@ layout_header('Alerts', $user);
     </div>
     <p class="muted small alert-legend"><b>I'm on it</b> tells the team you are looking into an alert; it does not fix the computer. <b>Mark resolved</b> closes a computer alert after you have checked it. Network incidents resolve only when fresh readings confirm recovery.</p>
     <p id="alert-freshness" class="alert-freshness" role="status">Loading the latest alerts…</p>
-    <div id="alert-load-error" class="alert-load-error" role="status" hidden>Alerts could not be refreshed. Any rows below are from the last successful check. <button type="button" id="alert-retry" class="btn-sm btn-ghost">Try again</button></div>
+    <div id="alert-load-error" class="alert-load-error" role="status" hidden><strong>Some reports didn't load.</strong> What you see may be incomplete: any rows below are from the last successful check. <button type="button" id="alert-retry" class="btn-sm btn-ghost">Try again</button></div>
     <div class="alert" id="network-alerts-unavailable" hidden>Network availability alerts are not ready yet; computer alerts below are still current.</div>
     <div class="alert" id="network-rules-unavailable" hidden>Interface alert rules are not ready yet; other alert sources below are still current.</div>
     <table class="grid alerts-table">
@@ -226,7 +226,7 @@ layout_header('Alerts', $user);
       data = next;
       loadedOnce = true;
       $('alert-load-error').hidden = true;
-      $('alert-freshness').textContent = 'Last checked ' + new Date().toLocaleTimeString(undefined, {hour:'numeric', minute:'2-digit'}) + ' · refreshes while you are not using a control';
+      $('alert-freshness').textContent = 'Based on reports received by ' + personClock(new Date()) + '. The list refreshes while you are not using a control.';
       $('network-alerts-unavailable').hidden = data.network_alerts_ready !== false;
       $('network-rules-unavailable').hidden = data.network_rules_ready !== false;
       renderAlerts();
@@ -240,6 +240,26 @@ layout_header('Alerts', $user);
         $('alerts-body').textContent = '';
       }
     }
+  }
+
+  /* The time of day on the signed-in person's own clock: their 8 West ID time zone and 12 or 24 hours,
+     which the layout puts on <html>. The rules Audit trail uses. A zone the browser does not know is
+     not used: its own zone is, so a time is always shown. */
+  function personClock(at) {
+    const prefs = document.documentElement.dataset;
+    let zone;
+    const named = prefs.timeZone || '';
+    if (/^[A-Za-z0-9_+\/-]{1,64}$/.test(named) && named !== 'system') {
+      try { new Intl.DateTimeFormat('en-US', { timeZone: named }); zone = named; } catch (e) { zone = undefined; }
+    }
+    const format = prefs.timeFormat || 'locale';
+    const h24 = format === '24h' || (format === 'locale' && document.documentElement.lang === 'en-GB');
+    const part = {};
+    new Intl.DateTimeFormat('en-US', { timeZone: zone, hour: 'numeric', minute: 'numeric', hourCycle: 'h23' })
+      .formatToParts(at).forEach((p) => { if (p.type !== 'literal') part[p.type] = parseInt(p.value, 10); });
+    const minute = (part.minute < 10 ? '0' : '') + part.minute;
+    return h24 ? (part.hour < 10 ? '0' : '') + part.hour + ':' + minute
+               : (part.hour % 12 || 12) + ':' + minute + (part.hour < 12 ? ' am' : ' pm');
   }
 
   function emptyBox(icon, text) {
@@ -257,7 +277,7 @@ layout_header('Alerts', $user);
       const tr = el('tr'); const td0 = el('td');
       td0.colSpan = 5;
       td0.appendChild(emptyBox('—', state === 'active'
-        ? 'No active alerts in the available reports.'
+        ? 'No open alerts.'
         : 'No alerts in this view.'));
       tr.appendChild(td0); body.appendChild(tr);
       return;

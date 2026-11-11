@@ -24,6 +24,8 @@
  *   - Connect (remote.php): the Open RustDesk button first, a line that says which computer it is, the ID and
  *     the covered password, and the viewer set-up help behind one line; a computer that is not ready gets the
  *     reasons and no ID, password or launch link;
+ *   - one freshness line ("Based on reports received by 2:15 pm.") on Home, Needs attention, Alerts and the
+ *     Health board, on the person's own clock, with no other hedge; a read that fails says so;
  *   - Activity: rows under a heading for each day, each with the clock time it happened and its state in
  *     words, with no icon column; a filter that narrows what has been read and what "Show earlier" reads
  *     next; a line that says so when nothing of a kind has been read yet, and when nothing has happened;
@@ -314,6 +316,73 @@ try {
     assert.ok(openBox.height >= 48 && openBox.width >= 300, 'a full-width button on a phone');
     for (const b of await page.locator('.remote-card .cred button').all()) assert.ok((await b.boundingBox()).height >= 44, 'a 44px button');
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'no sideways scrolling on Connect');
+    await context.close();
+  }
+
+  // ---- One freshness line on Home, Needs attention, Alerts and the Health board, in place of a hedge on every card
+  {
+    // the browser is in Tokyo; the person's zone comes from their preferences, and the line follows it
+    const { context, page } = await open(1440, 1, { timezoneId: 'Asia/Tokyo' });
+    const front = await computerId(page, 'Front desk 1');
+    const zone = await page.evaluate(() => document.documentElement.dataset.timeZone);
+    const clockIn = (date, z) => { const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: z, hour: 'numeric', minute: 'numeric', hourCycle: 'h23' }).formatToParts(date).filter((x) => x.type !== 'literal').map((x) => [x.type, Number(x.value)])); return (p.hour % 12 || 12) + ':' + String(p.minute).padStart(2, '0') + (p.hour < 12 ? ' am' : ' pm'); };
+    // the minute the page was read, or the one before it (the test and the page do not read the clock at the same instant)
+    const nowOrJustBefore = () => [clockIn(new Date(), zone), clockIn(new Date(Date.now() - 60000), zone)];
+    const hedges = /available reports|temporarily unavailable|can read low/i;
+
+    await page.goto(base + '/index.php');
+    const homeNote = await page.locator('.home-work .home-report-note').innerText();
+    assert.match(homeNote, /^Based on reports received by \d{1,2}:\d\d (am|pm)\. Refresh/, 'Home says once what it is based on: ' + homeNote);
+    assert.ok(nowOrJustBefore().includes(await page.locator('.home-work .home-report-note time').innerText()), 'on the person\'s own clock, not the browser\'s');
+    assert.ok(!hedges.test(await page.locator('main').innerText()), 'Home has no other hedge');
+
+    await page.goto(base + '/work_queue.php');
+    assert.equal(await page.locator('[data-fresh-line]').count(), 1);
+    assert.match(await page.locator('[data-fresh-line]').innerText(), /^Based on reports received by \d{1,2}:\d\d (am|pm)\.$/);
+    assert.equal(await page.locator('.attention-updated + #wq-refresh').innerText(), 'Refresh', 'beside the page\'s own Refresh button');
+    assert.ok(!/\bUpdated\b/.test(await page.locator('.page-head').innerText()), 'there is no second stamp in another clock');
+    assert.ok(nowOrJustBefore().includes(await page.locator('[data-fresh-time]').innerText()));
+    assert.ok(!hedges.test(await page.locator('main').innerText()), 'Needs attention has no other hedge');
+
+    await page.goto(base + '/alerts.php');
+    await page.locator('#alert-freshness', { hasText: 'Based on reports received by' }).waitFor();
+    const alertsLine = await page.locator('#alert-freshness').innerText();
+    assert.match(alertsLine, /^Based on reports received by \d{1,2}:\d\d (am|pm)\. The list refreshes while you are not using a control\.$/, alertsLine);
+    assert.ok(nowOrJustBefore().some((t) => alertsLine.includes('by ' + t + '.')), 'Alerts tells the time on the person\'s clock: ' + alertsLine);
+    assert.equal(await page.locator('#alert-load-error').isVisible(), false);
+    // a read that fails says so, says what it means and offers one way to try again
+    await page.route('**/alerts_data.php*', (route) => route.fulfill({ status: 500, contentType: 'text/plain', body: 'unavailable' }));   // test: the list is down
+    await page.goto(base + '/alerts.php');
+    await page.locator('#alert-load-error').waitFor();
+    assert.equal(await page.locator('#alert-load-error').innerText(), "Some reports didn't load. What you see may be incomplete: any rows below are from the last successful check. Try again");
+    await page.unroute('**/alerts_data.php*');
+    await page.locator('#alert-retry').click();
+    await page.locator('#alert-freshness', { hasText: 'Based on reports received by' }).waitFor();
+    assert.equal(await page.locator('#alert-load-error').isVisible(), false);
+    // with nothing open the list says the plain thing (test: the list is answered as empty)
+    await page.route('**/alerts_data.php*', async (route) => { const real = await route.fetch(), data = await real.json(); data.alerts = []; await route.fulfill({ response: real, json: data }); });
+    await page.goto(base + '/alerts.php');
+    await page.locator('#alerts-body .mp-empty').waitFor();
+    assert.match(await page.locator('#alerts-body .mp-empty').innerText(), /No open alerts\.$/);
+    await page.unroute('**/alerts_data.php*');
+
+    await page.goto(base + '/noc.php');
+    const board = await page.locator('[data-fresh-line]').innerText();
+    assert.match(board, /^Based on reports received by \d{1,2}:\d\d (am|pm)\. An empty section can also mean a report did not load: this board cannot tell the two apart\.$/, board);
+    assert.equal(await page.locator('[data-fresh-line] a').count(), 0, 'the board has its own Refresh button');
+    const boardText = await page.locator('.noc-page').evaluate((n) => [...n.children].filter((c) => !c.matches('details')).map((c) => c.innerText).join('\n'));
+    assert.equal((boardText.match(/cannot tell/g) || []).length, 1, 'the board says its one limit once');
+    assert.ok(!hedges.test(boardText));
+
+    // Connect, not ready: the last set-up step does not name a button that page does not have
+    await page.goto(base + '/remote.php?id=' + front);
+    await page.locator('details.rc-viewer summary').click();
+    assert.equal(await page.locator('details.rc-viewer ol li').last().innerText(), 'When this computer is ready, open Connect for it again and select Open RustDesk.');
+    assert.equal(await page.locator('a', { hasText: 'Open RustDesk' }).count(), 0, 'there is no such button on this page');
+    const ready = await computerId(page, 'Office manager');
+    await page.goto(base + '/remote.php?id=' + ready);
+    await page.locator('details.rc-viewer summary').click();
+    assert.equal(await page.locator('details.rc-viewer ol li').last().innerText(), 'Return here and select Open RustDesk.');
     await context.close();
   }
 

@@ -150,6 +150,7 @@ jobs:
           php portal/tests/alert_state_machine_test.php
           php portal/tests/alert_list_agent_filter_test.php
           php portal/tests/computer_page_head_test.php
+          php portal/tests/freshness_test.php
           php portal/tests/alert_workflow_test.php
           php portal/tests/suite_apps_test.php
           php portal/tests/suite_chrome_test.php

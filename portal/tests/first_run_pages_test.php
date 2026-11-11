@@ -22,7 +22,7 @@ function run_check(string $label, bool $ok): void {
 
 $root = sys_get_temp_dir() . '/mp-first-run-' . bin2hex(random_bytes(8));
 mkdir($root . '/public', 0700, true); mkdir($root . '/lib', 0700); mkdir($root . '/resources/views', 0700, true);
-$real = ['public/index.php', 'public/onboarding.php', 'lib/onboarding.php', 'lib/home.php',
+$real = ['public/index.php', 'public/onboarding.php', 'lib/onboarding.php', 'lib/home.php', 'lib/freshness.php',
     'resources/views/home_first_steps.php', 'resources/views/home_recent_endpoints.php'];
 foreach ($real as $file) copy(dirname(__DIR__) . '/' . $file, $root . '/' . $file);
 $standIns = ['lib/render.php', 'lib/tenancy.php', 'lib/realtime.php', 'lib/patch.php', 'lib/work_queue.php', 'lib/ai.php', 'run.php'];
