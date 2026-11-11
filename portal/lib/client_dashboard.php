@@ -144,6 +144,37 @@ function client_dashboard_find_client(PDO $pdo, int $clientId): ?array
 }
 
 /**
+ * The newest live setup link of this client, as its row number only (0 when there is none). The link's
+ * key is never selected. The client is resolved through the tenant seam, so another tenant's client
+ * has no link here.
+ */
+function client_dashboard_waiting_setup_link(PDO $pdo, int $clientId): int
+{
+    $statement = tenant_prepare($pdo,
+        'SELECT k.id FROM enrollment_keys k JOIN clients c ON c.id = k.client_id AND c.tenant_id = ?
+          WHERE c.tenant_id = ? AND k.client_id = ? AND k.is_active = 1
+            AND (k.expires_at IS NULL OR k.expires_at > ?)
+          ORDER BY k.id DESC LIMIT 1');
+    $statement->execute([tenant_require(), tenant_require(), $clientId, gmdate('Y-m-d H:i:s')]);
+    $row = $statement->fetch();
+    return is_array($row) ? (int)$row['id'] : 0;
+}
+
+/**
+ * Where a client's page sends someone whose client has a setup link waiting. Reopening a setup link is
+ * an administrator's (deploy.php refuses resume= for anyone else), so a technician goes to Add a
+ * computer for this client, where they make a link of their own.
+ *
+ * @return array{href: string, label: string}
+ */
+function client_dashboard_waiting_setup_action(int $clientId, int $waitingLink, bool $mayReopen): array
+{
+    return $mayReopen && $waitingLink > 0
+        ? ['href' => 'deploy.php?resume=' . $waitingLink, 'label' => 'Continue setup']
+        : ['href' => 'deploy.php?client_id=' . $clientId, 'label' => 'Add a computer'];
+}
+
+/**
  * Fetch the minimum controlled device fields for this client. Sensitive agent fields
  * are intentionally absent, and both client ownership and archive state are constrained in SQL.
  * ("client ownership", not "tenancy" — `agents` is not a tenant-scoped table; it reaches a tenant

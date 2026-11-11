@@ -113,6 +113,10 @@ foreach ([
     put($pdo, 'enrollment_keys', ['id' => $cid, 'client_id' => $cid, 'label' => 'Deployment', 'site' => '', 'name_prefix' => '', 'tags' => '', 'bundle_rustdesk' => 1, 'expires_at' => null, 'use_count' => $reported ? 1 : 0, 'key_value' => 'made-up-gallery-setup-key-' . $cid . '-not-a-real-secret', 'is_active' => 1, 'created_at' => at(3600)]);
     if (!$reported) continue;
     put($pdo, 'agents', ['id' => 1200 + $tid, 'tenant_id' => $tid, 'client_id' => $cid, 'site' => '', 'agent_uid' => uuid(9000 + $tid), 'auth_token_hash' => token(), 'hostname' => 'ASB-FRONTDESK', 'display_name' => 'Front desk', 'os_name' => 'Microsoft Windows 11 Pro', 'os_version' => '10.0.26100', 'agent_version' => '1.25.2', 'enrolled_at' => at(600), 'last_seen_at' => at(40), 'heartbeat_secs' => 60, 'is_archived' => 0]);
+    // The receipt that ties this computer to that setup link, and a fresh inventory: step 3 of Add a
+    // computer then lists it as "Connected and reporting".
+    put($pdo, 'audit_log', ['tenant_id' => $tid, 'user_id' => null, 'agent_id' => 1200 + $tid, 'action' => 'enrollment_receipt', 'detail' => 'v1 key=' . $cid . ' client=' . $cid, 'ip' => '', 'created_at' => at(600)]);
+    put($pdo, 'inventory', ['agent_id' => 1200 + $tid, 'data_json' => '{}', 'updated_at' => at(300)]);
 }
 // Harborview's administrator finished the intro before any computer checked in: the tour saves that as
 // "active". Home must still open for them, with a reminder that offers to continue the tour.

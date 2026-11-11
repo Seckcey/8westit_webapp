@@ -20,6 +20,9 @@ function e($v):string{return htmlspecialchars((string)$v,ENT_QUOTES,'UTF-8');}
 function enforce_https():void{}
 function time_ago(?string $stamp):string{return $stamp ? '1h ago' : 'never';}
 function require_login():array{return ['id'=>1,'role'=>$_SERVER['HTTP_X_FIXTURE_ROLE']??'admin'];}
+function current_user():?array{return require_login();}
+function json_out($data,int $code=200):void{http_response_code($code);header('Content-Type: application/json; charset=utf-8');echo json_encode($data,JSON_UNESCAPED_SLASHES);exit;}
+function json_err(string $msg,int $code=400):void{json_out(['ok'=>false,'error'=>$msg],$code);}
 function require_admin():array{if(($_GET['role']??'')==='tech'){http_response_code(403);exit('Admins only');}return require_login();}
 function tenant_require():int{return 1;}
 function cfg($key,$default=null){return ['base_url'=>'https://example.test','app_secret'=>str_repeat('x',64),'installer_delivery'=>['mode'=>'immutable']][$key]??$default;}
@@ -52,6 +55,7 @@ INSERT OR IGNORE INTO clients VALUES (10,1,'Example Dental',''),(20,2,'Other MSP
 INSERT OR IGNORE INTO agents VALUES (1,1,10,NULL,NULL,'FRONT-DESK','Front desk','Windows 11','1.24.0','Office',UTC_TIMESTAMP(),60,0,NULL);
 INSERT OR IGNORE INTO inventory VALUES (1,datetime(UTC_TIMESTAMP(),'-5 hours'));
 INSERT OR IGNORE INTO enrollment_keys VALUES (101,10,'Office','',0,'2026-09-01 12:00:00',1,NULL,1);
+INSERT OR IGNORE INTO enrollment_keys VALUES (102,10,'Annex','',0,'2026-09-01 12:00:00',0,NULL,1);
 INSERT OR IGNORE INTO audit_log VALUES (1,1,1,'enrollment_receipt','v1 key=101 client=10','2026-09-01 12:00:00');");
 foreach ([[100,'global',null,['thresholds'=>['cpu'=>['warning'=>80,'critical'=>94], 'disk_free_gb'=>['enabled'=>false]]]],
           [101,'client',10,['thresholds'=>['cpu'=>['warning'=>75,'critical'=>91]]]]] as [$id,$scope,$scopeId,$doc]) {
@@ -72,8 +76,17 @@ try {
   await cp(path.join(portal,'lib'),path.join(root,'lib'),{recursive:true});
   await writeFile(path.join(root,'lib','fixture.php'),fixture);
   for(const name of ['render','bootstrap','tenancy','managed_customer','onboarding','westy_diag_driver']) await writeFile(path.join(root,'lib',name+'.php'),"<?php require_once __DIR__.'/fixture.php';");
-  for(const name of ['customer_monitoring','deploy','westy_settings']) await copyFile(path.join(portal,'public',name+'.php'),path.join(root,'public',name+'.php'));
+  for(const name of ['customer_monitoring','deploy','setup_status','westy_settings']) await copyFile(path.join(portal,'public',name+'.php'),path.join(root,'public',name+'.php'));
   await cp(path.join(portal,'public','assets'),path.join(root,'public','assets'),{recursive:true});
+  // Step 3 of Add a computer draws its "It didn't show up?" help from this view.
+  await mkdir(path.join(root,'resources','views'),{recursive:true});
+  await copyFile(path.join(portal,'resources','views','setup_not_showing.php'),path.join(root,'resources','views','setup_not_showing.php'));
+  // Test-only: a computer arrives through setup link 102 (to=1), or has not arrived yet (to=0). Made-up names.
+  await writeFile(path.join(root,'public','__arrive.php'),`<?php require __DIR__.'/../lib/fixture.php'; require __DIR__.'/../lib/enrollment_evidence.php';
+db()->exec("DELETE FROM audit_log WHERE agent_id=2"); db()->exec("DELETE FROM agents WHERE id=2");
+if(($_GET['to']??'')==='1'){db()->exec("INSERT INTO agents VALUES (2,1,10,NULL,NULL,'ANNEX-PC','Annex PC','Windows 11','1.24.0','Annex',UTC_TIMESTAMP(),60,0,NULL)");
+db()->prepare("INSERT INTO audit_log (tenant_id,agent_id,action,detail,created_at) VALUES (1,2,'enrollment_receipt',?,datetime(UTC_TIMESTAMP(),'-5 minutes'))")->execute([mp_enrollment_receipt_detail(102,10)]);}
+echo 'ok';`);
   server=spawn(process.env.MP_PHP_BINARY||'php',['-S','127.0.0.1:18984','-t',path.join(root,'public')],{stdio:['ignore','ignore','pipe']});
   let stderr=''; server.stderr.on('data',v=>stderr+=v);
   const base='http://127.0.0.1:18984';
@@ -154,6 +167,68 @@ try {
     assert.ok(await page.getByRole('link',{name:'Front desk',exact:true}).isVisible());
     await page.screenshot({path:path.join(shots,'enrollment-'+width+'.png'),fullPage:true});
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'enrollment page overflow');
+    assert.equal(await page.locator('[data-setup-check-toggle]').count(),0,'a link whose computer has checked in offers no checking');
+
+    // Step 3 keeps checking without reloading the page. Link 102 has no computer yet. The person opens
+    // both disclosures and the "Another computer" tab, then asks Milepost to keep checking: nothing they
+    // opened closes, the tab stays, focus stays on the button, and the page is the same page throughout.
+    assert.equal(await page.evaluate(u=>fetch(u).then(r=>r.text()),base+'/__arrive.php?to=0'),'ok');
+    const asked=[]; const onRequest=r=>{if(r.url().includes('setup_status.php'))asked.push(r.url());}; page.on('request',onRequest);
+    await page.goto(base+'/deploy.php?resume=102');
+    await page.evaluate(()=>{window.__samePage=true;});
+    const toggle=page.locator('[data-setup-check-toggle]'), line=page.locator('[data-setup-check-line]');
+    const undisturbed=()=>page.evaluate(()=>({same:window.__samePage===true,
+      help:document.querySelector('details.setup-not-showing').open,
+      technical:document.querySelector('details.setup-details:not(.setup-not-showing)').open,
+      tab:document.querySelector('[data-setup-target="another"]').getAttribute('aria-pressed'),
+      panel:document.querySelector('[data-setup-panel="another"]').hidden,
+      focus:document.activeElement&&document.activeElement.hasAttribute('data-setup-check-toggle')}));
+    const asItWas={same:true,help:true,technical:true,tab:'true',panel:false,focus:true};
+    assert.ok(await page.getByText('Waiting for the first computer.',{exact:true}).isVisible());
+    assert.equal(await line.textContent(),'Checked when this page opened.');
+    assert.equal(await line.getAttribute('aria-live'),'polite');
+    assert.equal(await toggle.isVisible(),true,'the script shows the button it drives');
+    await page.waitForTimeout(400);
+    assert.deepEqual(asked,[],'nothing is asked until the person asks');
+    await page.locator('details.setup-not-showing > summary').click();
+    await page.locator('details.setup-details:not(.setup-not-showing) > summary').click();
+    await page.locator('[data-setup-target="another"]').click();
+    let answered=page.waitForResponse(r=>r.url().includes('setup_status.php'));
+    await toggle.click();
+    let answer=await answered;
+    assert.equal(answer.status(),200); assert.equal(await answer.text(),'{"checked_in":false}','the answer is one yes-or-no and nothing else');
+    assert.deepEqual(asked,[base+'/setup_status.php?link=102'],'the address carries the link\'s row number only');
+    assert.equal(await toggle.textContent(),'Stop checking');
+    assert.equal(await line.textContent(),'Checking every 10 seconds, for up to 5 minutes.');
+    assert.deepEqual(await undisturbed(),asItWas,'a look that finds nothing changes nothing on the page');
+    assert.ok(await page.getByText('Waiting for the first computer.',{exact:true}).isVisible());
+    await toggle.click();
+    assert.equal(await line.textContent(),'Stopped checking.'); assert.equal(await toggle.textContent(),'Keep checking for me');
+    const afterStop=asked.length; await page.waitForTimeout(600);
+    assert.equal(asked.length,afterStop,'stopped means stopped');
+    // The computer arrives. The next look shows it, on the same page.
+    assert.equal(await page.evaluate(u=>fetch(u).then(r=>r.text()),base+'/__arrive.php?to=1'),'ok');
+    answered=page.waitForResponse(r=>r.url().includes('setup_status.php'));
+    await toggle.click();
+    answer=await answered;
+    assert.equal(await answer.text(),'{"checked_in":true}');
+    await page.locator('[data-setup-arrived]').waitFor({state:'visible',timeout:5000});
+    assert.equal(await line.textContent(),'A computer has checked in. Milepost has stopped checking.');
+    assert.ok(await page.getByText('The first computer has checked in.',{exact:true}).isVisible());
+    assert.equal(await toggle.textContent(),'Show the computer');
+    assert.equal(await page.getByText('Waiting for the first computer.',{exact:true}).isVisible(),false,'the waiting block gives way to the arrival');
+    assert.deepEqual(await undisturbed(),asItWas,'the arrival is shown without a reload: nothing closed, the tab stayed, focus stayed');
+    const afterArrival=asked.length; await page.waitForTimeout(600);
+    assert.equal(asked.length,afterArrival,'checking ends when the computer has arrived');
+    await page.screenshot({path:path.join(shots,'step-3-arrived-'+width+'.png'),fullPage:true});
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'arrival overflow');
+    // The one reload on this screen is the person asking to see the computer.
+    await Promise.all([page.waitForNavigation({waitUntil:'load',timeout:10000}),toggle.click()]);
+    assert.equal(await page.evaluate(()=>window.__samePage===true),false,'Show the computer loads the list');
+    await page.getByRole('link',{name:'Annex PC',exact:true}).waitFor({state:'visible',timeout:5000});
+    assert.equal(await page.locator('[data-setup-check-toggle]').count(),0);
+    page.off('request',onRequest);
+    assert.equal(await page.evaluate(u=>fetch(u).then(r=>r.text()),base+'/__arrive.php?to=0'),'ok');
     assert.equal((await page.goto(base+'/customer_monitoring.php?id=20')).status(),404);
     assert.equal((await page.goto(base+'/customer_monitoring.php?id=10&role=tech')).status(),403);
     await context.close();

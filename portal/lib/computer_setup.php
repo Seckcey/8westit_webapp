@@ -17,6 +17,33 @@ function mp_computer_setup_system(mixed $value, bool $macEnabled, bool $linuxEna
         ? $value : 'windows';
 }
 
+/** How long a technician may keep using the one setup link they made: as long as a downloaded installer is valid. */
+const MP_COMPUTER_SETUP_OWN_LINK_SECS = 14400;
+
+/**
+ * The one setup link this session's person made and may still use, as its row number (0 when none).
+ * $note is what deploy.php saved in the session when the link was made. It counts only for the same
+ * person, in the same workspace, made in the past and no longer ago than MP_COMPUTER_SETUP_OWN_LINK_SECS.
+ * The same rule as deploy.php applies to resume=; setup_status.php takes it from here.
+ */
+function mp_computer_setup_own_link(mixed $note, int $userId, int $tenantId, int $now): int
+{
+    return is_array($note)
+        && (int)($note['uid'] ?? 0) === $userId
+        && (int)($note['tenant'] ?? 0) === $tenantId
+        && is_int($note['at'] ?? null) && $note['at'] <= $now && $now - $note['at'] <= MP_COMPUTER_SETUP_OWN_LINK_SECS
+        ? (int)($note['id'] ?? 0) : 0;
+}
+
+/**
+ * May this person be told anything about this setup link? An administrator: any link (the lookup then
+ * keeps it to their workspace). Anyone else: only the link they made here. Decided before any lookup.
+ */
+function mp_computer_setup_may_open(bool $isAdmin, int $keyId, int $ownLinkId): bool
+{
+    return $keyId > 0 && ($isAdmin || $keyId === $ownLinkId);
+}
+
 /**
  * Resume only an active, unexpired link owned by the current active organization.
  * Immutable delivery never reads the enrollment credential. Legacy mode explicitly opts in.

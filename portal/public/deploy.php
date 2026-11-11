@@ -235,7 +235,40 @@ if ($canAddClient) $keys = tenant_query(db(), 'SELECT k.id, k.client_id, k.site,
 $csrf = csrf_token();
 // The guided tour runs only for a person who started it: a saved position that is still active.
 $tourLive = !empty($onboardingPresentation['persisted']) && ($onboardingPresentation['status'] ?? '') === 'active';
-layout_header('Add a computer', $user, true, $newReady);
+
+// "Keep checking for me": the person starts it, and a small script (assets/js/setup_status.js) then asks
+// setup_status.php one yes-or-no question every 10 seconds, at most MP_SETUP_CHECK_MAX times (five
+// minutes): has the first computer of this link checked in? The page itself is never reloaded, so
+// nothing the person has open or is typing is disturbed, and a guided tour is not started again. The
+// address the script asks carries only the link's row number, never the link itself, and the answer
+// carries nothing about the link at all. (An older address that still carries watch= opens this same
+// page; the number is ignored.)
+const MP_SETUP_CHECK_MAX = 30;
+// Checking is offered only while there is something to wait for: no computer of this link has been heard
+// from yet. Only then does this page load the script and ask for the one thing the script needs, below.
+$firstCheckedIn = $newReady && (bool)array_filter($enrollmentReceipts,
+    static fn(array $receipt): bool => mp_enrollment_connection_state($receipt, time())['state'] !== 'waiting');
+$statusChecking = $newReady && !$firstCheckedIn;
+$stepUrl = static function (array $extra = []) use ($newKeyId, $system, $fromOnboarding): string {
+    return 'deploy.php?' . http_build_query(['resume' => $newKeyId, 'system' => $system]
+        + ($fromOnboarding ? ['onboarding' => '1'] : []) + $extra);
+};
+/** "2 minutes ago" in plain words, from a UTC timestamp. */
+$agoWords = static function (?string $utc): string {
+    $at = is_string($utc) && $utc !== '' ? strtotime($utc . ' UTC') : false;
+    if ($at === false) return 'not yet';
+    $seconds = max(0, time() - $at);
+    if ($seconds < 60) return 'just now';
+    foreach ([[86400, 'day'], [3600, 'hour'], [60, 'minute']] as [$size, $word]) {
+        if ($seconds >= $size) { $n = intdiv($seconds, $size); return $n . ' ' . $word . ($n === 1 ? '' : 's') . ' ago'; }
+    }
+    return 'just now';
+};
+$portalHost = (string)(parse_url($baseUrl, PHP_URL_HOST) ?: 'this Milepost address');
+// Step 3 shows a setup link, so it is served as a sensitive page: no script on it may connect anywhere.
+// While it is waiting for its first computer, and only then, it opts in to connections to this same
+// origin (the last argument), which is what the status check needs. Never to any other origin.
+layout_header('Add a computer', $user, true, $newReady, '', $statusChecking);
 ?>
 <link rel="stylesheet" href="assets/css/setup.css?v=<?= e(MP_ASSET_VER) ?>">
 <div class="setup-page">
@@ -256,18 +289,18 @@ layout_header('Add a computer', $user, true, $newReady);
 
   <div class="setup-layout">
     <div class="setup-main">
-    <?php if ($newReady): $url = $newUrl; $systemLabel = ['windows' => 'Windows', 'mac' => 'macOS', 'linux' => 'Linux'][$system]; ?>
+    <?php if ($newReady): $url = $newUrl;
+        $systems = ['windows' => 'Windows'] + ($macEnabled ? ['mac' => 'macOS'] : []) + ($linuxEnabled ? ['linux' => 'Linux'] : []);
+        $connections = array_map(static fn(array $receipt): array => mp_enrollment_connection_state($receipt, time()), $enrollmentReceipts); ?>
       <section class="card setup-connect" data-mp-tour="deploy-ready">
         <h3>Connect <?= e($selectedClient['name']) ?>’s computer</h3>
-        <div class="muted setup-system-selected"><span><?= e($systemLabel) ?> selected</span>
-          <?php if ($macEnabled || $linuxEnabled): ?>
-          <details class="setup-system-picker" id="setup-system-change"><summary>Change</summary><div class="setup-system-options">
-            <a href="deploy.php?resume=<?= $newKeyId ?>&amp;system=windows">Windows</a>
-            <?php if ($macEnabled): ?><a href="deploy.php?resume=<?= $newKeyId ?>&amp;system=mac">macOS</a><?php endif; ?>
-            <?php if ($linuxEnabled): ?><a href="deploy.php?resume=<?= $newKeyId ?>&amp;system=linux">Linux</a><?php endif; ?>
-          </div></details>
-          <?php endif; ?>
+        <?php if (count($systems) > 1): /* the same link works for every system: the choice is a filter, not a new setup */ ?>
+        <div class="seg setup-system-seg" role="group" aria-label="Which system does the computer use?">
+          <?php foreach ($systems as $key => $label): ?>
+          <a class="seg-btn<?= $key === $system ? ' is-on' : '' ?>" href="<?= e($stepUrl(['system' => $key])) ?>"<?= $key === $system ? ' aria-current="true"' : '' ?>><?= e($label) ?></a>
+          <?php endforeach; ?>
         </div>
+        <?php endif; ?>
         <?php if ($system === 'windows'): ?>
         <div class="setup-device-tabs" role="group" aria-label="Where are you installing Milepost?">
           <button type="button" class="is-selected" data-setup-target="this" aria-pressed="true">This computer</button>
@@ -276,8 +309,8 @@ layout_header('Add a computer', $user, true, $newReady);
         <div class="setup-install-body" data-setup-panel="this">
           <ol class="setup-instructions">
             <li><span>Download the installer</span></li>
-            <li><span>Open it and approve the Windows prompt</span></li>
-            <li><span>Return here to confirm the connection</span></li>
+            <li><span>Open it and choose Yes when Windows asks</span></li>
+            <li><span>Come back here. The computer appears below.</span></li>
           </ol>
           <img class="setup-computer-art" src="assets/img/experience-connect.png" alt="">
         </div>
@@ -285,12 +318,12 @@ layout_header('Add a computer', $user, true, $newReady);
           <ol class="setup-instructions">
             <li><span>Copy the setup link and share it with the person at the computer</span></li>
             <li><span>Ask them to open the link, download the installer, and run it</span></li>
-            <li><span>Return here to check that the computer appears</span></li>
+            <li><span>Come back here. The computer appears below.</span></li>
           </ol>
           <div class="qr setup-qr" id="qr-new" data-qr-text="<?= e($url) ?>" aria-label="Setup link QR code"></div>
         </div>
         <div class="setup-actions" data-mp-tour="deploy-windows">
-          <a class="btn-primary" href="<?= e($url) ?>" data-setup-download>↓ Download installer</a>
+          <a class="btn-primary" href="<?= e($url) ?>" data-setup-download>Download installer</a>
           <button type="button" class="btn-ghost" data-copy="dl-url">Copy setup link</button>
         </div>
         <?php else: ?>
@@ -303,27 +336,65 @@ layout_header('Add a computer', $user, true, $newReady);
           <img class="setup-computer-art" src="assets/img/experience-connect.png" alt="">
         </div>
         <div class="setup-actions"><button type="button" class="btn-primary" data-copy="<?= $system === 'mac' ? 'mac-cmd' : 'linux-cmd' ?>">Copy install command</button></div>
-        <p class="muted small"><?= $system === 'mac' ? 'Milepost for Mac 0.5 adds health reports, system checks and approved computer actions. Screen control needs its own setup and macOS permissions.' : 'Milepost for Linux 0.2 supports Debian/Ubuntu-style systemd computers on amd64 or arm64, with health reports, system checks and approved computer actions.' ?></p>
-        <p class="muted small">A computer administrator must run the first upgrade from an older agent locally. Computer actions also require the approved customer scope, local policy and operator permissions.</p>
         <?php endif; ?>
-        <p class="setup-note"><span aria-hidden="true">ⓘ</span> A link is ready. Creating a link does not connect a computer.</p>
-        <div class="setup-connection-state" role="status">
-          <span class="setup-clock" aria-hidden="true">◷</span>
-          <div><strong>Computers from this setup link</strong>
-            <p><?= $enrollmentReceipts ? 'Review each computer below, then refresh to check for new reports.' : 'No current installation receipt is available for this link. Older computers are still available in the client’s computer list.' ?></p>
-            <p class="small">Downloads and installation failures before first contact are visible only on the computer. Refresh an expired installer from this link. Receipts follow the audit retention period.</p>
+
+        <?php /* The install screen is also the waiting screen. It says only what Milepost knows: which
+                 computers have reached it through this link, and when this page last looked. */ ?>
+        <div class="setup-status" id="setup-status">
+          <div class="setup-status-head">
+            <h4>Computers connected with this link</h4>
+            <a class="btn-sm btn-ghost" href="<?= e($stepUrl()) ?>#setup-status">Refresh status</a>
           </div>
-          <a class="btn-sm btn-ghost" href="deploy.php?resume=<?= $newKeyId ?>&amp;system=<?= e($system) ?>">Refresh status</a>
+          <?php /* Shown by the script, in place of what is marked data-setup-before-arrival, the moment the
+                   status check says a computer has checked in. The page is not reloaded for it. */ ?>
+          <div class="setup-arrived" data-setup-arrived hidden>
+            <span class="setup-arrived-mark" aria-hidden="true">✓</span>
+            <div><strong>The first computer has checked in.</strong>
+              <p>Choose “Show the computer” to see it in this list.</p></div>
+          </div>
+          <?php if (!$enrollmentReceipts): ?>
+          <div class="setup-waiting" data-setup-before-arrival>
+            <span class="setup-clock" aria-hidden="true">◷</span>
+            <div><strong>Waiting for the first computer.</strong>
+              <p>If the installer shows an error, it stays on that computer’s screen.</p></div>
+          </div>
+          <?php else: ?>
+          <ul class="setup-computers"<?= $firstCheckedIn ? '' : ' data-setup-before-arrival' ?>>
+            <?php foreach ($enrollmentReceipts as $index => $receipt): $connection = $connections[$index];
+                $tone = ['reporting' => 'tag-done', 'inventory' => 'tag-queued', 'waiting' => 'tag-queued', 'stale' => 'tag-error'][$connection['state']] ?? 'tag-queued';
+                $facts = array_filter([(string)$receipt['os_name'], (string)($receipt['site'] ?? ''),
+                    $connection['state'] === 'waiting' ? '' : 'checked in ' . $agoWords($receipt['last_seen_at'] ?? null)], static fn(string $fact): bool => $fact !== '');
+                $more = 'Agent ' . $receipt['agent_version'] . ' · Last check-in (UTC): ' . ($receipt['last_seen_at'] ?? 'Not received')
+                    . ' · Inventory (UTC): ' . ($receipt['inventory_at'] ?? 'Not received'); ?>
+            <li title="<?= e($more) ?>">
+              <a class="setup-computer-name" href="agent.php?id=<?= (int)$receipt['agent_id'] ?>"><?= e($receipt['display_name'] ?: $receipt['hostname']) ?></a>
+              <span class="tag <?= $tone ?>"><?= e($connection['label']) ?></span>
+              <span class="setup-computer-facts"><?= e(implode(' · ', $facts)) ?></span>
+              <?php if ($connection['state'] !== 'reporting'): ?><span class="setup-computer-help"><?= e($connection['help']) ?></span><?php endif; ?>
+            </li>
+            <?php endforeach; ?>
+          </ul>
+          <?php endif; ?>
+          <?php /* One line says what the checking is doing, and it is the only thing a check changes. It is
+                   announced politely, and only when its words change (start, stop, a computer arrived).
+                   The button appears when the script is running: without it, Refresh status above still works. */ ?>
+          <div class="setup-checking"<?php if ($statusChecking): ?> data-setup-check data-setup-check-url="setup_status.php?link=<?= (int)$newKeyId ?>"
+               data-setup-check-every="10" data-setup-check-times="<?= MP_SETUP_CHECK_MAX ?>" data-setup-check-show="<?= e($stepUrl()) ?>#setup-status"<?php endif; ?>>
+            <p class="setup-checking-line" role="status" aria-live="polite" data-setup-check-line>Checked when this page opened.</p>
+            <?php if ($statusChecking): ?><button type="button" class="btn-sm btn-ghost" data-setup-check-toggle hidden>Keep checking for me</button><?php endif; ?>
+          </div>
+          <p class="setup-quiet">A link is ready. Creating a link does not connect a computer.</p>
+          <p class="setup-quiet">Older computers are still available in the client’s computer list. <a href="client.php?id=<?= $selectedClientId ?>">View all client computers</a><?php if ($canAddClient): ?> · <a href="customer_monitoring.php?id=<?= $selectedClientId ?>">Set up customer monitoring</a><?php endif; ?></p>
         </div>
-        <?php foreach ($enrollmentReceipts as $receipt): $connection = mp_enrollment_connection_state($receipt, time()); ?>
-        <article class="mp-panel is-info">
-          <strong><a href="agent.php?id=<?= (int)$receipt['agent_id'] ?>"><?= e($receipt['display_name'] ?: $receipt['hostname']) ?></a> — <?= e($connection['label']) ?></strong>
-          <p><?= e($connection['help']) ?></p>
-          <p class="small">Client: <?= e($selectedClient['name']) ?> · Site: <?= e($receipt['site'] ?: 'Not set') ?> · <?= e($receipt['os_name']) ?> · Agent <?= e($receipt['agent_version']) ?></p>
-          <p class="small">Last check-in (UTC): <?= e($receipt['last_seen_at'] ?? 'Not received') ?> · Inventory (UTC): <?= e($receipt['inventory_at'] ?? 'Not received') ?></p>
-        </article>
-        <?php endforeach; ?>
-        <p><a href="client.php?id=<?= $selectedClientId ?>">View all client computers</a><?php if ($canAddClient): ?> · <a href="customer_monitoring.php?id=<?= $selectedClientId ?>">Set up customer monitoring</a><?php endif; ?></p>
+
+        <details class="setup-details setup-not-showing">
+          <summary>It didn’t show up?</summary>
+          <div class="setup-details-content">
+            <?php $notShowingSystem = $system; $notShowingHost = $portalHost; $notShowingFresh = $stepUrl() . '#setup-status';
+                  $notShowingWhere = 'this page';   // the installer is on this very page
+                  require __DIR__ . '/../resources/views/setup_not_showing.php'; ?>
+          </div>
+        </details>
         <details class="setup-details">
           <summary>Technical details</summary>
           <div class="setup-details-content">
@@ -335,8 +406,12 @@ layout_header('Add a computer', $user, true, $newReady);
             <p class="muted small">Open the downloaded <code>.msi</code> file and follow the installer prompts.</p>
             <?php endif; ?>
             <p class="muted small">Run a downloaded Windows installer within four hours. If it expires, download a fresh copy from the same active link.</p>
-            <?php if ($macEnabled): ?><div data-mp-tour="deploy-mac"><label>macOS install command</label><div class="copy-row"><code id="mac-cmd"><?= e($macOneLiner($newKeyId)) ?></code><button type="button" class="btn-sm btn-ghost" data-copy="mac-cmd">Copy</button></div></div><?php endif; ?>
-            <?php if ($linuxEnabled): ?><div data-mp-tour="deploy-linux"><label>Linux install command</label><div class="copy-row"><code id="linux-cmd"><?= e($linuxOneLiner($newKeyId)) ?></code><button type="button" class="btn-sm btn-ghost" data-copy="linux-cmd">Copy</button></div></div><?php endif; ?>
+            <?php if ($macEnabled): ?><div data-mp-tour="deploy-mac"><label>macOS install command</label><div class="copy-row"><code id="mac-cmd"><?= e($macOneLiner($newKeyId)) ?></code><button type="button" class="btn-sm btn-ghost" data-copy="mac-cmd">Copy</button></div>
+              <p class="muted small">Milepost for Mac 0.5 adds health reports, system checks and approved computer actions. Screen control needs its own setup and macOS permissions.</p></div><?php endif; ?>
+            <?php if ($linuxEnabled): ?><div data-mp-tour="deploy-linux"><label>Linux install command</label><div class="copy-row"><code id="linux-cmd"><?= e($linuxOneLiner($newKeyId)) ?></code><button type="button" class="btn-sm btn-ghost" data-copy="linux-cmd">Copy</button></div>
+              <p class="muted small">Milepost for Linux 0.2 supports Debian/Ubuntu-style systemd computers on amd64 or arm64, with health reports, system checks and approved computer actions.</p></div><?php endif; ?>
+            <?php if ($macEnabled || $linuxEnabled): ?><p class="muted small">A computer administrator must run the first upgrade from an older agent locally. Computer actions also require the approved customer scope, local policy and operator permissions.</p><?php endif; ?>
+            <p class="muted small">Downloads and installation failures before first contact are visible only on the computer. Refresh an expired installer from this link. Receipts follow the audit retention period.</p>
           </div>
         </details>
       </section>
@@ -388,13 +463,13 @@ layout_header('Add a computer', $user, true, $newReady);
       <details><summary class="btn-ghost">Need help with this step?</summary><div class="setup-help-copy">
         <?php if ($step === 1): ?><p>A client is a business you support. Choose its name, then continue. If it is missing, an admin can add it with <strong>Add client</strong>.</p>
         <?php elseif ($step === 2): ?><p>Choose the system on the computer you are adding. Most office PCs use Windows. The optional details can stay as they are.</p>
-        <?php else: ?><p>Keep this page open while you install. If Windows asks whether to let the installer make changes, approve it only on the computer you intend to manage.</p><p>If the install stops, keep the error window open and ask an experienced teammate for help. You can return to this same setup link later.</p><?php endif; ?>
+        <?php else: ?><p>Keep this page open while you install. If Windows asks whether to let the installer make changes, approve it only on the computer you intend to manage.</p><p>If the computer does not appear: look at that computer first. If the installer shows an error, read it there; it names a log file you can send to us. If the installer was downloaded more than four hours ago, download a fresh one from this page. You can return to this same setup link later.</p><?php endif; ?>
       </div></details>
     </aside>
   </div>
 
   <?php if ($onboardingEligible): ?>
-  <p data-mp-tour="deploy-navigate"><a class="btn-sm btn-primary" href="onboarding.php<?= $tourLive ? '?tour=1' : '' ?>">I ran the installer — check for my computer</a></p>
+  <p data-mp-tour="deploy-navigate"><a class="btn-sm btn-ghost" href="onboarding.php<?= $tourLive ? '?tour=1' : '' ?>">I ran the installer. Back to Get set up</a></p>
   <div id="mp-westy-onboarding" data-page="deploy" data-autostart="<?= $tourLive ? '1' : '0' ?>"
        data-status="<?= e($onboardingPresentation['status']) ?>" data-scene="<?= e($onboardingPresentation['last_scene']) ?>"
        data-state-url="onboarding_state.php" data-csrf="<?= e($csrf) ?>" data-client-created="<?= $onboardingState['client_created'] ? '1' : '0' ?>"
@@ -422,4 +497,5 @@ layout_header('Add a computer', $user, true, $newReady);
 </div>
 <script src="assets/js/qrcode.min.js?v=<?= e(MP_ASSET_VER) ?>"></script>
 <script src="assets/js/setup.js?v=<?= e(MP_ASSET_VER) ?>"></script>
+<?php if ($statusChecking): ?><script src="assets/js/setup_status.js?v=<?= e(MP_ASSET_VER) ?>"></script><?php endif; ?>
 <?php layout_footer($newReady);

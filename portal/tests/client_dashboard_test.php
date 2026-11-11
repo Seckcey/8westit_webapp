@@ -485,6 +485,26 @@ check(
     'back and device controls use existing responsive button styles'
 );
 
+// A waiting setup link on the client's page: only an administrator is sent back to it.
+check(
+    client_dashboard_waiting_setup_action(7, 60, true) === ['href' => 'deploy.php?resume=60', 'label' => 'Continue setup'],
+    'an administrator continues the waiting setup link'
+);
+$technicianAction = client_dashboard_waiting_setup_action(7, 60, false);
+check(
+    $technicianAction === ['href' => 'deploy.php?client_id=7', 'label' => 'Add a computer'] && !str_contains($technicianAction['href'], 'resume'),
+    'a technician is never sent to reopen a setup link: they get Add a computer for this client'
+);
+check(
+    client_dashboard_waiting_setup_action(7, 0, true)['href'] === 'deploy.php?client_id=7',
+    'with no link there is nothing to reopen for anyone'
+);
+check(
+    substr_count($clientRouteSource, 'resume=') === 0
+        && str_contains($clientRouteSource, "client_dashboard_waiting_setup_action(\$clientId, \$waitingLink, (\$user['role'] ?? '') === 'admin')"),
+    'client.php builds no reopen link of its own: the role decides, in one place'
+);
+
 echo "\nAssertions: " . ($pass + $fail) . ", passed: $pass, failed: $fail\n";
 if ($fail > 0) exit(1);
 echo "ALL $pass ASSERTIONS PASSED\n";

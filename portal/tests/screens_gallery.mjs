@@ -235,7 +235,8 @@ const SCREEN_STATES = {
     { state: 'tour-finished-then-home', sso: 'msp-tour', roles: ['admin'] }],
   'policy_preview.php': [{ state: 'default', query: 'agent_id={agent.server}' }],
   'hardware_outcome.php': [{ state: 'default', query: 'id={agent.online_windows}' }],
-  'client.php': [{ state: 'default', query: 'id=10' }],
+  'client.php': [{ state: 'default', query: 'id=10' },
+    { state: 'setup-link-and-no-computer', query: 'id=60', sso: 'msp-waiting', roles: ['admin'] }],
   'client_report.php': [{ state: 'default', query: 'id=10' }],
   'customer_monitoring.php': [{ state: 'default', query: 'id=10' }],
   'unifi_network.php': [{ state: 'default', query: 'id=30' }, { state: 'connected', query: 'id=30', connected: true }],
@@ -252,7 +253,15 @@ const SCREEN_STATES = {
       steps: [{ fill: ['#customer-name', 'Harbor Dental'] }, { fill: ['#customer-report-email', 'office@harbor-dental.example.test'] }, { click: '#customer-more-options > summary' }] },
     { state: 'add-client-review', query: 'onboarding=1', sso: 'msp-new', roles: ['admin'], own: true,
       steps: [{ fill: ['#customer-name', 'Harbor Dental'] }, { fill: ['#customer-report-email', 'office@harbor-dental.example.test'] }, { submit: '#customer-onboarding-form button.btn-primary' }] }],
-  'deploy.php': [{ state: 'default' }],
+  // Step 3 of Add a computer on the first-run path: waiting, checking after the person pressed "Keep
+  // checking for me" (the page asks its yes-or-no question and stays as it is), the first computer
+  // reporting, and the "It didn't show up?" help open. Technical details stays closed in every one of
+  // them: it holds the setup link. (The links here belong to made-up MSPs and are made-up words.)
+  'deploy.php': [{ state: 'default' },
+    { state: 'step-3-waiting', query: 'resume=60&onboarding=1', sso: 'msp-waiting', roles: ['admin'] },
+    { state: 'step-3-checking', query: 'resume=60&onboarding=1', sso: 'msp-waiting', roles: ['admin'], waitFor: '[data-setup-check-toggle]:not([hidden])', click: '[data-setup-check-toggle]' },
+    { state: 'step-3-first-computer-reporting', query: 'resume=70&onboarding=1', sso: 'msp-reporting', roles: ['admin'] },
+    { state: 'step-3-not-showing-help', query: 'resume=60&onboarding=1', sso: 'msp-waiting', roles: ['admin'], click: 'details.setup-not-showing > summary' }],
   'westy_diag.php': [{ state: 'report', query: 'session=1' }, { state: 'report-connected', query: 'session=1', connected: true }],
   'westy_queue.php': [{ state: 'awaiting-approval', query: 'id=7e57a11e-0b5e-4c1a-9d2e-00000000a11e' }],
   'compliance_pack.php': [{ state: 'default', query: 'id=10' }],

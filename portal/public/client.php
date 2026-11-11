@@ -68,4 +68,32 @@ if (($user['role'] ?? '') === 'admin') {
     }
 }
 render_client_dashboard_content($client, $groups, $online, $total, $patchActive, ($user['role'] ?? '') === 'admin');
+if ($total === 0) {
+    // A client with a setup link and no computer yet: the same "It didn't show up?" help as the setup
+    // page, with the way back to that link. Only the link's row number is read, never the link itself.
+    // (The lookup lives in lib/client_dashboard.php, which this page already loads: nothing else is required.)
+    $waitingLink = 0;
+    try {
+        $waitingLink = client_dashboard_waiting_setup_link(db(), $clientId);
+    } catch (TenantScopeMissing|TenantNotScoped $e) {
+        throw $e;
+    } catch (Throwable $e) {
+        $waitingLink = 0;   // the help is extra; the client page itself must still open
+    }
+    if ($waitingLink > 0) {
+        $notShowingSystem = 'windows';
+        $notShowingHost = (string)(parse_url(rtrim((string)cfg('base_url', ''), '/'), PHP_URL_HOST) ?: 'this Milepost address');
+        // Only an administrator may reopen a setup link; a technician gets Add a computer for this client.
+        $waitingAction = client_dashboard_waiting_setup_action($clientId, $waitingLink, ($user['role'] ?? '') === 'admin');
+        $notShowingFresh = $waitingAction['href'];
+        $notShowingWhere = 'Add a computer';   // the installer is on another page: name it
+        echo '<link rel="stylesheet" href="assets/css/setup.css?v=' . e(MP_ASSET_VER) . '">';
+        echo '<section class="card"><div class="card-head"><h3>Waiting for the first computer</h3>'
+            . '<a class="btn-sm btn-ghost" href="' . e($notShowingFresh) . '">' . e($waitingAction['label']) . '</a></div>'
+            . '<p class="muted">A setup link is ready for this client and no computer has checked in yet.</p>'
+            . '<details class="setup-details setup-not-showing"><summary>It didn’t show up?</summary><div class="setup-details-content">';
+        require __DIR__ . '/../resources/views/setup_not_showing.php';
+        echo '</div></details></section>';
+    }
+}
 layout_footer();

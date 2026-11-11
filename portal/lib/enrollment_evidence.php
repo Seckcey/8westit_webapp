@@ -44,6 +44,15 @@ function mp_enrollment_connection_state(array $row, int $now): array
         'help' => 'Fresh check-in and inventory received. Remote access and protection have their own readiness checks.'];
 }
 
+/** Has any computer that came in through this exact link been heard from since it enrolled? */
+function mp_enrollment_first_check_in(PDO $pdo, int $tenantId, int $clientId, int $keyId, int $now): bool
+{
+    foreach (mp_enrollment_receipts($pdo, $tenantId, $clientId, $keyId) as $receipt) {
+        if (mp_enrollment_connection_state($receipt, $now)['state'] !== 'waiting') return true;
+    }
+    return false;
+}
+
 /** Only current, still-owned generations from this exact link; never guess from customer totals. */
 function mp_enrollment_receipts(PDO $pdo, int $tenantId, int $clientId, int $keyId): array
 {
