@@ -415,6 +415,7 @@ test('Computer page: an action bar by state, a facts strip, and five tabs over t
   assert.ok(page.includes("assets/css/computer.css?v=' . e(MP_ASSET_VER) . '-c4\">';"));
   assert.match(computerCss, /@media\(max-width:640px\)\{[\s\S]*\.cp-actions\{position:relative;display:grid;grid-template-columns:1fr 1fr;/, 'a phone gets two columns of buttons');
   assert.match(computerCss, /\.cp-tab-more\{display:none\}/, 'and the short tab label');
+  assert.match(computerCss, /\.ep-windows \.ws-tabs\{flex-wrap:nowrap;width:100%\}\s*\.ep-windows \.ws-tabs \.ws-tab\{flex:1 1 auto;min-width:0;/, 'the five tabs share one row on a phone, whatever its font');
 });
 
 test('Small fixes: "Not reported" on usage tiles, a head level with the title, tabs and bars', () => {

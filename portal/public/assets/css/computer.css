@@ -186,3 +186,9 @@ html[data-theme="dark"] .ep-meter meter::-webkit-meter-bar{background:var(--mp-c
 @media(max-width:640px){.cp-callout-more summary{min-height:44px}}
 /* A closed menu takes no room at all (a closed disclosure's content still has a box in some browsers). */
 .cp-menu:not([open])>div{display:none}
+@media(max-width:640px){
+  /* Five tabs share one row on a phone whatever font the phone has: each takes its share and its own
+     padding gives way first. */
+  .ep-windows .ws-tabs{flex-wrap:nowrap;width:100%}
+  .ep-windows .ws-tabs .ws-tab{flex:1 1 auto;min-width:0;padding:8px 5px;font-size:13px;text-align:center}
+}
