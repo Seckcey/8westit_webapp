@@ -91,7 +91,17 @@ function mp_native_workspace(array $ctx): void
           <?php if ($isAdmin): ?><p><button type="button" class="ep-button" data-ep-open="service_control">Review a service action</button></p><p class="ep-muted">Starting, stopping or restarting a service requires permission set on the device.</p><?php endif; ?>
         </section>
       <?php elseif ($tab === 'activity'): ?>
-        <section class="ep-section"><div class="ep-section-head"><h2>Activity</h2><a class="ep-button" href="<?= e($url . '&tab=activity') ?>">Refresh activity</a></div><p class="ep-muted">Checks and actions requested for this computer. Waiting and running actions update automatically while this page is open.</p><?php mp_native_workspace_history($history, $url); ?></section>
+        <?php // Open alerts on this computer: the same block, words and actions as on the Windows computer page
+              // (assets/js/computer_alerts.js). Not shown while there is none.
+              $bootNote = false; foreach ($openAlerts as $alert) if (($alert['metric_key'] ?? '') === 'disk_free_gb' && in_array($alert['instance'] ?? '', ['/boot','/boot/efi'], true)) $bootNote = true; ?>
+        <section class="ep-section oa-block" id="device-alerts" data-open-alerts data-oa-auto data-agent-id="<?= $id ?>" data-csrf="<?= e($csrf) ?>" hidden><h2>Open alerts on this computer</h2>
+          <ol class="oa-list" data-oa-list></ol>
+          <p class="oa-problem" data-oa-problem hidden>Open alerts could not be read just now. <a href="alerts.php">View alerts</a></p>
+          <p class="oa-problem" data-oa-more hidden>Not every open alert could be listed. <a href="alerts.php">View alerts</a></p>
+          <?php if ($bootNote): ?><p class="ep-muted">Boot partitions are small by design. Review their percentage used and the monitoring rule before treating low free space as a capacity problem.</p><?php endif; ?>
+          <p class="oa-note">Resolving closes the alert after you have checked the computer. It does not change the computer.</p>
+        </section>
+        <section class="ep-section"><div class="ep-section-head"><h2 data-oa-after tabindex="-1">Activity</h2><a class="ep-button" href="<?= e($url . '&tab=activity') ?>">Refresh activity</a></div><p class="ep-muted">Checks and actions requested for this computer. Waiting and running actions update automatically while this page is open.</p><?php mp_native_workspace_history($history, $url); ?></section>
         <?php $selected = (int)($selectedJob ?? 0); foreach ($history as $job): if ((int)$job['id'] !== $selected) continue; $result=mp_endpoint_result($job); $state=mp_endpoint_status($job); ?>
           <section class="ep-section ep-result" id="result-<?= (int)$job['id'] ?>"><div class="ep-section-head"><h2><?= e($result['title']) ?></h2><span class="ep-status ep-status-<?= e($state[1]) ?>"><?= e($state[0]) ?></span></div><p class="ep-muted">Requested <?= mp_endpoint_time($job['created_at']) ?> · Reference #<?= (int)$job['id'] ?></p>
             <?php if ($result['description']): ?><p><?= e($result['description']) ?></p><?php endif; ?>
@@ -101,9 +111,6 @@ function mp_native_workspace(array $ctx): void
             <details class="ep-disclosure"<?= (!$result['columns'] && $state[1] !== 'pending') ? ' open' : '' ?>><summary><?= $result['columns'] ? 'Technical output' : 'Device response' ?></summary><pre class="ep-output"><?= e(trim((string)($job['output'] ?? '')) ?: ($state[1] === 'pending' ? 'Waiting for a result.' : 'The device returned no additional output.')) ?></pre><p class="ep-muted">Exit code: <?= e(mp_native_display($job['exit_code'])) ?></p></details>
           </section>
         <?php endforeach; ?>
-        <section class="ep-section" id="device-alerts"><h2>Monitoring alerts</h2><?php if (!$openAlerts): ?><p class="ep-muted">No open alerts in the available records.</p><?php endif; ?>
-          <?php foreach ($openAlerts as $alert): ?><article class="ep-alert-row"><h3><?= e(ucfirst($alert['severity'])) ?> · <?= e(mp_endpoint_alert_message($alert)) ?></h3><p class="ep-muted">Opened <?= mp_endpoint_time($alert['opened_at']) ?></p><?php if (($alert['metric_key'] ?? '') === 'disk_free_gb' && in_array($alert['instance'] ?? '', ['/boot','/boot/efi'],true)): ?><p>Boot partitions are small by design. Review their percentage used and the monitoring rule before treating low free space as a capacity problem.</p><?php endif; ?></article><?php endforeach; ?>
-        </section>
       <?php else: ?>
         <section class="ep-section" id="agent-update"><h2>Agent updates</h2><?php agent_update_policy_render($agent, ($user['role'] ?? '') === 'admin', $csrf); ?></section>
         <section class="ep-section"><h2>Computer details</h2><dl class="ep-facts"><?php foreach (['Name'=>$name,'Client'=>$agent['client_name'],'Operating system'=>$os,'Milepost agent'=>$agent['agent_version'],'Model'=>$system['model']??null,'Processor'=>$inventory['cpu']['name']??null,'Last signed-in user'=>$agent['last_user']??null] as $label=>$value): ?><div><dt><?= e($label) ?></dt><dd><?= e(is_scalar($value) && $value !== '' ? (string)$value : 'Not reported') ?></dd></div><?php endforeach; ?></dl><p class="ep-muted"><?= $inventoryReceived ?> <?= $healthReceived ?></p></section>
@@ -125,6 +132,7 @@ function mp_native_workspace(array $ctx): void
       <?php mp_native_workspace_dialogs($agent,$user,$decisions,$formStart,$csrf,$healthPreview,$previewKey,$advice,$url); ?>
     </div>
     <script src="assets/js/endpoint.js?v=<?= MP_ASSET_VER ?>" defer></script>
+    <script src="assets/js/computer_alerts.js?v=<?= MP_ASSET_VER ?>-oa2" defer></script>
     <?php
 }
 

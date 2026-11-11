@@ -129,7 +129,7 @@ test('visible telemetry uses real WSS readings, ages them without invented sampl
   assert.equal(element('[data-metric="cpu"]').textContent, '42');
   assert.equal(element('[data-rate="disk_read_bps"]').textContent, '2.0 KiB/s');
   assert.equal(element('[data-rate="net_down_kbps"]').textContent, '1.5 Mbps');
-  assert.equal(element('[data-rate="net_up_kbps"]').textContent, '—', 'a rate with no reading shows the same dash as every other tile');
+  assert.equal(element('[data-rate="net_up_kbps"]').textContent, 'Not reported', 'a rate with no reading says "Not reported", as every other tile does');
   // The bar's colour follows how full it is: calm below 75%, amber from 75%, red from 90%.
   const level = (key) => ['is-high', 'is-full'].filter((name) => element('[data-bar="' + key + '"]').classList.contains(name)).join(' ');
   assert.equal(level('cpu'), '', '42% is calm');

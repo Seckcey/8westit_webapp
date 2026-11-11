@@ -901,7 +901,7 @@ function alerts_attention_count(): int
  *  SQL is INLINE in the seam call (T-7, pre-flight finding #5: assembled-into-a-variable SQL is
  *  invisible to every static guard, and this query joins the scoped `users` table). $where comes
  *  from the closed vocabulary below and $limit is int-clamped — the predicate tokens are static. */
-function alerts_list(string $status = 'active', int $limit = 200, bool $attentionOnly = false): array
+function alerts_list(string $status = 'active', int $limit = 200, bool $attentionOnly = false, ?int $agentId = null): array
 {
     $limit = max(1, min(500, $limit));
     $where = "a.status IN('open','acked')";
@@ -916,6 +916,9 @@ function alerts_list(string $status = 'active', int $limit = 200, bool $attentio
               OR (i.scope='device' AND i.agent_id=a.agent_id)
               OR (i.scope='client' AND i.client_id=ag.client_id)))";
     }
+    // $agentId narrows the list to one computer INSIDE this workspace-scoped query and before the cap, so
+    // a busy workspace cannot crowd that computer's alerts out of its own list. The workspace join below
+    // is unchanged: a computer in another workspace matches nothing.
     $st = tenant_prepare(db(),
            "SELECT a.id, a.agent_id, a.rule_key, a.metric_key, a.instance, a.severity, a.status,
                    a.threshold, a.trigger_value, a.last_val, a.message,
@@ -924,14 +927,27 @@ function alerts_list(string $status = 'active', int $limit = 200, bool $attentio
               FROM alerts a
               JOIN agents ag ON ag.id = a.agent_id AND ag.tenant_id = ?
               LEFT JOIN users u ON u.id = a.acked_by AND u.tenant_id = ?
-             WHERE ($where)
+             WHERE ($where)" . ($agentId !== null ? ' AND a.agent_id = ?' : '') . "
              ORDER BY (a.status='open') DESC,
                       FIELD(a.severity,'critical','warning','info'),
                       a.opened_at DESC
              LIMIT $limit");
-    $st->execute([tenant_require(), tenant_require()]);
+    $st->execute($agentId !== null ? [tenant_require(), tenant_require(), $agentId] : [tenant_require(), tenant_require()]);
     $rows = $st->fetchAll();
     return function_exists('alert_ignore_attach') ? alert_ignore_attach(db(), tenant_require(), $rows) : $rows;
+}
+
+/**
+ * How many alerts one computer has that are open or being reviewed. The computer page compares it with
+ * the rows it could list, and says so when they differ. Same workspace boundary as alerts_list(): the
+ * join on agents carries tenant_id, so a computer in another workspace counts as none.
+ */
+function alerts_active_count_for_agent(int $agentId): int
+{
+    $st = db()->prepare("SELECT COUNT(*) FROM alerts a JOIN agents ag ON ag.id = a.agent_id AND ag.tenant_id = ?
+                          WHERE a.status IN('open','acked') AND a.agent_id = ?");
+    $st->execute([tenant_require(), $agentId]);
+    return (int)$st->fetchColumn();
 }
 
 /** Ack an open alert (records who + when for MTTA). Returns true if it transitioned.

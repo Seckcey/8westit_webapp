@@ -145,6 +145,7 @@ jobs:
           php portal/tests/av_posture_test.php
           php portal/tests/rw_canary_test.php
           php portal/tests/alert_state_machine_test.php
+          php portal/tests/alert_list_agent_filter_test.php
           php portal/tests/alert_workflow_test.php
           php portal/tests/suite_apps_test.php
           php portal/tests/suite_chrome_test.php
