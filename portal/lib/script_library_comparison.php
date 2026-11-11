@@ -7,12 +7,24 @@ declare(strict_types=1);
  * are always matched. For a very large changed middle, mark that whole middle as changed rather
  * than allocating an unbounded LCS matrix. The view still shows every line of both bodies.
  *
- * @return array{current:array,replacement:array,grouped:bool}
+ * @return array{current:array,replacement:array,current_states:array,replacement_states:array,grouped:bool,mode:string,line_endings_only:bool}
  */
 function mp_script_line_comparison(string $current, string $replacement): array
 {
-    $left = $current === '' ? [] : preg_split('/\r\n|\n|\r/', $current);
-    $right = $replacement === '' ? [] : preg_split('/\r\n|\n|\r/', $replacement);
+    $empty = ['current' => [], 'replacement' => [], 'current_states' => [],
+        'replacement_states' => [], 'grouped' => false, 'mode' => 'lines', 'line_endings_only' => false];
+    if (preg_match('//u', $current) !== 1 || preg_match('//u', $replacement) !== 1) {
+        return array_replace($empty, ['mode' => 'invalid_utf8']);
+    }
+    $normalizedLeft = str_replace(["\r\n", "\r"], "\n", $current);
+    $normalizedRight = str_replace(["\r\n", "\r"], "\n", $replacement);
+    $lineEndingsOnly = $current !== $replacement && $normalizedLeft === $normalizedRight;
+    // Count before splitting: hostile newline-heavy bodies must never allocate a per-line structure.
+    if (substr_count($normalizedLeft, "\n") >= 5000 || substr_count($normalizedRight, "\n") >= 5000) {
+        return array_replace($empty, ['mode' => 'plain', 'line_endings_only' => $lineEndingsOnly]);
+    }
+    $left = $current === '' ? [] : explode("\n", $normalizedLeft);
+    $right = $replacement === '' ? [] : explode("\n", $normalizedRight);
     $leftCount = count($left);
     $rightCount = count($right);
     $leftStates = array_fill(0, $leftCount, 'removed');
@@ -50,11 +62,7 @@ function mp_script_line_comparison(string $current, string $replacement): array
             }
         }
     }
-    $project = static function (array $lines, array $states): array {
-        return array_map(static fn (string $text, string $state): array => [
-            'text' => $text, 'state' => $state,
-        ], $lines, $states);
-    };
-    return ['current' => $project($left, $leftStates),
-        'replacement' => $project($right, $rightStates), 'grouped' => $grouped];
+    return ['current' => $left, 'replacement' => $right,
+        'current_states' => $leftStates, 'replacement_states' => $rightStates,
+        'grouped' => $grouped, 'mode' => 'lines', 'line_endings_only' => $lineEndingsOnly];
 }

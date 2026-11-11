@@ -473,10 +473,10 @@ test('confirmed upgrade is a complete old-new GET review followed by one exact d
     /mp_script_line_comparison\(\(string\)\(\$local\['body'\] \?\? ''\), \(string\)\(\$target\['body'\] \?\? ''\)\)/,
     'the comparison must receive both complete server-read bodies');
   for (const side of ['current', 'replacement']) {
-    assert.ok(review.includes(`foreach ($comparison['${side}'] as $line)`),
+    assert.ok(review.includes(`foreach ($comparison['${side}'] as $index => $line)`),
       `every ${side} line must be rendered`);
   }
-  assert.equal((review.match(/e\(\$line\['text'\]\)/g) || []).length, 2,
+  assert.equal((review.match(/htmlspecialchars\(\$line, ENT_QUOTES \| ENT_SUBSTITUTE, 'UTF-8'\)/g) || []).length, 2,
     'both complete bodies must escape each line at the HTML boundary');
   assert.match(review,
     /<form method="post" action="script_library_upgrade\.php" autocomplete="off">[\s\S]*name="csrf"[\s\S]*name="action" value="upgrade"[\s\S]*name="review_token"[\s\S]*name="confirm" value="replace" required[\s\S]*<\/form>/,
