@@ -12,6 +12,9 @@
  *   - "Setup isn't available right now."        The server is not set up to hand out an installer.
  *     Why goes to the server's log for whoever runs it, and never to the person.
  *
+ * The Mac and Linux installer addresses (mac-install.php, linux-install.php) answer a Terminal, so
+ * they give the same two messages as plain text.
+ *
  * Presentation only. Nothing here reads a database, a session, a key, a token or a ticket, and the
  * callers keep their own status codes and their own success paths. Never pass a key, token or
  * ticket as a log detail.
@@ -61,6 +64,7 @@ function mp_setup_link_fail_page(int $status, bool $serverSide, string $logDetai
 {
     if ($serverSide) mp_setup_link_log($logDetail);
     http_response_code($status);
+    header('Content-Type: text/html; charset=utf-8');
     echo mp_setup_link_page(mp_setup_link_message($serverSide));
     exit;
 }
@@ -73,5 +77,6 @@ function mp_setup_link_fail_text(int $status, bool $serverSide, string $logDetai
 {
     if ($serverSide) mp_setup_link_log($logDetail);
     http_response_code($status);
+    header('Content-Type: text/plain; charset=utf-8');
     exit(mp_setup_link_message($serverSide));
 }

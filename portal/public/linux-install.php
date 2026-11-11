@@ -11,12 +11,16 @@ require_once __DIR__ . '/../lib/bootstrap.php';
 require_once __DIR__ . '/../lib/linux_installer.php';
 require_once __DIR__ . '/../lib/customer_portal.php';
 require_once __DIR__ . '/../lib/tenancy.php';
+require_once __DIR__ . '/../lib/setup_link_page.php';
 enforce_https();
 
+/**
+ * The one sentence every setup link gives when it cannot be used. A server that is not set up to
+ * deliver gives the other sentence, further down, and why goes to the server's log, never to the person.
+ */
 function linux_install_fail(int $status = 404): never
 {
-    http_response_code($status);
-    exit('This install link is not valid or has been disabled.');
+    mp_setup_link_fail_text($status, false);
 }
 
 // DEFAULT OFF: disabled, malformed, and unknown requests are indistinguishable.
@@ -33,8 +37,7 @@ if (!id_app_secret_ok(cfg('app_secret', ''))) linux_install_fail();
 $subkey = id_derive_subkey((string)cfg('app_secret', ''));
 $baseUrl = rtrim((string)cfg('base_url', ''), '/');
 if (!id_portal_url_is_cmd_safe($baseUrl)) {
-    http_response_code(500);
-    exit('Portal base URL is not configured with a supported HTTPS origin and path.');
+    mp_setup_link_fail_text(500, true, 'linux-install.php: base_url is not a supported HTTPS origin and path');
 }
 $deliveryCfg = id_delivery_config(cfg('installer_delivery'));
 $nativeManagementCfg = cfg('native_agent_management', []);
@@ -55,8 +58,7 @@ if ($wantPackage || $wantKey) {
     if (!id_row_is_valid($deployment, time())) linux_install_fail();
     if (!mp_cp_enrollment_guard(db(), $deployment, time(), null, 'linux')) linux_install_fail();
     if (!$releaseReady) {
-        http_response_code(503);
-        exit('Linux agent delivery is not configured with reviewed package evidence.');
+        mp_setup_link_fail_text(503, true, 'linux-install.php: linux_agent has no reviewed package evidence');
     }
 
     if ($wantPackage) {
@@ -67,16 +69,15 @@ if ($wantPackage || $wantKey) {
         $baseDir = realpath(APP_ROOT . '/installers/linux');
         $basePrefix = $baseDir === false ? '' : rtrim($baseDir, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR;
         if ($real === false || $basePrefix === '' || strpos($real, $basePrefix) !== 0 || !is_file($real)) {
-            http_response_code(503);
-            exit('Linux agent package is not available yet.');
+            // $architecture is one of two fixed words by now, so it is safe in a log line.
+            mp_setup_link_fail_text(503, true, 'linux-install.php: installers/linux/milepost-agent-' . $architecture . '.deb is missing');
         }
 
         // Hash and stream the same opened inode. A path swap between separate hash/read calls cannot
         // turn reviewed evidence into different served bytes.
         $handle = @fopen($real, 'rb');
         if ($handle === false) {
-            http_response_code(503);
-            exit('Linux agent package is not readable.');
+            mp_setup_link_fail_text(503, true, 'linux-install.php: installers/linux/milepost-agent-' . $architecture . '.deb is not readable');
         }
         $stat = fstat($handle);
         $hash = hash_init('sha256');
@@ -86,8 +87,7 @@ if ($wantPackage || $wantKey) {
         if ($hashed === false || !is_array($stat) || (int)($stat['size'] ?? 0) <= 0
             || !hash_equals((string)$expected, $actual) || rewind($handle) === false) {
             fclose($handle);
-            http_response_code(503);
-            exit('Linux agent package failed integrity verification.');
+            mp_setup_link_fail_text(503, true, 'linux-install.php: installers/linux/milepost-agent-' . $architecture . '.deb does not match its reviewed digest');
         }
 
         foreach (id_no_store_headers() as $header) header($header);
@@ -113,8 +113,7 @@ $deployment = tenant_resolve_by('enrollment_key_id', $rowId);
 if (!id_row_is_valid($deployment, time())) linux_install_fail();
 if (!mp_cp_enrollment_guard(db(), $deployment, time(), null, 'linux')) linux_install_fail();
 if (!$releaseReady) {
-    http_response_code(503);
-    exit('Linux agent delivery is not configured with reviewed package evidence.');
+    mp_setup_link_fail_text(503, true, 'linux-install.php: linux_agent has no reviewed package evidence');
 }
 
 $ticket = id_make_install_ticket(
@@ -136,9 +135,7 @@ try {
         (string)$sourceCommit
     );
 } catch (Throwable $e) {
-    error_log('Linux installer rendering failed.');
-    http_response_code(500);
-    exit('Linux agent delivery could not be rendered safely.');
+    mp_setup_link_fail_text(500, true, 'linux-install.php: the installer script could not be rendered safely');
 }
 
 foreach (id_no_store_headers() as $header) header($header);

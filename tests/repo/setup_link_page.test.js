@@ -11,6 +11,9 @@
  * whether a link exists), that a server that is not set up says so without saying why, that the why
  * goes to the server's log and never holds a key or a token, and that the status codes and the two
  * successful downloads are what they were.
+ *
+ * The Mac and Linux installer addresses (mac-install.php, linux-install.php) are served the same way.
+ * A Terminal fetches those, so they give the same two sentences as plain text.
  */
 const test = require('node:test');
 const assert = require('node:assert');
@@ -23,6 +26,9 @@ const { REPO_ROOT } = require('./_helpers');
 const IN_CI = process.env.GITHUB_ACTIONS === 'true';
 const PORT = 18991;
 const BASE = `http://127.0.0.1:${PORT}`;
+const PORT_INSTALLERS = 18992;
+const STOPPED_TEXT = 'This setup link has stopped working. Ask your IT provider for a new one.';
+const UNAVAILABLE_TEXT = "Setup isn't available right now. Ask your IT provider to try again later.";
 const read = (rel) => fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8').replace(/\r\n/g, '\n');
 
 const STOPPED = '<h1>This setup link has stopped working.</h1><p>Ask your IT provider for a new one.</p>';
@@ -41,6 +47,17 @@ function buildFixture() {
   copy('lib/setup_link_page.php', 'lib/setup_link_page.php');
   copy('lib/asset_version.php', 'lib/asset_version.php');
   copy('resources/immutable_installer_bootstrap.ps1', 'resources/immutable_installer_bootstrap.ps1');
+  copy('public/mac-install.php', 'public/mac-install.php');
+  copy('public/linux-install.php', 'public/linux-install.php');
+  copy('lib/mac_installer.php', 'lib/mac_installer.php');
+  copy('lib/linux_installer.php', 'lib/linux_installer.php');
+  // Made-up packages. The Mac one for the other chip is deliberately absent, and the Linux one for the
+  // other chip is deliberately not the one that was reviewed.
+  fs.mkdirSync(path.join(root, 'installers', 'mac'));
+  fs.mkdirSync(path.join(root, 'installers', 'linux'));
+  fs.writeFileSync(path.join(root, 'installers', 'mac', 'milepost-agent-arm64'), 'MADE-UP-MAC-AGENT-BYTES');
+  fs.writeFileSync(path.join(root, 'installers', 'linux', 'milepost-agent-amd64.deb'), 'MADE-UP-LINUX-PACKAGE-BYTES');
+  fs.writeFileSync(path.join(root, 'installers', 'linux', 'milepost-agent-arm64.deb'), 'NOT-THE-REVIEWED-PACKAGE');
   // A made-up installer template: some bytes, the placeholder the legacy path fills in, some more bytes.
   const placeholder = '8WESTIT-ENROLLKEY-PLACEHOLDER-'.padEnd(64, '0');
   fs.writeFileSync(path.join(root, 'installers', 'agent-template-full.msi'), 'MADE-UP-INSTALLER-BYTES ' + placeholder + ' END');
@@ -56,6 +73,16 @@ function cfg(string $key, $default = null) {
         'installer_delivery' => ['mode' => ($_SERVER['HTTP_X_FIXTURE_MODE'] ?? 'immutable')],
         'base_url' => fixture_break() === 'base_url' ? 'http://plain.example.test' : 'https://portal.example.test',
         'app_secret' => fixture_break() === 'app_secret' ? 'short' : str_repeat('s', 64),
+        'mac_agent' => fixture_break() === 'mac_off' ? ['enabled' => false] : ['enabled' => true,
+            'sha256_arm64' => fixture_break() === 'mac_pins' ? '' : hash_file('sha256', APP_ROOT . '/installers/mac/milepost-agent-arm64'),
+            'sha256_amd64' => fixture_break() === 'mac_pins' ? '' : str_repeat('b', 64),
+            'companion_sha256' => fixture_break() === 'companion_pin' ? str_repeat('c', 64) : null],
+        'linux_agent' => fixture_break() === 'linux_off' ? ['enabled' => 1] : ['enabled' => true,
+            'sha256_amd64' => hash_file('sha256', APP_ROOT . '/installers/linux/milepost-agent-amd64.deb'),
+            'sha256_arm64' => str_repeat('a', 64),
+            'package_version' => fixture_break() === 'linux_release' ? '' : '1.2.3',
+            'source_commit' => str_repeat('d', 40)],
+        'native_agent_management' => ['update_public_key' => fixture_break() === 'update_key' ? 'not-a-public-key' : ''],
     ];
     return $config[$key] ?? $default;
 }
@@ -75,7 +102,8 @@ function mp_cp_enrollment_guard($db, ?array $row, int $now): bool { return empty
   fs.writeFileSync(path.join(root, 'lib', 'tenancy.php'), `<?php
 function fixture_rows(): array {
     $row = static fn(int $id, array $more = []): array => $more + ['id' => $id, 'client_name' => 'Harbor Dental', 'is_active' => 1,
-        'expires_at' => null, 'bundle_rustdesk' => 1, 'enroll_key' => str_repeat(dechex($id), 64)];
+        'expires_at' => null, 'bundle_rustdesk' => 1, 'enroll_key' => str_repeat(dechex($id), 64),
+        'key_value' => str_repeat(dechex($id), 64)];
     return [1 => $row(1), 2 => $row(2, ['is_active' => 0]), 3 => $row(3, ['expires_at' => '2020-01-01 00:00:00']),
         4 => $row(4, ['guard_blocked' => true]), 5 => $row(5, ['bundle_rustdesk' => 0])];
 }
@@ -90,6 +118,11 @@ function tenant_resolve_by(string $kind, $value): ?array {
   fs.writeFileSync(path.join(root, 'public', '__token.php'), `<?php
 require __DIR__ . '/../lib/installer_delivery.php';
 echo id_make_share_token(id_derive_subkey(str_repeat('s', 64)), (int)($_GET['id'] ?? 0));
+`);
+  // Test-only: a short-lived install ticket for a link's row number, made by the real function.
+  fs.writeFileSync(path.join(root, 'public', '__ticket.php'), `<?php
+require __DIR__ . '/../lib/installer_delivery.php';
+echo id_make_install_ticket(id_derive_subkey(str_repeat('s', 64)), (int)($_GET['id'] ?? 0), 300, time());
 `);
   return root;
 }
@@ -130,7 +163,7 @@ test('the page behind a setup link: one page for every link that cannot be used,
   const first = failures['no token at all'];
   assert.ok(first.body.startsWith('<!doctype html>') && first.body.includes(STOPPED), 'the page says the link has stopped working and what to do');
   assert.ok(first.body.includes('alt="Milepost"') && first.body.includes('<meta name="robots" content="noindex, nofollow">'));
-  assert.match(first.type, /^text\/html/);
+  assert.strictEqual(first.type, 'text/html; charset=utf-8', 'the page says it is a page');
   for (const [what, answer] of Object.entries(failures)) {
     assert.strictEqual(answer.status, 404, `${what}: still 404`);
     assert.strictEqual(answer.body, first.body, `${what}: the same page, byte for byte, so a failure never says whether a link exists`);
@@ -148,6 +181,7 @@ test('the page behind a setup link: one page for every link that cannot be used,
     assert.strictEqual(answer.status, status, `${what}: still ${status}`);
     assert.ok(answer.body.includes(UNAVAILABLE), `${what}: says setup is not available right now`);
     assert.strictEqual(answer.body, notSetUp.base_url[1].body, `${what}: the same page whatever the reason`);
+    assert.strictEqual(answer.type, 'text/html; charset=utf-8');
     assert.doesNotMatch(answer.body, /base_url|app_secret|HTTPS|bootstrap|\.ps1|configured|Admin|installers/i, `${what}: the reason is not on the page`);
   }
   assert.notStrictEqual(notSetUp.base_url[1].body, first.body, 'a server that is not set up does not read as a link that stopped working');
@@ -202,6 +236,150 @@ test('the page behind a setup link: one page for every link that cannot be used,
   assert.strictEqual(msi.body, 'MADE-UP-INSTALLER-BYTES ' + key(1) + ' END', 'the installer with this link\'s key in the placeholder, and nothing else changed');
 });
 
+test('the Mac and Linux installer addresses: the same two sentences as plain text, and the installers as they were', async (t) => {
+  if (!phpAvailable()) {
+    if (IN_CI) assert.fail('php is unavailable in CI: the installer address test must not skip');
+    t.skip('php CLI not available locally');
+    return;
+  }
+  const root = buildFixture();
+  const base = `http://127.0.0.1:${PORT_INSTALLERS}`;
+  const server = spawn('php', ['-S', `127.0.0.1:${PORT_INSTALLERS}`, '-t', path.join(root, 'public')], { stdio: 'ignore' });
+  t.after(() => { server.kill(); fs.rmSync(root, { recursive: true, force: true }); });
+  for (let i = 0; i < 60; i++) {
+    try { if ((await fetch(`${base}/__token.php?id=1`)).ok) break; } catch { /* not up yet */ }
+    if (i === 59) assert.fail('the test web server did not start');
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  const made = async (what, id) => (await (await fetch(`${base}/__${what}.php?id=${id}`)).text()).trim();
+  const ask = async (file, query, headers = {}) => {
+    const response = await fetch(`${base}/${file}${query}`, { headers, redirect: 'manual' });
+    return { status: response.status, body: await response.text(), type: response.headers.get('content-type') || '',
+      disposition: response.headers.get('content-disposition') || '', cache: response.headers.get('cache-control') || '' };
+  };
+  const serverLog = () => (fs.existsSync(path.join(root, 'server.log')) ? fs.readFileSync(path.join(root, 'server.log'), 'utf8') : '');
+  const good = await made('token', 1);
+  const ticket = await made('ticket', 1);
+  const withTicket = (value, more = {}) => ({ Authorization: 'Milepost-Install ' + value, ...more });
+  const seen = [good, ticket];   // nothing that lets a computer in may reach a log or a failure
+
+  for (const [file, off, packageQuery] of [['mac-install.php', 'mac_off', '?bin=sparc'], ['linux-install.php', 'linux_off', '?package=sparc']]) {
+    // ── A link that cannot be used: one sentence, 404, whatever the reason ─────────────────────────
+    const failures = {
+      'no token at all': await ask(file, ''),
+      'a token that is not one': await ask(file, '?t=not-a-token'),
+      'a real token with one letter changed': await ask(file, '?t=' + good.slice(0, -1) + (good.endsWith('A') ? 'B' : 'A')),
+      'a link that does not exist': await ask(file, '?t=' + await made('token', 99)),
+      'a link that was switched off': await ask(file, '?t=' + await made('token', 2)),
+      'a link that has expired': await ask(file, '?t=' + await made('token', 3)),
+      'a link the customer guard refuses': await ask(file, '?t=' + await made('token', 4)),
+      'delivery switched off on the server': await ask(file, '?t=' + good, { 'X-Fixture-Break': off }),
+      'a server whose secret is not usable': await ask(file, '?t=' + good, { 'X-Fixture-Break': 'app_secret' }),
+      'the key asked for with no ticket': await ask(file, '?key=1'),
+      'the key asked for with a ticket that is not one': await ask(file, '?key=1', withTicket('not-a-ticket')),
+      'the key asked for with a ticket for a link that was switched off': await ask(file, '?key=1', withTicket(await made('ticket', 2))),
+      'a package for a chip nobody makes': await ask(file, packageQuery, withTicket(ticket)),
+    };
+    for (const [what, answer] of Object.entries(failures)) {
+      assert.strictEqual(answer.status, 404, `${file}, ${what}: still 404`);
+      assert.strictEqual(answer.body, STOPPED_TEXT, `${file}, ${what}: the one sentence, so a failure never says whether a link exists`);
+      assert.strictEqual(answer.type, 'text/plain; charset=utf-8', `${file}, ${what}: plain text for a Terminal`);
+    }
+  }
+  assert.strictEqual(serverLog().split('[milepost setup link]').length - 1, 0, 'a link that cannot be used writes nothing to the server log');
+
+  // ── A server that is not set up to deliver: the other sentence, the reason only in the server's log ──
+  const notSetUp = [
+    ['mac-install.php', 500, await ask('mac-install.php', '?t=' + good, { 'X-Fixture-Break': 'base_url' }), 'mac-install.php: base_url is not a supported HTTPS origin and path'],
+    ['mac-install.php', 503, await ask('mac-install.php', '?t=' + good, { 'X-Fixture-Break': 'mac_pins' }), 'mac-install.php: mac_agent has no reviewed binary digests'],
+    ['mac-install.php', 503, await ask('mac-install.php', '?key=1', withTicket(ticket, { 'X-Fixture-Break': 'mac_pins' })), 'mac-install.php: mac_agent has no reviewed binary digests'],
+    ['mac-install.php', 503, await ask('mac-install.php', '?bin=amd64', withTicket(ticket)), 'mac-install.php: installers/mac/milepost-agent-amd64 is missing (place it in installers/mac)'],
+    ['mac-install.php', 503, await ask('mac-install.php', '?companion=1', withTicket(ticket, { 'X-Fixture-Break': 'companion_pin' })), 'mac-install.php: installers/mac/westy-companion.zip is missing (place it in installers/mac)'],
+    ['mac-install.php', 500, await ask('mac-install.php', '?t=' + good, { 'X-Fixture-Break': 'update_key' }), 'mac-install.php: the installer script could not be rendered safely'],
+    ['linux-install.php', 500, await ask('linux-install.php', '?t=' + good, { 'X-Fixture-Break': 'base_url' }), 'linux-install.php: base_url is not a supported HTTPS origin and path'],
+    ['linux-install.php', 503, await ask('linux-install.php', '?t=' + good, { 'X-Fixture-Break': 'linux_release' }), 'linux-install.php: linux_agent has no reviewed package evidence'],
+    ['linux-install.php', 503, await ask('linux-install.php', '?key=1', withTicket(ticket, { 'X-Fixture-Break': 'linux_release' })), 'linux-install.php: linux_agent has no reviewed package evidence'],
+    ['linux-install.php', 503, await ask('linux-install.php', '?package=arm64', withTicket(ticket)), 'linux-install.php: installers/linux/milepost-agent-arm64.deb does not match its reviewed digest'],
+    ['linux-install.php', 500, await ask('linux-install.php', '?t=' + good, { 'X-Fixture-Break': 'update_key' }), 'linux-install.php: the installer script could not be rendered safely'],
+  ];
+  const logged = serverLog();
+  for (const [file, status, answer, reason] of notSetUp) {
+    assert.strictEqual(answer.status, status, `${reason}: still ${status}`);
+    assert.strictEqual(answer.body, UNAVAILABLE_TEXT, `${reason}: says setup is not available right now, and not why`);
+    assert.strictEqual(answer.type, 'text/plain; charset=utf-8');
+    assert.ok(logged.includes('[milepost setup link] ' + reason), `${file}: the reason is in the server's log: ${reason}`);
+  }
+  assert.strictEqual(logged.split('[milepost setup link]').length - 1, notSetUp.length, 'one log line for each, and no other');
+  for (const secret of [...seen, '1'.repeat(64), 's'.repeat(64)]) {
+    assert.ok(!logged.includes(secret), 'the log never holds a token, a ticket, a key or the secret');
+  }
+
+  // ── What a working link gives is what it gave ──────────────────────────────────────────────────
+  const macScript = await ask('mac-install.php', '?t=' + good);
+  const linuxScript = await ask('linux-install.php', '?t=' + good);
+  for (const [name, script, address] of [['Mac', macScript, 'mac-install.php'], ['Linux', linuxScript, 'linux-install.php']]) {
+    assert.strictEqual(script.status, 200, `${name}: a working link still gives the installer script`);
+    assert.strictEqual(script.type, 'text/plain; charset=utf-8');
+    assert.match(script.cache, /no-store/);
+    assert.ok(script.body.startsWith('#!') && script.body.includes("BASE='https://portal.example.test'") && script.body.includes('${BASE}/' + address + '?'), `${name}: a script, for this portal`);
+    assert.ok(!script.body.includes('1'.repeat(64)) && !script.body.includes(STOPPED_TEXT) && !script.body.includes(UNAVAILABLE_TEXT), `${name}: with no enrollment key in it`);
+  }
+  for (const file of ['mac-install.php', 'linux-install.php']) {
+    const key = await ask(file, '?key=1', withTicket(ticket));
+    assert.strictEqual(key.status, 200);
+    assert.strictEqual(key.body, '1'.repeat(64), `${file}: the key, to a valid ticket only`);
+  }
+  const macAgent = await ask('mac-install.php', '?bin=arm64', withTicket(ticket));
+  assert.deepStrictEqual([macAgent.status, macAgent.type, macAgent.body], [200, 'application/octet-stream', 'MADE-UP-MAC-AGENT-BYTES']);
+  const linuxPackage = await ask('linux-install.php', '?package=amd64', withTicket(ticket));
+  assert.deepStrictEqual([linuxPackage.status, linuxPackage.type, linuxPackage.body], [200, 'application/vnd.debian.binary-package', 'MADE-UP-LINUX-PACKAGE-BYTES']);
+  assert.strictEqual(linuxPackage.disposition, 'attachment; filename="milepost-agent-1.2.3-amd64.deb"');
+  const audit = fs.readFileSync(path.join(root, 'audit.log'), 'utf8');
+  assert.match(audit, /mac_agent_download \| client=Harbor Dental/);
+  assert.match(audit, /linux_agent_download \| client=Harbor Dental/);
+});
+
+test('the installer addresses write no sentence of their own, and decide nothing new', () => {
+  const expected = {
+    'portal/public/mac-install.php': ['404 false', '500 true', '503 true', '503 true', '503 true', '503 true', '503 true', '503 true', '503 true', '503 true', '500 true'],
+    'portal/public/linux-install.php': ['404 false', '500 true', '503 true', '503 true', '503 true', '503 true', '503 true', '500 true'],
+  };
+  for (const [file, statuses] of Object.entries(expected)) {
+    const page = read(file);
+    assert.ok(page.includes("require_once __DIR__ . '/../lib/setup_link_page.php';"), file);
+    assert.doesNotMatch(page, /exit\('|exit\("|http_response_code\(/, `${file}: every failure goes through the two sentences`);
+    assert.doesNotMatch(page, /mp_setup_link_fail_page\(/, `${file}: plain text, because a Terminal fetches it`);
+    // the status codes are the ones each failure had, in the order they are written
+    const calls = [...page.matchAll(/mp_setup_link_fail_text\((\$code|\$status|\d{3}), (true|false)/g)]
+      .map((m) => `${/^\d/.test(m[1]) ? m[1] : '404'} ${m[2]}`);
+    assert.deepStrictEqual(calls, statuses, file);
+    // a link's own failure writes no reason anywhere; only the server's own faults are logged, and
+    // a log line holds nothing but fixed words and one of two fixed chip names
+    assert.doesNotMatch(page, /mp_setup_link_fail_text\((\$code|\$status|\d{3}), false, /);
+    for (const logged of page.match(/mp_setup_link_fail_text\(\d{3}, true, [^;]*;/g) || []) {
+      assert.doesNotMatch(logged, /\$key|\$ticket|\$subkey|\$_GET|\$_SERVER|\$dep\b|\$deployment\b|\$rowId|\$e\b|getMessage/, `no key, ticket, token or link in a log line: ${logged}`);
+      const variables = logged.match(/\$[A-Za-z_]+/g) || [];
+      assert.ok(variables.every((name) => name === '$arch' || name === '$architecture'), `only the chip name: ${logged}`);
+    }
+  }
+  const mac = read('portal/public/mac-install.php');
+  const linux = read('portal/public/linux-install.php');
+  // the chip name reaches a log line only after it is checked against the two it may be
+  assert.ok(mac.indexOf("if ($arch !== 'arm64' && $arch !== 'amd64') { mac_fail(404); }") > 0
+    && mac.indexOf("if ($arch !== 'arm64' && $arch !== 'amd64') { mac_fail(404); }") < mac.indexOf("'mac-install.php: installers/mac/milepost-agent-' . $arch"));
+  assert.ok(linux.indexOf("if (!in_array($architecture, ['amd64', 'arm64'], true)) linux_install_fail();") > 0
+    && linux.indexOf("if (!in_array($architecture, ['amd64', 'arm64'], true)) linux_install_fail();") < linux.indexOf("'linux-install.php: installers/linux/milepost-agent-' . $architecture"));
+  // the existence-hiding failure is still the one function each address had, and still 404 unless told
+  assert.match(mac, /function mac_fail\(int \$code = 404\): void\n\{\n    mp_setup_link_fail_text\(\$code, false\);\n\}/);
+  assert.match(linux, /function linux_install_fail\(int \$status = 404\): never\n\{\n    mp_setup_link_fail_text\(\$status, false\);\n\}/);
+  assert.doesNotMatch(mac + linux, /mac_fail\((?!404\)|int )|linux_install_fail\((?!\)|int )/, 'no caller passes another status');
+  // the ticket is still read from the header only, and the audit line still names the client only
+  for (const page of [mac, linux]) {
+    assert.match(page, /id_extract_install_ticket\(\$_SERVER\)/);
+    assert.doesNotMatch(page, /audit\([^\n]*(?:\$ticket|\$key|key_value)/);
+  }
+});
+
 test('the page is presentation only, and download.php decides nothing new', () => {
   const lib = read('portal/lib/setup_link_page.php');
   const page = read('portal/public/download.php');
@@ -210,7 +388,11 @@ test('the page is presentation only, and download.php decides nothing new', () =
   assert.ok(lib.includes('const MP_SETUP_LINK_UNAVAILABLE = "Setup isn\'t available right now. Ask your IT provider to try again later.";'));
   // the library reads nothing about the request, the database or a session
   const code = lib.replace(/\/\*[\s\S]*?\*\//g, '');
-  assert.doesNotMatch(code, /\$_(GET|POST|REQUEST|SERVER|COOKIE|SESSION)\b|\bdb\(\)|\bcfg\(|session_start|setcookie|header\(/);
+  assert.doesNotMatch(code, /\$_(GET|POST|REQUEST|SERVER|COOKIE|SESSION)\b|\bdb\(\)|\bcfg\(|session_start|setcookie/);
+  // the only headers it sets say what the answer is: a page, or plain text
+  assert.deepStrictEqual(code.match(/\bheader\('[^']*'\);/g), ["header('Content-Type: text/html; charset=utf-8');", "header('Content-Type: text/plain; charset=utf-8');"]);
+  assert.match(code, /function mp_setup_link_fail_page\([^)]*\): never\n\{\n    if \(\$serverSide\) mp_setup_link_log\(\$logDetail\);\n    http_response_code\(\$status\);\n    header\('Content-Type: text\/html; charset=utf-8'\);/);
+  assert.match(code, /function mp_setup_link_fail_text\([^)]*\): never\n\{\n    if \(\$serverSide\) mp_setup_link_log\(\$logDetail\);\n    http_response_code\(\$status\);\n    header\('Content-Type: text\/plain; charset=utf-8'\);/);
   assert.match(code, /htmlspecialchars\(\$s, ENT_QUOTES, 'UTF-8'\)/);
   // download.php no longer writes a sentence of its own, and its status codes are the ones it had
   assert.doesNotMatch(page, /exit\('|exit\("/, 'every failure goes through the one page');

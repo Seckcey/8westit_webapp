@@ -13,13 +13,17 @@ require_once __DIR__ . '/../lib/bootstrap.php';
 require_once __DIR__ . '/../lib/mac_installer.php';
 require_once __DIR__ . '/../lib/customer_portal.php';
 require_once __DIR__ . '/../lib/tenancy.php';
+require_once __DIR__ . '/../lib/setup_link_page.php';
 enforce_https();
 
-/** Generic existence-hiding failure for disabled, unknown, or expired delivery. */
+/**
+ * Generic existence-hiding failure for disabled, unknown, or expired delivery: the one sentence every
+ * setup link gives when it cannot be used. A server that is not set up to deliver gives the other
+ * sentence, further down, and why goes to the server's log, never to the person.
+ */
 function mac_fail(int $code = 404): void
 {
-    http_response_code($code);
-    exit('This install link is not valid or has been disabled.');
+    mp_setup_link_fail_text($code, false);
 }
 
 // DEFAULT OFF. While disabled, every mode behaves as if this endpoint does not exist.
@@ -43,8 +47,7 @@ $baseUrl = rtrim((string)cfg('base_url', ''), '/');
 // The URL is embedded in root-run shell and JSON. This grammar rejects quotes, shell metacharacters,
 // credentials, controls, query strings, and fragments.
 if (!id_portal_url_is_cmd_safe($baseUrl)) {
-    http_response_code(500);
-    exit('Portal base URL is not configured with a supported HTTPS origin and path.');
+    mp_setup_link_fail_text(500, true, 'mac-install.php: base_url is not a supported HTTPS origin and path');
 }
 
 $deliveryCfg = id_delivery_config(cfg('installer_delivery'));
@@ -64,8 +67,7 @@ if ($wantBin || $wantKey || $wantCompanion) {
     if (!id_row_is_valid($dep, time())) { mac_fail(404); }
     if (!mp_cp_enrollment_guard(db(), $dep, time(), null, 'mac')) { mac_fail(404); }
     if (!$pinsReady) {
-        http_response_code(503);
-        exit('Mac agent delivery is not configured with reviewed binary digests.');
+        mp_setup_link_fail_text(503, true, 'mac-install.php: mac_agent has no reviewed binary digests');
     }
 
     if ($wantCompanion) {
@@ -76,13 +78,11 @@ if ($wantBin || $wantKey || $wantCompanion) {
         $baseDir = realpath(APP_ROOT . '/installers/mac');
         $basePrefix = $baseDir === false ? '' : rtrim($baseDir, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR;
         if ($real === false || $basePrefix === '' || strpos($real, $basePrefix) !== 0 || !is_file($real)) {
-            http_response_code(503);
-            exit('Westy Companion is not available yet. (Admin: place westy-companion.zip in installers/mac.)');
+            mp_setup_link_fail_text(503, true, 'mac-install.php: installers/mac/westy-companion.zip is missing (place it in installers/mac)');
         }
         $handle = @fopen($real, 'rb');
         if ($handle === false) {
-            http_response_code(503);
-            exit('Westy Companion is not readable.');
+            mp_setup_link_fail_text(503, true, 'mac-install.php: installers/mac/westy-companion.zip is not readable');
         }
         $stat = fstat($handle);
         $hash = hash_init('sha256');
@@ -91,8 +91,7 @@ if ($wantBin || $wantKey || $wantCompanion) {
         if ($hashed === false || !is_array($stat) || (int)($stat['size'] ?? 0) <= 0
             || !hash_equals((string)$pinCompanion, $actual) || rewind($handle) === false) {
             fclose($handle);
-            http_response_code(503);
-            exit('Westy Companion failed integrity verification.');
+            mp_setup_link_fail_text(503, true, 'mac-install.php: installers/mac/westy-companion.zip does not match its reviewed digest');
         }
         foreach (id_no_store_headers() as $h) { header($h); }
         header('Content-Type: application/zip');
@@ -114,15 +113,14 @@ if ($wantBin || $wantKey || $wantCompanion) {
         $baseDir = realpath(APP_ROOT . '/installers/mac');
         $basePrefix = $baseDir === false ? '' : rtrim($baseDir, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR;
         if ($real === false || $basePrefix === '' || strpos($real, $basePrefix) !== 0 || !is_file($real)) {
-            http_response_code(503);
-            exit('Agent binary is not available yet. (Admin: place milepost-agent-' . $arch . ' in installers/mac.)');
+            // $arch is one of two fixed words by now, so it is safe in a log line.
+            mp_setup_link_fail_text(503, true, 'mac-install.php: installers/mac/milepost-agent-' . $arch . ' is missing (place it in installers/mac)');
         }
 
         $expected = $arch === 'arm64' ? $pinArm64 : $pinAMD64;
         $handle = @fopen($real, 'rb');
         if ($handle === false) {
-            http_response_code(503);
-            exit('Agent binary is not readable.');
+            mp_setup_link_fail_text(503, true, 'mac-install.php: installers/mac/milepost-agent-' . $arch . ' is not readable');
         }
         $stat = fstat($handle);
         $hash = hash_init('sha256');
@@ -131,8 +129,7 @@ if ($wantBin || $wantKey || $wantCompanion) {
         if ($hashed === false || !is_array($stat) || (int)($stat['size'] ?? 0) <= 0
             || !hash_equals((string)$expected, $actual) || rewind($handle) === false) {
             fclose($handle);
-            http_response_code(503);
-            exit('Agent binary failed integrity verification.');
+            mp_setup_link_fail_text(503, true, 'mac-install.php: installers/mac/milepost-agent-' . $arch . ' does not match its reviewed digest');
         }
 
         foreach (id_no_store_headers() as $h) { header($h); }
@@ -160,8 +157,7 @@ $dep = tenant_resolve_by('enrollment_key_id', $rowId);
 if (!id_row_is_valid($dep, time())) { mac_fail(404); }
 if (!mp_cp_enrollment_guard(db(), $dep, time(), null, 'mac')) { mac_fail(404); }
 if (!$pinsReady) {
-    http_response_code(503);
-    exit('Mac agent delivery is not configured with reviewed binary digests.');
+    mp_setup_link_fail_text(503, true, 'mac-install.php: mac_agent has no reviewed binary digests');
 }
 
 $ticket = id_make_install_ticket(
@@ -184,9 +180,7 @@ try {
         (string)($pinCompanion ?? '')
     );
 } catch (Throwable $e) {
-    error_log('Mac installer rendering failed.');
-    http_response_code(500);
-    exit('Mac agent delivery could not be rendered safely.');
+    mp_setup_link_fail_text(500, true, 'mac-install.php: the installer script could not be rendered safely');
 }
 
 foreach (id_no_store_headers() as $h) { header($h); }
