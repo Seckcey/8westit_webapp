@@ -149,7 +149,7 @@ CREATE UNIQUE INDEX uq_users_tenant_username ON users (tenant_id, username COLLA
 CREATE TABLE audit_log (id INTEGER PRIMARY KEY AUTOINCREMENT, tenant_id INTEGER, user_id INTEGER, agent_id INTEGER, action TEXT, detail TEXT, ip TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP);
 CREATE TABLE clients (id INTEGER PRIMARY KEY, tenant_id INTEGER, name TEXT);
 CREATE TABLE agents (id INTEGER PRIMARY KEY, tenant_id INTEGER, client_id INTEGER, hostname TEXT, display_name TEXT, last_user TEXT, last_seen_at TEXT, heartbeat_secs INTEGER, is_archived INTEGER DEFAULT 0);
-INSERT INTO tenants VALUES (1, '8west', 'Example House', 'active'), (2, 'example-msp', 'Example MSP', 'active');
+INSERT INTO tenants VALUES (1, '8west', 'Example House', 'active'), (2, 'example-msp', 'Example MSP', 'active'), (3, 'other-msp', 'Other MSP', 'active');
 INSERT INTO users (id, tenant_id, username, password_hash, full_name, role, email, suite_subject) VALUES
     (1, 2, 'boss', 'x', 'Avery Example', 'admin', 'avery@example-msp.example.test', 't2u1'),
     (20, 1, 'house-admin', 'x', 'Sam Example', 'admin', 'sam@example.test', NULL),
@@ -212,6 +212,9 @@ switch ($in['step']) {
         break;
     case 'restore':    // what "Put back on the team" does
         $out['result'] = mp_user_restore(db(), (int)$in['tenant'], (int)$in['id']);
+        break;
+    case 'set_email':  // the Team page's email box for one person
+        $out['result'] = mp_user_set_email(db(), (int)$in['tenant'], (int)$in['id'], $in['email']);
         break;
     case 'password':   // a person types their address and password on the sign-in page
         $out['signed_in'] = login_attempt((string)$in['email'], (string)$in['password']) !== null;
@@ -299,6 +302,15 @@ t('3g: removing them again changes nothing', $r['result'] === ['ok' => true, 'ch
 $r = $step(['step' => 'remove', 'tenant' => 1, 'id' => 1]);
 t('3h: a person cannot be removed through another workspace', $r['result']['changed'] === false && (int)$userBy($r['users'], 'username', 'boss')['is_active'] === 1);
 
+// ── 3i. Removal is suite-wide: invited to another workspace, the same person is refused there too ───
+$elsewhere = $claims('t2u7', 'tess.new-name@example-msp.example.test');
+$elsewhere['8west:tenant'] = 'other-msp';
+$r = $step(['step' => 'signin', 'claims' => $elsewhere]);
+t('3i: the removed person, invited to another workspace in 8 West ID, is refused there as well, with no error and no account',
+    $r['admitted'] === false && $r['uid'] === null && $denied($r, 'tenant_mismatch') && count($r['users']) === $peopleBefore
+    && count(array_filter($r['users'], static fn(array $u): bool => (int)$u['tenant_id'] === 3)) === 0);
+t('3j: their kept row is exactly as it was', (int)$userBy($r['users'], 'suite_subject', 't2u7')['tenant_id'] === 2 && !empty($userBy($r['users'], 'suite_subject', 't2u7')['removed_at']));
+
 // ── 4. A person Milepost knew only by address (never signed in through 8 West ID), then removed ─────
 $db->exec("INSERT INTO users (id, tenant_id, username, password_hash, full_name, role, email, suite_subject, is_active, removed_at)
            VALUES (40, 2, 'pat', 'x', 'Pat Example', 'tech', 'Pat@Example-MSP.example.test', NULL, 0, '2026-11-10 09:00:00')");
@@ -318,6 +330,7 @@ $r = $step(['step' => 'restore', 'tenant' => 2, 'id' => $tessId]);
 $row = $userBy($r['users'], 'suite_subject', 't2u7');
 t('5b: Put back on the team clears the stamp and leaves the account switched off', $r['result'] === ['ok' => true, 'changed' => true]
     && (int)$row['is_active'] === 0 && empty($row['removed_at']));
+t('5b2: they come back with the same 8 West ID identity they were removed with', $row['suite_subject'] === 't2u7' && (int)$row['id'] === $tessId);
 $r = $step(['step' => 'signin', 'claims' => $claims('t2u7', 'tess.new-name@example-msp.example.test')]);
 t('5c: so being put back does not by itself let them sign in', $r['admitted'] === false && $denied($r, 'user_inactive'));
 $db->exec('UPDATE users SET is_active = 1 WHERE id = ' . $tessId . ' AND tenant_id = 2');   // what Enable on the Team page does
@@ -382,6 +395,11 @@ try {
 t('10b: a second account with their address in other letters\' case is refused by the database itself', $second === false);
 $r = $step(['step' => 'add', 'tenant' => 1, 'post' => ['username' => 'robin', 'email' => 'robin@example.test', 'full_name' => 'Robin Example', 'role' => 'tech', 'password' => $newPassword]]);
 t('10c: somebody else can still be added', $r['result']['ok'] === true && count($r['users']) === $people + 1);
+foreach (['casey@example.test', 'CASEY@Example.Test'] as $address) {
+    $r = $step(['step' => 'set_email', 'tenant' => 1, 'id' => 21, 'email' => $address]);
+    t("10d: giving another person the removed person's address ($address) on the Team page is refused with a plain message, not an error",
+        $r['result'] === ['ok' => false, 'error' => 'That email is already used by another account.'] && $userBy($r['users'], 'username', 'house-tech')['email'] === 'jordan@example.test');
+}
 
 // ── 8. Enrollment keys is for administrators only ──────────────────────────────────────────────────
 $keysAsTech = $step(['step' => 'page', 'uid' => 21, 'page' => 'enroll-keys.php']);

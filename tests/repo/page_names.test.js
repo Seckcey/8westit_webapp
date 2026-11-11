@@ -207,3 +207,25 @@ test('a removed teammate is kept, switched off and stamped, and sign-in refuses 
   assert.ok(migration.includes('ALTER TABLE users ADD COLUMN removed_at DATETIME NULL DEFAULT NULL;'));
   assert.doesNotMatch(migration.replace(/\/\*[\s\S]*?\*\//g, ''), /IF NOT EXISTS|DROP |DELETE |UPDATE /i);
 });
+
+test('setup links are an administrator\'s to list, reopen and switch on or off, decided on the server', () => {
+  const page = read('portal/public/deploy.php');
+  // reopening by number: refused for a technician before the link is looked up, except the one they just made here
+  assert.ok(page.includes('if (!$canAddClient && $newKeyId > 0 && $newKeyId !== $ownLinkId) {'));
+  assert.ok(page.indexOf('if (!$canAddClient && $newKeyId > 0 && $newKeyId !== $ownLinkId) {') < page.indexOf('mp_computer_setup_find(db()'));
+  assert.ok(page.includes('const MP_SETUP_OWN_LINK_SECS = 14400;'));
+  assert.ok(page.includes("&& (int)($ownLink['uid'] ?? 0) === (int)($user['id'] ?? 0)") && page.includes("&& (int)($ownLink['tenant'] ?? 0) === tenant_require()"));
+  assert.ok(page.includes("$_SESSION['mp_deploy_own'] = ['id' => $newId, 'at' => time(), 'uid' => (int)$user['id'], 'tenant' => tenant_require()];"));
+  // on/off: refused for a technician before either direction is tried
+  assert.ok(page.indexOf("} elseif ($action === 'toggle' && !$canAddClient) {") > 0);
+  assert.ok(page.indexOf("} elseif ($action === 'toggle' && !$canAddClient) {") < page.indexOf('mp_enrollment_key_activate_atomic(db()'));
+  assert.ok(page.indexOf("} elseif ($action === 'toggle' && !$canAddClient) {") < page.indexOf('SET k.is_active = 0'));
+  // the list: not read, and not drawn, for a technician
+  assert.match(page, /\$keys = \[\];\r?\nif \(\$canAddClient\) \$keys = tenant_query\(db\(\), 'SELECT k\.id, k\.client_id/);
+  const list = page.indexOf('<details class="card setup-existing"');
+  assert.ok(page.lastIndexOf('<?php if ($canAddClient):', list) > page.lastIndexOf('<?php endif; ?>', list), 'the list sits inside the administrators-only block');
+  // making a link is unchanged: a technician can still add a computer
+  assert.ok(page.includes("if ($action === 'create') {") && !/\$action === 'create' && \$canAddClient/.test(page));
+  // Home does not offer a technician a link that would be refused
+  assert.ok(read('portal/public/index.php').includes("if (!$canAddClient && $setup !== null) $setup['href'] = 'deploy.php?client_id=' . (int)$setup['id'];"));
+});
