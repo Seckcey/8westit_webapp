@@ -215,6 +215,50 @@ updates_check(str_contains($r['html'], '<span class="mp-stat-val">3 <small>compu
 
 // Waiting but nothing critical: amber, not red.
 $r = $run('admin', [], [$client(5, 'Tanner Engineering', 15, 15, 13, 4, 0, 0, 1, [$site('(no site)', 15, 15, 13, 4, 0, 0)])]);
+// The plan form: three steps, the old fields inside them, two presets over the stage boxes.
+$ph = $run('admin')['html'];
+$form = substr($ph, (int)strpos($ph, '<form id="ro-editor"'), (int)strpos($ph, '</form>', (int)strpos($ph, '<form id="ro-editor"')) - (int)strpos($ph, '<form id="ro-editor"'));
+updates_check(preg_match_all('/<h5 class="upd-step-title" id="ro-step-(\d)"><span class="upd-step-n" aria-hidden="true">\d<\/span> ([^<]+)<\/h5>/', $form, $steps) === 3
+    && $steps[2] === ['Which computers', 'When', 'How carefully'], 'The plan form asks three things, in order');
+$step = static fn(int $n): string => substr($form, (int)strpos($form, 'id="ro-step-' . $n . '"'), ($n < 3 ? (int)strpos($form, 'id="ro-step-' . ($n + 1) . '"') : strlen($form)) - (int)strpos($form, 'id="ro-step-' . $n . '"'));
+foreach ([1 => ['id="ro-name"', 'id="ro-scope-type"', 'id="ro-scope-id"'], 2 => ['id="ro-recurrence"', 'id="ro-at"', 'id="ro-at-local"', 'id="ro-dow"', 'id="ro-dom"', 'id="ro-window"', 'id="ro-window-warn"'],
+    3 => ['class="ro-preset" value="staged" checked', 'class="ro-preset" value="full"', 'class="ro-preset" value="all"', 'class="ro-ring" value="canary" checked', 'class="ro-ring" value="early"', 'class="ro-ring" value="broad" checked', 'id="ro-advance"', 'id="ro-maxfail"']] as $n => $fields) {
+    foreach ($fields as $field) updates_check(substr_count($form, $field) === 1 && str_contains($step($n), $field), "Step $n holds $field, once");
+}
+updates_check(str_contains($form, '<select id="ro-advance"><option value="60">1 hour</option><option value="240">4 hours</option><option value="1440" selected>1 day</option><option value="4320">3 days</option></select>')
+    && str_contains($form, 'id="ro-maxfail" class="upd-narrow" value="20"'), 'The wait between stages is a choice in words that posts minutes; the defaults are 1 day and 20%');
+updates_check(str_contains($form, '<details class="upd-safety">') && !str_contains($form, '<details class="upd-safety" open') && strpos($form, '<details class="upd-safety">') < strpos($form, 'class="ro-ring" value="canary"')
+    && str_contains($form, 'Unless you change it: wait 1 day between stages, and stop if more than 20% of computers fail.'), 'Safety settings are closed until asked for, and the defaults are said in a sentence');
+updates_check(str_contains($form, '<option value="">Any allowed install time</option>') && str_contains($form, '<a class="upd-form-link" href="alerts.php">Set allowed install times</a>'), 'Install times: the default choice in words, and the way to set them beside it');
+updates_check(substr_count($form, 'type="submit"') === 1 && str_contains($form, '>Create plan</button>') && !str_contains($form, 'Create and start'), 'One submit: a new plan is still saved, not started');
+$script = substr($ph, (int)strrpos($ph, '<script>'));
+updates_check(str_contains($script, "const PRESETS = { staged: 'canary,broad', full: 'canary,early,broad', all: 'broad' };") && str_contains($script, "document.querySelectorAll('.ro-ring')).filter(c => c.checked).map(c => c.value)"), 'The presets tick the stage boxes; the boxes are what is posted');
+updates_check(str_contains($script, "el('progress', 'upd-meter')") && str_contains($script, "btn('More', 'btn-sm btn-ghost upd-more'") && str_contains($script, 'list.hidden = true;') && str_contains($script, "more.push(btn('Stop',")
+    && str_contains($script, "more.push(btn('Roll back stage',") && str_contains($script, "more.push(btn('Delete', 'btn-sm btn-danger', () => { if (confirm('Delete this plan?'))")
+    && str_contains($script, "act.appendChild(btn('Start', 'btn-sm btn-primary'") && str_contains($script, "act.appendChild(btn('Pause', 'btn-sm btn-ghost'"), 'A plan row: a meter, Start or Pause in view, Stop, Roll back stage and Delete under More, each still asking first');
+// What a choice says must be what its stages do. A stage reaches only the computers whose own stage is exactly
+// that one, and a computer's stage is Everyone ("broad") unless a rule sets another; both are read from the library.
+$patchLib = str_replace("\r\n", "\n", (string)file_get_contents(__DIR__ . '/../lib/patch.php'));
+updates_check(str_contains($patchLib, "if (patch_settings_for_agent(\$aid)['ring'] === \$ring) \$out[] = \$aid;") && preg_match("/'ring'\s+=> 'broad',/", $patchLib) === 1,
+    'A plan stage reaches only computers set to exactly that stage, and Everyone is the stage a computer has by default');
+$said = [
+    'staged' => ['Test computers, then Everyone', 'Computers set to Early group are not updated by this plan.'],
+    'full'   => ['Test computers, then Early group, then Everyone', 'so the plan reaches every computer except those set to Skip.'],
+    'all'    => ['The Everyone stage only', 'Computers set to Test computers or Early group are not updated by this plan.'],
+];
+foreach ($said as $value => [$name, $leftOut]) {
+    updates_check(preg_match('/class="ro-preset" value="' . $value . '"[^>]*> <span>' . preg_quote($name, '/') . '<small>([^<]*)<\/small>/', $form, $m) === 1 && str_contains($m[1], $leftOut),
+        "The choice \"$name\" names its stages and says which computers it leaves out");
+}
+updates_check(str_contains($ph, 'the computers set to Test computers first, then the other stages you include.') && !str_contains($ph, 'a few test computers first, then everyone'), 'The card says a plan runs the stages you include, not everyone');
+updates_check(!str_contains($form, 'Everyone at once') && !str_contains($form, 'Every computer in the plan is offered') && !str_contains($form, 'Everyone else follows') && !str_contains($form, 'all remaining computers')
+    && str_contains($form, "A plan updates only the computers whose stage is one of the stages ticked here. A computer's stage is Everyone unless an update rule sets another."),
+    'No choice or note promises computers that its stages do not reach');
+updates_check(str_contains($form, 'class="ro-ring" value="canary" checked') && !str_contains($form, 'class="ro-ring" value="early" checked') && str_contains($form, 'class="ro-ring" value="broad" checked'),
+    'The stages ticked when the form opens are the ones it has always opened with');
+$techHtml = $run('tech')['html'];
+updates_check(!str_contains($techHtml, '<form id="ro-editor"') && !str_contains($techHtml, 'class="ro-preset"'), 'A technician gets no plan form');
+
 updates_check(str_contains($r['html'], 'class="upd-callout is-caution" data-upd-callout="waiting"') && str_contains($r['html'], '<strong>2 computers have updates waiting to install.</strong>')
     && !str_contains($r['html'], 'is-urgent'), 'Waiting updates use the caution callout');
 

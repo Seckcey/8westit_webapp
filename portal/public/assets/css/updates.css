@@ -200,3 +200,22 @@
   .grid.upd-stack tbody td:first-child{font-weight:600;color:var(--ink)}
   .upd-stack .upd-row-actions{justify-content:flex-start;margin-top:4px}
 }
+/* The plan form, by the three questions a plan answers; the fields and their ids are the old ones. */
+.upd-form-title{margin:0 0 4px;font:700 16px/1.3 var(--font-display)}
+.upd-step{padding:14px 0 4px;border-top:1px solid var(--line);min-width:0}
+.upd-form-title+.upd-step{border-top:0;padding-top:8px}
+.upd-step-title{display:flex;align-items:center;gap:8px;margin:0 0 10px;font:650 14px/1.3 var(--font-ui);color:var(--ink)}
+.upd-step-n{display:inline-grid;place-items:center;flex:none;width:22px;height:22px;border-radius:50%;background:var(--surface-3);font-size:12px;font-weight:700;font-variant-numeric:tabular-nums}
+.upd-preset{display:flex;align-items:flex-start;gap:8px;margin:0 0 8px;font-weight:600}
+.upd-preset input{margin-top:3px;flex:none}
+.upd-preset small{display:block;margin-top:2px;font-weight:400;font-size:13px;color:var(--slate)}
+.upd-safety-line{margin:2px 0 8px}
+.upd-safety>summary{cursor:pointer;font-size:13px;font-weight:600;color:var(--blue)}
+.upd-safety[open]>summary{margin-bottom:12px}
+.upd-form-link{align-self:flex-end;padding-bottom:9px;font-size:13px;font-weight:600}
+/* A plan's progress as a bar over its sentence, and the row's lesser actions under "More". */
+.upd-plan-progress .upd-meter{max-width:180px;margin:2px 0 6px}
+.upd-row-actions:has(.upd-more-menu:not([hidden])){flex-wrap:wrap}
+.upd-more-menu{flex:1 1 100%;display:flex;flex-wrap:wrap;justify-content:flex-end;gap:6px}
+.upd-more-menu[hidden]{display:none}
+@media(max-width:1150px){.upd-stack .upd-more-menu{justify-content:flex-start}.upd-form-link{align-self:flex-start;padding-bottom:0}}
