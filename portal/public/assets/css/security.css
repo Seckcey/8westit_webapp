@@ -40,3 +40,15 @@
   .security-table-wrap{overflow-x:visible}
   .security-table-wrap table{min-width:0}
 }
+/* The head figures as tiles, and the filter as one-click choices with counts. */
+.security-page .sec-tiles{margin:0 0 14px}
+.sec-tile-note{display:block;margin-top:6px;color:var(--slate);font-size:12px;line-height:1.4}
+.sec-tiles .sec-na{font-size:20px;line-height:1.3;color:var(--slate)}
+.sec-meter{-webkit-appearance:none;-moz-appearance:none;appearance:none;display:block;width:100%;height:6px;border:0;margin-top:12px;border-radius:6px;background:var(--surface-3);overflow:hidden}
+.sec-meter::-webkit-progress-bar{background:var(--surface-3);border-radius:6px}
+.sec-meter::-webkit-progress-value{background:var(--green);border-radius:6px}
+.sec-meter::-moz-progress-bar{background:var(--green);border-radius:6px}
+.sec-filters{display:grid;gap:8px;margin:14px 0 0}
+.sec-filters .seg{flex-wrap:wrap;justify-self:start;max-width:100%}
+.sec-filters .seg-btn small{margin-left:5px;color:var(--ink-3);font-weight:600;font-variant-numeric:tabular-nums}
+@media(max-width:600px){.security-page .sec-tiles{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}}

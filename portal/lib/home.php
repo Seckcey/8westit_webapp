@@ -143,19 +143,26 @@ function mp_home_snapshot(
         $keyOrder = (int)$b['enrollment_id'] <=> (int)$a['enrollment_id'];
         return $keyOrder !== 0 ? $keyOrder : ($b['id'] <=> $a['id']);
     });
-    $setup = $pending[0] ?? null;
-    if ($setup !== null) {
-        $setup['href'] = $setup['enrollment_id'] !== null
-            ? 'deploy.php?resume=' . $setup['enrollment_id']
-            : 'deploy.php?client_id=' . $setup['id'];
-        $setup['description'] = $setup['enrollment_id'] !== null ? 'Waiting for first connection' : 'Ready for its first computer';
+    foreach ($pending as &$client) {
+        $client['href'] = $client['enrollment_id'] !== null
+            ? 'deploy.php?resume=' . $client['enrollment_id']
+            : 'deploy.php?client_id=' . $client['id'];
+        $client['description'] = $client['enrollment_id'] !== null ? 'Waiting for first connection' : 'Ready for its first computer';
     }
+    unset($client);
+    $setup = $pending[0] ?? null;
     $networkAlerts = max(0, $networkAlerts);
+    // The same headline as Needs attention, even when its displayed list reaches the cap.
+    // Reject the aggregate if a defensive ownership check discarded any supplied row.
+    $attentionCount = count($items) === count($queue['items'] ?? [])
+        ? max(count($items), (int)($queue['total_before_cap'] ?? count($items))) : count($items);
     return [
         'clients' => array_values($clientMap), 'items' => $items, 'top_items' => array_slice($items, 0, 3),
-        'attention_count' => count($items) + $networkAlerts, 'network_alerts' => $networkAlerts,
+        'attention_count' => $attentionCount + $networkAlerts, 'network_alerts' => $networkAlerts,
+        'updates_count' => count(array_filter($items, static fn(array $item): bool => ($item['kind'] ?? '') === 'patch')),
+        'online_count' => count(array_filter($ownedAgents, static fn(array $agent): bool => !empty($agent['_online']))),
         'attention_limited' => !empty($queue['truncated']) || !empty($sources['alerts_limited']),
-        'setup' => $setup, 'setup_count' => count($pending), 'sources' => $availability,
+        'setup' => $setup, 'pending_clients' => $pending, 'setup_count' => count($pending), 'sources' => $availability,
         'can_show_empty' => $availability['clients'] && $availability['agents'] && $availability['alerts'],
         'computer_count' => count($ownedAgents),
     ];

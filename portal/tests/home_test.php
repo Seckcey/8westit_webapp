@@ -3,6 +3,7 @@
 declare(strict_types=1);
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 require_once dirname(__DIR__) . '/lib/home.php';
+require_once dirname(__DIR__) . '/lib/work_queue.php';
 $tmpParent = realpath(sys_get_temp_dir());
 if ($tmpParent === false || !in_array('sqlite', PDO::getAvailableDrivers(), true)) {
     fwrite(STDERR, "SQLite and a temporary directory are required for tenant reader tests.\n"); exit(2);
@@ -130,5 +131,25 @@ foreach ([[0, 7], [1, 0]] as [$tenant, $operator]) {
     catch (TenantScopeMissing|InvalidArgumentException $e) { $thrown = true; }
     home_check('recent reader refuses missing tenant or operator ' . $tenant . '/' . $operator, $thrown);
 }
+// Home uses the destination's headline before its cap and its actual displayed update rows.
+$manyAgents = [];
+$manyPatches = [];
+for ($id = 1; $id <= 310; $id++) {
+    $manyAgents[] = ['id' => $id, 'tenant_id' => 1, 'client_id' => 11, '_online' => true, 'last_seen_at' => gmdate('Y-m-d H:i:s')];
+    $manyPatches[$id] = ['pending_count' => $id % 2, 'reboot_pending' => 1, 'critical_count' => 0];
+}
+$destination = work_queue_snapshot([], $manyPatches, $manyAgents, [], true);
+$tiles = mp_home_snapshot(1, $clients, $manyAgents, $setups, $destination);
+home_check('attention tile equals Needs attention headline above the cap', $tiles['attention_count'] === $destination['total_before_cap'] && $tiles['attention_count'] === 310 && $tiles['attention_limited']);
+home_check('updates tile counts the exact filtered rows, including restart-only computers', $tiles['updates_count'] === $destination['totals']['patches'] && $tiles['updates_count'] === count(array_filter($destination['items'], static fn(array $item): bool => $item['kind'] === 'patch')));
+home_check('online tile uses the same scoped presence facts as Computers', $tiles['online_count'] === 310 && $tiles['computer_count'] === 310);
+home_check('pending tile and complete list agree, including setup links for every row', $tiles['setup_count'] === count($tiles['pending_clients']) && array_column($tiles['pending_clients'], 'href') === ['deploy.php?resume=500', 'deploy.php?client_id=12']);
+$foreignCount = $queue;
+$foreignCount['total_before_cap'] = 900;
+$defensive = mp_home_snapshot(1, $clients, $agents, $setups, $foreignCount);
+home_check('a rejected foreign row also rejects its aggregate count', $defensive['attention_count'] === 2 && $defensive['online_count'] === 2 && $defensive['updates_count'] === 1);
+$homePage = (string)file_get_contents(dirname(__DIR__) . '/public/index.php');
+$queuePage = (string)file_get_contents(dirname(__DIR__) . '/public/work_queue.php');
+home_check('Home and Needs attention use the same bounded alert reader', str_contains($homePage, "alerts_list('active', 200, true)") && str_contains($queuePage, "alerts_list('active', 200, true)"));
 echo "HOME TESTS: $passed passed, $failed failed\n";
 exit($failed === 0 ? 0 : 1);

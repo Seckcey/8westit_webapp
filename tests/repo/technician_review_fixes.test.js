@@ -708,7 +708,7 @@ test('One freshness line in place of a hedge on every card; never a healthy verd
 
   // the helper tells the time by Audit trail's rules and reads nothing else
   assert.ok(helper.includes("$clock24 = $format === '24h' || ($format === 'locale' && ($preferences['locale'] ?? '') === 'en-GB');"));
-  assert.ok(helper.includes('Based on reports received by <time datetime="<?= e(gmdate(') && helper.includes('<div class="mp-panel-title">Some reports didn\'t load</div>'));
+  assert.ok(helper.includes('Based on reports received by <time datetime="<?= e(gmdate(') && helper.includes('string $title = "Some reports didn\'t load", string $sub = \'What you see may be incomplete.\'') && helper.includes('<div class="mp-panel-title"><?= e($title) ?></div>'));
   assert.ok(!/\bdb\(|tenant_|\$_GET|\$_POST/.test(helper));
   assert.ok(read('.github/workflows/ci.yml').includes('php portal/tests/freshness_test.php'), 'its test runs in CI');
   for (const [name, text] of [['Home', home], ['Needs attention', queue], ['Health board', board]]) {
@@ -720,7 +720,7 @@ test('One freshness line in place of a hedge on every card; never a healthy verd
   }
 
   // Home knows which reports loaded: the plain quiet state only when all did
-  assert.ok(home.includes("<h3><?= $home['can_show_empty'] ? 'Nothing needs a look right now.' : 'No work in the reports that loaded.' ?></h3>"));
+  assert.ok(home.includes("<h3><?= $home['can_show_empty'] ? 'Nothing needs you right now.' : 'No work in the reports that loaded.' ?></h3>"));
   assert.ok(home.includes("<?php if (!$home['can_show_empty']): ?>") && home.includes('<strong>Some reports didn\'t load</strong><p>What you see may be incomplete. <a href="index.php">Try again</a></p>'));
   assert.ok(home.includes('<div class="home-report-note">Based on reports received by <time datetime=') && home.includes('<?= e(mp_fresh_clock($homeReadAt)) ?></time>. <a href="index.php" aria-label="Refresh Home reports">Refresh</a>'));
   assert.ok(!/ · New alert checking| · Update reporting| · No update reports/.test(home), 'the notes after it are sentences, not a chain of dots');
@@ -757,6 +757,28 @@ test('One freshness line in place of a hedge on every card; never a healthy verd
   assert.ok(remote.includes('<?php if ($canOpenHere): ?>Return here and select <b>Open RustDesk</b>.<?php else: ?>When this computer is ready, open Connect for it again and select <b>Open RustDesk</b>.<?php endif; ?>'));
   assert.ok(remote.includes("'Does the RustDesk viewer say this computer is offline? Set up the viewer', false);"));
   assert.equal((remote.match(/mp_remote_page_render_viewer_guidance\('First time connecting from this PC\? Set up the viewer'\);/g) || []).length, 2, 'the two pages that have the button keep the first wording');
+});
+
+test('Freshness follow-ups: a callout style that exists, a failed read of computers said, one clock on Alerts', () => {
+  const fresh = read('portal/lib/freshness.php');
+  const board = read('portal/public/noc.php');
+  const connect = read('portal/public/remote.php');
+  const css = read('portal/public/assets/css/app.css');
+  // the caution panel style is .mp-panel.is-warn; "is-warning" was never one
+  assert.ok(css.includes('.mp-panel.is-warn{') && !css.includes('.mp-panel.is-warning'));
+  for (const [name, source] of [['freshness.php', fresh], ['noc.php', board], ['remote.php', connect]]) {
+    assert.ok(!/mp-panel[^"']*is-warning|'is-warning'/.test(source), name + ' uses no panel style that does not exist');
+  }
+  assert.ok(fresh.includes('<div class="mp-panel is-warn mp-fresh-problem" role="status">'));
+  assert.ok(connect.includes('<div class="mp-panel is-warn" role="status">') && connect.includes("=== 'blocked' ? 'is-warn' : 'is-info' ?>"));
+  // Health board: a failed read of the computers is said. It is never "none added yet".
+  assert.ok(board.includes('catch (Throwable $e) { $agents = []; $agentsFailed = true; }'));
+  assert.match(board, /<\?php if \(\$agentsFailed\): \?>[\s\S]{0,400}mp_fresh_problem\('noc\.php', "Couldn't read computers", "The list of computers didn't load, so this board can't show them or count them\."\); \?>\n<\?php elseif \(\$snap\['empty'\]\): \?>/);
+  assert.equal((board.match(/Computers appear here once they are added/g) || []).length, 1);
+  // Alerts: a zone that cannot be used reads as UTC, as the server's helper does
+  assert.ok(alerts.includes("let zone = 'UTC';") && alerts.includes("zone = named; } catch (e) { zone = 'UTC'; }"));
+  assert.ok(!alerts.includes("named !== 'system'") && !alerts.includes('zone = undefined'));
+  assert.ok(fresh.includes("$zone = 'UTC';") && fresh.includes("$tz = new DateTimeZone('UTC');"));
 });
 
 test('Small fixes: "Not reported" on usage tiles, a head level with the title, tabs and bars', () => {
