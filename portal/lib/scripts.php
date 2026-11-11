@@ -386,19 +386,28 @@ function schedule_runnable_agents(PDO $pdo, array $agentIds, array $script): arr
     return $runnable;
 }
 
-/** Non-archived agent ids in a schedule's scope (global/client/site/group/device). */
-function schedule_scope_agents(string $type, ?int $id): array
+/**
+ * Non-archived agent ids in a schedule's scope (global/client/site/group/device), in ONE workspace.
+ *
+ * Every branch carries the tenant predicate. "global" means every computer of this workspace, never of
+ * the server; and a client, site, group or computer id that belongs to another workspace matches nothing.
+ * agents carries its own tenant_id (an inheriting table: explicit predicate, the same idiom as the scope
+ * picker in public/automation.php). $tenantId defaults to the request's workspace; the dispatcher passes
+ * the locked schedule row's own.
+ */
+function schedule_scope_agents(string $type, ?int $id, ?int $tenantId = null): array
 {
+    $tenantId ??= tenant_require();
     if ($type === 'global') {
-        $rows = db()->query('SELECT id FROM agents WHERE is_archived=0')->fetchAll();
+        $st = db()->prepare('SELECT id FROM agents WHERE is_archived=0 AND tenant_id = ?');
+        $st->execute([$tenantId]);
     } else {
         $col = ['client' => 'client_id', 'site' => 'site_id', 'group' => 'group_id', 'device' => 'id'][$type] ?? null;
         if ($col === null || $id === null) return [];
-        $st = db()->prepare("SELECT id FROM agents WHERE is_archived=0 AND $col = ?");
-        $st->execute([$id]);
-        $rows = $st->fetchAll();
+        $st = db()->prepare("SELECT id FROM agents WHERE is_archived=0 AND $col = ? AND tenant_id = ?");
+        $st->execute([$id, $tenantId]);
     }
-    return array_map(static fn($r) => (int)$r['id'], $rows);
+    return array_map(static fn($r) => (int)$r['id'], $st->fetchAll());
 }
 
 /**

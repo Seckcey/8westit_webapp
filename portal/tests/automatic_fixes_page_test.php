@@ -55,7 +55,7 @@ function e(mixed $v): string { return htmlspecialchars((string)$v, ENT_QUOTES, '
 function time_ago(?string $when): string { return $when ? 'some time ago' : 'never'; }
 function audit(...$args): void {}
 function layout_header(...$args): void { $GLOBALS['title'] = (string)$args[0]; }
-function layout_footer(...$args): void {}
+function layout_footer(...$args): void { $GLOBALS['footer_calls'] = ($GLOBALS['footer_calls'] ?? 0) + 1; }
 PHP);
 file_put_contents($root . '/lib/tenancy.php', <<<'PHP'
 <?php
@@ -145,7 +145,7 @@ file_put_contents($root . '/run.php', <<<'PHP'
 $input = json_decode((string)stream_get_contents(STDIN), true, 32, JSON_THROW_ON_ERROR);
 $GLOBALS['fx'] = $input['fx']; $GLOBALS['title'] = '';
 $_GET = $input['get']; $_SERVER['REQUEST_METHOD'] = 'GET'; $_SESSION = [];
-register_shutdown_function(static function (): void { echo "\n__TEST_STATE__" . json_encode(['title' => $GLOBALS['title']]); });
+register_shutdown_function(static function (): void { echo "\n__TEST_STATE__" . json_encode(['title' => $GLOBALS['title'], 'footer_calls' => $GLOBALS['footer_calls'] ?? 0]); });
 require __DIR__ . '/public/automation.php';
 PHP);
 
@@ -165,7 +165,7 @@ $fx = [
     'gates' => ['event' => true, 'sched' => true],
     'scopes' => ['clients' => [['id' => 10, 'name' => 'Harbor <b>Dental</b>']], 'sites' => [], 'groups' => [['id' => 5, 'name' => 'Kiosks']], 'agents' => [['id' => 99, 'name' => 'FRONT-DESK']]],
     'reach' => ['client:10' => 3, 'global:' => 5, 'device:99' => 0, 'group:5' => 0],
-    'scripts' => [$script(1, 'Clear temp files', 'approved'), $script(2, 'Draft fix', 'unreviewed', 'bash'), $script(3, 'Assistant draft', 'ai_review_required', 'cmd')],
+    'scripts' => [$script(1, 'Clear temp files', 'approved'), $script(2, 'Draft fix', 'unreviewed', 'bash'), $script(3, 'Assistant draft', 'ai_review_required', 'cmd'), $script(4, 'Turned down', 'rejected')],
     'schedules' => [
         $sched(1, 'A on and approved', 1, 'approved', 1, ['last_run_at' => '2026-11-09 02:00:00']),
         $sched(2, 'B off and approved', 0, 'approved', 1, ['recurrence' => 'weekly', 'dow' => 0, 'at_time' => '03:00:00']),
@@ -176,6 +176,8 @@ $fx = [
         $sched(7, 'G rejected', 0, 'rejected'),
         $sched(8, 'H its script is an assistant draft', 0, 'approved', 3),
         $sched(9, '', 0, 'approved', 1, ['scope_type' => 'group', 'scope_id' => 5]),
+        $sched(10, 'I never approved, and its script was rejected', 1, 'unreviewed', 4),
+        $sched(11, 'J approved, but its script was rejected', 0, 'approved', 4),
     ],
     'automations' => [
         $fix(1, 'M on and approved', 1, 'approved'),
@@ -208,7 +210,12 @@ $run = static function (array $get = [], array $change = []) use ($root, $fx): a
     if ($err !== '' || !str_contains($html, '__TEST_STATE__')) throw new RuntimeException('Page failed: ' . $err . substr($html, -600));
     [$html, $state] = explode('__TEST_STATE__', $html, 2);
     if (preg_match('/(Warning|Notice|Deprecated|Fatal error)<\/b>:|^(Warning|Notice|Deprecated|Fatal error): /m', $html, $m) === 1) throw new RuntimeException('The page printed a PHP message: ' . $m[0]);
-    return ['html' => $html] + json_decode($state, true, 32, JSON_THROW_ON_ERROR);
+    $state = json_decode($state, true, 32, JSON_THROW_ON_ERROR);
+    // Every render ends by closing the page: without the footer call the page has no </main>, no app.js and
+    // no </body>. The script block is the last thing the page itself prints.
+    if (($state['footer_calls'] ?? 0) !== 1) throw new RuntimeException('The page did not call layout_footer() exactly once (' . (int)($state['footer_calls'] ?? 0) . ')');
+    if (preg_match('/<\/script>\s*$/', $html) !== 1) throw new RuntimeException('The page printed something after its script block');
+    return ['html' => $html] + $state;
 };
 /** One row of the list, by its anchor. */
 $row = static function (string $html, string $anchor): string {
@@ -241,9 +248,9 @@ $r = $run();
 $h = $r['html'];
 fixes_check($r['title'] === 'Scripts and fixes' && str_contains($h, '<h2>Scripts and fixes</h2>'), 'The page keeps its name');
 fixes_check($shown($h) === ['all' => ['runs', 'library', 'activity', 'safety'], 'on' => ['runs']], 'All four tabs are in the page and "Runs by itself" is the one showing');
-fixes_check(preg_match('/<a class="seg-btn is-on" href="automation\.php" data-tab="runs" aria-current="page">Runs by itself <small>14<\/small><\/a>/', $h) === 1, 'The first tab counts every scheduled task and alert-triggered fix');
-fixes_check(preg_match('/data-tab="library">Fix library <small>4<\/small>/', $h) === 1, 'The library tab counts saved scripts plus ready-made fixes not saved yet');
-fixes_check(substr_count($h, '<tr id="schedule-') === 9 && substr_count($h, '<tr id="automation-') === 5, 'Every scheduled task and every alert-triggered fix is one row of the one list');
+fixes_check(preg_match('/<a class="seg-btn is-on" href="automation\.php" data-tab="runs" aria-current="page">Runs by itself <small>16<\/small><\/a>/', $h) === 1, 'The first tab counts every scheduled task and alert-triggered fix');
+fixes_check(preg_match('/data-tab="library">Fix library <small>5<\/small>/', $h) === 1, 'The library tab counts saved scripts plus ready-made fixes not saved yet');
+fixes_check(substr_count($h, '<tr id="schedule-') === 11 && substr_count($h, '<tr id="automation-') === 5, 'Every scheduled task and every alert-triggered fix is one row of the one list');
 fixes_check(strpos($h, 'id="schedule-9"') < strpos($h, 'id="schedule-1"') && strpos($h, 'id="schedule-1"') < strpos($h, 'id="automation-1"') && strpos($h, 'id="automation-1"') < strpos($h, 'id="automation-5"'),
     'The rows are in order of name, tasks and fixes together');
 
@@ -257,6 +264,8 @@ $expect = [
     'schedule-7'   => ['Rejected', 'tag-st-open', 'This version was rejected.', ['Delete'], true],
     'schedule-8'   => ['Waiting for approval', 'tag-st-acked', 'Its script was drafted by the assistant and has not passed its own review yet.', ['Delete'], true],
     'schedule-9'   => ['Off', '', '', ['Turn on', 'Delete'], false],
+    'schedule-10'  => ['Rejected', 'tag-st-open', 'Its script was rejected. It is switched on, but it will not run.', ['Turn off', 'Delete'], true],
+    'schedule-11'  => ['Rejected', 'tag-st-open', 'Its script was rejected.', ['Delete'], true],
     'automation-1' => ['On', 'tag-st-resolved', '', ['Turn off', 'Delete'], false],
     'automation-2' => ['Cannot run', 'tag-st-open', 'Its safety record could not be read. It is switched on, but it will not run.', ['Turn off', 'Delete'], false],
     'automation-3' => ['Cannot run', 'tag-st-open', 'Its script, trigger or safety settings no longer match the built-in fix it was made from. Edit it and choose them again.', ['Delete'], false],
@@ -328,7 +337,7 @@ $t = $run(['new' => 'schedule', 'edit' => '1'], ['role' => 'technician'])['html'
 fixes_check(!str_contains($t, '<form') && !str_contains($t, '<button class="btn-sm') && !str_contains($t, 'onclick="edit'), 'A technician gets no form and no row button');
 fixes_check(!str_contains($t, 'New scheduled task') && !str_contains($t, 'href="automation_approvals.php') && !str_contains($t, 'href="script_catalog.php"') && !str_contains($t, 'id="source-nav"'),
     'and no "New" button, no link to the Approvals page, no import');
-fixes_check(substr_count($t, '<tr id="schedule-') === 9 && $status($row($t, 'schedule-3'))['label'] === 'Waiting for approval' && substr_count($t, '<td class="fx-actions"></td>') >= 14,
+fixes_check(substr_count($t, '<tr id="schedule-') === 11 && $status($row($t, 'schedule-3'))['label'] === 'Waiting for approval' && substr_count($t, '<td class="fx-actions"></td>') >= 16,
     'The rows and their statuses are the same, with an empty button cell');
 fixes_check(str_contains($t, 'waiting for approval.</strong>') && !str_contains($t, 'Review approvals'), 'The approval callout is shown without a button');
 fixes_check($shown($t)['on'] === ['runs'] && !$isOpen($t, 'sec-sched'), 'A "new" or "edit" address opens nothing for a technician');
@@ -377,7 +386,7 @@ fixes_check(str_contains($h, 'function confirmEnable(kind){return confirm(') && 
 /* ── The fix library ──────────────────────────────────────────────────────────────────────────── */
 $lib = substr($h, (int)strpos($h, 'data-tab-panel="library"'), (int)strpos($h, 'data-tab-panel="activity"') - (int)strpos($h, 'data-tab-panel="library"'));
 fixes_check(str_contains($lib, '<nav id="source-nav" data-source="yours"></nav>') && str_contains($lib, '<a class="btn-ghost" href="script_catalog.php">Import built-in scripts</a>'), 'An administrator still has the library\'s other sources and the import');
-fixes_check(substr_count($lib, '#sec-sched">Schedule</a>') === 3 && str_contains($lib, 'href="automation.php?guide_schedule=2#sec-sched">Schedule</a>') && str_contains($lib, 'href="automation.php?edit=2#script-form">Edit</a>'), 'Each saved script can be scheduled or edited from its row');
+fixes_check(substr_count($lib, '#sec-sched">Schedule</a>') === 4 && str_contains($lib, 'href="automation.php?guide_schedule=2#sec-sched">Schedule</a>') && str_contains($lib, 'href="automation.php?edit=2#script-form">Edit</a>'), 'Each saved script can be scheduled or edited from its row');
 fixes_check(str_contains($lib, '>Bash</td>') && str_contains($lib, '>Command Prompt</td>') && str_contains($lib, '>PowerShell</td>'), 'A script\'s type is written out');
 fixes_check(preg_match('/<b>Draft fix<\/b> <a href="automation_approvals\.php\?focus=script-2#script-2"[^>]*><span class="tag tag-st-acked"[^>]*>Not reviewed<\/span><\/a>/', $lib) === 1
     && preg_match('/<b>Clear temp files<\/b> <span class="tag tag-st-resolved"[^>]*>Approved<\/span>/', $lib) === 1, 'A saved script shows its approval, and one that needs it links to its review');

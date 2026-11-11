@@ -341,7 +341,7 @@ if ($prefillScript > 0 || $prefillAuto > 0 || $focusRow !== '' || $new === 'sche
 /* One status per row, worked out from what the page already knows. The order matters: the first thing
    that stops a row from running is the one named, and the words say what the server will really do.
      Cannot run       its safety record is unreadable or no longer matches, or its approval cannot be read
-     Rejected         this version, or its script, was rejected
+     Rejected         this version was rejected, or its script was (whatever the item's own state)
      Waiting for approval   this version, or its script, has no approval for what it is now
      Off              it is switched off (and nothing above applies)
      Cannot run       it is on and approved but applies to no computer
@@ -362,7 +362,10 @@ $rowStatus = static function (string $kind, int $id, bool $on, bool $gateOn, int
         if ($side === MP_APPROVAL_STORAGE)   return $st('cannot', 'Cannot run', 'tag-st-open', 'Its approval record could not be read.' . $butOn);
         if ($side === MP_APPROVAL_MALFORMED) return $st('cannot', 'Cannot run', 'tag-st-open', ($mine ? 'It' : 'Its script') . ' could not be checked against an approval.' . $butOn, true);
         if ($side === MP_APPROVAL_MISSING_REFERENCE) return $st('cannot', 'Cannot run', 'tag-st-open', 'The script it runs no longer exists.' . $butOn);
-        if ($side === MP_APPROVAL_REJECTED)  return $st('rejected', 'Rejected', 'tag-st-open', ($mine ? 'This version was rejected.' : 'Its script was rejected.') . $butOn, true);
+        // A rejection is said as a rejection, whichever side it is on: an item nobody has reviewed yet whose
+        // script was rejected is not "waiting", because approving the item would still not let it run.
+        if ($own === MP_APPROVAL_REJECTED)   return $st('rejected', 'Rejected', 'tag-st-open', 'This version was rejected.' . $butOn, true);
+        if ($scr === MP_APPROVAL_REJECTED)   return $st('rejected', 'Rejected', 'tag-st-open', 'Its script was rejected.' . $butOn, true);
         if ($side === MP_APPROVAL_STALE)         $why = $mine ? 'It changed after it was approved.' : 'Its script changed after it was approved.';
         elseif ($side === MP_APPROVAL_AI_REVIEW) $why = 'Its script was drafted by the assistant and has not passed its own review yet.';
         else                                     $why = $mine ? 'Nobody has approved this version yet.' : 'Its script is not approved yet.';
@@ -929,3 +932,4 @@ if(document.getElementById('au-mode'))auModeChanged(<?= json_encode($prefillAuto
   });
 })();
 </script>
+<?php layout_footer();
