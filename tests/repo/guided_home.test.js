@@ -56,7 +56,7 @@ test('Home uses the approved day/night illustration and readable responsive task
   assert.match(home, /Continue setup/);
   assert.match(home, /Your clients/);
   assert.match(home, /resources\/views\/home_recent_endpoints\.php/);
-  assert.match(read('portal/resources/views/home_recent_endpoints.php'), /Recent computers/);
+  assert.match(read('portal/resources/views/home_recent_endpoints.php'), /Recently connected/);
   assert.match(home, /data-mp-ask-westy/);
   assert.match(css, /@media\(max-width:600px\)/);
   assert.match(css, /overflow-wrap:anywhere/);

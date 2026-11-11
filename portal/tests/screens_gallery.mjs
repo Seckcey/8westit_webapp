@@ -367,6 +367,12 @@ const SCREEN_STATES = {
 };
 
 /** Extra datasets: [screen, dataset, state]. */
+// Item 32: the tile opens the complete pending-client list using only Home's existing data.
+SCREEN_STATES['index.php'].push(
+  { state: 'pending-clients', click: '[data-home-tile="setups"]' },
+  { state: 'pending-first-connection', sso: 'msp-waiting', roles: ['admin'], click: '[data-home-tile="setups"]' }
+);
+
 const DATASET_STATES = [
   ['index.php', 'empty', 'empty-workspace'],
   ['clients.php', 'empty', 'empty-workspace'],

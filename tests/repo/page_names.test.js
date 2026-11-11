@@ -120,18 +120,19 @@ test('a computer is called a computer', () => {
   assert.match(read('portal/lib/mobile_devices.php'), /<h2>Phones &amp; tablets<\/h2>/);
 });
 
-test('Home\'s attention tile uses the words of the Needs attention headline', () => {
+test('Home\'s attention tile names its destination and keeps network alerts separate', () => {
   const home = read('portal/public/index.php');
   const page = read('portal/public/work_queue.php');
-  // the headline's phrases, and the same phrases on the tile
+  // The destination keeps its headline; the number tile names the page it opens.
   for (const phrase of ['thing on a computer needs', 'things on computers need', 'thing needs', 'things need']) {
     assert.ok(page.includes(`'${phrase}'`), `Needs attention says "${phrase}"`);
-    assert.ok(home.includes(`'${phrase}'`), `Home says "${phrase}"`);
   }
   assert.match(page, /' network ' \. \(\$networkAlerts === 1 \? 'alert is' : 'alerts are'\) \. ' open<\/a>\.'/);
-  assert.match(home, /network <\?= \$homeNetwork === 1 \? 'alert is' : 'alerts are' \?> open<\/small>/);
+  assert.ok(home.includes('<span class="home-number-label">Needs attention</span>'));
+  assert.ok(home.includes('href="work_queue.php" data-home-tile="attention"'));
+  assert.ok(home.includes("network <?= $home['network_alerts'] === 1 ? 'alert' : 'alerts' ?> also open"));
   // the big number is the computers' share; network alerts are named beside it, never folded in
-  assert.match(home, /\$homeThings = max\(0, \(int\)\$home\['attention_count'\] - \$homeNetwork\);/);
+  assert.ok(home.includes("max(0, (int)$home['attention_count'] - (int)$home['network_alerts'])"));
   assert.doesNotMatch(home, /items need|item needs/);
 });
 

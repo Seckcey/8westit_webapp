@@ -720,7 +720,7 @@ test('One freshness line in place of a hedge on every card; never a healthy verd
   }
 
   // Home knows which reports loaded: the plain quiet state only when all did
-  assert.ok(home.includes("<h3><?= $home['can_show_empty'] ? 'Nothing needs a look right now.' : 'No work in the reports that loaded.' ?></h3>"));
+  assert.ok(home.includes("<h3><?= $home['can_show_empty'] ? 'Nothing needs you right now.' : 'No work in the reports that loaded.' ?></h3>"));
   assert.ok(home.includes("<?php if (!$home['can_show_empty']): ?>") && home.includes('<strong>Some reports didn\'t load</strong><p>What you see may be incomplete. <a href="index.php">Try again</a></p>'));
   assert.ok(home.includes('<div class="home-report-note">Based on reports received by <time datetime=') && home.includes('<?= e(mp_fresh_clock($homeReadAt)) ?></time>. <a href="index.php" aria-label="Refresh Home reports">Refresh</a>'));
   assert.ok(!/ · New alert checking| · Update reporting| · No update reports/.test(home), 'the notes after it are sentences, not a chain of dots');
