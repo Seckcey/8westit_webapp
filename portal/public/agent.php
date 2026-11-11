@@ -472,7 +472,7 @@ $liveAge = ($snap && !empty($snap['sampled_at']))
 
 // Humanize uptime for the server-rendered tile (mirrors humanUptime() in app.js).
 $fmtUp = static function (?int $s): string {
-    if ($s === null) return '—';
+    if ($s === null) return 'Not reported';
     $s = max(0, $s);
     $d = intdiv($s, 86400);
     $h = intdiv($s % 86400, 3600);
@@ -484,7 +484,7 @@ $fmtUp = static function (?int $s): string {
 };
 // Trim trailing zero from a percentage (42.0 -> "42", 42.5 -> "42.5").
 $fmtPct = static function (?float $v): string {
-    if ($v === null) return '—';
+    if ($v === null) return 'Not reported';
     return rtrim(rtrim(number_format($v, 1, '.', ''), '0'), '.');
 };
 // Humanize a "seconds ago" age (mirrors humanAge() in app.js).
@@ -624,7 +624,7 @@ $metricsPort = parse_url(rt_metrics_ws_url(), PHP_URL_PORT);
 layout_header($agent['display_name'] ?: $agent['hostname'], $user, true, false,
     is_string($metricsOrigin) ? 'wss://' . $metricsOrigin . ($metricsPort ? ':' . $metricsPort : '') : '');
 // Page fixes on top of endpoint.css; its own version suffix, so a change here needs no shared version bump.
-echo '<link rel="stylesheet" href="assets/css/computer.css?v=' . e(MP_ASSET_VER) . '-c2">';
+echo '<link rel="stylesheet" href="assets/css/computer.css?v=' . e(MP_ASSET_VER) . '-c3">';
 
 /* ── Phase 5 Tier B: per-card render closures. Each emits its section's EXACT original
    markup; the classic composition below concatenates them byte-for-byte, and the Technician
@@ -715,7 +715,7 @@ $render_live = function () use ($id, $agent, $liveStale, $liveSrc, $fmtAge, $liv
     <?php foreach (['disk_read_bps'=>'Disk read', 'disk_write_bps'=>'Disk write', 'net_down_kbps'=>'Download', 'net_up_kbps'=>'Upload'] as $key=>$label): ?>
     <div class="mp-tile mp-tile-rate">
       <div class="mp-tile-label"><?= e($label) ?></div>
-      <div class="mp-tile-val" data-rate="<?= e($key) ?>">—</div>
+      <div class="mp-tile-val" data-rate="<?= e($key) ?>">Not reported</div>
       <svg class="mp-spark" data-spark="<?= e($key) ?>" viewBox="0 0 160 32" role="img" aria-label="<?= e($label) ?> recent readings"></svg>
     </div>
     <?php endforeach; ?>
@@ -725,7 +725,7 @@ $render_live = function () use ($id, $agent, $liveStale, $liveSrc, $fmtAge, $liv
     </div>
     <div class="mp-tile mp-tile-nobar">
       <div class="mp-tile-label">Logged-in user</div>
-      <div class="mp-tile-val mp-user"><span data-metric="user"><?= $liveUser !== null ? e($liveUser) : '—' ?></span></div>
+      <div class="mp-tile-val mp-user"><span data-metric="user"><?= $liveUser !== null ? e($liveUser) : 'Not reported' ?></span></div>
     </div>
   </div>
   <p class="muted small" data-live-time>Reading and report times appear when available.</p>

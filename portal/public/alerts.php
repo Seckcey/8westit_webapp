@@ -36,7 +36,7 @@ layout_header('Alerts', $user);
   <?php else: ?>
     Follow-up reminders are <b>on</b> for <?= $reminderClients === null ? 'computer alerts' : 'computer alerts for enrolled clients' ?>: first after <?= (int)$rcfg['after_min'] ?> min<?= $rcfg['repeat_min'] > 0 ? ', repeating every ' . (int)$rcfg['repeat_min'] . ' min' : ' (once only)' ?>,
     <?= $rcfg['severity'] === 'any' ? 'any severity' : 'critical alerts only' ?><?= count($rcfg['tiers']) > 0 ? ', escalating to ' . count($rcfg['tiers']) . ' additional recipient tier(s) as an alert ages' : '' ?>.
-    Acknowledging an alert stops its reminders.
+    “I'm on it” stops an alert's reminders.
   <?php endif; ?>
   <?php
     // Effective offline-alert window, and WHERE it comes from — stated so a config.php override can
@@ -63,7 +63,7 @@ layout_header('Alerts', $user);
         <button type="button" class="seg-btn" data-status="all" aria-pressed="false">All</button>
       </div>
     </div>
-    <p class="muted small alert-legend"><b>Acknowledge</b> means someone is looking into an alert; it does not fix the computer. <b>Resolve</b> closes a computer alert after you have checked it. Network incidents resolve only when fresh readings confirm recovery.</p>
+    <p class="muted small alert-legend"><b>I'm on it</b> tells the team you are looking into an alert; it does not fix the computer. <b>Mark resolved</b> closes a computer alert after you have checked it. Network incidents resolve only when fresh readings confirm recovery.</p>
     <p id="alert-freshness" class="alert-freshness" role="status">Loading the latest alerts…</p>
     <div id="alert-load-error" class="alert-load-error" role="status" hidden>Alerts could not be refreshed. Any rows below are from the last successful check. <button type="button" id="alert-retry" class="btn-sm btn-ghost">Try again</button></div>
     <div class="alert" id="network-alerts-unavailable" hidden>Network availability alerts are not ready yet; computer alerts below are still current.</div>
@@ -310,13 +310,14 @@ layout_header('Alerts', $user);
       const actions = el('div', 'alert-actions');
       const review = el('a', first ? 'btn-sm btn-primary' : 'btn-sm btn-ghost', 'Review issue');
       first = false;
-      review.href = a.resource_kind === 'agent' ? ('agent.php?id=' + Number(a.agent_id) + '&tab=timeline') : (a.resource_url || 'network.php');
+      // a computer's alert opens that computer's Activity at this alert, where it can be closed
+      review.href = a.resource_kind === 'agent' ? ('agent.php?id=' + Number(a.agent_id) + '&tab=timeline#alert-' + Number(a.id)) : (a.resource_url || 'network.php');
       actions.appendChild(review);
       // Everything else a technician can do with this alert is in the row menu, one click away:
       // the same buttons with the same requests as before, no longer stacked in every row.
       const more = [];
-      if (a.status === 'open') more.push(btn('Acknowledge', 'alert-menu-item', () => act1(a.ack_action || 'ack', a.id)));
-      if (a.can_resolve && (a.status === 'open' || a.status === 'acked')) more.push(btn('Resolve', 'alert-menu-item', () => act1('resolve', a.id)));
+      if (a.status === 'open') more.push(btn("I'm on it", 'alert-menu-item', () => act1(a.ack_action || 'ack', a.id)));
+      if (a.can_resolve && (a.status === 'open' || a.status === 'acked')) more.push(btn('Mark resolved', 'alert-menu-item', () => act1('resolve', a.id)));
       if (data.workflow_ready && (a.status === 'open' || a.status === 'acked')) {
         if (a.is_muted) {
           const unmute = btn('Unmute', 'alert-menu-item', () => workflowMute(a, 0));
@@ -401,7 +402,7 @@ layout_header('Alerts', $user);
     const res = await post({ action, id });
     if (res && res.ok) {
       window.mpToast(action === 'ack' || action === 'network_ack' || action === 'network_rule_ack'
-        ? 'Acknowledged' : 'Resolved');
+        ? "Marked: you're on it" : 'Marked resolved');
       load();
     }
   }

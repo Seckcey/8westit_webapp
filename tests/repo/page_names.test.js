@@ -161,6 +161,9 @@ test('Add a client asks one question up front, and the rest is in More options',
   for (const action of ['plan_identity', 'apply_identity', 'cancel_identity']) assert.ok(page.includes(`name="action" value="${action}"`), action);
   // a required box inside a closed section must open it, or the browser refuses the form without a word
   assert.ok(page.includes("if (slug.value === '' && name.value.trim() !== '') reveal();"));
+  // only the first refused box is acted on, so an empty form leaves the person in the business name
+  assert.ok(page.includes('if (firstRefused(box.form) !== box) return;') && page.includes('if (control.willValidate && !control.validity.valid) return control;'));
+  assert.ok(page.indexOf('if (firstRefused(box.form) !== box) return;') < page.indexOf('more.open = true;', page.indexOf("box.addEventListener('invalid'")), 'decided before the section is opened');
   assert.ok(page.includes("box.addEventListener('invalid', function () {") && page.includes('if (more.open) return;')
     && page.includes('box.focus();') && page.includes("if (typeof box.reportValidity === 'function') box.reportValidity();"),
     'the section opens, the person is put in the box and the message shows on the first submit');

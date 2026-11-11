@@ -366,9 +366,21 @@ document.addEventListener('submit', function (ev) {
       .slice(0, 63);
     if (slug.value === '' && name.value.trim() !== '') reveal();
   });
+  // The browser tells every refused box at once, but shows its message on, and puts the person in, the
+  // first one only. So only the first refused box is acted on here: with an empty form that is the
+  // business name, which is in plain view, and nothing may pull the person away from it.
+  var firstRefused = function (form) {
+    if (!form) return null;
+    for (var i = 0; i < form.elements.length; i++) {
+      var control = form.elements[i];
+      if (control.willValidate && !control.validity.valid) return control;
+    }
+    return null;
+  };
   if (more) Array.prototype.forEach.call(more.querySelectorAll('input'), function (box) {
     box.addEventListener('invalid', function () {
       if (more.open) return;            // in view already: the browser shows its own message
+      if (firstRefused(box.form) !== box) return;   // the browser is already showing an earlier box
       more.open = true;
       // The browser could not show its message on a box nobody could see. The box is in view now, so
       // put the person in it and have the browser say what is wrong, on this same press of the button.

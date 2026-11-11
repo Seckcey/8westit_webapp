@@ -18,9 +18,17 @@ $status = (string)($_GET['status'] ?? 'active');
 if (!in_array($status, ['active', 'resolved', 'all'], true)) $status = 'active';
 
 // ── Alerts ───────────────────────────────────────────────────────────────────────────────────
+// Optional: one computer's alerts, for the "Open alerts on this computer" block on the computer page.
+// A positive whole number. It narrows the same workspace-scoped list before the 300-row cap; who may call
+// this endpoint does not change, and a computer in another workspace matches nothing.
+$agentFilter = null;
+if (isset($_GET['agent_id'])) {
+    $agentFilter = filter_var($_GET['agent_id'], FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+    if ($agentFilter === false) json_err('agent_id must be a positive whole number', 400);
+}
 $now    = time();
 $alerts = [];
-foreach (alerts_list($status, 300) as $r) {
+foreach (alerts_list($status, 300, false, $agentFilter) as $r) {
     $device = $r['display_name'] !== '' ? $r['display_name']
             : ($r['hostname'] !== '' ? $r['hostname'] : ('agent#' . $r['agent_id']));
     $opened = !empty($r['opened_at']) ? strtotime($r['opened_at'] . ' UTC') : null;
@@ -52,8 +60,9 @@ foreach (alerts_list($status, 300) as $r) {
     ];
 }
 
+// Network equipment alerts do not belong to a computer: they are left out of one computer's list.
 $networkAlertsReady = snmp_network_alerts_schema_available(db());
-if ($networkAlertsReady) {
+if ($networkAlertsReady && $agentFilter === null) {
     foreach (snmp_network_alerts_list($status, 300) as $r) {
         $device = trim((string)($r['sys_name'] ?? ''));
         if ($device === '') $device = trim((string)($r['vendor'] ?? '') . ' ' . (string)($r['model'] ?? ''));
@@ -87,7 +96,7 @@ if ($networkAlertsReady) {
     }
 }
 $networkRulesReady=snmp_network_rules_schema_available(db());
-if($networkRulesReady){
+if($networkRulesReady&&$agentFilter===null){
     foreach(snmp_network_rule_alerts_list($status,300)as$r){
         $device=trim((string)($r['sys_name']??''));
         if($device==='')$device=trim((string)($r['vendor']??'').' '.(string)($r['model']??''));
@@ -268,6 +277,10 @@ json_out([
     'network_rules_ready' => $networkRulesReady,
     'workflow_ready' => $workflowReady,
     'workflow_users' => $workflowUsers,
+    // With agent_id: that computer's id and how many open or reviewed alerts it has in all, so the page can
+    // say when it could not list every one.
+    'agent_id' => $agentFilter,
+    'agent_alert_total' => $agentFilter !== null ? alerts_active_count_for_agent($agentFilter) : null,
     'alerts'     => $alerts,
     'rules'      => $rules,
     'windows'    => $windows,

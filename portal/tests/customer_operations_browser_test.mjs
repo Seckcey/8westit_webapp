@@ -18,6 +18,7 @@ const fixture=`<?php
 session_start(); define('MP_ASSET_VER','fixture'); define('MP_SINGLE_TENANT_ID',1);
 function e($v):string{return htmlspecialchars((string)$v,ENT_QUOTES,'UTF-8');}
 function enforce_https():void{}
+function time_ago(?string $stamp):string{return $stamp ? '1h ago' : 'never';}
 function require_login():array{return ['id'=>1,'role'=>$_SERVER['HTTP_X_FIXTURE_ROLE']??'admin'];}
 function require_admin():array{if(($_GET['role']??'')==='tech'){http_response_code(403);exit('Admins only');}return require_login();}
 function tenant_require():int{return 1;}
@@ -105,7 +106,7 @@ try {
     assert.equal((await context.request.get(base+'/westy_settings.php',{headers:{'X-Fixture-Role':'tech'}})).status(),403,'settings refuse nonadmin');
     assert.equal((await context.request.post(base+'/westy_settings.php',{form:{csrf:'wrong',revision:'1'}})).status(),403,'settings refuse invalid CSRF');
     await page.goto(base+'/customer_monitoring.php?id=10');
-    assert.equal(await page.title(),'Customer monitoring');
+    assert.equal(await page.title(),'Client monitoring');
     assert.ok(await page.getByRole('heading',{name:'Example Dental — monitoring'}).isVisible());
     assert.match(await page.getByRole('row').filter({hasText:'Front desk'}).getByRole('cell').nth(2).innerText(),/Recent/,'routine Windows inventory must not be labeled stale');
     await page.getByLabel('Service list',{exact:true}).selectOption('replace');

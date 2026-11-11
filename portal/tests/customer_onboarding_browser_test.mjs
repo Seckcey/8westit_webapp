@@ -105,6 +105,16 @@ try {
     const context=await browser.newContext({viewport:{width,height:1000}});const page=await context.newPage();
     page.on('pageerror',e=>errors.push(e.message));
     await page.goto(base+'/clients.php?add=1');
+    // An empty form: the browser refuses the business name first, and the client ID inside the closed
+    // section as well. Only the first refused box is acted on: the person stays in the business name,
+    // and the section they have not opened stays closed.
+    await page.locator('#customer-report-email').focus();
+    await page.getByRole('button',{name:'Review client'}).click();
+    await page.waitForFunction(()=>document.activeElement&&document.activeElement.id==='customer-name',null,{timeout:5000});
+    await page.waitForTimeout(250);
+    assert.equal(await page.evaluate(()=>document.activeElement.id),'customer-name','an empty form leaves the person in the business name');
+    assert.equal(await page.locator('#customer-id-slug').evaluate(el=>el.willValidate&&!el.validity.valid),true,'the client ID is refused too, and is not acted on');
+    assert.equal(await moreOpen(page),false,'an empty form does not open More options');
     await page.locator('#customer-name').fill('House Client '+width);
     await page.locator('#customer-report-email').fill('Reports@Example.test');
     assert.equal(await moreOpen(page),false,'a fresh form asks for the name and the report contact only');

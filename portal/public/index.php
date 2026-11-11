@@ -19,16 +19,14 @@ $onboardingPresentation = mp_onboarding_tutorial_default_state();
 if (($user['role'] ?? '') === 'admin' && $onboarding['eligible'] && !$onboarding['complete']) {
     $onboardingPresentation = mp_onboarding_presentation(db(), tenant_require(), (int)($user['id'] ?? 0));
 }
-// Home sends an administrator to Get set up only while a tour they started is still running: a saved
-// position that is active (the same rule as the tour itself on Clients and Add a computer). "active" is
-// also what an administrator who never started the tour reads as, with nothing saved; redirecting on
-// that alone made Home unreachable for a new MSP until its first computer checked in. Everyone else
-// gets Home, whose own first steps are the same route.
+// Home never sends anyone anywhere: it always opens. Get set up is reached from Home's own first steps
+// and from the rail. A tour that ends normally before a computer checks in is saved as "active", so a
+// redirect on that state sent an administrator back to Get set up every time they chose Home. A tour
+// the person started and has not put aside (a saved, active position, the same rule as on Clients and
+// Add a computer) gets a reminder on Home that offers to continue it. "active" with nothing saved is an
+// administrator who never started the tour: no reminder.
 $guidedSetup = ($user['role'] ?? '') === 'admin' && $onboarding['eligible'] && !$onboarding['complete'];
-if ($guidedSetup && !empty($onboardingPresentation['persisted']) && $onboardingPresentation['status'] === 'active') {
-    header('Location: onboarding.php');
-    exit;
-}
+$tourRunning = $guidedSetup && !empty($onboardingPresentation['persisted']) && $onboardingPresentation['status'] === 'active';
 
 $sources = ['clients' => true, 'agents' => true, 'setups' => true, 'alerts' => true];
 $clients = []; $agents = []; $setups = []; $alerts = [];
@@ -109,11 +107,16 @@ layout_header('Home', $user);
   </section>
 
   <?php if (($user['role'] ?? '') === 'admin' && $onboarding['eligible'] && !$onboarding['complete']
-      && in_array($onboardingPresentation['status'], ['paused', 'skipped'], true)): ?>
+      && ($tourRunning || in_array($onboardingPresentation['status'], ['paused', 'skipped'], true))): ?>
   <div class="mp-next" data-mp-onboarding-reminder>
     <div class="mp-next-body"><span class="mp-next-label">Finish setting up Milepost</span>
       <span class="mp-next-text"><?= $onboarding['client_created'] ? 'Next: connect its first computer.' : 'Next: add a client.' ?></span></div>
+    <?php /* A tour that is still running is continued; one the person paused or skipped is not started again. */ ?>
+    <?php if ($tourRunning): ?>
+    <a class="btn-sm <?= $showFirstComputer && $home['top_items'] === [] && $home['network_alerts'] === 0 ? 'btn-ghost' : 'btn-primary' ?>" href="onboarding.php?tour=1">Continue the tour</a>
+    <?php else: ?>
     <a class="btn-sm <?= $showFirstComputer && $home['top_items'] === [] && $home['network_alerts'] === 0 ? 'btn-ghost' : 'btn-primary' ?>" href="onboarding.php">Continue setup</a>
+    <?php endif; ?>
   </div>
   <?php endif; ?>
 

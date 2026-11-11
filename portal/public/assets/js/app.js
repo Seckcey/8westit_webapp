@@ -563,7 +563,7 @@
       var span = box.querySelector('[data-metric="' + key + '"]');
       var unit = box.querySelector('[data-unit="' + key + '"]');
       var bar = box.querySelector('[data-bar="' + key + '"]');
-      if (span) span.textContent = has ? fmtPct(v) : '—';
+      if (span) span.textContent = has ? fmtPct(v) : 'Not reported';
       if (unit) unit.hidden = !has; // keep the "%" in sync with the value (no "— %" drift)
       if (bar) {
         var pct = has ? Math.max(0, Math.min(100, v)) : 0;
@@ -574,9 +574,9 @@
       }
     });
     var u = box.querySelector('[data-metric="uptime"]');
-    if (u) u.textContent = (d.uptime_secs === null || d.uptime_secs === undefined) ? '—' : humanUptime(d.uptime_secs);
+    if (u) u.textContent = (d.uptime_secs === null || d.uptime_secs === undefined) ? 'Not reported' : humanUptime(d.uptime_secs);
     var us = box.querySelector('[data-metric="user"]');
-    if (us) us.textContent = d.logged_user ? d.logged_user : '—';
+    if (us) us.textContent = d.logged_user ? d.logged_user : 'Not reported';
     var dot = box.querySelector('[data-live-dot]');
     if (dot) dot.className = 'dot ' + (d.online ? 'dot-on' : 'dot-off');
     var f = box.querySelector('[data-live-fresh]');
@@ -596,10 +596,10 @@
     }
     Object.keys(d.rates || {}).forEach(function (key) {
       var target = box.querySelector('[data-rate="' + key + '"]');
-      // No reading is the same dash every other tile shows, not a second word for the same thing.
+      // No reading reads "Not reported", the words every other tile and the Mac and Linux page use.
       var rate = d.rates[key];
       if (target) target.textContent = (typeof rate === 'number' && isFinite(rate))
-        ? metricValue(rate, key.indexOf('disk_') === 0 ? 'B/s' : 'kbps') : '—';
+        ? metricValue(rate, key.indexOf('disk_') === 0 ? 'B/s' : 'kbps') : 'Not reported';
     });
     var times = box.querySelector('[data-live-time]');
     if (times) times.textContent = 'Reading: ' + (d.sampled_at ? new Date(d.sampled_at * 1000).toLocaleString() : 'not reported') +
