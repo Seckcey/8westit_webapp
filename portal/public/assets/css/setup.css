@@ -96,6 +96,18 @@ html[data-theme="dark"] .setup-coast img { content: url('../img/experience-coast
 .setup-table-scroll { overflow-x: auto; max-width: 100%; }
 .setup-existing td > .small { display: block; margin-top: .25rem; }
 .setup-existing table { min-width: 640px; }
+/* How many computers a link has brought in, above their list. */
+.setup-count { display: flex; align-items: baseline; gap: 8px; margin: 0 0 .6rem; font-size: 13.5px; color: var(--slate); }
+.setup-count strong { font: 700 24px/1 var(--font-display); color: var(--ink); font-variant-numeric: tabular-nums; }
+.setup-many-note { max-width: 46ch; }
+.setup-systems-note { margin: .6rem 0 0; }
+/* Setup links: one button to carry on, and the on/off switch behind a Manage menu that opens in place. */
+.setup-link-actions { display: flex; align-items: flex-start; flex-wrap: wrap; gap: 8px; }
+.setup-link-manage > summary { list-style: none; cursor: pointer; display: inline-flex; align-items: center; }
+.setup-link-manage > summary::-webkit-details-marker { display: none; }
+.setup-link-manage > summary::after { content: ""; width: 6px; height: 6px; margin-left: 8px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(45deg) translateY(-2px); }
+.setup-link-manage[open] > summary::after { transform: rotate(-135deg) translateY(-2px); }
+.setup-link-manage form { margin: 8px 0 0; }
 .clients-toolbar { display: flex; align-items: center; gap: .75rem; flex-wrap: wrap; }
 .client-onboarding { margin-bottom: 1.5rem; }
 .client-onboarding > summary { font: 700 16px/1.35 var(--font-display); cursor: pointer; }

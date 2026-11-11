@@ -11,7 +11,7 @@
  * PHP process and the session is carried from one to the next, as a browser's cookie would.
  *
  * A technician, on every path:
- *   - sees no list of setup links and no Continue setup or Disable/Enable;
+ *   - sees no list of setup links and no Continue setup or Turn off/Turn on;
  *   - cannot reopen a link by its number in the address (deploy.php?resume=N), their own workspace's
  *     or anyone's: step 3, the download address and the link itself are not shown;
  *   - cannot switch a link off or back on by a hand-made request;
@@ -156,10 +156,10 @@ $post = static fn(array $fields): array => ['csrf' => 'synthetic-csrf'] + $field
 // ── A technician: no list ──────────────────────────────────────────────────────────────────────────
 $r = $open($tech);
 links_check('technician: Add a computer opens', $r['status'] === 200 && str_contains($r['page'], '<title>Add a computer</title>') && str_contains($r['page'], 'Who is this computer for?'));
-links_check('technician: no list of setup links', !str_contains($r['page'], 'Your existing setup links') && !str_contains($r['page'], 'setup-existing'));
+links_check('technician: no list of setup links', !str_contains($r['page'], '<summary>Setup links <span') && !str_contains($r['page'], 'setup-existing'));
 links_check('technician: none of the links is named', !str_contains($r['page'], 'Front-office-site') && !str_contains($r['page'], 'Switched-off-site'));
-links_check('technician: no Continue setup, no Disable or Enable', !str_contains($r['page'], 'Continue setup') && !str_contains($r['page'], 'name="action" value="toggle"')
-    && !str_contains($r['page'], '>Disable<') && !str_contains($r['page'], '>Enable<'));
+links_check('technician: no Continue setup, no Turn off or Turn on', !str_contains($r['page'], 'Continue setup') && !str_contains($r['page'], 'name="action" value="toggle"')
+    && !str_contains($r['page'], '>Turn off<') && !str_contains($r['page'], '>Turn on<'));
 links_check('technician: no link, key or download address anywhere on the page', !$showsALink($r));
 
 // ── A technician: cannot reopen a link by its number ───────────────────────────────────────────────
@@ -191,7 +191,7 @@ links_check('technician: Create setup link makes a link', $newId > 0 && $keyStat
 $session = $made['session'];
 $r = $open($tech, ['resume' => (string)$newId, 'system' => 'windows'], [], $session);
 links_check('technician: the link they just made opens on step 3', $showsALink($r) && str_contains($r['page'], 'Example Dental') && str_contains($r['page'], 'data-setup-download'));
-links_check('technician: still no list, Continue setup or Disable on that screen', !str_contains($r['page'], 'Your existing setup links') && !str_contains($r['page'], 'name="action" value="toggle"'));
+links_check('technician: still no list, Continue setup or Turn off on that screen', !str_contains($r['page'], '<summary>Setup links <span') && !str_contains($r['page'], 'name="action" value="toggle"'));
 $session = $r['session'];
 $r = $open($tech, ['resume' => (string)$newId, 'system' => 'windows'], [], $session);
 links_check('technician: that screen\'s own reload (Refresh status) still works', $showsALink($r));
@@ -219,10 +219,10 @@ links_check('technician: cannot switch off even the link they made', $keyState($
 // ── An administrator can still do all of it ────────────────────────────────────────────────────────
 $r = $open($admin);
 links_check('administrator: the list is there, with every link of this workspace and none of another',
-    str_contains($r['page'], 'Your existing setup links') && str_contains($r['page'], 'Front-office-site') && str_contains($r['page'], 'Switched-off-site')
+    str_contains($r['page'], '<summary>Setup links <span') && str_contains($r['page'], 'Front-office-site') && str_contains($r['page'], 'Switched-off-site')
     && str_contains($r['page'], 'Reception') && !str_contains($r['page'], 'Their-site'));
-links_check('administrator: Continue setup and Disable/Enable are offered', str_contains($r['page'], 'href="deploy.php?resume=301"')
-    && str_contains($r['page'], 'name="action" value="toggle"') && str_contains($r['page'], '>Disable<') && str_contains($r['page'], '>Enable<'));
+links_check('administrator: Continue setup and Turn off/Turn on are offered', str_contains($r['page'], 'href="deploy.php?resume=301"')
+    && str_contains($r['page'], 'name="action" value="toggle"') && str_contains($r['page'], '>Turn off<') && str_contains($r['page'], '>Turn on<'));
 $r = $open($admin, ['resume' => '301']);
 links_check('administrator: a link reopens on step 3', $showsALink($r) && str_contains($r['page'], 'Example Dental'));
 $r = $open($admin, ['resume' => (string)$newId]);

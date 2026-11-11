@@ -302,6 +302,7 @@ layout_header('Add a computer', $user, true, $newReady, '', $statusChecking ? 's
         <div class="setup-device-tabs" role="group" aria-label="Where are you installing Milepost?">
           <button type="button" class="is-selected" data-setup-target="this" aria-pressed="true">This computer</button>
           <button type="button" data-setup-target="another" aria-pressed="false">Another computer</button>
+          <button type="button" data-setup-target="many" aria-pressed="false">Many computers</button>
         </div>
         <div class="setup-install-body" data-setup-panel="this">
           <ol class="setup-instructions">
@@ -318,6 +319,23 @@ layout_header('Add a computer', $user, true, $newReady, '', $statusChecking ? 's
             <li><span>Come back here. The computer appears below.</span></li>
           </ol>
           <div class="qr setup-qr" id="qr-new" data-qr-text="<?= e($url) ?>" aria-label="Setup link QR code"></div>
+        </div>
+        <?php /* Many computers: the same link, sent to everyone. Nothing new is made and the link is not
+                 written here a second time: the code above is moved in by the script, and the Copy button
+                 below is the one this step already had. */
+              $linkEnds = (string)($readyRow['expires_at'] ?? '');
+              $linkEndsAt = $linkEnds !== '' ? strtotime($linkEnds . ' UTC') : false; ?>
+        <div class="setup-install-body" data-setup-panel="many" hidden>
+          <div>
+            <ol class="setup-instructions">
+              <li><span>Copy the setup link and send it to everyone who needs Milepost</span></li>
+              <li><span>Each person opens it on their own computer, downloads the installer and runs it</span></li>
+              <li><span>Come back here. Each computer appears below when it checks in.</span></li>
+            </ol>
+            <p class="setup-quiet setup-many-note">One link is enough: every computer added with it goes under <?= e($selectedClient['name']) ?>.
+              <?= $linkEndsAt !== false ? 'The link stops working on ' . e(gmdate('j M Y', $linkEndsAt)) . ' (UTC).' : 'The link keeps working until an administrator turns it off.' ?>
+              Each downloaded installer must be run within four hours.</p>
+          </div>
         </div>
         <div class="setup-actions" data-mp-tour="deploy-windows">
           <a class="btn-primary" href="<?= e($url) ?>" data-setup-download>Download installer</a>
@@ -355,7 +373,9 @@ layout_header('Add a computer', $user, true, $newReady, '', $statusChecking ? 's
             <div><strong>Waiting for the first computer.</strong>
               <p>If the installer shows an error, it stays on that computer’s screen.</p></div>
           </div>
-          <?php else: ?>
+          <?php else: $connectedCount = count($enrollmentReceipts); /* the list holds the latest 50 */ ?>
+          <p class="setup-count"><strong><?= $connectedCount >= 50 ? '50+' : $connectedCount ?></strong>
+            <span><?= $connectedCount === 1 ? 'computer' : 'computers' ?> so far<?= $connectedCount >= 50 ? '. The latest 50 are listed.' : '' ?></span></p>
           <ul class="setup-computers"<?= $firstCheckedIn ? '' : ' data-setup-before-arrival' ?>>
             <?php foreach ($enrollmentReceipts as $index => $receipt): $connection = $connections[$index];
                 $tone = ['reporting' => 'tag-done', 'inventory' => 'tag-queued', 'waiting' => 'tag-queued', 'stale' => 'tag-error'][$connection['state']] ?? 'tag-queued';
@@ -440,6 +460,9 @@ layout_header('Add a computer', $user, true, $newReady, '', $statusChecking ? 's
             <?php if ($macEnabled): ?><label class="setup-system"><input type="radio" name="system" value="mac" <?= $system === 'mac' ? 'checked' : '' ?>><span class="setup-os-icon" aria-hidden="true">⌘</span><strong>macOS</strong><span class="muted small">Install using Terminal</span></label><?php endif; ?>
             <?php if ($linuxEnabled): ?><label class="setup-system"><input type="radio" name="system" value="linux" <?= $system === 'linux' ? 'checked' : '' ?>><span class="setup-os-icon" aria-hidden="true">&gt;_</span><strong>Linux</strong><span class="muted small">Install using a terminal</span></label><?php endif; ?>
           </fieldset>
+          <?php if (!$macEnabled || !$linuxEnabled): ?><p class="muted small setup-systems-note"><?= !$macEnabled && !$linuxEnabled
+              ? 'macOS and Linux setup are not switched on for this Milepost.'
+              : (!$macEnabled ? 'macOS setup is not switched on for this Milepost.' : 'Linux setup is not switched on for this Milepost.') ?></p><?php endif; ?>
           <details class="setup-details" data-mp-tour="deploy-options"><summary>Optional setup details</summary><div class="setup-details-content form-grid">
             <label>Site / location <span class="opt">(optional)</span><input name="site" maxlength="128" placeholder="Main office"></label>
             <label>Computer name prefix <span class="opt">(optional)</span><input name="name_prefix" maxlength="32" placeholder="OFFICE-"></label>
@@ -475,16 +498,24 @@ layout_header('Add a computer', $user, true, $newReady, '', $statusChecking ? 's
   <?php endif; ?>
   <?php if ($canAddClient): /* the list, Continue setup and Disable/Enable are administrators' */ ?>
   <details class="card setup-existing" data-mp-tour="deploy-existing" <?= !$newReady && $keys ? 'open' : '' ?>>
-    <summary>Your existing setup links <span class="muted small"><?= count($keys) ?></span></summary>
-    <p class="muted small">Continue a setup without making another link. Disabling a link stops future installs; it does not remove computers already added.</p>
+    <summary>Setup links <span class="muted small"><?= count($keys) ?></span></summary>
+    <p class="muted small">Continue a setup without making another link. Turning a link off stops future installs; it does not remove computers already added.</p>
     <div class="setup-table-scroll"><table class="grid" data-phone="stack">
-      <thead><tr><th>Client · Site</th><th>Link status</th><th>Enrollments</th><th>Next step</th><th>Manage link</th></tr></thead><tbody>
-      <?php foreach ($keys as $k): $expired = !empty($k['expires_at']) && strtotime($k['expires_at'] . ' UTC') <= time(); $usable = $k['is_active'] && !$expired && $k['client_id'] !== null; ?>
-        <tr><td><strong><?= e($k['client_name'] ?? 'No client assigned') ?></strong><?php if (!empty($k['site'])): ?><span class="muted small"><?= e($k['site']) ?></span><?php endif; ?></td>
-          <td><?= $k['client_id'] === null ? 'No client — enrollment refused' : (!$k['is_active'] ? 'Disabled' : ($expired ? 'Expired' : 'Ready to use')) ?></td>
+      <thead><tr><th>Client</th><th>Site</th><th>Status</th><th>Computers added</th><th>Next step</th></tr></thead><tbody>
+      <?php foreach ($keys as $k): $expired = !empty($k['expires_at']) && strtotime($k['expires_at'] . ' UTC') <= time(); $usable = $k['is_active'] && !$expired && $k['client_id'] !== null;
+          $linkFor = (string)($k['client_name'] ?? 'no client') . (!empty($k['site']) ? ', ' . $k['site'] : ''); ?>
+        <tr><td><strong><?= e($k['client_name'] ?? 'No client') ?></strong></td>
+          <td><?php if (!empty($k['site'])): ?><?= e($k['site']) ?><?php else: ?><span class="muted">None</span><?php endif; ?></td>
+          <td><?php if ($k['client_id'] === null): ?><span class="tag tag-error">No client. This link can’t be used.</span>
+              <?php elseif (!$k['is_active']): ?><span class="tag">Turned off</span>
+              <?php elseif ($expired): ?><span class="tag tag-queued">Expired</span>
+              <?php else: ?><span class="tag tag-done">Ready to use</span><?php endif; ?></td>
           <td><?= (int)$k['use_count'] ?></td>
-          <td><?php if ($usable): ?><a class="btn-sm btn-ghost" href="deploy.php?resume=<?= (int)$k['id'] ?>">Continue setup →</a><?php else: ?><span class="muted">Unavailable</span><?php endif; ?></td>
-          <td><form method="post"><input type="hidden" name="csrf" value="<?= e($csrf) ?>"><input type="hidden" name="action" value="toggle"><input type="hidden" name="id" value="<?= (int)$k['id'] ?>"><input type="hidden" name="is_active" value="<?= $k['is_active'] ? 0 : 1 ?>"><button class="btn-sm btn-ghost"><?= $k['is_active'] ? 'Disable' : 'Enable' ?></button></form></td>
+          <?php /* One button to carry on, and the on/off switch behind Manage. The form is the form it was. */ ?>
+          <td><div class="setup-link-actions"><?php if ($usable): ?><a class="btn-sm btn-ghost" href="deploy.php?resume=<?= (int)$k['id'] ?>">Continue setup →</a><?php endif; ?>
+            <details class="setup-link-manage"><summary class="btn-sm btn-ghost" aria-label="Manage the setup link for <?= e($linkFor) ?>">Manage</summary>
+              <form method="post"><input type="hidden" name="csrf" value="<?= e($csrf) ?>"><input type="hidden" name="action" value="toggle"><input type="hidden" name="id" value="<?= (int)$k['id'] ?>"><input type="hidden" name="is_active" value="<?= $k['is_active'] ? 0 : 1 ?>"><button class="btn-sm btn-ghost"><?= $k['is_active'] ? 'Turn off' : 'Turn on' ?></button></form>
+            </details></div></td>
         </tr>
       <?php endforeach; ?>
       <?php if (!$keys): ?><tr><td colspan="5">No setup links yet. Choose a client above to begin.</td></tr><?php endif; ?>

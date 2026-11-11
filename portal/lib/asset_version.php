@@ -6,4 +6,4 @@
  */
 declare(strict_types=1);
 
-if (!defined('MP_ASSET_VER')) define('MP_ASSET_VER', '20261111-setup-link-page-v2');
+if (!defined('MP_ASSET_VER')) define('MP_ASSET_VER', '20261111-many-computers-v1');
