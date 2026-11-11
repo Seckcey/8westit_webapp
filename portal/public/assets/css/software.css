@@ -1,0 +1,35 @@
+/* Software inventory, app computers and licence forms. Shared theme tokens only. */
+.software-page { min-width: 0; }
+.software-page .sw-tabs { display: flex; gap: 8px; flex-wrap: wrap; margin: 0 0 20px; }
+.software-page .sw-tabs a { min-height: 36px; padding: 8px 16px; border: 1px solid var(--line-strong); border-radius: var(--r-md); background: var(--surface); font-weight: 600; }
+.software-page .sw-tabs a[aria-current] { background: var(--mp-accent-soft); color: var(--mp-accent-ink); border-color: var(--blue); }
+.software-page .sw-search { max-width: none; align-items: flex-end; flex-wrap: wrap; gap: 12px; margin-bottom: 20px; }
+.software-page .sw-search label { display: flex; flex-direction: column; gap: 6px; min-width: 0; flex: 1 1 200px; font-size: 13px; font-weight: 600; margin: 0; }
+.software-page .sw-search .sw-search-field input[type=search] { padding-left: 12px !important; }
+.software-page .sw-search select { width: 100%; margin: 0; }
+.software-page .sw-search button { flex-shrink: 0; }
+.software-page .sw-computers { width: 100%; table-layout: fixed; }
+.software-page .sw-computers td { overflow-wrap: anywhere; }
+.software-page .grid tbody td { height: 52px; }
+.software-page .grid td > a { display: inline-flex; align-items: center; min-height: 36px; }
+.software-page .sw-seats { display: block; width: 120px; max-width: 100%; height: 12px; margin-top: 6px; accent-color: var(--green); }
+.software-page .sw-seats::-webkit-meter-bar { background: var(--surface-3); border: 0; }
+.software-page .sw-seats::-webkit-meter-optimum-value { background: var(--green); }
+.software-page .sw-seats.sw-near::-webkit-meter-optimum-value { background: var(--amber); }
+.software-page .sw-seats.sw-over::-webkit-meter-optimum-value { background: var(--mp-urgent); }
+.software-page .sw-seats::-moz-meter-bar { background: var(--green); }
+.software-page .sw-seats.sw-near::-moz-meter-bar { background: var(--amber); }
+.software-page .sw-seats.sw-over::-moz-meter-bar { background: var(--mp-urgent); }
+.software-page .sw-editor { margin-top: 20px; }
+.software-page .sw-editor > summary { display: list-item; width: fit-content; cursor: pointer; min-height: 36px; }
+.software-page .sw-editor .rule-editor { margin-top: 16px; border: 0; padding: 0; background: none; }
+.software-page :is(a, button, input, select, summary):focus-visible { outline: 2px solid var(--mp-focus); outline-offset: 2px; }
+@media(max-width:1150px) {
+  .software-page .grid.fleet-stack tbody td { height: auto; }
+}
+@media(max-width:780px) {
+  .software-page .grid td > a { min-height: 44px; }
+  .software-page .sw-tabs a, .software-page .sw-editor > summary { min-height: 44px; }
+  .software-page .sw-search label { flex-basis: 100%; }
+  .software-page .sw-computers { table-layout: auto; }
+}

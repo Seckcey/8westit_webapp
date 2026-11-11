@@ -23,6 +23,7 @@ require_once __DIR__ . '/../lib/lan_deploy.php';
 require_once __DIR__ . '/../lib/installer_delivery.php';
 require_once __DIR__ . '/../lib/update.php';
 require_once __DIR__ . '/../lib/jobs.php';
+require_once __DIR__ . '/../lib/network_navigation.php';
 enforce_https();
 $user = require_login();
 
@@ -203,7 +204,14 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             $_SESSION['mp_flash'] = lan_deploy_queue($_POST, $user);
         }
     }
-    header('Location: network.php'); exit;
+    // Return to this workspace's selected client; this is navigation, never action authority.
+    $returnClient = is_string($_POST['client'] ?? null) && ctype_digit($_POST['client']) ? (int)$_POST['client'] : null;
+    $returnUrl = 'network.php';
+    $returnClients = tenant_query(db(), 'SELECT id, name FROM clients WHERE tenant_id = ? ORDER BY name', [tenant_require()])->fetchAll();
+    foreach ($returnClients as $candidate) {
+        if ((int)$candidate['id'] === $returnClient) { $returnUrl .= '?client=' . $returnClient; break; }
+    }
+    header('Location: ' . $returnUrl); exit;
 }
 
 // ── GET: assemble the client → /24 → nodes tree + the online-sender map ──────────────────────
@@ -226,9 +234,10 @@ $tree = [];      // clientName => [ "a.b.c" => [nodes...] ]
 if ($lanOn) {
     $rows = tenant_query(db(), 'SELECT n.*, c.name AS client_name FROM lan_nodes n
            LEFT JOIN clients c ON c.id = n.client_id
-          WHERE (c.tenant_id = ? OR n.client_id IS NULL)
+           LEFT JOIN agents reporting_agent ON reporting_agent.id = n.agent_id
+          WHERE (c.tenant_id = ? OR (n.client_id IS NULL AND reporting_agent.tenant_id = ?))
           ORDER BY c.name IS NULL, c.name, n.ip',
-        [tenant_require()]
+        [tenant_require(), tenant_require()]
     )->fetchAll();
     foreach ($rows as $r) {
         $cn = $r['client_name'] ?? '— Unassigned —';
@@ -294,11 +303,44 @@ if ($isAdmin && $deployOn && $lanOn && $tree) {
     }
 }
 
+// Navigation metadata uses the same client list boundary as the existing client picker.
+$networkClients = tenant_query(db(), 'SELECT id, name FROM clients WHERE tenant_id = ? ORDER BY name', [tenant_require()])->fetchAll();
+$selectedClient = isset($_GET['client']) && is_string($_GET['client']) && ctype_digit($_GET['client']) ? (int)$_GET['client'] : null;
+$networkClient = null;
+foreach ($networkClients as $candidate) if ((int)$candidate['id'] === $selectedClient) $networkClient = $candidate;
+$scanCounts = [];
+foreach ($tree as $nets) foreach ($nets as $nodes) foreach ($nodes as $node) {
+    $cid = (int)($node['client_id'] ?? 0);
+    $scanCounts[$cid] = ($scanCounts[$cid] ?? 0) + 1;
+}
+if (isset($scanCounts[0])) {
+    $networkClients[] = ['id' => 0, 'name' => 'Unassigned'];
+    if ($selectedClient === 0) $networkClient = ['id' => 0, 'name' => 'Unassigned'];
+}
+$displayTree = $networkClient === null ? [] : network_scan_tree_for_client($tree, $selectedClient);
+
 $csrf = csrf_token();
 layout_header('Network', $user);
 ?>
 <link rel="stylesheet" href="assets/css/fleet-screens.css?v=<?= e(MP_ASSET_VER) ?>-fleet3">
-<div class="page-head"><h2>Network</h2></div>
+<?php if ($networkClient === null): ?><link rel="stylesheet" href="assets/css/network-navigation.css?v=<?= e(MP_ASSET_VER) ?>-network1"><?php endif; ?>
+<?php if ($networkClient !== null): render_network_navigation($networkClient, 'scan', $isAdmin); else: ?>
+<div class="page-head"><h2>Network</h2></div><p class="page-sub">Choose a client to see its network sources.</p>
+<?php endif; ?>
+<form method="get" class="network-client-picker">
+  <label>Client<select name="client" aria-label="Client"><option value="">All clients</option><?php foreach ($networkClients as $c): ?><option value="<?= (int)$c['id'] ?>" <?= (int)$c['id'] === $selectedClient ? 'selected' : '' ?>><?= e($c['name']) ?></option><?php endforeach; ?></select></label>
+  <button class="btn-ghost">Open network</button>
+</form>
+<?php if ($selectedClient !== null && $networkClient === null): ?><p role="status">Choose a client from the list to view its network.</p><?php endif; ?>
+<?php if ($networkClient === null): ?>
+<section class="card"><h3>Client networks</h3>
+  <?php if (!$networkClients): ?><p>No clients yet. <a href="clients.php">Open clients</a> to get started.</p><?php else: ?>
+  <ul class="network-client-list"><?php foreach ($networkClients as $c): $cid = (int)$c['id']; ?><li>
+    <a href="network.php?client=<?= $cid ?>"><?= e($c['name']) ?></a>
+    <span class="muted"><?= (int)($scanCounts[$cid] ?? 0) ?> found by scan</span>
+  </li><?php endforeach; ?></ul><?php endif; ?>
+</section>
+<?php endif; ?>
 <?php if ($flash): ?><div class="alert<?= $flash[0] === 'ok' ? ' alert-ok' : '' ?>"><?= e($flash[1]) ?></div><?php endif; ?>
 
 <?php if (!$lanOn): ?>
@@ -312,7 +354,7 @@ layout_header('Network', $user);
   </details>
   <?php endif; ?>
 </section>
-<?php elseif (!$tree): ?>
+<?php elseif ($networkClient !== null && !$displayTree): ?>
 <section class="card">
   <h3>Nothing found yet</h3>
   <p class="muted">Devices appear here after a computer on that network finishes a scan. Scans run every
@@ -329,6 +371,7 @@ layout_header('Network', $user);
     credential, the push tries the agent's own identity, then can prompt at the source computer.</p>
   <form method="post" class="inline-form">
     <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
+    <input type="hidden" name="client" value="<?= $selectedClient === null ? '' : (int)$selectedClient ?>">
     <input type="hidden" name="action" value="cred_add">
     <label>Client
       <select name="client_id" required>
@@ -353,6 +396,7 @@ layout_header('Network', $user);
         <td>
           <form method="post" class="inline-form" onsubmit="return confirm('Delete this credential? Pushes using it will fail until a new one is stored.');">
             <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
+            <input type="hidden" name="client" value="<?= $selectedClient === null ? '' : (int)$selectedClient ?>">
             <input type="hidden" name="action" value="cred_delete">
             <input type="hidden" name="cred_id" value="<?= (int)$cr['id'] ?>">
             <button class="btn-sm btn-ghost">Delete</button>
@@ -366,7 +410,7 @@ layout_header('Network', $user);
 </section>
 <?php endif; ?>
 
-<?php foreach ($tree as $clientName => $nets): ?>
+<?php foreach ($displayTree as $clientName => $nets): ?>
 <section class="card">
   <h3><?= e($clientName) ?></h3>
   <?php foreach ($nets as $s24 => $nodes):
@@ -379,6 +423,7 @@ layout_header('Network', $user);
         <?php if ($sender): ?>
         <form method="post" class="inline-form">
           <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
+          <input type="hidden" name="client" value="<?= $selectedClient === null ? '' : (int)$selectedClient ?>">
           <input type="hidden" name="action" value="scan_now">
           <input type="hidden" name="agent_id" value="<?= (int)$sender['id'] ?>">
           <button class="btn-sm btn-ghost" title="Queue a fresh scan via <?= e($sender['hostname'] ?: ('agent #' . $sender['id'])) ?>">Scan now</button>
@@ -398,6 +443,7 @@ layout_header('Network', $user);
             data-sender-hostname="<?= e($sender['hostname'] ?: ('agent #' . $sender['id'])) ?>"
             onsubmit="return confirm('Push-install the Milepost agent on the target machine(s)? They enroll under this client. Runs from ' + this.dataset.senderHostname + '.');">
         <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
+        <input type="hidden" name="client" value="<?= $selectedClient === null ? '' : (int)$selectedClient ?>">
         <input type="hidden" name="action" value="deploy">
         <input type="hidden" name="client_id" value="<?= $nodeClient ?>">
         <input type="hidden" name="s24" value="<?= e($s24) ?>">
@@ -455,6 +501,7 @@ layout_header('Network', $user);
               <?php if (!$n['is_online'] && $n['mac'] !== '' && $sender): ?>
               <form method="post" class="inline-form">
                 <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
+                <input type="hidden" name="client" value="<?= $selectedClient === null ? '' : (int)$selectedClient ?>">
                 <input type="hidden" name="action" value="wol_send">
                 <input type="hidden" name="node_id" value="<?= (int)$n['id'] ?>">
                 <button class="btn-sm btn-ghost">Wake</button>

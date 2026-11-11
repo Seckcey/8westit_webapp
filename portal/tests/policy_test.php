@@ -72,14 +72,24 @@ require_once $root . '/portal/lib/policy.php';
 require_once $root . '/portal/lib/customer_monitoring_view.php';
 
 $PASS = 0; $FAIL = 0;
-t('monitoring preview uses alert floor', mp_monitoring_inherited_placeholder([], 'cpu', 'warning') === '90, inherited');
+t('monitoring preview uses alert floor', mp_monitoring_inherited_placeholder([], 'cpu', 'warning', 10) === '90, inherited');
 $previewAssignments = ['global:' => [['doc' => ['thresholds' => ['cpu' => ['warning' => 80, 'critical' => 92]]]]],
-    'client:10' => [['doc' => ['thresholds' => ['cpu' => ['warning' => 40]]]]],
+    'client:10' => [['assignment_id' => 11, 'doc' => ['thresholds' => ['cpu' => ['warning' => 40]]]],
+        ['assignment_id' => 12, 'doc' => ['thresholds' => ['cpu' => ['warning' => 60]]]]],
     'device:10' => [['doc' => ['thresholds' => ['cpu' => ['warning' => 20]]]]]];
-t('monitoring preview excludes descendants', mp_monitoring_inherited_placeholder($previewAssignments, 'cpu', 'warning') === '80, inherited');
-t('monitoring preview admits unavailable policies', mp_monitoring_inherited_placeholder(null, 'cpu', 'warning') === 'Unavailable');
+t('monitoring preview includes other client policies and excludes its own assignment', mp_monitoring_inherited_placeholder($previewAssignments, 'cpu', 'warning', 10, 12) === '40, inherited');
+t('monitoring preview without an own assignment includes all client policies', mp_monitoring_inherited_placeholder($previewAssignments, 'cpu', 'warning', 10) === '60, inherited');
+t('monitoring preview excludes other clients and computer overrides', mp_monitoring_inherited_placeholder($previewAssignments, 'cpu', 'warning', 20) === '80, inherited');
+t('monitoring preview leaves the real assignments untouched', count($previewAssignments['client:10']) === 2);
+t('monitoring preview admits unavailable policies', mp_monitoring_inherited_placeholder(null, 'cpu', 'warning', 10) === 'Unavailable');
 $previewAssignments['global:'][0]['doc']['thresholds']['cpu']['enabled'] = false;
-t('monitoring preview preserves disabled rule', mp_monitoring_inherited_placeholder($previewAssignments, 'cpu', 'warning') === 'Not set, inherited');
+t('monitoring preview names a disabled rule', mp_monitoring_inherited_placeholder($previewAssignments, 'cpu', 'warning', 10, 12) === 'Off, inherited');
+$previewAssignments['client:10'][0]['doc']['thresholds']['cpu']['enabled'] = true;
+t('monitoring preview honors another client policy enabling a rule', mp_monitoring_inherited_placeholder($previewAssignments, 'cpu', 'warning', 10, 12) === '40, inherited');
+$previewAssignments['client:10'][0]['doc']['thresholds']['cpu']['warning'] = null;
+t('monitoring preview distinguishes unset from off', mp_monitoring_inherited_placeholder($previewAssignments, 'cpu', 'warning', 10, 12) === 'Not set, inherited');
+$identified = policy_bucket_rows([['assignment_id'=>12, 'scope_type'=>'client', 'scope_id'=>10, 'priority'=>100, 'doc_json'=>'{}']]);
+t('loaded assignments keep the identity needed by previews', $identified['client:10'][0]['assignment_id'] === 12);
 
 function t(string $name, bool $cond): void
 {

@@ -38,6 +38,7 @@ foreach ($cases as $name => $hostname) {
     $formId = 'dep-7-192022';
     $csrf = 'synthetic-csrf-&-"-token';
     $nodeClient = 7;
+    $selectedClient = 7;
     $s24 = '192.0.2';
     $depsByClient = [7 => [['id' => 17, 'label' => 'Fixture enrollment', 'site' => 'Test site', 'bundle_rustdesk' => 1]]];
     $credsByClient = [7 => [['id' => 23, 'label' => 'Fixture credential', 'username' => 'TEST\\fixture']]];
