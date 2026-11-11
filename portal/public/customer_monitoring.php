@@ -52,10 +52,10 @@ layout_header('Client monitoring', $user);
   <textarea id="services" name="services" rows="4" maxlength="2200" placeholder="Spooler"><?= e($formValue('services', implode("\n", $doc['monitor_services'] ?? []))) ?></textarea>
   <p class="muted small">Use the service name from Windows, up to 32 names. Watch services that should stay running; BITS and Windows Update normally stop when idle.</p>
   <h2>Alert thresholds</h2>
-  <p class="muted">Leave both boxes empty to inherit the workspace values shown below. Site, group and computer overrides still apply. CPU and memory must stay above the threshold for 10 minutes; disk thresholds apply on the next reading.</p>
+  <p class="muted">Leave both boxes empty to use the inherited values shown below. Site, group and computer overrides still apply. CPU and memory must stay above the threshold for 10 minutes; disk thresholds apply on the next reading.</p>
   <div class="table-wrap"><table><thead><tr><th>Reading</th><th>Warning</th><th>Critical</th></tr></thead><tbody>
   <?php foreach (mp_customer_monitoring_metrics() as $key => [$label, $op, $max]): ?><tr><th><?= e($label) ?></th>
-    <?php foreach (['warning', 'critical'] as $level): ?><td><input type="number" step="0.01" min="0" max="<?= $max ?>" name="<?= $key ?>_<?= $level ?>" aria-label="<?= e($label . ' ' . $level) ?>" placeholder="<?= e(mp_monitoring_inherited_placeholder($assignments, $key, $level)) ?>" value="<?= e($formValue($key . '_' . $level, isset($doc['thresholds'][$key][$level]) ? (string)$doc['thresholds'][$key][$level] : '')) ?>"></td><?php endforeach; ?>
+    <?php foreach (['warning', 'critical'] as $level): ?><td><input type="number" step="0.01" min="0" max="<?= $max ?>" name="<?= $key ?>_<?= $level ?>" aria-label="<?= e($label . ' ' . $level) ?>" placeholder="<?= e(mp_monitoring_inherited_placeholder($assignments, $key, $level, $clientId, isset($row['assignment']['id']) ? (int)$row['assignment']['id'] : null)) ?>" value="<?= e($formValue($key . '_' . $level, isset($doc['thresholds'][$key][$level]) ? (string)$doc['thresholds'][$key][$level] : '')) ?>"></td><?php endforeach; ?>
   </tr><?php endforeach; ?>
   </tbody></table></div>
   <label for="av-mode">Windows antivirus status monitoring</label>
