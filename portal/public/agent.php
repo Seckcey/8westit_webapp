@@ -624,7 +624,106 @@ $metricsPort = parse_url(rt_metrics_ws_url(), PHP_URL_PORT);
 layout_header($agent['display_name'] ?: $agent['hostname'], $user, true, false,
     is_string($metricsOrigin) ? 'wss://' . $metricsOrigin . ($metricsPort ? ':' . $metricsPort : '') : '');
 // Page fixes on top of endpoint.css; its own version suffix, so a change here needs no shared version bump.
-echo '<link rel="stylesheet" href="assets/css/computer.css?v=' . e(MP_ASSET_VER) . '-c4">';
+echo '<link rel="stylesheet" href="assets/css/computer.css?v=' . e(MP_ASSET_VER) . '-c5">';
+
+/* ── Confirmation before an action that changes this computer. One dialog, built like the ones on the
+   Mac and Linux page (.ep-drawer), in place of the browser's own confirm box. It is on the page and its
+   script has run before any form below exists, in the tabbed page and the classic layout alike, so a
+   form marked data-cp-confirm cannot be sent without it. It only asks: the POST handlers above decide
+   who may do what, exactly as before. ── */
+require_once __DIR__ . '/../lib/endpoint_view.php';   // mp_endpoint_icon()
+?>
+<dialog class="ep-drawer cp-confirm" id="cp-confirm" aria-labelledby="cp-confirm-title">
+  <button type="button" class="ep-close" data-cp-confirm-cancel aria-label="Close"><?= mp_endpoint_icon('close') ?></button>
+  <h2 id="cp-confirm-title"></h2>
+  <p><strong><?= e($agent['display_name'] ?: $agent['hostname']) ?></strong><?php if (($agent['client_name'] ?? '') !== ''): ?><br><?= e($agent['client_name']) ?><?php endif; ?></p>
+  <p class="cp-confirm-body" id="cp-confirm-body" hidden></p>
+  <div class="ep-drawer-actions">
+    <button type="button" class="btn-ghost" data-cp-confirm-cancel>Cancel</button>
+    <button type="button" class="btn-primary" data-cp-confirm-ok></button>
+  </div>
+</dialog>
+<script>
+/* Computer page: ask before a form or a tool changes this computer. Text only (textContent). */
+(function () {
+  'use strict';
+  var dialog = document.getElementById('cp-confirm');
+  var title = document.getElementById('cp-confirm-title');
+  var body = document.getElementById('cp-confirm-body');
+  var okButton = dialog ? dialog.querySelector('[data-cp-confirm-ok]') : null;
+  var settle = null, opener = null;
+
+  function finish(answer) {
+    var done = settle; settle = null;
+    if (dialog && dialog.open) dialog.close();
+    if (opener && opener.isConnected && typeof opener.focus === 'function') opener.focus();
+    opener = null;
+    if (done) done(answer);
+  }
+  /* Ask. Resolves true only when the person presses the dialog's own button. A browser without
+     <dialog> gets the browser's confirm box, so the question is never skipped. */
+  function noDialog() { return !dialog || !okButton || typeof dialog.showModal !== 'function'; }
+  function plain(question) {
+    var text = String(question.title || 'Continue?'), more = String(question.body || '');
+    return more ? text + '\n\n' + more : text;
+  }
+  function ask(question) {
+    var text = String(question.title || 'Continue?');
+    var more = String(question.body || '');
+    if (noDialog()) return Promise.resolve(window.confirm(plain(question)));
+    if (settle) finish(false);                       // a second question replaces an unanswered one
+    title.textContent = text;
+    body.textContent = more; body.hidden = more === '';
+    okButton.textContent = String(question.ok || 'Continue');
+    okButton.className = question.danger ? 'btn-danger' : 'btn-primary';
+    opener = question.opener || document.activeElement;
+    return new Promise(function (resolve) {
+      settle = resolve;
+      dialog.showModal();
+      // What cannot be undone starts on Cancel; everything else starts on its own button.
+      (question.danger ? dialog.querySelector('.ep-drawer-actions [data-cp-confirm-cancel]') : okButton).focus();
+    });
+  }
+  window.mpComputerConfirm = ask;
+
+  if (dialog) {
+    okButton.addEventListener('click', function () { finish(true); });
+    [].forEach.call(dialog.querySelectorAll('[data-cp-confirm-cancel]'), function (b) { b.addEventListener('click', function () { finish(false); }); });
+    dialog.addEventListener('cancel', function (ev) { ev.preventDefault(); finish(false); });          // Escape
+    dialog.addEventListener('click', function (ev) { if (ev.target === dialog) finish(false); });      // the dimmed page
+  }
+
+  /* A form, or the button that sends it, marked data-cp-confirm is held until the answer is yes. It is
+     then sent as it was, with the same button, so the request is the one the form always made. */
+  var answered = new WeakSet();
+  document.addEventListener('submit', function (ev) {
+    var form = ev.target;
+    if (!(form instanceof HTMLFormElement)) return;
+    var button = ev.submitter || null;
+    var marked = button && button.hasAttribute('data-cp-confirm') ? button : (form.hasAttribute('data-cp-confirm') ? form : null);
+    if (!marked) return;
+    if (answered.has(form)) { answered.delete(form); return; }
+    var question = { title: marked.getAttribute('data-cp-confirm'), body: marked.getAttribute('data-cp-confirm-body'),
+          ok: marked.getAttribute('data-cp-confirm-ok'), danger: marked.hasAttribute('data-cp-confirm-danger'),
+          opener: button || form.querySelector('button, [type=submit]') };
+    // Without <dialog> the browser's box answers at once, inside this event: a yes lets this very
+    // submission go on (a form cannot be sent again while its submit event is still being handled).
+    if (noDialog()) {
+      if (!window.confirm(plain(question))) { ev.preventDefault(); ev.stopPropagation(); }
+      return;
+    }
+    ev.preventDefault();
+    ev.stopPropagation();
+    ask(question).then(function (yes) {
+      if (!yes) return;
+      answered.add(form);
+      if (typeof form.requestSubmit === 'function') form.requestSubmit(button || undefined);
+      else form.submit();
+    });
+  }, true);
+})();
+</script>
+<?php
 
 /* ── Phase 5 Tier B: per-card render closures. Each emits its section's EXACT original
    markup; the classic composition below concatenates them byte-for-byte, and the Technician
@@ -895,7 +994,7 @@ $pList    = $patch ? (json_decode((string)$patch['pending_json'], true) ?: []) :
         <a href="agent.php?id=<?= $id ?>&amp;tab=console">Review restart options</a></p>
     <?php endif; ?>
     <?php if ($pList): ?>
-      <form method="post">
+      <form method="post" data-cp-confirm="Install the selected updates on this computer now?" data-cp-confirm-body="It runs in the background and may need a restart afterward." data-cp-confirm-ok="Install updates">
         <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
         <input type="hidden" name="action" value="patch_install">
         <table class="grid mini cp-gap-14">
@@ -918,7 +1017,7 @@ $pList    = $patch ? (json_decode((string)$patch['pending_json'], true) ?: []) :
         <?php if ($anyNoKb): ?><p class="muted small cp-gap-8">Greyed rows have no KB number, so this KB selection cannot install them. Their installation is not confirmed. Westy can assess supported computers using the full Windows Update identity.</p><?php endif; ?>
         <?php if (($user['role'] ?? '') === 'admin'): ?>
           <div class="rule-editor-actions">
-            <button class="btn-sm btn-primary" onclick="return confirm('Install the selected updates on this computer now? It runs in the background and may require a reboot afterward.');">Install selected</button>
+            <button class="btn-sm btn-primary">Install selected</button>
             <span class="muted small">Installation can take several minutes. Restart remains a separate action in Commands.</span>
           </div>
         <?php else: ?>
@@ -932,7 +1031,7 @@ $pList    = $patch ? (json_decode((string)$patch['pending_json'], true) ?: []) :
         <p class="muted small cp-note-tight">Best-effort uninstall (DISM, then wusa). Servicing-stack, feature, and many cumulative updates
           <b>cannot be removed</b> — the result reports that per-KB (fix-forward is the primary path). If this computer is in a
           running rollout, pause it first so the update isn't re-installed.</p>
-        <form method="post">
+        <form method="post" data-cp-confirm="Roll back the selected updates on this computer?" data-cp-confirm-body="Not every update can be uninstalled, so some may stay. It may need a restart afterward." data-cp-confirm-ok="Roll back updates" data-cp-confirm-danger>
           <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
           <input type="hidden" name="action" value="patch_rollback">
           <table class="grid mini">
@@ -948,7 +1047,7 @@ $pList    = $patch ? (json_decode((string)$patch['pending_json'], true) ?: []) :
             </tbody>
           </table>
           <div class="rule-editor-actions">
-            <button class="btn-sm btn-ghost" onclick="return confirm('Roll back the selected updates on this computer? Best-effort — some updates cannot be uninstalled — and it may require a reboot afterward.');">Roll back selected</button>
+            <button class="btn-sm btn-ghost">Roll back selected</button>
           </div>
         </form>
       </details>
@@ -985,7 +1084,7 @@ $wgList = $wg ? (json_decode((string)$wg['apps_json'], true) ?: []) : [];
       <span class="pill"><b><?= count($wgList) === 0 ? 'All apps up to date' : count($wgList) . ' upgrade' . (count($wgList) === 1 ? '' : 's') . ' available' ?></b></span>
     </div>
     <?php if ($wgList): ?>
-      <form method="post">
+      <form method="post" data-cp-confirm="Upgrade the selected apps on this computer now?" data-cp-confirm-body="Updates run in the background." data-cp-confirm-ok="Upgrade apps">
         <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
         <input type="hidden" name="action" value="winget_install">
         <table class="grid mini cp-gap-14">
@@ -1005,7 +1104,7 @@ $wgList = $wg ? (json_decode((string)$wg['apps_json'], true) ?: []) : [];
         </table>
         <?php if (($user['role'] ?? '') === 'admin'): ?>
           <div class="rule-editor-actions">
-            <button class="btn-sm btn-primary" onclick="return confirm('Upgrade the selected apps on this computer now? Updates run in the background.');">Upgrade selected</button>
+            <button class="btn-sm btn-primary">Upgrade selected</button>
             <span class="muted small">App updates run as the system account; apps installed for a single user only may not appear.</span>
           </div>
         <?php else: ?>
@@ -1024,7 +1123,7 @@ $wgList = $wg ? (json_decode((string)$wg['apps_json'], true) ?: []) : [];
 // authorization/CSRF/version gate.
 $render_rd_repair = function () use ($csrf): void {
 ?>
-      <form method="post" class="inline-form" onsubmit="return confirm('Repair RustDesk and set a NEW remote-access password on this computer? The computer must be online. Milepost will verify the private relay, service, new password, and current device ID before Remote In is enabled.');">
+      <form method="post" class="inline-form" data-cp-confirm="Repair remote access and set a new password on this computer?" data-cp-confirm-body="The computer must be online. Milepost checks the private relay, the service, the new password and the current device ID before remote access is turned on again." data-cp-confirm-ok="Repair remote access">
         <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
         <input type="hidden" name="action" value="rustdesk_repair">
         <button class="btn-sm btn-primary">Repair remote access</button>
@@ -1177,7 +1276,7 @@ $render_system = function () use ($au, $online, $agent, $id, $curVer, $auEnabled
       <p class="muted small"><?= e($rdRepairBlockedCopy) ?></p>
       <?php endif; ?>
       <?php if ($canRdUpdate): ?>
-      <form method="post" class="inline-form" onsubmit="return confirm('Update RustDesk to <?= e($rdTarget) ?> on this computer? The installer is verified by SHA-256; the ID and password are preserved.');">
+      <form method="post" class="inline-form" data-cp-confirm="Update RustDesk to <?= e($rdTarget) ?> on this computer?" data-cp-confirm-body="The installer is verified by SHA-256. The ID and password are kept." data-cp-confirm-ok="Update RustDesk">
         <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
         <input type="hidden" name="action" value="rustdesk_update">
         <button class="btn-sm btn-primary">Update RustDesk to <?= e($rdTarget) ?></button>
@@ -1186,7 +1285,7 @@ $render_system = function () use ($au, $online, $agent, $id, $curVer, $auEnabled
       <?php endif; ?>
       <?php agent_update_policy_render($agent, $isAdmin, $csrf); ?>
       <?php if ($canPushUpdate): ?>
-      <form method="post" class="inline-form" onsubmit="return confirm('Update the monitoring software to <?= e($globalTarget) ?> on this computer?');">
+      <form method="post" class="inline-form" data-cp-confirm="Update the monitoring software to <?= e($globalTarget) ?> on this computer?" data-cp-confirm-body="It updates itself on its next check-in." data-cp-confirm-ok="Update">
         <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
         <input type="hidden" name="action" value="update_agent_version">
         <input type="hidden" name="revision" value="<?= e(agent_update_policy_state($agent)['revision']) ?>">
@@ -1320,7 +1419,7 @@ $render_bitdefender = function () use ($bdContext, $csrf, $agent): void {
     <?php elseif (($bdContext['customer'] ?? null) !== null): ?>
       <p><a class="btn" href="<?= e('bitdefender.php?tab=computers&client_id=' . (int)$agent['client_id'] . '&agent_id=' . (int)$agent['id'] . '#client-installation') ?>">Review client installation in Protection</a></p>
     <?php else: ?>
-      <form method="post" onsubmit="return confirm('Install Bitdefender on this computer?');">
+      <form method="post" data-cp-confirm="Install Bitdefender on this computer?" data-cp-confirm-body="It installs the package chosen on the page on this one computer." data-cp-confirm-ok="Install Bitdefender">
         <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
         <input type="hidden" name="action" value="bitdefender_deploy">
         <label class="lbl" for="bd-package">Installation package</label>
@@ -1413,7 +1512,7 @@ $render_runscript = function () use ($user, $csrf): void {
   <?php if (($user['role'] ?? '') === 'admin' && ($scriptList = scripts_list())): ?>
   <section class="card">
     <h3>Run a saved script</h3>
-    <form method="post">
+    <form method="post" data-cp-confirm="Run this saved script on this computer now?" data-cp-confirm-body="It runs on the next check-in." data-cp-confirm-ok="Run script">
       <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
       <input type="hidden" name="action" value="run_script">
       <label>Script
@@ -1423,7 +1522,7 @@ $render_runscript = function () use ($user, $csrf): void {
           <?php endforeach; ?>
         </select>
       </label>
-      <button class="btn-primary" onclick="return confirm('Run this saved script on this computer now?');">Run script</button>
+      <button class="btn-primary">Run script</button>
       <p class="muted small">Runs on the next check-in. Manage scripts under <a href="automation.php">Scripts and fixes</a>.</p>
     </form>
   </section>
@@ -1497,10 +1596,10 @@ $render_archive = function () use ($csrf, $isAdmin, $agentPlatform): void {
   <summary>Reset agent token</summary>
   <?php if ($agentPlatform === 'linux'): ?>
     <p class="muted small">Revokes this Linux agent's bearer token. On its next request the agent persists a local stop and does not reuse its enrollment key automatically. A local identity replacement or purge/reinstall is required to enroll again.</p>
-    <form method="post" onsubmit="return confirm('Revoke this Linux agent token? The agent will stop and require explicit local re-enrollment.');">
+    <form method="post" data-cp-confirm="Revoke this Linux agent token?" data-cp-confirm-body="The agent will stop and must be enrolled again on the computer itself." data-cp-confirm-ok="Revoke token" data-cp-confirm-danger>
   <?php else: ?>
     <p class="muted small">Revokes this computer's bearer token — use after a suspected compromise. The agent re-enrolls itself on its next check-in using the enrollment key stored on the device; no reinstall needed.</p>
-    <form method="post" onsubmit="return confirm('Reset the token for this computer? It briefly drops off the dashboard and re-enrolls on its next check-in.');">
+    <form method="post" data-cp-confirm="Reset the token for this computer?" data-cp-confirm-body="It briefly drops off the dashboard and enrolls again on its next check-in." data-cp-confirm-ok="Reset token" data-cp-confirm-danger>
   <?php endif; ?>
     <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
     <input type="hidden" name="action" value="reset_token">
@@ -1511,7 +1610,7 @@ $render_archive = function () use ($csrf, $isAdmin, $agentPlatform): void {
 <details class="card danger mp-adv mp-adv-danger" id="remove-computer">
   <summary>Remove this computer from the dashboard</summary>
   <p class="muted small">Removing takes this computer off the dashboard and stops monitoring it here. Its history is kept.</p>
-  <form method="post" onsubmit="return confirm('Remove this computer from the dashboard? Milepost will stop showing and monitoring it here.');">
+  <form method="post" data-cp-confirm="Remove this computer from the dashboard?" data-cp-confirm-body="Milepost will stop showing and monitoring it here. Its history is kept." data-cp-confirm-ok="Remove computer" data-cp-confirm-danger>
     <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
     <input type="hidden" name="action" value="archive">
     <button class="btn-sm btn-danger">Remove from dashboard</button>
@@ -1582,7 +1681,8 @@ $render_qascript = function () use ($id, $csrf, $toolsOn, $isAdmin): void {
   }
 
   async function runAction(a, inputs, btn) {
-    if (a.requires_confirm && !confirm('Run "' + a.display_name + '" on this computer now?')) return;
+    if (a.requires_confirm && !(await window.mpComputerConfirm({ title: 'Run "' + a.display_name + '" on this computer now?', body: a.description || '',
+          ok: 'Run', danger: a.tier === 'destructive', opener: btn }))) return;
     const params = {}; for (const k in inputs) params[k] = inputs[k].value;
     btn.disabled = true;
     showOutput(a.display_name, 'Sending…', false);

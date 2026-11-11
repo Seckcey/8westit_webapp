@@ -416,10 +416,56 @@ test('Computer page: an action bar by state, a facts strip, and five tabs over t
 
   // housekeeping: one style attribute left (the bar's width, a value), and the page's own stylesheet version
   assert.equal((page.match(/style="/g) || []).length, 1);
-  assert.ok(page.includes("assets/css/computer.css?v=' . e(MP_ASSET_VER) . '-c4\">';"));
+  assert.ok(page.includes("assets/css/computer.css?v=' . e(MP_ASSET_VER) . '-c5\">';"));
   assert.match(computerCss, /@media\(max-width:640px\)\{[\s\S]*\.cp-actions\{position:relative;display:grid;grid-template-columns:1fr 1fr;/, 'a phone gets two columns of buttons');
   assert.match(computerCss, /\.cp-tab-more\{display:none\}/, 'and the short tab label');
   assert.match(computerCss, /\.ep-windows \.ws-tabs\{flex-wrap:nowrap;width:100%\}\s*\.ep-windows \.ws-tabs \.ws-tab\{flex:1 1 auto;min-width:0;/, 'the five tabs share one row on a phone, whatever its font');
+});
+
+test('Computer page: one dialog asks before a form or a tool changes the computer', () => {
+  const page = read('portal/public/agent.php');
+
+  // no browser confirm box is left on the page, in either layout; the one fallback is for a browser without <dialog>
+  assert.ok(!/on(?:submit|click)="return confirm\(/.test(page) && !/onsubmit=|onclick=/.test(page), 'no inline handler on the page');
+  assert.equal((page.match(/confirm\(/g) || []).length, 2, 'the only confirm() calls are the fallback');
+  assert.equal((page.match(/window\.confirm\(plain\(question\)\)/g) || []).length, 2);
+  assert.ok(!/confirm\(/.test(workspace), 'none in the tabbed page');
+
+  // every action that changes or removes the computer is asked about, and each form is marked itself
+  const guarded = ['patch_install', 'patch_rollback', 'winget_install', 'rustdesk_repair', 'rustdesk_update', 'update_agent_version', 'bitdefender_deploy', 'run_script', 'reset_token', 'archive'];
+  // each form's opening tag, and the action it posts: the first action field after that tag (the two token
+  // forms, one per platform, share the field that follows their if/else)
+  const forms = [...page.matchAll(/<form [^\n]*/g)].map((m) => ({ tag: m[0], action: (/name="action" value="([a-z_]+)"/.exec(page.slice(m.index, m.index + 1200)) || [])[1] || '' }));
+  for (const action of guarded) {
+    const mine = forms.filter((f) => f.action === action);
+    assert.ok(mine.length >= 1 && mine.every((f) => /data-cp-confirm="[^"]+\?"/.test(f.tag) && /data-cp-confirm-ok="[^"]+"/.test(f.tag)), action + ' asks first');
+  }
+  assert.equal(forms.filter((f) => f.action === 'reset_token').length, 2, 'both token forms');
+  assert.equal((page.match(/data-cp-confirm="/g) || []).length, 11, 'eleven forms ask');
+  for (const f of forms.filter((x) => /data-cp-confirm=/.test(x.tag))) assert.ok(guarded.includes(f.action), 'only those ask: ' + f.action);
+  // what cannot be undone is marked so: it opens on Cancel, with a red button
+  for (const action of ['patch_rollback', 'reset_token', 'archive']) assert.ok(forms.filter((f) => f.action === action).every((f) => / data-cp-confirm-danger/.test(f.tag)), action + ' is marked as not undoable');
+  for (const action of ['patch_install', 'winget_install', 'run_script', 'rustdesk_update']) assert.ok(forms.filter((f) => f.action === action).every((f) => !/data-cp-confirm-danger/.test(f.tag)));
+  // the rename form and the wake form are not held: they never asked
+  assert.ok(forms.filter((f) => ['update_agent', 'wol_send', 'queue_job'].includes(f.action)).every((f) => !/data-cp-confirm/.test(f.tag)));
+
+  // the dialog and its script are on the page before any form, outside the layout choice
+  const at = page.indexOf('<dialog class="ep-drawer cp-confirm" id="cp-confirm" aria-labelledby="cp-confirm-title">');
+  assert.ok(at > 0 && at < page.indexOf('$render_pagehead = function') && at < page.indexOf('<form ') && at < page.indexOf('if (workspace_enabled()) {'), 'before the head, every form and the layout choice');
+  assert.ok(page.indexOf('window.mpComputerConfirm = ask;') > at && page.indexOf('window.mpComputerConfirm = ask;') < page.indexOf('$render_pagehead = function'));
+  assert.ok(page.includes("document.addEventListener('submit', function (ev) {") && page.includes('}, true);'), 'forms are held in the capture phase');
+  assert.ok(page.includes('if (answered.has(form)) { answered.delete(form); return; }') && page.includes("if (typeof form.requestSubmit === 'function') form.requestSubmit(button || undefined);"), 'a yes sends the form as it was, once');
+  assert.ok(page.includes('title.textContent = text;') && page.includes('body.textContent = more;') && page.includes('okButton.textContent = String(question.ok'), 'the dialog is filled with text, never markup');
+  const block = page.slice(at, page.indexOf('$render_pagehead = function'));
+  assert.ok(!/innerHTML|insertAdjacentHTML|document\.write/.test(block));
+  assert.ok(block.includes("dialog.addEventListener('cancel', function (ev) { ev.preventDefault(); finish(false); });") && block.includes('if (ev.target === dialog) finish(false);'), 'Escape and the dimmed page say no');
+  assert.ok(block.includes("(question.danger ? dialog.querySelector('.ep-drawer-actions [data-cp-confirm-cancel]') : okButton).focus();"));
+
+  // tools: asked about in the same dialog, in both layouts; the request itself is unchanged
+  assert.ok(workspace.includes("if (!a.requires_confirm) { sendAction(a, inputs, btn); return; }") && workspace.includes('window.mpComputerConfirm({ title: \'Run "\' + a.display_name + \'" on this computer now?\''));
+  assert.ok(page.includes('if (a.requires_confirm && !(await window.mpComputerConfirm({ title: \'Run "\' + a.display_name + \'" on this computer now?\''));
+  assert.equal((workspace.match(/confirm: a\.requires_confirm \? '1' : '0'/g) || []).length, 1);
+  assert.equal((page.match(/confirm: a\.requires_confirm \? '1' : '0'/g) || []).length, 1);
 });
 
 test('Small fixes: "Not reported" on usage tiles, a head level with the title, tabs and bars', () => {
