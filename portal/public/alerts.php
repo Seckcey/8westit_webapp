@@ -243,14 +243,14 @@ layout_header('Alerts', $user);
   }
 
   /* The time of day on the signed-in person's own clock: their 8 West ID time zone and 12 or 24 hours,
-     which the layout puts on <html>. The rules Audit trail uses. A zone the browser does not know is
-     not used: its own zone is, so a time is always shown. */
+     which the layout puts on <html>. The rules Audit trail uses. A zone that cannot be used reads as
+     UTC, as lib/freshness.php does on the server, so a time told here and one told there never differ. */
   function personClock(at) {
     const prefs = document.documentElement.dataset;
-    let zone;
+    let zone = 'UTC';
     const named = prefs.timeZone || '';
-    if (/^[A-Za-z0-9_+\/-]{1,64}$/.test(named) && named !== 'system') {
-      try { new Intl.DateTimeFormat('en-US', { timeZone: named }); zone = named; } catch (e) { zone = undefined; }
+    if (/^[A-Za-z0-9_+\/-]{1,64}$/.test(named)) {
+      try { new Intl.DateTimeFormat('en-US', { timeZone: named }); zone = named; } catch (e) { zone = 'UTC'; }
     }
     const format = prefs.timeFormat || 'locale';
     const h24 = format === '24h' || (format === 'locale' && document.documentElement.lang === 'en-GB');
