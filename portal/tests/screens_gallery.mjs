@@ -228,6 +228,8 @@ const SCREEN_STATES = {
   'customer_monitoring.php': [{ state: 'default', query: 'id=10' }],
   'unifi_network.php': [{ state: 'default', query: 'id=30' }, { state: 'connected', query: 'id=30', connected: true }],
   'network_integrations.php': [{ state: 'default', query: 'id=30' }],
+  // Team with someone removed: the list under "Removed people", opened.
+  'users.php': [{ state: 'default' }, { state: 'removed-people-open', click: 'details[data-users-removed] > summary', roles: ['admin'] }],
   // Add a client on the first-run path, as a new MSP with no client yet: the form as it opens, filled
   // in, and the review it leads to. Nothing is added: the review is not confirmed.
   'clients.php': [{ state: 'default' }, { state: 'add-client', query: 'add=1' },

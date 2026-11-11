@@ -93,3 +93,29 @@ function mp_audit_normalize(array $rows, array $usersById, array $agentsById): a
     }
     return $out;
 }
+
+/**
+ * Computer names for the audit pages: the viewer's own workspace only (Frankie, 2026-11-11).
+ *
+ * The audit rows are already limited to the viewer's workspace, but a row can point at a computer
+ * that belongs to another one (a computer that moved, or a stale id). Reading every computer's name
+ * to label those rows put another workspace's computer names on this page. With this read such a row
+ * shows as "agent #N": the event is still listed, the other workspace's name never is. Archived
+ * computers of this workspace are still named, because audit history refers to them.
+ *
+ * `agents` carries its own tenant_id and is not one of the seam's scoped tables, so the predicate is
+ * written here and bound.
+ *
+ * @return array<int, string> agent id => display name or host name
+ */
+function mp_audit_agent_labels(PDO $pdo, int $tenantId): array
+{
+    if ($tenantId <= 0) return [];
+    $st = $pdo->prepare('SELECT id, hostname, display_name FROM agents WHERE tenant_id = ?');
+    $st->execute([$tenantId]);
+    $labels = [];
+    foreach ($st->fetchAll() as $r) {
+        $labels[(int)$r['id']] = (string)($r['display_name'] ?: $r['hostname']);
+    }
+    return $labels;
+}

@@ -76,6 +76,9 @@ $greeting = mp_home_greeting($user, (string)($preferences['time_zone'] ?? 'UTC')
 $hasWesty = in_array($user['role'] ?? '', ['admin', 'tech'], true) && ai_enabled();
 $canAddClient = ($user['role'] ?? '') === 'admin';
 $setup = $home['setup'];
+// Reopening a setup link is an administrator's (deploy.php). A technician's "finish setting up" goes to
+// Add a computer for that client, where they can make a link of their own.
+if (!$canAddClient && $setup !== null) $setup['href'] = 'deploy.php?client_id=' . (int)$setup['id'];
 $showFirstComputer = $home['computer_count'] === 0 && $home['sources']['agents'];
 layout_header('Home', $user);
 ?>
@@ -147,7 +150,7 @@ layout_header('Home', $user);
         <h3>Let’s connect your first computer.</h3>
         <?php ['known' => $clientsKnown, 'has_client' => $hasClient] = mp_home_first_step_clients($home);
               $inviteUrl = suite_issuer_base_url() . '/users.php';
-              $route = mp_home_first_steps_route($home, $guidedSetup);
+              $route = mp_home_first_steps_route($home, $guidedSetup, $canAddClient);
               require __DIR__ . '/../resources/views/home_first_steps.php'; ?>
       </div>
       <?php else: ?>

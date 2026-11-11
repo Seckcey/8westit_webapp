@@ -188,17 +188,28 @@ function mp_home_first_step_clients(array $home): array
  *
  * @return array{client_href: string, computer_href: string, client_name: string, link_ready: bool}
  */
-function mp_home_first_steps_route(array $home, bool $guided = false): array
+function mp_home_first_steps_route(array $home, bool $guided = false, bool $canReopen = true): array
 {
+    // $canReopen is false for a technician: reopening a setup link is an administrator's (deploy.php
+    // refuses resume= for anyone else), so their step 2 opens Add a computer for the client that is
+    // waiting, where they make a link of their own, and nothing claims a link is ready for them.
     $usable = array_values(array_filter(
         is_array($home['clients'] ?? null) ? $home['clients'] : [],
         static fn(array $client): bool => !empty($client['setup_allowed'])
     ));
     $query = $guided ? ['onboarding' => '1'] : [];
     $link = 0;
-    foreach ($usable as $client) $link = max($link, (int)($client['enrollment_id'] ?? 0));
-    if ($link > 0) $query['resume'] = $link;
+    $linkClient = 0;
+    foreach ($usable as $client) {
+        if ((int)($client['enrollment_id'] ?? 0) > $link) {
+            $link = (int)$client['enrollment_id'];
+            $linkClient = (int)$client['id'];
+        }
+    }
+    if ($link > 0 && $canReopen) $query['resume'] = $link;
+    elseif ($link > 0) $query['client_id'] = $linkClient;
     elseif (count($usable) === 1) $query['client_id'] = (int)$usable[0]['id'];
+    if (!$canReopen) $link = 0;
     return [
         'client_href' => $guided ? 'clients.php?onboarding=1' : 'clients.php?add=1',
         'computer_href' => 'deploy.php' . ($query ? '?' . http_build_query($query) : ''),

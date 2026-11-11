@@ -113,6 +113,8 @@ foreach ([
     put($pdo, 'agents', ['id' => 1200 + $tid, 'tenant_id' => $tid, 'client_id' => $cid, 'site' => '', 'agent_uid' => uuid(9000 + $tid), 'auth_token_hash' => token(), 'hostname' => 'ASB-FRONTDESK', 'display_name' => 'Front desk', 'os_name' => 'Microsoft Windows 11 Pro', 'os_version' => '10.0.26100', 'agent_version' => '1.25.2', 'enrolled_at' => at(600), 'last_seen_at' => at(40), 'heartbeat_secs' => 60, 'is_archived' => 0]);
 }
 put($pdo, 'users', ['id' => 4, 'tenant_id' => 1, 'username' => 'sam.okafor@example.test', 'email' => 'sam.okafor@example.test', 'password_hash' => $hash, 'full_name' => 'Sam Okafor', 'role' => 'tech', 'is_active' => 0, 'created_at' => at(86400 * 300), 'last_login_at' => at(86400 * 120)]);
+// Someone an administrator removed from the team: kept, switched off and stamped, so Team lists them under "Removed people".
+put($pdo, 'users', ['id' => 8, 'tenant_id' => 1, 'username' => 'casey.lindqvist@example.test', 'email' => 'casey.lindqvist@example.test', 'password_hash' => $hash, 'full_name' => 'Casey Lindqvist', 'role' => 'tech', 'is_active' => 0, 'created_at' => at(86400 * 250), 'last_login_at' => at(86400 * 20), 'removed_at' => at(86400 * 6)]);
 
 // ───────────────────────── clients and sites ─────────────────────────
 $clients = [

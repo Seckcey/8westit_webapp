@@ -168,25 +168,19 @@ if ($ids !== []) {
 }
 $telemetryCoverageSeen = $covRows !== [];
 
-// Portal-level auth/account counts — NOT client-scoped (audit_log has no client seam; these rows
-// carry agent_id = NULL). Fetched here (in addition to the shared signal gatherer's own read of
-// the same table) only because THIS page also renders the per-action breakdown in a visually
-// separate section below; the shared gatherer is still the sole source for the auth_events signal.
-$authActions = ['login', 'password_change', 'password_reset', 'pw_reset_request', 'pw_reset_complete',
-    'user_add', 'user_delete', 'user_set_email', 'sso_deny', 'sso_degraded', 'sso_claim_ambiguous'];
+// Workspace-level sign-in and account counts: not tied to a client (these audit rows carry
+// agent_id = NULL), and counted for the viewer's own workspace only. The read is the same one the
+// shared signal gatherer uses (compliance_auth_action_counts() in lib/compliance.php); it is fetched
+// here as well only because THIS page also shows the per-action breakdown in its own section below.
 $authCounts = [];
 try {
-    $phk = implode(',', array_fill(0, count($authActions), '?'));
-    $st = db()->prepare(
-        "SELECT action, COUNT(*) c FROM audit_log WHERE agent_id IS NULL AND created_at >= ? AND action IN ($phk) GROUP BY action"
-    );
-    $st->execute([$fromUtc, ...$authActions]);
-    $authCounts = $st->fetchAll();
+    $authCounts = compliance_auth_action_counts(db(), tenant_require(), $fromUtc);
+} catch (TenantScopeMissing|TenantNotScoped $e) { throw $e;   // a refusal must never read as "no events"
 } catch (Throwable $e) { $authCounts = []; }
 
 // --- THE signal bag: built by the ONE shared gatherer compliance_gather_signals() so this page
 // and compliance_export.php can never disagree about what Milepost saw for the same client. ------
-$signals = compliance_gather_signals(db(), $clientId, $agents, $now - $days * 86400);
+$signals = compliance_gather_signals(db(), $clientId, $agents, $now - $days * 86400, tenant_require());
 $availableSignalKeys = array_keys($signals);
 
 $registry = compliance_signal_registry();
@@ -280,9 +274,9 @@ $capSnapshot = noc_capability_snapshot($agents);
 </section>
 
 <section class="card">
-  <h3>Portal-level evidence — covers the whole Milepost portal, not this client</h3>
+  <h3>Workspace-level evidence — covers your whole Milepost workspace, not only this client</h3>
   <?php if ($authCounts === []): ?>
-    <p class="muted small">No portal-level authentication or account events matched this window, or the reader
+    <p class="muted small">No sign-in or account events of your workspace matched this window, or the reader
       was unavailable — this cannot tell those apart.</p>
   <?php else: ?>
     <table class="grid mini">

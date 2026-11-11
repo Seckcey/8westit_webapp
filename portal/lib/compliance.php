@@ -643,6 +643,33 @@ function compliance_area_state(array $area, array $availableSignalKeys): string
 // =================================================================================================
 
 /**
+ * Sign-in and account events of ONE workspace since $fromUtc, counted by action.
+ *
+ * These audit rows belong to no client (agent_id IS NULL), so they cannot be limited through a
+ * client. They were counted with no workspace at all, which put every workspace's sign-ins, failed
+ * sign-ins and account changes into one workspace's compliance pack (Frankie's ruling on the audit
+ * pages, 2026-11-11, applies here too). The workspace is now part of the read, and bound. With no
+ * workspace the answer is "nothing", never "everything".
+ *
+ * The page and the shared signal gatherer both use this one read, so they cannot disagree.
+ *
+ * @return list<array{action: string, c: int|string}>
+ */
+function compliance_auth_action_counts(PDO $pdo, int $tenantId, string $fromUtc): array
+{
+    if ($tenantId <= 0) return [];
+    $actions = ['login', 'password_change', 'password_reset', 'pw_reset_request', 'pw_reset_complete',
+        'user_add', 'user_delete', 'user_restore', 'user_set_email', 'sso_deny', 'sso_degraded', 'sso_claim_ambiguous'];
+    $marks = implode(',', array_fill(0, count($actions), '?'));
+    $st = $pdo->prepare(
+        "SELECT action, COUNT(*) c FROM audit_log
+          WHERE tenant_id = ? AND agent_id IS NULL AND created_at >= ? AND action IN ($marks) GROUP BY action"
+    );
+    $st->execute([$tenantId, $fromUtc, ...$actions]);
+    return $st->fetchAll();
+}
+
+/**
  * THE single shared signal gatherer. Both compliance_pack.php (HTML) and compliance_export.php
  * (CSV) MUST call ONLY this function to build their signal bag — never build a second, independent
  * copy of this logic. That is what keeps the two documents from disagreeing about the same client
@@ -657,10 +684,12 @@ function compliance_area_state(array $area, array $availableSignalKeys): string
  *   MUST carry at least `id`; signal computation additionally reads `agent_version` and
  *   `capabilities_json` when present.
  * @param int $sinceUtc Unix timestamp — the start of the evidence window.
+ * @param int $tenantId The viewer's workspace. The sign-in and account events are counted for this
+ *   workspace only; with no workspace (0) they are not counted at all, so the signal stays absent.
  * @return array<string,bool> signal-key => true (only present entries are ever included; absence
  *   of a key means "no evidence found", never "false").
  */
-function compliance_gather_signals(PDO $pdo, int $clientId, array $agents, int $sinceUtc): array
+function compliance_gather_signals(PDO $pdo, int $clientId, array $agents, int $sinceUtc, int $tenantId = 0): array
 {
     $signals = [];
     $ids = [];
@@ -795,16 +824,10 @@ function compliance_gather_signals(PDO $pdo, int $clientId, array $agents, int $
         } catch (Throwable $e) { /* honest blank */ }
     }
 
-    // --- Portal-level auth/account events — NOT client-scoped (agent_id IS NULL rows). -----------
-    $authActions = ['login', 'password_change', 'password_reset', 'pw_reset_request', 'pw_reset_complete',
-        'user_add', 'user_delete', 'user_set_email', 'sso_deny', 'sso_degraded', 'sso_claim_ambiguous'];
+    // --- Workspace-level sign-in and account events: not tied to a client (agent_id IS NULL rows),
+    //     and counted for the viewer's own workspace only. ------------------------------------------
     try {
-        $phk = implode(',', array_fill(0, count($authActions), '?'));
-        $st = $pdo->prepare(
-            "SELECT action, COUNT(*) c FROM audit_log WHERE agent_id IS NULL AND created_at >= ? AND action IN ($phk) GROUP BY action"
-        );
-        $st->execute([$fromUtc, ...$authActions]);
-        if ($st->fetchAll() !== []) $signals['auth_events'] = true;
+        if (compliance_auth_action_counts($pdo, $tenantId, $fromUtc) !== []) $signals['auth_events'] = true;
     } catch (Throwable $e) { /* honest blank */ }
 
     // --- Jobs. --------------------------------------------------------------------------------------

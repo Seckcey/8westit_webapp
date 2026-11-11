@@ -71,7 +71,7 @@ try {
 
 // --- THE signal bag: built by the ONE shared gatherer compliance_gather_signals() so this CSV
 // and compliance_pack.php can never disagree about what Milepost saw for the same client. ---------
-$signals = compliance_gather_signals(db(), $clientId, $agents, $now - $days * 86400);
+$signals = compliance_gather_signals(db(), $clientId, $agents, $now - $days * 86400, tenant_require());
 $availableSignalKeys = array_keys($signals);
 
 header('Content-Type: text/csv; charset=utf-8');
