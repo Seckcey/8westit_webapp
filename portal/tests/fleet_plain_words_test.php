@@ -94,10 +94,10 @@ words_check(!str_contains($h, 'license_save') && !str_contains($h, 'license_dele
 words_check(str_contains($h, '<b>No apps listed yet</b><span>They appear once a computer reports what is installed.</span>'), 'Software: empty inventory says what will appear');
 $page = static fn (string $rel): string => str_replace("\r\n", "\n", (string)file_get_contents(__DIR__ . '/../' . $rel));
 // Every empty state on these pages is a title and a sentence with the shared line icon; none uses an emoji or a typed glyph.
-foreach (['public/software.php' => 3, 'public/policies.php' => 4, 'public/policy_preview.php' => 1, 'public/automation_approvals.php' => 2] as $file => $count) {
+foreach (['public/software.php' => 3, 'public/policies.php' => 4, 'public/policy_preview.php' => 1, 'public/automation_approvals.php' => 2] as $file => $expected) {
     $body = $page($file);
-    words_check(preg_match_all('/<div class="mp-empty[^"]*"><span class="mp-empty-ico" aria-hidden="true"><\?= mp_nav_icon\(\'[a-z]+\'\) \?><\/span><b>/', $body) === $count
-        && substr_count($body, '<div class="mp-empty') === $count, "$file: each of its $count empty states has the shared icon and a title");
+    words_check(preg_match_all('/<div class="mp-empty[^"]*"><span class="mp-empty-ico" aria-hidden="true"><\?= mp_nav_icon\(\'[a-z]+\'\) \?><\/span><b>/', $body) === $expected
+        && substr_count($body, '<div class="mp-empty') === $expected, "$file: each of its $expected empty states has the shared icon and a title");
     words_check(preg_match('/mp-empty-ico[^>]*>(?!<\?= mp_nav_icon)/', $body) === 0 && preg_match('/&#\d{4,6};<\/span>/', $body) === 0, "$file: no emoji or typed glyph stands in for an icon");
 }
 words_check(str_contains($page('public/software.php'), "<b>No licenses tracked yet</b><span><?= \$isAdmin ? 'Choose Add license to count seats automatically from installed software.' : 'An administrator can add a license to count its seats from installed software.' ?></span>"),
