@@ -9,9 +9,10 @@
 
   WHAT THIS DOES
     Adds one nullable column, users.removed_at. Team's Delete now keeps the row, switches it off
-    (is_active = 0, which already ends open sessions and refuses password and 8 West ID sign-in) and
-    stamps removed_at. Sign-in refuses a row with removed_at set before it can be claimed or re-created.
-    "Let back in" on the Team page clears the stamp.
+    (is_active = 0, which already ends open sessions and refuses password and 8 West ID sign-in; a
+    kept row is also what stops sign-in making the person a new account) and stamps removed_at. The
+    stamp stops the Team page switching the row back on; "Let back in" clears it. The sign-in code is
+    not changed.
 
   SAFETY
     Additive: no table is created, no row is changed, no existing column is touched. Every existing

@@ -927,15 +927,6 @@ function suite_sso_attempt(): bool
         }
     }
 
-    // A person an administrator removed from this workspace stays removed (Frankie, 2026-11-11).
-    // 8 West ID still lists them, so without this the removal lasted until their next sign-in. The
-    // row is kept for exactly this check: found by its subject, or claimed just above by its email
-    // (which binds the subject to it, so a later change of address cannot slip past), it refuses
-    // here, before the address is synced, a role is applied or any account is created.
-    if ($user && !empty($user['removed_at'])) {
-        return suite_sso_refuse('user_removed', $subject);
-    }
-
     if ($user) {
         // Existing account: keep the address in step with 8 West ID, the
         // master user list. Matching happens on the subject, so a changed

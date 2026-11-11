@@ -82,8 +82,9 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         $id = (int)($_POST['id'] ?? 0);
         if ($id === (int)$user['id']) { $_SESSION['mp_flash'] = ['err', "You can't delete your own account."]; }
         elseif ($canRemove) {
-            // The row is kept, switched off and stamped: that is what ends the person's sessions and
-            // stops 8 West ID sign-in from making them a new account (lib/user_accounts.php).
+            // The row is kept, switched off and stamped. A kept, switched-off row is what ends the
+            // person's sessions and makes 8 West ID sign-in refuse them instead of making them a new
+            // account; the stamp is what stops the row being switched back on (lib/user_accounts.php).
             mp_user_remove(db(), tenant_require(), $id, gmdate('Y-m-d H:i:s'));
             audit((int)$user['id'], null, 'user_delete', "user_id=$id removed");
             $_SESSION['mp_flash'] = ['ok', 'Removed. They are signed out and can no longer sign in to Milepost, including through 8 West ID.'];

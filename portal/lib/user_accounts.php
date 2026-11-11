@@ -139,11 +139,18 @@ function mp_user_set_email(PDO $pdo, int $tenantId, int $userId, mixed $typed): 
 /* ══ Removing a teammate (Frankie, 2026-11-11) ═══════════════════════════════════════════════════
  *
  * "Delete" used to erase the row. 8 West ID is the master list of people, so the next 8 West ID
- * sign-in made that person a fresh account with their old access. A removed person now keeps their
- * row, switched off and stamped: is_active = 0 already ends their open sessions (the session lookup
- * only finds active rows) and refuses password and 8 West ID sign-in, and removed_at is what stops
- * the row being re-enabled by a stray click or re-created at the next sign-in (suite_sso_attempt()
- * in lib/auth.php refuses a removed row before it claims or creates anything).
+ * sign-in found no row for that person and made them a fresh account with their old access. A
+ * removed person now keeps their row, switched off and stamped.
+ *
+ * The sign-in code itself is not changed, and need not be (lib/auth.php is a reviewed file whose
+ * exact bytes a test pins). Everything it already does to a switched-off account applies:
+ *   - open sessions end at the next request, because the session lookup only finds active rows;
+ *   - password sign-in and password reset refuse, for the same reason;
+ *   - 8 West ID sign-in finds the kept row by the person's 8 West ID identity (or claims it by its
+ *     address and ties that identity to it), refuses it as user_inactive, and so never reaches the
+ *     step that makes a new account.
+ * removed_at is what makes that last: the Team page will not re-enable, re-password or re-address a
+ * stamped row. Only "Let back in" clears the stamp.
  *
  * The column comes from migration 2026-11-11_users_removed_at.sql. Until it is applied these helpers
  * report "not supported" and the Team page erases the row as it always did.

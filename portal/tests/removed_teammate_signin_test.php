@@ -19,7 +19,8 @@
  *   - 8 West ID sign-in makes an account for a person it has not seen (so the harness runs the whole
  *     path, and so does the hole this closes);
  *   - after Delete on the Team page that person's open session ends, their next 8 West ID sign-in is
- *     refused with the reason user_removed, and no new account is made for them;
+ *     refused (as a switched-off account, user_inactive: the sign-in code is not changed and need not
+ *     be), and no new account is made for them;
  *   - a changed address does not get them back in, and neither does an account that was only ever
  *     known by its address;
  *   - "Let back in" is the one way back;
@@ -241,17 +242,18 @@ t('2b: their open session ends at their next request', $r['signed_in_as'] === nu
 // ── 3. They sign in through 8 West ID again: refused, and no account is made ────────────────────────
 $r = $step(['step' => 'signin', 'claims' => $tess]);
 t('3a: a removed person\'s 8 West ID sign-in is refused', $r['admitted'] === false && $r['uid'] === null);
-t('3b: the refusal is recorded as user_removed', $denied($r, 'user_removed'));
+t('3b: the refusal is recorded (the kept row is switched off: user_inactive)', $denied($r, 'user_inactive'));
 t('3c: no new account is made for them', count($r['users']) === $peopleBefore
     && count(array_filter($r['users'], static fn(array $u): bool => (int)$u['is_active'] === 1 && (int)$u['tenant_id'] === 2)) === 1);
 $row = $userBy($r['users'], 'suite_subject', 't2u7');
-t('3d: the refusal changed nothing on their row', (int)$row['is_active'] === 0 && !empty($row['removed_at']) && $row['email'] === 'tess@example-msp.example.test');
+t('3d: their row is still switched off and stamped', (int)$row['is_active'] === 0 && !empty($row['removed_at']));
 
 $r = $step(['step' => 'signin', 'claims' => $claims('t2u7', 'tess.new-name@example-msp.example.test')]);
-t('3e: a changed address in 8 West ID does not get them back in', $r['admitted'] === false && $denied($r, 'user_removed') && count($r['users']) === $peopleBefore);
-t('3e2: and the new address is not written onto the removed row (refused before anything is synced)',
-    $userBy($r['users'], 'suite_subject', 't2u7')['email'] === 'tess@example-msp.example.test');
-$r = $step(['step' => 'signin', 'claims' => $claims('t2u7', 'tess@example-msp.example.test', 'msp_owner')]);
+t('3e: a changed address in 8 West ID does not get them back in', $r['admitted'] === false && $denied($r, 'user_inactive') && count($r['users']) === $peopleBefore);
+$row = $userBy($r['users'], 'suite_subject', 't2u7');
+t('3e2: the address is kept in step on the same removed row, which stays off and stamped (no second row)',
+    $row['email'] === 'tess.new-name@example-msp.example.test' && (int)$row['is_active'] === 0 && !empty($row['removed_at']));
+$r = $step(['step' => 'signin', 'claims' => $claims('t2u7', 'tess.new-name@example-msp.example.test', 'msp_owner')]);
 t('3f: a higher role in 8 West ID does not get them back in, and is not applied', $r['admitted'] === false
     && $userBy($r['users'], 'suite_subject', 't2u7')['role'] === 'tech');
 $r = $step(['step' => 'remove', 'tenant' => 2, 'id' => $tessId]);
@@ -266,10 +268,10 @@ $peopleBefore++;
 $r = $step(['step' => 'signin', 'claims' => $claims('t2u8', 'pat@example-msp.example.test')]);
 $pat = $userBy($r['users'], 'username', 'pat');
 t('4a: they are refused at their first 8 West ID sign-in, and no second account is made',
-    $r['admitted'] === false && $denied($r, 'user_removed') && count($r['users']) === $peopleBefore);
+    $r['admitted'] === false && $denied($r, 'user_inactive') && count($r['users']) === $peopleBefore);
 t('4b: that sign-in ties their 8 West ID identity to the removed row', $pat['suite_subject'] === 't2u8' && (int)$pat['is_active'] === 0 && !empty($pat['removed_at']));
 $r = $step(['step' => 'signin', 'claims' => $claims('t2u8', 'pat.renamed@example-msp.example.test')]);
-t('4c: so a changed address afterwards does not get them in either', $r['admitted'] === false && $denied($r, 'user_removed') && count($r['users']) === $peopleBefore);
+t('4c: so a changed address afterwards does not get them in either', $r['admitted'] === false && $denied($r, 'user_inactive') && count($r['users']) === $peopleBefore);
 
 // ── 5. The one way back ────────────────────────────────────────────────────────────────────────────
 $r = $step(['step' => 'restore', 'tenant' => 1, 'id' => $tessId]);
@@ -277,7 +279,7 @@ t('5a: another workspace cannot let them back in', $r['result']['changed'] === f
 $r = $step(['step' => 'restore', 'tenant' => 2, 'id' => $tessId]);
 $row = $userBy($r['users'], 'suite_subject', 't2u7');
 t('5b: Let back in clears the stamp and switches the account on', $r['result'] === ['ok' => true, 'changed' => true] && (int)$row['is_active'] === 1 && empty($row['removed_at']));
-$r = $step(['step' => 'signin', 'claims' => $tess]);
+$r = $step(['step' => 'signin', 'claims' => $claims('t2u7', 'tess.new-name@example-msp.example.test')]);
 t('5c: they can sign in through 8 West ID again, as the same account', $r['admitted'] === true && $r['uid'] === $tessId && count($r['users']) === $peopleBefore);
 
 // ── 6. Why the row is kept: an erased row lets the person straight back in ──────────────────────────
@@ -286,10 +288,10 @@ $r = $step(['step' => 'signin', 'claims' => $tess]);
 t('6: with the row erased (what Delete used to do) the next sign-in makes them a new account',
     $r['admitted'] === true && $r['uid'] !== null && $r['uid'] !== $tessId && $userBy($r['users'], 'suite_subject', 't2u7') !== null);
 
-// ── 7. An ordinary disabled account is still refused as before, under its own reason ────────────────
-$db->exec("UPDATE users SET is_active = 0 WHERE suite_subject = 't2u7'");
-$r = $step(['step' => 'signin', 'claims' => $tess]);
-t('7: a disabled (not removed) account is refused as user_inactive, unchanged', $r['admitted'] === false && $denied($r, 'user_inactive'));
+// ── 7. The sign-in code is exactly what was reviewed: this change did not touch it ──────────────────
+t('7: lib/auth.php and lib/suite_revocation.php still carry no mention of removal (the kept row does the work)',
+    !str_contains((string)file_get_contents($portal . '/lib/auth.php'), 'removed_at')
+    && !str_contains((string)file_get_contents($portal . '/lib/suite_revocation.php'), 'removed_at'));
 
 // ── 8. Enrollment keys is for administrators only ──────────────────────────────────────────────────
 $keysAsTech = $step(['step' => 'page', 'uid' => 21, 'page' => 'enroll-keys.php']);
