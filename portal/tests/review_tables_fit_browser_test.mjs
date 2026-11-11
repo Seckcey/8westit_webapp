@@ -48,9 +48,9 @@ const row = (name, key) => `<tr class="has-flags">
   <td class="muted small">60 min</td>
   <td class="muted small">3</td>
   <td><span class="tag">Off</span></td>
-  <td class="review-col-state"><span class="tag tag-st-acked">On · runs only once approved</span></td>
+  <td class="review-col-state"><span class="tag tag-st-acked">Runs if approved</span></td>
 </tr>
-<tr class="review-flags-row"><td colspan="9"><div><span class="tag tag-st-acked">Review</span> Global scope — applies to all devices; requires explicit review.</div></td></tr>`;
+<tr class="review-flags-row"><td colspan="9"><div><span class="tag tag-st-acked">Review</span> Global scope — applies to all computers; requires explicit review.</div></td></tr>`;
 
 function documentFor(column) {
   const base = pathToFileURL(path.join(portal, 'public') + path.sep).href;
@@ -64,7 +64,7 @@ function documentFor(column) {
 </head><body class="experience-shell"><main class="container"><section class="card" id="card">
 <div class="review-table-wrap" tabindex="0" role="region" aria-label="Alert-triggered fixes review matrix">
 <table class="grid mini review-table">
-<thead><tr><th class="review-col-name">Name</th><th class="review-col-text">When</th><th>Severity</th><th class="review-col-text">Script</th><th class="review-col-text">Applies&nbsp;to</th><th>Cooldown</th><th>Max/day</th><th>Individual</th><th>Effective state</th></tr></thead>
+<thead><tr><th class="review-col-name">Name</th><th class="review-col-text">When</th><th>Severity</th><th class="review-col-text">Script</th><th class="review-col-text">Applies&nbsp;to</th><th>Cooldown</th><th>Max/day</th><th>Switch</th><th>Can it run?</th></tr></thead>
 <tbody>
 ${row('Restart Print Spooler when it stops', 'svc_running:Spooler')}
 ${row(LONG_WORD, 'svc_running:Spooler')}

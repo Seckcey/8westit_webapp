@@ -32,6 +32,8 @@ test('automatic onboarding is receipt-bound and tenant scoped', () => {
 });
 
 test('new admins resume setup while technicians and completed tenants reach the dashboard', () => {
+  // Only a tour the person started sends Home to Get set up: the unsaved default never does.
+  assert.match(INDEX, /if \(\$guidedSetup && !empty\(\$onboardingPresentation\['persisted'\]\) && \$onboardingPresentation\['status'\] === 'active'\) \{\s*header\('Location: onboarding\.php'\);/);
   assert.match(INDEX, /\(\$user\['role'\] \?\? ''\) === 'admin'/);
   assert.match(INDEX, /\$onboarding\['eligible'\] && !\$onboarding\['complete'\]/);
   assert.match(INDEX, /\$onboardingPresentation\['status'\] === 'active'/);
@@ -146,7 +148,6 @@ test('the guided tour starts only when the person asks for it', () => {
 test('one first-run route: the same component, words and hand-off everywhere', () => {
   // Get set up and Home render the same view; the route's styles are shared, not copied.
   assert.match(INDEX, /require __DIR__ \. '\/\.\.\/resources\/views\/home_first_steps\.php';/);
-  assert.match(INDEX, /\$route = mp_home_first_steps_route\(\$home, /);
   assert.match(ROUTE, /<ol class="mp-route" aria-label="<\?= e\(\$route\['label'\]\) \?>" data-home-first-steps>/);
   assert.doesNotMatch(read('portal/public/assets/css/home.css'), /\.home-route/);
   for (const words of ['Add a client', 'Connect its first computer', 'Invite your team', 'Waiting for the first computer to check in.',
@@ -157,8 +158,17 @@ test('one first-run route: the same component, words and hand-off everywhere', (
     assert.ok(!PAGE.includes(old), old);
   }
   // Step 2 knows the client (or the link that is already waiting), so nobody is asked twice.
-  assert.match(PAGE, /'deploy\.php\?onboarding=1&client_id=' \. \(int\)\$usable\[0\]\['id'\]/);
-  assert.match(PAGE, /'deploy\.php\?onboarding=1&resume=' \. \(int\)\$setup\['id'\]/);
+  // Both pages take the names and addresses from one function, so they cannot disagree.
+  assert.match(PAGE, /\$route = mp_home_first_steps_route\(mp_home_snapshot\(/);
+  assert.match(INDEX, /\$route = mp_home_first_steps_route\(\$home, \$guidedSetup\);/);
+  assert.doesNotMatch(PAGE, /mp_house_reclaim_client_row_reserved|count\(\$usable\)/, 'no second way of naming step 1');
+  const HOME_LIB = read('portal/lib/home.php');
+  assert.match(HOME_LIB, /if \(\$link > 0\) \$query\['resume'\] = \$link;\s*elseif \(count\(\$usable\) === 1\) \$query\['client_id'\] = \(int\)\$usable\[0\]\['id'\];/);
+  assert.match(HOME_LIB, /count\(\$usable\) > 1 \? count\(\$usable\) \. ' clients' : ''/);
+  // Every "Add client" on a new MSP's Home stays on the path.
+  assert.match(INDEX, /href="<\?= \$guidedSetup \? 'clients\.php\?onboarding=1' : 'clients\.php\?add=1' \?>">Add client<\/a>/);
+  // The tour's navigate target always exists: with steps 1 and 2 done it is the step that is left.
+  assert.match(ROUTE, /rel="noopener"<\?= \$secondDone \? \$tourTarget : '' \?>>Invite a teammate<\/a>/);
   // Add client hands over both the client and the path.
   assert.match(CLIENTS, /href="deploy\.php\?client_id=<\?= \(int\)\$createdClient\['id'\] \?><\?= \$fromOnboarding \? '&amp;onboarding=1' : '' \?>"/);
   assert.ok(!CLIENTS.includes('Continue to Add Computers'));

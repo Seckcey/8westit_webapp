@@ -18,40 +18,27 @@ $tenantStmt = db()->prepare('SELECT name FROM tenants WHERE id = ? AND status = 
 $tenantStmt->execute([$tenantId]);
 $tenantName = trim((string)($tenantStmt->fetchColumn() ?: 'your business'));
 
-// What is done comes only from $state. These two reads add a name and two addresses, so the route can
-// say which client step 1 made and step 2 can open Add a computer for it, or continue the setup link
-// that is already waiting, without asking "Who is this computer for?" again. Only row numbers enter an
-// address; a setup link's secret is never read here.
-$route = [
-    'client_href' => 'clients.php?onboarding=1', 'computer_href' => 'deploy.php?onboarding=1',
-    'client_name' => '', 'link_ready' => false, 'computer_done' => $state['agent_seen'],
-    'tour' => true, 'label' => 'Setup steps',
-];
+// What is done comes only from $state. The route's names and addresses come from the same function
+// Home uses (mp_home_first_steps_route), so the two pages cannot name step 1 differently: one client is
+// named, several are counted, and step 2 opens Add a computer for the client, or continues the setup
+// link that is already waiting, without asking "Who is this computer for?" again. Only row numbers enter
+// an address; a setup link's secret is never read here.
+$route = ['client_href' => 'clients.php?onboarding=1', 'computer_href' => 'deploy.php?onboarding=1',
+    'client_name' => '', 'link_ready' => false];
 try {
-    $usable = array_values(array_filter(
+    $route = mp_home_first_steps_route(mp_home_snapshot(
+        $tenantId,
         mp_home_clients_read(db(), $tenantId),
-        static fn(array $client): bool => !mp_house_reclaim_client_row_reserved($client)
-    ));
-    if (count($usable) === 1) {
-        $route['client_name'] = (string)$usable[0]['name'];
-        $route['computer_href'] = 'deploy.php?onboarding=1&client_id=' . (int)$usable[0]['id'];
-    } elseif (count($usable) > 1) {
-        $route['client_name'] = count($usable) . ' clients';
-    }
-    if (!$state['agent_seen']) {
-        $usableIds = array_map(static fn(array $client): int => (int)$client['id'], $usable);
-        foreach (mp_home_setups_read(db(), $tenantId, gmdate('Y-m-d H:i:s')) as $setup) {   // newest first
-            if (!in_array((int)$setup['client_id'], $usableIds, true)) continue;
-            $route['computer_href'] = 'deploy.php?onboarding=1&resume=' . (int)$setup['id'];
-            $route['link_ready'] = true;
-            break;
-        }
-    }
+        [],
+        $state['agent_seen'] ? [] : mp_home_setups_read(db(), $tenantId, gmdate('Y-m-d H:i:s')),
+        []
+    ), true);
 } catch (TenantScopeMissing|TenantNotScoped $e) {
     throw $e;
 } catch (Throwable $e) {
     // The route still works without the name: step 2 asks which client, as it always could.
 }
+$route = array_merge($route, ['computer_done' => $state['agent_seen'], 'tour' => true, 'label' => 'Setup steps']);
 
 layout_header('Get set up', $user);
 ?>

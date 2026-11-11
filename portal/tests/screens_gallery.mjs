@@ -218,7 +218,9 @@ const SCREEN_STATES = {
     { state: 'waiting-for-first-computer', sso: 'msp-waiting', roles: ['admin'] },
     { state: 'first-computer-reporting', sso: 'msp-reporting', roles: ['admin'] }],
   // Home for a new MSP that set the path aside: the reminder, and the same route in Start here.
-  'index.php': [{ state: 'default' }, { state: 'new-msp-setup-set-aside', sso: 'msp-admin', roles: ['admin'] }],
+  'index.php': [{ state: 'default' }, { state: 'new-msp-setup-set-aside', sso: 'msp-admin', roles: ['admin'] },
+    // Home for a brand-new MSP that has done nothing yet: it opens (no redirect), with the same route.
+    { state: 'brand-new-msp', sso: 'msp-new', roles: ['admin'] }],
   'policy_preview.php': [{ state: 'default', query: 'agent_id={agent.server}' }],
   'hardware_outcome.php': [{ state: 'default', query: 'id={agent.online_windows}' }],
   'client.php': [{ state: 'default', query: 'id=10' }],

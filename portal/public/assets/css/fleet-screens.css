@@ -28,6 +28,11 @@ details.mp-collapse>summary.card-head.mp-collapse-sum .mp-tile-sum{flex:1 1 200p
 .fx-jump a{display:inline-flex;align-items:center;min-height:30px;font-weight:600}
 @media(max-width:780px){.fx-jump a{min-height:44px}}
 
+/* the buttons at the end of a row stay on one line while there is room, and wrap before the table would
+   run past the page */
+.fx-actions{white-space:nowrap}
+@media(max-width:1240px){.fx-actions{white-space:normal}.fx-actions .btn-sm{margin:2px 0}}
+
 /* Software: the search box and its button share one height */
 .sw-search{display:flex;gap:8px;align-items:stretch;max-width:420px;margin:0 0 10px}
 .sw-search-field{position:relative;flex:1 1 auto;min-width:0}
@@ -44,8 +49,10 @@ details.mp-collapse>summary.card-head.mp-collapse-sum .mp-tile-sum{flex:1 1 200p
 
 /* Phone: a table that cannot fit becomes a list of labelled rows, so no column is ever the one cut off.
    The labels mirror each table's column headings; portal/tests/fleet_plain_words_test.php keeps the two
-   in step. The headings stay in the page for assistive technology. */
-@media(max-width:780px){
+   in step. The headings stay in the page for assistive technology.
+   The rule reaches 1150px, not just phones: while the navigation rail is showing, a card is about 410px
+   narrower than the window, so a 740px table is cut off in any window narrower than that. */
+@media(max-width:1150px){
   .grid.fleet-stack{display:block;border:0;border-radius:0;background:transparent;box-shadow:none;overflow:visible}
   .grid.fleet-stack thead{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0,0,0,0);border:0}
   .grid.fleet-stack tbody{display:block}

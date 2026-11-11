@@ -48,10 +48,13 @@
 /* .upd-fit is the card's own width, measured by the browser: the table and the cards below switch on it
    (a container query), so the choice follows the room there really is, whatever the window, the
    navigation rail or the reader's role. */
+/* A browser without container queries never applies the cards rule: it keeps the table and scrolls it
+   sideways inside .upd-table-wrap below. */
 .upd-fit{container-type:inline-size;container-name:updclients;min-width:0}
 .upd-table-wrap{position:relative;overflow-x:auto;border-radius:var(--r-lg)}
 .upd-table{display:table;width:100%;max-width:none;overflow:hidden}
-/* The table is never wider than its card. Two things make that true in any font:
+/* The table is kept inside its card. Two things do that, in the fonts and text sizes people really use
+   (letters spaced much wider than a font's own digits can still outgrow it; then it scrolls in its frame):
    1. Nothing here sets a floor wider than its content needs (a 200px minimum on the name cell once made
       the whole table 87px wider than its card). A heading of two words may wrap, the cells are 8px
       apart, and a name may break anywhere once it is down to its 140px floor, so one very long word
@@ -82,7 +85,7 @@
 .upd-plans-intro{margin:0 0 12px}
 /* plan, schedule and rule rows: the buttons keep one line and an even gap on a wide screen */
 .upd-row-actions{gap:6px;justify-content:flex-end}
-@media(min-width:1081px){.upd-row-actions{flex-wrap:nowrap}}
+@media(min-width:1151px){.upd-row-actions{flex-wrap:nowrap}}
 #ro-schedule-list h4{margin:0 0 8px;font:700 14px/1.3 var(--font-display)}
 #ro-schedule-list .grid{margin-bottom:18px}
 .upd-skel-rows .mp-skel{display:block;height:44px;margin:0 0 8px;border-radius:var(--r-md)}
@@ -140,9 +143,10 @@
   .upd-act .btn-sm{width:100%}
 }
 
-/* Phone: the plan, schedule and rule tables become labelled rows too. They are built by the page script,
+/* The plan, schedule and rule tables become labelled rows too, up to 1150px: with the navigation rail
+   showing, a narrower window squeezes their columns to one word a line. They are built by the page script,
    so the labels are set here by column; they mirror the headings in patches.php (a test keeps them in step). */
-@media(max-width:780px){
+@media(max-width:1150px){
   .grid.upd-stack{display:block;border:0;border-radius:0;background:transparent;box-shadow:none;overflow:visible}
   .grid.upd-stack thead{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0,0,0,0);border:0}
   .grid.upd-stack tbody{display:block}

@@ -5,7 +5,7 @@
  * A GET-only surface with two review sections for an authenticated operator, closing out the last two
  * Phase 4A audit_pending surfaces:
  *   1. Self-healing playbooks — every built-in playbook, its classified actions + operational impact, and
- *      whether it is in the library / referenced by an enabled schedule or automatic fix.
+ *      whether it is in the library / referenced by an enabled schedule or alert-triggered fix.
  *   2. Automation activity — recent runs verified strictly from real job evidence (dispatched / successful /
  *      failed / pending / missing / no-job), with an honest empty state and no invented success.
  *
@@ -59,7 +59,7 @@ $at = $activitySnap['totals'];
 
 layout_header('Automation review closeout', $user);
 ?>
-<link rel="stylesheet" href="assets/css/review-tables.css?v=<?= e(MP_ASSET_VER) ?>-review5">
+<link rel="stylesheet" href="assets/css/review-tables.css?v=<?= e(MP_ASSET_VER) ?>-review6">
 <div class="page-head"><h2>Automation review closeout</h2><a class="btn-sm btn-ghost" href="automation.php">Back to Scripts and fixes</a></div>
 
 <section class="mp-panel is-warn" aria-label="Read-only closeout notice">
@@ -71,7 +71,7 @@ layout_header('Automation review closeout', $user);
 <!-- ── Section 1: Self-healing playbook review ─────────────────────────────────────────────────────── -->
 <section class="card">
   <div class="card-head"><h3>Self-healing playbooks — review</h3></div>
-  <p class="muted small"><?= e('Every built-in playbook, with its actions classified using the same risk signals as the Script safety audit and a coarse operational-impact estimate. “In library” means the playbook has been saved as a script; “referenced by” lists any schedule or automatic fix that points at that saved script. No script body is shown.') ?></p>
+  <p class="muted small"><?= e('Every built-in playbook, with its actions classified using the same risk signals as the Script safety audit and a coarse operational-impact estimate. “In library” means the playbook has been saved as a script; “referenced by” lists any schedule or alert-triggered fix that points at that saved script. No script body is shown.') ?></p>
   <table class="grid mini">
     <tbody>
       <tr><td><b>Built-in playbooks</b></td><td><?= (int)$pt['playbooks'] ?></td></tr>
@@ -133,7 +133,7 @@ layout_header('Automation review closeout', $user);
   <?php else: ?>
     <p class="muted small"><?= e('Showing the most recent ' . MP_AUTOMATION_CLOSEOUT_RECENT_LIMIT . ' runs at most.') ?></p>
     <table class="grid mini">
-      <thead><tr><th>When</th><th>Automatic&nbsp;fix</th><th>Device</th><th>Trigger</th><th>Severity</th><th>Job</th><th>Outcome (from evidence)</th></tr></thead>
+      <thead><tr><th>When</th><th>Alert-triggered&nbsp;fix</th><th>Computer</th><th>Trigger</th><th>Severity</th><th>Job</th><th>Outcome (from evidence)</th></tr></thead>
       <tbody>
       <?php foreach ($activitySnap['runs'] as $r):
         [$eLabel, $eClass] = $evidenceMeta[$r['evidence_class']] ?? ['Unknown', 'tag-st-acked']; ?>

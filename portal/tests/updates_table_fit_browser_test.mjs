@@ -16,6 +16,11 @@
  * At 1440 the clients must be a table, with every ordinary name on one line. At 1280 a table or cards are
  * both right; the run prints which, with the measurements, so a log shows what a machine's font did.
  *
+ * What this test does not cover: a browser without container queries (before 2023). There the cards rule
+ * never applies, so the clients stay a table at every width and the table scrolls sideways inside its own
+ * frame. That is accepted. The page itself never scrolls sideways, and fleet_plain_words_test.php keeps
+ * the frame's own scrolling in place.
+ *
  * No server, no database, no network. Every name here is made up.
  *
  * Run: NODE_PATH=<dir>/node_modules node portal/tests/updates_table_fit_browser_test.mjs
