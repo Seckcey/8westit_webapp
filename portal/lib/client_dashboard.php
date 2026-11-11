@@ -256,30 +256,53 @@ function render_client_dashboard_content(
     int $online,
     int $total,
     bool $patchActive,
-    bool $canManageNetworks = false
+    bool $canManageNetworks = false,
+    array $adminLinks = []
 ): void {
     $offline = max(0, $total - $online);
     $canAddComputers = !mp_house_reclaim_client_name_reserved(tenant_require(), (string)($client['name'] ?? ''));
+    $clientName = (string)($client['name'] ?? '');
+    // Computers with updates waiting, counted from the same update state each row shows.
+    $updatesWaiting = 0;
+    foreach ($groups as $siteAgents) {
+        foreach ($siteAgents as $agent) {
+            if ((int)($agent['_patch']['pending_count'] ?? 0) > 0 || (int)($agent['_patch']['critical_count'] ?? 0) > 0) $updatesWaiting++;
+        }
+    }
+    // The route decides who gets these two links (administrators); this only draws what it is handed.
+    $monitoringUrl = is_string($adminLinks['monitoring'] ?? null) ? $adminLinks['monitoring'] : '';
+    $peopleUrl = is_string($adminLinks['people'] ?? null) ? $adminLinks['people'] : '';
     ?>
     <link rel="stylesheet" href="assets/css/computers.css?v=<?= e(defined('MP_ASSET_VER') ? MP_ASSET_VER : '') ?>-cl4">
+    <link rel="stylesheet" href="assets/css/client.css?v=<?= e(defined('MP_ASSET_VER') ? MP_ASSET_VER : '') ?>">
     <div class="page-head client-dashboard-head">
-      <div>
-        <p class="muted small">Client dashboard</p>
-        <h2><?= e((string)($client['name'] ?? '')) ?></h2>
-      </div>
+      <h2><?= e($clientName) ?></h2>
       <div class="client-dashboard-actions">
         <?php if ($canAddComputers): ?><a class="btn-primary" href="deploy.php?client_id=<?= (int)($client['id'] ?? 0) ?>">Add computer</a><?php endif; ?>
-        <?php if ($canManageNetworks): ?><a class="btn-ghost" href="network_integrations.php?id=<?= (int)($client['id'] ?? 0) ?>">Network monitoring</a><?php endif; ?>
-        <a class="btn-ghost" href="bitdefender.php?tab=computers&amp;client_id=<?= (int)($client['id'] ?? 0) ?>">Protection</a>
-        <a class="btn-ghost client-dashboard-back" href="clients.php">View all clients</a>
+        <?php if ($monitoringUrl !== ''): ?><a class="btn-ghost" href="<?= e($monitoringUrl) ?>">Monitoring</a><?php endif; ?>
+        <?php if ($peopleUrl !== ''): ?><a class="btn-ghost" title="8 West ID checks your current access to this client. Saving owner intent does not confirm delivery or acceptance." href="<?= e($peopleUrl) ?>">Manage Users for This Client</a><?php endif; ?>
+        <?php /* The less-used places for this client, in one menu. */ ?>
+        <details class="client-more">
+          <summary class="btn-ghost" aria-label="More for <?= e($clientName) ?>">More</summary>
+          <div class="client-more-menu">
+            <?php if ($canManageNetworks): ?><a href="network_integrations.php?id=<?= (int)($client['id'] ?? 0) ?>">Network monitoring</a><?php endif; ?>
+            <a href="bitdefender.php?tab=computers&amp;client_id=<?= (int)($client['id'] ?? 0) ?>">Protection</a>
+            <a class="client-dashboard-back" href="clients.php">View all clients</a>
+          </div>
+        </details>
       </div>
     </div>
+    <p class="page-sub"><?php if ($total === 0): ?>No computers yet.<?php else: ?><?= $total ?> computer<?= $total === 1 ? '' : 's' ?>. <?= $online ?> online, <?= $offline ?> offline.<?php endif; ?></p>
 
-    <div class="stat-pills" aria-label="Client computer summary">
-      <span class="pill pill-on"><b><?= $online ?></b> online</span>
-      <span class="pill pill-off"><b><?= $offline ?></b> offline</span>
-      <span class="pill"><b><?= $total ?></b> total</span>
+    <?php if ($total > 0): ?>
+    <div class="client-tiles" role="group" aria-label="Client computer summary">
+      <div class="mp-tile mp-tile-nobar"><div class="mp-tile-label">Online</div><div class="mp-tile-val"><?= $online ?></div></div>
+      <div class="mp-tile mp-tile-nobar"><div class="mp-tile-label">Offline</div><div class="mp-tile-val"><?= $offline ?></div></div>
+      <?php if ($patchActive): ?><div class="mp-tile mp-tile-nobar"><div class="mp-tile-label">Updates waiting</div><div class="mp-tile-val"><?= $updatesWaiting ?></div></div><?php endif; ?>
     </div>
+    <?php else: ?>
+    <span class="mp-visually-hidden" role="group" aria-label="Client computer summary">No computers.</span>
+    <?php endif; ?>
 
     <?php if ($total === 0): ?>
       <div class="mp-empty">
@@ -316,7 +339,5 @@ function render_client_dashboard_content(
         </section>
       <?php endforeach; ?>
     <?php endif; ?>
-
-    <p class="muted small">This read-only operator view uses the same online and update-state rules as the full Milepost dashboard.</p>
     <?php
 }

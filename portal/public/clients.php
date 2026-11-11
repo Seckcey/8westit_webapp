@@ -296,7 +296,13 @@ layout_header('Clients & computers', $user);
 
 <section class="card" <?= $onboardingEligible && $onboardingState['client_created'] ? 'data-mp-tour="clients-success"' : '' ?>>
   <div class="card-head"><h3>Your clients</h3><span class="muted small"><?= $businessCount ?> business<?= $businessCount === 1 ? '' : 'es' ?><?= $internalCount > 0 ? ' · ' . $internalCount . ' internal' : '' ?></span></div>
-  <div class="setup-table-scroll"><table class="grid" data-phone="stack">
+  <link rel="stylesheet" href="assets/css/client.css?v=<?= e(MP_ASSET_VER) ?>">
+  <?php if (count($clients) > 1): ?>
+  <label class="client-search" for="client-filter">Find a client
+    <input type="search" id="client-filter" autocomplete="off" placeholder="Type a name" data-client-filter></label>
+  <p class="muted" data-client-filter-none hidden role="status">No client matches. Clear the box to see them all.</p>
+  <?php endif; ?>
+  <div class="setup-table-scroll"><table class="grid" data-phone="stack" data-client-list>
     <thead><tr><th>Client</th><th>Computers</th><th>Needs attention</th><th>Next step</th><th></th></tr></thead><tbody>
     <?php foreach ($clients as $c):
         $h = $health[(int)$c['id']] ?? null;
@@ -307,12 +313,22 @@ layout_header('Clients & computers', $user);
         <td><a href="client.php?id=<?= (int)$c['id'] ?>"><strong><?= e($c['name']) ?></strong></a>
           <?php $sharedId = is_string($c['suite_customer_id'] ?? null) && mp_managed_customer_uuidv4_valid((string)$c['suite_customer_id'])
               && (int)($c['suite_customer_version'] ?? 0) >= 1 ? (string)$c['suite_customer_id'] : null; ?>
-          <div class="muted small"><?php if (mp_house_reclaim_client_row_reserved($c)): ?>Internal · not a shared client<?php elseif ($sharedId !== null): $state = $sharedStatus[$sharedId] ?? null; ?>Shared client · <?= $state === 'active' || $state === 'inactive' ? e($state) : 'status unavailable' ?> · <a href="suite_customer_metadata.php?customer_id=<?= e($sharedId) ?>&amp;expected_version=<?= (int)$c['suite_customer_version'] ?>">Shared name &amp; status</a><?php else: ?>Milepost only · not shared with other apps yet<?php endif; ?></div>
+          <?php /* A line under the name only when there is something to say. A client that is linked to the
+                   other apps and active says nothing. */
+          $reserved = mp_house_reclaim_client_row_reserved($c);
+          $state = $sharedId !== null ? ($sharedStatus[$sharedId] ?? null) : null;
+          $note = $reserved ? 'Used by Milepost for recovered computers'
+              : ($sharedId === null ? 'Not linked to other apps'
+              : ($state === 'inactive' ? 'Inactive' : ($state === 'active' ? '' : 'Status unavailable')));
+          if ($note !== ''): ?><div class="client-row-tags"><span class="tag"><?= e($note) ?></span></div><?php endif; ?>
           <?php if (!empty($c['notes']) && !mp_house_reclaim_client_row_reserved($c)): ?><details class="client-notes"><summary>Notes</summary><p><?= e($c['notes']) ?></p></details><?php endif; ?></td>
         <td><?php if ($total === 0): ?><span class="muted">No computers yet</span><?php elseif ($h === null): ?><?= $total ?> · status unavailable<?php else: ?><span class="dot dot-lead <?= $online > 0 ? 'dot-on' : 'dot-off' ?>" aria-hidden="true"></span><?= $online ?> of <?= $total ?> online<?php endif; ?></td>
         <td><?php if ($total > 0 && $h === null): ?><span class="muted">Unavailable</span><?php elseif ($alerts > 0): ?><a href="client.php?id=<?= (int)$c['id'] ?>"><?= $alerts ?> open alert<?= $alerts === 1 ? '' : 's' ?></a><?php else: ?><span class="muted">No open alerts</span><?php endif; ?></td>
-        <td><?php if (mp_house_reclaim_client_row_reserved($c)): ?><span class="muted small">Reserved</span><?php elseif ($total === 0): ?><a class="client-list-empty-link" href="deploy.php?client_id=<?= (int)$c['id'] ?>">Add first computer →</a><?php else: ?><a class="client-list-empty-link" href="client.php?id=<?= (int)$c['id'] ?>">View computers →</a><?php endif; ?></td>
-        <td><?php if ($isAdmin && !mp_house_reclaim_client_row_reserved($c)): ?><details class="client-row-menu"><summary aria-label="Manage <?= e($c['name']) ?>">Manage</summary><form method="post" data-confirm="Remove <?= e($c['name']) ?>? Only a client with no assigned computers can be removed. All its enrollment keys will be deleted and existing setup links will stop working."><input type="hidden" name="csrf" value="<?= e($csrf) ?>"><input type="hidden" name="action" value="delete"><input type="hidden" name="id" value="<?= (int)$c['id'] ?>"><button class="btn-sm btn-ghost">Remove client</button></form></details><?php endif; ?></td>
+        <td><?php if ($reserved): ?><span class="muted" aria-hidden="true">—</span><?php elseif ($total === 0): ?><a class="client-list-empty-link" href="deploy.php?client_id=<?= (int)$c['id'] ?>">Add first computer →</a><?php else: ?><a class="client-list-empty-link" href="client.php?id=<?= (int)$c['id'] ?>">View computers →</a><?php endif; ?></td>
+        <?php /* The row's menu holds what the row offered before: the shared details (for anyone who saw that
+                 link) and, for an administrator, removing the client. Who may do either is unchanged. */
+        $mayRemove = $isAdmin && !$reserved; ?>
+        <td><?php if ($mayRemove || (!$reserved && $sharedId !== null)): ?><details class="client-row-menu"><summary aria-label="Manage <?= e($c['name']) ?>">Manage</summary><div class="client-row-menu-items"><?php if (!$reserved && $sharedId !== null): ?><a class="btn-sm btn-ghost" href="suite_customer_metadata.php?customer_id=<?= e($sharedId) ?>&amp;expected_version=<?= (int)$c['suite_customer_version'] ?>">Shared details</a><?php endif; ?><?php if ($mayRemove): ?><form method="post" data-confirm="Remove <?= e($c['name']) ?>? Only a client with no assigned computers can be removed. All its enrollment keys will be deleted and existing setup links will stop working."><input type="hidden" name="csrf" value="<?= e($csrf) ?>"><input type="hidden" name="action" value="delete"><input type="hidden" name="id" value="<?= (int)$c['id'] ?>"><button class="btn-sm btn-ghost">Remove client</button></form><?php endif; ?></div></details><?php endif; ?></td>
       </tr>
     <?php endforeach; ?>
     <?php if (!$clients): ?><tr><td colspan="5"><div class="mp-empty"><b>Your first client starts here</b><span class="muted">Add a business you support, then connect its first computer.</span><?php if ($isAdmin): ?><a class="btn-ghost" href="clients.php?add=1#add-client">Add client →</a><?php endif; ?></div></td></tr><?php endif; ?>
@@ -412,6 +428,25 @@ document.addEventListener('submit', function (ev) {
   portalOnly.addEventListener('change', sync);
   invite.addEventListener('change', sync);
   sync();
+})();
+</script>
+<script>
+// Find a client: narrows the list as you type. It reads the names already on the page and asks nothing.
+(function () {
+  var box = document.querySelector('[data-client-filter]');
+  var list = document.querySelector('[data-client-list] tbody');
+  var none = document.querySelector('[data-client-filter-none]');
+  if (!box || !list) return;
+  box.addEventListener('input', function () {
+    var want = box.value.trim().toLowerCase(), shown = 0;
+    Array.prototype.forEach.call(list.rows, function (row) {
+      var name = row.cells.length ? row.cells[0].querySelector('strong') : null;
+      var hit = !name || want === '' || name.textContent.toLowerCase().indexOf(want) !== -1;
+      row.hidden = !hit;
+      if (hit) shown++;
+    });
+    if (none) none.hidden = shown > 0;
+  });
 })();
 </script>
 <?php layout_footer();

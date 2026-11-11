@@ -171,8 +171,48 @@ try {
     const savedLocation=new URL(page.url());savedLocation.hash='';const savedUrl=savedLocation.href;
     const detailUrl=base+'/client.php?id='+client.id;
     await checkEntry(context,page,savedUrl,client.suite_customer_id);
-    await page.goto(base+'/clients.php');await page.getByRole('link',{name:'House Client '+width,exact:true}).click();
+    await page.goto(base+'/clients.php');
+    // The client list: a box that narrows it as you type and asks the server nothing, a tag only where
+    // something needs saying, and the shared details in the row's menu.
+    const listRows=page.locator('[data-client-list] tbody tr');
+    const shown=()=>listRows.evaluateAll(rows=>rows.filter(r=>!r.hidden).map(r=>r.cells[0].querySelector('strong').textContent));
+    const everyone=await shown();
+    assert.ok(everyone.length>=2&&everyone.includes('House Client '+width)&&everyone.includes('Unbound legacy'),'the list has the clients: '+everyone.join(', '));
+    let asked=0;const counting=()=>{asked++;};page.on('request',counting);
+    await page.locator('[data-client-filter]').fill('  HOUSE client '+width+' ');
+    assert.deepEqual(await shown(),['House Client '+width],'typing narrows the list, whatever the capitals or spaces');
+    assert.equal(await page.locator('[data-client-filter-none]').isVisible(),false);
+    await page.locator('[data-client-filter]').fill('zz no such client');
+    assert.deepEqual(await shown(),[]);
+    assert.equal(await page.locator('[data-client-filter-none]').isVisible(),true,'nothing matching says so');
+    await page.locator('[data-client-filter]').fill('');
+    assert.deepEqual(await shown(),everyone,'clearing the box brings every client back');
+    assert.equal(await page.locator('[data-client-filter-none]').isVisible(),false);
+    assert.equal(asked,0,'narrowing the list asks the server nothing');page.off('request',counting);
+    const legacyRow=listRows.filter({hasText:'Unbound legacy'});
+    assert.deepEqual(await legacyRow.locator('.client-row-tags .tag').allTextContents(),['Not linked to other apps'],'a client that is not linked says so in a tag');
+    assert.equal(await legacyRow.getByRole('link',{name:'Shared details'}).count(),0,'and has no shared details to open');
+    const houseRow=listRows.filter({has:page.getByRole('link',{name:'House Client '+width,exact:true})});
+    assert.equal(await houseRow.getByRole('link',{name:'Shared details'}).isVisible(),false,'the shared details are inside the row menu');
+    await houseRow.locator('details.client-row-menu > summary').click();
+    assert.ok((await houseRow.getByRole('link',{name:'Shared details'}).getAttribute('href')).startsWith('suite_customer_metadata.php?customer_id='+client.suite_customer_id+'&expected_version='),'which opens this client\'s shared details');
+    assert.ok(await houseRow.getByRole('button',{name:'Remove client'}).isVisible(),'beside removing the client');
+    const listText=await page.locator('[data-client-list]').innerText();
+    assert.ok(!/Shared client ·|Shared name & status|Milepost only ·|not a shared client/.test(listText),'the jargon line under each name is gone');
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'client list overflow at '+width);
+    await page.getByRole('link',{name:'House Client '+width,exact:true}).click();
     assert.equal(page.url(),detailUrl,'normal saved client link supports revisit');
+    // The client's page: the administrator's two links sit with its actions, the rest in one menu.
+    const actions=page.locator('.client-dashboard-actions');
+    assert.equal(await actions.getByRole('link',{name:'Monitoring',exact:true}).getAttribute('href'),'customer_monitoring.php?id='+client.id);
+    assert.equal(await actions.getByRole('link',{name:'Manage Users for This Client'}).count(),1,'the people link is one of the client\'s actions');
+    assert.ok((await statusLink(page).getAttribute('title')).startsWith('8 West ID checks your current access to this client.'));
+    assert.equal(await page.getByRole('link',{name:'View all clients'}).isVisible(),false,'the less-used links are in the More menu');
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'client page overflow with the menu closed at '+width);
+    await page.locator('details.client-more > summary').click();
+    assert.deepEqual((await page.locator('.client-more-menu a').allTextContents()).map(s=>s.trim()),['Network monitoring','Protection','View all clients']);
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'client page overflow with the menu open at '+width);
+    await page.locator('details.client-more > summary').click();
     assert.equal(await statusLink(page).getAttribute('href'),'https://id.8westit.com/settings.php?section=people&provider=8west&customer_id='+client.suite_customer_id);
     await checkEntry(context,page,detailUrl,client.suite_customer_id);
     for(const role of ['tech','readonly']) {
