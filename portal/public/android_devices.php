@@ -15,6 +15,7 @@ $operationsReady=$state['schema_ready']&&android_operations_schema_available(db(
 $operationsData=['schema_ready'=>$operationsReady,'mappings'=>$state['mappings'],'devices'=>$devices,'signup_bindings'=>[],'policies'=>[],'enrollment_sessions'=>[],'operations'=>[],'alerts'=>[]];
 if($operationsReady){$operationsData['signup_bindings']=android_available_signup_bindings(db(),$tenantId);$operationsData['policies']=android_policies(db(),$tenantId);$operationsData['enrollment_sessions']=android_enrollment_sessions(db(),$tenantId);$operationsData['operations']=android_operations(db(),$tenantId);$operationsData['alerts']=android_security_alerts(db(),$tenantId);}
 layout_header('Phones & tablets',$user,false);
+echo '<link rel="stylesheet" href="assets/css/phones.css?v='.e(MP_ASSET_VER).'-ph1">';
 mp_phones_tablets_head('google',true);
 android_render_page($state,$customers,$devices,csrf_token(),is_array($flash)?$flash:null);
 android_render_operations($operationsData,csrf_token());

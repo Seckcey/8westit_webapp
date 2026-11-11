@@ -21,3 +21,22 @@ test('both views share the Phones & tablets heading and keep their own access ch
  assert.match(android,/require_admin\('android_devices\.php'\)/);assert.match(android,/mp_phones_tablets_head\('google',true\)/);
  assert.match(android,/layout_header\('Phones & tablets'/);
 });
+
+test('the technician view says "client", tells times on the person\'s clock and has no inline style',()=>{
+ const view=read('portal/lib/mobile_devices.php');const shown=view.slice(view.indexOf('function mp_phones_tablets_head'));
+ // what the page prints: "client", as the rail and every other page say. (The code's own names keep "customer".)
+ const printed=shown.replace(/<\?(php|=)[\s\S]*?\?>/g,' ').replace(/^\s*(\/\/|\*|\/\*).*$/gm,'');
+ assert.doesNotMatch(printed,/customer/i);
+ for(const said of ['Connected clients','<th>Client</th>','No client is connected yet','How to connect a client','Read-only.'])assert.ok(shown.includes(said),said);
+ assert.doesNotMatch(shown,/style="/);
+ assert.ok(shown.includes('<div class="page-head phones-head">'));
+ // Last reported: the person's zone and 12 or 24 hours, by Audit trail's helper, never a raw UTC stamp
+ assert.ok(view.includes("require_once __DIR__.'/audit_trail.php';")&&shown.includes('$when = mp_audit_when($utc, $zone, $now, $clock24);'));
+ assert.ok(shown.includes("<td><?= $reported($d['last_reported_at']) ?></td>")&&!shown.includes("' UTC'], $d['last_reported_at']"));
+ // the how-to is open only while no client is connected
+ assert.ok(shown.includes('<details class="card phones-howto"<?= $connected === [] ? \' open\' : \'\' ?>>'));
+ // both pages link the page stylesheet that holds what the inline styles did
+ assert.match(mobile,/assets\/css\/phones\.css\?v=' \. e\(MP_ASSET_VER\) \. '-ph1">/);assert.match(android,/assets\/css\/phones\.css\?v='\.e\(MP_ASSET_VER\)\.'-ph1">/);
+ // still read-only: the view has no form and no request
+ assert.doesNotMatch(shown,/<form|method="post"|fetch\(|XMLHttpRequest/);
+});
