@@ -48,10 +48,10 @@ catch (Throwable $e) { $sources['agents'] = false; }
 try { $setups = mp_home_setups_read(db(), $tenantId, gmdate('Y-m-d H:i:s')); }
 catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }
 catch (Throwable $e) { $sources['setups'] = false; }
-try { $alerts = alerts_list('active', 500, true); }
+try { $alerts = alerts_list('active', 200, true); }
 catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }
 catch (Throwable $e) { $sources['alerts'] = false; }
-$sources['alerts_limited'] = count($alerts) >= 500;
+$sources['alerts_limited'] = count($alerts) >= 200;
 $ids = array_map(static fn(array $row): int => (int)$row['id'], $agents);
 $live = rt_enabled() ? rt_presence($ids, tenant_effective()) : [];
 $recentEndpoints = [];
@@ -74,6 +74,7 @@ $preferences = is_array($_SESSION['suite_preferences'] ?? null) ? $_SESSION['sui
 $greeting = mp_home_greeting($user, (string)($preferences['time_zone'] ?? 'UTC'), time());
 $hasWesty = in_array($user['role'] ?? '', ['admin', 'tech'], true) && ai_enabled();
 $canAddClient = ($user['role'] ?? '') === 'admin';
+$canAddComputer = in_array($user['role'] ?? '', ['admin', 'tech'], true);
 $setup = $home['setup'];
 // Reopening a setup link is an administrator's (deploy.php). A technician's "finish setting up" goes to
 // Add a computer for that client, where they can make a link of their own.
@@ -87,24 +88,55 @@ layout_header('Home', $user);
     <div class="home-welcome-copy">
       <h1 id="home-greeting"><?= e($greeting) ?></h1>
       <p>A clear next step for every client.</p>
-      <div class="home-summary" aria-label="Your work at a glance">
-        <a href="work_queue.php" class="home-summary-item"><span class="home-summary-icon is-attention" aria-hidden="true">!</span>
-          <span><?php if ($home['can_show_empty']): ?><?php /* The same words and the same split as the Needs attention headline: things on computers, then
-                network alerts named on their own, so the two pages visibly agree. */
-            $homeNetwork = max(0, (int)($home['network_alerts'] ?? 0)); $homeThings = max(0, (int)$home['attention_count'] - $homeNetwork); ?><strong><?= $homeThings ?><?= $home['attention_limited'] ? '+' : '' ?></strong> <?= $homeNetwork > 0
-              ? ($homeThings === 1 ? 'thing on a computer needs' : 'things on computers need')
-              : ($homeThings === 1 ? 'thing needs' : 'things need') ?> a look<?php if ($homeNetwork > 0): ?><small class="home-summary-more"><?= $homeNetwork ?> network <?= $homeNetwork === 1 ? 'alert is' : 'alerts are' ?> open</small><?php endif; ?><?php else: ?>Some reports unavailable<?php endif; ?></span></a>
-        <?php if ($home['sources']['setups'] && $home['sources']['agents'] && $home['sources']['clients']): ?>
-        <a href="<?= e($setup['href'] ?? 'clients.php') ?>" class="home-summary-item"><span class="home-summary-icon is-setup" aria-hidden="true"><?= mp_nav_icon('settings') ?></span>
-          <span><strong><?= (int)$home['setup_count'] ?></strong> <?= $home['setup_count'] === 1 ? 'client' : 'clients' ?> to finish setting up</span></a>
-        <?php endif; ?>
-      </div>
     </div>
     <div class="home-coast" aria-hidden="true">
       <img class="home-coast-day" src="assets/img/experience-coast-day.png" alt="" width="720" height="320" fetchpriority="high">
       <img class="home-coast-night" src="assets/img/experience-coast-night.png" alt="" width="720" height="320">
       <img class="home-coast-westy" src="assets/img/westy/westy-wave.png?v=<?= e(MP_ASSET_VER) ?>" alt="" width="88" height="88">
     </div>
+  </section>
+
+  <section class="home-number-tiles" aria-label="Your work at a glance">
+    <a class="home-number-tile" href="computers.php#k=offline" data-home-tile="computers">
+      <span class="home-number-label">Computers online</span>
+      <?php if ($home['sources']['agents']): ?>
+      <strong><span data-home-count><?= (int)$home['online_count'] ?></span> <small>of <?= (int)$home['computer_count'] ?></small></strong>
+      <meter min="0" max="<?= max(1, (int)$home['computer_count']) ?>" value="<?= (int)$home['online_count'] ?>" aria-label="Computers online"></meter>
+      <span class="home-number-note"><?= (int)$home['computer_count'] - (int)$home['online_count'] ?> offline — view computers</span>
+      <?php else: ?><strong>Unavailable</strong><span class="home-number-note">Computer reports could not load.</span><?php endif; ?>
+    </a>
+    <a class="home-number-tile" href="work_queue.php" data-home-tile="attention">
+      <span class="home-number-label">Needs attention</span>
+      <?php if ($home['can_show_empty']): ?>
+      <strong data-home-count><?= max(0, (int)$home['attention_count'] - (int)$home['network_alerts']) ?></strong>
+      <span class="home-number-note"><?= (int)($queue['totals']['critical'] ?? 0) ?> urgent in the list<?php if ($home['network_alerts'] > 0): ?>; <?= (int)$home['network_alerts'] ?> network <?= $home['network_alerts'] === 1 ? 'alert' : 'alerts' ?> also open<?php endif; ?>.</span>
+      <?php if ($home['attention_limited']): ?><span class="home-number-note">The list shows a limited set of reports.</span><?php endif; ?>
+      <?php else: ?><strong>Unavailable</strong><span class="home-number-note">Some reports could not load.</span><?php endif; ?>
+    </a>
+    <a class="home-number-tile" href="work_queue.php#k=patch" data-home-tile="updates">
+      <span class="home-number-label">Updates waiting</span>
+      <?php if (!$home['sources']['agents'] || !$home['sources']['alerts']): ?><strong>Unavailable</strong><span class="home-number-note">Some reports could not load.</span>
+      <?php elseif (!$patchOn): ?><strong>Not reporting</strong><span class="home-number-note">Update reporting is off.</span>
+      <?php else: ?><strong data-home-count><?= (int)$home['updates_count'] ?></strong><span class="home-number-note">Computers in the list with updates or a restart waiting.</span><?php endif; ?>
+    </a>
+    <a class="home-number-tile" href="#home-pending-clients" data-home-tile="setups">
+      <span class="home-number-label">Clients to finish</span>
+      <?php if ($home['sources']['setups'] && $home['sources']['agents'] && $home['sources']['clients']): ?>
+      <strong data-home-count><?= (int)$home['setup_count'] ?></strong><span class="home-number-note">Waiting for their first computer to connect.</span>
+      <?php else: ?><strong>Unavailable</strong><span class="home-number-note">Setup reports could not load.</span><?php endif; ?>
+    </a>
+  </section>
+
+  <section class="home-pending-clients" id="home-pending-clients" aria-labelledby="home-pending-title">
+    <h2 id="home-pending-title">Clients to finish</h2>
+    <?php if (!$home['sources']['setups'] || !$home['sources']['agents'] || !$home['sources']['clients']): ?><p>Setup reports could not load. <a href="index.php">Try again</a></p>
+    <?php elseif ($home['pending_clients'] === []): ?><p>No clients are waiting for their first connection.</p>
+    <?php else: ?><ul>
+      <?php foreach ($home['pending_clients'] as $pendingClient): ?>
+      <li><span><?= e($pendingClient['name']) ?><small><?= e($pendingClient['description']) ?></small></span>
+        <?php if ($canAddComputer): ?><a class="btn-sm btn-ghost home-review" href="<?= e($canAddClient ? $pendingClient['href'] : 'deploy.php?client_id=' . (int)$pendingClient['id']) ?>">Continue setup<span class="sr-only"> for <?= e($pendingClient['name']) ?></span></a><?php endif; ?></li>
+      <?php endforeach; ?>
+    </ul><?php endif; ?>
   </section>
 
   <?php if (($user['role'] ?? '') === 'admin' && $onboarding['eligible'] && !$onboarding['complete']
@@ -123,29 +155,30 @@ layout_header('Home', $user);
 
   <div class="home-start-grid">
     <section class="home-panel home-work" aria-labelledby="home-start-title">
-      <div class="home-panel-heading"><h2 id="home-start-title">Start here</h2><a href="work_queue.php">See all work <span aria-hidden="true">›</span></a></div>
+      <div class="home-panel-heading"><h2 id="home-start-title">Start here</h2><a href="work_queue.php">See all work</a></div>
       <?php if (!$home['can_show_empty']): ?>
       <div class="home-source-note" role="status"><strong>Some reports didn't load</strong><p>What you see may be incomplete. <a href="index.php">Try again</a></p></div>
       <?php endif; ?>
       <?php foreach ($home['top_items'] as $item):
           $kind = (string)($item['kind'] ?? 'alert');
           $isRestart = $kind === 'patch' && stripos((string)$item['title'], 'restart') !== false;
-          $tone = ($item['severity'] ?? '') === 'critical' ? 'attention' : ($kind === 'offline' ? 'neutral' : 'warning');
-          $label = (string)($item['review_label'] ?? ($isRestart ? 'Review restart' : 'Review issue'));
-          $context = implode(' · ', array_filter([(string)$item['client'], (string)$item['device']], static fn(string $part): bool => $part !== ''));
+          $severity = (string)($item['severity'] ?? 'info');
+          $priority = ['critical' => 'Urgent', 'warning' => 'Can wait', 'info' => 'For information'][$severity] ?? 'For information';
+          $tone = ['critical' => 'urgent', 'warning' => 'caution', 'info' => 'neutral'][$severity] ?? 'neutral';
+          $context = implode(' — ', array_filter([(string)$item['client'], (string)$item['device']], static fn(string $part): bool => $part !== ''));
       ?>
       <article class="home-work-row">
-        <span class="home-work-icon is-<?= e($tone) ?>" aria-hidden="true"><?= $isRestart ? '↻' : ($kind === 'offline' ? mp_nav_icon('deploy') : '!') ?></span>
+        <span class="home-priority is-<?= e($tone) ?>"><?= e($priority) ?></span>
         <div class="home-work-copy"><h3><?= e($item['title']) ?></h3><p><?= e($context) ?></p>
           <p class="home-work-age"><?php if ($isRestart): ?>Check with the person using it first<?php elseif (!empty($item['age_label'])): ?><?= e(($item['age_context'] ?? 'Reported') . ' ' . $item['age_label']) ?><?php elseif (!empty($item['at'])): ?>Reported <?= e(time_ago($item['at'])) ?><?php else: ?>Report time unavailable<?php endif; ?></p>
         </div>
-        <a class="btn btn-ghost btn-sm home-review" href="<?= e($item['href']) ?>"><?= e($label) ?><span class="sr-only">: <?= e($item['device']) ?></span></a>
+        <a class="btn btn-ghost btn-sm home-review" href="<?= e($item['href']) ?>">Review<span class="sr-only">: <?= e($item['device']) ?></span></a>
       </article>
       <?php endforeach; ?>
       <?php if ($home['network_alerts'] > 0): ?>
-      <article class="home-work-row"><span class="home-work-icon is-attention" aria-hidden="true">!</span>
+      <article class="home-work-row"><span class="home-priority is-neutral">Network</span>
         <div class="home-work-copy"><h3><?= (int)$home['network_alerts'] ?> open network <?= $home['network_alerts'] === 1 ? 'alert' : 'alerts' ?></h3><p>Review the reported network equipment issue.</p></div>
-        <a class="btn btn-ghost btn-sm home-review" href="alerts.php">Review alerts</a></article>
+        <a class="btn btn-ghost btn-sm home-review" href="alerts.php">Review<span class="sr-only"> network alerts</span></a></article>
       <?php endif; ?>
       <?php if ($home['top_items'] === [] && $home['network_alerts'] === 0): ?>
       <?php if ($showFirstComputer): ?>
@@ -162,9 +195,9 @@ layout_header('Home', $user);
         <span class="home-empty-icon" aria-hidden="true"><?= mp_nav_icon('deploy') ?></span>
         <?php // The plain thing is said only when every report loaded. Otherwise the callout above says some
               // did not, and this says what the rest shows. ?>
-        <h3><?= $home['can_show_empty'] ? 'Nothing needs a look right now.' : 'No work in the reports that loaded.' ?></h3>
+        <h3><?= $home['can_show_empty'] ? 'Nothing needs you right now.' : 'No work in the reports that loaded.' ?></h3>
         <p>You can check the computers or review all alerts for more detail.</p>
-        <a class="btn btn-primary" href="computers.php">View computers</a>
+        <a class="btn btn-ghost" href="computers.php">All computers</a>
       </div>
       <?php endif; ?>
       <?php endif; ?>
@@ -184,7 +217,7 @@ layout_header('Home', $user);
       <table class="home-client-table"><thead><tr><th scope="col">Client</th><th scope="col">Computers</th><th scope="col">Status</th><th scope="col"><span class="sr-only">Open client</span></th></tr></thead><tbody>
         <?php foreach (array_slice($home['clients'], 0, 6) as $i => $client): ?>
         <tr><th scope="row"><a href="<?= e($client['href']) ?>" class="home-client-name"><span class="home-client-avatar color-<?= $i % 4 ?>" aria-hidden="true"><?= e($client['initials']) ?></span><span><?= e($client['name']) ?></span></a></th>
-          <td><span class="home-client-computers"><?= mp_nav_icon('deploy') ?><span><?= !$home['sources']['agents'] ? 'Unavailable' : ($client['computers'] === 0 ? 'No computers yet' : ((int)$client['computers'] . ' computer' . ($client['computers'] === 1 ? '' : 's'))) ?></span></span></td>
+          <td><span class="home-client-computers"><?= mp_nav_icon('deploy') ?><span><?= !$home['sources']['agents'] ? 'Unavailable' : ($client['computers'] === 0 ? 'No computers yet' : ((int)$client['online'] . ' of ' . (int)$client['computers'] . ' online')) ?></span></span></td>
           <td><span class="home-client-status is-<?= e($client['tone']) ?>"><span class="home-status-symbol" aria-hidden="true"><?= match ($client['tone']) { 'attention' => '!', 'warning' => '↻', 'setup' => '›', 'online' => '✓', default => '•' } ?></span><?= e($client['status']) ?></span></td>
           <td><a class="home-client-open" href="<?= e($client['href']) ?>" aria-label="Open <?= e($client['name']) ?>">›</a></td></tr>
         <?php endforeach; ?>
