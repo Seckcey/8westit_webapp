@@ -1250,6 +1250,7 @@ form[data-email-form]{flex-wrap:nowrap;align-items:center;gap:8px}
   .mp-entry-page .login-card h1{font-size:24px}
   .mp-entry-page input,.mp-entry-page button,.mp-entry-page .login-sso,
   .mp-entry-actions a,.mp-entry-back a{min-height:44px}
+}
 
 /* Westy home. The first card asks the question and lists computers one a row: name, client, whether it is
    online, and the one thing to do next. Below it, a row of jumps to the sections of the same page. */
