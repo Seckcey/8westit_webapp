@@ -223,10 +223,21 @@ test('the audit pages read computer names for the viewer\'s workspace only', () 
     const src = read(page);
     assert.ok(src.includes('$agentsById = mp_audit_agent_labels(db(), tenant_require());'), page);
     assert.doesNotMatch(src, /FROM\s+agents/i, `${page} has no read of its own on computers`);
-    // every read on the page carries the workspace
-    assert.ok(src.includes("'SELECT id, username FROM users WHERE tenant_id = ?', [tenant_require()]"));
+    // every read on the page carries the workspace (the page also reads people's names; the CSV does not)
+    const people = page.endsWith('audit_trail.php') ? 'SELECT id, username, full_name FROM users WHERE tenant_id = ?' : 'SELECT id, username FROM users WHERE tenant_id = ?';
+    assert.ok(src.includes(`'${people}', [tenant_require()]`), page);
     assert.ok(src.includes("$where = 'created_at >= ? AND tenant_id = ?';") && src.includes('$bind  = [$fromUtc, tenant_require()];'));
   }
+  // the page's two newer reads: which computers have a page to link to, and which actions fill the What list
+  assert.ok(lib.includes("$st = $pdo->prepare('SELECT id FROM agents WHERE tenant_id = ? AND is_archived = 0');"));
+  const trail = read('portal/public/audit_trail.php');
+  assert.ok(trail.includes('$agentPages = mp_audit_agent_pages(db(), tenant_require());'));
+  assert.ok(trail.includes("$st = db()->prepare('SELECT DISTINCT action FROM audit_log WHERE created_at >= ? AND tenant_id = ? ORDER BY action LIMIT 500');"));
+  assert.ok(trail.includes('$st->execute([$fromUtc, tenant_require()]);'));
+  assert.strictEqual((trail.match(/FROM\s+audit_log/g) || []).length, 3, 'three reads of the log, each with the workspace');
+  assert.strictEqual((trail.match(/tenant_require\(\)/g) || []).length, 5, 'people, computer names, computer pages, the trail, the What list');
+  // a computer's name is a link only when it is this workspace's and still has a page
+  assert.ok(trail.includes("isset($agentPages[$ev['agent_id']], $agentsById[$ev['agent_id']])): ?><a href=\"agent.php?id=<?= (int)$ev['agent_id'] ?>\">"));
 });
 
 test('a removed teammate is kept, switched off and stamped, and sign-in refuses them before anything else', () => {

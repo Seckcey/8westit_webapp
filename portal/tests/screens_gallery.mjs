@@ -276,6 +276,11 @@ const SCREEN_STATES = {
     { state: 'step-3-checking', query: 'resume=60&onboarding=1', sso: 'msp-waiting', roles: ['admin'], waitFor: '[data-setup-check-toggle]:not([hidden])', click: '[data-setup-check-toggle]' },
     { state: 'step-3-first-computer-reporting', query: 'resume=70&onboarding=1', sso: 'msp-reporting', roles: ['admin'] },
     { state: 'step-3-not-showing-help', query: 'resume=60&onboarding=1', sso: 'msp-waiting', roles: ['admin'], click: 'details.setup-not-showing > summary' }],
+  // The Audit trail in plain words: a 90-day window (every made-up entry), one entry's stored values opened,
+  // and a filter that matches nothing.
+  'audit_trail.php': [{ state: 'default' },
+    { state: '90-days-details-open', query: 'days=90', roles: ['admin'], click: 'details.audit-more > summary' },
+    { state: 'no-match', query: 'days=1&action=archive', roles: ['admin'] }],
   'westy_diag.php': [{ state: 'report', query: 'session=1' }, { state: 'report-connected', query: 'session=1', connected: true }],
   'westy_queue.php': [{ state: 'awaiting-approval', query: 'id=7e57a11e-0b5e-4c1a-9d2e-00000000a11e' }],
   'compliance_pack.php': [{ state: 'default', query: 'id=10' }],

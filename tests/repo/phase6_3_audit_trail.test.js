@@ -83,6 +83,38 @@ test('SQL filters are BOUND parameters; values never enter the SQL text', () => 
   }
 });
 
+test('the page number never reaches the SQL text: the offset is worked out from the page limit', () => {
+  assert.match(LIB, /function mp_audit_page\(array \$q\): int/);
+  assert.match(LIB, /return preg_match\('\/\^\[1-9\]\[0-9\]\{0,5\}\$\/D', \$p\) === 1 \? \(int\)\$p : 1;/, 'a plain positive whole number, or page 1');
+  assert.match(LIB, /\$offset\s+= \(\$page - 1\) \* \$perPage;/);
+  assert.ok(PAGE.includes('$window = mp_audit_page_window(mp_audit_page($_GET), $total);'), 'held inside what exists');
+  assert.ok(PAGE.includes('LIMIT " . MP_AUDIT_PAGE_LIMIT . " OFFSET " . (int)$window[\'offset\']'), 'an integer the page computed');
+  assert.doesNotMatch(PAGE, /\$_GET\[/, 'the page reads the address only through the pure lib');
+  assert.doesNotMatch(PAGE, /\$_(POST|REQUEST|COOKIE)\b/);
+  assert.doesNotMatch(EXPORT, /OFFSET|mp_audit_page/, 'the export has no pages');
+  // the count is still said, with the range when there is more than one page
+  assert.ok(PAGE.includes("Showing <?= $first === 1 && $last === $total ? number_format($shown) : number_format($first) . ' to ' . number_format($last) ?> of <?= number_format($total) ?> matching event"));
+});
+
+test('plain words never replace what is stored: the code, detail, UTC time and IP stay in every row and in the CSV', () => {
+  assert.match(LIB, /const MP_AUDIT_ACTION_LABELS = \[/);
+  assert.ok(LIB.includes('return $label !== \'\' ? $label : $code;'), 'a code with no words is shown as the code');
+  assert.ok(PAGE.includes('<div><?= e(mp_audit_action_label($ev[\'action\'], $ev[\'detail\'])) ?></div>'));
+  for (const kept of [
+    '<dt>Recorded as</dt><dd><code><?= e($ev[\'action\']) ?></code></dd>',
+    '<dt>Recorded detail</dt><dd><?= e($ev[\'detail\'] !== \'\' ? $ev[\'detail\'] : \'None\') ?></dd>',
+    '<dt>IP address</dt><dd><?= e($ev[\'ip\'] !== \'\' ? $ev[\'ip\'] : \'None\') ?></dd>',
+  ]) assert.ok(PAGE.includes(kept), kept);
+  // the CSV is the stored values, exactly as before
+  assert.ok(EXPORT.includes("mp_csv_export_row($out, ['when_utc', 'user', 'computer', 'action', 'detail', 'ip']);"));
+  assert.ok(EXPORT.includes("mp_csv_export_row($out, [$ev['ts'], $ev['user'], $ev['agent'], $ev['action'], $ev['detail'], $ev['ip']]);"));
+  assert.doesNotMatch(EXPORT, /mp_audit_action_label|mp_audit_when|full_name/);
+  // every value on the page goes through e(); nothing is echoed raw
+  for (const echo of PAGE.match(/<\?=[\s\S]*?\?>/g) || []) {
+    assert.match(echo, /^<\?= (e\(|\(int\)|\$d === \$f\['days'\] \?|\$f\['(user_id|agent_id|action)'\] === |\$first === 1|number_format\(|\$total === 1 \?|\$window\['newer'\] > 1 \?)/, echo);
+  }
+});
+
 test('the export is fputcsv-only, no-store, and honest-empty', () => {
   assert.match(EXPORT, /Content-Disposition: attachment/, 'the export must download, not render');
   assert.match(EXPORT, /Cache-Control: no-store/, 'an audit export must never come from a shared cache');
