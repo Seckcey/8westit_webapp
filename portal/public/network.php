@@ -320,7 +320,7 @@ layout_header('Network', $user);
 <div class="page-head"><h2>Network</h2></div><p class="page-sub">Choose a client to see its network sources.</p>
 <?php endif; ?>
 <form method="get" class="network-client-picker">
-  <label>Client<select name="client"><option value="">All clients</option><?php foreach ($networkClients as $c): ?><option value="<?= (int)$c['id'] ?>" <?= (int)$c['id'] === $selectedClient ? 'selected' : '' ?>><?= e($c['name']) ?></option><?php endforeach; ?></select></label>
+  <label>Client<select name="client" aria-label="Client"><option value="">All clients</option><?php foreach ($networkClients as $c): ?><option value="<?= (int)$c['id'] ?>" <?= (int)$c['id'] === $selectedClient ? 'selected' : '' ?>><?= e($c['name']) ?></option><?php endforeach; ?></select></label>
   <button class="btn-ghost">Open network</button>
 </form>
 <?php if ($selectedClient !== null && $networkClient === null): ?><p role="status">Choose a client from the list to view its network.</p><?php endif; ?>
