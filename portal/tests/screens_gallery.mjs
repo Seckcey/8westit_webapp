@@ -242,7 +242,12 @@ const SCREEN_STATES = {
   'remote.php': [{ state: 'default', query: 'id={agent.online_windows}' }, { state: 'ready', query: 'id={agent.remote_ready}' }],
   'terminal.php': [{ state: 'default' }, { state: 'connected', connected: true }],
   'automation_assistant.php': [{ state: 'default' }, { state: 'connected', connected: true }],
-  'bitdefender.php': [{ state: 'default' }, { state: 'connected', connected: true }, { state: 'connected-computers', query: 'tab=computers', connected: true }],
+  // Protection opens on the list of computers. 'default' has no report to read; 'connected' opens on the
+  // filter the page chooses (Not protected, when there are any).
+  'bitdefender.php': [{ state: 'default' }, { state: 'connected', connected: true },
+    { state: 'connected-all-computers', connected: true, click: '[data-bd-state-filter="all"]' },
+    { state: 'connected-needs-a-look', connected: true, click: '[data-bd-state-tile="look"]' },
+    { state: 'connected-packages', query: 'tab=products', connected: true }],
   'unifi_account.php': [{ state: 'default' }, { state: 'connected', connected: true }],
   // A newly provisioned MSP that is still in onboarding, signed in through 8 West ID (a gallery-signed token).
   // Get set up at every point of the first-run path, each a different new MSP.
@@ -295,7 +300,6 @@ const SCREEN_STATES = {
   'westy_diag.php': [{ state: 'report', query: 'session=1' }, { state: 'report-connected', query: 'session=1', connected: true }],
   'westy_queue.php': [{ state: 'awaiting-approval', query: 'id=7e57a11e-0b5e-4c1a-9d2e-00000000a11e' }],
   'compliance_pack.php': [{ state: 'default', query: 'id=10' }],
-  'setup.php': [],
   'suite_customer_metadata.php': [{ state: 'default', query: 'customer_id={client10.customer_id}' },
     { state: '8west-id-sign-in', query: 'customer_id={client10.customer_id}', sso: 'house-admin', roles: ['admin'] }],
   'mobile_devices.php': [{ state: 'default' }, { state: 'clinic', query: 'client=40' },
@@ -331,6 +335,15 @@ const SCREEN_STATES = {
     { state: 'rejected-tab', dataset: 'approvals_three', prepare: 'three', query: 'tab=rejected' },
     { state: 'opened-from-approved', dataset: 'approvals_three', prepare: 'three', query: 'tab=approved&focus=script-1' },
     { state: 'nothing-waiting', dataset: 'approvals_done', prepare: 'done' }],
+  // Item 26: public entry pages, including generic errors and the post-setup sign-in notice.
+  'login.php': [{ state: 'default' }, { state: 'account-created', query: 'setup=done' },
+    { state: 'password-refused', own: true, steps: [
+      { fill: ['input[name="username"]', 'not-signed-in@example.test'] },
+      { fill: ['input[name="password"]', 'deliberately-incorrect'] }, { submit: 'button[type="submit"]' }] }],
+  'password_reset.php': [{ state: 'default' },
+    { state: 'request-sent', own: true, steps: [
+      { fill: ['input[name="email"]', 'not-signed-in@example.test'] }, { submit: 'button[type="submit"]' }] }],
+  'setup.php': [{ state: 'already-finished' }],
 };
 
 /** Extra datasets: [screen, dataset, state]. */

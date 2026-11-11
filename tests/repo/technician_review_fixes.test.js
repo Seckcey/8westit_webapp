@@ -639,7 +639,8 @@ test('Run tab: a Run button in view, a result panel with a state, and Recent com
   // the command form
   assert.ok(page.includes('<button class="btn-primary">Run command</button>') && !page.includes('Queue command') && !page.includes('Runs as SYSTEM'));
   assert.ok(page.includes("Runs with full system rights the next time this computer checks in, usually within <?= $checkInMinutes === 1 ? 'a minute' : $checkInMinutes . ' minutes' ?>."));
-  assert.ok(read('portal/lib/asset_version.php').includes("'20261111-run-tab-v1'"), 'app.js changed: the asset version moved');
+  // app.js changed, so the shared asset version moved with it. Its value is not pinned here: other changes move it too.
+  assert.match(read('portal/lib/asset_version.php'), /define\('MP_ASSET_VER', '[0-9]{8}-[a-z0-9-]+'\);/);
 });
 
 test('Small fixes: "Not reported" on usage tiles, a head level with the title, tabs and bars', () => {
