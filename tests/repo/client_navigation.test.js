@@ -93,8 +93,9 @@ test('the client list narrows as you type without asking the server, and says on
   assert.ok(list.includes(": ($state === 'inactive' ? 'Inactive' : ($state === 'active' ? '' : 'Status unavailable')));"));
   assert.doesNotMatch(list, /Shared client ·|Shared name &amp; status|Milepost only ·|Internal · not a shared client/);
   // the shared details moved into the row menu; removing a client is still an administrator's, and not for the reserved client
-  assert.ok(list.includes('$mayRemove = $isAdmin && !$reserved;'));
-  assert.match(list, /<\?php if \(\$mayRemove\): \?><form method="post" data-confirm="Remove /);
+  assert.match(list, /<\?php if \(\$isAdmin && !mp_house_reclaim_client_row_reserved\(\$c\)\): \?><form method="post" data-confirm="Remove /,
+    'the removal form is written under its own rule, exactly as before (portal/tests/managed_customer_test.php pins it)');
+  assert.strictEqual(list.split('name="action" value="delete"').length - 1, 1, 'one removal form in the list');
   assert.ok(list.includes('">Shared details</a>'));
 });
 
