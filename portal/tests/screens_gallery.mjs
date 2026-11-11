@@ -340,6 +340,9 @@ const SCREEN_STATES = {
     { state: 'request-sent', own: true, steps: [
       { fill: ['input[name="email"]', 'not-signed-in@example.test'] }, { submit: 'button[type="submit"]' }] }],
   'setup.php': [{ state: 'already-finished' }],
+  // Item 25: unavailable house workspace, refused technician, and the enrolled MSP's logo previews.
+  'branding.php': [{ state: 'default' },
+    { state: 'logo-previews', sso: 'msp-new', roles: ['admin'] }],
 };
 
 /** Extra datasets: [screen, dataset, state]. */
