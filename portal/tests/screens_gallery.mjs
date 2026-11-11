@@ -92,6 +92,8 @@ const SUITE_PEOPLE = {
   'msp-new': { sub: 't3u5', email: 'riley.tanaka@northgate-it.example.test', name: 'Riley Tanaka', tenant: 'northgate-it', role: 'msp_owner' },
   'msp-waiting': { sub: 't4u6', email: 'dana.whitfield@copperline-it.example.test', name: 'Dana Whitfield', tenant: 'copperline-it', role: 'msp_owner' },
   'msp-reporting': { sub: 't5u7', email: 'priya.raman@saltmarsh-it.example.test', name: 'Priya Raman', tenant: 'saltmarsh-it', role: 'msp_owner' },
+  // A new MSP whose administrator ran the guided tour to its end before any computer checked in.
+  'msp-tour': { sub: 't6u9', email: 'noor.haddad@harborview-it.example.test', name: 'Noor Haddad', tenant: 'harborview-it', role: 'msp_owner' },
 };
 function suiteToken(who) {
   const p = SUITE_PEOPLE[who];
@@ -175,6 +177,9 @@ const PUBLIC_SCREENS = ['login.php', 'setup.php', 'password_reset.php'];
  *   open: 'search'  presses the search field in the top bar and types `type` into the panel
  *   escape: true    then presses Escape and records that it closed and where the focus went
  *   click: '<css>'  presses the first element that matches once the page has loaded (a row's "…" menu, say)
+ *   waitFor: '<css>' waits for that element before the screenshot (something a script builds after the page loads)
+ *   holdTimers: true  the page's timers of two seconds or more do not fire, so a mark that is shown briefly
+ *                   (the outline on a row a link points at) is still there when the screenshot is taken
  *   steps: [...]    what a person does on the page before the screenshot, in order, each one of
  *                   { fill: ['<css>', 'text'] }, { check: '<css>' }, { click: '<css>' } or
  *                   { submit: '<css>' } (a click that loads the next page). A filled form and the page a
@@ -198,11 +203,16 @@ const SCREEN_STATES = {
     { state: 'server-disk-full', query: 'id={agent.server}' },
     { state: 'never-checked-in', query: 'id={agent.never}' },
     { state: 'failed-script-run', query: 'id={agent.fs}&tab=console', openDetails: true },
-    { state: 'activity', query: 'id={agent.online_windows}&tab=timeline' },
+    { state: 'activity', query: 'id={agent.online_windows}&tab=timeline' },   // no open alert: the block is absent
+    // Open alerts on this computer: one unassigned, one being reviewed; then the row a link points at
+    { state: 'open-alerts', query: 'id={agent.server}&tab=timeline', waitFor: '.oa-row' },
+    { state: 'alert-deep-link', query: 'id={agent.server}&tab=timeline#alert-{alert.server_open}', waitFor: '.oa-row.is-target', holdTimers: true },
   ],
   'native_device.php': [
     { state: 'mac', query: 'id={agent.mac}' },
     { state: 'linux', query: 'id={agent.linux}' },
+    { state: 'mac-open-alert', query: 'id={agent.mac}&tab=activity', waitFor: '.oa-row' },
+    { state: 'linux-activity', query: 'id={agent.linux}&tab=activity' },      // no open alert: the block is absent
   ],
   // "connected": the same screen with its outside service stood in for locally (screens_gallery_stubs.php)
   // and the "connected" dataset (the full workspace plus UniFi). "default" keeps the not-set-up state.
@@ -220,7 +230,9 @@ const SCREEN_STATES = {
   // Home for a new MSP that set the path aside: the reminder, and the same route in Start here.
   'index.php': [{ state: 'default' }, { state: 'new-msp-setup-set-aside', sso: 'msp-admin', roles: ['admin'] },
     // Home for a brand-new MSP that has done nothing yet: it opens (no redirect), with the same route.
-    { state: 'brand-new-msp', sso: 'msp-new', roles: ['admin'] }],
+    { state: 'brand-new-msp', sso: 'msp-new', roles: ['admin'] },
+    // Finished the intro, then opened Home: Home opens (it never redirects) and offers "Continue the tour".
+    { state: 'tour-finished-then-home', sso: 'msp-tour', roles: ['admin'] }],
   'policy_preview.php': [{ state: 'default', query: 'agent_id={agent.server}' }],
   'hardware_outcome.php': [{ state: 'default', query: 'id={agent.online_windows}' }],
   'client.php': [{ state: 'default', query: 'id=10' }],
@@ -511,7 +523,7 @@ function gitHead() {
   return r.status === 0 ? r.stdout.trim() : null;
 }
 
-async function capture(ctx, { screen, role, state, dataset, view, query, openDetails, connected, sso, open, type, escape, click, steps }) {
+async function capture(ctx, { screen, role, state, dataset, view, query, openDetails, connected, sso, open, type, escape, click, waitFor, holdTimers, steps }) {
   const name = `${screen.replace(/\.php$/, '')}__${role || 'signed-out'}__${state}__${view.key}`;
   const file = `${name}.png`;
   const url = `/${screen}${query ? `?${query}` : ''}`;
@@ -541,7 +553,14 @@ async function capture(ctx, { screen, role, state, dataset, view, query, openDet
   });
   const entry = { file, screen, url, role: role || 'signed-out', state, dataset, viewport: `${view.width}x${view.height}`, theme: view.theme, connected: Boolean(connected), sign_in: sso ? `8 West ID (${sso})` : (role ? 'local' : 'none') };
   try {
+    if (holdTimers) {
+      await page.addInitScript(() => {
+        const real = window.setTimeout;
+        window.setTimeout = (fn, ms, ...rest) => (Number(ms) >= 2000 ? 0 : real(fn, ms, ...rest));
+      });
+    }
     const response = await page.goto(BASE + url, { waitUntil: 'load', timeout: 45000 });
+    if (waitFor) entry.waited_for = await page.waitForSelector(waitFor, { timeout: 8000 }).then(() => true).catch(() => false);
     await page.waitForLoadState('networkidle', { timeout: 2500 }).catch(() => {});
     await page.evaluate(() => document.fonts && document.fonts.ready).catch(() => {});
     for (const step of steps || []) {
@@ -670,6 +689,9 @@ async function capture(ctx, { screen, role, state, dataset, view, query, openDet
       wide.sort((a, b) => a.depth - b.depth || b.right - a.right);
       return { sw: Math.max(de.scrollWidth, document.body ? document.body.scrollWidth : 0), sh: Math.max(de.scrollHeight, document.body ? document.body.scrollHeight : 0), iw, right: Math.round(right), wide: wide.slice(0, 5).map(({ sel, right: r }) => `${sel} → ${r}px`) };
     });
+    // From the top of the page: a full-page screenshot of a scrolled page also draws what is parked just above
+    // the window (the skip link), and a link to a row (#alert-…) scrolls the page as it opens.
+    await page.evaluate(() => window.scrollTo(0, 0));
     await page.screenshot({ path: path.join(OUT, file), fullPage: true, animations: 'disabled', caret: 'hide', timeout: 60000 });
     const png = await pngSize(path.join(OUT, file));
     entry.viewport_width = view.width;
