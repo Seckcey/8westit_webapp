@@ -160,10 +160,12 @@ test('one first-run route: the same component, words and hand-off everywhere', (
   // Step 2 knows the client (or the link that is already waiting), so nobody is asked twice.
   // Both pages take the names and addresses from one function, so they cannot disagree.
   assert.match(PAGE, /\$route = mp_home_first_steps_route\(mp_home_snapshot\(/);
-  assert.match(INDEX, /\$route = mp_home_first_steps_route\(\$home, \$guidedSetup\);/);
+  // the third argument: only an administrator may reopen a setup link, so a technician's route never offers one
+  assert.match(INDEX, /\$route = mp_home_first_steps_route\(\$home, \$guidedSetup, \$canAddClient\);/);
   assert.doesNotMatch(PAGE, /mp_house_reclaim_client_row_reserved|count\(\$usable\)/, 'no second way of naming step 1');
   const HOME_LIB = read('portal/lib/home.php');
-  assert.match(HOME_LIB, /if \(\$link > 0\) \$query\['resume'\] = \$link;\s*elseif \(count\(\$usable\) === 1\) \$query\['client_id'\] = \(int\)\$usable\[0\]\['id'\];/);
+  assert.match(HOME_LIB, /if \(\$link > 0 && \$canReopen\) \$query\['resume'\] = \$link;\s*elseif \(\$link > 0\) \$query\['client_id'\] = \$linkClient;\s*elseif \(count\(\$usable\) === 1\) \$query\['client_id'\] = \(int\)\$usable\[0\]\['id'\];/);
+  assert.strictEqual(HOME_LIB.split("$query['resume']").length - 1, 1, 'one place offers a link to reopen, and only to someone who may');
   assert.match(HOME_LIB, /count\(\$usable\) > 1 \? count\(\$usable\) \. ' clients' : ''/);
   // Every "Add client" on a new MSP's Home stays on the path.
   assert.match(INDEX, /href="<\?= \$guidedSetup \? 'clients\.php\?onboarding=1' : 'clients\.php\?add=1' \?>">Add client<\/a>/);
