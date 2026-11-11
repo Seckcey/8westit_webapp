@@ -101,7 +101,7 @@ $meter = static function (array $r) use ($pct): string {
 
 layout_header('Updates', $user);
 ?>
-<link rel="stylesheet" href="assets/css/updates.css?v=<?= e(MP_ASSET_VER) ?>-updates10">
+<link rel="stylesheet" href="assets/css/updates.css?v=<?= e(MP_ASSET_VER) ?>-updates11">
 <div class="updates-page">
 <div class="page-head">
   <div>
@@ -302,27 +302,46 @@ layout_header('Updates', $user);
 
   <?php if ($isAdmin): ?>
   <form id="ro-editor" class="rule-editor" hidden>
-    <div class="rule-editor-row">
-      <label>Name<input id="ro-name" placeholder="July security updates"></label>
-      <label>Applies to
-        <select id="ro-scope-type"><option value="global">All computers</option><option value="client">Client</option><option value="site">Site</option><option value="group">Group</option><option value="device">Computer</option></select>
-      </label>
-      <label id="ro-target-wrap" hidden>Target<select id="ro-scope-id"></select></label>
-      <label>Install time<select id="ro-window"><option value="">(any allowed install time)</option></select></label>
+    <h4 class="upd-form-title">New update plan</h4>
+    <div class="upd-step" role="group" aria-labelledby="ro-step-1">
+      <h5 class="upd-step-title" id="ro-step-1"><span class="upd-step-n" aria-hidden="true">1</span> Which computers</h5>
+      <div class="rule-editor-row">
+        <label>Name<input id="ro-name" placeholder="July security updates"></label>
+        <label>Applies to
+          <select id="ro-scope-type"><option value="global">All computers</option><option value="client">Client</option><option value="site">Site</option><option value="group">Group</option><option value="device">Computer</option></select>
+        </label>
+        <label id="ro-target-wrap" hidden>Target<select id="ro-scope-id"></select></label>
+      </div>
     </div>
-    <div class="rule-editor-row">
-      <label>Run<select id="ro-recurrence"><option value="once">One time</option><option value="monthly">Every month</option><option value="weekly">Every week</option><option value="daily">Every day</option></select></label>
-      <label id="ro-at-wrap" hidden>At (UTC)<input type="time" id="ro-at" value="03:00"><span class="upd-local-hint" id="ro-at-local"></span></label>
-      <label id="ro-dow-wrap" hidden>Day<select id="ro-dow"><option value="0">Sunday</option><option value="1">Monday</option><option value="2">Tuesday</option><option value="3">Wednesday</option><option value="4">Thursday</option><option value="5">Friday</option><option value="6">Saturday</option></select></label>
-      <label id="ro-dom-wrap" hidden>Day of month<input type="number" id="ro-dom" value="1" min="1" max="28"></label>
-      <label class="chk"><input type="checkbox" class="ro-ring" value="canary" checked> Test computers</label>
-      <label class="chk"><input type="checkbox" class="ro-ring" value="early"> Early group</label>
-      <label class="chk"><input type="checkbox" class="ro-ring" value="broad" checked> Everyone</label>
-      <label>How long to watch each stage before continuing (minutes)<input type="number" id="ro-advance" class="upd-narrow" value="1440" step="1"></label>
-      <label>Stop the plan if more than this share of computers fail (%)<input type="number" id="ro-maxfail" class="upd-narrow" value="20" step="1"></label>
+    <div class="upd-step" role="group" aria-labelledby="ro-step-2">
+      <h5 class="upd-step-title" id="ro-step-2"><span class="upd-step-n" aria-hidden="true">2</span> When</h5>
+      <div class="rule-editor-row">
+        <label>Run<select id="ro-recurrence"><option value="once">One time</option><option value="monthly">Every month</option><option value="weekly">Every week</option><option value="daily">Every day</option></select></label>
+        <label id="ro-at-wrap" hidden>At (UTC)<input type="time" id="ro-at" value="03:00"><span class="upd-local-hint" id="ro-at-local"></span></label>
+        <label id="ro-dow-wrap" hidden>Day<select id="ro-dow"><option value="0">Sunday</option><option value="1">Monday</option><option value="2">Tuesday</option><option value="3">Wednesday</option><option value="4">Thursday</option><option value="5">Friday</option><option value="6">Saturday</option></select></label>
+        <label id="ro-dom-wrap" hidden>Day of month<input type="number" id="ro-dom" value="1" min="1" max="28"></label>
+        <label>Install during<select id="ro-window"><option value="">Any allowed install time</option></select></label>
+        <a class="upd-form-link" href="alerts.php">Set allowed install times</a>
+      </div>
+      <div id="ro-window-warn" class="alert alert-info" hidden></div>
     </div>
-    <p class="muted small">Test computers = a few computers get updates first; Everyone = all remaining computers.</p>
-    <div id="ro-window-warn" class="alert alert-info" hidden></div>
+    <div class="upd-step" role="group" aria-labelledby="ro-step-3">
+      <h5 class="upd-step-title" id="ro-step-3"><span class="upd-step-n" aria-hidden="true">3</span> How carefully</h5>
+      <label class="chk upd-preset"><input type="radio" name="ro-preset" class="ro-preset" value="staged" checked> <span>Test computers first, then everyone<small>A few computers get the updates first. Everyone else follows once those look healthy.</small></span></label>
+      <label class="chk upd-preset"><input type="radio" name="ro-preset" class="ro-preset" value="all"> <span>Everyone at once<small>Every computer in the plan is offered the updates in one stage.</small></span></label>
+      <p class="muted small upd-safety-line">Unless you change it: wait 1 day between stages, and stop if more than 20% of computers fail.</p>
+      <details class="upd-safety">
+        <summary>Show safety settings</summary>
+        <div class="rule-editor-row">
+          <label class="chk"><input type="checkbox" class="ro-ring" value="canary" checked> Test computers</label>
+          <label class="chk"><input type="checkbox" class="ro-ring" value="early"> Early group</label>
+          <label class="chk"><input type="checkbox" class="ro-ring" value="broad" checked> Everyone</label>
+          <label>Wait this long between stages<select id="ro-advance"><option value="60">1 hour</option><option value="240">4 hours</option><option value="1440" selected>1 day</option><option value="4320">3 days</option></select></label>
+          <label>Stop the plan if more than this share of computers fail (%)<input type="number" id="ro-maxfail" class="upd-narrow" value="20" step="1"></label>
+        </div>
+        <p class="muted small">Test computers = a few computers get updates first; Everyone = all remaining computers.</p>
+      </details>
+    </div>
     <div class="rule-editor-actions">
       <button type="submit" class="btn-sm btn-primary">Create plan</button>
       <button type="button" class="btn-sm btn-ghost" id="ro-cancel">Cancel</button>
@@ -472,7 +491,13 @@ layout_header('Updates', $user);
       const st = el('td'); st.appendChild(el('span', 'tag ' + (gate.held ? 'tag-st-acked' : (RO_STATUS_TAG[ro.status] || 'tag-st-acked')), gate.held ? 'Held for health' : (STATUS[ro.status] || ro.status))); tr.appendChild(st);
       const p = ro.progress || {};
       const inprog = (p.pending || 0) + (p.installing || 0) + (p.installed || 0);
-      const progTd = el('td', 'muted small', `${p.verified || 0} of ${ro.total} done, ${p.failed || 0} failed, ${inprog} in progress`);
+      const progTd = el('td', 'muted small upd-plan-progress');
+      if ((ro.total || 0) > 0) {
+        // How far the plan has got, as a bar; the sentence under it has the numbers.
+        const meter = el('progress', 'upd-meter'); meter.max = ro.total; meter.value = Math.min(ro.total, p.verified || 0);
+        meter.ariaHidden = 'true'; progTd.appendChild(meter);
+      }
+      progTd.appendChild(el('div', null, `${p.verified || 0} of ${ro.total} done, ${p.failed || 0} failed, ${inprog} in progress`));
       if (gate.held) {
         progTd.appendChild(el('div', 'muted small', 'Held because computers in this stage have open or acknowledged alerts'));
         progTd.appendChild(el('div', null, gate.reason));
@@ -503,13 +528,24 @@ layout_header('Updates', $user);
       tr.appendChild(progTd);
       const actTd = el('td'), act = el('div', 'row-actions upd-row-actions'); actTd.appendChild(act);
       if (ADMIN) {
+        // One button for what this plan can do next. Stop, Roll back stage and Delete sit under "More", so a
+        // row is one button high on a phone. A plan with nothing but Delete shows Delete.
+        const more = [];
         if (ro.status === 'draft' || ro.status === 'paused') act.appendChild(btn('Start', 'btn-sm btn-primary', () => post({ action: 'rollout_status', id: ro.id, to: 'running' }).then(load)));
         if (ro.status === 'running') act.appendChild(btn('Pause', 'btn-sm btn-ghost', () => post({ action: 'rollout_status', id: ro.id, to: 'paused' }).then(load)));
-        if (ro.status === 'running' || ro.status === 'paused') act.appendChild(btn('Stop', 'btn-sm btn-ghost', () => { if (confirm('Stop this plan?')) post({ action: 'rollout_status', id: ro.id, to: 'halted' }).then(load); }));
+        if (ro.status === 'running' || ro.status === 'paused') more.push(btn('Stop', 'btn-sm btn-ghost', () => { if (confirm('Stop this plan?')) post({ action: 'rollout_status', id: ro.id, to: 'halted' }).then(load); }));
         if (['halted', 'paused', 'completed'].indexOf(ro.status) !== -1 && ((p.verified || 0) + (p.installed || 0) + (p.failed || 0)) > 0) {
-          act.appendChild(btn('Roll back stage', 'btn-sm btn-ghost', () => { if (confirm('Undo the updates Milepost installed for this stage? Best-effort — some updates can\'t be removed — and it may require restarts.')) post({ action: 'rollout_rollback', id: ro.id }).then(r => { alert(r && r.ok ? (r.targets + ' computer(s) queued to roll back.') : ((r && r.error) || 'Roll back failed.')); load(); }); }));
+          more.push(btn('Roll back stage', 'btn-sm btn-ghost', () => { if (confirm('Undo the updates Milepost installed for this stage? Best-effort — some updates can\'t be removed — and it may require restarts.')) post({ action: 'rollout_rollback', id: ro.id }).then(r => { alert(r && r.ok ? (r.targets + ' computer(s) queued to roll back.') : ((r && r.error) || 'Roll back failed.')); load(); }); }));
         }
-        act.appendChild(btn('Delete', 'btn-sm btn-danger', () => { if (confirm('Delete this plan?')) post({ action: 'rollout_delete', id: ro.id }).then(load); }));
+        more.push(btn('Delete', 'btn-sm btn-danger', () => { if (confirm('Delete this plan?')) post({ action: 'rollout_delete', id: ro.id }).then(load); }));
+        if (more.length === 1 && !act.children.length) act.appendChild(more[0]);
+        else {
+          // The menu opens as a second line of the row, not over it: the table clips what floats past its edge.
+          const list = el('div', 'upd-more-menu'); list.hidden = true;
+          const toggle = btn('More', 'btn-sm btn-ghost upd-more', () => { list.hidden = !list.hidden; toggle.ariaExpanded = list.hidden ? 'false' : 'true'; });
+          toggle.ariaExpanded = 'false';
+          more.forEach(b => list.appendChild(b)); act.appendChild(toggle); act.appendChild(list);
+        }
       }
       tr.appendChild(actTd); body.appendChild(tr);
     }
@@ -712,6 +748,18 @@ layout_header('Updates', $user);
     $('ro-scope-type').addEventListener('change', () => fillTarget('ro-scope-type', 'ro-target-wrap', 'ro-scope-id'));
     $('ro-window').addEventListener('change', updateRoWindowWarn);
     $('ro-recurrence').addEventListener('change', updateRoRecurrence);
+    // "How carefully": a preset ticks the stage boxes. Ticking a box by hand leaves the preset that matches
+    // chosen, or neither. What is posted is still the boxes, as before.
+    const PRESETS = { staged: 'canary,broad', all: 'broad' };
+    const presets = Array.from(document.querySelectorAll('.ro-preset')), stageBoxes = Array.from(document.querySelectorAll('.ro-ring'));
+    presets.forEach(r => r.addEventListener('change', () => {
+      const want = (PRESETS[r.value] || '').split(',');
+      if (r.checked) stageBoxes.forEach(c => { c.checked = want.indexOf(c.value) !== -1; });
+    }));
+    stageBoxes.forEach(c => c.addEventListener('change', () => {
+      const on = stageBoxes.filter(x => x.checked).map(x => x.value).join(',');
+      presets.forEach(r => { r.checked = PRESETS[r.value] === on; });
+    }));
     $('ro-at').addEventListener('input', updateRoAtHint);
     $('ro-editor').addEventListener('submit', async (e) => {
       e.preventDefault();
