@@ -177,15 +177,17 @@ const MP_AUDIT_ACTION_LABELS = [
     'remote_credential_rotated'  => 'Changed a remote access password automatically',
     'rustdesk_repair'       => 'Repaired remote access',
     'rustdesk_update'       => 'Updated the remote access app',
-    'rustdesk_id_change'    => 'A computer\'s remote access ID changed',
+    'rustdesk_id_change'    => 'Reported a new remote access ID',
     'terminal_open'         => 'Opened a terminal',
     'terminal_close'        => 'Closed a terminal',
     'terminal_run'          => 'Ran a terminal command',
     // commands, scripts and tools
     'queue_job'             => 'Sent a command to a computer',
     'run_script'            => 'Ran a script',
-    'job_result'            => 'A computer reported a result',
-    'job_result_rt'         => 'A computer reported a result',
+    'job_result'            => 'Reported a command\'s result',
+    'job_result_rt'         => 'Reported a command\'s result',
+    'native_operation_requested' => 'Sent a management command to a computer',
+    'native_operation_result'    => 'Reported a management command\'s result',
     'job_requeue'           => 'Sent a command again',
     'job_contract_refuse'   => 'Refused to hand a command to a computer',
     'wol_send'              => 'Sent a wake-up signal',
@@ -208,7 +210,7 @@ const MP_AUDIT_ACTION_LABELS = [
     'patch_schedule_delete' => 'Deleted an update schedule',
     'patch_schedule_toggle' => 'Turned an update schedule on or off',
     'patch_schedule_run'    => 'Ran an update schedule',
-    'agent_update'          => 'A computer asked for its Milepost update',
+    'agent_update'          => 'Asked for its Milepost update',
     'agent_update_automatic' => 'Started an automatic Milepost update',
     'update_agent_version'  => 'Sent a Milepost update to a computer',
     // alerts and monitoring
@@ -263,6 +265,9 @@ const MP_AUDIT_ACTION_LABELS = [
     'assistant_diag_start'  => 'Started a Westy diagnosis',
     'assistant_diag_abort'  => 'Stopped a Westy diagnosis',
     'westy_policy_updated'  => 'Changed what Westy may do',
+    'westy_queue'           => 'Updated its alert queue',
+    'westy_queue_continued' => 'Moved on to the next alert in its queue',
+    'westy_repair'          => 'Recorded a step of a repair',
     'westy_permission_set'  => 'Changed how much Westy may do for a person',
     // clients and the workspace
     'client_company_changed'    => 'Changed a client\'s company details',
@@ -277,6 +282,30 @@ const MP_AUDIT_ACTION_LABELS = [
     'bitdefender_deploy_request' => 'Asked to install Bitdefender',
     'bitdefender_match_confirm'  => 'Confirmed a Bitdefender match',
 ];
+
+/** What a computer's own software reports about itself, with no person signed in. */
+const MP_AUDIT_COMPUTER_REPORTED = [
+    'job_result', 'job_result_rt', 'native_operation_result', 'agent_update',
+    'rustdesk_id_change', 'remote_credential_rotated',
+];
+
+/**
+ * Who an entry is by. A person's name when a person did it. With no person: "Westy" for Westy's own
+ * records (codes that start westy_), "The computer" for what a computer reported about itself, and
+ * "Milepost" for everything else. The log does not record who started a command that a computer later
+ * reports on, so a reported result is the computer's and is never credited to Westy by guess.
+ *
+ * @param ?int   $userId the row's person, or null when no person was signed in
+ * @param string $user   the row's person as mp_audit_normalize() labels them
+ * @param string $action the stored action code
+ */
+function mp_audit_actor_label(?int $userId, string $user, string $action): string
+{
+    if ($userId !== null) return $user;
+    if (str_starts_with($action, 'westy_')) return 'Westy';
+    if (in_array($action, MP_AUDIT_COMPUTER_REPORTED, true)) return 'The computer';
+    return 'Milepost';
+}
 
 /**
  * The plain words for one entry. The detail is read for one thing only: the setup code `enroll` is

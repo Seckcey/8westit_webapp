@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require_once __DIR__ . '/../lib/render.php';
 require_once __DIR__ . '/../lib/msp_settings.php';
+require_once __DIR__ . '/../lib/user_accounts.php';   // whether "removed" exists yet, asked the way Team asks it
 enforce_https();
 $user = require_admin();
 $tenantId = tenant_require();
@@ -40,7 +41,7 @@ $addresses = is_array($state ?? null) ? count($state['email_to']) : null;
 <ul class="settings-list">
   <li class="settings-row"><span class="settings-row-icon" aria-hidden="true"><?= mp_nav_icon('users') ?></span><a class="settings-row-name" href="users.php">Team</a><span class="settings-row-what">Who can sign in to Milepost</span><?php if ($people !== null): ?><span class="settings-row-value"><?= (int)$people ?> <?= (int)$people === 1 ? 'person' : 'people' ?></span><?php endif; ?></li>
   <li class="settings-row is-external"><span class="settings-row-icon" aria-hidden="true"><?= mp_nav_icon('person') ?></span><a class="settings-row-name" href="https://id.8westit.com/users.php">Suite team</a><span class="settings-row-what">Invite or remove people, in 8 West ID</span></li>
-  <li class="settings-row"><span class="settings-row-icon" aria-hidden="true"><?= mp_nav_icon('brand') ?></span><a class="settings-row-name" href="branding.php">Company branding</a><span class="settings-row-what">The logo your clients see</span><?php if ($logo !== null): ?><span class="settings-row-value"><?= $logo ? 'Your logo' : 'No logo yet' ?></span><?php endif; ?></li>
+  <li class="settings-row"><span class="settings-row-icon" aria-hidden="true"><?= mp_nav_icon('brand') ?></span><a class="settings-row-name" href="branding.php">Company branding</a><span class="settings-row-what">The logo your clients see</span><?php if ($logo !== null): ?><span class="settings-row-value"><?= $logo ? 'Your logo' : 'The Milepost logo' ?></span><?php endif; ?></li>
   <li class="settings-row"><span class="settings-row-icon" aria-hidden="true"><?= mp_nav_icon('clients') ?></span><a class="settings-row-name" href="clients.php">Clients &amp; computers</a><span class="settings-row-what">The businesses you look after</span><?php if ($clients !== null): ?><span class="settings-row-value"><?= (int)$clients ?> <?= (int)$clients === 1 ? 'client' : 'clients' ?></span><?php endif; ?></li>
   <li class="settings-row"><span class="settings-row-icon" aria-hidden="true"><?= mp_nav_icon('alert') ?></span><a class="settings-row-name" href="#alert-emails">Alert emails</a><span class="settings-row-what">Who is emailed when a computer needs attention</span><?php if ($addresses !== null): ?><span class="settings-row-value"><?= $addresses === 0 ? 'No one' : (int)$addresses . ($addresses === 1 ? ' address' : ' addresses') ?></span><?php endif; ?></li>
 </ul>

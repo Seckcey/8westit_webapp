@@ -116,9 +116,27 @@ t('F8: options are code => words, sorted by the words, each code once',
     $opts === ['deploy_create' => 'Created a setup link', 'login' => 'Signed in', 'zzz_unknown' => 'zzz_unknown']);
 t('F9: the selected code is offered even when it did not occur', array_key_exists('archive', mp_audit_action_options(['login'], 'archive')));
 t('F10: codes that share their words are told apart by the code',
-    mp_audit_action_options(['job_result', 'job_result_rt'], null) === ['job_result' => 'A computer reported a result (job_result)', 'job_result_rt' => 'A computer reported a result (job_result_rt)']);
+    mp_audit_action_options(['job_result', 'job_result_rt'], null) === ['job_result' => 'Reported a command\'s result (job_result)', 'job_result_rt' => 'Reported a command\'s result (job_result_rt)']);
 t('F11: a value that is not a storable code is never offered', mp_audit_action_options(["x' OR 1=1 --", '<b>', '', 42, null, ['login'], str_repeat('a', 65)], null) === []);
 t('F12: nothing seen and nothing selected is no options', mp_audit_action_options([], null) === []);
+
+/* ── H. Who an entry is by, when no person was signed in. ───────────────────────────────────── */
+t('H1: a person is the person, whatever the action', mp_audit_actor_label(4, 'Maya Reyes', 'login') === 'Maya Reyes'
+    && mp_audit_actor_label(4, 'Maya Reyes', 'westy_repair') === 'Maya Reyes' && mp_audit_actor_label(77, 'user #77', 'job_result') === 'user #77');
+t('H2: Westy\'s own records are Westy\'s', mp_audit_actor_label(null, 'system', 'westy_repair') === 'Westy'
+    && mp_audit_actor_label(null, 'system', 'westy_queue') === 'Westy' && mp_audit_actor_label(null, 'system', 'westy_some_future_record') === 'Westy');
+foreach (MP_AUDIT_COMPUTER_REPORTED as $code) {
+    t("H3: $code is the computer reporting about itself", mp_audit_actor_label(null, 'system', $code) === 'The computer');
+}
+t('H4: a reported result is never credited to Westy by guess', mp_audit_actor_label(null, 'system', 'job_result') !== 'Westy'
+    && mp_audit_actor_label(null, 'system', 'tool_action') === 'Milepost');
+t('H5: everything else with no person is Milepost', mp_audit_actor_label(null, 'system', 'enroll') === 'Milepost'
+    && mp_audit_actor_label(null, 'system', 'sso_deny') === 'Milepost' && mp_audit_actor_label(null, 'system', '') === 'Milepost'
+    && mp_audit_actor_label(null, 'system', 'assistant_chat') === 'Milepost' && mp_audit_actor_label(null, 'system', 'xwesty_') === 'Milepost');
+t('H6: each who-and-what reads as a sentence', 'The computer ' . lcfirst(mp_audit_action_label('job_result')) === 'The computer reported a command\'s result'
+    && 'Westy ' . lcfirst(mp_audit_action_label('westy_repair')) === 'Westy recorded a step of a repair'
+    && 'The computer ' . lcfirst(mp_audit_action_label('agent_update')) === 'The computer asked for its Milepost update');
+t('H7: every computer-reported code has words', array_filter(MP_AUDIT_COMPUTER_REPORTED, static fn(string $c): bool => !isset(MP_AUDIT_ACTION_LABELS[$c])) === []);
 
 /* ── G. The reader's time zone, with the stored UTC value untouched. ────────────────────────── */
 t('G1: a real zone is kept', mp_audit_zone('America/New_York') === 'America/New_York' && mp_audit_zone('UTC') === 'UTC');

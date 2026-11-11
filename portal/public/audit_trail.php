@@ -170,7 +170,7 @@ layout_header('Audit trail', $user);
         <?php $when = mp_audit_when($ev['ts'], $zone, $now, $clock24); ?>
         <tr>
           <td class="muted small" data-label="When"><?php if ($when['iso'] !== ''): ?><time datetime="<?= e($when['iso']) ?>" title="<?= e($when['utc']) ?> UTC"><?= e($when['label']) ?></time><?php else: ?><?= e($when['label']) ?><?php endif; ?></td>
-          <td><?= e($ev['user_id'] === null ? 'Milepost' : $ev['user']) ?></td>
+          <td><?= e(mp_audit_actor_label($ev['user_id'], $ev['user'], $ev['action'])) ?></td>
           <td>
             <div><?= e(mp_audit_action_label($ev['action'], $ev['detail'])) ?></div>
             <details class="audit-more">

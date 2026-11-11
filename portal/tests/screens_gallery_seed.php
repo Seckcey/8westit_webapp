@@ -161,6 +161,21 @@ foreach ([[1, 10, 'Main Street Office', 9], [2, 20, 'Harbor Office', 4], [3, 30,
 put($pdo, 'enrollment_keys', ['id' => 5, 'client_id' => 30, 'label' => 'Remote staff (expired)', 'site' => 'Remote staff', 'name_prefix' => 'LRK-', 'tags' => '', 'bundle_rustdesk' => 0, 'expires_at' => at(86400 * 10), 'use_count' => 2, 'key_value' => token(), 'is_active' => 0, 'created_at' => at(86400 * 40)]);
 
 // ───────────────────────── computers ─────────────────────────
+// Tools a technician can run on a computer (the governed catalogue). Made up for the gallery; the pages only
+// list them, and nothing here is ever sent to a computer. Two tiers a technician may run, one only an
+// administrator may.
+$noParams = '{"type":"object","additionalProperties":false,"properties":{},"required":[]}';
+foreach ([
+    ['gallery-disk-space', 'Disk space', 'List fixed drives with used and free space.', 'powershell', 'Get-PSDrive -PSProvider FileSystem', 'read', 0],
+    ['gallery-last-boot', 'Last boot time', 'Show when the computer last started.', 'powershell', '(Get-CimInstance Win32_OperatingSystem).LastBootUpTime', 'read', 0],
+    ['gallery-flush-dns', 'Clear the DNS cache', 'Clears the name lookups this computer has remembered.', 'cmd', 'ipconfig /flushdns', 'standard', 0],
+    ['gallery-restart-spooler', 'Restart the print spooler', 'Restarts printing when jobs are stuck in the queue.', 'powershell', 'Restart-Service -Name Spooler', 'standard', 1],
+    ['gallery-sign-out', 'Sign out the current person', 'Signs out whoever is using the computer. Unsaved work is lost.', 'powershell', 'Write-Output "gallery placeholder"', 'elevated', 1],
+] as [$toolId, $toolName, $toolDesc, $toolType, $toolBody, $toolTier, $toolApproval]) {
+    put($pdo, 'tool_actions', ['id' => $toolId, 'display_name' => $toolName, 'description' => $toolDesc, 'job_type' => $toolType, 'payload_tmpl' => $toolBody,
+        'params_schema' => $noParams, 'tier' => $toolTier, 'max_blast_radius' => 1, 'requires_approval' => $toolApproval, 'is_enabled' => 1]);
+}
+
 // [client, site, hostname, display, os, state, last user, cpu, mem, disk]
 // state: online | offline_days | never | restart | disk_full | patches | av_off | mac | linux
 $fleet = [
