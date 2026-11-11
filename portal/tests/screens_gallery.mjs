@@ -243,6 +243,7 @@ const SCREEN_STATES = {
   'bitdefender.php': [{ state: 'default' }, { state: 'connected', connected: true },
     { state: 'connected-all-computers', connected: true, click: '[data-bd-state-filter="all"]' },
     { state: 'connected-needs-a-look', connected: true, click: '[data-bd-state-tile="look"]' },
+    { state: 'connected-one-client', query: 'tab=computers&client_id=10', connected: true },
     { state: 'connected-packages', query: 'tab=products', connected: true }],
   'unifi_account.php': [{ state: 'default' }, { state: 'connected', connected: true }],
   // A newly provisioned MSP that is still in onboarding, signed in through 8 West ID (a gallery-signed token).
