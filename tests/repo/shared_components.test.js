@@ -386,6 +386,31 @@ test('Team: no email broken under a name, and the row of actions has room for al
   assert.match(rule(APP_CSS, '.users-person .tag'), /display:block;width:max-content/, 'the "you" tag does not widen the Person column');
 });
 
+test('Team: one Manage menu a row, opening in place, holding the forms the row always had', () => {
+  const users = read('portal/public/users.php');
+  const row = users.slice(users.indexOf('<details class="users-manage" data-users-manage>'), users.indexOf('</details>', users.indexOf('<details class="users-manage" data-users-manage>')));
+  assert.strictEqual(users.split('<details class="users-manage" data-users-manage>').length - 1, 1, 'one menu in the row template');
+  assert.match(row, /<summary class="btn-sm btn-ghost" aria-label="Manage <\?= e\(\$personName\) \?>">Manage<\/summary>/);
+  // the four items, in the order a person reads them, each the form or button the page already had
+  const order = ['name="action" value="toggle"', 'data-email-toggle="<?= (int)$u[\'id\'] ?>"', 'data-reset-toggle="<?= (int)$u[\'id\'] ?>"', 'name="action" value="delete"'].map((s) => row.indexOf(s));
+  assert.ok(order.every((at) => at > 0) && order.join() === [...order].sort((a, b) => a - b).join(), 'turn off, email, password, remove');
+  assert.strictEqual((row.match(/<\?php if \(!\$self\): \?>/g) || []).length, 2, 'nobody is offered a switch or a removal for themself');
+  assert.ok(row.includes('<button class="btn-sm btn-danger" data-confirm-delete>Remove from the team</button>'));
+  // the menu opens in place: a floating box could be cut off by a table that scrolls
+  assert.doesNotMatch(rule(APP_CSS, '.users-manage-menu'), /position:\s*(absolute|fixed)/);
+  assert.match(rule(APP_CSS, '.users-manage>summary'), /list-style:none/);
+  assert.match(rule(APP_CSS, '.users-grid>tbody>tr>td'), /vertical-align:top/);
+  assert.match(rule(APP_CSS, '.users-avatar'), /width:32px;height:32px;border-radius:50%/);
+  // the script: one menu at a time, Escape, and focus handed back from a closed row
+  assert.ok(users.includes("document.querySelectorAll('[data-users-manage][open]').forEach(function (menu) { if (menu !== inMenu) menu.open = false; });"));
+  assert.ok(users.includes("if (ev.key !== 'Escape') return;"));
+  assert.ok(users.includes("var back = owner && owner.querySelector('[data-users-manage] > summary');"));
+  // no handler was touched to build it: the page still has its six actions and one request-token check
+  for (const action of ['add', 'toggle', 'reset', 'set_email', 'delete', 'restore']) assert.ok(users.includes(`$action === '${action}'`), action);
+  assert.strictEqual(users.split('csrf_check();').length - 1, 1);
+  assert.match(users, /\$user = require_admin\(\);/);
+});
+
 test('Platform operations: the hint in the alert-email box fits the box', () => {
   const page = read('portal/public/tenants.php');
   assert.ok(page.includes('placeholder="None: in-app alerts only"'));

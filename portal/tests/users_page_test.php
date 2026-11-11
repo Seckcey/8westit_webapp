@@ -42,6 +42,7 @@ function db(): PDO {
 function audit(...$args): void { $GLOBALS['audits'][] = $args[2] . ' ' . ($args[3] ?? ''); }
 function set_password(int $id, string $password): void {}
 function time_ago(?string $utc): string { return 'never'; }
+function mp_name_initials(string $name): string { return strtoupper(substr(trim($name), 0, 1)) ?: '?'; }
 function suite_issuer_base_url(): string { return 'https://id.example.test'; }
 function layout_header(...$args): void {}
 function layout_footer(...$args): void {}
@@ -236,9 +237,51 @@ $r = $run($house, [], ['id' => '6'] + $restore, 'POST', $disabledThenRemoved);
 users_check($same($r, 6, 0, false), 'Put back, they are still disabled: nobody is enabled by being put back');
 // Enable is then its own step, and ordinary Disable is still only Disable.
 $r = $run($house, [], ['csrf' => 'synthetic-csrf', 'action' => 'toggle', 'id' => '6', 'is_active' => '1'], 'POST', $team);
-users_check($same($r, 6, 1, false) && ($r['flash'][1] ?? '') === 'User enabled.', 'Enable works for a person who is on the team');
+users_check($same($r, 6, 1, false) && ($r['flash'][1] ?? '') === 'Access turned back on. They can open Milepost again.', 'Enable works for a person who is on the team');
 $r = $run($house, [], ['csrf' => 'synthetic-csrf', 'action' => 'toggle', 'id' => '5', 'is_active' => '0'], 'POST', $team);
-users_check($same($r, 5, 0, false) && ($r['flash'][1] ?? '') === 'User disabled.', 'Disable is still only Disable');
+users_check($same($r, 5, 0, false) && ($r['flash'][1] ?? '') === 'Access turned off. They can no longer open Milepost.', 'Disable is still only Disable');
+
+// ── The list: a person a row, and one Manage menu that holds what the row's buttons held ───────────
+$r = $run($house, [], [], 'GET', $team);
+$html = $r['html'];
+$teamTable = substr($html, (int)strpos($html, '<table class="grid users-grid"'));
+$teamTable = substr($teamTable, 0, (int)strpos($teamTable, '</table>'));
+$n = static fn(string $needle): int => substr_count($teamTable, $needle);
+users_check(str_contains($teamTable, '<th>Person</th><th>Role</th><th>Last signed in</th>') && !str_contains($teamTable, '<th>Status</th>')
+    && !str_contains($teamTable, '<th>Sign-in email</th>') && !str_contains($teamTable, '<th>Actions</th>'), 'Three columns and the menu');
+users_check($n('data-users-manage') === 3 && $n('<summary class="btn-sm btn-ghost" aria-label="Manage ') === 3, 'One Manage menu a row, named for its person');
+users_check(str_contains($teamTable, 'aria-label="Manage tess-the-tech"') && str_contains($teamTable, 'aria-label="Manage boss"'), 'The menu says whose it is');
+users_check($n('<span class="users-avatar" aria-hidden="true">') === 3, 'Initials beside each name, hidden from a screen reader that already hears the name');
+users_check($n('name="action" value="toggle"') === 2 && $n('name="action" value="delete"') === 2, 'Turn off and Remove are offered for everyone but the signed-in administrator');
+$own = substr($teamTable, (int)strpos($teamTable, 'aria-label="Manage boss"'));
+$own = substr($own, 0, (int)strpos($own, '</details>'));
+users_check(!str_contains($own, 'value="toggle"') && !str_contains($own, 'value="delete"') && str_contains($own, 'data-reset-toggle="1"') && str_contains($own, 'data-email-toggle="1"'),
+    'Their own menu holds their email and password, and no way to switch off or remove themself');
+users_check($n('data-reset-toggle="') === 3 && $n('data-email-toggle="') === 3 && $n('class="reset-row"') === 3 && $n('class="email-row"') === 3,
+    'Each person has a password row and an email row of their own');
+users_check($n(' hidden>') === 6 && $n('name="action" value="set_email"') === 3 && $n('name="action" value="reset"') === 3, 'Both rows start closed, and are the forms they were');
+users_check($n('>Turn off access</button>') === 1 && $n('>Turn access back on</button>') === 1 && $n('<span class="tag">Access off</span>') === 1,
+    'Someone whose access is off says so beside the name, and their menu offers to turn it back on');
+users_check($n('<input type="hidden" name="is_active" value="0">') === 1 && $n('<input type="hidden" name="is_active" value="1">') === 1, 'The switch still posts the state it asks for, never a flip');
+users_check($n('>Remove from the team</button>') === 2 && $n('data-confirm-delete') === 2
+    && $n('They are signed out and cannot sign in to Milepost again, by password or through 8 West ID, until someone puts them back.') === 2, 'Remove says what it does, where it is chosen');
+users_check($n('<div class="small muted users-quiet">tess@example.test</div>') === 1 && $n('<div class="small muted users-quiet">No sign-in email</div>') === 2,
+    'What a person signs in with is under their name; someone with no address says so');
+users_check($n('>Not yet</td>') === 3 && !str_contains($teamTable, 'Never signed in'), 'Someone who has not signed in reads "Not yet"');
+users_check($n('Can manage users, keys, and settings') === 1 && $n('Can view all clients and run approved actions') === 2, 'Each role still says what it may do');
+users_check(!str_contains($teamTable, 'other-workspace-tech'), 'Another workspace\'s person is not on the list');
+users_check(str_contains($html, 'Roles are set in 8 West ID.') && str_contains($html, 'choose Manage, then Turn off access')
+    && str_contains($html, 'choose Manage, then Remove from the team') && str_contains($html, 'remove them in 8 West ID'), 'The page says how to take someone off the team');
+users_check(preg_match_all('/<form method="post"/', $teamTable) === 10, 'Ten forms in the list: two switches, two removals, three emails, three passwords');
+users_check(substr_count($teamTable, 'name="csrf" value="synthetic-csrf"') === 10, 'Every one of them carries the request token');
+// The backup-password item is in the menu in every workspace. Hiding it where a local password cannot
+// sign in is an identity decision that has not been made, so this page does not make it.
+$r = $run($other, [], [], 'GET', $team);
+users_check(str_contains($r['html'], 'aria-label="Manage other-workspace-tech"') && str_contains($r['html'], '>Set backup password</button>')
+    && !str_contains($r['html'], 'tess-the-tech') && !str_contains($r['html'], 'data-users-backup'), 'Another workspace sees its own person, with the same menu, and still no add form');
+// Words that went with the old buttons are gone from the page.
+$source = (string)file_get_contents(__DIR__ . '/../public/users.php');
+users_check(!preg_match('/>(Disable|Enable|Delete|Reset password)<|Use Enable|can Disable|Confirm delete/', $source), 'The page no longer says Disable, Enable, Delete or Reset password');
 
 // ── Never erase, and fail closed ───────────────────────────────────────────────────────────────────
 // Before the migration: the page opens, Disable still works, and Delete removes nobody. It does NOT erase.
@@ -248,7 +291,7 @@ $r = $run($house, [], $delete, 'POST', $team, true);
 users_check(count($r['people']) === 4 && isset($r['people'][5]) && (int)$r['people'][5]['is_active'] === 1 && ($r['flash'][0] ?? '') === 'err'
     && str_contains((string)$r['flash'][1], 'needs a database update') && $logged($r, 'user_delete') === 0, 'Without the column Delete erases nobody, removes nobody, and says why');
 $r = $run($house, [], ['csrf' => 'synthetic-csrf', 'action' => 'toggle', 'id' => '5', 'is_active' => '0'], 'POST', $team, true);
-users_check((int)$r['people'][5]['is_active'] === 0 && ($r['flash'][1] ?? '') === 'User disabled.', 'Without the column Disable still works');
+users_check((int)$r['people'][5]['is_active'] === 0 && ($r['flash'][1] ?? '') === 'Access turned off. They can no longer open Milepost.', 'Without the column Disable still works');
 $r = $run($house, [], $restore, 'POST', $team, true);
 users_check(($r['flash'][0] ?? '') === 'err', 'Without the column nobody can be put back, because nobody was removed');
 
