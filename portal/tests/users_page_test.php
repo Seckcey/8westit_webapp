@@ -40,7 +40,7 @@ function db(): PDO {
     return $p;
 }
 function audit(...$args): void { $GLOBALS['audits'][] = $args[2] . ' ' . ($args[3] ?? ''); }
-function set_password(int $id, string $password): void {}
+function set_password(int $id, string $password): void { $GLOBALS['passwords'][] = $id; }
 function time_ago(?string $utc): string { return 'never'; }
 function mp_name_initials(string $name): string { return strtoupper(substr(trim($name), 0, 1)) ?: '?'; }
 function suite_issuer_base_url(): string { return 'https://id.example.test'; }
@@ -78,13 +78,14 @@ $input = json_decode(base64_decode($argv[1]), true, 16, JSON_THROW_ON_ERROR);
 $GLOBALS['test_user'] = $input['user'] + ['id' => 1, 'username' => 'synthetic'];
 $GLOBALS['test_rows'] = $input['rows']; $GLOBALS['creates'] = 0; $GLOBALS['emails'] = 0;
 $GLOBALS['test_no_removed'] = !empty($input['no_removed']);
-$GLOBALS['test_break'] = (string)($input['break'] ?? ''); $GLOBALS['audits'] = [];
+$GLOBALS['test_break'] = (string)($input['break'] ?? ''); $GLOBALS['audits'] = []; $GLOBALS['passwords'] = [];
 $_SESSION = $input['session']; $_POST = $input['post']; $_SERVER['REQUEST_METHOD'] = $input['method'];
 register_shutdown_function(static function (): void {
     $people = [];
     foreach (db()->query('SELECT * FROM users ORDER BY id')->fetchAll(PDO::FETCH_ASSOC) as $row) $people[(int)$row['id']] = $row;
     echo "\n__TEST_STATE__" . json_encode(['status' => http_response_code() ?: 200, 'creates' => $GLOBALS['creates'],
-        'emails' => $GLOBALS['emails'], 'flash' => $_SESSION['mp_flash'] ?? null, 'people' => $people, 'audits' => $GLOBALS['audits']]);
+        'emails' => $GLOBALS['emails'], 'flash' => $_SESSION['mp_flash'] ?? null, 'people' => $people, 'audits' => $GLOBALS['audits'],
+        'passwords' => $GLOBALS['passwords']]);
 });
 require __DIR__ . '/public/users.php';
 PHP);
@@ -249,17 +250,22 @@ $teamTable = substr($teamTable, 0, (int)strpos($teamTable, '</table>'));
 $n = static fn(string $needle): int => substr_count($teamTable, $needle);
 users_check(str_contains($teamTable, '<th>Person</th><th>Role</th><th>Last signed in</th>') && !str_contains($teamTable, '<th>Status</th>')
     && !str_contains($teamTable, '<th>Sign-in email</th>') && !str_contains($teamTable, '<th>Actions</th>'), 'Three columns and the menu');
-users_check($n('data-users-manage') === 3 && $n('<summary class="btn-sm btn-ghost" aria-label="Manage ') === 3, 'One Manage menu a row, named for its person');
-users_check(str_contains($teamTable, 'aria-label="Manage tess-the-tech"') && str_contains($teamTable, 'aria-label="Manage boss"'), 'The menu says whose it is');
+users_check($n('data-users-manage') === 2 && $n('<summary class="btn-sm btn-ghost" aria-label="Manage ') === 2, 'One Manage menu a row for everyone else, named for its person');
+users_check(str_contains($teamTable, 'aria-label="Manage tess-the-tech"') && str_contains($teamTable, 'aria-label="Manage dana-disabled"'), 'The menu says whose it is');
 users_check($n('<span class="users-avatar" aria-hidden="true">') === 3, 'Initials beside each name, hidden from a screen reader that already hears the name');
 users_check($n('name="action" value="toggle"') === 2 && $n('name="action" value="delete"') === 2, 'Turn off and Remove are offered for everyone but the signed-in administrator');
-$own = substr($teamTable, (int)strpos($teamTable, 'aria-label="Manage boss"'));
-$own = substr($own, 0, (int)strpos($own, '</details>'));
-users_check(!str_contains($own, 'value="toggle"') && !str_contains($own, 'value="delete"') && str_contains($own, 'data-reset-toggle="1"') && str_contains($own, 'data-email-toggle="1"'),
-    'Their own menu holds their email and password, and no way to switch off or remove themself');
-users_check($n('data-reset-toggle="') === 3 && $n('data-email-toggle="') === 3 && $n('class="reset-row"') === 3 && $n('class="email-row"') === 3,
-    'Each person has a password row and an email row of their own');
-users_check($n(' hidden>') === 6 && $n('name="action" value="set_email"') === 3 && $n('name="action" value="reset"') === 3, 'Both rows start closed, and are the forms they were');
+// Your own row: nothing that could lock you out is offered, and it points at where your own account is changed.
+$own = substr($teamTable, (int)strpos($teamTable, '<span class="tag">you</span>'));
+$own = substr($own, 0, (int)strpos($own, '</tr>'));
+users_check(!str_contains($teamTable, 'aria-label="Manage boss"') && !str_contains($own, 'data-users-manage') && !str_contains($own, '<form')
+    && !str_contains($own, 'data-reset-toggle') && !str_contains($own, 'data-email-toggle'), 'Your own row has no menu and no form');
+users_check(substr_count($own, '<a class="btn-sm btn-ghost" href="account.php" data-users-own>My preferences</a>') === 1 && $n('data-users-own') === 1,
+    'It links to My preferences, and only your own row does');
+users_check(!str_contains($teamTable, 'id="reset-row-1"') && !str_contains($teamTable, 'id="email-row-1"') && !str_contains($teamTable, 'name="id" value="1"'),
+    'No row and no hidden field anywhere in the list carries your own number');
+users_check($n('data-reset-toggle="') === 2 && $n('data-email-toggle="') === 2 && $n('class="reset-row"') === 2 && $n('class="email-row"') === 2,
+    'Everyone else has a password row and an email row of their own');
+users_check($n(' hidden>') === 4 && $n('name="action" value="set_email"') === 2 && $n('name="action" value="reset"') === 2, 'Both rows start closed, and are the forms they were');
 users_check($n('>Turn off access</button>') === 1 && $n('>Turn access back on</button>') === 1 && $n('<span class="tag">Access off</span>') === 1,
     'Someone whose access is off says so beside the name, and their menu offers to turn it back on');
 users_check($n('<input type="hidden" name="is_active" value="0">') === 1 && $n('<input type="hidden" name="is_active" value="1">') === 1, 'The switch still posts the state it asks for, never a flip');
@@ -272,8 +278,39 @@ users_check($n('Can manage users, keys, and settings') === 1 && $n('Can view all
 users_check(!str_contains($teamTable, 'other-workspace-tech'), 'Another workspace\'s person is not on the list');
 users_check(str_contains($html, 'Roles are set in 8 West ID.') && str_contains($html, 'choose Manage, then Turn off access')
     && str_contains($html, 'choose Manage, then Remove from the team') && str_contains($html, 'remove them in 8 West ID'), 'The page says how to take someone off the team');
-users_check(preg_match_all('/<form method="post"/', $teamTable) === 10, 'Ten forms in the list: two switches, two removals, three emails, three passwords');
-users_check(substr_count($teamTable, 'name="csrf" value="synthetic-csrf"') === 10, 'Every one of them carries the request token');
+users_check(preg_match_all('/<form method="post"/', $teamTable) === 8, 'Eight forms in the list: two switches, two removals, two emails, two passwords');
+users_check(substr_count($teamTable, 'name="csrf" value="synthetic-csrf"') === 8, 'Every one of them carries the request token');
+
+// ── Your own account cannot be changed from this page (the server refuses; hiding is not the rule) ──
+$ownReset = ['csrf' => 'synthetic-csrf', 'action' => 'reset', 'id' => '1', 'password' => str_repeat('p', 12)];
+$ownEmail = ['csrf' => 'synthetic-csrf', 'action' => 'set_email', 'id' => '1', 'email' => 'new.address@example.test'];
+foreach ([$house, $other] as $who) {
+    $where = 'workspace ' . $who['tenant_id'];
+    $r = $run($who, [], $ownReset, 'POST', $team);
+    users_check(($r['flash'][0] ?? '') === 'err' && str_contains((string)$r['flash'][1], "can't set your own backup password") && $r['passwords'] === [] && $r['audits'] === [],
+        "A new password for your own account is refused, set nowhere and not logged ($where)");
+    $r = $run($who, [], ['password' => 'short'] + $ownReset, 'POST', $team);
+    users_check(str_contains((string)($r['flash'][1] ?? ''), "can't set your own backup password") && $r['passwords'] === [], "It is refused before the password is even looked at ($where)");
+    $r = $run($who, [], $ownEmail, 'POST', $team);
+    users_check(($r['flash'][0] ?? '') === 'err' && str_contains((string)$r['flash'][1], "can't change your own sign-in email") && $r['emails'] === 0 && $r['audits'] === [],
+        "A new sign-in email for your own account is refused, saved nowhere and not logged ($where)");
+    $r = $run($who, [], ['email' => ''] + $ownEmail, 'POST', $team);
+    users_check(($r['flash'][0] ?? '') === 'err' && str_contains((string)$r['flash'][1], "can't change your own sign-in email") && $r['emails'] === 0, "Clearing it is refused the same way ($where)");
+}
+$r = $run($house, [], $ownEmail, 'POST', $gone, false, 'SELECT removed_at FROM users WHERE tenant_id');
+users_check(str_contains((string)($r['flash'][1] ?? ''), "can't change your own sign-in email") && $r['emails'] === 0, 'It is refused whatever else the page can or cannot check');
+// Everyone else is as before.
+$r = $run($house, [], ['id' => '5'] + $ownReset, 'POST', $team);
+users_check(($r['flash'] ?? null) === ['ok', 'Password reset.'] && $r['passwords'] === [5] && $logged($r, 'password_reset') === 1, 'A backup password is still set for someone else, once, and logged');
+$r = $run($house, [], ['id' => '5'] + $ownEmail, 'POST', $team);
+users_check(($r['flash'][0] ?? '') === 'ok' && $r['emails'] === 1 && $logged($r, 'user_set_email') === 1, 'A sign-in email is still saved for someone else');
+$r = $run($house, [], ['id' => '5', 'password' => 'short'] + $ownReset, 'POST', $team);
+users_check(str_contains((string)($r['flash'][1] ?? ''), 'at least 10 characters') && $r['passwords'] === [], 'A short password for someone else is still turned down for its length');
+$r = $run(['tenant_id' => 1, 'role' => 'tech'], [], ['id' => '5'] + $ownReset, 'POST', $team);
+users_check($r['status'] === 403 && $r['passwords'] === [], 'A technician still sets nobody\'s password');
+$pageSource = (string)file_get_contents(__DIR__ . '/../public/users.php');
+$handlers = substr($pageSource, 0, (int)strpos($pageSource, '// PRG'));
+users_check(substr_count($handlers, "if (\$id === (int)\$user['id']) {") === 4, 'All four actions on one person refuse your own number first: switch, password, email, removal');
 // The backup-password item is in the menu in every workspace. Hiding it where a local password cannot
 // sign in is an identity decision that has not been made, so this page does not make it.
 $r = $run($other, [], [], 'GET', $team);

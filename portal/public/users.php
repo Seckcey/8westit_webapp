@@ -71,7 +71,10 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     } elseif ($action === 'reset') {
         $id = (int)($_POST['id'] ?? 0);
         $pass = (string)($_POST['password'] ?? '');
-        if (strlen($pass) < 10) { $_SESSION['mp_flash'] = ['err', 'New password must be at least 10 characters.']; }
+        // Not on your own account: a slip here would replace the password you sign in with. Your own
+        // password is changed in My preferences, which asks for the current one first.
+        if ($id === (int)$user['id']) { $_SESSION['mp_flash'] = ['err', "You can't set your own backup password on this page. If you sign in with a Milepost password, change it in My preferences."]; }
+        elseif (strlen($pass) < 10) { $_SESSION['mp_flash'] = ['err', 'New password must be at least 10 characters.']; }
         elseif ($refuseRemoved($id)) { /* no new password for a removed person */ }
         else {
             set_password($id, $pass);
@@ -82,7 +85,9 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         // The user's sign-in email, also used for self-service reset. Empty clears it (stored as NULL),
         // which ends that user's password sign-in.
         $id = (int)($_POST['id'] ?? 0);
-        if (!$hasEmail) { $_SESSION['mp_flash'] = ['err', 'Email support needs the 2026-07-22 user-email migration first.']; }
+        // Not on your own account: changing or clearing the address you sign in with could lock you out.
+        if ($id === (int)$user['id']) { $_SESSION['mp_flash'] = ['err', "You can't change your own sign-in email on this page, because it is what you sign in with. Another administrator can change it for you."]; }
+        elseif (!$hasEmail) { $_SESSION['mp_flash'] = ['err', 'Email support needs the 2026-07-22 user-email migration first.']; }
         elseif ($refuseRemoved($id)) { /* the address is part of what keeps a removed person out */ }
         else {
             $saved = mp_user_set_email(db(), tenant_require(), $id, $_POST['email'] ?? '');
@@ -193,11 +198,14 @@ layout_header('Team', $user);
         <td>
           <div class="row-actions users-actions">
             <?php /* One menu a row. Every item is the form or the button the page already had: nothing
-                     is decided here, and what each one may do is still decided by the handlers above. */ ?>
+                     is decided here, and what each one may do is still decided by the handlers above.
+                     Your own row has no menu: the handlers refuse every one of these on your own account
+                     (you cannot switch yourself off, remove yourself, or change what you sign in with
+                     here), so the page offers the place where your own account is changed instead. */ ?>
+            <?php if ($self): ?><a class="btn-sm btn-ghost" href="account.php" data-users-own>My preferences</a><?php else: ?>
             <details class="users-manage" data-users-manage>
               <summary class="btn-sm btn-ghost" aria-label="Manage <?= e($personName) ?>">Manage</summary>
               <div class="users-manage-menu">
-                <?php if (!$self): ?>
                 <form method="post">
                   <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
                   <input type="hidden" name="action" value="toggle">
@@ -205,10 +213,8 @@ layout_header('Team', $user);
                   <input type="hidden" name="is_active" value="<?= $u['is_active'] ? 0 : 1 ?>">
                   <button class="btn-sm btn-ghost"><?= $u['is_active'] ? 'Turn off access' : 'Turn access back on' ?></button>
                 </form>
-                <?php endif; ?>
                 <?php if ($hasEmail): ?><button type="button" class="btn-sm btn-ghost" data-email-toggle="<?= (int)$u['id'] ?>">Change sign-in email</button><?php endif; ?>
                 <button type="button" class="btn-sm btn-ghost" data-reset-toggle="<?= (int)$u['id'] ?>">Set backup password</button>
-                <?php if (!$self): ?>
                 <form method="post">
                   <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
                   <input type="hidden" name="action" value="delete">
@@ -216,12 +222,13 @@ layout_header('Team', $user);
                   <button class="btn-sm btn-danger" data-confirm-delete>Remove from the team</button>
                   <p class="small muted users-quiet">They are signed out and cannot sign in to Milepost again, by password or through 8 West ID, until someone puts them back.</p>
                 </form>
-                <?php endif; ?>
               </div>
             </details>
+            <?php endif; ?>
           </div>
         </td>
       </tr>
+      <?php if ($self) continue;   // no email row and no password row for your own account ?>
       <?php if ($hasEmail): ?>
       <tr class="email-row" id="email-row-<?= (int)$u['id'] ?>" hidden>
         <td colspan="4">

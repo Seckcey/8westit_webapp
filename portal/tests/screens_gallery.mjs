@@ -262,8 +262,8 @@ const SCREEN_STATES = {
   'network_integrations.php': [{ state: 'default', query: 'id=30' }],
   // Team with someone removed: the list under "Removed people", opened.
   'users.php': [{ state: 'default' }, { state: 'removed-people-open', click: 'details[data-users-removed] > summary', roles: ['admin'] },
-    // one person's Manage menu, open (the second person: nobody turns off or removes themself)
-    { state: 'manage-open', click: 'table.users-grid > tbody > tr:nth-child(4) [data-users-manage] > summary', roles: ['admin'] }],
+    // one person's Manage menu, open (the second person: your own row has no menu)
+    { state: 'manage-open', click: 'table.users-grid > tbody > tr:nth-child(2) [data-users-manage] > summary', roles: ['admin'] }],
   // Add a client on the first-run path, as a new MSP with no client yet: the form as it opens, filled
   // in, and the review it leads to. Nothing is added: the review is not confirmed.
   'clients.php': [{ state: 'default' }, { state: 'add-client', query: 'add=1' },
