@@ -204,7 +204,14 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             $_SESSION['mp_flash'] = lan_deploy_queue($_POST, $user);
         }
     }
-    header('Location: network.php'); exit;
+    // Return to this workspace's selected client; this is navigation, never action authority.
+    $returnClient = is_string($_POST['client'] ?? null) && ctype_digit($_POST['client']) ? (int)$_POST['client'] : null;
+    $returnUrl = 'network.php';
+    $returnClients = tenant_query(db(), 'SELECT id, name FROM clients WHERE tenant_id = ? ORDER BY name', [tenant_require()])->fetchAll();
+    foreach ($returnClients as $candidate) {
+        if ((int)$candidate['id'] === $returnClient) { $returnUrl .= '?client=' . $returnClient; break; }
+    }
+    header('Location: ' . $returnUrl); exit;
 }
 
 // ── GET: assemble the client → /24 → nodes tree + the online-sender map ──────────────────────
@@ -227,9 +234,10 @@ $tree = [];      // clientName => [ "a.b.c" => [nodes...] ]
 if ($lanOn) {
     $rows = tenant_query(db(), 'SELECT n.*, c.name AS client_name FROM lan_nodes n
            LEFT JOIN clients c ON c.id = n.client_id
-          WHERE (c.tenant_id = ? OR n.client_id IS NULL)
+           LEFT JOIN agents reporting_agent ON reporting_agent.id = n.agent_id
+          WHERE (c.tenant_id = ? OR (n.client_id IS NULL AND reporting_agent.tenant_id = ?))
           ORDER BY c.name IS NULL, c.name, n.ip',
-        [tenant_require()]
+        [tenant_require(), tenant_require()]
     )->fetchAll();
     foreach ($rows as $r) {
         $cn = $r['client_name'] ?? '— Unassigned —';
@@ -328,7 +336,7 @@ layout_header('Network', $user);
 <section class="card"><h3>Client networks</h3>
   <?php if (!$networkClients): ?><p>No clients yet. <a href="clients.php">Open clients</a> to get started.</p><?php else: ?>
   <ul class="network-client-list"><?php foreach ($networkClients as $c): $cid = (int)$c['id']; ?><li>
-    <a href="<?= $isAdmin && $cid > 0 ? 'network_integrations.php?id=' : 'network.php?client=' ?><?= $cid ?>"><?= e($c['name']) ?></a>
+    <a href="network.php?client=<?= $cid ?>"><?= e($c['name']) ?></a>
     <span class="muted"><?= (int)($scanCounts[$cid] ?? 0) ?> found by scan</span>
   </li><?php endforeach; ?></ul><?php endif; ?>
 </section>
@@ -363,6 +371,7 @@ layout_header('Network', $user);
     credential, the push tries the agent's own identity, then can prompt at the source computer.</p>
   <form method="post" class="inline-form">
     <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
+    <input type="hidden" name="client" value="<?= $selectedClient === null ? '' : (int)$selectedClient ?>">
     <input type="hidden" name="action" value="cred_add">
     <label>Client
       <select name="client_id" required>
@@ -387,6 +396,7 @@ layout_header('Network', $user);
         <td>
           <form method="post" class="inline-form" onsubmit="return confirm('Delete this credential? Pushes using it will fail until a new one is stored.');">
             <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
+            <input type="hidden" name="client" value="<?= $selectedClient === null ? '' : (int)$selectedClient ?>">
             <input type="hidden" name="action" value="cred_delete">
             <input type="hidden" name="cred_id" value="<?= (int)$cr['id'] ?>">
             <button class="btn-sm btn-ghost">Delete</button>
@@ -413,6 +423,7 @@ layout_header('Network', $user);
         <?php if ($sender): ?>
         <form method="post" class="inline-form">
           <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
+          <input type="hidden" name="client" value="<?= $selectedClient === null ? '' : (int)$selectedClient ?>">
           <input type="hidden" name="action" value="scan_now">
           <input type="hidden" name="agent_id" value="<?= (int)$sender['id'] ?>">
           <button class="btn-sm btn-ghost" title="Queue a fresh scan via <?= e($sender['hostname'] ?: ('agent #' . $sender['id'])) ?>">Scan now</button>
@@ -432,6 +443,7 @@ layout_header('Network', $user);
             data-sender-hostname="<?= e($sender['hostname'] ?: ('agent #' . $sender['id'])) ?>"
             onsubmit="return confirm('Push-install the Milepost agent on the target machine(s)? They enroll under this client. Runs from ' + this.dataset.senderHostname + '.');">
         <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
+        <input type="hidden" name="client" value="<?= $selectedClient === null ? '' : (int)$selectedClient ?>">
         <input type="hidden" name="action" value="deploy">
         <input type="hidden" name="client_id" value="<?= $nodeClient ?>">
         <input type="hidden" name="s24" value="<?= e($s24) ?>">
@@ -489,6 +501,7 @@ layout_header('Network', $user);
               <?php if (!$n['is_online'] && $n['mac'] !== '' && $sender): ?>
               <form method="post" class="inline-form">
                 <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
+                <input type="hidden" name="client" value="<?= $selectedClient === null ? '' : (int)$selectedClient ?>">
                 <input type="hidden" name="action" value="wol_send">
                 <input type="hidden" name="node_id" value="<?= (int)$n['id'] ?>">
                 <button class="btn-sm btn-ghost">Wake</button>
