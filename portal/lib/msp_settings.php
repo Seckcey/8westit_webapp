@@ -66,3 +66,62 @@ function mp_msp_recipient_save(PDO $pdo, int $actorId, string $expected, string 
         throw $error;
     }
 }
+
+/**
+ * What is set today, for the settings list on MSP settings: how many people can sign in, how many
+ * clients there are, and whether clients see the company's own logo. Reads only, each for this MSP
+ * alone. A value that cannot be read is null, so the list leaves it out; it never blocks the page
+ * and is never guessed. A refusal by the tenancy seam is not a failed read and is passed on.
+ *
+ * The caller loads lib/user_accounts.php, lib/suite_managed_provider.php and lib/tenant_branding.php
+ * (the page does; the shell already needs the last two).
+ *
+ * @return array{people:?int,clients:?int,logo:?bool}
+ */
+function mp_msp_settings_summary(PDO $pdo, int $tenantId): array
+{
+    if ($tenantId < 1 || $tenantId !== tenant_require()) throw new InvalidArgumentException('Invalid MSP scope.');
+    // Each read is written out where it is made, so the SQL the seam checks is visible in the source.
+    $count = static function (callable $read) use ($tenantId): ?int {
+        try {
+            $q = $read();
+            $q->execute([$tenantId]);
+            return (int)$q->fetchColumn();
+        } catch (TenantScopeMissing|TenantNotScoped $refusal) {
+            throw $refusal;
+        } catch (Throwable) {
+            return null;
+        }
+    };
+    // People who can sign in: switched on and not removed. Whether "removed" exists yet is asked the
+    // way Team asks it (mp_user_removal_support): 'no' means the removed_at column is not there, so
+    // nobody can have been removed and switched on is the whole rule. 'unknown' means the check itself
+    // failed for another reason, and then there is no count at all: a wider count is never a fallback.
+    $people = null;
+    try {
+        $removal = mp_user_removal_support($pdo, $tenantId);   // 'yes' | 'no' | 'unknown'
+        if ($removal === 'yes') {
+            $people = $count(static fn(): PDOStatement => tenant_prepare($pdo, 'SELECT COUNT(*) FROM users WHERE tenant_id=? AND is_active=1 AND removed_at IS NULL', $tenantId));
+        } elseif ($removal === 'no') {
+            $people = $count(static fn(): PDOStatement => tenant_prepare($pdo, 'SELECT COUNT(*) FROM users WHERE tenant_id=? AND is_active=1', $tenantId));
+        }
+    } catch (TenantScopeMissing|TenantNotScoped $refusal) {
+        throw $refusal;
+    } catch (Throwable) {
+        $people = null;
+    }
+    $clients = $count(static fn(): PDOStatement => tenant_prepare($pdo, 'SELECT COUNT(*) FROM clients WHERE tenant_id=?', $tenantId));
+    // Whether clients see the company's own logo: the same two checks tenant-brand-logo.php makes
+    // before it serves one. This MSP must be the current enrolled provider, and the stored image must
+    // still pass mp_brand_read() (real image bytes that match their recorded type, size and hash). A
+    // stored logo that fails either is not what clients see. An error leaves the value out.
+    $logo = null;
+    try {
+        $logo = mp_brand_current_provider($pdo) !== null && mp_brand_read($pdo, $tenantId)['logo'] !== null;
+    } catch (TenantScopeMissing|TenantNotScoped $refusal) {
+        throw $refusal;
+    } catch (Throwable) {
+        $logo = null;
+    }
+    return ['people' => $people, 'clients' => $clients, 'logo' => $logo];
+}

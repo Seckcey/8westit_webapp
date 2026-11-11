@@ -85,7 +85,9 @@ INSERT INTO audit_log VALUES
     (6, 8, 9, 100, 'their_other_action', 'their entry that points at OUR computer', '203.0.113.9', '$when'),
     (7, 7, 4, NULL, 'deploy_create', 'made by a person who has a name', '198.51.100.8', '$when'),
     (8, 7, NULL, NULL, 'enroll', 'rejected bad key host=NOT-OURS-YET', '198.51.100.9', '$when'),
-    (9, 7, NULL, 100, 'enroll', 'host=OUR-FRONT-DESK', '', '$when');
+    (9, 7, NULL, 100, 'enroll', 'host=OUR-FRONT-DESK', '', '$when'),
+    (10, 7, NULL, 100, 'job_result', 'job=5 status=done exit=0', '', '$when'),
+    (11, 7, NULL, 100, 'westy_repair', 'workflow=1 alert=2 event=started reason=none', '', '$when');
 -- 620 older entries of ours, so the trail has a second page (500 to a page)
 INSERT INTO audit_log
     SELECT 1000 + n, 7, 3, NULL, 'bulk_fill', 'filler ' || n, '198.51.100.7', '$older'
@@ -138,7 +140,10 @@ $r = $open('audit_trail.php', $ours);
 $body = $r['body'];
 scope_check('a person is shown by their name, and by their sign-in name when they have none',
     str_contains($body, '<td>Maya Reyes</td>') && !str_contains($body, 'mreyes') && str_contains($body, '<td>our-admin</td>'));
-scope_check('an entry no person made is Milepost\'s own', str_contains($body, '<td>Milepost</td>') && !str_contains($body, '<td>system</td>'));
+scope_check('an entry no person made is Milepost\'s own', $count($body, '<td>Milepost</td>') === 2 && !str_contains($body, '<td>system</td>'));
+scope_check('what a computer reported about itself is by the computer, and Westy\'s own record is by Westy',
+    $count($body, '<td>The computer</td>') === 1 && $count($body, '<td>Westy</td>') === 1
+    && str_contains($body, '<div>Reported a command&#039;s result</div>') && str_contains($body, '<div>Recorded a step of a repair</div>'));
 scope_check('each entry reads as a sentence', str_contains($body, '<div>Opened a remote session</div>') && str_contains($body, '<div>Created a setup link</div>')
     && str_contains($body, '<div>Set up a computer</div>'));
 scope_check('a refused setup does not read as a computer being set up', $count($body, '<div>Refused a computer setup</div>') === 1 && $count($body, '<div>Set up a computer</div>') === 1);
@@ -151,7 +156,7 @@ scope_check('an entry with no IP address or detail says None, never a blank', st
 $iso = str_replace(' ', 'T', $when) . 'Z';
 scope_check('the time is marked up as a time, with the UTC value on it',
     str_contains($body, '<time datetime="' . $iso . '" title="' . $when . ' UTC">') && str_contains($body, 'Times are in UTC.'));
-scope_check('our own computer is a link to its page', $count($body, '<a href="agent.php?id=100">Our front desk</a>') === 2);
+scope_check('our own computer is a link to its page', $count($body, '<a href="agent.php?id=100">Our front desk</a>') === 4);
 scope_check('an archived computer of ours is named but is not a link (its page no longer opens)',
     str_contains($body, 'OUR-OLD-LAPTOP') && !str_contains($body, 'agent.php?id=101'));
 scope_check('a computer of another workspace is never a link', !str_contains($body, 'agent.php?id=200') && !str_contains($body, 'agent.php?id=201'));
@@ -165,13 +170,13 @@ scope_check('the What list holds what our workspace recorded, in words, and noth
 scope_check('the filter sends the same three fields, as lists', str_contains($body, '<select name="user_id">') && str_contains($body, '<select name="agent_id">')
     && str_contains($body, '<select name="action">') && !str_contains($body, 'type="number"'));
 scope_check('page 1 of 2: the newest 500, counted honestly, with Older and no Newer',
-    str_contains($body, 'Showing 1 to 500 of 627 matching events.') && str_contains($body, 'href="audit_trail.php?days=7&amp;page=2">Older</a>')
+    str_contains($body, 'Showing 1 to 500 of 629 matching events.') && str_contains($body, 'href="audit_trail.php?days=7&amp;page=2">Older</a>')
     && !str_contains($body, '>Newer</a>') && $count($body, '<tr>') === 501);
 
 $r = $open('audit_trail.php', $ours, ['page' => '2']);
-scope_check('page 2 of 2: the rest, with Newer and no Older', str_contains($r['body'], 'Showing 501 to 627 of 627 matching events.')
+scope_check('page 2 of 2: the rest, with Newer and no Older', str_contains($r['body'], 'Showing 501 to 629 of 629 matching events.')
     && str_contains($r['body'], 'href="audit_trail.php?days=7">Newer</a>') && !str_contains($r['body'], '>Older</a>')
-    && $count($r['body'], '<tr>') === 128 && !str_contains($r['body'], 'our ordinary entry') && $none($r['body'], $theirWords));
+    && $count($r['body'], '<tr>') === 130 && !str_contains($r['body'], 'our ordinary entry') && $none($r['body'], $theirWords));
 $last = $r['body'];
 foreach (['3', '999999', '2 OR 1=1', '-1', '2;'] as $asked) {
     $r = $open('audit_trail.php', $ours, ['page' => $asked]);
@@ -207,7 +212,9 @@ $r = $open('audit_export.php', $ours);
 scope_check('the CSV is unchanged: sign-in names, stored codes, UTC times, every row',
     str_contains($r['body'], 'when_utc,user,computer,action,detail,ip') && str_contains($r['body'], '"' . $when . '",mreyes,,deploy_create,')
     && !str_contains($r['body'], 'Maya Reyes') && !str_contains($r['body'], 'Created a setup link') && !str_contains($r['body'], 'Milepost')
-    && str_contains($r['body'], '"' . $when . '",system,,enroll,') && $count($r['body'], ',bulk_fill,') === 620);
+    && str_contains($r['body'], '"' . $when . '",system,,enroll,') && $count($r['body'], ',bulk_fill,') === 620
+    && str_contains($r['body'], '"' . $when . '",system,"Our front desk",job_result,') && str_contains($r['body'], '"' . $when . '",system,"Our front desk",westy_repair,')
+    && !str_contains($r['body'], 'The computer') && !str_contains($r['body'], 'Westy'));
 $r = $open('audit_export.php', $ours, ['page' => '2']);
 scope_check('the CSV has no pages', $count($r['body'], ',bulk_fill,') === 620 && str_contains($r['body'], 'our ordinary entry'));
 

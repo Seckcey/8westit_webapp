@@ -79,6 +79,74 @@ for (const role of ['admin', 'tech']) {
   }
 }
 
+test('MSP settings is a list: one link a row, what is set beside it, and nothing invented when a read fails', t => {
+  const template = between(SETTINGS, '<div class="page-head">', '<?php layout_footer();');
+  const state = { version: 'synthetic', email_to: ['a@example.invalid', 'b@example.invalid'] };
+  const rows = html => [...html.matchAll(/<li class="settings-row( is-external)?">([\s\S]*?)<\/li>/g)];
+  const value = (html, href) => {
+    const row = rows(html).find(r => r[2].includes(`href="${href}"`));
+    assert.ok(row, href);
+    const m = row[2].match(/<span class="settings-row-value">([^<]*)<\/span>/);
+    return m ? m[1] : null;
+  };
+  for (const platform of [false, true]) {
+    const html = render(t, template, { user: { platform }, state, saved: false, error: '', summary: { people: 4, clients: 7, logo: true } });
+    if (html === null) return;
+    const all = rows(html);
+    assert.equal(all.length, platform ? 15 : 13);
+    for (const [, , inner] of all) {
+      assert.equal((inner.match(/<a /g) || []).length, 1, 'one link a row');
+      assert.match(inner, /^<span class="settings-row-icon" aria-hidden="true"><\/span><a class="settings-row-name" href="[^"]+">[^<]+<\/a><span class="settings-row-what">[^<]+<\/span>/);
+    }
+    // rows that leave Milepost say so and are the only ones marked
+    assert.deepEqual(all.filter(r => r[1]).map(r => r[2].match(/href="([^"]+)"/)[1]),
+      ['https://id.8westit.com/users.php', 'https://id.8westit.com/ai-settings.php']);
+    assert.equal(value(html, 'users.php'), '4 people');
+    assert.equal(value(html, 'clients.php'), '7 clients');
+    assert.equal(value(html, 'branding.php'), 'Your logo');
+    assert.equal(value(html, '#alert-emails'), '2 addresses');
+    assert.equal(value(html, 'policies.php'), null, 'a row with nothing cheap to say has no value');
+    // the alert emails row opens the form on this page
+    assert.match(html, /<section class="card settings-section" id="alert-emails"/);
+    assert.equal((html.match(/id="alert-emails"/g) || []).length, 1);
+    assert.equal((html.match(/<form /g) || []).length, 1);
+  }
+  // singular, zero, and the logo that is not set
+  let html = render(t, template, { user: { platform: false }, state: { version: 'v', email_to: ['a@example.invalid'] }, saved: false, error: '', summary: { people: 1, clients: 1, logo: false } });
+  assert.equal(value(html, 'users.php'), '1 person');
+  assert.equal(value(html, 'clients.php'), '1 client');
+  assert.equal(value(html, 'branding.php'), 'The Milepost logo', 'what clients see when it is not the company\'s own');
+  assert.equal(value(html, '#alert-emails'), '1 address');
+  html = render(t, template, { user: { platform: false }, state: { version: 'v', email_to: [] }, saved: false, error: '', summary: { people: 0, clients: 0, logo: false } });
+  assert.equal(value(html, 'users.php'), '0 people');
+  assert.equal(value(html, 'clients.php'), '0 clients');
+  assert.equal(value(html, '#alert-emails'), 'No one');
+  // a read that failed leaves its value out; the row and the page are still there
+  html = render(t, template, { user: { platform: false }, state: null, saved: false, error: '', summary: { people: null, clients: null, logo: null } });
+  assert.equal(rows(html).length, 13);
+  for (const href of ['users.php', 'clients.php', 'branding.php', '#alert-emails']) assert.equal(value(html, href), null, href);
+  assert.doesNotMatch(html, /settings-row-value/);
+  // the page reads the numbers through the one summary function, after the save, and never from the request
+  assert.match(SETTINGS, /\$summary = mp_msp_settings_summary\(db\(\), \$tenantId\);/);
+  // what the summary leans on is loaded: Team's helper by the page, the two logo checks by the shell
+  assert.ok(SETTINGS.includes("require_once __DIR__ . '/../lib/user_accounts.php';"));
+  const shell = read('portal/lib/render.php');
+  assert.ok(shell.includes("require_once __DIR__ . '/suite_managed_provider.php';") && shell.includes("require_once __DIR__ . '/tenant_branding.php';"));
+  const lib = read('portal/lib/msp_settings.php');
+  const summary = lib.slice(lib.indexOf('function mp_msp_settings_summary('));
+  // "Your logo" only when clients really see it: the two checks tenant-brand-logo.php makes
+  assert.ok(summary.includes("$logo = mp_brand_current_provider($pdo) !== null && mp_brand_read($pdo, $tenantId)['logo'] !== null;"));
+  assert.doesNotMatch(summary, /brand_logo IS NOT NULL/);
+  assert.match(read('portal/public/tenant-brand-logo.php'), /mp_brand_current_provider\(db\(\)\) === null\) throw[\s\S]{0,120}mp_brand_read\(db\(\), tenant_require\(\)\)\['logo'\]/);
+  // the people count falls back only when Team's own check says the column is missing
+  assert.ok(summary.includes("$removal = mp_user_removal_support($pdo, $tenantId);"));
+  assert.match(summary, /if \(\$removal === 'yes'\) \{\s+\$people = \$count\([^\n]*AND is_active=1 AND removed_at IS NULL'/);
+  assert.match(summary, /\} elseif \(\$removal === 'no'\) \{\s+\$people = \$count\([^\n]*WHERE tenant_id=\? AND is_active=1'/);
+  assert.doesNotMatch(summary, /\?\? \$count\(/, 'no count is a fallback for a failed one');
+  assert.ok(SETTINGS.indexOf('$summary = mp_msp_settings_summary(') > SETTINGS.indexOf('mp_msp_recipient_state(db(), $tenantId);'));
+  assert.equal((SETTINGS.match(/\$_(GET|REQUEST|COOKIE)\b/g) || []).length, 0);
+});
+
 test('MSP Admin keeps one client directory link, monitoring guidance and independent controls', t => {
   assert.match(SETTINGS, /\$user = require_admin\(\);/);
   assert.match(SETTINGS, /\$tenantId = tenant_require\(\);/);
