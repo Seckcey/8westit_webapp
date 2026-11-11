@@ -67,6 +67,9 @@ try {
   for(const name of ['render','bootstrap','tenancy','managed_customer','onboarding','westy_diag_driver']) await writeFile(path.join(root,'lib',name+'.php'),"<?php require_once __DIR__.'/fixture.php';");
   for(const name of ['customer_monitoring','deploy','westy_settings']) await copyFile(path.join(portal,'public',name+'.php'),path.join(root,'public',name+'.php'));
   await cp(path.join(portal,'public','assets'),path.join(root,'public','assets'),{recursive:true});
+  // Step 3 of Add a computer draws its "It didn't show up?" help from this view.
+  await mkdir(path.join(root,'resources','views'),{recursive:true});
+  await copyFile(path.join(portal,'resources','views','setup_not_showing.php'),path.join(root,'resources','views','setup_not_showing.php'));
   server=spawn(process.env.MP_PHP_BINARY||'php',['-S','127.0.0.1:18984','-t',path.join(root,'public')],{stdio:['ignore','ignore','pipe']});
   let stderr=''; server.stderr.on('data',v=>stderr+=v);
   const base='http://127.0.0.1:18984';
