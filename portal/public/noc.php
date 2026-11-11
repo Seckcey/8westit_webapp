@@ -160,11 +160,11 @@ $capabilityLabel = static function (string $label): string {
 
 layout_header('Health board', $user);
 ?>
-<link rel="stylesheet" href="assets/css/noc.css?v=<?= e(MP_ASSET_VER) ?>-noc2">
-<div class="noc-page">
+<link rel="stylesheet" href="assets/css/noc.css?v=<?= e(MP_ASSET_VER) ?>-noc3">
+<div class="noc-page" data-csrf="<?= e(csrf_token()) ?>">
 <div class="page-head">
   <h2>Health board</h2>
-  <button type="button" class="btn-sm btn-ghost" id="noc-refresh">Refresh</button>
+  <div class="noc-refresh-controls"><span id="noc-refresh-status" class="muted small" role="status" hidden>Auto-refresh paused.</span> <button type="button" class="btn-sm btn-ghost" id="noc-refresh">Refresh</button></div>
 </div>
 <p class="page-sub">Client health and the computers that need attention. Refreshes every minute while the board is idle. Pauses while you use controls, read expanded details or change the chart view.</p>
 <?php render_noc_number_tiles($k); ?>
@@ -177,7 +177,7 @@ layout_header('Health board', $user);
     <div class="mp-panel-title">No computers to show.</div>
     <div class="mp-panel-sub muted">Either no computers are enrolled yet, or the fleet reader was temporarily unavailable — an empty board cannot tell the two apart. See <a href="deploy.php">Add Computers</a>.</div>
   </div>
-<?php else: ?>
+<?php endif; ?>
 
 <section class="card noc-clients">
   <h3>Clients</h3>
@@ -373,37 +373,45 @@ layout_header('Health board', $user);
 </section>
 </details>
 
-<?php endif; ?>
 </div>
 <script>
-(function () {
+window.mpNocBindActions = function (root, token) {
   // Phase 2.4 slice 3 — acknowledge from the board. The mutation happens in the EXISTING,
   // already-reviewed alerts_action.php (session + CSRF + audit there). This page only sends the
   // same request the Alerts page sends; on success the row flips to "acked" via textContent.
-  const CSRF = <?= json_encode(csrf_token()) ?>;
+  const CSRF = token;
+  const actionStarted = () => { root.dataset.actionGeneration = String(Number(root.dataset.actionGeneration || 0) + 1); };
   async function workflowPost(params) {
     params.csrf = CSRF;
-    const r = await fetch('alerts_action.php', { method:'POST', headers:{'Content-Type':'application/x-www-form-urlencoded'}, body:new URLSearchParams(params) });
-    return r.json().catch(() => ({ok:false}));
+    try {
+      const r = await fetch('alerts_action.php', { method:'POST', headers:{'Content-Type':'application/x-www-form-urlencoded'}, body:new URLSearchParams(params) });
+      return await r.json().catch(() => ({ok:false}));
+    } catch (e) { return {ok:false}; }
   }
-  document.querySelectorAll('[data-owner]').forEach((select) => {
+  root.querySelectorAll('[data-owner]').forEach((select) => {
+    let savedOwner = select.value;
     select.addEventListener('change', async () => {
+      actionStarted();
       select.disabled = true;
       const result = await workflowPost({action:'workflow_assign', source:select.dataset.source, id:select.dataset.id, assignee_id:select.value});
-      if (!result.ok) { window.mpToast('Assignment failed'); location.reload(); return; }
+      if (!result.ok) { select.value = savedOwner; select.dataset.failed = 'true'; select.disabled = false; window.mpToast('Assignment failed. Try again'); return; }
+      savedOwner = select.value; delete select.dataset.failed;
       window.mpToast('Assignment saved'); select.disabled = false;
     });
   });
-  document.querySelectorAll('[data-mute]').forEach((button) => {
+  root.querySelectorAll('[data-mute]').forEach((button) => {
     button.addEventListener('click', async () => {
+      actionStarted();
       button.disabled = true;
       const result = await workflowPost({action:'workflow_mute', source:button.dataset.source, id:button.dataset.id, minutes:button.dataset.mute});
-      if (!result.ok) { window.mpToast('Mute change failed'); button.disabled = false; return; }
+      if (!result.ok) { button.dataset.failed = 'true'; button.textContent = 'Try again'; window.mpToast('Mute change failed'); button.disabled = false; return; }
+      delete button.dataset.failed;
       window.mpToast(button.dataset.mute === '0' ? 'Notifications unmuted' : 'Notifications muted for 1 hour'); location.reload();
     });
   });
-  document.querySelectorAll('[data-ack]').forEach((btn) => {
+  root.querySelectorAll('[data-ack]').forEach((btn) => {
     btn.addEventListener('click', async () => {
+      actionStarted();
       btn.disabled = true;
       let ok = false;
       try {
@@ -423,11 +431,13 @@ layout_header('Health board', $user);
         cell.appendChild(s);
       } else {
         btn.disabled = false;
+        btn.dataset.failed = 'true';
         btn.textContent = 'Try again';
       }
     });
   });
-})();
+};
+window.mpNocBindActions(document.querySelector('.noc-page'), document.querySelector('.noc-page').dataset.csrf);
 </script>
-<script src="assets/js/noc_refresh.js?v=<?= e(MP_ASSET_VER) ?>" defer></script>
+<script src="assets/js/noc_refresh.js?v=<?= e(MP_ASSET_VER) ?>-noc3" defer></script>
 <?php layout_footer();

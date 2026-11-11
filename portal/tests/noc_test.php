@@ -76,6 +76,12 @@ t('B: no findings => both ok', $s2['clients'][0]['health'] === 'ok' && $s2['clie
 t('B: equal health sorts by name', $s2['clients'][0]['name'] === 'Acme' && $s2['clients'][1]['name'] === 'Bravo');
 t('B: zero KPIs', $s2['kpis']['alerts_critical'] === 0 && $s2['kpis']['offline'] === 0);
 
+// Deliberately alphabetically reversed severity: the page consumes this order unchanged.
+$mixed = noc_snapshot([ag(31, 31, 'Alpha healthy', true), ag(32, 32, 'Beta warning', false), ag(33, 33, 'Zulu urgent', true)],
+    [['agent_id' => 33, 'severity' => 'critical']], [], false);
+t('B: mixed Clients always render critical, warning, ok rather than alphabetical',
+    array_column($mixed['clients'], 'name') === ['Zulu urgent', 'Beta warning', 'Alpha healthy']);
+
 /* ── C. Patch master switch OFF: patch data must not leak into counts or health. ────────────── */
 $s3 = noc_snapshot([ag(1, 10, 'Acme', true)], [], [1 => ['pending_count' => 9, 'critical_count' => 9, 'reboot_pending' => 1]], false);
 t('C: patch off => zero patch KPIs even when a stale map is handed in', $s3['kpis']['patch_devices_pending'] === 0 && $s3['kpis']['patch_devices_critical'] === 0);

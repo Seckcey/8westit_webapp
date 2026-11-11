@@ -33,32 +33,78 @@ const ALERT_ACTION = readN('portal/public/alerts_action.php');
 const RENDER = readN('portal/lib/render.php');
 const APPJS = readN('portal/public/assets/js/app.js');
 
-test('board refresh waits a minute and never interrupts hidden tabs, focused controls or open work', () => {
-  let tick, click, delay, reloads = 0;
-  let open = false, busy = false, focused = false, chartSelected = false;
+function refreshHarness() {
+  const state = { open: false, busy: false, failed: false, focused: false, chart: false,
+    reloads: 0, requests: 0, valid: true, ok: true, redirected: false, throws: false };
+  const status = { hidden: true };
+  const chart = {};
+  const nextBoard = { dataset: { csrf: 'fresh-token' }, querySelector: () => ({}) };
+  const currentBoard = { dataset: { actionGeneration: '0' }, querySelector: () => chart, replaceWith: () => state.reloads++ };
+  const replacement = { dataset: { csrf: 'fresh-token' }, querySelectorAll: () => [],
+    querySelector: () => ({ replaceWith: node => assert.equal(node, chart) }) };
   const document = {
     visibilityState: 'visible',
-    activeElement: { closest: () => focused ? {} : null },
-    querySelector: selector => selector === '.noc-page' ? {}
-      : selector.includes('data-range') ? (chartSelected ? {} : null)
-      : (selector.includes('details') ? (open ? {} : null) : (busy ? {} : null)),
-    getElementById: () => ({ addEventListener: (event, fn) => { assert.equal(event, 'click'); click = fn; } }),
+    activeElement: { closest: () => state.focused ? {} : null },
+    querySelector: selector => selector === '.noc-page' ? currentBoard
+      : selector.includes('data-range') ? (state.chart ? {} : null)
+      : selector.includes('details') ? (state.open ? {} : null)
+      : (state.busy || state.failed ? {} : null),
+    getElementById: () => status,
+    importNode: () => replacement,
+    addEventListener: (event, fn) => { state.click = () => fn({ target: { closest: () => ({}) } }); },
   };
   vm.runInNewContext(readN('portal/public/assets/js/noc_refresh.js'), {
-    document,
-    window: { location: { reload: () => reloads++ }, setInterval: (fn, ms) => { tick = fn; delay = ms; } },
+    document, URL, AbortController,
+    DOMParser: class { parseFromString() { return { querySelector: () => state.valid ? nextBoard : null }; } },
+    fetch: async () => {
+      state.requests++;
+      if (state.throws) throw new Error('offline');
+      if (state.duringFetch) state.duringFetch();
+      return { ok: state.ok, redirected: state.redirected, url: 'https://board.example/noc.php',
+        headers: { get: () => 'text/html' }, text: async () => '<div class="noc-page"></div>' };
+    },
+    window: { location: { href: 'https://board.example/noc.php', origin: 'https://board.example', pathname: '/noc.php', reload: () => assert.fail('must not navigate after validating the response') },
+      mpNocBindActions: (node, token) => { assert.equal(node, replacement); assert.equal(token, 'fresh-token'); },
+      setInterval: (fn, ms) => { state.tick = fn; state.delay = ms; },
+      setTimeout: () => 1, clearTimeout: () => {} },
   });
-  assert.equal(delay, 60000);
-  assert.equal(reloads, 0);
-  tick(); assert.equal(reloads, 1);
-  document.visibilityState = 'hidden'; tick(); assert.equal(reloads, 1);
-  document.visibilityState = 'visible'; focused = true; tick(); assert.equal(reloads, 1);
-  focused = false; open = true; tick(); assert.equal(reloads, 1);
-  open = false; busy = true; tick(); assert.equal(reloads, 1);
-  busy = false; tick(); assert.equal(reloads, 2);
-  chartSelected = true; tick(); assert.equal(reloads, 2, 'chart choices survive idle time');
-  chartSelected = false;
-  focused = true; click(); assert.equal(reloads, 3, 'the explicit Refresh button remains available');
+  state.flush = () => new Promise(resolve => setImmediate(resolve));
+  return { state, document, status, currentBoard };
+}
+
+test('board refresh guards include failed controls and recheck work begun during the fetch', async () => {
+  const { state, document } = refreshHarness();
+  assert.equal(state.delay, 60000);
+  for (const key of ['open', 'busy', 'failed', 'focused', 'chart']) {
+    state[key] = true; state.tick(); await state.flush(); assert.equal(state.requests, 0, key); state[key] = false;
+  }
+  document.visibilityState = 'hidden'; state.tick(); await state.flush(); assert.equal(state.requests, 0);
+  document.visibilityState = 'visible'; state.duringFetch = () => { state.focused = true; };
+  state.tick(); await state.flush(); assert.equal(state.reloads, 0, 'do not interrupt new work');
+  state.duringFetch = null; state.focused = false; state.tick(); await state.flush(); assert.equal(state.reloads, 1); assert.equal(state.requests, 2, 'one request per attempt, not a second navigation');
+});
+
+test('both refresh modes discard snapshots after an action starts and finishes in flight', async () => {
+  for (const manual of [true, false]) {
+    const { state, currentBoard } = refreshHarness();
+    state.duringFetch = () => { currentBoard.dataset.actionGeneration = '1'; };
+    if (manual) state.click(); else state.tick();
+    await state.flush(); assert.equal(state.reloads, 0, 'completed success/failure still invalidates the snapshot');
+    state.duringFetch = null; state.click(); await state.flush(); assert.equal(state.reloads, 1);
+  }
+});
+
+test('refresh failure backs off visibly until an explicit successful Refresh', async () => {
+  for (const failure of ['throws', 'invalid', 'http', 'redirect']) {
+    const { state, status } = refreshHarness();
+    state.throws = failure === 'throws'; state.valid = failure !== 'invalid'; state.ok = failure !== 'http'; state.redirected = failure === 'redirect';
+    state.tick(); await state.flush();
+    assert.equal(state.reloads, 0, failure); assert.equal(status.hidden, false, failure);
+    state.tick(); await state.flush(); assert.equal(state.requests, 1, 'no automatic retry loop');
+    state.throws = false; state.valid = state.ok = true; state.redirected = false;
+    state.focused = true; state.click(); await state.flush();
+    assert.equal(state.reloads, 1, 'explicit Refresh recovers'); assert.equal(status.hidden, true);
+  }
 });
 
 test('the hermetic NOC snapshot suite passes', (t) => {
@@ -177,4 +223,15 @@ test('Health board wires tiles and refresh, keeps client-first order and disclos
   assert.match(PAGE, />I'm on it<\/button>/);
   assert.match(PAGE, /Mark resolved. and rule changes stay there/);
   assert.match(PAGE, /btn.textContent = 'Try again'/);
+});
+
+
+test('failed action state and page-local cache versions survive the board integration', () => {
+  assert.match(PAGE, /btn.dataset.failed = 'true'/);
+  assert.match(PAGE, /button.dataset.failed = 'true'/);
+  assert.match(PAGE, /select.dataset.failed = 'true'/);
+  assert.match(PAGE, /id="noc-refresh-status"[^>]*hidden>Auto-refresh paused/);
+  assert.match(PAGE, /noc\.css\?v=[^\n]+-noc3/);
+  assert.match(PAGE, /noc_refresh\.js\?v=[^\n]+-noc3/);
+  assert.match(PAGE, /foreach \(\$snap\['clients'\] as \$c\)/);
 });
