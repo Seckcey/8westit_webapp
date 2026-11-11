@@ -167,15 +167,14 @@ try {
 
     // a tool that needs a confirmation is asked about; one that does not runs at once
     await page.goto(url + '&tab=actions');
-    const tool = (name) => page.locator('#qa-actions details.qa-item', { hasText: name });
-    await tool('Restart the print spooler').locator('summary').waitFor();
+    const tool = (name) => page.locator('#qa-actions .tool-row', { hasText: name });
+    await tool('Restart the print spooler').waitFor();
     posts.length = 0;
-    await tool('Restart the print spooler').locator('summary').click();
     await tool('Restart the print spooler').locator('button').click();
     assert.equal(await isOpen(page), true);
     assert.equal(await dlg(page).locator('h2').innerText(), 'Run "Restart the print spooler" on this computer now?');
     assert.equal(await dlg(page).locator('.cp-confirm-body').innerText(), 'Restarts printing when jobs are stuck in the queue.');
-    assert.equal(await dlg(page).locator('[data-cp-confirm-ok]').innerText(), 'Run');
+    assert.equal(await dlg(page).locator('[data-cp-confirm-ok]').innerText(), 'Run on this computer');
     await page.keyboard.press('Escape');
     assert.deepEqual(posts, [], 'Escape: the tool is not run');
     await tool('Restart the print spooler').locator('button').click();
@@ -184,7 +183,6 @@ try {
     assert.equal(ran.length, 1); assert.equal(ran[0].body.action_id, 'gallery-restart-spooler'); assert.equal(ran[0].body.confirm, '1');
     assert.equal(await isOpen(page), false);
     posts.length = 0;
-    await tool('Disk space').locator('summary').click();
     await Promise.all([page.waitForRequest((r) => r.url().endsWith('/tools_action.php')), tool('Disk space').locator('button').click()]);
     assert.equal(await isOpen(page), false, 'a check that needs no confirmation runs at once');
     assert.equal(posts.filter((p) => p.url === '/tools_action.php')[0].body.confirm, '0');

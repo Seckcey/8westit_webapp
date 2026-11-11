@@ -411,12 +411,12 @@ try {
     await techMenu.locator('summary').click();
     await techMenu.locator('button', { hasText: 'Clear the DNS cache' }).click();
     assert.equal(await selected(page), 'Run');
-    const toolRow = page.locator('#qa-actions details.qa-item', { hasText: 'Clear the DNS cache' });
-    assert.equal(await toolRow.evaluate((d) => d.open), true, 'the tool is opened on the Run tab');
-    assert.ok(await toolRow.evaluate((d) => d.contains(document.activeElement)), 'with focus on it');
+    const toolRow = page.locator('#qa-actions .tool-row', { hasText: 'Clear the DNS cache' });
+    assert.equal(await toolRow.evaluate((r) => r.classList.contains('is-target')), true, 'the tool is pointed out on the Run tab');
+    assert.equal(await page.evaluate(() => document.activeElement.getAttribute('aria-label')), 'Run Clear the DNS cache', 'with focus on its Run button');
     assert.equal(await techMenu.evaluate((d) => d.open), false);
     assert.deepEqual(sent, [], 'choosing a tool in the menu runs nothing');
-    assert.deepEqual(await texts(page.locator('#qa-actions details.qa-item > summary strong')), ['Disk space', 'Last boot time', 'Clear the DNS cache', 'Restart the print spooler'], 'the menu is the Run tab\'s own list');
+    assert.deepEqual(await texts(page.locator('#qa-actions .tool-row .tool-name')), ['Disk space', 'Last boot time', 'Clear the DNS cache', 'Restart the print spooler'], 'the menu is the Run tab\'s own list');
     await page.goto(base + '/agent.php?id=' + front);
     assert.deepEqual(await menuItems(page, 'More actions'), ['Rename']);
     assert.equal(await page.locator('.cp-callout a', { hasText: 'Repair remote access' }).count(), 0);

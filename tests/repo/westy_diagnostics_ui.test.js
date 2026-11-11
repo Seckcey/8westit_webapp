@@ -100,7 +100,17 @@ test('one approval card: both pages use it, and nothing about what is approved c
   assert.ok(queueJs.includes("' (computer #' + item.agent_id + ')'"));
   assert.ok(queueJs.includes("field('westy-approval-target').textContent = target ? targetName(target) : 'Target unavailable';"));
   // time left is words; the server still decides when an approval has expired
-  assert.ok(queueJs.includes("if (approval.expired || !(until > 0)) return 'Expired. Westy will ask again.';"));
+  // "Expired" is said only on the server's word; this browser's clock cannot make a live approval read as expired
+  assert.ok(queueJs.includes("if (approval.expired) return 'Expired. Westy will ask again.';"));
+  assert.strictEqual(queueJs.split("'Expired").length - 1, 2, 'the two places that say Expired');
+  assert.match(queueJs, /state\.textContent = a\.status === 'approved' \? 'Approved' : a\.expired \? 'Expired'/);
+  assert.ok(queueJs.includes("if (!(minutes >= 1)) return 'Expires in less than a minute';"));
+  // the time left is worked out on the server's clock (the Date of its last answer)
+  assert.ok(queueJs.includes("- (Date.now() + serverAhead);"));
+  assert.ok(queueJs.includes("var answered = Date.parse(response.headers.get('Date') || '');") && queueJs.includes('if (answered) serverAhead = answered - Date.now();'));
+  // a queue that is not running says so on the card, where Approve is disabled
+  assert.ok(queueJs.includes("var held = waiting && q.status !== 'running';"));
+  assert.match(queueJs, /: q\.status === 'paused' \? 'Queue paused' : q\.status !== 'running' \? 'Queue ' \+ String\(q\.status\)\.replaceAll\('_', ' '\) : 'Needs your approval';/);
   assert.ok(queueJs.includes("card.querySelector('[data-command=\"approve\"]').disabled = a.expired || a.status !== 'pending' || q.status !== 'running';"));
   assert.ok(queueJs.includes("expiry.title = a.expires_at + ' UTC';"));
 });

@@ -122,6 +122,7 @@ INSERT OR IGNORE INTO westy_alert_queues VALUES('11111111-1111-4111-8111-1111111
 INSERT OR IGNORE INTO westy_alert_queue_items VALUES(1,1,'11111111-1111-4111-8111-111111111111',1,100,10,1,'Front desk','Storage almost full','active','awaiting_approval',101,CURRENT_TIMESTAMP,NULL),(2,1,'11111111-1111-4111-8111-111111111111',2,101,11,2,'Front desk','Storage almost full','deferred','device_offline',NULL,NULL,NULL);");
 $script='Write-Output "Synthetic review <img src=x onerror=alert(1)>"'."\n".str_repeat('# Exact operation; review all bytes. ',25);
 $p->prepare('INSERT OR IGNORE INTO westy_queue_approvals VALUES(1,1,1,?,?,?,?,?,?,?)')->execute(['probe',$script,hash('sha256',$script),'Gather additional evidence',westy_queue_impact('probe','disk_pct:C:'),'pending',gmdate('Y-m-d H:i:s',time()+900)]);
+if(isset($_SERVER['HTTP_X_FIXTURE_EXPIRED']))$p->prepare('UPDATE westy_queue_approvals SET expires_at=? WHERE id=1')->execute([gmdate('Y-m-d H:i:s',time()-300)]);
 if(isset($_SERVER['HTTP_X_FIXTURE_MULTIPLE'])){
  $p->exec("UPDATE westy_alert_queue_items SET status='active',reason='awaiting_approval',session_id=102 WHERE id=2;UPDATE westy_alert_queues SET active_item_id=NULL");
  $script2='Restart-Service -Name SyntheticExample';
@@ -208,7 +209,12 @@ try {
    await page.clock.install();
    await preemptSnapshot(page,'pause','Pause','paused',width);
    check(await page.getByRole('button',{name:'Approve and run'}).isDisabled(),'paused queue cannot approve '+width);
+   // The card says why: a paused queue is not "needs your approval" beside a button that cannot be pressed.
+   check((await page.locator('#westy-approval-state').textContent())==='Queue paused','a paused queue says so on the card '+width);
+   check((await page.locator('#westy-approval-expiry').textContent()).endsWith(' · Resume the queue to approve.'),'and says what to do about it '+width);
+   check(!(await page.locator('#westy-approval-state').getAttribute('class')).includes('tag-queued'),'the paused tag is not the caution "waiting for you" tag '+width);
    await page.getByRole('button',{name:'Resume',exact:true}).click();await page.getByRole('heading',{name:'Queue running'}).waitFor();
+   check((await page.locator('#westy-approval-state').textContent())==='Needs your approval'&&!(await page.locator('#westy-approval-expiry').textContent()).includes('Resume'),'resumed, it needs approval again '+width);
    await page.getByRole('button',{name:'Approve and run'}).click();await page.getByRole('heading',{name:'Approved — waiting for revalidation'}).waitFor();
    check(await page.getByRole('button',{name:'Approve and run'}).isDisabled(),'accepted proposal cannot be clicked again '+width);
    await page.reload();await page.getByRole('heading',{name:'Approved — waiting for revalidation'}).waitFor();
@@ -244,6 +250,39 @@ try {
    check(await page.locator('.westy-queue-approval').count()===1,'decline removes only the matching approval '+width);
    await preemptSnapshot(page,'stop','Stop queue','stopped',width);
    check(await page.getByRole('button',{name:'Approve and run'}).isDisabled(),'Stop prevents remaining parked approval '+width);
+   await context.close();
+  }
+  // An approval that has expired, as the server says: the card says so, and Approve cannot be pressed.
+  for(const width of [1440,390]){
+   const context=await browser.newContext({viewport:{width,height:1000},extraHTTPHeaders:{'X-Fixture-Expired':'1'}});const page=await context.newPage();
+   page.on('pageerror',e=>errors.push(e.message));page.on('console',m=>{if(m.type()==='error')errors.push(m.text());});
+   await page.goto(base+'/westy_queue.php?id=11111111-1111-4111-8111-111111111111');
+   await page.locator('#westy-approval-script').waitFor();
+   const snapshot=await (await context.request.post(base+'/api/assistant_queue.php',{form:{action:'snapshot',queue_id:'11111111-1111-4111-8111-111111111111',csrf:await page.locator('#westy-queue').getAttribute('data-csrf')}})).json();
+   check(snapshot.approvals.length===1&&snapshot.approvals[0].expired===true&&snapshot.approvals[0].status==='pending','the server says this approval has expired '+width);
+   check((await page.locator('#westy-approval-state').textContent())==='Expired','an expired approval is tagged Expired '+width);
+   check((await page.locator('#westy-approval-expiry').textContent())==='Expired. Westy will ask again.','and says Westy will ask again '+width);
+   check((await page.locator('#westy-approval-expiry').getAttribute('class')).split(' ').includes('is-expired')&&/ UTC$/.test(await page.locator('#westy-approval-expiry').getAttribute('title')),'with the exact time still on it '+width);
+   check(await page.getByRole('button',{name:'Approve and run'}).isDisabled(),'an expired approval cannot be approved '+width);
+   check(await page.getByRole('button',{name:'Decline',exact:true}).isEnabled()&&await page.getByRole('button',{name:'Skip this alert'}).isEnabled(),'it can still be declined or skipped '+width);
+   check((await page.locator('#westy-queue-items .mp-item-state > span:first-child').first().textContent())==='Working','its item is no longer "Waiting for you" '+width);
+   check(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'expired approval fits viewport '+width);
+   await page.screenshot({path:path.join(shots,'expired-'+width+'.png'),fullPage:true});
+   await context.close();
+  }
+  // A browser whose own clock is wrong. Whether an approval has expired is the server's word, so a clock
+  // that runs an hour fast must not say "Expired" beside a working Approve button, and the time left is
+  // worked out on the server's clock either way.
+  for(const [name,offset] of [['an hour fast',3600000],['an hour slow',-3600000],['a day fast',86400000]]){
+   const context=await browser.newContext({viewport:{width:1440,height:1000}});const page=await context.newPage();
+   page.on('pageerror',e=>errors.push(e.message));page.on('console',m=>{if(m.type()==='error')errors.push(m.text());});
+   await page.addInitScript(ms=>{const real=Date.now.bind(Date);Date.now=()=>real()+ms;},offset);
+   await page.goto(base+'/westy_queue.php?id=11111111-1111-4111-8111-111111111111');
+   await page.locator('#westy-approval-script').waitFor();
+   const said=await page.locator('#westy-approval-expiry').textContent();
+   check(/^Expires in 1[45] minutes$/.test(said),'a browser clock '+name+' still reads the real time left: '+said);
+   check((await page.locator('#westy-approval-state').textContent())==='Needs your approval'&&!(await page.locator('#westy-approval-expiry').getAttribute('class')).includes('is-expired'),'a browser clock '+name+' does not call a live approval expired');
+   check(await page.getByRole('button',{name:'Approve and run'}).isEnabled(),'and Approve is available, as the card says, with a clock '+name);
    await context.close();
   }
   check(errors.length===0,'no unexpected browser errors: '+JSON.stringify(errors));check(!/PHP (Warning|Fatal|Parse)/.test(stderr),'no PHP errors: '+stderr.slice(-400));

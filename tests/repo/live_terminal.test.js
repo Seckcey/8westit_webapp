@@ -204,7 +204,8 @@ test('Console keeps one canonical queued-command form and the compatibility term
   assert.match(AGENT, /repair_reconciliation\.php/, 'historical closeout remains available');
   assert.doesNotMatch(LIB, /function render_terminal_panel|<script>/, 'the private duplicate renderer is retired');
   assert.doesNotMatch(WS, /termOwns|term-card/, 'the retired panel must not suppress shared job restoration');
-  assert.match(WS, /if \(j.running\) watch\(j.id, j.action_name \|\| j.job_type, false\)/,
+  // the third argument is "reveal": false means the page is never scrolled to the panel on arrival
+  assert.match(WS, /if \(j\.running\) watch\(j\.id, jobTitle\(j\), false, 'loading'\)/,
     'the shared output panel resumes a running command without moving the page');
   assert.match(AGENT, /\$WS_TAB_ALLOW = \['overview','actions','console','software','scripts','timeline','performance','details'\]/,
     'the tab allowlist must stay byte-identical (no new terminal tab)');

@@ -201,31 +201,38 @@ const SCREEN_STATES = {
     { state: 'search-typed', open: 'search', type: 'ca' },
     { state: 'menu-closed-by-escape', open: 'menu', escape: true, views: ['mobile-light'] },
     { state: 'search-closed-by-escape', open: 'search', type: 'ca', escape: true, views: ['desktop-light', 'mobile-light'] }],
+  // The computer page has many states. Each layout is drawn once in all three views; a variation of a
+  // layout is drawn where it differs (one role, or light and phone only), so the page does not take a
+  // fifth of the whole gallery's time.
   'agent.php': [
     { state: 'online', query: 'id={agent.online_windows}' },
-    { state: 'offline', query: 'id={agent.offline_windows}' },
-    { state: 'server-disk-full', query: 'id={agent.server}' },
-    { state: 'never-checked-in', query: 'id={agent.never}' },
+    { state: 'offline', query: 'id={agent.offline_windows}', roles: ['admin'] },
+    { state: 'server-disk-full', query: 'id={agent.server}', views: ['desktop-light', 'mobile-light'], roles: ['admin'] },
+    { state: 'never-checked-in', query: 'id={agent.never}', views: ['desktop-light', 'mobile-light'], roles: ['admin'] },
     // The page head by state: Connect when remote access is ready; otherwise the callout carries the next step
-    { state: 'remote-ready', query: 'id={agent.remote_ready}' },
-    { state: 'run-a-tool-menu', query: 'id={agent.online_windows}', click: '[data-cp-menu] > summary' },
-    { state: 'more-actions-menu', query: 'id={agent.offline_windows}', click: '[data-cp-menu]:last-of-type > summary' },
+    { state: 'remote-ready', query: 'id={agent.remote_ready}', roles: ['admin'] },
+    { state: 'run-a-tool-menu', query: 'id={agent.online_windows}', click: '[data-cp-menu] > summary', views: ['desktop-light', 'mobile-light'] },
+    { state: 'more-actions-menu', query: 'id={agent.offline_windows}', click: '[data-cp-menu]:last-of-type > summary', views: ['desktop-light'] },
     { state: 'restart-chosen', query: 'id={agent.online_windows}', click: '[data-cp-restart]', views: ['desktop-light', 'mobile-light'], roles: ['admin'] },
     // The five tabs: Run shows tools, a command, a saved script and recent commands; Details ends with the chart
-    { state: 'updates-tab', query: 'id={agent.online_windows}&tab=software' },
+    { state: 'updates-tab', query: 'id={agent.online_windows}&tab=software', roles: ['admin'] },
     { state: 'run-tab', query: 'id={agent.online_windows}&tab=actions' },
-    { state: 'details-tab', query: 'id={agent.online_windows}&tab=details' },
+    { state: 'details-tab', query: 'id={agent.online_windows}&tab=details', roles: ['admin'] },
     // The page's own confirmation dialog: an ordinary action, and one that cannot be undone
-    { state: 'confirm-run-script', query: 'id={agent.online_windows}&tab=scripts', click: '#ws-panel-scripts form button', roles: ['admin'] },
+    { state: 'confirm-run-script', query: 'id={agent.online_windows}&tab=scripts', click: '#ws-panel-scripts form button', views: ['desktop-light'], roles: ['admin'] },
     { state: 'confirm-remove', query: 'id={agent.online_windows}&tab=details', openDetails: true, click: '#remove-computer form button', roles: ['admin'] },
     // Links from before the five tabs still open the right tab, at their section
-    { state: 'old-link-scripts', query: 'id={agent.online_windows}&tab=scripts', views: ['desktop-light'] },
-    { state: 'old-link-performance', query: 'id={agent.online_windows}&tab=performance', views: ['desktop-light'] },
-    { state: 'failed-script-run', query: 'id={agent.fs}&tab=console', openDetails: true },
-    { state: 'activity', query: 'id={agent.online_windows}&tab=timeline' },   // no open alert: the block is absent
+    { state: 'old-link-scripts', query: 'id={agent.online_windows}&tab=scripts', views: ['desktop-light'], roles: ['admin'] },
+    { state: 'old-link-performance', query: 'id={agent.online_windows}&tab=performance', views: ['desktop-light'], roles: ['admin'] },
+    // Recent commands: a failed run, with its result open in the result panel
+    { state: 'failed-script-run', query: 'id={agent.fs}&tab=console', click: '[data-job-result]', waitFor: '#qa-output-card:not([hidden]) #qa-out-when:not(:empty)', views: ['desktop-light', 'mobile-light'], roles: ['admin'] },
+    // Run tab: a tool that asks first (its question), and a result open beside the list (the gallery's data cannot run a tool)
+    { state: 'tool-question', query: 'id={agent.online_windows}&tab=actions', click: '#qa-actions .tool-row:has-text("Restart the print spooler") .tool-run', waitFor: '#cp-confirm[open]', views: ['desktop-light', 'mobile-light'], roles: ['admin'] },
+    { state: 'result-beside-tools', query: 'id={agent.fs}&tab=actions', click: '[data-job-result]', waitFor: '#qa-output-card:not([hidden]) #qa-out-when:not(:empty)', roles: ['admin'] },
+    { state: 'activity', query: 'id={agent.online_windows}&tab=timeline', roles: ['admin'] },   // no open alert: the block is absent
     // Open alerts on this computer: one unassigned, one being reviewed; then the row a link points at
-    { state: 'open-alerts', query: 'id={agent.server}&tab=timeline', waitFor: '.oa-row' },
-    { state: 'alert-deep-link', query: 'id={agent.server}&tab=timeline#alert-{alert.server_open}', waitFor: '.oa-row.is-target', holdTimers: true },
+    { state: 'open-alerts', query: 'id={agent.server}&tab=timeline', waitFor: '.oa-row', roles: ['admin'] },
+    { state: 'alert-deep-link', query: 'id={agent.server}&tab=timeline#alert-{alert.server_open}', waitFor: '.oa-row.is-target', holdTimers: true, views: ['desktop-light', 'mobile-light'], roles: ['admin'] },
   ],
   'native_device.php': [
     { state: 'mac', query: 'id={agent.mac}' },
