@@ -35,11 +35,12 @@ const APPJS = readN('portal/public/assets/js/app.js');
 
 test('board refresh waits a minute and never interrupts hidden tabs, focused controls or open work', () => {
   let tick, click, delay, reloads = 0;
-  let open = false, busy = false, focused = false;
+  let open = false, busy = false, focused = false, chartSelected = false;
   const document = {
     visibilityState: 'visible',
     activeElement: { closest: () => focused ? {} : null },
     querySelector: selector => selector === '.noc-page' ? {}
+      : selector.includes('data-range') ? (chartSelected ? {} : null)
       : (selector.includes('details') ? (open ? {} : null) : (busy ? {} : null)),
     getElementById: () => ({ addEventListener: (event, fn) => { assert.equal(event, 'click'); click = fn; } }),
   };
@@ -55,6 +56,8 @@ test('board refresh waits a minute and never interrupts hidden tabs, focused con
   focused = false; open = true; tick(); assert.equal(reloads, 1);
   open = false; busy = true; tick(); assert.equal(reloads, 1);
   busy = false; tick(); assert.equal(reloads, 2);
+  chartSelected = true; tick(); assert.equal(reloads, 2, 'chart choices survive idle time');
+  chartSelected = false;
   focused = true; click(); assert.equal(reloads, 3, 'the explicit Refresh button remains available');
 });
 
@@ -155,4 +158,23 @@ test('navigation links the NOC and the honest-ambiguity language survives', () =
   assert.match(RENDER, /mp_nav_link\('noc\.php'/, 'render.php nav must link the NOC');
   assert.match(PAGE, /cannot tell/i, 'the empty/ambiguity honesty must be stated on the page');
   assert.match(LIB, /AMBIGUOUS/i, 'the lib must document the empty-vs-unavailable ambiguity');
+});
+
+
+test('Health board wires tiles and refresh, keeps client-first order and discloses agent details', () => {
+  assert.match(PAGE, /layout_header\('Health board'/);
+  assert.match(PAGE, /render_noc_number_tiles\(\$k\)/);
+  assert.match(PAGE, /id="noc-refresh"/);
+  assert.match(PAGE, /assets\/js\/noc_refresh\.js/);
+  assert.match(PAGE, /e\(\$al\['title'\]\)/);
+  assert.match(PAGE, /e\(\$al\['summary'\]\)/);
+  assert.match(PAGE, /e\(\$al\['age_label'\]\)/);
+  assert.match(PAGE, /Reported detail<\/summary>[\s\S]*?e\(\$al\['message'\]\)/);
+  const markers = ['render_noc_number_tiles($k)', '<h3>Clients</h3>', '<h3>Open alerts', '<h3>Fleet performance', '<h3>Busiest right now', '<summary>Agent details</summary>', '<h3>Agent versions', '<h3>Agent capabilities'];
+  const positions = markers.map(marker => PAGE.indexOf(marker));
+  assert.ok(positions.every((pos, i) => pos >= 0 && (i === 0 || pos > positions[i - 1])), 'board sections must follow the operational order');
+  assert.match(PAGE, /<details class="card noc-agent-details">/);
+  assert.match(PAGE, />I'm on it<\/button>/);
+  assert.match(PAGE, /Mark resolved. and rule changes stay there/);
+  assert.match(PAGE, /btn.textContent = 'Try again'/);
 });
