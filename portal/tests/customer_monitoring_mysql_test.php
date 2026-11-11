@@ -23,20 +23,29 @@ foreach([
  'CREATE TABLE policy_assignments (id INT PRIMARY KEY AUTO_INCREMENT,tenant_id INT,policy_id INT,scope_type VARCHAR(20),scope_id INT,priority INT,is_enabled INT)',
  'CREATE TABLE audit_log (id INT PRIMARY KEY AUTO_INCREMENT,tenant_id INT,user_id INT NULL,agent_id INT NULL,action VARCHAR(64),detail TEXT,ip VARCHAR(45),created_at DATETIME DEFAULT CURRENT_TIMESTAMP)',
  'CREATE TABLE inventory (agent_id INT PRIMARY KEY,updated_at DATETIME)',
- 'CREATE TABLE alert_state (agent_id INT,rule_key VARCHAR(128),last_eval_at DATETIME)',
+ 'CREATE TABLE alert_state (agent_id INT,rule_key VARCHAR(128),breach_level VARCHAR(20),breach_since DATETIME,clear_since DATETIME,last_val DOUBLE,last_eval_at DATETIME,PRIMARY KEY(agent_id,rule_key))',
+ 'CREATE TABLE alerts (id INT PRIMARY KEY AUTO_INCREMENT,agent_id INT,rule_key VARCHAR(128),metric_key VARCHAR(64),instance VARCHAR(128),severity VARCHAR(20),status VARCHAR(20),compare_op VARCHAR(10),threshold DOUBLE,trigger_value DOUBLE,last_val DOUBLE,message VARCHAR(255),opened_at DATETIME)',
+ 'CREATE TABLE alert_deliveries (id INT PRIMARY KEY AUTO_INCREMENT,tenant_id INT,alert_id INT,event VARCHAR(20),channel VARCHAR(20),target VARCHAR(255),status VARCHAR(20),last_error VARCHAR(255),next_try_at DATETIME)',
 ] as $sql) $p->exec($sql.' ENGINE=InnoDB');
 $p->exec("INSERT INTO tenants VALUES (1,'active','first'),(2,'active','second'); INSERT INTO users VALUES (1,1,'admin',1),(2,2,'admin',1),(3,1,'tech',1); INSERT INTO clients VALUES (10,1,'First customer',''),(20,2,'Second customer','');
  INSERT INTO agents VALUES (1,1,10,NULL,NULL,'First','First','Windows 11',UTC_TIMESTAMP(),60,0,NULL),(2,2,20,NULL,NULL,'Second','Second','Windows 11',UTC_TIMESTAMP(),60,0,'unchanged');");
-require $root.'/lib/tenancy.php'; require $root.'/lib/policy_admin.php'; require $root.'/lib/customer_monitoring.php';
+require $root.'/lib/tenancy.php'; require $root.'/lib/policy_admin.php'; require $root.'/lib/customer_monitoring.php'; require $root.'/lib/alerts.php';
 tenant_bind(1); $p=db(); $count=0;
 function cm_db_check(bool $ok,string $name):void { global $count; if(!$ok) throw new RuntimeException($name); $count++; }
 function cm_db_denied(callable $fn):bool { try { $fn(); return false; } catch(Throwable $e) { return true; } }
 $empty=mp_customer_monitoring_revision(null);
-$input=['services_mode'=>'replace','services'=>'Spooler','cpu_warning'=>'80','cpu_critical'=>'95','av_mode'=>'on'];
+$globalId=policy_admin_create('Inherited Off','',['thresholds'=>['cpu'=>['enabled'=>false],'disk_free_gb'=>['enabled'=>false]]],1);
+cm_db_check(!empty(policy_admin_assign($globalId,'global',null,10)['ok']),'global Off fixture assigned');
+cm_db_check(alert_lookup_rule(effective_policy_for_agent(1)['effective']['thresholds'],'disk_free_gb','C:')===null,'inherited Off cannot alert before saving');
+$input=['services_mode'=>'replace','services'=>'Spooler','cpu_warning'=>'80','cpu_critical'=>'95','disk_free_gb_warning'=>'20','disk_free_gb_critical'=>'5','av_mode'=>'on'];
 $id=mp_customer_monitoring_save($p,1,10,1,$empty,$input);
 $row=mp_customer_monitoring_find($p,1,10);
 cm_db_check($id>0 && $row['doc']['monitor_services']===['Spooler'],'saved exact customer policy');
 cm_db_check(effective_policy_for_agent(1)['effective']['monitor_services']===['Spooler'],'real resolver applies saved customer input');
+$effective=effective_policy_for_agent(1)['effective'];
+cm_db_check($row['doc']['thresholds']['disk_free_gb']['enabled']===true && $effective['thresholds']['disk_free_gb']['enabled']===true,'saved values persist and override inherited Off');
+alerts_evaluate($p,1,[['disk_free_gb','C:',1]],gmdate('Y-m-d H:i:s'));
+cm_db_check((int)$p->query("SELECT COUNT(*) FROM alerts WHERE agent_id=1 AND rule_key='disk_free_gb:C:' AND status='open' AND severity='critical' AND threshold=5")->fetchColumn()===1,'saved inherited Off rule opens an alert through the real evaluator');
 cm_db_check($p->query('SELECT policy_etag FROM agents WHERE id=1')->fetchColumn()!==null,'saved policy refreshes endpoint etag');
 cm_db_check($p->query('SELECT policy_etag FROM agents WHERE id=2')->fetchColumn()==='unchanged','foreign endpoint untouched');
 cm_db_check(cm_db_denied(fn()=>mp_customer_monitoring_save($p,1,10,1,$empty,$input)),'stale editor cannot overwrite');
@@ -50,9 +59,10 @@ $row=mp_customer_monitoring_find($p,1,10);
 cm_db_check(cm_db_denied(fn()=>mp_customer_monitoring_save($p,1,10,1,mp_customer_monitoring_revision($row),$input)),'save cannot reactivate disabled policy');
 $p->exec("UPDATE policy_assignments SET is_enabled=1 WHERE policy_id=$id; INSERT INTO policy_assignments (tenant_id,policy_id,scope_type,scope_id,priority,is_enabled) VALUES (1,$id,'global',NULL,100,1)");
 cm_db_check(cm_db_denied(fn()=>mp_customer_monitoring_find($p,1,10)),'shared policy cannot be edited as customer-only');
-$p->exec("DELETE FROM policy_assignments WHERE scope_type='global'");
+$p->exec("DELETE FROM policy_assignments WHERE policy_id=$id AND scope_type='global'");
 $row=mp_customer_monitoring_find($p,1,10); mp_customer_monitoring_save($p,1,10,1,mp_customer_monitoring_revision($row),[]);
 cm_db_check(!isset(effective_policy_for_agent(1)['effective']['monitor_services']),'inherit removes override through actual resolver');
+cm_db_check(alert_lookup_rule(effective_policy_for_agent(1)['effective']['thresholds'],'disk_free_gb','C:')===null,'clearing both values restores inherited Off');
 cm_db_check(mp_customer_monitoring_devices($p,1,20)===[],'foreign monitoring evidence hidden');
 cm_db_check(count(mp_customer_monitoring_devices($p,1,10))===1,'owned device evidence visible');
 cm_db_check((int)$p->query("SELECT COUNT(*) FROM audit_log WHERE action='customer_monitoring_save'")->fetchColumn()===2,'only committed saves audit');
