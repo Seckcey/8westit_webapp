@@ -30,4 +30,11 @@
   .customer-monitoring .cm-setup a { min-height: 44px; }
   .customer-monitoring form th, .customer-monitoring form td { padding: 8px 4px; }
   .customer-monitoring input[type=number] { font-size: 14px; padding-inline: 6px; }
+  .customer-monitoring form table, .customer-monitoring form tbody, .customer-monitoring form tr { display: block; }
+  .customer-monitoring form thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .customer-monitoring form th:first-child { display: block; width: 100%; padding-top: 16px; border: 0; }
+  .customer-monitoring form td { display: block; border: 0; }
+  .customer-monitoring form td::before { display: block; margin-bottom: 4px; color: var(--ink-3); font-size: 12.5px; }
+  .customer-monitoring form td:nth-child(2)::before { content: "Warning"; }
+  .customer-monitoring form td:nth-child(3)::before { content: "Critical"; }
 }
