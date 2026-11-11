@@ -379,14 +379,18 @@ test('Computer page: an action bar by state, a facts strip, and five tabs over t
   assert.ok(head.includes(`title="Connect to this computer's screen.">Connect</a>`) && !head.includes('Connect to computer'));
   assert.ok(head.includes("<?= $remoteCallout ? 'Set up remote access' : 'Remote access' ?>") && !page.includes('Review remote access'));
   assert.match(head, /<a class="ep-button" href="remote\.php\?id=<\?= \$id \?>"><\?= \$remoteCallout/, 'not ready: a quiet button, never the filled one');
-  assert.ok(head.includes("$canRun      = $isWindows && $online && ($toolsOn || $isAdmin);"), 'Run a tool only where something can run');
-  assert.ok(head.includes('<?php if ($isWindows && $online && $isAdmin): ?>') && head.includes('data-cp-go="console" data-cp-restart>Restart</a>'), 'Restart: administrators, a link to the command form');
+  assert.ok(head.includes("$canRun      = $tabbed && $isWindows && $online && ($toolsOn || $isAdmin);"), 'Run a tool only where something can run, and only on the tabbed page, whose script opens the section');
+  assert.ok(head.includes('$tabbed      = workspace_enabled();') && head.includes('<?php if ($tabbed): ?>\n    <details class="ep-actions-menu cp-menu" data-cp-menu>\n      <summary class="ep-button">More actions'), 'the classic layout has no menu that needs that script');
+  assert.ok(head.includes('$hasSavedScripts = $canRun && $isAdmin && (bool)scripts_list();') && head.includes('<?php if ($hasSavedScripts): ?><a href="agent.php?id=<?= $id ?>&amp;tab=scripts" data-cp-go="scripts">Run a saved script</a><?php endif; ?>'), '"Run a saved script" only when there is one');
+  assert.ok(head.includes("$recordTab   = $isWindows ? 'details' : 'overview';"), 'rename and remove point at a tab the computer has');
+  assert.ok(head.includes('$remoteCallout = $isWindows && !$canConnect && !$neverSeen;'), 'the reasons are said online and offline');
+  assert.ok(head.includes('<?php if ($tabbed && $isWindows && $online && $isAdmin): ?>') && head.includes('data-cp-go="console" data-cp-restart>Restart</a>'), 'Restart: administrators, a link to the command form');
   assert.ok(workspace.includes("if (type) { type.value = 'restart'; type.dispatchEvent(new Event('change', { bubbles: true })); type.focus(); }"), 'Restart chooses the option; the form is what sends it');
   assert.equal((head.match(/<form /g) || []).length, 1, 'the only form in the head is the wake form');
   assert.ok(head.includes('<input type="hidden" name="action" value="wol_send">') && head.includes('$canWakeNow  = $canWake && !$online && $wolMac !== \'\' && $wolSender;'), 'Wake stays one click, on its existing conditions');
   assert.ok(!/terminal\.php/.test(head), 'no link to the terminal');
-  assert.ok(head.includes("<?= $isAdmin ? 'Rename or move' : 'Rename' ?>") && head.includes('<?php if ($isAdmin): ?><a href="agent.php?id=<?= $id ?>&amp;tab=details#remove-computer"'));
-  assert.ok(page.includes('class="inline-form" id="rename"') && workspace.includes('<details class="ep-disclosure" id="remove-computer">'));
+  assert.ok(head.includes("<?= $isAdmin ? 'Rename or move' : 'Rename' ?>") && head.includes('<?php if ($isAdmin): ?><a href="agent.php?id=<?= $id ?>&amp;tab=<?= $recordTab ?>#remove-computer" data-cp-go="<?= $recordTab ?>"'));
+  assert.ok(page.includes('class="inline-form" id="rename"') && page.includes('<details class="card danger mp-adv mp-adv-danger" id="remove-computer">') && !workspace.includes('id="remove-computer"'), 'the two places are on the forms themselves, so they exist in either layout');
   // the menu's tools come from the list the Run tab shows, and open a row there; they do not run
   assert.ok(workspace.includes("if (menuTools) menuTools.appendChild(menuTool(d.actions[i], toolRow));"));
   const menuTool = workspace.slice(workspace.indexOf('function menuTool('), workspace.indexOf('function actionRow('));
@@ -406,7 +410,7 @@ test('Computer page: an action bar by state, a facts strip, and five tabs over t
   // remote access not ready: one callout under the head; the administrator's repair stays in Details
   assert.ok(head.includes(`<p class="cp-callout-title">Remote access isn't ready on this computer</p>`) && head.includes('>See how to fix it</a>'));
   assert.ok(head.includes('<li><?= e(mp_remote_reason_text($reasonCode)) ?></li>'), 'the reasons are the fixed texts, escaped');
-  assert.ok(head.includes('<?php if ($isAdmin && $rdRepairAgentOk): ?><a class="btn-sm btn-ghost" href="agent.php?id=<?= $id ?>&amp;tab=details#remote-repair"'), 'the repair link shows only where a repair button exists');
+  assert.ok(head.includes(`<?php if ($isAdmin && $rdRepairAgentOk): ?><a class="btn-sm btn-ghost" href="<?= $tabbed ? 'agent.php?id=' . $id . '&amp;tab=details' : '' ?>#remote-repair"`), 'the repair link shows only where a repair button exists');
   assert.ok(!page.includes('Windows Remote In is withheld') && page.includes('<div class="cp-remote-repair" id="remote-repair">'));
   assert.equal((page.match(/\$render_rd_repair\(\);/g) || []).length, 3, 'the repair form is offered in the same three places');
 
