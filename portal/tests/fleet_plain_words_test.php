@@ -91,7 +91,19 @@ words_check(str_contains($missing, 'No computers report this app'), 'Software: a
 words_check(preg_match('/assets\/css\/fleet-screens\.css\?v=[^"<>]+-fleet\d+"/', $h) === 1, 'Software: the page stylesheet is linked with the shared asset version');
 $h = $run('software.php', 'tech', ['licenses' => [$license]]);
 words_check(!str_contains($h, 'license_save') && !str_contains($h, 'license_delete'), 'Software: a technician still gets no license forms');
-words_check(str_contains($h, 'No apps listed yet. They appear once a computer reports what is installed.'), 'Software: empty inventory says what will appear');
+words_check(str_contains($h, '<b>No apps listed yet</b><span>They appear once a computer reports what is installed.</span>'), 'Software: empty inventory says what will appear');
+$page = static fn (string $rel): string => str_replace("\r\n", "\n", (string)file_get_contents(__DIR__ . '/../' . $rel));
+// Every empty state on these pages is a title and a sentence with the shared line icon; none uses an emoji or a typed glyph.
+foreach (['public/software.php' => 3, 'public/policies.php' => 4, 'public/policy_preview.php' => 1, 'public/automation_approvals.php' => 2] as $file => $count) {
+    $body = $page($file);
+    words_check(preg_match_all('/<div class="mp-empty[^"]*"><span class="mp-empty-ico" aria-hidden="true"><\?= mp_nav_icon\(\'[a-z]+\'\) \?><\/span><b>/', $body) === $count
+        && substr_count($body, '<div class="mp-empty') === $count, "$file: each of its $count empty states has the shared icon and a title");
+    words_check(preg_match('/mp-empty-ico[^>]*>(?!<\?= mp_nav_icon)/', $body) === 0 && preg_match('/&#\d{4,6};<\/span>/', $body) === 0, "$file: no emoji or typed glyph stands in for an icon");
+}
+words_check(str_contains($page('public/software.php'), "<b>No licenses tracked yet</b><span><?= \$isAdmin ? 'Choose Add license to count seats automatically from installed software.' : 'An administrator can add a license to count its seats from installed software.' ?></span>"),
+    'Software: with no licenses, an administrator is told what to do and a technician is told who can');
+words_check(str_contains($page('public/policies.php'), '<b>No groups yet</b><span>Create the first one below. A group lets a set of computers inside one client share the same rules.</span>')
+    && !str_contains($page('public/policies.php'), 'policy overrides'), 'Policies: the empty groups list says what a group is for in plain words');
 
 $h = $run('reports.php', 'tech', ['clients' => [['id' => 7, 'name' => 'Harbor Dental'], ['id' => 3, 'name' => 'Bayside Realty']]]);
 words_check(preg_match('/href="client_report\.php\?id=7" aria-label="View report for Harbor Dental">View report<\/a>/', $h) === 1, 'Reports: the link text is plain words');
@@ -474,8 +486,11 @@ words_check(str_contains($cr, '<?php if ($upToDatePct !== null): ?>') && str_con
 $staffAt = strpos($cr, '<details class="cr-staff no-print">');
 words_check($staffAt !== false && strpos($cr, 'Monitoring data received') > $staffAt && strpos($cr, '<h3>Agent versions</h3>') > $staffAt && strpos($cr, 'mp_westy_opportunities_render(') > $staffAt
     && strpos($cr, '<h3>Your computers</h3>') < $staffAt && !str_contains(substr($cr, 0, $staffAt), 'Agent version'), 'Monitoring data, agent versions and suggestions are for staff: closed on screen and not printed');
-words_check(str_contains($cr, '<div class="cr-controls no-print">') && str_contains($cr, 'id="mp-print-btn"') && str_contains($cr, 'client-report.css?v=<?= e(MP_ASSET_VER) ?>-report1'), 'The period, Print and Open client are staff controls that do not print');
+words_check(str_contains($cr, '<div class="cr-controls no-print">') && str_contains($cr, 'id="mp-print-btn"') && str_contains($cr, 'client-report.css?v=<?= e(MP_ASSET_VER) ?>-report2'), 'The period, Print and Open client are staff controls that do not print');
 $crCss = $src('public/assets/css/client-report.css');
+words_check(str_contains($crCss, '@media(max-width:600px){' . "\n" . '  table.grid.cr-computers thead{position:absolute;') && str_contains($crCss, 'table.grid.cr-computers td:nth-child(2)::before{content:"Site: "}')
+    && str_contains($crCss, 'table.grid.cr-computers td:nth-child(4)::before{content:"Updates waiting: "}') && str_contains($src('public/client_report.php'), '<table class="grid mini cr-computers">'),
+    'Client report: on a phone the computers are a list with a label on each figure, not a table that scrolls sideways');
 words_check(str_contains($crCss, '.cr-page{max-width:820px;margin:0 auto}') && str_contains($crCss, '@media print{') && str_contains($crCss, '.cr-page a{color:inherit;text-decoration:none}')
     && preg_match('/#[0-9a-f]{3,6}\b(?!bbb)/i', str_replace('#bbb', '', $crCss)) === 0, 'The report has a reading width, prints computer names as plain text, and uses the shared colours');
 $list = static fn (array $items): string => MP_POLICY_LIST_TAG . json_encode($items);

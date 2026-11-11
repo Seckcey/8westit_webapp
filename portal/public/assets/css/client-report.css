@@ -32,3 +32,14 @@
   .cr-tiles{grid-template-columns:repeat(4,minmax(0,1fr))}
   .cr-tiles .mp-stat,.cr-short{break-inside:avoid}
 }
+/* On a phone the client's computers are a list, one computer a block, so nothing scrolls sideways. */
+@media(max-width:600px){
+  table.grid.cr-computers thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)}
+  table.grid.cr-computers,table.grid.cr-computers tbody,table.grid.cr-computers tr,table.grid.cr-computers td{display:block;width:auto;min-width:0}
+  table.grid.cr-computers tr{padding:10px 12px;border-bottom:1px solid var(--line)}
+  table.grid.cr-computers tr:last-child{border-bottom:0}
+  table.grid.cr-computers td{padding:2px 0;border:0;white-space:normal}
+  table.grid.cr-computers td:first-child{font-weight:600}
+  table.grid.cr-computers td:nth-child(2)::before{content:"Site: "}
+  table.grid.cr-computers td:nth-child(4)::before{content:"Updates waiting: "}
+}

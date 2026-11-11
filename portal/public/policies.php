@@ -336,7 +336,7 @@ layout_header('Policies', $user);
 <section class="card">
   <h3>Computer groups</h3>
   <?php if (!$groups): ?>
-    <div class="mp-empty"><span class="mp-empty-ico" aria-hidden="true">&#9723;</span>No groups yet — create the first one below. Groups let a set of computers inside one client share policy overrides.</div>
+    <div class="mp-empty"><span class="mp-empty-ico" aria-hidden="true"><?= mp_nav_icon('policies') ?></span><b>No groups yet</b><span>Create the first one below. A group lets a set of computers inside one client share the same rules.</span></div>
   <?php else: ?>
   <table class="grid mini fleet-stack fs-groups"><thead><tr><th>Group</th><th>Client</th><th>Site</th><th>Computers</th><th>Actions</th></tr></thead><tbody>
     <?php foreach ($groups as $g): ?>
@@ -393,7 +393,7 @@ layout_header('Policies', $user);
 <section class="card">
   <h3>Group membership</h3>
   <?php if (!$agents): ?>
-    <div class="mp-empty"><span class="mp-empty-ico" aria-hidden="true">&#128421;</span>No computers enrolled yet.</div>
+    <div class="mp-empty"><span class="mp-empty-ico" aria-hidden="true"><?= mp_nav_icon('computers') ?></span><b>No computers yet</b><span>A computer appears here once it is added to Milepost.</span></div>
   <?php else: ?>
   <table class="grid mini fleet-stack fs-members"><thead><tr><th>Computer</th><th>Client</th><th>Group</th><th>Change</th></tr></thead><tbody>
     <?php foreach ($agents as $a): ?>
@@ -432,7 +432,7 @@ layout_header('Policies', $user);
 <section class="card">
   <h3>Rule sets</h3>
   <?php if (!$policies): ?>
-    <div class="mp-empty"><span class="mp-empty-ico" aria-hidden="true">&#128196;</span>No rule sets yet. Create one below, then assign it on the Assignments tab.</div>
+    <div class="mp-empty"><span class="mp-empty-ico" aria-hidden="true"><?= mp_nav_icon('policies') ?></span><b>No rule sets yet</b><span>Create one below, then assign it on the Assignments tab.</span></div>
   <?php else: ?>
   <table class="grid mini fleet-stack fs-rulesets"><thead><tr><th>Name</th><th>Description</th><th>Settings</th><th>Updated</th><th>Actions</th></tr></thead><tbody>
     <?php foreach ($policies as $p): ?>
@@ -484,7 +484,7 @@ layout_header('Policies', $user);
 <section class="card">
   <h3>Assignments</h3>
   <?php if (!$assigns): ?>
-    <div class="mp-empty"><span class="mp-empty-ico" aria-hidden="true">&#128279;</span>Nothing assigned yet. A rule set only applies once it is assigned below.</div>
+    <div class="mp-empty"><span class="mp-empty-ico" aria-hidden="true"><?= mp_nav_icon('policies') ?></span><b>Nothing assigned yet</b><span>A rule set only applies once it is assigned below.</span></div>
   <?php else: ?>
   <table class="grid mini fleet-stack fs-assign"><thead><tr><th>Rule set</th><th>Applies to</th><th>Priority</th><th>Status</th><th>Actions</th></tr></thead><tbody>
     <?php foreach ($assigns as $a): ?>

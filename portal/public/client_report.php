@@ -195,7 +195,7 @@ $updatesKnown = !empty($pt['enabled']) && (int)$pt['reporting'] > 0;
 $upToDatePct = $updatesKnown ? (int)round(100 * (int)$pt['compliant'] / (int)$pt['reporting']) : null;
 $isStaff = in_array($user['role']??'', ['admin','tech'],true);
 ?>
-<link rel="stylesheet" href="assets/css/client-report.css?v=<?= e(MP_ASSET_VER) ?>-report1">
+<link rel="stylesheet" href="assets/css/client-report.css?v=<?= e(MP_ASSET_VER) ?>-report2">
 <style media="print">
   .topbar, .foot, .no-print { display: none !important; }
   body { background: #fff; }

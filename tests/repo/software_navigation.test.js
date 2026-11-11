@@ -26,6 +26,7 @@ function csrf_token():string{return $_SESSION['csrf']='fixture-only';}
 function csrf_check():void{if(($_POST['csrf']??null)!==($_SESSION['csrf']??'')){http_response_code(403);exit;}}
 function e($v):string{return htmlspecialchars((string)$v,ENT_QUOTES,'UTF-8');}
 function layout_header(...$args):void{}
+function mp_nav_icon(string $name):string{return '<svg class="nav-ico"></svg>';}
 function layout_footer():void{}
 function audit(...$args):void{}
 function tenant_require():int{return 1;}
@@ -76,7 +77,7 @@ function licenses_list():array{return db()->query('SELECT *,0 AS seats_used FROM
     await post({action:'license_save',product:'Forbidden Test'}, 'Only admins can manage licenses.', {'X-Fixture-Role':'tech'});
     html = await post({action:'license_delete',id:'1'}, 'License deleted.');
     assert.ok(!html.includes('<b>Example Editor Updated</b>'));
-    assert.ok(html.includes('No licenses tracked yet.'));
+    assert.ok(html.includes('<b>No licenses tracked yet</b>'));
     assert.doesNotMatch(log, /PHP (?:Warning|Fatal error|Parse error)/);
   } finally {
     if (server && server.exitCode === null && server.pid) {const exited=once(server,'exit'); server.kill(); await exited;}
