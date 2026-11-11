@@ -210,6 +210,8 @@ const SCREEN_STATES = {
   'customer_monitoring.php': [{ state: 'default', query: 'id=10' }],
   'unifi_network.php': [{ state: 'default', query: 'id=30' }, { state: 'connected', query: 'id=30', connected: true }],
   'network_integrations.php': [{ state: 'default', query: 'id=30' }],
+  // Team with someone removed: the list under "Removed people", opened.
+  'users.php': [{ state: 'default' }, { state: 'removed-people-open', click: 'details[data-users-removed] > summary', roles: ['admin'] }],
   'clients.php': [{ state: 'default' }, { state: 'add-client', query: 'add=1' }],
   'deploy.php': [{ state: 'default' }],
   'westy_diag.php': [{ state: 'report', query: 'session=1' }, { state: 'report-connected', query: 'session=1', connected: true }],
