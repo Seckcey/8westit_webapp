@@ -322,7 +322,7 @@ $displayTree = $networkClient === null ? [] : network_scan_tree_for_client($tree
 $csrf = csrf_token();
 layout_header('Network', $user);
 ?>
-<link rel="stylesheet" href="assets/css/fleet-screens.css?v=<?= e(MP_ASSET_VER) ?>-fleet4">
+<link rel="stylesheet" href="assets/css/fleet-screens.css?v=<?= e(MP_ASSET_VER) ?>-fleet5">
 <?php if ($networkClient === null): ?><link rel="stylesheet" href="assets/css/network-navigation.css?v=<?= e(MP_ASSET_VER) ?>-network1"><?php endif; ?>
 <?php if ($networkClient !== null): render_network_navigation($networkClient, 'scan', $isAdmin); else: ?>
 <div class="page-head"><h2>Network</h2></div><p class="page-sub">Choose a client to see its network sources.</p>

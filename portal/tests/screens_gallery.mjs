@@ -258,7 +258,7 @@ const SCREEN_STATES = {
     { state: 'brand-new-msp', sso: 'msp-new', roles: ['admin'] },
     // Finished the intro, then opened Home: Home opens (it never redirects) and offers "Continue the tour".
     { state: 'tour-finished-then-home', sso: 'msp-tour', roles: ['admin'] }],
-  'policy_preview.php': [{ state: 'default', query: 'agent_id={agent.server}' }],
+  'policy_preview.php': [{ state: 'default', query: 'agent_id={agent.server}' }, { state: 'a-workstation', query: 'agent_id={agent.online_windows}' }, { state: 'pick-a-computer' }],
   'hardware_outcome.php': [{ state: 'default', query: 'id={agent.online_windows}' }],
   'client.php': [{ state: 'default', query: 'id=10' },
     { state: 'setup-link-and-no-computer', query: 'id=60', sso: 'msp-waiting', roles: ['admin'] }],
