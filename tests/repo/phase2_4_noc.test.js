@@ -20,6 +20,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
+const vm = require('node:vm');
 const { REPO_ROOT } = require('./_helpers');
 
 const IN_CI = process.env.GITHUB_ACTIONS === 'true';
@@ -31,6 +32,80 @@ const DATA = readN('portal/public/noc_data.php');
 const ALERT_ACTION = readN('portal/public/alerts_action.php');
 const RENDER = readN('portal/lib/render.php');
 const APPJS = readN('portal/public/assets/js/app.js');
+
+function refreshHarness() {
+  const state = { open: false, busy: false, failed: false, focused: false, chart: false,
+    reloads: 0, requests: 0, valid: true, ok: true, redirected: false, throws: false };
+  const status = { hidden: true };
+  const chart = {};
+  const nextBoard = { dataset: { csrf: 'fresh-token' }, querySelector: () => ({}) };
+  const currentBoard = { dataset: { actionGeneration: '0' }, querySelector: () => chart, replaceWith: () => state.reloads++ };
+  const replacement = { dataset: { csrf: 'fresh-token' }, querySelectorAll: () => [],
+    querySelector: () => ({ replaceWith: node => assert.equal(node, chart) }) };
+  const document = {
+    visibilityState: 'visible',
+    activeElement: { closest: () => state.focused ? {} : null },
+    querySelector: selector => selector === '.noc-page' ? currentBoard
+      : selector.includes('data-range') ? (state.chart ? {} : null)
+      : selector.includes('details') ? (state.open ? {} : null)
+      : (state.busy || state.failed ? {} : null),
+    getElementById: () => status,
+    importNode: () => replacement,
+    addEventListener: (event, fn) => { state.click = () => fn({ target: { closest: () => ({}) } }); },
+  };
+  vm.runInNewContext(readN('portal/public/assets/js/noc_refresh.js'), {
+    document, URL, AbortController,
+    DOMParser: class { parseFromString() { return { querySelector: () => state.valid ? nextBoard : null }; } },
+    fetch: async () => {
+      state.requests++;
+      if (state.throws) throw new Error('offline');
+      if (state.duringFetch) state.duringFetch();
+      return { ok: state.ok, redirected: state.redirected, url: 'https://board.example/noc.php',
+        headers: { get: () => 'text/html' }, text: async () => '<div class="noc-page"></div>' };
+    },
+    window: { location: { href: 'https://board.example/noc.php', origin: 'https://board.example', pathname: '/noc.php', reload: () => assert.fail('must not navigate after validating the response') },
+      mpNocBindActions: (node, token) => { assert.equal(node, replacement); assert.equal(token, 'fresh-token'); },
+      setInterval: (fn, ms) => { state.tick = fn; state.delay = ms; },
+      setTimeout: () => 1, clearTimeout: () => {} },
+  });
+  state.flush = () => new Promise(resolve => setImmediate(resolve));
+  return { state, document, status, currentBoard };
+}
+
+test('board refresh guards include failed controls and recheck work begun during the fetch', async () => {
+  const { state, document } = refreshHarness();
+  assert.equal(state.delay, 60000);
+  for (const key of ['open', 'busy', 'failed', 'focused', 'chart']) {
+    state[key] = true; state.tick(); await state.flush(); assert.equal(state.requests, 0, key); state[key] = false;
+  }
+  document.visibilityState = 'hidden'; state.tick(); await state.flush(); assert.equal(state.requests, 0);
+  document.visibilityState = 'visible'; state.duringFetch = () => { state.focused = true; };
+  state.tick(); await state.flush(); assert.equal(state.reloads, 0, 'do not interrupt new work');
+  state.duringFetch = null; state.focused = false; state.tick(); await state.flush(); assert.equal(state.reloads, 1); assert.equal(state.requests, 2, 'one request per attempt, not a second navigation');
+});
+
+test('both refresh modes discard snapshots after an action starts and finishes in flight', async () => {
+  for (const manual of [true, false]) {
+    const { state, currentBoard } = refreshHarness();
+    state.duringFetch = () => { currentBoard.dataset.actionGeneration = '1'; };
+    if (manual) state.click(); else state.tick();
+    await state.flush(); assert.equal(state.reloads, 0, 'completed success/failure still invalidates the snapshot');
+    state.duringFetch = null; state.click(); await state.flush(); assert.equal(state.reloads, 1);
+  }
+});
+
+test('refresh failure backs off visibly until an explicit successful Refresh', async () => {
+  for (const failure of ['throws', 'invalid', 'http', 'redirect']) {
+    const { state, status } = refreshHarness();
+    state.throws = failure === 'throws'; state.valid = failure !== 'invalid'; state.ok = failure !== 'http'; state.redirected = failure === 'redirect';
+    state.tick(); await state.flush();
+    assert.equal(state.reloads, 0, failure); assert.equal(status.hidden, false, failure);
+    state.tick(); await state.flush(); assert.equal(state.requests, 1, 'no automatic retry loop');
+    state.throws = false; state.valid = state.ok = true; state.redirected = false;
+    state.focused = true; state.click(); await state.flush();
+    assert.equal(state.reloads, 1, 'explicit Refresh recovers'); assert.equal(status.hidden, true);
+  }
+});
 
 test('the hermetic NOC snapshot suite passes', (t) => {
   let stdout;
@@ -50,8 +125,11 @@ test('the hermetic NOC snapshot suite passes', (t) => {
 test('lib/noc.php is pure and the page consumes it', () => {
   assert.ok(LIB.includes('function noc_snapshot(array $agents, array $alerts, array $patchFleet, bool $patchOn): array'),
     'the snapshot signature is the tested contract');
-  assert.ok(!/\bdb\(\)|\bcfg\(\)|require(_once)? /.test(LIB.replace(/\/\*[\s\S]*?\*\//g, '')),
-    'lib/noc.php must stay pure (no db()/cfg()/requires) so the hermetic suite proves it');
+  // The shared wording helper is also pure. Permit that exact dependency, never bootstrap/config/DB.
+  const pureSource = (LIB.replace("require_once __DIR__ . '/operator_language.php';", '')
+    + readN('portal/lib/operator_language.php')).replace(/\/\*[\s\S]*?\*\//g, '');
+  assert.ok(!/\bdb\(\)|\bcfg\(\)|require(_once)? /.test(pureSource),
+    'NOC and its presentation dependency must stay pure (no database or bootstrap)');
   assert.match(PAGE, /noc_snapshot\(\$agents, \$alerts, \$patchFleet, \$patchOn\)/, 'the page must fold through the pure snapshot');
 });
 
@@ -126,4 +204,34 @@ test('navigation links the NOC and the honest-ambiguity language survives', () =
   assert.match(RENDER, /mp_nav_link\('noc\.php'/, 'render.php nav must link the NOC');
   assert.match(PAGE, /cannot tell/i, 'the empty/ambiguity honesty must be stated on the page');
   assert.match(LIB, /AMBIGUOUS/i, 'the lib must document the empty-vs-unavailable ambiguity');
+});
+
+
+test('Health board wires tiles and refresh, keeps client-first order and discloses agent details', () => {
+  assert.match(PAGE, /layout_header\('Health board'/);
+  assert.match(PAGE, /render_noc_number_tiles\(\$k\)/);
+  assert.match(PAGE, /id="noc-refresh"/);
+  assert.match(PAGE, /assets\/js\/noc_refresh\.js/);
+  assert.match(PAGE, /e\(\$al\['title'\]\)/);
+  assert.match(PAGE, /e\(\$al\['summary'\]\)/);
+  assert.match(PAGE, /e\(\$al\['age_label'\]\)/);
+  assert.match(PAGE, /Reported detail<\/summary>[\s\S]*?e\(\$al\['message'\]\)/);
+  const markers = ['render_noc_number_tiles($k)', '<h3>Clients</h3>', '<h3>Open alerts', '<h3>Fleet performance', '<h3>Busiest right now', '<summary>Agent details</summary>', '<h3>Agent versions', '<h3>Agent capabilities'];
+  const positions = markers.map(marker => PAGE.indexOf(marker));
+  assert.ok(positions.every((pos, i) => pos >= 0 && (i === 0 || pos > positions[i - 1])), 'board sections must follow the operational order');
+  assert.match(PAGE, /<details class="card noc-agent-details">/);
+  assert.match(PAGE, />I'm on it<\/button>/);
+  assert.match(PAGE, /Mark resolved. and rule changes stay there/);
+  assert.match(PAGE, /btn.textContent = 'Try again'/);
+});
+
+
+test('failed action state and page-local cache versions survive the board integration', () => {
+  assert.match(PAGE, /btn.dataset.failed = 'true'/);
+  assert.match(PAGE, /button.dataset.failed = 'true'/);
+  assert.match(PAGE, /select.dataset.failed = 'true'/);
+  assert.match(PAGE, /id="noc-refresh-status"[^>]*hidden>Auto-refresh paused/);
+  assert.match(PAGE, /noc\.css\?v=[^\n]+-noc3/);
+  assert.match(PAGE, /noc_refresh\.js\?v=[^\n]+-noc3/);
+  assert.match(PAGE, /foreach \(\$snap\['clients'\] as \$c\)/);
 });

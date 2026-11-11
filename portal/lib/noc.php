@@ -17,6 +17,7 @@
  * source unavailable", never as proof of health. `empty` flags the no-agents case for that banner.
  */
 declare(strict_types=1);
+require_once __DIR__ . '/operator_language.php';
 
 /**
  * @param array $agents     non-archived fleet rows; each carries client_id, client_name and the
@@ -186,6 +187,8 @@ function noc_top_alerts(array $alerts, int $nowTs, int $limit = 10): array
         if ($device === '') $device = trim((string)($al['display_name'] ?? ''));
         if ($device === '') $device = trim((string)($al['hostname'] ?? ''));
         if ($device === '') $device = 'agent#' . (int)($al['agent_id'] ?? 0);
+        $language = mp_operator_alert_language($al);
+        $age = mp_operator_age($opened, $nowTs);
         $rows[] = [
             'id'        => $id,
             'agent_id'  => (int)($al['agent_id'] ?? 0),
@@ -201,6 +204,9 @@ function noc_top_alerts(array $alerts, int $nowTs, int $limit = 10): array
             'severity'  => $sev,
             'status'    => $status,
             'message'   => (string)($al['message'] ?? ''),
+            'title'     => $language['title'],
+            'summary'   => $language['summary'],
+            'age_label' => $age['label'],
             'opened_at' => $opened,
             // An unparseable timestamp yields null, shown as unknown — never a fabricated age.
             'age_min'   => ($openedTs !== false && $nowTs >= $openedTs) ? (int)floor(($nowTs - $openedTs) / 60) : null,

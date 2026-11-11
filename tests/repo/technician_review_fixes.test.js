@@ -68,7 +68,7 @@ test('Needs attention: every filter tab is in view on a phone', () => {
 });
 
 test('Health board: plain words, and each card has the width its content needs', () => {
-  assert.ok(noc.includes('assets/css/noc.css?v=<?= e(MP_ASSET_VER) ?>-noc2">'), 'the page links its own stylesheet, with its own version suffix');
+  assert.ok(noc.includes('assets/css/noc.css?v=<?= e(MP_ASSET_VER) ?>-noc3">'), 'the page links its own stylesheet, with its own version suffix');
   // Open alerts on a phone: cards, so Condition (what is wrong) is read in full
   assert.ok(noc.includes('<table class="grid mini noc-alerts">'));
   for (const cell of ['na-severity', 'na-device', 'na-condition', 'na-age', 'na-owner', 'na-actions']) {
