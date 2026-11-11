@@ -93,23 +93,23 @@ $baseUrl = cfg('base_url', '');
 layout_header('Enrollment keys', $user);
 ?>
 <div class="page-head"><h2>Enrollment keys</h2></div>
-<p class="page-sub">Create and manage the keys that let a new computer join Milepost.</p>
-<div class="mp-panel is-warn">This is the advanced enrollment page. For the normal guided flow, use
-  <a href="deploy.php">Add Computers</a>.</div>
+<p class="page-sub">The keys that let a new computer join Milepost, for the rare time you need one by hand.</p>
+<div class="mp-callout"><div><strong>You probably want Add a computer.</strong>
+  <p>It makes the key, gives you the installer and shows the computer when it checks in. This page is the older way, kept for manual installs.</p>
+  <a href="deploy.php">Add a computer</a></div></div>
 <?php if ($flash): ?><div class="alert<?= $flash[0] === 'ok' ? ' alert-ok' : '' ?>"><?= e($flash[1]) ?></div><?php endif; ?>
 
 <section class="card">
-  <h3>How enrollment works</h3>
+  <h3>How a key is used</h3>
   <ol class="steps">
-    <li>Create an enrollment key tied to a client (the key decides which customer a new computer belongs to).</li>
-    <li>Install the agent on the computer using that key — the guided flow on
-        <a href="deploy.php">Add Computers</a> handles this for you.</li>
-    <li>The computer appears on the Dashboard within about a minute.</li>
+    <li>Create a key for a client. The key decides which client a new computer belongs to.</li>
+    <li>Install Milepost on the computer with that key. <a href="deploy.php">Add a computer</a> does this step for you.</li>
+    <li>The computer shows up under its client within about a minute.</li>
   </ol>
   <details class="mp-adv">
-    <summary>Manual install (advanced)</summary>
-    <p>Build the agent MSI with the key baked in (see <code>agent/build-agent.ps1</code>),
-       or pass it at install time:</p>
+    <summary>Installing by hand</summary>
+    <p>Build the installer with the key in it (see <code>agent/build-agent.ps1</code>),
+       or give the key when you install:</p>
     <p><code>msiexec /i EightWestAgent.msi ENROLLKEY=&lt;key&gt; PORTAL=<?= e($baseUrl) ?></code></p>
   </details>
 </section>
@@ -122,13 +122,13 @@ layout_header('Enrollment keys', $user);
     <label>Label<input name="label" placeholder="Acme front desk"></label>
     <label>Client
       <select name="client_id" required>
-        <option value="">— pick a client —</option>
+        <option value="">Choose a client</option>
         <?php foreach ($clients as $c): ?>
           <option value="<?= (int)$c['id'] ?>"><?= e($c['name']) ?></option>
         <?php endforeach; ?>
       </select>
     </label>
-    <button class="btn-primary">Generate</button>
+    <button class="btn-primary">Create key</button>
   </form>
 </section>
 
@@ -139,12 +139,12 @@ layout_header('Enrollment keys', $user);
     <?php foreach ($keys as $k): ?>
       <tr>
         <td><?= e($k['label'] ?: '—') ?></td>
-        <td><?php if ($k['client_name'] !== null): ?><?= e($k['client_name']) ?><?php else: ?><span class="tag">no client — enrollment refused</span><?php endif; ?></td>
+        <td><?php if ($k['client_name'] !== null): ?><?= e($k['client_name']) ?><?php else: ?><span class="tag">No client: this key cannot add a computer</span><?php endif; ?></td>
         <td><span class="mp-secret" data-hidden="1"><code class="key" id="k<?= (int)$k['id'] ?>" data-secret="<?= e($k['key_value']) ?>">&bull;&bull;&bull;&bull;&bull;&bull;&bull;&bull;</code>
               <button type="button" class="btn-sm btn-ghost" data-reveal="k<?= (int)$k['id'] ?>">Reveal</button></span>
             <span id="kv<?= (int)$k['id'] ?>" hidden><?= e($k['key_value']) ?></span>
             <button type="button" class="btn-sm btn-ghost" data-copy="kv<?= (int)$k['id'] ?>">Copy</button></td>
-        <td><?= $k['is_active'] ? '<span class="tag tag-done">active</span>' : '<span class="tag">disabled</span>' ?></td>
+        <td><?= $k['is_active'] ? '<span class="tag tag-done">On</span>' : '<span class="tag">Off</span>' ?></td>
         <td class="muted"><?= e(time_ago($k['created_at'])) ?></td>
         <td>
           <form method="post">
@@ -152,12 +152,12 @@ layout_header('Enrollment keys', $user);
             <input type="hidden" name="action" value="toggle">
             <input type="hidden" name="id" value="<?= (int)$k['id'] ?>">
             <input type="hidden" name="is_active" value="<?= $k['is_active'] ? 0 : 1 ?>">
-            <button class="btn-sm btn-ghost"><?= $k['is_active'] ? 'Disable' : 'Enable' ?></button>
+            <button class="btn-sm btn-ghost"><?= $k['is_active'] ? 'Turn off' : 'Turn on' ?></button>
           </form>
         </td>
       </tr>
     <?php endforeach; ?>
-    <?php if (!$keys): ?><tr><td colspan="6" class="muted">No keys yet.</td></tr><?php endif; ?>
+    <?php if (!$keys): ?><tr><td colspan="6" class="muted">No keys yet. Add a computer makes one for you.</td></tr><?php endif; ?>
     </tbody>
   </table>
 </section>

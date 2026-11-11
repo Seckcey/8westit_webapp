@@ -279,6 +279,8 @@ const SCREEN_STATES = {
   'unifi_network.php': [{ state: 'default', query: 'id=30' }, { state: 'connected', query: 'id=30', connected: true }],
   'network_integrations.php': [{ state: 'default', query: 'id=30' }],
   // Team with someone removed: the list under "Removed people", opened.
+  // Platform operations with one MSP's Manage menu open (the second row: the house workspace has none).
+  'tenants.php': [{ state: 'default' }, { state: 'manage-open', click: 'table.tenants-grid > tbody > tr:nth-child(2) details.platform-manage > summary', roles: ['admin'] }],
   'users.php': [{ state: 'default' }, { state: 'removed-people-open', click: 'details[data-users-removed] > summary', roles: ['admin'] },
     // one person's Manage menu, open (the second person: your own row has no menu)
     { state: 'manage-open', click: 'table.users-grid > tbody > tr:nth-child(2) [data-users-manage] > summary', roles: ['admin'] }],
