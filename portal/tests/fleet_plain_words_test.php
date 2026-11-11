@@ -135,7 +135,8 @@ $pages = [
          "mp_script_library_source_nav(\$view)"],
         ['immutable script publications', 'Frozen script body', 'between tenants', 'private tenant copy', "\$tabKey ? ' active'"]],
     ['public/client_report.php',
-        [' report</h2>', 'Print or save as PDF', '>Open client</a>', '<th>Agent version</th><th>Updates waiting</th>', '$a[\'agent_version\']', '<h3>Computers</h3>', "=== 1 ? 'computer' : 'computers' ?></span>",
+        [' report</h2>', 'Print or save as PDF', '>Open client</a>', '<th>Computer</th><th>Site</th><th>Status</th><th>Updates waiting</th>', '<h3>Your computers</h3>', "'Your 1 computer is'", 'id="cr-short-title">In short</h3>',
+         '<h3>What we watched for</h3>', '<h3>Updates</h3>', 'Prepared <?= e(gmdate(\'j F Y\', $report[\'generated_ts\'])) ?>', '<details class="cr-staff no-print">',
          '<th>Most frequent alerts</th>', "e(cr_rule_name((string)\$tr['rule_key']))", 'out of the',
          'Created <span data-utc="<?= e(gmdate(\'Y-m-d H:i\', $report[\'generated_ts\'])) ?>">'],
         ['Executive report', 'Print / PDF', 'Live board', "UTC · Milepost by", '</b> devices</span>', '<h3>Devices</h3>', 'hourly buckets per device',
@@ -450,6 +451,33 @@ words_check(str_contains($pv, '<p class="pv-path" aria-label="Where this compute
 words_check(substr_count($pv, '<code><?= e($etag) ?></code>') === 1 && strpos($pv, '<code><?= e($etag) ?></code>') > strpos($pv, '<h3>Rules this computer gets</h3>'), 'The version of the rules is still on the page, once, under Technical details');
 words_check(substr_count($pv, '<a class="btn-sm btn-ghost" href="policy_preview.php?agent_id=') === 1 && !str_contains($pv, 'method=') && !str_contains($pv, 'onclick'), 'The page still has no form and no script: the links are plain links');
 $lift('public/client_report.php', 'cr_rule_name');
+$lift('public/client_report.php', 'cr_duration');
+$lift('public/client_report.php', 'cr_in_short');
+// The client report: a length of time in words, and the opening summary, which leaves out what it does not know.
+foreach ([[0.4, 'under a minute'], [1.0, '1 minute'], [1.4, '1 minute'], [42.4, '42 minutes'], [89.4, '89 minutes'], [90.0, '1.5 hours'], [120.0, '2 hours'], [1500.0, '25 hours'], [2879.0, '48 hours'], [2880.0, '2 days'], [5040.0, '3.5 days']] as [$minutes, $words]) {
+    words_check(cr_duration($minutes) === $words, "Client report: $minutes minutes reads \"$words\"");
+}
+$fleet = ['devices' => 22]; $patch = ['enabled' => true, 'reporting' => 22, 'compliant' => 18]; $alerts = ['opened' => 15, 'resolved' => 14, 'still_open' => 1, 'mttr_minutes' => 42.3];
+words_check(cr_in_short($fleet, $patch, $alerts) === 'All 22 computers are monitored. 18 are fully up to date. 14 of 15 issues were resolved, in 42 minutes on average. 1 issue is still open.', 'Client report: the summary with every figure known');
+words_check(cr_in_short($fleet, ['reporting' => 20] + $patch, $alerts) === 'All 22 computers are monitored. 18 of the 20 that reported are fully up to date. 14 of 15 issues were resolved, in 42 minutes on average. 1 issue is still open.', 'It says so when not every computer reported its updates');
+words_check(cr_in_short(['devices' => 1], ['enabled' => true, 'reporting' => 1, 'compliant' => 1], ['opened' => 1, 'resolved' => 1, 'still_open' => 0, 'mttr_minutes' => 0.2]) === 'Your 1 computer is monitored. 1 is fully up to date. 1 of 1 issue was resolved, in under a minute on average.', 'One of each reads as one');
+words_check(cr_in_short($fleet, ['enabled' => false, 'reporting' => 22, 'compliant' => 22], $alerts) === 'All 22 computers are monitored. 14 of 15 issues were resolved, in 42 minutes on average. 1 issue is still open.'
+    && cr_in_short($fleet, ['enabled' => true, 'reporting' => 0, 'compliant' => 0], $alerts) === 'All 22 computers are monitored. 14 of 15 issues were resolved, in 42 minutes on average. 1 issue is still open.', 'Update reporting off, or nobody reported: updates are not mentioned, never "0 are up to date"');
+words_check(cr_in_short($fleet, $patch, ['opened' => 0, 'resolved' => 0, 'still_open' => 0, 'mttr_minutes' => null]) === 'All 22 computers are monitored. 18 are fully up to date.', 'No issue opened, or the list could not be read: issues are not mentioned, never "no issues"');
+words_check(cr_in_short($fleet, $patch, ['opened' => 3, 'resolved' => 0, 'still_open' => 3, 'mttr_minutes' => null]) === 'All 22 computers are monitored. 18 are fully up to date. 0 of 3 issues were resolved. 3 issues are still open.', 'Nothing resolved: no average is invented');
+words_check(cr_in_short(['devices' => 0], $patch, $alerts) === '' && cr_in_short([], [], []) === '', 'No computers: no summary at all');
+$cr = $src('public/client_report.php');
+words_check(!str_contains(cr_in_short($fleet, $patch, $alerts), 'We ') && !str_contains($cr, 'We resolved'), 'The report does not claim the provider resolved what may have cleared by itself');
+words_check(str_contains($cr, '$brand = mp_brand_descriptor($user);') && str_contains($cr, '<img class="cr-logo" src="<?= e((string)$brand[\'src\']) ?>" alt="<?= e((string)$brand[\'alt\']) ?>">'), 'The provider\'s logo is in the report itself, so it prints');
+words_check(str_contains($cr, '<?php if ($upToDatePct !== null): ?>') && str_contains($cr, '<span class="mp-stat-val cr-na">Not available</span><span class="cr-tile-note">no update report in this period</span>')
+    && str_contains($cr, '<?php if ($al[\'mttr_minutes\'] !== null): ?>') && str_contains($cr, '<span class="mp-stat-val cr-na">None recorded</span>'), 'A figure that is not known is "Not available" or "None recorded", never a zero');
+$staffAt = strpos($cr, '<details class="cr-staff no-print">');
+words_check($staffAt !== false && strpos($cr, 'Monitoring data received') > $staffAt && strpos($cr, '<h3>Agent versions</h3>') > $staffAt && strpos($cr, 'mp_westy_opportunities_render(') > $staffAt
+    && strpos($cr, '<h3>Your computers</h3>') < $staffAt && !str_contains(substr($cr, 0, $staffAt), 'Agent version'), 'Monitoring data, agent versions and suggestions are for staff: closed on screen and not printed');
+words_check(str_contains($cr, '<div class="cr-controls no-print">') && str_contains($cr, 'id="mp-print-btn"') && str_contains($cr, 'client-report.css?v=<?= e(MP_ASSET_VER) ?>-report1'), 'The period, Print and Open client are staff controls that do not print');
+$crCss = $src('public/assets/css/client-report.css');
+words_check(str_contains($crCss, '.cr-page{max-width:820px;margin:0 auto}') && str_contains($crCss, '@media print{') && str_contains($crCss, '.cr-page a{color:inherit;text-decoration:none}')
+    && preg_match('/#[0-9a-f]{3,6}\b(?!bbb)/i', str_replace('#bbb', '', $crCss)) === 0, 'The report has a reading width, prints computer names as plain text, and uses the shared colours');
 $list = static fn (array $items): string => MP_POLICY_LIST_TAG . json_encode($items);
 
 foreach ([
