@@ -42,7 +42,7 @@ function mp_customer_monitoring_validate(array $input): array
             || ($op === 'gt' ? $values['warning'] >= $values['critical'] : $values['warning'] <= $values['critical'])) {
             throw new DomainException($label . ': provide both thresholds, with critical more severe than warning.');
         }
-        $doc['thresholds'][$key] = ['op' => $op] + $values + ['for_min' => in_array($key, ['cpu', 'mem'], true) ? 10 : 0];
+        $doc['thresholds'][$key] = ['enabled' => true, 'op' => $op] + $values + ['for_min' => in_array($key, ['cpu', 'mem'], true) ? 10 : 0];
     }
     $av = $input['av_mode'] ?? 'inherit';
     if (!in_array($av, ['inherit', 'on', 'off'], true)) throw new DomainException('Choose antivirus monitoring.');
