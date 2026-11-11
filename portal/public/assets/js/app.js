@@ -436,81 +436,60 @@
     var jobsAgentId = jobsTable.getAttribute('data-agent');
     var jobsBody = jobsTable.querySelector('tbody');
     // Plain-language labels (display only — data attributes, classes, and payloads keep raw values).
-    // Mirrors mp_job_type_label()/mp_job_status_label() in portal/lib/render.php: change both together.
+    // Mirrors mp_job_type_label() in portal/lib/render.php: change both together.
     var JOB_LABELS = { patch_scan: 'Windows Update scan', patch_install: 'Install updates',
       winget_upgrade: 'App upgrades', winget_install: 'Install app', winget_scan: 'App inventory scan',
       rustdesk_refresh: 'Remote-access repair', agent_update: 'Milepost agent update',
       powershell: 'PowerShell command', cmd: 'Command Prompt command', restart: 'Restart computer',
       message: 'Message to user', script: 'Saved script' };
-    var STATUS_LABELS = { queued: 'Queued', running: 'Running', done: 'Done', error: 'Failed', expired: 'Expired' };
+    // The words agent.php's Recent commands table uses for a job's state and result: change both together.
+    var STATUS_LABELS = { queued: 'Waiting', running: 'Running', done: 'Finished', error: 'Failed', expired: 'Did not finish in time' };
     var jobLabel = function (t) {
       if (JOB_LABELS[t]) return JOB_LABELS[t];
       return String(t || '').replace(/_/g, ' ');
     };
     var statusLabel = function (s) { return STATUS_LABELS[s] || String(s || ''); };
-    // Exit-code cell mirrors agent.php's server render: — / green ✓ tag / ✗ N. Idempotent so the
-    // 6s reconcile never churns an already-correct cell.
-    var buildExitCell = function (td, code) {
+    // What came back, in words. Mirrors agent.php's server render.
+    var resultWords = function (j) {
+      var code = j.exit_code;
       if (code === null || code === undefined) {
-        if (td.firstElementChild || td.textContent !== '—') td.textContent = '—';
-        return;
+        if (j.status === 'queued' || j.status === 'running') return 'Not finished yet';
+        if (j.status === 'expired') return 'No result came back';
+        return j.status === 'error' ? 'Failed' : 'No error';
       }
-      if (Number(code) === 0) {
-        var have = td.firstElementChild;
-        if (have && have.className === 'tag tag-done') return;
-        td.textContent = '';
-        var s = document.createElement('span'); s.className = 'tag tag-done'; s.textContent = '✓';
-        td.appendChild(s);
-      } else {
-        var want = '✗ ' + String(Number(code));
-        if (td.firstElementChild || td.textContent !== want) td.textContent = want;
-      }
+      return Number(code) === 0 ? 'No error' : 'Failed (exit code ' + String(Number(code)) + ')';
     };
-    // Reconcile an output cell WITHOUT churning it: never touch it while its <details> is open
-    // (a rebuild would collapse it and destroy any selection), leave it alone when the text is
-    // unchanged, and never downgrade already-rendered full output to the poll's shorter/truncated
-    // preview (agent_jobs.php caps output at 2000 chars; agent.php renders the full stored output).
-    // Compare on CRLF/CR→LF-normalized text: the browser normalizes a server-rendered <pre>'s
-    // textContent to LF, so a CRLF-heavy Windows full output just over the cap would otherwise look
-    // "shorter" than the raw 2000-char preview and get replaced by it on the first poll tick. The
-    // >= 2000 floor is the clean guard for that boundary (existing text already at/above the preview
-    // cap can never be improved by a preview). Only genuinely new/longer output (re)builds a
-    // collapsed <details>. `output` may be '' (→ em dash).
-    var buildOutputCell = function (td, output) {
-      var next = (output || '').replace(/\r\n?/g, '\n');
-      var det = td.querySelector('details');
-      if (det && det.open) return;                     // never disturb an open <details>
-      var pre = td.querySelector('pre.out');
-      if (!next) {                                      // no output → em-dash placeholder (no <details>)
-        if (!pre && td.textContent === '—') return;    // already correct → leave alone
-        td.textContent = '—'; return;
-      }
-      if (pre) {
-        var have = pre.textContent.replace(/\r\n?/g, '\n');
-        if (have === next) return;                     // unchanged → keep DOM (and any selection) intact
-        if (have.length >= 2000) return;               // already at/above the 2000-char preview cap → never downgrade
-        if (have.length >= next.length) return;        // don't replace full output with a shorter preview
-      }
-      td.textContent = '';
-      var d2 = document.createElement('details');
-      var sum = document.createElement('summary'); sum.textContent = 'view';
-      var p2 = document.createElement('pre'); p2.className = 'out'; p2.textContent = next;
-      d2.appendChild(sum); d2.appendChild(p2); td.appendChild(d2);
+    // What ran: the tool's own name when the job came from a tool, else the kind of job.
+    var jobName = function (j) { return j.action_name ? String(j.action_name) : jobLabel(j.job_type); };
+    // When it was started, on the person's own clock when the page offers that (the computer page does),
+    // else as an age.
+    var jobWhen = function (createdAt) {
+      var at = createdAt ? new Date(createdAt.replace(' ', 'T') + 'Z') : null;
+      if (!at || isNaN(at.getTime())) return { text: '', iso: '' };
+      var text = typeof window.mpComputerWhen === 'function' ? window.mpComputerWhen(at)
+        : humanAge(Math.floor(Date.now() / 1000) - Math.floor(at.getTime() / 1000));
+      return { text: text, iso: at.toISOString() };
     };
+    // Set a cell's text only when it differs, so the 6s reconcile never churns a correct cell.
+    var setText = function (node, text) { if (node && node.textContent !== text) node.textContent = text; };
+    // Columns: 0 what ran, 1 status, 2 result, 3 when, 4 "View result". The result itself opens in the
+    // page's result panel (the button carries the job id; the page's own script listens for it), so the
+    // table holds no output and a poll can never replace what someone is reading.
     var makeJobRow = function (j) {
       var tr = document.createElement('tr'); tr.setAttribute('data-job', j.id);
-      var cells = [String(j.id), jobLabel(j.job_type), null, null, null, null];
-      for (var c = 0; c < 6; c++) { var td = document.createElement('td');
-        if (c === 2) { var tag = document.createElement('span'); tag.className = 'tag tag-' + j.status;
-          tag.textContent = statusLabel(j.status); td.appendChild(tag); }
-        else if (c === 3) { buildExitCell(td, j.exit_code); }
-        else if (c === 4) { td.className = 'muted';
-          td.textContent = j.created_at ? humanAge(Math.floor(Date.now() / 1000) -
-            Math.floor(Date.parse(j.created_at.replace(' ', 'T') + 'Z') / 1000)) : ''; }
-        else if (c === 5) { buildOutputCell(td, j.output); }
-        else { td.textContent = cells[c]; }
-        tr.appendChild(td);
-      }
+      var name = document.createElement('td'); name.textContent = jobName(j); tr.appendChild(name);
+      var state = document.createElement('td');
+      var tag = document.createElement('span'); tag.className = 'tag tag-' + j.status; tag.textContent = statusLabel(j.status);
+      state.appendChild(tag); tr.appendChild(state);
+      var result = document.createElement('td'); result.textContent = resultWords(j); tr.appendChild(result);
+      var when = document.createElement('td'); when.className = 'muted';
+      var started = jobWhen(j.created_at);
+      var time = document.createElement('time'); time.textContent = started.text; if (started.iso) time.dateTime = started.iso;
+      when.appendChild(time); tr.appendChild(when);
+      var open = document.createElement('td');
+      var view = document.createElement('button'); view.type = 'button'; view.className = 'btn-sm btn-ghost';
+      view.setAttribute('data-job-result', String(j.id)); view.textContent = 'View result';
+      open.appendChild(view); tr.appendChild(open);
       return tr;
     };
     var reconcileJobs = function () {
@@ -523,9 +502,10 @@
             var tr = jobsTable.querySelector('tr[data-job="' + j.id + '"]');
             if (!tr) { if (jobsBody) jobsBody.insertBefore(makeJobRow(j), jobsBody.firstChild); continue; }
             var tag = tr.querySelector('.tag');
-            if (tag) { tag.className = 'tag tag-' + j.status; tag.textContent = statusLabel(j.status); }
-            if (tr.children[3]) buildExitCell(tr.children[3], j.exit_code);
-            if (tr.children[5]) buildOutputCell(tr.children[5], j.output);
+            if (tag) { tag.className = 'tag tag-' + j.status; setText(tag, statusLabel(j.status)); }
+            // the server names a row by its kind of job; a tool's own name comes with this read
+            if (j.action_name) setText(tr.children[0], jobName(j));
+            setText(tr.children[2], resultWords(j));
           }
         }).catch(function () {});
     };

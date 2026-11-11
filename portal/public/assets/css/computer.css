@@ -22,8 +22,6 @@
 .experience-shell .remote-card .copy-row{align-items:center}
 .experience-shell .remote-card .creds .copy-row code{flex:0 1 auto}
 
-/* Recent commands: the output opens under its row instead of stretching the row */
-.jobs-table td details[open]>pre.out{max-width:100%;overflow:auto}
 
 @media(max-width:780px){
   /* Every section tab is in view, and so is the selected one: the tabs wrap instead of scrolling
@@ -31,22 +29,19 @@
   .ws-tabs{display:flex;flex-wrap:wrap;width:auto;max-width:100%;overflow:visible}
   .ws-tabs .ws-tab{flex:1 1 auto;white-space:nowrap}
 
-  /* Recent commands: one card per command, with its output across the full width. */
+  /* Recent commands: one card per command. What ran and its state on the first line, what came back and
+     when on the second, then the button that opens the result. */
   .experience-shell .jobs-table,.jobs-table tbody{display:block;overflow:visible}
   .jobs-table thead{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
-  .jobs-table tbody tr{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:6px 12px;align-items:center;padding:14px;border-bottom:1px solid var(--line)}
+  .jobs-table tbody tr{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 12px;align-items:center;padding:14px;border-bottom:1px solid var(--line)}
   .jobs-table tbody tr:last-child{border-bottom:0}
   .jobs-table tbody td{display:block;padding:0;border:0;min-width:0;width:auto}
-  .jobs-table tbody td:nth-child(1){grid-column:1;grid-row:1;color:var(--ink-3);font-size:12.5px;font-variant-numeric:tabular-nums}
-  .jobs-table tbody td:nth-child(1)::before{content:"#"}
-  .jobs-table tbody td:nth-child(2){grid-column:2;grid-row:1;font-weight:600;overflow-wrap:anywhere}
-  .jobs-table tbody td:nth-child(3){grid-column:3;grid-row:1}
-  .jobs-table tbody td:nth-child(4){grid-column:1/3;grid-row:2;color:var(--slate);font-size:13px}
-  .jobs-table tbody td:nth-child(4)::before{content:"Exit code: "}
-  .jobs-table tbody td:nth-child(5){grid-column:3;grid-row:2;text-align:right;font-size:13px;white-space:nowrap}
-  .jobs-table tbody td:nth-child(6){grid-column:1/-1;grid-row:3}
-  .jobs-table tbody td:nth-child(6) summary{display:inline-flex;align-items:center;min-height:44px;color:var(--blue);font-weight:600;cursor:pointer}
-  .jobs-table tbody td:nth-child(6) pre.out{margin:4px 0 0;max-height:320px}
+  .jobs-table tbody td:nth-child(1){grid-column:1;grid-row:1;font-weight:600;overflow-wrap:anywhere}
+  .jobs-table tbody td:nth-child(2){grid-column:2;grid-row:1;justify-self:end}
+  .jobs-table tbody td:nth-child(3){grid-column:1;grid-row:2;color:var(--slate);font-size:13px}
+  .jobs-table tbody td:nth-child(4){grid-column:2;grid-row:2;text-align:right;font-size:13px;white-space:nowrap}
+  .jobs-table tbody td:nth-child(5){grid-column:1/-1;grid-row:3}
+  .jobs-table tbody td:nth-child(5) .btn-sm{min-height:44px;width:100%;justify-content:center}
 }
 
 /* Head: the buttons sit level with the computer's name, not with the line under it. */
@@ -218,3 +213,45 @@ html[data-theme="dark"] .ep-meter meter::-webkit-meter-bar{background:var(--mp-c
   .tl-row .tl-time{flex-basis:58px;font-size:12.5px}
   .tl-row .ws-tl-link{display:inline-flex;align-items:center;min-height:44px}
 }
+
+/* ── Run tab (agent.php) ── */
+/* Tools: one row per tool. Its name and what it does, what kind of tool it is, and a Run button that is
+   always in view. */
+.ep-windows #qa-actions .tool-row{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:6px 16px;min-height:52px;padding:10px 4px;border-bottom:1px solid var(--ep-line);transition:background-color .4s ease,box-shadow .4s ease;scroll-margin-top:96px}
+.ep-windows #qa-actions .tool-row:last-child{border-bottom:0}
+.tool-row .tool-copy{display:flex;flex-direction:column;gap:2px;min-width:0}
+.tool-row .tool-name{font:600 14px/1.4 var(--font-ui);color:var(--ink);overflow-wrap:anywhere}
+.tool-row .tool-desc{color:var(--slate);font-size:13px;line-height:1.45}
+.tool-row .tag{white-space:nowrap}
+.tool-row .tool-run{min-width:68px;white-space:nowrap}
+.tool-row.is-target{background:var(--mp-accent-soft);box-shadow:0 0 0 2px var(--mp-focus);border-radius:var(--r-md)}
+.cp-run-note{margin:0 0 14px;padding:12px 14px;border-radius:12px;background:var(--mp-caution-bg);color:var(--ink);font-size:14px;line-height:1.5}
+/* Recent commands: the last column is the button that opens the result */
+.jobs-table td:last-child{width:1%;white-space:nowrap}
+/* The result panel: what ran, its state, when and how long, then what came back. It stays in view at the
+   foot of the window; beside the tools on a wide screen while the Run tab is open. */
+.qa-panel .qa-panel-buttons{display:flex;gap:8px;flex-shrink:0}
+.qa-panel .qa-state{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;margin:2px 0 10px;color:var(--slate);font-size:13px;line-height:1.5}
+.qa-panel .qa-state:has(#qa-out-tag:empty){display:none}
+.qa-panel pre.mp-code{max-height:32vh;margin:0;overflow:auto}
+.qa-panel .qa-late{margin:10px 0 0}
+.run-layout>.qa-panel:not([hidden]){position:sticky;bottom:12px;z-index:2;box-shadow:var(--shadow-pop)}
+@media(min-width:1100px){
+  .run-layout.is-docked{display:grid;grid-template-columns:minmax(0,3fr) minmax(320px,2fr);gap:18px;align-items:start}
+  .run-layout.is-docked>.ws{min-width:0}
+  .run-layout.is-docked>.qa-panel:not([hidden]){top:84px;bottom:auto;margin-top:66px;max-height:calc(100vh - 110px);overflow:auto;box-shadow:var(--shadow-sm)}
+  .run-layout.is-docked>.qa-panel pre.mp-code{max-height:none}
+}
+@media(max-width:640px){
+  .ep-windows #qa-actions .tool-row{grid-template-columns:minmax(0,1fr) auto;padding:12px 0}
+  .tool-row .tool-copy{grid-column:1/-1}
+  .tool-row .tag{justify-self:start}
+  .tool-row .tool-run{min-height:44px;min-width:88px}
+  .qa-panel .qa-panel-buttons .btn-sm{min-height:44px}
+}
+@media (prefers-reduced-motion:reduce){.ep-windows #qa-actions .tool-row{transition:none}}
+/* The dialog's fields, for a tool that takes parameters */
+.cp-confirm .cp-confirm-fields{display:grid;gap:12px;margin:14px 0 0}
+.cp-confirm .cp-confirm-fields[hidden]{display:none}
+.cp-confirm .cp-confirm-fields label{display:grid;gap:5px;font-weight:600;font-size:13.5px;color:var(--ink)}
+.cp-confirm .cp-confirm-fields :is(input,select){width:100%;min-height:40px}

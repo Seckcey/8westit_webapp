@@ -83,7 +83,7 @@ function mp_remote_page_render_attended_handoff(array $user, array $agent, array
     </div>
     <p class="page-sub">No password is used. The person signed in at the Mac must click <b>Accept</b> in the RustDesk window that appears.</p>
 
-    <link rel="stylesheet" href="assets/css/computer.css?v=<?= e(MP_ASSET_VER) ?>-c6">
+    <link rel="stylesheet" href="assets/css/computer.css?v=<?= e(MP_ASSET_VER) ?>-c7">
     <section class="card remote-card">
       <div class="creds">
         <div class="cred">
@@ -175,7 +175,7 @@ function mp_remote_page_render_handoff(
             ? 'Open a remote-desktop session to see and control this computer’s screen.'
             : 'This credential is shown only after this computer passed verification as it is set up now.') ?></p>
 
-    <link rel="stylesheet" href="assets/css/computer.css?v=<?= e(MP_ASSET_VER) ?>-c6">
+    <link rel="stylesheet" href="assets/css/computer.css?v=<?= e(MP_ASSET_VER) ?>-c7">
     <section class="card remote-card">
       <div class="creds">
         <div class="cred">

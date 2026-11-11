@@ -416,7 +416,7 @@ test('Computer page: an action bar by state, a facts strip, and five tabs over t
 
   // housekeeping: one style attribute left (the bar's width, a value), and the page's own stylesheet version
   assert.equal((page.match(/style="/g) || []).length, 1);
-  assert.ok(page.includes("assets/css/computer.css?v=' . e(MP_ASSET_VER) . '-c6\">';"));
+  assert.ok(page.includes("assets/css/computer.css?v=' . e(MP_ASSET_VER) . '-c7\">';"));
   assert.match(computerCss, /@media\(max-width:640px\)\{[\s\S]*\.cp-actions\{position:relative;display:grid;grid-template-columns:1fr 1fr;/, 'a phone gets two columns of buttons');
   assert.match(computerCss, /\.cp-tab-more\{display:none\}/, 'and the short tab label');
   assert.match(computerCss, /\.ep-windows \.ws-tabs\{flex-wrap:nowrap;width:100%\}\s*\.ep-windows \.ws-tabs \.ws-tab\{flex:1 1 auto;min-width:0;/, 'the five tabs share one row on a phone, whatever its font');
@@ -460,10 +460,15 @@ test('Computer page: one dialog asks before a form or a tool changes the compute
   const block = page.slice(at, page.indexOf('$render_pagehead = function'));
   assert.ok(!/innerHTML|insertAdjacentHTML|document\.write/.test(block));
   assert.ok(block.includes("dialog.addEventListener('cancel', function (ev) { ev.preventDefault(); finish(false); });") && block.includes('if (ev.target === dialog) finish(false);'), 'Escape and the dimmed page say no');
-  assert.ok(block.includes("(question.danger ? dialog.querySelector('.ep-drawer-actions [data-cp-confirm-cancel]') : okButton).focus();"));
+  assert.ok(block.includes("(question.danger ? dialog.querySelector('.ep-drawer-actions [data-cp-confirm-cancel]') : (firstField || okButton)).focus();"), 'what cannot be undone starts on Cancel; fields, when there are any, come before the button');
+  // a tool's parameters are asked for in the same dialog, built as text
+  assert.ok(block.includes('<div class="cp-confirm-fields" id="cp-confirm-fields" hidden></div>') && block.includes('label.appendChild(document.createTextNode(String(field.label || field.name)));'));
+  assert.ok(block.includes("okButton.addEventListener('click', function () { finish(yesAnswer()); });") && block.includes('if (!fieldInputs) return true;'), 'a yes carries the values typed, or true');
+  assert.ok(block.includes('cautious = Boolean(question.danger);') && block.includes('if (!cautious) finish(yesAnswer());'), 'Enter in a field is never a yes for what cannot be undone');
 
   // tools: asked about in the same dialog, in both layouts; the request itself is unchanged
-  assert.ok(workspace.includes("if (!a.requires_confirm) { sendAction(a, inputs, btn); return; }") && workspace.includes('window.mpComputerConfirm({ title: \'Run "\' + a.display_name + \'" on this computer now?\''));
+  assert.ok(workspace.includes("if (!asksFirst(a)) { sendAction(a, {}, btn); return; }") && workspace.includes('window.mpComputerConfirm({ title: \'Run "\' + a.display_name + \'" on this computer now?\''));
+  assert.ok(workspace.includes("function asksFirst(a) { return Boolean(a.requires_confirm) || (a.params || []).length > 0; }"));
   assert.ok(page.includes('if (a.requires_confirm && !(await window.mpComputerConfirm({ title: \'Run "\' + a.display_name + \'" on this computer now?\''));
   assert.equal((workspace.match(/confirm: a\.requires_confirm \? '1' : '0'/g) || []).length, 1);
   assert.equal((page.match(/confirm: a\.requires_confirm \? '1' : '0'/g) || []).length, 1);
@@ -564,7 +569,79 @@ test('Times on the computer page are told on the person\'s own clock, as Audit t
   // a language tag the browser does not know does not stop the page either
   assert.equal(history(page({ timeZone: 'UTC' }, 'not a language')).prefs().lang, undefined);
   // "Last seen" under the name uses the same clock
-  assert.ok(workspace.includes('var clock = tlClockPrefs(), then = tlParts(at, clock), today = tlParts(new Date(), clock);') && workspace.includes('node.title = tlFull(at, clock);'));
+  assert.ok(workspace.includes('var clock = tlClockPrefs(), then = tlParts(at, clock), today = tlParts(new Date(), clock);') && workspace.includes('node.title = tlFull(at, tlClockPrefs());'));
+  // the same words for the rows app.js adds to Recent commands
+  assert.ok(workspace.includes('window.mpComputerWhen = whenWords;') && read('portal/public/assets/js/app.js').includes("typeof window.mpComputerWhen === 'function' ? window.mpComputerWhen(at)"));
+});
+
+test('Run tab: a Run button in view, a result panel with a state, and Recent commands in plain columns', () => {
+  const page = read('portal/public/agent.php');
+  const app = read('portal/public/assets/js/app.js');
+
+  // must not change: the run request, the jobs endpoint, the ids other code reads
+  assert.ok(workspace.includes("body: new URLSearchParams({ csrf: CSRF, action: 'run', action_id: a.id, agent_id: AGENT,") && workspace.includes("confirm: a.requires_confirm ? '1' : '0', params: JSON.stringify(params) })"), 'tools_action.php gets the same fields');
+  assert.ok(workspace.includes("fetch('agent_jobs.php?id=' + AGENT + '&job=' + jobId,") && app.includes("fetch('agent_jobs.php?id=' + jobsAgentId,"));
+  for (const id of ['id="qa-output-card"', 'id="qa-out-title"', 'id="qa-output"', 'id="qa-panel-hide"']) assert.ok(workspace.includes(id), id);
+  assert.ok(page.includes('<div id="qa-actions" class="qa-actions">') && page.includes('<table class="grid jobs-table" data-agent="<?= $id ?>">'));
+
+  // tools: a row each, the button always there; "Run…" when it asks first
+  const row = workspace.slice(workspace.indexOf('  function actionRow(a) {'), workspace.indexOf('  /* A tool with parameters or a required confirmation'));
+  assert.ok(row.includes("el('div', 'qa-item tool-row')") && !/details|summary|el\('input'\)|el\('select'\)/.test(row), 'a row, with no disclosure and no field');
+  assert.ok(row.includes("el('button', 'btn-sm btn-ghost tool-run', asksFirst(a) ? 'Run…' : 'Run')") && row.includes("btn.addEventListener('click', function () { runAction(a, btn); });"));
+  assert.ok(workspace.includes("var TIER_WORDS = { read: 'Checks only', standard: 'Changes this computer', elevated: 'Admin only', destructive: 'May interrupt work' };"));
+  assert.ok(!workspace.includes('Run reviewed action') && !workspace.includes('Run check') && !workspace.includes('Administrator action'));
+  assert.ok(workspace.includes("ok: 'Run on this computer', danger: a.tier === 'destructive', opener: btn, fields: fields })"));
+  // the list's other states
+  assert.ok(workspace.includes("'Tools could not be loaded. '") && workspace.includes("el('button', 'btn-sm btn-ghost', 'Try again')") && !workspace.includes('Refresh this page to try again'));
+  assert.ok(workspace.includes("'Tools are turned off for your team. An administrator can turn them on.'") && workspace.includes('<p class="muted small">Tools are turned off for your team. An administrator can turn them on.</p>'));
+  assert.ok(workspace.includes('<p class="cp-run-note" role="note">This computer is offline. Anything you run will wait until it checks in.</p>') && page.includes("'windowsSurface' => $isWindows, 'online' => $online,"));
+
+  // the result panel: run the page's own words for a state and a duration
+  const from = workspace.indexOf('  var RESULT = {'), to = workspace.indexOf('  // Fills the panel:');
+  assert.ok(from > 0 && to > from);
+  const words = new Function(workspace.slice(from, to) + '\nreturn { RESULT: RESULT, took: tookWords, time: jobTime };')();
+  assert.deepEqual(Object.keys(words.RESULT).sort(), ['done', 'error', 'expired', 'late', 'loading', 'queued', 'running', 'sending']);
+  assert.deepEqual([words.RESULT.sending[0], words.RESULT.queued[0], words.RESULT.running[0], words.RESULT.done[0], words.RESULT.error[0], words.RESULT.late[0]], ['Sending', 'Waiting', 'Running', 'Finished', 'Failed', 'Still running']);
+  assert.deepEqual([0, 1, 38, 59, 60, 89, 125, 3599, 3600, 7300].map(words.took), ['0 seconds', '1 second', '38 seconds', '59 seconds', '1 minute', '1 minute', '2 minutes', '1 hour', '1 hour', '2 hours']);
+  assert.equal(words.time('2026-11-11 10:00:00').toISOString(), '2026-11-11T10:00:00.000Z'); assert.equal(words.time(''), null); assert.equal(words.time('nonsense'), null);
+  assert.ok(workspace.includes("outTag.textContent = failedWith ? 'Failed (exit code ' + Number(job.exit_code) + ')' : look[0];") && workspace.includes("outWhen.textContent = !started ? '' : whenWords(started) + (ended ? ', took ' + tookWords((ended - started) / 1000) : '');"));
+  assert.ok(workspace.includes('outPre.textContent = text;') && workspace.includes('outTitle.textContent = title || '), 'the panel is filled with text');
+  assert.ok(workspace.includes('This is taking longer than usual. The result will appear under <a href="agent.php?id=<?= $id ?>&amp;tab=timeline" data-ep-tab="timeline">Activity</a>.') && workspace.includes("if (attempts >= POLL_MAX) { showResult(name, 'late', j.output || 'No result yet.', j); activeJob = null; return; }"));
+  // it never scrolls from a poll, only from a press
+  const show = workspace.slice(workspace.indexOf('  function showResult('), workspace.indexOf('  // Scrolling the page belongs ONLY'));
+  assert.ok(!/scrollIntoView|revealOutput/.test(show), 'filling the panel does not move the page');
+  assert.ok(workspace.includes("if (j.running) watch(j.id, jobTitle(j), false, 'loading');"), 'a job found running on arrival is shown without moving the page');
+  // beside the tools on a wide screen while the Run tab is open
+  assert.ok(workspace.includes("function dock() { if (runLayout) runLayout.classList.toggle('is-docked', shownTab === 'actions' && !!outCard && !outCard.hidden); }") && workspace.includes('shownTab = tab; dock();'));
+  assert.match(computerCss, /@media\(min-width:1100px\)\{\s*\.run-layout\.is-docked\{display:grid;grid-template-columns:minmax\(0,3fr\) minmax\(320px,2fr\);/);
+  assert.match(computerCss, /\.run-layout>\.qa-panel:not\(\[hidden\]\)\{position:sticky;bottom:12px;/, 'in view at the foot of the window otherwise');
+
+  // Recent commands: the server's rows and the rows app.js adds use the same columns and the same words
+  assert.ok(page.includes('<thead><tr><th>What ran</th><th>Status</th><th>Result</th><th>When</th><th aria-label="Open the result"></th></tr></thead>'));
+  assert.ok(page.includes('<td><button type="button" class="btn-sm btn-ghost" data-job-result="<?= (int)$j[\'id\'] ?>">View result</button></td>'));
+  const recent = page.slice(page.indexOf('$render_recent = function'), page.indexOf('$render_software_inventory = function'));
+  assert.ok(!/<details|<pre|\$j\['output'\]|<th>#<\/th>/.test(recent), 'the table holds no output and no id column');
+  const statusPhp = /\$statusWords = \[([^\]]+)\];/.exec(recent)[1], statusJs = /var STATUS_LABELS = \{([^}]+)\};/.exec(app)[1];
+  const pairsOf = (text, re) => Object.fromEntries([...text.matchAll(re)].map((m) => [m[1], m[2]]));
+  assert.deepEqual(pairsOf(statusPhp, /'([a-z]+)' => '([^']+)'/g), pairsOf(statusJs, /([a-z]+): '([^']+)'/g), 'one set of status words');
+  assert.deepEqual(pairsOf(statusPhp, /'([a-z]+)' => '([^']+)'/g), { queued: 'Waiting', running: 'Running', done: 'Finished', error: 'Failed', expired: 'Did not finish in time' });
+  // the result words: run app.js's function, and check the page's has the same sentences
+  const rw = new Function(app.slice(app.indexOf('    var resultWords = function (j) {'), app.indexOf('    // What ran: the tool')) + '\nreturn resultWords;')();
+  const cases = [[{ status: 'queued', exit_code: null }, 'Not finished yet'], [{ status: 'running', exit_code: null }, 'Not finished yet'], [{ status: 'expired', exit_code: null }, 'No result came back'],
+    [{ status: 'error', exit_code: null }, 'Failed'], [{ status: 'done', exit_code: null }, 'No error'], [{ status: 'done', exit_code: 0 }, 'No error'], [{ status: 'error', exit_code: 1 }, 'Failed (exit code 1)'], [{ status: 'done', exit_code: '3' }, 'Failed (exit code 3)']];
+  for (const [job, text] of cases) assert.equal(rw(job), text, JSON.stringify(job));
+  for (const sentence of ['Not finished yet', 'No result came back', "'Failed' : 'No error'", "'No error' : 'Failed (exit code '"]) assert.ok(recent.includes(sentence), 'the page says: ' + sentence);
+  assert.ok(app.includes("view.setAttribute('data-job-result', String(j.id)); view.textContent = 'View result';") && app.includes("if (j.action_name) setText(tr.children[0], jobName(j));") && app.includes('setText(tr.children[2], resultWords(j));'));
+  assert.ok(!/buildOutputCell|buildExitCell/.test(app), 'no output is kept in the table to churn');
+  // "View result" opens the panel, in the tabbed page and in the classic layout
+  assert.ok(workspace.includes("watch(Number(button.getAttribute('data-job-result')), row && row.cells[0] ? row.cells[0].textContent.trim() : '', true, 'loading');"));
+  assert.ok(page.includes("const button = ev.target instanceof Element ? ev.target.closest('[data-job-result]') : null;") && page.includes('$render_outputcard = function (): void {') && page.includes('$render_qascript = function () use ($id, $csrf): void {'), 'the classic layout has the result card and its script for everyone');
+
+  // the command form
+  assert.ok(page.includes('<button class="btn-primary">Run command</button>') && !page.includes('Queue command') && !page.includes('Runs as SYSTEM'));
+  assert.ok(page.includes("Runs with full system rights the next time this computer checks in, usually within <?= $checkInMinutes === 1 ? 'a minute' : $checkInMinutes . ' minutes' ?>."));
+  // app.js changed, so the shared asset version moved with it. Its value is not pinned here: other changes move it too.
+  assert.match(read('portal/lib/asset_version.php'), /define\('MP_ASSET_VER', '[0-9]{8}-[a-z0-9-]+'\);/);
 });
 
 test('Small fixes: "Not reported" on usage tiles, a head level with the title, tabs and bars', () => {
