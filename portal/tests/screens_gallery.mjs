@@ -345,6 +345,9 @@ const SCREEN_STATES = {
   'branding.php': [{ state: 'default', roles: ['admin'] },
     { state: 'technician-refused', roles: ['tech'] },
     { state: 'logo-previews', sso: 'msp-new', roles: ['admin'] }],
+  // Item 31: the stored mix of enabled/restricted capabilities and the unchanged administrator boundary.
+  'westy_settings.php': [{ state: 'stored-capabilities', roles: ['admin'] },
+    { state: 'technician-refused', roles: ['tech'] }],
 };
 
 /** Extra datasets: [screen, dataset, state]. */

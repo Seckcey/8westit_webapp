@@ -6,4 +6,4 @@
  */
 declare(strict_types=1);
 
-if (!defined('MP_ASSET_VER')) define('MP_ASSET_VER', '20261111-approval-card-v2');
+if (!defined('MP_ASSET_VER')) define('MP_ASSET_VER', '20261111-codex-31-v1');
