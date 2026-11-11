@@ -296,5 +296,6 @@ layout_header('Westy Troubleshooting', $user);
   </section>
 </div>
 
+<link rel="stylesheet" href="assets/css/approval.css?v=<?= e(MP_ASSET_VER) ?>">
 <script src="assets/js/westy_diag.js?v=<?= MP_ASSET_VER ?>"></script>
 <?php layout_footer();

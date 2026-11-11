@@ -343,7 +343,15 @@ try {
   const started = start.requests.find(request=>request.action==='start');
   check('start binds the visible alert, computer and CSRF token',started?.alert_id==='42'&&started.agent_id==='71'&&started.csrf==='browser-fixture-csrf');
   check('the report URL resumes the same server session',new URL(start.page.url()).searchParams.get('session')==='101');
-  check('the read-only approval label does not call the check a device change',!(await start.page.locator('#wd-approval').innerText()).includes('CHANGES this device'));
+  check('the read-only approval label does not call the check a device change',!(await start.page.locator('#wd-approval').innerText()).includes('changes this computer'));
+  // The same approval card as the alert queue: a tag, Why and What happens, the script in full, one filled button.
+  const sessionCard=start.page.locator('#wd-approval .wd-approval-card');
+  check('the session uses the shared approval card',(await sessionCard.getAttribute('class')).split(' ').includes('mp-approval')&&(await sessionCard.locator('.mp-approval-head .tag').textContent())==='Needs your approval');
+  check('why and what happens are a short list',(await sessionCard.locator('dl dt').allTextContents()).join('|')==='Why|What happens'&&(await sessionCard.locator('dl dd').last().textContent())===probe().explanation);
+  check('the session script reads in full without sideways scrolling',await sessionCard.locator('pre').evaluate(e=>e.scrollWidth<=e.clientWidth+1&&getComputedStyle(e.querySelector('code')).whiteSpace==='pre-wrap'));
+  check('approve is the one filled button, and the other choice is Decline',await sessionCard.locator('button.btn-primary').count()===1
+    &&(await sessionCard.locator('button').allTextContents()).join('|')==='Approve and run|Decline');
+  check('the session card says what approving does',(await sessionCard.innerText()).includes('Approving runs exactly this script, once, as you'));
   check('approval shows the proposed impact and recovery explanation', (await start.page.locator('#wd-approval').innerText()).includes(probe().explanation));
   check('the exact probe renders as text and cannot inject markup',await start.page.locator('#wd-approval code').textContent()===probe().script&&await start.page.locator('#wd-approval img').count()===0);
   check('the workflow shows its Safeharbor ticket',await start.page.getByRole('link',{name:'Open Safeharbor ticket'}).getAttribute('href')==='https://safeharbor.8westit.com/ticket.php?id=301');
@@ -379,7 +387,9 @@ try {
 
   for (const width of [1440,390]) {
     const dangerous = await newFixture({width,query:'session=101',initial:snapshot({pending:probe('mutating')})});
-    await dangerous.page.getByRole('heading',{name:'Westy wants to run a script that CHANGES this device',exact:true}).waitFor();
+    await dangerous.page.getByRole('heading',{name:'Westy wants to run a script that changes this computer',exact:true}).waitFor();
+    const buttons=await dangerous.page.locator('#wd-approval .mp-approval-actions button').evaluateAll(list=>list.map(b=>Math.round(b.getBoundingClientRect().height)));
+    check(`approve and decline are full-height buttons at ${width}px`,buttons.length===2&&buttons.every(h=>h>=(width<=600?44:36)),JSON.stringify(buttons));
     check(`dangerous approval is explicit at ${width}px`,await dangerous.page.getByRole('button',{name:'Approve and run'}).isVisible());
     const layout = await dangerous.page.evaluate(()=>({width:innerWidth,scrollWidth:document.documentElement.scrollWidth}));
     check(`the workflow page has no horizontal overflow at ${width}px`,layout.scrollWidth<=layout.width+1,JSON.stringify(layout));

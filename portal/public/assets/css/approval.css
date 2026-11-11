@@ -1,0 +1,27 @@
+/* One approval card for Westy, used by the alert queue (westy_queue.php) and by a troubleshooting session
+   (westy_diag.php). The same layout wherever a person is asked to approve a script: who and where, why,
+   what happens, the exact script readable in full without scrolling sideways, how long is left, and one
+   filled button. This file is loaded after westy_queue.css, so these rules win where both speak. */
+.mp-approval{border:1px solid var(--line-strong);border-left:4px solid var(--mp-caution-ink);border-radius:var(--r-lg);padding:20px;margin:0 0 20px;background:var(--surface)}
+.mp-approval-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 16px;margin:0 0 12px}
+.mp-approval-target{margin:0;color:var(--slate);font-size:14px;overflow-wrap:anywhere}
+.mp-approval h3{margin:0 0 12px;overflow-wrap:anywhere}
+.mp-approval dl{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:8px 16px;margin:0 0 14px}
+.mp-approval dt{margin:0;color:var(--slate);font-size:14px;font-weight:400}
+.mp-approval dd{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+.mp-approval pre{max-height:16rem;overflow:auto;margin:6px 0 8px;padding:12px 14px;border:1px solid var(--line);border-radius:var(--r-md);background:var(--surface-2);font-size:.85rem;line-height:1.45}
+.mp-approval pre,.mp-approval pre code{white-space:pre-wrap;overflow-wrap:anywhere}
+.mp-approval-expiry{margin:0 0 14px;color:var(--slate);font-size:14px}
+.mp-approval-expiry.is-expired{color:var(--mp-urgent-ink)}
+.mp-approval-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.mp-approval-actions button{min-height:36px}
+.mp-approval-actions .mp-approval-aside{margin-left:auto}
+/* a queue item's state is a tag, then what Westy says about it */
+.westy-queue-items .mp-item-state{display:flex;flex-wrap:wrap;align-items:baseline;gap:8px}
+@media (max-width:600px){
+  .mp-approval{padding:14px}
+  .mp-approval dl{grid-template-columns:minmax(0,1fr);gap:2px 0}
+  .mp-approval dt{margin-top:8px}
+  .mp-approval-actions button{min-height:44px;flex:1 1 140px}
+  .mp-approval-actions .mp-approval-aside{margin-left:0}
+}

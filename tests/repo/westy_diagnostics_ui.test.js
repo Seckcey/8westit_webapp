@@ -63,6 +63,64 @@ test('Westy hub reuses operator authority, scoped reads and existing action dest
   assert.doesNotMatch(hub, /<script|method="post"|assistant_apply/);
 });
 
+test('one approval card: both pages use it, and nothing about what is approved changed', () => {
+  const sheet = read('portal/public/assets/css/approval.css');
+  const queuePage = read('portal/public/westy_queue.php');
+  const queueJs = read('portal/public/assets/js/westy_queue.js');
+  const sessionPage = read('portal/public/westy_diag.php');
+  const sessionJs = read('portal/public/assets/js/westy_diag.js');
+  // one stylesheet, loaded by both pages with the shared asset version
+  for (const page of [queuePage, sessionPage]) assert.ok(page.includes('<link rel="stylesheet" href="assets/css/approval.css?v=<?= e(MP_ASSET_VER) ?>">'));
+  assert.ok(queuePage.includes('<section class="card westy-queue-approval mp-approval" id="westy-queue-approval" aria-labelledby="westy-approval-title" hidden>'));
+  assert.ok(sessionJs.includes("var card = el('div', 'card danger wd-approval-card mp-approval');"));
+  // the script is readable in full: it wraps, and a long one scrolls inside its own box
+  assert.match(sheet, /\.mp-approval pre,\.mp-approval pre code\{white-space:pre-wrap;overflow-wrap:anywhere\}/);
+  assert.match(sheet, /\.mp-approval pre\{max-height:16rem;overflow:auto;/);
+  assert.match(sheet, /\.mp-approval-actions button\{min-height:36px\}/);
+  assert.match(sheet, /@media \(max-width:600px\)\{[\s\S]*\.mp-approval-actions button\{min-height:44px;/);
+  // one name for the approving click, on both pages, and one filled button on each card
+  assert.ok(queuePage.includes('<button class="btn-primary" data-command="approve">Approve and run</button><button class="btn-ghost" data-command="deny">Decline</button>'));
+  assert.ok(sessionJs.includes("var approve = el('button', 'btn-primary', 'Approve and run');") && sessionJs.includes("var deny = el('button', 'btn-ghost', 'Decline');"));
+  assert.doesNotMatch(queuePage + sessionJs, /Approve this action once|CHANGES this|covers these exact bytes|'Deny'/);
+  assert.ok(sessionJs.includes("'Westy wants to run a script that changes this computer'"));
+  // every id and command the scripts use is still there
+  for (const id of ['westy-approval-title', 'westy-approval-target', 'westy-approval-reason', 'westy-approval-impact', 'westy-approval-script', 'westy-approval-expiry']) {
+    assert.ok(queuePage.includes(`id="${id}"`), id);
+    assert.ok(queueJs.includes(`field('${id}')`), id);
+  }
+  for (const command of ['approve', 'deny', 'skip-current', 'pause', 'resume', 'stop']) assert.ok(queuePage.includes(`data-command="${command}"`), command);
+  // what is sent to approve is what it always was: the approval's id and the hash of the script shown
+  assert.ok(queueJs.includes('extra.approval_id = approval.id; extra.script_sha256 = approval.script_sha256;'));
+  assert.ok(sessionJs.includes('session_id: sessionId, probe_id: pend.probe_id, script_sha256: pend.script_sha256'));
+  assert.ok(queueJs.includes("fetch('api/assistant_queue.php', { method: 'POST', credentials: 'same-origin', body: body, signal: controller.signal })"));
+  // the card is filled with text, never with markup
+  assert.doesNotMatch(queueJs, /innerHTML|insertAdjacentHTML|outerHTML|document\.write/);
+  assert.ok(queueJs.includes("field('westy-approval-script').textContent = a.script;"));
+  // two computers of the same name are still told apart on the target line
+  assert.ok(queueJs.includes("' (computer #' + item.agent_id + ')'"));
+  assert.ok(queueJs.includes("field('westy-approval-target').textContent = target ? targetName(target) : 'Target unavailable';"));
+  // time left is words; the server still decides when an approval has expired
+  assert.ok(queueJs.includes("if (approval.expired || !(until > 0)) return 'Expired. Westy will ask again.';"));
+  assert.ok(queueJs.includes("card.querySelector('[data-command=\"approve\"]').disabled = a.expired || a.status !== 'pending' || q.status !== 'running';"));
+  assert.ok(queueJs.includes("expiry.title = a.expires_at + ' UTC';"));
+});
+
+test('every stylesheet closes every block it opens', () => {
+  // A merge that keeps both sides of a stylesheet conflict can drop a closing brace without any test
+  // noticing: the rules after it end up inside a media query. Count them.
+  const fs = require('node:fs'), path = require('node:path');
+  const dir = path.join(__dirname, '..', '..', 'portal', 'public', 'assets', 'css');
+  const sheets = fs.readdirSync(dir).filter((f) => f.endsWith('.css'));
+  assert.ok(sheets.includes('app.css') && sheets.includes('approval.css') && sheets.length >= 10, `found ${sheets.length} stylesheets`);
+  for (const file of sheets) {
+    const css = fs.readFileSync(path.join(dir, file), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'/g, '""');
+    let depth = 0, least = 0;
+    for (const ch of css) { if (ch === '{') depth++; else if (ch === '}') { depth--; if (depth < least) least = depth; } }
+    assert.strictEqual(depth, 0, `${file}: ${depth > 0 ? depth + ' block(s) never closed' : -depth + ' closing brace(s) too many'}`);
+    assert.strictEqual(least, 0, `${file}: a closing brace comes before its block opens`);
+  }
+});
+
 test('Westy home leads with the question, says states in plain words, and only reminds the right person', () => {
   const hub = read('portal/public/westy.php');
   const service = read('portal/lib/westy_hub.php');
