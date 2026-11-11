@@ -29,13 +29,15 @@ function links_check(string $label, bool $ok): void {
 }
 
 $root = sys_get_temp_dir() . '/mp-setup-links-' . bin2hex(random_bytes(8));
-mkdir($root . '/public', 0700, true); mkdir($root . '/lib', 0700);
-$real = ['public/deploy.php', 'lib/computer_setup.php', 'lib/enrollment_evidence.php', 'lib/installer_delivery.php', 'lib/linux_installer.php'];
+mkdir($root . '/public', 0700, true); mkdir($root . '/lib', 0700); mkdir($root . '/resources/views', 0700, true);
+// resources/views/setup_not_showing.php is the "It didn't show up?" help that step 3 of the real page includes.
+$real = ['public/deploy.php', 'lib/computer_setup.php', 'lib/enrollment_evidence.php', 'lib/installer_delivery.php', 'lib/linux_installer.php',
+    'resources/views/setup_not_showing.php'];
 foreach ($real as $file) copy(dirname(__DIR__) . '/' . $file, $root . '/' . $file);
 $standIns = ['lib/render.php', 'lib/tenancy.php', 'lib/managed_customer.php', 'lib/onboarding.php', 'run.php', 'test.sqlite'];
 register_shutdown_function(static function () use ($root, $real, $standIns): void {
     foreach (array_merge($real, $standIns) as $file) @unlink($root . '/' . $file);
-    @rmdir($root . '/public'); @rmdir($root . '/lib'); @rmdir($root);
+    @rmdir($root . '/public'); @rmdir($root . '/lib'); @rmdir($root . '/resources/views'); @rmdir($root . '/resources'); @rmdir($root);
 });
 
 file_put_contents($root . '/lib/render.php', <<<'PHP'
