@@ -33,15 +33,28 @@ function mp_bd_workspace_computer_list(array $m, array $byAgent): array
         'mock' => is_array($summary) && ($summary['last_source_mode'] ?? '') === 'mock',
         'fresh' => mp_bd_workspace_report_fresh(is_array($summary) ? $summary : null, $m['now'] ?? null),
     ];
-    $allClients = (int)($m['clientId'] ?? 0) === 0 && !empty($m['customerVisible']);
+    // Where clients have their own Bitdefender company, the account report says nothing about a computer
+    // it does not list. That holds for all clients and for one selected client whose own report is not the
+    // one loaded (customerInventory is the mark that it is).
+    $ownReportMissing = !empty($m['customerVisible']) && empty($m['customerInventory']);
+    // Provider computers with no link, or with links that disagree, by the names they answer to.
+    $loose = [];
+    foreach ($m['visibleEndpoints'] ?? [] as $candidate) {
+        if (!empty($candidate['milepost_linked'])) continue;
+        foreach (mp_bd_workspace_match_names((string)($candidate['name'] ?? ''), (string)($candidate['fqdn'] ?? '')) as $name) $loose[$name] = true;
+    }
     $counts = array_fill_keys(array_keys(MP_BD_COMPUTER_STATES), 0);
     $rows = []; $needed = 0;
     foreach ($m['visibleAgents'] ?? [] as $agent) {
         $endpoint = $byAgent[(int)$agent['id']] ?? null;
-        // In the all-clients view a client that has its own Bitdefender company is not in the account
-        // report, so a missing row there says nothing about this computer.
-        $clientReportNeeded = $allClients && $endpoint === null;
-        $state = mp_bd_workspace_computer_state($endpoint, $context + ['client_report_needed' => $clientReportNeeded]);
+        $clientReportNeeded = $ownReportMissing && $endpoint === null;
+        $possibleMatch = false;
+        if ($endpoint === null && $loose !== []) {
+            foreach (mp_bd_workspace_match_names((string)($agent['hostname'] ?? ''), (string)($agent['display_name'] ?? '')) as $name) {
+                if (isset($loose[$name])) { $possibleMatch = true; break; }
+            }
+        }
+        $state = mp_bd_workspace_computer_state($endpoint, $context + ['client_report_needed' => $clientReportNeeded, 'possible_match' => $possibleMatch]);
         $counts[$state['key']]++;
         if ($clientReportNeeded && $state['key'] === 'unknown') $needed++;
         $rows[] = ['agent' => $agent, 'endpoint' => $endpoint, 'state' => $state, 'client_report_needed' => $clientReportNeeded];

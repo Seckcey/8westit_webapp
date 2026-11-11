@@ -220,6 +220,37 @@ bd_workspace_check(str_contains($html, '<details class="bd-unlinked" id="provide
 bd_workspace_check(strpos($html, 'aria-current="page">Computers</a>') !== false && strpos($html, '>Computers</a>') < strpos($html, '>Packages</a>'), 'Computers is the first tab and the current one');
 bd_workspace_check(str_contains($html, 'assets/css/bitdefender.css?v=10') && str_contains($html, 'assets/js/bitdefender.js?v=3'), 'the changed stylesheet and script have new versions');
 
+// A provider computer with no link, or with links that disagree, that carries a managed computer's name.
+bd_workspace_check($key(null, ['possible_match' => true] + $ok) === 'look'
+    && mp_bd_workspace_computer_state(null, ['possible_match' => true] + $ok)['why'] === 'Not linked: a computer in Bitdefender has this name. Check before installing.',
+    'an unlinked provider computer with this name: a look, not Not protected');
+bd_workspace_check($key(null, ['possible_match' => true, 'readable' => false] + $ok) === 'unknown' && $key(null, ['possible_match' => true, 'client_report_needed' => true] + $ok) === 'unknown'
+    && $key(null, ['possible_match' => true, 'mock' => true] + $ok) === 'unknown', 'a name alone never outranks an unread report, a client report that is not loaded, or test data');
+bd_workspace_check(mp_bd_workspace_match_names('NO-REPORT.harbor.example', ' No-Report ', '') === ['no-report.harbor.example', 'no-report'] && mp_bd_workspace_match_names('', '  ') === [], 'names are compared lower-cased, whole and by host part');
+$named = $listModel;
+$named['visibleEndpoints'][] = ['milepost_linked' => false, 'milepost_agent_id' => null, 'endpoint_ref' => $ref('8'), 'name' => 'no-report', 'fqdn' => 'no-report.harbor.example', 'mapping_state' => 'unlinked'];
+$named['visibleEndpoints'][] = ['milepost_linked' => false, 'milepost_agent_id' => null, 'endpoint_ref' => $ref('7'), 'name' => 'Mac-No-Report.harbor.example', 'mapping_state' => 'needs_review'];
+$html = $show($named);
+bd_workspace_check($tile($html, 'unprotected') === '2' && $tile($html, 'look') === '3' && $tile($html, 'protected') === '2', 'two computers that an unlinked provider computer could be are counted as a look');
+bd_workspace_check(substr_count($html, '<span class="tag tag-st-acked">Needs a look</span><small>Not linked: a computer in Bitdefender has this name. Check before installing.</small>') === 2
+    && substr_count($html, '>Install protection</a>') === 1 && preg_match('/agent_id=4#client-installation">Review installation</', $html) === 1
+    && preg_match('/agent_id=4#client-installation">Install protection</', $html) === 0, 'they are asked for a check, and Install protection is not offered on them');
+bd_workspace_check(substr_count($html, 'Not linked</td>') + substr_count($html, 'Two links disagree. Review needed</td>') === 3, 'the name never becomes a link: all three provider computers stay in the unlinked box');
+$linkedName = $listModel;
+$linkedName['visibleEndpoints'][0]['name'] = 'NO-REPORT';
+bd_workspace_check($tile($show($linkedName), 'unprotected') === '4', 'a provider computer that is linked elsewhere is not a possible match');
+
+// One client selected, where clients have their own Bitdefender company and this client's report is not the one loaded.
+$oneClient = $listModel; $oneClient['clientId'] = 21; $oneClient['client'] = ['id' => 21, 'name' => 'Harbor Dental']; $oneClient['customerVisible'] = true; $oneClient['customerInventory'] = false;
+$html = $show($oneClient);
+bd_workspace_check($tile($html, 'unknown') === '4' && $tile($html, 'unprotected') === '0' && substr_count($html, '>Open client report</a>') === 4 && !str_contains($html, '>Install protection</a>')
+    && str_contains($html, 'Client report not loaded. Open it to check this computer.'), 'one client, its own report not loaded: missing rows are Cannot tell, never Not protected');
+$oneClient['customerInventory'] = true;
+$html = $show($oneClient);
+bd_workspace_check($tile($html, 'unprotected') === '4' && $tile($html, 'unknown') === '0' && substr_count($html, '>Install protection</a>') === 2, 'one client with its own report loaded: a missing row is Not protected');
+$oneClient['visibleEndpoints'] = null;
+bd_workspace_check($tile($show($oneClient), 'unknown') === '7', 'one client whose own report could not be read: Cannot tell');
+
 $old = $listModel; $old['now'] = $at + 5000;
 $html = $show($old);
 bd_workspace_check($tile($html, 'protected') === '0' && $tile($html, 'look') === '3' && str_contains($html, 'data-bd-state-filter="unprotected" aria-pressed="true"'), 'an old account report protects nobody');
