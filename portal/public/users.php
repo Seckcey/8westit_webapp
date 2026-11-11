@@ -11,6 +11,16 @@ $user = require_admin();
 $hasEmail = true;
 try { tenant_query(db(), 'SELECT email FROM users WHERE tenant_id = ? LIMIT 1', [tenant_require()]); } catch (Throwable $e) { $hasEmail = false; }
 
+// Removing a teammate keeps their row, switched off and stamped, once migration
+// 2026-11-11_users_removed_at.sql has been applied. Before that, Delete erases the row as it always did.
+$canRemove = mp_user_removal_supported(db(), tenant_require());
+/** A removed person's account is changed only by "Let back in". */
+$refuseRemoved = static function (int $id) use ($canRemove): bool {
+    if (!$canRemove || !mp_user_is_removed(db(), tenant_require(), $id)) return false;
+    $_SESSION['mp_flash'] = ['err', 'That person was removed from the team. Use "Let back in" under Removed people first.'];
+    return true;
+};
+
 $flash = $_SESSION['mp_flash'] ?? null; unset($_SESSION['mp_flash']);   // ['ok'|'err', msg] or null
 if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     csrf_check();
@@ -34,6 +44,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     } elseif ($action === 'toggle') {
         $id = (int)($_POST['id'] ?? 0);
         if ($id === (int)$user['id']) { $_SESSION['mp_flash'] = ['err', "You can't deactivate your own account."]; }
+        elseif ($refuseRemoved($id)) { /* a removed person is not re-enabled by this switch */ }
         else {
             // Absolute target value (idempotent) rather than a flip, so a refresh/Back can't re-toggle.
             $to = ((int)($_POST['is_active'] ?? 0) === 1) ? 1 : 0;
@@ -44,6 +55,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         $id = (int)($_POST['id'] ?? 0);
         $pass = (string)($_POST['password'] ?? '');
         if (strlen($pass) < 10) { $_SESSION['mp_flash'] = ['err', 'New password must be at least 10 characters.']; }
+        elseif ($refuseRemoved($id)) { /* no new password for a removed person */ }
         else {
             set_password($id, $pass);
             audit((int)$user['id'], null, 'password_reset', "user_id=$id");
@@ -54,6 +66,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         // which ends that user's password sign-in.
         $id = (int)($_POST['id'] ?? 0);
         if (!$hasEmail) { $_SESSION['mp_flash'] = ['err', 'Email support needs the 2026-07-22 user-email migration first.']; }
+        elseif ($refuseRemoved($id)) { /* the address is part of what keeps a removed person out */ }
         else {
             $saved = mp_user_set_email(db(), tenant_require(), $id, $_POST['email'] ?? '');
             if ($saved['ok']) {
@@ -68,10 +81,28 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     } elseif ($action === 'delete') {
         $id = (int)($_POST['id'] ?? 0);
         if ($id === (int)$user['id']) { $_SESSION['mp_flash'] = ['err', "You can't delete your own account."]; }
-        else {
+        elseif ($canRemove) {
+            // The row is kept, switched off and stamped: that is what ends the person's sessions and
+            // stops 8 West ID sign-in from making them a new account (lib/user_accounts.php).
+            mp_user_remove(db(), tenant_require(), $id, gmdate('Y-m-d H:i:s'));
+            audit((int)$user['id'], null, 'user_delete', "user_id=$id removed");
+            $_SESSION['mp_flash'] = ['ok', 'Removed. They are signed out and can no longer sign in to Milepost, including through 8 West ID.'];
+        } else {
             tenant_prepare(db(), 'DELETE FROM users WHERE id = ? AND tenant_id = ?')->execute([$id, tenant_require()]);
             audit((int)$user['id'], null, 'user_delete', "user_id=$id");
             $_SESSION['mp_flash'] = ['ok', 'User deleted.'];
+        }
+    } elseif ($action === 'restore') {
+        $id = (int)($_POST['id'] ?? 0);
+        if (!$canRemove) { $_SESSION['mp_flash'] = ['err', 'Nobody has been removed from this team.']; }
+        else {
+            $restored = mp_user_restore(db(), tenant_require(), $id);
+            if ($restored['changed']) {
+                audit((int)$user['id'], null, 'user_restore', "user_id=$id");
+                $_SESSION['mp_flash'] = ['ok', 'They can sign in to Milepost again.'];
+            } else {
+                $_SESSION['mp_flash'] = ['err', 'That person is not on the removed list.'];
+            }
         }
     }
     // PRG — redirect to a clean GET so a refresh or Back can't repeat the action.
@@ -85,6 +116,9 @@ $localSignInWorks = tenant_require() === MP_SINGLE_TENANT_ID;
 $addFailed = is_array($flash) && ($flash[0] ?? '') === 'err' && ($flash[2] ?? '') === 'add';
 $inviteUrl = suite_issuer_base_url() . '/users.php';
 $users = tenant_query(db(), 'SELECT * FROM users WHERE tenant_id = ? ORDER BY role, username', [tenant_require()])->fetchAll();
+// Removed people are not on the team list; they are listed apart, with the one thing that can be done.
+$removedUsers = array_values(array_filter($users, static fn(array $u): bool => !empty($u['removed_at'])));
+$users = array_values(array_filter($users, static fn(array $u): bool => empty($u['removed_at'])));
 $csrf = csrf_token();
 layout_header('Team', $user);
 ?>
@@ -162,6 +196,34 @@ layout_header('Team', $user);
     </tbody>
   </table>
 </section>
+
+<?php if ($removedUsers): ?>
+<details class="card mp-adv users-removed" data-users-removed>
+  <summary>Removed people <span class="muted small"><?= count($removedUsers) ?></span></summary>
+  <p class="muted small">Removed from this team. They cannot sign in to Milepost, by password or through 8 West ID, and they stay removed until someone lets them back in. Their 8 West ID account is not changed here.</p>
+  <table class="grid" data-phone="stack">
+    <thead><tr><th>Person</th><th>Role they had</th><th>Removed</th><th></th></tr></thead>
+    <tbody>
+    <?php foreach ($removedUsers as $u): ?>
+      <tr>
+        <td><strong><?= e($u['full_name'] ?: $u['username']) ?></strong>
+          <div class="small muted users-quiet"><?= e((string)($u['email'] ?? '') !== '' ? (string)$u['email'] : (string)$u['username']) ?></div></td>
+        <td><?= $u['role'] === 'admin' ? 'Administrator' : 'Technician' ?></td>
+        <td><?= e(time_ago((string)$u['removed_at'])) ?></td>
+        <td>
+          <form method="post">
+            <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
+            <input type="hidden" name="action" value="restore">
+            <input type="hidden" name="id" value="<?= (int)$u['id'] ?>">
+            <button class="btn-sm btn-ghost">Let back in</button>
+          </form>
+        </td>
+      </tr>
+    <?php endforeach; ?>
+    </tbody>
+  </table>
+</details>
+<?php endif; ?>
 
 <?php if ($localSignInWorks): ?>
 <details class="card mp-adv users-backup"<?= $addFailed ? ' open' : '' ?> data-users-backup>

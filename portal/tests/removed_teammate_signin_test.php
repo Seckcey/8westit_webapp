@@ -1,0 +1,310 @@
+<?php
+/**
+ * A removed teammate stays removed (Frankie, 2026-11-11). CLI only and HERMETIC.
+ *
+ *   php portal/tests/removed_teammate_signin_test.php
+ *
+ * Runs the REAL sign-in: lib/auth.php's suite_sso_attempt() and current_user(), the real tenancy seam
+ * and the real removal helpers in lib/user_accounts.php. The only stand-in is the database: a copy of
+ * portal/lib is made in a temporary folder with db() pointed at a SQLite file, and a throwaway config
+ * beside it. Each step runs in its own PHP process, as each request does, and the file carries the
+ * state from one step to the next. Nothing connects to MySQL, 8 West ID or the network; the signed
+ * tokens and the authorization feed are made here with a key that exists only in this run.
+ *
+ * On Windows only, one more stand-in: the feed's private cache checks POSIX file ownership, which
+ * Windows does not have, so there the copy's cache class is a plain file store. On Linux (CI) the
+ * real cache class runs.
+ *
+ * What it proves:
+ *   - 8 West ID sign-in makes an account for a person it has not seen (so the harness runs the whole
+ *     path, and so does the hole this closes);
+ *   - after Delete on the Team page that person's open session ends, their next 8 West ID sign-in is
+ *     refused with the reason user_removed, and no new account is made for them;
+ *   - a changed address does not get them back in, and neither does an account that was only ever
+ *     known by its address;
+ *   - "Let back in" is the one way back;
+ *   - an erased row (what Delete did before) lets the person straight back in, which is why the row
+ *     is kept;
+ *   - Enrollment keys refuses a technician exactly as another administrator-only page does, and the
+ *     search list offers it to administrators only.
+ */
+declare(strict_types=1);
+if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
+
+$PASS = 0; $FAIL = 0;
+function t(string $name, bool $cond): void
+{
+    global $PASS, $FAIL;
+    if ($cond) { $PASS++; echo "  ok  $name\n"; }
+    else { $FAIL++; echo "FAIL  $name\n"; }
+}
+function rm_tree(string $dir): void
+{
+    if (!is_dir($dir)) return;
+    foreach (scandir($dir) ?: [] as $item) {
+        if ($item === '.' || $item === '..') continue;
+        $path = $dir . '/' . $item;
+        is_dir($path) && !is_link($path) ? rm_tree($path) : @unlink($path);
+    }
+    @rmdir($dir);
+}
+function copy_tree(string $from, string $to): void
+{
+    mkdir($to, 0700, true);
+    foreach (scandir($from) ?: [] as $item) {
+        if ($item === '.' || $item === '..') continue;
+        is_dir("$from/$item") ? copy_tree("$from/$item", "$to/$item") : copy("$from/$item", "$to/$item");
+    }
+}
+
+$portal = dirname(__DIR__);
+$root = sys_get_temp_dir() . '/mp-removed-teammate-' . bin2hex(random_bytes(8));
+register_shutdown_function(static fn() => rm_tree($root));
+copy_tree($portal . '/lib', $root . '/lib');
+mkdir($root . '/config', 0700); mkdir($root . '/public', 0700); mkdir($root . '/sessions', 0700);
+foreach (['enroll-keys.php', 'users.php', 'palette_data.php'] as $page) copy("$portal/public/$page", "$root/public/$page");
+
+// db() → the SQLite file. Everything else in bootstrap.php is the real code.
+$bootstrap = (string)file_get_contents($root . '/lib/bootstrap.php');
+if (preg_match('/function db\(\): PDO\s*\{/', $bootstrap) !== 1) { fwrite(STDERR, "lib/bootstrap.php no longer defines db() as expected\n"); exit(2); }
+file_put_contents($root . '/lib/bootstrap.php', preg_replace('/function db\(\): PDO\s*\{/', "function mp_test_unused_mysql_db(): PDO\n{", $bootstrap, 1) . <<<'PHP'
+
+function db(): PDO
+{
+    static $pdo = null;
+    if ($pdo === null) {
+        $pdo = new PDO('sqlite:' . APP_ROOT . '/test.sqlite', null, null, [
+            PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+        ]);
+        $pdo->sqliteCreateFunction('NOW', static fn(): string => gmdate('Y-m-d H:i:s'));
+    }
+    return $pdo;
+}
+PHP);
+
+if (!function_exists('posix_geteuid')) {
+    // Windows cannot satisfy the cache's owner-only checks (lib/private_file_cache.php), so every 8 West ID
+    // sign-in would stop at "feed invalid" before reaching what this test is about.
+    file_put_contents($root . '/lib/private_file_cache.php', <<<'PHP'
+<?php
+declare(strict_types=1);
+namespace EightWest\Id\Security;
+final class PrivateFileCache
+{
+    public static function directory(string $path): ?array { return is_dir(dirname($path)) ? ['path' => dirname($path)] : null; }
+    public static function read(string $path, int $maximumBytes): ?string
+    {
+        $body = is_file($path) ? file_get_contents($path) : false;
+        return is_string($body) && strlen($body) <= $maximumBytes ? $body : null;
+    }
+    public static function write(string $path, string $body, int $maximumBytes): bool
+    {
+        return strlen($body) <= $maximumBytes && file_put_contents($path, $body, LOCK_EX) === strlen($body);
+    }
+    public static function lock(string $path): mixed { $handle = fopen($path, 'c'); return is_resource($handle) ? $handle : null; }
+}
+PHP);
+}
+
+$secret = bin2hex(random_bytes(32));
+$issuer = 'https://id.example.test';
+// The feed's cache lives in a folder only this user can open, as the real one must.
+mkdir($root . '/private', 0700);
+file_put_contents($root . '/config/config.php', '<?php return ' . var_export([
+    'db' => ['host' => '127.0.0.1', 'name' => 'unused', 'user' => 'unused', 'pass' => 'unused', 'charset' => 'utf8mb4'],   // never connected
+    'base_url' => 'https://milepost.example.test', 'force_https' => false,
+    'app_secret' => bin2hex(random_bytes(32)), 'service_secret' => bin2hex(random_bytes(32)),
+    'tenancy' => ['mode' => 'pool'],
+    'suite_sso' => ['enabled' => true, 'cookie_name' => 'ewid_test', 'sso_secret' => $secret, 'authorization_feed_secret' => $secret,
+        'issuer' => $issuer, 'mfa_policy_mode' => 'off', 'revocation_cache_path' => $root . '/private/revocations.json'],
+], true) . ";\n");
+
+$db = new PDO('sqlite:' . $root . '/test.sqlite', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
+$db->exec("
+CREATE TABLE tenants (id INTEGER PRIMARY KEY, slug TEXT NOT NULL, name TEXT NOT NULL, status TEXT NOT NULL);
+CREATE TABLE users (id INTEGER PRIMARY KEY AUTOINCREMENT, tenant_id INTEGER NOT NULL, username TEXT NOT NULL, password_hash TEXT NOT NULL,
+    full_name TEXT NOT NULL DEFAULT '', role TEXT NOT NULL, email TEXT, suite_subject TEXT, is_active INTEGER NOT NULL DEFAULT 1,
+    last_login_at TEXT, removed_at TEXT, westy_permission TEXT);
+CREATE TABLE audit_log (id INTEGER PRIMARY KEY AUTOINCREMENT, tenant_id INTEGER, user_id INTEGER, agent_id INTEGER, action TEXT, detail TEXT, ip TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP);
+CREATE TABLE clients (id INTEGER PRIMARY KEY, tenant_id INTEGER, name TEXT);
+CREATE TABLE agents (id INTEGER PRIMARY KEY, tenant_id INTEGER, client_id INTEGER, hostname TEXT, display_name TEXT, last_user TEXT, last_seen_at TEXT, heartbeat_secs INTEGER, is_archived INTEGER DEFAULT 0);
+INSERT INTO tenants VALUES (1, '8west', 'Example House', 'active'), (2, 'example-msp', 'Example MSP', 'active');
+INSERT INTO users (id, tenant_id, username, password_hash, full_name, role, email, suite_subject) VALUES
+    (1, 2, 'boss', 'x', 'Avery Example', 'admin', 'avery@example-msp.example.test', 't2u1'),
+    (20, 1, 'house-admin', 'x', 'Sam Example', 'admin', 'sam@example.test', NULL),
+    (21, 1, 'house-tech', 'x', 'Jordan Example', 'tech', 'jordan@example.test', NULL);
+");
+
+file_put_contents($root . '/step.php', <<<'PHP'
+<?php
+/** One request. Reads its instructions from argv, runs the real code, prints one JSON line. */
+declare(strict_types=1);
+ob_start();
+define('MP_AUTH_HERMETIC_TEST', true);
+$in = json_decode(base64_decode($argv[1]), true, 32, JSON_THROW_ON_ERROR);
+ini_set('session.save_path', __DIR__ . '/sessions');
+require_once __DIR__ . '/lib/auth.php';
+require_once __DIR__ . '/lib/user_accounts.php';
+$_SERVER['REQUEST_METHOD'] = 'GET'; $_SERVER['REMOTE_ADDR'] = '198.51.100.7';
+
+// The authorization feed 8 West ID publishes, signed with this run's key: it lists the person as allowed.
+$GLOBALS['__MP_AUTH_TEST_REVOCATION_FETCH'] = static function (string $url) use ($in): array {
+    $body = json_encode(['generated_at' => gmdate('c'), 'count' => 0, 'revoked' => [], 'authorization_count' => 1,
+        'authorizations' => [['sub' => $in['claims']['sub'] ?? 'nobody', 'session_version' => '7.11']]], JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+    return ['status' => 200, 'body' => $body, 'headers' => ['HTTP/1.1 200 OK', 'X-Suite-Signature: ' . hash_hmac('sha256', $body, $in['secret'])]];
+};
+@unlink(__DIR__ . '/private/revocations.json');
+if (isset($in['claims'])) {
+    $b64 = static fn(string $raw): string => rtrim(strtr(base64_encode($raw), '+/', '-_'), '=');
+    $head = $b64(json_encode(['alg' => 'HS256', 'typ' => 'JWT'])); $body = $b64(json_encode($in['claims']));
+    $_COOKIE['ewid_test'] = "$head.$body." . $b64(hash_hmac('sha256', "$head.$body", $in['secret'], true));
+}
+$out = ['step' => $in['step']];
+$auditBefore = (int)db()->query('SELECT COALESCE(MAX(id), 0) FROM audit_log')->fetchColumn();
+register_shutdown_function(static function () use (&$out, $auditBefore): void {
+    $page = (string)ob_get_clean();
+    $out['status'] = http_response_code() ?: 200;
+    $out['page'] = $page;
+    $out['audit'] = db()->query('SELECT action, detail FROM audit_log WHERE id > ' . $auditBefore . ' ORDER BY id')->fetchAll();
+    $out['users'] = db()->query('SELECT id, tenant_id, username, email, suite_subject, is_active, removed_at, role FROM users ORDER BY id')->fetchAll();
+    echo json_encode($out, JSON_THROW_ON_ERROR);
+});
+
+switch ($in['step']) {
+    case 'signin':     // a person arrives from 8 West ID with a verified token
+        $out['admitted'] = suite_sso_attempt();
+        $out['uid'] = $_SESSION['uid'] ?? null;
+        $out['session'] = $_SESSION ?? [];
+        break;
+    case 'request':    // a later request on the session that sign-in made
+        session_start_secure();
+        $_SESSION = $in['session'];
+        $user = current_user();
+        $out['signed_in_as'] = $user === null ? null : (int)$user['id'];
+        break;
+    case 'remove':     // what the Team page's Delete does
+        $out['result'] = mp_user_remove(db(), (int)$in['tenant'], (int)$in['id'], gmdate('Y-m-d H:i:s'));
+        break;
+    case 'restore':    // what "Let back in" does
+        $out['result'] = mp_user_restore(db(), (int)$in['tenant'], (int)$in['id']);
+        break;
+    case 'page':       // a signed-in person of the house workspace opens a page
+        session_start_secure();
+        $_SESSION = ['uid' => (int)$in['uid'], 'auth_origin' => 'local'];
+        require __DIR__ . '/public/' . $in['page'];
+        break;
+}
+PHP);
+
+$step = static function (array $in) use ($root, $secret): array {
+    $arg = base64_encode(json_encode($in + ['secret' => $secret], JSON_THROW_ON_ERROR));
+    $pipes = [];
+    $proc = proc_open([PHP_BINARY, $root . '/step.php', $arg], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+    if (!is_resource($proc)) throw new RuntimeException('Child process unavailable');
+    fclose($pipes[0]); $out = stream_get_contents($pipes[1]); fclose($pipes[1]); $err = stream_get_contents($pipes[2]); fclose($pipes[2]);
+    proc_close($proc);
+    $decoded = json_decode((string)$out, true);
+    if (!is_array($decoded)) throw new RuntimeException("step {$in['step']} failed: $err $out");
+    return $decoded;
+};
+$claims = static fn(string $subject, string $email, string $role = 'msp_tech'): array => [
+    'iss' => $issuer, 'sub' => $subject, 'email' => $email, 'name' => 'Tess Example', 'exp' => time() + 900, 'iat' => time(), 'auth_time' => time(),
+    'amr' => ['passkey'], '8west:products' => ['milepost'], '8west:tenant' => 'example-msp', '8west:role' => $role, '8west:session_version' => '7.11',
+];
+$userBy = static function (array $users, string $key, string $value): ?array {
+    foreach ($users as $u) if ((string)($u[$key] ?? '') === $value) return $u;
+    return null;
+};
+$denied = static fn(array $r, string $reason): bool => count(array_filter($r['audit'],
+    static fn(array $a): bool => $a['action'] === 'sso_deny' && str_contains((string)$a['detail'], 'reason=' . $reason))) === 1;
+
+// ── 1. A technician 8 West ID has, and Milepost has not seen: sign-in makes their account ───────────
+$tess = $claims('t2u7', 'tess@example-msp.example.test');
+$r = $step(['step' => 'signin', 'claims' => $tess]);
+$row = $userBy($r['users'], 'suite_subject', 't2u7');
+t('1a: a first 8 West ID sign-in is admitted and makes the account', $r['admitted'] === true && $row !== null
+    && (int)$row['tenant_id'] === 2 && (int)$row['is_active'] === 1 && $row['role'] === 'tech' && $r['uid'] === (int)$row['id']);
+$tessId = (int)$row['id'];
+$tessSession = $r['session'];
+$peopleBefore = count($r['users']);
+$r = $step(['step' => 'request', 'claims' => $tess, 'session' => $tessSession]);
+t('1b: their session is good on the next request', $r['signed_in_as'] === $tessId);
+
+// ── 2. An administrator removes them on the Team page ──────────────────────────────────────────────
+$r = $step(['step' => 'remove', 'tenant' => 2, 'id' => $tessId]);
+$row = $userBy($r['users'], 'suite_subject', 't2u7');
+t('2a: removal keeps the row, switched off and stamped', $r['result'] === ['ok' => true, 'changed' => true]
+    && count($r['users']) === $peopleBefore && (int)$row['is_active'] === 0 && !empty($row['removed_at']));
+$r = $step(['step' => 'request', 'claims' => $tess, 'session' => $tessSession]);
+t('2b: their open session ends at their next request', $r['signed_in_as'] === null);
+
+// ── 3. They sign in through 8 West ID again: refused, and no account is made ────────────────────────
+$r = $step(['step' => 'signin', 'claims' => $tess]);
+t('3a: a removed person\'s 8 West ID sign-in is refused', $r['admitted'] === false && $r['uid'] === null);
+t('3b: the refusal is recorded as user_removed', $denied($r, 'user_removed'));
+t('3c: no new account is made for them', count($r['users']) === $peopleBefore
+    && count(array_filter($r['users'], static fn(array $u): bool => (int)$u['is_active'] === 1 && (int)$u['tenant_id'] === 2)) === 1);
+$row = $userBy($r['users'], 'suite_subject', 't2u7');
+t('3d: the refusal changed nothing on their row', (int)$row['is_active'] === 0 && !empty($row['removed_at']) && $row['email'] === 'tess@example-msp.example.test');
+
+$r = $step(['step' => 'signin', 'claims' => $claims('t2u7', 'tess.new-name@example-msp.example.test')]);
+t('3e: a changed address in 8 West ID does not get them back in', $r['admitted'] === false && $denied($r, 'user_removed') && count($r['users']) === $peopleBefore);
+t('3e2: and the new address is not written onto the removed row (refused before anything is synced)',
+    $userBy($r['users'], 'suite_subject', 't2u7')['email'] === 'tess@example-msp.example.test');
+$r = $step(['step' => 'signin', 'claims' => $claims('t2u7', 'tess@example-msp.example.test', 'msp_owner')]);
+t('3f: a higher role in 8 West ID does not get them back in, and is not applied', $r['admitted'] === false
+    && $userBy($r['users'], 'suite_subject', 't2u7')['role'] === 'tech');
+$r = $step(['step' => 'remove', 'tenant' => 2, 'id' => $tessId]);
+t('3g: removing them again changes nothing', $r['result'] === ['ok' => true, 'changed' => false]);
+$r = $step(['step' => 'remove', 'tenant' => 1, 'id' => 1]);
+t('3h: a person cannot be removed through another workspace', $r['result']['changed'] === false && (int)$userBy($r['users'], 'username', 'boss')['is_active'] === 1);
+
+// ── 4. A person Milepost knew only by address (never signed in through 8 West ID), then removed ─────
+$db->exec("INSERT INTO users (id, tenant_id, username, password_hash, full_name, role, email, suite_subject, is_active, removed_at)
+           VALUES (40, 2, 'pat', 'x', 'Pat Example', 'tech', 'pat@example-msp.example.test', NULL, 0, '2026-11-10 09:00:00')");
+$peopleBefore++;
+$r = $step(['step' => 'signin', 'claims' => $claims('t2u8', 'pat@example-msp.example.test')]);
+$pat = $userBy($r['users'], 'username', 'pat');
+t('4a: they are refused at their first 8 West ID sign-in, and no second account is made',
+    $r['admitted'] === false && $denied($r, 'user_removed') && count($r['users']) === $peopleBefore);
+t('4b: that sign-in ties their 8 West ID identity to the removed row', $pat['suite_subject'] === 't2u8' && (int)$pat['is_active'] === 0 && !empty($pat['removed_at']));
+$r = $step(['step' => 'signin', 'claims' => $claims('t2u8', 'pat.renamed@example-msp.example.test')]);
+t('4c: so a changed address afterwards does not get them in either', $r['admitted'] === false && $denied($r, 'user_removed') && count($r['users']) === $peopleBefore);
+
+// ── 5. The one way back ────────────────────────────────────────────────────────────────────────────
+$r = $step(['step' => 'restore', 'tenant' => 1, 'id' => $tessId]);
+t('5a: another workspace cannot let them back in', $r['result']['changed'] === false && !empty($userBy($r['users'], 'suite_subject', 't2u7')['removed_at']));
+$r = $step(['step' => 'restore', 'tenant' => 2, 'id' => $tessId]);
+$row = $userBy($r['users'], 'suite_subject', 't2u7');
+t('5b: Let back in clears the stamp and switches the account on', $r['result'] === ['ok' => true, 'changed' => true] && (int)$row['is_active'] === 1 && empty($row['removed_at']));
+$r = $step(['step' => 'signin', 'claims' => $tess]);
+t('5c: they can sign in through 8 West ID again, as the same account', $r['admitted'] === true && $r['uid'] === $tessId && count($r['users']) === $peopleBefore);
+
+// ── 6. Why the row is kept: an erased row lets the person straight back in ──────────────────────────
+$db->exec('DELETE FROM users WHERE id = ' . $tessId);
+$r = $step(['step' => 'signin', 'claims' => $tess]);
+t('6: with the row erased (what Delete used to do) the next sign-in makes them a new account',
+    $r['admitted'] === true && $r['uid'] !== null && $r['uid'] !== $tessId && $userBy($r['users'], 'suite_subject', 't2u7') !== null);
+
+// ── 7. An ordinary disabled account is still refused as before, under its own reason ────────────────
+$db->exec("UPDATE users SET is_active = 0 WHERE suite_subject = 't2u7'");
+$r = $step(['step' => 'signin', 'claims' => $tess]);
+t('7: a disabled (not removed) account is refused as user_inactive, unchanged', $r['admitted'] === false && $denied($r, 'user_inactive'));
+
+// ── 8. Enrollment keys is for administrators only ──────────────────────────────────────────────────
+$keysAsTech = $step(['step' => 'page', 'uid' => 21, 'page' => 'enroll-keys.php']);
+$teamAsTech = $step(['step' => 'page', 'uid' => 21, 'page' => 'users.php']);
+t('8a: a technician is refused on Enrollment keys', $keysAsTech['status'] === 403 && !str_contains($keysAsTech['page'], 'Enrollment keys'));
+t('8b: with the same refusal another administrator-only page gives',
+    $keysAsTech['page'] === $teamAsTech['page'] && $keysAsTech['status'] === $teamAsTech['status'] && trim($keysAsTech['page']) === 'This page is for administrators only.');
+$palette = static function (array $r): array {
+    $data = json_decode($r['page'], true);
+    return is_array($data) ? array_column($data['pages'] ?? [], 'href') : ['unreadable: ' . substr($r['page'], 0, 200)];
+};
+$forTech = $palette($step(['step' => 'page', 'uid' => 21, 'page' => 'palette_data.php']));
+$forAdmin = $palette($step(['step' => 'page', 'uid' => 20, 'page' => 'palette_data.php']));
+t('8c: the search list offers a technician no link to it', !in_array('enroll-keys.php', $forTech, true) && in_array('deploy.php', $forTech, true));
+t('8d: an administrator is still offered it', in_array('enroll-keys.php', $forAdmin, true));
+
+echo $FAIL === 0 ? "REMOVED TEAMMATE TESTS PASSED: all $PASS checks passed.\n" : "REMOVED TEAMMATE TESTS FAILED: $FAIL of " . ($PASS + $FAIL) . " checks failed.\n";
+exit($FAIL === 0 ? 0 : 1);

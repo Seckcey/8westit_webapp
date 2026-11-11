@@ -134,3 +134,59 @@ test('Home\'s attention tile uses the words of the Needs attention headline', ()
   assert.match(home, /\$homeThings = max\(0, \(int\)\$home\['attention_count'\] - \$homeNetwork\);/);
   assert.doesNotMatch(home, /items need|item needs/);
 });
+
+// ── Three security decisions (Frankie, 2026-11-11) ──────────────────────────────────────────────
+test('Enrollment keys is for administrators only, and is offered to administrators only', () => {
+  const keys = read('portal/public/enroll-keys.php');
+  assert.ok(keys.includes('$user = require_admin();') && !/\$user = require_login\(\);/.test(keys));
+  assert.ok(keys.indexOf('$user = require_admin();') < keys.indexOf('csrf_check();'), 'refused before any POST is read');
+  const palette = read('portal/public/palette_data.php');
+  const adminOnly = palette.slice(palette.indexOf("if (($u['role'] ?? '') === 'admin') {"), palette.indexOf('$clients = [];'));
+  assert.ok(adminOnly.includes("'href' => 'enroll-keys.php'"), 'inside the administrators-only block');
+  assert.strictEqual(palette.split("'enroll-keys.php'").length - 1, 1);
+  assert.ok(!read('portal/lib/render.php').includes("'href' => 'enroll-keys.php'"), 'the rail has no link to it');
+});
+
+test('the audit pages read computer names for the viewer\'s workspace only', () => {
+  const lib = read('portal/lib/audit_trail.php');
+  assert.ok(lib.includes("$st = $pdo->prepare('SELECT id, hostname, display_name FROM agents WHERE tenant_id = ?');"));
+  assert.ok(lib.includes('$st->execute([$tenantId]);') && lib.includes('if ($tenantId <= 0) return [];'));
+  for (const page of ['portal/public/audit_trail.php', 'portal/public/audit_export.php']) {
+    const src = read(page);
+    assert.ok(src.includes('$agentsById = mp_audit_agent_labels(db(), tenant_require());'), page);
+    assert.doesNotMatch(src, /FROM\s+agents/i, `${page} has no read of its own on computers`);
+    // every read on the page carries the workspace
+    assert.ok(src.includes("'SELECT id, username FROM users WHERE tenant_id = ?', [tenant_require()]"));
+    assert.ok(src.includes("$where = 'created_at >= ? AND tenant_id = ?';") && src.includes('$bind  = [$fromUtc, tenant_require()];'));
+  }
+});
+
+test('a removed teammate is kept, switched off and stamped, and sign-in refuses them before anything else', () => {
+  const team = read('portal/public/users.php');
+  const del = team.slice(team.indexOf("} elseif ($action === 'delete') {"), team.indexOf("} elseif ($action === 'restore') {"));
+  assert.ok(del.includes("mp_user_remove(db(), tenant_require(), $id, gmdate('Y-m-d H:i:s'));"));
+  assert.ok(del.indexOf('elseif ($canRemove) {') < del.indexOf('DELETE FROM users'), 'the row is erased only where the column does not exist yet');
+  for (const action of ['toggle', 'reset', 'set_email']) {
+    const block = team.slice(team.indexOf(`} elseif ($action === '${action}') {`));
+    assert.ok(block.slice(0, block.indexOf('} elseif ($action ===', 10)).includes('elseif ($refuseRemoved($id)) {'), `${action} does not touch a removed person`);
+  }
+  const accounts = read('portal/lib/user_accounts.php');
+  assert.ok(accounts.includes("'UPDATE users SET is_active = 0, removed_at = ? WHERE id = ? AND tenant_id = ? AND removed_at IS NULL'"));
+  assert.ok(accounts.includes("'UPDATE users SET is_active = 1, removed_at = NULL WHERE id = ? AND tenant_id = ? AND removed_at IS NOT NULL'"));
+  // the session lookup finds active rows only, which is what ends a removed person's open sessions
+  assert.ok(read('portal/lib/tenancy.php').includes("'user_id'           => 'SELECT * FROM users WHERE id = ? AND is_active = 1',"));
+  // sign-in: refused after the row is found or claimed, before the address is synced or an account is made
+  const auth = read('portal/lib/auth.php');
+  const attempt = auth.slice(auth.indexOf('function suite_sso_attempt(): bool'), auth.indexOf('function logout(): void'));
+  const refuse = attempt.indexOf("return suite_sso_refuse('user_removed', $subject);");
+  assert.ok(refuse > 0 && attempt.includes("if ($user && !empty($user['removed_at'])) {"));
+  assert.ok(attempt.indexOf("tenant_resolve_by('suite_subject', $subject)") < refuse);
+  assert.ok(refuse < attempt.indexOf("'UPDATE users SET email = ? WHERE id = ? AND tenant_id = ?'"), 'before the address is synced');
+  assert.ok(refuse < attempt.indexOf('INSERT INTO users (tenant_id, username, password_hash'), 'before any account is made');
+  assert.ok(refuse < attempt.indexOf("'UPDATE users SET role = ? WHERE id = ? AND tenant_id = ?'"), 'before a role is applied');
+  assert.ok(refuse < attempt.indexOf("$_SESSION['uid'] = (int)$user['id'];"), 'before a session is made');
+  // the migration is one additive column, valid on MySQL 8.0
+  const migration = read('portal/db/migrations/2026-11-11_users_removed_at.sql');
+  assert.ok(migration.includes('ALTER TABLE users ADD COLUMN removed_at DATETIME NULL DEFAULT NULL;'));
+  assert.doesNotMatch(migration.replace(/\/\*[\s\S]*?\*\//g, ''), /IF NOT EXISTS|DROP |DELETE |UPDATE /i);
+});

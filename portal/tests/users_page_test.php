@@ -29,11 +29,13 @@ function db(): PDO {
     static $p;
     if ($p) return $p;
     $p = new PDO('sqlite::memory:');
+    // "no_removed" stands for a database where migration 2026-11-11_users_removed_at.sql has not run yet.
     $p->exec('CREATE TABLE users (id INTEGER PRIMARY KEY, tenant_id INTEGER, username TEXT, full_name TEXT, email TEXT,
-              role TEXT, is_active INTEGER, last_login_at TEXT)');
+              role TEXT, is_active INTEGER, last_login_at TEXT' . (empty($GLOBALS['test_no_removed']) ? ', removed_at TEXT' : '') . ')');
     foreach ($GLOBALS['test_rows'] as $r) {
         $p->prepare('INSERT INTO users (id, tenant_id, username, full_name, email, role, is_active, last_login_at) VALUES (?,?,?,?,?,?,?,?)')
-          ->execute([$r['id'], $r['tenant_id'], $r['username'], '', null, $r['role'], 1, null]);
+          ->execute([$r['id'], $r['tenant_id'], $r['username'], '', null, $r['role'], $r['is_active'] ?? 1, null]);
+        if (isset($r['removed_at'])) $p->prepare('UPDATE users SET removed_at = ? WHERE id = ?')->execute([$r['removed_at'], $r['id']]);
     }
     return $p;
 }
@@ -58,22 +60,30 @@ function mp_user_create(PDO $p, int $tenant, array $post): array {
     return ($post['username'] ?? '') === 'fails' ? ['ok' => false, 'error' => 'Synthetic failure.']
         : ['ok' => true, 'username' => (string)$post['username'], 'role' => 'tech', 'email' => 'x@example.test'];
 }
-function mp_user_set_email(PDO $p, int $tenant, int $id, mixed $email): array { return ['ok' => true, 'email' => null]; }
+function mp_user_set_email(PDO $p, int $tenant, int $id, mixed $email): array { $GLOBALS['emails']++; return ['ok' => true, 'email' => null]; }
 PHP);
+// Removing and restoring a teammate run through the REAL helpers, taken from lib/user_accounts.php.
+$realAccounts = (string)file_get_contents(__DIR__ . '/../lib/user_accounts.php');
+$removalAt = strpos($realAccounts, '/** Has the removed_at column been added? */');
+if ($removalAt === false) throw new RuntimeException('The removal helpers are missing from lib/user_accounts.php');
+file_put_contents($root . '/lib/user_accounts.php', "\n" . substr($realAccounts, $removalAt), FILE_APPEND);
 file_put_contents($root . '/run.php', <<<'PHP'
 <?php
 $input = json_decode(base64_decode($argv[1]), true, 16, JSON_THROW_ON_ERROR);
 $GLOBALS['test_user'] = $input['user'] + ['id' => 1, 'username' => 'synthetic'];
-$GLOBALS['test_rows'] = $input['rows']; $GLOBALS['creates'] = 0;
+$GLOBALS['test_rows'] = $input['rows']; $GLOBALS['creates'] = 0; $GLOBALS['emails'] = 0;
+$GLOBALS['test_no_removed'] = !empty($input['no_removed']);
 $_SESSION = $input['session']; $_POST = $input['post']; $_SERVER['REQUEST_METHOD'] = $input['method'];
 register_shutdown_function(static function (): void {
+    $people = [];
+    foreach (db()->query('SELECT * FROM users ORDER BY id')->fetchAll(PDO::FETCH_ASSOC) as $row) $people[(int)$row['id']] = $row;
     echo "\n__TEST_STATE__" . json_encode(['status' => http_response_code() ?: 200, 'creates' => $GLOBALS['creates'],
-        'flash' => $_SESSION['mp_flash'] ?? null]);
+        'emails' => $GLOBALS['emails'], 'flash' => $_SESSION['mp_flash'] ?? null, 'people' => $people]);
 });
 require __DIR__ . '/public/users.php';
 PHP);
-$run = static function (array $user, array $session = [], array $post = [], string $method = 'GET', array $rows = []) use ($root): array {
-    $arg = base64_encode(json_encode(compact('user', 'session', 'post', 'method', 'rows'), JSON_THROW_ON_ERROR));
+$run = static function (array $user, array $session = [], array $post = [], string $method = 'GET', array $rows = [], bool $no_removed = false) use ($root): array {
+    $arg = base64_encode(json_encode(compact('user', 'session', 'post', 'method', 'rows', 'no_removed'), JSON_THROW_ON_ERROR));
     $pipes = [];
     $proc = proc_open([PHP_BINARY, $root . '/run.php', $arg], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
     if (!is_resource($proc)) throw new RuntimeException('Child process unavailable');
@@ -130,5 +140,67 @@ $r = $run($other, [], ['username' => 'ok-user'] + $post, 'POST');
 users_check($r['creates'] === 1 && ($r['flash'][0] ?? '') === 'ok', 'Handler unchanged in another workspace');
 $r = $run($house, [], ['csrf' => 'forged'] + $post, 'POST');
 users_check($r['status'] === 403 && $r['creates'] === 0, 'Forged CSRF still refused');
+
+// ── Removing a teammate (Frankie, 2026-11-11): the row is kept, switched off and stamped ───────────
+$team = [
+    ['id' => 1, 'tenant_id' => 1, 'username' => 'boss', 'role' => 'admin'],
+    ['id' => 5, 'tenant_id' => 1, 'username' => 'tess-the-tech', 'role' => 'tech'],
+    ['id' => 9, 'tenant_id' => 2, 'username' => 'other-workspace-tech', 'role' => 'tech'],
+];
+$delete = ['csrf' => 'synthetic-csrf', 'action' => 'delete', 'id' => '5'];
+$r = $run($house, [], $delete, 'POST', $team);
+users_check(count($r['people']) === 3 && (int)$r['people'][5]['is_active'] === 0 && !empty($r['people'][5]['removed_at']),
+    'Delete keeps the row, switches it off and stamps it');
+users_check(($r['flash'][0] ?? '') === 'ok' && str_contains((string)$r['flash'][1], 'can no longer sign in to Milepost, including through 8 West ID'),
+    'Delete says what it did');
+users_check((int)$r['people'][1]['is_active'] === 1 && empty($r['people'][1]['removed_at']) && (int)$r['people'][9]['is_active'] === 1, 'Nobody else is touched');
+$r = $run($house, [], ['id' => '9'] + $delete, 'POST', $team);
+users_check((int)$r['people'][9]['is_active'] === 1 && empty($r['people'][9]['removed_at']), 'Another workspace\'s person cannot be removed from here');
+$r = $run($house, [], ['id' => '1'] + $delete, 'POST', $team);
+users_check(($r['flash'][0] ?? '') === 'err' && (int)$r['people'][1]['is_active'] === 1 && empty($r['people'][1]['removed_at']), 'An administrator cannot remove themself');
+$r = $run($house, [], ['csrf' => 'forged'] + $delete, 'POST', $team);
+users_check($r['status'] === 403 && empty($r['people'][5]['removed_at']), 'A forged request removes nobody');
+$r = $run(['tenant_id' => 1, 'role' => 'tech'], [], $delete, 'POST', $team);
+users_check($r['status'] === 403 && empty($r['people'][5]['removed_at']), 'A technician removes nobody');
+
+// A removed person is listed apart, with the one thing that can be done.
+$gone = $team;
+$gone[1] += ['is_active' => 0, 'removed_at' => '2026-11-10 10:00:00'];
+$gone[2] += ['is_active' => 0, 'removed_at' => '2026-11-10 10:00:00'];   // removed from the OTHER workspace
+$r = $run($house, [], [], 'GET', $gone);
+$teamTable = substr($r['html'], (int)strpos($r['html'], '<table class="grid users-grid"'));
+$teamTable = substr($teamTable, 0, (int)strpos($teamTable, '</table>'));
+$removedList = substr($r['html'], (int)strpos($r['html'], 'data-users-removed'));
+users_check(!str_contains($teamTable, 'tess-the-tech') && str_contains($teamTable, 'boss'), 'A removed person is not on the team list');
+users_check(str_contains($r['html'], 'data-users-removed') && str_contains($removedList, 'tess-the-tech')
+    && str_contains($removedList, 'name="action" value="restore"') && str_contains($removedList, '>Let back in</button>'), 'They are listed under Removed people with Let back in');
+users_check(!str_contains($r['html'], 'other-workspace-tech'), 'Another workspace\'s removed person is not listed');
+users_check(!str_contains($run($house, [], [], 'GET', $team)['html'], 'data-users-removed'), 'No Removed people section when nobody was removed');
+
+// Nothing else brings a removed person back: not Enable, not a new password, not a new address.
+foreach ([['action' => 'toggle', 'is_active' => '1'], ['action' => 'reset', 'password' => str_repeat('p', 12)], ['action' => 'set_email', 'email' => 'new@example.test']] as $attempt) {
+    $r = $run($house, [], ['csrf' => 'synthetic-csrf', 'id' => '5'] + $attempt, 'POST', $gone);
+    users_check(($r['flash'][0] ?? '') === 'err' && str_contains((string)$r['flash'][1], 'was removed from the team')
+        && (int)$r['people'][5]['is_active'] === 0 && !empty($r['people'][5]['removed_at']) && $r['emails'] === 0,
+        'A removed person is not changed by ' . $attempt['action']);
+}
+// ...except Let back in, in their own workspace only.
+$restore = ['csrf' => 'synthetic-csrf', 'action' => 'restore', 'id' => '5'];
+$r = $run($house, [], $restore, 'POST', $gone);
+users_check((int)$r['people'][5]['is_active'] === 1 && empty($r['people'][5]['removed_at']) && ($r['flash'][0] ?? '') === 'ok', 'Let back in clears the stamp and switches the account on');
+users_check((int)$r['people'][9]['is_active'] === 0 && !empty($r['people'][9]['removed_at']), 'Let back in touches nobody else');
+$r = $run($house, [], ['id' => '9'] + $restore, 'POST', $gone);
+users_check((int)$r['people'][9]['is_active'] === 0 && !empty($r['people'][9]['removed_at']) && ($r['flash'][0] ?? '') === 'err', 'Another workspace\'s removed person cannot be let back in from here');
+$r = $run($house, [], ['id' => '1'] + $restore, 'POST', $gone);
+users_check(($r['flash'][0] ?? '') === 'err', 'Let back in on someone who was not removed says so');
+// Ordinary Disable and Enable still work for people who were not removed.
+$r = $run($house, [], ['csrf' => 'synthetic-csrf', 'action' => 'toggle', 'id' => '5', 'is_active' => '0'], 'POST', $team);
+users_check((int)$r['people'][5]['is_active'] === 0 && empty($r['people'][5]['removed_at']) && ($r['flash'][1] ?? '') === 'User disabled.', 'Disable is still only Disable');
+
+// Before the migration is applied the page still works, and Delete erases the row as it always did.
+$r = $run($house, [], [], 'GET', $team, true);
+users_check($r['status'] === 200 && str_contains($r['html'], 'tess-the-tech') && !str_contains($r['html'], 'data-users-removed'), 'Without the column the page opens as before');
+$r = $run($house, [], $delete, 'POST', $team, true);
+users_check(count($r['people']) === 2 && !isset($r['people'][5]) && ($r['flash'][1] ?? '') === 'User deleted.', 'Without the column Delete erases the row, as before');
 
 echo "Users page: $count checks passed\n";

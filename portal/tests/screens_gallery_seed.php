@@ -88,6 +88,8 @@ put($pdo, 'tenant_provision_requests', ['correlation_id' => uuid(2002), 'request
 put($pdo, 'clients', ['id' => 50, 'tenant_id' => 2, 'name' => 'Seabright Bakery', 'notes' => '', 'created_at' => at(86400), 'suite_customer_id' => uuid(50), 'suite_customer_version' => 1]);
 put($pdo, 'onboarding_tutorial_state', ['tenant_id' => 2, 'user_id' => 3, 'tutorial_key' => 'first_endpoint', 'tutorial_version' => 1, 'status' => 'paused', 'last_scene' => 'create_deployment', 'created_at' => at(86400 * 2), 'updated_at' => at(86400)]);
 put($pdo, 'users', ['id' => 4, 'tenant_id' => 1, 'username' => 'sam.okafor@example.test', 'email' => 'sam.okafor@example.test', 'password_hash' => $hash, 'full_name' => 'Sam Okafor', 'role' => 'tech', 'is_active' => 0, 'created_at' => at(86400 * 300), 'last_login_at' => at(86400 * 120)]);
+// Someone an administrator removed from the team: kept, switched off and stamped, so Team lists them under "Removed people".
+put($pdo, 'users', ['id' => 8, 'tenant_id' => 1, 'username' => 'casey.lindqvist@example.test', 'email' => 'casey.lindqvist@example.test', 'password_hash' => $hash, 'full_name' => 'Casey Lindqvist', 'role' => 'tech', 'is_active' => 0, 'created_at' => at(86400 * 250), 'last_login_at' => at(86400 * 20), 'removed_at' => at(86400 * 6)]);
 
 // ───────────────────────── clients and sites ─────────────────────────
 $clients = [

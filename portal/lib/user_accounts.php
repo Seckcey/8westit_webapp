@@ -135,3 +135,71 @@ function mp_user_set_email(PDO $pdo, int $tenantId, int $userId, mixed $typed): 
     }
     return ['ok' => true, 'email' => $input['email']];
 }
+
+/* ══ Removing a teammate (Frankie, 2026-11-11) ═══════════════════════════════════════════════════
+ *
+ * "Delete" used to erase the row. 8 West ID is the master list of people, so the next 8 West ID
+ * sign-in made that person a fresh account with their old access. A removed person now keeps their
+ * row, switched off and stamped: is_active = 0 already ends their open sessions (the session lookup
+ * only finds active rows) and refuses password and 8 West ID sign-in, and removed_at is what stops
+ * the row being re-enabled by a stray click or re-created at the next sign-in (suite_sso_attempt()
+ * in lib/auth.php refuses a removed row before it claims or creates anything).
+ *
+ * The column comes from migration 2026-11-11_users_removed_at.sql. Until it is applied these helpers
+ * report "not supported" and the Team page erases the row as it always did.
+ */
+
+/** Has the removed_at column been added? */
+function mp_user_removal_supported(PDO $pdo, int $tenantId): bool
+{
+    try {
+        tenant_query($pdo, 'SELECT removed_at FROM users WHERE tenant_id = ? LIMIT 1', [$tenantId], $tenantId);
+        return true;
+    } catch (TenantScopeMissing|TenantNotScoped $e) {
+        throw $e;
+    } catch (Throwable $e) {
+        return false;
+    }
+}
+
+/** Was this person removed from the workspace? (false for an unknown id, and before the migration) */
+function mp_user_is_removed(PDO $pdo, int $tenantId, int $userId): bool
+{
+    try {
+        $row = tenant_query($pdo, 'SELECT removed_at FROM users WHERE id = ? AND tenant_id = ?', [$userId, $tenantId], $tenantId)->fetch();
+    } catch (TenantScopeMissing|TenantNotScoped $e) {
+        throw $e;
+    } catch (Throwable $e) {
+        return false;
+    }
+    return is_array($row) && !empty($row['removed_at']);
+}
+
+/**
+ * Remove one person from the workspace: switch the account off and stamp it. Their open sessions end
+ * at their next request and no sign-in, by password or through 8 West ID, lets them back in.
+ * Idempotent; an administrator cannot remove themself here (the page refuses that first).
+ *
+ * @return array{ok: bool, changed: bool}
+ */
+function mp_user_remove(PDO $pdo, int $tenantId, int $userId, string $nowUtc): array
+{
+    $st = tenant_query($pdo,
+        'UPDATE users SET is_active = 0, removed_at = ? WHERE id = ? AND tenant_id = ? AND removed_at IS NULL',
+        [$nowUtc, $userId, $tenantId], $tenantId);
+    return ['ok' => true, 'changed' => $st->rowCount() > 0];
+}
+
+/**
+ * Let a removed person back in: clear the stamp and switch the account on. They sign in again the
+ * way they did before; nothing about their role or 8 West ID link is changed here.
+ *
+ * @return array{ok: bool, changed: bool}
+ */
+function mp_user_restore(PDO $pdo, int $tenantId, int $userId): array
+{
+    $st = tenant_query($pdo,
+        'UPDATE users SET is_active = 1, removed_at = NULL WHERE id = ? AND tenant_id = ? AND removed_at IS NOT NULL',
+        [$userId, $tenantId], $tenantId);
+    return ['ok' => true, 'changed' => $st->rowCount() > 0];
+}

@@ -24,8 +24,10 @@ if (!$u) json_err('Unauthorized', 401);
 // The rail, by the rail's names. Then the few pages that are reached from a button instead.
 $pages = mp_nav_pages($u);
 $pages[] = ['label' => 'Add computer', 'href' => 'deploy.php', 'keys' => 'add a computer install setup link deploy'];
-$pages[] = ['label' => 'Enrollment keys', 'href' => 'enroll-keys.php', 'keys' => 'install keys agents'];
 if (($u['role'] ?? '') === 'admin') {
+    // Administrator-only pages are offered to administrators only: a technician is not shown a link
+    // to a page that will refuse them.
+    $pages[] = ['label' => 'Enrollment keys', 'href' => 'enroll-keys.php', 'keys' => 'install keys agents'];
     $pages[] = ['label' => 'Script Library', 'href' => 'script_library.php'];
 }
 
