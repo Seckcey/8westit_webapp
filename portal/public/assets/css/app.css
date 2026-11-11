@@ -1221,6 +1221,36 @@ form[data-email-form]{flex-wrap:nowrap;align-items:center;gap:8px}
 .users-row-for{align-self:center;font-weight:600}
 .users-how{margin:14px 0 0}
 
+/* Item 26 — standalone sign-in, password reset and first-run pages. */
+.mp-entry-page.mp-entry-finished{grid-template-columns:minmax(0,1fr);grid-template-rows:1fr}
+.mp-entry-finished .login-card{align-self:center}
+.mp-entry-page .login-hero{min-height:600px;justify-content:flex-start;gap:clamp(64px,16vh,160px)}
+.mp-entry-page .login-brand{display:flex;align-items:center;gap:12px;flex-wrap:nowrap}
+.mp-entry-page .login-logo{width:40px;height:40px;object-fit:contain;flex:none;margin:0;border-radius:0}
+.mp-entry-page .login-brand .badge{margin:0;width:40px;height:40px;font-size:22px;flex:none}
+.mp-entry-wordmark{font:700 20px/1.2 var(--font-display);color:#fff}
+.mp-entry-wordmark small{display:block;margin-top:3px;color:#D6E4F7;font:400 13px/1.4 var(--font-ui)}
+.mp-entry-intro{position:relative;z-index:1;padding-bottom:110px}
+.mp-entry-intro h2{max-width:16ch;margin:0;color:#fff;font:700 34px/1.15 var(--font-display);letter-spacing:-.01em}
+.mp-entry-intro p{max-width:40ch;margin:16px 0 0;color:#D6E4F7;font-size:15px;line-height:1.6}
+.mp-entry-page .login-card{max-width:520px;padding:48px 40px;min-width:0}
+.mp-entry-page .login-card h1{margin:0 0 24px;font:700 26px/1.2 var(--font-display);letter-spacing:-.01em}
+.mp-entry-page .login-card .mp-callout{margin-bottom:20px}
+.mp-entry-actions{display:flex;align-items:center;flex-wrap:wrap;gap:12px;margin-top:20px}
+.mp-entry-page .mp-entry-actions button{width:auto;margin:0}
+.mp-entry-actions a,.mp-entry-back a{display:inline-flex;align-items:center;min-height:36px;font-size:14px}
+.mp-entry-back{margin:14px 0 0}
+.mp-entry-page input{min-width:0}
+@media(max-width:859px){
+  .mp-entry-page .login-hero{min-height:0;padding:24px;gap:24px}
+  .mp-entry-intro{padding-bottom:0}
+  .mp-entry-intro h2{max-width:26ch;font-size:24px}
+  .mp-entry-intro p{margin-top:10px;font-size:14px}
+  .mp-entry-page .login-card{padding:28px 24px 40px}
+  .mp-entry-page .login-card h1{font-size:24px}
+  .mp-entry-page input,.mp-entry-page button,.mp-entry-page .login-sso,
+  .mp-entry-actions a,.mp-entry-back a{min-height:44px}
+
 /* Westy home. The first card asks the question and lists computers one a row: name, client, whether it is
    online, and the one thing to do next. Below it, a row of jumps to the sections of the same page. */
 .westy-ask-list{list-style:none;margin:12px 0 0;padding:0}

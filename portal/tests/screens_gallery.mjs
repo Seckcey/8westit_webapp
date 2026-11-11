@@ -291,7 +291,6 @@ const SCREEN_STATES = {
   'westy_diag.php': [{ state: 'report', query: 'session=1' }, { state: 'report-connected', query: 'session=1', connected: true }],
   'westy_queue.php': [{ state: 'awaiting-approval', query: 'id=7e57a11e-0b5e-4c1a-9d2e-00000000a11e' }],
   'compliance_pack.php': [{ state: 'default', query: 'id=10' }],
-  'setup.php': [],
   'suite_customer_metadata.php': [{ state: 'default', query: 'customer_id={client10.customer_id}' },
     { state: '8west-id-sign-in', query: 'customer_id={client10.customer_id}', sso: 'house-admin', roles: ['admin'] }],
   'mobile_devices.php': [{ state: 'default' }, { state: 'clinic', query: 'client=40' },
@@ -327,6 +326,15 @@ const SCREEN_STATES = {
     { state: 'rejected-tab', dataset: 'approvals_three', prepare: 'three', query: 'tab=rejected' },
     { state: 'opened-from-approved', dataset: 'approvals_three', prepare: 'three', query: 'tab=approved&focus=script-1' },
     { state: 'nothing-waiting', dataset: 'approvals_done', prepare: 'done' }],
+  // Item 26: public entry pages, including generic errors and the post-setup sign-in notice.
+  'login.php': [{ state: 'default' }, { state: 'account-created', query: 'setup=done' },
+    { state: 'password-refused', own: true, steps: [
+      { fill: ['input[name="username"]', 'not-signed-in@example.test'] },
+      { fill: ['input[name="password"]', 'deliberately-incorrect'] }, { submit: 'button[type="submit"]' }] }],
+  'password_reset.php': [{ state: 'default' },
+    { state: 'request-sent', own: true, steps: [
+      { fill: ['input[name="email"]', 'not-signed-in@example.test'] }, { submit: 'button[type="submit"]' }] }],
+  'setup.php': [{ state: 'already-finished' }],
 };
 
 /** Extra datasets: [screen, dataset, state]. */

@@ -165,18 +165,23 @@ $csrf = csrf_token();
 <script>(function(){try{var t=localStorage.getItem('mp-theme')||'system';document.documentElement.setAttribute('data-theme',t);}catch(e){document.documentElement.setAttribute('data-theme','system');}})();</script>
 <link rel="stylesheet" href="assets/css/app.css?v=<?= e(MP_ASSET_VER) ?>">
 </head>
-<body class="login-body">
+<body class="login-body mp-entry-page">
 <header class="login-hero">
   <div class="login-brand">
-    <h1>Reset password</h1>
-    <p>Milepost · 8 West IT</p>
+    <img src="assets/brand/milepost-logo-square-20260907.png" alt="Milepost — 8 West IT 365" class="login-logo" width="1254" height="1254">
+    <div class="mp-entry-wordmark">Milepost<small>by 8 West IT</small></div>
+  </div>
+  <div class="mp-entry-intro">
+    <h2>Every computer you look after, in one place.</h2>
+    <p>See what needs attention, connect in a click, and keep clients' machines healthy.</p>
   </div>
 </header>
 <main class="login-card">
+  <h1>Reset your password</h1>
   <?php if ($notice): ?><div class="alert<?= $notice[0] === 'ok' ? ' alert-ok' : '' ?>"><?= e($notice[1]) ?></div><?php endif; ?>
 
   <?php if ($mode === 'perform'): ?>
-  <form method="post" autocomplete="off">
+  <form method="post">
     <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
     <input type="hidden" name="action" value="perform">
     <input type="hidden" name="t" value="<?= e($token) ?>">
@@ -185,13 +190,13 @@ $csrf = csrf_token();
     <button class="btn-primary" type="submit">Set new password</button>
   </form>
   <?php else: ?>
-  <form method="post" autocomplete="off">
+  <form method="post">
     <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
     <input type="hidden" name="action" value="request">
-    <label>Your account email<input type="email" name="email" required autofocus placeholder="you@8westit.com"></label>
+    <label>Your account email<input type="email" name="email" required autofocus autocomplete="username" placeholder="you@example.com"></label>
     <button class="btn-primary" type="submit">Email me a reset link</button>
   </form>
-  <p class="small" style="text-align:center;margin:14px 0 0"><a href="login.php">&larr; Back to sign in</a></p>
+  <p class="mp-entry-back"><a href="login.php">&larr; Back to sign in</a></p>
   <?php endif; ?>
 </main>
 </body>
