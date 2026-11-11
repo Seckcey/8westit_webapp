@@ -107,6 +107,7 @@ jobs:
           php portal/tests/users_page_test.php
           php portal/tests/removed_teammate_signin_test.php
           php portal/tests/audit_trail_scope_test.php
+          php portal/tests/westy_hub_waiting_test.php
           php portal/tests/compliance_scope_test.php
           php portal/tests/setup_links_admin_only_test.php
           php portal/tests/setup_status_test.php

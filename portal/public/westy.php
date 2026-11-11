@@ -7,6 +7,7 @@ require_once __DIR__ . '/../lib/westy_feedback.php';
 require_once __DIR__ . '/../lib/westy_feedback_render.php';
 require_once __DIR__ . '/../lib/native_management.php';
 require_once __DIR__ . '/../lib/activity_events.php';
+require_once __DIR__ . '/../lib/westy_alert_queue.php';   // read only here: is an approval waiting in this person's queue?
 
 enforce_https();
 header('Cache-Control: no-store, private');
@@ -55,14 +56,41 @@ catch (MpFeedbackException $error) { $feedbackData = null; $feedbackError = mp_f
 catch (RuntimeException $error) { $feedbackData = null; $feedbackError = mp_feedback_error_message($error->getMessage()); }
 catch (Throwable) { $feedbackData = null; $feedbackError = mp_feedback_error_message('feedback_unavailable'); }
 $name = static fn(array $row): string => trim((string)($row['display_name'] ?? '')) ?: (string)$row['hostname'];
+
+// An approval waiting in this person's alert queue is said once, near the top. Who may be told is the
+// queue's own owner rule; anything else, or any failure, simply shows no reminder (lib/westy_hub.php).
+$waiting = mp_westy_hub_waiting($pdo,$user);
+// Saved sessions in two lists: what Westy is still working on, and what is finished.
+$inProgress = $finished = [];
+foreach ($sessions as $session) {
+    $state = mp_westy_hub_session_state((string)$session['status']);
+    if ($state['open']) $inProgress[] = $session + ['_state' => $state]; else $finished[] = $session + ['_state' => $state];
+}
+// With nothing typed, the first few computers are enough to start from; a search shows every match.
+$deviceTotal = count($devices);
+$devicesShown = $search === '' && !$selected ? array_slice($devices,0,8) : $devices;
+// A stored UTC time as "2h ago", with the stored value on it.
+$when = static function (?string $utc): string {
+    $utc = (string)$utc;
+    return $utc === '' ? '<span class="muted">Not recorded</span>'
+        : '<time datetime="' . e(str_replace(' ','T',$utc) . 'Z') . '" title="' . e($utc) . ' UTC">' . e(time_ago($utc)) . '</time>';
+};
+$sessionRows = static function (array $rows) use ($name,$when): void { ?>
+  <table class="grid mini westy-list" data-phone="stack">
+    <thead><tr><th>Problem</th><th>Computer</th><th>Status</th><th>Started</th></tr></thead>
+    <tbody><?php foreach ($rows as $session): ?><tr>
+      <td data-label="Problem"><a href="westy_diag.php?session=<?= (int)$session['id'] ?>"><?= e((string)$session['problem']) ?></a></td>
+      <td data-label="Computer"><?= e($name($session)) ?></td>
+      <td data-label="Status"><span class="tag <?= e($session['_state']['tone']) ?>"><?= e($session['_state']['label']) ?></span></td>
+      <td data-label="Started" class="muted small"><?= $when($session['created_at'] ?? null) ?></td>
+    </tr><?php endforeach; ?></tbody>
+  </table>
+<?php };
 layout_header('Westy',$user);
 ?>
 <div class="westy-hub" style="overflow-wrap:anywhere">
 <div class="page-head"><h2>Westy</h2><a class="btn-sm btn-ghost" href="work_queue.php">Needs attention</a></div>
-<p class="page-sub">Choose a computer, ask Westy for help, and follow the work already underway.</p>
-<nav class="filters" aria-label="Westy sections">
-  <a href="#westy-recommendations">Recommended next steps</a> · <a href="#westy-computers">Computers</a> · <a href="#westy-alerts">Alerts</a> · <a href="#westy-queries">Saved diagnostics</a> · <a href="#westy-tasks">Tasks &amp; history</a> · <a href="westy.php?fb_sort=date_desc#westy-feedback">Reply feedback</a>
-</nav>
+<p class="page-sub">Ask Westy to look into a problem, and follow what it is working on.</p>
 <?php if ($selected): ?>
 <section class="card" aria-labelledby="westy-selected">
   <h3 id="westy-selected"><?= e($name($selected)) ?></h3>
@@ -74,9 +102,9 @@ layout_header('Westy',$user);
   <?php if (!agent_is_online($selected)): ?><p class="muted small">This computer is offline. Its saved results remain available; diagnostics require an online supported computer.</p><?php endif; ?>
 </section>
 <?php endif; ?>
-<?php mp_westy_opportunities_render($recommendations,$recommendationsUnavailable); ?>
-<section class="card" id="westy-computers" aria-labelledby="westy-computers-title">
-  <h3 id="westy-computers-title">Computers</h3>
+<section class="card westy-ask" id="westy-computers" aria-labelledby="westy-computers-title">
+  <h3 id="westy-computers-title">What should Westy look into?</h3>
+  <p class="muted">Start with the computer.</p>
   <form method="get" action="westy.php" class="inline-form">
     <label for="westy-search">Find a computer or client
       <input id="westy-search" name="q" value="<?= e($search) ?>" maxlength="128" type="search"></label>
@@ -84,43 +112,86 @@ layout_header('Westy',$user);
     <button type="submit" class="btn-ghost">Search</button>
   </form>
   <?php if (!$devices): ?><p class="muted">No permitted computers match this search.</p><?php endif; ?>
-  <ul><?php foreach ($devices as $device): ?><li>
-    <a href="westy.php?agent_id=<?= (int)$device['id'] ?>"><?= e($name($device)) ?></a>
-    <span class="muted small">— <?= e((string)($device['client_name'] ?? 'Unassigned')) ?> · <?= agent_is_online($device) ? 'Online' : 'Offline' ?></span>
+  <?php /* Each computer is one row. A computer that is online and can run Westy's checks goes straight to
+           asking; any other opens its own page, and the row says why Westy cannot start there. */ ?>
+  <ul class="westy-ask-list"><?php foreach ($devicesShown as $device):
+      $online = agent_is_online($device); $capable = mp_agent_supports_capability($device,'powershell_jobs'); ?><li>
+    <a class="westy-ask-name" href="westy.php?agent_id=<?= (int)$device['id'] ?>"><?= e($name($device)) ?></a>
+    <span class="muted small westy-ask-client"><?= e((string)($device['client_name'] ?? 'Unassigned')) ?></span>
+    <span class="small westy-ask-state"><span class="dot <?= $online ? 'dot-on' : 'dot-off' ?> dot-lead" aria-hidden="true"></span><?= $online ? 'Online' : 'Offline' ?></span>
+    <?php if ($online && $capable): ?><a class="btn-sm westy-ask-go" href="westy_diag.php?agent_id=<?= (int)$device['id'] ?>" aria-label="Ask Westy about <?= e($name($device)) ?>">Ask Westy</a>
+    <?php else: ?><a class="btn-sm btn-ghost westy-ask-go" href="agent.php?id=<?= (int)$device['id'] ?>" aria-label="Open <?= e($name($device)) ?>">Open computer</a>
+      <?php if (!$capable): ?><span class="muted small westy-ask-why">Westy can't run checks on this computer yet</span><?php endif; ?><?php endif; ?>
   </li><?php endforeach; ?></ul>
-  <?php if ($moreDevices): ?><p class="muted small">Showing the first 100 matches. Narrow your search to find another computer.</p><?php endif; ?>
+  <?php if (count($devicesShown) < $deviceTotal): ?><p class="muted small">Showing <?= count($devicesShown) ?> of <?= $moreDevices ? 'more than 100' : $deviceTotal ?> computers. Search to find another.</p>
+  <?php elseif ($moreDevices): ?><p class="muted small">Showing the first 100 matches. Narrow your search to find another computer.</p><?php endif; ?>
+</section>
+<?php if ($waiting): ?>
+<div class="mp-callout mp-callout-caution" role="status" data-westy-waiting><div>
+  <strong><?= (int)$waiting['count'] ?> <?= $waiting['count'] === 1 ? 'action is' : 'actions are' ?> waiting for <?= $waiting['own'] ? 'your approval' : 'approval' ?>.</strong>
+  <p><?= e($waiting['alert_message']) ?><?= $waiting['device_name'] !== '' ? ' on ' . e($waiting['device_name']) : '' ?></p></div>
+  <a class="btn-ghost" href="westy_queue.php?id=<?= e(rawurlencode($waiting['queue_id'])) ?>">Review</a></div>
+<?php endif; ?>
+<nav class="westy-jump" aria-label="Westy sections">
+  <?php /* A jump is offered only to a place that is on the page. The two lists of saved sessions are
+           there only when there are saved sessions; without any, one jump goes to the section itself. */ ?>
+  <?php if ($sessions): ?>
+  <a class="btn-sm btn-ghost" href="#westy-progress">In progress<?= $inProgress ? ' ' . count($inProgress) : '' ?></a>
+  <a class="btn-sm btn-ghost" href="#westy-finished">Finished</a>
+  <?php else: ?>
+  <a class="btn-sm btn-ghost" href="#westy-queries">Saved diagnostics</a>
+  <?php endif; ?>
+  <a class="btn-sm btn-ghost" href="#westy-alerts">Alerts<?= $alerts ? ' ' . count($alerts) : '' ?></a>
+  <a class="btn-sm btn-ghost" href="#westy-recommendations">Recommended next steps</a>
+  <a class="btn-sm btn-ghost" href="#westy-tasks">Tasks &amp; history</a>
+  <a class="btn-sm btn-ghost" href="westy.php?fb_sort=date_desc#westy-feedback">Reply feedback</a>
+</nav>
+<section class="card" id="westy-queries" aria-labelledby="westy-queries-title">
+  <h3 id="westy-queries-title">Saved diagnostics</h3>
+  <p class="muted small">Your latest 20 saved sessions<?= ($user['role'] ?? '') === 'admin' ? ' and sessions available to administrators' : '' ?><?= $selected ? ', for this computer' : '' ?>. Quick chat replies remain in the existing chat window.</p>
+  <?php if ($sessionsUnavailable): ?><p role="status">Saved diagnostics are unavailable on this installation.</p>
+  <?php elseif (!$sessions): ?><p class="muted">Westy hasn't looked into anything yet. Choose a computer above to start.</p>
+  <?php else: ?>
+  <h4 id="westy-progress">In progress</h4>
+  <?php if ($inProgress): $sessionRows($inProgress); else: ?><p class="muted">Nothing is in progress.</p><?php endif; ?>
+  <h4 id="westy-finished">Finished</h4>
+  <?php if ($finished): $sessionRows($finished); else: ?><p class="muted">Nothing has finished yet.</p><?php endif; ?>
+  <?php endif; ?>
+  <p><a href="westy_diag.php<?= $agentId ? '?agent_id=' . $agentId : '' ?>">Open Westy troubleshooting</a></p>
 </section>
 <section class="card" id="westy-alerts" aria-labelledby="westy-alerts-title">
   <h3 id="westy-alerts-title">Alerts</h3>
   <p class="muted small">From the latest 200 active alerts in Needs attention<?= $selected ? ', filtered to this computer' : '' ?>.</p>
-  <?php if (!$alerts): ?><p class="muted">No active alerts found in these recent results.</p><?php endif; ?>
-  <ul><?php foreach ($alerts as $alert): ?><li>
-    <a href="agent.php?id=<?= (int)$alert['agent_id'] ?>&amp;tab=timeline"><?= e((string)$alert['message']) ?></a>
-    <span class="muted small">— <?= e($name($alert)) ?> · <?= e((string)$alert['severity']) ?> · <?= e((string)$alert['status']) ?></span>
-  </li><?php endforeach; ?></ul>
-  <a href="work_queue.php">Review alerts and existing Westy queues</a>
+  <?php if (!$alerts): ?><p class="muted">No active alerts found in these recent results.</p><?php else: ?>
+  <table class="grid mini westy-list" data-phone="stack">
+    <thead><tr><th>Alert</th><th>Computer</th><th>Severity</th><th>Status</th></tr></thead>
+    <tbody><?php foreach ($alerts as $alert): $severity = mp_event_alert_sev($alert['severity'] ?? ''); $status = (string)$alert['status']; ?><tr>
+      <td data-label="Alert"><a href="agent.php?id=<?= (int)$alert['agent_id'] ?>&amp;tab=timeline"><?= e((string)$alert['message']) ?></a></td>
+      <td data-label="Computer"><?= e($name($alert)) ?></td>
+      <td data-label="Severity"><span class="tag tag-sev-<?= e($severity) ?>"><?= e(ucfirst($severity)) ?></span></td>
+      <td data-label="Status"><?= e(['open' => 'Open', 'acked' => 'Acknowledged', 'resolved' => 'Resolved'][$status] ?? $status) ?></td>
+    </tr><?php endforeach; ?></tbody>
+  </table>
+  <?php endif; ?>
+  <p><a href="work_queue.php">Review alerts and existing Westy queues</a></p>
 </section>
-<section class="card" id="westy-queries" aria-labelledby="westy-queries-title">
-  <h3 id="westy-queries-title">Saved diagnostics</h3>
-  <p class="muted small">Your latest 20 saved sessions<?= ($user['role'] ?? '') === 'admin' ? ' and sessions available to administrators' : '' ?>. Quick chat replies remain in the existing chat window.</p>
-  <?php if ($sessionsUnavailable): ?><p role="status">Saved diagnostics are unavailable on this installation.</p>
-  <?php elseif (!$sessions): ?><p class="muted">No saved diagnostic sessions found.</p><?php endif; ?>
-  <ul><?php foreach ($sessions as $session): ?><li>
-    <a href="westy_diag.php?session=<?= (int)$session['id'] ?>"><?= e((string)$session['problem']) ?></a>
-    <span class="muted small">— <?= e($name($session)) ?> · <?= e((string)$session['status']) ?> · <?= e((string)$session['created_at']) ?> UTC</span>
-  </li><?php endforeach; ?></ul>
-  <a href="westy_diag.php<?= $agentId ? '?agent_id=' . $agentId : '' ?>">Open Westy troubleshooting</a>
-</section>
+<?php mp_westy_opportunities_render($recommendations,$recommendationsUnavailable); ?>
 <section class="card" id="westy-tasks" aria-labelledby="westy-tasks-title">
   <h3 id="westy-tasks-title">Tasks &amp; history</h3>
   <p class="muted small">Latest 20 stored computer tasks. A completed task is a recorded result; recovery still needs its existing monitoring evidence.</p>
   <?php if ($jobsUnavailable): ?><p role="status">Task history is unavailable on this installation.</p>
-  <?php elseif (!$jobs): ?><p class="muted">No recent computer tasks found.</p><?php endif; ?>
-  <ul><?php foreach ($jobs as $job): $event = mp_event_from_job($job); ?><li>
-    <a href="agent.php?id=<?= (int)$job['agent_id'] ?>&amp;tab=timeline"><?= e($event['title']) ?></a>
-    <span class="muted small">— <?= e($name($job)) ?> · <?= e($event['detail']) ?> · <?= e($event['ts']) ?> UTC</span>
-  </li><?php endforeach; ?></ul>
-  <?php if ($selected): ?><a href="agent.php?id=<?= $agentId ?>&amp;tab=timeline">Open this computer’s full activity</a><?php endif; ?>
+  <?php elseif (!$jobs): ?><p class="muted">No recent computer tasks found.</p><?php else: ?>
+  <table class="grid mini westy-list" data-phone="stack">
+    <thead><tr><th>Task</th><th>Computer</th><th>Result</th><th>Started</th></tr></thead>
+    <tbody><?php foreach ($jobs as $job): $event = mp_event_from_job($job); ?><tr>
+      <td data-label="Task"><a href="agent.php?id=<?= (int)$job['agent_id'] ?>&amp;tab=timeline"><?= e($event['title']) ?></a></td>
+      <td data-label="Computer"><?= e($name($job)) ?></td>
+      <td data-label="Result"><?= e($event['detail']) ?></td>
+      <td data-label="Started" class="muted small"><?= $when($event['ts']) ?></td>
+    </tr><?php endforeach; ?></tbody>
+  </table>
+  <?php endif; ?>
+  <?php if ($selected): ?><p><a href="agent.php?id=<?= $agentId ?>&amp;tab=timeline">Open this computer’s full activity</a></p><?php endif; ?>
 </section>
 <?php mp_feedback_render($feedbackQuery,$feedbackData,$feedbackError); ?>
 </div>

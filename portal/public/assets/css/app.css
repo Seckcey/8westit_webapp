@@ -1250,4 +1250,29 @@ form[data-email-form]{flex-wrap:nowrap;align-items:center;gap:8px}
   .mp-entry-page .login-card h1{font-size:24px}
   .mp-entry-page input,.mp-entry-page button,.mp-entry-page .login-sso,
   .mp-entry-actions a,.mp-entry-back a{min-height:44px}
+
+/* Westy home. The first card asks the question and lists computers one a row: name, client, whether it is
+   online, and the one thing to do next. Below it, a row of jumps to the sections of the same page. */
+.westy-ask-list{list-style:none;margin:12px 0 0;padding:0}
+.westy-ask-list>li{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,4fr) 96px 132px;align-items:center;column-gap:14px;row-gap:2px;
+  min-height:48px;padding:6px 4px;border-top:1px solid var(--line)}
+.westy-ask-list>li:first-child{border-top:0}
+.westy-ask-name{font-weight:600;min-width:0}
+.westy-ask-client{min-width:0}
+.westy-ask-state{white-space:nowrap}
+.westy-ask-go{justify-self:end;white-space:nowrap}
+.westy-ask-why{grid-column:1/-1;justify-self:end}
+.westy-jump{display:flex;flex-wrap:wrap;gap:8px;margin:16px 0}
+/* the reminder's one button is a button, not an underlined link */
+.mp-callout-caution a.btn-ghost{text-decoration:none;color:var(--ink);margin-top:0}
+.westy-hub h4{margin:16px 0 8px;font-size:15px}
+.westy-list td{vertical-align:top}
+.westy-list td:last-child{white-space:nowrap}
+@media (max-width:640px){
+  .westy-ask-list>li{grid-template-columns:minmax(0,1fr) auto;padding:10px 2px}
+  .westy-ask-name{grid-column:1}
+  .westy-ask-state{grid-column:2;grid-row:1;justify-self:end}
+  .westy-ask-client{grid-column:1;grid-row:2}
+  .westy-ask-go{grid-column:2;grid-row:2}
+  .westy-ask-why{grid-row:3;justify-self:start}
 }
