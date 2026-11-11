@@ -19,6 +19,23 @@
   function targetName(item) {
     return (item.client_name || 'Client #' + item.client_id) + ' · ' + item.device_name + ' (computer #' + item.agent_id + ')';
   }
+  // How long an approval has left, in words. The server decides when it has expired; this only says so.
+  function timeLeft(approval) {
+    var until = Date.parse(String(approval.expires_at).replace(' ', 'T') + 'Z') - Date.now();
+    if (approval.expired || !(until > 0)) return 'Expired. Westy will ask again.';
+    var minutes = Math.floor(until / 60000);
+    if (minutes < 1) return 'Expires in less than a minute';
+    if (minutes < 60) return 'Expires in ' + minutes + (minutes === 1 ? ' minute' : ' minutes');
+    var hours = Math.floor(minutes / 60);
+    return 'Expires in ' + hours + (hours === 1 ? ' hour' : ' hours');
+  }
+  // A queue item's state in plain words. A state this page does not know is shown as stored.
+  function itemState(item, waitingForYou) {
+    if (item.status === 'active' && waitingForYou) return ['Waiting for you', 'tag tag-queued'];
+    var known = { active: ['Working', 'tag tag-running'], draining: ['Finishing', 'tag tag-running'], pending: ['Waiting its turn', 'tag'],
+      deferred: ['Put aside', 'tag'], skipped: ['Skipped', 'tag'], completed: ['Done', 'tag tag-done'], done: ['Done', 'tag tag-done'] };
+    return known[item.status] || [String(item.status).replaceAll('_', ' '), 'tag'];
+  }
   function render(data) {
     var focused = document.activeElement && document.activeElement.closest('button[data-command]');
     var focusCommand = focused && focused.dataset.command, focusItem = focused && focused.dataset.item, focusApproval = focused && focused.dataset.approval;
@@ -34,7 +51,10 @@
       var li = node('li', '', String(item.id) === String(q.active_item_id) ? 'is-active' : '');
       li.append(node('h4', item.position + '. ' + targetName(item)));
       li.append(node('p', item.alert_message));
-      li.append(node('p', item.status.replaceAll('_', ' ') + ' — ' + item.message, 'muted small'));
+      var waitingForYou = (data.approvals || (a ? [a] : [])).some(function (p) { return String(p.item_id) === String(item.id) && p.status === 'pending' && !p.expired; });
+      var state = itemState(item, waitingForYou), line = node('p', '', 'mp-item-state');
+      line.append(node('span', state[0], state[1])); line.append(node('span', item.message, 'muted small'));
+      li.append(line);
       var controls = node('div', '', 'westy-queue-controls');
       if (item.session_id) {
         var link = node('a', 'View saved session', 'btn-sm btn-ghost');
@@ -49,11 +69,17 @@
       var card = approvalTemplate.cloneNode(true); card.hidden = false;
       function field(id) { return card.querySelector('#' + id); }
       var target = data.items.find(function (i) { return String(i.id) === String(a.item_id); });
-      field('westy-approval-target').textContent = target ? targetName(target) + ' · Alert ' + target.alert_id + ' · ' + target.alert_message : 'Target unavailable';
+      field('westy-approval-target').textContent = target ? targetName(target) : 'Target unavailable';
+      field('westy-approval-alert').textContent = target ? target.alert_message : 'Unavailable';
       field('westy-approval-reason').textContent = a.reason;
       field('westy-approval-impact').textContent = a.impact;
       field('westy-approval-script').textContent = a.script;
-      field('westy-approval-expiry').textContent = a.expires_at + ' UTC' + (a.expired ? ' — expired; waiting for a fresh review' : '');
+      var expiry = field('westy-approval-expiry');
+      expiry.textContent = timeLeft(a); expiry.title = a.expires_at + ' UTC';
+      expiry.classList.toggle('is-expired', !!a.expired);
+      var state = field('westy-approval-state');
+      state.textContent = a.status === 'approved' ? 'Approved' : a.expired ? 'Expired' : 'Needs your approval';
+      state.className = a.status === 'approved' ? 'tag tag-done' : 'tag tag-queued';
       card.querySelector('[data-command="approve"]').disabled = a.expired || a.status !== 'pending' || q.status !== 'running';
       card.querySelector('[data-command="deny"]').disabled = a.status !== 'pending';
       field('westy-approval-title').textContent = a.status === 'approved' ? 'Approved — waiting for revalidation' : 'Review this action';

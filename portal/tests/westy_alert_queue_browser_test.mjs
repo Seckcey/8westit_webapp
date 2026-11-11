@@ -170,6 +170,28 @@ try {
    check(await page.locator('#westy-approval-script img').count()===0&&(await page.locator('#westy-approval-script').textContent()).includes('<img'),'script renders only as text '+width);
    check((await page.locator('#westy-approval-impact').textContent()).includes('needs human approval'),'approval reason and unresolved impact are honest '+width);
    check(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'approval fits viewport '+width);
+   // The one approval card: who and where, the alert on its own line, the script in full, and how long is left.
+   const card=page.locator('#westy-queue-approval');
+   check((await card.getAttribute('class')).split(' ').includes('mp-approval'),'the queue uses the shared approval card '+width);
+   check((await page.locator('#westy-approval-target').textContent())==='Example Dental · Front desk (computer #10)','the target line is the client, the computer and its number, and nothing else '+width);
+   check((await page.locator('#westy-approval-alert').textContent())==='Storage almost full','the alert has its own line, without a record number '+width);
+   check(!(await card.innerText()).includes('Alert 100'),'no alert record number on the card '+width);
+   check((await page.locator('#westy-approval-state').textContent())==='Needs your approval','the card says it needs approval '+width);
+   const left=page.locator('#westy-approval-expiry');
+   check(/^Expires in (less than a minute|\d+ minutes?|\d+ hours?)$/.test(await left.textContent()),'time left is a duration: '+await left.textContent()+' '+width);
+   check(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} UTC$/.test(await left.getAttribute('title')),'the exact expiry time is on it '+width);
+   check(!(await card.innerText()).includes(' UTC'),'no raw timestamp in the card text '+width);
+   check(await page.locator('#westy-approval-script').evaluate(e=>e.scrollWidth<=e.clientWidth+1&&getComputedStyle(e).whiteSpace==='pre-wrap'),'the script reads in full without sideways scrolling '+width);
+   check(await page.locator('#westy-approval-script').evaluate(e=>parseFloat(getComputedStyle(e).maxHeight)<=16*parseFloat(getComputedStyle(document.documentElement).fontSize)+1),'a long script scrolls inside its box, not the page '+width);
+   const approveBox=await card.getByRole('button',{name:'Approve and run'}).boundingBox(),declineBox=await card.getByRole('button',{name:'Decline'}).boundingBox();
+   check(approveBox.height>=(width<=600?44:36)-0.5&&declineBox.height>=(width<=600?44:36)-0.5,'approve and decline are full-height buttons '+width);
+   check(approveBox.x<=declineBox.x&&approveBox.y<=declineBox.y,'the filled button comes first '+width);
+   check(await card.locator('button.btn-primary').count()===1,'one filled button on the card '+width);
+   check((await card.innerText()).includes('Approving runs exactly this script, once, on this computer.'),'the card says what approving does '+width);
+   // Each queue item says its state as a tag in plain words, then what Westy says about it.
+   const states=await page.locator('#westy-queue-items .mp-item-state > span:first-child').allTextContents();
+   check(states.join('|')==='Waiting for you|Put aside','item states in plain words: '+states.join('|')+' '+width);
+   check(!(await page.locator('#westy-queue-items').innerText()).includes(' — '),'no "state — message" line '+width);
    await page.screenshot({path:path.join(shots,'approval-'+width+'.png'),fullPage:true});
    const token=await page.locator('#westy-queue').getAttribute('data-csrf');
    const data={action:'snapshot',queue_id:'11111111-1111-4111-8111-111111111111',csrf:token};
@@ -185,10 +207,10 @@ try {
    check(JSON.stringify(before)===JSON.stringify(after),'snapshot polling does not advance queue '+width);
    await page.clock.install();
    await preemptSnapshot(page,'pause','Pause','paused',width);
-   check(await page.getByRole('button',{name:'Approve this action once'}).isDisabled(),'paused queue cannot approve '+width);
+   check(await page.getByRole('button',{name:'Approve and run'}).isDisabled(),'paused queue cannot approve '+width);
    await page.getByRole('button',{name:'Resume',exact:true}).click();await page.getByRole('heading',{name:'Queue running'}).waitFor();
-   await page.getByRole('button',{name:'Approve this action once'}).click();await page.getByRole('heading',{name:'Approved — waiting for revalidation'}).waitFor();
-   check(await page.getByRole('button',{name:'Approve this action once'}).isDisabled(),'accepted proposal cannot be clicked again '+width);
+   await page.getByRole('button',{name:'Approve and run'}).click();await page.getByRole('heading',{name:'Approved — waiting for revalidation'}).waitFor();
+   check(await page.getByRole('button',{name:'Approve and run'}).isDisabled(),'accepted proposal cannot be clicked again '+width);
    await page.reload();await page.getByRole('heading',{name:'Approved — waiting for revalidation'}).waitFor();
    check(true,'saved queue resumes same approval after reload '+width);
    await preemptSnapshot(page,'stop','Stop queue','stopped',width);
@@ -208,12 +230,12 @@ try {
    check((await page.locator('#westy-approval-target-2').textContent()).includes('Example Accounting'),'second approval identifies its own customer/device '+width);
    check(await page.evaluate(()=>new Set([...document.querySelectorAll('[id]')].map(e=>e.id)).size===document.querySelectorAll('[id]').length),'multiple cards have unique accessible IDs '+width);
    const sent=[];page.on('request',r=>{if(r.url().endsWith('assistant_queue.php'))sent.push(new URLSearchParams(r.postData()||''));});
-   const second=page.locator('#westy-queue-approval-2');await second.getByRole('button',{name:'Approve this action once'}).focus();
+   const second=page.locator('#westy-queue-approval-2');await second.getByRole('button',{name:'Approve and run'}).focus();
    await page.clock.install();await page.clock.runFor(5100);
-   check(await second.getByRole('button',{name:'Approve this action once'}).evaluate(e=>e===document.activeElement),'refresh preserves focus on the exact approval '+width);
-   await second.getByRole('button',{name:'Approve this action once'}).click();await second.getByRole('heading',{name:'Approved — waiting for revalidation'}).waitFor();
+   check(await second.getByRole('button',{name:'Approve and run'}).evaluate(e=>e===document.activeElement),'refresh preserves focus on the exact approval '+width);
+   await second.getByRole('button',{name:'Approve and run'}).click();await second.getByRole('heading',{name:'Approved — waiting for revalidation'}).waitFor();
    check(sent.some(p=>p.get('action')==='approve'&&p.get('approval_id')==='2'&&p.get('item_id')==='2'&&p.get('script_sha256')?.length===64),'second button submits its own immutable identity '+width);
-   check(await page.locator('#westy-queue-approval').getByRole('button',{name:'Approve this action once'}).isEnabled(),'approval of second device leaves first pending '+width);
+   check(await page.locator('#westy-queue-approval').getByRole('button',{name:'Approve and run'}).isEnabled(),'approval of second device leaves first pending '+width);
    await page.screenshot({path:path.join(shots,'parked-'+width+'.png'),fullPage:true});
    check(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'multiple approvals fit viewport '+width);
    await page.locator('#westy-queue-approval').getByRole('button',{name:'Decline',exact:true}).click();
@@ -221,7 +243,7 @@ try {
    check(sent.some(p=>p.get('action')==='deny'&&p.get('approval_id')==='1'&&p.get('item_id')==='1'),'decline retains first device binding '+width);
    check(await page.locator('.westy-queue-approval').count()===1,'decline removes only the matching approval '+width);
    await preemptSnapshot(page,'stop','Stop queue','stopped',width);
-   check(await page.getByRole('button',{name:'Approve this action once'}).isDisabled(),'Stop prevents remaining parked approval '+width);
+   check(await page.getByRole('button',{name:'Approve and run'}).isDisabled(),'Stop prevents remaining parked approval '+width);
    await context.close();
   }
   check(errors.length===0,'no unexpected browser errors: '+JSON.stringify(errors));check(!/PHP (Warning|Fatal|Parse)/.test(stderr),'no PHP errors: '+stderr.slice(-400));
