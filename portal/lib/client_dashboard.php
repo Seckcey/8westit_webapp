@@ -161,6 +161,20 @@ function client_dashboard_waiting_setup_link(PDO $pdo, int $clientId): int
 }
 
 /**
+ * Where a client's page sends someone whose client has a setup link waiting. Reopening a setup link is
+ * an administrator's (deploy.php refuses resume= for anyone else), so a technician goes to Add a
+ * computer for this client, where they make a link of their own.
+ *
+ * @return array{href: string, label: string}
+ */
+function client_dashboard_waiting_setup_action(int $clientId, int $waitingLink, bool $mayReopen): array
+{
+    return $mayReopen && $waitingLink > 0
+        ? ['href' => 'deploy.php?resume=' . $waitingLink, 'label' => 'Continue setup']
+        : ['href' => 'deploy.php?client_id=' . $clientId, 'label' => 'Add a computer'];
+}
+
+/**
  * Fetch the minimum controlled device fields for this client. Sensitive agent fields
  * are intentionally absent, and both client ownership and archive state are constrained in SQL.
  * ("client ownership", not "tenancy" — `agents` is not a tenant-scoped table; it reaches a tenant

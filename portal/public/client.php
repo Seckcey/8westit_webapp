@@ -83,10 +83,12 @@ if ($total === 0) {
     if ($waitingLink > 0) {
         $notShowingSystem = 'windows';
         $notShowingHost = (string)(parse_url(rtrim((string)cfg('base_url', ''), '/'), PHP_URL_HOST) ?: 'this Milepost address');
-        $notShowingFresh = 'deploy.php?resume=' . $waitingLink;
+        // Only an administrator may reopen a setup link; a technician gets Add a computer for this client.
+        $waitingAction = client_dashboard_waiting_setup_action($clientId, $waitingLink, ($user['role'] ?? '') === 'admin');
+        $notShowingFresh = $waitingAction['href'];
         echo '<link rel="stylesheet" href="assets/css/setup.css?v=' . e(MP_ASSET_VER) . '">';
         echo '<section class="card"><div class="card-head"><h3>Waiting for the first computer</h3>'
-            . '<a class="btn-sm btn-ghost" href="' . e($notShowingFresh) . '">Continue setup</a></div>'
+            . '<a class="btn-sm btn-ghost" href="' . e($notShowingFresh) . '">' . e($waitingAction['label']) . '</a></div>'
             . '<p class="muted">A setup link is ready for this client and no computer has checked in yet.</p>'
             . '<details class="setup-details setup-not-showing"><summary>It didn’t show up?</summary><div class="setup-details-content">';
         require __DIR__ . '/../resources/views/setup_not_showing.php';

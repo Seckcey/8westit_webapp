@@ -124,7 +124,10 @@ test('"It didn\'t show up?" says what to check, in order, without blame or a sec
   // the client page shows it only for a client with a waiting link and no computer, and reads no link secret
   const client = read('portal/public/client.php');
   assert.match(client, /if \(\$total === 0\) \{/);
-  assert.match(client, /\$notShowingFresh = 'deploy\.php\?resume=' \. \$waitingLink;/);
+  // only an administrator is sent back to the link; a technician gets Add a computer for this client (deploy.php refuses resume= for them)
+  assert.match(client, /\$waitingAction = client_dashboard_waiting_setup_action\(\$clientId, \$waitingLink, \(\$user\['role'\] \?\? ''\) === 'admin'\);\s*\$notShowingFresh = \$waitingAction\['href'\];/);
+  assert.ok(!client.includes('resume='), 'the page builds no reopen link of its own');
+  assert.match(read('portal/lib/client_dashboard.php'), /return \$mayReopen && \$waitingLink > 0\s*\? \['href' => 'deploy\.php\?resume=' \. \$waitingLink, 'label' => 'Continue setup'\]\s*: \['href' => 'deploy\.php\?client_id=' \. \$clientId, 'label' => 'Add a computer'\];/);
   assert.doesNotMatch(client, /key_value|id_make_share_token/);
   // the lookup is in the library the page already loads (a page that needs a new file breaks every
   // cut-down copy of the app), selects the row number only, and goes through the tenant seam
