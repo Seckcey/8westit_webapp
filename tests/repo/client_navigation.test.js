@@ -115,7 +115,7 @@ test('MSP settings is a list: one link a row, what is set beside it, and nothing
   let html = render(t, template, { user: { platform: false }, state: { version: 'v', email_to: ['a@example.invalid'] }, saved: false, error: '', summary: { people: 1, clients: 1, logo: false } });
   assert.equal(value(html, 'users.php'), '1 person');
   assert.equal(value(html, 'clients.php'), '1 client');
-  assert.equal(value(html, 'branding.php'), 'No logo yet');
+  assert.equal(value(html, 'branding.php'), 'The Milepost logo', 'what clients see when it is not the company\'s own');
   assert.equal(value(html, '#alert-emails'), '1 address');
   html = render(t, template, { user: { platform: false }, state: { version: 'v', email_to: [] }, saved: false, error: '', summary: { people: 0, clients: 0, logo: false } });
   assert.equal(value(html, 'users.php'), '0 people');
@@ -128,6 +128,21 @@ test('MSP settings is a list: one link a row, what is set beside it, and nothing
   assert.doesNotMatch(html, /settings-row-value/);
   // the page reads the numbers through the one summary function, after the save, and never from the request
   assert.match(SETTINGS, /\$summary = mp_msp_settings_summary\(db\(\), \$tenantId\);/);
+  // what the summary leans on is loaded: Team's helper by the page, the two logo checks by the shell
+  assert.ok(SETTINGS.includes("require_once __DIR__ . '/../lib/user_accounts.php';"));
+  const shell = read('portal/lib/render.php');
+  assert.ok(shell.includes("require_once __DIR__ . '/suite_managed_provider.php';") && shell.includes("require_once __DIR__ . '/tenant_branding.php';"));
+  const lib = read('portal/lib/msp_settings.php');
+  const summary = lib.slice(lib.indexOf('function mp_msp_settings_summary('));
+  // "Your logo" only when clients really see it: the two checks tenant-brand-logo.php makes
+  assert.ok(summary.includes("$logo = mp_brand_current_provider($pdo) !== null && mp_brand_read($pdo, $tenantId)['logo'] !== null;"));
+  assert.doesNotMatch(summary, /brand_logo IS NOT NULL/);
+  assert.match(read('portal/public/tenant-brand-logo.php'), /mp_brand_current_provider\(db\(\)\) === null\) throw[\s\S]{0,120}mp_brand_read\(db\(\), tenant_require\(\)\)\['logo'\]/);
+  // the people count falls back only when Team's own check says the column is missing
+  assert.ok(summary.includes("$removal = mp_user_removal_support($pdo, $tenantId);"));
+  assert.match(summary, /if \(\$removal === 'yes'\) \{\s+\$people = \$count\([^\n]*AND is_active=1 AND removed_at IS NULL'/);
+  assert.match(summary, /\} elseif \(\$removal === 'no'\) \{\s+\$people = \$count\([^\n]*WHERE tenant_id=\? AND is_active=1'/);
+  assert.doesNotMatch(summary, /\?\? \$count\(/, 'no count is a fallback for a failed one');
   assert.ok(SETTINGS.indexOf('$summary = mp_msp_settings_summary(') > SETTINGS.indexOf('mp_msp_recipient_state(db(), $tenantId);'));
   assert.equal((SETTINGS.match(/\$_(GET|REQUEST|COOKIE)\b/g) || []).length, 0);
 });
