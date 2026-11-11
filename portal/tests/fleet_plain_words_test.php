@@ -15,7 +15,8 @@ function words_check(bool $ok, string $why): void { global $count; if (!$ok) thr
 /* ── Part 1: rendered pages ─────────────────────────────────────────────────────────────────────── */
 $root = sys_get_temp_dir() . '/mp-plain-words-' . bin2hex(random_bytes(8));
 mkdir($root . '/public', 0700, true); mkdir($root . '/lib', 0700);
-$written = ['lib/render.php', 'lib/software.php', 'lib/tenancy.php', 'run.php'];
+copy(__DIR__ . '/../lib/software_inventory_view.php', $root . '/lib/software_inventory_view.php');
+$written = ['lib/software_inventory_view.php', 'lib/render.php', 'lib/software.php', 'lib/tenancy.php', 'run.php'];
 foreach (['software.php', 'reports.php'] as $page) { copy(__DIR__ . '/../public/' . $page, $root . '/public/' . $page); $written[] = 'public/' . $page; }
 register_shutdown_function(static function () use ($root, $written): void {
     foreach ($written as $file) @unlink($root . '/' . $file);
@@ -29,6 +30,7 @@ function require_login(): array { return $GLOBALS['test_user']; }
 function csrf_token(): string { return 'synthetic-csrf'; }
 function csrf_check(): void {}
 function e(mixed $v): string { return htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8'); }
+function time_ago(?string $stamp): string { return $stamp ? '1h ago' : 'never'; }
 function mp_nav_icon(string $name): string { return '<svg></svg>'; }
 function layout_header(...$args): void {}
 function layout_footer(...$args): void {}
@@ -41,15 +43,16 @@ PHP);
 file_put_contents($root . '/lib/tenancy.php', "<?php\n");
 file_put_contents($root . '/lib/software.php', <<<'PHP'
 <?php
-function software_fleet_inventory(?string $q, int $limit): array { return $GLOBALS['test_software']; }
+function software_inventory_computers(): array { return $GLOBALS['test_inventory']; }
 function licenses_list(): array { return $GLOBALS['test_licenses']; }
 PHP);
 file_put_contents($root . '/run.php', <<<'PHP'
 <?php
 $input = json_decode(base64_decode($argv[1]), true, 16, JSON_THROW_ON_ERROR);
 $GLOBALS['test_user'] = ['id' => 1, 'role' => $input['role'], 'tenant_id' => 1];
+$GLOBALS['test_inventory'] = $input['inventory'] ?? [];
 $GLOBALS['test_clients'] = $input['clients']; $GLOBALS['test_software'] = $input['software']; $GLOBALS['test_licenses'] = $input['licenses'];
-$_GET = []; $_SESSION = []; $_SERVER['REQUEST_METHOD'] = 'GET';
+$_GET = $input['query'] ?? []; $_SESSION = []; $_SERVER['REQUEST_METHOD'] = 'GET';
 require __DIR__ . '/public/' . $input['page'];
 PHP);
 $run = static function (string $page, string $role, array $data = []) use ($root): string {
@@ -65,14 +68,26 @@ $run = static function (string $page, string $role, array $data = []) use ($root
 $license = ['id' => 4, 'product' => 'Example PDF Pro', 'vendor' => 'Example Co', 'match_name' => 'PDF Pro', 'seats' => 5, 'seats_used' => 6,
             'expires_at' => null, 'license_key' => '', 'notes' => ''];
 $app = ['name' => 'Example Browser', 'publisher' => 'Example Co', 'devices' => 12, 'versions' => ['120.1', '119.0']];
-$h = $run('software.php', 'admin', ['licenses' => [$license], 'software' => [$app]]);
+$inventory = [
+    ['agent_id'=>1, 'hostname'=>'EXAMPLE-A', 'display_name'=>'', 'client_id'=>10, 'client_name'=>'Example Studio', 'last_seen_at'=>'2026-01-01 10:00:00',
+     'data_json'=>json_encode(['software'=>[['name'=>'Example Browser', 'version'=>'120.1'], ['name'=>'example browser', 'version'=>'119.0']]])],
+    ['agent_id'=>2, 'hostname'=>'EXAMPLE-B', 'display_name'=>'', 'client_id'=>20, 'client_name'=>'Sample Workshop', 'last_seen_at'=>null,
+     'data_json'=>json_encode(['software'=>[['name'=>'Example Browser', 'version'=>'118.0'], ['name'=>'Example Browser Helper', 'version'=>'1']]])],
+];
+$h = $run('software.php', 'admin', ['licenses' => [$license], 'inventory' => $inventory]);
 words_check(str_contains($h, '<th>Counts installs named</th>') && str_contains($h, 'Count installs whose name contains<input name="match_name"'), 'Software: the seat-counting field says what it does');
 words_check(!str_contains($h, 'Match text') && !str_contains($h, 'substring'), 'Software: no "match text" or "substring"');
 words_check(str_contains($h, '<th>App</th><th>Publisher</th><th>Computers</th><th>Versions</th>'), 'Software: inventory columns say app and computers');
 words_check(str_contains($h, 'name="action" value="license_save"') && str_contains($h, 'name="action" value="license_delete"') && str_contains($h, 'name="seats"'), 'Software: both license forms and their fields are unchanged');
-words_check(str_contains($h, '<span class="tag tag-sev-critical">6 / 5</span>'), 'Software: an over-used license is still red');
-words_check(preg_match('/<form method="get" class="sw-search" role="search">\s*<span class="sw-search-field">.*?<input type="search" name="q"[^>]*aria-label="Search software">\s*<\/span>\s*<button class="btn-ghost">Search<\/button>/s', $h) === 1,
-    'Software: the search box and a full-height Search button sit in one row');
+words_check(str_contains($h, '<span class="tag tag-sev-critical">6 of 5 used</span>'), 'Software: an over-used license is still red');
+words_check(str_contains($h, 'data-sw-search') && str_contains($h, 'name="client" aria-label="Client"') && str_contains($h, '<button class="btn-ghost">Search</button>'),
+    'Software: live search retains a server search and client filter');
+words_check(str_contains($h, 'software.php?app=Example+Browser') && str_contains($h, 'id="sw-licences" hidden') && str_contains($h, '<summary class="btn-ghost">Add license</summary>'), 'Software: default inventory links to computers and license editor starts closed');
+$detail = $run('software.php', 'tech', ['inventory'=>$inventory, 'query'=>['app'=>'Example Browser','client'=>'10']]);
+words_check(str_contains($detail, 'EXAMPLE-A') && !str_contains($detail, 'EXAMPLE-B') && str_contains($detail, '120.1, 119.0'), 'Software: exact app drill-in shows versions and only selected client computers');
+words_check(str_contains($detail, '1 computer has this app.'), 'Software: duplicate app entries count one computer');
+$missing = $run('software.php', 'tech', ['inventory'=>$inventory, 'query'=>['app'=>'Example','client'=>'10']]);
+words_check(str_contains($missing, 'No computers report this app'), 'Software: app drill-in is an exact name match, not a substring');
 words_check(preg_match('/assets\/css\/fleet-screens\.css\?v=[^"<>]+-fleet\d+"/', $h) === 1, 'Software: the page stylesheet is linked with the shared asset version');
 $h = $run('software.php', 'tech', ['licenses' => [$license]]);
 words_check(!str_contains($h, 'license_save') && !str_contains($h, 'license_delete'), 'Software: a technician still gets no license forms');

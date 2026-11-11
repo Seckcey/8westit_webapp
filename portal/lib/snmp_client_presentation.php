@@ -1,6 +1,7 @@
 <?php
 /** Plain-language presentation for a client's SNMPv3 setup and discovered devices. */
 declare(strict_types=1);
+require_once __DIR__ . '/network_navigation.php';
 
 function snmp_client_uptime_label($ticks):string
 {
@@ -503,11 +504,7 @@ function render_snmp_client_page(array$client,int$clientId,array$data,string$csr
     $readyLogins=count(array_filter($credentials,static fn(array$c):bool=>(int)($c['is_active']??0)===1));
     $hasActiveTest=false;foreach($tests as$t)if(in_array((string)($t['request_status']??''),['queued','running'],true))$hasActiveTest=true;
     ?>
-    <div class="page-head network-page-head">
-      <div><h2>Network monitoring</h2><p class="page-sub"><?= e((string)($client['name']??'')) ?> · Secure, read-only checks for routers, switches, and access points.</p></div>
-      <div><a class="btn-primary" href="unifi_network.php?id=<?= $clientId ?>">UniFi Network</a>
-      <a class="btn-ghost" href="client.php?id=<?= $clientId ?>">Back to client</a></div>
-    </div>
+    <?php render_network_navigation(['id' => $clientId, 'name' => (string)($client['name'] ?? '')], 'monitored', true); ?>
 
     <?php if($flash):?><div class="alert<?= $flash[0]==='ok'?' alert-ok':'' ?>" role="status"><?= e((string)$flash[1]) ?></div><?php endif;?>
 
