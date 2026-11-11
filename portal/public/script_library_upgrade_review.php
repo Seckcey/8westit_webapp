@@ -5,6 +5,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/../lib/render.php';
 require_once __DIR__ . '/../lib/script_community_store.php';
 require_once __DIR__ . '/../lib/script_library_surface.php';
+require_once __DIR__ . '/../lib/script_library_comparison.php';
 require_once __DIR__ . '/../lib/script_community_review_token.php';
 
 enforce_https();
@@ -121,11 +122,16 @@ $renderSignals = static function (array $item) use ($riskCatalogue): void {
     }
 };
 
+$comparison = is_array($local) && is_array($target)
+    ? mp_script_line_comparison((string)($local['body'] ?? ''), (string)($target['body'] ?? ''))
+    : null;
+
 layout_header('Replace private script copy', $user, false, true);
 ?>
+<link rel="stylesheet" href="assets/css/script-comparison.css?v=<?= e(MP_ASSET_VER) ?>-compare1">
 <div class="page-head">
   <h2>Review private-copy replacement</h2>
-  <a class="btn-sm btn-ghost" href="script_library.php?view=community">Back to Community</a>
+  <a class="btn-sm btn-ghost" href="script_library.php?view=community">Back to Shared by others</a>
 </div>
 <p class="page-sub">Compare every script line and the source evidence before choosing whether to replace your tenant's saved copy.</p>
 
@@ -181,18 +187,27 @@ layout_header('Replace private script copy', $user, false, true);
 
   <section class="card">
     <div class="card-head"><h3>Complete body comparison</h3></div>
-    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:14px">
+    <?php if ($comparison['mode'] === 'invalid_utf8'): ?>
+    <p class="muted">This script contains characters that cannot be shown; compare it outside Milepost before approving.</p>
+    <?php else: ?>
+    <?php if ($comparison['line_endings_only']): ?><p class="muted small">Only line endings changed.</p><?php endif; ?>
+    <?php if ($comparison['mode'] === 'plain'): ?><p class="muted small">Too long to compare line by line.</p><?php else: ?>
+    <p class="muted small">Lines marked − are removed from the current copy. Lines marked + are added in the replacement. Both complete scripts are shown.</p>
+    <?php endif; ?>
+    <?php if ($comparison['grouped']): ?><p class="muted small">The changed section is large, so its lines are marked together.</p><?php endif; ?>
+    <div class="script-comparison">
       <div>
         <h4>Current: <?= e((string)($local['name'] ?? 'Untitled script')) ?></h4>
         <p class="muted small"><?= e((string)($local['description'] ?? '')) ?></p>
-        <pre style="white-space:pre-wrap;word-break:break-word;overflow:auto;max-height:620px;border:1px solid var(--border,#ccc);padding:10px;border-radius:6px"><?= e((string)($local['body'] ?? '')) ?></pre>
+        <pre class="script-comparison-body"<?= $comparison['mode'] === 'plain' ? ' style="white-space:pre-wrap"' : '' ?>><code<?= $comparison['mode'] === 'plain' ? ' style="white-space:pre-wrap"' : '' ?>><?php if ($comparison['mode'] === 'plain'): ?><?= htmlspecialchars((string)($local['body'] ?? ''), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?><?php else: ?><?php foreach ($comparison['current'] as $index => $line): ?><span class="script-comparison-line is-<?= e($comparison['current_states'][$index]) ?>"><?= htmlspecialchars($line, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?></span><?= "\n" ?><?php endforeach; ?><?php endif; ?></code></pre>
       </div>
       <div>
         <h4>Replacement: <?= e((string)($target['name'] ?? 'Untitled script')) ?></h4>
         <p class="muted small"><?= e((string)($target['description'] ?? '')) ?></p>
-        <pre style="white-space:pre-wrap;word-break:break-word;overflow:auto;max-height:620px;border:1px solid var(--border,#ccc);padding:10px;border-radius:6px"><?= e((string)($target['body'] ?? '')) ?></pre>
+        <pre class="script-comparison-body"<?= $comparison['mode'] === 'plain' ? ' style="white-space:pre-wrap"' : '' ?>><code<?= $comparison['mode'] === 'plain' ? ' style="white-space:pre-wrap"' : '' ?>><?php if ($comparison['mode'] === 'plain'): ?><?= htmlspecialchars((string)($target['body'] ?? ''), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?><?php else: ?><?php foreach ($comparison['replacement'] as $index => $line): ?><span class="script-comparison-line is-<?= e($comparison['replacement_states'][$index]) ?>"><?= htmlspecialchars($line, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?></span><?= "\n" ?><?php endforeach; ?><?php endif; ?></code></pre>
       </div>
     </div>
+    <?php endif; ?>
   </section>
 
   <section class="card">

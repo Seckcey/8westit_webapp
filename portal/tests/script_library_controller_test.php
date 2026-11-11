@@ -29,7 +29,7 @@ register_shutdown_function(static function () use ($root, $parent): void {
 });
 
 $portal = dirname(__DIR__);
-foreach (['script_library_surface.php'] as $file) {
+foreach (['script_library_surface.php', 'script_library_navigation.php'] as $file) {
     if (!copy($portal . '/lib/' . $file, $root . '/portal/lib/' . $file)) {
         fwrite(STDERR, "fixture library copy failed\n"); exit(2);
     }

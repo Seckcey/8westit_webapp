@@ -13,6 +13,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/../lib/render.php';
 require_once __DIR__ . '/../lib/script_community_store.php';
 require_once __DIR__ . '/../lib/script_library_surface.php';
+require_once __DIR__ . '/../lib/script_library_navigation.php';
 require_once __DIR__ . '/../lib/script_community_review_token.php';
 
 enforce_https();
@@ -140,9 +141,9 @@ if ($httpStatus === 200 && $view === 'mine' && $mode === 'detail'
 http_response_code($httpStatus);
 $riskCatalogue = mp_script_risk_catalogue();
 $tabs = [
-    'community' => ['Community', 'Shared by other tenants'],
-    'mine' => ['Mine', 'This tenant\'s publication history'],
-    'built-in' => ['Built-in', 'Milepost-maintained scripts'],
+    'community' => ['Shared by others', 'Shared by other tenants'],
+    'mine' => ['Shared by you', 'This tenant\'s publication history'],
+    'built-in' => ['Built in', 'Milepost-maintained scripts'],
 ];
 
 $renderRisk = static function (array $item) use ($riskCatalogue): void {
@@ -171,23 +172,16 @@ $detailHref = static function (string $activeView, array $item): string {
         . '&publication=' . rawurlencode((string)($item['id'] ?? ''));
 };
 
-layout_header('Script Library', $user, false, true);
+layout_header('Script library', $user, false, true);
 ?>
 <div class="page-head">
-  <h2>Script Library</h2>
+  <h2>Script library</h2>
   <a class="btn-sm btn-ghost" href="automation.php">Back to Scripts and fixes</a>
 </div>
 <p class="page-sub">Scripts built in to Milepost, and scripts other Milepost companies have shared.</p>
 
 <section class="card">
-  <div class="seg" role="navigation" aria-label="Script Library views">
-    <?php foreach ($tabs as $tabKey => [$tabLabel, $tabTitle]): ?>
-      <a class="seg-btn<?= $view === $tabKey ? ' is-on' : '' ?>"
-         href="script_library.php?view=<?= e($tabKey) ?>"
-         title="<?= e($tabTitle) ?>"
-         <?= $view === $tabKey ? 'aria-current="page"' : '' ?>><?= e($tabLabel) ?></a>
-    <?php endforeach; ?>
-  </div>
+  <?php mp_script_library_source_nav($view); ?>
   <p class="muted small" style="margin:10px 0 0">
     A shared script cannot run directly. Saving makes a private copy for your company; saving does not run it or
     approve it for scheduled or automatic use. Administrators can still run a saved script on one computer after confirming.
