@@ -43,7 +43,6 @@
   .jobs-table tbody td:nth-child(5){grid-column:1/-1;grid-row:3}
   .jobs-table tbody td:nth-child(5) .btn-sm{min-height:44px;width:100%;justify-content:center}
 }
-}
 
 /* Head: the buttons sit level with the computer's name, not with the line under it. */
 .ep-heading{align-items:flex-start}

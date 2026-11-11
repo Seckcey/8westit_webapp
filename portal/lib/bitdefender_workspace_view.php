@@ -39,7 +39,9 @@ function mp_bd_workspace_computer_list(array $m, array $byAgent): array
     $ownReportMissing = !empty($m['customerVisible']) && empty($m['customerInventory']);
     // Provider computers with no link, or with links that disagree, by the names they answer to.
     $loose = [];
-    foreach ($m['visibleEndpoints'] ?? [] as $candidate) {
+    // unlinkedEndpoints is the workspace's whole unlinked set. One selected client's visibleEndpoints holds
+    // none of them (an unlinked provider computer has no client), so the names come from both.
+    foreach ([...($m['visibleEndpoints'] ?? []), ...($m['unlinkedEndpoints'] ?? [])] as $candidate) {
         if (!empty($candidate['milepost_linked'])) continue;
         foreach (mp_bd_workspace_match_names((string)($candidate['name'] ?? ''), (string)($candidate['fqdn'] ?? '')) as $name) $loose[$name] = true;
     }

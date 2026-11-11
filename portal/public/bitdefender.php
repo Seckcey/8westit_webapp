@@ -140,7 +140,20 @@ try {
 } catch (Throwable $e) {
     $ledgerAvailable = false;
 }
+$reportedEndpoints = $endpoints;
 if ($endpoints !== null) $endpoints = mp_bd_workspace_links($endpoints, $links, $agents, $tenantId);
+// Provider computers of this workspace with no link, whichever client is in view. Their names are a reason
+// to check before installing; the list of computers reads them and never prints them. With one client
+// selected $agents holds that client's computers only, so the projection above reads a computer linked
+// to another client as unlinked. This one is made against every computer of the workspace (the same
+// tenant-bound read, without the client), so only what is truly unlinked is left.
+$unlinkedEndpoints = [];
+if ($reportedEndpoints !== null) {
+    $everyAgent = $clientId > 0 && !$customerInventory ? array_slice(mp_bd_workspace_agents(db(), 0), 0, 1000) : $agents;
+    foreach (mp_bd_workspace_links($reportedEndpoints, $links, $everyAgent, $tenantId) as $candidate) {
+        if (!$candidate['milepost_linked']) $unlinkedEndpoints[] = $candidate;
+    }
+}
 $visibleAgents = array_values(array_filter($agents, static fn(array $agent): bool =>
     $clientId === 0 || (int)$agent['client_id'] === $clientId));
 $visibleEndpoints = $endpoints === null ? null : mp_bd_workspace_client_endpoints($endpoints, $clientId);
@@ -194,7 +207,7 @@ $model = compact('query', 'clientId', 'client', 'clients', 'clientNames', 'visib
     'visibleEndpoints', 'summary', 'connected', 'packages', 'deployEnabled', 'deployments',
     'ledgerAvailable', 'agentLimitReached', 'customerVisible', 'customerCanMap', 'customerCatalogue',
     'customerError', 'customerNotice', 'customerInventory', 'installationAgent', 'installationContext', 'installationReview', 'installationFlash',
-    'installationReplacement', 'canProvision','provisionNotice','provisionOperations','waitingRequests');
+    'installationReplacement', 'canProvision','provisionNotice','provisionOperations','waitingRequests', 'unlinkedEndpoints');
 layout_header('Protection', $user, false);
 mp_bd_workspace_render($model);
 layout_footer();

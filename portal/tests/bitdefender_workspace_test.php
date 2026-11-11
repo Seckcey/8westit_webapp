@@ -240,6 +240,35 @@ $linkedName = $listModel;
 $linkedName['visibleEndpoints'][0]['name'] = 'NO-REPORT';
 bd_workspace_check($tile($show($linkedName), 'unprotected') === '4', 'a provider computer that is linked elsewhere is not a possible match');
 
+// One client selected in a workspace with no per-client Bitdefender companies. The client's own view holds
+// linked computers only (an unlinked provider computer has no client), so the match is made against the
+// workspace's whole unlinked set, which the page passes in and the list never prints.
+$plainClient = $listModel; $plainClient['clientId'] = 21; $plainClient['client'] = ['id' => 21, 'name' => 'Harbor Dental'];
+$plainClient['visibleEndpoints'] = array_slice($listModel['visibleEndpoints'], 0, 3);
+$html = $show($plainClient);
+bd_workspace_check($tile($html, 'unprotected') === '4' && substr_count($html, '>Install protection</a>') === 2, 'one client, nothing unlinked in the workspace: missing rows are Not protected');
+$plainClient['unlinkedEndpoints'] = [
+    ['milepost_linked' => false, 'milepost_agent_id' => null, 'endpoint_ref' => $ref('8'), 'name' => 'NO-REPORT', 'fqdn' => 'no-report.other.example', 'mapping_state' => 'unlinked'],
+    ['milepost_linked' => false, 'milepost_agent_id' => null, 'endpoint_ref' => $ref('6'), 'name' => 'Somebody <u>else</u>', 'mapping_state' => 'needs_review'],
+];
+$html = $show($plainClient);
+bd_workspace_check($tile($html, 'unprotected') === '3' && $tile($html, 'look') === '2' && substr_count($html, '>Install protection</a>') === 1
+    && preg_match('/agent_id=4#client-installation">Review installation</', $html) === 1 && preg_match('/agent_id=4#client-installation">Install protection</', $html) === 0
+    && str_contains($html, 'Not linked: a computer in Bitdefender has this name. Check before installing.'), 'one client: a name in the workspace\'s unlinked set asks for a check and withdraws Install protection');
+bd_workspace_check(!str_contains($html, 'no-report.other.example') && !str_contains($html, 'Somebody') && !str_contains($html, 'id="provider-unlinked"'), 'the unlinked set is only compared against: none of it is printed in the client\'s view');
+$plainClient['unlinkedEndpoints'][0]['milepost_linked'] = true;
+bd_workspace_check($tile($show($plainClient), 'unprotected') === '4', 'a computer that is linked is never a possible match, whichever list it arrives in');
+$pageSource = str_replace("\r\n", "\n", (string)file_get_contents(__DIR__ . '/../public/bitdefender.php'));
+bd_workspace_check(str_contains($pageSource, '$everyAgent = $clientId > 0 && !$customerInventory ? array_slice(mp_bd_workspace_agents(db(), 0), 0, 1000) : $agents;')
+    && str_contains($pageSource, 'foreach (mp_bd_workspace_links($reportedEndpoints, $links, $everyAgent, $tenantId) as $candidate) {')
+    && str_contains($pageSource, "'waitingRequests', 'unlinkedEndpoints');"), 'the page builds the unlinked set against every computer of the workspace and hands it to the view');
+// With one client's computers only, the projection reads a computer linked to another client as unlinked;
+// against every computer it does not. That is why the page makes the second projection.
+$twoClients = [['id' => 11, 'tenant_id' => 7, 'client_id' => 21, 'is_archived' => 0], ['id' => 12, 'tenant_id' => 7, 'client_id' => 22, 'is_archived' => 0]];
+$oneLink = [['agent_id' => 12, 'endpoint_ref' => $refB]];
+bd_workspace_check(!mp_bd_workspace_links($endpoints, $oneLink, [$twoClients[0]], 7)[1]['milepost_linked'] && mp_bd_workspace_links($endpoints, $oneLink, $twoClients, 7)[1]['milepost_linked'],
+    'another client\'s linked computer is unlinked only when its owner is left out of the list');
+
 // One client selected, where clients have their own Bitdefender company and this client's report is not the one loaded.
 $oneClient = $listModel; $oneClient['clientId'] = 21; $oneClient['client'] = ['id' => 21, 'name' => 'Harbor Dental']; $oneClient['customerVisible'] = true; $oneClient['customerInventory'] = false;
 $html = $show($oneClient);
