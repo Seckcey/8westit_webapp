@@ -20,6 +20,7 @@ require_once __DIR__ . '/../lib/tenancy.php';   // Phase 7 / T-1: the scoping se
 require_once __DIR__ . '/../lib/realtime.php';
 require_once __DIR__ . '/../lib/patch.php';
 require_once __DIR__ . '/../lib/noc.php';
+require_once __DIR__ . '/../lib/noc_presentation.php';
 require_once __DIR__ . '/../lib/capabilities.php';   // R3: capability coverage fold
 require_once __DIR__ . '/../lib/snmp_network_alerts.php';
 require_once __DIR__ . '/../lib/snmp_network_rules.php';
@@ -159,21 +160,14 @@ $capabilityLabel = static function (string $label): string {
 
 layout_header('Health board', $user);
 ?>
-<link rel="stylesheet" href="assets/css/noc.css?v=<?= e(MP_ASSET_VER) ?>-noc2">
-<div class="noc-page">
+<link rel="stylesheet" href="assets/css/noc.css?v=<?= e(MP_ASSET_VER) ?>-noc3">
+<div class="noc-page" data-csrf="<?= e(csrf_token()) ?>">
 <div class="page-head">
   <h2>Health board</h2>
-  <div class="stat-pills">
-    <span class="pill" title="Computers online / total"><b><?= (int)$k['online'] ?></b>/<?= (int)$k['devices'] ?> online</span>
-    <span class="pill pill-off" title="Computers offline"><b><?= (int)$k['offline'] ?></b> offline</span>
-    <span class="pill" title="Active critical alerts"><b><?= (int)$k['alerts_critical'] ?></b> critical alerts</span>
-    <span class="pill" title="Active warning alerts"><b><?= (int)$k['alerts_warning'] ?></b> warnings</span>
-    <?php if ($k['patch_enabled']): ?>
-      <span class="pill" title="Computers with pending updates"><b><?= (int)$k['patch_devices_pending'] ?></b> need updates</span>
-    <?php endif; ?>
-  </div>
+  <div class="noc-refresh-controls"><span id="noc-refresh-status" class="muted small" role="status" hidden>Auto-refresh paused.</span> <button type="button" class="btn-sm btn-ghost" id="noc-refresh">Refresh</button></div>
 </div>
-<p class="page-sub">Fleet health at a glance — performance, per-client status, and who needs attention.</p>
+<p class="page-sub">Client health and the computers that need attention. Refreshes every minute while the board is idle. Pauses while you use controls, read expanded details or change the chart view.</p>
+<?php render_noc_number_tiles($k); ?>
 <p class="muted small">On this board a technician can say “I'm on it”, assign an alert, and temporarily mute its notifications. Muting never hides or resolves the alert, and every action is audited. Counts can read low while a data source is temporarily unavailable — an empty section cannot tell "healthy" from "not reporting."</p>
 <?php if (!$workflowReady): ?><div class="alert">Alert assignment and muting are waiting for the Smarter Alerts database foundation; alert detection and “I'm on it” still work.</div><?php endif; ?>
 <?php if (!$networkAlertsReady || !$networkRulesReady): ?><div class="alert">One or more network alert readers are not ready yet; computer health below is still current.</div><?php endif; ?>
@@ -183,64 +177,10 @@ layout_header('Health board', $user);
     <div class="mp-panel-title">No computers to show.</div>
     <div class="mp-panel-sub muted">Either no computers are enrolled yet, or the fleet reader was temporarily unavailable — an empty board cannot tell the two apart. See <a href="deploy.php">Add Computers</a>.</div>
   </div>
-<?php else: ?>
+<?php endif; ?>
 
-<section class="card mp-chart-card" data-metric-history="0" data-metric-history-src="noc_data.php">
-  <h3>Fleet performance
-    <span class="mp-range" role="group" aria-label="Time range">
-      <button type="button" data-range="6h" aria-pressed="false">6h</button>
-      <button type="button" data-range="24h" class="active" aria-pressed="true">24h</button>
-      <button type="button" data-range="7d" aria-pressed="false">7d</button>
-      <button type="button" data-range="30d" aria-pressed="false">30d</button>
-      <button type="button" data-range="90d" aria-pressed="false">90d</button>
-    </span>
-  </h3>
-  <div class="mp-legend" data-chart-legend></div>
-  <div class="mp-chart" data-chart-canvas></div>
-  <div class="mp-extras" data-chart-extras hidden></div>
-  <p class="muted small mp-chart-empty" data-chart-empty hidden>No fleet performance history yet — samples accrue about once a minute while agents are online.</p>
-</section>
-
-<section class="card">
-  <h3>Open alerts <span class="muted small">(worst first<?= $topAlerts['truncated'] ? ', showing ' . count($topAlerts['rows']) . ' of ' . (int)$topAlerts['total'] : '' ?>)</span></h3>
-  <?php if ($topAlerts['rows'] === []): ?>
-    <p class="muted small">No active alerts — or the alert reader was temporarily unavailable (an empty list cannot tell those apart). Full history on <a href="alerts.php">Alerts</a>.</p>
-  <?php else: ?>
-  <table class="grid mini noc-alerts">
-    <thead><tr><th>Severity</th><th>Computer or device</th><th>Condition</th><th>Open for</th><th>Owner</th><th aria-label="Actions"></th></tr></thead>
-    <tbody>
-    <?php $sevTag = ['critical' => 'tag-sev-critical', 'warning' => 'tag-sev-warning', 'info' => 'tag'];
-          foreach ($topAlerts['rows'] as $al): ?>
-      <tr>
-        <td class="na-severity"><span class="tag <?= e($sevTag[$al['severity']] ?? 'tag') ?>"><?= e(ucfirst($al['severity'])) ?></span></td>
-        <td class="na-device"><a href="<?= e($al['resource_url']) ?>"><?= e($al['device']) ?></a></td>
-        <td class="muted small na-condition"><?= e($al['message']) ?></td>
-        <td class="muted small na-age" data-label="Open for"><?= $al['age_min'] !== null ? e($al['age_min'] >= 60 ? intdiv($al['age_min'], 60) . 'h ' . ($al['age_min'] % 60) . 'm' : $al['age_min'] . 'm') : '(unknown)' ?></td>
-        <td class="muted small na-owner">
-          <?php if ($workflowReady): ?><select data-owner data-source="<?= e($al['workflow_source']) ?>" data-id="<?= (int)$al['id'] ?>"><option value="0">Unassigned</option><?php foreach($workflowUsers as $wu): ?><option value="<?= (int)$wu['id'] ?>"<?= (int)($al['assigned_user_id']??0)===(int)$wu['id']?' selected':'' ?>><?= e($wu['name']) ?></option><?php endforeach; ?></select><?php else: ?>—<?php endif; ?>
-        </td>
-        <td class="muted small na-actions">
-          <?php if ($al['status'] === 'open'): ?>
-            <button type="button" class="btn-sm btn-ghost" data-ack="<?= (int)$al['id'] ?>" data-ack-action="<?= e($al['ack_action']) ?>">I'm on it</button>
-          <?php else: ?>
-            <span class="noc-reviewed">Being reviewed</span>
-          <?php endif; ?>
-          <?php if ($workflowReady): ?>
-            <?php if (!empty($al['is_muted'])): ?><button type="button" class="btn-sm btn-ghost" data-mute="0" data-source="<?= e($al['workflow_source']) ?>" data-id="<?= (int)$al['id'] ?>">Unmute</button>
-            <?php else: ?><button type="button" class="btn-sm btn-ghost" data-mute="60" data-source="<?= e($al['workflow_source']) ?>" data-id="<?= (int)$al['id'] ?>">Mute 1h</button><?php endif; ?>
-          <?php endif; ?>
-        </td>
-      </tr>
-    <?php endforeach; ?>
-    </tbody>
-  </table>
-  <p class="muted small">“I'm on it” here uses the same reviewed action (and audit trail) as the <a href="alerts.php">Alerts</a> page; “Mark resolved” and rule changes stay there.</p>
-  <?php endif; ?>
-</section>
-
-<div class="cols noc-cols">
 <section class="card noc-clients">
-  <h3>Client health</h3>
+  <h3>Clients</h3>
   <table class="grid mini">
     <thead><tr><th>Health</th><th>Client</th><th>Computers</th><th>Offline</th><th>Alerts</th><?php if ($k['patch_enabled']): ?><th>Updates</th><?php endif; ?></tr></thead>
     <tbody>
@@ -296,6 +236,86 @@ layout_header('Health board', $user);
   </table>
 </section>
 
+<section class="card">
+  <h3>Open alerts <span class="muted small">(worst first<?= $topAlerts['truncated'] ? ', showing ' . count($topAlerts['rows']) . ' of ' . (int)$topAlerts['total'] : '' ?>)</span></h3>
+  <?php if ($topAlerts['rows'] === []): ?>
+    <p class="muted small">No active alerts — or the alert reader was temporarily unavailable (an empty list cannot tell those apart). Full history on <a href="alerts.php">Alerts</a>.</p>
+  <?php else: ?>
+  <table class="grid mini noc-alerts">
+    <thead><tr><th>Severity</th><th>Computer or device</th><th>Condition</th><th>Opened</th><th>Owner</th><th aria-label="Actions"></th></tr></thead>
+    <tbody>
+    <?php $sevTag = ['critical' => 'tag-sev-critical', 'warning' => 'tag-sev-warning', 'info' => 'tag'];
+          foreach ($topAlerts['rows'] as $al): ?>
+      <tr>
+        <td class="na-severity"><span class="tag <?= e($sevTag[$al['severity']] ?? 'tag') ?>"><?= e(ucfirst($al['severity'])) ?></span></td>
+        <td class="na-device"><a href="<?= e($al['resource_url']) ?>"><?= e($al['device']) ?></a></td>
+        <td class="na-condition">
+          <div class="noc-alert-title"><?= e($al['title']) ?></div>
+          <div class="muted noc-alert-summary"><?= e($al['summary']) ?></div>
+          <?php if ($al['message'] !== ''): ?><details class="noc-alert-evidence"><summary>Reported detail</summary><p class="muted small"><?= e($al['message']) ?></p></details><?php endif; ?>
+        </td>
+        <td class="muted small na-age" data-label="Opened"><?= e($al['age_label']) ?></td>
+        <td class="muted small na-owner">
+          <?php if ($workflowReady): ?><select data-owner data-source="<?= e($al['workflow_source']) ?>" data-id="<?= (int)$al['id'] ?>"><option value="0">Unassigned</option><?php foreach($workflowUsers as $wu): ?><option value="<?= (int)$wu['id'] ?>"<?= (int)($al['assigned_user_id']??0)===(int)$wu['id']?' selected':'' ?>><?= e($wu['name']) ?></option><?php endforeach; ?></select><?php else: ?>—<?php endif; ?>
+        </td>
+        <td class="muted small na-actions">
+          <?php if ($al['status'] === 'open'): ?>
+            <button type="button" class="btn-sm btn-ghost" data-ack="<?= (int)$al['id'] ?>" data-ack-action="<?= e($al['ack_action']) ?>">I'm on it</button>
+          <?php else: ?>
+            <span class="noc-reviewed">Being reviewed</span>
+          <?php endif; ?>
+          <?php if ($workflowReady): ?>
+            <?php if (!empty($al['is_muted'])): ?><button type="button" class="btn-sm btn-ghost" data-mute="0" data-source="<?= e($al['workflow_source']) ?>" data-id="<?= (int)$al['id'] ?>">Unmute</button>
+            <?php else: ?><button type="button" class="btn-sm btn-ghost" data-mute="60" data-source="<?= e($al['workflow_source']) ?>" data-id="<?= (int)$al['id'] ?>">Mute 1h</button><?php endif; ?>
+          <?php endif; ?>
+        </td>
+      </tr>
+    <?php endforeach; ?>
+    </tbody>
+  </table>
+  <p class="muted small">“I'm on it” here uses the same reviewed action (and audit trail) as the <a href="alerts.php">Alerts</a> page; “Mark resolved” and rule changes stay there.</p>
+  <?php endif; ?>
+</section>
+
+<section class="card mp-chart-card" data-metric-history="0" data-metric-history-src="noc_data.php">
+  <h3>Fleet performance
+    <span class="mp-range" role="group" aria-label="Time range">
+      <button type="button" data-range="6h" aria-pressed="false">6h</button>
+      <button type="button" data-range="24h" class="active" aria-pressed="true">24h</button>
+      <button type="button" data-range="7d" aria-pressed="false">7d</button>
+      <button type="button" data-range="30d" aria-pressed="false">30d</button>
+      <button type="button" data-range="90d" aria-pressed="false">90d</button>
+    </span>
+  </h3>
+  <div class="mp-legend" data-chart-legend></div>
+  <div class="mp-chart" data-chart-canvas></div>
+  <div class="mp-extras" data-chart-extras hidden></div>
+  <p class="muted small mp-chart-empty" data-chart-empty hidden>No fleet performance history yet — samples accrue about once a minute while agents are online.</p>
+</section>
+
+<section class="card noc-busiest">
+  <h3>Busiest right now <span class="muted small">(last 15 min)</span></h3>
+  <?php if ($busiest === []): ?>
+    <p class="muted small">No recent samples — computers may be offline, telemetry may be off, or the reader was unavailable.</p>
+  <?php else: ?>
+  <table class="grid mini">
+    <thead><tr><th>Computer</th><th>Client</th><th>CPU</th><th>Memory</th></tr></thead>
+    <tbody>
+    <?php foreach ($busiest as $b): ?>
+      <tr>
+        <td><a href="agent.php?id=<?= (int)$b['id'] ?>"><?= e($b['device']) ?></a></td>
+        <td class="muted small"><?= e($b['client'] !== '' ? $b['client'] : '—') ?></td>
+        <td class="muted small"><?= $b['cpu'] !== null ? e(number_format($b['cpu'], 0) . '%') : '—' ?></td>
+        <td class="muted small"><?= $b['mem'] !== null ? e(number_format($b['mem'], 0) . '%') : '—' ?></td>
+      </tr>
+    <?php endforeach; ?>
+    </tbody>
+  </table>
+  <?php endif; ?>
+</section>
+
+<details class="card noc-agent-details">
+  <summary>Agent details</summary>
 <section class="card noc-versions">
   <h3>Agent versions</h3>
   <?php if ($vers['versions'] === [] && $vers['unknown'] === 0): ?>
@@ -319,27 +339,6 @@ layout_header('Health board', $user);
   <?php else: ?>
     <p class="muted small">No version is set for automatic agent updates, so this card only reports. Rollout stays gated.</p>
   <?php endif; ?>
-  <?php endif; ?>
-</section>
-
-<section class="card noc-busiest">
-  <h3>Busiest right now <span class="muted small">(last 15 min)</span></h3>
-  <?php if ($busiest === []): ?>
-    <p class="muted small">No recent samples — computers may be offline, telemetry may be off, or the reader was unavailable.</p>
-  <?php else: ?>
-  <table class="grid mini">
-    <thead><tr><th>Computer</th><th>Client</th><th>CPU</th><th>Memory</th></tr></thead>
-    <tbody>
-    <?php foreach ($busiest as $b): ?>
-      <tr>
-        <td><a href="agent.php?id=<?= (int)$b['id'] ?>"><?= e($b['device']) ?></a></td>
-        <td class="muted small"><?= e($b['client'] !== '' ? $b['client'] : '—') ?></td>
-        <td class="muted small"><?= $b['cpu'] !== null ? e(number_format($b['cpu'], 0) . '%') : '—' ?></td>
-        <td class="muted small"><?= $b['mem'] !== null ? e(number_format($b['mem'], 0) . '%') : '—' ?></td>
-      </tr>
-    <?php endforeach; ?>
-    </tbody>
-  </table>
   <?php endif; ?>
 </section>
 
@@ -372,39 +371,47 @@ layout_header('Health board', $user);
   </p>
   <?php endif; ?>
 </section>
-</div>
+</details>
 
-<?php endif; ?>
 </div>
 <script>
-(function () {
+window.mpNocBindActions = function (root, token) {
   // Phase 2.4 slice 3 — acknowledge from the board. The mutation happens in the EXISTING,
   // already-reviewed alerts_action.php (session + CSRF + audit there). This page only sends the
   // same request the Alerts page sends; on success the row flips to "acked" via textContent.
-  const CSRF = <?= json_encode(csrf_token()) ?>;
+  const CSRF = token;
+  const actionStarted = () => { root.dataset.actionGeneration = String(Number(root.dataset.actionGeneration || 0) + 1); };
   async function workflowPost(params) {
     params.csrf = CSRF;
-    const r = await fetch('alerts_action.php', { method:'POST', headers:{'Content-Type':'application/x-www-form-urlencoded'}, body:new URLSearchParams(params) });
-    return r.json().catch(() => ({ok:false}));
+    try {
+      const r = await fetch('alerts_action.php', { method:'POST', headers:{'Content-Type':'application/x-www-form-urlencoded'}, body:new URLSearchParams(params) });
+      return await r.json().catch(() => ({ok:false}));
+    } catch (e) { return {ok:false}; }
   }
-  document.querySelectorAll('[data-owner]').forEach((select) => {
+  root.querySelectorAll('[data-owner]').forEach((select) => {
+    let savedOwner = select.value;
     select.addEventListener('change', async () => {
+      actionStarted();
       select.disabled = true;
       const result = await workflowPost({action:'workflow_assign', source:select.dataset.source, id:select.dataset.id, assignee_id:select.value});
-      if (!result.ok) { window.mpToast('Assignment failed'); location.reload(); return; }
+      if (!result.ok) { select.value = savedOwner; select.dataset.failed = 'true'; select.disabled = false; window.mpToast('Assignment failed. Try again'); return; }
+      savedOwner = select.value; delete select.dataset.failed;
       window.mpToast('Assignment saved'); select.disabled = false;
     });
   });
-  document.querySelectorAll('[data-mute]').forEach((button) => {
+  root.querySelectorAll('[data-mute]').forEach((button) => {
     button.addEventListener('click', async () => {
+      actionStarted();
       button.disabled = true;
       const result = await workflowPost({action:'workflow_mute', source:button.dataset.source, id:button.dataset.id, minutes:button.dataset.mute});
-      if (!result.ok) { window.mpToast('Mute change failed'); button.disabled = false; return; }
+      if (!result.ok) { button.dataset.failed = 'true'; button.textContent = 'Try again'; window.mpToast('Mute change failed'); button.disabled = false; return; }
+      delete button.dataset.failed;
       window.mpToast(button.dataset.mute === '0' ? 'Notifications unmuted' : 'Notifications muted for 1 hour'); location.reload();
     });
   });
-  document.querySelectorAll('[data-ack]').forEach((btn) => {
+  root.querySelectorAll('[data-ack]').forEach((btn) => {
     btn.addEventListener('click', async () => {
+      actionStarted();
       btn.disabled = true;
       let ok = false;
       try {
@@ -424,10 +431,13 @@ layout_header('Health board', $user);
         cell.appendChild(s);
       } else {
         btn.disabled = false;
+        btn.dataset.failed = 'true';
         btn.textContent = 'Try again';
       }
     });
   });
-})();
+};
+window.mpNocBindActions(document.querySelector('.noc-page'), document.querySelector('.noc-page').dataset.csrf);
 </script>
+<script src="assets/js/noc_refresh.js?v=<?= e(MP_ASSET_VER) ?>-noc3" defer></script>
 <?php layout_footer();

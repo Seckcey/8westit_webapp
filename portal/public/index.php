@@ -19,11 +19,14 @@ $onboardingPresentation = mp_onboarding_tutorial_default_state();
 if (($user['role'] ?? '') === 'admin' && $onboarding['eligible'] && !$onboarding['complete']) {
     $onboardingPresentation = mp_onboarding_presentation(db(), tenant_require(), (int)($user['id'] ?? 0));
 }
-if (($user['role'] ?? '') === 'admin' && $onboarding['eligible'] && !$onboarding['complete']
-    && $onboardingPresentation['status'] === 'active') {
-    header('Location: onboarding.php');
-    exit;
-}
+// Home never sends anyone anywhere: it always opens. Get set up is reached from Home's own first steps
+// and from the rail. A tour that ends normally before a computer checks in is saved as "active", so a
+// redirect on that state sent an administrator back to Get set up every time they chose Home. A tour
+// the person started and has not put aside (a saved, active position, the same rule as on Clients and
+// Add a computer) gets a reminder on Home that offers to continue it. "active" with nothing saved is an
+// administrator who never started the tour: no reminder.
+$guidedSetup = ($user['role'] ?? '') === 'admin' && $onboarding['eligible'] && !$onboarding['complete'];
+$tourRunning = $guidedSetup && !empty($onboardingPresentation['persisted']) && $onboardingPresentation['status'] === 'active';
 
 $sources = ['clients' => true, 'agents' => true, 'setups' => true, 'alerts' => true];
 $clients = []; $agents = []; $setups = []; $alerts = [];
@@ -104,11 +107,16 @@ layout_header('Home', $user);
   </section>
 
   <?php if (($user['role'] ?? '') === 'admin' && $onboarding['eligible'] && !$onboarding['complete']
-      && in_array($onboardingPresentation['status'], ['paused', 'skipped'], true)): ?>
+      && ($tourRunning || in_array($onboardingPresentation['status'], ['paused', 'skipped'], true))): ?>
   <div class="mp-next" data-mp-onboarding-reminder>
     <div class="mp-next-body"><span class="mp-next-label">Finish setting up Milepost</span>
-      <span class="mp-next-text">Your guided introduction is ready when you are.</span></div>
-    <a class="btn-sm btn-primary" href="onboarding.php?tour=1">Continue setup</a>
+      <span class="mp-next-text"><?= $onboarding['client_created'] ? 'Next: connect its first computer.' : 'Next: add a client.' ?></span></div>
+    <?php /* A tour that is still running is continued; one the person paused or skipped is not started again. */ ?>
+    <?php if ($tourRunning): ?>
+    <a class="btn-sm <?= $showFirstComputer && $home['top_items'] === [] && $home['network_alerts'] === 0 ? 'btn-ghost' : 'btn-primary' ?>" href="onboarding.php?tour=1">Continue the tour</a>
+    <?php else: ?>
+    <a class="btn-sm <?= $showFirstComputer && $home['top_items'] === [] && $home['network_alerts'] === 0 ? 'btn-ghost' : 'btn-primary' ?>" href="onboarding.php">Continue setup</a>
+    <?php endif; ?>
   </div>
   <?php endif; ?>
 
@@ -145,6 +153,7 @@ layout_header('Home', $user);
         <h3>Let’s connect your first computer.</h3>
         <?php ['known' => $clientsKnown, 'has_client' => $hasClient] = mp_home_first_step_clients($home);
               $inviteUrl = suite_issuer_base_url() . '/users.php';
+              $route = mp_home_first_steps_route($home, $guidedSetup, $canAddClient);
               require __DIR__ . '/../resources/views/home_first_steps.php'; ?>
       </div>
       <?php else: ?>
@@ -166,7 +175,7 @@ layout_header('Home', $user);
     <div class="home-section-heading"><h2 id="home-clients-title">Your clients</h2><a href="clients.php">View all <?= count($home['clients']) > 6 ? count($home['clients']) . ' ' : '' ?>clients <span aria-hidden="true">›</span></a></div>
     <div class="home-client-table-wrap">
       <?php if (!$home['sources']['clients']): ?><p class="home-client-empty">The client list could not load. Use View all clients to try again.</p>
-      <?php elseif ($home['clients'] === []): ?><div class="home-client-empty"><p><?= $canAddClient ? 'Add the first business you support, then connect its computers.' : 'Ask an administrator to add the first client. You can then connect its computers.' ?></p><?php if ($canAddClient): ?><a class="btn btn-ghost" href="clients.php?add=1">Add client</a><?php endif; ?></div>
+      <?php elseif ($home['clients'] === []): ?><div class="home-client-empty"><p><?= $canAddClient ? 'Add the first business you support, then connect its computers.' : 'Ask an administrator to add the first client. You can then connect its computers.' ?></p><?php if ($canAddClient): ?><a class="btn btn-ghost" href="<?= $guidedSetup ? 'clients.php?onboarding=1' : 'clients.php?add=1' ?>">Add client</a><?php endif; ?></div>
       <?php else: ?>
       <table class="home-client-table"><thead><tr><th scope="col">Client</th><th scope="col">Computers</th><th scope="col">Status</th><th scope="col"><span class="sr-only">Open client</span></th></tr></thead><tbody>
         <?php foreach (array_slice($home['clients'], 0, 6) as $i => $client): ?>

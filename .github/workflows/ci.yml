@@ -85,6 +85,7 @@ jobs:
           php portal/tests/computer_list_test.php
           php portal/tests/home_test.php
           php portal/tests/home_first_steps_test.php
+          php portal/tests/first_run_pages_test.php
           php portal/tests/computer_setup_test.php
           php portal/tests/customer_monitoring_test.php
           php portal/tests/repair_recipes_test.php

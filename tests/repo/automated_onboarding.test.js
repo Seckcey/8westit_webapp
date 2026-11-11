@@ -15,6 +15,7 @@ const CLIENTS = read('portal/public/clients.php');
 const STATE = read('portal/public/onboarding_state.php');
 const RENDER = read('portal/lib/render.php');
 const TOUR = read('portal/public/assets/js/onboarding-tour.js');
+const ROUTE = read('portal/resources/views/home_first_steps.php');
 const TOUR_CSS = read('portal/public/assets/css/onboarding-tour.css');
 const MIGRATION = read('portal/db/migrations/2026-08-12_onboarding_tutorial_state.sql');
 const bytes = (p) => fs.readFileSync(path.join(ROOT, p));
@@ -31,10 +32,15 @@ test('automatic onboarding is receipt-bound and tenant scoped', () => {
 });
 
 test('new admins resume setup while technicians and completed tenants reach the dashboard', () => {
+  // Home never redirects: a tour that ends before a computer checks in is saved as "active", and a redirect
+  // on that sent an administrator back to Get set up every time they chose Home. A tour the person started
+  // (saved and active; the unsaved default is not) gets a reminder that continues it.
+  assert.doesNotMatch(INDEX, /header\('Location:/);
+  assert.match(INDEX, /\$tourRunning = \$guidedSetup && !empty\(\$onboardingPresentation\['persisted'\]\) && \$onboardingPresentation\['status'\] === 'active';/);
   assert.match(INDEX, /\(\$user\['role'\] \?\? ''\) === 'admin'/);
   assert.match(INDEX, /\$onboarding\['eligible'\] && !\$onboarding\['complete'\]/);
   assert.match(INDEX, /\$onboardingPresentation\['status'\] === 'active'/);
-  assert.match(INDEX, /header\('Location: onboarding\.php'\)/);
+  assert.match(INDEX, /<\?php if \(\$tourRunning\): \?>\s*<a class="btn-sm [^\n]*" href="onboarding\.php\?tour=1">Continue the tour<\/a>\s*<\?php else: \?>/);
   assert.match(INDEX, /in_array\(\$onboardingPresentation\['status'\], \['paused', 'skipped'\], true\)/);
   assert.match(INDEX, /data-mp-onboarding-reminder/);
 });
@@ -47,19 +53,23 @@ test('wizard reuses the existing client deployment dashboard and ID team surface
   assert.match(DEPLOY, /\$fromOnboarding/);
   assert.match(DEPLOY, /\$redirectQuery = \$fromOnboarding \? \['onboarding' => '1'\]/);
   assert.match(DEPLOY, /Location: deploy\.php' \. \(\$redirectQuery \? '\?' \. http_build_query\(\$redirectQuery\)/);
-  assert.match(DEPLOY, /href="onboarding\.php">Back to setup checklist/);
+  assert.match(DEPLOY, /href="onboarding\.php<\?= \$tourLive \? '\?tour=1' : '' \?>">Back to Get set up/);
   assert.match(CLIENTS, /\$redirectQuery = \$fromOnboarding \? \['onboarding' => '1'\]/);
   assert.match(CLIENTS, /Location: clients\.php' \. \(\$redirectQuery \? '\?' \. http_build_query\(\$redirectQuery\)/);
-  assert.match(CLIENTS, /href="onboarding\.php">Back to setup checklist/);
+  assert.match(CLIENTS, /href="onboarding\.php<\?= \$tourLive \? '\?tour=1' : '' \?>">Back to Get set up/);
   assert.match(PAGE, /data-mp-tour="onboarding-dashboard" href="computers\.php">Show me my computer/,
     'the final computer CTA must open the fleet, because index.php is now Home');
 });
 
 test('Westy spotlights stable production targets and never operates a business control', () => {
-  for (const target of ['onboarding-overview', 'onboarding-navigate', 'onboarding-wait',
+  for (const target of ['onboarding-overview', 'onboarding-wait',
     'onboarding-poll', 'onboarding-success', 'onboarding-dashboard']) {
     assert.match(PAGE, new RegExp(`data-mp-tour="${target}"`));
   }
+  // the current step's button is drawn by the shared route, which Get set up asks to mark for the tour
+  assert.match(ROUTE, /\$tourTarget = !empty\(\$route\['tour'\]\) \? ' data-mp-tour="onboarding-navigate"' : '';/);
+  assert.match(PAGE, /'tour' => true/);
+  assert.match(PAGE, /require __DIR__ \. '\/\.\.\/resources\/views\/home_first_steps\.php';/);
   for (const target of ['clients-name', 'clients-submit', 'clients-success', 'clients-navigate']) {
     assert.match(CLIENTS, new RegExp(`data-mp-tour="${target}"`));
   }
@@ -117,4 +127,59 @@ test('the executable onboarding isolation suite passes', (t) => {
     assert.fail(`onboarding suite failed:\n${(e.stdout || '')}${(e.stderr || '')}`);
   }
   assert.match(out, /PASS=9 FAIL=0/);
+});
+
+test('the guided tour starts only when the person asks for it', () => {
+  // Get set up: the button under the route, or a link that carries tour=1. Never by itself.
+  assert.match(PAGE, /data-autostart="<\?= \(string\)\(\$_GET\['tour'\] \?\? ''\) === '1' \? '1' : '0' \?>"/);
+  assert.doesNotMatch(PAGE, /\$presentation\['status'\] === 'active'/);
+  assert.match(PAGE, /<button type="button" class="btn-sm btn-ghost" data-mp-tour-replay>Show me around<\/button>/);
+  // The pages on the path follow a tour the person started (a saved, still active position) and no other.
+  for (const page of [CLIENTS, DEPLOY]) {
+    assert.match(page, /\$tourLive = !empty\(\$onboardingPresentation\['persisted'\]\) && \(\$onboardingPresentation\['status'\] \?\? ''\) === 'active';/);
+    assert.match(page, /data-autostart="<\?= \$tourLive \? '1' : '0' \?>"/);
+    assert.doesNotMatch(page, /data-autostart="<\?= \$onboardingPresentation\['status'\] === 'active'/);
+  }
+  // The reminders open the route itself; they do not start the tour again for someone who paused it.
+  assert.match(INDEX, /href="onboarding\.php">Continue setup<\/a>/);
+  // ...and steps back to a quiet button while the route under it carries the page's one filled button
+  assert.match(INDEX, /<a class="btn-sm <\?= \$showFirstComputer && \$home\['top_items'\] === \[\] && \$home\['network_alerts'\] === 0 \? 'btn-ghost' : 'btn-primary' \?>" href="onboarding\.php">Continue setup<\/a>/);
+  // the one link on Home that starts the tour belongs to a tour that is still running
+  assert.strictEqual(INDEX.split('onboarding.php?tour=1').length - 1, 1);
+  assert.ok(INDEX.lastIndexOf('<?php if ($tourRunning): ?>', INDEX.indexOf('onboarding.php?tour=1')) > INDEX.lastIndexOf('<?php endif; ?>', INDEX.indexOf('onboarding.php?tour=1')));
+  assert.doesNotMatch(read('portal/public/computers.php'), /onboarding\.php\?tour=1/);
+});
+
+test('one first-run route: the same component, words and hand-off everywhere', () => {
+  // Get set up and Home render the same view; the route's styles are shared, not copied.
+  assert.match(INDEX, /require __DIR__ \. '\/\.\.\/resources\/views\/home_first_steps\.php';/);
+  assert.match(ROUTE, /<ol class="mp-route" aria-label="<\?= e\(\$route\['label'\]\) \?>" data-home-first-steps>/);
+  assert.doesNotMatch(read('portal/public/assets/css/home.css'), /\.home-route/);
+  for (const words of ['Add a client', 'Connect its first computer', 'Invite your team', 'Waiting for the first computer to check in.',
+    'Continue setup', 'Add computer', 'Invite a teammate']) assert.ok(ROUTE.includes(words), words);
+  assert.match(PAGE, /layout_header\('Get set up', \$user\);/);
+  assert.match(PAGE, /<div class="page-head"><h2>Get set up<\/h2><\/div>/);
+  for (const old of ['Get started', 'Create a deployment link', 'Create deployment', 'Manage team', 'Show the Westy tutorial']) {
+    assert.ok(!PAGE.includes(old), old);
+  }
+  // Step 2 knows the client (or the link that is already waiting), so nobody is asked twice.
+  // Both pages take the names and addresses from one function, so they cannot disagree.
+  assert.match(PAGE, /\$route = mp_home_first_steps_route\(mp_home_snapshot\(/);
+  // the third argument: only an administrator may reopen a setup link, so a technician's route never offers one
+  assert.match(INDEX, /\$route = mp_home_first_steps_route\(\$home, \$guidedSetup, \$canAddClient\);/);
+  assert.doesNotMatch(PAGE, /mp_house_reclaim_client_row_reserved|count\(\$usable\)/, 'no second way of naming step 1');
+  const HOME_LIB = read('portal/lib/home.php');
+  assert.match(HOME_LIB, /if \(\$link > 0 && \$canReopen\) \$query\['resume'\] = \$link;\s*elseif \(\$link > 0\) \$query\['client_id'\] = \$linkClient;\s*elseif \(count\(\$usable\) === 1\) \$query\['client_id'\] = \(int\)\$usable\[0\]\['id'\];/);
+  assert.strictEqual(HOME_LIB.split("$query['resume']").length - 1, 1, 'one place offers a link to reopen, and only to someone who may');
+  assert.match(HOME_LIB, /count\(\$usable\) > 1 \? count\(\$usable\) \. ' clients' : ''/);
+  // Every "Add client" on a new MSP's Home stays on the path.
+  assert.match(INDEX, /href="<\?= \$guidedSetup \? 'clients\.php\?onboarding=1' : 'clients\.php\?add=1' \?>">Add client<\/a>/);
+  // The tour's navigate target always exists: with steps 1 and 2 done it is the step that is left.
+  assert.match(ROUTE, /rel="noopener"<\?= \$secondDone \? \$tourTarget : '' \?>>Invite a teammate<\/a>/);
+  // Add client hands over both the client and the path.
+  assert.match(CLIENTS, /href="deploy\.php\?client_id=<\?= \(int\)\$createdClient\['id'\] \?><\?= \$fromOnboarding \? '&amp;onboarding=1' : '' \?>"/);
+  assert.ok(!CLIENTS.includes('Continue to Add Computers'));
+  // The tour speaks the route's words.
+  const scenes = TOUR.slice(TOUR.indexOf('var SCENES = {'), TOUR.indexOf('var SEQUENCES = {'));
+  for (const word of ['endpoint', 'deployment', 'Milepost property', 'Add Computers']) assert.ok(!scenes.includes(word), word);
 });

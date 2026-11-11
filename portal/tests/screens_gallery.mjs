@@ -88,6 +88,12 @@ const SUITE_SECRET = randomBytes(48).toString('hex');
 const SUITE_PEOPLE = {
   'house-admin': { sub: 't1u1', email: 'avery.quinn@example.test', name: 'Avery Quinn', tenant: '8west', role: 'owner' },
   'msp-admin': { sub: 't2u3', email: 'morgan.ellis@tidewater.example.test', name: 'Morgan Ellis', tenant: 'tidewater-tech', role: 'msp_owner' },
+  // New MSPs at the other points of the first-run path (see the seed): nothing set up, waiting, reporting.
+  'msp-new': { sub: 't3u5', email: 'riley.tanaka@northgate-it.example.test', name: 'Riley Tanaka', tenant: 'northgate-it', role: 'msp_owner' },
+  'msp-waiting': { sub: 't4u6', email: 'dana.whitfield@copperline-it.example.test', name: 'Dana Whitfield', tenant: 'copperline-it', role: 'msp_owner' },
+  'msp-reporting': { sub: 't5u7', email: 'priya.raman@saltmarsh-it.example.test', name: 'Priya Raman', tenant: 'saltmarsh-it', role: 'msp_owner' },
+  // A new MSP whose administrator ran the guided tour to its end before any computer checked in.
+  'msp-tour': { sub: 't6u9', email: 'noor.haddad@harborview-it.example.test', name: 'Noor Haddad', tenant: 'harborview-it', role: 'msp_owner' },
 };
 function suiteToken(who) {
   const p = SUITE_PEOPLE[who];
@@ -176,6 +182,12 @@ const PUBLIC_SCREENS = ['login.php', 'setup.php', 'password_reset.php'];
  *   waitFor: '<css>' waits for that element before the screenshot (something a script builds after the page loads)
  *   holdTimers: true  the page's timers of two seconds or more do not fire, so a mark that is shown briefly
  *                   (the outline on a row a link points at) is still there when the screenshot is taken
+ *   steps: [...]    what a person does on the page before the screenshot, in order, each one of
+ *                   { fill: ['<css>', 'text'] }, { check: '<css>' }, { click: '<css>' } or
+ *                   { submit: '<css>' } (a click that loads the next page). A filled form and the page a
+ *                   form leads to can then be photographed, not only an empty one.
+ *   own: true       gives the state a browser context of its own, so what its steps leave behind on the
+ *                   server (a review in progress, say) cannot show up in another screen's picture
  * and `views: [...]` limits a state to some viewports. What was found is written to the manifest
  * (`shell`), so a missing mark or a panel without focus shows up as a fact, not only as a picture.
  */
@@ -212,7 +224,17 @@ const SCREEN_STATES = {
   'bitdefender.php': [{ state: 'default' }, { state: 'connected', connected: true }, { state: 'connected-computers', query: 'tab=computers', connected: true }],
   'unifi_account.php': [{ state: 'default' }, { state: 'connected', connected: true }],
   // A newly provisioned MSP that is still in onboarding, signed in through 8 West ID (a gallery-signed token).
-  'onboarding.php': [{ state: 'msp-in-onboarding', sso: 'msp-admin', roles: ['admin'] }],
+  // Get set up at every point of the first-run path, each a different new MSP.
+  'onboarding.php': [{ state: 'first-sign-in-nothing-set-up', sso: 'msp-new', roles: ['admin'] },
+    { state: 'msp-in-onboarding', sso: 'msp-admin', roles: ['admin'] },
+    { state: 'waiting-for-first-computer', sso: 'msp-waiting', roles: ['admin'] },
+    { state: 'first-computer-reporting', sso: 'msp-reporting', roles: ['admin'] }],
+  // Home for a new MSP that set the path aside: the reminder, and the same route in Start here.
+  'index.php': [{ state: 'default' }, { state: 'new-msp-setup-set-aside', sso: 'msp-admin', roles: ['admin'] },
+    // Home for a brand-new MSP that has done nothing yet: it opens (no redirect), with the same route.
+    { state: 'brand-new-msp', sso: 'msp-new', roles: ['admin'] },
+    // Finished the intro, then opened Home: Home opens (it never redirects) and offers "Continue the tour".
+    { state: 'tour-finished-then-home', sso: 'msp-tour', roles: ['admin'] }],
   'policy_preview.php': [{ state: 'default', query: 'agent_id={agent.server}' }],
   'hardware_outcome.php': [{ state: 'default', query: 'id={agent.online_windows}' }],
   'client.php': [{ state: 'default', query: 'id=10' }],
@@ -222,7 +244,16 @@ const SCREEN_STATES = {
   'network_integrations.php': [{ state: 'default', query: 'id=30' }],
   // Team with someone removed: the list under "Removed people", opened.
   'users.php': [{ state: 'default' }, { state: 'removed-people-open', click: 'details[data-users-removed] > summary', roles: ['admin'] }],
-  'clients.php': [{ state: 'default' }, { state: 'add-client', query: 'add=1' }],
+  // Add a client on the first-run path, as a new MSP with no client yet: the form as it opens, filled
+  // in, and the review it leads to. Nothing is added: the review is not confirmed.
+  'clients.php': [{ state: 'default' }, { state: 'add-client', query: 'add=1' },
+    { state: 'add-client-empty', query: 'onboarding=1', sso: 'msp-new', roles: ['admin'] },
+    { state: 'add-client-filled', query: 'onboarding=1', sso: 'msp-new', roles: ['admin'],
+      steps: [{ fill: ['#customer-name', 'Harbor Dental'] }, { fill: ['#customer-report-email', 'office@harbor-dental.example.test'] }] },
+    { state: 'add-client-more-options', query: 'onboarding=1', sso: 'msp-new', roles: ['admin'],
+      steps: [{ fill: ['#customer-name', 'Harbor Dental'] }, { fill: ['#customer-report-email', 'office@harbor-dental.example.test'] }, { click: '#customer-more-options > summary' }] },
+    { state: 'add-client-review', query: 'onboarding=1', sso: 'msp-new', roles: ['admin'], own: true,
+      steps: [{ fill: ['#customer-name', 'Harbor Dental'] }, { fill: ['#customer-report-email', 'office@harbor-dental.example.test'] }, { submit: '#customer-onboarding-form button.btn-primary' }] }],
   'deploy.php': [{ state: 'default' }],
   'westy_diag.php': [{ state: 'report', query: 'session=1' }, { state: 'report-connected', query: 'session=1', connected: true }],
   'westy_queue.php': [{ state: 'awaiting-approval', query: 'id=7e57a11e-0b5e-4c1a-9d2e-00000000a11e' }],
@@ -408,6 +439,17 @@ echo 'recorded ' . $n;
 declare(strict_types=1);
 require_once __DIR__ . '/../lib/bootstrap.php';
 require_once __DIR__ . '/../lib/auth.php';
+// ?who=<name>: one of the made-up 8 West ID people (a new MSP's administrator cannot sign in with a
+// local password). The token is signed with this run's random key for an unreachable issuer, so it is
+// worth nothing anywhere else. It lets a person open each point of the first-run path by hand.
+$who = (string)($_GET['who'] ?? '');
+if ($who !== '') {
+    $tokens = json_decode('${JSON.stringify(Object.fromEntries(Object.keys(SUITE_PEOPLE).map((w) => [w, suiteToken(w)])))}', true);
+    if (!is_array($tokens) || !isset($tokens[$who])) { http_response_code(400); exit('unknown gallery user'); }
+    setcookie('ewid_token', (string)$tokens[$who], ['path' => '/', 'httponly' => true, 'samesite' => 'Lax']);
+    header('Content-Type: text/plain; charset=utf-8');
+    exit('signed in');
+}
 $uid = (int)($_GET['uid'] ?? 0);
 if (!in_array($uid, [${Object.values(ROLES).join(', ')}], true)) { http_response_code(400); exit('unknown gallery user'); }
 session_start_secure();
@@ -535,7 +577,7 @@ function gitHead() {
   return r.status === 0 ? r.stdout.trim() : null;
 }
 
-async function capture(ctx, { screen, role, state, dataset, view, query, openDetails, connected, sso, open, type, escape, click, waitFor, holdTimers, prepare }) {
+async function capture(ctx, { screen, role, state, dataset, view, query, openDetails, connected, sso, open, type, escape, click, waitFor, holdTimers, steps, prepare }) {
   const name = `${screen.replace(/\.php$/, '')}__${role || 'signed-out'}__${state}__${view.key}`;
   const file = `${name}.png`;
   const url = `/${screen}${query ? `?${query}` : ''}`;
@@ -579,6 +621,21 @@ async function capture(ctx, { screen, role, state, dataset, view, query, openDet
     if (waitFor) entry.waited_for = await page.waitForSelector(waitFor, { timeout: 8000 }).then(() => true).catch(() => false);
     await page.waitForLoadState('networkidle', { timeout: 2500 }).catch(() => {});
     await page.evaluate(() => document.fonts && document.fonts.ready).catch(() => {});
+    for (const step of steps || []) {
+      if (step.fill) await page.fill(step.fill[0], step.fill[1], { timeout: 5000 });
+      else if (step.check) await page.check(step.check, { timeout: 5000 });
+      else if (step.click) await page.click(step.click, { timeout: 5000 });
+      else if (step.submit) {
+        await Promise.all([page.waitForNavigation({ waitUntil: 'load', timeout: 20000 }), page.click(step.submit, { timeout: 5000 })]);
+        await page.waitForLoadState('networkidle', { timeout: 2500 }).catch(() => {});
+      } else throw new Error(`unknown gallery step ${JSON.stringify(step)}`);
+    }
+    if (steps && steps.length) {
+      await page.waitForTimeout(300);
+      await page.evaluate(() => { if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); window.scrollTo(0, 0); });
+      entry.steps = steps.length;
+      entry.after_steps_path = new URL(page.url()).pathname + new URL(page.url()).search;
+    }
     if (openDetails) { await page.evaluate(() => document.querySelectorAll('main details').forEach((d) => { d.open = true; })); await page.waitForTimeout(300); }
     // A page that refuses this role (401, 403) has nothing to press: the refusal is the finding, and it is
     // recorded below like any other refused screen.
@@ -764,6 +821,7 @@ async function main() {
   log(`serving ${root} at ${BASE}`);
   if (SERVE) {
     log(`sign in: ${BASE}/__gallery_signin.php?uid=1 (administrator) or ?uid=2 (technician), then open any page`);
+    log(`a new MSP on the first-run path: ${BASE}/__gallery_signin.php?who=msp-new (nothing set up), msp-admin (a client), msp-waiting (a setup link), msp-reporting (first computer)`);
     await new Promise((resolve) => { process.once('SIGINT', resolve); process.once('SIGTERM', resolve); });
     return;
   }
@@ -793,7 +851,7 @@ async function main() {
   for (const view of VIEWS) {
     for (const job of jobs) {
       if (job.views && !job.views.includes(view.key)) continue;
-      const key = `${job.role}|${view.key}|${job.dataset}|${job.connected ? 'connected' : ''}|${job.sso || ''}`;
+      const key = `${job.role}|${view.key}|${job.dataset}|${job.connected ? 'connected' : ''}|${job.sso || ''}|${job.own ? `${job.screen}:${job.state}` : ''}`;
       if (job.role === 'tech') {
         const refusedKey = `${job.screen}|${job.state}`;
         if (techRefused.has(refusedKey)) continue;

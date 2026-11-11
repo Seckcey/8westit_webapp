@@ -16,7 +16,8 @@ function steps_check(string $label, bool $ok): void {
     if ($ok) { $passed++; echo "ok $label\n"; } else { $failed++; fwrite(STDERR, "FAIL $label\n"); }
 }
 function steps_render(bool $canAddClient, bool $hasClient, bool $clientsKnown = true,
-                      string $inviteUrl = 'https://id.example.test/users.php'): string {
+                      string $inviteUrl = 'https://id.example.test/users.php', ?array $route = null): string {
+    if ($route === null) unset($route);   // a caller that passes nothing gets the plain route
     ob_start();
     require dirname(__DIR__) . '/resources/views/home_first_steps.php';
     return (string)ob_get_clean();
@@ -93,6 +94,66 @@ $h = steps_render(true, false, true, 'https://id.example.test/users.php?x="><scr
 steps_check('the invite URL is HTML-escaped',
     str_contains($h, 'href="https://id.example.test/users.php?x=&quot;&gt;&lt;script&gt;"') && !str_contains($h, '"><script>'));
 
+// The same view draws Get set up. What the caller knows is shown; nothing is asked twice.
+$h = steps_render(true, true, true, 'https://id.example.test/users.php', [
+    'client_href' => 'clients.php?onboarding=1', 'computer_href' => 'deploy.php?onboarding=1&client_id=7',
+    'client_name' => 'Example <Dental>', 'tour' => true, 'label' => 'Setup steps']);
+$one = steps_item($h, 1); $two = steps_item($h, 2);
+steps_check('a known client: the done step shows its name, escaped', str_contains($one, '<p>Example &lt;Dental&gt;</p>')
+    && !str_contains($one, 'A client is a business you support.') && !str_contains($one, 'href='));
+steps_check('a known client: step 2 opens Add a computer for it and is the tour\'s target',
+    str_contains($two, 'class="btn-primary btn-sm" href="deploy.php?onboarding=1&amp;client_id=7" data-mp-tour="onboarding-navigate">Add computer</a>'));
+steps_check('the list carries the caller\'s name', str_contains($h, '<ol class="mp-route" aria-label="Setup steps" data-home-first-steps>'));
+steps_check('still exactly one primary button', substr_count($h, 'btn-primary') === 1);
+
+$h = steps_render(true, true, true, 'https://id.example.test/users.php', ['computer_href' => 'deploy.php?resume=9', 'link_ready' => true]);
+$two = steps_item($h, 2);
+steps_check('a setup link is waiting: step 2 says so and continues it',
+    str_contains($two, 'class="is-now"') && str_contains($two, 'Waiting for the first computer to check in.')
+    && str_contains($two, 'class="btn-primary btn-sm" href="deploy.php?resume=9">Continue setup</a>') && !str_contains($two, 'data-mp-tour'));
+
+$h = steps_render(true, true, true, 'https://id.example.test/users.php', ['computer_done' => true, 'link_ready' => true]);
+$two = steps_item($h, 2);
+steps_check('everything done on Get set up: the tour\'s target is the step that is left',
+    str_contains(steps_item(steps_render(true, true, true, 'https://id.example.test/users.php', ['computer_done' => true, 'tour' => true]), 3),
+        'rel="noopener" data-mp-tour="onboarding-navigate">Invite a teammate</a>')
+    && !str_contains(steps_item($h, 3), 'data-mp-tour'));
+steps_check('a computer has checked in: step 2 is done, with no button, and nothing is filled',
+    str_contains($two, 'class="is-done"') && str_contains($two, '<span class="sr-only">Done: </span>')
+    && str_contains($two, 'Your first computer has checked in.') && !str_contains($two, 'href=') && !str_contains($h, 'btn-primary'));
+$h = steps_render(true, false, true, 'https://id.example.test/users.php', ['computer_done' => true, 'client_name' => 'Example Dental']);
+steps_check('step 2 is never done before step 1, and no name is shown for a step that is not done',
+    !str_contains(steps_item($h, 2), 'is-done') && !str_contains($h, 'Example Dental'));
+$h = steps_render(true, false, true, 'https://id.example.test/users.php', ['client_href' => 'clients.php?onboarding=1', 'tour' => true]);
+steps_check('no client yet on Get set up: step 1 is the tour\'s target and step 2 is not',
+    str_contains(steps_item($h, 1), 'href="clients.php?onboarding=1" data-mp-tour="onboarding-navigate">Add client</a>')
+    && !str_contains(steps_item($h, 2), 'data-mp-tour'));
+
+// Names and addresses for the route, from snapshot-shaped data.
+$routeOf = static fn(array $clients, bool $guided = false): array => mp_home_first_steps_route(['clients' => $clients], $guided);
+steps_check('no client: the plain addresses', $routeOf([]) === ['client_href' => 'clients.php?add=1', 'computer_href' => 'deploy.php', 'client_name' => '', 'link_ready' => false]);
+steps_check('the reserved house row is not a client to connect', $routeOf([$reserved])['computer_href'] === 'deploy.php' && $routeOf([$reserved])['client_name'] === '');
+steps_check('one client: its name, and Add a computer opens for it',
+    $routeOf([$reserved, $ordinary]) === ['client_href' => 'clients.php?add=1', 'computer_href' => 'deploy.php?client_id=2', 'client_name' => 'Example Dental', 'link_ready' => false]);
+$second = ['id' => 3, 'name' => 'Example Bakery', 'setup_allowed' => true];
+steps_check('several clients: nobody is chosen for the person, and step 1 says how many',
+    $routeOf([$ordinary, $second])['computer_href'] === 'deploy.php' && $routeOf([$ordinary, $second])['client_name'] === '2 clients');
+steps_check('a waiting setup link wins, newest first',
+    $routeOf([$ordinary + ['enrollment_id' => 4], $second + ['enrollment_id' => 9]])['computer_href'] === 'deploy.php?resume=9'
+    && $routeOf([$ordinary + ['enrollment_id' => 4]])['link_ready'] === true);
+// A technician cannot reopen a setup link (deploy.php refuses resume= for them), so the route never offers one.
+$techRoute = static fn(array $clients): array => mp_home_first_steps_route(['clients' => $clients], false, false);
+steps_check('a technician is never sent to reopen a link: step 2 opens Add a computer for the waiting client',
+    $techRoute([$ordinary + ['enrollment_id' => 4], $second + ['enrollment_id' => 9]])['computer_href'] === 'deploy.php?client_id=3'
+    && $techRoute([$ordinary + ['enrollment_id' => 4], $second])['computer_href'] === 'deploy.php?client_id=2'
+    && !str_contains(json_encode($techRoute([$ordinary + ['enrollment_id' => 4], $second + ['enrollment_id' => 9]])), 'resume'));
+steps_check('and nothing tells a technician a link is ready for them', $techRoute([$ordinary + ['enrollment_id' => 4]])['link_ready'] === false);
+steps_check('without a waiting link a technician gets what everyone gets',
+    $techRoute([$ordinary]) === $routeOf([$ordinary]) && $techRoute([$ordinary, $second]) === $routeOf([$ordinary, $second]) && $techRoute([]) === $routeOf([]));
+steps_check('a new MSP on the path keeps both buttons on it',
+    $routeOf([$ordinary], true)['client_href'] === 'clients.php?onboarding=1' && $routeOf([$ordinary], true)['computer_href'] === 'deploy.php?onboarding=1&client_id=2'
+    && $routeOf([$ordinary + ['enrollment_id' => 4]], true)['computer_href'] === 'deploy.php?onboarding=1&resume=4');
+
 // index.php wires the view only for the first-run case and keeps what other tests read.
 $index = (string)file_get_contents(dirname(__DIR__) . '/public/index.php');
 steps_check('index.php shows the steps only when there is no computer yet',
@@ -100,6 +161,8 @@ steps_check('index.php shows the steps only when there is no computer yet',
 steps_check('index.php takes step 1 from mp_home_first_step_clients()',
     str_contains($index, "['known' => \$clientsKnown, 'has_client' => \$hasClient] = mp_home_first_step_clients(\$home);"));
 steps_check('index.php keeps the first-run title', str_contains($index, 'Let’s connect your first computer.'));
+steps_check('index.php tells the route whether this person may reopen a setup link',
+    str_contains($index, 'mp_home_first_steps_route($home, $guidedSetup, $canAddClient)'));
 foreach (['Start here', 'Continue setup', 'Your clients'] as $pinned) steps_check("index.php keeps '$pinned'", str_contains($index, $pinned));
 $clients = substr($index, (int)strpos($index, '<section class="home-clients"'));
 $clients = substr($clients, 0, (int)strpos($clients, '</section>'));

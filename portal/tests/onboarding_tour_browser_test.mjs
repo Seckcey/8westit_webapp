@@ -284,8 +284,8 @@ try {
   await clientDone.page.goto('http://milepost.test/?scenario=onboarding-client');
   const clientDonePopover = clientDone.page.locator('.driver-popover.mp-westy-tour-popover');
   await clientDonePopover.waitFor({ state: 'visible' });
-  check('a saved client advances Westy to deployment-specific guidance',
-    (await clientDonePopover.locator('.driver-popover-title').textContent())?.includes('Continue with the deployment'));
+  check('a saved client advances Westy to the next step of the route',
+    (await clientDonePopover.locator('.driver-popover-title').textContent())?.includes('Connect its first computer'));
   await clientDonePopover.locator('.driver-popover-next-btn').click();
   await clientDonePopover.waitFor({ state: 'hidden' });
   for (let i = 0; i < 40 && writes.length === clientDoneWrites; i += 1) await clientDone.page.waitForTimeout(25);

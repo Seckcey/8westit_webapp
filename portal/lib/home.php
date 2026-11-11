@@ -177,3 +177,43 @@ function mp_home_first_step_clients(array $home): array
     ) !== [];
     return ['known' => $known, 'has_client' => $ready];
 }
+
+/**
+ * Names and addresses for the first-run route (resources/views/home_first_steps.php), from
+ * mp_home_snapshot(). It decides nothing about what is done: it only saves the person a question.
+ * One client that can take a computer: step 1 shows its name and step 2 opens Add a computer for it.
+ * Several: step 1 says how many, and step 2 asks which one. A setup link that is still waiting: step 2
+ * continues that link. Home and Get set up both take the route from here, so they cannot disagree. $guided is true for an administrator
+ * of a new MSP that has not finished Get set up, so both buttons stay on that path.
+ *
+ * @return array{client_href: string, computer_href: string, client_name: string, link_ready: bool}
+ */
+function mp_home_first_steps_route(array $home, bool $guided = false, bool $canReopen = true): array
+{
+    // $canReopen is false for a technician: reopening a setup link is an administrator's (deploy.php
+    // refuses resume= for anyone else), so their step 2 opens Add a computer for the client that is
+    // waiting, where they make a link of their own, and nothing claims a link is ready for them.
+    $usable = array_values(array_filter(
+        is_array($home['clients'] ?? null) ? $home['clients'] : [],
+        static fn(array $client): bool => !empty($client['setup_allowed'])
+    ));
+    $query = $guided ? ['onboarding' => '1'] : [];
+    $link = 0;
+    $linkClient = 0;
+    foreach ($usable as $client) {
+        if ((int)($client['enrollment_id'] ?? 0) > $link) {
+            $link = (int)$client['enrollment_id'];
+            $linkClient = (int)$client['id'];
+        }
+    }
+    if ($link > 0 && $canReopen) $query['resume'] = $link;
+    elseif ($link > 0) $query['client_id'] = $linkClient;
+    elseif (count($usable) === 1) $query['client_id'] = (int)$usable[0]['id'];
+    if (!$canReopen) $link = 0;
+    return [
+        'client_href' => $guided ? 'clients.php?onboarding=1' : 'clients.php?add=1',
+        'computer_href' => 'deploy.php' . ($query ? '?' . http_build_query($query) : ''),
+        'client_name' => count($usable) === 1 ? (string)$usable[0]['name'] : (count($usable) > 1 ? count($usable) . ' clients' : ''),
+        'link_ready' => $link > 0,
+    ];
+}

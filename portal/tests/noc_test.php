@@ -14,6 +14,7 @@ declare(strict_types=1);
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 
 require_once dirname(__DIR__) . '/lib/noc.php';
+require_once dirname(__DIR__) . '/lib/noc_presentation.php';
 
 $PASS = 0; $FAIL = 0;
 function t(string $name, bool $cond): void
@@ -74,6 +75,12 @@ $s2 = noc_snapshot([ag(1, 10, 'Acme', true), ag(2, 20, 'Bravo', true)], [], [], 
 t('B: no findings => both ok', $s2['clients'][0]['health'] === 'ok' && $s2['clients'][1]['health'] === 'ok');
 t('B: equal health sorts by name', $s2['clients'][0]['name'] === 'Acme' && $s2['clients'][1]['name'] === 'Bravo');
 t('B: zero KPIs', $s2['kpis']['alerts_critical'] === 0 && $s2['kpis']['offline'] === 0);
+
+// Deliberately alphabetically reversed severity: the page consumes this order unchanged.
+$mixed = noc_snapshot([ag(31, 31, 'Alpha healthy', true), ag(32, 32, 'Beta warning', false), ag(33, 33, 'Zulu urgent', true)],
+    [['agent_id' => 33, 'severity' => 'critical']], [], false);
+t('B: mixed Clients always render critical, warning, ok rather than alphabetical',
+    array_column($mixed['clients'], 'name') === ['Zulu urgent', 'Beta warning', 'Alpha healthy']);
 
 /* ── C. Patch master switch OFF: patch data must not leak into counts or health. ────────────── */
 $s3 = noc_snapshot([ag(1, 10, 'Acme', true)], [], [1 => ['pending_count' => 9, 'critical_count' => 9, 'reboot_pending' => 1]], false);
@@ -182,6 +189,21 @@ t('I: top-alert row preserves network link and distinct acknowledge action',
     ($tn['device']??'')==='Core Switch'&&($tn['resource_kind']??'')==='network_device'
     &&($tn['ack_action']??'')==='network_ack'
     &&($tn['resource_url']??'')==='network_integrations.php?id=30#network-device-700');
+
+ob_start(); render_noc_number_tiles(noc_snapshot([], [], [], false)['kpis']); $emptyTiles = ob_get_clean();
+t('J: empty tiles do not create a zero-range meter or claim update coverage', !str_contains($emptyTiles, '<meter') && str_contains($emptyTiles, 'Update checks are off'));
+ob_start(); render_noc_number_tiles(noc_snapshot($agents, [], [], true)['kpis']); $populatedTiles = ob_get_clean();
+t('J: number tiles retain the real fleet counts', str_contains($populatedTiles, 'max="4" value="3"') && str_contains($populatedTiles, 'Urgent alerts'));
+
+$plain = noc_top_alerts([[
+    'id'=>91, 'agent_id'=>12, 'status'=>'open', 'severity'=>'critical',
+    'rule_key'=>'svc_running:Spooler', 'message'=>'svc_running:Spooler = 0',
+    'opened_at'=>gmdate('Y-m-d H:i:s', $NOW-7200),
+]], $NOW, 10)['rows'][0];
+t('J: plain title explains the observation without replacing evidence',
+    $plain['title'] === 'Printing needs a check' && $plain['message'] === 'svc_running:Spooler = 0');
+t('J: relative age names the elapsed unit', $plain['age_label'] === '2 hours ago');
+t('J: an invalid time never claims a recent observation', $tc['rows'][1]['age_label'] === 'Time needs checking');
 
 echo "\n";
 if ($FAIL > 0) { echo "PHASE 2.4 NOC TESTS FAILED: $FAIL of " . ($PASS + $FAIL) . " failed.\n"; exit(1); }
