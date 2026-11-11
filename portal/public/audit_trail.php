@@ -35,9 +35,8 @@ catch (Throwable $e) { $usersById = []; }
 
 $agentsById = [];
 try {
-    foreach (db()->query('SELECT id, hostname, display_name FROM agents')->fetchAll() as $r) {
-        $agentsById[(int)$r['id']] = (string)($r['display_name'] ?: $r['hostname']);
-    }
+    // this workspace's computers only: another workspace's computer is never named here
+    $agentsById = mp_audit_agent_labels(db(), tenant_require());
 } catch (Throwable $e) { $agentsById = []; }
 
 // --- The trail (bound filters only; shapes already sanitized by the pure lib). ---

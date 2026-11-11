@@ -141,6 +141,15 @@ steps_check('several clients: nobody is chosen for the person, and step 1 says h
 steps_check('a waiting setup link wins, newest first',
     $routeOf([$ordinary + ['enrollment_id' => 4], $second + ['enrollment_id' => 9]])['computer_href'] === 'deploy.php?resume=9'
     && $routeOf([$ordinary + ['enrollment_id' => 4]])['link_ready'] === true);
+// A technician cannot reopen a setup link (deploy.php refuses resume= for them), so the route never offers one.
+$techRoute = static fn(array $clients): array => mp_home_first_steps_route(['clients' => $clients], false, false);
+steps_check('a technician is never sent to reopen a link: step 2 opens Add a computer for the waiting client',
+    $techRoute([$ordinary + ['enrollment_id' => 4], $second + ['enrollment_id' => 9]])['computer_href'] === 'deploy.php?client_id=3'
+    && $techRoute([$ordinary + ['enrollment_id' => 4], $second])['computer_href'] === 'deploy.php?client_id=2'
+    && !str_contains(json_encode($techRoute([$ordinary + ['enrollment_id' => 4], $second + ['enrollment_id' => 9]])), 'resume'));
+steps_check('and nothing tells a technician a link is ready for them', $techRoute([$ordinary + ['enrollment_id' => 4]])['link_ready'] === false);
+steps_check('without a waiting link a technician gets what everyone gets',
+    $techRoute([$ordinary]) === $routeOf([$ordinary]) && $techRoute([$ordinary, $second]) === $routeOf([$ordinary, $second]) && $techRoute([]) === $routeOf([]));
 steps_check('a new MSP on the path keeps both buttons on it',
     $routeOf([$ordinary], true)['client_href'] === 'clients.php?onboarding=1' && $routeOf([$ordinary], true)['computer_href'] === 'deploy.php?onboarding=1&client_id=2'
     && $routeOf([$ordinary + ['enrollment_id' => 4]], true)['computer_href'] === 'deploy.php?onboarding=1&resume=4');
@@ -152,6 +161,8 @@ steps_check('index.php shows the steps only when there is no computer yet',
 steps_check('index.php takes step 1 from mp_home_first_step_clients()',
     str_contains($index, "['known' => \$clientsKnown, 'has_client' => \$hasClient] = mp_home_first_step_clients(\$home);"));
 steps_check('index.php keeps the first-run title', str_contains($index, 'Let’s connect your first computer.'));
+steps_check('index.php tells the route whether this person may reopen a setup link',
+    str_contains($index, 'mp_home_first_steps_route($home, $guidedSetup, $canAddClient)'));
 foreach (['Start here', 'Continue setup', 'Your clients'] as $pinned) steps_check("index.php keeps '$pinned'", str_contains($index, $pinned));
 $clients = substr($index, (int)strpos($index, '<section class="home-clients"'));
 $clients = substr($clients, 0, (int)strpos($clients, '</section>'));

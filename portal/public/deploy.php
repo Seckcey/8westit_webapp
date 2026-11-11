@@ -59,6 +59,24 @@ $linuxOneLiner = static function (int $rowId) use ($baseUrl, $linuxSubkey): stri
 $flash    = $_SESSION['mp_flash'] ?? null; unset($_SESSION['mp_flash']);          // ['ok'|'err', msg] or null
 $newKeyId = mp_computer_setup_id($_GET['resume'] ?? $_SESSION['mp_deploy_newkey'] ?? null) ?? 0;
 unset($_SESSION['mp_deploy_newkey']);
+
+// Setup links are administrators' to list, reopen and switch on or off (Frankie, 2026-11-11: "only
+// admin"). A technician may still make a link to add a computer and use it on the screen where it was
+// made. That screen reloads itself (Refresh status, the system switch), so this session remembers the
+// one link this technician last made, for MP_SETUP_OWN_LINK_SECS, and only that link opens for them.
+// Every other link, by any address, is refused here on the server, before anything about it is read.
+const MP_SETUP_OWN_LINK_SECS = 14400;   // four hours: as long as a downloaded installer stays valid
+$ownLink = $_SESSION['mp_deploy_own'] ?? null;
+$ownLinkId = is_array($ownLink)
+    && (int)($ownLink['uid'] ?? 0) === (int)($user['id'] ?? 0)
+    && (int)($ownLink['tenant'] ?? 0) === tenant_require()
+    && is_int($ownLink['at'] ?? null) && $ownLink['at'] <= time() && time() - $ownLink['at'] <= MP_SETUP_OWN_LINK_SECS
+    ? (int)($ownLink['id'] ?? 0) : 0;
+$reopenRefused = false;
+if (!$canAddClient && $newKeyId > 0 && $newKeyId !== $ownLinkId) {
+    $reopenRefused = true;
+    $newKeyId = 0;
+}
 $system = mp_computer_setup_system($_POST['system'] ?? $_GET['system'] ?? 'windows', $macEnabled, $linuxEnabled);
 $redirectKeyId = 0;
 
@@ -127,12 +145,17 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
                 );
                 // Stash the row id, never the key value, for the post-redirect ready card.
                 $_SESSION['mp_deploy_newkey'] = $newId;
+                // ...and remember it as the one link this person made here (see the top of this file).
+                $_SESSION['mp_deploy_own'] = ['id' => $newId, 'at' => time(), 'uid' => (int)$user['id'], 'tenant' => tenant_require()];
                 $redirectKeyId = $newId;
                 $_SESSION['mp_flash'] = ['ok', 'Your setup link is ready. Follow the steps below to connect the computer.'];
             } catch (Throwable $e) {
                 $_SESSION['mp_flash'] = ['err', 'Deployment creation was refused because the tenant or client is no longer active.'];
             }
         }
+    } elseif ($action === 'toggle' && !$canAddClient) {
+        // Administrators only, both ways: a technician neither re-enables a link nor switches one off.
+        $_SESSION['mp_flash'] = ['err', 'Only an administrator can turn a setup link on or off.'];
     } elseif ($action === 'toggle') {
         // Absolute target value (idempotent) rather than a flip, so a refresh/Back can't re-toggle.
         // OWNERSHIP on the write (pre-flight finding #3: this was an unscoped update-by-id).
@@ -174,6 +197,7 @@ if ($newKeyId > 0) {
     $newKey = (string)($readyRow['key_value'] ?? '');
     if (!$newReady) $flash = ['err', 'This setup link is unavailable. It may have expired or been disabled. Choose a client to start again.'];
 }
+if ($reopenRefused) $flash = ['err', 'Setup links are reopened by an administrator. Choose a client to make a new link for the computer you are adding.'];
 $newUrl = $newReady ? $deployLink($newKeyId, $newKey) : '';
 
 $clients = tenant_query(db(), 'SELECT id, tenant_id, name, notes FROM clients WHERE tenant_id = ? ORDER BY name', [tenant_require()])->fetchAll();
@@ -199,7 +223,9 @@ if ($fromOnboarding && ($user['role'] ?? '') === 'admin') {
 // Own keys plus client-less keys (the orphan renders "no client — enrollment refused"); another
 // tenant's keys must not appear at all, so the predicate sits in the WHERE, not the join.
 // Orphan links remain house-only. This overview reads no enrollment credentials or share tokens.
-$keys = tenant_query(db(), 'SELECT k.id, k.client_id, k.site, k.name_prefix, k.bundle_rustdesk,
+// Administrators only: a technician's page reads no link at all for this list.
+$keys = [];
+if ($canAddClient) $keys = tenant_query(db(), 'SELECT k.id, k.client_id, k.site, k.name_prefix, k.bundle_rustdesk,
        k.expires_at, k.use_count, k.is_active, k.created_at, c.name AS client_name FROM enrollment_keys k
        LEFT JOIN clients c ON c.id = k.client_id
       WHERE (c.tenant_id = ? OR (k.client_id IS NULL AND ? = ?))
@@ -436,6 +462,7 @@ layout_header('Add a computer', $user, true, $newReady);
        data-deployment-created="<?= $onboardingState['deployment_created'] ? '1' : '0' ?>" data-agent-seen="<?= $onboardingState['agent_seen'] ? '1' : '0' ?>"
        data-new-ready="<?= $newReady ? '1' : '0' ?>" data-setup-step="<?= $step ?>" data-mac-enabled="<?= $macEnabled ? '1' : '0' ?>" data-linux-enabled="<?= $linuxEnabled ? '1' : '0' ?>"></div>
   <?php endif; ?>
+  <?php if ($canAddClient): /* the list, Continue setup and Disable/Enable are administrators' */ ?>
   <details class="card setup-existing" data-mp-tour="deploy-existing" <?= !$newReady && $keys ? 'open' : '' ?>>
     <summary>Your existing setup links <span class="muted small"><?= count($keys) ?></span></summary>
     <p class="muted small">Continue a setup without making another link. Disabling a link stops future installs; it does not remove computers already added.</p>
@@ -452,6 +479,7 @@ layout_header('Add a computer', $user, true, $newReady);
       <?php if (!$keys): ?><tr><td colspan="5">No setup links yet. Choose a client above to begin.</td></tr><?php endif; ?>
       </tbody></table></div>
   </details>
+  <?php endif; ?>
 </div>
 <script src="assets/js/qrcode.min.js?v=<?= e(MP_ASSET_VER) ?>"></script>
 <script src="assets/js/setup.js?v=<?= e(MP_ASSET_VER) ?>"></script>
