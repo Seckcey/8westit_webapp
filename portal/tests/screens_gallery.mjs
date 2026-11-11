@@ -242,7 +242,9 @@ const SCREEN_STATES = {
   ],
   // "connected": the same screen with its outside service stood in for locally (screens_gallery_stubs.php)
   // and the "connected" dataset (the full workspace plus UniFi). "default" keeps the not-set-up state.
-  'remote.php': [{ state: 'default', query: 'id={agent.online_windows}' }, { state: 'ready', query: 'id={agent.remote_ready}' }],
+  // Connect: not ready (no ID, password or launch link on the page), ready, and ready with the viewer help open
+  'remote.php': [{ state: 'default', query: 'id={agent.online_windows}' }, { state: 'ready', query: 'id={agent.remote_ready}' },
+    { state: 'ready-viewer-help', query: 'id={agent.remote_ready}', click: '.rc-viewer > summary', views: ['desktop-light'], roles: ['admin'] }],
   'terminal.php': [{ state: 'default' }, { state: 'connected', connected: true }],
   'automation_assistant.php': [{ state: 'default' }, { state: 'connected', connected: true }],
   // Updates: the plan form (its three steps, then with the safety settings open) and a plan row's More menu.

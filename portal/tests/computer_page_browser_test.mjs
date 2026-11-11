@@ -21,6 +21,9 @@
  *     an administrator sees "Rename or move" and "Remove this computer";
  *   - the facts under the name, and that a live reading updates "Up for" and "Signed in" there;
  *   - a form on a panel under Run or Details still returns to its own panel;
+ *   - Connect (remote.php): the Open RustDesk button first, a line that says which computer it is, the ID and
+ *     the covered password, and the viewer set-up help behind one line; a computer that is not ready gets the
+ *     reasons and no ID, password or launch link;
  *   - Activity: rows under a heading for each day, each with the clock time it happened and its state in
  *     words, with no icon column; a filter that narrows what has been read and what "Show earlier" reads
  *     next; a line that says so when nothing of a kind has been read yet, and when nothing has happened;
@@ -248,6 +251,69 @@ try {
     assert.equal((await facts(page))['Last seen'], 'Never');
     assert.deepEqual(await menuItems(page, 'More actions'), ['Remote access', 'Rename or move', 'Remove this computer']);
     assert.equal(await page.locator('.cp-callout').count(), 0);
+    await context.close();
+  }
+
+  // ---- Connect (remote.php): the button first, who the computer is, the viewer set-up help behind one line
+  {
+    const { context, page } = await open(1440, 1);
+    const ready = await computerId(page, 'Office manager');
+    const notReady = await computerId(page, 'Front desk 1');
+
+    const response = await page.goto(base + '/remote.php?id=' + ready);
+    assert.match(response.headers()['cache-control'] || '', /no-store/, 'the page that carries the password is still never stored');
+    assert.equal(await page.locator('.page-head h2').innerText(), 'Connect to Office manager');
+    assert.equal(await page.locator('.page-sub.rc-who').innerText(), 'Cedar Ridge Dental. Signed in: CRD\\dana.whitfield. Online.', 'which computer this is, before a session opens (the sign-in name as the computer reports it)');
+    assert.equal(await page.locator('.page-head a').innerText(), '\u2190 Office manager');
+    assert.equal(await page.locator('.page-head a').getAttribute('href'), 'agent.php?id=' + ready, 'back goes to the computer, not round to this page');
+    const card = page.locator('.remote-card');
+    assert.equal(await card.evaluate((c) => c.firstElementChild.className), 'rc-open', 'the button is the first thing in the card');
+    const openLink = card.locator('.rc-open a');
+    assert.equal(await openLink.innerText(), 'Open RustDesk');
+    assert.match(await openLink.getAttribute('href'), /^rustdesk:\/\/\d+$/);
+    assert.ok((await openLink.boundingBox()).height >= 44, 'a large button');
+    assert.ok((await openLink.boundingBox()).y < (await card.locator('.creds').boundingBox()).y, 'above the ID and the password');
+    assert.equal(await card.locator('.btn-primary').count(), 1, 'one filled button');
+    assert.deepEqual(await texts(card.locator('.cred label')), ['Remote ID', 'Password (unattended)']);
+    assert.match(await card.locator('#rd-id').innerText(), /^\d+$/);
+    assert.equal(await card.locator('#rd-pass').innerText(), '\u2022'.repeat(8), 'the password is covered until asked for');
+    assert.deepEqual(await texts(card.locator('.cred button')), ['Copy', 'Reveal', 'Copy']);
+    await card.locator('[data-reveal]').click();
+    assert.match(await card.locator('#rd-pass').innerText(), /^gallery-[0-9a-f]+$/, 'Reveal shows it, as before');
+    // the viewer set-up help: the same guidance, folded behind one line
+    const help = card.locator('details.rc-viewer');
+    assert.equal(await help.evaluate((d) => d.open), false);
+    assert.equal(await help.locator('summary').innerText(), 'First time connecting from this PC? Set up the viewer');
+    assert.equal(await help.locator('.mp-panel-title').isVisible(), false);
+    await help.locator('summary').click();
+    assert.equal(await help.locator('.mp-panel-title').innerText(), 'Use the protected 8 West RustDesk viewer configuration');
+    assert.match(await help.innerText(), /public network by default[\s\S]*incorrectly report a healthy computer as .Offline/);
+    assert.equal(await help.locator('ol li').count(), 3);
+
+    // not ready: plain words, the reasons, and nothing that could open a session
+    await page.goto(base + '/remote.php?id=' + notReady);
+    assert.equal(await page.locator('.page-head h2').innerText(), 'Remote access is not ready');
+    assert.equal(await page.locator('.page-sub.rc-who').innerText(), 'Cedar Ridge Dental. Signed in: CRD\\maria.lopez. Online.');
+    assert.equal(await page.locator('.mp-panel.is-warning .mp-panel-title').innerText(), "This computer can't be connected to yet");
+    assert.equal(await page.locator('.mp-panel.is-warning .mp-panel-sub').innerText(), 'Each item below has to pass first. Until then Milepost keeps the remote ID, the password and the launch link off this page.');
+    assert.ok(await page.locator('.mp-panel.is-warning li').count() >= 1, 'the reasons are listed');
+    const html = await page.content();
+    assert.ok(!html.includes('rustdesk://') && !html.includes('data-secret') && !html.includes('id="rd-id"') && !html.includes('Open RustDesk</a>'), 'no ID, password or launch link on a page that is not ready');
+    assert.equal(await page.locator('.page-head a').innerText(), '\u2190 Front desk 1');
+    assert.equal(await page.locator('.rc-back a').innerText(), 'Back to Front desk 1');
+    assert.equal(await page.locator('.rc-back a').getAttribute('href'), 'agent.php?id=' + notReady);
+    assert.equal(await page.locator('details.rc-viewer summary').innerText(), 'Does the RustDesk viewer say this computer is offline? Set up the viewer');
+    assert.ok(html.includes('public network by default') && html.includes('protected 8 West RustDesk viewer configuration'), 'the viewer guidance is still on the page');
+    await context.close();
+  }
+  {
+    const { context, page } = await open(390, 2);
+    const ready = await computerId(page, 'Office manager');
+    await page.goto(base + '/remote.php?id=' + ready);
+    const openBox = await page.locator('.rc-open a').boundingBox();
+    assert.ok(openBox.height >= 48 && openBox.width >= 300, 'a full-width button on a phone');
+    for (const b of await page.locator('.remote-card .cred button').all()) assert.ok((await b.boundingBox()).height >= 44, 'a 44px button');
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'no sideways scrolling on Connect');
     await context.close();
   }
 

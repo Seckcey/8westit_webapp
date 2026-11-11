@@ -624,7 +624,7 @@ $metricsPort = parse_url(rt_metrics_ws_url(), PHP_URL_PORT);
 layout_header($agent['display_name'] ?: $agent['hostname'], $user, true, false,
     is_string($metricsOrigin) ? 'wss://' . $metricsOrigin . ($metricsPort ? ':' . $metricsPort : '') : '');
 // Page fixes on top of endpoint.css; its own version suffix, so a change here needs no shared version bump.
-echo '<link rel="stylesheet" href="assets/css/computer.css?v=' . e(MP_ASSET_VER) . '-c7">';
+echo '<link rel="stylesheet" href="assets/css/computer.css?v=' . e(MP_ASSET_VER) . '-c8">';
 
 /* ── Confirmation before an action that changes this computer. One dialog, built like the ones on the
    Mac and Linux page (.ep-drawer), in place of the browser's own confirm box. It is on the page and its

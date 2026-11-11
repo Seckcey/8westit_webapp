@@ -36,7 +36,7 @@ function mp_remote_page_find_agent(PDO $pdo, int $tenantId, int $agentId, bool $
 {
     $statement = tenant_prepare(
         $pdo,
-        'SELECT a.* FROM agents a JOIN clients c ON c.id = a.client_id AND c.tenant_id = ?
+        'SELECT a.*, c.name AS client_name FROM agents a JOIN clients c ON c.id = a.client_id AND c.tenant_id = ?
           WHERE a.id = ? AND a.is_archived = 0 AND a.tenant_id = ?' . ($forUpdate ? ' FOR UPDATE' : '')
     );
     $statement->execute([$tenantId, $agentId, $tenantId]);
@@ -78,27 +78,28 @@ function mp_remote_page_render_attended_handoff(array $user, array $agent, array
     );
     ?>
     <div class="page-head">
-      <h2>Connect with the person at this Mac</h2>
-      <a class="btn-ghost" href="remote.php?id=<?= $agentId ?>">&larr; Back</a>
+      <h2>Connect with the person at <?= e(mp_remote_page_name($agent)) ?></h2>
+      <a class="btn-ghost" href="remote.php?id=<?= $agentId ?>">&larr; Remote access</a>
     </div>
+    <p class="page-sub rc-who"><?= e(mp_remote_page_who($agent)) ?></p>
     <p class="page-sub">No password is used. The person signed in at the Mac must click <b>Accept</b> in the RustDesk window that appears.</p>
 
-    <link rel="stylesheet" href="assets/css/computer.css?v=<?= e(MP_ASSET_VER) ?>-c7">
-    <section class="card remote-card">
+    <link rel="stylesheet" href="assets/css/computer.css?v=<?= e(MP_ASSET_VER) ?>-c8">
+    <section class="card remote-card rc-connect">
+      <p class="rc-open"><a class="btn-primary btn-lg" href="<?= e($launchUri) ?>">Open RustDesk</a></p>
       <div class="creds">
         <div class="cred">
-          <label>RustDesk ID</label>
+          <label>Remote ID</label>
           <div class="copy-row"><code id="rd-id"><?= e($rustDeskId) ?></code>
             <button type="button" class="btn-sm btn-ghost" data-copy="rd-id">Copy</button></div>
         </div>
       </div>
-      <ol class="small" style="margin:14px 0 0 20px">
+      <ol class="small rc-steps">
         <li>Call or message the person at the Mac and tell them to expect a RustDesk request from 8 West IT.</li>
         <li>Select <b>Open RustDesk</b>. If your viewer asks for a password, leave it waiting; it continues when they click Accept.</li>
         <li>If RustDesk on the Mac shows a permissions warning, ask them to open <b>Westy Companion → Remote support setup</b> and turn on Screen Recording and Accessibility for RustDesk.</li>
       </ol>
-      <?php mp_remote_page_render_viewer_guidance(); ?>
-      <p style="margin-top:18px"><a class="btn-primary btn-lg" href="<?= e($launchUri) ?>">Open RustDesk</a></p>
+      <?php mp_remote_page_render_viewer_guidance('First time connecting from this PC? Set up the viewer'); ?>
     </section>
     <?php
     layout_footer(true);
@@ -113,25 +114,55 @@ function mp_remote_page_redirect(int $agentId, string $kind, string $message): n
     exit;
 }
 
-/** No relay setting is rendered here: operators obtain the protected profile out of band. */
-function mp_remote_page_render_viewer_guidance(): void
+/** What to call the computer on this page. */
+function mp_remote_page_name(array $agent): string
+{
+    return (string)(($agent['display_name'] ?? '') ?: ($agent['hostname'] ?? 'Computer'));
+}
+
+/**
+ * One line that says which computer this is: its client, who is signed in, and whether it is online.
+ * A person reads it before opening a session, to be sure it is the right computer. Plain text; the
+ * caller escapes it.
+ */
+function mp_remote_page_who(array $agent): string
+{
+    $parts = [];
+    $client = trim((string)($agent['client_name'] ?? ''));
+    if ($client !== '') $parts[] = $client;
+    $person = trim((string)($agent['last_user'] ?? ''));
+    $parts[] = $person !== '' ? 'Signed in: ' . $person : 'Nobody is signed in';
+    $parts[] = agent_is_online($agent) ? 'Online' : 'Offline';
+    return implode('. ', $parts) . '.';
+}
+
+/**
+ * How to set up the RustDesk viewer on a support computer that has never connected: the guidance itself is
+ * unchanged, folded behind one line so that someone whose viewer is already set up does not scroll past it
+ * every time. It stays on the page: it is the only place that explains a false "Offline" in the viewer.
+ * No relay setting is rendered here: operators obtain the protected profile out of band.
+ */
+function mp_remote_page_render_viewer_guidance(string $summary): void
 {
     ?>
-    <div class="mp-panel is-info" style="margin-top:18px">
-      <div class="mp-panel-title">Use the protected 8 West RustDesk viewer configuration</div>
-      <div class="mp-panel-sub">
-        A manually installed RustDesk viewer uses RustDesk’s public network by default. Computers in Milepost
-        use the private 8 West ID and relay service, so an unconfigured viewer can incorrectly report
-        a healthy computer as “Offline.” A stock viewer will not connect until its server profile is changed.
-        <ol class="small" style="margin:10px 0 0 20px">
-          <li>In RustDesk, open <b>Settings → Network</b> and unlock the network settings.</li>
-          <li>Import the protected 8 West viewer profile (ID server, relay server, and public key) from approved operator storage, then select <b>Apply</b>.</li>
-          <li>Return here and select <b>Open RustDesk</b>.</li>
-        </ol>
-        Milepost intentionally does not display or embed the protected server profile here. Ask an 8 West
-        administrator for that profile if it is not already installed on this support computer.
+    <details class="mp-adv rc-viewer">
+      <summary><?= e($summary) ?></summary>
+      <div class="mp-panel is-info">
+        <div class="mp-panel-title">Use the protected 8 West RustDesk viewer configuration</div>
+        <div class="mp-panel-sub">
+          A manually installed RustDesk viewer uses RustDesk’s public network by default. Computers in Milepost
+          use the private 8 West ID and relay service, so an unconfigured viewer can incorrectly report
+          a healthy computer as “Offline.” A stock viewer will not connect until its server profile is changed.
+          <ol class="small rc-steps">
+            <li>In RustDesk, open <b>Settings → Network</b> and unlock the network settings.</li>
+            <li>Import the protected 8 West viewer profile (ID server, relay server, and public key) from approved operator storage, then select <b>Apply</b>.</li>
+            <li>Return here and select <b>Open RustDesk</b>.</li>
+          </ol>
+          Milepost intentionally does not display or embed the protected server profile here. Ask an 8 West
+          administrator for that profile if it is not already installed on this support computer.
+        </div>
       </div>
-    </div>
+    </details>
     <?php
 }
 
@@ -166,20 +197,27 @@ function mp_remote_page_render_handoff(
     );
     ?>
     <div class="page-head">
-      <h2><?= $verificationTest ? 'Controlled remote-access test' : 'Connect to this computer' ?></h2>
-      <a class="btn-ghost" href="remote.php?id=<?= $agentId ?>">&larr; Back</a>
+      <h2><?= $verificationTest ? 'Controlled remote-access test' : 'Connect to ' . e(mp_remote_page_name($agent)) ?></h2>
+      <?php // A Windows computer comes here straight from its own page; a Mac comes through its remote access page. ?>
+      <?php if ($windowsDirect): ?>
+        <a class="btn-ghost" href="agent.php?id=<?= $agentId ?>">&larr; <?= e(mp_remote_page_name($agent)) ?></a>
+      <?php else: ?>
+        <a class="btn-ghost" href="remote.php?id=<?= $agentId ?>">&larr; Remote access</a>
+      <?php endif; ?>
     </div>
-    <p class="page-sub"><?= $verificationTest
-        ? 'Use this one controlled attempt, then record whether unattended control worked.'
-        : ($windowsDirect
-            ? 'Open a remote-desktop session to see and control this computer’s screen.'
-            : 'This credential is shown only after this computer passed verification as it is set up now.') ?></p>
+    <p class="page-sub rc-who"><?= e(mp_remote_page_who($agent)) ?></p>
+    <?php if ($verificationTest): ?>
+      <p class="page-sub">Use this one controlled attempt on <?= e(mp_remote_page_name($agent)) ?>, then record whether unattended control worked.</p>
+    <?php elseif (!$windowsDirect): ?>
+      <p class="page-sub">This credential is shown only after this computer passed verification as it is set up now.</p>
+    <?php endif; ?>
 
-    <link rel="stylesheet" href="assets/css/computer.css?v=<?= e(MP_ASSET_VER) ?>-c7">
-    <section class="card remote-card">
+    <link rel="stylesheet" href="assets/css/computer.css?v=<?= e(MP_ASSET_VER) ?>-c8">
+    <section class="card remote-card rc-connect">
+      <p class="rc-open"><a class="btn-primary btn-lg" href="<?= e($launchUri) ?>">Open RustDesk</a></p>
       <div class="creds">
         <div class="cred">
-          <label>RustDesk ID</label>
+          <label>Remote ID</label>
           <div class="copy-row"><code id="rd-id"><?= e($rustDeskId) ?></code>
             <button type="button" class="btn-sm btn-ghost" data-copy="rd-id">Copy</button></div>
         </div>
@@ -198,14 +236,13 @@ function mp_remote_page_render_handoff(
         </div>
       </div>
 
-      <?php mp_remote_page_render_viewer_guidance(); ?>
-      <p style="margin-top:18px"><a class="btn-primary btn-lg" href="<?= e($launchUri) ?>">Open RustDesk</a></p>
+      <?php mp_remote_page_render_viewer_guidance('First time connecting from this PC? Set up the viewer'); ?>
 
       <?php if ($verificationTest): ?>
-      <div class="mp-panel is-info" style="margin-top:18px">
+      <div class="mp-panel is-info rc-record">
         <div class="mp-panel-title">Record the result for this computer as it is set up now</div>
         <div class="mp-panel-sub">Success enables normal Remote In. Failure keeps credentials withheld until a later successful retest.</div>
-        <form method="post" class="inline-form" style="margin-top:12px">
+        <form method="post" class="inline-form rc-record-form">
           <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
           <input type="hidden" name="action" value="record_verification">
           <input type="hidden" name="generation" value="<?= e((string)$decision['generation']) ?>">
@@ -502,21 +539,23 @@ if ($remotePlatform === 'windows') {
     if (empty($decision['launch_allowed']) || empty($decision['credential_allowed'])) {
         layout_header('Remote access not ready', $user);
         ?>
+        <link rel="stylesheet" href="assets/css/computer.css?v=<?= e(MP_ASSET_VER) ?>-c8">
         <div class="page-head">
           <h2>Remote access is not ready</h2>
-          <a class="btn-ghost" href="agent.php?id=<?= $id ?>">&larr; Computer details</a>
+          <a class="btn-ghost" href="agent.php?id=<?= $id ?>">&larr; <?= e(mp_remote_page_name($agent)) ?></a>
         </div>
+        <p class="page-sub rc-who"><?= e(mp_remote_page_who($agent)) ?></p>
         <div class="mp-panel is-warning" role="status">
-          <div class="mp-panel-title">Milepost withheld the launch and stored credential</div>
-          <div class="mp-panel-sub">Every current check on this computer must pass before Remote In is offered.</div>
+          <div class="mp-panel-title">This computer can't be connected to yet</div>
+          <div class="mp-panel-sub">Each item below has to pass first. Until then Milepost keeps the remote ID, the password and the launch link off this page.</div>
           <ul>
           <?php foreach ((array)($decision['reason_codes'] ?? []) as $reasonCode): ?>
             <li><?= e(mp_remote_reason_text((string)$reasonCode)) ?></li>
           <?php endforeach; ?>
           </ul>
         </div>
-        <?php mp_remote_page_render_viewer_guidance(); ?>
-        <p><a class="btn-ghost" href="agent.php?id=<?= $id ?>">&larr; Back to computer details</a></p>
+        <?php mp_remote_page_render_viewer_guidance('Does the RustDesk viewer say this computer is offline? Set up the viewer'); ?>
+        <p class="rc-back"><a class="btn-ghost" href="agent.php?id=<?= $id ?>">Back to <?= e(mp_remote_page_name($agent)) ?></a></p>
         <?php
         layout_footer();
         exit;

@@ -718,7 +718,7 @@ $blockedWindows = m1_db_route($runner, $target, [
     'method' => 'GET', 'get' => ['id' => 104], 'session' => $adminSession,
 ], 'stopped-service Windows GET');
 m1_db_ok(strpos($blockedWindows, 'RustDesk Windows service is not running') !== false
-    && strpos($blockedWindows, 'withheld the launch and stored credential') !== false
+    && strpos($blockedWindows, 'keeps the remote ID, the password and the launch link off this page') !== false
     && strpos($blockedWindows, $windowsId) === false
     && strpos($blockedWindows, $windowsPassword) === false
     && strpos($blockedWindows, 'rustdesk://') === false,
