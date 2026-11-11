@@ -154,7 +154,7 @@ function render_agent_workspace(array $ctx): void
         if (($item['severity'] ?? '') === 'ok') continue;
         $detail = ['alerts'=>'Review the readings and rules behind these monitoring alerts.', 'updates'=>'Check the update list before choosing what to install.', 'jobs'=>'Review the result before retrying an action.'][$item['key']] ?? '';
         $label = ['alerts'=>'View alerts','updates'=>'Review updates','jobs'=>'View results'][$item['key']] ?? 'View details';
-        mp_endpoint_attention($item['key']==='updates'?'updates':($item['key']==='alerts'?'alerts':'warning'),$item['label'],$detail,$label,'agent.php?id='.$id.'&tab='.$item['tab']);
+        mp_endpoint_attention($item['key']==='updates'?'updates':($item['key']==='alerts'?'alerts':'warning'),$item['label'],$detail,$label,'agent.php?id='.$id.'&tab='.$item['tab'].($item['key']==='alerts'?'#open-alerts':''));
     endforeach; ?>
     <?php foreach (($ctx['summary'] ?? []) as $item) if ($item['key']==='quiet'): ?><p class="ep-quiet"><?= mp_endpoint_icon('check') ?><?= e($item['label']) ?></p><?php endif; ?>
     </div></section>
@@ -224,13 +224,15 @@ function render_agent_workspace(array $ctx): void
       <p class="muted small">Checks, updates, alerts, repairs, and administrator actions for this computer.</p>
       <?php // Open alerts on this computer: filled by assets/js/computer_alerts.js the first time this panel opens,
             // and not shown at all while there is none. ?>
-      <div class="oa-block" data-open-alerts data-agent-id="<?= $id ?>" data-csrf="<?= e($csrf) ?>" hidden>
+      <div class="oa-block" id="open-alerts" data-open-alerts data-agent-id="<?= $id ?>" data-csrf="<?= e($csrf) ?>" hidden>
         <h4 class="oa-heading">Open alerts on this computer</h4>
         <ol class="oa-list" data-oa-list></ol>
         <p class="oa-problem" data-oa-problem hidden>Open alerts could not be read just now. <a href="alerts.php">View alerts</a></p>
+        <p class="oa-problem" data-oa-more hidden>Not every open alert could be listed. <a href="alerts.php">View alerts</a></p>
         <p class="oa-note">Resolving closes the alert after you have checked the computer. It does not change the computer.</p>
-        <h4 class="oa-heading oa-history">History</h4>
       </div>
+      <?php // The heading of the feed below. Focus goes here when the last open alert is resolved and the block empties. ?>
+      <h4 class="oa-heading oa-history" data-oa-after tabindex="-1">History</h4>
       <div class="ws-timeline" data-timeline="<?= $id ?>">
         <ol class="ws-tl-list" data-tl-list></ol>
         <p class="muted small" data-tl-status>Loading…</p>
@@ -251,7 +253,7 @@ function render_agent_workspace(array $ctx): void
 <footer class="ep-footer"><span><?= trim((string)($ctx['agentVersion'] ?? '')) !== '' ? 'Milepost agent ' . e((string)$ctx['agentVersion']) : 'Milepost agent version not reported yet' ?></span><span>Choose a section above to inspect or manage this computer.</span></footer>
 </div>
 <script src="assets/js/endpoint.js?v=<?= MP_ASSET_VER ?>" defer></script>
-<script src="assets/js/computer_alerts.js?v=<?= MP_ASSET_VER ?>-oa1" defer></script>
+<script src="assets/js/computer_alerts.js?v=<?= MP_ASSET_VER ?>-oa2" defer></script>
 
 <script>
 /* Phase 5 Tier B — Technician Workspace controller (vanilla JS; textContent/createElement only). */

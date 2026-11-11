@@ -106,6 +106,6 @@ function mp_ring_gate_observation_view(?array $latest, array $rollout, int $nowT
         // A paused/stopped/advanced plan has no current hold age. Its evidence remains in history.
         'age_seconds' => ($held || $latest['state'] === 'released') ? max(0, $end - strtotime($latest['started_at'] . ' UTC')) : null,
         'reason' => $latest['reason'], 'recorded_at' => $latest['observed_at'],
-        'action' => $held ? 'Review active alerts for this stage. Acknowledging an alert does not clear it. The existing health gate checks again on the next rollout tick.' : 'No current hold is asserted by this record. Review the plan status and retained history.',
+        'action' => $held ? 'Review active alerts for this stage. “I\'m on it” does not clear an alert. The existing health gate checks again on the next rollout tick.' : 'No current hold is asserted by this record. Review the plan status and retained history.',
     ];
 }

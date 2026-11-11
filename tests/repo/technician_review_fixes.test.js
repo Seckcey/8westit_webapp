@@ -266,14 +266,14 @@ test('Open alerts on this computer: the block, its words, and one vocabulary for
   for (const [name, page] of [['the computer page', workspace], ['the Mac and Linux page', nativePage]]) {
     assert.match(page, /data-open-alerts[^>]* data-agent-id="<\?= \$id \?>" data-csrf="<\?= e\(\$csrf\) \?>" hidden>/, name + ' has the block, hidden while empty');
     assert.ok(page.includes('Open alerts on this computer') && page.includes(NOTE), name + ' says what the block is and what resolving does');
-    assert.ok(page.includes('assets/js/computer_alerts.js?v=<?= MP_ASSET_VER ?>-oa1" defer'), name + ' loads the script with its own version suffix');
+    assert.ok(page.includes('assets/js/computer_alerts.js?v=<?= MP_ASSET_VER ?>-oa2" defer'), name + ' loads the script with its own version suffix');
   }
   assert.ok(workspace.indexOf('data-open-alerts') < workspace.indexOf('data-timeline='), 'above the history on the computer page');
-  assert.ok(nativePage.indexOf('data-open-alerts') < nativePage.indexOf('<h2>Activity</h2>'), 'above the activity list on the Mac and Linux page');
+  assert.ok(nativePage.indexOf('data-open-alerts') < nativePage.indexOf('<h2 data-oa-after tabindex="-1">Activity</h2>'), 'above the activity list on the Mac and Linux page');
   assert.ok(!nativePage.includes('Monitoring alerts'), 'the old list with no actions is gone');
 
-  // it reads the Alerts page's list and posts the Alerts page's requests; no new endpoint, no filter added
-  assert.ok(script.includes("fetch('alerts_data.php?status=active'") && script.includes("fetch('alerts_action.php'"));
+  // it reads the Alerts page's list, narrowed on the server to this computer, and posts the Alerts page's requests
+  assert.ok(script.includes("fetch('alerts_data.php?status=active&agent_id=' + encodeURIComponent(String(agentId))") && script.includes("fetch('alerts_action.php'"));
   assert.ok(script.includes("{ action: alert.ack_action || 'ack', id: alert.id }") && script.includes("{ action: 'resolve', id: alert.id }"));
   assert.ok(!/innerHTML|insertAdjacentHTML|document\.write/.test(script), 'everything on screen is text, never markup from the server');
   assert.ok(script.includes("Number(a.agent_id) === agentId"), 'only this computer\'s alerts');
@@ -296,6 +296,52 @@ test('Open alerts on this computer: the block, its words, and one vocabulary for
   assert.ok(read('portal/lib/work_queue.php').includes("'agent.php?id=' . $aid . '&tab=timeline'") || /agent\.php\?id=.*&tab=timeline/.test(read('portal/lib/work_queue.php')));
   const queuePage = read('portal/public/work_queue.php');
   assert.ok(!queuePage.includes('fetch(') && !queuePage.includes('computer_alerts.js'), 'Needs attention still makes no request');
+});
+
+test('Open alerts on this computer: one computer from the server, a press that fails, focus, and the links to the block', () => {
+  const script = read('portal/public/assets/js/computer_alerts.js');
+  const nativePage = read('portal/lib/native_workspace.php');
+  const list = read('portal/lib/alerts.php');
+  const endpoint = read('portal/public/alerts_data.php');
+
+  // the server narrows the workspace's own list to one computer, before the cap; the id is a bound parameter
+  assert.ok(list.includes("function alerts_list(string $status = 'active', int $limit = 200, bool $attentionOnly = false, ?int $agentId = null): array"));
+  assert.ok(list.includes("($agentId !== null ? ' AND a.agent_id = ?' : '')"), 'a parameter, never the value');
+  assert.match(list, /function alerts_active_count_for_agent\(int \$agentId\): int\s*\{[\s\S]{0,260}JOIN agents ag ON ag\.id = a\.agent_id AND ag\.tenant_id = \?/, 'the count carries the workspace join');
+  assert.ok(endpoint.includes("filter_var($_GET['agent_id'], FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]])") && endpoint.includes("json_err('agent_id must be a positive whole number', 400)"));
+  assert.ok(endpoint.indexOf("if (!current_user()) json_err('Unauthorized', 401);") < endpoint.indexOf("$_GET['agent_id']"), 'sign-in is checked first, as before');
+  assert.ok(read('.github/workflows/ci.yml').includes('php portal/tests/alert_list_agent_filter_test.php'), 'its test runs in CI');
+
+  // when the server counts more than the rows, the block says so
+  for (const page of [workspace, nativePage]) {
+    assert.ok(page.includes('<p class="oa-problem" data-oa-more hidden>Not every open alert could be listed. <a href="alerts.php">View alerts</a></p>'));
+  }
+  assert.ok(script.includes('var total = Number(data.agent_alert_total);') && script.includes('if (more) more.hidden = !missing;'));
+
+  // a press that was not accepted reads the list again and says why
+  assert.ok(script.includes("load({ after: true, failed: { id: Number(alert.id), status: alert.status }, focus:"), 'the list is read again after a failed press');
+  assert.ok(script.includes("toast(!now || now.status !== plan.failed.status ? 'Someone else already handled this.' : 'That did not save. Try again.');"));
+
+  // a read asked for while one is running keeps what it must still do
+  assert.ok(script.includes('if (loading) { queued = merge(queued, plan); return; }') && script.includes('after: Boolean(a.after || b.after)'), 'the after-action flag survives the queue');
+  assert.ok(!/queued = true|load\(false\)/.test(script), 'no queued read that forgets it');
+
+  // focus after the list is rebuilt: the same row, the next row, or the heading under the block
+  assert.ok(script.includes("var afterBlock = document.querySelector('[data-oa-after]');") && script.includes('target = target || afterBlock;') && script.includes('if (plan && plan.focus) focusAfter(plan.focus);'));
+  assert.ok(workspace.includes('<h4 class="oa-heading oa-history" data-oa-after tabindex="-1">History</h4>'), 'the History heading can take focus');
+  assert.ok(workspace.indexOf('data-oa-after') > workspace.indexOf('data-oa-more'), 'and sits outside the block, so it is there when the block is hidden');
+  assert.match(read('portal/public/assets/js/app.js'), /mp-toast[\s\S]{0,400}setAttribute\('role', ?'status'\)|role="status"[^\n]*mp-toast|mp-toast[^\n]*role="status"/, 'the toast is a polite live region');
+
+  // links to the block: the fragment is handled after the block renders, because it starts hidden
+  assert.ok(workspace.includes('<div class="oa-block" id="open-alerts" data-open-alerts') && nativePage.includes('<section class="ep-section oa-block" id="device-alerts" data-open-alerts'));
+  assert.ok(script.includes("if (!anchorShown && box.id && hash === '#' + box.id) { anchorShown = true; box.scrollIntoView({ block: 'start' }); }"));
+  assert.ok(nativePage.includes("'View alerts', $url . '&tab=activity#device-alerts'"), 'the Mac and Linux Overview links to the block');
+  assert.ok(workspace.includes("'agent.php?id='.$id.'&tab='.$item['tab'].($item['key']==='alerts'?'#open-alerts':'')"), 'the Overview attention row keeps &tab=timeline and adds the block');
+  assert.match(computerCss, /\.oa-block\{scroll-margin-top:96px\}/);
+
+  // one vocabulary in the update gate too
+  const gate = read('portal/lib/patch_health_gate.php');
+  assert.ok(gate.includes("“I\\'m on it” does not clear an alert.") && !gate.includes('Acknowledging an alert'), 'no old word for the action');
 });
 
 test('Small fixes: "Not reported" on usage tiles, a head level with the title, tabs and bars', () => {

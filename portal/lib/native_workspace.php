@@ -97,10 +97,11 @@ function mp_native_workspace(array $ctx): void
         <section class="ep-section oa-block" id="device-alerts" data-open-alerts data-oa-auto data-agent-id="<?= $id ?>" data-csrf="<?= e($csrf) ?>" hidden><h2>Open alerts on this computer</h2>
           <ol class="oa-list" data-oa-list></ol>
           <p class="oa-problem" data-oa-problem hidden>Open alerts could not be read just now. <a href="alerts.php">View alerts</a></p>
+          <p class="oa-problem" data-oa-more hidden>Not every open alert could be listed. <a href="alerts.php">View alerts</a></p>
           <?php if ($bootNote): ?><p class="ep-muted">Boot partitions are small by design. Review their percentage used and the monitoring rule before treating low free space as a capacity problem.</p><?php endif; ?>
           <p class="oa-note">Resolving closes the alert after you have checked the computer. It does not change the computer.</p>
         </section>
-        <section class="ep-section"><div class="ep-section-head"><h2>Activity</h2><a class="ep-button" href="<?= e($url . '&tab=activity') ?>">Refresh activity</a></div><p class="ep-muted">Checks and actions requested for this computer. Waiting and running actions update automatically while this page is open.</p><?php mp_native_workspace_history($history, $url); ?></section>
+        <section class="ep-section"><div class="ep-section-head"><h2 data-oa-after tabindex="-1">Activity</h2><a class="ep-button" href="<?= e($url . '&tab=activity') ?>">Refresh activity</a></div><p class="ep-muted">Checks and actions requested for this computer. Waiting and running actions update automatically while this page is open.</p><?php mp_native_workspace_history($history, $url); ?></section>
         <?php $selected = (int)($selectedJob ?? 0); foreach ($history as $job): if ((int)$job['id'] !== $selected) continue; $result=mp_endpoint_result($job); $state=mp_endpoint_status($job); ?>
           <section class="ep-section ep-result" id="result-<?= (int)$job['id'] ?>"><div class="ep-section-head"><h2><?= e($result['title']) ?></h2><span class="ep-status ep-status-<?= e($state[1]) ?>"><?= e($state[0]) ?></span></div><p class="ep-muted">Requested <?= mp_endpoint_time($job['created_at']) ?> · Reference #<?= (int)$job['id'] ?></p>
             <?php if ($result['description']): ?><p><?= e($result['description']) ?></p><?php endif; ?>
@@ -131,7 +132,7 @@ function mp_native_workspace(array $ctx): void
       <?php mp_native_workspace_dialogs($agent,$user,$decisions,$formStart,$csrf,$healthPreview,$previewKey,$advice,$url); ?>
     </div>
     <script src="assets/js/endpoint.js?v=<?= MP_ASSET_VER ?>" defer></script>
-    <script src="assets/js/computer_alerts.js?v=<?= MP_ASSET_VER ?>-oa1" defer></script>
+    <script src="assets/js/computer_alerts.js?v=<?= MP_ASSET_VER ?>-oa2" defer></script>
     <?php
 }
 
