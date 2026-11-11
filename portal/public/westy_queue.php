@@ -15,21 +15,27 @@ try {
 layout_header('Westy alert queue',$user);
 ?>
 <link rel="stylesheet" href="assets/css/westy_queue.css?v=20261002">
+<link rel="stylesheet" href="assets/css/approval.css?v=<?= e(MP_ASSET_VER) ?>">
 <main class="westy-queue" id="westy-queue" data-queue="<?= e($queue['id']) ?>" data-csrf="<?= e(csrf_token()) ?>">
-  <div class="page-head"><div><p class="muted small">Each computer stays tracked</p><h2>Westy alert queue</h2></div><a class="btn-sm btn-ghost" href="work_queue.php">Needs attention</a></div>
-  <p class="page-sub">Westy investigates alerts and performs ordinary authorized repairs on supported computers. Actions that need approval hold only that computer while other computers continue. You can leave this page; the background worker continues.</p>
+  <div class="page-head"><h2>Westy alert queue</h2><a class="btn-sm btn-ghost" href="work_queue.php">Needs attention</a></div>
+  <p class="page-sub">Westy works through the alerts you chose. It asks before anything risky, one computer at a time, and the other computers carry on meanwhile. You can leave this page.</p>
   <div id="westy-queue-error" class="alert" role="alert" hidden></div>
   <section class="card westy-queue-summary" aria-labelledby="westy-queue-state">
     <h3 id="westy-queue-state">Loading your queue…</h3><p id="westy-queue-message" role="status" aria-live="polite"></p>
     <div class="westy-queue-controls"><button class="btn-sm" data-command="pause" hidden>Pause</button><button class="btn-sm btn-primary" data-command="resume" hidden>Resume</button><button class="btn-sm btn-ghost" data-command="stop" hidden>Stop queue</button></div>
     <p class="muted small">Pause and stop prevent new commands. Work already delivered stays tracked until its result is known. A paused queue reserves this team until you resume or stop it.</p>
   </section>
-  <section class="card westy-queue-approval" id="westy-queue-approval" aria-labelledby="westy-approval-title" hidden>
-    <h3 id="westy-approval-title">Review this action</h3><p id="westy-approval-target"></p>
-    <dl><dt>Why Westy proposed it</dt><dd id="westy-approval-reason"></dd><dt>Expected impact</dt><dd id="westy-approval-impact"></dd><dt>Approval expires</dt><dd id="westy-approval-expiry"></dd></dl>
-    <p class="muted small">Review the complete operation. Approval covers these exact bytes on this computer once. If the effect or reversal is unclear, decline and let a technician continue.</p>
+  <?php /* One approval card (assets/css/approval.css), the same as in a troubleshooting session: who and
+           where, why, what happens, the alert, the exact script in full, how long is left, one filled
+           button. westy_queue.js fills it with textContent and clones it for each waiting approval. */ ?>
+  <section class="card westy-queue-approval mp-approval" id="westy-queue-approval" aria-labelledby="westy-approval-title" hidden>
+    <div class="mp-approval-head"><span class="tag tag-queued" id="westy-approval-state">Needs your approval</span><p class="mp-approval-target" id="westy-approval-target"></p></div>
+    <h3 id="westy-approval-title">Review this action</h3>
+    <dl><dt>Why</dt><dd id="westy-approval-reason"></dd><dt>What happens</dt><dd id="westy-approval-impact"></dd><dt>Alert</dt><dd id="westy-approval-alert"></dd></dl>
+    <p class="muted small">The exact script is below. Approving runs exactly this script, once, on this computer. If what it does or how to undo it is unclear, decline and let a technician continue.</p>
     <pre id="westy-approval-script" tabindex="0" aria-label="Exact proposed PowerShell operation"></pre>
-    <div class="westy-queue-controls"><button class="btn-sm btn-primary" data-command="approve">Approve this action once</button><button class="btn-sm btn-ghost" data-command="deny">Decline</button><button class="btn-sm btn-ghost" data-command="skip-current">Skip this alert</button></div>
+    <p class="mp-approval-expiry" id="westy-approval-expiry"></p>
+    <div class="westy-queue-controls mp-approval-actions"><button class="btn-primary" data-command="approve">Approve this action once</button><button class="btn-ghost" data-command="deny">Decline</button><button class="btn-ghost mp-approval-aside" data-command="skip-current">Skip this alert</button></div>
   </section>
   <section aria-labelledby="westy-items-title"><h3 id="westy-items-title">Selected alerts</h3><ol id="westy-queue-items" class="westy-queue-items"></ol></section>
   <p class="muted small">Offline and unconfigured items are deferred. Retry them explicitly after the displayed issue is addressed. “Verified” requires fresh monitoring of the original symptom; a report alone is not a repair.</p>

@@ -138,23 +138,31 @@
    * displayed script's sha256 — the server refuses if the stored script differs. */
   function renderApproval(pend) {
     approvalSlot.innerHTML = '';
-    var card = el('div', 'card danger wd-approval-card');
+    // The one approval card (assets/css/approval.css), the same as on the alert queue page.
+    var card = el('div', 'card danger wd-approval-card mp-approval');
+    var head = el('div', 'mp-approval-head');
+    head.appendChild(el('span', 'tag tag-queued', 'Needs your approval'));
+    card.appendChild(head);
     card.appendChild(el('h3', null,
       pend.class === 'read_only' ? 'Westy wants your approval for this check' : pend.class === 'unknown'
         ? 'Westy wants to run a script it could not prove is read-only'
         : 'Westy wants to run a script that CHANGES this device'));
+    if (pend.hypothesis || pend.explanation) {
+      var facts = el('dl');
+      if (pend.hypothesis) { facts.appendChild(el('dt', null, 'Why')); facts.appendChild(el('dd', null, pend.hypothesis)); }
+      if (pend.explanation) { facts.appendChild(el('dt', null, 'What happens')); facts.appendChild(el('dd', null, pend.explanation)); }
+      card.appendChild(facts);
+    }
     card.appendChild(el('p', 'muted small',
-      'Read the exact script. Approving runs it once, as you, and the run appears in the device’s job history.'));
-    if (pend.hypothesis) card.appendChild(el('p', null, 'Why: ' + pend.hypothesis));
-    if (pend.explanation) card.appendChild(el('p', null, 'What to expect: ' + pend.explanation));
+      'The exact script is below. Approving runs exactly this script, once, as you, and the run appears in the computer’s job history.'));
     var pre = el('pre', 'mp-code');
     pre.appendChild(el('code', null, pend.script || ''));
     card.appendChild(pre);
 
-    var row = el('div', 'westy-card-actions');
-    var approve = el('button', 'btn-sm btn-primary', 'Approve and run');
+    var row = el('div', 'westy-card-actions mp-approval-actions');
+    var approve = el('button', 'btn-primary', 'Approve and run');
     approve.type = 'button';
-    var deny = el('button', 'btn-sm', 'Deny');
+    var deny = el('button', 'btn-ghost', 'Decline');
     deny.type = 'button';
     var buttons = [approve, deny];
     function disable(b) { for (var i = 0; i < buttons.length; i++) buttons[i].disabled = b; }
