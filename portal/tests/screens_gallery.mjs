@@ -213,6 +213,9 @@ const SCREEN_STATES = {
     { state: 'updates-tab', query: 'id={agent.online_windows}&tab=software' },
     { state: 'run-tab', query: 'id={agent.online_windows}&tab=actions' },
     { state: 'details-tab', query: 'id={agent.online_windows}&tab=details' },
+    // The page's own confirmation dialog: an ordinary action, and one that cannot be undone
+    { state: 'confirm-run-script', query: 'id={agent.online_windows}&tab=scripts', click: '#ws-panel-scripts form button', roles: ['admin'] },
+    { state: 'confirm-remove', query: 'id={agent.online_windows}&tab=details', openDetails: true, click: '#remove-computer form button', roles: ['admin'] },
     // Links from before the five tabs still open the right tab, at their section
     { state: 'old-link-scripts', query: 'id={agent.online_windows}&tab=scripts', views: ['desktop-light'] },
     { state: 'old-link-performance', query: 'id={agent.online_windows}&tab=performance', views: ['desktop-light'] },
