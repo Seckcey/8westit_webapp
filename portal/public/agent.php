@@ -653,7 +653,7 @@ require_once __DIR__ . '/../lib/endpoint_view.php';   // mp_endpoint_icon()
   var body = document.getElementById('cp-confirm-body');
   var okButton = dialog ? dialog.querySelector('[data-cp-confirm-ok]') : null;
   var fieldBox = document.getElementById('cp-confirm-fields');
-  var settle = null, opener = null, fieldInputs = null;
+  var settle = null, opener = null, fieldInputs = null, cautious = false;
 
   function finish(answer) {
     var done = settle; settle = null;
@@ -690,6 +690,7 @@ require_once __DIR__ . '/../lib/endpoint_view.php';   // mp_endpoint_icon()
     body.textContent = more; body.hidden = more === '';
     okButton.textContent = String(question.ok || 'Continue');
     okButton.className = question.danger ? 'btn-danger' : 'btn-primary';
+    cautious = Boolean(question.danger);             // what cannot be undone is never a yes by the Enter key
     // A tool's parameters, when it has any: one labelled field each, built as text. The answer is then
     // the values typed, in place of a plain yes.
     fieldInputs = null;
@@ -734,8 +735,12 @@ require_once __DIR__ . '/../lib/endpoint_view.php';   // mp_endpoint_icon()
 
   if (dialog) {
     okButton.addEventListener('click', function () { finish(yesAnswer()); });
-    if (fieldBox) fieldBox.addEventListener('keydown', function (ev) {                                 // Enter in a field is a yes
-      if (ev.key === 'Enter' && ev.target instanceof HTMLInputElement) { ev.preventDefault(); finish(yesAnswer()); }
+    // Enter in a field is a yes, as in any form, except for what cannot be undone: that dialog opens on
+    // Cancel, and Enter in one of its fields does nothing. Its own button is the only yes.
+    if (fieldBox) fieldBox.addEventListener('keydown', function (ev) {
+      if (ev.key !== 'Enter' || !(ev.target instanceof HTMLInputElement)) return;
+      ev.preventDefault();
+      if (!cautious) finish(yesAnswer());
     });
     [].forEach.call(dialog.querySelectorAll('[data-cp-confirm-cancel]'), function (b) { b.addEventListener('click', function () { finish(false); }); });
     dialog.addEventListener('cancel', function (ev) { ev.preventDefault(); finish(false); });          // Escape

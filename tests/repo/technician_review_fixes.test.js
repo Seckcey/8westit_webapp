@@ -464,6 +464,7 @@ test('Computer page: one dialog asks before a form or a tool changes the compute
   // a tool's parameters are asked for in the same dialog, built as text
   assert.ok(block.includes('<div class="cp-confirm-fields" id="cp-confirm-fields" hidden></div>') && block.includes('label.appendChild(document.createTextNode(String(field.label || field.name)));'));
   assert.ok(block.includes("okButton.addEventListener('click', function () { finish(yesAnswer()); });") && block.includes('if (!fieldInputs) return true;'), 'a yes carries the values typed, or true');
+  assert.ok(block.includes('cautious = Boolean(question.danger);') && block.includes('if (!cautious) finish(yesAnswer());'), 'Enter in a field is never a yes for what cannot be undone');
 
   // tools: asked about in the same dialog, in both layouts; the request itself is unchanged
   assert.ok(workspace.includes("if (!asksFirst(a)) { sendAction(a, {}, btn); return; }") && workspace.includes('window.mpComputerConfirm({ title: \'Run "\' + a.display_name + \'" on this computer now?\''));

@@ -12,7 +12,8 @@
  *   - each tool is one row with its name, what it does, what kind it is and a button in view: "Run" for a
  *     plain check, "Run…" for a tool that asks first;
  *   - a plain check runs at once and sends the request it always sent; a tool that asks first opens the
- *     page's dialog, which also takes its parameters, and then sends them; Cancel sends nothing;
+ *     page's dialog, which also takes its parameters, and then sends them; Cancel sends nothing; for a tool
+ *     that may interrupt work the dialog opens on Cancel and Enter in a field does nothing;
  *   - the result panel shows what ran, its state in words (Waiting, Running, Finished, Failed with the
  *     exit code), when it started and how long it took, and what came back; Copy and Close work;
  *   - on a wide screen the panel sits beside the tools while the Run tab is open; on a narrower one, and on
@@ -221,6 +222,37 @@ try {
     assert.deepEqual(JSON.parse(withParams[0].body.params), { host: 'fileserver.example.test', count: '3', mode: 'full' }, 'the parameters go as they always went');
     assert.equal(withParams[0].body.confirm, '0', 'confirm still says what the tool requires');
     await stopPretending(page, 990004);
+    await page.unroute('**/tools_data.php');
+    await page.locator('#qa-panel-hide').click();
+
+    // a tool that may interrupt work, with a parameter: the dialog opens on Cancel, and Enter in its field
+    // does nothing; its own button is the only yes (test: one tool is given that kind and a parameter)
+    await page.route('**/tools_data.php', async (route) => {
+      const real = await route.fetch(), data = await real.json();
+      for (const a of data.actions) if (a.id === 'gallery-sign-out') { a.tier = 'destructive'; a.params = [{ name: 'reason', label: 'Reason', type: 'string', enum: null, required: true }]; }
+      await route.fulfill({ response: real, json: data });
+    });
+    await page.goto(url + '&tab=actions');
+    await tool(page, 'Sign out the current person').waitFor();
+    assert.equal(await tool(page, 'Sign out the current person').locator('.tag').innerText(), 'May interrupt work');
+    await pretendRun(page, 990005, [{ status: 'queued', exit_code: null, output: '', created_at: utc(new Date()), finished_at: null }]);
+    posts.length = 0;
+    await tool(page, 'Sign out the current person').locator('button').click();
+    assert.equal(await dlg(page).evaluate((d) => d.open), true);
+    assert.equal(await page.evaluate(() => document.activeElement.textContent.trim()), 'Cancel', 'it opens on Cancel, fields or not');
+    assert.equal(await dlg(page).locator('[data-cp-confirm-ok]').getAttribute('class'), 'btn-danger');
+    await dlg(page).locator('input[name=reason]').fill('Left signed in overnight');
+    await dlg(page).locator('input[name=reason]').press('Enter');
+    await page.waitForTimeout(300);
+    assert.equal(await dlg(page).evaluate((d) => d.open), true, 'Enter in the field does not answer');
+    assert.deepEqual(posts.filter((p) => p.url === '/tools_action.php'), [], 'and nothing is sent');
+    assert.equal(await dlg(page).locator('input[name=reason]').inputValue(), 'Left signed in overnight', 'what was typed is kept');
+    await dlg(page).locator('[data-cp-confirm-ok]').click();
+    await page.locator('#qa-out-tag', { hasText: 'Waiting' }).waitFor();
+    const careful = posts.filter((p) => p.url === '/tools_action.php');
+    assert.equal(careful.length, 1, 'its own button is the yes');
+    assert.deepEqual(JSON.parse(careful[0].body.params), { reason: 'Left signed in overnight' }); assert.equal(careful[0].body.confirm, '1');
+    await stopPretending(page, 990005);
     await page.unroute('**/tools_data.php');
     await page.locator('#qa-panel-hide').click();
 
