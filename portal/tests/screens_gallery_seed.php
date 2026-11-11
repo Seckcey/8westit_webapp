@@ -317,7 +317,11 @@ $alert = function (string $host, string $rule, string $metric, string $instance,
         'resolved_at' => $status === 'resolved' ? at(max(60, $openedAgo - 5400)) : null, 'updated_at' => at(max(30, intdiv($openedAgo, 3)))]);
     return $alertId;
 };
-$alert('CRD-SERVER', 'disk_pct:C:', 'disk_pct', 'C:', 'critical', 'open', 'Drive C: is 96% full (threshold 90%)', 3600 * 5, 96, 90);
+$serverOpenAlert = $alert('CRD-SERVER', 'disk_pct:C:', 'disk_pct', 'C:', 'critical', 'open', 'Drive C: is 96% full (threshold 90%)', 3600 * 5, 96, 90);
+// A second alert on the same computer, being reviewed: the open alerts block on the computer page shows both.
+$serverReviewedAlert = $alert('CRD-SERVER', 'svc_running:wuauserv', 'svc_running', 'wuauserv', 'warning', 'acked', 'Service "Windows Update" is not running', 3600 * 50);
+// And one on the Mac, so the Mac and Linux page shows the same block.
+$macOpenAlert = $alert('CRD-DR-LAPTOP', 'disk_pct:/', 'disk_pct', '/', 'warning', 'open', 'Disk / is 92% full (threshold 90%)', 3600 * 4, 92, 90);
 $alert('BAG-SCAN', 'disk_pct:C:', 'disk_pct', 'C:', 'warning', 'open', 'Drive C: is 94% full (threshold 90%)', 3600 * 26, 94, 90);
 $alert('PAC-VET-OFFICE', 'disk_pct:C:', 'disk_pct', 'C:', 'critical', 'acked', 'Drive C: is 97% full (threshold 90%)', 3600 * 9, 97, 90);
 $alert('CRD-OP2', 'offline', 'offline', '', 'warning', 'open', 'Computer has not checked in for 3 days', 86400 * 3);
@@ -494,4 +498,5 @@ if ($dataset === 'connected') {
 }
 
 echo json_encode(['dataset' => $dataset, 'agents' => count($agentIds), 'alerts' => $alertId - 5000, 'jobs' => $jobId - 9000, 'failed_job' => $failedJob,
-    'agent' => ['remote_ready' => $agentIds['CRD-OFFICE-MGR'],'online_windows' => $agentIds['CRD-FRONT-01'], 'offline_windows' => $agentIds['CRD-OP2'], 'mac' => $agentIds['CRD-DR-LAPTOP'], 'linux' => $agentIds['BAG-BACKUP'], 'never' => $agentIds['CRD-SPARE'], 'server' => $agentIds['CRD-SERVER'], 'fs' => $agentIds['BAG-FS01']]], JSON_UNESCAPED_SLASHES), "\n";
+    'agent' => ['remote_ready' => $agentIds['CRD-OFFICE-MGR'],'online_windows' => $agentIds['CRD-FRONT-01'], 'offline_windows' => $agentIds['CRD-OP2'], 'mac' => $agentIds['CRD-DR-LAPTOP'], 'linux' => $agentIds['BAG-BACKUP'], 'never' => $agentIds['CRD-SPARE'], 'server' => $agentIds['CRD-SERVER'], 'fs' => $agentIds['BAG-FS01']],
+    'alert' => ['server_open' => $serverOpenAlert, 'server_reviewed' => $serverReviewedAlert, 'mac_open' => $macOpenAlert]], JSON_UNESCAPED_SLASHES), "\n";

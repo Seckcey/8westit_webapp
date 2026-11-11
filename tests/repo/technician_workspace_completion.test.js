@@ -151,8 +151,8 @@ test('the live attention renderer escapes tab links supplied by the workspace su
   assert.doesNotMatch(fn, /<form|<script|onclick/i, 'attention markup must not submit or execute actions');
   assert.match(shell, /foreach \(\(\$ctx\['summary'\] \?\? \[\]\) as \$item\)/,
     'attention rows must consume only the page-supplied summary');
-  assert.match(shell, /mp_endpoint_attention\([^;]*'agent\.php\?id='\.\$id\.'&tab='\.\$item\['tab'\]\)/,
-    'the live attention rows must target this device and the summary-selected tab');
+  assert.match(shell, /mp_endpoint_attention\([^;]*'agent\.php\?id='\.\$id\.'&tab='\.\$item\['tab'\]\.\(\$item\['key'\]==='alerts'\?'#open-alerts':''\)\)/,
+    'the live attention rows must target this device and the summary-selected tab (the alerts row also names the open-alerts block, a fixed fragment)');
 });
 
 /* ── 4. Timeline endpoint auth unchanged. ──────────────────────────────────────────────────────────── */
