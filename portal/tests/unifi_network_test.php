@@ -138,3 +138,13 @@ check(str_contains($html, 'Site · bbbbbbbb') && str_contains($html, 'Console na
 check(substr_count($html, 'class="unifi-count-unknown">Not reported') === 6 && !str_contains($html, '>Online<'), 'absent saved counts never imply zero or live health');
 check(str_contains($html, 'name="site_id" value="' . $accountSite['siteId'] . '"') && str_contains($html, 'for="unifi-client-' . $accountSite['siteId'] . '"'), 'tile mapping retains exact site identity and labelled keyboard control');
 echo "UniFi unit and rendering checks passed.\n";
+
+// Source navigation preserves role-specific destinations and isolates the display filter.
+ob_start(); render_network_navigation(['id'=>11, 'name'=>'Example & Co'], 'scan', false); $techNav = ob_get_clean();
+check(str_contains($techNav, 'network.php?client=11') && !str_contains($techNav, 'network_integrations.php') && !str_contains($techNav, 'unifi_network.php'), 'technician source strip exposes only the existing scan page');
+check(str_contains($techNav, 'Example &amp; Co'), 'navigation escapes the client label');
+ob_start(); render_network_navigation(['id'=>11, 'name'=>'Example'], 'unifi', true); $adminNav = ob_get_clean();
+check(str_contains($adminNav, 'network_integrations.php?id=11') && str_contains($adminNav, '#network-how-title') && str_contains($adminNav, 'aria-current="page"'), 'admin source strip preserves the client across all sources');
+$scanTree = ['Same display name'=>['192.0.2'=>[['client_id'=>11,'id'=>1],['client_id'=>22,'id'=>2]]]];
+check(network_scan_tree_for_client($scanTree, 11) === ['Same display name'=>['192.0.2'=>[['client_id'=>11,'id'=>1]]]], 'scan filter uses client ids even with matching display names');
+check(network_scan_tree_for_client($scanTree, 33) === [], 'client with no scans has no scan rows');

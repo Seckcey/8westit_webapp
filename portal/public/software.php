@@ -3,6 +3,7 @@
 declare(strict_types=1);
 require_once __DIR__ . '/../lib/render.php';
 require_once __DIR__ . '/../lib/software.php';
+require_once __DIR__ . '/../lib/software_inventory_view.php';
 require_once __DIR__ . '/../lib/tenancy.php';   // Phase 7 / T-1: the scoping seam
 enforce_https();
 $user    = require_login();
@@ -48,26 +49,40 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         }
     }
     // PRG — redirect to a clean GET. The ?q= search filter is intentionally NOT preserved.
-    header('Location: software.php');
+    header('Location: software.php?tab=licences');
     exit;
 }
 
 $q        = trim((string)($_GET['q'] ?? ''));
-$software = software_fleet_inventory($q !== '' ? $q : null, 500);
+$clientFilter = isset($_GET['client']) && is_string($_GET['client']) && ctype_digit($_GET['client']) ? (int)$_GET['client'] : null;
+$app = is_string($_GET['app'] ?? null) ? trim($_GET['app']) : '';
+$tab = ($_GET['tab'] ?? '') === 'licences' ? 'licences' : 'installed';
+$view = software_inventory_view(software_inventory_computers(), $clientFilter, $app);
+$software = $view['apps'];
+if ($q !== '') $software = array_values(array_filter($software, static fn($row) => mb_stripos($row['name'], $q) !== false));
+$software = array_slice($software, 0, 500);
+$inventoryQuery = $clientFilter === null ? [] : ['client' => $clientFilter];
 $licenses = licenses_list();
 
 layout_header('Software', $user);
 ?>
 <link rel="stylesheet" href="assets/css/fleet-screens.css?v=<?= e(MP_ASSET_VER) ?>-fleet3">
+<link rel="stylesheet" href="assets/css/software.css?v=<?= e(MP_ASSET_VER) ?>-software1">
+<div class="software-page">
 <div class="page-head"><h2>Software</h2></div>
 <p class="page-sub">Every app installed on your computers, and the licenses you track.</p>
 <?php if ($flash): ?><div class="alert<?= $flash[0] === 'ok' ? ' alert-ok' : '' ?>"><?= e($flash[1]) ?></div><?php endif; ?>
 
-<section class="card">
+<nav class="sw-tabs" aria-label="Software views">
+  <a href="software.php<?= $inventoryQuery ? '?' . e(http_build_query($inventoryQuery)) : '' ?>" <?= $tab === 'installed' ? 'aria-current="page"' : '' ?>>Installed software</a>
+  <a href="software.php?tab=licences" <?= $tab === 'licences' ? 'aria-current="page"' : '' ?>>Licenses</a>
+</nav>
+
+<section class="card" id="sw-licences" <?= $tab !== 'licences' ? 'hidden' : '' ?>>
   <div class="card-head"><h3>Licenses</h3></div>
   <p class="muted small">Track paid licenses. Seats used are counted for you from the apps installed on your computers.</p>
   <?php if (!$licenses): ?>
-    <div class="mp-empty"><span class="mp-empty-ico">📋</span>No licenses tracked yet.<?php if ($isAdmin): ?> Add one below to count seats automatically from installed software.<?php endif; ?></div>
+    <div class="mp-empty"><span class="mp-empty-ico">📋</span>No licenses tracked yet.<?php if ($isAdmin): ?> Choose Add license to count seats automatically from installed software.<?php endif; ?></div>
   <?php else: ?>
     <table class="grid mini fleet-stack fs-lic">
       <thead><tr><th>Product</th><th>Vendor</th><th>Counts installs named</th><th>Seats</th><th>Expires</th><th>Notes</th><?php if ($isAdmin): ?><th></th><?php endif; ?></tr></thead>
@@ -75,6 +90,7 @@ layout_header('Software', $user);
       <?php foreach ($licenses as $l):
         $seats = (int)$l['seats']; $used = (int)$l['seats_used'];
         $over  = $seats > 0 && $used > $seats;
+        $near = $seats > 0 && !$over && $used / $seats >= .9;
         $exp   = $l['expires_at'];
         $expd  = $exp && strtotime($exp . ' 23:59:59 UTC') < time();
         $soon  = $exp && !$expd && strtotime($exp . ' 23:59:59 UTC') < time() + 30 * 86400;
@@ -84,7 +100,7 @@ layout_header('Software', $user);
           <td><b><?= e($l['product']) ?></b></td>
           <td class="muted small"><?= e($l['vendor']) ?></td>
           <td class="muted small"><?= e($l['match_name']) ?></td>
-          <td><?php if ($over): ?><span class="tag tag-sev-critical"><?= $used ?> / <?= $seats ?></span><?php else: ?><?= $used ?><?= $seats > 0 ? ' / ' . $seats : '' ?><?php endif; ?></td>
+          <td><span class="<?= $over ? 'tag tag-sev-critical' : ($near ? 'tag tag-sev-warning' : '') ?>"><?= $seats > 0 ? $used . ' of ' . $seats . ' used' : $used . ' used, no seat limit' ?></span><?php if ($seats > 0): ?><meter class="sw-seats <?= $over ? 'sw-over' : ($near ? 'sw-near' : '') ?>" min="0" max="<?= $seats ?>" value="<?= min($used, $seats) ?>" aria-label="<?= e($l['product']) ?> seats used"><?= $used ?> of <?= $seats ?></meter><?php endif; ?></td>
           <td><?php if ($exp): ?><span class="<?= $expd ? 'tag tag-sev-critical' : ($soon ? 'tag tag-sev-warning' : 'muted small') ?>"><?= e($exp) ?></span><?php else: ?><span class="muted small">—</span><?php endif; ?></td>
           <td class="muted small"><?= e($l['notes']) ?></td>
           <?php if ($isAdmin): ?>
@@ -102,7 +118,8 @@ layout_header('Software', $user);
     </table>
   <?php endif; ?>
   <?php if ($isAdmin): ?>
-  <form method="post" class="rule-editor" style="margin-top:14px">
+  <details id="lic-editor" class="sw-editor"><summary class="btn-ghost">Add license</summary>
+  <form method="post" class="rule-editor">
     <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
     <input type="hidden" name="action" value="license_save">
     <input type="hidden" name="id" id="lic-id" value="">
@@ -123,43 +140,72 @@ layout_header('Software', $user);
       <span class="muted small">Leave "Count installs whose name contains" blank to keep the seat count by hand.</span>
     </div>
   </form>
+  </details>
   <?php endif; ?>
 </section>
 
-<section class="card">
-  <div class="card-head"><h3>Software inventory</h3></div>
-  <p class="muted small">Every app installed on your computers, most common first.</p>
+<section class="card" id="sw-installed" <?= $tab !== 'installed' ? 'hidden' : '' ?>>
+  <div class="card-head"><h3><?= $app !== '' ? e($app) : 'Installed software' ?></h3></div>
+  <?php if ($app !== ''): ?><p><a href="software.php<?= $inventoryQuery ? '?' . e(http_build_query($inventoryQuery)) : '' ?>">Back to installed software</a></p><?php endif; ?>
   <form method="get" class="sw-search" role="search">
-    <span class="sw-search-field">
-      <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><line x1="21" y1="21" x2="16.5" y2="16.5"></line></svg>
-      <input type="search" name="q" value="<?= e($q) ?>" placeholder="Search software…" aria-label="Search software">
-    </span>
+    <?php if ($app !== ''): ?><input type="hidden" name="app" value="<?= e($app) ?>"><?php else: ?>
+    <label class="sw-search-field">Search software<input type="search" name="q" value="<?= e($q) ?>" placeholder="Search installed apps" aria-label="Search software" data-sw-search></label>
+    <?php endif; ?>
+    <label>Client<select name="client" aria-label="Client"><option value="">All clients</option>
+      <?php foreach ($view['clients'] as $cid => $name): ?><option value="<?= (int)$cid ?>" <?= $clientFilter === (int)$cid ? 'selected' : '' ?>><?= e($name) ?></option><?php endforeach; ?>
+    </select></label>
     <button class="btn-ghost">Search</button>
   </form>
-  <?php if (!$software): ?>
-    <div class="mp-empty"><span class="mp-empty-ico">💿</span><?= $q !== '' ? 'No apps match “' . e($q) . '”.' : 'No apps listed yet. They appear once a computer reports what is installed.' ?></div>
+  <?php if ($app !== ''): ?>
+    <p class="muted"><?= count($view['computers']) ?> <?= count($view['computers']) === 1 ? 'computer has' : 'computers have' ?> this app.</p>
+    <?php if (!$view['computers']): ?><div class="mp-empty">No computers report this app for the selected client. Choose another client or go back to installed software.</div><?php else: ?>
+    <table class="grid sw-computers" data-phone="stack"><thead><tr><th>Computer</th><th>Client</th><th>Version</th><th>Last seen</th></tr></thead><tbody>
+    <?php foreach ($view['computers'] as $computer): ?><tr>
+      <td><a href="agent.php?id=<?= $computer['id'] ?>"><?= e($computer['name']) ?></a></td>
+      <td><?= e($computer['client']) ?></td><td><?= e(implode(', ', $computer['versions']) ?: 'Not reported') ?></td>
+      <td><?= e(time_ago($computer['last_seen_at'])) ?></td>
+    </tr><?php endforeach; ?>
+    </tbody></table><?php endif; ?>
+  <?php elseif (!$software): ?>
+    <div class="mp-empty"><?= $q !== '' ? 'No apps match “' . e($q) . '”.' : 'No apps listed yet. They appear once a computer reports what is installed.' ?></div>
   <?php else: ?>
+    <p class="muted small">Up to 500 apps, most common first. Typing filters this list. Choose Search to find more apps or apply a client filter.</p>
+    <p class="muted small" data-sw-status role="status" aria-live="polite"></p>
     <table class="grid mini fleet-stack fs-inv">
       <thead><tr><th>App</th><th>Publisher</th><th>Computers</th><th>Versions</th></tr></thead>
       <tbody>
-      <?php foreach ($software as $s): ?>
-        <tr>
-          <td><?= e($s['name']) ?></td>
+      <?php foreach ($software as $s): $url = 'software.php?' . http_build_query($inventoryQuery + ['app' => $s['name']]); ?>
+        <tr data-sw-name="<?= e($s['name']) ?>">
+          <td><a href="<?= e($url) ?>"><?= e($s['name']) ?></a></td>
           <td class="muted small"><?= e($s['publisher']) ?></td>
-          <td><?= (int)$s['devices'] ?></td>
+          <td><a href="<?= e($url) ?>" aria-label="<?= e('Computers with ' . $s['name']) ?>"><?= (int)$s['devices'] ?></a></td>
           <td class="muted small"><?= e(implode(', ', array_slice($s['versions'], 0, 6))) . (count($s['versions']) > 6 ? ' …' : '') ?></td>
         </tr>
       <?php endforeach; ?>
       </tbody>
     </table>
+    <p data-sw-empty hidden>No apps match in this list. Choose Search to check all installed software.</p>
   <?php endif; ?>
 </section>
+</div>
 
 <script>
 (function(){
+  var search = document.querySelector('[data-sw-search]');
+  if (search) search.addEventListener('input', function(){
+    var query = search.value.trim().toLocaleLowerCase(); var count = 0;
+    document.querySelectorAll('[data-sw-name]').forEach(function(row){
+      row.hidden = !row.dataset.swName.toLocaleLowerCase().includes(query);
+      if (!row.hidden) count++;
+    });
+    var status = document.querySelector('[data-sw-status]');
+    if (status) status.textContent = count + (count === 1 ? ' app shown' : ' apps shown');
+    var empty = document.querySelector('[data-sw-empty]');
+    if (empty) empty.hidden = count !== 0;
+  });
   function g(i){return document.getElementById(i);}
-  function editLic(l){g('lic-id').value=l.id;g('lic-product').value=l.product||'';g('lic-vendor').value=l.vendor||'';g('lic-match').value=l.match_name||'';g('lic-seats').value=l.seats||0;g('lic-exp').value=l.expires_at||'';g('lic-key').value=l.license_key||'';g('lic-notes').value=l.notes||'';window.scrollTo(0,document.body.scrollHeight);}
-  function resetLic(){['lic-id','lic-product','lic-vendor','lic-match','lic-key','lic-notes'].forEach(function(i){g(i).value='';});g('lic-seats').value=0;g('lic-exp').value='';}
+  function editLic(l){g('lic-editor').open=true;g('lic-editor').querySelector('summary').textContent='Edit license';g('lic-id').value=l.id;g('lic-product').value=l.product||'';g('lic-vendor').value=l.vendor||'';g('lic-match').value=l.match_name||'';g('lic-seats').value=l.seats||0;g('lic-exp').value=l.expires_at||'';g('lic-key').value=l.license_key||'';g('lic-notes').value=l.notes||'';g('lic-product').focus();}
+  function resetLic(){g('lic-editor').querySelector('summary').textContent='Add license';['lic-id','lic-product','lic-vendor','lic-match','lic-key','lic-notes'].forEach(function(i){g(i).value='';});g('lic-seats').value=0;g('lic-exp').value='';}
   document.addEventListener('click',function(ev){
     var btn=ev.target.closest('[data-lic-edit]');
     if(btn){try{editLic(JSON.parse(btn.getAttribute('data-lic-edit')));}catch(e){}return;}

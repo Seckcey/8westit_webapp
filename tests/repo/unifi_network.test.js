@@ -10,7 +10,8 @@ test('UniFi page authenticates an administrator and protects mutations with CSRF
   assert.ok(page.indexOf('require_admin(') < page.indexOf("=== 'POST'"));
   assert.ok(page.indexOf('csrf_check()') < page.indexOf('unifi_create('));
   assert.match(page, /client_dashboard_requested_id/);
-  assert.match(read('portal/lib/snmp_client_presentation.php'), /unifi_network\.php\?id=<\?= \$clientId/);
+  assert.match(read('portal/lib/snmp_client_presentation.php'), /render_network_navigation/);
+  assert.match(read('portal/lib/network_navigation.php'), /unifi_network\.php\?id=/);
 });
 test('tenant account mapping stays admin-only, explicit and credential-free in the client view', () => {
   const page = read('portal/public/unifi_account.php');

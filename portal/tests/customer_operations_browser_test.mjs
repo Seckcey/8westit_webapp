@@ -52,7 +52,13 @@ INSERT OR IGNORE INTO clients VALUES (10,1,'Example Dental',''),(20,2,'Other MSP
 INSERT OR IGNORE INTO agents VALUES (1,1,10,NULL,NULL,'FRONT-DESK','Front desk','Windows 11','1.24.0','Office',UTC_TIMESTAMP(),60,0,NULL);
 INSERT OR IGNORE INTO inventory VALUES (1,datetime(UTC_TIMESTAMP(),'-5 hours'));
 INSERT OR IGNORE INTO enrollment_keys VALUES (101,10,'Office','',0,'2026-09-01 12:00:00',1,NULL,1);
-INSERT OR IGNORE INTO audit_log VALUES (1,1,1,'enrollment_receipt','v1 key=101 client=10','2026-09-01 12:00:00');");return $p;}
+INSERT OR IGNORE INTO audit_log VALUES (1,1,1,'enrollment_receipt','v1 key=101 client=10','2026-09-01 12:00:00');");
+foreach ([[100,'global',null,['thresholds'=>['cpu'=>['warning'=>80,'critical'=>94], 'disk_free_gb'=>['enabled'=>false]]]],
+          [101,'client',10,['thresholds'=>['cpu'=>['warning'=>75,'critical'=>91]]]]] as [$id,$scope,$scopeId,$doc]) {
+ $p->prepare('INSERT OR IGNORE INTO policies VALUES (?,1,?,?,?,1)')->execute([$id,'Example policy '.$id,'',json_encode($doc)]);
+ $p->prepare('INSERT OR IGNORE INTO policy_assignments VALUES (?,1,?,?,?,?,1)')->execute([$id,$id,$scope,$scopeId,100]);
+}
+return $p;}
 function tenant_prepare(PDO $p,string $sql,?int $tid=null):PDOStatement{return $p->prepare(str_replace(' FOR UPDATE','',$sql));}
 function tenant_query(PDO $p,string $sql,array $args=[]):PDOStatement{$q=tenant_prepare($p,$sql);$q->execute($args);return $q;}
 function mp_active_tenant_write(PDO $p,int $tid,callable $f){$own=!$p->inTransaction();if($own)$p->beginTransaction();try{$result=$f($p);if($own)$p->commit();return $result;}catch(Throwable $e){if($own)$p->rollBack();throw $e;}}
@@ -105,6 +111,8 @@ try {
     await page.goto(base+'/customer_monitoring.php?id=10');
     assert.equal(await page.title(),'Client monitoring');
     assert.ok(await page.getByRole('heading',{name:'Example Dental — monitoring'}).isVisible());
+    assert.equal(await page.getByLabel('CPU usage (%) warning').getAttribute('placeholder'),'75, inherited','page shows the other client policy, not only the global value');
+    assert.equal(await page.getByLabel('Free disk space (GB) warning').getAttribute('placeholder'),'Off, inherited','page names a globally disabled rule');
     assert.match(await page.getByRole('row').filter({hasText:'Front desk'}).getByRole('cell').nth(2).innerText(),/Recent/,'routine Windows inventory must not be labeled stale');
     await page.getByLabel('Service list',{exact:true}).selectOption('replace');
     await page.getByLabel('Service names, one per line').fill('Spooler\nExampleService');
@@ -113,6 +121,8 @@ try {
     // Same-URL navigation can commit before its response body has rendered.
     await page.getByRole('status').filter({hasText:'Monitoring settings saved'}).waitFor({state:'visible',timeout:5000});
     assert.ok(await page.getByRole('status').filter({hasText:'Monitoring settings saved'}).isVisible());
+    assert.equal(await page.getByLabel('CPU usage (%) warning').inputValue(),'85');
+    assert.equal(await page.getByLabel('CPU usage (%) warning').getAttribute('placeholder'),'75, inherited','saved monitoring override is excluded from its own placeholder');
     assert.match(await page.locator('body').innerText(),/Spooler, ExampleService/);
     await page.screenshot({path:path.join(shots,'monitoring-'+width+'.png'),fullPage:true});
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'monitoring page overflow');

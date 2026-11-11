@@ -451,7 +451,7 @@ function policy_load_assignments(bool $forUpdate = false): ?array
         // would depend on the query plan's row order (stable usort preserves input order for ties).
         $tid = tenant_require();
         $stmt = tenant_query(db(),
-            'SELECT pa.scope_type, pa.scope_id, pa.priority, p.doc_json
+            'SELECT pa.id AS assignment_id, pa.scope_type, pa.scope_id, pa.priority, p.doc_json
                FROM policy_assignments pa
                JOIN policies p ON p.id = pa.policy_id AND p.tenant_id = ?
               WHERE pa.is_enabled = 1 AND pa.tenant_id = ?
@@ -481,7 +481,10 @@ function policy_bucket_rows(array $rows): array
         $key = policy_scope_key((string)$r['scope_type'], $r['scope_id'] === null ? null : (int)$r['scope_id']);
         $doc = json_decode((string)$r['doc_json'], true);
         if (!is_array($doc)) $doc = [];
-        $byScope[$key][] = ['priority' => (int)($r['priority'] ?? 100), 'doc' => $doc];
+        $entry = ['priority' => (int)($r['priority'] ?? 100), 'doc' => $doc];
+        // Read-only identity lets a preview omit its own assignment without matching document values.
+        if (isset($r['assignment_id'])) $entry['assignment_id'] = (int)$r['assignment_id'];
+        $byScope[$key][] = $entry;
     }
     return $byScope;
 }
