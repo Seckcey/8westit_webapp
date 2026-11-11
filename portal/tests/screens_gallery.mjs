@@ -244,7 +244,7 @@ const SCREEN_STATES = {
   'automation_approvals.php': [{ state: 'default' },
     { state: 'three-waiting', dataset: 'approvals_three', prepare: 'three' },
     { state: 'reject-reason-open', dataset: 'approvals_three', prepare: 'three', click: '#schedule-1 .ap-reject > summary' },
-    { state: 'long-script-expanded', dataset: 'approvals_three', prepare: 'three', click: '#script-9 .ap-more > summary' },
+    { state: 'long-script', dataset: 'approvals_three', prepare: 'three', query: 'focus=script-9' },
     { state: 'approved-tab', dataset: 'approvals_three', prepare: 'three', query: 'tab=approved' },
     { state: 'rejected-tab', dataset: 'approvals_three', prepare: 'three', query: 'tab=rejected' },
     { state: 'opened-from-approved', dataset: 'approvals_three', prepare: 'three', query: 'tab=approved&focus=script-1' },

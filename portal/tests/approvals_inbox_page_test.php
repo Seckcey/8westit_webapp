@@ -213,13 +213,19 @@ inbox_check(str_contains($c, '<span class="ap-kind">Script</span><h3>Clear &lt;b
 inbox_check(str_contains($c, 'PowerShell for Windows, medium risk. Version 2. Used by 1 alert-triggered fix.'), 'A script says its kind, its risk and what uses it');
 inbox_check(str_contains($c, 'No one has approved this version yet.'), 'It says what has happened to this version');
 inbox_check(str_contains($c, 'Something that uses this script is switched on. Turn it off on Scripts and fixes first: an approval is refused while it is on.'), 'It warns before an approval that would be refused');
-inbox_check(str_contains($c, '<div class="ap-script-cap">Script, 2 lines</div>') && str_contains($c, "Write-Output &#039;done&#039;</pre>") && !str_contains($c, 'ap-more'), 'A short script is shown whole, escaped, with no fold');
+inbox_check(str_contains($c, '<div class="ap-script-cap">Script, 2 lines</div>') && str_contains($c, "Write-Output &#039;done&#039;</pre>") && !str_contains($c, '<details class="ap-more'), 'A short script is shown whole, escaped');
 inbox_check(str_contains($c, '<b>After you approve:</b> nothing turns on. The scheduled tasks and alert-triggered fixes that use this script can then be approved and turned on.'), 'It says what happens after an approval');
 $c = $item($h, 'script-2');
 inbox_check(str_contains($c, 'It changed after it was approved 9 days ago, so that approval no longer counts.') && str_contains($c, '<span class="tag tag-st-acked">Changed since approval</span>'), 'A changed script says what changed since the last approval');
-inbox_check(str_contains($c, '<span class="ap-more-closed">Show all 55 lines</span>'), 'A long script offers "Show all 55 lines"');
-inbox_check(preg_match('/<pre class="mp-code ap-code ap-excerpt" tabindex="0">(.*?)<\/pre>/s', $c, $m) === 1 && substr_count($m[1], "\n") === 11 && str_contains($m[1], 'line 12') && !str_contains($m[1], 'line 13'), 'Its first 12 lines are visible without opening anything');
-inbox_check(preg_match('/<details class="ap-more"><summary>.*?<\/summary>\s*<pre class="mp-code ap-code" tabindex="0">(.*?)<\/pre><\/details>/s', $c, $m) === 1 && str_contains($m[1], 'line 55'), 'The whole script is one click away');
+// An approver always sees the whole script: no excerpt and nothing to open. A long one scrolls inside its box.
+inbox_check(str_contains($c, '<div class="ap-script-cap">Script, 55 lines (scroll to read all of it)</div>'), 'A long script says how long it is');
+inbox_check(preg_match_all('/<pre class="mp-code ap-code" tabindex="0">(.*?)<\/pre>/s', $c, $m) === 1 && substr_count($m[1][0], "\n") === 54 && str_contains($m[1][0], 'line 1&#039;') && str_contains($m[1][0], 'line 55'),
+    'All 55 lines are in the card, once');
+inbox_check(!str_contains($h, 'ap-more') && !str_contains($h, 'ap-excerpt') && !str_contains($h, 'Show all'), 'There is no excerpt and no "Show all" on the page');
+$css = (string)file_get_contents(__DIR__ . '/../public/assets/css/approvals.css');
+inbox_check(preg_match('/\.ap-code\{[^}]*white-space:pre-wrap;overflow-wrap:anywhere;/', $css) === 1 && preg_match('/\.ap-code\{[^}]*white-space:pre[;}]/', $css) === 0,
+    'A long line wraps: the end of a line can never sit unseen off to the right');
+inbox_check(preg_match('/\.ap-code\{[^}]*max-height:calc\(24 \* 1\.45em \+ 26px\);overflow-x:hidden;overflow-y:auto;/', $css) === 1, 'A long script scrolls up and down in a box about 24 lines tall, never sideways');
 inbox_check(str_contains($c, '<td class="muted small">an earlier version</td>') && str_contains($c, '<summary>View history</summary>'), 'History stays, behind "View history", and says which version a decision was for');
 $c = $item($h, 'schedule-1');
 inbox_check(str_contains($c, 'Runs “Disk usage report” every Monday at 06:00 UTC. Applies to: Client #10. It is switched on.'), 'A scheduled task says what it runs, when and where');
@@ -267,6 +273,11 @@ inbox_check(preg_match('/<details class="mp-adv ap-tech"><summary>Technical deta
     'The setting name and the hash are inside "Technical details" only');
 $r = $run(['focus' => 'schedule-1']);
 inbox_check($tabOn($r['html']) === 'waiting' && str_contains($r['html'], '<article class="ap-card mp-focus" id="schedule-1">') && count($r['tokens']) === 4, '?focus= on a waiting item rings its card and mints nothing extra');
+$r = $run(['focus' => 'script-4', 'tab' => 'approved']);
+inbox_check($tabOn($r['html']) === 'rejected' && str_contains($r['html'], '<article class="ap-card mp-focus" id="script-4">') && count($r['tokens']) === 1,
+    '?focus= wins over ?tab=: a link to an item lands on it, in its own tab');
+$r = $run(['focus' => 'automation-1']);
+inbox_check(strpos($r['html'], 'id="automation-1"') < strpos($r['html'], 'id="script-1"'), 'The focused item is the first card');
 $r = $run(['focus' => 'script-99999999999999999999x', 'tab' => 'nonsense']);
 inbox_check($tabOn($r['html']) === 'waiting' && !str_contains($r['html'], 'mp-focus'), 'An unknown focus or tab is ignored');
 
@@ -294,5 +305,13 @@ $f = $forms($h);
 inbox_check(substr_count($h, '<article class="ap-card"') === 200 && count($f) === 400, 'With 209 waiting, the page renders 200 cards: as many as the token store keeps');
 inbox_check(count($r['tokens']) === 200 && array_diff(array_unique(array_column($f, 'token')), array_keys($r['tokens'])) === [], 'Every token on the page is still in the store: none was pushed out by a later card');
 inbox_check(str_contains($h, '9 more are waiting. Decide these first, then reload this page.') && preg_match('/Waiting for you <small>209<\/small>/', $h) === 1, 'The page says how many more are waiting');
+inbox_check(!str_contains($h, 'id="script-304"'), 'The last of the 209 is beyond what this page carries');
+$r = $run(['focus' => 'script-304'], $many);
+$h = $r['html'];
+$f = $forms($h);
+inbox_check(strpos($h, '<article class="ap-card mp-focus" id="script-304">') !== false && strpos($h, 'id="script-304"') < strpos($h, 'id="script-1"'), 'Focused, that same item is rendered first');
+$mine = array_values(array_filter($f, static fn (array $x): bool => $x['type'] === 'script' && $x['id'] === '304'));
+inbox_check(count($mine) === 2 && isset($r['tokens'][$mine[0]['token']]) && $r['tokens'][$mine[0]['token']]['id'] === 304, 'and it has its two forms and a token that is in the store');
+inbox_check(substr_count($h, '<article class="ap-card') === 200 && count($r['tokens']) === 200, 'The page still renders no more cards than the store keeps');
 
 echo "Approvals inbox: $count checks passed\n";

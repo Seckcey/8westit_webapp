@@ -184,13 +184,15 @@ foreach ($items as $it) {
 
 $counts = ['waiting' => 0, 'approved' => 0, 'rejected' => 0];
 foreach ($items as $it) $counts[$it['tab']]++;
-/* The tab: the one asked for, else the one that holds the focused item, else "Waiting for you". */
+/* The tab: the one that holds the focused item, whatever ?tab= says (a link to an item must always land
+   on it); else the one asked for; else "Waiting for you". */
 $tab = (string)($_GET['tab'] ?? '');
-if (!isset($counts[$tab])) {
-    $tab = 'waiting';
-    foreach ($items as $it) if ($focus !== '' && $it['anchor'] === $focus) $tab = $it['tab'];
-}
+if (!isset($counts[$tab])) $tab = 'waiting';
+foreach ($items as $it) if ($focus !== '' && $it['anchor'] === $focus) $tab = $it['tab'];
 $shown = array_values(array_filter($items, static fn (array $it): bool => $it['tab'] === $tab));
+/* The focused item comes first. It is then always inside the number of cards the page may render, so it
+   always gets its forms and its token, however many others are waiting. */
+if ($focus !== '') usort($shown, static fn (array $a, array $b): int => ($b['anchor'] === $focus) <=> ($a['anchor'] === $focus));
 /* A full card carries the decision forms and one review token. Cards are rendered only in "Waiting for you"
    and for the one focused item, and never more of them than the token store holds, so a token minted for
    this page can never be pushed out of the store by a later card on the same page. */
@@ -355,7 +357,7 @@ $issueReviewToken = static function (array $ctx) use ($user, $nowTs, $MP_REVIEW_
 
 layout_header('Automation Approvals', $user);
 ?>
-<link rel="stylesheet" href="assets/css/approvals.css?v=<?= e(MP_ASSET_VER) ?>-approvals1">
+<link rel="stylesheet" href="assets/css/approvals.css?v=<?= e(MP_ASSET_VER) ?>-approvals2">
 <div class="page-head"><h2>Automation Approvals</h2><a class="btn-sm btn-ghost" href="automation.php">Back to Scripts and fixes</a></div>
 <p class="page-sub">Nothing runs by itself until someone approves the exact version shown here. Approving does not turn anything on.</p>
 <?php if ($flash): ?><div class="alert<?= $flash[0] === 'ok' ? ' alert-ok' : '' ?>"><?= e($flash[1]) ?></div><?php endif; ?>
@@ -509,15 +511,10 @@ if ($mpGuide): ?>
     <?php if ($body !== null):
       $lines = preg_split('/\r\n|\n|\r/', rtrim($body, "\r\n"));
       $total = count($lines); ?>
-      <?php if ($total <= 40): ?>
-      <div class="ap-script"><div class="ap-script-cap">Script, <?= e($plural($total, 'line', 'lines')) ?></div>
+      <?php /* The whole script, always: an approver must never decide on a part of it. A long one scrolls
+               inside its box (about 24 lines tall), and the caption says how long it is. */ ?>
+      <div class="ap-script"><div class="ap-script-cap">Script, <?= e($plural($total, 'line', 'lines')) ?><?= $total > 24 ? ' (scroll to read all of it)' : '' ?></div>
         <pre class="mp-code ap-code" tabindex="0"><?= e((string)$sub['body']) ?></pre></div>
-      <?php else: ?>
-      <div class="ap-script"><div class="ap-script-cap">Script, <?= (int)$total ?> lines</div>
-        <details class="ap-more"><summary><span class="ap-more-closed">Show all <?= (int)$total ?> lines</span><span class="ap-more-open">Show the first 12 lines only</span></summary>
-          <pre class="mp-code ap-code" tabindex="0"><?= e((string)$sub['body']) ?></pre></details>
-        <pre class="mp-code ap-code ap-excerpt" tabindex="0"><?= e(implode("\n", array_slice($lines, 0, 12))) ?></pre></div>
-      <?php endif; ?>
     <?php endif; ?>
     <?php if ($tech): ?>
     <details class="mp-adv ap-tech"><summary>Technical details</summary>

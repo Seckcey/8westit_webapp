@@ -12,7 +12,7 @@
 
 /* What a closed fold holds takes no room at all. A browser keeps the hidden content's box, and a hidden
    history table in a one-line row made that row, and the page, wider than the window. */
-.ap-history:not([open])>:not(summary),.ap-more:not([open])>:not(summary),.ap-reject:not([open])>:not(summary){display:none}
+.ap-history:not([open])>:not(summary),.ap-reject:not([open])>:not(summary){display:none}
 
 .ap-tabs{margin:4px 0 16px;flex-wrap:wrap}
 .ap-tabs .seg-btn{display:inline-flex;align-items:center;gap:6px;text-decoration:none}
@@ -35,19 +35,13 @@
 .ap-after{margin:12px 0 0;color:var(--slate);font-size:13.5px;line-height:1.55;max-width:96ch}
 .ap-after b{color:var(--ink)}
 
-/* the script: the first 12 lines, or all of it when it is short; never a card inside the card */
+/* The script: all of it, always. Long lines wrap, so nothing is ever off to the right where it would not be
+   seen (a harmless start, many spaces, then a destructive command). A long script scrolls up and down
+   inside its box, about 24 lines tall. Never a card inside the card. */
 .ap-script{display:flex;flex-direction:column;gap:6px;margin:12px 0 0;min-width:0}
 .ap-script-cap{font:600 12.5px/1.4 var(--font-ui);color:var(--ink-3)}
-.ap-code{margin:0;max-height:none;white-space:pre;overflow-x:auto;font-family:var(--font-mono,ui-monospace,SFMono-Regular,Consolas,monospace)}
-.ap-excerpt{order:1}
-.ap-more{order:2}
-.ap-more>summary{display:inline-flex;align-items:center;min-height:36px;cursor:pointer;font-weight:600;font-size:13.5px;color:var(--blue)}
-.ap-more>summary:hover{text-decoration:underline}
-.ap-more .ap-more-open{display:none}
-.ap-more[open] .ap-more-open{display:inline}
-.ap-more[open] .ap-more-closed{display:none}
-.ap-more[open]>.ap-code{margin-top:6px}
-.ap-more[open]~.ap-excerpt{display:none}
+.ap-code{margin:0;max-height:calc(24 * 1.45em + 26px);overflow-x:hidden;overflow-y:auto;white-space:pre-wrap;overflow-wrap:anywhere;
+  font-family:var(--font-mono,ui-monospace,SFMono-Regular,Consolas,monospace)}
 
 .ap-tech{margin-top:10px}
 .ap-tech dl{display:grid;grid-template-columns:minmax(0,max-content) minmax(0,1fr);gap:4px 14px;margin:6px 0 0;font-size:13px}
@@ -95,7 +89,7 @@
   .ap-approve .btn-sm,.ap-reject>summary,.ap-reject .btn-sm,.ap-row .btn-sm{min-height:44px}
   .ap-approve .btn-sm{flex:1 1 100%;justify-content:center}
   .ap-reject,.ap-reject>summary{width:100%;justify-content:center}
-  .ap-more>summary,.ap-history>summary{min-height:44px}
+  .ap-history>summary{min-height:44px}
   .ap-tabs{display:flex;width:100%}
   .ap-tabs .seg-btn{flex:1 1 auto;justify-content:center;min-height:44px;padding:4px 6px}
   .ap-row{grid-template-columns:minmax(0,1fr) auto}
