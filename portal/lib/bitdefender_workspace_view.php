@@ -14,6 +14,44 @@ function mp_bd_workspace_protection_text(array $endpoint): string
     };
 }
 
+/** The tag each protection state wears. Only "Protected" is green. */
+const MP_BD_STATE_TAGS = [
+    'protected' => 'tag-st-resolved', 'look' => 'tag-st-acked', 'unprotected' => 'tag-st-open', 'unknown' => '',
+];
+
+/**
+ * The landing list: every managed computer in view with its one protection state, worst first, and the
+ * four counts the tiles and the filter show. Nothing is read here; the model already holds it all.
+ *
+ * @return array{rows:list<array>,counts:array<string,int>,client_reports_needed:int,mock:bool}
+ */
+function mp_bd_workspace_computer_list(array $m, array $byAgent): array
+{
+    $summary = $m['summary'] ?? null;
+    $context = [
+        'readable' => ($m['visibleEndpoints'] ?? null) !== null,
+        'mock' => is_array($summary) && ($summary['last_source_mode'] ?? '') === 'mock',
+        'fresh' => mp_bd_workspace_report_fresh(is_array($summary) ? $summary : null, $m['now'] ?? null),
+    ];
+    $allClients = (int)($m['clientId'] ?? 0) === 0 && !empty($m['customerVisible']);
+    $counts = array_fill_keys(array_keys(MP_BD_COMPUTER_STATES), 0);
+    $rows = []; $needed = 0;
+    foreach ($m['visibleAgents'] ?? [] as $agent) {
+        $endpoint = $byAgent[(int)$agent['id']] ?? null;
+        // In the all-clients view a client that has its own Bitdefender company is not in the account
+        // report, so a missing row there says nothing about this computer.
+        $clientReportNeeded = $allClients && $endpoint === null;
+        $state = mp_bd_workspace_computer_state($endpoint, $context + ['client_report_needed' => $clientReportNeeded]);
+        $counts[$state['key']]++;
+        if ($clientReportNeeded && $state['key'] === 'unknown') $needed++;
+        $rows[] = ['agent' => $agent, 'endpoint' => $endpoint, 'state' => $state, 'client_report_needed' => $clientReportNeeded];
+    }
+    $order = array_flip(array_keys(MP_BD_COMPUTER_STATES));
+    usort($rows, static fn(array $a, array $b): int => [$order[$a['state']['key']], strtolower((string)($a['agent']['display_name'] ?: $a['agent']['hostname']))]
+        <=> [$order[$b['state']['key']], strtolower((string)($b['agent']['display_name'] ?: $b['agent']['hostname']))]);
+    return ['rows' => $rows, 'counts' => $counts, 'client_reports_needed' => $needed, 'mock' => $context['mock']];
+}
+
 /** A selected client's report must never inherit account-wide totals. */
 function mp_bd_workspace_client_overview(array $m): array
 {
@@ -50,7 +88,7 @@ function mp_bd_workspace_render(array $m): void
         if ($endpoint['milepost_linked']) $byAgent[$endpoint['milepost_agent_id']] = $endpoint;
     }
     ?>
-<link rel="stylesheet" href="assets/css/bitdefender.css?v=9">
+<link rel="stylesheet" href="assets/css/bitdefender.css?v=10">
 <div class="bd-workspace">
   <div class="bd-heading">
     <div><h1>Protection</h1>
@@ -87,6 +125,7 @@ function mp_bd_workspace_render(array $m): void
   <?php if ($clientId > 0): ?>
     <p class="bd-scope">Viewing <?= e((string)$m['client']['name']) ?> · <a href="client.php?id=<?= $clientId ?>">Open client</a></p>
     <?php $overview = mp_bd_workspace_client_overview($m); ?>
+    <?php if ($tab !== 'computers'): ?>
     <section class="bd-client-overview" aria-label="Client protection overview">
       <div class="bd-section-head"><h2><?= e((string)$m['client']['name']) ?> at a glance</h2><a href="<?= e(mp_bd_workspace_url('computers', $clientId)) ?>#client-computers">Review computers</a></div>
       <div class="bd-client-metrics">
@@ -103,6 +142,7 @@ function mp_bd_workspace_render(array $m): void
       <?php elseif ($overview['reported'] === 0): ?><p class="bd-help">No provider computers were returned for this client. This is not confirmation of protection.</p>
       <?php endif; ?>
     </section>
+    <?php endif; ?>
   <?php endif; ?>
 
   <?php if (is_string($m['provisionNotice'] ?? null)): ?><p class="bd-notice" role="status"><?= e($m['provisionNotice']) ?></p><?php endif; ?>
@@ -119,7 +159,7 @@ function mp_bd_workspace_render(array $m): void
   <?php if ($tab === 'products'): ?>
     <?php /* Package creation is always scoped to a mapped client. */ ?>
     <?php if (function_exists('mp_bd_provision_render') && isset($m['customerCatalogue']['bindings'][$m['client']['suite_customer_id'] ?? ''])) mp_bd_provision_render($m,'package'); ?>
-    <div class="bd-section-head"><h2>Products & add-ons</h2><a href="<?= e(mp_bd_workspace_url('computers', $clientId)) ?>">View computers</a></div>
+    <div class="bd-section-head"><h2>Packages and add-ons</h2><a href="<?= e(mp_bd_workspace_url('computers', $clientId)) ?>">View computers</a></div>
     <div class="bd-products">
       <section><h3>Endpoint protection</h3><p>Antimalware and the protection modules included in your approved package.</p><span>Choose from the available packages below.</span></section>
       <section><h3>Detection & response</h3><p>EDR adds endpoint detection and response. The EDR sensor must be included and active.</p><span>Check the package's reported modules.</span></section>
@@ -133,7 +173,7 @@ function mp_bd_workspace_render(array $m): void
         <p>Verify this client's company connection, then refresh its packages. <a href="<?= e(mp_bd_workspace_url('computers', $clientId)) ?>#client-connection">Review client connection</a>.</p></div>
     <?php elseif ($m['packages'] === null): ?>
       <div class="bd-empty"><strong><?= $m['deployEnabled'] ? 'Packages could not be read.' : 'Deployment connection is not enabled.' ?></strong>
-        <p>An administrator can check the separate deployment connection. Existing protection reports remain available in Clients & computers.</p></div>
+        <p>An administrator can check the separate deployment connection. Existing protection reports remain available in Computers.</p></div>
     <?php elseif ($m['packages'] === []): ?>
       <div class="bd-empty"><strong>No eligible Windows packages were reported.</strong><p><?= ($m['canProvision'] ?? false) ? 'Select a connected client and use Create Package to prepare its installation package.' : 'An administrator can enable package creation and check this client’s deployment connection.' ?></p></div>
     <?php else: ?>
@@ -159,36 +199,75 @@ function mp_bd_workspace_render(array $m): void
       <p class="bd-empty" data-bd-no-packages hidden>No packages report every selected module as enabled.</p>
     <?php endif; ?>
   <?php elseif ($tab === 'computers'): ?>
-    <div class="bd-section-head"><h2>Clients & computers</h2><a href="security.php">Detailed protection reports</a></div>
-    <?php mp_bd_customer_render($m); ?>
+    <?php /* The job in hand comes first: a computer chosen for installation. */ ?>
     <?php bd_customer_install_render($m); ?>
-    <h2 class="bd-secondary-heading" id="client-computers">Computers<?= $clientId > 0 ? ' for ' . e((string)$m['client']['name']) : '' ?></h2>
+    <div class="bd-section-head"><h2 id="client-computers">Computers<?= $clientId > 0 ? ' for ' . e((string)$m['client']['name']) : '' ?></h2><a href="security.php">Detailed protection reports</a></div>
     <?php if (!$m['ledgerAvailable']): ?><p class="bd-notice">Deployment links could not be read. Provider evidence is shown without assuming a new link.</p><?php endif; ?>
     <?php if ($m['agentLimitReached']): ?><p class="bd-notice">This view is limited to the first 1,000 computers. Counts below cover the displayed records.</p><?php endif; ?>
-    <div class="bd-table-scroll bd-computer-directory"><table><caption class="sr-only">Managed computers and their provider evidence</caption><thead><tr><th scope="col">Computer</th><th scope="col">Client</th><th scope="col">Protection report</th><th scope="col">Next step</th></tr></thead><tbody>
-      <?php foreach ($m['visibleAgents'] as $agent): $endpoint = $byAgent[(int)$agent['id']] ?? null;
-        $needsClientReport = $clientId === 0 && !empty($m['customerVisible']) && $endpoint === null;
+    <?php if ($m['visibleAgents'] === []): ?>
+      <div class="bd-empty"><strong>No managed computers in this view.</strong><p>Computers appear here once they are added to Milepost<?= $clientId > 0 ? ' for this client' : '' ?>.</p></div>
+    <?php else:
+      $list = mp_bd_workspace_computer_list($m, $byAgent);
+      $counts = $list['counts']; $total = count($list['rows']);
+      $startOn = $counts['unprotected'] > 0 ? 'unprotected' : 'all'; ?>
+    <div class="mp-cards bd-tiles" data-bd-state-tiles>
+      <div class="mp-stat" data-bd-state-tile="protected"><span class="mp-stat-label">Protected</span>
+        <span class="mp-stat-val"><?= (int)$counts['protected'] ?> <small>of <?= $total ?></small></span>
+        <progress class="bd-meter" max="<?= $total ?>" value="<?= (int)$counts['protected'] ?>" aria-hidden="true"></progress></div>
+      <div class="mp-stat" data-bd-state-tile="look"><span class="mp-stat-label">Needs a look</span>
+        <span class="mp-stat-val"><?= (int)$counts['look'] ?></span><span class="bd-tile-note">out of date, or the report needs a review</span></div>
+      <div class="mp-stat" data-bd-state-tile="unprotected"><span class="mp-stat-label">Not protected</span>
+        <span class="mp-stat-val"><?= (int)$counts['unprotected'] ?></span><span class="bd-tile-note">no Bitdefender report</span></div>
+      <div class="mp-stat" data-bd-state-tile="unknown"><span class="mp-stat-label">Cannot tell</span>
+        <span class="mp-stat-val"><?= (int)$counts['unknown'] ?></span><span class="bd-tile-note"><?= $counts['unknown'] === 0 ? 'every report could be read' : ($list['mock'] ? 'test data, not a real report' : ($list['client_reports_needed'] > 0 ? 'open the client\'s report to check' : 'the report could not be read')) ?></span></div>
+    </div>
+    <p class="bd-help bd-caution">Protected means Bitdefender reports its software is current. It does not prove a computer is free of threats.</p>
+    <?php if ($clientId > 0 && isset($overview)): ?>
+      <p class="bd-help bd-client-facts">Company connection: <strong><?= e($overview['connection']['label']) ?></strong> · Computers in Bitdefender: <strong><?= $overview['reported'] === null ? 'Unavailable' : (int)$overview['reported'] ?></strong> · Active licenses reported: <strong><?= $overview['active_licenses'] === null ? 'Unavailable' : (int)$overview['active_licenses'] ?></strong></p>
+      <?php if ($overview['reported'] === null): ?><p class="bd-overview-attention">Client provider evidence is unavailable. Review the company connection and refresh this page before judging protection.</p><?php endif; ?>
+    <?php endif; ?>
+    <div class="bd-computer-tools" data-bd-computer-tools hidden>
+      <div class="seg" role="group" aria-label="Show computers">
+        <button type="button" class="seg-btn<?= $startOn === 'all' ? ' is-on' : '' ?>" data-bd-state-filter="all" aria-pressed="<?= $startOn === 'all' ? 'true' : 'false' ?>">All <small><?= $total ?></small></button>
+        <?php foreach (MP_BD_COMPUTER_STATES as $key => $label): if ($counts[$key] === 0 && $key === 'unknown') continue; ?>
+          <button type="button" class="seg-btn<?= $startOn === $key ? ' is-on' : '' ?>" data-bd-state-filter="<?= e($key) ?>" aria-pressed="<?= $startOn === $key ? 'true' : 'false' ?>"><?= e($label) ?> <small><?= (int)$counts[$key] ?></small></button>
+        <?php endforeach; ?>
+      </div>
+      <label class="bd-computer-search"><span class="sr-only">Search computers</span><input type="search" autocomplete="off" placeholder="Search computers" data-bd-computer-search></label>
+    </div>
+    <p class="bd-help" data-bd-computer-count aria-live="polite"><?= $total ?> <?= $total === 1 ? 'computer' : 'computers' ?></p>
+    <div class="bd-table-scroll bd-computer-directory"><table><caption class="sr-only">Managed computers, their protection and the next step</caption><thead><tr><th scope="col">Computer</th><th scope="col">Client</th><th scope="col">Protection</th><th scope="col">Last report</th><th scope="col">Next step</th></tr></thead><tbody>
+      <?php foreach ($list['rows'] as $row): $agent = $row['agent']; $endpoint = $row['endpoint']; $state = $row['state'];
+        $name = (string)($agent['display_name'] ?: $agent['hostname']);
+        $clientName = (string)($m['clientNames'][(int)$agent['client_id']] ?? 'Unavailable');
         $reportUrl = !empty($m['customerInventory']) ? bd_customer_install_url((int)$agent['client_id'], (int)$agent['id'])
             : 'security.php?endpoint=' . ($endpoint['endpoint_ref'] ?? '') . '#security-computer-detail'; ?>
-        <tr><td><a class="bd-device-name" href="agent.php?id=<?= (int)$agent['id'] ?>&amp;tab=actions#bitdefender-deploy"><?= e((string)($agent['display_name'] ?: $agent['hostname'])) ?></a><small><?= e((string)$agent['os_name']) ?> · Agent <?= e((string)$agent['agent_version']) ?></small></td>
-          <td><?= e($m['clientNames'][(int)$agent['client_id']] ?? 'Unavailable') ?></td>
-          <td><?php if ($endpoint !== null): ?><a href="<?= e($reportUrl) ?>"><?= e(mp_bd_workspace_protection_text($endpoint)) ?></a><small>Linked to this computer</small><?php elseif ($needsClientReport): ?>Client report not loaded<small>Open this client's report to check protection.</small><?php else: ?><?= $m['visibleEndpoints'] === null ? 'Unavailable' : 'Not linked' ?><small>Protection is not inferred from inventory.</small><?php endif; ?></td>
+        <tr data-bd-computer-row data-bd-state="<?= e($state['key']) ?>" data-bd-search="<?= e($name . ' ' . (string)$agent['hostname'] . ' ' . $clientName) ?>">
+          <td><a class="bd-device-name" href="agent.php?id=<?= (int)$agent['id'] ?>&amp;tab=actions#bitdefender-deploy"><?= e($name) ?></a><small><?= e((string)$agent['os_name']) ?> · Agent <?= e((string)$agent['agent_version']) ?></small></td>
+          <td><?= e($clientName) ?></td>
+          <td><span class="tag <?= e(MP_BD_STATE_TAGS[$state['key']]) ?>"><?= e($state['label']) ?></span><small><?= e($state['why']) ?></small></td>
+          <td><?= $endpoint !== null ? e(mp_bd_workspace_time($endpoint['observed_at'] ?? null)) : 'None' ?></td>
           <td><?php if ($endpoint !== null): ?><a href="<?= e($reportUrl) ?>">Review protection</a>
-            <?php elseif ($needsClientReport): ?><a href="<?= e(bd_customer_install_url((int)$agent['client_id'], (int)$agent['id'])) ?>">Open client report</a>
-            <?php elseif (stripos((string)$agent['os_name'], 'windows') === false): ?>Supported installation method needed
+            <?php elseif ($row['client_report_needed']): ?><a href="<?= e(bd_customer_install_url((int)$agent['client_id'], (int)$agent['id'])) ?>">Open client report</a>
+            <?php elseif (stripos((string)$agent['os_name'], 'windows') === false): ?>Milepost installs on Windows only
             <?php elseif (!mp_agent_supports_capability($agent, 'bitdefender_install')): ?><a href="agent.php?id=<?= (int)$agent['id'] ?>&amp;tab=details#agent-update">Update Milepost agent</a>
-            <?php else: ?><a href="<?= e(bd_customer_install_url((int)$agent['client_id'], (int)$agent['id'])) ?>">Review installation</a><?php endif; ?></td></tr>
+            <?php else: ?><a<?= $state['key'] === 'unprotected' ? ' class="btn-ghost btn-sm"' : '' ?> href="<?= e(bd_customer_install_url((int)$agent['client_id'], (int)$agent['id'])) ?>"><?= $state['key'] === 'unprotected' ? 'Install protection' : 'Review installation' ?></a><?php endif; ?></td></tr>
       <?php endforeach; ?>
-      <?php if ($m['visibleAgents'] === []): ?><tr><td colspan="4">No managed computers in this view.</td></tr><?php endif; ?>
     </tbody></table></div>
-    <?php $unlinked = array_filter($m['visibleEndpoints'] ?? [], static fn(array $e): bool => !$e['milepost_linked']); ?>
-    <?php if (($clientId === 0 || !empty($m['customerInventory'])) && $unlinked !== []): ?>
-      <h2 class="bd-secondary-heading">Provider computers needing a link</h2>
-      <p class="bd-help">These reports have no unambiguous Milepost computer link. Verify the existing installation before deploying again.</p>
-      <div class="bd-table-scroll"><table><thead><tr><th>Provider computer</th><th>Link status</th><th>Report</th></tr></thead><tbody>
-        <?php foreach ($unlinked as $endpoint): ?><tr><td><?= e($endpoint['name']) ?></td><td><?= $endpoint['mapping_state'] === 'needs_review' ? 'Conflicting links — review required' : 'Not linked' ?></td><td><?php if (!empty($m['customerInventory'])): ?><?= e(mp_bd_workspace_protection_text($endpoint)) ?> · License: <?= e(mp_bd_workspace_license($endpoint)) ?><?php else: ?><a href="security.php?endpoint=<?= e($endpoint['endpoint_ref']) ?>#security-computer-detail">Review provider evidence</a><?php endif; ?></td></tr><?php endforeach; ?>
-      </tbody></table></div>
+    <p class="bd-empty" data-bd-no-computers hidden>No computers match this filter and search.</p>
     <?php endif; ?>
+    <?php $unlinked = array_filter($m['visibleEndpoints'] ?? [], static fn(array $e): bool => !$e['milepost_linked']); ?>
+    <?php if (($clientId === 0 || !empty($m['customerInventory'])) && $unlinked !== []): $unlinkedCount = count($unlinked); ?>
+      <details class="bd-unlinked" id="provider-unlinked">
+        <summary><span><strong><?= $unlinkedCount ?> <?= $unlinkedCount === 1 ? 'computer in Bitdefender is' : 'computers in Bitdefender are' ?> not linked to a computer in Milepost.</strong>
+          Check the existing installation before installing again.</span><span class="btn-ghost btn-sm">Review</span></summary>
+        <div class="bd-table-scroll"><table><thead><tr><th>Computer in Bitdefender</th><th>Link</th><th>Report</th></tr></thead><tbody>
+          <?php foreach ($unlinked as $endpoint): ?><tr><td><?= e($endpoint['name']) ?></td><td><?= $endpoint['mapping_state'] === 'needs_review' ? 'Two links disagree. Review needed' : 'Not linked' ?></td><td><?php if (!empty($m['customerInventory'])): ?><?= e(mp_bd_workspace_protection_text($endpoint)) ?> · License: <?= e(mp_bd_workspace_license($endpoint)) ?><?php else: ?><a href="security.php?endpoint=<?= e($endpoint['endpoint_ref']) ?>#security-computer-detail">Review the report</a><?php endif; ?></td></tr><?php endforeach; ?>
+        </tbody></table></div>
+      </details>
+    <?php endif; ?>
+    <?php /* Linking clients to their Bitdefender company is set-up work: it sits under the answer. */ ?>
+    <?php mp_bd_customer_render($m); ?>
   <?php elseif ($tab === 'deployments'): ?>
     <?php if (($m['waitingRequests'] ?? null) !== null): ?>
       <div class="bd-section-head"><h2>Waiting protection requests</h2></div>
@@ -196,7 +275,7 @@ function mp_bd_workspace_render(array $m): void
       <?php if ($m['waitingRequests'] === false): ?><div class="bd-empty">Waiting requests are unavailable.</div>
       <?php else: ?><?php if (count($m['waitingRequests']) > 100): ?><p class="bd-help">Showing the oldest 100 waiting requests.</p><?php endif; ?><?php mp_cbrn_render_open($m['waitingRequests']); ?><?php endif; ?>
     <?php endif; ?>
-    <div class="bd-section-head"><h2>Deployment history</h2><a href="<?= e(mp_bd_workspace_url('computers', $clientId)) ?>">Choose a computer</a></div>
+    <div class="bd-section-head"><h2>Install history</h2><a href="<?= e(mp_bd_workspace_url('computers', $clientId)) ?>">Choose a computer</a></div>
     <p class="bd-help">Installation receipts and current protection are separate. Open an in-progress computer to reconcile its latest provider evidence.</p>
     <?php if ($m['deployments'] === null): ?><div class="bd-empty">Deployment history is unavailable.</div>
     <?php else: ?>
@@ -229,6 +308,6 @@ function mp_bd_workspace_render(array $m): void
     <p class="bd-help">Managed Milepost computers are not MDR consumption. Included bundle components and the aggregate endpoint count must not become duplicate charges. Removing a computer does not erase earlier usage in the billing period.</p>
   <?php endif; ?>
 </div>
-<script src="assets/js/bitdefender.js?v=2" defer></script>
+<script src="assets/js/bitdefender.js?v=3" defer></script>
 <?php
 }
