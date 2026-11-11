@@ -49,7 +49,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         }
     }
     // PRG — redirect to a clean GET. The ?q= search filter is intentionally NOT preserved.
-    header('Location: software.php');
+    header('Location: software.php?tab=licences');
     exit;
 }
 
@@ -70,19 +70,19 @@ layout_header('Software', $user);
 <link rel="stylesheet" href="assets/css/software.css?v=<?= e(MP_ASSET_VER) ?>-software1">
 <div class="software-page">
 <div class="page-head"><h2>Software</h2></div>
-<p class="page-sub">Every app installed on your computers, and the licences you track.</p>
+<p class="page-sub">Every app installed on your computers, and the licenses you track.</p>
 <?php if ($flash): ?><div class="alert<?= $flash[0] === 'ok' ? ' alert-ok' : '' ?>"><?= e($flash[1]) ?></div><?php endif; ?>
 
 <nav class="sw-tabs" aria-label="Software views">
   <a href="software.php<?= $inventoryQuery ? '?' . e(http_build_query($inventoryQuery)) : '' ?>" <?= $tab === 'installed' ? 'aria-current="page"' : '' ?>>Installed software</a>
-  <a href="software.php?tab=licences" <?= $tab === 'licences' ? 'aria-current="page"' : '' ?>>Licences</a>
+  <a href="software.php?tab=licences" <?= $tab === 'licences' ? 'aria-current="page"' : '' ?>>Licenses</a>
 </nav>
 
 <section class="card" id="sw-licences" <?= $tab !== 'licences' ? 'hidden' : '' ?>>
-  <div class="card-head"><h3>Licences</h3></div>
-  <p class="muted small">Track paid licences. Seats used are counted for you from the apps installed on your computers.</p>
+  <div class="card-head"><h3>Licenses</h3></div>
+  <p class="muted small">Track paid licenses. Seats used are counted for you from the apps installed on your computers.</p>
   <?php if (!$licenses): ?>
-    <div class="mp-empty"><span class="mp-empty-ico">📋</span>No licences tracked yet.<?php if ($isAdmin): ?> Choose Add licence to count seats automatically from installed software.<?php endif; ?></div>
+    <div class="mp-empty"><span class="mp-empty-ico">📋</span>No licenses tracked yet.<?php if ($isAdmin): ?> Choose Add license to count seats automatically from installed software.<?php endif; ?></div>
   <?php else: ?>
     <table class="grid mini fleet-stack fs-lic">
       <thead><tr><th>Product</th><th>Vendor</th><th>Counts installs named</th><th>Seats</th><th>Expires</th><th>Notes</th><?php if ($isAdmin): ?><th></th><?php endif; ?></tr></thead>
@@ -118,7 +118,7 @@ layout_header('Software', $user);
     </table>
   <?php endif; ?>
   <?php if ($isAdmin): ?>
-  <details id="lic-editor" class="sw-editor"><summary class="btn-ghost">Add licence</summary>
+  <details id="lic-editor" class="sw-editor"><summary class="btn-ghost">Add license</summary>
   <form method="post" class="rule-editor">
     <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
     <input type="hidden" name="action" value="license_save">
@@ -135,7 +135,7 @@ layout_header('Software', $user);
       <label>Notes<input name="notes" id="lic-notes"></label>
     </div>
     <div class="rule-editor-actions">
-      <button class="btn-sm btn-primary">Save licence</button>
+      <button class="btn-sm btn-primary">Save license</button>
       <button type="button" class="btn-sm btn-ghost" data-lic-reset>Clear</button>
       <span class="muted small">Leave "Count installs whose name contains" blank to keep the seat count by hand.</span>
     </div>
@@ -204,8 +204,8 @@ layout_header('Software', $user);
     if (empty) empty.hidden = count !== 0;
   });
   function g(i){return document.getElementById(i);}
-  function editLic(l){g('lic-editor').open=true;g('lic-editor').querySelector('summary').textContent='Edit licence';g('lic-id').value=l.id;g('lic-product').value=l.product||'';g('lic-vendor').value=l.vendor||'';g('lic-match').value=l.match_name||'';g('lic-seats').value=l.seats||0;g('lic-exp').value=l.expires_at||'';g('lic-key').value=l.license_key||'';g('lic-notes').value=l.notes||'';g('lic-product').focus();}
-  function resetLic(){g('lic-editor').querySelector('summary').textContent='Add licence';['lic-id','lic-product','lic-vendor','lic-match','lic-key','lic-notes'].forEach(function(i){g(i).value='';});g('lic-seats').value=0;g('lic-exp').value='';}
+  function editLic(l){g('lic-editor').open=true;g('lic-editor').querySelector('summary').textContent='Edit license';g('lic-id').value=l.id;g('lic-product').value=l.product||'';g('lic-vendor').value=l.vendor||'';g('lic-match').value=l.match_name||'';g('lic-seats').value=l.seats||0;g('lic-exp').value=l.expires_at||'';g('lic-key').value=l.license_key||'';g('lic-notes').value=l.notes||'';g('lic-product').focus();}
+  function resetLic(){g('lic-editor').querySelector('summary').textContent='Add license';['lic-id','lic-product','lic-vendor','lic-match','lic-key','lic-notes'].forEach(function(i){g(i).value='';});g('lic-seats').value=0;g('lic-exp').value='';}
   document.addEventListener('click',function(ev){
     var btn=ev.target.closest('[data-lic-edit]');
     if(btn){try{editLic(JSON.parse(btn.getAttribute('data-lic-edit')));}catch(e){}return;}

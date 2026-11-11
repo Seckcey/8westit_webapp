@@ -82,7 +82,7 @@ words_check(str_contains($h, 'name="action" value="license_save"') && str_contai
 words_check(str_contains($h, '<span class="tag tag-sev-critical">6 of 5 used</span>'), 'Software: an over-used license is still red');
 words_check(str_contains($h, 'data-sw-search') && str_contains($h, 'name="client" aria-label="Client"') && str_contains($h, '<button class="btn-ghost">Search</button>'),
     'Software: live search retains a server search and client filter');
-words_check(str_contains($h, 'software.php?app=Example+Browser') && str_contains($h, 'id="sw-licences" hidden') && str_contains($h, '<summary class="btn-ghost">Add licence</summary>'), 'Software: default inventory links to computers and licence editor starts closed');
+words_check(str_contains($h, 'software.php?app=Example+Browser') && str_contains($h, 'id="sw-licences" hidden') && str_contains($h, '<summary class="btn-ghost">Add license</summary>'), 'Software: default inventory links to computers and license editor starts closed');
 $detail = $run('software.php', 'tech', ['inventory'=>$inventory, 'query'=>['app'=>'Example Browser','client'=>'10']]);
 words_check(str_contains($detail, 'EXAMPLE-A') && !str_contains($detail, 'EXAMPLE-B') && str_contains($detail, '120.1, 119.0'), 'Software: exact app drill-in shows versions and only selected client computers');
 words_check(str_contains($detail, '1 computer has this app.'), 'Software: duplicate app entries count one computer');
