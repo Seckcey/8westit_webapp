@@ -1,0 +1,14 @@
+/* Phones & tablets (mobile_devices.php and android_devices.php): the heading both views share, the
+   device list's filter, and the how-to behind one line. */
+/* The heading is the shared .page-head; the layout script may also mark it .page-head-set, whose rule is
+   more specific. These two were inline styles, so they are written to win as those did. */
+main .page-head.phones-head{flex-wrap:wrap}
+main .page-head.phones-head .seg{flex:none}
+.phones-filter{display:flex;flex-direction:column;gap:4px;max-width:390px;margin:12px 0 8px;font-weight:600;font-size:13.5px;color:var(--ink)}
+.phones-filter input{width:100%;font-weight:400}
+.phones-filter-status{margin:0 0 8px}
+.phones-filter-status:empty{display:none}
+.phones-howto>summary{cursor:pointer;min-height:36px}
+.phones-howto>summary h3{display:inline;margin:0}
+.phones-howto[open]>summary{margin-bottom:8px}
+@media(max-width:780px){.phones-howto>summary{min-height:44px}}
