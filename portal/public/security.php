@@ -331,17 +331,29 @@ layout_header('Computer security', $user, false);
     $incidentsKnown = $summary['incident_status']['state'] === 'complete';
     $inventoryState = 'Computer inventory report: ' . mp_security_gateway_component_label((string)$summary['endpoint_status']['state']);
     $filterUrl = static fn (string $value): string => 'security.php?' . http_build_query(['filter' => $value], '', '&', PHP_QUERY_RFC3986) . '#security-computers';
+    // A tile that opens a list shows that list's own count. The list is what the page holds, capped by the
+    // gateway at MP_SECURITY_GATEWAY_MAX_ENDPOINTS computers; the summary counts every computer, so past the
+    // cap the two differ. When the list is full the total reads "500+" and the other two say they count the
+    // listed computers. Only when the list could not be read do the summary's figures stand in, with no link.
+    $listed = is_array($endpoints);
+    $listTotal = $listed ? count(mp_security_gateway_filter_endpoints($endpoints, '', 'all')) : null;
+    $listCapped = $listed && count($endpoints) >= MP_SECURITY_GATEWAY_MAX_ENDPOINTS;
+    $tileCount = static fn (string $value, string $summaryKey): int => $listed
+        ? count(mp_security_gateway_filter_endpoints($endpoints, '', $value)) : (int)$summary[$summaryKey];
+    $tileTotal = $listed ? (int)$listTotal : (int)$summary['endpoint_count'];
+    $tileOf = $listCapped ? 'of the first ' . MP_SECURITY_GATEWAY_MAX_ENDPOINTS : 'of ' . $tileTotal;
+    $tileFrom = $listed ? '' : 'From the report summary; the list could not be read.';
 ?>
 <div class="mp-cards sec-tiles">
   <div class="mp-stat"><span class="mp-stat-label">Computers reported</span>
-    <?php if ($inventoryKnown): ?><span class="mp-stat-val"><?= (int)$summary['endpoint_count'] ?></span><span class="sec-tile-note">in the latest report from Bitdefender</span>
+    <?php if ($inventoryKnown): ?><span class="mp-stat-val"><?= $listCapped ? MP_SECURITY_GATEWAY_MAX_ENDPOINTS . '+' : $tileTotal ?></span><span class="sec-tile-note"><?= $listCapped ? 'the list below holds the first ' . MP_SECURITY_GATEWAY_MAX_ENDPOINTS : ($tileFrom !== '' ? e($tileFrom) : 'in the latest report from Bitdefender') ?></span>
     <?php else: ?><span class="mp-stat-val sec-na">Not available</span><span class="sec-tile-note"><?= e($inventoryState) ?></span><?php endif; ?></div>
   <div class="mp-stat"><span class="mp-stat-label">Security software current</span>
-    <?php if ($inventoryKnown): ?><span class="mp-stat-val"><a href="<?= e($filterUrl('current')) ?>"><?= (int)$summary['agent_current_count'] ?></a> <small>of <?= (int)$summary['endpoint_count'] ?></small></span>
-      <progress class="sec-meter" max="<?= max(1, (int)$summary['endpoint_count']) ?>" value="<?= (int)$summary['agent_current_count'] ?>" aria-hidden="true"></progress>
+    <?php if ($inventoryKnown): $currentCount = $tileCount('current', 'agent_current_count'); ?><span class="mp-stat-val"><?php if ($listed): ?><a href="<?= e($filterUrl('current')) ?>"><?= $currentCount ?></a><?php else: ?><?= $currentCount ?><?php endif; ?> <small><?= e($tileOf) ?></small></span>
+      <progress class="sec-meter" max="<?= max(1, $tileTotal) ?>" value="<?= min($currentCount, max(1, $tileTotal)) ?>" aria-hidden="true"></progress><?php if ($tileFrom !== ''): ?><span class="sec-tile-note"><?= e($tileFrom) ?></span><?php endif; ?>
     <?php else: ?><span class="mp-stat-val sec-na">Not available</span><span class="sec-tile-note"><?= e($inventoryState) ?></span><?php endif; ?></div>
   <div class="mp-stat"><span class="mp-stat-label">Need attention</span>
-    <?php if ($inventoryKnown): ?><span class="mp-stat-val"><a href="<?= e($filterUrl('attention')) ?>"><?= (int)$summary['attention_count'] ?></a></span><span class="sec-tile-note">Bitdefender asks for a review</span>
+    <?php if ($inventoryKnown): $attentionCount = $tileCount('attention', 'attention_count'); ?><span class="mp-stat-val"><?php if ($listed): ?><a href="<?= e($filterUrl('attention')) ?>"><?= $attentionCount ?></a><?php else: ?><?= $attentionCount ?><?php endif; ?><?php if ($listCapped): ?> <small><?= e($tileOf) ?></small><?php endif; ?></span><span class="sec-tile-note"><?= $tileFrom !== '' ? e($tileFrom) : 'Bitdefender asks for a review' ?></span>
     <?php else: ?><span class="mp-stat-val sec-na">Not available</span><span class="sec-tile-note"><?= e($inventoryState) ?></span><?php endif; ?></div>
   <div class="mp-stat"><span class="mp-stat-label">Active incidents</span>
     <?php if ($incidentsKnown): ?><span class="mp-stat-val"><?= (int)$summary['active_incident_count'] ?></span><span class="sec-tile-note">reported by Bitdefender</span>
