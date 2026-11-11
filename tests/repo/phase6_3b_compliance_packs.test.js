@@ -167,8 +167,8 @@ test('DEFECT 1 PIN is non-vacuous: reintroducing a second signal bag in the expo
   // injection does NOT trip the pin above, the pin is vacuous and would not have caught defect 1.
   const originalExport = fs.readFileSync(path.join(REPO_ROOT, 'portal/public/compliance_export.php'), 'utf8');
   const poisoned = originalExport.replace(
-    "$signals = compliance_gather_signals(db(), $clientId, $agents, $now - $days * 86400);",
-    "$signals = compliance_gather_signals(db(), $clientId, $agents, $now - $days * 86400);\n"
+    "$signals = compliance_gather_signals(db(), $clientId, $agents, $now - $days * 86400, tenant_require());",
+    "$signals = compliance_gather_signals(db(), $clientId, $agents, $now - $days * 86400, tenant_require());\n"
       + "$rogue = db()->prepare(\"SELECT agent_id FROM agent_metric_samples WHERE agent_id = 1\");"
   );
   assert.notStrictEqual(poisoned, originalExport, 'the injection must actually change the source');

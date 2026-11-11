@@ -213,7 +213,7 @@ test('a table that is cut off says it scrolls sideways', () => {
 test('the tables people act on from a phone are stacked', () => {
   const stacked = {
     'portal/public/clients.php': 1,
-    'portal/public/users.php': 1,
+    'portal/public/users.php': 2,   // the team, and the people removed from it
     'portal/public/tenants.php': 1,
     'portal/public/enroll-keys.php': 1,
     'portal/public/deploy.php': 1,

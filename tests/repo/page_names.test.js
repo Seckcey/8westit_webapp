@@ -134,3 +134,121 @@ test('Home\'s attention tile uses the words of the Needs attention headline', ()
   assert.match(home, /\$homeThings = max\(0, \(int\)\$home\['attention_count'\] - \$homeNetwork\);/);
   assert.doesNotMatch(home, /items need|item needs/);
 });
+
+// ── Three security decisions (Frankie, 2026-11-11) ──────────────────────────────────────────────
+test('Enrollment keys is for administrators only, and is offered to administrators only', () => {
+  const keys = read('portal/public/enroll-keys.php');
+  assert.ok(keys.includes('$user = require_admin();') && !/\$user = require_login\(\);/.test(keys));
+  assert.ok(keys.indexOf('$user = require_admin();') < keys.indexOf('csrf_check();'), 'refused before any POST is read');
+  const palette = read('portal/public/palette_data.php');
+  const adminOnly = palette.slice(palette.indexOf("if (($u['role'] ?? '') === 'admin') {"), palette.indexOf('$clients = [];'));
+  assert.ok(adminOnly.includes("'href' => 'enroll-keys.php'"), 'inside the administrators-only block');
+  assert.strictEqual(palette.split("'enroll-keys.php'").length - 1, 1);
+  assert.ok(!read('portal/lib/render.php').includes("'href' => 'enroll-keys.php'"), 'the rail has no link to it');
+});
+
+test('the audit pages read computer names for the viewer\'s workspace only', () => {
+  const lib = read('portal/lib/audit_trail.php');
+  assert.ok(lib.includes("$st = $pdo->prepare('SELECT id, hostname, display_name FROM agents WHERE tenant_id = ?');"));
+  assert.ok(lib.includes('$st->execute([$tenantId]);') && lib.includes('if ($tenantId <= 0) return [];'));
+  for (const page of ['portal/public/audit_trail.php', 'portal/public/audit_export.php']) {
+    const src = read(page);
+    assert.ok(src.includes('$agentsById = mp_audit_agent_labels(db(), tenant_require());'), page);
+    assert.doesNotMatch(src, /FROM\s+agents/i, `${page} has no read of its own on computers`);
+    // every read on the page carries the workspace
+    assert.ok(src.includes("'SELECT id, username FROM users WHERE tenant_id = ?', [tenant_require()]"));
+    assert.ok(src.includes("$where = 'created_at >= ? AND tenant_id = ?';") && src.includes('$bind  = [$fromUtc, tenant_require()];'));
+  }
+});
+
+test('a removed teammate is kept, switched off and stamped, and sign-in refuses them before anything else', () => {
+  const team = read('portal/public/users.php');
+  const del = team.slice(team.indexOf("} elseif ($action === 'delete') {"), team.indexOf("} elseif ($action === 'restore') {"));
+  assert.ok(del.includes("mp_user_remove(db(), tenant_require(), $id, gmdate('Y-m-d H:i:s'));"));
+  // Never erase: neither the page nor its helpers contain a statement that deletes a person.
+  assert.doesNotMatch(team, /DELETE\s+FROM\s+users/i);
+  assert.doesNotMatch(read('portal/lib/user_accounts.php'), /DELETE\s+FROM\s+users/i);
+  // Delete goes ahead only when the column is known to be there, and reports only a row that changed.
+  assert.ok(del.indexOf("elseif ($removal !== 'yes') {") > 0 && del.indexOf("elseif ($removal !== 'yes') {") < del.indexOf('mp_user_remove('));
+  assert.ok(del.indexOf("if ($removed['changed']) {") < del.indexOf("audit((int)$user['id'], null, 'user_delete'"), 'logged only when somebody was removed');
+  assert.ok(del.includes("'Nobody was removed: that person is not on this team, or was removed already.'"));
+  for (const action of ['toggle', 'reset', 'set_email']) {
+    const block = team.slice(team.indexOf(`} elseif ($action === '${action}') {`));
+    assert.ok(block.slice(0, block.indexOf('} elseif ($action ===', 10)).includes('elseif ($refuseRemoved($id)) {'), `${action} does not touch a removed person`);
+  }
+  const accounts = read('portal/lib/user_accounts.php');
+  assert.ok(accounts.includes("'UPDATE users SET is_active = 0, removed_at = ? WHERE id = ? AND tenant_id = ? AND removed_at IS NULL'"));
+  // put back = the stamp is cleared and nothing else: nobody is enabled by being put back
+  assert.ok(accounts.includes("'UPDATE users SET removed_at = NULL WHERE id = ? AND tenant_id = ? AND removed_at IS NOT NULL'"));
+  assert.doesNotMatch(accounts, /SET is_active = 1/);
+  // fail closed: a check that could not be made is "unknown", and only a missing column is "no"
+  assert.ok(accounts.includes("return mp_user_column_missing($e) ? 'no' : 'unknown';"));
+  const state = accounts.slice(accounts.indexOf('function mp_user_removal_state('), accounts.indexOf('function mp_user_remove('));
+  assert.ok(state.includes("return 'unknown';") && state.includes("if (!is_array($row)) return 'absent';") && state.includes("return empty($row['removed_at']) ? 'present' : 'removed';"));
+  assert.ok(team.includes("if ($state === 'present') return false;"), 'only a person known to be on the team may be changed');
+  assert.ok(team.includes("$state = $removal === 'yes' ? mp_user_removal_state(db(), tenant_require(), $id) : 'unknown';"));
+  // the session lookup finds active rows only, which is what ends a removed person's open sessions
+  assert.ok(read('portal/lib/tenancy.php').includes("'user_id'           => 'SELECT * FROM users WHERE id = ? AND is_active = 1',"));
+  // Sign-in (Frankie allowed this change to the pinned file, 2026-11-11): a removed row is refused the
+  // moment it is found, before any write; it is never claimed; a collision is a refusal.
+  const auth = read('portal/lib/auth.php');
+  const attempt = auth.slice(auth.indexOf('function suite_sso_attempt(): bool'), auth.indexOf('function logout(): void'));
+  const bySubject = attempt.indexOf("if ($user !== null && !empty($user['removed_at'])) {");
+  const byAddress = attempt.indexOf("if ($byEmail !== null && !empty($byEmail['removed_at'])) {");
+  const bind = attempt.indexOf("'UPDATE users SET suite_subject = ? WHERE id = ? AND tenant_id = ?'");
+  const sync = attempt.indexOf("'UPDATE users SET email = ? WHERE id = ? AND tenant_id = ?'");
+  const create = attempt.indexOf('INSERT INTO users (tenant_id, username, password_hash');
+  assert.ok(bySubject > attempt.indexOf("tenant_resolve_by('suite_subject', $subject)") && bySubject < bind && bySubject < sync && bySubject < create,
+    'found by identity: refused before anything is written');
+  assert.ok(byAddress > 0 && byAddress < bind, 'found by address: refused before an identity could be tied to the row');
+  // by username: a removed row with no address of its own is that person (refused); with an address it is no candidate
+  const byName = attempt.slice(attempt.indexOf("if ($byLocal !== null && !empty($byLocal['removed_at'])) {"), attempt.indexOf('$user = suite_sso_pick_user($byEmail, $byLocal);'));
+  assert.ok(byName.includes("if ($byEmail === null && trim((string)($byLocal['email'] ?? '')) === '') {") && byName.includes("return suite_sso_refuse('user_removed', $subject);")
+    && byName.trimEnd().endsWith("$byLocal = null;\n        }"));
+  assert.strictEqual(attempt.split("return suite_sso_refuse('user_removed', $subject);").length - 1, 3);
+  // a claim is written together with the address, inside the same try: a refusal leaves the row as it was
+  const firstWrite = Math.min(bind, sync, attempt.indexOf("'UPDATE users SET suite_subject = ?, email = ? WHERE id = ? AND tenant_id = ?'"));
+  assert.ok(attempt.indexOf('$claimed = $user !== null;') > 0 && attempt.indexOf('$claimed = $user !== null;') < firstWrite, 'nothing is written where the claim is decided');
+  assert.ok(attempt.lastIndexOf('try {', firstWrite) > attempt.indexOf('$claimed = $user !== null;'), 'every one of those writes is inside the try');
+  assert.ok(attempt.includes("if (!empty($claimed) && $syncEmail) {"));
+  // the two writes that can meet somebody else's address refuse instead of raising
+  for (const write of [sync, create]) {
+    const after = attempt.slice(write, write + 700);
+    assert.ok(after.includes('} catch (PDOException $collision) {') && after.includes("if ((string)$collision->getCode() !== '23000') throw $collision;")
+      && after.includes("return suite_sso_refuse('account_conflict', $subject);"));
+  }
+  // no statement names the new column, so sign-in runs the same before the migration is applied
+  assert.doesNotMatch(attempt, /(WHERE|AND|SET)[^'\n]*removed_at/);
+  assert.ok(attempt.indexOf("if (!(int)$user['is_active']) return suite_sso_refuse('user_inactive', $subject);") > create, 'the disabled check is where it was');
+  // the pin on the sign-in file moved with this change, in the same commit
+  const pin = read('portal/tests/suite_auth_policy_test.php');
+  const canonical = Buffer.from(auth.replace(/\r\n/g, '\n'), 'utf8');
+  assert.ok(pin.includes(`[__DIR__ . '/../lib/auth.php', ${canonical.length},`), 'the pinned size is this file\'s');
+  assert.ok(pin.includes(require('node:crypto').createHash('sha256').update(canonical).digest('hex')), 'the pinned hash is this file\'s');
+  // the migration is one additive column, valid on MySQL 8.0
+  const migration = read('portal/db/migrations/2026-11-11_users_removed_at.sql');
+  assert.ok(migration.includes('ALTER TABLE users ADD COLUMN removed_at DATETIME NULL DEFAULT NULL;'));
+  assert.doesNotMatch(migration.replace(/\/\*[\s\S]*?\*\//g, ''), /IF NOT EXISTS|DROP |DELETE |UPDATE /i);
+});
+
+test('setup links are an administrator\'s to list, reopen and switch on or off, decided on the server', () => {
+  const page = read('portal/public/deploy.php');
+  // reopening by number: refused for a technician before the link is looked up, except the one they just made here
+  assert.ok(page.includes('if (!$canAddClient && $newKeyId > 0 && $newKeyId !== $ownLinkId) {'));
+  assert.ok(page.indexOf('if (!$canAddClient && $newKeyId > 0 && $newKeyId !== $ownLinkId) {') < page.indexOf('mp_computer_setup_find(db()'));
+  assert.ok(page.includes('const MP_SETUP_OWN_LINK_SECS = 14400;'));
+  assert.ok(page.includes("&& (int)($ownLink['uid'] ?? 0) === (int)($user['id'] ?? 0)") && page.includes("&& (int)($ownLink['tenant'] ?? 0) === tenant_require()"));
+  assert.ok(page.includes("$_SESSION['mp_deploy_own'] = ['id' => $newId, 'at' => time(), 'uid' => (int)$user['id'], 'tenant' => tenant_require()];"));
+  // on/off: refused for a technician before either direction is tried
+  assert.ok(page.indexOf("} elseif ($action === 'toggle' && !$canAddClient) {") > 0);
+  assert.ok(page.indexOf("} elseif ($action === 'toggle' && !$canAddClient) {") < page.indexOf('mp_enrollment_key_activate_atomic(db()'));
+  assert.ok(page.indexOf("} elseif ($action === 'toggle' && !$canAddClient) {") < page.indexOf('SET k.is_active = 0'));
+  // the list: not read, and not drawn, for a technician
+  assert.match(page, /\$keys = \[\];\r?\nif \(\$canAddClient\) \$keys = tenant_query\(db\(\), 'SELECT k\.id, k\.client_id/);
+  const list = page.indexOf('<details class="card setup-existing"');
+  assert.ok(page.lastIndexOf('<?php if ($canAddClient):', list) > page.lastIndexOf('<?php endif; ?>', list), 'the list sits inside the administrators-only block');
+  // making a link is unchanged: a technician can still add a computer
+  assert.ok(page.includes("if ($action === 'create') {") && !/\$action === 'create' && \$canAddClient/.test(page));
+  // Home does not offer a technician a link that would be refused
+  assert.ok(read('portal/public/index.php').includes("if (!$canAddClient && $setup !== null) $setup['href'] = 'deploy.php?client_id=' . (int)$setup['id'];"));
+});

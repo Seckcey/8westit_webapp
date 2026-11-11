@@ -3,7 +3,10 @@ declare(strict_types=1);
 require_once __DIR__ . '/../lib/render.php';
 require_once __DIR__ . '/../lib/tenancy.php';   // Phase 7 / T-1: the scoping seam
 enforce_https();
-$user = require_login();
+// Administrators only (Frankie, 2026-11-11): this page shows and makes the keys that decide which
+// client an enrolling computer belongs to. A technician gets the same refusal every other
+// administrator-only page gives, and is shown no link to it (palette_data.php).
+$user = require_admin();
 
 // PRG: read + clear the typed flash from the last POST. ['ok'|'err', msg] or null.
 $flash = $_SESSION['mp_flash'] ?? null; unset($_SESSION['mp_flash']);

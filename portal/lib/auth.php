@@ -881,6 +881,12 @@ function suite_sso_attempt(): bool
         // mis-issued token from operating another tenant's account.
         return suite_sso_refuse('tenant_mismatch', $subject);
     }
+    // A person an administrator removed stays removed, in every workspace (Frankie, 2026-11-11).
+    // Their row is kept for exactly this: found by their own 8 West ID identity, they are refused
+    // here, before an address is synced, a role is applied or anything else is written.
+    if ($user !== null && !empty($user['removed_at'])) {
+        return suite_sso_refuse('user_removed', $subject);
+    }
 
     if (!$user) {
         // One-time claim for accounts that predate suite entry: the existing
@@ -908,6 +914,24 @@ function suite_sso_attempt(): bool
         $stmt->execute([mb_substr($local, 0, 64), $tenantId]);
         $byLocal = $stmt->fetch() ?: null;
 
+        // A removed person's row is never claimed. Matched by its address, the sign-in is refused
+        // and the row keeps the identity it had: binding this subject to it would hand the row to
+        // whoever holds that address now.
+        if ($byEmail !== null && !empty($byEmail['removed_at'])) {
+            return suite_sso_refuse('user_removed', $subject);
+        }
+        if ($byLocal !== null && !empty($byLocal['removed_at'])) {
+            // Matched only by a username. A removed row with no address of its own is known by
+            // nothing but that username, so with no address match either this is taken to be the
+            // removed person and refused: otherwise they would be made a fresh account under the
+            // next free name. A removed row that has an address belongs to that address, and is
+            // simply not a candidate here.
+            if ($byEmail === null && trim((string)($byLocal['email'] ?? '')) === '') {
+                return suite_sso_refuse('user_removed', $subject);
+            }
+            $byLocal = null;
+        }
+
         $user = suite_sso_pick_user($byEmail, $byLocal);
 
         // Ambiguity worth a log line: email and local-part matched DIFFERENT
@@ -921,19 +945,34 @@ function suite_sso_attempt(): bool
                 . ' localpart_row=' . (int)$byLocal['id'] . ' claimed=email_row');
         }
 
-        if ($user) {
-            tenant_query(db(), 'UPDATE users SET suite_subject = ? WHERE id = ? AND tenant_id = ?',
-                [$subject, (int)$user['id'], $tenantId], $tenantId);
-        }
+        // The claim is written below, together with the address, so that a refusal there leaves
+        // this row exactly as it was.
+        $claimed = $user !== null;
     }
 
     if ($user) {
         // Existing account: keep the address in step with 8 West ID, the
         // master user list. Matching happens on the subject, so a changed
         // email updates this record rather than minting a second account.
-        if ($email !== '' && mb_strtolower((string)($user['email'] ?? '')) !== $email) {
-            tenant_query(db(), 'UPDATE users SET email = ? WHERE id = ? AND tenant_id = ?',
-                [$email, (int)$user['id'], $tenantId], $tenantId);
+        $syncEmail = $email !== '' && mb_strtolower((string)($user['email'] ?? '')) !== $email;
+        // The new address may already belong to another account, in any workspace, a removed one
+        // included. That is a refusal, never a database error on the person's screen. A row that is
+        // being claimed gets its identity and its address in ONE statement: if the address is
+        // refused, the identity is not tied to the row either, and its real owner can still claim it.
+        try {
+            if (!empty($claimed) && $syncEmail) {
+                tenant_query(db(), 'UPDATE users SET suite_subject = ?, email = ? WHERE id = ? AND tenant_id = ?',
+                    [$subject, $email, (int)$user['id'], $tenantId], $tenantId);
+            } elseif (!empty($claimed)) {
+                tenant_query(db(), 'UPDATE users SET suite_subject = ? WHERE id = ? AND tenant_id = ?',
+                    [$subject, (int)$user['id'], $tenantId], $tenantId);
+            } elseif ($syncEmail) {
+                tenant_query(db(), 'UPDATE users SET email = ? WHERE id = ? AND tenant_id = ?',
+                    [$email, (int)$user['id'], $tenantId], $tenantId);
+            }
+        } catch (PDOException $collision) {
+            if ((string)$collision->getCode() !== '23000') throw $collision;
+            return suite_sso_refuse('account_conflict', $subject);
         }
     } else {
         // Auto-provision from the master user list at id.8westit.com. The row
@@ -965,10 +1004,18 @@ function suite_sso_attempt(): bool
         // sign-in to backfill. If the address changed in between, an
         // email-only match would miss and mint a second account: the exact
         // split this change exists to prevent.
-        tenant_query(db(),
-            'INSERT INTO users (tenant_id, username, password_hash, full_name, role, email, suite_subject) VALUES (?, ?, ?, ?, ?, ?, ?)',
-            [$tenantId, $candidate, password_hash(bin2hex(random_bytes(16)), PASSWORD_DEFAULT), $name, $role, $email, $subject],
-            $tenantId);
+        // The address is unique across every workspace. If an account already holds it (a removed
+        // person's kept row, or anyone's in another workspace), no account is made and the sign-in
+        // is refused, instead of the database's error reaching the person.
+        try {
+            tenant_query(db(),
+                'INSERT INTO users (tenant_id, username, password_hash, full_name, role, email, suite_subject) VALUES (?, ?, ?, ?, ?, ?, ?)',
+                [$tenantId, $candidate, password_hash(bin2hex(random_bytes(16)), PASSWORD_DEFAULT), $name, $role, $email, $subject],
+                $tenantId);
+        } catch (PDOException $collision) {
+            if ((string)$collision->getCode() !== '23000') throw $collision;
+            return suite_sso_refuse('account_conflict', $subject);
+        }
         $user = [
             'id' => (int)db()->lastInsertId(),
             'is_active' => 1,
