@@ -63,15 +63,11 @@ unset($_SESSION['mp_deploy_newkey']);
 // Setup links are administrators' to list, reopen and switch on or off (Frankie, 2026-11-11: "only
 // admin"). A technician may still make a link to add a computer and use it on the screen where it was
 // made. That screen reloads itself (Refresh status, the system switch), so this session remembers the
-// one link this technician last made, for MP_SETUP_OWN_LINK_SECS, and only that link opens for them.
+// one link this technician last made, for MP_COMPUTER_SETUP_OWN_LINK_SECS (four hours: as long as a
+// downloaded installer stays valid), and only that link opens for them. The rule is the one function
+// setup_status.php also uses, so the two can never disagree about whose link it is.
 // Every other link, by any address, is refused here on the server, before anything about it is read.
-const MP_SETUP_OWN_LINK_SECS = 14400;   // four hours: as long as a downloaded installer stays valid
-$ownLink = $_SESSION['mp_deploy_own'] ?? null;
-$ownLinkId = is_array($ownLink)
-    && (int)($ownLink['uid'] ?? 0) === (int)($user['id'] ?? 0)
-    && (int)($ownLink['tenant'] ?? 0) === tenant_require()
-    && is_int($ownLink['at'] ?? null) && $ownLink['at'] <= time() && time() - $ownLink['at'] <= MP_SETUP_OWN_LINK_SECS
-    ? (int)($ownLink['id'] ?? 0) : 0;
+$ownLinkId = mp_computer_setup_own_link($_SESSION['mp_deploy_own'] ?? null, (int)($user['id'] ?? 0), tenant_require(), time());
 $reopenRefused = false;
 if (!$canAddClient && $newKeyId > 0 && $newKeyId !== $ownLinkId) {
     $reopenRefused = true;
@@ -266,9 +262,10 @@ $agoWords = static function (?string $utc): string {
 };
 $portalHost = (string)(parse_url($baseUrl, PHP_URL_HOST) ?: 'this Milepost address');
 // Step 3 shows a setup link, so it is served as a sensitive page: no script on it may connect anywhere.
-// While it is waiting for its first computer, and only then, it opts in to connections to this same
-// origin (the last argument), which is what the status check needs. Never to any other origin.
-layout_header('Add a computer', $user, true, $newReady, '', $statusChecking);
+// While it is waiting for its first computer, and only then, it names the one file the status check
+// asks (the last argument), and the page may connect to that file alone: not to the rest of this
+// origin, and never to any other.
+layout_header('Add a computer', $user, true, $newReady, '', $statusChecking ? 'setup_status.php' : false);
 ?>
 <link rel="stylesheet" href="assets/css/setup.css?v=<?= e(MP_ASSET_VER) ?>">
 <div class="setup-page">

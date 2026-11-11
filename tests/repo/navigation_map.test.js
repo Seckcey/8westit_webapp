@@ -215,7 +215,7 @@ test('search is visible in the top bar and opens the palette', () => {
   const bar = RENDER.slice(RENDER.indexOf('<div class="workspace-bar">'), RENDER.indexOf('<main class="container"'));
   assert.match(bar, /<button type="button" class="mp-search" data-mp-palette-open aria-haspopup="dialog" aria-keyshortcuts="Control\+K Meta\+K">/);
   assert.match(bar, /<span class="mp-search-text">Find a computer, person or client<\/span><kbd data-mp-palette-key>Ctrl K<\/kbd>/);
-  assert.match(bar, /if \(\$u && \(!\$sensitiveResponse \|\| \$allowSensitiveLocalPolling\)\): \?>\s*<button type="button" class="mp-search"/,
+  assert.match(bar, /if \(\$u && \(!\$sensitiveResponse \|\| \$allowSensitiveLocalPolling === true\)\): \?>\s*<button type="button" class="mp-search"/,
     'search is offered to a signed-in person, and never on a response whose policy forbids every connection');
   assert.ok(bar.indexOf('class="mp-search"') < bar.indexOf('workspace-actions'), 'search comes first in the top bar');
   assert.match(bar, /<a class="btn-ghost workspace-add" href="deploy\.php">/, 'Add computer is a secondary button in the shell');

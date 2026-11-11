@@ -341,8 +341,12 @@ test('setup links are an administrator\'s to list, reopen and switch on or off, 
   // reopening by number: refused for a technician before the link is looked up, except the one they just made here
   assert.ok(page.includes('if (!$canAddClient && $newKeyId > 0 && $newKeyId !== $ownLinkId) {'));
   assert.ok(page.indexOf('if (!$canAddClient && $newKeyId > 0 && $newKeyId !== $ownLinkId) {') < page.indexOf('mp_computer_setup_find(db()'));
-  assert.ok(page.includes('const MP_SETUP_OWN_LINK_SECS = 14400;'));
-  assert.ok(page.includes("&& (int)($ownLink['uid'] ?? 0) === (int)($user['id'] ?? 0)") && page.includes("&& (int)($ownLink['tenant'] ?? 0) === tenant_require()"));
+  // whose link it is: the one shared rule (same person, same workspace, four hours), not a copy of it
+  assert.ok(page.includes("$ownLinkId = mp_computer_setup_own_link($_SESSION['mp_deploy_own'] ?? null, (int)($user['id'] ?? 0), tenant_require(), time());"));
+  assert.ok(page.indexOf('$ownLinkId = mp_computer_setup_own_link(') < page.indexOf('if (!$canAddClient && $newKeyId > 0 && $newKeyId !== $ownLinkId) {'));
+  const shared = read('portal/lib/computer_setup.php');
+  assert.ok(shared.includes('const MP_COMPUTER_SETUP_OWN_LINK_SECS = 14400;'));
+  assert.ok(shared.includes("&& (int)($note['uid'] ?? 0) === $userId") && shared.includes("&& (int)($note['tenant'] ?? 0) === $tenantId"));
   assert.ok(page.includes("$_SESSION['mp_deploy_own'] = ['id' => $newId, 'at' => time(), 'uid' => (int)$user['id'], 'tenant' => tenant_require()];"));
   // on/off: refused for a technician before either direction is tried
   assert.ok(page.indexOf("} elseif ($action === 'toggle' && !$canAddClient) {") > 0);

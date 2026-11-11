@@ -2,7 +2,7 @@
 import './customer_onboarding_browser_test.mjs';
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
-import {mkdtemp,mkdir,copyFile,cp,writeFile,rm,realpath} from 'node:fs/promises';
+import {mkdtemp,mkdir,copyFile,cp,readFile,writeFile,rm,realpath} from 'node:fs/promises';
 import {createRequire} from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
@@ -67,7 +67,14 @@ function tenant_prepare(PDO $p,string $sql,?int $tid=null):PDOStatement{return $
 function tenant_query(PDO $p,string $sql,array $args=[]):PDOStatement{$q=tenant_prepare($p,$sql);$q->execute($args);return $q;}
 function mp_active_tenant_write(PDO $p,int $tid,callable $f){$own=!$p->inTransaction();if($own)$p->beginTransaction();try{$result=$f($p);if($own)$p->commit();return $result;}catch(Throwable $e){if($own)$p->rollBack();throw $e;}}
 function mp_audit_write(PDO $p,?int $tid,?int $uid,?int $aid,string $action,string $detail='',?string $ip=null,bool $required=false):void{$p->prepare('INSERT INTO audit_log (tenant_id,agent_id,action,detail,created_at) VALUES (?,?,?,?,UTC_TIMESTAMP())')->execute([$tid,$aid,$action,$detail]);}
-function layout_header($title,$user=null,...$rest):void{echo '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>'.e($title).'</title><link rel="stylesheet" href="assets/w365/w365.css"><link rel="stylesheet" href="assets/css/app.css"><link rel="stylesheet" href="assets/css/experience.css"></head><body style="display:block"><main class="container" style="width:100%;max-width:1200px;margin:auto;padding:24px">';}
+function layout_header($title,$user=null,...$rest):void{
+  // A secret-bearing page (the second of these) gets the policy the real shell sends, so the browser
+  // enforces what the page may connect to. The one address step 3 names comes from the real function
+  // (lib/poll_source.php is cut from the real lib/render.php below); this fixture is served from 127.0.0.1:18984.
+  if(($rest[1]??false)===true){require_once __DIR__.'/poll_source.php';
+    $own=is_string($rest[3]??false)?mp_sensitive_poll_source($rest[3],'http://127.0.0.1:18984',(string)($_SERVER['HTTP_HOST']??''),false):'';
+    header("Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src ".($own!==''?$own:((($rest[3]??false)===true)?"'self'":"'none'"))."; frame-ancestors 'none'; base-uri 'self'; form-action 'self'");}
+  echo '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>'.e($title).'</title><link rel="stylesheet" href="assets/w365/w365.css"><link rel="stylesheet" href="assets/css/app.css"><link rel="stylesheet" href="assets/css/experience.css"></head><body style="display:block"><main class="container" style="width:100%;max-width:1200px;margin:auto;padding:24px">';}
 function layout_footer():void{echo '</main></body></html>';}
 function ai_assistant_approval_state():array{return ['state'=>'stale','source'=>'approval_history'];}
 `;
@@ -81,10 +88,16 @@ try {
   // Step 3 of Add a computer draws its "It didn't show up?" help from this view.
   await mkdir(path.join(root,'resources','views'),{recursive:true});
   await copyFile(path.join(portal,'resources','views','setup_not_showing.php'),path.join(root,'resources','views','setup_not_showing.php'));
-  // Test-only: a computer arrives through setup link 102 (to=1), or has not arrived yet (to=0). Made-up names.
+  // The real rule for the one address a secret-bearing page may ask, cut out of the real shell.
+  const realShell=(await readFile(path.join(portal,'lib','render.php'),'utf8')).replace(/\r\n/g,'\n');
+  const pollRule=realShell.slice(realShell.indexOf('/** The read-only status addresses'),realShell.indexOf('function layout_header('));
+  assert.ok(pollRule.includes('const MP_SENSITIVE_POLL_ENDPOINTS') && pollRule.includes('function mp_sensitive_poll_source('),'the rule was found in the real shell');
+  await writeFile(path.join(root,'lib','poll_source.php'),'<?php\n'+pollRule);
+  // Test-only: a computer arrives through setup link 102 (to=1), has enrolled but not checked in (to=2),
+  // or has not arrived yet (to=0). Made-up names.
   await writeFile(path.join(root,'public','__arrive.php'),`<?php require __DIR__.'/../lib/fixture.php'; require __DIR__.'/../lib/enrollment_evidence.php';
 db()->exec("DELETE FROM audit_log WHERE agent_id=2"); db()->exec("DELETE FROM agents WHERE id=2");
-if(($_GET['to']??'')==='1'){db()->exec("INSERT INTO agents VALUES (2,1,10,NULL,NULL,'ANNEX-PC','Annex PC','Windows 11','1.24.0','Annex',UTC_TIMESTAMP(),60,0,NULL)");
+if(in_array($_GET['to']??'',['1','2'],true)){db()->exec("INSERT INTO agents VALUES (2,1,10,NULL,NULL,'ANNEX-PC','Annex PC','Windows 11','1.24.0','Annex',".($_GET['to']==='1'?'UTC_TIMESTAMP()':'NULL').",60,0,NULL)");
 db()->prepare("INSERT INTO audit_log (tenant_id,agent_id,action,detail,created_at) VALUES (1,2,'enrollment_receipt',?,datetime(UTC_TIMESTAMP(),'-5 minutes'))")->execute([mp_enrollment_receipt_detail(102,10)]);}
 echo 'ok';`);
   server=spawn(process.env.MP_PHP_BINARY||'php',['-S','127.0.0.1:18984','-t',path.join(root,'public')],{stdio:['ignore','ignore','pipe']});
@@ -172,11 +185,21 @@ echo 'ok';`);
     // Step 3 keeps checking without reloading the page. Link 102 has no computer yet. The person opens
     // both disclosures and the "Another computer" tab, then asks Milepost to keep checking: nothing they
     // opened closes, the tab stays, focus stays on the button, and the page is the same page throughout.
-    assert.equal(await page.evaluate(u=>fetch(u).then(r=>r.text()),base+'/__arrive.php?to=0'),'ok');
+    assert.equal(await (await page.request.get(base+'/__arrive.php?to=0')).text(),'ok');
     const asked=[]; const onRequest=r=>{if(r.url().includes('setup_status.php'))asked.push(r.url());}; page.on('request',onRequest);
-    await page.goto(base+'/deploy.php?resume=102');
+    const waitingPage=await page.goto(base+'/deploy.php?resume=102');
     await page.evaluate(()=>{window.__samePage=true;});
     const toggle=page.locator('[data-setup-check-toggle]'), line=page.locator('[data-setup-check-line]');
+    // While it waits, step 3 may connect to its one status file and to nothing else, not even on this
+    // same address. The browser is what enforces that, so the browser is asked.
+    const policy=waitingPage.headers()['content-security-policy']||'';
+    assert.match(policy,/; connect-src http:\/\/127\.0\.0\.1:18984\/setup_status\.php; /,'the policy names the one file');
+    assert.doesNotMatch(policy,/connect-src[^;]*('self'|\*|'none')/);
+    const reach=u=>page.evaluate(u=>fetch(u,{cache:'no-store'}).then(r=>'answered '+r.status,()=>'blocked'),u);
+    assert.equal(await reach('setup_status.php?link=102'),'answered 200','the status file answers');
+    for(const elsewhere of ['deploy.php','__arrive.php?to=0','customer_monitoring.php?id=10','setup_status.php/x','setup_status.phpx','assets/js/setup.js','https://example.invalid/setup_status.php'])
+      assert.equal(await reach(elsewhere),'blocked',elsewhere+' is not the status file');
+    asked.length=0;
     const undisturbed=()=>page.evaluate(()=>({same:window.__samePage===true,
       help:document.querySelector('details.setup-not-showing').open,
       technical:document.querySelector('details.setup-details:not(.setup-not-showing)').open,
@@ -207,7 +230,7 @@ echo 'ok';`);
     const afterStop=asked.length; await page.waitForTimeout(600);
     assert.equal(asked.length,afterStop,'stopped means stopped');
     // The computer arrives. The next look shows it, on the same page.
-    assert.equal(await page.evaluate(u=>fetch(u).then(r=>r.text()),base+'/__arrive.php?to=1'),'ok');
+    assert.equal(await (await page.request.get(base+'/__arrive.php?to=1')).text(),'ok');
     answered=page.waitForResponse(r=>r.url().includes('setup_status.php'));
     await toggle.click();
     answer=await answered;
@@ -227,8 +250,30 @@ echo 'ok';`);
     assert.equal(await page.evaluate(()=>window.__samePage===true),false,'Show the computer loads the list');
     await page.getByRole('link',{name:'Annex PC',exact:true}).waitFor({state:'visible',timeout:5000});
     assert.equal(await page.locator('[data-setup-check-toggle]').count(),0);
+    // Once a computer has checked in there is nothing to wait for, and the page may connect nowhere.
+    const arrivedPage=await page.goto(base+'/deploy.php?resume=102');
+    assert.match(arrivedPage.headers()['content-security-policy']||'',/; connect-src 'none'; /);
+    assert.equal(await page.evaluate(()=>fetch('setup_status.php?link=102').then(()=>'answered',()=>'blocked')),'blocked');
+
+    // A computer that has enrolled through the link but not checked in is listed while the page waits.
+    // The person's focus is on its name when it checks in. The list gives way to the news, and focus
+    // goes to the one button instead of being dropped to the top of the page.
+    assert.equal(await (await page.request.get(base+'/__arrive.php?to=2')).text(),'ok');
+    await page.goto(base+'/deploy.php?resume=102');
+    await page.evaluate(()=>{window.__samePage=true;});
+    const listed=page.locator('ul.setup-computers[data-setup-before-arrival] a.setup-computer-name');
+    assert.equal(await listed.count(),1,'enrolled but not checked in: listed while the page waits');
+    await page.locator('[data-setup-check-toggle]').click();
+    assert.equal(await page.locator('[data-setup-check-line]').textContent(),'Checking every 10 seconds, for up to 5 minutes.');
+    await listed.focus();
+    assert.equal(await page.evaluate(()=>document.activeElement.className),'setup-computer-name');
+    assert.equal(await (await page.request.get(base+'/__arrive.php?to=1')).text(),'ok');
+    await page.locator('[data-setup-arrived]').waitFor({state:'visible',timeout:20000});   // the next look, ten seconds on
+    assert.equal(await page.locator('ul.setup-computers').isVisible(),false,'the list of waiting computers gives way');
+    assert.deepEqual(await page.evaluate(()=>({same:window.__samePage===true,onButton:document.activeElement.hasAttribute('data-setup-check-toggle'),words:document.activeElement.textContent})),
+      {same:true,onButton:true,words:'Show the computer'},'focus that was inside what went away is on the button, and the page did not reload');
     page.off('request',onRequest);
-    assert.equal(await page.evaluate(u=>fetch(u).then(r=>r.text()),base+'/__arrive.php?to=0'),'ok');
+    assert.equal(await (await page.request.get(base+'/__arrive.php?to=0')).text(),'ok');
     assert.equal((await page.goto(base+'/customer_monitoring.php?id=20')).status(),404);
     assert.equal((await page.goto(base+'/customer_monitoring.php?id=10&role=tech')).status(),403);
     await context.close();

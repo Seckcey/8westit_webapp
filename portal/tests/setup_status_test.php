@@ -277,13 +277,49 @@ status_check('a link still waiting: the page carries the status address (a row n
     && str_contains($waitingPage, 'assets/js/setup_status.js'));
 status_check('a link that has checked in: no checking is offered, and the script is not loaded',
     !str_contains($deployPage, 'data-setup-check-toggle') && !str_contains($deployPage, 'setup_status.js') && str_contains($deployPage, 'Checked when this page opened.'));
-// Step 3 shows a setup link, so no script on it may connect anywhere, except to this same origin while it waits.
+// Step 3 shows a setup link, so no script on it may connect anywhere, except to its one status file while it waits.
 $shell = static function (string $page): ?array { return preg_match('/<!--shell (.*?)-->/', $page, $m) ? json_decode($m[1], true) : null; };
-status_check('step 3 while waiting: a sensitive page that may connect to this same origin, and to no other', $shell($waitingPage) === [true, true, '', true]);
+status_check('step 3 while waiting: a sensitive page that names the one file it may ask, and nothing wider', $shell($waitingPage) === [true, true, '', 'setup_status.php']);
 status_check('step 3 once a computer has checked in: a sensitive page that may connect nowhere', $shell($deployPage) === [true, true, '', false]);
 status_check('steps 1 and 2 ask for nothing extra', $shell($run('deploy.php', $admin)['body']) === [true, false, '', false]
     && $shell($run('deploy.php', $admin, ['client_id' => '70'])['body']) === [true, false, '', false]);
 status_check('a technician refused a link gets step 1, with nothing extra', $shell($run('deploy.php', $tech, ['resume' => '301'])['body']) === [true, false, '', false]);
+
+// What the shell turns that file name into: one address on this portal's own origin, taken from
+// configuration and never from the request. The real function, cut out of the real lib/render.php.
+$shellSource = str_replace("\r\n", "\n", (string)file_get_contents(dirname(__DIR__) . '/lib/render.php'));
+$ruleStart = strpos($shellSource, '/** The read-only status addresses');
+$ruleEnd = strpos($shellSource, 'function layout_header(');
+status_check('the rule is where the shell is', $ruleStart !== false && $ruleEnd !== false && $ruleStart < $ruleEnd);
+eval(substr($shellSource, (int)$ruleStart, (int)$ruleEnd - (int)$ruleStart));
+$src = static fn(string $file, string $base, string $host, bool $https = true): string => mp_sensitive_poll_source($file, $base, $host, $https);
+status_check('the one address: this origin and that file', $src('setup_status.php', 'https://support.8westit.com', 'support.8westit.com') === 'https://support.8westit.com/setup_status.php');
+status_check('a trailing slash, capitals and the default port change nothing',
+    $src('setup_status.php', 'https://Support.8WestIT.com/', 'SUPPORT.8westit.com:443') === 'https://support.8westit.com/setup_status.php'
+    && $src('setup_status.php', 'https://support.8westit.com:443', 'support.8westit.com') === 'https://support.8westit.com/setup_status.php');
+status_check('a port and a folder are kept', $src('setup_status.php', 'https://portal.example.test:8443/milepost', 'portal.example.test:8443') === 'https://portal.example.test:8443/milepost/setup_status.php');
+status_check('plain http names itself only when the request is plain http', $src('setup_status.php', 'http://127.0.0.1:18984', '127.0.0.1:18984', false) === 'http://127.0.0.1:18984/setup_status.php'
+    && $src('setup_status.php', 'http://127.0.0.1:18984', '127.0.0.1:18984', true) === '' && $src('setup_status.php', 'https://support.8westit.com', 'support.8westit.com', false) === '');
+foreach (['other.example.test', 'support.8westit.com:8443', 'support.8westit.com.evil.example', 'evil.example/support.8westit.com', '', "support.8westit.com; script-src *",
+    "support.8westit.com\r\nX-Injected: 1", 'support.8westit.com *', "support.8westit.com 'unsafe-inline'"] as $i => $host) {
+    status_check("a request for another address ($i) gets no named address, so the shell keeps what it had", $src('setup_status.php', 'https://support.8westit.com', $host) === '');
+}
+foreach (['', 'support.8westit.com', '//support.8westit.com', 'ftp://support.8westit.com', 'https://user:pw@support.8westit.com', 'https://support.8westit.com/?x=1',
+    'https://support.8westit.com/#x', 'https://support.8westit.com/a b', "https://support.8westit.com; script-src *", 'https://*.8westit.com', 'https://support.8westit.com/..',
+    "https://support.8westit.com/x'y", 'https://support.8westit.com:99999999', "https://support.8westit.com\n"] as $i => $base) {
+    $host = (string)parse_url($base, PHP_URL_HOST);
+    status_check("a configured address that is not a plain origin ($i) names nothing", $src('setup_status.php', $base, $host !== '' ? $host : 'support.8westit.com') === '');
+}
+foreach (['palette_data.php', 'deploy.php', '', '*', 'setup_status.php?x', '/setup_status.php', '../setup_status.php', "setup_status.php; script-src *", 'SETUP_STATUS.PHP'] as $i => $file) {
+    status_check("a file that is not on the short list ($i) is never named", $src($file, 'https://support.8westit.com', 'support.8westit.com') === '');
+}
+status_check('the short list is one file', MP_SENSITIVE_POLL_ENDPOINTS === ['setup_status.php']);
+$every = [];
+foreach (['https://support.8westit.com', 'http://127.0.0.1:18984/', 'https://a.example.test:8443/x/y'] as $base) {
+    $every[] = $src('setup_status.php', $base, strtolower((string)parse_url($base, PHP_URL_HOST)) . (parse_url($base, PHP_URL_PORT) ? ':' . parse_url($base, PHP_URL_PORT) : ''), str_starts_with($base, 'https'));
+}
+status_check('whatever it answers is one source with no space, quote or semicolon',
+    count(array_filter($every, static fn(string $s): bool => preg_match('#^https?://[a-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~-]+)*/setup_status\.php$#D', $s) === 1)) === 3);
 status_check('the page no longer reloads itself: an old address with watch= opens the same page and asks for no reload',
     str_contains($run('deploy.php', $admin, ['resume' => '304', 'watch' => '30'])['body'], 'data-setup-download')
     && !str_contains($run('deploy.php', $admin, ['resume' => '304', 'watch' => '30'])['body'], 'http-equiv'));
