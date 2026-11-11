@@ -121,7 +121,7 @@ if ($agentId > 0) {
 
 layout_header('Rules for this computer', $user, false);
 ?>
-<link rel="stylesheet" href="assets/css/fleet-screens.css?v=<?= e(MP_ASSET_VER) ?>-fleet2">
+<link rel="stylesheet" href="assets/css/fleet-screens.css?v=<?= e(MP_ASSET_VER) ?>-fleet3">
 <?php
 
 if ($agentId <= 0) {

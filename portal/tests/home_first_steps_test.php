@@ -114,6 +114,10 @@ steps_check('a setup link is waiting: step 2 says so and continues it',
 
 $h = steps_render(true, true, true, 'https://id.example.test/users.php', ['computer_done' => true, 'link_ready' => true]);
 $two = steps_item($h, 2);
+steps_check('everything done on Get set up: the tour\'s target is the step that is left',
+    str_contains(steps_item(steps_render(true, true, true, 'https://id.example.test/users.php', ['computer_done' => true, 'tour' => true]), 3),
+        'rel="noopener" data-mp-tour="onboarding-navigate">Invite a teammate</a>')
+    && !str_contains(steps_item($h, 3), 'data-mp-tour'));
 steps_check('a computer has checked in: step 2 is done, with no button, and nothing is filled',
     str_contains($two, 'class="is-done"') && str_contains($two, '<span class="sr-only">Done: </span>')
     && str_contains($two, 'Your first computer has checked in.') && !str_contains($two, 'href=') && !str_contains($h, 'btn-primary'));
@@ -132,7 +136,8 @@ steps_check('the reserved house row is not a client to connect', $routeOf([$rese
 steps_check('one client: its name, and Add a computer opens for it',
     $routeOf([$reserved, $ordinary]) === ['client_href' => 'clients.php?add=1', 'computer_href' => 'deploy.php?client_id=2', 'client_name' => 'Example Dental', 'link_ready' => false]);
 $second = ['id' => 3, 'name' => 'Example Bakery', 'setup_allowed' => true];
-steps_check('several clients: nobody is chosen for the person', $routeOf([$ordinary, $second])['computer_href'] === 'deploy.php' && $routeOf([$ordinary, $second])['client_name'] === '');
+steps_check('several clients: nobody is chosen for the person, and step 1 says how many',
+    $routeOf([$ordinary, $second])['computer_href'] === 'deploy.php' && $routeOf([$ordinary, $second])['client_name'] === '2 clients');
 steps_check('a waiting setup link wins, newest first',
     $routeOf([$ordinary + ['enrollment_id' => 4], $second + ['enrollment_id' => 9]])['computer_href'] === 'deploy.php?resume=9'
     && $routeOf([$ordinary + ['enrollment_id' => 4]])['link_ready'] === true);

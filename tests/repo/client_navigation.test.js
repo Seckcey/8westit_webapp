@@ -42,6 +42,15 @@ const clientSection = between(HOME, '  <section class="home-clients"', '  <aside
 const addPermission = HOME.match(/\$canAddClient = [^;]+;/)?.[0];
 assert.ok(addPermission, 'render with the actual Home add-client permission expression');
 
+test('Your clients, empty, for a new MSP on the guided path: Add client stays on that path', t => {
+  const html = render(t, `<?php ${addPermission} ?>${clientSection}`, {
+    user: { role: 'admin' }, guidedSetup: true, home: { clients: [], sources: { clients: true, agents: true } },
+  });
+  if (html === null) return;
+  assert.equal((html.match(/href="clients\.php\?onboarding=1"/g) || []).length, 1);
+  assert.equal((html.match(/href="clients\.php\?add=1"/g) || []).length, 0);
+});
+
 for (const role of ['admin', 'tech']) {
   for (const state of ['unavailable', 'empty', 'one', 'six', 'seven']) {
     test(`Your clients has one directory link for ${role}, ${state}`, t => {
@@ -51,7 +60,7 @@ for (const role of ['admin', 'tech']) {
         computers: 1, tone: 'online', status: 'Computers online',
       }));
       const html = render(t, `<?php ${addPermission} ?>${clientSection}`, {
-        user: { role }, home: { clients, sources: { clients: state !== 'unavailable', agents: true } },
+        user: { role }, guidedSetup: false, home: { clients, sources: { clients: state !== 'unavailable', agents: true } },
       });
       if (html === null) return;
       assert.equal((html.match(/href="clients\.php"/g) || []).length, 1);

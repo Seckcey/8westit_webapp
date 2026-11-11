@@ -19,8 +19,13 @@ $onboardingPresentation = mp_onboarding_tutorial_default_state();
 if (($user['role'] ?? '') === 'admin' && $onboarding['eligible'] && !$onboarding['complete']) {
     $onboardingPresentation = mp_onboarding_presentation(db(), tenant_require(), (int)($user['id'] ?? 0));
 }
-if (($user['role'] ?? '') === 'admin' && $onboarding['eligible'] && !$onboarding['complete']
-    && $onboardingPresentation['status'] === 'active') {
+// Home sends an administrator to Get set up only while a tour they started is still running: a saved
+// position that is active (the same rule as the tour itself on Clients and Add a computer). "active" is
+// also what an administrator who never started the tour reads as, with nothing saved; redirecting on
+// that alone made Home unreachable for a new MSP until its first computer checked in. Everyone else
+// gets Home, whose own first steps are the same route.
+$guidedSetup = ($user['role'] ?? '') === 'admin' && $onboarding['eligible'] && !$onboarding['complete'];
+if ($guidedSetup && !empty($onboardingPresentation['persisted']) && $onboardingPresentation['status'] === 'active') {
     header('Location: onboarding.php');
     exit;
 }
@@ -142,7 +147,7 @@ layout_header('Home', $user);
         <h3>Let’s connect your first computer.</h3>
         <?php ['known' => $clientsKnown, 'has_client' => $hasClient] = mp_home_first_step_clients($home);
               $inviteUrl = suite_issuer_base_url() . '/users.php';
-              $route = mp_home_first_steps_route($home, ($user['role'] ?? '') === 'admin' && $onboarding['eligible'] && !$onboarding['complete']);
+              $route = mp_home_first_steps_route($home, $guidedSetup);
               require __DIR__ . '/../resources/views/home_first_steps.php'; ?>
       </div>
       <?php else: ?>
@@ -164,7 +169,7 @@ layout_header('Home', $user);
     <div class="home-section-heading"><h2 id="home-clients-title">Your clients</h2><a href="clients.php">View all <?= count($home['clients']) > 6 ? count($home['clients']) . ' ' : '' ?>clients <span aria-hidden="true">›</span></a></div>
     <div class="home-client-table-wrap">
       <?php if (!$home['sources']['clients']): ?><p class="home-client-empty">The client list could not load. Use View all clients to try again.</p>
-      <?php elseif ($home['clients'] === []): ?><div class="home-client-empty"><p><?= $canAddClient ? 'Add the first business you support, then connect its computers.' : 'Ask an administrator to add the first client. You can then connect its computers.' ?></p><?php if ($canAddClient): ?><a class="btn btn-ghost" href="clients.php?add=1">Add client</a><?php endif; ?></div>
+      <?php elseif ($home['clients'] === []): ?><div class="home-client-empty"><p><?= $canAddClient ? 'Add the first business you support, then connect its computers.' : 'Ask an administrator to add the first client. You can then connect its computers.' ?></p><?php if ($canAddClient): ?><a class="btn btn-ghost" href="<?= $guidedSetup ? 'clients.php?onboarding=1' : 'clients.php?add=1' ?>">Add client</a><?php endif; ?></div>
       <?php else: ?>
       <table class="home-client-table"><thead><tr><th scope="col">Client</th><th scope="col">Computers</th><th scope="col">Status</th><th scope="col"><span class="sr-only">Open client</span></th></tr></thead><tbody>
         <?php foreach (array_slice($home['clients'], 0, 6) as $i => $client): ?>

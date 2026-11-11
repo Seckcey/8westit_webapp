@@ -2,7 +2,7 @@
    Their matrices have eight to ten columns. Each one stays inside its card: cells wrap at word
    boundaries, the columns that carry names and sentences keep a readable minimum width, and only when
    the columns still cannot fit does the table scroll sideways, inside its own frame and never the page. */
-.review-table-wrap{position:relative;max-width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch;
+.review-table-wrap{position:relative;max-width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch;container-type:inline-size;container-name:reviewframe;
   border:1px solid var(--line);border-radius:var(--r-lg);background:var(--surface)}
 .review-table-wrap:focus-visible{outline:2px solid var(--mp-focus);outline-offset:2px}
 /* the frame carries the border; the table inside it is a plain full-width table at every screen width */
@@ -13,12 +13,21 @@
 /* a status tag stays on one line; only the tags that name a risk signal, which can be a short sentence,
    and the tags that say whether an item can run, may wrap between words so they cannot push the table wide */
 .review-table .tag{white-space:nowrap;text-align:left}
-.review-table .review-col-signals .tag,.review-table .review-col-state .tag,.review-table .review-flags-row .tag{white-space:normal}
+/* A risk signal can be a short sentence. Its tag stays on one line up to 32 digit widths, which covers all
+   but the two longest signal names, and the column is always wide enough for that; only a longer one wraps. */
+.review-table .review-col-signals .tag{white-space:normal;width:max-content;max-width:32ch}
+.review-table .review-flags-row .tag{white-space:normal}
+/* The frame measures its own width. In a frame narrower than 900px (a tablet, or a small window with the
+   navigation rail showing) a tag may wrap again, so the table needs less sideways scrolling. */
+@container reviewframe (max-width:900px){
+  .review-table .tag{white-space:normal}
+  .review-table .review-col-signals .tag{width:auto;max-width:none}
+}
 /* names, rule keys and scopes keep whole words: a key such as svc_running:Spooler is never cut in two.
    Only a single word longer than the column itself may break, and the column never gets narrower than this */
 .review-table.grid.mini .review-col-name{min-width:120px;overflow-wrap:break-word}
 .review-table.grid.mini .review-col-text{min-width:110px;overflow-wrap:break-word}
-.review-table .review-col-signals{min-width:190px}
+.review-table .review-col-signals{min-width:140px}
 /* Review flags are sentences, so they get the full width of the table: one line under the row they
      belong to, joined to it (no rule between the two). */
 .review-table.grid.mini tr.has-flags>td{border-bottom:0}

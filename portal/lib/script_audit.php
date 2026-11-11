@@ -5,7 +5,7 @@
  * A single PURE, deterministic snapshot builder for the read-only script_audit.php page. It lets an
  * authenticated operator understand the RISK POSTURE of every saved library script — what carries
  * destructive / elevation / remote-execution signals, what is AI-generated and not yet AI-approved, what has
- * no declared risk level, and what is reachable by an ENABLED schedule or automatic fix — BEFORE any future,
+ * no declared risk level, and what is reachable by an ENABLED schedule or alert-triggered fix — BEFORE any future,
  * separately-approved controlled activation. It is a REVIEW surface: not an approval system, not an
  * activation workflow, and not an execution path.
  *
@@ -161,7 +161,7 @@ function script_safety_snapshot(array $scripts, array $schedules, array $automat
         $riskyContent = $signals !== [];
 
         // Attention is a REVIEW-PRIORITY hint, never a safety verdict. Highest when a risky/AI-unreviewed/
-        // declared-high script is already reachable by an enabled schedule or automatic fix.
+        // declared-high script is already reachable by an enabled schedule or alert-triggered fix.
         if ($refdEnabled && ($riskyContent || $aiUnrev || $declared === 'high')) { $attention = 'high'; }
         elseif ($riskyContent || $aiUnrev || $declared === 'high')               { $attention = 'elevated'; }
         else                                                                     { $attention = 'baseline'; }
@@ -172,7 +172,7 @@ function script_safety_snapshot(array $scripts, array $schedules, array $automat
         if ($aiStatus === 'rejected')    { $findings[] = 'AI review status is rejected; requires explicit review.'; }
         if ($declared === 'undeclared')  { $findings[] = 'No declared risk level; requires explicit review.'; }
         if ($declared === 'high')        { $findings[] = 'Declared high risk; requires explicit review.'; }
-        if ($refdEnabled && $riskyContent) { $findings[] = 'Reachable by an ENABLED schedule or automatic fix while carrying risk signals; requires explicit review before activation.'; }
+        if ($refdEnabled && $riskyContent) { $findings[] = 'Reachable by an ENABLED schedule or alert-triggered fix while carrying risk signals; requires explicit review before activation.'; }
 
         if ($riskyContent)              { $withSignals++; }
         if ($aiUnrev)                   { $aiUnreviewed++; }

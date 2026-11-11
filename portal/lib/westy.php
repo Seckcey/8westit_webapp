@@ -60,7 +60,7 @@ function westy_chat_system_prompt(): string
          . 'turn it on. A badge reading "approval: Not reviewed" means the item needs that one-click '
          . 'approval on the Approvals page — clicking the badge opens its exact review panel there. '
          . 'It is not an error, and nobody needs to read any code. '
-         . 'When a fix, schedule, or automatic fix is saved, a "Setting up" bar appears at the top of the '
+         . 'When a fix, schedule, or alert-triggered fix is saved, a "Setting up" bar appears at the top of the '
          . 'page and walks through each remaining step with one button (Take me to it) — following that '
          . 'bar is the easiest way, and it disappears by itself once the item is on. '
          . 'A scheduled script that prints a line '
@@ -308,7 +308,7 @@ function westy_proposal_normalize($raw): array
     if ($kind === 'schedule')   return westy_proposal_normalize_schedule($raw);
     if ($kind === 'automation') return westy_proposal_normalize_automation($raw);
     if ($kind === 'alert_rule') return westy_proposal_normalize_alert_rule($raw);
-    return ['ok' => false, 'error' => 'Westy can draft policy settings, scheduled tasks, automatic fixes, and alert rules — not that kind.'];
+    return ['ok' => false, 'error' => 'Westy can draft policy settings, scheduled tasks, alert-triggered fixes, and alert rules — not that kind.'];
 }
 
 /** Scope shape rules, shared by every kind: v1 allowlist, real positive ids, deduped, capped. PURE. */
@@ -447,7 +447,7 @@ function westy_proposal_normalize_schedule(array $raw): array
     $scopesN = westy_proposal_normalize_scopes($raw['scopes'] ?? null);
     if (empty($scopesN['ok'])) return ['ok' => false, 'error' => (string)$scopesN['error']];
     if (count($scopesN['scopes']) !== 1) {
-        return ['ok' => false, 'error' => 'A scheduled task applies to exactly one place — one device, one group, one site, or everyone.'];
+        return ['ok' => false, 'error' => 'A scheduled task applies to exactly one place — one computer, one group, one site, or everyone.'];
     }
 
     return ['ok' => true, 'approvable' => true, 'error' => null, 'proposal' => [
@@ -507,7 +507,7 @@ function westy_proposal_normalize_automation(array $raw): array
     $scopesN = westy_proposal_normalize_scopes($raw['scopes'] ?? null);
     if (empty($scopesN['ok'])) return ['ok' => false, 'error' => (string)$scopesN['error']];
     if (count($scopesN['scopes']) !== 1) {
-        return ['ok' => false, 'error' => 'An automatic fix applies to exactly one place — one device, one group, one site, or everyone.'];
+        return ['ok' => false, 'error' => 'An alert-triggered fix applies to exactly one place — one computer, one group, one site, or everyone.'];
     }
 
     return ['ok' => true, 'approvable' => true, 'error' => null, 'proposal' => [
@@ -615,7 +615,7 @@ function westy_proposal_normalize_alert_rule(array $raw): array
     $scopesN = westy_proposal_normalize_scopes($raw['scopes'] ?? null);
     if (empty($scopesN['ok'])) return ['ok' => false, 'error' => (string)$scopesN['error']];
     if (count($scopesN['scopes']) !== 1) {
-        return ['ok' => false, 'error' => 'An alert rule applies to exactly one place — one device, one group, one site, or everyone.'];
+        return ['ok' => false, 'error' => 'An alert rule applies to exactly one place — one computer, one group, one site, or everyone.'];
     }
 
     return ['ok' => true, 'approvable' => true, 'error' => null, 'proposal' => [

@@ -142,8 +142,8 @@ $roll = $rollupAllApproved();
 $roll['kinds']['automation'] = ['total' => 1, 'states' => ['stale' => 1], 'labels' => ['Changed since approval' => 1], 'items' => []];
 $r = phase4_computed_readiness($with($roll, 'approved'));
 t('a stale automation => not ready', $r['production_ready'] === false);
-t('stale automation reason names event automations + the changed-since-approval label',
-    stripos(implode(' ', $r['readiness_reasons']), 'event automations') !== false
+t('stale automation reason names alert-triggered fixes + the changed-since-approval label',
+    stripos(implode(' ', $r['readiness_reasons']), 'alert-triggered fixes') !== false
     && stripos(implode(' ', $r['readiness_reasons']), 'changed since approval: 1') !== false);
 
 // A rejected schedule.
@@ -151,7 +151,7 @@ $roll = $rollupAllApproved();
 $roll['kinds']['schedule'] = ['total' => 2, 'states' => ['approved' => 1, 'rejected' => 1], 'labels' => ['Approved' => 1, 'Rejected' => 1], 'items' => []];
 $r = phase4_computed_readiness($with($roll, 'approved'));
 t('a rejected schedule => not ready', $r['production_ready'] === false);
-t('rejected schedule reason names scheduled scripts + rejected', stripos(implode(' ', $r['readiness_reasons']), 'scheduled scripts') !== false && stripos(implode(' ', $r['readiness_reasons']), 'rejected: 1') !== false);
+t('rejected schedule reason names scheduled tasks + rejected', stripos(implode(' ', $r['readiness_reasons']), 'scheduled tasks') !== false && stripos(implode(' ', $r['readiness_reasons']), 'rejected: 1') !== false);
 
 // A kind missing from the roll-up.
 $roll = $rollupAllApproved(); unset($roll['kinds']['schedule']);

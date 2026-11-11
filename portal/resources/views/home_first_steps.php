@@ -16,7 +16,8 @@
  *   link_ready     a setup link exists and no computer has checked in: step 2 says it is waiting and
  *                  its button continues that link
  *   computer_done  a computer has checked in: step 2 is done
- *   tour           mark the current step's button as the guided tour's target
+ *   tour           mark the current step's button as the guided tour's target (when steps 1 and 2 are
+ *                  done, the one step left: inviting the team), so the target always exists
  *   label          the list's accessible name
  */
 declare(strict_types=1);
@@ -60,6 +61,6 @@ $tourTarget = !empty($route['tour']) ? ' data-mp-tour="onboarding-navigate"' : '
       <b>Invite your team <span class="tag">Optional</span></b>
       <p>Each person signs in with their own 8 West ID account.</p>
     </div>
-    <?php if ($canAddClient): ?><a class="btn-ghost btn-sm" href="<?= e($inviteUrl) ?>" rel="noopener">Invite a teammate</a><?php endif; ?>
+    <?php if ($canAddClient): ?><a class="btn-ghost btn-sm" href="<?= e($inviteUrl) ?>" rel="noopener"<?= $secondDone ? $tourTarget : '' ?>>Invite a teammate</a><?php endif; ?>
   </li>
 </ol>
