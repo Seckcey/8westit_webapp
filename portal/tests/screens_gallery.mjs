@@ -238,6 +238,11 @@ const SCREEN_STATES = {
   'remote.php': [{ state: 'default', query: 'id={agent.online_windows}' }, { state: 'ready', query: 'id={agent.remote_ready}' }],
   'terminal.php': [{ state: 'default' }, { state: 'connected', connected: true }],
   'automation_assistant.php': [{ state: 'default' }, { state: 'connected', connected: true }],
+  // Updates: the plan form (its three steps, then with the safety settings open) and a plan row's More menu.
+  'patches.php': [{ state: 'default' },
+    { state: 'new-plan', click: '#ro-add', roles: ['admin'] },
+    { state: 'new-plan-safety-settings', steps: [{ click: '#ro-add' }, { click: '.upd-safety > summary' }], roles: ['admin'] },
+    { state: 'plan-more-menu', waitFor: 'button.upd-more', click: 'button.upd-more', roles: ['admin'] }],
   // Protection opens on the list of computers. 'default' has no report to read; 'connected' opens on the
   // filter the page chooses (Not protected, when there are any).
   'bitdefender.php': [{ state: 'default' }, { state: 'connected', connected: true },
@@ -345,6 +350,9 @@ const SCREEN_STATES = {
   'branding.php': [{ state: 'default', roles: ['admin'] },
     { state: 'technician-refused', roles: ['tech'] },
     { state: 'logo-previews', sso: 'msp-new', roles: ['admin'] }],
+  // Item 31: the stored mix of enabled/restricted capabilities and the unchanged administrator boundary.
+  'westy_settings.php': [{ state: 'stored-capabilities', roles: ['admin'] },
+    { state: 'technician-refused', roles: ['tech'] }],
 };
 
 /** Extra datasets: [screen, dataset, state]. */

@@ -509,7 +509,7 @@ words_check(str_contains($src('public/policies.php'), "<label>Move to group\n   
     'Policies: the group picker says what it does, so a stacked row is not labelled "Group" twice');
 words_check(substr_count($src('public/automation_review.php'), '<td class="review-col-state"><span class="tag <?= e($cClass) ?>"><?= e($cLabel) ?></span></td>') === 2,
     'Automation safety review: both "can it run" cells may wrap their tag');
-foreach (['patches.php' => 'updates.css?v=<?= e(MP_ASSET_VER) ?>-updates10', 'software.php' => 'fleet-screens.css?v=<?= e(MP_ASSET_VER) ?>-fleet5',
+foreach (['patches.php' => 'updates.css?v=<?= e(MP_ASSET_VER) ?>-updates11', 'software.php' => 'fleet-screens.css?v=<?= e(MP_ASSET_VER) ?>-fleet5',
           'security.php' => 'fleet-screens.css?v=<?= e(MP_ASSET_VER) ?>-fleet5', 'policies.php' => 'fleet-screens.css?v=<?= e(MP_ASSET_VER) ?>-fleet5',
           'automation_review.php' => 'review-tables.css?v=<?= e(MP_ASSET_VER) ?>-review7', 'automation_closeout.php' => 'review-tables.css?v=<?= e(MP_ASSET_VER) ?>-review7',
           'script_audit.php' => 'review-tables.css?v=<?= e(MP_ASSET_VER) ?>-review7'] as $file => $link) {
