@@ -157,6 +157,49 @@ test('Team and MSPs: boxes show whole values and a row of buttons shares one lin
   }
 });
 
+test('platform pages: one Manage menu a row on Platform operations, today\'s words on the older keys page, and nothing else', () => {
+  const tenants = read('portal/public/tenants.php');
+  const sheet = read('portal/public/assets/css/platform.css');
+  // the three lifecycle forms sit inside one menu, in the order they had, each with its confirmation and request token
+  const menu = tenants.slice(tenants.indexOf('<details class="platform-manage">'), tenants.indexOf('</details>', tenants.indexOf('<details class="platform-manage">')));
+  assert.strictEqual(tenants.split('<details class="platform-manage">').length - 1, 1);
+  assert.match(menu, /<summary class="btn-sm btn-ghost" aria-label="Manage <\?= e\(\(string\)\$t\['name'\]\) \?>">Manage<\/summary><div class="row-actions">/);
+  const order = ['value="tenant_suspend"', 'value="tenant_reactivate"', 'value="tenant_close"'].map((s) => menu.indexOf(s));
+  assert.ok(order.every((at) => at > 0) && order[0] < order[1] && order[1] < order[2], 'suspend, reactivate, close');
+  assert.strictEqual((menu.match(/<input type="hidden" name="csrf" value="<\?= e\(\$csrf\) \?>">/g) || []).length, 3);
+  assert.ok(menu.includes('data-confirm="Suspend <?= e((string)$t[\'name\']) ?>? Sign-in and enrollment will refuse and no cron work will run for it until reactivated."'));
+  assert.ok(menu.includes('data-confirm="Close <?= e((string)$t[\'name\']) ?>? Closing is terminal (the slug is never recycled) and is refused while it still owns computers or active users."'));
+  // the house workspace has no menu, and a closed MSP has nothing left to do
+  assert.ok(tenants.includes("<?php if (!$isHouse && $status === 'closed'): ?><span class=\"muted\">Closed. Nothing more can be done here.</span>"));
+  assert.ok(tenants.includes('<span class="muted">House: always active</span>'));
+  // the short name is called that, and the row number is not shown
+  assert.ok(tenants.includes('<div class="muted small tenants-id">Short name <code><?= e((string)$t[\'slug\']) ?></code></div>'));
+  assert.doesNotMatch(tenants, /\(number <\?= \$tid \?>\)/);
+  // the menu opens in place
+  assert.doesNotMatch(sheet, /position:\s*(absolute|fixed)/);
+  assert.ok(tenants.includes('<link rel="stylesheet" href="assets/css/platform.css?v=<?= e(MP_ASSET_VER) ?>">'));
+  // nothing above the page head changed: the handlers still start with the platform check and one token check
+  const head = tenants.slice(0, tenants.indexOf("layout_header('Platform operations', $user);"));
+  assert.strictEqual(head.split('csrf_check();').length - 1, 1);
+  assert.doesNotMatch(head, /platform-manage|Short name/);
+
+  const keys = read('portal/public/enroll-keys.php');
+  const keysHead = keys.slice(0, keys.indexOf("layout_header('Enrollment keys', $user);"));
+  // administrators only, as before; the page's two actions and the fields they post are the ones it had
+  assert.ok(keysHead.includes('$user = require_admin();') && !keysHead.includes('require_login()'));
+  for (const field of ['name="action" value="create"', 'name="label"', 'name="client_id" required', 'name="action" value="toggle"', 'name="is_active" value="<?= $k[\'is_active\'] ? 0 : 1 ?>"']) {
+    assert.ok(keys.includes(field), field);
+  }
+  assert.strictEqual(keys.split('<form method="post"').length - 1, 2, 'two forms: create a key, and switch one on or off');
+  // today's words, and the way to the page people actually want
+  assert.ok(keys.includes('<div class="mp-callout"><div><strong>You probably want Add a computer.</strong>'));
+  assert.strictEqual(keys.split('<a href="deploy.php">Add a computer</a>').length - 1, 2);
+  assert.doesNotMatch(keys, /Add Computers|the Dashboard|Generate<|pick a client|enrollment refused|>Disable<|>Enable<|'Disable' : 'Enable'|\bagent MSI\b/);
+  assert.ok(keys.includes("<?= $k['is_active'] ? 'Turn off' : 'Turn on' ?>"));
+  // the key itself is still hidden until asked for, exactly as it was
+  assert.ok(keys.includes('<span class="mp-secret" data-hidden="1"><code class="key" id="k<?= (int)$k[\'id\'] ?>" data-secret="<?= e($k[\'key_value\']) ?>">'));
+});
+
 test('UniFi: status is a word in a tag, and the caption is not drawn twice', () => {
   const view = read('portal/lib/unifi_view.php');
   assert.match(view, /<span class="tag <\?= \$deviceState === 'online' \? 'tag-done' : \(\$deviceState === 'offline' \? 'tag-error' : ''\) \?>"><\?= e\(ucfirst\(\$deviceState\)\) \?><\/span>/);

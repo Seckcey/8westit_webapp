@@ -221,6 +221,7 @@ Customer tenants are created automatically from verified 8 West ID provisioning.
 here are not billing, and closing never deletes anything.</p>
 <?php if ($flash): ?><div role="<?= $flash[0] === 'ok' ? 'status' : 'alert' ?>" class="alert<?= $flash[0] === 'ok' ? ' alert-ok' : '' ?>"><?= e($flash[1]) ?></div><?php endif; ?>
 
+<link rel="stylesheet" href="assets/css/platform.css?v=<?= e(MP_ASSET_VER) ?>">
 <section class="card settings-section">
   <div class="table-scroll" role="region" aria-label="MSP tenancy" tabindex="0"><table class="grid tenants-grid" data-phone="stack">
     <thead><tr><th>MSP</th><th>Status</th><th>In use</th><th>Alert email</th><th>Actions</th></tr></thead>
@@ -239,7 +240,7 @@ here are not billing, and closing never deletes anything.</p>
             <input type="text" name="name" aria-label="MSP name" value="<?= e((string)$t['name']) ?>" maxlength="128">
             <button class="btn-sm btn-ghost" type="submit">Rename</button>
           </form>
-          <div class="muted small tenants-id"><code><?= e((string)$t['slug']) ?></code> (number <?= $tid ?>)</div>
+          <div class="muted small tenants-id">Short name <code><?= e((string)$t['slug']) ?></code></div>
         </td>
         <td><span class="tag <?= $status === 'active' ? 'tag-done' : ($status === 'suspended' ? 'tag-queued' : '') ?>"><?= e(ucfirst($status)) ?></span><?= $isHouse ? '<div class="muted small">House</div>' : '' ?></td>
         <td class="tenants-use"><?php $inUse = [[(int)($clientCounts[$tid] ?? 0), 'client', 'clients'], [(int)($agentCounts[$tid] ?? 0), 'computer', 'computers'], [(int)($userCounts[$tid] ?? 0), 'person', 'people']];
@@ -260,7 +261,10 @@ here are not billing, and closing never deletes anything.</p>
           <?php endif; ?>
         </td>
         <td>
-          <?php if (!$isHouse): ?><div class="row-actions">
+          <?php /* The lifecycle actions in one Manage menu. Each form inside is the form it was, with the same
+                   fields and the same confirmation; an MSP that is closed has nothing left to do. */ ?>
+          <?php if (!$isHouse && $status === 'closed'): ?><span class="muted">Closed. Nothing more can be done here.</span>
+          <?php elseif (!$isHouse): ?><details class="platform-manage"><summary class="btn-sm btn-ghost" aria-label="Manage <?= e((string)$t['name']) ?>">Manage</summary><div class="row-actions">
             <?php if ($status === 'active'): ?>
             <form method="post" data-confirm="Suspend <?= e((string)$t['name']) ?>? Sign-in and enrollment will refuse and no cron work will run for it until reactivated.">
               <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
@@ -284,8 +288,11 @@ here are not billing, and closing never deletes anything.</p>
               <button class="btn-sm btn-danger" type="submit">Close</button>
             </form>
             <?php endif; ?></div>
+            <p class="muted small platform-manage-note"><?= $status === 'active'
+                ? 'Suspend stops sign-in and new computers until you reactivate. Close is for good.'
+                : 'Reactivate lets people sign in again. Close is for good.' ?></p></details>
           <?php else: ?>
-            <span class="muted">house — always active</span>
+            <span class="muted">House: always active</span>
           <?php endif; ?>
         </td>
       </tr>
