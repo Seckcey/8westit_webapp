@@ -698,6 +698,67 @@ test('Connect: the button first, which computer it is, and the viewer help behin
   assert.ok(blocked.includes('Back to <?= e(mp_remote_page_name($agent)) ?></a>') && !remote.includes('Back to computer details'));
 });
 
+test('One freshness line in place of a hedge on every card; never a healthy verdict from missing data', () => {
+  const home = read('portal/public/index.php');
+  const queue = read('portal/public/work_queue.php');
+  const alertsPage = read('portal/public/alerts.php');
+  const board = read('portal/public/noc.php');
+  const helper = read('portal/lib/freshness.php');
+  const remote = read('portal/public/remote.php');
+
+  // the helper tells the time by Audit trail's rules and reads nothing else
+  assert.ok(helper.includes("$clock24 = $format === '24h' || ($format === 'locale' && ($preferences['locale'] ?? '') === 'en-GB');"));
+  assert.ok(helper.includes('Based on reports received by <time datetime="<?= e(gmdate(') && helper.includes('<div class="mp-panel-title">Some reports didn\'t load</div>'));
+  assert.ok(!/\bdb\(|tenant_|\$_GET|\$_POST/.test(helper));
+  assert.ok(read('.github/workflows/ci.yml').includes('php portal/tests/freshness_test.php'), 'its test runs in CI');
+  for (const [name, text] of [['Home', home], ['Needs attention', queue], ['Health board', board]]) {
+    assert.ok(text.includes("require_once __DIR__ . '/../lib/freshness.php';"), name + ' loads the helper');
+  }
+  for (const [name, text] of [['Home', home], ['Needs attention', queue], ['Alerts', alertsPage], ['Health board', board]]) {
+    assert.ok(!/available reports|Counts can read low|A report can be temporarily unavailable/.test(text), name + ' has no hedge left over');
+    assert.ok(!/everything looks good|all clear|all healthy/i.test(text), name + ' gives no healthy verdict');
+  }
+
+  // Home knows which reports loaded: the plain quiet state only when all did
+  assert.ok(home.includes("<h3><?= $home['can_show_empty'] ? 'Nothing needs a look right now.' : 'No work in the reports that loaded.' ?></h3>"));
+  assert.ok(home.includes("<?php if (!$home['can_show_empty']): ?>") && home.includes('<strong>Some reports didn\'t load</strong><p>What you see may be incomplete. <a href="index.php">Try again</a></p>'));
+  assert.ok(home.includes('<div class="home-report-note">Based on reports received by <time datetime=') && home.includes('<?= e(mp_fresh_clock($homeReadAt)) ?></time>. <a href="index.php" aria-label="Refresh Home reports">Refresh</a>'));
+  assert.ok(!/ · New alert checking| · Update reporting| · No update reports/.test(home), 'the notes after it are sentences, not a chain of dots');
+
+  // Needs attention cannot know that a report did not load (its readers return an empty list), so its quiet
+  // state keeps one honest sentence; the page still makes no network request
+  assert.ok(queue.includes('<span class="attention-updated" data-fresh-line>Based on reports received by <time datetime=') && queue.includes('<?= e(mp_fresh_clock($queueReadAt)) ?></time>.</span>'), 'the stamp beside Refresh is the one line, on the person\'s clock');
+  assert.ok(!queue.includes('>Updated <span data-utc=') && !queue.includes('mp_fresh_line('), 'and there is no second one');
+  assert.ok(queue.includes("'If you are expecting an issue, check the computer or the Alerts page: a report may not have arrived yet.'"));
+  assert.ok(!queue.includes('fetch('), 'Needs attention still makes no request');
+
+  // Alerts knows when its read failed, and says the time on the person's clock
+  assert.ok(alertsPage.includes("<strong>Some reports didn't load.</strong> What you see may be incomplete: any rows below are from the last successful check."));
+  assert.ok(alertsPage.includes("'Based on reports received by ' + personClock(new Date()) + '. The list refreshes while you are not using a control.'") && !alertsPage.includes('toLocaleTimeString'));
+  assert.ok(alertsPage.includes("? 'No open alerts.'") && alertsPage.includes("$('alert-freshness').textContent = 'The current alert list is unavailable.';"), 'a first read that fails does not say there are none');
+  const clock = new Function('document', alertsPage.slice(alertsPage.indexOf('  function personClock(at) {'), alertsPage.indexOf('  function emptyBox(icon, text) {')) + '\nreturn personClock;');
+  const at = new Date('2026-11-10T22:41:00Z');
+  const doc = (dataset, lang) => ({ documentElement: { dataset, lang } });
+  assert.equal(clock(doc({ timeZone: 'America/Los_Angeles', timeFormat: 'locale' }, 'en-US'))(at), '2:41 pm');
+  assert.equal(clock(doc({ timeZone: 'America/Los_Angeles', timeFormat: '24h' }, 'en-US'))(at), '14:41');
+  assert.equal(clock(doc({ timeZone: 'Europe/London', timeFormat: 'locale' }, 'en-GB'))(at), '22:41');
+  assert.match(clock(doc({ timeZone: 'Not/A_Zone' }, 'en-US'))(at), /^\d{1,2}:\d\d (am|pm)$/, 'an unusable zone still gives a time');
+
+  // Health board: its readers cannot tell an empty list from a report that did not load. It says so once.
+  assert.ok(board.includes("<?php mp_fresh_line('', 'An empty section can also mean a report did not load: this board cannot tell the two apart.'); ?>"));
+  const beforeDetails = board.slice(0, board.indexOf('<summary>Agent details</summary>'));
+  assert.equal((beforeDetails.match(/cannot tell/g) || []).length, 1, 'once on the board itself');
+  assert.match(board, /cannot tell/i);
+  assert.ok(board.includes('<p class="muted small">No open alerts. Full history is on <a href="alerts.php">Alerts</a>.</p>') && board.includes('Capability storage is not ready yet'));
+  assert.ok(board.includes('No recent samples. Computers may be offline, or performance readings may be turned off.') && !/reader was (temporarily )?unavailable/.test(beforeDetails), 'no "the reader was unavailable" left on the board itself');
+
+  // Connect, not ready: the last set-up step is true on that page
+  assert.ok(remote.includes('function mp_remote_page_render_viewer_guidance(string $summary, bool $canOpenHere = true): void'));
+  assert.ok(remote.includes('<?php if ($canOpenHere): ?>Return here and select <b>Open RustDesk</b>.<?php else: ?>When this computer is ready, open Connect for it again and select <b>Open RustDesk</b>.<?php endif; ?>'));
+  assert.ok(remote.includes("'Does the RustDesk viewer say this computer is offline? Set up the viewer', false);"));
+  assert.equal((remote.match(/mp_remote_page_render_viewer_guidance\('First time connecting from this PC\? Set up the viewer'\);/g) || []).length, 2, 'the two pages that have the button keep the first wording');
+});
+
 test('Small fixes: "Not reported" on usage tiles, a head level with the title, tabs and bars', () => {
   const agentPage = read('portal/public/agent.php');
   assert.ok(agentPage.includes("if ($s === null) return 'Not reported';") && agentPage.includes("if ($v === null) return 'Not reported';"), 'the first paint says "Not reported"');

@@ -16,8 +16,8 @@ function queue_check(bool $ok, string $why): void { global $count; if (!$ok) thr
 $root = sys_get_temp_dir() . '/mp-work-queue-page-' . bin2hex(random_bytes(8));
 mkdir($root . '/public', 0700, true); mkdir($root . '/lib', 0700);
 copy(__DIR__ . '/../public/work_queue.php', $root . '/public/work_queue.php');
-foreach (['work_queue', 'operator_language', 'activity_events', 'alert_ignore'] as $lib) copy(__DIR__ . "/../lib/$lib.php", $root . "/lib/$lib.php");
-$written = ['public/work_queue.php', 'lib/work_queue.php', 'lib/operator_language.php', 'lib/activity_events.php', 'lib/alert_ignore.php',
+foreach (['work_queue', 'operator_language', 'activity_events', 'alert_ignore', 'freshness'] as $lib) copy(__DIR__ . "/../lib/$lib.php", $root . "/lib/$lib.php");
+$written = ['public/work_queue.php', 'lib/work_queue.php', 'lib/operator_language.php', 'lib/activity_events.php', 'lib/alert_ignore.php', 'lib/freshness.php',
     'lib/render.php', 'lib/tenancy.php', 'lib/realtime.php', 'lib/patch.php', 'lib/westy_workflow.php', 'lib/westy_alert_queue.php', 'lib/ai.php', 'run.php'];
 register_shutdown_function(static function () use ($root, $written): void {
     foreach ($written as $file) @unlink($root . '/' . $file);
@@ -148,7 +148,7 @@ $h = $r['html'];
 queue_check($r['status'] === 200 && str_contains($h, '<title>Needs attention</title>'), 'The page title is the page name, the one the browser tests rely on');
 queue_check(str_contains($h, '<h2>Needs attention</h2>') && !str_contains($h, 'attention-eyebrow'), 'One heading, no eyebrow above it');
 queue_check(str_contains($h, '<p class="attention-summary-line">5 things need a look. 1 is urgent.</p>'), 'One summary sentence: ' . (preg_match('/attention-summary-line">[^<]*/', $h, $m) ? $m[0] : 'missing'));
-queue_check(preg_match('/Updated <span data-utc="\d{4}-\d\d-\d\d \d\d:\d\d">\d\d:\d\d UTC<\/span>/', $h) === 1, 'The update time is marked up for local display');
+queue_check(preg_match('~<span class="attention-updated" data-fresh-line>Based on reports received by <time datetime="\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ" data-fresh-time>\d{1,2}:\d\d (am|pm)</time>\.</span>\s*<button type="button" id="wq-refresh" class="btn-sm btn-ghost">Refresh</button>~', $h) === 1, 'One line beside Refresh says what the page is based on, with a machine-readable time');
 queue_check(str_contains($h, 'id="wq-refresh"') && str_contains($h, 'href="alerts.php">View all alerts</a>'), 'Refresh and View all alerts stay in the page head');
 queue_check(substr_count($h, '<tr data-kind=') === 5 && substr_count($h, '<tr data-kind="alert"') === 2, 'Five rows, two of them alerts');
 foreach (['offline' => 1, 'patch' => 1, 'job' => 1] as $kind => $n) queue_check(substr_count($h, '<tr data-kind="' . $kind . '"') === $n, "One $kind row");
@@ -249,7 +249,8 @@ queue_check(substr_count($h, 'aria-current="page"') === 1 && str_contains($h, '>
 $quiet = $schema . "INSERT INTO agents (id,tenant_id,client_id,hostname,last_seen_at,test_online) VALUES (10,1,1,'HD-FD-02','" . $ago(30) . "',1);";
 $r = $run($tech, $quiet, [], []);
 $h = $r['html'];
-queue_check(str_contains($h, '<h3>Nothing needs a look right now</h3>') && str_contains($h, 'A report can be temporarily unavailable.'), 'The quiet state says the plain thing and keeps the honest caveat');
+queue_check(str_contains($h, '<h3>Nothing needs a look right now</h3>') && str_contains($h, 'If you are expecting an issue, check the computer or the Alerts page: a report may not have arrived yet.'), 'The quiet state says the plain thing and keeps the honest caveat');
+queue_check(substr_count($h, 'Based on reports received by') === 1 && !str_contains($h, 'temporarily unavailable') && !str_contains($h, 'available reports'), 'It is said once, with no other hedge on the page');
 queue_check(!str_contains($h, 'id="wq-table"') && substr_count($h, 'href="clients.php">View clients &amp; computers</a>') === 1 && !str_contains($h, 'btn-primary'), 'One secondary button, no empty table');
 queue_check(stripos($h, 'healthy') === false && stripos($h, 'all clear') === false, 'No healthy verdict');
 $r = $run($tech, $quiet, [], null);

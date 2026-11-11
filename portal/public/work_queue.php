@@ -16,6 +16,7 @@ require_once __DIR__ . '/../lib/tenancy.php';   // Phase 7 / T-1: the scoping se
 require_once __DIR__ . '/../lib/realtime.php';
 require_once __DIR__ . '/../lib/patch.php';
 require_once __DIR__ . '/../lib/work_queue.php';
+require_once __DIR__ . '/../lib/freshness.php';
 require_once __DIR__ . '/../lib/alert_ignore.php';
 require_once __DIR__ . '/../lib/westy_workflow.php';
 require_once __DIR__ . '/../lib/westy_alert_queue.php';
@@ -130,7 +131,10 @@ layout_header('Needs attention', $user);
       else: ?><?= $openCount ?> <?= $openCount === 1 ? 'thing needs' : 'things need' ?> a look.<?php if ($urgentCount > 0): ?> <?= $urgentIsFloor ? 'At least ' : '' ?><?= $urgentCount ?> <?= $urgentCount === 1 ? 'is' : 'are' ?> urgent.<?php endif; ?><?php endif; ?></p>
   </div>
   <div class="attention-head-actions">
-    <span class="attention-updated">Updated <span data-utc="<?= e(gmdate('Y-m-d H:i')) ?>"><?= e(gmdate('H:i')) ?> UTC</span></span>
+    <?php // What this page is based on, said once, beside its Refresh button. The time is when the page read
+          // its reports, on the signed-in person's own clock (lib/freshness.php). ?>
+    <?php $queueReadAt = time(); ?>
+    <span class="attention-updated" data-fresh-line>Based on reports received by <time datetime="<?= e(gmdate('Y-m-d\TH:i:s\Z', $queueReadAt)) ?>" data-fresh-time><?= e(mp_fresh_clock($queueReadAt)) ?></time>.</span>
     <button type="button" id="wq-refresh" class="btn-sm btn-ghost">Refresh</button>
     <a class="btn-sm btn-ghost" href="alerts.php">View all alerts</a>
   </div>
@@ -180,7 +184,7 @@ layout_header('Needs attention', $user);
   <div class="attention-empty">
     <span class="attention-empty-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4a5.5 5.5 0 0 0-5.5 5.5c0 4.2-1.6 5.6-2.3 6.5h15.6c-.7-.9-2.3-2.3-2.3-6.5A5.5 5.5 0 0 0 12 4z"/><path d="M10 19a2 2 0 0 0 4 0"/></svg></span>
     <h3><?= $historyView ? 'No older command failures' : ($networkLine !== '' ? 'Nothing on a computer needs a look right now' : 'Nothing needs a look right now') ?></h3>
-    <p><?= $historyView ? 'Open a computer’s Activity to review what ran on it earlier.' : 'A report can be temporarily unavailable. Check the computer and alert pages if you are expecting an issue.' ?></p>
+    <p><?= $historyView ? 'Open a computer’s Activity to review what ran on it earlier.' : 'If you are expecting an issue, check the computer or the Alerts page: a report may not have arrived yet.' ?></p>
     <a class="btn-sm btn-ghost" href="<?= $historyView ? 'work_queue.php' : 'clients.php' ?>"><?= $historyView ? 'Back to current work' : 'View clients &amp; computers' ?></a>
   </div>
 <?php else: ?>

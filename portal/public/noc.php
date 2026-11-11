@@ -20,6 +20,7 @@ require_once __DIR__ . '/../lib/tenancy.php';   // Phase 7 / T-1: the scoping se
 require_once __DIR__ . '/../lib/realtime.php';
 require_once __DIR__ . '/../lib/patch.php';
 require_once __DIR__ . '/../lib/noc.php';
+require_once __DIR__ . '/../lib/freshness.php';
 require_once __DIR__ . '/../lib/noc_presentation.php';
 require_once __DIR__ . '/../lib/capabilities.php';   // R3: capability coverage fold
 require_once __DIR__ . '/../lib/snmp_network_alerts.php';
@@ -168,14 +169,17 @@ layout_header('Health board', $user);
 </div>
 <p class="page-sub">Client health and the computers that need attention. Refreshes every minute while the board is idle. Pauses while you use controls, read expanded details or change the chart view.</p>
 <?php render_noc_number_tiles($k); ?>
-<p class="muted small">On this board a technician can say “I'm on it”, assign an alert, and temporarily mute its notifications. Muting never hides or resolves the alert, and every action is audited. Counts can read low while a data source is temporarily unavailable — an empty section cannot tell "healthy" from "not reporting."</p>
+<p class="muted small">On this board a technician can say “I'm on it”, assign an alert, and temporarily mute its notifications. Muting never hides or resolves the alert, and every action is audited.</p>
+<?php // What the board is based on, and its one honest limit, said once here in place of a caveat on every
+      // empty section: its readers return an empty list when a report does not load, so empty is not proof. ?>
+<?php mp_fresh_line('', 'An empty section can also mean a report did not load: this board cannot tell the two apart.'); ?>
 <?php if (!$workflowReady): ?><div class="alert">Alert assignment and muting are waiting for the Smarter Alerts database foundation; alert detection and “I'm on it” still work.</div><?php endif; ?>
 <?php if (!$networkAlertsReady || !$networkRulesReady): ?><div class="alert">One or more network alert readers are not ready yet; computer health below is still current.</div><?php endif; ?>
 
 <?php if ($snap['empty']): ?>
   <div class="mp-panel is-info">
     <div class="mp-panel-title">No computers to show.</div>
-    <div class="mp-panel-sub muted">Either no computers are enrolled yet, or the fleet reader was temporarily unavailable — an empty board cannot tell the two apart. See <a href="deploy.php">Add Computers</a>.</div>
+    <div class="mp-panel-sub muted">Computers appear here once they are added and have reported. <a href="deploy.php">Add computers</a></div>
   </div>
 <?php endif; ?>
 
@@ -239,7 +243,7 @@ layout_header('Health board', $user);
 <section class="card">
   <h3>Open alerts <span class="muted small">(worst first<?= $topAlerts['truncated'] ? ', showing ' . count($topAlerts['rows']) . ' of ' . (int)$topAlerts['total'] : '' ?>)</span></h3>
   <?php if ($topAlerts['rows'] === []): ?>
-    <p class="muted small">No active alerts — or the alert reader was temporarily unavailable (an empty list cannot tell those apart). Full history on <a href="alerts.php">Alerts</a>.</p>
+    <p class="muted small">No open alerts. Full history is on <a href="alerts.php">Alerts</a>.</p>
   <?php else: ?>
   <table class="grid mini noc-alerts">
     <thead><tr><th>Severity</th><th>Computer or device</th><th>Condition</th><th>Opened</th><th>Owner</th><th aria-label="Actions"></th></tr></thead>
@@ -296,7 +300,7 @@ layout_header('Health board', $user);
 <section class="card noc-busiest">
   <h3>Busiest right now <span class="muted small">(last 15 min)</span></h3>
   <?php if ($busiest === []): ?>
-    <p class="muted small">No recent samples — computers may be offline, telemetry may be off, or the reader was unavailable.</p>
+    <p class="muted small">No recent samples. Computers may be offline, or performance readings may be turned off.</p>
   <?php else: ?>
   <table class="grid mini">
     <thead><tr><th>Computer</th><th>Client</th><th>CPU</th><th>Memory</th></tr></thead>
@@ -319,7 +323,7 @@ layout_header('Health board', $user);
 <section class="card noc-versions">
   <h3>Agent versions</h3>
   <?php if ($vers['versions'] === [] && $vers['unknown'] === 0): ?>
-    <p class="muted small">No agents to report — none enrolled, or the fleet reader was unavailable (an empty list cannot tell those apart).</p>
+    <p class="muted small">No computers to report.</p>
   <?php else: ?>
   <table class="grid mini">
     <thead><tr><th>Milepost agent</th><th>Computers</th></tr></thead>
@@ -348,7 +352,7 @@ layout_header('Health board', $user);
   <?php if ($caps === null): ?>
     <p class="muted small">Capability storage is not ready yet (the R3 migration has not been applied) — this card cannot tell "not ready" from "nothing reported", so it says so instead of guessing.</p>
   <?php elseif ($caps['agents_total'] === 0): ?>
-    <p class="muted small">No agents to report — none enrolled, or the fleet reader was unavailable (an empty list cannot tell those apart).</p>
+    <p class="muted small">No computers to report.</p>
   <?php else: ?>
   <table class="grid mini">
     <thead><tr><th>Capability</th><th>Platforms</th><th>Advertised</th><th>Not reported</th><th>Below min version</th></tr></thead>

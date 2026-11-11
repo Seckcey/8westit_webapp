@@ -7,6 +7,7 @@ require_once __DIR__ . '/../lib/patch.php';
 require_once __DIR__ . '/../lib/onboarding.php';
 require_once __DIR__ . '/../lib/work_queue.php';
 require_once __DIR__ . '/../lib/home.php';
+require_once __DIR__ . '/../lib/freshness.php';
 require_once __DIR__ . '/../lib/ai.php';
 enforce_https();
 $user = require_login();
@@ -124,7 +125,7 @@ layout_header('Home', $user);
     <section class="home-panel home-work" aria-labelledby="home-start-title">
       <div class="home-panel-heading"><h2 id="home-start-title">Start here</h2><a href="work_queue.php">See all work <span aria-hidden="true">›</span></a></div>
       <?php if (!$home['can_show_empty']): ?>
-      <div class="home-source-note" role="status"><strong>Some reports could not load.</strong><p>The work below may be incomplete. <a href="index.php">Refresh Home</a> to try again.</p></div>
+      <div class="home-source-note" role="status"><strong>Some reports didn't load</strong><p>What you see may be incomplete. <a href="index.php">Try again</a></p></div>
       <?php endif; ?>
       <?php foreach ($home['top_items'] as $item):
           $kind = (string)($item['kind'] ?? 'alert');
@@ -159,13 +160,16 @@ layout_header('Home', $user);
       <?php else: ?>
       <div class="home-no-work">
         <span class="home-empty-icon" aria-hidden="true"><?= mp_nav_icon('deploy') ?></span>
-        <h3>No work found in the available reports.</h3>
+        <?php // The plain thing is said only when every report loaded. Otherwise the callout above says some
+              // did not, and this says what the rest shows. ?>
+        <h3><?= $home['can_show_empty'] ? 'Nothing needs a look right now.' : 'No work in the reports that loaded.' ?></h3>
         <p>You can check the computers or review all alerts for more detail.</p>
         <a class="btn btn-primary" href="computers.php">View computers</a>
       </div>
       <?php endif; ?>
       <?php endif; ?>
-      <div class="home-report-note">Based on the latest available reports. <a href="index.php" aria-label="Refresh Home reports">Refresh</a><?php if (!alerts_enabled()): ?> · New alert checking is off.<?php endif; ?><?php if (!$patchOn): ?> · Update reporting is off.<?php elseif ($patchFleet === [] && $home['computer_count'] > 0): ?> · No update reports available.<?php endif; ?></div>
+      <?php $homeReadAt = time(); ?>
+      <div class="home-report-note">Based on reports received by <time datetime="<?= e(gmdate('Y-m-d\TH:i:s\Z', $homeReadAt)) ?>" data-fresh-time><?= e(mp_fresh_clock($homeReadAt)) ?></time>. <a href="index.php" aria-label="Refresh Home reports">Refresh</a><?php if (!alerts_enabled()): ?> New alert checking is off.<?php endif; ?><?php if (!$patchOn): ?> Update reporting is off.<?php elseif ($patchFleet === [] && $home['computer_count'] > 0): ?> No update reports have arrived.<?php endif; ?></div>
     </section>
 
     <?php require __DIR__ . '/../resources/views/home_recent_endpoints.php'; ?>

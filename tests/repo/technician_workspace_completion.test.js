@@ -192,7 +192,9 @@ test('the queue refresh is a timed visible-only reload with explicit ignore form
   // Filter persistence across the reload.
   assert.match(WQ_PAGE, /window\.location\.hash/, 'filter state must restore from the URL hash');
   assert.match(WQ_PAGE, /history\.replaceState/, 'filter state must persist to the URL hash');
-  assert.match(WQ_PAGE, /gmdate\('H:i'\)/, 'the page must stamp when it was rendered (UTC)');
+  // the stamp keeps the exact UTC moment in its datetime, and shows it on the signed-in person's own clock
+  assert.match(WQ_PAGE, /<time datetime="<\?= e\(gmdate\('Y-m-d\\TH:i:s\\Z', \$queueReadAt\)\) \?>" data-fresh-time><\?= e\(mp_fresh_clock\(\$queueReadAt\)\) \?><\/time>/,
+    'the page must stamp when it was rendered (UTC)');
   assert.match(WQ_PAGE, /mp-next/, 'the capped-list notice must exist');
   // The list is sorted most urgent first, so the first row is where to start: its Review is the
   // page's one filled action (this replaced the separate "Start here" banner), and never on History.
