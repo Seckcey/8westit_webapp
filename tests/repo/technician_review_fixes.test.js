@@ -198,7 +198,34 @@ test('Activity: only the feed\'s own fixed labels are reworded; a name a person 
 
 test('Terminal: one filled button on the page', () => {
   assert.match(terminal, /class="btn-sm <\?= \$filled \? 'btn-primary' : 'btn-ghost' \?>" data-term-open=/);
-  assert.ok(terminal.includes('<h3>Pick a computer</h3>'));
+  assert.ok(terminal.includes('<h3>Choose a computer</h3>') && !terminal.includes('Pick a '));
+});
+
+test('Terminal: reachable from the computer, with a filter, and still opened only by its own button', () => {
+  const agent = read('portal/public/agent.php');
+  // the link: where the terminal page would offer this computer to this person, and nowhere else
+  assert.ok(agent.includes("$canTerminal = $isWindows && $online && rt_enabled()\n    && in_array($user['role'] ?? '', ['admin', 'tech'], true)\n    && mp_agent_supports_capability($agent, 'terminal');"));
+  assert.equal((agent.match(/terminal\.php/g) || []).length, 2, 'the menu entry and the classic layout\'s plain link');
+  assert.ok(agent.includes('<?php if ($canTerminal): ?><a href="terminal.php#computer-<?= $id ?>">Open terminal</a><?php endif; ?>'));
+  assert.ok(!/['"]terminal_open\.php|data-term-open/.test(agent) && !read('portal/lib/agent_workspace.php').includes('terminal'), 'the computer page opens no session');
+  // the page: its own gates are where they were
+  assert.match(terminal, /if \(!in_array\(\$role, \['admin', 'tech'\], true\)\) \{\n    http_response_code\(403\);/);
+  assert.ok(terminal.includes("if (!mp_agent_supports_capability($a, 'terminal')) continue;"));
+  // each card can be named in the address, and says why its button is off
+  assert.ok(terminal.includes('<div class="mp-term-device" id="computer-<?= (int)$a[\'id\'] ?>" data-term-card'));
+  assert.ok(terminal.includes('data-term-text="<?= e(mb_strtolower($name . \' \' . $client)) ?>"'));
+  assert.ok(terminal.includes('<?php if (!$online): ?><span class="mp-term-why">Offline</span><?php endif; ?>'));
+  assert.ok(terminal.includes('>Filter by computer or client\n') && terminal.includes('data-term-all>Show all computers</button>'));
+  // words
+  assert.ok(terminal.includes('Type commands on a Windows computer as they run. Commands have full system rights. A session\n  closes after 15 minutes without typing, or after 2 hours.'));
+  assert.ok(terminal.includes('No computers can open a terminal yet. It needs a Windows computer with a current\n        Milepost agent that is online.'));
+  assert.ok(!/SYSTEM service account|real-time\s+channel|terminal-capable/.test(terminal.slice(terminal.indexOf('layout_header('))), 'no implementation words on the page');
+  // the picker script shows, hides and moves focus. It makes no request and presses nothing.
+  const script = terminal.slice(terminal.lastIndexOf('<script>'));
+  assert.ok(script.includes("/^#computer-(\\d+)$/.exec(window.location.hash)") && script.includes("window.addEventListener('hashchange', fromAddress);"));
+  assert.ok(!/fetch\(|XMLHttpRequest|innerHTML|insertAdjacentHTML|\.click\(\)|openSession|sendBeacon|terminal_open/.test(script), 'no request, no markup from strings, no session');
+  const css = read('portal/public/assets/css/terminal.css');
+  assert.ok(terminal.includes('<link rel="stylesheet" href="assets/css/terminal.css?v=<?= e(MP_ASSET_VER) ?>-t1">') && css.includes('.mp-term-why{'));
 });
 
 test('All computers and the client page: no second Add computer, quiet row buttons, whole values', () => {
@@ -388,7 +415,11 @@ test('Computer page: an action bar by state, a facts strip, and five tabs over t
   assert.ok(workspace.includes("if (type) { type.value = 'restart'; type.dispatchEvent(new Event('change', { bubbles: true })); type.focus(); }"), 'Restart chooses the option; the form is what sends it');
   assert.equal((head.match(/<form /g) || []).length, 1, 'the only form in the head is the wake form');
   assert.ok(head.includes('<input type="hidden" name="action" value="wol_send">') && head.includes('$canWakeNow  = $canWake && !$online && $wolMac !== \'\' && $wolSender;'), 'Wake stays one click, on its existing conditions');
-  assert.ok(!/terminal\.php/.test(head), 'no link to the terminal');
+  // the terminal is a link to its own page with this computer chosen (P12), offered only on $canTerminal
+  assert.deepEqual(head.match(/[^\n]*terminal\.php[^\n]*/g).map((line) => line.trim()), [
+    '<?php if ($canTerminal): ?><a href="terminal.php#computer-<?= $id ?>">Open terminal</a><?php endif; ?>',
+    '<?php if ($canTerminal): ?><a class="ep-button" href="terminal.php#computer-<?= $id ?>">Open terminal</a><?php endif; ?>',
+  ], 'the terminal is linked only where the page says this person may open one on this computer');
   assert.ok(head.includes("<?= $isAdmin ? 'Rename or move' : 'Rename' ?>") && head.includes('<?php if ($isAdmin): ?><a href="agent.php?id=<?= $id ?>&amp;tab=<?= $recordTab ?>#remove-computer" data-cp-go="<?= $recordTab ?>"'));
   assert.ok(page.includes('class="inline-form" id="rename"') && page.includes('<details class="card danger mp-adv mp-adv-danger" id="remove-computer">') && !workspace.includes('id="remove-computer"'), 'the two places are on the forms themselves, so they exist in either layout');
   // the menu's tools come from the list the Run tab shows, and open a row there; they do not run
@@ -708,7 +739,7 @@ test('One freshness line in place of a hedge on every card; never a healthy verd
 
   // the helper tells the time by Audit trail's rules and reads nothing else
   assert.ok(helper.includes("$clock24 = $format === '24h' || ($format === 'locale' && ($preferences['locale'] ?? '') === 'en-GB');"));
-  assert.ok(helper.includes('Based on reports received by <time datetime="<?= e(gmdate(') && helper.includes('<div class="mp-panel-title">Some reports didn\'t load</div>'));
+  assert.ok(helper.includes('Based on reports received by <time datetime="<?= e(gmdate(') && helper.includes('string $title = "Some reports didn\'t load", string $sub = \'What you see may be incomplete.\'') && helper.includes('<div class="mp-panel-title"><?= e($title) ?></div>'));
   assert.ok(!/\bdb\(|tenant_|\$_GET|\$_POST/.test(helper));
   assert.ok(read('.github/workflows/ci.yml').includes('php portal/tests/freshness_test.php'), 'its test runs in CI');
   for (const [name, text] of [['Home', home], ['Needs attention', queue], ['Health board', board]]) {
@@ -757,6 +788,28 @@ test('One freshness line in place of a hedge on every card; never a healthy verd
   assert.ok(remote.includes('<?php if ($canOpenHere): ?>Return here and select <b>Open RustDesk</b>.<?php else: ?>When this computer is ready, open Connect for it again and select <b>Open RustDesk</b>.<?php endif; ?>'));
   assert.ok(remote.includes("'Does the RustDesk viewer say this computer is offline? Set up the viewer', false);"));
   assert.equal((remote.match(/mp_remote_page_render_viewer_guidance\('First time connecting from this PC\? Set up the viewer'\);/g) || []).length, 2, 'the two pages that have the button keep the first wording');
+});
+
+test('Freshness follow-ups: a callout style that exists, a failed read of computers said, one clock on Alerts', () => {
+  const fresh = read('portal/lib/freshness.php');
+  const board = read('portal/public/noc.php');
+  const connect = read('portal/public/remote.php');
+  const css = read('portal/public/assets/css/app.css');
+  // the caution panel style is .mp-panel.is-warn; "is-warning" was never one
+  assert.ok(css.includes('.mp-panel.is-warn{') && !css.includes('.mp-panel.is-warning'));
+  for (const [name, source] of [['freshness.php', fresh], ['noc.php', board], ['remote.php', connect]]) {
+    assert.ok(!/mp-panel[^"']*is-warning|'is-warning'/.test(source), name + ' uses no panel style that does not exist');
+  }
+  assert.ok(fresh.includes('<div class="mp-panel is-warn mp-fresh-problem" role="status">'));
+  assert.ok(connect.includes('<div class="mp-panel is-warn" role="status">') && connect.includes("=== 'blocked' ? 'is-warn' : 'is-info' ?>"));
+  // Health board: a failed read of the computers is said. It is never "none added yet".
+  assert.ok(board.includes('catch (Throwable $e) { $agents = []; $agentsFailed = true; }'));
+  assert.match(board, /<\?php if \(\$agentsFailed\): \?>[\s\S]{0,400}mp_fresh_problem\('noc\.php', "Couldn't read computers", "The list of computers didn't load, so this board can't show them or count them\."\); \?>\n<\?php elseif \(\$snap\['empty'\]\): \?>/);
+  assert.equal((board.match(/Computers appear here once they are added/g) || []).length, 1);
+  // Alerts: a zone that cannot be used reads as UTC, as the server's helper does
+  assert.ok(alerts.includes("let zone = 'UTC';") && alerts.includes("zone = named; } catch (e) { zone = 'UTC'; }"));
+  assert.ok(!alerts.includes("named !== 'system'") && !alerts.includes('zone = undefined'));
+  assert.ok(fresh.includes("$zone = 'UTC';") && fresh.includes("$tz = new DateTimeZone('UTC');"));
 });
 
 test('Small fixes: "Not reported" on usage tiles, a head level with the title, tabs and bars', () => {

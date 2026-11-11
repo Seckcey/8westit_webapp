@@ -786,7 +786,15 @@ require_once __DIR__ . '/../lib/endpoint_view.php';   // mp_endpoint_icon()
    markup; the classic composition below concatenates them byte-for-byte, and the Technician
    Workspace (lib/agent_workspace.php) arranges the same closures into tabs. ── */
 
-$render_pagehead = function () use ($online, $agent, $id, $wolMac, $wolSender, $wolVerdict, $csrf, $isoBadge, $canWake, $agentPlatform, $remoteDecision, $isAdmin, $toolsOn, $isWindows, $liveUptime, $liveUser, $fmtUp, $rdRepairAgentOk, $curVer): void {
+// "Open terminal" for this computer. It is a link to the terminal page with this computer chosen: opening
+// a session is still that page's own button, checked and audited by terminal_open.php. It is offered where
+// that page would offer the computer to this person: an admin or technician (its own gate), a computer
+// that says it can open a terminal (its own filter), and the live channel the terminal runs over set up.
+// Offline, the computer's button there is disabled, so the link is not offered.
+$canTerminal = $isWindows && $online && rt_enabled()
+    && in_array($user['role'] ?? '', ['admin', 'tech'], true)
+    && mp_agent_supports_capability($agent, 'terminal');
+$render_pagehead = function () use ($online, $agent, $id, $wolMac, $wolSender, $wolVerdict, $csrf, $isoBadge, $canWake, $agentPlatform, $remoteDecision, $isAdmin, $toolsOn, $isWindows, $liveUptime, $liveUser, $fmtUp, $rdRepairAgentOk, $curVer, $canTerminal): void {
     require_once __DIR__ . '/../lib/endpoint_view.php';   // mp_endpoint_icon()
     // What the head shows is decided here from facts this page already has. Nothing in the head acts by
     // itself: every button is a link to where the action lives, or the existing wake form. The POST
@@ -866,13 +874,15 @@ $render_pagehead = function () use ($online, $agent, $id, $wolMac, $wolSender, $
       <summary class="ep-button">More actions <?= mp_endpoint_icon('chevron') ?></summary>
       <div>
         <?php if ($isWindows && $neverSeen): ?><a href="remote.php?id=<?= $id ?>">Remote access</a><?php endif; ?>
+        <?php if ($canTerminal): ?><a href="terminal.php#computer-<?= $id ?>">Open terminal</a><?php endif; ?>
         <a href="agent.php?id=<?= $id ?>&amp;tab=<?= $recordTab ?>#rename" data-cp-go="<?= $recordTab ?>" data-cp-target="rename"><?= $isAdmin ? 'Rename or move' : 'Rename' ?></a>
         <?php if ($isAdmin): ?><a href="agent.php?id=<?= $id ?>&amp;tab=<?= $recordTab ?>#remove-computer" data-cp-go="<?= $recordTab ?>" data-cp-target="remove-computer">Remove this computer</a><?php endif; ?>
       </div>
     </details>
-    <?php elseif ($isWindows && $neverSeen): ?>
-      <?php // Classic layout: rename and remove are on this one page already. What is left is the link out. ?>
-      <a class="ep-button" href="remote.php?id=<?= $id ?>">Remote access</a>
+    <?php else: ?>
+      <?php // Classic layout: rename and remove are on this one page already. What is left are the links out. ?>
+      <?php if ($isWindows && $neverSeen): ?><a class="ep-button" href="remote.php?id=<?= $id ?>">Remote access</a><?php endif; ?>
+      <?php if ($canTerminal): ?><a class="ep-button" href="terminal.php#computer-<?= $id ?>">Open terminal</a><?php endif; ?>
     <?php endif; ?>
   </div>
   <?php // The facts a technician asks for first, on every tab. Uptime and the signed-in person keep the hooks

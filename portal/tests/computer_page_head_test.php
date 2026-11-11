@@ -62,6 +62,7 @@ function head(array $over = []): string
         'remoteDecision' => ['launch_allowed' => false, 'reason_codes' => ['remote_service_not_running']],
         'isAdmin' => true, 'toolsOn' => true, 'liveUptime' => 3700, 'liveUser' => 'maria.lopez',
         'fmtUp' => static fn(?int $s): string => $s === null ? 'Not reported' : '1h 1m', 'rdRepairAgentOk' => true, 'curVer' => '1.26.0',
+        'canTerminal' => false,
         'agent' => ['id' => 7, 'client_id' => 3, 'client_name' => 'Cedar Ridge Dental', 'display_name' => 'Front desk 1', 'hostname' => 'CRD-FRONT-01',
                     'os_name' => 'Microsoft Windows 11 Pro', 'os_version' => '10.0.26100', 'local_ip' => '192.168.10.20', 'last_seen_at' => '2026-11-11 10:00:00'],
     ], $over);
@@ -93,6 +94,20 @@ $GLOBALS['t_scripts'] = [];
 $html = head();
 head_check($none($html, 'Run a saved script', 'data-cp-go="scripts"') && $has($html, 'data-cp-go="console">Run a command</a>'), 'With no saved script, "Run a saved script" is not in the menu');
 $GLOBALS['t_scripts'] = [['id' => 1, 'name' => 'Clear print queue', 'language' => 'powershell']];
+
+// ── the terminal: a link in More actions, only where the page says this person may open one here ──
+head_check($none(head(), 'terminal.php'), 'No terminal link unless the page says so');
+$html = head(['canTerminal' => true]);
+head_check($has($html, '<a href="terminal.php#computer-7">Open terminal</a>') && substr_count($html, 'terminal.php') === 1, 'One link, to the terminal page with this computer chosen');
+head_check(strpos($html, 'More actions') < strpos($html, '>Open terminal</a>') && strpos($html, '>Open terminal</a>') < strpos($html, '>Rename or move</a>'), 'It is the first entry in More actions');
+head_check($none($html, 'terminal_open.php', 'data-term-open'), 'The link opens nothing by itself: the session button is on the terminal page');
+$GLOBALS['t_workspace'] = false;
+$html = head(['canTerminal' => true]);
+head_check($has($html, '<a class="ep-button" href="terminal.php#computer-7">Open terminal</a>') && $none($html, 'More actions'), 'The classic layout has it as a plain link');
+$GLOBALS['t_workspace'] = true;
+// what the page decides it from: the terminal page's own gate and filter, the live channel, and online
+$decides = substr($page, (int)strpos($page, '$canTerminal = '), 260);
+head_check(str_contains($decides, "\$canTerminal = \$isWindows && \$online && rt_enabled()\n    && in_array(\$user['role'] ?? '', ['admin', 'tech'], true)\n    && mp_agent_supports_capability(\$agent, 'terminal');"), 'Admin or technician, a computer that can open a terminal, the live channel set up, and online');
 
 // ── the classic layout: nothing in the head that needs the tabbed page's script ──
 $GLOBALS['t_workspace'] = false;
