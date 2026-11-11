@@ -4,6 +4,9 @@
   var root = document.getElementById('westy-queue');
   if (!root) return;
   var current = null, sequence = 0, reading = null, writing = null;
+  // How far the server's clock is ahead of this browser's, in milliseconds, read from the Date of the
+  // server's latest answer. Times left are worked out on the server's clock, not this computer's.
+  var serverAhead = 0;
   var approvalTemplate = document.getElementById('westy-queue-approval');
   var approvalHost = document.createElement('div');
   approvalTemplate.replaceWith(approvalHost);
@@ -19,12 +22,15 @@
   function targetName(item) {
     return (item.client_name || 'Client #' + item.client_id) + ' · ' + item.device_name + ' (computer #' + item.agent_id + ')';
   }
-  // How long an approval has left, in words. The server decides when it has expired; this only says so.
+  // How long an approval has left, in words. Whether it HAS expired is the server's word and only the
+  // server's (approval.expired): a browser whose clock runs fast must never say "Expired" beside an
+  // Approve button that still works. While the server says it is live, the least this says is "less
+  // than a minute", whatever this computer's clock thinks.
   function timeLeft(approval) {
-    var until = Date.parse(String(approval.expires_at).replace(' ', 'T') + 'Z') - Date.now();
-    if (approval.expired || !(until > 0)) return 'Expired. Westy will ask again.';
+    if (approval.expired) return 'Expired. Westy will ask again.';
+    var until = Date.parse(String(approval.expires_at).replace(' ', 'T') + 'Z') - (Date.now() + serverAhead);
     var minutes = Math.floor(until / 60000);
-    if (minutes < 1) return 'Expires in less than a minute';
+    if (!(minutes >= 1)) return 'Expires in less than a minute';
     if (minutes < 60) return 'Expires in ' + minutes + (minutes === 1 ? ' minute' : ' minutes');
     var hours = Math.floor(minutes / 60);
     return 'Expires in ' + hours + (hours === 1 ? ' hour' : ' hours');
@@ -75,11 +81,17 @@
       field('westy-approval-impact').textContent = a.impact;
       field('westy-approval-script').textContent = a.script;
       var expiry = field('westy-approval-expiry');
-      expiry.textContent = timeLeft(a); expiry.title = a.expires_at + ' UTC';
+      // The tag and the line under the script say why Approve is or is not available, in the same order
+      // the button's own rule uses: already approved, expired, the queue not running, or waiting for you.
+      var waiting = a.status === 'pending' && !a.expired;
+      var held = waiting && q.status !== 'running';
+      expiry.textContent = timeLeft(a) + (held ? (q.status === 'paused' ? ' · Resume the queue to approve.' : ' · This queue is no longer running.') : '');
+      expiry.title = a.expires_at + ' UTC';
       expiry.classList.toggle('is-expired', !!a.expired);
       var state = field('westy-approval-state');
-      state.textContent = a.status === 'approved' ? 'Approved' : a.expired ? 'Expired' : 'Needs your approval';
-      state.className = a.status === 'approved' ? 'tag tag-done' : 'tag tag-queued';
+      state.textContent = a.status === 'approved' ? 'Approved' : a.expired ? 'Expired'
+        : q.status === 'paused' ? 'Queue paused' : q.status !== 'running' ? 'Queue ' + String(q.status).replaceAll('_', ' ') : 'Needs your approval';
+      state.className = a.status === 'approved' ? 'tag tag-done' : waiting && !held ? 'tag tag-queued' : 'tag';
       card.querySelector('[data-command="approve"]').disabled = a.expired || a.status !== 'pending' || q.status !== 'running';
       card.querySelector('[data-command="deny"]').disabled = a.status !== 'pending';
       field('westy-approval-title').textContent = a.status === 'approved' ? 'Approved — waiting for revalidation' : 'Review this action';
@@ -111,6 +123,8 @@
       var response = await fetch('api/assistant_queue.php', { method: 'POST', credentials: 'same-origin', body: body, signal: controller.signal });
       var data = await response.json();
       if (id !== sequence) return;
+      var answered = Date.parse(response.headers.get('Date') || '');
+      if (answered) serverAhead = answered - Date.now();
       if (!response.ok || !data.ok) throw new Error(data.error || 'Westy could not confirm the request.');
       error.hidden = true; render(data);
     } catch (e) {
