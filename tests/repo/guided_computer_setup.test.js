@@ -16,7 +16,7 @@ test('setup resumes only under authentication and the active tenant boundary', (
   assert.match(setup, /k\.is_active = 1 AND \(k\.expires_at IS NULL OR k\.expires_at > UTC_TIMESTAMP\(\)\)/);
   // step 3 is still served as a sensitive page (the fourth argument); the two after it are the status check's
   // opt-in to this same origin while waiting, and are checked in "step 3 keeps checking" below
-  assert.match(deploy, /layout_header\('Add a computer', \$user, true, \$newReady, '', \$statusChecking\)/);
+  assert.match(deploy, /layout_header\('Add a computer', \$user, true, \$newReady, '', \$statusChecking \? 'setup_status\.php' : false\)/);
   assert.match(deploy, /layout_footer\(\$newReady\)/);
   const overview = deploy.slice(deploy.indexOf('$keys = tenant_query'), deploy.indexOf('$csrf ='));
   assert.doesNotMatch(overview, /key_value|k\.\*/);
@@ -76,10 +76,30 @@ test('step 3 keeps checking only when asked, for a bounded time, without reloadi
   assert.match(deploy, /<div class="setup-checking"<\?php if \(\$statusChecking\): \?> data-setup-check /);
   // Step 3 shows a setup link, so it is a sensitive page whose scripts may connect nowhere. It opts in to
   // this same origin only while it is waiting, and never to another origin (the fifth argument stays empty).
-  assert.match(deploy, /layout_header\('Add a computer', \$user, true, \$newReady, '', \$statusChecking\);/);
+  assert.match(deploy, /layout_header\('Add a computer', \$user, true, \$newReady, '', \$statusChecking \? 'setup_status\.php' : false\);/);
   assert.strictEqual(deploy.split('layout_header(').length - 1, 1);
   const render = read('portal/lib/render.php');
-  assert.match(render, /if \(\$allowSensitiveLocalPolling\) \$sensitivePolicy = str_replace\("connect-src 'none'", "connect-src 'self'", \$sensitivePolicy\);/);
+  // A page that names its status file may connect to that one file. Only a page that passes true (the
+  // native job views) opens this whole origin, and so does step 3 only where this portal's own address
+  // cannot be named (it is being served from another address than the configured one).
+  assert.ok(render.includes("const MP_SENSITIVE_POLL_ENDPOINTS = ['setup_status.php'];"), 'the short list is one file');
+  assert.ok(render.includes("if ($pollSource !== '') $sensitivePolicy = str_replace(\"connect-src 'none'\", 'connect-src ' . $pollSource, $sensitivePolicy);"));
+  assert.match(render, /\} elseif \(\$allowSensitiveLocalPolling\) \{\s+\$sensitivePolicy = str_replace\("connect-src 'none'", "connect-src 'self'", \$sensitivePolicy\);/);
+  assert.strictEqual(render.split("\"connect-src 'self'\", $sensitivePolicy)").length - 1, 2, 'two places keep the whole origin, and no third');
+  // the address is the configured one; the request's Host is only compared with it and never written out
+  assert.ok(render.includes("$pollSource = mp_sensitive_poll_source($allowSensitiveLocalPolling, (string)cfg('base_url', ''),"));
+  const rule = render.slice(render.indexOf('function mp_sensitive_poll_source'), render.indexOf('function layout_header('));
+  assert.doesNotMatch(rule, /\$_SERVER|\$_GET|\$_POST|\$_COOKIE|cfg\(/, 'pure: it is given what it compares');
+  assert.ok(rule.includes("if (!in_array($file, MP_SENSITIVE_POLL_ENDPOINTS, true)) return '';"));
+  assert.ok(rule.includes("if ($asked !== $origin) return '';") && rule.includes("return $scheme . '://' . $origin . $prefix . '/' . $file;"));
+  assert.doesNotMatch(rule, /\$host\s*\./, 'the Host header is never part of what is returned');
+  // every page that asks the shell for a connection: one names its file, one opens its origin
+  const fs = require('node:fs'), path = require('node:path');
+  const pagesDir = path.join(__dirname, '..', '..', 'portal', 'public');
+  const asking = fs.readdirSync(pagesDir).filter((f) => f.endsWith('.php'))
+    .filter((f) => /layout_header\([^;]*,\s*(true|\$statusChecking[^)]*)\);/.test(fs.readFileSync(path.join(pagesDir, f), 'utf8')
+      .split('\n').filter((l) => /layout_header\(.*,.*,.*,.*,.*,/.test(l)).join('\n')));
+  assert.deepStrictEqual(asking.sort(), ['deploy.php', 'native_device.php']);
   assert.match(render, /\$sensitivePolicy = "Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline'; "\s*\. "style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; "/);
   // the success state is in the page from the start, hidden, and replaces what was there before a computer arrived
   assert.match(deploy, /<div class="setup-arrived" data-setup-arrived hidden>[\s\S]*?<strong>The first computer has checked in\.<\/strong>/);
@@ -101,7 +121,15 @@ test('step 3 keeps checking only when asked, for a bounded time, without reloadi
   assert.match(checking, /var url = check\.getAttribute\('data-setup-check-url'\);/);
   assert.match(checking, /if \(answer && answer\.checked_in === true\) \{ onArrived\(\); return; \}/);
   assert.doesNotMatch(js, /XMLHttpRequest|innerHTML|insertAdjacentHTML|outerHTML|document\.write|eval\(/);
-  assert.doesNotMatch(checking, /\.focus\(|scrollIntoView|scrollTo|\.open = /, 'a check never moves focus, scrolls, or opens or closes anything');
+  assert.doesNotMatch(checking, /scrollIntoView|scrollTo|\.open = /, 'a check never scrolls, or opens or closes anything');
+  // Focus is moved in one case only: the computer has arrived and the person's focus is inside the block
+  // that gives way. A hidden element cannot keep focus, so it goes to the one button instead of being lost.
+  assert.strictEqual((checking.match(/\.focus\(/g) || []).length, 1, 'one place moves focus, and no other');
+  assert.match(checking, /var held = document\.activeElement, losing = false;/);
+  assert.match(checking, /if \(held && old\.contains\(held\)\) losing = true;\s+old\.hidden = true;/);
+  assert.match(checking, /if \(losing\) toggle\.focus\(\);/);
+  const arrival = checking.slice(checking.indexOf('var onArrived = function () {'), checking.indexOf('var look = function () {'));
+  assert.ok(arrival.includes('if (losing) toggle.focus();'), 'only when the computer arrives');
   // started and stopped by the person; bounded; stops on an error instead of going on in silence
   assert.match(checking, /toggle\.addEventListener\('click', function \(\) \{/);
   assert.match(checking, /if \(timer !== null\) \{ stop\('Stopped checking\.'\); return; \}/);
@@ -147,15 +175,13 @@ test('the status check answers one yes-or-no question, to the same people as res
   // the rule for a technician's own link is the same one deploy.php applies to resume=
   const lib = read('portal/lib/computer_setup.php');
   assert.match(lib, /const MP_COMPUTER_SETUP_OWN_LINK_SECS = 14400;/);
-  assert.ok(deploy.includes('const MP_SETUP_OWN_LINK_SECS = 14400;'), 'the same four hours as the page');
+  // deploy.php has no copy of the rule: it calls the same function, so the two cannot disagree
+  assert.ok(deploy.includes("$ownLinkId = mp_computer_setup_own_link($_SESSION['mp_deploy_own'] ?? null, (int)($user['id'] ?? 0), tenant_require(), time());"), 'the same function as the status check');
+  assert.doesNotMatch(deploy, /MP_SETUP_OWN_LINK_SECS|\$ownLink\b|14400/, 'no second copy of the rule or of its four hours');
   const rule = lib.slice(lib.indexOf('function mp_computer_setup_own_link'), lib.indexOf('function mp_computer_setup_may_open'));
   for (const part of ["is_array($note)", "(int)($note['uid'] ?? 0) === $userId", "(int)($note['tenant'] ?? 0) === $tenantId",
     "is_int($note['at'] ?? null) && $note['at'] <= $now && $now - $note['at'] <= MP_COMPUTER_SETUP_OWN_LINK_SECS", "? (int)($note['id'] ?? 0) : 0;"]) {
     assert.ok(rule.includes(part), part);
-  }
-  for (const part of ["is_array($ownLink)", "(int)($ownLink['uid'] ?? 0) === (int)($user['id'] ?? 0)", "(int)($ownLink['tenant'] ?? 0) === tenant_require()",
-    "is_int($ownLink['at'] ?? null) && $ownLink['at'] <= time() && time() - $ownLink['at'] <= MP_SETUP_OWN_LINK_SECS", "? (int)($ownLink['id'] ?? 0) : 0;"]) {
-    assert.ok(deploy.includes(part), part);
   }
   assert.match(lib, /return \$keyId > 0 && \(\$isAdmin \|\| \$keyId === \$ownLinkId\);/);
   // "checked in" means heard from after enrolling, by a computer that came through this exact link

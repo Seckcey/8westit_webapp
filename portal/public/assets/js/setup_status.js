@@ -9,7 +9,8 @@
   // fixed number of looks. Each look asks setup_status.php one yes-or-no question (has the first
   // computer of this link checked in?) and gets back nothing else. The page is never reloaded: the only
   // things a look can change are the words of one status line and, once, the waiting block. Focus is
-  // never moved, and the one button stays where it is the whole time.
+  // left where it is, with one exception: when the computer arrives and the person's focus is inside
+  // the block that gives way, it goes to the one button, so it is not dropped to the top of the page.
   var check = document.querySelector('[data-setup-check]');
   var line = check && check.querySelector('[data-setup-check-line]');
   var toggle = check && check.querySelector('[data-setup-check-toggle]');
@@ -33,9 +34,16 @@
       stop('A computer has checked in. Milepost has stopped checking.');
       arrived = true;
       toggle.textContent = 'Show the computer';
-      Array.prototype.forEach.call(document.querySelectorAll('[data-setup-before-arrival]'), function (old) { old.hidden = true; });
+      var held = document.activeElement, losing = false;
+      Array.prototype.forEach.call(document.querySelectorAll('[data-setup-before-arrival]'), function (old) {
+        if (held && old.contains(held)) losing = true;
+        old.hidden = true;
+      });
       var block = document.querySelector('[data-setup-arrived]');
       if (block) block.hidden = false;
+      // A hidden element cannot keep focus: the browser would drop it to the top of the page. It goes
+      // to the button beside the news, which is now "Show the computer". Focus anywhere else stays put.
+      if (losing) toggle.focus();
     };
     var look = function () {
       if (asking || timer === null) return;
