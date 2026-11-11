@@ -77,6 +77,7 @@ const prefix = 'Push-install the Milepost agent on the target machine(s)? They e
                         canceled: !accept,
                         fields: {
                             csrf: 'synthetic-csrf-&-"-token', action: 'deploy', client_id: '7', s24: '192.0.2',
+                            ...(!vulnerable ? {client: '7'} : {}),
                             deployment_id: '17', cred_id: '23', allow_interactive: 'on',
                             [target]: target === 'target_all' ? '1' : '31',
                         },
