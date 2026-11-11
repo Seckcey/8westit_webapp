@@ -3,15 +3,21 @@ declare(strict_types=1);
 /** Read-only, credential-free presentation rules for the Bitdefender workspace. */
 require_once __DIR__ . '/security_gateway.php';
 
+// The list of computers is the landing view. The keys are the URLs other pages link to: they do not change.
 const MP_BD_WORKSPACE_TABS = [
-    'products' => 'Products & add-ons', 'computers' => 'Clients & computers',
-    'deployments' => 'Deployments', 'billing' => 'Licenses & billing',
+    'computers' => 'Computers', 'products' => 'Packages',
+    'deployments' => 'Install history', 'billing' => 'Licenses',
+];
+
+/** The four answers to "is this computer protected", in the order the filter shows them. */
+const MP_BD_COMPUTER_STATES = [
+    'unprotected' => 'Not protected', 'look' => 'Needs a look', 'protected' => 'Protected', 'unknown' => 'Cannot tell',
 ];
 
 function mp_bd_workspace_query(array $query): ?array
 {
     if (array_diff(array_keys($query), ['client_id', 'tab', 'agent_id']) !== []) return null;
-    $tab = $query['tab'] ?? 'products';
+    $tab = $query['tab'] ?? 'computers';
     if (!is_string($tab) || !isset(MP_BD_WORKSPACE_TABS[$tab])) return null;
     $value = $query['client_id'] ?? '0';
     if (!is_string($value) || preg_match('/^(?:0|[1-9][0-9]{0,9})$/D', $value) !== 1) return null;
@@ -29,7 +35,7 @@ function bd_customer_install_url(int $client, int $agent): string
     return mp_bd_workspace_url('computers', $client) . '&agent_id=' . $agent . '#client-installation';
 }
 
-function mp_bd_workspace_url(string $tab = 'products', int $clientId = 0): string
+function mp_bd_workspace_url(string $tab = 'computers', int $clientId = 0): string
 {
     if (!isset(MP_BD_WORKSPACE_TABS[$tab]) || $clientId < 0) throw new InvalidArgumentException('Invalid workspace destination');
     return 'bitdefender.php?' . http_build_query(['tab' => $tab, 'client_id' => $clientId]);
@@ -90,6 +96,52 @@ function mp_bd_workspace_license(?array $endpoint): string
     };
     if (($endpoint['detail_state'] ?? '') !== 'complete') return 'Stale — last reported: ' . $label;
     return $label;
+}
+
+/**
+ * The account report can speak for a computer only while it is live and recent. A test connection, a
+ * report older than the gateway's own limit, or one dated in the future, cannot.
+ */
+function mp_bd_workspace_report_fresh(?array $summary, ?int $now = null): bool
+{
+    if ($summary === null || ($summary['last_source_mode'] ?? '') !== 'live') return false;
+    $now ??= time();
+    $last = strtotime((string)($summary['sync_health']['last_success_at'] ?? ''));
+    $staleAfter = (int)($summary['sync_health']['stale_after_seconds'] ?? 0);
+    return $last !== false && $staleAfter > 0 && $last <= $now + 300 && $now - $last <= $staleAfter;
+}
+
+/**
+ * One protection state for one managed computer, from what the page already holds. It never says more
+ * than the report does:
+ *   Protected      a linked report says the security software is current, and that report can be relied on:
+ *                  a detailed report that is complete, or a row of the account report while that is fresh;
+ *   Needs a look   there is a linked report and it says anything else, is out of date or is unavailable;
+ *   Not protected  the reports were read and none is linked to this computer;
+ *   Cannot tell    the reports could not be read, the client's own report is not loaded, or it is test data.
+ * $context: readable (the reports were read), client_report_needed (this computer's client has its own
+ * report and it is not the one loaded), mock (a test connection), fresh (see mp_bd_workspace_report_fresh).
+ *
+ * @return array{key:string,label:string,why:string}
+ */
+function mp_bd_workspace_computer_state(?array $endpoint, array $context): array
+{
+    $is = static fn(string $key, string $why): array => ['key' => $key, 'label' => MP_BD_COMPUTER_STATES[$key], 'why' => $why];
+    if (($context['mock'] ?? false) === true) return $is('unknown', 'This connection returns test data, not a real report.');
+    if ($endpoint === null) {
+        if (($context['readable'] ?? false) !== true) return $is('unknown', 'The Bitdefender report could not be read.');
+        if (($context['client_report_needed'] ?? false) === true) return $is('unknown', 'Client report not loaded. Open it to check this computer.');
+        return $is('unprotected', 'No Bitdefender report for this computer.');
+    }
+    $detail = $endpoint['detail_state'] ?? null;
+    $state = (string)($endpoint['protection_state'] ?? 'unknown');
+    if ($detail !== null && $detail !== 'complete') {
+        return $is('look', $detail === 'stale' ? 'Report is out of date' : 'Protection evidence unavailable');
+    }
+    if ($detail === null && ($context['fresh'] ?? false) !== true) return $is('look', 'Report is out of date');
+    if (($endpoint['product_outdated'] ?? false) === true) return $is('look', 'Bitdefender reports its software is out of date.');
+    if ($state !== 'agent_current') return $is('look', mp_security_gateway_protection_label($state));
+    return $is('protected', 'Bitdefender reports its software is current.');
 }
 
 function mp_bd_workspace_module_labels(): array
