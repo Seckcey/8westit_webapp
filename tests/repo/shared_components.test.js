@@ -127,7 +127,7 @@ test('setup steps are a route, and only the step you are on is filled', () => {
 
 test('Clients: the head button steps back while the add form carries the filled one', () => {
   const page = read('portal/public/clients.php');
-  assert.match(page, /class="<\?= \$showAdd \|\| \$customerOnboardingPlan !== null \? 'btn-ghost' : 'btn-primary' \?>" href="clients\.php\?<\?= e\(\$addQuery\) \?>#add-client"/);
+  assert.match(page, /class="<\?= \$showAdd \|\| \$customerOnboardingPlan !== null \|\| \$createdClient !== null \? 'btn-ghost' : 'btn-primary' \?>" href="clients\.php\?<\?= e\(\$addQuery\) \?>#add-client"/);
   assert.match(page, /<a class="btn-ghost" href="clients\.php\?add=1#add-client">Add client →<\/a>/);
   // the empty state is a title, a sentence and one button, each on its own line
   assert.match(rule(APP_CSS, '.mp-empty>b'), /display:block/);

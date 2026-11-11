@@ -84,7 +84,13 @@ html[data-theme="dark"] .setup-coast img { content: url('../img/experience-coast
 .client-onboarding > summary { font: 700 16px/1.35 var(--font-display); cursor: pointer; }
 .client-onboarding > summary + p { margin-top: 1rem; }
 .client-onboarding .setup-form { max-width: 760px; }
-.client-onboarding .form-grid { gap: 1.2rem; }
+.client-onboarding .setup-form > label:not(.checkbox) { max-width: 480px; }
+.client-onboarding .setup-form > .setup-details { max-width: 560px; }
+/* after a client is added: one callout, one button */
+.client-saved { margin-bottom: 1.5rem; }
+.client-saved h3 { margin: 0; font: 650 15px/1.35 var(--font-ui); color: var(--ink); }
+.client-saved > .btn-primary { margin-top: 0; }
+@media (max-width: 640px) { .client-saved { flex-wrap: wrap; } .client-saved > .btn-primary { margin-left: 32px; } }
 .client-onboarding label { line-height: 1.5; }
 .client-onboarding label > .small { display: block; margin-top: .3rem; }
 .client-onboarding .checkbox { display: flex; align-items: start; gap: .65rem; margin: 1.25rem 0; }
