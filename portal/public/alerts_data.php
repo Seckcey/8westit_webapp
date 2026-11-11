@@ -152,7 +152,7 @@ try {
     $gSt = tenant_prepare(db(), 'SELECT g.id, g.name, g.client_id, g.site_id FROM device_groups g JOIN clients c ON c.id = g.client_id AND c.tenant_id = ? ORDER BY g.name');
     $gSt->execute([$scTid]);
     $groups = $gSt->fetchAll();
-    $aSt = db()->prepare("SELECT id, COALESCE(NULLIF(display_name,''), NULLIF(hostname,''), CONCAT('agent#',id)) AS name
+    $aSt = db()->prepare("SELECT id, client_id, COALESCE(NULLIF(display_name,''), NULLIF(hostname,''), CONCAT('agent#',id)) AS name
                             FROM agents WHERE is_archived=0 AND tenant_id = ? ORDER BY name");
     $aSt->execute([$scTid]);
     $agents = $aSt->fetchAll();
