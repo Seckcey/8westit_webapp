@@ -100,8 +100,10 @@ function pv_value_plain(string $path, string|int|float|bool|null $leaf): string
  * A group is the settings ONE page writes, so its link can never lead to a page that cannot change them:
  *   updates     patch_settings, written by the update rules on the Updates page;
  *   alerts      thresholds, written by the computer alert rules on the Alerts page;
- *   monitoring  and remote: the keys a rule set may hold (policy_admin_authorable_keys() in lib/policy_admin.php;
- *               a test keeps the two lists the same), written on Policies;
+ *   monitoring  and remote: the keys a rule set may hold (policy_admin_authorable_keys() in lib/policy_admin.php),
+ *               written on Policies. Sensor settings are known by their prefix and not by name: every
+ *               sensor a rule set validates is one it may hold, and one sensor's name is kept to the files
+ *               its own guard allows. A test keeps this page and that library in step;
  *   other       everything else. This page does not know a page that changes those, so the group has no link,
  *               and each setting shows its stored name so nothing is hidden.
  */
@@ -113,7 +115,7 @@ const PV_GROUPS = [
     'other'      => ['Other settings', '', ''],
 ];
 const PV_RULE_SET_KEYS = [
-    'monitoring' => ['metrics_interval_s', 'monitor_services', 'monitor_processes', 'monitor_event_logs', 'alert_dependency', 'sensor_av_posture', 'sensor_rw_canary', 'sensor_usb_storage'],
+    'monitoring' => ['metrics_interval_s', 'monitor_services', 'monitor_processes', 'monitor_event_logs', 'alert_dependency'],
     'remote'     => ['allow_remote', 'allowed_tools', 'deny', 'auto_approve_tiers', 'max_blast_radius'],
 ];
 
@@ -125,6 +127,7 @@ function pv_setting_group(string $path): string
     foreach (PV_RULE_SET_KEYS as $group => $keys) {
         if (in_array($top, $keys, true)) return $group;
     }
+    if (strncmp($top, 'sensor_', 7) === 0) return 'monitoring';
     return 'other';
 }
 

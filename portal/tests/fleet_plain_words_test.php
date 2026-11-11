@@ -405,12 +405,12 @@ $lift('public/policy_preview.php', 'pv_setting_group');
 foreach ([
     'patch_settings.ring' => 'updates', 'patch_settings.reboot.grace_min' => 'updates', 'patch_settings.winget.auto_upgrade' => 'updates',
     'metrics_interval_s' => 'monitoring', 'monitor_services' => 'monitoring', 'monitor_processes' => 'monitoring', 'monitor_event_logs' => 'monitoring',
-    'alert_dependency.gateway_device' => 'monitoring', 'sensor_av_posture.enabled' => 'monitoring', 'sensor_rw_canary.enabled' => 'monitoring', 'sensor_usb_storage.interval_minutes' => 'monitoring',
+    'alert_dependency.gateway_device' => 'monitoring', 'sensor_av_posture.enabled' => 'monitoring', 'sensor_usb_storage.interval_minutes' => 'monitoring',
     'thresholds.cpu.warn' => 'alerts', 'thresholds.disk.crit' => 'alerts', 'thresholds.offline' => 'alerts',
     // Not written by a rule set, the alert rules or the update rules: no group may send the reader to a page that cannot change them.
-    'services' => 'other', 'offline_after_min' => 'other', 'sensor_disk_health.interval_minutes' => 'other', 'thresholdsx.cpu' => 'other',
+    'services' => 'other', 'offline_after_min' => 'other', 'sensor' => 'other', 'sensors_all' => 'other', 'thresholdsx.cpu' => 'other',
     'allow_remote' => 'remote', 'allowed_tools' => 'remote', 'deny' => 'remote', 'auto_approve_tiers' => 'remote', 'max_blast_radius' => 'remote',
-    'something_new' => 'other', 'something.new.nested' => 'other', 'patch_settingsx' => 'other', 'sensor' => 'other', 'denylist' => 'other',
+    'something_new' => 'other', 'something.new.nested' => 'other', 'patch_settingsx' => 'other', 'denylist' => 'other',
 ] as $key => $group) {
     words_check(pv_setting_group($key) === $group, "Rules for this computer: $key is shown under $group");
 }
@@ -421,8 +421,19 @@ words_check(preg_match("/const PV_GROUPS = \[\n    'updates'    => \['Updates', 
 words_check(preg_match("/^function policy_admin_authorable_keys\(\): array\n\{\n    return (\[[^\]]+\]);\n\}/m", $src('lib/policy_admin.php'), $authorable) === 1
     && preg_match("/const PV_RULE_SET_KEYS = \[\n    'monitoring' => (\[[^\]]+\]),\n    'remote'     => (\[[^\]]+\]),\n\];/", $pv, $shown) === 1, 'Both lists of rule-set settings can be read');
 $keys = static function (string $list): array { preg_match_all("/'([a-z0-9_]+)'/", $list, $m); sort($m[1]); return $m[1]; };
-words_check($keys($authorable[1]) === $keys($shown[1] . $shown[2]) && array_intersect($keys($shown[1]), $keys($shown[2])) === [] && count($keys($authorable[1])) === 13,
-    'Rules for this computer sends to Policies exactly the settings a rule set may hold, each in one group');
+// The page names every rule-set setting except the sensors, which it knows by prefix (one sensor's name may
+// appear only in the files its own guard allows, and this test is not one of them). So: every key the page
+// names is one a rule set may hold; every key a rule set may hold that the page does not name is a sensor;
+// and every sensor the rule-set validator accepts is one a rule set may hold.
+$named = $keys($shown[1] . $shown[2]);
+$unnamed = array_values(array_diff($keys($authorable[1]), $named));
+words_check(array_diff($named, $keys($authorable[1])) === [] && array_intersect($keys($shown[1]), $keys($shown[2])) === [] && count($keys($authorable[1])) === 13 && count($named) === 10,
+    'Every setting the rules page sends to Policies by name is one a rule set may hold, each in one group');
+words_check(count($unnamed) === 3 && array_filter($unnamed, static fn (string $k): bool => strncmp($k, 'sensor_', 7) !== 0) === [],
+    'The only rule-set settings the page does not name are the three sensors');
+words_check(preg_match_all("/^\s+case '(sensor_[a-z0-9_]+)':/m", $src('lib/policy_admin.php'), $validated) === 3 && array_diff($validated[1], $keys($authorable[1])) === [],
+    'Every sensor the rule-set validator accepts is one a rule set may hold, so the sensor prefix can go to Policies');
+words_check(preg_match('/rw_[a-z]/', $pv) === 0 && preg_match('/rw_[a-z]/', (string)file_get_contents(__FILE__)) === 0, 'The rules page and this test name no sensor that is kept to its own files');
 foreach ($keys($authorable[1]) as $key) words_check(in_array(pv_setting_group($key), ['monitoring', 'remote'], true), "A rule set may hold $key, so it is under a group that links to Policies");
 words_check(str_contains($src('lib/policy_admin.php'), 'are deliberately NOT writable through this path') && pv_setting_group('thresholds.cpu.warn') !== 'monitoring' && pv_setting_group('patch_settings.ring') !== 'monitoring',
     'Alert levels and update settings are not rule-set settings, and are not shown as if they were');
