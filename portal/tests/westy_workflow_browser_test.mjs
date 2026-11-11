@@ -98,6 +98,8 @@ function enforce_https(): void {}
 function require_login(): array { return ['id'=>9,'role'=>($_GET['fixture_role'] ?? 'tech')]; }
 function tenant_require(): int { return 7; }
 function tenant_prepare(PDO $pdo,string $sql,?int $tenant=null): PDOStatement { return $pdo->prepare($sql); }
+function tenant_query(PDO $pdo,string $sql,array $args=[],?int $tenant=null): PDOStatement { $q=$pdo->prepare($sql); $q->execute($args); return $q; }
+function time_ago(?string $utc): string { return $utc ? 'a while ago' : 'never'; }
 function db(): PDO {
     static $pdo;
     if ($pdo) return $pdo;
@@ -125,6 +127,7 @@ function db(): PDO {
         (4,74,'powershell','done',0,'2026-10-10 12:00:00');");
     $pdo->prepare('UPDATE westy_diag_sessions SET problem=problem || ? WHERE id=101')->execute([' '.str_repeat('LongReference',20)]);
     if (isset($_GET['fixture_missing_storage'])) $pdo->exec('DROP TABLE westy_diag_sessions; DROP TABLE jobs');
+    if (isset($_GET['fixture_no_sessions'])) $pdo->exec('DELETE FROM westy_diag_sessions');
     return $pdo;
 }
 function e($s): string { return htmlspecialchars((string)$s,ENT_QUOTES,'UTF-8'); }
@@ -255,7 +258,7 @@ try {
   await writeFile(path.join(fixtureRoot,'hub','lib','render.php'),hubPhpShell);
   await writeFile(path.join(fixtureRoot,'hub','lib','native_management.php'),"<?php function mp_native_job_visibility_sql(): string { return '1=1'; }");
   for (const file of ['westy_hub.php','activity_events.php','westy_feedback.php','westy_feedback_render.php',
-    'westy_opportunities_render.php','westy_adaptive.php','endpoint_terminal_policy.php']) {
+    'westy_opportunities_render.php','westy_adaptive.php','endpoint_terminal_policy.php','westy_alert_queue.php','westy_queue_policy.php']) {
     await writeFile(path.join(fixtureRoot,'hub','lib',file),await readFile(path.join(PORTAL,'lib',file)));
   }
   await writeFile(path.join(fixtureRoot,'hub','public','westy.php'),await readFile(path.join(PUBLIC,'westy.php')));
@@ -267,6 +270,21 @@ try {
   const missing = renderPage('fixture_missing_storage=1','hub-render.php');
   check('missing history storage renders unavailable instead of empty success',missing.includes('Saved diagnostics are unavailable')&&missing.includes('Task history is unavailable')&&!missing.includes('No saved diagnostic sessions found'));
   check('missing recommendation storage renders unavailable instead of an empty assessment',missing.includes('Saved recommendations are unavailable'));
+  // Every jump on the hub lands on something that is on the page, whatever the page has to show.
+  const jumpsThatMiss = html => [...html.matchAll(/href="(?:westy\.php(?:\?[^"#]*)?)?#([A-Za-z0-9_-]+)"/g)].map(m => m[1]).filter(id => !html.includes(' id="'+id+'"'));
+  const withSessions = renderPage('','hub-render.php');
+  check('hub with saved sessions: In progress and Finished are offered, and both land',withSessions.includes('href="#westy-progress"')&&withSessions.includes('href="#westy-finished"')
+    &&withSessions.includes('<h4 id="westy-progress">')&&withSessions.includes('<h4 id="westy-finished">')&&!withSessions.includes('href="#westy-queries"'));
+  check('hub with saved sessions: no jump misses',jumpsThatMiss(withSessions).length===0);
+  check('hub without readable sessions: the two lists are not there, so neither is offered',!missing.includes('id="westy-progress"')&&!missing.includes('id="westy-finished"')
+    &&!missing.includes('href="#westy-progress"')&&!missing.includes('href="#westy-finished"'));
+  check('hub without readable sessions: one jump goes to the section itself',missing.includes('<a class="btn-sm btn-ghost" href="#westy-queries">Saved diagnostics</a>')&&missing.includes('id="westy-queries"'));
+  check('hub without readable sessions: no jump misses',jumpsThatMiss(missing).length===0);
+  // A computer nobody has asked Westy about: its filtered view has no saved sessions at all.
+  const noneYet = renderPage('agent_id=72&fixture_role=admin&q=zzz','hub-render.php');
+  const quiet = renderPage('agent_id=71&fixture_no_sessions=1','hub-render.php');
+  check('hub with no saved sessions at all: says so, offers the section, and no jump misses',quiet.includes("Westy hasn't looked into anything yet. Choose a computer above to start.")
+    &&!quiet.includes('href="#westy-progress"')&&quiet.includes('href="#westy-queries"')&&jumpsThatMiss(quiet).length===0&&jumpsThatMiss(noneYet).length===0);
 
   const denied = renderPage('fixture_role=viewer&alert_id=42');
   check('the actual page refuses customer roles before rendering controls',denied.includes('only to authorized support staff')&&!denied.includes('wd-start-form'));
@@ -278,7 +296,21 @@ try {
     const hub = await newFixture({hub:true,width,query:''});
     await hub.page.getByRole('heading',{name:'Saved diagnostics',exact:true}).waitFor();
     const body = await hub.page.locator('main').innerText();
-    check('hub '+width+' shows own sessions and truthful stopped/unknown states',body.includes('aborted')&&body.includes('Unknown')&&!body.includes('Another operator question'));
+    check('hub '+width+' shows own sessions and truthful stopped/unknown states',body.includes('Stopped')&&body.includes('Unknown')&&!body.includes('Another operator question'));
+    // The page leads with the question, and each computer row offers the one next thing.
+    check('hub '+width+' leads with the question',(await hub.page.locator('main h3').first().innerText())==='What should Westy look into?');
+    check('hub '+width+' sends an online computer straight to asking',await hub.page.getByRole('link',{name:'Ask Westy about Front desk computer',exact:true}).getAttribute('href')==='westy_diag.php?agent_id=71');
+    check('hub '+width+' opens an offline computer instead of asking',await hub.page.getByRole('link',{name:'Open Offline computer',exact:true}).getAttribute('href')==='agent.php?id=72'
+      &&await hub.page.getByRole('link',{name:'Ask Westy about Offline computer'}).count()===0);
+    check('hub '+width+' lists only permitted computers to ask about',await hub.page.locator('.westy-ask-list > li').count()===2);
+    // Saved sessions in plain words, in two lists, with a time a person can read.
+    const saved = await hub.page.locator('#westy-queries').innerText();
+    check('hub '+width+' says states in plain words',saved.includes('Stopped')&&saved.includes("Couldn't finish")&&!/\b(aborted|error)\b/.test(saved));
+    check('hub '+width+' splits in progress from finished',saved.includes('Nothing is in progress.')&&saved.indexOf('Finished')<saved.indexOf('Stopped'));
+    check('hub '+width+' shows when, with the stored time on it',await hub.page.locator('#westy-queries time').first().getAttribute('title')==='2026-10-10 12:00:00 UTC'
+      &&await hub.page.locator('#westy-queries time').first().getAttribute('datetime')==='2026-10-10T12:00:00Z'&&!saved.includes('2026-10-10 12:00:00'));
+    check('hub '+width+' shows no approval reminder when no queue is waiting',await hub.page.locator('[data-westy-waiting]').count()===0);
+    check('hub '+width+' has no script and no form that changes anything',await hub.page.locator('main script').count()===0&&await hub.page.locator('main form[method=post]').count()===0);
     check('hub '+width+' excludes other tenants and retired devices',!body.includes('Other tenant')&&!body.includes('Retired'));
     check('hub '+width+' treats alert/query markup as text',await hub.page.locator('main img').count()===0&&body.includes('<img src=x onerror=alert(1)>'));
     check('hub '+width+' fits the viewport',await hub.page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
