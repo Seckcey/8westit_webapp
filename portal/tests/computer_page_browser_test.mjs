@@ -170,8 +170,10 @@ try {
     const runMenu = page.locator('.cp-actions > details', { has: page.locator('summary', { hasText: 'Run a tool' }) });
     await runMenu.locator('summary').click();
     assert.equal(await runMenu.evaluate((d) => d.open), true);
+    await page.locator('[data-cp-tools] button').first().waitFor();
     const items = await menuItems(page, 'Run a tool');
     assert.deepEqual(items.slice(-2), ['Run a command', 'Run a saved script'], 'an administrator can open the two forms: ' + items.join(' | '));
+    assert.ok(items.includes('Sign out the current person') && items.includes('Disk space') && items.includes('All tools'), 'and sees every tool, an administrator-only one among them');
     await page.keyboard.press('Escape');
     assert.equal(await runMenu.evaluate((d) => d.open), false, 'Escape closes it');
     assert.equal(await page.evaluate(() => document.activeElement.textContent.trim()), 'Run a tool', 'and focus is back on its button');
@@ -219,11 +221,14 @@ try {
     // offline: Wake, as one click; nothing that needs the computer to be on; no callout; when it was last seen
     await page.goto(base + '/agent.php?id=' + offline);
     const offBar = await bar(page);
-    assert.ok(offBar.includes('Wake') && offBar.includes('Remote access') && offBar.includes('More actions'), 'offline bar: ' + offBar.join(' | '));
-    assert.ok(!offBar.includes('Run a tool') && !offBar.includes('Restart') && !offBar.includes('Set up remote access'));
+    assert.ok(offBar.includes('Wake') && offBar.includes('Set up remote access') && offBar.includes('More actions'), 'offline bar: ' + offBar.join(' | '));
+    assert.ok(!offBar.includes('Run a tool') && !offBar.includes('Restart'));
     assert.deepEqual(await filled(page), ['Wake']);
     assert.equal(await page.locator('.cp-actions form input[name=action]').getAttribute('value'), 'wol_send');
-    assert.equal(await page.locator('.cp-callout').count(), 0, 'offline says it once, with the Offline tag');
+    // offline, the reasons remote access is not ready still apply: they are said here too, not left for another page
+    assert.equal(await page.locator('.cp-callout .cp-callout-title').innerText(), "Remote access isn't ready on this computer");
+    assert.match(await page.locator('.cp-callout').evaluate((n) => n.textContent), /The device is not currently online\./, 'and being offline is one of them');
+    assert.equal(await page.locator('.cp-callout a', { hasText: 'See how to fix it' }).getAttribute('href'), 'remote.php?id=' + offline);
     const off = await facts(page);
     assert.ok(!('Up for' in off) && 'Last seen' in off && !('Last report' in off));
     assert.match(off['Last seen'], /^(today, |[A-Z][a-z]{2} \d)/, 'a date and time, not an age: ' + off['Last seen']);
@@ -250,10 +255,23 @@ try {
     await page.goto(base + '/agent.php?id=' + front);
     const techBar = await bar(page);
     assert.ok(!techBar.includes('Restart'), 'no Restart for a technician: ' + techBar.join(' | '));
-    if (techBar.includes('Run a tool')) {
-      const items = await menuItems(page, 'Run a tool');
-      assert.ok(!items.includes('Run a command') && !items.includes('Run a saved script'), 'no administrator forms in the menu');
-    }
+    // tools are on in this workspace: the menu lists the governed tools a technician may run, and no more
+    assert.ok(techBar.includes('Run a tool'), 'a technician with tools on has the menu: ' + techBar.join(' | '));
+    await page.locator('[data-cp-tools] button').first().waitFor({ state: 'attached' });
+    assert.deepEqual(await menuItems(page, 'Run a tool'), ['Disk space', 'Last boot time', 'Clear the DNS cache', 'Restart the print spooler', 'All tools'],
+      'the tools a technician may run, then the full list; no administrator-only tool, command or saved script');
+    const sent = []; page.on('request', (r) => { if (r.method() === 'POST') sent.push(r.url()); });
+    const techMenu = page.locator('.cp-actions > details', { has: page.locator('summary', { hasText: 'Run a tool' }) });
+    await techMenu.locator('summary').click();
+    await techMenu.locator('button', { hasText: 'Clear the DNS cache' }).click();
+    assert.equal(await selected(page), 'Run');
+    const toolRow = page.locator('#qa-actions details.qa-item', { hasText: 'Clear the DNS cache' });
+    assert.equal(await toolRow.evaluate((d) => d.open), true, 'the tool is opened on the Run tab');
+    assert.ok(await toolRow.evaluate((d) => d.contains(document.activeElement)), 'with focus on it');
+    assert.equal(await techMenu.evaluate((d) => d.open), false);
+    assert.deepEqual(sent, [], 'choosing a tool in the menu runs nothing');
+    assert.deepEqual(await texts(page.locator('#qa-actions details.qa-item > summary strong')), ['Disk space', 'Last boot time', 'Clear the DNS cache', 'Restart the print spooler'], 'the menu is the Run tab\'s own list');
+    await page.goto(base + '/agent.php?id=' + front);
     assert.deepEqual(await menuItems(page, 'More actions'), ['Rename']);
     assert.equal(await page.locator('.cp-callout a', { hasText: 'Repair remote access' }).count(), 0);
     assert.equal(await page.locator('.cp-callout a', { hasText: 'See how to fix it' }).count(), 1);
