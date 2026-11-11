@@ -114,20 +114,25 @@ function render_agent_workspace(array $ctx): void
     // its tab allowlist is narrowed to match, so ?tab= cannot resurrect a panel.
     $windowsSurface = !empty($ctx['windowsSurface']);
 
-    // Tab definitions (order = display order). Keys MUST match the agent.php allowlist.
+    // Visible tabs (order = display order): [label, the part of the label a phone leaves out, panels].
+    // Each tab shows one or more of the panels below. The panel keys are agent.php's allowlist and do
+    // not change; a tab is named by its first panel. A link to a panel that is not a tab's first one
+    // (?tab=console, ?tab=scripts, ?tab=performance) opens its tab and scrolls to that panel.
     $tabs = $windowsSurface
         ? [
-            'overview' => 'Overview',
-            'performance' => 'Performance',
-            'software' => 'Software & updates',
-            'actions'  => 'Tools',
-            'console'  => 'Commands',
-            'scripts'  => 'Scripts',
-            'timeline' => 'Activity',
-            'details' => 'Computer details',
+            'overview' => ['Overview', '', ['overview']],
+            'software' => ['Updates', ' and software', ['software']],
+            'actions'  => ['Run', '', ['actions', 'console', 'scripts']],
+            'timeline' => ['Activity', '', ['timeline']],
+            'details'  => ['Details', '', ['details', 'performance']],
         ]
-        : ['overview' => 'Overview', 'timeline' => 'Timeline'];
-    if (!isset($tabs[$active])) $active = 'overview';
+        : ['overview' => ['Overview', '', ['overview']], 'timeline' => ['Timeline', '', ['timeline']]];
+    $tabOf = [];
+    foreach ($tabs as $key => $tabDef) foreach ($tabDef[2] as $panel) $tabOf[$panel] = $key;
+    if (!isset($tabOf[$active])) $active = 'overview';
+    $activeTab = $tabOf[$active];
+    // A panel is shown when its tab is the selected one. Several panels can be shown at once.
+    $shown = static fn(string $panel): string => (($tabOf[$panel] ?? '') === $activeTab) ? ' active' : '';
 
     // ── Page header (outside tabs) — reuses the exact page-head closure (Remote In stays here). ──
     echo '<div class="ep-workspace ep-windows" data-ep-workspace data-agent-id="' . $id . '">';
@@ -138,23 +143,23 @@ function render_agent_workspace(array $ctx): void
     ?>
 <div class="ws" data-ws>
   <div class="ws-tabs" role="tablist" aria-label="Computer sections">
-    <?php foreach ($tabs as $key => $label): $on = ($key === $active); ?>
+    <?php foreach ($tabs as $key => [$label, $labelMore, $tabPanels]): $on = ($key === $activeTab); ?>
       <button type="button" class="ws-tab<?= $on ? ' active' : '' ?>" role="tab"
               id="ws-tab-<?= $key ?>" data-ws-tab="<?= $key ?>"
-              tabindex="<?= $on ? '0' : '-1' ?>" aria-selected="<?= $on ? 'true' : 'false' ?>" aria-controls="ws-panel-<?= $key ?>"><?= e($label) ?></button>
+              tabindex="<?= $on ? '0' : '-1' ?>" aria-selected="<?= $on ? 'true' : 'false' ?>" aria-controls="<?= e(implode(' ', array_map(static fn(string $k): string => 'ws-panel-' . $k, $tabPanels))) ?>"><?= e($label) ?><?php if ($labelMore !== ''): ?><span class="cp-tab-more"><?= e($labelMore) ?></span><?php endif; ?></button>
     <?php endforeach; ?>
   </div>
 
   <?php // ── OVERVIEW ── ?>
-  <div class="ws-panel<?= $active === 'overview' ? ' active' : '' ?>" id="ws-panel-overview"
-       role="tabpanel" aria-labelledby="ws-tab-overview" data-ws-panel="overview">
+  <div class="ws-panel<?= $shown('overview') ?>" id="ws-panel-overview"
+       role="tabpanel" aria-labelledby="ws-tab-overview" data-ws-panel="overview" data-ws-in="overview">
     <section class="ep-section"><h2>Needs attention</h2><div class="ep-attention">
     <?php foreach (($ctx['summary'] ?? []) as $item):
         if (in_array($item['key'], ['status','quiet'], true)) continue;
         if (($item['severity'] ?? '') === 'ok') continue;
         $detail = ['alerts'=>'Review the readings and rules behind these monitoring alerts.', 'updates'=>'Check the update list before choosing what to install.', 'jobs'=>'Review the result before retrying an action.'][$item['key']] ?? '';
         $label = ['alerts'=>'View alerts','updates'=>'Review updates','jobs'=>'View results'][$item['key']] ?? 'View details';
-        mp_endpoint_attention($item['key']==='updates'?'updates':($item['key']==='alerts'?'alerts':'warning'),$item['label'],$detail,$label,'agent.php?id='.$id.'&tab='.$item['tab'].($item['key']==='alerts'?'#open-alerts':''));
+        mp_endpoint_attention($item['key']==='updates'?'updates':($item['key']==='alerts'?'alerts':'warning'),$item['label'],$detail,$label,'agent.php?id='.$id.'&tab='.$item['tab'].(['alerts'=>'#open-alerts','jobs'=>'#recent-commands'][$item['key']] ?? ''));
     endforeach; ?>
     <?php foreach (($ctx['summary'] ?? []) as $item) if ($item['key']==='quiet'): ?><p class="ep-quiet"><?= mp_endpoint_icon('check') ?><?= e($item['label']) ?></p><?php endif; ?>
     </div></section>
@@ -164,17 +169,22 @@ function render_agent_workspace(array $ctx): void
   </div>
 
   <?php if ($windowsSurface): // Windows-only panels ?>
-  <div class="ws-panel<?= $active === 'performance' ? ' active' : '' ?>" id="ws-panel-performance" role="tabpanel" aria-labelledby="ws-tab-performance" data-ws-panel="performance">
-    <?php $C['perf'](); ?>
+  <?php // ── SOFTWARE (Patch status + Third-party apps; render_inventory stays on Overview) ── ?>
+  <div class="ws-panel<?= $shown('software') ?>" id="ws-panel-software"
+       role="tabpanel" aria-labelledby="ws-tab-software" data-ws-panel="software" data-ws-in="software">
+    <?php $C['patch'](); $C['winget'](); if (isset($C['softwareInventory'])) $C['softwareInventory'](); ?>
+    <?php // Phase 6.2a: "Security posture" evidence section — DEFAULT-OFF (vuln.enabled); the
+    // closure itself gates on cfg() and renders nothing while off. ?>
+    <?php if (!empty($C['vuln']) && is_callable($C['vuln'])) { $C['vuln'](); } ?>
   </div>
-  <div class="ws-panel<?= $active === 'details' ? ' active' : '' ?>" id="ws-panel-details" role="tabpanel" aria-labelledby="ws-tab-details" data-ws-panel="details">
-    <?php $C['system'](); $C['inventory'](); ?><details class="ep-disclosure"><summary>Remove this computer</summary><?php $C['archive'](); ?></details>
-  </div>
-  <?php // ── ACTIONS (Governed Quick Actions; same tools.enabled behavior) ── ?>
-  <div class="ws-panel<?= $active === 'actions' ? ' active' : '' ?>" id="ws-panel-actions"
-       role="tabpanel" aria-labelledby="ws-tab-actions" data-ws-panel="actions">
+
+
+  <?php // ── RUN: three panels under one tab. Tools (governed; same tools.enabled behavior), then the
+        // administrator's command and saved-script forms, then what was run. ── ?>
+  <div class="ws-panel<?= $shown('actions') ?>" id="ws-panel-actions"
+       role="tabpanel" aria-labelledby="ws-tab-actions" data-ws-panel="actions" data-ws-in="actions">
     <?php if ($toolsOn): $C['quickactions'](); else: ?>
-      <section class="card"><h3>Quick actions</h3>
+      <section class="card"><h3>Tools</h3>
         <p class="muted small">Device tools have not been enabled for this workspace. Contact your Milepost administrator to set them up.</p>
       </section>
     <?php endif; ?>
@@ -182,42 +192,38 @@ function render_agent_workspace(array $ctx): void
     <?php if (isset($C['bitdefender'])) $C['bitdefender'](); ?>
   </div>
 
-  <?php // ── CONSOLE (raw command form is admin-only inside runcmd; techs see only Recent commands) ── ?>
-  <div class="ws-panel<?= $active === 'console' ? ' active' : '' ?>" id="ws-panel-console"
-       role="tabpanel" aria-labelledby="ws-tab-console" data-ws-panel="console">
+  <?php // ── CONSOLE (the raw command form is admin-only inside runcmd; technicians see why) ── ?>
+  <div class="ws-panel<?= $shown('console') ?>" id="ws-panel-console"
+       role="tabpanel" aria-labelledby="ws-tab-actions" data-ws-panel="console" data-ws-in="actions">
     <?php $C['runcmd'](); ?>
     <?php if (!$isAdmin): ?>
       <section class="card"><h3>Run a command</h3>
-        <p class="muted small">An administrator is needed to run a command. Available checks and repairs are in <b>Tools</b>.</p>
+        <p class="muted small">An administrator is needed to run a command. Available checks and repairs are in <b>Tools</b>, above.</p>
       </section>
     <?php endif; ?>
-    <?php $C['recent'](); ?>
   </div>
 
-  <?php // ── SOFTWARE (Patch status + Third-party apps; render_inventory stays on Overview) ── ?>
-  <div class="ws-panel<?= $active === 'software' ? ' active' : '' ?>" id="ws-panel-software"
-       role="tabpanel" aria-labelledby="ws-tab-software" data-ws-panel="software">
-    <?php $C['patch'](); $C['winget'](); if (isset($C['softwareInventory'])) $C['softwareInventory'](); ?>
-    <?php // Phase 6.2a: "Security posture" evidence section — DEFAULT-OFF (vuln.enabled); the
-    // closure itself gates on cfg() and renders nothing while off. ?>
-    <?php if (!empty($C['vuln']) && is_callable($C['vuln'])) { $C['vuln'](); } ?>
-  </div>
-
-  <?php // ── SCRIPTS (saved-script run is admin-only; techs see a notice) ── ?>
-  <div class="ws-panel<?= $active === 'scripts' ? ' active' : '' ?>" id="ws-panel-scripts"
-       role="tabpanel" aria-labelledby="ws-tab-scripts" data-ws-panel="scripts">
+  <?php // ── SCRIPTS (saved-script run is admin-only; technicians see a notice) ── ?>
+  <div class="ws-panel<?= $shown('scripts') ?>" id="ws-panel-scripts"
+       role="tabpanel" aria-labelledby="ws-tab-actions" data-ws-panel="scripts" data-ws-in="actions">
     <?php if ($isAdmin): $C['runscript'](); else: ?>
-      <section class="card"><h3>Run saved script</h3>
-        <p class="muted small">Running saved scripts on a device is admin-only.
-          View the library under <a href="automation.php">Automation</a>.</p>
+      <section class="card"><h3>Run a saved script</h3>
+        <p class="muted small">An administrator is needed to run a saved script on a computer.
+          The library is under <a href="automation.php">Scripts and fixes</a>.</p>
       </section>
     <?php endif; ?>
+  </div>
+
+  <?php // ── What was run: last under Run, whichever of its three panels a link opened. Not a tab key. ── ?>
+  <div class="ws-panel<?= $shown('console') ?>" id="recent-commands"
+       role="tabpanel" aria-labelledby="ws-tab-actions" data-ws-panel="recent" data-ws-in="actions">
+    <?php $C['recent'](); ?>
   </div>
   <?php endif; /* Windows-only panels */ ?>
 
   <?php // ── TIMELINE (read-only feed from agent_timeline.php; lazy-loads on first activation) ── ?>
-  <div class="ws-panel<?= $active === 'timeline' ? ' active' : '' ?>" id="ws-panel-timeline"
-       role="tabpanel" aria-labelledby="ws-tab-timeline" data-ws-panel="timeline">
+  <div class="ws-panel<?= $shown('timeline') ?>" id="ws-panel-timeline"
+       role="tabpanel" aria-labelledby="ws-tab-timeline" data-ws-panel="timeline" data-ws-in="timeline">
     <section class="card">
       <div class="card-head"><h3>Activity</h3>
         <button type="button" class="btn-sm btn-ghost" data-tl-refresh>Refresh</button></div>
@@ -240,6 +246,14 @@ function render_agent_workspace(array $ctx): void
       </div>
     </section>
   </div>
+  <?php if ($windowsSurface): // Details: the computer's record, then how it has been running ?>
+  <div class="ws-panel<?= $shown('details') ?>" id="ws-panel-details" role="tabpanel" aria-labelledby="ws-tab-details" data-ws-panel="details" data-ws-in="details">
+    <?php $C['system'](); $C['inventory'](); ?><details class="ep-disclosure" id="remove-computer"><summary>Remove this computer</summary><?php $C['archive'](); ?></details>
+  </div>
+  <div class="ws-panel<?= $shown('performance') ?>" id="ws-panel-performance" role="tabpanel" aria-labelledby="ws-tab-details" data-ws-panel="performance" data-ws-in="details">
+    <?php $C['perf'](); ?>
+  </div>
+  <?php endif; ?>
 </div>
 
 <?php // ── Persistent job/output panel (OUTSIDE the tab panels; survives tab switches) ── ?>
@@ -262,30 +276,49 @@ function render_agent_workspace(array $ctx): void
   var AGENT = <?= (int)$id ?>;
   var CSRF  = <?= json_encode($csrf) ?>;
   var TABS  = ['overview','actions','console','software','scripts','timeline','performance','details'];
+  var START = <?= json_encode($active) ?>;   // the panel this page was opened on (allowlisted by agent.php)
 
   function el(tag, cls, txt) { var n = document.createElement(tag); if (cls) n.className = cls;
     if (txt !== undefined && txt !== null) n.textContent = txt; return n; }
 
-  /* ── Tabs: switch active panel + button, persist to URL (?tab=…) so reload restores it. ── */
+  /* ── Tabs. Five visible tabs over the eight panels: a tab shows every panel whose data-ws-in names it.
+     `key` is a panel key from TABS (the page's allowlist). The address keeps that key (?tab=…), so a
+     reload, an old link and a form's return all land on the same panel; a key that is not its tab's
+     first panel (console, scripts, performance) also scrolls to that panel. ── */
   var wrap = document.querySelector('[data-ws]');
   var tabBtns = wrap ? wrap.querySelectorAll('[data-ws-tab]') : [];
   var panels  = wrap ? wrap.querySelectorAll('[data-ws-panel]') : [];
-  function activate(key, push) {
-    if (TABS.indexOf(key) === -1) key = 'overview';
+  function panelOf(key) { return wrap ? wrap.querySelector('[data-ws-panel="' + key + '"]') : null; }
+  function tabOf(key) { var panel = panelOf(key); return panel ? panel.getAttribute('data-ws-in') : 'overview'; }
+  /* Bring something on the shown tab into view. A closed disclosure around it is opened first. */
+  function reveal(node) {
+    if (!node) return;
+    for (var up = node; up && up !== document.body; up = up.parentNode) {
+      if (up.tagName === 'DETAILS') up.open = true;
+    }
+    try { node.scrollIntoView({ block: 'start' }); } catch (e) {}
+  }
+  function activate(key, push, targetId) {
+    if (TABS.indexOf(key) === -1 || !panelOf(key)) key = 'overview';
+    var tab = tabOf(key);
     for (var i = 0; i < tabBtns.length; i++) {
-      var on = tabBtns[i].getAttribute('data-ws-tab') === key;
+      var on = tabBtns[i].getAttribute('data-ws-tab') === tab;
       tabBtns[i].classList.toggle('active', on);
       tabBtns[i].setAttribute('aria-selected', on ? 'true' : 'false');
       tabBtns[i].tabIndex = on ? 0 : -1;
     }
     for (var j = 0; j < panels.length; j++) {
-      panels[j].classList.toggle('active', panels[j].getAttribute('data-ws-panel') === key);
+      panels[j].classList.toggle('active', panels[j].getAttribute('data-ws-in') === tab);
     }
     if (push) {
       try { var u = new URL(window.location.href); u.searchParams.set('id', AGENT); u.searchParams.set('tab', key);
+            u.hash = targetId ? '#' + targetId : '';
             window.history.replaceState(null, '', u.toString()); } catch (e) {}
     }
-    if (key === 'timeline') timelineInit();
+    if (tab === 'timeline') timelineInit();
+    var target = targetId ? document.getElementById(targetId) : null;
+    if (target && wrap.contains(target)) reveal(target);
+    else if (key !== tab) reveal(panelOf(key));
   }
   for (var t = 0; t < tabBtns.length; t++) {
     tabBtns[t].addEventListener('click', function (ev) { activate(ev.currentTarget.getAttribute('data-ws-tab'), true); });
@@ -299,13 +332,65 @@ function render_agent_workspace(array $ctx): void
       ev.preventDefault(); tabBtns[next].focus(); activate(tabBtns[next].getAttribute('data-ws-tab'), true);
     });
   }
-  document.querySelectorAll('[data-ep-tab]').forEach(function(link) { link.addEventListener('click', function(ev) { ev.preventDefault(); activate(link.dataset.epTab,true); }); });
+  /* Links on this page to one of its own panels switch without a page load. The fragment, when the link
+     has one, is where it lands (the open alerts block, recent commands). */
+  document.querySelectorAll('[data-ep-tab]').forEach(function(link) { link.addEventListener('click', function(ev) {
+    ev.preventDefault();
+    var hash = (link.getAttribute('href') || '').split('#')[1] || '';
+    activate(link.dataset.epTab, true, hash);
+  }); });
+
+  /* ── Page head: the two menus and the buttons that open a panel. Nothing here runs anything: a tool is
+     run from its own row on the Run tab, and Restart only chooses "Restart" in the command form. ── */
+  var menus = document.querySelectorAll('[data-cp-menu]');
+  function closeMenus(except) { for (var m = 0; m < menus.length; m++) if (menus[m] !== except) menus[m].open = false; }
+  for (var m = 0; m < menus.length; m++) {
+    menus[m].addEventListener('toggle', function (ev) { if (ev.currentTarget.open) closeMenus(ev.currentTarget); });
+  }
+  document.addEventListener('click', function (ev) {
+    if (!(ev.target instanceof Element) || !ev.target.closest('[data-cp-menu]')) closeMenus(null);
+  });
+  document.addEventListener('keydown', function (ev) {
+    if (ev.key !== 'Escape') return;
+    for (var m = 0; m < menus.length; m++) {
+      if (menus[m].open) { menus[m].open = false; var s = menus[m].querySelector('summary'); if (s) s.focus(); }
+    }
+  });
+  document.querySelectorAll('[data-cp-go]').forEach(function (link) {
+    link.addEventListener('click', function (ev) {
+      var key = link.getAttribute('data-cp-go');
+      if (!panelOf(key)) return;                       // not on this page: follow the link
+      ev.preventDefault();
+      closeMenus(null);
+      activate(key, true, link.getAttribute('data-cp-target') || '');
+      if (!link.hasAttribute('data-cp-target')) reveal(panelOf(key));
+      if (link.hasAttribute('data-cp-restart')) {
+        var type = document.getElementById('job_type');
+        if (type) { type.value = 'restart'; type.dispatchEvent(new Event('change', { bubbles: true })); type.focus(); }
+      } else {
+        var first = link.hasAttribute('data-cp-target')
+          ? document.querySelector('#' + link.getAttribute('data-cp-target') + ' input:not([type=hidden]), #' + link.getAttribute('data-cp-target') + ' button, #' + link.getAttribute('data-cp-target') + ' summary')
+          : panelOf(key).querySelector('select, textarea, input:not([type=hidden]), summary, button');
+        if (first) first.focus({ preventScroll: true });
+      }
+    });
+  });
+  /* "Last seen" in the reader's own time: "today, 9:12 am" or "Nov 6, 2:40 pm". */
+  document.querySelectorAll('time[data-cp-when]').forEach(function (node) {
+    var at = new Date(node.getAttribute('datetime'));
+    if (isNaN(at.getTime())) return;
+    var now = new Date();
+    var time = at.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }).toLowerCase();
+    node.textContent = at.toDateString() === now.toDateString() ? 'today, ' + time
+      : at.toLocaleDateString(undefined, at.getFullYear() === now.getFullYear() ? { month: 'short', day: 'numeric' } : { month: 'short', day: 'numeric', year: 'numeric' }) + ', ' + time;
+  });
 
   /* Inject a hidden {tab} into every agent.php POST form so the PRG redirect returns to this tab.
      (Quick Actions use tools_action.php via fetch and are unaffected; archive redirects to index.php
      and ignores tab.) Keeps the frozen card closures untouched. */
   for (var p = 0; p < panels.length; p++) {
     var pk = panels[p].getAttribute('data-ws-panel');
+    if (TABS.indexOf(pk) === -1) pk = panels[p].getAttribute('data-ws-in');
     var forms = panels[p].querySelectorAll('form');
     for (var f = 0; f < forms.length; f++) {
       if (forms[f].querySelector('input[name="tab"]')) continue;
@@ -378,11 +463,31 @@ function render_agent_workspace(array $ctx): void
       .then(function (d) {
         qaWrap.textContent = '';
         if (!d.ok || !d.enabled || !(d.actions || []).length) {
-          qaWrap.appendChild(el('p', 'muted small', d.enabled === false ? 'Quick Actions are turned off.' : 'No quick actions available for your role.'));
+          qaWrap.appendChild(el('p', 'muted small', d.enabled === false ? 'Tools are turned off.' : 'No tools are available for your role.'));
           return;
         }
-        for (var i = 0; i < d.actions.length; i++) qaWrap.appendChild(actionRow(d.actions[i]));
+        var menuTools = document.querySelector('[data-cp-tools]');
+        for (var i = 0; i < d.actions.length; i++) {
+          var toolRow = actionRow(d.actions[i]);
+          qaWrap.appendChild(toolRow);
+          if (menuTools) menuTools.appendChild(menuTool(d.actions[i], toolRow));
+        }
+        if (menuTools && menuTools.children.length) menuTools.hidden = false;
       }).catch(function () { qaWrap.textContent = 'Tools could not be loaded. Refresh this page to try again.'; });
+  }
+  /* One entry in the head's "Run a tool" menu: it opens that tool's row on the Run tab. The row's own
+     button, with its description and confirmation, is what runs it. */
+  function menuTool(a, toolRow) {
+    var item = el('button', null, a.display_name);
+    item.type = 'button';
+    item.addEventListener('click', function () {
+      closeMenus(null);
+      activate('actions', true);
+      toolRow.open = true;
+      reveal(toolRow);
+      var s = toolRow.querySelector('summary'); if (s) s.focus({ preventScroll: true });
+    });
+    return item;
   }
   function actionRow(a) {
     var wrapEl = el('details', 'qa-item'), head = el('summary', 'qa-head');
@@ -530,6 +635,12 @@ function render_agent_workspace(array $ctx): void
   // If the workspace loads directly on the Timeline tab (?tab=timeline), fetch immediately.
   var initActive = wrap ? (wrap.querySelector('.ws-tab.active') || {}) : {};
   if (initActive.getAttribute && initActive.getAttribute('data-ws-tab') === 'timeline') timelineInit();
+  // A link that named a panel under its tab (?tab=console, scripts, performance), or a place on the shown
+  // tab (#recent-commands, #rename), lands there. The open alerts block brings itself into view.
+  var startHash = (window.location.hash || '').slice(1);
+  var startTarget = /^[a-z][a-z0-9-]*$/.test(startHash) ? document.getElementById(startHash) : null;
+  if (startTarget && wrap && wrap.contains(startTarget) && startTarget.closest('.ws-panel.active') && !startTarget.hasAttribute('data-open-alerts')) reveal(startTarget);
+  else if (START !== tabOf(START)) reveal(panelOf(START));
 })();
 </script>
 <?php

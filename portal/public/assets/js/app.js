@@ -573,9 +573,10 @@
         bar.classList.toggle('is-full', has && pct >= 90);
       }
     });
-    var u = box.querySelector('[data-metric="uptime"]');
+    // Uptime and the signed-in person are shown with the facts under the computer's name, outside this card.
+    var u = box.querySelector('[data-metric="uptime"]') || document.querySelector('[data-metric="uptime"]');
     if (u) u.textContent = (d.uptime_secs === null || d.uptime_secs === undefined) ? 'Not reported' : humanUptime(d.uptime_secs);
-    var us = box.querySelector('[data-metric="user"]');
+    var us = box.querySelector('[data-metric="user"]') || document.querySelector('[data-metric="user"]');
     if (us) us.textContent = d.logged_user ? d.logged_user : 'Not reported';
     var dot = box.querySelector('[data-live-dot]');
     if (dot) dot.className = 'dot ' + (d.online ? 'dot-on' : 'dot-off');
