@@ -273,7 +273,7 @@ function render_agent_workspace(array $ctx): void
 <footer class="ep-footer"><span><?= trim((string)($ctx['agentVersion'] ?? '')) !== '' ? 'Milepost agent ' . e((string)$ctx['agentVersion']) : 'Milepost agent version not reported yet' ?></span><span>Choose a section above to inspect or manage this computer.</span></footer>
 </div>
 <script src="assets/js/endpoint.js?v=<?= MP_ASSET_VER ?>" defer></script>
-<script src="assets/js/computer_alerts.js?v=<?= MP_ASSET_VER ?>-oa2" defer></script>
+<script src="assets/js/computer_alerts.js?v=<?= MP_ASSET_VER ?>-oa3" defer></script>
 
 <script>
 /* Phase 5 Tier B — Technician Workspace controller (vanilla JS; textContent/createElement only). */
@@ -381,14 +381,17 @@ function render_agent_workspace(array $ctx): void
       }
     });
   });
-  /* "Last seen" in the reader's own time: "today, 9:12 am" or "Nov 6, 2:40 pm". */
+  /* "Last seen" on the person's own clock (tlClockPrefs, below): "today, 9:12 am" or "Nov 6, 2:40 pm". */
   document.querySelectorAll('time[data-cp-when]').forEach(function (node) {
     var at = new Date(node.getAttribute('datetime'));
     if (isNaN(at.getTime())) return;
-    var now = new Date();
-    var time = at.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }).toLowerCase();
-    node.textContent = at.toDateString() === now.toDateString() ? 'today, ' + time
-      : at.toLocaleDateString(undefined, at.getFullYear() === now.getFullYear() ? { month: 'short', day: 'numeric' } : { month: 'short', day: 'numeric', year: 'numeric' }) + ', ' + time;
+    var clock = tlClockPrefs(), then = tlParts(at, clock), today = tlParts(new Date(), clock);
+    var time = tlClock(then, clock);
+    var options = { timeZone: clock.zone, month: 'short', day: 'numeric' };
+    if (then.year !== today.year) options.year = 'numeric';
+    node.textContent = (then.year === today.year && then.month === today.month && then.day === today.day)
+      ? 'today, ' + time : new Intl.DateTimeFormat(clock.lang, options).format(at) + ', ' + time;
+    node.title = tlFull(at, clock);
   });
 
   /* Inject a hidden {tab} into every agent.php POST form so the PRG redirect returns to this tab.
@@ -589,10 +592,11 @@ function render_agent_workspace(array $ctx): void
     for (var key in rawEvent) ev[key] = rawEvent[key];
     ev.title = plain.title; ev.detail = plain.detail;
     var li = el('li', 'ws-tl-item tl-row');
-    // the time it happened, on the reader's own clock; the full date and time are in the title
+    // the time it happened, on the person's own clock; the full date and time, with the zone, are in the title
     var at = ev.epoch ? new Date(ev.epoch * 1000) : null;
-    var when = el('time', 'tl-time', at ? tlClock(at) : (ev.ts || ''));
-    if (at) { when.dateTime = at.toISOString(); when.title = at.toLocaleString(undefined, { dateStyle: 'full', timeStyle: 'short' }); }
+    var clock = at ? tlClockPrefs() : null;
+    var when = el('time', 'tl-time', at ? tlClock(tlParts(at, clock), clock) : (ev.ts || ''));
+    if (at) { when.dateTime = at.toISOString(); when.title = tlFull(at, clock); }
     li.appendChild(when);
     var body = el('div', 'ws-tl-body');
     var line = el('div', 'ws-tl-title');
@@ -614,15 +618,48 @@ function render_agent_workspace(array $ctx): void
     li.appendChild(body);
     return li;
   }
-  /* "2:41 pm", on the reader's own clock. */
-  function tlClock(at) { return at.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }).toLowerCase(); }
-  /* The heading of a day: "Today", "Yesterday, Sunday, Nov 8", "Friday, Nov 6" (with the year when it is not this one). */
-  function tlDay(at, now) {
-    var day = new Date(at.getFullYear(), at.getMonth(), at.getDate()), today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-    var gone = Math.round((today - day) / 86400000);
+  /* How this person reads a clock: their time zone and 12 or 24 hours, from their 8 West ID preferences,
+     which the layout puts on <html> (data-time-zone, data-time-format). The same rules Audit trail uses,
+     so the two pages show one clock time for one moment. A zone the browser does not know is not used:
+     the browser's own zone is, so a time is always shown. Read each time the list is drawn. */
+  function tlClockPrefs() {
+    var prefs = document.documentElement.dataset, lang = document.documentElement.lang || undefined, zone;
+    var named = prefs.timeZone || '';
+    if (/^[A-Za-z0-9_+\/-]{1,64}$/.test(named) && named !== 'system') {
+      try { new Intl.DateTimeFormat('en-US', { timeZone: named }); zone = named; } catch (e) { zone = undefined; }
+    }
+    try { new Intl.DateTimeFormat(lang); } catch (e) { lang = undefined; }
+    var format = prefs.timeFormat || 'locale';
+    return { zone: zone, lang: lang, h24: format === '24h' || (format === 'locale' && lang === 'en-GB') };
+  }
+  /* The calendar date and the hour and minute of a moment, in that zone. */
+  function tlParts(at, clock) {
+    var out = {};
+    new Intl.DateTimeFormat('en-US', { timeZone: clock.zone, year: 'numeric', month: 'numeric', day: 'numeric',
+                                      hour: 'numeric', minute: 'numeric', hourCycle: 'h23' })
+      .formatToParts(at).forEach(function (part) { if (part.type !== 'literal') out[part.type] = parseInt(part.value, 10); });
+    return out;
+  }
+  /* "2:41 pm", or "14:41" for a person who reads 24 hours. */
+  function tlClock(parts, clock) {
+    var minute = (parts.minute < 10 ? '0' : '') + parts.minute;
+    if (clock.h24) return (parts.hour < 10 ? '0' : '') + parts.hour + ':' + minute;
+    return (parts.hour % 12 || 12) + ':' + minute + (parts.hour < 12 ? ' am' : ' pm');
+  }
+  /* The whole date and time, with the name of the zone it is told in. */
+  function tlFull(at, clock) {
+    return new Intl.DateTimeFormat(clock.lang, { timeZone: clock.zone, weekday: 'long', year: 'numeric', month: 'long', day: 'numeric',
+                                                 hour: 'numeric', minute: '2-digit', hour12: !clock.h24, timeZoneName: 'short' }).format(at);
+  }
+  /* The heading of a day: "Today", "Yesterday, Sunday, Nov 8", "Friday, Nov 6" (with the year when it is not
+     this one). A day is a day on that person's calendar, in their zone. */
+  function tlDay(at, now, clock) {
+    var then = tlParts(at, clock), today = tlParts(now, clock);
+    var gone = Math.round((Date.UTC(today.year, today.month - 1, today.day) - Date.UTC(then.year, then.month - 1, then.day)) / 86400000);
     if (gone === 0) return 'Today';
-    var name = at.toLocaleDateString(undefined, at.getFullYear() === now.getFullYear()
-      ? { weekday: 'long', month: 'short', day: 'numeric' } : { weekday: 'long', month: 'short', day: 'numeric', year: 'numeric' });
+    var options = { timeZone: clock.zone, weekday: 'long', month: 'short', day: 'numeric' };
+    if (then.year !== today.year) options.year = 'numeric';
+    var name = new Intl.DateTimeFormat(clock.lang, options).format(at);
     return gone === 1 ? 'Yesterday, ' + name : name;
   }
   /* Which filter an event belongs to. Read from what the feed already sends: its source, its type, its icon
@@ -642,11 +679,11 @@ function render_agent_workspace(array $ctx): void
   function timelineDraw() {
     if (!tlList) return;
     tlList.textContent = '';
-    var now = new Date(), lastDay = null, shown = 0;
+    var now = new Date(), lastDay = null, shown = 0, clock = tlClockPrefs();
     tlEvents.forEach(function (ev) {
       if (tlKindShown !== 'all' && tlKind(ev) !== tlKindShown) return;
       var at = ev.epoch ? new Date(ev.epoch * 1000) : null;
-      var day = at ? tlDay(at, now) : 'Earlier';
+      var day = at ? tlDay(at, now, clock) : 'Earlier';
       if (day !== lastDay) {
         var head = el('li', 'ws-tl-day');
         head.appendChild(el('h5', null, day));

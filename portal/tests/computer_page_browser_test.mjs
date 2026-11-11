@@ -57,8 +57,8 @@ try {
   assert.match(log, /sign in:/, 'the screens gallery server started: ' + log.slice(-800));
   browser = await chromium.launch({ headless: true });
 
-  async function open(width, uid) {
-    const context = await browser.newContext({ viewport: { width, height: 900 } });
+  async function open(width, uid, options = {}) {
+    const context = await browser.newContext({ viewport: { width, height: 900 }, ...options });
     const page = await context.newPage();
     page.on('pageerror', (e) => errors.push(width + ': ' + e.message));
     const posts = [];
@@ -253,7 +253,9 @@ try {
 
   // ---- Activity: what happened, by day, with the time it happened and a filter
   {
-    const { context, page } = await open(1440, 1);
+    // The browser is somewhere else (Tokyo) than the person's own time zone, which comes from their 8 West ID
+    // preferences on <html>: the page must tell the time in the person's zone, as Audit trail does.
+    const { context, page } = await open(1440, 1, { timezoneId: 'Asia/Tokyo' });
     const server = await computerId(page, 'Practice server');
     const list = page.locator('[data-tl-list]');
     const rowTexts = () => list.locator('.ws-tl-item .ws-tl-name').allInnerTexts();
@@ -273,7 +275,16 @@ try {
     assert.equal(await page.locator('[data-tl-more]').evaluate((b) => b.textContent), 'Show earlier');
 
     // a known history (test: the feed's answer is replaced by six events over three days, in two pages)
-    const now = new Date(), midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() / 1000;
+    const zone = await page.evaluate(() => document.documentElement.dataset.timeZone);
+    assert.ok(zone && zone !== 'Asia/Tokyo', 'the person\'s zone is on the page, and is not the browser\'s: ' + zone);
+    assert.notEqual(await page.evaluate(() => document.documentElement.dataset.timeFormat), '24h');
+    // the calendar day and clock time of a moment in a zone, worked out here the way a person would read it
+    const inZone = (epoch, z) => Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: z, year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric', hourCycle: 'h23' })
+      .formatToParts(new Date(epoch * 1000)).filter((p) => p.type !== 'literal').map((p) => [p.type, Number(p.value)]));
+    const clock12 = (epoch, z) => { const p = inZone(epoch, z); return (p.hour % 12 || 12) + ':' + String(p.minute).padStart(2, '0') + (p.hour < 12 ? ' am' : ' pm'); };
+    const clock24 = (epoch, z) => { const p = inZone(epoch, z); return String(p.hour).padStart(2, '0') + ':' + String(p.minute).padStart(2, '0'); };
+    const nowEpoch = Math.floor(Date.now() / 1000), nowThere = inZone(nowEpoch, zone);
+    const midnight = nowEpoch - (nowThere.hour * 3600 + nowThere.minute * 60 + nowThere.second);   // the start of today, in the person's zone
     const at = (secondsFromMidnight) => Math.floor(midnight + secondsFromMidnight);
     const ev = (o) => ({ ts: '', severity: 'info', status: null, actor: null, job_id: null, alert_id: null, detail: '', ...o });
     const firstPage = [
@@ -303,6 +314,30 @@ try {
     assert.equal(await list.locator('.ws-tl-item').nth(3).locator('.ws-tl-detail').innerText(), 'Drive C: is 96% full (threshold 90%)');
     assert.equal(await page.locator('[data-tl-more]').isVisible(), true);
     assert.equal(await page.locator('[data-tl-more]').innerText(), 'Show earlier');
+
+    // the times are the person's, not the browser's: their zone, 12 hours, and the zone named on hover
+    const shownTimes = () => list.locator('.tl-time').allInnerTexts();
+    const epochs = firstPage.map((e) => e.epoch);
+    assert.deepEqual(await shownTimes(), epochs.map((e) => clock12(e, zone)), 'each time is told in the person\'s zone');
+    assert.notDeepEqual(epochs.map((e) => clock12(e, zone)), epochs.map((e) => clock12(e, 'Asia/Tokyo')), '(which is not what the browser\'s zone would give)');
+    const hover = await list.locator('.tl-time').first().getAttribute('title');
+    assert.match(hover, /\b20\d\d\b/, 'the hover has the full date: ' + hover);
+    assert.match(hover, /(?:[A-Z]{2,5}|GMT[+-]\d{1,2}(?::\d\d)?)$/, 'and ends with the name of the zone: ' + hover);
+    assert.equal(await list.locator('.tl-time').first().getAttribute('datetime'), new Date(epochs[0] * 1000).toISOString(), 'the exact moment is kept beside it');
+    // a person who reads 24 hours
+    const redraw = async (prefs) => { await page.evaluate((p) => { for (const k in p) document.documentElement.dataset[k] = p[k]; }, prefs); await pickAll(); };
+    const pickAll = async () => { await page.locator('[data-tl-filter]', { hasText: 'Alerts' }).click(); await page.locator('[data-tl-filter]', { hasText: /^All$/ }).click(); };
+    await redraw({ timeFormat: '24h' });
+    assert.deepEqual(await shownTimes(), epochs.map((e) => clock24(e, zone)), '24 hours when that is the person\'s choice');
+    await redraw({ timeFormat: '12h', timeZone: 'Europe/Berlin' });
+    assert.deepEqual(await shownTimes(), epochs.map((e) => clock12(e, 'Europe/Berlin')), 'another zone, another clock time');
+    // a zone the browser does not know, or none: the browser's own zone is used, so a time is always shown
+    for (const bad of ['Not/A_Zone', '<script>', 'system', '']) {
+      await redraw({ timeZone: bad });
+      assert.deepEqual(await shownTimes(), epochs.map((e) => clock12(e, 'Asia/Tokyo')), 'an unusable zone falls back to the browser\'s: ' + JSON.stringify(bad));
+    }
+    await redraw({ timeFormat: 'locale', timeZone: zone });
+    assert.deepEqual(await shownTimes(), epochs.map((e) => clock12(e, zone)));
 
     // the filter narrows what has been read
     const pick = (label) => page.locator('[data-tl-filter]', { hasText: label }).click();
