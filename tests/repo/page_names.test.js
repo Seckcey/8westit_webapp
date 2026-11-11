@@ -201,8 +201,16 @@ test('a removed teammate is kept, switched off and stamped, and sign-in refuses 
   assert.ok(bySubject > attempt.indexOf("tenant_resolve_by('suite_subject', $subject)") && bySubject < bind && bySubject < sync && bySubject < create,
     'found by identity: refused before anything is written');
   assert.ok(byAddress > 0 && byAddress < bind, 'found by address: refused before an identity could be tied to the row');
-  assert.ok(attempt.includes("if ($byLocal !== null && !empty($byLocal['removed_at'])) $byLocal = null;"), 'a removed row is no candidate by username');
-  assert.strictEqual(attempt.split("return suite_sso_refuse('user_removed', $subject);").length - 1, 2);
+  // by username: a removed row with no address of its own is that person (refused); with an address it is no candidate
+  const byName = attempt.slice(attempt.indexOf("if ($byLocal !== null && !empty($byLocal['removed_at'])) {"), attempt.indexOf('$user = suite_sso_pick_user($byEmail, $byLocal);'));
+  assert.ok(byName.includes("if ($byEmail === null && trim((string)($byLocal['email'] ?? '')) === '') {") && byName.includes("return suite_sso_refuse('user_removed', $subject);")
+    && byName.trimEnd().endsWith("$byLocal = null;\n        }"));
+  assert.strictEqual(attempt.split("return suite_sso_refuse('user_removed', $subject);").length - 1, 3);
+  // a claim is written together with the address, inside the same try: a refusal leaves the row as it was
+  const firstWrite = Math.min(bind, sync, attempt.indexOf("'UPDATE users SET suite_subject = ?, email = ? WHERE id = ? AND tenant_id = ?'"));
+  assert.ok(attempt.indexOf('$claimed = $user !== null;') > 0 && attempt.indexOf('$claimed = $user !== null;') < firstWrite, 'nothing is written where the claim is decided');
+  assert.ok(attempt.lastIndexOf('try {', firstWrite) > attempt.indexOf('$claimed = $user !== null;'), 'every one of those writes is inside the try');
+  assert.ok(attempt.includes("if (!empty($claimed) && $syncEmail) {"));
   // the two writes that can meet somebody else's address refuse instead of raising
   for (const write of [sync, create]) {
     const after = attempt.slice(write, write + 700);

@@ -408,10 +408,47 @@ $r = $step(['step' => 'signin', 'claims' => $claims('t2u8', 'somebody.new@exampl
 t('11j: (limit) a removed row with no identity cannot recognise its person under a new address', $r['admitted'] === true
     && $userBy($r['users'], 'username', 'pat')['suite_subject'] === null && !empty($userBy($r['users'], 'username', 'pat')['removed_at']));
 
+// ── 13. A removed person on an old account with no address and no identity is not made a new one ───
+$db->exec("INSERT INTO users (id, tenant_id, username, password_hash, full_name, role, email, suite_subject, is_active, removed_at) VALUES
+    (152, 2, 'sky', 'x', 'Removed Sky', 'admin', NULL, NULL, 0, '2026-11-10 09:00:00')");
+$before = (int)$db->query('SELECT COUNT(*) FROM users')->fetchColumn();
+$r = $step(['step' => 'signin', 'claims' => $claims('t2u70', 'sky@example-msp.example.test', 'msp_owner')]);
+$sky = $userBy($r['users'], 'username', 'sky');
+t('13a: they are refused as removed, known by nothing but the username', $r['admitted'] === false && $r['uid'] === null && $denied($r, 'user_removed'));
+t('13b: no fresh account is made under the next free name, and none with the token\'s role', $count($r) === $before
+    && $userBy($r['users'], 'username', 'sky2') === null && $userBy($r['users'], 'suite_subject', 't2u70') === null);
+t('13c: their removed row is untouched', $sky['suite_subject'] === null && $sky['email'] === null && !empty($sky['removed_at']) && (int)$sky['is_active'] === 0);
+$r = $step(['step' => 'signin', 'claims' => $claims('t2u70', 'SKY@Example-MSP.example.test')]);
+t('13d: the same in other letters\' case', $r['admitted'] === false && $denied($r, 'user_removed') && $count($r) === $before);
+
+// ── 14. A refused claim leaves the row exactly as it was ───────────────────────────────────────────
+// "lee" is an old account nobody removed, with no 8 West ID identity yet. Someone arrives whose username
+// matches it but whose address already belongs to an account in another workspace.
+$db->exec("INSERT INTO users (id, tenant_id, username, password_hash, full_name, role, email, suite_subject, is_active) VALUES
+    (1153, 2, 'lee', 'x', 'Old Lee', 'tech', 'lee.old@example-msp.example.test', NULL, 1),
+    (1154, 1, 'lee-house', 'x', 'House Lee', 'tech', 'lee@example-msp.example.test', NULL, 1),
+    (1155, 2, 'kim', 'x', 'Old Kim', 'tech', 'kim.old@example-msp.example.test', NULL, 1)");
+$before = (int)$db->query('SELECT COUNT(*) FROM users')->fetchColumn();
+$r = $step(['step' => 'signin', 'claims' => $claims('t2u71', 'lee@example-msp.example.test')]);
+$lee = $userBy($r['users'], 'username', 'lee');
+t('14a: the sign-in is refused, with no error and no account', $r['admitted'] === false && $denied($r, 'account_conflict') && $count($r) === $before);
+t('14b: and the identity is NOT tied to the row it tried to claim: nothing about that row changed',
+    $lee['suite_subject'] === null && $lee['email'] === 'lee.old@example-msp.example.test' && (int)$lee['is_active'] === 1);
+t('14c: the other account is untouched too', $userBy($r['users'], 'username', 'lee-house')['suite_subject'] === null
+    && $userBy($r['users'], 'username', 'lee-house')['email'] === 'lee@example-msp.example.test');
+$r = $step(['step' => 'signin', 'claims' => $claims('t2u72', 'lee.old@example-msp.example.test')]);
+t('14d: so its real owner can still claim it', $r['admitted'] === true && $r['uid'] === 1153 && $userBy($r['users'], 'username', 'lee')['suite_subject'] === 't2u72');
+// A claim that is NOT refused still ties the identity and brings the address in step, together.
+$r = $step(['step' => 'signin', 'claims' => $claims('t2u73', 'kim@example-msp.example.test')]);
+$kim = $userBy($r['users'], 'username', 'kim');
+t('14e: a claim by username with a free address is admitted, and identity and address are both written',
+    $r['admitted'] === true && $r['uid'] === 1155 && $kim['suite_subject'] === 't2u73' && $kim['email'] === 'kim@example-msp.example.test' && $count($r) === $before);
+
 // The change to the sign-in code is deliberate and its pin moved with it.
 $authSource = (string)file_get_contents($portal . '/lib/auth.php');
 t('12: the sign-in function refuses a removed row before any write, and lib/suite_revocation.php is untouched',
-    substr_count($authSource, "suite_sso_refuse('user_removed', \$subject)") === 2 && substr_count($authSource, "suite_sso_refuse('account_conflict', \$subject)") === 2
+    substr_count($authSource, "suite_sso_refuse('user_removed', \$subject)") === 3 && substr_count($authSource, "suite_sso_refuse('account_conflict', \$subject)") === 2
+    && str_contains($authSource, "'UPDATE users SET suite_subject = ?, email = ? WHERE id = ? AND tenant_id = ?'")
     && !preg_match('/(WHERE|AND|SET)[^\'\n]*removed_at/', $authSource)
     && !str_contains((string)file_get_contents($portal . '/lib/suite_revocation.php'), 'removed_at'));
 
