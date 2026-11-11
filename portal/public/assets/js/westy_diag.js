@@ -146,7 +146,7 @@
     card.appendChild(el('h3', null,
       pend.class === 'read_only' ? 'Westy wants your approval for this check' : pend.class === 'unknown'
         ? 'Westy wants to run a script it could not prove is read-only'
-        : 'Westy wants to run a script that CHANGES this device'));
+        : 'Westy wants to run a script that changes this computer'));
     if (pend.hypothesis || pend.explanation) {
       var facts = el('dl');
       if (pend.hypothesis) { facts.appendChild(el('dt', null, 'Why')); facts.appendChild(el('dd', null, pend.hypothesis)); }

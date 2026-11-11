@@ -35,7 +35,7 @@ layout_header('Westy alert queue',$user);
     <p class="muted small">The exact script is below. Approving runs exactly this script, once, on this computer. If what it does or how to undo it is unclear, decline and let a technician continue.</p>
     <pre id="westy-approval-script" tabindex="0" aria-label="Exact proposed PowerShell operation"></pre>
     <p class="mp-approval-expiry" id="westy-approval-expiry"></p>
-    <div class="westy-queue-controls mp-approval-actions"><button class="btn-primary" data-command="approve">Approve this action once</button><button class="btn-ghost" data-command="deny">Decline</button><button class="btn-ghost mp-approval-aside" data-command="skip-current">Skip this alert</button></div>
+    <div class="westy-queue-controls mp-approval-actions"><button class="btn-primary" data-command="approve">Approve and run</button><button class="btn-ghost" data-command="deny">Decline</button><button class="btn-ghost mp-approval-aside" data-command="skip-current">Skip this alert</button></div>
   </section>
   <section aria-labelledby="westy-items-title"><h3 id="westy-items-title">Selected alerts</h3><ol id="westy-queue-items" class="westy-queue-items"></ol></section>
   <p class="muted small">Offline and unconfigured items are deferred. Retry them explicitly after the displayed issue is addressed. “Verified” requires fresh monitoring of the original symptom; a report alone is not a repair.</p>
