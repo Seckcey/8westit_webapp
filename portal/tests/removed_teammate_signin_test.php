@@ -9,7 +9,8 @@
  * portal/lib is made in a temporary folder with db() pointed at a SQLite file, and a throwaway config
  * beside it. Each step runs in its own PHP process, as each request does, and the file carries the
  * state from one step to the next. Nothing connects to MySQL, 8 West ID or the network; the signed
- * tokens and the authorization feed are made here with a key that exists only in this run.
+ * tokens and the authorization feed are made here with a key that exists only in this run. Mail is a
+ * stand-in too: it is written to a file in the temporary folder instead of being sent.
  *
  * On Windows only, one more stand-in: the feed's private cache checks POSIX file ownership, which
  * Windows does not have, so there the copy's cache class is a plain file store. On Linux (CI) the
@@ -23,7 +24,9 @@
  *     be), and no new account is made for them;
  *   - a changed address does not get them back in, and neither does an account that was only ever
  *     known by its address;
- *   - "Let back in" is the one way back;
+ *   - password sign-in and password reset refuse them too, and an old reset link stops working;
+ *   - they cannot be added again beside their removed row, whatever the letters' case of the address;
+ *   - "Put back on the team" is the one way back, and it leaves them switched off until Enable;
  *   - an erased row (what Delete did before) lets the person straight back in, which is why the row
  *     is kept;
  *   - Enrollment keys refuses a technician exactly as another administrator-only page does, and the
@@ -63,7 +66,18 @@ $root = sys_get_temp_dir() . '/mp-removed-teammate-' . bin2hex(random_bytes(8));
 register_shutdown_function(static fn() => rm_tree($root));
 copy_tree($portal . '/lib', $root . '/lib');
 mkdir($root . '/config', 0700); mkdir($root . '/public', 0700); mkdir($root . '/sessions', 0700);
-foreach (['enroll-keys.php', 'users.php', 'palette_data.php'] as $page) copy("$portal/public/$page", "$root/public/$page");
+foreach (['enroll-keys.php', 'users.php', 'palette_data.php', 'password_reset.php'] as $page) copy("$portal/public/$page", "$root/public/$page");
+
+// Mail leaves the building in production. Here every message is written to a file instead.
+file_put_contents($root . '/lib/mailer.php', <<<'PHP'
+<?php
+declare(strict_types=1);
+function mailer_send(array $to, string $subject, string $body, ?string &$err = null): bool
+{
+    file_put_contents(APP_ROOT . '/mail.log', json_encode(['to' => $to, 'subject' => $subject, 'body' => $body]) . "\n", FILE_APPEND);
+    return true;
+}
+PHP);
 
 // db() → the SQLite file. Everything else in bootstrap.php is the real code.
 $bootstrap = (string)file_get_contents($root . '/lib/bootstrap.php');
@@ -108,13 +122,15 @@ PHP);
 }
 
 $secret = bin2hex(random_bytes(32));
+$appSecret = bin2hex(random_bytes(32));
+$localPassword = 'local-' . bin2hex(random_bytes(8));   // made for this run; it signs in nowhere else
 $issuer = 'https://id.example.test';
 // The feed's cache lives in a folder only this user can open, as the real one must.
 mkdir($root . '/private', 0700);
 file_put_contents($root . '/config/config.php', '<?php return ' . var_export([
     'db' => ['host' => '127.0.0.1', 'name' => 'unused', 'user' => 'unused', 'pass' => 'unused', 'charset' => 'utf8mb4'],   // never connected
     'base_url' => 'https://milepost.example.test', 'force_https' => false,
-    'app_secret' => bin2hex(random_bytes(32)), 'service_secret' => bin2hex(random_bytes(32)),
+    'app_secret' => $appSecret, 'service_secret' => bin2hex(random_bytes(32)),
     'tenancy' => ['mode' => 'pool'],
     'suite_sso' => ['enabled' => true, 'cookie_name' => 'ewid_test', 'sso_secret' => $secret, 'authorization_feed_secret' => $secret,
         'issuer' => $issuer, 'mfa_policy_mode' => 'off', 'revocation_cache_path' => $root . '/private/revocations.json'],
@@ -124,8 +140,12 @@ $db = new PDO('sqlite:' . $root . '/test.sqlite', null, null, [PDO::ATTR_ERRMODE
 $db->exec("
 CREATE TABLE tenants (id INTEGER PRIMARY KEY, slug TEXT NOT NULL, name TEXT NOT NULL, status TEXT NOT NULL);
 CREATE TABLE users (id INTEGER PRIMARY KEY AUTOINCREMENT, tenant_id INTEGER NOT NULL, username TEXT NOT NULL, password_hash TEXT NOT NULL,
-    full_name TEXT NOT NULL DEFAULT '', role TEXT NOT NULL, email TEXT, suite_subject TEXT, is_active INTEGER NOT NULL DEFAULT 1,
+    full_name TEXT NOT NULL DEFAULT '', role TEXT NOT NULL, email TEXT COLLATE NOCASE, suite_subject TEXT, is_active INTEGER NOT NULL DEFAULT 1,
     last_login_at TEXT, removed_at TEXT, westy_permission TEXT);
+-- Production's rules: an address is unique across every workspace, a username within one, and letters'
+-- case does not matter (MySQL's utf8mb4 default collation; NOCASE stands for it here).
+CREATE UNIQUE INDEX uniq_users_email ON users (email);
+CREATE UNIQUE INDEX uq_users_tenant_username ON users (tenant_id, username COLLATE NOCASE);
 CREATE TABLE audit_log (id INTEGER PRIMARY KEY AUTOINCREMENT, tenant_id INTEGER, user_id INTEGER, agent_id INTEGER, action TEXT, detail TEXT, ip TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP);
 CREATE TABLE clients (id INTEGER PRIMARY KEY, tenant_id INTEGER, name TEXT);
 CREATE TABLE agents (id INTEGER PRIMARY KEY, tenant_id INTEGER, client_id INTEGER, hostname TEXT, display_name TEXT, last_user TEXT, last_seen_at TEXT, heartbeat_secs INTEGER, is_archived INTEGER DEFAULT 0);
@@ -135,6 +155,9 @@ INSERT INTO users (id, tenant_id, username, password_hash, full_name, role, emai
     (20, 1, 'house-admin', 'x', 'Sam Example', 'admin', 'sam@example.test', NULL),
     (21, 1, 'house-tech', 'x', 'Jordan Example', 'tech', 'jordan@example.test', NULL);
 ");
+// A house technician who signs in with a password (only the house workspace can).
+$db->prepare("INSERT INTO users (id, tenant_id, username, password_hash, full_name, role, email) VALUES (22, 1, 'casey', ?, 'Casey Example', 'tech', 'casey@example.test')")
+   ->execute([password_hash($localPassword, PASSWORD_DEFAULT)]);
 
 file_put_contents($root . '/step.php', <<<'PHP'
 <?php
@@ -167,7 +190,8 @@ register_shutdown_function(static function () use (&$out, $auditBefore): void {
     $out['status'] = http_response_code() ?: 200;
     $out['page'] = $page;
     $out['audit'] = db()->query('SELECT action, detail FROM audit_log WHERE id > ' . $auditBefore . ' ORDER BY id')->fetchAll();
-    $out['users'] = db()->query('SELECT id, tenant_id, username, email, suite_subject, is_active, removed_at, role FROM users ORDER BY id')->fetchAll();
+    $out['users'] = db()->query('SELECT id, tenant_id, username, email, suite_subject, is_active, removed_at, role, password_hash FROM users ORDER BY id')->fetchAll();
+    $out['mail'] = is_file(__DIR__ . '/mail.log') ? count(file(__DIR__ . '/mail.log')) : 0;
     echo json_encode($out, JSON_THROW_ON_ERROR);
 });
 
@@ -186,8 +210,22 @@ switch ($in['step']) {
     case 'remove':     // what the Team page's Delete does
         $out['result'] = mp_user_remove(db(), (int)$in['tenant'], (int)$in['id'], gmdate('Y-m-d H:i:s'));
         break;
-    case 'restore':    // what "Let back in" does
+    case 'restore':    // what "Put back on the team" does
         $out['result'] = mp_user_restore(db(), (int)$in['tenant'], (int)$in['id']);
+        break;
+    case 'password':   // a person types their address and password on the sign-in page
+        $out['signed_in'] = login_attempt((string)$in['email'], (string)$in['password']) !== null;
+        break;
+    case 'add':        // the Team page's backup "add a person" form
+        $out['result'] = mp_user_removed_holds(db(), (int)$in['tenant'], $in['post']['email'] ?? null, (string)($in['post']['username'] ?? ''))
+            ? ['ok' => false, 'error' => 'removed'] : mp_user_create(db(), (int)$in['tenant'], $in['post']);
+        break;
+    case 'public':     // a signed-out person opens a public page (password reset)
+        session_start_secure();
+        $_SESSION = ['csrf' => 'step-csrf'];
+        $_GET = $in['get'] ?? []; $_POST = isset($in['post']) ? $in['post'] + ['csrf' => 'step-csrf'] : [];
+        $_SERVER['REQUEST_METHOD'] = isset($in['post']) ? 'POST' : 'GET';
+        require __DIR__ . '/public/' . $in['page'];
         break;
     case 'page':       // a signed-in person of the house workspace opens a page
         session_start_secure();
@@ -263,24 +301,28 @@ t('3h: a person cannot be removed through another workspace', $r['result']['chan
 
 // ── 4. A person Milepost knew only by address (never signed in through 8 West ID), then removed ─────
 $db->exec("INSERT INTO users (id, tenant_id, username, password_hash, full_name, role, email, suite_subject, is_active, removed_at)
-           VALUES (40, 2, 'pat', 'x', 'Pat Example', 'tech', 'pat@example-msp.example.test', NULL, 0, '2026-11-10 09:00:00')");
+           VALUES (40, 2, 'pat', 'x', 'Pat Example', 'tech', 'Pat@Example-MSP.example.test', NULL, 0, '2026-11-10 09:00:00')");
 $peopleBefore++;
 $r = $step(['step' => 'signin', 'claims' => $claims('t2u8', 'pat@example-msp.example.test')]);
 $pat = $userBy($r['users'], 'username', 'pat');
-t('4a: they are refused at their first 8 West ID sign-in, and no second account is made',
+t('4a: they are refused at their first 8 West ID sign-in (their address stored with capitals, sent without), and no second account is made',
     $r['admitted'] === false && $denied($r, 'user_inactive') && count($r['users']) === $peopleBefore);
 t('4b: that sign-in ties their 8 West ID identity to the removed row', $pat['suite_subject'] === 't2u8' && (int)$pat['is_active'] === 0 && !empty($pat['removed_at']));
 $r = $step(['step' => 'signin', 'claims' => $claims('t2u8', 'pat.renamed@example-msp.example.test')]);
 t('4c: so a changed address afterwards does not get them in either', $r['admitted'] === false && $denied($r, 'user_inactive') && count($r['users']) === $peopleBefore);
 
-// ── 5. The one way back ────────────────────────────────────────────────────────────────────────────
+// ── 5. The one way back: put back on the team, then Enable ─────────────────────────────────────────
 $r = $step(['step' => 'restore', 'tenant' => 1, 'id' => $tessId]);
-t('5a: another workspace cannot let them back in', $r['result']['changed'] === false && !empty($userBy($r['users'], 'suite_subject', 't2u7')['removed_at']));
+t('5a: another workspace cannot put them back', $r['result']['changed'] === false && !empty($userBy($r['users'], 'suite_subject', 't2u7')['removed_at']));
 $r = $step(['step' => 'restore', 'tenant' => 2, 'id' => $tessId]);
 $row = $userBy($r['users'], 'suite_subject', 't2u7');
-t('5b: Let back in clears the stamp and switches the account on', $r['result'] === ['ok' => true, 'changed' => true] && (int)$row['is_active'] === 1 && empty($row['removed_at']));
+t('5b: Put back on the team clears the stamp and leaves the account switched off', $r['result'] === ['ok' => true, 'changed' => true]
+    && (int)$row['is_active'] === 0 && empty($row['removed_at']));
 $r = $step(['step' => 'signin', 'claims' => $claims('t2u7', 'tess.new-name@example-msp.example.test')]);
-t('5c: they can sign in through 8 West ID again, as the same account', $r['admitted'] === true && $r['uid'] === $tessId && count($r['users']) === $peopleBefore);
+t('5c: so being put back does not by itself let them sign in', $r['admitted'] === false && $denied($r, 'user_inactive'));
+$db->exec('UPDATE users SET is_active = 1 WHERE id = ' . $tessId . ' AND tenant_id = 2');   // what Enable on the Team page does
+$r = $step(['step' => 'signin', 'claims' => $claims('t2u7', 'tess.new-name@example-msp.example.test')]);
+t('5d: after Enable they sign in through 8 West ID again, as the same account', $r['admitted'] === true && $r['uid'] === $tessId && count($r['users']) === $peopleBefore);
 
 // ── 6. Why the row is kept: an erased row lets the person straight back in ──────────────────────────
 $db->exec('DELETE FROM users WHERE id = ' . $tessId);
@@ -292,6 +334,54 @@ t('6: with the row erased (what Delete used to do) the next sign-in makes them a
 t('7: lib/auth.php and lib/suite_revocation.php still carry no mention of removal (the kept row does the work)',
     !str_contains((string)file_get_contents($portal . '/lib/auth.php'), 'removed_at')
     && !str_contains((string)file_get_contents($portal . '/lib/suite_revocation.php'), 'removed_at'));
+
+// ── 9. Password sign-in and password reset refuse a removed person ─────────────────────────────────
+$reset = static function (array $r, string $needle): bool { return str_contains($r['page'], $needle); };
+$casey = $userBy($step(['step' => 'request', 'session' => []])['users'], 'username', 'casey');
+$r = $step(['step' => 'password', 'email' => 'casey@example.test', 'password' => $localPassword]);
+t('9a: before removal their password signs them in', $r['signed_in'] === true);
+$exp = time() + 1500;
+$link = '22.' . $exp . '.' . hash_hmac('sha256', "pwreset|22|{$exp}|{$casey['password_hash']}", $appSecret);
+$r = $step(['step' => 'public', 'page' => 'password_reset.php', 'get' => ['t' => $link]]);
+t('9b: and a reset link made for them opens the new-password form', $reset($r, 'name="password2"') && !$reset($r, 'invalid or has expired'));
+$r = $step(['step' => 'public', 'page' => 'password_reset.php', 'post' => ['action' => 'request', 'email' => 'casey@example.test']]);
+$mailBefore = $r['mail'];
+t('9c: and asking for a reset sends them a link', $mailBefore === 1 && count(array_filter($r['audit'], static fn(array $a): bool => $a['action'] === 'pw_reset_request' && $a['detail'] === 'sent')) === 1);
+
+$r = $step(['step' => 'remove', 'tenant' => 1, 'id' => 22]);
+t('9d: removed', $r['result']['changed'] === true);
+foreach (['casey@example.test' => 'their address', 'Casey@Example.TEST' => 'their address in other letters\' case'] as $address => $how) {
+    $r = $step(['step' => 'password', 'email' => $address, 'password' => $localPassword]);
+    t("9e: the right password with $how no longer signs them in", $r['signed_in'] === false);
+    $r = $step(['step' => 'public', 'page' => 'password_reset.php', 'post' => ['action' => 'request', 'email' => $address]]);
+    t("9f: asking for a reset with $how sends nothing, and answers as it does for any unknown address",
+        $r['mail'] === $mailBefore && count(array_filter($r['audit'], static fn(array $a): bool => $a['action'] === 'pw_reset_request' && $a['detail'] === 'no-match')) === 1
+        && $reset($r, 'If that email belongs to an active Milepost account'));
+}
+$r = $step(['step' => 'public', 'page' => 'password_reset.php', 'get' => ['t' => $link]]);
+t('9g: the reset link made before removal no longer opens the form', $reset($r, 'invalid or has expired') && !$reset($r, 'name="password2"'));
+$newPassword = 'changed-' . bin2hex(random_bytes(8));
+$r = $step(['step' => 'public', 'page' => 'password_reset.php', 'post' => ['action' => 'perform', 't' => $link, 'password' => $newPassword, 'password2' => $newPassword]]);
+t('9h: and cannot set a new password', $reset($r, 'invalid or has expired') && $userBy($r['users'], 'username', 'casey')['password_hash'] === $casey['password_hash']
+    && count(array_filter($r['audit'], static fn(array $a): bool => $a['action'] === 'pw_reset_complete')) === 0);
+
+// ── 10. A removed person cannot be added again beside their removed row ─────────────────────────────
+$people = count($r['users']);
+foreach ([['username' => 'casey', 'email' => 'different@example.test'], ['username' => 'CASEY', 'email' => 'different@example.test'],
+          ['username' => 'a-new-name', 'email' => 'casey@example.test'], ['username' => 'a-new-name', 'email' => 'CASEY@Example.Test']] as $again) {
+    $r = $step(['step' => 'add', 'tenant' => 1, 'post' => $again + ['full_name' => 'Casey Again', 'role' => 'admin', 'password' => $newPassword]]);
+    t('10a: adding them again as ' . $again['username'] . ' / ' . $again['email'] . ' is refused, and nobody is added',
+        $r['result']['ok'] === false && count($r['users']) === $people);
+}
+// Even without the Team page's own check, the database's rule on addresses stops a second account.
+$second = false;
+try {
+    $db->prepare("INSERT INTO users (tenant_id, username, password_hash, role, email) VALUES (1, 'casey-two', 'x', 'admin', ?)")->execute(['CASEY@example.test']);
+    $second = true;
+} catch (PDOException $e) { $second = false; }
+t('10b: a second account with their address in other letters\' case is refused by the database itself', $second === false);
+$r = $step(['step' => 'add', 'tenant' => 1, 'post' => ['username' => 'robin', 'email' => 'robin@example.test', 'full_name' => 'Robin Example', 'role' => 'tech', 'password' => $newPassword]]);
+t('10c: somebody else can still be added', $r['result']['ok'] === true && count($r['users']) === $people + 1);
 
 // ── 8. Enrollment keys is for administrators only ──────────────────────────────────────────────────
 $keysAsTech = $step(['step' => 'page', 'uid' => 21, 'page' => 'enroll-keys.php']);

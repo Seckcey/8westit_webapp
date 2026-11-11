@@ -11,13 +11,14 @@
     Adds one nullable column, users.removed_at. Team's Delete now keeps the row, switches it off
     (is_active = 0, which already ends open sessions and refuses password and 8 West ID sign-in; a
     kept row is also what stops sign-in making the person a new account) and stamps removed_at. The
-    stamp stops the Team page switching the row back on; "Let back in" clears it. The sign-in code is
-    not changed.
+    stamp stops the Team page switching the row back on; "Put back on the team" clears it and leaves
+    the account switched off. The sign-in code is not changed.
 
   SAFETY
     Additive: no table is created, no row is changed, no existing column is touched. Every existing
-    account has removed_at NULL, which means "not removed". The code works without this column too
-    (Delete then erases the row, as it always did), so the code can go out first and this after.
+    account has removed_at NULL, which means "not removed". The code runs without this column too:
+    Delete then removes nobody and says a database update is needed (it never erases a person), and
+    Disable keeps working. So the code can go out first and this after.
 
   Apply with: bash deploy/deploy.sh --migrate portal/db/migrations/2026-11-11_users_removed_at.sql
 

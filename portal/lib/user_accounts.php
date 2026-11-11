@@ -140,7 +140,7 @@ function mp_user_set_email(PDO $pdo, int $tenantId, int $userId, mixed $typed): 
  *
  * "Delete" used to erase the row. 8 West ID is the master list of people, so the next 8 West ID
  * sign-in found no row for that person and made them a fresh account with their old access. A
- * removed person now keeps their row, switched off and stamped.
+ * removed person now keeps their row, switched off and stamped. NOTHING HERE ERASES A ROW.
  *
  * The sign-in code itself is not changed, and need not be (lib/auth.php is a reviewed file whose
  * exact bytes a test pins). Everything it already does to a switched-off account applies:
@@ -150,42 +150,72 @@ function mp_user_set_email(PDO $pdo, int $tenantId, int $userId, mixed $typed): 
  *     address and ties that identity to it), refuses it as user_inactive, and so never reaches the
  *     step that makes a new account.
  * removed_at is what makes that last: the Team page will not re-enable, re-password or re-address a
- * stamped row. Only "Let back in" clears the stamp.
+ * stamped row, and will not add the same person again beside it.
  *
- * The column comes from migration 2026-11-11_users_removed_at.sql. Until it is applied these helpers
- * report "not supported" and the Team page erases the row as it always did.
+ * Everything here fails closed. A check that cannot be made is "unknown", never "not removed", and
+ * the Team page changes nothing on "unknown". The column comes from migration
+ * 2026-11-11_users_removed_at.sql; until it is applied nobody can be removed, and Delete says so
+ * instead of erasing.
  */
 
-/** Has the removed_at column been added? */
-function mp_user_removal_supported(PDO $pdo, int $tenantId): bool
+/** Is this database error "that column is not there"? (MySQL 42S22 / 1054; SQLite "no such column") */
+function mp_user_column_missing(Throwable $error): bool
+{
+    if (!$error instanceof PDOException) return false;
+    if ((string)$error->getCode() === '42S22') return true;
+    $info = $error->errorInfo;
+    if (is_array($info) && ((string)($info[0] ?? '') === '42S22' || (int)($info[1] ?? 0) === 1054)) return true;
+    return stripos($error->getMessage(), 'no such column') !== false
+        || stripos($error->getMessage(), 'Unknown column') !== false;
+}
+
+/**
+ * Can a person be removed in this database?
+ *   'yes'      the removed_at column is there;
+ *   'no'       it is not there yet (the migration has not been applied): nobody can have been removed;
+ *   'unknown'  the check itself failed for any other reason. Treat as "do not change anybody".
+ *
+ * @return 'yes'|'no'|'unknown'
+ */
+function mp_user_removal_support(PDO $pdo, int $tenantId): string
 {
     try {
         tenant_query($pdo, 'SELECT removed_at FROM users WHERE tenant_id = ? LIMIT 1', [$tenantId], $tenantId);
-        return true;
+        return 'yes';
     } catch (TenantScopeMissing|TenantNotScoped $e) {
         throw $e;
     } catch (Throwable $e) {
-        return false;
+        return mp_user_column_missing($e) ? 'no' : 'unknown';
     }
 }
 
-/** Was this person removed from the workspace? (false for an unknown id, and before the migration) */
-function mp_user_is_removed(PDO $pdo, int $tenantId, int $userId): bool
+/**
+ * Where does this person stand in this workspace?
+ *   'present'  on the team (active or disabled), not removed;
+ *   'removed'  removed from the team;
+ *   'absent'   no such person in this workspace;
+ *   'unknown'  the read failed. A failed read is never "not removed".
+ *
+ * @return 'present'|'removed'|'absent'|'unknown'
+ */
+function mp_user_removal_state(PDO $pdo, int $tenantId, int $userId): string
 {
     try {
         $row = tenant_query($pdo, 'SELECT removed_at FROM users WHERE id = ? AND tenant_id = ?', [$userId, $tenantId], $tenantId)->fetch();
     } catch (TenantScopeMissing|TenantNotScoped $e) {
         throw $e;
     } catch (Throwable $e) {
-        return false;
+        return 'unknown';
     }
-    return is_array($row) && !empty($row['removed_at']);
+    if (!is_array($row)) return 'absent';
+    return empty($row['removed_at']) ? 'present' : 'removed';
 }
 
 /**
  * Remove one person from the workspace: switch the account off and stamp it. Their open sessions end
  * at their next request and no sign-in, by password or through 8 West ID, lets them back in.
- * Idempotent; an administrator cannot remove themself here (the page refuses that first).
+ * `changed` is false when there was nobody to remove: an unknown id, another workspace's person, or
+ * someone removed already. The caller must not report a removal then.
  *
  * @return array{ok: bool, changed: bool}
  */
@@ -198,15 +228,37 @@ function mp_user_remove(PDO $pdo, int $tenantId, int $userId, string $nowUtc): a
 }
 
 /**
- * Let a removed person back in: clear the stamp and switch the account on. They sign in again the
- * way they did before; nothing about their role or 8 West ID link is changed here.
+ * Put a removed person back on the team list: clear the stamp, and nothing else. The account stays
+ * SWITCHED OFF. Removal switches every account off, so afterwards there is no telling whether the
+ * person had been disabled before; coming back disabled is the safe answer for both, and Enable is
+ * then a separate, deliberate step. Their role and 8 West ID link are not touched.
  *
  * @return array{ok: bool, changed: bool}
  */
 function mp_user_restore(PDO $pdo, int $tenantId, int $userId): array
 {
     $st = tenant_query($pdo,
-        'UPDATE users SET is_active = 1, removed_at = NULL WHERE id = ? AND tenant_id = ? AND removed_at IS NOT NULL',
+        'UPDATE users SET removed_at = NULL WHERE id = ? AND tenant_id = ? AND removed_at IS NOT NULL',
         [$userId, $tenantId], $tenantId);
     return ['ok' => true, 'changed' => $st->rowCount() > 0];
+}
+
+/**
+ * Does a removed person of this workspace hold this address or this username? Used so that adding
+ * them again is answered with "put them back" instead of a second account or a bare "already in use".
+ * A failed read answers true: the caller then adds nobody.
+ */
+function mp_user_removed_holds(PDO $pdo, int $tenantId, ?string $email, string $username): bool
+{
+    try {
+        $row = tenant_query($pdo,
+            "SELECT 1 FROM users WHERE tenant_id = ? AND removed_at IS NOT NULL
+                AND ((email IS NOT NULL AND email <> '' AND LOWER(email) = LOWER(?)) OR LOWER(username) = LOWER(?)) LIMIT 1",
+            [$tenantId, (string)$email, $username], $tenantId)->fetch();
+    } catch (TenantScopeMissing|TenantNotScoped $e) {
+        throw $e;
+    } catch (Throwable $e) {
+        return true;
+    }
+    return is_array($row);
 }

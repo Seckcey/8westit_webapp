@@ -11,13 +11,26 @@ $user = require_admin();
 $hasEmail = true;
 try { tenant_query(db(), 'SELECT email FROM users WHERE tenant_id = ? LIMIT 1', [tenant_require()]); } catch (Throwable $e) { $hasEmail = false; }
 
-// Removing a teammate keeps their row, switched off and stamped, once migration
-// 2026-11-11_users_removed_at.sql has been applied. Before that, Delete erases the row as it always did.
-$canRemove = mp_user_removal_supported(db(), tenant_require());
-/** A removed person's account is changed only by "Let back in". */
-$refuseRemoved = static function (int $id) use ($canRemove): bool {
-    if (!$canRemove || !mp_user_is_removed(db(), tenant_require(), $id)) return false;
-    $_SESSION['mp_flash'] = ['err', 'That person was removed from the team. Use "Let back in" under Removed people first.'];
+// Removing a teammate keeps their row, switched off and stamped (migration
+// 2026-11-11_users_removed_at.sql adds the column). This page never erases a person, and it fails
+// closed: 'no' means the column is not there yet, so nobody can have been removed and Delete says it
+// cannot remove anybody; 'unknown' means the check itself failed, and then nobody is changed at all.
+$removal = mp_user_removal_support(db(), tenant_require());   // 'yes' | 'no' | 'unknown'
+const MP_TEAM_CHECK_FAILED = 'Milepost could not check who has been removed from the team, so nothing was changed. Try again in a moment.';
+/**
+ * May this person's account be changed by Enable, Reset password or the email box? Only a person who
+ * is on the team. A removed person is changed only by "Put back on the team", and a check that could
+ * not be made stops the change. Returns true when the change must NOT go ahead (and says why).
+ */
+$refuseRemoved = static function (int $id) use ($removal): bool {
+    if ($removal === 'no') return false;   // the column is not there: nobody can have been removed
+    $state = $removal === 'yes' ? mp_user_removal_state(db(), tenant_require(), $id) : 'unknown';
+    if ($state === 'present') return false;
+    $_SESSION['mp_flash'] = ['err', match ($state) {
+        'removed' => 'That person was removed from the team. Use "Put back on the team" under Removed people first.',
+        'absent' => 'That person is not on this team.',
+        default => MP_TEAM_CHECK_FAILED,
+    }];
     return true;
 };
 
@@ -33,7 +46,11 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             $_SESSION['mp_flash'] = ['err', 'Creating users needs the 2026-07-22 user-email migration first.', 'add'];
         } else {
             // The sign-in email is required: an account saved without one could never sign in.
-            $added = mp_user_create(db(), tenant_require(), $_POST);
+            // A person who was removed is not added again beside their removed row.
+            $added = $removal === 'yes' && mp_user_removed_holds(db(), tenant_require(),
+                    is_string($_POST['email'] ?? null) ? trim($_POST['email']) : null, trim((string)($_POST['username'] ?? '')))
+                ? ['ok' => false, 'error' => 'That person was removed from the team. Use "Put back on the team" under Removed people instead of adding them again.']
+                : mp_user_create(db(), tenant_require(), $_POST);
             if ($added['ok']) {
                 audit((int)$user['id'], null, 'user_add', "username={$added['username']} role={$added['role']}");
                 $_SESSION['mp_flash'] = ['ok', "User '{$added['username']}' created. They sign in with {$added['email']}."];
@@ -81,28 +98,52 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     } elseif ($action === 'delete') {
         $id = (int)($_POST['id'] ?? 0);
         if ($id === (int)$user['id']) { $_SESSION['mp_flash'] = ['err', "You can't delete your own account."]; }
-        elseif ($canRemove) {
+        elseif ($removal !== 'yes') {
+            // Never erase. Without the column a person cannot be removed, and a failed check is not a
+            // reason to do something else to them instead.
+            $_SESSION['mp_flash'] = ['err', $removal === 'no'
+                ? 'Removing a person needs a database update that has not been applied yet, so nobody was removed. You can Disable them in the meantime.'
+                : MP_TEAM_CHECK_FAILED];
+        } else {
             // The row is kept, switched off and stamped. A kept, switched-off row is what ends the
             // person's sessions and makes 8 West ID sign-in refuse them instead of making them a new
             // account; the stamp is what stops the row being switched back on (lib/user_accounts.php).
-            mp_user_remove(db(), tenant_require(), $id, gmdate('Y-m-d H:i:s'));
-            audit((int)$user['id'], null, 'user_delete', "user_id=$id removed");
-            $_SESSION['mp_flash'] = ['ok', 'Removed. They are signed out and can no longer sign in to Milepost, including through 8 West ID.'];
-        } else {
-            tenant_prepare(db(), 'DELETE FROM users WHERE id = ? AND tenant_id = ?')->execute([$id, tenant_require()]);
-            audit((int)$user['id'], null, 'user_delete', "user_id=$id");
-            $_SESSION['mp_flash'] = ['ok', 'User deleted.'];
+            $removed = ['ok' => false, 'changed' => false];
+            try {
+                $removed = mp_user_remove(db(), tenant_require(), $id, gmdate('Y-m-d H:i:s'));
+            } catch (TenantScopeMissing|TenantNotScoped $e) {
+                throw $e;
+            } catch (Throwable $e) {
+                $removed = ['ok' => false, 'changed' => false];
+            }
+            if ($removed['changed']) {
+                // Logged and confirmed only when somebody really was removed.
+                audit((int)$user['id'], null, 'user_delete', "user_id=$id removed");
+                $_SESSION['mp_flash'] = ['ok', 'Removed. They are signed out and can no longer sign in to Milepost, including through 8 West ID.'];
+            } else {
+                $_SESSION['mp_flash'] = ['err', $removed['ok']
+                    ? 'Nobody was removed: that person is not on this team, or was removed already.'
+                    : 'That person could not be removed, and nothing was changed. Try again in a moment.'];
+            }
         }
     } elseif ($action === 'restore') {
         $id = (int)($_POST['id'] ?? 0);
-        if (!$canRemove) { $_SESSION['mp_flash'] = ['err', 'Nobody has been removed from this team.']; }
-        else {
-            $restored = mp_user_restore(db(), tenant_require(), $id);
+        if ($removal !== 'yes') {
+            $_SESSION['mp_flash'] = ['err', $removal === 'no' ? 'Nobody has been removed from this team.' : MP_TEAM_CHECK_FAILED];
+        } else {
+            $restored = ['ok' => false, 'changed' => false];
+            try {
+                $restored = mp_user_restore(db(), tenant_require(), $id);
+            } catch (TenantScopeMissing|TenantNotScoped $e) {
+                throw $e;
+            } catch (Throwable $e) {
+                $restored = ['ok' => false, 'changed' => false];
+            }
             if ($restored['changed']) {
                 audit((int)$user['id'], null, 'user_restore', "user_id=$id");
-                $_SESSION['mp_flash'] = ['ok', 'They can sign in to Milepost again.'];
+                $_SESSION['mp_flash'] = ['ok', 'They are back on the team list, still switched off. Use Enable when they should be able to sign in again.'];
             } else {
-                $_SESSION['mp_flash'] = ['err', 'That person is not on the removed list.'];
+                $_SESSION['mp_flash'] = ['err', $restored['ok'] ? 'That person is not on the removed list.' : MP_TEAM_CHECK_FAILED];
             }
         }
     }
@@ -201,7 +242,7 @@ layout_header('Team', $user);
 <?php if ($removedUsers): ?>
 <details class="card mp-adv users-removed" data-users-removed>
   <summary>Removed people <span class="muted small"><?= count($removedUsers) ?></span></summary>
-  <p class="muted small">Removed from this team. They cannot sign in to Milepost, by password or through 8 West ID, and they stay removed until someone lets them back in. Their 8 West ID account is not changed here.</p>
+  <p class="muted small">Removed from this team. They cannot sign in to Milepost, by password or through 8 West ID, and they stay removed until someone puts them back. Someone put back is still switched off: use Enable when they should sign in again. Their 8 West ID account is not changed here.</p>
   <table class="grid" data-phone="stack">
     <thead><tr><th>Person</th><th>Role they had</th><th>Removed</th><th></th></tr></thead>
     <tbody>
@@ -216,7 +257,7 @@ layout_header('Team', $user);
             <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
             <input type="hidden" name="action" value="restore">
             <input type="hidden" name="id" value="<?= (int)$u['id'] ?>">
-            <button class="btn-sm btn-ghost">Let back in</button>
+            <button class="btn-sm btn-ghost">Put back on the team</button>
           </form>
         </td>
       </tr>

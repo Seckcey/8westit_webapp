@@ -165,14 +165,28 @@ test('a removed teammate is kept, switched off and stamped, and sign-in refuses 
   const team = read('portal/public/users.php');
   const del = team.slice(team.indexOf("} elseif ($action === 'delete') {"), team.indexOf("} elseif ($action === 'restore') {"));
   assert.ok(del.includes("mp_user_remove(db(), tenant_require(), $id, gmdate('Y-m-d H:i:s'));"));
-  assert.ok(del.indexOf('elseif ($canRemove) {') < del.indexOf('DELETE FROM users'), 'the row is erased only where the column does not exist yet');
+  // Never erase: neither the page nor its helpers contain a statement that deletes a person.
+  assert.doesNotMatch(team, /DELETE\s+FROM\s+users/i);
+  assert.doesNotMatch(read('portal/lib/user_accounts.php'), /DELETE\s+FROM\s+users/i);
+  // Delete goes ahead only when the column is known to be there, and reports only a row that changed.
+  assert.ok(del.indexOf("elseif ($removal !== 'yes') {") > 0 && del.indexOf("elseif ($removal !== 'yes') {") < del.indexOf('mp_user_remove('));
+  assert.ok(del.indexOf("if ($removed['changed']) {") < del.indexOf("audit((int)$user['id'], null, 'user_delete'"), 'logged only when somebody was removed');
+  assert.ok(del.includes("'Nobody was removed: that person is not on this team, or was removed already.'"));
   for (const action of ['toggle', 'reset', 'set_email']) {
     const block = team.slice(team.indexOf(`} elseif ($action === '${action}') {`));
     assert.ok(block.slice(0, block.indexOf('} elseif ($action ===', 10)).includes('elseif ($refuseRemoved($id)) {'), `${action} does not touch a removed person`);
   }
   const accounts = read('portal/lib/user_accounts.php');
   assert.ok(accounts.includes("'UPDATE users SET is_active = 0, removed_at = ? WHERE id = ? AND tenant_id = ? AND removed_at IS NULL'"));
-  assert.ok(accounts.includes("'UPDATE users SET is_active = 1, removed_at = NULL WHERE id = ? AND tenant_id = ? AND removed_at IS NOT NULL'"));
+  // put back = the stamp is cleared and nothing else: nobody is enabled by being put back
+  assert.ok(accounts.includes("'UPDATE users SET removed_at = NULL WHERE id = ? AND tenant_id = ? AND removed_at IS NOT NULL'"));
+  assert.doesNotMatch(accounts, /SET is_active = 1/);
+  // fail closed: a check that could not be made is "unknown", and only a missing column is "no"
+  assert.ok(accounts.includes("return mp_user_column_missing($e) ? 'no' : 'unknown';"));
+  const state = accounts.slice(accounts.indexOf('function mp_user_removal_state('), accounts.indexOf('function mp_user_remove('));
+  assert.ok(state.includes("return 'unknown';") && state.includes("if (!is_array($row)) return 'absent';") && state.includes("return empty($row['removed_at']) ? 'present' : 'removed';"));
+  assert.ok(team.includes("if ($state === 'present') return false;"), 'only a person known to be on the team may be changed');
+  assert.ok(team.includes("$state = $removal === 'yes' ? mp_user_removal_state(db(), tenant_require(), $id) : 'unknown';"));
   // the session lookup finds active rows only, which is what ends a removed person's open sessions
   assert.ok(read('portal/lib/tenancy.php').includes("'user_id'           => 'SELECT * FROM users WHERE id = ? AND is_active = 1',"));
   // Sign-in is not changed: lib/auth.php is a reviewed file whose bytes a test pins. The kept row does
