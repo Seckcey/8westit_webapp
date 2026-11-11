@@ -94,6 +94,27 @@ function pv_value_plain(string $path, string|int|float|bool|null $leaf): string
     return $text;
 }
 
+/**
+ * The group a setting is shown under, and where that group is changed. Display only. A key this page does
+ * not know lands in "Other settings" with its stored name beside it, so nothing is hidden.
+ */
+const PV_GROUPS = [
+    'updates'    => ['Updates', 'patches.php', 'Change update rules'],
+    'monitoring' => ['Monitoring and alerts', 'policies.php?tab=assignments', 'Change rule sets'],
+    'remote'     => ['Remote control and tools', 'policies.php?tab=assignments', 'Change rule sets'],
+    'other'      => ['Other settings', 'policies.php?tab=assignments', 'Change rule sets'],
+];
+
+function pv_setting_group(string $path): string
+{
+    $top = explode('.', $path)[0];
+    if ($top === 'patch_settings') return 'updates';
+    if (in_array($top, ['metrics_interval_s', 'monitor_services', 'services', 'offline_after_min', 'thresholds', 'alert_dependency'], true)
+        || strncmp($top, 'sensor_', 7) === 0) return 'monitoring';
+    if (in_array($top, ['allow_remote', 'allowed_tools', 'deny', 'auto_approve_tiers', 'max_blast_radius'], true)) return 'remote';
+    return 'other';
+}
+
 function pv_scope_label(string $scope, ?int $sid, array $names): string
 {
     switch ($scope) {
@@ -121,7 +142,7 @@ if ($agentId > 0) {
 
 layout_header('Rules for this computer', $user, false);
 ?>
-<link rel="stylesheet" href="assets/css/fleet-screens.css?v=<?= e(MP_ASSET_VER) ?>-fleet4">
+<link rel="stylesheet" href="assets/css/fleet-screens.css?v=<?= e(MP_ASSET_VER) ?>-fleet5">
 <?php
 
 if ($agentId <= 0) {
@@ -207,45 +228,60 @@ $deviceLabel = $agent['display_name'] ?: $agent['hostname'] ?: ('#' . (int)$agen
   <div class="mp-panel-sub">Milepost could not read the rule sets just now, so every value below is the Milepost default and may not be what this computer gets. Try again in a moment.</div></div>
 <?php endif; ?>
 
-<section class="card">
-  <h3>Where this computer belongs</h3>
-  <table class="grid mini"><thead><tr><th>Level</th><th>Name</th></tr></thead><tbody>
-    <tr><td>Client</td><td><?= !empty($chain['client_id']) ? e($names['client'][(int)$chain['client_id']] ?? ('Client #' . (int)$chain['client_id'])) : '<span class="muted">Not linked to a client</span>' ?></td></tr>
-    <tr><td>Site</td><td><?= !empty($chain['site_id']) ? e($names['site'][(int)$chain['site_id']] ?? ('Site #' . (int)$chain['site_id'])) : '<span class="muted">None, so the rules of its client apply</span>' ?></td></tr>
-    <tr><td>Group</td><td><?= !empty($chain['group_id']) ? e($names['group'][(int)$chain['group_id']] ?? ('Group #' . (int)$chain['group_id'])) : '<span class="muted">None, so the rules of its site or client apply</span>' ?></td></tr>
-    <tr><td>Computer</td><td><?= e($deviceLabel) ?></td></tr>
-  </tbody></table>
-  <details class="mp-adv"><summary>Technical details</summary>
-    <p class="muted small">Version of the rules this computer is sent: <code><?= e($etag) ?></code></p>
-  </details>
-</section>
+<?php
+// Where this computer belongs, as one line: the levels it has, outermost first. A level it does not have is
+// left out and said once after the line, because its rules then come from the level before it.
+$trail = [];
+$trail[] = ['Client', !empty($chain['client_id']) ? ($names['client'][(int)$chain['client_id']] ?? ('Client #' . (int)$chain['client_id'])) : 'Not linked to a client'];
+if (!empty($chain['site_id']))  $trail[] = ['Site', $names['site'][(int)$chain['site_id']] ?? ('Site #' . (int)$chain['site_id'])];
+if (!empty($chain['group_id'])) $trail[] = ['Group', $names['group'][(int)$chain['group_id']] ?? ('Group #' . (int)$chain['group_id'])];
+$trail[] = ['Computer', $deviceLabel];
+$missing = array_values(array_filter([empty($chain['site_id']) ? 'site' : '', empty($chain['group_id']) ? 'group' : '']));
+?>
+<p class="pv-path" aria-label="Where this computer belongs">
+  <?php foreach ($trail as $i => [$level, $name]): ?><?php if ($i > 0): ?><span class="pv-sep" aria-hidden="true">&rsaquo;</span><?php endif; ?><span class="pv-level"><small><?= e($level) ?></small> <?= e($name) ?></span><?php endforeach; ?>
+  <?php if ($missing): ?><span class="pv-missing muted small">No <?= e(implode(' or ', $missing)) ?>, so nothing is set at that level.</span><?php endif; ?>
+</p>
 
 <section class="card">
   <h3>Rules this computer gets</h3>
   <?php $anyReplaced = false; foreach ($sources as $srcRow) { if (!empty($srcRow['overridden'])) { $anyReplaced = true; break; } } ?>
+  <?php
+    $grouped = array_fill_keys(array_keys(PV_GROUPS), []);
+    foreach ($leaves as $path => $val) $grouped[pv_setting_group((string)$path)][$path] = $val;
+  ?>
+  <?php foreach ($grouped as $groupKey => $groupLeaves): if ($groupLeaves === []) continue; [$groupName, $groupHref, $groupChange] = PV_GROUPS[$groupKey]; ?>
+  <div class="pv-group" data-pv-group="<?= e($groupKey) ?>">
+  <div class="pv-group-head"><h4><?= e($groupName) ?></h4><a class="btn-sm btn-ghost" href="<?= e($groupHref) ?>"><?= e($groupChange) ?></a></div>
   <table class="grid mini pv-rules fleet-stack fs-pv">
     <thead><tr><th>Setting</th><th>Value</th><th>Set by</th></tr></thead>
     <tbody>
-    <?php foreach ($leaves as $path => $val): ?>
+    <?php foreach ($groupLeaves as $path => $val): ?>
       <?php
         $top = explode('.', $path)[0];
         $src = $sources[$path] ?? ['scope' => 'default', 'scope_id' => null, 'overridden' => false];
         $isServerOnly = in_array($top, $SERVER_ONLY, true);
       ?>
       <tr>
-        <td><?= e(pv_setting_label((string)$path)) ?><?php if ($isServerOnly): ?> <span class="tag" title="Milepost uses this setting itself. It is never sent to the computer, and changing it does not change the version of the rules the computer is sent.">Not sent to the computer</span><?php endif; ?></td>
+        <td><?= e(pv_setting_label((string)$path)) ?><?php if ($isServerOnly): ?> <span class="tag" title="Milepost uses this setting itself. It is never sent to the computer, and changing it does not change the version of the rules the computer is sent.">Not sent to the computer</span><?php endif; ?><?php if ($groupKey === 'other'): ?>
+          <div class="small muted">Stored as <code><?= e((string)$path) ?></code></div><?php endif; ?></td>
         <td><?= e(pv_value_plain((string)$path, $val)) ?></td>
-        <td><?= e(pv_scope_label((string)$src['scope'], $src['scope_id'] ?? null, $names)) ?><?php
+        <td><span class="tag<?= (string)$src['scope'] === 'default' ? '' : ' tag-sev-info' ?>"><?= e(pv_scope_label((string)$src['scope'], $src['scope_id'] ?? null, $names)) ?></span><?php
           if ($path === 'deny' && !empty($src['contributors']) && count($src['contributors']) > 1): ?>
           <div class="small muted">Combined from: <?= e(implode(', ', array_map(static fn ($c): string => pv_scope_label((string)$c, null, $names), $src['contributors']))) ?></div>
         <?php endif; ?><?php if (!empty($src['overridden'])): ?>
-          <div><span class="tag tag-sev-info">Replaces a rule from higher up</span></div>
+          <div class="small muted">Replaces a rule from higher up</div>
         <?php endif; ?></td>
       </tr>
     <?php endforeach; ?>
     </tbody>
   </table>
+  </div>
+  <?php endforeach; ?>
   <p class="muted small">A level is named under "Set by" only when it changes a value. If it sets the same value it already receives, the level above keeps the credit.<?php if ($anyReplaced): ?> "Replaces a rule from higher up" means that level changed a value set above it.<?php endif; ?> Blocked tools only add up on the way down: a computer can never remove a block set above it.</p>
+  <details class="mp-adv"><summary>Technical details</summary>
+    <p class="muted small">Version of the rules this computer is sent: <code><?= e($etag) ?></code></p>
+  </details>
   <details class="mp-adv"><summary>Technical details: stored setting names</summary>
     <dl class="kv pv-keys">
       <?php foreach ($leaves as $path => $val): ?><dt><?= e(pv_setting_label((string)$path)) ?></dt><dd><code><?= e((string)$path) ?></code> = <code><?= e(policy_leaf_display($val)) ?></code></dd><?php endforeach; ?>

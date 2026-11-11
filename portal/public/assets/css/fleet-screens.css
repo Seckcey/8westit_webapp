@@ -221,3 +221,16 @@ details.mp-collapse>summary.card-head.mp-collapse-sum .mp-tile-sum{flex:1 1 200p
   .grid.fleet-stack .inline-form label{min-width:0;flex:1 1 160px}
   .grid.fleet-stack select,.grid.fleet-stack input{max-width:100%}
 }
+/* Rules for this computer: where it belongs as one line, and the settings in groups inside one card. */
+.pv-path{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 8px;margin:0 0 16px;font-size:14px;color:var(--ink)}
+.pv-path small{margin-right:2px;color:var(--slate);font-size:12.5px}
+.pv-level{font-weight:600}
+.pv-level small{font-weight:400}
+.pv-sep{color:var(--ink-3)}
+.pv-missing{flex-basis:100%}
+.pv-group{padding:14px 0 8px;border-top:1px solid var(--line)}
+h3+.pv-group{border-top:0;padding-top:2px}
+.pv-group-head{display:flex;align-items:center;justify-content:space-between;gap:8px 12px;flex-wrap:wrap;margin:0 0 8px}
+.pv-group-head h4{margin:0;font:650 15px/1.3 var(--font-ui)}
+.pv-rules th:nth-child(1){width:38%}
+.pv-rules th:nth-child(2){width:32%}
