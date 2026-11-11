@@ -14,7 +14,9 @@ test('setup resumes only under authentication and the active tenant boundary', (
   assert.ok(deploy.indexOf('require_login()') < deploy.indexOf('mp_computer_setup_find(db()'));
   assert.match(setup, /c\.tenant_id = \? AND t\.status = \\'active\\'/);
   assert.match(setup, /k\.is_active = 1 AND \(k\.expires_at IS NULL OR k\.expires_at > UTC_TIMESTAMP\(\)\)/);
-  assert.match(deploy, /layout_header\('Add a computer', \$user, true, \$newReady\)/);
+  // step 3 is still served as a sensitive page (the fourth argument); the two after it are the status check's
+  // opt-in to this same origin while waiting, and are checked in "step 3 keeps checking" below
+  assert.match(deploy, /layout_header\('Add a computer', \$user, true, \$newReady, '', \$statusChecking\)/);
   assert.match(deploy, /layout_footer\(\$newReady\)/);
   const overview = deploy.slice(deploy.indexOf('$keys = tenant_query'), deploy.indexOf('$csrf ='));
   assert.doesNotMatch(overview, /key_value|k\.\*/);
@@ -52,26 +54,113 @@ test('scoped resume and honest progress work against a real isolated database', 
   }
 });
 
-test('step 3 keeps checking only when asked, for a bounded time, with nothing secret in the address', () => {
-  // started by the person, counted down on the server, clamped to a whole number in range
-  assert.match(deploy, /const MP_SETUP_WATCH_MAX = 30;/);
-  assert.match(deploy, /\$watch = \$newReady && is_string\(\$watchRaw\) && ctype_digit\(\$watchRaw\) \? min\(MP_SETUP_WATCH_MAX, \(int\)\$watchRaw\) : 0;/);
-  assert.match(deploy, /if \(\$watch > 0\) \{\s*header\('Refresh: 10; url=' \. \$stepUrl\(\$watch > 1 \? \['watch' => \$watch - 1\] : \[\]\) \. '#setup-status'\);/);
-  assert.ok(deploy.indexOf("header('Refresh: 10;") < deploy.indexOf("layout_header('Add a computer'"), 'sent before the page is drawn');
-  // the address it reloads carries the link's row number and nothing else about the link
-  const stepUrl = deploy.slice(deploy.indexOf('$stepUrl = static function'), deploy.indexOf('if ($watch > 0)'));
+test('step 3 keeps checking only when asked, for a bounded time, without reloading the page', () => {
+  // The page never asks the browser to open it again: no Refresh header, no meta tag, no counter in the address.
+  assert.doesNotMatch(deploy, /header\('Refresh:/);
+  assert.doesNotMatch(deploy, /http-equiv/i);
+  assert.doesNotMatch(deploy, /\$_GET\['watch'\]|\$watch\b|MP_SETUP_WATCH_MAX/);
+  assert.match(deploy, /const MP_SETUP_CHECK_MAX = 30;/);
+  // the address the person's own links use carries the link's row number and nothing else about the link
+  const stepUrl = deploy.slice(deploy.indexOf('$stepUrl = static function'), deploy.indexOf('/** "2 minutes ago" in plain words'));
   assert.match(stepUrl, /http_build_query\(\['resume' => \$newKeyId, 'system' => \$system\]/);
   assert.doesNotMatch(stepUrl, /\$newKey\b|\$newUrl|\$url\b|key_value|token|\$deployLink|OneLiner/);
-  // no script does the checking, and nothing reloads by a tag in the page
-  const js = read('portal/public/assets/js/setup.js');
-  assert.doesNotMatch(js, /fetch\(|XMLHttpRequest|innerHTML|setInterval|setTimeout|location\.reload|location\.href/);
-  assert.doesNotMatch(deploy, /http-equiv/i);
-  // the person can start it and stop it, and is told how long it runs
-  assert.match(deploy, /<a href="<\?= e\(\$stepUrl\(\['watch' => MP_SETUP_WATCH_MAX\]\)\) \?>#setup-status">Keep checking for me<\/a>/);
-  assert.match(deploy, /<a href="<\?= e\(\$stepUrl\(\)\) \?>#setup-status">Stop checking<\/a>/);
-  assert.match(deploy, /Checking every 10 seconds, for about <\?= \$minutes \?> more minute/);
-  assert.match(deploy, /Checked when this page opened\./);
+  // what the script is given: the status address (a row number), how often, how many times, and where "show" goes
+  assert.match(deploy, /data-setup-check data-setup-check-url="setup_status\.php\?link=<\?= \(int\)\$newKeyId \?>"\s+data-setup-check-every="10" data-setup-check-times="<\?= MP_SETUP_CHECK_MAX \?>" data-setup-check-show="<\?= e\(\$stepUrl\(\)\) \?>#setup-status"/);
+  // one status line, announced politely; the button is the person's, and is hidden until the script is there to drive it
+  assert.match(deploy, /<p class="setup-checking-line" role="status" aria-live="polite" data-setup-check-line>Checked when this page opened\.<\/p>/);
+  assert.match(deploy, /<button type="button" class="btn-sm btn-ghost" data-setup-check-toggle hidden>Keep checking for me<\/button>/);
+  assert.strictEqual(deploy.split('aria-live=').length - 1, 1, 'one live region on the page');
+  // checking is offered only while no computer of this link has checked in
+  assert.match(deploy, /\$firstCheckedIn = \$newReady && \(bool\)array_filter\(\$enrollmentReceipts,\s*static fn\(array \$receipt\): bool => mp_enrollment_connection_state\(\$receipt, time\(\)\)\['state'\] !== 'waiting'\);/);
+  assert.match(deploy, /\$statusChecking = \$newReady && !\$firstCheckedIn;/);
+  assert.match(deploy, /<div class="setup-checking"<\?php if \(\$statusChecking\): \?> data-setup-check /);
+  // Step 3 shows a setup link, so it is a sensitive page whose scripts may connect nowhere. It opts in to
+  // this same origin only while it is waiting, and never to another origin (the fifth argument stays empty).
+  assert.match(deploy, /layout_header\('Add a computer', \$user, true, \$newReady, '', \$statusChecking\);/);
+  assert.strictEqual(deploy.split('layout_header(').length - 1, 1);
+  const render = read('portal/lib/render.php');
+  assert.match(render, /if \(\$allowSensitiveLocalPolling\) \$sensitivePolicy = str_replace\("connect-src 'none'", "connect-src 'self'", \$sensitivePolicy\);/);
+  assert.match(render, /\$sensitivePolicy = "Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline'; "\s*\. "style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; "/);
+  // the success state is in the page from the start, hidden, and replaces what was there before a computer arrived
+  assert.match(deploy, /<div class="setup-arrived" data-setup-arrived hidden>[\s\S]*?<strong>The first computer has checked in\.<\/strong>/);
+  assert.match(deploy, /<div class="setup-waiting" data-setup-before-arrival>/);
+  // without the script the person still has their own reload
   assert.match(deploy, /<a class="btn-sm btn-ghost" href="<\?= e\(\$stepUrl\(\)\) \?>#setup-status">Refresh status<\/a>/);
+
+  // The script: asks only the status address, reads only the yes-or-no, writes text only.
+  // It is a file of its own: setup.js, which draws the link's QR code, still makes no request at all.
+  assert.doesNotMatch(read('portal/public/assets/js/setup.js'), /fetch\(|XMLHttpRequest|innerHTML|setInterval|setTimeout|location\.reload|location\.href/);
+  assert.match(deploy, /<\?php if \(\$statusChecking\): \?><script src="assets\/js\/setup_status\.js\?v=<\?= e\(MP_ASSET_VER\) \?>"><\/script><\?php endif; \?>/);
+  const js = read('portal/public/assets/js/setup_status.js');
+  const checking = js.slice(js.indexOf("var check = document.querySelector('[data-setup-check]');"));
+  assert.ok(checking.length > 200);
+  assert.strictEqual(js.split('fetch(').length - 1, 1, 'one request in the whole file');
+  // it reads nothing of the link: not the QR text, the copy boxes, the download button or any link in the page
+  assert.doesNotMatch(js, /data-qr-text|data-copy|dl-url|mac-cmd|linux-cmd|data-setup-download|querySelectorAll\('a|getElementById/);
+  assert.match(checking, /window\.fetch\(url, \{ credentials: 'same-origin', cache: 'no-store', headers: \{ Accept: 'application\/json' \} \}\)/);
+  assert.match(checking, /var url = check\.getAttribute\('data-setup-check-url'\);/);
+  assert.match(checking, /if \(answer && answer\.checked_in === true\) \{ onArrived\(\); return; \}/);
+  assert.doesNotMatch(js, /XMLHttpRequest|innerHTML|insertAdjacentHTML|outerHTML|document\.write|eval\(/);
+  assert.doesNotMatch(checking, /\.focus\(|scrollIntoView|scrollTo|\.open = /, 'a check never moves focus, scrolls, or opens or closes anything');
+  // started and stopped by the person; bounded; stops on an error instead of going on in silence
+  assert.match(checking, /toggle\.addEventListener\('click', function \(\) \{/);
+  assert.match(checking, /if \(timer !== null\) \{ stop\('Stopped checking\.'\); return; \}/);
+  assert.match(checking, /left = most;/);
+  assert.match(checking, /left -= 1;\s*if \(left <= 0\) stop\('Stopped checking after ' \+ forAbout \+ '\. No computer has checked in yet\.'\);/);
+  assert.match(checking, /\.catch\(function \(\) \{\s*asking = false;\s*if \(timer !== null\) stop\(/);
+  assert.strictEqual(checking.split('setInterval(').length - 1, 1);
+  assert.doesNotMatch(checking, /setTimeout\(/);
+  // nothing starts by itself: the only call that starts the timer is inside the click handler
+  assert.ok(checking.indexOf('window.setInterval(look') > checking.indexOf("toggle.addEventListener('click'"));
+  // the one reload on this screen is the person pressing the button after a computer arrived
+  assert.strictEqual(js.split('location.reload()').length - 1, 1);
+  assert.ok(js.indexOf('location.reload()') > js.indexOf('if (arrived) {'));
+  // the line is rewritten only when its words change, so a look that finds nothing is not announced
+  assert.match(checking, /var say = function \(words\) \{ if \(line\.textContent !== words\) line\.textContent = words; \};/);
+});
+
+test('the status check answers one yes-or-no question, to the same people as resume=, and nothing else', () => {
+  const page = read('portal/public/setup_status.php');
+  // a session-authed JSON page: signed in or 401, GET only
+  assert.match(page, /require_once __DIR__ \. '\/\.\.\/lib\/render\.php';/);
+  assert.match(page, /enforce_https\(\);\s*\$user = current_user\(\);\s*if \(!\$user\) json_err\('Unauthorized', 401\);/);
+  assert.match(page, /if \(\(\$_SERVER\['REQUEST_METHOD'\] \?\? 'GET'\) !== 'GET'\) json_err\('Method not allowed', 405\);/);
+  // who may ask is decided before the link is looked up; every refusal is the same 404
+  const decide = page.indexOf("if (!mp_computer_setup_may_open(($user['role'] ?? '') === 'admin', $keyId, $ownLinkId)) json_err('Not found', 404);");
+  const find = page.indexOf('$link = mp_computer_setup_find(db(), $tenantId, $keyId);');
+  assert.ok(decide > 0 && find > decide);
+  assert.match(page, /if \(\$link === null\) json_err\('Not found', 404\);/);
+  assert.match(page, /\$tenantId = tenant_require\(\);/);
+  assert.match(page, /\$ownLinkId = mp_computer_setup_own_link\(\$_SESSION\['mp_deploy_own'\] \?\? null, \(int\)\(\$user\['id'\] \?\? 0\), \$tenantId, time\(\)\);/);
+  // the link is looked up without its key (the fourth argument, which reads the key, is never passed)
+  assert.doesNotMatch(page, /mp_computer_setup_find\([^)]*,\s*(true|!\$)/);
+  // the whole answer is one boolean
+  assert.match(page, /json_out\(\['checked_in' => mp_enrollment_first_check_in\(db\(\), \$tenantId, \(int\)\$link\['client_id'\], \$keyId, time\(\)\)\]\);/);
+  assert.strictEqual(page.split('json_out(').length - 1, 1);
+  const code = page.slice(page.indexOf('declare(strict_types=1);'));
+  assert.doesNotMatch(code, /key_value|id_make_share_token|deployLink|download\.php|base_url|client_name|\$link\['(?!client_id)/);
+  // read-only: no write, no audit row, nothing saved in the session
+  assert.doesNotMatch(code, /INSERT|UPDATE|DELETE|audit\(|\$_SESSION\[[^\]]+\]\s*=|csrf_/);
+  assert.match(code, /session_write_close\(\);/);
+  assert.match(code, /header\('Cache-Control: no-store'\);/);
+
+  // the rule for a technician's own link is the same one deploy.php applies to resume=
+  const lib = read('portal/lib/computer_setup.php');
+  assert.match(lib, /const MP_COMPUTER_SETUP_OWN_LINK_SECS = 14400;/);
+  assert.ok(deploy.includes('const MP_SETUP_OWN_LINK_SECS = 14400;'), 'the same four hours as the page');
+  const rule = lib.slice(lib.indexOf('function mp_computer_setup_own_link'), lib.indexOf('function mp_computer_setup_may_open'));
+  for (const part of ["is_array($note)", "(int)($note['uid'] ?? 0) === $userId", "(int)($note['tenant'] ?? 0) === $tenantId",
+    "is_int($note['at'] ?? null) && $note['at'] <= $now && $now - $note['at'] <= MP_COMPUTER_SETUP_OWN_LINK_SECS", "? (int)($note['id'] ?? 0) : 0;"]) {
+    assert.ok(rule.includes(part), part);
+  }
+  for (const part of ["is_array($ownLink)", "(int)($ownLink['uid'] ?? 0) === (int)($user['id'] ?? 0)", "(int)($ownLink['tenant'] ?? 0) === tenant_require()",
+    "is_int($ownLink['at'] ?? null) && $ownLink['at'] <= time() && time() - $ownLink['at'] <= MP_SETUP_OWN_LINK_SECS", "? (int)($ownLink['id'] ?? 0) : 0;"]) {
+    assert.ok(deploy.includes(part), part);
+  }
+  assert.match(lib, /return \$keyId > 0 && \(\$isAdmin \|\| \$keyId === \$ownLinkId\);/);
+  // "checked in" means heard from after enrolling, by a computer that came through this exact link
+  const evidence = read('portal/lib/enrollment_evidence.php');
+  assert.match(evidence, /foreach \(mp_enrollment_receipts\(\$pdo, \$tenantId, \$clientId, \$keyId\) as \$receipt\) \{\s*if \(mp_enrollment_connection_state\(\$receipt, \$now\)\['state'\] !== 'waiting'\) return true;/);
 });
 
 test('step 3 lists each computer on one row and says plainly what is known', () => {
@@ -111,6 +200,13 @@ test('"It didn\'t show up?" says what to check, in order, without blame or a sec
   let at = -1;
   for (const line of order) { const next = help.indexOf(line); assert.ok(next > at, line); at = next; }
   assert.match(help, /It has to reach <strong><\?= e\(\$notShowingHost\) \?><\/strong>/);
+  // the help names the page its links go to: "this page" only on Add a computer itself
+  assert.match(help, /Download a fresh one from <\?= e\(\$notShowingWhere\) \?>\.<\/a>/);
+  assert.match(help, /Copy it again from <\?= e\(\$notShowingWhere\) \?><\/a> and run it once more\./);
+  assert.ok(!help.includes('from this page'), 'the view itself never says "this page"');
+  assert.match(help, /\$notShowingWhere = isset\(\$notShowingWhere\) && is_string\(\$notShowingWhere\) && \$notShowingWhere !== '' \? \$notShowingWhere : 'Add a computer';/);
+  assert.match(deploy, /\$notShowingWhere = 'this page';/);
+  assert.match(read('portal/public/client.php'), /\$notShowingWhere = 'Add a computer';/);
   assert.match(help, /<a href="westy\.php">Ask Westy<\/a>/, 'a plain link: step 3 never loads Westy');
   assert.doesNotMatch(help, /\$url|download\.php|key_value|token|<script|data-mp-ask-westy/);
   assert.doesNotMatch(help, /you forgot|your fault|you failed|wrong|should have/i);

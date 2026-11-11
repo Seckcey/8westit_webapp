@@ -86,6 +86,7 @@ if ($total === 0) {
         // Only an administrator may reopen a setup link; a technician gets Add a computer for this client.
         $waitingAction = client_dashboard_waiting_setup_action($clientId, $waitingLink, ($user['role'] ?? '') === 'admin');
         $notShowingFresh = $waitingAction['href'];
+        $notShowingWhere = 'Add a computer';   // the installer is on another page: name it
         echo '<link rel="stylesheet" href="assets/css/setup.css?v=' . e(MP_ASSET_VER) . '">';
         echo '<section class="card"><div class="card-head"><h3>Waiting for the first computer</h3>'
             . '<a class="btn-sm btn-ghost" href="' . e($notShowingFresh) . '">' . e($waitingAction['label']) . '</a></div>'

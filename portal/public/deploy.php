@@ -236,21 +236,23 @@ $csrf = csrf_token();
 // The guided tour runs only for a person who started it: a saved position that is still active.
 $tourLive = !empty($onboardingPresentation['persisted']) && ($onboardingPresentation['status'] ?? '') === 'active';
 
-// "Keep checking for me": the person starts it, and this page then asks the browser to open itself
-// again every 10 seconds, at most MP_SETUP_WATCH_MAX times (five minutes), counting down in the address.
-// It is a plain reload of this same read-only view: no script, no new endpoint, nothing is created,
-// and the address carries only the link's row number, never the link itself. Anything outside the
-// range, or any page that is not step 3, counts as "not checking".
-const MP_SETUP_WATCH_MAX = 30;
-$watchRaw = $_GET['watch'] ?? null;
-$watch = $newReady && is_string($watchRaw) && ctype_digit($watchRaw) ? min(MP_SETUP_WATCH_MAX, (int)$watchRaw) : 0;
+// "Keep checking for me": the person starts it, and a small script (assets/js/setup_status.js) then asks
+// setup_status.php one yes-or-no question every 10 seconds, at most MP_SETUP_CHECK_MAX times (five
+// minutes): has the first computer of this link checked in? The page itself is never reloaded, so
+// nothing the person has open or is typing is disturbed, and a guided tour is not started again. The
+// address the script asks carries only the link's row number, never the link itself, and the answer
+// carries nothing about the link at all. (An older address that still carries watch= opens this same
+// page; the number is ignored.)
+const MP_SETUP_CHECK_MAX = 30;
+// Checking is offered only while there is something to wait for: no computer of this link has been heard
+// from yet. Only then does this page load the script and ask for the one thing the script needs, below.
+$firstCheckedIn = $newReady && (bool)array_filter($enrollmentReceipts,
+    static fn(array $receipt): bool => mp_enrollment_connection_state($receipt, time())['state'] !== 'waiting');
+$statusChecking = $newReady && !$firstCheckedIn;
 $stepUrl = static function (array $extra = []) use ($newKeyId, $system, $fromOnboarding): string {
     return 'deploy.php?' . http_build_query(['resume' => $newKeyId, 'system' => $system]
         + ($fromOnboarding ? ['onboarding' => '1'] : []) + $extra);
 };
-if ($watch > 0) {
-    header('Refresh: 10; url=' . $stepUrl($watch > 1 ? ['watch' => $watch - 1] : []) . '#setup-status');
-}
 /** "2 minutes ago" in plain words, from a UTC timestamp. */
 $agoWords = static function (?string $utc): string {
     $at = is_string($utc) && $utc !== '' ? strtotime($utc . ' UTC') : false;
@@ -263,7 +265,10 @@ $agoWords = static function (?string $utc): string {
     return 'just now';
 };
 $portalHost = (string)(parse_url($baseUrl, PHP_URL_HOST) ?: 'this Milepost address');
-layout_header('Add a computer', $user, true, $newReady);
+// Step 3 shows a setup link, so it is served as a sensitive page: no script on it may connect anywhere.
+// While it is waiting for its first computer, and only then, it opts in to connections to this same
+// origin (the last argument), which is what the status check needs. Never to any other origin.
+layout_header('Add a computer', $user, true, $newReady, '', $statusChecking);
 ?>
 <link rel="stylesheet" href="assets/css/setup.css?v=<?= e(MP_ASSET_VER) ?>">
 <div class="setup-page">
@@ -340,14 +345,21 @@ layout_header('Add a computer', $user, true, $newReady);
             <h4>Computers connected with this link</h4>
             <a class="btn-sm btn-ghost" href="<?= e($stepUrl()) ?>#setup-status">Refresh status</a>
           </div>
+          <?php /* Shown by the script, in place of what is marked data-setup-before-arrival, the moment the
+                   status check says a computer has checked in. The page is not reloaded for it. */ ?>
+          <div class="setup-arrived" data-setup-arrived hidden>
+            <span class="setup-arrived-mark" aria-hidden="true">✓</span>
+            <div><strong>The first computer has checked in.</strong>
+              <p>Choose “Show the computer” to see it in this list.</p></div>
+          </div>
           <?php if (!$enrollmentReceipts): ?>
-          <div class="setup-waiting">
+          <div class="setup-waiting" data-setup-before-arrival>
             <span class="setup-clock" aria-hidden="true">◷</span>
             <div><strong>Waiting for the first computer.</strong>
               <p>If the installer shows an error, it stays on that computer’s screen.</p></div>
           </div>
           <?php else: ?>
-          <ul class="setup-computers">
+          <ul class="setup-computers"<?= $firstCheckedIn ? '' : ' data-setup-before-arrival' ?>>
             <?php foreach ($enrollmentReceipts as $index => $receipt): $connection = $connections[$index];
                 $tone = ['reporting' => 'tag-done', 'inventory' => 'tag-queued', 'waiting' => 'tag-queued', 'stale' => 'tag-error'][$connection['state']] ?? 'tag-queued';
                 $facts = array_filter([(string)$receipt['os_name'], (string)($receipt['site'] ?? ''),
@@ -363,13 +375,14 @@ layout_header('Add a computer', $user, true, $newReady);
             <?php endforeach; ?>
           </ul>
           <?php endif; ?>
-          <p class="setup-checking" role="status"><?php if ($watch > 0): $minutes = (int)ceil($watch * 10 / 60); ?>
-            Checking every 10 seconds, for about <?= $minutes ?> more minute<?= $minutes === 1 ? '' : 's' ?>.
-            <a href="<?= e($stepUrl()) ?>#setup-status">Stop checking</a>
-          <?php else: ?>
-            Checked when this page opened.
-            <a href="<?= e($stepUrl(['watch' => MP_SETUP_WATCH_MAX])) ?>#setup-status">Keep checking for me</a>
-          <?php endif; ?></p>
+          <?php /* One line says what the checking is doing, and it is the only thing a check changes. It is
+                   announced politely, and only when its words change (start, stop, a computer arrived).
+                   The button appears when the script is running: without it, Refresh status above still works. */ ?>
+          <div class="setup-checking"<?php if ($statusChecking): ?> data-setup-check data-setup-check-url="setup_status.php?link=<?= (int)$newKeyId ?>"
+               data-setup-check-every="10" data-setup-check-times="<?= MP_SETUP_CHECK_MAX ?>" data-setup-check-show="<?= e($stepUrl()) ?>#setup-status"<?php endif; ?>>
+            <p class="setup-checking-line" role="status" aria-live="polite" data-setup-check-line>Checked when this page opened.</p>
+            <?php if ($statusChecking): ?><button type="button" class="btn-sm btn-ghost" data-setup-check-toggle hidden>Keep checking for me</button><?php endif; ?>
+          </div>
           <p class="setup-quiet">A link is ready. Creating a link does not connect a computer.</p>
           <p class="setup-quiet">Older computers are still available in the client’s computer list. <a href="client.php?id=<?= $selectedClientId ?>">View all client computers</a><?php if ($canAddClient): ?> · <a href="customer_monitoring.php?id=<?= $selectedClientId ?>">Set up customer monitoring</a><?php endif; ?></p>
         </div>
@@ -378,6 +391,7 @@ layout_header('Add a computer', $user, true, $newReady);
           <summary>It didn’t show up?</summary>
           <div class="setup-details-content">
             <?php $notShowingSystem = $system; $notShowingHost = $portalHost; $notShowingFresh = $stepUrl() . '#setup-status';
+                  $notShowingWhere = 'this page';   // the installer is on this very page
                   require __DIR__ . '/../resources/views/setup_not_showing.php'; ?>
           </div>
         </details>
@@ -483,4 +497,5 @@ layout_header('Add a computer', $user, true, $newReady);
 </div>
 <script src="assets/js/qrcode.min.js?v=<?= e(MP_ASSET_VER) ?>"></script>
 <script src="assets/js/setup.js?v=<?= e(MP_ASSET_VER) ?>"></script>
+<?php if ($statusChecking): ?><script src="assets/js/setup_status.js?v=<?= e(MP_ASSET_VER) ?>"></script><?php endif; ?>
 <?php layout_footer($newReady);

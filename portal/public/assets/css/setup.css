@@ -49,7 +49,15 @@ html[data-theme="dark"] .setup-coast img { content: url('../img/experience-coast
 .setup-computer-name { font-weight: 650; overflow-wrap: anywhere; }
 .setup-computer-facts { color: var(--slate); font-size: 13.5px; }
 .setup-computer-help { flex-basis: 100%; color: var(--slate); font-size: 13px; }
-.setup-checking { margin: .75rem 0 0; font-size: 13.5px; color: var(--slate); }
+.setup-checking { margin: .75rem 0 0; font-size: 13.5px; color: var(--slate); display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; }
+.setup-checking-line { margin: 0; }
+/* A computer arrived while the page was open: the same block as "waiting", with a solid mark and no reload. */
+.setup-arrived { display: flex; gap: .85rem; align-items: center; padding: 12px 14px; border-radius: 12px; background: var(--mp-good-bg); }
+.setup-arrived[hidden] { display: none; }
+.setup-arrived > div { flex: 1; min-width: 0; }
+.setup-arrived p { font-size: 13.5px; line-height: 1.5; margin: .2rem 0 0; color: var(--slate); }
+.setup-arrived-mark { display: flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 50%; background: var(--green); color: #fff; font-weight: 700; flex: none; }
+.setup-waiting[hidden], .setup-computers[hidden] { display: none; }
 .setup-quiet { margin: .45rem 0 0; font-size: 13px; color: var(--slate); }
 .setup-not-showing-list { margin: .2rem 0 0; padding-left: 1.3rem; font-size: 14px; line-height: 1.55; }
 .setup-not-showing-list li { margin: .55rem 0; }

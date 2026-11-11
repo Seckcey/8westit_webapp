@@ -468,8 +468,10 @@ function layout_header(
         $sensitivePolicy = "Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline'; "
             . "style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; "
             . "frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
-        // Only explicitly opted-in native job views can poll same-origin status. Credential
-        // handoffs retain connect-src none and no sensitive page permits an external connection.
+        // Only explicitly opted-in views can poll same-origin status: native job views, and step 3 of
+        // Add a computer while it waits for its first computer (setup_status.php answers one boolean).
+        // Every other credential handoff retains connect-src none, and no sensitive page permits an
+        // external connection.
         if ($allowSensitiveLocalPolling) $sensitivePolicy = str_replace("connect-src 'none'", "connect-src 'self'", $sensitivePolicy);
         header($sensitivePolicy);
     }

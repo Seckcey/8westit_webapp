@@ -128,6 +128,7 @@ new endpoint file that is not added here — or that matches no known auth class
 |---|---|---|
 | `agent_jobs.php` | session-json-read | Device job list. |
 | `agent_live.php` | session-json-read | Live metrics for the device page. |
+| `setup_status.php` | session-json-read | Whether the first computer of one setup link has checked in (one boolean). Same access as `deploy.php?resume=`; returns nothing about the link. |
 | `agent_timeline.php` | session-json-read | Unified activity timeline (keyset-paginated; shared event model). |
 | `alerts_data.php` | session-json-read | Alerts list data. |
 | `job_status.php` | session-json-read | Job status/output polling. |
