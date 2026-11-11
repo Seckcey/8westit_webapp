@@ -35,6 +35,7 @@ test('branding keeps the administrator gate, provider lookup and native save for
 function fixture() {
   const events = {};
   const input = { files: [], validity: '', addEventListener: (name, fn) => { events[name] = fn; }, setCustomValidity: (value) => { input.validity = value; } };
+  Object.defineProperty(input, 'value', { get: () => input.files.length ? 'sample.png' : '', set: (value) => { if (value === '') input.files = []; } });
   const error = { hidden: true, textContent: '' };
   const status = { textContent: 'Your company logo is in use.' };
   const images = [0, 1, 2].map(() => ({ src: 'tenant-brand-logo.php', getAttribute: () => 'tenant-brand-logo.php' }));
@@ -87,11 +88,15 @@ test('valid raster previews use local data images and are released when leaving 
   assert.equal(f.urls.size, 3);
   f.events.pagehide();
   assert.ok(f.images.every((i) => i.src === 'tenant-brand-logo.php'));
+  assert.equal(f.input.value, '');
+  assert.equal(f.input.files.length, 0);
+  assert.equal(f.input.validity, '');
+  assert.equal(f.error.hidden, true);
 });
 
-test('invalid, oversize, corrupt and out-of-bounds images never replace the saved logo', async () => {
+test('invalid, oversize and out-of-bounds images never replace the saved logo', async () => {
   for (const file of [imageFile({ header: [60, 115, 118, 103] }), imageFile({ size: 0 }), imageFile({ size: 2097153 }),
-    imageFile({ corrupt: true }), imageFile({ width: 63 }), imageFile({ height: 31 }), imageFile({ width: 2401 }), imageFile({ height: 1201 })]) {
+    imageFile({ width: 63 }), imageFile({ height: 31 }), imageFile({ width: 2401 }), imageFile({ height: 1201 })]) {
     const f = fixture();
     await f.choose(imageFile());
     await f.choose(file);
@@ -102,6 +107,36 @@ test('invalid, oversize, corrupt and out-of-bounds images never replace the save
     assert.equal(f.input.validity, '');
     assert.equal(f.error.hidden, true);
   }
+});
+
+test('a browser decode failure leaves Save available for the existing server validation', async () => {
+  const f = fixture();
+  await f.choose(imageFile({ corrupt: true }));
+  assert.equal(f.error.hidden, false);
+  assert.match(f.error.textContent, /You can still choose Save company logo/);
+  assert.equal(f.input.validity, '');
+  assert.equal(f.input.files.length, 1);
+  assert.ok(f.images.every((i) => i.src === 'tenant-brand-logo.php'));
+  f.events.pagehide();
+  assert.equal(f.input.files.length, 0);
+  assert.equal(f.error.hidden, true);
+  assert.equal(f.error.textContent, '');
+});
+
+test('leaving with a rejected file clears both the selection and stale error', async () => {
+  const f = fixture();
+  await f.choose(imageFile({ size: 2097153 }));
+  assert.notEqual(f.input.validity, '');
+  f.events.pagehide();
+  assert.equal(f.input.files.length, 0);
+  assert.equal(f.input.validity, '');
+  assert.equal(f.error.hidden, true);
+  assert.equal(f.error.textContent, '');
+});
+
+test('the gallery explicitly exercises the refused technician state', () => {
+  const gallery = read('portal/tests/screens_gallery.mjs');
+  assert.match(gallery, /'branding.php':\s*\[\{ state: 'default', roles: \['admin'\] \},\s*\{ state: 'technician-refused', roles: \['tech'\] \}/);
 });
 
 test('a slow previous selection cannot overwrite the most recent preview', async () => {

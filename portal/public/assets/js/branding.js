@@ -21,11 +21,11 @@
     if (reader && reader.readyState === 1) reader.abort();
     reader = null;
   }
-  function showError(message) {
+  function showError(message, blockSave = true) {
     restore();
     error.textContent = message;
     error.hidden = false;
-    input.setCustomValidity(message);
+    input.setCustomValidity(blockSave ? message : '');
   }
   // Match the supported raster formats by their bytes, not an upload name or browser MIME label.
   function supportedHeader(bytes) {
@@ -68,11 +68,16 @@
       reader = null;
       const url = 'data:' + mime + ';base64,' + data.slice(data.indexOf(',') + 1);
       const image = new Image();
-      await new Promise(function (resolve, reject) {
-        image.onload = resolve;
-        image.onerror = reject;
-        image.src = url;
-      });
+      try {
+        await new Promise(function (resolve, reject) {
+          image.onload = resolve;
+          image.onerror = reject;
+          image.src = url;
+        });
+      } catch (failure) {
+        if (current === revision) showError('Your browser could not preview this image. You can still choose Save company logo to have it checked. Your saved logo is shown.', false);
+        return;
+      }
       if (current !== revision) return;
       if (image.naturalWidth < 64 || image.naturalHeight < 32 || image.naturalWidth > 2400 || image.naturalHeight > 1200) {
         showError('Use an image between 64 × 32 and 2400 × 1200 pixels. Your saved logo is still shown.');
@@ -84,5 +89,12 @@
       if (current === revision) showError('That image could not be previewed. Choose another PNG, JPEG or WebP image.');
     }
   });
-  window.addEventListener('pagehide', function () { ++revision; restore(); });
+  window.addEventListener('pagehide', function () {
+    ++revision;
+    restore();
+    input.value = '';
+    input.setCustomValidity('');
+    error.hidden = true;
+    error.textContent = '';
+  });
 })();
