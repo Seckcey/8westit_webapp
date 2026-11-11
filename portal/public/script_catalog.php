@@ -129,7 +129,7 @@ $riskMeta = ['low' => 'tag-st-resolved', 'medium' => 'tag-st-acked', 'high' => '
 
 layout_header('Script library', $user);
 ?>
-<link rel="stylesheet" href="assets/css/fleet-screens.css?v=<?= e(MP_ASSET_VER) ?>-fleet4">
+<link rel="stylesheet" href="assets/css/fleet-screens.css?v=<?= e(MP_ASSET_VER) ?>-fleet5">
 <div class="page-head"><h2>Script library</h2>
   <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
     <!-- Explorer-style view menu (UX sweep #3). Display-only; persisted as localStorage 'mp-lib-view'. -->

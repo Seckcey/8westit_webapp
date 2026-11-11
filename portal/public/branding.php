@@ -31,24 +31,49 @@ $csrf = csrf_token();
 layout_header('Company branding', $user);
 ?>
 <div class="page-head"><h2>Company branding</h2></div>
-<p class="page-sub">Choose the company logo shown in your workspace and connected customer portals.</p>
+<p class="page-sub">The logo your team and your clients see.</p>
 <?php if ($flash): ?><div class="alert alert-ok" role="status"><?= e($flash) ?></div><?php endif; ?>
 <?php if ($error): ?><div class="alert" role="alert"><?= e($error) ?></div><?php endif; ?>
-<section class="card" style="max-width:640px">
-<h3>Company logo</h3>
-<?php if (!$available): ?><p>Company branding is available for an enrolled MSP workspace.</p>
+<section class="card brand-editor">
+<h3>How it looks</h3>
+<?php if (!$available): ?><p>Company branding isn't set up for this workspace yet. Ask 8 West IT to switch it on.</p>
 <?php else: ?>
-<p><?= $brand['logo'] === null ? 'Default branding is in use.' : 'Your company logo is in use.' ?></p>
-<img src="tenant-brand-logo.php" alt="Current company logo" width="360" height="120" style="max-width:100%;object-fit:contain">
-<form method="post" enctype="multipart/form-data">
+<p id="brand-preview-status" role="status"><?= $brand['logo'] === null ? 'Default branding is in use.' : 'Your company logo is in use.' ?></p>
+<div class="brand-previews" aria-label="Logo previews">
+  <figure>
+    <figcaption>Navy rail</figcaption>
+    <div class="brand-preview brand-preview-rail">
+      <img src="tenant-brand-logo.php" alt="Company logo on the navy rail" width="180" height="60" data-brand-preview>
+      <span class="brand-preview-horizon" aria-hidden="true"></span>
+      <span>Home</span>
+    </div>
+  </figure>
+  <figure>
+    <figcaption>Client portal · light</figcaption>
+    <div class="brand-preview brand-preview-light">
+      <img src="tenant-brand-logo.php" alt="Company logo on the light client portal" width="180" height="60" data-brand-preview>
+      <span>Support</span>
+    </div>
+  </figure>
+  <figure>
+    <figcaption>Client portal · dark</figcaption>
+    <div class="brand-preview brand-preview-dark">
+      <img src="tenant-brand-logo.php" alt="Company logo on the dark client portal" width="180" height="60" data-brand-preview>
+      <span>Support</span>
+    </div>
+  </figure>
+</div>
+<form method="post" enctype="multipart/form-data" id="brand-upload">
 <input type="hidden" name="csrf" value="<?= e($csrf) ?>"><input type="hidden" name="action" value="upload">
 <label for="company-logo">Logo image</label>
-<input id="company-logo" name="logo" type="file" accept="image/png,image/jpeg,image/webp" required aria-describedby="logo-help">
-<p id="logo-help" class="muted">PNG, JPEG or WebP. Up to 2 MiB; 64 × 32 to 2400 × 1200 pixels. A wide logo with a transparent background usually fits best.</p>
+<input id="company-logo" name="logo" type="file" accept="image/png,image/jpeg,image/webp" required aria-describedby="logo-help logo-preview-error">
+<p id="logo-help" class="muted">PNG, JPEG or WebP, up to 2 MB. Wide logos with a transparent background look best.</p>
+<p id="logo-preview-error" class="alert" role="alert" hidden></p>
 <button class="btn-primary" type="submit">Save company logo</button>
 </form>
-<form method="post" style="margin-top:1rem"><input type="hidden" name="csrf" value="<?= e($csrf) ?>"><input type="hidden" name="action" value="reset"><button type="submit" class="btn-ghost">Use default branding</button></form>
+<form method="post" class="brand-reset" data-brand-reset data-confirm="Remove your logo and go back to the default?"><input type="hidden" name="csrf" value="<?= e($csrf) ?>"><input type="hidden" name="action" value="reset"><button type="submit" class="btn-ghost">Go back to the default logo</button></form>
 <p class="muted">Changes appear when a page next loads. Your profile picture and personal settings stay separate. Coastmark document logos remain separately managed.</p>
 <?php endif; ?>
 </section>
+<script src="assets/js/branding.js?v=<?= e(MP_ASSET_VER) ?>" defer></script>
 <?php layout_footer(); ?>

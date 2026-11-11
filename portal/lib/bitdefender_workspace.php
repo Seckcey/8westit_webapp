@@ -117,10 +117,13 @@ function mp_bd_workspace_report_fresh(?array $summary, ?int $now = null): bool
  *   Protected      a linked report says the security software is current, and that report can be relied on:
  *                  a detailed report that is complete, or a row of the account report while that is fresh;
  *   Needs a look   there is a linked report and it says anything else, is out of date or is unavailable;
- *   Not protected  the reports were read and none is linked to this computer;
+ *   Needs a look   also: no report is linked, but an unlinked computer in Bitdefender carries this computer's
+ *                  name. It may already be installed, so the page asks for a check and does not offer an install;
+ *   Not protected  the reports were read, none is linked to this computer and none could be it;
  *   Cannot tell    the reports could not be read, the client's own report is not loaded, or it is test data.
  * $context: readable (the reports were read), client_report_needed (this computer's client has its own
- * report and it is not the one loaded), mock (a test connection), fresh (see mp_bd_workspace_report_fresh).
+ * report and it is not the one loaded), mock (a test connection), fresh (see mp_bd_workspace_report_fresh),
+ * possible_match (an unlinked or conflicting provider computer has this computer's name).
  *
  * @return array{key:string,label:string,why:string}
  */
@@ -131,6 +134,7 @@ function mp_bd_workspace_computer_state(?array $endpoint, array $context): array
     if ($endpoint === null) {
         if (($context['readable'] ?? false) !== true) return $is('unknown', 'The Bitdefender report could not be read.');
         if (($context['client_report_needed'] ?? false) === true) return $is('unknown', 'Client report not loaded. Open it to check this computer.');
+        if (($context['possible_match'] ?? false) === true) return $is('look', 'Not linked: a computer in Bitdefender has this name. Check before installing.');
         return $is('unprotected', 'No Bitdefender report for this computer.');
     }
     $detail = $endpoint['detail_state'] ?? null;
@@ -142,6 +146,25 @@ function mp_bd_workspace_computer_state(?array $endpoint, array $context): array
     if (($endpoint['product_outdated'] ?? false) === true) return $is('look', 'Bitdefender reports its software is out of date.');
     if ($state !== 'agent_current') return $is('look', mp_security_gateway_protection_label($state));
     return $is('protected', 'Bitdefender reports its software is current.');
+}
+
+/**
+ * The names a provider computer or a managed computer answers to, lower-cased: its name and, for a full
+ * domain name, the part before the first dot. Only ever used to ask for a check, never to make a link.
+ *
+ * @return list<string>
+ */
+function mp_bd_workspace_match_names(string ...$names): array
+{
+    $out = [];
+    foreach ($names as $name) {
+        $name = strtolower(trim($name));
+        if ($name === '') continue;
+        $out[$name] = true;
+        $short = strstr($name, '.', true);
+        if ($short !== false && $short !== '') $out[$short] = true;
+    }
+    return array_keys($out);
 }
 
 function mp_bd_workspace_module_labels(): array

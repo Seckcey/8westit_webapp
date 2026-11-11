@@ -248,6 +248,7 @@ const SCREEN_STATES = {
   'bitdefender.php': [{ state: 'default' }, { state: 'connected', connected: true },
     { state: 'connected-all-computers', connected: true, click: '[data-bd-state-filter="all"]' },
     { state: 'connected-needs-a-look', connected: true, click: '[data-bd-state-tile="look"]' },
+    { state: 'connected-one-client', query: 'tab=computers&client_id=10', connected: true },
     { state: 'connected-packages', query: 'tab=products', connected: true }],
   'unifi_account.php': [{ state: 'default' }, { state: 'connected', connected: true }],
   // A newly provisioned MSP that is still in onboarding, signed in through 8 West ID (a gallery-signed token).
@@ -262,7 +263,7 @@ const SCREEN_STATES = {
     { state: 'brand-new-msp', sso: 'msp-new', roles: ['admin'] },
     // Finished the intro, then opened Home: Home opens (it never redirects) and offers "Continue the tour".
     { state: 'tour-finished-then-home', sso: 'msp-tour', roles: ['admin'] }],
-  'policy_preview.php': [{ state: 'default', query: 'agent_id={agent.server}' }],
+  'policy_preview.php': [{ state: 'default', query: 'agent_id={agent.server}' }, { state: 'a-workstation', query: 'agent_id={agent.online_windows}' }, { state: 'pick-a-computer' }],
   'hardware_outcome.php': [{ state: 'default', query: 'id={agent.online_windows}' }],
   'client.php': [{ state: 'default', query: 'id=10' },
     { state: 'setup-link-and-no-computer', query: 'id=60', sso: 'msp-waiting', roles: ['admin'] }],
@@ -345,6 +346,10 @@ const SCREEN_STATES = {
     { state: 'request-sent', own: true, steps: [
       { fill: ['input[name="email"]', 'not-signed-in@example.test'] }, { submit: 'button[type="submit"]' }] }],
   'setup.php': [{ state: 'already-finished' }],
+  // Item 25: unavailable house workspace, refused technician, and the enrolled MSP's logo previews.
+  'branding.php': [{ state: 'default', roles: ['admin'] },
+    { state: 'technician-refused', roles: ['tech'] },
+    { state: 'logo-previews', sso: 'msp-new', roles: ['admin'] }],
 };
 
 /** Extra datasets: [screen, dataset, state]. */

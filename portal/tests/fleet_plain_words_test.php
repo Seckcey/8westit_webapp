@@ -397,6 +397,30 @@ $lift = static function (string $file, string $name) use ($src): void {
 };
 $lift('public/policy_preview.php', 'pv_setting_label');
 $lift('public/policy_preview.php', 'pv_value_plain');
+$lift('public/policy_preview.php', 'pv_setting_group');
+// Rules for this computer: every setting has one group, and a key the page does not know is kept, under "Other settings".
+foreach ([
+    'patch_settings.ring' => 'updates', 'patch_settings.reboot.grace_min' => 'updates', 'patch_settings.winget.auto_upgrade' => 'updates',
+    'metrics_interval_s' => 'monitoring', 'monitor_services' => 'monitoring', 'services' => 'monitoring', 'offline_after_min' => 'monitoring',
+    'thresholds.cpu.warn' => 'monitoring', 'alert_dependency.gateway_device' => 'monitoring', 'sensor_av_posture.enabled' => 'monitoring', 'sensor_disk_health.interval_minutes' => 'monitoring',
+    'allow_remote' => 'remote', 'allowed_tools' => 'remote', 'deny' => 'remote', 'auto_approve_tiers' => 'remote', 'max_blast_radius' => 'remote',
+    'something_new' => 'other', 'something.new.nested' => 'other', 'patch_settingsx' => 'other', 'sensor' => 'other', 'denylist' => 'other',
+] as $key => $group) {
+    words_check(pv_setting_group($key) === $group, "Rules for this computer: $key is shown under $group");
+}
+$pv = $src('public/policy_preview.php');
+words_check(preg_match("/const PV_GROUPS = \[\n    'updates'    => \['Updates', 'patches\.php', 'Change update rules'\],\n    'monitoring' => \['Monitoring and alerts', 'policies\.php\?tab=assignments', 'Change rule sets'\],\n    'remote'     => \['Remote control and tools', 'policies\.php\?tab=assignments', 'Change rule sets'\],\n    'other'      => \['Other settings', 'policies\.php\?tab=assignments', 'Change rule sets'\],\n\];/", $pv) === 1,
+    'Rules for this computer: four groups, each with the page where it is changed');
+words_check(str_contains($pv, '$grouped = array_fill_keys(array_keys(PV_GROUPS), []);') && str_contains($pv, 'foreach ($leaves as $path => $val) $grouped[pv_setting_group((string)$path)][$path] = $val;')
+    && str_contains($pv, 'if ($groupLeaves === []) continue;'), 'Every setting the computer gets is put in one group, and an empty group is not drawn');
+words_check(str_contains($pv, '<div class="pv-group-head"><h4><?= e($groupName) ?></h4><a class="btn-sm btn-ghost" href="<?= e($groupHref) ?>"><?= e($groupChange) ?></a></div>'), 'Each group has one link to where it is changed');
+words_check(str_contains($pv, "<span class=\"tag<?= (string)\$src['scope'] === 'default' ? '' : ' tag-sev-info' ?>\"><?= e(pv_scope_label((string)\$src['scope'], \$src['scope_id'] ?? null, \$names)) ?></span>")
+    && str_contains($pv, '<div class="small muted">Replaces a rule from higher up</div>'), '"Set by" is a tag, plain for the Milepost default; a replaced rule is said in words under it');
+words_check(str_contains($pv, "<?php if (\$groupKey === 'other'): ?>") && str_contains($pv, '<div class="small muted">Stored as <code><?= e((string)$path) ?></code></div>'), 'A setting under Other settings shows its stored name');
+words_check(str_contains($pv, '<p class="pv-path" aria-label="Where this computer belongs">') && !str_contains($pv, '<h3>Where this computer belongs</h3>') && !str_contains($pv, '<th>Level</th><th>Name</th>')
+    && str_contains($pv, "'Not linked to a client'") && str_contains($pv, 'so nothing is set at that level.'), 'Where the computer belongs is one line, and a level it does not have is said once');
+words_check(substr_count($pv, '<code><?= e($etag) ?></code>') === 1 && strpos($pv, '<code><?= e($etag) ?></code>') > strpos($pv, '<h3>Rules this computer gets</h3>'), 'The version of the rules is still on the page, once, under Technical details');
+words_check(substr_count($pv, '<a class="btn-sm btn-ghost" href="policy_preview.php?agent_id=') === 1 && !str_contains($pv, 'method=') && !str_contains($pv, 'onclick'), 'The page still has no form and no script: the links are plain links');
 $lift('public/client_report.php', 'cr_rule_name');
 $list = static fn (array $items): string => MP_POLICY_LIST_TAG . json_encode($items);
 
@@ -457,8 +481,8 @@ words_check(str_contains($src('public/policies.php'), "<label>Move to group\n   
     'Policies: the group picker says what it does, so a stacked row is not labelled "Group" twice');
 words_check(substr_count($src('public/automation_review.php'), '<td class="review-col-state"><span class="tag <?= e($cClass) ?>"><?= e($cLabel) ?></span></td>') === 2,
     'Automation safety review: both "can it run" cells may wrap their tag');
-foreach (['patches.php' => 'updates.css?v=<?= e(MP_ASSET_VER) ?>-updates11', 'software.php' => 'fleet-screens.css?v=<?= e(MP_ASSET_VER) ?>-fleet4',
-          'security.php' => 'fleet-screens.css?v=<?= e(MP_ASSET_VER) ?>-fleet4', 'policies.php' => 'fleet-screens.css?v=<?= e(MP_ASSET_VER) ?>-fleet4',
+foreach (['patches.php' => 'updates.css?v=<?= e(MP_ASSET_VER) ?>-updates11', 'software.php' => 'fleet-screens.css?v=<?= e(MP_ASSET_VER) ?>-fleet5',
+          'security.php' => 'fleet-screens.css?v=<?= e(MP_ASSET_VER) ?>-fleet5', 'policies.php' => 'fleet-screens.css?v=<?= e(MP_ASSET_VER) ?>-fleet5',
           'automation_review.php' => 'review-tables.css?v=<?= e(MP_ASSET_VER) ?>-review7', 'automation_closeout.php' => 'review-tables.css?v=<?= e(MP_ASSET_VER) ?>-review7',
           'script_audit.php' => 'review-tables.css?v=<?= e(MP_ASSET_VER) ?>-review7'] as $file => $link) {
     words_check(str_contains($src('public/' . $file), $link), "$file fetches the changed stylesheet under a new version");

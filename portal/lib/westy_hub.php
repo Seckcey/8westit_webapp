@@ -173,3 +173,55 @@ function mp_westy_hub_jobs(PDO $pdo, int $tenantId, int $agentId): array
     $q->execute($params);
     return $q->fetchAll(PDO::FETCH_ASSOC);
 }
+
+/**
+ * PURE. A saved session's state in plain words, for the hub's lists.
+ * `open` says which list it belongs in: still being worked on, or finished. A state this page does not
+ * know is shown as the stored word and counted as in progress, so nothing is hidden or guessed.
+ *
+ * @return array{label:string,tone:string,open:bool}
+ */
+function mp_westy_hub_session_state(string $status): array
+{
+    return match ($status) {
+        'active'            => ['label' => 'Working on it',   'tone' => 'tag-running', 'open' => true],
+        'awaiting_approval' => ['label' => 'Needs approval',  'tone' => 'tag-queued',  'open' => true],
+        'done'              => ['label' => 'Report ready',    'tone' => 'tag-done',    'open' => false],
+        'aborted'           => ['label' => 'Stopped',         'tone' => '',            'open' => false],
+        'error'             => ['label' => "Couldn't finish", 'tone' => 'tag-error',   'open' => false],
+        default             => ['label' => $status !== '' ? $status : 'Unknown', 'tone' => '', 'open' => true],
+    };
+}
+
+/**
+ * Approvals that are waiting in this workspace's running alert queue, for the hub's one-line reminder.
+ *
+ * Who may be told is decided by the queue's own rule, westy_queue_assert_owner(): the person who started
+ * the queue, or an administrator. Anyone else, a queue that is not there, storage that is missing or
+ * broken, and any refusal all answer null: the reminder is a convenience, and the queue page stays the
+ * place where an approval is read and decided. Only the alert's words and the computer's name are read;
+ * the proposed operation itself is never read here.
+ *
+ * @return ?array{queue_id:string,count:int,own:bool,alert_message:string,device_name:string}
+ */
+function mp_westy_hub_waiting(PDO $pdo, array $user): ?array
+{
+    if (!function_exists('westy_queue_installed')) return null;
+    try {
+        if (!westy_queue_installed($pdo)) return null;
+        $queue = westy_queue_active($pdo);
+        if (!$queue) return null;
+        westy_queue_assert_owner($pdo, $queue, (int)($user['id'] ?? 0), (string)($user['role'] ?? ''));
+        $rows = tenant_query($pdo, "SELECT i.alert_message,i.device_name FROM westy_queue_approvals a
+            JOIN westy_alert_queue_items i ON i.id=a.item_id AND i.tenant_id=a.tenant_id
+            WHERE a.tenant_id=? AND i.tenant_id=? AND i.queue_id=? AND i.status='active' AND a.status='pending' AND a.expires_at>?
+            ORDER BY i.position,a.id", [tenant_require(), tenant_require(), $queue['id'], gmdate('Y-m-d H:i:s')])->fetchAll(PDO::FETCH_ASSOC);
+    } catch (TenantScopeMissing|TenantNotScoped $refusal) {
+        throw $refusal;
+    } catch (Throwable) {
+        return null;
+    }
+    if (!$rows) return null;
+    return ['queue_id' => (string)$queue['id'], 'count' => count($rows), 'own' => (int)$queue['user_id'] === (int)($user['id'] ?? 0),
+        'alert_message' => (string)$rows[0]['alert_message'], 'device_name' => (string)$rows[0]['device_name']];
+}
