@@ -240,9 +240,15 @@ function render_agent_workspace(array $ctx): void
       <?php // The heading of the feed below. Focus goes here when the last open alert is resolved and the block empties. ?>
       <h4 class="oa-heading oa-history" data-oa-after tabindex="-1">History</h4>
       <div class="ws-timeline" data-timeline="<?= $id ?>">
+        <?php // What to show. It narrows what has been read so far, and what "Show earlier" reads next. ?>
+        <div class="mp-range tl-filter" role="group" aria-label="Show in history" data-tl-filters>
+          <?php foreach (['all' => 'All', 'alerts' => 'Alerts', 'run' => 'Commands and tools', 'updates' => 'Updates', 'remote' => 'Remote access', 'changes' => 'Changes'] as $kind => $kindLabel): ?>
+            <button type="button" data-tl-filter="<?= $kind ?>"<?= $kind === 'all' ? ' class="active" aria-pressed="true"' : ' aria-pressed="false"' ?>><?= e($kindLabel) ?></button>
+          <?php endforeach; ?>
+        </div>
         <ol class="ws-tl-list" data-tl-list></ol>
         <p class="muted small" data-tl-status>Loading…</p>
-        <div class="ws-tl-foot"><button type="button" class="btn-sm btn-ghost" data-tl-more hidden>Load more</button></div>
+        <div class="ws-tl-foot"><button type="button" class="btn-sm btn-ghost" data-tl-more hidden>Show earlier</button></div>
       </div>
     </section>
   </div>
@@ -550,13 +556,10 @@ function render_agent_workspace(array $ctx): void
   var tlStatus = tlBox ? tlBox.querySelector('[data-tl-status]') : null;
   var tlMore = tlBox ? tlBox.querySelector('[data-tl-more]') : null;
   var tlRefreshBtn = document.querySelector('[data-tl-refresh]');
+  var tlFilters = tlBox ? tlBox.querySelectorAll('[data-tl-filter]') : [];
   var tlNext = null, tlLoading = false, tlInited = false;
-  var ICON = { job: '⚙', action: '⚡', alert: '⚠', automation: '🩹', update: '⬆', remote: '🖥',
-               enroll: '＋', archive: '🗄', denied: '⛔', audit: '•' };
+  var tlEvents = [], tlKindShown = 'all', tlHasMore = false;   // everything read so far, and what is shown of it
   var SEV = { critical: 'tag-sev-critical', warning: 'tag-sev-warning', ok: 'tag-done', info: 'tag-sev-info' };
-  function humanAge(sec) { sec = Math.max(0, Math.floor(sec));
-    if (sec < 60) return sec + 's ago'; if (sec < 3600) return Math.floor(sec / 60) + 'm ago';
-    if (sec < 86400) return Math.floor(sec / 3600) + 'h ago'; return Math.floor(sec / 86400) + 'd ago'; }
   // Plain words for what the activity feed sends as keys. Display only: the feed itself is unchanged.
   var TL_STATUS = { done: 'Finished', error: 'Failed', expired: 'Expired', queued: 'Waiting', running: 'Running',
                     open: 'Open', acked: 'Being reviewed', resolved: 'Resolved', ran: 'Ran' };
@@ -585,27 +588,79 @@ function render_agent_workspace(array $ctx): void
     var plain = tlPlain(rawEvent), ev = {};
     for (var key in rawEvent) ev[key] = rawEvent[key];
     ev.title = plain.title; ev.detail = plain.detail;
-    var li = el('li', 'ws-tl-item');
-    var ic = el('span', 'ws-tl-icon', ICON[ev.icon] || ICON[ev.source] || '•'); li.appendChild(ic);
+    var li = el('li', 'ws-tl-item tl-row');
+    // the time it happened, on the reader's own clock; the full date and time are in the title
+    var at = ev.epoch ? new Date(ev.epoch * 1000) : null;
+    var when = el('time', 'tl-time', at ? tlClock(at) : (ev.ts || ''));
+    if (at) { when.dateTime = at.toISOString(); when.title = at.toLocaleString(undefined, { dateStyle: 'full', timeStyle: 'short' }); }
+    li.appendChild(when);
     var body = el('div', 'ws-tl-body');
     var line = el('div', 'ws-tl-title');
     line.appendChild(el('span', 'ws-tl-name', ev.title || ''));
-    if (ev.severity && SEV[ev.severity]) line.appendChild(el('span', 'tag ' + SEV[ev.severity], TL_STATUS[ev.status] || ev.status || ev.severity));
+    // the tag says the state, in words; an event with no state of its own has no tag
+    if (ev.status && TL_STATUS[ev.status]) line.appendChild(el('span', 'tag ' + (SEV[ev.severity] || 'tag-sev-info'), TL_STATUS[ev.status]));
     body.appendChild(line);
     if (ev.detail) body.appendChild(el('div', 'ws-tl-detail muted small', ev.detail));
-    var meta = el('div', 'ws-tl-meta muted small');
-    var when = ev.epoch ? humanAge(Math.floor(Date.now() / 1000) - ev.epoch) : (ev.ts || '');
-    meta.appendChild(el('span', null, when));
-    if (ev.actor) { meta.appendChild(el('span', 'ws-tl-dot', '·')); meta.appendChild(el('span', null, ev.actor)); }
-    if (ev.job_id) {
-      meta.appendChild(el('span', 'ws-tl-dot', '·'));
-      var vb = el('button', 'ws-tl-link', 'view output'); vb.type = 'button';
-      (function (jid, ttl) { vb.addEventListener('click', function () { watch(jid, ttl, true); }); })(ev.job_id, ev.title);
-      meta.appendChild(vb);
+    if (ev.actor || ev.job_id) {
+      var meta = el('div', 'ws-tl-meta muted small');
+      if (ev.actor) meta.appendChild(el('span', 'tl-actor', ev.actor));
+      if (ev.job_id) {
+        var vb = el('button', 'ws-tl-link', 'View result'); vb.type = 'button';
+        (function (jid, ttl) { vb.addEventListener('click', function () { watch(jid, ttl, true); }); })(ev.job_id, ev.title);
+        meta.appendChild(vb);
+      }
+      body.appendChild(meta);
     }
-    body.appendChild(meta);
     li.appendChild(body);
     return li;
+  }
+  /* "2:41 pm", on the reader's own clock. */
+  function tlClock(at) { return at.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }).toLowerCase(); }
+  /* The heading of a day: "Today", "Yesterday, Sunday, Nov 8", "Friday, Nov 6" (with the year when it is not this one). */
+  function tlDay(at, now) {
+    var day = new Date(at.getFullYear(), at.getMonth(), at.getDate()), today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    var gone = Math.round((today - day) / 86400000);
+    if (gone === 0) return 'Today';
+    var name = at.toLocaleDateString(undefined, at.getFullYear() === now.getFullYear()
+      ? { weekday: 'long', month: 'short', day: 'numeric' } : { weekday: 'long', month: 'short', day: 'numeric', year: 'numeric' });
+    return gone === 1 ? 'Yesterday, ' + name : name;
+  }
+  /* Which filter an event belongs to. Read from what the feed already sends: its source, its type, its icon
+     and, for a command, the feed's own fixed name for an update job. */
+  var TL_UPDATE_JOBS = { 'Windows Update scan': 1, 'Install updates': 1, 'Roll back updates': 1, 'App-update scan': 1,
+                         'Upgrade apps': 1, 'RustDesk client update': 1, agent_update: 1, winget_upgrade: 1 };
+  var TL_KIND_WORDS = { alerts: 'alerts', run: 'commands or tools', updates: 'updates', remote: 'remote access activity', changes: 'changes' };
+  function tlKind(ev) {
+    if (ev.source === 'alerts') return 'alerts';
+    if (ev.icon === 'remote') return 'remote';
+    if (ev.icon === 'update') return 'updates';
+    if (ev.source === 'jobs') return (ev.type === 'command' && Object.prototype.hasOwnProperty.call(TL_UPDATE_JOBS, ev.title || '')) ? 'updates' : 'run';
+    if (ev.source === 'automation' || ev.type === 'audit:tool_action_denied') return 'run';
+    return 'changes';
+  }
+  /* Draw what has been read, newest first, under a heading for each day, leaving out what the filter hides. */
+  function timelineDraw() {
+    if (!tlList) return;
+    tlList.textContent = '';
+    var now = new Date(), lastDay = null, shown = 0;
+    tlEvents.forEach(function (ev) {
+      if (tlKindShown !== 'all' && tlKind(ev) !== tlKindShown) return;
+      var at = ev.epoch ? new Date(ev.epoch * 1000) : null;
+      var day = at ? tlDay(at, now) : 'Earlier';
+      if (day !== lastDay) {
+        var head = el('li', 'ws-tl-day');
+        head.appendChild(el('h5', null, day));
+        tlList.appendChild(head);
+        lastDay = day;
+      }
+      tlList.appendChild(tlRow(ev));
+      shown++;
+    });
+    if (tlMore) tlMore.hidden = !tlHasMore;
+    if (!tlStatus) return;
+    if (shown) tlStatus.textContent = '';
+    else if (!tlEvents.length) tlStatus.textContent = 'Nothing has happened on this computer yet. Checks, updates, alerts and anything your team runs will appear here.';
+    else tlStatus.textContent = 'No ' + TL_KIND_WORDS[tlKindShown] + ' in the history read so far.' + (tlHasMore ? ' Show earlier to look further back.' : '');
   }
   function timelineLoad(reset) {
     if (!tlBox || tlLoading) return;
@@ -617,13 +672,24 @@ function render_agent_workspace(array $ctx): void
       .then(function (d) {
         tlLoading = false;
         if (!d || !d.ok) { if (tlStatus) tlStatus.textContent = 'Could not load activity.'; return; }
-        if (reset) tlList.textContent = '';
-        (d.events || []).forEach(function (ev) { tlList.appendChild(tlRow(ev)); });
+        if (reset) tlEvents = [];
+        (d.events || []).forEach(function (ev) { tlEvents.push(ev); });
         tlNext = d.next_before || null;
-        if (tlMore) tlMore.hidden = !d.has_more;
-        if (tlStatus) tlStatus.textContent = tlList.children.length ? '' : 'No recent activity for this computer.';
+        tlHasMore = Boolean(d.has_more);
+        timelineDraw();
       })
       .catch(function () { tlLoading = false; if (tlStatus) tlStatus.textContent = 'Could not load activity.'; });
+  }
+  for (var tf = 0; tf < tlFilters.length; tf++) {
+    tlFilters[tf].addEventListener('click', function (ev) {
+      tlKindShown = ev.currentTarget.getAttribute('data-tl-filter');
+      for (var i = 0; i < tlFilters.length; i++) {
+        var on = tlFilters[i] === ev.currentTarget;
+        tlFilters[i].classList.toggle('active', on);
+        tlFilters[i].setAttribute('aria-pressed', on ? 'true' : 'false');
+      }
+      timelineDraw();
+    });
   }
   function timelineInit() {
     if (tlInited) return; tlInited = true; timelineLoad(true);

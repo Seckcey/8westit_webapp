@@ -11,6 +11,7 @@
  *   - Cancel, the close button, Escape and a click on the dimmed page all close it, send nothing, and put
  *     focus back on the button that was pressed;
  *   - the dialog's own button sends the form once, as the form always sent it (same fields, same button);
+ *   - a yes is for one submission: if the browser stops it (a required field left empty), the next press asks again;
  *   - what cannot be undone opens on Cancel with a red button; everything else opens on its own button;
  *   - every form on the page that posts one of the guarded actions is marked, and no inline confirm is left;
  *   - a tool that needs a confirmation is asked about the same way, and one that does not runs at once;
@@ -143,6 +144,26 @@ try {
     assert.equal(sent[0].body.action, 'run_script'); assert.equal(sent[0].body.script_id, scriptId); assert.equal(sent[0].body.tab, 'scripts');
     assert.ok(sent[0].body.csrf.length >= 16, 'with its token');
     assert.deepEqual(Object.keys(sent[0].body).sort(), ['action', 'csrf', 'script_id', 'tab'], 'and nothing the form did not have');
+
+    // a yes is for one submission: if the browser stops that submission (a required field left empty), the
+    // next press asks again (test: a required field is added to the form, which has none of its own)
+    await page.goto(url + '&tab=scripts');
+    await page.locator('#ws-panel-scripts form').evaluate((f) => { const i = document.createElement('input'); i.name = 'note'; i.required = true; i.id = 'test-required'; f.insertBefore(i, f.querySelector('button')); });
+    posts.length = 0;
+    await page.locator('#ws-panel-scripts form button', { hasText: 'Run script' }).click();
+    assert.equal(await isOpen(page), false, 'an incomplete form is stopped by the browser before any question');
+    await page.locator('#test-required').fill('x');
+    await page.locator('#ws-panel-scripts form button', { hasText: 'Run script' }).click();
+    assert.equal(await isOpen(page), true);
+    await page.locator('#test-required').evaluate((i) => { i.value = ''; });        // emptied while the question is open
+    await dlg(page).locator('[data-cp-confirm-ok]').click();
+    await page.waitForTimeout(300);
+    assert.deepEqual(posts.filter((p) => p.url.startsWith('/agent.php')), [], 'the browser stopped the yes: nothing is sent');
+    await page.locator('#test-required').fill('x');
+    await page.locator('#ws-panel-scripts form button', { hasText: 'Run script' }).click();
+    assert.equal(await isOpen(page), true, 'and the next press asks again: the earlier yes is not kept');
+    assert.deepEqual(posts.filter((p) => p.url.startsWith('/agent.php')), [], 'nothing is sent without a new yes');
+    await page.keyboard.press('Escape');
 
     // a tool that needs a confirmation is asked about; one that does not runs at once
     await page.goto(url + '&tab=actions');

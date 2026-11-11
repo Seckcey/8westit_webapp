@@ -21,6 +21,9 @@
  *     an administrator sees "Rename or move" and "Remove this computer";
  *   - the facts under the name, and that a live reading updates "Up for" and "Signed in" there;
  *   - a form on a panel under Run or Details still returns to its own panel;
+ *   - Activity: rows under a heading for each day, each with the clock time it happened and its state in
+ *     words, with no icon column; a filter that narrows what has been read and what "Show earlier" reads
+ *     next; a line that says so when nothing of a kind has been read yet, and when nothing has happened;
  *   - a phone gets two columns of 44px buttons, short tab names that all fit, and no sideways scrolling.
  *
  * Run: NODE_PATH=<dir>/node_modules node portal/tests/computer_page_browser_test.mjs
@@ -245,6 +248,114 @@ try {
     assert.equal((await facts(page))['Last seen'], 'Never');
     assert.deepEqual(await menuItems(page, 'More actions'), ['Remote access', 'Rename or move', 'Remove this computer']);
     assert.equal(await page.locator('.cp-callout').count(), 0);
+    await context.close();
+  }
+
+  // ---- Activity: what happened, by day, with the time it happened and a filter
+  {
+    const { context, page } = await open(1440, 1);
+    const server = await computerId(page, 'Practice server');
+    const list = page.locator('[data-tl-list]');
+    const rowTexts = () => list.locator('.ws-tl-item .ws-tl-name').allInnerTexts();
+    const days = () => list.locator('.ws-tl-day').allInnerTexts();
+    const status = () => page.locator('[data-tl-status]').innerText();
+    const pressed = () => page.locator('[data-tl-filter][aria-pressed=true]').allInnerTexts();
+
+    // the real feed: rows under day headings, each with a clock time; no icon column
+    await page.goto(base + '/agent.php?id=' + server + '&tab=timeline');
+    await list.locator('.ws-tl-item').first().waitFor();
+    assert.deepEqual(await texts(page.locator('[data-tl-filter]')), ['All', 'Alerts', 'Commands and tools', 'Updates', 'Remote access', 'Changes']);
+    assert.deepEqual(await pressed(), ['All']);
+    assert.equal(await list.locator(':scope > li').first().getAttribute('class'), 'ws-tl-day', 'the list starts with a day');
+    for (const t of await list.locator('.tl-time').allInnerTexts()) assert.match(t, /^\d{1,2}:\d{2}\s?(am|pm)$/, 'a clock time, not an age: ' + t);
+    assert.ok((await list.locator('.tl-time').first().getAttribute('title')).length > 10, 'the full date and time are on the time');
+    assert.equal(await list.locator('.ws-tl-icon').count(), 0, 'no icon column');
+    assert.equal(await page.locator('[data-tl-more]').evaluate((b) => b.textContent), 'Show earlier');
+
+    // a known history (test: the feed's answer is replaced by six events over three days, in two pages)
+    const now = new Date(), midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() / 1000;
+    const at = (secondsFromMidnight) => Math.floor(midnight + secondsFromMidnight);
+    const ev = (o) => ({ ts: '', severity: 'info', status: null, actor: null, job_id: null, alert_id: null, detail: '', ...o });
+    const firstPage = [
+      ev({ epoch: at(3), source: 'jobs', type: 'quick_action', title: 'Disk cleanup', detail: 'Done · exit 0', severity: 'ok', status: 'done', actor: 'Maya Reyes', icon: 'action', job_id: 5 }),
+      ev({ epoch: at(2), source: 'audit', type: 'audit:remote_open', title: 'Remote session opened', icon: 'remote', actor: 'Maya Reyes' }),
+      ev({ epoch: at(-12 * 3600), source: 'jobs', type: 'command', title: 'Install updates', detail: 'Error · exit 1', severity: 'critical', status: 'error', actor: 'System', icon: 'job', job_id: 4 }),
+      ev({ epoch: at(-12 * 3600 - 60), source: 'alerts', type: 'alert', title: 'Alert: disk_pct:C:', detail: 'Drive C: is 96% full (threshold 90%)', severity: 'critical', status: 'open', icon: 'alert', alert_id: '9' }),
+    ];
+    const secondPage = [
+      ev({ epoch: at(-5 * 86400 - 3600), source: 'audit', type: 'audit:update_agent_version', title: 'Agent update targeted', detail: 'Target version 1.26.0', icon: 'update', actor: 'Avery Quinn' }),
+      ev({ epoch: at(-5 * 86400 - 7200), source: 'audit', type: 'audit:enroll', title: 'Device enrolled', detail: 'Host CRD-SERVER', icon: 'enroll', actor: 'System' }),
+    ];
+    const asked = [];
+    await page.route('**/agent_timeline.php*', (route) => {
+      const before = new URL(route.request().url()).searchParams.get('before');
+      asked.push(before);
+      route.fulfill({ contentType: 'application/json', body: JSON.stringify(before ? { ok: true, events: secondPage, has_more: false, next_before: null } : { ok: true, events: firstPage, has_more: true, next_before: 'cursor-1' }) });
+    });
+    await page.goto(base + '/agent.php?id=' + server + '&tab=timeline');
+    await list.locator('.ws-tl-item').first().waitFor();
+    assert.deepEqual(await rowTexts(), ['Disk cleanup', 'Remote session opened', 'Install updates', 'Alert']);
+    const d = await days();
+    assert.equal(d.length, 2); assert.equal(d[0], 'Today'); assert.match(d[1], /^Yesterday, [A-Z][a-z]+day, [A-Z][a-z]{2} \d{1,2}$/, 'yesterday is named: ' + d[1]);
+    assert.deepEqual(await list.locator('.ws-tl-item .tag').allInnerTexts(), ['Finished', 'Failed', 'Open'], 'the tag says the state; an event with no state has none');
+    assert.deepEqual(await list.locator('.ws-tl-item').nth(0).locator('.ws-tl-meta > *').allInnerTexts(), ['Maya Reyes', 'View result'], 'who did it, and its result');
+    assert.equal(await list.locator('.ws-tl-item').nth(1).locator('.ws-tl-meta > *').count(), 1, 'no result link where there is no job');
+    assert.equal(await list.locator('.ws-tl-item').nth(3).locator('.ws-tl-detail').innerText(), 'Drive C: is 96% full (threshold 90%)');
+    assert.equal(await page.locator('[data-tl-more]').isVisible(), true);
+    assert.equal(await page.locator('[data-tl-more]').innerText(), 'Show earlier');
+
+    // the filter narrows what has been read
+    const pick = (label) => page.locator('[data-tl-filter]', { hasText: label }).click();
+    await pick('Remote access');
+    assert.deepEqual(await rowTexts(), ['Remote session opened']); assert.deepEqual(await days(), ['Today']); assert.deepEqual(await pressed(), ['Remote access']);
+    await pick('Updates');
+    assert.deepEqual(await rowTexts(), ['Install updates'], 'an update job is an update, not a command');
+    await pick('Commands and tools');
+    assert.deepEqual(await rowTexts(), ['Disk cleanup']);
+    await pick('Alerts');
+    assert.deepEqual(await rowTexts(), ['Alert']);
+    // nothing of a kind read so far: it says so, and where to look
+    await pick('Changes');
+    assert.deepEqual(await rowTexts(), []);
+    assert.equal(await status(), 'No changes in the history read so far. Show earlier to look further back.');
+    assert.equal(await page.locator('[data-tl-more]').isVisible(), true);
+    // "Show earlier" reads the next page, and the filter still applies
+    await page.locator('[data-tl-more]').click();
+    await list.locator('.ws-tl-item').first().waitFor();
+    assert.deepEqual(asked.slice(-1), ['cursor-1'], 'the next page is asked for by the cursor the feed gave');
+    assert.deepEqual(await rowTexts(), ['Computer enrolled'], 'the enrollment is a change; the agent update is an update');
+    assert.equal(await status(), '');
+    assert.equal(await page.locator('[data-tl-more]').isVisible(), false, 'nothing earlier is left');
+    await pick('All');
+    assert.deepEqual(await rowTexts(), ['Disk cleanup', 'Remote session opened', 'Install updates', 'Alert', 'Agent update targeted', 'Computer enrolled']);
+    assert.equal((await days()).length, 3);
+    assert.match((await days())[2], /^[A-Z][a-z]+day, [A-Z][a-z]{2} \d{1,2}(, \d{4})?$/, 'an older day is named by its date: ' + (await days())[2]);
+    // Refresh starts again from the newest page, and keeps the filter
+    await pick('Updates');
+    await Promise.all([page.waitForResponse((r) => r.url().includes('/agent_timeline.php')), page.locator('[data-tl-refresh]').click()]);
+    await page.waitForFunction(() => document.querySelectorAll('[data-tl-list] .ws-tl-item').length === 1);
+    assert.deepEqual(asked.slice(-1), [null], 'Refresh reads the newest page again');
+    assert.deepEqual(await rowTexts(), ['Install updates']); assert.deepEqual(await pressed(), ['Updates']);
+
+    // nothing at all yet
+    await page.unroute('**/agent_timeline.php*');
+    await page.route('**/agent_timeline.php*', (route) => route.fulfill({ contentType: 'application/json', body: '{"ok":true,"events":[],"has_more":false,"next_before":null}' }));
+    await page.goto(base + '/agent.php?id=' + server + '&tab=timeline');
+    await page.locator('[data-tl-status]', { hasText: 'Nothing has happened' }).waitFor();
+    assert.equal(await status(), 'Nothing has happened on this computer yet. Checks, updates, alerts and anything your team runs will appear here.');
+    assert.equal(await page.locator('[data-tl-more]').isVisible(), false);
+    await page.unroute('**/agent_timeline.php*');
+
+    // a phone: the filter wraps inside the screen, 44px targets
+    await context.close();
+  }
+  {
+    const { context, page } = await open(390, 1);
+    const server = await computerId(page, 'Practice server');
+    await page.goto(base + '/agent.php?id=' + server + '&tab=timeline');
+    await page.locator('[data-tl-list] .ws-tl-item').first().waitFor();
+    for (const b of await page.locator('[data-tl-filter]').all()) { const box = await b.boundingBox(); assert.ok(box.height >= 44 && box.x >= 0 && box.x + box.width <= 391, 'a 44px filter button on the screen'); }
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'no sideways scrolling on Activity');
     await context.close();
   }
 

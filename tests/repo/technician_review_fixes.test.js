@@ -416,7 +416,7 @@ test('Computer page: an action bar by state, a facts strip, and five tabs over t
 
   // housekeeping: one style attribute left (the bar's width, a value), and the page's own stylesheet version
   assert.equal((page.match(/style="/g) || []).length, 1);
-  assert.ok(page.includes("assets/css/computer.css?v=' . e(MP_ASSET_VER) . '-c5\">';"));
+  assert.ok(page.includes("assets/css/computer.css?v=' . e(MP_ASSET_VER) . '-c6\">';"));
   assert.match(computerCss, /@media\(max-width:640px\)\{[\s\S]*\.cp-actions\{position:relative;display:grid;grid-template-columns:1fr 1fr;/, 'a phone gets two columns of buttons');
   assert.match(computerCss, /\.cp-tab-more\{display:none\}/, 'and the short tab label');
   assert.match(computerCss, /\.ep-windows \.ws-tabs\{flex-wrap:nowrap;width:100%\}\s*\.ep-windows \.ws-tabs \.ws-tab\{flex:1 1 auto;min-width:0;/, 'the five tabs share one row on a phone, whatever its font');
@@ -455,6 +455,7 @@ test('Computer page: one dialog asks before a form or a tool changes the compute
   assert.ok(page.indexOf('window.mpComputerConfirm = ask;') > at && page.indexOf('window.mpComputerConfirm = ask;') < page.indexOf('$render_pagehead = function'));
   assert.ok(page.includes("document.addEventListener('submit', function (ev) {") && page.includes('}, true);'), 'forms are held in the capture phase');
   assert.ok(page.includes('if (answered.has(form)) { answered.delete(form); return; }') && page.includes("if (typeof form.requestSubmit === 'function') form.requestSubmit(button || undefined);"), 'a yes sends the form as it was, once');
+  assert.match(page, /answered\.add\(form\);\s*if \(typeof form\.requestSubmit === 'function'\) form\.requestSubmit\(button \|\| undefined\);\s*else form\.submit\(\);\s*(?:\/\/[^\n]*\s*)*answered\.delete\(form\);/, 'and the yes does not outlive that one submission');
   assert.ok(page.includes('title.textContent = text;') && page.includes('body.textContent = more;') && page.includes('okButton.textContent = String(question.ok'), 'the dialog is filled with text, never markup');
   const block = page.slice(at, page.indexOf('$render_pagehead = function'));
   assert.ok(!/innerHTML|insertAdjacentHTML|document\.write/.test(block));
@@ -466,6 +467,50 @@ test('Computer page: one dialog asks before a form or a tool changes the compute
   assert.ok(page.includes('if (a.requires_confirm && !(await window.mpComputerConfirm({ title: \'Run "\' + a.display_name + \'" on this computer now?\''));
   assert.equal((workspace.match(/confirm: a\.requires_confirm \? '1' : '0'/g) || []).length, 1);
   assert.equal((page.match(/confirm: a\.requires_confirm \? '1' : '0'/g) || []).length, 1);
+});
+
+test('Activity: rows by day with the time they happened, a filter, and no icon column', () => {
+  // must not change: the feed, its mappers and the hooks the page reads
+  for (const hook of ['data-timeline="<?= $id ?>"', 'data-tl-list', 'data-tl-status', 'data-tl-more', 'data-tl-refresh']) assert.ok(workspace.includes(hook), hook + ' is still on the page');
+  assert.ok(workspace.includes("'agent_timeline.php?id=' + AGENT + (!reset && tlNext ? '&before=' + encodeURIComponent(tlNext) : '')"), 'the feed is asked for as before');
+  const feed = read('portal/lib/activity_events.php');
+  assert.ok(feed.includes("'title' => 'Alert: ' . (string)($r['rule_key'] ?? ''),") && feed.includes("$title = 'Activity';"), 'the feed is unchanged');
+
+  // the filter, and the words
+  assert.ok(workspace.includes("['all' => 'All', 'alerts' => 'Alerts', 'run' => 'Commands and tools', 'updates' => 'Updates', 'remote' => 'Remote access', 'changes' => 'Changes']"));
+  assert.ok(workspace.includes('data-tl-more hidden>Show earlier</button>') && !workspace.includes('>Load more<'));
+  assert.ok(workspace.includes("el('button', 'ws-tl-link', 'View result')") && !workspace.includes("'view output'"));
+  assert.ok(workspace.includes("'Nothing has happened on this computer yet. Checks, updates, alerts and anything your team runs will appear here.'"));
+  assert.ok(workspace.includes("'No ' + TL_KIND_WORDS[tlKindShown] + ' in the history read so far.'"));
+  // no emoji, no icon column, no age in place of a time
+  assert.ok(!/var ICON = |ws-tl-icon|humanAge\(/.test(workspace.slice(workspace.indexOf('/* ── Timeline'))), 'no icon map and no age in the history');
+  assert.ok(!/[\u2699\u26A1\u26A0\u2B06\u26D4]|\uD83E\uDE79|\uD83D\uDDA5|\uD83D\uDDC4/.test(workspace), 'no emoji in the page script');
+  assert.ok(workspace.includes("at.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }).toLowerCase()") && workspace.includes("when.title = at.toLocaleString(undefined, { dateStyle: 'full', timeStyle: 'short' });"));
+  assert.ok(workspace.includes("if (gone === 0) return 'Today';") && workspace.includes("return gone === 1 ? 'Yesterday, ' + name : name;"));
+  // the tag is a word the page knows, never a raw key
+  assert.ok(workspace.includes("if (ev.status && TL_STATUS[ev.status]) line.appendChild(el('span', 'tag ' + (SEV[ev.severity] || 'tag-sev-info'), TL_STATUS[ev.status]));"));
+
+  // which filter an event belongs to: run the page's own function
+  const start = workspace.indexOf('  var TL_UPDATE_JOBS = {'), end = workspace.indexOf('  /* Draw what has been read');
+  assert.ok(start > 0 && end > start);
+  const tlKind = new Function(workspace.slice(start, end) + '\nreturn tlKind;')();
+  assert.equal(tlKind({ source: 'alerts', type: 'alert', icon: 'alert', title: 'Alert: cpu' }), 'alerts');
+  assert.equal(tlKind({ source: 'jobs', type: 'quick_action', icon: 'action', title: 'Install updates' }), 'run', 'a tool keeps its kind whatever a person named it');
+  assert.equal(tlKind({ source: 'jobs', type: 'command', icon: 'job', title: 'Install updates' }), 'updates');
+  assert.equal(tlKind({ source: 'jobs', type: 'command', icon: 'job', title: 'PowerShell command' }), 'run');
+  assert.equal(tlKind({ source: 'jobs', type: 'command', icon: 'job', title: 'constructor' }), 'run', 'a job type the page does not know is a command');
+  assert.equal(tlKind({ source: 'automation', type: 'self_heal', icon: 'automation', title: 'Self-healing: x' }), 'run');
+  assert.equal(tlKind({ source: 'audit', type: 'audit:tool_action_denied', icon: 'denied', title: 'Quick action blocked' }), 'run');
+  assert.equal(tlKind({ source: 'audit', type: 'audit:remote_open', icon: 'remote', title: 'Remote session opened' }), 'remote');
+  assert.equal(tlKind({ source: 'audit', type: 'audit:agent_update', icon: 'update', title: 'Agent self-update' }), 'updates');
+  assert.equal(tlKind({ source: 'audit', type: 'audit:enroll', icon: 'enroll', title: 'Device enrolled' }), 'changes');
+  assert.equal(tlKind({ source: 'audit', type: 'audit:archive', icon: 'archive', title: 'Device archived' }), 'changes');
+  // every update job name the page knows is one the feed really sends, and every one the feed has is known
+  for (const name of ['Windows Update scan', 'Install updates', 'Roll back updates', 'App-update scan', 'Upgrade apps', 'RustDesk client update']) {
+    assert.ok(feed.includes("=> '" + name + "'") && workspace.slice(start, end).includes("'" + name + "': 1"), 'update job: ' + name);
+  }
+  for (const icon of ['remote', 'update']) assert.ok(feed.includes("$icon = '" + icon + "';"), 'the feed marks ' + icon + ' events');
+  assert.match(computerCss, /\.tl-row \.tl-time\{flex:0 0 66px;/);
 });
 
 test('Small fixes: "Not reported" on usage tiles, a head level with the title, tabs and bars', () => {
