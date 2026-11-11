@@ -267,7 +267,7 @@ test('Open alerts on this computer: the block, its words, and one vocabulary for
   for (const [name, page] of [['the computer page', workspace], ['the Mac and Linux page', nativePage]]) {
     assert.match(page, /data-open-alerts[^>]* data-agent-id="<\?= \$id \?>" data-csrf="<\?= e\(\$csrf\) \?>" hidden>/, name + ' has the block, hidden while empty');
     assert.ok(page.includes('Open alerts on this computer') && page.includes(NOTE), name + ' says what the block is and what resolving does');
-    assert.ok(page.includes('assets/js/computer_alerts.js?v=<?= MP_ASSET_VER ?>-oa2" defer'), name + ' loads the script with its own version suffix');
+    assert.ok(page.includes('assets/js/computer_alerts.js?v=<?= MP_ASSET_VER ?>-oa3" defer'), name + ' loads the script with its own version suffix');
   }
   assert.ok(workspace.indexOf('data-open-alerts') < workspace.indexOf('data-timeline='), 'above the history on the computer page');
   assert.ok(nativePage.indexOf('data-open-alerts') < nativePage.indexOf('<h2 data-oa-after tabindex="-1">Activity</h2>'), 'above the activity list on the Mac and Linux page');
@@ -416,7 +416,7 @@ test('Computer page: an action bar by state, a facts strip, and five tabs over t
 
   // housekeeping: one style attribute left (the bar's width, a value), and the page's own stylesheet version
   assert.equal((page.match(/style="/g) || []).length, 1);
-  assert.ok(page.includes("assets/css/computer.css?v=' . e(MP_ASSET_VER) . '-c5\">';"));
+  assert.ok(page.includes("assets/css/computer.css?v=' . e(MP_ASSET_VER) . '-c6\">';"));
   assert.match(computerCss, /@media\(max-width:640px\)\{[\s\S]*\.cp-actions\{position:relative;display:grid;grid-template-columns:1fr 1fr;/, 'a phone gets two columns of buttons');
   assert.match(computerCss, /\.cp-tab-more\{display:none\}/, 'and the short tab label');
   assert.match(computerCss, /\.ep-windows \.ws-tabs\{flex-wrap:nowrap;width:100%\}\s*\.ep-windows \.ws-tabs \.ws-tab\{flex:1 1 auto;min-width:0;/, 'the five tabs share one row on a phone, whatever its font');
@@ -455,6 +455,7 @@ test('Computer page: one dialog asks before a form or a tool changes the compute
   assert.ok(page.indexOf('window.mpComputerConfirm = ask;') > at && page.indexOf('window.mpComputerConfirm = ask;') < page.indexOf('$render_pagehead = function'));
   assert.ok(page.includes("document.addEventListener('submit', function (ev) {") && page.includes('}, true);'), 'forms are held in the capture phase');
   assert.ok(page.includes('if (answered.has(form)) { answered.delete(form); return; }') && page.includes("if (typeof form.requestSubmit === 'function') form.requestSubmit(button || undefined);"), 'a yes sends the form as it was, once');
+  assert.match(page, /answered\.add\(form\);\s*if \(typeof form\.requestSubmit === 'function'\) form\.requestSubmit\(button \|\| undefined\);\s*else form\.submit\(\);\s*(?:\/\/[^\n]*\s*)*answered\.delete\(form\);/, 'and the yes does not outlive that one submission');
   assert.ok(page.includes('title.textContent = text;') && page.includes('body.textContent = more;') && page.includes('okButton.textContent = String(question.ok'), 'the dialog is filled with text, never markup');
   const block = page.slice(at, page.indexOf('$render_pagehead = function'));
   assert.ok(!/innerHTML|insertAdjacentHTML|document\.write/.test(block));
@@ -466,6 +467,104 @@ test('Computer page: one dialog asks before a form or a tool changes the compute
   assert.ok(page.includes('if (a.requires_confirm && !(await window.mpComputerConfirm({ title: \'Run "\' + a.display_name + \'" on this computer now?\''));
   assert.equal((workspace.match(/confirm: a\.requires_confirm \? '1' : '0'/g) || []).length, 1);
   assert.equal((page.match(/confirm: a\.requires_confirm \? '1' : '0'/g) || []).length, 1);
+});
+
+test('Activity: rows by day with the time they happened, a filter, and no icon column', () => {
+  // must not change: the feed, its mappers and the hooks the page reads
+  for (const hook of ['data-timeline="<?= $id ?>"', 'data-tl-list', 'data-tl-status', 'data-tl-more', 'data-tl-refresh']) assert.ok(workspace.includes(hook), hook + ' is still on the page');
+  assert.ok(workspace.includes("'agent_timeline.php?id=' + AGENT + (!reset && tlNext ? '&before=' + encodeURIComponent(tlNext) : '')"), 'the feed is asked for as before');
+  const feed = read('portal/lib/activity_events.php');
+  assert.ok(feed.includes("'title' => 'Alert: ' . (string)($r['rule_key'] ?? ''),") && feed.includes("$title = 'Activity';"), 'the feed is unchanged');
+
+  // the filter, and the words
+  assert.ok(workspace.includes("['all' => 'All', 'alerts' => 'Alerts', 'run' => 'Commands and tools', 'updates' => 'Updates', 'remote' => 'Remote access', 'changes' => 'Changes']"));
+  assert.ok(workspace.includes('data-tl-more hidden>Show earlier</button>') && !workspace.includes('>Load more<'));
+  assert.ok(workspace.includes("el('button', 'ws-tl-link', 'View result')") && !workspace.includes("'view output'"));
+  assert.ok(workspace.includes("'Nothing has happened on this computer yet. Checks, updates, alerts and anything your team runs will appear here.'"));
+  assert.ok(workspace.includes("'No ' + TL_KIND_WORDS[tlKindShown] + ' in the history read so far.'"));
+  // no emoji, no icon column, no age in place of a time
+  assert.ok(!/var ICON = |ws-tl-icon|humanAge\(/.test(workspace.slice(workspace.indexOf('/* ── Timeline'))), 'no icon map and no age in the history');
+  assert.ok(!/[\u2699\u26A1\u26A0\u2B06\u26D4]|\uD83E\uDE79|\uD83D\uDDA5|\uD83D\uDDC4/.test(workspace), 'no emoji in the page script');
+  assert.ok(!/toLocale(?:Time|Date)?String\(/.test(workspace) && !/toLocale(?:Time|Date)?String\(/.test(read('portal/public/assets/js/computer_alerts.js')), 'no time on the page is told in the browser\'s zone by default');
+  assert.ok(workspace.includes("if (gone === 0) return 'Today';") && workspace.includes("return gone === 1 ? 'Yesterday, ' + name : name;"));
+  // the tag is a word the page knows, never a raw key
+  assert.ok(workspace.includes("if (ev.status && TL_STATUS[ev.status]) line.appendChild(el('span', 'tag ' + (SEV[ev.severity] || 'tag-sev-info'), TL_STATUS[ev.status]));"));
+
+  // which filter an event belongs to: run the page's own function
+  const start = workspace.indexOf('  var TL_UPDATE_JOBS = {'), end = workspace.indexOf('  /* Draw what has been read');
+  assert.ok(start > 0 && end > start);
+  const tlKind = new Function(workspace.slice(start, end) + '\nreturn tlKind;')();
+  assert.equal(tlKind({ source: 'alerts', type: 'alert', icon: 'alert', title: 'Alert: cpu' }), 'alerts');
+  assert.equal(tlKind({ source: 'jobs', type: 'quick_action', icon: 'action', title: 'Install updates' }), 'run', 'a tool keeps its kind whatever a person named it');
+  assert.equal(tlKind({ source: 'jobs', type: 'command', icon: 'job', title: 'Install updates' }), 'updates');
+  assert.equal(tlKind({ source: 'jobs', type: 'command', icon: 'job', title: 'PowerShell command' }), 'run');
+  assert.equal(tlKind({ source: 'jobs', type: 'command', icon: 'job', title: 'constructor' }), 'run', 'a job type the page does not know is a command');
+  assert.equal(tlKind({ source: 'automation', type: 'self_heal', icon: 'automation', title: 'Self-healing: x' }), 'run');
+  assert.equal(tlKind({ source: 'audit', type: 'audit:tool_action_denied', icon: 'denied', title: 'Quick action blocked' }), 'run');
+  assert.equal(tlKind({ source: 'audit', type: 'audit:remote_open', icon: 'remote', title: 'Remote session opened' }), 'remote');
+  assert.equal(tlKind({ source: 'audit', type: 'audit:agent_update', icon: 'update', title: 'Agent self-update' }), 'updates');
+  assert.equal(tlKind({ source: 'audit', type: 'audit:enroll', icon: 'enroll', title: 'Device enrolled' }), 'changes');
+  assert.equal(tlKind({ source: 'audit', type: 'audit:archive', icon: 'archive', title: 'Device archived' }), 'changes');
+  // every update job name the page knows is one the feed really sends, and every one the feed has is known
+  for (const name of ['Windows Update scan', 'Install updates', 'Roll back updates', 'App-update scan', 'Upgrade apps', 'RustDesk client update']) {
+    assert.ok(feed.includes("=> '" + name + "'") && workspace.slice(start, end).includes("'" + name + "': 1"), 'update job: ' + name);
+  }
+  for (const icon of ['remote', 'update']) assert.ok(feed.includes("$icon = '" + icon + "';"), 'the feed marks ' + icon + ' events');
+  assert.match(computerCss, /\.tl-row \.tl-time\{flex:0 0 66px;/);
+});
+
+test('Times on the computer page are told on the person\'s own clock, as Audit trail tells them', () => {
+  const layout = read('portal/lib/render.php');
+  assert.ok(layout.includes(`data-time-zone="<?= e((string)$suitePreferences['time_zone']) ?>"`) && layout.includes(`data-time-format="<?= e((string)$suitePreferences['time_format']) ?>"`), 'the layout puts the preferences on the page');
+  const audit = read('portal/public/audit_trail.php');
+  assert.ok(audit.includes("($preferences['time_format'] ?? 'locale') === '24h'") && audit.includes("($preferences['locale'] ?? '') === 'en-GB'"), 'Audit trail: 24 hours when chosen, or by locale for en-GB');
+
+  // run the page's own functions, for the history and for the open alerts block, over the same moments
+  const page = (dataset, lang) => ({ documentElement: { dataset, lang } });
+  const from = workspace.indexOf('  function tlClockPrefs() {'), to = workspace.indexOf('  /* Which filter an event belongs to.');
+  assert.ok(from > 0 && to > from);
+  const history = (doc) => new Function('document', workspace.slice(from, to) + '\nreturn { prefs: tlClockPrefs, parts: tlParts, clock: tlClock, full: tlFull, day: tlDay };')(doc);
+  const alertsJs = read('portal/public/assets/js/computer_alerts.js');
+  const aFrom = alertsJs.indexOf('  function clockPrefs() {'), aTo = alertsJs.indexOf('  /** "Open, nobody assigned"');
+  assert.ok(aFrom > 0 && aTo > aFrom);
+  const block = (doc) => new Function('document', alertsJs.slice(aFrom, aTo) + '\nreturn { prefs: clockPrefs, opened: opened };')(doc);
+
+  const moment = new Date('2026-11-10T22:41:00Z'), later = new Date('2026-11-11T20:00:00Z');
+  const cases = [
+    [{ timeZone: 'America/Los_Angeles', timeFormat: 'locale' }, 'en-US', '2:41 pm', 'Yesterday, Tuesday, Nov 10'],
+    [{ timeZone: 'America/Los_Angeles', timeFormat: '24h' }, 'en-US', '14:41', 'Yesterday, Tuesday, Nov 10'],
+    [{ timeZone: 'America/Los_Angeles', timeFormat: '12h' }, 'en-GB', '2:41 pm', null],
+    [{ timeZone: 'Europe/London', timeFormat: 'locale' }, 'en-GB', '22:41', null],
+    [{ timeZone: 'Asia/Tokyo', timeFormat: 'locale' }, 'en-US', '7:41 am', 'Yesterday, Wednesday, Nov 11'],   // the same moment is another calendar day there
+    [{ timeZone: 'UTC', timeFormat: '24h' }, 'en-US', '22:41', 'Yesterday, Tuesday, Nov 10'],
+  ];
+  for (const [dataset, lang, time, day] of cases) {
+    const h = history(page(dataset, lang)), clock = h.prefs();
+    assert.equal(clock.zone, dataset.timeZone);
+    assert.equal(h.clock(h.parts(moment, clock), clock), time, JSON.stringify(dataset) + ' ' + lang);
+    if (day) assert.equal(h.day(moment, later, clock), day, 'the day is the person\'s calendar day');
+    assert.match(h.full(moment, clock), /2026/);
+    // the open alerts block above the history tells the same time
+    assert.match(block(page(dataset, lang)).opened({ opened_at: '2026-11-10 22:41:00' }), new RegExp(', ' + time.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$'), 'the block agrees with the history');
+  }
+  assert.match(history(page({ timeZone: 'America/Los_Angeles', timeFormat: 'locale' }, 'en-US')).full(moment, { zone: 'America/Los_Angeles', lang: 'en-US', h24: false }), /P[SD]T$/, 'the hover names the zone');
+  // midnight and noon read as a person writes them
+  const la = history(page({ timeZone: 'America/Los_Angeles', timeFormat: '12h' }, 'en-US')), laClock = la.prefs();
+  assert.equal(la.clock(la.parts(new Date('2026-11-11T08:00:00Z'), laClock), laClock), '12:00 am');
+  assert.equal(la.clock(la.parts(new Date('2026-11-11T20:05:00Z'), laClock), laClock), '12:05 pm');
+  assert.equal(la.clock(la.parts(new Date('2026-11-11T08:00:00Z'), { zone: 'America/Los_Angeles', h24: true }), { h24: true }), '00:00');
+  // a zone the browser does not know, a value that is not a zone name, "system" or nothing: the browser's own zone
+  for (const bad of ['Not/A_Zone', '<script>alert(1)</script>', 'system', '', 'x'.repeat(80)]) {
+    for (const make of [history, block]) {
+      const clock = make(page({ timeZone: bad, timeFormat: '12h' }, 'en-US')).prefs();
+      assert.equal(clock.zone, undefined, 'unusable zone: ' + bad.slice(0, 20));
+    }
+    assert.match(history(page({ timeZone: bad }, 'en-US')).clock(history(page({ timeZone: bad }, 'en-US')).parts(moment, { zone: undefined }), { h24: false }), /^\d{1,2}:\d\d (am|pm)$/, 'a time is still shown');
+  }
+  // a language tag the browser does not know does not stop the page either
+  assert.equal(history(page({ timeZone: 'UTC' }, 'not a language')).prefs().lang, undefined);
+  // "Last seen" under the name uses the same clock
+  assert.ok(workspace.includes('var clock = tlClockPrefs(), then = tlParts(at, clock), today = tlParts(new Date(), clock);') && workspace.includes('node.title = tlFull(at, clock);'));
 });
 
 test('Small fixes: "Not reported" on usage tiles, a head level with the title, tabs and bars', () => {

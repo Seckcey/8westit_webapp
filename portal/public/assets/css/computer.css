@@ -199,3 +199,22 @@ html[data-theme="dark"] .ep-meter meter::-webkit-meter-bar{background:var(--mp-c
 .cp-confirm .cp-confirm-body{color:var(--slate)}
 .cp-confirm .cp-confirm-body[hidden]{display:none}
 @media(max-width:640px){.cp-confirm .ep-drawer-actions>*{min-height:44px}}
+
+/* Activity history (agent.php): one row per event with the time it happened, under a heading for each
+   day; a filter above. The tag carries the state, so there is no icon. */
+.ws-timeline .tl-filter{display:flex;flex-wrap:wrap;width:fit-content;max-width:100%;margin:2px 0 8px}
+.ws-timeline .tl-filter button{white-space:nowrap}
+.ws-tl-list .ws-tl-day{padding:18px 4px 6px;border-bottom:1px solid var(--line)}
+.ws-tl-list .ws-tl-day:first-child{padding-top:8px}
+.ws-tl-list .ws-tl-day h5{margin:0;font:600 12.5px/1.4 var(--font-ui);color:var(--ink-3)}
+.ws-tl-item.tl-row{gap:16px;min-height:52px;align-items:flex-start}
+.tl-row .tl-time{flex:0 0 66px;padding-top:1px;text-align:right;white-space:nowrap;color:var(--slate);font-size:13px;line-height:1.5;font-variant-numeric:tabular-nums}
+.tl-row .ws-tl-meta{gap:6px 16px}
+.tl-row .ws-tl-link{font-weight:600}
+@media(max-width:640px){
+  .ws-timeline .tl-filter{width:100%}
+  .ws-timeline .tl-filter button{flex:1 1 auto}
+  .ws-tl-item.tl-row{gap:12px}
+  .tl-row .tl-time{flex-basis:58px;font-size:12.5px}
+  .tl-row .ws-tl-link{display:inline-flex;align-items:center;min-height:44px}
+}

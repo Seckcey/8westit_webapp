@@ -624,7 +624,7 @@ $metricsPort = parse_url(rt_metrics_ws_url(), PHP_URL_PORT);
 layout_header($agent['display_name'] ?: $agent['hostname'], $user, true, false,
     is_string($metricsOrigin) ? 'wss://' . $metricsOrigin . ($metricsPort ? ':' . $metricsPort : '') : '');
 // Page fixes on top of endpoint.css; its own version suffix, so a change here needs no shared version bump.
-echo '<link rel="stylesheet" href="assets/css/computer.css?v=' . e(MP_ASSET_VER) . '-c5">';
+echo '<link rel="stylesheet" href="assets/css/computer.css?v=' . e(MP_ASSET_VER) . '-c6">';
 
 /* ── Confirmation before an action that changes this computer. One dialog, built like the ones on the
    Mac and Linux page (.ep-drawer), in place of the browser's own confirm box. It is on the page and its
@@ -719,6 +719,9 @@ require_once __DIR__ . '/../lib/endpoint_view.php';   // mp_endpoint_icon()
       answered.add(form);
       if (typeof form.requestSubmit === 'function') form.requestSubmit(button || undefined);
       else form.submit();
+      // The yes is for this one submission. If the browser stopped it (a required field left empty),
+      // no submit event came to use the flag up, so it is cleared here: the next press asks again.
+      answered.delete(form);
     });
   }, true);
 })();

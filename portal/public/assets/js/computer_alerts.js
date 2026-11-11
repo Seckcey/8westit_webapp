@@ -35,15 +35,38 @@
   }
   var SEVERITY = { critical: ['tag-sev-critical', 'Urgent'], warning: ['tag-sev-warning', 'Can wait'], info: ['tag-sev-info', 'For information'] };
 
-  /** "Opened today, 9:12 am" or "Opened Nov 6, 2:40 pm", in the reader's own time zone. */
+  /** How this person reads a clock: their time zone and 12 or 24 hours, from their 8 West ID preferences,
+      which the layout puts on <html>. The rules Audit trail and the history under this block use, so one
+      moment reads as one time. A zone the browser does not know is not used: its own zone is. */
+  function clockPrefs() {
+    var prefs = document.documentElement.dataset, lang = document.documentElement.lang || undefined, zone;
+    var named = prefs.timeZone || '';
+    if (/^[A-Za-z0-9_+\/-]{1,64}$/.test(named) && named !== 'system') {
+      try { new Intl.DateTimeFormat('en-US', { timeZone: named }); zone = named; } catch (e) { zone = undefined; }
+    }
+    try { new Intl.DateTimeFormat(lang); } catch (e) { lang = undefined; }
+    var format = prefs.timeFormat || 'locale';
+    return { zone: zone, lang: lang, h24: format === '24h' || (format === 'locale' && lang === 'en-GB') };
+  }
+  function clockParts(at, clock) {
+    var out = {};
+    new Intl.DateTimeFormat('en-US', { timeZone: clock.zone, year: 'numeric', month: 'numeric', day: 'numeric',
+                                      hour: 'numeric', minute: 'numeric', hourCycle: 'h23' })
+      .formatToParts(at).forEach(function (part) { if (part.type !== 'literal') out[part.type] = parseInt(part.value, 10); });
+    return out;
+  }
+  /** "Opened today, 9:12 am" or "Opened Nov 6, 2:40 pm" ("14:40" for a person who reads 24 hours). */
   function opened(alert) {
     var at = alert.opened_at ? new Date(String(alert.opened_at).replace(' ', 'T') + 'Z') : null;
     if (!at || isNaN(at.getTime())) return 'Opened: time unavailable';
-    var time = at.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }).toLowerCase();
-    var now = new Date();
-    if (at.toDateString() === now.toDateString()) return 'Opened today, ' + time;
-    var day = at.toLocaleDateString(undefined, at.getFullYear() === now.getFullYear() ? { month: 'short', day: 'numeric' } : { month: 'short', day: 'numeric', year: 'numeric' });
-    return 'Opened ' + day + ', ' + time;
+    var clock = clockPrefs(), then = clockParts(at, clock), today = clockParts(new Date(), clock);
+    var minute = (then.minute < 10 ? '0' : '') + then.minute;
+    var time = clock.h24 ? (then.hour < 10 ? '0' : '') + then.hour + ':' + minute
+                         : (then.hour % 12 || 12) + ':' + minute + (then.hour < 12 ? ' am' : ' pm');
+    if (then.year === today.year && then.month === today.month && then.day === today.day) return 'Opened today, ' + time;
+    var options = { timeZone: clock.zone, month: 'short', day: 'numeric' };
+    if (then.year !== today.year) options.year = 'numeric';
+    return 'Opened ' + new Intl.DateTimeFormat(clock.lang, options).format(at) + ', ' + time;
   }
 
   /** "Open, nobody assigned", "Open, assigned to Maya Reyes", "Being reviewed by Maya Reyes". */
