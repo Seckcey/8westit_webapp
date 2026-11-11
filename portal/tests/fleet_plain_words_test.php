@@ -132,7 +132,7 @@ $pages = [
         ['<h2>Network discovery</h2>', 'muted">enroll under', 'muted">auth', 'console prompt', '>gw<', 'no online agent on this network', ' node<']],
     ['public/script_library.php',
         ['Scripts built in to Milepost, and scripts other Milepost companies have shared.', "'Shared by another Milepost company'", '<h4>Script</h4>', '<summary>Technical details</summary>', 'Save a private copy for your company',
-         "<?= \$view === \$tabKey ? ' is-on' : '' ?>"],
+         "mp_script_library_source_nav(\$view)"],
         ['immutable script publications', 'Frozen script body', 'between tenants', 'private tenant copy', "\$tabKey ? ' active'"]],
     ['public/client_report.php',
         [' report</h2>', 'Print or save as PDF', '>Open client</a>', '<th>Agent version</th><th>Updates waiting</th>', '$a[\'agent_version\']', '<h3>Computers</h3>', "=== 1 ? 'computer' : 'computers' ?></span>",
@@ -273,8 +273,8 @@ $pinned = [
     'public/automation_approvals.php' => ['Approve this version', 'Confirm reject', '🧭 Setting up "', '🎉 All set!'],
     'public/baselines.php'            => ['no <code>alerts.baseline</code> configured', 'alerting</b> is <b>on</b>', "layout_header('Baselines'"],
     'public/security.php'             => ['<h2>Computer security</h2>', 'pattern="QUICK SCAN"', "hash_equals('QUICK SCAN', \$confirmation)"],
-    'public/script_library.php'       => ['<h2>Script Library</h2>', '<dt>Publication</dt>', '<dt>Publisher</dt>'],
-    'public/script_catalog.php'       => ['Built-in Script Catalog'],
+    'public/script_library.php'       => ['<h2>Script library</h2>', '<dt>Publication</dt>', '<dt>Publisher</dt>'],
+    'public/script_catalog.php'       => ['<h2>Script library</h2>'],
 ];
 foreach ($pinned as $file => $strings) {
     $text = $src($file);
