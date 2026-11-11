@@ -4,6 +4,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/../lib/render.php';
 require_once __DIR__ . '/../lib/tenancy.php';   // Phase 7 / T-1: the scoping seam
 require_once __DIR__ . '/../lib/scripts.php';
+require_once __DIR__ . '/../lib/script_library_navigation.php';
 require_once __DIR__ . '/../lib/automation.php';
 require_once __DIR__ . '/../lib/automation_approval.php';   // Phase 4A.4 — version-bound approval states (display only here)
 require_once __DIR__ . '/../lib/automation_rollup.php';     // Phase 4A.7 — read-only approval coverage roll-up
@@ -335,7 +336,7 @@ layout_header('Scripts and fixes', $user);
   <div class="mp-panel-sub"><?php if ($eventGateOn || $schedGateOn): ?>A master switch is on. Items in that group can run only when their own switch is on and their current versions have the required approval.<?php else: ?>Both master switches are off, so saved schedules and alert-triggered fixes cannot run automatically.<?php endif; ?></div>
   <div class="mp-panel-sub"><b>Saving does not turn an item on.</b> New items start off. Editing keeps the existing on/off setting; a changed version needs approval again before it can run.</div>
 </div>
-<div class="seg" style="margin-bottom:12px" role="navigation" aria-label="Scripts and fixes pages"><a class="seg-btn is-on" href="automation.php" aria-current="page">Overview</a><a class="seg-btn" href="automation_review.php">Safety review</a><a class="seg-btn" href="script_audit.php">Script audit</a><a class="seg-btn" href="automation_closeout.php">Playbooks &amp; activity</a><?php if ($isAdmin): ?><a class="seg-btn" href="automation_approvals.php">Approvals</a><a class="seg-btn" href="script_library.php">Script library</a><a class="seg-btn" href="script_catalog.php">Import built-ins</a><?php endif; ?></div>
+<div class="seg" style="margin-bottom:12px" role="navigation" aria-label="Scripts and fixes pages"><a class="seg-btn is-on" href="automation.php" aria-current="page">Overview</a><a class="seg-btn" href="automation_review.php">Safety review</a><a class="seg-btn" href="script_audit.php">Script audit</a><a class="seg-btn" href="automation_closeout.php">Playbooks &amp; activity</a><?php if ($isAdmin): ?><a class="seg-btn" href="automation_approvals.php">Approvals</a><a class="seg-btn" href="script_catalog.php">Script library</a><?php endif; ?></div>
 <!-- UX sweep (founder directive 2026-07-29): the hub's sections stay collapsed until clicked; this row
      jumps to a section and opens it (see the data-open handler in this page's script block). -->
 <div class="fx-jump mp-sectionnav" role="group" aria-label="Jump to a section on this page"><span>On this page:</span><a href="#sec-scripts" data-open="sec-scripts">Repair scripts</a><a href="#sec-sched" data-open="sec-sched">Scheduled tasks</a><a href="#sec-auto" data-open="sec-auto">Alert-triggered fixes</a><a href="#sec-activity" data-open="sec-activity">Recent activity</a><a href="#sec-playbooks" data-open="sec-playbooks">Ready-made fixes</a><a href="#sec-readiness" data-open="sec-readiness">Approval details</a></div>
@@ -432,7 +433,8 @@ if ($mpGuide): ?>
 </details>
 
 <details class="card mp-collapse" id="sec-scripts">
-  <summary class="card-head mp-collapse-sum"><h3>Reusable repair scripts</h3> <span class="muted small mp-tile-sum">Your saved fixes. Add, edit or delete them here.</span></summary>
+  <summary class="card-head mp-collapse-sum"><h3>Script library</h3> <span class="muted small mp-tile-sum">Your saved fixes. Add, edit or delete them here.</span></summary>
+  <?php if ($isAdmin): mp_script_library_source_nav('yours'); endif; ?>
   <div style="display:flex;justify-content:flex-end">
     <!-- Explorer-style view menu (UX sweep #3). Display-only: it toggles data-view / reorders
          existing rows client-side; the persisted choice is localStorage 'mp-lib-view'. -->

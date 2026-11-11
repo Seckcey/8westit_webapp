@@ -21,6 +21,38 @@ function slur_event(array $run, string $name): ?array
     return null;
 }
 
+require_once dirname(__DIR__) . '/lib/script_library_comparison.php';
+$comparison = mp_script_line_comparison("first\nold\nlast", "first\nnew\nlast");
+slur('comparison marks only the changed lines and keeps the common context',
+    array_column($comparison['current'], 'state') === ['same', 'removed', 'same']
+    && array_column($comparison['replacement'], 'state') === ['same', 'added', 'same']);
+$inserted = mp_script_line_comparison("first\nlast", "first\nnew\nlast");
+slur('insertions do not mark the following unchanged line as replaced',
+    array_column($inserted['current'], 'state') === ['same', 'same']
+    && array_column($inserted['replacement'], 'state') === ['same', 'added', 'same']);
+$duplicate = mp_script_line_comparison("a\nb\na\nc", "a\na\nc");
+slur('deletions match repeated lines in order',
+    array_column($duplicate['current'], 'state') === ['same', 'removed', 'same', 'same']
+    && array_column($duplicate['replacement'], 'state') === ['same', 'same', 'same']);
+$inner = mp_script_line_comparison("old\nkept\nold", "new\nkept\nnew");
+slur('unchanged lines inside the changed section are preserved',
+    array_column($inner['current'], 'state') === ['removed', 'same', 'removed']
+    && array_column($inner['replacement'], 'state') === ['added', 'same', 'added']);
+$empty = mp_script_line_comparison('', 'new');
+slur('empty bodies are not represented by an invented line', $empty['current'] === []
+    && $empty['replacement'] === [['text' => 'new', 'state' => 'added']]);
+$text = "Write-Output 'é'\r\n\r\n</pre><script>not_markup</script>\r\n";
+$unchanged = mp_script_line_comparison($text, str_replace("\r\n", "\n", $text));
+slur('Unicode, blank lines and a final newline survive without treating line endings as script changes',
+    implode("\n", array_column($unchanged['current'], 'text')) === str_replace("\r\n", "\n", $text)
+    && array_unique(array_column($unchanged['current'], 'state')) === ['same']);
+$large = mp_script_line_comparison("start\n" . str_repeat("old\n", 401) . 'end',
+    "start\n" . str_repeat("new\n", 401) . 'end');
+slur('large changed sections bound comparison work without hiding either complete body',
+    $large['grouped'] && count($large['current']) === 403 && count($large['replacement']) === 403
+    && $large['current'][0]['state'] === 'same' && $large['current'][402]['state'] === 'same'
+    && count(array_filter($large['current'], static fn(array $line): bool => $line['state'] === 'removed')) === 401);
+
 $parent = realpath(sys_get_temp_dir());
 if ($parent === false) { fwrite(STDERR, "temp unavailable\n"); exit(2); }
 $root = $parent . DIRECTORY_SEPARATOR . 'mp-community-upgrade-review-' . bin2hex(random_bytes(8));
@@ -41,13 +73,15 @@ register_shutdown_function(static function () use ($root, $parent): void {
 
 $portal = dirname(__DIR__);
 if (!copy($portal . '/public/script_library_upgrade_review.php', $root . '/portal/public/script_library_upgrade_review.php')
-    || !copy($portal . '/lib/script_library_surface.php', $root . '/portal/lib/script_library_surface.php')) {
+    || !copy($portal . '/lib/script_library_surface.php', $root . '/portal/lib/script_library_surface.php')
+    || !copy($portal . '/lib/script_library_comparison.php', $root . '/portal/lib/script_library_comparison.php')) {
     fwrite(STDERR, "fixture copy failed\n"); exit(2);
 }
 
 $renderStub = <<<'PHP'
 <?php
 declare(strict_types=1);
+define('MP_ASSET_VER', 'test');
 function slur_fixture_event(string $name, array $detail = []): void {
     $GLOBALS['slur_events'][] = ['name' => $name, 'detail' => $detail];
 }
@@ -206,6 +240,10 @@ slur('review shows both complete bodies and provenance while escaping all tenant
     && str_contains($ok['html'], 'Changed evidence:')
     && str_contains($ok['html'], 'script body')
     && str_contains($ok['html'], 'declared risk'));
+slur('review marks removed and added lines before the unchanged replacement form',
+    str_contains($ok['html'], 'script-comparison-line is-removed')
+    && str_contains($ok['html'], 'script-comparison-line is-added')
+    && strpos($ok['html'], 'script-comparison-body') < strpos($ok['html'], 'action="script_library_upgrade.php"'));
 slur('eligible review emits only an opaque-token form with an explicit required replacement checkbox',
     str_contains($ok['html'], 'action="script_library_upgrade.php"')
     && str_contains($ok['html'], 'name="action" value="upgrade"')

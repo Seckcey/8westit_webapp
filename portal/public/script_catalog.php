@@ -19,6 +19,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/../lib/render.php';
 require_once __DIR__ . '/../lib/tenancy.php';   // Phase 7 / T-1: the scoping seam
 require_once __DIR__ . '/../lib/script_catalog.php';
+require_once __DIR__ . '/../lib/script_library_navigation.php';
 require_once __DIR__ . '/../lib/guide.php';   // UX sweep 2026-07-29 — the Setting-up bar starts here too
 
 enforce_https();
@@ -126,10 +127,10 @@ $statusMeta = [
 ];
 $riskMeta = ['low' => 'tag-st-resolved', 'medium' => 'tag-st-acked', 'high' => 'tag-st-open'];
 
-layout_header('Script Catalog', $user);
+layout_header('Script library', $user);
 ?>
 <link rel="stylesheet" href="assets/css/fleet-screens.css?v=<?= e(MP_ASSET_VER) ?>-fleet3">
-<div class="page-head"><h2>Built-in Script Catalog</h2>
+<div class="page-head"><h2>Script library</h2>
   <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
     <!-- Explorer-style view menu (UX sweep #3). Display-only; persisted as localStorage 'mp-lib-view'. -->
     <div class="seg" data-viewmenu role="group" aria-label="Catalog view">
@@ -140,6 +141,8 @@ layout_header('Script Catalog', $user);
     <a class="btn-sm btn-ghost" href="automation.php">Back to Scripts and fixes</a>
   </div>
 </div>
+<?php mp_script_library_source_nav('built-in'); ?>
+<h3>Built in</h3>
 <p class="muted small">A curated, versioned catalog of common operational scripts, defined in the Milepost codebase. Review the full body of each entry, then import the ones you want into the script library. <b>Importing only saves them into your Scripts list</b> — nothing is turned on, scheduled, or run; running a script stays a per-device manual action, and scheduling/automation stays behind its master switches and version-bound approval. Every script is written for the agent's execution context: SYSTEM account, non-interactive, hard 5-minute job window (long operations start detached). Re-importing an entry marked "differs" <b>overwrites</b> that library script with the catalog version.</p>
 <?php if ($flash): ?><div class="alert<?= $flash[0] === 'ok' ? ' alert-ok' : '' ?>"><?= e($flash[1]) ?></div><?php endif; ?>
 

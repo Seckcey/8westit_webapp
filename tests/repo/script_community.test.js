@@ -236,12 +236,12 @@ test('the Script Library review route stays admin-only, GET-only, escaped, and m
   assert.match(page, /http_response_code\(405\)/);
   assert.match(page, /mp_script_library_request\(\$_GET, isset\(\$_SERVER\['QUERY_STRING'\]\)/,
     'parsed and raw query values must pass together through the strict pure parser');
-  assert.match(page, /layout_header\('Script Library', \$user, false, true\)/,
+  assert.match(page, /layout_header\('Script library', \$user, false, true\)/,
     'the page must suppress unrelated global-count reads and use the sensitive no-store response policy');
   assert.match(page, /layout_footer\(true\)/,
     'the sensitive review page must not widen its cross-origin surface in the footer');
   assert.match(page,
-    /<div class="page-head">\s*<h2>Script Library<\/h2>\s*<a[^>]*>Back to Scripts and fixes<\/a>\s*<\/div>\s*<p class="page-sub">/s,
+    /<div class="page-head">\s*<h2>Script library<\/h2>\s*<a[^>]*>Back to Scripts and fixes<\/a>\s*<\/div>\s*<p class="page-sub">/s,
     'the shared page subtitle must follow the header row so Milepost CSS cannot overlap the heading');
   assert.match(page, /e\(\(string\)\(\$item\['body'\] \?\? ''\)\)/,
     'frozen bodies must cross the HTML boundary only through the shared escaper');
@@ -469,10 +469,15 @@ test('confirmed upgrade is a complete old-new GET review followed by one exact d
   assert.match(review,
     /'upgrade'\s*,\s*\[[\s\S]*'local_script_id'\s*=>\s*\$local\['id'\][\s\S]*'publication_id'\s*=>\s*\$target\['id'\][\s\S]*'local_fingerprint'\s*=>\s*\$local\['fingerprint'\][\s\S]*'catalog_revision'\s*=>\s*\$target\['catalog_revision'\]/,
     'review intent must bind exact server-read local and target evidence');
-  assert.match(review, /e\(\(string\)\(\$local\['body'\] \?\? ''\)\)/,
-    'the complete current body must be escaped');
-  assert.match(review, /e\(\(string\)\(\$target\['body'\] \?\? ''\)\)/,
-    'the complete target body must be escaped');
+  assert.match(review,
+    /mp_script_line_comparison\(\(string\)\(\$local\['body'\] \?\? ''\), \(string\)\(\$target\['body'\] \?\? ''\)\)/,
+    'the comparison must receive both complete server-read bodies');
+  for (const side of ['current', 'replacement']) {
+    assert.ok(review.includes(`foreach ($comparison['${side}'] as $line)`),
+      `every ${side} line must be rendered`);
+  }
+  assert.equal((review.match(/e\(\$line\['text'\]\)/g) || []).length, 2,
+    'both complete bodies must escape each line at the HTML boundary');
   assert.match(review,
     /<form method="post" action="script_library_upgrade\.php" autocomplete="off">[\s\S]*name="csrf"[\s\S]*name="action" value="upgrade"[\s\S]*name="review_token"[\s\S]*name="confirm" value="replace" required[\s\S]*<\/form>/,
     'replacement form must use only CSRF, opaque binding, literal action, and explicit finite confirmation');
