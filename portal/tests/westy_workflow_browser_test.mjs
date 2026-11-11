@@ -127,6 +127,7 @@ function db(): PDO {
         (4,74,'powershell','done',0,'2026-10-10 12:00:00');");
     $pdo->prepare('UPDATE westy_diag_sessions SET problem=problem || ? WHERE id=101')->execute([' '.str_repeat('LongReference',20)]);
     if (isset($_GET['fixture_missing_storage'])) $pdo->exec('DROP TABLE westy_diag_sessions; DROP TABLE jobs');
+    if (isset($_GET['fixture_no_sessions'])) $pdo->exec('DELETE FROM westy_diag_sessions');
     return $pdo;
 }
 function e($s): string { return htmlspecialchars((string)$s,ENT_QUOTES,'UTF-8'); }
@@ -269,6 +270,21 @@ try {
   const missing = renderPage('fixture_missing_storage=1','hub-render.php');
   check('missing history storage renders unavailable instead of empty success',missing.includes('Saved diagnostics are unavailable')&&missing.includes('Task history is unavailable')&&!missing.includes('No saved diagnostic sessions found'));
   check('missing recommendation storage renders unavailable instead of an empty assessment',missing.includes('Saved recommendations are unavailable'));
+  // Every jump on the hub lands on something that is on the page, whatever the page has to show.
+  const jumpsThatMiss = html => [...html.matchAll(/href="(?:westy\.php(?:\?[^"#]*)?)?#([A-Za-z0-9_-]+)"/g)].map(m => m[1]).filter(id => !html.includes(' id="'+id+'"'));
+  const withSessions = renderPage('','hub-render.php');
+  check('hub with saved sessions: In progress and Finished are offered, and both land',withSessions.includes('href="#westy-progress"')&&withSessions.includes('href="#westy-finished"')
+    &&withSessions.includes('<h4 id="westy-progress">')&&withSessions.includes('<h4 id="westy-finished">')&&!withSessions.includes('href="#westy-queries"'));
+  check('hub with saved sessions: no jump misses',jumpsThatMiss(withSessions).length===0);
+  check('hub without readable sessions: the two lists are not there, so neither is offered',!missing.includes('id="westy-progress"')&&!missing.includes('id="westy-finished"')
+    &&!missing.includes('href="#westy-progress"')&&!missing.includes('href="#westy-finished"'));
+  check('hub without readable sessions: one jump goes to the section itself',missing.includes('<a class="btn-sm btn-ghost" href="#westy-queries">Saved diagnostics</a>')&&missing.includes('id="westy-queries"'));
+  check('hub without readable sessions: no jump misses',jumpsThatMiss(missing).length===0);
+  // A computer nobody has asked Westy about: its filtered view has no saved sessions at all.
+  const noneYet = renderPage('agent_id=72&fixture_role=admin&q=zzz','hub-render.php');
+  const quiet = renderPage('agent_id=71&fixture_no_sessions=1','hub-render.php');
+  check('hub with no saved sessions at all: says so, offers the section, and no jump misses',quiet.includes("Westy hasn't looked into anything yet. Choose a computer above to start.")
+    &&!quiet.includes('href="#westy-progress"')&&quiet.includes('href="#westy-queries"')&&jumpsThatMiss(quiet).length===0&&jumpsThatMiss(noneYet).length===0);
 
   const denied = renderPage('fixture_role=viewer&alert_id=42');
   check('the actual page refuses customer roles before rendering controls',denied.includes('only to authorized support staff')&&!denied.includes('wd-start-form'));

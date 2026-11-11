@@ -77,6 +77,11 @@ test('Westy home leads with the question, says states in plain words, and only r
   for (const id of ['westy-computers', 'westy-queries', 'westy-alerts', 'westy-tasks']) assert.ok(hub.includes(`id="${id}"`), id);
   assert.ok(hub.includes('mp_westy_opportunities_render($recommendations,$recommendationsUnavailable);') && hub.includes('mp_feedback_render($feedbackQuery,$feedbackData,$feedbackError);'));
   assert.ok(hub.includes('href="westy.php?fb_sort=date_desc#westy-feedback"'), 'feedback still loads only when asked for');
+  // a jump is offered only to a place that is on the page: the two lists exist only with saved sessions
+  const jumps = hub.slice(hub.indexOf('<nav class="westy-jump"'), hub.indexOf('</nav>', hub.indexOf('<nav class="westy-jump"')));
+  assert.match(jumps, /<\?php if \(\$sessions\): \?>\s+<a class="btn-sm btn-ghost" href="#westy-progress">[^\n]*\n\s+<a class="btn-sm btn-ghost" href="#westy-finished">Finished<\/a>\s+<\?php else: \?>\s+<a class="btn-sm btn-ghost" href="#westy-queries">Saved diagnostics<\/a>\s+<\?php endif; \?>/);
+  for (const id of [...jumps.matchAll(/href="#([a-z-]+)"/g)].map((m) => m[1])) assert.ok(hub.includes(`id="${id}"`) || id === 'westy-recommendations', id);
+  assert.ok(read('portal/lib/westy_opportunities_render.php').includes('id="westy-recommendations"'));
   // states and times are for people; the stored time stays on the element
   assert.ok(hub.includes("$state = mp_westy_hub_session_state((string)$session['status']);"));
   assert.match(service, /'aborted'\s+=> \['label' => 'Stopped'/);

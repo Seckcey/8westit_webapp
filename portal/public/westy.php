@@ -133,8 +133,14 @@ layout_header('Westy',$user);
   <a class="btn-ghost" href="westy_queue.php?id=<?= e(rawurlencode($waiting['queue_id'])) ?>">Review</a></div>
 <?php endif; ?>
 <nav class="westy-jump" aria-label="Westy sections">
+  <?php /* A jump is offered only to a place that is on the page. The two lists of saved sessions are
+           there only when there are saved sessions; without any, one jump goes to the section itself. */ ?>
+  <?php if ($sessions): ?>
   <a class="btn-sm btn-ghost" href="#westy-progress">In progress<?= $inProgress ? ' ' . count($inProgress) : '' ?></a>
   <a class="btn-sm btn-ghost" href="#westy-finished">Finished</a>
+  <?php else: ?>
+  <a class="btn-sm btn-ghost" href="#westy-queries">Saved diagnostics</a>
+  <?php endif; ?>
   <a class="btn-sm btn-ghost" href="#westy-alerts">Alerts<?= $alerts ? ' ' . count($alerts) : '' ?></a>
   <a class="btn-sm btn-ghost" href="#westy-recommendations">Recommended next steps</a>
   <a class="btn-sm btn-ghost" href="#westy-tasks">Tasks &amp; history</a>
