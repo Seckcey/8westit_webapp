@@ -21,6 +21,12 @@
 declare(strict_types=1);
 
 [$self, $schemaFile, $outFile, $dataset] = $argv + [null, null, null, null];
+// Two more copies of the full workspace, for the Automation Approvals inbox. After signing in, the gallery
+// records real decisions in them (screens_gallery.mjs, __gallery_approvals.php), so "full" stays untouched:
+//   approvals_three  a script, a scheduled task and an alert-triggered fix are waiting; one fix is rejected;
+//   approvals_done   everything is approved, so nothing is waiting.
+$approvalsSet = in_array($dataset, ['approvals_three', 'approvals_done'], true) ? $dataset : '';
+if ($approvalsSet !== '') $dataset = 'full';
 if (!$schemaFile || !$outFile || !in_array($dataset, ['full', 'connected', 'empty', 'first_run', 'fresh_install'], true)) {
     fwrite(STDERR, "usage: php screens_gallery_seed.php <schema.sqlite> <out.sqlite> <full|connected|empty|first_run|fresh_install>\n");
     exit(2);
@@ -386,6 +392,25 @@ $job('LRK-RENDER', 'script', ['script_id' => 3, 'name' => 'Disk usage report', '
 $job('BAG-PARTNER-02', 'powershell', ['command' => 'Get-MpComputerStatus | Select RealTimeProtectionEnabled,AntivirusSignatureAge'], 'done', 0, "RealTimeProtectionEnabled AntivirusSignatureAge\n------------------------- ---------------------\n                    False                     0", 3600);
 $job('CRD-OP2', 'script', ['script_id' => 4, 'name' => 'Flush DNS and renew IP', 'language' => 'cmd'], 'expired', null, '', 86400 * 3 + 600);
 $job('LRK-MBP-JUNE', 'script', ['script_id' => 5, 'name' => 'Check FileVault status', 'language' => 'bash'], 'done', 0, 'FileVault is On.', 86400);
+
+if ($approvalsSet !== '') {
+    // A long script, so the inbox shows its first 12 lines and offers the rest.
+    $longBody = ['# Clears the Windows Update download cache and restarts the update services.', '$ErrorActionPreference = \'Stop\'',
+        '$services = \'wuauserv\', \'bits\', \'cryptsvc\'', '$root = Join-Path $env:SystemRoot \'SoftwareDistribution\'', '',
+        'Write-Output "Stopping update services"', 'foreach ($name in $services) {', '    Stop-Service -Name $name -Force', '    Write-Output "  stopped $name"', '}', ''];
+    foreach (['Download', 'DataStore', 'PostRebootEventCache.V2', 'SLS', 'ScanFile'] as $folder) {
+        array_push($longBody, "# $folder", "\$target = Join-Path \$root '$folder'", 'if (Test-Path $target) {',
+            '    $size = (Get-ChildItem $target -Recurse -File | Measure-Object Length -Sum).Sum', '    Remove-Item (Join-Path $target \'*\') -Recurse -Force',
+            '    Write-Output ("  cleared {0} ({1:N0} MB)" -f $target, ($size / 1MB))', '} else {', "    Write-Output \"  nothing to clear in $folder\"", '}', '');
+    }
+    array_push($longBody, 'Write-Output "Starting update services"', 'foreach ($name in $services) {', '    Start-Service -Name $name', '    Write-Output "  started $name"', '}',
+        '', 'Write-Output "Update cache cleared."');
+    put($pdo, 'scripts', ['id' => 9, 'tenant_id' => 1, 'name' => 'Clear Windows Update cache', 'description' => 'Stops the update services, clears the download cache and starts them again.',
+        'language' => 'powershell', 'body' => implode("\n", $longBody), 'version' => 3, 'run_count' => 4, 'created_by' => 1, 'created_at' => at(86400 * 20), 'updated_at' => at(7200),
+        'platform' => 'windows', 'risk_level' => 'medium', 'generated_by_ai' => 0, 'ai_review_status' => 'none', 'review_required' => 0]);
+    // Here the assistant-drafted script has passed its own review, so an approval of it counts.
+    $pdo->exec("UPDATE scripts SET ai_review_status='approved', review_required=0 WHERE id=6");
+}
 
 // ───────────────────────── automations ─────────────────────────
 put($pdo, 'automations', ['id' => 1, 'tenant_id' => 1, 'name' => 'Clean temp files when C: is nearly full', 'match_rule' => 'disk_pct:C:', 'match_severity' => 'warning', 'scope_type' => 'global', 'scope_id' => null, 'script_id' => 1, 'cooldown_min' => 240, 'max_per_day' => 2, 'is_enabled' => 1, 'created_by' => 1, 'created_at' => at(86400 * 40)]);

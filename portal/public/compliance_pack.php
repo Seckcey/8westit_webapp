@@ -70,6 +70,10 @@ $fromUtc = gmdate('Y-m-d H:i:s', $now - $days * 86400);
 
 layout_header('Compliance pack · ' . (string)$client['name'], $user, false);
 ?>
+<style>
+  /* on a phone every chip that can be pressed is a 44px target */
+  @media(max-width:780px){.stat-pills a.pill,.stat-pills button.pill{display:inline-flex;align-items:center;min-height:44px;padding-left:14px;padding-right:14px}}
+</style>
 <style media="print">
   .topbar, .foot, .no-print { display: none !important; }
   body { background: #fff; }
@@ -192,7 +196,7 @@ $capSnapshot = noc_capability_snapshot($agents);
 <section class="card">
   <h3>Scope of this pack</h3>
   <div class="stat-pills">
-    <span class="pill"><b><?= (int)count($agents) ?></b> devices</span>
+    <span class="pill"><b><?= (int)count($agents) ?></b> computers</span>
     <span class="pill"><b><?= (int)count(array_filter($agents, static fn ($a) => !empty($a['_online']))) ?></b> online now</span>
     <span class="pill"><b><?= (int)$capSnapshot['agents_reporting'] ?></b> of <?= (int)$capSnapshot['agents_total'] ?> report a capability set</span>
   </div>

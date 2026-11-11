@@ -39,3 +39,5 @@
 @media(max-width:780px){.review-table .review-flags-row div{max-width:calc(100vw - 96px)}}
 /* a row with nothing to review still says so, quietly */
 .review-table .review-flags-none{color:var(--ink-3)}
+/* a paragraph never ends with one word alone on its last line */
+.mp-panel-sub,.card>p,.card>.muted{text-wrap:pretty}

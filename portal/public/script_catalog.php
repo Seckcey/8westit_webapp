@@ -189,11 +189,11 @@ if ($mpGuide): ?>
         <?php else: ?>
           <?= e((string)$e0['name']) ?>
         <?php endif; ?>
-        <span class="tag <?= e($riskMeta[(string)$e0['risk_level']]) ?>">risk: <?= e((string)$e0['risk_level']) ?></span>
+        <span class="tag <?= e($riskMeta[(string)$e0['risk_level']]) ?>"><?= e(ucfirst((string)$e0['risk_level'])) ?> risk</span>
         <span class="tag <?= e($stCls) ?>"><?= e($stLbl) ?></span>
       </div>
       <div class="mp-panel-sub muted small"><?= e((string)$e0['description']) ?></div>
-      <details class="mp-adv"><summary>Show script body (<?= e((string)$e0['language']) ?>)</summary>
+      <details class="mp-adv"><summary>Show the script (<?= e(['powershell' => 'PowerShell', 'cmd' => 'Command Prompt', 'bash' => 'Bash', 'python' => 'Python'][strtolower((string)$e0['language'])] ?? ucfirst((string)$e0['language'])) ?>)</summary>
         <pre style="white-space:pre-wrap;word-break:break-word;overflow:auto;max-height:340px;border:1px solid var(--border,#ccc);padding:8px;border-radius:6px"><?= e((string)$e0['body']) ?></pre>
       </details>
     </div>

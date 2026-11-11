@@ -177,6 +177,8 @@ const PUBLIC_SCREENS = ['login.php', 'setup.php', 'password_reset.php'];
  *   open: 'search'  presses the search field in the top bar and types `type` into the panel
  *   escape: true    then presses Escape and records that it closed and where the focus went
  *   click: '<css>'  presses the first element that matches once the page has loaded (a row's "…" menu, say)
+ *   prepare: 'three' | 'done'  first records the decisions of that Automation Approvals dataset (once per
+ *                   dataset; see __gallery_approvals.php). Use with dataset: 'approvals_three' | 'approvals_done'
  *   waitFor: '<css>' waits for that element before the screenshot (something a script builds after the page loads)
  *   holdTimers: true  the page's timers of two seconds or more do not fire, so a mark that is shown briefly
  *                   (the outline on a row a link points at) is still there when the screenshot is taken
@@ -277,6 +279,16 @@ const SCREEN_STATES = {
   'alerts.php': [{ state: 'default' }, { state: 'row-menu', click: '#alerts-body .attention-menu > summary' },
     { state: 'row-menu-last', click: '#alerts-body tr:last-child .attention-menu > summary' }],
   'automation.php': [{ state: 'default' }],
+  // The inbox. "default" is the full workspace, where nothing has a decision for its current version.
+  // The other states use two copies of it in which the gallery has recorded real decisions.
+  'automation_approvals.php': [{ state: 'default' },
+    { state: 'three-waiting', dataset: 'approvals_three', prepare: 'three' },
+    { state: 'reject-reason-open', dataset: 'approvals_three', prepare: 'three', click: '#schedule-1 .ap-reject > summary' },
+    { state: 'long-script', dataset: 'approvals_three', prepare: 'three', query: 'focus=script-9' },
+    { state: 'approved-tab', dataset: 'approvals_three', prepare: 'three', query: 'tab=approved' },
+    { state: 'rejected-tab', dataset: 'approvals_three', prepare: 'three', query: 'tab=rejected' },
+    { state: 'opened-from-approved', dataset: 'approvals_three', prepare: 'three', query: 'tab=approved&focus=script-1' },
+    { state: 'nothing-waiting', dataset: 'approvals_done', prepare: 'done' }],
 };
 
 /** Extra datasets: [screen, dataset, state]. */
@@ -345,7 +357,7 @@ function db(): PDO
 {
     static $pdo = [];
     $set = (string)($_COOKIE['mp_gallery_dataset'] ?? 'full');
-    if (!in_array($set, ['full', 'connected', 'empty', 'first_run', 'fresh_install'], true)) $set = 'full';
+    if (!in_array($set, ['full', 'connected', 'empty', 'first_run', 'fresh_install', 'approvals_three', 'approvals_done'], true)) $set = 'full';
     return $pdo[$set] ??= mp_gallery_pdo(APP_ROOT . '/data/' . $set . '.sqlite', APP_ROOT . '/data/information_schema.sqlite');
 }
 `);
@@ -389,6 +401,48 @@ array_walk_recursive($c, static function (&$v): void {
 return array_replace_recursive($c, json_decode((string)file_get_contents(__DIR__ . '/gallery-overrides.json'), true, 32, JSON_THROW_ON_ERROR));
 `);
 
+  // Decisions for the Automation Approvals inbox states (the copy's public folder; never in the repo tree).
+  // An item is approved only for the exact version it has, so a seeded decision with a made-up version is
+  // "changed since approval". This records decisions against each item's real current version, read the
+  // way the page reads it, and only in the two approvals datasets, so every other screen keeps "full".
+  await writeFile(path.join(root, 'public', '__gallery_approvals.php'), `<?php
+declare(strict_types=1);
+require_once __DIR__ . '/../lib/render.php';
+require_once __DIR__ . '/../lib/scripts.php';
+require_once __DIR__ . '/../lib/automation.php';
+require_once __DIR__ . '/../lib/automation_approval.php';
+require_once __DIR__ . '/../lib/ai.php';
+$user = require_admin();
+$set = (string)($_GET['set'] ?? '');
+header('Content-Type: text/plain; charset=utf-8');
+if (!in_array($set, ['three', 'done'], true) || (string)($_COOKIE['mp_gallery_dataset'] ?? '') !== 'approvals_' . $set) { http_response_code(400); exit('wrong dataset for this set'); }
+$pdo = db();
+$seen = $pdo->prepare('SELECT COUNT(*) FROM automation_approval_decisions WHERE note LIKE ?');
+$seen->execute(['Gallery:%']);
+if ((int)$seen->fetchColumn() > 0) exit('already recorded');
+$waiting  = $set === 'three' ? ['script-9', 'schedule-1', 'automation-2'] : [];
+$rejected = $set === 'three' ? ['automation-3' => 'It deletes browser profiles that people may still need.'] : [];
+$n = 0;
+$record = static function (string $kind, int $id, string $version, string $decision, string $note) use ($pdo, $user, &$n): void {
+    if (preg_match('/^[0-9a-f]{64}$/', $version) !== 1) throw new RuntimeException("no current version for $kind $id");
+    $pdo->prepare('INSERT INTO automation_approval_decisions (tenant_id, subject_type, subject_id, fingerprint, decision, note, decided_by, decided_at) VALUES (?,?,?,?,?,?,?,?)')
+        ->execute([(int)$user['tenant_id'], $kind, $id, $version, $decision, 'Gallery: ' . $note, (int)$user['id'], gmdate('Y-m-d H:i:s', time() - 3600 * (5 + $n++))]);
+};
+$a = ai_assistant_review_context();
+$record('assistant', MP_ASSISTANT_SUBJECT_ID, (string)$a['fingerprint'], 'approved', 'Checked the provider, the model and the instructions.');
+foreach (['script' => scripts_list(), 'schedule' => schedules_list(), 'automation' => automations_list()] as $kind => $rows) {
+    foreach ($rows as $row) {
+        $id = (int)$row['id'];
+        $key = $kind . '-' . $id;
+        if (in_array($key, $waiting, true)) continue;
+        $ctx = automation_approval_review_context($kind, $id);
+        if (isset($rejected[$key])) $record($kind, $id, (string)$ctx['fingerprint'], 'rejected', $rejected[$key]);
+        else $record($kind, $id, (string)$ctx['fingerprint'], 'approved', 'Read the script and checked where it applies.');
+    }
+}
+echo 'recorded ' . $n;
+`);
+
   // Synthetic sign-in for the seeded people only (the copy's public folder; never in the repo tree).
   await writeFile(path.join(root, 'public', '__gallery_signin.php'), `<?php
 declare(strict_types=1);
@@ -419,7 +473,7 @@ async function buildData() {
   const report = JSON.parse(runPhp([path.join(root, 'gallery', 'db.php'), 'build', PORTAL, path.join(root, 'data', 'schema.sqlite'), path.join(root, 'data', 'information_schema.sqlite')]));
   log(`schema: ${report.tables} tables${report.notes.length ? `, notes: ${report.notes.join('; ')}` : ''}`);
   const seeds = {};
-  for (const set of ['full', 'connected', 'empty', 'first_run', 'fresh_install']) {
+  for (const set of ['full', 'connected', 'empty', 'first_run', 'fresh_install', 'approvals_three', 'approvals_done']) {
     seeds[set] = JSON.parse(runPhp([path.join(PORTAL, 'tests', 'screens_gallery_seed.php'), path.join(root, 'data', 'schema.sqlite'), path.join(root, 'data', `${set}.sqlite`), set]).trim().split('\n').pop());
   }
   return { schema: report, seeds };
@@ -532,7 +586,7 @@ function gitHead() {
   return r.status === 0 ? r.stdout.trim() : null;
 }
 
-async function capture(ctx, { screen, role, state, dataset, view, query, openDetails, connected, sso, open, type, escape, click, waitFor, holdTimers, steps }) {
+async function capture(ctx, { screen, role, state, dataset, view, query, openDetails, connected, sso, open, type, escape, click, waitFor, holdTimers, steps, prepare }) {
   const name = `${screen.replace(/\.php$/, '')}__${role || 'signed-out'}__${state}__${view.key}`;
   const file = `${name}.png`;
   const url = `/${screen}${query ? `?${query}` : ''}`;
@@ -541,6 +595,10 @@ async function capture(ctx, { screen, role, state, dataset, view, query, openDet
   const phpStart = await fileSize(phpLog);
   const sqlStart = await fileSize(sqlLog);
   const blockedStart = ctx.blocked.length;
+  if (prepare && role === 'admin') {
+    const r = await ctx.context.request.get(`${BASE}/__gallery_approvals.php?set=${prepare}`);
+    if (r.status() !== 200) throw new Error(`the gallery could not record the "${prepare}" approvals (${r.status()}): ${(await r.text()).slice(0, 300)}`);
+  }
   const page = await ctx.context.newPage();
   const consoleErrors = [];
   const pageErrors = [];
@@ -588,7 +646,10 @@ async function capture(ctx, { screen, role, state, dataset, view, query, openDet
       entry.after_steps_path = new URL(page.url()).pathname + new URL(page.url()).search;
     }
     if (openDetails) { await page.evaluate(() => document.querySelectorAll('main details').forEach((d) => { d.open = true; })); await page.waitForTimeout(300); }
-    if (click) {
+    // A page that refuses this role (401, 403) has nothing to press: the refusal is the finding, and it is
+    // recorded below like any other refused screen.
+    const refusedHere = response && [401, 403].includes(response.status());
+    if (click && !refusedHere) {
       await page.click(click, { timeout: 5000 });
       // The click scrolls its target into view. A full-page screenshot of a scrolled page also draws what
       // sits just above the window: the skip link, which is parked there until it has keyboard focus,

@@ -114,7 +114,7 @@ test('operator status copy distinguishes valid v2, drift, unavailable evidence, 
   assert.match(HUB, /\$runOutcomesAvailable\s*=\s*false/);
   assert.match(HUB, /self_healing_v2_recent_outcome_map_by_job/);
   assert.match(APPROVALS, /\$validV2\s*=.*automation_approval_v2_contract_valid/s);
-  assert.match(APPROVALS, /V2 blocked: the saved script, trigger, or safety profile no longer matches/);
+  assert.match(APPROVALS, /It cannot run: its script, trigger or safety settings no longer match the built-in fix it was made from\./);
 });
 
 test('the hub retains exactly the standing nine POST actions', () => {
