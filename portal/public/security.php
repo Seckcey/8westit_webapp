@@ -317,31 +317,37 @@ $actionClass = static fn (string $state): string => match ($state) {
 
 layout_header('Computer security', $user, false);
 ?>
-<link rel="stylesheet" href="assets/css/security.css?v=<?= e(MP_ASSET_VER) ?>-sec3">
+<link rel="stylesheet" href="assets/css/security.css?v=<?= e(MP_ASSET_VER) ?>-sec4">
 <link rel="stylesheet" href="assets/css/fleet-screens.css?v=<?= e(MP_ASSET_VER) ?>-fleet5">
 <div class="security-page">
 <div class="page-head">
   <h2>Computer security</h2>
-  <?php if (is_array($summary)): ?>
-    <div class="stat-pills">
-      <?php if ($summary['endpoint_status']['state'] === 'complete'): ?>
-        <span class="pill"><b><?= (int)$summary['endpoint_count'] ?></b> computers reported</span>
-        <span class="pill"><b><?= (int)$summary['agent_current_count'] ?></b> security software current</span>
-        <span class="pill"><b><?= (int)$summary['attention_count'] ?></b> need attention</span>
-      <?php else: ?>
-        <span class="pill"><b><?= e(mp_security_gateway_component_label((string)$summary['endpoint_status']['state'])) ?></b> endpoint evidence</span>
-      <?php endif; ?>
-      <?php if ($summary['incident_status']['state'] === 'complete'): ?>
-        <span class="pill"><b><?= (int)$summary['active_incident_count'] ?></b> active incidents</span>
-      <?php else: ?>
-        <span class="pill"><b><?= e(mp_security_gateway_component_label((string)$summary['incident_status']['state'])) ?></b> incident evidence</span>
-      <?php endif; ?>
-    </div>
-  <?php endif; ?>
 </div>
 <p class="page-sub"><a href="bitdefender.php">Protection</a> · Review security software and the latest reports. Select a computer to see what needs a closer look.</p>
 <p class="security-scope">Current software does not confirm a computer is threat-free. Opening this page does not run a scan or change protection.
   <a href="#security-provider-details">What Milepost can show and do</a></p>
+<?php if (is_array($summary)):
+    $inventoryKnown = $summary['endpoint_status']['state'] === 'complete';
+    $incidentsKnown = $summary['incident_status']['state'] === 'complete';
+    $inventoryState = 'Computer inventory report: ' . mp_security_gateway_component_label((string)$summary['endpoint_status']['state']);
+    $filterUrl = static fn (string $value): string => 'security.php?' . http_build_query(['filter' => $value], '', '&', PHP_QUERY_RFC3986) . '#security-computers';
+?>
+<div class="mp-cards sec-tiles">
+  <div class="mp-stat"><span class="mp-stat-label">Computers reported</span>
+    <?php if ($inventoryKnown): ?><span class="mp-stat-val"><?= (int)$summary['endpoint_count'] ?></span><span class="sec-tile-note">in the latest report from Bitdefender</span>
+    <?php else: ?><span class="mp-stat-val sec-na">Not available</span><span class="sec-tile-note"><?= e($inventoryState) ?></span><?php endif; ?></div>
+  <div class="mp-stat"><span class="mp-stat-label">Security software current</span>
+    <?php if ($inventoryKnown): ?><span class="mp-stat-val"><a href="<?= e($filterUrl('current')) ?>"><?= (int)$summary['agent_current_count'] ?></a> <small>of <?= (int)$summary['endpoint_count'] ?></small></span>
+      <progress class="sec-meter" max="<?= max(1, (int)$summary['endpoint_count']) ?>" value="<?= (int)$summary['agent_current_count'] ?>" aria-hidden="true"></progress>
+    <?php else: ?><span class="mp-stat-val sec-na">Not available</span><span class="sec-tile-note"><?= e($inventoryState) ?></span><?php endif; ?></div>
+  <div class="mp-stat"><span class="mp-stat-label">Need attention</span>
+    <?php if ($inventoryKnown): ?><span class="mp-stat-val"><a href="<?= e($filterUrl('attention')) ?>"><?= (int)$summary['attention_count'] ?></a></span><span class="sec-tile-note">Bitdefender asks for a review</span>
+    <?php else: ?><span class="mp-stat-val sec-na">Not available</span><span class="sec-tile-note"><?= e($inventoryState) ?></span><?php endif; ?></div>
+  <div class="mp-stat"><span class="mp-stat-label">Active incidents</span>
+    <?php if ($incidentsKnown): ?><span class="mp-stat-val"><?= (int)$summary['active_incident_count'] ?></span><span class="sec-tile-note">reported by Bitdefender</span>
+    <?php else: ?><span class="mp-stat-val sec-na">Not available</span><span class="sec-tile-note">Threat incident report: <?= e(mp_security_gateway_component_label((string)$summary['incident_status']['state'])) ?></span><?php endif; ?></div>
+</div>
+<?php endif; ?>
 
 <?php if (is_array($flash) && isset($flash[0], $flash[1])): ?>
   <?php $flashClass = $flash[0] === 'ok' ? 'alert-ok' : ($flash[0] === 'warn' ? 'alert-warning' : ''); ?>
@@ -391,25 +397,41 @@ layout_header('Computer security', $user, false);
   <?php endif; ?>
   </div>
 
-  <section class="card security-computers">
+  <section class="card security-computers" id="security-computers">
     <h3>Computers and security status</h3>
     <form method="get" class="inline-form" action="security.php">
       <label>Search
         <input type="search" name="q" value="<?= e($query) ?>" maxlength="100" placeholder="Computer name or operating system">
       </label>
-      <label>Filter
-        <select name="filter">
-          <?php foreach ([
-              'all' => 'All computers', 'current' => 'Security software current', 'attention' => 'Needs attention',
-              'not_enrolled' => 'Not enrolled', 'stale' => 'Report is out of date', 'unknown' => 'Status unknown',
-              'linked' => 'Managed by Milepost', 'unlinked' => 'Not managed by Milepost', 'outdated' => 'Product outdated',
-          ] as $value => $label): ?>
-            <option value="<?= e($value) ?>"<?= $filter === $value ? ' selected' : '' ?>><?= e($label) ?></option>
-          <?php endforeach; ?>
-        </select>
-      </label>
-      <button class="btn-ghost" type="submit">Apply</button>
+      <?php if ($filter !== 'all'): ?><input type="hidden" name="filter" value="<?= e($filter) ?>"><?php endif; ?>
+      <button class="btn-ghost" type="submit">Search</button>
     </form>
+    <?php
+      // The same nine filter values as before, by what they ask: a protection state, or another way to cut
+      // the list. One is on at a time. Each choice keeps the search and shows how many computers it holds.
+      $filterGroups = [
+          'Show computers by protection' => [
+              'all' => 'All computers', 'attention' => 'Needs attention', 'not_enrolled' => 'Not enrolled',
+              'stale' => 'Report is out of date', 'unknown' => 'Status unknown', 'current' => 'Security software current',
+          ],
+          'Or show only' => [
+              'linked' => 'Managed by Milepost', 'unlinked' => 'Not managed by Milepost', 'outdated' => 'Product outdated',
+          ],
+      ];
+    ?>
+    <?php if (is_array($endpoints)): ?>
+    <div class="sec-filters">
+      <?php foreach ($filterGroups as $groupLabel => $choices): ?>
+      <div class="seg" role="group" aria-label="<?= e($groupLabel) ?>">
+        <?php foreach ($choices as $value => $label):
+          $params = array_filter(['filter' => $value === 'all' ? '' : $value, 'q' => $query], static fn (string $v): bool => $v !== '');
+          $href = 'security.php' . ($params ? '?' . http_build_query($params, '', '&', PHP_QUERY_RFC3986) : '') . '#security-computers'; ?>
+          <a class="seg-btn<?= $filter === $value ? ' is-on' : '' ?>" href="<?= e($href) ?>"<?= $filter === $value ? ' aria-current="true"' : '' ?>><?= e($label) ?> <small><?= count(mp_security_gateway_filter_endpoints($endpoints, $query, $value)) ?></small></a>
+        <?php endforeach; ?>
+      </div>
+      <?php endforeach; ?>
+    </div>
+    <?php endif; ?>
 
     <?php if ($filteredEndpoints === null): ?>
       <p class="muted small">Endpoint details are unavailable. The component summary remains the last accepted evidence.</p>

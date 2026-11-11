@@ -166,8 +166,24 @@ layout_header('Software', $user);
       <td><?= e(time_ago($computer['last_seen_at'])) ?></td>
     </tr><?php endforeach; ?>
     </tbody></table><?php endif; ?>
-  <?php elseif (!$software): ?>
-    <div class="mp-empty"><span class="mp-empty-ico" aria-hidden="true"><?= mp_nav_icon('software') ?></span><b><?= $q !== '' ? 'No apps match “' . e($q) . '”' : 'No apps listed yet' ?></b><span><?= $q !== '' ? 'Try a shorter name, or clear the search.' : 'They appear once a computer reports what is installed.' ?></span></div>
+  <?php elseif (!$software):
+    // Four different reasons for an empty list, each said as what it is. A filter that is on gets a link that
+    // clears it and keeps the other one.
+    $clientName = $clientFilter !== null ? (string)($view['clients'][$clientFilter] ?? 'this client') : '';
+    if ($q !== '') {
+        $emptyTitle = 'No apps match “' . $q . '”' . ($clientFilter !== null ? ' for ' . $clientName : '');
+        $emptyLine = 'Try a shorter name, or clear the search.';
+    } elseif ($clientFilter !== null) {
+        $emptyTitle = 'No apps reported for ' . $clientName;
+        $emptyLine = 'No computer of this client has reported what is installed.';
+    } else {
+        $emptyTitle = 'No apps listed yet';
+        $emptyLine = 'They appear once a computer reports what is installed.';
+    }
+    $clearSearch = 'software.php' . ($clientFilter !== null ? '?' . http_build_query(['client' => $clientFilter]) : '');
+    $allClients = 'software.php' . ($q !== '' ? '?' . http_build_query(['q' => $q]) : '');
+  ?>
+    <div class="mp-empty"><span class="mp-empty-ico" aria-hidden="true"><?= mp_nav_icon('software') ?></span><b><?= e($emptyTitle) ?></b><span><?= e($emptyLine) ?></span><?php if ($q !== ''): ?><a class="btn-ghost" href="<?= e($clearSearch) ?>">Clear the search</a><?php endif; ?><?php if ($clientFilter !== null): ?><a class="btn-ghost" href="<?= e($allClients) ?>">Show all clients</a><?php endif; ?></div>
   <?php else: ?>
     <p class="muted small">Up to 500 apps, most common first. Typing filters this list. Choose Search to find more apps or apply a client filter.</p>
     <p class="muted small" data-sw-status role="status" aria-live="polite"></p>
