@@ -198,7 +198,8 @@ try {
     // The server is what refuses your own account, whatever the page shows: a request made by hand
     // for your own number changes nothing and says why.
     for (const [fields, words] of [
-      [{ action: 'reset', id: '1', password: 'a-long-enough-password' }, "You can't set your own backup password on this page."],
+      // (the value is twelve repeated letters: long enough for the form, and nothing anyone could use)
+      [{ action: 'reset', id: '1', password: 'p'.repeat(12) }, "You can't set your own backup password on this page."],
       [{ action: 'set_email', id: '1', email: 'someone.else@example.test' }, "You can't change your own sign-in email on this page"],
       [{ action: 'set_email', id: '1', email: '' }, "You can't change your own sign-in email on this page"],
       [{ action: 'toggle', id: '1', is_active: '0' }, "You can't deactivate your own account."],
