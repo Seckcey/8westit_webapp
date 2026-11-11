@@ -63,6 +63,41 @@ test('Westy hub reuses operator authority, scoped reads and existing action dest
   assert.doesNotMatch(hub, /<script|method="post"|assistant_apply/);
 });
 
+test('Westy home leads with the question, says states in plain words, and only reminds the right person', () => {
+  const hub = read('portal/public/westy.php');
+  const service = read('portal/lib/westy_hub.php');
+  // the first card is the question, and holds the same search form as before
+  assert.ok(hub.indexOf('<h3 id="westy-computers-title">What should Westy look into?</h3>') < hub.indexOf('<h3 id="westy-queries-title">Saved diagnostics</h3>'));
+  assert.ok(hub.indexOf('id="westy-computers"') < hub.indexOf('class="westy-jump"'), 'the jumps come after the question');
+  // a computer that is online and can run checks goes straight to asking; any other opens its own page
+  assert.match(hub, /<\?php if \(\$online && \$capable\): \?><a class="btn-sm westy-ask-go" href="westy_diag\.php\?agent_id=<\?= \(int\)\$device\['id'\] \?>"/);
+  assert.match(hub, /<\?php else: \?><a class="btn-sm btn-ghost westy-ask-go" href="agent\.php\?id=<\?= \(int\)\$device\['id'\] \?>"/);
+  assert.ok(hub.includes("$capable = mp_agent_supports_capability($device,'powershell_jobs');"));
+  // every section the old page had is still on the page, under the same id
+  for (const id of ['westy-computers', 'westy-queries', 'westy-alerts', 'westy-tasks']) assert.ok(hub.includes(`id="${id}"`), id);
+  assert.ok(hub.includes('mp_westy_opportunities_render($recommendations,$recommendationsUnavailable);') && hub.includes('mp_feedback_render($feedbackQuery,$feedbackData,$feedbackError);'));
+  assert.ok(hub.includes('href="westy.php?fb_sort=date_desc#westy-feedback"'), 'feedback still loads only when asked for');
+  // states and times are for people; the stored time stays on the element
+  assert.ok(hub.includes("$state = mp_westy_hub_session_state((string)$session['status']);"));
+  assert.match(service, /'aborted'\s+=> \['label' => 'Stopped'/);
+  assert.match(service, /'error'\s+=> \['label' => "Couldn't finish"/);
+  assert.ok(hub.includes("title=\"' . e($utc) . ' UTC\">' . e(time_ago($utc)) . '</time>'"));
+  assert.doesNotMatch(hub, /\$session\['created_at'\]\) \?> UTC|\$event\['ts'\]\) \?> UTC/, 'no raw UTC stamp in a row');
+  // the reminder: asked through one helper, whose rule is the queue's own
+  assert.ok(hub.includes('$waiting = mp_westy_hub_waiting($pdo,$user);'));
+  assert.ok(hub.includes("require_once __DIR__ . '/../lib/westy_alert_queue.php';"));
+  assert.doesNotMatch(hub, /westy_queue_\w+\(/, 'the page calls no queue function itself: it links to the queue page');
+  assert.ok(hub.includes('href="westy_queue.php?id=<?= e(rawurlencode($waiting[\'queue_id\'])) ?>"'));
+  const helper = service.slice(service.indexOf('function mp_westy_hub_waiting('));
+  assert.ok(helper.indexOf('westy_queue_assert_owner(') > 0 && helper.indexOf('westy_queue_assert_owner(') < helper.indexOf('SELECT i.alert_message,i.device_name'));
+  assert.doesNotMatch(helper, /\ba\.(script|script_sha256|reason|impact)\b/, 'the proposed operation is never read for a reminder');
+  assert.match(helper, /\} catch \(Throwable\) \{\s+return null;/, 'any failure is no reminder');
+  // every value the page prints is escaped or a whole number
+  for (const echo of hub.match(/<\?=[\s\S]*?\?>/g) || []) {
+    assert.match(echo, /^<\?= (e\(|\(int\)|\$agentId|\$when\(|agent_is_online\(\$selected\) \?|\$online \?|\$selected \?|\$waiting\['(count|own|device_name)'\] |\$inProgress \?|\$alerts \?|\$moreDevices \?|count\(\$devicesShown\)|\(\$user\['role'\] \?\? ''\) === 'admin' \?)/, echo);
+  }
+});
+
 test('page discipline: auth, internal roles, CSRF, tenant seam, capability-filtered picker', () => {
   assert.match(PAGE, /require_login\(\)/, 'session auth required');
   assert.match(PAGE, /in_array\(\$role, \['admin', 'tech'\], true\)/, 'internal roles only');

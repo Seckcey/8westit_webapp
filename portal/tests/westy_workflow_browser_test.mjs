@@ -98,6 +98,8 @@ function enforce_https(): void {}
 function require_login(): array { return ['id'=>9,'role'=>($_GET['fixture_role'] ?? 'tech')]; }
 function tenant_require(): int { return 7; }
 function tenant_prepare(PDO $pdo,string $sql,?int $tenant=null): PDOStatement { return $pdo->prepare($sql); }
+function tenant_query(PDO $pdo,string $sql,array $args=[],?int $tenant=null): PDOStatement { $q=$pdo->prepare($sql); $q->execute($args); return $q; }
+function time_ago(?string $utc): string { return $utc ? 'a while ago' : 'never'; }
 function db(): PDO {
     static $pdo;
     if ($pdo) return $pdo;
@@ -255,7 +257,7 @@ try {
   await writeFile(path.join(fixtureRoot,'hub','lib','render.php'),hubPhpShell);
   await writeFile(path.join(fixtureRoot,'hub','lib','native_management.php'),"<?php function mp_native_job_visibility_sql(): string { return '1=1'; }");
   for (const file of ['westy_hub.php','activity_events.php','westy_feedback.php','westy_feedback_render.php',
-    'westy_opportunities_render.php','westy_adaptive.php','endpoint_terminal_policy.php']) {
+    'westy_opportunities_render.php','westy_adaptive.php','endpoint_terminal_policy.php','westy_alert_queue.php','westy_queue_policy.php']) {
     await writeFile(path.join(fixtureRoot,'hub','lib',file),await readFile(path.join(PORTAL,'lib',file)));
   }
   await writeFile(path.join(fixtureRoot,'hub','public','westy.php'),await readFile(path.join(PUBLIC,'westy.php')));
@@ -278,7 +280,21 @@ try {
     const hub = await newFixture({hub:true,width,query:''});
     await hub.page.getByRole('heading',{name:'Saved diagnostics',exact:true}).waitFor();
     const body = await hub.page.locator('main').innerText();
-    check('hub '+width+' shows own sessions and truthful stopped/unknown states',body.includes('aborted')&&body.includes('Unknown')&&!body.includes('Another operator question'));
+    check('hub '+width+' shows own sessions and truthful stopped/unknown states',body.includes('Stopped')&&body.includes('Unknown')&&!body.includes('Another operator question'));
+    // The page leads with the question, and each computer row offers the one next thing.
+    check('hub '+width+' leads with the question',(await hub.page.locator('main h3').first().innerText())==='What should Westy look into?');
+    check('hub '+width+' sends an online computer straight to asking',await hub.page.getByRole('link',{name:'Ask Westy about Front desk computer',exact:true}).getAttribute('href')==='westy_diag.php?agent_id=71');
+    check('hub '+width+' opens an offline computer instead of asking',await hub.page.getByRole('link',{name:'Open Offline computer',exact:true}).getAttribute('href')==='agent.php?id=72'
+      &&await hub.page.getByRole('link',{name:'Ask Westy about Offline computer'}).count()===0);
+    check('hub '+width+' lists only permitted computers to ask about',await hub.page.locator('.westy-ask-list > li').count()===2);
+    // Saved sessions in plain words, in two lists, with a time a person can read.
+    const saved = await hub.page.locator('#westy-queries').innerText();
+    check('hub '+width+' says states in plain words',saved.includes('Stopped')&&saved.includes("Couldn't finish")&&!/\b(aborted|error)\b/.test(saved));
+    check('hub '+width+' splits in progress from finished',saved.includes('Nothing is in progress.')&&saved.indexOf('Finished')<saved.indexOf('Stopped'));
+    check('hub '+width+' shows when, with the stored time on it',await hub.page.locator('#westy-queries time').first().getAttribute('title')==='2026-10-10 12:00:00 UTC'
+      &&await hub.page.locator('#westy-queries time').first().getAttribute('datetime')==='2026-10-10T12:00:00Z'&&!saved.includes('2026-10-10 12:00:00'));
+    check('hub '+width+' shows no approval reminder when no queue is waiting',await hub.page.locator('[data-westy-waiting]').count()===0);
+    check('hub '+width+' has no script and no form that changes anything',await hub.page.locator('main script').count()===0&&await hub.page.locator('main form[method=post]').count()===0);
     check('hub '+width+' excludes other tenants and retired devices',!body.includes('Other tenant')&&!body.includes('Retired'));
     check('hub '+width+' treats alert/query markup as text',await hub.page.locator('main img').count()===0&&body.includes('<img src=x onerror=alert(1)>'));
     check('hub '+width+' fits the viewport',await hub.page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
