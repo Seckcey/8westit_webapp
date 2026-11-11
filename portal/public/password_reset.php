@@ -169,6 +169,7 @@ $csrf = csrf_token();
 <header class="login-hero">
   <div class="login-brand">
     <img src="assets/brand/milepost-logo-square-20260907.png" alt="Milepost — 8 West IT 365" class="login-logo" width="1254" height="1254">
+    <span class="badge login-fallback-badge">8</span>
     <div class="mp-entry-wordmark">Milepost<small>by 8 West IT</small></div>
   </div>
   <div class="mp-entry-intro">
@@ -199,5 +200,18 @@ $csrf = csrf_token();
   <p class="mp-entry-back"><a href="login.php">&larr; Back to sign in</a></p>
   <?php endif; ?>
 </main>
+<script>
+(function () {
+  var img = document.querySelector('.login-logo');
+  if (!img) return;
+  function swap() {
+    img.style.display = 'none';
+    var fb = img.nextElementSibling;
+    if (fb) fb.style.display = 'inline-grid';
+  }
+  img.addEventListener('error', swap, true);
+  if (img.complete && img.naturalWidth === 0) swap();
+})();
+</script>
 </body>
 </html>
