@@ -136,7 +136,7 @@ test('Clients: the head button steps back while the add form carries the filled 
 
 test('Home: the empty "Your clients" card does not repeat the first-steps filled button', () => {
   const page = read('portal/public/index.php');
-  assert.match(page, /<a class="btn btn-ghost" href="clients\.php\?add=1">Add client<\/a>/);
+  assert.match(page, /<a class="btn btn-ghost" href="<\?= \$guidedSetup \? 'clients\.php\?onboarding=1' : 'clients\.php\?add=1' \?>">Add client<\/a>/);
 });
 
 test('Team and MSPs: boxes show whole values and a row of buttons shares one line', () => {

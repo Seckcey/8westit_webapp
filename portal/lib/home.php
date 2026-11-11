@@ -182,7 +182,8 @@ function mp_home_first_step_clients(array $home): array
  * Names and addresses for the first-run route (resources/views/home_first_steps.php), from
  * mp_home_snapshot(). It decides nothing about what is done: it only saves the person a question.
  * One client that can take a computer: step 1 shows its name and step 2 opens Add a computer for it.
- * A setup link that is still waiting: step 2 continues that link. $guided is true for an administrator
+ * Several: step 1 says how many, and step 2 asks which one. A setup link that is still waiting: step 2
+ * continues that link. Home and Get set up both take the route from here, so they cannot disagree. $guided is true for an administrator
  * of a new MSP that has not finished Get set up, so both buttons stay on that path.
  *
  * @return array{client_href: string, computer_href: string, client_name: string, link_ready: bool}
@@ -201,7 +202,7 @@ function mp_home_first_steps_route(array $home, bool $guided = false): array
     return [
         'client_href' => $guided ? 'clients.php?onboarding=1' : 'clients.php?add=1',
         'computer_href' => 'deploy.php' . ($query ? '?' . http_build_query($query) : ''),
-        'client_name' => count($usable) === 1 ? (string)$usable[0]['name'] : '',
+        'client_name' => count($usable) === 1 ? (string)$usable[0]['name'] : (count($usable) > 1 ? count($usable) . ' clients' : ''),
         'link_ready' => $link > 0,
     ];
 }
