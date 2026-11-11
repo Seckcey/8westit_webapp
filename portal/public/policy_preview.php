@@ -178,7 +178,7 @@ if ($agentId <= 0) {
     <section class="card">
       <h3>Pick a computer</h3>
       <?php if (!$rows): ?>
-        <div class="mp-empty"><span class="mp-empty-ico" aria-hidden="true">&#9776;</span>No computers found.</div>
+        <div class="mp-empty"><span class="mp-empty-ico" aria-hidden="true"><?= mp_nav_icon('computers') ?></span><b>No computers found</b><span>A computer appears here once it is added to Milepost.</span></div>
       <?php else: ?>
         <table class="grid mini"><thead><tr><th>Computer</th><th>Client</th><th></th></tr></thead><tbody>
         <?php foreach ($rows as $r): ?>

@@ -36,6 +36,7 @@ function e(mixed $v): string { return htmlspecialchars((string)$v, ENT_QUOTES, '
 function time_ago(string $when): string { return $when === '' ? 'at an unknown time' : $when; }
 function audit(...$args): void {}
 function layout_header(...$args): void { $GLOBALS['title'] = (string)$args[0]; }
+function mp_nav_icon(string $name): string { return '<svg class="nav-ico" data-icon="' . htmlspecialchars($name, ENT_QUOTES, 'UTF-8') . '"></svg>'; }
 function layout_footer(...$args): void {}
 PHP);
 file_put_contents($root . '/lib/scripts.php', <<<'PHP'
@@ -286,6 +287,7 @@ $done = $fx;
 foreach (['script', 'schedule', 'automation'] as $k) foreach ($done[$k] as $id => $row) { $done[$k][$id]['state'] = 'approved'; }
 $r = $run([], $done);
 $h = $r['html'];
+inbox_check(str_contains($h, '<span class="mp-empty-ico" aria-hidden="true"><svg class="nav-ico" data-icon="fixes"></svg></span><b>Nothing is waiting for approval</b>') && !str_contains($h, '✓</span>'), 'The empty inbox has the shared line icon, not a typed tick');
 inbox_check(str_contains($h, '<b>Nothing is waiting for approval</b>') && str_contains($h, '<a class="btn-ghost" href="automation.php">Back to Scripts and fixes</a>') && $forms($h) === [] && $r['tokens'] === [],
     'With nothing waiting the page says so, offers the way back, and renders no form');
 inbox_check(preg_match('/Waiting for you <small>0<\/small>.*Approved <small>8<\/small>/s', $h) === 1, 'The counts follow');

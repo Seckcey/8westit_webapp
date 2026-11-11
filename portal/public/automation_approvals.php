@@ -384,9 +384,9 @@ if ($mpGuide): ?>
 
 <?php if (!$shown): ?>
   <?php if ($tab === 'waiting'): ?>
-  <div class="mp-empty ap-empty"><span class="mp-empty-ico" aria-hidden="true">✓</span><b>Nothing is waiting for approval</b><span>New and changed scripts, scheduled tasks and alert-triggered fixes appear here.</span><a class="btn-ghost" href="automation.php">Back to Scripts and fixes</a></div>
+  <div class="mp-empty ap-empty"><span class="mp-empty-ico" aria-hidden="true"><?= mp_nav_icon('fixes') ?></span><b>Nothing is waiting for approval</b><span>New and changed scripts, scheduled tasks and alert-triggered fixes appear here.</span><a class="btn-ghost" href="automation.php">Back to Scripts and fixes</a></div>
   <?php else: ?>
-  <div class="mp-empty ap-empty"><b><?= $tab === 'approved' ? 'Nothing is approved yet' : 'Nothing has been rejected' ?></b><span><?= $tab === 'approved' ? 'An item appears here once it and the script it runs are approved for their current versions.' : 'An item appears here when its current version has been rejected.' ?></span></div>
+  <div class="mp-empty ap-empty"><span class="mp-empty-ico" aria-hidden="true"><?= mp_nav_icon('fixes') ?></span><b><?= $tab === 'approved' ? 'Nothing is approved yet' : 'Nothing has been rejected' ?></b><span><?= $tab === 'approved' ? 'An item appears here once it and the script it runs are approved for their current versions.' : 'An item appears here when its current version has been rejected.' ?></span></div>
   <?php endif; ?>
 <?php endif; ?>
 

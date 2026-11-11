@@ -82,7 +82,7 @@ layout_header('Software', $user);
   <div class="card-head"><h3>Licenses</h3></div>
   <p class="muted small">Track paid licenses. Seats used are counted for you from the apps installed on your computers.</p>
   <?php if (!$licenses): ?>
-    <div class="mp-empty"><span class="mp-empty-ico">📋</span>No licenses tracked yet.<?php if ($isAdmin): ?> Choose Add license to count seats automatically from installed software.<?php endif; ?></div>
+    <div class="mp-empty"><span class="mp-empty-ico" aria-hidden="true"><?= mp_nav_icon('software') ?></span><b>No licenses tracked yet</b><span><?= $isAdmin ? 'Choose Add license to count seats automatically from installed software.' : 'An administrator can add a license to count its seats from installed software.' ?></span></div>
   <?php else: ?>
     <table class="grid mini fleet-stack fs-lic">
       <thead><tr><th>Product</th><th>Vendor</th><th>Counts installs named</th><th>Seats</th><th>Expires</th><th>Notes</th><?php if ($isAdmin): ?><th></th><?php endif; ?></tr></thead>
@@ -158,7 +158,7 @@ layout_header('Software', $user);
   </form>
   <?php if ($app !== ''): ?>
     <p class="muted"><?= count($view['computers']) ?> <?= count($view['computers']) === 1 ? 'computer has' : 'computers have' ?> this app.</p>
-    <?php if (!$view['computers']): ?><div class="mp-empty">No computers report this app for the selected client. Choose another client or go back to installed software.</div><?php else: ?>
+    <?php if (!$view['computers']): ?><div class="mp-empty"><span class="mp-empty-ico" aria-hidden="true"><?= mp_nav_icon('computers') ?></span><b>No computers report this app for the selected client</b><span>Choose another client or go back to installed software.</span></div><?php else: ?>
     <table class="grid sw-computers" data-phone="stack"><thead><tr><th>Computer</th><th>Client</th><th>Version</th><th>Last seen</th></tr></thead><tbody>
     <?php foreach ($view['computers'] as $computer): ?><tr>
       <td><a href="agent.php?id=<?= $computer['id'] ?>"><?= e($computer['name']) ?></a></td>
@@ -167,7 +167,7 @@ layout_header('Software', $user);
     </tr><?php endforeach; ?>
     </tbody></table><?php endif; ?>
   <?php elseif (!$software): ?>
-    <div class="mp-empty"><?= $q !== '' ? 'No apps match “' . e($q) . '”.' : 'No apps listed yet. They appear once a computer reports what is installed.' ?></div>
+    <div class="mp-empty"><span class="mp-empty-ico" aria-hidden="true"><?= mp_nav_icon('software') ?></span><b><?= $q !== '' ? 'No apps match “' . e($q) . '”' : 'No apps listed yet' ?></b><span><?= $q !== '' ? 'Try a shorter name, or clear the search.' : 'They appear once a computer reports what is installed.' ?></span></div>
   <?php else: ?>
     <p class="muted small">Up to 500 apps, most common first. Typing filters this list. Choose Search to find more apps or apply a client filter.</p>
     <p class="muted small" data-sw-status role="status" aria-live="polite"></p>
