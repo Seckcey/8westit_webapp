@@ -12,7 +12,7 @@
     (is_active = 0, which already ends open sessions and refuses password and 8 West ID sign-in; a
     kept row is also what stops sign-in making the person a new account) and stamps removed_at. The
     stamp stops the Team page switching the row back on; "Put back on the team" clears it and leaves
-    the account switched off. The sign-in code is not changed.
+    the account switched off. 8 West ID sign-in refuses a stamped row before it writes anything.
 
   SAFETY
     Additive: no table is created, no row is changed, no existing column is touched. Every existing

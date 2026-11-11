@@ -189,19 +189,34 @@ test('a removed teammate is kept, switched off and stamped, and sign-in refuses 
   assert.ok(team.includes("$state = $removal === 'yes' ? mp_user_removal_state(db(), tenant_require(), $id) : 'unknown';"));
   // the session lookup finds active rows only, which is what ends a removed person's open sessions
   assert.ok(read('portal/lib/tenancy.php').includes("'user_id'           => 'SELECT * FROM users WHERE id = ? AND is_active = 1',"));
-  // Sign-in is not changed: lib/auth.php is a reviewed file whose bytes a test pins. The kept row does
-  // the work through what sign-in already does to a switched-off account.
+  // Sign-in (Frankie allowed this change to the pinned file, 2026-11-11): a removed row is refused the
+  // moment it is found, before any write; it is never claimed; a collision is a refusal.
   const auth = read('portal/lib/auth.php');
-  assert.ok(!auth.includes('removed_at') && !auth.includes('user_removed'), 'no change to the sign-in code');
   const attempt = auth.slice(auth.indexOf('function suite_sso_attempt(): bool'), auth.indexOf('function logout(): void'));
-  const refuse = attempt.indexOf("if (!(int)$user['is_active']) return suite_sso_refuse('user_inactive', $subject);");
-  assert.ok(refuse > 0, 'a switched-off account is refused at 8 West ID sign-in');
-  assert.ok(attempt.indexOf('INSERT INTO users (tenant_id, username, password_hash') < refuse, 'an account is made only when no row was found');
-  assert.ok(refuse < attempt.indexOf("'UPDATE users SET role = ? WHERE id = ? AND tenant_id = ?'"), 'before a role is applied');
-  assert.ok(refuse < attempt.indexOf("$_SESSION['uid'] = (int)$user['id'];"), 'before a session is made');
-  // the kept row is found whether or not it is active, so it is refused rather than made again
-  assert.ok(read('portal/lib/tenancy.php').includes("'suite_subject'     => 'SELECT * FROM users WHERE suite_subject = ?',"));
-  assert.ok(attempt.includes('"SELECT * FROM users WHERE email <> \'\' AND email = ? AND suite_subject IS NULL AND tenant_id = ?"'));
+  const bySubject = attempt.indexOf("if ($user !== null && !empty($user['removed_at'])) {");
+  const byAddress = attempt.indexOf("if ($byEmail !== null && !empty($byEmail['removed_at'])) {");
+  const bind = attempt.indexOf("'UPDATE users SET suite_subject = ? WHERE id = ? AND tenant_id = ?'");
+  const sync = attempt.indexOf("'UPDATE users SET email = ? WHERE id = ? AND tenant_id = ?'");
+  const create = attempt.indexOf('INSERT INTO users (tenant_id, username, password_hash');
+  assert.ok(bySubject > attempt.indexOf("tenant_resolve_by('suite_subject', $subject)") && bySubject < bind && bySubject < sync && bySubject < create,
+    'found by identity: refused before anything is written');
+  assert.ok(byAddress > 0 && byAddress < bind, 'found by address: refused before an identity could be tied to the row');
+  assert.ok(attempt.includes("if ($byLocal !== null && !empty($byLocal['removed_at'])) $byLocal = null;"), 'a removed row is no candidate by username');
+  assert.strictEqual(attempt.split("return suite_sso_refuse('user_removed', $subject);").length - 1, 2);
+  // the two writes that can meet somebody else's address refuse instead of raising
+  for (const write of [sync, create]) {
+    const after = attempt.slice(write, write + 700);
+    assert.ok(after.includes('} catch (PDOException $collision) {') && after.includes("if ((string)$collision->getCode() !== '23000') throw $collision;")
+      && after.includes("return suite_sso_refuse('account_conflict', $subject);"));
+  }
+  // no statement names the new column, so sign-in runs the same before the migration is applied
+  assert.doesNotMatch(attempt, /(WHERE|AND|SET)[^'\n]*removed_at/);
+  assert.ok(attempt.indexOf("if (!(int)$user['is_active']) return suite_sso_refuse('user_inactive', $subject);") > create, 'the disabled check is where it was');
+  // the pin on the sign-in file moved with this change, in the same commit
+  const pin = read('portal/tests/suite_auth_policy_test.php');
+  const canonical = Buffer.from(auth.replace(/\r\n/g, '\n'), 'utf8');
+  assert.ok(pin.includes(`[__DIR__ . '/../lib/auth.php', ${canonical.length},`), 'the pinned size is this file\'s');
+  assert.ok(pin.includes(require('node:crypto').createHash('sha256').update(canonical).digest('hex')), 'the pinned hash is this file\'s');
   // the migration is one additive column, valid on MySQL 8.0
   const migration = read('portal/db/migrations/2026-11-11_users_removed_at.sql');
   assert.ok(migration.includes('ALTER TABLE users ADD COLUMN removed_at DATETIME NULL DEFAULT NULL;'));

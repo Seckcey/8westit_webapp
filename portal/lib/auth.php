@@ -881,6 +881,12 @@ function suite_sso_attempt(): bool
         // mis-issued token from operating another tenant's account.
         return suite_sso_refuse('tenant_mismatch', $subject);
     }
+    // A person an administrator removed stays removed, in every workspace (Frankie, 2026-11-11).
+    // Their row is kept for exactly this: found by their own 8 West ID identity, they are refused
+    // here, before an address is synced, a role is applied or anything else is written.
+    if ($user !== null && !empty($user['removed_at'])) {
+        return suite_sso_refuse('user_removed', $subject);
+    }
 
     if (!$user) {
         // One-time claim for accounts that predate suite entry: the existing
@@ -908,6 +914,14 @@ function suite_sso_attempt(): bool
         $stmt->execute([mb_substr($local, 0, 64), $tenantId]);
         $byLocal = $stmt->fetch() ?: null;
 
+        // A removed person's row is never claimed. Matched by its address, the sign-in is refused
+        // and the row keeps the identity it had: binding this subject to it would hand the row to
+        // whoever holds that address now. Matched only by a username, it is not a candidate at all.
+        if ($byEmail !== null && !empty($byEmail['removed_at'])) {
+            return suite_sso_refuse('user_removed', $subject);
+        }
+        if ($byLocal !== null && !empty($byLocal['removed_at'])) $byLocal = null;
+
         $user = suite_sso_pick_user($byEmail, $byLocal);
 
         // Ambiguity worth a log line: email and local-part matched DIFFERENT
@@ -932,8 +946,15 @@ function suite_sso_attempt(): bool
         // master user list. Matching happens on the subject, so a changed
         // email updates this record rather than minting a second account.
         if ($email !== '' && mb_strtolower((string)($user['email'] ?? '')) !== $email) {
-            tenant_query(db(), 'UPDATE users SET email = ? WHERE id = ? AND tenant_id = ?',
-                [$email, (int)$user['id'], $tenantId], $tenantId);
+            // The new address may already belong to another account, in any workspace, a removed
+            // one included. That is a refusal, never a database error on the person's screen.
+            try {
+                tenant_query(db(), 'UPDATE users SET email = ? WHERE id = ? AND tenant_id = ?',
+                    [$email, (int)$user['id'], $tenantId], $tenantId);
+            } catch (PDOException $collision) {
+                if ((string)$collision->getCode() !== '23000') throw $collision;
+                return suite_sso_refuse('account_conflict', $subject);
+            }
         }
     } else {
         // Auto-provision from the master user list at id.8westit.com. The row
@@ -965,10 +986,18 @@ function suite_sso_attempt(): bool
         // sign-in to backfill. If the address changed in between, an
         // email-only match would miss and mint a second account: the exact
         // split this change exists to prevent.
-        tenant_query(db(),
-            'INSERT INTO users (tenant_id, username, password_hash, full_name, role, email, suite_subject) VALUES (?, ?, ?, ?, ?, ?, ?)',
-            [$tenantId, $candidate, password_hash(bin2hex(random_bytes(16)), PASSWORD_DEFAULT), $name, $role, $email, $subject],
-            $tenantId);
+        // The address is unique across every workspace. If an account already holds it (a removed
+        // person's kept row, or anyone's in another workspace), no account is made and the sign-in
+        // is refused, instead of the database's error reaching the person.
+        try {
+            tenant_query(db(),
+                'INSERT INTO users (tenant_id, username, password_hash, full_name, role, email, suite_subject) VALUES (?, ?, ?, ?, ?, ?, ?)',
+                [$tenantId, $candidate, password_hash(bin2hex(random_bytes(16)), PASSWORD_DEFAULT), $name, $role, $email, $subject],
+                $tenantId);
+        } catch (PDOException $collision) {
+            if ((string)$collision->getCode() !== '23000') throw $collision;
+            return suite_sso_refuse('account_conflict', $subject);
+        }
         $user = [
             'id' => (int)db()->lastInsertId(),
             'is_active' => 1,

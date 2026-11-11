@@ -142,15 +142,16 @@ function mp_user_set_email(PDO $pdo, int $tenantId, int $userId, mixed $typed): 
  * sign-in found no row for that person and made them a fresh account with their old access. A
  * removed person now keeps their row, switched off and stamped. NOTHING HERE ERASES A ROW.
  *
- * The sign-in code itself is not changed, and need not be (lib/auth.php is a reviewed file whose
- * exact bytes a test pins). Everything it already does to a switched-off account applies:
+ * What keeps a removed person out:
  *   - open sessions end at the next request, because the session lookup only finds active rows;
  *   - password sign-in and password reset refuse, for the same reason;
- *   - 8 West ID sign-in finds the kept row by the person's 8 West ID identity (or claims it by its
- *     address and ties that identity to it), refuses it as user_inactive, and so never reaches the
- *     step that makes a new account.
- * removed_at is what makes that last: the Team page will not re-enable, re-password or re-address a
- * stamped row, and will not add the same person again beside it.
+ *   - 8 West ID sign-in (suite_sso_attempt() in lib/auth.php) refuses a removed row as user_removed
+ *     the moment it finds one, by the person's 8 West ID identity or by their address, before it
+ *     writes anything. It never ties an arriving identity to a removed row, so the row is handed to
+ *     nobody, and it never makes a second account: an address that another account holds, in any
+ *     workspace, is a refusal (account_conflict). Removal is therefore suite-wide.
+ * removed_at is also what makes it last on this page: the Team page will not re-enable, re-password
+ * or re-address a stamped row, and will not add the same person again beside it.
  *
  * Everything here fails closed. A check that cannot be made is "unknown", never "not removed", and
  * the Team page changes nothing on "unknown". The column comes from migration
