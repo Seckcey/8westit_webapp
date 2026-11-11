@@ -1202,3 +1202,21 @@ form[data-email-form]{flex-wrap:nowrap;align-items:center;gap:8px}
   .settings-row::after{grid-column:4;grid-row:1}
   .settings-row-icon{grid-row:1}
 }
+
+/* Team: a person is a round set of initials, the name and what they sign in with. Each row has one
+   Manage menu, which opens in place (never a floating box a scrolling table could cut off) and lists
+   that person's actions one under another. */
+.users-grid>tbody>tr>td{vertical-align:top}
+.users-person-in{display:flex;align-items:flex-start;gap:10px}
+.users-avatar{flex:0 0 32px;width:32px;height:32px;border-radius:50%;background:var(--surface-3);color:var(--ink);
+  display:inline-flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;letter-spacing:.02em}
+.users-who{min-width:0;flex:1 1 auto}
+.users-manage>summary{list-style:none;display:inline-flex;align-items:center;cursor:pointer}
+.users-manage>summary::-webkit-details-marker{display:none}
+.users-manage>summary::after{content:"";width:6px;height:6px;margin-left:8px;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:rotate(45deg) translateY(-2px)}
+.users-manage[open]>summary::after{transform:rotate(-135deg) translateY(-2px)}
+.users-manage-menu{display:grid;gap:6px;justify-items:start;margin-top:8px;max-width:260px}
+.users-manage-menu form{margin:0;display:grid;gap:6px;justify-items:start}
+.users-manage-menu p{margin:0}
+.users-row-for{align-self:center;font-weight:600}
+.users-how{margin:14px 0 0}

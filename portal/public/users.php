@@ -66,7 +66,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             // Absolute target value (idempotent) rather than a flip, so a refresh/Back can't re-toggle.
             $to = ((int)($_POST['is_active'] ?? 0) === 1) ? 1 : 0;
             tenant_prepare(db(), 'UPDATE users SET is_active=? WHERE id=? AND tenant_id=?')->execute([$to, $id, tenant_require()]);
-            $_SESSION['mp_flash'] = ['ok', $to === 1 ? 'User enabled.' : 'User disabled.'];
+            $_SESSION['mp_flash'] = ['ok', $to === 1 ? 'Access turned back on. They can open Milepost again.' : 'Access turned off. They can no longer open Milepost.'];
         }
     } elseif ($action === 'reset') {
         $id = (int)($_POST['id'] ?? 0);
@@ -102,7 +102,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             // Never erase. Without the column a person cannot be removed, and a failed check is not a
             // reason to do something else to them instead.
             $_SESSION['mp_flash'] = ['err', $removal === 'no'
-                ? 'Removing a person needs a database update that has not been applied yet, so nobody was removed. You can Disable them in the meantime.'
+                ? 'Removing a person needs a database update that has not been applied yet, so nobody was removed. You can turn off their access in the meantime.'
                 : MP_TEAM_CHECK_FAILED];
         } else {
             // The row is kept, switched off and stamped. A kept, switched-off row is what ends the
@@ -141,7 +141,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             }
             if ($restored['changed']) {
                 audit((int)$user['id'], null, 'user_restore', "user_id=$id");
-                $_SESSION['mp_flash'] = ['ok', 'They are back on the team list, still switched off. Use Enable when they should be able to sign in again.'];
+                $_SESSION['mp_flash'] = ['ok', 'They are back on the team list, still switched off. Choose Manage, then Turn access back on, when they should be able to sign in again.'];
             } else {
                 $_SESSION['mp_flash'] = ['err', $restored['ok'] ? 'That person is not on the removed list.' : MP_TEAM_CHECK_FAILED];
             }
@@ -173,55 +173,72 @@ layout_header('Team', $user);
 
 <section class="card">
   <table class="grid users-grid" data-phone="stack">
-    <thead><tr><th>Person</th><?php if ($hasEmail): ?><th>Sign-in email</th><?php endif; ?><th>Role</th><th>Status</th><th>Actions</th></tr></thead>
+    <thead><tr><th>Person</th><th>Role</th><th>Last signed in</th><th><span class="mp-visually-hidden">Manage</span></th></tr></thead>
     <tbody>
-    <?php foreach ($users as $u): $self = (int)$u['id'] === (int)$user['id']; $isAdminRole = $u['role'] === 'admin'; ?>
+    <?php foreach ($users as $u): $self = (int)$u['id'] === (int)$user['id']; $isAdminRole = $u['role'] === 'admin';
+        $personName = (string)($u['full_name'] ?: $u['username']); $personEmail = $hasEmail ? (string)($u['email'] ?? '') : ''; ?>
       <tr>
-        <td class="users-person"><strong><?= e($u['full_name'] ?: $u['username']) ?></strong><?= $self ? ' <span class="tag">you</span>' : '' ?>
-          <?php /* the username is shown under the name unless it is the sign-in email, which the next column shows */
-          if ((string)$u['full_name'] !== '' && !($hasEmail && strcasecmp((string)$u['username'], (string)($u['email'] ?? '')) === 0)): ?><div class="small muted users-quiet"><?= e($u['username']) ?></div><?php endif; ?></td>
-        <?php if ($hasEmail): ?>
-        <td>
-          <form method="post" class="inline-form" autocomplete="off" data-email-form>
-            <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
-            <input type="hidden" name="action" value="set_email">
-            <input type="hidden" name="id" value="<?= (int)$u['id'] ?>">
-            <label class="users-email"><span class="mp-visually-hidden">Sign-in email</span><input type="email" name="email" value="<?= e((string)($u['email'] ?? '')) ?>" data-saved="<?= e((string)($u['email'] ?? '')) ?>" placeholder="none — cannot sign in with a password"></label>
-            <button class="btn-sm btn-ghost">Save</button>
-          </form>
-        </td>
-        <?php endif; ?>
+        <td class="users-person"><div class="users-person-in">
+          <span class="users-avatar" aria-hidden="true"><?= e(mp_name_initials($personName)) ?></span>
+          <div class="users-who"><strong><?= e($personName) ?></strong><?= $self ? ' <span class="tag">you</span>' : '' ?><?= $u['is_active'] ? '' : ' <span class="tag">Access off</span>' ?>
+          <?php if ($personEmail !== ''): ?><div class="small muted users-quiet"><?= e($personEmail) ?></div>
+          <?php elseif ($hasEmail): ?><div class="small muted users-quiet">No sign-in email</div><?php endif; ?>
+          <?php /* the username is shown under the name unless it is the sign-in email, which the line above shows */
+          if ((string)$u['full_name'] !== '' && !($hasEmail && strcasecmp((string)$u['username'], (string)($u['email'] ?? '')) === 0)): ?><div class="small muted users-quiet"><?= e($u['username']) ?></div><?php endif; ?></div></div></td>
         <td>
           <?= $isAdminRole ? 'Administrator' : 'Technician' ?>
           <div class="small muted users-quiet"><?= $isAdminRole ? 'Can manage users, keys, and settings' : 'Can view all clients and run approved actions' ?></div>
         </td>
-        <td><?= $u['is_active'] ? '<span class="tag tag-done">Active</span>' : '<span class="tag">Disabled</span>' ?>
-          <div class="small muted users-quiet"><?= e($u['last_login_at'] ? 'Last sign-in ' . time_ago($u['last_login_at']) : 'Never signed in') ?></div></td>
+        <td><?= e($u['last_login_at'] ? time_ago($u['last_login_at']) : 'Not yet') ?></td>
         <td>
           <div class="row-actions users-actions">
-            <?php if (!$self): ?>
-              <form method="post">
-                <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
-                <input type="hidden" name="action" value="toggle">
-                <input type="hidden" name="id" value="<?= (int)$u['id'] ?>">
-                <input type="hidden" name="is_active" value="<?= $u['is_active'] ? 0 : 1 ?>">
-                <button class="btn-sm btn-ghost"><?= $u['is_active'] ? 'Disable' : 'Enable' ?></button>
-              </form>
-            <?php endif; ?>
-            <button type="button" class="btn-sm btn-ghost" data-reset-toggle="<?= (int)$u['id'] ?>">Reset password</button>
-            <?php if (!$self): ?>
-              <form method="post">
-                <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
-                <input type="hidden" name="action" value="delete">
-                <input type="hidden" name="id" value="<?= (int)$u['id'] ?>">
-                <button class="btn-sm btn-danger" data-confirm-delete>Delete</button>
-              </form>
-            <?php endif; ?>
+            <?php /* One menu a row. Every item is the form or the button the page already had: nothing
+                     is decided here, and what each one may do is still decided by the handlers above. */ ?>
+            <details class="users-manage" data-users-manage>
+              <summary class="btn-sm btn-ghost" aria-label="Manage <?= e($personName) ?>">Manage</summary>
+              <div class="users-manage-menu">
+                <?php if (!$self): ?>
+                <form method="post">
+                  <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
+                  <input type="hidden" name="action" value="toggle">
+                  <input type="hidden" name="id" value="<?= (int)$u['id'] ?>">
+                  <input type="hidden" name="is_active" value="<?= $u['is_active'] ? 0 : 1 ?>">
+                  <button class="btn-sm btn-ghost"><?= $u['is_active'] ? 'Turn off access' : 'Turn access back on' ?></button>
+                </form>
+                <?php endif; ?>
+                <?php if ($hasEmail): ?><button type="button" class="btn-sm btn-ghost" data-email-toggle="<?= (int)$u['id'] ?>">Change sign-in email</button><?php endif; ?>
+                <button type="button" class="btn-sm btn-ghost" data-reset-toggle="<?= (int)$u['id'] ?>">Set backup password</button>
+                <?php if (!$self): ?>
+                <form method="post">
+                  <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
+                  <input type="hidden" name="action" value="delete">
+                  <input type="hidden" name="id" value="<?= (int)$u['id'] ?>">
+                  <button class="btn-sm btn-danger" data-confirm-delete>Remove from the team</button>
+                  <p class="small muted users-quiet">They are signed out and cannot sign in to Milepost again, by password or through 8 West ID, until someone puts them back.</p>
+                </form>
+                <?php endif; ?>
+              </div>
+            </details>
           </div>
         </td>
       </tr>
+      <?php if ($hasEmail): ?>
+      <tr class="email-row" id="email-row-<?= (int)$u['id'] ?>" hidden>
+        <td colspan="4">
+          <form method="post" class="inline-form" autocomplete="off" data-email-form>
+            <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
+            <input type="hidden" name="action" value="set_email">
+            <input type="hidden" name="id" value="<?= (int)$u['id'] ?>">
+            <span class="users-row-for">Sign-in email for <?= e($personName) ?></span>
+            <label class="users-email"><span class="mp-visually-hidden">Sign-in email</span><input type="email" name="email" value="<?= e((string)($u['email'] ?? '')) ?>" data-saved="<?= e((string)($u['email'] ?? '')) ?>" placeholder="none — cannot sign in with a password"></label>
+            <button class="btn-sm btn-ghost">Save</button>
+            <button type="button" class="btn-sm btn-ghost" data-email-cancel>Cancel</button>
+          </form>
+        </td>
+      </tr>
+      <?php endif; ?>
       <tr class="reset-row" id="reset-row-<?= (int)$u['id'] ?>" hidden>
-        <td colspan="<?= $hasEmail ? 5 : 4 ?>">
+        <td colspan="4">
           <form method="post" class="inline-form" autocomplete="off">
             <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
             <input type="hidden" name="action" value="reset">
@@ -237,12 +254,14 @@ layout_header('Team', $user);
     <?php endforeach; ?>
     </tbody>
   </table>
+  <p class="muted small users-how">Roles are set in 8 West ID. To stop someone opening Milepost for now, choose Manage, then Turn off access; turn it back on the same way.
+    To take someone off this team, choose Manage, then Remove from the team. To remove them from every 8 West app, remove them in 8 West ID.</p>
 </section>
 
 <?php if ($removedUsers): ?>
 <details class="card mp-adv users-removed" data-users-removed>
   <summary>Removed people <span class="muted small"><?= count($removedUsers) ?></span></summary>
-  <p class="muted small">Removed from this team. They cannot sign in to Milepost, by password or through 8 West ID, and they stay removed until someone puts them back. Someone put back is still switched off: use Enable when they should sign in again. Their 8 West ID account is not changed here.</p>
+  <p class="muted small">Removed from this team. They cannot sign in to Milepost, by password or through 8 West ID, and they stay removed until someone puts them back. Someone put back is still switched off: choose Manage, then Turn access back on, when they should sign in again. Their 8 West ID account is not changed here.</p>
   <table class="grid" data-phone="stack">
     <thead><tr><th>Person</th><th>Role they had</th><th>Removed</th><th></th></tr></thead>
     <tbody>
@@ -299,26 +318,45 @@ document.addEventListener('click', function (ev) {
   document.querySelectorAll('[data-email-form] button[data-armed="1"]').forEach(function (b) {
     if (b !== clicked) { b.removeAttribute('data-armed'); b.removeAttribute('data-armed-at'); b.textContent = 'Save'; }
   });
-  var t = ev.target.closest('[data-reset-toggle]');
+  // One Manage menu is open at a time, and a click anywhere else closes it.
+  var inMenu = ev.target.closest('[data-users-manage]');
+  document.querySelectorAll('[data-users-manage][open]').forEach(function (menu) { if (menu !== inMenu) menu.open = false; });
+  // "Set backup password" and "Change sign-in email" each open that person's own row under theirs, one
+  // row at a time, close the menu and put the cursor in the box. Asking for the open row again closes it.
+  var t = ev.target.closest('[data-reset-toggle],[data-email-toggle]');
   if (t) {
-    var row = document.getElementById('reset-row-' + t.getAttribute('data-reset-toggle'));
+    var email = t.hasAttribute('data-email-toggle');
+    var row = document.getElementById((email ? 'email-row-' : 'reset-row-') + t.getAttribute(email ? 'data-email-toggle' : 'data-reset-toggle'));
     if (!row) return;
     var wasHidden = row.hidden;
-    document.querySelectorAll('.reset-row').forEach(function (r) { r.hidden = true; });
+    document.querySelectorAll('.reset-row,.email-row').forEach(function (r) { r.hidden = true; });
     row.hidden = !wasHidden;
+    var menu = t.closest('[data-users-manage]');
+    if (menu) menu.open = false;
     if (!row.hidden) {
-      var inp = row.querySelector('input[type="password"]');
+      var inp = row.querySelector(email ? 'input[type="email"]' : 'input[type="password"]');
       if (inp) inp.focus();
+    } else if (menu) {
+      var again = menu.querySelector('summary');
+      if (again) again.focus();
     }
     return;
   }
-  var c = ev.target.closest('[data-reset-cancel]');
+  var c = ev.target.closest('[data-reset-cancel],[data-email-cancel]');
   if (c) {
-    var crow = c.closest('.reset-row');
+    var crow = c.closest('.reset-row,.email-row');
     if (crow) {
       var cinp = crow.querySelector('input[type="password"]');
       if (cinp) cinp.value = '';
+      // an address that was typed and not saved goes back to the saved one
+      var einp = crow.querySelector('input[type="email"]');
+      if (einp) einp.value = einp.getAttribute('data-saved') || '';
       crow.hidden = true;
+      // back to where the person came from: that row's Manage button
+      var owner = crow.previousElementSibling;
+      while (owner && !owner.querySelector('[data-users-manage] > summary')) owner = owner.previousElementSibling;
+      var back = owner && owner.querySelector('[data-users-manage] > summary');
+      if (back) back.focus();
     }
     return;
   }
@@ -326,7 +364,7 @@ document.addEventListener('click', function (ev) {
   // Any click that is not on an armed button DISARMS every armed delete (change of mind is honored,
   // and an abandoned armed button can never fire later from a stray click).
   document.querySelectorAll('[data-confirm-delete][data-armed="1"]').forEach(function (b) {
-    if (b !== d) { b.removeAttribute('data-armed'); b.removeAttribute('data-armed-at'); b.textContent = 'Delete'; }
+    if (b !== d) { b.removeAttribute('data-armed'); b.removeAttribute('data-armed-at'); b.textContent = 'Remove from the team'; }
   });
   if (!d) return;
   if (d.getAttribute('data-armed') !== '1') {
@@ -334,7 +372,7 @@ document.addEventListener('click', function (ev) {
     ev.preventDefault();
     d.setAttribute('data-armed', '1');
     d.setAttribute('data-armed-at', String(Date.now()));
-    d.textContent = 'Confirm delete';
+    d.textContent = 'Confirm: remove from the team';
     return;
   }
   // Double-click guard: the confirming click must be a separate, deliberate click — ignore anything
@@ -357,6 +395,15 @@ document.addEventListener('submit', function (ev) {
     return;
   }
   if (Date.now() - Number(btn.getAttribute('data-armed-at') || 0) < 500) ev.preventDefault();
+});
+// Escape closes an open Manage menu and puts focus back on its button.
+document.addEventListener('keydown', function (ev) {
+  if (ev.key !== 'Escape') return;
+  var open = document.querySelector('[data-users-manage][open]');
+  if (!open) return;
+  open.open = false;
+  var summary = open.querySelector('summary');
+  if (summary) summary.focus();
 });
 // Typing in the field again takes back a pending clear.
 document.addEventListener('input', function (ev) {
