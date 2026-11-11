@@ -288,7 +288,7 @@ layout_header('Updates', $user);
 
 <section class="card" id="deploy-plans">
   <div class="card-head"><h3>Update plans</h3></div>
-  <p class="muted small upd-plans-intro">A plan installs updates in stages during your allowed install times: a few test computers first, then everyone.
+  <p class="muted small upd-plans-intro">A plan installs updates in stages during your allowed install times: the computers set to Test computers first, then the other stages you include.
      It moves on by itself when things look healthy and stops if too many computers fail. Each computer's stage is set under <b>Advanced update settings</b> below.</p>
   <div class="upd-callout is-caution" id="upd-load-error" role="alert" hidden>
     <div>
@@ -327,8 +327,11 @@ layout_header('Updates', $user);
     </div>
     <div class="upd-step" role="group" aria-labelledby="ro-step-3">
       <h5 class="upd-step-title" id="ro-step-3"><span class="upd-step-n" aria-hidden="true">3</span> How carefully</h5>
-      <label class="chk upd-preset"><input type="radio" name="ro-preset" class="ro-preset" value="staged" checked> <span>Test computers first, then everyone<small>A few computers get the updates first. Everyone else follows once those look healthy.</small></span></label>
-      <label class="chk upd-preset"><input type="radio" name="ro-preset" class="ro-preset" value="all"> <span>Everyone at once<small>Every computer in the plan is offered the updates in one stage.</small></span></label>
+      <?php /* A stage reaches only the computers whose own stage is exactly that one (patch_ring_agents). Each
+               choice therefore names the stages it runs and says which computers it leaves out. */ ?>
+      <label class="chk upd-preset"><input type="radio" name="ro-preset" class="ro-preset" value="staged" checked> <span>Test computers, then Everyone<small>Computers set to Test computers go first. Computers set to Everyone follow once those look healthy. Computers set to Early group are not updated by this plan.</small></span></label>
+      <label class="chk upd-preset"><input type="radio" name="ro-preset" class="ro-preset" value="full"> <span>Test computers, then Early group, then Everyone<small>All three stages in turn, so the plan reaches every computer except those set to Skip.</small></span></label>
+      <label class="chk upd-preset"><input type="radio" name="ro-preset" class="ro-preset" value="all"> <span>The Everyone stage only<small>One stage, with no test first. Computers set to Test computers or Early group are not updated by this plan.</small></span></label>
       <p class="muted small upd-safety-line">Unless you change it: wait 1 day between stages, and stop if more than 20% of computers fail.</p>
       <details class="upd-safety">
         <summary>Show safety settings</summary>
@@ -339,7 +342,7 @@ layout_header('Updates', $user);
           <label>Wait this long between stages<select id="ro-advance"><option value="60">1 hour</option><option value="240">4 hours</option><option value="1440" selected>1 day</option><option value="4320">3 days</option></select></label>
           <label>Stop the plan if more than this share of computers fail (%)<input type="number" id="ro-maxfail" class="upd-narrow" value="20" step="1"></label>
         </div>
-        <p class="muted small">Test computers = a few computers get updates first; Everyone = all remaining computers.</p>
+        <p class="muted small">A plan updates only the computers whose stage is one of the stages ticked here. A computer's stage is Everyone unless an update rule sets another.</p>
       </details>
     </div>
     <div class="rule-editor-actions">
@@ -750,7 +753,7 @@ layout_header('Updates', $user);
     $('ro-recurrence').addEventListener('change', updateRoRecurrence);
     // "How carefully": a preset ticks the stage boxes. Ticking a box by hand leaves the preset that matches
     // chosen, or neither. What is posted is still the boxes, as before.
-    const PRESETS = { staged: 'canary,broad', all: 'broad' };
+    const PRESETS = { staged: 'canary,broad', full: 'canary,early,broad', all: 'broad' };
     const presets = Array.from(document.querySelectorAll('.ro-preset')), stageBoxes = Array.from(document.querySelectorAll('.ro-ring'));
     presets.forEach(r => r.addEventListener('change', () => {
       const want = (PRESETS[r.value] || '').split(',');
