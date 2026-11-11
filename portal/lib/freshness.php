@@ -46,14 +46,11 @@ function mp_fresh_line(string $refreshHref = '', string $more = '', ?int $at = n
     if ($refreshHref !== ''): ?> <a href="<?= e($refreshHref) ?>">Refresh</a><?php endif; ?></p><?php
 }
 
-/**
- * A report really did not load: say so, say what it means, and offer one way to try again. A page that
- * knows which report it was says that in $title and $sub (plain text; both are escaped here).
- */
-function mp_fresh_problem(string $retryHref, string $title = "Some reports didn't load", string $sub = 'What you see may be incomplete.'): void
+/** A report really did not load: say so, say what it means, and offer one way to try again. */
+function mp_fresh_problem(string $retryHref): void
 {
-    ?><div class="mp-panel is-warn mp-fresh-problem" role="status">
-      <div class="mp-panel-title"><?= e($title) ?></div>
-      <div class="mp-panel-sub"><?= e($sub) ?> <a class="btn-sm" href="<?= e($retryHref) ?>">Try again</a></div>
+    ?><div class="mp-panel is-warning mp-fresh-problem" role="status">
+      <div class="mp-panel-title">Some reports didn't load</div>
+      <div class="mp-panel-sub">What you see may be incomplete. <a class="btn-sm" href="<?= e($retryHref) ?>">Try again</a></div>
     </div><?php
 }

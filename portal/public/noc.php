@@ -32,7 +32,6 @@ $user = require_login();
 
 // --- Gather (single-tenant fleet, same reads as the Dashboard / Work Queue). ---
 $agents = [];
-$agentsFailed = false;   // the read of this tenant's computers failed: say so, never "none added yet"
 try {
     $agents = tenant_query(db(),
         'SELECT a.id, a.hostname, a.display_name, a.client_id, a.site, a.last_seen_at, a.heartbeat_secs, a.agent_version, c.name AS client_name
@@ -42,7 +41,7 @@ try {
         [tenant_require(), tenant_require()]
     )->fetchAll();
 } catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }   // a refusal must never read as "no devices"
-catch (Throwable $e) { $agents = []; $agentsFailed = true; }
+catch (Throwable $e) { $agents = []; }
 
 $ids  = array_map(static fn ($r) => (int)$r['id'], $agents);
 $live = rt_enabled() ? rt_presence($ids, tenant_effective()) : [];
@@ -177,11 +176,7 @@ layout_header('Health board', $user);
 <?php if (!$workflowReady): ?><div class="alert">Alert assignment and muting are waiting for the Smarter Alerts database foundation; alert detection and “I'm on it” still work.</div><?php endif; ?>
 <?php if (!$networkAlertsReady || !$networkRulesReady): ?><div class="alert">One or more network alert readers are not ready yet; computer health below is still current.</div><?php endif; ?>
 
-<?php if ($agentsFailed): ?>
-  <?php // This one the board does know: the list of computers did not load. An empty board is then not
-        // "nothing added yet" and not "nothing wrong", and it says neither. ?>
-  <?php mp_fresh_problem('noc.php', "Couldn't read computers", "The list of computers didn't load, so this board can't show them or count them."); ?>
-<?php elseif ($snap['empty']): ?>
+<?php if ($snap['empty']): ?>
   <div class="mp-panel is-info">
     <div class="mp-panel-title">No computers to show.</div>
     <div class="mp-panel-sub muted">Computers appear here once they are added and have reported. <a href="deploy.php">Add computers</a></div>

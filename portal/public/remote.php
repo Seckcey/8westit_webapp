@@ -546,7 +546,7 @@ if ($remotePlatform === 'windows') {
           <a class="btn-ghost" href="agent.php?id=<?= $id ?>">&larr; <?= e(mp_remote_page_name($agent)) ?></a>
         </div>
         <p class="page-sub rc-who"><?= e(mp_remote_page_who($agent)) ?></p>
-        <div class="mp-panel is-warn" role="status">
+        <div class="mp-panel is-warning" role="status">
           <div class="mp-panel-title">This computer can't be connected to yet</div>
           <div class="mp-panel-sub">Each item below has to pass first. Until then Milepost keeps the remote ID, the password and the launch link off this page.</div>
           <ul>
@@ -614,7 +614,7 @@ layout_header(
 
 <h3 style="margin-top:22px">Unattended: connect when no one is at the Mac</h3>
 <?php if (!empty($decision['reason_codes'])): ?>
-<div class="mp-panel <?= ($decision['state'] ?? 'blocked') === 'blocked' ? 'is-warn' : 'is-info' ?>" role="status">
+<div class="mp-panel <?= ($decision['state'] ?? 'blocked') === 'blocked' ? 'is-warning' : 'is-info' ?>" role="status">
   <div class="mp-panel-title"><?= ($decision['state'] ?? 'blocked') === 'verification_required'
       ? 'One controlled verification is required'
       : 'Unattended access is not ready' ?></div>

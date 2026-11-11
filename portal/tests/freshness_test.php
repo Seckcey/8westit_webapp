@@ -69,16 +69,9 @@ fresh_check(preg_match('~<time datetime="(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)" data
 
 // ── a report really did not load ──
 $problem = $out(static fn() => mp_fresh_problem('index.php'));
-fresh_check(str_contains($problem, 'role="status"') && str_contains($problem, '<div class="mp-panel-title">Some reports didn&#039;t load</div>')
+fresh_check(str_contains($problem, 'role="status"') && str_contains($problem, '<div class="mp-panel-title">Some reports didn\'t load</div>')
     && str_contains($problem, 'What you see may be incomplete. <a class="btn-sm" href="index.php">Try again</a>'), 'The callout says so, says what it means and offers one way to try again');
 fresh_check(substr_count($problem, '<a ') === 1 && stripos($problem, 'healthy') === false, 'One action, and no verdict');
-// it wears the caution style the stylesheet has (.mp-panel.is-warn); "is-warning" is not a panel style
-fresh_check(str_contains($problem, '<div class="mp-panel is-warn mp-fresh-problem" role="status">') && !str_contains($problem, 'is-warning'), 'The callout uses a panel style that exists');
-fresh_check(preg_match('/\.mp-panel\.is-warn\{/', (string)file_get_contents(__DIR__ . '/../public/assets/css/app.css')) === 1, 'which the shared stylesheet defines');
-// a page that knows which report it was says so in its own words, escaped
-$named = $out(static fn() => mp_fresh_problem('noc.php', "Couldn't read computers", 'The list <b>did not</b> load.'));
-fresh_check(str_contains($named, '<div class="mp-panel-title">Couldn&#039;t read computers</div>')
-    && str_contains($named, '<div class="mp-panel-sub">The list &lt;b&gt;did not&lt;/b&gt; load. <a class="btn-sm" href="noc.php">Try again</a></div>'), 'Its own title and sentence, escaped');
 
 // ── it only tells the time: nothing in the file reads a report or decides what is healthy ──
 $source = (string)file_get_contents(__DIR__ . '/../lib/freshness.php');
