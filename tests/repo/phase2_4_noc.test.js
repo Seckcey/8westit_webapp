@@ -50,8 +50,11 @@ test('the hermetic NOC snapshot suite passes', (t) => {
 test('lib/noc.php is pure and the page consumes it', () => {
   assert.ok(LIB.includes('function noc_snapshot(array $agents, array $alerts, array $patchFleet, bool $patchOn): array'),
     'the snapshot signature is the tested contract');
-  assert.ok(!/\bdb\(\)|\bcfg\(\)|require(_once)? /.test(LIB.replace(/\/\*[\s\S]*?\*\//g, '')),
-    'lib/noc.php must stay pure (no db()/cfg()/requires) so the hermetic suite proves it');
+  // The shared wording helper is also pure. Permit that exact dependency, never bootstrap/config/DB.
+  const pureSource = (LIB.replace("require_once __DIR__ . '/operator_language.php';", '')
+    + readN('portal/lib/operator_language.php')).replace(/\/\*[\s\S]*?\*\//g, '');
+  assert.ok(!/\bdb\(\)|\bcfg\(\)|require(_once)? /.test(pureSource),
+    'NOC and its presentation dependency must stay pure (no database or bootstrap)');
   assert.match(PAGE, /noc_snapshot\(\$agents, \$alerts, \$patchFleet, \$patchOn\)/, 'the page must fold through the pure snapshot');
 });
 
