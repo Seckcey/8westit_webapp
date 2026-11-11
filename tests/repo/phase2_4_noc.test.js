@@ -20,6 +20,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
+const vm = require('node:vm');
 const { REPO_ROOT } = require('./_helpers');
 
 const IN_CI = process.env.GITHUB_ACTIONS === 'true';
@@ -31,6 +32,31 @@ const DATA = readN('portal/public/noc_data.php');
 const ALERT_ACTION = readN('portal/public/alerts_action.php');
 const RENDER = readN('portal/lib/render.php');
 const APPJS = readN('portal/public/assets/js/app.js');
+
+test('board refresh waits a minute and never interrupts hidden tabs, focused controls or open work', () => {
+  let tick, click, delay, reloads = 0;
+  let open = false, busy = false, focused = false;
+  const document = {
+    visibilityState: 'visible',
+    activeElement: { closest: () => focused ? {} : null },
+    querySelector: selector => selector === '.noc-page' ? {}
+      : (selector.includes('details') ? (open ? {} : null) : (busy ? {} : null)),
+    getElementById: () => ({ addEventListener: (event, fn) => { assert.equal(event, 'click'); click = fn; } }),
+  };
+  vm.runInNewContext(readN('portal/public/assets/js/noc_refresh.js'), {
+    document,
+    window: { location: { reload: () => reloads++ }, setInterval: (fn, ms) => { tick = fn; delay = ms; } },
+  });
+  assert.equal(delay, 60000);
+  assert.equal(reloads, 0);
+  tick(); assert.equal(reloads, 1);
+  document.visibilityState = 'hidden'; tick(); assert.equal(reloads, 1);
+  document.visibilityState = 'visible'; focused = true; tick(); assert.equal(reloads, 1);
+  focused = false; open = true; tick(); assert.equal(reloads, 1);
+  open = false; busy = true; tick(); assert.equal(reloads, 1);
+  busy = false; tick(); assert.equal(reloads, 2);
+  focused = true; click(); assert.equal(reloads, 3, 'the explicit Refresh button remains available');
+});
 
 test('the hermetic NOC snapshot suite passes', (t) => {
   let stdout;
