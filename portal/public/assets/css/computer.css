@@ -192,3 +192,10 @@ html[data-theme="dark"] .ep-meter meter::-webkit-meter-bar{background:var(--mp-c
   .ep-windows .ws-tabs{flex-wrap:nowrap;width:100%}
   .ep-windows .ws-tabs .ws-tab{flex:1 1 auto;min-width:0;padding:8px 5px;font-size:13px;text-align:center}
 }
+
+/* The confirmation dialog (agent.php): the Mac and Linux page's drawer, with the page's own buttons. */
+.cp-confirm .ep-drawer-actions>*{min-height:40px}
+.cp-confirm .ep-drawer-actions>[data-cp-confirm-ok]{flex:1}
+.cp-confirm .cp-confirm-body{color:var(--slate)}
+.cp-confirm .cp-confirm-body[hidden]{display:none}
+@media(max-width:640px){.cp-confirm .ep-drawer-actions>*{min-height:44px}}

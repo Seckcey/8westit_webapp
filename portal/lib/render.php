@@ -437,13 +437,49 @@ function mp_nav_pages(array $u): array
     return $pages;
 }
 
+/** The read-only status addresses a secret-bearing page may ask, by file name. Nothing else can be named. */
+const MP_SENSITIVE_POLL_ENDPOINTS = ['setup_status.php'];
+
+/**
+ * PURE. The one address a secret-bearing page may connect to, as a Content-Security-Policy source:
+ * this portal's own origin and that one file, for example https://support.8westit.com/setup_status.php.
+ * A source with a path lets the page ask that file and nothing else on this origin (the query string
+ * is not part of the match).
+ *
+ * 'self' cannot carry a path, so the origin is written out, and it is taken from configuration
+ * (base_url), never from the request. The request's Host is only compared with it: when this page is
+ * being served from another address than the configured one, or the configured one is not a plain
+ * origin, the answer is '' and the caller keeps the wider 'self', so checking never silently breaks.
+ *
+ * @param string $file      a name from MP_SENSITIVE_POLL_ENDPOINTS
+ * @param string $baseUrl   cfg('base_url')
+ * @param string $host      the request's Host header
+ * @param bool   $https     whether the request arrived over HTTPS
+ */
+function mp_sensitive_poll_source(string $file, string $baseUrl, string $host, bool $https): string
+{
+    if (!in_array($file, MP_SENSITIVE_POLL_ENDPOINTS, true)) return '';
+    if (preg_match('#^(https?)://([A-Za-z0-9.-]{1,253})(?::([0-9]{1,5}))?((?:/[A-Za-z0-9._~-]+)*)/?$#D', $baseUrl, $m) !== 1) return '';
+    [, $scheme, $name, $port, $prefix] = $m;
+    if (preg_match('#/\.{1,2}(?:/|$)#D', $prefix) === 1) return '';   // a folder, never a step up or sideways
+    $scheme = strtolower($scheme);
+    $name = strtolower($name);
+    if (($scheme === 'https') !== $https) return '';
+    $default = $scheme === 'https' ? '443' : '80';
+    $origin = $name . ($port !== '' && $port !== $default ? ':' . $port : '');
+    $asked = strtolower($host);
+    if (str_ends_with($asked, ':' . $default)) $asked = substr($asked, 0, -strlen(':' . $default));
+    if ($asked !== $origin) return '';
+    return $scheme . '://' . $origin . $prefix . '/' . $file;
+}
+
 function layout_header(
     string $title,
     ?array $user,
     bool $showGlobalAlertCount = true,
     bool $sensitiveResponse = false,
     string $extraConnectSrc = '',
-    bool $allowSensitiveLocalPolling = false
+    bool|string $allowSensitiveLocalPolling = false
 ): void
 {
     security_headers();   // bootstrap.php — CSP/XFO/nosniff/referrer (+HSTS when on HTTPS)
@@ -472,7 +508,19 @@ function layout_header(
         // Add a computer while it waits for its first computer (setup_status.php answers one boolean).
         // Every other credential handoff retains connect-src none, and no sensitive page permits an
         // external connection.
-        if ($allowSensitiveLocalPolling) $sensitivePolicy = str_replace("connect-src 'none'", "connect-src 'self'", $sensitivePolicy);
+        // A page that names its status file (step 3) may connect to that one file and nothing else on
+        // this origin. A page that passes true (the native job views) may connect to this origin.
+        if (is_string($allowSensitiveLocalPolling)) {
+            // how enforce_https() tells: the request's own scheme, or the proxy's word for it
+            $pollHttps = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
+                || (($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https');
+            $pollSource = mp_sensitive_poll_source($allowSensitiveLocalPolling, (string)cfg('base_url', ''),
+                (string)($_SERVER['HTTP_HOST'] ?? ''), $pollHttps);
+            if ($pollSource !== '') $sensitivePolicy = str_replace("connect-src 'none'", 'connect-src ' . $pollSource, $sensitivePolicy);
+            elseif (in_array($allowSensitiveLocalPolling, MP_SENSITIVE_POLL_ENDPOINTS, true)) $sensitivePolicy = str_replace("connect-src 'none'", "connect-src 'self'", $sensitivePolicy);
+        } elseif ($allowSensitiveLocalPolling) {
+            $sensitivePolicy = str_replace("connect-src 'none'", "connect-src 'self'", $sensitivePolicy);
+        }
         header($sensitivePolicy);
     }
     $u = $user;
@@ -590,7 +638,8 @@ function layout_header(
   <?php /* Search sits where people look for it, on every screen. It is a button that opens the Ctrl/Cmd-K
            palette (app.js), which reads palette_data.php. A secret-bearing response may not connect
            anywhere (connect-src 'none'), so it has no search to offer and shows none. */ ?>
-  <?php if ($u && (!$sensitiveResponse || $allowSensitiveLocalPolling)): ?>
+  <?php /* A page that may ask only its one status file has no search either: search reads palette_data.php. */ ?>
+  <?php if ($u && (!$sensitiveResponse || $allowSensitiveLocalPolling === true)): ?>
     <button type="button" class="mp-search" data-mp-palette-open aria-haspopup="dialog" aria-keyshortcuts="Control+K Meta+K">
       <?= mp_nav_icon('search') ?><span class="mp-search-text">Find a computer, person or client</span><kbd data-mp-palette-key>Ctrl K</kbd>
     </button>

@@ -510,8 +510,13 @@ function render_agent_workspace(array $ctx): void
     wrapEl.appendChild(btn);
     return wrapEl;
   }
+  /* A tool that needs a confirmation is asked about in the page's own dialog (agent.php), then run. */
   function runAction(a, inputs, btn) {
-    if (a.requires_confirm && !confirm('Run "' + a.display_name + '" on this computer now?')) return;
+    if (!a.requires_confirm) { sendAction(a, inputs, btn); return; }
+    window.mpComputerConfirm({ title: 'Run "' + a.display_name + '" on this computer now?', body: a.description || '',
+      ok: 'Run', danger: a.tier === 'destructive', opener: btn }).then(function (yes) { if (yes) sendAction(a, inputs, btn); });
+  }
+  function sendAction(a, inputs, btn) {
     var params = {}; for (var k in inputs) params[k] = inputs[k].value;
     btn.disabled = true; showOutput(a.display_name, 'Sending…', false); revealOutput();
     fetch('tools_action.php', {
