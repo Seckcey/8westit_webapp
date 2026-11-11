@@ -221,7 +221,11 @@ const SCREEN_STATES = {
     // Links from before the five tabs still open the right tab, at their section
     { state: 'old-link-scripts', query: 'id={agent.online_windows}&tab=scripts', views: ['desktop-light'] },
     { state: 'old-link-performance', query: 'id={agent.online_windows}&tab=performance', views: ['desktop-light'] },
-    { state: 'failed-script-run', query: 'id={agent.fs}&tab=console', openDetails: true },
+    // Recent commands: a failed run, with its result open in the result panel
+    { state: 'failed-script-run', query: 'id={agent.fs}&tab=console', click: '[data-job-result]', waitFor: '#qa-output-card:not([hidden]) #qa-out-when:not(:empty)' },
+    // Run tab: a tool that asks first (its question), and a result open beside the list (the gallery's data cannot run a tool)
+    { state: 'tool-question', query: 'id={agent.online_windows}&tab=actions', click: '#qa-actions .tool-row:has-text("Restart the print spooler") .tool-run', waitFor: '#cp-confirm[open]' },
+    { state: 'result-beside-tools', query: 'id={agent.fs}&tab=actions', click: '[data-job-result]', waitFor: '#qa-output-card:not([hidden]) #qa-out-when:not(:empty)' },
     { state: 'activity', query: 'id={agent.online_windows}&tab=timeline' },   // no open alert: the block is absent
     // Open alerts on this computer: one unassigned, one being reviewed; then the row a link points at
     { state: 'open-alerts', query: 'id={agent.server}&tab=timeline', waitFor: '.oa-row' },

@@ -624,7 +624,7 @@ $metricsPort = parse_url(rt_metrics_ws_url(), PHP_URL_PORT);
 layout_header($agent['display_name'] ?: $agent['hostname'], $user, true, false,
     is_string($metricsOrigin) ? 'wss://' . $metricsOrigin . ($metricsPort ? ':' . $metricsPort : '') : '');
 // Page fixes on top of endpoint.css; its own version suffix, so a change here needs no shared version bump.
-echo '<link rel="stylesheet" href="assets/css/computer.css?v=' . e(MP_ASSET_VER) . '-c6">';
+echo '<link rel="stylesheet" href="assets/css/computer.css?v=' . e(MP_ASSET_VER) . '-c7">';
 
 /* ── Confirmation before an action that changes this computer. One dialog, built like the ones on the
    Mac and Linux page (.ep-drawer), in place of the browser's own confirm box. It is on the page and its
@@ -638,6 +638,7 @@ require_once __DIR__ . '/../lib/endpoint_view.php';   // mp_endpoint_icon()
   <h2 id="cp-confirm-title"></h2>
   <p><strong><?= e($agent['display_name'] ?: $agent['hostname']) ?></strong><?php if (($agent['client_name'] ?? '') !== ''): ?><br><?= e($agent['client_name']) ?><?php endif; ?></p>
   <p class="cp-confirm-body" id="cp-confirm-body" hidden></p>
+  <div class="cp-confirm-fields" id="cp-confirm-fields" hidden></div>
   <div class="ep-drawer-actions">
     <button type="button" class="btn-ghost" data-cp-confirm-cancel>Cancel</button>
     <button type="button" class="btn-primary" data-cp-confirm-ok></button>
@@ -651,7 +652,8 @@ require_once __DIR__ . '/../lib/endpoint_view.php';   // mp_endpoint_icon()
   var title = document.getElementById('cp-confirm-title');
   var body = document.getElementById('cp-confirm-body');
   var okButton = dialog ? dialog.querySelector('[data-cp-confirm-ok]') : null;
-  var settle = null, opener = null;
+  var fieldBox = document.getElementById('cp-confirm-fields');
+  var settle = null, opener = null, fieldInputs = null;
 
   function finish(answer) {
     var done = settle; settle = null;
@@ -670,24 +672,71 @@ require_once __DIR__ . '/../lib/endpoint_view.php';   // mp_endpoint_icon()
   function ask(question) {
     var text = String(question.title || 'Continue?');
     var more = String(question.body || '');
-    if (noDialog()) return Promise.resolve(window.confirm(plain(question)));
+    var fields = Array.isArray(question.fields) ? question.fields : [];
+    if (noDialog()) {
+      // No <dialog>: the browser's own boxes ask instead, one line per parameter.
+      var yes = window.confirm(plain(question));
+      if (!yes || !fields.length) return Promise.resolve(yes);
+      var typed = {};
+      for (var n = 0; n < fields.length; n++) {
+        var value = window.prompt(String(fields[n].label || fields[n].name), '');
+        if (value === null) return Promise.resolve(false);
+        typed[fields[n].name] = value;
+      }
+      return Promise.resolve(typed);
+    }
     if (settle) finish(false);                       // a second question replaces an unanswered one
     title.textContent = text;
     body.textContent = more; body.hidden = more === '';
     okButton.textContent = String(question.ok || 'Continue');
     okButton.className = question.danger ? 'btn-danger' : 'btn-primary';
+    // A tool's parameters, when it has any: one labelled field each, built as text. The answer is then
+    // the values typed, in place of a plain yes.
+    fieldInputs = null;
+    if (fieldBox) {
+      fieldBox.textContent = '';
+      fieldBox.hidden = fields.length === 0;
+      if (fields.length) fieldInputs = {};
+      fields.forEach(function (field) {
+        var label = document.createElement('label'), input;
+        label.appendChild(document.createTextNode(String(field.label || field.name)));
+        if (Array.isArray(field.options)) {
+          input = document.createElement('select');
+          field.options.forEach(function (o) { var op = document.createElement('option'); op.value = String(o); op.textContent = String(o); input.appendChild(op); });
+        } else {
+          input = document.createElement('input');
+          input.type = field.number ? 'number' : 'text';
+        }
+        input.name = String(field.name);
+        label.appendChild(input);
+        fieldBox.appendChild(label);
+        fieldInputs[field.name] = input;
+      });
+    }
     opener = question.opener || document.activeElement;
     return new Promise(function (resolve) {
       settle = resolve;
       dialog.showModal();
-      // What cannot be undone starts on Cancel; everything else starts on its own button.
-      (question.danger ? dialog.querySelector('.ep-drawer-actions [data-cp-confirm-cancel]') : okButton).focus();
+      // What cannot be undone starts on Cancel; a question with fields starts on its first field;
+      // everything else starts on its own button.
+      var firstField = fieldInputs ? fieldBox.querySelector('input, select') : null;
+      (question.danger ? dialog.querySelector('.ep-drawer-actions [data-cp-confirm-cancel]') : (firstField || okButton)).focus();
     });
+  }
+  /* What a yes carries: the fields' values when the question had fields, else true. */
+  function yesAnswer() {
+    if (!fieldInputs) return true;
+    var values = {};
+    for (var name in fieldInputs) values[name] = fieldInputs[name].value;
+    return values;
   }
   window.mpComputerConfirm = ask;
 
   if (dialog) {
-    okButton.addEventListener('click', function () { finish(true); });
+    okButton.addEventListener('click', function () { finish(yesAnswer()); });
+    if (fieldBox) fieldBox.addEventListener('keydown', function (ev) {                                 // Enter in a field is a yes
+      if (ev.key === 'Enter' && ev.target instanceof HTMLInputElement) { ev.preventDefault(); finish(yesAnswer()); }
+    });
     [].forEach.call(dialog.querySelectorAll('[data-cp-confirm-cancel]'), function (b) { b.addEventListener('click', function () { finish(false); }); });
     dialog.addEventListener('cancel', function (ev) { ev.preventDefault(); finish(false); });          // Escape
     dialog.addEventListener('click', function (ev) { if (ev.target === dialog) finish(false); });      // the dimmed page
@@ -1323,8 +1372,8 @@ $render_quickactions = function () use ($toolsOn, $isAdmin): void {
   <?php if ($toolsOn): ?>
   <section class="card">
     <h3>Tools</h3>
-    <p class="muted small">These actions run with full system rights on this computer. Read the description and check the impact before choosing one.
-      <?php if (!$isAdmin): ?>Your role shows only permitted actions; actions with greater impact require an administrator.<?php endif; ?></p>
+    <p class="muted small">Run a check or an approved fix on this computer. Tools run with full system rights, so read what one does before you run it.
+      <?php if (!$isAdmin): ?>You see the tools your role may run; the rest need an administrator.<?php endif; ?></p>
     <?php if ($isAdmin): ?>
     <details class="mp-adv">
       <summary>Before using a security isolation action</summary>
@@ -1502,8 +1551,9 @@ $render_runcmd = function () use ($isAdmin, $csrf, $agent): void {
       <label id="payload_wrap">Command
         <textarea name="payload" rows="4" placeholder="e.g. Get-Service | Where-Object Status -eq 'Stopped'"></textarea>
       </label>
-      <button class="btn-primary">Queue command</button>
-      <p class="muted small">Runs as SYSTEM on the agent's next check-in (≤ <?= (int)$agent['heartbeat_secs'] ?>s).</p>
+      <button class="btn-primary">Run command</button>
+      <?php $checkInMinutes = max(1, (int)ceil(((int)$agent['heartbeat_secs']) / 60)); ?>
+      <p class="muted small">Runs with full system rights the next time this computer checks in, usually within <?= $checkInMinutes === 1 ? 'a minute' : $checkInMinutes . ' minutes' ?>.</p>
     </form>
   </section>
   <?php endif; ?>
@@ -1533,34 +1583,43 @@ $render_runscript = function () use ($user, $csrf): void {
 <?php
 };
 
-$render_outputcard = function () use ($toolsOn, $isAdmin): void {
+$render_outputcard = function (): void {
 ?>
-<?php if ($toolsOn || $isAdmin): ?>
 <section class="card" id="qa-output-card" hidden>
-  <h3 id="qa-out-title">Live output</h3>
+  <h3 id="qa-out-title">Result</h3>
   <pre id="qa-output" class="mp-code"></pre>
 </section>
-<?php endif; ?>
 <?php
 };
 
 $render_recent = function () use ($id, $jobRows): void {
+    // A job's state and what came back, in words (display only: the tag's class keeps the raw status).
+    // app.js builds and updates rows with the same words: change both together.
+    $statusWords = ['queued' => 'Waiting', 'running' => 'Running', 'done' => 'Finished', 'error' => 'Failed', 'expired' => 'Did not finish in time'];
+    $resultWords = static function (array $j): string {
+        $status = (string)$j['status'];
+        if ($j['exit_code'] === null) {
+            if ($status === 'queued' || $status === 'running') return 'Not finished yet';
+            if ($status === 'expired') return 'No result came back';
+            return $status === 'error' ? 'Failed' : 'No error';
+        }
+        return (int)$j['exit_code'] === 0 ? 'No error' : 'Failed (exit code ' . (int)$j['exit_code'] . ')';
+    };
 ?>
 <section class="card">
   <h3>Recent commands</h3>
+  <?php // Columns: what ran, status, result, when, and a button that opens the result in the page's result
+        // panel (the page script listens for data-job-result). The table itself holds no output. ?>
   <table class="grid jobs-table" data-agent="<?= $id ?>">
-    <thead><tr><th>#</th><th>Type</th><th>Status</th><th>Exit</th><th>When</th><th>Output</th></tr></thead>
+    <thead><tr><th>What ran</th><th>Status</th><th>Result</th><th>When</th><th aria-label="Open the result"></th></tr></thead>
     <tbody>
-    <?php foreach ($jobRows as $j): ?>
+    <?php foreach ($jobRows as $j): $startedAt = strtotime((string)$j['created_at'] . ' UTC'); ?>
       <tr data-job="<?= (int)$j['id'] ?>">
-        <td><?= (int)$j['id'] ?></td>
         <td><?= e(mp_job_type_label((string)$j['job_type'])) ?></td>
-        <td><span class="tag tag-<?= e($j['status']) ?>"><?= e(mp_job_status_label((string)$j['status'])) ?></span></td>
-        <td><?php if ($j['exit_code'] === null): ?>—<?php elseif ((int)$j['exit_code'] === 0): ?><span class="tag tag-done">✓</span><?php else: ?>✗ <?= (int)$j['exit_code'] ?><?php endif; ?></td>
-        <td class="muted"><?= e(time_ago($j['created_at'])) ?></td>
-        <td><?php if ($j['output'] !== null && $j['output'] !== ''): ?>
-          <details><summary>view</summary><pre class="out"><?= e($j['output']) ?></pre></details>
-        <?php else: ?>—<?php endif; ?></td>
+        <td><span class="tag tag-<?= e($j['status']) ?>"><?= e($statusWords[(string)$j['status']] ?? (string)$j['status']) ?></span></td>
+        <td><?= e($resultWords($j)) ?></td>
+        <td class="muted"><time<?= $startedAt ? ' datetime="' . e(gmdate('Y-m-d\TH:i:s\Z', $startedAt)) . '" data-cp-when' : '' ?>><?= e(time_ago($j['created_at'])) ?></time></td>
+        <td><button type="button" class="btn-sm btn-ghost" data-job-result="<?= (int)$j['id'] ?>">View result</button></td>
       </tr>
     <?php endforeach; ?>
     </tbody>
@@ -1622,9 +1681,8 @@ $render_archive = function () use ($csrf, $isAdmin, $agentPlatform): void {
 <?php
 };
 
-$render_qascript = function () use ($id, $csrf, $toolsOn, $isAdmin): void {
+$render_qascript = function () use ($id, $csrf): void {
 ?>
-<?php if ($toolsOn || $isAdmin): ?>
 <script>
 /* Phase 5 Tier A — Quick Actions + near-real-time output (polling). Safe DOM only (textContent). */
 (function () {
@@ -1641,10 +1699,18 @@ $render_qascript = function () use ($id, $csrf, $toolsOn, $isAdmin): void {
   function showOutput(title, text, isErr) {
     if (!outCard) return;
     outCard.hidden = false;
-    outTitle.textContent = title || 'Live output';
+    outTitle.textContent = title || 'Result';
     outPre.textContent = text;
     outPre.className = 'mp-code' + (isErr ? ' qa-err' : '');
   }
+  // "View result" in Recent commands opens that job here.
+  document.addEventListener('click', function (ev) {
+    const button = ev.target instanceof Element ? ev.target.closest('[data-job-result]') : null;
+    if (!button) return;
+    const row = button.closest('tr');
+    watch(Number(button.getAttribute('data-job-result')), row && row.cells[0] ? row.cells[0].textContent.trim() : '');
+    if (outCard) outCard.scrollIntoView({ block: 'nearest' });
+  });
 
   async function loadCatalog() {
     if (!qaWrap) return;
@@ -1731,7 +1797,6 @@ $render_qascript = function () use ($id, $csrf, $toolsOn, $isAdmin): void {
   watchLatest();
 })();
 </script>
-<?php endif; ?>
 <?php
 };
 
@@ -1760,7 +1825,7 @@ if (workspace_enabled()) {
             patch_enabled() && $isWindows,
             $isWindows ? array_map('mp_event_from_job', $jobRows) : []
         ),
-        'windowsSurface' => $isWindows,
+        'windowsSurface' => $isWindows, 'online' => $online,
         'agentVersion' => (string)$agent['agent_version'],
         'pagehead' => $render_pagehead, 'flash' => $render_flash, 'live' => $render_live,
         'perf' => $render_perf, 'patch' => $render_patch, 'winget' => $render_winget,

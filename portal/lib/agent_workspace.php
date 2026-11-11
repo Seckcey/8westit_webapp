@@ -141,6 +141,7 @@ function render_agent_workspace(array $ctx): void
     $C['flash']();
     // ── Phase 5.1: device work summary (what needs attention here, deep-linked to the right tab). ──
     ?>
+<div class="run-layout" data-run-layout>
 <div class="ws" data-ws>
   <div class="ws-tabs" role="tablist" aria-label="Computer sections">
     <?php foreach ($tabs as $key => [$label, $labelMore, $tabPanels]): $on = ($key === $activeTab); ?>
@@ -183,9 +184,12 @@ function render_agent_workspace(array $ctx): void
         // administrator's command and saved-script forms, then what was run. ── ?>
   <div class="ws-panel<?= $shown('actions') ?>" id="ws-panel-actions"
        role="tabpanel" aria-labelledby="ws-tab-actions" data-ws-panel="actions" data-ws-in="actions">
+    <?php if (empty($ctx['online'])): ?>
+      <p class="cp-run-note" role="note">This computer is offline. Anything you run will wait until it checks in.</p>
+    <?php endif; ?>
     <?php if ($toolsOn): $C['quickactions'](); else: ?>
       <section class="card"><h3>Tools</h3>
-        <p class="muted small">Device tools have not been enabled for this workspace. Contact your Milepost administrator to set them up.</p>
+        <p class="muted small">Tools are turned off for your team. An administrator can turn them on.</p>
       </section>
     <?php endif; ?>
     <?php // Bitdefender deployment (Phase 2D): its own gates, independent of tools.enabled. ?>
@@ -262,14 +266,22 @@ function render_agent_workspace(array $ctx): void
   <?php endif; ?>
 </div>
 
-<?php // ── Persistent job/output panel (OUTSIDE the tab panels; survives tab switches) ── ?>
-<section class="card qa-panel" id="qa-output-card" hidden>
+<?php // ── The result panel (OUTSIDE the tab panels; survives tab switches). What ran, its state in words,
+      // when it started and how long it took, then what came back. Beside the list on a wide screen while
+      // the Run tab is open; under the page otherwise, where it stays in view. ── ?>
+<section class="card qa-panel" id="qa-output-card" aria-labelledby="qa-out-title" hidden>
   <div class="card-head">
-    <h3 id="qa-out-title">Live output</h3>
-    <button type="button" class="btn-sm btn-ghost" id="qa-panel-hide">Hide</button>
+    <h3 id="qa-out-title">Result</h3>
+    <span class="qa-panel-buttons">
+      <button type="button" class="btn-sm btn-ghost" id="qa-panel-copy">Copy</button>
+      <button type="button" class="btn-sm btn-ghost" id="qa-panel-hide">Close</button>
+    </span>
   </div>
+  <p class="qa-state" role="status"><span class="tag tag-sev-info" id="qa-out-tag"></span><span id="qa-out-when"></span></p>
   <pre id="qa-output" class="mp-code"></pre>
+  <p class="qa-late muted small" id="qa-out-late" hidden>This is taking longer than usual. The result will appear under <a href="agent.php?id=<?= $id ?>&amp;tab=timeline" data-ep-tab="timeline">Activity</a>.</p>
 </section>
+</div>
 <footer class="ep-footer"><span><?= trim((string)($ctx['agentVersion'] ?? '')) !== '' ? 'Milepost agent ' . e((string)$ctx['agentVersion']) : 'Milepost agent version not reported yet' ?></span><span>Choose a section above to inspect or manage this computer.</span></footer>
 </div>
 <script src="assets/js/endpoint.js?v=<?= MP_ASSET_VER ?>" defer></script>
@@ -316,6 +328,7 @@ function render_agent_workspace(array $ctx): void
     for (var j = 0; j < panels.length; j++) {
       panels[j].classList.toggle('active', panels[j].getAttribute('data-ws-in') === tab);
     }
+    shownTab = tab; dock();
     if (push) {
       try { var u = new URL(window.location.href); u.searchParams.set('id', AGENT); u.searchParams.set('tab', key);
             u.hash = targetId ? '#' + targetId : '';
@@ -381,17 +394,23 @@ function render_agent_workspace(array $ctx): void
       }
     });
   });
-  /* "Last seen" on the person's own clock (tlClockPrefs, below): "today, 9:12 am" or "Nov 6, 2:40 pm". */
-  document.querySelectorAll('time[data-cp-when]').forEach(function (node) {
-    var at = new Date(node.getAttribute('datetime'));
-    if (isNaN(at.getTime())) return;
+  /* When something happened, on the person's own clock (tlClockPrefs, below): "today, 9:12 am" or
+     "Nov 6, 2:40 pm". Used for "Last seen", for Recent commands and for the result panel; app.js uses it
+     for the rows it adds to Recent commands. */
+  function whenWords(at) {
     var clock = tlClockPrefs(), then = tlParts(at, clock), today = tlParts(new Date(), clock);
     var time = tlClock(then, clock);
     var options = { timeZone: clock.zone, month: 'short', day: 'numeric' };
     if (then.year !== today.year) options.year = 'numeric';
-    node.textContent = (then.year === today.year && then.month === today.month && then.day === today.day)
+    return (then.year === today.year && then.month === today.month && then.day === today.day)
       ? 'today, ' + time : new Intl.DateTimeFormat(clock.lang, options).format(at) + ', ' + time;
-    node.title = tlFull(at, clock);
+  }
+  window.mpComputerWhen = whenWords;
+  document.querySelectorAll('time[data-cp-when]').forEach(function (node) {
+    var at = new Date(node.getAttribute('datetime'));
+    if (isNaN(at.getTime())) return;
+    node.textContent = whenWords(at);
+    node.title = tlFull(at, tlClockPrefs());
   });
 
   /* Inject a hidden {tab} into every agent.php POST form so the PRG redirect returns to this tab.
@@ -408,135 +427,196 @@ function render_agent_workspace(array $ctx): void
     }
   }
 
-  /* ── Persistent job/output panel (shared by Quick Actions + Timeline "view output"). ── */
+  /* ── The result panel (shared by the tools list, Recent commands and the history's "View result"). ── */
   var outCard = document.getElementById('qa-output-card');
   var outPre  = document.getElementById('qa-output');
   var outTitle= document.getElementById('qa-out-title');
+  var outTag  = document.getElementById('qa-out-tag');
+  var outWhen = document.getElementById('qa-out-when');
+  var outLate = document.getElementById('qa-out-late');
   var hideBtn = document.getElementById('qa-panel-hide');
+  var copyBtn = document.getElementById('qa-panel-copy');
+  var runLayout = document.querySelector('[data-run-layout]');
+  var shownTab = tabOf(START);  // the visible tab; activate() keeps it
   var activeJob = null, timer = null, attempts = 0;
   var POLL_MAX = 80;            // hard cap: stop polling a stuck/queued job (~ a few minutes)
+  // The panel sits beside the list while the Run tab is open and the panel has something to show.
+  function dock() { if (runLayout) runLayout.classList.toggle('is-docked', shownTab === 'actions' && !!outCard && !outCard.hidden); }
   if (hideBtn) hideBtn.addEventListener('click', function () { if (outCard) outCard.hidden = true;
-    if (timer) { clearTimeout(timer); timer = null; } activeJob = null; });
-  // Renders into the panel. Deliberately does NOT scroll — see revealOutput().
-  function showOutput(title, text, isErr) {
+    if (timer) { clearTimeout(timer); timer = null; } activeJob = null; dock(); });
+  if (copyBtn) copyBtn.addEventListener('click', function () {
+    if (!navigator.clipboard || !navigator.clipboard.writeText) return;
+    navigator.clipboard.writeText(outPre.textContent).then(function () { if (typeof window.mpToast === 'function') window.mpToast('Copied'); }, function () {});
+  });
+  // The states a result can be in: the words on the tag, and the tag's colour.
+  var RESULT = { sending: ['Sending', 'tag-sev-info'], loading: ['Loading', 'tag-sev-info'], queued: ['Waiting', 'tag-sev-info'],
+                 running: ['Running', 'tag-sev-info'], done: ['Finished', 'tag-done'], error: ['Failed', 'tag-sev-critical'],
+                 expired: ['Did not finish in time', 'tag-sev-critical'], late: ['Still running', 'tag-sev-warning'] };
+  function jobTime(value) { var at = value ? new Date(String(value).replace(' ', 'T') + 'Z') : null; return at && !isNaN(at.getTime()) ? at : null; }
+  /* "38 seconds", "2 minutes", "1 hour". */
+  function tookWords(seconds) {
+    seconds = Math.max(0, Math.round(seconds));
+    if (seconds < 60) return seconds === 1 ? '1 second' : seconds + ' seconds';
+    var minutes = Math.round(seconds / 60);
+    if (minutes < 60) return minutes === 1 ? '1 minute' : minutes + ' minutes';
+    var hours = Math.round(minutes / 60);
+    return hours === 1 ? '1 hour' : hours + ' hours';
+  }
+  // Fills the panel: what ran, its state, when it started and how long it took, and what came back.
+  // `state` is a key of RESULT; `job` is the job as agent_jobs.php sends it, when there is one.
+  // Deliberately does NOT scroll: see revealOutput().
+  function showResult(title, state, text, job) {
     if (!outCard) return;
     outCard.hidden = false;
-    outTitle.textContent = title || 'Live output';
+    outTitle.textContent = title || 'Result';
+    var look = RESULT[state] || RESULT.running;
+    var failedWith = state === 'error' && job && job.exit_code !== null && job.exit_code !== undefined && Number(job.exit_code) !== 0;
+    outTag.className = 'tag ' + look[1];
+    outTag.textContent = failedWith ? 'Failed (exit code ' + Number(job.exit_code) + ')' : look[0];
+    var started = job ? jobTime(job.created_at) : null, ended = job ? jobTime(job.finished_at) : null;
+    outWhen.textContent = !started ? '' : whenWords(started) + (ended ? ', took ' + tookWords((ended - started) / 1000) : '');
     outPre.textContent = text;
-    outPre.className = 'mp-code' + (isErr ? ' qa-err' : '');
+    outPre.className = 'mp-code' + (state === 'error' || state === 'expired' ? ' qa-err' : '');
+    if (outLate) outLate.hidden = state !== 'late';
+    dock();
   }
-  // Scrolling the page belongs ONLY to a click the operator just made. showOutput() runs on every poll
-  // tick, and watchLatest() auto-opens an already-running job on page load — so scrolling inside
-  // showOutput() dragged the page to the output card on arrival and then again every 1.5–6s for the
-  // whole life of that job, fighting anyone trying to read the rest of the device page. `reveal` is
-  // therefore opt-in per call site: true for a Quick Action / Timeline click, false for the page-load
+  // Scrolling the page belongs ONLY to a click the operator just made. showResult() runs on every poll
+  // tick, and watchLatest() auto-opens an already-running job on page load, so scrolling inside
+  // showResult() would drag the page to the panel on arrival and then again every 1.5 to 6 seconds for the
+  // whole life of that job, fighting anyone trying to read the rest of the page. `reveal` is
+  // therefore opt-in per call site: true for a Run or a "View result" click, false for the page-load
   // auto-resume. Never scroll from a poll update.
   function revealOutput() { try { if (outCard) outCard.scrollIntoView({ block: 'nearest' }); } catch (e) {} }
-  function watch(jobId, title, reveal) { activeJob = jobId; attempts = 0; if (timer) clearTimeout(timer);
-    showOutput(title, 'Running…', false); if (reveal) revealOutput(); pollJob(title); }
+  // `first` is what the panel says until the first read comes back: a job just sent is waiting for the
+  // computer; a result someone asked to see is being loaded.
+  function watch(jobId, title, reveal, first) { activeJob = jobId; attempts = 0; if (timer) clearTimeout(timer);
+    showResult(title, first || 'queued', first === 'loading' ? 'Loading the result…' : 'Waiting for this computer to check in…', null);
+    if (reveal) revealOutput(); pollJob(title); }
+  /* What to call a job when nobody gave a name: the tool's own name, else what Recent commands calls it. */
+  function jobTitle(j) {
+    if (j.action_name) return j.action_name;
+    var cell = document.querySelector('.jobs-table tr[data-job="' + Number(j.id) + '"] td');
+    return cell && cell.textContent.trim() ? cell.textContent.trim() : tlPlain({ type: 'command', title: j.job_type }).title;
+  }
   function pollJob(title) {
-    var jobId = activeJob;   // the job this poll belongs to; guards a late response after Hide / a job switch
+    var jobId = activeJob;   // the job this poll belongs to; guards a late response after Close / a job switch
     if (!jobId) return;
     attempts++;
     fetch('agent_jobs.php?id=' + AGENT + '&job=' + jobId, { headers: { 'Accept': 'application/json' }, credentials: 'same-origin' })
       .then(function (r) { return r.json(); })
       .then(function (d) {
-        if (activeJob !== jobId) return;   // Hidden, or the user switched watched jobs mid-flight — drop this response.
+        if (activeJob !== jobId) return;   // Closed, or the user switched watched jobs mid-flight: drop this response.
         if (d.ok && d.job) {
-          var j = d.job;
-          showOutput(title || j.action_name || j.job_type, j.output || (j.running ? 'Running…' : '(no output)'), j.status === 'error');
+          var j = d.job, name = title || jobTitle(j);
           if (j.running) {
-            if (attempts >= POLL_MAX) { showOutput(title || j.job_type,
-              (j.output ? j.output + '\n\n' : '') + '… still running — reopen this computer later to see the result.', false);
-              activeJob = null; return; }
+            if (attempts >= POLL_MAX) { showResult(name, 'late', j.output || 'No result yet.', j); activeJob = null; return; }
+            showResult(name, j.status === 'queued' ? 'queued' : 'running',
+              j.output || (j.status === 'queued' ? 'Waiting for this computer to check in…' : 'Running…'), j);
             var delay = Math.min(1500 + attempts * 250, 6000);   // backoff so a queued/offline job never hammers
             timer = setTimeout(function () { pollJob(title); }, delay); return;
           }
+          showResult(name, RESULT[j.status] ? j.status : 'done', j.output || 'Nothing was printed.', j);
         }
         activeJob = null;
       })
       .catch(function () {
-        if (activeJob !== jobId) return;   // stale poll for a hidden/replaced job — leave the current watch alone
+        if (activeJob !== jobId) return;   // stale poll for a closed/replaced job: leave the current watch alone
         if (attempts < POLL_MAX) { timer = setTimeout(function () { pollJob(title); }, 3000); }
         else activeJob = null;
       });
   }
+  // "View result" in Recent commands (rows from the server and rows app.js adds) opens that job here.
+  document.addEventListener('click', function (ev) {
+    var button = ev.target instanceof Element ? ev.target.closest('[data-job-result]') : null;
+    if (!button) return;
+    var row = button.closest('tr');
+    watch(Number(button.getAttribute('data-job-result')), row && row.cells[0] ? row.cells[0].textContent.trim() : '', true, 'loading');
+  });
 
-  /* ── Governed Quick Actions (Actions tab) — same contract as classic; only present when tools on. ── */
+  /* ── Tools (the Run tab): one row per tool, with its Run button always in view. Same request as before;
+     only present when tools are on. ── */
   var qaWrap = document.getElementById('qa-actions');
   var RISK = { read: 'tag-sev-info', standard: 'tag-sev-info', elevated: 'tag-sev-warning', destructive: 'tag-sev-critical' };
+  var TIER_WORDS = { read: 'Checks only', standard: 'Changes this computer', elevated: 'Admin only', destructive: 'May interrupt work' };
   function loadCatalog() {
     if (!qaWrap) return;
     fetch('tools_data.php', { headers: { 'Accept': 'application/json' }, credentials: 'same-origin' })
       .then(function (r) { return r.json(); })
       .then(function (d) {
         qaWrap.textContent = '';
+        var menuTools = document.querySelector('[data-cp-tools]');
+        if (menuTools) { menuTools.textContent = ''; menuTools.hidden = true; }
         if (!d.ok || !d.enabled || !(d.actions || []).length) {
-          qaWrap.appendChild(el('p', 'muted small', d.enabled === false ? 'Tools are turned off.' : 'No tools are available for your role.'));
+          qaWrap.appendChild(el('p', 'muted small', d.enabled === false ? 'Tools are turned off for your team. An administrator can turn them on.' : 'No tools are available for your role.'));
           return;
         }
-        var menuTools = document.querySelector('[data-cp-tools]');
         for (var i = 0; i < d.actions.length; i++) {
           var toolRow = actionRow(d.actions[i]);
           qaWrap.appendChild(toolRow);
           if (menuTools) menuTools.appendChild(menuTool(d.actions[i], toolRow));
         }
         if (menuTools && menuTools.children.length) menuTools.hidden = false;
-      }).catch(function () { qaWrap.textContent = 'Tools could not be loaded. Refresh this page to try again.'; });
+      }).catch(function () {
+        qaWrap.textContent = '';
+        var line = el('p', 'muted small', 'Tools could not be loaded. ');
+        var again = el('button', 'btn-sm btn-ghost', 'Try again'); again.type = 'button';
+        again.addEventListener('click', function () { qaWrap.textContent = 'Loading…'; loadCatalog(); });
+        line.appendChild(again); qaWrap.appendChild(line);
+      });
   }
-  /* One entry in the head's "Run a tool" menu: it opens that tool's row on the Run tab. The row's own
-     button, with its description and confirmation, is what runs it. */
+  /* One entry in the head's "Run a tool" menu: it shows that tool's row on the Run tab, with focus on its
+     Run button. That button, with its question where the tool has one, is what runs it. */
   function menuTool(a, toolRow) {
     var item = el('button', null, a.display_name);
     item.type = 'button';
     item.addEventListener('click', function () {
       closeMenus(null);
       activate('actions', true);
-      toolRow.open = true;
       reveal(toolRow);
-      var s = toolRow.querySelector('summary'); if (s) s.focus({ preventScroll: true });
+      toolRow.classList.add('is-target');
+      window.setTimeout(function () { toolRow.classList.remove('is-target'); }, 2000);
+      var run = toolRow.querySelector('button'); if (run) run.focus({ preventScroll: true });
     });
     return item;
   }
+  /* A tool that asks first (it has parameters, or it needs a confirmation) says so with "Run…". */
+  function asksFirst(a) { return Boolean(a.requires_confirm) || (a.params || []).length > 0; }
   function actionRow(a) {
-    var wrapEl = el('details', 'qa-item'), head = el('summary', 'qa-head');
-    var btn = el('button', 'btn-sm ' + (a.tier === 'read' ? 'btn-ghost' : 'btn-primary'), a.display_name);
+    var rowEl = el('div', 'qa-item tool-row');
+    var copy = el('div', 'tool-copy');
+    copy.appendChild(el('strong', 'tool-name', a.display_name));
+    if (a.description) copy.appendChild(el('span', 'tool-desc', a.description));
+    rowEl.appendChild(copy);
+    rowEl.appendChild(el('span', 'tag ' + (RISK[a.tier] || 'tag-sev-info'), TIER_WORDS[a.tier] || 'Read before running'));
+    var btn = el('button', 'btn-sm btn-ghost tool-run', asksFirst(a) ? 'Run…' : 'Run');
     btn.type = 'button';
-    var inputs = {}, pbox = el('div', 'qa-params');
-    (a.params || []).forEach(function (pm) {
-      var lab = el('label', 'qa-param', pm.label + ' '), inp;
-      if (pm.enum) { inp = el('select'); pm.enum.forEach(function (o) { var op = el('option', null, o); op.value = o; inp.appendChild(op); }); }
-      else { inp = el('input'); inp.type = (pm.type === 'integer' || pm.type === 'number') ? 'number' : 'text'; }
-      lab.appendChild(inp); pbox.appendChild(lab); inputs[pm.name] = inp;
+    btn.setAttribute('aria-label', (asksFirst(a) ? 'Run… ' : 'Run ') + a.display_name);
+    btn.addEventListener('click', function () { runAction(a, btn); });
+    rowEl.appendChild(btn);
+    return rowEl;
+  }
+  /* A tool with parameters or a required confirmation is asked about in the page's own dialog (agent.php),
+     which also takes the parameters; then it is run. A plain check runs at once. */
+  function runAction(a, btn) {
+    if (!asksFirst(a)) { sendAction(a, {}, btn); return; }
+    var fields = (a.params || []).map(function (pm) {
+      return { name: pm.name, label: pm.label, options: pm.enum || null, number: pm.type === 'integer' || pm.type === 'number' };
     });
-    btn.addEventListener('click', function () { runAction(a, inputs, btn); });
-    head.appendChild(el('strong', null, a.display_name));
-    head.appendChild(el('span', 'tag ' + (RISK[a.tier] || 'tag-sev-info'), {read:'Checks only',standard:'Changes this computer',elevated:'Administrator action',destructive:'May interrupt work'}[a.tier] || 'Review before running'));
-    if (a.description) head.appendChild(el('span', 'muted small', a.description));
-    wrapEl.appendChild(head);
-    if ((a.params || []).length) wrapEl.appendChild(pbox);
-    btn.textContent = a.tier === 'read' ? 'Run check' : 'Run reviewed action';
-    wrapEl.appendChild(btn);
-    return wrapEl;
-  }
-  /* A tool that needs a confirmation is asked about in the page's own dialog (agent.php), then run. */
-  function runAction(a, inputs, btn) {
-    if (!a.requires_confirm) { sendAction(a, inputs, btn); return; }
     window.mpComputerConfirm({ title: 'Run "' + a.display_name + '" on this computer now?', body: a.description || '',
-      ok: 'Run', danger: a.tier === 'destructive', opener: btn }).then(function (yes) { if (yes) sendAction(a, inputs, btn); });
+      ok: 'Run on this computer', danger: a.tier === 'destructive', opener: btn, fields: fields })
+      .then(function (answer) { if (answer) sendAction(a, answer === true ? {} : answer, btn); });
   }
-  function sendAction(a, inputs, btn) {
-    var params = {}; for (var k in inputs) params[k] = inputs[k].value;
-    btn.disabled = true; showOutput(a.display_name, 'Sending…', false); revealOutput();
+  function sendAction(a, params, btn) {
+    btn.disabled = true; showResult(a.display_name, 'sending', 'Sending…', null); revealOutput();
     fetch('tools_action.php', {
       method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, credentials: 'same-origin',
       body: new URLSearchParams({ csrf: CSRF, action: 'run', action_id: a.id, agent_id: AGENT,
         confirm: a.requires_confirm ? '1' : '0', params: JSON.stringify(params) })
     }).then(function (r) { return r.json(); })
       .then(function (d) { btn.disabled = false;
-        if (d && d.ok) watch(d.job_id, a.display_name, true);   // operator clicked Run — bring it into view
-        else showOutput(a.display_name, (d && d.error) ? d.error : 'Action failed.', true); })
-      .catch(function () { btn.disabled = false; showOutput(a.display_name, 'Network error.', true); });
+        if (d && d.ok) watch(d.job_id, a.display_name, true, 'queued');   // operator clicked Run: bring it into view
+        else showResult(a.display_name, 'error', (d && d.error) ? d.error : 'The tool could not be run.', null); })
+      .catch(function () { btn.disabled = false; showResult(a.display_name, 'error', 'The request did not reach Milepost. Check your connection and try again.', null); });
   }
   function watchLatest() {
     fetch('agent_jobs.php?id=' + AGENT, { headers: { 'Accept': 'application/json' }, credentials: 'same-origin' })
@@ -545,7 +625,7 @@ function render_agent_workspace(array $ctx): void
         if (d.ok && (d.jobs || []).length) {
           var j = d.jobs[0];
           // Page-load auto-resume: show the running job, but NEVER move the page under the operator.
-          if (j.running) watch(j.id, j.action_name || j.job_type, false);
+          if (j.running) watch(j.id, jobTitle(j), false, 'loading');
         }
       })
       .catch(function () {});
@@ -610,7 +690,7 @@ function render_agent_workspace(array $ctx): void
       if (ev.actor) meta.appendChild(el('span', 'tl-actor', ev.actor));
       if (ev.job_id) {
         var vb = el('button', 'ws-tl-link', 'View result'); vb.type = 'button';
-        (function (jid, ttl) { vb.addEventListener('click', function () { watch(jid, ttl, true); }); })(ev.job_id, ev.title);
+        (function (jid, ttl) { vb.addEventListener('click', function () { watch(jid, ttl, true, 'loading'); }); })(ev.job_id, ev.title);
         meta.appendChild(vb);
       }
       body.appendChild(meta);
