@@ -397,23 +397,51 @@ $lift = static function (string $file, string $name) use ($src): void {
 };
 $lift('public/policy_preview.php', 'pv_setting_label');
 $lift('public/policy_preview.php', 'pv_value_plain');
+// pv_setting_group() reads the page's own list of rule-set settings, so that constant is lifted with it.
+words_check(preg_match('/^const PV_RULE_SET_KEYS = \[.*?\n\];/ms', $src('public/policy_preview.php'), $ruleSetKeys) === 1, 'The rules page keeps its list of rule-set settings');
+eval($ruleSetKeys[0]);
 $lift('public/policy_preview.php', 'pv_setting_group');
 // Rules for this computer: every setting has one group, and a key the page does not know is kept, under "Other settings".
 foreach ([
     'patch_settings.ring' => 'updates', 'patch_settings.reboot.grace_min' => 'updates', 'patch_settings.winget.auto_upgrade' => 'updates',
-    'metrics_interval_s' => 'monitoring', 'monitor_services' => 'monitoring', 'services' => 'monitoring', 'offline_after_min' => 'monitoring',
-    'thresholds.cpu.warn' => 'monitoring', 'alert_dependency.gateway_device' => 'monitoring', 'sensor_av_posture.enabled' => 'monitoring', 'sensor_disk_health.interval_minutes' => 'monitoring',
+    'metrics_interval_s' => 'monitoring', 'monitor_services' => 'monitoring', 'monitor_processes' => 'monitoring', 'monitor_event_logs' => 'monitoring',
+    'alert_dependency.gateway_device' => 'monitoring', 'sensor_av_posture.enabled' => 'monitoring', 'sensor_usb_storage.interval_minutes' => 'monitoring',
+    'thresholds.cpu.warn' => 'alerts', 'thresholds.disk.crit' => 'alerts', 'thresholds.offline' => 'alerts',
+    // Not written by a rule set, the alert rules or the update rules: no group may send the reader to a page that cannot change them.
+    'services' => 'other', 'offline_after_min' => 'other', 'sensor' => 'other', 'sensors_all' => 'other', 'thresholdsx.cpu' => 'other',
     'allow_remote' => 'remote', 'allowed_tools' => 'remote', 'deny' => 'remote', 'auto_approve_tiers' => 'remote', 'max_blast_radius' => 'remote',
-    'something_new' => 'other', 'something.new.nested' => 'other', 'patch_settingsx' => 'other', 'sensor' => 'other', 'denylist' => 'other',
+    'something_new' => 'other', 'something.new.nested' => 'other', 'patch_settingsx' => 'other', 'denylist' => 'other',
 ] as $key => $group) {
     words_check(pv_setting_group($key) === $group, "Rules for this computer: $key is shown under $group");
 }
 $pv = $src('public/policy_preview.php');
-words_check(preg_match("/const PV_GROUPS = \[\n    'updates'    => \['Updates', 'patches\.php', 'Change update rules'\],\n    'monitoring' => \['Monitoring and alerts', 'policies\.php\?tab=assignments', 'Change rule sets'\],\n    'remote'     => \['Remote control and tools', 'policies\.php\?tab=assignments', 'Change rule sets'\],\n    'other'      => \['Other settings', 'policies\.php\?tab=assignments', 'Change rule sets'\],\n\];/", $pv) === 1,
-    'Rules for this computer: four groups, each with the page where it is changed');
+words_check(preg_match("/const PV_GROUPS = \[\n    'updates'    => \['Updates', 'patches\.php', 'Change update rules'\],\n    'alerts'     => \['Alert levels', 'alerts\.php', 'Change alert rules'\],\n    'monitoring' => \['Monitoring', 'policies\.php\?tab=assignments', 'Change rule sets'\],\n    'remote'     => \['Remote control and tools', 'policies\.php\?tab=assignments', 'Change rule sets'\],\n    'other'      => \['Other settings', '', ''\],\n\];/", $pv) === 1,
+    'Rules for this computer: a group is what one page writes, and Other settings has no link');
+// The link to Policies is only on settings a rule set may hold: the page's two lists are the library's list.
+words_check(preg_match("/^function policy_admin_authorable_keys\(\): array\n\{\n    return (\[[^\]]+\]);\n\}/m", $src('lib/policy_admin.php'), $authorable) === 1
+    && preg_match("/const PV_RULE_SET_KEYS = \[\n    'monitoring' => (\[[^\]]+\]),\n    'remote'     => (\[[^\]]+\]),\n\];/", $pv, $shown) === 1, 'Both lists of rule-set settings can be read');
+$keys = static function (string $list): array { preg_match_all("/'([a-z0-9_]+)'/", $list, $m); sort($m[1]); return $m[1]; };
+// The page names every rule-set setting except the sensors, which it knows by prefix (one sensor's name may
+// appear only in the files its own guard allows, and this test is not one of them). So: every key the page
+// names is one a rule set may hold; every key a rule set may hold that the page does not name is a sensor;
+// and every sensor the rule-set validator accepts is one a rule set may hold.
+$named = $keys($shown[1] . $shown[2]);
+$unnamed = array_values(array_diff($keys($authorable[1]), $named));
+words_check(array_diff($named, $keys($authorable[1])) === [] && array_intersect($keys($shown[1]), $keys($shown[2])) === [] && count($keys($authorable[1])) === 13 && count($named) === 10,
+    'Every setting the rules page sends to Policies by name is one a rule set may hold, each in one group');
+words_check(count($unnamed) === 3 && array_filter($unnamed, static fn (string $k): bool => strncmp($k, 'sensor_', 7) !== 0) === [],
+    'The only rule-set settings the page does not name are the three sensors');
+words_check(preg_match_all("/^\s+case '(sensor_[a-z0-9_]+)':/m", $src('lib/policy_admin.php'), $validated) === 3 && array_diff($validated[1], $keys($authorable[1])) === [],
+    'Every sensor the rule-set validator accepts is one a rule set may hold, so the sensor prefix can go to Policies');
+words_check(preg_match('/rw_[a-z]/', $pv) === 0 && preg_match('/rw_[a-z]/', (string)file_get_contents(__FILE__)) === 0, 'The rules page and this test name no sensor that is kept to its own files');
+foreach ($keys($authorable[1]) as $key) words_check(in_array(pv_setting_group($key), ['monitoring', 'remote'], true), "A rule set may hold $key, so it is under a group that links to Policies");
+words_check(str_contains($src('lib/policy_admin.php'), 'are deliberately NOT writable through this path') && pv_setting_group('thresholds.cpu.warn') !== 'monitoring' && pv_setting_group('patch_settings.ring') !== 'monitoring',
+    'Alert levels and update settings are not rule-set settings, and are not shown as if they were');
+words_check(str_contains($src('public/alerts_action.php'), "'thresholds'") && str_contains($src('public/patches.php'), "action: 'prule_save'"), 'The Alerts page writes alert levels and the Updates page writes update rules');
 words_check(str_contains($pv, '$grouped = array_fill_keys(array_keys(PV_GROUPS), []);') && str_contains($pv, 'foreach ($leaves as $path => $val) $grouped[pv_setting_group((string)$path)][$path] = $val;')
     && str_contains($pv, 'if ($groupLeaves === []) continue;'), 'Every setting the computer gets is put in one group, and an empty group is not drawn');
-words_check(str_contains($pv, '<div class="pv-group-head"><h4><?= e($groupName) ?></h4><a class="btn-sm btn-ghost" href="<?= e($groupHref) ?>"><?= e($groupChange) ?></a></div>'), 'Each group has one link to where it is changed');
+words_check(str_contains($pv, '<div class="pv-group-head"><h4><?= e($groupName) ?></h4><?php if ($groupHref !== \'\'): ?><a class="btn-sm btn-ghost" href="<?= e($groupHref) ?>"><?= e($groupChange) ?></a><?php else: ?><span class="muted small">Not changed on the Updates, Alerts or Policies page</span><?php endif; ?></div>'),
+    'A group has one link to the page that changes it, or says that none of the three pages does');
 words_check(str_contains($pv, "<span class=\"tag<?= (string)\$src['scope'] === 'default' ? '' : ' tag-sev-info' ?>\"><?= e(pv_scope_label((string)\$src['scope'], \$src['scope_id'] ?? null, \$names)) ?></span>")
     && str_contains($pv, '<div class="small muted">Replaces a rule from higher up</div>'), '"Set by" is a tag, plain for the Milepost default; a replaced rule is said in words under it');
 words_check(str_contains($pv, "<?php if (\$groupKey === 'other'): ?>") && str_contains($pv, '<div class="small muted">Stored as <code><?= e((string)$path) ?></code></div>'), 'A setting under Other settings shows its stored name');
