@@ -498,16 +498,16 @@ put($pdo, 'westy_diag_probes', ['id' => 1, 'session_id' => 1, 'seq' => 1, 'hypot
 // ───────────────────────── audit trail ─────────────────────────
 $audit = [
     [1, null, 'login', 'success', 3600], [2, null, 'login', 'success', 7200],
-    [2, 'BAG-FS01', 'job_create', 'job=' . $failedJob . ' type=script name="Restart Print Spooler"', 3600 * 2 + 600],
-    [2, 'CRD-SERVER', 'job_create', 'type=script name="Disk usage report"', 3600 * 4],
-    [1, 'PAC-XRAY', 'job_create', 'type=restart delay=300', 120],
+    [2, 'BAG-FS01', 'run_script', 'job=' . $failedJob . ' type=script name="Restart Print Spooler"', 3600 * 2 + 600],
+    [2, 'CRD-SERVER', 'run_script', 'type=script name="Disk usage report"', 3600 * 4],
+    [1, 'PAC-XRAY', 'queue_job', 'type=restart delay=300', 120],
     [2, 'PAC-VET-OFFICE', 'alert_ack', 'alert=5003', 3600 * 4],
-    [1, null, 'automation_approve', 'automation=1 "Clean temp files when C: is nearly full"', 86400 * 39],
-    [2, null, 'automation_create', 'automation=2 "Restart Print Spooler when it stops" (saved off)', 86400 * 2],
-    [1, null, 'policy_update', 'policy=1 "Standard workstation"', 86400 * 12],
-    [1, null, 'user_update', 'user=4 deactivated', 86400 * 100],
-    [1, 'CRD-SPARE', 'enroll_key_create', 'client=10 site="Main Street Office"', 86400 * 120],
-    [2, 'BAG-FS01', 'westy_diag_start', 'session=1', 3600 * 2],
+    [1, null, 'automation_approval', 'automation=1 "Clean temp files when C: is nearly full"', 86400 * 39],
+    [2, null, 'automation_save', 'automation=2 "Restart Print Spooler when it stops" (saved off)', 86400 * 2],
+    [1, null, 'policy_save', 'policy=1 "Standard workstation"', 86400 * 12],
+    [1, null, 'user_delete', 'user=4 deactivated', 86400 * 100],
+    [1, null, 'deploy_create', 'client=10 site="Main Street Office"', 86400 * 120],
+    [2, 'BAG-FS01', 'assistant_diag_start', 'session=1', 3600 * 2],
     [null, 'LRK-CAD-02', 'alert_resolve', 'alert=5018 usb_storage_present', 86400 * 12 - 3600],
 ];
 foreach ($audit as [$uid, $host, $action, $detail, $ago]) {

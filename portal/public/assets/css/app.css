@@ -1160,3 +1160,45 @@ form[data-email-form]{flex-wrap:nowrap;align-items:center;gap:8px}
     transform-origin:var(--mp-westy-origin,right) bottom}
   #westy-root #westy-bubble{transition:transform .18s ease}
 }
+
+/* Audit trail. The range, the three lists and the buttons share one row and wrap as one. Each entry's
+   stored values (UTC time, action code, detail, IP address) sit under "Details" in its What cell. */
+.audit-filter .seg{flex:0 0 auto;align-self:flex-end}
+.audit-filter label{min-width:150px}
+.audit-table td{vertical-align:top}
+.audit-more{margin-top:2px}
+.audit-more>summary{cursor:pointer;color:var(--slate);font-size:13px;width:fit-content}
+.audit-more>summary:hover{color:var(--ink)}
+.audit-more .kv{margin:8px 0 6px;font-size:13px}
+.audit-more .kv dd{font-weight:400}
+.audit-foot{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:12px 0 16px}
+.audit-foot p{margin:0}
+
+/* MSP settings: a list of what can be set. One row each: an icon, the name (the link, stretched over
+   the whole row), one line about it, and what is set now. 52px rows; the row lights up as one target. */
+.settings-index{display:grid;gap:20px;max-width:960px}
+.settings-index>.card{margin:0;min-width:0}
+.settings-list{list-style:none;margin:0 0 4px;padding:0}
+.settings-list+p{margin:12px 0 0}
+.settings-row{position:relative;display:grid;grid-template-columns:24px minmax(0,5fr) minmax(0,7fr) 112px 14px;align-items:center;
+  column-gap:12px;min-height:52px;padding:6px 10px;border-top:1px solid var(--line)}
+.settings-row:first-child{border-top:0}
+.settings-row:hover,.settings-row:focus-within{background:var(--surface-2)}
+.settings-row-icon{display:inline-flex;color:var(--slate)}
+.settings-row-icon svg{width:20px;height:20px}
+.settings-row-name{grid-column:2;font-weight:600;color:var(--ink);text-decoration:none}
+.settings-row-name:hover{text-decoration:none}
+.settings-row-name::after{content:"";position:absolute;inset:0;border-radius:var(--r-sm)}
+.settings-row-name:focus-visible{outline:none}
+.settings-row-name:focus-visible::after{outline:2px solid var(--mp-focus);outline-offset:-2px}
+.settings-row-what{grid-column:3;color:var(--slate);font-size:14px}
+.settings-row-value{grid-column:4;color:var(--ink);font-size:14px;white-space:nowrap;text-align:right}
+.settings-row::after{content:"\203A";grid-column:5;color:var(--slate);font-size:20px;line-height:1;text-align:right}
+.settings-row.is-external::after{content:"\2197";font-size:14px}
+@media (max-width:640px){
+  .settings-row{grid-template-columns:24px minmax(0,1fr) auto 14px;row-gap:2px;padding:10px 6px}
+  .settings-row-what{grid-column:2/4;grid-row:2}
+  .settings-row-value{grid-column:3;grid-row:1}
+  .settings-row::after{grid-column:4;grid-row:1}
+  .settings-row-icon{grid-row:1}
+}

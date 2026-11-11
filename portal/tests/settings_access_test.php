@@ -22,7 +22,7 @@ mkdir($root.'/public',0700,true); mkdir($root.'/lib',0700);
 $copies=['public/account.php','public/msp_settings.php','public/email_test.php','lib/settings_access.php','lib/msp_settings.php'];
 foreach ($copies as $file) copy(__DIR__.'/../'.$file,$root.'/'.$file);
 register_shutdown_function(static function()use($root,$copies):void {
-    foreach (array_merge($copies,['lib/render.php','lib/mailer.php','lib/westy_perm.php','run.php']) as $file) @unlink($root.'/'.$file);
+    foreach (array_merge($copies,['lib/render.php','lib/mailer.php','lib/westy_perm.php','lib/user_accounts.php','run.php']) as $file) @unlink($root.'/'.$file);
     rmdir($root.'/public');rmdir($root.'/lib');rmdir($root);
 });
 $stub= <<<'PHP'
@@ -39,11 +39,15 @@ function db():PDO {static $p;return $p??=new PDO('sqlite::memory:');}
 function set_password(int $id,string $password):void {$GLOBALS['password_writes']++;}
 function audit(...$args):void {}
 function layout_header(...$args):void {}
+function mp_nav_icon(string $name):string {return '<svg data-icon="'.$name.'"></svg>';}
 function layout_footer(...$args):void {}
 function mailer_send(...$args):bool {throw new RuntimeException('Mail must never be invoked.');}
 PHP;
 file_put_contents($root.'/lib/render.php',$stub."\n".$origin[0]);
 file_put_contents($root.'/lib/mailer.php',"<?php\n");
+// MSP settings asks Team's helper whether "removed" exists yet. This handler test has no users table,
+// so the stand-in gives the answer the real helper gives when it cannot tell.
+file_put_contents($root.'/lib/user_accounts.php',"<?php\nfunction mp_user_removal_support(PDO \$p,int \$tenantId):string {return 'unknown';}\n");
 file_put_contents($root.'/lib/westy_perm.php', <<<'PHP'
 <?php
 function westy_permission_set(PDO $p,int $id,string $level,int $actor):void {$GLOBALS['westy_writes'][]=$level;}

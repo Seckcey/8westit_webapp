@@ -85,6 +85,6 @@ $tab = (string)($_GET['tab'] ?? 'overview');
 $selectedJob = (int)($_GET['job'] ?? 0);
 // Native job results poll our tenant-scoped endpoint. Keep external scripts and connections blocked.
 layout_header($agent['display_name'] ?: $agent['hostname'], $user, true, true, '', true);
-echo '<link rel="stylesheet" href="assets/css/computer.css?v=' . e(MP_ASSET_VER) . '-c4">';
+echo '<link rel="stylesheet" href="assets/css/computer.css?v=' . e(MP_ASSET_VER) . '-c5">';
 mp_native_workspace(compact('agent','user','flash','snapshot','history','trends','openAlerts','unavailable','csrf','healthPreview','previewKey','advice','inventory','inventoryAt','tab','selectedJob'));
 layout_footer(true);

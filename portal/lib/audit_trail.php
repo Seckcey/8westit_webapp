@@ -89,9 +89,299 @@ function mp_audit_normalize(array $rows, array $usersById, array $agentsById): a
             'action' => (string)($r['action'] ?? ''),
             'detail' => (string)($r['detail'] ?? ''),
             'ip'     => (string)($r['ip'] ?? ''),
+            // the row's own numbers, so the page can link a computer; null when the row has none
+            'user_id'  => $uid !== null && $uid > 0 ? $uid : null,
+            'agent_id' => $aid !== null && $aid > 0 ? $aid : null,
         ];
     }
     return $out;
+}
+
+/**
+ * Which page of the trail is asked for. 1 is the newest. Anything that is not a plain positive
+ * whole number is page 1, so a crafted value never reaches the query (the offset is worked out
+ * from this number and the page limit, never taken from the address).
+ */
+function mp_audit_page(array $q): int
+{
+    $p = $q['page'] ?? null;
+    if (!is_string($p) && !is_int($p)) return 1;
+    $p = (string)$p;
+    return preg_match('/^[1-9][0-9]{0,5}$/D', $p) === 1 ? (int)$p : 1;
+}
+
+/**
+ * Where a page sits in a total. A page past the end becomes the last page, so "Older" can never
+ * lead to an empty list that reads as "nothing happened".
+ *
+ * @return array{page:int,pages:int,offset:int,first:int,last:int,newer:?int,older:?int}
+ */
+function mp_audit_page_window(int $page, int $total, int $perPage = MP_AUDIT_PAGE_LIMIT): array
+{
+    $total   = max(0, $total);
+    $perPage = max(1, $perPage);
+    $pages   = max(1, (int)ceil($total / $perPage));
+    $page    = min(max(1, $page), $pages);
+    $offset  = ($page - 1) * $perPage;
+    $shown   = max(0, min($perPage, $total - $offset));
+    return [
+        'page'   => $page,
+        'pages'  => $pages,
+        'offset' => $offset,
+        'first'  => $shown > 0 ? $offset + 1 : 0,
+        'last'   => $offset + $shown,
+        'newer'  => $page > 1 ? $page - 1 : null,
+        'older'  => $page < $pages ? $page + 1 : null,
+    ];
+}
+
+/**
+ * Plain words for what an entry records, by its action code. Only the wording lives here: the code
+ * itself is still what is stored, filtered on and exported, and the page shows it in each row's
+ * details. A code that is not listed is shown as the code, so nothing is ever hidden or guessed.
+ */
+const MP_AUDIT_ACTION_LABELS = [
+    // signing in and people
+    'login'                 => 'Signed in',
+    'sso_deny'              => 'Refused a sign-in',
+    'sso_claim_ambiguous'   => 'Refused a sign-in that matched more than one account',
+    'password_change'       => 'Changed their own password',
+    'password_reset'        => 'Reset a backup password',
+    'pw_reset_request'      => 'Asked for a password reset',
+    'pw_reset_complete'     => 'Finished a password reset',
+    'user_add'              => 'Added a person',
+    'user_delete'           => 'Removed a person',
+    'user_restore'          => 'Restored a person',
+    'user_set_email'        => 'Changed a person\'s email address',
+    'security_action_denied' => 'Refused a security action',
+    'tenants_page_denied'   => 'Refused access to Platform operations',
+    // adding computers
+    'deploy_create'         => 'Created a setup link',
+    'enroll'                => 'Set up a computer',
+    'enroll_reattach'       => 'Reconnected a computer that was already set up',
+    'enrollment_receipt'    => 'Recorded which setup link a computer used',
+    'agent_download'        => 'Downloaded the Windows installer',
+    'agent_download_immutable' => 'Downloaded the Windows installer',
+    'agent_download_patched' => 'Downloaded the Windows installer',
+    'mac_agent_download'    => 'Downloaded the Mac installer',
+    'linux_agent_download'  => 'Downloaded the Linux installer',
+    'archive'               => 'Archived a computer',
+    'token_reset'           => 'Reset a computer\'s connection',
+    'agent_tenant_deny'     => 'Refused a computer because its workspace is not active',
+    // remote access
+    'remote_open'           => 'Opened a remote session',
+    'remote_test_launch'    => 'Tested remote access',
+    'remote_credential_recorded' => 'Saved a remote access password',
+    'remote_credential_replaced' => 'Replaced a remote access password',
+    'remote_credential_reset'    => 'Reset a remote access password',
+    'remote_credential_rotated'  => 'Changed a remote access password automatically',
+    'rustdesk_repair'       => 'Repaired remote access',
+    'rustdesk_update'       => 'Updated the remote access app',
+    'rustdesk_id_change'    => 'Reported a new remote access ID',
+    'terminal_open'         => 'Opened a terminal',
+    'terminal_close'        => 'Closed a terminal',
+    'terminal_run'          => 'Ran a terminal command',
+    // commands, scripts and tools
+    'queue_job'             => 'Sent a command to a computer',
+    'run_script'            => 'Ran a script',
+    'job_result'            => 'Reported a command\'s result',
+    'job_result_rt'         => 'Reported a command\'s result',
+    'native_operation_requested' => 'Sent a management command to a computer',
+    'native_operation_result'    => 'Reported a management command\'s result',
+    'job_requeue'           => 'Sent a command again',
+    'job_contract_refuse'   => 'Refused to hand a command to a computer',
+    'wol_send'              => 'Sent a wake-up signal',
+    'tool_action'           => 'Ran a tool',
+    'tool_action_denied'    => 'Refused a tool',
+    'tool_action_toggle'    => 'Turned a tool on or off',
+    // updates
+    'patch_scan'            => 'Checked for Windows updates',
+    'patch_install'         => 'Installed Windows updates',
+    'patch_rollback'        => 'Rolled back a Windows update',
+    'winget_scan'           => 'Checked for app updates',
+    'winget_install'        => 'Updated apps',
+    'patch_rollout_create'  => 'Created an update rollout',
+    'patch_rollout_delete'  => 'Deleted an update rollout',
+    'patch_rollout_rollback' => 'Rolled back an update rollout',
+    'patch_rollout_status'  => 'Changed an update rollout\'s status',
+    'patch_rule_save'       => 'Saved an update rule',
+    'patch_rule_delete'     => 'Deleted an update rule',
+    'patch_schedule_create' => 'Created an update schedule',
+    'patch_schedule_delete' => 'Deleted an update schedule',
+    'patch_schedule_toggle' => 'Turned an update schedule on or off',
+    'patch_schedule_run'    => 'Ran an update schedule',
+    'agent_update'          => 'Asked for its Milepost update',
+    'agent_update_automatic' => 'Started an automatic Milepost update',
+    'update_agent_version'  => 'Sent a Milepost update to a computer',
+    // alerts and monitoring
+    'alert_ack'             => 'Acknowledged an alert',
+    'alert_assign'          => 'Assigned an alert',
+    'alert_resolve'         => 'Resolved an alert',
+    'alert_mute'            => 'Muted an alert',
+    'alert_unmute'          => 'Unmuted an alert',
+    'alert_ignore_ignore'   => 'Ignored an alert',
+    'alert_ignore_restore'  => 'Stopped ignoring an alert',
+    'alert_rule_save'       => 'Saved a monitoring rule',
+    'alert_rule_delete'     => 'Deleted a monitoring rule',
+    'maint_window_save'     => 'Saved a maintenance window',
+    'maint_window_delete'   => 'Deleted a maintenance window',
+    'network_alert_ack'     => 'Acknowledged a network alert',
+    'network_rule_alert_ack' => 'Acknowledged a network alert',
+    'customer_monitoring_save' => 'Changed a client\'s monitoring settings',
+    'msp_alert_recipients_changed' => 'Changed who gets alert emails',
+    'email_test'            => 'Sent a test email',
+    // automation and policies
+    'automation_save'       => 'Saved an automation',
+    'automation_delete'     => 'Deleted an automation',
+    'automation_toggle'     => 'Turned an automation on or off',
+    'automation_approval'   => 'Decided an automation approval',
+    'schedule_save'         => 'Saved a scheduled script',
+    'schedule_delete'       => 'Deleted a scheduled script',
+    'schedule_toggle'       => 'Turned a scheduled script on or off',
+    'script_save'           => 'Saved a script',
+    'script_delete'         => 'Deleted a script',
+    'ai_script_save'        => 'Saved a script that Westy drafted',
+    'catalog_import'        => 'Added scripts from the catalog',
+    'playbook_add'          => 'Added a ready-made fix to the script library',
+    'policy_save'           => 'Saved a policy',
+    'policy_delete'         => 'Deleted a policy',
+    'policy_assign_add'     => 'Assigned a policy',
+    'policy_assign_delete'  => 'Removed a policy assignment',
+    'policy_assign_toggle'  => 'Turned a policy assignment on or off',
+    'policy_group_add'      => 'Added a computer group',
+    'policy_group_delete'   => 'Deleted a computer group',
+    'policy_group_rename'   => 'Renamed a computer group',
+    'policy_member_set'     => 'Changed a computer\'s group',
+    // network
+    'lan_scan'              => 'Scanned a network',
+    'lan_deploy'            => 'Started an install over the network',
+    'lan_cred_add'          => 'Saved a network sign-in',
+    'lan_cred_delete'       => 'Deleted a network sign-in',
+    // software
+    'license_save'          => 'Saved a software license',
+    'license_delete'        => 'Deleted a software license',
+    // Westy
+    'assistant_chat'        => 'Asked Westy',
+    'assistant_diag_start'  => 'Started a Westy diagnosis',
+    'assistant_diag_abort'  => 'Stopped a Westy diagnosis',
+    'westy_policy_updated'  => 'Changed what Westy may do',
+    'westy_queue'           => 'Updated its alert queue',
+    'westy_queue_continued' => 'Moved on to the next alert in its queue',
+    'westy_repair'          => 'Recorded a step of a repair',
+    'westy_permission_set'  => 'Changed how much Westy may do for a person',
+    // clients and the workspace
+    'client_company_changed'    => 'Changed a client\'s company details',
+    'customer_metadata_changed' => 'Changed a client\'s details',
+    'tenant_brand_replace'  => 'Replaced the company logo',
+    'tenant_brand_reset'    => 'Removed the company logo',
+    'tenant_rename'         => 'Renamed a workspace',
+    'tenant_create'         => 'Created a workspace',
+    'tenant_recipients_set' => 'Changed a workspace\'s alert emails',
+    'onboarding_tutorial_state' => 'Saved their place in the setup tour',
+    // security software
+    'bitdefender_deploy_request' => 'Asked to install Bitdefender',
+    'bitdefender_match_confirm'  => 'Confirmed a Bitdefender match',
+];
+
+/** What a computer's own software reports about itself, with no person signed in. */
+const MP_AUDIT_COMPUTER_REPORTED = [
+    'job_result', 'job_result_rt', 'native_operation_result', 'agent_update',
+    'rustdesk_id_change', 'remote_credential_rotated',
+];
+
+/**
+ * Who an entry is by. A person's name when a person did it. With no person: "Westy" for Westy's own
+ * records (codes that start westy_), "The computer" for what a computer reported about itself, and
+ * "Milepost" for everything else. The log does not record who started a command that a computer later
+ * reports on, so a reported result is the computer's and is never credited to Westy by guess.
+ *
+ * @param ?int   $userId the row's person, or null when no person was signed in
+ * @param string $user   the row's person as mp_audit_normalize() labels them
+ * @param string $action the stored action code
+ */
+function mp_audit_actor_label(?int $userId, string $user, string $action): string
+{
+    if ($userId !== null) return $user;
+    if (str_starts_with($action, 'westy_')) return 'Westy';
+    if (in_array($action, MP_AUDIT_COMPUTER_REPORTED, true)) return 'The computer';
+    return 'Milepost';
+}
+
+/**
+ * The plain words for one entry. The detail is read for one thing only: the setup code `enroll` is
+ * written both when a computer is set up and when a setup attempt is refused, and those must not
+ * read the same.
+ */
+function mp_audit_action_label(string $code, string $detail = ''): string
+{
+    if ($code === 'enroll' && str_starts_with($detail, 'rejected')) return 'Refused a computer setup';
+    $label = MP_AUDIT_ACTION_LABELS[$code] ?? '';
+    return $label !== '' ? $label : $code;
+}
+
+/**
+ * The choices for the "What" filter: the action codes that occur in the window, and the one that is
+ * selected even when it does not, each with its words, sorted by those words. Two codes that share
+ * their words are told apart by the code. Codes that are not the stored shape are left out.
+ *
+ * @param array $codes    action codes seen in the window
+ * @param ?string $selected the code the filter is set to, if any
+ * @return array<string,string> code => words
+ */
+function mp_audit_action_options(array $codes, ?string $selected): array
+{
+    if ($selected !== null) $codes[] = $selected;
+    $labels = [];
+    foreach ($codes as $code) {
+        if (!is_string($code) || preg_match('/^[A-Za-z0-9_.\-]{1,64}$/D', $code) !== 1) continue;
+        $labels[$code] = mp_audit_action_label($code);
+    }
+    $uses = array_count_values($labels);
+    foreach ($labels as $code => $label) {
+        if ($uses[$label] > 1) $labels[$code] = $label . ' (' . $code . ')';
+    }
+    uasort($labels, static fn(string $a, string $b): int => strcasecmp($a, $b) ?: strcmp($a, $b));
+    return $labels;
+}
+
+/** A time zone name the page can use: the person's own when it is a real one, otherwise UTC. */
+function mp_audit_zone(mixed $zone): string
+{
+    if (!is_string($zone) || preg_match('/^[A-Za-z0-9_+\/-]{1,64}$/D', $zone) !== 1) return 'UTC';
+    try { new DateTimeZone($zone); } catch (Throwable $e) { return 'UTC'; }
+    return $zone;
+}
+
+/**
+ * When an entry happened, in the reader's time zone: "Today, 2:14 pm", "Yesterday, 4:40 pm",
+ * "Nov 3, 4:40 pm", and the year when it is not this one. The stored UTC value is returned beside it
+ * and is never changed. A time that is not a strict UTC value is shown as stored and marked UTC
+ * instead of being guessed at.
+ *
+ * @return array{label:string,utc:string,iso:string}
+ */
+function mp_audit_when(string $utc, string $zone, int $now, bool $clock24 = false): array
+{
+    $date = preg_match('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/D', $utc) === 1
+        ? DateTimeImmutable::createFromFormat('!Y-m-d H:i:s', $utc, new DateTimeZone('UTC')) : false;
+    if ($date === false || $date->format('Y-m-d H:i:s') !== $utc) {
+        return ['label' => $utc !== '' ? $utc . ' UTC' : 'Time not recorded', 'utc' => $utc, 'iso' => ''];
+    }
+    $tz    = new DateTimeZone(mp_audit_zone($zone));
+    $local = $date->setTimezone($tz);
+    $today = (new DateTimeImmutable('@' . $now))->setTimezone($tz);
+    $time  = $clock24 ? $local->format('H:i') : $local->format('g:i a');
+    $day   = $local->format('Y-m-d');
+    if ($day === $today->format('Y-m-d')) {
+        $label = 'Today, ' . $time;
+    } elseif ($day === $today->modify('-1 day')->format('Y-m-d')) {
+        $label = 'Yesterday, ' . $time;
+    } elseif ($local->format('Y') === $today->format('Y')) {
+        $label = $local->format('M j') . ', ' . $time;
+    } else {
+        $label = $local->format('M j, Y') . ', ' . $time;
+    }
+    return ['label' => $label, 'utc' => $utc, 'iso' => $date->format('Y-m-d\TH:i:s\Z')];
 }
 
 /**
@@ -118,4 +408,21 @@ function mp_audit_agent_labels(PDO $pdo, int $tenantId): array
         $labels[(int)$r['id']] = (string)($r['display_name'] ?: $r['hostname']);
     }
     return $labels;
+}
+
+/**
+ * Which of the viewer's own computers have a page to open: the ones that are not archived. The
+ * trail still names an archived computer, but its page no longer opens, so its name is not a link.
+ * Same boundary as the names above: one workspace, bound.
+ *
+ * @return array<int, true> agent id => true
+ */
+function mp_audit_agent_pages(PDO $pdo, int $tenantId): array
+{
+    if ($tenantId <= 0) return [];
+    $st = $pdo->prepare('SELECT id FROM agents WHERE tenant_id = ? AND is_archived = 0');
+    $st->execute([$tenantId]);
+    $open = [];
+    foreach ($st->fetchAll() as $r) $open[(int)$r['id']] = true;
+    return $open;
 }

@@ -215,6 +215,9 @@ const SCREEN_STATES = {
     { state: 'updates-tab', query: 'id={agent.online_windows}&tab=software' },
     { state: 'run-tab', query: 'id={agent.online_windows}&tab=actions' },
     { state: 'details-tab', query: 'id={agent.online_windows}&tab=details' },
+    // The page's own confirmation dialog: an ordinary action, and one that cannot be undone
+    { state: 'confirm-run-script', query: 'id={agent.online_windows}&tab=scripts', click: '#ws-panel-scripts form button', roles: ['admin'] },
+    { state: 'confirm-remove', query: 'id={agent.online_windows}&tab=details', openDetails: true, click: '#remove-computer form button', roles: ['admin'] },
     // Links from before the five tabs still open the right tab, at their section
     { state: 'old-link-scripts', query: 'id={agent.online_windows}&tab=scripts', views: ['desktop-light'] },
     { state: 'old-link-performance', query: 'id={agent.online_windows}&tab=performance', views: ['desktop-light'] },
@@ -278,6 +281,11 @@ const SCREEN_STATES = {
     { state: 'step-3-checking', query: 'resume=60&onboarding=1', sso: 'msp-waiting', roles: ['admin'], waitFor: '[data-setup-check-toggle]:not([hidden])', click: '[data-setup-check-toggle]' },
     { state: 'step-3-first-computer-reporting', query: 'resume=70&onboarding=1', sso: 'msp-reporting', roles: ['admin'] },
     { state: 'step-3-not-showing-help', query: 'resume=60&onboarding=1', sso: 'msp-waiting', roles: ['admin'], click: 'details.setup-not-showing > summary' }],
+  // The Audit trail in plain words: a 90-day window (every made-up entry), one entry's stored values opened,
+  // and a filter that matches nothing.
+  'audit_trail.php': [{ state: 'default' },
+    { state: '90-days-details-open', query: 'days=90', roles: ['admin'], click: 'details.audit-more > summary' },
+    { state: 'no-match', query: 'days=1&action=archive', roles: ['admin'] }],
   'westy_diag.php': [{ state: 'report', query: 'session=1' }, { state: 'report-connected', query: 'session=1', connected: true }],
   'westy_queue.php': [{ state: 'awaiting-approval', query: 'id=7e57a11e-0b5e-4c1a-9d2e-00000000a11e' }],
   'compliance_pack.php': [{ state: 'default', query: 'id=10' }],

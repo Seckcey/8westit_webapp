@@ -67,6 +67,103 @@ t('C1: page limit sane', MP_AUDIT_PAGE_LIMIT === 500);
 t('C2: export limit sane', MP_AUDIT_EXPORT_LIMIT === 10000);
 t('C3: whitelist windows', MP_AUDIT_DAYS_ALLOWED === [1, 7, 30, 90]);
 
+/* ── D. The row's own numbers ride along, so the page can link a computer. ──────────────────── */
+t('D1: ids carried', $n[0]['user_id'] === 4 && $n[0]['agent_id'] === 17);
+t('D2: no actor and no computer are null, never 0', $n[1]['user_id'] === null && $n[1]['agent_id'] === null);
+t('D3: an unknown number is still the number', $n[2]['user_id'] === 77 && $n[2]['agent_id'] === 88);
+t('D4: the six CSV fields are unchanged', array_slice(array_keys($n[0]), 0, 6) === ['ts', 'user', 'agent', 'action', 'detail', 'ip']);
+
+/* ── E. Which page: a plain positive whole number, or page 1. ───────────────────────────────── */
+t('E1: no page is page 1', mp_audit_page([]) === 1);
+t('E2: a whole number passes', mp_audit_page(['page' => '3']) === 3 && mp_audit_page(['page' => 12]) === 12);
+foreach (['0', '-1', '1.5', '2abc', ' 2', '2 ', '02', '1e3', '0x10', '', "2\n", '9999999', '2;DROP', '2 OR 1=1'] as $i => $bad) {
+    t('E3.' . $i . ': ' . json_encode($bad) . ' is page 1', mp_audit_page(['page' => $bad]) === 1);
+}
+t('E4: an array, a float, null and true are page 1', mp_audit_page(['page' => ['2']]) === 1 && mp_audit_page(['page' => 2.0]) === 1
+    && mp_audit_page(['page' => null]) === 1 && mp_audit_page(['page' => true]) === 1);
+t('E5: the filters ignore it (the export has no pages)', mp_audit_filters(['page' => '3']) === $f);
+
+$w = mp_audit_page_window(1, 1204);
+t('E6: first of three pages', $w === ['page' => 1, 'pages' => 3, 'offset' => 0, 'first' => 1, 'last' => 500, 'newer' => null, 'older' => 2]);
+$w = mp_audit_page_window(3, 1204);
+t('E7: the last page is short and has no Older', $w === ['page' => 3, 'pages' => 3, 'offset' => 1000, 'first' => 1001, 'last' => 1204, 'newer' => 2, 'older' => null]);
+$w = mp_audit_page_window(999999, 1204);
+t('E8: a page past the end is the last page, never an empty one', $w['page'] === 3 && $w['offset'] === 1000 && $w['last'] === 1204);
+$w = mp_audit_page_window(5, 0);
+t('E9: nothing at all is one empty page', $w === ['page' => 1, 'pages' => 1, 'offset' => 0, 'first' => 0, 'last' => 0, 'newer' => null, 'older' => null]);
+$w = mp_audit_page_window(-4, 500);
+t('E10: exactly one full page has no Older', $w['page'] === 1 && $w['older'] === null && $w['last'] === 500);
+t('E11: one more row makes a second page', mp_audit_page_window(1, 501)['older'] === 2 && mp_audit_page_window(2, 501)['first'] === 501);
+t('E12: the offset is always a multiple of the page limit', mp_audit_page_window(7, 100000)['offset'] === 6 * MP_AUDIT_PAGE_LIMIT);
+
+/* ── F. Plain words for an action; the code itself when there are none. ─────────────────────── */
+t('F1: known codes read as sentences', mp_audit_action_label('login') === 'Signed in'
+    && mp_audit_action_label('deploy_create') === 'Created a setup link' && mp_audit_action_label('user_delete') === 'Removed a person');
+t('F2: an unknown code is shown as the code, never hidden or guessed', mp_audit_action_label('some_future_action') === 'some_future_action'
+    && mp_audit_action_label('') === '');
+t('F3: a refused setup does not read as a computer being set up', mp_audit_action_label('enroll', 'rejected bad key host=FRONT-DESK') === 'Refused a computer setup'
+    && mp_audit_action_label('enroll', 'host=FRONT-DESK') === 'Set up a computer' && mp_audit_action_label('enroll') === 'Set up a computer');
+t('F4: the detail changes no other code', mp_audit_action_label('login', 'rejected') === 'Signed in');
+$emptyOrCode = array_filter(MP_AUDIT_ACTION_LABELS, static fn(string $words, string $code): bool =>
+    trim($words) === '' || $words === $code || preg_match('/^[A-Za-z0-9_.\-]{1,64}$/D', $code) !== 1, ARRAY_FILTER_USE_BOTH);
+t('F5: every listed code is a storable code with real words', $emptyOrCode === []);
+$jargon = array_filter(MP_AUDIT_ACTION_LABELS, static fn(string $words): bool => preg_match('/\b(endpoint|device|agent|tenant|deploy(ment)?|enroll(ed|ment)?)\b/i', $words) === 1);
+t('F6: the words are the product\'s: computer, workspace, setup', $jargon === []);
+t('F7: no label can carry markup', array_filter(MP_AUDIT_ACTION_LABELS, static fn(string $words): bool => strpbrk($words, '<>&"') !== false) === []);
+
+$opts = mp_audit_action_options(['login', 'zzz_unknown', 'deploy_create', 'login'], null);
+t('F8: options are code => words, sorted by the words, each code once',
+    $opts === ['deploy_create' => 'Created a setup link', 'login' => 'Signed in', 'zzz_unknown' => 'zzz_unknown']);
+t('F9: the selected code is offered even when it did not occur', array_key_exists('archive', mp_audit_action_options(['login'], 'archive')));
+t('F10: codes that share their words are told apart by the code',
+    mp_audit_action_options(['job_result', 'job_result_rt'], null) === ['job_result' => 'Reported a command\'s result (job_result)', 'job_result_rt' => 'Reported a command\'s result (job_result_rt)']);
+t('F11: a value that is not a storable code is never offered', mp_audit_action_options(["x' OR 1=1 --", '<b>', '', 42, null, ['login'], str_repeat('a', 65)], null) === []);
+t('F12: nothing seen and nothing selected is no options', mp_audit_action_options([], null) === []);
+
+/* ── H. Who an entry is by, when no person was signed in. ───────────────────────────────────── */
+t('H1: a person is the person, whatever the action', mp_audit_actor_label(4, 'Maya Reyes', 'login') === 'Maya Reyes'
+    && mp_audit_actor_label(4, 'Maya Reyes', 'westy_repair') === 'Maya Reyes' && mp_audit_actor_label(77, 'user #77', 'job_result') === 'user #77');
+t('H2: Westy\'s own records are Westy\'s', mp_audit_actor_label(null, 'system', 'westy_repair') === 'Westy'
+    && mp_audit_actor_label(null, 'system', 'westy_queue') === 'Westy' && mp_audit_actor_label(null, 'system', 'westy_some_future_record') === 'Westy');
+foreach (MP_AUDIT_COMPUTER_REPORTED as $code) {
+    t("H3: $code is the computer reporting about itself", mp_audit_actor_label(null, 'system', $code) === 'The computer');
+}
+t('H4: a reported result is never credited to Westy by guess', mp_audit_actor_label(null, 'system', 'job_result') !== 'Westy'
+    && mp_audit_actor_label(null, 'system', 'tool_action') === 'Milepost');
+t('H5: everything else with no person is Milepost', mp_audit_actor_label(null, 'system', 'enroll') === 'Milepost'
+    && mp_audit_actor_label(null, 'system', 'sso_deny') === 'Milepost' && mp_audit_actor_label(null, 'system', '') === 'Milepost'
+    && mp_audit_actor_label(null, 'system', 'assistant_chat') === 'Milepost' && mp_audit_actor_label(null, 'system', 'xwesty_') === 'Milepost');
+t('H6: each who-and-what reads as a sentence', 'The computer ' . lcfirst(mp_audit_action_label('job_result')) === 'The computer reported a command\'s result'
+    && 'Westy ' . lcfirst(mp_audit_action_label('westy_repair')) === 'Westy recorded a step of a repair'
+    && 'The computer ' . lcfirst(mp_audit_action_label('agent_update')) === 'The computer asked for its Milepost update');
+t('H7: every computer-reported code has words', array_filter(MP_AUDIT_COMPUTER_REPORTED, static fn(string $c): bool => !isset(MP_AUDIT_ACTION_LABELS[$c])) === []);
+
+/* ── G. The reader's time zone, with the stored UTC value untouched. ────────────────────────── */
+t('G1: a real zone is kept', mp_audit_zone('America/New_York') === 'America/New_York' && mp_audit_zone('UTC') === 'UTC');
+foreach ([null, '', 'Not/AZone', 'America/New York', '../../etc/passwd', ['UTC'], 7, str_repeat('A', 65), "UTC\n"] as $i => $bad) {
+    t('G2.' . $i . ': an unusable zone is UTC', mp_audit_zone($bad) === 'UTC');
+}
+$now = gmmktime(20, 0, 0, 11, 10, 2026);   // 2026-11-10 20:00 UTC = 3:00 pm in New York
+$at = static fn(string $utc, string $zone = 'America/New_York', bool $h24 = false): array => mp_audit_when($utc, $zone, $now, $h24);
+t('G3: today, in the reader\'s zone', $at('2026-11-10 19:14:02')['label'] === 'Today, 2:14 pm');
+t('G4: the UTC value and an ISO form ride along unchanged', $at('2026-11-10 19:14:02')['utc'] === '2026-11-10 19:14:02'
+    && $at('2026-11-10 19:14:02')['iso'] === '2026-11-10T19:14:02Z');
+t('G5: yesterday', $at('2026-11-09 21:40:00')['label'] === 'Yesterday, 4:40 pm');
+t('G6: the day is the reader\'s day, not the UTC day', $at('2026-11-10 03:30:00')['label'] === 'Yesterday, 10:30 pm'
+    && $at('2026-11-10 03:30:00', 'UTC')['label'] === 'Today, 3:30 am');
+t('G7: earlier this year', $at('2026-11-03 21:40:00')['label'] === 'Nov 3, 4:40 pm');
+t('G8: another year says the year', $at('2025-12-31 23:00:00')['label'] === 'Dec 31, 2025, 6:00 pm');
+t('G9: a 24-hour clock when asked', $at('2026-11-10 19:14:02', 'America/New_York', true)['label'] === 'Today, 14:14');
+t('G10: midnight and noon', $at('2026-11-10 05:00:00')['label'] === 'Today, 12:00 am' && $at('2026-11-10 17:00:00')['label'] === 'Today, 12:00 pm');
+t('G11: an unusable zone falls back to UTC, not to a guess', $at('2026-11-10 19:14:02', 'Not/AZone')['label'] === 'Today, 7:14 pm');
+t('G12: a value that is not a strict UTC time is shown as stored and marked UTC',
+    $at('2026-13-45 99:99:99') === ['label' => '2026-13-45 99:99:99 UTC', 'utc' => '2026-13-45 99:99:99', 'iso' => '']
+    && $at('yesterday')['label'] === 'yesterday UTC' && $at('yesterday')['iso'] === '');
+t('G13: no time at all says so', $at('') === ['label' => 'Time not recorded', 'utc' => '', 'iso' => '']);
+t('G14: the clocks changing does not move an entry (New York, 1 Nov 2026)',
+    mp_audit_when('2026-11-01 05:30:00', 'America/New_York', $now)['label'] === 'Nov 1, 1:30 am'
+    && mp_audit_when('2026-11-01 06:30:00', 'America/New_York', $now)['label'] === 'Nov 1, 1:30 am');
+
 echo "\n";
 if ($FAIL > 0) { echo "PHASE 6.3 AUDIT TRAIL TESTS FAILED: $FAIL of " . ($PASS + $FAIL) . " checks failed.\n"; exit(1); }
 echo "PHASE 6.3 AUDIT TRAIL TESTS PASSED: all $PASS checks passed.\n";

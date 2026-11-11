@@ -3,7 +3,7 @@
  * Milepost — Phase 6.3 slice: audit-trail review (READ-ONLY, ADMIN).
  *
  * Fleet-wide view of the existing audit_log: who did what, to which device, from where, when —
- * filterable by window/action/user/device, newest first, capped at 500 rows with an honest
+ * filterable by window/action/user/device, newest first, 500 rows to a page with an honest
  * "showing X of N" count and a CSV export carrying the same filters. Reads existing tables only;
  * writes nothing, triggers nothing, redacts nothing, deletes nothing — retention remains whatever
  * the existing crons enforce, and any redaction/retention control would be its own reviewed slice.
@@ -12,6 +12,11 @@
  * PURE mp_audit_filters() (lib/audit_trail.php), which the hermetic suite proves fail-closed.
  * Agent labels deliberately include ARCHIVED agents — audit history references devices that no
  * longer exist, and an honest trail must still name them.
+ *
+ * What is shown is worded for people: each entry's action is put in plain words, its time is in the
+ * reader's own time zone, and the filters are lists of this workspace's people, computers and
+ * actions. Nothing is hidden by that: every row keeps the stored action code, the stored detail, the
+ * UTC time and the IP address under "Details", and the CSV is unchanged.
  */
 declare(strict_types=1);
 require_once __DIR__ . '/../lib/render.php';
@@ -27,8 +32,9 @@ $fromUtc = gmdate('Y-m-d H:i:s', time() - $f['days'] * 86400);
 // --- Label maps (every query fails soft to [] — the page states ambiguity, never fake health). ---
 $usersById = [];
 try {
-    foreach (tenant_query(db(), 'SELECT id, username FROM users WHERE tenant_id = ?', [tenant_require()])->fetchAll() as $r) {
-        $usersById[(int)$r['id']] = (string)$r['username'];
+    foreach (tenant_query(db(), 'SELECT id, username, full_name FROM users WHERE tenant_id = ?', [tenant_require()])->fetchAll() as $r) {
+        // the name people know each other by; the sign-in name when no name was ever given
+        $usersById[(int)$r['id']] = trim((string)($r['full_name'] ?? '')) !== '' ? trim((string)$r['full_name']) : (string)$r['username'];
     }
 } catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }   // a refusal must never read as "no labels"
 catch (Throwable $e) { $usersById = []; }
@@ -38,6 +44,11 @@ try {
     // this workspace's computers only: another workspace's computer is never named here
     $agentsById = mp_audit_agent_labels(db(), tenant_require());
 } catch (Throwable $e) { $agentsById = []; }
+$agentPages = [];
+try {
+    // which of those names can be a link: this workspace's computers that are not archived
+    $agentPages = mp_audit_agent_pages(db(), tenant_require());
+} catch (Throwable $e) { $agentPages = []; }
 
 // --- The trail (bound filters only; shapes already sanitized by the pure lib). ---
 // T-SR: audit_log carries tenant_id (R3/R6) and must be scoped like every other tenant-owned read.
@@ -47,85 +58,147 @@ if ($f['action'] !== null)   { $where .= ' AND action = ?';   $bind[] = $f['acti
 if ($f['user_id'] !== null)  { $where .= ' AND user_id = ?';  $bind[] = $f['user_id']; }
 if ($f['agent_id'] !== null) { $where .= ' AND agent_id = ?'; $bind[] = $f['agent_id']; }
 
-$total = 0;
-$rows  = [];
+$total  = 0;
+$rows   = [];
+$window = mp_audit_page_window(1, 0);
 try {
     $st = db()->prepare("SELECT COUNT(*) FROM audit_log WHERE $where");
     $st->execute($bind);
     $total = (int)$st->fetchColumn();
+    // The page asked for, held inside what exists. The offset is worked out here from a whole
+    // number and the page limit; it is never read from the address.
+    $window = mp_audit_page_window(mp_audit_page($_GET), $total);
     $st = db()->prepare(
         "SELECT id, user_id, agent_id, action, detail, ip, created_at
            FROM audit_log WHERE $where
        ORDER BY created_at DESC, id DESC
-          LIMIT " . MP_AUDIT_PAGE_LIMIT
+          LIMIT " . MP_AUDIT_PAGE_LIMIT . " OFFSET " . (int)$window['offset']
     );
     $st->execute($bind);
     $rows = $st->fetchAll();
-} catch (Throwable $e) { $total = 0; $rows = []; }
+} catch (Throwable $e) { $total = 0; $rows = []; $window = mp_audit_page_window(1, 0); }
 
 $events = mp_audit_normalize($rows, $usersById, $agentsById);
+
+// What was recorded in this window, for the "What" list: this workspace's entries only.
+$actionsSeen = [];
+try {
+    $st = db()->prepare('SELECT DISTINCT action FROM audit_log WHERE created_at >= ? AND tenant_id = ? ORDER BY action LIMIT 500');
+    $st->execute([$fromUtc, tenant_require()]);
+    $actionsSeen = array_map('strval', $st->fetchAll(PDO::FETCH_COLUMN));
+} catch (Throwable $e) { $actionsSeen = []; }
+$actionOptions = mp_audit_action_options($actionsSeen, $f['action']);
+
+// The lists name only this workspace's people and computers. A filter set to a number that is not
+// among them stays visible as that number, the same way the rows show it.
+$personOptions = $usersById;
+if ($f['user_id'] !== null && !isset($personOptions[$f['user_id']])) $personOptions[$f['user_id']] = 'user #' . $f['user_id'];
+$computerOptions = array_filter($agentsById, static fn($name): bool => trim((string)$name) !== '');
+if ($f['agent_id'] !== null && !isset($computerOptions[$f['agent_id']])) $computerOptions[$f['agent_id']] = 'agent #' . $f['agent_id'];
+natcasesort($personOptions);
+natcasesort($computerOptions);
+
+// Times are shown in the reader's own time zone (their 8 West ID preference, as Home uses); the
+// stored UTC value stays in each row's details and in the CSV.
+$preferences = is_array($_SESSION['suite_preferences'] ?? null) ? $_SESSION['suite_preferences'] : [];
+$zone = mp_audit_zone($preferences['time_zone'] ?? 'UTC');
+$clock24 = ($preferences['time_format'] ?? 'locale') === '24h'
+    || (($preferences['time_format'] ?? 'locale') === 'locale' && ($preferences['locale'] ?? '') === 'en-GB');
+$now = time();
 
 $qs = 'days=' . (int)$f['days']
     . ($f['action'] !== null ? '&action=' . rawurlencode($f['action']) : '')
     . ($f['user_id'] !== null ? '&user_id=' . (int)$f['user_id'] : '')
     . ($f['agent_id'] !== null ? '&agent_id=' . (int)$f['agent_id'] : '');
+$shown = count($events);
+$first = $shown > 0 ? $window['offset'] + 1 : 0;
+$last  = $window['offset'] + $shown;
 
 layout_header('Audit trail', $user);
 ?>
 <div class="page-head">
   <h2>Audit trail</h2>
   <div class="row-actions">
-    <div class="seg" role="group" aria-label="Time range">
-    <?php foreach ([1 => '24 hours', 7 => '7 days', 30 => '30 days', 90 => '90 days'] as $d => $label): ?>
-      <?php $dqs = preg_replace('/^days=\d+/', 'days=' . $d, $qs); ?>
-      <a class="seg-btn<?= $d === $f['days'] ? ' is-on' : '' ?>" href="audit_trail.php?<?= e($dqs) ?>"<?= $d === $f['days'] ? ' aria-current="true"' : '' ?>><?= e($label) ?></a>
-    <?php endforeach; ?>
-    </div>
     <a class="btn-ghost" href="audit_export.php?<?= e($qs) ?>">Export CSV</a>
   </div>
 </div>
-<p class="page-sub">Who did what, on which computer, from where — newest first.</p>
-<p class="muted small">This page reviews the existing audit log and changes nothing — no delete, no
-redaction, no retention control. Retention stays as configured; a retention/redaction surface would
-be its own reviewed change.</p>
+<p class="page-sub">Who did what, on which computer, newest first.</p>
 
-<form method="get" action="audit_trail.php" class="card inline-form">
+<form method="get" action="audit_trail.php" class="card inline-form audit-filter">
   <input type="hidden" name="days" value="<?= (int)$f['days'] ?>">
-  <label>Action <input type="text" name="action" value="<?= e((string)($f['action'] ?? '')) ?>"
-    placeholder="e.g. login" maxlength="64" pattern="[A-Za-z0-9_.\-]{1,64}"></label>
-  <label>Person number <input type="number" name="user_id" min="1"
-    value="<?= $f['user_id'] !== null ? (int)$f['user_id'] : '' ?>"></label>
-  <label>Computer number <input type="number" name="agent_id" min="1"
-    value="<?= $f['agent_id'] !== null ? (int)$f['agent_id'] : '' ?>"></label>
+  <div class="seg" role="group" aria-label="Time range">
+  <?php foreach ([1 => '24 hours', 7 => '7 days', 30 => '30 days', 90 => '90 days'] as $d => $label): ?>
+    <?php $dqs = preg_replace('/^days=\d+/', 'days=' . $d, $qs); ?>
+    <a class="seg-btn<?= $d === $f['days'] ? ' is-on' : '' ?>" href="audit_trail.php?<?= e($dqs) ?>"<?= $d === $f['days'] ? ' aria-current="true"' : '' ?>><?= e($label) ?></a>
+  <?php endforeach; ?>
+  </div>
+  <label>Person <select name="user_id">
+    <option value="">Anyone</option>
+    <?php foreach ($personOptions as $id => $name): ?>
+    <option value="<?= (int)$id ?>"<?= $f['user_id'] === (int)$id ? ' selected' : '' ?>><?= e((string)$name) ?></option>
+    <?php endforeach; ?>
+  </select></label>
+  <label>Computer <select name="agent_id">
+    <option value="">Any computer</option>
+    <?php foreach ($computerOptions as $id => $name): ?>
+    <option value="<?= (int)$id ?>"<?= $f['agent_id'] === (int)$id ? ' selected' : '' ?>><?= e((string)$name) ?></option>
+    <?php endforeach; ?>
+  </select></label>
+  <label>What <select name="action">
+    <option value="">Anything</option>
+    <?php foreach ($actionOptions as $code => $words): ?>
+    <option value="<?= e((string)$code) ?>"<?= $f['action'] === (string)$code ? ' selected' : '' ?>><?= e($words) ?></option>
+    <?php endforeach; ?>
+  </select></label>
   <button type="submit" class="btn-primary">Filter</button>
   <a class="btn-ghost" href="audit_trail.php?days=<?= (int)$f['days'] ?>">Clear</a>
 </form>
 
 <?php if ($events === []): ?>
   <div class="mp-panel is-info">
-    <div class="mp-panel-title">No audit events match.</div>
-    <div class="mp-panel-sub muted">Either nothing matching happened in this window, or the audit
-      reader was temporarily unavailable — an empty list cannot tell those apart, and is never proof
+    <div class="mp-panel-title">No events match.</div>
+    <div class="mp-panel-sub muted">Either nothing matching happened in this window, or the log could
+      not be read; an empty list cannot tell those apart and is never proof
       that nothing occurred.</div>
   </div>
 <?php else: ?>
-  <p class="muted small">Showing <?= count($events) ?> of <?= (int)$total ?> matching event<?= $total === 1 ? '' : 's' ?><?= $total > count($events) ? ' (newest ' . MP_AUDIT_PAGE_LIMIT . ' shown — narrow the filters or export the CSV for the rest)' : '' ?>.</p>
   <section class="card">
-    <table class="grid mini" data-phone="stack">
-      <thead><tr><th>When (UTC)</th><th>User</th><th>Computer</th><th>Action</th><th>Detail</th><th>IP</th></tr></thead>
+    <table class="grid mini audit-table" data-phone="stack">
+      <thead><tr><th>When</th><th>Who</th><th>What</th><th>Computer</th></tr></thead>
       <tbody>
       <?php foreach ($events as $ev): ?>
+        <?php $when = mp_audit_when($ev['ts'], $zone, $now, $clock24); ?>
         <tr>
-          <td class="muted small" data-label="When (UTC)"><?= e($ev['ts']) ?></td>
-          <td><?= e($ev['user']) ?></td>
-          <td class="muted small"><?= e($ev['agent'] !== '' ? $ev['agent'] : '—') ?></td>
-          <td><span class="tag"><?= e($ev['action']) ?></span></td>
-          <td class="muted small"><?= e($ev['detail']) ?></td>
-          <td class="muted small"><?= e($ev['ip'] !== '' ? $ev['ip'] : '—') ?></td>
+          <td class="muted small" data-label="When"><?php if ($when['iso'] !== ''): ?><time datetime="<?= e($when['iso']) ?>" title="<?= e($when['utc']) ?> UTC"><?= e($when['label']) ?></time><?php else: ?><?= e($when['label']) ?><?php endif; ?></td>
+          <td><?= e(mp_audit_actor_label($ev['user_id'], $ev['user'], $ev['action'])) ?></td>
+          <td>
+            <div><?= e(mp_audit_action_label($ev['action'], $ev['detail'])) ?></div>
+            <details class="audit-more">
+              <summary>Details</summary>
+              <dl class="kv">
+                <dt>Time (UTC)</dt><dd><?= e($ev['ts'] !== '' ? $ev['ts'] : 'Not recorded') ?></dd>
+                <dt>Recorded as</dt><dd><code><?= e($ev['action']) ?></code></dd>
+                <dt>Recorded detail</dt><dd><?= e($ev['detail'] !== '' ? $ev['detail'] : 'None') ?></dd>
+                <dt>IP address</dt><dd><?= e($ev['ip'] !== '' ? $ev['ip'] : 'None') ?></dd>
+              </dl>
+            </details>
+          </td>
+          <td><?php if ($ev['agent'] === ''): ?><span class="muted">—</span><?php elseif ($ev['agent_id'] !== null && isset($agentPages[$ev['agent_id']], $agentsById[$ev['agent_id']])): ?><a href="agent.php?id=<?= (int)$ev['agent_id'] ?>"><?= e($ev['agent']) ?></a><?php else: ?><?= e($ev['agent']) ?><?php endif; ?></td>
         </tr>
       <?php endforeach; ?>
       </tbody>
     </table>
   </section>
+  <div class="audit-foot">
+    <p class="muted small">Showing <?= $first === 1 && $last === $total ? number_format($shown) : number_format($first) . ' to ' . number_format($last) ?> of <?= number_format($total) ?> matching event<?= $total === 1 ? '' : 's' ?>.</p>
+    <?php if ($window['newer'] !== null || $window['older'] !== null): ?>
+    <nav class="row-actions" aria-label="More events">
+      <?php if ($window['newer'] !== null): ?><a class="btn-ghost" href="audit_trail.php?<?= e($qs) ?><?= $window['newer'] > 1 ? '&amp;page=' . (int)$window['newer'] : '' ?>">Newer</a><?php endif; ?>
+      <?php if ($window['older'] !== null): ?><a class="btn-ghost" href="audit_trail.php?<?= e($qs) ?>&amp;page=<?= (int)$window['older'] ?>">Older</a><?php endif; ?>
+    </nav>
+    <?php endif; ?>
+  </div>
 <?php endif; ?>
+<p class="muted small">This page only reads the log. It changes nothing and cannot delete or hide an event.
+  <?php if ($zone === 'UTC'): ?>Times are in UTC.<?php else: ?>Times are in <?= e(str_replace('_', ' ', $zone)) ?> time; each entry's details give the UTC time.<?php endif; ?></p>
 <?php layout_footer();
