@@ -237,9 +237,12 @@ test('Audit trail: full-height controls in one font, the product\'s words, every
   assert.match(page, /<a class="btn-ghost" href="audit_trail\.php\?days=<\?= \(int\)\$f\['days'\] \?>">Clear<\/a>/);
   assert.match(page, /<a class="btn-ghost" href="audit_export\.php\?<\?= e\(\$qs\) \?>">Export CSV<\/a>/);
   assert.doesNotMatch(page, /class="pill"/, 'a pill is a 24px status chip, not a control');
-  assert.match(page, /<label>Computer number <input type="number" name="agent_id"/);
-  assert.match(page, /<label>Person number <input type="number" name="user_id"/);
-  assert.doesNotMatch(page, /Device id|User id/);
+  // the three filters are lists of this workspace's people, computers and actions, not numbers to type
+  assert.match(page, /<label>Computer <select name="agent_id">/);
+  assert.match(page, /<label>Person <select name="user_id">/);
+  assert.match(page, /<label>What <select name="action">/);
+  assert.doesNotMatch(page, /<input type="(number|text)"/);
+  assert.doesNotMatch(page, /Device id|User id|Person number|Computer number/);
   // the filter still sends the same three fields
   for (const field of ['name="days"', 'name="action"', 'name="user_id"', 'name="agent_id"']) assert.ok(page.includes(field), field);
 });
@@ -412,7 +415,11 @@ test('a stacked value too wide for half a card takes the full width, and a pill 
 });
 
 test('Audit trail keeps "(UTC)" on its time, and Enrollment keys labels the state "Status"', () => {
-  assert.ok(read('portal/public/audit_trail.php').includes('<td class="muted small" data-label="When (UTC)"><?= e($ev[\'ts\']) ?></td>'));
+  // the time is in the reader's own time zone; the stored UTC value is on it (title) and in the row's details
+  const audit = read('portal/public/audit_trail.php');
+  assert.ok(audit.includes('<time datetime="<?= e($when[\'iso\']) ?>" title="<?= e($when[\'utc\']) ?> UTC"><?= e($when[\'label\']) ?></time>'));
+  assert.ok(audit.includes('<dt>Time (UTC)</dt><dd><?= e($ev[\'ts\'] !== \'\' ? $ev[\'ts\'] : \'Not recorded\') ?></dd>'));
+  assert.ok(audit.includes("$when = mp_audit_when($ev['ts'], $zone, $now, $clock24);"));
   const keys = read('portal/public/enroll-keys.php');
   assert.ok(keys.includes('<th>Key</th><th>Status</th><th>Created</th>'));
   assert.ok(!keys.includes('<th>Active</th>'), 'a disabled key no longer reads "Active: disabled"');

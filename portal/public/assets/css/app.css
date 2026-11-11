@@ -1160,3 +1160,16 @@ form[data-email-form]{flex-wrap:nowrap;align-items:center;gap:8px}
     transform-origin:var(--mp-westy-origin,right) bottom}
   #westy-root #westy-bubble{transition:transform .18s ease}
 }
+
+/* Audit trail. The range, the three lists and the buttons share one row and wrap as one. Each entry's
+   stored values (UTC time, action code, detail, IP address) sit under "Details" in its What cell. */
+.audit-filter .seg{flex:0 0 auto;align-self:flex-end}
+.audit-filter label{min-width:150px}
+.audit-table td{vertical-align:top}
+.audit-more{margin-top:2px}
+.audit-more>summary{cursor:pointer;color:var(--slate);font-size:13px;width:fit-content}
+.audit-more>summary:hover{color:var(--ink)}
+.audit-more .kv{margin:8px 0 6px;font-size:13px}
+.audit-more .kv dd{font-weight:400}
+.audit-foot{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:12px 0 16px}
+.audit-foot p{margin:0}
