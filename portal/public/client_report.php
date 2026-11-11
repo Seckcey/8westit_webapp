@@ -72,6 +72,7 @@ $live = rt_enabled() ? rt_presence($ids, tenant_effective()) : [];
 foreach ($agents as $i => $r) $agents[$i]['_online'] = agent_is_online_with_presence($r, $live);
 
 $alerts = [];
+$alertsRead = true;   // false when the read failed: "none" and "could not be read" are then told apart
 $covRows = [];
 if ($ids !== []) {
     $ph = implode(',', array_fill(0, count($ids), '?'));
@@ -82,7 +83,7 @@ if ($ids !== []) {
         );
         $st->execute([...$ids, $fromUtc]);
         $alerts = $st->fetchAll();
-    } catch (Throwable $e) { $alerts = []; }
+    } catch (Throwable $e) { $alerts = []; $alertsRead = false; }
     try {
         /* bucket MUST be the enum value 'hour' and the metric key 'cpu' — the canonical literals the
            telemetry resolver, noc_data.php and metrics_history.php use (guard-pinned). */
@@ -163,18 +164,30 @@ function cr_duration(float $minutes): string
  * when its figure is not available, so the summary never prints a zero that means "unknown": no computers
  * gives no summary, updates are mentioned only when computers reported them, and issues only when some were
  * opened (an empty list of alerts cannot be told apart from one that could not be read).
+ *
+ * Each claim is the size of its figure. "Sent monitoring data" counts the computers whose readings arrived in
+ * the period ($cv), and is left out when that figure is not available: a computer in the list is not thereby
+ * monitored. "Fully up to date" leaves out a computer that has installed everything but still owes a restart;
+ * those are said separately.
  */
-function cr_in_short(array $f, array $pt, array $al): string
+function cr_in_short(array $f, array $pt, array $al, array $cv = []): string
 {
     $n = (int)($f['devices'] ?? 0);
     if ($n <= 0) return '';
-    $s = [($n === 1 ? 'Your 1 computer is' : 'All ' . $n . ' computers are') . ' monitored.'];
+    $s = ['This report covers ' . $n . ($n === 1 ? ' computer.' : ' computers.')];
+    if (!empty($cv['available'])) {
+        $sent = (int)($cv['devices_full'] ?? 0) + (int)($cv['devices_partial'] ?? 0);
+        $s[] = $sent >= $n ? ($n === 1 ? 'It' : 'All of them') . ' sent monitoring data in this period.'
+            : $sent . ' of them sent monitoring data in this period.';
+    }
     $reporting = (int)($pt['reporting'] ?? 0);
     if (!empty($pt['enabled']) && $reporting > 0) {
-        $ok = (int)($pt['compliant'] ?? 0);
+        $restart = (int)($pt['installed_restart_pending'] ?? 0);
+        $ok = max(0, (int)($pt['compliant'] ?? 0) - $restart);
         $s[] = $reporting === $n
             ? $ok . ($ok === 1 ? ' is' : ' are') . ' fully up to date.'
             : $ok . ' of the ' . $reporting . ' that reported ' . ($ok === 1 ? 'is' : 'are') . ' fully up to date.';
+        if ($restart > 0) $s[] = $restart . ($restart === 1 ? ' more has its updates installed and needs' : ' more have their updates installed and need') . ' a restart.';
     }
     $opened = (int)($al['opened'] ?? 0);
     if ($opened > 0) {
@@ -190,9 +203,12 @@ function cr_in_short(array $f, array $pt, array $al): string
 
 layout_header('Report · ' . (string)$client['name'], $user, false);
 $brand = mp_brand_descriptor($user);
-$inShort = cr_in_short($f, $pt, $al);
+$inShort = cr_in_short($f, $pt, $al, $cv);
 $updatesKnown = !empty($pt['enabled']) && (int)$pt['reporting'] > 0;
-$upToDatePct = $updatesKnown ? (int)round(100 * (int)$pt['compliant'] / (int)$pt['reporting']) : null;
+// Up to date = nothing waiting to install AND no restart owed.
+$restartOwed = $updatesKnown ? (int)($pt['installed_restart_pending'] ?? 0) : 0;
+$upToDate = $updatesKnown ? max(0, (int)$pt['compliant'] - $restartOwed) : 0;
+$upToDatePct = $updatesKnown ? (int)round(100 * $upToDate / (int)$pt['reporting']) : null;
 $isStaff = in_array($user['role']??'', ['admin','tech'],true);
 ?>
 <link rel="stylesheet" href="assets/css/client-report.css?v=<?= e(MP_ASSET_VER) ?>-report2">
@@ -218,7 +234,9 @@ $isStaff = in_array($user['role']??'', ['admin','tech'],true);
   <div class="cr-hero-text">
     <h2><?= e((string)$client['name']) ?> report</h2>
     <p>IT report for the last <?= (int)$days ?> days</p>
-    <p class="cr-prepared">Prepared <?= e(gmdate('j F Y', $report['generated_ts'])) ?></p>
+    <?php /* The date is shown in the reader's own time zone and words by the script at the foot of the page;
+              what the server prints is the same moment as a UTC date, for a reader with no script. */ ?>
+    <p class="cr-prepared">Prepared <span data-cr-date="<?= e(gmdate('Y-m-d\TH:i:s\Z', $report['generated_ts'])) ?>"><?= e(gmdate('j F Y', $report['generated_ts'])) ?></span></p>
   </div>
 </header>
 
@@ -242,8 +260,8 @@ $isStaff = in_array($user['role']??'', ['admin','tech'],true);
   <div class="mp-stat"><span class="mp-stat-label">Up to date</span>
     <?php if ($upToDatePct !== null): ?>
       <span class="mp-stat-val"><?= $upToDatePct ?>%</span>
-      <progress class="cr-meter" max="<?= (int)$pt['reporting'] ?>" value="<?= (int)$pt['compliant'] ?>" aria-hidden="true"></progress>
-      <span class="cr-tile-note"><?= (int)$pt['compliant'] ?> of <?= (int)$pt['reporting'] ?> that reported</span>
+      <progress class="cr-meter" max="<?= (int)$pt['reporting'] ?>" value="<?= $upToDate ?>" aria-hidden="true"></progress>
+      <span class="cr-tile-note"><?= $upToDate ?> of <?= (int)$pt['reporting'] ?> that reported<?= $restartOwed > 0 ? '; ' . $restartOwed . ' more ' . ($restartOwed === 1 ? 'needs' : 'need') . ' a restart' : '' ?></span>
     <?php else: ?>
       <span class="mp-stat-val cr-na">Not available</span><span class="cr-tile-note">no update report in this period</span>
     <?php endif; ?></div>
@@ -251,20 +269,28 @@ $isStaff = in_array($user['role']??'', ['admin','tech'],true);
     <?php if ($al['opened'] > 0): ?>
       <span class="mp-stat-val"><?= (int)$al['resolved'] ?> <small>of <?= (int)$al['opened'] ?></small></span>
       <span class="cr-tile-note"><?= (int)$al['critical'] ?> <?= (int)$al['critical'] === 1 ? 'was' : 'were' ?> critical</span>
+    <?php elseif (!$alertsRead): ?>
+      <span class="mp-stat-val cr-na">Not available</span><span class="cr-tile-note">Couldn't read issues for this period</span>
     <?php else: ?>
-      <span class="mp-stat-val cr-na">None recorded</span><span class="cr-tile-note">no issue was opened in this period</span>
+      <span class="mp-stat-val cr-na">None recorded</span><span class="cr-tile-note">No issues recorded in this period</span>
     <?php endif; ?></div>
   <div class="mp-stat"><span class="mp-stat-label">Average time to fix</span>
     <?php if ($al['mttr_minutes'] !== null): ?>
       <span class="mp-stat-val cr-words"><?= e(cr_duration((float)$al['mttr_minutes'])) ?></span><span class="cr-tile-note">for issues that were resolved</span>
     <?php else: ?>
-      <span class="mp-stat-val cr-na">Not available</span><span class="cr-tile-note">nothing was resolved in this period</span>
+      <span class="mp-stat-val cr-na">Not available</span><span class="cr-tile-note"><?= $alertsRead ? 'no resolved issue to measure in this period' : 'Couldn\'t read issues for this period' ?></span>
     <?php endif; ?></div>
 </div>
 
 <section class="card">
   <h3>What we watched for</h3>
+  <?php if (!$alertsRead): ?>
+    <p class="cr-line">Couldn't read issues for this period. That is not the same as none.</p>
+  <?php elseif ($al['opened'] === 0): ?>
+    <p class="cr-line">No issues recorded in this period.</p>
+  <?php else: ?>
   <p class="cr-line"><b><?= (int)$al['opened'] ?></b> opened · <b><?= (int)$al['critical'] ?></b> critical · <b><?= (int)$al['warning'] ?></b> warning · <b><?= (int)$al['resolved'] ?></b> resolved · <b><?= (int)$al['still_open'] ?></b> still open</p>
+  <?php endif; ?>
   <?php if ($al['top_rules'] !== []): ?>
     <table class="grid mini">
       <thead><tr><th>Most frequent alerts</th><th>Count</th></tr></thead>
@@ -287,7 +313,7 @@ $isStaff = in_array($user['role']??'', ['admin','tech'],true);
     <p class="muted small">No computer reported its update status in this period. Reporting may be off, or
       the computers have not scanned yet. This cannot tell those apart and is never proof that they are up to date.</p>
   <?php else: ?>
-    <p class="cr-line"><b><?= (int)$pt['compliant'] ?></b> up to date · <b><?= (int)$pt['devices_pending'] ?></b> with updates waiting · <b><?= (int)$pt['devices_critical'] ?></b> with critical updates waiting · <b><?= (int)$pt['reboot_pending'] ?></b> waiting for a restart</p>
+    <p class="cr-line"><b><?= $upToDate ?></b> up to date<?php if ($restartOwed > 0): ?> · <b><?= $restartOwed ?></b> with updates installed, restart needed<?php endif; ?> · <b><?= (int)$pt['devices_pending'] ?></b> with updates waiting · <b><?= (int)$pt['devices_critical'] ?></b> with critical updates waiting · <b><?= (int)$pt['reboot_pending'] ?></b> waiting for a restart</p>
     <p class="muted small"><?= (int)$pt['reporting'] ?> of <?= (int)$f['devices'] ?> computers reported their updates. On average they have <b><?= e($fmtN($pt['avg_compliance'], '%')) ?></b> of their updates installed.</p>
   <?php endif; ?>
 </section>
@@ -342,6 +368,10 @@ $isStaff = in_array($user['role']??'', ['admin','tech'],true);
   (function () {
     var b = document.getElementById('mp-print-btn');
     if (b) b.addEventListener('click', function () { window.print(); });
+    // "Prepared" in the reader's own time zone and words: a date, no clock.
+    var when = document.querySelector('[data-cr-date]');
+    var at = when ? new Date(when.getAttribute('data-cr-date')) : null;
+    if (at && !isNaN(at.getTime())) when.textContent = at.toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' });
   })();
 </script>
 <?php layout_footer();
