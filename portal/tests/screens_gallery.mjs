@@ -238,7 +238,12 @@ const SCREEN_STATES = {
   'remote.php': [{ state: 'default', query: 'id={agent.online_windows}' }, { state: 'ready', query: 'id={agent.remote_ready}' }],
   'terminal.php': [{ state: 'default' }, { state: 'connected', connected: true }],
   'automation_assistant.php': [{ state: 'default' }, { state: 'connected', connected: true }],
-  'bitdefender.php': [{ state: 'default' }, { state: 'connected', connected: true }, { state: 'connected-computers', query: 'tab=computers', connected: true }],
+  // Protection opens on the list of computers. 'default' has no report to read; 'connected' opens on the
+  // filter the page chooses (Not protected, when there are any).
+  'bitdefender.php': [{ state: 'default' }, { state: 'connected', connected: true },
+    { state: 'connected-all-computers', connected: true, click: '[data-bd-state-filter="all"]' },
+    { state: 'connected-needs-a-look', connected: true, click: '[data-bd-state-tile="look"]' },
+    { state: 'connected-packages', query: 'tab=products', connected: true }],
   'unifi_account.php': [{ state: 'default' }, { state: 'connected', connected: true }],
   // A newly provisioned MSP that is still in onboarding, signed in through 8 West ID (a gallery-signed token).
   // Get set up at every point of the first-run path, each a different new MSP.
