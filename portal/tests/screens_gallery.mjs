@@ -376,6 +376,14 @@ SCREEN_STATES['index.php'].push(
   { state: 'pending-first-connection', sso: 'msp-waiting', roles: ['admin'], click: '[data-home-tile="setups"]' }
 );
 
+// Item 33: triage filters, footer guidance, and the separate administrator settings row.
+SCREEN_STATES['alerts.php'].push(
+  { state: 'filtered-computer', steps: [{ fill: ['#alert-search', 'Practice server'] }] },
+  { state: 'how-alerts-work', click: '.alerts-explainer > summary' },
+  { state: 'alert-rules', click: '#alert-settings-open', roles: ['admin'] },
+  { state: 'quiet-hours', steps: [{ click: '#alert-settings-open' }, { click: '#section-tabs [data-section="windows"]' }], roles: ['admin'] }
+);
+
 const DATASET_STATES = [
   ['index.php', 'empty', 'empty-workspace'],
   ['clients.php', 'empty', 'empty-workspace'],

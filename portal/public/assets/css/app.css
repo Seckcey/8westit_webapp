@@ -1344,3 +1344,31 @@ form[data-email-form]{flex-wrap:nowrap;align-items:center;gap:8px}
   .mp-home .home-priority{grid-column:1/-1}
   .mp-home .home-review{grid-column:2;min-height:44px}
 }
+
+/* Item 33 — Alerts: triage filters and settings separate from the list. */
+.alerts-triage .alert-client-name{display:block;margin-top:4px;white-space:normal}
+.alerts-triage .alerts-head-actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.alerts-triage .alerts-settings-tabs{margin-bottom:20px;max-width:100%;flex-wrap:wrap}
+.alerts-triage .alert-triage-filters{display:flex;align-items:end;gap:12px;flex-wrap:wrap;margin:16px 0 8px}
+.alerts-triage .alert-triage-filters label{display:flex;flex-direction:column;gap:4px;flex:1 1 140px;margin:0;font-size:13px;font-weight:600}
+.alerts-triage .alert-triage-filters .alert-search{flex:2 1 220px}
+.alerts-triage .alert-triage-filters input,.alerts-triage .alert-triage-filters select{width:100%;min-width:0;min-height:38px}
+.alerts-triage .alert-menu-assign{display:flex;flex-direction:column;gap:6px;padding:8px;font-size:13px;font-weight:600}
+.alerts-triage .alert-menu-assign select{width:100%;min-width:0}
+.alerts-triage .alerts-explainer{margin:20px 0 0;padding-top:16px;border-top:1px solid var(--line)}
+.alerts-triage .alerts-explainer p{margin-top:12px;line-height:1.6}
+.alerts-triage .alert-c-owner{overflow-wrap:anywhere}
+.alerts-triage .alert-actions{align-items:center}
+@media(max-width:600px){
+  .alerts-triage #alert-search{min-height:44px}
+  .alerts-triage .alert-triage-filters label{flex-basis:calc(50% - 6px)}
+  .alerts-triage .alert-triage-filters .alert-search{flex-basis:100%}
+  .experience-shell .alerts-triage .alert-triage-filters input,.experience-shell .alerts-triage .alert-triage-filters select,.experience-shell .alerts-triage button,.experience-shell .alerts-triage .alert-menu-item,.experience-shell .alerts-triage .alert-menu-assign select{min-height:44px}
+  .experience-shell .alerts-triage #rules-list .grid,.experience-shell .alerts-triage #mw-list .grid{display:block;min-width:0;width:100%;overflow:visible}
+  .alerts-triage #rules-list thead,.alerts-triage #mw-list thead{display:none}
+  .alerts-triage #rules-list tbody,.alerts-triage #mw-list tbody{display:block}
+  .alerts-triage #rules-list tr,.alerts-triage #mw-list tr{display:block;padding:10px 0;border-bottom:1px solid var(--line)}
+  .alerts-triage #rules-list td,.alerts-triage #mw-list td{display:block;width:auto;padding:6px 10px;border:0;white-space:normal;overflow-wrap:anywhere}
+  .alerts-triage #rules-list td::before,.alerts-triage #mw-list td::before{content:attr(data-label);display:block;margin-bottom:4px;color:var(--ink-2);font-size:12px;font-weight:600}
+  .alerts-triage #rules-list td button,.alerts-triage #mw-list td button{margin:0 8px 0 0}
+}

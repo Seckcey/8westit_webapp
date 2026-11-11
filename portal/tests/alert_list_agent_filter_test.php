@@ -110,6 +110,17 @@ filter_check($ids($before) === $ids($all) && $ids(alerts_list('active', 300, fal
 
 // ── the endpoint: a positive whole number only; network alerts are not a computer's ──
 $endpoint = str_replace("\r\n", "\n", (string)file_get_contents(__DIR__ . '/../public/alerts_data.php'));
+// Execute the endpoint's actual scope projection against both workspaces and an archived computer.
+$pdo->sqliteCreateFunction('CONCAT', static fn(...$parts): string => implode('', $parts));
+$pdo->exec("INSERT INTO agents (id,tenant_id,client_id,hostname,is_archived) VALUES (21,1,1,'ARCHIVED-PC',1)");
+filter_check(preg_match('/\$aSt = db\(\)->prepare\("(SELECT id, client_id,.*?)"\);/s', $endpoint, $scopeMatch) === 1, 'The existing computer scope includes its client id');
+$scopeStatement = $pdo->prepare($scopeMatch[1]);
+$scopeStatement->execute([1]);
+$scopeRows = $scopeStatement->fetchAll();
+filter_check($ids($scopeRows) === [11, 12, 10] && array_unique(array_column($scopeRows, 'client_id')) === [1], 'The client filter receives only non-archived computers of this workspace');
+$scopeStatement->execute([2]);
+filter_check($scopeStatement->fetchAll() === [['id' => 20, 'client_id' => 5, 'name' => 'OTHER-WORKSPACE-PC']], 'The other workspace receives only its own scope');
+filter_check(str_contains($endpoint, '$aSt->execute([$scTid]);'), 'The scope continues to bind the current workspace');
 filter_check(str_contains($endpoint, "\$agentFilter = filter_var(\$_GET['agent_id'], FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);")
     && str_contains($endpoint, "if (\$agentFilter === false) json_err('agent_id must be a positive whole number', 400);"), 'agent_id must be a positive whole number, or the request is refused');
 filter_check(str_contains($endpoint, 'foreach (alerts_list($status, 300, false, $agentFilter) as $r) {'), 'It is passed to the workspace-scoped list, before the cap');

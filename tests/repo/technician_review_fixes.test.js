@@ -23,8 +23,8 @@ const computersCss = read('portal/public/assets/css/computers.css');
 const terminal = read('portal/public/terminal.php');
 const dashboard = read('portal/lib/client_dashboard.php');
 
-test('Alerts: one filled Review, the description has the room, and a narrow list is cards', () => {
-  assert.match(alerts, /const review = el\('a', first \? 'btn-sm btn-primary' : 'btn-sm btn-ghost', 'Review issue'\);/, 'only the first Review is filled');
+test('Alerts: one filled next step, the description has room, and a narrow list is cards', () => {
+  assert.match(alerts, /const primaryClass = first \? 'btn-sm btn-primary' : 'btn-sm btn-ghost';/, 'only the first next step is filled');
   assert.equal((alerts.match(/'btn-sm btn-primary'/g) || []).length, 1, 'no other filled button is built for a row');
   assert.match(alerts, /<table class="grid alerts-table">/);
   for (const col of ['priority', 'device', 'problem', 'owner', 'actions']) {
@@ -37,20 +37,20 @@ test('Alerts: one filled Review, the description has the room, and a narrow list
   assert.ok(alerts.includes("device:'this computer'") && !alerts.includes("device:'this device'"), 'an ignored alert says "this computer"');
 });
 
-test('Alerts: a row shows Review and a menu; the menu holds the same actions with the same requests', () => {
-  // the visible row: Review, then the menu. No stack of buttons.
+test('Alerts: a row shows its next action and a menu, using the same requests', () => {
   assert.match(alerts, /if \(more\.length\) actions\.appendChild\(rowMenu\(a\.device, more\)\);/);
-  assert.ok(!alerts.includes("'btn-sm btn-ghost', () => act1(") && !alerts.includes("'btn-sm btn-ghost', () => workflowMute("), 'no action button sits in the row itself');
+  assert.ok(!alerts.includes("'Review issue'"), 'the computer name opens the issue instead of a duplicate Review link');
   // every action a technician had is still there, sending what it sent before
-  assert.ok(alerts.includes(`more.push(btn("I'm on it", 'alert-menu-item', () => act1(a.ack_action || 'ack', a.id)));`), "I'm on it (acknowledge)");
+  assert.ok(alerts.includes(`actions.appendChild(btn("I'm on it", primaryClass, () => act1(a.ack_action || 'ack', a.id)));`), "I'm on it (acknowledge)");
+  assert.ok(alerts.includes("actions.appendChild(btn('Mark resolved', primaryClass, () => act1('resolve', a.id)));"), 'Mark resolved is the next step once reviewed');
   assert.ok(alerts.includes("more.push(btn('Mark resolved', 'alert-menu-item', () => act1('resolve', a.id)));"), 'Mark resolved');
-  assert.ok(alerts.includes("btn('Unmute', 'alert-menu-item', () => workflowMute(a, 0));"), 'Unmute');
-  assert.ok(alerts.includes("btn('Mute', 'btn-sm btn-ghost alert-menu-mute-go', () => workflowMute(a, Number(choices.value)))"), 'Mute, with the chosen time');
+  assert.ok(alerts.includes("btn('Resume notifications', 'alert-menu-item', () => workflowMute(a, 0));"), 'Resume notifications');
+  assert.ok(alerts.includes("btn('Pause', 'btn-sm btn-ghost alert-menu-mute-go', () => workflowMute(a, Number(choices.value)))"), 'Pause, with the chosen time');
   // Mute reads as a label, a length and a button that applies it: never a label with no control
-  assert.ok(alerts.includes("mute.appendChild(el('span', 'alert-menu-mute-label', 'Mute notifications for'));"), 'what the control does is said first');
+  assert.ok(alerts.includes("mute.appendChild(el('span', 'alert-menu-mute-label', 'Pause notifications for'));"), 'what the control does is said first');
   assert.match(attentionCss, /\.alerts-page \.attention-menu-panel \.alert-menu-mute-go\{[^}]*border:1px solid var\(--line-strong\)/, 'the Mute button looks like a button');
   assert.match(alerts, /\[\['15','15 minutes'\],\['60','1 hour'\],\['240','4 hours'\],\['1440','1 day'\]\]/, 'the same four mute lengths, in words');
-  assert.ok(alerts.includes("if (a.status === 'open') more.push(") && alerts.includes("if (a.can_resolve && (a.status === 'open' || a.status === 'acked')) more.push("), 'offered under the same conditions');
+  assert.ok(alerts.includes("if (a.status === 'open') {") && alerts.includes("if (a.status === 'acked' && a.can_resolve)") && alerts.includes("if (a.can_resolve && a.status === 'open') more.push("), 'acknowledge and resolve retain their existing state conditions');
   assert.ok(alerts.includes("post({action:'workflow_mute', source:alert.workflow_source, id:alert.id, minutes})") && alerts.includes("post({action:'workflow_assign', source:a.workflow_source, id:a.id, assignee_id:select.value})"), 'the requests are unchanged');
   // the menu is the Needs attention one, named for its row, and closes the same ways
   assert.match(alerts, /const menu = el\('details', 'attention-menu alert-menu'\);/);
@@ -155,7 +155,7 @@ test('"Computer" where a computer is meant, in the sentences tests used to pin',
   assert.ok(read('portal/public/remote.php').includes("exit('Remote access is not available for this computer.');"));
   assert.ok(read('portal/public/assets/js/westy_queue.js').includes("' (computer #' + item.agent_id + ')'"));
   assert.ok(read('portal/public/work_queue.php').includes(".' (computer #'.$aid.') · '"));
-  assert.ok(alerts.includes('>Computer or device</th>'), 'Alerts keeps "Computer or device": a row there can be a network device');
+  assert.ok(alerts.includes('>Computer or network equipment</th>'), 'Alerts names both kinds of resource');
 });
 
 test('Activity: only the feed\'s own fixed labels are reworded; a name a person or a script gave is left as written', () => {
@@ -288,7 +288,7 @@ test('Open alerts on this computer: the block, its words, and one vocabulary for
   assert.ok(workspace.includes("document.dispatchEvent(new CustomEvent('mp:activity-open'));") && workspace.includes("document.addEventListener('mp:open-alerts-changed'"));
 
   // one vocabulary wherever the two actions are offered
-  assert.ok(alerts.includes(`btn("I'm on it", 'alert-menu-item'`) && alerts.includes("btn('Mark resolved', 'alert-menu-item'"));
+  assert.ok(alerts.includes(`btn("I'm on it", primaryClass`) && alerts.includes("btn('Mark resolved', 'alert-menu-item'"));
   assert.ok(alerts.includes("<b>I'm on it</b>") && alerts.includes('<b>Mark resolved</b>') && !/<b>Acknowledge<\/b>|<b>Resolve<\/b>/.test(alerts));
   assert.ok(noc.includes(`">I'm on it</button>`) && !noc.includes('>Acknowledge</button>') && !noc.includes('Retry acknowledge'));
   assert.ok(alerts.includes("'&tab=timeline#alert-' + Number(a.id)"), 'Review issue on Alerts opens the computer at that alert');

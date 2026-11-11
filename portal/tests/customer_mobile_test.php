@@ -184,7 +184,7 @@ cm_check(str_contains($html,'Alpha &lt;Co&gt;')&&!str_contains($html,'Alpha <Co>
     &&str_contains($html,'Personal')&&str_contains($html,'2026-10-18 09:30:00 UTC')&&str_contains($html,'mobile_devices.php?client=10'),'technician view renders escaped inventory');
 cm_check(!str_contains($html,$uuid(42))&&!str_contains($html,$uuid(30))&&!str_contains($html,$credential)&&!str_contains($html,'synthetic-'),'technician view omits provider identities and secrets');
 ob_start();mp_mobile_tech_render($techClients,$techClients[1],null);$html=(string)ob_get_clean();
-cm_check(str_contains($html,'Not connected to Intune')&&str_contains($html,'2 other customers are not connected'),'unconnected customer explains setup without contacting Microsoft');
+cm_check(str_contains($html,'Not connected to Intune')&&str_contains($html,'2 other clients are not connected'),'unconnected customer explains setup without contacting Microsoft');
 ob_start();mp_mobile_tech_render($techClients,$techClients[0],$techFailure);$html=(string)ob_get_clean();
 cm_check(str_contains($html,'Device list unavailable')&&!str_contains($html,'Google Pixel 9'),'refused inventory shows a reason, not devices');
 
@@ -193,7 +193,7 @@ cm_check(str_contains($html,'Device list unavailable')&&!str_contains($html,'Goo
 ob_start();mp_mobile_tech_render($techClients,$techClients[0],$techInventory);$html=(string)ob_get_clean();
 cm_check(str_contains($html,'<b>3</b> devices')&&str_contains($html,'<b>1</b> Android</span>')&&str_contains($html,'<b>1</b> iPhone or iPad</span>')
     &&str_contains($html,'<b>1</b> Mac</span>')&&str_contains($html,'<b>1</b> needs attention')&&str_contains($html,'<b>1</b> compliance unknown')
-    &&str_contains($html,'1 device needs attention')&&str_contains($html,'How to connect a customer'),'technician view counts devices by type and compliance');
+    &&str_contains($html,'1 device needs attention')&&str_contains($html,'How to connect a client'),'technician view counts devices by type and compliance');
 $techRow=static fn(string $label,string $compliance): array=>['id'=>$uuid(50),'label'=>$label,'hardware'=>'','platform'=>'macos','ownership'=>'company',
     'compliance'=>$compliance,'os_version'=>'','last_reported_at'=>null];
 $techMany=['state'=>'connected','items'=>[$techRow('Fine Mac <ok>','compliant'),$techRow('Late Mac 1 <x>','attention')]];
@@ -204,7 +204,7 @@ cm_check(str_contains($callout,'7 devices need attention')&&str_contains($callou
     &&str_contains($callout,'Late Mac 5</strong> and 2 more')&&!str_contains($callout,'Late Mac 6')&&str_contains($html,'<b>8</b> Macs</span>')
     &&strpos($table,'Late Mac 7')<strpos($table,'Fine Mac &lt;ok&gt;'),'devices that need attention are named (at most five) and listed first');
 ob_start();mp_mobile_tech_render([],null,null);$html=(string)ob_get_clean();
-cm_check(str_contains($html,'No customer is connected yet')&&str_contains($html,'Managed Google Play')&&!str_contains($html,'Devices for'),'no connected customer shows the connection checklist');
+cm_check(str_contains($html,'No client is connected yet')&&str_contains($html,'Managed Google Play')&&!str_contains($html,'Devices for'),'no connected customer shows the connection checklist');
 ob_start();mp_phones_tablets_head('intune',false);$head=(string)ob_get_clean();
 cm_check(str_contains($head,'<h2>Phones &amp; tablets</h2>')&&!str_contains($head,'android_devices.php')&&!str_contains($head,'class="seg"'),'technicians get the Intune view without a view switch');
 ob_start();mp_phones_tablets_head('intune',true);$head=(string)ob_get_clean();
