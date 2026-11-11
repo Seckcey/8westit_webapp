@@ -110,9 +110,29 @@ echo 'ok';`);
     page.on('pageerror',e=>errors.push(e.message));
     await page.goto(base+'/westy_settings.php');
     if(width===1440){
+      const groups=[
+        ['Look',['diagnostics','automatic_diagnostics','alert_automation']],
+        ['Fix',['low_risk_actions','temporary_cleanup','print_repair','shell_commands','file_access','system_tools']],
+        ['Use the screen',['screen_read','computer_use']],
+      ];
+      assert.deepEqual(await page.locator('.westy-capability-group').evaluateAll(items=>items.map(item=>[
+        item.querySelector('legend').textContent.trim(),Array.from(item.querySelectorAll('input[name="capabilities[]"]'),input=>input.value),
+      ])),groups,'each capability appears once in its intended group');
+      const keys=groups.flatMap(([,values])=>values);
+      const renderedKeys=await page.locator('input[name="capabilities[]"]').evaluateAll(items=>items.map(item=>item.value));
+      assert.equal(renderedKeys.length,11,'all eleven catalog keys are shown');
+      assert.equal(new Set(renderedKeys).size,11,'each rendered capability occurs exactly once');
       assert.deepEqual(await page.locator('input[name="capabilities[]"]:checked').evaluateAll(items=>items.map(item=>item.value)),
-        ['diagnostics','automatic_diagnostics','alert_automation','low_risk_actions','temporary_cleanup','print_repair',
-          'screen_read','computer_use','shell_commands','file_access','system_tools'],'exact supported defaults enabled');
+        keys,'exact supported defaults enabled');
+      const saveForm=page.locator('form').filter({has:page.getByRole('button',{name:'Save Westy settings',exact:true})});
+      assert.equal(await saveForm.getAttribute('method'),'post');
+      assert.equal(await saveForm.getAttribute('action'),null,'save posts to the same page');
+      assert.deepEqual(await saveForm.locator('[name]').evaluateAll(items=>items.map(item=>item.name)),
+        ['csrf','revision',...keys.map(()=>'capabilities[]')],'posted field names are unchanged');
+      const resumeForm=page.locator('form').filter({has:page.getByRole('button',{name:'Resume alert investigation',exact:true})});
+      assert.deepEqual(await resumeForm.locator('[name]').evaluateAll(items=>items.map(item=>[item.name,item.type])),
+        [['csrf','hidden'],['action','hidden'],['revision','hidden']],'resume fields stay unchanged');
+      assert.equal(await resumeForm.locator('[name="action"]').inputValue(),'resume');
       assert.ok(await page.getByRole('heading',{name:'Alert investigation is stopped'}).isVisible());
     }
     for(const box of await page.locator('input[name="capabilities[]"]').all())await box.check();
@@ -120,7 +140,7 @@ echo 'ok';`);
     await page.getByRole('button',{name:'Save Westy settings',exact:true}).click();
     await page.getByRole('status').filter({hasText:'Westy settings saved'}).waitFor();
     assert.equal(await page.getByLabel('Print-service repair',{exact:true}).isChecked(),false,'restriction persists');
-    assert.match(await page.locator('body').innerText(),/dangerous or unknown actions always need exact approval/);
+    assert.match(await page.locator('body').innerText(),/Westy always asks before deleting, restarting or doing anything it can't prove is safe/);
     assert.equal(await page.getByRole('link',{name:'Open AI settings'}).getAttribute('href'),'https://id.8westit.com/ai-settings.php');
     assert.equal(await page.getByRole('link',{name:'Review current assistant configuration'}).getAttribute('href'),'automation_approvals.php?focus=assistant#assistant','stale explicit review has an actionable current configuration path');
     if(width===1440){
@@ -133,6 +153,9 @@ echo 'ok';`);
     assert.ok(await page.locator('main').evaluate(el=>el.getBoundingClientRect().width)>width*.65,'settings use the available content width');
     await page.screenshot({path:path.join(shots,'westy-settings-'+width+'.png'),fullPage:true});
     assert.equal((await context.request.get(base+'/westy_settings.php',{headers:{'X-Fixture-Role':'tech'}})).status(),403,'settings refuse nonadmin');
+    const refusedPost=await context.request.post(base+'/westy_settings.php',{headers:{'X-Fixture-Role':'tech'},form:{csrf:'wrong',revision:'1'}});
+    assert.equal(refusedPost.status(),403,'settings refuse nonadmin POST');
+    assert.equal(await refusedPost.text(),'A workspace administrator manages these settings.','administrator check still precedes submission handling');
     assert.equal((await context.request.post(base+'/westy_settings.php',{form:{csrf:'wrong',revision:'1'}})).status(),403,'settings refuse invalid CSRF');
     await page.goto(base+'/customer_monitoring.php?id=10');
     assert.equal(await page.title(),'Client monitoring');

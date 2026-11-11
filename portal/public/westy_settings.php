@@ -30,18 +30,34 @@ $intake=$policy===null?null:westy_intake_state(db());
 $assistantApproval=function_exists('ai_assistant_approval_state')?ai_assistant_approval_state():null;
 layout_header('Westy settings',$user);
 ?>
+<div class="westy-capabilities">
 <div class="page-head"><div><h1>Westy settings</h1><p class="muted">Set what Westy may do for this workspace.</p></div><a class="btn-ghost" href="work_queue.php">View work queue</a></div>
 <?php if($saved):?><p class="alert alert-ok" role="status">Westy settings saved. New work and command delivery use these restrictions.</p><?php endif;?>
 <?php if($resumed):?><p class="alert alert-ok" role="status">Automatic alert investigation resumed. New eligible alerts can enter the queue.</p><?php endif;?>
 <?php if($error!==null):?><div class="alert" role="alert"><p><?= e($error) ?></p><a class="btn-ghost" href="westy_settings.php">Reload current settings</a></div><?php endif;?>
-<section class="card settings-section"><h2>Supported capabilities are enabled by default</h2><p>Westy can read computer facts, investigate supported alerts and run reviewed checks automatically. Restrict any capability below. A feature also needs a supported connected device, current access and its required service setup.</p><p><strong>Deletion, disruptive restarts and other dangerous or unknown actions always need exact approval.</strong> Enabling a capability does not grant that approval. Desktop control also requires an active user-authorized session, and Stop ends that session.</p><p>Existing personal “Ask first” choices remain in effect. <a class="btn-ghost" href="account.php#westy">My preferences</a>.</p></section>
+<div class="mp-callout"><div><strong>Westy always asks before deleting, restarting or doing anything it can't prove is safe.</strong><p>Turning something on here never skips that.</p></div></div>
+<p class="muted">Capabilities need a supported, connected computer, current access and the required service setup. Existing personal “Ask first” choices remain in effect. <a href="account.php#westy">My preferences</a>.</p>
 <?php if($policy===null):?><p class="alert" role="alert">The capability settings migration has not been installed. Existing settings remain active.</p><?php else:?>
 <?php if($intake['stopped']):?><section class="card settings-section"><h2>Alert investigation is stopped</h2><p>Saving capability settings leaves this Stop decision in place. Resume when the current queue has finished stopping. Stopped, deferred and previously attempted items will not restart automatically.</p><form method="post"><input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>"><input type="hidden" name="action" value="resume"><input type="hidden" name="revision" value="<?= (int)$intake['revision'] ?>"><button class="btn-primary" type="submit">Resume alert investigation</button></form></section><?php endif;?>
+<?php
+// Presentation only: the catalog and stored policy remain the source of labels, help and checked states.
+$capabilityCatalog=westy_capability_catalog();
+$capabilityGroups=[
+    'Look'=>['diagnostics','automatic_diagnostics','alert_automation'],
+    'Fix'=>['low_risk_actions','temporary_cleanup','print_repair','shell_commands','file_access','system_tools'],
+    'Use the screen'=>['screen_read','computer_use'],
+];
+?>
 <form method="post" class="card settings-section"><input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>"><input type="hidden" name="revision" value="<?= (int)$policy['revision'] ?>">
-<?php foreach(westy_capability_catalog() as $key=>$description):?><label class="check settings-check"><input type="checkbox" name="capabilities[]" value="<?= e($key) ?>"<?= $policy['capabilities'][$key]?' checked':'' ?> aria-labelledby="capability-label-<?= e($key) ?>" aria-describedby="capability-help-<?= e($key) ?>"><span><strong id="capability-label-<?= e($key) ?>"><?= e($description['label']) ?></strong><br><span class="muted small" id="capability-help-<?= e($key) ?>"><?= e($description['help']) ?></span></span></label><?php endforeach;?>
+<?php foreach($capabilityGroups as $heading=>$keys):?>
+<fieldset class="westy-capability-group"><legend><?= e($heading) ?></legend>
+<?php foreach($keys as $key):$description=$capabilityCatalog[$key];?><label class="check settings-check"><input type="checkbox" name="capabilities[]" value="<?= e($key) ?>"<?= $policy['capabilities'][$key]?' checked':'' ?> aria-labelledby="capability-label-<?= e($key) ?>" aria-describedby="capability-help-<?= e($key) ?>"><span><strong id="capability-label-<?= e($key) ?>"><?= e($description['label']) ?></strong><span class="muted small" id="capability-help-<?= e($key) ?>"><?= e($description['help']) ?></span></span></label><?php endforeach;?>
+</fieldset>
+<?php endforeach;?>
 <p class="muted">Restrictions take effect before new commands are delivered. A command already delivered may still be running; its outcome must be reconciled before conflicting work.</p>
 <div class="settings-actions"><button class="btn-primary" type="submit">Save Westy settings</button><button class="btn-ghost" type="reset">Cancel changes</button></div></form>
 <?php endif;?>
 <section class="card settings-section"><h2>AI provider and model</h2><p>Manage your workspace’s AI connection in 8 West ID.</p><a class="btn-ghost" href="https://id.8westit.com/ai-settings.php">Open AI settings in 8 West ID</a>
 <?php if($assistantApproval!==null&&($assistantApproval['state']??'')!=='approved'):?><p>Your recorded assistant review does not currently permit this configuration. If you changed its provider, model or reasoning effort, review the current configuration. Existing restrictions remain in place until that review.</p><a class="btn-ghost" href="automation_approvals.php?focus=assistant#assistant">Review current assistant configuration</a><?php endif;?></section>
+</div>
 <?php layout_footer(); ?>

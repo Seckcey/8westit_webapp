@@ -95,23 +95,39 @@ function pv_value_plain(string $path, string|int|float|bool|null $leaf): string
 }
 
 /**
- * The group a setting is shown under, and where that group is changed. Display only. A key this page does
- * not know lands in "Other settings" with its stored name beside it, so nothing is hidden.
+ * The group a setting is shown under, and the page that changes that group. Display only.
+ *
+ * A group is the settings ONE page writes, so its link can never lead to a page that cannot change them:
+ *   updates     patch_settings, written by the update rules on the Updates page;
+ *   alerts      thresholds, written by the computer alert rules on the Alerts page;
+ *   monitoring  and remote: the keys a rule set may hold (policy_admin_authorable_keys() in lib/policy_admin.php),
+ *               written on Policies. Sensor settings are known by their prefix and not by name: every
+ *               sensor a rule set validates is one it may hold, and one sensor's name is kept to the files
+ *               its own guard allows. A test keeps this page and that library in step;
+ *   other       everything else. This page does not know a page that changes those, so the group has no link,
+ *               and each setting shows its stored name so nothing is hidden.
  */
 const PV_GROUPS = [
     'updates'    => ['Updates', 'patches.php', 'Change update rules'],
-    'monitoring' => ['Monitoring and alerts', 'policies.php?tab=assignments', 'Change rule sets'],
+    'alerts'     => ['Alert levels', 'alerts.php', 'Change alert rules'],
+    'monitoring' => ['Monitoring', 'policies.php?tab=assignments', 'Change rule sets'],
     'remote'     => ['Remote control and tools', 'policies.php?tab=assignments', 'Change rule sets'],
-    'other'      => ['Other settings', 'policies.php?tab=assignments', 'Change rule sets'],
+    'other'      => ['Other settings', '', ''],
+];
+const PV_RULE_SET_KEYS = [
+    'monitoring' => ['metrics_interval_s', 'monitor_services', 'monitor_processes', 'monitor_event_logs', 'alert_dependency'],
+    'remote'     => ['allow_remote', 'allowed_tools', 'deny', 'auto_approve_tiers', 'max_blast_radius'],
 ];
 
 function pv_setting_group(string $path): string
 {
     $top = explode('.', $path)[0];
     if ($top === 'patch_settings') return 'updates';
-    if (in_array($top, ['metrics_interval_s', 'monitor_services', 'services', 'offline_after_min', 'thresholds', 'alert_dependency'], true)
-        || strncmp($top, 'sensor_', 7) === 0) return 'monitoring';
-    if (in_array($top, ['allow_remote', 'allowed_tools', 'deny', 'auto_approve_tiers', 'max_blast_radius'], true)) return 'remote';
+    if ($top === 'thresholds') return 'alerts';
+    foreach (PV_RULE_SET_KEYS as $group => $keys) {
+        if (in_array($top, $keys, true)) return $group;
+    }
+    if (strncmp($top, 'sensor_', 7) === 0) return 'monitoring';
     return 'other';
 }
 
@@ -252,7 +268,7 @@ $missing = array_values(array_filter([empty($chain['site_id']) ? 'site' : '', em
   ?>
   <?php foreach ($grouped as $groupKey => $groupLeaves): if ($groupLeaves === []) continue; [$groupName, $groupHref, $groupChange] = PV_GROUPS[$groupKey]; ?>
   <div class="pv-group" data-pv-group="<?= e($groupKey) ?>">
-  <div class="pv-group-head"><h4><?= e($groupName) ?></h4><a class="btn-sm btn-ghost" href="<?= e($groupHref) ?>"><?= e($groupChange) ?></a></div>
+  <div class="pv-group-head"><h4><?= e($groupName) ?></h4><?php if ($groupHref !== ''): ?><a class="btn-sm btn-ghost" href="<?= e($groupHref) ?>"><?= e($groupChange) ?></a><?php else: ?><span class="muted small">Not changed on the Updates, Alerts or Policies page</span><?php endif; ?></div>
   <table class="grid mini pv-rules fleet-stack fs-pv">
     <thead><tr><th>Setting</th><th>Value</th><th>Set by</th></tr></thead>
     <tbody>
