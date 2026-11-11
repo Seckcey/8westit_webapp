@@ -40,3 +40,17 @@ test('the technician view says "client", tells times on the person\'s clock and 
  // still read-only: the view has no form and no request
  assert.doesNotMatch(shown,/<form|method="post"|fetch\(|XMLHttpRequest/);
 });
+
+test('the Google Android view says "client" too, and only its words changed',()=>{
+ for(const file of ['portal/lib/android_management_view.php','portal/lib/android_operations_view.php']){
+  const view=read(file);
+  // what the page prints: everything outside a PHP tag and outside an HTML tag
+  const printed=view.replace(/<\?(php|=)[\s\S]*?\?>/g,' ').replace(/<\?php[\s\S]*$/,' ').replace(/<[^>]*>/g,' ');
+  assert.doesNotMatch(printed,/customer/i,file);
+  assert.ok(view.includes('<th>Client</th>'),file);
+ }
+ // the code's own names are as they were: the list the page is given, and the fields its forms post
+ const management=read('portal/lib/android_management_view.php');
+ assert.ok(management.includes('function android_render_page(array $state,array $customers,array $devices,string $csrf,?array $flash=null):void'));
+ assert.ok(management.includes('<label>Client<select name="client_id" required>')&&management.includes('foreach($customers as$c)'));
+});
