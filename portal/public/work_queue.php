@@ -116,7 +116,7 @@ $renderViews = static function (bool $first) use ($openCount, $historyCount, $ig
 
 layout_header('Needs attention', $user);
 ?>
-<link rel="stylesheet" href="assets/css/attention.css?v=<?= e(MP_ASSET_VER) ?>-workfirst4">
+<link rel="stylesheet" href="assets/css/attention.css?v=<?= e(MP_ASSET_VER) ?>-workfirst5">
 <link rel="stylesheet" href="assets/css/westy_queue.css?v=20261002">
 <div class="attention-page">
 <div class="page-head attention-head">
@@ -373,8 +373,15 @@ layout_header('Needs attention', $user);
     var menus = Array.prototype.slice.call(document.querySelectorAll('.attention-menu'));
     menus.forEach(function (menu) {
       menu.addEventListener('toggle', function () {
+        menu.classList.remove('opens-up');
         if (!menu.open) return;
         menus.forEach(function (other) { if (other !== menu) other.open = false; });
+        // The menu opens under its button. Where that would run past the bottom of the list (the last
+        // rows) and there is room above the button inside the list, it opens upward instead.
+        var panel = menu.lastElementChild, card = menu.closest('.attention-list');   // the panel is the element after the button
+        if (!panel || !card) return;
+        var box = panel.getBoundingClientRect(), frame = card.getBoundingClientRect(), opener = menu.getBoundingClientRect();
+        if (box.bottom > frame.bottom && opener.top - box.height - 6 >= frame.top) menu.classList.add('opens-up');
       });
       menu.addEventListener('focusout', function (ev) {
         // relatedTarget is where focus went; null means it left the page or a plain click, which the

@@ -18,7 +18,7 @@ release log: do not add dated release entries. Git history keeps every earlier v
 
 ### New look, search, and rebuilt technician pages in production
 
-Production serves `97ae05068ecc46e8d8e49d42213255aa8a320ab4`. Every signed-in
+Production serves `53f94c1e459e461b2854173a898c60c08b86bc6c`. Every signed-in
 page uses one shared look: design tokens, a rail that marks the current page
 and groups its links, and a top bar with search (**Ctrl K**), **Add computer**,
 the app launcher and the account menu. Four areas have plain names in the rail,
@@ -46,20 +46,27 @@ automation review pages say in plain words what is switched on and what must be
 approved before anything runs, and administrators find the server setting names
 in a closed **Technical details** fold.
 
-The latest runtime update replaced 68 files and added three. All 508 files
-under `lib`, `public`, `resources` and `cron` match the commit by SHA-256, and
-the rollback archive `20261110T103555Z-bd77e5c27e9c-to-97ae05068ecc` holds the
-68 preimages. Production verification covered deployed file hashes, the public
-sign-in page, signed-out redirects and a PHP error log with no new entries.
-Nobody signed in on production for either release. The screens were reviewed
-from the screens gallery (`portal/tests/screens_gallery.mjs`), which renders
-every page screen with made-up data in light, dark and phone views; before the
-second release every screen that changed was checked again in all three.
+A third release, on 2026-11-11 at 00:12 UTC, gave each page one name in the
+rail, the browser tab and its heading, and calls a managed machine a computer
+everywhere. Alerts and **Needs attention** have a row menu that opens under
+its own button and opens upward on the last rows; usage tiles turn amber at 75%
+and red at 90%; alert-triggered fixes have one name; and more tables stack into
+labelled rows before they would be cut off.
 
-The two approved SNMP monitors resumed 67 seconds after the scoped Stop
+The latest runtime update replaced 63 files and added none. All 508 files
+under `lib`, `public`, `resources` and `cron` match the commit by SHA-256, and
+the rollback archive `20261111T001226Z-97ae05068ecc-to-53f94c1e459e` holds the
+63 preimages. Production verification covered deployed file hashes, the public
+sign-in page, signed-out redirects and an empty PHP error log. Nobody signed in
+on production for any of the three releases. The screens were reviewed from the
+screens gallery (`portal/tests/screens_gallery.mjs`), which renders every page
+screen with made-up data in light, dark and phone views; before each later
+release every screen that changed was checked again in all three.
+
+The two approved SNMP monitors resumed 58 seconds after the scoped Stop
 began, with zero canceled runs or credential tests and no missed poll. Each
 monitor completed two healthy scheduled polls. The following scheduled rollup
-completed at **2026-11-10 10:37:01 UTC**. The deployment restored the original
+completed at **2026-11-11 00:22:01 UTC**. The deployment restored the original
 cron files and timers.
 
 [New look PR #815](https://github.com/Seckcey/8westit_webapp/pull/815) ·
@@ -78,7 +85,11 @@ cron files and timers.
 [Technician pages PR #830](https://github.com/Seckcey/8westit_webapp/pull/830) ·
 [Release fixes PR #832](https://github.com/Seckcey/8westit_webapp/pull/832),
 [PR #835](https://github.com/Seckcey/8westit_webapp/pull/835) and
-[PR #836](https://github.com/Seckcey/8westit_webapp/pull/836)
+[PR #836](https://github.com/Seckcey/8westit_webapp/pull/836) ·
+[Names PR #831](https://github.com/Seckcey/8westit_webapp/pull/831) ·
+[Alerts row menu PR #833](https://github.com/Seckcey/8westit_webapp/pull/833) ·
+[Fleet words PR #834](https://github.com/Seckcey/8westit_webapp/pull/834) ·
+[Needs attention menu PR #842](https://github.com/Seckcey/8westit_webapp/pull/842)
 
 ### Shared Settings, device navigation, and client People in production
 

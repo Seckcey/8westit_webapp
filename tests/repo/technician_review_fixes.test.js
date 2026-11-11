@@ -42,8 +42,8 @@ test('Alerts: a row shows Review and a menu; the menu holds the same actions wit
   assert.match(alerts, /if \(more\.length\) actions\.appendChild\(rowMenu\(a\.device, more\)\);/);
   assert.ok(!alerts.includes("'btn-sm btn-ghost', () => act1(") && !alerts.includes("'btn-sm btn-ghost', () => workflowMute("), 'no action button sits in the row itself');
   // every action a technician had is still there, sending what it sent before
-  assert.ok(alerts.includes("more.push(btn('Acknowledge', 'alert-menu-item', () => act1(a.ack_action || 'ack', a.id)));"), 'Acknowledge');
-  assert.ok(alerts.includes("more.push(btn('Resolve', 'alert-menu-item', () => act1('resolve', a.id)));"), 'Resolve');
+  assert.ok(alerts.includes(`more.push(btn("I'm on it", 'alert-menu-item', () => act1(a.ack_action || 'ack', a.id)));`), "I'm on it (acknowledge)");
+  assert.ok(alerts.includes("more.push(btn('Mark resolved', 'alert-menu-item', () => act1('resolve', a.id)));"), 'Mark resolved');
   assert.ok(alerts.includes("btn('Unmute', 'alert-menu-item', () => workflowMute(a, 0));"), 'Unmute');
   assert.ok(alerts.includes("btn('Mute', 'btn-sm btn-ghost alert-menu-mute-go', () => workflowMute(a, Number(choices.value)))"), 'Mute, with the chosen time');
   // Mute reads as a label, a length and a button that applies it: never a label with no control
@@ -102,7 +102,7 @@ test('Computer page: computer wording, plain Activity names, tabs and commands t
   assert.match(computerCss, /\.ep-windows \.mp-tile,[^{]*\{padding:0;border-left:0\}/, 'usage tiles share one left edge');
   // one word for "no reading", and a bar whose colour follows its level (run in phase1_4_telemetry.test.js)
   const agentPage = read('portal/public/agent.php');
-  assert.ok(agentPage.includes('data-rate="<?= e($key) ?>">—</div>') && !agentPage.includes('>Unavailable</div>'), 'a rate starts as the same dash as the other tiles');
+  assert.ok(agentPage.includes('data-rate="<?= e($key) ?>">Not reported</div>') && !agentPage.includes('>Unavailable</div>'), 'a rate with no reading says "Not reported", as every other tile does');
   assert.match(agentPage, /class="mp-bar-fill<\?= \$val !== null && \$val >= 90 \? ' is-full' : \(\$val !== null && \$val >= 75 \? ' is-high' : ''\) \?>"/, 'the first paint uses the same levels as the live update');
   assert.match(computerCss, /\.ep-windows \.mp-bar-fill\[data-bar\]\.is-high\{background:var\(--amber\)\}/);
   assert.match(computerCss, /\.ep-windows \.mp-bar-fill\[data-bar\]\.is-full\{background:var\(--mp-urgent\)\}/);
@@ -137,9 +137,15 @@ test('Row menus: plain labels, a note under the choices, and an honest screensho
   const gallery = read('portal/tests/screens_gallery.mjs');
   assert.match(gallery, /await page\.click\(click, \{ timeout: 5000 \}\);[\s\S]{0,700}await page\.evaluate\(\(\) => window\.scrollTo\(0, 0\)\);/, 'the gallery returns to the top after a click, so the parked skip link is not drawn on the page');
   assert.ok(gallery.includes('skip_link_focused'), 'and records whether the skip link has focus');
-  // Needs attention: the menu opens under the whole action cell, so it hides no button of its own row
-  assert.ok(attentionCss.includes('.attention-list .grid td.attention-action{position:relative;white-space:nowrap}'));
-  assert.ok(attentionCss.includes('.attention-list .attention-menu{position:static}') && attentionCss.includes('.attention-list .attention-menu-panel{top:calc(100% - 8px);right:14px}'));
+  // Needs attention: the menu is anchored to its own "…" button, 6px under it, as the Alerts menu is
+  assert.ok(attentionCss.includes('.attention-menu{position:relative;') && attentionCss.includes('.attention-menu-panel{position:absolute;z-index:20;right:0;top:calc(100% + 6px);'));
+  assert.ok(!attentionCss.includes('.attention-list .attention-menu{position:static}') && !attentionCss.includes('top:calc(100% - 8px)'), 'not to the bottom of the row');
+  assert.ok(attentionCss.includes('background:var(--surface);box-shadow:var(--shadow-pop)') , 'an opaque surface with a shadow');
+  // the button it covers is not drawn while it is open, so no edge shows around the menu; it can still take focus
+  assert.ok(attentionCss.includes('.attention-list td.attention-action:has(.attention-menu[open]:not(.opens-up)) .attention-westy-link{opacity:0;pointer-events:none}'));
+  // on the last rows it opens upward when there is no room under the button inside the list
+  assert.ok(attentionCss.includes('.attention-menu.opens-up .attention-menu-panel{top:auto;bottom:calc(100% + 6px)}'));
+  assert.ok(queue.includes("if (box.bottom > frame.bottom && opener.top - box.height - 6 >= frame.top) menu.classList.add('opens-up');"));
   // and the gallery opens a menu on the last row of both lists, where a clipped panel would show
   assert.ok(gallery.includes("state: 'row-menu-last', click: '#alerts-body tr:last-child .attention-menu > summary'") && gallery.includes("state: 'row-menu-last', click: '#wq-table tbody tr:nth-last-child(1 of :has(.attention-menu)) .attention-menu > summary'"));
 });
@@ -249,4 +255,101 @@ test('Release fixes: Mute keeps its length beside it, Owner fits, and a computer
   // changed stylesheets carry a new suffix
   assert.ok(alerts.includes('attention.css?v=<?= e(MP_ASSET_VER) ?>-alerts4">'));
   assert.ok(computers.includes('computers.css?v=<?= e(MP_ASSET_VER) ?>-cl4">') && dashboard.includes('-cl4">'));
+});
+
+test('Open alerts on this computer: the block, its words, and one vocabulary for the two actions', () => {
+  const NOTE = 'Resolving closes the alert after you have checked the computer. It does not change the computer.';
+  const script = read('portal/public/assets/js/computer_alerts.js');
+  const nativePage = read('portal/lib/native_workspace.php');
+
+  // the block sits at the top of the Activity panel on both computer pages, hidden until it has a row
+  for (const [name, page] of [['the computer page', workspace], ['the Mac and Linux page', nativePage]]) {
+    assert.match(page, /data-open-alerts[^>]* data-agent-id="<\?= \$id \?>" data-csrf="<\?= e\(\$csrf\) \?>" hidden>/, name + ' has the block, hidden while empty');
+    assert.ok(page.includes('Open alerts on this computer') && page.includes(NOTE), name + ' says what the block is and what resolving does');
+    assert.ok(page.includes('assets/js/computer_alerts.js?v=<?= MP_ASSET_VER ?>-oa2" defer'), name + ' loads the script with its own version suffix');
+  }
+  assert.ok(workspace.indexOf('data-open-alerts') < workspace.indexOf('data-timeline='), 'above the history on the computer page');
+  assert.ok(nativePage.indexOf('data-open-alerts') < nativePage.indexOf('<h2 data-oa-after tabindex="-1">Activity</h2>'), 'above the activity list on the Mac and Linux page');
+  assert.ok(!nativePage.includes('Monitoring alerts'), 'the old list with no actions is gone');
+
+  // it reads the Alerts page's list, narrowed on the server to this computer, and posts the Alerts page's requests
+  assert.ok(script.includes("fetch('alerts_data.php?status=active&agent_id=' + encodeURIComponent(String(agentId))") && script.includes("fetch('alerts_action.php'"));
+  assert.ok(script.includes("{ action: alert.ack_action || 'ack', id: alert.id }") && script.includes("{ action: 'resolve', id: alert.id }"));
+  assert.ok(!/innerHTML|insertAdjacentHTML|document\.write/.test(script), 'everything on screen is text, never markup from the server');
+  assert.ok(script.includes("Number(a.agent_id) === agentId"), 'only this computer\'s alerts');
+  // the words
+  for (const words of ["\"I'm on it\"", "'Mark resolved'", "'Marked resolved'", "'Troubleshoot with Westy'", "'Open, nobody assigned'", "'Being reviewed by '"]) {
+    assert.ok(script.includes(words), 'the block says ' + words);
+  }
+  assert.ok(script.includes("first ? 'btn-sm btn-primary' : 'btn-sm btn-ghost', 'Mark resolved'"), 'one filled button');
+  assert.ok(script.includes("/^#alert-([0-9]+)$/") && script.includes("classList.add('is-target')") && script.includes('}, 2000);'), 'a link to an alert outlines its row for two seconds');
+  // it loads when the Activity panel first opens, and the history is read again after an action
+  assert.ok(workspace.includes("document.dispatchEvent(new CustomEvent('mp:activity-open'));") && workspace.includes("document.addEventListener('mp:open-alerts-changed'"));
+
+  // one vocabulary wherever the two actions are offered
+  assert.ok(alerts.includes(`btn("I'm on it", 'alert-menu-item'`) && alerts.includes("btn('Mark resolved', 'alert-menu-item'"));
+  assert.ok(alerts.includes("<b>I'm on it</b>") && alerts.includes('<b>Mark resolved</b>') && !/<b>Acknowledge<\/b>|<b>Resolve<\/b>/.test(alerts));
+  assert.ok(noc.includes(`">I'm on it</button>`) && !noc.includes('>Acknowledge</button>') && !noc.includes('Retry acknowledge'));
+  assert.ok(alerts.includes("'&tab=timeline#alert-' + Number(a.id)"), 'Review issue on Alerts opens the computer at that alert');
+
+  // must not change: the alert link the queue and Home build, and a Needs attention page that reads nothing
+  assert.ok(read('portal/lib/work_queue.php').includes("'agent.php?id=' . $aid . '&tab=timeline'") || /agent\.php\?id=.*&tab=timeline/.test(read('portal/lib/work_queue.php')));
+  const queuePage = read('portal/public/work_queue.php');
+  assert.ok(!queuePage.includes('fetch(') && !queuePage.includes('computer_alerts.js'), 'Needs attention still makes no request');
+});
+
+test('Open alerts on this computer: one computer from the server, a press that fails, focus, and the links to the block', () => {
+  const script = read('portal/public/assets/js/computer_alerts.js');
+  const nativePage = read('portal/lib/native_workspace.php');
+  const list = read('portal/lib/alerts.php');
+  const endpoint = read('portal/public/alerts_data.php');
+
+  // the server narrows the workspace's own list to one computer, before the cap; the id is a bound parameter
+  assert.ok(list.includes("function alerts_list(string $status = 'active', int $limit = 200, bool $attentionOnly = false, ?int $agentId = null): array"));
+  assert.ok(list.includes("($agentId !== null ? ' AND a.agent_id = ?' : '')"), 'a parameter, never the value');
+  assert.match(list, /function alerts_active_count_for_agent\(int \$agentId\): int\s*\{[\s\S]{0,260}JOIN agents ag ON ag\.id = a\.agent_id AND ag\.tenant_id = \?/, 'the count carries the workspace join');
+  assert.ok(endpoint.includes("filter_var($_GET['agent_id'], FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]])") && endpoint.includes("json_err('agent_id must be a positive whole number', 400)"));
+  assert.ok(endpoint.indexOf("if (!current_user()) json_err('Unauthorized', 401);") < endpoint.indexOf("$_GET['agent_id']"), 'sign-in is checked first, as before');
+  assert.ok(read('.github/workflows/ci.yml').includes('php portal/tests/alert_list_agent_filter_test.php'), 'its test runs in CI');
+
+  // when the server counts more than the rows, the block says so
+  for (const page of [workspace, nativePage]) {
+    assert.ok(page.includes('<p class="oa-problem" data-oa-more hidden>Not every open alert could be listed. <a href="alerts.php">View alerts</a></p>'));
+  }
+  assert.ok(script.includes('var total = Number(data.agent_alert_total);') && script.includes('if (more) more.hidden = !missing;'));
+
+  // a press that was not accepted reads the list again and says why
+  assert.ok(script.includes("load({ after: true, failed: { id: Number(alert.id), status: alert.status }, focus:"), 'the list is read again after a failed press');
+  assert.ok(script.includes("toast(!now || now.status !== plan.failed.status ? 'Someone else already handled this.' : 'That did not save. Try again.');"));
+
+  // a read asked for while one is running keeps what it must still do
+  assert.ok(script.includes('if (loading) { queued = merge(queued, plan); return; }') && script.includes('after: Boolean(a.after || b.after)'), 'the after-action flag survives the queue');
+  assert.ok(!/queued = true|load\(false\)/.test(script), 'no queued read that forgets it');
+
+  // focus after the list is rebuilt: the same row, the next row, or the heading under the block
+  assert.ok(script.includes("var afterBlock = document.querySelector('[data-oa-after]');") && script.includes('target = target || afterBlock;') && script.includes('if (plan && plan.focus) focusAfter(plan.focus);'));
+  assert.ok(workspace.includes('<h4 class="oa-heading oa-history" data-oa-after tabindex="-1">History</h4>'), 'the History heading can take focus');
+  assert.ok(workspace.indexOf('data-oa-after') > workspace.indexOf('data-oa-more'), 'and sits outside the block, so it is there when the block is hidden');
+  assert.match(read('portal/public/assets/js/app.js'), /mp-toast[\s\S]{0,400}setAttribute\('role', ?'status'\)|role="status"[^\n]*mp-toast|mp-toast[^\n]*role="status"/, 'the toast is a polite live region');
+
+  // links to the block: the fragment is handled after the block renders, because it starts hidden
+  assert.ok(workspace.includes('<div class="oa-block" id="open-alerts" data-open-alerts') && nativePage.includes('<section class="ep-section oa-block" id="device-alerts" data-open-alerts'));
+  assert.ok(script.includes("if (!anchorShown && box.id && hash === '#' + box.id) { anchorShown = true; box.scrollIntoView({ block: 'start' }); }"));
+  assert.ok(nativePage.includes("'View alerts', $url . '&tab=activity#device-alerts'"), 'the Mac and Linux Overview links to the block');
+  assert.ok(workspace.includes("'agent.php?id='.$id.'&tab='.$item['tab'].($item['key']==='alerts'?'#open-alerts':'')"), 'the Overview attention row keeps &tab=timeline and adds the block');
+  assert.match(computerCss, /\.oa-block\{scroll-margin-top:96px\}/);
+
+  // one vocabulary in the update gate too
+  const gate = read('portal/lib/patch_health_gate.php');
+  assert.ok(gate.includes("“I\\'m on it” does not clear an alert.") && !gate.includes('Acknowledging an alert'), 'no old word for the action');
+});
+
+test('Small fixes: "Not reported" on usage tiles, a head level with the title, tabs and bars', () => {
+  const agentPage = read('portal/public/agent.php');
+  assert.ok(agentPage.includes("if ($s === null) return 'Not reported';") && agentPage.includes("if ($v === null) return 'Not reported';"), 'the first paint says "Not reported"');
+  const app = read('portal/public/assets/js/app.js');
+  assert.ok(app.includes("span.textContent = has ? fmtPct(v) : 'Not reported';") && app.includes("d.logged_user ? d.logged_user : 'Not reported';"), 'and so does the live update');
+  assert.match(computerCss, /\.ep-heading\{align-items:flex-start\}/, 'the head buttons sit level with the name');
+  assert.match(computerCss, /@media\(max-width:780px\)\{[\s\S]*\.ep-tabs\{flex-wrap:wrap;/, 'the Mac and Linux tabs wrap on a phone');
+  assert.match(computerCss, /html\[data-theme="dark"\] \.ep-windows \.mp-bar,[^{]*\{background:var\(--mp-control-border\)\}/, 'the empty part of a bar is visible in the dark theme');
 });

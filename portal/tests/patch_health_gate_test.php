@@ -57,7 +57,7 @@ t('E: repeated same verdict is deduplicated', mp_ring_gate_observation_next($fir
 $changed = mp_ring_gate_observation_next($first, $ro, 'canary', $v2, '2026-10-10 12:02:00');
 t('E: reason changes retain first observed start', $changed['started_at'] === $first['started_at'] && $changed['reason'] === $v2['reason']);
 $view = mp_ring_gate_observation_view($changed, $ro, strtotime('2026-10-10 12:05:00 UTC'));
-t('E: held age and recovery guidance are truthful', $view['held'] && $view['age_seconds'] === 300 && str_contains($view['action'], 'Acknowledging'));
+t('E: held age and recovery guidance are truthful', $view['held'] && $view['age_seconds'] === 300 && str_contains($view['action'], "“I'm on it” does not clear an alert.") && !str_contains($view['action'], 'Acknowledg'));
 $released = mp_ring_gate_observation_next($changed, $ro, 'canary', ['blocked'=>false, 'reason'=>''], '2026-10-10 12:06:00');
 $view = mp_ring_gate_observation_view($released, $ro, strtotime('2026-10-10 14:00:00 UTC'));
 t('E: release freezes episode duration, never asserts active hold', !$view['held'] && $view['age_seconds'] === 360);

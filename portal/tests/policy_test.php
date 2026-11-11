@@ -55,7 +55,7 @@ if (!@mkdir($root, 0700, true)
 echo "MP_TEMP_ROOT=$root\n";
 
 $portalDir = dirname(__DIR__);
-foreach (['bootstrap.php', 'policy.php'] as $f) {
+foreach (['bootstrap.php', 'policy.php', 'alerts.php', 'customer_monitoring_view.php'] as $f) {
     if (!@copy($portalDir . '/lib/' . $f, $root . '/portal/lib/' . $f)) { fwrite(STDERR, "copy failed: $f\n"); exit(2); }
 }
 $php = "<?php\nreturn " . var_export([
@@ -69,7 +69,18 @@ if (!function_exists('mb_internal_encoding')) { function mb_internal_encoding($e
 require_once $root . '/portal/lib/bootstrap.php';
 require_once $root . '/portal/lib/policy.php';
 
+require_once $root . '/portal/lib/customer_monitoring_view.php';
+
 $PASS = 0; $FAIL = 0;
+t('monitoring preview uses alert floor', mp_monitoring_inherited_placeholder([], 'cpu', 'warning') === '90, inherited');
+$previewAssignments = ['global:' => [['doc' => ['thresholds' => ['cpu' => ['warning' => 80, 'critical' => 92]]]]],
+    'client:10' => [['doc' => ['thresholds' => ['cpu' => ['warning' => 40]]]]],
+    'device:10' => [['doc' => ['thresholds' => ['cpu' => ['warning' => 20]]]]]];
+t('monitoring preview excludes descendants', mp_monitoring_inherited_placeholder($previewAssignments, 'cpu', 'warning') === '80, inherited');
+t('monitoring preview admits unavailable policies', mp_monitoring_inherited_placeholder(null, 'cpu', 'warning') === 'Unavailable');
+$previewAssignments['global:'][0]['doc']['thresholds']['cpu']['enabled'] = false;
+t('monitoring preview preserves disabled rule', mp_monitoring_inherited_placeholder($previewAssignments, 'cpu', 'warning') === 'Not set, inherited');
+
 function t(string $name, bool $cond): void
 {
     global $PASS, $FAIL;

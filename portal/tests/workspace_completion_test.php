@@ -198,7 +198,7 @@ foreach ([true, false] as $admin) {
     $attention = explode('</div></section>', explode('<div class="ep-attention">', $overview)[1])[0];
     preg_match_all('/href="([^"]+)"/', $attention, $attentionLinks);
     t("D: $role attention has only the three expected device tab links", $attentionLinks[1] === [
-        'agent.php?id=1&amp;tab=timeline', 'agent.php?id=1&amp;tab=software', 'agent.php?id=1&amp;tab=console',
+        'agent.php?id=1&amp;tab=timeline#open-alerts', 'agent.php?id=1&amp;tab=software', 'agent.php?id=1&amp;tab=console',
     ]);
     t("D: $role attention has no form or script", !preg_match('/<form|<script|onclick/i', $attention));
     t("D: $role command history remains rendered once", substr_count($html, 'Retained command history') === 1);
