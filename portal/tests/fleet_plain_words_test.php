@@ -91,7 +91,26 @@ words_check(str_contains($missing, 'No computers report this app'), 'Software: a
 words_check(preg_match('/assets\/css\/fleet-screens\.css\?v=[^"<>]+-fleet\d+"/', $h) === 1, 'Software: the page stylesheet is linked with the shared asset version');
 $h = $run('software.php', 'tech', ['licenses' => [$license]]);
 words_check(!str_contains($h, 'license_save') && !str_contains($h, 'license_delete'), 'Software: a technician still gets no license forms');
-words_check(str_contains($h, '<b>No apps listed yet</b><span>They appear once a computer reports what is installed.</span>'), 'Software: empty inventory says what will appear');
+words_check(str_contains($h, '<b>No apps listed yet</b><span>They appear once a computer reports what is installed.</span></div>') && !str_contains($h, '>Clear the search</a>') && !str_contains($h, '>Show all clients</a>'),
+    'Software: empty inventory says what will appear, and offers nothing to clear');
+// The empty list has four causes. A client with nothing reported, a search with no match, and both at once
+// are each said as what they are, and every filter that is on has a link that clears it and keeps the other.
+$quiet = $inventory;
+$quiet[] = ['agent_id' => 3, 'hostname' => 'EXAMPLE-C', 'display_name' => '', 'client_id' => 30, 'client_name' => 'Quiet <i>Office</i>', 'last_seen_at' => null, 'data_json' => json_encode(['software' => []])];
+$h = $run('software.php', 'tech', ['inventory' => $quiet, 'query' => ['client' => '30']]);
+words_check(str_contains($h, '<b>No apps reported for Quiet &lt;i&gt;Office&lt;/i&gt;</b><span>No computer of this client has reported what is installed.</span><a class="btn-ghost" href="software.php">Show all clients</a></div>')
+    && !str_contains($h, 'No apps listed yet') && !str_contains($h, '>Clear the search</a>') && !str_contains($h, 'Quiet <i>'), 'Software: a client with nothing reported is named, and is not "no apps listed yet"');
+$h = $run('software.php', 'tech', ['inventory' => $quiet, 'query' => ['q' => 'zz "nothing" & <b>']]);
+words_check(str_contains($h, '<b>No apps match “zz &quot;nothing&quot; &amp; &lt;b&gt;”</b><span>Try a shorter name, or clear the search.</span><a class="btn-ghost" href="software.php">Clear the search</a></div>')
+    && !str_contains($h, '>Show all clients</a>'), 'Software: a search with no match has a link that clears it');
+$h = $run('software.php', 'tech', ['inventory' => $quiet, 'query' => ['q' => 'Example & Co', 'client' => '30']]);
+words_check(str_contains($h, '<b>No apps match “Example &amp; Co” for Quiet &lt;i&gt;Office&lt;/i&gt;</b>')
+    && str_contains($h, '<a class="btn-ghost" href="software.php?client=30">Clear the search</a><a class="btn-ghost" href="software.php?q=Example+%26+Co">Show all clients</a></div>'),
+    'Software: with both on, each link clears one filter and keeps the other');
+$h = $run('software.php', 'tech', ['inventory' => $quiet, 'query' => ['client' => '999']]);
+words_check(str_contains($h, '<b>No apps reported for this client</b>') && str_contains($h, '<a class="btn-ghost" href="software.php">Show all clients</a>'), 'Software: a client the list does not know is still told apart from an empty workspace');
+$h = $run('software.php', 'tech', ['inventory' => $quiet, 'query' => ['client' => '10']]);
+words_check(!str_contains($h, 'class="mp-empty"><span class="mp-empty-ico" aria-hidden="true"><svg></svg></span><b>No apps') && str_contains($h, 'Example Browser'), 'Software: a client with apps shows them, not an empty state');
 $page = static fn (string $rel): string => str_replace("\r\n", "\n", (string)file_get_contents(__DIR__ . '/../' . $rel));
 // Every empty state on these pages is a title and a sentence with the shared line icon; none uses an emoji or a typed glyph.
 foreach (['public/software.php' => 3, 'public/policies.php' => 4, 'public/policy_preview.php' => 1, 'public/automation_approvals.php' => 2] as $file => $expected) {
@@ -290,6 +309,24 @@ foreach (['automation_approvals.php', 'automation_closeout.php', 'automation_rev
     words_check(!str_contains($text, 'Back to Automatic Fixes'), "$file no longer says Back to Automatic Fixes");
 }
 words_check(str_contains($src('public/security.php'), '<a href="bitdefender.php">Protection</a>'), 'Computer security links to Protection by its new name');
+// Computer security: the head figures are tiles and the filter is one-click choices. The nine filter values
+// the page accepts are the nine it offers, each once; a figure whose report is not complete is never a number.
+$sec = $src('public/security.php');
+words_check(preg_match("/\\\$filterOptions = \[([^\]]+)\];/", $sec, $accepted) === 1 && preg_match("/\\\$filterGroups = \[(.*?)\n      \];/s", $sec, $offered) === 1, 'Computer security: the accepted and the offered filters can be read');
+preg_match_all("/'([a-z_]+)'/", $accepted[1], $acceptedKeys); preg_match_all("/'([a-z_]+)' => '/", $offered[1], $offeredKeys);
+$sortedAccepted = $acceptedKeys[1]; $sortedOffered = $offeredKeys[1]; sort($sortedAccepted); sort($sortedOffered);
+words_check($sortedAccepted === $sortedOffered && count($offeredKeys[1]) === 9 && $offeredKeys[1][0] === 'all', 'Computer security offers exactly the nine filters it accepts, each once, starting with All computers');
+words_check(!str_contains($sec, '<select name="filter">') && !str_contains($sec, 'class="stat-pills"') && !str_contains($sec, '</b> endpoint evidence</span>') && !str_contains($sec, '</b> incident evidence</span>'),
+    'The filter drop-down and the pills, with their "evidence" labels, are gone');
+words_check(str_contains($sec, "\$params = array_filter(['filter' => \$value === 'all' ? '' : \$value, 'q' => \$query], static fn (string \$v): bool => \$v !== '');")
+    && str_contains($sec, "<?php if (\$filter !== 'all'): ?><input type=\"hidden\" name=\"filter\" value=\"<?= e(\$filter) ?>\"><?php endif; ?>"), 'A filter choice keeps the search, and a search keeps the filter');
+words_check(str_contains($sec, '<small><?= count(mp_security_gateway_filter_endpoints($endpoints, $query, $value)) ?></small>') && str_contains($sec, '<?php if (is_array($endpoints)): ?>' . "\n" . '    <div class="sec-filters">'),
+    'Each choice shows its count from the same filter the list uses, and no choices are drawn when the list could not be read');
+words_check(substr_count($sec, '<span class="mp-stat-val sec-na">Not available</span>') === 4 && str_contains($sec, "\$inventoryKnown = \$summary['endpoint_status']['state'] === 'complete';")
+    && str_contains($sec, "\$incidentsKnown = \$summary['incident_status']['state'] === 'complete';") && str_contains($sec, 'Threat incident report: <?= e(mp_security_gateway_component_label('),
+    'A figure whose report is not complete reads "Not available" with the report\'s state');
+words_check(str_contains($sec, '<section class="card security-computers" id="security-computers">') && str_contains($sec, "\$filterUrl('current')") && str_contains($sec, "\$filterUrl('attention')")
+    && str_contains($sec, 'security.css?v=<?= e(MP_ASSET_VER) ?>-sec4'), 'The two figures that have a list open it, filtered');
 
 // Strings other tests pin stay exactly as they were. Changing any of them is the owner's decision.
 $pinned = [

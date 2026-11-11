@@ -163,6 +163,7 @@ jobs:
           php portal/tests/approvals_inbox_page_test.php
           php portal/tests/automatic_fixes_page_test.php
           php portal/tests/schedule_scope_tenant_test.php
+          php portal/tests/security_tiles_test.php
           php portal/tests/tenancy_test.php
           php portal/tests/tenant_cron_fanout_test.php
           php portal/tests/tenancy_pool_preflight_test.php
