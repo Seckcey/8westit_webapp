@@ -8,7 +8,8 @@
 
 /* The Setting-up guide sits in the page here, above the list. Floating in the corner, as it does on other
    pages, it covered the script and the Approve and Reject buttons of whatever card was under it. */
-#mp-guide.mp-guide{position:relative;inset:auto;width:auto;max-width:none;margin:0 0 16px;box-shadow:none;animation:none;z-index:auto}
+#mp-guide.mp-guide{position:relative;inset:auto;width:auto;max-width:none;margin:0 0 16px;box-shadow:none;animation:none;z-index:auto;border:1px solid var(--blue)}
+#mp-guide.mp-guide.is-done{border-color:var(--green)}
 
 /* What a closed fold holds takes no room at all. A browser keeps the hidden content's box, and a hidden
    history table in a one-line row made that row, and the page, wider than the window. */

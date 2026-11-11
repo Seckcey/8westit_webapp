@@ -179,6 +179,8 @@ const PUBLIC_SCREENS = ['login.php', 'setup.php', 'password_reset.php'];
  *   click: '<css>'  presses the first element that matches once the page has loaded (a row's "…" menu, say)
  *   prepare: 'three' | 'done'  first records the decisions of that Automation Approvals dataset (once per
  *                   dataset; see __gallery_approvals.php). Use with dataset: 'approvals_three' | 'approvals_done'
+ *   paused: true    the two server switches for scheduled tasks and alert-triggered fixes read off for this
+ *                   one screenshot (the cookie mp_gallery_paused; see screens_gallery_stubs.php)
  *   waitFor: '<css>' waits for that element before the screenshot (something a script builds after the page loads)
  *   holdTimers: true  the page's timers of two seconds or more do not fire, so a mark that is shown briefly
  *                   (the outline on a row a link points at) is still there when the screenshot is taken
@@ -298,7 +300,21 @@ const SCREEN_STATES = {
     { state: 'row-menu-last', click: '#wq-table tbody tr:nth-last-child(1 of :has(.attention-menu)) .attention-menu > summary' }],
   'alerts.php': [{ state: 'default' }, { state: 'row-menu', click: '#alerts-body .attention-menu > summary' },
     { state: 'row-menu-last', click: '#alerts-body tr:last-child .attention-menu > summary' }],
-  'automation.php': [{ state: 'default' }],
+  // Scripts and fixes: the four tabs, the forms behind the "New" buttons, and the statuses a row can have.
+  // "approved" uses the dataset where every item is approved for the version it has, so rows read On and Off;
+  // "paused-by-server" is the same with both server switches off.
+  'automation.php': [{ state: 'default' },
+    { state: 'approved', dataset: 'approvals_done', prepare: 'done' },
+    { state: 'paused-by-server', dataset: 'approvals_done', prepare: 'done', paused: true },
+    { state: 'administrator-details', paused: true, click: 'a[data-open="sec-switches"]' },   // the callout's link, followed in the page
+    { state: 'new-scheduled-task', query: 'new=schedule', roles: ['admin'] },                  // as the server opens it
+    { state: 'new-alert-triggered-fix', click: 'a[data-new="au"]', roles: ['admin'] },        // as the button opens it
+    { state: 'safety-limits-open', click: '#automation-1 .fx-limits > summary' },
+    { state: 'fix-library', query: 'tab=library' },
+    { state: 'new-script', query: 'tab=library&new=script', roles: ['admin'] },
+    { state: 'activity', query: 'tab=activity' },
+    { state: 'activity-from-a-link', query: 'from=guide#sec-activity' },                          // a link to a place on another tab
+    { state: 'safety-checks', query: 'tab=safety' }],
   // The inbox. "default" is the full workspace, where nothing has a decision for its current version.
   // The other states use two copies of it in which the gallery has recorded real decisions.
   'automation_approvals.php': [{ state: 'default' },
@@ -317,6 +333,7 @@ const DATASET_STATES = [
   ['clients.php', 'empty', 'empty-workspace'],
   ['computers.php', 'empty', 'empty-workspace'],
   ['work_queue.php', 'empty', 'empty-workspace'],
+  ['automation.php', 'empty', 'empty-workspace'],
   ['index.php', 'first_run', 'first-run'],
   ['deploy.php', 'first_run', 'first-run'],
   ['setup.php', 'fresh_install', 'fresh-install'],
@@ -606,7 +623,7 @@ function gitHead() {
   return r.status === 0 ? r.stdout.trim() : null;
 }
 
-async function capture(ctx, { screen, role, state, dataset, view, query, openDetails, connected, sso, open, type, escape, click, waitFor, holdTimers, steps, prepare }) {
+async function capture(ctx, { screen, role, state, dataset, view, query, openDetails, connected, sso, open, type, escape, click, waitFor, holdTimers, steps, prepare, paused }) {
   const name = `${screen.replace(/\.php$/, '')}__${role || 'signed-out'}__${state}__${view.key}`;
   const file = `${name}.png`;
   const url = `/${screen}${query ? `?${query}` : ''}`;
@@ -619,6 +636,7 @@ async function capture(ctx, { screen, role, state, dataset, view, query, openDet
     const r = await ctx.context.request.get(`${BASE}/__gallery_approvals.php?set=${prepare}`);
     if (r.status() !== 200) throw new Error(`the gallery could not record the "${prepare}" approvals (${r.status()}): ${(await r.text()).slice(0, 300)}`);
   }
+  if (paused) await ctx.context.addCookies([{ name: 'mp_gallery_paused', value: '1', url: BASE }]);
   const page = await ctx.context.newPage();
   const consoleErrors = [];
   const pageErrors = [];
@@ -820,6 +838,7 @@ async function capture(ctx, { screen, role, state, dataset, view, query, openDet
   }
   await Promise.all(pendingBodies);
   await page.close();
+  if (paused) await ctx.context.clearCookies({ name: 'mp_gallery_paused' });
   await new Promise((r) => setTimeout(r, 50));
   entry.console_errors = consoleErrors;
   entry.page_errors = pageErrors;

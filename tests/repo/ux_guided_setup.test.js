@@ -81,11 +81,12 @@ test('every setup path starts the walk', () => {
 test('the bar renders on every page the walk crosses, with one button and an escape', () => {
   for (const [name, page] of [['hub', HUB], ['approvals', APPROVALS], ['catalog', CATALOG]]) {
     assert.match(page, /mp_guide_current\(\)/, `${name} must compute the bar`);
-    assert.match(page, /🧭 Setting up "/, `${name} must name what is being set up`);
+    assert.match(page, /\('Setting up "' \. e\(\$mpGuide\['name'\]\)/, `${name} must name what is being set up`);
+    assert.doesNotMatch(page, /🧭|🎉/, `${name} says it in words, with no emoji`);
     assert.match(page, /— step ' \. \(int\)\$mpGuide\['step'\] \. ' of ' \. \(int\)\$mpGuide\['total'\]/,
       `${name} must say which step of how many`);
     assert.match(page, /\?guide_dismiss=1/, `${name} must offer the escape hatch`);
-    assert.match(page, /🎉 All set!/, `${name} must celebrate the finish`);
+    assert.match(page, /\$mpGuide\['done'\] \? 'All set!' : /, `${name} must say when it is finished`);
   }
   assert.match(HUB, /mp_guide_handle_dismiss\('automation\.php'\)/, 'the hub handles the escape');
   assert.match(APPROVALS, /mp_guide_handle_dismiss\('automation_approvals\.php'\)/, 'approvals handles the escape');
@@ -188,10 +189,13 @@ test('the schedule step lands on an OPEN, pre-filled form — not a collapsed ti
   assert.match(GUIDE, /'href' => 'automation\.php\?guide_schedule=' \. \$id \. '#sec-sched'/,
     'the schedule step must carry the script id to the hub, not a bare hash');
   assert.match(HUB, /\$_GET\['guide_schedule'\]/, 'the hub must read the prefill request');
-  assert.match(HUB, /id="sec-sched"<\?= \$prefillScript > 0 \? ' open' : '' \?>>/,
+  assert.match(HUB, /id="sec-sched"<\?= \$prefillScript > 0 \|\| \$new === 'schedule' \? ' open' : '' \?>>/,
     'the Scheduled tasks tile must render OPEN when the bar sends you there');
-  assert.match(HUB, /id="sched-adv" class="mp-adv"<\?= \$prefillScript > 0 \? ' open' : '' \?>>/,
-    'the settings fold inside it must render OPEN too');
+  assert.match(HUB, /<div id="sched-adv" class="fx-form">\s*<form method="post" class="rule-editor" style="margin-top:10px" id="sched-form">/,
+    'the form inside it is in plain view: there is no second fold to open');
+  assert.doesNotMatch(HUB, /<summary>Advanced:/, 'no form on the hub sits behind an "Advanced" fold');
+  assert.match(HUB, /if \(\$prefillScript > 0 \|\| \$prefillAuto > 0 \|\| \$focusRow !== '' \|\| \$new === 'schedule' \|\| \$new === 'fix'\) \$tab = 'runs';/,
+    'and the tab that holds it is the one shown');
   assert.match(HUB, /\$s\['id'\] === \$prefillScript \? ' selected' : ''/,
     'the script must be pre-picked in the schedule form');
   assert.match(HUB, /id="sc-name" value="<\?= e\(\$prefillName\) \?>"/,
@@ -264,8 +268,8 @@ test('the tutorial pre-fills the alert-triggered fix form with recommended setti
   assert.match(GUIDE, /'href' => 'automation\.php\?guide_automation=' \. \$id \. '#sec-auto'/,
     'the alert-hook step carries the script id');
   assert.match(HUB, /\$_GET\['guide_automation'\]/, 'the hub reads the automation pre-fill request');
-  assert.match(HUB, /id="sec-auto"<\?= \$prefillAuto > 0 \? ' open' : '' \?>>/, 'the fixes tile opens');
-  assert.match(HUB, /id="auto-adv" class="mp-adv"<\?= \$prefillAuto > 0 \? ' open' : '' \?>>/, 'its fold opens');
+  assert.match(HUB, /id="sec-auto"<\?= \$prefillAuto > 0 \|\| \$new === 'fix' \? ' open' : '' \?>>/, 'the fixes tile opens');
+  assert.match(HUB, /<div id="auto-adv" class="fx-form">\s*<form method="post" class="rule-editor" style="margin-top:10px" id="auto-form">/, 'its form is in plain view');
   assert.match(HUB, /\$s\['id'\] === \$prefillAuto \? ' selected' : ''/, 'the script is pre-picked');
   assert.match(HUB, /id="au-cool" value="<\?= \(int\)\$prefillAutoCool \?>"/, 'recommended cooldown is pre-filled');
   assert.match(HUB, /id="au-max" value="<\?= \(int\)\$prefillAutoMax \?>"/, 'recommended daily cap is pre-filled');

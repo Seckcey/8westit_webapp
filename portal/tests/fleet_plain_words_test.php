@@ -141,12 +141,24 @@ $pages = [
         ['Executive report', 'Print / PDF', 'Live board', "UTC · Milepost by", '</b> devices</span>', '<h3>Devices</h3>', 'hourly buckets per device',
          'Most frequent alert rules', "<td><?= e(\$tr['rule_key']) ?></td>", 'No devices to report on']],
     ['public/automation.php',
-        ["layout_header('Scripts and fixes'", '<h2>Scripts and fixes</h2>', 'Run a saved fix on a timer.', 'Run a saved fix when an alert opens.', "'Risk not set'", "'PowerShell'", 'Does not check the result', '<summary>Safety limits</summary>',
-         "' minutes on each computer'", "' times a day in total'", 'data-local-time="', 'with your own time beside each one',
-         '">Alert-triggered fixes: <?=', '<h3>Alert-triggered fixes</h3>', "'automation' => 'Alert-triggered fixes'",
-         '<a class="seg-btn is-on" href="automation.php" aria-current="page">Overview</a>', '<div class="fx-jump mp-sectionnav"', '<span>On this page:</span>'],
+        ["layout_header('Scripts and fixes'", '<h2>Scripts and fixes</h2>', 'Fixes Milepost runs for you, on a timer or when an alert opens.',
+         'run a saved fix on a timer.', 'run a saved fix when an alert opens.', "'Risk not set'", "'PowerShell'", '<summary>Safety limits</summary>',
+         'It does not check afterwards whether the alert cleared.', "' minutes on each computer'", "' times a day in total'", 'data-local-time="', 'with your own time beside each one',
+         '<h3>Alert-triggered fixes</h3>', "'automation' => 'Alert-triggered fixes'",
+         // the four tabs, the one status per row, and the buttons that used to sit behind "Advanced"
+         "['Runs by itself', 'automation.php', count(\$runRows)]", "'Fix library'", "'Activity'", "'Safety checks'",
+         "'Waiting for approval'", "'Rejected'", "'Off'", "'Paused by server setting'", "'Cannot run'", "return \$st('on', 'On', 'tag-st-resolved', '');",
+         '<b>Nothing runs by itself yet</b><span>Pick a ready-made fix and choose when it should run.</span>', '>Browse ready-made fixes</a>',
+         'data-new="sc">New scheduled task</a>', 'data-new="au">New alert-triggered fix</a>', '>New script</a>', '>Use this fix</button>', '">Schedule</a>',
+         ' paused on this Milepost server.</strong>', 'They start running when your administrator turns them on.', '>Administrator details</a>',
+         " . ' scheduled tasks and alert-triggered fixes are') ?> waiting for approval.</strong>", '>Review approvals</a>', '<option value="device">Computer</option>',
+         "'healed' => ['Fixed', 'tag-st-resolved']", "'not_healed' => ['Not fixed', 'tag-st-open']", "['Checking', 'tag-st-acked']", "'done' => ['Ran, result not checked', '']",
+         '<li><a href="automation_review.php">Safety review</a>', '<li><a href="script_audit.php">Script audit</a>', '<li><a href="automation_closeout.php">Playbooks &amp; activity</a>'],
         ['<h2>Automatic Fixes</h2>', "layout_header('Automatic Fixes'", 'Times are shown in UTC', 'alarm clocks', 'smoke-alarm', '">Event-driven fixes:',
-         'Automatic fixes triggered by alerts', "'Event automations'", '<div class="seg mp-sectionnav"', 'Legacy trigger', 'circuit <?=', 'tenant max']],
+         'Automatic fixes triggered by alerts', "'Event automations'", '<div class="seg mp-sectionnav"', 'Legacy trigger', 'circuit <?=', 'tenant max',
+         'Current master switches', 'On this page:', '<summary>Advanced:', 'Outcome-verified v2', 'V2 blocked', 'Legacy substring trigger', 'v2 eligible', "'Healed'",
+         'On but blocked by approval', '>Device</option>', "'approval: '", 'Version-bound production approval', ' min · circuit ', '/hour · online within',
+         '🧭', '🎉', '📄', '⏰', '🩹', 'mp-empty-ico', '>Save this fix</button>', '(legacy)', 'Dispatched']],
     ['public/automation_approvals.php',
         ['<p class="page-sub">Nothing runs by itself until someone approves the exact version shown here. Approving does not turn anything on.</p>',
          "'assistant' => 'Script assistant (AI)', 'script' => 'Script', 'schedule' => 'Scheduled task', 'automation' => 'Alert-triggered fix'",
@@ -268,9 +280,12 @@ words_check(str_contains($src('public/security.php'), '<a href="bitdefender.php"
 
 // Strings other tests pin stay exactly as they were. Changing any of them is the owner's decision.
 $pinned = [
-    'public/automation.php'           => ['Outcome-verified v2', 'V2 blocked', '🧭 Setting up "', '🎉 All set!', '<h3>Scheduled tasks</h3>', 'Stop guiding me',
-                                          'Alert-triggered fixes: master switch is ON.', 'Alert-triggered fixes: master switch is OFF.'],
-    'public/automation_approvals.php' => ['Approve this version', 'Confirm reject', '🧭 Setting up "', '🎉 All set!'],
+    'public/automation.php'           => ["? 'All set!' : ('Setting up \"'", '<h3>Scheduled tasks</h3>', 'Stop guiding me',
+                                          'Alert-triggered fixes: master switch is ON.', 'Alert-triggered fixes: master switch is OFF.',
+                                          'Scheduled tasks: master switch is ON.', 'Scheduled tasks: master switch is OFF.',
+                                          'Milepost will not substitute one for you', "function confirmEnable(kind){return confirm('Turn this '+kind+' on?"],
+    'public/automation_approvals.php' => ['Approve this version', 'Confirm reject', "? 'All set!' : ('Setting up \"'"],
+    'public/script_catalog.php'       => ["? 'All set!' : ('Setting up \"'"],
     'public/baselines.php'            => ['no <code>alerts.baseline</code> configured', 'alerting</b> is <b>on</b>', "layout_header('Baselines'"],
     'public/security.php'             => ['<h2>Computer security</h2>', 'pattern="QUICK SCAN"', "hash_equals('QUICK SCAN', \$confirmation)"],
     'public/script_library.php'       => ['<h2>Script library</h2>', '<dt>Publication</dt>', '<dt>Publisher</dt>'],
@@ -304,6 +319,7 @@ foreach ([
     'fs-network' => 'public/network.php', 'fs-pv' => 'public/policy_preview.php', 'fs-lic' => 'public/software.php', 'fs-inv' => 'public/software.php',
     'fs-sec' => 'public/security.php', 'fs-groups' => 'public/policies.php', 'fs-members' => 'public/policies.php',
     'fs-rulesets' => 'public/policies.php', 'fs-assign' => 'public/policies.php',
+    'fs-runs' => 'public/automation.php', 'fs-activity' => 'public/automation.php',
 ] as $class => $file) {
     $page = $src($file);
     words_check(preg_match('/<table class="[^"]*\bfleet-stack ' . $class . '"[^>]*>\s*<thead><tr>(.*?)<\/tr><\/thead>/s', $page, $m) === 1, "$file has one stacked table $class");
@@ -441,8 +457,8 @@ words_check(str_contains($src('public/policies.php'), "<label>Move to group\n   
     'Policies: the group picker says what it does, so a stacked row is not labelled "Group" twice');
 words_check(substr_count($src('public/automation_review.php'), '<td class="review-col-state"><span class="tag <?= e($cClass) ?>"><?= e($cLabel) ?></span></td>') === 2,
     'Automation safety review: both "can it run" cells may wrap their tag');
-foreach (['patches.php' => 'updates.css?v=<?= e(MP_ASSET_VER) ?>-updates10', 'software.php' => 'fleet-screens.css?v=<?= e(MP_ASSET_VER) ?>-fleet3',
-          'security.php' => 'fleet-screens.css?v=<?= e(MP_ASSET_VER) ?>-fleet3', 'policies.php' => 'fleet-screens.css?v=<?= e(MP_ASSET_VER) ?>-fleet3',
+foreach (['patches.php' => 'updates.css?v=<?= e(MP_ASSET_VER) ?>-updates10', 'software.php' => 'fleet-screens.css?v=<?= e(MP_ASSET_VER) ?>-fleet4',
+          'security.php' => 'fleet-screens.css?v=<?= e(MP_ASSET_VER) ?>-fleet4', 'policies.php' => 'fleet-screens.css?v=<?= e(MP_ASSET_VER) ?>-fleet4',
           'automation_review.php' => 'review-tables.css?v=<?= e(MP_ASSET_VER) ?>-review7', 'automation_closeout.php' => 'review-tables.css?v=<?= e(MP_ASSET_VER) ?>-review7',
           'script_audit.php' => 'review-tables.css?v=<?= e(MP_ASSET_VER) ?>-review7'] as $file => $link) {
     words_check(str_contains($src('public/' . $file), $link), "$file fetches the changed stylesheet under a new version");

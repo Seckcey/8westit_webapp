@@ -577,8 +577,12 @@ test('the Automatic Fixes page shows the EFFECTIVE approval state, names the blo
   // script), so it can never read "Approved" while the referenced script is not approved; an enabled-but-
   // unapproved row is plainly labelled and the blocking side is named.
   assert.match(HUB, /automation_approval_effective_state\(/, 'the hub must combine subject + script into an effective state');
-  assert.match(HUB, /On but blocked by approval/, 'an enabled-but-unapproved row must be labelled "On but blocked by approval"');
-  assert.match(HUB, /the referenced script/, 'the hub must be able to attribute a block to the referenced script');
+  // One status per row. A row that is not approved for what it is now reads "Waiting for approval" or
+  // "Rejected", never "On"; the line under it names the side that holds it up, and says so when it is on.
+  assert.match(HUB, /if \(\$eff !== MP_APPROVAL_APPROVED\) \{[^]*?return \$st\('waiting', 'Waiting for approval'/, 'a row that is not approved must read "Waiting for approval"');
+  assert.match(HUB, /\$mine \? 'Nobody has approved this version yet\.' : 'Its script is not approved yet\.'/, 'the hub must name the side that holds a row up: the item, or its script');
+  assert.match(HUB, /\$on \? ' It is switched on, but it will not run until then\.' : ''/, 'a row that is on but not approved must say it will not run');
+  assert.match(HUB, /return \$st\('on', 'On', 'tag-st-resolved', ''\);\s*\};/, '"On" is the last status: only a row that nothing holds up reads On');
   assert.match(HUB, /Version-bound approval enforcement is installed in code/, 'the readiness copy must state approval enforcement is installed');
   assert.match(HUB, /Approval is one prerequisite/, 'the copy must state approval is one prerequisite, not authorization');
   assert.match(HUB, /Reading this report changes no approvals or switch settings/,

@@ -104,12 +104,12 @@ test('the editor never substitutes an ineligible script and recovers only after 
 
 test('operator status copy distinguishes valid v2, drift, unavailable evidence, and real legacy rows', () => {
   for (const phrase of [
-    'Outcome-verified v2',
-    'V2 blocked · catalog/profile drift',
-    'Safety state unavailable',
-    'Recovery status unavailable',
-    'job completion is not proof of healing',
-    'alert recovery not tracked (legacy)',
+    'Checks that the alert cleared (recommended)',
+    'Its script, trigger or safety settings no longer match the built-in fix it was made from.',
+    'Its safety record could not be read.',
+    "'Result unknown'",
+    'A finished job does not prove the alert cleared.',
+    "'Ran, result not checked'",
   ]) assert.ok(HUB.includes(phrase), `hub must render: ${phrase}`);
   assert.match(HUB, /\$runOutcomesAvailable\s*=\s*false/);
   assert.match(HUB, /self_healing_v2_recent_outcome_map_by_job/);

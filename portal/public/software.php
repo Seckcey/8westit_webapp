@@ -66,7 +66,7 @@ $licenses = licenses_list();
 
 layout_header('Software', $user);
 ?>
-<link rel="stylesheet" href="assets/css/fleet-screens.css?v=<?= e(MP_ASSET_VER) ?>-fleet3">
+<link rel="stylesheet" href="assets/css/fleet-screens.css?v=<?= e(MP_ASSET_VER) ?>-fleet4">
 <link rel="stylesheet" href="assets/css/software.css?v=<?= e(MP_ASSET_VER) ?>-software1">
 <div class="software-page">
 <div class="page-head"><h2>Software</h2></div>
