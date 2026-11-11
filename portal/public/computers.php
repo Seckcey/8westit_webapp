@@ -142,9 +142,9 @@ layout_header('All computers', $user);
 <div class="mp-next" data-mp-onboarding-reminder>
   <div class="mp-next-body">
     <span class="mp-next-label">Finish setting up Milepost</span>
-    <span class="mp-next-text">Westy can walk you through adding your first computer whenever you are ready.</span>
+    <span class="mp-next-text">Three steps to your first computer. Pick up where you left off.</span>
   </div>
-  <a class="btn-sm btn-primary" href="onboarding.php?tour=1">Continue setup</a>
+  <a class="btn-sm btn-primary" href="onboarding.php">Continue setup</a>
 </div>
 <?php endif; ?>
 

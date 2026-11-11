@@ -125,15 +125,16 @@
   }
 
   // The Westy helper floats over the bottom corner of a phone screen. Whenever it would rest on a
-  // control (a link, a button, a box), it steps aside: it becomes a 32px mark at the screen edge, in the
+  // control (a link, a button, a box), it steps aside: it becomes a small mark at the screen edge, in the
   // strip where a card keeps its controls away from the edge, and it moves up along that edge until it
-  // rests on no control. It comes back when the control has scrolled away. 32px is the smallest it gets:
-  // it stays easy to tap wherever it rests.
+  // rests on no control. It comes back when the control has scrolled away. The mark is a 40px square,
+  // because Westy's picture fills only four fifths of its square's height: at 40px the drawn figure is
+  // 38px by 32px, so what a person sees and taps is never under 32px. (A 32px square drew it 26px tall.)
   var westyRoot = document.getElementById('westy-root');
   if (westyRoot && typeof document.elementsFromPoint === 'function' && window.matchMedia) {
     var westyPhone = window.matchMedia('(max-width: 780px)');
     var westyControl = 'a[href],button,input,select,textarea,summary,label,[role="button"]';
-    var WESTY_SMALL = 32;
+    var WESTY_SMALL = 40;
     // how many of nine points inside a box lie directly on a control (the helper itself does not count)
     var westyHits = function (left, top, size) {
       var hits = 0;
@@ -168,7 +169,8 @@
         }
         westyRoot.style.setProperty('--mp-westy-dx', Math.round(toRight ? window.innerWidth - box.right : -box.left) + 'px');
         westyRoot.style.setProperty('--mp-westy-dy', (-best) + 'px');
-        westyRoot.style.setProperty('--mp-westy-scale', String(Math.round(WESTY_SMALL / box.width * 1000) / 1000));
+        // from the mark's own width, not its holder's, so it is the same size on every page
+        westyRoot.style.setProperty('--mp-westy-scale', String(Math.round(WESTY_SMALL / (bubble.offsetWidth || box.width) * 1000) / 1000));
         westyRoot.style.setProperty('--mp-westy-origin', toRight ? 'right' : 'left');
       }
       westyRoot.classList.toggle('mp-aside', covers);
@@ -226,9 +228,11 @@
     };
 
     var mpScrollBoxes = [];
-    // The hint is a phone thing. On a wider screen it is not merely hidden: it is not in the page, so no
-    // page's :last-child spacing can shift because of it.
-    var mpPhone = window.matchMedia('(max-width: 780px)');
+    var mpScrollStacks = [];   // per box: every table in it turns into a stack of rows on a phone
+    // The hint is drawn at every width, wherever a table really is cut off: on a desktop screen the
+    // scrollbar alone does not say that more columns exist. Where nothing is cut the line is not merely
+    // hidden: it is not in the page, so no page's :last-child spacing can shift because of it.
+    var mpPhone = window.matchMedia('(max-width: 780px)');   // stacked tables are still a phone thing
     var mpScrollBoxOf = function (table) {
       for (var el = table; el && el !== mpMain; el = el.parentElement) {
         var ox = window.getComputedStyle(el).overflowX;
@@ -236,8 +240,11 @@
       }
       return null;
     };
-    var mpScrollState = function (box) {
-      var cut = mpPhone.matches && box.scrollWidth - box.clientWidth > 4;
+    var mpScrollState = function (box, at) {
+      // a table that is a stack of rows on a phone does not scroll there; on a wider screen it is an
+      // ordinary table and can be cut off like any other
+      var stacked = mpPhone.matches && mpScrollStacks[typeof at === 'number' ? at : mpScrollBoxes.indexOf(box)];
+      var cut = !stacked && box.scrollWidth - box.clientWidth > 4;
       // the hint goes above the table, where the person first meets it: a long table's foot can be
       // thousands of pixels below its first row
       var hint = box.previousElementSibling;
@@ -253,10 +260,14 @@
       box.classList.toggle('mp-scrolls', cut);
     };
     var mpScrollScan = function () {
-      Array.prototype.forEach.call(mpMain.querySelectorAll('table:not([data-phone="stack"])'), function (table) {
+      Array.prototype.forEach.call(mpMain.querySelectorAll('table'), function (table) {
         var box = mpScrollBoxOf(table);
-        if (!box || mpScrollBoxes.indexOf(box) >= 0) return;
+        if (!box) return;
+        var stack = table.getAttribute('data-phone') === 'stack';
+        var at = mpScrollBoxes.indexOf(box);
+        if (at >= 0) { if (!stack) mpScrollStacks[at] = false; return; }
         mpScrollBoxes.push(box);
+        mpScrollStacks.push(stack);
         box.addEventListener('scroll', function () { mpScrollState(box); }, { passive: true });
       });
       mpScrollBoxes.forEach(mpScrollState);

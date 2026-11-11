@@ -1051,20 +1051,25 @@ html[data-motion="reduce"] *,html[data-motion="reduce"] *::before,html[data-moti
 .mp-term-screen{height:480px;background:#0c0c0c;border:1px solid var(--line);border-radius:var(--r-md);
   padding:6px;overflow:hidden}
 
-/* -- Steps ("Get set up"): a route of mile markers. Done = green with a check, the step you are on =
-   blue with its number, later = outlined. One button per step; only the current step's is filled. -- */
+/* -- Steps: a route of mile markers, the same on Home's first run and on Get set up (both render
+   resources/views/home_first_steps.php). Done = green with a check, the step you are on = blue with
+   its number, later = outlined. One button per step; only the current step's is filled. -- */
 .mp-route{list-style:none;margin:0;padding:0}
 .mp-route li{display:grid;grid-template-columns:28px minmax(0,1fr) auto;gap:14px;align-items:start;padding:12px 0;position:relative}
 .mp-route li::before{content:"";position:absolute;left:13px;top:46px;bottom:-12px;width:2px;background:var(--line)}
 .mp-route li:last-child::before{display:none}
 .mp-route-mark{width:28px;height:34px;border-radius:var(--r-tag);display:grid;place-items:center;border:2px solid var(--mp-control-border);
-  background:var(--surface);color:var(--ink-3);font:700 13px/1 var(--font-display)}
+  background:var(--surface);color:var(--ink-3);font:700 13px/1 var(--font-display);position:relative;z-index:1}
 .mp-route .is-done .mp-route-mark{background:var(--green);border-color:var(--green);color:var(--on-good)}
-.mp-route .is-now .mp-route-mark{background:var(--mp-accent);border-color:var(--mp-accent);color:#fff}
+.mp-route .is-now .mp-route-mark{background:var(--mp-accent);border-color:var(--mp-accent);color:var(--on-accent)}
 .mp-route-copy{min-width:0;overflow-wrap:anywhere}
 .mp-route-copy b{display:flex;align-items:center;flex-wrap:wrap;gap:8px;font:650 14.5px/1.35 var(--font-ui);color:var(--ink)}
 .mp-route-copy p{margin:2px 0 0;color:var(--slate);font-size:13.5px}
 .mp-route .is-done .mp-route-copy b{color:var(--slate)}
+.mp-route .mp-route-note{color:var(--mp-caution-ink);font-weight:600}
+.mp-route li>.btn-sm{align-self:center;white-space:nowrap}
+/* the offer of a guided tour under the route: a sentence and one quiet button, never a filled one */
+.mp-route-tour{display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px;margin:14px 0 0;color:var(--slate);font-size:13.5px}
 @media(max-width:560px){.mp-route li{grid-template-columns:28px minmax(0,1fr)}.mp-route li>.btn-sm{grid-column:2;justify-self:start}}
 
 /* -- Team (users.php): the email box is wide enough for an address; the row's buttons stay on one line -- */
@@ -1113,11 +1118,13 @@ form[data-email-form]{flex-wrap:nowrap;align-items:center;gap:8px}
    2. Every other table that is wider than its box keeps scrolling sideways inside that box, and says so:
       a line above it reads "Scroll sideways to see more". (There is no fade at the edge: it washed out
       text that was whole.) app.js adds
-      .mp-scrolls to the box and the line before it only where content really is cut off, and only while
-      the phone breakpoint matches (on a wider screen the line is taken out of the page again).
+      .mp-scrolls to the box and the line before it only where content really is cut off, at every
+      width: a desktop screen needs the line too, because a scrollbar alone does not say that more
+      columns exist. The line is quiet text above the table, so it covers nothing, and its colour is a
+      token, so it reads in light and dark.
 
-   Desktop is untouched: both blocks live inside the phone breakpoint. */
-.mp-scroll-hint{display:none}
+   The stacked layout (1) lives inside the phone breakpoint; the hint (2) does not. */
+.mp-scroll-hint{margin:0 2px 6px;text-align:right;font:600 12.5px/1.4 var(--font-ui);color:var(--ink-3)}
 @media(max-width:780px){
   /* !important on purpose: a few page sheets force their wide tables back to display:table with a
      min-width (.settings-section .table-scroll .grid), which is exactly what a stacked table must undo */
@@ -1143,13 +1150,13 @@ form[data-email-form]{flex-wrap:nowrap;align-items:center;gap:8px}
   /* identifiers (a workspace slug, a key) are one long word: inside a card they wrap, never run past it */
   table[data-phone="stack"] code{white-space:normal;overflow-wrap:anywhere}
 
-  .mp-scroll-hint{display:block;margin:0 2px 6px;text-align:right;font:600 12.5px/1.4 var(--font-ui);color:var(--ink-3)}
   /* a tag in a stacked cell stays on one line, so a cell too narrow for it shows as overflowing and app.js
      gives that cell the card's full width. Only there, as a last resort, may a very long code wrap. */
   table[data-phone="stack"] td[data-wide] .tag{max-width:100%;white-space:normal;overflow-wrap:anywhere;text-align:left}
-  /* the Westy helper steps aside while it would rest on a control (app.js): a 32px mark at the screen edge,
-     moved up along the edge to a place with no control under it. Never smaller than 32px. */
-  #westy-root.mp-aside #westy-bubble{transform:translate(var(--mp-westy-dx,0px),var(--mp-westy-dy,0px)) scale(var(--mp-westy-scale,.571));
+  /* the Westy helper steps aside while it would rest on a control (app.js): a 40px mark at the screen edge,
+     moved up along the edge to a place with no control under it. Its picture fills four fifths of the
+     square's height, so the figure a person sees is 38px by 32px: never under 32px. */
+  #westy-root.mp-aside #westy-bubble{transform:translate(var(--mp-westy-dx,0px),var(--mp-westy-dy,0px)) scale(var(--mp-westy-scale,.714));
     transform-origin:var(--mp-westy-origin,right) bottom}
   #westy-root #westy-bubble{transition:transform .18s ease}
 }

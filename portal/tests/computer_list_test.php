@@ -315,7 +315,7 @@ foreach (['FRONTDESK', 'TANNER', 'Loose', 'Harbor Dental', 'Tanner Engineering',
 list_check(str_contains($rowOf($h, 20), 'title="3 open alerts, 1 urgent">3 alerts</a>') && str_contains($rowOf($h, 21), 'title="1 open alert">1 alert</a>'), "Workspace 2's own alert counts");
 list_check(str_contains($rowOf($h, 21), 'Not linked to a client yet') && !str_contains($h, 'client.php?id=1"'), "A computer pointing at another workspace's client shows no client");
 list_check(preg_match('/<option value="2">Bayside Realty<\/option>\s*<option value="0">/', $h) === 1 && !str_contains($h, '<option value="1">'), "Client choices are workspace 2's only");
-list_check(str_contains($h, 'data-mp-onboarding-reminder') && str_contains($h, 'href="onboarding.php?tour=1">Continue setup</a>'), 'An administrator who paused setup keeps the reminder');
+list_check(str_contains($h, 'data-mp-onboarding-reminder') && str_contains($h, 'href="onboarding.php">Continue setup</a>'), 'An administrator who paused setup keeps the reminder');
 
 // The alert read fails: the page still renders and says so. It never shows "none".
 $r = $run(['tenant_id' => 1, 'role' => 'tech'], $sql . 'DROP TABLE alerts;', $patch);

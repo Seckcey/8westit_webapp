@@ -22,7 +22,9 @@ test('Home selects no enrollment credential and preserves first-run receipt hand
   const model = read('portal/lib/home.php');
   assert.match(home, /require_login\(\)/);
   assert.match(home, /mp_onboarding_snapshot\(db\(\), tenant_require\(\)\)/);
-  assert.match(home, /header\('Location: onboarding\.php'\)/);
+  // Home always opens (it used to send an administrator with a running tour to Get set up, and they could not get back)
+  assert.doesNotMatch(home, /header\('Location:/);
+  assert.match(home, /href="onboarding\.php\?tour=1">Continue the tour<\/a>/);
   assert.match(home, /mp_home_snapshot\(\$tenantId/);
   assert.match(home, /mp_home_greeting\(\$user, \(string\)\(\$preferences\['time_zone'\]/);
   assert.doesNotMatch(home, /\$preferences\['timezone'\]/);

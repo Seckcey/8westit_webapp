@@ -88,6 +88,12 @@ const SUITE_SECRET = randomBytes(48).toString('hex');
 const SUITE_PEOPLE = {
   'house-admin': { sub: 't1u1', email: 'avery.quinn@example.test', name: 'Avery Quinn', tenant: '8west', role: 'owner' },
   'msp-admin': { sub: 't2u3', email: 'morgan.ellis@tidewater.example.test', name: 'Morgan Ellis', tenant: 'tidewater-tech', role: 'msp_owner' },
+  // New MSPs at the other points of the first-run path (see the seed): nothing set up, waiting, reporting.
+  'msp-new': { sub: 't3u5', email: 'riley.tanaka@northgate-it.example.test', name: 'Riley Tanaka', tenant: 'northgate-it', role: 'msp_owner' },
+  'msp-waiting': { sub: 't4u6', email: 'dana.whitfield@copperline-it.example.test', name: 'Dana Whitfield', tenant: 'copperline-it', role: 'msp_owner' },
+  'msp-reporting': { sub: 't5u7', email: 'priya.raman@saltmarsh-it.example.test', name: 'Priya Raman', tenant: 'saltmarsh-it', role: 'msp_owner' },
+  // A new MSP whose administrator ran the guided tour to its end before any computer checked in.
+  'msp-tour': { sub: 't6u9', email: 'noor.haddad@harborview-it.example.test', name: 'Noor Haddad', tenant: 'harborview-it', role: 'msp_owner' },
 };
 function suiteToken(who) {
   const p = SUITE_PEOPLE[who];
@@ -210,7 +216,17 @@ const SCREEN_STATES = {
   'bitdefender.php': [{ state: 'default' }, { state: 'connected', connected: true }, { state: 'connected-computers', query: 'tab=computers', connected: true }],
   'unifi_account.php': [{ state: 'default' }, { state: 'connected', connected: true }],
   // A newly provisioned MSP that is still in onboarding, signed in through 8 West ID (a gallery-signed token).
-  'onboarding.php': [{ state: 'msp-in-onboarding', sso: 'msp-admin', roles: ['admin'] }],
+  // Get set up at every point of the first-run path, each a different new MSP.
+  'onboarding.php': [{ state: 'first-sign-in-nothing-set-up', sso: 'msp-new', roles: ['admin'] },
+    { state: 'msp-in-onboarding', sso: 'msp-admin', roles: ['admin'] },
+    { state: 'waiting-for-first-computer', sso: 'msp-waiting', roles: ['admin'] },
+    { state: 'first-computer-reporting', sso: 'msp-reporting', roles: ['admin'] }],
+  // Home for a new MSP that set the path aside: the reminder, and the same route in Start here.
+  'index.php': [{ state: 'default' }, { state: 'new-msp-setup-set-aside', sso: 'msp-admin', roles: ['admin'] },
+    // Home for a brand-new MSP that has done nothing yet: it opens (no redirect), with the same route.
+    { state: 'brand-new-msp', sso: 'msp-new', roles: ['admin'] },
+    // Finished the intro, then opened Home: Home opens (it never redirects) and offers "Continue the tour".
+    { state: 'tour-finished-then-home', sso: 'msp-tour', roles: ['admin'] }],
   'policy_preview.php': [{ state: 'default', query: 'agent_id={agent.server}' }],
   'hardware_outcome.php': [{ state: 'default', query: 'id={agent.online_windows}' }],
   'client.php': [{ state: 'default', query: 'id=10' }],
@@ -354,6 +370,17 @@ return array_replace_recursive($c, json_decode((string)file_get_contents(__DIR__
 declare(strict_types=1);
 require_once __DIR__ . '/../lib/bootstrap.php';
 require_once __DIR__ . '/../lib/auth.php';
+// ?who=<name>: one of the made-up 8 West ID people (a new MSP's administrator cannot sign in with a
+// local password). The token is signed with this run's random key for an unreachable issuer, so it is
+// worth nothing anywhere else. It lets a person open each point of the first-run path by hand.
+$who = (string)($_GET['who'] ?? '');
+if ($who !== '') {
+    $tokens = json_decode('${JSON.stringify(Object.fromEntries(Object.keys(SUITE_PEOPLE).map((w) => [w, suiteToken(w)])))}', true);
+    if (!is_array($tokens) || !isset($tokens[$who])) { http_response_code(400); exit('unknown gallery user'); }
+    setcookie('ewid_token', (string)$tokens[$who], ['path' => '/', 'httponly' => true, 'samesite' => 'Lax']);
+    header('Content-Type: text/plain; charset=utf-8');
+    exit('signed in');
+}
 $uid = (int)($_GET['uid'] ?? 0);
 if (!in_array($uid, [${Object.values(ROLES).join(', ')}], true)) { http_response_code(400); exit('unknown gallery user'); }
 session_start_secure();
@@ -703,6 +730,7 @@ async function main() {
   log(`serving ${root} at ${BASE}`);
   if (SERVE) {
     log(`sign in: ${BASE}/__gallery_signin.php?uid=1 (administrator) or ?uid=2 (technician), then open any page`);
+    log(`a new MSP on the first-run path: ${BASE}/__gallery_signin.php?who=msp-new (nothing set up), msp-admin (a client), msp-waiting (a setup link), msp-reporting (first computer)`);
     await new Promise((resolve) => { process.once('SIGINT', resolve); process.once('SIGTERM', resolve); });
     return;
   }

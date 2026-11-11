@@ -233,6 +233,8 @@ if ($canAddClient) $keys = tenant_query(db(), 'SELECT k.id, k.client_id, k.site,
     [tenant_require(), tenant_require(), MP_SINGLE_TENANT_ID]
 )->fetchAll();
 $csrf = csrf_token();
+// The guided tour runs only for a person who started it: a saved position that is still active.
+$tourLive = !empty($onboardingPresentation['persisted']) && ($onboardingPresentation['status'] ?? '') === 'active';
 layout_header('Add a computer', $user, true, $newReady);
 ?>
 <link rel="stylesheet" href="assets/css/setup.css?v=<?= e(MP_ASSET_VER) ?>">
@@ -249,7 +251,7 @@ layout_header('Add a computer', $user, true, $newReady);
       </li>
     <?php endforeach; ?>
   </ol>
-  <?php if ($fromOnboarding): ?><p><a href="onboarding.php">Back to setup checklist</a></p><?php endif; ?>
+  <?php if ($fromOnboarding): ?><p><a href="onboarding.php<?= $tourLive ? '?tour=1' : '' ?>">Back to Get set up</a></p><?php endif; ?>
   <?php if ($flash): ?><div class="alert<?= $flash[0] === 'ok' ? ' alert-ok' : '' ?>" role="status"><?= e($flash[1]) ?></div><?php endif; ?>
 
   <div class="setup-layout">
@@ -392,8 +394,8 @@ layout_header('Add a computer', $user, true, $newReady);
   </div>
 
   <?php if ($onboardingEligible): ?>
-  <p data-mp-tour="deploy-navigate"><a class="btn-sm btn-primary" href="onboarding.php">I ran the installer — check for my computer</a></p>
-  <div id="mp-westy-onboarding" data-page="deploy" data-autostart="<?= $onboardingPresentation['status'] === 'active' ? '1' : '0' ?>"
+  <p data-mp-tour="deploy-navigate"><a class="btn-sm btn-primary" href="onboarding.php<?= $tourLive ? '?tour=1' : '' ?>">I ran the installer — check for my computer</a></p>
+  <div id="mp-westy-onboarding" data-page="deploy" data-autostart="<?= $tourLive ? '1' : '0' ?>"
        data-status="<?= e($onboardingPresentation['status']) ?>" data-scene="<?= e($onboardingPresentation['last_scene']) ?>"
        data-state-url="onboarding_state.php" data-csrf="<?= e($csrf) ?>" data-client-created="<?= $onboardingState['client_created'] ? '1' : '0' ?>"
        data-deployment-created="<?= $onboardingState['deployment_created'] ? '1' : '0' ?>" data-agent-seen="<?= $onboardingState['agent_seen'] ? '1' : '0' ?>"
