@@ -236,7 +236,7 @@ layout_header('Clients & computers', $user);
   <dl class="client-review-summary">
     <dt>Business name</dt><dd><?= e($customerOnboardingPlan['display_name']) ?></dd>
     <dt>Weekly report goes to</dt><dd><?= $customerOnboardingPlan['weekly_report_email'] === null ? 'Nobody yet. No report is sent until you add a contact.' : e($customerOnboardingPlan['weekly_report_email']) ?></dd>
-    <dt>Customer portal owner</dt><dd><?= $customerOnboardingPlan['owner_invite_email'] === null ? 'Nobody yet' : e($customerOnboardingPlan['owner_invite_email']) ?></dd>
+    <dt>Customer portal owner <?= $customerOnboardingPlan['owner_invite_email'] !== null && $providerInvitations ? '(will be invited)' : '(no invitation)' ?></dt><dd><?= $customerOnboardingPlan['owner_invite_email'] === null ? 'Nobody yet' : e($customerOnboardingPlan['owner_invite_email']) ?></dd>
     <dt>Client ID (permanent)</dt><dd><?= e($customerOnboardingPlan['identity_tenant_slug']) ?></dd>
   </dl>
   <p>Nothing has been created yet.</p>
@@ -268,18 +268,26 @@ layout_header('Clients & computers', $user);
     <label data-mp-tour="clients-name">Business name<input id="customer-name" name="name" required maxlength="128" autocomplete="organization" placeholder="Harbor Dental" value="<?= e($draft['name'] ?? '') ?>"></label>
     <label>Who gets this client’s weekly report?<input id="customer-report-email" name="weekly_report_email" type="email" required maxlength="190" autocomplete="email" placeholder="name@example.com" value="<?= e($draft['weekly_report_email'] ?? '') ?>"></label>
     <label class="checkbox"><input id="customer-portal-only" name="portal_only" type="checkbox" value="1" <?= !empty($draft['portal_only']) ? 'checked' : '' ?>><span>Add the report contact later<span class="muted small">No report is sent and nobody is invited until you add one.</span></span></label>
+    <?php /* Who owns the customer portal. Outside the house workspace this box starts ticked, and with
+             invitations on it invites the report contact: nobody may be invited by a control they did not
+             see, so there it sits in plain sight, above "More options". In the house workspace it starts
+             unticked, has its own address box and sends nothing, so it stays with the other rare choices. */
+          ob_start(); ?>
+    <label class="checkbox"><input id="customer-invite-owner" name="invite_owner" type="checkbox" value="1" <?= ($draft['invite_owner'] ?? !$houseOwnerChoice) ? 'checked' : '' ?>><span><?= $houseOwnerChoice ? 'Choose who owns the customer portal' : ($providerInvitations ? 'Invite this contact to the customer portal as its owner' : 'Make this contact the customer portal owner later') ?><span class="muted small"><?= $providerInvitations ? 'After you confirm, eligible workspace setup prepares the invitation. Your MSP owner can check client access in 8 West ID for its delivery status.' : 'This records your choice. No invitation email is sent now.' ?></span></span></label>
+    <?php if ($houseOwnerChoice): ?><label>First-owner email<input id="customer-owner-email" name="owner_invite_email" type="email" maxlength="190" autocomplete="off" placeholder="owner@example.com" value="<?= e($draft['owner_invite_email'] ?? '') ?>"><span class="muted small">Choose this address explicitly. It can differ from the report contact. A report contact is still required to request an owner invitation.</span></label><?php endif; ?>
+    <?php $ownerChoice = (string)ob_get_clean(); if (!$houseOwnerChoice) echo $ownerChoice; ?>
     <details class="setup-details" id="customer-more-options" <?= $moreOpen ? 'open' : '' ?>>
       <summary>More options</summary>
       <div class="setup-details-content">
         <label>Client ID<input id="customer-id-slug" name="identity_tenant_slug" required maxlength="63" pattern="[a-z0-9][a-z0-9\-]{1,62}" autocomplete="off" placeholder="harbor-dental" value="<?= e($draft['identity_tenant_slug'] ?? '') ?>"><span class="muted small">Suggested from the business name. It links this client across 8 West apps and can’t be changed later.</span></label>
-        <label class="checkbox"><input id="customer-invite-owner" name="invite_owner" type="checkbox" value="1" <?= ($draft['invite_owner'] ?? !$houseOwnerChoice) ? 'checked' : '' ?>><span><?= $houseOwnerChoice ? 'Choose who owns the customer portal' : ($providerInvitations ? 'Invite this contact to the customer portal as its owner' : 'Make this contact the customer portal owner later') ?><span class="muted small"><?= $providerInvitations ? 'After you confirm, eligible workspace setup prepares the invitation. Your MSP owner can check client access in 8 West ID for its delivery status.' : 'This records your choice. No invitation email is sent now.' ?></span></span></label>
-        <?php if ($houseOwnerChoice): ?><label>First-owner email<input id="customer-owner-email" name="owner_invite_email" type="email" maxlength="190" autocomplete="off" placeholder="owner@example.com" value="<?= e($draft['owner_invite_email'] ?? '') ?>"><span class="muted small">Choose this address explicitly. It can differ from the report contact. A report contact is still required to request an owner invitation.</span></label><?php endif; ?>
+        <?php if ($houseOwnerChoice) echo $ownerChoice; ?>
       </div>
     </details>
-    <div class="setup-actions"><button class="btn-primary" data-mp-tour="clients-submit">Review client</button><?php if ($editReview): ?><a class="btn-ghost" href="clients.php?<?= e($addQuery) ?>#add-client">Back to review</a><?php endif; ?><button type="submit" class="btn-ghost" form="customer-cancel-form" formnovalidate>Cancel</button></div>
+    <div class="setup-actions"><button class="btn-primary" data-mp-tour="clients-submit">Review client</button><?php if ($editReview): /* editing a review: the way out is back to it. Discarding the client is the review's own Cancel. */ ?><a class="btn-ghost" href="clients.php?<?= e($addQuery) ?>#add-client">Back to review</a><?php else: ?><button type="submit" class="btn-ghost" form="customer-cancel-form" formnovalidate>Cancel</button><?php endif; ?></div>
     <p class="muted small">You will review the details before anything is created.</p>
   </form>
-  <?php /* Cancel is its own small form: it clears what was typed (the same cancel_identity the review uses). */ ?>
+  <?php /* Cancel is its own small form: it clears what was typed (the same cancel_identity the review uses).
+           It is offered on a fresh form only, never while a review is being edited. */ ?>
   <form method="post" id="customer-cancel-form"><input type="hidden" name="csrf" value="<?= e($csrf) ?>"><input type="hidden" name="action" value="cancel_identity"><?php if ($fromOnboarding): ?><input type="hidden" name="onboarding" value="1"><?php endif; ?></form>
 </details>
 <?php else: ?>
@@ -359,7 +367,16 @@ document.addEventListener('submit', function (ev) {
     if (slug.value === '' && name.value.trim() !== '') reveal();
   });
   if (more) Array.prototype.forEach.call(more.querySelectorAll('input'), function (box) {
-    box.addEventListener('invalid', reveal);
+    box.addEventListener('invalid', function () {
+      if (more.open) return;            // in view already: the browser shows its own message
+      more.open = true;
+      // The browser could not show its message on a box nobody could see. The box is in view now, so
+      // put the person in it and have the browser say what is wrong, on this same press of the button.
+      window.setTimeout(function () {
+        box.focus();
+        if (typeof box.reportValidity === 'function') box.reportValidity();
+      }, 0);
+    });
   });
 })();
 

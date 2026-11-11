@@ -144,20 +144,28 @@ test('Add a client asks one question up front, and the rest is in More options',
   for (const id of ['customer-name', 'customer-report-email', 'customer-portal-only']) assert.ok(front.includes(`id="${id}"`), id);
   assert.ok(front.includes('Who gets this client’s weekly report?') && front.includes('Add the report contact later'));
   assert.ok(front.includes('No report is sent and nobody is invited until you add one.'));
-  // in More options: the client ID and who owns the customer portal
-  for (const id of ['customer-id-slug', 'customer-invite-owner', 'customer-owner-email']) {
-    assert.ok(more.includes(`id="${id}"`), id);
-    assert.ok(!front.includes(`id="${id}"`), `${id} is not asked up front`);
-  }
+  // Who owns the customer portal is written once and placed by workspace: in plain sight wherever the
+  // box starts ticked (nobody may be invited by a control they did not see), inside More options in
+  // the house workspace, where it starts unticked and sends nothing.
+  assert.ok(front.includes("ob_start(); ?>") && front.includes("<?php $ownerChoice = (string)ob_get_clean(); if (!$houseOwnerChoice) echo $ownerChoice; ?>"));
+  assert.ok(more.includes("<?php if ($houseOwnerChoice) echo $ownerChoice; ?>"));
+  assert.strictEqual(form.split('id="customer-invite-owner"').length - 1, 1, 'one box, not two');
+  assert.ok(front.includes("<?= ($draft['invite_owner'] ?? !$houseOwnerChoice) ? 'checked' : '' ?>"), 'its starting state did not change');
+  // in More options: the client ID
+  assert.ok(more.includes('id="customer-id-slug"') && !front.includes('id="customer-id-slug"'), 'the client ID is not asked up front');
   assert.ok(more.includes('<summary>More options</summary>') && more.includes('<label>Client ID<input id="customer-id-slug" name="identity_tenant_slug" required'));
-  assert.ok(more.includes("'Choose who owns the customer portal'") && more.includes("'Invite this contact to the customer portal as its owner'")
-    && more.includes("'Make this contact the customer portal owner later'"));
+  assert.ok(front.includes("'Choose who owns the customer portal'") && front.includes("'Invite this contact to the customer portal as its owner'")
+    && front.includes("'Make this contact the customer portal owner later'"));
   // the field names the server reads did not change
   for (const name of ['name', 'weekly_report_email', 'portal_only', 'identity_tenant_slug', 'invite_owner', 'owner_invite_email']) assert.ok(form.includes(`name="${name}"`), name);
   for (const action of ['plan_identity', 'apply_identity', 'cancel_identity']) assert.ok(page.includes(`name="action" value="${action}"`), action);
   // a required box inside a closed section must open it, or the browser refuses the form without a word
   assert.ok(page.includes("if (slug.value === '' && name.value.trim() !== '') reveal();"));
-  assert.ok(page.includes("box.addEventListener('invalid', reveal);"));
+  assert.ok(page.includes("box.addEventListener('invalid', function () {") && page.includes('if (more.open) return;')
+    && page.includes('box.focus();') && page.includes("if (typeof box.reportValidity === 'function') box.reportValidity();"),
+    'the section opens, the person is put in the box and the message shows on the first submit');
+  // Cancel throws the pending client away, so it is not offered beside "Back to review"
+  assert.match(page, /<\?php if \(\$editReview\): [^?]*\?><a class="btn-ghost" href="clients\.php\?<\?= e\(\$addQuery\) \?>#add-client">Back to review<\/a><\?php else: \?><button type="submit" class="btn-ghost" form="customer-cancel-form" formnovalidate>Cancel<\/button><\?php endif; \?>/);
   assert.ok(page.includes("$moreOpen = $editReview || ($flash !== null && ($flash[0] ?? '') === 'err' && $draft !== [])"));
   // old words are gone, and no all-capital line sits above a title
   for (const old of ['Permanent client ID name', 'No report contact yet (portal-only)', 'Review client →', '← Edit details',
@@ -167,8 +175,10 @@ test('Add a client asks one question up front, and the rest is in More options',
 test('the review shows four facts and one sentence; the caveats are in the disclosure, word for word', () => {
   const page = read('portal/public/clients.php');
   const review = page.slice(page.indexOf('<h3>Review <?= e($customerOnboardingPlan'), page.indexOf('<?php elseif ($isAdmin): ?>'));
-  const rows = [...review.matchAll(/<dt>([^<]+)<\/dt>/g)].map((m) => m[1]);
-  assert.deepStrictEqual(rows, ['Business name', 'Weekly report goes to', 'Customer portal owner', 'Client ID (permanent)']);
+  const rows = [...review.matchAll(/<dt>(.*?)<\/dt>/g)].map((m) => m[1]);
+  assert.deepStrictEqual(rows, ['Business name', 'Weekly report goes to',
+    "Customer portal owner <?= $customerOnboardingPlan['owner_invite_email'] !== null && $providerInvitations ? '(will be invited)' : '(no invitation)' ?>",
+    'Client ID (permanent)'], 'the owner row says whether that person will be invited');
   const beforeDisclosure = review.slice(0, review.indexOf('<details class="setup-details">'));
   const disclosure = review.slice(review.indexOf('<details class="setup-details">'));
   assert.ok(beforeDisclosure.includes('<p>Nothing has been created yet.</p>'));
