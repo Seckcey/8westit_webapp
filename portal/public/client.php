@@ -59,15 +59,15 @@ foreach ($groups as &$agents) {
 }
 unset($agents);
 layout_header((string)$client['name'], $user, false);
-if (($user['role'] ?? '') === 'admin') echo '<p><a class="btn-ghost" href="customer_monitoring.php?id=' . $clientId . '">Customer monitoring setup</a></p>';
+// Monitoring and the client's people are an administrator's. The rule is here, exactly as it was; the
+// page body draws the two links beside the client's other actions instead of above its name.
+$adminLinks = [];
+if (($user['role'] ?? '') === 'admin') $adminLinks['monitoring'] = 'customer_monitoring.php?id=' . $clientId;
 if (($user['role'] ?? '') === 'admin') {
     $ownerStatusUrl = mp_managed_customer_web_owner_status_url(db(), tenant_require(), $clientId);
-    if ($ownerStatusUrl !== null) {
-        echo '<p><a class="btn-ghost" href="' . e($ownerStatusUrl) . '">Manage Users for This Client</a>'
-            . '<span class="muted small">8 West ID checks your current access to this client. Saving owner intent does not confirm delivery or acceptance.</span></p>';
-    }
+    if ($ownerStatusUrl !== null) $adminLinks['people'] = $ownerStatusUrl;
 }
-render_client_dashboard_content($client, $groups, $online, $total, $patchActive, ($user['role'] ?? '') === 'admin');
+render_client_dashboard_content($client, $groups, $online, $total, $patchActive, ($user['role'] ?? '') === 'admin', $adminLinks);
 if ($total === 0) {
     // A client with a setup link and no computer yet: the same "It didn't show up?" help as the setup
     // page, with the way back to that link. Only the link's row number is read, never the link itself.

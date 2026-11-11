@@ -79,6 +79,26 @@ for (const role of ['admin', 'tech']) {
   }
 }
 
+test('the client list narrows as you type without asking the server, and says only what needs saying', () => {
+  const list = read('portal/public/clients.php');
+  // the box and its script: names already on the page, and no request of any kind
+  assert.ok(list.includes('<input type="search" id="client-filter" autocomplete="off" placeholder="Type a name" data-client-filter>'));
+  assert.ok(list.includes('<table class="grid" data-phone="stack" data-client-list>'));
+  const script = list.slice(list.indexOf('// Find a client: narrows the list as you type.'), list.indexOf('</script>', list.indexOf('// Find a client: narrows the list as you type.')));
+  assert.ok(script.length > 200);
+  assert.doesNotMatch(script, /fetch\(|XMLHttpRequest|location|innerHTML|\.submit\(|sendBeacon/);
+  assert.ok(script.includes('name.textContent.toLowerCase().indexOf(want) !== -1'));
+  // a tag only where something needs saying
+  assert.ok(list.includes("$note = $reserved ? 'Used by Milepost for recovered computers'"));
+  assert.ok(list.includes(": ($state === 'inactive' ? 'Inactive' : ($state === 'active' ? '' : 'Status unavailable')));"));
+  assert.doesNotMatch(list, /Shared client ·|Shared name &amp; status|Milepost only ·|Internal · not a shared client/);
+  // the shared details moved into the row menu; removing a client is still an administrator's, and not for the reserved client
+  assert.match(list, /<\?php if \(\$isAdmin && !mp_house_reclaim_client_row_reserved\(\$c\)\): \?><form method="post" data-confirm="Remove /,
+    'the removal form is written under its own rule, exactly as before (portal/tests/managed_customer_test.php pins it)');
+  assert.strictEqual(list.split('name="action" value="delete"').length - 1, 1, 'one removal form in the list');
+  assert.ok(list.includes('">Shared details</a>'));
+});
+
 test('MSP settings is a list: one link a row, what is set beside it, and nothing invented when a read fails', t => {
   const template = between(SETTINGS, '<div class="page-head">', '<?php layout_footer();');
   const state = { version: 'synthetic', email_to: ['a@example.invalid', 'b@example.invalid'] };

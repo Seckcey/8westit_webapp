@@ -6,4 +6,4 @@
  */
 declare(strict_types=1);
 
-if (!defined('MP_ASSET_VER')) define('MP_ASSET_VER', '20261111-run-tab-v1');
+if (!defined('MP_ASSET_VER')) define('MP_ASSET_VER', '20261111-client-page-v3');
