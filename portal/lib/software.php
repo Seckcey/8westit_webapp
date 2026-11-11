@@ -86,3 +86,17 @@ function licenses_list(): array
     }
     return $rows;
 }
+
+/** Inventory with display metadata, under the same active-fleet boundary as software_device_lists(). */
+function software_inventory_computers(): array
+{
+    try {
+        return tenant_query(db(), 'SELECT i.agent_id, i.data_json, a.hostname, a.display_name,
+                a.client_id, a.last_seen_at, c.name AS client_name
+            FROM inventory i
+            JOIN agents a ON a.id = i.agent_id AND a.tenant_id = ? AND a.is_archived = 0
+            LEFT JOIN clients c ON c.id = a.client_id AND c.tenant_id = a.tenant_id
+            ORDER BY a.hostname, a.id', [tenant_require()])->fetchAll(PDO::FETCH_ASSOC);
+    } catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }
+    catch (Throwable $e) { return []; }
+}
