@@ -7,7 +7,7 @@
 .network-source-tabs a[aria-current] { border-color: var(--blue); background: var(--mp-accent-soft); color: var(--mp-accent-ink); }
 .network-source-tabs a:focus-visible, .network-client-picker :is(select,button):focus-visible { outline: 2px solid var(--mp-focus); outline-offset: 2px; }
 .network-client-picker { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; margin-bottom: 20px; }
-.network-client-picker label { display: flex; flex-direction: column; gap: 6px; min-width: 0; flex: 0 1 360px; }
+.network-client-picker label { display: flex; flex-direction: column; gap: 6px; min-width: 0; flex: 0 1 360px; margin: 0; }
 .network-client-picker select { margin: 0; width: 100%; }
 .network-client-list { list-style: none; padding: 0; margin: 0; }
 .network-client-list li { display: flex; align-items: center; justify-content: space-between; gap: 16px; border-bottom: 1px solid var(--line); padding: 12px 0; }
