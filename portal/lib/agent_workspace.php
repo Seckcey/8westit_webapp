@@ -248,7 +248,7 @@ function render_agent_workspace(array $ctx): void
   </div>
   <?php if ($windowsSurface): // Details: the computer's record, then how it has been running ?>
   <div class="ws-panel<?= $shown('details') ?>" id="ws-panel-details" role="tabpanel" aria-labelledby="ws-tab-details" data-ws-panel="details" data-ws-in="details">
-    <?php $C['system'](); $C['inventory'](); ?><details class="ep-disclosure" id="remove-computer"><summary>Remove this computer</summary><?php $C['archive'](); ?></details>
+    <?php $C['system'](); $C['inventory'](); ?><details class="ep-disclosure"><summary>Remove this computer</summary><?php $C['archive'](); ?></details>
   </div>
   <div class="ws-panel<?= $shown('performance') ?>" id="ws-panel-performance" role="tabpanel" aria-labelledby="ws-tab-details" data-ws-panel="performance" data-ws-in="details">
     <?php $C['perf'](); ?>

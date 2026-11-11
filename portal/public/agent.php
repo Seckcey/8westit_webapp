@@ -637,14 +637,20 @@ $render_pagehead = function () use ($online, $agent, $id, $wolMac, $wolSender, $
     // handlers above remain the only authority on who may do what.
     $neverSeen   = empty($agent['last_seen_at']);
     $canConnect  = !empty($remoteDecision['launch_allowed']);
-    // Remote access is not ready, and there is something to do about it: more than "the computer is offline".
-    $remoteReasons = $isWindows && !$canConnect && !$neverSeen
-        ? array_values(array_diff(array_map('strval', (array)($remoteDecision['reason_codes'] ?? [])), ['agent_offline']))
-        : [];
-    // Said only while the computer is online: offline, every reason is "the last report is old", which
-    // the Offline tag already says. The Remote access button still opens the full list.
-    $remoteCallout = $isWindows && !$canConnect && !$neverSeen && $online;
-    $canRun      = $isWindows && $online && ($toolsOn || $isAdmin);
+    // Remote access is not ready: say why under the head, online or offline. Offline, the reasons still
+    // apply (and "not currently online" is one of them), so they are not left for another page.
+    $remoteCallout = $isWindows && !$canConnect && !$neverSeen;
+    $remoteReasons = $remoteCallout ? array_values(array_map('strval', (array)($remoteDecision['reason_codes'] ?? []))) : [];
+    // The tabbed page (the workspace) is where the head's menus and Restart lead: its script opens the
+    // tab and the section. The classic layout has every section on one page and no such script, so
+    // there the head offers only what works as a plain link or form.
+    $tabbed      = workspace_enabled();
+    // Where this computer's own record (rename, remove) is: Details on a Windows computer; the Overview
+    // on a computer of another kind, which has no Details tab.
+    $recordTab   = $isWindows ? 'details' : 'overview';
+    $canRun      = $tabbed && $isWindows && $online && ($toolsOn || $isAdmin);
+    // "Run a saved script" is offered only when there is one to run.
+    $hasSavedScripts = $canRun && $isAdmin && (bool)scripts_list();
     $canWakeNow  = $canWake && !$online && $wolMac !== '' && $wolSender;
     $seenIso     = $neverSeen ? '' : gmdate('Y-m-d\TH:i:s\Z', (int)strtotime($agent['last_seen_at'] . ' UTC'));
     $osName      = trim((string)$agent['os_name']);
@@ -683,12 +689,12 @@ $render_pagehead = function () use ($online, $agent, $id, $wolMac, $wolSender, $
           <?php if ($toolsOn): ?><a href="agent.php?id=<?= $id ?>&amp;tab=actions" data-cp-go="actions">All tools</a><?php endif; ?>
           <?php if ($isAdmin): ?>
             <a href="agent.php?id=<?= $id ?>&amp;tab=console" data-cp-go="console">Run a command</a>
-            <a href="agent.php?id=<?= $id ?>&amp;tab=scripts" data-cp-go="scripts">Run a saved script</a>
+            <?php if ($hasSavedScripts): ?><a href="agent.php?id=<?= $id ?>&amp;tab=scripts" data-cp-go="scripts">Run a saved script</a><?php endif; ?>
           <?php endif; ?>
         </div>
       </details>
     <?php endif; ?>
-    <?php if ($isWindows && $online && $isAdmin): ?>
+    <?php if ($tabbed && $isWindows && $online && $isAdmin): ?>
       <?php // Opens the Run a command form with Restart chosen. Nothing restarts until that form is sent. ?>
       <a class="ep-button" href="agent.php?id=<?= $id ?>&amp;tab=console" data-cp-go="console" data-cp-restart>Restart</a>
     <?php endif; ?>
@@ -699,14 +705,19 @@ $render_pagehead = function () use ($online, $agent, $id, $wolMac, $wolSender, $
         <button class="<?= $canConnect ? 'ep-button' : 'btn-primary ep-button ep-button-primary' ?>" title="Broadcast a Wake-on-LAN packet to this computer's NIC via <?= e($wolSender['hostname'] ?: ('agent #' . $wolSender['id'])) ?> (online on the same /24). The machine must have WoL enabled in BIOS/NIC settings.">Wake</button>
       </form>
     <?php endif; ?>
+    <?php if ($tabbed): ?>
     <details class="ep-actions-menu cp-menu" data-cp-menu>
       <summary class="ep-button">More actions <?= mp_endpoint_icon('chevron') ?></summary>
       <div>
         <?php if ($isWindows && $neverSeen): ?><a href="remote.php?id=<?= $id ?>">Remote access</a><?php endif; ?>
-        <a href="agent.php?id=<?= $id ?>&amp;tab=details#rename" data-cp-go="details" data-cp-target="rename"><?= $isAdmin ? 'Rename or move' : 'Rename' ?></a>
-        <?php if ($isAdmin): ?><a href="agent.php?id=<?= $id ?>&amp;tab=details#remove-computer" data-cp-go="details" data-cp-target="remove-computer">Remove this computer</a><?php endif; ?>
+        <a href="agent.php?id=<?= $id ?>&amp;tab=<?= $recordTab ?>#rename" data-cp-go="<?= $recordTab ?>" data-cp-target="rename"><?= $isAdmin ? 'Rename or move' : 'Rename' ?></a>
+        <?php if ($isAdmin): ?><a href="agent.php?id=<?= $id ?>&amp;tab=<?= $recordTab ?>#remove-computer" data-cp-go="<?= $recordTab ?>" data-cp-target="remove-computer">Remove this computer</a><?php endif; ?>
       </div>
     </details>
+    <?php elseif ($isWindows && $neverSeen): ?>
+      <?php // Classic layout: rename and remove are on this one page already. What is left is the link out. ?>
+      <a class="ep-button" href="remote.php?id=<?= $id ?>">Remote access</a>
+    <?php endif; ?>
   </div>
   <?php // The facts a technician asks for first, on every tab. Uptime and the signed-in person keep the hooks
         // the live readings update (app.js looks for them page-wide). ?>
@@ -754,7 +765,7 @@ $render_pagehead = function () use ($online, $agent, $id, $wolMac, $wolSender, $
   </div>
   <div class="cp-callout-actions">
     <a class="btn-sm" href="remote.php?id=<?= $id ?>">See how to fix it</a>
-    <?php if ($isAdmin && $rdRepairAgentOk): ?><a class="btn-sm btn-ghost" href="agent.php?id=<?= $id ?>&amp;tab=details#remote-repair" data-cp-go="details" data-cp-target="remote-repair">Repair remote access</a><?php endif; ?>
+    <?php if ($isAdmin && $rdRepairAgentOk): ?><a class="btn-sm btn-ghost" href="<?= $tabbed ? 'agent.php?id=' . $id . '&amp;tab=details' : '' ?>#remote-repair"<?= $tabbed ? ' data-cp-go="details" data-cp-target="remote-repair"' : '' ?>>Repair remote access</a><?php endif; ?>
   </div>
 </div>
 <?php endif; ?>
@@ -1497,7 +1508,7 @@ $render_archive = function () use ($csrf, $isAdmin, $agentPlatform): void {
   </form>
 </details>
 <?php endif; ?>
-<details class="card danger mp-adv mp-adv-danger">
+<details class="card danger mp-adv mp-adv-danger" id="remove-computer">
   <summary>Remove this computer from the dashboard</summary>
   <p class="muted small">Removing takes this computer off the dashboard and stops monitoring it here. Its history is kept.</p>
   <form method="post" onsubmit="return confirm('Remove this computer from the dashboard? Milepost will stop showing and monitoring it here.');">
