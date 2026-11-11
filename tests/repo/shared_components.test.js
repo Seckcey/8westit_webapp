@@ -394,7 +394,16 @@ test('Team: one Manage menu a row, opening in place, holding the forms the row a
   // the four items, in the order a person reads them, each the form or button the page already had
   const order = ['name="action" value="toggle"', 'data-email-toggle="<?= (int)$u[\'id\'] ?>"', 'data-reset-toggle="<?= (int)$u[\'id\'] ?>"', 'name="action" value="delete"'].map((s) => row.indexOf(s));
   assert.ok(order.every((at) => at > 0) && order.join() === [...order].sort((a, b) => a - b).join(), 'turn off, email, password, remove');
-  assert.strictEqual((row.match(/<\?php if \(!\$self\): \?>/g) || []).length, 2, 'nobody is offered a switch or a removal for themself');
+  // your own row has no menu at all: the handlers refuse every item on your own account, so none is offered
+  assert.ok(users.includes('<?php if ($self): ?><a class="btn-sm btn-ghost" href="account.php" data-users-own>My preferences</a><?php else: ?>\n            <details class="users-manage" data-users-manage>'));
+  assert.doesNotMatch(row, /\$self/, 'nothing inside the menu depends on whose row it is');
+  assert.ok(users.includes('<?php if ($self) continue;   // no email row and no password row for your own account ?>'));
+  const handlers = users.slice(0, users.indexOf('// PRG'));
+  for (const action of ['toggle', 'reset', 'set_email', 'delete']) {
+    const block = handlers.slice(handlers.indexOf(`} elseif ($action === '${action}') {`));
+    const first = block.slice(0, block.indexOf('elseif ($', 30));
+    assert.match(first, /if \(\$id === \(int\)\$user\['id'\]\) \{ \$_SESSION\['mp_flash'\] = \['err', /, `${action} refuses your own account before anything else`);
+  }
   assert.ok(row.includes('<button class="btn-sm btn-danger" data-confirm-delete>Remove from the team</button>'));
   // the menu opens in place: a floating box could be cut off by a table that scrolls
   assert.doesNotMatch(rule(APP_CSS, '.users-manage-menu'), /position:\s*(absolute|fixed)/);

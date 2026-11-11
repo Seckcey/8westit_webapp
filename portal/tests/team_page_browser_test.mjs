@@ -113,7 +113,11 @@ try {
     assert.equal(await page.getByText('Someone Elsewhere').count(), 0, 'another workspace\'s person is not here');
     assert.deepEqual(await page.locator('.users-avatar').allTextContents(), ['AQ', 'JR', 'SO']);
     assert.equal(await page.locator('table.users-grid input:visible').count(), 0, 'no box to type in until one is asked for');
-    assert.equal(await page.locator('[data-users-manage]').count(), 3, 'one menu a row');
+    assert.equal(await page.locator('[data-users-manage]').count(), 2, 'one menu a row, for everyone but yourself');
+    assert.equal(await manage('Avery Quinn').count(), 0, 'your own row has no menu: nothing there could lock you out');
+    assert.equal(await person('Avery Quinn').locator('button, form, input').count(), 0);
+    assert.equal(await person('Avery Quinn').getByRole('link', { name: 'My preferences' }).getAttribute('href'), 'account.php');
+    assert.equal(await page.locator('#email-row-1, #reset-row-1').count(), 0);
     assert.equal(await page.locator('[data-users-manage][open]').count(), 0);
     assert.equal(await person('Sam Okafor').locator('.tag', { hasText: 'Access off' }).count(), 1);
     assert.equal(await person('Jordan Reyes').locator('.tag').count(), 0);
@@ -132,8 +136,7 @@ try {
     await page.keyboard.press('Escape');
     assert.equal(await page.locator('[data-users-manage][open]').count(), 0, 'Escape closes it');
     assert.equal(await active(), 'Manage Sam Okafor', 'and focus is back on its button');
-    await manage('Avery Quinn').locator('summary').click();
-    assert.deepEqual(await items('Avery Quinn'), ['Change sign-in email', 'Set backup password'], 'nobody turns off or removes themself');
+    await manage('Jordan Reyes').locator('summary').click();
     await page.locator('h2', { hasText: 'Team' }).click();
     assert.equal(await page.locator('[data-users-manage][open]').count(), 0, 'a click elsewhere closes it');
 
@@ -191,6 +194,23 @@ try {
     assert.equal(posts.length, before, 'the first click sends nothing');
     assert.ok(await page.locator('#email-row-2 button', { hasText: 'Confirm clear' }).isVisible());
     await page.locator('#email-row-2 [data-email-cancel]').click();
+
+    // The server is what refuses your own account, whatever the page shows: a request made by hand
+    // for your own number changes nothing and says why.
+    for (const [fields, words] of [
+      [{ action: 'reset', id: '1', password: 'a-long-enough-password' }, "You can't set your own backup password on this page."],
+      [{ action: 'set_email', id: '1', email: 'someone.else@example.test' }, "You can't change your own sign-in email on this page"],
+      [{ action: 'set_email', id: '1', email: '' }, "You can't change your own sign-in email on this page"],
+      [{ action: 'toggle', id: '1', is_active: '0' }, "You can't deactivate your own account."],
+      [{ action: 'delete', id: '1' }, "You can't delete your own account."],
+    ]) {
+      const answer = await page.request.post(base + '/users.php', { form: { csrf: 'fixture-csrf', ...fields } });
+      assert.equal(answer.status(), 200);
+      assert.ok((await answer.text()).includes(words.replace("'", '&#039;')), fields.action + ' on your own account is refused');
+    }
+    await page.goto(base + '/users.php');
+    assert.ok(await person('Avery Quinn').getByText('avery.quinn@example.test').isVisible(), 'your own sign-in email is as it was');
+    assert.equal(await person('Avery Quinn').locator('.tag', { hasText: 'Access off' }).count(), 0, 'and you are still switched on');
 
     // Removing someone: two deliberate clicks, and then they are under Removed people.
     await manage('Sam Okafor').locator('summary').click();
