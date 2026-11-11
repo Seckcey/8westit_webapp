@@ -32,12 +32,15 @@ test('automatic onboarding is receipt-bound and tenant scoped', () => {
 });
 
 test('new admins resume setup while technicians and completed tenants reach the dashboard', () => {
-  // Only a tour the person started sends Home to Get set up: the unsaved default never does.
-  assert.match(INDEX, /if \(\$guidedSetup && !empty\(\$onboardingPresentation\['persisted'\]\) && \$onboardingPresentation\['status'\] === 'active'\) \{\s*header\('Location: onboarding\.php'\);/);
+  // Home never redirects: a tour that ends before a computer checks in is saved as "active", and a redirect
+  // on that sent an administrator back to Get set up every time they chose Home. A tour the person started
+  // (saved and active; the unsaved default is not) gets a reminder that continues it.
+  assert.doesNotMatch(INDEX, /header\('Location:/);
+  assert.match(INDEX, /\$tourRunning = \$guidedSetup && !empty\(\$onboardingPresentation\['persisted'\]\) && \$onboardingPresentation\['status'\] === 'active';/);
   assert.match(INDEX, /\(\$user\['role'\] \?\? ''\) === 'admin'/);
   assert.match(INDEX, /\$onboarding\['eligible'\] && !\$onboarding\['complete'\]/);
   assert.match(INDEX, /\$onboardingPresentation\['status'\] === 'active'/);
-  assert.match(INDEX, /header\('Location: onboarding\.php'\)/);
+  assert.match(INDEX, /<\?php if \(\$tourRunning\): \?>\s*<a class="btn-sm [^\n]*" href="onboarding\.php\?tour=1">Continue the tour<\/a>\s*<\?php else: \?>/);
   assert.match(INDEX, /in_array\(\$onboardingPresentation\['status'\], \['paused', 'skipped'\], true\)/);
   assert.match(INDEX, /data-mp-onboarding-reminder/);
 });
@@ -141,7 +144,9 @@ test('the guided tour starts only when the person asks for it', () => {
   assert.match(INDEX, /href="onboarding\.php">Continue setup<\/a>/);
   // ...and steps back to a quiet button while the route under it carries the page's one filled button
   assert.match(INDEX, /<a class="btn-sm <\?= \$showFirstComputer && \$home\['top_items'\] === \[\] && \$home\['network_alerts'\] === 0 \? 'btn-ghost' : 'btn-primary' \?>" href="onboarding\.php">Continue setup<\/a>/);
-  assert.doesNotMatch(INDEX, /onboarding\.php\?tour=1/);
+  // the one link on Home that starts the tour belongs to a tour that is still running
+  assert.strictEqual(INDEX.split('onboarding.php?tour=1').length - 1, 1);
+  assert.ok(INDEX.lastIndexOf('<?php if ($tourRunning): ?>', INDEX.indexOf('onboarding.php?tour=1')) > INDEX.lastIndexOf('<?php endif; ?>', INDEX.indexOf('onboarding.php?tour=1')));
   assert.doesNotMatch(read('portal/public/computers.php'), /onboarding\.php\?tour=1/);
 });
 

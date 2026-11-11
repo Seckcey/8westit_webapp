@@ -147,9 +147,23 @@ run_check('brand-new MSP: the tour starts when asked', str_contains($open('onboa
 run_check('brand-new MSP: the tour\'s target is step 1\'s button',
     str_contains($step($setup['html'], 1), 'data-mp-tour="onboarding-navigate">Add client</a>') && substr_count($setup['html'], 'data-mp-tour="onboarding-navigate"') === 1);
 
-// ── Home redirects only while a tour the person started is still running ────────────────────────────
+// ── Home never redirects: a tour that is still running gets a reminder that continues it ────────────
+// "Finished the intro, then opened Home": the tour ended normally before any computer checked in, which
+// is saved as "active". Home must open, every time.
 $running = $open('index.php', $admin, $newMsp . $tour('active'));
-run_check('a tour the person started and has not paused: Home goes to Get set up', $running['status'] === 302 && $running['html'] === '');
+run_check('finished the intro, then opened Home: Home opens, it is not a redirect to Get set up',
+    $running['status'] === 200 && str_contains($running['html'], '<title>Home</title>') && str_contains($running['html'], 'Let’s connect your first computer.'));
+run_check('a tour still running: Home offers to continue it, once, and offers nothing else in its place',
+    str_contains($running['html'], 'data-mp-onboarding-reminder') && substr_count($running['html'], 'href="onboarding.php?tour=1">Continue the tour</a>') === 1
+    && !str_contains($running['html'], '>Continue setup</a>'));
+run_check('a tour still running: Home still has one filled button', substr_count($running['html'], 'btn-primary') === 1);
+run_check('a tour still running: opened again, Home opens again', $open('index.php', $admin, $newMsp . $tour('active'))['status'] === 200);
+run_check('a tour still running, with a client added: Home opens and names the next step',
+    ($withClient = $open('index.php', $admin, $newMsp . $client(50, 'Example Dental') . $tour('active')))['status'] === 200 && str_contains($withClient['html'], 'Next: connect its first computer.')
+    && str_contains($withClient['html'], 'href="onboarding.php?tour=1">Continue the tour</a>'));
+run_check('no tour started: Home has no reminder at all', !str_contains($home['html'], 'data-mp-onboarding-reminder') && !str_contains($home['html'], 'Continue the tour'));
+run_check('a technician never gets the reminder, whatever is saved',
+    !str_contains($open('index.php', $tech, $newMsp . $tour('active'))['html'], 'data-mp-onboarding-reminder'));
 foreach (['paused', 'skipped'] as $status) {
     $aside = $open('index.php', $admin, $newMsp . $tour($status));
     run_check("tour $status: Home opens, with the reminder that opens the route and not the tour",

@@ -92,6 +92,8 @@ const SUITE_PEOPLE = {
   'msp-new': { sub: 't3u5', email: 'riley.tanaka@northgate-it.example.test', name: 'Riley Tanaka', tenant: 'northgate-it', role: 'msp_owner' },
   'msp-waiting': { sub: 't4u6', email: 'dana.whitfield@copperline-it.example.test', name: 'Dana Whitfield', tenant: 'copperline-it', role: 'msp_owner' },
   'msp-reporting': { sub: 't5u7', email: 'priya.raman@saltmarsh-it.example.test', name: 'Priya Raman', tenant: 'saltmarsh-it', role: 'msp_owner' },
+  // A new MSP whose administrator ran the guided tour to its end before any computer checked in.
+  'msp-tour': { sub: 't6u9', email: 'noor.haddad@harborview-it.example.test', name: 'Noor Haddad', tenant: 'harborview-it', role: 'msp_owner' },
 };
 function suiteToken(who) {
   const p = SUITE_PEOPLE[who];
@@ -222,7 +224,9 @@ const SCREEN_STATES = {
   // Home for a new MSP that set the path aside: the reminder, and the same route in Start here.
   'index.php': [{ state: 'default' }, { state: 'new-msp-setup-set-aside', sso: 'msp-admin', roles: ['admin'] },
     // Home for a brand-new MSP that has done nothing yet: it opens (no redirect), with the same route.
-    { state: 'brand-new-msp', sso: 'msp-new', roles: ['admin'] }],
+    { state: 'brand-new-msp', sso: 'msp-new', roles: ['admin'] },
+    // Finished the intro, then opened Home: Home opens (it never redirects) and offers "Continue the tour".
+    { state: 'tour-finished-then-home', sso: 'msp-tour', roles: ['admin'] }],
   'policy_preview.php': [{ state: 'default', query: 'agent_id={agent.server}' }],
   'hardware_outcome.php': [{ state: 'default', query: 'id={agent.online_windows}' }],
   'client.php': [{ state: 'default', query: 'id=10' }],

@@ -98,6 +98,8 @@ foreach ([
     [3, 'northgate-it', 'Northgate IT Services', 5, 'Riley Tanaka', 't3u5', null, false],
     [4, 'copperline-it', 'Copperline Managed IT', 6, 'Dana Whitfield', 't4u6', [60, 'Juniper Family Dental'], false],
     [5, 'saltmarsh-it', 'Saltmarsh IT Group', 7, 'Priya Raman', 't5u7', [70, 'Alder Street Books'], true],
+    // Nothing set up, and the guided tour was started and ran to its end (see the tour row below the loop).
+    [6, 'harborview-it', 'Harborview IT', 9, 'Noor Haddad', 't6u9', null, false],
 ] as [$tid, $slug, $mspName, $uid, $person, $subject, $firstClient, $reported]) {
     $mail = strtolower(str_replace(' ', '.', $person)) . '@' . $slug . '.example.test';
     put($pdo, 'tenants', ['id' => $tid, 'slug' => $slug, 'name' => $mspName, 'status' => 'active', 'created_at' => at(86400), 'updated_at' => at(86400)]);
@@ -110,6 +112,9 @@ foreach ([
     if (!$reported) continue;
     put($pdo, 'agents', ['id' => 1200 + $tid, 'tenant_id' => $tid, 'client_id' => $cid, 'site' => '', 'agent_uid' => uuid(9000 + $tid), 'auth_token_hash' => token(), 'hostname' => 'ASB-FRONTDESK', 'display_name' => 'Front desk', 'os_name' => 'Microsoft Windows 11 Pro', 'os_version' => '10.0.26100', 'agent_version' => '1.25.2', 'enrolled_at' => at(600), 'last_seen_at' => at(40), 'heartbeat_secs' => 60, 'is_archived' => 0]);
 }
+// Harborview's administrator finished the intro before any computer checked in: the tour saves that as
+// "active". Home must still open for them, with a reminder that offers to continue the tour.
+put($pdo, 'onboarding_tutorial_state', ['tenant_id' => 6, 'user_id' => 9, 'tutorial_key' => 'first_endpoint', 'tutorial_version' => 1, 'status' => 'active', 'last_scene' => 'welcome', 'created_at' => at(7200), 'updated_at' => at(3600)]);
 put($pdo, 'users', ['id' => 4, 'tenant_id' => 1, 'username' => 'sam.okafor@example.test', 'email' => 'sam.okafor@example.test', 'password_hash' => $hash, 'full_name' => 'Sam Okafor', 'role' => 'tech', 'is_active' => 0, 'created_at' => at(86400 * 300), 'last_login_at' => at(86400 * 120)]);
 // Someone an administrator removed from the team: kept, switched off and stamped, so Team lists them under "Removed people".
 put($pdo, 'users', ['id' => 8, 'tenant_id' => 1, 'username' => 'casey.lindqvist@example.test', 'email' => 'casey.lindqvist@example.test', 'password_hash' => $hash, 'full_name' => 'Casey Lindqvist', 'role' => 'tech', 'is_active' => 0, 'created_at' => at(86400 * 250), 'last_login_at' => at(86400 * 20), 'removed_at' => at(86400 * 6)]);
