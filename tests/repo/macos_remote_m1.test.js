@@ -44,7 +44,8 @@ test('Mac GET is secret-free while Windows direct handoff honors central current
     'the locked Windows snapshot must be the exact row audited and handed off');
   assert.match(windowsGet, /empty\(\$decision\['launch_allowed'\]\) \|\| empty\(\$decision\['credential_allowed'\]\)/,
     'Windows GET must block before handoff unless the central verdict permits launch and credential');
-  assert.match(windowsGet, /Milepost withheld the launch and stored credential/);
+  // the blocked page says, in plain words, that it carries no ID, password or launch link
+  assert.match(windowsGet, /Until then Milepost keeps the remote ID, the password and the launch link off this page\./);
   assert.match(windowsGet, /mp_remote_reason_text\(\(string\)\$reasonCode\)/,
     'blocked Windows GET must render actionable fixed reason text');
   assert.match(REMOTE, /\$authorized = \$verificationTest[\s\S]*test_launch_allowed[\s\S]*launch_allowed[\s\S]*credential_allowed/,

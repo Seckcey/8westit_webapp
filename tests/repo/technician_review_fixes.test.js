@@ -416,7 +416,7 @@ test('Computer page: an action bar by state, a facts strip, and five tabs over t
 
   // housekeeping: one style attribute left (the bar's width, a value), and the page's own stylesheet version
   assert.equal((page.match(/style="/g) || []).length, 1);
-  assert.ok(page.includes("assets/css/computer.css?v=' . e(MP_ASSET_VER) . '-c7\">';"));
+  assert.ok(page.includes("assets/css/computer.css?v=' . e(MP_ASSET_VER) . '-c8\">';"));
   assert.match(computerCss, /@media\(max-width:640px\)\{[\s\S]*\.cp-actions\{position:relative;display:grid;grid-template-columns:1fr 1fr;/, 'a phone gets two columns of buttons');
   assert.match(computerCss, /\.cp-tab-more\{display:none\}/, 'and the short tab label');
   assert.match(computerCss, /\.ep-windows \.ws-tabs\{flex-wrap:nowrap;width:100%\}\s*\.ep-windows \.ws-tabs \.ws-tab\{flex:1 1 auto;min-width:0;/, 'the five tabs share one row on a phone, whatever its font');
@@ -642,6 +642,60 @@ test('Run tab: a Run button in view, a result panel with a state, and Recent com
   assert.ok(page.includes("Runs with full system rights the next time this computer checks in, usually within <?= $checkInMinutes === 1 ? 'a minute' : $checkInMinutes . ' minutes' ?>."));
   // app.js changed, so the shared asset version moved with it. Its value is not pinned here: other changes move it too.
   assert.match(read('portal/lib/asset_version.php'), /define\('MP_ASSET_VER', '[0-9]{8}-[a-z0-9-]+'\);/);
+});
+
+test('Connect: the button first, which computer it is, and the viewer help behind one line', () => {
+  const remote = read('portal/public/remote.php');
+  const handoff = remote.slice(remote.indexOf('function mp_remote_page_render_handoff('), remote.indexOf("if ($method === 'POST') {"));
+  const attended = remote.slice(remote.indexOf('function mp_remote_page_render_attended_handoff('), remote.indexOf('function mp_remote_page_redirect('));
+
+  // must not change: who may get the credential, the locked snapshot and its audit, the private response
+  assert.ok(handoff.includes("? (!empty($decision['test_launch_allowed']) && !empty($decision['credential_allowed']))") && handoff.includes(": (!empty($decision['launch_allowed']) && !empty($decision['credential_allowed']));"));
+  assert.ok(handoff.includes("http_response_code(409);") && handoff.includes("exit('Remote access is no longer ready.');"));
+  assert.match(handoff, /layout_header\(\s*\(\$verificationTest \? 'Test remote access' : 'Connect'\)[\s\S]{0,200}\$user,\s*true,\s*true\s*\);/, 'the sensitive-response flags are still set');
+  assert.match(attended, /layout_header\(\s*'Connect \(attended\)[\s\S]{0,200}\$user,\s*true,\s*true\s*\);/);
+  assert.ok(remote.includes("audit((int)$user['id'], $id, 'remote_open',") && remote.includes('mp_remote_page_render_handoff($user, $lockedAgent, $lockedDecision, false, true);'));
+  for (const action of ['attended_launch', 'reset_managed_credential', 'record_credential', 'test_launch', 'launch', 'record_verification']) {
+    assert.ok(remote.includes('name="action" value="' + action + '"'), 'the ' + action + ' form is still on the page');
+  }
+  for (const hook of ['data-copy="rd-id"', 'data-reveal="rd-pass"', 'data-copy="rd-pass-copy"', 'data-secret="<?= e($password) ?>"', '<label>Password (unattended)</label>']) assert.ok(handoff.includes(hook), hook);
+  // the lookup is the same tenant-scoped, non-archived row; it also brings the client's name from the join already made
+  assert.ok(remote.includes("'SELECT a.*, c.name AS client_name FROM agents a JOIN clients c ON c.id = a.client_id AND c.tenant_id = ?") && remote.includes("WHERE a.id = ? AND a.is_archived = 0 AND a.tenant_id = ?' . ($forUpdate ? ' FOR UPDATE' : '')"));
+  assert.equal((remote.match(/FROM agents a JOIN clients c/g) || []).length, 1, 'one lookup, not a second query for the name');
+
+  // the button comes first; one filled button; the ID is called what the rest of the product calls it
+  for (const part of [handoff, attended]) {
+    assert.ok(part.indexOf('<p class="rc-open"><a class="btn-primary btn-lg" href="<?= e($launchUri) ?>">Open RustDesk</a></p>') > 0);
+    assert.ok(part.indexOf('class="rc-open"') < part.indexOf('<div class="creds">'), 'Open RustDesk is above the ID and the password');
+    assert.ok(part.includes('<label>Remote ID</label>') && !part.includes('RustDesk ID'));
+    assert.ok(part.includes('<p class="page-sub rc-who"><?= e(mp_remote_page_who($agent)) ?></p>'), 'which computer this is');
+    assert.ok(part.includes("mp_remote_page_render_viewer_guidance('First time connecting from this PC? Set up the viewer');"));
+    assert.ok(!/style="/.test(part), 'no style written on an element');
+  }
+  assert.ok(handoff.includes("'Connect to ' . e(mp_remote_page_name($agent))") && !remote.includes('Connect to this computer'));
+  assert.ok(handoff.includes('<a class="btn-ghost" href="agent.php?id=<?= $agentId ?>">&larr; <?= e(mp_remote_page_name($agent)) ?></a>'), 'a Windows computer goes back to its own page');
+  assert.ok(attended.includes('click <b>Accept</b>') && !attended.includes('Password (unattended)') && !attended.includes('data-secret'), 'the attended handoff still carries no password');
+
+  // the line that says which computer it is: run the page's own function
+  const who = remote.slice(remote.indexOf('function mp_remote_page_who('), remote.indexOf('/**\n * How to set up the RustDesk viewer'));
+  assert.ok(who.includes("$parts[] = $person !== '' ? 'Signed in: ' . $person : 'Nobody is signed in';") && who.includes("$parts[] = agent_is_online($agent) ? 'Online' : 'Offline';") && who.includes("return implode('. ', $parts) . '.';"));
+  assert.ok(!/\becho\b|<\?=|\be\(/.test(who), 'it returns plain text; the page escapes it');
+
+  // the viewer guidance: every word of it still on the page, inside one disclosure
+  const guidance = remote.slice(remote.indexOf('function mp_remote_page_render_viewer_guidance('), remote.indexOf('/** Render the only response that may contain'));
+  assert.ok(guidance.includes('<details class="mp-adv rc-viewer">') && guidance.includes('<summary><?= e($summary) ?></summary>'));
+  for (const kept of ['Use the protected 8 West RustDesk viewer configuration', 'public network by default', 'incorrectly report', 'a healthy computer as “Offline.”', 'Settings → Network', 'Import the protected 8 West viewer profile (ID server, relay server, and public key) from approved operator storage', 'Milepost intentionally does not display or embed the protected server profile here.']) {
+    assert.ok(guidance.includes(kept), 'the guidance still says: ' + kept);
+  }
+  assert.equal((remote.match(/mp_remote_page_render_viewer_guidance\('/g) || []).length, 3, 'on both handoffs and on the page that is not ready');
+
+  // not ready: plain words, and still nothing that could open a session
+  const blocked = remote.slice(remote.indexOf("layout_header('Remote access not ready', $user);"), remote.indexOf('// Defensive fail-closed guard'));
+  assert.ok(blocked.includes('<h2>Remote access is not ready</h2>') && blocked.includes(`<div class="mp-panel-title">This computer can't be connected to yet</div>`));
+  assert.ok(blocked.includes('Each item below has to pass first. Until then Milepost keeps the remote ID, the password and the launch link off this page.'));
+  assert.ok(blocked.includes('<li><?= e(mp_remote_reason_text((string)$reasonCode)) ?></li>'));
+  assert.ok(!/rustdesk_id|rustdesk_pass|launchUri|rustdesk:\/\//.test(blocked), 'the blocked page reads no ID, password or launch link');
+  assert.ok(blocked.includes('Back to <?= e(mp_remote_page_name($agent)) ?></a>') && !remote.includes('Back to computer details'));
 });
 
 test('Small fixes: "Not reported" on usage tiles, a head level with the title, tabs and bars', () => {
