@@ -8,13 +8,19 @@ require $root.'/lib/westy_automatic_queue.php';
 queue_reset();
 check(westy_policy_read($p)===null,'absent capability schema preserves legacy policy');
 check(!westy_policy_allows($p,'screen_read')&&!westy_policy_allows($p,'computer_use'),'absent policy cannot grant either new desktop capability');
+check(!westy_policy_allows($p,'network_topology'),'absent policy storage cannot turn on the opt-in network map');
 require_once __DIR__.'/sql_file.php';
 mp_test_execute_sql_file($p,mp_test_migration('2026-10-04_westy_tenant_policies.sql'));
 check((int)$p->query('SELECT (SELECT COUNT(*) FROM westy_tenant_policies)+(SELECT COUNT(*) FROM westy_automatic_intake)+(SELECT COUNT(*) FROM westy_automatic_queue_origins)')->fetchColumn()===0,'capability migration creates empty tables without application rows');
 $stopClause=(string)$p->query("SELECT check_clause FROM information_schema.check_constraints WHERE constraint_schema=DATABASE() AND constraint_name='ck_westy_intake_stopped'")->fetchColumn();
 check(preg_replace('/[\s`]+/','',strtolower($stopClause))==='(stoppedin(0,1))','Stop flag only accepts 0 or 1');
 $policy=westy_policy_read($p);
-check($policy['revision']===0&&!in_array(false,$policy['capabilities'],true)&&$policy['dangerous_actions_require_approval'],'installed policy enables all supported capabilities without granting dangerous action approval');
+// Network map sends customer network data to the AI provider, so it alone starts off until an administrator turns it on.
+$offByDefault=array_keys(array_filter($policy['capabilities'],static fn(bool $on):bool=>!$on));
+check($policy['revision']===0&&$offByDefault===['network_topology']&&$policy['capabilities']===westy_policy_defaults()
+    &&$policy['dangerous_actions_require_approval'],
+    'installed policy enables every supported capability except the opt-in network map, without granting dangerous action approval');
+check(!westy_policy_allows($p,'network_topology'),'installed default policy does not send network data to the AI provider');
 $p->exec('RENAME TABLE westy_automatic_intake TO hidden_intake');
 check(denied(static fn()=>westy_policy_read(db())),'partial policy migration refuses instead of downgrading to legacy authority');
 $p->exec('RENAME TABLE hidden_intake TO westy_automatic_intake');
