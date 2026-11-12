@@ -133,6 +133,7 @@ new endpoint file that is not added here — or that matches no known auth class
 | `alerts_data.php` | session-json-read | Alerts list data. |
 | `job_status.php` | session-json-read | Job status/output polling. |
 | `metrics_history.php` | session-json-read | Metrics history chart ranges (raw + hourly/daily rollups). |
+| `network_topology.php` | session-json-read | One client's read-only network diagram model (`?id=<client>`): saved devices, resolved LLDP links only and unmanaged neighbours, built from the existing tenant/client-scoped LLDP and interface snapshots. Admin/tech only; GET only; a malformed, missing or other-tenant client is 404; `no-store`. Device-supplied strings are cleaned and capped but stay untrusted. Never schedules a check or changes anything. |
 | `noc_data.php` | session-json-read | Fleet-average performance time-series for the NOC graph (same shape as `metrics_history.php`). |
 | `palette_data.php` | session-json-read | Command-palette data: navigable pages (admin-gated) + device labels for jump-to-device. |
 | `patches_data.php` | session-json-read | Patch/rollout data. |
