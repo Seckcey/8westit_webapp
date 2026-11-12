@@ -283,7 +283,11 @@ const SCREEN_STATES = {
   'client_report.php': [{ state: 'default', query: 'id=10' }],
   'customer_monitoring.php': [{ state: 'default', query: 'id=10' }],
   'unifi_network.php': [{ state: 'default', query: 'id=30' }, { state: 'connected', query: 'id=30', connected: true }],
-  'network_integrations.php': [{ state: 'default', query: 'id=30' }],
+  // The network diagram: links (one confirmed by both ends, an unmanaged gateway), complete checks
+  // with no shared links, and switches that report LLDP unsupported.
+  'network_integrations.php': [{ state: 'default', query: 'id=30' },
+    { state: 'diagram-no-shared-links', query: 'id=10' },
+    { state: 'diagram-lldp-unsupported', query: 'id=20' }],
   // Team with someone removed: the list under "Removed people", opened.
   // Platform operations with one MSP's Manage menu open (the second row: the house workspace has none).
   'tenants.php': [{ state: 'default' }, { state: 'manage-open', click: 'table.tenants-grid > tbody > tr:nth-child(2) details.platform-manage > summary', roles: ['admin'] }],

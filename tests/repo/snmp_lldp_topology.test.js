@@ -129,7 +129,7 @@ test('presentation is read-only, per-device, and truthfully distinguishes unreso
   assert.match(PAGE, /snmp_lldp_client_runtime_device_ids/);
   assert.match(PRESENT, /class="network-lldp-details"/);
   assert.match(PRESENT, />Unresolved</);
-  assert.match(PRESENT, /Resolved LLDP links/);
+  assert.match(PRESENT, /render_snmp_client_topology\(/);
   assert.doesNotMatch(PRESENT, /force-directed|canvas|d3\./i);
   assert.doesNotMatch(PAGE, /\b(?:INSERT|UPDATE|DELETE)\s+(?:INTO\s+)?network_lldp/i);
 });

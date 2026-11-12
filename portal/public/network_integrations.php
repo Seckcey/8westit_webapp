@@ -10,6 +10,7 @@ require_once __DIR__ . '/../lib/snmp_network_alerts.php';
 require_once __DIR__ . '/../lib/snmp_network_rules.php';
 require_once __DIR__ . '/../lib/snmp_interfaces.php';
 require_once __DIR__ . '/../lib/snmp_lldp_topology.php';
+require_once __DIR__ . '/../lib/snmp_topology_presentation.php';
 require_once __DIR__ . '/../lib/snmp_monitoring_gate_notice.php';
 enforce_https();
 
@@ -136,6 +137,11 @@ $data['lldp_snapshot']=$schemaReady
     :['schema_available'=>false,'devices'=>[]];
 $data['lldp_runtime_device_ids']=snmp_lldp_client_runtime_device_ids(
     db(),tenant_require(),$clientId
+);
+// The diagram is drawn from the same snapshots this page already read; it makes no further query.
+$data['topology']=snmp_topology_build(
+    is_array($data['devices']??null)?$data['devices']:[],$data['lldp_snapshot'],$data['interface_snapshot'],
+    $data['lldp_runtime_device_ids']
 );
 $data['monitoring_ready']=snmp_health_runtime_ready(null,db());
 $data['monitoring_gate_notice']=snmp_monitoring_gate_notice($user,tenant_require(),$clientId);
