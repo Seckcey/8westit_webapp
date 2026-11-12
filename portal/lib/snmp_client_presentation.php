@@ -401,27 +401,6 @@ function render_snmp_client_lldp_neighbors(
     <?php
 }
 
-/** @param array<int,array<string,mixed>> $snapshots @param array<int,string> $deviceNames */
-function render_snmp_client_lldp_adjacency(array$snapshots,array$deviceNames,bool$schemaReady):void
-{
-    if(!$schemaReady)return;
-    $links=[];
-    foreach($snapshots as$deviceId=>$snapshot){
-        foreach(is_array($snapshot['neighbors']??null)?$snapshot['neighbors']:[]as$neighbor){
-            $remoteId=(int)($neighbor['resolved_device_id']??0);
-            if((int)($neighbor['is_present']??0)!==1||$remoteId<=0||$remoteId===(int)$deviceId)continue;
-            $low=min((int)$deviceId,$remoteId);$high=max((int)$deviceId,$remoteId);$key=$low.':'.$high;
-            $links[$key]=[$low,$high];
-        }
-    }
-    if(!$links)return;
-    ksort($links,SORT_NATURAL);?>
-    <section class="card network-lldp-adjacency" aria-labelledby="network-lldp-adjacency-title">
-      <div class="card-head"><div><h3 id="network-lldp-adjacency-title">Resolved LLDP links</h3><p class="muted small">Only exact, unique chassis identities within this client are linked. Ambiguous or unknown neighbors remain unresolved.</p></div></div>
-      <ul><?php foreach($links as[$left,$right]):?><li><a href="#network-device-<?= $left ?>"><?= e($deviceNames[$left]??('Device '.$left)) ?></a><span aria-hidden="true">↔</span><a href="#network-device-<?= $right ?>"><?= e($deviceNames[$right]??('Device '.$right)) ?></a></li><?php endforeach;?></ul>
-    </section>
-    <?php
-}
 
 /** @param array<string,mixed> $device */
 function render_snmp_client_device(
@@ -515,6 +494,8 @@ function render_snmp_client_page(array$client,int$clientId,array$data,string$csr
       <div><strong><?= $activeChecks>0?'On':'Off' ?></strong><span><?= $activeChecks>0?e($activeChecks===1?'1 ongoing check':$activeChecks.' ongoing checks'):'ongoing monitoring' ?></span></div>
     </div>
 
+    <?php if($devices&&function_exists('render_snmp_client_topology'))render_snmp_client_topology(is_array($data['topology']??null)?$data['topology']:null,$clientId);?>
+
     <section class="card network-devices-card" aria-labelledby="network-devices-title">
       <div class="card-head"><div><h3 id="network-devices-title">Saved network devices</h3><p class="muted small">A saved device is not automatically monitored. “Last found by scan” and “Last monitoring check” are separate. Availability alerts are independently default-off and require an approved exact-device policy.</p></div></div>
       <?php if(!$healthSchemaReady):?><div class="alert">Monitoring history is not ready yet. An administrator must finish the protected database update first.</div><?php endif;?>
@@ -528,7 +509,6 @@ function render_snmp_client_page(array$client,int$clientId,array$data,string$csr
         $networkRuleSnapshot,$networkRuleSchemaReady,$networkRuleRuntimeOn,
         $devices,$interfaceDeviceSnapshots,$csrf
     );?>
-    <?php render_snmp_client_lldp_adjacency($lldpDeviceSnapshots,$deviceNames,$lldpSchemaReady);?>
 
     <section class="card network-how" aria-labelledby="network-how-title">
       <div class="card-head"><div><h3 id="network-how-title">How setup works</h3><p class="muted small">Saving setup information does not start ongoing monitoring.</p></div></div>

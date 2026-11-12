@@ -196,6 +196,7 @@ jobs:
           php portal/tests/snmp_lldp_topology_test.php
           php portal/tests/snmp_network_topology_test.php
           php portal/tests/network_topology_endpoint_test.php
+          php portal/tests/snmp_topology_presentation_test.php
           php portal/tests/snmp_network_rules_test.php
           php portal/tests/lan_deploy_test.php
           php portal/tests/logbook_export_test.php

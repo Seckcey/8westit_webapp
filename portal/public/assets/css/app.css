@@ -912,8 +912,44 @@ details.mp-collapse > summary.mp-collapse-sum .mp-tile-sum { font-weight: 400; }
 .network-interface-chart-legend .is-out-discards::before{background:#ec4899}
 .network-lldp-body{padding-top:12px;overflow-x:auto}
 .network-lldp-table{min-width:760px;margin-bottom:0}
-.network-lldp-adjacency ul{display:flex;flex-wrap:wrap;gap:10px;margin:0;padding:0;list-style:none}
-.network-lldp-adjacency li{display:flex;align-items:center;gap:9px;padding:9px 12px;border:1px solid var(--line);border-radius:var(--r-sm);background:var(--surface)}
+.network-topology-card{container-type:inline-size}
+.network-topology-card .card-head{display:flex;gap:12px;align-items:flex-start;justify-content:space-between;flex-wrap:wrap}
+.network-topology-empty{margin:0 0 14px}
+.network-topology-figure{margin:0 0 16px}
+.network-topology-svg{display:block;width:100%;height:auto;max-width:100%;font-family:var(--font-ui)}
+.network-topology-svg.is-narrow{display:none}
+@media (max-width:640px){.network-topology-svg.is-wide{display:none}.network-topology-svg.is-narrow{display:block}}
+@container (max-width:600px){.network-topology-svg.is-wide{display:none}.network-topology-svg.is-narrow{display:block;max-width:420px;margin:0 auto}}
+.network-topology-edge{fill:none;stroke-width:2.5;stroke-linecap:round}
+.network-topology-edge.is-present{stroke:var(--mp-accent)}
+.network-topology-edge.is-stale{stroke:var(--mp-caution-ink);stroke-dasharray:3 6}
+.network-topology-edge.is-missing{stroke:var(--slate);stroke-dasharray:8 6;stroke-width:2}
+.network-topology-tether{fill:none;stroke:var(--slate);stroke-width:1.5;stroke-dasharray:1 5;stroke-linecap:round}
+.network-topology-tether.is-missing{opacity:.55}
+.network-topology-halo{fill:none;stroke:var(--surface);stroke-width:7;stroke-linecap:round}
+.network-topology-port{font-size:11px;fill:var(--ink-3);paint-order:stroke;stroke:var(--surface);stroke-width:4px;stroke-linejoin:round}
+.network-topology-node-box{fill:var(--surface);stroke:var(--line-strong);stroke-width:1.5}
+.network-topology-node.is-ok .network-topology-node-box{stroke:var(--mp-control-border)}
+.network-topology-node.is-warn .network-topology-node-box{stroke:var(--mp-caution-ink)}
+.network-topology-node.is-muted .network-topology-node-box{stroke-dasharray:4 3}
+.network-topology-node.is-unmanaged .network-topology-node-box{fill:var(--surface-2);stroke-dasharray:5 4}
+.network-topology-node-name{font-size:12.5px;font-weight:600;fill:var(--ink)}
+.network-topology-node-sub{font-size:11px;fill:var(--slate)}
+.network-topology-node-note{font-size:11px;fill:var(--ink-3)}
+.network-topology-node.is-warn .network-topology-node-note{fill:var(--mp-caution-ink)}
+a.network-topology-node:hover .network-topology-node-box{fill:var(--surface-hover)}
+a.network-topology-node:focus{outline:none}
+a.network-topology-node:focus-visible .network-topology-node-box{stroke:var(--mp-focus);stroke-width:3}
+.network-topology-legend{display:flex;flex-wrap:wrap;gap:6px 18px;margin-top:10px;color:var(--slate);font-size:.75rem}
+.network-topology-legend span::before{content:'';display:inline-block;width:22px;margin-right:6px;vertical-align:middle;border-top:2.5px solid var(--mp-accent)}
+.network-topology-legend .is-stale::before{border-top:2.5px dashed var(--mp-caution-ink)}
+.network-topology-legend .is-missing::before{border-top:2px dashed var(--slate)}
+.network-topology-legend .is-tether::before{border-top:2px dotted var(--slate)}
+.network-topology-list h4{margin:14px 0 6px;font-size:.875rem;color:var(--ink)}
+.network-topology-list ul{display:grid;gap:8px;margin:0;padding:0;list-style:none}
+.network-topology-list li{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px;padding:9px 12px;border:1px solid var(--line);border-radius:var(--r-sm);background:var(--surface);overflow-wrap:anywhere}
+.network-topology-end{display:inline-flex;flex-wrap:wrap;gap:6px;align-items:baseline}
+.network-topology-seen{display:block;flex-basis:100%;color:var(--slate);font-size:.8125rem}
 .network-steps{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:22px;margin:16px 0;padding:0;list-style:none}
 .network-steps li{display:flex;gap:12px;align-items:flex-start}
 .network-steps li>span{display:grid;place-items:center;width:28px;height:34px;flex:0 0 auto;border-radius:var(--r-tag);background:var(--mp-accent);color:var(--on-accent);font:700 13px/1 var(--font-display)}

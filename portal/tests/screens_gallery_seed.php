@@ -474,6 +474,49 @@ foreach ([[1, 'Port 1', 'Uplink to gateway', 1000, 'up', 41000000, 12000000], [2
 }
 put($pdo, 'network_alerts', ['id' => 1, 'tenant_id' => 1, 'policy_id' => 4, 'device_id' => 4, 'rule_key' => 'device_unreachable', 'severity' => 'warning', 'status' => 'open', 'notification_snapshot_enabled' => 1, 'last_failure_code' => 'timeout', 'last_consecutive_failures' => 14, 'message' => 'lrk-printer-plotter has not answered SNMP for 24 hours', 'opened_at' => at(86400), 'last_observed_at' => at(240)]);
 
+// ───────────────────────── network diagram (LLDP link mapping) ─────────────────────────
+// Larkspur: the core switch, AP and NAS report each other (one link confirmed by both ends), the
+// gateway answers LLDP but is not a saved device (unmanaged), the plotter has never had a link check.
+// Cedar Ridge: two saved devices with complete checks and no neighbours ("don't share links yet").
+// Bayside: two switches that report LLDP unsupported, like a real customer with LLDP off.
+$lldpRunId = 0;
+$lldpRun = static function (int $deviceId, int $profileId, string $status, ?string $chassis, string $failure = '') use ($pdo, &$lldpRunId): void {
+    $lldpRunId++;
+    put($pdo, 'network_lldp_runs', ['id' => $lldpRunId, 'tenant_id' => 1, 'profile_id' => $profileId, 'device_id' => $deviceId, 'collector_agent_id' => 1,
+        'lease_generation' => $lldpRunId, 'run_status' => $status, 'failure_code' => $failure, 'neighbor_count' => 0,
+        'sys_uptime_ticks' => $status === 'completed' ? 1203948000 : null, 'remote_table_change_ticks' => $status === 'completed' ? 1203000000 : null,
+        'local_chassis_subtype' => $chassis === null ? null : 4, 'local_chassis_id_hex' => $chassis ?? '', 'report_hash' => hash('sha256', 'lldp' . $lldpRunId),
+        'scheduled_at' => at(1500), 'started_at' => at(1490), 'observed_at' => $status === 'completed' ? at(1480) : null, 'finished_at' => at(1480)]);
+};
+$lldpNeighbor = static function (int $deviceId, string $localPort, string $remoteChassis, string $remotePortId, string $remotePortDesc, string $remoteName, string $remoteDesc) use ($pdo, &$lldpRunId): void {
+    $key = hash('sha256', $deviceId . '|' . $localPort . '|' . $remoteChassis . '|' . $remotePortId);
+    put($pdo, 'network_lldp_neighbors', ['tenant_id' => 1, 'device_id' => $deviceId, 'neighbor_key' => $key, 'last_lldp_run_id' => $lldpRunId,
+        'local_port_num' => (int)preg_replace('/\D+/', '', $localPort) ?: 1, 'local_port_id_subtype' => 5, 'local_port_id_hex' => bin2hex($localPort),
+        'local_port_desc' => $localPort, 'remote_chassis_id_subtype' => 4, 'remote_chassis_id_hex' => $remoteChassis,
+        'remote_port_id_subtype' => 5, 'remote_port_id_hex' => bin2hex($remotePortId), 'remote_port_desc' => $remotePortDesc,
+        'remote_system_name' => $remoteName, 'remote_system_desc' => $remoteDesc, 'remote_capabilities_supported' => '14', 'remote_capabilities_enabled' => '14',
+        'is_present' => 1, 'missing_since' => null, 'last_seen_at' => at(1480), 'updated_at' => at(1480)]);
+};
+put($pdo, 'network_interface_runs', ['id' => 1, 'tenant_id' => 1, 'profile_id' => 1, 'device_id' => 1, 'collector_agent_id' => 1, 'lease_generation' => 1,
+    'run_status' => 'completed', 'failure_code' => '', 'interface_count' => 4, 'sys_uptime_ticks' => 1203948000, 'report_hash' => hash('sha256', 'if1'),
+    'scheduled_at' => at(330), 'started_at' => at(320), 'observed_at' => at(300), 'finished_at' => at(300)]);
+$lldpRun(1, 1, 'completed', '74acb9000001');
+$lldpNeighbor(1, 'Port 1', 'f09fc2000001', 'eth4', 'Port 4', 'lrk-gateway', 'UniFi Cloud Gateway Ultra');
+$lldpNeighbor(1, 'Port 2', '74acb9000002', 'eth0', 'eth0', 'lrk-ap-studio', 'Ubiquiti U7-Pro');
+$lldpNeighbor(1, 'Port 3', '74acb9000003', 'eth0', 'LAN 1', 'lrk-nas', 'Synology RS1221+');
+$lldpRun(2, 1, 'completed', '74acb9000002');
+$lldpNeighbor(2, 'eth0', '74acb9000001', 'Port 2', 'Port 2', 'lrk-core-sw', 'Ubiquiti USW-Pro-24-PoE');
+$lldpRun(3, 1, 'completed', '74acb9000003');
+foreach ([[10, 2, 'Main Street Office', [[11, 'crd-switch', 'Netgear', 'GS308T', '192.168.10.2'], [12, 'crd-ap-front', 'TP-Link', 'EAP650', '192.168.10.3']], 'completed', ''],
+          [20, 3, 'Harbor Office', [[21, 'bay-core-sw', 'Cisco', 'CBS250-24P', '10.20.0.2'], [22, 'bay-poe-sw', 'Cisco', 'CBS250-8P', '10.20.0.3']], 'failed', 'unsupported']] as [$cid, $pid, $site, $rows, $status, $failure]) {
+    put($pdo, 'network_scan_profiles', ['id' => $pid, 'tenant_id' => 1, 'client_id' => $cid, 'site_id' => $siteIds[$cid][$site], 'credential_id' => null, 'name' => $site . ' network', 'cidrs_json' => [$rows[0][4] . '/32'], 'protocol_policy' => 'v3_only', 'discovery_interval_min' => 60, 'polling_interval_sec' => 300, 'max_hosts' => 16, 'is_enabled' => 1, 'created_by' => 1, 'created_at' => at(86400 * 10), 'updated_at' => at(86400)]);
+    foreach ($rows as [$did, $name, $vendor, $model, $ip]) {
+        put($pdo, 'network_devices', ['id' => $did, 'tenant_id' => 1, 'client_id' => $cid, 'site_id' => $siteIds[$cid][$site], 'discovery_profile_id' => $pid, 'durable_key' => hash('sha256', $name), 'identity_source' => 'sys_name', 'base_mac' => sprintf('3C:52:82:00:%02X:01', $did), 'serial_number' => 'SN' . (9000 + $did), 'sys_object_id' => '1.3.6.1.4.1.9', 'sys_name' => $name, 'sys_description' => "$vendor $model", 'vendor' => $vendor, 'model' => $model, 'device_status' => 'reachable', 'first_seen_at' => at(86400 * 10), 'last_seen_at' => at(300), 'updated_at' => at(300)]);
+        put($pdo, 'network_device_addresses', ['tenant_id' => 1, 'device_id' => $did, 'ip_address' => $ip, 'prefix_length' => 24, 'is_primary' => 1, 'first_seen_at' => at(86400 * 10), 'last_seen_at' => at(300)]);
+        $lldpRun($did, $pid, $status, $status === 'completed' ? sprintf('3c5282%06x', $did) : null, $failure);
+    }
+}
+
 // ───────────────────────── phones and tablets ─────────────────────────
 put($pdo, 'android_enterprise_mappings', ['id' => 1, 'tenant_id' => 1, 'client_id' => 40, 'suite_customer_id' => uuid(40), 'binding_ref' => 'amb_' . substr(token(), 0, 20), 'enterprise_name' => 'enterprises/LC0gallery40', 'connection_ref' => 'conn_' . substr(token(), 0, 16), 'provider_verified_at' => at(86400 * 30), 'last_sync_status' => 'succeeded', 'last_sync_started_at' => at(3600), 'last_sync_finished_at' => at(3590), 'sync_revision' => 12, 'created_by' => 1, 'created_at' => at(86400 * 30), 'updated_at' => at(3590)]);
 foreach ([[1, 'Exam tablet 1', 'Samsung', 'Galaxy Tab Active5', 'ACTIVE', 1], [2, 'Exam tablet 2', 'Samsung', 'Galaxy Tab Active5', 'ACTIVE', 1], [3, 'Front desk phone', 'Google', 'Pixel 9a', 'ACTIVE', 0], [4, 'Surgery tablet', 'Lenovo', 'Tab M11', 'DISABLED', 1]] as [$did, $name, $mfr, $model, $state, $ok]) {
