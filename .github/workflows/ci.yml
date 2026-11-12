@@ -138,6 +138,8 @@ jobs:
           php portal/tests/westy_failure_test.php
           php portal/tests/westy_failure_dispatch_driver_test.php
           php portal/tests/westy_drafts_test.php
+          php portal/tests/westy_network_tool_test.php
+          php portal/tests/westy_network_chat_test.php
           php tests/desktop_contract.php
           php portal/tests/westy_diag_test.php
           php portal/tests/westy_workflow_test.php

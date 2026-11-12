@@ -18,11 +18,56 @@ function westy_capability_catalog(): array
         'shell_commands'=>['label'=>'General commands','help'=>'Run commands for the requested task. Dangerous or disruptive actions still require approval. Requires file and repair access.'],
         'file_access'=>['label'=>'Files','help'=>'Read and change files for the requested task. Turning this off also disables general commands.'],
         'system_tools'=>['label'=>'Administrator tools','help'=>'Use the authenticated endpoint service for system work, including background alert repairs.'],
+        'network_topology'=>['label'=>'Network map','help'=>'Off until an administrator turns it on, because it sends the client’s saved network device names, addresses and links to your AI provider. Westy can then describe and draw the network of the client an administrator is asking about. Read-only; like the network page, technicians cannot use it.'],
     ];
 }
 
+/** Capabilities added after policies were first stored. A stored policy without one keeps its default. */
+function westy_policy_later_capabilities(): array
+{ return ['network_topology']; }
+
+/**
+ * Capabilities that start OFF for every workspace, stored or new, until an administrator turns them on.
+ * network_topology sends customer network data to the AI provider, so it is opt-in.
+ */
+function westy_policy_default_off(): array
+{ return ['network_topology']; }
+
+/**
+ * Read-only tools Westy may use while answering. Each names the capability that gates it, the scope it
+ * is bound to and the roles it may answer for: never wider than the page that shows the same data. A tool
+ * takes no argument from the model: the server binds it to the conversation's tenant and client, so a
+ * reply cannot point it at another workspace or client.
+ */
+function westy_read_tool_catalog(): array
+{
+    return [
+        // The network page and its JSON endpoint are administrator-only, so the tool is too.
+        'get_network_topology'=>['capability'=>'network_topology','binding'=>'tenant_client','read_only'=>true,
+            'roles'=>['admin'],
+            'description'=>'Saved network devices, resolved LLDP links and unmanaged neighbours of the client this conversation is about.'],
+    ];
+}
+
+function westy_read_tool_allowed(PDO $pdo,string $tool): bool
+{
+    $entry=westy_read_tool_catalog()[$tool]??null;
+    return is_array($entry)&&($entry['read_only']??false)===true&&westy_policy_allows($pdo,(string)$entry['capability']);
+}
+
+/** Whether the signed-in user's role may receive this tool's data. Unknown tools and roles never may. */
+function westy_read_tool_role_allowed(string $tool,string $role): bool
+{
+    $entry=westy_read_tool_catalog()[$tool]??null;
+    return is_array($entry)&&in_array($role,is_array($entry['roles']??null)?$entry['roles']:[],true);
+}
+
 function westy_policy_defaults(): array
-{ return array_fill_keys(array_keys(westy_capability_catalog()),true); }
+{
+    $defaults=array_fill_keys(array_keys(westy_capability_catalog()),true);
+    foreach(westy_policy_default_off() as $key)$defaults[$key]=false;
+    return $defaults;
+}
 
 /** Missing pre-release storage retains legacy behavior; malformed or inaccessible storage throws. */
 function westy_policy_installed(PDO $pdo): bool
@@ -42,9 +87,14 @@ function westy_policy_installed(PDO $pdo): bool
 
 function westy_policy_validate(mixed $values,bool $legacy=false): array
 {
+    $later=westy_policy_later_capabilities();
     if($legacy&&is_array($values)&&count($values)===8
-        &&array_diff(array_keys($values),array_diff(array_keys(westy_policy_defaults()),['shell_commands','file_access','system_tools']))===[])
+        &&array_diff(array_keys($values),array_diff(array_keys(westy_policy_defaults()),['shell_commands','file_access','system_tools'],$later))===[])
         $values+=['shell_commands'=>true,'file_access'=>true,'system_tools'=>true];
+    // A policy stored before a later capability existed keeps that capability at its default. Only a
+    // missing later capability is filled; any other gap or unknown key is still refused below.
+    $missing=$legacy&&is_array($values)?array_values(array_diff(array_keys(westy_policy_defaults()),array_keys($values))):[];
+    if($missing!==[]&&array_diff($missing,$later)===[])foreach($missing as $key)$values[$key]=westy_policy_defaults()[$key];
     if(!is_array($values)||count($values)!==count(westy_policy_defaults())
         ||array_diff(array_keys($values),array_keys(westy_policy_defaults())))throw new InvalidArgumentException('Invalid Westy capability policy');
     foreach($values as $value)if(!is_bool($value))throw new InvalidArgumentException('Invalid Westy capability choice');
@@ -69,8 +119,10 @@ function westy_policy_allows(PDO $pdo,string $capability): bool
     if(!array_key_exists($capability,westy_policy_defaults()))return false;
     $policy=westy_policy_read($pdo,$pdo->inTransaction());
     // Legacy releases have no desktop-consent policy. Only their existing server
-    // capabilities keep the legacy fallback; new desktop capabilities fail closed.
-    return $policy===null?!in_array($capability,['screen_read','computer_use','shell_commands','file_access','system_tools'],true):$policy['capabilities'][$capability];
+    // capabilities keep the legacy fallback; new desktop and default-off capabilities fail closed.
+    return $policy===null
+        ?!in_array($capability,array_merge(['screen_read','computer_use','shell_commands','file_access','system_tools'],westy_policy_default_off()),true)
+        :$policy['capabilities'][$capability];
 }
 
 /** Optimistic revision plus current tenant/admin locks prevents lost updates and cross-tenant writes. */

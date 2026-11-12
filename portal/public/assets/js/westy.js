@@ -93,6 +93,100 @@
     return d;
   }
 
+  /* ── Network diagram card (get_network_topology) ─────────────────────────────────
+   * Milepost computes the layout; this only draws its primitives. Every string goes in through
+   * textContent and every number and path is checked, so device-reported names never become markup. */
+  var SVG_NS = 'http://www.w3.org/2000/svg';
+  var PATH_RE = /^M-?[0-9.]+ -?[0-9.]+ (?:L|Q-?[0-9.]+ -?[0-9.]+ )-?[0-9.]+ -?[0-9.]+$/;
+  function num(v) { return typeof v === 'number' && isFinite(v) ? String(v) : null; }
+  function svgEl(name, attrs) {
+    var el = document.createElementNS(SVG_NS, name);
+    for (var k in attrs) {
+      if (!Object.prototype.hasOwnProperty.call(attrs, k)) continue;
+      if (attrs[k] === null || attrs[k] === undefined) return null;
+      el.setAttribute(k, attrs[k]);
+    }
+    return el;
+  }
+  function drawDiagram(layout, title) {
+    var w = num(layout.width), h = num(layout.height);
+    if (!w || !h || !Array.isArray(layout.nodes)) return null;
+    var svg = svgEl('svg', { viewBox: '0 0 ' + w + ' ' + h, role: 'img', 'class': 'network-topology-svg westy-diagram-svg' });
+    var t = document.createElementNS(SVG_NS, 'title');
+    t.textContent = title;
+    svg.appendChild(t);
+    function lines(items, cls) {
+      (Array.isArray(items) ? items : []).forEach(function (it) {
+        if (!it || typeof it.d !== 'string' || !PATH_RE.test(it.d)) return;
+        var c = cls + (it.state === 'missing' ? ' is-missing' : (cls === 'network-topology-edge' ? ' is-present' : ''))
+          + (it.stale === true ? ' is-stale' : '');
+        var p = svgEl('path', { d: it.d, 'class': c });
+        if (p) svg.appendChild(p);
+      });
+    }
+    lines(layout.tethers, 'network-topology-tether');
+    lines(layout.edges, 'network-topology-edge');
+    layout.nodes.forEach(function (n) {
+      if (!n) return;
+      var tone = n.kind === 'unmanaged' ? 'unmanaged' : (/^(ok|warn|muted)$/.test(n.tone) ? n.tone : 'ok');
+      var g = svgEl('g', { 'class': 'network-topology-node is-' + tone });
+      var box = svgEl('rect', { x: num(n.x), y: num(n.y), width: num(n.w), height: num(n.h), rx: '10', 'class': 'network-topology-node-box' });
+      if (!g || !box) return;
+      g.appendChild(box);
+      [['name', 22, 'network-topology-node-name'], ['sub', 39, 'network-topology-node-sub'], ['note', 55, 'network-topology-node-note']].forEach(function (row) {
+        if (typeof n[row[0]] !== 'string' || n[row[0]] === '' || typeof n.x !== 'number' || typeof n.y !== 'number') return;
+        var tx = svgEl('text', { x: num(n.x + 12), y: num(n.y + row[1]), 'class': row[2] });
+        if (!tx) return;
+        tx.textContent = n[row[0]];
+        g.appendChild(tx);
+      });
+      svg.appendChild(g);
+    });
+    (Array.isArray(layout.edges) ? layout.edges : []).forEach(function (e) {
+      [['from_label', 'from_label_x', 'from_label_y'], ['to_label', 'to_label_x', 'to_label_y']].forEach(function (k) {
+        if (!e || typeof e[k[0]] !== 'string' || e[k[0]] === '') return;
+        var tx = svgEl('text', { x: num(e[k[1]]), y: num(e[k[2]]), 'text-anchor': 'middle', 'class': 'network-topology-port' });
+        if (!tx) return;
+        tx.textContent = e[k[0]];
+        svg.appendChild(tx);
+      });
+    });
+    return svg;
+  }
+  function addDiagramCard(d) {
+    var card = document.createElement('div');
+    card.className = 'westy-card westy-diagram';
+    var title = typeof d.title === 'string' ? d.title : 'Network diagram';
+    card.appendChild(cardLine('westy-card-summary', title));
+    if (d.state !== 'links' && d.message && typeof d.message.body === 'string') {
+      card.appendChild(cardLine('westy-card-note', d.message.body));
+    }
+    if (d.layout) {
+      var svg = drawDiagram(d.layout, title);
+      if (svg) card.appendChild(svg);
+    }
+    if (typeof d.mermaid === 'string' && d.mermaid !== '') {
+      var det = document.createElement('details');
+      det.className = 'westy-card-details';
+      var sum = document.createElement('summary');
+      sum.textContent = 'Diagram as Mermaid text';
+      var pre = document.createElement('pre');
+      pre.textContent = d.mermaid;
+      det.appendChild(sum);
+      det.appendChild(pre);
+      card.appendChild(det);
+    }
+    if (typeof d.page === 'string' && /^network_integrations\.php\?id=[1-9][0-9]{0,9}#network-diagram$/.test(d.page)) {
+      var a = document.createElement('a');
+      a.href = d.page;
+      a.className = 'westy-card-link';
+      a.textContent = 'Open the full diagram';
+      card.appendChild(a);
+    }
+    log.appendChild(card);
+    log.scrollTop = log.scrollHeight;
+  }
+
   function applyProposal(card, prop, mode, buttons) {
     for (var i = 0; i < buttons.length; i++) buttons[i].disabled = true;
     var body = new URLSearchParams();
@@ -299,6 +393,11 @@
     body.set('csrf', root.getAttribute('data-csrf') || '');
     body.set('message', msg);
     body.set('history', JSON.stringify(history.slice(-6)));
+    // A client page binds the chat to its client, so Westy's read-only network tool reads only that
+    // client. The server re-resolves it inside the signed-in workspace; it never trusts this alone.
+    var boundClient = document.querySelector('[data-westy-client-id]');
+    var boundId = boundClient ? boundClient.getAttribute('data-westy-client-id') || '' : '';
+    if (/^[1-9][0-9]{0,9}$/.test(boundId)) body.set('client_id', boundId);
 
     var attempts = 0;
     function finish() { busy = false; sendBtn.disabled = false; input.focus(); }
@@ -322,6 +421,7 @@
           if (history.length > 6) history = history.slice(-6);
           save();   // mirror to the per-tab store so the next page keeps this exchange
           if (res.j.proposal) addProposalCard(res.j.proposal);
+          if (res.j.diagram) addDiagramCard(res.j.diagram);
           finish();
           return;
         }
