@@ -10,6 +10,7 @@ require_once __DIR__ . '/../lib/snmp_network_alerts.php';
 require_once __DIR__ . '/../lib/snmp_network_rules.php';
 require_once __DIR__ . '/../lib/snmp_interfaces.php';
 require_once __DIR__ . '/../lib/snmp_lldp_topology.php';
+require_once __DIR__ . '/../lib/snmp_monitoring_gate_notice.php';
 enforce_https();
 
 $rawQuery=array_key_exists('QUERY_STRING',$_SERVER)?(string)$_SERVER['QUERY_STRING']:null;
@@ -137,6 +138,7 @@ $data['lldp_runtime_device_ids']=snmp_lldp_client_runtime_device_ids(
     db(),tenant_require(),$clientId
 );
 $data['monitoring_ready']=snmp_health_runtime_ready(null,db());
+$data['monitoring_gate_notice']=snmp_monitoring_gate_notice($user,tenant_require(),$clientId);
 $csrf=csrf_token();
 layout_header('Network monitoring - '.(string)$client['name'],$user,false);
 render_snmp_client_page($client,$clientId,$data,$csrf,$schemaReady,$flash,$healthSchemaReady);

@@ -26,6 +26,7 @@ require_once __DIR__ . '/../lib/capabilities.php';   // R3: capability coverage 
 require_once __DIR__ . '/../lib/snmp_network_alerts.php';
 require_once __DIR__ . '/../lib/snmp_network_rules.php';
 require_once __DIR__ . '/../lib/alert_workflow.php';
+require_once __DIR__ . '/../lib/snmp_monitoring_gate_notice.php';
 
 enforce_https();
 $user = require_login();
@@ -176,6 +177,7 @@ layout_header('Health board', $user);
 <?php mp_fresh_line('', 'An empty section can also mean a report did not load: this board cannot tell the two apart.'); ?>
 <?php if (!$workflowReady): ?><div class="alert">Alert assignment and muting are waiting for the Smarter Alerts database foundation; alert detection and “I'm on it” still work.</div><?php endif; ?>
 <?php if (!$networkAlertsReady || !$networkRulesReady): ?><div class="alert">One or more network alert readers are not ready yet; computer health below is still current.</div><?php endif; ?>
+<?php render_snmp_monitoring_gate_notice(snmp_monitoring_gate_notice($user, tenant_require())); ?>
 
 <?php if ($agentsFailed): ?>
   <?php // This one the board does know: the list of computers did not load. An empty board is then not

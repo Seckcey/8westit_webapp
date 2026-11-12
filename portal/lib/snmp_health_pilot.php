@@ -386,6 +386,81 @@ function snmp_health_pilot_runtime_preflight(array$raw,bool$expectedPolling,bool
         'lldp_off'=>$lldp,'rules_off'=>$rules,'alerts_off'=>$alerts,'key_ready'=>$key];
 }
 
+/** Plain-language names for every switch that can make the effective health gate refuse polling. */
+const MP_SNMP_MONITORING_GATE_LABELS=[
+    'stop_requested'=>'A monitoring Stop that has not finished',
+    'polling_enabled'=>'Ongoing checks (polling_enabled)',
+    'discovery_enabled'=>'Network scanning (discovery_enabled)',
+    'allow_v2c'=>'SNMP v2c (allow_v2c)',
+    'interfaces_enabled'=>'Port listing (interfaces_enabled)',
+    'lldp_topology_enabled'=>'Link mapping (lldp_topology_enabled)',
+    'rules_enabled'=>'Interface alert rules (rules_enabled)',
+    'alerts_enabled'=>'Network availability alerts (alerts_enabled)',
+    'credential_master_key_b64'=>'SNMP credential key (credential_master_key_b64)',
+];
+
+/**
+ * Explain, without changing anything, whether the effective SNMP gate is refusing recurring health
+ * polling for the loaded admission, and which switch causes it. It replays the exact inputs that
+ * snmp_foundation_settings() hands to snmp_foundation_effective_gates(), so `blocked` cannot drift
+ * from the real gate. Pure: the caller supplies raw network_snmp config, the sanitized admission
+ * from snmp_health_pilot_window_load() (or null) and whether the STOP marker is present.
+ * @return array{admitted:bool,kind:?string,tenant_id:?int,client_id:?int,targets:int,blocked:bool,stop_requested:bool,blocking:list<array{switch:string,label:string,state:string}>,line:string}
+ */
+function snmp_health_monitoring_gate_status(array$raw,?array$window,bool$stopRequested):array
+{
+    $kind=is_array($window)&&in_array($window['kind']??null,[MP_SNMP_HEALTH_PILOT_KIND,MP_SNMP_HEALTH_MONITORING_KIND],true)
+        ?(string)$window['kind']:null;
+    $admitted=$kind!==null&&!$stopRequested;
+    $out=['admitted'=>$admitted,'kind'=>$admitted?$kind:null,
+        'tenant_id'=>$admitted?(int)($window['tenant_id']??0):null,
+        'client_id'=>$admitted?(int)($window['client_id']??0):null,
+        'targets'=>$admitted&&is_array($window['targets']??null)?count($window['targets']):0,
+        'blocked'=>false,'stop_requested'=>$stopRequested,'blocking'=>[],'line'=>''];
+    $reason=static function(string$switch,string$state)use(&$out):void{
+        $out['blocking'][]=['switch'=>$switch,'label'=>MP_SNMP_MONITORING_GATE_LABELS[$switch],'state'=>$state];
+    };
+    if($stopRequested){
+        /* STOP hides the admission from every request path, so its owner is unknown here. */
+        $out['blocked']=true;$reason('stop_requested','present');
+        $out['line']='snmp-monitoring-gate: blocked by stop_requested (a Stop has not finished; no admission is readable)';
+        return$out;
+    }
+    if(!$admitted){$out['line']='snmp-monitoring-gate: no active admission';return$out;}
+    $discovery=($raw['discovery_enabled']??false)===true;
+    $polling=($raw['polling_enabled']??false)===true;
+    $v2c=($raw['allow_v2c']??false)===true;
+    $ongoing=$kind===MP_SNMP_HEALTH_MONITORING_KIND;
+    $preflight=snmp_health_pilot_runtime_preflight($raw,true,true);
+    $effective=snmp_foundation_effective_gates($discovery,$polling,$v2c,true,false,!$ongoing||$preflight['ok'],true);
+    $out['blocked']=$effective['polling']!==true;
+    if(!$polling)$reason('polling_enabled','off');
+    if($ongoing){
+        foreach(['discovery_off'=>'discovery_enabled','v2c_off'=>'allow_v2c','interfaces_off'=>'interfaces_enabled',
+            'lldp_off'=>'lldp_topology_enabled','rules_off'=>'rules_enabled','alerts_off'=>'alerts_enabled']as$flag=>$switch)
+            if($preflight[$flag]!==true)$reason($switch,($raw[$switch]??null)===true?'on':'not_off');
+        if($preflight['key_ready']!==true)$reason('credential_master_key_b64','missing');
+    }else{
+        if($discovery)$reason('discovery_enabled','on');
+        if($v2c)$reason('allow_v2c','on');
+    }
+    $scope=($ongoing?'ongoing':'bounded pilot').' admission tenant='.$out['tenant_id'].' client='.$out['client_id']
+        .' targets='.$out['targets'];
+    $out['line']=$out['blocked']
+        ?'snmp-monitoring-gate: blocked by '.implode(',',array_column($out['blocking'],'switch')).' ('.$scope.')'
+        :'snmp-monitoring-gate: polling allowed ('.$scope.')';
+    return$out;
+}
+
+/** Live wrapper for request paths and the controller. Never throws; an unreadable state reads as no admission. */
+function snmp_health_monitoring_gate_status_current(?array$raw=null):array
+{
+    if($raw===null){$configured=cfg('network_snmp',[]);$raw=is_array($configured)?$configured:[];}
+    $stop=snmp_health_pilot_stop_marker_present();$window=null;
+    if(!$stop){try{$window=snmp_health_pilot_window_load();}catch(Throwable$ignored){$window=null;}}
+    return snmp_health_monitoring_gate_status($raw,$window,$stop);
+}
+
 function snmp_health_pilot_utc(string$value):?DateTimeImmutable
 {
     if(preg_match('/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/D',$value)!==1)return null;

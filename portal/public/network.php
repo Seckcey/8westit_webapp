@@ -24,6 +24,7 @@ require_once __DIR__ . '/../lib/installer_delivery.php';
 require_once __DIR__ . '/../lib/update.php';
 require_once __DIR__ . '/../lib/jobs.php';
 require_once __DIR__ . '/../lib/network_navigation.php';
+require_once __DIR__ . '/../lib/snmp_monitoring_gate_notice.php';
 enforce_https();
 $user = require_login();
 
@@ -327,6 +328,7 @@ layout_header('Network', $user);
 <?php if ($networkClient !== null): render_network_navigation($networkClient, 'scan', $isAdmin); else: ?>
 <div class="page-head"><h2>Network</h2></div><p class="page-sub">Choose a client to see its network sources.</p>
 <?php endif; ?>
+<?php render_snmp_monitoring_gate_notice(snmp_monitoring_gate_notice($user, tenant_require(), $networkClient === null ? null : (int)$networkClient['id'])); ?>
 <form method="get" class="network-client-picker">
   <label>Client<select name="client" aria-label="Client"><option value="">All clients</option><?php foreach ($networkClients as $c): ?><option value="<?= (int)$c['id'] ?>" <?= (int)$c['id'] === $selectedClient ? 'selected' : '' ?>><?= e($c['name']) ?></option><?php endforeach; ?></select></label>
   <button class="btn-ghost">Open network</button>
