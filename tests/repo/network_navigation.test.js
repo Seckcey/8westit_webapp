@@ -43,6 +43,7 @@ function tenant_prepare(PDO $p,string $sql):PDOStatement{return $p->prepare($sql
 function tenant_query(PDO $p,string $sql,array $args=[]):PDOStatement{$s=$p->prepare($sql);$s->execute($args);return $s;}
 `);
     for (const file of ['tenancy','installer_delivery','update','jobs']) await fs.writeFile(path.join(root,'lib',file+'.php'),'<?php');
+    await fs.writeFile(path.join(root,'lib/snmp_monitoring_gate_notice.php'),'<?php function snmp_monitoring_gate_notice(array $u,int $t,?int $c=null):?array{return null;} function render_snmp_monitoring_gate_notice(?array $s):void{}');
     await fs.writeFile(path.join(root,'lib/lan.php'), `<?php
 function lan_enabled():bool{return ($_SERVER['HTTP_X_FIXTURE_ACTIONS']??'')!=='off';}
 function lan_scan_interval_hours():int{return 6;}

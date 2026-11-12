@@ -319,3 +319,21 @@ test('pilot controller is exact-scope, gate-first, compensating and secret-free'
   assert.doesNotMatch(healthPilot, /SELECT[^;]*secret_enc/i);
 });
 
+
+test('a refused health gate is visible to admins and in the controller audit, without changing the gate', () => {
+  const notice = read('portal/lib/snmp_monitoring_gate_notice.php');
+  assert.match(healthPilot, /function snmp_health_monitoring_gate_status\(array\$raw,\?array\$window,bool\$stopRequested\):array/);
+  assert.match(healthPilot, /snmp_foundation_effective_gates\(\$discovery,\$polling,\$v2c,true,false,!\$ongoing\|\|\$preflight\['ok'\],true\)/);
+  assert.match(helper, /snmp_health_pilot_runtime_preflight\(\$raw,true,true\)\['ok'\]/);
+  assert.match(notice, /\(\$user\['role'\]\?\?''\)==='admin'/);
+  assert.match(notice, /\(\$status\['tenant_id'\]\?\?null\)===\$tenantId/);
+  assert.doesNotMatch(notice, /\b(?:db|tenant_query|tenant_prepare|file_put_contents|snmp_health_pilot_config_write)\s*\(/);
+  assert.match(read('portal/public/noc.php'), /render_snmp_monitoring_gate_notice\(snmp_monitoring_gate_notice\(\$user, tenant_require\(\)\)\)/);
+  assert.match(read('portal/public/network.php'), /render_snmp_monitoring_gate_notice\(snmp_monitoring_gate_notice\(\$user, tenant_require\(\),/);
+  assert.match(read('portal/public/network_integrations.php'), /\$data\['monitoring_gate_notice'\]=snmp_monitoring_gate_notice\(\$user,tenant_require\(\),\$clientId\)/);
+  assert.match(read('portal/lib/snmp_client_presentation.php'), /render_snmp_monitoring_gate_notice\(/);
+  const auditFlow = healthPilotCli.slice(healthPilotCli.indexOf('if($audit){'), healthPilotCli.indexOf('if($start){'));
+  assert.match(auditFlow, /\$receipt\['monitoring_gate'\]=snmp_health_monitoring_gate_status\(/);
+  assert.match(auditFlow, /fwrite\(STDERR,\$receipt\['monitoring_gate'\]\['line'\]\.PHP_EOL\)/);
+  assert.doesNotMatch(auditFlow.slice(auditFlow.indexOf("$receipt['monitoring_gate']")), /\$receipt\['ok'\]=[^;]*monitoring_gate/);
+});

@@ -4,7 +4,7 @@ declare(strict_types=1);
 if(PHP_SAPI!=='cli'){http_response_code(404);exit;}
 $tmp=sys_get_temp_dir().'/mp-snmp-health-pilot-'.bin2hex(random_bytes(6));mkdir($tmp.'/portal/lib',0700,true);mkdir($tmp.'/portal/config',0700,true);mkdir($tmp.'/portal/cron',0700,true);
 $portal=dirname(__DIR__);
-foreach(['bootstrap.php','snmp_foundation.php','tenancy.php','capabilities.php','snmp_collector_contract.php','snmp_polling.php','snmp_network_alerts.php','snmp_health_monitoring.php','snmp_health_pilot_stop.php','snmp_health_pilot.php']as$file)copy($portal.'/lib/'.$file,$tmp.'/portal/lib/'.$file);
+foreach(['bootstrap.php','snmp_foundation.php','tenancy.php','capabilities.php','snmp_collector_contract.php','snmp_polling.php','snmp_network_alerts.php','snmp_health_monitoring.php','snmp_health_pilot_stop.php','snmp_health_pilot.php','snmp_monitoring_gate_notice.php']as$file)copy($portal.'/lib/'.$file,$tmp.'/portal/lib/'.$file);
 copy($portal.'/cron/snmp_health_pilot.php',$tmp.'/portal/cron/snmp_health_pilot.php');
 $key=base64_encode(str_repeat('P',32));file_put_contents($tmp.'/portal/config/config.php',"<?php\nreturn ['network_snmp'=>['discovery_enabled'=>false,'polling_enabled'=>false,'allow_v2c'=>false,'credential_master_key_b64'=>'$key']];\n");
 require$tmp.'/portal/lib/snmp_health_pilot.php';define('MP_SNMP_HEALTH_PILOT_CLI_PURE_TESTS',true);require$tmp.'/portal/cron/snmp_health_pilot.php';
@@ -336,6 +336,77 @@ $order=[];$fallback=snmp_health_pilot_stop_kill_paths(
 snmp_pilot_t('stop removes the hard window even when the config kill path fails',
  $order===['config','window']&&!$fallback['polling_off']&&$fallback['active_window_removed']
  &&$fallback['failures']===['polling_gate']);
+
+
+/* Silent gate drop visibility: the status names exactly what the effective gate refuses. */
+require$tmp.'/portal/lib/snmp_monitoring_gate_notice.php';
+$gateSwitches=static fn(array$status):array=>array_column($status['blocking'],'switch');
+$gateMirrors=static function(array$raw,array$window,array$status):bool{
+ $ongoingKind=$window['kind']===MP_SNMP_HEALTH_MONITORING_KIND;
+ $ready=!$ongoingKind||snmp_health_pilot_runtime_preflight($raw,true,true)['ok'];
+ $gate=snmp_foundation_effective_gates(($raw['discovery_enabled']??false)===true,($raw['polling_enabled']??false)===true,
+  ($raw['allow_v2c']??false)===true,true,false,$ready,true);
+ return$status['blocked']===!$gate['polling'];
+};
+$healthy=snmp_health_monitoring_gate_status($ongoingConfig,$ongoing,false);
+snmp_pilot_t('gate status reports a healthy ongoing admission as polling allowed',
+ $healthy['admitted']&&!$healthy['blocked']&&$healthy['blocking']===[]&&$healthy['tenant_id']===1&&$healthy['client_id']===1
+ &&$healthy['targets']===2&&$gateMirrors($ongoingConfig,$ongoing,$healthy)
+ &&$healthy['line']==='snmp-monitoring-gate: polling allowed (ongoing admission tenant=1 client=1 targets=2)');
+$none=snmp_health_monitoring_gate_status($ongoingConfig,null,false);
+snmp_pilot_t('gate status without an admission blocks nothing and names no tenant',
+ !$none['admitted']&&!$none['blocked']&&$none['tenant_id']===null&&$none['line']==='snmp-monitoring-gate: no active admission');
+$eachNamed=true;
+foreach(['discovery_enabled','allow_v2c','interfaces_enabled','lldp_topology_enabled','rules_enabled','alerts_enabled']as$switch){
+ $raw=array_replace($ongoingConfig,[$switch=>true]);$status=snmp_health_monitoring_gate_status($raw,$ongoing,false);
+ $eachNamed=$eachNamed&&$status['admitted']&&$status['blocked']&&$gateSwitches($status)===[$switch]
+  &&$status['blocking'][0]['state']==='on'&&$status['blocking'][0]['label']===MP_SNMP_MONITORING_GATE_LABELS[$switch]
+  &&str_contains($status['line'],'blocked by '.$switch.' (')&&$gateMirrors($raw,$ongoing,$status);
+ if(!$eachNamed){echo"  switch=$switch\n";break;}
+}
+snmp_pilot_t('gate status names each blocking network_snmp switch on an ongoing admission',$eachNamed);
+$keyless=$ongoingConfig;unset($keyless['credential_master_key_b64']);$keyStatus=snmp_health_monitoring_gate_status($keyless,$ongoing,false);
+$pollingOff=snmp_health_monitoring_gate_status(array_replace($ongoingConfig,['polling_enabled'=>false]),$ongoing,false);
+$unsetDiscovery=$ongoingConfig;unset($unsetDiscovery['discovery_enabled']);$unsetStatus=snmp_health_monitoring_gate_status($unsetDiscovery,$ongoing,false);
+snmp_pilot_t('gate status names a missing key, polling off and a switch that is not literally off',
+ $keyStatus['blocked']&&$gateSwitches($keyStatus)===['credential_master_key_b64']&&$keyStatus['blocking'][0]['state']==='missing'
+ &&$pollingOff['blocked']&&$gateSwitches($pollingOff)===['polling_enabled']&&$pollingOff['blocking'][0]['state']==='off'
+ &&$unsetStatus['blocked']&&$gateSwitches($unsetStatus)===['discovery_enabled']&&$unsetStatus['blocking'][0]['state']==='not_off'
+ &&$gateMirrors($keyless,$ongoing,$keyStatus)&&$gateMirrors($unsetDiscovery,$ongoing,$unsetStatus));
+$several=snmp_health_monitoring_gate_status(array_replace($ongoingConfig,
+ ['discovery_enabled'=>true,'interfaces_enabled'=>true,'lldp_topology_enabled'=>true,'rules_enabled'=>true]),$ongoing,false);
+snmp_pilot_t('gate status lists every blocking switch together in a fixed order',
+ $gateSwitches($several)===['discovery_enabled','interfaces_enabled','lldp_topology_enabled','rules_enabled']
+ &&str_contains($several['line'],'blocked by discovery_enabled,interfaces_enabled,lldp_topology_enabled,rules_enabled'));
+$pilotRaw=array_replace($ongoingConfig,['interfaces_enabled'=>true]);$pilotStatus=snmp_health_monitoring_gate_status($pilotRaw,$state,false);
+$pilotDiscovery=array_replace($ongoingConfig,['discovery_enabled'=>true]);$pilotBlocked=snmp_health_monitoring_gate_status($pilotDiscovery,$state,false);
+snmp_pilot_t('bounded pilot status keeps the unchanged pilot gate semantics',
+ !$pilotStatus['blocked']&&$gateMirrors($pilotRaw,$state,$pilotStatus)
+ &&$pilotBlocked['blocked']&&$gateSwitches($pilotBlocked)===['discovery_enabled']&&$gateMirrors($pilotDiscovery,$state,$pilotBlocked)
+ &&str_contains($pilotBlocked['line'],'bounded pilot admission'));
+$stopped=snmp_health_monitoring_gate_status($ongoingConfig,$ongoing,true);
+snmp_pilot_t('an unfinished Stop is reported without exposing any admission owner',
+ $stopped['blocked']&&!$stopped['admitted']&&$stopped['tenant_id']===null&&$gateSwitches($stopped)===['stop_requested']
+ &&str_starts_with($stopped['line'],'snmp-monitoring-gate: blocked by stop_requested'));
+$blockedStatus=snmp_health_monitoring_gate_status(array_replace($ongoingConfig,['interfaces_enabled'=>true]),$ongoing,false);
+$admin=['role'=>'admin'];$tech=['role'=>'technician'];
+snmp_pilot_t('the notice is admin-only and scoped to the owning tenant and client',
+ snmp_monitoring_gate_notice_visible($blockedStatus,$admin,1)
+ &&snmp_monitoring_gate_notice_visible($blockedStatus,$admin,1,1)
+ &&!snmp_monitoring_gate_notice_visible($blockedStatus,$tech,1)
+ &&!snmp_monitoring_gate_notice_visible($blockedStatus,$admin,2)
+ &&!snmp_monitoring_gate_notice_visible($blockedStatus,$admin,1,2)
+ &&!snmp_monitoring_gate_notice_visible($healthy,$admin,1)
+ &&!snmp_monitoring_gate_notice_visible($stopped,$admin,1)
+ &&snmp_monitoring_gate_notice($tech,1,null,$blockedStatus)===null
+ &&snmp_monitoring_gate_notice($admin,1,1,$blockedStatus)===$blockedStatus
+ &&snmp_monitoring_gate_notice($admin,2,null,$blockedStatus)===null);
+ob_start();render_snmp_monitoring_gate_notice($blockedStatus);$noticeHtml=(string)ob_get_clean();
+ob_start();render_snmp_monitoring_gate_notice(null);$emptyHtml=(string)ob_get_clean();
+snmp_pilot_t('the notice says checks are not running and names the switch',
+ str_contains($noticeHtml,'role="alert"')&&str_contains($noticeHtml,'Network health checks are not running')
+ &&str_contains($noticeHtml,'Port listing (interfaces_enabled)</strong> is on')&&str_contains($noticeHtml,'2 network devices')
+ &&$emptyHtml==='');
 
 foreach(new RecursiveIteratorIterator(new RecursiveDirectoryIterator($tmp,FilesystemIterator::SKIP_DOTS),RecursiveIteratorIterator::CHILD_FIRST)as$item){$item->isDir()?rmdir($item->getPathname()):unlink($item->getPathname());}rmdir($tmp);
 echo"ALL $pass CHECKS PASSED; FAIL=$fail\n";exit($fail===0?0:1);
