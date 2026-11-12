@@ -18,7 +18,31 @@ function westy_capability_catalog(): array
         'shell_commands'=>['label'=>'General commands','help'=>'Run commands for the requested task. Dangerous or disruptive actions still require approval. Requires file and repair access.'],
         'file_access'=>['label'=>'Files','help'=>'Read and change files for the requested task. Turning this off also disables general commands.'],
         'system_tools'=>['label'=>'Administrator tools','help'=>'Use the authenticated endpoint service for system work, including background alert repairs.'],
+        'network_topology'=>['label'=>'Network map','help'=>'Read the saved network devices and links of the client you are asking about, to describe and draw its network. Read-only.'],
     ];
+}
+
+/** Capabilities added after policies were first stored. A stored policy without one keeps its default (on). */
+function westy_policy_later_capabilities(): array
+{ return ['network_topology']; }
+
+/**
+ * Read-only tools Westy may use while answering. Each names the capability that gates it and the scope
+ * it is bound to. A tool takes no argument from the model: the server binds it to the conversation's
+ * tenant and client, so a reply cannot point it at another workspace or client.
+ */
+function westy_read_tool_catalog(): array
+{
+    return [
+        'get_network_topology'=>['capability'=>'network_topology','binding'=>'tenant_client','read_only'=>true,
+            'description'=>'Saved network devices, resolved LLDP links and unmanaged neighbours of the client this conversation is about.'],
+    ];
+}
+
+function westy_read_tool_allowed(PDO $pdo,string $tool): bool
+{
+    $entry=westy_read_tool_catalog()[$tool]??null;
+    return is_array($entry)&&($entry['read_only']??false)===true&&westy_policy_allows($pdo,(string)$entry['capability']);
 }
 
 function westy_policy_defaults(): array
@@ -42,9 +66,14 @@ function westy_policy_installed(PDO $pdo): bool
 
 function westy_policy_validate(mixed $values,bool $legacy=false): array
 {
+    $later=westy_policy_later_capabilities();
     if($legacy&&is_array($values)&&count($values)===8
-        &&array_diff(array_keys($values),array_diff(array_keys(westy_policy_defaults()),['shell_commands','file_access','system_tools']))===[])
+        &&array_diff(array_keys($values),array_diff(array_keys(westy_policy_defaults()),['shell_commands','file_access','system_tools'],$later))===[])
         $values+=['shell_commands'=>true,'file_access'=>true,'system_tools'=>true];
+    // A policy stored before a later capability existed keeps that capability at its default. Only a
+    // missing later capability is filled; any other gap or unknown key is still refused below.
+    $missing=$legacy&&is_array($values)?array_values(array_diff(array_keys(westy_policy_defaults()),array_keys($values))):[];
+    if($missing!==[]&&array_diff($missing,$later)===[])foreach($missing as $key)$values[$key]=true;
     if(!is_array($values)||count($values)!==count(westy_policy_defaults())
         ||array_diff(array_keys($values),array_keys(westy_policy_defaults())))throw new InvalidArgumentException('Invalid Westy capability policy');
     foreach($values as $value)if(!is_bool($value))throw new InvalidArgumentException('Invalid Westy capability choice');

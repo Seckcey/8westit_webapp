@@ -1021,6 +1021,8 @@ a.network-topology-node:focus-visible .network-topology-node-box{stroke:var(--mp
 #westy-panel .westy-card-global { margin-top: 8px; font-weight: 700; color: var(--red); }
 #westy-panel .westy-card-global-check { display: block; margin-top: 4px; color: var(--red); }
 #westy-panel .westy-card-actions { display: flex; gap: 8px; margin-top: 10px; }
+#westy-panel .westy-diagram-svg { margin: 8px 0 4px; }
+#westy-panel .westy-card-link { display: inline-block; margin-top: 8px; font-weight: 600; }
 
 /* 8 West ID global presentation preferences. */
 html[data-density="compact"] body{font-size:14px}

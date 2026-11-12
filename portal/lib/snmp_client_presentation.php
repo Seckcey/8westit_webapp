@@ -488,7 +488,7 @@ function render_snmp_client_page(array$client,int$clientId,array$data,string$csr
 
     <?php if($flash):?><div class="alert<?= $flash[0]==='ok'?' alert-ok':'' ?>" role="status"><?= e((string)$flash[1]) ?></div><?php endif;?>
 
-    <div class="network-summary" aria-label="Network monitoring summary">
+    <div class="network-summary" aria-label="Network monitoring summary" data-westy-client-id="<?= (int)$clientId ?>">
       <div><strong><?= count($devices) ?></strong><span><?= count($devices)===1?'network device saved':'network devices saved' ?></span></div>
       <div><strong><?= $readyLogins ?></strong><span><?= $readyLogins===1?'saved login ready':'saved logins ready' ?></span></div>
       <div><strong><?= $activeChecks>0?'On':'Off' ?></strong><span><?= $activeChecks>0?e($activeChecks===1?'1 ongoing check':$activeChecks.' ongoing checks'):'ongoing monitoring' ?></span></div>

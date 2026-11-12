@@ -43,7 +43,7 @@ layout_header('Westy settings',$user);
 // Presentation only: the catalog and stored policy remain the source of labels, help and checked states.
 $capabilityCatalog=westy_capability_catalog();
 $capabilityGroups=[
-    'Look'=>['diagnostics','automatic_diagnostics','alert_automation'],
+    'Look'=>['diagnostics','automatic_diagnostics','alert_automation','network_topology'],
     'Fix'=>['low_risk_actions','temporary_cleanup','print_repair','shell_commands','file_access','system_tools'],
     'Use the screen'=>['screen_read','computer_use'],
 ];
