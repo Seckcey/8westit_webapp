@@ -15,7 +15,11 @@ require_once __DIR__.'/snmp_health_pilot.php';
  */
 function snmp_monitoring_gate_notice_visible(array$status,array$user,int$tenantId,?int$clientId=null):bool
 {
-    return($user['role']??'')==='admin'&&($status['admitted']??false)===true&&($status['blocked']??false)===true
+    /* A refused admission file counts as admitted for this purpose: health is off, and saying so is
+       the point. Its claimed owner scopes the warning; with no readable owner nothing is shown on a
+       page (the controller audit still prints it). */
+    $admitted=($status['admitted']??false)===true||($status['admission_unreadable']??false)===true;
+    return($user['role']??'')==='admin'&&$admitted&&($status['blocked']??false)===true
         &&$tenantId>0&&($status['tenant_id']??null)===$tenantId
         &&($clientId===null||($status['client_id']??null)===$clientId);
 }
@@ -32,6 +36,7 @@ function snmp_monitoring_gate_state_words(string$state):string
 {
     return match($state){'on'=>'is on','off'=>'is off','missing'=>'is missing','present'=>'is still in place',
         'on_without_opt_in'=>'is on, but no admitted device is opted in to it',
+        'unreadable'=>'exists but cannot be read or does not pass validation, so every check is off',
         default=>'is not set to off'};
 }
 
@@ -42,7 +47,11 @@ function render_snmp_monitoring_gate_notice(?array$status):void
     ?>
     <section class="mp-panel is-bad snmp-monitoring-gate" role="alert" aria-labelledby="snmp-monitoring-gate-title">
       <div class="mp-panel-title" id="snmp-monitoring-gate-title">Network health checks are not running</div>
+      <?php if(($status['admission_unreadable']??false)===true):?>
+      <div class="mp-panel-sub">Milepost cannot use the approval record for ongoing network monitoring, so it has turned every check off on purpose:</div>
+      <?php else:?>
       <div class="mp-panel-sub">Ongoing monitoring is approved for <?= $targets===1?'1 network device':e((string)$targets).' network devices' ?>, but a server setting is blocking every check. Milepost turns checks off on purpose while any of these is set:</div>
+      <?php endif;?>
       <ul class="small"><?php foreach(($status['blocking']??[])as$reason):?>
         <li><strong><?= e((string)($reason['label']??'')) ?></strong> <?= e(snmp_monitoring_gate_state_words((string)($reason['state']??''))) ?></li>
       <?php endforeach;?></ul>
