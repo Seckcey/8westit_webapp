@@ -324,7 +324,7 @@ test('a refused health gate is visible to admins and in the controller audit, wi
   const notice = read('portal/lib/snmp_monitoring_gate_notice.php');
   assert.match(healthPilot, /function snmp_health_monitoring_gate_status\(array\$raw,\?array\$window,bool\$stopRequested\):array/);
   assert.match(healthPilot, /snmp_foundation_effective_gates\(\$discovery,\$polling,\$v2c,true,false,!\$ongoing\|\|\$preflight\['ok'\],true\)/);
-  assert.match(helper, /snmp_health_pilot_runtime_preflight\(\$raw,true,true\)\['ok'\]/);
+  assert.match(helper, /snmp_health_pilot_runtime_preflight\(\$raw,true,true,\$window\)\['ok'\]/);
   assert.match(notice, /\(\$user\['role'\]\?\?''\)==='admin'/);
   assert.match(notice, /\(\$status\['tenant_id'\]\?\?null\)===\$tenantId/);
   assert.doesNotMatch(notice, /\b(?:db|tenant_query|tenant_prepare|file_put_contents|snmp_health_pilot_config_write)\s*\(/);
@@ -336,4 +336,39 @@ test('a refused health gate is visible to admins and in the controller audit, wi
   assert.match(auditFlow, /\$receipt\['monitoring_gate'\]=snmp_health_monitoring_gate_status\(/);
   assert.match(auditFlow, /fwrite\(STDERR,\$receipt\['monitoring_gate'\]\['line'\]\.PHP_EOL\)/);
   assert.doesNotMatch(auditFlow.slice(auditFlow.indexOf("$receipt['monitoring_gate']")), /\$receipt\['ok'\]=[^;]*monitoring_gate/);
+});
+
+test('port listing runs beside ongoing health only behind a per-device admission opt-in and its own step', () => {
+  const interfaces = read('portal/lib/snmp_interfaces.php');
+  const ci = read('.github/workflows/ci.yml');
+  assert.match(healthPilot, /const MP_SNMP_HEALTH_OPT_INS=\['interfaces_enabled'=>'interfaces_device_ids'/);
+  assert.match(healthPilot, /\$interfacesOk=\$interfaces\|\|\(\(\$raw\['interfaces_enabled'\]\?\?null\)===true&&\$interfaceDevices>0\)/);
+  assert.match(healthPilot, /\$interfaceDevices=\$ongoing\?count\(snmp_health_admission_opt_in\(\$window,'interfaces_enabled'\)\):0/);
+  assert.match(healthPilot, /snmp_health_admission_core\(\$current\)===snmp_health_admission_core\(\$wanted\)/);
+  assert.match(healthAssignment, /snmp_health_pilot_runtime_preflight\(\$configured,true,true,\$window\)\['ok'\]/);
+  // start-monitoring and its verification stay strict: no admission is passed, so extras must be off.
+  assert.match(healthPilotCli, /\$runtime=snmp_health_pilot_runtime_preflight\(\$raw,false,\$ongoing\);if\(!\$configTransitionReady/);
+  assert.match(healthPilotCli, /if\(!snmp_health_pilot_runtime_preflight\(\$freshRaw,true,\$ongoing\)\['ok'\]/);
+  assert.match(healthPilotCli, /'confirm'=>'ENABLE_SNMP_INTERFACES_FOR_ADMITTED_DEVICES','audit'=>'snmp_interfaces_enabled'/);
+  assert.match(healthPilotCli, /'confirm'=>'DISABLE_SNMP_INTERFACES_FOR_ADMITTED_DEVICES','audit'=>'snmp_interfaces_disabled'/);
+  assert.match(healthPilotCli, /mp_audit_write\(\$pdo,\$spec\['tenant_id'\],null,null,\$extraMode\['audit'\]/);
+  const enable = healthPilotCli.slice(healthPilotCli.indexOf('if($extraMode[\'enable\']){'), healthPilotCli.indexOf('}else{\n            /* Off is always allowed'));
+  assert.ok(enable.indexOf('snmp_health_pilot_fixed_json_write(MP_SNMP_HEALTH_PILOT_STATE_PATH,$newAdmission')
+    < enable.indexOf('snmp_health_pilot_config_write_extra($switch,false,true'), 'the opt-in is recorded before the switch opens');
+  const disable = healthPilotCli.slice(healthPilotCli.indexOf('/* Off is always allowed'), healthPilotCli.indexOf('snmp_health_pilot_start_finalize($operationToken,$receipt);\n        snmp_health_pilot_emit($receipt,0);\n    }\n'));
+  assert.ok(disable.indexOf('snmp_health_pilot_config_write_extra($switch,true,false')
+    < disable.indexOf('snmp_health_extra_db_disable($pdo,$spec,$switch)'), 'off closes the switch before cancelling work');
+  assert.match(interfaces, /const MP_SNMP_INTERFACE_MAX_LEASE_SEC = 300;/);
+  assert.match(interfaces, /\$cap=\$acquiredAt->modify\('\+'\.MP_SNMP_INTERFACE_MAX_LEASE_SEC\.' seconds'\)/);
+  assert.match(interfaces, /SELECT id,lease_generation,lease_acquired_at,lease_expires_at FROM network_scan_profiles/);
+  assert.match(interfaces, /snmp_interface_lease_expiry\(\$window,\$clock,\$acquiredAt,\$settings\['collector_lease_sec'\]\)/);
+  for (const fn of ['snmp_interface_claim(', 'snmp_interface_materialize_assignment(', 'snmp_interface_ingest_report(', 'snmp_interface_renew(']) {
+    const start = interfaces.indexOf('function ' + fn);
+    const block = interfaces.slice(start, interfaces.indexOf('\nfunction ', start + 10));
+    assert.match(block, /snmp_interface_window_admits\(/, `${fn} checks the per-device admission`);
+  }
+  assert.match(ci, /sudo groupadd -f eightwest-milepost/);
+  assert.match(ci, /sudo --preserve-env=[A-Z_,]+ php portal\/tests\/snmp_ongoing_extras_db_test\.php/);
+  assert.match(read('portal/tests/snmp_ongoing_extras_db_test.php'), /\$GLOBALS\['CONFIG'\]=require \$configPath;/);
+  assert.doesNotMatch(read('portal/tests/snmp_ongoing_extras_db_test.php'), /snmp_interface_claim\(\$pdo,10,[^)]*,\s*\$(?:health|on|config)/);
 });

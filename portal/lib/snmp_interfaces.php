@@ -15,6 +15,9 @@ const MP_SNMP_INTERFACE_INTERVAL_SEC = 900;
 const MP_SNMP_INTERFACE_RATE_MAX_INTERVAL_SEC = 1800;
 const MP_SNMP_INTERFACE_RATE_MAX_INTERVAL_TICKS = MP_SNMP_INTERFACE_RATE_MAX_INTERVAL_SEC * 100;
 const MP_SNMP_UINT64_MAX = '18446744073709551615';
+/* Server-side hard cap on one interface generation's total lease lifetime, measured from the claim.
+   The collector's own walk deadline is 60 seconds; renewals can never stretch a lease beyond this. */
+const MP_SNMP_INTERFACE_MAX_LEASE_SEC = 300;
 
 require_once __DIR__.'/snmp_interface_history.php';
 require_once __DIR__.'/snmp_network_rules.php';
@@ -56,9 +59,46 @@ function snmp_interface_runtime_ready(
 ): bool {
     if(!snmp_interfaces_enabled($raw)||snmp_polling_master_secret($raw)===null)return false;
     $state=$pilotState??snmp_health_pilot_window_load($now,false);
-    if($state===null||snmp_health_pilot_window_deadline($state,$now)===null)return false;
+    $safe=$state===null?null:snmp_health_pilot_window_sanitize($state,$now,false);
+    if($safe===null)return false;
+    if($safe['kind']===MP_SNMP_HEALTH_PILOT_KIND?snmp_health_pilot_window_deadline($safe,$now)===null
+        :snmp_health_admission_opt_in($safe,'interfaces_enabled',$now)===[])return false;
     return $pdo===null
         ||(snmp_interface_schema_available($pdo)&&snmp_interface_history_schema_available($pdo));
+}
+
+/**
+ * Whether this admission lets interface work touch one exact device. A bounded pilot keeps its
+ * original all-targets-until-the-deadline scope. Ongoing monitoring admits only devices that the
+ * reviewed controller step opted in by name.
+ */
+function snmp_interface_window_admits(?array $window,int $deviceId,?DateTimeImmutable $now=null): bool
+{
+    if($window===null||$deviceId<=0)return false;
+    $safe=snmp_health_pilot_window_sanitize($window,$now,false);
+    if($safe===null)return false;
+    if($safe['kind']===MP_SNMP_HEALTH_PILOT_KIND)return snmp_health_pilot_window_deadline($safe,$now)!==null;
+    return in_array($deviceId,snmp_health_admission_opt_in($safe,'interfaces_enabled',$now),true);
+}
+
+/**
+ * The only expiry an interface lease may get: the normal lease step, never past the generation's
+ * total cap from its claim time, and never past a bounded pilot's deadline. Null means stop now.
+ */
+function snmp_interface_lease_expiry(
+    array $window,DateTimeImmutable $now,DateTimeImmutable $acquiredAt,int $leaseSec
+): ?DateTimeImmutable {
+    $safe=snmp_health_pilot_window_sanitize($window,$now,false);
+    if($safe===null||$leaseSec<=0||$acquiredAt>$now)return null;
+    $expiry=$now->modify('+'.$leaseSec.' seconds');
+    $cap=$acquiredAt->modify('+'.MP_SNMP_INTERFACE_MAX_LEASE_SEC.' seconds');
+    if($cap<$expiry)$expiry=$cap;
+    if($safe['kind']===MP_SNMP_HEALTH_PILOT_KIND){
+        $deadline=snmp_health_pilot_window_deadline($safe,$now);
+        if($deadline===null)return null;
+        if($deadline<$expiry)$expiry=$deadline;
+    }
+    return $expiry>$now?$expiry:null;
 }
 
 /** The combined collector must support the health contract and advertise the dedicated capability. */
@@ -135,7 +175,8 @@ function snmp_interface_client_runtime_device_ids(
     $deviceIds=[];
     foreach($safe['targets']as$contract){
         $row=snmp_health_pilot_runtime_contract_row($pdo,$tenantId,$clientId,$agentId,$contract);
-        if($row!==null&&snmp_health_pilot_runtime_contract_matches($contract,$row,$agentId,$agentSite))
+        if($row!==null&&snmp_health_pilot_runtime_contract_matches($contract,$row,$agentId,$agentSite)
+            &&snmp_interface_window_admits($safe,(int)$contract['device_id'],$clock))
             $deviceIds[]=(int)$contract['device_id'];
     }
     sort($deviceIds,SORT_NUMERIC);
@@ -204,7 +245,8 @@ function snmp_interface_claim(
             $target=$contract===null?null:snmp_interface_target_sanitize([
                 'device_id'=>$contract['device_id']??null,'ip'=>$contract['ip']??null,
             ]);
-            if($contract===null||$target===null)continue;
+            if($contract===null||$target===null
+                ||!snmp_interface_window_admits($window,$target['device_id'],$clock))continue;
             $row=snmp_health_pilot_runtime_contract_row(
                 $pdo,$tenantId,$clientId,$authenticatedAgentId,$contract
             );
@@ -229,10 +271,8 @@ function snmp_interface_claim(
             if(!snmp_interface_device_due($pdo,$tenantId,$target['device_id'],$clock))continue;
             $token=snmp_collector_token_issue();$generation=(int)$profile['lease_generation']+1;
             if($generation<1)throw new RuntimeException('interface lease generation overflow');
-            $expiry=$clock->modify('+'.$settings['collector_lease_sec'].' seconds');
-            $deadline=snmp_health_pilot_window_deadline($window,$clock);
-            if($deadline===null){$pdo->rollBack();return['status'=>'disabled'];}
-            if($deadline<$expiry)$expiry=$deadline;
+            $expiry=snmp_interface_lease_expiry($window,$clock,$clock,$settings['collector_lease_sec']);
+            if($expiry===null){$pdo->rollBack();return['status'=>'disabled'];}
             $update=tenant_prepare($pdo,'UPDATE network_scan_profiles SET lease_owner_agent_id=?,lease_token_hash=?,
                     lease_generation=?,lease_acquired_at=?,lease_renewed_at=?,lease_expires_at=?
                 WHERE tenant_id=? AND id=?',$tenantId);
@@ -279,7 +319,8 @@ function snmp_interface_materialize_assignment(
         );
         if($contract===null||snmp_interface_target_sanitize([
             'device_id'=>$contract['device_id']??null,'ip'=>$contract['ip']??null,
-        ])!==$target)throw new RuntimeException('interface pilot target scope changed');
+        ])!==$target||!snmp_interface_window_admits($window,$target['device_id'],$clock))
+            throw new RuntimeException('interface pilot target scope changed');
         $contractRow=snmp_health_pilot_runtime_contract_row($pdo,$tenantId,$clientId,$agentId,$contract);
         $agentSite=($agent['site_id']??null)===null?null:(int)$agent['site_id'];
         if($contractRow===null||!snmp_health_pilot_runtime_contract_matches(
@@ -336,9 +377,9 @@ function snmp_interface_materialize_assignment(
         }
         $leaseExpiry=new DateTimeImmutable((string)$row['lease_expires_at'],new DateTimeZone('UTC'));
         $ttl=$clock->modify('+'.MP_SNMP_CREDENTIAL_TTL_SEC.' seconds');
-        $deadline=snmp_health_pilot_window_deadline($window,$clock);
-        if($deadline===null)throw new RuntimeException('interface pilot window is closed');
-        $envelopeExpiry=$ttl<$leaseExpiry?$ttl:$leaseExpiry;if($deadline<$envelopeExpiry)$envelopeExpiry=$deadline;
+        $bound=snmp_interface_lease_expiry($window,$clock,$clock,MP_SNMP_INTERFACE_MAX_LEASE_SEC);
+        if($bound===null)throw new RuntimeException('interface admission is closed');
+        $envelopeExpiry=$ttl<$leaseExpiry?$ttl:$leaseExpiry;if($bound<$envelopeExpiry)$envelopeExpiry=$bound;
         $expiresAt=snmp_collector_db_time($envelopeExpiry);
         $json=json_encode($payload,JSON_UNESCAPED_SLASHES);
         if(!is_string($json))throw new RuntimeException('interface credential encoding failed');
@@ -549,7 +590,8 @@ function snmp_interface_ingest_report(
         $expectedTarget=$contract===null?null:snmp_interface_target_sanitize([
             'device_id'=>$contract['device_id']??null,'ip'=>$contract['ip']??null,
         ]);
-        if($contract===null||$expectedTarget===null||$expectedTarget['device_id']!==$deviceId)
+        if($contract===null||$expectedTarget===null||$expectedTarget['device_id']!==$deviceId
+            ||!snmp_interface_window_admits($window,$deviceId,$clock))
             throw new RuntimeException('interface report target is outside pilot scope');
         $contractRow=snmp_health_pilot_runtime_contract_row(
             $pdo,$tenantId,$clientId,$authenticatedAgentId,$contract
@@ -681,7 +723,7 @@ function snmp_interface_renew(
     try{
         $clock=snmp_collector_now($now);$agent=snmp_interface_active_agent_context($pdo,$agentId);
         $tenantId=(int)$agent['tenant_id'];$clientId=(int)$agent['client_id'];$hash=hash('sha256',$token);
-        $st=tenant_prepare($pdo,'SELECT id,lease_generation,lease_expires_at FROM network_scan_profiles
+        $st=tenant_prepare($pdo,'SELECT id,lease_generation,lease_acquired_at,lease_expires_at FROM network_scan_profiles
             WHERE tenant_id=? AND client_id=? AND lease_owner_agent_id=? AND lease_token_hash=? FOR UPDATE',$tenantId);
         $st->execute([$tenantId,$clientId,$agentId,$hash]);$profile=$st->fetch();
         if(!is_array($profile)){$pdo->rollBack();return['matched'=>false,'status'=>'no_assignment'];}
@@ -700,9 +742,18 @@ function snmp_interface_renew(
             &&(int)$contract['device_id']===(int)$interfaceRun['device_id'];
         $allowed=snmp_interfaces_enabled($rawSettings)&&snmp_interface_agent_supported($agent)&&$binding
             &&(string)$interfaceRun['run_status']==='running'
-            &&(string)$profile['lease_expires_at']>snmp_collector_db_time($clock);
-        $deadline=$allowed?snmp_health_pilot_window_deadline($window,$clock):null;
-        if(!$allowed||$deadline===null){
+            &&(string)$profile['lease_expires_at']>snmp_collector_db_time($clock)
+            &&snmp_interface_window_admits($window,(int)$interfaceRun['device_id'],$clock);
+        $expiry=null;
+        if($allowed){
+            /* Total-lifetime hard cap: measured from the generation's claim, not from this renewal. */
+            try{$acquiredAt=new DateTimeImmutable((string)($profile['lease_acquired_at']??''),new DateTimeZone('UTC'));}
+            catch(Throwable $e){$acquiredAt=null;}
+            $settings=snmp_foundation_settings($rawSettings);
+            if(($profile['lease_acquired_at']??null)!==null&&$acquiredAt!==null)
+                $expiry=snmp_interface_lease_expiry($window,$clock,$acquiredAt,$settings['collector_lease_sec']);
+        }
+        if(!$allowed||$expiry===null){
             $at=snmp_collector_db_time($clock);
             $quiet=tenant_prepare($pdo,"UPDATE network_interfaces i
                 JOIN network_interface_runs r ON r.tenant_id=i.tenant_id AND r.device_id=i.device_id
@@ -722,8 +773,6 @@ function snmp_interface_renew(
             if(!$pdo->commit())throw new RuntimeException('interface renewal stop commit failed');
             return['matched'=>true,'status'=>'expired'];
         }
-        $settings=snmp_foundation_settings($rawSettings);
-        $expiry=$clock->modify('+'.$settings['collector_lease_sec'].' seconds');if($deadline<$expiry)$expiry=$deadline;
         $at=snmp_collector_db_time($clock);$until=snmp_collector_db_time($expiry);
         $up=tenant_prepare($pdo,'UPDATE network_scan_profiles SET lease_renewed_at=?,lease_expires_at=?
             WHERE tenant_id=? AND id=? AND lease_owner_agent_id=? AND lease_token_hash=? AND lease_generation=?',$tenantId);

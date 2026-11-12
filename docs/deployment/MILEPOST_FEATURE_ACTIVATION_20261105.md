@@ -170,6 +170,24 @@ the same snapshot's name without returning it. No product approval was changed
 to accommodate that reader error. SNMP acceptance uses its supported controller
 and source-bound readback, not an unimplemented dedicated monitoring page.
 
+## Later operating notes for SNMP
+
+These notes change how the activation above is operated; they record no new production change.
+
+- **Extras stop health by design, and now say so.** Turning on any other `network_snmp`
+  switch while ongoing monitoring is admitted turns health polling off for every device. That
+  stopped RPM's monitoring for about 40 hours on 2026-11-11. Administrators now see a warning
+  naming the switch, and the controller audits print a `snmp-monitoring-gate:` line.
+- **Port listing has its own step.** `interfaces_enabled` may run beside ongoing health only after
+  `enable-interfaces` records a per-device opt-in in the admission; `disable-interfaces` is the
+  inverse. Both write audit rows. See
+  [port listing beside ongoing monitoring](../SNMP_HEALTH_PILOT_CONTROLLER.md#port-listing-beside-ongoing-monitoring).
+  Discovery stays off and keeps its hard interlock.
+- **The rollup job is not scheduled by any release.** The natural rollups above ran on the host of
+  that time. `cron/snmp_health_rollup.php --apply` must have its own cron line on the current
+  production host; nothing in the repository installs or proves it. See
+  [retention and rollups](../SNMP_HEALTH_PILOT_CONTROLLER.md#retention-and-rollups).
+
 ## Evidence and related operations
 
 Retained release-owner receipts include:

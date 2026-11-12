@@ -52,7 +52,7 @@ function snmp_foundation_settings(?array $raw = null): array
             if($polling){
                 $window=snmp_health_pilot_window_load();
                 $windowReady=$window!==null&&($window['kind']!==MP_SNMP_HEALTH_MONITORING_KIND
-                    ||snmp_health_pilot_runtime_preflight($raw,true,true)['ok']);
+                    ||snmp_health_pilot_runtime_preflight($raw,true,true,$window)['ok']);
             }
         }
     }

@@ -31,6 +31,7 @@ function snmp_monitoring_gate_notice(array$user,int$tenantId,?int$clientId=null,
 function snmp_monitoring_gate_state_words(string$state):string
 {
     return match($state){'on'=>'is on','off'=>'is off','missing'=>'is missing','present'=>'is still in place',
+        'on_without_opt_in'=>'is on, but no admitted device is opted in to it',
         default=>'is not set to off'};
 }
 

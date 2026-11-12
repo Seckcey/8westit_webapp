@@ -532,6 +532,9 @@ return [
         'discovery_enabled' => false,
         'polling_enabled'   => false,
         // Read-only IF-MIB/IF-X-MIB snapshots for exact saved devices. No activation UI exists.
+        // Beside ongoing health monitoring this may be true only after the controller's reviewed
+        // enable-interfaces step has recorded a per-device opt-in in the admission; otherwise the
+        // effective gate turns ALL health polling off. Never flip it here by hand while monitoring.
         'interfaces_enabled'=> false,
         'lldp_topology_enabled'=> false,
         'allow_v2c'         => false,
