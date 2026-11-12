@@ -97,23 +97,32 @@ wn_t('a stored policy with an unknown key is still refused',
 $calls = [];
 $loader = static function (PDO $p, int $tenant, int $client) use (&$calls, $model): array { $calls[] = [$tenant, $client]; return $model; };
 wn_t('policy storage absent (pre-release): the read-only tool is allowed', westy_read_tool_allowed($pdo, 'get_network_topology'));
-$ok = westy_tool_get_network_topology($pdo, 7, 30, $loader);
+$ok = westy_tool_get_network_topology($pdo, 7, 30, 'admin', $loader);
 wn_t('the tool reads exactly the bound tenant and the resolved client',
     $ok['ok'] === true && $calls === [[7, 30]] && $ok['client'] === ['id' => 30, 'name' => 'Larkspur Architects']);
 $calls = [];
 wn_t('another tenant\'s client is not found and nothing is read',
-    westy_tool_get_network_topology($pdo, 7, 31, $loader) === ['ok' => false, 'reason' => 'not_found'] && $calls === []);
+    westy_tool_get_network_topology($pdo, 7, 31, 'admin', $loader) === ['ok' => false, 'reason' => 'not_found'] && $calls === []);
 wn_t('a tenant other than the bound one is refused before anything is read',
-    wn_throws(static fn() => westy_tool_get_network_topology($pdo, 8, 31, $loader)) && $calls === []);
+    wn_throws(static fn() => westy_tool_get_network_topology($pdo, 8, 31, 'admin', $loader)) && $calls === []);
+// Admin-only, like network_integrations.php (require_admin) and network_topology.php.
+wn_t('the tool is registered for administrators only',
+    ($tools['get_network_topology']['roles'] ?? null) === ['admin']
+    && westy_read_tool_role_allowed('get_network_topology', 'admin')
+    && !westy_read_tool_role_allowed('get_network_topology', 'tech') && !westy_read_tool_role_allowed('run_command', 'admin'));
+foreach (['tech', 'client', 'customer', '', 'Admin'] as $role) {
+    wn_t("role '$role' gets admin_only and nothing is read",
+        westy_tool_get_network_topology($pdo, 7, 30, $role, $loader) === ['ok' => false, 'reason' => 'admin_only'] && $calls === []);
+}
 $pdo->exec("CREATE TABLE westy_tenant_policies (tenant_id INTEGER PRIMARY KEY, revision INTEGER, capabilities_json TEXT, updated_by INTEGER, updated_at TEXT);
     CREATE TABLE westy_automatic_intake (tenant_id INTEGER PRIMARY KEY, revision INTEGER, after_alert_id INTEGER, stopped INTEGER);
     CREATE TABLE westy_automatic_queue_origins (tenant_id INTEGER, queue_id TEXT, policy_revision INTEGER);");
 $restricted = westy_policy_defaults(); $restricted['network_topology'] = false;
 $pdo->prepare('INSERT INTO westy_tenant_policies VALUES (7, 2, ?, 1, ?)')->execute([json_encode($restricted), '2026-11-12 17:00:00']);
 wn_t('a tenant that turned Network map off gets restricted and nothing is read',
-    westy_tool_get_network_topology($pdo, 7, 30, $loader) === ['ok' => false, 'reason' => 'restricted'] && $calls === []);
+    westy_tool_get_network_topology($pdo, 7, 30, 'admin', $loader) === ['ok' => false, 'reason' => 'restricted'] && $calls === []);
 $pdo->prepare('UPDATE westy_tenant_policies SET capabilities_json=? WHERE tenant_id=7')->execute([json_encode($eleven)]);
-wn_t('a stored policy from before Network map existed allows the tool', westy_tool_get_network_topology($pdo, 7, 30, $loader)['ok'] === true);
+wn_t('a stored policy from before Network map existed allows the tool', westy_tool_get_network_topology($pdo, 7, 30, 'admin', $loader)['ok'] === true);
 
 // ── what the model sees ──
 $block = westy_network_prompt_block($ok);

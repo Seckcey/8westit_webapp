@@ -18,7 +18,7 @@ function westy_capability_catalog(): array
         'shell_commands'=>['label'=>'General commands','help'=>'Run commands for the requested task. Dangerous or disruptive actions still require approval. Requires file and repair access.'],
         'file_access'=>['label'=>'Files','help'=>'Read and change files for the requested task. Turning this off also disables general commands.'],
         'system_tools'=>['label'=>'Administrator tools','help'=>'Use the authenticated endpoint service for system work, including background alert repairs.'],
-        'network_topology'=>['label'=>'Network map','help'=>'Read the saved network devices and links of the client you are asking about, to describe and draw its network. Read-only.'],
+        'network_topology'=>['label'=>'Network map','help'=>'Read the saved network devices and links of the client an administrator is asking about, to describe and draw its network. Read-only; like the network page, technicians cannot view it.'],
     ];
 }
 
@@ -27,14 +27,17 @@ function westy_policy_later_capabilities(): array
 { return ['network_topology']; }
 
 /**
- * Read-only tools Westy may use while answering. Each names the capability that gates it and the scope
- * it is bound to. A tool takes no argument from the model: the server binds it to the conversation's
- * tenant and client, so a reply cannot point it at another workspace or client.
+ * Read-only tools Westy may use while answering. Each names the capability that gates it, the scope it
+ * is bound to and the roles it may answer for: never wider than the page that shows the same data. A tool
+ * takes no argument from the model: the server binds it to the conversation's tenant and client, so a
+ * reply cannot point it at another workspace or client.
  */
 function westy_read_tool_catalog(): array
 {
     return [
+        // The network page and its JSON endpoint are administrator-only, so the tool is too.
         'get_network_topology'=>['capability'=>'network_topology','binding'=>'tenant_client','read_only'=>true,
+            'roles'=>['admin'],
             'description'=>'Saved network devices, resolved LLDP links and unmanaged neighbours of the client this conversation is about.'],
     ];
 }
@@ -43,6 +46,13 @@ function westy_read_tool_allowed(PDO $pdo,string $tool): bool
 {
     $entry=westy_read_tool_catalog()[$tool]??null;
     return is_array($entry)&&($entry['read_only']??false)===true&&westy_policy_allows($pdo,(string)$entry['capability']);
+}
+
+/** Whether the signed-in user's role may receive this tool's data. Unknown tools and roles never may. */
+function westy_read_tool_role_allowed(string $tool,string $role): bool
+{
+    $entry=westy_read_tool_catalog()[$tool]??null;
+    return is_array($entry)&&in_array($role,is_array($entry['roles']??null)?$entry['roles']:[],true);
 }
 
 function westy_policy_defaults(): array

@@ -34,9 +34,13 @@ test('the tool is registered read-only and gated by its own capability', () => {
   assert.doesNotMatch(TOOL, /\b(?:INSERT|UPDATE|DELETE)\b\s/i, 'the tool library writes nothing');
 });
 
-test('the server binds the tool to the session tenant and a tenant-resolved client', () => {
+test('the server binds the tool to the session tenant, a tenant-resolved client and an administrator', () => {
   assert.match(EP, /client_dashboard_find_client\(db\(\), \$boundClientId\) === null\) \{\s*json_err\('That client is not available\.', 404\);/);
-  assert.match(EP, /westy_tool_get_network_topology\(db\(\), tenant_require\(\), \$boundClientId\)/);
+  assert.match(EP, /westy_tool_get_network_topology\(db\(\), tenant_require\(\), \$boundClientId, \$role\)/);
+  assert.match(EP, /\$role = \(string\)\(\$user\['role'\] \?\? ''\);/, 'the role is the signed-in user\'s, never request input');
+  assert.match(POLICY, /'roles'=>\['admin'\],/, 'admin-only, like the network page and its endpoint');
+  assert.match(TOOL, /if \(!westy_read_tool_role_allowed\(MP_WESTY_NETWORK_TOOL, \$role\)\) return \['ok' => false, 'reason' => 'admin_only'\];/);
+  assert.ok(TOOL.indexOf('westy_read_tool_role_allowed(') < TOOL.indexOf('client_dashboard_find_client($pdo'), 'the role is checked before any read');
   assert.match(TOOL, /tenant_require\(\) !== \$tenantId/);
   assert.match(TOOL, /\$client = client_dashboard_find_client\(\$pdo, \$clientId\);/);
 });

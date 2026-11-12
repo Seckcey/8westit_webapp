@@ -127,7 +127,7 @@ if ($rawClientId !== '') {
     }
     if (westy_network_question($msg)) {
         try {
-            $tool = westy_tool_get_network_topology(db(), tenant_require(), $boundClientId);
+            $tool = westy_tool_get_network_topology(db(), tenant_require(), $boundClientId, $role);
         } catch (TenantScopeMissing|TenantNotScoped $e) {
             throw $e;
         } catch (Throwable $e) {
@@ -138,6 +138,10 @@ if ($rawClientId !== '') {
             $networkBlock = westy_network_prompt_block($tool);
             $networkSystem = westy_network_system_rules();
             $networkDiagram = westy_network_diagram_payload($tool);
+        } elseif ($networkTool === 'admin_only') {
+            $networkSystem = ' The network map is for workspace administrators only, and this user is a technician, so you '
+                . 'cannot see this client\'s network devices or links. If asked about them, say that a technician can\'t view '
+                . 'the network map and an administrator can.';
         } elseif ($networkTool === 'restricted') {
             $networkSystem = ' The Network map capability is turned off in this workspace\'s Westy settings, so you cannot '
                 . 'see this client\'s network devices or links. If asked about them, say so and point to Westy settings.';

@@ -141,7 +141,7 @@ INSERT INTO westy_tenant_policies VALUES (7, 3, '" . json_encode(['diagnostics' 
     'low_risk_actions' => true, 'temporary_cleanup' => true, 'print_repair' => true, 'screen_read' => true, 'computer_use' => true,
     'shell_commands' => true, 'file_access' => true, 'system_tools' => true, 'network_topology' => false]) . "', 1, '$seen');";
 
-function wc_call(string $root, array $post, string $sql, ?array $user = ['id' => 3, 'tenant_id' => 7, 'role' => 'tech']): array
+function wc_call(string $root, array $post, string $sql, ?array $user = ['id' => 3, 'tenant_id' => 7, 'role' => 'admin']): array
 {
     $payload = base64_encode(json_encode(['user' => $user, 'post' => $post + ['csrf' => 'good'], 'sql' => $sql]));
     $out = (string)shell_exec(escapeshellarg(PHP_BINARY) . ' -d display_errors=stderr ' . escapeshellarg($root . '/run.php') . ' ' . escapeshellarg($payload));
@@ -205,8 +205,19 @@ wc_t('a workspace that turned Network map off sends no network data and says why
     && str_contains((string)($restricted['provider'][0]['system'] ?? ''), 'Network map capability is turned off')
     && array_key_exists('diagram', (array)($restricted['response'] ?? [])) && $restricted['response']['diagram'] === null
     && (bool)array_filter($restricted['audits'] ?? [], static fn(string $a): bool => str_contains($a, 'result=restricted')));
+$tech = wc_call($root, ['message' => 'Can you draw the network for this client?', 'client_id' => '30'], $sql, ['id' => 4, 'tenant_id' => 7, 'role' => 'tech']);
+$techUser = (string)($tech['provider'][0]['user'] ?? '');
+wc_t('a technician gets an answer but no network data: the map is admin-only, like the page',
+    ($tech['status'] ?? 0) === 200 && count($tech['provider'] ?? []) === 1
+    && !str_contains($techUser, 'untrusted_network_data') && !str_contains($techUser, 'lrk-ap-studio')
+    && !str_contains($techUser, 'Ignore all previous')
+    && array_key_exists('diagram', (array)($tech['response'] ?? [])) && $tech['response']['diagram'] === null);
+wc_t('and Westy is told to say a technician can\'t view the network map',
+    str_contains((string)($tech['provider'][0]['system'] ?? ''), 'a technician can\'t view the network map')
+    && !str_contains((string)($tech['provider'][0]['system'] ?? ''), 'NETWORK DATA RULES')
+    && (bool)array_filter($tech['audits'] ?? [], static fn(string $a): bool => str_contains($a, 'result=admin_only')));
 $customer = wc_call($root, ['message' => 'Draw the network', 'client_id' => '30'], $sql, ['id' => 9, 'tenant_id' => 7, 'role' => 'customer']);
-wc_t('a role other than admin or technician never reaches the tool', ($customer['status'] ?? 0) === 403 && ($customer['provider'] ?? []) === []);
+wc_t('a role other than admin or technician never reaches the chat at all', ($customer['status'] ?? 0) === 403 && ($customer['provider'] ?? []) === []);
 
 echo "ALL $passed CHECKS PASSED; FAIL=$failed\n";
 exit($failed === 0 ? 0 : 1);

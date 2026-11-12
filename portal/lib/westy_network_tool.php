@@ -37,14 +37,16 @@ function westy_network_text($raw, int $max): string
 }
 
 /**
- * Run the tool for one tenant and one client. $load is the model loader (tests inject one).
+ * Run the tool for one tenant, one client and the signed-in user's role. $load is the model loader
+ * (tests inject one). Only an administrator gets data, like the network page and its endpoint.
  * @return array{ok:bool,reason?:string,client?:array{id:int,name:string},topology?:array<string,mixed>}
  */
-function westy_tool_get_network_topology(PDO $pdo, int $tenantId, int $clientId, ?callable $load = null): array
+function westy_tool_get_network_topology(PDO $pdo, int $tenantId, int $clientId, string $role, ?callable $load = null): array
 {
     if ($tenantId <= 0 || $clientId <= 0 || tenant_require() !== $tenantId) {
         throw new RuntimeException('network tool scope is not the bound tenant');
     }
+    if (!westy_read_tool_role_allowed(MP_WESTY_NETWORK_TOOL, $role)) return ['ok' => false, 'reason' => 'admin_only'];
     if (!westy_read_tool_allowed($pdo, MP_WESTY_NETWORK_TOOL)) return ['ok' => false, 'reason' => 'restricted'];
     $client = client_dashboard_find_client($pdo, $clientId);
     if ($client === null) return ['ok' => false, 'reason' => 'not_found'];
