@@ -17,8 +17,9 @@ const MP_SNMP_HEALTH_PILOT_USAGE='usage: sudo php /srv/8west/apps/milepost/curre
     .' --target=PROFILE_ID:COLLECTOR_ID:DEVICE_ID:PRIVATE_IP [--target=...]'
     .' [start only: --duration-hours=24|48|72 --confirm=START_BOUNDED_SNMPV3_HEALTH_PILOT]'
     .' [start-monitoring only: --confirm=START_ONGOING_SNMPV3_HEALTH_MONITORING]'
-    .' | enable-interfaces|disable-interfaces (same scope arguments)'
-    .' --confirm=ENABLE_SNMP_INTERFACES_FOR_ADMITTED_DEVICES|DISABLE_SNMP_INTERFACES_FOR_ADMITTED_DEVICES';
+    .' | enable-interfaces|disable-interfaces|enable-lldp|disable-lldp (same scope arguments)'
+    .' --confirm=ENABLE_SNMP_INTERFACES_FOR_ADMITTED_DEVICES|DISABLE_SNMP_INTERFACES_FOR_ADMITTED_DEVICES'
+    .'|ENABLE_SNMP_LLDP_FOR_ADMITTED_DEVICES|DISABLE_SNMP_LLDP_FOR_ADMITTED_DEVICES';
 /* Reviewed steps that switch one extra read-only operation on or off beside ongoing health
    monitoring. start-monitoring stays strict: every extra is off at that transition. */
 const MP_SNMP_HEALTH_EXTRA_MODES=[
@@ -26,6 +27,10 @@ const MP_SNMP_HEALTH_EXTRA_MODES=[
         'confirm'=>'ENABLE_SNMP_INTERFACES_FOR_ADMITTED_DEVICES','audit'=>'snmp_interfaces_enabled'],
     'disable-interfaces'=>['switch'=>'interfaces_enabled','enable'=>false,
         'confirm'=>'DISABLE_SNMP_INTERFACES_FOR_ADMITTED_DEVICES','audit'=>'snmp_interfaces_disabled'],
+    'enable-lldp'=>['switch'=>'lldp_topology_enabled','enable'=>true,
+        'confirm'=>'ENABLE_SNMP_LLDP_FOR_ADMITTED_DEVICES','audit'=>'snmp_lldp_enabled'],
+    'disable-lldp'=>['switch'=>'lldp_topology_enabled','enable'=>false,
+        'confirm'=>'DISABLE_SNMP_LLDP_FOR_ADMITTED_DEVICES','audit'=>'snmp_lldp_disabled'],
 ];
 const MP_SNMP_HEALTH_PILOT_APP_ROOT='/srv/8west/apps/milepost/current';
 const MP_SNMP_HEALTH_PILOT_CONFIG='/srv/8west/apps/milepost/current/config/config.php';

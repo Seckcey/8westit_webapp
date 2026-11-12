@@ -359,7 +359,8 @@ test('port listing runs beside ongoing health only behind a per-device admission
   assert.ok(disable.indexOf('snmp_health_pilot_config_write_extra($switch,true,false')
     < disable.indexOf('snmp_health_extra_db_disable($pdo,$spec,$switch)'), 'off closes the switch before cancelling work');
   assert.match(interfaces, /const MP_SNMP_INTERFACE_MAX_LEASE_SEC = 300;/);
-  assert.match(interfaces, /\$cap=\$acquiredAt->modify\('\+'\.MP_SNMP_INTERFACE_MAX_LEASE_SEC\.' seconds'\)/);
+  assert.match(interfaces, /snmp_health_extra_lease_expiry\(\$window,\$now,\$acquiredAt,\$leaseSec,MP_SNMP_INTERFACE_MAX_LEASE_SEC\)/);
+  assert.match(healthPilot, /\$cap=\$acquiredAt->modify\('\+'\.\$maxSec\.' seconds'\);\s*if\(\$cap<\$expiry\)\$expiry=\$cap;/);
   assert.match(interfaces, /SELECT id,lease_generation,lease_acquired_at,lease_expires_at FROM network_scan_profiles/);
   assert.match(interfaces, /snmp_interface_lease_expiry\(\$window,\$clock,\$acquiredAt,\$settings\['collector_lease_sec'\]\)/);
   for (const fn of ['snmp_interface_claim(', 'snmp_interface_materialize_assignment(', 'snmp_interface_ingest_report(', 'snmp_interface_renew(']) {
@@ -373,6 +374,27 @@ test('port listing runs beside ongoing health only behind a per-device admission
   assert.doesNotMatch(read('portal/tests/snmp_ongoing_extras_db_test.php'), /snmp_interface_claim\(\$pdo,10,[^)]*,\s*\$(?:health|on|config)/);
 });
 
+test('link mapping runs beside ongoing health behind its own opt-in, never through port listing', () => {
+  const lldp = read('portal/lib/snmp_lldp_topology.php');
+  assert.match(healthPilot, /const MP_SNMP_HEALTH_OPT_INS=\['interfaces_enabled'=>'interfaces_device_ids','lldp_topology_enabled'=>'lldp_device_ids'\]/);
+  assert.match(healthPilot, /\$lldpOk=\$lldp\|\|\(\(\$raw\['lldp_topology_enabled'\]\?\?null\)===true&&\$lldpDevices>0\)/);
+  assert.match(healthPilot, /\$lldpDevices=\$ongoing\?count\(snmp_health_admission_opt_in\(\$window,'lldp_topology_enabled'\)\):0/);
+  assert.match(healthPilotCli, /'confirm'=>'ENABLE_SNMP_LLDP_FOR_ADMITTED_DEVICES','audit'=>'snmp_lldp_enabled'/);
+  assert.match(healthPilotCli, /'confirm'=>'DISABLE_SNMP_LLDP_FOR_ADMITTED_DEVICES','audit'=>'snmp_lldp_disabled'/);
+  assert.match(lldp, /const MP_SNMP_LLDP_MAX_LEASE_SEC = 300;/);
+  assert.match(lldp, /snmp_health_extra_window_admits\(\$window, 'lldp_topology_enabled', \$deviceId, \$now\)/);
+  assert.match(lldp, /SELECT id,lease_generation,lease_acquired_at,lease_expires_at FROM network_scan_profiles/);
+  assert.doesNotMatch(lldp, /snmp_interface_window_admits|'interfaces_enabled'/, 'LLDP admission never consults port listing');
+  for (const fn of ['snmp_lldp_claim(', 'snmp_lldp_materialize_assignment(', 'snmp_lldp_ingest_report(', 'snmp_lldp_renew(', 'snmp_lldp_client_runtime_device_ids(']) {
+    const start = lldp.indexOf('function ' + fn);
+    const block = lldp.slice(start, lldp.indexOf('\nfunction ', start + 10));
+    assert.match(block, /snmp_lldp_window_admits\(/, `${fn} checks the per-device LLDP admission`);
+  }
+  const disable = healthPilot.slice(healthPilot.indexOf('function snmp_health_extra_db_disable'), healthPilot.indexOf('function snmp_health_pilot_db_stop'));
+  assert.match(disable, /UPDATE network_lldp_runs/);
+  assert.doesNotMatch(disable, /network_poll_runs|is_enabled=0/, 'turning an extra off never touches health runs or rows');
+});
+
 test('a present but refused admission file is reported, never read as no admission', () => {
   const notice = read('portal/lib/snmp_monitoring_gate_notice.php');
   const docs = read('docs/SNMP_HEALTH_PILOT_CONTROLLER.md');
@@ -380,7 +402,8 @@ test('a present but refused admission file is reported, never read as no admissi
   assert.match(healthPilot, /\$reason\('admission_unreadable','unreadable'\)/);
   assert.match(healthPilotCli, /!\$gateStop&&\$gateWindow===null\?snmp_health_pilot_refused_state_peek\(\):null/);
   assert.match(notice, /\(\$status\['admission_unreadable'\]\?\?false\)===true/);
-  assert.match(docs, /Before any rollback to code older than the per-device opt-in, run `disable-interfaces` or Stop/);
+  assert.match(docs, /Before any rollback to code older than the per-device opt-ins, run `disable-interfaces` and\s+`disable-lldp`, or Stop, first/);
+  assert.match(docs, /`enable-lldp` also refuses\s+while `lldp_topology_enabled` is already `true`/);
   assert.match(docs, /It refuses while `interfaces_enabled` is already `true`\./);
   assert.doesNotMatch(docs, /deploy\.lock {3}\/usr\/bin\/php/, 'command blocks keep their line continuations');
 });

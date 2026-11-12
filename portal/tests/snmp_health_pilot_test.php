@@ -514,6 +514,66 @@ snmp_pilot_t('the step scope must be exact admitted targets of an active ongoing
  &&snmp_health_extra_scope_device_ids(array_replace($liveOngoing,['status'=>'stopping']),$oneTarget)===null);
 
 
+/* Link mapping beside ongoing monitoring: its own opt-in, independent of port listing. */
+$withLldp=array_replace($ongoing,['lldp_device_ids'=>[2]]);
+$withBoth=snmp_health_admission_with_opt_in($withIf,'lldp_topology_enabled',[2],$later);
+snmp_pilot_t('an ongoing admission may carry its own canonical LLDP opt-in beside the interface one',
+ snmp_health_pilot_window_sanitize($withLldp,$later)===$withLldp
+ &&snmp_health_admission_opt_in($withLldp,'lldp_topology_enabled',$later)===[2]
+ &&snmp_health_admission_opt_in($withLldp,'interfaces_enabled',$later)===[]
+ &&$withBoth!==null&&array_keys($withBoth)===array_merge(array_keys($ongoing),['interfaces_device_ids','lldp_device_ids'])
+ &&snmp_health_pilot_window_sanitize(array_replace($withLldp,['lldp_device_ids'=>[]]),$later)===null
+ &&snmp_health_pilot_window_sanitize(array_replace($withLldp,['lldp_device_ids'=>[7]]),$later)===null
+ &&snmp_health_pilot_window_sanitize(array_replace($state,['lldp_device_ids'=>[2]]),$clock)===null
+ &&snmp_health_admission_core($withBoth)===$ongoing
+ &&snmp_health_poll_admission_current($ongoing,$withBoth,$later));
+$lldpOn=array_replace($ongoingConfig,['lldp_topology_enabled'=>true]);
+snmp_pilot_t('preflight accepts LLDP beside ongoing health only with its own opt-in and never needs interfaces',
+ snmp_health_pilot_runtime_preflight($lldpOn,true,true,$withLldp)['ok']
+ &&snmp_health_pilot_runtime_preflight($lldpOn,true,true,$withLldp)['lldp_opted_in']===1
+ &&!snmp_health_pilot_runtime_preflight($lldpOn,true,true,$withIf)['ok']
+ &&!snmp_health_pilot_runtime_preflight($lldpOn,true,true)['ok']
+ &&!snmp_health_pilot_runtime_preflight($lldpOn,true,false,$withLldp)['ok']
+ &&!snmp_health_pilot_runtime_preflight(array_replace($lldpOn,['interfaces_enabled'=>true]),true,true,$withLldp)['ok']
+ &&snmp_health_pilot_runtime_preflight(array_replace($lldpOn,['interfaces_enabled'=>true]),true,true,$withBoth)['ok']
+ &&!snmp_health_pilot_runtime_preflight(array_replace($lldpOn,['rules_enabled'=>true]),true,true,$withBoth)['ok']);
+snmp_pilot_t('one operation\'s opt-in never admits another operation',
+ snmp_health_extra_window_admits($withLldp,'lldp_topology_enabled',2,$later)
+ &&!snmp_health_extra_window_admits($withLldp,'lldp_topology_enabled',1,$later)
+ &&!snmp_health_extra_window_admits($withLldp,'interfaces_enabled',2,$later)
+ &&!snmp_health_extra_window_admits($withIf,'lldp_topology_enabled',1,$later)
+ &&!snmp_health_extra_window_admits($withLldp,'rules_enabled',2,$later)
+ &&snmp_health_extra_window_admits($state,'lldp_topology_enabled',1,$clock)
+ &&!snmp_health_extra_window_admits($state,'lldp_topology_enabled',1,new DateTimeImmutable('2026-08-15T11:00:00Z')));
+$lldpStatus=snmp_health_monitoring_gate_status($lldpOn,$ongoing,false);
+snmp_pilot_t('gate status names LLDP on without its opt-in and lets an opted-in LLDP through',
+ $lldpStatus['blocked']&&$gateSwitches($lldpStatus)===['lldp_topology_enabled']
+ &&$lldpStatus['blocking'][0]['state']==='on_without_opt_in'
+ &&!snmp_health_monitoring_gate_status($lldpOn,$withLldp,false)['blocked']);
+$acq=new DateTimeImmutable('2026-08-20T00:00:00Z');
+$capAt=static fn(int$s):?string=>($e=snmp_health_extra_lease_expiry($ongoing,$acq->modify("+$s seconds"),$acq,180,300))===null?null:$e->format('H:i:s');
+snmp_pilot_t('an extra lease never outlives its total cap from the claim, and a pilot never its deadline',
+ $capAt(0)==='00:03:00'&&$capAt(100)==='00:04:40'&&$capAt(250)==='00:05:00'&&$capAt(299)==='00:05:00'
+ &&$capAt(300)===null&&$capAt(400)===null
+ &&snmp_health_extra_lease_expiry($ongoing,$acq,$acq->modify('+1 second'),180,300)===null
+ &&snmp_health_extra_lease_expiry($retired,$acq,$acq,180,300)===null
+ &&snmp_health_extra_lease_expiry($state,new DateTimeImmutable('2026-08-15T10:59:00Z'),
+   new DateTimeImmutable('2026-08-15T10:58:00Z'),180,300)?->format('Y-m-d\TH:i:s\Z')==='2026-08-15T11:00:00Z');
+$lldpConfig=str_replace("  'allow_v2c'=>false,\n","  'allow_v2c'=>false,\n  'lldp_topology_enabled'=>false,\n",$extraConfig);
+$lldpConfigOn=snmp_health_pilot_config_extra_transition($lldpConfig,'lldp_topology_enabled',false,true);
+snmp_pilot_t('the LLDP switch edit changes only its literal and leaves the interface literal alone',
+ is_string($lldpConfigOn)&&$lldpConfigOn===str_replace("'lldp_topology_enabled'=>false","'lldp_topology_enabled'=>true",$lldpConfig)
+ &&snmp_health_pilot_config_literals($lldpConfigOn)['interfaces_enabled']['value']===false
+ &&snmp_health_pilot_config_extra_transition($lldpConfigOn,'lldp_topology_enabled',true,false)===$lldpConfig
+ &&snmp_health_pilot_config_extra_transition($extraConfig,'lldp_topology_enabled',false,true)===null);
+snmp_pilot_t('the LLDP steps need their own typed confirmation',
+ snmp_health_pilot_cli_parse(['pilot.php','enable-lldp',...$scopeArgs,'--confirm=ENABLE_SNMP_LLDP_FOR_ADMITTED_DEVICES'])!==null
+ &&snmp_health_pilot_cli_parse(['pilot.php','disable-lldp',...$scopeArgs,'--confirm=DISABLE_SNMP_LLDP_FOR_ADMITTED_DEVICES'])!==null
+ &&snmp_health_pilot_cli_parse(['pilot.php','enable-lldp',...$scopeArgs,'--confirm=ENABLE_SNMP_INTERFACES_FOR_ADMITTED_DEVICES'])===null
+ &&snmp_health_pilot_cli_parse(['pilot.php','enable-interfaces',...$scopeArgs,'--confirm=ENABLE_SNMP_LLDP_FOR_ADMITTED_DEVICES'])===null
+ &&snmp_health_pilot_cli_parse(['pilot.php','enable-lldp',...$scopeArgs])===null
+ &&MP_SNMP_HEALTH_EXTRA_MODES['enable-lldp']['audit']==='snmp_lldp_enabled'
+ &&MP_SNMP_HEALTH_EXTRA_MODES['disable-lldp']['audit']==='snmp_lldp_disabled');
 /* A present but refused admission file must never read as "no admission": health is off. */
 $forged=array_replace($ongoing,['interfaces_device_ids'=>[9]]);
 $forgedOwner=snmp_health_pilot_refused_state_owner($forged);

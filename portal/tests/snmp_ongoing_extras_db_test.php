@@ -76,6 +76,7 @@ try{
     $migrations=dirname(__DIR__).'/db/migrations/';
     foreach(['2026-08-13_phase7_3_snmp_foundation.sql','2026-08-13_phase7_3_snmp_client_secrets.sql',
         '2026-08-14_phase7_3_snmp_health_monitoring.sql','2026-08-14_phase7_3_snmp_interfaces.sql',
+        '2026-08-15_phase7_3_snmp_lldp_topology.sql',
         '2026-08-16_phase7_3_snmp_interface_history.sql','2026-08-16_phase7_3_snmp_network_rules.sql']as$file)
         mp_test_execute_sql_file($pdo,$migrations.$file);
 
@@ -83,7 +84,7 @@ try{
     foreach(['bootstrap.php','snmp_foundation.php','tenancy.php','capabilities.php','snmp_collector_contract.php',
         'snmp_polling.php','snmp_network_alerts.php','snmp_health_monitoring.php','snmp_health_pilot_stop.php',
         'snmp_health_pilot.php','snmp_health_assignment.php','snmp_interface_history.php','snmp_network_rules.php',
-        'snmp_interfaces.php','snmp_monitoring_gate_notice.php']as$file)
+        'snmp_interfaces.php','snmp_lldp_topology.php','snmp_monitoring_gate_notice.php']as$file)
         if(!copy($portal.'/lib/'.$file,$root.'/portal/lib/'.$file))throw new RuntimeException('fixture copy failed');
     $master=str_repeat('M',32);
     $health=['discovery_enabled'=>false,'polling_enabled'=>true,'interfaces_enabled'=>false,'lldp_topology_enabled'=>false,
@@ -100,7 +101,7 @@ try{
         $GLOBALS['CONFIG']=require $configPath;
     };
     $setSnmp($health);
-    require_once $root.'/portal/lib/snmp_interfaces.php';
+    require_once $root.'/portal/lib/snmp_lldp_topology.php';
     require_once $root.'/portal/lib/snmp_monitoring_gate_notice.php';
 
     $pdo->exec("INSERT INTO tenants(id,status)VALUES(1,'active')");
@@ -266,16 +267,98 @@ try{
         snmp_interface_client_runtime_device_ids($pdo,1,11)===[2]
         &&snmp_interface_window_admits($opted,2)&&!snmp_interface_window_admits($opted,1));
 
-    /* 6. Stop cancels interface runs on the ongoing kind. */
-    $stopClock=$now->modify('+2000 seconds');
+    /* 6. Link mapping beside health, with port listing OFF: LLDP never depends on interfaces. */
+    $lClock=$now->modify('+1500 seconds');
+    $pdo->prepare('UPDATE agents SET last_seen_at=? WHERE id=10')->execute([$lClock->format('Y-m-d H:i:s')]);
+    $writeState(snmp_health_admission_with_opt_in($admission,'lldp_topology_enabled',[1,2]));
+    $setSnmp(array_replace($health,['lldp_topology_enabled'=>true]));
+    ox_t('LLDP with its own opt-in keeps the health gate open while port listing stays off',
+        snmp_foundation_settings()['polling_enabled']===true&&snmp_lldp_enabled()&&!snmp_interfaces_enabled()
+        &&snmp_lldp_runtime_ready(null,$pdo)&&!snmp_interface_runtime_ready(null,$pdo)
+        &&!snmp_health_monitoring_gate_status_current()['blocked']
+        &&snmp_interface_claim($pdo,10,$lClock)['status']==='disabled'
+        &&snmp_lldp_client_runtime_device_ids($pdo,1,11)===[1,2]);
+    $lldpReport=static fn(array$lease,array$material):array=>[
+        'kind'=>MP_SNMP_LLDP_REPORT_KIND,'run_id'=>(int)$material['run_id'],'profile_id'=>(int)$lease['profile_id'],
+        'device_id'=>(int)$lease['target']['device_id'],'generation'=>(int)$lease['generation'],
+        'lease_token'=>(string)$lease['lease_token'],'status'=>'completed','failure_code'=>'none','sys_uptime_ticks'=>100000,
+        'remote_table_change_ticks'=>90000,'local_chassis_id_subtype'=>4,'local_chassis_id_hex'=>'aabbccddeeff',
+        'is_truncated'=>false,'neighbors'=>[[
+            'local_port_num'=>7,'local_port_id_subtype'=>5,'local_port_id_hex'=>'65746831','local_port_desc'=>'Uplink',
+            'remote_chassis_id_subtype'=>4,'remote_chassis_id_hex'=>'112233445566',
+            'remote_port_id_subtype'=>5,'remote_port_id_hex'=>'65746830','remote_port_desc'=>'eth0',
+            'remote_system_name'=>'neighbor-one','remote_system_desc'=>'bounded fixture',
+            'remote_capabilities_supported'=>'14','remote_capabilities_enabled'=>'14']]];
+    $completeHealth=static function(array$claim)use($pdo,$bearer,$healthReport):bool{
+        $material=snmp_health_materialize_assignment($pdo,10,$bearer,$claim['lease']);
+        $stored=snmp_health_ingest_report($pdo,10,$healthReport($claim['lease'],$material));
+        $released=snmp_collector_release($pdo,10,(string)$claim['lease']['lease_token'],(int)$claim['lease']['generation']);
+        return($stored['status']??'')==='stored'&&($released['status']??'')==='released';
+    };
+    $h4=snmp_health_claim($pdo,10,$lClock);
+    $l1=snmp_lldp_claim($pdo,10,$lClock);$l1Lease=$l1['lease']??[];
+    ox_t('an LLDP claim slots in beside health on the profile health is not holding',
+        ($h4['status']??'')==='assigned'&&(int)$h4['lease']['profile_id']===2
+        &&($l1['status']??'')==='assigned'&&(int)$l1Lease['profile_id']===3&&(int)$l1Lease['target']['device_id']===2
+        &&snmp_health_claim($pdo,10,$lClock)['status']==='no_assignment');
+    $h4Done=$completeHealth($h4);
+    $l1Material=snmp_lldp_materialize_assignment($pdo,10,$bearer,$l1Lease,null,null,$lClock);
+    $staleLldp=$lldpReport($l1Lease,$l1Material);$staleLldp['generation']=(int)$l1Lease['generation']-1;
+    $crossLldpRenew=snmp_lldp_renew($pdo,10,(string)$h4['lease']['lease_token'],(int)$l1Lease['generation'],$lClock);
+    ox_t('generation fencing holds across health and LLDP work',
+        $h4Done&&empty($crossLldpRenew['matched'])
+        &&ox_throws(static fn()=>snmp_lldp_ingest_report($pdo,10,$staleLldp,null,$lClock))
+        &&(snmp_health_pilot_renew($pdo,10,(string)$l1Lease['lease_token'],(int)$l1Lease['generation'])['status']??'')!=='renewed');
+    $l1Stored=snmp_lldp_ingest_report($pdo,10,$lldpReport($l1Lease,$l1Material),null,$lClock);
+    $l1Released=snmp_lldp_release($pdo,10,(string)$l1Lease['lease_token'],(int)$l1Lease['generation']);
+    $h5=snmp_health_claim($pdo,10,$lClock);
+    ox_t('health keeps claiming due devices between LLDP generations',
+        ($l1Stored['status']??'')==='stored'&&($l1Released['status']??'')==='released'
+        &&($h5['status']??'')==='assigned'&&$completeHealth($h5));
+    $l2=snmp_lldp_claim($pdo,10,$lClock);$l2Lease=$l2['lease']??[];
+    $l2Material=snmp_lldp_materialize_assignment($pdo,10,$bearer,$l2Lease,null,null,$lClock);
+    $lAcquired=new DateTimeImmutable((string)$leaseOf($pdo,(int)$l2Lease['profile_id'])['lease_acquired_at'],new DateTimeZone('UTC'));
+    $lRenew=static fn(int$after):array=>snmp_lldp_renew($pdo,10,(string)$l2Lease['lease_token'],(int)$l2Lease['generation'],
+        $lAcquired->modify('+'.$after.' seconds'));
+    $lr100=$lRenew(100);$lr250=$lRenew(250);$lr301=$lRenew(301);
+    $lCap=$lAcquired->modify('+'.MP_SNMP_LLDP_MAX_LEASE_SEC.' seconds')->format('Y-m-d H:i:s');
+    ox_t('renewal can never stretch an LLDP lease past its total cap',
+        ($l2['status']??'')==='assigned'&&(int)$l2Lease['target']['device_id']===1
+        &&($lr100['status']??'')==='renewed'&&($lr250['status']??'')==='renewed'&&($lr250['expires_at']??'')===$lCap
+        &&($lr301['status']??'')==='expired'
+        &&$pdo->query('SELECT run_status FROM network_lldp_runs WHERE id='.(int)$l2Material['run_id'])->fetchColumn()==='cancelled');
+    $lOff=$now->modify('+6000 seconds');
+    $pdo->prepare('UPDATE agents SET last_seen_at=? WHERE id=10')->execute([$lOff->format('Y-m-d H:i:s')]);
+    $l3=snmp_lldp_claim($pdo,10,$lOff);$l3Lease=$l3['lease']??[];
+    $l3Material=snmp_lldp_materialize_assignment($pdo,10,$bearer,$l3Lease,null,null,$lOff);
+    $setSnmp($health);
+    $lldpDisabled=snmp_health_extra_db_disable($pdo,$spec,'lldp_topology_enabled');
+    $writeState($admission);
+    $h6=snmp_health_claim($pdo,10,$lOff);
+    ox_t('turning LLDP off cancels only LLDP work and health still claims',
+        ($l3['status']??'')==='assigned'&&$lldpDisabled===['runs_cancelled'=>1,'leases_cleared'=>1]
+        &&$pdo->query('SELECT run_status FROM network_lldp_runs WHERE id='.(int)$l3Material['run_id'])->fetchColumn()==='cancelled'
+        &&!snmp_lldp_enabled()&&snmp_lldp_claim($pdo,10,$lOff)['status']==='disabled'
+        &&snmp_foundation_settings()['polling_enabled']===true&&($h6['status']??'')==='assigned'&&$completeHealth($h6)
+        &&snmp_lldp_client_runtime_device_ids($pdo,1,11)===[]);
+
+    /* 7. Stop cancels interface and LLDP runs on the ongoing kind. */
+    $stopClock=$now->modify('+9000 seconds');
     $pdo->prepare('UPDATE agents SET last_seen_at=? WHERE id=10')->execute([$stopClock->format('Y-m-d H:i:s')]);
+    $writeState(snmp_health_admission_with_opt_in(snmp_health_admission_with_opt_in($admission,'interfaces_enabled',[1]),
+        'lldp_topology_enabled',[2]));
+    $setSnmp(array_replace($health,['interfaces_enabled'=>true,'lldp_topology_enabled'=>true]));
     $i4=snmp_interface_claim($pdo,10,$stopClock);$i4Lease=$i4['lease']??[];
     $i4Material=snmp_interface_materialize_assignment($pdo,10,$bearer,$i4Lease,null,null,$stopClock);
+    $l4=snmp_lldp_claim($pdo,10,$stopClock);$l4Lease=$l4['lease']??[];
+    $l4Material=snmp_lldp_materialize_assignment($pdo,10,$bearer,$l4Lease,null,null,$stopClock);
     $stopped=snmp_health_pilot_db_stop($pdo,$spec,true);
-    $i4Run=$pdo->query('SELECT run_status FROM network_interface_runs WHERE id='.(int)$i4Material['run_id'])->fetchColumn();
-    ox_t('Stop cancels running interface work on an ongoing admission and clears every lease',
-        ($i4['status']??'')==='assigned'&&(int)$i4Lease['target']['device_id']===2
-        &&$stopped['interface_runs_cancelled']===1&&$i4Run==='cancelled'
+    ox_t('Stop cancels running interface and LLDP work on an ongoing admission and clears every lease',
+        ($i4['status']??'')==='assigned'&&(int)$i4Lease['target']['device_id']===1
+        &&($l4['status']??'')==='assigned'&&(int)$l4Lease['target']['device_id']===2
+        &&$stopped['interface_runs_cancelled']===1&&$stopped['lldp_runs_cancelled']===1
+        &&$pdo->query('SELECT run_status FROM network_interface_runs WHERE id='.(int)$i4Material['run_id'])->fetchColumn()==='cancelled'
+        &&$pdo->query('SELECT run_status FROM network_lldp_runs WHERE id='.(int)$l4Material['run_id'])->fetchColumn()==='cancelled'
         &&(int)$pdo->query('SELECT COUNT(*) FROM network_scan_profiles WHERE is_enabled<>0 OR lease_owner_agent_id IS NOT NULL')->fetchColumn()===0);
 }catch(Throwable$e){
     fwrite(STDERR,get_class($e).': '.$e->getMessage().' @'.basename($e->getFile()).':'.$e->getLine()."\n");$fails++;

@@ -207,6 +207,30 @@ snmp_lldp_t('report, generic release/reclaim, pilot stop and retention are LLDP-
     && is_string($rollup) && str_contains($rollup, 'snmp_lldp_close_stale_runs')
     && str_contains($rollup, 'snmp_lldp_prune_runs'));
 
+
+/* The server-side LLDP renewal cap must not silently disappear (the DB test is not the only guard). */
+$capWindow = ['kind' => MP_SNMP_HEALTH_MONITORING_KIND, 'status' => 'active', 'tenant_id' => 1, 'client_id' => 1,
+    'agent_id' => 10, 'duration_hours' => null, 'started_at' => '2026-08-14T11:00:00Z', 'expires_at' => null,
+    'targets' => [['profile_id' => 2, 'collector_id' => 3, 'device_id' => 1, 'ip' => '192.168.0.145', 'credential_id' => 7,
+        'protocol_version' => 'v3', 'security_level' => 'auth_priv', 'auth_protocol' => 'sha1',
+        'privacy_protocol' => 'aes128', 'polling_interval_sec' => 300]],
+    'admission_id' => str_repeat('a', 32), 'lldp_device_ids' => [1]];
+$capAcq = new DateTimeImmutable('2026-08-20T00:00:00Z');
+$capExpiry = static fn(int $after, int $step): ?string => snmp_lldp_lease_expiry(
+    $capWindow, $capAcq->modify('+' . $after . ' seconds'), $capAcq, $step)?->format('H:i:s');
+snmp_lldp_t('an LLDP lease never outlives 300 seconds from its claim, whatever the lease step',
+    MP_SNMP_LLDP_MAX_LEASE_SEC === 300 && snmp_health_pilot_window_sanitize($capWindow) !== null
+    && $capExpiry(10, 180) === '00:03:10' && $capExpiry(250, 180) === '00:05:00' && $capExpiry(299, 600) === '00:05:00'
+    && $capExpiry(300, 180) === null && $capExpiry(900, 600) === null
+    && snmp_lldp_window_admits($capWindow, 1) && !snmp_lldp_window_admits($capWindow, 2)
+    && !snmp_interface_window_admits($capWindow, 1));
+$lldpLib = file_get_contents($portal . '/lib/snmp_lldp_topology.php');
+$lldpRenew = substr($lldpLib, strpos($lldpLib, 'function snmp_lldp_renew('),
+    strpos($lldpLib, 'function snmp_lldp_release(') - strpos($lldpLib, 'function snmp_lldp_renew('));
+snmp_lldp_t('LLDP renewal derives its expiry only from the capped helper and the claim time',
+    str_contains($lldpRenew, 'lease_acquired_at') && str_contains($lldpRenew, 'snmp_lldp_lease_expiry(')
+    && !str_contains($lldpRenew, "\$clock->modify('+' . \$settings['collector_lease_sec']"));
+
 foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($fixture, FilesystemIterator::SKIP_DOTS),
     RecursiveIteratorIterator::CHILD_FIRST) as $item) {
     $item->isDir() ? rmdir($item->getPathname()) : unlink($item->getPathname());
