@@ -8,7 +8,9 @@
  *
  *   1. renders a tenant-scoped card grid of terminal-capable Windows agents (the 'terminal'
  *      capability advertisement, agent ≥ 1.24.0 — the honest gate from spec §7) with their live
- *      RT presence; offline devices are shown but disabled, and the endpoint re-checks everything;
+ *      RT presence; offline devices are shown but disabled, and the endpoint re-checks everything.
+ *      The grid has a filter, and terminal.php#computer-<id> (the link on that computer's page) shows
+ *      that one card. Neither opens anything: a session starts only from the card's own button;
  *   2. hands a minted browser ticket to assets/js/terminal.js, which opens WSS …/term (subprotocol
  *      milepost.v1), sends term_hello, and attaches xterm.js;
  *   3. shows the session state plainly: connecting / live / closed with the real close reason, the
@@ -73,10 +75,10 @@ $csrf     = csrf_token();
 layout_header('Terminal', $user, true, false, $wsOrigin);
 ?>
 <link rel="stylesheet" href="assets/vendor/xterm/xterm.css?v=5.5.0">
+<link rel="stylesheet" href="assets/css/terminal.css?v=<?= e(MP_ASSET_VER) ?>-t1">
 <div class="page-head"><h2>Terminal</h2></div>
-<p class="page-sub">A live PowerShell console on a managed Windows computer, streamed over the real-time
-  channel. The console runs as the computer's SYSTEM service account — the same trust class as running a
-  script. Sessions close after 15 minutes without input and never run longer than 2 hours.</p>
+<p class="page-sub">Type commands on a Windows computer as they run. Commands have full system rights. A session
+  closes after 15 minutes without typing, or after 2 hours.</p>
 
 <div class="mp-panel is-info" role="note">
   <div class="mp-panel-title">Sessions are not recorded</div>
@@ -86,44 +88,53 @@ layout_header('Terminal', $user, true, false, $wsOrigin);
 </div>
 
 <?php if (!$rtOn || $wsUrl === ''): ?>
-  <p class="alert alert-info">The real-time channel is not configured on this Milepost installation, so the
-    terminal is unavailable. This changes nothing else — every other computer workflow keeps working.</p>
+  <p class="alert alert-info">The terminal is not set up on this Milepost installation yet. Everything else
+    keeps working.</p>
 <?php endif; ?>
 
 <div id="mp-term" data-csrf="<?= e($csrf) ?>" data-ws-url="<?= e($wsUrl) ?>"
      data-idle-secs="<?= MP_TERM_IDLE_SECS ?>" data-max-age-secs="<?= MP_TERM_MAX_AGE_SECS ?>">
 
-  <section class="card">
-    <div class="card-head"><h3>Pick a computer</h3></div>
+  <section class="card" id="mp-term-picker">
+    <div class="card-head"><h3>Choose a computer</h3></div>
     <?php if (!$devices): ?>
-      <p class="muted">No computers can run a terminal yet. The terminal needs a Windows computer running
-        agent 1.24.0 or newer (the agent advertises the <code>terminal</code> capability), connected
-        to the real-time channel.</p>
+      <p class="muted">No computers can open a terminal yet. It needs a Windows computer with a current
+        Milepost agent that is online.</p>
     <?php else: ?>
       <?php if (!$anyOnline): ?>
-        <p class="alert alert-info">Every terminal-capable computer is offline right now — a terminal
-          needs a live real-time connection.</p>
+        <p class="alert alert-info">Every computer that can open a terminal is offline right now.</p>
       <?php endif; ?>
-      <div class="mp-term-grid">
+      <?php // Shown by the script below when the address names a computer (terminal.php#computer-12, the
+            // link on that computer's page): only its card is listed, with the way back to them all. ?>
+      <p class="mp-term-only" data-term-only hidden><span data-term-only-text></span>
+        <button type="button" class="btn-sm btn-ghost" data-term-all>Show all computers</button></p>
+      <?php if (count($devices) > 1): ?>
+        <label class="mp-term-filter" data-term-filter-field>Filter by computer or client
+          <input type="search" autocomplete="off" spellcheck="false" aria-controls="mp-term-grid" data-term-filter></label>
+      <?php endif; ?>
+      <p class="muted mp-term-none" data-term-none aria-live="polite"></p>
+      <div class="mp-term-grid" id="mp-term-grid">
         <?php $primaryGiven = false;   // one filled button on the page: the first computer that can open a terminal
         foreach ($devices as $a):
           $name    = (string)(($a['display_name'] ?? '') ?: ($a['hostname'] ?? 'Computer'));
+          $client  = (string)($a['client_name'] ?? '') !== '' ? (string)$a['client_name'] : 'No client';
           $version = trim((string)($a['agent_version'] ?? ''));
           $online  = !empty($a['_rt_online']); ?>
-          <div class="mp-term-device">
+          <div class="mp-term-device" id="computer-<?= (int)$a['id'] ?>" data-term-card
+               data-term-text="<?= e(mb_strtolower($name . ' ' . $client)) ?>">
             <div class="mp-term-device-name">
               <span class="dot <?= $online ? 'dot-on' : 'dot-off' ?>"></span><?= e($name) ?>
             </div>
             <div class="muted small">
-              <?= e((string)($a['client_name'] ?? '') !== '' ? (string)$a['client_name'] : 'Unassigned') ?>
-              · agent <?= e($version !== '' ? $version : 'unknown') ?>
-              <?= $online ? '' : ' · offline' ?>
+              <?= e($client) ?> · agent <?= e($version !== '' ? $version : 'not reported') ?>
             </div>
             <?php $filled = $online && $wsUrl !== '' && !$primaryGiven; if ($filled) $primaryGiven = true; ?>
             <button type="button" class="btn-sm <?= $filled ? 'btn-primary' : 'btn-ghost' ?>" data-term-open="<?= (int)$a['id'] ?>"
                     data-name="<?= e($name) ?>"<?= ($online && $wsUrl !== '') ? '' : ' disabled' ?>>
               Open terminal
             </button>
+            <?php // Why the button is off, under it. (Where the terminal is not set up, the note above says so.) ?>
+            <?php if (!$online): ?><span class="mp-term-why">Offline</span><?php endif; ?>
           </div>
         <?php endforeach; ?>
       </div>
@@ -148,4 +159,72 @@ layout_header('Terminal', $user, true, false, $wsOrigin);
 <script src="assets/vendor/xterm/xterm.js?v=5.5.0"></script>
 <script src="assets/vendor/xterm/xterm-addon-fit.js?v=0.10.0"></script>
 <script src="assets/js/terminal.js?v=<?= MP_ASSET_VER ?>"></script>
+<script>
+/* The picker: a filter, and one computer on its own when the address names it (terminal.php#computer-12).
+   It only shows and hides cards and moves focus. It never opens a session and makes no request: a session
+   starts from the card's own button (terminal.js), which the server checks and audits. */
+(function () {
+  var picker = document.getElementById('mp-term-picker');
+  if (!picker) return;
+  var cards = Array.prototype.slice.call(picker.querySelectorAll('[data-term-card]'));
+  if (!cards.length) return;
+  var filter = picker.querySelector('[data-term-filter]');
+  var filterField = picker.querySelector('[data-term-filter-field]');
+  var none = picker.querySelector('[data-term-none]');
+  var only = picker.querySelector('[data-term-only]');
+  var onlyText = picker.querySelector('[data-term-only-text]');
+  var chosen = null;   // the one card the address names, or null for the whole list
+
+  function button(card) { return card.querySelector('[data-term-open]'); }
+
+  function draw() {
+    var words = filter && !chosen ? filter.value.trim().toLowerCase() : '';
+    var shown = 0, first = null;
+    cards.forEach(function (card) {
+      var show = chosen ? card === chosen : (words === '' || (card.getAttribute('data-term-text') || '').indexOf(words) !== -1);
+      card.hidden = !show;
+      if (show) shown++;
+      // One filled button among the cards on show: the first that can open a terminal.
+      var b = button(card);
+      b.classList.remove('btn-primary');
+      b.classList.add('btn-ghost');
+      if (show && !first && !b.disabled) first = b;
+    });
+    if (first) { first.classList.add('btn-primary'); first.classList.remove('btn-ghost'); }
+    if (filterField) filterField.hidden = !!chosen;
+    only.hidden = !chosen;
+    onlyText.textContent = chosen ? 'Showing ' + (button(chosen).getAttribute('data-name') || 'this computer') + ' only.' : '';
+    none.textContent = shown ? '' : 'No computer matches "' + filter.value.trim() + '".';
+  }
+
+  function fromAddress() {
+    var named = /^#computer-(\d+)$/.exec(window.location.hash);
+    var card = named ? document.getElementById('computer-' + named[1]) : null;
+    chosen = card && cards.indexOf(card) !== -1 ? card : null;
+    draw();
+    focusChosen();
+  }
+
+  // Focus lands on the chosen computer's button, ready to press. A button that is off cannot take focus:
+  // the card does, so the name and the reason are what is read.
+  function focusChosen() {
+    if (!chosen) return;
+    var b = button(chosen);
+    if (b.disabled) { chosen.setAttribute('tabindex', '-1'); chosen.focus(); } else b.focus();
+  }
+
+  only.querySelector('[data-term-all]').addEventListener('click', function () {
+    chosen = null;
+    if (window.history && window.history.replaceState) window.history.replaceState(null, '', window.location.pathname + window.location.search);
+    draw();
+    var next = filter || picker.querySelector('[data-term-open]:not([disabled])');
+    if (next) next.focus();
+  });
+  if (filter) filter.addEventListener('input', draw);
+  window.addEventListener('hashchange', fromAddress);
+  // Once more when the page has loaded: going to an address with a # moves focus to the page as it finishes.
+  window.addEventListener('load', function () { window.setTimeout(focusChosen, 0); });
+  fromAddress();
+})();
+</script>
 <?php layout_footer();

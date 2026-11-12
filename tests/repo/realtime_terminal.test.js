@@ -264,7 +264,7 @@ test('terminal.php: auth, internal roles, tenant seam, capability filter, RT pre
 test('terminal.php: escaping, honesty, vendored xterm, and the CSP wss exception', () => {
   assert.match(PAGE, /Sessions are not recorded/, 'the page states sessions are not recorded (spec §5)');
   assert.match(PAGE, /never\s*\n?\s*written to the database or to logs/, 'the no-content wording is explicit');
-  assert.match(PAGE, /15 minutes without input/, 'the idle limit is stated');
+  assert.match(PAGE, /15 minutes without typing/, 'the idle limit is stated');
   assert.match(PAGE, /2 hours/, 'the lifetime cap is stated');
   assert.match(PAGE, /e\(\$csrf\)/, 'the CSRF token is escaped into the page');
   assert.match(PAGE, /assets\/vendor\/xterm\/xterm\.js\?v=5\.5\.0/, 'xterm 5.5.0 is the pinned vendor build');

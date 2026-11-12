@@ -321,6 +321,83 @@ try {
     await context.close();
   }
 
+  // ---- The terminal, reachable from the computer: a link that chooses the computer and opens nothing
+  {
+    const { context, page, posts } = await open(1440, 1);
+    let front = await computerId(page, 'Front desk 1');
+    // where the live channel the terminal runs over is not set up, the link is not offered
+    await page.goto(base + '/agent.php?id=' + front);
+    assert.deepEqual(await menuItems(page, 'More actions'), ['Rename or move', 'Remove this computer']);
+    await context.addCookies([{ name: 'mp_gallery_setup', value: '1', url: base }]);   // test: the live channel stands in as set up
+    front = await computerId(page, 'Front desk 1');
+    const offline = await computerId(page, 'Operatory 2');
+    await page.goto(base + '/agent.php?id=' + offline);
+    assert.ok(!(await menuItems(page, 'More actions')).includes('Open terminal'), 'not for a computer that is offline');
+    await page.goto(base + '/agent.php?id=' + front);
+    assert.deepEqual(await menuItems(page, 'More actions'), ['Open terminal', 'Rename or move', 'Remove this computer']);
+    await page.locator('.cp-actions summary', { hasText: 'More actions' }).click();
+    await page.locator('.cp-actions a', { hasText: 'Open terminal' }).click();
+    await page.waitForURL(base + '/terminal.php#computer-' + front);
+
+    // only that computer, its button filled and focused, and nothing opened
+    const shown = () => texts(page.locator('[data-term-card]:visible .mp-term-device-name'));
+    const filledButtons = () => page.locator('[data-term-open].btn-primary:visible').count();
+    assert.deepEqual(await shown(), ['Front desk 1']);
+    assert.deepEqual(await texts(page.locator('[data-term-only]')), ['Showing Front desk 1 only. Show all computers']);
+    assert.equal(await page.evaluate(() => document.activeElement.getAttribute('data-term-open')), String(front), 'focus is on its Open terminal button');
+    assert.ok(await page.evaluate(() => document.activeElement.classList.contains('btn-primary')) && await filledButtons() === 1, 'which is the one filled button');
+    assert.equal(await page.locator('[data-term-filter]').isVisible(), false);
+    assert.equal(await page.locator('#mp-term-session').isVisible(), false, 'no session is open');
+    assert.deepEqual(posts, [], 'and nothing was sent');
+    assert.equal(await page.locator('h3', { hasText: 'Choose a computer' }).count(), 1);
+
+    // back to them all: the filter has focus, the address no longer names a computer
+    await page.locator('[data-term-all]').click();
+    const all = (await shown()).length;
+    assert.ok(all > 5, 'every computer that can open a terminal: ' + all);
+    assert.equal(page.url(), base + '/terminal.php');
+    assert.equal(await page.evaluate(() => document.activeElement.hasAttribute('data-term-filter')), true);
+    assert.equal(await page.locator('[data-term-only]').isVisible(), false);
+    assert.equal(await filledButtons(), 1);
+
+    // the filter matches the computer or its client
+    await page.locator('[data-term-filter]').fill('cedar');
+    assert.ok((await shown()).length > 1 && (await shown()).length < all);
+    assert.ok((await texts(page.locator('[data-term-card]:visible'))).every((t) => t.includes('Cedar Ridge Dental')));
+    assert.equal(await filledButtons(), 1, 'one filled button among those on show');
+    await page.locator('[data-term-filter]').fill('  OPERATORY 2 ');
+    assert.deepEqual(await shown(), ['Operatory 2']);
+    // an offline computer: its button is off and the reason is under it
+    assert.equal(await page.locator('[data-term-card]:visible [data-term-open]').isDisabled(), true);
+    assert.equal(await page.locator('[data-term-card]:visible .mp-term-why').innerText(), 'Offline');
+    assert.equal(await filledButtons(), 0);
+    await page.locator('[data-term-filter]').fill('zzz');
+    assert.deepEqual(await shown(), []);
+    assert.equal(await page.locator('[data-term-none]').innerText(), 'No computer matches "zzz".');
+    await page.locator('[data-term-filter]').fill('');
+    assert.equal((await shown()).length, all);
+    assert.equal(await page.locator('[data-term-none]').isVisible(), false);
+
+    // the address of an offline computer: its card takes focus, since a button that is off cannot
+    await page.goto(base + '/terminal.php#computer-' + offline);
+    assert.deepEqual(await shown(), ['Operatory 2']);
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'computer-' + offline);
+    // an address that names no computer here: the whole list
+    await page.goto(base + '/terminal.php#computer-999999');
+    await page.reload();
+    assert.equal((await shown()).length, all);
+    assert.deepEqual(posts, []);
+    await context.close();
+
+    // a technician is offered it too: the terminal page admits admins and technicians
+    const tech = await open(1440, 2);
+    await tech.context.addCookies([{ name: 'mp_gallery_setup', value: '1', url: base }]);
+    const techFront = await computerId(tech.page, 'Front desk 1');
+    await tech.page.goto(base + '/agent.php?id=' + techFront);
+    assert.equal(await tech.page.locator('.cp-actions a[href="terminal.php#computer-' + techFront + '"]').count(), 1);
+    await tech.context.close();
+  }
+
   // ---- One freshness line on Home, Needs attention, Alerts and the Health board, in place of a hedge on every card
   {
     // the browser is in Tokyo; the person's zone comes from their preferences, and the line follows it

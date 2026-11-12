@@ -198,7 +198,34 @@ test('Activity: only the feed\'s own fixed labels are reworded; a name a person 
 
 test('Terminal: one filled button on the page', () => {
   assert.match(terminal, /class="btn-sm <\?= \$filled \? 'btn-primary' : 'btn-ghost' \?>" data-term-open=/);
-  assert.ok(terminal.includes('<h3>Pick a computer</h3>'));
+  assert.ok(terminal.includes('<h3>Choose a computer</h3>') && !terminal.includes('Pick a '));
+});
+
+test('Terminal: reachable from the computer, with a filter, and still opened only by its own button', () => {
+  const agent = read('portal/public/agent.php');
+  // the link: where the terminal page would offer this computer to this person, and nowhere else
+  assert.ok(agent.includes("$canTerminal = $isWindows && $online && rt_enabled()\n    && in_array($user['role'] ?? '', ['admin', 'tech'], true)\n    && mp_agent_supports_capability($agent, 'terminal');"));
+  assert.equal((agent.match(/terminal\.php/g) || []).length, 2, 'the menu entry and the classic layout\'s plain link');
+  assert.ok(agent.includes('<?php if ($canTerminal): ?><a href="terminal.php#computer-<?= $id ?>">Open terminal</a><?php endif; ?>'));
+  assert.ok(!/['"]terminal_open\.php|data-term-open/.test(agent) && !read('portal/lib/agent_workspace.php').includes('terminal'), 'the computer page opens no session');
+  // the page: its own gates are where they were
+  assert.match(terminal, /if \(!in_array\(\$role, \['admin', 'tech'\], true\)\) \{\n    http_response_code\(403\);/);
+  assert.ok(terminal.includes("if (!mp_agent_supports_capability($a, 'terminal')) continue;"));
+  // each card can be named in the address, and says why its button is off
+  assert.ok(terminal.includes('<div class="mp-term-device" id="computer-<?= (int)$a[\'id\'] ?>" data-term-card'));
+  assert.ok(terminal.includes('data-term-text="<?= e(mb_strtolower($name . \' \' . $client)) ?>"'));
+  assert.ok(terminal.includes('<?php if (!$online): ?><span class="mp-term-why">Offline</span><?php endif; ?>'));
+  assert.ok(terminal.includes('>Filter by computer or client\n') && terminal.includes('data-term-all>Show all computers</button>'));
+  // words
+  assert.ok(terminal.includes('Type commands on a Windows computer as they run. Commands have full system rights. A session\n  closes after 15 minutes without typing, or after 2 hours.'));
+  assert.ok(terminal.includes('No computers can open a terminal yet. It needs a Windows computer with a current\n        Milepost agent that is online.'));
+  assert.ok(!/SYSTEM service account|real-time\s+channel|terminal-capable/.test(terminal.slice(terminal.indexOf('layout_header('))), 'no implementation words on the page');
+  // the picker script shows, hides and moves focus. It makes no request and presses nothing.
+  const script = terminal.slice(terminal.lastIndexOf('<script>'));
+  assert.ok(script.includes("/^#computer-(\\d+)$/.exec(window.location.hash)") && script.includes("window.addEventListener('hashchange', fromAddress);"));
+  assert.ok(!/fetch\(|XMLHttpRequest|innerHTML|insertAdjacentHTML|\.click\(\)|openSession|sendBeacon|terminal_open/.test(script), 'no request, no markup from strings, no session');
+  const css = read('portal/public/assets/css/terminal.css');
+  assert.ok(terminal.includes('<link rel="stylesheet" href="assets/css/terminal.css?v=<?= e(MP_ASSET_VER) ?>-t1">') && css.includes('.mp-term-why{'));
 });
 
 test('All computers and the client page: no second Add computer, quiet row buttons, whole values', () => {
@@ -388,7 +415,11 @@ test('Computer page: an action bar by state, a facts strip, and five tabs over t
   assert.ok(workspace.includes("if (type) { type.value = 'restart'; type.dispatchEvent(new Event('change', { bubbles: true })); type.focus(); }"), 'Restart chooses the option; the form is what sends it');
   assert.equal((head.match(/<form /g) || []).length, 1, 'the only form in the head is the wake form');
   assert.ok(head.includes('<input type="hidden" name="action" value="wol_send">') && head.includes('$canWakeNow  = $canWake && !$online && $wolMac !== \'\' && $wolSender;'), 'Wake stays one click, on its existing conditions');
-  assert.ok(!/terminal\.php/.test(head), 'no link to the terminal');
+  // the terminal is a link to its own page with this computer chosen (P12), offered only on $canTerminal
+  assert.deepEqual(head.match(/[^\n]*terminal\.php[^\n]*/g).map((line) => line.trim()), [
+    '<?php if ($canTerminal): ?><a href="terminal.php#computer-<?= $id ?>">Open terminal</a><?php endif; ?>',
+    '<?php if ($canTerminal): ?><a class="ep-button" href="terminal.php#computer-<?= $id ?>">Open terminal</a><?php endif; ?>',
+  ], 'the terminal is linked only where the page says this person may open one on this computer');
   assert.ok(head.includes("<?= $isAdmin ? 'Rename or move' : 'Rename' ?>") && head.includes('<?php if ($isAdmin): ?><a href="agent.php?id=<?= $id ?>&amp;tab=<?= $recordTab ?>#remove-computer" data-cp-go="<?= $recordTab ?>"'));
   assert.ok(page.includes('class="inline-form" id="rename"') && page.includes('<details class="card danger mp-adv mp-adv-danger" id="remove-computer">') && !workspace.includes('id="remove-computer"'), 'the two places are on the forms themselves, so they exist in either layout');
   // the menu's tools come from the list the Run tab shows, and open a row there; they do not run

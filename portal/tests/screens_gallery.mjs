@@ -213,6 +213,8 @@ const SCREEN_STATES = {
     { state: 'remote-ready', query: 'id={agent.remote_ready}', roles: ['admin'] },
     { state: 'run-a-tool-menu', query: 'id={agent.online_windows}', click: '[data-cp-menu] > summary', views: ['desktop-light', 'mobile-light'] },
     { state: 'more-actions-menu', query: 'id={agent.offline_windows}', click: '[data-cp-menu]:last-of-type > summary', views: ['desktop-light'] },
+    // More actions with the terminal link (the live channel stands in as set up)
+    { state: 'more-actions-terminal', query: 'id={agent.online_windows}', connected: true, click: '.cp-actions > details:last-of-type > summary', views: ['desktop-light'], roles: ['tech'] },
     { state: 'restart-chosen', query: 'id={agent.online_windows}', click: '[data-cp-restart]', views: ['desktop-light', 'mobile-light'], roles: ['admin'] },
     // The five tabs: Run shows tools, a command, a saved script and recent commands; Details ends with the chart
     { state: 'updates-tab', query: 'id={agent.online_windows}&tab=software', roles: ['admin'] },
@@ -245,7 +247,9 @@ const SCREEN_STATES = {
   // Connect: not ready (no ID, password or launch link on the page), ready, and ready with the viewer help open
   'remote.php': [{ state: 'default', query: 'id={agent.online_windows}' }, { state: 'ready', query: 'id={agent.remote_ready}' },
     { state: 'ready-viewer-help', query: 'id={agent.remote_ready}', click: '.rc-viewer > summary', views: ['desktop-light'], roles: ['admin'] }],
-  'terminal.php': [{ state: 'default' }, { state: 'connected', connected: true }],
+  'terminal.php': [{ state: 'default' }, { state: 'connected', connected: true },
+    // the address a computer's own page links to: that one computer, its button ready
+    { state: 'connected-one-computer', query: '#computer-{agent.online_windows}', connected: true, waitFor: '[data-term-only]:not([hidden])', views: ['desktop-light', 'mobile-light'], roles: ['tech'] }],
   'automation_assistant.php': [{ state: 'default' }, { state: 'connected', connected: true }],
   // Updates: the plan form (its three steps, then with the safety settings open) and a plan row's More menu.
   'patches.php': [{ state: 'default' },
