@@ -283,7 +283,7 @@ function snmp_health_pilot_renew(PDO$pdo,int$agentId,string$token,int$generation
         $allowed=$safeGates&&snmp_health_pilot_agent_supported($agent)
             &&$binding&&$runScope
             &&($window['kind']!==MP_SNMP_HEALTH_MONITORING_KIND
-                ||snmp_health_pilot_runtime_preflight($configured,true,true)['ok'])
+                ||snmp_health_pilot_runtime_preflight($configured,true,true,$window)['ok'])
             &&in_array((string)$healthRun['run_status'],['queued','running'],true)
             &&(string)$profile['lease_expires_at']>snmp_collector_db_time($clock);
         $expiry=$allowed?snmp_health_poll_expiry($window,$clock->modify('+'.$settings['collector_lease_sec'].' seconds'),$clock):null;

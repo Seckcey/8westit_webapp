@@ -11,8 +11,8 @@ polling off. Use `start-monitoring` for ongoing health monitoring and `start` fo
   profile and collector starts off. An unfinished SNMP operation or a held lease blocks activation.
 - The collector must be online and advertise `snmp_collector` on a canonical stable Windows 1.x
   build at or above `1.21.0`. The signed `1.26.24` build implements the existing health, interface
-  and LLDP wire contracts. Interface and LLDP also require their dedicated capabilities and a
-  finite pilot admission. This controller leaves both features off.
+  and LLDP wire contracts. Interface and LLDP also require their dedicated capabilities. Both stay
+  off when monitoring starts; port listing has its own reviewed step below.
 - Every selected credential must already be active SNMPv3 authPriv. The controller never reads or
   prints the encrypted credential value.
 - The protected health-schema introspector must report the exact five-table schema with no drift.
@@ -36,6 +36,12 @@ below. The normal deploy carrier uses that flock and refuses to run while the ad
 marker exists. Stop first and verify cleanup before a portal deploy or rollback. After the release,
 repeat the audit and deliberately resume the same admission. Run emergency Stop directly so it can
 publish the marker immediately.
+
+**Before any rollback to code older than the per-device opt-in, run `disable-interfaces` or Stop
+first.** Older code does not know the `interfaces_device_ids` member. It refuses the whole admission
+as malformed, so health checks stop. It also reads `interfaces_enabled=true` without an opt-in as a
+blocking switch. Current code reports a refused admission file as `admission_unreadable`, with an
+admin warning and an audit line. Older code cannot report it.
 
 One-time SNMP login tests share the activation fence without becoming recurring monitoring. A new
 test takes the pilot's fixed database lock, so it either commits before pilot preflight sees it or is
@@ -64,7 +70,23 @@ short lease and a shorter credential envelope. Claims, credentials, renewals and
 current tenant/client/agent, the pinned profile and target, credential metadata and the exact lease
 generation. Missing, malformed, retired or unsafe state, Stop, and conflicting config gates
 disable the relevant runtime paths. Lease release remains available. Ongoing admission grants
-health polling only.
+health polling, plus port listing only for the devices that the step below opts in.
+
+### What silently stops health checks
+
+While ongoing monitoring is admitted, the effective gate turns polling off for every device if
+discovery, v2c, LLDP, interface rules or network alerts is on, if port listing is on without an
+admission opt-in, if `polling_enabled` is off, or if the credential key is missing. Administrators
+of the owning tenant see a warning on Network, Network monitoring and the Health board naming the
+switch. The `audit` and `audit-monitoring` receipts carry the same `monitoring_gate` status and
+print one line to stderr, for example
+`snmp-monitoring-gate: blocked by lldp_topology_enabled (ongoing admission tenant=1 client=1 targets=2)`.
+
+The admission file can also exist but be refused by every request path. Causes include malformed
+JSON, a forged or foreign opt-in, wrong ownership, an expired pilot that is not cleaned up, or a
+rollback below the opt-in schema. Health is then off. This is reported as `admission_unreadable`,
+never as "no active admission". The warning goes to admins of the tenant and client that the file
+claims. If the file names no usable owner, only the audit line reports it.
 
 ## Owner commands for the approved RPM scope
 
@@ -105,12 +127,75 @@ or notification was created. A successful start receipt proves admission. The fr
 their recurrence prove live monitoring. Keep those observations separate from the historical
 reachable rows.
 
+### Port listing beside ongoing monitoring
+
+`interfaces_enabled` may be on while ongoing health runs only when the admission also records a
+per-device interface opt-in (`interfaces_device_ids`). The admission is validated as a whole: the
+list must be non-empty, strictly increasing and contain only admitted device IDs, or the whole
+admission fails closed. `start-monitoring` never writes an opt-in and still requires the switch to
+be off. Health and port listing share each profile's fenced lease: health claims first, port
+listing takes a profile only while health is not holding it, and every report, renewal and
+release is bound to its own lease generation. One interface generation can hold its lease for at
+most 300 seconds from its claim (`MP_SNMP_INTERFACE_MAX_LEASE_SEC`), however often it renews.
+
+The config must already contain a literal `'interfaces_enabled' => false` in the edited SNMP
+literal (or the composed three-gate overlay); the step refuses to insert a key. Enable for the
+named admitted devices (one or both RPM targets), under the deploy flock:
+
+```bash
+sudo flock -n /run/lock/8west-deploy.lock \
+  /usr/bin/php /srv/8west/apps/milepost/current/cron/snmp_health_pilot.php enable-interfaces \
+  --tenant-id=1 --client-id=1 --agent-id=10 \
+  --target=2:3:1:192.168.0.145 \
+  --target=3:4:2:192.168.0.51 \
+  --confirm=ENABLE_SNMP_INTERFACES_FOR_ADMITTED_DEVICES
+```
+
+Enable refuses unless all of these hold: health is admitted and its gate is open right now; every
+named target is an exact admitted target; port listing is off with no opt-in yet; both interface
+tables exist; and the gate would still be open afterwards (LLDP, rules, alerts, discovery and v2c
+off). **It refuses while `interfaces_enabled` is already `true`.** Fix live drift (the switch on
+with no opt-in, which stops health) with `disable-interfaces` first, then enable. It writes
+the opt-in into the admission first, then changes only the `interfaces_enabled` literal, verifies
+both, and writes a `snmp_interfaces_enabled` audit row for the tenant. Any failure puts the
+switch and the admission back. Health keeps polling throughout: an opt-in change leaves the
+admission's health identity unchanged, so in-flight health generations stay valid.
+
+Disable with the full admitted scope:
+
+```bash
+sudo flock -n /run/lock/8west-deploy.lock \
+  /usr/bin/php /srv/8west/apps/milepost/current/cron/snmp_health_pilot.php disable-interfaces \
+  --tenant-id=1 --client-id=1 --agent-id=10 \
+  --target=2:3:1:192.168.0.145 \
+  --target=3:4:2:192.168.0.51 \
+  --confirm=DISABLE_SNMP_INTERFACES_FOR_ADMITTED_DEVICES
+```
+
+Disable closes the switch first, then cancels only running interface generations for those
+profiles and clears only the leases they hold, then removes the opt-in and writes a
+`snmp_interfaces_disabled` audit row. Health runs and leases are not touched. It works in any
+gate drift and also without an admission (the named profiles fence the cleanup). Stop still
+cancels interface runs as before. After Stop, run `disable-interfaces` before the next
+`start-monitoring`, which refuses while the switch is on.
+
 ### Retention and rollups
 
-Health polling is driven by the collector's heartbeat and lease requests. The independent
-`snmp_health_rollup.php --apply` schedule closes stale generations, builds hourly and daily
-history, and prunes only what the existing retention policy allows. Ongoing acceptance includes
-evidence that this maintenance schedule also runs successfully.
+Health polling is driven by the collector's heartbeat and lease requests. History needs the
+separate maintenance job `cron/snmp_health_rollup.php --apply`, which closes stale generations,
+builds hourly and daily health and interface history, and prunes only what the retention policy
+allows. **Nothing in the repository schedules it.** Neither `deploy.sh` nor a migration writes
+cron, and the job refuses to run without exactly `--dry-run` or `--apply`. The 2026-11-05
+activation observed natural runs on the host of that time. The current production host must
+carry its own cron line, and nothing in this repository proves it is there. Until it runs, raw
+samples are never rolled up or pruned and stale interface generations are closed only by the next
+claim. Ongoing acceptance includes evidence that this schedule runs.
+
+The reviewed shape of the line in `/etc/cron.d/milepost` (adjust the log directory to the host):
+
+```
+7,22,37,52 * * * * eightwest-milepost /usr/bin/flock -n /srv/8west/logs/milepost/.snmp-health-rollup.lock /usr/bin/php /srv/8west/apps/milepost/current/cron/snmp_health_rollup.php --apply >> /srv/8west/logs/milepost/snmp-health-rollup.log 2>> /srv/8west/logs/milepost/php-error.log
+```
 
 Verify the deployed `eightwest-milepost` cron identity can traverse the dedicated log directory,
 open the existing rollup flock, and append to the rollup and PHP error logs. On hosts using

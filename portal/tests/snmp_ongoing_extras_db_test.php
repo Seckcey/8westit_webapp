@@ -1,0 +1,285 @@
+<?php
+/**
+ * Executed MySQL 8 proof that read-only extras run beside ONGOING health monitoring through the
+ * real gate: config is read from a config.php through cfg(), and the admission and STOP marker are
+ * read from root-owned files exactly as production does. No explicit settings array or pilot state
+ * is passed to any producer, so snmp_foundation_settings() evaluates its fromConfig interlock.
+ *
+ * Must run as root (the admission/STOP contract is root:eightwest-milepost) against a throwaway DB:
+ *   sudo groupadd -f eightwest-milepost
+ *   sudo --preserve-env=MILEPOST_TEST_DB_HOST,MILEPOST_TEST_DB_PORT,MILEPOST_TEST_DB_USER,\
+ *     MILEPOST_TEST_DB_PASS,MILEPOST_TEST_DB_NAME,MILEPOST_TEST_DB_ALLOW_DROP \
+ *     php portal/tests/snmp_ongoing_extras_db_test.php
+ */
+declare(strict_types=1);
+if(PHP_SAPI!=='cli'){http_response_code(404);exit;}
+
+$host=(string)(getenv('MILEPOST_TEST_DB_HOST')?:'');$port=(int)(getenv('MILEPOST_TEST_DB_PORT')?:3306);
+$user=(string)(getenv('MILEPOST_TEST_DB_USER')?:'');$pass=(string)(getenv('MILEPOST_TEST_DB_PASS')?:'');
+$base=(string)(getenv('MILEPOST_TEST_DB_NAME')?:'');$allowDrop=(string)(getenv('MILEPOST_TEST_DB_ALLOW_DROP')?:'');
+if($host===''||$user===''||$base===''||$allowDrop!=='YES'
+    ||preg_match('/^[a-zA-Z0-9_]*test[a-zA-Z0-9_]*$/i',$base)!==1){
+    fwrite(STDERR,"ongoing extras DB test requires the explicit throwaway test DB environment\n");exit(2);
+}
+if(!function_exists('posix_geteuid')||posix_geteuid()!==0||!is_array(posix_getgrnam('eightwest-milepost'))){
+    fwrite(STDERR,"ongoing extras DB test must run as root with the eightwest-milepost group present\n");exit(2);
+}
+$gid=(int)posix_getgrnam('eightwest-milepost')['gid'];
+$schema=$base.'_snmp_ongoing_extras';if(preg_match('/^[a-zA-Z0-9_]+$/',$schema)!==1||strlen($schema)>64)exit(2);
+$quoted='`'.$schema.'`';$dsn="mysql:host=$host;port=$port;charset=utf8mb4";$passes=0;$fails=0;
+function ox_t(string$name,bool$ok):void{global$passes,$fails;if($ok){$passes++;echo"ok $name\n";}else{$fails++;echo"FAIL $name\n";}}
+function ox_throws(callable$fn):bool{try{$fn();}catch(Throwable$e){return true;}return false;}
+
+$tmpParent=realpath(sys_get_temp_dir());$prefix='mp-snmp-ongoing-extras-';if($tmpParent===false)exit(2);
+$root=$tmpParent.DIRECTORY_SEPARATOR.$prefix.bin2hex(random_bytes(9));
+$cleanup=static function(string$dir)use($tmpParent,$prefix):void{
+    if($dir===''||is_link($dir))return;$real=realpath($dir);if($real===false)return;
+    if(strpos($real,$tmpParent.'/')!==0||strncmp(basename($real),$prefix,strlen($prefix))!==0)return;
+    $it=new RecursiveIteratorIterator(new RecursiveDirectoryIterator($real,FilesystemIterator::SKIP_DOTS),RecursiveIteratorIterator::CHILD_FIRST);
+    foreach($it as$item){$path=$item->getPathname();if(is_link($path)||$item->isFile())@unlink($path);elseif($item->isDir())@rmdir($path);}@rmdir($real);
+};
+register_shutdown_function(static function()use($cleanup,$root):void{$cleanup($root);});
+
+/* The fixed production contract, relocated: root:eightwest-milepost 0755 parent, 0640 state. */
+$stateDir=$root.'/state';
+define('MP_SNMP_HEALTH_PILOT_STATE_PATH',$stateDir.'/snmp-health-pilot-window.json');
+define('MP_SNMP_HEALTH_PILOT_STOP_MARKER_PATH',$stateDir.'/snmp-health-pilot-stop-requested');
+define('MP_SNMP_HEALTH_PILOT_OPERATION_LOCK_PATH',$stateDir.'/.snmp-health-pilot-operation.lock');
+
+try{
+    if(!mkdir($root.'/portal/lib',0700,true)||!mkdir($root.'/portal/config',0700,true)||!mkdir($stateDir,0755))
+        throw new RuntimeException('fixture mkdir failed');
+    if(!chmod($root,0755)||!chown($stateDir,0)||!chgrp($stateDir,$gid)||!chmod($stateDir,0755))
+        throw new RuntimeException('fixture state parent failed');
+    $writeState=static function(array$state)use($stateDir,$gid):void{
+        $tmp=$stateDir.'/.state.'.bin2hex(random_bytes(4));
+        if(file_put_contents($tmp,json_encode($state,JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR))===false
+            ||!chown($tmp,0)||!chgrp($tmp,$gid)||!chmod($tmp,0640)||!rename($tmp,MP_SNMP_HEALTH_PILOT_STATE_PATH))
+            throw new RuntimeException('fixture state write failed');
+        clearstatcache(true,MP_SNMP_HEALTH_PILOT_STATE_PATH);
+    };
+
+    $opts=[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC,
+        PDO::ATTR_CASE=>PDO::CASE_LOWER,PDO::ATTR_EMULATE_PREPARES=>false];
+    $admin=new PDO($dsn,$user,$pass,$opts);$admin->exec("DROP DATABASE IF EXISTS $quoted");
+    $admin->exec("CREATE DATABASE $quoted CHARACTER SET utf8mb4 COLLATE utf8mb4_bin");
+    $pdo=new PDO($dsn.';dbname='.$schema,$user,$pass,$opts);$pdo->exec("SET time_zone = '+00:00'");
+    $pdo->exec("CREATE TABLE tenants(id INT UNSIGNED NOT NULL,status ENUM('active','suspended','closed') NOT NULL DEFAULT 'active',PRIMARY KEY(id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin");
+    $pdo->exec('CREATE TABLE users(id INT UNSIGNED NOT NULL,tenant_id INT UNSIGNED NOT NULL,PRIMARY KEY(id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin');
+    $pdo->exec('CREATE TABLE clients(id INT UNSIGNED NOT NULL,tenant_id INT UNSIGNED NOT NULL,PRIMARY KEY(id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin');
+    $pdo->exec('CREATE TABLE sites(id INT UNSIGNED NOT NULL,client_id INT UNSIGNED NOT NULL,PRIMARY KEY(id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin');
+    $pdo->exec("CREATE TABLE agents(id INT UNSIGNED NOT NULL,tenant_id INT UNSIGNED NOT NULL,client_id INT UNSIGNED NULL,
+        site_id INT UNSIGNED NULL,is_archived TINYINT(1) NOT NULL DEFAULT 0,os_name VARCHAR(128) NOT NULL DEFAULT '',
+        agent_version VARCHAR(32) NOT NULL DEFAULT '',last_seen_at DATETIME NULL,capabilities_json TEXT NULL,PRIMARY KEY(id))
+        ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin");
+    require_once __DIR__.'/sql_file.php';
+    $migrations=dirname(__DIR__).'/db/migrations/';
+    foreach(['2026-08-13_phase7_3_snmp_foundation.sql','2026-08-13_phase7_3_snmp_client_secrets.sql',
+        '2026-08-14_phase7_3_snmp_health_monitoring.sql','2026-08-14_phase7_3_snmp_interfaces.sql',
+        '2026-08-16_phase7_3_snmp_interface_history.sql','2026-08-16_phase7_3_snmp_network_rules.sql']as$file)
+        mp_test_execute_sql_file($pdo,$migrations.$file);
+
+    $portal=dirname(__DIR__);
+    foreach(['bootstrap.php','snmp_foundation.php','tenancy.php','capabilities.php','snmp_collector_contract.php',
+        'snmp_polling.php','snmp_network_alerts.php','snmp_health_monitoring.php','snmp_health_pilot_stop.php',
+        'snmp_health_pilot.php','snmp_health_assignment.php','snmp_interface_history.php','snmp_network_rules.php',
+        'snmp_interfaces.php','snmp_monitoring_gate_notice.php']as$file)
+        if(!copy($portal.'/lib/'.$file,$root.'/portal/lib/'.$file))throw new RuntimeException('fixture copy failed');
+    $master=str_repeat('M',32);
+    $health=['discovery_enabled'=>false,'polling_enabled'=>true,'interfaces_enabled'=>false,'lldp_topology_enabled'=>false,
+        'allow_v2c'=>false,'alerts_enabled'=>false,'rules_enabled'=>false,'credential_master_key_b64'=>base64_encode($master),
+        'collector_lease_sec'=>180,'collector_stale_after_sec'=>900,'max_profile_hosts'=>4096];
+    $configPath=$root.'/portal/config/config.php';
+    $config=['db'=>['host'=>$host,'port'=>$port,'name'=>$schema,'user'=>$user,'pass'=>$pass,'charset'=>'utf8mb4'],
+        'alerts'=>['enabled'=>false,'email_to'=>[],'webhooks'=>[]],'network_snmp'=>$health];
+    /* Every gate change goes through the config file and the same global the request path reads. */
+    $setSnmp=static function(array$snmp)use(&$config,$configPath):void{
+        $config['network_snmp']=$snmp;
+        if(file_put_contents($configPath,"<?php\nreturn ".var_export($config,true).";\n")===false)
+            throw new RuntimeException('fixture config write failed');
+        $GLOBALS['CONFIG']=require $configPath;
+    };
+    $setSnmp($health);
+    require_once $root.'/portal/lib/snmp_interfaces.php';
+    require_once $root.'/portal/lib/snmp_monitoring_gate_notice.php';
+
+    $pdo->exec("INSERT INTO tenants(id,status)VALUES(1,'active')");
+    $pdo->exec('INSERT INTO users(id,tenant_id)VALUES(1,1)');
+    $pdo->exec('INSERT INTO clients(id,tenant_id)VALUES(11,1)');
+    $pdo->exec('INSERT INTO sites(id,client_id)VALUES(111,11)');
+    $now=new DateTimeImmutable('now',new DateTimeZone('UTC'));
+    $pdo->prepare("INSERT INTO agents(id,tenant_id,client_id,site_id,os_name,agent_version,last_seen_at,capabilities_json)
+        VALUES(10,1,11,111,'Microsoft Windows 11','1.26.24',?,?)")
+        ->execute([$now->modify('+60 seconds')->format('Y-m-d H:i:s'),'["snmp_collector","snmp_interface_polling","snmp_lldp_topology"]']);
+    $secret=snmp_secret_encrypt('{"auth_secret":"fixture-a","privacy_secret":"fixture-p"}',$master,1,11,'v3',1);
+    $pdo->prepare("INSERT INTO network_credentials
+        (id,tenant_id,client_id,label,protocol_version,security_level,username,auth_protocol,privacy_protocol,secret_enc,key_version,is_active)
+        VALUES(7,1,11,'rpm-v3','v3','auth_priv','readonly','sha1','aes128',?,1,1)")->execute([$secret]);
+    /* Two exact saved devices, each with its own profile and collector, already started (enabled). */
+    foreach([[2,3,1,'192.168.0.145'],[3,4,2,'192.168.0.51']]as[$profileId,$collectorId,$deviceId,$ip]){
+        $pdo->exec("INSERT INTO network_scan_profiles
+            (id,tenant_id,client_id,site_id,credential_id,name,cidrs_json,protocol_policy,discovery_interval_min,polling_interval_sec,max_hosts,is_enabled)
+            VALUES($profileId,1,11,111,7,'exact-$deviceId',JSON_ARRAY('$ip/32'),'v3_only',10080,300,1,1)");
+        $pdo->exec("INSERT INTO network_collectors(id,tenant_id,profile_id,agent_id,collector_role,priority_rank,is_enabled)
+            VALUES($collectorId,1,$profileId,10,'primary',1,1)");
+        $pdo->exec("INSERT INTO network_devices
+            (id,tenant_id,client_id,site_id,discovery_profile_id,durable_key,identity_source,sys_name,device_status)
+            VALUES($deviceId,1,11,111,$profileId,'".str_repeat((string)$deviceId,64)."','provisional_ip','switch-$deviceId','discovered')");
+        $pdo->exec("INSERT INTO network_device_addresses(tenant_id,device_id,ip_address,prefix_length,is_primary)
+            VALUES(1,$deviceId,'$ip',32,1)");
+    }
+    tenant_bind(1);
+    $contract=static fn(int$p,int$c,int$d,string$ip):array=>['profile_id'=>$p,'collector_id'=>$c,'device_id'=>$d,'ip'=>$ip,
+        'credential_id'=>7,'protocol_version'=>'v3','security_level'=>'auth_priv','auth_protocol'=>'sha1',
+        'privacy_protocol'=>'aes128','polling_interval_sec'=>300];
+    $admission=['kind'=>MP_SNMP_HEALTH_MONITORING_KIND,'status'=>'active','tenant_id'=>1,'client_id'=>11,'agent_id'=>10,
+        'duration_hours'=>null,'started_at'=>$now->modify('-1 day')->format('Y-m-d\TH:i:s\Z'),'expires_at'=>null,
+        'targets'=>[$contract(2,3,1,'192.168.0.145'),$contract(3,4,2,'192.168.0.51')],'admission_id'=>str_repeat('a',32)];
+    $writeState($admission);
+    $spec=['tenant_id'=>1,'client_id'=>11,'agent_id'=>10,'targets'=>[
+        ['profile_id'=>2,'collector_id'=>3,'device_id'=>1,'ip'=>'192.168.0.145'],
+        ['profile_id'=>3,'collector_id'=>4,'device_id'=>2,'ip'=>'192.168.0.51']]];
+    $bearer=str_repeat('B',43);
+    $healthReport=static fn(array$lease,array$material,int$uptime=1000):array=>[
+        'kind'=>MP_SNMP_HEALTH_REPORT_KIND,'run_id'=>(int)$material['run_id'],'profile_id'=>(int)$lease['profile_id'],
+        'generation'=>(int)$lease['generation'],'lease_token'=>(string)$lease['lease_token'],'status'=>'completed',
+        'targets_attempted'=>count($lease['targets']),'targets_reachable'=>count($lease['targets']),'is_truncated'=>false,
+        'results'=>array_map(static fn(array$t):array=>['device_id'=>$t['device_id'],'ip'=>$t['ip'],'status'=>'reachable',
+            'failure_code'=>'none','sys_uptime_ticks'=>$uptime,'response_ms'=>12],$lease['targets'])];
+    $interfaceReport=static fn(array$lease,array$material):array=>[
+        'kind'=>MP_SNMP_INTERFACE_REPORT_KIND,'run_id'=>(int)$material['run_id'],'profile_id'=>(int)$lease['profile_id'],
+        'device_id'=>(int)$lease['target']['device_id'],'generation'=>(int)$lease['generation'],
+        'lease_token'=>(string)$lease['lease_token'],'status'=>'completed','failure_code'=>'none','sys_uptime_ticks'=>5000,
+        'is_truncated'=>false,'interfaces'=>[[
+            'if_index'=>1,'if_name'=>'Ethernet1','if_descr'=>'Uplink','if_alias'=>'Uplink','if_type'=>6,
+            'admin_status'=>'up','oper_status'=>'up','high_speed_mbps'=>1000,'mac_address'=>'001122aabbcc',
+            'in_octets'=>'1000','out_octets'=>'2000','in_discards'=>0,'in_errors'=>0,'out_discards'=>0,'out_errors'=>0,
+            'counter_discontinuity_ticks'=>0]]];
+    $leaseOf=static fn(PDO$pdo,int$profileId):array=>$pdo->query('SELECT lease_owner_agent_id,lease_generation,lease_acquired_at,lease_expires_at
+        FROM network_scan_profiles WHERE id='.$profileId)->fetch();
+
+    /* 1. The outage, reproduced through the real gate, and its fix. */
+    ox_t('the real config path admits ongoing health with every extra off',
+        snmp_foundation_settings()['polling_enabled']===true&&!snmp_interfaces_enabled()
+        &&!snmp_health_monitoring_gate_status_current()['blocked']);
+    $setSnmp(array_replace($health,['interfaces_enabled'=>true]));
+    $dropped=snmp_foundation_settings();$droppedStatus=snmp_health_monitoring_gate_status_current();
+    ox_t('interfaces on without an admission opt-in still turns every health check off, and says so',
+        $dropped['polling_enabled']===false&&snmp_health_claim($pdo,10)['status']==='disabled'
+        &&$droppedStatus['blocked']&&array_column($droppedStatus['blocking'],'switch')===['interfaces_enabled']
+        &&$droppedStatus['blocking'][0]['state']==='on_without_opt_in'&&$droppedStatus['tenant_id']===1);
+    $setSnmp($health);
+    /* A present but refused admission (here a forged opt-in naming a device outside it) stops health
+       and must say so, through the same real file path. */
+    $writeState(array_replace($admission,['interfaces_device_ids'=>[9]]));
+    $refused=snmp_health_monitoring_gate_status_current();
+    ox_t('a refused admission file stops health and is reported, not read as no admission',
+        snmp_foundation_settings()['polling_enabled']===false&&snmp_health_claim($pdo,10)['status']==='disabled'
+        &&$refused['blocked']&&$refused['admission_unreadable']&&$refused['tenant_id']===1&&$refused['client_id']===11
+        &&array_column($refused['blocking'],'switch')===['admission_unreadable']
+        &&snmp_monitoring_gate_notice(['role'=>'admin'],1,11)!==null
+        &&snmp_monitoring_gate_notice(['role'=>'admin'],2)===null);
+    $writeState($admission);
+
+    /* 2. Health is in flight when the opt-in and the switch arrive; it keeps its generation. */
+    $h1=snmp_health_claim($pdo,10);$h1Lease=$h1['lease']??[];
+    $h1Material=snmp_health_materialize_assignment($pdo,10,$bearer,$h1Lease);
+    $writeState(snmp_health_admission_with_opt_in($admission,'interfaces_enabled',[1,2]));
+    $setSnmp(array_replace($health,['interfaces_enabled'=>true]));
+    ox_t('with the opt-in the same switch keeps the health gate open and opens interfaces',
+        ($h1['status']??'')==='assigned'&&(int)$h1Lease['profile_id']===2
+        &&snmp_foundation_settings()['polling_enabled']===true&&snmp_interfaces_enabled()
+        &&snmp_interface_runtime_ready(null,$pdo)&&!snmp_health_monitoring_gate_status_current()['blocked']);
+    ox_t('health renewal keeps working across the admission rewrite and the switch change',
+        (snmp_health_pilot_renew($pdo,10,(string)$h1Lease['lease_token'],(int)$h1Lease['generation'])['status']??'')==='renewed');
+
+    /* 3. Interface work slots in between health on the shared, generation-fenced profile lease. */
+    $i1=snmp_interface_claim($pdo,10);$i1Lease=$i1['lease']??[];
+    $busy=snmp_health_claim($pdo,10);
+    ox_t('an interface claim takes only the profile that health is not holding',
+        ($i1['status']??'')==='assigned'&&(int)$i1Lease['profile_id']===3&&(int)$i1Lease['target']['device_id']===2
+        &&($busy['status']??'')==='no_assignment'&&(int)$leaseOf($pdo,2)['lease_generation']===(int)$h1Lease['generation']);
+    $h1Stored=snmp_health_ingest_report($pdo,10,$healthReport($h1Lease,$h1Material));
+    $h1Released=snmp_collector_release($pdo,10,(string)$h1Lease['lease_token'],(int)$h1Lease['generation']);
+    $i2=snmp_interface_claim($pdo,10);$i2Lease=$i2['lease']??[];
+    ox_t('after health reports and releases, interfaces may take that profile with the next generation',
+        ($h1Stored['status']??'')==='stored'&&($h1Released['status']??'')==='released'
+        &&($i2['status']??'')==='assigned'&&(int)$i2Lease['profile_id']===2
+        &&(int)$i2Lease['generation']===(int)$h1Lease['generation']+1);
+    $staleHealthRenew=snmp_health_pilot_renew($pdo,10,(string)$h1Lease['lease_token'],(int)$h1Lease['generation']);
+    $crossRenew=snmp_interface_renew($pdo,10,(string)$h1Lease['lease_token'],(int)$i2Lease['generation']);
+    $i1Material=snmp_interface_materialize_assignment($pdo,10,$bearer,$i1Lease);
+    $staleInterface=$interfaceReport($i1Lease,$i1Material);$staleInterface['generation']=(int)$i1Lease['generation']-1;
+    ox_t('generation fencing holds across health and interface work',
+        ($staleHealthRenew['status']??'')!=='renewed'&&empty($crossRenew['matched'])
+        &&ox_throws(static fn()=>snmp_interface_ingest_report($pdo,10,$staleInterface))
+        &&ox_throws(static fn()=>snmp_health_ingest_report($pdo,10,array_replace($healthReport($h1Lease,$h1Material),
+            ['generation'=>(int)$i2Lease['generation'],'lease_token'=>(string)$i2Lease['lease_token']]))));
+    $i1Stored=snmp_interface_ingest_report($pdo,10,$interfaceReport($i1Lease,$i1Material));
+    $i1Released=snmp_interface_release($pdo,10,(string)$i1Lease['lease_token'],(int)$i1Lease['generation']);
+    $h2=snmp_health_claim($pdo,10);
+    ox_t('health keeps polling: the next due device is claimed as soon as interfaces release it',
+        ($i1Stored['status']??'')==='stored'&&($i1Released['status']??'')==='released'
+        &&($h2['status']??'')==='assigned'&&(int)$h2['lease']['profile_id']===3
+        &&snmp_interface_client_runtime_device_ids($pdo,1,11)===[1,2]);
+    $h2Material=snmp_health_materialize_assignment($pdo,10,$bearer,$h2['lease']);
+    snmp_health_ingest_report($pdo,10,$healthReport($h2['lease'],$h2Material));
+    snmp_collector_release($pdo,10,(string)$h2['lease']['lease_token'],(int)$h2['lease']['generation']);
+
+    /* 4. The interface lease has a server-side total cap from its claim. */
+    $i2Material=snmp_interface_materialize_assignment($pdo,10,$bearer,$i2Lease);
+    $acquired=new DateTimeImmutable((string)$leaseOf($pdo,2)['lease_acquired_at'],new DateTimeZone('UTC'));
+    $renew=static fn(int$after):array=>snmp_interface_renew($pdo,10,(string)$i2Lease['lease_token'],
+        (int)$i2Lease['generation'],$acquired->modify('+'.$after.' seconds'));
+    $r100=$renew(100);$r250=$renew(250);$r299=$renew(299);$r301=$renew(301);
+    $cap=$acquired->modify('+'.MP_SNMP_INTERFACE_MAX_LEASE_SEC.' seconds')->format('Y-m-d H:i:s');
+    $cappedRun=$pdo->query('SELECT run_status FROM network_interface_runs WHERE id='.(int)$i2Material['run_id'])->fetchColumn();
+    ox_t('renewal can never stretch an interface lease past its total cap',
+        ($r100['status']??'')==='renewed'&&($r250['status']??'')==='renewed'&&($r250['expires_at']??'')===$cap
+        &&($r299['status']??'')==='renewed'&&($r299['expires_at']??'')===$cap
+        &&($r301['status']??'')==='expired'&&$cappedRun==='cancelled'&&$leaseOf($pdo,2)['lease_owner_agent_id']===null);
+
+    /* 5. Turning interfaces off is clean and leaves health untouched. */
+    $later=$now->modify('+1000 seconds');
+    $pdo->prepare('UPDATE agents SET last_seen_at=? WHERE id=10')->execute([$later->format('Y-m-d H:i:s')]);
+    $i3=snmp_interface_claim($pdo,10,$later);$i3Lease=$i3['lease']??[];
+    $i3Material=snmp_interface_materialize_assignment($pdo,10,$bearer,$i3Lease,null,null,$later);
+    $healthRunsBefore=(int)$pdo->query("SELECT COUNT(*) FROM network_poll_runs WHERE run_status='completed'")->fetchColumn();
+    $setSnmp($health);
+    $disabled=snmp_health_extra_db_disable($pdo,$spec,'interfaces_enabled');
+    $writeState($admission);
+    $i3Run=$pdo->query('SELECT run_status FROM network_interface_runs WHERE id='.(int)$i3Material['run_id'])->fetchColumn();
+    $h3=snmp_health_claim($pdo,10,$later);
+    ox_t('turning interfaces off cancels only interface work and health still claims',
+        ($i3['status']??'')==='assigned'&&$disabled===['runs_cancelled'=>1,'leases_cleared'=>1]&&$i3Run==='cancelled'
+        &&$leaseOf($pdo,(int)$i3Lease['profile_id'])['lease_owner_agent_id']===null
+        &&!snmp_interfaces_enabled()&&snmp_interface_claim($pdo,10,$later)['status']==='disabled'
+        &&(snmp_interface_renew($pdo,10,(string)$i3Lease['lease_token'],(int)$i3Lease['generation'],$later)['status']??'')!=='renewed'
+        &&snmp_foundation_settings()['polling_enabled']===true&&($h3['status']??'')==='assigned'
+        &&$healthRunsBefore===2&&snmp_interface_client_runtime_device_ids($pdo,1,11)===[]);
+    $h3Material=snmp_health_materialize_assignment($pdo,10,$bearer,$h3['lease']);
+    snmp_health_ingest_report($pdo,10,$healthReport($h3['lease'],$h3Material));
+    snmp_collector_release($pdo,10,(string)$h3['lease']['lease_token'],(int)$h3['lease']['generation']);
+    $opted=snmp_health_admission_with_opt_in($admission,'interfaces_enabled',[2]);
+    $writeState($opted);$setSnmp(array_replace($health,['interfaces_enabled'=>true]));
+    ox_t('an opt-in names devices: only opted-in devices are admitted for interfaces',
+        snmp_interface_client_runtime_device_ids($pdo,1,11)===[2]
+        &&snmp_interface_window_admits($opted,2)&&!snmp_interface_window_admits($opted,1));
+
+    /* 6. Stop cancels interface runs on the ongoing kind. */
+    $stopClock=$now->modify('+2000 seconds');
+    $pdo->prepare('UPDATE agents SET last_seen_at=? WHERE id=10')->execute([$stopClock->format('Y-m-d H:i:s')]);
+    $i4=snmp_interface_claim($pdo,10,$stopClock);$i4Lease=$i4['lease']??[];
+    $i4Material=snmp_interface_materialize_assignment($pdo,10,$bearer,$i4Lease,null,null,$stopClock);
+    $stopped=snmp_health_pilot_db_stop($pdo,$spec,true);
+    $i4Run=$pdo->query('SELECT run_status FROM network_interface_runs WHERE id='.(int)$i4Material['run_id'])->fetchColumn();
+    ox_t('Stop cancels running interface work on an ongoing admission and clears every lease',
+        ($i4['status']??'')==='assigned'&&(int)$i4Lease['target']['device_id']===2
+        &&$stopped['interface_runs_cancelled']===1&&$i4Run==='cancelled'
+        &&(int)$pdo->query('SELECT COUNT(*) FROM network_scan_profiles WHERE is_enabled<>0 OR lease_owner_agent_id IS NOT NULL')->fetchColumn()===0);
+}catch(Throwable$e){
+    fwrite(STDERR,get_class($e).': '.$e->getMessage().' @'.basename($e->getFile()).':'.$e->getLine()."\n");$fails++;
+}finally{
+    if(isset($admin)){try{$admin->exec("DROP DATABASE IF EXISTS $quoted");}catch(Throwable$ignored){}}
+}
+echo"ALL $passes CHECKS PASSED; FAIL=$fails\n";exit($fails===0?0:1);
