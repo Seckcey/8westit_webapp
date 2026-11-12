@@ -34,6 +34,32 @@ test('the tool is registered read-only and gated by its own capability', () => {
   assert.doesNotMatch(TOOL, /\b(?:INSERT|UPDATE|DELETE)\b\s/i, 'the tool library writes nothing');
 });
 
+test('Network map is off by default: it sends customer network data to the AI provider', () => {
+  assert.match(POLICY, /function westy_policy_default_off\(\): array\s*\{ return \['network_topology'\]; \}/);
+  assert.match(POLICY, /foreach\(westy_policy_default_off\(\) as \$key\)\$defaults\[\$key\]=false;/);
+  assert.match(POLICY, /\$values\[\$key\]=westy_policy_defaults\(\)\[\$key\];/, 'stored older policies get the default, which is off');
+  assert.match(POLICY, /array_merge\(\['screen_read','computer_use','shell_commands','file_access','system_tools'\],westy_policy_default_off\(\)\)/,
+    'no policy storage at all also fails closed');
+  assert.match(POLICY, /'help'=>'Off until an administrator turns it on/);
+});
+
+test('a technician never touches client_id, and a network turn never returns a draft', () => {
+  assert.match(EP, /if \(\$rawClientId !== '' && \$role !== 'admin'\) \{/);
+  const techBranch = EP.slice(EP.indexOf("if ($rawClientId !== '' && $role !== 'admin') {"), EP.indexOf("} elseif ($rawClientId !== '') {"));
+  assert.doesNotMatch(techBranch, /client_dashboard_find_client|json_err|westy_tool_get_network_topology|\$boundClientId/,
+    'no lookup, no 404 and no tool call for a non-admin, so existing and missing ids answer alike');
+  assert.match(EP, /if \(\$networkTool === 'ran'\) \$rawProp = null;\s*if \(is_array\(\$rawProp\)\) \{/);
+  assert.match(EP, /\$proposalDropped \? ' proposal_dropped=network_turn' : ''/);
+});
+
+test('the data block is ASCII-only and capped', () => {
+  const encoder = TOOL.slice(TOOL.indexOf('function westy_network_encode_capped'), TOOL.indexOf('function westy_network_prompt_block'));
+  assert.doesNotMatch(TOOL, /JSON_UNESCAPED_UNICODE/, 'lookalike characters must arrive as \\u escapes');
+  assert.match(TOOL, /const MP_WESTY_NETWORK_BLOCK_MAX_BYTES = 49152;/);
+  assert.match(encoder, /while \(strlen\(\$json\) > MP_WESTY_NETWORK_BLOCK_MAX_BYTES\)/);
+  assert.match(TOOL, /\$json = westy_network_encode_capped\(westy_network_model_for_prompt\(\$result\)\);/);
+});
+
 test('the server binds the tool to the session tenant, a tenant-resolved client and an administrator', () => {
   assert.match(EP, /client_dashboard_find_client\(db\(\), \$boundClientId\) === null\) \{\s*json_err\('That client is not available\.', 404\);/);
   assert.match(EP, /westy_tool_get_network_topology\(db\(\), tenant_require\(\), \$boundClientId, \$role\)/);

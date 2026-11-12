@@ -123,7 +123,8 @@ echo 'ok';`);
       assert.equal(renderedKeys.length,12,'all twelve catalog keys are shown');
       assert.equal(new Set(renderedKeys).size,12,'each rendered capability occurs exactly once');
       assert.deepEqual(await page.locator('input[name="capabilities[]"]:checked').evaluateAll(items=>items.map(item=>item.value)),
-        keys,'exact supported defaults enabled');
+        keys.filter(key=>key!=='network_topology'),'exact supported defaults enabled; Network map stays off until an administrator turns it on');
+      assert.equal(await page.locator('input[name="capabilities[]"][value="network_topology"]').isChecked(),false,'Network map is off by default');
       const saveForm=page.locator('form').filter({has:page.getByRole('button',{name:'Save Westy settings',exact:true})});
       assert.equal(await saveForm.getAttribute('method'),'post');
       assert.equal(await saveForm.getAttribute('action'),null,'save posts to the same page');

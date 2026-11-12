@@ -111,15 +111,26 @@ try {
 
 // Westy's read-only network tool (get_network_topology). It is bound to this session's tenant and to
 // the client of the page the chat is open on (client_id, resolved through the tenant-scoped lookup),
-// never to anything the message or the model names. It runs only for a network question and only when
-// the tenant's Network map capability allows it. Device-reported text reaches the model only inside the
-// escaped untrusted_network_data block; the diagram is built by Milepost, never written by the model.
+// never to anything the message or the model names. It runs only for an administrator, only for a
+// network question and only when the tenant has turned the Network map capability on (it is off by
+// default). Device-reported text reaches the model only inside the escaped untrusted_network_data
+// block; the diagram is built by Milepost, never written by the model.
 $networkTool = 'none';
 $networkBlock = '';
 $networkSystem = '';
 $networkDiagram = null;
 $rawClientId = $_POST['client_id'] ?? '';
-if ($rawClientId !== '') {
+if ($rawClientId !== '' && $role !== 'admin') {
+    // A technician's chat never touches client_id: no lookup and no 404, so the answer is identical
+    // whether that client exists or not, and nothing about it reaches the model.
+    require_once __DIR__ . '/../../lib/westy_network_tool.php';
+    if (westy_network_question($msg)) {
+        $networkTool = 'admin_only';
+        $networkSystem = ' The network map is for workspace administrators only, and this user is a technician, so you '
+            . 'cannot see any client\'s network devices or links. If asked about them, say that a technician can\'t view '
+            . 'the network map and an administrator can.';
+    }
+} elseif ($rawClientId !== '') {
     require_once __DIR__ . '/../../lib/westy_network_tool.php';
     $boundClientId = is_string($rawClientId) && preg_match('/^[1-9][0-9]{0,9}$/D', $rawClientId) === 1 ? (int)$rawClientId : 0;
     if ($boundClientId === 0 || client_dashboard_find_client(db(), $boundClientId) === null) {
@@ -138,13 +149,10 @@ if ($rawClientId !== '') {
             $networkBlock = westy_network_prompt_block($tool);
             $networkSystem = westy_network_system_rules();
             $networkDiagram = westy_network_diagram_payload($tool);
-        } elseif ($networkTool === 'admin_only') {
-            $networkSystem = ' The network map is for workspace administrators only, and this user is a technician, so you '
-                . 'cannot see this client\'s network devices or links. If asked about them, say that a technician can\'t view '
-                . 'the network map and an administrator can.';
         } elseif ($networkTool === 'restricted') {
-            $networkSystem = ' The Network map capability is turned off in this workspace\'s Westy settings, so you cannot '
-                . 'see this client\'s network devices or links. If asked about them, say so and point to Westy settings.';
+            $networkSystem = ' The network map is turned off in this workspace\'s Westy settings (Network map, off by '
+                . 'default), so you cannot see this client\'s network devices or links. If asked about them, say the network '
+                . 'map is turned off in Westy settings and an administrator can turn it on there.';
         }
     }
 }
@@ -219,6 +227,11 @@ try {
 // schedule_save()'s own input rules, and script existence is re-checked against the library.
 $proposalOut = null;
 $rawProp = $r['data']['proposal'] ?? null;
+// A turn that carried device-reported network data never produces a draft: text a network device
+// supplied must not be able to steer Westy into a policy, schedule, automation or alert-rule card that
+// an administrator could apply. The draft is dropped unseen and the audit row says so.
+$proposalDropped = $networkTool === 'ran' && $rawProp !== null;
+if ($networkTool === 'ran') $rawProp = null;
 if (is_array($rawProp)) {
     if (!function_exists('policy_validate_doc')) require_once __DIR__ . '/../../lib/policy_admin.php';
     $norm = westy_proposal_normalize($rawProp);
@@ -284,5 +297,6 @@ if (is_array($rawProp)) {
 audit($uid, null, 'assistant_chat', 'msg_len=' . mb_strlen($msg) . ' reply_len=' . mb_strlen($reply)
     . ' provider_health=' . $healthState
     . ($proposalOut !== null ? ' proposal=' . (string)$proposalOut['kind'] . ' approvable=' . (!empty($proposalOut['approvable']) ? '1' : '0') : '')
-    . ($networkTool !== 'none' ? ' tool=get_network_topology result=' . $networkTool : ''));
+    . ($networkTool !== 'none' ? ' tool=get_network_topology result=' . $networkTool : '')
+    . ($proposalDropped ? ' proposal_dropped=network_turn' : ''));
 json_out(['ok' => true, 'reply' => $reply, 'proposal' => $proposalOut, 'diagram' => $networkDiagram]);
