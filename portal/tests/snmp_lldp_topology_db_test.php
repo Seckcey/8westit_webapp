@@ -49,7 +49,7 @@ try{
     $pdo->exec("CREATE TABLE tenants(id INT UNSIGNED NOT NULL,status ENUM('active','suspended','closed') NOT NULL DEFAULT 'active',PRIMARY KEY(id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin");
     $pdo->exec('CREATE TABLE users(id INT UNSIGNED NOT NULL,tenant_id INT UNSIGNED NOT NULL,PRIMARY KEY(id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin');
     $pdo->exec('CREATE TABLE clients(id INT UNSIGNED NOT NULL,tenant_id INT UNSIGNED NOT NULL,PRIMARY KEY(id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin');
-    $pdo->exec('CREATE TABLE sites(id INT UNSIGNED NOT NULL,client_id INT UNSIGNED NOT NULL,PRIMARY KEY(id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin');
+    $pdo->exec('CREATE TABLE sites(id INT UNSIGNED NOT NULL,client_id INT UNSIGNED NOT NULL,name VARCHAR(64) NULL,PRIMARY KEY(id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin');
     $pdo->exec("CREATE TABLE agents(id INT UNSIGNED NOT NULL,tenant_id INT UNSIGNED NOT NULL,client_id INT UNSIGNED NULL,
         site_id INT UNSIGNED NULL,is_archived TINYINT(1) NOT NULL DEFAULT 0,os_name VARCHAR(128) NOT NULL DEFAULT '',
         agent_version VARCHAR(32) NOT NULL DEFAULT '',last_seen_at DATETIME NULL,capabilities_json TEXT NULL,PRIMARY KEY(id))
@@ -65,7 +65,8 @@ try{
     if(!mkdir($root.'/portal/lib',0700,true)||!mkdir($root.'/portal/config',0700,true))throw new RuntimeException('fixture mkdir failed');
     foreach(['bootstrap.php','snmp_foundation.php','tenancy.php','capabilities.php','snmp_collector_contract.php',
         'snmp_polling.php','snmp_network_alerts.php','snmp_health_monitoring.php','snmp_health_pilot_stop.php',
-        'snmp_health_pilot.php','snmp_health_assignment.php','snmp_interface_history.php','snmp_network_rules.php','snmp_interfaces.php','snmp_lldp_topology.php']as$file)
+        'snmp_health_pilot.php','snmp_health_assignment.php','snmp_interface_history.php','snmp_network_rules.php','snmp_interfaces.php','snmp_lldp_topology.php',
+        'snmp_client_secrets.php','snmp_network_topology.php']as$file)
         if(!copy($portal.'/lib/'.$file,$root.'/portal/lib/'.$file))throw new RuntimeException('fixture copy failed');
     $master=str_repeat('L',32);$off=['discovery_enabled'=>false,'polling_enabled'=>false,'interfaces_enabled'=>false,
         'lldp_topology_enabled'=>false,'allow_v2c'=>false,'credential_master_key_b64'=>base64_encode($master),
@@ -169,6 +170,36 @@ try{
     $snapshot=snmp_lldp_client_snapshot($pdo,1,11);$snapNeighbor=$snapshot['devices'][1000]['neighbors'][0]??[];
     snmp_lldp_db_t('snapshot resolves only exact same-client chassis and subtype-aware interface evidence',
         ($snapNeighbor['resolved_device_id']??null)===1001&&($snapNeighbor['resolved_if_index']??null)===7);
+
+    // The read-only diagram model is built on the same snapshot and keeps to one tenant and one client.
+    require_once $root.'/portal/lib/snmp_network_topology.php';
+    $pdo->exec('INSERT INTO clients(id,tenant_id)VALUES(12,1)');
+    $pdo->exec("INSERT INTO network_scan_profiles
+        (id,tenant_id,client_id,site_id,credential_id,name,cidrs_json,protocol_policy,discovery_interval_min,polling_interval_sec,max_hosts,is_enabled)
+        VALUES(120,1,12,NULL,NULL,'other-client',JSON_ARRAY('192.168.1.0/24'),'v3_only',360,300,1,0),
+              (210,2,21,211,NULL,'other-tenant',JSON_ARRAY('192.168.2.0/24'),'v3_only',360,300,1,0)");
+    $pdo->exec("INSERT INTO network_devices
+        (id,tenant_id,client_id,site_id,discovery_profile_id,durable_key,identity_source,sys_name,device_status)
+        VALUES(1200,1,12,NULL,120,'".str_repeat('e',64)."','provisional_ip','other-client-switch','discovered'),
+              (2100,2,21,211,210,'".str_repeat('f',64)."','provisional_ip','other-tenant-switch','discovered')");
+    $topology=snmp_topology_client_model($pdo,1,11,$clock);
+    $topologyNames=array_column($topology['nodes'],'name');
+    $topologyEdge=$topology['edges'][0]??[];
+    snmp_lldp_db_t('diagram model draws the one resolved link between this client\'s saved devices',
+        $topology['state']==='links'&&count($topology['edges'])===1
+        &&($topologyEdge['from']??'')==='d1000'&&($topologyEdge['to']??'')==='d1001'
+        &&($topologyEdge['from_port']['if_index']??null)===7&&($topologyEdge['from_port']['label']??'')==='eth1');
+    snmp_lldp_db_t('diagram model names no other client\'s or tenant\'s device',
+        in_array('switch-one',$topologyNames,true)&&in_array('switch-two',$topologyNames,true)
+        &&!in_array('other-client-switch',$topologyNames,true)&&!in_array('other-tenant-switch',$topologyNames,true));
+    $otherClient=snmp_topology_client_model($pdo,1,12,$clock);
+    snmp_lldp_db_t('another client of the same tenant sees only its own device and no links',
+        array_column($otherClient['nodes'],'name')===['other-client-switch']&&$otherClient['edges']===[]);
+    snmp_lldp_db_t('a tenant that is not the bound one is refused before any read',
+        snmp_lldp_db_throws(static fn()=>snmp_topology_client_model($pdo,2,21,$clock)));
+    $pdo->exec('DELETE FROM network_devices WHERE id IN (1200,2100)');
+    $pdo->exec('DELETE FROM network_scan_profiles WHERE id IN (120,210)');
+    $pdo->exec('DELETE FROM clients WHERE id=12');
 
     $pdo->exec("INSERT INTO network_scan_runs
         (tenant_id,profile_id,collector_agent_id,run_status,queued_at,started_at)
