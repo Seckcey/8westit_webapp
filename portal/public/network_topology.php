@@ -2,7 +2,8 @@
 /**
  * JSON: the read-only network diagram model for one client (GET network_topology.php?id=<client>).
  *
- * Session-authed administrators and technicians only. The client is resolved through the tenant-scoped
+ * Session-authed administrators only, exactly like the network page that shows the same inventory
+ * (network_integrations.php uses require_admin). The client is resolved through the tenant-scoped
  * client lookup, so another workspace's client, a missing one and a malformed id all answer 404. The
  * model comes from snmp_topology_client_model(): saved devices, resolved LLDP links only, unmanaged
  * neighbours. It never schedules a check or changes anything. Device-supplied strings are cleaned and
@@ -16,7 +17,7 @@ enforce_https();
 
 $user = current_user();
 if (!$user) json_err('Unauthorized', 401);
-if (!in_array((string)($user['role'] ?? ''), ['admin', 'tech'], true)) json_err('Forbidden', 403);
+if (($user['role'] ?? '') !== 'admin') json_err('Forbidden', 403);
 if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'GET') json_err('GET required', 405);
 
 $rawQuery = array_key_exists('QUERY_STRING', $_SERVER) ? (string)$_SERVER['QUERY_STRING'] : null;

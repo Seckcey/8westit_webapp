@@ -5,7 +5,8 @@
  *
  *   php portal/tests/network_topology_endpoint_test.php
  *
- * Proves: no session is 401; a role other than admin or technician is 403; POST is 405; a malformed
+ * Proves: no session is 401; every role but admin (technician, client, customer, blank) is 403, like
+ * the admin-only network page that shows the same inventory; POST is 405; a malformed
  * id, a missing client and another workspace's client are all the same 404; and a good request asks
  * the model for exactly the signed-in tenant and the resolved client, and returns it uncached.
  */
@@ -83,8 +84,12 @@ $admin = ['id' => 3, 'tenant_id' => 7, 'role' => 'admin'];
 $tech = ['id' => 4, 'tenant_id' => 7, 'role' => 'tech'];
 
 endpoint_check('no session is 401', call_endpoint($root, null, 'id=30')['status'] === 401);
-endpoint_check('a role other than admin or technician is 403',
-    call_endpoint($root, ['id' => 5, 'tenant_id' => 7, 'role' => 'customer'], 'id=30')['status'] === 403);
+foreach (['tech', 'client', 'customer', '', 'Admin'] as $role) {
+    $denied = call_endpoint($root, ['id' => 5, 'tenant_id' => 7, 'role' => $role], 'id=30');
+    endpoint_check("role '$role' is 403 and reads nothing",
+        $denied['status'] === 403 && !isset($denied['json']['topology']) && !str_contains((string)json_encode($denied['json']), 'Larkspur'));
+}
+endpoint_check('a user with no role at all is 403', call_endpoint($root, ['id' => 6, 'tenant_id' => 7], 'id=30')['status'] === 403);
 endpoint_check('POST is refused', call_endpoint($root, $admin, 'id=30', 'POST')['status'] === 405);
 foreach (['id=0', 'id=abc', 'id=30&x=1', 'client=30', ''] as $bad) {
     endpoint_check("malformed request '$bad' is 404", call_endpoint($root, $admin, $bad)['status'] === 404);
@@ -103,7 +108,8 @@ endpoint_check('an administrator gets the model for exactly their tenant and the
 endpoint_check('the answer is sent uncached', preg_match("/header\\('Cache-Control: no-store'\\);\\s*json_out\\(/",
     (string)file_get_contents(dirname(__DIR__) . '/public/network_topology.php')) === 1);
 $techCall = call_endpoint($root, $tech, 'id=30');
-endpoint_check('a technician may read it too', $techCall['status'] === 200 && ($techCall['json']['ok'] ?? false) === true);
+endpoint_check('a technician cannot read it (admin-only, like the network page)',
+    $techCall['status'] === 403 && ($techCall['json']['error'] ?? '') === 'Forbidden');
 
 echo "ALL $passed CHECKS PASSED; FAIL=$failed\n";
 exit($failed === 0 ? 0 : 1);

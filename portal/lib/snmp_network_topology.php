@@ -356,14 +356,32 @@ function snmp_topology_build(
 /** Plain words for each diagram state, shared by the page and Westy. @return array{title:string,body:string} */
 function snmp_topology_state_message(string $state, bool $linkMappingOn = true): array
 {
-    $on = $linkMappingOn ? 'Link mapping is on' : 'Link mapping is off right now';
+    // While link mapping is off no check runs, so nothing may promise a next check or ask for a switch
+    // change that would only matter to a check that is not coming.
+    $off = 'Link mapping is off right now, so no new check runs until it is turned back on.';
+    if (!$linkMappingOn) return match ($state) {
+        'links' => ['title' => 'Network diagram',
+            'body' => 'These are the latest saved links. ' . $off],
+        'no_links' => ['title' => 'No shared links in the latest check',
+            'body' => 'The latest saved check found no links shared between these devices. ' . $off],
+        'unsupported' => ['title' => 'LLDP is off on these devices',
+            'body' => 'The latest saved check found that these devices report LLDP is off or not supported, so there are no links to draw. ' . $off],
+        'check_failed' => ['title' => 'Link mapping could not finish',
+            'body' => 'The latest link-mapping check did not complete on any device. ' . $off],
+        'not_collected' => ['title' => 'Link mapping is off',
+            'body' => 'Link mapping is off for these devices, so no link check has run. None will run until it is turned on.'],
+        'no_devices' => ['title' => 'No saved network devices',
+            'body' => 'Save a network device first. The diagram draws saved devices and the links between them.'],
+        default => ['title' => 'Network diagram unavailable',
+            'body' => 'The protected link-mapping database update is not installed.'],
+    };
     return match ($state) {
         'links' => ['title' => 'Network diagram',
             'body' => 'Each switch reports its own links over LLDP. Only exact matches between saved devices are drawn as links.'],
         'no_links' => ['title' => 'No shared links yet',
-            'body' => $on . ' but these devices don’t share links yet — turn on LLDP on the switch.'],
+            'body' => 'Link mapping is on but these devices don’t share links yet — turn on LLDP on the switch.'],
         'unsupported' => ['title' => 'LLDP is off on these devices',
-            'body' => $on . ', but these devices report that LLDP is off or not supported, so there are no links to draw. '
+            'body' => 'Link mapping is on, but these devices report that LLDP is off or not supported, so there are no links to draw. '
                 . 'Turn on LLDP in each switch’s own settings. Links appear after the next hourly check.'],
         'check_failed' => ['title' => 'Link mapping could not finish',
             'body' => 'The latest link-mapping check did not complete on any device. Links appear after a check completes.'],

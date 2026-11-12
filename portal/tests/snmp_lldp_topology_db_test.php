@@ -197,6 +197,43 @@ try{
         array_column($otherClient['nodes'],'name')===['other-client-switch']&&$otherClient['edges']===[]);
     snmp_lldp_db_t('a tenant that is not the bound one is refused before any read',
         snmp_lldp_db_throws(static fn()=>snmp_topology_client_model($pdo,2,21,$clock)));
+
+    // Cross-client chassis: this client's switch hears a neighbour whose chassis is exactly the latest
+    // local chassis of ANOTHER client's saved device. It must stay unmanaged; the other client's device
+    // must never be resolved, linked or named.
+    $pdo->prepare("INSERT INTO network_lldp_runs
+        (tenant_id,profile_id,device_id,collector_agent_id,lease_generation,run_status,neighbor_count,
+         sys_uptime_ticks,remote_table_change_ticks,local_chassis_subtype,local_chassis_id_hex,report_hash,
+         scheduled_at,started_at,observed_at,finished_at)
+        VALUES(1,120,1200,101,996,'completed',0,100000,90000,4,'cc00cc00cc12',?,?,?,?,?)")
+        ->execute([str_repeat('9',64),$finished,$finished,$finished,$finished]);
+    $pdo->prepare("INSERT INTO network_lldp_neighbors
+        (tenant_id,device_id,neighbor_key,last_lldp_run_id,local_port_num,local_port_id_subtype,local_port_id_hex,local_port_desc,
+         remote_chassis_id_subtype,remote_chassis_id_hex,remote_port_id_subtype,remote_port_id_hex,remote_port_desc,
+         remote_system_name,remote_system_desc,remote_capabilities_supported,remote_capabilities_enabled,is_present,missing_since,last_seen_at)
+        VALUES(1,1000,?,?,8,5,'65746832','Uplink 2',4,'cc00cc00cc12',5,'65746839','eth9',
+          'heard-across-clients','bounded fixture','14','14',1,NULL,?)")
+        ->execute([str_repeat('c',64),(int)$material['run_id'],$finished]);
+    $crossSnapshot=snmp_lldp_client_snapshot($pdo,1,11);
+    $crossNeighbor=null;
+    foreach($crossSnapshot['devices'][1000]['neighbors']??[]as$row)if(($row['remote_chassis_id_hex']??'')==='cc00cc00cc12')$crossNeighbor=$row;
+    snmp_lldp_db_t('a neighbour matching another client\'s chassis has no resolution in the snapshot',
+        is_array($crossNeighbor)&&$crossNeighbor['resolved_device_id']===null);
+    $cross=snmp_topology_client_model($pdo,1,11,$clock);
+    $crossUnmanaged=array_values(array_filter($cross['nodes'],static fn(array $n):bool=>$n['kind']==='unmanaged'));
+    $crossManaged=array_values(array_filter($cross['nodes'],static fn(array $n):bool=>$n['kind']==='managed'));
+    snmp_lldp_db_t('that neighbour is drawn unmanaged, unlinked, under its own reported name only',
+        count($crossUnmanaged)===1&&$crossUnmanaged[0]['device_id']===null&&$crossUnmanaged[0]['name']==='heard-across-clients'
+        &&$crossUnmanaged[0]['chassis']==='CC:00:CC:00:CC:12'&&count($cross['edges'])===1
+        &&($cross['edges'][0]['to']??'')==='d1001'
+        &&array_column($crossManaged,'name')===['switch-one','switch-two']
+        &&!str_contains((string)json_encode($cross),'other-client-switch')&&!str_contains((string)json_encode($cross),'d1200'));
+    $crossOther=snmp_topology_client_model($pdo,1,12,$clock);
+    snmp_lldp_db_t('the other client sees none of this client\'s neighbours or devices',
+        array_column($crossOther['nodes'],'name')===['other-client-switch']&&$crossOther['edges']===[]
+        &&!str_contains((string)json_encode($crossOther),'heard-across-clients')&&!str_contains((string)json_encode($crossOther),'switch-one'));
+    $pdo->exec("DELETE FROM network_lldp_neighbors WHERE tenant_id=1 AND device_id=1000 AND remote_chassis_id_hex='cc00cc00cc12'");
+    $pdo->exec('DELETE FROM network_lldp_runs WHERE tenant_id=1 AND device_id=1200');
     $pdo->exec('DELETE FROM network_devices WHERE id IN (1200,2100)');
     $pdo->exec('DELETE FROM network_scan_profiles WHERE id IN (120,210)');
     $pdo->exec('DELETE FROM clients WHERE id=12');

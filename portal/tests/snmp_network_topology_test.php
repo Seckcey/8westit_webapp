@@ -82,7 +82,10 @@ $node = static function (array $model, string $id): ?array {
 topo_t('text strips control, bidi-override and zero-width characters and collapses whitespace',
     snmp_topology_text("Core\x00 sw\x1b[31m\u{202E}itch\u{200B}\nTWO\r\n\t", 64) === 'Core sw [31m itch TWO');
 topo_t('text caps by characters with an ellipsis', snmp_topology_text(str_repeat('é', 80), 10) === str_repeat('é', 9) . '…');
-topo_t('text repairs invalid UTF-8 so the model always encodes', json_encode(snmp_topology_text("bad\xff\xfe byte", 32)) !== false);
+// Without the repair, the /u cleanup refuses the whole string and a real name would vanish.
+$repaired = snmp_topology_text("bad\xff\xfe byte\x80 ok", 32);
+topo_t('text repairs invalid UTF-8 byte by byte, keeps the rest, and always encodes',
+    $repaired === 'bad?? byte? ok' && json_encode($repaired) === '"bad?? byte? ok"');
 topo_t('text refuses non-strings', snmp_topology_text(['x'], 10) === '' && snmp_topology_text(null, 10) === '');
 topo_t('identifier label formats a MAC chassis and decodes text port ids',
     snmp_topology_identifier_label(4, '74acb9000002', true) === '74:AC:B9:00:00:02'
@@ -113,8 +116,20 @@ topo_t('complete checks with no neighbours are the no_links state', $empty['stat
 $msg = snmp_topology_state_message('no_links', true);
 topo_t('no_links message is the honest "turn on LLDP on the switch" text',
     str_contains($msg['body'], 'Link mapping is on but these devices don’t share links yet — turn on LLDP on the switch.'));
-topo_t('messages never claim link mapping is on when it is off',
-    !str_contains(snmp_topology_state_message('unsupported', false)['body'], 'Link mapping is on'));
+$offStates = ['links', 'no_links', 'unsupported', 'check_failed', 'not_collected'];
+$offBodies = array_map(static fn(string $s): string => snmp_topology_state_message($s, false)['body'], $offStates);
+topo_t('while link mapping is off, no message claims it is on, promises a check, or asks for a switch change',
+    array_filter($offBodies, static fn(string $b): bool => str_contains($b, 'Link mapping is on') || str_contains($b, 'hourly')
+        || str_contains($b, 'Links appear') || str_contains(strtolower($b), 'turn on lldp')) === []);
+topo_t('while link mapping is off, every state says so and says no check runs',
+    array_filter($offBodies, static fn(string $b): bool => !str_contains($b, 'Link mapping is off')) === []
+    && array_filter($offBodies, static fn(string $b): bool => !preg_match('/no (?:new )?(?:link )?check (?:has )?run|None will run/', $b)) === []);
+topo_t('not_collected while off says it is off rather than pending',
+    snmp_topology_state_message('not_collected', false)['title'] === 'Link mapping is off'
+    && !str_contains(snmp_topology_state_message('not_collected', false)['body'], 'first hourly check'));
+topo_t('while link mapping is on, unsupported and not_collected still say when links will appear',
+    str_contains(snmp_topology_state_message('unsupported', true)['body'], 'Links appear after the next hourly check')
+    && str_contains(snmp_topology_state_message('not_collected', true)['body'], 'first hourly check'));
 
 // ── links ──
 $aToB = topo_neighbor(['local_port_id_hex' => bin2hex('Port 2'), 'local_port_desc' => 'Port 2', 'remote_chassis_id_hex' => '74acb9000002',
