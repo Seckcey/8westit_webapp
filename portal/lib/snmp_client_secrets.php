@@ -433,7 +433,15 @@ function snmp_client_secret_page_data(PDO$pdo,int$tenantId,int$clientId):array
         LEFT JOIN agents a ON a.id=r.agent_id AND a.tenant_id=r.tenant_id AND a.client_id=r.client_id
         LEFT JOIN users u ON u.id=r.actor_user_id AND u.tenant_id=r.tenant_id
         WHERE r.tenant_id=? AND r.client_id=? ORDER BY r.id DESC LIMIT 50',[$tenantId,$clientId],$tenantId)->fetchAll();
-    $devices=tenant_query($pdo,'SELECT d.id,d.site_id,d.discovery_profile_id,d.identity_source,d.sys_name,d.sys_description,
+    $devices=snmp_client_saved_devices($pdo,$tenantId,$clientId);
+    return ['credentials'=>$credentials,'profiles'=>$profiles,'sites'=>$sites,'agents'=>$agents,'tests'=>$tests,
+        'receipts'=>$receipts,'devices'=>$devices];
+}
+
+/** One client's saved network devices with their primary address: the one read the page and the diagram share. */
+function snmp_client_saved_devices(PDO$pdo,int$tenantId,int$clientId):array
+{
+    return tenant_query($pdo,'SELECT d.id,d.site_id,d.discovery_profile_id,d.identity_source,d.sys_name,d.sys_description,
         d.vendor,d.model,d.device_status,d.first_seen_at,d.last_seen_at,s.name AS site_name,
         na.ip_address,na.prefix_length
         FROM network_devices d
@@ -442,8 +450,6 @@ function snmp_client_secret_page_data(PDO$pdo,int$tenantId,int$clientId):array
         LEFT JOIN network_device_addresses na ON na.tenant_id=d.tenant_id AND na.device_id=d.id AND na.is_primary=1
         WHERE d.tenant_id=? AND d.client_id=?
         ORDER BY d.last_seen_at DESC,d.id',[$tenantId,$clientId],$tenantId)->fetchAll();
-    return ['credentials'=>$credentials,'profiles'=>$profiles,'sites'=>$sites,'agents'=>$agents,'tests'=>$tests,
-        'receipts'=>$receipts,'devices'=>$devices];
 }
 
 function snmp_credential_test_pending_for_agent(PDO$pdo,int$agentId,int$tenantId,?bool$runtimeBlocked=null):bool
