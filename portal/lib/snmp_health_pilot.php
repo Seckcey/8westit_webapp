@@ -513,6 +513,7 @@ const MP_SNMP_MONITORING_GATE_LABELS=[
     'rules_enabled'=>'Interface alert rules (rules_enabled)',
     'alerts_enabled'=>'Network availability alerts (alerts_enabled)',
     'credential_master_key_b64'=>'SNMP credential key (credential_master_key_b64)',
+    'admission_unreadable'=>'The monitoring admission on the server (snmp-health-pilot-window.json)',
 ];
 
 /**
@@ -523,7 +524,7 @@ const MP_SNMP_MONITORING_GATE_LABELS=[
  * from snmp_health_pilot_window_load() (or null) and whether the STOP marker is present.
  * @return array{admitted:bool,kind:?string,tenant_id:?int,client_id:?int,targets:int,blocked:bool,stop_requested:bool,blocking:list<array{switch:string,label:string,state:string}>,line:string}
  */
-function snmp_health_monitoring_gate_status(array$raw,?array$window,bool$stopRequested):array
+function snmp_health_monitoring_gate_status(array$raw,?array$window,bool$stopRequested,?array$refusedState=null):array
 {
     $kind=is_array($window)&&in_array($window['kind']??null,[MP_SNMP_HEALTH_PILOT_KIND,MP_SNMP_HEALTH_MONITORING_KIND],true)
         ?(string)$window['kind']:null;
@@ -532,7 +533,7 @@ function snmp_health_monitoring_gate_status(array$raw,?array$window,bool$stopReq
         'tenant_id'=>$admitted?(int)($window['tenant_id']??0):null,
         'client_id'=>$admitted?(int)($window['client_id']??0):null,
         'targets'=>$admitted&&is_array($window['targets']??null)?count($window['targets']):0,
-        'blocked'=>false,'stop_requested'=>$stopRequested,'blocking'=>[],'line'=>''];
+        'blocked'=>false,'stop_requested'=>$stopRequested,'admission_unreadable'=>false,'blocking'=>[],'line'=>''];
     $reason=static function(string$switch,string$state)use(&$out):void{
         $out['blocking'][]=['switch'=>$switch,'label'=>MP_SNMP_MONITORING_GATE_LABELS[$switch],'state'=>$state];
     };
@@ -540,6 +541,17 @@ function snmp_health_monitoring_gate_status(array$raw,?array$window,bool$stopReq
         /* STOP hides the admission from every request path, so its owner is unknown here. */
         $out['blocked']=true;$reason('stop_requested','present');
         $out['line']='snmp-monitoring-gate: blocked by stop_requested (a Stop has not finished; no admission is readable)';
+        return$out;
+    }
+    if(!$admitted&&$refusedState!==null){
+        /* The admission file exists but every request path refuses it (malformed, forged opt-in,
+           wrong ownership, expired pilot, a rollback below the opt-in schema): health is off. The
+           owner below is read only to scope the warning and authorizes nothing. */
+        $out['blocked']=true;$out['admission_unreadable']=true;
+        $out['tenant_id']=$refusedState['tenant_id'];$out['client_id']=$refusedState['client_id'];
+        $reason('admission_unreadable','unreadable');
+        $out['line']='snmp-monitoring-gate: blocked by admission_unreadable (the admission file exists but is refused;'
+            .' tenant='.($refusedState['tenant_id']??'unknown').' client='.($refusedState['client_id']??'unknown').')';
         return$out;
     }
     if(!$admitted){$out['line']='snmp-monitoring-gate: no active admission';return$out;}
@@ -575,7 +587,32 @@ function snmp_health_monitoring_gate_status_current(?array$raw=null):array
     if($raw===null){$configured=cfg('network_snmp',[]);$raw=is_array($configured)?$configured:[];}
     $stop=snmp_health_pilot_stop_marker_present();$window=null;
     if(!$stop){try{$window=snmp_health_pilot_window_load();}catch(Throwable$ignored){$window=null;}}
-    return snmp_health_monitoring_gate_status($raw,$window,$stop);
+    $refused=!$stop&&$window===null?snmp_health_pilot_refused_state_peek():null;
+    return snmp_health_monitoring_gate_status($raw,$window,$stop,$refused);
+}
+
+/**
+ * When the fixed admission path holds an object that snmp_health_pilot_window_load() refuses,
+ * return just enough to scope a warning: the claimed tenant and client when they are positive
+ * integers, otherwise null each. Null when nothing is there. This never authorizes any work.
+ * @return array{tenant_id:?int,client_id:?int}|null
+ */
+function snmp_health_pilot_refused_state_peek():?array
+{
+    if(!snmp_health_pilot_state_exists())return null;
+    $out=['tenant_id'=>null,'client_id'=>null];$path=MP_SNMP_HEALTH_PILOT_STATE_PATH;
+    if(is_link($path)||!is_file($path)||(int)@filesize($path)>8192)return$out;
+    $json=@file_get_contents($path,false,null,0,8193);
+    $decoded=is_string($json)?json_decode($json,true,32):null;
+    if(!is_array($decoded))return$out;
+    return snmp_health_pilot_refused_state_owner($decoded);
+}
+
+/** @return array{tenant_id:?int,client_id:?int} */
+function snmp_health_pilot_refused_state_owner(array$decoded):array
+{
+    $id=static fn($v):?int=>is_int($v)&&$v>0?$v:null;
+    return['tenant_id'=>$id($decoded['tenant_id']??null),'client_id'=>$id($decoded['client_id']??null)];
 }
 
 function snmp_health_pilot_utc(string$value):?DateTimeImmutable

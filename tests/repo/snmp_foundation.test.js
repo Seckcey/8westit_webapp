@@ -322,7 +322,7 @@ test('pilot controller is exact-scope, gate-first, compensating and secret-free'
 
 test('a refused health gate is visible to admins and in the controller audit, without changing the gate', () => {
   const notice = read('portal/lib/snmp_monitoring_gate_notice.php');
-  assert.match(healthPilot, /function snmp_health_monitoring_gate_status\(array\$raw,\?array\$window,bool\$stopRequested\):array/);
+  assert.match(healthPilot, /function snmp_health_monitoring_gate_status\(array\$raw,\?array\$window,bool\$stopRequested,\?array\$refusedState=null\):array/);
   assert.match(healthPilot, /snmp_foundation_effective_gates\(\$discovery,\$polling,\$v2c,true,false,!\$ongoing\|\|\$preflight\['ok'\],true\)/);
   assert.match(helper, /snmp_health_pilot_runtime_preflight\(\$raw,true,true,\$window\)\['ok'\]/);
   assert.match(notice, /\(\$user\['role'\]\?\?''\)==='admin'/);
@@ -371,4 +371,16 @@ test('port listing runs beside ongoing health only behind a per-device admission
   assert.match(ci, /sudo --preserve-env=[A-Z_,]+ php portal\/tests\/snmp_ongoing_extras_db_test\.php/);
   assert.match(read('portal/tests/snmp_ongoing_extras_db_test.php'), /\$GLOBALS\['CONFIG'\]=require \$configPath;/);
   assert.doesNotMatch(read('portal/tests/snmp_ongoing_extras_db_test.php'), /snmp_interface_claim\(\$pdo,10,[^)]*,\s*\$(?:health|on|config)/);
+});
+
+test('a present but refused admission file is reported, never read as no admission', () => {
+  const notice = read('portal/lib/snmp_monitoring_gate_notice.php');
+  const docs = read('docs/SNMP_HEALTH_PILOT_CONTROLLER.md');
+  assert.match(healthPilot, /\$refused=!\$stop&&\$window===null\?snmp_health_pilot_refused_state_peek\(\):null;/);
+  assert.match(healthPilot, /\$reason\('admission_unreadable','unreadable'\)/);
+  assert.match(healthPilotCli, /!\$gateStop&&\$gateWindow===null\?snmp_health_pilot_refused_state_peek\(\):null/);
+  assert.match(notice, /\(\$status\['admission_unreadable'\]\?\?false\)===true/);
+  assert.match(docs, /Before any rollback to code older than the per-device opt-in, run `disable-interfaces` or Stop/);
+  assert.match(docs, /It refuses while `interfaces_enabled` is already `true`\./);
+  assert.doesNotMatch(docs, /deploy\.lock {3}\/usr\/bin\/php/, 'command blocks keep their line continuations');
 });

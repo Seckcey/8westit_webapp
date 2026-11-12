@@ -7,7 +7,7 @@ $portal=dirname(__DIR__);
 foreach(['bootstrap.php','snmp_foundation.php','tenancy.php','capabilities.php','snmp_collector_contract.php','snmp_polling.php','snmp_network_alerts.php','snmp_health_monitoring.php','snmp_health_pilot_stop.php','snmp_health_pilot.php','snmp_monitoring_gate_notice.php']as$file)copy($portal.'/lib/'.$file,$tmp.'/portal/lib/'.$file);
 copy($portal.'/cron/snmp_health_pilot.php',$tmp.'/portal/cron/snmp_health_pilot.php');
 $key=base64_encode(str_repeat('P',32));file_put_contents($tmp.'/portal/config/config.php',"<?php\nreturn ['network_snmp'=>['discovery_enabled'=>false,'polling_enabled'=>false,'allow_v2c'=>false,'credential_master_key_b64'=>'$key']];\n");
-require$tmp.'/portal/lib/snmp_health_pilot.php';define('MP_SNMP_HEALTH_PILOT_CLI_PURE_TESTS',true);require$tmp.'/portal/cron/snmp_health_pilot.php';
+define('MP_SNMP_HEALTH_PILOT_STATE_PATH',$tmp.'/snmp-health-pilot-window.json');require$tmp.'/portal/lib/snmp_health_pilot.php';define('MP_SNMP_HEALTH_PILOT_CLI_PURE_TESTS',true);require$tmp.'/portal/cron/snmp_health_pilot.php';
 $pass=0;$fail=0;function snmp_pilot_t(string$name,bool$ok):void{global$pass,$fail;if($ok){$pass++;echo"ok $name\n";}else{$fail++;echo"FAIL $name\n";}}
 
 $targets=[
@@ -512,6 +512,45 @@ snmp_pilot_t('the step scope must be exact admitted targets of an active ongoing
  &&snmp_health_extra_scope_device_ids($state,$oneTarget)===null
  &&snmp_health_extra_scope_device_ids(null,$oneTarget)===null
  &&snmp_health_extra_scope_device_ids(array_replace($liveOngoing,['status'=>'stopping']),$oneTarget)===null);
+
+
+/* A present but refused admission file must never read as "no admission": health is off. */
+$forged=array_replace($ongoing,['interfaces_device_ids'=>[9]]);
+$forgedOwner=snmp_health_pilot_refused_state_owner($forged);
+$unreadable=snmp_health_monitoring_gate_status($ongoingConfig,snmp_health_pilot_window_sanitize($forged,$later),false,$forgedOwner);
+snmp_pilot_t('a refused admission file blocks, names itself and keeps its claimed owner for scoping',
+ snmp_health_pilot_window_sanitize($forged,$later)===null&&$forgedOwner===['tenant_id'=>1,'client_id'=>1]
+ &&$unreadable['blocked']&&$unreadable['admission_unreadable']&&!$unreadable['admitted']
+ &&$gateSwitches($unreadable)===['admission_unreadable']&&$unreadable['blocking'][0]['state']==='unreadable'
+ &&$unreadable['tenant_id']===1&&$unreadable['client_id']===1
+ &&str_starts_with($unreadable['line'],'snmp-monitoring-gate: blocked by admission_unreadable')
+ &&str_contains($unreadable['line'],'tenant=1 client=1'));
+$unknownOwner=snmp_health_monitoring_gate_status($ongoingConfig,null,false,snmp_health_pilot_refused_state_owner(['tenant_id'=>'1']));
+snmp_pilot_t('a refused file with no usable owner still blocks in the audit line but shows on no page',
+ $unknownOwner['blocked']&&$unknownOwner['tenant_id']===null&&str_contains($unknownOwner['line'],'tenant=unknown client=unknown')
+ &&!snmp_monitoring_gate_notice_visible($unknownOwner,$admin,1)
+ &&snmp_health_pilot_refused_state_owner(['tenant_id'=>0,'client_id'=>-1])===['tenant_id'=>null,'client_id'=>null]);
+snmp_pilot_t('a valid admission or a Stop takes precedence over a refused-file peek',
+ !snmp_health_monitoring_gate_status($ongoingConfig,$ongoing,false,$forgedOwner)['admission_unreadable']
+ &&snmp_health_monitoring_gate_status($ongoingConfig,null,true,$forgedOwner)['blocking'][0]['switch']==='stop_requested'
+ &&snmp_health_monitoring_gate_status($ongoingConfig,null,false,null)['line']==='snmp-monitoring-gate: no active admission');
+snmp_pilot_t('the unreadable-admission notice reaches only the owning tenant and client admins',
+ snmp_monitoring_gate_notice_visible($unreadable,$admin,1)&&snmp_monitoring_gate_notice_visible($unreadable,$admin,1,1)
+ &&!snmp_monitoring_gate_notice_visible($unreadable,$admin,2)&&!snmp_monitoring_gate_notice_visible($unreadable,$admin,1,2)
+ &&!snmp_monitoring_gate_notice_visible($unreadable,$tech,1));
+ob_start();render_snmp_monitoring_gate_notice($unreadable);$unreadableHtml=(string)ob_get_clean();
+snmp_pilot_t('the unreadable-admission notice says the approval record cannot be used',
+ str_contains($unreadableHtml,'cannot use the approval record')
+ &&str_contains($unreadableHtml,'snmp-health-pilot-window.json)</strong> exists but cannot be read')
+ &&!str_contains($unreadableHtml,'0 network devices'));
+@unlink(MP_SNMP_HEALTH_PILOT_STATE_PATH);$peekAbsent=snmp_health_pilot_refused_state_peek();
+file_put_contents(MP_SNMP_HEALTH_PILOT_STATE_PATH,'{not json');$peekGarbage=snmp_health_pilot_refused_state_peek();
+file_put_contents(MP_SNMP_HEALTH_PILOT_STATE_PATH,json_encode($forged));$peekForged=snmp_health_pilot_refused_state_peek();
+file_put_contents(MP_SNMP_HEALTH_PILOT_STATE_PATH,str_repeat(' ',8193));$peekHuge=snmp_health_pilot_refused_state_peek();
+@unlink(MP_SNMP_HEALTH_PILOT_STATE_PATH);
+snmp_pilot_t('the peek reads only an owner from the fixed path and treats anything odd as unknown',
+ $peekAbsent===null&&$peekGarbage===['tenant_id'=>null,'client_id'=>null]
+ &&$peekForged===['tenant_id'=>1,'client_id'=>1]&&$peekHuge===['tenant_id'=>null,'client_id'=>null]);
 
 foreach(new RecursiveIteratorIterator(new RecursiveDirectoryIterator($tmp,FilesystemIterator::SKIP_DOTS),RecursiveIteratorIterator::CHILD_FIRST)as$item){$item->isDir()?rmdir($item->getPathname()):unlink($item->getPathname());}rmdir($tmp);
 echo"ALL $pass CHECKS PASSED; FAIL=$fail\n";exit($fail===0?0:1);

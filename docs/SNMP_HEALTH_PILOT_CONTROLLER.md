@@ -37,6 +37,12 @@ marker exists. Stop first and verify cleanup before a portal deploy or rollback.
 repeat the audit and deliberately resume the same admission. Run emergency Stop directly so it can
 publish the marker immediately.
 
+**Before any rollback to code older than the per-device opt-in, run `disable-interfaces` or Stop
+first.** Older code does not know the `interfaces_device_ids` member. It refuses the whole admission
+as malformed, so health checks stop. It also reads `interfaces_enabled=true` without an opt-in as a
+blocking switch. Current code reports a refused admission file as `admission_unreadable`, with an
+admin warning and an audit line. Older code cannot report it.
+
 One-time SNMP login tests share the activation fence without becoming recurring monitoring. A new
 test takes the pilot's fixed database lock, so it either commits before pilot preflight sees it or is
 refused while activation owns the lock. Pending offers, claims, credential materialization, and
@@ -75,6 +81,12 @@ of the owning tenant see a warning on Network, Network monitoring and the Health
 switch. The `audit` and `audit-monitoring` receipts carry the same `monitoring_gate` status and
 print one line to stderr, for example
 `snmp-monitoring-gate: blocked by lldp_topology_enabled (ongoing admission tenant=1 client=1 targets=2)`.
+
+The admission file can also exist but be refused by every request path. Causes include malformed
+JSON, a forged or foreign opt-in, wrong ownership, an expired pilot that is not cleaned up, or a
+rollback below the opt-in schema. Health is then off. This is reported as `admission_unreadable`,
+never as "no active admission". The warning goes to admins of the tenant and client that the file
+claims. If the file names no usable owner, only the audit line reports it.
 
 ## Owner commands for the approved RPM scope
 
@@ -131,12 +143,19 @@ literal (or the composed three-gate overlay); the step refuses to insert a key. 
 named admitted devices (one or both RPM targets), under the deploy flock:
 
 ```bash
-sudo flock -n /run/lock/8west-deploy.lock   /usr/bin/php /srv/8west/apps/milepost/current/cron/snmp_health_pilot.php enable-interfaces   --tenant-id=1 --client-id=1 --agent-id=10   --target=2:3:1:192.168.0.145   --target=3:4:2:192.168.0.51   --confirm=ENABLE_SNMP_INTERFACES_FOR_ADMITTED_DEVICES
+sudo flock -n /run/lock/8west-deploy.lock \
+  /usr/bin/php /srv/8west/apps/milepost/current/cron/snmp_health_pilot.php enable-interfaces \
+  --tenant-id=1 --client-id=1 --agent-id=10 \
+  --target=2:3:1:192.168.0.145 \
+  --target=3:4:2:192.168.0.51 \
+  --confirm=ENABLE_SNMP_INTERFACES_FOR_ADMITTED_DEVICES
 ```
 
-Enable refuses unless health is admitted and its gate is open right now, every named target is an
-exact admitted target, port listing is off with no opt-in yet, both interface tables exist, and
-the gate would still be open afterwards (LLDP, rules, alerts, discovery and v2c off). It writes
+Enable refuses unless all of these hold: health is admitted and its gate is open right now; every
+named target is an exact admitted target; port listing is off with no opt-in yet; both interface
+tables exist; and the gate would still be open afterwards (LLDP, rules, alerts, discovery and v2c
+off). **It refuses while `interfaces_enabled` is already `true`.** Fix live drift (the switch on
+with no opt-in, which stops health) with `disable-interfaces` first, then enable. It writes
 the opt-in into the admission first, then changes only the `interfaces_enabled` literal, verifies
 both, and writes a `snmp_interfaces_enabled` audit row for the tenant. Any failure puts the
 switch and the admission back. Health keeps polling throughout: an opt-in change leaves the
@@ -145,7 +164,12 @@ admission's health identity unchanged, so in-flight health generations stay vali
 Disable with the full admitted scope:
 
 ```bash
-sudo flock -n /run/lock/8west-deploy.lock   /usr/bin/php /srv/8west/apps/milepost/current/cron/snmp_health_pilot.php disable-interfaces   --tenant-id=1 --client-id=1 --agent-id=10   --target=2:3:1:192.168.0.145   --target=3:4:2:192.168.0.51   --confirm=DISABLE_SNMP_INTERFACES_FOR_ADMITTED_DEVICES
+sudo flock -n /run/lock/8west-deploy.lock \
+  /usr/bin/php /srv/8west/apps/milepost/current/cron/snmp_health_pilot.php disable-interfaces \
+  --tenant-id=1 --client-id=1 --agent-id=10 \
+  --target=2:3:1:192.168.0.145 \
+  --target=3:4:2:192.168.0.51 \
+  --confirm=DISABLE_SNMP_INTERFACES_FOR_ADMITTED_DEVICES
 ```
 
 Disable closes the switch first, then cancels only running interface generations for those

@@ -254,6 +254,28 @@ snmp_if_t('producer paths lock the active tenant first and presentation exposes 
     &&str_contains($interfaceLib,'snmp_collector_agent_context($pdo,$agentId,false)')
     &&str_contains($interfaceLib,'snmp_health_pilot_runtime_contract_row($pdo,$tenantId,$clientId,$agentId,$contract)'));
 
+
+/* The server-side interface renewal cap must not silently disappear (the DB test is not the only guard). */
+$capWindow=['kind'=>MP_SNMP_HEALTH_MONITORING_KIND,'status'=>'active','tenant_id'=>1,'client_id'=>1,'agent_id'=>10,
+    'duration_hours'=>null,'started_at'=>'2026-08-14T11:00:00Z','expires_at'=>null,
+    'targets'=>[['profile_id'=>2,'collector_id'=>3,'device_id'=>1,'ip'=>'192.168.0.145','credential_id'=>7,
+        'protocol_version'=>'v3','security_level'=>'auth_priv','auth_protocol'=>'sha1','privacy_protocol'=>'aes128',
+        'polling_interval_sec'=>300]],'admission_id'=>str_repeat('a',32),'interfaces_device_ids'=>[1]];
+$capAcq=new DateTimeImmutable('2026-08-20T00:00:00Z');
+$capExpiry=static fn(int$after,int$step):?string=>snmp_interface_lease_expiry($capWindow,
+    $capAcq->modify('+'.$after.' seconds'),$capAcq,$step)?->format('H:i:s');
+snmp_if_t('an interface lease never outlives 300 seconds from its claim, whatever the lease step',
+    MP_SNMP_INTERFACE_MAX_LEASE_SEC===300&&snmp_health_pilot_window_sanitize($capWindow)!==null
+    &&$capExpiry(10,180)==='00:03:10'&&$capExpiry(250,180)==='00:05:00'&&$capExpiry(299,600)==='00:05:00'
+    &&$capExpiry(300,180)===null&&$capExpiry(900,600)===null
+    &&snmp_interface_lease_expiry($capWindow,$capAcq,$capAcq->modify('+1 second'),180)===null);
+$renewFn=substr($interfaceLib,strpos($interfaceLib,'function snmp_interface_renew('),
+    strpos($interfaceLib,'function snmp_interface_release(')-strpos($interfaceLib,'function snmp_interface_renew('));
+snmp_if_t('renewal derives its expiry only from the capped helper and the claim time',
+    str_contains($renewFn,'lease_acquired_at')
+    &&str_contains($renewFn,"snmp_interface_lease_expiry(\$window,\$clock,\$acquiredAt,\$settings['collector_lease_sec'])")
+    &&!str_contains($renewFn,"\$clock->modify('+'.\$settings['collector_lease_sec']"));
+
 foreach(new RecursiveIteratorIterator(new RecursiveDirectoryIterator($fixture,FilesystemIterator::SKIP_DOTS),
     RecursiveIteratorIterator::CHILD_FIRST)as$item){$item->isDir()?rmdir($item->getPathname()):unlink($item->getPathname());}
 rmdir($fixture);

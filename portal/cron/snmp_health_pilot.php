@@ -764,8 +764,9 @@ try{
         if($ongoing)$receipt['checks']['legacy_autostop_absent']=$autostopAbsent;
         /* Informational only: it never changes ok. It names any switch that is making the effective
            gate refuse recurring polling for the admission that is live right now. */
-        $receipt['monitoring_gate']=snmp_health_monitoring_gate_status($raw,snmp_health_pilot_window_load(),
-            snmp_health_pilot_stop_marker_present());
+        $gateWindow=snmp_health_pilot_window_load();$gateStop=snmp_health_pilot_stop_marker_present();
+        $receipt['monitoring_gate']=snmp_health_monitoring_gate_status($raw,$gateWindow,$gateStop,
+            !$gateStop&&$gateWindow===null?snmp_health_pilot_refused_state_peek():null);
         fwrite(STDERR,$receipt['monitoring_gate']['line'].PHP_EOL);
         $receipt['ok']=$configTransitionReady&&$runtime['ok']&&$database['ok']&&!$statePresent&&$autostopAbsent
             &&snmp_health_pilot_start_permitted($operationToken);

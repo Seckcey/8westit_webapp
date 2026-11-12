@@ -83,7 +83,7 @@ try{
     foreach(['bootstrap.php','snmp_foundation.php','tenancy.php','capabilities.php','snmp_collector_contract.php',
         'snmp_polling.php','snmp_network_alerts.php','snmp_health_monitoring.php','snmp_health_pilot_stop.php',
         'snmp_health_pilot.php','snmp_health_assignment.php','snmp_interface_history.php','snmp_network_rules.php',
-        'snmp_interfaces.php']as$file)
+        'snmp_interfaces.php','snmp_monitoring_gate_notice.php']as$file)
         if(!copy($portal.'/lib/'.$file,$root.'/portal/lib/'.$file))throw new RuntimeException('fixture copy failed');
     $master=str_repeat('M',32);
     $health=['discovery_enabled'=>false,'polling_enabled'=>true,'interfaces_enabled'=>false,'lldp_topology_enabled'=>false,
@@ -101,6 +101,7 @@ try{
     };
     $setSnmp($health);
     require_once $root.'/portal/lib/snmp_interfaces.php';
+    require_once $root.'/portal/lib/snmp_monitoring_gate_notice.php';
 
     $pdo->exec("INSERT INTO tenants(id,status)VALUES(1,'active')");
     $pdo->exec('INSERT INTO users(id,tenant_id)VALUES(1,1)');
@@ -168,6 +169,17 @@ try{
         &&$droppedStatus['blocked']&&array_column($droppedStatus['blocking'],'switch')===['interfaces_enabled']
         &&$droppedStatus['blocking'][0]['state']==='on_without_opt_in'&&$droppedStatus['tenant_id']===1);
     $setSnmp($health);
+    /* A present but refused admission (here a forged opt-in naming a device outside it) stops health
+       and must say so, through the same real file path. */
+    $writeState(array_replace($admission,['interfaces_device_ids'=>[9]]));
+    $refused=snmp_health_monitoring_gate_status_current();
+    ox_t('a refused admission file stops health and is reported, not read as no admission',
+        snmp_foundation_settings()['polling_enabled']===false&&snmp_health_claim($pdo,10)['status']==='disabled'
+        &&$refused['blocked']&&$refused['admission_unreadable']&&$refused['tenant_id']===1&&$refused['client_id']===11
+        &&array_column($refused['blocking'],'switch')===['admission_unreadable']
+        &&snmp_monitoring_gate_notice(['role'=>'admin'],1,11)!==null
+        &&snmp_monitoring_gate_notice(['role'=>'admin'],2)===null);
+    $writeState($admission);
 
     /* 2. Health is in flight when the opt-in and the switch arrive; it keeps its generation. */
     $h1=snmp_health_claim($pdo,10);$h1Lease=$h1['lease']??[];
