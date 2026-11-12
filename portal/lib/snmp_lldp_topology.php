@@ -13,6 +13,9 @@ const MP_SNMP_LLDP_REPORT_KIND = 'milepost-snmp-lldp-report-v1';
 const MP_SNMP_LLDP_CAPABILITY = 'snmp_lldp_topology';
 const MP_SNMP_LLDP_MAX_NEIGHBORS = 256;
 const MP_SNMP_LLDP_INTERVAL_SEC = 3600;
+/* Server-side hard cap on one LLDP generation's total lease lifetime, measured from the claim.
+   The collector's own walk deadline is 60 seconds; renewals can never stretch a lease beyond this. */
+const MP_SNMP_LLDP_MAX_LEASE_SEC = 300;
 
 /** Exact boolean gate layered on the existing recurring SNMPv3 health posture. */
 function snmp_lldp_enabled(?array $raw = null): bool
@@ -61,8 +64,27 @@ function snmp_lldp_runtime_ready(
 ): bool {
     if (!snmp_lldp_enabled($raw) || snmp_polling_master_secret($raw) === null) return false;
     $state = $pilotState ?? snmp_health_pilot_window_load($now, false);
-    if ($state === null || snmp_health_pilot_window_deadline($state, $now) === null) return false;
+    $safe = $state === null ? null : snmp_health_pilot_window_sanitize($state, $now, false);
+    if ($safe === null) return false;
+    if ($safe['kind'] === MP_SNMP_HEALTH_PILOT_KIND
+        ? snmp_health_pilot_window_deadline($safe, $now) === null
+        : snmp_health_admission_opt_in($safe, 'lldp_topology_enabled', $now) === []) return false;
     return $pdo === null || snmp_lldp_schema_available($pdo);
+}
+
+/** Bounded pilot: every target until its deadline. Ongoing monitoring: only LLDP-opted-in devices. */
+function snmp_lldp_window_admits(?array $window, int $deviceId, ?DateTimeImmutable $now = null): bool
+{
+    return snmp_health_extra_window_admits($window, 'lldp_topology_enabled', $deviceId, $now);
+}
+
+function snmp_lldp_lease_expiry(
+    array $window,
+    DateTimeImmutable $now,
+    DateTimeImmutable $acquiredAt,
+    int $leaseSec
+): ?DateTimeImmutable {
+    return snmp_health_extra_lease_expiry($window, $now, $acquiredAt, $leaseSec, MP_SNMP_LLDP_MAX_LEASE_SEC);
 }
 
 function snmp_lldp_agent_supported(array $agent): bool
@@ -179,7 +201,8 @@ function snmp_lldp_claim(
                 'device_id' => $contract['device_id'] ?? null,
                 'ip' => $contract['ip'] ?? null,
             ]);
-            if ($contract === null || $target === null) continue;
+            if ($contract === null || $target === null
+                || !snmp_lldp_window_admits($window, $target['device_id'], $clock)) continue;
             $row = snmp_health_pilot_runtime_contract_row(
                 $pdo,
                 $tenantId,
@@ -210,13 +233,11 @@ function snmp_lldp_claim(
             $token = snmp_collector_token_issue();
             $generation = (int)$profile['lease_generation'] + 1;
             if ($generation < 1) throw new RuntimeException('LLDP lease generation overflow');
-            $expiry = $clock->modify('+' . $settings['collector_lease_sec'] . ' seconds');
-            $deadline = snmp_health_pilot_window_deadline($window, $clock);
-            if ($deadline === null) {
+            $expiry = snmp_lldp_lease_expiry($window, $clock, $clock, $settings['collector_lease_sec']);
+            if ($expiry === null) {
                 $pdo->rollBack();
                 return ['status' => 'disabled'];
             }
-            if ($deadline < $expiry) $expiry = $deadline;
             $update = tenant_prepare($pdo, 'UPDATE network_scan_profiles SET lease_owner_agent_id=?,lease_token_hash=?,
                     lease_generation=?,lease_acquired_at=?,lease_renewed_at=?,lease_expires_at=?
                 WHERE tenant_id=? AND id=?', $tenantId);
@@ -305,7 +326,8 @@ function snmp_lldp_materialize_assignment(
             'device_id' => $contract['device_id'] ?? null,
             'ip' => $contract['ip'] ?? null,
         ]);
-        if ($contract === null || $expectedTarget !== $target) {
+        if ($contract === null || $expectedTarget !== $target
+            || !snmp_lldp_window_admits($window, $target['device_id'], $clock)) {
             throw new RuntimeException('LLDP pilot target scope changed');
         }
         $contractRow = snmp_health_pilot_runtime_contract_row($pdo, $tenantId, $clientId, $agentId, $contract);
@@ -387,10 +409,10 @@ function snmp_lldp_materialize_assignment(
         }
         $leaseExpiry = new DateTimeImmutable((string)$row['lease_expires_at'], new DateTimeZone('UTC'));
         $ttl = $clock->modify('+' . MP_SNMP_CREDENTIAL_TTL_SEC . ' seconds');
-        $deadline = snmp_health_pilot_window_deadline($window, $clock);
-        if ($deadline === null) throw new RuntimeException('LLDP pilot window is closed');
+        $bound = snmp_lldp_lease_expiry($window, $clock, $clock, MP_SNMP_LLDP_MAX_LEASE_SEC);
+        if ($bound === null) throw new RuntimeException('LLDP admission is closed');
         $envelopeExpiry = $ttl < $leaseExpiry ? $ttl : $leaseExpiry;
-        if ($deadline < $envelopeExpiry) $envelopeExpiry = $deadline;
+        if ($bound < $envelopeExpiry) $envelopeExpiry = $bound;
         $expiresAt = snmp_collector_db_time($envelopeExpiry);
         $json = json_encode($payload, JSON_UNESCAPED_SLASHES);
         if (!is_string($json)) throw new RuntimeException('LLDP credential encoding failed');
@@ -614,7 +636,8 @@ function snmp_lldp_ingest_report(
             'device_id' => $contract['device_id'] ?? null,
             'ip' => $contract['ip'] ?? null,
         ]);
-        if ($contract === null || $expectedTarget === null || $expectedTarget['device_id'] !== $deviceId) {
+        if ($contract === null || $expectedTarget === null || $expectedTarget['device_id'] !== $deviceId
+            || !snmp_lldp_window_admits($window, $deviceId, $clock)) {
             throw new RuntimeException('LLDP report target is outside pilot scope');
         }
         $contractRow = snmp_health_pilot_runtime_contract_row(
@@ -774,7 +797,7 @@ function snmp_lldp_renew(
         $tenantId = (int)$agent['tenant_id'];
         $clientId = (int)$agent['client_id'];
         $hash = hash('sha256', $token);
-        $st = tenant_prepare($pdo, 'SELECT id,lease_generation,lease_expires_at FROM network_scan_profiles
+        $st = tenant_prepare($pdo, 'SELECT id,lease_generation,lease_acquired_at,lease_expires_at FROM network_scan_profiles
             WHERE tenant_id=? AND client_id=? AND lease_owner_agent_id=? AND lease_token_hash=? FOR UPDATE', $tenantId);
         $st->execute([$tenantId, $clientId, $agentId, $hash]);
         $profile = $st->fetch();
@@ -819,9 +842,21 @@ function snmp_lldp_renew(
             && snmp_lldp_agent_supported($agent)
             && $binding
             && (string)$run['run_status'] === 'running'
-            && (string)$profile['lease_expires_at'] > snmp_collector_db_time($clock);
-        $deadline = $allowed ? snmp_health_pilot_window_deadline($window, $clock) : null;
-        if (!$allowed || $deadline === null) {
+            && (string)$profile['lease_expires_at'] > snmp_collector_db_time($clock)
+            && snmp_lldp_window_admits($window, (int)$run['device_id'], $clock);
+        $expiry = null;
+        if ($allowed && ($profile['lease_acquired_at'] ?? null) !== null) {
+            /* Total-lifetime hard cap: measured from the generation's claim, not from this renewal. */
+            try {
+                $acquiredAt = new DateTimeImmutable((string)$profile['lease_acquired_at'], new DateTimeZone('UTC'));
+                $expiry = snmp_lldp_lease_expiry(
+                    $window, $clock, $acquiredAt, snmp_foundation_settings($rawSettings)['collector_lease_sec']
+                );
+            } catch (Throwable $e) {
+                $expiry = null;
+            }
+        }
+        if (!$allowed || $expiry === null) {
             $at = snmp_collector_db_time($clock);
             $cancel = tenant_prepare($pdo, "UPDATE network_lldp_runs SET run_status='cancelled',failure_code='',
                     neighbor_count=0,sys_uptime_ticks=NULL,remote_table_change_ticks=NULL,
@@ -836,9 +871,6 @@ function snmp_lldp_renew(
             if (!$pdo->commit()) throw new RuntimeException('LLDP renewal stop commit failed');
             return ['matched' => true, 'status' => 'expired'];
         }
-        $settings = snmp_foundation_settings($rawSettings);
-        $expiry = $clock->modify('+' . $settings['collector_lease_sec'] . ' seconds');
-        if ($deadline < $expiry) $expiry = $deadline;
         $at = snmp_collector_db_time($clock);
         $until = snmp_collector_db_time($expiry);
         $update = tenant_prepare($pdo, 'UPDATE network_scan_profiles SET lease_renewed_at=?,lease_expires_at=?
@@ -1082,7 +1114,8 @@ function snmp_lldp_client_runtime_device_ids(
     $ids = [];
     foreach ($clean['targets'] as $contract) {
         $row = snmp_health_pilot_runtime_contract_row($pdo, $tenantId, $clientId, $agentId, $contract);
-        if ($row !== null && snmp_health_pilot_runtime_contract_matches($contract, $row, $agentId, $agentSite)) {
+        if ($row !== null && snmp_health_pilot_runtime_contract_matches($contract, $row, $agentId, $agentSite)
+            && snmp_lldp_window_admits($clean, (int)$contract['device_id'], $clock)) {
             $ids[] = (int)$contract['device_id'];
         }
     }

@@ -22,7 +22,7 @@ const MP_SNMP_HEALTH_PILOT_MAX_TARGETS = 16;
  * effective gate accepts the switch only while that opt-in names admitted devices. Key order is the
  * canonical order of the opt-in members in a sanitized admission.
  */
-const MP_SNMP_HEALTH_OPT_INS=['interfaces_enabled'=>'interfaces_device_ids'];
+const MP_SNMP_HEALTH_OPT_INS=['interfaces_enabled'=>'interfaces_device_ids','lldp_topology_enabled'=>'lldp_device_ids'];
 if(!defined('MP_SNMP_HEALTH_PILOT_STATE_PATH'))define('MP_SNMP_HEALTH_PILOT_STATE_PATH',
     '/srv/8west/apps/milepost/snmp-health-pilot-window.json');
 
@@ -425,6 +425,42 @@ function snmp_health_admission_opt_in(?array$window,string$switch,?DateTimeImmut
     return$safe[$member]??[];
 }
 
+/**
+ * Whether an admission lets one extra operation touch one exact device. A bounded pilot keeps its
+ * original all-targets-until-the-deadline scope. Ongoing monitoring admits only devices that the
+ * reviewed controller step opted in by name for that operation; one operation's opt-in never
+ * admits another operation.
+ */
+function snmp_health_extra_window_admits(?array$window,string$switch,int$deviceId,?DateTimeImmutable$now=null):bool
+{
+    if($window===null||$deviceId<=0||!isset(MP_SNMP_HEALTH_OPT_INS[$switch]))return false;
+    $safe=snmp_health_pilot_window_sanitize($window,$now,false);
+    if($safe===null)return false;
+    if($safe['kind']===MP_SNMP_HEALTH_PILOT_KIND)return snmp_health_pilot_window_deadline($safe,$now)!==null;
+    return in_array($deviceId,snmp_health_admission_opt_in($safe,$switch,$now),true);
+}
+
+/**
+ * The only expiry an extra operation's lease may get: the normal lease step, never past the
+ * generation's total cap from its claim time, and never past a bounded pilot's deadline. Null
+ * means stop now.
+ */
+function snmp_health_extra_lease_expiry(array$window,DateTimeImmutable$now,DateTimeImmutable$acquiredAt,
+    int$leaseSec,int$maxSec):?DateTimeImmutable
+{
+    $safe=snmp_health_pilot_window_sanitize($window,$now,false);
+    if($safe===null||$leaseSec<=0||$maxSec<=0||$acquiredAt>$now)return null;
+    $expiry=$now->modify('+'.$leaseSec.' seconds');
+    $cap=$acquiredAt->modify('+'.$maxSec.' seconds');
+    if($cap<$expiry)$expiry=$cap;
+    if($safe['kind']===MP_SNMP_HEALTH_PILOT_KIND){
+        $deadline=snmp_health_pilot_window_deadline($safe,$now);
+        if($deadline===null)return null;
+        if($deadline<$expiry)$expiry=$deadline;
+    }
+    return$expiry>$now?$expiry:null;
+}
+
 /** The health-only identity of an admission: opt-ins change what may run beside health, not health. */
 function snmp_health_admission_core(array$state):array
 {
@@ -476,10 +512,14 @@ function snmp_health_extra_schema_ready(PDO$pdo,string$switch):bool
         require_once __DIR__.'/snmp_interfaces.php';
         return snmp_interface_schema_available($pdo)&&snmp_interface_history_schema_available($pdo);
     }
+    if($switch==='lldp_topology_enabled'){
+        require_once __DIR__.'/snmp_lldp_topology.php';
+        return snmp_lldp_schema_available($pdo);
+    }
     return false;
 }
 
-/** @return array{ok:bool,discovery_off:bool,polling_expected:bool,v2c_off:bool,interfaces_off:bool,interfaces_ok:bool,interfaces_opted_in:int,lldp_off:bool,rules_off:bool,alerts_off:bool,key_ready:bool} */
+/** @return array{ok:bool,discovery_off:bool,polling_expected:bool,v2c_off:bool,interfaces_off:bool,interfaces_ok:bool,interfaces_opted_in:int,lldp_off:bool,lldp_ok:bool,lldp_opted_in:int,rules_off:bool,alerts_off:bool,key_ready:bool} */
 function snmp_health_pilot_runtime_preflight(array$raw,bool$expectedPolling,bool$ongoing=false,?array$window=null):array
 {
     $discovery=($raw['discovery_enabled']??null)===false;
@@ -492,14 +532,18 @@ function snmp_health_pilot_runtime_preflight(array$raw,bool$expectedPolling,bool
     $interfaces=($raw['interfaces_enabled']??false)===false;
     $interfaceDevices=$ongoing?count(snmp_health_admission_opt_in($window,'interfaces_enabled')):0;
     $interfacesOk=$interfaces||(($raw['interfaces_enabled']??null)===true&&$interfaceDevices>0);
+    /* Link mapping follows the same rule with its own opt-in; it never depends on port listing. */
     $lldp=($raw['lldp_topology_enabled']??false)===false;
+    $lldpDevices=$ongoing?count(snmp_health_admission_opt_in($window,'lldp_topology_enabled')):0;
+    $lldpOk=$lldp||(($raw['lldp_topology_enabled']??null)===true&&$lldpDevices>0);
     $rules=($raw['rules_enabled']??false)===false;
     $key=snmp_polling_master_secret($raw)!==null;
     $alerts=($raw['alerts_enabled']??false)===false;
-    return['ok'=>$discovery&&$polling&&$v2c&&$interfacesOk&&$lldp&&$rules&&$key&&(!$ongoing||$alerts),'discovery_off'=>$discovery,
+    return['ok'=>$discovery&&$polling&&$v2c&&$interfacesOk&&$lldpOk&&$rules&&$key&&(!$ongoing||$alerts),'discovery_off'=>$discovery,
         'polling_expected'=>$polling,'v2c_off'=>$v2c,'interfaces_off'=>$interfaces,'interfaces_ok'=>$interfacesOk,
         'interfaces_opted_in'=>$interfaceDevices,
-        'lldp_off'=>$lldp,'rules_off'=>$rules,'alerts_off'=>$alerts,'key_ready'=>$key];
+        'lldp_off'=>$lldp,'lldp_ok'=>$lldpOk,'lldp_opted_in'=>$lldpDevices,
+        'rules_off'=>$rules,'alerts_off'=>$alerts,'key_ready'=>$key];
 }
 
 /** Plain-language names for every switch that can make the effective health gate refuse polling. */
@@ -553,7 +597,7 @@ function snmp_health_monitoring_gate_status(array$raw,?array$window,bool$stopReq
     if(!$polling)$reason('polling_enabled','off');
     if($ongoing){
         foreach(['discovery_off'=>'discovery_enabled','v2c_off'=>'allow_v2c','interfaces_ok'=>'interfaces_enabled',
-            'lldp_off'=>'lldp_topology_enabled','rules_off'=>'rules_enabled','alerts_off'=>'alerts_enabled']as$flag=>$switch)
+            'lldp_ok'=>'lldp_topology_enabled','rules_off'=>'rules_enabled','alerts_off'=>'alerts_enabled']as$flag=>$switch)
             if($preflight[$flag]!==true)$reason($switch,($raw[$switch]??null)!==true?'not_off'
                 :(isset(MP_SNMP_HEALTH_OPT_INS[$switch])?'on_without_opt_in':'on'));
         if($preflight['key_ready']!==true)$reason('credential_master_key_b64','missing');
@@ -1010,6 +1054,8 @@ function snmp_health_extra_db_disable(PDO$pdo,array$spec,string$switch):array
     if($safe===null||!isset(MP_SNMP_HEALTH_OPT_INS[$switch]))throw new InvalidArgumentException('invalid extra scope');
     if($switch==='interfaces_enabled'){
         if(!snmp_collector_interface_runs_available($pdo))return['runs_cancelled'=>0,'leases_cleared'=>0];
+    }elseif($switch==='lldp_topology_enabled'){
+        if(!snmp_collector_lldp_runs_available($pdo))return['runs_cancelled'=>0,'leases_cleared'=>0];
     }else throw new InvalidArgumentException('invalid extra operation');
     if($pdo->inTransaction())throw new RuntimeException('extra transaction already active');
     $profileIds=array_values(array_unique(array_map('intval',array_column($safe['targets'],'profile_id'))));
@@ -1025,10 +1071,13 @@ function snmp_health_extra_db_disable(PDO$pdo,array$spec,string$switch):array
         $profileLock->execute(array_merge([$safe['tenant_id'],$safe['client_id']],$profileIds));
         if(array_map('intval',$profileLock->fetchAll(PDO::FETCH_COLUMN))!==$profileIds)
             throw new DomainException('extra profile fence refused');
-        $runs=tenant_prepare($pdo,"SELECT id,profile_id,collector_agent_id,lease_generation FROM network_interface_runs
-            WHERE tenant_id=? AND profile_id IN ($marks) AND run_status='running' ORDER BY id FOR UPDATE",$safe['tenant_id']);
+        $runs=$switch==='interfaces_enabled'
+            ?tenant_prepare($pdo,"SELECT id,profile_id,collector_agent_id,lease_generation FROM network_interface_runs
+                WHERE tenant_id=? AND profile_id IN ($marks) AND run_status='running' ORDER BY id FOR UPDATE",$safe['tenant_id'])
+            :tenant_prepare($pdo,"SELECT id,profile_id,collector_agent_id,lease_generation FROM network_lldp_runs
+                WHERE tenant_id=? AND profile_id IN ($marks) AND run_status='running' ORDER BY id FOR UPDATE",$safe['tenant_id']);
         $runs->execute(array_merge([$safe['tenant_id']],$profileIds));$running=$runs->fetchAll();
-        if(snmp_collector_interface_state_available($pdo)){
+        if($switch==='interfaces_enabled'&&snmp_collector_interface_state_available($pdo)){
             $quiet=tenant_prepare($pdo,"UPDATE network_interfaces i
                 JOIN network_interface_runs r ON r.tenant_id=i.tenant_id AND r.device_id=i.device_id
                 SET i.rate_state='unavailable',i.in_bps=NULL,i.out_bps=NULL,
@@ -1036,10 +1085,16 @@ function snmp_health_extra_db_disable(PDO$pdo,array$spec,string$switch):array
                 WHERE r.tenant_id=? AND r.profile_id IN ($marks) AND r.run_status='running'",$safe['tenant_id']);
             $quiet->execute(array_merge([snmp_collector_db_time(snmp_collector_now()),$safe['tenant_id']],$profileIds));
         }
-        $cancel=tenant_prepare($pdo,"UPDATE network_interface_runs
-            SET run_status='cancelled',failure_code='',interface_count=0,sys_uptime_ticks=NULL,
-                report_hash='',observed_at=NULL,finished_at=GREATEST(started_at,NOW())
-            WHERE tenant_id=? AND profile_id IN ($marks) AND run_status='running'",$safe['tenant_id']);
+        $cancel=$switch==='interfaces_enabled'
+            ?tenant_prepare($pdo,"UPDATE network_interface_runs
+                SET run_status='cancelled',failure_code='',interface_count=0,sys_uptime_ticks=NULL,
+                    report_hash='',observed_at=NULL,finished_at=GREATEST(started_at,NOW())
+                WHERE tenant_id=? AND profile_id IN ($marks) AND run_status='running'",$safe['tenant_id'])
+            :tenant_prepare($pdo,"UPDATE network_lldp_runs
+                SET run_status='cancelled',failure_code='',neighbor_count=0,sys_uptime_ticks=NULL,
+                    remote_table_change_ticks=NULL,local_chassis_subtype=NULL,local_chassis_id_hex='',
+                    report_hash='',observed_at=NULL,finished_at=GREATEST(started_at,NOW())
+                WHERE tenant_id=? AND profile_id IN ($marks) AND run_status='running'",$safe['tenant_id']);
         $cancel->execute(array_merge([$safe['tenant_id']],$profileIds));$cancelled=$cancel->rowCount();
         $cleared=0;
         foreach(is_array($running)?$running:[]as$run){

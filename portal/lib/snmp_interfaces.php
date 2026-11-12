@@ -74,11 +74,7 @@ function snmp_interface_runtime_ready(
  */
 function snmp_interface_window_admits(?array $window,int $deviceId,?DateTimeImmutable $now=null): bool
 {
-    if($window===null||$deviceId<=0)return false;
-    $safe=snmp_health_pilot_window_sanitize($window,$now,false);
-    if($safe===null)return false;
-    if($safe['kind']===MP_SNMP_HEALTH_PILOT_KIND)return snmp_health_pilot_window_deadline($safe,$now)!==null;
-    return in_array($deviceId,snmp_health_admission_opt_in($safe,'interfaces_enabled',$now),true);
+    return snmp_health_extra_window_admits($window,'interfaces_enabled',$deviceId,$now);
 }
 
 /**
@@ -88,17 +84,7 @@ function snmp_interface_window_admits(?array $window,int $deviceId,?DateTimeImmu
 function snmp_interface_lease_expiry(
     array $window,DateTimeImmutable $now,DateTimeImmutable $acquiredAt,int $leaseSec
 ): ?DateTimeImmutable {
-    $safe=snmp_health_pilot_window_sanitize($window,$now,false);
-    if($safe===null||$leaseSec<=0||$acquiredAt>$now)return null;
-    $expiry=$now->modify('+'.$leaseSec.' seconds');
-    $cap=$acquiredAt->modify('+'.MP_SNMP_INTERFACE_MAX_LEASE_SEC.' seconds');
-    if($cap<$expiry)$expiry=$cap;
-    if($safe['kind']===MP_SNMP_HEALTH_PILOT_KIND){
-        $deadline=snmp_health_pilot_window_deadline($safe,$now);
-        if($deadline===null)return null;
-        if($deadline<$expiry)$expiry=$deadline;
-    }
-    return $expiry>$now?$expiry:null;
+    return snmp_health_extra_lease_expiry($window,$now,$acquiredAt,$leaseSec,MP_SNMP_INTERFACE_MAX_LEASE_SEC);
 }
 
 /** The combined collector must support the health contract and advertise the dedicated capability. */

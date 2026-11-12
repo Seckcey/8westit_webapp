@@ -12,7 +12,7 @@ polling off. Use `start-monitoring` for ongoing health monitoring and `start` fo
 - The collector must be online and advertise `snmp_collector` on a canonical stable Windows 1.x
   build at or above `1.21.0`. The signed `1.26.24` build implements the existing health, interface
   and LLDP wire contracts. Interface and LLDP also require their dedicated capabilities. Both stay
-  off when monitoring starts; port listing has its own reviewed step below.
+  off when monitoring starts; each has its own reviewed step below.
 - Every selected credential must already be active SNMPv3 authPriv. The controller never reads or
   prints the encrypted credential value.
 - The protected health-schema introspector must report the exact five-table schema with no drift.
@@ -64,13 +64,14 @@ short lease and a shorter credential envelope. Claims, credentials, renewals and
 current tenant/client/agent, the pinned profile and target, credential metadata and the exact lease
 generation. Missing, malformed, retired or unsafe state, Stop, and conflicting config gates
 disable the relevant runtime paths. Lease release remains available. Ongoing admission grants
-health polling, plus port listing only for the devices that the step below opts in.
+health polling, plus port listing and link mapping only for the devices that their steps opt in.
 
 ### What silently stops health checks
 
 While ongoing monitoring is admitted, the effective gate turns polling off for every device if
-discovery, v2c, LLDP, interface rules or network alerts is on, if port listing is on without an
-admission opt-in, if `polling_enabled` is off, or if the credential key is missing. Administrators
+discovery, v2c, interface rules or network alerts is on, if port listing or link mapping is on
+without its own admission opt-in, if `polling_enabled` is off, or if the credential key is
+missing. Administrators
 of the owning tenant see a warning on Network, Network monitoring and the Health board naming the
 switch. The `audit` and `audit-monitoring` receipts carry the same `monitoring_gate` status and
 print one line to stderr, for example
@@ -154,6 +155,37 @@ profiles and clears only the leases they hold, then removes the opt-in and write
 gate drift and also without an admission (the named profiles fence the cleanup). Stop still
 cancels interface runs as before. After Stop, run `disable-interfaces` before the next
 `start-monitoring`, which refuses while the switch is on.
+
+### Link mapping beside ongoing monitoring
+
+`lldp_topology_enabled` follows the same pattern with its own opt-in (`lldp_device_ids`), its own
+steps and its own 300-second total lease cap (`MP_SNMP_LLDP_MAX_LEASE_SEC`). It never depends on
+port listing: link mapping can run with `interfaces_enabled` off, one operation's opt-in never
+admits the other, and the gate accepts each switch only with its own opt-in. With both on, both
+opt-ins must be present. The config must already contain a literal
+`'lldp_topology_enabled' => false`.
+
+```bash
+sudo flock -n /run/lock/8west-deploy.lock \
+  /usr/bin/php /srv/8west/apps/milepost/current/cron/snmp_health_pilot.php enable-lldp \
+  --tenant-id=1 --client-id=1 --agent-id=10 \
+  --target=2:3:1:192.168.0.145 \
+  --target=3:4:2:192.168.0.51 \
+  --confirm=ENABLE_SNMP_LLDP_FOR_ADMITTED_DEVICES
+```
+
+```bash
+sudo flock -n /run/lock/8west-deploy.lock \
+  /usr/bin/php /srv/8west/apps/milepost/current/cron/snmp_health_pilot.php disable-lldp \
+  --tenant-id=1 --client-id=1 --agent-id=10 \
+  --target=2:3:1:192.168.0.145 \
+  --target=3:4:2:192.168.0.51 \
+  --confirm=DISABLE_SNMP_LLDP_FOR_ADMITTED_DEVICES
+```
+
+They check, order and compensate exactly like the port-listing steps, cancel only LLDP generations
+on disable, and write `snmp_lldp_enabled` and `snmp_lldp_disabled` audit rows. Stop cancels LLDP
+runs as before. After Stop, run `disable-lldp` before the next `start-monitoring`.
 
 ### Retention and rollups
 

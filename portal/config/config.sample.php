@@ -536,6 +536,8 @@ return [
         // enable-interfaces step has recorded a per-device opt-in in the admission; otherwise the
         // effective gate turns ALL health polling off. Never flip it here by hand while monitoring.
         'interfaces_enabled'=> false,
+        // Read-only LLDP neighbors. Beside ongoing monitoring only after the controller's
+        // enable-lldp step has recorded its own per-device opt-in; it never needs interfaces.
         'lldp_topology_enabled'=> false,
         'allow_v2c'         => false,
         // Server-side incident gate. Exact-device policies and alerts.enabled remain independent.

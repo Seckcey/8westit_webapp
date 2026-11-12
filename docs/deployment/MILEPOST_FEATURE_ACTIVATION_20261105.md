@@ -182,6 +182,9 @@ These notes change how the activation above is operated; they record no new prod
   `enable-interfaces` records a per-device opt-in in the admission; `disable-interfaces` is the
   inverse. Both write audit rows. See
   [port listing beside ongoing monitoring](../SNMP_HEALTH_PILOT_CONTROLLER.md#port-listing-beside-ongoing-monitoring).
+- **Link mapping has its own step too.** `enable-lldp` and `disable-lldp` do the same for
+  `lldp_topology_enabled`, with their own opt-in and audit rows and no dependency on port listing.
+  See [link mapping beside ongoing monitoring](../SNMP_HEALTH_PILOT_CONTROLLER.md#link-mapping-beside-ongoing-monitoring).
   Discovery stays off and keeps its hard interlock.
 - **The rollup job is not scheduled by any release.** The natural rollups above ran on the host of
   that time. `cron/snmp_health_rollup.php --apply` must have its own cron line on the current
