@@ -463,7 +463,8 @@ function westy_network_mermaid(array $model): string
 
 /**
  * Deterministic Mermaid flowchart of the saved map. Node ids are n1, n2… in map order, never a key or
- * a name; labels are reduced. Inferred links, and links that are stale or missing, are dotted.
+ * a name; labels are reduced. Inferred and missing links are dotted. A stale link keeps its class's
+ * line and says "stale", as the page draws it.
  */
 function westy_network_map_mermaid(array $map): string
 {
@@ -489,7 +490,7 @@ function westy_network_map_mermaid(array $map): string
         if ($state === 'stale') $words[] = 'stale'; elseif ($state === 'missing') $words[] = 'gone';
         if (($link['medium'] ?? '') === 'wireless') $words[] = 'wireless';
         if ($words !== []) $label = trim($label . ' (' . implode(', ', $words) . ')');
-        $arrow = $link['class'] === 'inferred' || $state !== 'present' ? '-.-' : '---';
+        $arrow = $link['class'] === 'inferred' || $state === 'missing' ? '-.-' : '---';
         $lines[] = '  ' . $ids[$link['from']] . ' ' . $arrow . ($label !== '' ? '|"' . $label . '"|' : '') . ' ' . $ids[$link['to']];
     }
     $lines[] = '  classDef gone stroke-dasharray: 5 4';
@@ -500,7 +501,8 @@ function westy_network_map_mermaid(array $map): string
  * The saved map's drawing for the reply: the narrow layout the page draws (network_map_view_layout),
  * each box's words and each line's route, with only definition keys besides (a device's type, state and
  * markers; a link's class, state and medium) and the dash pattern network_map_link_dash() gives it. Icons,
- * glyphs, badges and the legend come from network_map_types.php, for only what this map draws.
+ * glyphs, badges, the word a stale link is marked with, and the legend come from network_map_types.php,
+ * for only what this map draws.
  */
 function westy_network_map_drawing(array $result): array
 {
@@ -543,12 +545,16 @@ function westy_network_map_drawing(array $result): array
         }
         if ($entries !== []) $legend[] = ['title' => $title, 'entries' => $entries];
     }
-    $icons = []; $glyphs = []; $badges = [];
+    $icons = []; $glyphs = []; $badges = []; $stateMarks = [];
     foreach ($keys['types'] as $type) $icons[$type] = MP_NETWORK_MAP_NODE_TYPES[$type]['icon'];
     foreach ($keys['media'] as $medium) $glyphs[$medium] = MP_NETWORK_MAP_MEDIA[$medium]['glyph'];
     foreach ($keys['markers'] as $marker) $badges[$marker] = MP_NETWORK_MAP_MARKERS[$marker]['badge'];
+    // The word a link in this state is marked with ("stale"), as the page draws it beside the line.
+    foreach ($keys['states'] as $state) {
+        if (is_string(MP_NETWORK_MAP_LINK_STATES[$state]['marker'] ?? null)) $stateMarks[$state] = MP_NETWORK_MAP_LINK_STATES[$state]['marker'];
+    }
     return ['layout' => $nodes === [] ? null : ['width' => $layout['width'], 'height' => $layout['height'], 'nodes' => $nodes, 'edges' => $edges],
-        'icons' => $icons, 'glyphs' => $glyphs, 'badges' => $badges, 'legend' => $legend];
+        'icons' => $icons, 'glyphs' => $glyphs, 'badges' => $badges, 'state_marks' => $stateMarks, 'legend' => $legend];
 }
 
 /** The drawing that rides the reply: the same layout the page draws, its legend, and Mermaid text. */
@@ -561,7 +567,7 @@ function westy_network_diagram_payload(array $result): array
         $base = ['tool' => MP_WESTY_NETWORK_TOOL, 'source' => 'map', 'title' => 'Network map · ' . $client, 'page' => $page];
         if (($result['source'] ?? '') === 'building' || !is_array($result['map'] ?? null)) {
             return $base + ['state' => 'building', 'message' => network_map_building_message(), 'layout' => null,
-                'icons' => [], 'glyphs' => [], 'badges' => [], 'legend' => [], 'mermaid' => ''];
+                'icons' => [], 'glyphs' => [], 'badges' => [], 'state_marks' => [], 'legend' => [], 'mermaid' => ''];
         }
         $map = $result['map'];
         $messages = network_map_messages($map);

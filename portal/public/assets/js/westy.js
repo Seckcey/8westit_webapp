@@ -250,6 +250,13 @@
         var word = svgEl('text', { x: num(e.mid_x), y: num(e.mid_y - 6), 'text-anchor': 'middle', 'class': 'nm-link-label' });
         if (word) { word.textContent = 'inferred'; svg.appendChild(word); }
       }
+      // A stale link keeps its class's line, drawn faded, and is marked in words ("stale"), below
+      // "inferred" when the link has both, exactly as the page marks it.
+      var mark = own(d.state_marks, e.state);
+      if (mark !== null) {
+        var stateWord = svgEl('text', { x: num(e.mid_x), y: num(e.mid_y + (e['class'] === 'inferred' ? 8 : -6)), 'text-anchor': 'middle', 'class': 'nm-link-state' });
+        if (stateWord) { stateWord.textContent = mark; svg.appendChild(stateWord); }
+      }
       if (isKey(e.medium)) {
         var glyph = iconEl(own(d.glyphs, e.medium), e.mid_x - 7, e.mid_y - 7, 14, 'nm-medium');
         if (glyph) svg.appendChild(glyph);
@@ -285,6 +292,11 @@
     if (en.group === 'media') {
       var glyph = iconEl(own(d.glyphs, en.key), 13, 1, 14, 'nm-medium');
       if (glyph) lineBox.appendChild(glyph);
+    }
+    var stateMark = en.group === 'states' ? own(d.state_marks, en.key) : null;
+    if (stateMark !== null) {
+      var markText = svgEl('text', { x: '20', y: '7', 'text-anchor': 'middle', 'class': 'nm-link-state' });
+      if (markText) { markText.textContent = stateMark; lineBox.appendChild(markText); }
     }
     return lineBox;
   }

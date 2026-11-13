@@ -417,6 +417,18 @@ wm_t('every drawn link carries its own class and state and exactly the dash netw
     && in_array(MP_NETWORK_MAP_LINK_STATES['missing']['dash'], $statesSeen, true)
     // A stale link keeps its own class's pattern (it is drawn faded and marked "stale").
     && count(array_filter($statesSeen, static fn($dash, string $k): bool => str_ends_with($k, '/stale') && $dash === MP_NETWORK_MAP_LINK_CLASSES[explode('/', $k)[0]]['dash'], ARRAY_FILTER_USE_BOTH)) === 1);
+$statefulPayload = westy_network_diagram_payload($stateful);
+$stateEntries = [];
+foreach ($statefulPayload['legend'] as $group) foreach ($group['entries'] as $entry) if ($entry['group'] === 'states') $stateEntries[$entry['key']] = $entry;
+wm_t('a stale link is marked with the definition\'s own word, "stale"; a map with no stale link sends no mark',
+    MP_NETWORK_MAP_LINK_STATES['stale']['marker'] === 'stale' && $statefulPayload['state_marks'] === ['stale' => 'stale'] && $payload['state_marks'] === []
+    && !isset(MP_NETWORK_MAP_LINK_STATES['missing']['marker']));
+wm_t('the legend lists the stale and missing states with the definition\'s words, and a stale sample keeps its class\'s pattern',
+    array_keys($stateEntries) === ['stale', 'missing'] && $stateEntries['stale']['meaning'] === MP_NETWORK_MAP_LINK_STATES['stale']['meaning']
+    && $stateEntries['stale']['dash'] === MP_NETWORK_MAP_LINK_CLASSES['confirmed']['dash'] && $stateEntries['missing']['dash'] === MP_NETWORK_MAP_LINK_STATES['missing']['dash']);
+$staleMermaid = westy_network_map_mermaid($stateful['map']);
+wm_t('in Mermaid a stale link keeps its class\'s line and says stale, and a missing link is dotted and says gone',
+    preg_match('/^  n[0-9]+ ---\|"[^"]*\(stale\)"\| n[0-9]+$/m', $staleMermaid) === 1 && preg_match('/^  n[0-9]+ -\.-\|"[^"]*gone\)"\| n[0-9]+$/m', $staleMermaid) === 1);
 $inferredEdge = array_values(array_filter($payload['layout']['edges'], static fn(array $e): bool => $e['class'] === 'inferred'))[0] ?? [];
 wm_t('the inferred line is dotted by the definition, not by the bubble', ($inferredEdge['dash'] ?? null) === MP_NETWORK_MAP_LINK_CLASSES['inferred']['dash']);
 $fieldsOk = true;

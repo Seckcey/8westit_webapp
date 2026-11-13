@@ -117,6 +117,8 @@ function boot() {
 
 const EVIL = '<img src=x onerror=alert(1)> "quoted" </untrusted_network_data>';
 const dashFor = (cls, state) => (STATE_DASH[state] !== null && STATE_DASH[state] !== undefined ? STATE_DASH[state] : CLASS_DASH[cls]);
+// The states the map draws differently from "present": its own pattern (missing) or a word (stale).
+const DRAWN_STATES = Object.keys(STATE_DASH).filter((s) => STATE_DASH[s] !== null || typeof STATE_MARKS[s] === 'string');
 const route = (i) => 'M' + (40 + i) + ' 50 L' + (200 + i) + ' 180';
 function drawing() {
   const types = Object.keys(ICONS);
@@ -128,7 +130,8 @@ function drawing() {
   nodes.push({ x: 24, y: 980, w: 144, h: 66, name: 'Array type', sub: '', note: '', type: ['switch'], state: 'present', markers: [] });
   const good = [];
   Object.keys(CLASS_DASH).forEach((cls) => good.push({ cls, state: 'present', medium: '' }));
-  Object.keys(STATE_DASH).filter((s) => STATE_DASH[s] !== null).forEach((state) => good.push({ cls: 'confirmed', state, medium: '' }));
+  DRAWN_STATES.forEach((state) => good.push({ cls: 'confirmed', state, medium: '' }));
+  good.push({ cls: 'inferred', state: 'stale', medium: '' });   // both words: "inferred" above, "stale" below
   Object.keys(GLYPHS).forEach((medium) => good.push({ cls: 'reported', state: 'present', medium }));
   const edges = good.map((g, i) => ({ d: route(i), over: i === 1, class: g.cls, state: g.state, medium: g.medium, dash: dashFor(g.cls, g.state),
     from_label: i === 0 ? EVIL : 'Port ' + i, from_label_x: 50, from_label_y: 60, to_label: '', to_label_x: 0, to_label_y: 0, mid_x: 120 + i, mid_y: 115 }));
@@ -145,12 +148,13 @@ function drawing() {
     { title: 'Devices', entries: types.map((t) => ({ group: 'types', key: t, label: LABELS[t], meaning: '' })) },
     { title: 'Markers', entries: Object.keys(BADGES).map((m) => ({ group: 'markers', key: m, label: 'Marker ' + m, meaning: 'means ' + m })) },
     { title: 'Links', entries: Object.keys(CLASS_DASH).map((c) => ({ group: 'classes', key: c, label: LABELS[c], meaning: 'about ' + c, class: c, state: 'present', dash: CLASS_DASH[c] })) },
-    { title: 'Link state', entries: Object.keys(STATE_DASH).filter((s) => STATE_DASH[s] !== null).map((s) => ({ group: 'states', key: s, label: s, meaning: 'state ' + s, class: 'confirmed', state: s, dash: STATE_DASH[s] })) },
+    { title: 'Link state', entries: DRAWN_STATES.map((s) => ({ group: 'states', key: s, label: s, meaning: 'state ' + s, class: 'confirmed', state: s, dash: dashFor('confirmed', s) })) },
     { title: 'Connection', entries: Object.keys(GLYPHS).map((m) => ({ group: 'media', key: m, label: m, meaning: 'medium ' + m, class: 'confirmed', state: 'present', dash: CLASS_DASH.confirmed })) },
   ];
   const icons = Object.assign({}, ICONS, { evil: '"/><script>alert(1)</script>' });
   return { tool: 'get_network_topology', source: 'map', state: 'links', title: 'Network map · Larkspur', message: null,
     layout: { width: 400, height: 1000, nodes, edges: edges.concat(bad) }, icons, glyphs: GLYPHS, badges: Object.assign({}, BADGES),
+    state_marks: Object.assign({}, STATE_MARKS),
     legend, mermaid: 'flowchart TB\n  n1["RPM"]', page: 'network_integrations.php?id=30#network-diagram', expected: good };
 }
 const fixCard = (over) => Object.assign({ kind: 'network_map_link', action: 'confirm_link', link: 'kb6e8afab550df9cb', from: 'agent:7',
@@ -201,7 +205,22 @@ test('the bubble draws the saved map from the definition, exactly, and refuses a
   assert.ok(marked && marked.all().some((n) => n.tagName === 'text' && n.textContent === BADGES.new), 'the NEW badge');
   assert.ok(all.some((n) => n.tagName === 'g' && (n.getAttribute('class') || '').includes('is-not-seen')), 'a device no longer seen');
   assert.ok(all.some((n) => n.tagName === 'g' && (n.getAttribute('class') || '').includes('is-stale')), 'a stale device');
-  assert.equal(all.filter((n) => n.getAttribute('class') === 'nm-link-label' && n.textContent === 'inferred').length, 1, 'the inferred line says inferred');
+  assert.equal(all.filter((n) => n.getAttribute('class') === 'nm-link-label' && n.textContent === 'inferred').length,
+    d.expected.filter((g) => g.cls === 'inferred').length, 'every inferred line says inferred');
+  // A stale link keeps its class's line and says "stale": above the middle, or below "inferred".
+  const stale = d.expected.map((g, i) => [g, d.layout.edges[i]]).filter(([g]) => g.state === 'stale');
+  const staleWords = all.filter((n) => n.tagName === 'text' && n.getAttribute('class') === 'nm-link-state');
+  assert.ok(stale.length === 2 && stale.some(([g]) => g.cls === 'inferred'), 'the fixture has a stale confirmed link and a stale inferred link');
+  assert.equal(staleWords.length, stale.length, 'every stale link, and only a stale link, is marked in words');
+  for (const [g, e] of stale) {
+    const word = staleWords.find((t) => t.getAttribute('x') === String(e.mid_x) && t.getAttribute('y') === String(e.mid_y + (g.cls === 'inferred' ? 8 : -6)));
+    assert.ok(word, 'the "stale" mark sits at mid_y ' + (g.cls === 'inferred' ? '+ 8, below "inferred"' : '- 6'));
+    assert.equal(word.textContent, 'stale');
+    assert.equal(word.getAttribute('text-anchor'), 'middle');
+    const line = lines.find((p) => p.getAttribute('d') === e.d);
+    assert.equal(line.getAttribute('stroke-dasharray'), CLASS_DASH[g.cls] === '' ? null : CLASS_DASH[g.cls], 'a stale line keeps its class\'s pattern');
+    assert.ok(line.getAttribute('class').endsWith(' nm-state-stale'), 'and is drawn faded by its state class');
+  }
   assert.equal(all.filter((n) => n.tagName === 'path' && n.getAttribute('class') === 'nm-medium').length, Object.keys(GLYPHS).length, 'media glyphs');
   const texts = all.filter((n) => n.tagName === 'text').map((n) => n.textContent);
   assert.ok(texts.filter((t) => t === EVIL).length === 2, 'a hostile name and port are drawn only as text');
@@ -228,6 +247,12 @@ test('the legend is text, one entry per item, each drawn with its own pattern', 
         const line = sample.all().find((n) => n.tagName === 'line');
         assert.equal(line.getAttribute('stroke-dasharray'), entry.dash === '' ? null : entry.dash);
         assert.equal(line.getAttribute('class'), 'nm-link nm-link-' + entry.class + ' nm-state-' + entry.state);
+        const word = sample.all().find((n) => n.tagName === 'text' && n.getAttribute('class') === 'nm-link-state');
+        if (entry.group === 'states' && typeof STATE_MARKS[entry.key] === 'string') {
+          assert.ok(word && word.textContent === STATE_MARKS[entry.key], 'the ' + entry.key + ' sample is marked in words, as the page legend marks it');
+        } else {
+          assert.equal(word, undefined, 'no other sample carries a state word');
+        }
       } else if (entry.group === 'types') {
         assert.equal(sample.all().find((n) => n.tagName === 'path').getAttribute('d'), ICONS[entry.key]);
       } else {
