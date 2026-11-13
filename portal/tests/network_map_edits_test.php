@@ -163,6 +163,26 @@ nme_t('with the layout locked, unplaced devices go below the placed ones and nev
     $lockedBoxes['unifi:gw']['x'] === 40 && $lockedBoxes['unifi:gw']['y'] === 30
     && array_filter($lockedBoxes, static fn(array $b): bool => $b['id'] !== 'unifi:gw' && $b['y'] <= 30 + MP_TOPOLOGY_VIEW_WIDE['node_h']) === []);
 nme_t('"lock" saves the positions the wide drawing shows', network_map_layout_positions($lockedOnly, MP_TOPOLOGY_VIEW_WIDE)['unifi:gw'] === [40, 30]);
+// A person's label and a node key stay inside their attributes in the editor and the draggable drawing.
+$evilLabel = '"><script>alert(1)</script>';
+$evilKey = 'agent:7"><script>alert(2)</script>';
+$hostile = $map;
+$hostile['nodes'][2]['key'] = $evilKey; $hostile['nodes'][2]['aliases'] = [$evilKey];
+$hostile['links'][1]['from'] = $evilKey;
+ob_start();
+render_network_map_card(['state' => 'ready', 'map' => $hostile, 'map_version' => 7, 'built_at' => '2026-11-12 17:59:00', 'created_at' => '2026-11-01 08:00:00'],
+    null, 30, [$edit('node_label', $evilKey, ['label' => $evilLabel])], 'csrf-token-1');
+$hostileHtml = (string)ob_get_clean();
+$doc = new DOMDocument();
+libxml_use_internal_errors(true);
+$doc->loadHTML('<?xml encoding="UTF-8"><body>' . $hostileHtml . '</body>');
+libxml_clear_errors();
+$hx = new DOMXPath($doc);
+$labelInputs = array_values(array_filter(iterator_to_array($hx->query('//input[@name="label"]')), static fn(DOMElement $i): bool => $i->getAttribute('value') === $evilLabel));
+$keyed = array_values(array_filter(iterator_to_array($hx->query('//a[@data-nm-key]')), static fn(DOMElement $a): bool => $a->getAttribute('data-nm-key') === $evilKey));
+nme_t('a hostile label and node key become no markup in the editor or the drawing', $hx->query('//script[not(@src)]')->length === 0 && $hx->query('//script')->length === 1);
+nme_t('the rename field holds the hostile label as its value, escaped', count($labelInputs) === 1);
+nme_t('the draggable device holds the hostile key in data-nm-key, escaped', count($keyed) === 1);
 // NEW means first seen after the last "Mark map reviewed", not after the map's first build.
 $fresh = $map;
 $fresh['nodes'][] = $node('agent:9', 'computer', 'NEW-LAPTOP', ['first_seen_at' => '2026-11-11T12:00:00Z']);
