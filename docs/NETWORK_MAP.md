@@ -68,6 +68,16 @@ checks), and missing when the latest data no longer has it.
 
   Output is counts only. Exit code 1 means a client or tenant failed and is worth a look in the log.
 
+  `/srv/8west/logs/milepost` is not group-writable, so create the lock and log files first, owned by
+  `eightwest-milepost` with mode 0640, exactly as for the SNMP health rollup:
+
+  ```
+  sudo install -o eightwest-milepost -g eightwest-milepost -m 0640 /dev/null /srv/8west/logs/milepost/.network-map-build.lock
+  sudo install -o eightwest-milepost -g eightwest-milepost -m 0640 /dev/null /srv/8west/logs/milepost/network-map-build.log
+  ```
+
+  Without them the job cannot take its lock or write its log, and fails before it builds anything.
+
 - **When the page rebuilds it:**
   - A client with no map yet gets one built when the map is first opened, so maps appear even before
     the cron line is installed.

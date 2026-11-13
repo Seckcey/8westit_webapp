@@ -1,6 +1,10 @@
 <?php
 /**
- * Westy's read-only tool get_network_topology, and the map that rides Westy's reply.
+ * Westy's tool get_network_topology, and the map that rides Westy's reply.
+ *
+ * It changes nothing on the network, and never writes an edit, a device, a job or an alert. Its one
+ * write is the same derived one opening the network page makes: reading the map can build a missing
+ * map or refresh an old one in Milepost's own map tables (see WHAT IT READS).
  *
  * WHAT IT READS. The client's saved automatic network map with administrators' edits applied: the map
  * the client's network page draws. It is read with network_map_for_page() (network_map_current(), which

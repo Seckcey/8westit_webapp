@@ -431,7 +431,7 @@
     if (isAdd ? !(MAP_NODE_RE.test(String(prop.from || '')) && MAP_NODE_RE.test(String(prop.to || ''))) : !MAP_LINK_RE.test(String(prop.link || ''))) return;
     var card = document.createElement('div');
     card.className = 'westy-card westy-map-fix';
-    card.appendChild(cardLine('westy-card-summary', 'Suggested map fix: ' + words));
+    card.appendChild(cardLine('westy-card-summary', 'Westy suggests (from what devices report): ' + words));
     card.appendChild(cardLine('westy-card-name',
       (typeof prop.from_name === 'string' && prop.from_name ? prop.from_name : 'A device') + ' ↔ '
       + (typeof prop.to_name === 'string' && prop.to_name ? prop.to_name : 'a device')));
