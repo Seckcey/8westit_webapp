@@ -251,7 +251,7 @@ $empty = snmp_topology_build([$device(1, 'a'), $device(2, 'b')], ['schema_availa
 $emptyPayload = westy_network_diagram_payload(['ok' => true, 'client' => ['id' => 30, 'name' => 'RPM'], 'topology' => $empty]);
 wn_t('LLDP unsupported: no drawing, and the honest message rides the reply',
     $emptyPayload['layout'] === null && $emptyPayload['state'] === 'unsupported'
-    && str_contains($emptyPayload['message']['body'], 'Turn on LLDP in each switch’s own settings'));
+    && str_contains($emptyPayload['message']['body'], 'The map can come from UniFi, or from a switch that reports its LLDP neighbours over SNMP.'));
 
 // ── when the tool runs ──
 wn_t('network questions run the tool', westy_network_question('Draw the network for this client')

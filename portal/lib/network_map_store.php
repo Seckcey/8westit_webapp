@@ -132,5 +132,23 @@ function network_map_current(PDO $pdo, int $tenantId, int $clientId, ?int $now =
         throw $e;
     }
     if ($saved === null) return ['state' => 'building'];
-    return ['state' => 'ready', 'map' => $saved['map'], 'map_version' => $saved['map_version'], 'built_at' => $saved['built_at']];
+    return ['state' => 'ready', 'map' => $saved['map'], 'map_version' => $saved['map_version'], 'built_at' => $saved['built_at'],
+        'created_at' => $saved['created_at'] ?? null];
+}
+
+/**
+ * The page's map: network_map_current(), except that a map that cannot be built never breaks the
+ * network page. The failure is logged by class only and the page keeps the SNMP diagram. Tenancy
+ * refusals are never swallowed.
+ */
+function network_map_for_page(PDO $pdo, int $tenantId, int $clientId): array
+{
+    try {
+        return network_map_current($pdo, $tenantId, $clientId);
+    } catch (TenantScopeMissing|TenantNotScoped $e) {
+        throw $e;
+    } catch (Throwable $e) {
+        error_log('[milepost] network map unavailable for the page: ' . get_class($e));
+        return ['state' => 'unavailable'];
+    }
 }

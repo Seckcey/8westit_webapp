@@ -182,9 +182,9 @@ $unsupported = snmp_topology_build([$device(1, 'rpm-a'), $device(2, 'rpm-b')],
     ['schema_available' => true, 'devices' => [1 => $run('failed', [], 'unsupported'), 2 => $run('failed', [], 'unsupported')]], $noIf, [1, 2], $now);
 $u = view_render($unsupported);
 view_t('LLDP unsupported shows the plain message and no drawing',
-    !str_contains($u, '<svg') && str_contains($u, 'LLDP is off on these devices')
-    && str_contains($u, 'Turn on LLDP in each switch’s own settings')
-    && str_contains($u, 'LLDP is off or not supported on this device'));
+    !str_contains($u, '<svg') && str_contains($u, 'These devices don’t report LLDP links')
+    && str_contains($u, 'The map can come from UniFi, or from a switch that reports its LLDP neighbours over SNMP.')
+    && str_contains($u, 'Doesn’t report its LLDP neighbours over SNMP'));
 $empty = snmp_topology_build([$device(1, 'a'), $device(2, 'b')],
     ['schema_available' => true, 'devices' => [1 => $run('completed'), 2 => $run('completed')]], $noIf, [1, 2], $now);
 $n = view_render($empty);

@@ -11,6 +11,8 @@ require_once __DIR__ . '/../lib/snmp_network_rules.php';
 require_once __DIR__ . '/../lib/snmp_interfaces.php';
 require_once __DIR__ . '/../lib/snmp_lldp_topology.php';
 require_once __DIR__ . '/../lib/snmp_topology_presentation.php';
+require_once __DIR__ . '/../lib/network_map_store.php';
+require_once __DIR__ . '/../lib/network_map_presentation.php';
 require_once __DIR__ . '/../lib/snmp_monitoring_gate_notice.php';
 enforce_https();
 
@@ -143,6 +145,9 @@ $data['topology']=snmp_topology_build(
     is_array($data['devices']??null)?$data['devices']:[],$data['lldp_snapshot'],$data['interface_snapshot'],
     $data['lldp_runtime_device_ids']
 );
+// The automatic map: saved, rebuilt first when missing or old. Until its migration is applied it is
+// 'unavailable' and the page keeps the SNMP diagram above.
+$data['network_map']=network_map_for_page(db(),tenant_require(),$clientId);
 $data['monitoring_ready']=snmp_health_runtime_ready(null,db());
 $data['monitoring_gate_notice']=snmp_monitoring_gate_notice($user,tenant_require(),$clientId);
 $csrf=csrf_token();

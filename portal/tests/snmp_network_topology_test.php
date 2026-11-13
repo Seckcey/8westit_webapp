@@ -127,8 +127,14 @@ topo_t('while link mapping is off, every state says so and says no check runs',
 topo_t('not_collected while off says it is off rather than pending',
     snmp_topology_state_message('not_collected', false)['title'] === 'Link mapping is off'
     && !str_contains(snmp_topology_state_message('not_collected', false)['body'], 'first hourly check'));
-topo_t('while link mapping is on, unsupported and not_collected still say when links will appear',
-    str_contains(snmp_topology_state_message('unsupported', true)['body'], 'Links appear after the next hourly check')
+foreach ([true, false] as $on) {
+    $words = implode(' ', snmp_topology_state_message('unsupported', $on));
+    topo_t('an "unsupported" answer never says LLDP is off or not enabled, and names UniFi as another source (link mapping ' . ($on ? 'on' : 'off') . ')',
+        preg_match('/LLDP is off|not enabled|turn on LLDP|off or not supported/i', $words) === 0
+        && str_contains($words, 'don’t report their LLDP neighbours over SNMP') && str_contains($words, 'UniFi'));
+}
+topo_t('while link mapping is on, unsupported says what the device lacks and not_collected says when links appear',
+    str_contains(snmp_topology_state_message('unsupported', true)['body'], 'don’t report their LLDP neighbours over SNMP')
     && str_contains(snmp_topology_state_message('not_collected', true)['body'], 'first hourly check'));
 
 // ── links ──

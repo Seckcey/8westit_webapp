@@ -34,7 +34,7 @@ function snmp_topology_node_note(array $node): array
     $lldp = is_array($node['lldp'] ?? null) ? $node['lldp'] : [];
     if (($node['retired'] ?? false) === true) return ['note' => 'Retired', 'tone' => 'muted'];
     if (($lldp['status'] ?? '') === 'failed') {
-        return ['note' => ($lldp['failure_code'] ?? '') === 'unsupported' ? 'LLDP off or not supported' : 'Link check failed', 'tone' => 'warn'];
+        return ['note' => ($lldp['failure_code'] ?? '') === 'unsupported' ? 'No LLDP over SNMP' : 'Link check failed', 'tone' => 'warn'];
     }
     if (($lldp['status'] ?? 'not_run') === 'not_run') return ['note' => 'No link check yet', 'tone' => 'muted'];
     if (($lldp['stale'] ?? false) === true) return ['note' => 'Links may be out of date', 'tone' => 'warn'];
@@ -374,7 +374,21 @@ function render_snmp_client_topology(?array $model, int $clientId): void
           <?php endforeach; ?>
           </ul>
         <?php endif; ?>
-        <?php if ($managed !== [] && $state !== 'unavailable'): ?>
+        <?php if ($state !== 'unavailable') render_snmp_topology_device_checks($model); ?>
+        <?php if (($model['truncated'] ?? false) === true): ?><p class="muted small">This diagram shows the first 64 devices, 48 unmanaged neighbours and 128 links.</p><?php endif; ?>
+      </div>
+    </section>
+    <?php
+}
+
+/** Each saved device's latest link-mapping check, in words. Shared by the SNMP diagram and the automatic map. */
+function render_snmp_topology_device_checks(?array $model): void
+{
+    $managed = array_values(array_filter(is_array($model['nodes'] ?? null) ? $model['nodes'] : [],
+        static fn($n): bool => is_array($n) && ($n['kind'] ?? '') === 'managed'));
+    if ($managed === []) return;
+    $deviceLink = static fn(array $node): string => '<a href="#network-device-' . (int)$node['device_id'] . '">' . e((string)$node['name']) . '</a>';
+    ?>
           <h4>Link mapping on each device</h4>
           <ul>
           <?php foreach ($managed as $node):
@@ -382,17 +396,13 @@ function render_snmp_client_topology(?array $model, int $clientId): void
             $observed = snmp_topology_iso_db($lldp['observed_at'] ?? null); $checked = snmp_topology_iso_db($lldp['checked_at'] ?? null);
             $words = match ((string)$lldp['status']) {
                 'completed' => 'Checked ' . ($observed !== '' && function_exists('time_ago') ? time_ago($observed) : 'recently') . ' · ' . (int)$lldp['neighbors_present'] . ' ' . ((int)$lldp['neighbors_present'] === 1 ? 'neighbour' : 'neighbours'),
-                'failed' => ($lldp['failure_code'] === 'unsupported' ? 'LLDP is off or not supported on this device' : 'The latest check did not complete') . ($checked !== '' && function_exists('time_ago') ? ' (' . time_ago($checked) . ')' : ''),
+                'failed' => ($lldp['failure_code'] === 'unsupported' ? 'Doesn’t report its LLDP neighbours over SNMP' : 'The latest check did not complete') . ($checked !== '' && function_exists('time_ago') ? ' (' . time_ago($checked) . ')' : ''),
                 'running' => 'A check is running now',
                 'cancelled' => 'The latest check was cancelled',
                 default => 'No link check yet',
             };?>
-            <li><?= $deviceLink((string)$node['id']) ?> <span class="<?= $note['tone'] === 'warn' ? 'network-status-warn' : 'muted' ?>"><?= e($words) ?></span><?= ($lldp['collection_on'] ?? false) ? '' : ' <span class="muted small">· link mapping off for this device</span>' ?></li>
+            <li><?= $deviceLink($node) ?> <span class="<?= $note['tone'] === 'warn' ? 'network-status-warn' : 'muted' ?>"><?= e($words) ?></span><?= ($lldp['collection_on'] ?? false) ? '' : ' <span class="muted small">· link mapping off for this device</span>' ?></li>
           <?php endforeach; ?>
           </ul>
-        <?php endif; ?>
-        <?php if (($model['truncated'] ?? false) === true): ?><p class="muted small">This diagram shows the first 64 devices, 48 unmanaged neighbours and 128 links.</p><?php endif; ?>
-      </div>
-    </section>
     <?php
 }
