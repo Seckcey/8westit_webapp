@@ -163,6 +163,21 @@ nme_t('with the layout locked, unplaced devices go below the placed ones and nev
     $lockedBoxes['unifi:gw']['x'] === 40 && $lockedBoxes['unifi:gw']['y'] === 30
     && array_filter($lockedBoxes, static fn(array $b): bool => $b['id'] !== 'unifi:gw' && $b['y'] <= 30 + MP_TOPOLOGY_VIEW_WIDE['node_h']) === []);
 nme_t('"lock" saves the positions the wide drawing shows', network_map_layout_positions($lockedOnly, MP_TOPOLOGY_VIEW_WIDE)['unifi:gw'] === [40, 30]);
+// NEW means first seen after the last "Mark map reviewed", not after the map's first build.
+$fresh = $map;
+$fresh['nodes'][] = $node('agent:9', 'computer', 'NEW-LAPTOP', ['first_seen_at' => '2026-11-11T12:00:00Z']);
+$render = static function (array $edits) use ($fresh): string {
+    ob_start(); render_network_map_card(['state' => 'ready', 'map' => $fresh, 'map_version' => 7, 'built_at' => '2026-11-12 17:59:00', 'created_at' => '2026-11-01 08:00:00'], null, 30, $edits, 'csrf-token-1');
+    return (string)ob_get_clean();
+};
+$beforeReview = $render([]);
+$afterReview = $render([$edit('reviewed', '', ['at' => '2026-11-12T09:00:00Z'])]);
+$laterDevice = $render([$edit('reviewed', '', ['at' => '2026-11-10T09:00:00Z'])]);
+nme_t('a device added after the first build is NEW until the map is marked reviewed, and then it is not',
+    str_contains($beforeReview, 'class="nm-badge nm-marker-new"') && !str_contains($afterReview, 'class="nm-badge nm-marker-new"') && str_contains($laterDevice, 'class="nm-badge nm-marker-new"')
+    && str_contains($beforeReview, 'name="action" value="mark_reviewed"'));
+nme_t('marking reviewed is a validated edit, stored per client with its time', $plan('mark_reviewed', [])
+    === [['op' => 'set', 'kind' => 'reviewed', 'subject' => '', 'value' => ['at' => gmdate('Y-m-d\TH:i:s\Z', $now)]]]);
 nme_t('every action has a plain done message', array_filter(MP_NETWORK_MAP_EDIT_ACTIONS, static fn(string $a): bool => network_map_edit_done($a) === 'Saved.') === []);
 
 echo "\nnetwork map edits: $pass passed, $fail failed\n";
