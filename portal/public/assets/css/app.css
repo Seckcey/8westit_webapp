@@ -957,7 +957,11 @@ a.network-topology-node:focus-visible .network-topology-node-box{stroke:var(--mp
 .nm-link-reported{stroke:var(--mp-accent);stroke-width:2.25}
 .nm-link-manual{stroke:var(--mp-info-ink);stroke-width:2.25}
 .nm-link-inferred{stroke:var(--slate);stroke-width:2}
-.nm-link.nm-state-stale{stroke:var(--mp-caution-ink)}
+.nm-link.nm-state-stale{opacity:.45}
+.nm-link-state{font-size:10.5px;font-weight:600;fill:var(--mp-caution-ink);paint-order:stroke;stroke:var(--surface);stroke-width:4px;stroke-linejoin:round}
+.nm-scroll{max-height:70vh;overflow:auto;border:1px solid var(--line);border-radius:var(--r-sm);background:var(--surface)}
+.nm-scroll:focus-visible{outline:3px solid var(--mp-focus);outline-offset:2px}
+.nm-figure .nm-legend{margin:0 0 12px}
 .nm-link.nm-state-missing{stroke:var(--slate);opacity:.6}
 .nm-link-label{font-size:10.5px;font-style:italic;fill:var(--slate);paint-order:stroke;stroke:var(--surface);stroke-width:4px;stroke-linejoin:round}
 .nm-medium{fill:none;stroke:var(--mp-accent-ink);stroke-width:1.6;stroke-linecap:round}

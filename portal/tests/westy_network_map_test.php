@@ -414,7 +414,9 @@ foreach ([$tool, $stateful] as $variant) {
 }
 wm_t('every drawn link carries its own class and state and exactly the dash network_map_link_dash() gives them, stale and missing included',
     $dashOk && count(array_filter(array_keys($statesSeen), static fn(string $k): bool => str_ends_with($k, '/stale') || str_ends_with($k, '/missing'))) === 2
-    && in_array(MP_NETWORK_MAP_LINK_STATES['stale']['dash'], $statesSeen, true) && in_array(MP_NETWORK_MAP_LINK_STATES['missing']['dash'], $statesSeen, true));
+    && in_array(MP_NETWORK_MAP_LINK_STATES['missing']['dash'], $statesSeen, true)
+    // A stale link keeps its own class's pattern (it is drawn faded and marked "stale").
+    && count(array_filter($statesSeen, static fn($dash, string $k): bool => str_ends_with($k, '/stale') && $dash === MP_NETWORK_MAP_LINK_CLASSES[explode('/', $k)[0]]['dash'], ARRAY_FILTER_USE_BOTH)) === 1);
 $inferredEdge = array_values(array_filter($payload['layout']['edges'], static fn(array $e): bool => $e['class'] === 'inferred'))[0] ?? [];
 wm_t('the inferred line is dotted by the definition, not by the bubble', ($inferredEdge['dash'] ?? null) === MP_NETWORK_MAP_LINK_CLASSES['inferred']['dash']);
 $fieldsOk = true;

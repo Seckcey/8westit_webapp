@@ -58,11 +58,15 @@ checks), and missing when the latest data no longer has it.
 `cron/network_map_build.php` rebuilds every active tenant's maps, oldest first, within a 4-minute budget.
 
 - **When it runs:** every 10 minutes.
-- **Install it** with this line on the application host (a release does not install it):
+- **Install it** with this line in `/etc/cron.d/milepost` on the application host (a release does not
+  install it). It runs as `eightwest-milepost`, with the same lock and log layout as the SNMP health
+  rollup:
 
   ```
-  0,10,20,30,40,50 * * * * www-data /usr/bin/php /srv/8west/apps/milepost/current/cron/network_map_build.php 2>&1 | /usr/bin/logger -t milepost-network-map
+  3,13,23,33,43,53 * * * * eightwest-milepost /usr/bin/flock -n /srv/8west/logs/milepost/.network-map-build.lock /usr/bin/php /srv/8west/apps/milepost/current/cron/network_map_build.php >> /srv/8west/logs/milepost/network-map-build.log 2>> /srv/8west/logs/milepost/php-error.log
   ```
+
+  Output is counts only. Exit code 1 means a client or tenant failed and is worth a look in the log.
 
 - **When the page rebuilds it:** opening a map rebuilds it when it is missing or more than 30 minutes
   old, so maps appear even before the cron line is installed.

@@ -4,8 +4,8 @@
  * towards every source; it writes only network_maps and network_map_nodes, never an edit, and never
  * calls an AI provider or a device. Run every 10 minutes. A release alone does not install this cron:
  *
- * /etc/cron.d example:
- * 0,10,20,30,40,50 * * * * www-data /usr/bin/php /srv/8west/apps/milepost/current/cron/network_map_build.php 2>&1 | /usr/bin/logger -t milepost-network-map
+ * /etc/cron.d/milepost line (same user, lock and log layout as the SNMP health rollup):
+ * 3,13,23,33,43,53 * * * * eightwest-milepost /usr/bin/flock -n /srv/8west/logs/milepost/.network-map-build.lock /usr/bin/php /srv/8west/apps/milepost/current/cron/network_map_build.php >> /srv/8west/logs/milepost/network-map-build.log 2>> /srv/8west/logs/milepost/php-error.log
  *
  * Output is counts only, never a client name or device detail.
  */

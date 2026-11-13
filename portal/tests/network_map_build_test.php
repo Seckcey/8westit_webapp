@@ -222,6 +222,11 @@ $matched = network_map_build($in(['agents' => [$agent(7, 'A7', [['ipv4' => '10.1
 nm_t('an explicit scan match can never join two agents into one device',
     $nodeOf($matched, 'agent:7') !== null && $nodeOf($matched, 'agent:8') !== null && $nodeWith($matched, 'lan:1')['key'] === 'agent:8');
 nm_t('a scan match to an agent outside this client is ignored', $nodeWith($matched, 'lan:2')['key'] === 'lan:2');
+$lease = network_map_build($in(['lan' => [$lan(60, '10.1.1.60', 'c4:00:00:00:00:60', ['last_seen_at' => '2026-11-12 16:00:00', 'hostname' => 'old-lease']),
+    $lan(61, '10.1.1.61', 'C4-00-00-00-00-60', ['last_seen_at' => '2026-11-12 17:30:00', 'hostname' => 'new-lease'])]]));
+nm_t('two current scan rows with one MAC are one host, from the newest row',
+    count($lease['nodes']) === 1 && $lease['nodes'][0]['key'] === 'mac:c4:00:00:00:00:60' && $lease['nodes'][0]['name'] === 'new-lease'
+    && $lease['nodes'][0]['ip'] === '10.1.1.61' && !in_array('lan:60', $lease['nodes'][0]['aliases'], true));
 $scannedThenEnrolled = network_map_build($in(['agents' => [$agent(20, 'NEW-PC', [['ipv4' => '10.1.1.20', 'mac' => 'b0:00:00:00:00:20']])],
     'lan' => [$lan(3, '10.1.1.20', 'b0:00:00:00:00:20')],
     'presence' => [['node_key' => 'mac:b0:00:00:00:00:20', 'alias_of' => null, 'first_seen_at' => '2026-10-01 09:00:00', 'last_seen_at' => '2026-11-12 17:00:00',

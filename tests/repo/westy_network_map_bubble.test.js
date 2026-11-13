@@ -40,6 +40,7 @@ const pick = (name, field) => {
 const ICONS = pick('MP_NETWORK_MAP_NODE_TYPES', 'icon');
 const CLASS_DASH = pick('MP_NETWORK_MAP_LINK_CLASSES', 'dash');
 const STATE_DASH = pick('MP_NETWORK_MAP_LINK_STATES', 'dash');
+const STATE_MARKS = pick('MP_NETWORK_MAP_LINK_STATES', 'marker');
 const GLYPHS = Object.fromEntries(Object.entries(pick('MP_NETWORK_MAP_MEDIA', 'glyph')).filter(([, g]) => g !== null));
 const BADGES = pick('MP_NETWORK_MAP_MARKERS', 'badge');
 const LABELS = Object.assign({}, pick('MP_NETWORK_MAP_NODE_TYPES', 'label'), pick('MP_NETWORK_MAP_LINK_CLASSES', 'label'));
@@ -47,7 +48,9 @@ const LABELS = Object.assign({}, pick('MP_NETWORK_MAP_NODE_TYPES', 'label'), pic
 test('the definition was really read, so nothing below passes by having nothing to check', () => {
   assert.ok(Object.keys(ICONS).length >= 9 && Object.values(ICONS).every((i) => typeof i === 'string' && i.length > 10));
   assert.deepEqual(Object.keys(CLASS_DASH).sort(), ['confirmed', 'inferred', 'manual', 'reported']);
-  assert.ok(STATE_DASH.present === null && typeof STATE_DASH.stale === 'string' && typeof STATE_DASH.missing === 'string');
+  // A missing link has its own pattern; a stale one keeps its class's pattern and is marked in words.
+  assert.ok(STATE_DASH.present === null && STATE_DASH.stale === null && typeof STATE_DASH.missing === 'string');
+  assert.deepEqual(STATE_MARKS, { stale: 'stale' });
   assert.ok(typeof GLYPHS.wireless === 'string' && GLYPHS.wireless.length > 10 && !('wired' in GLYPHS));
   assert.deepEqual(Object.keys(BADGES).sort(), ['new', 'not_seen']);
 });

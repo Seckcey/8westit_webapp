@@ -191,6 +191,46 @@ $dx = nmv_xpath($dirtyHtml);
 nmv_t('device names, details, ports and reasons are escaped in the drawing, titles, labels and list',
     $dx->query('//script|//img')->length === 0 && $dx->query('//@*[starts-with(name(), "on")]')->length === 0
     && substr_count($dirtyHtml, '&lt;script&gt;') >= 4 && str_contains($dirtyHtml, 'aria-label="&quot;&gt;&lt;img'));
+// One marker per field, so leaving out e() at any single spot shows up as a real <b> element.
+$spots = $everyMap;
+$spots['nodes'][0]['ip'] = ''; $spots['nodes'][0]['detail'] = '<b>DETAIL</b>';
+$spots['nodes'][2]['ip'] = '<b>IPADDR</b>';
+$spots['links'][1]['to_port'] = '<b>TOPORT</b>';
+$spots['links'][2]['key'] = '"><b>LINKKEY</b>';
+$spotsHtml = nmv_render($ready($spots));
+$sx = nmv_xpath($spotsHtml);
+nmv_t('no field becomes markup: the detail line, the address, the far-end port and the link key are all escaped', $sx->query('//b')->length === 0);
+nmv_t('the drawn detail line of a device with no address is that text, escaped',
+    $sx->query('//svg[contains(@class,"is-wide")]//text[@class="network-topology-node-sub" and .="<b>DETAIL</b>"]')->length === 1);
+nmv_t('the drawn address and the list address are that text, escaped',
+    $sx->query('//svg[contains(@class,"is-wide")]//text[@class="network-topology-node-sub" and .="<b>IPADDR</b>"]')->length === 1
+    && $sx->query('//li//span[.="<b>IPADDR</b>"]')->length === 1);
+nmv_t('the far-end port label is that text, escaped', $sx->query('//svg[contains(@class,"is-wide")]//text[@class="network-topology-port" and .="<b>TOPORT</b>"]')->length === 1);
+$withKey = static function (string $tag) use ($sx): int {
+    $n = 0;
+    foreach ($sx->query('//' . $tag . '[@data-link]') as $el) if ($el->getAttribute('data-link') === '"><b>LINKKEY</b>') $n++;
+    return $n;
+};
+nmv_t('a link key stays inside its data-link attribute', $withKey('path') === 2 && $withKey('li') === 1);
+
+// ── stale keeps its class's pattern, faded and marked in words ──
+$staleMap = $everyMap;
+$staleMap['links'][] = $link('l9', 'k:access_point', 'k:server', 'reported', 'stale', ['sources' => ['lldp']]);
+$stx = nmv_xpath(nmv_render($ready($staleMap)));
+$stalePath = $stx->query('//svg[contains(@class,"is-wide")]//path[@data-link="l9"]')->item(0);
+$staleConfirmed = $stx->query('//svg[contains(@class,"is-wide")]//path[@data-link="l5"]')->item(0);
+nmv_t('a stale reported link keeps the reported pattern and a stale confirmed one keeps the solid line, both faded',
+    $stalePath !== null && $stalePath->getAttribute('stroke-dasharray') === MP_NETWORK_MAP_LINK_CLASSES['reported']['dash']
+    && $staleConfirmed->getAttribute('stroke-dasharray') === MP_NETWORK_MAP_LINK_CLASSES['confirmed']['dash']
+    && str_contains($stalePath->getAttribute('class'), 'nm-state-stale'));
+nmv_t('each stale link carries the word "stale" on the drawing, and the legend shows the same',
+    $stx->query('//svg[contains(@class,"is-wide")]//text[@class="nm-link-state" and .="stale"]')->length === 2
+    && $stx->query('//dl[contains(@class,"is-shown")]//dd[@data-legend="states:stale"]//text[@class="nm-link-state" and .="stale"]')->length === 1);
+
+// ── a large map scrolls in its own box, under a legend that stays in view ──
+nmv_t('the legend comes before the drawing, and the drawing sits in a focusable scroll box',
+    strpos($html, 'class="nm-legend"') < strpos($html, 'class="nm-scroll"') && strpos($html, 'class="nm-scroll"') < strpos($html, 'nm-svg is-wide')
+    && $x->query('//div[@class="nm-scroll" and @tabindex="0" and @role="region"]//svg[contains(@class,"nm-svg")]')->length === 2);
 nmv_t('the card itself carries no script and no inline handler', $x->query('//script')->length === 0 && $x->query('//@*[starts-with(name(), "on")]')->length === 0);
 
 // ── words ──
