@@ -200,6 +200,7 @@ jobs:
           php portal/tests/network_topology_endpoint_test.php
           php portal/tests/snmp_topology_presentation_test.php
           php portal/tests/network_map_build_test.php
+          php portal/tests/network_map_background_test.php
           php portal/tests/network_map_presentation_test.php
           php portal/tests/network_map_edits_test.php
           php portal/tests/network_map_edit_endpoint_test.php

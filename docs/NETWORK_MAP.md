@@ -68,8 +68,16 @@ checks), and missing when the latest data no longer has it.
 
   Output is counts only. Exit code 1 means a client or tenant failed and is worth a look in the log.
 
-- **When the page rebuilds it:** opening a map rebuilds it when it is missing or more than 30 minutes
-  old, so maps appear even before the cron line is installed.
+- **When the page rebuilds it:**
+  - A client with no map yet gets one built when the map is first opened, so maps appear even before
+    the cron line is installed.
+  - A saved map is always shown at once, with when it was last updated. If it is more than 30 minutes
+    old it is rebuilt after the page has been sent (PHP-FPM); without PHP-FPM the cron job refreshes it.
+    Nobody waits for a rebuild.
+- **Backoff:** a client whose rebuild keeps failing is not rebuilt on every page view. Page views wait
+  5, 10, 20, 40 and then at most 60 minutes after each failure; the cron job keeps trying, and the next
+  good rebuild clears the count (`2026-11-14_network_map_rebuild_backoff.sql`; until it is applied there
+  is no backoff).
 - **Locking:** a per-client database lock keeps two builders from running at once.
 
 Tables (`portal/db/migrations/2026-11-13_network_maps.sql`, applied with `deploy.sh --migrate` after
