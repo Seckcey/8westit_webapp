@@ -201,11 +201,20 @@ function network_map_build(array $in): array
     }
 
     $lanFresh = max(3600, (int)($in['lan_fresh_sec'] ?? 0));
-    foreach (is_array($in['lan'] ?? null) ? $in['lan'] : [] as $row) {
+    // Two scan rows with one MAC (for example a host that took a new DHCP lease) are one host: only the
+    // most recently seen row counts, so the MAC is not ambiguous and the host is not drawn twice.
+    $lanRows = array_values(array_filter(is_array($in['lan'] ?? null) ? $in['lan'] : [], 'is_array'));
+    usort($lanRows, static fn(array $a, array $b): int =>
+        [network_map_ts($b['last_seen_at'] ?? null) ?? 0, (int)($b['id'] ?? 0)] <=> [network_map_ts($a['last_seen_at'] ?? null) ?? 0, (int)($a['id'] ?? 0)]);
+    $lanMacs = [];
+    foreach ($lanRows as $row) {
         $id = (int)($row['id'] ?? 0);
         $seen = network_map_ts($row['last_seen_at'] ?? null);
         // Only hosts the latest scan still sees are current; the rest become "not seen" through presence.
         if ($id <= 0 || (int)($row['is_online'] ?? 0) !== 1 || $seen === null || $now - $seen > $lanFresh) continue;
+        $rowMac = network_map_mac($row['mac'] ?? '');
+        if ($rowMac !== '' && isset($lanMacs[$rowMac])) continue;
+        if ($rowMac !== '') $lanMacs[$rowMac] = true;
         $ip = network_map_ip($row['ip'] ?? '');
         if ($ip === '' && network_map_mac($row['mac'] ?? '') === '') continue;
         $mac = network_map_mac($row['mac'] ?? '');

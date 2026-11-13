@@ -195,6 +195,10 @@ try {
         $fresh = network_map_current($pdo, 1, 11, $now + 400);
         nmdb_t('a fresh saved map is shown without rebuilding', $fresh['state'] === 'ready'
             && (string)$pdo->query('SELECT built_at FROM network_maps WHERE client_id = 11')->fetchColumn() === gmdate('Y-m-d H:i:s', $now + 360));
+        $page = network_map_current($pdo, 1, 11, $now + 360 + 1801, true);
+        nmdb_t('the page shows an old map as saved and never rebuilds it while the person waits',
+            $page['state'] === 'ready' && $page['built_at'] === gmdate('Y-m-d H:i:s', $now + 360)
+            && (string)$pdo->query('SELECT built_at FROM network_maps WHERE client_id = 11')->fetchColumn() === gmdate('Y-m-d H:i:s', $now + 360));
         network_map_current($pdo, 1, 11, $now + 360 + 1801);
         nmdb_t('a map older than 30 minutes is rebuilt when opened',
             (string)$pdo->query('SELECT built_at FROM network_maps WHERE client_id = 11')->fetchColumn() === gmdate('Y-m-d H:i:s', $now + 360 + 1801));
@@ -208,6 +212,22 @@ try {
         nmdb_t('tenant 2 builds only its own client', str_contains($json, 'THEIR AP') && str_contains($json, 'their-printer')
             && !str_contains($json, 'FRONT-DESK') && !str_contains($json, 'Server Closet'));
         nmdb_t('tenant 2 cannot load tenant 1\'s map', network_map_load($pdo, 2, 11) === null);
+    });
+    // A saved row that cannot be used (another model version, JSON that is not a map) is overwritten,
+    // never inserted again under the unique key, so the job and the page recover by themselves.
+    tenant_scope(1, function () use ($pdo, $now): void {
+        $version = static fn(): int => (int)$pdo->query('SELECT map_version FROM network_maps WHERE client_id = 12')->fetchColumn();
+        $start = $version();
+        $pdo->exec('UPDATE network_maps SET model_version = 99 WHERE client_id = 12');
+        nmdb_t('a row from another model version is not read as a map', network_map_load($pdo, 1, 12) === null);
+        $fixed = network_map_rebuild($pdo, 1, 12, $now + 9000);
+        nmdb_t('a row from another model version is replaced in place, its version moving on',
+            $fixed['saved'] === true && $version() === $start + 1 && network_map_load($pdo, 1, 12) !== null
+            && (int)$pdo->query('SELECT COUNT(*) FROM network_maps WHERE client_id = 12')->fetchColumn() === 1);
+        $pdo->exec("UPDATE network_maps SET map_json = JSON_OBJECT('not', 'a map') WHERE client_id = 12");
+        $current = network_map_current($pdo, 1, 12, $now + 9001);
+        nmdb_t('a row whose JSON is not a map is rebuilt when the map is opened', $current['state'] === 'ready'
+            && $current['map_version'] === $start + 2 && ($current['map']['version'] ?? null) === MP_NETWORK_MAP_MODEL_VERSION);
     });
     nmdb_t('a rebuild with no bound tenant is refused', nmdb_throws(fn() => network_map_rebuild($pdo, 1, 11, $now)));
     nmdb_t('a duplicate map row for one client is refused by the schema',
