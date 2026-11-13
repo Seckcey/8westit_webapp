@@ -575,13 +575,16 @@ if ($dataset === 'connected') {
         'revision' => 3, 'last_attempt_at' => at(120), 'last_success_at' => at(120), 'failure_code' => '', 'created_by' => 1, 'updated_at' => at(120)]);
     put($pdo, 'unifi_account_site_maps', ['tenant_id' => 1, 'site_id' => '61f0aa01studio', 'client_id' => 30, 'created_by' => 1, 'created_at' => at(86400 * 9)]);
     put($pdo, 'unifi_account_site_maps', ['tenant_id' => 1, 'site_id' => '61f0aa02harbor', 'client_id' => 20, 'created_by' => 1, 'created_at' => at(86400 * 9)]);
+    // The core switch and studio AP are also saved SNMP devices (same MAC), and the gateway is the
+    // unmanaged LLDP neighbour the switch reports, so the network map shows LLDP and UniFi together.
     $devices = [
-        ['3f0e1d2c-0001-4a00-8000-000000000001', 'Studio gateway', 'UDM Pro', 'ONLINE', '10.30.1.1', '74:ac:b9:10:00:01', '4.3.6', false, ['gateway']],
-        ['3f0e1d2c-0002-4a00-8000-000000000002', 'Core switch', 'USW Pro 24 PoE', 'ONLINE', '10.30.1.2', '74:ac:b9:10:00:02', '7.2.123', true, ['switching']],
-        ['3f0e1d2c-0003-4a00-8000-000000000003', 'Studio AP', 'U7 Pro', 'ONLINE', '10.30.1.3', '74:ac:b9:10:00:03', '8.0.24', true, ['accessPoint']],
-        ['3f0e1d2c-0004-4a00-8000-000000000004', 'Conference AP', 'U6 Lite', 'OFFLINE', '10.30.1.4', '74:ac:b9:10:00:04', '6.6.77', false, ['accessPoint']],
+        ['3f0e1d2c-0001-4a00-8000-000000000001', 'Studio gateway', 'UDM Pro', 'ONLINE', '10.30.1.1', 'f0:9f:c2:00:00:01', '4.3.6', false, ['gateway'], ''],
+        ['3f0e1d2c-0002-4a00-8000-000000000002', 'Core switch', 'USW Pro 24 PoE', 'ONLINE', '10.30.1.2', '74:ac:b9:00:00:01', '7.2.123', true, ['switching'], '3f0e1d2c-0001-4a00-8000-000000000001'],
+        ['3f0e1d2c-0003-4a00-8000-000000000003', 'Studio AP', 'U7 Pro', 'ONLINE', '10.30.1.3', '74:ac:b9:00:00:02', '8.0.24', true, ['accessPoint'], '3f0e1d2c-0002-4a00-8000-000000000002'],
+        ['3f0e1d2c-0004-4a00-8000-000000000004', 'Conference AP', 'U6 Lite', 'OFFLINE', '10.30.1.4', '74:ac:b9:10:00:04', '6.6.77', false, ['accessPoint'], '3f0e1d2c-0002-4a00-8000-000000000002'],
     ];
-    $snapshot = ['version' => 1, 'devices' => array_map(static fn ($d) => ['id' => $d[0], 'name' => $d[1], 'model' => $d[2], 'state' => $d[3], 'ip' => $d[4], 'mac' => $d[5], 'firmware' => $d[6], 'update_available' => $d[7], 'features' => $d[8]], $devices),
+    $snapshot = ['version' => 2, 'uplinks' => ['status' => 'ok', 'observed_at' => at(120), 'refresh_failure' => ''],
+        'devices' => array_map(static fn ($d) => ['id' => $d[0], 'name' => $d[1], 'model' => $d[2], 'state' => $d[3], 'ip' => $d[4], 'mac' => $d[5], 'firmware' => $d[6], 'update_available' => $d[7], 'features' => $d[8], 'uplink_id' => $d[9]], $devices),
         'clients' => array_map(static fn ($i) => ['id' => sprintf('5e6f7a8b-%04x-4b00-9000-%012x', $i, $i), 'name' => ['Priya laptop', 'Tomás phone', 'Plotter', 'CAD 3', 'Conference TV', 'Hana iPad'][$i % 6], 'type' => $i % 3 === 2 ? 'WIRED' : 'WIRELESS',
             'ip' => '10.30.1.' . (100 + $i), 'mac' => sprintf('3c:52:82:aa:%02x:%02x', $i, $i * 3 % 256), 'uplink_id' => $i % 3 === 2 ? '3f0e1d2c-0002-4a00-8000-000000000002' : '3f0e1d2c-0003-4a00-8000-000000000003'], range(1, 12))];
     put($pdo, 'unifi_connections', ['id' => 1, 'tenant_id' => 1, 'client_id' => 30, 'public_ref' => 'uc_' . substr(hash('sha256', 'gallery-unifi-30'), 0, 24), 'label' => 'Larkspur Studio network',
@@ -589,6 +592,22 @@ if ($dataset === 'connected') {
         'available_sites_json' => [['id' => $siteStudio, 'name' => 'Studio', 'reference' => 'default'], ['id' => $siteBay, 'name' => 'Guest network', 'reference' => 'guest']],
         'key_enc' => 'gallery-placeholder', 'revision' => 2, 'is_enabled' => 1, 'last_attempt_at' => at(120), 'last_success_at' => at(120), 'next_sync_at' => ahead(3480),
         'failure_code' => '', 'snapshot_json' => $snapshot, 'created_by' => 1, 'created_at' => at(86400 * 9), 'updated_at' => at(120)]);
+    // Bayside: like a real UniFi site whose access points do not publish LLDP over SNMP. Its saved Cisco
+    // switches report LLDP "unsupported", and the map still has links: the UniFi device uplinks.
+    $harbor = ['4a1f2e3d-0001-4b00-8000-000000000001', '4a1f2e3d-0002-4b00-8000-000000000002', '4a1f2e3d-0003-4b00-8000-000000000003'];
+    $baySnapshot = ['version' => 2, 'uplinks' => ['status' => 'ok', 'observed_at' => at(180), 'refresh_failure' => ''],
+        'devices' => [
+            ['id' => $harbor[0], 'name' => 'Harbor gateway', 'model' => 'UCG Ultra', 'state' => 'ONLINE', 'ip' => '10.20.0.1', 'mac' => '0c:ea:14:00:00:01', 'firmware' => '4.1.13', 'update_available' => false, 'features' => ['gateway', 'switching'], 'uplink_id' => ''],
+            ['id' => $harbor[1], 'name' => 'Front desk AP', 'model' => 'U6 Pro', 'state' => 'ONLINE', 'ip' => '10.20.0.11', 'mac' => '0c:ea:14:00:00:11', 'firmware' => '6.6.77', 'update_available' => false, 'features' => ['accessPoint'], 'uplink_id' => $harbor[0]],
+            ['id' => $harbor[2], 'name' => 'Back office AP', 'model' => 'U6 Lite', 'state' => 'ONLINE', 'ip' => '10.20.0.12', 'mac' => '0c:ea:14:00:00:12', 'firmware' => '6.6.77', 'update_available' => true, 'features' => ['accessPoint'], 'uplink_id' => $harbor[0]],
+        ],
+        'clients' => array_map(static fn ($i) => ['id' => sprintf('6f7a8b9c-%04x-4c00-9000-%012x', $i, $i), 'name' => 'Client ' . $i, 'type' => $i % 4 === 0 ? 'WIRED' : 'WIRELESS',
+            'ip' => '10.20.0.' . (100 + $i), 'mac' => sprintf('5c:52:82:bb:%02x:%02x', $i, $i), 'uplink_id' => $i % 2 === 0 ? $harbor[1] : $harbor[2]], range(1, 8))];
+    put($pdo, 'unifi_connections', ['id' => 2, 'tenant_id' => 1, 'client_id' => 20, 'public_ref' => 'uc_' . substr(hash('sha256', 'gallery-unifi-20'), 0, 24), 'label' => 'Harbor Office network',
+        'console_id' => '1B2C3D4E5F60718293A4B5C6:2345678901', 'unifi_site_id' => '2c9e3074-5dbf-4182-8043-7f6e5d4c3b21', 'local_site_id' => $siteIds[20]['Harbor Office'],
+        'available_sites_json' => [['id' => '2c9e3074-5dbf-4182-8043-7f6e5d4c3b21', 'name' => 'Harbor Office', 'reference' => 'default']],
+        'key_enc' => 'gallery-placeholder', 'revision' => 1, 'is_enabled' => 1, 'last_attempt_at' => at(180), 'last_success_at' => at(180), 'next_sync_at' => ahead(3420),
+        'failure_code' => '', 'snapshot_json' => $baySnapshot, 'created_by' => 1, 'created_at' => at(86400 * 4), 'updated_at' => at(180)]);
 }
 
 echo json_encode(['dataset' => $dataset, 'agents' => count($agentIds), 'alerts' => $alertId - 5000, 'jobs' => $jobId - 9000, 'failed_job' => $failedJob,

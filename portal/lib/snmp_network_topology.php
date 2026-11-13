@@ -367,8 +367,9 @@ function snmp_topology_state_message(string $state, bool $linkMappingOn = true):
             'body' => 'These are the latest saved links. ' . $off],
         'no_links' => ['title' => 'No shared links in the latest check',
             'body' => 'The latest saved check found no links shared between these devices. ' . $off],
-        'unsupported' => ['title' => 'LLDP is off on these devices',
-            'body' => 'The latest saved check found that these devices report LLDP is off or not supported, so there are no links to draw. ' . $off],
+        'unsupported' => ['title' => 'These devices don’t report LLDP links',
+            'body' => 'The latest saved check found that these devices don’t report their LLDP neighbours over SNMP, so they can’t map links themselves. '
+                . 'The map can come from UniFi, or from a switch that reports its LLDP neighbours over SNMP. ' . $off],
         'check_failed' => ['title' => 'Link mapping could not finish',
             'body' => 'The latest link-mapping check did not complete on any device. ' . $off],
         'not_collected' => ['title' => 'Link mapping is off',
@@ -383,9 +384,11 @@ function snmp_topology_state_message(string $state, bool $linkMappingOn = true):
             'body' => 'Each switch reports its own links over LLDP. Only exact matches between saved devices are drawn as links.'],
         'no_links' => ['title' => 'No shared links yet',
             'body' => 'Link mapping is on but these devices don’t share links yet — turn on LLDP on the switch.'],
-        'unsupported' => ['title' => 'LLDP is off on these devices',
-            'body' => 'Link mapping is on, but these devices report that LLDP is off or not supported, so there are no links to draw. '
-                . 'Turn on LLDP in each switch’s own settings. Links appear after the next hourly check.'],
+        // "unsupported" means the device answered but does not publish LLDP-MIB over SNMP. Many devices
+        // (UniFi access points among them) run LLDP without it, so this must never say LLDP is off.
+        'unsupported' => ['title' => 'These devices don’t report LLDP links',
+            'body' => 'Link mapping is on, but these devices don’t report their LLDP neighbours over SNMP, so they can’t map links themselves. '
+                . 'The map can come from UniFi, or from a switch that reports its LLDP neighbours over SNMP.'],
         'check_failed' => ['title' => 'Link mapping could not finish',
             'body' => 'The latest link-mapping check did not complete on any device. Links appear after a check completes.'],
         'not_collected' => ['title' => 'Link mapping has not run yet',

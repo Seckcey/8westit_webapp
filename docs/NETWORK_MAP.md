@@ -81,6 +81,26 @@ approval):
 The map JSON keeps a 14-day list of changes since the previous saved version: new devices, devices
 gone, links lost and links new. A first build reports none.
 
+## On the page
+
+The client's network page draws the saved map in place of the SNMP diagram (`network_map_presentation.php`).
+Until the migration is applied, the page keeps the SNMP diagram. If a map cannot be built, the page
+logs the error class and keeps the diagram.
+
+- **Icons and line patterns:** device icons, line patterns and markers all come from
+  `network_map_types.php`.
+  - Each link class and each stale or missing state has its own dash pattern as well as its colour.
+  - Inferred links are dotted and labelled "inferred".
+  - Wireless links carry a wireless glyph.
+  - New and not-seen devices carry a NEW or GONE badge, and their note says the same in words.
+- **Legend:** built from the same definition, so a drawing and its legend cannot disagree.
+  - It lists only what this map draws, with "Show all map symbols" for the full set.
+  - It is real text, with a sample of each line or icon, readable in light and dark and at phone width.
+- **Text list:** says the same as the drawing. Every link has its class, source, ports, state and,
+  for an inferred link, its reason. Every device has its type, address, sources and markers.
+- **LLDP wording:** each saved SNMP device's LLDP check stays listed. A device that answers
+  "unsupported" is described as not reporting its LLDP neighbours over SNMP, never as having LLDP off.
+
 ## Limits
 
 - 160 drawn devices, infrastructure first.

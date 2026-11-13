@@ -1,0 +1,357 @@
+<?php
+/**
+ * The automatic network map on a client's network page: plain SVG drawn on the server, a legend and
+ * the same facts as a text list. No library or outside script draws it.
+ *
+ * Every icon, line pattern and legend entry comes from network_map_types.php. The drawing and the
+ * legend both call network_map_link_dash() and use the same icon symbols, so they cannot disagree. The
+ * legend lists only what this map draws, with "Show all" for the full set. Line types differ by dash
+ * pattern as well as colour, and every marker is also written out in words.
+ *
+ * Positions come from snmp_topology_layout(), the same deterministic grid layout and line routing as
+ * the SNMP diagram. Every string shown came from the saved map, where device text is already cleaned;
+ * here it is escaped with e(), because it stays untrusted.
+ */
+declare(strict_types=1);
+require_once __DIR__ . '/network_map_types.php';
+require_once __DIR__ . '/network_map_build.php';
+require_once __DIR__ . '/snmp_topology_presentation.php';
+
+/** A stable, markup-safe anchor for one node's entry in the text list. */
+function network_map_dom_id(string $key): string
+{
+    return 'nm-node-' . substr(hash('sha256', $key), 0, 12);
+}
+
+function network_map_day(?string $iso): string
+{
+    $ts = network_map_ts($iso);
+    return $ts === null ? '' : gmdate('j M Y', $ts);
+}
+
+/** Markers for one node. A device is new when first seen after $newSince (the map's start or last review). */
+function network_map_node_markers(array $node, ?int $newSince): array
+{
+    if (($node['state'] ?? '') === 'not_seen') return ['not_seen'];
+    $first = network_map_ts($node['first_seen_at'] ?? null);
+    return $newSince !== null && $first !== null && $first > $newSince ? ['new'] : [];
+}
+
+/** The short note under a device: the one thing a reader most needs. */
+function network_map_node_note(array $node, array $markers): string
+{
+    if (in_array('not_seen', $markers, true)) {
+        $day = network_map_day($node['last_seen_at'] ?? null);
+        return $day !== '' ? 'Not seen since ' . $day : 'Not seen recently';
+    }
+    if (in_array('new', $markers, true)) return MP_NETWORK_MAP_MARKERS['new']['label'];
+    if (($node['status'] ?? '') === 'offline') return 'Offline in UniFi';
+    if (($node['state'] ?? '') === 'stale') return 'Not refreshed recently';
+    $clients = is_array($node['clients'] ?? null) ? $node['clients'] : null;
+    if ($clients !== null) {
+        $total = (int)($clients['wired'] ?? 0) + (int)($clients['wireless'] ?? 0) + (int)($clients['other'] ?? 0);
+        if ($total > 0) return $total . ' other connected ' . ($total === 1 ? 'client' : 'clients');
+    }
+    return '';
+}
+
+/** Which definition entries this map draws, in definition order. Only these appear in the legend. */
+function network_map_legend_keys(array $map, ?int $newSince): array
+{
+    $seen = ['types' => [], 'markers' => [], 'classes' => [], 'states' => [], 'media' => []];
+    foreach (is_array($map['nodes'] ?? null) ? $map['nodes'] : [] as $node) {
+        if (!is_array($node)) continue;
+        if (network_map_node_type_valid($node['type'] ?? null)) $seen['types'][$node['type']] = true;
+        foreach (network_map_node_markers($node, $newSince) as $marker) $seen['markers'][$marker] = true;
+    }
+    foreach (is_array($map['links'] ?? null) ? $map['links'] : [] as $link) {
+        if (!is_array($link)) continue;
+        if (isset(MP_NETWORK_MAP_LINK_CLASSES[$link['class'] ?? ''])) $seen['classes'][$link['class']] = true;
+        if (($link['state'] ?? 'present') !== 'present' && isset(MP_NETWORK_MAP_LINK_STATES[$link['state'] ?? ''])) $seen['states'][$link['state']] = true;
+        if (is_string(MP_NETWORK_MAP_MEDIA[$link['medium'] ?? '']['glyph'] ?? null)) $seen['media'][$link['medium']] = true;
+    }
+    $order = ['types' => MP_NETWORK_MAP_NODE_TYPES, 'markers' => MP_NETWORK_MAP_MARKERS, 'classes' => MP_NETWORK_MAP_LINK_CLASSES,
+        'states' => MP_NETWORK_MAP_LINK_STATES, 'media' => MP_NETWORK_MAP_MEDIA];
+    $out = [];
+    foreach ($order as $group => $definition) {
+        $out[$group] = array_values(array_filter(array_keys($definition), static fn(string $key): bool => isset($seen[$group][$key])));
+    }
+    return $out;
+}
+
+/** Every entry the map can ever draw, for "Show all". */
+function network_map_legend_all(): array
+{
+    return [
+        'types' => array_keys(MP_NETWORK_MAP_NODE_TYPES),
+        'markers' => array_keys(MP_NETWORK_MAP_MARKERS),
+        'classes' => array_keys(MP_NETWORK_MAP_LINK_CLASSES),
+        'states' => array_values(array_filter(array_keys(MP_NETWORK_MAP_LINK_STATES), static fn(string $k): bool => MP_NETWORK_MAP_LINK_STATES[$k]['dash'] !== null)),
+        'media' => array_values(array_filter(array_keys(MP_NETWORK_MAP_MEDIA), static fn(string $k): bool => MP_NETWORK_MAP_MEDIA[$k]['glyph'] !== null)),
+    ];
+}
+
+/** The map in the shape snmp_topology_layout() expects: every device a box, every link an edge. */
+function network_map_layout_input(array $map): array
+{
+    $nodes = []; $edges = [];
+    foreach (is_array($map['nodes'] ?? null) ? $map['nodes'] : [] as $node) {
+        if (!is_array($node) || !is_string($node['key'] ?? null)) continue;
+        $nodes[] = ['id' => $node['key'], 'kind' => 'managed', 'name' => (string)($node['name'] ?? ''),
+            'ip' => (string)($node['ip'] ?? ''), 'description' => (string)($node['detail'] ?? ''), 'lldp' => ['status' => 'completed']];
+    }
+    foreach (is_array($map['links'] ?? null) ? $map['links'] : [] as $link) {
+        if (!is_array($link) || !is_string($link['key'] ?? null)) continue;
+        $edges[] = ['id' => $link['key'], 'from' => (string)$link['from'], 'to' => (string)$link['to'],
+            'state' => ($link['state'] ?? '') === 'missing' ? 'missing' : 'present', 'stale' => ($link['state'] ?? '') === 'stale',
+            'from_port' => ['label' => (string)($link['from_port'] ?? '')], 'to_port' => ['label' => (string)($link['to_port'] ?? '')]];
+    }
+    return ['nodes' => $nodes, 'edges' => $edges];
+}
+
+/** The icon and glyph symbols, once per page; every drawing and legend sample uses them by reference. */
+function render_network_map_symbols(): void
+{
+    ?>
+    <svg class="nm-symbols" width="0" height="0" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg">
+      <?php foreach (MP_NETWORK_MAP_NODE_TYPES as $type => $definition): ?>
+        <symbol id="nm-icon-<?= e($type) ?>" viewBox="0 0 16 16"><path d="<?= e($definition['icon']) ?>"/></symbol>
+      <?php endforeach; ?>
+      <?php foreach (MP_NETWORK_MAP_MEDIA as $medium => $definition): if ($definition['glyph'] === null) continue; ?>
+        <symbol id="nm-medium-<?= e($medium) ?>" viewBox="0 0 16 16"><path d="<?= e($definition['glyph']) ?>"/></symbol>
+      <?php endforeach; ?>
+    </svg>
+    <?php
+}
+
+/** One line sample or icon for the legend, drawn exactly as the map draws it. */
+function render_network_map_legend_sample(string $group, string $key): void
+{
+    if ($group === 'types') {
+        ?><svg class="nm-legend-sample is-icon" viewBox="0 0 18 18" width="18" height="18" aria-hidden="true" focusable="false"><use class="nm-icon nm-type-<?= e($key) ?>" href="#nm-icon-<?= e($key) ?>" x="1" y="1" width="16" height="16"/></svg><?php
+        return;
+    }
+    if ($group === 'markers') {
+        $badge = (string)MP_NETWORK_MAP_MARKERS[$key]['badge'];
+        ?><svg class="nm-legend-sample is-marker" viewBox="0 0 40 18" width="40" height="18" aria-hidden="true" focusable="false"><rect class="nm-node-box nm-marker-<?= e($key) ?>" x="1" y="1" width="38" height="16" rx="4"/><text class="nm-badge-text" x="20" y="12.5" text-anchor="middle"><?= e($badge) ?></text></svg><?php
+        return;
+    }
+    [$class, $state] = $group === 'states' ? ['confirmed', $key] : ($group === 'classes' ? [$key, 'present'] : ['confirmed', 'present']);
+    ?><svg class="nm-legend-sample is-line" viewBox="0 0 40 18" width="40" height="18" aria-hidden="true" focusable="false"><line class="nm-link nm-link-<?= e($class) ?> nm-state-<?= e($state) ?>" x1="2" y1="9" x2="38" y2="9" stroke-dasharray="<?= e(network_map_link_dash($class, $state)) ?>"/><?php
+    if ($group === 'media') { ?><use class="nm-medium" href="#nm-medium-<?= e($key) ?>" x="13" y="1" width="14" height="14"/><?php }
+    ?></svg><?php
+}
+
+function network_map_legend_entry(string $group, string $key): array
+{
+    return match ($group) {
+        'types' => ['label' => MP_NETWORK_MAP_NODE_TYPES[$key]['label'], 'meaning' => ''],
+        'markers' => MP_NETWORK_MAP_MARKERS[$key],
+        'classes' => MP_NETWORK_MAP_LINK_CLASSES[$key],
+        'states' => MP_NETWORK_MAP_LINK_STATES[$key],
+        default => MP_NETWORK_MAP_MEDIA[$key],
+    };
+}
+
+/** A legend list for a set of keys from network_map_legend_keys() or network_map_legend_all(). */
+function render_network_map_legend_list(array $keys, string $variant): void
+{
+    $titles = ['types' => 'Devices', 'markers' => 'Markers', 'classes' => 'Links', 'states' => 'Link state', 'media' => 'Connection'];
+    ?>
+    <dl class="nm-legend-list is-<?= e($variant) ?>">
+    <?php foreach ($titles as $group => $title): if (($keys[$group] ?? []) === []) continue; ?>
+      <div class="nm-legend-group"><dt><?= e($title) ?></dt>
+      <?php foreach ($keys[$group] as $key): $entry = network_map_legend_entry($group, $key); ?>
+        <dd data-legend="<?= e($group . ':' . $key) ?>"><?php render_network_map_legend_sample($group, $key); ?><span><strong><?= e($entry['label']) ?></strong><?= $entry['meaning'] !== '' ? ' ' . e($entry['meaning']) : '' ?></span></dd>
+      <?php endforeach; ?>
+      </div>
+    <?php endforeach; ?>
+    </dl>
+    <?php
+}
+
+function render_network_map_legend(array $map, ?int $newSince): void
+{
+    ?>
+    <figcaption class="nm-legend">
+      <h4 class="nm-legend-title">Legend</h4>
+      <?php render_network_map_legend_list(network_map_legend_keys($map, $newSince), 'shown'); ?>
+      <details class="nm-legend-all"><summary>Show all map symbols</summary><?php render_network_map_legend_list(network_map_legend_all(), 'all'); ?></details>
+    </figcaption>
+    <?php
+}
+
+/** Midpoint of a routed line: a straight segment, or a quadratic curve through its control point. */
+function network_map_route_mid(array $route): array
+{
+    if ($route['cx'] === null) return [($route['x1'] + $route['x2']) / 2, ($route['y1'] + $route['y2']) / 2];
+    return [0.25 * $route['x1'] + 0.5 * $route['cx'] + 0.25 * $route['x2'], 0.25 * $route['y1'] + 0.5 * $route['cy'] + 0.25 * $route['y2']];
+}
+
+function render_network_map_svg(array $map, array $view, string $variant, string $label, ?int $newSince): void
+{
+    $layout = snmp_topology_layout(network_map_layout_input($map), $view);
+    if ($layout['nodes'] === []) return;
+    $byKey = []; $links = [];
+    foreach ($map['nodes'] as $node) $byKey[$node['key']] = $node;
+    foreach ($map['links'] as $link) $links[$link['key']] = $link;
+    $titleId = 'nm-svg-title-' . $variant;
+    $drawLines = static function (bool $over) use ($layout, $links): void {
+        foreach ($layout['edges'] as $route) {
+            if (($route['over'] ?? false) !== $over || !isset($links[$route['id']])) continue;
+            $link = $links[$route['id']];
+            if ($over) { ?><path class="network-topology-halo" d="<?= e($route['d']) ?>"/><?php }
+            ?><path class="nm-link nm-link-<?= e($link['class']) ?> nm-state-<?= e($link['state']) ?>" d="<?= e($route['d']) ?>" stroke-dasharray="<?= e(network_map_link_dash($link['class'], $link['state'])) ?>" data-link="<?= e($link['key']) ?>"/><?php
+        }
+    };
+    ?>
+    <svg class="network-topology-svg nm-svg is-<?= e($variant) ?>" viewBox="0 0 <?= (int)$layout['width'] ?> <?= (int)$layout['height'] ?>" role="group" aria-labelledby="<?= e($titleId) ?>" xmlns="http://www.w3.org/2000/svg">
+      <title id="<?= e($titleId) ?>"><?= e($label) ?></title>
+      <g class="nm-links" aria-hidden="true"><?php $drawLines(false); ?></g>
+      <g class="nm-nodes">
+      <?php foreach ($layout['nodes'] as $box):
+        $node = $byKey[$box['id']] ?? null;
+        if ($node === null) continue;
+        $markers = network_map_node_markers($node, $newSince);
+        $note = network_map_node_note($node, $markers);
+        $typeLabel = MP_NETWORK_MAP_NODE_TYPES[$node['type']]['label'];
+        $sub = (string)$node['ip'] !== '' ? (string)$node['ip'] : (string)$node['detail'];
+        $chars = (int)$view['name_chars'] - 2;
+        $classes = 'nm-node nm-type-' . $node['type'] . ($node['state'] === 'stale' ? ' is-stale' : '');
+        foreach ($markers as $marker) $classes .= ' is-' . str_replace('_', '-', $marker);
+        $aria = $node['name'] . ', ' . $typeLabel . ($sub !== '' ? ', ' . $sub : '') . ($note !== '' ? ', ' . $note : '');
+        $x = (int)$box['x']; $y = (int)$box['y']; $w = (int)$box['w']; $h = (int)$box['h'];
+        ?>
+        <a class="<?= e($classes) ?>" href="#<?= e(network_map_dom_id($node['key'])) ?>" aria-label="<?= e($aria) ?>">
+          <title><?= e($node['name'] . ' — ' . $typeLabel . ($node['detail'] !== '' ? ' — ' . $node['detail'] : '')) ?></title>
+          <rect class="nm-node-box" x="<?= $x ?>" y="<?= $y ?>" width="<?= $w ?>" height="<?= $h ?>" rx="10"/>
+          <use class="nm-icon nm-type-<?= e($node['type']) ?>" href="#nm-icon-<?= e($node['type']) ?>" x="<?= $x + 10 ?>" y="<?= $y + 9 ?>" width="16" height="16"/>
+          <text class="network-topology-node-name" x="<?= $x + 32 ?>" y="<?= $y + 22 ?>"><?= e(snmp_topology_clip((string)$node['name'], max(6, $chars))) ?></text>
+          <?php if ($sub !== ''): ?><text class="network-topology-node-sub" x="<?= $x + 12 ?>" y="<?= $y + 40 ?>"><?= e(snmp_topology_clip($sub, (int)$view['line_chars'])) ?></text><?php endif; ?>
+          <?php if ($note !== ''): ?><text class="network-topology-node-note" x="<?= $x + 12 ?>" y="<?= $y + 56 ?>"><?= e(snmp_topology_clip($note, (int)$view['line_chars'])) ?></text><?php endif; ?>
+          <?php foreach ($markers as $marker): $badge = (string)MP_NETWORK_MAP_MARKERS[$marker]['badge']; ?>
+            <rect class="nm-badge nm-marker-<?= e($marker) ?>" x="<?= $x + $w - 46 ?>" y="<?= $y - 8 ?>" width="40" height="16" rx="4"/><text class="nm-badge-text" x="<?= $x + $w - 26 ?>" y="<?= $y + 4 ?>" text-anchor="middle"><?= e($badge) ?></text>
+          <?php endforeach; ?>
+        </a>
+      <?php endforeach; ?>
+      </g>
+      <g class="nm-links is-over" aria-hidden="true"><?php $drawLines(true); ?></g>
+      <g class="nm-link-marks" aria-hidden="true">
+      <?php foreach ($layout['edges'] as $route):
+        $link = $links[$route['id']] ?? null;
+        if ($link === null) continue;
+        [$mx, $my] = network_map_route_mid($route);
+        if ($route['from_label'] !== '') { ?><text class="network-topology-port" x="<?= $route['from_label_x'] ?>" y="<?= $route['from_label_y'] ?>" text-anchor="middle"><?= e($route['from_label']) ?></text><?php }
+        if ($route['to_label'] !== '') { ?><text class="network-topology-port" x="<?= $route['to_label_x'] ?>" y="<?= $route['to_label_y'] ?>" text-anchor="middle"><?= e($route['to_label']) ?></text><?php }
+        if ($link['class'] === 'inferred') { ?><text class="nm-link-label" x="<?= round($mx, 1) ?>" y="<?= round($my - 6, 1) ?>" text-anchor="middle">inferred</text><?php }
+        if (is_string(MP_NETWORK_MAP_MEDIA[$link['medium']]['glyph'] ?? null)) { ?><use class="nm-medium" href="#nm-medium-<?= e($link['medium']) ?>" x="<?= round($mx - 7, 1) ?>" y="<?= round($my - 7, 1) ?>" width="14" height="14"/><?php }
+      endforeach; ?>
+      </g>
+    </svg>
+    <?php
+}
+
+/** Plain words about what the map can and cannot show yet. @return list<array{title:string,body:string}> */
+function network_map_messages(array $map): array
+{
+    $messages = [];
+    $state = (string)($map['state'] ?? 'no_nodes');
+    if ($state === 'no_nodes') {
+        return [['title' => 'Nothing seen yet', 'body' => 'Milepost hasn’t seen any devices on this client’s network yet. Devices appear from UniFi, '
+            . 'saved SNMP devices, Milepost agents and network scans.']];
+    }
+    $sources = is_array($map['sources'] ?? null) ? $map['sources'] : [];
+    $unifiUplinks = false;
+    foreach (is_array($map['links'] ?? null) ? $map['links'] : [] as $link) if (in_array('unifi_uplink', $link['sources'] ?? [], true)) $unifiUplinks = true;
+    if ($state === 'no_links') {
+        $messages[] = ['title' => 'No links known yet', 'body' => 'Milepost knows these devices, but no source reports how they connect. Links come from '
+            . 'UniFi uplinks, from switches that report their LLDP neighbours over SNMP, and, marked as inferred, from the gateway a network scan finds.'];
+    }
+    if (($sources['lldp']['state'] ?? '') === 'unsupported') {
+        $messages[] = ['title' => 'Saved SNMP devices don’t report LLDP links', 'body' => 'They don’t report their LLDP neighbours over SNMP, so they can’t map links themselves. '
+            . ($unifiUplinks ? 'The links shown come from UniFi.' : 'The map can come from UniFi, or from a switch that reports its LLDP neighbours over SNMP.')];
+    }
+    foreach (is_array($sources['unifi'] ?? null) ? $sources['unifi'] : [] as $unifi) {
+        $uplinks = (string)($unifi['uplinks'] ?? '');
+        if ($uplinks === 'too_many_devices') {
+            $messages[] = ['title' => 'UniFi uplinks not read for this site', 'body' => 'This UniFi site has more than 32 devices, so Milepost doesn’t read each device’s uplink.'];
+        } elseif (!in_array($uplinks, ['ok', 'stale', 'none', ''], true)) {
+            $messages[] = ['title' => 'UniFi uplinks couldn’t be read', 'body' => 'The latest UniFi refresh couldn’t read device uplinks. A later refresh will try again.'];
+        }
+    }
+    if ((int)($map['counts']['inferred'] ?? 0) > 0) {
+        $messages[] = ['title' => 'Some links are inferred', 'body' => 'Dotted links marked “inferred” are worked out from addresses. They are not confirmed, '
+            . 'and Milepost never uses them for alerts or actions.'];
+    }
+    return $messages;
+}
+
+/** The map card: honest notes, the drawing with its legend, and the same facts as a list. */
+function render_network_map_card(array $current, ?array $snmpModel, int $clientId): void
+{
+    $state = (string)($current['state'] ?? 'unavailable');
+    if ($state === 'unavailable') {
+        if (is_array($snmpModel) && ($snmpModel['nodes'] ?? []) !== [] && function_exists('render_snmp_client_topology')) render_snmp_client_topology($snmpModel, $clientId);
+        return;
+    }
+    $map = is_array($current['map'] ?? null) ? $current['map'] : ['state' => 'no_nodes', 'nodes' => [], 'links' => []];
+    $newSince = network_map_ts($current['created_at'] ?? null);
+    $nodes = array_values(array_filter($map['nodes'], 'is_array'));
+    $links = array_values(array_filter($map['links'], 'is_array'));
+    $names = array_column($nodes, 'name', 'key');
+    $present = array_values(array_filter($nodes, static fn(array $n): bool => ($n['state'] ?? '') !== 'not_seen'));
+    $gone = array_values(array_filter($nodes, static fn(array $n): bool => ($n['state'] ?? '') === 'not_seen'));
+    $label = 'Network map: ' . count($present) . ' ' . (count($present) === 1 ? 'device' : 'devices') . ', ' . count($links) . ' ' . (count($links) === 1 ? 'link' : 'links');
+    $built = isset($current['built_at']) && is_string($current['built_at']) && function_exists('time_ago') ? time_ago($current['built_at']) : '';
+    $nodeLink = static fn(string $key): string => '<a href="#' . e(network_map_dom_id($key)) . '">' . e((string)($names[$key] ?? 'Device')) . '</a>';
+    ?>
+    <section class="card network-topology-card nm-card" id="network-diagram" aria-labelledby="nm-title" data-network-map-state="<?= e($state === 'ready' ? (string)$map['state'] : $state) ?>">
+      <div class="card-head"><div><h3 id="nm-title">Network map</h3><p class="muted small">Built automatically from UniFi, saved SNMP devices, Milepost agents and network scans<?= $built !== '' ? ' · updated ' . e($built) : '' ?>. Select a device to see what Milepost knows about it.</p></div>
+        <?php if ($clientId > 0 && $state === 'ready'): ?><a class="btn-sm btn-ghost" href="network_topology.php?id=<?= $clientId ?>" download="network-map-<?= $clientId ?>.json">Download map data</a><?php endif; ?></div>
+      <?php if ($state === 'building'): ?>
+        <div class="mp-panel is-info network-topology-empty" role="status"><div class="mp-panel-title">Building the first map</div><p>Milepost is building this client’s map. It appears within a few minutes.</p></div>
+      <?php else: foreach (network_map_messages($map) as $message): ?>
+        <div class="mp-panel is-info network-topology-empty" role="status"><div class="mp-panel-title"><?= e($message['title']) ?></div><p><?= e($message['body']) ?></p></div>
+      <?php endforeach; endif; ?>
+      <?php if ($state === 'ready' && $nodes !== []): ?>
+        <figure class="network-topology-figure nm-figure">
+          <?php render_network_map_symbols(); ?>
+          <?php render_network_map_svg($map, MP_TOPOLOGY_VIEW_WIDE, 'wide', $label, $newSince); ?>
+          <?php render_network_map_svg($map, MP_TOPOLOGY_VIEW_NARROW, 'narrow', $label, $newSince); ?>
+          <?php render_network_map_legend($map, $newSince); ?>
+        </figure>
+        <div class="network-topology-list nm-list">
+          <?php if ($links !== []): ?>
+            <h4>Links</h4>
+            <ul>
+            <?php foreach ($links as $link):
+              $sources = implode(' · ', array_map(static fn(string $s): string => MP_NETWORK_MAP_LINK_SOURCES[$s] ?? '', $link['sources']));
+              $ports = trim((string)$link['from_port'] . ((string)$link['from_port'] !== '' || (string)$link['to_port'] !== '' ? ' ↔ ' : '') . (string)$link['to_port']); ?>
+              <li data-link="<?= e($link['key']) ?>"><span class="network-topology-end"><?= $nodeLink($link['from']) ?></span><span aria-hidden="true">↔</span><span class="sr-only">linked to</span><span class="network-topology-end"><?= $nodeLink($link['to']) ?></span>
+                <span class="nm-class nm-class-<?= e($link['class']) ?>"><?= e(MP_NETWORK_MAP_LINK_CLASSES[$link['class']]['label']) ?></span>
+                <?php if ($link['state'] !== 'present'): ?><span class="network-status-warn"><?= e(MP_NETWORK_MAP_LINK_STATES[$link['state']]['label']) ?></span><?php endif; ?>
+                <span class="muted small"><?= e($sources) ?><?= $ports !== '' ? ' · ' . e($ports) : '' ?><?= $link['medium'] !== '' ? ' · ' . e(MP_NETWORK_MAP_MEDIA[$link['medium']]['label']) : '' ?></span>
+                <?php if ((string)$link['basis'] !== ''): ?><span class="network-topology-seen"><?= e((string)$link['basis']) ?></span><?php endif; ?></li>
+            <?php endforeach; ?>
+            </ul>
+          <?php endif; ?>
+          <h4>Devices</h4>
+          <ul>
+          <?php foreach (array_merge($present, $gone) as $node):
+            $markers = network_map_node_markers($node, $newSince);
+            $note = network_map_node_note($node, $markers);
+            $from = implode(', ', array_map(static fn(string $s): string => MP_NETWORK_MAP_NODE_SOURCES[$s] ?? '', $node['sources'])); ?>
+            <li id="<?= e(network_map_dom_id($node['key'])) ?>"><strong><?= e((string)$node['name']) ?></strong> <span class="muted"><?= e(MP_NETWORK_MAP_NODE_TYPES[$node['type']]['label']) ?></span>
+              <?php if ((string)$node['ip'] !== ''): ?><span class="muted small"><?= e((string)$node['ip']) ?></span><?php endif; ?>
+              <?php if ((string)$node['detail'] !== ''): ?><span class="muted small"><?= e((string)$node['detail']) ?></span><?php endif; ?>
+              <?php if ($note !== ''): ?><span class="<?= $markers !== [] ? 'network-status-warn' : 'muted small' ?>"><?= e($note) ?></span><?php endif; ?>
+              <?php if ($from !== ''): ?><span class="network-topology-seen">From <?= e($from) ?></span><?php endif; ?></li>
+          <?php endforeach; ?>
+          </ul>
+          <?php if (is_array($snmpModel)) render_snmp_topology_device_checks($snmpModel); ?>
+          <?php if (($map['truncated'] ?? false) === true): ?><p class="muted small">This map shows the first 160 devices, 48 devices that are no longer seen, and 320 links.</p><?php endif; ?>
+        </div>
+      <?php endif; ?>
+    </section>
+    <?php
+}

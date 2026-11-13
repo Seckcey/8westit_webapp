@@ -494,7 +494,9 @@ function render_snmp_client_page(array$client,int$clientId,array$data,string$csr
       <div><strong><?= $activeChecks>0?'On':'Off' ?></strong><span><?= $activeChecks>0?e($activeChecks===1?'1 ongoing check':$activeChecks.' ongoing checks'):'ongoing monitoring' ?></span></div>
     </div>
 
-    <?php if($devices&&function_exists('render_snmp_client_topology'))render_snmp_client_topology(is_array($data['topology']??null)?$data['topology']:null,$clientId);?>
+    <?php if(function_exists('render_network_map_card')&&is_array($data['network_map']??null)&&($data['network_map']['state']??'')!=='unavailable')
+        render_network_map_card($data['network_map'],is_array($data['topology']??null)?$data['topology']:null,$clientId);
+    elseif($devices&&function_exists('render_snmp_client_topology'))render_snmp_client_topology(is_array($data['topology']??null)?$data['topology']:null,$clientId);?>
 
     <section class="card network-devices-card" aria-labelledby="network-devices-title">
       <div class="card-head"><div><h3 id="network-devices-title">Saved network devices</h3><p class="muted small">A saved device is not automatically monitored. “Last found by scan” and “Last monitoring check” are separate. Availability alerts are independently default-off and require an approved exact-device policy.</p></div></div>
