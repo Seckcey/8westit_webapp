@@ -269,7 +269,7 @@ test('Accept posts the fix only to network_map_edit.php, marked source=westy; Di
   assert.deepEqual(cards.map((c) => c.className), ['westy-card westy-diagram', 'westy-card westy-map-fix'], 'the map first, then the fix under it');
   const card = cards[1];
   const words = card.textContent;
-  assert.ok(words.includes('Suggested map fix: Confirm this inferred link'));
+  assert.ok(words.includes('Westy suggests (from what devices report): Confirm this inferred link'));
   assert.ok(words.includes('FRONT-DESK ↔ ' + EVIL), 'Milepost\'s own device names');
   assert.ok(words.includes('Why the map inferred it: Same subnet (192.168.1.0/24)'));
   assert.ok(words.includes('Westy’s note: Same desk as the router <b>yes</b>'), 'the note is plain text');
@@ -298,7 +298,7 @@ test('Accept posts the fix only to network_map_edit.php, marked source=westy; Di
   await ask('Add the link I mentioned', { ok: true, reply: 'Here is a suggestion.', diagram: null,
     proposal: fixCard({ action: 'add_link', link: null, from: 'agent:8', to: 'snmp:2', from_name: 'BACK-OFFICE', to_name: 'Back switch', basis: '', note: 'Patch panel 12' }) });
   const addCard = log.children.find((c) => c.className === 'westy-card westy-map-fix');
-  assert.ok(addCard.textContent.includes('Suggested map fix: Add a manual link'));
+  assert.ok(addCard.textContent.includes('Westy suggests (from what devices report): Add a manual link'));
   replies.push({ status: 409, body: { ok: false, error: 'The map changed while you were looking at it. Reload and try again.' } });
   addCard.all().find((n) => n.tagName === 'button' && n.textContent === 'Accept').fire('click');
   await settle();

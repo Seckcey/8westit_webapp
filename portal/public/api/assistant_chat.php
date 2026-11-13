@@ -9,6 +9,13 @@
  * endpoint. It may atomically record fixed-message provider health/failure metadata for a later, separate
  * Safeharbor worker. The provider keys live only in server config and are never sent to the browser.
  *
+ * One derived write: on a network question (administrator, Network map capability on), reading the
+ * client's map through network_map_for_page() can build a map that does not exist yet or refresh one
+ * older than 30 minutes (after the response, or by the cron). That writes only Milepost's own derived
+ * map tables (network_maps, network_map_nodes), never an edit, a device, a job or an alert, and needs
+ * no AI provider. A map fix Westy suggests is only a proposal; an administrator applies it through
+ * network_map_edit.php.
+ *
  * Access + cost discipline mirrors assistant_action.php: internal roles only; ai_enabled required;
  * the Assistant's version-bound approval gate runs BEFORE validation/rate-limit so an unapproved
  * assistant configuration never invokes a provider; chat exchanges count toward the same per-user
