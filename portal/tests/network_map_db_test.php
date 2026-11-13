@@ -237,6 +237,21 @@ try {
         $shown = network_map_apply_edits(network_map_load($pdo, 1, 11)['map'], network_map_edits_load($pdo, 1, 11));
         $agent = array_column($shown['nodes'], null, 'key')['agent:101'];
         nmdb_t('the rebuilt map shows the person\'s name and position', $agent['name'] === 'Front desk' && $agent['auto_name'] === 'FRONT-DESK' && $agent['pos'] === [40, 30]);
+        // Another client of the same tenant: it reads none of client 11's edits and can delete none of them.
+        $client12 = network_map_load($pdo, 1, 12) ?? (network_map_rebuild($pdo, 1, 12, $now + 5100) ? network_map_load($pdo, 1, 12) : null);
+        $edits11 = $pdo->query('SELECT * FROM network_map_edits WHERE client_id = 11 ORDER BY id')->fetchAll();
+        nmdb_t('a second client of the same tenant sees none of the first client\'s edits',
+            $edits11 !== [] && network_map_edits_load($pdo, 1, 12) === [] && network_map_edits_for_page($pdo, 1, 12) === []);
+        $seen = null;
+        network_map_edits_store($pdo, 1, 12, 1, static function (array $edits) use (&$seen, $pdo): array {
+            $seen = ['edits' => $edits, 'in_transaction' => $pdo->inTransaction()];
+            return [['op' => 'delete', 'kind' => 'node_label', 'subject' => 'agent:101', 'value' => null],
+                ['op' => 'delete', 'kind' => 'node_position', 'subject' => 'agent:101', 'value' => null]];
+        }, (int)$client12['map_version'], $now);
+        nmdb_t('a delete for the second client never removes the first client\'s edits',
+            $pdo->query('SELECT * FROM network_map_edits WHERE client_id = 11 ORDER BY id')->fetchAll() === $edits11);
+        nmdb_t('a change is validated inside the transaction, against edits read under the map row lock',
+            $seen === ['edits' => [], 'in_transaction' => true]);
     });
     tenant_scope(2, function () use ($pdo): void {
         nmdb_t('tenant 2 reads none of tenant 1\'s edits', network_map_edits_load($pdo, 2, 11) === [] && network_map_edits_for_page($pdo, 2, 11) === []);

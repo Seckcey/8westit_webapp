@@ -36,10 +36,10 @@ function network_map_edits_load(PDO $pdo, int $tenantId, int $clientId): array
 }
 
 /**
- * Store a validated plan in one transaction, fenced on the map version the person saw: if the map
+ * Validate and store one change in one transaction, fenced on the map version the person saw: if the map
  * changed since, nothing is written. Returns the number of edits written.
  */
-function network_map_edits_store(PDO $pdo, int $tenantId, int $clientId, int $userId, array $ops, int $mapVersion, int $now): int
+function network_map_edits_store(PDO $pdo, int $tenantId, int $clientId, int $userId, callable $plan, int $mapVersion, int $now): int
 {
     if ($pdo->inTransaction()) throw new LogicException('network map edits need their own transaction');
     $pdo->beginTransaction();
@@ -48,6 +48,9 @@ function network_map_edits_store(PDO $pdo, int $tenantId, int $clientId, int $us
             [$tenantId, $clientId], $tenantId)->fetchColumn();
         if ($current === false) throw new NetworkMapEditRefused('This map is not available.', 404);
         if ((int)$current !== $mapVersion) throw new NetworkMapEditRefused('The map changed while you were looking at it. Reload and try again.', 409);
+        // The current edits are read only now, under the map row's lock, so two people changing the
+        // same map at once are checked one after the other (the manual-link cap, duplicate pairs).
+        $ops = $plan(network_map_edits_load($pdo, $tenantId, $clientId));
         $at = network_map_db_time($now);
         $upsert = tenant_prepare($pdo, 'INSERT INTO network_map_edits
             (tenant_id, client_id, edit_kind, subject_key, value_json, revision, created_by, updated_by, created_at, updated_at)
@@ -88,8 +91,9 @@ function network_map_edit_handle(PDO $pdo, int $tenantId, int $clientId, int $us
     if ((!is_string($version) && !is_int($version)) || preg_match('/^[1-9][0-9]{0,9}$/D', (string)$version) !== 1) {
         throw new NetworkMapEditRefused('The map changed while you were looking at it. Reload and try again.', 409);
     }
-    $edits = network_map_edits_load($pdo, $tenantId, $clientId);
-    $positions = $action === 'lock' && $layoutPositions !== null ? $layoutPositions(network_map_apply_edits($saved['map'], $edits)) : [];
-    $ops = network_map_edit_plan($saved['map'], $edits, $action, $input, $now, $positions);
-    return ['action' => $action, 'written' => network_map_edits_store($pdo, $tenantId, $clientId, $userId, $ops, (int)$version, $now)];
+    $plan = static function (array $edits) use ($saved, $action, $input, $now, $layoutPositions): array {
+        $positions = $action === 'lock' && $layoutPositions !== null ? $layoutPositions(network_map_apply_edits($saved['map'], $edits)) : [];
+        return network_map_edit_plan($saved['map'], $edits, $action, $input, $now, $positions);
+    };
+    return ['action' => $action, 'written' => network_map_edits_store($pdo, $tenantId, $clientId, $userId, $plan, (int)$version, $now)];
 }
