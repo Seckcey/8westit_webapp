@@ -80,6 +80,30 @@ try {
         verify(!unifi_sync_one($pdo, unifi_connection($pdo, 11, $a), $config, fn() => throw new UnifiReadError('access_denied')), 'expired key fails refresh');
         $failed = unifi_connection($pdo, 11, $a);
         verify($failed['snapshot_json'] === $saved['snapshot_json'] && $failed['last_success_at'] === $saved['last_success_at'] && $failed['failure_code'] === 'access_denied', 'failed refresh preserves last known inventory and timestamp');
+        // Uplinks: a refresh whose details reads fail still saves the inventory and keeps the saved parents.
+        $gateway = '55555555-5555-4555-8555-555555555555'; $ap = '44444444-4444-4444-8444-444444444444';
+        $listed = [['id' => $gateway, 'name' => 'Gateway', 'state' => 'ONLINE', 'firmwareUpdatable' => false, 'features' => ['gateway']],
+            ['id' => $ap, 'name' => 'AP', 'state' => 'ONLINE', 'firmwareUpdatable' => true, 'macAddress' => 'aa:bb:cc:dd:ee:ff']];
+        $details = static fn(bool $fail) => static function (string $path) use ($fail, $listed, $gateway, $ap): array {
+            $page = static fn(array $data): array => ['offset' => 0, 'count' => count($data), 'totalCount' => count($data), 'data' => $data];
+            if (preg_match('~/devices/([0-9a-f-]{36})$~', $path, $m) === 1) {
+                if ($fail) throw new UnifiReadError('rate_limited');
+                return $m[1] === $ap ? ['id' => $ap, 'uplink' => ['deviceId' => $gateway]] : ['id' => $gateway];
+            }
+            return $page(str_ends_with($path, '/devices') ? $listed : []);
+        };
+        $pdo->exec("UPDATE unifi_connections SET next_sync_at=NULL WHERE id=$a");
+        verify(unifi_sync_one($pdo, unifi_connection($pdo, 11, $a), $config, $details(false)), 'inventory with uplinks persisted');
+        $withUplinks = json_decode(unifi_connection($pdo, 11, $a)['snapshot_json'], true);
+        verify($withUplinks['uplinks']['status'] === 'ok' && array_column($withUplinks['devices'], 'uplink_id', 'id') === [$gateway => '', $ap => $gateway], 'saved snapshot records each uplink parent');
+        $pdo->exec("UPDATE unifi_connections SET next_sync_at=NULL WHERE id=$a");
+        verify(unifi_sync_one($pdo, unifi_connection($pdo, 11, $a), $config, $details(true)), 'failed uplink reads do not fail the inventory refresh');
+        $kept = json_decode(unifi_connection($pdo, 11, $a)['snapshot_json'], true);
+        // MySQL's JSON type reorders object keys, so compare fields, not array order.
+        verify($kept['uplinks']['status'] === 'ok' && $kept['uplinks']['refresh_failure'] === 'rate_limited'
+            && is_string($withUplinks['uplinks']['observed_at']) && $kept['uplinks']['observed_at'] === $withUplinks['uplinks']['observed_at']
+            && array_column($kept['devices'], 'uplink_id', 'id')[$ap] === $gateway, 'saved uplinks survive a failed uplink read with their older time');
+        $saved = unifi_connection($pdo, 11, $a);
         $pdo->exec("UPDATE unifi_connections SET next_sync_at=NULL WHERE id=$a");
         $race = function (string $path) use ($pdo, $a, $inventory): array { static $once = false; if (!$once) { unifi_disable($pdo, 11, $a); $once = true; } return $inventory($path); };
         verify(!unifi_sync_one($pdo, unifi_connection($pdo, 11, $a), $config, $race), 'disable during request rejects delayed result');

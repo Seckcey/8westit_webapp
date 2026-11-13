@@ -85,6 +85,91 @@ $device = $one + ['name' => '<img src=x onerror=alert(1)>', 'state' => 'ONLINE',
     'macAddress' => 'AA:BB:CC:DD:EE:FF', 'features' => ['gateway'], 'password' => $fakeProviderSecret, 'psk' => $fakeProviderSecret];
 $snapshot = unifi_snapshot(fn($path) => $page(str_ends_with($path, '/devices') ? [$device] : []), $uuid);
 check(!str_contains(json_encode($snapshot), $fakeProviderSecret) && $snapshot['devices'][0]['mac'] === 'aa:bb:cc:dd:ee:ff', 'allowlist omits provider secrets');
+
+// Device uplinks come only from getAdoptedDeviceDetails (uplink.deviceId), read one device at a time.
+$gw = '0a000000-0000-4000-8000-000000000001'; $sw = '0a000000-0000-4000-8000-000000000002'; $ap = '0a000000-0000-4000-8000-000000000003';
+$base = 'https://api.ui.com/v1/connector/consoles/' . $uuid . '/proxy/network/integration';
+check(unifi_read_url($uuid, '/v1/sites/' . $uuid . '/devices/' . $sw) === $base . '/v1/sites/' . $uuid . '/devices/' . $sw, 'device details read has a fixed path and no paging query');
+check(rejects(fn() => unifi_read_url($uuid, '/v1/sites/' . $uuid . '/devices/' . $sw, 200)), 'device details read refuses paging');
+foreach (['/v1/sites/' . $uuid . '/devices/' . $sw . '/actions', '/v1/sites/' . $uuid . '/devices/' . $sw . '/statistics/latest',
+    '/v1/sites/' . $uuid . '/devices/' . $sw . '/interfaces/ports/1/actions', '/v1/sites/' . $uuid . '/devices/not-a-uuid',
+    '/v1/sites/' . $uuid . '/devices/' . $sw . '?x=1', '/v1/sites/' . $uuid . '/clients/' . $sw, '/v1/pending-devices'] as $bad) {
+    check(rejects(fn() => unifi_read_url($uuid, $bad)), 'device read outside the details allowlist refused');
+}
+$hostile = "Shop\u{202E}AP\x07<script>alert(1)</script>";
+$listed = [
+    ['id' => $gw, 'name' => 'Gateway', 'model' => 'UDM Pro', 'state' => 'ONLINE', 'firmwareUpdatable' => false, 'features' => ['gateway', 'switching']],
+    ['id' => $sw, 'name' => 'Core switch', 'model' => 'USW 24', 'state' => 'ONLINE', 'firmwareUpdatable' => false, 'features' => ['switching']],
+    ['id' => $ap, 'name' => $hostile, 'model' => 'AC Pro', 'state' => 'ONLINE', 'firmwareUpdatable' => true, 'features' => ['accessPoint']],
+];
+$details = [
+    $gw => ['id' => $gw, 'name' => 'Gateway', 'configurationId' => $fakeProviderSecret, 'interfaces' => ['ports' => [['idx' => 1, 'state' => 'UP']]]],
+    $sw => ['id' => $sw, 'uplink' => ['deviceId' => strtoupper($gw)], 'adoptedAt' => $fakeProviderSecret],
+    $ap => ['id' => strtoupper($ap), 'uplink' => ['deviceId' => $sw, 'portIdx' => 7], 'password' => $fakeProviderSecret],
+];
+$detailReads = [];
+$reader = static function (string $path, int $offset) use (&$detailReads, $page, $listed, &$details, $uuid): mixed {
+    if (preg_match('~/devices/([0-9a-f-]{36})$~', $path, $m) === 1) {
+        if ($offset !== 0) throw new RuntimeException('details read paged');
+        $detailReads[] = $m[1];
+        $d = $details[$m[1]] ?? null;
+        if ($d instanceof Throwable) throw $d;
+        return $d;
+    }
+    return $page(str_ends_with($path, '/devices') ? $listed : []);
+};
+$uplinked = unifi_snapshot($reader, $uuid, 1800000000);
+$parents = array_column($uplinked['devices'], 'uplink_id', 'id');
+check($uplinked['version'] === 2 && $uplinked['uplinks'] === ['status' => 'ok', 'observed_at' => gmdate('Y-m-d H:i:s', 1800000000), 'refresh_failure' => '']
+    && $parents === [$gw => '', $sw => $gw, $ap => $sw], 'each device keeps its exact lower-case uplink parent');
+check($detailReads === [$gw, $sw, $ap], 'one details read per listed device, after the inventory');
+check(!str_contains(json_encode($uplinked), $fakeProviderSecret) && !str_contains(json_encode($uplinked), 'portIdx')
+    && !str_contains(json_encode($uplinked), 'configurationId'), 'details bodies contribute only the uplink parent');
+check($uplinked['devices'][2]['name'] === unifi_text($hostile) && !str_contains($uplinked['devices'][2]['name'], "\x07"), 'hostile device name stays sanitised text');
+
+$expectFailure = static function (array $override, string $status, string $name) use ($reader, &$details, &$detailReads, $uuid): void {
+    $saved = $details; $details = array_replace($details, $override); $detailReads = [];
+    try { $snap = unifi_snapshot($reader, $uuid, 1800000000); } finally { $details = $saved; }
+    check(count($snap['devices']) === 3 && count(array_filter(array_column($snap['devices'], 'uplink_id'))) === 0
+        && $snap['uplinks'] === ['status' => $status, 'observed_at' => null, 'refresh_failure' => ''], $name);
+};
+$expectFailure([$ap => ['id' => $sw, 'uplink' => ['deviceId' => $gw]]], 'invalid_response', 'details for a different device keep the inventory and drop every uplink');
+$expectFailure([$ap => ['id' => $ap, 'uplink' => ['deviceId' => '../' . $gw]]], 'invalid_response', 'malformed uplink parent is refused, never partly stored');
+$expectFailure([$ap => ['id' => $ap, 'uplink' => $gw]], 'invalid_response', 'uplink that is not an object is refused');
+$expectFailure([$ap => 'not an object'], 'invalid_response', 'non-object details body refused');
+$expectFailure([$sw => new UnifiReadError('rate_limited')], 'rate_limited', 'rate-limited details read keeps the inventory and records why');
+$expectFailure([$ap => new UnifiReadError('reader_budget')], 'reader_budget', 'request budget running out costs only the uplinks');
+$details[$sw] = ['id' => $sw, 'uplink' => ['deviceId' => $sw]];
+check(array_column(unifi_snapshot($reader, $uuid)['devices'], 'uplink_id', 'id')[$sw] === '', 'a device reported as its own parent has no uplink');
+$details[$sw] = ['id' => $sw, 'uplink' => null];
+check(array_column(unifi_snapshot($reader, $uuid)['devices'], 'uplink_id', 'id')[$sw] === '', 'null uplink means no reported parent');
+$details[$sw] = ['id' => $sw, 'uplink' => ['deviceId' => $gw]];
+check(rejects(fn() => unifi_snapshot(static fn(string $path, int $offset): array => str_ends_with($path, '/clients')
+    ? throw new UnifiReadError('rate_limited') : $reader($path, $offset), $uuid)), 'an inventory page failure still fails the whole refresh');
+$many = array_map(static fn(int $i): array => ['id' => sprintf('0b000000-0000-4000-8000-%012d', $i), 'state' => 'ONLINE', 'firmwareUpdatable' => false], range(1, MP_UNIFI_UPLINK_MAX_DEVICES + 1));
+$manyReads = 0;
+$big = unifi_snapshot(static function (string $path) use ($page, $many, &$manyReads): array {
+    if (preg_match('~/devices/[0-9a-f-]{36}$~', $path) === 1) { $manyReads++; return []; }
+    return $page(str_ends_with($path, '/devices') ? $many : []);
+}, $uuid);
+check($manyReads === 0 && $big['uplinks']['status'] === 'too_many_devices' && count($big['devices']) === MP_UNIFI_UPLINK_MAX_DEVICES + 1, 'large sites skip uplink reads instead of exceeding the request budget');
+
+// A failed uplink read keeps the last complete set, with its older time, for devices still present.
+$failed = unifi_snapshot(static fn(string $path, int $offset): array => preg_match('~/devices/[0-9a-f-]{36}$~', $path) === 1
+    ? throw new UnifiReadError('rate_limited') : $reader($path, $offset), $uuid);
+$kept = unifi_snapshot_keep_uplinks($failed, json_encode($uplinked));
+check(array_column($kept['devices'], 'uplink_id', 'id') === [$gw => '', $sw => $gw, $ap => $sw]
+    && $kept['uplinks'] === ['status' => 'ok', 'observed_at' => gmdate('Y-m-d H:i:s', 1800000000), 'refresh_failure' => 'rate_limited'], 'failed uplink refresh keeps the previous set and its time');
+$older = $uplinked; $older['devices'] = array_values(array_filter($older['devices'], static fn(array $d): bool => $d['id'] !== $sw));
+$older['devices'][] = ['id' => '0c000000-0000-4000-8000-000000000009', 'uplink_id' => $gw];
+check(array_column(unifi_snapshot_keep_uplinks($failed, json_encode($older))['devices'], 'uplink_id', 'id') === [$gw => '', $sw => '', $ap => $sw],
+    'only devices still in the inventory keep an old parent; new ones have none');
+check(unifi_snapshot_keep_uplinks($uplinked, json_encode($failed)) === $uplinked, 'a successful uplink read always wins');
+foreach ([null, '', '{bad', json_encode(['version' => 1, 'devices' => [], 'clients' => []]), json_encode($failed),
+    json_encode(array_replace_recursive($uplinked, ['uplinks' => ['observed_at' => '2026-13-45 99:00:00']])),
+    json_encode(array_replace_recursive($uplinked, ['uplinks' => ['status' => 'rate_limited']]))] as $previous) {
+    check(unifi_snapshot_keep_uplinks($failed, $previous) === $failed, 'no usable previous uplink set means none is kept');
+}
 $viewRow = ['id' => 1, 'label' => '<script>bad()</script>', 'console_id' => $uuid, 'unifi_site_id' => $uuid,
     'available_sites_json' => '[]', 'snapshot_json' => json_encode($snapshot), 'is_enabled' => 1,
     'failure_code' => '', 'last_success_at' => '2020-01-01 00:00:00', 'local_site_id' => null, 'revision' => 1];
