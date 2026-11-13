@@ -267,6 +267,9 @@ function snmp_topology_build(
                 $unmanaged[$uKey] = ['id' => 'u' . substr(hash('sha256', $uKey), 0, 12), 'kind' => 'unmanaged',
                     'device_id' => null, 'name' => '', 'description' => '',
                     'chassis' => snmp_topology_identifier_label($chassisSubtype, $chassisHex, true),
+                    // Only a MAC-address chassis ID (subtype 4) is an exact identity another source can share.
+                    'chassis_mac' => $chassisSubtype === 4 && preg_match('/^[0-9a-f]{12}$/D', $chassisHex) === 1
+                        ? implode(':', str_split($chassisHex, 2)) : '',
                     'present' => false, 'stale' => false, 'fresh' => false, 'seen_by' => []];
             }
             $name = snmp_topology_text($neighbor['remote_system_name'] ?? '', 64);

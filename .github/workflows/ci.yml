@@ -199,6 +199,7 @@ jobs:
           php portal/tests/snmp_network_topology_test.php
           php portal/tests/network_topology_endpoint_test.php
           php portal/tests/snmp_topology_presentation_test.php
+          php portal/tests/network_map_build_test.php
           php portal/tests/snmp_network_rules_test.php
           php portal/tests/lan_deploy_test.php
           php portal/tests/logbook_export_test.php
@@ -345,6 +346,7 @@ jobs:
           php portal/tests/snmp_network_alerts_db_test.php
           php portal/tests/snmp_interfaces_db_test.php
           php portal/tests/snmp_lldp_topology_db_test.php
+          php portal/tests/network_map_db_test.php
           php portal/tests/linux_inventory_db_test.php
       # The real gate path: config.php through cfg() plus a root-owned admission and STOP parent,
       # exactly as production reads them, so no producer is handed an explicit settings array.

@@ -8,11 +8,16 @@
  * model comes from snmp_topology_client_model(): saved devices, resolved LLDP links only, unmanaged
  * neighbours. It never schedules a check or changes anything. Device-supplied strings are cleaned and
  * length-capped there, and remain untrusted text for every consumer.
+ *
+ * `map` is the client's automatic network map (network_map_store.php): the saved map, rebuilt first
+ * when it is missing or older than 30 minutes. That rebuild writes only the derived map tables, never
+ * an edit, a device or a job. `topology` is unchanged for existing consumers.
  */
 declare(strict_types=1);
 require_once __DIR__ . '/../lib/render.php';
 require_once __DIR__ . '/../lib/client_dashboard.php';
 require_once __DIR__ . '/../lib/snmp_network_topology.php';
+require_once __DIR__ . '/../lib/network_map_store.php';
 enforce_https();
 
 $user = current_user();
@@ -29,10 +34,12 @@ if ($client === null) json_err('Not found', 404);
 session_write_close();
 
 $model = snmp_topology_client_model(db(), tenant_require(), $clientId);
+$map = network_map_current(db(), tenant_require(), $clientId);
 header('Cache-Control: no-store');
 json_out([
     'ok' => true,
     'client' => ['id' => $clientId, 'name' => snmp_topology_text((string)($client['name'] ?? ''), 128)],
     'message' => snmp_topology_state_message((string)$model['state'], (bool)$model['link_mapping_on']),
     'topology' => $model,
+    'map' => $map,
 ]);

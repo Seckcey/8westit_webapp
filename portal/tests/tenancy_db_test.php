@@ -199,6 +199,13 @@ $ddl = [
     "CREATE TABLE unifi_connections (id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
         tenant_id INT NOT NULL, is_enabled TINYINT NOT NULL DEFAULT 0,
         revision INT NOT NULL DEFAULT 1, next_sync_at DATETIME NULL) ENGINE=InnoDB",
+    // Automatic network maps: registered in tenant_scoped_tables(), so the owner-table sweep needs them.
+    "CREATE TABLE network_maps (id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+        tenant_id INT NOT NULL DEFAULT 1, client_id INT NOT NULL DEFAULT 1) ENGINE=InnoDB",
+    "CREATE TABLE network_map_nodes (tenant_id INT NOT NULL DEFAULT 1, client_id INT NOT NULL DEFAULT 1,
+        node_key VARCHAR(96) NOT NULL, PRIMARY KEY (tenant_id, client_id, node_key)) ENGINE=InnoDB",
+    "CREATE TABLE network_map_edits (id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+        tenant_id INT NOT NULL DEFAULT 1, client_id INT NOT NULL DEFAULT 1) ENGINE=InnoDB",
     "CREATE TABLE users (id INT AUTO_INCREMENT PRIMARY KEY, tenant_id INT NOT NULL DEFAULT 1,
         username VARCHAR(64) NOT NULL, email VARCHAR(190) NULL, is_active TINYINT NOT NULL DEFAULT 1) ENGINE=InnoDB",
     "CREATE TABLE scripts (id INT AUTO_INCREMENT PRIMARY KEY, tenant_id INT NULL,
