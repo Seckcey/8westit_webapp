@@ -59,6 +59,7 @@ file_put_contents($root . '/lib/network_map_store.php', <<<'PHP'
 <?php
 function network_map_current(PDO $pdo, int $tenantId, int $clientId): array {
     $GLOBALS['map_calls'][] = [$tenantId, $clientId];
+    if (($GLOBALS['test_user']['map_fails'] ?? false) === true) throw new RuntimeException('Lock wait timeout exceeded');
     return ['state' => 'ready', 'map' => ['nodes' => [], 'links' => []], 'map_version' => 3, 'asked' => ['tenant' => $tenantId, 'client' => $clientId]];
 }
 PHP);
@@ -113,6 +114,10 @@ endpoint_check('an administrator gets the model for exactly their tenant and the
     && ($ok['json']['message']['title'] ?? '') === 'T:no_links');
 endpoint_check('the automatic map is read for exactly the same tenant and client',
     ($ok['json']['map']['asked'] ?? null) === ['tenant' => 7, 'client' => 30] && ($ok['json']['map']['map_version'] ?? null) === 3);
+$broken = call_endpoint($root, $admin + ['map_fails' => true], 'id=30');
+endpoint_check('a map that cannot be read or built degrades to state "error" and the diagram model still answers',
+    $broken['status'] === 200 && ($broken['json']['map'] ?? null) === ['state' => 'error']
+    && ($broken['json']['topology']['asked'] ?? null) === ['tenant' => 7, 'client' => 30] && !str_contains((string)json_encode($broken['json']), 'Lock wait'));
 foreach (['id=31', 'id=99'] as $notMine) {
     endpoint_check("no map is read for '$notMine'", !isset(call_endpoint($root, $admin, $notMine)['json']['map']));
 }

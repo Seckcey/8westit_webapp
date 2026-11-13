@@ -41,6 +41,18 @@ function network_map_load(PDO $pdo, int $tenantId, int $clientId): ?array
 }
 
 /**
+ * The saved row's version and start time without decoding it, or null when the client has no row.
+ * A row network_map_load() cannot use (another model version, JSON that will not decode) still
+ * exists under the unique key, so the rebuild must overwrite it rather than insert a second one.
+ */
+function network_map_row_header(PDO $pdo, int $tenantId, int $clientId): ?array
+{
+    $row = tenant_query($pdo, 'SELECT m.map_version, m.created_at FROM network_maps m WHERE m.tenant_id = ? AND m.client_id = ?',
+        [$tenantId, $clientId], $tenantId)->fetch();
+    return is_array($row) ? ['map_version' => (int)$row['map_version'], 'created_at' => (string)$row['created_at']] : null;
+}
+
+/**
  * Rebuild and save one client's map. Returns the saved record, or null when another builder holds
  * this client's lock. The caller must have resolved the client in this tenant; this checks again.
  */
@@ -54,13 +66,15 @@ function network_map_rebuild(PDO $pdo, int $tenantId, int $clientId, ?int $now =
     if ((int)$lock->fetchColumn() !== 1) return null;
     try {
         $saved = network_map_load($pdo, $tenantId, $clientId);
+        // An unusable saved row is replaced: its version moves on, and it is never read as the previous map.
+        $unusable = $saved === null ? network_map_row_header($pdo, $tenantId, $clientId) : null;
         $map = network_map_build(network_map_inputs($pdo, $tenantId, $clientId, $now, $saved['map'] ?? null, $snmpModel));
         $json = json_encode($map, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
         if (strlen($json) > MP_NETWORK_MAP_MAX_JSON_BYTES) throw new RuntimeException('network map exceeds its size limit');
         $sha = network_map_content_sha256($map);
         $present = array_values(array_filter($map['nodes'], static fn(array $n): bool => $n['state'] !== 'not_seen'));
         // A client with nothing to draw and no saved map gets no row at all.
-        if ($present === [] && $saved === null) return ['map' => $map, 'map_version' => 0, 'built_at' => network_map_db_time($now), 'saved' => false];
+        if ($present === [] && $saved === null && $unusable === null) return ['map' => $map, 'map_version' => 0, 'built_at' => network_map_db_time($now), 'saved' => false];
         $at = network_map_db_time($now);
         $pdo->beginTransaction();
         try {
@@ -82,7 +96,14 @@ function network_map_rebuild(PDO $pdo, int $tenantId, int $clientId, ?int $now =
             tenant_query($pdo, 'DELETE FROM network_map_nodes WHERE tenant_id = ? AND client_id = ? AND last_seen_at < ?',
                 [$tenantId, $clientId, network_map_db_time($now - MP_NETWORK_MAP_PRESENCE_KEEP_DAYS * 86400)], $tenantId);
             $counts = [min(65535, count($map['nodes'])), min(65535, count($map['links']))];
-            if ($saved === null) {
+            if ($saved === null && $unusable !== null) {
+                $version = $unusable['map_version'] + 1; $created = $unusable['created_at']; $changedAt = $at;
+                $update = tenant_query($pdo, 'UPDATE network_maps SET map_version = ?, model_version = ?, content_sha256 = ?, map_json = ?,
+                        node_count = ?, link_count = ?, built_at = ?, changed_at = ?
+                    WHERE tenant_id = ? AND client_id = ? AND map_version = ?',
+                    [$version, MP_NETWORK_MAP_MODEL_VERSION, $sha, $json, $counts[0], $counts[1], $at, $at, $tenantId, $clientId, $unusable['map_version']], $tenantId);
+                if ($update->rowCount() !== 1) throw new RuntimeException('network map changed during the rebuild');
+            } elseif ($saved === null) {
                 tenant_query($pdo, 'INSERT INTO network_maps
                     (tenant_id, client_id, map_version, model_version, content_sha256, map_json, node_count, link_count, created_at, built_at, changed_at)
                     VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?)',
