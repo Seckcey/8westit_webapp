@@ -101,6 +101,30 @@ logs the error class and keeps the diagram.
 - **LLDP wording:** each saved SNMP device's LLDP check stays listed. A device that answers
   "unsupported" is described as not reporting its LLDP neighbours over SNMP, never as having LLDP off.
 
+## Westy
+
+Westy's read-only `get_network_topology` tool reads this same saved map, with administrators' edits
+applied (`lib/westy_network_tool.php`).
+
+- **Who:** administrators only, on the client's page, and only after an administrator turns on
+  Network map in Westy settings (off by default, because it sends the map to the AI provider).
+- **What Westy sees:** every device with its type, address, sources and markers; every link with its
+  class, source in words, ports, state and medium; the change list with its days; and each saved SNMP
+  device's LLDP check. Device text reaches the model only inside one escaped data block of at most
+  48 KB. Over that, devices no longer seen go first, then inferred links, then other links, then devices.
+- **What Westy says:** it calls inferred links inferred, never fact, and points out changes only from
+  the change list ("2 new devices since Tuesday, the shop switch lost its uplink"). A device that
+  doesn't report its LLDP neighbours over SNMP is never described as having LLDP off.
+- **What Westy draws:** Milepost's own narrow drawing of the map under the reply, with the legend for
+  what it draws, from the same definition as the page. The Mermaid text keeps inferred links dotted.
+- **Suggested fixes:** Westy may suggest confirming or rejecting an inferred link, or adding a manual
+  link, and nothing else. The suggestion is checked against the saved map Westy read, with the editor's
+  own validation. The card shows Milepost's device names. An administrator's Accept posts it to
+  `network_map_edit.php` like the map's own buttons, and the audit says `source=westy`. Dismiss sends
+  nothing. Westy never edits a map itself.
+- **Before the migration:** Westy reads the SNMP diagram, like the page. If the map can't be read,
+  Westy says so plainly.
+
 ## Limits
 
 - 160 drawn devices, infrastructure first.

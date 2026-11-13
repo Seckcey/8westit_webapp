@@ -134,10 +134,10 @@ test('one quiet retry on a provider hiccup; the honest-error doctrine is preserv
   assert.match(JS, /could not reach Milepost/, 'the offline line survives for true fetch failures');
 });
 
-test('no secrets; the bubble JS calls only the two endpoints', () => {
+test('no secrets; the bubble JS calls only its three endpoints', () => {
   const fetches = [...JS.matchAll(/fetch\(\s*['"]([^'"]+)['"]/g)].map((m) => m[1]).sort();
-  assert.deepEqual(fetches, ['api/assistant_apply.php', 'api/assistant_chat.php'],
-    'the bubble JS calls exactly the chat endpoint and the human-click apply endpoint');
+  assert.deepEqual(fetches, ['api/assistant_apply.php', 'api/assistant_chat.php', 'network_map_edit.php'],
+    'the bubble JS calls exactly the chat endpoint, the human-click apply endpoint and, for an accepted map fix, the map edit endpoint');
   assert.doesNotMatch(JS, /sk-[a-zA-Z0-9]/, 'no key material in shipped code');
   assert.doesNotMatch(JS, /api[_-]?key/i, 'no key handling in browser-visible code');
 });

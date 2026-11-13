@@ -7,10 +7,11 @@
  *
  *   1. the endpoint exists and is session-authed, POST-only, CSRF-checked, internal-roles-only, and
  *      gated on the Assistant's version-bound approval BEFORE any provider invocation;
- *   2. Westy advises, never acts on its own: the bubble JS calls ONLY api/assistant_chat.php and —
- *      since 6.2b — api/assistant_apply.php, and ONLY from the human's own approval click; the chat
- *      endpoint performs exactly ONE mutating write — a bounded audit row that records message
- *      LENGTHS, never content;
+ *   2. Westy advises, never acts on its own: the bubble JS calls ONLY api/assistant_chat.php, —
+ *      since 6.2b — api/assistant_apply.php, ONLY from the human's own approval click, and — since
+ *      the automatic network map — network_map_edit.php, ONLY from an administrator's own Accept on a
+ *      suggested map fix; the chat endpoint performs exactly ONE mutating write — a bounded audit row
+ *      that records message LENGTHS, never content;
  *   3. no secrets: nothing in the shipped browser assets mentions API keys, and the endpoint pulls the
  *      provider only through lib/ai.php;
  *   4. the bubble renders from the shared layout_footer (every page) and fails closed when signed out,
@@ -43,10 +44,11 @@ test('endpoint discipline: auth, POST-only, CSRF, internal roles, gate before pr
     'the gate must run BEFORE any provider invocation');
 });
 
-test('advise-never-act: the browser calls only chat + the human-click apply; the server writes one bounded audit row', () => {
+test('advise-never-act: the browser calls only chat + the human-click apply and map-fix endpoints; the server writes one bounded audit row', () => {
   const fetches = [...JS.matchAll(/fetch\(\s*['"]([^'"]+)['"]/g)].map((m) => m[1]).sort();
-  assert.deepEqual(fetches, ['api/assistant_apply.php', 'api/assistant_chat.php'],
-    'the bubble JS calls only the chat endpoint and the human-click apply endpoint (6.2b)');
+  assert.deepEqual(fetches, ['api/assistant_apply.php', 'api/assistant_chat.php', 'network_map_edit.php'],
+    'the bubble JS calls only the chat endpoint, the human-click apply endpoint (6.2b) and the map edit endpoint for an accepted map fix');
+  assert.equal([...JS.matchAll(/\bfetch\(/g)].length, 3, 'no other request is ever made');
   const audits = [...EP.matchAll(/audit\(\$uid, null, 'assistant_chat', '([^']*)'/g)].map((m) => m[1]);
   assert.ok(audits.length >= 1, 'chat exchanges are audited');
   for (const d of audits) {

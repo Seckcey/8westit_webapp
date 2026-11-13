@@ -139,7 +139,10 @@ function westy_chat_schema(): array
             'proposal' => [
                 'type' => ['object', 'null'], 'additionalProperties' => false,
                 'properties' => [
-                    'kind'          => ['type' => 'string', 'enum' => ['policy_doc', 'schedule', 'automation', 'alert_rule']],
+                    // network_map_link (a network map link fix) adds one enum value and NO property: it rides
+                    // the doc string below, and only a turn that read the client's saved map may carry it
+                    // (westy_network_map_proposal() in lib/westy_network_tool.php checks it against that map).
+                    'kind'          => ['type' => 'string', 'enum' => ['policy_doc', 'schedule', 'automation', 'alert_rule', 'network_map_link']],
                     'name'          => ['type' => 'string'],
                     'description'   => ['type' => 'string'],
                     'human_summary' => ['type' => 'string'],
@@ -180,6 +183,9 @@ function westy_chat_schema(): array
                     // an invented key now renders a not-approvable card with a plain error instead of
                     // being unrepresentable — refused either way, and the vocabulary lives in the
                     // grounding prompt below.
+                    //
+                    // kind="network_map_link" reuses this string for its fix, {"action","link","from","to",
+                    // "note"}, so the map fix costs one enum value and no new grammar.
                     'doc'           => ['type' => ['string', 'null']],
                     'scopes' => [
                         'type' => 'array',
@@ -308,6 +314,9 @@ function westy_proposal_normalize($raw): array
     if ($kind === 'schedule')   return westy_proposal_normalize_schedule($raw);
     if ($kind === 'automation') return westy_proposal_normalize_automation($raw);
     if ($kind === 'alert_rule') return westy_proposal_normalize_alert_rule($raw);
+    // A network map fix never goes through here (or through assistant_apply.php): it is checked against the
+    // saved map on the chat turn that read it, and an administrator accepts it on network_map_edit.php.
+    if ($kind === 'network_map_link') return ['ok' => false, 'error' => 'A network map fix is accepted from the chat card, on the map itself.'];
     return ['ok' => false, 'error' => 'Westy can draft policy settings, scheduled tasks, alert-triggered fixes, and alert rules — not that kind.'];
 }
 

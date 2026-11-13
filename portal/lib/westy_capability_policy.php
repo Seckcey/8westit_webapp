@@ -18,7 +18,7 @@ function westy_capability_catalog(): array
         'shell_commands'=>['label'=>'General commands','help'=>'Run commands for the requested task. Dangerous or disruptive actions still require approval. Requires file and repair access.'],
         'file_access'=>['label'=>'Files','help'=>'Read and change files for the requested task. Turning this off also disables general commands.'],
         'system_tools'=>['label'=>'Administrator tools','help'=>'Use the authenticated endpoint service for system work, including background alert repairs.'],
-        'network_topology'=>['label'=>'Network map','help'=>'Off until an administrator turns it on, because it sends the client’s saved network device names, addresses and links to your AI provider. Westy can then describe and draw the network of the client an administrator is asking about. Read-only; like the network page, technicians cannot use it.'],
+        'network_topology'=>['label'=>'Network map','help'=>'Off until an administrator turns it on, because it sends the client’s saved network map (device names, addresses, links and recent changes) to your AI provider. Westy can then describe and draw the network map of the client an administrator is asking about, point out what changed, and suggest link fixes that an administrator accepts or dismisses. Read-only; like the network page, technicians cannot use it.'],
     ];
 }
 
@@ -45,7 +45,7 @@ function westy_read_tool_catalog(): array
         // The network page and its JSON endpoint are administrator-only, so the tool is too.
         'get_network_topology'=>['capability'=>'network_topology','binding'=>'tenant_client','read_only'=>true,
             'roles'=>['admin'],
-            'description'=>'Saved network devices, resolved LLDP links and unmanaged neighbours of the client this conversation is about.'],
+            'description'=>'The saved automatic network map of the client this conversation is about, with administrators\' edits applied: devices, classed links and recent changes.'],
     ];
 }
 

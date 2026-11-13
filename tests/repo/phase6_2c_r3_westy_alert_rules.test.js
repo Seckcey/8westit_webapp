@@ -44,7 +44,8 @@ function phpList(src, fnName) {
 }
 
 test('kind="alert_rule" rides the same pipeline', () => {
-  assert.match(LIB, /'enum' => \['policy_doc', 'schedule', 'automation', 'alert_rule'\]/, 'the kind enum gains alert_rule');
+  assert.match(LIB, /'enum' => \['policy_doc', 'schedule', 'automation', 'alert_rule', 'network_map_link'\]/,
+    'the kind enum gains alert_rule (and later network_map_link, the map fix, which never reaches the apply endpoint)');
   assert.match(LIB, /function westy_proposal_normalize_alert_rule\(/, 'the alert-rule normalizer exists');
   assert.match(LIB, /if \(\$kind === 'alert_rule'\) return westy_proposal_normalize_alert_rule\(\$raw\);/,
     'the dispatcher routes alert_rule to its own normalizer');
@@ -159,7 +160,7 @@ test('6.2b/6.2c doctrine is intact', () => {
   assert.ok(!/'op'\s*=>\s*\[[^\]]*'enum'/.test(LIB), 'op must not carry an enum (union type — Anthropic rejects it)');
   assert.doesNotMatch(CHAT, /INSERT INTO(?!.*audit_log)/is, 'the chat endpoint stays read-only');
   const fetches = [...JS.matchAll(/fetch\(\s*['"]([^'"]+)['"]/g)].map((m) => m[1]).sort();
-  assert.deepEqual(fetches, ['api/assistant_apply.php', 'api/assistant_chat.php'],
-    'the bubble JS still calls exactly the two endpoints');
+  assert.deepEqual(fetches, ['api/assistant_apply.php', 'api/assistant_chat.php', 'network_map_edit.php'],
+    'the bubble JS still calls exactly its endpoints (the map edit endpoint only for an accepted map fix)');
 });
 

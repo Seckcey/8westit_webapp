@@ -8,8 +8,12 @@
  * saved map, stored in network_map_edits fenced on the map version the person saw, and audited with
  * the action name and a count only (never a name, note or key).
  *
- * A plain form post redirects back to the map with a message. The layout script sends format=json
- * and gets JSON back.
+ * An administrator who accepts a Westy suggestion in the chat posts here too, with source=westy. That
+ * fixed word is the only thing added to the audit detail, and it is allowed only for the changes Westy
+ * may suggest (confirm or reject an inferred link, add a manual link). Any other source value is ignored.
+ *
+ * A plain form post redirects back to the map with a message. The layout script and the Westy chat send
+ * format=json and get JSON back.
  */
 declare(strict_types=1);
 require_once __DIR__ . '/../lib/render.php';
@@ -37,14 +41,16 @@ $refuse = static function (string $message, int $status) use ($json, $clientId, 
 if ($clientId === null || client_dashboard_find_client(db(), $clientId) === null) $refuse('Not found', 404);
 
 $action = is_string($_POST['action'] ?? null) ? $_POST['action'] : '';
+$fromWesty = ($_POST['source'] ?? null) === 'westy';
+if ($fromWesty && !in_array($action, MP_NETWORK_MAP_SUGGESTABLE_ACTIONS, true)) $refuse('That change cannot come from a Westy suggestion.', 422);
 try {
     $result = network_map_edit_handle(db(), tenant_require(), $clientId, (int)$user['id'], $action, $_POST, null,
         static fn(array $map): array => network_map_layout_positions($map, MP_TOPOLOGY_VIEW_WIDE));
 } catch (NetworkMapEditRefused $e) {
     $refuse($e->getMessage(), $e->status);
 }
-audit((int)$user['id'], null, 'network_map.edit', 'client#' . $clientId . ' action=' . $result['action'] . ' edits=' . (int)$result['written']);
-if ($json) json_out(['ok' => true, 'written' => (int)$result['written']]);
+audit((int)$user['id'], null, 'network_map.edit', 'client#' . $clientId . ' action=' . $result['action'] . ' edits=' . (int)$result['written'] . ($fromWesty ? ' source=westy' : ''));
+if ($json) json_out(['ok' => true, 'written' => (int)$result['written'], 'message' => network_map_edit_done($result['action'])]);
 $_SESSION['mp_flash'] = ['ok', network_map_edit_done($result['action'])];
 header('Location: ' . $back($clientId));
 exit;

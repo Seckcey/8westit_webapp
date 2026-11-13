@@ -113,8 +113,13 @@ t('A: proposal is a nullable closed object with the 6.2c r3 required fields',
     ($prop['type'] ?? null) === ['object', 'null']
     && ($prop['additionalProperties'] ?? null) === false
     && ($prop['required'] ?? []) === ['kind', 'name', 'description', 'human_summary', 'script_id', 'recurrence', 'interval_min', 'at_time', 'dow', 'match_rule', 'match_severity', 'cooldown_min', 'max_per_day', 'thresholds', 'doc', 'scopes']);
-t('A: kind enum is exactly policy_doc | schedule | automation | alert_rule',
-    ($schema['properties']['proposal']['properties']['kind']['enum'] ?? []) === ['policy_doc', 'schedule', 'automation', 'alert_rule']);
+// network_map_link (a network map link fix, checked against the saved map on the turn that read it) is
+// the fifth kind; it adds no property and the normalizer below never accepts it (see westy_network_map_test.php).
+t('A: kind enum is exactly policy_doc | schedule | automation | alert_rule | network_map_link',
+    ($schema['properties']['proposal']['properties']['kind']['enum'] ?? []) === ['policy_doc', 'schedule', 'automation', 'alert_rule', 'network_map_link']);
+t('A: the policy and rule normalizer refuses a network map fix, so the apply endpoint can never save one',
+    (westy_proposal_normalize(['kind' => 'network_map_link', 'name' => 'Add the link', 'description' => 'x', 'human_summary' => 'Adds a manual link.',
+        'doc' => '{"action":"add_link","from":"agent:1","to":"agent:2"}', 'scopes' => [['type' => 'device', 'id' => 2]]])['ok'] ?? null) === false);
 $docSchema = $schema['properties']['proposal']['properties']['doc'] ?? [];
 // GRAMMAR BUDGET (2026-08-07 production outage): doc was a closed object mirroring every authorable
 // key. The provider compiles this schema into a decoding grammar and REFUSED it once it grew too

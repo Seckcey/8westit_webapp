@@ -113,12 +113,14 @@ try {
 // the client of the page the chat is open on (client_id, resolved through the tenant-scoped lookup),
 // never to anything the message or the model names. It runs only for an administrator, only for a
 // network question and only when the tenant has turned the Network map capability on (it is off by
-// default). Device-reported text reaches the model only inside the escaped untrusted_network_data
-// block; the diagram is built by Milepost, never written by the model.
+// default). It reads the client's saved automatic map with administrators' edits applied, or the SNMP
+// diagram model until the map tables are installed. Device-reported text reaches the model only inside
+// the escaped untrusted_network_data block; the drawing is built by Milepost, never written by the model.
 $networkTool = 'none';
 $networkBlock = '';
 $networkSystem = '';
 $networkDiagram = null;
+$tool = null;
 $rawClientId = $_POST['client_id'] ?? '';
 if ($rawClientId !== '' && $role !== 'admin') {
     // A technician's chat never touches client_id: no lookup and no 404, so the answer is identical
@@ -146,13 +148,19 @@ if ($rawClientId !== '' && $role !== 'admin') {
         }
         $networkTool = !empty($tool['ok']) ? 'ran' : (string)($tool['reason'] ?? 'unavailable');
         if (!empty($tool['ok'])) {
+            // Before the map tables exist the tool reads the SNMP diagram model, which has its own fixed rules.
+            $networkFallback = !westy_network_is_map($tool);
             $networkBlock = westy_network_prompt_block($tool);
-            $networkSystem = westy_network_system_rules();
+            $networkSystem = $networkFallback ? westy_network_snmp_system_rules() : westy_network_system_rules();
             $networkDiagram = westy_network_diagram_payload($tool);
         } elseif ($networkTool === 'restricted') {
             $networkSystem = ' The network map is turned off in this workspace\'s Westy settings (Network map, off by '
                 . 'default), so you cannot see this client\'s network devices or links. If asked about them, say the network '
                 . 'map is turned off in Westy settings and an administrator can turn it on there.';
+        } elseif ($networkTool === 'unavailable') {
+            $networkSystem = ' This client\'s network map could not be read right now, so you cannot see its network devices '
+                . 'or links. If asked about them, say plainly that the network map is not available right now and suggest '
+                . 'opening the client\'s network page.';
         }
     }
 }
@@ -227,11 +235,27 @@ try {
 // schedule_save()'s own input rules, and script existence is re-checked against the library.
 $proposalOut = null;
 $rawProp = $r['data']['proposal'] ?? null;
-// A turn that carried device-reported network data never produces a draft: text a network device
-// supplied must not be able to steer Westy into a policy, schedule, automation or alert-rule card that
-// an administrator could apply. The draft is dropped unseen and the audit row says so.
-$proposalDropped = $networkTool === 'ran' && $rawProp !== null;
-if ($networkTool === 'ran') $rawProp = null;
+$proposalNote = '';
+$rawKind = is_array($rawProp) ? ($rawProp['kind'] ?? null) : null;
+if ($networkTool === 'ran') {
+    // A turn that carried device-reported network data never produces a policy, schedule, automation or
+    // alert-rule draft: text a network device supplied must not be able to steer Westy into a card an
+    // administrator could apply. The one proposal such a turn may carry is a network map link fix, and it
+    // is checked against the saved map read on this turn. Anything else is dropped unseen; the audit says so.
+    if ($rawProp !== null) {
+        $mapFix = $rawKind === 'network_map_link' ? westy_network_map_proposal($rawProp, $tool) : null;
+        if (!empty($mapFix['ok'])) {
+            $proposalOut = $mapFix['proposal'] + ['can_apply' => ($role === 'admin')];
+        } else {
+            $proposalNote = $mapFix === null ? ' proposal_dropped=network_turn' : ' proposal_refused=network_map_link';
+        }
+    }
+    $rawProp = null;
+} elseif ($rawKind === 'network_map_link') {
+    // A map fix only ever rides the turn that read the map it names.
+    $proposalNote = ' proposal_dropped=not_network_turn';
+    $rawProp = null;
+}
 if (is_array($rawProp)) {
     if (!function_exists('policy_validate_doc')) require_once __DIR__ . '/../../lib/policy_admin.php';
     $norm = westy_proposal_normalize($rawProp);
@@ -298,5 +322,5 @@ audit($uid, null, 'assistant_chat', 'msg_len=' . mb_strlen($msg) . ' reply_len='
     . ' provider_health=' . $healthState
     . ($proposalOut !== null ? ' proposal=' . (string)$proposalOut['kind'] . ' approvable=' . (!empty($proposalOut['approvable']) ? '1' : '0') : '')
     . ($networkTool !== 'none' ? ' tool=get_network_topology result=' . $networkTool : '')
-    . ($proposalDropped ? ' proposal_dropped=network_turn' : ''));
+    . $proposalNote);
 json_out(['ok' => true, 'reply' => $reply, 'proposal' => $proposalOut, 'diagram' => $networkDiagram]);

@@ -23,6 +23,8 @@ const MP_NETWORK_MAP_CANVAS_MAX = 4000;
 /** The actions a person (or an accepted Westy proposal) can take, and nothing else. */
 const MP_NETWORK_MAP_EDIT_ACTIONS = ['rename', 'set_type', 'hide', 'unhide', 'confirm_link', 'reject_link', 'undo_link',
     'add_link', 'remove_link', 'save_positions', 'reset_positions', 'lock', 'unlock', 'mark_reviewed'];
+/** The only actions Westy may suggest. An administrator accepts each one; Westy never edits a map itself. */
+const MP_NETWORK_MAP_SUGGESTABLE_ACTIONS = ['confirm_link', 'reject_link', 'add_link'];
 
 final class NetworkMapEditRefused extends RuntimeException
 {
