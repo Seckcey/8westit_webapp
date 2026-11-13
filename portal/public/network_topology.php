@@ -9,9 +9,11 @@
  * neighbours. It never schedules a check or changes anything. Device-supplied strings are cleaned and
  * length-capped there, and remain untrusted text for every consumer.
  *
- * `map` is the client's automatic network map (network_map_store.php): the saved map, rebuilt first
- * when it is missing or older than 30 minutes. That rebuild writes only the derived map tables, never
- * an edit, a device or a job. `topology` is unchanged for existing consumers.
+ * `map` is the client's automatic network map (network_map_store.php): the saved map, shown at once.
+ * A client with no map yet gets one built now; a saved map older than 30 minutes is rebuilt after the
+ * response has been sent (PHP-FPM) or by the cron job, and not at all while its rebuilds are backing
+ * off. Any rebuild writes only the derived map tables, never an edit, a device or a job. If the map
+ * cannot be read, `map` is {state: "error"}. `topology` is unchanged for existing consumers.
  */
 declare(strict_types=1);
 require_once __DIR__ . '/../lib/render.php';

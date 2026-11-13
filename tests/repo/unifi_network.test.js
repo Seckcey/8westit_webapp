@@ -40,3 +40,9 @@ test('device-detail uplink reads have their own bounded budget, so inventory sti
   assert.match(cron, /\$detail \? \+\+\$detailReads > MP_UNIFI_UPLINK_RUN_BUDGET : \+\+\$requests > 80/);
   assert.match(cron, /preg_match\('~\/devices\/\[0-9a-fA-F-\]\{36\}\$~D', \$path\)/);
 });
+test('which due UniFi site goes first rotates each run, so the detail budget is shared fairly over time', () => {
+  const cron = read('portal/cron/unifi_sync.php');
+  assert.match(cron, /ORDER BY next_sync_at,id LIMIT 3/);
+  assert.match(cron, /\$first = \$rows === \[\] \? 0 : intdiv\(time\(\), 60\) % count\(\$rows\);/);
+  assert.match(cron, /\$rows = array_merge\(array_slice\(\$rows, \$first\), array_slice\(\$rows, 0, \$first\)\);\n\s+foreach \(\$rows as \$row\)/);
+});

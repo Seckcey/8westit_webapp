@@ -42,6 +42,10 @@ try {
         $rows = tenant_query($pdo, 'SELECT * FROM unifi_connections WHERE tenant_id=? AND is_enabled=1
             AND (next_sync_at IS NULL OR next_sync_at<=UTC_TIMESTAMP()) ORDER BY next_sync_at,id LIMIT 3',
             [tenant_require()])->fetchAll();
+        // The due sites are still chosen oldest-due first, but which of them goes first rotates every
+        // minute, so no site always gets only what is left of the device-detail budget.
+        $first = $rows === [] ? 0 : intdiv(time(), 60) % count($rows);
+        $rows = array_merge(array_slice($rows, $first), array_slice($rows, 0, $first));
         foreach ($rows as $row) {
             // Reserve the maximum 13 inventory pages one complete supported site needs.
             if ($requests > 60 || microtime(true) >= $deadline) break;

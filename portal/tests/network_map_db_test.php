@@ -82,6 +82,9 @@ try {
         'fk_network_map_edits_tenant_id', 'fk_network_map_edits_updated_by', 'fk_network_map_nodes_client_id', 'fk_network_map_nodes_tenant_id',
         'fk_network_maps_client_id', 'fk_network_maps_tenant_id']);
     nmdb_t('the migration is safe to apply twice', !nmdb_throws(fn() => mp_test_execute_sql_file($pdo, $portal . '/db/migrations/2026-11-13_network_maps.sql')));
+    mp_test_execute_sql_file($pdo, $portal . '/db/migrations/2026-11-14_network_map_rebuild_backoff.sql');
+    nmdb_t('the backoff migration adds its two columns', (int)$pdo->query("SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE()
+        AND TABLE_NAME = 'network_maps' AND COLUMN_NAME IN ('rebuild_failures','rebuild_failed_at')")->fetchColumn() === 2);
 
     $now = time();
     $fresh = gmdate('Y-m-d H:i:s', $now - 60);
@@ -228,6 +231,34 @@ try {
         $current = network_map_current($pdo, 1, 12, $now + 9001);
         nmdb_t('a row whose JSON is not a map is rebuilt when the map is opened', $current['state'] === 'ready'
             && $current['map_version'] === $start + 2 && ($current['map']['version'] ?? null) === MP_NETWORK_MAP_MODEL_VERSION);
+    });
+    // Backoff: a map whose rebuild keeps failing is not rebuilt on every page view.
+    $pdo->exec("INSERT INTO clients(id,tenant_id,name) VALUES(13,1,'Third')");
+    tenant_scope(1, function () use ($pdo, $now): void {
+        $calls = 0;
+        $broken = static function () use (&$calls): array { $calls++; throw new RuntimeException('builder failed'); };
+        $failures = static fn(int $client): array => $pdo->query("SELECT rebuild_failures, rebuild_failed_at, model_version FROM network_maps WHERE client_id = $client")->fetch() ?: [];
+        $t = $now + 20000;
+        nmdb_t('a failed rebuild of an existing map is counted', nmdb_throws(fn() => network_map_rebuild($pdo, 1, 12, $t, $broken))
+            && (int)$failures(12)['rebuild_failures'] === 1 && $failures(12)['rebuild_failed_at'] === gmdate('Y-m-d H:i:s', $t));
+        $calls = 0;
+        $shown = network_map_current($pdo, 1, 12, $t + 60, false, $broken);
+        nmdb_t('within the backoff a page view shows the saved map and does not try again', $calls === 0 && $shown['state'] === 'ready');
+        nmdb_t('after the backoff a page view tries again, and the next backoff is longer',
+            nmdb_throws(fn() => network_map_current($pdo, 1, 12, $t + 301, false, $broken)) && $calls === 1
+            && (int)$failures(12)['rebuild_failures'] === 2 && network_map_in_backoff($pdo, 1, 12, $t + 301 + 599)
+            && !network_map_in_backoff($pdo, 1, 12, $t + 301 + 600));
+        network_map_rebuild($pdo, 1, 12, $t + 1000);
+        nmdb_t('a good rebuild clears the failures', (int)$failures(12)['rebuild_failures'] === 0 && $failures(12)['rebuild_failed_at'] === null);
+        nmdb_t('a client whose first map fails gets an unused placeholder that carries the backoff',
+            nmdb_throws(fn() => network_map_rebuild($pdo, 1, 13, $t, $broken)) && (int)$failures(13)['model_version'] === 0
+            && (int)$failures(13)['rebuild_failures'] === 1 && network_map_load($pdo, 1, 13) === null);
+        $calls = 0;
+        nmdb_t('within that backoff the page falls back without building', network_map_current($pdo, 1, 13, $t + 60, false, $broken) === ['state' => 'unavailable'] && $calls === 0);
+        $pdo->exec("INSERT INTO agents(id,tenant_id,client_id,hostname,os_name,local_ip,last_seen_at) VALUES(105,1,13,'THIRD-PC','Microsoft Windows 11 Pro','10.9.0.5',UTC_TIMESTAMP())");
+        $first = network_map_rebuild($pdo, 1, 13, $t + 400);
+        nmdb_t('the next good build replaces the placeholder in place', $first['saved'] === true && network_map_load($pdo, 1, 13) !== null
+            && (int)$failures(13)['rebuild_failures'] === 0 && (int)$pdo->query('SELECT COUNT(*) FROM network_maps WHERE client_id = 13')->fetchColumn() === 1);
     });
     nmdb_t('a rebuild with no bound tenant is refused', nmdb_throws(fn() => network_map_rebuild($pdo, 1, 11, $now)));
     nmdb_t('a duplicate map row for one client is refused by the schema',
