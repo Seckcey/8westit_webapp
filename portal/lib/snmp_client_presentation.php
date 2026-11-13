@@ -495,7 +495,8 @@ function render_snmp_client_page(array$client,int$clientId,array$data,string$csr
     </div>
 
     <?php if(function_exists('render_network_map_card')&&is_array($data['network_map']??null)&&($data['network_map']['state']??'')!=='unavailable')
-        render_network_map_card($data['network_map'],is_array($data['topology']??null)?$data['topology']:null,$clientId);
+        render_network_map_card($data['network_map'],is_array($data['topology']??null)?$data['topology']:null,$clientId,
+            is_array($data['network_map_edits']??null)?$data['network_map_edits']:[],$csrf);
     elseif($devices&&function_exists('render_snmp_client_topology'))render_snmp_client_topology(is_array($data['topology']??null)?$data['topology']:null,$clientId);?>
 
     <section class="card network-devices-card" aria-labelledby="network-devices-title">
