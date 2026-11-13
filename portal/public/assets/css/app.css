@@ -991,6 +991,21 @@ a.nm-node:focus-visible .nm-node-box{stroke:var(--mp-focus);stroke-width:3}
 .nm-class-manual{border-color:var(--mp-info-ink)}
 .nm-class-inferred{border-style:dotted;border-color:var(--slate);color:var(--slate)}
 @media (max-width:640px){.nm-legend-list{flex-direction:column;gap:10px}}
+/* Network map editor: plain forms, plus dragging on the wide drawing when the script runs. */
+svg.nm-svg[data-nm-editable="1"] a.nm-node{cursor:grab;touch-action:none}
+svg.nm-svg[data-nm-editable="1"] a.nm-node:active{cursor:grabbing}
+.nm-toolbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:12px 0 4px}
+.nm-toolbar form{margin:0;display:inline-flex;gap:8px;align-items:center}
+.nm-toolbar-help{flex-basis:100%;margin:2px 0 0}
+.nm-add-link{margin:8px 0 4px}
+.nm-add-link>summary,.nm-edit>summary{cursor:pointer;color:var(--mp-accent-ink);font-size:.8125rem;font-weight:600}
+.nm-edit{flex-basis:100%}
+.nm-edit-form{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:flex-end;margin:8px 0 0}
+.nm-edit-form label{display:flex;flex-direction:column;gap:4px;margin:0;font-size:.8125rem;min-width:0}
+.nm-edit-form input,.nm-edit-form select{min-width:0;max-width:100%}
+.nm-edit-actions{display:inline-flex;flex-wrap:wrap;gap:6px}
+.nm-edit-actions form,.nm-list li>form{display:inline;margin:0}
+@media (max-width:640px){.nm-edit-form{flex-direction:column;align-items:stretch}}
 .network-steps{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:22px;margin:16px 0;padding:0;list-style:none}
 .network-steps li{display:flex;gap:12px;align-items:flex-start}
 .network-steps li>span{display:grid;place-items:center;width:28px;height:34px;flex:0 0 auto;border-radius:var(--r-tag);background:var(--mp-accent);color:var(--on-accent);font:700 13px/1 var(--font-display)}

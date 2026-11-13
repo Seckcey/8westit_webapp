@@ -56,7 +56,8 @@ try {
     foreach (['bootstrap.php', 'snmp_foundation.php', 'tenancy.php', 'capabilities.php', 'snmp_collector_contract.php', 'snmp_polling.php',
         'snmp_network_alerts.php', 'snmp_health_monitoring.php', 'snmp_health_pilot_stop.php', 'snmp_health_pilot.php', 'snmp_health_assignment.php',
         'snmp_interface_history.php', 'snmp_network_rules.php', 'snmp_interfaces.php', 'snmp_lldp_topology.php', 'snmp_client_secrets.php',
-        'snmp_network_topology.php', 'lan.php', 'network_map_types.php', 'network_map_build.php', 'network_map_sources.php', 'network_map_store.php'] as $file)
+        'snmp_network_topology.php', 'lan.php', 'network_map_types.php', 'network_map_build.php', 'network_map_sources.php', 'network_map_store.php',
+        'network_map_edits.php', 'network_map_edits_store.php'] as $file)
         if (!copy($portal . '/lib/' . $file, $root . '/portal/lib/' . $file)) throw new RuntimeException('fixture copy failed: ' . $file);
     $off = ['discovery_enabled' => false, 'polling_enabled' => false, 'interfaces_enabled' => false, 'lldp_topology_enabled' => false,
         'allow_v2c' => false, 'credential_master_key_b64' => base64_encode(str_repeat('M', 32)), 'collector_lease_sec' => 180,
@@ -65,6 +66,7 @@ try {
         'name' => $schema, 'user' => $user, 'pass' => $pass, 'charset' => 'utf8mb4'], 'network_snmp' => $off,
         'lan_discovery' => ['enabled' => true, 'scan_interval_hours' => 6]], true) . ";\n");
     require_once $root . '/portal/lib/network_map_store.php';
+    require_once $root . '/portal/lib/network_map_edits_store.php';
 
     nmdb_t('the network map tables are absent before the migration', !network_map_tables_present($pdo));
     $pdo->exec("INSERT INTO tenants(id,status) VALUES(1,'active'),(2,'active')");
@@ -208,6 +210,32 @@ try {
         nmdb_t('tenant 2 builds only its own client', str_contains($json, 'THEIR AP') && str_contains($json, 'their-printer')
             && !str_contains($json, 'FRONT-DESK') && !str_contains($json, 'Server Closet'));
         nmdb_t('tenant 2 cannot load tenant 1\'s map', network_map_load($pdo, 2, 11) === null);
+    });
+    // Administrators' edits: validated against the saved map, fenced on its version, tenant-scoped.
+    tenant_scope(1, function () use ($pdo, $now): void {
+        $version = network_map_load($pdo, 1, 11)['map_version'];
+        $row = static fn(): array => $pdo->query("SELECT revision, value_json FROM network_map_edits WHERE client_id = 11 AND edit_kind = 'node_label' AND subject_key = 'agent:101'")->fetch() ?: [];
+        $before = $row();
+        $result = network_map_edit_handle($pdo, 1, 11, 1, 'rename', ['map_version' => (string)$version, 'node' => 'agent:101', 'label' => 'Front desk'], $now);
+        $after = $row();
+        nmdb_t('an edit replaces the same edit and bumps its revision', $result === ['action' => 'rename', 'written' => 1]
+            && (int)$after['revision'] === (int)$before['revision'] + 1 && json_decode($after['value_json'], true) === ['label' => 'Front desk']);
+        nmdb_t('an edit made against an older map version writes nothing', nmdb_throws(fn() => network_map_edit_handle($pdo, 1, 11, 1, 'hide',
+            ['map_version' => (string)($version - 1), 'node' => 'agent:101'], $now)) && (int)$pdo->query("SELECT COUNT(*) FROM network_map_edits WHERE edit_kind = 'node_hidden'")->fetchColumn() === 0);
+        nmdb_t('a device that is not on the saved map is refused', nmdb_throws(fn() => network_map_edit_handle($pdo, 1, 11, 1, 'hide',
+            ['map_version' => (string)$version, 'node' => 'agent:201'], $now)));
+        nmdb_t('another tenant\'s client is refused before anything is written', nmdb_throws(fn() => network_map_edit_handle($pdo, 1, 21, 1, 'mark_reviewed',
+            ['map_version' => '1'], $now)) && (int)$pdo->query('SELECT COUNT(*) FROM network_map_edits WHERE client_id = 21')->fetchColumn() === 0);
+        network_map_edit_handle($pdo, 1, 11, 1, 'save_positions', ['map_version' => (string)$version, 'positions' => '{"agent:101":[40,30]}'], $now);
+        $edits = $pdo->query('SELECT * FROM network_map_edits ORDER BY id')->fetchAll();
+        network_map_rebuild($pdo, 1, 11, $now + 5000);
+        nmdb_t('rebuilding the map leaves every edit exactly as it was', $pdo->query('SELECT * FROM network_map_edits ORDER BY id')->fetchAll() === $edits);
+        $shown = network_map_apply_edits(network_map_load($pdo, 1, 11)['map'], network_map_edits_load($pdo, 1, 11));
+        $agent = array_column($shown['nodes'], null, 'key')['agent:101'];
+        nmdb_t('the rebuilt map shows the person\'s name and position', $agent['name'] === 'Front desk' && $agent['auto_name'] === 'FRONT-DESK' && $agent['pos'] === [40, 30]);
+    });
+    tenant_scope(2, function () use ($pdo): void {
+        nmdb_t('tenant 2 reads none of tenant 1\'s edits', network_map_edits_load($pdo, 2, 11) === [] && network_map_edits_for_page($pdo, 2, 11) === []);
     });
     nmdb_t('a rebuild with no bound tenant is refused', nmdb_throws(fn() => network_map_rebuild($pdo, 1, 11, $now)));
     nmdb_t('a duplicate map row for one client is refused by the schema',
