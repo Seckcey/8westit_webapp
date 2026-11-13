@@ -135,17 +135,23 @@ function network_map_rebuild(PDO $pdo, int $tenantId, int $clientId, ?int $now =
 }
 
 /**
- * The map to show: the saved one, rebuilt first when it is missing or older than 30 minutes, so a
- * map exists even before the cron line is installed. Returns ['state' => 'unavailable'] until the
- * migration is applied, and the saved map unchanged if another builder is busy.
+ * The map to show. A missing map is built now, so a map exists even before the cron line is
+ * installed. A saved map older than 30 minutes is rebuilt first, unless $deferStale: then the saved
+ * map is shown at once (the page says when it was updated) and the rebuild runs after the response
+ * has been sent, under PHP-FPM; elsewhere the cron job refreshes it. Returns
+ * ['state' => 'unavailable'] until the migration is applied, and the saved map unchanged if another
+ * builder is busy.
  */
-function network_map_current(PDO $pdo, int $tenantId, int $clientId, ?int $now = null): array
+function network_map_current(PDO $pdo, int $tenantId, int $clientId, ?int $now = null, bool $deferStale = false): array
 {
     $now ??= time();
     try {
         $saved = network_map_load($pdo, $tenantId, $clientId);
         $builtTs = $saved !== null ? network_map_ts($saved['built_at']) : null;
-        if ($saved === null || $builtTs === null || $now - $builtTs > MP_NETWORK_MAP_REBUILD_AFTER_SEC) {
+        $stale = $saved !== null && ($builtTs === null || $now - $builtTs > MP_NETWORK_MAP_REBUILD_AFTER_SEC);
+        if ($stale && $deferStale) {
+            network_map_rebuild_after_response($pdo, $tenantId, $clientId);
+        } elseif ($saved === null || $stale) {
             $saved = network_map_rebuild($pdo, $tenantId, $clientId, $now) ?? $saved;
         }
     } catch (PDOException $e) {
@@ -158,6 +164,29 @@ function network_map_current(PDO $pdo, int $tenantId, int $clientId, ?int $now =
 }
 
 /**
+ * Rebuild one client's map once the response is on its way: the person never waits for it. Only
+ * under PHP-FPM (fastcgi_finish_request); without it nothing runs here and the cron job refreshes
+ * the map. The session is released first so other tabs are not held, the tenant is bound
+ * explicitly, and a failure is logged by class only.
+ */
+function network_map_rebuild_after_response(PDO $pdo, int $tenantId, int $clientId): bool
+{
+    static $queued = [];
+    if (!function_exists('fastcgi_finish_request') || isset($queued[$tenantId . ':' . $clientId])) return false;
+    $queued[$tenantId . ':' . $clientId] = true;
+    register_shutdown_function(static function () use ($pdo, $tenantId, $clientId): void {
+        if (session_status() === PHP_SESSION_ACTIVE) session_write_close();
+        fastcgi_finish_request();
+        try {
+            tenant_scope($tenantId, static fn() => network_map_rebuild($pdo, $tenantId, $clientId));
+        } catch (Throwable $e) {
+            error_log('[milepost] network map background rebuild failed: ' . get_class($e));
+        }
+    });
+    return true;
+}
+
+/**
  * The page's map: network_map_current(), except that a map that cannot be built never breaks the
  * network page. The failure is logged by class only and the page keeps the SNMP diagram. Tenancy
  * refusals are never swallowed.
@@ -165,7 +194,7 @@ function network_map_current(PDO $pdo, int $tenantId, int $clientId, ?int $now =
 function network_map_for_page(PDO $pdo, int $tenantId, int $clientId): array
 {
     try {
-        return network_map_current($pdo, $tenantId, $clientId);
+        return network_map_current($pdo, $tenantId, $clientId, null, true);
     } catch (TenantScopeMissing|TenantNotScoped $e) {
         throw $e;
     } catch (Throwable $e) {

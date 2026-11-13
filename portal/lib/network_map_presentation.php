@@ -86,7 +86,8 @@ function network_map_legend_all(): array
         'types' => array_keys(MP_NETWORK_MAP_NODE_TYPES),
         'markers' => array_keys(MP_NETWORK_MAP_MARKERS),
         'classes' => array_keys(MP_NETWORK_MAP_LINK_CLASSES),
-        'states' => array_values(array_filter(array_keys(MP_NETWORK_MAP_LINK_STATES), static fn(string $k): bool => MP_NETWORK_MAP_LINK_STATES[$k]['dash'] !== null)),
+        'states' => array_values(array_filter(array_keys(MP_NETWORK_MAP_LINK_STATES), static fn(string $k): bool =>
+            MP_NETWORK_MAP_LINK_STATES[$k]['dash'] !== null || isset(MP_NETWORK_MAP_LINK_STATES[$k]['marker']))),
         'media' => array_values(array_filter(array_keys(MP_NETWORK_MAP_MEDIA), static fn(string $k): bool => MP_NETWORK_MAP_MEDIA[$k]['glyph'] !== null)),
     ];
 }
@@ -139,6 +140,7 @@ function render_network_map_legend_sample(string $group, string $key): void
     [$class, $state] = $group === 'states' ? ['confirmed', $key] : ($group === 'classes' ? [$key, 'present'] : ['confirmed', 'present']);
     ?><svg class="nm-legend-sample is-line" viewBox="0 0 40 18" width="40" height="18" aria-hidden="true" focusable="false"><line class="nm-link nm-link-<?= e($class) ?> nm-state-<?= e($state) ?>" x1="2" y1="9" x2="38" y2="9" stroke-dasharray="<?= e(network_map_link_dash($class, $state)) ?>"/><?php
     if ($group === 'media') { ?><use class="nm-medium" href="#nm-medium-<?= e($key) ?>" x="13" y="1" width="14" height="14"/><?php }
+    if ($group === 'states' && isset(MP_NETWORK_MAP_LINK_STATES[$key]['marker'])) { ?><text class="nm-link-state" x="20" y="7" text-anchor="middle"><?= e(MP_NETWORK_MAP_LINK_STATES[$key]['marker']) ?></text><?php }
     ?></svg><?php
 }
 
@@ -244,6 +246,8 @@ function render_network_map_svg(array $map, array $view, string $variant, string
         if ($route['from_label'] !== '') { ?><text class="network-topology-port" x="<?= $route['from_label_x'] ?>" y="<?= $route['from_label_y'] ?>" text-anchor="middle"><?= e($route['from_label']) ?></text><?php }
         if ($route['to_label'] !== '') { ?><text class="network-topology-port" x="<?= $route['to_label_x'] ?>" y="<?= $route['to_label_y'] ?>" text-anchor="middle"><?= e($route['to_label']) ?></text><?php }
         if ($link['class'] === 'inferred') { ?><text class="nm-link-label" x="<?= round($mx, 1) ?>" y="<?= round($my - 6, 1) ?>" text-anchor="middle">inferred</text><?php }
+        $stateMarker = MP_NETWORK_MAP_LINK_STATES[$link['state']]['marker'] ?? null;
+        if (is_string($stateMarker)) { ?><text class="nm-link-state" x="<?= round($mx, 1) ?>" y="<?= round($my + ($link['class'] === 'inferred' ? 8 : -6), 1) ?>" text-anchor="middle"><?= e($stateMarker) ?></text><?php }
         if (is_string(MP_NETWORK_MAP_MEDIA[$link['medium']]['glyph'] ?? null)) { ?><use class="nm-medium" href="#nm-medium-<?= e($link['medium']) ?>" x="<?= round($mx - 7, 1) ?>" y="<?= round($my - 7, 1) ?>" width="14" height="14"/><?php }
       endforeach; ?>
       </g>
@@ -314,11 +318,14 @@ function render_network_map_card(array $current, ?array $snmpModel, int $clientI
         <div class="mp-panel is-info network-topology-empty" role="status"><div class="mp-panel-title"><?= e($message['title']) ?></div><p><?= e($message['body']) ?></p></div>
       <?php endforeach; endif; ?>
       <?php if ($state === 'ready' && $nodes !== []): ?>
+        <?php render_network_map_symbols(); ?>
         <figure class="network-topology-figure nm-figure">
-          <?php render_network_map_symbols(); ?>
+          <?php // The legend comes first so it stays in view; a large map scrolls inside its own box. ?>
+          <?php render_network_map_legend($map, $newSince); ?>
+          <div class="nm-scroll" tabindex="0" role="region" aria-label="<?= e($label . ' (scrolls)') ?>">
           <?php render_network_map_svg($map, MP_TOPOLOGY_VIEW_WIDE, 'wide', $label, $newSince); ?>
           <?php render_network_map_svg($map, MP_TOPOLOGY_VIEW_NARROW, 'narrow', $label, $newSince); ?>
-          <?php render_network_map_legend($map, $newSince); ?>
+          </div>
         </figure>
         <div class="network-topology-list nm-list">
           <?php if ($links !== []): ?>

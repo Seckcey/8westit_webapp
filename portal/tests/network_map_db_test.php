@@ -195,6 +195,10 @@ try {
         $fresh = network_map_current($pdo, 1, 11, $now + 400);
         nmdb_t('a fresh saved map is shown without rebuilding', $fresh['state'] === 'ready'
             && (string)$pdo->query('SELECT built_at FROM network_maps WHERE client_id = 11')->fetchColumn() === gmdate('Y-m-d H:i:s', $now + 360));
+        $page = network_map_current($pdo, 1, 11, $now + 360 + 1801, true);
+        nmdb_t('the page shows an old map as saved and never rebuilds it while the person waits',
+            $page['state'] === 'ready' && $page['built_at'] === gmdate('Y-m-d H:i:s', $now + 360)
+            && (string)$pdo->query('SELECT built_at FROM network_maps WHERE client_id = 11')->fetchColumn() === gmdate('Y-m-d H:i:s', $now + 360));
         network_map_current($pdo, 1, 11, $now + 360 + 1801);
         nmdb_t('a map older than 30 minutes is rebuilt when opened',
             (string)$pdo->query('SELECT built_at FROM network_maps WHERE client_id = 11')->fetchColumn() === gmdate('Y-m-d H:i:s', $now + 360 + 1801));

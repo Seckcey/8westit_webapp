@@ -37,7 +37,7 @@ $model = snmp_topology_client_model(db(), tenant_require(), $clientId);
 // The automatic map is additive: if it cannot be read or built (a lock wait, the size cap, a bad
 // row), the answer still carries the diagram model. Tenancy refusals are never swallowed.
 try {
-    $map = network_map_current(db(), tenant_require(), $clientId);
+    $map = network_map_current(db(), tenant_require(), $clientId, null, true);
 } catch (TenantScopeMissing|TenantNotScoped $e) {
     throw $e;
 } catch (Throwable $e) {
