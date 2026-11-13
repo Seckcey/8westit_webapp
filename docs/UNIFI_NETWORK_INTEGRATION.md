@@ -39,7 +39,7 @@ The database prevents one tenant's same console/site from being assigned to two 
 
 ## API and credential boundaries
 
-The transport uses the official cloud connector at `https://api.ui.com/v1/connector/consoles/{id}/proxy/network/integration/v1/...`, with `X-API-Key`. Only GET reads of sites, devices, clients and WAN names are allowlisted; this release collects sites, devices and clients. TLS verification stays on, redirects are forbidden, and arbitrary destinations/configuration endpoints are unavailable.
+The transport uses the official cloud connector at `https://api.ui.com/v1/connector/consoles/{id}/proxy/network/integration/v1/...`, with `X-API-Key`. Only GET reads of sites, devices, clients and WAN names are allowlisted, plus one adopted device's details (`GET /v1/sites/{siteId}/devices/{deviceId}`, getAdoptedDeviceDetails), which is the only read endpoint in the official Network API that reports a device's uplink parent (`uplink.deviceId`). The API reports no uplink or downlink port, so none is stored. Uplinks are read for sites of up to 32 devices, one read per device after the inventory; if any of those reads fails, the inventory is still saved and the previous complete set of uplinks is kept with its older time. This release collects sites, devices, clients and device uplinks. TLS verification stays on, redirects are forbidden, and arbitrary destinations/configuration endpoints are unavailable.
 
 Credentials use AES-256-GCM and a dedicated 32-byte master key, with tenant, customer, console and random connection reference authenticated in the envelope. Only selected inventory fields are persisted. Provider bodies, API keys and encrypted keys are excluded from the browser projection and audit messages.
 

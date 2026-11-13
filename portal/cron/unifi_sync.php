@@ -39,8 +39,9 @@ try {
             AND (next_sync_at IS NULL OR next_sync_at<=UTC_TIMESTAMP()) ORDER BY next_sync_at,id LIMIT 3',
             [tenant_require()])->fetchAll();
         foreach ($rows as $row) {
-            // Reserve the maximum 13 requests required by one complete supported site.
-            if ($requests > 60 || microtime(true) >= $deadline) break;
+            // Reserve the maximum 45 requests one complete supported site can need: 13 inventory pages
+            // plus one uplink read for each of up to MP_UNIFI_UPLINK_MAX_DEVICES devices.
+            if ($requests > 80 - 13 - MP_UNIFI_UPLINK_MAX_DEVICES || microtime(true) >= $deadline) break;
             $reader = static function (string $path, int $offset) use ($row, $config, &$requests, $deadline): array {
                 if (++$requests > 80 || microtime(true) >= $deadline) throw new UnifiReadError('reader_budget');
                 $key = unifi_open($row, $config);

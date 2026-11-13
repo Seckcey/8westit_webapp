@@ -72,16 +72,26 @@ function unifi_open(array $row, #[\SensitiveParameter] array $config): string
     return unifi_api_key($key);
 }
 
+/**
+ * Most allowed reads are paged lists. The one exception is one adopted device's details
+ * (getAdoptedDeviceDetails, GET /v1/sites/{siteId}/devices/{deviceId}), the only read endpoint in the
+ * official Network API that reports a device's uplink parent. It is a single object, so it takes no
+ * paging query and only offset 0.
+ */
 function unifi_read_url(string $console, string $path, int $offset = 0): string
 {
     unifi_console($console);
     $uuid = '[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}';
+    $base = 'https://api.ui.com/v1/connector/consoles/' . rawurlencode($console) . '/proxy/network/integration';
+    if (preg_match('~^/v1/sites/' . $uuid . '/devices/' . $uuid . '$~D', $path) === 1) {
+        if ($offset !== 0) throw new UnifiReadError('invalid_request');
+        return $base . $path;
+    }
     if ($offset < 0 || $offset > 10000
         || preg_match('~^/v1/(?:sites|sites/' . $uuid . '/(?:devices|clients|wans))$~D', $path) !== 1) {
         throw new UnifiReadError('invalid_request');
     }
-    return 'https://api.ui.com/v1/connector/consoles/' . rawurlencode($console)
-        . '/proxy/network/integration' . $path . '?offset=' . $offset . '&limit=200';
+    return $base . $path . '?offset=' . $offset . '&limit=200';
 }
 
 /** TLS verification, no redirects, bounded body; errors never contain a key or provider response. */
@@ -273,8 +283,51 @@ function unifi_sites(callable $read): array
         unifi_pages($read, '/v1/sites', 200));
 }
 
+/** Uplinks are read one device at a time, so only sites up to this size get them on each refresh. */
+const MP_UNIFI_UPLINK_MAX_DEVICES = 32;
+const MP_UNIFI_SNAPSHOT_VERSION = 2;
+
+/**
+ * The parent device from one getAdoptedDeviceDetails body. The official schema
+ * ("Device uplink interface overview") has exactly one field, uplink.deviceId (a UUID). It has no
+ * uplink or downlink port, so none is stored. A missing or null uplink means UniFi reports no parent
+ * (normally the gateway). Anything else malformed, or a body for a different device, is refused.
+ */
+function unifi_device_uplink(mixed $detail, string $deviceId): string
+{
+    if (!is_array($detail) || !unifi_uuid($detail['id'] ?? null) || strtolower($detail['id']) !== $deviceId) {
+        throw new UnifiReadError('invalid_response');
+    }
+    if (!array_key_exists('uplink', $detail) || $detail['uplink'] === null) return '';
+    $uplink = $detail['uplink'];
+    if (!is_array($uplink) || !unifi_uuid($uplink['deviceId'] ?? null)) throw new UnifiReadError('invalid_response');
+    $parent = strtolower($uplink['deviceId']);
+    return $parent === $deviceId ? '' : $parent;
+}
+
+/**
+ * Every device's uplink parent, or none. A partial set is never returned, so a failed read can never
+ * look like a complete map. Failures here do not fail the inventory refresh.
+ *
+ * @param list<array{id:string}> $devices
+ * @return array{status:string,by_device:array<string,string>}
+ */
+function unifi_uplinks(callable $read, string $base, array $devices): array
+{
+    if (count($devices) > MP_UNIFI_UPLINK_MAX_DEVICES) return ['status' => 'too_many_devices', 'by_device' => []];
+    $byDevice = [];
+    try {
+        foreach ($devices as $device) {
+            $byDevice[$device['id']] = unifi_device_uplink($read($base . '/devices/' . $device['id'], 0), $device['id']);
+        }
+    } catch (UnifiReadError $e) {
+        return ['status' => $e->reason, 'by_device' => []];
+    }
+    return ['status' => 'ok', 'by_device' => $byDevice];
+}
+
 /** Store only explicit inventory fields, never raw config, passwords, tokens or Wi-Fi PSKs. */
-function unifi_snapshot(callable $read, string $site): array
+function unifi_snapshot(callable $read, string $site, ?int $now = null): array
 {
     if (!unifi_uuid($site)) throw new UnifiReadError('invalid_request');
     $base = '/v1/sites/' . $site;
@@ -295,7 +348,47 @@ function unifi_snapshot(callable $read, string $site): array
         'mac' => unifi_mac($r['macAddress'] ?? ''),
         'uplink_id' => unifi_uuid($r['uplinkDeviceId'] ?? null) ? strtolower($r['uplinkDeviceId']) : '',
     ], unifi_pages($read, $base . '/clients', 2000));
-    return ['version' => 1, 'devices' => $devices, 'clients' => $clients];
+    // Read last, so a request budget running out costs only the uplinks, never the inventory.
+    $uplinks = unifi_uplinks($read, $base, $devices);
+    foreach ($devices as &$device) $device['uplink_id'] = $uplinks['by_device'][$device['id']] ?? '';
+    unset($device);
+    return ['version' => MP_UNIFI_SNAPSHOT_VERSION, 'devices' => $devices, 'clients' => $clients,
+        'uplinks' => ['status' => $uplinks['status'],
+            'observed_at' => $uplinks['status'] === 'ok' ? gmdate('Y-m-d H:i:s', $now ?? time()) : null,
+            'refresh_failure' => '']];
+}
+
+/**
+ * When this refresh could not read uplinks, keep the last complete set from the previous snapshot of
+ * the same connection, with its own older observed_at so readers can show it as out of date. Only
+ * devices still in the new inventory keep a parent. Site reassignment already clears the snapshot.
+ */
+function unifi_snapshot_keep_uplinks(array $snapshot, mixed $previousJson): array
+{
+    if (($snapshot['uplinks']['status'] ?? '') === 'ok' || !is_string($previousJson) || $previousJson === '') return $snapshot;
+    try { $previous = json_decode($previousJson, true, 16, JSON_THROW_ON_ERROR); }
+    catch (Throwable $e) { return $snapshot; }
+    if (!is_array($previous) || ($previous['version'] ?? null) !== MP_UNIFI_SNAPSHOT_VERSION
+        || !is_array($previous['uplinks'] ?? null) || ($previous['uplinks']['status'] ?? '') !== 'ok'
+        || !is_array($previous['devices'] ?? null)) {
+        return $snapshot;
+    }
+    $observed = $previous['uplinks']['observed_at'] ?? null;
+    $at = is_string($observed) ? DateTimeImmutable::createFromFormat('!Y-m-d H:i:s', $observed, new DateTimeZone('UTC')) : false;
+    if ($at === false || $at->format('Y-m-d H:i:s') !== $observed) {
+        return $snapshot;
+    }
+    $parents = [];
+    foreach ($previous['devices'] as $old) {
+        if (is_array($old) && unifi_uuid($old['id'] ?? null)) {
+            $parents[strtolower($old['id'])] = unifi_uuid($old['uplink_id'] ?? null) ? strtolower($old['uplink_id']) : '';
+        }
+    }
+    foreach ($snapshot['devices'] as &$device) $device['uplink_id'] = $parents[$device['id']] ?? '';
+    unset($device);
+    $snapshot['uplinks'] = ['status' => 'ok', 'observed_at' => $observed,
+        'refresh_failure' => (string)$snapshot['uplinks']['status']];
+    return $snapshot;
 }
 
 function unifi_error_message(string $code): string
