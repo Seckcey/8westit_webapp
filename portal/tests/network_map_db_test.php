@@ -185,7 +185,9 @@ try {
         nmdb_t('a client already being built is skipped, not built twice', network_map_rebuild($pdo, 1, 11, $now + 600) === null
             && $pdo->query('SELECT built_at FROM network_maps WHERE client_id = 11')->fetchColumn() === $before);
         $current = network_map_current($pdo, 1, 11, $now + 7200);
-        nmdb_t('an old map with a busy builder is still shown as saved', $current['state'] === 'ready' && $current['map_version'] === 2);
+        nmdb_t('an old map with a busy builder is still shown as saved', $current['state'] === 'ready'
+            && $current['map_version'] === (int)$pdo->query('SELECT map_version FROM network_maps WHERE client_id = 11')->fetchColumn()
+            && $pdo->query('SELECT built_at FROM network_maps WHERE client_id = 11')->fetchColumn() === $before);
     });
     $other->query("SELECT RELEASE_LOCK('milepost:network-map:1:11')");
 
