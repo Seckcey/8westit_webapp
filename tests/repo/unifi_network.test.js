@@ -33,3 +33,10 @@ test('official reader has TLS validation, no redirect or write transport, and a 
   assert.match(code, /CURLOPT_SSL_VERIFYPEER => true/);
   assert.doesNotMatch(code, /CURLOPT_(?:CUSTOMREQUEST|POST|UPLOAD)/);
 });
+test('device-detail uplink reads have their own bounded budget, so inventory still reaches three sites a run', () => {
+  const cron = read('portal/cron/unifi_sync.php');
+  assert.match(cron, /const MP_UNIFI_UPLINK_RUN_BUDGET = \d+;/);
+  assert.match(cron, /if \(\$requests > 60 \|\| microtime\(true\) >= \$deadline\) break;/);
+  assert.match(cron, /\$detail \? \+\+\$detailReads > MP_UNIFI_UPLINK_RUN_BUDGET : \+\+\$requests > 80/);
+  assert.match(cron, /preg_match\('~\/devices\/\[0-9a-fA-F-\]\{36\}\$~D', \$path\)/);
+});

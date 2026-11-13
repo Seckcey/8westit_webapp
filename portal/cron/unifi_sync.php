@@ -14,9 +14,13 @@ if (!unifi_ready($config)) { fwrite(STDERR, "UniFi credential store unavailable.
 $pdo = db();
 $lock = $pdo->query("SELECT GET_LOCK('milepost:unifi-network-reader',0)");
 if ((int)$lock->fetchColumn() !== 1) { echo "UniFi reader already running.\n"; exit(0); }
-$checked = 0; $failed = 0; $requests = 0; $deadline = microtime(true) + 45;
+// Device-detail reads (one per device, for its uplink) have their own budget, so the inventory budget
+// still reaches three sites per run. A site whose uplink reads run out keeps its last complete uplink
+// set (unifi_snapshot_keep_uplinks) and tries again on its next refresh.
+const MP_UNIFI_UPLINK_RUN_BUDGET = 64;
+$checked = 0; $failed = 0; $requests = 0; $detailReads = 0; $deadline = microtime(true) + 45;
 try {
-    $run = mp_run_active_tenants($pdo, static function () use ($pdo, $config, &$checked, &$failed, &$requests, $deadline): void {
+    $run = mp_run_active_tenants($pdo, static function () use ($pdo, $config, &$checked, &$failed, &$requests, &$detailReads, $deadline): void {
         // The account-wide Site Manager snapshot is separate from each client's detailed
         // Network inventory. A failed read retains the previous complete snapshot.
         try {
@@ -39,11 +43,12 @@ try {
             AND (next_sync_at IS NULL OR next_sync_at<=UTC_TIMESTAMP()) ORDER BY next_sync_at,id LIMIT 3',
             [tenant_require()])->fetchAll();
         foreach ($rows as $row) {
-            // Reserve the maximum 45 requests one complete supported site can need: 13 inventory pages
-            // plus one uplink read for each of up to MP_UNIFI_UPLINK_MAX_DEVICES devices.
-            if ($requests > 80 - 13 - MP_UNIFI_UPLINK_MAX_DEVICES || microtime(true) >= $deadline) break;
-            $reader = static function (string $path, int $offset) use ($row, $config, &$requests, $deadline): array {
-                if (++$requests > 80 || microtime(true) >= $deadline) throw new UnifiReadError('reader_budget');
+            // Reserve the maximum 13 inventory pages one complete supported site needs.
+            if ($requests > 60 || microtime(true) >= $deadline) break;
+            $reader = static function (string $path, int $offset) use ($row, $config, &$requests, &$detailReads, $deadline): array {
+                if (microtime(true) >= $deadline) throw new UnifiReadError('reader_budget');
+                $detail = preg_match('~/devices/[0-9a-fA-F-]{36}$~D', $path) === 1;
+                if ($detail ? ++$detailReads > MP_UNIFI_UPLINK_RUN_BUDGET : ++$requests > 80) throw new UnifiReadError('reader_budget');
                 $key = unifi_open($row, $config);
                 try { return unifi_http_get($row['console_id'], $key, $path, $offset); }
                 finally { if (function_exists('sodium_memzero')) sodium_memzero($key); }

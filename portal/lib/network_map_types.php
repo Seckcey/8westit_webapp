@@ -52,10 +52,12 @@ const MP_NETWORK_MAP_LINK_CLASSES = [
     'inferred'  => ['label' => 'Inferred', 'meaning' => 'Worked out from addresses, not confirmed. Never used for alerts or actions.', 'strength' => 0, 'dash' => '2 5'],
 ];
 
-/** Whether a link is still seen. A stale or missing link is drawn in its state's pattern, not its class's. */
+/** Whether a link is still seen. A missing link is drawn in its state's pattern; a stale one keeps its class's. */
 const MP_NETWORK_MAP_LINK_STATES = [
     'present' => ['label' => 'Current', 'meaning' => 'Seen in the latest data.', 'dash' => null],
-    'stale'   => ['label' => 'Stale', 'meaning' => 'Its source has not refreshed recently.', 'dash' => '6 3 1 3 1 3'],
+    // A stale link keeps its class's own pattern (so confirmed and reported stay distinct), drawn faded
+    // and marked "stale" in words.
+    'stale'   => ['label' => 'Stale', 'meaning' => 'Its source has not refreshed recently. Drawn faded and marked “stale”.', 'dash' => null, 'marker' => 'stale'],
     'missing' => ['label' => 'Missing', 'meaning' => 'No longer seen.', 'dash' => '14 6'],
 ];
 

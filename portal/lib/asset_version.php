@@ -6,4 +6,4 @@
  */
 declare(strict_types=1);
 
-if (!defined('MP_ASSET_VER')) define('MP_ASSET_VER', '20261113-network-map-editor');
+if (!defined('MP_ASSET_VER')) define('MP_ASSET_VER', '20261113-network-map-editor-2');

@@ -41,6 +41,18 @@ function network_map_load(PDO $pdo, int $tenantId, int $clientId): ?array
 }
 
 /**
+ * The saved row's version and start time without decoding it, or null when the client has no row.
+ * A row network_map_load() cannot use (another model version, JSON that will not decode) still
+ * exists under the unique key, so the rebuild must overwrite it rather than insert a second one.
+ */
+function network_map_row_header(PDO $pdo, int $tenantId, int $clientId): ?array
+{
+    $row = tenant_query($pdo, 'SELECT m.map_version, m.created_at FROM network_maps m WHERE m.tenant_id = ? AND m.client_id = ?',
+        [$tenantId, $clientId], $tenantId)->fetch();
+    return is_array($row) ? ['map_version' => (int)$row['map_version'], 'created_at' => (string)$row['created_at']] : null;
+}
+
+/**
  * Rebuild and save one client's map. Returns the saved record, or null when another builder holds
  * this client's lock. The caller must have resolved the client in this tenant; this checks again.
  */
@@ -54,13 +66,15 @@ function network_map_rebuild(PDO $pdo, int $tenantId, int $clientId, ?int $now =
     if ((int)$lock->fetchColumn() !== 1) return null;
     try {
         $saved = network_map_load($pdo, $tenantId, $clientId);
+        // An unusable saved row is replaced: its version moves on, and it is never read as the previous map.
+        $unusable = $saved === null ? network_map_row_header($pdo, $tenantId, $clientId) : null;
         $map = network_map_build(network_map_inputs($pdo, $tenantId, $clientId, $now, $saved['map'] ?? null, $snmpModel));
         $json = json_encode($map, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
         if (strlen($json) > MP_NETWORK_MAP_MAX_JSON_BYTES) throw new RuntimeException('network map exceeds its size limit');
         $sha = network_map_content_sha256($map);
         $present = array_values(array_filter($map['nodes'], static fn(array $n): bool => $n['state'] !== 'not_seen'));
         // A client with nothing to draw and no saved map gets no row at all.
-        if ($present === [] && $saved === null) return ['map' => $map, 'map_version' => 0, 'built_at' => network_map_db_time($now), 'saved' => false];
+        if ($present === [] && $saved === null && $unusable === null) return ['map' => $map, 'map_version' => 0, 'built_at' => network_map_db_time($now), 'saved' => false];
         $at = network_map_db_time($now);
         $pdo->beginTransaction();
         try {
@@ -82,7 +96,14 @@ function network_map_rebuild(PDO $pdo, int $tenantId, int $clientId, ?int $now =
             tenant_query($pdo, 'DELETE FROM network_map_nodes WHERE tenant_id = ? AND client_id = ? AND last_seen_at < ?',
                 [$tenantId, $clientId, network_map_db_time($now - MP_NETWORK_MAP_PRESENCE_KEEP_DAYS * 86400)], $tenantId);
             $counts = [min(65535, count($map['nodes'])), min(65535, count($map['links']))];
-            if ($saved === null) {
+            if ($saved === null && $unusable !== null) {
+                $version = $unusable['map_version'] + 1; $created = $unusable['created_at']; $changedAt = $at;
+                $update = tenant_query($pdo, 'UPDATE network_maps SET map_version = ?, model_version = ?, content_sha256 = ?, map_json = ?,
+                        node_count = ?, link_count = ?, built_at = ?, changed_at = ?
+                    WHERE tenant_id = ? AND client_id = ? AND map_version = ?',
+                    [$version, MP_NETWORK_MAP_MODEL_VERSION, $sha, $json, $counts[0], $counts[1], $at, $at, $tenantId, $clientId, $unusable['map_version']], $tenantId);
+                if ($update->rowCount() !== 1) throw new RuntimeException('network map changed during the rebuild');
+            } elseif ($saved === null) {
                 tenant_query($pdo, 'INSERT INTO network_maps
                     (tenant_id, client_id, map_version, model_version, content_sha256, map_json, node_count, link_count, created_at, built_at, changed_at)
                     VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?)',
@@ -114,17 +135,23 @@ function network_map_rebuild(PDO $pdo, int $tenantId, int $clientId, ?int $now =
 }
 
 /**
- * The map to show: the saved one, rebuilt first when it is missing or older than 30 minutes, so a
- * map exists even before the cron line is installed. Returns ['state' => 'unavailable'] until the
- * migration is applied, and the saved map unchanged if another builder is busy.
+ * The map to show. A missing map is built now, so a map exists even before the cron line is
+ * installed. A saved map older than 30 minutes is rebuilt first, unless $deferStale: then the saved
+ * map is shown at once (the page says when it was updated) and the rebuild runs after the response
+ * has been sent, under PHP-FPM; elsewhere the cron job refreshes it. Returns
+ * ['state' => 'unavailable'] until the migration is applied, and the saved map unchanged if another
+ * builder is busy.
  */
-function network_map_current(PDO $pdo, int $tenantId, int $clientId, ?int $now = null): array
+function network_map_current(PDO $pdo, int $tenantId, int $clientId, ?int $now = null, bool $deferStale = false): array
 {
     $now ??= time();
     try {
         $saved = network_map_load($pdo, $tenantId, $clientId);
         $builtTs = $saved !== null ? network_map_ts($saved['built_at']) : null;
-        if ($saved === null || $builtTs === null || $now - $builtTs > MP_NETWORK_MAP_REBUILD_AFTER_SEC) {
+        $stale = $saved !== null && ($builtTs === null || $now - $builtTs > MP_NETWORK_MAP_REBUILD_AFTER_SEC);
+        if ($stale && $deferStale) {
+            network_map_rebuild_after_response($pdo, $tenantId, $clientId);
+        } elseif ($saved === null || $stale) {
             $saved = network_map_rebuild($pdo, $tenantId, $clientId, $now) ?? $saved;
         }
     } catch (PDOException $e) {
@@ -137,6 +164,29 @@ function network_map_current(PDO $pdo, int $tenantId, int $clientId, ?int $now =
 }
 
 /**
+ * Rebuild one client's map once the response is on its way: the person never waits for it. Only
+ * under PHP-FPM (fastcgi_finish_request); without it nothing runs here and the cron job refreshes
+ * the map. The session is released first so other tabs are not held, the tenant is bound
+ * explicitly, and a failure is logged by class only.
+ */
+function network_map_rebuild_after_response(PDO $pdo, int $tenantId, int $clientId): bool
+{
+    static $queued = [];
+    if (!function_exists('fastcgi_finish_request') || isset($queued[$tenantId . ':' . $clientId])) return false;
+    $queued[$tenantId . ':' . $clientId] = true;
+    register_shutdown_function(static function () use ($pdo, $tenantId, $clientId): void {
+        if (session_status() === PHP_SESSION_ACTIVE) session_write_close();
+        fastcgi_finish_request();
+        try {
+            tenant_scope($tenantId, static fn() => network_map_rebuild($pdo, $tenantId, $clientId));
+        } catch (Throwable $e) {
+            error_log('[milepost] network map background rebuild failed: ' . get_class($e));
+        }
+    });
+    return true;
+}
+
+/**
  * The page's map: network_map_current(), except that a map that cannot be built never breaks the
  * network page. The failure is logged by class only and the page keeps the SNMP diagram. Tenancy
  * refusals are never swallowed.
@@ -144,7 +194,7 @@ function network_map_current(PDO $pdo, int $tenantId, int $clientId, ?int $now =
 function network_map_for_page(PDO $pdo, int $tenantId, int $clientId): array
 {
     try {
-        return network_map_current($pdo, $tenantId, $clientId);
+        return network_map_current($pdo, $tenantId, $clientId, null, true);
     } catch (TenantScopeMissing|TenantNotScoped $e) {
         throw $e;
     } catch (Throwable $e) {
