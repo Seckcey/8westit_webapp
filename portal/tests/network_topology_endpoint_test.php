@@ -24,7 +24,7 @@ $root = sys_get_temp_dir() . '/mp-net-topology-endpoint-' . bin2hex(random_bytes
 mkdir($root . '/public', 0700, true); mkdir($root . '/lib', 0700);
 $real = ['public/network_topology.php', 'lib/client_dashboard.php'];
 foreach ($real as $file) copy(dirname(__DIR__) . '/' . $file, $root . '/' . $file);
-$standIns = ['lib/render.php', 'lib/snmp_network_topology.php', 'run.php'];
+$standIns = ['lib/render.php', 'lib/snmp_network_topology.php', 'lib/network_map_store.php', 'run.php'];
 register_shutdown_function(static function () use ($root, $real, $standIns): void {
     foreach (array_merge($real, $standIns) as $file) @unlink($root . '/' . $file);
     @rmdir($root . '/public'); @rmdir($root . '/lib'); @rmdir($root);
@@ -53,6 +53,13 @@ function snmp_topology_text($raw, int $max): string { return is_string($raw) ? m
 function snmp_topology_state_message(string $state, bool $on): array { return ['title' => 'T:' . $state, 'body' => $on ? 'on' : 'off']; }
 function snmp_topology_client_model(PDO $pdo, int $tenantId, int $clientId): array {
     return ['state' => 'no_links', 'link_mapping_on' => true, 'asked' => ['tenant' => $tenantId, 'client' => $clientId], 'nodes' => [], 'edges' => []];
+}
+PHP);
+file_put_contents($root . '/lib/network_map_store.php', <<<'PHP'
+<?php
+function network_map_current(PDO $pdo, int $tenantId, int $clientId): array {
+    $GLOBALS['map_calls'][] = [$tenantId, $clientId];
+    return ['state' => 'ready', 'map' => ['nodes' => [], 'links' => []], 'map_version' => 3, 'asked' => ['tenant' => $tenantId, 'client' => $clientId]];
 }
 PHP);
 file_put_contents($root . '/run.php', <<<'PHP'
@@ -104,6 +111,12 @@ endpoint_check('an administrator gets the model for exactly their tenant and the
     && ($ok['json']['topology']['asked'] ?? null) === ['tenant' => 7, 'client' => 30]
     && ($ok['json']['client'] ?? null) === ['id' => 30, 'name' => 'Larkspur Studio']
     && ($ok['json']['message']['title'] ?? '') === 'T:no_links');
+endpoint_check('the automatic map is read for exactly the same tenant and client',
+    ($ok['json']['map']['asked'] ?? null) === ['tenant' => 7, 'client' => 30] && ($ok['json']['map']['map_version'] ?? null) === 3);
+foreach (['id=31', 'id=99'] as $notMine) {
+    endpoint_check("no map is read for '$notMine'", !isset(call_endpoint($root, $admin, $notMine)['json']['map']));
+}
+endpoint_check('a technician never reaches the map read', !isset(call_endpoint($root, $tech, 'id=30')['json']['map']));
 // The CLI keeps no response headers, so this one is read from the source.
 endpoint_check('the answer is sent uncached', preg_match("/header\\('Cache-Control: no-store'\\);\\s*json_out\\(/",
     (string)file_get_contents(dirname(__DIR__) . '/public/network_topology.php')) === 1);

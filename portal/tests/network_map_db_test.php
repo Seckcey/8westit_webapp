@@ -1,0 +1,220 @@
+<?php
+/**
+ * Executed MySQL 8 proof for automatic network maps: the migration, tenant and client scoping of
+ * every source (including the inheriting agents, inventory and lan_nodes tables), saving, versioning,
+ * presence, "not seen", the per-client lock, and that a rebuild never touches an administrator's edit.
+ * Synthetic data only; requires the explicit throwaway test database environment.
+ */
+declare(strict_types=1);
+if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
+
+$host = (string)(getenv('MILEPOST_TEST_DB_HOST') ?: ''); $port = (int)(getenv('MILEPOST_TEST_DB_PORT') ?: 3306);
+$user = (string)(getenv('MILEPOST_TEST_DB_USER') ?: ''); $pass = (string)(getenv('MILEPOST_TEST_DB_PASS') ?: '');
+$base = (string)(getenv('MILEPOST_TEST_DB_NAME') ?: ''); $allowDrop = (string)(getenv('MILEPOST_TEST_DB_ALLOW_DROP') ?: '');
+if ($host === '' || $user === '' || $base === '' || $allowDrop !== 'YES' || preg_match('/^[a-zA-Z0-9_]*test[a-zA-Z0-9_]*$/i', $base) !== 1) {
+    fwrite(STDERR, "Network map DB test requires the explicit throwaway test DB environment\n"); exit(2);
+}
+$schema = $base . '_network_map'; if (preg_match('/^[a-zA-Z0-9_]+$/', $schema) !== 1 || strlen($schema) > 64) exit(2);
+$quoted = '`' . $schema . '`'; $dsn = "mysql:host=$host;port=$port;charset=utf8mb4"; $passes = 0; $fails = 0;
+function nmdb_t(string $name, bool $ok): void { global $passes, $fails; if ($ok) { $passes++; echo "ok $name\n"; } else { $fails++; echo "FAIL $name\n"; } }
+function nmdb_throws(callable $fn): bool { try { $fn(); } catch (Throwable $e) { return true; } return false; }
+
+$tmpParent = realpath(sys_get_temp_dir()); $prefix = 'mp-network-map-db-'; if ($tmpParent === false) exit(2);
+$root = $tmpParent . DIRECTORY_SEPARATOR . $prefix . bin2hex(random_bytes(9));
+register_shutdown_function(static function () use ($root, $tmpParent, $prefix): void {
+    $real = realpath($root);
+    if ($real === false || strncmp(basename($real), $prefix, strlen($prefix)) !== 0) return;
+    $it = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($real, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST);
+    foreach ($it as $item) { $item->isDir() ? @rmdir($item->getPathname()) : @unlink($item->getPathname()); }
+    @rmdir($real);
+});
+
+try {
+    $opts = [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+        PDO::ATTR_CASE => PDO::CASE_LOWER, PDO::ATTR_EMULATE_PREPARES => false];
+    $admin = new PDO($dsn, $user, $pass, $opts); $admin->exec("DROP DATABASE IF EXISTS $quoted");
+    $admin->exec("CREATE DATABASE $quoted CHARACTER SET utf8mb4 COLLATE utf8mb4_bin");
+    $pdo = new PDO($dsn . ';dbname=' . $schema, $user, $pass, $opts); $pdo->exec("SET time_zone = '+00:00'");
+    $pdo->exec("CREATE TABLE tenants(id INT UNSIGNED NOT NULL,status ENUM('active','suspended','closed') NOT NULL DEFAULT 'active',PRIMARY KEY(id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin");
+    $pdo->exec('CREATE TABLE users(id INT UNSIGNED NOT NULL,tenant_id INT UNSIGNED NOT NULL,PRIMARY KEY(id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin');
+    $pdo->exec('CREATE TABLE clients(id INT UNSIGNED NOT NULL,tenant_id INT UNSIGNED NOT NULL,name VARCHAR(128) NOT NULL DEFAULT \'\',PRIMARY KEY(id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin');
+    $pdo->exec('CREATE TABLE sites(id INT UNSIGNED NOT NULL,client_id INT UNSIGNED NOT NULL,name VARCHAR(64) NULL,PRIMARY KEY(id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin');
+    $pdo->exec("CREATE TABLE agents(id INT UNSIGNED NOT NULL,tenant_id INT UNSIGNED NOT NULL,client_id INT UNSIGNED NULL,
+        site_id INT UNSIGNED NULL,is_archived TINYINT(1) NOT NULL DEFAULT 0,hostname VARCHAR(128) NOT NULL DEFAULT '',
+        display_name VARCHAR(128) NOT NULL DEFAULT '',os_name VARCHAR(128) NOT NULL DEFAULT '',local_ip VARCHAR(45) NOT NULL DEFAULT '',
+        agent_version VARCHAR(32) NOT NULL DEFAULT '',last_seen_at DATETIME NULL,capabilities_json TEXT NULL,PRIMARY KEY(id))
+        ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin");
+    $pdo->exec('CREATE TABLE inventory(agent_id INT UNSIGNED NOT NULL,data_json MEDIUMTEXT NOT NULL,PRIMARY KEY(agent_id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4');
+    $pdo->exec("CREATE TABLE jobs(id INT UNSIGNED NOT NULL AUTO_INCREMENT,agent_id INT UNSIGNED NOT NULL,job_type ENUM('powershell') NOT NULL DEFAULT 'powershell',PRIMARY KEY(id)) ENGINE=InnoDB");
+    require_once __DIR__ . '/sql_file.php';
+    $portal = dirname(__DIR__);
+    foreach (['2026-08-13_phase7_3_snmp_foundation.sql', '2026-08-13_phase7_3_snmp_client_secrets.sql', '2026-08-14_phase7_3_snmp_health_monitoring.sql',
+        '2026-08-14_phase7_3_snmp_interfaces.sql', '2026-08-15_phase7_3_snmp_lldp_topology.sql', '2026-09-25_unifi_network.sql',
+        '2026-07-23_lan_discovery.sql'] as $migration) mp_test_execute_sql_file($pdo, $portal . '/db/migrations/' . $migration);
+
+    if (!mkdir($root . '/portal/lib', 0700, true) || !mkdir($root . '/portal/config', 0700, true)) throw new RuntimeException('fixture mkdir failed');
+    foreach (['bootstrap.php', 'snmp_foundation.php', 'tenancy.php', 'capabilities.php', 'snmp_collector_contract.php', 'snmp_polling.php',
+        'snmp_network_alerts.php', 'snmp_health_monitoring.php', 'snmp_health_pilot_stop.php', 'snmp_health_pilot.php', 'snmp_health_assignment.php',
+        'snmp_interface_history.php', 'snmp_network_rules.php', 'snmp_interfaces.php', 'snmp_lldp_topology.php', 'snmp_client_secrets.php',
+        'snmp_network_topology.php', 'lan.php', 'network_map_types.php', 'network_map_build.php', 'network_map_sources.php', 'network_map_store.php'] as $file)
+        if (!copy($portal . '/lib/' . $file, $root . '/portal/lib/' . $file)) throw new RuntimeException('fixture copy failed: ' . $file);
+    $off = ['discovery_enabled' => false, 'polling_enabled' => false, 'interfaces_enabled' => false, 'lldp_topology_enabled' => false,
+        'allow_v2c' => false, 'credential_master_key_b64' => base64_encode(str_repeat('M', 32)), 'collector_lease_sec' => 180,
+        'collector_stale_after_sec' => 900, 'max_profile_hosts' => 4096];
+    file_put_contents($root . '/portal/config/config.php', "<?php\nreturn " . var_export(['db' => ['host' => $host, 'port' => $port,
+        'name' => $schema, 'user' => $user, 'pass' => $pass, 'charset' => 'utf8mb4'], 'network_snmp' => $off,
+        'lan_discovery' => ['enabled' => true, 'scan_interval_hours' => 6]], true) . ";\n");
+    require_once $root . '/portal/lib/network_map_store.php';
+
+    nmdb_t('the network map tables are absent before the migration', !network_map_tables_present($pdo));
+    $pdo->exec("INSERT INTO tenants(id,status) VALUES(1,'active'),(2,'active')");
+    $pdo->exec('INSERT INTO users(id,tenant_id) VALUES(1,1),(2,2)');
+    $pdo->exec("INSERT INTO clients(id,tenant_id,name) VALUES(11,1,'Rocky Point'),(12,1,'Second'),(21,2,'Other MSP client')");
+    $pdo->exec('INSERT INTO sites(id,client_id,name) VALUES(111,11,\'Main\'),(211,21,\'Theirs\')');
+    tenant_bind(1);
+    nmdb_t('before the migration the page gets "unavailable", never an error', network_map_current($pdo, 1, 11)['state'] === 'unavailable');
+    tenant_unbind();
+    mp_test_execute_sql_file($pdo, $portal . '/db/migrations/2026-11-13_network_maps.sql');
+    nmdb_t('the migration creates the three tables', network_map_tables_present($pdo));
+    $fks = $pdo->query("SELECT CONSTRAINT_NAME FROM information_schema.REFERENTIAL_CONSTRAINTS WHERE CONSTRAINT_SCHEMA = DATABASE()
+        AND TABLE_NAME IN ('network_maps','network_map_nodes','network_map_edits') ORDER BY CONSTRAINT_NAME")->fetchAll(PDO::FETCH_COLUMN);
+    nmdb_t('every foreign key has its own unique fk_<table>_<column> name', $fks === ['fk_network_map_edits_client_id', 'fk_network_map_edits_created_by',
+        'fk_network_map_edits_tenant_id', 'fk_network_map_edits_updated_by', 'fk_network_map_nodes_client_id', 'fk_network_map_nodes_tenant_id',
+        'fk_network_maps_client_id', 'fk_network_maps_tenant_id']);
+    nmdb_t('the migration is safe to apply twice', !nmdb_throws(fn() => mp_test_execute_sql_file($pdo, $portal . '/db/migrations/2026-11-13_network_maps.sql')));
+
+    $now = time();
+    $fresh = gmdate('Y-m-d H:i:s', $now - 60);
+    $agent = $pdo->prepare('INSERT INTO agents(id,tenant_id,client_id,hostname,display_name,os_name,local_ip,last_seen_at,is_archived) VALUES(?,?,?,?,?,?,?,?,?)');
+    $inventory = $pdo->prepare('INSERT INTO inventory(agent_id,data_json) VALUES(?,?)');
+    foreach ([[101, 1, 11, 'FRONT-DESK', '192.168.1.20', 'bc:00:00:00:01:01'], [102, 1, 11, 'BACK-OFFICE', '192.168.1.21', 'bc:00:00:00:01:02'],
+        [103, 1, 12, 'SECOND-PC', '10.5.0.3', 'bc:00:00:00:01:03'], [201, 2, 21, 'THEIR-PC', '192.168.1.20', 'bc:00:00:00:02:01'],
+        // Corrupt on purpose: another tenant's agent pointing at tenant 1's client must never be read.
+        [301, 2, 11, 'FOREIGN-ROW', '192.168.1.99', 'bc:00:00:00:03:01']] as [$id, $tenant, $client, $name, $ip, $mac]) {
+        $agent->execute([$id, $tenant, $client, $name, '', 'Microsoft Windows 11 Pro', $ip, $fresh, 0]);
+        $inventory->execute([$id, json_encode(['system' => ['x' => str_repeat('y', 1000)],
+            'network' => [['name' => 'Ethernet', 'ipv4' => $ip, 'subnet' => '255.255.255.0', 'mac' => strtoupper($mac)]]])]);
+    }
+    $inventory->execute([999, '{not json']);
+    $lan = $pdo->prepare('INSERT INTO lan_nodes(client_id,agent_id,ip,mac,hostname,is_online,is_gateway,matched_agent_id,last_seen_at) VALUES(?,?,?,?,?,?,?,?,?)');
+    $lan->execute([11, 101, '192.168.1.1', 'EE:00:00:00:00:01', 'router', 1, 1, null, $fresh]);
+    $lan->execute([11, 101, '192.168.1.50', 'CC:00:00:00:00:50', "printer\u{202E}x", 1, 0, null, $fresh]);
+    $lan->execute([11, 101, '192.168.1.21', 'BC:00:00:00:01:02', 'BACK-OFFICE', 1, 0, 102, $fresh]);
+    $lan->execute([21, 201, '192.168.1.77', 'CC:00:00:00:02:77', 'their-printer', 1, 0, null, $fresh]);
+    // The discovery profile and its credential are out of scope here; only the saved device row matters.
+    $pdo->exec('SET FOREIGN_KEY_CHECKS = 0');
+    $pdo->exec("INSERT INTO network_devices(id,tenant_id,client_id,site_id,discovery_profile_id,durable_key,identity_source,sys_name,base_mac,sys_object_id,device_status)
+        VALUES(1000,1,11,111,100,'" . str_repeat('a', 64) . "','base_mac','ServerClosetAP','aa:00:00:00:00:02','1.3.6.1.4.1.41112.1.6','discovered')");
+    $pdo->exec('SET FOREIGN_KEY_CHECKS = 1');
+    $pdo->exec("INSERT INTO network_device_addresses(tenant_id,device_id,ip_address,prefix_length,is_primary) VALUES(1,1000,'192.168.1.2',32,1)");
+    $gw = '0a000000-0000-4000-8000-000000000001'; $ap = '0a000000-0000-4000-8000-000000000002';
+    $snapshot = static fn(string $name, array $clients = []): string => json_encode(['version' => 2, 'devices' => [
+        ['id' => $gw, 'name' => 'RPM', 'model' => 'UDM Pro', 'state' => 'ONLINE', 'ip' => '192.168.1.1', 'mac' => 'ee:00:00:00:00:01', 'firmware' => '',
+            'update_available' => false, 'features' => ['gateway', 'switching'], 'uplink_id' => ''],
+        ['id' => $ap, 'name' => $name, 'model' => 'AC Pro', 'state' => 'ONLINE', 'ip' => '192.168.1.2', 'mac' => 'aa:00:00:00:00:02', 'firmware' => '',
+            'update_available' => false, 'features' => ['accessPoint'], 'uplink_id' => $gw]],
+        'clients' => $clients, 'uplinks' => ['status' => 'ok', 'observed_at' => gmdate('Y-m-d H:i:s', time() - 60), 'refresh_failure' => '']]);
+    $connection = $pdo->prepare('INSERT INTO unifi_connections(tenant_id,client_id,public_ref,label,console_id,unifi_site_id,available_sites_json,key_enc,is_enabled,last_success_at,snapshot_json)
+        VALUES(?,?,?,?,?,?,?,?,1,?,?)');
+    $connection->execute([1, 11, str_repeat('a', 32), 'RPM', '11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222', '[]', str_repeat('k', 44), $fresh,
+        $snapshot('Server Closet AP', [['name' => 'laptop', 'type' => 'WIRELESS', 'ip' => '192.168.1.20', 'mac' => 'bc:00:00:00:01:01', 'uplink_id' => $ap]])]);
+    $connection->execute([2, 21, str_repeat('b', 32), 'Theirs', '33333333-3333-4333-8333-333333333333', '44444444-4444-4444-8444-444444444444', '[]', str_repeat('k', 44), $fresh,
+        $snapshot('THEIR AP')]);
+
+    tenant_scope(1, function () use ($pdo, $now, $gw, $ap): void {
+        $saved = network_map_rebuild($pdo, 1, 11, $now);
+        $map = $saved['map'];
+        $keys = array_column($map['nodes'], 'key');
+        $json = json_encode($map);
+        nmdb_t('the first build is saved as version 1', $saved['saved'] === true && $saved['map_version'] === 1
+            && (int)$pdo->query('SELECT map_version FROM network_maps WHERE tenant_id = 1 AND client_id = 11')->fetchColumn() === 1);
+        nmdb_t('the map merges UniFi, SNMP, agents and the LAN scan for this client only',
+            in_array('unifi:' . $gw, $keys, true) && in_array('unifi:' . $ap, $keys, true) && in_array('agent:101', $keys, true)
+            && in_array('agent:102', $keys, true) && in_array('mac:cc:00:00:00:00:50', $keys, true) && count($keys) === 5);
+        nmdb_t('the saved SNMP AP and the UniFi AP are one device through the real SNMP model',
+            in_array('snmp:1000', array_merge(...array_column($map['nodes'], 'aliases')), true)
+            && array_column($map['nodes'], 'refs', 'key')['unifi:' . $ap]['snmp_device_id'] === 1000);
+        nmdb_t('no other client\'s or tenant\'s agent, scan host or UniFi device is read',
+            !str_contains($json, 'THEIR') && !str_contains($json, 'FOREIGN') && !str_contains($json, 'SECOND-PC')
+            && !str_contains($json, 'their-printer') && !str_contains($json, 'cc:00:00:00:02:77'));
+        nmdb_t('an agent the LAN scan matched is one device with its scan record', in_array('lan:3', array_column($map['nodes'], 'aliases', 'key')['agent:102'], true));
+        $classes = [];
+        foreach ($map['links'] as $l) $classes[$l['from'] . '>' . $l['to']] = $l['class'] . ':' . implode(',', $l['sources']);
+        nmdb_t('links come out with their classes: UniFi uplink confirmed, UniFi client reported, subnet inferred',
+            in_array('confirmed:unifi_uplink', $classes, true) && in_array('reported:unifi_client', $classes, true) && in_array('inferred:subnet', $classes, true));
+        nmdb_t('another tenant\'s client is refused before anything is read or written',
+            nmdb_throws(fn() => network_map_rebuild($pdo, 1, 21, $now))
+            && (int)$pdo->query('SELECT COUNT(*) FROM network_maps WHERE client_id = 21')->fetchColumn() === 0
+            && (int)$pdo->query('SELECT COUNT(*) FROM network_map_nodes WHERE client_id = 21')->fetchColumn() === 0);
+        nmdb_t('the bound tenant is checked again', nmdb_throws(fn() => network_map_inputs($pdo, 2, 21, $now, null)));
+        $presence = $pdo->query("SELECT node_key, alias_of FROM network_map_nodes WHERE tenant_id = 1 AND client_id = 11 ORDER BY node_key")->fetchAll(PDO::FETCH_KEY_PAIR);
+        $sortedKeys = $keys; sort($sortedKeys);
+        nmdb_t('presence records each device once under its stable key', array_keys($presence) === $sortedKeys
+            && array_filter($presence, static fn($alias): bool => $alias !== null) === []);
+
+        $pdo->exec("INSERT INTO network_map_edits(tenant_id,client_id,edit_kind,subject_key,value_json,revision,created_by,updated_by,created_at,updated_at)
+            VALUES(1,11,'node_label','agent:101',JSON_OBJECT('label','Reception'),4,1,1,'2026-11-01 10:00:00','2026-11-01 10:00:00')");
+        $edit = $pdo->query('SELECT * FROM network_map_edits')->fetchAll();
+        $again = network_map_rebuild($pdo, 1, 11, $now + 120);
+        nmdb_t('a rebuild with nothing new keeps the version and moves only the build time',
+            $again['map_version'] === 1 && (string)$pdo->query('SELECT built_at FROM network_maps WHERE client_id = 11')->fetchColumn() === gmdate('Y-m-d H:i:s', $now + 120));
+        nmdb_t('a rebuild never touches an administrator\'s edit', $pdo->query('SELECT * FROM network_map_edits')->fetchAll() === $edit);
+
+        $pdo->exec("UPDATE agents SET is_archived = 1 WHERE id = 102");
+        $pdo->exec("INSERT INTO agents(id,tenant_id,client_id,hostname,os_name,local_ip,last_seen_at) VALUES(104,1,11,'NEW-LAPTOP','Microsoft Windows 11 Pro','192.168.1.40',UTC_TIMESTAMP())");
+        $changed = network_map_rebuild($pdo, 1, 11, $now + 240);
+        $byKey = array_column($changed['map']['nodes'], null, 'key');
+        $kinds = array_map(static fn(array $c): string => $c['kind'] . ':' . $c['subject'], $changed['map']['changes']);
+        nmdb_t('a real change bumps the version once', $changed['map_version'] === 2);
+        nmdb_t('an archived agent becomes "not seen since", and the machine the scan still sees is shown on its own',
+            ($byKey['agent:102']['state'] ?? '') === 'not_seen' && ($byKey['mac:bc:00:00:00:01:02']['state'] ?? '') === 'present');
+        nmdb_t('the change list names the new laptop', in_array('node_new:agent:104', $kinds, true));
+        nmdb_t('the edit is still exactly as it was', $pdo->query('SELECT * FROM network_map_edits')->fetchAll() === $edit);
+
+        $pdo->exec("INSERT INTO network_map_nodes(tenant_id,client_id,node_key,first_seen_at,last_seen_at,last_name,last_type)
+            VALUES(1,11,'agent:900','2024-01-01 00:00:00','2025-01-01 00:00:00','Ancient','computer')");
+        network_map_rebuild($pdo, 1, 11, $now + 360);
+        nmdb_t('presence older than a year is pruned', (int)$pdo->query("SELECT COUNT(*) FROM network_map_nodes WHERE node_key = 'agent:900'")->fetchColumn() === 0);
+    });
+
+    // The per-client lock: a second builder for the same client gets null and writes nothing.
+    $other = new PDO($dsn . ';dbname=' . $schema, $user, $pass, $opts);
+    $other->query("SELECT GET_LOCK('milepost:network-map:1:11', 0)")->fetchColumn();
+    tenant_scope(1, function () use ($pdo, $now): void {
+        $before = $pdo->query('SELECT built_at FROM network_maps WHERE client_id = 11')->fetchColumn();
+        nmdb_t('a client already being built is skipped, not built twice', network_map_rebuild($pdo, 1, 11, $now + 600) === null
+            && $pdo->query('SELECT built_at FROM network_maps WHERE client_id = 11')->fetchColumn() === $before);
+        $current = network_map_current($pdo, 1, 11, $now + 7200);
+        nmdb_t('an old map with a busy builder is still shown as saved', $current['state'] === 'ready' && $current['map_version'] === 2);
+    });
+    $other->query("SELECT RELEASE_LOCK('milepost:network-map:1:11')");
+
+    tenant_scope(1, function () use ($pdo, $now): void {
+        $fresh = network_map_current($pdo, 1, 11, $now + 400);
+        nmdb_t('a fresh saved map is shown without rebuilding', $fresh['state'] === 'ready'
+            && (string)$pdo->query('SELECT built_at FROM network_maps WHERE client_id = 11')->fetchColumn() === gmdate('Y-m-d H:i:s', $now + 360));
+        network_map_current($pdo, 1, 11, $now + 360 + 1801);
+        nmdb_t('a map older than 30 minutes is rebuilt when opened',
+            (string)$pdo->query('SELECT built_at FROM network_maps WHERE client_id = 11')->fetchColumn() === gmdate('Y-m-d H:i:s', $now + 360 + 1801));
+        $empty = network_map_current($pdo, 1, 12, $now);
+        nmdb_t('a client with something to draw gets a map on first open', $empty['state'] === 'ready' && count($empty['map']['nodes']) === 1);
+        nmdb_t('tenant 1 cannot load tenant 2\'s map', network_map_load($pdo, 1, 21) === null);
+    });
+    tenant_scope(2, function () use ($pdo, $now): void {
+        $theirs = network_map_rebuild($pdo, 2, 21, $now);
+        $json = json_encode($theirs['map']);
+        nmdb_t('tenant 2 builds only its own client', str_contains($json, 'THEIR AP') && str_contains($json, 'their-printer')
+            && !str_contains($json, 'FRONT-DESK') && !str_contains($json, 'Server Closet'));
+        nmdb_t('tenant 2 cannot load tenant 1\'s map', network_map_load($pdo, 2, 11) === null);
+    });
+    nmdb_t('a rebuild with no bound tenant is refused', nmdb_throws(fn() => network_map_rebuild($pdo, 1, 11, $now)));
+    nmdb_t('a duplicate map row for one client is refused by the schema',
+        nmdb_throws(fn() => $pdo->exec("INSERT INTO network_maps(tenant_id,client_id,model_version,content_sha256,map_json,created_at,built_at,changed_at)
+            VALUES(1,11,1,'" . str_repeat('0', 64) . "','{}',UTC_TIMESTAMP(),UTC_TIMESTAMP(),UTC_TIMESTAMP())")));
+} catch (Throwable $e) {
+    $fails++; echo 'FAIL unexpected ' . get_class($e) . ': ' . $e->getMessage() . "\n";
+} finally {
+    if (isset($admin)) $admin->exec("DROP DATABASE IF EXISTS $quoted");
+}
+echo "\nnetwork map DB: $passes passed, $fails failed\n";
+exit($fails === 0 ? 0 : 1);

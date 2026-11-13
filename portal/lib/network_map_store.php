@@ -1,0 +1,136 @@
+<?php
+/**
+ * Saved automatic network maps: build, save and load, one tenant and one client at a time.
+ *
+ * Only the builder writes network_maps and network_map_nodes. Nothing here reads or writes
+ * network_map_edits: administrators' edits live there and are applied when a map is shown, so no
+ * rebuild can wipe one. map_version goes up only when the map's content changes.
+ */
+declare(strict_types=1);
+require_once __DIR__ . '/network_map_sources.php';
+
+/** A saved map older than this is rebuilt when someone opens it (the cron job runs every 10 minutes). */
+const MP_NETWORK_MAP_REBUILD_AFTER_SEC = 1800;
+const MP_NETWORK_MAP_MAX_JSON_BYTES = 524288;
+/** Presence rows not seen for this long are removed, so the table cannot grow without bound. */
+const MP_NETWORK_MAP_PRESENCE_KEEP_DAYS = 365;
+
+function network_map_tables_present(PDO $pdo): bool
+{
+    $count = $pdo->query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE()
+        AND table_name IN ('network_maps', 'network_map_nodes', 'network_map_edits')")->fetchColumn();
+    return (int)$count === 3;
+}
+
+function network_map_db_time(int $ts): string
+{
+    return gmdate('Y-m-d H:i:s', $ts);
+}
+
+/** The saved map row for one client, or null when there is none yet. */
+function network_map_load(PDO $pdo, int $tenantId, int $clientId): ?array
+{
+    $row = tenant_query($pdo, 'SELECT m.map_version, m.model_version, m.content_sha256, m.map_json, m.created_at, m.built_at, m.changed_at
+          FROM network_maps m WHERE m.tenant_id = ? AND m.client_id = ?', [$tenantId, $clientId], $tenantId)->fetch();
+    if (!is_array($row) || (int)$row['model_version'] !== MP_NETWORK_MAP_MODEL_VERSION) return null;
+    try { $map = json_decode((string)$row['map_json'], true, 32, JSON_THROW_ON_ERROR); }
+    catch (Throwable $e) { return null; }
+    if (!is_array($map) || ($map['version'] ?? null) !== MP_NETWORK_MAP_MODEL_VERSION) return null;
+    return ['map' => $map, 'map_version' => (int)$row['map_version'], 'content_sha256' => (string)$row['content_sha256'],
+        'created_at' => (string)$row['created_at'], 'built_at' => (string)$row['built_at'], 'changed_at' => (string)$row['changed_at']];
+}
+
+/**
+ * Rebuild and save one client's map. Returns the saved record, or null when another builder holds
+ * this client's lock. The caller must have resolved the client in this tenant; this checks again.
+ */
+function network_map_rebuild(PDO $pdo, int $tenantId, int $clientId, ?int $now = null, ?callable $snmpModel = null): ?array
+{
+    $now ??= time();
+    if (!network_map_client_exists($pdo, $tenantId, $clientId)) throw new DomainException('This client is unavailable.');
+    $lockName = 'milepost:network-map:' . $tenantId . ':' . $clientId;
+    $lock = $pdo->prepare('SELECT GET_LOCK(?, 0)');
+    $lock->execute([$lockName]);
+    if ((int)$lock->fetchColumn() !== 1) return null;
+    try {
+        $saved = network_map_load($pdo, $tenantId, $clientId);
+        $map = network_map_build(network_map_inputs($pdo, $tenantId, $clientId, $now, $saved['map'] ?? null, $snmpModel));
+        $json = json_encode($map, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+        if (strlen($json) > MP_NETWORK_MAP_MAX_JSON_BYTES) throw new RuntimeException('network map exceeds its size limit');
+        $sha = network_map_content_sha256($map);
+        $present = array_values(array_filter($map['nodes'], static fn(array $n): bool => $n['state'] !== 'not_seen'));
+        // A client with nothing to draw and no saved map gets no row at all.
+        if ($present === [] && $saved === null) return ['map' => $map, 'map_version' => 0, 'built_at' => network_map_db_time($now), 'saved' => false];
+        $at = network_map_db_time($now);
+        $pdo->beginTransaction();
+        try {
+            $upsert = tenant_prepare($pdo, 'INSERT INTO network_map_nodes
+                (tenant_id, client_id, node_key, alias_of, first_seen_at, last_seen_at, last_name, last_type)
+                VALUES (?, ?, ?, NULL, ?, ?, ?, ?)
+                ON DUPLICATE KEY UPDATE alias_of = NULL, last_seen_at = VALUES(last_seen_at),
+                    last_name = VALUES(last_name), last_type = VALUES(last_type)', $tenantId);
+            $alias = tenant_prepare($pdo, 'UPDATE network_map_nodes SET alias_of = ?, last_seen_at = ?
+                WHERE tenant_id = ? AND client_id = ? AND node_key = ?', $tenantId);
+            foreach ($present as $node) {
+                $first = network_map_ts($node['first_seen_at']) ?? $now;
+                $upsert->execute([$tenantId, $clientId, $node['key'], network_map_db_time($first), $at,
+                    mb_substr($node['name'], 0, 96), $node['type']]);
+                foreach ($node['aliases'] as $other) {
+                    if ($other !== $node['key']) $alias->execute([$node['key'], $at, $tenantId, $clientId, $other]);
+                }
+            }
+            tenant_query($pdo, 'DELETE FROM network_map_nodes WHERE tenant_id = ? AND client_id = ? AND last_seen_at < ?',
+                [$tenantId, $clientId, network_map_db_time($now - MP_NETWORK_MAP_PRESENCE_KEEP_DAYS * 86400)], $tenantId);
+            $counts = [min(65535, count($map['nodes'])), min(65535, count($map['links']))];
+            if ($saved === null) {
+                tenant_query($pdo, 'INSERT INTO network_maps
+                    (tenant_id, client_id, map_version, model_version, content_sha256, map_json, node_count, link_count, created_at, built_at, changed_at)
+                    VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?)',
+                    [$tenantId, $clientId, MP_NETWORK_MAP_MODEL_VERSION, $sha, $json, $counts[0], $counts[1], $at, $at, $at], $tenantId);
+                $version = 1; $created = $at; $changedAt = $at;
+            } else {
+                $changed = !hash_equals($saved['content_sha256'], $sha);
+                $version = $saved['map_version'] + ($changed ? 1 : 0);
+                $changedAt = $changed ? $at : $saved['changed_at'];
+                $created = $saved['created_at'];
+                // Fenced on the version this build read, so two builders can never both bump it.
+                $update = tenant_query($pdo, 'UPDATE network_maps SET map_version = ?, content_sha256 = ?, map_json = ?,
+                        node_count = ?, link_count = ?, built_at = ?, changed_at = ?
+                    WHERE tenant_id = ? AND client_id = ? AND map_version = ?',
+                    [$version, $sha, $json, $counts[0], $counts[1], $at, $changedAt, $tenantId, $clientId, $saved['map_version']], $tenantId);
+                if ($update->rowCount() !== 1) throw new RuntimeException('network map changed during the rebuild');
+            }
+            $pdo->commit();
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) $pdo->rollBack();
+            throw $e;
+        }
+        return ['map' => $map, 'map_version' => $version, 'content_sha256' => $sha, 'created_at' => $created,
+            'built_at' => $at, 'changed_at' => $changedAt, 'saved' => true];
+    } finally {
+        $release = $pdo->prepare('SELECT RELEASE_LOCK(?)');
+        $release->execute([$lockName]);
+    }
+}
+
+/**
+ * The map to show: the saved one, rebuilt first when it is missing or older than 30 minutes, so a
+ * map exists even before the cron line is installed. Returns ['state' => 'unavailable'] until the
+ * migration is applied, and the saved map unchanged if another builder is busy.
+ */
+function network_map_current(PDO $pdo, int $tenantId, int $clientId, ?int $now = null): array
+{
+    $now ??= time();
+    try {
+        $saved = network_map_load($pdo, $tenantId, $clientId);
+        $builtTs = $saved !== null ? network_map_ts($saved['built_at']) : null;
+        if ($saved === null || $builtTs === null || $now - $builtTs > MP_NETWORK_MAP_REBUILD_AFTER_SEC) {
+            $saved = network_map_rebuild($pdo, $tenantId, $clientId, $now) ?? $saved;
+        }
+    } catch (PDOException $e) {
+        if (network_map_schema_missing($e)) return ['state' => 'unavailable'];
+        throw $e;
+    }
+    if ($saved === null) return ['state' => 'building'];
+    return ['state' => 'ready', 'map' => $saved['map'], 'map_version' => $saved['map_version'], 'built_at' => $saved['built_at']];
+}
