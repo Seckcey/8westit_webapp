@@ -95,32 +95,55 @@ try {
     await page.locator('[data-status="active"]').click();
     await row.waitFor({ state: 'detached' });
 
-    // Ticked rows: one bar, the row's own request once per ticked alert, and network incidents left to readings.
+    // Ticked rows: one bar, a question in the page's own dialog, the row's own request once per ticked alert,
+    // a list of what failed, and network incidents left to readings.
     const fresh = await (await page.request.get(base + '/alerts_data.php?status=active')).json();
     const pair = fresh.alerts.filter((a) => a.resource_kind === 'agent' && a.status === 'open' && !a.is_ignored).slice(0, 2);
     assert.equal(pair.length, 2, 'two open computer alerts to tick');
+    const nameOf = (a) => a.device + ' — ' + (a.display_title || a.message || 'Alert');
     const rowOf = (a) => page.locator('#alerts-body tr').filter({ has: page.locator('a[href="agent.php?id=' + a.agent_id + '&tab=timeline#alert-' + a.id + '"]') });
-    const bar = page.locator('#alert-bulk');
+    const bar = page.locator('#alert-bulk'), dialog = page.locator('#alert-confirm');
     assert.ok(await bar.isHidden(), 'no bar until a row is ticked');
     for (const a of pair) await rowOf(a).locator('.alert-pick').check();
     await bar.waitFor();
     assert.equal(await page.locator('#alert-bulk-count').textContent(), '2 selected');
+    assert.equal(await page.locator('#alert-bulk-live').textContent(), '2 selected', 'a screen reader hears the count');
+    assert.equal(await page.locator('#alert-bulk #alert-bulk-live').count(), 0, 'from a live region outside the hidden bar');
     assert.equal(await page.locator('#alert-bulk-ack').textContent(), "I'm on it");
     assert.equal(await page.locator('#alert-bulk-resolve').textContent(), 'Mark resolved');
-    assert.ok(await page.locator('#alert-bulk-note').isHidden(), 'no network note without a network alert');
+    assert.ok(await page.locator('#alert-bulk-note').isHidden(), 'no note without a network alert or a failure');
     assert.equal(await page.locator('#alerts-body tr.is-selected').count(), 2);
     assert.equal(await page.locator('#alert-bulk .btn-primary').count(), 0, 'the bar adds no filled button');
-    const bulkPosts = async (action, click, count) => {
-      const before = posts.length;
+    const focusedId = () => page.evaluate(() => document.activeElement && document.activeElement.id);
+    // Escape says no: nothing is sent and focus goes back to the button that asked.
+    let before = posts.length;
+    await page.locator('#alert-bulk-ack').click();
+    await dialog.waitFor();
+    assert.equal(await page.locator('#alert-confirm-title').textContent(), "Tell the team you're on 2 alerts?");
+    assert.deepEqual(await page.locator('#alert-confirm-list li').allTextContents(), pair.map(nameOf));
+    assert.equal(await focusedId(), 'alert-confirm-ok', 'focus moves into the dialog');
+    await page.keyboard.press('Escape');
+    await dialog.waitFor({ state: 'hidden' });
+    assert.equal(posts.length, before, 'Escape sends nothing');
+    assert.equal(await focusedId(), 'alert-bulk-ack', 'focus is back on the bar');
+    assert.equal(await page.locator('#alerts-body .alert-pick:checked').count(), 2, 'the ticks stay');
+    const bulkPosts = async (action, start, count) => {
+      const first = posts.length;
       const loaded = page.waitForResponse((r) => r.url().includes('/alerts_data.php') && r.request().method() === 'GET');
-      await click(); await loaded;
+      await start(); await loaded;
       await page.waitForFunction(() => !document.querySelector('#alerts-body .mp-skel'));
-      const sent = posts.slice(before);
+      const sent = posts.slice(first);
       assert.equal(sent.length, count, action + ': one request per alert it applies to');
       for (const p of sent) assert.equal(p.action, action);
       return sent;
     };
-    let sentMany = await bulkPosts('ack', () => page.locator('#alert-bulk-ack').click(), 2);
+    // A double click on the bar asks once; one yes sends exactly one request per alert.
+    let sentMany = await bulkPosts('ack', async () => {
+      await page.locator('#alert-bulk-ack').dblclick();
+      await dialog.waitFor();
+      assert.equal(await page.locator('dialog#alert-confirm[open]').count(), 1);
+      await page.locator('#alert-confirm-ok').click();
+    }, 2);
     assert.deepEqual(sentMany.map((p) => Number(p.id)).sort(), pair.map((a) => Number(a.id)).sort());
     for (const p of sentMany) assert.deepEqual(Object.keys(p).sort(), ['action', 'csrf', 'id'], 'the same fields a row sends');
     await page.locator('.mp-toast').filter({ hasText: "Marked 2 alerts: you're on it" }).waitFor();
@@ -136,26 +159,70 @@ try {
     assert.equal(await page.locator('#alert-bulk-resolve').textContent(), 'Mark resolved (2)', 'the button says how many it changes');
     assert.equal(await page.locator('#alert-bulk-note').textContent(), '1 network alert will stay open until readings recover.');
     assert.equal(await page.locator('#alert-bulk-ack').isVisible(), networkPick.status === 'open', "I'm on it only for an open alert");
-    sentMany = await bulkPosts('resolve', () => page.locator('#alert-bulk-resolve').click(), 2);
+    // Mark resolved asks first and starts on Cancel. Then: the server closes the first alert but answers no
+    // (as when someone else resolved it a moment before), and refuses the second.
+    await page.locator('#alert-bulk-resolve').click();
+    await dialog.waitFor();
+    assert.equal(await page.locator('#alert-confirm-title').textContent(), 'Mark 2 alerts resolved?');
+    assert.equal(await focusedId(), 'alert-confirm-cancel', 'what cannot be undone starts on Cancel');
+    await page.locator('#alert-confirm-cancel').click();
+    await dialog.waitFor({ state: 'hidden' });
+    assert.equal(await focusedId(), 'alert-bulk-resolve');
+    await page.route('**/alerts_action.php', async (route) => {
+      const sent = new URLSearchParams(route.request().postData() || '');
+      if (sent.get('action') !== 'resolve') return route.continue();
+      if (Number(sent.get('id')) === Number(pair[0].id)) { await route.fetch(); return route.fulfill({ json: { ok: false } }); }
+      return route.fulfill({ json: { ok: false } });
+    });
+    sentMany = await bulkPosts('resolve', async () => {
+      await page.locator('#alert-bulk-resolve').click();
+      await dialog.waitFor();
+      await page.locator('#alert-confirm-ok').click();
+    }, 2);
+    await page.unroute('**/alerts_action.php');
     assert.deepEqual(sentMany.map((p) => Number(p.id)).sort(), pair.map((a) => Number(a.id)).sort(), 'the network incident is not sent');
     for (const p of sentMany) assert.deepEqual(Object.keys(p).sort(), ['action', 'csrf', 'id']);
-    await page.locator('.mp-toast').filter({ hasText: '2 alerts marked resolved' }).waitFor();
-    for (const a of pair) await rowOf(a).waitFor({ state: 'detached' });
+    await page.locator('.mp-toast').filter({ hasText: '1 was already resolved. 1 alert could not be changed. It is listed under the bar' }).waitFor();
+    await rowOf(pair[0]).waitFor({ state: 'detached' });
+    assert.ok(await rowOf(pair[1]).locator('.alert-pick').isChecked(), 'the alert that failed stays ticked');
+    assert.equal(await page.locator('#alert-bulk-note .alert-bulk-failed-title').textContent(), '1 alert could not be changed:');
+    assert.deepEqual(await page.locator('#alert-bulk-note .alert-bulk-failed li').allTextContents(), [nameOf(pair[1]) + ' (Milepost did not change it)']);
+    assert.equal(await page.locator('#alert-bulk-count').textContent(), '2 selected');
+    // The list stays until the next choice, which then sends only what is left.
+    sentMany = await bulkPosts('resolve', async () => {
+      await page.locator('#alert-bulk-resolve').click();
+      await dialog.waitFor();
+      assert.equal(await page.locator('#alert-confirm-title').textContent(), 'Mark 1 alert resolved?');
+      await page.locator('#alert-confirm-ok').click();
+    }, 1);
+    assert.equal(Number(sentMany[0].id), Number(pair[1].id));
+    await page.locator('.mp-toast').filter({ hasText: '1 alert marked resolved' }).waitFor();
+    await rowOf(pair[1]).waitFor({ state: 'detached' });
+    assert.equal(await page.locator('#alert-bulk-note .alert-bulk-failed').count(), 0, 'a new choice clears the old list');
     assert.equal(await page.locator('#alert-bulk-count').textContent(), '1 selected', 'the network incident stays ticked');
     assert.ok(await networkBox.isChecked());
     assert.ok(await page.locator('#alert-bulk-resolve').isHidden(), 'nothing left that Mark resolved can change');
 
-    if (fresh.workflow_ready) {
+    // Pause: never sent to an alert that is already paused, so it cannot shorten a pause.
+    if (fresh.workflow_ready && !networkPick.is_muted) {
       await page.locator('#alert-bulk-minutes').selectOption('240');
-      sentMany = await bulkPosts('workflow_mute', () => page.locator('#alert-bulk-pause').click(), 1);
+      sentMany = await bulkPosts('workflow_mute', async () => {
+        await page.locator('#alert-bulk-pause').click();
+        await dialog.waitFor();
+        assert.equal(await page.locator('#alert-confirm-title').textContent(), 'Pause notifications for 1 alert?');
+        assert.equal(await page.locator('#alert-confirm-ok').textContent(), 'Pause for 4 hours');
+        await page.locator('#alert-confirm-ok').click();
+      }, 1);
       assert.equal(sentMany[0].minutes, '240'); assert.equal(sentMany[0].source, networkPick.workflow_source);
       assert.deepEqual(Object.keys(sentMany[0]).sort(), ['action', 'csrf', 'id', 'minutes', 'source']);
       await page.locator('.mp-toast').filter({ hasText: 'Notifications paused for 1 alert' }).waitFor();
     } else {
+      assert.ok(await page.locator('#alert-bulk-mute').isHidden(), 'an alert already paused offers no pause');
       await page.locator('#alert-bulk-clear').click();
     }
     assert.ok(await bar.isHidden());
     assert.equal(await page.locator('#alerts-body .alert-pick:checked').count(), 0);
+    assert.equal(await page.locator('#alert-bulk-live').textContent(), 'No alerts selected');
 
     // Select every row shown, then none: the header box on a wide screen, the bar's button on a phone.
     const pickable = await page.locator('#alerts-body .alert-pick').count();

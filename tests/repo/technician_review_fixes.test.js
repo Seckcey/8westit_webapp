@@ -73,9 +73,26 @@ test('Alerts: ticked rows act together through the requests a row sends, one ale
   assert.ok(alerts.includes("request: (a) => ({ action: 'resolve', id: a.id }) },"));
   assert.ok(alerts.includes("request: (a, minutes) => ({ action: 'workflow_mute', source: a.workflow_source, id: a.id, minutes }) },"));
   assert.ok(alerts.includes("applies: (a) => !!a.can_resolve && (a.status === 'open' || a.status === 'acked'),"), 'a network incident is never resolved by hand');
-  assert.match(alerts, /for \(const a of targets\) \{[\s\S]{0,260}result = await post\(BULK\[kind\]\.request\(a, minutes\)\);/, 'one request at a time');
-  assert.ok(alerts.includes("+ ' will stay open until readings recover.';"));
+  assert.ok(alerts.includes("pause:   { applies: (a) => !!data.workflow_ready && (a.status === 'open' || a.status === 'acked') && !a.is_muted,"), 'a bulk pause never shortens a pause');
+  // each one goes to the same endpoint with the page's CSRF token, so the server checks it as a single click
+  assert.match(alerts, /async function bulkPost\(params\) \{\s*params\.csrf = CSRF;[\s\S]{0,200}fetch\('alerts_action\.php', \{/);
+  assert.match(alerts, /for \(const a of targets\) \{[\s\S]{0,200}const result = await bulkPost\(BULK\[kind\]\.request\(a, minutes\)\);/, 'one request at a time');
+  // it asks first, in the page's own dialog: Escape or Cancel is a no, and one question at a time
+  assert.ok(alerts.includes('<dialog id="alert-confirm" class="alert-confirm" aria-labelledby="alert-confirm-title" aria-describedby="alert-confirm-body">'));
+  assert.match(alerts, /if \(!\(await askFirst\(question\(kind, targets\), opener\)\) \|\| bulkBusy\) return;/);
+  assert.ok(alerts.includes("$('alert-confirm').addEventListener('cancel', (ev) => { ev.preventDefault(); answer(false); });"));
+  assert.ok(alerts.includes("if (asking.settle) return Promise.resolve(false);"), 'a second click asks nothing');
+  assert.ok(!/window\.confirm\(/.test(alerts), 'never the browser\'s box');
+  assert.ok(alerts.includes("title: 'Mark ' + alertsWord(n) + ' resolved?',") && alerts.includes("ok: 'Mark resolved', cautious: true,"));
+  // what failed is listed by name with a reason; an alert that is already done is not a failure
+  assert.ok(alerts.includes("alertsWord(lastProblem.length) + ' could not be changed:'") && alerts.includes("list.appendChild(el('li', null, item.name + ' (' + item.why + ')'));"));
+  assert.ok(alerts.includes("const settled = fresh && miss.why === '' && (!a || a.status === 'resolved'"));
+  assert.ok(alerts.includes("+ ' will stay open until readings recover.'));"));
   assert.match(alerts, /if \(picked\.size \|\| bulkBusy\) return;/, 'the list does not refresh under ticked rows');
+  // a screen reader hears the count from outside the bar, which is hidden until the first tick
+  assert.ok(alerts.indexOf('<p id="alert-bulk-live" class="sr-only" role="status" aria-live="polite"></p>') >= 0
+    && alerts.indexOf('id="alert-bulk-live"') < alerts.indexOf('<div id="alert-bulk"'));
+  assert.ok(alerts.includes('<span id="alert-bulk-count" class="alert-bulk-count"></span>'), 'the visible count is not a second live region');
   // the bar: after the list, quiet buttons only, and the four pause lengths the server accepts
   assert.ok(alerts.indexOf('<div id="alert-bulk"') > alerts.indexOf('</table>'), 'ticking a row never moves the rows');
   assert.ok(alerts.includes('<option value="15">15 minutes</option><option value="60" selected>1 hour</option><option value="240">4 hours</option><option value="1440">1 day</option>'));
