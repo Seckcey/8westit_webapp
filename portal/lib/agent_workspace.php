@@ -282,7 +282,7 @@ function render_agent_workspace(array $ctx): void
   <p class="qa-late muted small" id="qa-out-late" hidden>This is taking longer than usual. The result will appear under <a href="agent.php?id=<?= $id ?>&amp;tab=timeline" data-ep-tab="timeline">Activity</a>.</p>
 </section>
 </div>
-<footer class="ep-footer"><span><?= trim((string)($ctx['agentVersion'] ?? '')) !== '' ? 'Milepost agent ' . e((string)$ctx['agentVersion']) : 'Milepost agent version not reported yet' ?></span><span>Choose a section above to inspect or manage this computer.</span></footer>
+<footer class="ep-footer"><span><?= trim((string)($ctx['agentVersion'] ?? '')) !== '' ? 'Milepost agent ' . e((string)$ctx['agentVersion']) : 'Milepost agent version not reported yet' ?></span></footer>
 </div>
 <script src="assets/js/endpoint.js?v=<?= MP_ASSET_VER ?>" defer></script>
 <script src="assets/js/computer_alerts.js?v=<?= MP_ASSET_VER ?>-oa3" defer></script>

@@ -171,7 +171,7 @@ layout_header('Health board', $user);
 </div>
 <p class="page-sub">Client health and the computers that need attention. Refreshes every minute while the board is idle. Pauses while you use controls, read expanded details or change the chart view.</p>
 <?php render_noc_number_tiles($k); ?>
-<p class="muted small">On this board a technician can say “I'm on it”, assign an alert, and temporarily mute its notifications. Muting never hides or resolves the alert, and every action is audited.</p>
+<p class="muted small">On this board a technician can say “I'm on it”, assign an alert, and pause its notifications for an hour. Pausing never hides or resolves the alert, and every action is audited.</p>
 <?php // What the board is based on, and its one honest limit, said once here in place of a caveat on every
       // empty section: its readers return an empty list when a report does not load, so empty is not proof. ?>
 <?php mp_fresh_line('', 'An empty section can also mean a report did not load: this board cannot tell the two apart.'); ?>
@@ -253,12 +253,13 @@ layout_header('Health board', $user);
     <p class="muted small">No open alerts. Full history is on <a href="alerts.php">Alerts</a>.</p>
   <?php else: ?>
   <table class="grid mini noc-alerts">
-    <thead><tr><th>Severity</th><th>Computer or device</th><th>Condition</th><th>Opened</th><th>Owner</th><th aria-label="Actions"></th></tr></thead>
+    <thead><tr><th>Priority</th><th>Computer or network equipment</th><th>What needs a look</th><th>Opened</th><th>Assigned</th><th aria-label="Actions"></th></tr></thead>
     <tbody>
     <?php $sevTag = ['critical' => 'tag-sev-critical', 'warning' => 'tag-sev-warning', 'info' => 'tag'];
+          $sevWords = ['critical' => 'Urgent', 'warning' => 'Can wait', 'info' => 'For information'];   // the Alerts page's words
           foreach ($topAlerts['rows'] as $al): ?>
       <tr>
-        <td class="na-severity"><span class="tag <?= e($sevTag[$al['severity']] ?? 'tag') ?>"><?= e(ucfirst($al['severity'])) ?></span></td>
+        <td class="na-severity"><span class="tag <?= e($sevTag[$al['severity']] ?? 'tag') ?>"><?= e($sevWords[$al['severity']] ?? 'For information') ?></span></td>
         <td class="na-device"><a href="<?= e($al['resource_url']) ?>"><?= e($al['device']) ?></a></td>
         <td class="na-condition">
           <div class="noc-alert-title"><?= e($al['title']) ?></div>
@@ -276,8 +277,8 @@ layout_header('Health board', $user);
             <span class="noc-reviewed">Being reviewed</span>
           <?php endif; ?>
           <?php if ($workflowReady): ?>
-            <?php if (!empty($al['is_muted'])): ?><button type="button" class="btn-sm btn-ghost" data-mute="0" data-source="<?= e($al['workflow_source']) ?>" data-id="<?= (int)$al['id'] ?>">Unmute</button>
-            <?php else: ?><button type="button" class="btn-sm btn-ghost" data-mute="60" data-source="<?= e($al['workflow_source']) ?>" data-id="<?= (int)$al['id'] ?>">Mute 1h</button><?php endif; ?>
+            <?php if (!empty($al['is_muted'])): ?><button type="button" class="btn-sm btn-ghost" data-mute="0" data-source="<?= e($al['workflow_source']) ?>" data-id="<?= (int)$al['id'] ?>">Resume notifications</button>
+            <?php else: ?><button type="button" class="btn-sm btn-ghost" data-mute="60" data-source="<?= e($al['workflow_source']) ?>" data-id="<?= (int)$al['id'] ?>">Pause for 1 hour</button><?php endif; ?>
           <?php endif; ?>
         </td>
       </tr>
@@ -357,7 +358,7 @@ layout_header('Health board', $user);
   <h3>Agent capabilities</h3>
   <p class="muted small">What each computer reports it can do, carried on its own heartbeat. Read-only — visibility is not authorization.</p>
   <?php if ($caps === null): ?>
-    <p class="muted small">Capability storage is not ready yet (the R3 migration has not been applied) — this card cannot tell "not ready" from "nothing reported", so it says so instead of guessing.</p>
+    <p class="muted small">Capability storage is not ready yet — this card cannot tell "not ready" from "nothing reported", so it says so instead of guessing.</p>
   <?php elseif ($caps['agents_total'] === 0): ?>
     <p class="muted small">No computers to report.</p>
   <?php else: ?>
@@ -417,7 +418,7 @@ window.mpNocBindActions = function (root, token) {
       const result = await workflowPost({action:'workflow_mute', source:button.dataset.source, id:button.dataset.id, minutes:button.dataset.mute});
       if (!result.ok) { button.dataset.failed = 'true'; button.textContent = 'Try again'; window.mpToast('Mute change failed'); button.disabled = false; return; }
       delete button.dataset.failed;
-      window.mpToast(button.dataset.mute === '0' ? 'Notifications unmuted' : 'Notifications muted for 1 hour'); location.reload();
+      window.mpToast(button.dataset.mute === '0' ? 'Notifications resumed' : 'Notifications paused for 1 hour'); location.reload();
     });
   });
   root.querySelectorAll('[data-ack]').forEach((btn) => {
