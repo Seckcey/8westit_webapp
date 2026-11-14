@@ -144,8 +144,16 @@ test('MSP settings is a list: one link a row, what is set beside it, and nothing
   // a read that failed leaves its value out; the row and the page are still there
   html = render(t, template, { user: { platform: false }, state: null, saved: false, error: '', summary: { people: null, clients: null, logo: null } });
   assert.equal(rows(html).length, 13);
-  for (const href of ['users.php', 'clients.php', 'branding.php', '#alert-emails']) assert.equal(value(html, href), null, href);
+  for (const href of ['users.php', 'clients.php', 'branding.php', '#alert-emails', 'westy_settings.php']) assert.equal(value(html, href), null, href);
   assert.doesNotMatch(html, /settings-row-value/);
+  // Westy settings says how many of Westy's switches are on, when its policy could be read
+  html = render(t, template, { user: { platform: false }, state, saved: false, error: '', summary: { people: 4, clients: 7, logo: true, westy: { on: 10, all: 12 } } });
+  assert.equal(value(html, 'westy_settings.php'), '10 of 12 on');
+  html = render(t, template, { user: { platform: false }, state, saved: false, error: '', summary: { people: 4, clients: 7, logo: true, westy: null } });
+  assert.equal(value(html, 'westy_settings.php'), null, 'no policy read, no number');
+  // it is read the way Westy settings reads it, for this MSP, and a refusal is never swallowed
+  assert.ok(SETTINGS.includes("$summary['westy'] = mp_msp_westy_switches(westy_policy_read(db()));"));
+  assert.match(SETTINGS, /\} catch \(TenantScopeMissing\|TenantNotScoped \$refusal\) \{\s+throw \$refusal;/);
   // the page reads the numbers through the one summary function, after the save, and never from the request
   assert.match(SETTINGS, /\$summary = mp_msp_settings_summary\(db\(\), \$tenantId\);/);
   // what the summary leans on is loaded: Team's helper by the page, the two logo checks by the shell
