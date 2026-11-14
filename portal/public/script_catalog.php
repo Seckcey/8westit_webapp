@@ -141,6 +141,7 @@ layout_header('Script library', $user);
     <a class="btn-sm btn-ghost" href="automation.php">Back to Scripts and fixes</a>
   </div>
 </div>
+<?= mp_tabs('Scripts and fixes', mp_tab_family('scripts', $user), 'library') ?>
 <?php mp_script_library_source_nav('built-in'); ?>
 <h3>Built in</h3>
 <p class="muted small">A curated, versioned catalog of common operational scripts, defined in the Milepost codebase. Review the full body of each entry, then import the ones you want into the script library. <b>Importing only saves them into your Scripts list</b> — nothing is turned on, scheduled, or run; running a script stays a per-device manual action, and scheduling/automation stays behind its master switches and version-bound approval. Every script is written for the agent's execution context: SYSTEM account, non-interactive, hard 5-minute job window (long operations start detached). Re-importing an entry marked "differs" <b>overwrites</b> that library script with the catalog version.</p>

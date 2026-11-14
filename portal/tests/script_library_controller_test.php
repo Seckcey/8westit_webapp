@@ -29,6 +29,7 @@ register_shutdown_function(static function () use ($root, $parent): void {
 });
 
 $portal = dirname(__DIR__);
+require_once __DIR__ . '/page_head_standin.php';
 foreach (['script_library_surface.php', 'script_library_navigation.php'] as $file) {
     if (!copy($portal . '/lib/' . $file, $root . '/portal/lib/' . $file)) {
         fwrite(STDERR, "fixture library copy failed\n"); exit(2);
@@ -82,7 +83,7 @@ function layout_footer(bool $sensitiveResponse = false): void {
     mp_fixture_event('layout_footer', ['sensitive' => $sensitiveResponse]);
     echo '</main>';
 }
-PHP;
+PHP . "\n" . tabs_source();   // the page's row of tabs, exactly as lib/render.php prints it
 $reviewTokenStub = <<<'PHP'
 <?php
 declare(strict_types=1);

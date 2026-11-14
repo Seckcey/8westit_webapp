@@ -203,7 +203,7 @@ if ($installationAgent !== null) {
     if (($notice['tenant'] ?? null) === $tenantId && ($notice['client'] ?? null) === $clientId
         && ($notice['agent'] ?? null) === (int)$installationAgent['id']) { $installationFlash = $notice['flash']; unset($_SESSION['bd_install_notice']); }
 }
-$model = compact('query', 'clientId', 'client', 'clients', 'clientNames', 'visibleAgents',
+$model = compact('user', 'query', 'clientId', 'client', 'clients', 'clientNames', 'visibleAgents',
     'visibleEndpoints', 'summary', 'connected', 'packages', 'deployEnabled', 'deployments',
     'ledgerAvailable', 'agentLimitReached', 'customerVisible', 'customerCanMap', 'customerCatalogue',
     'customerError', 'customerNotice', 'customerInventory', 'installationAgent', 'installationContext', 'installationReview', 'installationFlash',

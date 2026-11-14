@@ -92,7 +92,9 @@ bd_workspace_check(mp_bd_workspace_connection(['configured' => true, 'enabled' =
 // Exercise the real view with hostile labels and a selected client: account totals must not be
 // rendered as that client's usage, and no checkbox/GET request can create a provider mutation.
 if (!function_exists('e')) { function e(string $value): string { return htmlspecialchars($value, ENT_QUOTES, 'UTF-8'); } }
-$model = ['query' => ['tab' => 'billing'], 'clientId' => 21, 'client' => ['name' => '<script>bad</script>'],
+require_once __DIR__ . '/page_head_standin.php';
+eval(tabs_source());   // the row of tabs, exactly as lib/render.php prints it
+$model = ['user' => ['role' => 'admin'], 'query' => ['tab' => 'billing'], 'clientId' => 21, 'client' => ['name' => '<script>bad</script>'],
     'clients' => [['id' => 21, 'name' => '<script>bad</script>']], 'clientNames' => [], 'summary' => $summary,
     'connected' => true, 'visibleAgents' => [], 'visibleEndpoints' => [], 'ledgerAvailable' => true,
     'agentLimitReached' => false, 'deployEnabled' => false, 'packages' => null, 'deployments' => null];
@@ -181,7 +183,7 @@ bd_workspace_check(array_keys(MP_BD_STATE_TAGS) == array_keys(array_flip(['prote
 $pc = static fn(int $id, string $name, string $os = 'Windows 11', int $client = 21, string $caps = '["bitdefender_install"]'): array => ['id' => $id, 'client_id' => $client,
     'display_name' => '', 'hostname' => $name, 'os_name' => $os, 'agent_version' => '1.25.2', 'capabilities_json' => $caps];
 $ref = static fn(string $c): string => 'ep_' . str_repeat($c, 32);
-$listModel = ['query' => ['tab' => 'computers'], 'clientId' => 0, 'client' => null, 'clients' => [['id' => 21, 'name' => 'Harbor <b>Dental</b>']],
+$listModel = ['user' => ['role' => 'tech'], 'query' => ['tab' => 'computers'], 'clientId' => 0, 'client' => null, 'clients' => [['id' => 21, 'name' => 'Harbor <b>Dental</b>']],
     'clientNames' => [21 => 'Harbor <b>Dental</b>'], 'summary' => $liveSummary, 'now' => $at, 'connected' => true, 'ledgerAvailable' => true,
     'agentLimitReached' => false, 'deployEnabled' => false, 'packages' => null, 'deployments' => null,
     'visibleAgents' => [$pc(1, 'ZED-PROTECTED'), $pc(2, 'ALPHA-PROTECTED'), $pc(3, 'OUT-OF-DATE'), $pc(4, 'NO-REPORT'), $pc(5, 'MAC-NO-REPORT', 'macOS 15'),
@@ -218,7 +220,16 @@ bd_workspace_check(str_contains($html, '<span class="tag tag-st-resolved">Protec
 bd_workspace_check(str_contains($html, '<details class="bd-unlinked" id="provider-unlinked">') && str_contains($html, '1 computer in Bitdefender is not linked to a computer in Milepost.')
     && !str_contains($html, '<details class="bd-unlinked" id="provider-unlinked" open'), 'unlinked provider computers are a closed callout with a count, one click from their table');
 bd_workspace_check(strpos($html, 'aria-current="page">Computers</a>') !== false && strpos($html, '>Computers</a>') < strpos($html, '>Packages</a>'), 'Computers is the first tab and the current one');
-bd_workspace_check(str_contains($html, 'assets/css/bitdefender.css?v=10') && str_contains($html, 'assets/js/bitdefender.js?v=3'), 'the changed stylesheet and script have new versions');
+bd_workspace_check(str_contains($html, '<nav class="seg mp-tabs" aria-label="Protection sections"><a class="seg-btn is-on" href="bitdefender.php?tab=computers&amp;client_id=0" data-tab="computers" aria-current="page">Computers</a>')
+    && str_contains($html, '<a class="seg-btn" href="security.php">Detailed reports</a></nav>') && substr_count($html, 'aria-current="page"') === 1
+    && !str_contains($html, 'class="bd-tabs"'), 'the four parts and the detailed reports are the shared row of tabs, Computers marked once');
+$rowFor = static function (array $model) use ($show): string { return preg_match('~<nav class="seg mp-tabs"[^>]*>.*?</nav>~s', $show($model), $m) === 1 ? $m[0] : ''; };
+$clientRow = $rowFor(['clientId' => 21, 'client' => ['id' => 21, 'name' => 'Harbor Dental'], 'query' => ['tab' => 'deployments']] + $listModel);
+bd_workspace_check(substr_count($clientRow, 'client_id=21') === 4 && str_contains($clientRow, '<a class="seg-btn is-on" href="bitdefender.php?tab=deployments&amp;client_id=21" data-tab="deployments" aria-current="page">Install history</a>'),
+    'for one client every part keeps that client, and the part showing is the one marked');
+bd_workspace_check($rowFor(['user' => ['role' => 'viewer']] + $listModel) === '' && $rowFor(array_diff_key($listModel, ['user' => true])) === '',
+    'a reader the rail would not show Protection to is offered no row');
+bd_workspace_check(str_contains($html, 'assets/css/bitdefender.css?v=11') && str_contains($html, 'assets/js/bitdefender.js?v=3'), 'the changed stylesheet and script have new versions');
 
 // A provider computer with no link, or with links that disagree, that carries a managed computer's name.
 bd_workspace_check($key(null, ['possible_match' => true] + $ok) === 'look'

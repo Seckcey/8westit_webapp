@@ -179,6 +179,7 @@ layout_header('Script library', $user, false, true);
   <a class="btn-sm btn-ghost" href="automation.php">Back to Scripts and fixes</a>
 </div>
 <p class="page-sub">Scripts built in to Milepost, and scripts other Milepost companies have shared.</p>
+<?= mp_tabs('Scripts and fixes', mp_tab_family('scripts', $user), 'library') ?>
 
 <section class="card">
   <?php mp_script_library_source_nav($view); ?>

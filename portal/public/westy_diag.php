@@ -184,6 +184,7 @@ $workflowMode = $alertId > 0 || $resumeWorkflow !== null;
 $workflowReady = !$alertContext || (westy_workflow_available($pdo) && westy_workflow_allowed($alertContext, $pdo));
 $workflowReasons = $alertContext ? westy_workflow_readiness($alertContext,westy_workflow_config(),westy_workflow_available($pdo),westy_workflow_managed_admitted($pdo,$alertContext)) : [];
 $queueItem = $resumeSession > 0 ? westy_queue_item_for_session($pdo,$resumeSession) : null;
+$queueOpen = westy_queue_open_for($pdo, $user);   // the Alert queue tab, while a queue runs that this person may open
 $initialProblem = $alertContext ? mb_substr('Troubleshoot this alert: ' . (string)$alertContext['message'], 0, 2000) : '';
 $csrf = csrf_token();
 layout_header('Westy Troubleshooting', $user);
@@ -194,6 +195,7 @@ layout_header('Westy Troubleshooting', $user);
         ? 'Westy opens or claims the Safeharbor ticket, checks this computer, and asks you to approve proposed changes. Fresh monitoring must confirm recovery before the ticket closes. Coastmark handles reviewed billing.'
         : 'Describe the problem, pick a computer, and Westy works the loop with you — form a hypothesis, run a probe, read the result, repeat — up to 8 diagnostic steps, then a plain-English report. Supported Windows computers first receive OS, update and hardware checks; these preparation steps do not consume the diagnostic budget. Reviewed checks and ordinary task actions follow your permission level and workspace settings. Dangerous, disruptive or unknown actions show their exact script for approval.',
 ]); ?>
+<?= mp_tabs('Westy', mp_tab_family('westy', $user, [], ['queue' => $queueOpen]), 'westy_diag.php') ?>
 <?php if ($workflowMode): ?>
 <?php if (!$workflowReady): ?><div class="alert" role="status"><strong>Westy needs setup for this alert.</strong><ul><?php foreach ($workflowReasons as $reason): ?><li><?= e(westy_queue_reason($reason)) ?></li><?php endforeach; ?></ul><a href="westy_diag.php?agent_id=<?= $selectedAgent ?>">Open standalone diagnostics</a></div><?php endif; ?>
 <?php endif; ?>

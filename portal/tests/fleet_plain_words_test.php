@@ -11,6 +11,7 @@ declare(strict_types=1);
 if (PHP_SAPI !== 'cli') exit(2);
 $count = 0;
 function words_check(bool $ok, string $why): void { global $count; if (!$ok) throw new RuntimeException($why); ++$count; }
+require_once __DIR__ . '/page_head_standin.php';
 
 /* ── Part 1: rendered pages ─────────────────────────────────────────────────────────────────────── */
 $root = sys_get_temp_dir() . '/mp-plain-words-' . bin2hex(random_bytes(8));
@@ -39,7 +40,8 @@ function db(): PDO { static $p; return $p ??= new PDO('sqlite::memory:'); }
 function tenant_query(PDO $p, string $sql, array $args): object {
     return new class { public function fetchAll(): array { return $GLOBALS['test_clients']; } };
 }
-PHP);
+function cfg(string $key, mixed $default = null): mixed { return $GLOBALS['test_cfg'][$key] ?? $default; }
+PHP . "\n" . tabs_source());   // the row of tabs, exactly as lib/render.php prints it
 file_put_contents($root . '/lib/tenancy.php', "<?php\n");
 file_put_contents($root . '/lib/software.php', <<<'PHP'
 <?php
@@ -52,6 +54,7 @@ $input = json_decode(base64_decode($argv[1]), true, 16, JSON_THROW_ON_ERROR);
 $GLOBALS['test_user'] = ['id' => 1, 'role' => $input['role'], 'tenant_id' => 1];
 $GLOBALS['test_inventory'] = $input['inventory'] ?? [];
 $GLOBALS['test_clients'] = $input['clients']; $GLOBALS['test_software'] = $input['software']; $GLOBALS['test_licenses'] = $input['licenses'];
+$GLOBALS['test_cfg'] = $input['cfg'] ?? [];
 $_GET = $input['query'] ?? []; $_SESSION = []; $_SERVER['REQUEST_METHOD'] = 'GET';
 require __DIR__ . '/public/' . $input['page'];
 PHP);
@@ -128,6 +131,21 @@ $h = $run('reports.php', 'tech', ['clients' => [['id' => 7, 'name' => 'Harbor De
 words_check(preg_match('/href="client_report\.php\?id=7" aria-label="View report for Harbor Dental">View report<\/a>/', $h) === 1, 'Reports: the link text is plain words');
 words_check(!str_contains($h, '↗'), 'Reports: no arrow typed into link text');
 words_check(strpos($h, 'Bayside Realty') < strpos($h, 'Harbor Dental'), 'Reports: clients are still listed by name');
+// Compliance packs are an administrator's, and a tab only while that feature is on; anyone else has one list and no row.
+$reportClients = ['clients' => [['id' => 7, 'name' => 'Harbor Dental']], 'cfg' => ['compliance' => ['enabled' => true]]];
+$tech = $run('reports.php', 'tech', $reportClients + ['query' => ['view' => 'compliance']]);
+$adminOff = $run('reports.php', 'admin', ['clients' => $reportClients['clients'], 'query' => ['view' => 'compliance']]);
+$adminOn = $run('reports.php', 'admin', $reportClients);
+$packs = $run('reports.php', 'admin', $reportClients + ['query' => ['view' => 'compliance']]);
+words_check(!str_contains($tech, 'mp-tabs') && !str_contains($tech, 'compliance_pack.php') && str_contains($tech, 'href="client_report.php?id=7"')
+    && !str_contains($adminOff, 'mp-tabs') && !str_contains($adminOff, 'compliance_pack.php'),
+    'Reports: a technician, or an administrator while compliance packs are off, gets the reports list and no row');
+words_check(str_contains($adminOn, '<nav class="seg mp-tabs" aria-label="Reports"><a class="seg-btn is-on" href="reports.php" aria-current="page">Client reports</a>'
+        . '<a class="seg-btn" href="reports.php?view=compliance">Compliance packs</a></nav>') && str_contains($adminOn, 'href="client_report.php?id=7"'),
+    'Reports: an administrator with compliance packs on sees both tabs, on Client reports');
+words_check(str_contains($packs, '<a class="seg-btn is-on" href="reports.php?view=compliance" aria-current="page">Compliance packs</a>')
+    && preg_match('/href="compliance_pack\.php\?id=7" aria-label="View compliance pack for Harbor Dental">View compliance pack<\/a>/', $packs) === 1
+    && !str_contains($packs, 'client_report.php'), 'Reports: Compliance packs lists each client\'s compliance pack instead');
 
 /* ── Part 2: source of the other pages ──────────────────────────────────────────────────────────── */
 $src = static function (string $rel): string {
@@ -270,7 +288,7 @@ $pages = [
     ['public/script_catalog.php', ['<?= e(ucfirst((string)$e0[\'risk_level\'])) ?> risk</span>', '<summary>Show the script ('], ['">risk: <?=', 'Show script body (']],
     ['public/compliance_pack.php', ['.stat-pills a.pill,.stat-pills button.pill{display:inline-flex;align-items:center;min-height:44px;', '</b> computers</span>'], ['</b> devices</span>']],
     ['public/bitdefender.php', ["layout_header('Protection'"], ["layout_header('Bitdefender'"]],
-    ['lib/bitdefender_workspace_view.php', ['<h1>Protection</h1>', 'Provided by <img class="bd-vendor-logo"', 'alt="Bitdefender"', 'aria-label="Protection sections"'], ['<h1><img', 'aria-label="Bitdefender workspace"']],
+    ['lib/bitdefender_workspace_view.php', ['<h1>Protection</h1>', 'Provided by <img class="bd-vendor-logo"', 'alt="Bitdefender"', "mp_tabs('Protection sections'"], ['<h1><img', 'aria-label="Bitdefender workspace"', 'class="bd-tabs"']],
     ['lib/unifi_account_view.php', ['UniFi is not set up on this Milepost server yet.'], ['additive database migration']],
     ['public/repair_reconciliation.php', ['class="btn-primary">Record ended'], ['class="btn">']],
     // the rows of tabs Scripts and fixes and Policies share with their other screens (mp_tab_family())

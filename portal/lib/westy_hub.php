@@ -225,3 +225,12 @@ function mp_westy_hub_waiting(PDO $pdo, array $user): ?array
     return ['queue_id' => (string)$queue['id'], 'count' => count($rows), 'own' => (int)$queue['user_id'] === (int)($user['id'] ?? 0),
         'alert_message' => (string)$rows[0]['alert_message'], 'device_name' => (string)$rows[0]['device_name']];
 }
+
+/**
+ * The alert queue this person may open now, for the Alert queue tab in Westy's row of tabs. Who may is
+ * the queue's own rule (westy_queue_open_for() in lib/westy_alert_queue.php); without the queue, none.
+ */
+function mp_westy_hub_queue_open(PDO $pdo, array $user): ?string
+{
+    return function_exists('westy_queue_open_for') ? westy_queue_open_for($pdo, $user) : null;
+}

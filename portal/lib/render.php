@@ -407,19 +407,33 @@ function mp_tabs(string $label, array $tabs, string $current, string $class = ''
 
 /**
  * The groups of screens that share a row of tabs, for mp_tabs(), with what each reader is offered.
- * A tab is listed only for a reader the rail would show that page to: Approvals and every Policies tab
- * to administrators, Platform operations to the house's administrators. An unknown group is no tabs.
+ * A tab is listed only for a reader the rail would show that page to: Approvals, Compliance packs and
+ * every Policies tab to administrators, Protection and Westy to administrators and technicians, Platform
+ * operations to the house's administrators. An unknown group is no tabs.
  *
- * - scripts:  Scripts and fixes' own four parts (in automation.php, by key), Script assistant, Approvals
- * - health:   Health board now (noc.php) and its unusual behaviour (baselines.php)
- * - policies: Policies' three parts and the rules one computer gets (policy_preview.php)
- * - platform: the MSPs this Milepost serves and its email delivery
+ * - scripts:    Scripts and fixes' own four parts (in automation.php, by key), Script assistant, Approvals
+ * - health:     Health board now (noc.php) and its unusual behaviour (baselines.php)
+ * - policies:   Policies' three parts and the rules one computer gets (policy_preview.php)
+ * - platform:   the MSPs this Milepost serves and its email delivery
+ * - westy:      Westy's overview, troubleshooting, and the alert queue while one is open to this reader
+ * - reports:    the clients' reports, and their compliance packs while that feature is on
+ * - protection: Protection's own four parts (in bitdefender.php, by key, for one client or all) and its
+ *               detailed reports (security.php)
+ *
+ * $context holds what only the page knows, never who may see a tab: 'queue', the id of the alert queue
+ * this reader may open now (westy_queue_open_for()); 'compliance', true while compliance packs are
+ * turned on; 'client', the client Protection is showing (0 or absent for all clients).
  *
  * @param array<string,int> $counts a quiet number for a tab, by its key or address
+ * @param array{queue?:?string,compliance?:bool,client?:int} $context
  */
-function mp_tab_family(string $group, array $u, array $counts = []): array
+function mp_tab_family(string $group, array $u, array $counts = [], array $context = []): array
 {
     $admin = ($u['role'] ?? '') === 'admin';
+    $staff = in_array($u['role'] ?? '', ['admin', 'tech'], true);
+    $queue = is_string($context['queue'] ?? null) ? $context['queue'] : '';
+    $client = is_int($context['client'] ?? null) && $context['client'] > 0 ? $context['client'] : 0;
+    $protection = static fn(string $key): string => 'bitdefender.php?' . http_build_query(['tab' => $key, 'client_id' => $client]);
     $tabs = match ($group) {
         'scripts' => array_merge([
             ['Runs by itself', 'automation.php', null, 'runs'],
@@ -436,6 +450,17 @@ function mp_tab_family(string $group, array $u, array $counts = []): array
             ['Rules for a computer', 'policy_preview.php'],
         ] : [],
         'platform' => $admin && mp_settings_platform($u) ? [['MSPs', 'tenants.php'], ['Email delivery', 'email_test.php']] : [],
+        'westy' => $staff ? array_merge([['Overview', 'westy.php'], ['Troubleshooting', 'westy_diag.php']],
+            $queue !== '' ? [['Alert queue', 'westy_queue.php?id=' . rawurlencode($queue)]] : []) : [],
+        'reports' => array_merge([['Client reports', 'reports.php']],
+            $admin && ($context['compliance'] ?? false) === true ? [['Compliance packs', 'reports.php?view=compliance']] : []),
+        'protection' => $staff ? [   // the four keys and labels are MP_BD_WORKSPACE_TABS (lib/bitdefender_workspace.php)
+            ['Computers', $protection('computers'), null, 'computers'],
+            ['Packages', $protection('products'), null, 'products'],
+            ['Install history', $protection('deployments'), null, 'deployments'],
+            ['Licenses', $protection('billing'), null, 'billing'],
+            ['Detailed reports', 'security.php'],
+        ] : [],
         default => [],
     };
     foreach ($tabs as $i => $tab) {

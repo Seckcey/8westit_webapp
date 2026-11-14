@@ -76,6 +76,7 @@ function csrf_token(): string { return 'browser-fixture-csrf'; }
 function westy_workflow_uuid_valid(string $id): bool { return true; }
 function westy_workflow_available(PDO $pdo): bool { return true; }
 function westy_queue_item_for_session(PDO $pdo,int $sid): ?array { return isset($_GET['fixture_queue']) ? ['queue_id'=>'11111111-1111-4111-8111-111111111111'] : null; }
+function westy_queue_open_for(PDO $pdo,array $user): ?string { return isset($_GET['fixture_queue_open']) ? '11111111-1111-4111-8111-111111111111' : null; }
 function westy_workflow_config(): array { return []; }
 function westy_workflow_managed_admitted(PDO $pdo,array $alert): bool { return false; }
 function westy_workflow_readiness(array $a,array $c,bool $s,bool $managedAdmitted=false): array { return ($_GET['fixture_enabled'] ?? '1')==='1'?[]:['client_not_enabled']; }
@@ -292,6 +293,13 @@ try {
   check('the actual page refuses customer roles before rendering controls',denied.includes('only to authorized support staff')&&!denied.includes('wd-start-form'));
   const unknownAlert = renderPage('alert_id=99');
   check('an unavailable alert does not render a device or troubleshooting controls',unknownAlert==='Alert not found.');
+  // Westy's row of tabs (mp_tab_family('westy')): each page marked as itself, the Alert queue only while one is open to this person.
+  check('Westy Troubleshooting draws Westy\'s row, marked as itself, with no Alert queue when none is open',
+    renderPage('').includes('<nav class="seg mp-tabs" aria-label="Westy"><a class="seg-btn" href="westy.php">Overview</a><a class="seg-btn is-on" href="westy_diag.php" aria-current="page">Troubleshooting</a></nav>'));
+  check('and the Alert queue tab while one is open to this person',
+    renderPage('fixture_queue_open=1').includes('<a class="seg-btn is-on" href="westy_diag.php" aria-current="page">Troubleshooting</a><a class="seg-btn" href="westy_queue.php?id=11111111-1111-4111-8111-111111111111">Alert queue</a></nav>'));
+  check('the Westy hub draws the same row, on Overview (the real queue lib finds no queue here)',
+    quiet.includes('<nav class="seg mp-tabs" aria-label="Westy"><a class="seg-btn is-on" href="westy.php" aria-current="page">Overview</a><a class="seg-btn" href="westy_diag.php">Troubleshooting</a></nav>'));
 
   browser = await chromium.launch({headless:true});
   for (const width of [1440,390]) {

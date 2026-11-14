@@ -224,6 +224,26 @@ function westy_queue_assert_owner(PDO $pdo, array $queue, int $uid, string $role
     if (!$actor || ((int)$queue['user_id'] !== $uid && $actor['role'] !== 'admin')) throw new WestyQueueRefused('permission_changed');
 }
 
+/**
+ * The id of the running alert queue when this person may open it (its owner, or an administrator, as
+ * westy_queue_assert_owner() has it), for the Alert queue tab on Westy's pages; otherwise null. A read
+ * only. A missing tenant scope is a fault and is thrown; any other failure, or no storage, is no tab.
+ */
+function westy_queue_open_for(PDO $pdo, array $user): ?string
+{
+    try {
+        if (!westy_queue_installed($pdo)) return null;
+        $queue = westy_queue_active($pdo);
+        if (!$queue) return null;
+        westy_queue_assert_owner($pdo, $queue, (int)($user['id'] ?? 0), (string)($user['role'] ?? ''));
+        return (string)$queue['id'];
+    } catch (TenantScopeMissing|TenantNotScoped $refusal) {
+        throw $refusal;
+    } catch (Throwable) {
+        return null;
+    }
+}
+
 function westy_queue_control(PDO $pdo, string $id, int $uid, string $role, string $action, ?int $itemId = null): void
 {
     mp_active_tenant_write($pdo, tenant_require(), static function () use ($pdo,$id,$uid,$role,$action,$itemId): void {
