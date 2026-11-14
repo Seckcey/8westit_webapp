@@ -177,6 +177,7 @@ const MP_AUDIT_ACTION_LABELS = [
     'remote_credential_replaced' => 'Replaced a remote access password',
     'remote_credential_reset'    => 'Reset a remote access password',
     'remote_credential_rotated'  => 'Changed a remote access password automatically',
+    'remote_verification_receipt' => 'Recorded the result of a remote access test',
     'rustdesk_repair'       => 'Repaired remote access',
     'rustdesk_update'       => 'Updated the remote access app',
     'rustdesk_id_change'    => 'Reported a new remote access ID',
@@ -253,6 +254,10 @@ const MP_AUDIT_ACTION_LABELS = [
     'ai_script_save'        => 'Saved a script that Westy drafted',
     'catalog_import'        => 'Added scripts from the catalog',
     'playbook_add'          => 'Added a ready-made fix to the script library',
+    'community_script_publish'  => 'Shared a script in the shared script library',
+    'community_script_withdraw' => 'Withdrew a script from the shared script library',
+    'community_script_import'   => 'Copied a script from the shared script library',
+    'community_script_upgrade'  => 'Replaced a copied script with its newer shared version',
     'policy_save'           => 'Saved a policy',
     'policy_delete'         => 'Deleted a policy',
     'policy_assign_add'     => 'Assigned a policy',
@@ -270,6 +275,10 @@ const MP_AUDIT_ACTION_LABELS = [
     'lan_deploy_cred_fail'  => 'A network install could not use its saved sign-in',
     'network_map.edit'      => 'Changed the network map',
     'snmp_pilot_provisioned' => 'Set up network health monitoring',
+    'snmp_interfaces_enabled'  => 'Turned on port monitoring for network equipment',
+    'snmp_interfaces_disabled' => 'Turned off port monitoring for network equipment',
+    'snmp_lldp_enabled'        => 'Turned on network map discovery for network equipment',
+    'snmp_lldp_disabled'       => 'Turned off network map discovery for network equipment',
     'snmp_client_create_credential'  => 'Saved an SNMP login',
     'snmp_client_rotate_credential'  => 'Changed an SNMP login\'s password',
     'snmp_client_disable_credential' => 'Turned off an SNMP login',
@@ -316,6 +325,8 @@ const MP_AUDIT_ACTION_LABELS = [
     'assistant_diag'        => 'Recorded a problem in a Westy diagnosis',
     'assistant_diag_exec'   => 'Ran a Westy check on a computer',
     'assistant_diag_recall' => 'Looked up similar past Westy diagnoses',
+    'ai_generate'           => 'Asked Westy to draft a script',
+    'ai_analyze'            => 'Asked Westy to explain a script',
     'westy_policy_updated'  => 'Changed what Westy may do',
     'westy_queue'           => 'Updated its alert queue',
     'westy_queue_continued' => 'Moved on to the next alert in its queue',
@@ -353,19 +364,63 @@ const MP_AUDIT_ACTION_LABELS = [
     'bitdefender_benefit_replacement_proposal' => 'Proposed replacing another antivirus with Bitdefender',
     'bitdefender_benefit_replacement_install'  => 'Started replacing another antivirus with Bitdefender',
     'bitdefender_benefit_replacement_finish'   => 'Finished replacing another antivirus with Bitdefender',
+    'security_action_request'  => 'Asked Bitdefender for a quick scan',
+    'security_action_accepted' => 'Had a quick scan accepted by Bitdefender',
+    'host_isolation_self_lift'     => 'Lifted its own network isolation',
+    'host_isolation_lift_external' => 'Reported that its network isolation was removed outside Milepost',
+    // what a client does in Safeharbor or in Westy on its own computers (lib/customer_portal.php mp_cp_audit)
+    'customer_portal_enrollment_created'  => 'Created a setup link',
+    'customer_portal_enrollment_revoked'  => 'Turned off a setup link',
+    'customer_portal_enrollment_download' => 'Downloaded the installer from a setup link',
+    'customer_portal_device_access_link_created' => 'Made a link that gives someone access to a computer',
+    'customer_portal_device_access_accepted'     => 'Accepted access to a computer',
+    'customer_portal_device_access_revoked'      => 'Took away someone\'s access to a computer',
+    'customer_portal_operation_requested'        => 'Asked for a check or fix on a computer',
+    'customer_portal_operation_cancel_requested' => 'Asked to stop a check or fix',
+    'customer_portal_protection_requested'          => 'Asked for protection on a computer',
+    'customer_portal_employee_protection_requested' => 'Asked for protection on an employee\'s computer',
+    'customer_portal_security_order_approved' => 'Accepted a Secure Plus order for a computer',
+    'customer_portal_security_setup_approved' => 'Approved setting up Secure Plus again',
+    'customer_portal_diagnostic_preference'   => 'Changed whether Westy looks into problems without asking first',
+    'customer_portal_tool_restrictions'       => 'Changed what Westy may run on their computer',
+    // ... and what Milepost then does with it
+    'customer_portal_operation_queued'           => 'Sent a client\'s check or fix to the computer',
+    'customer_portal_operation_cancelled'        => 'Stopped a client\'s check or fix',
+    'customer_portal_operation_completed'        => 'Finished a client\'s check or fix',
+    'customer_portal_operation_needs_help'       => 'Could not finish a client\'s check or fix, so it needs a technician',
+    'customer_portal_operation_cleanup_verified' => 'Confirmed that a client\'s temporary-file clean-up worked',
+    'customer_portal_operation_service_verified' => 'Confirmed that a client\'s fix worked',
+    'customer_portal_security_installation_queued' => 'Sent a client\'s Secure Plus install to the computer',
 ];
 
 /** What a computer's own software reports about itself, with no person signed in. */
 const MP_AUDIT_COMPUTER_REPORTED = [
     'job_result', 'job_result_rt', 'native_operation_result', 'agent_update',
     'rustdesk_id_change', 'remote_credential_rotated',
+    'host_isolation_self_lift', 'host_isolation_lift_external',   // lib/isolation.php, from the computer's own report
+];
+
+/**
+ * What a person at a client does, in Safeharbor or in Westy on the client's own computers. No Milepost
+ * account is behind it (customer sign-ins never enter Milepost's people), so the entry has no person;
+ * the client's own 8 West ID subject is in its detail. Milepost's own steps on such a request (sending
+ * a check to the computer, finishing it) stay Milepost's.
+ */
+const MP_AUDIT_CLIENT_DONE = [
+    'customer_portal_enrollment_created', 'customer_portal_enrollment_revoked', 'customer_portal_enrollment_download',
+    'customer_portal_device_access_link_created', 'customer_portal_device_access_accepted', 'customer_portal_device_access_revoked',
+    'customer_portal_operation_requested', 'customer_portal_operation_cancel_requested',
+    'customer_portal_protection_requested', 'customer_portal_employee_protection_requested',
+    'customer_portal_security_order_approved', 'customer_portal_security_setup_approved',
+    'customer_portal_diagnostic_preference', 'customer_portal_tool_restrictions',
 ];
 
 /**
  * Who an entry is by. A person's name when a person did it. With no person: "Westy" for Westy's own
- * records (codes that start westy_), "The computer" for what a computer reported about itself, and
- * "Milepost" for everything else. The log does not record who started a command that a computer later
- * reports on, so a reported result is the computer's and is never credited to Westy by guess.
+ * records (codes that start westy_), "The computer" for what a computer reported about itself, "A client"
+ * for what a person at a client did in Safeharbor or in Westy on their computer, and "Milepost" for
+ * everything else. The log does not record who started a command that a computer later reports on, so a
+ * reported result is the computer's and is never credited to Westy by guess.
  *
  * @param ?int   $userId the row's person, or null when no person was signed in
  * @param string $user   the row's person as mp_audit_normalize() labels them
@@ -376,6 +431,7 @@ function mp_audit_actor_label(?int $userId, string $user, string $action): strin
     if ($userId !== null) return $user;
     if (str_starts_with($action, 'westy_')) return 'Westy';
     if (in_array($action, MP_AUDIT_COMPUTER_REPORTED, true)) return 'The computer';
+    if (in_array($action, MP_AUDIT_CLIENT_DONE, true)) return 'A client';
     return 'Milepost';
 }
 

@@ -137,6 +137,28 @@ t('H6: each who-and-what reads as a sentence', 'The computer ' . lcfirst(mp_audi
     && 'Westy ' . lcfirst(mp_audit_action_label('westy_repair')) === 'Westy recorded a step of a repair'
     && 'The computer ' . lcfirst(mp_audit_action_label('agent_update')) === 'The computer asked for its Milepost update');
 t('H7: every computer-reported code has words', array_filter(MP_AUDIT_COMPUTER_REPORTED, static fn(string $c): bool => !isset(MP_AUDIT_ACTION_LABELS[$c])) === []);
+foreach (MP_AUDIT_CLIENT_DONE as $code) {
+    t("H3: $code is a client's own doing", mp_audit_actor_label(null, 'system', $code) === 'A client');
+}
+t('H7: what a client did is a client\'s code with words, and never also the computer\'s',
+    array_filter(MP_AUDIT_CLIENT_DONE, static fn(string $c): bool => !str_starts_with($c, 'customer_portal_') || !isset(MP_AUDIT_ACTION_LABELS[$c])
+        || in_array($c, MP_AUDIT_COMPUTER_REPORTED, true)) === []);
+// Milepost's own steps on a client's request stay Milepost's. Every client code with words is one or the other.
+$milepostSteps = ['customer_portal_operation_queued', 'customer_portal_operation_cancelled', 'customer_portal_operation_completed',
+    'customer_portal_operation_needs_help', 'customer_portal_operation_cleanup_verified', 'customer_portal_operation_service_verified',
+    'customer_portal_security_installation_queued'];
+foreach ($milepostSteps as $code) {
+    t("H5: $code is Milepost's own step", mp_audit_actor_label(null, 'system', $code) === 'Milepost' && isset(MP_AUDIT_ACTION_LABELS[$code]));
+}
+$undecided = array_values(array_filter(array_keys(MP_AUDIT_ACTION_LABELS), static fn(string $c): bool => str_starts_with($c, 'customer_portal_')
+    && !in_array($c, MP_AUDIT_CLIENT_DONE, true) && !in_array($c, $milepostSteps, true)));
+t('H5: every client code says who did it, the client or Milepost (' . implode(', ', $undecided) . ')', $undecided === []);
+t('H1: a person is still the person on a client code', mp_audit_actor_label(4, 'Maya Reyes', 'customer_portal_operation_requested') === 'Maya Reyes');
+t('H6: the new who-and-what read as sentences',
+    'A client ' . lcfirst(mp_audit_action_label('customer_portal_protection_requested')) === 'A client asked for protection on a computer'
+    && 'A client ' . lcfirst(mp_audit_action_label('customer_portal_tool_restrictions')) === 'A client changed what Westy may run on their computer'
+    && 'Milepost ' . lcfirst(mp_audit_action_label('customer_portal_operation_needs_help')) === 'Milepost could not finish a client\'s check or fix, so it needs a technician'
+    && 'The computer ' . lcfirst(mp_audit_action_label('host_isolation_self_lift')) === 'The computer lifted its own network isolation');
 
 /* ── G. The reader's time zone, with the stored UTC value untouched. ────────────────────────── */
 t('G1: a real zone is kept', mp_audit_zone('America/New_York') === 'America/New_York' && mp_audit_zone('UTC') === 'UTC');
@@ -166,15 +188,29 @@ t('G14: the clocks changing does not move an entry (New York, 1 Nov 2026)',
 
 /* ── H. Every action Milepost records has plain words. ──────────────────────────────────────────
    The page shows an unlisted code as the code (F2), so a missing label hides nothing; this keeps the
-   list complete anyway. PHP's own tokenizer reads every call to audit() (the action is its 3rd
-   argument) and to mp_audit_write() (its 5th) in lib/, public/ and cron/, splitting arguments only at
-   top-level commas, so a comma inside an earlier argument cannot hide a call.
+   list complete anyway. PHP's own tokenizer reads every call to an audit writer in lib/, public/ and
+   cron/, splitting arguments only at top-level commas, so a comma inside an earlier argument cannot hide
+   a call. The writers are audit() (the action is its 3rd argument), mp_audit_write() (its 5th) and the
+   helpers in $writers that hand their caller's action on to one of them: a helper's callers are read
+   as if they called audit() themselves, with what the helper puts in front of the action, and the
+   helper's own call inside its body, which only passes that action on, is not read.
      - A literal action needs words; so does each side of a choice between two literals (a ? 'x' : 'y').
-     - An action built from a prefix ('unifi_' . $action) belongs to a family that must be listed below.
-       A family listed with its actions needs words for each; a family listed as null records actions
-       this check cannot enumerate yet, and is named here so it stays a known gap.
-     - Any other computed action (a variable, a call) must come from a file listed in $computed, with
-       the reason. A new family or a new computed source fails until it is listed. */
+     - An action built from a prefix ('unifi_' . $action) belongs to a family that must be listed below
+       with every action it can record, and each of those needs words.
+     - Any other computed action (a variable, a call) must be listed in $computed by its file AND its
+       exact expression, with the reason and every action it can record. Those actions are read back
+       from the source, so the list cannot fall behind it, and each needs words. A new computed call
+       fails until it is listed, even in a file that already has one. */
+$writers = [
+    // name => [the action's argument (from 0), what the writer puts in front of it, the file that defines it]
+    'audit'                    => [2, '', 'lib/bootstrap.php'],
+    'mp_audit_write'           => [4, '', 'lib/bootstrap.php'],
+    'mp_cp_audit'              => [2, 'customer_portal_', 'lib/customer_portal.php'],
+    'mp_co_finish'             => [2, 'customer_portal_operation_', 'lib/customer_device_operations.php'],   // a client's check or fix ending in that state
+    'mp_community_store_audit' => [3, '', 'lib/script_community_store.php'],
+    'mp_security_page_audit'   => [2, '', 'public/security.php'],
+    '$writeAudit'              => [2, '', 'lib/auth.php'],   // login_attempt()'s own writer
+];
 $families = [
     'alert_ignore_'  => ['alert_ignore_ignore', 'alert_ignore_restore'],
     'bitdefender_'   => ['bitdefender_company_create', 'bitdefender_package_create'],
@@ -185,31 +221,90 @@ $families = [
     'unifi_'         => ['unifi_create', 'unifi_rotate', 'unifi_enable', 'unifi_disable', 'unifi_remove', 'unifi_refresh'],
     'unifi_account_' => ['unifi_account_save', 'unifi_account_refresh', 'unifi_account_map', 'unifi_account_unmap'],
     'agent_update_'  => ['agent_update_hold', 'agent_update_resume'],   // lib/update_policy.php ('target' is update_agent_version)
-    'customer_portal_' => null,   // the customer portal's own actions (lib/customer_portal.php mp_cp_audit): not labelled yet
 ];
 $computed = [
-    'lib/bootstrap.php' => 'audit() itself hands its caller\'s action to mp_audit_write()',
-    'lib/auth.php' => 'the sign-in code\'s audit writer hands its caller\'s action on',
-    'lib/isolation.php' => 'host isolation actions from its own table (host_isolation_*): not labelled yet',
-    'lib/script_community_store.php' => 'the shared script library\'s actions, chosen by its callers: not labelled yet',
-    'public/assistant_action.php' => 'the script assistant\'s actions: not labelled yet',
-    'public/remote.php' => 'remote access password and test actions (remote_credential_*, remote_test_*), chosen in the page',
-    'public/security.php' => 'Computer security page actions: not labelled yet',
-    'cron/snmp_health_pilot.php' => 'SNMP pilot extras (snmp_interfaces_*, snmp_lldp_*): not labelled yet',
+    // file => [expression => [why, the file it is read back from, a pattern whose captures are every action it can record, those actions]]
+    'lib/isolation.php' => [
+        "\$spec['audit_action']" => ['what the computer reported about its network isolation (mp_isolation_event_alert())',
+            'lib/isolation.php', "~'audit_action'\\s*=>\\s*'([a-z_]+)'~", ['host_isolation_self_lift', 'host_isolation_lift_external']],
+    ],
+    'public/assistant_action.php' => [
+        '$act' => ['the script assistant\'s two requests, chosen by the form\'s action',
+            'public/assistant_action.php', "~\\\$act\\s*=\\s*\\\$action\\s*===\\s*'generate'\\s*\\?\\s*'([a-z_]+)'\\s*:\\s*'([a-z_]+)'\\s*;~", ['ai_generate', 'ai_analyze']],
+    ],
+    'public/remote.php' => [
+        '$credentialAction' => ['a remote access password saved for the first time, or replaced',
+            'public/remote.php', "~\\\$credentialAction\\s*=\\s*\\\$isReplacement\\s*\\?\\s*'([a-z_]+)'\\s*:\\s*'([a-z_]+)'\\s*;~",
+            ['remote_credential_replaced', 'remote_credential_recorded']],
+        'mp_remote_receipt_action()' => ['the remote access test\'s result, named once in lib/remote_readiness.php',
+            'lib/remote_readiness.php', "~const MP_REMOTE_RECEIPT_ACTION\\s*=\\s*'([a-z_]+)'\\s*;~", ['remote_verification_receipt']],
+    ],
+    'cron/snmp_health_pilot.php' => [
+        "\$extraMode['audit']" => ['the SNMP pilot\'s extra read-only modes (MP_SNMP_HEALTH_EXTRA_MODES)',
+            'cron/snmp_health_pilot.php', "~'audit'\\s*=>\\s*'([a-z_]+)'~",
+            ['snmp_interfaces_enabled', 'snmp_interfaces_disabled', 'snmp_lldp_enabled', 'snmp_lldp_disabled']],
+    ],
 ];
 $portalDir = dirname(__DIR__);
-/** Each audit()/mp_audit_write() call's action argument, as tokens without whitespace or comments. */
-$actionArguments = static function (string $source): array {
+/**
+ * Where each writer in $writers is defined in these tokens: [first token of its body, last, name]. A
+ * writer that is a variable ($writeAudit) is one only in the file named for it; another file's variable
+ * of the same name is something else.
+ */
+$writerBodies = static function (array $tokens, ?string $file = null) use ($writers): array {
+    $skip = static function (int $i, int $step) use ($tokens): int {
+        while (is_array($tokens[$i] ?? null) && in_array($tokens[$i][0], [T_WHITESPACE, T_COMMENT, T_DOC_COMMENT], true)) $i += $step;
+        return $i;
+    };
+    $bodies = [];
+    foreach ($tokens as $i => $token) {
+        if (!is_array($token) || $token[0] !== T_FUNCTION) continue;
+        $name = null;
+        $next = $skip($i + 1, 1);
+        if (is_array($tokens[$next] ?? null) && $tokens[$next][0] === T_STRING) {
+            $name = $tokens[$next][1];                                   // function name(
+        } else {
+            $k = $skip($i - 1, -1);                                      // $name = [static] function (
+            if (is_array($tokens[$k] ?? null) && $tokens[$k][0] === T_STATIC) $k = $skip($k - 1, -1);
+            if (($tokens[$k] ?? null) === '=') {
+                $k = $skip($k - 1, -1);
+                if (is_array($tokens[$k] ?? null) && $tokens[$k][0] === T_VARIABLE) $name = $tokens[$k][1];
+            }
+        }
+        if ($name === null || !isset($writers[$name]) || ($name[0] === '$' && $writers[$name][2] !== $file)) continue;
+        $p = $i; $paren = 0; $params = false; $n = count($tokens);
+        for (; $p < $n; $p++) {
+            if ($tokens[$p] === '(') { $paren++; $params = true; }
+            elseif ($tokens[$p] === ')') $paren--;
+            elseif ($tokens[$p] === '{' && $params && $paren === 0) break;   // after the parameters and any use (...) and return type
+        }
+        for ($q = $p, $depth = 0; $q < $n; $q++) {
+            $x = $tokens[$q];
+            if ($x === '{' || (is_array($x) && in_array($x[0], [T_CURLY_OPEN, T_DOLLAR_OPEN_CURLY_BRACES], true))) $depth++;
+            elseif ($x === '}' && --$depth === 0) break;
+        }
+        $bodies[] = [$p, $q, $name];
+    }
+    return $bodies;
+};
+/**
+ * Each writer call's action argument, as tokens without whitespace or comments, with the writer's name
+ * and what it puts in front of the action. A writer's own call inside its body is not a call to read.
+ */
+$actionArguments = static function (string $source, ?string $file = null) use ($writers, $writerBodies): array {
     $tokens = token_get_all($source);
+    $bodies = $writerBodies($tokens, $file);
     $found = [];
     foreach ($tokens as $i => $token) {
-        if (!is_array($token) || $token[0] !== T_STRING || !in_array($token[1], ['audit', 'mp_audit_write'], true)) continue;
+        if (!is_array($token) || !in_array($token[0], [T_STRING, T_VARIABLE], true) || !isset($writers[$token[1]])) continue;
+        if ($token[0] === T_VARIABLE && $writers[$token[1]][2] !== $file) continue;
         $j = $i + 1;
         while (is_array($tokens[$j] ?? null) && $tokens[$j][0] === T_WHITESPACE) $j++;
         if (($tokens[$j] ?? null) !== '(') continue;
         $k = $i - 1;
         while (is_array($tokens[$k] ?? null) && $tokens[$k][0] === T_WHITESPACE) $k--;
         if (is_array($tokens[$k] ?? null) && in_array($tokens[$k][0], [T_FUNCTION, T_OBJECT_OPERATOR, T_DOUBLE_COLON, T_NEW], true)) continue;
+        foreach ($bodies as [$from, $to]) { if ($i > $from && $i < $to) continue 2; }
         $args = [[]]; $depth = 0;
         for ($p = $j + 1, $n = count($tokens); $p < $n; $p++) {
             $t = $tokens[$p];
@@ -220,23 +315,26 @@ $actionArguments = static function (string $source): array {
             if (is_array($t) && in_array($t[0], [T_WHITESPACE, T_COMMENT, T_DOC_COMMENT], true)) continue;
             $args[count($args) - 1][] = $t;
         }
-        $found[] = ['line' => $token[2], 'tokens' => $args[$token[1] === 'audit' ? 2 : 4] ?? []];
+        [$at, $prefix] = $writers[$token[1]];
+        $found[] = ['line' => $token[2], 'tokens' => $args[$at] ?? [], 'prefix' => $prefix, 'writer' => $token[1]];
     }
     return $found;
 };
-$literal = []; $built = []; $other = []; $calls = 0;
+$literal = []; $built = []; $other = []; $calls = 0; $defined = [];
 foreach (['lib', 'public', 'cron'] as $dir) {
     $files = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($portalDir . '/' . $dir, FilesystemIterator::SKIP_DOTS));
     foreach ($files as $file) {
         $path = str_replace('\\', '/', $file->getPathname());
         if ($file->getExtension() !== 'php' || str_contains($path, '/public/assets/')) continue;
         $rel = substr($path, strlen($portalDir) + 1);
-        foreach ($actionArguments((string)file_get_contents($path)) as $call) {
+        $source = (string)file_get_contents($path);
+        foreach ($writerBodies(token_get_all($source), $rel) as [, , $writer]) $defined[$writer][] = $rel;
+        foreach ($actionArguments($source, $rel) as $call) {
             $calls++;
             $toks = $call['tokens'];
             $strings = array_values(array_filter($toks, static fn($t): bool => is_array($t) && $t[0] === T_CONSTANT_ENCAPSED_STRING));
-            $words = static fn($t): string => trim($t[1], "'\"");
-            $last = $toks === [] ? null : $toks[count($toks) - 1];
+            $words = static fn($t): string => $call['prefix'] . trim($t[1], "'\"");
+            $expression = implode('', array_map(static fn($t): string => is_array($t) ? $t[1] : $t, $toks));
             $q = array_search('?', $toks, true); $c = array_search(':', $toks, true);
             if (count($toks) === 1 && $strings !== []) {
                 $literal[$words($strings[0])][] = "$rel:{$call['line']}";
@@ -247,33 +345,58 @@ foreach (['lib', 'public', 'cron'] as $dir) {
                 $no = array_slice($toks, $c + 1);
                 if (count($no) === 1 && is_array($no[0]) && $no[0][0] === T_CONSTANT_ENCAPSED_STRING) $literal[$words($no[0])][] = "$rel:{$call['line']}";
                 elseif (is_array($no[0] ?? null) && $no[0][0] === T_CONSTANT_ENCAPSED_STRING && ($no[1] ?? null) === '.') $built[$words($no[0])][] = "$rel:{$call['line']}";
-                else $other[$rel][] = $call['line'];
+                else $other[$rel][$expression][] = $call['line'];
             } elseif (is_array($toks[0] ?? null) && $toks[0][0] === T_CONSTANT_ENCAPSED_STRING && ($toks[1] ?? null) === '.') {
                 $built[$words($toks[0])][] = "$rel:{$call['line']}";
             } else {
-                $other[$rel][] = $call['line'];
+                $other[$rel][$expression][] = $call['line'];
             }
         }
     }
 }
 $unlabelled = array_values(array_filter(array_keys($literal), static fn(string $code): bool => !isset(MP_AUDIT_ACTION_LABELS[$code])));
 sort($unlabelled);
-t('H1: the audit() and mp_audit_write() calls were found (' . $calls . ' calls, ' . count($literal) . ' literal actions, '
-    . count($built) . ' families)', $calls >= 180 && count($literal) >= 150 && count($built) >= 8);
+t('H1: the writer calls were found (' . $calls . ' calls, ' . count($literal) . ' literal actions, '
+    . count($built) . ' families)', $calls >= 220 && count($literal) >= 190 && count($built) >= 7);
 t('H1: mp_audit_write() calls are read too', isset($literal['westy_workflow_start'], $literal['patch_rollout_health_gate'], $literal['repair_refused']));
+t('H1: each helper\'s callers are read, with what it puts in front of the action',
+    isset($literal['customer_portal_enrollment_created'], $literal['customer_portal_operation_requested'], $literal['customer_portal_operation_needs_help'],
+        $literal['customer_portal_operation_service_verified'], $literal['community_script_publish'], $literal['security_action_request'], $literal['login'])
+    && !isset($literal['enrollment_created']) && !isset($literal['needs_help']));
+$misplaced = array_values(array_filter(array_keys($writers), static fn(string $w): bool => ($defined[$w] ?? []) !== [$writers[$w][2]]));
+t('H1: each writer is defined once, in the file named for it (' . implode(', ', $misplaced) . ')', $misplaced === []);
 t('H2: every literal action has words, both sides of a choice included (' . implode(', ', $unlabelled) . ')', $unlabelled === []);
 $unlisted = array_values(array_diff(array_keys($built), array_keys($families)));
 t('H3: every family of built actions is listed here (' . implode(', ', $unlisted) . ')', $unlisted === []);
 $missing = [];
 foreach ($families as $prefix => $codes) {
-    foreach ($codes ?? [] as $code) { if (!str_starts_with($code, $prefix) || !isset(MP_AUDIT_ACTION_LABELS[$code])) $missing[] = $code; }
+    if (!is_array($codes) || $codes === []) { $missing[] = $prefix . '(no list)'; continue; }
+    foreach ($codes as $code) { if (!str_starts_with($code, $prefix) || !isset(MP_AUDIT_ACTION_LABELS[$code])) $missing[] = $code; }
 }
-t('H4: every action a listed family can record has words (' . implode(', ', $missing) . ')', $missing === []);
-$strays = array_values(array_diff(array_keys($other), array_keys($computed)));
-t('H5: every other computed action comes from a file listed here with its reason (' . implode(', ', array_map(
-    static fn(string $f): string => $f . ':' . implode('/', $other[$f]), $strays)) . ')', $strays === []);
-$stale = array_values(array_diff(array_keys($computed), array_keys($other)));
-t('H5: no file is listed as a computed source that no longer computes one (' . implode(', ', $stale) . ')', $stale === []);
+t('H4: every family lists the actions it can record, and each has words (' . implode(', ', $missing) . ')', $missing === []);
+$strays = [];
+foreach ($other as $file => $expressions) {
+    foreach ($expressions as $expression => $lines) {
+        if (!isset($computed[$file][$expression])) $strays[] = "$file:" . implode('/', $lines) . " $expression";
+    }
+}
+t('H5: every other computed action is listed here by its file and expression (' . implode(', ', $strays) . ')', $strays === []);
+$stale = [];
+foreach ($computed as $file => $expressions) {
+    foreach (array_keys($expressions) as $expression) { if (!isset($other[$file][$expression])) $stale[] = "$file $expression"; }
+}
+t('H5: nothing listed as computed has stopped being computed (' . implode(', ', $stale) . ')', $stale === []);
+foreach ($computed as $file => $expressions) {
+    foreach ($expressions as $expression => [$why, $from, $pattern, $codes]) {
+        preg_match_all($pattern, (string)file_get_contents($portalDir . '/' . $from), $m);
+        $read = array_values(array_unique(array_merge(...array_slice($m, 1))));
+        sort($read); $listed = $codes; sort($listed);
+        $wordless = array_values(array_filter($codes, static fn(string $code): bool => !isset(MP_AUDIT_ACTION_LABELS[$code])));
+        t("H5: $file $expression ($why) can record exactly the listed actions, read back from $from, and each has words ("
+            . implode(', ', array_merge(array_diff($read, $listed), array_diff($listed, $read), $wordless)) . ')',
+            $read !== [] && $read === $listed && $wordless === []);
+    }
+}
 // Where a family's action comes straight from a page's $action branches, every branch is listed.
 $branches = static function (string $file) use ($portalDir): array {
     preg_match_all("~\\\$action\\s*===\\s*'([a-z_]+)'~", (string)file_get_contents($portalDir . '/' . $file), $m);
@@ -325,7 +448,12 @@ t('H8: a few of the new words', mp_audit_action_label('tenant_suspend') === 'Sus
     && mp_audit_action_label('snmp_client_test_credential') === 'Started a network connection test'
     && mp_audit_action_label('tenant_rename') === 'Renamed an MSP'
     && mp_audit_action_label('westy_workflow_start') === 'Started a repair from an approved policy'
-    && mp_audit_action_label('repair_refused') === 'Refused a repair because its approval expired or changed');
+    && mp_audit_action_label('repair_refused') === 'Refused a repair because its approval expired or changed'
+    && mp_audit_action_label('customer_portal_enrollment_created') === 'Created a setup link'
+    && mp_audit_action_label('community_script_import') === 'Copied a script from the shared script library'
+    && mp_audit_action_label('security_action_request') === 'Asked Bitdefender for a quick scan'
+    && mp_audit_action_label('snmp_lldp_enabled') === 'Turned on network map discovery for network equipment'
+    && mp_audit_action_label('remote_verification_receipt') === 'Recorded the result of a remote access test');
 
 echo "\n";
 if ($FAIL > 0) { echo "PHASE 6.3 AUDIT TRAIL TESTS FAILED: $FAIL of " . ($PASS + $FAIL) . " checks failed.\n"; exit(1); }
