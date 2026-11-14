@@ -1035,7 +1035,7 @@ $pList    = $patch ? (json_decode((string)$patch['pending_json'], true) ?: []) :
 ?>
 <section class="card">
   <div class="card-head">
-    <h3>Patch status<?php if ($patch): ?> <small class="muted">scanned <?= e(time_ago($patch['last_scan_at'])) ?></small><?php endif; ?></h3>
+    <h3>Windows updates<?php if ($patch): ?> <small class="muted">scanned <?= e(time_ago($patch['last_scan_at'])) ?></small><?php endif; ?></h3>
     <?php if (patch_enabled()): ?>
       <form method="post" class="cp-flush">
         <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
@@ -1045,8 +1045,8 @@ $pList    = $patch ? (json_decode((string)$patch['pending_json'], true) ?: []) :
     <?php endif; ?>
   </div>
   <?php if (!patch_enabled()): ?>
-    <div class="alert alert-info">Patch management is turned off for this Milepost installation.
-      <span class="muted small">Administrator: enable <code>patch.enabled</code> in <code>config.php</code> to collect Windows Update status.</span></div>
+    <div class="alert alert-info"><strong>Update management is turned off.</strong> Nothing is scanned or installed on this computer.
+      <?php if (($user['role'] ?? '') === 'admin'): ?><details class="mp-adv"><summary>Administrator details</summary><p>Turn on <code>patch.enabled</code> in <code>config.php</code> to collect Windows Update status.</p></details><?php endif; ?></div>
   <?php elseif (!$patch): ?>
     <p class="muted">No scan reported yet — waiting for this computer's first update report.</p>
   <?php else: ?>
@@ -1132,7 +1132,7 @@ $wgList = $wg ? (json_decode((string)$wg['apps_json'], true) ?: []) : [];
 ?>
 <section class="card">
   <div class="card-head">
-    <h3>Third-party apps<?php if ($wg): ?> <small class="muted">scanned <?= e(time_ago($wg['last_scan_at'])) ?></small><?php endif; ?></h3>
+    <h3>App updates<?php if ($wg): ?> <small class="muted">scanned <?= e(time_ago($wg['last_scan_at'])) ?></small><?php endif; ?></h3>
     <?php if (winget_enabled()): ?>
       <form method="post" class="cp-flush">
         <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
@@ -1142,8 +1142,8 @@ $wgList = $wg ? (json_decode((string)$wg['apps_json'], true) ?: []) : [];
     <?php endif; ?>
   </div>
   <?php if (!winget_enabled()): ?>
-    <div class="alert alert-info">Third-party app updates are turned off for this Milepost installation.
-      <span class="muted small">Administrator: enable <code>winget.enabled</code> in <code>config.php</code> to collect app-upgrade status.</span></div>
+    <div class="alert alert-info"><strong>App updates are turned off.</strong> Nothing is scanned or installed on this computer.
+      <?php if (($user['role'] ?? '') === 'admin'): ?><details class="mp-adv"><summary>Administrator details</summary><p>Turn on <code>winget.enabled</code> in <code>config.php</code> to collect app update status.</p></details><?php endif; ?></div>
   <?php elseif (!$wg): ?>
     <p class="muted">No app-update scan reported yet — waiting for this computer's first update report.</p>
   <?php else: ?>

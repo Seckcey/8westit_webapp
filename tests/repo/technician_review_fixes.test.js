@@ -821,3 +821,23 @@ test('Small fixes: "Not reported" on usage tiles, a head level with the title, t
   assert.match(computerCss, /@media\(max-width:780px\)\{[\s\S]*\.ep-tabs\{flex-wrap:wrap;/, 'the Mac and Linux tabs wrap on a phone');
   assert.match(computerCss, /html\[data-theme="dark"\] \.ep-windows \.mp-bar,[^{]*\{background:var\(--mp-control-border\)\}/, 'the empty part of a bar is visible in the dark theme');
 });
+
+test('Wording leftovers: update cards named for what they hold, no config.php for non-admins, one alert vocabulary on the Health board', () => {
+  const page = read('portal/public/agent.php');
+  // the computer page: card names, and the server switch's file name only behind Administrator details
+  assert.ok(page.includes('<h3>Windows updates<?php if ($patch):') && page.includes('<h3>App updates<?php if ($wg):'));
+  assert.ok(!page.includes('<h3>Patch status') && !page.includes('<h3>Third-party apps'));
+  assert.ok(page.includes('<strong>Update management is turned off.</strong> Nothing is scanned or installed on this computer.'), 'the Updates page sentence');
+  assert.ok(page.includes('<strong>App updates are turned off.</strong> Nothing is scanned or installed on this computer.'));
+  for (const key of ['patch.enabled', 'winget.enabled']) {
+    assert.ok(page.includes("<?php if (($user['role'] ?? '') === 'admin'): ?><details class=\"mp-adv\"><summary>Administrator details</summary><p>Turn on <code>" + key + '</code> in <code>config.php</code>'), key + ' is named to admins only');
+  }
+  assert.ok(!page.includes('Administrator: enable <code>'), 'no config.php line for everyone');
+  assert.ok(!workspace.includes('Choose a section above'), 'the footer no longer explains the tabs');
+  // the Health board's open alerts use the Alerts page's words
+  assert.ok(noc.includes('<thead><tr><th>Priority</th><th>Computer or network equipment</th><th>What needs a look</th><th>Opened</th><th>Assigned</th>'));
+  assert.ok(noc.includes("$sevWords = ['critical' => 'Urgent', 'warning' => 'Can wait', 'info' => 'For information'];") && !noc.includes("e(ucfirst($al['severity']))"));
+  assert.ok(noc.includes('>Pause for 1 hour</button>') && noc.includes('>Resume notifications</button>') && !noc.includes('>Mute 1h<'));
+  assert.ok(noc.includes('data-mute="60"') && noc.includes('data-mute="0"'), 'the same mute requests');
+  assert.ok(noc.includes('Capability storage is not ready yet — this card') && !noc.includes('R3 migration'));
+});
