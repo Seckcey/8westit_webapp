@@ -11,8 +11,8 @@
  *    Policies to administrators, Protection and Westy to administrators and technicians, Platform
  *    operations to the house's administrators; Westy's Alert queue only while a queue is open to the
  *    reader, and Compliance packs only while that feature is on. Every address is a real page.
- * C. Every page a group lists draws that group's row, marked as itself (Health board's noc.php is
- *    builder A's next step and is named here until then), and so do the Fix library's own pages.
+ * C. Every page a group lists draws that group's row, marked as itself, and so do the Fix library's own
+ *    pages. A page that is still to get its row is named in $pending until it does.
  */
 declare(strict_types=1);
 
@@ -124,6 +124,7 @@ $draws = [
     'automation.php' => "mp_tabs('Scripts and fixes', mp_tab_family('scripts', \$user, \$tabCounts), \$tab, 'fx-tabs')",
     'automation_assistant.php' => "mp_tabs('Scripts and fixes', mp_tab_family('scripts', \$user), 'automation_assistant.php')",
     'automation_approvals.php' => "mp_tabs('Scripts and fixes', mp_tab_family('scripts', \$user), 'automation_approvals.php')",
+    'noc.php' => "mp_tabs('Health board', mp_tab_family('health', \$user), 'noc.php')",
     'baselines.php' => "mp_tabs('Health board', mp_tab_family('health', \$user), 'baselines.php')",
     'policies.php' => "mp_tabs('Policies', mp_tab_family('policies', \$user), 'policies.php?tab=' . \$tab)",
     'policy_preview.php' => "mp_tabs('Policies', mp_tab_family('policies', \$user), 'policy_preview.php')",
@@ -145,7 +146,7 @@ foreach ($draws as $file => $call) {
 t('C1: Westy\'s pages ask for the queue the reader may open, and bitdefender.php hands its reader to the view',
     str_contains($read('westy.php'), '$queueOpen = mp_westy_hub_queue_open($pdo,$user);') && str_contains($read('westy_diag.php'), '$queueOpen = westy_queue_open_for($pdo, $user);')
     && str_contains($read('bitdefender.php'), "\$model = compact('user', "));
-$pending = ['noc.php' => 'Health board, builder A adds the row next'];
+$pending = [];   // [file => why]: a page a group lists that does not draw the row yet
 $unlisted = [];
 foreach (['scripts', 'health', 'policies', 'platform', 'westy', 'reports', 'protection'] as $group) {
     foreach (mp_tab_family($group, $house, [], $every[$group] ?? []) as $tab) {

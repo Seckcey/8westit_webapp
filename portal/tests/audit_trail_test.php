@@ -193,7 +193,8 @@ t('G14: the clocks changing does not move an entry (New York, 1 Nov 2026)',
    a call. The writers are audit() (the action is its 3rd argument), mp_audit_write() (its 5th) and the
    helpers in $writers that hand their caller's action on to one of them: a helper's callers are read
    as if they called audit() themselves, with what the helper puts in front of the action, and the
-   helper's own call inside its body, which only passes that action on, is not read.
+   helper's own call inside its body, which only passes that action on, is not read (H9 reads every
+   writer's body to hold it to that).
      - A literal action needs words; so does each side of a choice between two literals (a ? 'x' : 'y').
      - An action built from a prefix ('unifi_' . $action) belongs to a family that must be listed below
        with every action it can record, and each of those needs words.
@@ -247,9 +248,9 @@ $computed = [
 ];
 $portalDir = dirname(__DIR__);
 /**
- * Where each writer in $writers is defined in these tokens: [first token of its body, last, name]. A
- * writer that is a variable ($writeAudit) is one only in the file named for it; another file's variable
- * of the same name is something else.
+ * Where each writer in $writers is defined in these tokens: [first token of its body, last, name, its
+ * `function` token]. A writer that is a variable ($writeAudit) is one only in the file named for it;
+ * another file's variable of the same name is something else.
  */
 $writerBodies = static function (array $tokens, ?string $file = null) use ($writers): array {
     $skip = static function (int $i, int $step) use ($tokens): int {
@@ -283,28 +284,27 @@ $writerBodies = static function (array $tokens, ?string $file = null) use ($writ
             if ($x === '{' || (is_array($x) && in_array($x[0], [T_CURLY_OPEN, T_DOLLAR_OPEN_CURLY_BRACES], true))) $depth++;
             elseif ($x === '}' && --$depth === 0) break;
         }
-        $bodies[] = [$p, $q, $name];
+        $bodies[] = [$p, $q, $name, $i];
     }
     return $bodies;
 };
 /**
- * Each writer call's action argument, as tokens without whitespace or comments, with the writer's name
- * and what it puts in front of the action. A writer's own call inside its body is not a call to read.
+ * Every call to a writer in these tokens, writers' own bodies included: [the writer's token, its line,
+ * the writer, its arguments as tokens without whitespace or comments, split only at top-level commas].
  */
-$actionArguments = static function (string $source, ?string $file = null) use ($writers, $writerBodies): array {
-    $tokens = token_get_all($source);
-    $bodies = $writerBodies($tokens, $file);
+$writerCalls = static function (array $tokens, ?string $file = null) use ($writers): array {
     $found = [];
     foreach ($tokens as $i => $token) {
-        if (!is_array($token) || !in_array($token[0], [T_STRING, T_VARIABLE], true) || !isset($writers[$token[1]])) continue;
-        if ($token[0] === T_VARIABLE && $writers[$token[1]][2] !== $file) continue;
+        if (!is_array($token) || !in_array($token[0], [T_STRING, T_VARIABLE, T_NAME_FULLY_QUALIFIED], true)) continue;
+        $name = $token[0] === T_NAME_FULLY_QUALIFIED ? substr($token[1], 1) : $token[1];   // \audit( is audit(
+        if (!isset($writers[$name])) continue;
+        if ($token[0] === T_VARIABLE && $writers[$name][2] !== $file) continue;
         $j = $i + 1;
         while (is_array($tokens[$j] ?? null) && $tokens[$j][0] === T_WHITESPACE) $j++;
         if (($tokens[$j] ?? null) !== '(') continue;
         $k = $i - 1;
         while (is_array($tokens[$k] ?? null) && $tokens[$k][0] === T_WHITESPACE) $k--;
         if (is_array($tokens[$k] ?? null) && in_array($tokens[$k][0], [T_FUNCTION, T_OBJECT_OPERATOR, T_DOUBLE_COLON, T_NEW], true)) continue;
-        foreach ($bodies as [$from, $to]) { if ($i > $from && $i < $to) continue 2; }
         $args = [[]]; $depth = 0;
         for ($p = $j + 1, $n = count($tokens); $p < $n; $p++) {
             $t = $tokens[$p];
@@ -315,8 +315,22 @@ $actionArguments = static function (string $source, ?string $file = null) use ($
             if (is_array($t) && in_array($t[0], [T_WHITESPACE, T_COMMENT, T_DOC_COMMENT], true)) continue;
             $args[count($args) - 1][] = $t;
         }
-        [$at, $prefix] = $writers[$token[1]];
-        $found[] = ['line' => $token[2], 'tokens' => $args[$at] ?? [], 'prefix' => $prefix, 'writer' => $token[1]];
+        $found[] = ['at' => $i, 'line' => $token[2], 'writer' => $name, 'args' => $args];
+    }
+    return $found;
+};
+/**
+ * Each writer call's action argument, as tokens without whitespace or comments, with the writer's name
+ * and what it puts in front of the action. A writer's own call inside its body is not a call to read.
+ */
+$actionArguments = static function (string $source, ?string $file = null) use ($writers, $writerBodies, $writerCalls): array {
+    $tokens = token_get_all($source);
+    $bodies = $writerBodies($tokens, $file);
+    $found = [];
+    foreach ($writerCalls($tokens, $file) as $call) {
+        foreach ($bodies as [$from, $to]) { if ($call['at'] > $from && $call['at'] < $to) continue 2; }
+        [$at, $prefix] = $writers[$call['writer']];
+        $found[] = ['line' => $call['line'], 'tokens' => $call['args'][$at] ?? [], 'prefix' => $prefix, 'writer' => $call['writer']];
     }
     return $found;
 };
@@ -410,6 +424,73 @@ foreach (['snmp_client_' => 'public/network_integrations.php', 'unifi_' => 'publ
 $tokenProbe = $actionArguments("<?php audit(fn_with(1, 2), null, 'probe_after_comma', 'x'); mp_audit_write(\$p, f(1, 2), null, null, 'probe_write', 'x');");
 t('H7: a comma inside an earlier argument does not hide the action',
     count($tokenProbe) === 2 && trim($tokenProbe[0]['tokens'][0][1], "'") === 'probe_after_comma' && trim($tokenProbe[1]['tokens'][0][1], "'") === 'probe_write');
+$qualifiedProbe = $actionArguments("<?php \\audit(null, null, 'probe_qualified', 'x'); \\mp_audit_write(\$p, 1, null, null, 'probe_qualified_write', 'x');");
+t('H7: a writer called by its full name (\\audit()) is read too',
+    count($qualifiedProbe) === 2 && $qualifiedProbe[0]['writer'] === 'audit' && trim($qualifiedProbe[0]['tokens'][0][1], "'") === 'probe_qualified'
+    && $qualifiedProbe[1]['writer'] === 'mp_audit_write' && trim($qualifiedProbe[1]['tokens'][0][1], "'") === 'probe_qualified_write');
+
+/* H9. H does not read a writer's own call inside its body, because that call only passes the caller's
+   action on. Every writer's body is read here to hold it to that: mp_audit_write() writes the row and
+   holds no writer call, and every other writer holds exactly one, whose action is the writer's own action
+   parameter with the rest of the writer's prefix in front. So a second audit() added inside a helper, or
+   a helper that records an action of its own, fails here instead of passing H2 unread. */
+$parameters = static function (array $tokens, int $function): array {
+    // the names of the parameters of the function whose `function` token is at $function, in order
+    $names = []; $depth = 0; $index = 0;
+    for ($p = $function, $n = count($tokens); $p < $n; $p++) {
+        $t = $tokens[$p];
+        if ($t === '(' || $t === '[' || (is_array($t) && $t[0] === T_ATTRIBUTE)) { $depth++; continue; }
+        if ($t === ')' || $t === ']') { if (--$depth === 0) break; continue; }
+        if ($depth === 1 && $t === ',') $index++;
+        elseif ($depth === 1 && is_array($t) && $t[0] === T_VARIABLE && !isset($names[$index])) $names[$index] = $t[1];
+    }
+    return $names;
+};
+$passesOn = static function (string $source, string $file, string $name) use ($writers, $writerBodies, $writerCalls, $parameters): string {
+    // '' when the writer's body keeps the promise, otherwise what is wrong with it
+    $tokens = token_get_all($source);
+    $bodies = array_values(array_filter($writerBodies($tokens, $file), static fn(array $b): bool => $b[2] === $name));
+    if (count($bodies) !== 1) return "$name is defined " . count($bodies) . " times in $file";
+    [$from, $to, , $function] = $bodies[0];
+    $inside = array_values(array_filter($writerCalls($tokens, $file), static fn(array $c): bool => $c['at'] > $from && $c['at'] < $to));
+    if ($name === 'mp_audit_write') return $inside === [] ? '' : "$name holds " . count($inside) . ' writer calls, not none';
+    if (count($inside) !== 1) return "$name holds " . count($inside) . ' writer calls, not one';
+    [$at, $prefix] = $writers[$name];
+    [$innerAt, $innerPrefix] = $writers[$inside[0]['writer']];
+    $param = $parameters($tokens, $function)[$at] ?? null;
+    $action = $inside[0]['args'][$innerAt] ?? [];
+    $rest = str_starts_with($prefix, $innerPrefix) ? substr($prefix, strlen($innerPrefix)) : null;   // what the writer adds itself
+    $isParam = static fn($t): bool => is_array($t) && $t[0] === T_VARIABLE && $t[1] === $param;
+    $kept = $param !== null && ($rest === '' ? count($action) === 1 && $isParam($action[0])
+        : $rest !== null && count($action) === 3 && is_array($action[0]) && $action[0][0] === T_CONSTANT_ENCAPSED_STRING
+            && trim($action[0][1], "'\"") === $rest && $action[1] === '.' && $isParam($action[2]));
+    $expression = implode('', array_map(static fn($t): string => is_array($t) ? $t[1] : $t, $action));
+    $want = ($rest === null ? "(a prefix inside $prefix) . " : ($rest === '' ? '' : "'$rest' . ")) . ($param ?? '(its action parameter)');
+    return $kept ? '' : "$name passes $expression to {$inside[0]['writer']}(), not $want";
+};
+$broken = [];
+foreach ($writers as $name => [, , $file]) {
+    $why = $passesOn((string)file_get_contents($portalDir . '/' . $file), $file, $name);
+    if ($why !== '') $broken[] = $why;
+}
+t('H9: each writer only passes its caller\'s action on, through exactly one writer call, and mp_audit_write() holds none ('
+    . implode('; ', $broken) . ')', $broken === []);
+$probe = static fn(string $body): string => $passesOn("<?php function mp_cp_audit(PDO \$pdo, array \$s, string \$action, string \$reference): void { $body }",
+    'lib/customer_portal.php', 'mp_cp_audit');
+$keep = "mp_audit_write(\$pdo, 1, null, null, 'customer_portal_' . \$action, 'x', null, true);";
+$chain = static fn(string $action): string => $passesOn("<?php function mp_co_finish(PDO \$pdo, array \$r, string \$state, ?array \$result, int \$now): void { mp_cp_audit(\$pdo, [], $action, 'r'); }",
+    'lib/customer_device_operations.php', 'mp_co_finish');
+t('H9: the body check fails a second writer call (a closure\'s or a \\audit() too), a fixed action, a wrong prefix, another variable or no call',
+    $probe($keep) === ''
+    && $probe($keep . " audit(null, null, 'probe_hidden', '');") !== ''
+    && $probe($keep . " \\audit(null, null, 'probe_hidden', '');") !== ''
+    && $probe($keep . " \$f = static function () { audit(null, null, 'probe_hidden', ''); };") !== ''
+    && $probe("mp_audit_write(\$pdo, 1, null, null, 'customer_portal_probe', 'x', null, true);") !== ''
+    && $probe("mp_audit_write(\$pdo, 1, null, null, 'customer_' . \$action, 'x', null, true);") !== ''
+    && $probe("mp_audit_write(\$pdo, 1, null, null, 'customer_portal_' . \$reference, 'x', null, true);") !== ''
+    && $probe('') !== ''
+    && $chain("'operation_' . \$state") === '' && $chain("'customer_portal_operation_' . \$state") !== '' && $chain('$state') !== ''
+    && $passesOn("<?php function mp_audit_write(PDO \$pdo) { audit(null, null, 'probe_hidden', ''); }", 'lib/bootstrap.php', 'mp_audit_write') !== '');
 
 /* ── I. Who or what an entry was about, by name. ─────────────────────────────────────────────── */
 $clients = [12 => 'Harbor Dental', 30 => 'Tanner Engineering', 44 => '  '];

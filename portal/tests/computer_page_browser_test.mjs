@@ -188,6 +188,24 @@ try {
     await runMenu.locator('summary').click();
     await page.locator('.cp-facts').click();
     assert.equal(await runMenu.evaluate((d) => d.open), false, 'a click elsewhere closes it');
+    // one menu open at a time, however quickly the second is pressed after the first: both presses land
+    // before either menu's "toggle" event has run, which is when the old code closed the wrong one
+    const moreMenu = page.locator('.cp-actions > details', { has: page.locator('summary', { hasText: 'More actions' }) });
+    await page.evaluate(() => {
+      const summaries = [...document.querySelectorAll('.cp-actions > details > summary')];
+      summaries.find((s) => s.textContent.includes('Run a tool')).click();
+      summaries.find((s) => s.textContent.includes('More actions')).click();
+    });
+    await page.evaluate(() => new Promise((done) => setTimeout(done, 50)));   // the menus' own events have run
+    assert.equal(await runMenu.evaluate((d) => d.open), false, 'one menu open at a time');
+    assert.equal(await moreMenu.evaluate((d) => d.open), true, 'the one pressed last is open');
+    await page.keyboard.press('Escape');
+    assert.equal(await moreMenu.evaluate((d) => d.open), false, 'Escape closes it');
+    await runMenu.locator('summary').click();
+    await moreMenu.locator('summary').click();
+    assert.equal(await runMenu.evaluate((d) => d.open), false, 'two clicks: the first menu closes');
+    assert.equal(await moreMenu.evaluate((d) => d.open), true, 'and the second stays open');
+    await page.keyboard.press('Escape');
     await runMenu.locator('summary').click();
     await runMenu.locator('a', { hasText: 'Run a saved script' }).click();
     assert.equal(await selected(page), 'Run'); assert.ok(await inView(page, '#ws-panel-scripts'));

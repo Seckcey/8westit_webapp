@@ -114,11 +114,18 @@ test('Alerts: ticked rows act together through the requests a row sends, one ale
   // More is the "…" button each row has, named for what it holds
   assert.ok(alerts.includes('<button type="button" id="alert-bulk-more-toggle" class="btn-sm btn-ghost alert-bulk-more-toggle" aria-expanded="false" aria-controls="alert-bulk-more" aria-label="More choices for the selected alerts"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false">'));
   // in a wide font the count gives way, so Clear never drops to a third row
-  assert.match(attentionCss, /\.alerts-page \.alert-bulk-count\{order:1;flex:1 1 0;min-width:0;overflow:hidden;text-overflow:ellipsis\}/);
-  const moreBlock = alerts.slice(alerts.indexOf('<div id="alert-bulk-more" class="alert-bulk-more">'), alerts.indexOf('id="alert-bulk-clear"'));
-  assert.ok(moreBlock.includes('id="alert-bulk-mute"') && moreBlock.includes('id="alert-bulk-all"') && !moreBlock.includes('id="alert-bulk-ack"'), 'More holds Pause and Select all only');
-  assert.match(attentionCss, /\.alerts-page \.alert-bulk-more-toggle\{display:none\}\s*\.alerts-page \.alert-bulk-more\{display:contents\}/, 'wider, More is not shown and what it holds sits in the row');
-  assert.match(attentionCss, /\.alerts-page \.alert-bulk::before\{content:'';order:4;flex:1 1 100%;height:0\}/, 'on a phone the main choices start a row of their own');
+  assert.match(attentionCss, /\.alerts-page \.alert-bulk-count\{flex:1 1 0;min-width:0;overflow:hidden;text-overflow:ellipsis\}/);
+  const moreStart = alerts.indexOf('<div id="alert-bulk-more" class="alert-bulk-more">'), noteStart = alerts.indexOf('<div id="alert-bulk-note"');
+  assert.ok(moreStart > 0 && noteStart > moreStart, 'More comes last in the bar, before the note');
+  const moreBlock = alerts.slice(moreStart, noteStart);
+  assert.ok(moreBlock.includes('id="alert-bulk-mute"') && moreBlock.includes('id="alert-bulk-all"') && !moreBlock.includes('id="alert-bulk-ack"') && !moreBlock.includes('id="alert-bulk-clear"'), 'More holds Pause and Select all only');
+  assert.match(attentionCss, /\.alerts-page \.alert-bulk-more-toggle\{display:none\}\s*\.alerts-page \.alert-bulk-more\{display:contents\}\s*\.alerts-page \.alert-bulk-main\{display:contents\}/, 'wider, More is not shown and what it holds sits in the row');
+  assert.match(attentionCss, /\.alerts-page \.alert-bulk-main\{display:flex;flex:1 1 100%;gap:8px\}/, 'on a phone the main choices start a row of their own');
+  // Tab follows the eye: the controls are written in the order a phone shows them, and nothing reorders them
+  const bar = alerts.slice(alerts.indexOf('<div id="alert-bulk"'), noteStart);
+  assert.deepStrictEqual([...bar.matchAll(/<(?:button|select)\b[^>]*\bid="(alert-bulk-[a-z-]+)"/g)].map((m) => m[1]),
+    ['alert-bulk-more-toggle', 'alert-bulk-clear', 'alert-bulk-ack', 'alert-bulk-resolve', 'alert-bulk-minutes', 'alert-bulk-pause', 'alert-bulk-all']);
+  assert.doesNotMatch(attentionCss, /\.alert-bulk[^{]*\{(?:[^}]*[;\s])?order:/, 'no rule moves a control of the bar');
   assert.ok(alerts.includes('if (bar.hidden) setMore(false);') && alerts.includes('if (!more) setMore(false);'), 'More closes with the bar, and when it has nothing behind it');
 });
 
@@ -343,7 +350,7 @@ test('Release fixes: Mute keeps its length beside it, Owner fits, and a computer
   const native = read('portal/lib/native_workspace.php');
   assert.ok(native.includes("'View computer details'") && !native.includes("'View device details'"));
   // changed stylesheets carry a new suffix
-  assert.ok(alerts.includes('attention.css?v=<?= e(MP_ASSET_VER) ?>-alerts6">'));
+  assert.ok(alerts.includes('attention.css?v=<?= e(MP_ASSET_VER) ?>-alerts7">'));
   assert.ok(computers.includes('computers.css?v=<?= e(MP_ASSET_VER) ?>-cl4">') && dashboard.includes('-cl4">'));
 });
 

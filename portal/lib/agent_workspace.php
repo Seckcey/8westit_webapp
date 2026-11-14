@@ -363,9 +363,14 @@ function render_agent_workspace(array $ctx): void
      run from its own row on the Run tab, and Restart only chooses "Restart" in the command form. ── */
   var menus = document.querySelectorAll('[data-cp-menu]');
   function closeMenus(except) { for (var m = 0; m < menus.length; m++) if (menus[m] !== except) menus[m].open = false; }
-  for (var m = 0; m < menus.length; m++) {
-    menus[m].addEventListener('toggle', function (ev) { if (ev.currentTarget.open) closeMenus(ev.currentTarget); });
-  }
+  // One open at a time. The other closes at once, on the press that opens a menu (a mouse, Enter or Space):
+  // "toggle" arrives later, so two quick presses would otherwise leave the first menu open and close the
+  // second. "toggle" still covers any other way a menu opens.
+  Array.prototype.forEach.call(menus, function (menu) {
+    var summary = menu.querySelector('summary');
+    if (summary) summary.addEventListener('click', function () { closeMenus(menu); });
+    menu.addEventListener('toggle', function () { if (menu.open) closeMenus(menu); });
+  });
   document.addEventListener('click', function (ev) {
     if (!(ev.target instanceof Element) || !ev.target.closest('[data-cp-menu]')) closeMenus(null);
   });

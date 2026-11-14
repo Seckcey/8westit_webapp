@@ -262,6 +262,26 @@ function snmp_polling_materialize_assignment(PDO $pdo,int $agentId,string $agent
     }catch(Throwable$e){if($pdo->inTransaction())$pdo->rollBack();throw$e;}
 }
 
+/**
+ * Health owns a device once health monitoring has touched it: it has a latest-health row, or its
+ * owning profile has ever had a health run. A discovery report never writes such a device — not
+ * its owner profile, status, identity, last-seen time nor addresses — and never saves a second
+ * device on a health-owned primary IP. Matching is by durable identity or by that primary IP.
+ * The shared row lock keeps a concurrent ownership change from slipping between check and write.
+ */
+function snmp_polling_health_owned_match(PDO $pdo,int $tenantId,int $clientId,string $durableKey,string $ip):bool
+{
+    $st=tenant_prepare($pdo,"SELECT d.id FROM network_devices d
+        WHERE d.tenant_id=? AND d.client_id=?
+          AND (d.durable_key=? OR EXISTS(SELECT 1 FROM network_device_addresses a
+                WHERE a.tenant_id=? AND a.device_id=d.id AND a.is_primary=1 AND a.ip_address=?))
+          AND (EXISTS(SELECT 1 FROM network_device_poll_state s WHERE s.tenant_id=? AND s.device_id=d.id)
+            OR EXISTS(SELECT 1 FROM network_poll_runs r WHERE r.tenant_id=? AND r.profile_id=d.discovery_profile_id))
+        LIMIT 1 FOR SHARE",$tenantId);
+    $st->execute([$tenantId,$clientId,$durableKey,$tenantId,$ip,$tenantId,$tenantId]);
+    return $st->fetchColumn()!==false;
+}
+
 /** @return array{status:string,devices:int} */
 function snmp_polling_ingest_report(PDO $pdo,int $agentId,array $raw,?array $rawSettings=null):array
 {
@@ -293,7 +313,9 @@ function snmp_polling_ingest_report(PDO $pdo,int $agentId,array $raw,?array $raw
             $pdo->rollBack();return ['status'=>'already_reported','devices'=>(int)$report['devices_identified']];
         }
         if($runStatus!=='running')throw new RuntimeException('scan run is not reportable');
+        $healthSchema=snmp_collector_health_runs_available($pdo);
         foreach($report['devices']as$node){
+            if($healthSchema&&snmp_polling_health_owned_match($pdo,$tenantId,$clientId,$node['durable_key'],$node['ip']))continue;
             $device=tenant_prepare($pdo,"INSERT INTO network_devices
                 (tenant_id,client_id,site_id,discovery_profile_id,durable_key,identity_source,engine_id_hex,
                  chassis_id_hex,base_mac,serial_number,sys_object_id,sys_name,sys_description,vendor,model,
