@@ -234,8 +234,16 @@ updates_check(substr_count($form, 'type="submit"') === 1 && str_contains($form, 
 $script = substr($ph, (int)strrpos($ph, '<script>'));
 updates_check(str_contains($script, "const PRESETS = { staged: 'canary,broad', full: 'canary,early,broad', all: 'broad' };") && str_contains($script, "document.querySelectorAll('.ro-ring')).filter(c => c.checked).map(c => c.value)"), 'The presets tick the stage boxes; the boxes are what is posted');
 updates_check(str_contains($script, "el('progress', 'upd-meter')") && str_contains($script, "btn('More', 'btn-sm btn-ghost upd-more'") && str_contains($script, 'list.hidden = true;') && str_contains($script, "more.push(btn('Stop',")
-    && str_contains($script, "more.push(btn('Roll back stage',") && str_contains($script, "more.push(btn('Delete', 'btn-sm btn-danger', () => { if (confirm('Delete this plan?'))")
+    && str_contains($script, "more.push(btn('Roll back stage',") && str_contains($script, "more.push(btn('Delete', 'btn-sm btn-danger', () => ask({ title: 'Delete this plan?', ok: 'Delete plan', danger: true }, () => post({ action: 'rollout_delete'")
+    && str_contains($script, "more.push(btn('Stop', 'btn-sm btn-ghost', () => ask({ title: 'Stop this plan?'") && str_contains($script, "() => ask({ title: 'Undo the updates Milepost installed for this stage?'")
     && str_contains($script, "act.appendChild(btn('Start', 'btn-sm btn-primary'") && str_contains($script, "act.appendChild(btn('Pause', 'btn-sm btn-ghost'"), 'A plan row: a meter, Start or Pause in view, Stop, Roll back stage and Delete under More, each still asking first');
+// Every question on the page is asked in the shared in-page dialog, and a result is said in the page, never
+// in the browser's own box (audit B P11).
+updates_check(str_contains($script, "const ask = (q, then) => window.mpConfirm(q).then((yes) => { if (yes) then(); });")
+    && preg_match('/(?<![\w.$])(?:window\.)?(?:confirm|alert|prompt)\(/', $script) === 0
+    && substr_count($script, '() => ask({ title: ') === 5 && str_contains($ph, '<p class="alert" id="ro-result" role="status" hidden></p>')
+    && str_contains($script, "report(Boolean(r && r.ok), r && r.ok ? (r.targets + ' computer(s) queued to roll back.')"),
+    'The five questions use the in-page dialog, and a roll-back result is said in the page');
 // What a choice says must be what its stages do. A stage reaches only the computers whose own stage is exactly
 // that one, and a computer's stage is Everyone ("broad") unless a rule sets another; both are read from the library.
 $patchLib = str_replace("\r\n", "\n", (string)file_get_contents(__DIR__ . '/../lib/patch.php'));

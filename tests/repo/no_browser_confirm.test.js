@@ -22,10 +22,7 @@ const SKIP_DIRS = new Set(['vendor', 'w365', 'node_modules']);
 const FALLBACK = new Set(['portal/public/assets/js/confirm.js', 'portal/public/assets/js/computer_confirm.js']);
 // Pages not yet moved to the dialog (audit B P11, later pull requests). Counts may only go down.
 const PENDING = {
-  'portal/public/patches.php': 6,
   'portal/public/alerts.php': 2,
-  // "Name this script for the library": a typed answer, which the dialog does not take yet.
-  'portal/public/automation_assistant.php': 1,
 };
 // A call: confirm( / alert( / prompt(, alone or as window.x(, not a method, a $variable or part of a longer
 // name. The bracket must follow the name directly (prose such as "an alert (and ..." is not a call), and

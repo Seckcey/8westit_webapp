@@ -9,13 +9,16 @@
      data-confirm-ok="Delete schedule"         optional: the verb on the yes button (default "Continue")
      data-confirm-danger                       optional: red yes button; opens on Cancel; Enter is never a yes
    Script: window.mpConfirm({title, body, ok, danger}) resolves true only on the dialog's own yes button.
+   With field: {label, value} it also asks for one line of text and resolves to what was typed (a string,
+   possibly empty) on a yes, or false on anything else.
 
    Text only (textContent). It only asks: the server decides who may do what. The computer pages keep
    their own dialog (computer_confirm.js, data-cp-confirm), which also takes a tool's parameters. */
 (function () {
   'use strict';
   var dialog = null, titleEl = null, bodyEl = null, okButton = null, cancelButton = null;
-  var settle = null, opener = null;
+  var fieldLabel = null, fieldText = null, fieldInput = null;
+  var settle = null, opener = null, asking = null;
 
   /* The in-page dialog needs <dialog> and form.requestSubmit(): a form sent after a yes must carry the
      button that was pressed (its name and value), and form.submit() drops it. A browser with <dialog> but
@@ -50,19 +53,31 @@
     dialog.setAttribute('aria-describedby', 'mp-confirm-body');
     titleEl = el('h2'); titleEl.id = 'mp-confirm-title';
     bodyEl = el('p', 'mp-confirm-body'); bodyEl.id = 'mp-confirm-body';
+    fieldLabel = el('label', 'mp-confirm-field');
+    fieldText = el('span');
+    fieldInput = el('input'); fieldInput.type = 'text'; fieldInput.id = 'mp-confirm-input'; fieldInput.autocomplete = 'off';
+    fieldLabel.appendChild(fieldText); fieldLabel.appendChild(fieldInput);
     var actions = el('div', 'mp-confirm-actions');
     cancelButton = el('button', 'btn-ghost', 'Cancel'); cancelButton.type = 'button';
     okButton = el('button', 'btn-primary'); okButton.type = 'button';
     actions.appendChild(cancelButton); actions.appendChild(okButton);
-    dialog.appendChild(titleEl); dialog.appendChild(bodyEl); dialog.appendChild(actions);
+    dialog.appendChild(titleEl); dialog.appendChild(bodyEl); dialog.appendChild(fieldLabel); dialog.appendChild(actions);
     document.body.appendChild(dialog);
-    okButton.addEventListener('click', function () { finish(true); });
+    okButton.addEventListener('click', function () { finish(yes()); });
+    // Enter in the text field is a yes, as in any form, except for what cannot be undone.
+    fieldInput.addEventListener('keydown', function (ev) {
+      if (ev.key !== 'Enter') return;
+      ev.preventDefault();
+      if (asking && !asking.danger) finish(yes());
+    });
     cancelButton.addEventListener('click', function () { finish(false); });
     dialog.addEventListener('cancel', function (ev) { ev.preventDefault(); finish(false); });       // Escape
     dialog.addEventListener('click', function (ev) { if (outside(ev)) finish(false); });            // the dimmed page
   }
+  /* What a yes carries: the text typed when the question has a field, else true. */
+  function yes() { return asking && asking.field ? String(fieldInput.value) : true; }
   function finish(answer) {
-    var done = settle; settle = null;
+    var done = settle; settle = null; asking = null;
     if (dialog && dialog.open) dialog.close();
     if (opener && opener.isConnected && typeof opener.focus === 'function') opener.focus();
     opener = null;
@@ -71,20 +86,31 @@
   /* Ask. A browser without <dialog> gets its own confirm box, so the question is never skipped. */
   function ask(question) {
     var q = question || {};
-    if (!supported() || !document.body) return Promise.resolve(window.confirm(plain(q)));
+    var field = q.field && typeof q.field === 'object' ? q.field : null;
+    if (!supported() || !document.body) {
+      if (!field) return Promise.resolve(window.confirm(plain(q)));
+      var typed = window.prompt(plain(q) + (field.label ? '\n\n' + String(field.label) : ''), String(field.value || ''));
+      return Promise.resolve(typed === null ? false : String(typed));
+    }
     build();
     if (settle) finish(false);                       // a second question replaces an unanswered one
     var more = String(q.body || '');
     titleEl.textContent = String(q.title || 'Continue?');
     bodyEl.textContent = more; bodyEl.hidden = more === '';
+    fieldLabel.hidden = !field;
+    fieldText.textContent = field ? String(field.label || '') : '';
+    fieldInput.value = field ? String(field.value || '') : '';
     okButton.textContent = String(q.ok || 'Continue');
     okButton.className = q.danger ? 'btn-danger' : 'btn-primary';
     opener = q.opener || document.activeElement;
+    asking = { danger: Boolean(q.danger), field: Boolean(field) };
     return new Promise(function (resolve) {
       settle = resolve;
       dialog.showModal();
-      // What cannot be undone starts on Cancel, so Enter or Space alone is never a yes.
-      (q.danger ? cancelButton : okButton).focus();
+      // A question with a field starts in it; what cannot be undone starts on Cancel, so Enter or Space
+      // alone is never a yes; anything else starts on its own button.
+      if (field) { fieldInput.focus(); fieldInput.select(); }
+      else (q.danger ? cancelButton : okButton).focus();
     });
   }
   window.mpConfirm = ask;

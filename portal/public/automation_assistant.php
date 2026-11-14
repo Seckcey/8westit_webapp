@@ -201,8 +201,10 @@ if (empty($assistantGate['ok'])):
     btn.type = 'button';
     btn.addEventListener('click', async () => {
       if (!lastSave) return;
-      const name = prompt('Name this script for the library:', defaultName || '');
-      if (name === null) return;
+      // Asked in the shared in-page dialog (assets/js/confirm.js): the typed name on a yes, false otherwise.
+      const name = await window.mpConfirm({ title: 'Save to the script library?', body: 'It is saved to the library for review.',
+        field: { label: 'Name', value: defaultName || '' }, ok: 'Save script', opener: btn });
+      if (name === false) return;
       if (!name.trim()) { msg.textContent = 'A name is required.'; return; }
       btn.disabled = true; msg.textContent = 'Saving…';
       const res = await post(Object.assign({ action: 'save', name: name.trim() }, lastSave));
