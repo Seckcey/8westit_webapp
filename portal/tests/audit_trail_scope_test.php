@@ -92,7 +92,9 @@ INSERT INTO audit_log VALUES
     (11, 7, NULL, 100, 'westy_repair', 'workflow=1 alert=2 event=started reason=none', '', '$when'),
     (12, 7, 4, NULL, 'deploy_create', 'client=50 site= bundle=1', '198.51.100.8', '$when'),
     (13, 7, 4, NULL, 'unifi_create', 'client#60 connection#1', '198.51.100.8', '$when'),
-    (14, 7, 3, NULL, 'user_set_email', 'user_id=9 set', '198.51.100.7', '$when');
+    (14, 7, 3, NULL, 'user_set_email', 'user_id=9 set', '198.51.100.7', '$when'),
+    (15, 7, 3, NULL, 'policy_save', 'name=Foo client=50 id=3', '198.51.100.7', '$when'),
+    (16, 7, 3, NULL, 'agent_download', 'client=50 variant=x64', '198.51.100.7', '$when');
 -- 620 older entries of ours, so the trail has a second page (500 to a page)
 INSERT INTO audit_log
     SELECT 1000 + n, 7, 3, NULL, 'bulk_fill', 'filler ' || n, '198.51.100.7', '$older'
@@ -152,6 +154,9 @@ scope_check('an entry of ours that points at another workspace\'s client or pers
     str_contains($body, 'client#60 connection#1') && str_contains($body, 'user_id=9 set')
     && !str_contains($body, 'Their Secret Client') && !str_contains($body, 'Their Administrator')
     && $count($body, 'class="audit-about') === 1);
+scope_check('typed text that looks like our client\'s number names nobody, and neither does a detail that holds a client\'s name',
+    str_contains($body, 'name=Foo client=50 id=3') && str_contains($body, 'client=50 variant=x64')
+    && $count($body, 'Harbor Dental') === 1 && $count($body, 'class="audit-about') === 1);
 scope_check('what a computer reported about itself is by the computer, and Westy\'s own record is by Westy',
     $count($body, '<td>The computer</td>') === 1 && $count($body, '<td>Westy</td>') === 1
     && str_contains($body, '<div>Reported a command&#039;s result</div>') && str_contains($body, '<div>Recorded a step of a repair</div>'));
@@ -181,13 +186,13 @@ scope_check('the What list holds what our workspace recorded, in words, and noth
 scope_check('the filter sends the same three fields, as lists', str_contains($body, '<select name="user_id">') && str_contains($body, '<select name="agent_id">')
     && str_contains($body, '<select name="action">') && !str_contains($body, 'type="number"'));
 scope_check('page 1 of 2: the newest 500, counted honestly, with Older and no Newer',
-    str_contains($body, 'Showing 1 to 500 of 632 matching events.') && str_contains($body, 'href="audit_trail.php?days=7&amp;page=2">Older</a>')
+    str_contains($body, 'Showing 1 to 500 of 634 matching events.') && str_contains($body, 'href="audit_trail.php?days=7&amp;page=2">Older</a>')
     && !str_contains($body, '>Newer</a>') && $count($body, '<tr>') === 501);
 
 $r = $open('audit_trail.php', $ours, ['page' => '2']);
-scope_check('page 2 of 2: the rest, with Newer and no Older', str_contains($r['body'], 'Showing 501 to 632 of 632 matching events.')
+scope_check('page 2 of 2: the rest, with Newer and no Older', str_contains($r['body'], 'Showing 501 to 634 of 634 matching events.')
     && str_contains($r['body'], 'href="audit_trail.php?days=7">Newer</a>') && !str_contains($r['body'], '>Older</a>')
-    && $count($r['body'], '<tr>') === 133 && !str_contains($r['body'], 'our ordinary entry') && $none($r['body'], $theirWords));
+    && $count($r['body'], '<tr>') === 135 && !str_contains($r['body'], 'our ordinary entry') && $none($r['body'], $theirWords));
 $last = $r['body'];
 foreach (['3', '999999', '2 OR 1=1', '-1', '2;'] as $asked) {
     $r = $open('audit_trail.php', $ours, ['page' => $asked]);

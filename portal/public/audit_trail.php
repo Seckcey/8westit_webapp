@@ -182,7 +182,7 @@ layout_header('Audit trail', $user);
           <td><?= e(mp_audit_actor_label($ev['user_id'], $ev['user'], $ev['action'])) ?></td>
           <td>
             <div><?= e(mp_audit_action_label($ev['action'], $ev['detail'])) ?></div>
-            <?php $about = mp_audit_subject($ev['detail'], $clientsById, $usersById); if ($about !== ''): ?><div class="audit-about muted small"><?= e($about) ?></div><?php endif; ?>
+            <?php $about = mp_audit_subject($ev['action'], $ev['detail'], $clientsById, $usersById); if ($about !== ''): ?><div class="audit-about muted small"><?= e($about) ?></div><?php endif; ?>
             <details class="audit-more">
               <summary>Details</summary>
               <dl class="kv">

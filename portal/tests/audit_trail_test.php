@@ -166,10 +166,15 @@ t('G14: the clocks changing does not move an entry (New York, 1 Nov 2026)',
 
 /* ── H. Every action Milepost records has plain words. ──────────────────────────────────────────
    The page shows an unlisted code as the code (F2), so a missing label hides nothing; this keeps the
-   list complete anyway. It reads every audit() call in lib/, public/ and cron/. A call whose action
-   is a literal needs a label. A call that builds its action from a prefix ('unifi_' . $action) is a
-   family: the family must be listed below with each action it can record, and each of those needs a
-   label. A new family fails until it is listed. */
+   list complete anyway. PHP's own tokenizer reads every call to audit() (the action is its 3rd
+   argument) and to mp_audit_write() (its 5th) in lib/, public/ and cron/, splitting arguments only at
+   top-level commas, so a comma inside an earlier argument cannot hide a call.
+     - A literal action needs words; so does each side of a choice between two literals (a ? 'x' : 'y').
+     - An action built from a prefix ('unifi_' . $action) belongs to a family that must be listed below.
+       A family listed with its actions needs words for each; a family listed as null records actions
+       this check cannot enumerate yet, and is named here so it stays a known gap.
+     - Any other computed action (a variable, a call) must come from a file listed in $computed, with
+       the reason. A new family or a new computed source fails until it is listed. */
 $families = [
     'alert_ignore_'  => ['alert_ignore_ignore', 'alert_ignore_restore'],
     'bitdefender_'   => ['bitdefender_company_create', 'bitdefender_package_create'],
@@ -179,32 +184,96 @@ $families = [
     'tenant_'        => ['tenant_suspend', 'tenant_reactivate', 'tenant_close'],
     'unifi_'         => ['unifi_create', 'unifi_rotate', 'unifi_enable', 'unifi_disable', 'unifi_remove', 'unifi_refresh'],
     'unifi_account_' => ['unifi_account_save', 'unifi_account_refresh', 'unifi_account_map', 'unifi_account_unmap'],
+    'agent_update_'  => ['agent_update_hold', 'agent_update_resume'],   // lib/update_policy.php ('target' is update_agent_version)
+    'customer_portal_' => null,   // the customer portal's own actions (lib/customer_portal.php mp_cp_audit): not labelled yet
+];
+$computed = [
+    'lib/bootstrap.php' => 'audit() itself hands its caller\'s action to mp_audit_write()',
+    'lib/auth.php' => 'the sign-in code\'s audit writer hands its caller\'s action on',
+    'lib/isolation.php' => 'host isolation actions from its own table (host_isolation_*): not labelled yet',
+    'lib/script_community_store.php' => 'the shared script library\'s actions, chosen by its callers: not labelled yet',
+    'public/assistant_action.php' => 'the script assistant\'s actions: not labelled yet',
+    'public/remote.php' => 'remote access password and test actions (remote_credential_*, remote_test_*), chosen in the page',
+    'public/security.php' => 'Computer security page actions: not labelled yet',
+    'cron/snmp_health_pilot.php' => 'SNMP pilot extras (snmp_interfaces_*, snmp_lldp_*): not labelled yet',
 ];
 $portalDir = dirname(__DIR__);
-$literal = []; $built = [];
+/** Each audit()/mp_audit_write() call's action argument, as tokens without whitespace or comments. */
+$actionArguments = static function (string $source): array {
+    $tokens = token_get_all($source);
+    $found = [];
+    foreach ($tokens as $i => $token) {
+        if (!is_array($token) || $token[0] !== T_STRING || !in_array($token[1], ['audit', 'mp_audit_write'], true)) continue;
+        $j = $i + 1;
+        while (is_array($tokens[$j] ?? null) && $tokens[$j][0] === T_WHITESPACE) $j++;
+        if (($tokens[$j] ?? null) !== '(') continue;
+        $k = $i - 1;
+        while (is_array($tokens[$k] ?? null) && $tokens[$k][0] === T_WHITESPACE) $k--;
+        if (is_array($tokens[$k] ?? null) && in_array($tokens[$k][0], [T_FUNCTION, T_OBJECT_OPERATOR, T_DOUBLE_COLON, T_NEW], true)) continue;
+        $args = [[]]; $depth = 0;
+        for ($p = $j + 1, $n = count($tokens); $p < $n; $p++) {
+            $t = $tokens[$p];
+            $text = is_array($t) ? $t[1] : $t;
+            if (in_array($text, ['(', '[', '{'], true) || (is_array($t) && in_array($t[0], [T_CURLY_OPEN, T_DOLLAR_OPEN_CURLY_BRACES], true))) $depth++;
+            if (in_array($text, [')', ']', '}'], true)) { if ($depth === 0) break; $depth--; }
+            if ($text === ',' && $depth === 0) { $args[] = []; continue; }
+            if (is_array($t) && in_array($t[0], [T_WHITESPACE, T_COMMENT, T_DOC_COMMENT], true)) continue;
+            $args[count($args) - 1][] = $t;
+        }
+        $found[] = ['line' => $token[2], 'tokens' => $args[$token[1] === 'audit' ? 2 : 4] ?? []];
+    }
+    return $found;
+};
+$literal = []; $built = []; $other = []; $calls = 0;
 foreach (['lib', 'public', 'cron'] as $dir) {
     $files = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($portalDir . '/' . $dir, FilesystemIterator::SKIP_DOTS));
     foreach ($files as $file) {
         $path = str_replace('\\', '/', $file->getPathname());
         if ($file->getExtension() !== 'php' || str_contains($path, '/public/assets/')) continue;
-        preg_match_all("~\\baudit\\(\\s*[^,;]*,\\s*[^,;]*,\\s*'([a-z0-9_.:-]+)'\\s*([,.])~", (string)file_get_contents($path), $calls, PREG_SET_ORDER);
-        foreach ($calls as $call) {
-            if ($call[2] === '.') { $built[$call[1]][] = substr($path, strlen($portalDir) + 1); }
-            else { $literal[$call[1]][] = substr($path, strlen($portalDir) + 1); }
+        $rel = substr($path, strlen($portalDir) + 1);
+        foreach ($actionArguments((string)file_get_contents($path)) as $call) {
+            $calls++;
+            $toks = $call['tokens'];
+            $strings = array_values(array_filter($toks, static fn($t): bool => is_array($t) && $t[0] === T_CONSTANT_ENCAPSED_STRING));
+            $words = static fn($t): string => trim($t[1], "'\"");
+            $last = $toks === [] ? null : $toks[count($toks) - 1];
+            $q = array_search('?', $toks, true); $c = array_search(':', $toks, true);
+            if (count($toks) === 1 && $strings !== []) {
+                $literal[$words($strings[0])][] = "$rel:{$call['line']}";
+            } elseif ($q !== false && $c !== false && $q < $c
+                && is_array($toks[$q + 1] ?? null) && $toks[$q + 1][0] === T_CONSTANT_ENCAPSED_STRING && $c === $q + 2) {
+                // a choice: the "yes" side is one literal; the "no" side is one literal or a prefix family
+                $literal[$words($toks[$q + 1])][] = "$rel:{$call['line']}";
+                $no = array_slice($toks, $c + 1);
+                if (count($no) === 1 && is_array($no[0]) && $no[0][0] === T_CONSTANT_ENCAPSED_STRING) $literal[$words($no[0])][] = "$rel:{$call['line']}";
+                elseif (is_array($no[0] ?? null) && $no[0][0] === T_CONSTANT_ENCAPSED_STRING && ($no[1] ?? null) === '.') $built[$words($no[0])][] = "$rel:{$call['line']}";
+                else $other[$rel][] = $call['line'];
+            } elseif (is_array($toks[0] ?? null) && $toks[0][0] === T_CONSTANT_ENCAPSED_STRING && ($toks[1] ?? null) === '.') {
+                $built[$words($toks[0])][] = "$rel:{$call['line']}";
+            } else {
+                $other[$rel][] = $call['line'];
+            }
         }
     }
 }
-$unlabelled = array_values(array_filter(array_keys($literal), static fn(string $c): bool => !isset(MP_AUDIT_ACTION_LABELS[$c])));
+$unlabelled = array_values(array_filter(array_keys($literal), static fn(string $code): bool => !isset(MP_AUDIT_ACTION_LABELS[$code])));
 sort($unlabelled);
-t('H1: the audit() calls were found (' . count($literal) . ' literal actions, ' . count($built) . ' families)', count($literal) >= 130 && count($built) >= 6);
-t('H2: every literal action has words (' . implode(', ', $unlabelled) . ')', $unlabelled === []);
+t('H1: the audit() and mp_audit_write() calls were found (' . $calls . ' calls, ' . count($literal) . ' literal actions, '
+    . count($built) . ' families)', $calls >= 180 && count($literal) >= 150 && count($built) >= 8);
+t('H1: mp_audit_write() calls are read too', isset($literal['westy_workflow_start'], $literal['patch_rollout_health_gate'], $literal['repair_refused']));
+t('H2: every literal action has words, both sides of a choice included (' . implode(', ', $unlabelled) . ')', $unlabelled === []);
 $unlisted = array_values(array_diff(array_keys($built), array_keys($families)));
 t('H3: every family of built actions is listed here (' . implode(', ', $unlisted) . ')', $unlisted === []);
 $missing = [];
 foreach ($families as $prefix => $codes) {
-    foreach ($codes as $code) { if (!str_starts_with($code, $prefix) || !isset(MP_AUDIT_ACTION_LABELS[$code])) $missing[] = $code; }
+    foreach ($codes ?? [] as $code) { if (!str_starts_with($code, $prefix) || !isset(MP_AUDIT_ACTION_LABELS[$code])) $missing[] = $code; }
 }
-t('H4: every action a family can record has words (' . implode(', ', $missing) . ')', $missing === []);
+t('H4: every action a listed family can record has words (' . implode(', ', $missing) . ')', $missing === []);
+$strays = array_values(array_diff(array_keys($other), array_keys($computed)));
+t('H5: every other computed action comes from a file listed here with its reason (' . implode(', ', array_map(
+    static fn(string $f): string => $f . ':' . implode('/', $other[$f]), $strays)) . ')', $strays === []);
+$stale = array_values(array_diff(array_keys($computed), array_keys($other)));
+t('H5: no file is listed as a computed source that no longer computes one (' . implode(', ', $stale) . ')', $stale === []);
 // Where a family's action comes straight from a page's $action branches, every branch is listed.
 $branches = static function (string $file) use ($portalDir): array {
     preg_match_all("~\\\$action\\s*===\\s*'([a-z_]+)'~", (string)file_get_contents($portalDir . '/' . $file), $m);
@@ -213,30 +282,50 @@ $branches = static function (string $file) use ($portalDir): array {
 foreach (['snmp_client_' => 'public/network_integrations.php', 'unifi_' => 'public/unifi_network.php',
     'unifi_account_' => 'public/unifi_account.php'] as $prefix => $file) {
     $extra = array_values(array_diff(array_map(static fn(string $a): string => $prefix . $a, $branches($file)), $families[$prefix]));
-    t("H5: each action $file handles is listed under $prefix (" . implode(', ', $extra) . ')', $extra === [] && $branches($file) !== []);
+    t("H6: each action $file handles is listed under $prefix (" . implode(', ', $extra) . ')', $extra === [] && $branches($file) !== []);
 }
+$tokenProbe = $actionArguments("<?php audit(fn_with(1, 2), null, 'probe_after_comma', 'x'); mp_audit_write(\$p, f(1, 2), null, null, 'probe_write', 'x');");
+t('H7: a comma inside an earlier argument does not hide the action',
+    count($tokenProbe) === 2 && trim($tokenProbe[0]['tokens'][0][1], "'") === 'probe_after_comma' && trim($tokenProbe[1]['tokens'][0][1], "'") === 'probe_write');
+
 /* ── I. Who or what an entry was about, by name. ─────────────────────────────────────────────── */
 $clients = [12 => 'Harbor Dental', 30 => 'Tanner Engineering', 44 => '  '];
 $people = [7 => 'Jordan Silva', 8 => 'Maya Reyes'];
-t('I1: a setup link names its client', mp_audit_subject('client=12 site= bundle=1', $clients, $people) === 'Harbor Dental');
-t('I2: the client#N shape too', mp_audit_subject('client#30 connection#3', $clients, $people) === 'Tanner Engineering');
-t('I3: a teammate change names the teammate', mp_audit_subject('user_id=7 removed', $clients, $people) === 'Jordan Silva');
-t('I4: a client and a person both: clients first, then people, each once',
-    mp_audit_subject('client=12 user_id=8 client#12', $clients, $people) === 'Harbor Dental, Maya Reyes');
-t('I5: a number that is not one of this MSP\'s is left unnamed, never guessed',
-    mp_audit_subject('client=99 user_id=99', $clients, $people) === '' && mp_audit_subject('client=44', $clients, $people) === '');
-t('I6: only whole keys and whole numbers count',
-    mp_audit_subject('oldclient=12 subclient#30 user_id=77 client=120', $clients, $people) === ''
-    && mp_audit_subject('xuser_id=7', $clients, $people) === '');
-t('I7: free text in the detail is never read as a name',
-    mp_audit_subject('site=Harbor Dental name=Jordan Silva', $clients, $people) === '' && mp_audit_subject('', $clients, $people) === '');
-t('I8: no lists, no names', mp_audit_subject('client=12 user_id=7', [], []) === '');
+t('I1: a setup link names its client', mp_audit_subject('deploy_create', 'client=12 site= bundle=1', $clients, $people) === 'Harbor Dental');
+t('I2: the client#N shape too', mp_audit_subject('unifi_create', 'client#30 connection#3', $clients, $people) === 'Tanner Engineering');
+t('I3: a teammate change names the teammate', mp_audit_subject('user_delete', 'user_id=7 removed', $clients, $people) === 'Jordan Silva');
+t('I4: only the number at the very start is read; a later one is not',
+    mp_audit_subject('deploy_create', 'client=12 site=client=30 bundle=1', $clients, $people) === 'Harbor Dental'
+    && mp_audit_subject('user_set_email', 'user_id=8 set user_id=7', $clients, $people) === 'Maya Reyes');
+t('I5: typed text that looks like a number never names anyone (a policy called "Foo client=12")',
+    mp_audit_subject('policy_save', 'name=Foo client=12', $clients, $people) === ''
+    && mp_audit_subject('policy_group_add', 'client=0 name=Foo client=12', $clients, $people) === ''
+    && mp_audit_subject('lan_scan', 'label=client#12', $clients, $people) === ''
+    && mp_audit_subject('sso_mfa_report', 'reason=x sub=user_id=7', $clients, $people) === '');
+t('I6: an action that writes a client\'s NAME after client= is never read (the installer downloads)',
+    mp_audit_subject('agent_download', 'client=12 Dental variant=x64', $clients, $people) === ''
+    && mp_audit_subject('mac_agent_download', 'client=30', $clients, $people) === '');
+t('I7: the number must be whole, start the detail and end at a space or the end',
+    mp_audit_subject('deploy_create', ' client=12', $clients, $people) === '' && mp_audit_subject('deploy_create', 'client=12x', $clients, $people) === ''
+    && mp_audit_subject('deploy_create', 'client=012', $clients, $people) === '' && mp_audit_subject('deploy_create', 'client=120', $clients, $people) === ''
+    && mp_audit_subject('user_restore', 'user_id=7', $clients, $people) === 'Jordan Silva'
+    && mp_audit_subject('network_map.edit', "client#12\taction=add edits=1", $clients, $people) === 'Harbor Dental');
+t('I8: a number that is not one of this MSP\'s is left unnamed, never guessed',
+    mp_audit_subject('deploy_create', 'client=99 site=', $clients, $people) === '' && mp_audit_subject('deploy_create', 'client=44', $clients, $people) === ''
+    && mp_audit_subject('user_delete', 'user_id=99 removed', $clients, $people) === '' && mp_audit_subject('deploy_create', 'client=12', [], []) === '');
+t('I9: the key is the action\'s own: a client action never reads a person\'s number, nor the other way round',
+    mp_audit_subject('deploy_create', 'user_id=7', $clients, $people) === '' && mp_audit_subject('user_delete', 'client=12', $clients, $people) === '');
+$subjectActions = array_keys(MP_AUDIT_SUBJECT_KEYS);
+$readAll = array_filter($subjectActions, static fn(string $a): bool => !isset(MP_AUDIT_ACTION_LABELS[$a]) || !in_array(MP_AUDIT_SUBJECT_KEYS[$a], ['client=', 'client#', 'user_id='], true));
+t('I10: every action read for a name has words and one of the three keys', $readAll === [] && count($subjectActions) >= 20);
 
-t('H6: a few of the new words', mp_audit_action_label('tenant_suspend') === 'Suspended an MSP'
+t('H8: a few of the new words', mp_audit_action_label('tenant_suspend') === 'Suspended an MSP'
     && mp_audit_action_label('android_enrollment_created') === 'Created a setup code for an Android phone or tablet'
     && mp_audit_action_label('unifi_account_map') === 'Matched a UniFi site to a client'
     && mp_audit_action_label('snmp_client_test_credential') === 'Started a network connection test'
-    && mp_audit_action_label('tenant_rename') === 'Renamed an MSP');
+    && mp_audit_action_label('tenant_rename') === 'Renamed an MSP'
+    && mp_audit_action_label('westy_workflow_start') === 'Started a repair from an approved policy'
+    && mp_audit_action_label('repair_refused') === 'Refused a repair because its approval expired or changed');
 
 echo "\n";
 if ($FAIL > 0) { echo "PHASE 6.3 AUDIT TRAIL TESTS FAILED: $FAIL of " . ($PASS + $FAIL) . " checks failed.\n"; exit(1); }

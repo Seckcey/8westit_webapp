@@ -194,6 +194,7 @@ const MP_AUDIT_ACTION_LABELS = [
     'job_contract_refuse'   => 'Refused to hand a command to a computer',
     'self_healing_claim_refuse' => 'Refused to hand an automatic fix to a computer',
     'repair_reconcile_refused' => 'Refused a historical task closeout',
+    'repair_refused'        => 'Refused a repair because its approval expired or changed',
     'wol_send'              => 'Sent a wake-up signal',
     'tool_action'           => 'Ran a tool',
     'tool_action_denied'    => 'Refused a tool',
@@ -218,6 +219,10 @@ const MP_AUDIT_ACTION_LABELS = [
     'agent_update_automatic' => 'Started an automatic Milepost update',
     'update_agent_version'  => 'Sent a Milepost update to a computer',
     'agent_update_pin'      => 'Held back a Milepost update file that did not match its approved copy',
+    'agent_update_retarget' => 'Moved a waiting Milepost update to a newer version',
+    'agent_update_hold'     => 'Held back Milepost updates for a computer',
+    'agent_update_resume'   => 'Let Milepost updates continue for a computer',
+    'patch_rollout_health_gate' => 'Checked an update rollout\'s health before it went on',
     // alerts and monitoring
     'alert_ack'             => 'Acknowledged an alert',
     'alert_assign'          => 'Assigned an alert',
@@ -316,6 +321,14 @@ const MP_AUDIT_ACTION_LABELS = [
     'westy_queue_continued' => 'Moved on to the next alert in its queue',
     'westy_repair'          => 'Recorded a step of a repair',
     'westy_permission_set'  => 'Changed how much Westy may do for a person',
+    'westy_intake_resume'   => 'Resumed automatic alert investigation',
+    'westy_queue_unknown'   => 'Could not confirm what happened to a step in its alert queue',
+    'westy_workflow_start'  => 'Started a repair from an approved policy',
+    'westy_workflow_retire' => 'Retired a repair',
+    'westy_ticket_reset'    => 'Reset a repair\'s ticket',
+    'westy_ticket_reset_data' => 'Saved part of a reset ticket\'s record',
+    'westy_continue_record' => 'Continued a repair',
+    'westy_continue_data'   => 'Saved part of a continued repair\'s record',
     // clients and the workspace
     'client_company_changed'    => 'Changed a client\'s company details',
     'customer_metadata_changed' => 'Changed a client\'s details',
@@ -328,12 +341,18 @@ const MP_AUDIT_ACTION_LABELS = [
     'tenant_reactivate'     => 'Reactivated an MSP',
     'tenant_close'          => 'Closed an MSP',
     'logbook_export'        => 'Sent records to Logbook',
+    'tenant_brand_read'     => 'Gave the company logo to another 8 West app',
+    'coastmark_billing_snapshot' => 'Sent a computer count to Coastmark for billing',
     'onboarding_tutorial_state' => 'Saved their place in the setup tour',
     // security software
     'bitdefender_deploy_request' => 'Asked to install Bitdefender',
     'bitdefender_match_confirm'  => 'Confirmed a Bitdefender match',
     'bitdefender_company_create' => 'Asked Bitdefender to create a company for a client',
     'bitdefender_package_create' => 'Asked Bitdefender to create an install package for a client',
+    'bitdefender_benefit_request'              => 'Asked to install Bitdefender as part of a client\'s protection',
+    'bitdefender_benefit_replacement_proposal' => 'Proposed replacing another antivirus with Bitdefender',
+    'bitdefender_benefit_replacement_install'  => 'Started replacing another antivirus with Bitdefender',
+    'bitdefender_benefit_replacement_finish'   => 'Finished replacing another antivirus with Bitdefender',
 ];
 
 /** What a computer's own software reports about itself, with no person signed in. */
@@ -373,27 +392,45 @@ function mp_audit_action_label(string $code, string $detail = ''): string
 }
 
 /**
- * PURE. Who or what an entry was about, by name, when its stored detail names one of this MSP's
- * clients or people by number ("client=12", "client#12", "user_id=7"): "Harbor Dental", "Jordan
- * Silva". '' when it names nothing this page can name. Only those numbers are read from the detail,
- * never its free text, and a name comes only from the two lists given, which hold this MSP's own
- * clients and people. A number that is not on them stays unnamed; the stored detail is still in the
- * row's details and the CSV either way.
+ * The entries whose stored detail Milepost writes itself with a client's or a person's number at the
+ * very start, and which key it is: action => key. Each was read where it is written, and the number
+ * there is an integer the code produced (deploy.php, users.php, policies.php, network_integrations.php,
+ * unifi_network.php, network_map_edit.php, lib/customer_monitoring.php, the network sign-in form). Text
+ * a person typed (a name, a label, a site) only ever comes after it. An action that is not listed is
+ * never read: some write a client's NAME after "client=" (the installer downloads) or put typed text
+ * first.
+ */
+const MP_AUDIT_SUBJECT_KEYS = [
+    'deploy_create' => 'client=', 'lan_cred_add' => 'client=', 'policy_group_add' => 'client=',
+    'user_set_email' => 'user_id=', 'user_delete' => 'user_id=', 'user_restore' => 'user_id=',
+    'customer_monitoring_save' => 'client#', 'network_map.edit' => 'client#',
+    'unifi_create' => 'client#', 'unifi_rotate' => 'client#', 'unifi_enable' => 'client#', 'unifi_disable' => 'client#',
+    'unifi_remove' => 'client#', 'unifi_refresh' => 'client#',
+    'snmp_client_create_credential' => 'client#', 'snmp_client_rotate_credential' => 'client#',
+    'snmp_client_disable_credential' => 'client#', 'snmp_client_create_profile' => 'client#',
+    'snmp_client_bind_profile' => 'client#', 'snmp_client_test_credential' => 'client#', 'snmp_client_cancel_test' => 'client#',
+    'snmp_client_retire_device' => 'client#', 'snmp_client_save_network_rule' => 'client#',
+];
+
+/**
+ * PURE. Who or what an entry was about, by name: the client or the teammate whose number starts the
+ * stored detail of an action in MP_AUDIT_SUBJECT_KEYS ("client=12 site=…" is "Harbor Dental",
+ * "user_id=7 removed" is "Jordan Silva"). '' for every other action, for a detail that does not start
+ * with that key and a whole number followed by a space or the end, and for a number that is not one
+ * of this MSP's (the two lists hold this MSP's own clients and people). Nothing after the number is
+ * read, so text a person typed into the detail can never choose the name. The stored detail is still in
+ * the row's details and the CSV either way.
  *
+ * @param string            $action      the stored action code
  * @param array<int,string> $clientsById this MSP's clients
  * @param array<int,string> $usersById   this MSP's people
  */
-function mp_audit_subject(string $detail, array $clientsById, array $usersById): string
+function mp_audit_subject(string $action, string $detail, array $clientsById, array $usersById): string
 {
-    $names = [];
-    foreach (['client[=#]' => $clientsById, 'user_id=' => $usersById] as $key => $list) {
-        if (preg_match_all('/(?<![A-Za-z0-9_])' . $key . '([0-9]{1,10})(?![0-9])/', $detail, $m) < 1) continue;
-        foreach ($m[1] as $id) {
-            $name = trim((string)($list[(int)$id] ?? ''));
-            if ($name !== '' && !in_array($name, $names, true)) $names[] = $name;
-        }
-    }
-    return implode(', ', $names);
+    $key = MP_AUDIT_SUBJECT_KEYS[$action] ?? null;
+    if ($key === null || preg_match('/^' . preg_quote($key, '/') . '([1-9][0-9]{0,9})(?=\s|$)/D', $detail, $m) !== 1) return '';
+    $list = $key === 'user_id=' ? $usersById : $clientsById;
+    return trim((string)($list[(int)$m[1]] ?? ''));
 }
 
 /**
