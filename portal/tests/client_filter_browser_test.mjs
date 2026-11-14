@@ -92,6 +92,10 @@ try {
     // has recorded the post; the answer comes after it.
     const sent = posts.length;
     await Promise.all([page.waitForResponse((r) => r.request().method() === 'POST'), del.evaluate((f) => f.requestSubmit())]);
+    // The post is a navigation of its own, to the form's address (the address the page is already on, so
+    // waiting for the URL would not wait). Wait until the page is this test's own answer to the post, and has
+    // loaded, before the next page is opened.
+    await page.waitForFunction(() => document.title === 'sent' && document.readyState === 'complete');
     assert.equal(posts.length, sent + 1, 'the form is sent once');
     assert.deepEqual(posts.at(-1).body, fields, 'the form posts exactly its own fields');
     assert.ok(!('client' in posts.at(-1).body), 'and no client');
