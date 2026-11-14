@@ -408,6 +408,24 @@ $job('BAG-PARTNER-02', 'powershell', ['command' => 'Get-MpComputerStatus | Selec
 $job('CRD-OP2', 'script', ['script_id' => 4, 'name' => 'Flush DNS and renew IP', 'language' => 'cmd'], 'expired', null, '', 86400 * 3 + 600);
 $job('LRK-MBP-JUNE', 'script', ['script_id' => 5, 'name' => 'Check FileVault status', 'language' => 'bash'], 'done', 0, 'FileVault is On.', 86400);
 
+// Checks and actions asked of the Mac and the Linux computer from their own page: a job of the platform's type,
+// bound to that computer and its client by a request row, as mp_native_request() records them. The history
+// (agent_timeline.php) shows a native job only when such a row binds it.
+$nativeJob = function (string $host, int $clientId, string $platform, string $operation, array $args, string $status, ?int $exit, string $output, int $createdAgo) use ($pdo, $job, $agentIds): int {
+    $payload = ['schema' => 'milepost.native_job.v1', 'operation' => $operation, 'args' => $args];
+    $id = $job($host, $platform . '_operation', $payload, $status, $exit, $output, $createdAgo, 1);
+    put($pdo, 'native_job_requests', ['tenant_id' => 1, 'client_id' => $clientId, 'agent_id' => $agentIds[$host], 'requested_by' => 1,
+        'request_key' => substr(hash('sha256', 'gallery-native-request-' . $id), 0, 32), 'operation' => $operation,
+        'payload_sha256' => hash('sha256', (string)json_encode($payload, JSON_UNESCAPED_SLASHES)), 'job_id' => $id,
+        'expires_at' => ahead(86400), 'created_at' => at($createdAgo)]);
+    return $id;
+};
+$macCheck = $nativeJob('CRD-DR-LAPTOP', 10, 'macos', 'diagnostics', [], 'done', 0, "Processor 18% in use\nMemory 57% in use\nDisk / 92% used", 3600 * 3);
+$nativeJob('CRD-DR-LAPTOP', 10, 'macos', 'package_scan', [], 'done', 0, "Software Update Tool\n\nFinding available software\nNo new software available.", 86400 + 3600 * 2);
+$macWaiting = $nativeJob('CRD-DR-LAPTOP', 10, 'macos', 'logs', ['lines' => 100], 'queued', null, '', 120);
+$nativeJob('BAG-BACKUP', 20, 'linux', 'services', [], 'done', 0, "UNIT                 STATE    DESCRIPTION\nbackup-agent.service running  Backup agent\ncron.service         running  Regular background program processing", 3600 * 5);
+$nativeJob('BAG-BACKUP', 20, 'linux', 'command', ['script' => 'df -h /srv/backups'], 'error', 1, 'df: /srv/backups: No such file or directory', 86400 * 2);
+
 if ($approvalsSet !== '') {
     // A long script, so the inbox shows its first 12 lines and offers the rest.
     $longBody = ['# Clears the Windows Update download cache and restarts the update services.', '$ErrorActionPreference = \'Stop\'',
@@ -612,4 +630,5 @@ if ($dataset === 'connected') {
 
 echo json_encode(['dataset' => $dataset, 'agents' => count($agentIds), 'alerts' => $alertId - 5000, 'jobs' => $jobId - 9000, 'failed_job' => $failedJob,
     'agent' => ['remote_ready' => $agentIds['CRD-OFFICE-MGR'],'online_windows' => $agentIds['CRD-FRONT-01'], 'offline_windows' => $agentIds['CRD-OP2'], 'mac' => $agentIds['CRD-DR-LAPTOP'], 'linux' => $agentIds['BAG-BACKUP'], 'never' => $agentIds['CRD-SPARE'], 'server' => $agentIds['CRD-SERVER'], 'fs' => $agentIds['BAG-FS01']],
-    'alert' => ['server_open' => $serverOpenAlert, 'server_reviewed' => $serverReviewedAlert, 'mac_open' => $macOpenAlert]], JSON_UNESCAPED_SLASHES), "\n";
+    'alert' => ['server_open' => $serverOpenAlert, 'server_reviewed' => $serverReviewedAlert, 'mac_open' => $macOpenAlert],
+    'job' => ['mac_check' => $macCheck, 'mac_waiting' => $macWaiting]], JSON_UNESCAPED_SLASHES), "\n";

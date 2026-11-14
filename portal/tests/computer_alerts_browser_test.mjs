@@ -291,10 +291,18 @@ try {
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'no sideways scrolling on a phone');
     const tabs = await page.locator('.ep-tabs a').evaluateAll((list) => list.map((a) => { const r = a.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth + 1; }));
     assert.ok(tabs.length >= 6 && tabs.every(Boolean), 'every section tab is inside the screen');
+    // the history under the block is the Windows page's: the alert is in it, open
+    const history = page.locator('[data-tl-list] .ws-tl-item');
+    await history.first().waitFor();
+    assert.ok(await page.locator('#device-alerts').evaluate((block) => Boolean(block.compareDocumentPosition(document.querySelector('[data-timeline]')) & Node.DOCUMENT_POSITION_FOLLOWING)), 'the history is under the block');
+    await history.filter({ hasText: 'Open' }).filter({ has: page.locator('.ws-tl-name', { hasText: /^Alert$/ }) }).first().waitFor();
+    const reread = page.waitForResponse((r) => r.url().includes('/agent_timeline.php'));
     await rows(page).first().getByRole('button', { name: 'Mark resolved', exact: true }).click();
     await page.locator('[data-open-alerts]').waitFor({ state: 'hidden' });
     assert.equal(posts[0].action, 'resolve');
     assert.equal(await focused(page), 'Activity', 'focus is on the heading under the block when it empties');
+    await reread;
+    await history.filter({ hasText: 'Resolved' }).first().waitFor();   // read again, it shows the alert resolved
     await context.close();
   }
 

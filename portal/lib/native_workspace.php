@@ -6,6 +6,7 @@ require_once __DIR__ . '/inventory_view.php';
 require_once __DIR__ . '/update_policy_view.php';
 require_once __DIR__ . '/computer_confirm.php';
 require_once __DIR__ . '/computer_head.php';
+require_once __DIR__ . '/computer_activity.php';
 
 function mp_native_workspace(array $ctx): void
 {
@@ -111,9 +112,13 @@ function mp_native_workspace(array $ctx): void
           <?php if ($bootNote): ?><p class="ep-muted">Boot partitions are small by design. Review their percentage used and the monitoring rule before treating low free space as a capacity problem.</p><?php endif; ?>
           <p class="oa-note">Resolving closes the alert after you have checked the computer. It does not change the computer.</p>
         </section>
-        <section class="ep-section"><div class="ep-section-head"><h2 data-oa-after tabindex="-1">Activity</h2><a class="ep-button" href="<?= e($url . '&tab=activity') ?>">Refresh activity</a></div><p class="ep-muted">Checks and actions requested for this computer. Waiting and running actions update automatically while this page is open.</p><?php mp_native_workspace_history($history, $url); ?></section>
+        <?php // The same history as on the Windows page (lib/computer_activity.php). It names this page's recent
+              // checks and actions and links each to its result below; one still waiting or running follows itself. ?>
+        <section class="ep-section"><div class="ep-section-head"><h2 data-oa-after tabindex="-1">Activity</h2><button type="button" class="ep-button" data-tl-refresh>Refresh</button></div><p class="ep-muted">Checks, updates, alerts, repairs, and administrator actions for this computer. A check or action that is waiting or running updates by itself while this page is open.</p>
+          <?php mp_computer_activity_feed($id, ['platform' => $platform, 'jobs' => mp_native_activity_jobs($history, $url)]); ?></section>
         <?php $selected = (int)($selectedJob ?? 0); foreach ($history as $job): if ((int)$job['id'] !== $selected) continue; $result=mp_endpoint_result($job); $state=mp_endpoint_status($job); ?>
-          <section class="ep-section ep-result" id="result-<?= (int)$job['id'] ?>"><div class="ep-section-head"><h2><?= e($result['title']) ?></h2><span class="ep-status ep-status-<?= e($state[1]) ?>"><?= e($state[0]) ?></span></div><p class="ep-muted">Requested <?= mp_endpoint_time($job['created_at']) ?> · Reference #<?= (int)$job['id'] ?></p>
+          <?php // a result still to come follows itself (assets/js/endpoint.js reads [data-ep-job] once the page loads) ?>
+          <section class="ep-section ep-result" id="result-<?= (int)$job['id'] ?>"<?= $state[1] === 'pending' ? ' data-ep-job="' . (int)$job['id'] . '"' : '' ?>><div class="ep-section-head"><h2><?= e($result['title']) ?></h2><span class="ep-status ep-status-<?= e($state[1]) ?>" data-ep-job-status><?= e($state[0]) ?></span></div><p class="ep-muted">Requested <?= mp_endpoint_time($job['created_at']) ?> · Reference #<?= (int)$job['id'] ?></p>
             <?php if ($result['description']): ?><p><?= e($result['description']) ?></p><?php endif; ?>
             <?php if ($result['columns']): mp_endpoint_table($result['columns'],$result['rows'],'No results reported.',count($result['rows'])>12); endif; ?>
             <?php if ($state[1] === 'pending'): ?><p data-ep-pending-result="<?= (int)$job['id'] ?>" role="status">Waiting for the computer to return its result. You can leave this page and come back.</p><?php endif; ?>
@@ -143,7 +148,26 @@ function mp_native_workspace(array $ctx): void
     </div>
     <script src="assets/js/endpoint.js?v=<?= MP_ASSET_VER ?>-ep2" defer></script>
     <script src="assets/js/computer_alerts.js?v=<?= MP_ASSET_VER ?>-oa3" defer></script>
+    <script src="assets/js/computer_activity.js?v=<?= MP_ASSET_VER ?>-ca1" defer></script>
     <?php
+}
+
+/**
+ * The checks and actions this page names in its Activity history, by job id: what each one was, the link to
+ * its result on this page, and its operation (for mp_computer_activity_feed()). The history itself knows them
+ * only by their job type. Only the recent ones the page has read ($history) have a result to link to.
+ *
+ * @return array<int, array{0:string,1:string,2:string}>
+ */
+function mp_native_activity_jobs(array $history, string $url): array
+{
+    $jobs = [];
+    foreach ($history as $job) {
+        $jobId = (int)($job['id'] ?? 0);
+        if ($jobId <= 0) continue;
+        $jobs[$jobId] = [mp_endpoint_result($job)['title'], $url . '&tab=activity&job=' . $jobId . '#result-' . $jobId, (string)($job['operation'] ?? '')];
+    }
+    return $jobs;
 }
 
 function mp_native_workspace_usage(array $data, bool $fresh, string $platform = 'linux'): void
