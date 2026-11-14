@@ -121,12 +121,15 @@ try {
   await page.goto(base + '/software.php');
   assert.equal(await chipText(), 'Client: Bayside Accounting Group', 'Software opens on the client chosen on Alerts');
   assert.equal(posts.length, postsBefore, 'choosing a client on Alerts sends no action');
+  // A typed address (Sec-Fetch-Site: none, as page.goto sends) shows the client it names on that page only:
+  // it does not change what the other lists open on.
   await page.goto(base + '/patches.php?client=10');
+  assert.equal(await chipText(), 'Client: Cedar Ridge Dental', 'a typed address shows its client');
 
-  // Network opens on the same client
+  // Network opens on the remembered client: the one chosen on Alerts, not the typed one
   await page.goto(base + '/network.php');
-  assert.equal(query(), '10', 'Network opens on the remembered client');
-  assert.equal(await chipText(), 'Client: Cedar Ridge Dental');
+  assert.equal(query(), '20', 'Network opens on the remembered client');
+  assert.equal(await chipText(), 'Client: Bayside Accounting Group');
 
   // Show all clients forgets it everywhere
   await Promise.all([page.waitForURL(/client=all/), page.locator('a.client-filter-clear').click()]);
