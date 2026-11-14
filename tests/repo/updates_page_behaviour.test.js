@@ -76,11 +76,14 @@ function open({ admin = true, replies = [GOOD()] } = {}) {
   const docHandlers = [];
   let timer = null;
   const rings = [Object.assign(new El('input'), { checked: true, value: 'canary' }), Object.assign(new El('input'), { checked: true, value: 'broad' })];
+  // The page's three parts and their row of tabs, opening on Status as the server draws it without ?tab=.
+  const parts = ['status', 'plans', 'rules'].map((name) => Object.assign(new El('div'), { attrs: { 'data-tab-panel': name }, hidden: name !== 'status' }));
+  const tabs = ['status', 'plans', 'rules'].map((name) => Object.assign(new El('a'), { attrs: name === 'status' ? { 'data-tab': name, 'aria-current': 'page' } : { 'data-tab': name } }));
   const context = {
     document: {
       getElementById: (id) => els.get(id) || null,
       createElement: (tag) => new El(tag),
-      querySelectorAll: (sel) => (sel === '.ro-ring' ? rings : []),
+      querySelectorAll: (sel) => (sel === '.ro-ring' ? rings : sel === '[data-tab-panel]' ? parts : sel === '.mp-tabs [data-tab]' ? tabs : []),
       addEventListener: (type, fn) => { if (type === 'click') docHandlers.push(fn); },
       documentElement: { getAttribute: () => 'system' },
     },
@@ -107,9 +110,46 @@ function open({ admin = true, replies = [GOOD()] } = {}) {
     for (const fn of docHandlers) await fn({ target, preventDefault() {} });
     await settle();
   };
-  return { $: (id) => els.get(id), calls, click, settle, tick: async () => { await timer(); await settle(); }, replies, toasts: context.toasts,
+  const shown = () => parts.filter((part) => !part.hidden).map((part) => part.getAttribute('data-tab-panel'));
+  const marked = () => tabs.filter((a) => a.getAttribute('aria-current') === 'page').map((a) => a.getAttribute('data-tab'));
+  return { $: (id) => els.get(id), calls, click, settle, tick: async () => { await timer(); await settle(); }, replies, toasts: context.toasts, shown, marked,
     gets: () => calls.filter((c) => c.method === 'GET'), posts: () => calls.filter((c) => c.method === 'POST') };
 }
+
+test('opening an editor shows its own part of the page and marks its tab, with no request and no reload', async () => {
+  const p = open();
+  await p.settle();
+  assert.deepStrictEqual([p.shown(), p.marked()], [['status'], ['status']], 'the page opens on Status');
+  await p.click({ 'data-upd-plan': '12', 'data-upd-plan-name': 'Harbor Dental' });
+  assert.deepStrictEqual([p.shown(), p.marked()], [['plans'], ['plans']], '"Update this client" on a Status row shows Update plans, with its editor open');
+  assert.strictEqual(p.$('ro-editor').hidden, false);
+  await p.$('pr-add').fire('click');
+  assert.deepStrictEqual([p.shown(), p.marked()], [['rules'], ['rules']], 'Add rule shows Update rules');
+  await p.$('ro-add').fire('click');
+  assert.deepStrictEqual([p.shown(), p.marked()], [['plans'], ['plans']], 'the page head\'s New update plan shows Update plans from any part');
+  assert.strictEqual(p.calls.length, 1, 'only the first plan-data read was made');
+  assert.strictEqual(p.posts().length, 0, 'nothing is posted');
+});
+
+test('a technician\'s page shows the parts and changes nothing', async () => {
+  const p = open({ admin: false });
+  await p.settle();
+  assert.deepStrictEqual([p.shown(), p.marked()], [['status'], ['status']]);
+  assert.strictEqual(p.posts().length, 0);
+});
+
+test('a first load that fails says so on Update rules too, with its own Try again', async () => {
+  const p = open({ replies: ['network', GOOD()] });
+  await p.settle();
+  const said = p.$('pr-list').children[0];
+  assert.match(said.textContent, /^Update rules could not be loaded\. Check your connection and try again\. Try again$/);
+  const again = said.children.find((c) => c.tag === 'button');
+  assert.ok(again && again.handlers.click && again.handlers.click.length === 1, 'the rules part has its own Try again');
+  await again.fire('click');
+  await p.settle();
+  assert.strictEqual(p.gets().length, 2, 'it is the same retry: one more plan-data read');
+  assert.strictEqual(p.$('upd-load-error').hidden, true, 'and the failure is cleared once it loads');
+});
 
 const ROW = { 'data-upd-plan': '12', 'data-upd-plan-name': 'Harbor Dental' };
 

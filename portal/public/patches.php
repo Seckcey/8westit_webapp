@@ -71,6 +71,10 @@ foreach ($clientRows as $c) {
 $show = in_array($_GET['show'] ?? '', ['needs', 'ok'], true) ? (string)$_GET['show'] : 'all';
 $q    = mb_substr(trim((string)($_GET['q'] ?? '')), 0, 80);
 $qKey = mb_strtolower($q);
+// Three parts, all in the page: every client's status, the update plans and the update rules. ?tab=
+// chooses the one shown, so a tab is a link that Back and a bookmark keep; the script shows a part
+// itself when a button opens that part's editor (the page head's New update plan, a client row).
+$tab = in_array($_GET['tab'] ?? '', ['plans', 'rules'], true) ? (string)$_GET['tab'] : 'status';
 $counts = ['all' => count($clientRows), 'needs' => 0, 'ok' => 0];
 $visible = 0;
 foreach ($clientRows as $i => $c) {
@@ -113,6 +117,7 @@ layout_header('Updates', $user);
     <?php if ($isAdmin): ?><button type="button" class="btn-primary" id="ro-add">New update plan</button><?php endif; ?>
   </div>
 </div>
+<?= mp_tabs('Updates', mp_tab_family('updates', $user), $tab) ?>
 
 <?php if (!$patchOn): ?>
   <div class="upd-callout" data-upd-off>
@@ -128,6 +133,7 @@ layout_header('Updates', $user);
   </div>
 <?php endif; ?>
 
+<div class="upd-panel" data-tab-panel="status"<?= $tab === 'status' ? '' : ' hidden' ?>>
 <?php if ($loadFailed): ?>
   <div class="upd-callout is-caution" role="alert" data-upd-report-failed>
     <div>
@@ -285,11 +291,13 @@ layout_header('Updates', $user);
   </div>
   <p class="upd-none" id="upd-none"<?= $visible === 0 ? '' : ' hidden' ?>>No clients match. <a href="patches.php" data-upd-reset>Show all clients</a></p>
 <?php endif; ?>
+</div>
 
+<div class="upd-panel" data-tab-panel="plans"<?= $tab === 'plans' ? '' : ' hidden' ?>>
 <section class="card" id="deploy-plans">
   <div class="card-head"><h3>Update plans</h3></div>
   <p class="muted small upd-plans-intro">A plan installs updates in stages during your allowed install times: the computers set to Test computers first, then the other stages you include.
-     It moves on by itself when things look healthy and stops if too many computers fail. Each computer's stage is set under <b>Advanced update settings</b> below.</p>
+     It moves on by itself when things look healthy and stops if too many computers fail. Each computer's stage is set in <a href="patches.php?tab=rules">Update rules</a>.</p>
   <div class="upd-callout is-caution" id="upd-load-error" role="alert" hidden>
     <div>
       <strong id="upd-load-error-title">Update plans could not be loaded.</strong>
@@ -354,10 +362,10 @@ layout_header('Updates', $user);
   </form>
   <?php endif; ?>
 </section>
+</div>
 
-<details class="mp-adv">
-  <summary>Advanced update settings</summary>
-<section class="card">
+<div class="upd-panel" data-tab-panel="rules"<?= $tab === 'rules' ? '' : ' hidden' ?>>
+<section class="card" id="update-rules">
   <div class="card-head">
     <h3>Update rules</h3>
     <?php if ($isAdmin): ?><button type="button" class="btn-sm btn-ghost" id="pr-add">Add rule</button><?php endif; ?>
@@ -405,7 +413,7 @@ layout_header('Updates', $user);
   </form>
   <?php endif; ?>
 </section>
-</details>
+</div>
 </div>
 
 <script>
@@ -441,8 +449,10 @@ layout_header('Updates', $user);
     $('upd-load-error-text').textContent = loadedOnce ? 'You are seeing the last list that loaded. Check your connection and try again.' : 'Check your connection and try again.';
     if (!loadedOnce) {
       $('ro-list').textContent = '';
+      // The rules are a tab of their own, so they say so there too, with the same Try again.
       const pr = $('pr-list'); pr.textContent = '';
-      pr.appendChild(el('p', 'muted small', 'Update rules could not be loaded. Use "Try again" under Update plans.'));
+      const said = pr.appendChild(el('p', 'muted small', 'Update rules could not be loaded. Check your connection and try again. '));
+      said.appendChild(btn('Try again', 'btn-sm btn-ghost', retry));
     }
   }
   async function load() {
@@ -455,11 +465,12 @@ layout_header('Updates', $user);
       renderSchedules(); renderRollouts(); renderRules(); fillScopeSelects();
     } catch (e) { showLoadError(true); }
   }
-  $('upd-retry').addEventListener('click', () => {
+  function retry() {
     if (!loadedOnce) { skeleton('ro-list'); skeleton('pr-list'); }
     showLoadError(false);
     load();
-  });
+  }
+  $('upd-retry').addEventListener('click', retry);
 
   const RO_STATUS_TAG = { running: 'tag-sev-info', paused: 'tag-st-acked', halted: 'tag-sev-critical', completed: 'tag-st-resolved', draft: 'tag-st-acked' };
   // Display-only labels — the underlying stage/reboot/classification values sent to the server are unchanged.
@@ -665,7 +676,18 @@ layout_header('Updates', $user);
     for (const o of optionsFor(type)) { const opt = el('option', null, o.name); opt.value = o.id; sel.appendChild(opt); }
   }
 
+  // Status, Update plans and Update rules are all in the page; ?tab= chooses the one shown. Opening an
+  // editor shows its part first and marks that tab, with no reload. Display only: no state, no network.
+  function showPart(name) {
+    document.querySelectorAll('[data-tab-panel]').forEach((p) => { p.hidden = p.getAttribute('data-tab-panel') !== name; });
+    document.querySelectorAll('.mp-tabs [data-tab]').forEach((a) => {
+      const on = a.getAttribute('data-tab') === name;
+      a.classList.toggle('is-on', on);
+      if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+    });
+  }
   function openRule(r) {
+    showPart('rules');
     $('pr-editor').hidden = false; $('pr-msg').textContent = '';
     $('pr-policy-id').value = r ? r.policy_id : '';
     $('pr-name').value = r ? r.name : '';
@@ -693,6 +715,7 @@ layout_header('Updates', $user);
     openPlanEditor();
   }
   function openPlanEditor() {
+    showPart('plans');
     $('ro-editor').hidden = false; $('ro-msg').textContent = '';
     fillTarget('ro-scope-type', 'ro-target-wrap', 'ro-scope-id'); updateRoWindowWarn(); updateRoRecurrence();
     reveal($('ro-editor'));

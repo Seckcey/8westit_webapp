@@ -421,6 +421,8 @@ function mp_tabs(string $label, array $tabs, string $current, string $class = ''
  * - reports:    the clients' reports, and their compliance packs while that feature is on
  * - protection: Protection's own four parts (in bitdefender.php, by key, for one client or all) and its
  *               detailed reports (security.php)
+ * - updates:    Updates' own three parts (in patches.php, by key): every client's status, the update
+ *               plans and the update rules
  *
  * $context holds what only the page knows, never who may see a tab: 'queue', the id of the alert queue
  * this reader may open now (westy_queue_open_for()); 'compliance', true while compliance packs are
@@ -463,6 +465,11 @@ function mp_tab_family(string $group, array $u, array $counts = [], array $conte
             ['Licenses', $protection('billing'), null, 'billing'],
             ['Detailed reports', 'security.php'],
         ] : [],
+        'updates' => [
+            ['Status', 'patches.php', null, 'status'],
+            ['Update plans', 'patches.php?tab=plans', null, 'plans'],
+            ['Update rules', 'patches.php?tab=rules', null, 'rules'],
+        ],
         default => [],
     };
     foreach ($tabs as $i => $tab) {
