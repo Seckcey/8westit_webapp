@@ -61,6 +61,7 @@ try {
       const r = route.request();
       if (r.method() !== 'POST') return route.continue();
       posts.push({ url: r.url().replace(base, ''), body: Object.fromEntries(new URLSearchParams(r.postData() || '')) });
+      if (/_action\.php/.test(r.url())) return route.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":true,"targets":2}' });
       return route.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><title>sent</title>' });
     });
     page.on('dialog', async (d) => { native.push(d.message()); await (page.__answer === 'accept' ? d.accept() : d.dismiss()); });
@@ -170,6 +171,36 @@ try {
     });
     assert.deepEqual(replaced, [false, false], 'a second question answers the first one no');
     assert.deepEqual(native, [], 'the browser\'s own confirm box was never used');
+    await context.close();
+  }
+
+  // ---- Updates: the plan row's Stop and Delete ask in the dialog before anything is posted
+  {
+    const { context, page, posts, native } = await open(1440);
+    await page.goto(base + '/patches.php');
+    const row = page.locator('#ro-list tbody tr').first();
+    await row.locator('button').first().waitFor();
+    // Stop and Delete sit under "More": open it only when the button is not already showing.
+    const press = async (label) => {
+      const b = row.locator('button', { hasText: label });
+      if (!(await b.isVisible())) await row.locator('button.upd-more').click();
+      await b.click();
+    };
+    await press('Delete');
+    assert.equal(await isOpen(page), true, 'Delete plan asks first');
+    assert.equal(await dlg(page).locator('h2').innerText(), 'Delete this plan?');
+    assert.equal(await okButton(page).innerText(), 'Delete plan');
+    assert.equal(await okButton(page).getAttribute('class'), 'btn-danger');
+    assert.equal(await focusText(page), 'Cancel');
+    await page.keyboard.press('Escape');
+    assert.deepEqual(posts, [], 'Escape: nothing is posted');
+    await press('Stop');
+    assert.equal(await dlg(page).locator('h2').innerText(), 'Stop this plan?');
+    assert.equal(await okButton(page).getAttribute('class'), 'btn-primary', 'stopping is not red: it can be started again');
+    await Promise.all([page.waitForRequest((r) => r.method() === 'POST' && r.url().includes('patches_action.php')), okButton(page).click()]);
+    assert.equal(posts.length, 1, 'a yes posts once');
+    assert.equal(posts[0].body.action, 'rollout_status'); assert.equal(posts[0].body.to, 'halted');
+    assert.deepEqual(native, [], 'the browser\'s own boxes are not used');
     await context.close();
   }
 

@@ -297,6 +297,7 @@ layout_header('Updates', $user);
     </div>
     <button type="button" class="btn-sm btn-ghost" id="upd-retry">Try again</button>
   </div>
+  <p class="alert" id="ro-result" role="status" hidden></p>
   <div id="ro-schedule-list"></div>
   <div id="ro-list"><div class="upd-skel-rows" aria-hidden="true"><span class="mp-skel"></span><span class="mp-skel"></span><span class="mp-skel"></span></div></div>
 
@@ -416,6 +417,10 @@ layout_header('Updates', $user);
   const $ = (id) => document.getElementById(id);
   const el = (t, c, x) => { const n = document.createElement(t); if (c) n.className = c; if (x !== undefined && x !== null) n.textContent = x; return n; };
   const btn = (l, c, f) => { const b = el('button', c, l); b.type = 'button'; b.addEventListener('click', f); return b; };
+  // Asks in the shared in-page dialog (assets/js/confirm.js); runs then() only on its own yes button.
+  const ask = (q, then) => window.mpConfirm(q).then((yes) => { if (yes) then(); });
+  // What a finished action reports, in the page instead of a browser box.
+  const report = (ok, text) => { const n = $('ro-result'); if (!n) return; n.className = 'alert ' + (ok ? 'alert-ok' : 'alert-warning'); n.textContent = text; n.hidden = false; };
   const calm = () => { const m = document.documentElement.getAttribute('data-motion'); return m === 'reduce' || m === 'reduced' || (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); };
   const reveal = (node) => node.scrollIntoView({ behavior: calm() ? 'auto' : 'smooth', block: 'center' });
 
@@ -536,11 +541,11 @@ layout_header('Updates', $user);
         const more = [];
         if (ro.status === 'draft' || ro.status === 'paused') act.appendChild(btn('Start', 'btn-sm btn-primary', () => post({ action: 'rollout_status', id: ro.id, to: 'running' }).then(load)));
         if (ro.status === 'running') act.appendChild(btn('Pause', 'btn-sm btn-ghost', () => post({ action: 'rollout_status', id: ro.id, to: 'paused' }).then(load)));
-        if (ro.status === 'running' || ro.status === 'paused') more.push(btn('Stop', 'btn-sm btn-ghost', () => { if (confirm('Stop this plan?')) post({ action: 'rollout_status', id: ro.id, to: 'halted' }).then(load); }));
+        if (ro.status === 'running' || ro.status === 'paused') more.push(btn('Stop', 'btn-sm btn-ghost', () => ask({ title: 'Stop this plan?', body: 'It stops moving on to more computers.', ok: 'Stop plan' }, () => post({ action: 'rollout_status', id: ro.id, to: 'halted' }).then(load))));
         if (['halted', 'paused', 'completed'].indexOf(ro.status) !== -1 && ((p.verified || 0) + (p.installed || 0) + (p.failed || 0)) > 0) {
-          more.push(btn('Roll back stage', 'btn-sm btn-ghost', () => { if (confirm('Undo the updates Milepost installed for this stage? Best-effort — some updates can\'t be removed — and it may require restarts.')) post({ action: 'rollout_rollback', id: ro.id }).then(r => { alert(r && r.ok ? (r.targets + ' computer(s) queued to roll back.') : ((r && r.error) || 'Roll back failed.')); load(); }); }));
+          more.push(btn('Roll back stage', 'btn-sm btn-ghost', () => ask({ title: 'Undo the updates Milepost installed for this stage?', body: 'Best-effort — some updates can\'t be removed — and it may require restarts.', ok: 'Roll back stage', danger: true }, () => post({ action: 'rollout_rollback', id: ro.id }).then(r => { report(Boolean(r && r.ok), r && r.ok ? (r.targets + ' computer(s) queued to roll back.') : ((r && r.error) || 'Roll back failed.')); load(); }))));
         }
-        more.push(btn('Delete', 'btn-sm btn-danger', () => { if (confirm('Delete this plan?')) post({ action: 'rollout_delete', id: ro.id }).then(load); }));
+        more.push(btn('Delete', 'btn-sm btn-danger', () => ask({ title: 'Delete this plan?', ok: 'Delete plan', danger: true }, () => post({ action: 'rollout_delete', id: ro.id }).then(load))));
         if (more.length === 1 && !act.children.length) act.appendChild(more[0]);
         else {
           // The menu opens as a second line of the row, not over it: the table clips what floats past its edge.
@@ -578,7 +583,7 @@ layout_header('Updates', $user);
       if (ADMIN) {
         act.appendChild(btn(s.is_enabled ? 'Turn off' : 'Turn on', s.is_enabled ? 'btn-sm btn-ghost' : 'btn-sm btn-primary',
           () => post({ action: 'schedule_toggle', id: s.id, enabled: s.is_enabled ? 0 : 1 }).then(load)));
-        act.appendChild(btn('Delete', 'btn-sm btn-danger', () => { if (confirm('Delete this recurring plan? Existing run history stays.')) post({ action: 'schedule_delete', id: s.id }).then(load); }));
+        act.appendChild(btn('Delete', 'btn-sm btn-danger', () => ask({ title: 'Delete this recurring plan?', body: 'Existing run history stays.', ok: 'Delete plan', danger: true }, () => post({ action: 'schedule_delete', id: s.id }).then(load))));
       }
       tr.appendChild(actTd); body.appendChild(tr);
     }
@@ -614,7 +619,7 @@ layout_header('Updates', $user);
       const actTd = el('td'), act = el('div', 'row-actions upd-row-actions'); actTd.appendChild(act);
       if (ADMIN) {
         act.appendChild(btn('Edit', 'btn-sm btn-ghost', () => openRule(r)));
-        act.appendChild(btn('Delete', 'btn-sm btn-danger', () => { if (confirm('Delete this update rule?')) post({ action: 'prule_delete', policy_id: r.policy_id }).then(load); }));
+        act.appendChild(btn('Delete', 'btn-sm btn-danger', () => ask({ title: 'Delete this update rule?', ok: 'Delete rule', danger: true }, () => post({ action: 'prule_delete', policy_id: r.policy_id }).then(load))));
       }
       tr.appendChild(actTd); body.appendChild(tr);
     }
