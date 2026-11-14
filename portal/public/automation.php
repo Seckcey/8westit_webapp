@@ -402,12 +402,9 @@ $statusHtml = static function (array $st): string {
 };
 $scriptNames = array_map(static fn($s) => strtolower((string)($s['name'] ?? '')), $scripts);
 $readyNew = count(array_filter($templates, static fn (array $t): bool => !in_array(strtolower((string)$t['name']), $scriptNames, true)));
-$tabLinks = [
-    'runs'     => ['Runs by itself', 'automation.php', count($runRows)],
-    'library'  => ['Fix library', 'automation.php?tab=library', count($scripts) + $readyNew],
-    'activity' => ['Activity', 'automation.php?tab=activity', null],
-    'safety'   => ['Safety checks', 'automation.php?tab=safety', null],
-];
+// The row of tabs is Scripts and fixes' own (mp_tab_family 'scripts'): these four parts of this page,
+// then Script assistant and, for an administrator, Approvals. Two of the parts count what they hold.
+$tabCounts = ['runs' => count($runRows), 'library' => count($scripts) + $readyNew];
 $pausedWhat = (!$schedGateOn && !$eventGateOn) ? 'Scheduled tasks and alert-triggered fixes are'
     : (!$schedGateOn ? 'Scheduled tasks are' : (!$eventGateOn ? 'Alert-triggered fixes are' : ''));
 
@@ -434,7 +431,7 @@ layout_header('Scripts and fixes', $user);
   <p>Nothing runs by itself until an administrator has approved the exact version.</p></div>
   <?php if ($isAdmin): ?><a class="btn-ghost" href="automation_approvals.php">Review approvals</a><?php endif; ?></div>
 <?php endif; ?>
-<div class="seg fx-tabs" role="navigation" aria-label="Scripts and fixes"><?php foreach ($tabLinks as $tk => [$tLabel, $tHref, $tCount]): ?><a class="seg-btn<?= $tab === $tk ? ' is-on' : '' ?>" href="<?= e($tHref) ?>" data-tab="<?= e($tk) ?>"<?= $tab === $tk ? ' aria-current="page"' : '' ?>><?= e($tLabel) ?><?php if ($tCount !== null): ?> <small><?= (int)$tCount ?></small><?php endif; ?></a><?php endforeach; ?></div>
+<?= mp_tabs('Scripts and fixes', mp_tab_family('scripts', $user, $tabCounts), $tab, 'fx-tabs') ?>
 
 <?php
 /* Guided setup bar (UX sweep 2026-07-29 — founder: "it should automatically navigate from step to step").

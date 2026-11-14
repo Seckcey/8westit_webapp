@@ -116,6 +116,7 @@ layout_header('Baselines', $user);
   </div>
 </div>
 <p class="page-sub">Each computer compared with its <em>own</em> usual behaviour at this time of day, learned from the last 14 days.</p>
+<?= mp_tabs('Health board', mp_tab_family('health', $user), 'baselines.php') ?>
 <p class="muted small">
   This page only shows information. It raises no alert and changes nothing.
   <?php if ($bacfg === null): ?>

@@ -175,6 +175,7 @@ if ($agentId <= 0) {
     ?>
     <div class="page-head"><h2>Rules for a computer</h2></div>
     <p class="page-sub">See which rules a computer gets, and whether each one comes from its client, its site, its group or the computer itself. Nothing can be changed on this page.</p>
+    <?= mp_tabs('Policies', mp_tab_family('policies', $user), 'policy_preview.php') ?>
     <section class="card">
       <h3>Pick a computer</h3>
       <?php if (!$rows): ?>

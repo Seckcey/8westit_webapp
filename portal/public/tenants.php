@@ -218,6 +218,7 @@ layout_header('Platform operations', $user);
 <?php mp_page_head('Platform operations', ['summary' => 'The MSPs this Milepost serves. One row per tenant; 8 West is the house tenant. '
     . 'Customer tenants are created automatically from verified 8 West ID provisioning. Lifecycle actions '
     . 'here are not billing, and closing never deletes anything.']); ?>
+<?= mp_tabs('Platform operations', mp_tab_family('platform', $user), 'tenants.php') ?>
 <?php if ($flash): ?><div role="<?= $flash[0] === 'ok' ? 'status' : 'alert' ?>" class="alert<?= $flash[0] === 'ok' ? ' alert-ok' : '' ?>"><?= e($flash[1]) ?></div><?php endif; ?>
 
 <link rel="stylesheet" href="assets/css/platform.css?v=<?= e(MP_ASSET_VER) ?>">

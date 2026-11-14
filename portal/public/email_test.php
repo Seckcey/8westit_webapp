@@ -66,6 +66,7 @@ layout_header('Email delivery', $user);
     'crumbs' => [['Platform operations', 'tenants.php']],
     'note' => function (): void { ?><p class="page-sub">Verify the portal can send mail. Settings live server-side in <code>config.php</code>; this page only reads their state and sends a test.</p><?php },
 ]); ?>
+<?= mp_tabs('Platform operations', mp_tab_family('platform', $user), 'email_test.php') ?>
 <?php if ($flash): ?><div class="alert<?= $flash[0] === 'ok' ? ' alert-ok' : '' ?>"><?= e($flash[1]) ?></div><?php endif; ?>
 
 <section class="card">

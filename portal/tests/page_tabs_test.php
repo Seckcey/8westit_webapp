@@ -1,0 +1,127 @@
+<?php
+/**
+ * Milepost — one row of tabs for screens that belong together (mp_tabs() and mp_tab_family() in
+ * lib/render.php). CLI only. HERMETIC and DB-FREE.
+ *
+ *   php portal/tests/page_tabs_test.php
+ *
+ * A. mp_tabs() prints every tab as a link, marks this page's tab once, escapes what it is given, leaves
+ *    out an address that is not a relative path, and prints nothing for a row of fewer than two tabs.
+ * B. mp_tab_family() offers each reader the tabs the rail would: Approvals and Policies to
+ *    administrators, Platform operations to the house's administrators. Every address is a real page.
+ * C. Every page a group lists draws that group's row, marked as itself (Health board's noc.php is
+ *    builder A's next step and is named here until then).
+ */
+declare(strict_types=1);
+
+if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
+
+$PASS = 0; $FAIL = 0;
+function t(string $name, bool $cond): void
+{
+    global $PASS, $FAIL;
+    if ($cond) { $PASS++; echo "  ok  $name\n"; }
+    else { $FAIL++; echo "FAIL  $name\n"; }
+}
+
+const MP_SINGLE_TENANT_ID = 1;
+$portal = dirname(__DIR__);
+require_once $portal . '/lib/settings_access.php';
+require_once __DIR__ . '/page_head_standin.php';
+function e($s): string { return htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8'); }
+eval(tabs_source());
+
+/* ── A. The row. ───────────────────────────────────────────────────────────────────────────────── */
+$row = mp_tabs('Health board', [['Now', 'noc.php'], ['Unusual behaviour', 'baselines.php']], 'baselines.php');
+t('A1: one nav named for the group, a link per tab, this page marked once',
+    $row === '<nav class="seg mp-tabs" aria-label="Health board"><a class="seg-btn" href="noc.php">Now</a>'
+        . '<a class="seg-btn is-on" href="baselines.php" aria-current="page">Unusual behaviour</a></nav>');
+$keyed = mp_tabs('Scripts and fixes', [['Runs by itself', 'automation.php', 16, 'runs'], ['Fix library', 'automation.php?tab=library', 5, 'library'],
+    ['Script assistant', 'automation_assistant.php']], 'runs', 'fx-tabs');
+t('A2: a part of this page carries its key and is marked by it; a count follows its label quietly',
+    str_contains($keyed, '<nav class="seg mp-tabs fx-tabs" aria-label="Scripts and fixes">')
+    && str_contains($keyed, '<a class="seg-btn is-on" href="automation.php" data-tab="runs" aria-current="page">Runs by itself <small>16</small></a>')
+    && str_contains($keyed, '<a class="seg-btn" href="automation.php?tab=library" data-tab="library">Fix library <small>5</small></a>')
+    && str_contains($keyed, '<a class="seg-btn" href="automation_assistant.php">Script assistant</a>')
+    && substr_count($keyed, 'aria-current') === 1);
+t('A3: a keyed tab is not marked by its address alone', !str_contains(mp_tabs('x', [['A', 'automation.php', null, 'runs'], ['B', 'b.php']], 'automation.php'), 'is-on'));
+t('A4: the page\'s own address marks an unkeyed tab, query string included',
+    str_contains(mp_tabs('Policies', [['Groups', 'policies.php?tab=groups'], ['Rule sets', 'policies.php?tab=policies']], 'policies.php?tab=policies'),
+        '<a class="seg-btn is-on" href="policies.php?tab=policies" aria-current="page">Rule sets</a>'));
+$escaped = mp_tabs('A "group" & <more>', [['<b>One</b> & two', 'a.php?x=1&y=2'], ['Two', 'b.php', 3]], 'none');
+t('A5: labels, the group name and addresses are escaped; nothing given is printed as markup',
+    str_contains($escaped, 'aria-label="A &quot;group&quot; &amp; &lt;more&gt;"') && str_contains($escaped, '&lt;b&gt;One&lt;/b&gt; &amp; two')
+    && str_contains($escaped, 'href="a.php?x=1&amp;y=2"') && !str_contains($escaped, '<b>') && !str_contains($escaped, 'is-on'));
+foreach (['javascript:alert(1)', 'JaVaScRiPt:alert(1)', 'https://elsewhere.example', '//elsewhere.example/x', '/root.php', "a\\b.php", 'a b.php', "a\tb.php", "a\x7Fb.php", ''] as $i => $bad) {
+    t("A6.$i: an address that is not a relative path on this site is left out (" . json_encode($bad) . ')',
+        mp_tabs('x', [['Bad', $bad], ['Good', 'good.php'], ['Also good', 'also.php']], 'good.php') === mp_tabs('x', [['Good', 'good.php'], ['Also good', 'also.php']], 'good.php'));
+}
+t('A7: fewer than two tabs is no row', mp_tabs('x', [['Only', 'only.php']], 'only.php') === '' && mp_tabs('x', [], '') === ''
+    && mp_tabs('x', [['Only', 'only.php'], ['Bad', 'javascript:x']], 'only.php') === '');
+t('A8: a count that is not a whole number is not shown; a tab with no label or address is left out',
+    !str_contains(mp_tabs('x', [['A', 'a.php', '7'], ['B', 'b.php', 2.5]], ''), '<small>')
+    && mp_tabs('x', [['', 'a.php'], ['B', ''], 'not a tab', ['C', 'c.php'], ['D', 'd.php']], '') === mp_tabs('x', [['C', 'c.php'], ['D', 'd.php']], ''));
+t('A9: the extra class keeps only letters, digits, - and _', str_contains(mp_tabs('x', [['A', 'a.php'], ['B', 'b.php']], '', 'fx-tabs" onclick="x'), 'class="seg mp-tabs fx-tabs onclickx"'));
+
+/* ── B. Who is offered which tabs. ────────────────────────────────────────────────────────────── */
+$house = ['role' => 'admin', 'tenant_id' => 1];
+$admin = ['role' => 'admin', 'tenant_id' => 2];
+$tech = ['role' => 'tech', 'tenant_id' => 2];
+$viewer = ['role' => 'viewer', 'tenant_id' => 2];
+$hrefs = static fn(array $tabs): array => array_map(static fn(array $tab): string => $tab[1], $tabs);
+$scriptsBase = ['automation.php', 'automation.php?tab=library', 'automation.php?tab=activity', 'automation.php?tab=safety', 'automation_assistant.php'];
+t('B1: Scripts and fixes: its four parts and Script assistant for everyone who can open it',
+    $hrefs(mp_tab_family('scripts', $tech)) === $scriptsBase && $hrefs(mp_tab_family('scripts', $viewer)) === $scriptsBase);
+t('B2: Approvals is offered to administrators only, last', $hrefs(mp_tab_family('scripts', $admin)) === [...$scriptsBase, 'automation_approvals.php']);
+$counted = mp_tab_family('scripts', $tech, ['runs' => 4, 'library' => 9, 'automation_assistant.php' => 2, 'activity' => 'many']);
+t('B3: a count is added by key or address, and only a whole number', $counted[0][2] === 4 && $counted[1][2] === 9 && $counted[4][2] === 2
+    && ($counted[2][2] ?? null) === null && ($counted[0][3] ?? '') === 'runs' && !isset($counted[4][3]));
+t('B4: Health board: now and unusual behaviour, for everyone', $hrefs(mp_tab_family('health', $viewer)) === ['noc.php', 'baselines.php']);
+t('B5: Policies is administrators\' only; anyone else gets no row',
+    $hrefs(mp_tab_family('policies', $admin)) === ['policies.php?tab=groups', 'policies.php?tab=policies', 'policies.php?tab=assignments', 'policy_preview.php']
+    && mp_tab_family('policies', $tech) === [] && mp_tabs('Policies', mp_tab_family('policies', $tech), 'policy_preview.php') === '');
+t('B6: Platform operations is the house\'s administrators\' only, as the rail and the pages have it',
+    $hrefs(mp_tab_family('platform', $house)) === ['tenants.php', 'email_test.php'] && mp_tab_family('platform', $admin) === []
+    && mp_tab_family('platform', ['role' => 'tech', 'tenant_id' => 1]) === []);
+t('B7: an unknown group is no tabs', mp_tab_family('nonsense', $house) === []);
+$missing = [];
+foreach (['scripts', 'health', 'policies', 'platform'] as $group) {
+    foreach (mp_tab_family($group, $house) as $tab) {
+        $file = explode('?', $tab[1], 2)[0];
+        if (!is_file($portal . '/public/' . $file)) $missing[] = $tab[1];
+    }
+}
+t('B8: every tab is a page that exists (' . implode(', ', $missing) . ')', $missing === []);
+
+/* ── C. Every page of a group draws the group's row, marked as itself. ───────────────────────── */
+$read = static fn(string $file): string => str_replace("\r\n", "\n", (string)file_get_contents($portal . '/public/' . $file));
+$draws = [
+    'automation.php' => "mp_tabs('Scripts and fixes', mp_tab_family('scripts', \$user, \$tabCounts), \$tab, 'fx-tabs')",
+    'automation_assistant.php' => "mp_tabs('Scripts and fixes', mp_tab_family('scripts', \$user), 'automation_assistant.php')",
+    'automation_approvals.php' => "mp_tabs('Scripts and fixes', mp_tab_family('scripts', \$user), 'automation_approvals.php')",
+    'baselines.php' => "mp_tabs('Health board', mp_tab_family('health', \$user), 'baselines.php')",
+    'policies.php' => "mp_tabs('Policies', mp_tab_family('policies', \$user), 'policies.php?tab=' . \$tab)",
+    'policy_preview.php' => "mp_tabs('Policies', mp_tab_family('policies', \$user), 'policy_preview.php')",
+    'tenants.php' => "mp_tabs('Platform operations', mp_tab_family('platform', \$user), 'tenants.php')",
+    'email_test.php' => "mp_tabs('Platform operations', mp_tab_family('platform', \$user), 'email_test.php')",
+];
+foreach ($draws as $file => $call) {
+    t("C1: $file draws its group's row, marked as itself", substr_count($read($file), $call) === 1);
+}
+$pending = ['noc.php' => 'Health board, builder A adds the row next'];
+$unlisted = [];
+foreach (['scripts', 'health', 'policies', 'platform'] as $group) {
+    foreach (mp_tab_family($group, $house) as $tab) {
+        $file = explode('?', $tab[1], 2)[0];
+        if (!isset($draws[$file]) && !isset($pending[$file])) $unlisted[] = $file;
+    }
+}
+t('C2: every page a group lists draws the row or is named as next (' . implode(', ', array_unique($unlisted)) . ')', $unlisted === []);
+foreach ($pending as $file => $why) {
+    t("C3: $file does not draw the row yet ($why); take it out of \$pending when it does", !str_contains($read($file), 'mp_tab_family('));
+}
+t('C4: Scripts and fixes\' old hand-built row is gone', !str_contains($read('automation.php'), 'role="navigation" aria-label="Scripts and fixes"')
+    && !str_contains($read('policies.php'), 'role="tablist"'));
+
+echo "\n$PASS passed, $FAIL failed\n";
+exit($FAIL === 0 ? 0 : 1);

@@ -661,6 +661,9 @@ html[data-theme="dark"] .mp-skel::after{background:linear-gradient(90deg,transpa
 .seg a.seg-btn{display:inline-flex;align-items:center;color:var(--slate)}
 .seg a.seg-btn:hover{text-decoration:none;color:var(--ink)}
 .seg a.seg-btn.is-on{color:var(--ink)}
+/* mp_tabs(): one row of tabs shared by screens that belong together, under the page head */
+.mp-tabs{display:flex;flex-wrap:wrap;width:fit-content;max-width:100%;margin:0 0 14px}
+.mp-tabs .seg-btn small{margin-left:5px;font-size:12px;font-weight:600;color:var(--ink-3)}
 
 /* card grid for stat summaries (dashboard/clients) — auto-fills, collapses gracefully */
 .mp-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:14px;margin:14px 0}
