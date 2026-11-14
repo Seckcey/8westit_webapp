@@ -125,3 +125,20 @@ function mp_msp_settings_summary(PDO $pdo, int $tenantId): array
     }
     return ['people' => $people, 'clients' => $clients, 'logo' => $logo];
 }
+
+/**
+ * PURE. How many of Westy's switches are on, out of all of them, from the policy westy_policy_read()
+ * returns for this MSP: ['on' => 10, 'all' => 12]. null when there is no policy (Westy's storage is not
+ * installed) or it is not the shape that function returns, so the row shows nothing rather than a guess.
+ *
+ * @return ?array{on:int,all:int}
+ */
+function mp_msp_westy_switches(?array $policy): ?array
+{
+    $switches = $policy['capabilities'] ?? null;
+    if (!is_array($switches) || $switches === []) return null;
+    foreach ($switches as $key => $on) {
+        if (!is_string($key) || !is_bool($on)) return null;
+    }
+    return ['on' => count(array_filter($switches)), 'all' => count($switches)];
+}

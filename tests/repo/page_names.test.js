@@ -266,7 +266,10 @@ test('the audit pages read computer names for the viewer\'s workspace only', () 
   assert.ok(trail.includes("$st = db()->prepare('SELECT DISTINCT action FROM audit_log WHERE created_at >= ? AND tenant_id = ? ORDER BY action LIMIT 500');"));
   assert.ok(trail.includes('$st->execute([$fromUtc, tenant_require()]);'));
   assert.strictEqual((trail.match(/FROM\s+audit_log/g) || []).length, 3, 'three reads of the log, each with the workspace');
-  assert.strictEqual((trail.match(/tenant_require\(\)/g) || []).length, 5, 'people, computer names, computer pages, the trail, the What list');
+  // the client an entry was about is named from this workspace's clients only, through the seam
+  assert.ok(trail.includes("tenant_query(db(), 'SELECT id, name FROM clients WHERE tenant_id = ?', [tenant_require()])"));
+  assert.doesNotMatch(read('portal/public/audit_export.php'), /FROM\s+clients/i, 'the CSV keeps the stored detail and reads no client names');
+  assert.strictEqual((trail.match(/tenant_require\(\)/g) || []).length, 6, 'people, client names, computer names, computer pages, the trail, the What list');
   // a computer's name is a link only when it is this workspace's and still has a page
   assert.ok(trail.includes("isset($agentPages[$ev['agent_id']], $agentsById[$ev['agent_id']])): ?><a href=\"agent.php?id=<?= (int)$ev['agent_id'] ?>\">"));
 });

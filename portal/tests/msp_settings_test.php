@@ -135,4 +135,13 @@ $pdo->exec("UPDATE users SET role='admin' WHERE id=2; UPDATE tenants SET status=
 settings_check(settings_refuses(fn()=>mp_msp_recipient_save($pdo,2,$state['version'],'suspended@example.invalid')),'Tenant suspension before save takes effect');
 tenant_unbind();
 settings_check($read(3)===['email_to'=>[],'webhooks'=>[]],'Second external MSP isolated');
+// Westy's switches on the Westy settings row: counted from the policy westy_policy_read() returns.
+settings_check(mp_msp_westy_switches(['revision' => 3, 'capabilities' => ['diagnostics' => true, 'computer_use' => false, 'network_topology' => true]])
+    === ['on' => 2, 'all' => 3], 'Westy switches: two of three on');
+settings_check(mp_msp_westy_switches(['capabilities' => ['diagnostics' => false]]) === ['on' => 0, 'all' => 1], 'Westy switches: none on is 0, not missing');
+settings_check(mp_msp_westy_switches(null) === null, 'Westy switches: no policy storage, no number');
+settings_check(mp_msp_westy_switches(['capabilities' => []]) === null && mp_msp_westy_switches([]) === null, 'Westy switches: an empty policy shows nothing');
+settings_check(mp_msp_westy_switches(['capabilities' => ['diagnostics' => 1]]) === null
+    && mp_msp_westy_switches(['capabilities' => [0 => true]]) === null && mp_msp_westy_switches(['capabilities' => 'all']) === null,
+    'Westy switches: a policy of another shape shows nothing rather than a guess');
 echo "MSP settings: $checks checks passed\n";

@@ -3,6 +3,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/../lib/render.php';
 require_once __DIR__ . '/../lib/msp_settings.php';
 require_once __DIR__ . '/../lib/user_accounts.php';   // whether "removed" exists yet, asked the way Team asks it
+require_once __DIR__ . '/../lib/westy_capability_policy.php';   // Westy's switches, read as Westy settings reads them
 enforce_https();
 $user = require_admin();
 $tenantId = tenant_require();
@@ -24,6 +25,15 @@ try {
 }
 // What is set today, shown beside each row. A value whose read fails is left out; it never blocks the page.
 $summary = mp_msp_settings_summary(db(), $tenantId);
+// How many of Westy's switches are on: this MSP's own policy, read the way Westy settings reads it.
+$summary['westy'] = null;
+try {
+    $summary['westy'] = mp_msp_westy_switches(westy_policy_read(db()));
+} catch (TenantScopeMissing|TenantNotScoped $refusal) {
+    throw $refusal;   // a refusal must never read as "nothing to show"
+} catch (Throwable) {
+    $summary['westy'] = null;
+}
 layout_header('MSP settings', $user);
 ?>
 <?php mp_page_head('MSP settings', ['summary' => 'Settings for your MSP. Everyday support tools are under Technician tools.']); ?>
@@ -31,6 +41,7 @@ layout_header('MSP settings', $user);
 // Each row below is one place to change something: its name (the same as on the rail and on the page it
 // opens), one line about it, and what is set now when that is cheap to know.
 $people = $summary['people'] ?? null; $clients = $summary['clients'] ?? null; $logo = $summary['logo'] ?? null;
+$westy = $summary['westy'] ?? null;
 $addresses = is_array($state ?? null) ? count($state['email_to']) : null;
 ?>
 <?php if ($saved): ?><p class="alert alert-ok" role="status">Alert emails saved. No test email was sent.</p><?php endif; ?>
@@ -51,7 +62,7 @@ $addresses = is_array($state ?? null) ? count($state['email_to']) : null;
   <li class="settings-row"><span class="settings-row-icon" aria-hidden="true"><?= mp_nav_icon('policies') ?></span><a class="settings-row-name" href="policies.php">Policies</a><span class="settings-row-what">Settings shared by groups of computers</span></li>
   <li class="settings-row"><span class="settings-row-icon" aria-hidden="true"><?= mp_nav_icon('updates') ?></span><a class="settings-row-name" href="patches.php">Updates</a><span class="settings-row-what">Windows and app updates</span></li>
   <li class="settings-row"><span class="settings-row-icon" aria-hidden="true"><?= mp_nav_icon('fixes') ?></span><a class="settings-row-name" href="automation.php">Scripts and fixes</a><span class="settings-row-what">Scripts, schedules and automatic fixes</span></li>
-  <li class="settings-row"><span class="settings-row-icon" aria-hidden="true"><?= mp_nav_icon('tune') ?></span><a class="settings-row-name" href="westy_settings.php">Westy settings</a><span class="settings-row-what">What Westy may do</span></li>
+  <li class="settings-row"><span class="settings-row-icon" aria-hidden="true"><?= mp_nav_icon('tune') ?></span><a class="settings-row-name" href="westy_settings.php">Westy settings</a><span class="settings-row-what">What Westy may do</span><?php if ($westy !== null): ?><span class="settings-row-value"><?= (int)$westy['on'] ?> of <?= (int)$westy['all'] ?> on</span><?php endif; ?></li>
   <li class="settings-row"><span class="settings-row-icon" aria-hidden="true"><?= mp_nav_icon('network') ?></span><a class="settings-row-name" href="network_integrations.php">Network integrations</a><span class="settings-row-what">Switches, firewalls and access points</span></li>
   <li class="settings-row is-external"><span class="settings-row-icon" aria-hidden="true"><?= mp_nav_icon('assistant') ?></span><a class="settings-row-name" href="https://id.8westit.com/ai-settings.php">AI connection</a><span class="settings-row-what">In 8 West ID</span></li>
 </ul>

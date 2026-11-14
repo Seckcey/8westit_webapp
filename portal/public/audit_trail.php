@@ -39,6 +39,15 @@ try {
 } catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }   // a refusal must never read as "no labels"
 catch (Throwable $e) { $usersById = []; }
 
+$clientsById = [];
+try {
+    // this MSP's clients only, to name the client an entry was about (mp_audit_subject)
+    foreach (tenant_query(db(), 'SELECT id, name FROM clients WHERE tenant_id = ?', [tenant_require()])->fetchAll() as $r) {
+        $clientsById[(int)$r['id']] = (string)$r['name'];
+    }
+} catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }   // a refusal must never read as "no labels"
+catch (Throwable $e) { $clientsById = []; }
+
 $agentsById = [];
 try {
     // this workspace's computers only: another workspace's computer is never named here
@@ -171,6 +180,7 @@ layout_header('Audit trail', $user);
           <td><?= e(mp_audit_actor_label($ev['user_id'], $ev['user'], $ev['action'])) ?></td>
           <td>
             <div><?= e(mp_audit_action_label($ev['action'], $ev['detail'])) ?></div>
+            <?php $about = mp_audit_subject($ev['action'], $ev['detail'], $clientsById, $usersById); if ($about !== ''): ?><div class="audit-about muted small"><?= e($about) ?></div><?php endif; ?>
             <details class="audit-more">
               <summary>Details</summary>
               <dl class="kv">
