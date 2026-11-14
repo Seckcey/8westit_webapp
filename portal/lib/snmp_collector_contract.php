@@ -314,11 +314,27 @@ const MP_SNMP_DISCOVERY_MAX_LEASE_SEC = 180;
 /** A scan is offered only when no health poll on the same collector falls due within this window. */
 const MP_SNMP_DISCOVERY_HEALTH_CLEARANCE_SEC = MP_SNMP_DISCOVERY_MAX_LEASE_SEC;
 
-/** Beside health a scanned profile needs a valid recorded consent; loaded only on that path. */
+/**
+ * Beside health a scanned profile needs a valid recorded consent; loaded only on that path. A consent
+ * seen to have lapsed is remembered and made permanent once this claim's transaction has ended.
+ */
 function snmp_collector_discovery_consent_valid(PDO $pdo,int $tenantId,int $clientId,int $profileId):bool
 {
     require_once __DIR__.'/snmp_discovery_consent.php';
-    return snmp_discovery_consent_valid($pdo,$tenantId,$clientId,$profileId);
+    $state=snmp_discovery_consent_state($pdo,$tenantId,$clientId,$profileId);
+    if($state['lapse']!==null)$GLOBALS['MP_SNMP_DISCOVERY_LAPSES']["$tenantId:$clientId:$profileId"]=[$tenantId,$clientId,$profileId];
+    return $state['valid'];
+}
+
+/** After the claim or renewal transaction: mark every lapse it saw as permanent. Never fails the caller. */
+function snmp_collector_discovery_lapses_flush(PDO $pdo):void
+{
+    $seen=$GLOBALS['MP_SNMP_DISCOVERY_LAPSES']??[];$GLOBALS['MP_SNMP_DISCOVERY_LAPSES']=[];
+    if($seen===[]||$pdo->inTransaction())return;
+    foreach($seen as[$tenantId,$clientId,$profileId]){
+        try{snmp_discovery_consent_lapse($pdo,$tenantId,$clientId,$profileId);}
+        catch(Throwable$e){error_log('[milepost] snmp discovery consent lapse not recorded: profile='.$profileId.' '.get_class($e));}
+    }
 }
 
 /**
@@ -508,6 +524,7 @@ function snmp_collector_claim(
             ]);
             if ($update->rowCount() !== 1) throw new RuntimeException('collector lease write failed');
             if (!$pdo->commit()) throw new RuntimeException('collector lease commit failed');
+            snmp_collector_discovery_lapses_flush($pdo);
 
             return ['status' => 'assigned', 'lease' => [
                 'profile_id' => (int)$profile['id'],
@@ -529,6 +546,7 @@ function snmp_collector_claim(
         }
 
         $pdo->rollBack();
+        snmp_collector_discovery_lapses_flush($pdo);
         return ['status' => 'no_assignment'];
     } catch (Throwable $e) {
         if ($pdo->inTransaction()) $pdo->rollBack();
@@ -628,6 +646,7 @@ function snmp_collector_renew(
                 if (!in_array((int)$profile['id'], $scope['profile_ids'], true)
                     || !snmp_collector_discovery_consent_valid($pdo, $tenantId, (int)$profile['client_id'], (int)$profile['id'])) {
                     $pdo->rollBack();
+                    snmp_collector_discovery_lapses_flush($pdo);
                     return ['status' => 'superseded'];
                 }
                 $acquiredAt = (string)($profile['lease_acquired_at'] ?? '');

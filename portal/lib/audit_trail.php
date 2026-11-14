@@ -281,6 +281,7 @@ const MP_AUDIT_ACTION_LABELS = [
     'snmp_lldp_disabled'       => 'Turned off network map discovery for network equipment',
     'snmp_discovery_consent_recorded' => 'Allowed network scanning for a client',
     'snmp_discovery_consent_revoked'  => 'Stopped network scanning for a client',
+    'snmp_discovery_consent_lapsed'   => 'Network scanning permission for a client ran out',
     'snmp_client_create_credential'  => 'Saved an SNMP login',
     'snmp_client_rotate_credential'  => 'Changed an SNMP login\'s password',
     'snmp_client_disable_credential' => 'Turned off an SNMP login',

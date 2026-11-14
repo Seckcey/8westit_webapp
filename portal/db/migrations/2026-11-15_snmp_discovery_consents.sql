@@ -3,9 +3,9 @@
    One row per recorded client consent to scan a discovery profile's exact address ranges. A scan
    beside live health monitoring may run only while its profile has an unrevoked consent whose
    ranges hash equals the profile's current ranges AND whose approving user is still an active
-   admin of the same tenant. Editing ranges therefore needs a new consent, and a removed, disabled
-   or demoted admin lapses every consent they gave. Rows are never deleted: revocation keeps who,
-   when and what.
+   admin of the same tenant. A lapse is permanent: once seen, a consent whose ranges changed or whose
+   admin was removed, disabled, demoted or moved is marked revoked with that reason, and restoring
+   them does not bring it back. Rows are never deleted: revocation keeps who, when, what and why.
 
    The approving and revoking user ids become NULL if that user row is ever deleted, which lapses the
    consent; the username snapshot keeps the record of who granted it. No credential, community,
@@ -34,6 +34,7 @@ CREATE TABLE IF NOT EXISTS network_scan_consents (
   revoked_at           DATETIME NULL,
   revoked_by_user_id   INT UNSIGNED NULL,
   revoked_by_username  VARCHAR(64) NULL,
+  revoked_reason       ENUM('revoked','replaced','admin_lost','ranges_changed') NULL,
   PRIMARY KEY (id),
   UNIQUE KEY uq_netscanconsent_tenant_id (tenant_id, id),
   KEY idx_netscanconsent_profile (tenant_id, client_id, profile_id, revoked_at),
@@ -42,8 +43,8 @@ CREATE TABLE IF NOT EXISTS network_scan_consents (
   /* MySQL forbids CHECK on columns with a referential action, so the user-id columns are unchecked. */
   CONSTRAINT ck_netscanconsent_hash CHECK (CHAR_LENGTH(ranges_sha256) = 64),
   CONSTRAINT ck_netscanconsent_revoked CHECK (
-    (revoked_at IS NULL AND revoked_by_username IS NULL)
-    OR (revoked_at IS NOT NULL AND revoked_at >= created_at AND revoked_by_username IS NOT NULL)
+    (revoked_at IS NULL AND revoked_by_username IS NULL AND revoked_reason IS NULL)
+    OR (revoked_at IS NOT NULL AND revoked_at >= created_at AND revoked_by_username IS NOT NULL AND revoked_reason IS NOT NULL)
   ),
   CONSTRAINT fk_network_scan_consents_tenant_id FOREIGN KEY (tenant_id)
     REFERENCES tenants(id) ON DELETE RESTRICT,

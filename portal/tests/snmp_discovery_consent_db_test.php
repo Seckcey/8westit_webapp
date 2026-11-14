@@ -71,10 +71,27 @@ try{
  $pdo->exec("UPDATE network_scan_profiles SET cidrs_json=JSON_ARRAY('192.168.0.0/24') WHERE tenant_id=1 AND id=1");
  snmp_discovery_consent_record($pdo,1,1,1,1,'ALLOW_NETWORK_SCAN');
 
- $lapse=[];
- foreach(["role='tech'"=>"role='admin'","is_active=0"=>"is_active=1","tenant_id=2"=>"tenant_id=1"]as$break=>$restore){
-  $pdo->exec("UPDATE users SET $break WHERE id=1");$lapse[$break]=!$valid();$pdo->exec("UPDATE users SET $restore WHERE id=1");}
- consent_t('a demoted, disabled or moved admin lapses the consent, and restoring them restores it',!in_array(false,$lapse,true)&&$valid());
+ /* A lapse is permanent: once seen, restoring the admin or the ranges never brings the consent back. */
+ $reason=static fn():?string=>($v=$pdo->query('SELECT revoked_reason FROM network_scan_consents WHERE tenant_id=1 AND profile_id=1 ORDER BY id DESC LIMIT 1')->fetchColumn())===false?null:$v;
+ $scopeOnly1=['restricted'=>true,'profile_ids'=>[1],'health_profile_ids'=>[],'health_device_ids'=>[]];
+ $pdo->exec("UPDATE users SET role='tech' WHERE id=1");
+ $observed=snmp_collector_claim($pdo,10,new DateTimeImmutable('now',new DateTimeZone('UTC')),$settings,$scopeOnly1);
+ $pdo->exec("UPDATE users SET role='admin' WHERE id=1");
+ consent_t('a demoted admin\'s consent lapses for good once a claim sees it, even after the admin is restored',
+  ($observed['status']??'')==='no_assignment'&&!$valid()&&$reason()==='admin_lost');
+ $lapsedForGood=[];
+ foreach(["is_active=0"=>"is_active=1","tenant_id=2"=>"tenant_id=1"]as$break=>$restore){
+  snmp_discovery_consent_record($pdo,1,1,1,1,'ALLOW_NETWORK_SCAN');$pdo->exec("UPDATE users SET $break WHERE id=1");
+  $lapsedForGood[$break]=snmp_discovery_consent_lapse($pdo,1,1,1);$pdo->exec("UPDATE users SET $restore WHERE id=1");
+  $lapsedForGood[$break]=$lapsedForGood[$break]&&!$valid()&&$reason()==='admin_lost';}
+ snmp_discovery_consent_record($pdo,1,1,1,1,'ALLOW_NETWORK_SCAN');
+ $pdo->exec("UPDATE network_scan_profiles SET cidrs_json=JSON_ARRAY('192.168.0.0/23') WHERE tenant_id=1 AND id=1");
+ $lapsedForGood['ranges']=snmp_discovery_consent_lapse($pdo,1,1,1);
+ $pdo->exec("UPDATE network_scan_profiles SET cidrs_json=JSON_ARRAY('192.168.0.0/24') WHERE tenant_id=1 AND id=1");
+ $lapsedForGood['ranges']=$lapsedForGood['ranges']&&!$valid()&&$reason()==='ranges_changed';
+ consent_t('a disabled or moved admin, or changed ranges, lapse the consent for good with the reason kept',!in_array(false,$lapsedForGood,true));
+ snmp_discovery_consent_record($pdo,1,1,1,1,'ALLOW_NETWORK_SCAN');
+ consent_t('a fresh consent is valid again',$valid()&&!snmp_discovery_consent_lapse($pdo,1,1,1));
 
  /* A running scan beside health stops at once when consent is revoked. */
  $scope=['restricted'=>true,'profile_ids'=>[1],'health_profile_ids'=>[],'health_device_ids'=>[]];$clock=new DateTimeImmutable('now',new DateTimeZone('UTC'));
@@ -90,13 +107,49 @@ try{
  consent_t('the stopped scan cannot renew and no new scan is offered',($renew['status']??'')!=='renewed'
   &&(snmp_collector_claim($pdo,10,$clock->modify('+2 hours'),$settings,$scope)['status']??'')==='no_assignment');
 
+ /* Two sessions: a revoke holds its row lock while a claim waits, then commits. The claim must see it. */
  snmp_discovery_consent_record($pdo,1,1,1,1,'ALLOW_NETWORK_SCAN');
+ $raceClock=(new DateTimeImmutable('now',new DateTimeZone('UTC')))->modify('+2 hours');
+ $pdo->prepare('UPDATE agents SET last_seen_at=? WHERE id=10')->execute([$raceClock->format('Y-m-d H:i:s')]);
+ $child=$root.'/revoker.php';
+ file_put_contents($child,'<?php $p=new PDO($argv[1],$argv[2],$argv[3],[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);$p->beginTransaction();'.
+  '$p->exec("UPDATE network_scan_consents SET revoked_at=GREATEST(created_at,UTC_TIMESTAMP()),revoked_by_username=\'system\',revoked_reason=\'revoked\' WHERE tenant_id=1 AND profile_id=1 AND revoked_at IS NULL");'.
+  'echo "locked\n";fflush(STDOUT);sleep(3);$p->commit();echo "committed\n";');
+ $proc=proc_open([PHP_BINARY,$child,$dsn.';dbname='.$schema,$user,$pass],[1=>['pipe','w'],2=>['pipe','w']],$pipes);
+ $locked=is_resource($proc)?trim((string)fgets($pipes[1])):'';
+ $pdo->exec('SET SESSION innodb_lock_wait_timeout=30');$waitStart=microtime(true);
+ $raced=$locked==='locked'?snmp_collector_claim($pdo,10,$raceClock,$settings,$scopeOnly1):['status'=>'child_failed'];$waited=microtime(true)-$waitStart;
+ $committed=is_resource($proc)?trim((string)stream_get_contents($pipes[1])):'';if(is_resource($proc))proc_close($proc);
+ consent_t('a revoke committed by another session while the claim waits is seen, so no lease is minted after it',
+  $locked==='locked'&&$committed==='committed'&&$waited>=1.0&&($raced['status']??'')==='no_assignment'
+  &&$pdo->query('SELECT lease_owner_agent_id FROM network_scan_profiles WHERE tenant_id=1 AND id=1')->fetchColumn()===null);
+ $control=snmp_collector_claim($pdo,10,$raceClock,$settings,$scopeOnly1);
+ snmp_discovery_consent_record($pdo,1,1,1,1,'ALLOW_NETWORK_SCAN');
+ $controlAfter=snmp_collector_claim($pdo,10,$raceClock,$settings,$scopeOnly1);
+ consent_t('control: without consent no scan, and with a fresh consent the same claim succeeds',
+  ($control['status']??'')==='no_assignment'&&($controlAfter['status']??'')==='assigned');
+ if(($controlAfter['status']??'')==='assigned'){$cl=$controlAfter['lease'];snmp_collector_release($pdo,10,(string)$cl['lease_token'],(int)$cl['generation']);}
+
+ /* Revoke never touches health: a health profile (it has a health run) is refused, its lease untouched. */
+ $pdo->exec("INSERT INTO network_scan_profiles(id,tenant_id,client_id,site_id,credential_id,name,cidrs_json,is_enabled,lease_owner_agent_id,lease_token_hash,lease_generation,lease_acquired_at,lease_renewed_at,lease_expires_at)
+  VALUES(2,1,1,1,2,'health 145',JSON_ARRAY('192.168.0.145/32'),1,10,'".hash('sha256','health-token')."',4,UTC_TIMESTAMP(),UTC_TIMESTAMP(),UTC_TIMESTAMP()+INTERVAL 3 MINUTE)");
+ $pdo->exec("INSERT INTO network_poll_runs(tenant_id,profile_id,collector_agent_id,lease_generation,run_status)VALUES(1,2,10,4,'queued')");
+ $pdo->exec("INSERT INTO network_scan_consents(tenant_id,client_id,profile_id,ranges_json,ranges_sha256,approved_by_user_id,approved_by_username,confirm_text)
+  VALUES(1,1,2,'[\"192.168.0.145/32\"]','".hash('sha256','["192.168.0.145/32"]')."',1,'rpm-admin','LEGACY')");
+ $healthLease=static fn():array=>$pdo->query('SELECT lease_owner_agent_id,lease_token_hash,lease_generation,lease_expires_at FROM network_scan_profiles WHERE tenant_id=1 AND id=2')->fetch();
+ $beforeHealth=$healthLease();
+ consent_t('consent can never be recorded or revoked on a health profile, and its lease stays intact',
+  $throws(fn()=>snmp_discovery_consent_record($pdo,1,1,2,1,'ALLOW_NETWORK_SCAN'))&&$throws(fn()=>snmp_discovery_consent_revoke($pdo,1,1,2,1))
+  &&!snmp_discovery_consent_lapse($pdo,1,1,2)&&$healthLease()===$beforeHealth
+  &&$pdo->query("SELECT run_status FROM network_poll_runs WHERE tenant_id=1 AND profile_id=2")->fetchColumn()==='queued');
+
  $pdo->exec('DELETE FROM users WHERE id=1');
  $kept=$pdo->query('SELECT approved_by_user_id,approved_by_username FROM network_scan_consents WHERE tenant_id=1 AND revoked_at IS NULL')->fetch();
- consent_t('deleting the granting admin lapses the consent but keeps who granted it',!$valid()&&is_array($kept)&&$kept['approved_by_user_id']===null&&$kept['approved_by_username']==='rpm-admin');
+ consent_t('deleting the granting admin lapses the consent but keeps who granted it',!$valid()&&is_array($kept)&&$kept['approved_by_user_id']===null&&$kept['approved_by_username']==='rpm-admin'
+  &&snmp_discovery_consent_lapse($pdo,1,1,1)&&$reason()==='admin_lost');
 
  $details=$pdo->query("SELECT tenant_id,action,detail FROM audit_log WHERE action LIKE 'snmp_discovery_consent_%'")->fetchAll();
- $clean=$details!==[];foreach($details as$d)if((int)$d['tenant_id']!==1||str_contains((string)$d['detail'],'192.168')||str_contains((string)$d['detail'],'admin')||str_contains((string)$d['detail'],'priv')||str_contains((string)$d['detail'],'auth'))$clean=false;
+ $clean=$details!==[];foreach($details as$d)if((int)$d['tenant_id']!==1||str_contains((string)$d['detail'],'192.168')||str_contains((string)$d['detail'],'rpm-admin')||str_contains((string)$d['detail'],'priv')||str_contains((string)$d['detail'],'auth'))$clean=false;
  consent_t('audit rows carry the tenant and ids and counts only',$clean&&count(array_filter($details,fn($d)=>$d['action']==='snmp_discovery_consent_revoked'))>=1);
 }catch(Throwable$e){fwrite(STDERR,'SNMP discovery consent DB test error: '.$e->getMessage()."\n");$fails++;}
 finally{if(isset($admin)&&$admin instanceof PDO){try{$admin->exec("DROP DATABASE IF EXISTS $quoted");}catch(Throwable$e){$fails++;}}}

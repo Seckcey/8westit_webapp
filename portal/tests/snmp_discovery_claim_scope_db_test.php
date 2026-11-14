@@ -140,6 +140,14 @@ try{
   $locked==='locked'&&$committed==='committed'&&$waited>=1.0&&($raced['status']??'')==='no_assignment');
  $pdo->exec('UPDATE network_scan_profiles SET lease_owner_agent_id=NULL,lease_token_hash=NULL,lease_acquired_at=NULL,lease_renewed_at=NULL,lease_expires_at=NULL WHERE tenant_id=1 AND id=3');
 
+ /* Defence in depth: with the lease-state CHECK removed, a lease with no claim time cannot renew past the cap. */
+ $pdo->exec('ALTER TABLE network_scan_profiles DROP CHECK ck_netprof_lease_state');
+ $nullTok=str_repeat('N',43);$nl=$pdo->prepare('UPDATE network_scan_profiles SET lease_owner_agent_id=10,lease_token_hash=?,lease_generation=lease_generation+1,lease_acquired_at=NULL,lease_renewed_at=?,lease_expires_at=? WHERE tenant_id=1 AND id=1');
+ $nl->execute([hash('sha256',$nullTok),$at(300),$at(400)]);$nullGen=(int)$pdo->query('SELECT lease_generation FROM network_scan_profiles WHERE tenant_id=1 AND id=1')->fetchColumn();
+ $nullRenew=snmp_collector_renew($pdo,10,$nullTok,$clock->modify('+300 seconds'),$settings,$nullGen,$scope);
+ scope_t('a scan lease with no claim time is refused at renewal (fails closed)',($nullRenew['status']??'')==='expired');
+ $pdo->exec('UPDATE network_scan_profiles SET lease_owner_agent_id=NULL,lease_token_hash=NULL,lease_acquired_at=NULL,lease_renewed_at=NULL,lease_expires_at=NULL WHERE tenant_id=1 AND id=1');
+
  /* Tenant fence: tenant 2's collector gets nothing from tenant 1's opt-in, and claims only its own profile. */
  $foreign=$claim(0,['restricted'=>true,'profile_ids'=>[1],'health_profile_ids'=>[2,3],'health_device_ids'=>[3,4]],201);
  $own=$claim(0,['restricted'=>true,'profile_ids'=>[200],'health_profile_ids'=>[],'health_device_ids'=>[]],201);
