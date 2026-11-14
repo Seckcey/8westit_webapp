@@ -99,7 +99,7 @@ try {
   await page.goto(base + '/alerts.php');
   await page.locator('#alert-client option[value="10"]').waitFor({ state: 'attached' });
   assert.equal(await page.locator('#alert-client').inputValue(), '10', 'Alerts opens on the remembered client');
-  assert.equal(await chip().innerText(), 'Client: Cedar Ridge Dental', 'with its chip in the head');
+  assert.equal(await chipText(), 'Client: Cedar Ridge Dental', 'with its chip in the head');
   assert.equal(query(), '10', 'and the address says so');
   assert.ok(asked.some((u) => /[?&]client=10(&|$)/.test(u)), 'the list is asked for by that client: ' + asked.join(' '));
   // a new Client choice there is remembered for the other lists, and the list is asked for by that client
@@ -111,7 +111,7 @@ try {
   assert.equal(query(), '20', 'the address follows the choice');
   await page.waitForTimeout(500);   // the choice is remembered by a plain read of the page in the background
   await page.goto(base + '/software.php');
-  assert.equal(await chip().innerText(), 'Client: Bayside Accounting Group', 'Software opens on the client chosen on Alerts');
+  assert.equal(await chipText(), 'Client: Bayside Accounting Group', 'Software opens on the client chosen on Alerts');
   assert.equal(posts.length, postsBefore, 'choosing a client on Alerts sends no action');
   await page.goto(base + '/patches.php?client=10');
 
