@@ -93,6 +93,39 @@ t('app.js: Reveal puts the key on screen as text, never as markup',
     str_contains($handler('data-reveal'), "code.textContent = code.getAttribute('data-secret') || '';")
     && !str_contains($handler('data-reveal'), 'innerHTML'));
 
+/* ── Protection: the secret-page shell while an install review is open, and only then. ──────────── */
+$bd = secret_shell_read('public/bitdefender.php');
+$bdView = secret_shell_read('lib/bitdefender_customer_install_view.php');
+$flagAt = strpos($bd, '$secretPage = !empty($installationReview);');
+$bdHeaders = preg_match_all('~layout_header\(([^;]*?)\);~', $bd, $bh);
+$bdFooters = preg_match_all('~layout_footer\(([^;]*?)\);~', $bd, $bf);
+t('bitdefender.php: one flag, set from the open review once the review is read and before the shell is drawn',
+    substr_count($bd, '$secretPage =') === 1 && $flagAt !== false && strrpos($bd, '$installationReview = ') < $flagAt
+    && $bdHeaders === 1 && $bh[1][0] === "'Protection', \$user, false, \$secretPage" && strpos($bd, 'layout_header(') > $flagAt
+    && $bdFooters === 1 && $bf[1][0] === '$secretPage');
+preg_match_all('~name="review_token" value="<\?= e\(([^)]*)\) \?>"~', $bdView, $printed);
+t('bitdefender.php: every review_token its install view prints is that open review, printed only when it is set',
+    $printed[1] !== [] && array_unique($printed[1]) === ["\$m['installationReview']"]
+    && substr_count($bdView, "!empty(\$m['installationReview'])") === count($printed[1])
+    && str_contains($bd, "'installationReview'"));   // the page hands its review to the view under that name
+preg_match('~\$secretPage = ([^;]+);~', $bd, $flagExpr);
+foreach (['an open review' => [bin2hex(random_bytes(24)), true], 'no review' => [null, false], 'an empty review' => ['', false]]
+    as $case => [$installationReview, $want]) {
+    $on = (bool)eval('return ' . ($flagExpr[1] ?? 'null') . ';');   // the page's own expression, with this review
+    t("bitdefender.php with $case: the flag is " . ($want ? 'on' : 'off'), $on === $want);
+    $headerArgs = str_replace('$secretPage', var_export($on, true), $bh[1][0] ?? '');
+    $footerArgs = str_replace('$secretPage', var_export($on, true), $bf[1][0] ?? '');
+    if ($want) {
+        secret_shell_checks("bitdefender.php with $case", 'bitdefender.php', $headerArgs, $footerArgs);
+    } else {
+        $html = draw('bitdefender.php', $headerArgs, $footerArgs);
+        $csp = (string)($GLOBALS['test_headers']['content-security-policy'] ?? '');
+        t("bitdefender.php with $case: the normal shell, as Protection had before (Westy, search, the 8 West ID picture)",
+            str_contains($csp, 'https://westy.8westit.com') && str_contains($html, 'https://westy.8westit.com/v1/westy-layout.js')
+            && str_contains($html, 'data-mp-palette-open') && str_contains($html, '<img class="w365-avatar"'));
+    }
+}
+
 /* ── Coverage: every page that prints a secret asks for the secret-page shell. ───────────────────── */
 /**
  * Each layout_header() or layout_footer() call in a PHP file, with its arguments as written (spacing
@@ -183,11 +216,14 @@ $plainBranches = [
 ];
 
 // Pages that still draw the normal shell while they print a secret, each with what is left. The check
-// prints each one on every run, and fails once the page is fixed so the entry is taken out.
-$knownGaps = [
-    'public/bitdefender.php' => 'Protection prints a one-time review_token in its one-computer install view '
-        . '(?agent_id=, lib/bitdefender_customer_install_view.php) on the normal shell; whether it moves to the '
-        . 'secret-page shell while a review is open is a separate hardening, not yet ruled on',
+// prints each one on every run, and fails once the page is fixed so the entry is taken out. None now.
+$knownGaps = [];
+
+// A page that prints a secret only in one state draws the secret-page shell exactly in that state: each
+// layout_header() and layout_footer() call passes the page's one flag, which it sets once from that state.
+$conditional = [
+    // Protection holds a one-time review_token only while an install review is open (?agent_id=).
+    'public/bitdefender.php' => '$secretPage',
 ];
 
 $secretPages = [];
@@ -209,12 +245,13 @@ foreach ($secretPages as $rel => $through) {
     $headers = shell_calls($src, 'layout_header');
     $footers = shell_calls($src, 'layout_footer');
     $how = $through === [] ? 'prints a secret' : 'includes ' . implode(', ', $through) . ', which prints a secret';
+    $secret = ['true', $conditional[$rel] ?? 'true'];   // the literal, or this page's own flag
     $open = [];
     foreach ($headers as $call) {
-        if (($call['args'][3] ?? 'false') === 'true' || in_array($call['args'][0] ?? '', $branch['headers'], true)) continue;
+        if (in_array($call['args'][3] ?? 'false', $secret, true) || in_array($call['args'][0] ?? '', $branch['headers'], true)) continue;
         $open[] = 'line ' . $call['line'];
     }
-    $plainFooters = count(array_filter($footers, static fn(array $call): bool => ($call['args'][0] ?? 'false') !== 'true'));
+    $plainFooters = count(array_filter($footers, static fn(array $call): bool => !in_array($call['args'][0] ?? 'false', $secret, true)));
     if (isset($knownGaps[$rel])) {
         echo "  gap  $rel: " . $knownGaps[$rel] . "\n";
         t("coverage: $rel is still a known gap (take it out of \$knownGaps once it draws the secret-page shell)",

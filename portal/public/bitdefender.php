@@ -208,6 +208,11 @@ $model = compact('query', 'clientId', 'client', 'clients', 'clientNames', 'visib
     'ledgerAvailable', 'agentLimitReached', 'customerVisible', 'customerCanMap', 'customerCatalogue',
     'customerError', 'customerNotice', 'customerInventory', 'installationAgent', 'installationContext', 'installationReview', 'installationFlash',
     'installationReplacement', 'canProvision','provisionNotice','provisionOperations','waitingRequests', 'unlinkedEndpoints');
-layout_header('Protection', $user, false);
+// While an install review is open, its one-time review_token is in the page's forms
+// (lib/bitdefender_customer_install_view.php prints them exactly when it is set), so the page draws the
+// secret-page shell: a self-only policy (no Westy script beside the token), no search, nothing cached.
+// bitdefender.js connects nowhere and every form posts back here. Without a review, the normal shell.
+$secretPage = !empty($installationReview);
+layout_header('Protection', $user, false, $secretPage);
 mp_bd_workspace_render($model);
-layout_footer();
+layout_footer($secretPage);
