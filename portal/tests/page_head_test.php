@@ -91,6 +91,25 @@ t('C: a level without a label or an address is left out',
     mp_crumbs([['', 'clients.php'], ['Westy', ''], 'not a pair', ['Westy', 'westy.php']])
         === '<nav class="mp-crumbs" aria-label="Breadcrumb"><ol><li><a href="westy.php">Westy</a></li></ol></nav>');
 t('C: a trail of only half-given levels prints nothing', mp_crumbs([['', ''], ['Westy']]) === '');
+$refused = [];
+foreach (['javascript:alert(1)', 'JaVaScRiPt:alert(1)', 'https://evil.example/x', 'data:text/html,x', 'mailto:a@b.c', 'vbscript:x',
+    '//evil.example/x', '/clients.php', "\\\\evil.example\\x", 'back\\slash.php', "\tjavascript:alert(1)", " clients.php",
+    "java\nscript:alert(1)", "clients.php\x00", 'client.php:8080/x'] as $href) {
+    if (mp_crumbs([['Up', $href]]) !== '') $refused[] = $href;
+}
+t('C: an address with a scheme, another host, a root or backslash path, or a space or control character is left out ('
+    . implode(' | ', array_map('json_encode', $refused)) . ')', $refused === []);
+$kept = [];
+foreach (['clients.php', 'client.php?id=5&tab=a:b', 'clients.php#top', 'westy.php?q=x:y#z', '../../index.php'] as $href) {
+    if (!str_contains(mp_crumbs([['Up', $href]]), '<a href="' . e($href) . '">Up</a>')) $kept[] = $href;
+}
+t('C: a relative path is kept, with a colon only after its / ? or # (' . implode(' | ', $kept) . ')', $kept === []);
+t('C: a refused level is skipped and the rest of the trail stays, without a stray separator',
+    mp_crumbs([['Evil', 'javascript:alert(1)'], ['Clients & computers', 'clients.php']])
+        === '<nav class="mp-crumbs" aria-label="Breadcrumb"><ol><li><a href="clients.php">Clients &amp; computers</a></li></ol></nav>');
+$meta = (string)file_get_contents(__DIR__ . '/../public/suite_customer_metadata.php');
+t('C: Shared client details shows the way up only inside the shell',
+    str_contains($meta, "mp_page_head('Shared client details', \$sharedChrome ? ['crumbs' => [['Clients & computers', 'clients.php']]] : []);"));
 
 /* ── 4. The pages this helper was written for use it. ──────────────────────────────────────────── */
 $pages = ['clients', 'onboarding', 'users', 'branding', 'email_test', 'audit_trail', 'westy', 'westy_diag', 'westy_queue',

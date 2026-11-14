@@ -306,6 +306,11 @@ function mp_name_initials(string $name): string
  * under the trail. Labels and addresses are given as plain text and escaped here. An empty list prints
  * nothing.
  *
+ * A level links up to a page on this site, so its address must be a relative path ("client.php?id=5").
+ * A level whose address has a scheme ("javascript:", "https:"), names another host ("//"), starts at the
+ * root or with a backslash, or holds a space or control character (which a browser strips before reading
+ * it) is left out.
+ *
  * @param list<array{0:string,1:string}> $crumbs [label, href] pairs
  */
 function mp_crumbs(array $crumbs): string
@@ -313,8 +318,12 @@ function mp_crumbs(array $crumbs): string
     $items = '';
     foreach ($crumbs as $crumb) {
         if (!is_array($crumb) || !isset($crumb[0], $crumb[1]) || (string)$crumb[0] === '' || (string)$crumb[1] === '') continue;
+        $href = (string)$crumb[1];
+        // a colon before the first / ? or # is a scheme
+        if (preg_match('/[\x00-\x20\x7F\\\\]/', $href) === 1 || $href[0] === '/'
+            || str_contains((string)preg_split('~[/?#]~', $href, 2)[0], ':')) continue;
         $items .= '<li>' . ($items !== '' ? '<span class="mp-crumb-sep" aria-hidden="true">/</span>' : '')
-            . '<a href="' . e((string)$crumb[1]) . '">' . e((string)$crumb[0]) . '</a></li>';
+            . '<a href="' . e($href) . '">' . e((string)$crumb[0]) . '</a></li>';
     }
     return $items === '' ? '' : '<nav class="mp-crumbs" aria-label="Breadcrumb"><ol>' . $items . '</ol></nav>';
 }
