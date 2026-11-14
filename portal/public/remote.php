@@ -242,7 +242,7 @@ function mp_remote_page_render_handoff(
       <?php if ($verificationTest): ?>
       <div class="mp-panel is-info rc-record">
         <div class="mp-panel-title">Record the result for this computer as it is set up now</div>
-        <div class="mp-panel-sub">Success enables normal Remote In. Failure keeps credentials withheld until a later successful retest.</div>
+        <div class="mp-panel-sub">If it works, Connect is turned on. If it fails, the password stays hidden until a later test works.</div>
         <form method="post" class="inline-form rc-record-form">
           <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
           <input type="hidden" name="action" value="record_verification">
@@ -343,7 +343,7 @@ if ($method === 'POST') {
                 $id,
                 'ok',
                 $isReplacement
-                    ? 'The unattended credential was replaced. Run a new controlled connection test before Remote In can be enabled.'
+                    ? 'The unattended credential was replaced. Run a new controlled connection test before Connect is turned on.'
                     : 'The unattended credential was recorded. Run the controlled connection test next.'
             );
         }
@@ -699,7 +699,7 @@ layout_header(
     <form method="post" class="inline-form">
       <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
       <input type="hidden" name="action" value="launch">
-      <button class="btn-primary">Continue to Remote In</button>
+      <button class="btn-primary">Continue to connect</button>
     </form>
     <?php if ($role === 'admin' && !empty($decision['credential_allowed'])): ?>
     <form method="post" class="inline-form" style="margin-top:10px">

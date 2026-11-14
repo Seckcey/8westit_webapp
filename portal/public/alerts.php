@@ -68,7 +68,7 @@ layout_header('Alerts', $user);
       </tbody>
     </table>
 <details class="alerts-explainer"><summary>How alerts work</summary>
-<p class="muted small alert-legend"><b>I'm on it</b> tells the team you are looking into an alert; it does not fix the computer. <b>Mark resolved</b> closes a computer alert after you have checked it. Network incidents resolve only when fresh readings confirm recovery.</p>
+<p class="muted small alert-legend"><b>I'm on it</b> tells the team you are looking into an alert; it does not fix the computer. <b>Mark resolved</b> closes a computer alert after you have checked it. Network alerts close only when fresh readings show recovery.</p>
 <p>
   <?php if ($rcfg === null): ?>
     Follow-up reminders are <b>off</b> for computer alerts. An open computer alert notifies once and then waits.
@@ -84,7 +84,7 @@ layout_header('Alerts', $user);
     $offDef = (int)(alert_default_thresholds()['offline']['for_min'] ?? 4320);
     $offCfg = (int)($alertsCfg['offline_after_min'] ?? 0);
     $offEff = $offCfg > 0 ? $offCfg : $offDef;
-    $offSrc = $offCfg > 0 ? ($isAdmin ? 'config.php override' : 'workspace setting') : 'built-in default';
+    $offSrc = $offCfg > 0 ? ($isAdmin ? 'config.php override' : 'set for your team') : 'built-in default';
     $offHuman = $offEff % 1440 === 0 ? ((int)($offEff / 1440) . ' day' . ($offEff === 1440 ? '' : 's'))
               : ($offEff % 60 === 0 ? ((int)($offEff / 60) . ' h') : ($offEff . ' min'));
   ?>
@@ -100,7 +100,7 @@ layout_header('Alerts', $user);
       <h3>Computer alert rules</h3>
       <?php if ($isAdmin): ?><button class="btn-sm btn-ghost" id="rule-add">+ Add rule</button><?php else: ?><span class="muted small">MSP administrators manage rules.</span><?php endif; ?>
     </div>
-    <p class="muted small">These rules apply to enrolled computers, not SNMP network-device incidents. The most specific rule wins: <b>Global → Client → Site → Group → Device</b>.
+    <p class="muted small">These rules apply to computers, not to network equipment alerts. The most specific rule wins: <b>Global → Client → Site → Group → Computer</b>.
        Any measurement you don't set here falls back to Milepost's built-in defaults, so alerting
        works out of the box. A custom measurement appears after a successful scheduled script prints
        a full line like <code>MP-METRIC: custom_backup_age_hours=2</code>.</p>
@@ -145,7 +145,7 @@ layout_header('Alerts', $user);
     </div>
     <p class="muted small">While a window is active, computer alerting is <b>fully suppressed</b> for matching
        enrolled computers (no alerts, no notifications) — use it around planned reboots and update work.
-       SNMP network-device incidents are not suppressed by these windows. Scope inherits like rules.
+       Quiet hours do not silence network equipment alerts. Scope inherits like rules.
        Enter times in <b>your local time</b>; Milepost stores them in UTC.</p>
     <div id="mw-list"><p class="small"><span class="mp-skel"></span> <span class="mp-skel"></span></p></div>
 

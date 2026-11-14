@@ -169,7 +169,7 @@ queue_check(str_contains($h, 'id="wq-search" placeholder="Filter by computer, cl
 queue_check(substr_count($h, 'btn-primary') === 1, 'Exactly one filled button on the page');
 $first = substr($h, strpos($h, '<tr data-kind='), 4000);
 queue_check(str_contains($first, 'tag-sev-critical">Urgent</span>') && str_contains($first, 'Storage space needs a check (C:)'), 'The urgent alert is first and says "Urgent"');
-queue_check(preg_match('/<a class="btn-sm btn-primary" href="agent\.php\?id=10&amp;tab=timeline" aria-label="Review issue: FRONTDESK-02">Review<\/a>/', $first) === 1, 'Its Review is the filled button and still names what it reviews');
+queue_check(preg_match('/<a class="btn-sm btn-primary" href="agent\.php\?id=10&amp;tab=timeline" aria-label="Review alert: FRONTDESK-02">Review<\/a>/', $first) === 1, 'Its Review is the filled button and still names what it reviews');
 queue_check(substr_count($h, '>Review</a>') === 5 && substr_count($h, 'class="btn-sm btn-ghost" href="agent.php?id=') === 4, 'Every row has Review');
 queue_check(str_contains($h, 'tag-sev-warning">Can wait</span>') && !str_contains($h, '>Critical<') && !str_contains($h, '>Warning<'), 'Priority is in plain words');
 queue_check(str_contains($h, 'tag-st-acked">Being reviewed</span>') && str_contains($h, 'tag-st-open">Open</span>'), 'Alert status tags');

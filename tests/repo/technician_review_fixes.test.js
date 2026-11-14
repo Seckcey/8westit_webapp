@@ -841,3 +841,31 @@ test('Wording leftovers: update cards named for what they hold, no config.php fo
   assert.ok(noc.includes('data-mute="60"') && noc.includes('data-mute="0"'), 'the same mute requests');
   assert.ok(noc.includes('Capability storage is not ready yet — this card') && !noc.includes('R3 migration'));
 });
+
+test("Audit D8 words on the technician pages: no Remote In, Native management, dashboard, issue or incident", () => {
+  const page = read('portal/public/agent.php');
+  const nativePage = read('portal/lib/native_workspace.php');
+  const remote = read('portal/public/remote.php');
+  const reasons = read('portal/lib/remote_readiness.php');
+  const queueLib = read('portal/lib/work_queue.php');
+  // "Remote In" goes: Connect is the button, remote access the noun (the feed's fixed sentence is reworded on the page)
+  const code = (text) => text.split(/\r?\n/).filter((line) => !/^\s*(\/\/|\*|\/\*)/.test(line)).join('\n');   // comments may keep old names
+  for (const [name, text] of [['agent.php', page], ['remote.php', remote], ['remote reasons', reasons]]) {
+    assert.ok(!/Remote In\b/.test(code(text)), name + ' says Connect or remote access');
+  }
+  assert.ok(workspace.includes("'Remote In remains withheld.': 'Remote access stays off.'"));
+  assert.ok(page.includes("<?= $agentPlatform === 'macos' ? 'Manage this Mac' : 'Manage this Linux computer' ?></a>") && !page.includes('>Native management<'));
+  assert.ok(page.includes('class="btn-ghost" href="native_device.php?id='), 'one filled button in the head');
+  // a computer is removed from Milepost, not from a dashboard; the Mac and Linux page says computer, not device
+  for (const [name, text] of [['agent.php', page], ['native page', nativePage]]) {
+    assert.ok(!/dashboard/i.test(text.replace(/client_dashboard|dashboard\.php/g, '')), name + ' has no dashboard');
+  }
+  assert.ok(page.includes('<button class="btn-sm btn-danger">Remove from Milepost</button>') && nativePage.includes('<summary>Remove from Milepost</summary>'));
+  assert.ok(!/Rename device|Device sections|'Device response'|by the device|on the device|the device's/.test(nativePage));
+  // an alert is reviewed, not an issue; network equipment raises alerts, not incidents
+  assert.ok(queueLib.includes("'review_label' => ['alert' => 'Review alert',") && !queueLib.includes('Review issue'));
+  assert.ok(!read('portal/lib/operator_language.php').includes('Review issue'));
+  assert.ok(!alerts.includes('network-device incidents') && !alerts.includes('Network incidents resolve') && !alerts.includes("'workspace setting'"));
+  assert.ok(!noc.includes('No fleet performance history'), 'the empty chart says computers');
+  assert.ok(!read('portal/public/work_queue.php').includes('workspace AI connection'));
+});

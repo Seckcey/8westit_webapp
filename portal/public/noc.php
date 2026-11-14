@@ -302,7 +302,7 @@ layout_header('Health board', $user);
   <div class="mp-legend" data-chart-legend></div>
   <div class="mp-chart" data-chart-canvas></div>
   <div class="mp-extras" data-chart-extras hidden></div>
-  <p class="muted small mp-chart-empty" data-chart-empty hidden>No fleet performance history yet — samples accrue about once a minute while agents are online.</p>
+  <p class="muted small mp-chart-empty" data-chart-empty hidden>No performance history yet. Readings arrive about once a minute while computers are online.</p>
 </section>
 
 <section class="card noc-busiest">

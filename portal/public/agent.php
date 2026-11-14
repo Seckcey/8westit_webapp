@@ -172,7 +172,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         require_once __DIR__ . '/../lib/native_management.php';
         try { mp_native_save_metadata(db(), $id, $name, $cid); }
         catch (RuntimeException $e) {
-            $_SESSION['mp_flash'] = ['err', $e instanceof PDOException ? 'Device could not be saved.' : $e->getMessage()];
+            $_SESSION['mp_flash'] = ['err', $e instanceof PDOException ? 'The computer could not be saved.' : $e->getMessage()];
             header('Location: agent.php?id=' . $id); exit;
         }
         $_SESSION['mp_flash'] = $reassignBlocked
@@ -376,7 +376,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     } elseif ($action === 'archive') {
         // Archiving removes a device from the fleet view (history kept) — admin-only.
         if (($user['role'] ?? '') !== 'admin') {
-            $_SESSION['mp_flash'] = ['err', 'Only admins can remove a computer from the dashboard.'];
+            $_SESSION['mp_flash'] = ['err', 'Only admins can remove a computer from Milepost.'];
         } else {
             $archive = db()->prepare('UPDATE agents SET is_archived=1 WHERE id=? AND tenant_id=?');
             $archive->execute([$id, tenant_require()]);
@@ -830,7 +830,7 @@ $render_pagehead = function () use ($online, $agent, $id, $wolMac, $wolSender, $
   </h1><span class="ep-presence<?= $online ? ' is-online' : '' ?>"><i></i><?= $online ? 'Online' : 'Offline' ?></span></div></div>
   <div class="ep-heading-actions cp-actions">
     <?php if (in_array($agentPlatform, ['linux', 'macos'], true)): ?>
-      <a class="btn-primary" href="native_device.php?id=<?= $id ?>">Native management</a>
+      <a class="btn-ghost" href="native_device.php?id=<?= $id ?>"><?= $agentPlatform === 'macos' ? 'Manage this Mac' : 'Manage this Linux computer' ?></a>
     <?php endif; ?>
     <?php if (!empty($remoteDecision['launch_allowed'])): ?>
       <a class="btn-primary ep-button ep-button-primary" href="remote.php?id=<?= $id ?>" title="Connect to this computer's screen.">Connect</a>
@@ -1208,7 +1208,7 @@ $render_system = function () use ($au, $online, $agent, $id, $curVer, $auEnabled
         <b><?= $rdRepairRequired ? 'waiting for administrator repair' : ($rdDegraded ? 'degraded and retrying' : 'failed') ?></b> on this computer —
         <?= $rdRepairRequired
             ? 'automatic retry cannot safely change this state. Use Repair remote access below.'
-            : 'Remote In is withheld until the RustDesk service is running and setup reports verified ready.' ?>
+            : 'Connect stays off until the RustDesk service is running and setup reports that it is ready.' ?>
         <span class="muted small"><?= e((string)($rdStatus['provision_detail'] ?? '')) ?></span>
         <?php if ($isWindows && $isAdmin && $rdRepairAgentOk): ?>
           <?php $render_rd_repair(); ?>
@@ -1230,11 +1230,11 @@ $render_system = function () use ($au, $online, $agent, $id, $curVer, $auEnabled
     <?php if ($agentPlatform === 'macos' && empty($remoteDecision['launch_allowed'])): ?>
       <div class="alert <?= !empty($remoteDecision['attended_launch_allowed']) ? 'alert-info' : 'alert-warning' ?>">
         <?php if (!empty($remoteDecision['attended_launch_allowed'])): ?>
-          <b>Attended Remote In is available.</b> The person at the Mac clicks Accept in RustDesk.
-          Unattended access is still withheld:
+          <b>You can connect with the person's OK.</b> The person at the Mac clicks Accept in RustDesk.
+          Connecting when nobody is there is still off:
         <?php else: ?>
-          <b>Mac Remote In is withheld.</b> Milepost has not verified every required local fact and the
-          current endpoint generation.
+          <b>Remote access isn't ready on this Mac.</b> Milepost has not yet confirmed everything it checks on
+          this computer as it is set up now.
         <?php endif; ?>
         <?php if (!empty($remoteDecision['reason_codes'])): ?>
           <ul><?php foreach ((array)$remoteDecision['reason_codes'] as $reasonCode): ?>
@@ -1675,8 +1675,8 @@ $render_archive = function () use ($csrf, $isAdmin, $agentPlatform): void {
     <p class="muted small">Revokes this Linux agent's bearer token. On its next request the agent persists a local stop and does not reuse its enrollment key automatically. A local identity replacement or purge/reinstall is required to enroll again.</p>
     <form method="post" data-cp-confirm="Revoke this Linux agent token?" data-cp-confirm-body="The agent will stop and must be enrolled again on the computer itself." data-cp-confirm-ok="Revoke token" data-cp-confirm-danger>
   <?php else: ?>
-    <p class="muted small">Revokes this computer's bearer token — use after a suspected compromise. The agent re-enrolls itself on its next check-in using the enrollment key stored on the device; no reinstall needed.</p>
-    <form method="post" data-cp-confirm="Reset the token for this computer?" data-cp-confirm-body="It briefly drops off the dashboard and enrolls again on its next check-in." data-cp-confirm-ok="Reset token" data-cp-confirm-danger>
+    <p class="muted small">Revokes this computer's bearer token — use after a suspected compromise. The agent re-enrolls itself on its next check-in using the install key saved on the computer; no reinstall needed.</p>
+    <form method="post" data-cp-confirm="Reset the token for this computer?" data-cp-confirm-body="It briefly drops out of Milepost and signs in again on its next check-in." data-cp-confirm-ok="Reset token" data-cp-confirm-danger>
   <?php endif; ?>
     <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
     <input type="hidden" name="action" value="reset_token">
@@ -1685,12 +1685,12 @@ $render_archive = function () use ($csrf, $isAdmin, $agentPlatform): void {
 </details>
 <?php endif; ?>
 <details class="card danger mp-adv mp-adv-danger" id="remove-computer">
-  <summary>Remove this computer from the dashboard</summary>
-  <p class="muted small">Removing takes this computer off the dashboard and stops monitoring it here. Its history is kept.</p>
-  <form method="post" data-cp-confirm="Remove this computer from the dashboard?" data-cp-confirm-body="Milepost will stop showing and monitoring it here. Its history is kept." data-cp-confirm-ok="Remove computer" data-cp-confirm-danger>
+  <summary>Remove this computer from Milepost</summary>
+  <p class="muted small">Removing takes this computer off Milepost's lists and stops monitoring it. Its history is kept.</p>
+  <form method="post" data-cp-confirm="Remove this computer from Milepost?" data-cp-confirm-body="Milepost will stop showing and monitoring it here. Its history is kept." data-cp-confirm-ok="Remove computer" data-cp-confirm-danger>
     <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
     <input type="hidden" name="action" value="archive">
-    <button class="btn-sm btn-danger">Remove from dashboard</button>
+    <button class="btn-sm btn-danger">Remove from Milepost</button>
   </form>
 </details>
 <?php
