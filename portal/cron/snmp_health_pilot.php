@@ -19,7 +19,11 @@ const MP_SNMP_HEALTH_PILOT_USAGE='usage: sudo php /srv/8west/apps/milepost/curre
     .' [start-monitoring only: --confirm=START_ONGOING_SNMPV3_HEALTH_MONITORING]'
     .' | enable-interfaces|disable-interfaces|enable-lldp|disable-lldp (same scope arguments)'
     .' --confirm=ENABLE_SNMP_INTERFACES_FOR_ADMITTED_DEVICES|DISABLE_SNMP_INTERFACES_FOR_ADMITTED_DEVICES'
-    .'|ENABLE_SNMP_LLDP_FOR_ADMITTED_DEVICES|DISABLE_SNMP_LLDP_FOR_ADMITTED_DEVICES';
+    .'|ENABLE_SNMP_LLDP_FOR_ADMITTED_DEVICES|DISABLE_SNMP_LLDP_FOR_ADMITTED_DEVICES'
+    .' | enable-discovery (same scope arguments) --discovery-profile=ID --approver-user-id=ID --range=CIDR [--range=...]'
+    .' --confirm=ENABLE_SNMP_DISCOVERY_BESIDE_ADMITTED_HEALTH | --check'
+    .' | disable-discovery (same scope arguments) [--discovery-profile=ID ...] --confirm=DISABLE_SNMP_DISCOVERY_BESIDE_ADMITTED_HEALTH';
+const MP_SNMP_DISCOVERY_MODES=['enable-discovery','disable-discovery'];
 /* Reviewed steps that switch one extra read-only operation on or off beside ongoing health
    monitoring. start-monitoring stays strict: every extra is off at that transition. */
 const MP_SNMP_HEALTH_EXTRA_MODES=[
@@ -48,12 +52,15 @@ if(!defined('MP_SNMP_HEALTH_PILOT_CONFIG_DIR_MODE'))define('MP_SNMP_HEALTH_PILOT
 function snmp_health_pilot_cli_parse(array$argv):?array
 {
     $mode=(string)($argv[1]??'');
-    $extra=MP_SNMP_HEALTH_EXTRA_MODES[$mode]??null;
-    if(!in_array($mode,['audit','start','audit-monitoring','start-monitoring','stop'],true)&&$extra===null)return null;
-    $single=[];$targets=[];$automatic=false;
+    $extra=MP_SNMP_HEALTH_EXTRA_MODES[$mode]??null;$scan=in_array($mode,MP_SNMP_DISCOVERY_MODES,true);
+    if(!in_array($mode,['audit','start','audit-monitoring','start-monitoring','stop'],true)&&$extra===null&&!$scan)return null;
+    $single=[];$targets=[];$automatic=false;$check=false;$profiles=[];$ranges=[];
     foreach(array_slice($argv,2)as$arg){
         if($arg==='--automatic'){
             if($automatic||$mode!=='stop')return null;$automatic=true;continue;
+        }
+        if($arg==='--check'){
+            if($check||$mode!=='enable-discovery')return null;$check=true;continue;
         }
         if(!is_string($arg)||preg_match('/^--([a-z-]+)=(.*)$/D',$arg,$m)!==1)return null;
         $key=$m[1];$value=$m[2];
@@ -61,7 +68,15 @@ function snmp_health_pilot_cli_parse(array$argv):?array
             if(preg_match('/^(\d+):(\d+):(\d+):([0-9.]+)$/D',$value,$t)!==1)return null;
             $targets[]=['profile_id'=>$t[1],'collector_id'=>$t[2],'device_id'=>$t[3],'ip'=>$t[4]];continue;
         }
-        if(!in_array($key,['tenant-id','client-id','agent-id','duration-hours','confirm'],true)||isset($single[$key]))return null;
+        if($scan&&$key==='discovery-profile'){
+            if(preg_match('/^[1-9]\d{0,9}$/D',$value)!==1||isset($profiles[$value]))return null;$profiles[$value]=(int)$value;continue;
+        }
+        if($scan&&$key==='range'){
+            if($mode!=='enable-discovery'||preg_match('/^\d{1,3}(\.\d{1,3}){3}\/\d{1,2}$/D',$value)!==1||count($ranges)>=16)return null;
+            $ranges[]=$value;continue;
+        }
+        $allowed=['tenant-id','client-id','agent-id','duration-hours','confirm'];if($mode==='enable-discovery')$allowed[]='approver-user-id';
+        if(!in_array($key,$allowed,true)||isset($single[$key]))return null;
         $single[$key]=$value;
     }
     foreach(['tenant-id','client-id','agent-id']as$key)if(!isset($single[$key]))return null;
@@ -71,10 +86,20 @@ function snmp_health_pilot_cli_parse(array$argv):?array
         if(($single['confirm']??'')!=='START_ONGOING_SNMPV3_HEALTH_MONITORING'||isset($single['duration-hours']))return null;
     }elseif($extra!==null){
         if(($single['confirm']??'')!==$extra['confirm']||isset($single['duration-hours'])||$targets===[])return null;
+    }elseif($mode==='enable-discovery'){
+        /* --check is the dry run: it takes no confirmation. A real run takes exactly the typed one. */
+        if(isset($single['duration-hours'])||$targets===[]||count($profiles)!==1||$ranges===[]
+            ||preg_match('/^[1-9]\d{0,9}$/D',(string)($single['approver-user-id']??''))!==1)return null;
+        if($check?isset($single['confirm']):($single['confirm']??'')!=='ENABLE_SNMP_DISCOVERY_BESIDE_ADMITTED_HEALTH')return null;
+    }elseif($mode==='disable-discovery'){
+        if(($single['confirm']??'')!=='DISABLE_SNMP_DISCOVERY_BESIDE_ADMITTED_HEALTH'||isset($single['duration-hours'])||$targets===[])return null;
     }elseif(isset($single['duration-hours'])||isset($single['confirm']))return null;
     $spec=['tenant_id'=>$single['tenant-id'],'client_id'=>$single['client-id'],'agent_id'=>$single['agent-id'],
         'duration_hours'=>$single['duration-hours']??null,'targets'=>$targets];
-    return['mode'=>$mode,'spec'=>$spec,'automatic'=>$automatic];
+    $out=['mode'=>$mode,'spec'=>$spec,'automatic'=>$automatic];
+    if($scan)$out['discovery']=['profile_ids'=>array_values($profiles),'ranges'=>$ranges,'check'=>$check,
+        'approver_user_id'=>isset($single['approver-user-id'])?(int)$single['approver-user-id']:null];
+    return$out;
 }
 
 /** @return array{exit:int,stdout:string,stderr:string} */
@@ -292,6 +317,20 @@ function snmp_health_pilot_config_write(bool$expected,bool$desired,string$operat
     snmp_health_pilot_config_publish($snapshot,$updated,$operationToken);
 }
 
+/** Atomically changes only the discovery_enabled literal after the same content+inode CAS. */
+function snmp_health_pilot_config_write_discovery(bool$expected,bool$desired,string$operationToken,?array$expectedSnapshot=null):void
+{
+    if($operationToken===''||!snmp_health_pilot_operation_lock_owned($operationToken))
+        throw new RuntimeException('config operation lock refused');
+    $snapshot=snmp_health_pilot_config_snapshot();$source=$snapshot['source'];
+    if($expectedSnapshot!==null&&!snmp_health_pilot_config_snapshot_matches($expectedSnapshot,$snapshot))
+        throw new RuntimeException('config changed after preflight');
+    $updated=snmp_health_pilot_config_discovery_transition($source,$expected,$desired);
+    if($updated===null)throw new RuntimeException('config gate refused');
+    if($updated===$source)return;
+    snmp_health_pilot_config_publish($snapshot,$updated,$operationToken);
+}
+
 /** Atomically changes only one extra-operation switch literal after the same content+inode CAS. */
 function snmp_health_pilot_config_write_extra(string$switch,bool$expected,bool$desired,string$operationToken,
     ?array$expectedSnapshot=null):void
@@ -461,6 +500,10 @@ function snmp_health_pilot_stop_config_kill(bool&$otherGatesKnown,bool&$otherGat
     if($literals['polling_enabled']['value']===true){
         try{snmp_health_pilot_config_write(true,false,$operationToken,true);}catch(Throwable$ignored){$writeFailed=true;}
     }
+    /* Scanning beside health ends with its admission: Stop closes the discovery literal too. */
+    if($literals['discovery_enabled']['value']===true){
+        try{snmp_health_pilot_config_write_discovery(true,false,$operationToken);}catch(Throwable$ignored){$writeFailed=true;}
+    }
     try{$afterSnapshot=snmp_health_pilot_config_snapshot();}
     catch(Throwable$ignored){
         if($writeFailed)throw new RuntimeException('stop config publish refused');
@@ -527,6 +570,7 @@ try{
     $bootstrapConfigSnapshot=snmp_health_pilot_config_snapshot();
     require_once __DIR__.'/../lib/snmp_health_pilot.php';
     require_once __DIR__.'/../lib/snmp_client_secrets.php';
+    require_once __DIR__.'/../lib/snmp_discovery_controller.php';
     $bootstrapConfigConfirmed=snmp_health_pilot_config_snapshot();
     if(!snmp_health_pilot_config_snapshot_matches($bootstrapConfigSnapshot,$bootstrapConfigConfirmed))
         throw new RuntimeException('bootstrap config changed');
@@ -595,6 +639,9 @@ try{
                         $lock=true;
                         try{
                             $stopped=snmp_health_pilot_db_stop($pdo,$spec,$stateScopeMatched);
+                            /* Quiet the opted-in scan profiles; their consent stays as it is. */
+                            $scanProfiles=$stateScopeMatched?array_map('intval',$existing[MP_SNMP_DISCOVERY_OPT_IN]??[]):[];
+                            $stopped['discovery']=snmp_discovery_stop_cleanup($pdo,$spec['tenant_id'],$spec['client_id'],$scanProfiles,$existing);
                             foreach(snmp_health_pilot_tenant_ids($pdo)as$tenantId){
                                 $cancelled=snmp_credential_tests_emergency_cancel(
                                     $pdo,$tenantId,$stopRequestToken,$operationToken
@@ -759,6 +806,36 @@ try{
         snmp_health_pilot_start_finalize($operationToken,$receipt);
         snmp_health_pilot_emit($receipt,0);
     }
+    if(in_array($parsed['mode'],MP_SNMP_DISCOVERY_MODES,true)){
+        /* Network scanning beside ongoing health. Health is never paused: the admission keeps its
+           health core and only gains or loses the discovery opt-in. */
+        $admission=snmp_health_pilot_window_load(null,false,$operationToken);
+        $io=['permitted'=>static fn():bool=>snmp_health_pilot_start_permitted($operationToken),
+            'write_admission'=>static function(array$state)use($gid,$operationToken):void{
+                snmp_health_pilot_fixed_json_write(MP_SNMP_HEALTH_PILOT_STATE_PATH,$state,0640,0,$gid);
+                if(snmp_health_pilot_window_load(null,false,$operationToken)!==$state)throw new RuntimeException('discovery admission verification refused');
+            },
+            'write_config'=>static function(bool$from,bool$to,bool$cas)use($operationToken,$lockedConfigSnapshot):void{
+                /* The step's own write compares against the snapshot taken under the lock, like the
+                   port-listing and link-mapping steps; undoing a failed step does not. */
+                snmp_health_pilot_config_write_discovery($from,$to,$operationToken,$cas?$lockedConfigSnapshot:null);
+            },
+            'read_config'=>static fn():string=>snmp_health_pilot_config_snapshot()['source'],
+            'read_admission'=>static fn():?array=>snmp_health_pilot_window_load(null,false,$operationToken)];
+        $scan=$parsed['discovery'];
+        try{
+            $result=$parsed['mode']==='enable-discovery'
+                ?snmp_discovery_enable($pdo,$spec,$admission,$raw,$lockedConfigSnapshot['source'],$scan['profile_ids'][0],
+                    (int)$scan['approver_user_id'],$scan['ranges'],$io,$scan['check'])
+                :snmp_discovery_disable($pdo,$spec,$admission,$lockedConfigSnapshot['source'],$scan['profile_ids'],$io);
+        }catch(SnmpDiscoveryStepFailed$e){$receipt['compensation']=$e->compensation;throw$e;}
+        $receipt=array_merge($receipt,$result);
+        if(!$receipt['ok']&&!$scan['check'])throw new RuntimeException('discovery enable refused');
+        snmp_health_pilot_unlock($pdo);$lock=false;
+        if($scan['check']){snmp_health_pilot_operation_lock_release($operationToken);$operationToken='';snmp_health_pilot_emit($receipt,$receipt['ok']?0:1);}
+        snmp_health_pilot_start_finalize($operationToken,$receipt);
+        snmp_health_pilot_emit($receipt,0);
+    }
     if($audit){
         $runtime=snmp_health_pilot_runtime_preflight($raw,false,$ongoing);$database=snmp_health_pilot_db_preflight($pdo,$spec);
         $statePresent=snmp_health_pilot_state_exists();
@@ -773,6 +850,7 @@ try{
         $receipt['monitoring_gate']=snmp_health_monitoring_gate_status($raw,$gateWindow,$gateStop,
             !$gateStop&&$gateWindow===null?snmp_health_pilot_refused_state_peek():null);
         fwrite(STDERR,$receipt['monitoring_gate']['line'].PHP_EOL);
+        if($ongoing)$receipt['discovery']=snmp_discovery_audit($pdo,$gateWindow,$raw);
         $receipt['ok']=$configTransitionReady&&$runtime['ok']&&$database['ok']&&!$statePresent&&$autostopAbsent
             &&snmp_health_pilot_start_permitted($operationToken);
         snmp_health_pilot_unlock($pdo);$lock=false;snmp_health_pilot_operation_lock_release($operationToken);$operationToken='';

@@ -74,8 +74,8 @@ try{
             $lease['limits']=['max_neighbors'=>MP_SNMP_LLDP_MAX_NEIGHBORS,'deadline_sec'=>60];
         }else{
             $lease['operation']='discovery';
-            $lease['limits']=['max_hosts'=>4096,'max_concurrency'=>32,'timeout_ms'=>1000,
-                'retries'=>1,'deadline_sec'=>90,'max_report_devices'=>MP_SNMP_MAX_REPORT_DEVICES];
+            /* A scan beside health carries its own gentle limits from the claim; they always win. */
+            $lease['limits']=snmp_polling_discovery_api_limits($claim['lease']);
         }
         json_out(['ok'=>true,'status'=>'assigned','lease'=>$lease]);
     }

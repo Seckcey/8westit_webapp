@@ -206,6 +206,9 @@ $ddl = [
         node_key VARCHAR(96) NOT NULL, PRIMARY KEY (tenant_id, client_id, node_key)) ENGINE=InnoDB",
     "CREATE TABLE network_map_edits (id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
         tenant_id INT NOT NULL DEFAULT 1, client_id INT NOT NULL DEFAULT 1) ENGINE=InnoDB",
+    // Network scanning consent: registered in tenant_scoped_tables(), so the owner-table sweep needs it.
+    "CREATE TABLE network_scan_consents (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+        tenant_id INT NOT NULL DEFAULT 1, client_id INT NOT NULL DEFAULT 1, profile_id INT NOT NULL DEFAULT 1) ENGINE=InnoDB",
     "CREATE TABLE users (id INT AUTO_INCREMENT PRIMARY KEY, tenant_id INT NOT NULL DEFAULT 1,
         username VARCHAR(64) NOT NULL, email VARCHAR(190) NULL, is_active TINYINT NOT NULL DEFAULT 1) ENGINE=InnoDB",
     "CREATE TABLE scripts (id INT AUTO_INCREMENT PRIMARY KEY, tenant_id INT NULL,
@@ -2349,7 +2352,7 @@ $legacyAbsentNetworkTables = [
     'network_lldp_neighbors', 'network_lldp_runs',
     'network_device_metric_rollups', 'network_device_metric_samples', 'network_device_poll_state',
     'network_poll_run_targets', 'network_poll_runs', 'network_device_addresses', 'network_devices',
-    'network_scan_runs', 'network_collectors', 'network_scan_profiles',
+    'network_scan_runs', 'network_scan_consents', 'network_collectors', 'network_scan_profiles',
     'network_credential_tests', 'network_credential_receipts', 'network_credentials',
 ];
 foreach ($legacyAbsentNetworkTables as $networkTable) {

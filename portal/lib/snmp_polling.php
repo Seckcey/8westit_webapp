@@ -221,8 +221,21 @@ function snmp_polling_report_sanitize($raw, int $clientId, array $cidrs): ?array
     ];
 }
 
+/**
+ * The `limits` the collector API sends with a discovery lease. A claim beside health sets its own,
+ * gentler limits in the lease, and those always win; the discovery-only scope keeps the old defaults.
+ * @return array<string,int>
+ */
+function snmp_polling_discovery_api_limits(array $claimLease): array
+{
+    $defaults=['max_hosts'=>4096,'max_concurrency'=>32,'timeout_ms'=>1000,'retries'=>1,'deadline_sec'=>90,
+        'max_report_devices'=>MP_SNMP_MAX_REPORT_DEVICES];
+    $claimed=$claimLease['limits']??null;
+    return is_array($claimed)?array_replace($defaults,$claimed):$defaults;
+}
+
 /** @return array{run_id:int,credential:array<string,string>} */
-function snmp_polling_materialize_assignment(PDO $pdo,int $agentId,string $agentBearer,array $lease,?array $rawSettings=null):array
+function snmp_polling_materialize_assignment(PDO $pdo,int $agentId,string $agentBearer,array $lease,?array $rawSettings=null,?array $discoveryScope=null):array
 {
     $settings=snmp_foundation_settings($rawSettings);$master=snmp_polling_master_secret($rawSettings);
     if(!$settings['discovery_enabled']||$master===null)throw new RuntimeException('SNMP polling is unavailable');
@@ -252,6 +265,8 @@ function snmp_polling_materialize_assignment(PDO $pdo,int $agentId,string $agent
             (tenant_id,profile_id,collector_agent_id,run_status,queued_at,started_at)
             VALUES(?,?,?,'running',NOW(),NOW())",$tenantId);
         $insert->execute([$tenantId,$profileId,$agentId]);$runId=(int)$pdo->lastInsertId();if($runId<=0)throw new RuntimeException('scan run was not created');
+        if(snmp_discovery_scope_resolve($discoveryScope,$rawSettings,$tenantId,$clientId,$agentId)['restricted'])
+            mp_audit_write($pdo,$tenantId,null,$agentId,'snmp_discovery_run_started','run='.$runId.' profile='.$profileId.' collector='.$agentId,'',true);
         $leaseExpiry=new DateTimeImmutable((string)$row['lease_expires_at'],new DateTimeZone('UTC'));
         $ttl=(new DateTimeImmutable('now',new DateTimeZone('UTC')))->modify('+'.MP_SNMP_CREDENTIAL_TTL_SEC.' seconds');
         $expiresAt=snmp_collector_db_time($ttl<$leaseExpiry?$ttl:$leaseExpiry);
@@ -283,7 +298,7 @@ function snmp_polling_health_owned_match(PDO $pdo,int $tenantId,int $clientId,st
 }
 
 /** @return array{status:string,devices:int} */
-function snmp_polling_ingest_report(PDO $pdo,int $agentId,array $raw,?array $rawSettings=null):array
+function snmp_polling_ingest_report(PDO $pdo,int $agentId,array $raw,?array $rawSettings=null,?array $discoveryScope=null):array
 {
     $settings=snmp_foundation_settings($rawSettings);if(!$settings['discovery_enabled'])return ['status'=>'disabled','devices'=>0];
     if($pdo->inTransaction()||!$pdo->beginTransaction())throw new RuntimeException('SNMP report transaction unavailable');
@@ -345,6 +360,10 @@ function snmp_polling_ingest_report(PDO $pdo,int $agentId,array $raw,?array $raw
         $finish->execute([$report['status'],$report['failure_code'],$report['hosts_attempted'],$report['hosts_reachable'],
             $report['devices_identified'],$report['is_truncated']?1:0,$tenantId,$report['run_id'],$profileId,$agentId]);
         if($finish->rowCount()!==1)throw new RuntimeException('scan run completion lost ownership');
+        if(snmp_discovery_scope_resolve($discoveryScope,$rawSettings,$tenantId,$clientId,$agentId)['restricted'])
+            mp_audit_write($pdo,$tenantId,null,$agentId,'snmp_discovery_run_finished','run='.$report['run_id'].' profile='.$profileId
+                .' status='.$report['status'].' attempted='.$report['hosts_attempted'].' reachable='.$report['hosts_reachable']
+                .' identified='.$report['devices_identified'].' truncated='.($report['is_truncated']?1:0),'',true);
         if($report['status']!=='failed'){
             $collector=tenant_prepare($pdo,'UPDATE network_collectors SET last_success_at=NOW() WHERE tenant_id=? AND profile_id=? AND agent_id=?',$tenantId);
             $collector->execute([$tenantId,$profileId,$agentId]);

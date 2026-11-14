@@ -65,26 +65,28 @@ try{
     $admin->exec("CREATE DATABASE $quoted CHARACTER SET utf8mb4 COLLATE utf8mb4_bin");
     $pdo=new PDO($dsn.';dbname='.$schema,$user,$pass,$opts);$pdo->exec("SET time_zone = '+00:00'");
     $pdo->exec("CREATE TABLE tenants(id INT UNSIGNED NOT NULL,status ENUM('active','suspended','closed') NOT NULL DEFAULT 'active',PRIMARY KEY(id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin");
-    $pdo->exec('CREATE TABLE users(id INT UNSIGNED NOT NULL,tenant_id INT UNSIGNED NOT NULL,PRIMARY KEY(id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin');
+    $pdo->exec("CREATE TABLE users(id INT UNSIGNED NOT NULL,tenant_id INT UNSIGNED NOT NULL,username VARCHAR(64) NOT NULL DEFAULT '',role ENUM('admin','tech') NOT NULL DEFAULT 'admin',is_active TINYINT(1) NOT NULL DEFAULT 1,PRIMARY KEY(id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin");
+    $pdo->exec("CREATE TABLE audit_log(id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,tenant_id INT UNSIGNED NULL,user_id INT UNSIGNED NULL,agent_id INT UNSIGNED NULL,action VARCHAR(64) NOT NULL,detail VARCHAR(512) NOT NULL DEFAULT '',ip VARCHAR(45) NOT NULL DEFAULT '',created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,PRIMARY KEY(id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin");
     $pdo->exec('CREATE TABLE clients(id INT UNSIGNED NOT NULL,tenant_id INT UNSIGNED NOT NULL,PRIMARY KEY(id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin');
     $pdo->exec('CREATE TABLE sites(id INT UNSIGNED NOT NULL,client_id INT UNSIGNED NOT NULL,PRIMARY KEY(id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin');
     $pdo->exec("CREATE TABLE agents(id INT UNSIGNED NOT NULL,tenant_id INT UNSIGNED NOT NULL,client_id INT UNSIGNED NULL,
         site_id INT UNSIGNED NULL,is_archived TINYINT(1) NOT NULL DEFAULT 0,os_name VARCHAR(128) NOT NULL DEFAULT '',
-        agent_version VARCHAR(32) NOT NULL DEFAULT '',last_seen_at DATETIME NULL,capabilities_json TEXT NULL,PRIMARY KEY(id))
+        agent_version VARCHAR(32) NOT NULL DEFAULT '',last_seen_at DATETIME NULL,capabilities_json TEXT NULL,local_ip VARCHAR(45) NOT NULL DEFAULT '192.168.0.20',PRIMARY KEY(id))
         ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin");
     require_once __DIR__.'/sql_file.php';
     $migrations=dirname(__DIR__).'/db/migrations/';
     foreach(['2026-08-13_phase7_3_snmp_foundation.sql','2026-08-13_phase7_3_snmp_client_secrets.sql',
         '2026-08-14_phase7_3_snmp_health_monitoring.sql','2026-08-14_phase7_3_snmp_interfaces.sql',
         '2026-08-15_phase7_3_snmp_lldp_topology.sql',
-        '2026-08-16_phase7_3_snmp_interface_history.sql','2026-08-16_phase7_3_snmp_network_rules.sql']as$file)
+        '2026-08-16_phase7_3_snmp_interface_history.sql','2026-08-16_phase7_3_snmp_network_rules.sql',
+        '2026-11-15_snmp_discovery_consents.sql']as$file)
         mp_test_execute_sql_file($pdo,$migrations.$file);
 
     $portal=dirname(__DIR__);
     foreach(['bootstrap.php','snmp_foundation.php','tenancy.php','capabilities.php','snmp_collector_contract.php',
         'snmp_polling.php','snmp_network_alerts.php','snmp_health_monitoring.php','snmp_health_pilot_stop.php',
         'snmp_health_pilot.php','snmp_health_assignment.php','snmp_interface_history.php','snmp_network_rules.php',
-        'snmp_interfaces.php','snmp_lldp_topology.php','snmp_monitoring_gate_notice.php']as$file)
+        'snmp_interfaces.php','snmp_lldp_topology.php','snmp_monitoring_gate_notice.php','snmp_discovery_consent.php']as$file)
         if(!copy($portal.'/lib/'.$file,$root.'/portal/lib/'.$file))throw new RuntimeException('fixture copy failed');
     $master=str_repeat('M',32);
     $health=['discovery_enabled'=>false,'polling_enabled'=>true,'interfaces_enabled'=>false,'lldp_topology_enabled'=>false,
@@ -105,7 +107,7 @@ try{
     require_once $root.'/portal/lib/snmp_monitoring_gate_notice.php';
 
     $pdo->exec("INSERT INTO tenants(id,status)VALUES(1,'active')");
-    $pdo->exec('INSERT INTO users(id,tenant_id)VALUES(1,1)');
+    $pdo->exec("INSERT INTO users(id,tenant_id,username,role)VALUES(1,1,'rpm-admin','admin')");
     $pdo->exec('INSERT INTO clients(id,tenant_id)VALUES(11,1)');
     $pdo->exec('INSERT INTO sites(id,client_id)VALUES(111,11)');
     $now=new DateTimeImmutable('now',new DateTimeZone('UTC'));
@@ -363,15 +365,48 @@ try{
         snmp_discovery_scope_runtime(2,11,10)===snmp_discovery_scope_none()
         &&snmp_discovery_scope_runtime(1,12,10)===snmp_discovery_scope_none()
         &&snmp_discovery_scope_runtime(1,11,11)===snmp_discovery_scope_none());
+    /* The production path end to end: config file through the request path's global, root-owned
+       admission with the opt-in, no explicit settings or scope anywhere. */
     $setSnmp(array_replace($health,['discovery_enabled'=>true]));
-    $gated=snmp_collector_claim($pdo,10,$scanClock);
-    $setSnmp($health);
-    ox_t('through the config file the gate still turns scanning off beside an admission (it opens only in the gate change)',($gated['status']??'')==='disabled');
-    $scanClaim=snmp_collector_claim($pdo,10,$scanClock,$scanSettings,$runtimeScope);
-    ox_t('with the runtime scope and health clear, a scan is claimed on profile 5 only',
-        ($scanClaim['status']??'')==='assigned'&&(int)($scanClaim['lease']['profile_id']??0)===5);
+    $healthBeside=snmp_health_runtime_ready(null,$pdo);
+    $noConsent=snmp_collector_claim($pdo,10,$scanClock);
+    require_once $root.'/portal/lib/snmp_discovery_consent.php';snmp_discovery_consent_record($pdo,1,11,5,1,'ALLOW_NETWORK_SCAN');
+    $scanClaim=snmp_collector_claim($pdo,10,$scanClock);
+    ox_t('through the config file and the real admission, scanning runs beside health: consent first, then profile 5 only',
+        $healthBeside&&($noConsent['status']??'')==='no_assignment'
+        &&($scanClaim['status']??'')==='assigned'&&(int)($scanClaim['lease']['profile_id']??0)===5
+        &&($scanClaim['lease']['limits']['max_concurrency']??0)===8);
+    /* A full health cycle while the scan lease on profile 5 is held, all through the production path:
+       claim, materialize and report. Samples are written, next_poll_at advances, the scan lease is untouched. */
+    $scanLease=static fn():array|false=>$pdo->query('SELECT lease_owner_agent_id,lease_token_hash,lease_generation,lease_acquired_at,lease_expires_at
+        FROM network_scan_profiles WHERE tenant_id=1 AND id=5')->fetch();
+    $scanBefore=$scanLease();
+    $pdo->exec("UPDATE network_device_poll_state SET last_attempt_at=UTC_TIMESTAMP()-INTERVAL 10 MINUTE,
+        last_success_at=IF(last_success_at IS NULL,NULL,UTC_TIMESTAMP()-INTERVAL 10 MINUTE),
+        last_failure_at=IF(last_failure_at IS NULL,NULL,UTC_TIMESTAMP()-INTERVAL 11 MINUTE),
+        next_poll_at=UTC_TIMESTAMP()-INTERVAL 1 MINUTE WHERE tenant_id=1 AND device_id IN (1,2)");
+    $samplesBefore=(int)$pdo->query('SELECT COUNT(*) FROM network_device_metric_samples WHERE tenant_id=1')->fetchColumn();
+    $hc=snmp_health_claim($pdo,10);$hcLease=$hc['lease']??[];
+    $hm=($hc['status']??'')==='assigned'?snmp_health_materialize_assignment($pdo,10,$bearer,$hcLease):[];
+    $hs=$hm!==[]?snmp_health_ingest_report($pdo,10,$healthReport($hcLease,$hm)):[];
+    $polled=array_map(static fn(array$t):int=>(int)$t['device_id'],$hcLease['targets']??[]);
+    $nextAfter=$polled===[]?[]:$pdo->query('SELECT next_poll_at FROM network_device_poll_state WHERE tenant_id=1 AND device_id IN ('
+        .implode(',',$polled).')')->fetchAll(PDO::FETCH_COLUMN);
+    $nowDb=(string)$pdo->query('SELECT UTC_TIMESTAMP()')->fetchColumn();
+    ox_t('a full health cycle runs while a scan lease is held: samples written, next poll advanced, scan lease untouched',
+        ($hc['status']??'')==='assigned'&&$polled!==[]&&$hs!==[]
+        &&(int)$pdo->query('SELECT COUNT(*) FROM network_device_metric_samples WHERE tenant_id=1')->fetchColumn()>$samplesBefore
+        &&$nextAfter!==[]&&min($nextAfter)>$nowDb&&$scanLease()===$scanBefore&&$scanBefore['lease_owner_agent_id']!==null);
+    if(($hcLease['lease_token']??'')!=='')snmp_collector_release($pdo,10,(string)$hcLease['lease_token'],(int)$hcLease['generation']);
     if(($scanClaim['status']??'')==='assigned')snmp_collector_release($pdo,10,(string)$scanClaim['lease']['lease_token'],(int)$scanClaim['lease']['generation']);
+    /* Remove the opt-in while the literal stays on: everything closes, health included, as before (d). */
     $writeState($admission);
+    $closed=snmp_collector_claim($pdo,10,$scanClock);$healthClosed=snmp_health_runtime_ready(null,$pdo);
+    $closedGate=snmp_health_monitoring_gate_status_current();
+    $setSnmp($health);
+    ox_t('discovery on without the opt-in closes every path, health included, and the warning says why',
+        ($closed['status']??'')==='disabled'&&$healthClosed===false&&$closedGate['blocked']===true
+        &&($closedGate['blocking'][0]['switch']??'')==='discovery_enabled'&&($closedGate['blocking'][0]['state']??'')==='on_without_opt_in');
     $pdo->exec('UPDATE network_collectors SET is_enabled=0 WHERE tenant_id=1 AND id=9');
     $pdo->exec('UPDATE network_scan_profiles SET is_enabled=0 WHERE tenant_id=1 AND id=5');
 

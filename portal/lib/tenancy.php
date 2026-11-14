@@ -207,6 +207,7 @@ function tenant_scoped_tables(): array
         'network_rule_deliveries',
         'network_rule_policies',
         'network_rule_states',
+        'network_scan_consents',
         'network_scan_profiles',
         'network_scan_runs',
         'onboarding_tutorial_state',

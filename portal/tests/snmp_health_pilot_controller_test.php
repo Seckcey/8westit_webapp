@@ -165,7 +165,8 @@ snmp_controller_t('a no-op retry syncs the config namespace and a sync failure c
 snmp_controller_t('every config writer requires a nonempty owned operation lock, including emergency kill',
  strpos($configFn,"if(\$operationToken===''||!snmp_health_pilot_operation_lock_owned(\$operationToken))")!==false
  &&strpos($stopConfigFn,"if(\$operationToken===''||!snmp_health_pilot_operation_lock_owned(\$operationToken))")!==false
- &&substr_count($configFn,'!snmp_health_pilot_operation_lock_owned($operationToken)')===3 // polling writer, extra writer, shared publish
+ &&substr_count($configFn,'!snmp_health_pilot_operation_lock_owned($operationToken)')===4 // polling, discovery and extra writers, shared publish
+ &&strpos($configFn,'function snmp_health_pilot_config_write_discovery')<strpos($configFn,"if(\$operationToken===''||!snmp_health_pilot_operation_lock_owned(\$operationToken))",strpos($configFn,'function snmp_health_pilot_config_write_discovery'))
  &&strpos($configFn,'function snmp_health_pilot_config_write_extra')<strpos($configFn,"if(\$operationToken===''||!snmp_health_pilot_operation_lock_owned(\$operationToken))",strpos($configFn,'function snmp_health_pilot_config_write_extra'))
  &&substr_count($stopConfigFn,'!snmp_health_pilot_operation_lock_owned($operationToken)')===2
  &&strrpos($configFn,'!snmp_health_pilot_operation_lock_owned($operationToken)')
@@ -300,6 +301,15 @@ $failedRunner=static function(array$command):array{
 snmp_controller_t('timer cleanup refuses a failed systemctl stop result',
  snmp_controller_throws(static fn()=>snmp_health_pilot_timer_disarm(true,$failedRunner)));
 
+/* Stop closes scanning with health: its config step turns a true discovery literal off, and its DB
+   step quiets the admission's opted-in profiles without touching their consent. */
+$stopDbStart=strpos($cron,'$stopped=snmp_health_pilot_db_stop($pdo,$spec,$stateScopeMatched);');
+snmp_controller_t('Stop turns the discovery literal off and quiets opted-in profiles, leaving consent alone',
+ strpos($stopConfigFn,"if(\$literals['discovery_enabled']['value']===true){")!==false
+ &&strpos($stopConfigFn,'snmp_health_pilot_config_write_discovery(true,false,$operationToken)')!==false
+ &&strpos($stopConfigFn,'snmp_health_pilot_config_write_discovery(true,false,$operationToken)')<strpos($stopConfigFn,'$afterSnapshot=snmp_health_pilot_config_snapshot()')
+ &&$stopDbStart!==false&&strpos($cron,'snmp_discovery_stop_cleanup($pdo,$spec[\'tenant_id\'],$spec[\'client_id\'],$scanProfiles,$existing)',$stopDbStart)!==false
+ &&strpos($cron,'snmp_discovery_consent_revoke')===false);
 foreach(new RecursiveIteratorIterator(new RecursiveDirectoryIterator($tmp,FilesystemIterator::SKIP_DOTS),RecursiveIteratorIterator::CHILD_FIRST)as$item)
  {$item->isDir()?rmdir($item->getPathname()):unlink($item->getPathname());}rmdir($tmp);
 echo"ALL $pass CHECKS PASSED; FAIL=$fail\n";exit($fail===0?0:1);

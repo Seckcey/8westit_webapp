@@ -360,7 +360,7 @@ $eachNamed=true;
 foreach(['discovery_enabled','allow_v2c','interfaces_enabled','lldp_topology_enabled','rules_enabled','alerts_enabled']as$switch){
  $raw=array_replace($ongoingConfig,[$switch=>true]);$status=snmp_health_monitoring_gate_status($raw,$ongoing,false);
  $eachNamed=$eachNamed&&$status['admitted']&&$status['blocked']&&$gateSwitches($status)===[$switch]
-  &&$status['blocking'][0]['state']===(isset(MP_SNMP_HEALTH_OPT_INS[$switch])?'on_without_opt_in':'on')&&$status['blocking'][0]['label']===MP_SNMP_MONITORING_GATE_LABELS[$switch]
+  &&$status['blocking'][0]['state']===(isset(MP_SNMP_HEALTH_OPT_INS[$switch])||$switch==='discovery_enabled'?'on_without_opt_in':'on')&&$status['blocking'][0]['label']===MP_SNMP_MONITORING_GATE_LABELS[$switch]
   &&str_contains($status['line'],'blocked by '.$switch.' (')&&$gateMirrors($raw,$ongoing,$status);
  if(!$eachNamed){echo"  switch=$switch\n";break;}
 }
@@ -464,9 +464,10 @@ snmp_pilot_t('the extra switch edit changes one literal and round-trips every ot
  is_string($extraOn)&&$extraOn===str_replace("'interfaces_enabled' => false","'interfaces_enabled' => true",$extraConfig)
  &&snmp_health_pilot_config_extra_transition($extraOn,'interfaces_enabled',true,false)===$extraConfig
  &&snmp_health_pilot_config_literals($extraOn)['polling_enabled']['value']===true);
-snmp_pilot_t('switching an extra on needs the exact ongoing posture; switching it off works in any drift',
+/* Discovery may be on beside health by its own opt-in; the controller's runtime-after check decides. */
+snmp_pilot_t('switching an extra on needs polling on and v2c off; switching it off works in any drift',
  snmp_health_pilot_config_extra_transition(str_replace("'polling_enabled'=>true","'polling_enabled'=>false",$extraConfig),'interfaces_enabled',false,true)===null
- &&snmp_health_pilot_config_extra_transition(str_replace("'discovery_enabled'=>false","'discovery_enabled'=>true",$extraConfig),'interfaces_enabled',false,true)===null
+ &&is_string(snmp_health_pilot_config_extra_transition(str_replace("'discovery_enabled'=>false","'discovery_enabled'=>true",$extraConfig),'interfaces_enabled',false,true))
  &&snmp_health_pilot_config_extra_transition(str_replace("'allow_v2c'=>false","'allow_v2c'=>true",$extraConfig),'interfaces_enabled',false,true)===null
  &&snmp_health_pilot_config_extra_transition($extraConfig,'interfaces_enabled',true,false)===null
  &&snmp_health_pilot_config_extra_transition($extraConfig,'rules_enabled',false,true)===null
@@ -639,6 +640,31 @@ snmp_pilot_t('a claim scope refuses overlap and bad ids, and an explicit bad sco
  &&snmp_discovery_scope_resolve(['restricted'=>true,'profile_ids'=>[2],'health_profile_ids'=>[2],'health_device_ids'=>[1]],null,1,1,10)
   ===snmp_discovery_scope_none()
  &&snmp_discovery_scope_resolve(null,['discovery_enabled'=>true],1,1,10)['restricted']===false);
+/* The discovery literal: one byte edit, on needs the ongoing posture, off works in any drift. */
+$discOn=snmp_health_pilot_config_discovery_transition($extraConfig,false,true);
+snmp_pilot_t('the discovery literal edit changes one literal and round-trips every other byte',
+ is_string($discOn)&&$discOn===str_replace("'discovery_enabled'=>false","'discovery_enabled'=>true",$extraConfig)
+ &&snmp_health_pilot_config_discovery_transition($discOn,true,false)===$extraConfig
+ &&snmp_health_pilot_config_discovery_transition($extraConfig,true,false)===null
+ &&snmp_health_pilot_config_discovery_transition(str_replace("'polling_enabled'=>true","'polling_enabled'=>false",$extraConfig),false,true)===null
+ &&snmp_health_pilot_config_discovery_transition(str_replace("'allow_v2c'=>false","'allow_v2c'=>true",$extraConfig),false,true)===null
+ &&is_string(snmp_health_pilot_config_discovery_transition(str_replace(["'polling_enabled'=>true","'allow_v2c'=>false"],["'polling_enabled'=>false","'allow_v2c'=>true"],$discOn),true,false)));
+$discScope=['--tenant-id=1','--client-id=1','--agent-id=10','--target=2:3:1:192.168.0.145','--target=3:4:2:192.168.0.51'];
+$discEnable=snmp_health_pilot_cli_parse(['pilot.php','enable-discovery',...$discScope,'--discovery-profile=1','--approver-user-id=7',
+ '--range=192.168.0.0/24','--confirm=ENABLE_SNMP_DISCOVERY_BESIDE_ADMITTED_HEALTH']);
+$discCheck=snmp_health_pilot_cli_parse(['pilot.php','enable-discovery',...$discScope,'--discovery-profile=1','--approver-user-id=7','--range=192.168.0.0/24','--check']);
+$discOff=snmp_health_pilot_cli_parse(['pilot.php','disable-discovery',...$discScope,'--confirm=DISABLE_SNMP_DISCOVERY_BESIDE_ADMITTED_HEALTH']);
+snmp_pilot_t('enable-discovery takes one profile, an explicit approver and the exact ranges; --check needs no confirmation',
+ ($discEnable['discovery']??null)===['profile_ids'=>[1],'ranges'=>['192.168.0.0/24'],'check'=>false,'approver_user_id'=>7]
+ &&($discCheck['discovery']['check']??false)===true&&($discOff['discovery']['profile_ids']??null)===[]
+ &&snmp_health_pilot_cli_parse(['pilot.php','enable-discovery',...$discScope,'--discovery-profile=1','--range=192.168.0.0/24','--confirm=ENABLE_SNMP_DISCOVERY_BESIDE_ADMITTED_HEALTH'])===null
+ &&snmp_health_pilot_cli_parse(['pilot.php','enable-discovery',...$discScope,'--discovery-profile=1','--approver-user-id=7','--confirm=ENABLE_SNMP_DISCOVERY_BESIDE_ADMITTED_HEALTH'])===null
+ &&snmp_health_pilot_cli_parse(['pilot.php','enable-discovery',...$discScope,'--discovery-profile=1','--discovery-profile=2','--approver-user-id=7','--range=192.168.0.0/24','--confirm=ENABLE_SNMP_DISCOVERY_BESIDE_ADMITTED_HEALTH'])===null
+ &&snmp_health_pilot_cli_parse(['pilot.php','enable-discovery',...$discScope,'--discovery-profile=1','--approver-user-id=7','--range=192.168.0.0/24','--check','--confirm=ENABLE_SNMP_DISCOVERY_BESIDE_ADMITTED_HEALTH'])===null
+ &&snmp_health_pilot_cli_parse(['pilot.php','enable-discovery',...$discScope,'--discovery-profile=1','--approver-user-id=7','--range=192.168.0.0/24','--confirm=DISABLE_SNMP_DISCOVERY_BESIDE_ADMITTED_HEALTH'])===null
+ &&snmp_health_pilot_cli_parse(['pilot.php','disable-discovery',...$discScope,'--check','--confirm=DISABLE_SNMP_DISCOVERY_BESIDE_ADMITTED_HEALTH'])===null
+ &&snmp_health_pilot_cli_parse(['pilot.php','disable-discovery',...$discScope,'--range=192.168.0.0/24','--confirm=DISABLE_SNMP_DISCOVERY_BESIDE_ADMITTED_HEALTH'])===null
+ &&snmp_health_pilot_cli_parse(['pilot.php','disable-discovery','--tenant-id=1','--client-id=1','--agent-id=10','--confirm=DISABLE_SNMP_DISCOVERY_BESIDE_ADMITTED_HEALTH'])===null);
 $scanStatePath=MP_SNMP_HEALTH_PILOT_STATE_PATH;$scanStateHad=file_exists($scanStatePath);
 if(!$scanStateHad){
  $scopeAbsent=snmp_discovery_scope_runtime(1,1,10);

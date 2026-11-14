@@ -22,21 +22,23 @@ try{
  $admin=new PDO($dsn,$user,$pass,$opts);$admin->exec("DROP DATABASE IF EXISTS $quoted");$admin->exec("CREATE DATABASE $quoted CHARACTER SET utf8mb4 COLLATE utf8mb4_bin");
  $pdo=new PDO($dsn.';dbname='.$schema,$user,$pass,$opts);$pdo->exec("SET time_zone = '+00:00'");
  $pdo->exec("CREATE TABLE tenants(id INT UNSIGNED NOT NULL,status ENUM('active','suspended','closed') NOT NULL DEFAULT 'active',PRIMARY KEY(id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin");
- $pdo->exec('CREATE TABLE users(id INT UNSIGNED NOT NULL,tenant_id INT UNSIGNED NOT NULL,PRIMARY KEY(id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin');
+ $pdo->exec("CREATE TABLE users(id INT UNSIGNED NOT NULL,tenant_id INT UNSIGNED NOT NULL,username VARCHAR(64) NOT NULL DEFAULT '',role ENUM('admin','tech') NOT NULL DEFAULT 'admin',is_active TINYINT(1) NOT NULL DEFAULT 1,PRIMARY KEY(id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin");
+ $pdo->exec("CREATE TABLE audit_log(id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,tenant_id INT UNSIGNED NULL,user_id INT UNSIGNED NULL,agent_id INT UNSIGNED NULL,action VARCHAR(64) NOT NULL,detail VARCHAR(512) NOT NULL DEFAULT '',ip VARCHAR(45) NOT NULL DEFAULT '',created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,PRIMARY KEY(id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin");
  $pdo->exec('CREATE TABLE clients(id INT UNSIGNED NOT NULL,tenant_id INT UNSIGNED NOT NULL,PRIMARY KEY(id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin');
  $pdo->exec('CREATE TABLE sites(id INT UNSIGNED NOT NULL,client_id INT UNSIGNED NOT NULL,PRIMARY KEY(id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin');
- $pdo->exec("CREATE TABLE agents(id INT UNSIGNED NOT NULL,tenant_id INT UNSIGNED NOT NULL,client_id INT UNSIGNED NULL,site_id INT UNSIGNED NULL,is_archived TINYINT(1) NOT NULL DEFAULT 0,os_name VARCHAR(128) NOT NULL DEFAULT '',agent_version VARCHAR(32) NOT NULL DEFAULT '',last_seen_at DATETIME NULL,capabilities_json TEXT NULL,PRIMARY KEY(id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin");
+ $pdo->exec("CREATE TABLE agents(id INT UNSIGNED NOT NULL,tenant_id INT UNSIGNED NOT NULL,client_id INT UNSIGNED NULL,site_id INT UNSIGNED NULL,is_archived TINYINT(1) NOT NULL DEFAULT 0,os_name VARCHAR(128) NOT NULL DEFAULT '',agent_version VARCHAR(32) NOT NULL DEFAULT '',last_seen_at DATETIME NULL,capabilities_json TEXT NULL,local_ip VARCHAR(45) NOT NULL DEFAULT '192.168.0.20',PRIMARY KEY(id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin");
  require_once __DIR__.'/sql_file.php';
  mp_test_execute_sql_file($pdo,mp_test_migration('2026-08-13_phase7_3_snmp_foundation.sql'));
  mp_test_execute_sql_file($pdo,mp_test_migration('2026-08-14_phase7_3_snmp_health_monitoring.sql'));
+ mp_test_execute_sql_file($pdo,mp_test_migration('2026-11-15_snmp_discovery_consents.sql'));
  if(!@mkdir($root.'/portal/lib',0700,true)||!@mkdir($root.'/portal/config',0700,true))throw new RuntimeException('fixture mkdir failed');$portal=dirname(__DIR__);
- foreach(['bootstrap.php','snmp_foundation.php','tenancy.php','capabilities.php','snmp_collector_contract.php','snmp_polling.php']as$file)if(!@copy($portal.'/lib/'.$file,$root.'/portal/lib/'.$file))throw new RuntimeException("copy failed: $file");
+ foreach(['bootstrap.php','snmp_foundation.php','tenancy.php','capabilities.php','snmp_collector_contract.php','snmp_polling.php','snmp_discovery_consent.php']as$file)if(!@copy($portal.'/lib/'.$file,$root.'/portal/lib/'.$file))throw new RuntimeException("copy failed: $file");
  $master=str_repeat('M',32);$settings=['discovery_enabled'=>true,'polling_enabled'=>false,'allow_v2c'=>false,'max_profile_hosts'=>4096,'collector_lease_sec'=>600,'collector_stale_after_sec'=>180,'credential_master_key_b64'=>base64_encode($master)];
  $config=['db'=>['host'=>$host,'port'=>$port,'name'=>$schema,'user'=>$user,'pass'=>$pass,'charset'=>'utf8mb4'],'network_snmp'=>$settings];
  if(file_put_contents($root.'/portal/config/config.php',"<?php\nreturn ".var_export($config,true).";\n")===false)throw new RuntimeException('fixture config failed');
- require_once $root.'/portal/lib/snmp_polling.php';
+ require_once $root.'/portal/lib/snmp_polling.php';require_once $root.'/portal/lib/snmp_discovery_consent.php';
 
- $pdo->exec("INSERT INTO tenants(id,status)VALUES(1,'active'),(2,'active')");$pdo->exec('INSERT INTO users(id,tenant_id)VALUES(1,1),(2,2)');
+ $pdo->exec("INSERT INTO tenants(id,status)VALUES(1,'active'),(2,'active')");$pdo->exec("INSERT INTO users(id,tenant_id,username,role)VALUES(1,1,'rpm-admin','admin'),(2,2,'other-admin','admin')");
  $pdo->exec('INSERT INTO clients(id,tenant_id)VALUES(1,1),(21,2)');$pdo->exec('INSERT INTO sites(id,client_id)VALUES(1,1),(211,21)');
  $clock=new DateTimeImmutable('2026-11-14 12:00:00',new DateTimeZone('UTC'));$at=static fn(int$sec):string=>$clock->modify(sprintf('%+d seconds',$sec))->format('Y-m-d H:i:s');
  $agent=$pdo->prepare("INSERT INTO agents(id,tenant_id,client_id,site_id,os_name,agent_version,last_seen_at,capabilities_json)VALUES(?,?,?,?,'Microsoft Windows 11','1.26.24',?,'[\"snmp_collector\"]')");
@@ -56,6 +58,8 @@ try{
  $run->execute([7,2,$at(-60),$at(-60),$at(-59)]);$run->execute([8,3,$at(-60),$at(-60),$at(-59)]);
  $state=$pdo->prepare("INSERT INTO network_device_poll_state(tenant_id,device_id,profile_id,last_poll_run_id,current_status,last_attempt_at,last_success_at,next_poll_at,sys_uptime_ticks,response_ms)VALUES(1,?,?,?,'reachable',?,?,?,1000,5)");
  $state->execute([3,2,7,$at(-60),$at(-60),$at(240)]);$state->execute([4,3,8,$at(-60),$at(-60),$at(240)]);
+ /* Consent for the two scanned profiles, by each tenant's own admin. */
+ snmp_discovery_consent_record($pdo,1,1,1,1,'ALLOW_NETWORK_SCAN');snmp_discovery_consent_record($pdo,2,21,200,2,'ALLOW_NETWORK_SCAN');
  $setNext=static function(int$sec)use($pdo,$at):void{$st=$pdo->prepare('UPDATE network_device_poll_state SET next_poll_at=? WHERE tenant_id=1 AND device_id IN (3,4)');$st->execute([$at($sec)]);};
  $leases=static fn():array=>$pdo->query('SELECT id,lease_owner_agent_id,lease_generation,lease_expires_at FROM network_scan_profiles ORDER BY id')->fetchAll();
  $healthRuns=static fn():array=>$pdo->query('SELECT id,run_status,finished_at FROM network_poll_runs ORDER BY id')->fetchAll();
@@ -135,6 +139,14 @@ try{
  scope_t('a lease committed by another session while the claim waits is seen, so no scan runs beside the walk',
   $locked==='locked'&&$committed==='committed'&&$waited>=1.0&&($raced['status']??'')==='no_assignment');
  $pdo->exec('UPDATE network_scan_profiles SET lease_owner_agent_id=NULL,lease_token_hash=NULL,lease_acquired_at=NULL,lease_renewed_at=NULL,lease_expires_at=NULL WHERE tenant_id=1 AND id=3');
+
+ /* Defence in depth: with the lease-state CHECK removed, a lease with no claim time cannot renew past the cap. */
+ $pdo->exec('ALTER TABLE network_scan_profiles DROP CHECK ck_netprof_lease_state');
+ $nullTok=str_repeat('N',43);$nl=$pdo->prepare('UPDATE network_scan_profiles SET lease_owner_agent_id=10,lease_token_hash=?,lease_generation=lease_generation+1,lease_acquired_at=NULL,lease_renewed_at=?,lease_expires_at=? WHERE tenant_id=1 AND id=1');
+ $nl->execute([hash('sha256',$nullTok),$at(300),$at(400)]);$nullGen=(int)$pdo->query('SELECT lease_generation FROM network_scan_profiles WHERE tenant_id=1 AND id=1')->fetchColumn();
+ $nullRenew=snmp_collector_renew($pdo,10,$nullTok,$clock->modify('+300 seconds'),$settings,$nullGen,$scope);
+ scope_t('a scan lease with no claim time is refused at renewal (fails closed)',($nullRenew['status']??'')==='expired');
+ $pdo->exec('UPDATE network_scan_profiles SET lease_owner_agent_id=NULL,lease_token_hash=NULL,lease_acquired_at=NULL,lease_renewed_at=NULL,lease_expires_at=NULL WHERE tenant_id=1 AND id=1');
 
  /* Tenant fence: tenant 2's collector gets nothing from tenant 1's opt-in, and claims only its own profile. */
  $foreign=$claim(0,['restricted'=>true,'profile_ids'=>[1],'health_profile_ids'=>[2,3],'health_device_ids'=>[3,4]],201);
