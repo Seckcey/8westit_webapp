@@ -5,6 +5,7 @@ require_once __DIR__ . '/../lib/render.php';
 require_once __DIR__ . '/../lib/software.php';
 require_once __DIR__ . '/../lib/software_inventory_view.php';
 require_once __DIR__ . '/../lib/tenancy.php';   // Phase 7 / T-1: the scoping seam
+require_once __DIR__ . '/../lib/client_filter.php';
 enforce_https();
 $user    = require_login();
 $csrf    = csrf_token();
@@ -54,7 +55,12 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
 }
 
 $q        = trim((string)($_GET['q'] ?? ''));
-$clientFilter = isset($_GET['client']) && is_string($_GET['client']) && ctype_digit($_GET['client']) ? (int)$_GET['client'] : null;
+// The client filter that stays across Alerts, Updates, Software and Network (audit D, D12). A client
+// chosen on another list opens here too. Any other number in ?client= ("Unassigned" is 0) is this page's
+// own choice, as before, and is never remembered; the inventory is the tenant's own either way.
+$clientChoice = mp_client_filter();
+$rawClient = is_string($_GET['client'] ?? null) && ctype_digit($_GET['client']) ? (int)$_GET['client'] : null;
+$clientFilter = $clientChoice['client'] !== null ? $clientChoice['client']['id'] : $rawClient;
 $app = is_string($_GET['app'] ?? null) ? trim($_GET['app']) : '';
 $tab = ($_GET['tab'] ?? '') === 'licences' ? 'licences' : 'installed';
 $view = software_inventory_view(software_inventory_computers(), $clientFilter, $app);
@@ -71,6 +77,7 @@ layout_header('Software', $user);
 <div class="software-page">
 <div class="page-head"><h2>Software</h2></div>
 <p class="page-sub">Every app installed on your computers, and the licenses you track.</p>
+<?php if ($tab === 'installed'): ?><?= mp_client_filter_chip($clientChoice, 'software.php', ['app' => $app, 'q' => $q], false) ?><?php endif; ?>
 <?php if ($flash): ?><div class="alert<?= $flash[0] === 'ok' ? ' alert-ok' : '' ?>"><?= e($flash[1]) ?></div><?php endif; ?>
 
 <nav class="sw-tabs" aria-label="Software views">

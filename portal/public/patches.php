@@ -10,6 +10,7 @@
 declare(strict_types=1);
 require_once __DIR__ . '/../lib/render.php';
 require_once __DIR__ . '/../lib/patch.php';
+require_once __DIR__ . '/../lib/client_filter.php';
 enforce_https();
 $user = require_login();
 $csrf = csrf_token();
@@ -21,6 +22,13 @@ $patchOn = patch_enabled();
 $report     = patch_compliance_report_or_null();
 $loadFailed = $report === null;   // the query could not run: unknown, not "no computers"
 $compliance = $report ?? [];
+// The client filter (audit D, D12) narrows what this page shows to one client: its row, its totals.
+// Plans and rules stay as they are (they load from patches_data.php and apply wherever they are aimed).
+$clientFilter = mp_client_filter();
+if ($clientFilter['client'] !== null) {
+    $filterId = $clientFilter['client']['id'];
+    $compliance = array_values(array_filter($compliance, static fn (array $c): bool => (int)$c['client_id'] === $filterId));
+}
 
 // Fleet totals from the rows already loaded.
 $fDevices = 0; $fReporting = 0; $fCompliant = 0; $fReboots = 0;
@@ -111,6 +119,7 @@ layout_header('Updates', $user);
   <div>
     <h2>Updates</h2>
     <p class="upd-sub">See which computers are behind on updates and get them installed.</p>
+    <?= mp_client_filter_chip($clientFilter, 'patches.php') ?>
   </div>
   <div class="upd-head-actions">
     <a class="btn-ghost" href="patches_export.php" title="Download these figures as a spreadsheet (CSV)">Export CSV</a>
@@ -296,6 +305,7 @@ layout_header('Updates', $user);
 <div class="upd-panel" data-tab-panel="plans"<?= $tab === 'plans' ? '' : ' hidden' ?>>
 <section class="card" id="deploy-plans">
   <div class="card-head"><h3>Update plans</h3></div>
+  <?php if ($clientFilter['client'] !== null): ?><p class="muted small" data-client-filter-note>Plans and update rules are shown for every client: each applies wherever it is aimed.</p><?php endif; ?>
   <p class="muted small upd-plans-intro">A plan installs updates in stages during your allowed install times: the computers set to Test computers first, then the other stages you include.
      It moves on by itself when things look healthy and stops if too many computers fail. Each computer's stage is set in <a href="patches.php?tab=rules">Update rules</a>.</p>
   <div class="upd-callout is-caution" id="upd-load-error" role="alert" hidden>

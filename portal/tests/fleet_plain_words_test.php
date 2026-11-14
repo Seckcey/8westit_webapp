@@ -17,7 +17,8 @@ require_once __DIR__ . '/page_head_standin.php';
 $root = sys_get_temp_dir() . '/mp-plain-words-' . bin2hex(random_bytes(8));
 mkdir($root . '/public', 0700, true); mkdir($root . '/lib', 0700);
 copy(__DIR__ . '/../lib/software_inventory_view.php', $root . '/lib/software_inventory_view.php');
-$written = ['lib/software_inventory_view.php', 'lib/render.php', 'lib/software.php', 'lib/tenancy.php', 'run.php'];
+copy(__DIR__ . '/../lib/client_filter.php', $root . '/lib/client_filter.php');   // the real filter, over the stand-in seam below
+$written = ['lib/software_inventory_view.php', 'lib/client_filter.php', 'lib/render.php', 'lib/software.php', 'lib/tenancy.php', 'run.php'];
 foreach (['software.php', 'reports.php'] as $page) { copy(__DIR__ . '/../public/' . $page, $root . '/public/' . $page); $written[] = 'public/' . $page; }
 register_shutdown_function(static function () use ($root, $written): void {
     foreach ($written as $file) @unlink($root . '/' . $file);

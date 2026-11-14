@@ -150,6 +150,8 @@ try {
   await copyFile(path.join(portal, 'public', 'patches.php'), path.join(root, 'public', 'patches.php'));
   await writeFile(path.join(root, 'lib', 'render.php'), renderStub);
   await writeFile(path.join(root, 'lib', 'patch.php'), patchStub);
+  // The client filter (tested in client_filter_test.php): every client, as on a first visit.
+  await writeFile(path.join(root, 'lib', 'client_filter.php'), "<?php\nfunction mp_client_filter(?array $c = null): array { return ['client' => null, 'from_memory' => false, 'clients' => []]; }\nfunction mp_client_filter_chip(array $f, string $p, array $q = [], bool $k = true): string { return ''; }\n");
   await writeFile(path.join(root, 'run.php'), runner);
   const pages = {};
   for (const role of ['admin', 'tech']) for (const variant of ['plain', 'long']) pages[`${role}-${variant}`] = renderPage(role, variant);

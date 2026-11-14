@@ -13,7 +13,20 @@ require_once __DIR__ . '/page_head_standin.php';
 $root = sys_get_temp_dir() . '/mp-updates-page-' . bin2hex(random_bytes(8));
 mkdir($root . '/public', 0700, true); mkdir($root . '/lib', 0700);
 copy(__DIR__ . '/../public/patches.php', $root . '/public/patches.php');
-$written = ['public/patches.php', 'lib/render.php', 'lib/patch.php', 'run.php'];
+$written = ['public/patches.php', 'lib/render.php', 'lib/patch.php', 'lib/client_filter.php', 'run.php'];
+// The client filter (lib/client_filter.php, tested on its own in client_filter_test.php): ?client=N is
+// one client here, and the chip is a marker.
+file_put_contents($root . '/lib/client_filter.php', <<<'PHP'
+<?php
+function mp_client_filter(?array $clients = null): array {
+    $id = $_GET['client'] ?? null;
+    $one = is_string($id) && ctype_digit($id) && $id !== '0';
+    return ['client' => $one ? ['id' => (int)$id, 'name' => 'Client ' . $id] : null, 'from_memory' => false, 'clients' => []];
+}
+function mp_client_filter_chip(array $filter, string $page, array $query = [], bool $picker = true): string {
+    return $filter['client'] !== null ? '<div data-test-chip="' . (int)$filter['client']['id'] . '"></div>' : '<div data-test-picker></div>';
+}
+PHP);
 register_shutdown_function(static function () use ($root, $written): void {
     foreach ($written as $file) @unlink($root . '/' . $file);
     @rmdir($root . '/public'); @rmdir($root . '/lib'); @rmdir($root);
@@ -98,6 +111,18 @@ updates_check(str_contains($h, '<span class="mp-stat-val">86%</span>') && str_co
 updates_check(str_contains($h, '<progress class="upd-meter" max="51" value="44"'), 'Up to date tile has a meter');
 updates_check(str_contains($h, '<span class="mp-stat-val">2 <small>computers</small></span>') && str_contains($h, 'at 1 client'), 'Critical tile counts computers, not updates');
 updates_check($r['report_calls'] === 1 && $r['fleet_calls'] === [], 'One read feeds the whole page: no query per client');
+updates_check(str_contains($h, '<div data-test-picker></div>') && !str_contains($h, 'data-test-chip') && !str_contains($h, 'data-client-filter-note'), 'Every client: the client picker shows in the head, and no filter note');
+
+// The client filter (audit D, D12): one client's row and totals, the chip in the head, plans unchanged.
+$f = $run('admin', ['client' => '12']);
+$fh = $f['html'];
+updates_check(str_contains($fh, '<div data-test-chip="12"></div>') && strpos($fh, 'data-test-chip') < strpos($fh, 'upd-head-actions'), 'One client: its chip sits in the page head');
+updates_check(substr_count($fh, '<tbody data-upd-client') === 1 && str_contains($body($fh, 'harbor'), 'Harbor Dental'), 'Only that client\'s row is listed');
+updates_check(str_contains($fh, '<progress class="upd-meter" max="22" value="18"'), 'The totals are that client\'s: 18 of its 22 computers');
+updates_check(str_contains($fh, 'data-client-filter-note>Plans and update rules are shown for every client') && str_contains($fh, 'id="ro-list"') && str_contains($fh, 'id="pr-list"'), 'Plans and rules are still all shown, and the page says so');
+updates_check($f['report_calls'] === 1 && $f['fleet_calls'] === [], 'The filter reads nothing more: it narrows the same one read');
+$none = $run('admin', ['client' => '99']);
+updates_check(substr_count($none['html'], '<tbody data-upd-client') === 0, 'A chosen client with no computers shows no rows, not every client');
 updates_check(preg_match('/data-upd-tile="restart">.*?<span class="mp-stat-val">2<\/span>/s', $h) === 1, 'Waiting to restart tile');
 updates_check(preg_match('/data-upd-tile="not-reporting">.*?<span class="mp-stat-val">2<\/span>/s', $h) === 1, 'Not reporting tile');
 updates_check(str_contains($h, '<strong>2 computers need critical security updates.</strong>') && str_contains($h, 'Start with Harbor Dental.'), 'One callout names where to start');

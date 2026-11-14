@@ -14,7 +14,7 @@ test('license save, edit, delete and validation return to the visible Licenses t
   let server, serverError = '', log = '', cookie = '';
   try {
     for (const dir of ['lib', 'public', 'sessions']) await fs.mkdir(path.join(root, dir));
-    for (const file of ['public/software.php', 'lib/software_inventory_view.php']) {
+    for (const file of ['public/software.php', 'lib/software_inventory_view.php', 'lib/client_filter.php']) {
       await fs.copyFile(path.join(portal, file), path.join(root, file));
     }
     await fs.writeFile(path.join(root, 'lib/render.php'), `<?php
@@ -32,7 +32,9 @@ function audit(...$args):void{}
 function tenant_require():int{return 1;}
 function db():PDO{static $p;if($p)return $p;
  $p=new PDO('sqlite:'.__DIR__.'/fixture.sqlite',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]);
- $p->exec('CREATE TABLE IF NOT EXISTS software_licenses (id INTEGER PRIMARY KEY,tenant_id INTEGER,product TEXT,vendor TEXT,match_name TEXT,seats INTEGER,license_key TEXT,expires_at TEXT,notes TEXT,created_by INTEGER)');return $p;}
+ $p->exec('CREATE TABLE IF NOT EXISTS software_licenses (id INTEGER PRIMARY KEY,tenant_id INTEGER,product TEXT,vendor TEXT,match_name TEXT,seats INTEGER,license_key TEXT,expires_at TEXT,notes TEXT,created_by INTEGER)');
+ $p->exec('CREATE TABLE IF NOT EXISTS clients (id INTEGER PRIMARY KEY,tenant_id INTEGER,name TEXT)');return $p;}
+function tenant_query(PDO $p,string $sql,array $args=[]):PDOStatement{$s=$p->prepare($sql);$s->execute($args);return $s;}
 function tenant_prepare(PDO $p,string $sql):PDOStatement{return $p->prepare($sql);}
 `);
     await fs.writeFile(path.join(root, 'lib/tenancy.php'), '<?php');
