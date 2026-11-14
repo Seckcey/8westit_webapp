@@ -323,7 +323,8 @@ test('pilot controller is exact-scope, gate-first, compensating and secret-free'
 test('a refused health gate is visible to admins and in the controller audit, without changing the gate', () => {
   const notice = read('portal/lib/snmp_monitoring_gate_notice.php');
   assert.match(healthPilot, /function snmp_health_monitoring_gate_status\(array\$raw,\?array\$window,bool\$stopRequested,\?array\$refusedState=null\):array/);
-  assert.match(healthPilot, /snmp_foundation_effective_gates\(\$discovery,\$polling,\$v2c,true,false,!\$ongoing\|\|\$preflight\['ok'\],true\)/);
+  /* The status replays the real gate, including scanning admitted beside health by opt-in. */
+  assert.match(healthPilot, /snmp_foundation_effective_gates\(\$discovery,\$polling,\$v2c,true,false,!\$ongoing\|\|\$preflight\['ok'\],true,\$optedIn\)/);
   assert.match(helper, /snmp_health_pilot_runtime_preflight\(\$raw,true,true,\$window\)\['ok'\]/);
   assert.match(notice, /\(\$user\['role'\]\?\?''\)==='admin'/);
   assert.match(notice, /\(\$status\['tenant_id'\]\?\?null\)===\$tenantId/);

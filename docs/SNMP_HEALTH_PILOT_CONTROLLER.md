@@ -75,7 +75,7 @@ health polling, plus port listing and link mapping only for the devices that the
 ### What silently stops health checks
 
 While ongoing monitoring is admitted, the effective gate turns polling off for every device if
-discovery, v2c, interface rules or network alerts is on, if port listing or link mapping is on
+v2c, interface rules or network alerts is on, if discovery is on without its admission opt-in, if port listing or link mapping is on
 without its own admission opt-in, if `polling_enabled` is off, or if the credential key is
 missing. Administrators
 of the owning tenant see a warning on Network, Network monitoring and the Health board naming the
@@ -212,6 +212,87 @@ while `lldp_topology_enabled` is already `true`; fix drift with `disable-lldp` f
 on disable, and write `snmp_lldp_enabled` and `snmp_lldp_disabled` audit rows. Stop cancels LLDP
 runs as before. After Stop, run `disable-lldp` before the next `start-monitoring`.
 
+### Network scanning beside ongoing monitoring
+
+`discovery_enabled` may be on while ongoing health runs only when the admission also records a
+per-profile opt-in (`discovery_profile_ids`). It must be non-empty, strictly increasing and free of
+any admitted health profile, or the whole admission fails closed. Without the opt-in, discovery on
+still turns every path off, and the admin warning names `discovery_enabled` as "on without opt-in".
+Beside health a scan also needs:
+
+- a recorded consent for the profile's exact ranges, given by an active admin of the tenant;
+- collector 1.26.24 or newer;
+- each range at most a /22, containing the collector's own address. That address is the agent's
+  reported `local_ip` or a recent LAN-scan sighting. The agent reports it itself, so this check
+  trusts the agent; the consent for the exact ranges covers that.
+
+Health claims first, and a scan waits for a clear collector. Scans use gentle lease limits, at most
+one scan per profile per hour, and at most 24 scans per tenant per UTC day.
+
+Dry run first. It prints every precondition and what would change, and changes nothing:
+
+```bash
+sudo flock -n /run/lock/8west-deploy.lock \
+  /usr/bin/php /srv/8west/apps/milepost/current/cron/snmp_health_pilot.php enable-discovery \
+  --tenant-id=1 --client-id=1 --agent-id=10 \
+  --target=2:3:1:192.168.0.145 \
+  --target=3:4:2:192.168.0.51 \
+  --discovery-profile=1 --approver-user-id=<admin user id> --range=192.168.0.0/24 \
+  --check
+```
+
+Then run the same command with `--confirm=ENABLE_SNMP_DISCOVERY_BESIDE_ADMITTED_HEALTH` in place of
+`--check`. The consenting admin is always named explicitly; the step never picks one. The `--range`
+values must equal the profile's ranges exactly.
+
+The step runs in this order: settle any lapsed consent and record the consent, write the opt-in into
+the admission, enable the profile and collector rows, then change only the `discovery_enabled`
+literal. Then it verifies everything and writes a `snmp_discovery_enabled` audit row. Any failure
+puts every step back. Health keeps polling throughout, because the opt-in is not part of the
+admission's health identity.
+
+Disable is safe in any state and can be run twice:
+
+```bash
+sudo flock -n /run/lock/8west-deploy.lock \
+  /usr/bin/php /srv/8west/apps/milepost/current/cron/snmp_health_pilot.php disable-discovery \
+  --tenant-id=1 --client-id=1 --agent-id=10 \
+  --target=2:3:1:192.168.0.145 \
+  --target=3:4:2:192.168.0.51 \
+  --confirm=DISABLE_SNMP_DISCOVERY_BESIDE_ADMITTED_HEALTH
+```
+
+It closes the literal first, then revokes consent, cancels the profile's scans, clears its lease and
+disables its rows. Then it removes the opt-in and writes `snmp_discovery_disabled`. Add
+`--discovery-profile=ID` to also clean up a profile when no admission is left. Health profiles are
+never touched. Port listing and link mapping can be on alongside scanning; each keeps its own
+opt-in.
+
+**Stop with scanning on.** Stop closes the `discovery_enabled` literal and cancels the opted-in
+profiles' scans and leases. It disables their rows and removes the opt-in with the admission. It
+does not revoke consent.
+
+**Release order with scanning on:**
+1. Stop.
+2. Verify the inverse.
+3. Deploy.
+4. `audit-monitoring`.
+5. `start-monitoring`.
+6. `enable-interfaces` and `enable-lldp`, if they were on.
+7. `enable-discovery --check`, then `enable-discovery`.
+
+`start-monitoring` refuses while `discovery_enabled` is on, so a Stop that failed to close it needs
+`disable-discovery` first. Re-enabling records a fresh consent: consent is replaced, never reused
+from before.
+
+**Before any rollback to code older than scanning beside health, run `disable-discovery`, or Stop,
+first.** Older code refuses an admission carrying `discovery_profile_ids`, and reads discovery on as
+blocking, so health would stop.
+
+Only one admission exists per server. While it is admitted, other tenants' scans are held, and the
+gate reports it. Running `enable-discovery` on production needs Frank's explicit yes. Applying the
+consent migration needs Frank's yes.
+
 ### Retention and rollups
 
 Health polling is driven by the collector's heartbeat and lease requests. History needs the
@@ -297,4 +378,5 @@ stop health and verify the inverse above. The release owner then verifies exact 
 admitting just router profile `1` and collector `1` through the discovery-only config and profile
 gates. Observe the natural discovery generation and its terminal report. Restore discovery and
 both router rows to off and verify no outstanding lease before re-auditing and resuming health.
-The health controller never enables the router or combines discovery with health polling.
+The health controller's start steps never enable the router. Scanning beside health happens only
+through `enable-discovery` (above).
