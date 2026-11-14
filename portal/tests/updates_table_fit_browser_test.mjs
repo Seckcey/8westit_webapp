@@ -57,7 +57,7 @@ function e(mixed $v): string { return htmlspecialchars((string)$v, ENT_QUOTES, '
 function mp_nav_icon(string $name): string { return '<svg class="nav-ico" width="16" height="16"></svg>'; }
 function layout_header(...$args): void {}
 function layout_footer(...$args): void {}
-require_once ${JSON.stringify(path.join(portal, 'tests', 'page_head_standin.php'))}; eval(tabs_source());   // the row of tabs (lib/render.php)
+require_once ${JSON.stringify(path.join(portal, 'tests', 'page_head_standin.php'))}; eval(page_head_source());   // the page head and the row of tabs (lib/render.php)
 `;
 const patchStub = `<?php
 function patch_enabled(): bool { return true; }

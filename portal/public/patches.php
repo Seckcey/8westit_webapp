@@ -115,17 +115,22 @@ layout_header('Updates', $user);
 ?>
 <link rel="stylesheet" href="assets/css/updates.css?v=<?= e(MP_ASSET_VER) ?>-updates11">
 <div class="updates-page">
-<div class="page-head">
-  <div>
-    <h2>Updates</h2>
-    <p class="upd-sub">See which computers are behind on updates and get them installed.</p>
-    <?= mp_client_filter_chip($clientFilter, 'patches.php') ?>
-  </div>
-  <div class="upd-head-actions">
+<?php mp_page_head('Updates', [
+    'summary' => 'See which computers are behind on updates and get them installed.',
+    'class'   => 'upd-head',
+    // The client filter (audit D, D12): which client the Status part shows, or a picker. Plans and rules
+    // are not filtered (each applies wherever it is aimed), and the head says so.
+    'note'    => static function () use ($clientFilter, $tab): void {
+        echo mp_client_filter_chip($clientFilter, 'patches.php', ['tab' => $tab === 'status' ? '' : $tab]);
+        if ($clientFilter['client'] !== null) {
+            echo '<p class="muted small" data-client-filter-note>Plans and update rules are shown for every client: each applies wherever it is aimed.</p>';
+        }
+    },
+    'actions' => static function () use ($isAdmin): void { ?>
     <a class="btn-ghost" href="patches_export.php" title="Download these figures as a spreadsheet (CSV)">Export CSV</a>
     <?php if ($isAdmin): ?><button type="button" class="btn-primary" id="ro-add">New update plan</button><?php endif; ?>
-  </div>
-</div>
+<?php },
+]); ?>
 <?= mp_tabs('Updates', mp_tab_family('updates', $user), $tab) ?>
 
 <?php if (!$patchOn): ?>
@@ -305,7 +310,6 @@ layout_header('Updates', $user);
 <div class="upd-panel" data-tab-panel="plans"<?= $tab === 'plans' ? '' : ' hidden' ?>>
 <section class="card" id="deploy-plans">
   <div class="card-head"><h3>Update plans</h3></div>
-  <?php if ($clientFilter['client'] !== null): ?><p class="muted small" data-client-filter-note>Plans and update rules are shown for every client: each applies wherever it is aimed.</p><?php endif; ?>
   <p class="muted small upd-plans-intro">A plan installs updates in stages during your allowed install times: the computers set to Test computers first, then the other stages you include.
      It moves on by itself when things look healthy and stops if too many computers fail. Each computer's stage is set in <a href="patches.php?tab=rules">Update rules</a>.</p>
   <div class="upd-callout is-caution" id="upd-load-error" role="alert" hidden>

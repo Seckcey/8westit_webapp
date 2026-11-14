@@ -41,7 +41,7 @@ function e(mixed $v): string { return htmlspecialchars((string)$v, ENT_QUOTES, '
 function mp_nav_icon(string $name): string { return '<svg class="nav-ico" data-icon="' . e($name) . '"></svg>'; }
 function layout_header(...$args): void { $GLOBALS['title'] = (string)$args[0]; }
 function layout_footer(...$args): void {}
-PHP . "\n" . tabs_source());   // the row of tabs, exactly as lib/render.php prints it
+PHP . "\n" . page_head_source());   // the page head and the row of tabs, exactly as lib/render.php prints them
 file_put_contents($root . '/lib/patch.php', <<<'PHP'
 <?php
 function patch_enabled(): bool { return (bool)$GLOBALS['test_on']; }
@@ -116,7 +116,8 @@ updates_check(str_contains($h, '<div data-test-picker></div>') && !str_contains(
 // The client filter (audit D, D12): one client's row and totals, the chip in the head, plans unchanged.
 $f = $run('admin', ['client' => '12']);
 $fh = $f['html'];
-updates_check(str_contains($fh, '<div data-test-chip="12"></div>') && strpos($fh, 'data-test-chip') < strpos($fh, 'upd-head-actions'), 'One client: its chip sits in the page head');
+updates_check(preg_match('/<div class="page-head upd-head"><div class="page-head-copy"><h1>Updates<\/h1><p class="page-sub">[^<]+<\/p><div data-test-chip="12"><\/div><p class="muted small" data-client-filter-note>/', $fh) === 1
+    && strpos($fh, 'data-test-chip') < strpos($fh, 'page-head-actions'), 'One client: its chip and the plans note sit in the page head, under the title');
 updates_check(substr_count($fh, '<tbody data-upd-client') === 1 && str_contains($body($fh, 'harbor'), 'Harbor Dental'), 'Only that client\'s row is listed');
 updates_check(str_contains($fh, '<progress class="upd-meter" max="22" value="18"'), 'The totals are that client\'s: 18 of its 22 computers');
 updates_check(str_contains($fh, 'data-client-filter-note>Plans and update rules are shown for every client') && str_contains($fh, 'id="ro-list"') && str_contains($fh, 'id="pr-list"'), 'Plans and rules are still all shown, and the page says so');

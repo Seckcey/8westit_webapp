@@ -332,7 +332,7 @@ layout_header('Network', $user);
 <link rel="stylesheet" href="assets/css/fleet-screens.css?v=<?= e(MP_ASSET_VER) ?>-fleet5">
 <?php if ($networkClient === null): ?><link rel="stylesheet" href="assets/css/network-navigation.css?v=<?= e(MP_ASSET_VER) ?>-network1"><?php endif; ?>
 <?php if ($networkClient !== null): render_network_navigation($networkClient, 'scan', $isAdmin); echo mp_client_filter_chip($clientChoice, 'network.php', [], false); else: ?>
-<div class="page-head"><h2>Network</h2></div><p class="page-sub">Choose a client to see its network sources.</p>
+<?php mp_page_head('Network', ['summary' => 'Choose a client to see its network sources.']); ?>
 <?php endif; ?>
 <?php render_snmp_monitoring_gate_notice(snmp_monitoring_gate_notice($user, tenant_require(), $networkClient === null ? null : (int)$networkClient['id'])); ?>
 <form method="get" class="network-client-picker">

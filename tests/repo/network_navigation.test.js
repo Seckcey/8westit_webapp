@@ -23,6 +23,7 @@ function require_login():array{return ['id'=>1,'role'=>$_SERVER['HTTP_X_FIXTURE_
 function csrf_token():string{return $_SESSION['csrf']='fixture-only';}
 function csrf_check():void{if(($_POST['csrf']??null)!==($_SESSION['csrf']??'')){http_response_code(403);exit;}}
 function e($v):string{return htmlspecialchars((string)$v,ENT_QUOTES,'UTF-8');}
+require_once ${JSON.stringify(path.join(portal, 'tests', 'page_head_standin.php'))}; eval(render_functions_source(['mp_crumbs', 'mp_page_head']));
 function layout_header(...$args):void{}
 function layout_footer():void{}
 function tenant_require():int{return 1;}

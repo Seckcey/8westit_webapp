@@ -42,7 +42,7 @@ function tenant_query(PDO $p, string $sql, array $args): object {
     return new class { public function fetchAll(): array { return $GLOBALS['test_clients']; } };
 }
 function cfg(string $key, mixed $default = null): mixed { return $GLOBALS['test_cfg'][$key] ?? $default; }
-PHP . "\n" . tabs_source());   // the row of tabs, exactly as lib/render.php prints it
+PHP . "\n" . page_head_source());   // the page head and the row of tabs, exactly as lib/render.php prints them
 file_put_contents($root . '/lib/tenancy.php', "<?php\n");
 file_put_contents($root . '/lib/software.php', <<<'PHP'
 <?php
@@ -115,6 +115,16 @@ $h = $run('software.php', 'tech', ['inventory' => $quiet, 'query' => ['client' =
 words_check(str_contains($h, '<b>No apps reported for this client</b>') && str_contains($h, '<a class="btn-ghost" href="software.php">Show all clients</a>'), 'Software: a client the list does not know is still told apart from an empty workspace');
 $h = $run('software.php', 'tech', ['inventory' => $quiet, 'query' => ['client' => '10']]);
 words_check(!str_contains($h, 'class="mp-empty"><span class="mp-empty-ico" aria-hidden="true"><svg></svg></span><b>No apps') && str_contains($h, 'Example Browser'), 'Software: a client with apps shows them, not an empty state');
+// The client filter (audit D, D12): one of this MSP's clients gets its chip in the page head, under the title.
+$known = [['id' => 10, 'name' => 'Harbor <i>Dental</i>'], ['id' => 30, 'name' => 'Quiet Office']];
+$h = $run('software.php', 'tech', ['inventory' => $quiet, 'clients' => $known, 'query' => ['client' => '10', 'q' => 'Example']]);
+words_check(preg_match('/<div class="page-head"><div class="page-head-copy"><h1>Software<\/h1><p class="page-sub">Every app installed on your computers, and the licenses you track\.<\/p>'
+    . '<div class="client-filter" data-client-filter="10"><span class="client-filter-chip">Client: <b>Harbor &lt;i&gt;Dental&lt;\/i&gt;<\/b><\/span><a class="client-filter-clear" href="software\.php\?client=all&amp;q=Example">Show all clients<\/a><\/div><\/div><\/div>/', $h) === 1,
+    'Software: a chosen client is a chip in the page head, its name as text, and Show all clients keeps the search');
+$h = $run('software.php', 'tech', ['inventory' => $quiet, 'clients' => $known, 'query' => ['client' => '10', 'tab' => 'licences']]);
+words_check(!str_contains($h, 'client-filter'), 'Software: the Licenses tab is not filtered and shows no chip');
+$h = $run('software.php', 'tech', ['inventory' => $quiet, 'clients' => $known, 'query' => ['client' => '50']]);
+words_check(!str_contains($h, 'client-filter-chip'), 'Software: a client that is not this MSP\'s gets no chip');
 $page = static fn (string $rel): string => str_replace("\r\n", "\n", (string)file_get_contents(__DIR__ . '/../' . $rel));
 // Every empty state on these pages is a title and a sentence with the shared line icon; none uses an emoji or a typed glyph.
 foreach (['public/software.php' => 3, 'public/policies.php' => 4, 'public/policy_preview.php' => 1, 'public/automation_approvals.php' => 2] as $file => $expected) {
@@ -177,7 +187,7 @@ $pages = [
         ['<th>Protection</th><th>Managed by Milepost</th>', '<dt>Bitdefender app version</dt>', "'linked' => 'Managed by Milepost'", 'Protection reports could not be read.'],
         ['<th>Security report</th>', '<th>Milepost link</th>', 'BEST version</dt>', 'No endpoints match', 'Security evidence could not be read', 'refusing this reader']],
     ['public/network.php',
-        ['<h2>Network</h2>', 'Network scanning is turned off', '>Add to', '>Sign in with', '>Gateway</span>', 'No online computer on this network to run a scan',
+        ["mp_page_head('Network', ['summary' => 'Choose a client to see its network sources.']);", 'Network scanning is turned off', '>Add to', '>Sign in with', '>Gateway</span>', 'No online computer on this network to run a scan',
          '\'s own account, then a prompt at <?= e($sender[\'hostname\'] ?: \'the sending computer\') ?></option>'],
         ['<h2>Network discovery</h2>', 'muted">enroll under', 'muted">auth', 'console prompt', '>gw<', 'no online agent on this network', ' node<']],
     ['public/script_library.php',

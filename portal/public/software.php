@@ -75,9 +75,13 @@ layout_header('Software', $user);
 <link rel="stylesheet" href="assets/css/fleet-screens.css?v=<?= e(MP_ASSET_VER) ?>-fleet5">
 <link rel="stylesheet" href="assets/css/software.css?v=<?= e(MP_ASSET_VER) ?>-software1">
 <div class="software-page">
-<div class="page-head"><h2>Software</h2></div>
-<p class="page-sub">Every app installed on your computers, and the licenses you track.</p>
-<?php if ($tab === 'installed'): ?><?= mp_client_filter_chip($clientChoice, 'software.php', ['app' => $app, 'q' => $q], false) ?><?php endif; ?>
+<?php mp_page_head('Software', [
+    'summary' => 'Every app installed on your computers, and the licenses you track.',
+    // The client filter (audit D, D12) on the installed apps; the page's own picker is in the list's search bar.
+    'note'    => static function () use ($tab, $clientChoice, $app, $q): void {
+        if ($tab === 'installed') echo mp_client_filter_chip($clientChoice, 'software.php', ['app' => $app, 'q' => $q], false);
+    },
+]); ?>
 <?php if ($flash): ?><div class="alert<?= $flash[0] === 'ok' ? ' alert-ok' : '' ?>"><?= e($flash[1]) ?></div><?php endif; ?>
 
 <nav class="sw-tabs" aria-label="Software views">
