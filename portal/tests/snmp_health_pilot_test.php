@@ -612,5 +612,43 @@ snmp_pilot_t('the peek reads only an owner from the fixed path and treats anythi
  $peekAbsent===null&&$peekGarbage===['tenant_id'=>null,'client_id'=>null]
  &&$peekForged===['tenant_id'=>1,'client_id'=>1]&&$peekHuge===['tenant_id'=>null,'client_id'=>null]);
 
+/* Network scanning beside ongoing monitoring: a per-profile discovery opt-in, disjoint from health profiles 2 and 3. */
+$withScan=array_replace($ongoing,['discovery_profile_ids'=>[1]]);
+snmp_pilot_t('an ongoing admission may carry a canonical discovery profile opt-in without changing the health core',
+ snmp_health_pilot_window_sanitize($withScan,$later)===$withScan
+ &&snmp_health_pilot_window_sanitize(array_replace($ongoing,['discovery_profile_ids'=>[1,4,9]]),$later)!==null
+ &&snmp_health_admission_core(snmp_health_pilot_window_sanitize($withScan,$later))===snmp_health_admission_core(snmp_health_pilot_window_sanitize($ongoing,$later))
+ &&snmp_health_pilot_window_sanitize(array_replace($withIf,['discovery_profile_ids'=>[1]]),$later)!==null);
+snmp_pilot_t('an overlapping, empty, unsorted, typed-wrong or pilot discovery opt-in fails the admission closed',
+ snmp_health_pilot_window_sanitize(array_replace($ongoing,['discovery_profile_ids'=>[2]]),$later)===null
+ &&snmp_health_pilot_window_sanitize(array_replace($ongoing,['discovery_profile_ids'=>[1,3]]),$later)===null
+ &&snmp_health_pilot_window_sanitize(array_replace($ongoing,['discovery_profile_ids'=>[]]),$later)===null
+ &&snmp_health_pilot_window_sanitize(array_replace($ongoing,['discovery_profile_ids'=>[4,1]]),$later)===null
+ &&snmp_health_pilot_window_sanitize(array_replace($ongoing,['discovery_profile_ids'=>[1,1]]),$later)===null
+ &&snmp_health_pilot_window_sanitize(array_replace($ongoing,['discovery_profile_ids'=>['1']]),$later)===null
+ &&snmp_health_pilot_window_sanitize(array_replace($ongoing,['discovery_profile_ids'=>[0]]),$later)===null
+ &&snmp_health_pilot_window_sanitize(array_replace($ongoing,['discovery_profile_ids'=>1]),$later)===null
+ &&snmp_health_pilot_window_sanitize(array_replace($state,['discovery_profile_ids'=>[1]]),$clock)===null);
+snmp_pilot_t('a claim scope refuses overlap and bad ids, and an explicit bad scope allows nothing',
+ snmp_discovery_scope_sanitize(['restricted'=>true,'profile_ids'=>[1],'health_profile_ids'=>[2,3]])!==null
+ &&snmp_discovery_scope_sanitize(['restricted'=>true,'profile_ids'=>[2],'health_profile_ids'=>[2,3]])===null
+ &&snmp_discovery_scope_sanitize(['restricted'=>'yes','profile_ids'=>[1],'health_profile_ids'=>[]])===null
+ &&snmp_discovery_scope_sanitize(['restricted'=>true,'profile_ids'=>['1'],'health_profile_ids'=>[]])===null
+ &&snmp_discovery_scope_resolve(['restricted'=>true,'profile_ids'=>[2],'health_profile_ids'=>[2]],null,1,1,10)
+  ===['restricted'=>true,'profile_ids'=>[],'health_profile_ids'=>[]]
+ &&snmp_discovery_scope_resolve(null,['discovery_enabled'=>true],1,1,10)['restricted']===false);
+$scanStatePath=MP_SNMP_HEALTH_PILOT_STATE_PATH;$scanStateHad=file_exists($scanStatePath);
+if(!$scanStateHad){
+ $scopeAbsent=snmp_discovery_scope_runtime(1,1,10);
+ file_put_contents($scanStatePath,json_encode($withScan));$scopeUntrusted=snmp_discovery_scope_runtime(1,1,10);
+ file_put_contents($scanStatePath,'{not json');$scopeGarbage=snmp_discovery_scope_runtime(1,1,10);@unlink($scanStatePath);
+ /* Without the reviewed Stop parent the marker reads as present (fail closed), so even "no state" allows nothing. */
+ snmp_pilot_t('runtime scan scope: no state file keeps the discovery-only scope; any unreadable state file allows nothing',
+  $scopeAbsent===(snmp_health_pilot_stop_marker_present()
+   ?['restricted'=>true,'profile_ids'=>[],'health_profile_ids'=>[]]:['restricted'=>false,'profile_ids'=>[],'health_profile_ids'=>[]])
+  &&$scopeUntrusted===['restricted'=>true,'profile_ids'=>[],'health_profile_ids'=>[]]
+  &&$scopeGarbage===['restricted'=>true,'profile_ids'=>[],'health_profile_ids'=>[]]);
+}else snmp_pilot_t('runtime scan scope fixture path is unexpectedly present',false);
+
 foreach(new RecursiveIteratorIterator(new RecursiveDirectoryIterator($tmp,FilesystemIterator::SKIP_DOTS),RecursiveIteratorIterator::CHILD_FIRST)as$item){$item->isDir()?rmdir($item->getPathname()):unlink($item->getPathname());}rmdir($tmp);
 echo"ALL $pass CHECKS PASSED; FAIL=$fail\n";exit($fail===0?0:1);
