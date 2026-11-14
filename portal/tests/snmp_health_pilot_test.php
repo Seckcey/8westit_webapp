@@ -630,12 +630,14 @@ snmp_pilot_t('an overlapping, empty, unsorted, typed-wrong or pilot discovery op
  &&snmp_health_pilot_window_sanitize(array_replace($ongoing,['discovery_profile_ids'=>1]),$later)===null
  &&snmp_health_pilot_window_sanitize(array_replace($state,['discovery_profile_ids'=>[1]]),$clock)===null);
 snmp_pilot_t('a claim scope refuses overlap and bad ids, and an explicit bad scope allows nothing',
- snmp_discovery_scope_sanitize(['restricted'=>true,'profile_ids'=>[1],'health_profile_ids'=>[2,3]])!==null
- &&snmp_discovery_scope_sanitize(['restricted'=>true,'profile_ids'=>[2],'health_profile_ids'=>[2,3]])===null
- &&snmp_discovery_scope_sanitize(['restricted'=>'yes','profile_ids'=>[1],'health_profile_ids'=>[]])===null
- &&snmp_discovery_scope_sanitize(['restricted'=>true,'profile_ids'=>['1'],'health_profile_ids'=>[]])===null
- &&snmp_discovery_scope_resolve(['restricted'=>true,'profile_ids'=>[2],'health_profile_ids'=>[2]],null,1,1,10)
-  ===['restricted'=>true,'profile_ids'=>[],'health_profile_ids'=>[]]
+ snmp_discovery_scope_sanitize(['restricted'=>true,'profile_ids'=>[1],'health_profile_ids'=>[2,3],'health_device_ids'=>[1,2]])!==null
+ &&snmp_discovery_scope_sanitize(['restricted'=>true,'profile_ids'=>[1],'health_profile_ids'=>[2,3]])===null
+ &&snmp_discovery_scope_sanitize(['restricted'=>true,'profile_ids'=>[1],'health_profile_ids'=>[2,3],'health_device_ids'=>[]])===null
+ &&snmp_discovery_scope_sanitize(['restricted'=>true,'profile_ids'=>[2],'health_profile_ids'=>[2,3],'health_device_ids'=>[1,2]])===null
+ &&snmp_discovery_scope_sanitize(['restricted'=>'yes','profile_ids'=>[1],'health_profile_ids'=>[],'health_device_ids'=>[]])===null
+ &&snmp_discovery_scope_sanitize(['restricted'=>true,'profile_ids'=>['1'],'health_profile_ids'=>[],'health_device_ids'=>[]])===null
+ &&snmp_discovery_scope_resolve(['restricted'=>true,'profile_ids'=>[2],'health_profile_ids'=>[2],'health_device_ids'=>[1]],null,1,1,10)
+  ===snmp_discovery_scope_none()
  &&snmp_discovery_scope_resolve(null,['discovery_enabled'=>true],1,1,10)['restricted']===false);
 $scanStatePath=MP_SNMP_HEALTH_PILOT_STATE_PATH;$scanStateHad=file_exists($scanStatePath);
 if(!$scanStateHad){
@@ -645,9 +647,9 @@ if(!$scanStateHad){
  /* Without the reviewed Stop parent the marker reads as present (fail closed), so even "no state" allows nothing. */
  snmp_pilot_t('runtime scan scope: no state file keeps the discovery-only scope; any unreadable state file allows nothing',
   $scopeAbsent===(snmp_health_pilot_stop_marker_present()
-   ?['restricted'=>true,'profile_ids'=>[],'health_profile_ids'=>[]]:['restricted'=>false,'profile_ids'=>[],'health_profile_ids'=>[]])
-  &&$scopeUntrusted===['restricted'=>true,'profile_ids'=>[],'health_profile_ids'=>[]]
-  &&$scopeGarbage===['restricted'=>true,'profile_ids'=>[],'health_profile_ids'=>[]]);
+   ?snmp_discovery_scope_none():snmp_discovery_scope_unrestricted())
+  &&$scopeUntrusted===snmp_discovery_scope_none()
+  &&$scopeGarbage===snmp_discovery_scope_none());
 }else snmp_pilot_t('runtime scan scope fixture path is unexpectedly present',false);
 
 foreach(new RecursiveIteratorIterator(new RecursiveDirectoryIterator($tmp,FilesystemIterator::SKIP_DOTS),RecursiveIteratorIterator::CHILD_FIRST)as$item){$item->isDir()?rmdir($item->getPathname()):unlink($item->getPathname());}rmdir($tmp);

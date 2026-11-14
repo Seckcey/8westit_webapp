@@ -31,7 +31,7 @@ try{
  mp_test_execute_sql_file($pdo,mp_test_migration('2026-08-14_phase7_3_snmp_health_monitoring.sql'));
  if(!@mkdir($root.'/portal/lib',0700,true)||!@mkdir($root.'/portal/config',0700,true))throw new RuntimeException('fixture mkdir failed');$portal=dirname(__DIR__);
  foreach(['bootstrap.php','snmp_foundation.php','tenancy.php','capabilities.php','snmp_collector_contract.php','snmp_polling.php']as$file)if(!@copy($portal.'/lib/'.$file,$root.'/portal/lib/'.$file))throw new RuntimeException("copy failed: $file");
- $master=str_repeat('M',32);$settings=['discovery_enabled'=>true,'polling_enabled'=>false,'allow_v2c'=>false,'max_profile_hosts'=>4096,'collector_lease_sec'=>180,'collector_stale_after_sec'=>180,'credential_master_key_b64'=>base64_encode($master)];
+ $master=str_repeat('M',32);$settings=['discovery_enabled'=>true,'polling_enabled'=>false,'allow_v2c'=>false,'max_profile_hosts'=>4096,'collector_lease_sec'=>600,'collector_stale_after_sec'=>180,'credential_master_key_b64'=>base64_encode($master)];
  $config=['db'=>['host'=>$host,'port'=>$port,'name'=>$schema,'user'=>$user,'pass'=>$pass,'charset'=>'utf8mb4'],'network_snmp'=>$settings];
  if(file_put_contents($root.'/portal/config/config.php',"<?php\nreturn ".var_export($config,true).";\n")===false)throw new RuntimeException('fixture config failed');
  require_once $root.'/portal/lib/snmp_polling.php';
@@ -56,19 +56,19 @@ try{
  $run->execute([7,2,$at(-60),$at(-60),$at(-59)]);$run->execute([8,3,$at(-60),$at(-60),$at(-59)]);
  $state=$pdo->prepare("INSERT INTO network_device_poll_state(tenant_id,device_id,profile_id,last_poll_run_id,current_status,last_attempt_at,last_success_at,next_poll_at,sys_uptime_ticks,response_ms)VALUES(1,?,?,?,'reachable',?,?,?,1000,5)");
  $state->execute([3,2,7,$at(-60),$at(-60),$at(240)]);$state->execute([4,3,8,$at(-60),$at(-60),$at(240)]);
- $setNext=static function(int$sec)use($pdo,$at):void{$st=$pdo->prepare('UPDATE network_device_poll_state SET next_poll_at=? WHERE tenant_id=1');$st->execute([$at($sec)]);};
+ $setNext=static function(int$sec)use($pdo,$at):void{$st=$pdo->prepare('UPDATE network_device_poll_state SET next_poll_at=? WHERE tenant_id=1 AND device_id IN (3,4)');$st->execute([$at($sec)]);};
  $leases=static fn():array=>$pdo->query('SELECT id,lease_owner_agent_id,lease_generation,lease_expires_at FROM network_scan_profiles ORDER BY id')->fetchAll();
  $healthRuns=static fn():array=>$pdo->query('SELECT id,run_status,finished_at FROM network_poll_runs ORDER BY id')->fetchAll();
- $scope=['restricted'=>true,'profile_ids'=>[1],'health_profile_ids'=>[2,3]];
+ $scope=['restricted'=>true,'profile_ids'=>[1],'health_profile_ids'=>[2,3],'health_device_ids'=>[3,4]];
  $claim=static fn(int$sec,?array$s,int$agentId=10):array=>snmp_collector_claim($pdo,$agentId,$clock->modify("+$sec seconds"),$settings,$s);
  $beforeLeases=$leases();$beforeRuns=$healthRuns();
 
  /* Fail closed: health due inside the clearance window, a missing opt-in, an overlapping or malformed scope. */
  $setNext(120);
  $dueSoon=$claim(0,$scope);
- $empty=$claim(0,['restricted'=>true,'profile_ids'=>[],'health_profile_ids'=>[2,3]]);
- $overlap=$claim(0,['restricted'=>true,'profile_ids'=>[1,2],'health_profile_ids'=>[2,3]]);
- $malformed=$claim(0,['restricted'=>true,'profile_ids'=>['1'],'health_profile_ids'=>[2,3]]);
+ $empty=$claim(0,['restricted'=>true,'profile_ids'=>[],'health_profile_ids'=>[2,3],'health_device_ids'=>[3,4]]);
+ $overlap=$claim(0,['restricted'=>true,'profile_ids'=>[1,2],'health_profile_ids'=>[2,3],'health_device_ids'=>[3,4]]);
+ $malformed=$claim(0,['restricted'=>true,'profile_ids'=>['1'],'health_profile_ids'=>[2,3],'health_device_ids'=>[3,4]]);
  scope_t('health due within the clearance window refuses the scan',($dueSoon['status']??'')==='no_assignment');
  scope_t('no opt-in, an overlapping opt-in or a malformed scope gives no scan',($empty['status']??'')==='no_assignment'
   &&($overlap['status']??'')==='no_assignment'&&($malformed['status']??'')==='no_assignment');
@@ -81,6 +81,13 @@ try{
  $pdo->exec("UPDATE network_device_poll_state SET current_status='never',last_poll_run_id=NULL,last_attempt_at=NULL,last_success_at=NULL,next_poll_at=NULL,sys_uptime_ticks=NULL,response_ms=NULL WHERE tenant_id=1 AND device_id=4");
  scope_t('a never-polled health device refuses the scan',($claim(0,$scope)['status']??'')==='no_assignment');
  $pdo->exec('DELETE FROM network_device_poll_state WHERE tenant_id=1 AND device_id=4');$state->execute([4,3,8,$at(-60),$at(-60),$at(240)]);
+ /* A second, non-admitted device on health profile 2 has state; admitted device 3 has none. */
+ $device->execute([6,2,str_repeat('c',64)]);$state->execute([6,2,7,$at(-60),$at(-60),$at(240)]);
+ $pdo->exec('DELETE FROM network_device_poll_state WHERE tenant_id=1 AND device_id=3');
+ scope_t('an admitted device with no health state refuses the scan even when its profile has other state rows',($claim(0,$scope)['status']??'')==='no_assignment');
+ $state->execute([3,2,7,$at(-60),$at(-60),$at(240)]);
+ /* Device 6 is no longer admitted and its leftover state is long past due: it must not block scans. */
+ $pdo->exec("UPDATE network_device_poll_state SET last_attempt_at='".$at(-1200)."',last_success_at='".$at(-1200)."',next_poll_at='".$at(-600)."' WHERE tenant_id=1 AND device_id=6");
 
  $busyHash=hash('sha256','busy-token');
  $st=$pdo->prepare('UPDATE network_scan_profiles SET lease_owner_agent_id=10,lease_token_hash=?,lease_generation=lease_generation+1,lease_acquired_at=?,lease_renewed_at=?,lease_expires_at=? WHERE tenant_id=1 AND id=2');
@@ -93,26 +100,45 @@ try{
  $setNext(240);
  $granted=$claim(0,$scope);$lease=$granted['lease']??[];
  scope_t('with health clear the scan takes only opted-in profile 1',($granted['status']??'')==='assigned'&&($lease['profile_id']??0)===1);
- scope_t('the scan lease ends before the next health poll is due',($lease['expires_at']??'')!==''&&$lease['expires_at']<=$at(MP_SNMP_DISCOVERY_MAX_LEASE_SEC)&&$lease['expires_at']<$at(240));
+ scope_t('a dropped device\'s past-due leftover state does not block the scan',($granted['status']??'')==='assigned');
+ scope_t('the scan lease ends before the next health poll is due, though the configured lease is 600 s',($lease['expires_at']??'')!==''&&$lease['expires_at']<=$at(MP_SNMP_DISCOVERY_MAX_LEASE_SEC)&&$lease['expires_at']<$at(240));
  $after=$leases();$healthProfilesSame=true;foreach([1,2]as$i)if($after[$i]!==$beforeLeases[$i])$healthProfilesSame=false;
  scope_t('health profiles 2 and 3 keep their leases and their runs stay completed',$healthProfilesSame&&$healthRuns()===$beforeRuns);
- scope_t('the collector is busy now, so no second scan is offered',($claim(1,['restricted'=>true,'profile_ids'=>[1,5],'health_profile_ids'=>[2,3]])['status']??'')==='no_assignment');
+ scope_t('the collector is busy now, so no second scan is offered',($claim(1,['restricted'=>true,'profile_ids'=>[1,5],'health_profile_ids'=>[2,3],'health_device_ids'=>[3,4]])['status']??'')==='no_assignment');
 
  /* Renewal: never past the total cap, and a withdrawn opt-in stops the scan at its next renewal. */
  $token=(string)$lease['lease_token'];$generation=(int)$lease['generation'];
  $renew=static fn(int$sec,array$s):array=>snmp_collector_renew($pdo,10,$token,$clock->modify("+$sec seconds"),$settings,$generation,$s);
  $ok=$renew(60,$scope);
  scope_t('renewal inside the cap never extends past it',($ok['status']??'')==='renewed'&&($ok['expires_at']??'')<=$at(MP_SNMP_DISCOVERY_MAX_LEASE_SEC));
- scope_t('a withdrawn opt-in supersedes the running scan',($renew(90,['restricted'=>true,'profile_ids'=>[5],'health_profile_ids'=>[2,3]])['status']??'')==='superseded');
+ scope_t('a withdrawn opt-in supersedes the running scan',($renew(90,['restricted'=>true,'profile_ids'=>[5],'health_profile_ids'=>[2,3],'health_device_ids'=>[3,4]])['status']??'')==='superseded');
  /* Keep the lease itself alive and the collector fresh, so only the total cap can refuse this renewal. */
  $pdo->exec("UPDATE network_scan_profiles SET lease_expires_at='".$at(400)."' WHERE tenant_id=1 AND id=1");
  $pdo->exec("UPDATE agents SET last_seen_at='".$at(MP_SNMP_DISCOVERY_MAX_LEASE_SEC)."' WHERE id=10");
  scope_t('renewal at or past the total cap is refused',($renew(MP_SNMP_DISCOVERY_MAX_LEASE_SEC,$scope)['status']??'')==='expired');
  snmp_collector_release($pdo,10,$token,$generation);
 
+ /* Concurrency: another session holds and then commits a port-listing lease on profile 3 while this
+    scan claim waits. The claim must see the committed lease and refuse, never a stale snapshot. */
+ $pdo->exec("UPDATE agents SET last_seen_at='".$at(300)."' WHERE id=10");$setNext(540);
+ $child=$root.'/lease_holder.php';
+ file_put_contents($child,'<?php $o=[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION];$p=new PDO($argv[1],$argv[2],$argv[3],$o);$p->exec("SET time_zone = \'+00:00\'");'.
+  '$p->beginTransaction();$st=$p->prepare("UPDATE network_scan_profiles SET lease_owner_agent_id=10,lease_token_hash=?,lease_generation=lease_generation+1,lease_acquired_at=?,lease_renewed_at=?,lease_expires_at=? WHERE tenant_id=1 AND id=3");'.
+  '$st->execute([hash("sha256","walk-token"),$argv[4],$argv[4],$argv[5]]);echo "locked
+";fflush(STDOUT);sleep(3);$p->commit();echo "committed
+";');
+ $proc=proc_open([PHP_BINARY,$child,$dsn.';dbname='.$schema,$user,$pass,$at(300),$at(480)],[1=>['pipe','w'],2=>['pipe','w']],$pipes);
+ $locked=is_resource($proc)?trim((string)fgets($pipes[1])):'';
+ $pdo->exec('SET SESSION innodb_lock_wait_timeout=30');$waitStart=microtime(true);
+ $raced=$locked==='locked'?$claim(300,$scope):['status'=>'child_failed'];$waited=microtime(true)-$waitStart;
+ $committed=is_resource($proc)?trim((string)stream_get_contents($pipes[1])):'';if(is_resource($proc))proc_close($proc);
+ scope_t('a lease committed by another session while the claim waits is seen, so no scan runs beside the walk',
+  $locked==='locked'&&$committed==='committed'&&$waited>=1.0&&($raced['status']??'')==='no_assignment');
+ $pdo->exec('UPDATE network_scan_profiles SET lease_owner_agent_id=NULL,lease_token_hash=NULL,lease_acquired_at=NULL,lease_renewed_at=NULL,lease_expires_at=NULL WHERE tenant_id=1 AND id=3');
+
  /* Tenant fence: tenant 2's collector gets nothing from tenant 1's opt-in, and claims only its own profile. */
- $foreign=$claim(0,['restricted'=>true,'profile_ids'=>[1],'health_profile_ids'=>[2,3]],201);
- $own=$claim(0,['restricted'=>true,'profile_ids'=>[200],'health_profile_ids'=>[]],201);
+ $foreign=$claim(0,['restricted'=>true,'profile_ids'=>[1],'health_profile_ids'=>[2,3],'health_device_ids'=>[3,4]],201);
+ $own=$claim(0,['restricted'=>true,'profile_ids'=>[200],'health_profile_ids'=>[],'health_device_ids'=>[]],201);
  scope_t('another tenant cannot use this tenant\'s opt-in and claims only its own profile',($foreign['status']??'')==='no_assignment'
   &&($own['status']??'')==='assigned'&&(($own['lease']['profile_id']??0)===200));
 
