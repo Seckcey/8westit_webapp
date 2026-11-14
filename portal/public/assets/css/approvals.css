@@ -15,7 +15,10 @@
    history table in a one-line row made that row, and the page, wider than the window. */
 .ap-history:not([open])>:not(summary),.ap-reject:not([open])>:not(summary){display:none}
 
-.ap-tabs{margin:4px 0 16px;flex-wrap:wrap}
+/* the list's filter, with its own "Show" label, so it never reads as a second row of page tabs */
+.ap-filter{display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px;margin:4px 0 16px}
+.ap-filter-label{font-size:13px;font-weight:600;color:var(--ink-2)}
+.ap-tabs{margin:0;flex-wrap:wrap}
 .ap-tabs .seg-btn{display:inline-flex;align-items:center;gap:6px;text-decoration:none}
 .ap-tabs .seg-btn small{font-weight:600;color:var(--ink-3)}
 .ap-tabnote{margin:0 0 12px;max-width:90ch}

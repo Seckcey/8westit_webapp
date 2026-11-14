@@ -324,6 +324,7 @@ layout_header('Computer security', $user, false);
   <h2>Computer security</h2>
 </div>
 <p class="page-sub"><a href="bitdefender.php">Protection</a> · Review security software and the latest reports. Select a computer to see what needs a closer look.</p>
+<?= mp_tabs('Protection sections', mp_tab_family('protection', $user), 'security.php') ?>
 <p class="security-scope">Current software does not confirm a computer is threat-free. Opening this page does not run a scan or change protection.
   <a href="#security-provider-details">What Milepost can show and do</a></p>
 <?php if (is_array($summary)):

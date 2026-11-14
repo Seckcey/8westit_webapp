@@ -10,7 +10,8 @@
  *
  * It proves the reminder is told to the person who started the queue or to an administrator and to
  * nobody else, counts only approvals that are really waiting, never crosses a workspace, never reads
- * the proposed operation, writes nothing, and answers "no reminder" for every kind of failure.
+ * the proposed operation, writes nothing, and answers "no reminder" for every kind of failure. G does the
+ * same for the Alert queue tab on Westy's pages: offered under the same owner rule, while a queue is open.
  */
 declare(strict_types=1);
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
@@ -156,6 +157,43 @@ hub_check('F2: done, stopped and failed are finished', $state('done') === ['labe
 hub_check('F3: a state this page does not know is shown as stored, in progress, never hidden', $state('some_future_state') === ['label' => 'some_future_state', 'tone' => '', 'open' => true]
     && $state('')['label'] === 'Unknown');
 hub_check('F4: a failure never reads as success', $state('error')['tone'] !== 'tag-done' && $state('aborted')['label'] !== 'Report ready');
+
+/* ── G. The Alert queue tab on Westy's pages (westy_queue_open_for(), lib/westy_alert_queue.php) ── */
+$open = static fn(PDO $p, array $user): ?string => westy_queue_open_for($p, $user);
+$pdo = $fresh($queue);
+hub_check('G1: the running queue is offered to the person who started it and to an administrator',
+    $open($pdo, $who(9, 'tech')) === 'queue-seven' && $open($pdo, $who(11, 'admin')) === 'queue-seven');
+hub_check('G2: and to nobody else: another technician, a switched-off account, a role that is not staff, a claimed administrator, nobody',
+    $open($pdo, $who(10, 'tech')) === null && $open($pdo, $who(13, 'viewer')) === null && $open($pdo, $who(10, 'admin')) === null
+    && $open($pdo, []) === null && $open($pdo, $who(999, 'admin')) === null
+    && (static function () use ($fresh, $queue, $who, $open): bool {
+        $p = $fresh($queue); $p->exec("UPDATE westy_alert_queues SET user_id = 12 WHERE id = 'queue-seven'");
+        return $open($p, $who(12, 'tech')) === null;
+    })());
+$GLOBALS['test_tenant'] = 8;
+$theirsOpen = $open($pdo, $who(21, 'tech')); $oursThere = $open($pdo, $who(9, 'tech'));
+$GLOBALS['test_tenant'] = 7;
+hub_check('G3: workspaces never cross', $theirsOpen === 'queue-eight' && $oursThere === null && $open($pdo, $who(21, 'tech')) === null);
+$tabFor = static function (string $change) use ($fresh, $queue, $who, $open): ?string { $p = $fresh($queue); $p->exec($change); return $open($p, $who(9, 'tech')); };
+hub_check('G4: an open queue is a tab whether or not an approval is waiting; an ended one is not',
+    $tabFor("UPDATE westy_queue_approvals SET status = 'approved' WHERE tenant_id = 7") === 'queue-seven'
+    && $tabFor('DELETE FROM westy_queue_approvals') === 'queue-seven'
+    && $tabFor("UPDATE westy_alert_queues SET active_tenant = NULL WHERE id = 'queue-seven'") === null);
+hub_check('G5: no storage, part of it, or an owner check that cannot be made is no tab and no error',
+    $open($bare, $who(9, 'tech')) === null && $open($half, $who(9, 'tech')) === null && $open($broken, $who(9, 'tech')) === null);
+$GLOBALS['test_refuse'] = true; $refused = false;
+try { $open($fresh($queue), $who(9, 'tech')); } catch (TenantScopeMissing) { $refused = true; }
+$GLOBALS['test_refuse'] = false;
+hub_check('G6: no workspace in scope is an error, not "no queue"', $refused);
+$pdo = $fresh($queue);
+$before = $pdo->query('SELECT COUNT(*), GROUP_CONCAT(id), GROUP_CONCAT(status) FROM westy_alert_queues')->fetch(PDO::FETCH_NUM);
+$GLOBALS['test_reads'] = [];
+$open($pdo, $who(9, 'tech')); $open($pdo, $who(11, 'admin')); $open($pdo, $who(10, 'tech'));
+hub_check('G7: asking only reads', $GLOBALS['test_reads'] !== [] && preg_match('/\b(INSERT|UPDATE|DELETE|REPLACE|ALTER|DROP)\b/i', implode("\n", $GLOBALS['test_reads'])) === 0
+    && $pdo->query('SELECT COUNT(*), GROUP_CONCAT(id), GROUP_CONCAT(status) FROM westy_alert_queues')->fetch(PDO::FETCH_NUM) === $before);
+hub_check('G8: Westy home asks through its own helper, which gives the queue\'s answer for everyone',
+    mp_westy_hub_queue_open($pdo, $who(9, 'tech')) === 'queue-seven' && mp_westy_hub_queue_open($pdo, $who(11, 'admin')) === 'queue-seven'
+    && mp_westy_hub_queue_open($pdo, $who(10, 'tech')) === null && mp_westy_hub_queue_open($bare, $who(9, 'tech')) === null);
 
 echo $failed === 0 ? "WESTY HUB TESTS: $passed passed, 0 failed\n" : "WESTY HUB TESTS: $passed passed, $failed failed\n";
 exit($failed === 0 ? 0 : 1);

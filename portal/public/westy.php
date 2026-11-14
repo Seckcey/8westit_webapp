@@ -7,7 +7,7 @@ require_once __DIR__ . '/../lib/westy_feedback.php';
 require_once __DIR__ . '/../lib/westy_feedback_render.php';
 require_once __DIR__ . '/../lib/native_management.php';
 require_once __DIR__ . '/../lib/activity_events.php';
-require_once __DIR__ . '/../lib/westy_alert_queue.php';   // read only here: is an approval waiting in this person's queue?
+require_once __DIR__ . '/../lib/westy_alert_queue.php';   // read only here: is a queue open to this person, and is an approval waiting in it?
 
 enforce_https();
 header('Cache-Control: no-store, private');
@@ -60,6 +60,8 @@ $name = static fn(array $row): string => trim((string)($row['display_name'] ?? '
 // An approval waiting in this person's alert queue is said once, near the top. Who may be told is the
 // queue's own owner rule; anything else, or any failure, simply shows no reminder (lib/westy_hub.php).
 $waiting = mp_westy_hub_waiting($pdo,$user);
+// The Alert queue tab, while a queue runs that this person may open (the same owner rule, lib/westy_hub.php).
+$queueOpen = mp_westy_hub_queue_open($pdo,$user);
 // Saved sessions in two lists: what Westy is still working on, and what is finished.
 $inProgress = $finished = [];
 foreach ($sessions as $session) {
@@ -93,6 +95,7 @@ layout_header('Westy',$user);
     'summary' => 'Ask Westy to look into a problem, and follow what it is working on.',
     'actions' => function (): void { ?><a class="btn-sm btn-ghost" href="work_queue.php">Needs attention</a><?php },
 ]); ?>
+<?= mp_tabs('Westy', mp_tab_family('westy', $user, [], ['queue' => $queueOpen]), 'westy.php') ?>
 <?php if ($selected): ?>
 <section class="card" aria-labelledby="westy-selected">
   <h3 id="westy-selected"><?= e($name($selected)) ?></h3>

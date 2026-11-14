@@ -65,7 +65,11 @@ test('baselines.php is a read-only session page folding through the pure lib', (
   }
   assert.match(PAGE, /raises no alert/i, 'the no-alerting promise must be stated on the page');
   assert.match(PAGE, /cannot tell/i, 'the empty/no-data ambiguity must be stated');
-  assert.match(RENDER, /mp_nav_link\('baselines\.php'/, 'the nav must link the page');
+  // The page is the Unusual behaviour tab of Health board (D6): the row of tabs links it, on noc.php and on the
+  // page itself, and the rail marks Health board while it is open.
+  assert.match(RENDER, /'health' => \[\['Now', 'noc\.php'\], \['Unusual behaviour', 'baselines\.php'\]\]/, 'the Health board row must link the page');
+  assert.match(readN('portal/public/noc.php'), /mp_tabs\('Health board', mp_tab_family\('health', \$user\), 'noc\.php'\)/, 'Health board must draw that row');
+  assert.match(RENDER, /'baselines\.php' => 'noc\.php',/, 'the rail must mark Health board on the page');
 });
 
 test('the rollup reader passes the CANONICAL bucket enum value (regression: 2026-07-19)', () => {

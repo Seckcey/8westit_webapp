@@ -1436,5 +1436,18 @@
   });
 })();
 
+/* A row of tabs (mp_tabs() in lib/render.php) keeps one line on a phone and scrolls sideways (app.css).
+   As the page opens, the current tab is brought into view inside its row, so it is never past the edge.
+   Only the row scrolls, never the page. Display only: no state, no network. */
+(function () {
+  var rows = document.querySelectorAll('.mp-tabs');
+  for (var i = 0; i < rows.length; i++) {
+    var row = rows[i], on = row.querySelector('[aria-current="page"]');
+    if (!on || row.scrollWidth <= row.clientWidth) continue;
+    var box = row.getBoundingClientRect(), tab = on.getBoundingClientRect();
+    row.scrollLeft += (tab.left - box.left) - (box.width - tab.width) / 2;
+  }
+})();
+
 /* The 8 West IT 365 app drawer and the account menu are wired by the vendored shared launcher
    (assets/w365/w365-launcher.js); nothing app-specific is needed here. */

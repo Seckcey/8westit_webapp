@@ -249,8 +249,9 @@ $r = $run();
 $h = $r['html'];
 fixes_check($r['title'] === 'Scripts and fixes' && str_contains($h, '<h2>Scripts and fixes</h2>'), 'The page keeps its name');
 fixes_check($shown($h) === ['all' => ['runs', 'library', 'activity', 'safety'], 'on' => ['runs']], 'All four tabs are in the page and "Runs by itself" is the one showing');
-fixes_check(preg_match('/<a class="seg-btn is-on" href="automation\.php" data-tab="runs" aria-current="page">Runs by itself <small>16<\/small><\/a>/', $h) === 1, 'The first tab counts every scheduled task and alert-triggered fix');
-fixes_check(preg_match('/data-tab="library">Fix library <small>5<\/small>/', $h) === 1, 'The library tab counts saved scripts plus ready-made fixes not saved yet');
+fixes_check(preg_match('/<a class="seg-btn is-on" href="automation\.php" data-tab="runs" aria-current="page">Runs by itself<\/a>/', $h) === 1, 'The first tab is the one showing');
+fixes_check(preg_match('/data-tab="library">Fix library<\/a>/', $h) === 1 && !preg_match('~<nav class="seg mp-tabs[^"]*"[^>]*>.*?<small>.*?</nav>~s', $h),
+    'The row carries no counts: it is the same row on every page of Scripts and fixes');
 fixes_check(substr_count($h, '<tr id="schedule-') === 11 && substr_count($h, '<tr id="automation-') === 5, 'Every scheduled task and every alert-triggered fix is one row of the one list');
 fixes_check(strpos($h, 'id="schedule-9"') < strpos($h, 'id="schedule-1"') && strpos($h, 'id="schedule-1"') < strpos($h, 'id="automation-1"') && strpos($h, 'id="automation-1"') < strpos($h, 'id="automation-5"'),
     'The rows are in order of name, tasks and fixes together');
@@ -317,6 +318,9 @@ fixes_check($limits($row($h, 'automation-2')) === 'At most once every 240 minute
 fixes_check(!str_contains($h, 'paused on this Milepost server'), 'With both server switches on there is no "paused" callout');
 fixes_check(str_contains($h, '<strong>4 scheduled tasks and alert-triggered fixes are waiting for approval.</strong>') && str_contains($h, '<a class="btn-ghost" href="automation_approvals.php">Review approvals</a>'),
     'The approval callout counts the rows that read "Waiting for approval" and links to the Approvals page');
+fixes_check(substr_count($h, 'href="automation_approvals.php"') === 2 && !str_contains($h, 'href="automation_approvals.php">Approvals</a></div>')
+    && !str_contains($h, '<a class="btn-ghost" href="automation_approvals.php">Approvals</a>'),
+    'An administrator meets Approvals twice at most: the waiting callout and its tab, not also a head button');
 $off = $run([], ['gates' => ['event' => false, 'sched' => false]])['html'];
 fixes_check(str_contains($off, '<strong>Scheduled tasks and alert-triggered fixes are paused on this Milepost server.</strong>')
     && str_contains($off, 'You can prepare them here. They start running when your administrator turns them on.')

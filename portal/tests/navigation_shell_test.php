@@ -127,7 +127,7 @@ $people = ['technician' => $tech, 'administrator' => $admin, 'house administrato
 foreach ($people as $who => $u) {
     $rail = array_map(static fn(array $l): array => [$l['href'], $l['label']], rail_links(render_rail($u, 'index.php')));
     $list = array_map(static fn(array $p): array => [$p['href'], $p['label']], mp_nav_pages($u));
-    t("A: a $who's search pages are the rail's links, in the rail's order, by the rail's names", $rail === $list && count($rail) >= 13);
+    t("A: a $who's search pages are the rail's links, in the rail's order, by the rail's names", $rail === $list && count($rail) >= 12);
 }
 $viewerRail = render_rail($viewer, 'index.php');
 $viewerLinks = array_column(rail_links($viewerRail), 'label', 'href');
@@ -137,9 +137,11 @@ t('A: a viewer gets no staff-only item and no admin page',
     && !isset($viewerLinks['audit_trail.php']) && !isset($viewerLinks['tenants.php']) && rail_group($viewerRail, 'admin') === '');
 t('A: a viewer still gets the items drawn for every signed-in person, exactly as before',
     array_keys($viewerLinks) === ['index.php', 'work_queue.php', 'clients.php', 'reports.php', 'computers.php', 'alerts.php', 'patches.php',
-        'software.php', 'network.php', 'automation.php', 'noc.php', 'baselines.php', 'account.php']);
+        'software.php', 'network.php', 'automation.php', 'noc.php', 'account.php']);
 t('A: Script assistant is a tab of Scripts and fixes, not a rail item, and the rail still marks Scripts and fixes there',
     !isset($viewerLinks['automation_assistant.php']) && str_contains(render_rail($house, 'automation_assistant.php'), '<a href="automation.php" class="active" aria-current="page">'));
+t('A: Unusual behaviour (baselines.php) is a tab of Health board, not a rail item, and the rail still marks Health board there',
+    !isset($viewerLinks['baselines.php']) && str_contains(render_rail($house, 'baselines.php'), '<a href="noc.php" class="active" aria-current="page">'));
 t('A: a viewer is offered search but not Add computer in the top bar',
     str_contains(render_bar($viewer), 'data-mp-palette-open') && !str_contains(render_bar($viewer), 'deploy.php'));
 $order = array_keys(array_column(rail_links(render_rail($house, 'index.php')), 'label', 'href'));

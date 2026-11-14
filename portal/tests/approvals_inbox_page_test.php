@@ -179,6 +179,10 @@ $tabOn = static fn (string $html): string => preg_match('/<a class="seg-btn is-o
 $r = $run();
 $h = $r['html'];
 inbox_check($r['title'] === 'Automation Approvals' && str_contains($h, '<h2>Automation Approvals</h2>'), 'The page keeps its name');
+inbox_check(str_contains($h, '<div class="page-head"><h2>Automation Approvals</h2></div>') && substr_count($h, 'Back to Scripts and fixes') <= 1,
+    'The head has no Back button: the Scripts and fixes row of tabs is the way back (an empty list still offers its one button)');
+inbox_check(preg_match('~<div class="ap-filter">\s*<span class="ap-filter-label" aria-hidden="true">Show</span>\s*<nav class="seg ap-tabs" aria-label="Approvals by decision">~', $h) === 1
+    && strpos($h, 'aria-label="Scripts and fixes"') < strpos($h, 'class="ap-filter"'), 'Waiting, Approved and Rejected read as a filter of the list, with their own label, under the page\'s row of tabs');
 inbox_check(str_contains($h, '<p class="page-sub">Nothing runs by itself until someone approves the exact version shown here. Approving does not turn anything on.</p>'),
     'Two plain sentences say what the page is for');
 inbox_check($tabOn($h) === 'waiting', '"Waiting for you" is the default tab');

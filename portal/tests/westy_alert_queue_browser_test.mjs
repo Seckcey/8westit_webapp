@@ -136,7 +136,7 @@ try {
  const auth=await readFile(path.join(portal,'lib','auth.php'),'utf8');
  await writeFile(path.join(root,'lib','csrf.php'),'<?php\n'+['csrf_token','csrf_check'].map(n=>sourceFunction(auth,n)).join('\n'));
  const queue=await readFile(path.join(portal,'lib','westy_alert_queue.php'),'utf8');
- await writeFile(path.join(root,'lib','queue-readers.php'),'<?php\n'+['westy_queue_get','westy_queue_assert_owner','westy_queue_snapshot'].map(n=>sourceFunction(queue,n)).join('\n'));
+ await writeFile(path.join(root,'lib','queue-readers.php'),'<?php\n'+['westy_queue_get','westy_queue_assert_owner','westy_queue_snapshot','westy_queue_open_for'].map(n=>sourceFunction(queue,n)).join('\n'));
  for(const name of ['render','auth','ai','tenancy','realtime','patch','job_dispatch','westy_failure','westy_diag','westy_workflow','westy_alert_queue','westy_diag_driver']) await writeFile(path.join(root,'lib',name+'.php'),"<?php require_once __DIR__.'/fixture.php';");
  for(const name of ['alert_ignore','work_queue','activity_events','operator_language','freshness','westy_queue_policy']) await copyFile(path.join(portal,'lib',name+'.php'),path.join(root,'lib',name+'.php'));
  for(const name of ['work_queue','westy_queue','westy_diag']) await copyFile(path.join(portal,'public',name+'.php'),path.join(root,'public',name+'.php'));
@@ -167,6 +167,10 @@ try {
    const starts=[];page.on('request',r=>{if(r.url().endsWith('assistant_queue.php')&&r.postData()?.includes('action=start'))starts.push(new URLSearchParams(r.postData()));});
    await page.getByRole('button',{name:'Start Westy',exact:true}).click();await page.waitForURL('**/westy_queue.php?id=*');
    await page.locator('#westy-approval-script').waitFor();
+   const westyRow=page.locator('nav.mp-tabs[aria-label="Westy"] a');
+   check(await westyRow.count()===3&&(await westyRow.allTextContents()).join('|')==='Overview|Troubleshooting|Alert queue'
+     &&await page.locator('nav.mp-tabs[aria-label="Westy"] a[aria-current="page"]').getAttribute('href')===new URL(page.url()).pathname.slice(1)+new URL(page.url()).search,
+     'the queue is the Alert queue tab of Westy\'s row, marked as this queue '+width);
    check(starts.length===1&&starts[0].get('alert_ids')==='[100]'&&!!starts[0].get('request_key'),'one Start carries exact selection and retry key '+width);
    check((await page.locator('#westy-approval-target').textContent()).includes('Example Dental · Front desk (computer #10)'),'approval binds client and stable device '+width);
    check(await page.locator('#westy-approval-script img').count()===0&&(await page.locator('#westy-approval-script').textContent()).includes('<img'),'script renders only as text '+width);

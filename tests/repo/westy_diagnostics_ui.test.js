@@ -158,6 +158,9 @@ test('Westy home leads with the question, says states in plain words, and only r
   assert.doesNotMatch(hub, /\$session\['created_at'\]\) \?> UTC|\$event\['ts'\]\) \?> UTC/, 'no raw UTC stamp in a row');
   // the reminder: asked through one helper, whose rule is the queue's own
   assert.ok(hub.includes('$waiting = mp_westy_hub_waiting($pdo,$user);'));
+  // and the Alert queue tab, through one more helper that is the queue's own rule
+  assert.ok(hub.includes('$queueOpen = mp_westy_hub_queue_open($pdo,$user);'));
+  assert.match(service, /function mp_westy_hub_queue_open\(PDO \$pdo, array \$user\): \?string\s*\{\s*return function_exists\('westy_queue_open_for'\) \? westy_queue_open_for\(\$pdo, \$user\) : null;\s*\}/);
   assert.ok(hub.includes("require_once __DIR__ . '/../lib/westy_alert_queue.php';"));
   assert.doesNotMatch(hub, /westy_queue_\w+\(/, 'the page calls no queue function itself: it links to the queue page');
   assert.ok(hub.includes('href="westy_queue.php?id=<?= e(rawurlencode($waiting[\'queue_id\'])) ?>"'));
@@ -165,9 +168,9 @@ test('Westy home leads with the question, says states in plain words, and only r
   assert.ok(helper.indexOf('westy_queue_assert_owner(') > 0 && helper.indexOf('westy_queue_assert_owner(') < helper.indexOf('SELECT i.alert_message,i.device_name'));
   assert.doesNotMatch(helper, /\ba\.(script|script_sha256|reason|impact)\b/, 'the proposed operation is never read for a reminder');
   assert.match(helper, /\} catch \(Throwable\) \{\s+return null;/, 'any failure is no reminder');
-  // every value the page prints is escaped or a whole number
+  // every value the page prints is escaped or a whole number (mp_tabs() escapes every label and address it is given)
   for (const echo of hub.match(/<\?=[\s\S]*?\?>/g) || []) {
-    assert.match(echo, /^<\?= (e\(|\(int\)|\$agentId|\$when\(|agent_is_online\(\$selected\) \?|\$online \?|\$selected \?|\$waiting\['(count|own|device_name)'\] |\$inProgress \?|\$alerts \?|\$moreDevices \?|count\(\$devicesShown\)|\(\$user\['role'\] \?\? ''\) === 'admin' \?)/, echo);
+    assert.match(echo, /^<\?= (e\(|\(int\)|mp_tabs\(|\$agentId|\$when\(|agent_is_online\(\$selected\) \?|\$online \?|\$selected \?|\$waiting\['(count|own|device_name)'\] |\$inProgress \?|\$alerts \?|\$moreDevices \?|count\(\$devicesShown\)|\(\$user\['role'\] \?\? ''\) === 'admin' \?)/, echo);
   }
 });
 

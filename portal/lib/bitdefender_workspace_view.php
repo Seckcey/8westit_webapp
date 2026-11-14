@@ -103,7 +103,7 @@ function mp_bd_workspace_render(array $m): void
         if ($endpoint['milepost_linked']) $byAgent[$endpoint['milepost_agent_id']] = $endpoint;
     }
     ?>
-<link rel="stylesheet" href="assets/css/bitdefender.css?v=10">
+<link rel="stylesheet" href="assets/css/bitdefender.css?v=11">
 <div class="bd-workspace">
   <div class="bd-heading">
     <div><h1>Protection</h1>
@@ -123,11 +123,9 @@ function mp_bd_workspace_render(array $m): void
   <p class="bd-connection">Account report: <?= e(mp_bd_workspace_connection($summary)) ?>
     <?php if ($summary !== null): ?> · Last account refresh <?= e(mp_bd_workspace_time($summary['sync_health']['last_success_at'] ?? null)) ?><?php endif; ?>
   </p>
-  <nav class="bd-tabs" aria-label="Protection sections">
-    <?php foreach (MP_BD_WORKSPACE_TABS as $key => $label): ?>
-      <a href="<?= e(mp_bd_workspace_url($key, $clientId)) ?>"<?= $tab === $key ? ' aria-current="page"' : '' ?>><?= e($label) ?></a>
-    <?php endforeach; ?>
-  </nav>
+  <?php /* Protection's four parts (MP_BD_WORKSPACE_TABS) and its detailed reports, in the row of tabs
+           security.php shows too; the page has already refused anyone else. */ ?>
+  <?= mp_tabs('Protection sections', mp_tab_family('protection', (array)($m['user'] ?? []), [], ['client' => (int)$clientId]), $tab) ?>
   <?php if (($m['customerVisible'] ?? false) === true && $clientId === 0 && $tab !== 'computers'): ?>
     <p class="bd-setup-link"><a class="btn-primary" href="<?= e(mp_bd_workspace_url('computers')) ?>#client-connections">Map clients to Bitdefender</a></p>
   <?php endif; ?>

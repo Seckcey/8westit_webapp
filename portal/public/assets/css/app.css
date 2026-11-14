@@ -664,6 +664,19 @@ html[data-theme="dark"] .mp-skel::after{background:linear-gradient(90deg,transpa
 /* mp_tabs(): one row of tabs shared by screens that belong together, under the page head */
 .mp-tabs{display:flex;flex-wrap:wrap;width:fit-content;max-width:100%;margin:0 0 14px}
 .mp-tabs .seg-btn small{margin-left:5px;font-size:12px;font-weight:600;color:var(--ink-3)}
+/* On a phone the row keeps one line and scrolls sideways instead of wrapping. A soft shade at an edge says
+   more tabs are that way; it shows only while there is more to scroll to (the two "local" covers move with
+   the tabs and hide the shade at an end). app.js scrolls the current tab into view as the page opens. */
+@media(max-width:780px){
+  .seg.mp-tabs{flex-wrap:nowrap;overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:none;
+    background:linear-gradient(90deg,var(--surface-3) 40%,transparent) left center/28px 100% no-repeat local,
+      linear-gradient(270deg,var(--surface-3) 40%,transparent) right center/28px 100% no-repeat local,
+      radial-gradient(farthest-side at 0 50%,color-mix(in srgb,var(--ink) 38%,transparent),transparent) left center/14px 100% no-repeat scroll,
+      radial-gradient(farthest-side at 100% 50%,color-mix(in srgb,var(--ink) 38%,transparent),transparent) right center/14px 100% no-repeat scroll,
+      var(--surface-3)}
+  .seg.mp-tabs::-webkit-scrollbar{display:none}
+  .mp-tabs .seg-btn{flex:0 0 auto;white-space:nowrap}
+}
 
 /* card grid for stat summaries (dashboard/clients) — auto-fills, collapses gracefully */
 .mp-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:14px;margin:14px 0}
