@@ -24,7 +24,9 @@ if ($review!==null) {
     $owner=['tenant_id'=>$tid,'tenant_slug'=>$slug,'client_id'=>$clientId,'customer_id'=>$client['suite_customer_id'],'user_id'=>(int)$user['id'],'operation_ref'=>$ref];
     $token=mp_bd_provision_review_token($_SESSION,$review,$owner);
 }
-layout_header('Review existing Bitdefender package',$user,false);
+// The form carries a one-time review_token for this package, so the page draws the secret-page shell
+// (self-only policy, no Westy, no search, nothing cached). The form posts to bitdefender_provision.php.
+layout_header('Review existing Bitdefender package',$user,false,true);
 ?>
 <section class="card">
   <h1>Review existing package for <?= e($client['name']) ?></h1>
@@ -57,4 +59,4 @@ layout_header('Review existing Bitdefender package',$user,false);
     </form>
   <?php endif; ?>
 </section>
-<?php layout_footer(); ?>
+<?php layout_footer(true); ?>

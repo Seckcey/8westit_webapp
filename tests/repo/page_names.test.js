@@ -85,7 +85,7 @@ test('a link that opens a page says that page\'s name', () => {
   assert.match(read('portal/public/tenants.php'), /href="msp_settings\.php">Edit in MSP settings<\/a>/);
   assert.match(read('portal/public/msp_settings.php'), /href="tenants\.php">Platform operations<\/a>/);
   const keys = read('portal/public/enroll-keys.php');
-  assert.match(keys, /layout_header\('Enrollment keys', \$user\);/);
+  assert.match(keys, /layout_header\('Enrollment keys', \$user, false, true\);/);
   assert.match(keys, /mp_page_head\('Enrollment keys', \[/);
 });
 
