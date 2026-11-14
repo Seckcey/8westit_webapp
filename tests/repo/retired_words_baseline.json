@@ -4,8 +4,7 @@
     "Remote In": 1
   },
   "portal/lib/agent_workspace.php": {
-    "endpoint": 2,
-    "Remote In": 1
+    "endpoint": 1
   },
   "portal/lib/ai.php": {
     "Automation Assistant": 3
@@ -255,6 +254,10 @@
   "portal/public/agent.php": {
     "endpoint": 1,
     "patch": 3
+  },
+  "portal/public/assets/js/computer_activity.js": {
+    "endpoint": 1,
+    "Remote In": 1
   },
   "portal/public/assistant_action.php": {
     "Automation Assistant": 2

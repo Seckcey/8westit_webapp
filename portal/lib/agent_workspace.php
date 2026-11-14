@@ -651,7 +651,7 @@ function render_agent_workspace(array $ctx): void
     if (ev.detail && ev.detail.job) watch(ev.detail.job, ev.detail.title || '', true, 'loading');
   });
 
-  // If the workspace loads directly on the Timeline tab (?tab=timeline), fetch immediately.
+  // If the page opens on the Activity tab (?tab=timeline), its history is read at once.
   var initActive = wrap ? (wrap.querySelector('.ws-tab.active') || {}) : {};
   if (initActive.getAttribute && initActive.getAttribute('data-ws-tab') === 'timeline') timelineInit();
   // A link that named a panel under its tab (?tab=console, scripts, performance), or a place on the shown
