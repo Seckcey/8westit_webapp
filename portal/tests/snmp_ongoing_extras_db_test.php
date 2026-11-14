@@ -366,7 +366,7 @@ try{
     $setSnmp(array_replace($health,['discovery_enabled'=>true]));
     $gated=snmp_collector_claim($pdo,10,$scanClock);
     $setSnmp($health);
-    ox_t('through cfg() the gate still turns scanning off beside an admission (it opens only in the gate change)',($gated['status']??'')==='disabled');
+    ox_t('through the config file the gate still turns scanning off beside an admission (it opens only in the gate change)',($gated['status']??'')==='disabled');
     $scanClaim=snmp_collector_claim($pdo,10,$scanClock,$scanSettings,$runtimeScope);
     ox_t('with the runtime scope and health clear, a scan is claimed on profile 5 only',
         ($scanClaim['status']??'')==='assigned'&&(int)($scanClaim['lease']['profile_id']??0)===5);
