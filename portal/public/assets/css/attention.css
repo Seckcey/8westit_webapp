@@ -341,3 +341,8 @@
   .alerts-page .alert-bulk-note{margin-top:8px}
   .alerts-page .alert-bulk button{min-height:44px;white-space:nowrap}
 }
+
+/* The client filter that stays across Alerts, Updates, Software and Network (lib/client_filter.php). */
+.client-filter{display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px;margin:10px 0 16px;font-size:14px}
+.client-filter-chip{display:inline-flex;align-items:center;gap:6px;padding:4px 12px;border-radius:var(--r-pill);background:var(--mp-neutral-bg);color:var(--ink)}
+.client-filter-clear{font-weight:600}

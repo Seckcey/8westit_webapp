@@ -93,6 +93,27 @@ try {
     assert.ok(!('client' in posts.at(-1).body), 'and no client');
   }
 
+  // Alerts opens on the same client: its own Client choice shows it, and the list is asked for by that client
+  const asked = [];
+  page.on('request', (r) => { if (r.url().includes('/alerts_data.php')) asked.push(r.url()); });
+  await page.goto(base + '/alerts.php');
+  await page.locator('#alert-client option[value="10"]').waitFor({ state: 'attached' });
+  assert.equal(await page.locator('#alert-client').inputValue(), '10', 'Alerts opens on the remembered client');
+  assert.equal(await chip().innerText(), 'Client: Cedar Ridge Dental', 'with its chip in the head');
+  assert.equal(query(), '10', 'and the address says so');
+  assert.ok(asked.some((u) => /[?&]client=10(&|$)/.test(u)), 'the list is asked for by that client: ' + asked.join(' '));
+  // a new Client choice there is remembered for the other lists, and the whole list is asked for again
+  const before = asked.length, postsBefore = posts.length;
+  await page.locator('#alert-client').selectOption('20');
+  for (let i = 0; i < 50 && !asked.slice(before).some((u) => !/[?&]client=/.test(u)); i++) await page.waitForTimeout(100);
+  assert.ok(asked.slice(before).some((u) => !/[?&]client=/.test(u)), 'after a new choice the whole list is asked for');
+  assert.equal(query(), '20', 'the address follows the choice');
+  await page.waitForTimeout(500);   // the choice is remembered by a plain read of the page in the background
+  await page.goto(base + '/software.php');
+  assert.equal(await chip().innerText(), 'Client: Bayside Accounting Group', 'Software opens on the client chosen on Alerts');
+  assert.equal(posts.length, postsBefore, 'choosing a client on Alerts sends no action');
+  await page.goto(base + '/patches.php?client=10');
+
   // Network opens on the same client
   await page.goto(base + '/network.php');
   assert.equal(query(), '10', 'Network opens on the remembered client');

@@ -123,7 +123,21 @@ filter_check($scopeStatement->fetchAll() === [['id' => 20, 'client_id' => 5, 'na
 filter_check(str_contains($endpoint, '$aSt->execute([$scTid]);'), 'The scope continues to bind the current workspace');
 filter_check(str_contains($endpoint, "\$agentFilter = filter_var(\$_GET['agent_id'], FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);")
     && str_contains($endpoint, "if (\$agentFilter === false) json_err('agent_id must be a positive whole number', 400);"), 'agent_id must be a positive whole number, or the request is refused');
-filter_check(str_contains($endpoint, 'foreach (alerts_list($status, 300, false, $agentFilter) as $r) {'), 'It is passed to the workspace-scoped list, before the cap');
+filter_check(str_contains($endpoint, 'foreach (alerts_list($status, 300, false, $agentFilter, $clientFilter) as $r) {'), 'It is passed to the workspace-scoped list, before the cap');
+
+// ── one client (the client filter on the Alerts page, audit D D12): the same narrowing, by client ──
+$pdo->exec("INSERT INTO agents (id,tenant_id,client_id,hostname) VALUES (13,1,2,'OTHER-CLIENT-PC')");
+$pdo->exec("INSERT INTO alerts (id,agent_id,rule_key,metric_key,severity,status,message,opened_at) VALUES (5000,13,'cpu','cpu','warning','open','CPU 95%','2025-01-01 00:00:00')");
+filter_check(!in_array(5000, $ids(alerts_list('active', 300)), true), 'An old alert of a second client is crowded out of the capped workspace list');
+filter_check($ids(alerts_list('active', 300, false, null, 2)) === [5000], 'Asked for by client, it comes back, and only that client\'s');
+filter_check(count(alerts_list('active', 300, false, null, 1)) === 300 && !in_array(5000, $ids(alerts_list('active', 300, false, null, 1)), true), 'The first client gets its own, none of the second\'s');
+filter_check(alerts_list('active', 300, false, null, 5) === [], 'Another workspace\'s client matches nothing');
+$sqlClient = end($GLOBALS['test_sql']);
+filter_check(str_contains($sqlClient, 'AND ag.client_id = ?') && preg_match('/ag\.client_id\s*=\s*[0-9]/', $sqlClient) === 0, 'The client is a parameter, never written into the SQL');
+filter_check($ids(alerts_list('active', 300, false, 13, 2)) === [5000] && alerts_list('active', 300, false, 13, 1) === [], 'A computer and a client together must both match');
+filter_check(str_contains($endpoint, "\$clientFilter = filter_var(\$_GET['client'], FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);")
+    && str_contains($endpoint, 'array_filter(snmp_network_alerts_list($status, 300), $ofClient)') && str_contains($endpoint, 'array_filter(snmp_network_rule_alerts_list($status,300),$ofClient)'),
+    'The endpoint takes a positive whole number, and narrows network equipment alerts by their client too');
 filter_check(str_contains($endpoint, 'if ($networkAlertsReady && $agentFilter === null) {') && str_contains($endpoint, 'if($networkRulesReady&&$agentFilter===null){'), 'Network alerts are left out of one computer\'s list');
 filter_check(strpos($endpoint, "if (!current_user()) json_err('Unauthorized', 401);") < strpos($endpoint, "\$_GET['agent_id']"), 'Sign-in is still checked first; nothing about who may call it changed');
 filter_check(str_contains($endpoint, "'agent_alert_total' => \$agentFilter !== null ? alerts_active_count_for_agent(\$agentFilter) : null,"), 'The answer says how many that computer has in all');

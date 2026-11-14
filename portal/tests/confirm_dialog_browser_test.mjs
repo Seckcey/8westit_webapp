@@ -231,6 +231,30 @@ try {
     await context.close();
   }
 
+  // ---- Alerts: deleting an alert rule asks in the dialog before anything is posted
+  {
+    const { context, page, posts, native } = await open(1440);
+    await page.goto(base + '/alerts.php');
+    await page.locator('#alert-settings-open').click();
+    const del = page.locator('#rules-list button', { hasText: 'Delete' }).first();
+    await del.waitFor();
+    await del.click();
+    assert.equal(await isOpen(page), true, 'Delete rule asks first');
+    assert.equal(await dlg(page).locator('h2').innerText(), 'Delete this alert rule?');
+    assert.equal(await okButton(page).innerText(), 'Delete rule');
+    assert.equal(await okButton(page).getAttribute('class'), 'btn-danger');
+    assert.equal(await focusText(page), 'Cancel');
+    await page.keyboard.press('Escape');
+    assert.deepEqual(posts, [], 'Escape: nothing is posted');
+    await del.click();
+    await Promise.all([page.waitForRequest((r) => r.method() === 'POST' && r.url().includes('alerts_action.php')), okButton(page).click()]);
+    assert.equal(posts.length, 1, 'a yes posts once');
+    assert.equal(posts[0].body.action, 'rule_delete');
+    assert.ok(Number(posts[0].body.policy_id) > 0 && !('client' in posts[0].body), 'with the rule, and no client');
+    assert.deepEqual(native, [], 'the browser\'s own boxes are not used');
+    await context.close();
+  }
+
   // ---- the other converted pages hold their marked forms
   {
     const { context, page, posts, native } = await open(1440);

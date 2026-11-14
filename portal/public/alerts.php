@@ -3,8 +3,12 @@ declare(strict_types=1);
 require_once __DIR__ . '/../lib/render.php';
 require_once __DIR__ . '/../lib/alert_reminders.php';   // pure parse — for the truthful escalation-status line
 require_once __DIR__ . '/../lib/feature_customer_scope.php';
+require_once __DIR__ . '/../lib/client_filter.php';
 enforce_https();
 $user = require_login();
+// The client filter that stays across Alerts, Updates, Software and Network (audit D, D12): the page's own
+// Client choice opens on it. Reads only: no action below, and nothing in alerts_action.php, looks at it.
+$clientFilter = mp_client_filter();
 $isAdmin = (($user['role'] ?? '') === 'admin');   // maintenance-window mutations are admin-only (mirrors the server gate)
 $csrf = csrf_token();
 
@@ -23,7 +27,8 @@ layout_header('Alerts', $user);
 $platformSettings = mp_settings_platform($user);
 // The line under the title is rewritten by the script below as the list loads, so it keeps its id.
 mp_page_head('Alerts', [
-    'note' => function (): void { ?><p id="alert-triage-summary" class="page-sub">See what needs a look and who is reviewing it.</p><?php },
+    'note' => function () use ($clientFilter): void { ?><p id="alert-triage-summary" class="page-sub">See what needs a look and who is reviewing it.</p><?php
+        echo mp_client_filter_chip($clientFilter, 'alerts.php', [], false); },
     'actions' => ($isAdmin || $platformSettings) ? function () use ($isAdmin, $platformSettings): void { ?>
   <div class="alerts-head-actions">
   <?php if ($isAdmin): ?><button type="button" id="alert-settings-open" class="btn btn-ghost">Rules and quiet hours</button><?php endif; ?>
@@ -236,6 +241,25 @@ mp_page_head('Alerts', [
 (function () {
   const CSRF = <?= json_encode($csrf) ?>;
   const ADMIN = <?= $isAdmin ? 'true' : 'false' ?>;   // gate maintenance-window add/edit/delete controls
+  // The client the page opens on (the shared client filter, lib/client_filter.php), or '' for every client.
+  const OPEN_CLIENT = <?= json_encode($clientFilter['client'] !== null ? (string)$clientFilter['client']['id'] : '') ?>;
+  let clientsFilled = false;
+  /* The client the list is asked for by: the one the page opened on, so its alerts are complete however busy
+     the team is. Once the Client choice changes, the whole list is asked for again and filtered here, as
+     before. */
+  let narrowTo = OPEN_CLIENT;
+  /* The client the Client choice shows: the choice once it is filled, the client the page opened on before. */
+  const chosenClientId = () => (clientsFilled ? $('alert-client').value : OPEN_CLIENT);
+  function widen() { if (narrowTo !== '') { narrowTo = ''; load(); } }
+  /* A new Client choice is the shared filter's too: the address says it, and the other lists open on it.
+     The page itself is asked again with ?client=, which is how the choice is remembered (a read, nothing more). */
+  function rememberClient(id) {
+    const url = 'alerts.php?client=' + encodeURIComponent(id || 'all');
+    try { history.replaceState(history.state, '', id ? url : 'alerts.php'); } catch (e) { /* the address stays */ }
+    fetch(url, { headers: { 'Accept': 'text/html' }, credentials: 'same-origin' }).catch(() => {});
+    const chip = document.querySelector('.client-filter');
+    if (chip && String(chip.getAttribute('data-client-filter')) !== String(id)) chip.remove();
+  }
   const OPS = { gt: '>', lt: '<', gte: '≥', lte: '≤', eq: '=' };
   let state = 'active';
   let data = { alerts: [], rules: [], scopes: {}, metrics: [] };
@@ -280,7 +304,9 @@ mp_page_head('Alerts', [
   async function load() {
     const sequence = ++loadSequence;
     try {
-      const r = await fetch('alerts_data.php?status=' + encodeURIComponent(state), { headers: { 'Accept': 'application/json' } });
+      // The alerts of one client are asked for by client, so a busy team cannot crowd them out of the list.
+      const client = narrowTo;
+      const r = await fetch('alerts_data.php?status=' + encodeURIComponent(state) + (client ? '&client=' + encodeURIComponent(client) : ''), { headers: { 'Accept': 'application/json' } });
       if (!r.ok) throw new Error('Alerts unavailable');
       const next = await r.json();
       if (sequence !== loadSequence) return;
@@ -333,13 +359,14 @@ mp_page_head('Alerts', [
   }
 
   function fillTriageFilters() {
-    const clients = $('alert-client'), chosenClient = clients.value;
+    const clients = $('alert-client'), chosenClient = chosenClientId();
     clients.textContent = '';
     for (const [value, name] of [['', 'All clients'], ...(data.scopes.clients || []).map((c) => [String(c.id), c.name])]) {
       const option = el('option', null, name); option.value = value; clients.appendChild(option);
     }
     clients.value = chosenClient;
     if (clients.selectedIndex < 0) clients.value = '';
+    clientsFilled = true;
     const select = $('alert-assignee'), selected = select.value;
     select.textContent = '';
     for (const [value, name] of [['', 'Anyone'], ['0', 'Nobody'], ...(data.workflow_users || []).map((u) => [String(u.id), u.name])]) {
@@ -841,7 +868,8 @@ mp_page_head('Alerts', [
       const act = el('td');
       if (ADMIN) {
       act.appendChild(btn('Edit', 'btn-sm btn-ghost', () => openEditor(rule)));
-      act.appendChild(btn('Delete', 'btn-sm btn-danger', () => { if (confirm('Delete this rule?')) post({ action: 'rule_delete', policy_id: rule.policy_id }).then(load); }));
+      act.appendChild(btn('Delete', 'btn-sm btn-danger', () => window.mpConfirm({ title: 'Delete this alert rule?', ok: 'Delete rule', danger: true })
+        .then((yes) => { if (yes) post({ action: 'rule_delete', policy_id: rule.policy_id }).then(load); })));
       }
       tr.appendChild(act);
       ['Rule', 'Scope', 'When to warn', 'Active', 'Actions'].forEach((label, i) => { tr.children[i].dataset.label = label; });
@@ -1013,7 +1041,8 @@ mp_page_head('Alerts', [
       const act = el('td');
       if (ADMIN) {
         act.appendChild(btn('Edit', 'btn-sm btn-ghost', () => openWindowEditor(w)));
-        act.appendChild(btn('Delete', 'btn-sm btn-danger', () => { if (confirm('Delete this window?')) post({ action: 'mw_delete', id: w.id }).then(load); }));
+        act.appendChild(btn('Delete', 'btn-sm btn-danger', () => window.mpConfirm({ title: 'Delete this maintenance window?', ok: 'Delete window', danger: true })
+          .then((yes) => { if (yes) post({ action: 'mw_delete', id: w.id }).then(load); })));
       }
       tr.appendChild(act);
       ['Name', 'Scope', 'When', 'Repeat', 'Status', 'Actions'].forEach((label, i) => { tr.children[i].dataset.label = label; });
@@ -1112,8 +1141,13 @@ mp_page_head('Alerts', [
   $('alert-confirm').addEventListener('cancel', (ev) => { ev.preventDefault(); answer(false); });   // Escape
   $('alert-confirm').addEventListener('close', () => answer(false));   // closed any other way: a no
   for (const id of ['alert-priority', 'alert-client', 'alert-assignee', 'alert-search']) $(id).addEventListener('input', renderAlerts);
+  // A new client is remembered for the other lists. The list is filtered here at once, as before; if it was
+  // asked for by the client the page opened on, the whole list is asked for again.
+  $('alert-client').addEventListener('change', () => { rememberClient($('alert-client').value); widen(); });
   $('alert-filter-clear').addEventListener('click', () => {
+    const hadClient = $('alert-client').value !== '';
     for (const id of ['alert-priority', 'alert-client', 'alert-assignee', 'alert-search']) $(id).value = '';
+    if (hadClient) { rememberClient(''); widen(); }
     renderAlerts(); $('alert-search').focus();
   });
   $('filter-tabs').addEventListener('click', (e) => {

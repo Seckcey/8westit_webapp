@@ -18,8 +18,8 @@ const path = require('node:path');
 
 const ROOT = path.resolve(__dirname, '..', '..');
 const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8').replace(/\r\n/g, '\n');
-// The list pages that show the filter. Alerts joins when its page is converted.
-const READERS = ['portal/public/patches.php', 'portal/public/software.php', 'portal/public/network.php'];
+// The list pages that show the filter.
+const READERS = ['portal/public/alerts.php', 'portal/public/patches.php', 'portal/public/software.php', 'portal/public/network.php'];
 const MARKERS = /mp_client_filter\b|mp_client_filter\(|MP_CLIENT_FILTER_SESSION_KEY|['"]mp_client_filter['"]/;
 
 function files(dir, out = []) {
@@ -57,7 +57,9 @@ test('each list page reads it only after its own POST handling has finished', ()
     const call = src.indexOf('mp_client_filter(');
     assert.ok(call > 0, f + ' calls the filter');
     const post = src.indexOf("REQUEST_METHOD'] ?? '') === 'POST'");
-    if (f !== 'portal/public/patches.php') assert.ok(post >= 0, f + ' handles its own POST (and the guard finds it)');
+    // Updates and Alerts post to their own *_action.php endpoints; Software and Network handle their POSTs here.
+    if (!['portal/public/patches.php', 'portal/public/alerts.php'].includes(f)) assert.ok(post >= 0, f + ' handles its own POST (and the guard finds it)');
+    else assert.ok(post < 0, f + ' handles no POST of its own');
     if (post >= 0) {
       // the POST block always ends in a redirect and exit, before the page reads the filter
       const exit = src.indexOf('exit;', src.indexOf("header('Location: ", post));
@@ -68,9 +70,31 @@ test('each list page reads it only after its own POST handling has finished', ()
 });
 
 test('the chip and the picker are page markup with their own styles, not shared ones', () => {
-  for (const css of ['portal/public/assets/css/updates.css', 'portal/public/assets/css/fleet-screens.css']) {
+  for (const css of ['portal/public/assets/css/updates.css', 'portal/public/assets/css/fleet-screens.css', 'portal/public/assets/css/attention.css']) {
     assert.match(read(css), /\.client-filter\{/, css + ' styles the chip');
   }
   assert.ok(!/client-filter/.test(read('portal/public/assets/css/app.css')), 'app.css is unchanged');
   assert.ok(!/client_filter|client-filter/.test(read('portal/lib/render.php')), 'render.php is unchanged');
+});
+
+test('Alerts: the filter narrows only what is read; every action posts exactly what it always posted', () => {
+  const page = read('portal/public/alerts.php');
+  const data = read('portal/public/alerts_data.php');
+  const action = read('portal/public/alerts_action.php');
+  // the client chosen goes only into the list request, never into an action
+  assert.ok(page.includes('let narrowTo = OPEN_CLIENT;') && page.includes('const client = narrowTo;'), 'the list is asked for by the client the page opened on');
+  assert.ok(page.includes("function widen() { if (narrowTo !== '') { narrowTo = ''; load(); } }"), 'after a new choice the whole list is asked for again');
+  assert.ok(page.includes('const clients = $(\'alert-client\'), chosenClient = chosenClientId();'), 'the Client choice opens on the remembered client');
+  assert.match(page, /fetch\('alerts_data\.php\?status=' \+ encodeURIComponent\(state\) \+ \(client \? '&client=' \+ encodeURIComponent\(client\) : ''\)/, 'only the list request carries the client');
+  const posts = page.slice(page.indexOf('async function post(params) {'));
+  for (const m of page.matchAll(/fetch\('alerts_action\.php', \{[\s\S]*?body: new URLSearchParams\(params\)/g)) assert.ok(!/client/.test(m[0]), 'an action request has no client');
+  for (const m of page.matchAll(/post\(\{[^}]*\}/g)) assert.ok(!/\bclient\b/.test(m[0]), 'no action payload names a client: ' + m[0]);
+  assert.ok(!/OPEN_CLIENT|chosenClientId/.test(posts.slice(0, posts.indexOf('async function load()'))), 'the post helper does not read the filter');
+  // the action endpoint never looks at a client filter, posted or remembered
+  assert.ok(!/\$_GET\['client'\]|\$_POST\['client'\]|\$_REQUEST|mp_client_filter|MP_CLIENT_FILTER/.test(action), 'alerts_action.php ignores the filter');
+  // the list endpoint takes an explicit, validated client and never the remembered one
+  assert.ok(data.includes("$clientFilter = filter_var($_GET['client'], FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);")
+    && data.includes("if ($clientFilter === false) json_err('client must be a positive whole number', 400);"), 'a positive whole number, or refused');
+  assert.ok(data.includes('alerts_list($status, 300, false, $agentFilter, $clientFilter)'), 'computers are narrowed inside the workspace-scoped query, before the cap');
+  assert.ok(!/\$_SESSION/.test(data), 'alerts_data.php reads no session state for the filter');
 });
