@@ -105,7 +105,7 @@ function work_queue_snapshot(array $alerts, array $patchFleet, array $agents, ar
             'at'           => $at,
             'href'         => $href,
             'status_label' => $status,
-            'review_label' => ['alert' => 'Review issue', 'offline' => 'Review computer', 'patch' => 'Review updates', 'job' => 'Review command'][$kind] ?? 'Review details',
+            'review_label' => ['alert' => 'Review alert', 'offline' => 'Review computer', 'patch' => 'Review updates', 'job' => 'Review command'][$kind] ?? 'Review details',
             'technical_detail' => '',
             'age_seconds'  => $age['seconds'],
             'age_label'    => $age['label'],

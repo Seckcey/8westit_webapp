@@ -224,6 +224,35 @@ try {
     assert.equal(await page.locator('#alerts-body .alert-pick:checked').count(), 0);
     assert.equal(await page.locator('#alert-bulk-live').textContent(), 'No alerts selected');
 
+    // A plain no for an alert that then leaves the list is done only for Mark resolved. For "I'm on it" it is
+    // listed as not changed, and the list stays under the bar although its row has gone, until Dismiss.
+    const third = (await (await page.request.get(base + '/alerts_data.php?status=active')).json()).alerts
+      .find((a) => a.resource_kind === 'agent' && a.status === 'open' && !a.is_ignored);
+    assert.ok(third, 'a third open computer alert');
+    await rowOf(third).locator('.alert-pick').check();
+    await page.route('**/alerts_action.php', async (route) => {
+      const sent = new URLSearchParams(route.request().postData() || '');
+      if (sent.get('action') !== 'ack' || Number(sent.get('id')) !== Number(third.id)) return route.continue();
+      sent.set('action', 'resolve');
+      await route.fetch({ postData: sent.toString() });   // someone else closes it at that moment
+      return route.fulfill({ json: { ok: false } });
+    });
+    sentMany = await bulkPosts('ack', async () => {
+      await page.locator('#alert-bulk-ack').click();
+      await dialog.waitFor();
+      await page.locator('#alert-confirm-ok').click();
+    }, 1);
+    await page.unroute('**/alerts_action.php');
+    assert.equal(Number(sentMany[0].id), Number(third.id));
+    await page.locator('.mp-toast').filter({ hasText: '1 alert could not be changed. It is listed under the bar' }).waitFor();
+    await rowOf(third).waitFor({ state: 'detached' });
+    assert.ok(await bar.isVisible(), 'the list stays although its row is gone');
+    assert.deepEqual(await page.locator('#alert-bulk-note .alert-bulk-failed li').allTextContents(), [nameOf(third) + ' (Milepost did not change it)']);
+    assert.equal(await page.locator('#alert-bulk-count').textContent(), '0 selected');
+    assert.equal(await page.locator('#alert-bulk-clear').textContent(), 'Dismiss');
+    await page.locator('#alert-bulk-clear').click();
+    assert.ok(await bar.isHidden(), 'Dismiss closes the list');
+
     // Select every row shown, then none: the header box on a wide screen, the bar's button on a phone.
     const pickable = await page.locator('#alerts-body .alert-pick').count();
     assert.ok(pickable > 2);

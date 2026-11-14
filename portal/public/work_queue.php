@@ -144,7 +144,7 @@ layout_header('Needs attention', $user);
 <?php if ($automaticStatus !== null): ?>
 <div class="attention-callout" role="status">
   <div class="attention-callout-copy"><b>Automatic alert investigation is <?= e($automaticStatus) ?>.</b>
-    <?php if ($automaticStatus === 'waiting for AI setup'): ?><a href="https://id.8westit.com/ai-settings.php">Set up your workspace AI connection</a><?php endif; ?>
+    <?php if ($automaticStatus === 'waiting for AI setup'): ?><a href="https://id.8westit.com/ai-settings.php">Set up your team's AI connection</a><?php endif; ?>
     <details class="attention-more"><summary>How this works</summary>
       <p>Supported Windows alerts enter a bounded queue when access, connectivity and service setup are ready. Updated computers can run ordinary maintenance after an independent review; dangerous or disruptive actions wait for exact approval. Older computers retain their reviewed-check restrictions.</p>
     </details>

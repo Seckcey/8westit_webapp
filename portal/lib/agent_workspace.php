@@ -651,7 +651,8 @@ function render_agent_workspace(array $ctx): void
   // an automation keeps the name a person gave it, whatever words it contains.
   var TL_TITLE = { 'Device enrolled': 'Computer enrolled', 'Device archived': 'Computer archived' };
   var TL_DETAIL = { 'Automated self-heal script ran on this device.': 'Automated self-heal script ran on this computer.',
-                    'Current endpoint generation passed.': 'This computer passed verification as it is set up now.' };
+                    'Current endpoint generation passed.': 'This computer passed verification as it is set up now.',
+                    'Remote In remains withheld.': 'Remote access stays off.' };
   function tlPlain(ev) {
     var title = ev.title || '', detail = ev.detail || '';
     if (ev.type === 'alert') return { title: 'Alert', detail: detail };          // the reading itself says what it was about

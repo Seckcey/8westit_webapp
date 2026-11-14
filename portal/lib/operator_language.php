@@ -45,7 +45,7 @@ function mp_operator_alert_language(array $alert): array
         $summary = 'Milepost has not received the expected update progress. Review the latest computer activity.';
     }
 
-    return ['title' => $title, 'summary' => $summary, 'technical_detail' => $technical, 'review_label' => 'Review issue'];
+    return ['title' => $title, 'summary' => $summary, 'technical_detail' => $technical, 'review_label' => 'Review alert'];
 }
 
 /** PURE: strict UTC age. Unknown or future dates stay unknown rather than appearing freshly checked. */

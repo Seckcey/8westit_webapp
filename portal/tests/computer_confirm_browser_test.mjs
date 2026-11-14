@@ -94,12 +94,12 @@ try {
 
     // Remove this computer: held, opens on Cancel with a red button, and every way out sends nothing
     await page.locator('#remove-computer').evaluate((d) => { d.open = true; for (let up = d.parentElement; up; up = up.parentElement) if (up.tagName === 'DETAILS') up.open = true; });
-    const remove = page.locator('#remove-computer button', { hasText: 'Remove from dashboard' });
+    const remove = page.locator('#remove-computer button', { hasText: 'Remove from Milepost' });
     posts.length = 0;
     await remove.click();
     assert.equal(await isOpen(page), true, 'the dialog opens');
     assert.deepEqual(posts, [], 'and nothing is sent');
-    assert.equal(await dlg(page).locator('h2').innerText(), 'Remove this computer from the dashboard?');
+    assert.equal(await dlg(page).locator('h2').innerText(), 'Remove this computer from Milepost?');
     assert.equal(await dlg(page).locator('p strong').innerText(), 'Front desk 1', 'it names the computer');
     assert.match(await dlg(page).locator('p').first().innerText(), /Cedar Ridge Dental/, 'and its client');
     assert.equal(await dlg(page).locator('.cp-confirm-body').innerText(), 'Milepost will stop showing and monitoring it here. Its history is kept.');
@@ -109,7 +109,7 @@ try {
     assert.equal(await dlg(page).getAttribute('aria-labelledby'), 'cp-confirm-title');
     await page.keyboard.press('Escape');
     assert.equal(await isOpen(page), false, 'Escape closes it');
-    assert.equal(await focusText(page), 'Remove from dashboard', 'focus is back on the button');
+    assert.equal(await focusText(page), 'Remove from Milepost', 'focus is back on the button');
     await remove.click();
     await dlg(page).locator('.ep-drawer-actions button', { hasText: 'Cancel' }).click();
     assert.equal(await isOpen(page), false, 'Cancel closes it');
