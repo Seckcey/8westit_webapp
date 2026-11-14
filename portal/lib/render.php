@@ -437,6 +437,48 @@ function mp_nav_pages(array $u): array
     return $pages;
 }
 
+/**
+ * PURE. The relative way up from the folder a page runs in to the web root: '' for a page in the web
+ * root (every screen but two), '../../' for public/api/admin/android_enrollment.php. It is '' whenever
+ * the script is not inside the web root at all (a test, a command-line run), so nothing changes there.
+ * Works from the files on disk, so it holds whatever address the portal is served under.
+ *
+ * @param string $scriptFile the running script's real path
+ * @param string $webRoot    the real path of portal/public
+ */
+function mp_shell_root_for(string $scriptFile, string $webRoot): string
+{
+    $script = str_replace('\\', '/', $scriptFile);
+    $root = rtrim(str_replace('\\', '/', $webRoot), '/');
+    if ($script === '' || $root === '' || !str_starts_with($script, $root . '/')) return '';
+    $inside = substr($script, strlen($root) + 1);
+    if ($inside === '' || preg_match('#(?:^|/)\.{0,2}(?:/|$)#D', $inside) === 1) return '';   // no empty, . or .. step
+    return str_repeat('../', substr_count($inside, '/'));
+}
+
+/** This request's way up to the web root (mp_shell_root_for() for the running script). */
+function mp_shell_root(): string
+{
+    $scriptFile = (string)($_SERVER['SCRIPT_FILENAME'] ?? '');
+    if ($scriptFile === '') return '';   // realpath('') would answer the working folder
+    $script = realpath($scriptFile);
+    $web = realpath(dirname(__DIR__) . '/public');
+    return ($script === false || $web === false) ? '' : mp_shell_root_for($script, $web);
+}
+
+/**
+ * PURE. The shell's own markup with each relative link pointed back up to the web root: every href and
+ * src value that is not absolute (a scheme), root-relative, protocol-relative, a fragment or a query
+ * gets $root in front. It is only used on the shell that layout_header() and layout_footer() print, never
+ * on a page's own content, and only for a page below the web root; with $root '' the markup is returned
+ * as it is.
+ */
+function mp_shell_rebase(string $html, string $root): string
+{
+    if ($root === '' || preg_match('#^(?:\.\./)+$#D', $root) !== 1) return $html;
+    return (string)preg_replace('#(?<=\s)(href|src)="(?![a-z][a-z0-9+.-]*:|/|\#|\?)([^"]+)"#i', '$1="' . $root . '$2"', $html);
+}
+
 /** The read-only status addresses a secret-bearing page may ask, by file name. Nothing else can be named. */
 const MP_SENSITIVE_POLL_ENDPOINTS = ['setup_status.php'];
 
@@ -526,6 +568,10 @@ function layout_header(
     $u = $user;
     $suitePreferences = is_array($_SESSION['suite_preferences'] ?? null)
         ? $_SESSION['suite_preferences'] : suite_preferences_defaults();
+    // A page below the web root (the two Android results under api/admin/) gets the same shell with its
+    // links pointed back up to the web root. Every other page prints exactly what it always did.
+    $mpShellRoot = mp_shell_root();
+    if ($mpShellRoot !== '') ob_start();
     ?><!doctype html>
 <html lang="<?= e((string)$suitePreferences['locale']) ?>"
       data-preferences-source="8west-id"
@@ -662,10 +708,13 @@ function layout_header(
 </div>
 <main class="container" id="main-content" tabindex="-1">
 <?php
+    if ($mpShellRoot !== '') echo mp_shell_rebase((string)ob_get_clean(), $mpShellRoot);
 }
 
 function layout_footer(bool $sensitiveResponse = false): void
 {
+    $mpShellRoot = mp_shell_root();   // as in layout_header(): only a page below the web root is changed
+    if ($mpShellRoot !== '') ob_start();
     ?>
 </main>
 <footer class="foot">Milepost · an 8 West IT product · <?= date('Y') ?></footer>
@@ -687,4 +736,5 @@ function layout_footer(bool $sensitiveResponse = false): void
 </body>
 </html>
 <?php
+    if ($mpShellRoot !== '') echo mp_shell_rebase((string)ob_get_clean(), $mpShellRoot);
 }

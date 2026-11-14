@@ -290,5 +290,80 @@ t('F: a secret-bearing response, which may not connect anywhere, offers no searc
 t('F: a sensitive response that may poll its own origin keeps search', str_contains(render_bar($tech, true, true), 'data-mp-palette-open'));
 t('F: a signed-out shell offers neither search nor Add computer', !str_contains(render_bar(null), 'data-mp-palette-open') && !str_contains(render_bar(null), 'deploy.php'));
 
+/* ── 7. A page below the web root gets the same shell, its links pointed back up. ───────────────── */
+// The two Android results under public/api/admin/ draw the shell. Its links are written for a page in
+// the web root, so from two folders down they missed (/api/admin/assets/css/app.css): the page showed
+// unstyled and the rail led nowhere. The shell now points them up; every other page is unchanged.
+$webRoot = dirname(__DIR__) . '/public';
+eval(str_replace("dirname(__DIR__) . '/public'", var_export($webRoot, true),
+    lift_function($render, 'mp_shell_root_for') . "\n" . lift_function($render, 'mp_shell_root') . "\n"
+    . lift_function($render, 'mp_shell_rebase')));
+t('G: a page in the web root needs no way up', mp_shell_root_for('/srv/app/public/index.php', '/srv/app/public') === '');
+t('G: a page two folders down goes up two', mp_shell_root_for('/srv/app/public/api/admin/android_enrollment.php', '/srv/app/public') === '../../');
+t('G: one folder down goes up one, with or without a slash after the web root',
+    mp_shell_root_for('/srv/app/public/api/x.php', '/srv/app/public/') === '../' && mp_shell_root_for('/srv/app/public/api/x.php', '/srv/app/public') === '../');
+t('G: Windows paths work the same', mp_shell_root_for('C:\\app\\public\\api\\admin\\a.php', 'C:\\app\\public') === '../../');
+t('G: a script outside the web root (a test, a command line) changes nothing',
+    mp_shell_root_for('/srv/app/tests/x.php', '/srv/app/public') === '' && mp_shell_root_for('', '/srv/app/public') === ''
+    && mp_shell_root_for('/srv/app/public/x.php', '') === '');
+t('G: a folder whose name only starts like the web root is outside it', mp_shell_root_for('/srv/app/public-old/api/x.php', '/srv/app/public') === '');
+t('G: a path with an empty, . or .. step is never trusted',
+    mp_shell_root_for('/srv/app/public/api//x.php', '/srv/app/public') === '' && mp_shell_root_for('/srv/app/public/api/../x.php', '/srv/app/public') === ''
+    && mp_shell_root_for('/srv/app/public/./api/x.php', '/srv/app/public') === '');
+$savedScript = $_SERVER['SCRIPT_FILENAME'] ?? null;
+$_SERVER['SCRIPT_FILENAME'] = $webRoot . '/api/admin/android_enrollment.php';
+$androidRoot = mp_shell_root();
+$_SERVER['SCRIPT_FILENAME'] = $webRoot . '/api/admin/android_reconcile.php';
+$reconcileRoot = mp_shell_root();
+$_SERVER['SCRIPT_FILENAME'] = $webRoot . '/index.php';
+$homeRoot = mp_shell_root();
+$_SERVER['SCRIPT_FILENAME'] = '';
+$noScript = mp_shell_root();
+$_SERVER['SCRIPT_FILENAME'] = $webRoot . '/api/admin/no_such_page.php';
+$missing = mp_shell_root();
+if ($savedScript === null) { unset($_SERVER['SCRIPT_FILENAME']); } else { $_SERVER['SCRIPT_FILENAME'] = $savedScript; }
+t('G: the two real Android result pages go up two folders', $androidRoot === '../../' && $reconcileRoot === '../../');
+t('G: Home, a missing script name and a missing file change nothing', $homeRoot === '' && $noScript === '' && $missing === '');
+t('G: this test itself runs outside the web root, so the shell above was drawn unchanged', mp_shell_root() === '');
+$sample = '<link rel="stylesheet" href="assets/css/app.css?v=1"><a href="index.php">Home</a><img src="assets/img/x.png" alt="">'
+    . '<a href="#main-content">Skip</a><a href="https://id.8westit.com/">ID</a><img src="/tenant-brand-logo.php">'
+    . '<a href="//cdn.example/x">x</a><a href="?tab=1">t</a><img src="data:image/png;base64,AA"><a href="mailto:a@b.c">m</a>'
+    . '<div data-src="assets/x.png" data-href="index.php"></div>';
+$rebased = mp_shell_rebase($sample, '../../');
+t('G: relative links in the shell are pointed up to the web root',
+    str_contains($rebased, 'href="../../assets/css/app.css?v=1"') && str_contains($rebased, 'href="../../index.php"')
+    && str_contains($rebased, 'src="../../assets/img/x.png"'));
+t('G: fragments, absolute, root-relative, protocol-relative, query-only, data and mailto links are left alone',
+    str_contains($rebased, 'href="#main-content"') && str_contains($rebased, 'href="https://id.8westit.com/"')
+    && str_contains($rebased, 'src="/tenant-brand-logo.php"') && str_contains($rebased, 'href="//cdn.example/x"')
+    && str_contains($rebased, 'href="?tab=1"') && str_contains($rebased, 'src="data:image/png;base64,AA"')
+    && str_contains($rebased, 'href="mailto:a@b.c"'));
+t('G: data attributes are not links and are left alone', str_contains($rebased, 'data-src="assets/x.png" data-href="index.php"'));
+t('G: with no way up, or a way up that is not only ../ steps, the markup is returned exactly as it was',
+    mp_shell_rebase($sample, '') === $sample && mp_shell_rebase($sample, '/evil/') === $sample && mp_shell_rebase($sample, '../x') === $sample);
+$androidShell = mp_shell_rebase(render_rail($admin, 'android_enrollment.php') . render_bar($admin), '../../');
+preg_match_all('~(?<=\s)(?:href|src)="([^"]*)"~', $androidShell, $shellLinks);
+$notUp = array_values(array_filter($shellLinks[1], static fn(string $l): bool => !str_starts_with($l, '../../')));
+t('G: on the Android result page every rail and top-bar link starts at the web root (' . implode(', ', $notUp) . ')',
+    count($shellLinks[1]) >= 20 && $notUp === []);
+t('G: the rail still highlights Phones & tablets there, and Add computer still opens Add a computer',
+    preg_match('~<a href="\.\./\.\./mobile_devices\.php" class="active" aria-current="page">~', $androidShell) === 1
+    && str_contains($androidShell, '<a class="btn-ghost workspace-add" href="../../deploy.php">'));
+t('G: a page in the web root keeps its rail byte for byte',
+    mp_shell_rebase(render_rail($admin, 'index.php'), '') === render_rail($admin, 'index.php'));
+$headerFn = lift_function($render, 'layout_header');
+$footerFn = lift_function($render, 'layout_footer');
+$at = static fn(string $src, string $needle): int => ($p = strpos($src, $needle)) === false ? -1 : $p;
+t('G: layout_header buffers from before <!doctype html> to after <main> and rewrites only that, only below the web root',
+    substr_count($headerFn, "if (\$mpShellRoot !== '') ob_start();") === 1
+    && substr_count($headerFn, "if (\$mpShellRoot !== '') echo mp_shell_rebase((string)ob_get_clean(), \$mpShellRoot);") === 1
+    && $at($headerFn, 'ob_start();') >= 0 && $at($headerFn, 'ob_start();') < $at($headerFn, '<!doctype html>')
+    && $at($headerFn, 'ob_get_clean()') > $at($headerFn, '<main class="container" id="main-content" tabindex="-1">'));
+t('G: layout_footer buffers from before </main> to after </html> and rewrites only that, only below the web root',
+    substr_count($footerFn, "if (\$mpShellRoot !== '') ob_start();") === 1
+    && substr_count($footerFn, "if (\$mpShellRoot !== '') echo mp_shell_rebase((string)ob_get_clean(), \$mpShellRoot);") === 1
+    && $at($footerFn, 'ob_start();') >= 0 && $at($footerFn, 'ob_start();') < $at($footerFn, '</main>')
+    && $at($footerFn, 'ob_get_clean()') > $at($footerFn, '</html>'));
+
 echo "\n$PASS passed, $FAIL failed\n";
 exit($FAIL === 0 ? 0 : 1);
