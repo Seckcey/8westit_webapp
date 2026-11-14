@@ -4,6 +4,7 @@ require_once __DIR__ . '/endpoint_view.php';
 require_once __DIR__ . '/native_view.php';
 require_once __DIR__ . '/inventory_view.php';
 require_once __DIR__ . '/update_policy_view.php';
+require_once __DIR__ . '/computer_confirm.php';
 
 function mp_native_workspace(array $ctx): void
 {
@@ -40,6 +41,8 @@ function mp_native_workspace(array $ctx): void
     $reboot = $fresh ? ($data['updates']['reboot_required'] ?? null) : null;
     $healthReceived = !empty($snapshot['received_at']) ? 'Health report received ' . mp_endpoint_time($snapshot['received_at']) . '.' : 'Health readings have not been reported yet.';
     $inventoryReceived = !empty($inventoryAt) ? 'Inventory received ' . mp_endpoint_time($inventoryAt) . '.' : 'Inventory has not been reported yet.';
+    // The question before a change, the same dialog as on the Windows page; before any form on the page.
+    mp_computer_confirm_dialog($agent);
     ?>
     <div class="ep-workspace" data-ep-workspace data-agent-id="<?= $id ?>">
       <nav class="ep-breadcrumb" aria-label="Breadcrumb"><a href="clients.php">Clients &amp; computers</a><span>/</span><a href="client.php?id=<?= (int)$agent['client_id'] ?>"><?= e($agent['client_name']) ?></a></nav>
@@ -122,8 +125,8 @@ function mp_native_workspace(array $ctx): void
         </section>
         <section class="ep-section"><h2>Manage this computer</h2><details class="ep-disclosure"><summary>Rename computer</summary><form method="post" action="agent.php?id=<?= $id ?>"><input type="hidden" name="csrf" value="<?= e($csrf) ?>"><input type="hidden" name="action" value="update_agent"><input type="hidden" name="client_id" value="<?= (int)$agent['client_id'] ?>"><label>Display name<input name="display_name" maxlength="120" value="<?= e($name) ?>"></label><button class="ep-button">Save name</button></form></details>
           <?php if ($isAdmin): ?>
-          <details class="ep-disclosure"><summary>Remove from Milepost</summary><p>This stops showing and monitoring this computer here. Its history is kept.</p><form method="post" action="agent.php?id=<?= $id ?>" data-ep-confirm="Remove this computer from Milepost?"><input type="hidden" name="csrf" value="<?= e($csrf) ?>"><input type="hidden" name="action" value="archive"><button class="ep-button">Remove this computer</button></form></details>
-          <?php if ($platform === 'linux'): ?><details class="ep-disclosure"><summary>Revoke agent access</summary><p>The agent will stop connecting. A local administrator must enroll it again before monitoring can resume.</p><form method="post" action="agent.php?id=<?= $id ?>" data-ep-confirm="Revoke this Linux agent's access? Local re-enrollment will be required."><input type="hidden" name="csrf" value="<?= e($csrf) ?>"><input type="hidden" name="action" value="reset_token"><button class="ep-button">Revoke access</button></form></details><?php endif; ?>
+          <details class="ep-disclosure"><summary>Remove from Milepost</summary><p>This stops showing and monitoring this computer here. Its history is kept.</p><form method="post" action="agent.php?id=<?= $id ?>" data-cp-confirm="Remove this computer from Milepost?" data-cp-confirm-body="Milepost will stop showing and monitoring it here. Its history is kept." data-cp-confirm-ok="Remove computer" data-cp-confirm-danger><input type="hidden" name="csrf" value="<?= e($csrf) ?>"><input type="hidden" name="action" value="archive"><button class="ep-button">Remove this computer</button></form></details>
+          <?php if ($platform === 'linux'): ?><details class="ep-disclosure"><summary>Revoke agent access</summary><p>The agent will stop connecting. A local administrator must enroll it again before monitoring can resume.</p><form method="post" action="agent.php?id=<?= $id ?>" data-cp-confirm="Revoke this Linux agent's access?" data-cp-confirm-body="It stops connecting. A local administrator must enroll it again before monitoring can resume." data-cp-confirm-ok="Revoke access" data-cp-confirm-danger><input type="hidden" name="csrf" value="<?= e($csrf) ?>"><input type="hidden" name="action" value="reset_token"><button class="ep-button">Revoke access</button></form></details><?php endif; ?>
           <?php endif; ?>
         </section>
       <?php endif; ?>

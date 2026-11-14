@@ -33,9 +33,7 @@
     const sync = () => { button.disabled = input.value !== input.dataset.epApproval; };
     input.addEventListener('input', sync); sync();
   });
-  root.querySelectorAll('[data-ep-confirm]').forEach(form => form.addEventListener('submit', event => {
-    if (!window.confirm(form.dataset.epConfirm)) event.preventDefault();
-  }));
+  // Asking before a change is assets/js/computer_confirm.js (data-cp-confirm), shared with the Windows page.
   root.querySelectorAll('form[data-ep-operation]').forEach(form => form.addEventListener('submit', event => {
     if (form.dataset.submitting === 'true') { event.preventDefault(); return; }
     if (!form.checkValidity()) return;
