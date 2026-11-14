@@ -40,7 +40,7 @@ try{
  $clock=new DateTimeImmutable('@'.time());
  $at=static fn(int$sec):string=>$clock->modify("+$sec seconds")->format('Y-m-d H:i:s');
  $pdo->exec("INSERT INTO tenants(id,status)VALUES(1,'active')");$pdo->exec("INSERT INTO users(id,tenant_id,username,role)VALUES(1,1,'rpm-admin','admin')");
- $pdo->exec('INSERT INTO clients(id,tenant_id)VALUES(1,1)');$pdo->exec('INSERT INTO sites(id,client_id)VALUES(1,1)');
+ $pdo->exec('INSERT INTO clients(id,tenant_id)VALUES(1,1),(2,1)');$pdo->exec('INSERT INTO sites(id,client_id)VALUES(1,1)');
  $pdo->prepare("INSERT INTO agents(id,tenant_id,client_id,site_id,os_name,agent_version,last_seen_at,capabilities_json,local_ip)VALUES(10,1,1,1,'Microsoft Windows 11','1.26.24',?,'[\"snmp_collector\"]','192.168.0.20')")->execute([$at(0)]);
  $pdo->prepare("INSERT INTO network_credentials(id,tenant_id,client_id,label,protocol_version,security_level,username,auth_protocol,privacy_protocol,secret_enc,key_version,is_active)VALUES(2,1,1,'v3','v3','auth_priv','poller','sha256','aes128',?,1,1)")
   ->execute([snmp_secret_encrypt('{"auth_secret":"auth1234","privacy_secret":"priv1234"}',$master,1,1,'v3',1)]);
@@ -88,7 +88,58 @@ try{
  for($i=(int)$count->fetchColumn();$i<MP_SNMP_DISCOVERY_DAILY_RUNS;$i++)$run->execute([$at(61*60-60),$at(61*60-60),$at(61*60-59)]);
  lim_t('a tenant gets no more scans once 24 started today',($claim(61*60,$only(1))['status']??'')==='no_assignment');
  $pdo->exec('DELETE FROM network_scan_runs WHERE tenant_id=1 AND profile_id=7');
- lim_t('after the hour, and under the daily cap, the profile is scanned again',($claim(61*60,$only(1))['status']??'')==='assigned');
-}catch(Throwable$e){fwrite(STDERR,'SNMP discovery limits DB test error: '.$e->getMessage()."\n");$fails++;}
+ $again=$claim(61*60,$only(1));
+ lim_t('after the hour, and under the daily cap, the profile is scanned again',($again['status']??'')==='assigned');
+ $clearLeases=static function()use($pdo):void{$pdo->exec('UPDATE network_scan_profiles SET lease_owner_agent_id=NULL,lease_token_hash=NULL,lease_acquired_at=NULL,lease_renewed_at=NULL,lease_expires_at=NULL WHERE tenant_id=1');};
+ $clearLeases();
+ $fresh=static function(int$sec)use($pdo,$at):void{$pdo->prepare('UPDATE agents SET last_seen_at=? WHERE id IN (10,11)')->execute([$at($sec)]);};
+
+ /* A failed scan also waits the full hour (the failure backoff of 1/5/15 minutes does not apply beside health). */
+ $profile->execute([9,'fails','192.168.0.0/24',360,4096]);$collector->execute([9]);snmp_discovery_consent_record($pdo,1,1,9,1,'ALLOW_NETWORK_SCAN');
+ $pdo->prepare("INSERT INTO network_scan_runs(tenant_id,profile_id,collector_agent_id,run_status,failure_code,hosts_attempted,queued_at,started_at,finished_at)VALUES(1,9,10,'failed','timeout',1,?,?,?)")
+  ->execute([$at(7200),$at(7200),$at(7260)]);
+ $fresh(7260+70*60);
+ $afterFail=$claim(7260+10*60,$only(9));$afterHour=$claim(7260+61*60,$only(9));
+ lim_t('a failed scan waits a full hour before the next try',($afterFail['status']??'')==='no_assignment'&&($afterHour['status']??'')==='assigned');
+ $clearLeases();
+
+ /* Only the collector build that honours the limits may scan beside health. */
+ $pdo->exec("UPDATE agents SET agent_version='1.21.0' WHERE id=10");
+ $oldAgent=$claim(4*3600,$only(1));
+ $pdo->exec("UPDATE agents SET agent_version='1.26.24' WHERE id=10");
+ lim_t('a collector older than 1.26.24 is never given a scan beside health',($oldAgent['status']??'')==='unsupported');
+
+ /* Daily cap across two collectors: a claimed scan counts before its run row exists. */
+ $pdo->prepare("INSERT INTO agents(id,tenant_id,client_id,site_id,os_name,agent_version,last_seen_at,capabilities_json,local_ip)VALUES(11,1,1,1,'Microsoft Windows 11','1.26.24',?,'[\"snmp_collector\"]','192.168.0.21')")->execute([$at(5*3600)]);
+ $profile->execute([10,'second collector','192.168.0.0/24',360,4096]);
+ $pdo->exec("INSERT INTO network_collectors(tenant_id,profile_id,agent_id,collector_role,priority_rank,is_enabled)VALUES(1,10,11,'primary',1,1)");
+ snmp_discovery_consent_record($pdo,1,1,10,1,'ALLOW_NETWORK_SCAN');
+ $capAt=5*3600;$fresh($capAt);$capDay=$clock->modify("+$capAt seconds");$capMidnight=$capDay->setTime(0,0,0)->format('Y-m-d H:i:s');
+ $count=$pdo->prepare('SELECT COUNT(*) FROM network_scan_runs WHERE tenant_id=1 AND queued_at>=?');$count->execute([$capMidnight]);
+ $filler=$pdo->prepare("INSERT INTO network_scan_runs(tenant_id,profile_id,collector_agent_id,run_status,queued_at,started_at,finished_at,failure_code)VALUES(1,7,10,'cancelled',?,?,?,'lease_released')");
+ for($i=(int)$count->fetchColumn();$i<MP_SNMP_DISCOVERY_DAILY_RUNS-1;$i++)$filler->execute([$at($capAt-60),$at($capAt-60),$at($capAt-59)]);
+ $firstCollector=$claim($capAt,$only(1));
+ $secondCollector=snmp_collector_claim($pdo,11,$clock->modify("+$capAt seconds"),$settings,$only(10));
+ lim_t('with 23 scans today, one collector gets the 24th and a second collector is refused',
+  ($firstCollector['status']??'')==='assigned'&&($secondCollector['status']??'')==='no_assignment');
+ $clearLeases();$pdo->exec('DELETE FROM network_scan_runs WHERE tenant_id=1 AND profile_id=7');
+
+ /* The UTC day boundary: 24 scans that started yesterday do not count today. */
+ $dayAt=6*3600;$fresh($dayAt);$dayMidnight=$clock->modify("+$dayAt seconds")->setTime(0,0,0);
+ $yesterday=$dayMidnight->modify('-60 seconds')->format('Y-m-d H:i:s');
+ for($i=0;$i<MP_SNMP_DISCOVERY_DAILY_RUNS;$i++)$filler->execute([$yesterday,$yesterday,$yesterday]);
+ $todayCount=$pdo->prepare('SELECT COUNT(*) FROM network_scan_runs WHERE tenant_id=1 AND queued_at>=?');$todayCount->execute([$dayMidnight->format('Y-m-d H:i:s')]);
+ $dayClaim=$claim($dayAt,$only(1));
+ lim_t('scans from before UTC midnight do not count against today',
+  (int)$todayCount->fetchColumn()<MP_SNMP_DISCOVERY_DAILY_RUNS&&($dayClaim['status']??'')==='assigned');
+ $clearLeases();
+
+ /* Sightings: only a recent sighting for this client counts as the collector's own address. */
+ $pdo->exec("UPDATE agents SET local_ip='' WHERE id=10");$pdo->exec('DELETE FROM lan_nodes');
+ $sight=$pdo->prepare("INSERT INTO lan_nodes(client_id,agent_id,ip,matched_agent_id,last_seen_at)VALUES(?,11,'192.168.0.20',10,?)");
+ $sight->execute([1,(new DateTimeImmutable('now',new DateTimeZone('UTC')))->modify('-8 days')->format('Y-m-d H:i:s')]);
+ $sight->execute([2,(new DateTimeImmutable('now',new DateTimeZone('UTC')))->format('Y-m-d H:i:s')]);
+ $sightAt=8*3600;$fresh($sightAt);
+ lim_t('a sighting older than 7 days, or one under another client, is never the collector\'s address',($claim($sightAt,$only(1))['status']??'')==='no_assignment');}catch(Throwable$e){fwrite(STDERR,'SNMP discovery limits DB test error: '.$e->getMessage()."\n");$fails++;}
 finally{if(isset($admin)&&$admin instanceof PDO){try{$admin->exec("DROP DATABASE IF EXISTS $quoted");}catch(Throwable$e){$fails++;}}}
 echo"ALL $passes CHECKS PASSED; FAIL=$fails\n";exit($fails===0?0:1);

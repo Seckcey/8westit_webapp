@@ -470,12 +470,38 @@ function snmp_discovery_ranges_allowed(array $cidrs,array $collectorIps):bool
     return true;
 }
 
-/** Scans already started for this tenant since UTC midnight. */
+/** Only this collector build honours the lease `limits`, so a scan beside health needs it. */
+const MP_SNMP_DISCOVERY_MIN_AGENT_VERSION = '1.26.24';
+
+/**
+ * Scans counted against the tenant's UTC day: runs started since midnight, plus scans already
+ * claimed today whose run does not exist yet (a live lease on a non-health profile with no running
+ * scan run). Locking reads under the tenant row lock every claim takes, so collectors that claim
+ * one after another all see each other and the cap holds.
+ */
 function snmp_discovery_runs_today(PDO $pdo,int $tenantId,DateTimeImmutable $clock):int
 {
-    $midnight=snmp_collector_db_time($clock->setTime(0,0,0));
-    $st=tenant_prepare($pdo,'SELECT COUNT(*) FROM network_scan_runs r WHERE r.tenant_id=? AND r.queued_at>=?',$tenantId);
-    $st->execute([$tenantId,$midnight]);return(int)$st->fetchColumn();
+    $midnight=snmp_collector_db_time($clock->setTime(0,0,0));$now=snmp_collector_db_time($clock);
+    $st=tenant_prepare($pdo,'SELECT r.id FROM network_scan_runs r WHERE r.tenant_id=? AND r.queued_at>=? FOR SHARE',$tenantId);
+    $st->execute([$tenantId,$midnight]);$runs=count($st->fetchAll());
+    $healthExclusion=snmp_collector_health_runs_available($pdo)
+        ?' AND NOT EXISTS(SELECT 1 FROM network_poll_runs h WHERE h.tenant_id=? AND h.profile_id=p.id)':'';
+    $pending=tenant_prepare($pdo,"SELECT p.id FROM network_scan_profiles p
+        WHERE p.tenant_id=? AND p.lease_owner_agent_id IS NOT NULL AND p.lease_expires_at>? AND p.lease_acquired_at>=?
+          AND NOT EXISTS(SELECT 1 FROM network_scan_runs x WHERE x.tenant_id=? AND x.profile_id=p.id AND x.run_status='running')
+          $healthExclusion FOR SHARE",$tenantId);
+    $params=[$tenantId,$now,$midnight,$tenantId];if($healthExclusion!=='')$params[]=$tenantId;
+    $pending->execute($params);
+    return$runs+count($pending->fetchAll());
+}
+
+/** Beside health a profile waits an hour after ANY scan of it, whatever its outcome (failures included). */
+function snmp_discovery_scanned_within_hour(PDO $pdo,int $tenantId,int $profileId,DateTimeImmutable $clock):bool
+{
+    $since=snmp_collector_db_time($clock->modify('-'.MP_SNMP_DISCOVERY_MIN_INTERVAL_MIN.' minutes'));
+    $st=tenant_prepare($pdo,'SELECT r.id FROM network_scan_runs r WHERE r.tenant_id=? AND r.profile_id=?
+        AND (r.queued_at>? OR r.finished_at>?) LIMIT 1 FOR SHARE',$tenantId);
+    $st->execute([$tenantId,$profileId,$since,$since]);return$st->fetchColumn()!==false;
 }
 
 /** @return array{status:string,lease?:array<string,mixed>} */
@@ -512,6 +538,10 @@ function snmp_collector_claim(
         }
         $collectorIps = [];
         if ($scope['restricted']) {
+            if (!version_compare((string)$agent['agent_version'], MP_SNMP_DISCOVERY_MIN_AGENT_VERSION, '>=')) {
+                $pdo->rollBack();
+                return ['status' => 'unsupported'];
+            }
             if (snmp_discovery_runs_today($pdo,$tenantId,$clock) >= MP_SNMP_DISCOVERY_DAILY_RUNS) {
                 $pdo->rollBack();
                 return ['status' => 'no_assignment'];
@@ -564,6 +594,7 @@ function snmp_collector_claim(
                 $freshAfter
             );
             if ($candidates === [] || (int)$candidates[0]['agent_id'] !== $authenticatedAgentId) continue;
+            if ($scope['restricted'] && snmp_discovery_scanned_within_hour($pdo,$tenantId,(int)$profile['id'],$clock)) continue;
             if (!snmp_collector_profile_due($pdo,$tenantId,(int)$profile['id'],
                     $scope['restricted'] ? max(MP_SNMP_DISCOVERY_MIN_INTERVAL_MIN,(int)$profile['discovery_interval_min'])
                         : (int)$profile['discovery_interval_min'],$clock)) continue;
