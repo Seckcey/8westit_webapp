@@ -17,15 +17,19 @@ if ($reminderClients === []) $rcfg = null;
 
 layout_header('Alerts', $user);
 ?>
-<link rel="stylesheet" href="assets/css/attention.css?v=<?= e(MP_ASSET_VER) ?>-alerts6">
+<link rel="stylesheet" href="assets/css/attention.css?v=<?= e(MP_ASSET_VER) ?>-alerts7">
 <div class="alerts-page alerts-triage">
-<div class="page-head">
-  <div><h2>Alerts</h2><p id="alert-triage-summary" class="muted">See what needs a look and who is reviewing it.</p></div>
+<?php
+$platformSettings = mp_settings_platform($user);
+// The line under the title is rewritten by the script below as the list loads, so it keeps its id.
+mp_page_head('Alerts', [
+    'note' => function (): void { ?><p id="alert-triage-summary" class="page-sub">See what needs a look and who is reviewing it.</p><?php },
+    'actions' => ($isAdmin || $platformSettings) ? function () use ($isAdmin, $platformSettings): void { ?>
   <div class="alerts-head-actions">
   <?php if ($isAdmin): ?><button type="button" id="alert-settings-open" class="btn btn-ghost">Rules and quiet hours</button><?php endif; ?>
-  <?php if (mp_settings_platform($user)): ?><a class="btn-sm btn-ghost" href="email_test.php">Email delivery</a><?php endif; ?>
+  <?php if ($platformSettings): ?><a class="btn-sm btn-ghost" href="email_test.php">Email delivery</a><?php endif; ?>
   </div>
-</div>
+<?php } : null]); ?>
 <?php if ($isAdmin): ?>
   <div class="seg alerts-settings-tabs" id="section-tabs" role="group" aria-label="Alert settings views" hidden>
     <button type="button" class="seg-btn is-on" data-section="alerts" aria-pressed="true">Alerts</button>
@@ -75,12 +79,17 @@ layout_header('Alerts', $user);
     <div id="alert-bulk" class="alert-bulk" role="group" aria-label="Selected alerts" hidden>
       <span id="alert-bulk-count" class="alert-bulk-count"></span>
       <div class="alert-bulk-actions">
-        <button type="button" id="alert-bulk-ack" class="btn-sm btn-ghost">I'm on it</button>
-        <button type="button" id="alert-bulk-resolve" class="btn-sm btn-ghost">Mark resolved</button>
-        <?php /* On a narrow screen the bar keeps to two rows: the count with More (the "…" button, as on each
-                 row) and Clear, then the two main choices. Pause and "Select all" wait behind More there;
-                 wider, they sit in the row and More is not shown. */ ?>
+        <?php /* The controls are written in the order they are seen, so Tab follows the eye on every screen.
+                 On a narrow screen the bar keeps to two rows: the count with More (the "…" button, as on each
+                 row) and Clear, then the two main choices. Pause and "Select all" wait behind More there and
+                 open under the main choices; wider, everything sits in one row after the count and Clear, and
+                 More is not shown. */ ?>
         <button type="button" id="alert-bulk-more-toggle" class="btn-sm btn-ghost alert-bulk-more-toggle" aria-expanded="false" aria-controls="alert-bulk-more" aria-label="More choices for the selected alerts"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg></button>
+        <button type="button" id="alert-bulk-clear" class="btn-sm btn-ghost alert-bulk-clear">Clear selection</button>
+        <div class="alert-bulk-main">
+          <button type="button" id="alert-bulk-ack" class="btn-sm btn-ghost">I'm on it</button>
+          <button type="button" id="alert-bulk-resolve" class="btn-sm btn-ghost">Mark resolved</button>
+        </div>
         <div id="alert-bulk-more" class="alert-bulk-more">
           <span id="alert-bulk-mute" class="alert-bulk-mute">
             <label for="alert-bulk-minutes">Pause notifications for</label>
@@ -89,7 +98,6 @@ layout_header('Alerts', $user);
           </span>
           <button type="button" id="alert-bulk-all" class="btn-sm btn-ghost"></button>
         </div>
-        <button type="button" id="alert-bulk-clear" class="btn-sm btn-ghost alert-bulk-clear">Clear selection</button>
       </div>
       <div id="alert-bulk-note" class="alert-bulk-note" hidden></div>
     </div>
