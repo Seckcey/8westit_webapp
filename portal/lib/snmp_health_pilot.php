@@ -375,8 +375,9 @@ function snmp_health_pilot_config_extra_transition(string$source,string$switch,b
     if(!isset(MP_SNMP_HEALTH_OPT_INS[$switch]))return null;
     $literals=snmp_health_pilot_config_literals($source);
     if($literals===null||!isset($literals[$switch])||$literals[$switch]['value']!==$expected)return null;
-    if($desired&&($literals['discovery_enabled']['value']!==false||$literals['allow_v2c']['value']!==false
-        ||$literals['polling_enabled']['value']!==true))return null;
+    /* Discovery may already be on beside health by its own opt-in; the controller's runtime-after
+       check proves the admission still opens the gate with both. */
+    if($desired&&($literals['allow_v2c']['value']!==false||$literals['polling_enabled']['value']!==true))return null;
     if($expected===$desired)return$source;
     $slot=$literals[$switch];$replacement=$desired?'true':'false';
     $updated=substr_replace($source,$replacement,$slot['start'],$slot['length']);
@@ -384,6 +385,28 @@ function snmp_health_pilot_config_extra_transition(string$source,string$switch,b
     if($check===null||($check[$switch]['value']??null)!==$desired)return null;
     foreach(['discovery_enabled','polling_enabled','allow_v2c']as$key)
         if($check[$key]['value']!==$literals[$key]['value'])return null;
+    if(substr($source,0,$slot['start'])!==substr($updated,0,$slot['start'])
+        ||substr($source,$slot['start']+$slot['length'])!==substr($updated,$slot['start']+strlen($replacement)))return null;
+    return$updated;
+}
+
+/**
+ * Change only the core `discovery_enabled` literal. Turning it on needs the ongoing health posture
+ * (polling on, v2c off); turning it off is allowed in any drift. Every other byte, including the
+ * other core gates and both extra switches, must round-trip.
+ */
+function snmp_health_pilot_config_discovery_transition(string$source,bool$expected,bool$desired):?string
+{
+    $literals=snmp_health_pilot_config_literals($source);
+    if($literals===null||$literals['discovery_enabled']['value']!==$expected)return null;
+    if($desired&&($literals['allow_v2c']['value']!==false||$literals['polling_enabled']['value']!==true))return null;
+    if($expected===$desired)return$source;
+    $slot=$literals['discovery_enabled'];$replacement=$desired?'true':'false';
+    $updated=substr_replace($source,$replacement,$slot['start'],$slot['length']);
+    $check=snmp_health_pilot_config_literals($updated);
+    if($check===null||$check['discovery_enabled']['value']!==$desired)return null;
+    foreach(array_merge(['polling_enabled','allow_v2c'],array_keys(MP_SNMP_HEALTH_OPT_INS))as$key)
+        if(($check[$key]['value']??null)!==($literals[$key]['value']??null))return null;
     if(substr($source,0,$slot['start'])!==substr($updated,0,$slot['start'])
         ||substr($source,$slot['start']+$slot['length'])!==substr($updated,$slot['start']+strlen($replacement)))return null;
     return$updated;
@@ -531,6 +554,10 @@ function snmp_health_extra_schema_ready(PDO$pdo,string$switch):bool
 function snmp_health_pilot_runtime_preflight(array$raw,bool$expectedPolling,bool$ongoing=false,?array$window=null):array
 {
     $discovery=($raw['discovery_enabled']??null)===false;
+    /* Scanning beside ongoing monitoring: a literal true is accepted only when the admission opts in
+       whole discovery profiles. Callers without an admission (start, audit) stay strict. */
+    $discoveryProfiles=$ongoing&&is_array($window)?count(is_array($window[MP_SNMP_DISCOVERY_OPT_IN]??null)?$window[MP_SNMP_DISCOVERY_OPT_IN]:[]):0;
+    $discoveryOk=$discovery||(($raw['discovery_enabled']??null)===true&&$discoveryProfiles>0);
     $polling=($raw['polling_enabled']??null)===$expectedPolling;
     $v2c=($raw['allow_v2c']??null)===false;
     /* Interface collection never hitchhikes on the health controller's polling transition: absence
@@ -547,7 +574,8 @@ function snmp_health_pilot_runtime_preflight(array$raw,bool$expectedPolling,bool
     $rules=($raw['rules_enabled']??false)===false;
     $key=snmp_polling_master_secret($raw)!==null;
     $alerts=($raw['alerts_enabled']??false)===false;
-    return['ok'=>$discovery&&$polling&&$v2c&&$interfacesOk&&$lldpOk&&$rules&&$key&&(!$ongoing||$alerts),'discovery_off'=>$discovery,
+    return['ok'=>$discoveryOk&&$polling&&$v2c&&$interfacesOk&&$lldpOk&&$rules&&$key&&(!$ongoing||$alerts),'discovery_off'=>$discovery,
+        'discovery_ok'=>$discoveryOk,'discovery_opted_in'=>$discoveryProfiles,
         'polling_expected'=>$polling,'v2c_off'=>$v2c,'interfaces_off'=>$interfaces,'interfaces_ok'=>$interfacesOk,
         'interfaces_opted_in'=>$interfaceDevices,
         'lldp_off'=>$lldp,'lldp_ok'=>$lldpOk,'lldp_opted_in'=>$lldpDevices,
@@ -612,14 +640,15 @@ function snmp_health_monitoring_gate_status(array$raw,?array$window,bool$stopReq
     $v2c=($raw['allow_v2c']??false)===true;
     $ongoing=$kind===MP_SNMP_HEALTH_MONITORING_KIND;
     $preflight=snmp_health_pilot_runtime_preflight($raw,true,true,$window);
-    $effective=snmp_foundation_effective_gates($discovery,$polling,$v2c,true,false,!$ongoing||$preflight['ok'],true);
+    $optedIn=$ongoing&&$discovery&&$polling&&$preflight['ok']&&$preflight['discovery_opted_in']>0;
+    $effective=snmp_foundation_effective_gates($discovery,$polling,$v2c,true,false,!$ongoing||$preflight['ok'],true,$optedIn);
     $out['blocked']=$effective['polling']!==true;
     if(!$polling)$reason('polling_enabled','off');
     if($ongoing){
-        foreach(['discovery_off'=>'discovery_enabled','v2c_off'=>'allow_v2c','interfaces_ok'=>'interfaces_enabled',
+        foreach(['discovery_ok'=>'discovery_enabled','v2c_off'=>'allow_v2c','interfaces_ok'=>'interfaces_enabled',
             'lldp_ok'=>'lldp_topology_enabled','rules_off'=>'rules_enabled','alerts_off'=>'alerts_enabled']as$flag=>$switch)
             if($preflight[$flag]!==true)$reason($switch,($raw[$switch]??null)!==true?'not_off'
-                :(isset(MP_SNMP_HEALTH_OPT_INS[$switch])?'on_without_opt_in':'on'));
+                :(isset(MP_SNMP_HEALTH_OPT_INS[$switch])||$switch==='discovery_enabled'?'on_without_opt_in':'on'));
         if($preflight['key_ready']!==true)$reason('credential_master_key_b64','missing');
     }else{
         if($discovery)$reason('discovery_enabled','on');

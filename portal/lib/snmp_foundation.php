@@ -10,11 +10,18 @@
 declare(strict_types=1);
 require_once __DIR__ . '/bootstrap.php';
 
-/** @return array{discovery:bool,polling:bool,v2c:bool} */
+/**
+ * The runtime interlock. Discovery beside an admission (statePresent) or beside polling closes every
+ * path, unless $discoveryOptedIn: the readable ongoing admission carries a valid discovery opt-in
+ * and its whole runtime preflight is open. Only then may scanning and health polling run together.
+ * @return array{discovery:bool,polling:bool,v2c:bool}
+ */
 function snmp_foundation_effective_gates(bool$discovery,bool$polling,bool$v2c,
-    bool$runtimeConfig,bool$stopRequested=false,bool$windowReady=true,bool$statePresent=false):array
+    bool$runtimeConfig,bool$stopRequested=false,bool$windowReady=true,bool$statePresent=false,
+    bool$discoveryOptedIn=false):array
 {
-    if($runtimeConfig&&($stopRequested||($discovery&&$statePresent)||($polling&&($discovery||$v2c||!$windowReady))))
+    $blockingDiscovery=$discovery&&!$discoveryOptedIn;
+    if($runtimeConfig&&($stopRequested||($blockingDiscovery&&$statePresent)||($polling&&($blockingDiscovery||$v2c||!$windowReady))))
         return['discovery'=>false,'polling'=>false,'v2c'=>false];
     return['discovery'=>$discovery,'polling'=>$polling,'v2c'=>$v2c];
 }
@@ -42,22 +49,23 @@ function snmp_foundation_settings(?array $raw = null): array
     /* A fixed stop tombstone closes every real SNMP path, even after polling has been killed. The
        bounded pilot deadline is also authoritative whenever real polling is requested. Explicit
        arrays stay hermetic for migration and contract tests. */
-    $stopRequested=false;$windowReady=true;$statePresent=false;
+    $stopRequested=false;$windowReady=true;$statePresent=false;$discoveryOptedIn=false;
     if($fromConfig){
         require_once __DIR__.'/snmp_health_pilot_stop.php';
         $stopRequested=snmp_health_pilot_stop_marker_present();
         if(!$stopRequested&&($discovery||$polling)){
             require_once __DIR__.'/snmp_health_pilot.php';
             $statePresent=snmp_health_pilot_state_exists();
-            if($polling){
-                $window=snmp_health_pilot_window_load();
-                $windowReady=$window!==null&&($window['kind']!==MP_SNMP_HEALTH_MONITORING_KIND
-                    ||snmp_health_pilot_runtime_preflight($raw,true,true,$window)['ok']);
-            }
+            $window=$statePresent?snmp_health_pilot_window_load():null;
+            $preflightOk=$window!==null&&$window['kind']===MP_SNMP_HEALTH_MONITORING_KIND
+                &&snmp_health_pilot_runtime_preflight($raw,true,true,$window)['ok'];
+            if($polling)$windowReady=$window!==null&&($window['kind']!==MP_SNMP_HEALTH_MONITORING_KIND||$preflightOk);
+            /* Scanning beside health: only an open ongoing admission that opts in whole profiles. */
+            $discoveryOptedIn=$discovery&&$polling&&$preflightOk&&($window[MP_SNMP_DISCOVERY_OPT_IN]??[])!==[];
         }
     }
     $gates=snmp_foundation_effective_gates(
-        $discovery,$polling,$v2c,$fromConfig,$stopRequested,$windowReady,$statePresent
+        $discovery,$polling,$v2c,$fromConfig,$stopRequested,$windowReady,$statePresent,$discoveryOptedIn
     );
     $discovery=$gates['discovery'];$polling=$gates['polling'];$v2c=$gates['v2c'];
     return [
@@ -67,14 +75,19 @@ function snmp_foundation_settings(?array $raw = null): array
         'max_profile_hosts' => $max,
         'collector_lease_sec'       => $lease,
         'collector_stale_after_sec' => $stale,
+        /* True only on the runtime path when scanning runs beside admitted health by opt-in. */
+        'discovery_beside_health' => $discovery && $polling && $discoveryOptedIn,
     ];
 }
 
-/** Recurring pilot health is valid only behind its exact three-gate combination. */
+/**
+ * Recurring health is valid only with polling on and v2c off, and with discovery off, or on only
+ * because the runtime gate admitted it beside health by opt-in. Hermetic arrays stay strict.
+ */
 function snmp_health_gates_exact(array$settings):bool
 {
     return($settings['polling_enabled']??false)===true
-        &&($settings['discovery_enabled']??false)===false
+        &&(($settings['discovery_enabled']??false)===false||($settings['discovery_beside_health']??false)===true)
         &&($settings['allow_v2c']??false)===false;
 }
 

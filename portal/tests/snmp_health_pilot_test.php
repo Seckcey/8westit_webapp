@@ -360,7 +360,7 @@ $eachNamed=true;
 foreach(['discovery_enabled','allow_v2c','interfaces_enabled','lldp_topology_enabled','rules_enabled','alerts_enabled']as$switch){
  $raw=array_replace($ongoingConfig,[$switch=>true]);$status=snmp_health_monitoring_gate_status($raw,$ongoing,false);
  $eachNamed=$eachNamed&&$status['admitted']&&$status['blocked']&&$gateSwitches($status)===[$switch]
-  &&$status['blocking'][0]['state']===(isset(MP_SNMP_HEALTH_OPT_INS[$switch])?'on_without_opt_in':'on')&&$status['blocking'][0]['label']===MP_SNMP_MONITORING_GATE_LABELS[$switch]
+  &&$status['blocking'][0]['state']===(isset(MP_SNMP_HEALTH_OPT_INS[$switch])||$switch==='discovery_enabled'?'on_without_opt_in':'on')&&$status['blocking'][0]['label']===MP_SNMP_MONITORING_GATE_LABELS[$switch]
   &&str_contains($status['line'],'blocked by '.$switch.' (')&&$gateMirrors($raw,$ongoing,$status);
  if(!$eachNamed){echo"  switch=$switch\n";break;}
 }
@@ -464,9 +464,10 @@ snmp_pilot_t('the extra switch edit changes one literal and round-trips every ot
  is_string($extraOn)&&$extraOn===str_replace("'interfaces_enabled' => false","'interfaces_enabled' => true",$extraConfig)
  &&snmp_health_pilot_config_extra_transition($extraOn,'interfaces_enabled',true,false)===$extraConfig
  &&snmp_health_pilot_config_literals($extraOn)['polling_enabled']['value']===true);
-snmp_pilot_t('switching an extra on needs the exact ongoing posture; switching it off works in any drift',
+/* Discovery may be on beside health by its own opt-in; the controller's runtime-after check decides. */
+snmp_pilot_t('switching an extra on needs polling on and v2c off; switching it off works in any drift',
  snmp_health_pilot_config_extra_transition(str_replace("'polling_enabled'=>true","'polling_enabled'=>false",$extraConfig),'interfaces_enabled',false,true)===null
- &&snmp_health_pilot_config_extra_transition(str_replace("'discovery_enabled'=>false","'discovery_enabled'=>true",$extraConfig),'interfaces_enabled',false,true)===null
+ &&is_string(snmp_health_pilot_config_extra_transition(str_replace("'discovery_enabled'=>false","'discovery_enabled'=>true",$extraConfig),'interfaces_enabled',false,true))
  &&snmp_health_pilot_config_extra_transition(str_replace("'allow_v2c'=>false","'allow_v2c'=>true",$extraConfig),'interfaces_enabled',false,true)===null
  &&snmp_health_pilot_config_extra_transition($extraConfig,'interfaces_enabled',true,false)===null
  &&snmp_health_pilot_config_extra_transition($extraConfig,'rules_enabled',false,true)===null
