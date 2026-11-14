@@ -16,7 +16,7 @@ Westy first obtains a Safeharbor ticket receipt. The ticket visibly belongs to W
 alert, ticket or queue. New sessions on supported Windows agents use the same
 native review and SYSTEM execution path, with current staff and device authority.
 The explicit **Approve and run** button submits the displayed script hash once;
-**Abort session** uses the existing cancellation handler. Neither needs a second
+**Stop** (the button was called Abort session) uses the existing cancellation handler. Neither needs a second
 browser confirmation. An already-sent command may finish after Abort; its history
 remains. Existing pending proposals keep their original route and decision.
 Completed commands alone do not establish recovery of the reported problem.

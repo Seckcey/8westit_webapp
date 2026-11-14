@@ -372,11 +372,11 @@ try {
   await start.context.close();
 
   const abort = await newFixture({query:'session=101'});
-  await abort.page.getByRole('button',{name:'Abort session',exact:true}).waitFor();
+  await abort.page.getByRole('button',{name:'Stop',exact:true}).waitFor();
   let abortDialogs = 0;
   abort.page.on('dialog',dialog=>{abortDialogs++;return dialog.dismiss();});
   abort.setSnapshot(snapshot({status:'aborted',pending:null}));
-  await abort.page.getByRole('button',{name:'Abort session',exact:true}).click();
+  await abort.page.getByRole('button',{name:'Stop',exact:true}).click();
   check('the explicit Abort button needs no second browser dialog',abortDialogs===0);
   await abort.page.getByText('stopped',{exact:true}).waitFor();
   const aborts = abort.requests.filter(request=>request.action==='abort');

@@ -220,7 +220,7 @@ try {
    check(await page.getByRole('button',{name:'Approve and run'}).isDisabled(),'accepted proposal cannot be clicked again '+width);
    await page.reload();await page.getByRole('heading',{name:'Approved — waiting for revalidation'}).waitFor();
    check(true,'saved queue resumes same approval after reload '+width);
-   await preemptSnapshot(page,'stop','Stop queue','stopped',width);
+   await preemptSnapshot(page,'stop','Stop','stopped',width);
    await context.setExtraHTTPHeaders({'X-Fixture-Busy':'1'});
    await page.getByRole('link',{name:'View saved session'}).click();
    await page.getByText('Saved synthetic queue evidence. A report alone does not verify recovery.',{exact:true}).waitFor();
@@ -249,7 +249,7 @@ try {
    await page.locator('#westy-approval-target').filter({hasText:'Example Accounting'}).waitFor();
    check(sent.some(p=>p.get('action')==='deny'&&p.get('approval_id')==='1'&&p.get('item_id')==='1'),'decline retains first device binding '+width);
    check(await page.locator('.westy-queue-approval').count()===1,'decline removes only the matching approval '+width);
-   await preemptSnapshot(page,'stop','Stop queue','stopped',width);
+   await preemptSnapshot(page,'stop','Stop','stopped',width);
    check(await page.getByRole('button',{name:'Approve and run'}).isDisabled(),'Stop prevents remaining parked approval '+width);
    await context.close();
   }

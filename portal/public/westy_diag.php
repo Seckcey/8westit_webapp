@@ -261,7 +261,7 @@ layout_header('Westy Troubleshooting', $user);
         <?php else: ?>
         <a class="btn-sm btn-ghost" href="account.php#westy">My preferences: <?= e($levelMeta['label']) ?></a>
         <?php endif; ?>
-        <button class="btn-sm btn-danger" id="wd-abort" type="button">Abort session</button>
+        <button class="btn-sm btn-danger" id="wd-abort" type="button">Stop</button>
       </div>
     </div>
     <div class="westy-yolo-banner" id="wd-yolo-banner"<?= $level === 'yolo' && !$workflowMode ? '' : ' hidden' ?>>

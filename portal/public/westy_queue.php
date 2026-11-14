@@ -25,7 +25,7 @@ layout_header('Westy alert queue',$user);
   <div id="westy-queue-error" class="alert" role="alert" hidden></div>
   <section class="card westy-queue-summary" aria-labelledby="westy-queue-state">
     <h3 id="westy-queue-state">Loading your queue…</h3><p id="westy-queue-message" role="status" aria-live="polite"></p>
-    <div class="westy-queue-controls"><button class="btn-sm" data-command="pause" hidden>Pause</button><button class="btn-sm btn-primary" data-command="resume" hidden>Resume</button><button class="btn-sm btn-ghost" data-command="stop" hidden>Stop queue</button></div>
+    <div class="westy-queue-controls"><button class="btn-sm" data-command="pause" hidden>Pause</button><button class="btn-sm btn-primary" data-command="resume" hidden>Resume</button><button class="btn-sm btn-ghost" data-command="stop" hidden>Stop</button></div>
     <p class="muted small">Pause and stop prevent new commands. Work already delivered stays tracked until its result is known. A paused queue reserves this team until you resume or stop it.</p>
   </section>
   <?php /* One approval card (assets/css/approval.css), the same as in a troubleshooting session: who and
