@@ -1,0 +1,385 @@
+{
+  "portal/lib/activity_events.php": {
+    "endpoint": 1,
+    "Remote In": 1
+  },
+  "portal/lib/agent_workspace.php": {
+    "endpoint": 2,
+    "Remote In": 1
+  },
+  "portal/lib/ai.php": {
+    "Automation Assistant": 3
+  },
+  "portal/lib/android_management.php": {
+    "customer": 2
+  },
+  "portal/lib/android_management_workflows.php": {
+    "customer": 3
+  },
+  "portal/lib/android_operations.php": {
+    "customer": 1
+  },
+  "portal/lib/audit_trail.php": {
+    "workspace": 1
+  },
+  "portal/lib/automation.php": {
+    "Automation Assistant": 5
+  },
+  "portal/lib/automation_approval.php": {
+    "tenant": 1
+  },
+  "portal/lib/bitdefender_customer_deploy_store.php": {
+    "customer": 2
+  },
+  "portal/lib/bitdefender_customer_install_view.php": {
+    "customer": 1
+  },
+  "portal/lib/bitdefender_customer_view.php": {
+    "customer": 1,
+    "workspace": 1
+  },
+  "portal/lib/bitdefender_deploy_store.php": {
+    "tenant": 2
+  },
+  "portal/lib/bitdefender_provisioning.php": {
+    "customer": 1
+  },
+  "portal/lib/bitdefender_workspace.php": {
+    "endpoint": 1,
+    "workspace": 1
+  },
+  "portal/lib/bitdefender_workspace_view.php": {
+    "endpoint": 3,
+    "customer": 2,
+    "workspace": 1
+  },
+  "portal/lib/capabilities.php": {
+    "patch": 1,
+    "Remote In": 1
+  },
+  "portal/lib/client_dashboard.php": {
+    "Dashboard": 3
+  },
+  "portal/lib/compliance.php": {
+    "endpoint": 11,
+    "customer": 1,
+    "patch": 5,
+    "Endpoint security": 1,
+    "fleet": 2
+  },
+  "portal/lib/computer_clock.php": {
+    "tenant": 1
+  },
+  "portal/lib/computer_head.php": {
+    "machine": 1
+  },
+  "portal/lib/computer_list.php": {
+    "workspace": 1
+  },
+  "portal/lib/customer_access.php": {
+    "customer": 1
+  },
+  "portal/lib/customer_access_operator.php": {
+    "customer": 8
+  },
+  "portal/lib/customer_benefit_protection.php": {
+    "machine": 1,
+    "customer": 9
+  },
+  "portal/lib/customer_benefit_request_notify.php": {
+    "customer": 5
+  },
+  "portal/lib/customer_device_recipes.php": {
+    "customer": 1
+  },
+  "portal/lib/customer_monitoring.php": {
+    "customer": 4
+  },
+  "portal/lib/customer_portal.php": {
+    "customer": 5
+  },
+  "portal/lib/customer_protection_replacement_prepare.php": {
+    "customer": 1
+  },
+  "portal/lib/customer_protection_replacements.php": {
+    "customer": 4
+  },
+  "portal/lib/customer_security_installations.php": {
+    "customer": 1
+  },
+  "portal/lib/customer_security_order_contract.php": {
+    "customer": 1
+  },
+  "portal/lib/customer_signup.php": {
+    "customer": 1
+  },
+  "portal/lib/endpoint_execution_preferences.php": {
+    "customer": 1
+  },
+  "portal/lib/endpoint_terminal_policy.php": {
+    "customer": 1,
+    "tenant": 1
+  },
+  "portal/lib/home.php": {
+    "tenant": 1
+  },
+  "portal/lib/installer_delivery.php": {
+    "endpoint": 1,
+    "Endpoint security": 1
+  },
+  "portal/lib/intune_management.php": {
+    "tenant": 1
+  },
+  "portal/lib/inventory_view.php": {
+    "endpoint": 1,
+    "machine": 1
+  },
+  "portal/lib/jobs.php": {
+    "customer": 3,
+    "tenant": 1
+  },
+  "portal/lib/lan_deploy.php": {
+    "machine": 2
+  },
+  "portal/lib/mac_installer.php": {
+    "Dashboard": 1,
+    "workspace": 1
+  },
+  "portal/lib/managed_customer_operator.php": {
+    "customer": 10
+  },
+  "portal/lib/managed_customer_web_onboarding.php": {
+    "workspace": 3
+  },
+  "portal/lib/manual_admin_commands.php": {
+    "tenant": 1
+  },
+  "portal/lib/mobile_capabilities.php": {
+    "tenant": 2
+  },
+  "portal/lib/mobile_devices.php": {
+    "tenant": 2
+  },
+  "portal/lib/native_management.php": {
+    "customer": 4,
+    "tenant": 2
+  },
+  "portal/lib/native_telemetry.php": {
+    "tenant": 1
+  },
+  "portal/lib/native_workspace.php": {
+    "endpoint": 1,
+    "workspace": 2
+  },
+  "portal/lib/network_map_presentation.php": {
+    "patch": 2
+  },
+  "portal/lib/remote_readiness.php": {
+    "endpoint": 1,
+    "machine": 1,
+    "tenant": 1
+  },
+  "portal/lib/render.php": {
+    "endpoint": 1,
+    "tenant": 1,
+    "workspace": 2
+  },
+  "portal/lib/repair_execution.php": {
+    "tenant": 2
+  },
+  "portal/lib/repair_reconciliation.php": {
+    "customer": 1,
+    "tenant": 1
+  },
+  "portal/lib/script_audit.php": {
+    "machine": 1
+  },
+  "portal/lib/script_catalog.php": {
+    "machine": 2
+  },
+  "portal/lib/script_community.php": {
+    "tenant": 7
+  },
+  "portal/lib/script_community_store.php": {
+    "tenant": 6
+  },
+  "portal/lib/snmp_lldp_topology.php": {
+    "tenant": 2
+  },
+  "portal/lib/suite_integration_registry.php": {
+    "customer": 1
+  },
+  "portal/lib/tenancy.php": {
+    "tenant": 7
+  },
+  "portal/lib/tenant_branding.php": {
+    "tenant": 1
+  },
+  "portal/lib/unifi_account_view.php": {
+    "workspace": 1
+  },
+  "portal/lib/unifi_store.php": {
+    "customer": 2
+  },
+  "portal/lib/unifi_view.php": {
+    "customer": 3
+  },
+  "portal/lib/westy_capability_policy.php": {
+    "endpoint": 1,
+    "tenant": 1,
+    "workspace": 1
+  },
+  "portal/lib/westy_diag.php": {
+    "endpoint": 1,
+    "tenant": 1,
+    "fleet": 2
+  },
+  "portal/lib/westy_failure.php": {
+    "tenant": 3
+  },
+  "portal/lib/westy_hardware.php": {
+    "customer": 1
+  },
+  "portal/lib/westy_queue_policy.php": {
+    "workspace": 1
+  },
+  "portal/lib/westy_workflow_continuation.php": {
+    "endpoint": 1
+  },
+  "portal/lib/westy_workflow_policy.php": {
+    "customer": 1
+  },
+  "portal/public/account.php": {
+    "workspace": 2
+  },
+  "portal/public/agent.php": {
+    "endpoint": 1,
+    "patch": 3
+  },
+  "portal/public/assistant_action.php": {
+    "Automation Assistant": 2
+  },
+  "portal/public/automation.php": {
+    "fleet": 1
+  },
+  "portal/public/automation_assistant.php": {
+    "customer": 1
+  },
+  "portal/public/bitdefender_provision.php": {
+    "tenant": 1
+  },
+  "portal/public/branding.php": {
+    "workspace": 2
+  },
+  "portal/public/clients.php": {
+    "customer": 20,
+    "tenant": 2,
+    "workspace": 2
+  },
+  "portal/public/compliance_pack.php": {
+    "endpoint": 1,
+    "Dashboard": 1,
+    "workspace": 3
+  },
+  "portal/public/customer_monitoring.php": {
+    "customer": 1
+  },
+  "portal/public/deploy.php": {
+    "customer": 2,
+    "tenant": 2
+  },
+  "portal/public/enroll-keys.php": {
+    "customer": 1,
+    "tenant": 3
+  },
+  "portal/public/login.php": {
+    "machine": 1
+  },
+  "portal/public/msp_settings.php": {
+    "customer": 1
+  },
+  "portal/public/network.php": {
+    "machine": 1,
+    "fleet": 1
+  },
+  "portal/public/noc.php": {
+    "fleet": 1
+  },
+  "portal/public/noc_data.php": {
+    "fleet": 2
+  },
+  "portal/public/password_reset.php": {
+    "machine": 1
+  },
+  "portal/public/patches.php": {
+    "patch": 3
+  },
+  "portal/public/patches_action.php": {
+    "patch": 5
+  },
+  "portal/public/patches_export.php": {
+    "patch": 1
+  },
+  "portal/public/policies.php": {
+    "fleet": 1
+  },
+  "portal/public/policy_preview.php": {
+    "fleet": 1
+  },
+  "portal/public/script_catalog.php": {
+    "fleet": 1
+  },
+  "portal/public/script_library.php": {
+    "tenant": 8
+  },
+  "portal/public/script_library_import.php": {
+    "tenant": 5
+  },
+  "portal/public/script_library_publish.php": {
+    "tenant": 5
+  },
+  "portal/public/script_library_publish_review.php": {
+    "tenant": 4
+  },
+  "portal/public/script_library_upgrade.php": {
+    "tenant": 1
+  },
+  "portal/public/script_library_upgrade_review.php": {
+    "tenant": 5
+  },
+  "portal/public/script_library_withdraw.php": {
+    "tenant": 3
+  },
+  "portal/public/security.php": {
+    "endpoint": 23,
+    "tenant": 3,
+    "Dashboard": 2,
+    "Computer security": 3,
+    "Endpoint security": 3,
+    "fleet": 1,
+    "workspace": 1
+  },
+  "portal/public/setup.php": {
+    "machine": 1
+  },
+  "portal/public/software.php": {
+    "fleet": 1
+  },
+  "portal/public/suite_customer_metadata.php": {
+    "workspace": 1
+  },
+  "portal/public/tenants.php": {
+    "customer": 1,
+    "tenant": 9
+  },
+  "portal/public/unifi_network.php": {
+    "customer": 5
+  },
+  "portal/public/westy_diag.php": {
+    "tenant": 1,
+    "workspace": 2
+  },
+  "portal/public/westy_settings.php": {
+    "workspace": 3
+  }
+}
