@@ -5,6 +5,7 @@ require_once __DIR__ . '/native_view.php';
 require_once __DIR__ . '/inventory_view.php';
 require_once __DIR__ . '/update_policy_view.php';
 require_once __DIR__ . '/computer_confirm.php';
+require_once __DIR__ . '/computer_head.php';
 
 function mp_native_workspace(array $ctx): void
 {
@@ -33,6 +34,17 @@ function mp_native_workspace(array $ctx): void
         <button class="ep-button<?= $primary ? ' ep-button-primary' : '' ?>"<?= $decision['ok'] ? '' : ' disabled' ?>><?= $primary ? mp_endpoint_icon('health') : '' ?><?= e($label) ?></button>
         <?php if (!$decision['ok']): ?><p class="ep-muted ep-unavailable"><?= e($decision['reason']) ?></p><?php endif; ?></form><?php
     };
+    // A read-only check as an entry in the head's "Run a tool" menu: its own form, sent as the page always
+    // sent it. When this computer cannot run it, the entry is off and says why, once for checks that share
+    // the same reason.
+    $menuWhySaid = [];
+    $menuCheck = static function (string $op, string $label) use ($formStart, $decisions, &$menuWhySaid): void {
+        $decision = $decisions[$op]; $formStart($op);
+        $why = $decision['ok'] ? '' : (string)$decision['reason'];
+        $say = $why !== '' && !isset($menuWhySaid[$why]);
+        if ($say) $menuWhySaid[$why] = true; ?>
+        <button<?= $decision['ok'] ? '' : ' disabled' ?>><?= e($label) ?></button><?php if ($say): ?><span class="cp-menu-why"><?= e($why) ?></span><?php endif; ?></form><?php
+    };
     $last = [];
     foreach ($history as $job) if (!isset($last[$job['operation']])) $last[$job['operation']] = $job;
     $softwareResult = isset($last['package_scan']) ? mp_endpoint_result($last['package_scan']) : null;
@@ -45,17 +57,12 @@ function mp_native_workspace(array $ctx): void
     mp_computer_confirm_dialog($agent);
     ?>
     <div class="ep-workspace" data-ep-workspace data-agent-id="<?= $id ?>">
-      <nav class="ep-breadcrumb" aria-label="Breadcrumb"><a href="clients.php">Clients &amp; computers</a><span>/</span><a href="client.php?id=<?= (int)$agent['client_id'] ?>"><?= e($agent['client_name']) ?></a></nav>
-      <header class="ep-heading"><div><div class="ep-title-line"><h1><?= e($name) ?></h1><span class="ep-presence<?= $online ? ' is-online' : '' ?>"><i></i><?= $online ? 'Online' : 'Offline' ?></span></div><p><?= e($os ?: ($platform === 'linux' ? 'Linux' : 'macOS')) ?> <span>·</span> <?= !empty($agent['last_seen_at']) ? 'Last seen ' . e(time_ago($agent['last_seen_at'])) : 'Waiting for the first check-in' ?></p></div>
-        <div class="ep-heading-actions"><?php $checkButton('diagnostics', 'Run health check', true); ?>
-          <?php if ($platform === 'macos'): ?><a class="ep-button" href="remote.php?id=<?= $id ?>">Remote access</a><?php endif; ?>
-          <details class="ep-actions-menu"><summary class="ep-button">More actions <?= mp_endpoint_icon('chevron') ?></summary><div>
-            <button type="button" data-ep-open="logs">Collect recent logs</button><button type="button" data-ep-open="processes">View running processes</button>
-            <?php if ($isAdmin): ?><button type="button" data-ep-open="command">Run a script</button><button type="button" data-ep-open="reboot">Review restart</button><button type="button" data-ep-open="agent_update">Update Milepost agent</button><?php endif; ?>
-            <button type="button" data-ep-open="westy">Ask Westy</button>
-          </div></details>
-        </div>
-      </header>
+      <?php // The one computer head, as on the Windows page: the way back up, the name, the actions and the facts.
+      mp_computer_head(['page' => 'native', 'agent' => $agent, 'platform' => $platform, 'online' => $online, 'isAdmin' => $isAdmin,
+          'remoteDecision' => $remoteDecision ?? [], 'liveUser' => $agent['last_user'] ?? null,
+          'liveUptime' => $fresh ? ($data['uptime_seconds'] ?? null) : null, 'curVer' => (string)($agent['agent_version'] ?? ''),
+          'system' => $os ?: ($platform === 'linux' ? 'Linux' : 'macOS'),
+          'native' => ['url' => $url, 'check' => $menuCheck, 'softwareCheck' => ($newScan || $platform === 'macos') ? 'Check for updates' : 'Collect software details']]); ?>
       <?php if ($flash): ?><div class="ep-notice<?= $flash[0] === 'ok' ? ' ep-notice-ok' : '' ?>" role="status"><?= e($flash[1]) ?></div><?php endif; ?>
       <?php if ($unavailable): ?><div class="ep-notice" role="status">Some records could not be loaded. Refresh the page to try again.</div><?php endif; ?>
       <nav class="ep-tabs" aria-label="Computer sections"><?php foreach ($tabs as $key=>$label): ?><a href="<?= e($url . '&tab=' . $key) ?>"<?= $tab === $key ? ' aria-current="page"' : '' ?>><?= e($label) ?></a><?php endforeach; ?></nav>
@@ -123,10 +130,10 @@ function mp_native_workspace(array $ctx): void
           <details class="ep-disclosure"><summary>Network interfaces</summary><?php $rows=[]; foreach($data['network']['interfaces']??[] as $interface) $rows[]=[$interface['name']??'',mp_native_display($interface['up']??null),$interface['rx_bytes']??'Not reported',$interface['tx_bytes']??'Not reported']; mp_endpoint_table(['Interface','Connected','Bytes received','Bytes sent'],$rows,'No interfaces reported.',true); ?></details>
           <details class="ep-disclosure"><summary>Collection details</summary><p>Some details may be unavailable because the Milepost agent cannot read them.</p><pre class="ep-output"><?= e(implode("\n",$data['collection_status']??[]) ?: 'No collection warnings reported.') ?></pre></details>
         </section>
-        <section class="ep-section"><h2>Manage this computer</h2><details class="ep-disclosure"><summary>Rename computer</summary><form method="post" action="agent.php?id=<?= $id ?>"><input type="hidden" name="csrf" value="<?= e($csrf) ?>"><input type="hidden" name="action" value="update_agent"><input type="hidden" name="client_id" value="<?= (int)$agent['client_id'] ?>"><label>Display name<input name="display_name" maxlength="120" value="<?= e($name) ?>"></label><button class="ep-button">Save name</button></form></details>
+        <section class="ep-section"><h2>Manage this computer</h2><details class="ep-disclosure" id="rename" data-ep-target><summary>Rename computer</summary><form method="post" action="agent.php?id=<?= $id ?>"><input type="hidden" name="csrf" value="<?= e($csrf) ?>"><input type="hidden" name="action" value="update_agent"><input type="hidden" name="client_id" value="<?= (int)$agent['client_id'] ?>"><label>Display name<input name="display_name" maxlength="120" value="<?= e($name) ?>"></label><button class="ep-button">Save name</button></form></details>
           <?php if ($isAdmin): ?>
-          <details class="ep-disclosure"><summary>Remove from Milepost</summary><p>This stops showing and monitoring this computer here. Its history is kept.</p><form method="post" action="agent.php?id=<?= $id ?>" data-cp-confirm="Remove this computer from Milepost?" data-cp-confirm-body="Milepost will stop showing and monitoring it here. Its history is kept." data-cp-confirm-ok="Remove computer" data-cp-confirm-danger><input type="hidden" name="csrf" value="<?= e($csrf) ?>"><input type="hidden" name="action" value="archive"><button class="ep-button">Remove this computer</button></form></details>
-          <?php if ($platform === 'linux'): ?><details class="ep-disclosure"><summary>Revoke agent access</summary><p>The agent will stop connecting. A local administrator must enroll it again before monitoring can resume.</p><form method="post" action="agent.php?id=<?= $id ?>" data-cp-confirm="Revoke this Linux agent's access?" data-cp-confirm-body="It stops connecting. A local administrator must enroll it again before monitoring can resume." data-cp-confirm-ok="Revoke access" data-cp-confirm-danger><input type="hidden" name="csrf" value="<?= e($csrf) ?>"><input type="hidden" name="action" value="reset_token"><button class="ep-button">Revoke access</button></form></details><?php endif; ?>
+          <details class="ep-disclosure" id="remove-computer" data-ep-target><summary>Remove from Milepost</summary><p>This stops showing and monitoring this computer here. Its history is kept.</p><form method="post" action="agent.php?id=<?= $id ?>" data-cp-confirm="Remove this computer from Milepost?" data-cp-confirm-body="Milepost will stop showing and monitoring it here. Its history is kept." data-cp-confirm-ok="Remove computer" data-cp-confirm-danger><input type="hidden" name="csrf" value="<?= e($csrf) ?>"><input type="hidden" name="action" value="archive"><button class="ep-button">Remove this computer</button></form></details>
+          <?php if ($platform === 'linux'): ?><details class="ep-disclosure" id="revoke-access" data-ep-target><summary>Revoke agent access</summary><p>The agent will stop connecting. A local administrator must enroll it again before monitoring can resume.</p><form method="post" action="agent.php?id=<?= $id ?>" data-cp-confirm="Revoke this Linux agent's access?" data-cp-confirm-body="It stops connecting. A local administrator must enroll it again before monitoring can resume." data-cp-confirm-ok="Revoke access" data-cp-confirm-danger><input type="hidden" name="csrf" value="<?= e($csrf) ?>"><input type="hidden" name="action" value="reset_token"><button class="ep-button">Revoke access</button></form></details><?php endif; ?>
           <?php endif; ?>
         </section>
       <?php endif; ?>
@@ -134,7 +141,7 @@ function mp_native_workspace(array $ctx): void
       <?php if (isset($last['services'])): ?><datalist id="ep-service-names"><?php foreach(mp_endpoint_result($last['services'])['rows'] as $service): ?><option value="<?= e($service[0]) ?>"><?= e($service[2] ?? '') ?></option><?php endforeach; ?></datalist><?php endif; ?>
       <?php mp_native_workspace_dialogs($agent,$user,$decisions,$formStart,$csrf,$healthPreview,$previewKey,$advice,$url); ?>
     </div>
-    <script src="assets/js/endpoint.js?v=<?= MP_ASSET_VER ?>" defer></script>
+    <script src="assets/js/endpoint.js?v=<?= MP_ASSET_VER ?>-ep2" defer></script>
     <script src="assets/js/computer_alerts.js?v=<?= MP_ASSET_VER ?>-oa3" defer></script>
     <?php
 }

@@ -112,6 +112,10 @@ html[data-theme="dark"] .ep-meter meter::-webkit-meter-bar{background:var(--mp-c
 .cp-menu>div{max-height:min(70vh,520px);overflow:auto}
 .cp-menu-tools{display:block;margin-bottom:6px;padding-bottom:6px;border-bottom:1px solid var(--line)}
 .cp-menu-tools[hidden]{display:none}
+/* The Mac and Linux head: a read-only check in "Run a tool" is its own form; when the computer cannot run
+   it, the reason sits under the entry */
+.cp-menu form{margin:0}
+.cp-menu .cp-menu-why{display:block;padding:0 12px 8px;color:var(--ink-3);font-size:12.5px;line-height:1.4}
 .cp-facts,.cp-head-note{flex:0 0 auto;width:100%}
 .cp-facts{display:flex;flex-wrap:wrap;gap:10px 36px;margin:0}
 .cp-facts>div{min-width:0}

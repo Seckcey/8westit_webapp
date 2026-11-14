@@ -231,8 +231,9 @@ try {
 
     // the page's own review drawers still open as before, and are not asked about a second time
     await page.goto(base + '/native_device.php?id=' + mac);
-    await page.locator('.ep-actions-menu > summary').click();
-    await page.locator('.ep-actions-menu button', { hasText: 'Collect recent logs' }).click();
+    const runMenu = page.locator('.cp-actions > details', { has: page.locator('summary', { hasText: 'Run a tool' }) });
+    await runMenu.locator('summary').click();
+    await runMenu.locator('button', { hasText: 'Collect recent logs' }).click();
     assert.equal(await page.locator('#ep-dialog-logs').evaluate((d) => d.open), true, 'a review drawer opens');
     assert.equal(await isOpen(page), false, 'and the question is not shown with it');
     await page.keyboard.press('Escape');

@@ -80,7 +80,7 @@ try {
   const tabs = (page) => texts(page.locator('.ws-tabs [role=tab]'));
   const selected = (page) => page.locator('.ws-tabs [role=tab][aria-selected=true]').innerText();
   const shownPanels = (page) => page.locator('.ws-panel.active').evaluateAll((list) => list.map((n) => n.getAttribute('data-ws-panel')));
-  const bar = (page) => texts(page.locator('.cp-actions > a, .cp-actions > form button, .cp-actions > details > summary'));
+  const bar = (page) => texts(page.locator('.cp-actions > a, .cp-actions > button, .cp-actions > form button, .cp-actions > details > summary'));
   const filled = (page) => texts(page.locator('.cp-actions .ep-button-primary, .cp-actions > .btn-primary'));
   const inView = (page, css) => page.locator(css).first().evaluate((el) => { const r = el.getBoundingClientRect(); return r.top >= -1 && r.top < innerHeight; });
   const facts = (page) => page.locator('.cp-facts > div').evaluateAll((list) => Object.fromEntries(list.map((d) => [d.querySelector('dt').textContent.trim(), d.querySelector('dd').innerText.trim()])));
@@ -108,7 +108,7 @@ try {
     assert.deepEqual(Object.keys(f), ['Signed in', 'Client', 'System', 'Address', 'Up for', 'Last report', 'Agent']);
     assert.equal(f['Signed in'], 'maria.lopez'); assert.equal(f['Client'], 'Cedar Ridge Dental');
     assert.match(f['System'], /^Microsoft Windows 11/); assert.match(f['Address'], /^\d+\.\d+\.\d+\.\d+$/); assert.match(f['Agent'], /^\d+\.\d+/);
-    assert.equal(await page.locator('.cp-facts dd a').getAttribute('href'), await page.locator('.ep-breadcrumb a').nth(1).getAttribute('href'), 'the client fact links to the client');
+    assert.equal(await page.locator('.cp-facts dd a').getAttribute('href'), await page.locator('.mp-crumbs a').nth(1).getAttribute('href'), 'the client fact links to the client');
     assert.equal(await page.locator('.cp-head p:not(.cp-head-note)').count(), 0, 'no line of facts joined by dots under the name');
     assert.equal(await page.locator('[data-metric="uptime"]').count(), 1); assert.equal(await page.locator('[data-metric="user"]').count(), 1);
 
@@ -648,6 +648,84 @@ try {
     assert.match(await page.locator('#ws-panel-console').innerText(), /An administrator is needed to run a command/);
     assert.match(await page.locator('#ws-panel-scripts').innerText(), /An administrator is needed to run a saved script/);
     await context.close();
+  }
+
+  // ---- the Mac and Linux page: the same head as the Windows page, with its own actions (P16 slice 2)
+  {
+    const { context, page, posts } = await open(1440, 1);
+    const mac = await computerId(page, "Dr. Patel's laptop");
+    const linux = await computerId(page, 'Backup appliance');
+    const menuOf = (label) => page.locator('.cp-actions > details', { has: page.locator('summary', { hasText: label }) });
+    const focused = () => page.evaluate(() => (document.activeElement.textContent || '').replace(/\s+/g, ' ').trim());
+    await page.goto(base + '/native_device.php?id=' + mac);
+    assert.deepEqual(await texts(page.locator('.mp-crumbs a')), ['Clients & computers', 'Cedar Ridge Dental'], 'the same way back up');
+    assert.equal(await page.locator('.cp-head h1').innerText(), "Dr. Patel's laptop");
+    const f = await facts(page);
+    assert.deepEqual(Object.keys(f).filter((k) => k !== 'Up for'), ['Signed in', 'Client', 'System', 'Address', 'Last report', 'Agent'], 'the same facts');
+    assert.equal(f['Signed in'], 'apatel'); assert.equal(f['Client'], 'Cedar Ridge Dental'); assert.match(f['System'], /macOS/); assert.equal(f['Agent'], '0.6.0');
+    assert.equal(await page.locator('.cp-facts dd a').getAttribute('href'), await page.locator('.mp-crumbs a').nth(1).getAttribute('href'), 'the client fact links to the client');
+    const macBar = await bar(page);
+    assert.ok(macBar.includes('Run a tool') && macBar.includes('Restart') && macBar.includes('More actions'), 'the same places: ' + macBar.join(' | '));
+    assert.ok(macBar.some((b) => /^(Connect|Connect \(attended\)|Remote setup|Remote access)$/.test(b)), 'a Mac has its remote access button: ' + macBar.join(' | '));
+    assert.ok((await filled(page)).length <= 1, 'at most one filled button');
+    assert.deepEqual(await menuItems(page, 'Run a tool'), ['Run health check', 'Check for updates', 'Refresh service list', 'Collect recent logs', 'View running processes', 'Run a script', 'Manage a service', 'Update Milepost agent']);
+    assert.deepEqual(await menuItems(page, 'More actions'), ['Rename', 'Remove this computer', 'Ask Westy']);
+    // one menu open at a time; Escape closes it and puts focus back on its button
+    await menuOf('Run a tool').locator('summary').click();
+    await menuOf('More actions').locator('summary').click();
+    assert.equal(await menuOf('Run a tool').evaluate((d) => d.open), false, 'one menu open at a time');
+    await page.keyboard.press('Escape');
+    assert.equal(await menuOf('More actions').evaluate((d) => d.open), false, 'Escape closes it');
+    assert.equal(await focused(), 'More actions', 'and focus is back on its button');
+    // a drawer from the menu: it opens, sends nothing, and focus comes back to the menu's button
+    posts.length = 0;
+    await menuOf('Run a tool').locator('summary').click();
+    await menuOf('Run a tool').locator('button', { hasText: 'Collect recent logs' }).click();
+    assert.equal(await page.locator('#ep-dialog-logs').evaluate((d) => d.open), true, 'the review drawer opens');
+    assert.equal(await menuOf('Run a tool').evaluate((d) => d.open), false, 'and the menu closes');
+    await page.keyboard.press('Escape');
+    await page.locator('#ep-dialog-logs').waitFor({ state: 'hidden' });
+    await page.waitForFunction(() => (document.activeElement.textContent || '').trim() === 'Run a tool', null, { timeout: 2000 }).catch(() => {});
+    assert.equal(await focused(), 'Run a tool', 'focus comes back to the menu button');
+    await page.locator('.cp-actions > button', { hasText: 'Restart' }).click();
+    assert.equal(await page.locator('#ep-dialog-reboot').evaluate((d) => d.open), true, 'Restart opens its drawer');
+    await page.keyboard.press('Escape');
+    assert.deepEqual(posts, [], 'nothing is sent by opening a drawer');
+    // More actions: Rename lands on its section on the Details tab, open, with focus in the name field
+    await menuOf('More actions').locator('summary').click();
+    await Promise.all([page.waitForURL(/tab=details#rename$/), menuOf('More actions').locator('a', { hasText: 'Rename' }).click()]);
+    await page.waitForLoadState('load');
+    assert.equal(await page.locator('#rename').evaluate((d) => d.open), true, 'Rename opens its section');
+    assert.equal(await page.evaluate(() => document.activeElement.name), 'display_name', 'with focus in the name field');
+    // Linux: no remote access, and Revoke access opens its section
+    await page.goto(base + '/native_device.php?id=' + linux);
+    assert.ok(!(await bar(page)).some((b) => /Connect|Remote/.test(b)), 'Linux has no remote access');
+    assert.deepEqual(await menuItems(page, 'More actions'), ['Rename', 'Remove this computer', 'Revoke access', 'Ask Westy']);
+    await menuOf('More actions').locator('summary').click();
+    await Promise.all([page.waitForURL(/tab=details#revoke-access$/), menuOf('More actions').locator('a', { hasText: 'Revoke access' }).click()]);
+    await page.waitForLoadState('load');
+    assert.equal(await page.locator('#revoke-access').evaluate((d) => d.open), true, 'Revoke access opens its section');
+    assert.equal(await focused(), 'Revoke access', 'with focus on its button, which asks before anything is sent');
+    assert.deepEqual(posts, []);
+    await context.close();
+    // a technician: the checks and the drawers anyone may open; nothing an administrator alone may do
+    const tech = await open(1440, 2);
+    await tech.page.goto(base + '/native_device.php?id=' + mac);
+    assert.ok(!(await bar(tech.page)).includes('Restart'), 'no Restart for a technician');
+    assert.deepEqual(await menuItems(tech.page, 'Run a tool'), ['Run health check', 'Check for updates', 'Refresh service list', 'Collect recent logs', 'View running processes']);
+    assert.deepEqual(await menuItems(tech.page, 'More actions'), ['Rename', 'Ask Westy']);
+    await tech.context.close();
+    // a phone: the same two columns of 44px buttons, a menu on the screen, no sideways scrolling
+    const phone = await open(390, 1);
+    await phone.page.goto(base + '/native_device.php?id=' + mac);
+    for (const b of await phone.page.locator('.cp-actions > a, .cp-actions > button, .cp-actions > details > summary').all()) assert.ok((await b.boundingBox()).height >= 44, 'a 44px button');
+    assert.equal(await phone.page.locator('.cp-actions > *').evaluateAll((list) => new Set(list.map((n) => Math.round(n.getBoundingClientRect().left))).size), 2, 'two columns of buttons');
+    const phoneRun = phone.page.locator('.cp-actions > details', { has: phone.page.locator('summary', { hasText: 'Run a tool' }) });
+    await phoneRun.locator('summary').click();
+    const runPanel = await phoneRun.locator(':scope > div').boundingBox();
+    assert.ok(runPanel.x >= 0 && runPanel.x + runPanel.width <= 391, 'the menu is on the screen');
+    assert.ok(await phone.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'no sideways scrolling');
+    await phone.context.close();
   }
 
   // ---- a phone

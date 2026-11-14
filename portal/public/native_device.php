@@ -81,10 +81,17 @@ try {
     $row=$inv->fetch(PDO::FETCH_ASSOC);
     if (is_array($row)) { $inventory=json_decode($row['data_json'],true)?:[]; $inventoryAt=$row['updated_at']; }
 } catch (Throwable $e) { $unavailable=true; }
+// The head's Connect on a Mac: the central decision over the latest receipt, the same tenant-scoped read the
+// Windows page and remote.php make. Linux has no remote access. A read that fails offers no Connect.
+$remoteDecision = ['launch_allowed' => false];
+if ($platform === 'macos') {
+    try { $remoteDecision = mp_remote_access_decision($agent, mp_remote_latest_receipt(db(), tenant_require(), $id), agent_is_online($agent)); }
+    catch (Throwable $e) { $remoteDecision = ['launch_allowed' => false]; }
+}
 $tab = (string)($_GET['tab'] ?? 'overview');
 $selectedJob = (int)($_GET['job'] ?? 0);
 // Native job results poll our tenant-scoped endpoint. Keep external scripts and connections blocked.
 layout_header($agent['display_name'] ?: $agent['hostname'], $user, true, true, '', true);
-echo '<link rel="stylesheet" href="assets/css/computer.css?v=' . e(MP_ASSET_VER) . '-c8">';
-mp_native_workspace(compact('agent','user','flash','snapshot','history','trends','openAlerts','unavailable','csrf','healthPreview','previewKey','advice','inventory','inventoryAt','tab','selectedJob'));
+echo '<link rel="stylesheet" href="assets/css/computer.css?v=' . e(MP_ASSET_VER) . '-c9">';
+mp_native_workspace(compact('agent','user','flash','snapshot','history','trends','openAlerts','unavailable','csrf','healthPreview','previewKey','advice','inventory','inventoryAt','tab','selectedJob','remoteDecision'));
 layout_footer(true);

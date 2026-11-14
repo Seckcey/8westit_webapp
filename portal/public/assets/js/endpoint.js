@@ -10,6 +10,10 @@
     if (!dialog || dialog.tagName !== 'DIALOG') return;
     root.querySelectorAll('dialog[open]').forEach(d => d.close());
     root.querySelectorAll('.ep-actions-menu[open]').forEach(d => { d.open = false; });
+    // An entry in a head menu is hidden once its menu closes: the menu's own button takes focus first, so
+    // the browser hands focus back there when the drawer closes.
+    const menu = opener ? opener.closest('[data-ep-menu]') : null;
+    if (menu && menu.querySelector('summary')) menu.querySelector('summary').focus();
     if (opener) openers.set(dialog, opener);
     const packageInput = dialog.querySelector('input[name="packages"]');
     if (packageInput && opener && opener.dataset.epPackage) packageInput.value = opener.dataset.epPackage;
@@ -24,9 +28,50 @@
       const approval = dialog.querySelector('[data-ep-approval]');
       if (approval) { approval.value = ''; approval.dispatchEvent(new Event('input')); }
       const opener = openers.get(dialog);
-      if (opener && opener.isConnected) opener.focus();
+      // An entry in a head menu that has closed hands focus to the menu's own button.
+      const menu = opener && opener.isConnected ? opener.closest('[data-ep-menu]') : null;
+      if (opener && opener.isConnected) (menu && !menu.open ? menu.querySelector('summary') : opener).focus();
     });
   });
+  // The head's two menus (Run a tool, More actions): one open at a time; a click elsewhere or Escape closes
+  // them, and Escape puts focus back on the menu's own button.
+  const menus = Array.from(root.querySelectorAll('[data-ep-menu]'));
+  const closeOthers = menu => menus.forEach(other => { if (other !== menu) other.open = false; });
+  menus.forEach(menu => {
+    // At once, on the press that opens a menu (a mouse, Enter or Space); "toggle" also covers any other way.
+    const summary = menu.querySelector('summary');
+    if (summary) summary.addEventListener('click', () => closeOthers(menu));
+    menu.addEventListener('toggle', () => { if (menu.open) closeOthers(menu); });
+  });
+  document.addEventListener('click', event => {
+    if (!(event.target instanceof Element) || !event.target.closest('[data-ep-menu]')) menus.forEach(menu => { menu.open = false; });
+  });
+  document.addEventListener('keydown', event => {
+    if (event.key !== 'Escape') return;
+    menus.forEach(menu => { if (menu.open) { menu.open = false; const summary = menu.querySelector('summary'); if (summary) summary.focus(); } });
+  });
+  // A link to a closed section of this page (the head's Rename, Remove and Revoke access) opens it and puts
+  // focus on its first field or button. Only a section marked data-ep-target is opened this way; other
+  // places (an alert, a result, the Windows page's own sections) keep their own handling.
+  function openTarget() {
+    let id = '';
+    try { id = decodeURIComponent(window.location.hash.slice(1)); } catch (_) { return; }
+    const target = id ? document.getElementById(id) : null;
+    if (!target || target.tagName !== 'DETAILS' || !target.hasAttribute('data-ep-target') || !root.contains(target)) return;
+    menus.forEach(menu => { menu.open = false; });
+    target.open = true;
+    const land = () => {
+      target.scrollIntoView({ block: 'start' });
+      const first = target.querySelector('input:not([type=hidden]), form button');
+      if (first) first.focus({ preventScroll: true });
+    };
+    // While the page loads, the browser still scrolls to the address's place itself, and clears focus when
+    // that place cannot take it: land once it has.
+    if (document.readyState === 'complete') land();
+    else window.addEventListener('load', () => setTimeout(land, 0), { once: true });
+  }
+  openTarget();
+  window.addEventListener('hashchange', openTarget);
   root.querySelectorAll('[data-ep-approval]').forEach(input => {
     const button = input.form.querySelector('[data-ep-approve-button]');
     if (!button) return;
