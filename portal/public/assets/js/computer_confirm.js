@@ -21,7 +21,19 @@
   }
   /* Ask. Resolves true only when the person presses the dialog's own button. A browser without
      <dialog> gets the browser's confirm box, so the question is never skipped. */
-  function noDialog() { return !dialog || !okButton || typeof dialog.showModal !== 'function'; }
+  // A browser with <dialog> but no form.requestSubmit() (Safari 15.4 to 15.6) is asked in its own confirm
+  // box too: after a yes in the dialog the form would go by form.submit(), which drops the pressed
+  // button's name and value.
+  function noDialog() {
+    return !dialog || !okButton || typeof dialog.showModal !== 'function'
+      || typeof HTMLFormElement.prototype.requestSubmit !== 'function';
+  }
+  /* A click on the dimmed page, outside the drawer's own box (a click on its padding is not one). */
+  function outside(ev) {
+    if (ev.target !== dialog) return false;
+    var r = dialog.getBoundingClientRect();
+    return ev.clientX < r.left || ev.clientX > r.right || ev.clientY < r.top || ev.clientY > r.bottom;
+  }
   function plain(question) {
     var text = String(question.title || 'Continue?'), more = String(question.body || '');
     return more ? text + '\n\n' + more : text;
@@ -101,7 +113,7 @@
     });
     [].forEach.call(dialog.querySelectorAll('[data-cp-confirm-cancel]'), function (b) { b.addEventListener('click', function () { finish(false); }); });
     dialog.addEventListener('cancel', function (ev) { ev.preventDefault(); finish(false); });          // Escape
-    dialog.addEventListener('click', function (ev) { if (ev.target === dialog) finish(false); });      // the dimmed page
+    dialog.addEventListener('click', function (ev) { if (outside(ev)) finish(false); });               // the dimmed page
   }
 
   /* A form, or the button that sends it, marked data-cp-confirm is held until the answer is yes. It is

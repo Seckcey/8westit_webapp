@@ -17,9 +17,20 @@
   var dialog = null, titleEl = null, bodyEl = null, okButton = null, cancelButton = null;
   var settle = null, opener = null;
 
+  /* The in-page dialog needs <dialog> and form.requestSubmit(): a form sent after a yes must carry the
+     button that was pressed (its name and value), and form.submit() drops it. A browser with <dialog> but
+     no requestSubmit (Safari 15.4 to 15.6) is asked in its own confirm box instead, inside the submit
+     event, which keeps the pressed button. */
   function supported() {
     return typeof window.HTMLDialogElement === 'function'
-      && typeof document.createElement('dialog').showModal === 'function';
+      && typeof document.createElement('dialog').showModal === 'function'
+      && typeof HTMLFormElement === 'function' && typeof HTMLFormElement.prototype.requestSubmit === 'function';
+  }
+  /* A click on the dimmed page, outside the dialog's own box (a click on its padding is not one). */
+  function outside(ev) {
+    if (ev.target !== dialog) return false;
+    var r = dialog.getBoundingClientRect();
+    return ev.clientX < r.left || ev.clientX > r.right || ev.clientY < r.top || ev.clientY > r.bottom;
   }
   function plain(q) {
     var text = String(q.title || 'Continue?'), more = String(q.body || '');
@@ -48,7 +59,7 @@
     okButton.addEventListener('click', function () { finish(true); });
     cancelButton.addEventListener('click', function () { finish(false); });
     dialog.addEventListener('cancel', function (ev) { ev.preventDefault(); finish(false); });       // Escape
-    dialog.addEventListener('click', function (ev) { if (ev.target === dialog) finish(false); });   // the dimmed page
+    dialog.addEventListener('click', function (ev) { if (outside(ev)) finish(false); });            // the dimmed page
   }
   function finish(answer) {
     var done = settle; settle = null;

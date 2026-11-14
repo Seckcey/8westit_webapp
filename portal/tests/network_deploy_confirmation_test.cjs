@@ -30,12 +30,17 @@ const confirmJs = fs.readFileSync(require('node:path').join(__dirname, '..', 'pu
         let checks = 0;
         for (const fixture of fixtures) {
             if (vulnerable && fixture.name !== 'js-expression') continue;
+            // 'dialog': the in-page dialog asks. 'no-requestSubmit': a browser with <dialog> but without
+            // form.requestSubmit() (Safari 15.4 to 15.6) is asked in its own box inside the submit event, so
+            // the pressed button (target_node, one computer) is still the one sent: never the whole /24.
+            for (const mode of vulnerable ? ['old'] : ['dialog', 'no-requestSubmit'])
             for (const target of ['target_all', 'target_node']) {
                 for (const accept of [false, true]) {
                     const errors = [];
                     const onError = error => errors.push(error.message);
                     page.on('pageerror', onError);
                     await page.setContent('<!doctype html><meta charset="utf-8">' + fixture.html);
+                    if (mode === 'no-requestSubmit') await page.evaluate(() => { HTMLFormElement.prototype.requestSubmit = undefined; });
                     if (!vulnerable) await page.evaluate(confirmJs);   // no <script> element, so the injection count stays exact
                     await page.evaluate(accept => {
                         window.__hostnameExecuted = false;
@@ -58,7 +63,7 @@ const confirmJs = fs.readFileSync(require('node:path').join(__dirname, '..', 'pu
                     await page.locator('select[name="cred_id"]').selectOption('23');
                     await page.locator(`button[name="${target}"]`).click();
                     let shown = null;
-                    if (!vulnerable) {
+                    if (mode === 'dialog') {
                         const dialog = page.locator('#mp-confirm');
                         assert.equal(await dialog.evaluate(d => d.open), true, `${fixture.name}/${target}: the in-page dialog asks`);
                         shown = await dialog.evaluate(d => ({
@@ -76,16 +81,23 @@ const confirmJs = fs.readFileSync(require('node:path').join(__dirname, '..', 'pu
                         injected: document.querySelectorAll('img, script').length,
                         method: document.forms[0].method,
                         action: document.forms[0].getAttribute('action'),
+                        dialogBuilt: Boolean(document.getElementById('mp-confirm')),
                     }));
-                    const label = `${fixture.name}/${target}/${accept ? 'confirm' : 'cancel'}`;
+                    const label = `${fixture.name}/${mode}/${target}/${accept ? 'confirm' : 'cancel'}`;
                     if (vulnerable) {
                         assert.equal(result.executed, true, `${label}: negative control must execute`);
                         assert.deepEqual(result.messages, [prefix + 'true.']);
-                    } else {
+                    } else if (mode === 'dialog') {
                         assert.equal(result.executed, false, `${label}: hostname executed`);
                         assert.deepEqual(errors, [], `${label}: handler error`);
                         assert.deepEqual(result.messages, [], `${label}: the browser's own box is not used`);
                         assert.deepEqual(shown, { title, body: bodyPrefix + fixture.sender + '.', ok: 'Push-install' }, `${label}: literal message`);
+                        assert.equal(result.injected, 0, `${label}: injected element`);
+                    } else {
+                        assert.equal(result.executed, false, `${label}: hostname executed`);
+                        assert.deepEqual(errors, [], `${label}: handler error`);
+                        assert.equal(result.dialogBuilt, false, `${label}: no in-page dialog without requestSubmit`);
+                        assert.deepEqual(result.messages, [title + '\n\n' + bodyPrefix + fixture.sender + '.'], `${label}: the browser's own box asks once, literally`);
                         assert.equal(result.injected, 0, `${label}: injected element`);
                     }
                     assert.equal(result.forms, 1, label);
@@ -106,7 +118,7 @@ const confirmJs = fs.readFileSync(require('node:path').join(__dirname, '..', 'pu
                 }
             }
         }
-        assert.equal(checks, vulnerable ? 4 : 44);
+        assert.equal(checks, vulnerable ? 4 : 88);
         console.log(`PASS ${checks} ${vulnerable ? 'original-source negative-control' : 'fixed-source browser'} cases; Chromium ${browser.version()}`);
     } finally {
         await browser.close();

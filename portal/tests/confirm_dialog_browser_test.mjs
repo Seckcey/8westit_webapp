@@ -112,6 +112,9 @@ try {
     await cancelButton(page).click();
     assert.equal(await isOpen(page), false, 'Cancel closes it');
     await del.click();
+    const box = await dlg(page).boundingBox();
+    await page.mouse.click(box.x + 6, box.y + box.height - 6);   // the dialog's own padding, not the page
+    assert.equal(await isOpen(page), true, 'a click on the dialog\'s own padding does not close it');
     await page.mouse.click(4, 4);                          // the dimmed page, outside the dialog
     assert.equal(await isOpen(page), false, 'a click on the dimmed page closes it');
     await del.click();
@@ -206,6 +209,28 @@ try {
     await page.waitForLoadState('load');
     assert.equal(native.length, 2, 'and asked once more for the second press');
     assert.equal(posts.length, 1, 'a yes sends it once');
+    assert.equal(posts[0].body.action, 'schedule_delete');
+    await context.close();
+  }
+
+  // ---- a browser with <dialog> but no form.requestSubmit() (Safari 15.4 to 15.6): after a yes in the
+  // dialog the form would go by form.submit(), which drops the pressed button, so its own box asks instead,
+  // inside the submit event, and the pressed button is sent
+  {
+    const { context, page, posts, native } = await open(1440, () => { HTMLFormElement.prototype.requestSubmit = undefined; });
+    await page.goto(base + '/automation.php');
+    await showForm(page, scheduleDelete(page));
+    await scheduleDelete(page).evaluate((f) => { const b = f.querySelector('button'); b.name = 'pressed'; b.value = 'delete-button'; });
+    page.__answer = 'dismiss';
+    await scheduleDelete(page).locator('button', { hasText: 'Delete' }).click();
+    await page.waitForTimeout(300);
+    assert.equal(await page.locator('#mp-confirm').count(), 0, 'the in-page dialog is not used');
+    assert.deepEqual(native, ['Delete this scheduled task?\n\nIt will not run again.'], 'the browser asks, once');
+    assert.deepEqual(posts, [], 'a no sends nothing');
+    page.__answer = 'accept';
+    await Promise.all([page.waitForRequest((r) => r.method() === 'POST'), scheduleDelete(page).locator('button', { hasText: 'Delete' }).click()]);
+    assert.equal(posts.length, 1, 'a yes sends it once');
+    assert.equal(posts[0].body.pressed, 'delete-button', 'with the button that was pressed');
     assert.equal(posts[0].body.action, 'schedule_delete');
     await context.close();
   }

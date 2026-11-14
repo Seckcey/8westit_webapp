@@ -120,6 +120,9 @@ try {
     await dlg(page).locator('.ep-close').click();
     assert.equal(await isOpen(page), false, 'the close button closes it');
     await remove.click();
+    const drawer = await dlg(page).boundingBox();
+    await page.mouse.click(drawer.x + 8, drawer.y + drawer.height - 8);   // the drawer's own padding
+    assert.equal(await isOpen(page), true, 'a click on the drawer\'s own padding does not close it');
     await page.mouse.click(40, 450);                       // the dimmed page, left of the drawer
     assert.equal(await isOpen(page), false, 'a click on the dimmed page closes it');
     await remove.click();
@@ -225,6 +228,9 @@ try {
     await dlg(page).locator('.ep-close').click();
     assert.equal(await isOpen(page), false, 'the close button closes it');
     await remove.click();
+    const drawer = await dlg(page).boundingBox();
+    await page.mouse.click(drawer.x + 8, drawer.y + drawer.height - 8);   // the drawer's own padding
+    assert.equal(await isOpen(page), true, 'a click on the drawer\'s own padding does not close it');
     await page.mouse.click(40, 450);                       // the dimmed page, left of the drawer
     assert.equal(await isOpen(page), false, 'a click on the dimmed page closes it');
     assert.deepEqual(posts, [], 'none of those sent anything');
@@ -284,6 +290,28 @@ try {
     await page.waitForTimeout(300);
     assert.deepEqual(native, ['Remove this computer from Milepost?\n\nMilepost will stop showing and monitoring it here. Its history is kept.'], 'asked once, with the same words');
     assert.deepEqual(posts.filter((p) => p.url.startsWith('/agent.php')), [], 'declined: nothing is sent');
+    await context.close();
+  }
+
+  // ---- <dialog> but no form.requestSubmit() (Safari 15.4 to 15.6): the browser's own box asks, inside the
+  // submit event, so the pressed button is still the one sent (form.submit() would drop it)
+  {
+    const { context, page, posts, native } = await open(1440, 1, () => { HTMLFormElement.prototype.requestSubmit = undefined; });
+    const front = await computerId(page, 'Front desk 1');
+    await page.goto(base + '/agent.php?id=' + front + '&tab=scripts');
+    const runForm = page.locator('#ws-panel-scripts form');
+    await runForm.evaluate((f) => { const b = f.querySelector('button'); b.name = 'pressed'; b.value = 'run-button'; });
+    posts.length = 0;
+    await runForm.locator('button', { hasText: 'Run script' }).click();
+    await page.waitForTimeout(300);
+    assert.equal(await isOpen(page), false, 'the drawer is not used');
+    assert.equal(native.length, 1, 'the browser asks, once');
+    assert.deepEqual(posts.filter((p) => p.url.startsWith('/agent.php')), [], 'declined: nothing is sent');
+    page.__answer = 'accept';
+    await Promise.all([page.waitForRequest((r) => r.method() === 'POST' && r.url().includes('/agent.php')), runForm.locator('button', { hasText: 'Run script' }).click()]);
+    const sent = posts.filter((p) => p.url.startsWith('/agent.php'));
+    assert.equal(sent.length, 1, 'accepted: sent once');
+    assert.equal(sent[0].body.pressed, 'run-button', 'with the button that was pressed');
     await context.close();
   }
 

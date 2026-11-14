@@ -352,6 +352,9 @@ const SCREEN_STATES = {
     { state: 'new-alert-triggered-fix', click: 'a[data-new="au"]', roles: ['admin'] },        // as the button opens it
     { state: 'safety-limits-open', click: '#automation-1 .fx-limits > summary' },
     { state: 'fix-library', query: 'tab=library' },
+    // The shared in-page confirm dialog (assets/js/confirm.js) open, asking before a script is deleted.
+    { state: 'delete-script-confirm', query: 'tab=library', roles: ['admin'],
+      click: '[data-tab-panel="library"] form[data-confirm] button.btn-danger', waitFor: '#mp-confirm[open]' },
     { state: 'new-script', query: 'tab=library&new=script', roles: ['admin'] },
     { state: 'activity', query: 'tab=activity' },
     { state: 'activity-from-a-link', query: 'from=guide#sec-activity' },                          // a link to a place on another tab
