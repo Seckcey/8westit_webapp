@@ -214,7 +214,7 @@ function mp_bd_workspace_render(array $m): void
   <?php elseif ($tab === 'computers'): ?>
     <?php /* The job in hand comes first: a computer chosen for installation. */ ?>
     <?php bd_customer_install_render($m); ?>
-    <div class="bd-section-head"><h2 id="client-computers">Computers<?= $clientId > 0 ? ' for ' . e((string)$m['client']['name']) : '' ?></h2><a href="security.php">Detailed protection reports</a></div>
+    <div class="bd-section-head"><h2 id="client-computers">Computers<?= $clientId > 0 ? ' for ' . e((string)$m['client']['name']) : '' ?></h2></div>
     <?php if (!$m['ledgerAvailable']): ?><p class="bd-notice">Deployment links could not be read. Provider evidence is shown without assuming a new link.</p><?php endif; ?>
     <?php if ($m['agentLimitReached']): ?><p class="bd-notice">This view is limited to the first 1,000 computers. Counts below cover the displayed records.</p><?php endif; ?>
     <?php if ($m['visibleAgents'] === []): ?>

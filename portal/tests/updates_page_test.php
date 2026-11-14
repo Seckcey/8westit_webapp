@@ -8,6 +8,7 @@ declare(strict_types=1);
 if (PHP_SAPI !== 'cli') exit(2);
 $count = 0;
 function updates_check(bool $ok, string $why): void { global $count; if (!$ok) throw new RuntimeException($why); ++$count; }
+require_once __DIR__ . '/page_head_standin.php';
 
 $root = sys_get_temp_dir() . '/mp-updates-page-' . bin2hex(random_bytes(8));
 mkdir($root . '/public', 0700, true); mkdir($root . '/lib', 0700);
@@ -27,7 +28,7 @@ function e(mixed $v): string { return htmlspecialchars((string)$v, ENT_QUOTES, '
 function mp_nav_icon(string $name): string { return '<svg class="nav-ico" data-icon="' . e($name) . '"></svg>'; }
 function layout_header(...$args): void { $GLOBALS['title'] = (string)$args[0]; }
 function layout_footer(...$args): void {}
-PHP);
+PHP . "\n" . tabs_source());   // the row of tabs, exactly as lib/render.php prints it
 file_put_contents($root . '/lib/patch.php', <<<'PHP'
 <?php
 function patch_enabled(): bool { return (bool)$GLOBALS['test_on']; }
@@ -269,5 +270,29 @@ updates_check(!str_contains($techHtml, '<form id="ro-editor"') && !str_contains(
 
 updates_check(str_contains($r['html'], 'class="upd-callout is-caution" data-upd-callout="waiting"') && str_contains($r['html'], '<strong>2 computers have updates waiting to install.</strong>')
     && !str_contains($r['html'], 'is-urgent'), 'Waiting updates use the caution callout');
+
+// The page's three parts are one row of tabs (mp_tab_family('updates')), all in the page, ?tab= choosing the one shown.
+$panel = static fn(string $html, string $part): string => preg_match('~<div class="upd-panel" data-tab-panel="' . $part . '"( hidden)?>~', $html, $m) === 1 ? (($m[1] ?? '') === '' ? 'shown' : 'hidden') : 'missing';
+$parts = static fn(string $html): array => [$panel($html, 'status'), $panel($html, 'plans'), $panel($html, 'rules')];
+foreach (['admin', 'tech'] as $role) {
+    $status = $run($role)['html'];
+    updates_check(str_contains($status, '<nav class="seg mp-tabs" aria-label="Updates"><a class="seg-btn is-on" href="patches.php" data-tab="status" aria-current="page">Status</a>'
+        . '<a class="seg-btn" href="patches.php?tab=plans" data-tab="plans">Update plans</a><a class="seg-btn" href="patches.php?tab=rules" data-tab="rules">Update rules</a></nav>')
+        && $parts($status) === ['shown', 'hidden', 'hidden'], "$role: the row of tabs opens on Status, the other two parts in the page but not shown");
+    $plans = $run($role, ['tab' => 'plans'])['html'];
+    updates_check(str_contains($plans, '<a class="seg-btn is-on" href="patches.php?tab=plans" data-tab="plans" aria-current="page">Update plans</a>')
+        && substr_count($plans, 'aria-current="page"') === 1 && $parts($plans) === ['hidden', 'shown', 'hidden'], "$role: ?tab=plans shows Update plans and marks it");
+    $rules = $run($role, ['tab' => 'rules'])['html'];
+    updates_check(str_contains($rules, '<a class="seg-btn is-on" href="patches.php?tab=rules" data-tab="rules" aria-current="page">Update rules</a>')
+        && $parts($rules) === ['hidden', 'hidden', 'shown'], "$role: ?tab=rules shows Update rules and marks it");
+    updates_check($parts($run($role, ['tab' => 'nonsense'])['html']) === ['shown', 'hidden', 'hidden'] && $parts($run($role, ['tab' => ['plans']])['html']) === ['shown', 'hidden', 'hidden'],
+        "$role: any other ?tab= is Status");
+}
+$admin = $run('admin')['html'];
+updates_check(strpos($admin, 'id="ro-add">New update plan</button>') < strpos($admin, 'aria-label="Updates"') && strpos($admin, 'aria-label="Updates"') < strpos($admin, 'data-tab-panel="status"')
+    && strpos($admin, 'data-tab-panel="status"') < strpos($admin, 'id="deploy-plans"') && strpos($admin, 'id="deploy-plans"') < strpos($admin, 'id="update-rules"'),
+    'The head and its New update plan come first, then the row, then each part with its own card');
+updates_check(!str_contains($admin, 'Advanced update settings') && str_contains($admin, 'Each computer\'s stage is set in <a href="patches.php?tab=rules">Update rules</a>.'),
+    'Update rules is its own tab, not a fold under the plans, and the plans say where a computer\'s stage is set');
 
 echo "Updates page: $count checks passed\n";

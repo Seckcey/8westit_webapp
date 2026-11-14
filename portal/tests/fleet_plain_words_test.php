@@ -324,11 +324,14 @@ foreach ($folds as $file => $adminCheck) {
     }
 }
 
-// The two areas the owner renamed on 2026-11-10: every page that names them uses the new name.
+// The two areas the owner renamed on 2026-11-10: every page that names them uses the new name. The Fix
+// library's two pages show the Scripts and fixes row of tabs instead of a Back link beside it.
 foreach (['automation_approvals.php', 'automation_closeout.php', 'automation_review.php', 'script_audit.php', 'script_catalog.php',
           'script_library.php', 'script_library_publish_review.php'] as $file) {
     $text = $src('public/' . $file);
-    words_check(str_contains($text, 'href="automation.php">Back to Scripts and fixes</a>'), "$file links back to Scripts and fixes");
+    $inRow = in_array($file, ['script_catalog.php', 'script_library.php'], true);
+    words_check($inRow ? str_contains($text, "mp_tabs('Scripts and fixes', mp_tab_family('scripts', \$user), 'library')") && !str_contains($text, 'Back to Scripts and fixes')
+        : str_contains($text, 'href="automation.php">Back to Scripts and fixes</a>'), "$file links back to Scripts and fixes" . ($inRow ? ' through its row of tabs' : ''));
     words_check(!str_contains($text, 'Back to Automatic Fixes'), "$file no longer says Back to Automatic Fixes");
 }
 words_check(str_contains($src('public/security.php'), '<a href="bitdefender.php">Protection</a>'), 'Computer security links to Protection by its new name');

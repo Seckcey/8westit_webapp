@@ -258,10 +258,11 @@ const SCREEN_STATES = {
     { state: 'connected-one-computer', query: '#computer-{agent.online_windows}', connected: true, waitFor: '[data-term-only]:not([hidden])', views: ['desktop-light', 'mobile-light'], roles: ['tech'] }],
   'automation_assistant.php': [{ state: 'default' }, { state: 'connected', connected: true }],
   // Updates: the plan form (its three steps, then with the safety settings open) and a plan row's More menu.
-  'patches.php': [{ state: 'default' },
+  // Updates: Status, Update plans and Update rules are three parts of the page, chosen by ?tab=.
+  'patches.php': [{ state: 'default' }, { state: 'update-plans', query: 'tab=plans' }, { state: 'update-rules', query: 'tab=rules' },
     { state: 'new-plan', click: '#ro-add', roles: ['admin'] },
     { state: 'new-plan-safety-settings', steps: [{ click: '#ro-add' }, { click: '.upd-safety > summary' }], roles: ['admin'] },
-    { state: 'plan-more-menu', waitFor: 'button.upd-more', click: 'button.upd-more', roles: ['admin'] }],
+    { state: 'plan-more-menu', query: 'tab=plans', waitFor: 'button.upd-more', click: 'button.upd-more', roles: ['admin'] }],
   // Protection opens on the list of computers. 'default' has no report to read; 'connected' opens on the
   // filter the page chooses (Not protected, when there are any).
   'bitdefender.php': [{ state: 'default' }, { state: 'connected', connected: true },

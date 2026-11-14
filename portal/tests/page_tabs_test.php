@@ -107,9 +107,14 @@ t('B11: Protection: its four parts are MP_BD_WORKSPACE_TABS, by key, at the addr
     && $hrefs(array_slice(mp_tab_family('protection', $admin, [], ['client' => -3]), 0, 4)) === array_map(static fn(string $k): string => mp_bd_workspace_url($k), array_keys(MP_BD_WORKSPACE_TABS)));
 t('B12: Protection ends with its detailed reports, and only administrators and technicians are offered it',
     array_slice(mp_tab_family('protection', $tech), 4) === [['Detailed reports', 'security.php']] && mp_tab_family('protection', $viewer) === []);
+t('B13: Updates: its three parts, by key, for everyone who can open it',
+    array_map(static fn(array $t): array => [$t[0], $t[1], $t[3]], mp_tab_family('updates', $viewer)) === [['Status', 'patches.php', 'status'],
+        ['Update plans', 'patches.php?tab=plans', 'plans'], ['Update rules', 'patches.php?tab=rules', 'rules']]
+    && mp_tab_family('updates', $tech) === mp_tab_family('updates', $admin));
 $every = ['westy' => ['queue' => $queue], 'reports' => ['compliance' => true]];   // the context that shows each group's every tab
+$groups = ['scripts', 'health', 'policies', 'platform', 'westy', 'reports', 'protection', 'updates'];
 $missing = [];
-foreach (['scripts', 'health', 'policies', 'platform', 'westy', 'reports', 'protection'] as $group) {
+foreach ($groups as $group) {
     foreach (mp_tab_family($group, $house, [], $every[$group] ?? []) as $tab) {
         $file = explode('?', $tab[1], 2)[0];
         if (!is_file($portal . '/public/' . $file)) $missing[] = $tab[1];
@@ -136,6 +141,7 @@ $draws = [
     'reports.php' => "mp_tabs('Reports', mp_tab_family('reports', \$user, [], ['compliance' => \$compliance]), \$view === 'compliance' ? 'reports.php?view=compliance' : 'reports.php')",
     'bitdefender.php' => "mp_tabs('Protection sections', mp_tab_family('protection', (array)(\$m['user'] ?? []), [], ['client' => (int)\$clientId]), \$tab)",
     'security.php' => "mp_tabs('Protection sections', mp_tab_family('protection', \$user), 'security.php')",
+    'patches.php' => "mp_tabs('Updates', mp_tab_family('updates', \$user), \$tab)",
     // the Fix library's own pages, under Scripts and fixes' Fix library
     'script_catalog.php' => "mp_tabs('Scripts and fixes', mp_tab_family('scripts', \$user), 'library')",
     'script_library.php' => "mp_tabs('Scripts and fixes', mp_tab_family('scripts', \$user), 'library')",
@@ -149,7 +155,7 @@ t('C1: Westy\'s pages ask for the queue the reader may open, and bitdefender.php
     && str_contains($read('bitdefender.php'), "\$model = compact('user', "));
 $pending = [];   // [file => why]: a page a group lists that does not draw the row yet
 $unlisted = [];
-foreach (['scripts', 'health', 'policies', 'platform', 'westy', 'reports', 'protection'] as $group) {
+foreach ($groups as $group) {
     foreach (mp_tab_family($group, $house, [], $every[$group] ?? []) as $tab) {
         $file = explode('?', $tab[1], 2)[0];
         if (!isset($draws[$file]) && !isset($pending[$file])) $unlisted[] = $file;
