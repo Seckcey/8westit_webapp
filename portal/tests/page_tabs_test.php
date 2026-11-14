@@ -9,8 +9,8 @@
  *    out an address that is not a relative path, and prints nothing for a row of fewer than two tabs.
  * B. mp_tab_family() offers each reader the tabs the rail would: Approvals and Policies to
  *    administrators, Platform operations to the house's administrators. Every address is a real page.
- * C. Every page a group lists draws that group's row, marked as itself (Health board's noc.php is
- *    builder A's next step and is named here until then).
+ * C. Every page a group lists draws that group's row, marked as itself. A page that is still to get its
+ *    row is named in $pending until it does.
  */
 declare(strict_types=1);
 
@@ -99,6 +99,7 @@ $draws = [
     'automation.php' => "mp_tabs('Scripts and fixes', mp_tab_family('scripts', \$user, \$tabCounts), \$tab, 'fx-tabs')",
     'automation_assistant.php' => "mp_tabs('Scripts and fixes', mp_tab_family('scripts', \$user), 'automation_assistant.php')",
     'automation_approvals.php' => "mp_tabs('Scripts and fixes', mp_tab_family('scripts', \$user), 'automation_approvals.php')",
+    'noc.php' => "mp_tabs('Health board', mp_tab_family('health', \$user), 'noc.php')",
     'baselines.php' => "mp_tabs('Health board', mp_tab_family('health', \$user), 'baselines.php')",
     'policies.php' => "mp_tabs('Policies', mp_tab_family('policies', \$user), 'policies.php?tab=' . \$tab)",
     'policy_preview.php' => "mp_tabs('Policies', mp_tab_family('policies', \$user), 'policy_preview.php')",
@@ -108,7 +109,7 @@ $draws = [
 foreach ($draws as $file => $call) {
     t("C1: $file draws its group's row, marked as itself", substr_count($read($file), $call) === 1);
 }
-$pending = ['noc.php' => 'Health board, builder A adds the row next'];
+$pending = [];   // [file => why]: a page a group lists that does not draw the row yet
 $unlisted = [];
 foreach (['scripts', 'health', 'policies', 'platform'] as $group) {
     foreach (mp_tab_family($group, $house) as $tab) {
