@@ -56,6 +56,8 @@ try {
     return route.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><title>sent</title>' });
   });
   const chip = () => page.locator('.client-filter-chip');
+  // The chip's words as read (it is a flex box, so innerText puts its parts on separate lines).
+  const chipText = async () => String(await chip().textContent()).replace(/\s+/g, ' ').trim();
   const query = () => new URL(page.url()).searchParams.get('client');
 
   // Updates, every client: a picker in the head
@@ -65,7 +67,7 @@ try {
   assert.equal(await chip().count(), 0);
   await page.locator('form.client-filter-pick select[name=client]').selectOption({ label: 'Cedar Ridge Dental' });
   await Promise.all([page.waitForURL(/client=10/), page.locator('form.client-filter-pick button').click()]);
-  assert.equal(await chip().innerText(), 'Client: Cedar Ridge Dental', 'the chip names the client');
+  assert.equal(await chipText(), 'Client: Cedar Ridge Dental', 'the chip names the client');
   assert.ok(await page.locator('.page-head .client-filter-chip').count() === 1, 'in the page head');
   assert.equal(await page.locator('tbody[data-upd-client]').count(), 1, 'one client\'s row');
   assert.match(await page.locator('tbody[data-upd-client]').innerText(), /Cedar Ridge Dental/);
@@ -73,11 +75,11 @@ try {
 
   // Software opens on the same client, and writes it into the address
   await page.goto(base + '/software.php');
-  assert.equal(await chip().innerText(), 'Client: Cedar Ridge Dental', 'Software opens on the remembered client');
+  assert.equal(await chipText(), 'Client: Cedar Ridge Dental', 'Software opens on the remembered client');
   assert.equal(query(), '10', 'and the address now says so');
   assert.equal(await page.locator('select[name=client]').inputValue(), '10', 'its own picker shows it');
   await page.reload();
-  assert.equal(await chip().innerText(), 'Client: Cedar Ridge Dental', 'a reload keeps it');
+  assert.equal(await chipText(), 'Client: Cedar Ridge Dental', 'a reload keeps it');
 
   // a remembered filter does not change a form: the license form posts what it always posted
   await page.goto(base + '/software.php?tab=licences');
@@ -94,7 +96,7 @@ try {
   // Network opens on the same client
   await page.goto(base + '/network.php');
   assert.equal(query(), '10', 'Network opens on the remembered client');
-  assert.equal(await chip().innerText(), 'Client: Cedar Ridge Dental');
+  assert.equal(await chipText(), 'Client: Cedar Ridge Dental');
 
   // Show all clients forgets it everywhere
   await Promise.all([page.waitForURL(/client=all/), page.locator('a.client-filter-clear').click()]);
