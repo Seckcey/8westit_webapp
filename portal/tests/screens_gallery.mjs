@@ -241,6 +241,8 @@ const SCREEN_STATES = {
     { state: 'linux', query: 'id={agent.linux}' },
     { state: 'mac-open-alert', query: 'id={agent.mac}&tab=activity', waitFor: '.oa-row' },
     { state: 'linux-activity', query: 'id={agent.linux}&tab=activity' },      // no open alert: the block is absent
+    // The question before Remove: the same dialog as on the Windows page (P16 slice 1)
+    { state: 'confirm-remove', query: 'id={agent.mac}&tab=details', openDetails: true, click: 'form[data-cp-confirm] button', roles: ['admin'] },
   ],
   // "connected": the same screen with its outside service stood in for locally (screens_gallery_stubs.php)
   // and the "connected" dataset (the full workspace plus UniFi). "default" keeps the not-set-up state.

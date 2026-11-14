@@ -17,7 +17,10 @@
  *   - a tool that needs a confirmation is asked about the same way, and one that does not runs at once;
  *   - the browser's own confirm box is never used, except in a browser without <dialog>, where it is, so
  *     the question is never skipped;
- *   - on a phone the dialog is on the screen with 44px buttons.
+ *   - on a phone the dialog is on the screen with 44px buttons;
+ *   - the Mac and Linux page (native_device.php) asks in the same dialog, by the same rules: Remove and,
+ *     on Linux, Revoke access are held, open on Cancel with a red button, and are sent once on a yes;
+ *     endpoint.js no longer asks with the browser's box, so a browser without <dialog> is asked once.
  *
  * Run: NODE_PATH=<dir>/node_modules node portal/tests/computer_confirm_browser_test.mjs
  * Port: MP_COMPUTER_CONFIRM_PORT (default 18980).
@@ -190,6 +193,73 @@ try {
     await context.close();
   }
 
+  // ---- the Mac and Linux page: the same dialog, by the same rules (P16 slice 1)
+  {
+    const { context, page, posts, native } = await open(1440, 1);
+    const mac = await computerId(page, "Dr. Patel's laptop");
+    const linux = await computerId(page, 'Backup appliance');
+    const asking = (p) => p.locator('form[data-cp-confirm]').evaluateAll((list) => list.map((f) => (f.querySelector('input[name=action]') || {}).value));
+    const disclosure = (p, summary) => p.locator('details.ep-disclosure', { has: p.locator('summary', { hasText: summary }) });
+
+    await page.goto(base + '/native_device.php?id=' + mac + '&tab=details');
+    assert.equal(await page.locator('[data-ep-confirm]').count(), 0, 'no form asks with the browser box');
+    assert.ok(await page.evaluate(() => [...document.querySelectorAll('form')].every((f) => document.getElementById('cp-confirm').compareDocumentPosition(f) & Node.DOCUMENT_POSITION_FOLLOWING)), 'the dialog and its script come before every form');
+    assert.deepEqual(await asking(page), ['archive'], 'on a Mac, Remove is the form that asks');
+    await disclosure(page, 'Remove from Milepost').evaluate((d) => { d.open = true; });
+    const remove = page.locator('form[data-cp-confirm] button', { hasText: 'Remove this computer' });
+    posts.length = 0;
+    await remove.click();
+    assert.equal(await isOpen(page), true, 'the dialog opens');
+    assert.deepEqual(posts, [], 'and nothing is sent');
+    assert.equal(await dlg(page).locator('h2').innerText(), 'Remove this computer from Milepost?');
+    assert.equal(await dlg(page).locator('p strong').innerText(), "Dr. Patel's laptop", 'it names the computer');
+    assert.match(await dlg(page).locator('p').first().innerText(), /Cedar Ridge Dental/, 'and its client');
+    assert.equal(await dlg(page).locator('.cp-confirm-body').innerText(), 'Milepost will stop showing and monitoring it here. Its history is kept.');
+    assert.equal(await dlg(page).locator('[data-cp-confirm-ok]').innerText(), 'Remove computer');
+    assert.equal(await dlg(page).locator('[data-cp-confirm-ok]').getAttribute('class'), 'btn-danger');
+    assert.equal(await focusText(page), 'Cancel', 'what cannot be undone starts on Cancel');
+    await page.keyboard.press('Escape');
+    assert.equal(await isOpen(page), false, 'Escape closes it');
+    assert.equal(await focusText(page), 'Remove this computer', 'focus is back on the button');
+    await remove.click();
+    await dlg(page).locator('.ep-close').click();
+    assert.equal(await isOpen(page), false, 'the close button closes it');
+    await remove.click();
+    await page.mouse.click(40, 450);                       // the dimmed page, left of the drawer
+    assert.equal(await isOpen(page), false, 'a click on the dimmed page closes it');
+    assert.deepEqual(posts, [], 'none of those sent anything');
+
+    // the page's own review drawers still open as before, and are not asked about a second time
+    await page.goto(base + '/native_device.php?id=' + mac);
+    await page.locator('.ep-actions-menu > summary').click();
+    await page.locator('.ep-actions-menu button', { hasText: 'Collect recent logs' }).click();
+    assert.equal(await page.locator('#ep-dialog-logs').evaluate((d) => d.open), true, 'a review drawer opens');
+    assert.equal(await isOpen(page), false, 'and the question is not shown with it');
+    await page.keyboard.press('Escape');
+
+    // Linux: Revoke access asks the same way; the dialog's button sends the form once, as it always sent it
+    await page.goto(base + '/native_device.php?id=' + linux + '&tab=details');
+    assert.deepEqual(await asking(page), ['archive', 'reset_token'], 'on Linux, Remove and Revoke access ask');
+    await disclosure(page, 'Revoke agent access').evaluate((d) => { d.open = true; });
+    posts.length = 0;
+    await page.locator('form[data-cp-confirm] button', { hasText: 'Revoke access' }).click();
+    assert.equal(await isOpen(page), true);
+    assert.equal(await dlg(page).locator('h2').innerText(), "Revoke this Linux agent's access?");
+    assert.equal(await dlg(page).locator('p strong').innerText(), 'Backup appliance');
+    assert.equal(await dlg(page).locator('[data-cp-confirm-ok]').innerText(), 'Revoke access');
+    assert.equal(await dlg(page).locator('[data-cp-confirm-ok]').getAttribute('class'), 'btn-danger');
+    assert.equal(await focusText(page), 'Cancel', 'what cannot be undone starts on Cancel');
+    assert.deepEqual(posts, []);
+    await Promise.all([page.waitForRequest((r) => r.method() === 'POST' && r.url().includes('/agent.php?id=' + linux)), dlg(page).locator('[data-cp-confirm-ok]').click()]);
+    await page.waitForLoadState('load');
+    const sent = posts.filter((p) => p.url.startsWith('/agent.php'));
+    assert.equal(sent.length, 1, 'the form is sent once');
+    assert.equal(sent[0].body.action, 'reset_token');
+    assert.deepEqual(Object.keys(sent[0].body).sort(), ['action', 'csrf'], 'and nothing the form did not have');
+    assert.deepEqual(native, [], 'the browser\'s own confirm box was never used');
+    await context.close();
+  }
+
   // ---- a browser without <dialog>: the question is still asked, with the browser's own box
   {
     const { context, page, posts, native } = await open(1440, 1, () => { HTMLDialogElement.prototype.showModal = undefined; });
@@ -204,6 +274,15 @@ try {
     page.__answer = 'accept';
     await Promise.all([page.waitForRequest((r) => r.method() === 'POST' && r.url().includes('/agent.php')), page.locator('#ws-panel-scripts form button', { hasText: 'Run script' }).click()]);
     assert.equal(posts.filter((p) => p.url.startsWith('/agent.php')).length, 1, 'accepted: sent once');
+    // the Mac page asks once, in the browser's box: endpoint.js no longer asks a second time
+    const mac = await computerId(page, "Dr. Patel's laptop");
+    await page.goto(base + '/native_device.php?id=' + mac + '&tab=details');
+    await page.locator('details.ep-disclosure', { has: page.locator('summary', { hasText: 'Remove from Milepost' }) }).evaluate((d) => { d.open = true; });
+    page.__answer = 'dismiss'; native.length = 0; posts.length = 0;
+    await page.locator('form[data-cp-confirm] button', { hasText: 'Remove this computer' }).click();
+    await page.waitForTimeout(300);
+    assert.deepEqual(native, ['Remove this computer from Milepost?\n\nMilepost will stop showing and monitoring it here. Its history is kept.'], 'asked once, with the same words');
+    assert.deepEqual(posts.filter((p) => p.url.startsWith('/agent.php')), [], 'declined: nothing is sent');
     await context.close();
   }
 
@@ -219,11 +298,21 @@ try {
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'no sideways scrolling');
     await dlg(page).locator('.ep-drawer-actions button', { hasText: 'Cancel' }).click();
     assert.deepEqual(posts.filter((p) => p.url.startsWith('/agent.php')), []);
+    // the Mac page's question, on a phone
+    const mac = await computerId(page, "Dr. Patel's laptop");
+    await page.goto(base + '/native_device.php?id=' + mac + '&tab=details');
+    await page.locator('details.ep-disclosure', { has: page.locator('summary', { hasText: 'Remove from Milepost' }) }).evaluate((d) => { d.open = true; });
+    await page.locator('form[data-cp-confirm] button', { hasText: 'Remove this computer' }).click();
+    const macBox = await dlg(page).boundingBox();
+    assert.ok(macBox.x >= 0 && macBox.x + macBox.width <= 391, 'the Mac page\'s dialog is on the screen');
+    for (const b of await dlg(page).locator('.ep-drawer-actions button').all()) assert.ok((await b.boundingBox()).height >= 44, 'a 44px button');
+    await dlg(page).locator('.ep-drawer-actions button', { hasText: 'Cancel' }).click();
+    assert.deepEqual(posts.filter((p) => p.url.startsWith('/agent.php')), []);
     await context.close();
   }
 
   assert.deepEqual(errors, []);
-  console.log('PASS: the computer page asks in its own dialog: guarded forms are held and marked, with no inline confirm left; Cancel, close, Escape and the dimmed page send nothing and return focus; the dialog\'s button sends the form once, unchanged; what cannot be undone opens on Cancel with a red button; tools that need a confirmation are asked about and others run at once; the browser\'s box is used only where <dialog> is missing; a phone gets 44px buttons on screen.');
+  console.log('PASS: the computer page asks in its own dialog: guarded forms are held and marked, with no inline confirm left; Cancel, close, Escape and the dimmed page send nothing and return focus; the dialog\'s button sends the form once, unchanged; what cannot be undone opens on Cancel with a red button; tools that need a confirmation are asked about and others run at once; the browser\'s box is used only where <dialog> is missing; a phone gets 44px buttons on screen; the Mac and Linux page asks in the same dialog by the same rules, and only once without <dialog>.');
 } finally {
   await browser?.close();
   gallery.kill('SIGINT');

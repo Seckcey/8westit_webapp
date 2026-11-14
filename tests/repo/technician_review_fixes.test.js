@@ -502,11 +502,15 @@ test('Computer page: an action bar by state, a facts strip, and five tabs over t
 
 test('Computer page: one dialog asks before a form or a tool changes the computer', () => {
   const page = read('portal/public/agent.php');
+  // the dialog and its script are shared with the Mac and Linux page (P16 slice 1)
+  const dialogLib = read('portal/lib/computer_confirm.php');
+  const script = read('portal/public/assets/js/computer_confirm.js');
 
   // no browser confirm box is left on the page, in either layout; the one fallback is for a browser without <dialog>
   assert.ok(!/on(?:submit|click)="return confirm\(/.test(page) && !/onsubmit=|onclick=/.test(page), 'no inline handler on the page');
-  assert.equal((page.match(/confirm\(/g) || []).length, 2, 'the only confirm() calls are the fallback');
-  assert.equal((page.match(/window\.confirm\(plain\(question\)\)/g) || []).length, 2);
+  assert.ok(!/confirm\(/.test(page) && !/confirm\(/.test(dialogLib), 'no confirm() call on the page itself');
+  assert.equal((script.match(/confirm\(/g) || []).length, 2, 'the only confirm() calls are the fallback');
+  assert.equal((script.match(/window\.confirm\(plain\(question\)\)/g) || []).length, 2);
   assert.ok(!/confirm\(/.test(workspace), 'none in the tabbed page');
 
   // every action that changes or removes the computer is asked about, and each form is marked itself
@@ -528,14 +532,18 @@ test('Computer page: one dialog asks before a form or a tool changes the compute
   assert.ok(forms.filter((f) => ['update_agent', 'wol_send', 'queue_job'].includes(f.action)).every((f) => !/data-cp-confirm/.test(f.tag)));
 
   // the dialog and its script are on the page before any form, outside the layout choice
-  const at = page.indexOf('<dialog class="ep-drawer cp-confirm" id="cp-confirm" aria-labelledby="cp-confirm-title">');
+  const at = page.indexOf('mp_computer_confirm_dialog($agent);');
   assert.ok(at > 0 && at < page.indexOf('$render_pagehead = function') && at < page.indexOf('<form ') && at < page.indexOf('if (workspace_enabled()) {'), 'before the head, every form and the layout choice');
-  assert.ok(page.indexOf('window.mpComputerConfirm = ask;') > at && page.indexOf('window.mpComputerConfirm = ask;') < page.indexOf('$render_pagehead = function'));
-  assert.ok(page.includes("document.addEventListener('submit', function (ev) {") && page.includes('}, true);'), 'forms are held in the capture phase');
-  assert.ok(page.includes('if (answered.has(form)) { answered.delete(form); return; }') && page.includes("if (typeof form.requestSubmit === 'function') form.requestSubmit(button || undefined);"), 'a yes sends the form as it was, once');
-  assert.match(page, /answered\.add\(form\);\s*if \(typeof form\.requestSubmit === 'function'\) form\.requestSubmit\(button \|\| undefined\);\s*else form\.submit\(\);\s*(?:\/\/[^\n]*\s*)*answered\.delete\(form\);/, 'and the yes does not outlive that one submission');
-  assert.ok(page.includes('title.textContent = text;') && page.includes('body.textContent = more;') && page.includes('okButton.textContent = String(question.ok'), 'the dialog is filled with text, never markup');
-  const block = page.slice(at, page.indexOf('$render_pagehead = function'));
+  assert.ok(page.indexOf("require_once __DIR__ . '/../lib/computer_confirm.php';") < at);
+  assert.ok(dialogLib.includes('<dialog class="ep-drawer cp-confirm" id="cp-confirm" aria-labelledby="cp-confirm-title">'));
+  // the script comes straight after the dialog and is not deferred, so it has run before any form exists
+  assert.match(dialogLib, /<\/dialog>\n<script src="assets\/js\/computer_confirm\.js\?v=<\?= e\(MP_ASSET_VER\) \?>-cc\d+"><\/script>/);
+  assert.ok(script.includes('window.mpComputerConfirm = ask;'));
+  assert.ok(script.includes("document.addEventListener('submit', function (ev) {") && script.includes('}, true);'), 'forms are held in the capture phase');
+  assert.ok(script.includes('if (answered.has(form)) { answered.delete(form); return; }') && script.includes("if (typeof form.requestSubmit === 'function') form.requestSubmit(button || undefined);"), 'a yes sends the form as it was, once');
+  assert.match(script, /answered\.add\(form\);\s*if \(typeof form\.requestSubmit === 'function'\) form\.requestSubmit\(button \|\| undefined\);\s*else form\.submit\(\);\s*(?:\/\/[^\n]*\s*)*answered\.delete\(form\);/, 'and the yes does not outlive that one submission');
+  assert.ok(script.includes('title.textContent = text;') && script.includes('body.textContent = more;') && script.includes('okButton.textContent = String(question.ok'), 'the dialog is filled with text, never markup');
+  const block = dialogLib + '\n' + script;
   assert.ok(!/innerHTML|insertAdjacentHTML|document\.write/.test(block));
   assert.ok(block.includes("dialog.addEventListener('cancel', function (ev) { ev.preventDefault(); finish(false); });") && block.includes('if (ev.target === dialog) finish(false);'), 'Escape and the dimmed page say no');
   assert.ok(block.includes("(question.danger ? dialog.querySelector('.ep-drawer-actions [data-cp-confirm-cancel]') : (firstField || okButton)).focus();"), 'what cannot be undone starts on Cancel; fields, when there are any, come before the button');
@@ -550,6 +558,27 @@ test('Computer page: one dialog asks before a form or a tool changes the compute
   assert.ok(page.includes('if (a.requires_confirm && !(await window.mpComputerConfirm({ title: \'Run "\' + a.display_name + \'" on this computer now?\''));
   assert.equal((workspace.match(/confirm: a\.requires_confirm \? '1' : '0'/g) || []).length, 1);
   assert.equal((page.match(/confirm: a\.requires_confirm \? '1' : '0'/g) || []).length, 1);
+});
+
+test('Mac and Linux page: the same dialog asks before removing or revoking, and endpoint.js no longer uses confirm()', () => {
+  const nativePage = read('portal/lib/native_workspace.php');
+  const endpointJs = read('portal/public/assets/js/endpoint.js');
+  assert.ok(!/data-ep-confirm|epConfirm/.test(nativePage + endpointJs), 'the old browser-box marker is gone');
+  assert.ok(!/confirm\(/.test(endpointJs) && !/confirm\(/.test(nativePage), 'no confirm() on the Mac and Linux page');
+  assert.ok(nativePage.includes("require_once __DIR__ . '/computer_confirm.php';"));
+  const at = nativePage.indexOf('mp_computer_confirm_dialog($agent);');
+  // (the $formStart closure is defined above the call, but prints nothing until the page below calls it)
+  assert.ok(at > 0 && at < nativePage.indexOf('<div class="ep-workspace" data-ep-workspace') && at < nativePage.indexOf("$checkButton('diagnostics'"), 'printed before the page and every form');
+  // the two forms that cannot be undone ask, open on Cancel and carry a red button
+  // each form's opening tag (up to its first field: a tag holds PHP's ?>), and the action it posts
+  const forms = [...nativePage.matchAll(/<form [\s\S]*?(?=<input)/g)].map((m) => ({ tag: m[0], action: (/name="action" value="([a-z_]+)"/.exec(nativePage.slice(m.index, m.index + 400)) || [])[1] || '' }));
+  for (const action of ['archive', 'reset_token']) {
+    const mine = forms.filter((f) => f.action === action);
+    assert.equal(mine.length, 1, action + ' has one form');
+    assert.match(mine[0].tag, /data-cp-confirm="[^"]+\?" data-cp-confirm-body="[^"]+" data-cp-confirm-ok="[^"]+" data-cp-confirm-danger>/, action + ' asks first and is marked as not undoable');
+  }
+  assert.ok(nativePage.includes('data-cp-confirm="Remove this computer from Milepost?" data-cp-confirm-body="Milepost will stop showing and monitoring it here. Its history is kept." data-cp-confirm-ok="Remove computer"'), 'the same words as on the Windows page');
+  assert.equal(forms.filter((f) => /data-cp-confirm/.test(f.tag)).length, 2, 'only those two ask: operations have their own review drawers');
 });
 
 test('Activity: rows by day with the time they happened, a filter, and no icon column', () => {
