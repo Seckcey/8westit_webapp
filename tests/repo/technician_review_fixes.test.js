@@ -62,6 +62,32 @@ test('Alerts: a row shows its next action and a menu, using the same requests', 
   assert.match(attentionCss, /\.alerts-page \.alerts-table th\.alert-c-owner\{width:196px\}/);
 });
 
+test('Alerts: ticked rows act together through the requests a row sends, one alert at a time', () => {
+  // a tick is kept by kind and id (a computer alert and a network incident can share an id), only for open or
+  // reviewed alerts, and only while its row is on screen
+  assert.ok(alerts.includes("const keyOf = (a) => String(a.resource_kind || 'agent') + ':' + Number(a.id);"));
+  assert.ok(alerts.includes("const canPick = (a) => a.status === 'open' || a.status === 'acked';"));
+  assert.match(alerts, /for \(const key of Array\.from\(picked\)\) if \(!onScreen\.has\(key\)\) picked\.delete\(key\);/, 'a hidden row is unticked');
+  // the same three requests the row's own controls send, and nothing else
+  assert.ok(alerts.includes("request: (a) => ({ action: a.ack_action || 'ack', id: a.id }) },"));
+  assert.ok(alerts.includes("request: (a) => ({ action: 'resolve', id: a.id }) },"));
+  assert.ok(alerts.includes("request: (a, minutes) => ({ action: 'workflow_mute', source: a.workflow_source, id: a.id, minutes }) },"));
+  assert.ok(alerts.includes("applies: (a) => !!a.can_resolve && (a.status === 'open' || a.status === 'acked'),"), 'a network incident is never resolved by hand');
+  assert.match(alerts, /for \(const a of targets\) \{[\s\S]{0,260}result = await post\(BULK\[kind\]\.request\(a, minutes\)\);/, 'one request at a time');
+  assert.ok(alerts.includes("+ ' will stay open until readings recover.';"));
+  assert.match(alerts, /if \(picked\.size \|\| bulkBusy\) return;/, 'the list does not refresh under ticked rows');
+  // the bar: after the list, quiet buttons only, and the four pause lengths the server accepts
+  assert.ok(alerts.indexOf('<div id="alert-bulk"') > alerts.indexOf('</table>'), 'ticking a row never moves the rows');
+  assert.ok(alerts.includes('<option value="15">15 minutes</option><option value="60" selected>1 hour</option><option value="240">4 hours</option><option value="1440">1 day</option>'));
+  assert.ok(read('portal/lib/alert_workflow.php').includes('const MP_ALERT_MUTE_MINUTES = [15, 60, 240, 1440];'));
+  assert.ok(!/id="alert-bulk-[a-z]+" class="btn-sm btn-primary"/.test(alerts));
+  assert.ok(!/\.innerHTML\b/.test(alerts), 'rows and the bar are built with textContent');
+  assert.match(attentionCss, /\.alerts-page \.alert-bulk\{position:sticky;bottom:12px;/);
+  assert.match(attentionCss, /\.alerts-page \.alerts-table tbody tr\.is-selected\{background:var\(--mp-accent-soft\)\}/);
+  assert.match(attentionCss, /\.alerts-page \.alerts-table th\.alert-c-select \.alert-select-label\{display:none\}/, 'no control hides in the clipped column heads');
+  assert.ok(read('portal/tests/screens_gallery.mjs').includes("{ state: 'rows-ticked',"), 'the gallery photographs the bar');
+});
+
 test('Needs attention: every filter tab is in view on a phone', () => {
   assert.match(attentionCss, /\.attention-filter-row \.seg\{width:100%;flex-wrap:wrap\}/);
   assert.ok(!/\.attention-filter-row \.seg\{[^}]*overflow-x:auto/.test(attentionCss), 'the tabs do not scroll out of sight');
@@ -281,7 +307,7 @@ test('Release fixes: Mute keeps its length beside it, Owner fits, and a computer
   const native = read('portal/lib/native_workspace.php');
   assert.ok(native.includes("'View computer details'") && !native.includes("'View device details'"));
   // changed stylesheets carry a new suffix
-  assert.ok(alerts.includes('attention.css?v=<?= e(MP_ASSET_VER) ?>-alerts4">'));
+  assert.ok(alerts.includes('attention.css?v=<?= e(MP_ASSET_VER) ?>-alerts5">'));
   assert.ok(computers.includes('computers.css?v=<?= e(MP_ASSET_VER) ?>-cl4">') && dashboard.includes('-cl4">'));
 });
 

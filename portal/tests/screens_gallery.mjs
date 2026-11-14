@@ -392,7 +392,9 @@ SCREEN_STATES['alerts.php'].push(
   { state: 'filtered-computer', steps: [{ fill: ['#alert-search', 'Practice server'] }] },
   { state: 'how-alerts-work', click: '.alerts-explainer > summary' },
   { state: 'alert-rules', click: '#alert-settings-open', roles: ['admin'] },
-  { state: 'quiet-hours', steps: [{ click: '#alert-settings-open' }, { click: '#section-tabs [data-section="windows"]' }], roles: ['admin'] }
+  { state: 'quiet-hours', steps: [{ click: '#alert-settings-open' }, { click: '#section-tabs [data-section="windows"]' }], roles: ['admin'] },
+  // A computer alert and a network incident ticked: the bar, its counts and the network note.
+  { state: 'rows-ticked', steps: [{ check: '#alerts-body tr:first-child .alert-pick' }, { check: '#alerts-body .alert-pick[value^="network"]' }] }
 );
 
 const DATASET_STATES = [

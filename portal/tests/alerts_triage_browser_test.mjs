@@ -95,6 +95,92 @@ try {
     await page.locator('[data-status="active"]').click();
     await row.waitFor({ state: 'detached' });
 
+    // Ticked rows: one bar, the row's own request once per ticked alert, and network incidents left to readings.
+    const fresh = await (await page.request.get(base + '/alerts_data.php?status=active')).json();
+    const pair = fresh.alerts.filter((a) => a.resource_kind === 'agent' && a.status === 'open' && !a.is_ignored).slice(0, 2);
+    assert.equal(pair.length, 2, 'two open computer alerts to tick');
+    const rowOf = (a) => page.locator('#alerts-body tr').filter({ has: page.locator('a[href="agent.php?id=' + a.agent_id + '&tab=timeline#alert-' + a.id + '"]') });
+    const bar = page.locator('#alert-bulk');
+    assert.ok(await bar.isHidden(), 'no bar until a row is ticked');
+    for (const a of pair) await rowOf(a).locator('.alert-pick').check();
+    await bar.waitFor();
+    assert.equal(await page.locator('#alert-bulk-count').textContent(), '2 selected');
+    assert.equal(await page.locator('#alert-bulk-ack').textContent(), "I'm on it");
+    assert.equal(await page.locator('#alert-bulk-resolve').textContent(), 'Mark resolved');
+    assert.ok(await page.locator('#alert-bulk-note').isHidden(), 'no network note without a network alert');
+    assert.equal(await page.locator('#alerts-body tr.is-selected').count(), 2);
+    assert.equal(await page.locator('#alert-bulk .btn-primary').count(), 0, 'the bar adds no filled button');
+    const bulkPosts = async (action, click, count) => {
+      const before = posts.length;
+      const loaded = page.waitForResponse((r) => r.url().includes('/alerts_data.php') && r.request().method() === 'GET');
+      await click(); await loaded;
+      await page.waitForFunction(() => !document.querySelector('#alerts-body .mp-skel'));
+      const sent = posts.slice(before);
+      assert.equal(sent.length, count, action + ': one request per alert it applies to');
+      for (const p of sent) assert.equal(p.action, action);
+      return sent;
+    };
+    let sentMany = await bulkPosts('ack', () => page.locator('#alert-bulk-ack').click(), 2);
+    assert.deepEqual(sentMany.map((p) => Number(p.id)).sort(), pair.map((a) => Number(a.id)).sort());
+    for (const p of sentMany) assert.deepEqual(Object.keys(p).sort(), ['action', 'csrf', 'id'], 'the same fields a row sends');
+    await page.locator('.mp-toast').filter({ hasText: "Marked 2 alerts: you're on it" }).waitFor();
+    assert.ok(await bar.isHidden(), 'the bar closes once every ticked alert changed');
+    for (const a of pair) await rowOf(a).getByText('Being reviewed', { exact: true }).waitFor();
+
+    const networkPick = fresh.alerts.find((a) => a.resource_kind !== 'agent' && (a.status === 'open' || a.status === 'acked'));
+    assert.ok(networkPick, 'an active network incident to tick');
+    for (const a of pair) await rowOf(a).locator('.alert-pick').check();
+    const networkBox = page.locator('#alerts-body .alert-pick[value="' + networkPick.resource_kind + ':' + networkPick.id + '"]');
+    await networkBox.check();
+    assert.equal(await page.locator('#alert-bulk-count').textContent(), '3 selected');
+    assert.equal(await page.locator('#alert-bulk-resolve').textContent(), 'Mark resolved (2)', 'the button says how many it changes');
+    assert.equal(await page.locator('#alert-bulk-note').textContent(), '1 network alert will stay open until readings recover.');
+    assert.equal(await page.locator('#alert-bulk-ack').isVisible(), networkPick.status === 'open', "I'm on it only for an open alert");
+    sentMany = await bulkPosts('resolve', () => page.locator('#alert-bulk-resolve').click(), 2);
+    assert.deepEqual(sentMany.map((p) => Number(p.id)).sort(), pair.map((a) => Number(a.id)).sort(), 'the network incident is not sent');
+    for (const p of sentMany) assert.deepEqual(Object.keys(p).sort(), ['action', 'csrf', 'id']);
+    await page.locator('.mp-toast').filter({ hasText: '2 alerts marked resolved' }).waitFor();
+    for (const a of pair) await rowOf(a).waitFor({ state: 'detached' });
+    assert.equal(await page.locator('#alert-bulk-count').textContent(), '1 selected', 'the network incident stays ticked');
+    assert.ok(await networkBox.isChecked());
+    assert.ok(await page.locator('#alert-bulk-resolve').isHidden(), 'nothing left that Mark resolved can change');
+
+    if (fresh.workflow_ready) {
+      await page.locator('#alert-bulk-minutes').selectOption('240');
+      sentMany = await bulkPosts('workflow_mute', () => page.locator('#alert-bulk-pause').click(), 1);
+      assert.equal(sentMany[0].minutes, '240'); assert.equal(sentMany[0].source, networkPick.workflow_source);
+      assert.deepEqual(Object.keys(sentMany[0]).sort(), ['action', 'csrf', 'id', 'minutes', 'source']);
+      await page.locator('.mp-toast').filter({ hasText: 'Notifications paused for 1 alert' }).waitFor();
+    } else {
+      await page.locator('#alert-bulk-clear').click();
+    }
+    assert.ok(await bar.isHidden());
+    assert.equal(await page.locator('#alerts-body .alert-pick:checked').count(), 0);
+
+    // Select every row shown, then none: the header box on a wide screen, the bar's button on a phone.
+    const pickable = await page.locator('#alerts-body .alert-pick').count();
+    assert.ok(pickable > 2);
+    if (uid === 1) {
+      await page.locator('#alert-select-all').check();
+    } else {
+      assert.ok(await page.locator('#alert-select-all').isHidden(), 'the hidden column heads hold no hidden control');
+      await page.locator('#alerts-body .alert-pick').first().check();
+      assert.equal(await page.locator('#alert-bulk-all').textContent(), 'Select all ' + pickable + ' shown');
+      for (const control of await page.locator('#alert-bulk button:visible, #alert-bulk select:visible, #alerts-body .alert-select-label').all()) {
+        const height = (await control.boundingBox()).height;
+        assert.ok(height >= 44, 'phone bar control has a 44px target: ' + await control.evaluate((n) => n.outerHTML.slice(0, 120)) + ' is ' + height);
+      }
+      await page.locator('#alert-bulk-all').click();
+    }
+    assert.equal(await page.locator('#alerts-body .alert-pick:checked').count(), pickable);
+    assert.equal(await page.locator('#alert-bulk-count').textContent(), pickable + ' selected');
+    assert.ok(await page.locator('#alert-bulk-all').isHidden());
+    // A filter unticks the rows it hides, so the bar never acts on an alert out of sight.
+    await page.locator('#alert-search').fill('no-matching-computer-example');
+    assert.ok(await bar.isHidden());
+    await page.locator('#alert-filter-clear').click();
+    assert.equal(await page.locator('#alerts-body .alert-pick:checked').count(), 0, 'cleared filters bring the rows back unticked');
+
     // Network incidents offer acknowledgement only; recovery remains determined by readings.
     const network = data.alerts.find((a) => a.resource_kind !== 'agent');
     assert.ok(network, 'network fixture exists');
@@ -135,7 +221,7 @@ try {
     await context.close();
   }
   assert.deepEqual(errors, []);
-  console.log('PASS: Alerts filters, exact single-action payloads, network recovery boundary, administrator settings, failure recovery, and phone layout.');
+  console.log('PASS: Alerts filters, exact single-action payloads, ticked rows acting one request per alert, network recovery boundary, administrator settings, failure recovery, and phone layout.');
 } finally {
   await browser?.close(); gallery.kill('SIGINT');
   await new Promise((r) => setTimeout(r, 800));
