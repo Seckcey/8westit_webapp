@@ -165,7 +165,8 @@ snmp_controller_t('a no-op retry syncs the config namespace and a sync failure c
 snmp_controller_t('every config writer requires a nonempty owned operation lock, including emergency kill',
  strpos($configFn,"if(\$operationToken===''||!snmp_health_pilot_operation_lock_owned(\$operationToken))")!==false
  &&strpos($stopConfigFn,"if(\$operationToken===''||!snmp_health_pilot_operation_lock_owned(\$operationToken))")!==false
- &&substr_count($configFn,'!snmp_health_pilot_operation_lock_owned($operationToken)')===3 // polling writer, extra writer, shared publish
+ &&substr_count($configFn,'!snmp_health_pilot_operation_lock_owned($operationToken)')===4 // polling, discovery and extra writers, shared publish
+ &&strpos($configFn,'function snmp_health_pilot_config_write_discovery')<strpos($configFn,"if(\$operationToken===''||!snmp_health_pilot_operation_lock_owned(\$operationToken))",strpos($configFn,'function snmp_health_pilot_config_write_discovery'))
  &&strpos($configFn,'function snmp_health_pilot_config_write_extra')<strpos($configFn,"if(\$operationToken===''||!snmp_health_pilot_operation_lock_owned(\$operationToken))",strpos($configFn,'function snmp_health_pilot_config_write_extra'))
  &&substr_count($stopConfigFn,'!snmp_health_pilot_operation_lock_owned($operationToken)')===2
  &&strrpos($configFn,'!snmp_health_pilot_operation_lock_owned($operationToken)')
