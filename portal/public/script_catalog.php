@@ -138,7 +138,6 @@ layout_header('Script library', $user);
       <button type="button" class="seg-btn" data-view-set="details">Details</button>
       <button type="button" class="seg-btn" data-view-set="grid">Grid</button>
     </div>
-    <a class="btn-sm btn-ghost" href="automation.php">Back to Scripts and fixes</a>
   </div>
 </div>
 <?= mp_tabs('Scripts and fixes', mp_tab_family('scripts', $user), 'library') ?>

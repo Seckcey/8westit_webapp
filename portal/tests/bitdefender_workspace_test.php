@@ -223,6 +223,8 @@ bd_workspace_check(strpos($html, 'aria-current="page">Computers</a>') !== false 
 bd_workspace_check(str_contains($html, '<nav class="seg mp-tabs" aria-label="Protection sections"><a class="seg-btn is-on" href="bitdefender.php?tab=computers&amp;client_id=0" data-tab="computers" aria-current="page">Computers</a>')
     && str_contains($html, '<a class="seg-btn" href="security.php">Detailed reports</a></nav>') && substr_count($html, 'aria-current="page"') === 1
     && !str_contains($html, 'class="bd-tabs"'), 'the four parts and the detailed reports are the shared row of tabs, Computers marked once');
+bd_workspace_check(substr_count($html, 'href="security.php"') === 1 && !str_contains($html, 'Detailed protection reports')
+    && str_contains($html, '<div class="bd-section-head"><h2 id="client-computers">Computers</h2></div>'), 'the detailed reports are reached by their tab alone, not also by a link beside the list');
 $rowFor = static function (array $model) use ($show): string { return preg_match('~<nav class="seg mp-tabs"[^>]*>.*?</nav>~s', $show($model), $m) === 1 ? $m[0] : ''; };
 $clientRow = $rowFor(['clientId' => 21, 'client' => ['id' => 21, 'name' => 'Harbor Dental'], 'query' => ['tab' => 'deployments']] + $listModel);
 bd_workspace_check(substr_count($clientRow, 'client_id=21') === 4 && str_contains($clientRow, '<a class="seg-btn is-on" href="bitdefender.php?tab=deployments&amp;client_id=21" data-tab="deployments" aria-current="page">Install history</a>'),
