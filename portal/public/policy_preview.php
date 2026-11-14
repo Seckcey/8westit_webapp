@@ -157,6 +157,8 @@ if ($agentId > 0) {
 }
 
 layout_header('Rules for this computer', $user, false);
+// Policies' row of tabs, on the picker and on one computer's rules alike: both are "Rules for a computer".
+$policyTabs = mp_tabs('Policies', mp_tab_family('policies', $user), 'policy_preview.php');
 ?>
 <link rel="stylesheet" href="assets/css/fleet-screens.css?v=<?= e(MP_ASSET_VER) ?>-fleet5">
 <?php
@@ -175,7 +177,7 @@ if ($agentId <= 0) {
     ?>
     <div class="page-head"><h2>Rules for a computer</h2></div>
     <p class="page-sub">See which rules a computer gets, and whether each one comes from its client, its site, its group or the computer itself. Nothing can be changed on this page.</p>
-    <?= mp_tabs('Policies', mp_tab_family('policies', $user), 'policy_preview.php') ?>
+    <?= $policyTabs ?>
     <section class="card">
       <h3>Pick a computer</h3>
       <?php if (!$rows): ?>
@@ -239,6 +241,7 @@ $deviceLabel = $agent['display_name'] ?: $agent['hostname'] ?: ('#' . (int)$agen
 <a class="back-link" href="agent.php?id=<?= (int)$agentId ?>">&larr; <?= e($deviceLabel) ?></a>
 <div class="page-head"><h2>Rules for this computer</h2></div>
 <p class="page-sub">What <?= e($deviceLabel) ?> gets. The rule set closest to the computer applies: its own, then its group's, its site's, its client's, then the one for all computers. Block lists add up on the way down. Where nothing is set, the Milepost default applies. Nothing can be changed on this page.</p>
+<?= $policyTabs ?>
 
 <?php if (!$migrated): ?>
   <div class="mp-panel is-warn"><span class="mp-panel-title">Rule sets could not be read</span>

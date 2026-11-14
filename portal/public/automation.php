@@ -401,10 +401,9 @@ $statusHtml = static function (array $st): string {
         . ($st['why'] !== '' ? '<span class="fx-sub">' . e($st['why']) . '</span>' : '');
 };
 $scriptNames = array_map(static fn($s) => strtolower((string)($s['name'] ?? '')), $scripts);
-$readyNew = count(array_filter($templates, static fn (array $t): bool => !in_array(strtolower((string)$t['name']), $scriptNames, true)));
 // The row of tabs is Scripts and fixes' own (mp_tab_family 'scripts'): these four parts of this page,
-// then Script assistant and, for an administrator, Approvals. Two of the parts count what they hold.
-$tabCounts = ['runs' => count($runRows), 'library' => count($scripts) + $readyNew];
+// then Script assistant and, for an administrator, Approvals. It is the same row on every page of the
+// group, so it carries no counts here that the others could not show.
 $pausedWhat = (!$schedGateOn && !$eventGateOn) ? 'Scheduled tasks and alert-triggered fixes are'
     : (!$schedGateOn ? 'Scheduled tasks are' : (!$eventGateOn ? 'Alert-triggered fixes are' : ''));
 
@@ -417,7 +416,6 @@ layout_header('Scripts and fixes', $user);
   <?php if ($isAdmin): ?><div class="page-head-actions">
     <a class="btn-ghost" href="automation.php?new=schedule#sec-sched" data-open="sec-sched" data-new="sc">New scheduled task</a>
     <a class="btn-ghost" href="automation.php?new=fix#sec-auto" data-open="sec-auto" data-new="au">New alert-triggered fix</a>
-    <a class="btn-ghost" href="automation_approvals.php">Approvals</a>
   </div><?php endif; ?>
 </div>
 <?php if ($flash): ?><div class="alert<?= $flash[0] === 'ok' ? ' alert-ok' : '' ?>"><?= e($flash[1]) ?></div><?php endif; ?>
@@ -431,7 +429,7 @@ layout_header('Scripts and fixes', $user);
   <p>Nothing runs by itself until an administrator has approved the exact version.</p></div>
   <?php if ($isAdmin): ?><a class="btn-ghost" href="automation_approvals.php">Review approvals</a><?php endif; ?></div>
 <?php endif; ?>
-<?= mp_tabs('Scripts and fixes', mp_tab_family('scripts', $user, $tabCounts), $tab, 'fx-tabs') ?>
+<?= mp_tabs('Scripts and fixes', mp_tab_family('scripts', $user), $tab, 'fx-tabs') ?>
 
 <?php
 /* Guided setup bar (UX sweep 2026-07-29 — founder: "it should automatically navigate from step to step").

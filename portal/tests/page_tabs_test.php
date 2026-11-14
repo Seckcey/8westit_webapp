@@ -73,8 +73,8 @@ $tech = ['role' => 'tech', 'tenant_id' => 2];
 $viewer = ['role' => 'viewer', 'tenant_id' => 2];
 $hrefs = static fn(array $tabs): array => array_map(static fn(array $tab): string => $tab[1], $tabs);
 $scriptsBase = ['automation.php', 'automation.php?tab=library', 'automation.php?tab=activity', 'automation.php?tab=safety', 'automation_assistant.php'];
-t('B1: Scripts and fixes: its four parts and Script assistant for everyone who can open it',
-    $hrefs(mp_tab_family('scripts', $tech)) === $scriptsBase && $hrefs(mp_tab_family('scripts', $viewer)) === $scriptsBase);
+t('B1: Scripts and fixes: its four parts for everyone who can open it, and Script assistant for the staff it lets in',
+    $hrefs(mp_tab_family('scripts', $tech)) === $scriptsBase && $hrefs(mp_tab_family('scripts', $viewer)) === array_slice($scriptsBase, 0, 4));
 t('B2: Approvals is offered to administrators only, last', $hrefs(mp_tab_family('scripts', $admin)) === [...$scriptsBase, 'automation_approvals.php']);
 $counted = mp_tab_family('scripts', $tech, ['runs' => 4, 'library' => 9, 'automation_assistant.php' => 2, 'activity' => 'many']);
 t('B3: a count is added by key or address, and only a whole number', $counted[0][2] === 4 && $counted[1][2] === 9 && $counted[4][2] === 2
@@ -121,7 +121,7 @@ t('B8: every tab is a page that exists (' . implode(', ', $missing) . ')', $miss
 $read = static fn(string $file): string => str_replace("\r\n", "\n", (string)file_get_contents($portal . '/' . (str_contains($file, '/') ? $file : 'public/' . $file)));
 $drawnIn = ['bitdefender.php' => 'lib/bitdefender_workspace_view.php'];   // a page whose row its view draws
 $draws = [
-    'automation.php' => "mp_tabs('Scripts and fixes', mp_tab_family('scripts', \$user, \$tabCounts), \$tab, 'fx-tabs')",
+    'automation.php' => "mp_tabs('Scripts and fixes', mp_tab_family('scripts', \$user), \$tab, 'fx-tabs')",
     'automation_assistant.php' => "mp_tabs('Scripts and fixes', mp_tab_family('scripts', \$user), 'automation_assistant.php')",
     'automation_approvals.php' => "mp_tabs('Scripts and fixes', mp_tab_family('scripts', \$user), 'automation_approvals.php')",
     'noc.php' => "mp_tabs('Health board', mp_tab_family('health', \$user), 'noc.php')",
@@ -143,6 +143,7 @@ $draws = [
 foreach ($draws as $file => $call) {
     t("C1: $file draws its group's row, marked as itself", substr_count($read($drawnIn[$file] ?? $file), $call) === 1);
 }
+t('C1: policy_preview.php shows Policies\' row on the picker and on one computer\'s rules alike', substr_count($read('policy_preview.php'), '<?= $policyTabs ?>') === 2);
 t('C1: Westy\'s pages ask for the queue the reader may open, and bitdefender.php hands its reader to the view',
     str_contains($read('westy.php'), '$queueOpen = mp_westy_hub_queue_open($pdo,$user);') && str_contains($read('westy_diag.php'), '$queueOpen = westy_queue_open_for($pdo, $user);')
     && str_contains($read('bitdefender.php'), "\$model = compact('user', "));
@@ -160,6 +161,13 @@ foreach ($pending as $file => $why) {
 }
 t('C4: Scripts and fixes\' old hand-built row is gone', !str_contains($read('automation.php'), 'role="navigation" aria-label="Scripts and fixes"')
     && !str_contains($read('policies.php'), 'role="tablist"'));
+$css = $read('public/assets/css/app.css'); $js = $read('public/assets/js/app.js');
+$phone = substr($css, (int)strpos($css, '@media(max-width:780px){' . "\n" . '  .seg.mp-tabs{'));
+t('C5: on a phone a row keeps one line and scrolls sideways, with an edge shade only while there is more, and the current tab is scrolled into view',
+    str_starts_with($phone, "@media(max-width:780px){\n  .seg.mp-tabs{flex-wrap:nowrap;overflow-x:auto;")
+    && substr_count(substr($phone, 0, (int)strpos($phone, "\n}\n")), ' no-repeat local') === 2 && substr_count(substr($phone, 0, (int)strpos($phone, "\n}\n")), ' no-repeat scroll') === 2
+    && str_contains($js, "row.scrollLeft += (tab.left - box.left) - (box.width - tab.width) / 2;")
+    && !str_contains(substr($js, (int)strpos($js, '/* A row of tabs (mp_tabs()'), 900), 'scrollIntoView'));
 t('C4: Protection\'s old hand-built row is gone, page and stylesheet', !str_contains($read('lib/bitdefender_workspace_view.php'), 'bd-tabs')
     && !str_contains($read('public/assets/css/bitdefender.css'), 'bd-tabs'));
 

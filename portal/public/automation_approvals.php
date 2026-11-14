@@ -360,8 +360,8 @@ $issueReviewToken = static function (array $ctx) use ($user, $nowTs, $MP_REVIEW_
 // search, nothing cached. Its forms post back to this page and it has no script of its own.
 layout_header('Automation Approvals', $user, false, true);
 ?>
-<link rel="stylesheet" href="assets/css/approvals.css?v=<?= e(MP_ASSET_VER) ?>-approvals3">
-<div class="page-head"><h2>Automation Approvals</h2><a class="btn-sm btn-ghost" href="automation.php">Back to Scripts and fixes</a></div>
+<link rel="stylesheet" href="assets/css/approvals.css?v=<?= e(MP_ASSET_VER) ?>-approvals4">
+<div class="page-head"><h2>Automation Approvals</h2></div>
 <p class="page-sub">Nothing runs by itself until someone approves the exact version shown here. Approving does not turn anything on.</p>
 <?= mp_tabs('Scripts and fixes', mp_tab_family('scripts', $user), 'automation_approvals.php') ?>
 <?php if ($flash): ?><div class="alert<?= $flash[0] === 'ok' ? ' alert-ok' : '' ?>"><?= e($flash[1]) ?></div><?php endif; ?>
@@ -380,11 +380,15 @@ if ($mpGuide): ?>
 </section>
 <?php endif; ?>
 
+<?php /* A filter of this page's list, under the Scripts and fixes row of tabs: its own "Show" label says so. */ ?>
+<div class="ap-filter">
+<span class="ap-filter-label" aria-hidden="true">Show</span>
 <nav class="seg ap-tabs" aria-label="Approvals by decision">
   <?php foreach ($TAB_LABEL as $key => $label): ?>
   <a class="seg-btn<?= $key === $tab ? ' is-on' : '' ?>" href="?tab=<?= e($key) ?>"<?= $key === $tab ? ' aria-current="page"' : '' ?>><?= e($label) ?> <small><?= (int)$counts[$key] ?></small></a>
   <?php endforeach; ?>
 </nav>
+</div>
 
 <?php if (!$shown): ?>
   <?php if ($tab === 'waiting'): ?>

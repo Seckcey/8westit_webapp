@@ -408,9 +408,10 @@ function mp_tabs(string $label, array $tabs, string $current, string $class = ''
 
 /**
  * The groups of screens that share a row of tabs, for mp_tabs(), with what each reader is offered.
- * A tab is listed only for a reader the rail would show that page to: Approvals, Compliance packs and
- * every Policies tab to administrators, Protection and Westy to administrators and technicians, Platform
- * operations to the house's administrators. An unknown group is no tabs.
+ * A tab is listed only for a reader the rail would show that page to, or that the page itself lets in:
+ * Approvals, Compliance packs and every Policies tab to administrators; Protection, Westy and Script
+ * assistant to administrators and technicians; Platform operations to the house's administrators. An
+ * unknown group is no tabs.
  *
  * - scripts:    Scripts and fixes' own four parts (in automation.php, by key), Script assistant, Approvals
  * - health:     Health board now (noc.php) and its unusual behaviour (baselines.php)
@@ -441,8 +442,8 @@ function mp_tab_family(string $group, array $u, array $counts = [], array $conte
             ['Fix library', 'automation.php?tab=library', null, 'library'],
             ['Activity', 'automation.php?tab=activity', null, 'activity'],
             ['Safety checks', 'automation.php?tab=safety', null, 'safety'],
-            ['Script assistant', 'automation_assistant.php'],
-        ], $admin ? [['Approvals', 'automation_approvals.php']] : []),
+        ], $staff ? [['Script assistant', 'automation_assistant.php']] : [],   // automation_assistant.php lets in staff only
+            $admin ? [['Approvals', 'automation_approvals.php']] : []),
         'health' => [['Now', 'noc.php'], ['Unusual behaviour', 'baselines.php']],
         'policies' => $admin ? [
             ['Groups', 'policies.php?tab=groups'],

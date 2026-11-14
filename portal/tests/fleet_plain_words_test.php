@@ -196,8 +196,7 @@ $pages = [
          'It does not check afterwards whether the alert cleared.', "' minutes on each computer'", "' times a day in total'", 'data-local-time="', 'with your own time beside each one',
          '<h3>Alert-triggered fixes</h3>', "'automation' => 'Alert-triggered fixes'",
          // the four tabs, the one status per row, and the buttons that used to sit behind "Advanced"
-         "\$tabCounts = ['runs' => count(\$runRows), 'library' => count(\$scripts) + \$readyNew];",
-         "<?= mp_tabs('Scripts and fixes', mp_tab_family('scripts', \$user, \$tabCounts), \$tab, 'fx-tabs') ?>",
+         "<?= mp_tabs('Scripts and fixes', mp_tab_family('scripts', \$user), \$tab, 'fx-tabs') ?>",
          "'Waiting for approval'", "'Rejected'", "'Off'", "'Paused by server setting'", "'Cannot run'", "return \$st('on', 'On', 'tag-st-resolved', '');",
          '<b>Nothing runs by itself yet</b><span>Pick a ready-made fix and choose when it should run.</span>', '>Browse ready-made fixes</a>',
          'data-new="sc">New scheduled task</a>', 'data-new="au">New alert-triggered fix</a>', '>New script</a>', '>Use this fix</button>', '">Schedule</a>',
