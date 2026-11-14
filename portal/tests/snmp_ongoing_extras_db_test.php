@@ -65,7 +65,8 @@ try{
     $admin->exec("CREATE DATABASE $quoted CHARACTER SET utf8mb4 COLLATE utf8mb4_bin");
     $pdo=new PDO($dsn.';dbname='.$schema,$user,$pass,$opts);$pdo->exec("SET time_zone = '+00:00'");
     $pdo->exec("CREATE TABLE tenants(id INT UNSIGNED NOT NULL,status ENUM('active','suspended','closed') NOT NULL DEFAULT 'active',PRIMARY KEY(id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin");
-    $pdo->exec('CREATE TABLE users(id INT UNSIGNED NOT NULL,tenant_id INT UNSIGNED NOT NULL,PRIMARY KEY(id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin');
+    $pdo->exec("CREATE TABLE users(id INT UNSIGNED NOT NULL,tenant_id INT UNSIGNED NOT NULL,username VARCHAR(64) NOT NULL DEFAULT '',role ENUM('admin','tech') NOT NULL DEFAULT 'admin',is_active TINYINT(1) NOT NULL DEFAULT 1,PRIMARY KEY(id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin");
+    $pdo->exec("CREATE TABLE audit_log(id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,tenant_id INT UNSIGNED NULL,user_id INT UNSIGNED NULL,agent_id INT UNSIGNED NULL,action VARCHAR(64) NOT NULL,detail VARCHAR(512) NOT NULL DEFAULT '',ip VARCHAR(45) NOT NULL DEFAULT '',created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,PRIMARY KEY(id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin");
     $pdo->exec('CREATE TABLE clients(id INT UNSIGNED NOT NULL,tenant_id INT UNSIGNED NOT NULL,PRIMARY KEY(id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin');
     $pdo->exec('CREATE TABLE sites(id INT UNSIGNED NOT NULL,client_id INT UNSIGNED NOT NULL,PRIMARY KEY(id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin');
     $pdo->exec("CREATE TABLE agents(id INT UNSIGNED NOT NULL,tenant_id INT UNSIGNED NOT NULL,client_id INT UNSIGNED NULL,
@@ -77,14 +78,15 @@ try{
     foreach(['2026-08-13_phase7_3_snmp_foundation.sql','2026-08-13_phase7_3_snmp_client_secrets.sql',
         '2026-08-14_phase7_3_snmp_health_monitoring.sql','2026-08-14_phase7_3_snmp_interfaces.sql',
         '2026-08-15_phase7_3_snmp_lldp_topology.sql',
-        '2026-08-16_phase7_3_snmp_interface_history.sql','2026-08-16_phase7_3_snmp_network_rules.sql']as$file)
+        '2026-08-16_phase7_3_snmp_interface_history.sql','2026-08-16_phase7_3_snmp_network_rules.sql',
+        '2026-11-15_snmp_discovery_consents.sql']as$file)
         mp_test_execute_sql_file($pdo,$migrations.$file);
 
     $portal=dirname(__DIR__);
     foreach(['bootstrap.php','snmp_foundation.php','tenancy.php','capabilities.php','snmp_collector_contract.php',
         'snmp_polling.php','snmp_network_alerts.php','snmp_health_monitoring.php','snmp_health_pilot_stop.php',
         'snmp_health_pilot.php','snmp_health_assignment.php','snmp_interface_history.php','snmp_network_rules.php',
-        'snmp_interfaces.php','snmp_lldp_topology.php','snmp_monitoring_gate_notice.php']as$file)
+        'snmp_interfaces.php','snmp_lldp_topology.php','snmp_monitoring_gate_notice.php','snmp_discovery_consent.php']as$file)
         if(!copy($portal.'/lib/'.$file,$root.'/portal/lib/'.$file))throw new RuntimeException('fixture copy failed');
     $master=str_repeat('M',32);
     $health=['discovery_enabled'=>false,'polling_enabled'=>true,'interfaces_enabled'=>false,'lldp_topology_enabled'=>false,
@@ -105,7 +107,7 @@ try{
     require_once $root.'/portal/lib/snmp_monitoring_gate_notice.php';
 
     $pdo->exec("INSERT INTO tenants(id,status)VALUES(1,'active')");
-    $pdo->exec('INSERT INTO users(id,tenant_id)VALUES(1,1)');
+    $pdo->exec("INSERT INTO users(id,tenant_id,username,role)VALUES(1,1,'rpm-admin','admin')");
     $pdo->exec('INSERT INTO clients(id,tenant_id)VALUES(11,1)');
     $pdo->exec('INSERT INTO sites(id,client_id)VALUES(111,11)');
     $now=new DateTimeImmutable('now',new DateTimeZone('UTC'));
@@ -367,9 +369,12 @@ try{
     $gated=snmp_collector_claim($pdo,10,$scanClock);
     $setSnmp($health);
     ox_t('through the config file the gate still turns scanning off beside an admission (it opens only in the gate change)',($gated['status']??'')==='disabled');
+    $noConsent=snmp_collector_claim($pdo,10,$scanClock,$scanSettings,$runtimeScope);
+    require_once $root.'/portal/lib/snmp_discovery_consent.php';snmp_discovery_consent_record($pdo,1,11,5,1,'ALLOW_NETWORK_SCAN');
     $scanClaim=snmp_collector_claim($pdo,10,$scanClock,$scanSettings,$runtimeScope);
-    ox_t('with the runtime scope and health clear, a scan is claimed on profile 5 only',
-        ($scanClaim['status']??'')==='assigned'&&(int)($scanClaim['lease']['profile_id']??0)===5);
+    ox_t('with the runtime scope and health clear, a scan needs consent and is then claimed on profile 5 only',
+        ($noConsent['status']??'')==='no_assignment'
+        &&($scanClaim['status']??'')==='assigned'&&(int)($scanClaim['lease']['profile_id']??0)===5);
     if(($scanClaim['status']??'')==='assigned')snmp_collector_release($pdo,10,(string)$scanClaim['lease']['lease_token'],(int)$scanClaim['lease']['generation']);
     $writeState($admission);
     $pdo->exec('UPDATE network_collectors SET is_enabled=0 WHERE tenant_id=1 AND id=9');

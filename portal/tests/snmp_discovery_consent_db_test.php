@@ -77,7 +77,7 @@ try{
  consent_t('a demoted, disabled or moved admin lapses the consent, and restoring them restores it',!in_array(false,$lapse,true)&&$valid());
 
  /* A running scan beside health stops at once when consent is revoked. */
- $scope=['restricted'=>true,'profile_ids'=>[1],'health_profile_ids'=>[]];$clock=new DateTimeImmutable('now',new DateTimeZone('UTC'));
+ $scope=['restricted'=>true,'profile_ids'=>[1],'health_profile_ids'=>[],'health_device_ids'=>[]];$clock=new DateTimeImmutable('now',new DateTimeZone('UTC'));
  $claim=snmp_collector_claim($pdo,10,$clock,$settings,$scope);$lease=$claim['lease']??[];
  $material=($claim['status']??'')==='assigned'?snmp_polling_materialize_assignment($pdo,10,str_repeat('B',43),$lease,$settings):[];
  $runId=(int)($material['run_id']??0);
