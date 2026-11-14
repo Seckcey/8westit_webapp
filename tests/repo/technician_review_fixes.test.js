@@ -107,6 +107,19 @@ test('Alerts: ticked rows act together through the requests a row sends, one ale
   assert.match(attentionCss, /\.alerts-page \.alerts-table tbody tr\.is-selected\{background:var\(--mp-accent-soft\)\}/);
   assert.match(attentionCss, /\.alerts-page \.alerts-table th\.alert-c-select \.alert-select-label\{display:none\}/, 'no control hides in the clipped column heads');
   assert.ok(read('portal/tests/screens_gallery.mjs').includes("{ state: 'rows-ticked',"), 'the gallery photographs the bar');
+
+  // the held bar covers the gap under it, so rows scrolling past do not show through it
+  assert.match(attentionCss, /\.alerts-page \.alert-bulk::after\{content:'';position:absolute;left:-1px;right:-1px;top:calc\(100% \+ 1px\);height:13px;background:var\(--surface\);pointer-events:none\}/);
+  // a phone keeps the bar to two rows: Pause and "Select all" wait behind More, which a wider screen does not show
+  // More is the "…" button each row has, named for what it holds
+  assert.ok(alerts.includes('<button type="button" id="alert-bulk-more-toggle" class="btn-sm btn-ghost alert-bulk-more-toggle" aria-expanded="false" aria-controls="alert-bulk-more" aria-label="More choices for the selected alerts"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false">'));
+  // in a wide font the count gives way, so Clear never drops to a third row
+  assert.match(attentionCss, /\.alerts-page \.alert-bulk-count\{order:1;flex:1 1 0;min-width:0;overflow:hidden;text-overflow:ellipsis\}/);
+  const moreBlock = alerts.slice(alerts.indexOf('<div id="alert-bulk-more" class="alert-bulk-more">'), alerts.indexOf('id="alert-bulk-clear"'));
+  assert.ok(moreBlock.includes('id="alert-bulk-mute"') && moreBlock.includes('id="alert-bulk-all"') && !moreBlock.includes('id="alert-bulk-ack"'), 'More holds Pause and Select all only');
+  assert.match(attentionCss, /\.alerts-page \.alert-bulk-more-toggle\{display:none\}\s*\.alerts-page \.alert-bulk-more\{display:contents\}/, 'wider, More is not shown and what it holds sits in the row');
+  assert.match(attentionCss, /\.alerts-page \.alert-bulk::before\{content:'';order:4;flex:1 1 100%;height:0\}/, 'on a phone the main choices start a row of their own');
+  assert.ok(alerts.includes('if (bar.hidden) setMore(false);') && alerts.includes('if (!more) setMore(false);'), 'More closes with the bar, and when it has nothing behind it');
 });
 
 test('Needs attention: every filter tab is in view on a phone', () => {
@@ -328,7 +341,7 @@ test('Release fixes: Mute keeps its length beside it, Owner fits, and a computer
   const native = read('portal/lib/native_workspace.php');
   assert.ok(native.includes("'View computer details'") && !native.includes("'View device details'"));
   // changed stylesheets carry a new suffix
-  assert.ok(alerts.includes('attention.css?v=<?= e(MP_ASSET_VER) ?>-alerts5">'));
+  assert.ok(alerts.includes('attention.css?v=<?= e(MP_ASSET_VER) ?>-alerts6">'));
   assert.ok(computers.includes('computers.css?v=<?= e(MP_ASSET_VER) ?>-cl4">') && dashboard.includes('-cl4">'));
 });
 

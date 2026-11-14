@@ -17,7 +17,7 @@ if ($reminderClients === []) $rcfg = null;
 
 layout_header('Alerts', $user);
 ?>
-<link rel="stylesheet" href="assets/css/attention.css?v=<?= e(MP_ASSET_VER) ?>-alerts5">
+<link rel="stylesheet" href="assets/css/attention.css?v=<?= e(MP_ASSET_VER) ?>-alerts6">
 <div class="alerts-page alerts-triage">
 <div class="page-head">
   <div><h2>Alerts</h2><p id="alert-triage-summary" class="muted">See what needs a look and who is reviewing it.</p></div>
@@ -77,13 +77,19 @@ layout_header('Alerts', $user);
       <div class="alert-bulk-actions">
         <button type="button" id="alert-bulk-ack" class="btn-sm btn-ghost">I'm on it</button>
         <button type="button" id="alert-bulk-resolve" class="btn-sm btn-ghost">Mark resolved</button>
-        <span id="alert-bulk-mute" class="alert-bulk-mute">
-          <label for="alert-bulk-minutes">Pause notifications for</label>
-          <select id="alert-bulk-minutes"><option value="15">15 minutes</option><option value="60" selected>1 hour</option><option value="240">4 hours</option><option value="1440">1 day</option></select>
-          <button type="button" id="alert-bulk-pause" class="btn-sm btn-ghost">Pause</button>
-        </span>
-        <button type="button" id="alert-bulk-all" class="btn-sm btn-ghost"></button>
-        <button type="button" id="alert-bulk-clear" class="btn-sm btn-ghost">Clear selection</button>
+        <?php /* On a narrow screen the bar keeps to two rows: the count with More (the "…" button, as on each
+                 row) and Clear, then the two main choices. Pause and "Select all" wait behind More there;
+                 wider, they sit in the row and More is not shown. */ ?>
+        <button type="button" id="alert-bulk-more-toggle" class="btn-sm btn-ghost alert-bulk-more-toggle" aria-expanded="false" aria-controls="alert-bulk-more" aria-label="More choices for the selected alerts"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg></button>
+        <div id="alert-bulk-more" class="alert-bulk-more">
+          <span id="alert-bulk-mute" class="alert-bulk-mute">
+            <label for="alert-bulk-minutes">Pause notifications for</label>
+            <select id="alert-bulk-minutes"><option value="15">15 minutes</option><option value="60" selected>1 hour</option><option value="240">4 hours</option><option value="1440">1 day</option></select>
+            <button type="button" id="alert-bulk-pause" class="btn-sm btn-ghost">Pause</button>
+          </span>
+          <button type="button" id="alert-bulk-all" class="btn-sm btn-ghost"></button>
+        </div>
+        <button type="button" id="alert-bulk-clear" class="btn-sm btn-ghost alert-bulk-clear">Clear selection</button>
       </div>
       <div id="alert-bulk-note" class="alert-bulk-note" hidden></div>
     </div>
@@ -589,6 +595,12 @@ layout_header('Alerts', $user);
     if (target) target.focus({ preventScroll: true });
   }
 
+  /** Open or close what waits behind More on a narrow screen. A wider screen shows it in the bar anyway. */
+  function setMore(open) {
+    $('alert-bulk').classList.toggle('is-more-open', open);
+    $('alert-bulk-more-toggle').setAttribute('aria-expanded', open ? 'true' : 'false');
+  }
+
   function updateBulk() {
     const chosen = pickedAlerts(), pickable = shown.filter(canPick);
     const all = $('alert-select-all');
@@ -601,6 +613,7 @@ layout_header('Alerts', $user);
     // A list of what could not be changed keeps the bar open until the next choice or Dismiss, even when none
     // of those alerts is on screen any more.
     bar.hidden = chosen.length === 0 && !lastProblem;
+    if (bar.hidden) setMore(false);
     if (!bulkBusy && chosen.length !== heardCount) {
       say(chosen.length ? chosen.length + ' selected' : 'No alerts selected');
       heardCount = chosen.length;
@@ -620,6 +633,11 @@ layout_header('Alerts', $user);
       $('alert-bulk-all').hidden = chosen.length === pickable.length;
       $('alert-bulk-all').textContent = 'Select all ' + pickable.length + ' shown';
       $('alert-bulk-all').disabled = bulkBusy;
+      // More (narrow screens only) is offered while it has something behind it.
+      const more = !$('alert-bulk-mute').hidden || !$('alert-bulk-all').hidden;
+      $('alert-bulk-more-toggle').hidden = !more;
+      $('alert-bulk-more-toggle').disabled = bulkBusy;
+      if (!more) setMore(false);
       $('alert-bulk-clear').disabled = bulkBusy;
       $('alert-bulk-clear').textContent = chosen.length ? 'Clear selection' : 'Dismiss';
       const note = $('alert-bulk-note');
@@ -1069,6 +1087,15 @@ layout_header('Alerts', $user);
   });
   $('alert-bulk-all').addEventListener('click', () => { for (const a of shown.filter(canPick)) picked.add(keyOf(a)); syncPicks(); updateBulk(); });
   $('alert-bulk-clear').addEventListener('click', () => { picked.clear(); lastProblem = null; syncPicks(); updateBulk(); });
+  $('alert-bulk-more-toggle').addEventListener('click', () => setMore(!$('alert-bulk').classList.contains('is-more-open')));
+  // Escape closes More and puts focus back on it (the question dialog handles its own Escape).
+  $('alert-bulk').addEventListener('keydown', (ev) => {
+    const toggle = $('alert-bulk-more-toggle');
+    if (ev.key !== 'Escape' || !$('alert-bulk').classList.contains('is-more-open') || !usable(toggle)) return;
+    const inside = $('alert-bulk-more').contains(document.activeElement) || document.activeElement === toggle;
+    setMore(false);
+    if (inside) toggle.focus();
+  });
   $('alert-bulk-ack').addEventListener('click', (ev) => runBulk('ack', ev.currentTarget));
   $('alert-bulk-resolve').addEventListener('click', (ev) => runBulk('resolve', ev.currentTarget));
   $('alert-bulk-pause').addEventListener('click', (ev) => runBulk('pause', ev.currentTarget));

@@ -397,6 +397,8 @@ SCREEN_STATES['alerts.php'].push(
   { state: 'quiet-hours', steps: [{ click: '#alert-settings-open' }, { click: '#section-tabs [data-section="windows"]' }], roles: ['admin'] },
   // A computer alert and a network incident ticked: the bar, its counts and the network note.
   { state: 'rows-ticked', steps: [{ check: '#alerts-body tr:first-child .alert-pick' }, { check: '#alerts-body .alert-pick[value^="network"]' }] },
+  // On a phone: what waits behind the bar's More (Pause and Select all)
+  { state: 'rows-ticked-more', steps: [{ check: '#alerts-body tr:first-child .alert-pick' }, { click: '#alert-bulk-more-toggle' }], views: ['mobile-light'] },
   // The question before a bulk change: the page's own dialog, here for Mark resolved on two ticked alerts.
   { state: 'bulk-confirm', steps: [{ check: '#alerts-body tr:nth-child(1) .alert-pick' }, { check: '#alerts-body tr:nth-child(2) .alert-pick' }, { click: '#alert-bulk-resolve' }] }
 );

@@ -115,6 +115,35 @@ try {
     assert.equal(await page.locator('#alerts-body tr.is-selected').count(), 2);
     assert.equal(await page.locator('#alert-bulk .btn-primary').count(), 0, 'the bar adds no filled button');
     const focusedId = () => page.evaluate(() => document.activeElement && document.activeElement.id);
+    // On a phone, Pause and "Select all" wait behind More.
+    const more = page.locator('#alert-bulk-more-toggle');
+    const openMore = async () => { if (await more.isVisible() && (await more.getAttribute('aria-expanded')) !== 'true') await more.click(); };
+    if (uid === 1) {
+      assert.ok(await more.isHidden(), 'a wide screen has no More: every choice is in the row');
+      assert.ok(await page.locator('#alert-bulk-all').isVisible());
+      const held = await bar.evaluate((b) => { const s = getComputedStyle(b, '::after'), own = getComputedStyle(b); return { height: s.height, colour: s.backgroundColor, own: own.backgroundColor, bottom: own.bottom }; });
+      assert.equal(held.bottom, '12px');
+      assert.equal(held.height, '13px', 'the gap under the held bar is covered, so rows do not show through it');
+      assert.equal(held.colour, held.own, 'in the colour of the card');
+    } else {
+      // two rows: the count with More and Clear, then the two main choices; no button wraps to a second line
+      const box = await bar.boundingBox();
+      assert.ok(box.height <= 120, 'the bar keeps to two rows on a phone: ' + box.height + 'px');
+      const top = async (selector) => Math.round((await page.locator(selector).boundingBox()).y);
+      assert.equal(await top('#alert-bulk-more-toggle'), await top('#alert-bulk-clear'), 'More and Clear share the first row');
+      assert.equal(await top('#alert-bulk-ack'), await top('#alert-bulk-resolve'), 'the two main choices share the second');
+      assert.ok(await top('#alert-bulk-ack') > await top('#alert-bulk-clear'));
+      for (const b of await page.locator('#alert-bulk button:visible').all()) assert.ok((await b.boundingBox()).height < 50, 'one line: ' + await b.textContent());
+      assert.ok(await page.locator('#alert-bulk-pause').isHidden() && await page.locator('#alert-bulk-all').isHidden(), 'Pause and Select all wait behind More');
+      assert.equal(await more.getAttribute('aria-expanded'), 'false');
+      await more.click();
+      assert.equal(await more.getAttribute('aria-expanded'), 'true');
+      assert.ok(await page.locator('#alert-bulk-all').isVisible(), 'More shows them');
+      await page.keyboard.press('Escape');
+      assert.equal(await more.getAttribute('aria-expanded'), 'false', 'Escape closes More');
+      assert.equal(await focusedId(), 'alert-bulk-more-toggle', 'and focus stays on it');
+      assert.ok(await page.locator('#alert-bulk-all').isHidden());
+    }
     // Escape says no: nothing is sent and focus goes back to the button that asked.
     let before = posts.length;
     await page.locator('#alert-bulk-ack').click();
@@ -205,6 +234,7 @@ try {
 
     // Pause: never sent to an alert that is already paused, so it cannot shorten a pause.
     if (fresh.workflow_ready && !networkPick.is_muted) {
+      await openMore();
       await page.locator('#alert-bulk-minutes').selectOption('240');
       sentMany = await bulkPosts('workflow_mute', async () => {
         await page.locator('#alert-bulk-pause').click();
@@ -262,6 +292,7 @@ try {
       assert.ok(await page.locator('#alert-select-all').isHidden(), 'the hidden column heads hold no hidden control');
       await page.locator('#alerts-body .alert-pick').first().check();
       assert.equal(await page.locator('#alert-bulk-all').textContent(), 'Select all ' + pickable + ' shown');
+      await openMore();
       for (const control of await page.locator('#alert-bulk button:visible, #alert-bulk select:visible, #alerts-body .alert-select-label').all()) {
         const height = (await control.boundingBox()).height;
         assert.ok(height >= 44, 'phone bar control has a 44px target: ' + await control.evaluate((n) => n.outerHTML.slice(0, 120)) + ' is ' + height);

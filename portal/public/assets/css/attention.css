@@ -260,8 +260,14 @@
 .alerts-page .alert-select-label input:focus-visible{outline:2px solid var(--mp-focus);outline-offset:2px}
 .alerts-page .alerts-table tbody tr.is-selected{background:var(--mp-accent-soft)}
 /* The bar for ticked rows: after the list, held at the foot of the window while the list scrolls */
-.alerts-page .alert-bulk{position:sticky;bottom:12px;z-index:10;display:flex;align-items:center;flex-wrap:wrap;gap:8px 14px;margin:12px 0 0;
+.alerts-page .alert-bulk{position:sticky;bottom:12px;z-index:10;display:flex;align-items:center;flex-wrap:wrap;gap:8px 14px;margin:12px 0 14px;
   padding:10px 14px;border:1px solid var(--line-strong);border-radius:var(--r-lg);background:var(--surface);box-shadow:var(--shadow-pop)}
+/* While the bar is held, the gap under it is the card's own colour, so the rows scrolling past stay out of
+   sight. Its bottom margin keeps that strip clear of "How alerts work" when the bar sits after the list. */
+.alerts-page .alert-bulk::after{content:'';position:absolute;left:-1px;right:-1px;top:calc(100% + 1px);height:13px;background:var(--surface);pointer-events:none}
+/* More is for a narrow screen (below); wider, what it holds sits in the row */
+.alerts-page .alert-bulk-more-toggle{display:none}
+.alerts-page .alert-bulk-more{display:contents}
 .alerts-page .alert-bulk-count{color:var(--ink);font-weight:650;font-variant-numeric:tabular-nums;white-space:nowrap}
 .alerts-page .alert-bulk-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
 .alerts-page .alert-bulk-mute{display:inline-flex;align-items:center;flex-wrap:wrap;gap:6px}
@@ -308,12 +314,28 @@
   .alerts-page .alerts-table.has-select td.alert-c-priority{grid-column:2;grid-row:1}
   .alerts-page .alerts-table.has-select td:not(.alert-c-select):not(.alert-c-priority){grid-column:1/-1}
   .alerts-page .alerts-table th.alert-c-select .alert-select-label{display:none}
-  .alerts-page .alert-select-label{min-width:44px;min-height:44px;margin:-10px 0 0 -10px}
-  /* the bar: the count on a line of its own, then the choices in pairs */
-  .alerts-page .alert-bulk{bottom:8px;gap:8px;padding:10px 12px}
-  .alerts-page .alert-bulk-actions,.alerts-page .alert-bulk-mute{width:100%}
-  .alerts-page .alert-bulk-actions>button{flex:1 1 140px;min-height:44px}
-  .alerts-page .alert-bulk-mute select{flex:1 1 auto;min-height:44px}
-  .alerts-page .alert-bulk-mute button{flex:none;min-width:88px;min-height:44px}
+  /* a 44px target that adds no height: the box reaches into the padding above and below it */
+  .alerts-page .alert-select-label{min-width:44px;min-height:44px;margin:-11px 0 -11px -10px}
+  /* the bar keeps to two rows: the count with More ("…") and Clear, then the two main choices side by
+     side. Pause and "Select all" open under them from More. Every target is 44px tall and no label wraps;
+     in a wide font the count gives way before Clear would drop to a row of its own. */
+  .alerts-page .alert-bulk{bottom:8px;gap:0 8px;padding:8px 12px;margin-bottom:10px}
+  .alerts-page .alert-bulk::after{height:9px}
+  .alerts-page .alert-bulk::before{content:'';order:4;flex:1 1 100%;height:0}
+  .alerts-page .alert-bulk-actions{display:contents}
+  .alerts-page .alert-bulk-count{order:1;flex:1 1 0;min-width:0;overflow:hidden;text-overflow:ellipsis}
+  .alerts-page .alert-bulk-more-toggle{order:2;display:inline-flex;width:44px;padding:0}
+  .alerts-page .alert-bulk-more-toggle svg{width:18px;height:18px}
+  .alerts-page .alert-bulk-more-toggle[aria-expanded="true"]{background:var(--surface-2);color:var(--ink)}
+  .alerts-page .alert-bulk-clear{order:3}
+  .alerts-page .alert-bulk #alert-bulk-ack,.alerts-page .alert-bulk #alert-bulk-resolve{order:5;flex:1 1 0;min-width:max-content;margin-top:8px}
+  .alerts-page .alert-bulk-more{order:6;display:none}
+  .alerts-page .alert-bulk.is-more-open .alert-bulk-more{display:flex;flex:1 1 100%;flex-wrap:wrap;align-items:center;gap:8px;margin-top:8px}
+  .alerts-page .alert-bulk-mute{flex:1 1 100%;gap:6px 8px}
   .alerts-page .alert-bulk-mute label{flex:1 1 100%}
+  .alerts-page .alert-bulk-mute select{flex:1 1 auto;min-height:44px}
+  .alerts-page .alert-bulk-mute button{flex:none;min-width:88px}
+  .alerts-page .alert-bulk-more #alert-bulk-all{flex:1 1 100%}
+  .alerts-page .alert-bulk-note{order:7;margin-top:8px}
+  .alerts-page .alert-bulk button{min-height:44px;white-space:nowrap}
 }
