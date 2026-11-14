@@ -269,6 +269,8 @@ try {
     assert.equal(posts.length, 1, 'a yes sends it once');
     assert.equal(posts[0].body.action, 'schedule_delete');
     // a question with a field is asked with the browser's own prompt box: a no is false, a yes the text
+    // (back on a real page first: the yes above left the browser on this test's own "sent" page)
+    await page.goto(base + '/automation.php');
     page.__answer = 'dismiss';
     assert.equal(await page.evaluate(() => window.mpConfirm({ title: 'Name it?', field: { label: 'Name', value: 'A' } })), false);
     page.__answer = 'accept';
