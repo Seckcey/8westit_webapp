@@ -138,7 +138,7 @@ $src = static function (string $rel): string {
 /** [file, strings that must be there, strings that must be gone] */
 $pages = [
     ['public/policies.php',
-        ['See rules for a computer</a>', '>Rule sets</a>', '<h3>Rule sets</h3>', '<option value="global">All computers</option>', '<option value="device">Computer</option>',
+        ['See rules for a computer</a>', "<?= mp_tabs('Policies', mp_tab_family('policies', \$user), 'policies.php?tab=' . \$tab) ?>", '<h3>Rule sets</h3>', '<option value="global">All computers</option>', '<option value="device">Computer</option>',
          "its client's, then the one for all computers. Block lists are the exception: they add up, and a closer rule set can never remove a block set above it.",
          '<h3>Computer groups</h3>', '<div class="row-actions pol-actions">', 'assets/css/fleet-screens.css'],
         ['strongest wins', 'Policy documents', 'Scope type', 'Everyone (global)', 'effective-policy preview', ' beats ', '<h3>Device groups</h3>', '(<code>deny</code>)']],
@@ -178,7 +178,8 @@ $pages = [
          'It does not check afterwards whether the alert cleared.', "' minutes on each computer'", "' times a day in total'", 'data-local-time="', 'with your own time beside each one',
          '<h3>Alert-triggered fixes</h3>', "'automation' => 'Alert-triggered fixes'",
          // the four tabs, the one status per row, and the buttons that used to sit behind "Advanced"
-         "['Runs by itself', 'automation.php', count(\$runRows)]", "'Fix library'", "'Activity'", "'Safety checks'",
+         "\$tabCounts = ['runs' => count(\$runRows), 'library' => count(\$scripts) + \$readyNew];",
+         "<?= mp_tabs('Scripts and fixes', mp_tab_family('scripts', \$user, \$tabCounts), \$tab, 'fx-tabs') ?>",
          "'Waiting for approval'", "'Rejected'", "'Off'", "'Paused by server setting'", "'Cannot run'", "return \$st('on', 'On', 'tag-st-resolved', '');",
          '<b>Nothing runs by itself yet</b><span>Pick a ready-made fix and choose when it should run.</span>', '>Browse ready-made fixes</a>',
          'data-new="sc">New scheduled task</a>', 'data-new="au">New alert-triggered fix</a>', '>New script</a>', '>Use this fix</button>', '">Schedule</a>',
@@ -272,6 +273,11 @@ $pages = [
     ['lib/bitdefender_workspace_view.php', ['<h1>Protection</h1>', 'Provided by <img class="bd-vendor-logo"', 'alt="Bitdefender"', 'aria-label="Protection sections"'], ['<h1><img', 'aria-label="Bitdefender workspace"']],
     ['lib/unifi_account_view.php', ['UniFi is not set up on this Milepost server yet.'], ['additive database migration']],
     ['public/repair_reconciliation.php', ['class="btn-primary">Record ended'], ['class="btn">']],
+    // the rows of tabs Scripts and fixes and Policies share with their other screens (mp_tab_family())
+    ['lib/render.php', ["['Runs by itself', 'automation.php', null, 'runs']", "['Fix library', 'automation.php?tab=library', null, 'library']",
+        "['Activity', 'automation.php?tab=activity', null, 'activity']", "['Safety checks', 'automation.php?tab=safety', null, 'safety']",
+        "['Groups', 'policies.php?tab=groups']", "['Rule sets', 'policies.php?tab=policies']", "['Assignments', 'policies.php?tab=assignments']"],
+        ["'Automatic Fixes'", "'Fix List'"]],
 ];
 foreach ($pages as [$file, $present, $gone]) {
     $text = $src($file);

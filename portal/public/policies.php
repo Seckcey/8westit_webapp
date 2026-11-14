@@ -326,11 +326,7 @@ layout_header('Policies', $user);
 <p class="page-sub">Set rules once for a client, site or group, and change them only where needed. The rule set closest to the computer applies: its own, then its group's, its site's, its client's, then the one for all computers. Block lists are the exception: they add up, and a closer rule set can never remove a block set above it.</p>
 <?php if ($flash): ?><div class="alert<?= $flash[0] === 'ok' ? ' alert-ok' : '' ?>"><?= e($flash[1]) ?></div><?php endif; ?>
 
-<div class="seg" role="tablist">
-  <a class="seg-btn<?= $tab === 'groups' ? ' is-on' : '' ?>" href="policies.php?tab=groups">Groups</a>
-  <a class="seg-btn<?= $tab === 'policies' ? ' is-on' : '' ?>" href="policies.php?tab=policies">Rule sets</a>
-  <a class="seg-btn<?= $tab === 'assignments' ? ' is-on' : '' ?>" href="policies.php?tab=assignments">Assignments</a>
-</div>
+<?= mp_tabs('Policies', mp_tab_family('policies', $user), 'policies.php?tab=' . $tab) ?>
 
 <?php if ($tab === 'groups'): ?>
 <section class="card">

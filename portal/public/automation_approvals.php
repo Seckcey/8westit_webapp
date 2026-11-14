@@ -363,6 +363,7 @@ layout_header('Automation Approvals', $user, false, true);
 <link rel="stylesheet" href="assets/css/approvals.css?v=<?= e(MP_ASSET_VER) ?>-approvals3">
 <div class="page-head"><h2>Automation Approvals</h2><a class="btn-sm btn-ghost" href="automation.php">Back to Scripts and fixes</a></div>
 <p class="page-sub">Nothing runs by itself until someone approves the exact version shown here. Approving does not turn anything on.</p>
+<?= mp_tabs('Scripts and fixes', mp_tab_family('scripts', $user), 'automation_approvals.php') ?>
 <?php if ($flash): ?><div class="alert<?= $flash[0] === 'ok' ? ' alert-ok' : '' ?>"><?= e($flash[1]) ?></div><?php endif; ?>
 
 <?php

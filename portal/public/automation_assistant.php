@@ -30,6 +30,7 @@ layout_header('Script assistant', $user);
 <div class="page-head">
   <h2>Script assistant</h2>
 </div>
+<?= mp_tabs('Scripts and fixes', mp_tab_family('scripts', $user), 'automation_assistant.php') ?>
 
 <?php if (!$enabled): ?>
   <div class="alert alert-info">

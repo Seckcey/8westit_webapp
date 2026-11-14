@@ -215,6 +215,7 @@ function mp_nav_active(): string
         'android_enrollment.php' => 'mobile_devices.php', 'android_reconcile.php' => 'mobile_devices.php',
         'westy_diag.php' => 'westy.php', 'westy_queue.php' => 'westy.php',
         'client_report.php' => 'reports.php', 'compliance_pack.php' => 'reports.php',
+        'automation_assistant.php' => 'automation.php',   // a tab of Scripts and fixes (mp_tab_family 'scripts')
         'automation_review.php' => 'automation.php', 'automation_closeout.php' => 'automation.php',
         'script_audit.php' => 'automation.php', 'automation_approvals.php' => 'automation.php',
         'script_library.php' => 'automation.php', 'script_catalog.php' => 'automation.php',
@@ -364,6 +365,87 @@ function mp_page_head(string $title, array $o = []): void
 }
 
 /**
+ * One row of tabs for screens that belong together: each screen in the group shows the same row, with
+ * its own tab marked, so the screens read as one place and each is one click from the others. Every tab
+ * is a link, so Back, a new browser tab and a bookmark all work. A tab that is a part of this same page
+ * (Scripts and fixes' own four) carries its key as data-tab, for the page's script; a tab that is another
+ * page has no key and is marked by its address.
+ *
+ * Each tab is [label, href, count, key]; the count and the key may be left out or null. Labels are plain
+ * text, escaped here; a count is a whole number shown quietly after the label. An address must be a
+ * relative path, as for mp_crumbs(), or the tab is left out. $current is this page's key or address. A
+ * row of fewer than two tabs is no row and prints nothing.
+ *
+ * Which tabs a reader is offered is the caller's (mp_tab_family()), under the same conditions as the
+ * rail, so the row never offers a page that refuses its reader. It decides no access: every page keeps
+ * its own sign-in and role check.
+ *
+ * @param list<array{0:string,1:string,2?:?int,3?:?string}> $tabs
+ * @param string $label what the row is, for assistive technology ("Scripts and fixes")
+ * @param string $class more classes for the row (letters, digits, - and _), for a page stylesheet's rules
+ */
+function mp_tabs(string $label, array $tabs, string $current, string $class = ''): string
+{
+    $links = [];
+    foreach ($tabs as $tab) {
+        if (!is_array($tab) || !isset($tab[0], $tab[1]) || (string)$tab[0] === '' || (string)$tab[1] === '') continue;
+        $href = (string)$tab[1];
+        if (preg_match('/[\x00-\x20\x7F\\\\]/', $href) === 1 || $href[0] === '/'
+            || str_contains((string)preg_split('~[/?#]~', $href, 2)[0], ':')) continue;   // as mp_crumbs()
+        $key = (string)($tab[3] ?? '');
+        $on = $key !== '' ? $key === $current : $href === $current;
+        $count = isset($tab[2]) && is_int($tab[2]) ? ' <small>' . $tab[2] . '</small>' : '';
+        $links[] = '<a class="seg-btn' . ($on ? ' is-on' : '') . '" href="' . e($href) . '"'
+            . ($key !== '' ? ' data-tab="' . e($key) . '"' : '') . ($on ? ' aria-current="page"' : '') . '>'
+            . e((string)$tab[0]) . $count . '</a>';
+    }
+    if (count($links) < 2) return '';
+    $class = trim((string)preg_replace('/[^A-Za-z0-9_ -]/', '', $class));
+    return '<nav class="seg mp-tabs' . ($class !== '' ? ' ' . $class : '') . '" aria-label="' . e($label) . '">'
+        . implode('', $links) . '</nav>';
+}
+
+/**
+ * The groups of screens that share a row of tabs, for mp_tabs(), with what each reader is offered.
+ * A tab is listed only for a reader the rail would show that page to: Approvals and every Policies tab
+ * to administrators, Platform operations to the house's administrators. An unknown group is no tabs.
+ *
+ * - scripts:  Scripts and fixes' own four parts (in automation.php, by key), Script assistant, Approvals
+ * - health:   Health board now (noc.php) and its unusual behaviour (baselines.php)
+ * - policies: Policies' three parts and the rules one computer gets (policy_preview.php)
+ * - platform: the MSPs this Milepost serves and its email delivery
+ *
+ * @param array<string,int> $counts a quiet number for a tab, by its key or address
+ */
+function mp_tab_family(string $group, array $u, array $counts = []): array
+{
+    $admin = ($u['role'] ?? '') === 'admin';
+    $tabs = match ($group) {
+        'scripts' => array_merge([
+            ['Runs by itself', 'automation.php', null, 'runs'],
+            ['Fix library', 'automation.php?tab=library', null, 'library'],
+            ['Activity', 'automation.php?tab=activity', null, 'activity'],
+            ['Safety checks', 'automation.php?tab=safety', null, 'safety'],
+            ['Script assistant', 'automation_assistant.php'],
+        ], $admin ? [['Approvals', 'automation_approvals.php']] : []),
+        'health' => [['Now', 'noc.php'], ['Unusual behaviour', 'baselines.php']],
+        'policies' => $admin ? [
+            ['Groups', 'policies.php?tab=groups'],
+            ['Rule sets', 'policies.php?tab=policies'],
+            ['Assignments', 'policies.php?tab=assignments'],
+            ['Rules for a computer', 'policy_preview.php'],
+        ] : [],
+        'platform' => $admin && mp_settings_platform($u) ? [['MSPs', 'tenants.php'], ['Email delivery', 'email_test.php']] : [],
+        default => [],
+    };
+    foreach ($tabs as $i => $tab) {
+        $by = (string)($tab[3] ?? $tab[1]);
+        if (isset($counts[$by]) && is_int($counts[$by])) $tabs[$i] = [$tab[0], $tab[1], $counts[$by], $tab[3] ?? null];
+    }
+    return $tabs;
+}
+
+/**
  * The 8 West IT 365 app drawer — the Office-style waffle, in the shared w365 markup that every suite
  * app renders in the same place (top right, before the account menu).
  *
@@ -474,8 +556,7 @@ function mp_nav_pages(array $u): array
         ['Updates', 'patches.php', 'patches patching windows update'],
         ['Software', 'software.php', 'apps applications programs installed'],
         ['Network', 'network.php', 'lan discovery switches printers'],
-        ['Scripts and fixes', 'automation.php', 'automatic fixes automation scheduled tasks repair'],
-        ['Script assistant', 'automation_assistant.php', 'automation assistant write a script'],
+        ['Scripts and fixes', 'automation.php', 'automatic fixes automation scheduled tasks repair script assistant write a script'],
         ['Health board', 'noc.php', 'noc status board wallboard'],
         ['Baselines', 'baselines.php', 'unusual behaviour behavior'],
     ] as [$label, $href, $keys]) {
@@ -707,7 +788,7 @@ function layout_header(
     <?php endif; ?>
     <?php /* A group is closed until a person opens it; it then stays open for them (remembered in
              this browser by the script below) and is always open while the current page is inside it. */ ?>
-    <?php $mpToolPages = ['computers.php', 'alerts.php', 'patches.php', 'software.php', 'network.php', 'automation.php', 'automation_assistant.php', 'noc.php', 'baselines.php']; ?>
+    <?php $mpToolPages = ['computers.php', 'alerts.php', 'patches.php', 'software.php', 'network.php', 'automation.php', 'noc.php', 'baselines.php']; ?>
     <details class="nav-advanced" data-nav-group="tools"<?= in_array($mpActive, $mpToolPages, true) ? ' open data-nav-current' : '' ?>>
     <summary><span class="nav-group-label">Technician tools</span><?= mp_nav_chevron() ?></summary>
     <div class="nav-advanced-links">
@@ -717,7 +798,6 @@ function layout_header(
     <?php mp_nav_link('software.php', 'software', 'Software', $mpActive); ?>
     <?php mp_nav_link('network.php', 'network', 'Network', $mpActive); ?>
     <?php mp_nav_link('automation.php', 'fixes', 'Scripts and fixes', $mpActive); ?>
-    <?php mp_nav_link('automation_assistant.php', 'script', 'Script assistant', $mpActive); ?>
     <?php mp_nav_link('noc.php', 'noc', 'Health board', $mpActive); ?>
     <?php mp_nav_link('baselines.php', 'baseline', 'Baselines', $mpActive); ?>
     </div>

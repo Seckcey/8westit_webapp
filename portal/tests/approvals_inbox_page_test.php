@@ -14,6 +14,7 @@
  */
 declare(strict_types=1);
 if (PHP_SAPI !== 'cli') exit(2);
+require_once __DIR__ . '/page_head_standin.php';
 $count = 0;
 function inbox_check(bool $ok, string $why): void { global $count; if (!$ok) throw new RuntimeException($why); ++$count; }
 
@@ -38,7 +39,7 @@ function audit(...$args): void {}
 function layout_header(...$args): void { $GLOBALS['title'] = (string)$args[0]; }
 function mp_nav_icon(string $name): string { return '<svg class="nav-ico" data-icon="' . htmlspecialchars($name, ENT_QUOTES, 'UTF-8') . '"></svg>'; }
 function layout_footer(...$args): void {}
-PHP);
+PHP . "\n" . tabs_source());   // the real row of tabs (lib/render.php), as the page prints it
 file_put_contents($root . '/lib/scripts.php', <<<'PHP'
 <?php
 function scripts_list(): array { return array_map(static fn (int $id): array => ['id' => $id], array_keys($GLOBALS['fx']['script'])); }

@@ -15,6 +15,7 @@
  */
 declare(strict_types=1);
 if (PHP_SAPI !== 'cli') exit(2);
+require_once __DIR__ . '/page_head_standin.php';
 $count = 0;
 function fixes_check(bool $ok, string $why): void { global $count; if (!$ok) throw new RuntimeException($why); ++$count; }
 
@@ -56,7 +57,7 @@ function time_ago(?string $when): string { return $when ? 'some time ago' : 'nev
 function audit(...$args): void {}
 function layout_header(...$args): void { $GLOBALS['title'] = (string)$args[0]; }
 function layout_footer(...$args): void { $GLOBALS['footer_calls'] = ($GLOBALS['footer_calls'] ?? 0) + 1; }
-PHP);
+PHP . "\n" . tabs_source());   // the real row of tabs (lib/render.php), as the page prints it
 file_put_contents($root . '/lib/tenancy.php', <<<'PHP'
 <?php
 function tenant_require(): int { return 1; }

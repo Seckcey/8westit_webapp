@@ -161,6 +161,7 @@ jobs:
           php portal/tests/suite_apps_test.php
           php portal/tests/suite_chrome_test.php
           php portal/tests/navigation_shell_test.php
+          php portal/tests/page_tabs_test.php
           php portal/tests/page_head_test.php
           php portal/tests/palette_data_test.php
           php portal/tests/vuln_test.php
