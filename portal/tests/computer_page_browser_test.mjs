@@ -816,6 +816,19 @@ try {
     await phone.page.locator('[data-tl-list] .ws-tl-item').first().waitFor();
     for (const b of await phone.page.locator('[data-tl-filter]').all()) { const box = await b.boundingBox(); assert.ok(box.height >= 44 && box.x >= 0 && box.x + box.width <= 391, 'a 44px filter button on the screen'); }
     assert.ok(await phone.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'no sideways scrolling on Activity');
+    // the way back up above the name stays on one line on a phone, so its "/" never starts a line: a long
+    // client name gives way instead (Bayside Accounting Group, the Linux computer's client)
+    await phone.page.goto(base + '/native_device.php?id=' + linux);
+    // 390 wide, and 320 (the narrowest phone, where even Windows' fonts run out of room)
+    for (const width of [390, 320]) {
+      await phone.page.setViewportSize({ width, height: 900 });
+      const crumbs = await phone.page.locator('.mp-crumbs li').evaluateAll((list) => list.map((li) => { const r = li.getBoundingClientRect(); return { top: Math.round(r.top), left: r.left, right: r.right }; }));
+      assert.equal(crumbs.length, 2);
+      assert.equal(crumbs[0].top, crumbs[1].top, width + 'px: the two crumbs share one line');
+      const trail = await phone.page.locator('.mp-crumbs').boundingBox();
+      assert.ok(crumbs[1].left > crumbs[0].right && crumbs[1].right <= trail.x + trail.width + 1 && trail.x + trail.width <= width + 1, width + 'px: the client crumb follows the first, inside the trail and the screen');
+      assert.equal(await phone.page.locator('.mp-crumbs a').nth(1).innerText(), 'Bayside Accounting Group', 'the whole name is still the link\'s text');
+    }
     await phone.context.close();
   }
 

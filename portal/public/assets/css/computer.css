@@ -104,6 +104,13 @@ html[data-theme="dark"] .ep-meter meter::-webkit-meter-bar{background:var(--mp-c
    technician asks for first. Shown above every tab. ── */
 .cp-head{row-gap:14px}
 .cp-head .cp-head-name{min-width:0}
+/* The way back up above the name stays on one line, so its "/" never starts a line of its own on a phone:
+   the client's name gives way (…) instead. The full name is under the name, in the facts. */
+.mp-crumbs:has(+ .cp-head) ol{flex-wrap:nowrap}
+.mp-crumbs:has(+ .cp-head) li{flex:none}
+.mp-crumbs:has(+ .cp-head) li:last-child{flex:0 1 auto;min-width:0}
+.mp-crumbs:has(+ .cp-head) li:last-child a{display:block;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;line-height:36px}
+@media(max-width:780px){.mp-crumbs:has(+ .cp-head) li:last-child a{line-height:44px}}
 .cp-actions{flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:10px}
 .cp-actions .ep-actions-menu{margin-left:0}
 .cp-actions .cp-wake{display:inline-flex;margin:0}
