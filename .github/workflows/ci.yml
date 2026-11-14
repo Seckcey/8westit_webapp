@@ -349,6 +349,7 @@ jobs:
           php portal/tests/snmp_discovery_claim_scope_db_test.php
           php portal/tests/snmp_discovery_ownership_db_test.php
           php portal/tests/snmp_discovery_consent_db_test.php
+          php portal/tests/snmp_discovery_limits_db_test.php
           php portal/tests/snmp_provisioning_db_test.php
           php portal/tests/snmp_client_secrets_db_test.php
           php portal/tests/unifi_network_db_test.php

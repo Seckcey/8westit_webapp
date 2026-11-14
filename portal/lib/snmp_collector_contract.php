@@ -424,6 +424,60 @@ function snmp_discovery_health_clear(PDO $pdo,int $tenantId,int $agentId,array $
     return true;
 }
 
+/** Beside health a scan runs gently: these limits go to the agent in the lease (1.26.24 honours them). */
+const MP_SNMP_DISCOVERY_LIMITS = ['max_concurrency'=>8,'timeout_ms'=>1500,'retries'=>1,'deadline_sec'=>150];
+/** Beside health each range is at most a /22 (1024 addresses). */
+const MP_SNMP_DISCOVERY_MAX_RANGE_HOSTS = 1024;
+/** Beside health a profile is scanned at most once an hour, and a tenant at most this many times a UTC day. */
+const MP_SNMP_DISCOVERY_MIN_INTERVAL_MIN = 60;
+const MP_SNMP_DISCOVERY_DAILY_RUNS = 24;
+
+/**
+ * The collector computer's own IPv4 addresses: its reported local_ip and the address other agents'
+ * LAN scans saw for it (newest first, last 7 days). Scans beside health stay on the collector's
+ * own network: a range must contain one of these.
+ * @return list<string>
+ */
+function snmp_discovery_collector_addresses(PDO $pdo,int $tenantId,int $clientId,int $agentId):array
+{
+    /* agents carries tenant_id but is not on the seam's list, so this is a direct prepared read with the predicate. */
+    $own=$pdo->prepare('SELECT a.local_ip FROM agents a WHERE a.id=? AND a.tenant_id=? AND a.client_id=?');
+    $own->execute([$agentId,$tenantId,$clientId]);$ips=[];
+    $local=(string)($own->fetchColumn()?:'');if(filter_var($local,FILTER_VALIDATE_IP,FILTER_FLAG_IPV4)!==false)$ips[]=$local;
+    $has=$pdo->prepare("SELECT 1 FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='lan_nodes' LIMIT 1");
+    $has->execute();
+    if($has->fetchColumn()!==false){
+        $seen=$pdo->prepare('SELECT ln.ip FROM lan_nodes ln JOIN agents a ON a.id=ln.matched_agent_id
+            WHERE a.id=? AND a.tenant_id=? AND ln.client_id=? AND ln.last_seen_at>=UTC_TIMESTAMP()-INTERVAL 7 DAY
+            ORDER BY ln.last_seen_at DESC LIMIT 4');
+        $seen->execute([$agentId,$tenantId,$clientId]);
+        foreach($seen->fetchAll(PDO::FETCH_COLUMN)as$ip)if(filter_var((string)$ip,FILTER_VALIDATE_IP,FILTER_FLAG_IPV4)!==false)$ips[]=(string)$ip;
+    }
+    return array_values(array_unique($ips));
+}
+
+/** Every range is at most a /22 and contains one of the collector's own addresses. */
+function snmp_discovery_ranges_allowed(array $cidrs,array $collectorIps):bool
+{
+    if($cidrs===[]||$collectorIps===[])return false;
+    foreach($cidrs as$cidr){
+        if(!preg_match('/^(\d+\.\d+\.\d+\.\d+)\/(\d+)$/D',(string)$cidr,$m))return false;
+        $prefix=(int)$m[2];$size=2**(32-$prefix);if($size>MP_SNMP_DISCOVERY_MAX_RANGE_HOSTS)return false;
+        $start=ip2long($m[1]);if($start===false)return false;$inside=false;
+        foreach($collectorIps as$ip){$n=ip2long($ip);if($n!==false&&$n>=$start&&$n<$start+$size){$inside=true;break;}}
+        if(!$inside)return false;
+    }
+    return true;
+}
+
+/** Scans already started for this tenant since UTC midnight. */
+function snmp_discovery_runs_today(PDO $pdo,int $tenantId,DateTimeImmutable $clock):int
+{
+    $midnight=snmp_collector_db_time($clock->setTime(0,0,0));
+    $st=tenant_prepare($pdo,'SELECT COUNT(*) FROM network_scan_runs r WHERE r.tenant_id=? AND r.queued_at>=?',$tenantId);
+    $st->execute([$tenantId,$midnight]);return(int)$st->fetchColumn();
+}
+
 /** @return array{status:string,lease?:array<string,mixed>} */
 function snmp_collector_claim(
     PDO $pdo,
@@ -455,6 +509,14 @@ function snmp_collector_claim(
             || !snmp_discovery_health_clear($pdo,$tenantId,$authenticatedAgentId,$scope['health_device_ids'],$clock))) {
             $pdo->rollBack();
             return ['status' => 'no_assignment'];
+        }
+        $collectorIps = [];
+        if ($scope['restricted']) {
+            if (snmp_discovery_runs_today($pdo,$tenantId,$clock) >= MP_SNMP_DISCOVERY_DAILY_RUNS) {
+                $pdo->rollBack();
+                return ['status' => 'no_assignment'];
+            }
+            $collectorIps = snmp_discovery_collector_addresses($pdo,$tenantId,$clientId,$authenticatedAgentId);
         }
 
         /* Lock all of this agent's enabled profile assignments in deterministic profile order. */
@@ -488,6 +550,7 @@ function snmp_collector_claim(
             $decoded = json_decode((string)$profile['cidrs_json'], true);
             $cidrs = snmp_profile_cidrs_sanitize($decoded, min((int)$profile['max_hosts'], $settings['max_profile_hosts']));
             if ($cidrs === null) continue;
+            if ($scope['restricted'] && !snmp_discovery_ranges_allowed($cidrs, $collectorIps)) continue;
 
             $expires = (string)($profile['lease_expires_at'] ?? '');
             $owner = (int)($profile['lease_owner_agent_id'] ?? 0);
@@ -502,7 +565,8 @@ function snmp_collector_claim(
             );
             if ($candidates === [] || (int)$candidates[0]['agent_id'] !== $authenticatedAgentId) continue;
             if (!snmp_collector_profile_due($pdo,$tenantId,(int)$profile['id'],
-                    (int)$profile['discovery_interval_min'],$clock)) continue;
+                    $scope['restricted'] ? max(MP_SNMP_DISCOVERY_MIN_INTERVAL_MIN,(int)$profile['discovery_interval_min'])
+                        : (int)$profile['discovery_interval_min'],$clock)) continue;
 
             $token = snmp_collector_token_issue();
             $hash = hash('sha256', $token);
@@ -542,7 +606,8 @@ function snmp_collector_claim(
                 'generation' => $generation,
                 'lease_token' => $token,
                 'expires_at' => snmp_collector_db_time($expiry),
-            ]];
+            ] + ($scope['restricted'] ? ['limits' => MP_SNMP_DISCOVERY_LIMITS
+                + ['max_hosts' => min((int)$profile['max_hosts'], MP_SNMP_DISCOVERY_MAX_RANGE_HOSTS)]] : [])];
         }
 
         $pdo->rollBack();
