@@ -51,7 +51,9 @@ foreach ($manifest['jobs'] as $jobId=>$spec) {
     $cards[]=$card;
 }
 $_SESSION['repair_closeout_reviews']=array_slice($tokens,-16,null,true);
-layout_header('Historical task closeout', $user);
+// Each card carries a one-time review_token, so the page draws the secret-page shell (self-only
+// policy, no Westy, no search, nothing cached). Its forms post back to this page.
+layout_header('Historical task closeout', $user, false, true);
 ?>
 <h2>Historical task closeout</h2>
 <p><a href="agent.php?id=<?= (int)$manifest['agent_id'] ?>&amp;tab=console">Back to <?= e($manifest['hostname']) ?></a></p>
@@ -76,4 +78,4 @@ layout_header('Historical task closeout', $user);
     <?php endif; ?>
   <?php endif; ?>
 </section>
-<?php endforeach; layout_footer(); ?>
+<?php endforeach; layout_footer(true); ?>

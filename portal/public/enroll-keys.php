@@ -90,7 +90,10 @@ $keys = tenant_query(db(), 'SELECT k.*, c.name AS client_name FROM enrollment_ke
 $clients = tenant_query(db(), 'SELECT id, name FROM clients WHERE tenant_id = ? ORDER BY name', [tenant_require()])->fetchAll();
 $csrf = csrf_token();
 $baseUrl = cfg('base_url', '');
-layout_header('Enrollment keys', $user);
+// Every key on this page is in its markup (Reveal only puts it on screen), so the page draws the
+// secret-page shell: a self-only policy, no Westy, no search, nothing cached. Reveal and Copy are
+// app.js's own click handlers and connect nowhere; the two forms post back to this page.
+layout_header('Enrollment keys', $user, false, true);
 ?>
 <?php mp_page_head('Enrollment keys', [
     'crumbs' => [['Clients & computers', 'clients.php'], ['Add a computer', 'deploy.php']],
@@ -163,4 +166,4 @@ layout_header('Enrollment keys', $user);
     </tbody>
   </table>
 </section>
-<?php layout_footer();
+<?php layout_footer(true);

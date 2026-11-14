@@ -81,6 +81,7 @@ jobs:
           php portal/tests/native_release_config_test.php
           php portal/tests/android_operations_test.php
           php portal/tests/android_secret_pages_test.php
+          php portal/tests/secret_review_pages_test.php
           php portal/tests/agent_update_pin_test.php
           php portal/tests/client_dashboard_test.php
           php portal/tests/computer_list_test.php

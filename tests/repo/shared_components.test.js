@@ -184,7 +184,9 @@ test('platform pages: one Manage menu a row on Platform operations, today\'s wor
   assert.doesNotMatch(head, /platform-manage|Short name/);
 
   const keys = read('portal/public/enroll-keys.php');
-  const keysHead = keys.slice(0, keys.indexOf("layout_header('Enrollment keys', $user);"));
+  const keysAt = keys.indexOf("layout_header('Enrollment keys', $user, false, true);");
+  assert.ok(keysAt > 0, 'the page draws the secret-page shell (portal/tests/secret_review_pages_test.php)');
+  const keysHead = keys.slice(0, keysAt);
   // administrators only, as before; the page's two actions and the fields they post are the ones it had
   assert.ok(keysHead.includes('$user = require_admin();') && !keysHead.includes('require_login()'));
   for (const field of ['name="action" value="create"', 'name="label"', 'name="client_id" required', 'name="action" value="toggle"', 'name="is_active" value="<?= $k[\'is_active\'] ? 0 : 1 ?>"']) {

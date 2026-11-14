@@ -355,7 +355,10 @@ $issueReviewToken = static function (array $ctx) use ($user, $nowTs, $MP_REVIEW_
     return $tok;
 };
 
-layout_header('Automation Approvals', $user);
+// Each card carries a one-time review_token that approves or rejects exactly what was shown, so the
+// page draws the secret-page shell: a self-only policy (no Westy script beside the tokens), no
+// search, nothing cached. Its forms post back to this page and it has no script of its own.
+layout_header('Automation Approvals', $user, false, true);
 ?>
 <link rel="stylesheet" href="assets/css/approvals.css?v=<?= e(MP_ASSET_VER) ?>-approvals3">
 <div class="page-head"><h2>Automation Approvals</h2><a class="btn-sm btn-ghost" href="automation.php">Back to Scripts and fixes</a></div>
@@ -541,4 +544,4 @@ if ($mpGuide): ?>
 <?php if ($tab === 'waiting' && $counts['waiting'] > $MP_REVIEW_CAP): ?>
 <p class="muted small ap-tabnote"><?= (int)($counts['waiting'] - $MP_REVIEW_CAP) ?> more are waiting. Decide these first, then reload this page.</p>
 <?php endif; ?>
-<?php layout_footer();
+<?php layout_footer(true);
