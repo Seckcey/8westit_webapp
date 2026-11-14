@@ -342,6 +342,39 @@ try{
         &&snmp_foundation_settings()['polling_enabled']===true&&($h6['status']??'')==='assigned'&&$completeHealth($h6)
         &&snmp_lldp_client_runtime_device_ids($pdo,1,11)===[]);
 
+    /* 6b. Network scanning scope read from the real root-owned admission file. */
+    $scanClock=$now->modify('+8000 seconds');$scanAt=static fn(int$sec):string=>$scanClock->modify("+$sec seconds")->format('Y-m-d H:i:s');
+    $pdo->prepare('UPDATE agents SET last_seen_at=? WHERE id=10')->execute([$scanAt(0)]);
+    $pdo->prepare('UPDATE network_device_poll_state SET next_poll_at=? WHERE tenant_id=1 AND device_id IN (1,2)')->execute([$scanAt(600)]);
+    $pdo->exec("INSERT INTO network_scan_profiles
+        (id,tenant_id,client_id,site_id,credential_id,name,cidrs_json,protocol_policy,discovery_interval_min,polling_interval_sec,max_hosts,is_enabled)
+        VALUES(5,1,11,111,7,'scan-lan',JSON_ARRAY('192.168.0.0/24'),'v3_only',360,300,256,1)");
+    $pdo->exec("INSERT INTO network_collectors(id,tenant_id,profile_id,agent_id,collector_role,priority_rank,is_enabled)VALUES(9,1,5,10,'primary',1,1)");
+    $scanSettings=array_replace($health,['discovery_enabled'=>true,'polling_enabled'=>false]);
+    $noOptIn=snmp_discovery_scope_runtime(1,11,10);
+    $noOptInClaim=snmp_collector_claim($pdo,10,$scanClock,$scanSettings,$noOptIn);
+    $writeState(array_replace($admission,['discovery_profile_ids'=>[5]]));
+    $runtimeScope=snmp_discovery_scope_runtime(1,11,10);
+    ox_t('the runtime scope reads the trusted admission: opted-in profile 5 beside health devices 1 and 2',
+        $runtimeScope===['restricted'=>true,'profile_ids'=>[5],'health_profile_ids'=>[2,3],'health_device_ids'=>[1,2]]
+        &&$noOptIn===['restricted'=>true,'profile_ids'=>[],'health_profile_ids'=>[2,3],'health_device_ids'=>[1,2]]
+        &&($noOptInClaim['status']??'')==='no_assignment');
+    ox_t('a foreign tenant, client or collector gets no scope from this admission',
+        snmp_discovery_scope_runtime(2,11,10)===snmp_discovery_scope_none()
+        &&snmp_discovery_scope_runtime(1,12,10)===snmp_discovery_scope_none()
+        &&snmp_discovery_scope_runtime(1,11,11)===snmp_discovery_scope_none());
+    $setSnmp(array_replace($health,['discovery_enabled'=>true]));
+    $gated=snmp_collector_claim($pdo,10,$scanClock);
+    $setSnmp($health);
+    ox_t('through the config file the gate still turns scanning off beside an admission (it opens only in the gate change)',($gated['status']??'')==='disabled');
+    $scanClaim=snmp_collector_claim($pdo,10,$scanClock,$scanSettings,$runtimeScope);
+    ox_t('with the runtime scope and health clear, a scan is claimed on profile 5 only',
+        ($scanClaim['status']??'')==='assigned'&&(int)($scanClaim['lease']['profile_id']??0)===5);
+    if(($scanClaim['status']??'')==='assigned')snmp_collector_release($pdo,10,(string)$scanClaim['lease']['lease_token'],(int)$scanClaim['lease']['generation']);
+    $writeState($admission);
+    $pdo->exec('UPDATE network_collectors SET is_enabled=0 WHERE tenant_id=1 AND id=9');
+    $pdo->exec('UPDATE network_scan_profiles SET is_enabled=0 WHERE tenant_id=1 AND id=5');
+
     /* 7. Stop cancels interface and LLDP runs on the ongoing kind. */
     $stopClock=$now->modify('+9000 seconds');
     $pdo->prepare('UPDATE agents SET last_seen_at=? WHERE id=10')->execute([$stopClock->format('Y-m-d H:i:s')]);

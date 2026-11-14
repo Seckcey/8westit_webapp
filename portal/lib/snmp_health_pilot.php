@@ -23,6 +23,13 @@ const MP_SNMP_HEALTH_PILOT_MAX_TARGETS = 16;
  * canonical order of the opt-in members in a sanitized admission.
  */
 const MP_SNMP_HEALTH_OPT_INS=['interfaces_enabled'=>'interfaces_device_ids','lldp_topology_enabled'=>'lldp_device_ids'];
+/**
+ * Network scanning beside ongoing health names whole discovery PROFILES, never devices: a strictly
+ * increasing, non-empty list of profile ids that must not include any admitted health target's
+ * profile. Optional; absence means no profile may be scanned while this admission exists. It is not
+ * part of the health identity, so writing or removing it never invalidates in-flight health work.
+ */
+const MP_SNMP_DISCOVERY_OPT_IN='discovery_profile_ids';
 if(!defined('MP_SNMP_HEALTH_PILOT_STATE_PATH'))define('MP_SNMP_HEALTH_PILOT_STATE_PATH',
     '/srv/8west/apps/milepost/snmp-health-pilot-window.json');
 
@@ -465,6 +472,7 @@ function snmp_health_extra_lease_expiry(array$window,DateTimeImmutable$now,DateT
 function snmp_health_admission_core(array$state):array
 {
     foreach(MP_SNMP_HEALTH_OPT_INS as$member)unset($state[$member]);
+    unset($state[MP_SNMP_DISCOVERY_OPT_IN]);
     return$state;
 }
 
@@ -683,7 +691,8 @@ function snmp_health_pilot_window_sanitize($raw,?DateTimeImmutable$now=null,bool
     $common=['agent_id','client_id','duration_hours','expires_at','kind','started_at','status','targets','tenant_id'];
     /* Opt-in members are optional and exist only on an ongoing admission; an empty member is not
        canonical (absence means no device), so it is refused rather than normalised. */
-    $optInMembers=array_values(array_filter($keys,static fn(string$key):bool=>in_array($key,MP_SNMP_HEALTH_OPT_INS,true)));
+    $optInMembers=array_values(array_filter($keys,static fn(string$key):bool=>in_array($key,MP_SNMP_HEALTH_OPT_INS,true)
+        ||$key===MP_SNMP_DISCOVERY_OPT_IN));
     if($optInMembers!==[]&&!$ongoing)return null;
     $keys=array_values(array_diff($keys,$optInMembers));
     if($keys!==($ongoing?array_merge(['admission_id'],$common):$common))return null;
@@ -714,8 +723,31 @@ function snmp_health_pilot_window_sanitize($raw,?DateTimeImmutable$now=null,bool
             if($ids===null)return null;
             $state[$member]=$ids;
         }
+        if(array_key_exists(MP_SNMP_DISCOVERY_OPT_IN,$raw)){
+            $healthProfiles=array_map(static fn(array$target):int=>$target['profile_id'],$contracts);
+            $ids=snmp_discovery_admission_opt_in_sanitize($raw[MP_SNMP_DISCOVERY_OPT_IN],$healthProfiles);
+            if($ids===null)return null;
+            $state[MP_SNMP_DISCOVERY_OPT_IN]=$ids;
+        }
     }
     return $state;
+}
+
+/**
+ * Discovery profile ids: a strictly increasing, non-empty list of positive ints, disjoint from the
+ * admitted health profiles. Anything else (an overlap with health included) fails the whole
+ * admission closed, which stops health and every scan alike rather than guessing.
+ * @return list<int>|null
+ */
+function snmp_discovery_admission_opt_in_sanitize($raw,array$healthProfileIds):?array
+{
+    if(!is_array($raw)||!array_is_list($raw)||$raw===[]||count($raw)>MP_SNMP_HEALTH_PILOT_MAX_TARGETS)return null;
+    $previous=0;
+    foreach($raw as$id){
+        if(!is_int($id)||$id<=$previous||in_array($id,$healthProfileIds,true))return null;
+        $previous=$id;
+    }
+    return$raw;
 }
 
 /**
