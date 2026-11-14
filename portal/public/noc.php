@@ -170,6 +170,7 @@ layout_header('Health board', $user);
     'actions' => function (): void { ?>
   <div class="noc-refresh-controls"><span id="noc-refresh-status" class="muted small" role="status" hidden>Auto-refresh paused.</span> <button type="button" class="btn-sm btn-ghost" id="noc-refresh">Refresh</button></div>
 <?php }]); ?>
+<?= mp_tabs('Health board', mp_tab_family('health', $user), 'noc.php') ?>
 <?php render_noc_number_tiles($k); ?>
 <p class="muted small">On this board a technician can say “I'm on it”, assign an alert, and pause its notifications for an hour. Pausing never hides or resolves the alert, and every action is audited.</p>
 <?php // What the board is based on, and its one honest limit, said once here in place of a caveat on every
