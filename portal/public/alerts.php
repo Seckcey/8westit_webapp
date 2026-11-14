@@ -77,10 +77,10 @@ layout_header('Alerts', $user);
       <div class="alert-bulk-actions">
         <button type="button" id="alert-bulk-ack" class="btn-sm btn-ghost">I'm on it</button>
         <button type="button" id="alert-bulk-resolve" class="btn-sm btn-ghost">Mark resolved</button>
-        <?php /* On a narrow screen the bar keeps to two rows: the count with More and Clear, then the two
-                 main choices. Pause and "Select all" wait behind More there; wider, they sit in the row and
-                 More is not shown. */ ?>
-        <button type="button" id="alert-bulk-more-toggle" class="btn-sm btn-ghost alert-bulk-more-toggle" aria-expanded="false" aria-controls="alert-bulk-more">More</button>
+        <?php /* On a narrow screen the bar keeps to two rows: the count with More (the "…" button, as on each
+                 row) and Clear, then the two main choices. Pause and "Select all" wait behind More there;
+                 wider, they sit in the row and More is not shown. */ ?>
+        <button type="button" id="alert-bulk-more-toggle" class="btn-sm btn-ghost alert-bulk-more-toggle" aria-expanded="false" aria-controls="alert-bulk-more" aria-label="More choices for the selected alerts"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg></button>
         <div id="alert-bulk-more" class="alert-bulk-more">
           <span id="alert-bulk-mute" class="alert-bulk-mute">
             <label for="alert-bulk-minutes">Pause notifications for</label>

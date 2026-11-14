@@ -316,18 +316,19 @@
   .alerts-page .alerts-table th.alert-c-select .alert-select-label{display:none}
   /* a 44px target that adds no height: the box reaches into the padding above and below it */
   .alerts-page .alert-select-label{min-width:44px;min-height:44px;margin:-11px 0 -11px -10px}
-  /* the bar keeps to two rows: the count with More and Clear, then the two main choices side by side.
-     Pause and "Select all" open under them from More. Every target is 44px tall and no label wraps. */
+  /* the bar keeps to two rows: the count with More ("…") and Clear, then the two main choices side by
+     side. Pause and "Select all" open under them from More. Every target is 44px tall and no label wraps;
+     in a wide font the count gives way before Clear would drop to a row of its own. */
   .alerts-page .alert-bulk{bottom:8px;gap:0 8px;padding:8px 12px;margin-bottom:10px}
   .alerts-page .alert-bulk::after{height:9px}
   .alerts-page .alert-bulk::before{content:'';order:4;flex:1 1 100%;height:0}
   .alerts-page .alert-bulk-actions{display:contents}
-  .alerts-page .alert-bulk-count{order:1;flex:1 1 auto;min-width:0}
-  .alerts-page .alert-bulk-more-toggle{order:2;display:inline-flex}
-  .alerts-page .alert-bulk-more-toggle::after{content:'';width:6px;height:6px;margin-top:-3px;border:solid currentColor;border-width:0 2px 2px 0;transform:rotate(45deg)}
-  .alerts-page .alert-bulk-more-toggle[aria-expanded="true"]::after{margin-top:3px;transform:rotate(-135deg)}
+  .alerts-page .alert-bulk-count{order:1;flex:1 1 0;min-width:0;overflow:hidden;text-overflow:ellipsis}
+  .alerts-page .alert-bulk-more-toggle{order:2;display:inline-flex;width:44px;padding:0}
+  .alerts-page .alert-bulk-more-toggle svg{width:18px;height:18px}
+  .alerts-page .alert-bulk-more-toggle[aria-expanded="true"]{background:var(--surface-2);color:var(--ink)}
   .alerts-page .alert-bulk-clear{order:3}
-  .alerts-page .alert-bulk #alert-bulk-ack,.alerts-page .alert-bulk #alert-bulk-resolve{order:5;flex:1 1 0;min-width:0;margin-top:8px}
+  .alerts-page .alert-bulk #alert-bulk-ack,.alerts-page .alert-bulk #alert-bulk-resolve{order:5;flex:1 1 0;min-width:max-content;margin-top:8px}
   .alerts-page .alert-bulk-more{order:6;display:none}
   .alerts-page .alert-bulk.is-more-open .alert-bulk-more{display:flex;flex:1 1 100%;flex-wrap:wrap;align-items:center;gap:8px;margin-top:8px}
   .alerts-page .alert-bulk-mute{flex:1 1 100%;gap:6px 8px}
