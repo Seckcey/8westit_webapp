@@ -38,7 +38,7 @@ try{
 
  /* Real time: materialize and report compare the lease with the database's own NOW(). */
  $clock=new DateTimeImmutable('@'.time());
- $at=static fn(int$sec):string=>$clock->modify("+$sec seconds")->format('Y-m-d H:i:s');
+ $at=static fn(int$sec):string=>$clock->modify(sprintf('%+d seconds',$sec))->format('Y-m-d H:i:s');
  $pdo->exec("INSERT INTO tenants(id,status)VALUES(1,'active')");$pdo->exec("INSERT INTO users(id,tenant_id,username,role)VALUES(1,1,'rpm-admin','admin')");
  $pdo->exec('INSERT INTO clients(id,tenant_id)VALUES(1,1),(2,1)');$pdo->exec('INSERT INTO sites(id,client_id)VALUES(1,1)');
  $pdo->prepare("INSERT INTO agents(id,tenant_id,client_id,site_id,os_name,agent_version,last_seen_at,capabilities_json,local_ip)VALUES(10,1,1,1,'Microsoft Windows 11','1.26.24',?,'[\"snmp_collector\"]','192.168.0.20')")->execute([$at(0)]);
@@ -49,7 +49,7 @@ try{
  foreach([[1,'own lan','192.168.0.0/24',5,4096],[6,'too wide','192.168.0.0/21',360,4096],[7,'routed','10.20.0.0/24',360,4096]]as[$id,$name,$cidr,$interval,$max]){
   $profile->execute([$id,$name,$cidr,$interval,$max]);$collector->execute([$id]);snmp_discovery_consent_record($pdo,1,1,$id,1,'ALLOW_NETWORK_SCAN');}
  $only=static fn(int$id):array=>['restricted'=>true,'profile_ids'=>[$id],'health_profile_ids'=>[],'health_device_ids'=>[]];
- $claim=static fn(int$sec,array$s):array=>snmp_collector_claim($pdo,10,$clock->modify("+$sec seconds"),$settings,$s);
+ $claim=static fn(int$sec,array$s):array=>snmp_collector_claim($pdo,10,$clock->modify(sprintf('%+d seconds',$sec)),$settings,$s);
 
  lim_t('a range wider than a /22 is never scanned beside health',($claim(0,$only(6))['status']??'')==='no_assignment');
  lim_t('a range that does not contain the collector\'s own address is never scanned',($claim(0,$only(7))['status']??'')==='no_assignment');
