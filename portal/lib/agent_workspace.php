@@ -284,7 +284,7 @@ function render_agent_workspace(array $ctx): void
 </div>
 <footer class="ep-footer"><span><?= trim((string)($ctx['agentVersion'] ?? '')) !== '' ? 'Milepost agent ' . e((string)$ctx['agentVersion']) : 'Milepost agent version not reported yet' ?></span></footer>
 </div>
-<script src="assets/js/endpoint.js?v=<?= MP_ASSET_VER ?>" defer></script>
+<script src="assets/js/endpoint.js?v=<?= MP_ASSET_VER ?>-ep2" defer></script>
 <script src="assets/js/computer_alerts.js?v=<?= MP_ASSET_VER ?>-oa3" defer></script>
 
 <script>

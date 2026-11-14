@@ -24,11 +24,12 @@ test('a completed native check refreshes its existing GET result without redispa
     querySelector: () => root,
     getElementById: id => id === 'result-6756' ? {querySelector: () => resultStatus} : null,
     createElement: tag => ({tag, listeners:{}, addEventListener(name, listener) { this.listeners[name] = listener; }}),
+    addEventListener: () => {},   // the head menus' click-elsewhere and Escape (none on this stub page)
   };
   const script = fs.readFileSync(path.join(__dirname, '../../portal/public/assets/js/endpoint.js'), 'utf8');
   vm.runInNewContext(script, {
     document,
-    window:{location:{reload: () => { reloads++; }}},
+    window:{location:{hash:'', reload: () => { reloads++; }}, addEventListener: () => {}},
     setTimeout: callback => scheduled.push(callback),
     fetch: async (url, options) => {
       requests.push({url, options});

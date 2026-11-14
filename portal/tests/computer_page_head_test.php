@@ -1,11 +1,12 @@
 <?php
 /**
- * The computer page's head (the $render_pagehead closure in public/agent.php), in the states a browser
- * test cannot reach with the gallery's data: the classic layout (workspace switched off), a workspace
- * with no saved script, and a computer whose platform is unknown.
+ * The computer head (mp_computer_head() in lib/computer_head.php), in the states a browser test cannot
+ * reach with the gallery's data: the classic layout (workspace switched off), a workspace with no saved
+ * script, a computer whose platform is unknown, and the Mac and Linux page's own actions.
  *
- * Hermetic: the REAL closure source is taken from agent.php and run with stand-ins for the handful of
- * helpers it calls. No database, no configuration. Names are made up.
+ * Hermetic: the REAL closure source is taken from agent.php (it hands the page's facts to the shared
+ * head) and run, with the real lib/computer_head.php and the real mp_crumbs() from lib/render.php, with
+ * stand-ins for the handful of helpers they call. No database, no configuration. Names are made up.
  *
  * What it proves:
  *   - the tabbed page: Run a tool, Restart and More actions, each a link the page script turns into a
@@ -17,7 +18,10 @@
  *     Details, which it does not;
  *   - remote access not ready: the callout with its reasons, online and offline alike;
  *   - a technician: the tools menu when tools are on, with no command, saved script, Restart, Remove or
- *     repair link; no menu when tools are off.
+ *     repair link; no menu when tools are off;
+ *   - the Mac and Linux page: the same way back up, name and facts; Connect from the central decision on a
+ *     Mac and none on Linux; "Run a tool" with the page's read-only checks and its review drawers; Restart
+ *     and the record's actions for an administrator only; links that stay on that page.
  *
  *   php portal/tests/computer_page_head_test.php
  */
@@ -42,6 +46,11 @@ function mp_remote_reason_text(string $code): string {
             'remote_service_not_running' => 'The remote-access service is not running.'][$code] ?? 'Remote access is not ready.';
 }
 
+// ── the real head: mp_crumbs() as lib/render.php defines it, and lib/computer_head.php ──
+require_once __DIR__ . '/page_head_standin.php';
+eval(page_head_source());
+require_once __DIR__ . '/../lib/computer_head.php';
+
 // ── the real closure, from the real page ──
 $page = str_replace("\r\n", "\n", (string)file_get_contents(__DIR__ . '/../public/agent.php'));
 $from = strpos($page, '$render_pagehead = function () use (');
@@ -61,7 +70,7 @@ function head(array $over = []): string
         'wolVerdict' => ['state' => 'none', 'seconds' => null], 'agentPlatform' => 'windows', 'isWindows' => true,
         'remoteDecision' => ['launch_allowed' => false, 'reason_codes' => ['remote_service_not_running']],
         'isAdmin' => true, 'toolsOn' => true, 'liveUptime' => 3700, 'liveUser' => 'maria.lopez',
-        'fmtUp' => static fn(?int $s): string => $s === null ? 'Not reported' : '1h 1m', 'rdRepairAgentOk' => true, 'curVer' => '1.26.0',
+        'rdRepairAgentOk' => true, 'curVer' => '1.26.0',
         'canTerminal' => false,
         'agent' => ['id' => 7, 'client_id' => 3, 'client_name' => 'Cedar Ridge Dental', 'display_name' => 'Front desk 1', 'hostname' => 'CRD-FRONT-01',
                     'os_name' => 'Microsoft Windows 11 Pro', 'os_version' => '10.0.26100', 'local_ip' => '192.168.10.20', 'last_seen_at' => '2026-11-11 10:00:00'],
@@ -88,6 +97,9 @@ head_check($none($html, 'ep-button-primary', 'btn-primary'), 'Nothing is filled 
 head_check($has($html, "Remote access isn't ready on this computer", '<li>The remote-access service is not running.</li>', '>See how to fix it</a>',
     'href="agent.php?id=7&amp;tab=details#remote-repair" data-cp-go="details" data-cp-target="remote-repair">Repair remote access</a>'), 'The callout says why, with the next step');
 head_check($has($html, '<dt>Signed in</dt><dd><span data-metric="user">maria.lopez</span>', '<dt>Up for</dt><dd><span data-metric="uptime">1h 1m</span>', '<dt>Last report</dt>', '<dt>Agent</dt><dd>1.26.0</dd>'), 'The facts are under the name');
+head_check(str_starts_with($html, '<nav class="mp-crumbs" aria-label="Breadcrumb"><ol><li><a href="clients.php">Clients &amp; computers</a></li><li><span class="mp-crumb-sep" aria-hidden="true">/</span><a href="client.php?id=3">Cedar Ridge Dental</a></li></ol></nav>'),
+    'The way back up is the shared trail, first');
+head_check(str_contains($page, "mp_computer_head(['page' => 'agent', 'agent' => \$agent, 'platform' => \$agentPlatform,"), 'agent.php hands its facts to the shared head');
 
 // ── no saved script: the entry is not offered; the command form still is ──
 $GLOBALS['t_scripts'] = [];
@@ -141,7 +153,7 @@ $html = head(['online' => false, 'remoteDecision' => ['launch_allowed' => false,
 head_check($has($html, "Remote access isn't ready on this computer", '<li>The device is not currently online.</li>', '<li>The status report is old.</li>', '>Set up remote access</a>'), 'Offline, the callout still lists the reasons');
 head_check($none($html, 'Run a tool', '>Restart</a>', '<dt>Up for</dt>') && $has($html, '<dt>Last seen</dt>', 'data-cp-when'), 'And nothing that needs the computer to be on is offered');
 $html = head(['remoteDecision' => ['launch_allowed' => false, 'reason_codes' => ['a', 'b', 'c', 'd', 'e']]]);
-head_check(substr_count($html, '<li>') === 5 && $has($html, '<summary>2 more reasons</summary>'), 'A long list keeps three reasons in view and the rest behind one line');
+head_check(substr_count(substr($html, (int)strpos($html, '<div class="cp-callout"')), '<li>') === 5 && $has($html, '<summary>2 more reasons</summary>'), 'A long list keeps three reasons in view and the rest behind one line');
 
 // ── a technician ──
 $html = head(['isAdmin' => false]);
@@ -151,5 +163,59 @@ $html = head(['isAdmin' => false, 'toolsOn' => false]);
 head_check($none($html, 'Run a tool', 'data-cp-tools') && $has($html, 'More actions', '>Rename</a>'), 'With tools off a technician has no tools menu');
 $html = head(['isAdmin' => true, 'rdRepairAgentOk' => false]);
 head_check($none($html, 'Repair remote access'), 'The repair link shows only where a repair button exists');
+
+// ── the Mac and Linux page: the same head, with that page's own actions ──
+/** The head as native_device.php prints it. The page's read-only checks are its own forms; a stand-in here. */
+function native_head(array $over = []): string
+{
+    $c = array_replace([
+        'page' => 'native', 'platform' => 'macos', 'online' => true, 'isAdmin' => true,
+        'remoteDecision' => ['state' => 'blocked', 'launch_allowed' => false], 'liveUser' => 'apatel', 'liveUptime' => 90000,
+        'curVer' => '0.6.0', 'system' => 'macOS Sequoia 15.7.1',
+        'agent' => ['id' => 12, 'client_id' => 3, 'client_name' => 'Cedar Ridge Dental', 'display_name' => "Dr. Patel's laptop", 'hostname' => 'CRD-DR-LAPTOP',
+                    'os_name' => 'macOS', 'os_version' => '15.7.1', 'local_ip' => '192.168.10.31', 'last_seen_at' => '2026-11-11 10:00:00'],
+        'native' => ['url' => 'native_device.php?id=12', 'softwareCheck' => 'Check for updates',
+                     'check' => static function (string $op, string $label): void { echo '<form data-check="' . $op . '"><button>' . e($label) . '</button></form>'; }],
+    ], $over);
+    ob_start();
+    mp_computer_head($c);
+    return (string)ob_get_clean();
+}
+$html = native_head();
+head_check(str_starts_with($html, '<nav class="mp-crumbs" aria-label="Breadcrumb">') && $has($html, '<a href="client.php?id=3">Cedar Ridge Dental</a>', 'Dr. Patel&#039;s laptop', '<span class="ep-presence is-online"><i></i>Online</span>'),
+    'The Mac page has the same trail, name and presence');
+head_check($has($html, '<dt>Signed in</dt><dd><span data-metric="user">apatel</span>', '<dt>System</dt><dd>macOS Sequoia 15.7.1</dd>', '<dt>Address</dt><dd>192.168.10.31</dd>',
+    '<dt>Up for</dt><dd><span data-metric="uptime">1d 1h</span>', '<dt>Last report</dt>', '<dt>Agent</dt><dd>0.6.0</dd>'), 'And the same facts, from what that page knows');
+head_check($has($html, '<details class="ep-actions-menu cp-menu" data-ep-menu>', 'Run a tool', '<form data-check="diagnostics"><button>Run health check</button></form>',
+    '<form data-check="package_scan"><button>Check for updates</button></form>', '<form data-check="services"><button>Refresh service list</button></form>',
+    'data-ep-open="logs">Collect recent logs</button>', 'data-ep-open="processes">View running processes</button>', 'data-ep-open="command">Run a script</button>',
+    'data-ep-open="service_control">Manage a service</button>', 'data-ep-open="agent_update">Update Milepost agent</button>'), 'Run a tool: the read-only checks, then the review drawers');
+head_check(strpos($html, 'Run health check') < strpos($html, 'Check for updates') && strpos($html, 'Refresh service list') < strpos($html, 'Collect recent logs'), 'Checks first, drawers after');
+head_check($has($html, '<button type="button" class="ep-button" data-ep-open="reboot">Restart</button>', 'More actions',
+    '<a href="native_device.php?id=12&amp;tab=details#rename">Rename</a>', '<a href="native_device.php?id=12&amp;tab=details#remove-computer">Remove this computer</a>',
+    'data-ep-open="westy">Ask Westy</button>'), 'Restart opens its drawer; More actions holds the record and Westy');
+head_check($none($html, 'data-cp-go', 'data-cp-menu', 'agent.php', 'Manage this Mac', 'wol_send', 'cp-callout', 'Run a command', 'terminal.php', '<form method="post"', 'Revoke access'),
+    'Nothing from the Windows page, no form of its own in the head, and no Revoke on a Mac');
+head_check($has($html, '<a class="ep-button" href="remote.php?id=12">Remote access</a>') && $none($html, 'btn-primary', 'ep-button-primary', '>Connect'), 'A Mac not ready: a quiet link to its remote page, nothing filled');
+head_check($has(native_head(['remoteDecision' => ['state' => 'ready', 'launch_allowed' => true]]), 'class="btn-primary ep-button ep-button-primary" href="remote.php?id=12" title="Connect to this computer\'s screen.">Connect</a>'), 'Connect from the central decision');
+head_check($has(native_head(['remoteDecision' => ['state' => 'attended', 'launch_allowed' => false, 'attended_launch_allowed' => true]]), '>Connect (attended)</a>'), 'Connect (attended) when only an attended session is allowed');
+head_check($has(native_head(['remoteDecision' => ['state' => 'verification_required', 'launch_allowed' => false]]), 'title="Finish remote-access verification for this Mac.">Remote setup</a>'), 'Remote setup while verification is due');
+// Linux: no remote access, and Revoke access for an administrator
+$html = native_head(['platform' => 'linux', 'system' => 'Ubuntu 24.04.3 LTS', 'remoteDecision' => ['state' => 'blocked', 'launch_allowed' => false, 'reason_codes' => ['unsupported_platform']]]);
+head_check($none($html, 'remote.php', 'Connect') && $has($html, '<a href="native_device.php?id=12&amp;tab=details#revoke-access">Revoke access</a>', '<dt>System</dt><dd>Ubuntu 24.04.3 LTS</dd>'), 'Linux: no remote access, Revoke access in More actions');
+// a technician: the checks, the read-only drawers, Rename and Westy; nothing an administrator alone may do
+$html = native_head(['platform' => 'linux', 'isAdmin' => false]);
+head_check($has($html, 'Run health check', 'Collect recent logs', 'View running processes', '#rename">Rename</a>', 'Ask Westy')
+    && $none($html, 'Run a script', 'Manage a service', 'Update Milepost agent', '>Restart</button>', 'Remove this computer', 'Revoke access'), 'A technician has no administrator entries');
+// offline: no Restart and no uptime; never seen: says so
+$html = native_head(['online' => false]);
+head_check($none($html, '>Restart</button>', '<dt>Up for</dt>') && $has($html, '<dt>Last seen</dt>', '<span class="ep-presence"><i></i>Offline</span>'), 'Offline: no Restart, no uptime');
+$html = native_head(['online' => false, 'liveUptime' => null, 'agent' => ['id' => 12, 'client_id' => 3, 'client_name' => 'Cedar Ridge Dental', 'display_name' => '', 'hostname' => 'NEW-MAC', 'os_name' => '', 'os_version' => '', 'local_ip' => '', 'last_seen_at' => null]]);
+head_check($has($html, 'NEW-MAC', 'This computer has not reported yet.', '<dt>Address</dt><dd>Not reported</dd>'), 'A Mac that has not reported: its host name, and says so');
+// the page wires it: the head first in the workspace, the decision read with the tenant boundary
+$nativeLib = str_replace("\r\n", "\n", (string)file_get_contents(__DIR__ . '/../lib/native_workspace.php'));
+$nativePage = str_replace("\r\n", "\n", (string)file_get_contents(__DIR__ . '/../public/native_device.php'));
+head_check(str_contains($nativeLib, "mp_computer_head(['page' => 'native', 'agent' => \$agent,") && !str_contains($nativeLib, 'ep-breadcrumb') && !str_contains($nativeLib, '<header class="ep-heading">'), 'The Mac and Linux page prints the shared head and no head of its own');
+head_check(str_contains($nativePage, 'mp_remote_access_decision($agent, mp_remote_latest_receipt(db(), tenant_require(), $id), agent_is_online($agent))') && str_contains($nativePage, "if (\$platform === 'macos') {"), 'Connect on a Mac comes from the central decision, read within the tenant');
 
 echo "Computer page head: $checks checks passed\n";

@@ -149,7 +149,11 @@ test('macOS Remote In is readiness-gated while Linux keeps only explicit revocat
     'Wake presentation must use the same job contract');
   assert.match(AGENT, /\$remoteDecision = mp_remote_access_decision\(\$agent, \$remoteReceipt, \$online\)/,
     'the device page must use central readiness plus the latest receipt');
-  assert.match(AGENT, /if \(!empty\(\$remoteDecision\['launch_allowed'\]\)\)/,
+  // The computer head (lib/computer_head.php, shared with the Mac and Linux page) renders Connect, from the
+  // decision the page hands it.
+  assert.match(AGENT, /mp_computer_head\(\[[^\]]*'remoteDecision' => \$remoteDecision,/,
+    'the device page hands the head its central launch verdict');
+  assert.match(readN('portal/lib/computer_head.php'), /if \(!empty\(\$remoteDecision\['launch_allowed'\]\)\)/,
     'the device-page Remote In link must render only from the central launch verdict');
   assert.match(AGENT, /\$rdRepairDecision = mp_agent_job_decision\(\$agent, 'rustdesk_refresh'\);[\s\S]*\$rdRepairAgentOk = \$rdRepairDecision\['ok'\];/,
     'Repair presentation must use the same current capability/version job decision');

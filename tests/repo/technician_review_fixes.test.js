@@ -265,9 +265,11 @@ test('Terminal: reachable from the computer, with a filter, and still opened onl
   const agent = read('portal/public/agent.php');
   // the link: where the terminal page would offer this computer to this person, and nowhere else
   assert.ok(agent.includes("$canTerminal = $isWindows && $online && rt_enabled()\n    && in_array($user['role'] ?? '', ['admin', 'tech'], true)\n    && mp_agent_supports_capability($agent, 'terminal');"));
-  assert.equal((agent.match(/terminal\.php/g) || []).length, 2, 'the menu entry and the classic layout\'s plain link');
-  assert.ok(agent.includes('<?php if ($canTerminal): ?><a href="terminal.php#computer-<?= $id ?>">Open terminal</a><?php endif; ?>'));
-  assert.ok(!/['"]terminal_open\.php|data-term-open/.test(agent) && !read('portal/lib/agent_workspace.php').includes('terminal'), 'the computer page opens no session');
+  assert.equal((agent.match(/terminal\.php/g) || []).length, 0, 'agent.php itself links nowhere: the head does');
+  assert.ok(agent.includes("'canTerminal' => $canTerminal]);"), 'and it hands the head that decision');
+  assert.equal((read('portal/lib/computer_head.php').match(/terminal\.php/g) || []).length, 2, 'the menu entry and the classic layout\'s plain link');
+  assert.ok(read('portal/lib/computer_head.php').includes('<?php if ($canTerminal): ?><a href="terminal.php#computer-<?= $id ?>">Open terminal</a><?php endif; ?>'));
+  assert.ok(!/['"]terminal_open\.php|data-term-open/.test(agent + read('portal/lib/computer_head.php')) && !read('portal/lib/agent_workspace.php').includes('terminal'), 'the computer page opens no session');
   // the page: its own gates are where they were
   assert.match(terminal, /if \(!in_array\(\$role, \['admin', 'tech'\], true\)\) \{\n    http_response_code\(403\);/);
   assert.ok(terminal.includes("if (!mp_agent_supports_capability($a, 'terminal')) continue;"));
@@ -434,7 +436,9 @@ test('Open alerts on this computer: one computer from the server, a press that f
 
 test('Computer page: an action bar by state, a facts strip, and five tabs over the same eight panels', () => {
   const page = read('portal/public/agent.php');
-  const head = page.slice(page.indexOf('$render_pagehead = function'), page.indexOf('$render_flash = function'));
+  // the head is the one computer head (P16 slice 2); agent.php hands it the page's facts
+  const head = read('portal/lib/computer_head.php');
+  assert.ok(page.slice(page.indexOf('$render_pagehead = function'), page.indexOf('$render_flash = function')).includes("mp_computer_head(['page' => 'agent', 'agent' => $agent, 'platform' => $agentPlatform,"));
   const app = read('portal/public/assets/js/app.js');
 
   // must not change: the allowlist, the classic layout, every handler and its role check
@@ -442,8 +446,9 @@ test('Computer page: an action bar by state, a facts strip, and five tabs over t
   assert.ok(page.includes("in_array($_GET['tab'] ?? '', $WS_TAB_ALLOW, true)") && page.includes('if (workspace_enabled()) {'));
   assert.ok(workspace.includes("var TABS  = ['overview','actions','console','software','scripts','timeline','performance','details'];"), 'the page script keeps the same eight keys');
   for (const action of ['queue_job', 'run_script', 'wol_send', 'rustdesk_repair', 'rustdesk_update', 'update_agent', 'update_agent_version', 'reset_token', 'archive']) {
-    assert.ok(page.includes('name="action" value="' + action + '"'), 'the ' + action + ' form is still on the page');
+    assert.ok((page + head).includes('name="action" value="' + action + '"'), 'the ' + action + ' form is still on the page');
   }
+  assert.ok(head.includes('name="action" value="wol_send"') && !page.includes('name="action" value="wol_send"'), 'the wake form is the head\'s own');
 
   // five visible tabs; each names the panels it shows; every panel says which tab it is under
   for (const tab of ["'overview' => ['Overview', '', ['overview']],", "'software' => ['Updates', ' and software', ['software']],", "'actions'  => ['Run', '', ['actions', 'console', 'scripts']],", "'timeline' => ['Activity', '', ['timeline']],", "'details'  => ['Details', '', ['details', 'performance']],"]) {
@@ -507,7 +512,7 @@ test('Computer page: an action bar by state, a facts strip, and five tabs over t
 
   // housekeeping: one style attribute left (the bar's width, a value), and the page's own stylesheet version
   assert.equal((page.match(/style="/g) || []).length, 1);
-  assert.ok(page.includes("assets/css/computer.css?v=' . e(MP_ASSET_VER) . '-c8\">';"));
+  assert.ok(page.includes("assets/css/computer.css?v=' . e(MP_ASSET_VER) . '-c9\">';"));
   assert.match(computerCss, /@media\(max-width:640px\)\{[\s\S]*\.cp-actions\{position:relative;display:grid;grid-template-columns:1fr 1fr;/, 'a phone gets two columns of buttons');
   assert.match(computerCss, /\.cp-tab-more\{display:none\}/, 'and the short tab label');
   assert.match(computerCss, /\.ep-windows \.ws-tabs\{flex-wrap:nowrap;width:100%\}\s*\.ep-windows \.ws-tabs \.ws-tab\{flex:1 1 auto;min-width:0;/, 'the five tabs share one row on a phone, whatever its font');
@@ -581,7 +586,7 @@ test('Mac and Linux page: the same dialog asks before removing or revoking, and 
   assert.ok(nativePage.includes("require_once __DIR__ . '/computer_confirm.php';"));
   const at = nativePage.indexOf('mp_computer_confirm_dialog($agent);');
   // (the $formStart closure is defined above the call, but prints nothing until the page below calls it)
-  assert.ok(at > 0 && at < nativePage.indexOf('<div class="ep-workspace" data-ep-workspace') && at < nativePage.indexOf("$checkButton('diagnostics'"), 'printed before the page and every form');
+  assert.ok(at > 0 && at < nativePage.indexOf('<div class="ep-workspace" data-ep-workspace') && at < nativePage.indexOf("mp_computer_head(['page' => 'native'"), 'printed before the page and every form');
   // the two forms that cannot be undone ask, open on Cancel and carry a red button
   // each form's opening tag (up to its first field: a tag holds PHP's ?>), and the action it posts
   const forms = [...nativePage.matchAll(/<form [\s\S]*?(?=<input)/g)].map((m) => ({ tag: m[0], action: (/name="action" value="([a-z_]+)"/.exec(nativePage.slice(m.index, m.index + 400)) || [])[1] || '' }));
@@ -592,6 +597,35 @@ test('Mac and Linux page: the same dialog asks before removing or revoking, and 
   }
   assert.ok(nativePage.includes('data-cp-confirm="Remove this computer from Milepost?" data-cp-confirm-body="Milepost will stop showing and monitoring it here. Its history is kept." data-cp-confirm-ok="Remove computer"'), 'the same words as on the Windows page');
   assert.equal(forms.filter((f) => /data-cp-confirm/.test(f.tag)).length, 2, 'only those two ask: operations have their own review drawers');
+});
+
+test('Mac and Linux page: the same head as the Windows page, with its own actions (P16 slice 2)', () => {
+  const nativePage = read('portal/lib/native_workspace.php');
+  const nativeDevice = read('portal/public/native_device.php');
+  const headLib = read('portal/lib/computer_head.php');
+  const endpointJs = read('portal/public/assets/js/endpoint.js');
+  // one head: the shared function, first in the workspace, and no heading of the page's own
+  assert.ok(nativePage.includes("require_once __DIR__ . '/computer_head.php';") && nativePage.includes("mp_computer_head(['page' => 'native', 'agent' => $agent,"));
+  assert.ok(nativePage.indexOf("mp_computer_head(['page' => 'native'") > nativePage.indexOf('<div class="ep-workspace" data-ep-workspace'), 'inside the workspace, where its buttons open the drawers');
+  assert.ok(!nativePage.includes('ep-breadcrumb') && !nativePage.includes('<header class="ep-heading">') && !nativePage.includes('ep-heading-actions'), 'no second head');
+  assert.ok(headLib.includes("echo mp_crumbs([['Clients & computers', 'clients.php'],"), 'the way back up is the shared trail');
+  // its actions: review drawers and read-only checks the page prints; nothing that runs by itself
+  const actions = headLib.slice(headLib.indexOf('function mp_computer_head_native_actions('), headLib.indexOf('function mp_computer_uptime('));
+  assert.ok(!/<form /.test(actions) && !actions.includes('agent.php') && !actions.includes('data-cp-go'), 'no form of its own, and every link stays on that page');
+  assert.ok(actions.includes("<?php if ($online && $isAdmin): ?>") && actions.includes('data-ep-open="reboot">Restart</button>'), 'Restart: an administrator, online, through its drawer');
+  assert.ok(actions.includes("<?php if ($platform === 'linux'): ?><a href=\"<?= e($record) ?>#revoke-access\">Revoke access</a><?php endif; ?>"), 'Revoke access on Linux only');
+  for (const id of ['rename', 'remove-computer', 'revoke-access']) assert.ok(nativePage.includes('<details class="ep-disclosure" id="' + id + '" data-ep-target>'), id + ' is a place the head links to');
+  // the checks keep the page's own form and say why when the computer cannot run them
+  assert.ok(nativePage.includes("$menuCheck = static function (string $op, string $label) use ($formStart, $decisions, &$menuWhySaid): void {") && nativePage.includes('<span class="cp-menu-why"><?= e($why) ?></span>'));
+  assert.ok(nativePage.includes('$say = $why !== \'\' && !isset($menuWhySaid[$why]);'), 'a reason the checks share is said once');
+  // Connect on a Mac: the central decision over the latest receipt, read within the tenant; Linux reads nothing
+  assert.ok(nativeDevice.includes("if ($platform === 'macos') {\n    try { $remoteDecision = mp_remote_access_decision($agent, mp_remote_latest_receipt(db(), tenant_require(), $id), agent_is_online($agent)); }"));
+  assert.ok(nativeDevice.includes("$remoteDecision = ['launch_allowed' => false];"), 'a failed read offers no Connect');
+  // endpoint.js: the menus close as on the Windows page, and a link opens only a section marked as a target
+  assert.ok(endpointJs.includes("const menus = Array.from(root.querySelectorAll('[data-ep-menu]'));"));
+  assert.ok(endpointJs.includes("if (!target || target.tagName !== 'DETAILS' || !target.hasAttribute('data-ep-target') || !root.contains(target)) return;"));
+  assert.ok(nativePage.includes('assets/js/endpoint.js?v=<?= MP_ASSET_VER ?>-ep2"') && workspace.includes('assets/js/endpoint.js?v=<?= MP_ASSET_VER ?>-ep2"'), 'both pages load the changed script under a new version');
+  assert.ok(nativeDevice.includes("assets/css/computer.css?v=' . e(MP_ASSET_VER) . '-c9\">';"));
 });
 
 test('Activity: rows by day with the time they happened, a filter, and no icon column', () => {
@@ -903,7 +937,7 @@ test('Freshness follow-ups: a callout style that exists, a failed read of comput
 
 test('Small fixes: "Not reported" on usage tiles, a head level with the title, tabs and bars', () => {
   const agentPage = read('portal/public/agent.php');
-  assert.ok(agentPage.includes("if ($s === null) return 'Not reported';") && agentPage.includes("if ($v === null) return 'Not reported';"), 'the first paint says "Not reported"');
+  assert.ok(read('portal/lib/computer_head.php').includes("if ($s === null) return 'Not reported';") && agentPage.includes("if ($v === null) return 'Not reported';"), 'the first paint says "Not reported"');
   const app = read('portal/public/assets/js/app.js');
   assert.ok(app.includes("span.textContent = has ? fmtPct(v) : 'Not reported';") && app.includes("d.logged_user ? d.logged_user : 'Not reported';"), 'and so does the live update');
   assert.match(computerCss, /\.ep-heading\{align-items:flex-start\}/, 'the head buttons sit level with the name');
@@ -943,8 +977,9 @@ test("Audit D8 words on the technician pages: no Remote In, Native management, d
     assert.ok(!/Remote In\b/.test(code(text)), name + ' says Connect or remote access');
   }
   assert.ok(workspace.includes("'Remote In remains withheld.': 'Remote access stays off.'"));
-  assert.ok(page.includes("<?= $agentPlatform === 'macos' ? 'Manage this Mac' : 'Manage this Linux computer' ?></a>") && !page.includes('>Native management<'));
-  assert.ok(page.includes('class="btn-ghost" href="native_device.php?id='), 'one filled button in the head');
+  const headLib = read('portal/lib/computer_head.php');
+  assert.ok(headLib.includes("<?= $agentPlatform === 'macos' ? 'Manage this Mac' : 'Manage this Linux computer' ?></a>") && !page.includes('>Native management<') && !headLib.includes('>Native management<'));
+  assert.ok(headLib.includes('class="btn-ghost" href="native_device.php?id='), 'one filled button in the head');
   // a computer is removed from Milepost, not from a dashboard; the Mac and Linux page says computer, not device
   for (const [name, text] of [['agent.php', page], ['native page', nativePage]]) {
     assert.ok(!/dashboard/i.test(text.replace(/client_dashboard|dashboard\.php/g, '')), name + ' has no dashboard');
