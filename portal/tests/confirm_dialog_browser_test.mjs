@@ -64,7 +64,7 @@ try {
       if (/_action\.php/.test(r.url())) return route.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":true,"targets":2}' });
       return route.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><title>sent</title>' });
     });
-    page.on('dialog', async (d) => { native.push(d.message()); await (page.__answer === 'accept' ? d.accept() : d.dismiss()); });
+    page.on('dialog', async (d) => { native.push(d.message()); await (page.__answer === 'accept' ? d.accept(d.type() === 'prompt' ? d.defaultValue() : undefined) : d.dismiss()); });
     return { context, page, posts, native };
   }
   const dlg = (page) => page.locator('#mp-confirm');
@@ -170,6 +170,33 @@ try {
       return [await a, await b];
     });
     assert.deepEqual(replaced, [false, false], 'a second question answers the first one no');
+
+    // a question that asks for a line of text (the Script assistant's "Save to the script library"): it opens
+    // in the field with the suggested text, Enter is a yes with what was typed, Escape is a no
+    const named = page.evaluate(() => window.mpConfirm({ title: 'Save to the script library?', field: { label: 'Name', value: 'Clear temp files' }, ok: 'Save script' }));
+    await dlg(page).locator('h2', { hasText: 'Save to the script library?' }).waitFor();
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'mp-confirm-input', 'it starts in the field');
+    assert.equal(await page.locator('#mp-confirm-input').inputValue(), 'Clear temp files');
+    assert.equal(await dlg(page).locator('.mp-confirm-field span').innerText(), 'Name');
+    await page.locator('#mp-confirm-input').fill('Clear browser caches');
+    await page.keyboard.press('Enter');
+    assert.equal(await named, 'Clear browser caches', 'Enter is a yes with the typed text');
+    const escaped = page.evaluate(() => window.mpConfirm({ title: 'Name it?', field: { label: 'Name' } }));
+    await dlg(page).locator('h2', { hasText: 'Name it?' }).waitFor();
+    await page.locator('#mp-confirm-input').fill('x');
+    await page.keyboard.press('Escape');
+    assert.equal(await escaped, false, 'Escape is a no');
+    const careful = page.evaluate(() => window.mpConfirm({ title: 'Type the name to delete it?', field: { label: 'Name' }, danger: true }));
+    await dlg(page).locator('h2', { hasText: 'Type the name to delete it?' }).waitFor();
+    await page.locator('#mp-confirm-input').fill('x');
+    await page.keyboard.press('Enter');
+    assert.equal(await isOpen(page), true, 'Enter in the field of a dangerous question is not a yes');
+    await okButton(page).click();
+    assert.equal(await careful, 'x', 'only its own button is');
+    assert.equal(await page.evaluate(async () => {
+      const p = window.mpConfirm({ title: 'Plain?' });
+      return [document.querySelector('#mp-confirm .mp-confirm-field').hidden, (document.querySelector('#mp-confirm .mp-confirm-actions button').click(), await p)];
+    }).then((r) => r.join()), 'true,false', 'a question without a field hides it');
     assert.deepEqual(native, [], 'the browser\'s own confirm box was never used');
     await context.close();
   }
@@ -241,6 +268,12 @@ try {
     assert.equal(native.length, 2, 'and asked once more for the second press');
     assert.equal(posts.length, 1, 'a yes sends it once');
     assert.equal(posts[0].body.action, 'schedule_delete');
+    // a question with a field is asked with the browser's own prompt box: a no is false, a yes the text
+    page.__answer = 'dismiss';
+    assert.equal(await page.evaluate(() => window.mpConfirm({ title: 'Name it?', field: { label: 'Name', value: 'A' } })), false);
+    page.__answer = 'accept';
+    assert.equal(await page.evaluate(() => window.mpConfirm({ title: 'Name it?', field: { label: 'Name', value: 'A' } })), 'A');
+    assert.equal(native.length, 4, 'each asked once');
     await context.close();
   }
 

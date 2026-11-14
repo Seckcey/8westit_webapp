@@ -1511,6 +1511,9 @@ form[data-email-form]{flex-wrap:nowrap;align-items:center;gap:8px}
 .mp-confirm h2{margin:0 0 8px;font:700 19px/1.3 var(--font-display);overflow-wrap:anywhere}
 .mp-confirm .mp-confirm-body{margin:0;color:var(--slate);font-size:14px;overflow-wrap:anywhere}
 .mp-confirm .mp-confirm-body[hidden]{display:none}
+.mp-confirm-field{display:block;margin-top:16px;font-size:14px;font-weight:600}
+.mp-confirm-field[hidden]{display:none}
+.mp-confirm-field input{display:block;width:100%;margin-top:6px;min-height:40px;padding:8px 12px;border:1px solid var(--mp-control-border);border-radius:var(--r-md);font:400 14px/1.4 var(--font-ui);color:var(--ink);background:var(--surface)}
 .mp-confirm-actions{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:10px;margin-top:22px}
 .mp-confirm-actions>button{min-height:40px}
 @media(max-width:640px){.mp-confirm{padding:20px}.mp-confirm-actions>button{flex:1;min-height:44px}}
