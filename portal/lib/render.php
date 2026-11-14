@@ -216,6 +216,7 @@ function mp_nav_active(): string
         'westy_diag.php' => 'westy.php', 'westy_queue.php' => 'westy.php',
         'client_report.php' => 'reports.php', 'compliance_pack.php' => 'reports.php',
         'automation_assistant.php' => 'automation.php',   // a tab of Scripts and fixes (mp_tab_family 'scripts')
+        'baselines.php' => 'noc.php',                     // a tab of Health board (mp_tab_family 'health')
         'automation_review.php' => 'automation.php', 'automation_closeout.php' => 'automation.php',
         'script_audit.php' => 'automation.php', 'automation_approvals.php' => 'automation.php',
         'script_library.php' => 'automation.php', 'script_catalog.php' => 'automation.php',
@@ -582,8 +583,7 @@ function mp_nav_pages(array $u): array
         ['Software', 'software.php', 'apps applications programs installed'],
         ['Network', 'network.php', 'lan discovery switches printers'],
         ['Scripts and fixes', 'automation.php', 'automatic fixes automation scheduled tasks repair script assistant write a script'],
-        ['Health board', 'noc.php', 'noc status board wallboard'],
-        ['Baselines', 'baselines.php', 'unusual behaviour behavior'],
+        ['Health board', 'noc.php', 'noc status board wallboard unusual behaviour behavior baselines'],
     ] as [$label, $href, $keys]) {
         $pages[] = ['label' => $label, 'href' => $href, 'group' => 'Technician tools', 'keys' => $keys];
     }
@@ -813,7 +813,7 @@ function layout_header(
     <?php endif; ?>
     <?php /* A group is closed until a person opens it; it then stays open for them (remembered in
              this browser by the script below) and is always open while the current page is inside it. */ ?>
-    <?php $mpToolPages = ['computers.php', 'alerts.php', 'patches.php', 'software.php', 'network.php', 'automation.php', 'noc.php', 'baselines.php']; ?>
+    <?php $mpToolPages = ['computers.php', 'alerts.php', 'patches.php', 'software.php', 'network.php', 'automation.php', 'noc.php']; ?>
     <details class="nav-advanced" data-nav-group="tools"<?= in_array($mpActive, $mpToolPages, true) ? ' open data-nav-current' : '' ?>>
     <summary><span class="nav-group-label">Technician tools</span><?= mp_nav_chevron() ?></summary>
     <div class="nav-advanced-links">
@@ -824,7 +824,6 @@ function layout_header(
     <?php mp_nav_link('network.php', 'network', 'Network', $mpActive); ?>
     <?php mp_nav_link('automation.php', 'fixes', 'Scripts and fixes', $mpActive); ?>
     <?php mp_nav_link('noc.php', 'noc', 'Health board', $mpActive); ?>
-    <?php mp_nav_link('baselines.php', 'baseline', 'Baselines', $mpActive); ?>
     </div>
     </details>
     <?php if ($u && ($u['role'] ?? '') === 'admin'): ?>
