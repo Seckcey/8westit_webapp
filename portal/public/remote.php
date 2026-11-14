@@ -636,7 +636,7 @@ layout_header(
   <h3>Unattended password</h3>
   <p>Milepost sets this Mac’s RustDesk password automatically and stores its copy only after the Mac confirms RustDesk accepted it. No one types or reads it during setup.</p>
   <?php if ($role === 'admin' && !empty($decision['credential_allowed'])): ?>
-  <form method="post" class="inline-form" onsubmit="return confirm('Clear the stored password? The Mac will set and report a new one, and a new controlled test is required.');">
+  <form method="post" class="inline-form" data-confirm="Clear the stored password?" data-confirm-body="The Mac will set and report a new one, and a new controlled test is required." data-confirm-ok="Reset password" data-confirm-danger>
     <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
     <input type="hidden" name="action" value="reset_managed_credential">
     <button class="btn-ghost">Reset unattended password</button>

@@ -110,7 +110,7 @@ function render_unifi_page(array $client, array $rows, array $sites, array $matc
         <?php endif; ?>
             <div class="unifi-secondary"><h4>Monitoring controls</h4><p class="unifi-meta">Pausing keeps saved inventory. Removing this connection deletes its saved key and inventory; existing SNMP history remains.</p><div class="unifi-actions">
               <?php if ((int)$row['is_enabled']): ?><form method="post"><?php render_unifi_hidden($csrf, $id, 'disable'); ?><button class="btn-ghost">Pause monitoring</button></form><?php endif; ?>
-              <form method="post" onsubmit="return confirm('Remove this connection, its saved key, and cached UniFi inventory? Existing SNMP history will remain.');"><?php render_unifi_hidden($csrf, $id, 'remove'); ?><button class="btn-ghost">Remove connection</button></form>
+              <form method="post" data-confirm="Remove this UniFi connection?" data-confirm-body="Its saved key and cached UniFi inventory are removed. Existing SNMP history will remain." data-confirm-ok="Remove connection" data-confirm-danger><?php render_unifi_hidden($csrf, $id, 'remove'); ?><button class="btn-ghost">Remove connection</button></form>
             </div></div>
           </details>
       </section>

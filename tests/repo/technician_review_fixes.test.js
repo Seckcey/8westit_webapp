@@ -585,7 +585,9 @@ test('Computer page: one dialog asks before a form or a tool changes the compute
   assert.ok(script.includes('title.textContent = text;') && script.includes('body.textContent = more;') && script.includes('okButton.textContent = String(question.ok'), 'the dialog is filled with text, never markup');
   const block = dialogLib + '\n' + script;
   assert.ok(!/innerHTML|insertAdjacentHTML|document\.write/.test(block));
-  assert.ok(block.includes("dialog.addEventListener('cancel', function (ev) { ev.preventDefault(); finish(false); });") && block.includes('if (ev.target === dialog) finish(false);'), 'Escape and the dimmed page say no');
+  assert.ok(block.includes("dialog.addEventListener('cancel', function (ev) { ev.preventDefault(); finish(false); });") && block.includes('if (outside(ev)) finish(false);')
+    && /function outside\(ev\) \{\s*if \(ev\.target !== dialog\) return false;\s*var r = dialog\.getBoundingClientRect\(\);\s*return ev\.clientX < r\.left \|\| ev\.clientX > r\.right \|\| ev\.clientY < r\.top \|\| ev\.clientY > r\.bottom;/.test(block), 'Escape and the dimmed page (outside the drawer\'s own box) say no');
+  assert.ok(/typeof HTMLFormElement\.prototype\.requestSubmit !== 'function'/.test(script), 'a browser without requestSubmit is asked in its own box, which keeps the pressed button');
   assert.ok(block.includes("(question.danger ? dialog.querySelector('.ep-drawer-actions [data-cp-confirm-cancel]') : (firstField || okButton)).focus();"), 'what cannot be undone starts on Cancel; fields, when there are any, come before the button');
   // a tool's parameters are asked for in the same dialog, built as text
   assert.ok(block.includes('<div class="cp-confirm-fields" id="cp-confirm-fields" hidden></div>') && block.includes('label.appendChild(document.createTextNode(String(field.label || field.name)));'));

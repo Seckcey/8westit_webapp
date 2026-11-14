@@ -32,6 +32,6 @@ function mp_computer_confirm_dialog(array $agent): void
     <button type="button" class="btn-primary" data-cp-confirm-ok></button>
   </div>
 </dialog>
-<script src="assets/js/computer_confirm.js?v=<?= e(MP_ASSET_VER) ?>-cc1"></script>
+<script src="assets/js/computer_confirm.js?v=<?= e(MP_ASSET_VER) ?>-cc2"></script>
 <?php
 }

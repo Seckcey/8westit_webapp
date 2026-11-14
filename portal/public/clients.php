@@ -329,7 +329,7 @@ layout_header('Clients & computers', $user);
         <?php /* The row's menu holds what the row offered before: the shared details (for anyone who saw that
                  link) and, for an administrator, removing the client. Who may do either is unchanged. */
         $mayRemove = $isAdmin && !mp_house_reclaim_client_row_reserved($c); ?>
-        <td><?php if ($mayRemove || (!$reserved && $sharedId !== null)): ?><details class="client-row-menu"><summary aria-label="Manage <?= e($c['name']) ?>">Manage</summary><div class="client-row-menu-items"><?php if (!$reserved && $sharedId !== null): ?><a class="btn-sm btn-ghost" href="suite_customer_metadata.php?customer_id=<?= e($sharedId) ?>&amp;expected_version=<?= (int)$c['suite_customer_version'] ?>">Shared details</a><?php endif; ?><?php if ($isAdmin && !mp_house_reclaim_client_row_reserved($c)): ?><form method="post" data-confirm="Remove <?= e($c['name']) ?>? Only a client with no assigned computers can be removed. All its enrollment keys will be deleted and existing setup links will stop working."><input type="hidden" name="csrf" value="<?= e($csrf) ?>"><input type="hidden" name="action" value="delete"><input type="hidden" name="id" value="<?= (int)$c['id'] ?>"><button class="btn-sm btn-ghost">Remove client</button></form><?php endif; ?></div></details><?php endif; ?></td>
+        <td><?php if ($mayRemove || (!$reserved && $sharedId !== null)): ?><details class="client-row-menu"><summary aria-label="Manage <?= e($c['name']) ?>">Manage</summary><div class="client-row-menu-items"><?php if (!$reserved && $sharedId !== null): ?><a class="btn-sm btn-ghost" href="suite_customer_metadata.php?customer_id=<?= e($sharedId) ?>&amp;expected_version=<?= (int)$c['suite_customer_version'] ?>">Shared details</a><?php endif; ?><?php if ($isAdmin && !mp_house_reclaim_client_row_reserved($c)): ?><form method="post" data-confirm="Remove <?= e($c['name']) ?>? Only a client with no assigned computers can be removed. All its enrollment keys will be deleted and existing setup links will stop working." data-confirm-ok="Remove client" data-confirm-danger><input type="hidden" name="csrf" value="<?= e($csrf) ?>"><input type="hidden" name="action" value="delete"><input type="hidden" name="id" value="<?= (int)$c['id'] ?>"><button class="btn-sm btn-ghost">Remove client</button></form><?php endif; ?></div></details><?php endif; ?></td>
       </tr>
     <?php endforeach; ?>
     <?php if (!$clients): ?><tr><td colspan="5"><div class="mp-empty"><b>Your first client starts here</b><span class="muted">Add a business you support, then connect its first computer.</span><?php if ($isAdmin): ?><a class="btn-ghost" href="clients.php?add=1#add-client">Add client →</a><?php endif; ?></div></td></tr><?php endif; ?>
@@ -353,14 +353,6 @@ layout_header('Clients & computers', $user);
      data-agent-seen="<?= $onboardingState['agent_seen'] ? '1' : '0' ?>"></div>
 <?php endif; ?>
 <script>
-// Delegated confirm for the Delete forms (no inline handlers). Message comes from data-confirm.
-document.addEventListener('submit', function (ev) {
-  var f = ev.target;
-  if (f && f.matches && f.matches('form[data-confirm]')) {
-    if (!window.confirm(f.getAttribute('data-confirm'))) ev.preventDefault();
-  }
-});
-
 // Suggest a readable permanent slug until the admin edits it. The server still validates
 // and binds the exact reviewed value; this helper performs no request and creates nothing.
 (function () {

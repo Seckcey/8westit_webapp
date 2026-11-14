@@ -70,7 +70,7 @@ layout_header('Company branding', $user);
 <p id="logo-preview-error" class="alert" role="alert" hidden></p>
 <button class="btn-primary" type="submit">Save company logo</button>
 </form>
-<form method="post" class="brand-reset" data-brand-reset data-confirm="Remove your logo and go back to the default?"><input type="hidden" name="csrf" value="<?= e($csrf) ?>"><input type="hidden" name="action" value="reset"><button type="submit" class="btn-ghost">Go back to the default logo</button></form>
+<form method="post" class="brand-reset" data-brand-reset data-confirm="Remove your logo and go back to the default?" data-confirm-ok="Use the default logo"><input type="hidden" name="csrf" value="<?= e($csrf) ?>"><input type="hidden" name="action" value="reset"><button type="submit" class="btn-ghost">Go back to the default logo</button></form>
 <p class="muted">Changes appear when a page next loads. Your profile picture and personal settings stay separate. Coastmark document logos remain separately managed.</p>
 <?php endif; ?>
 </section>

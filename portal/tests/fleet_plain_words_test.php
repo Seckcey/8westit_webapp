@@ -356,7 +356,7 @@ $pinned = [
     'public/automation.php'           => ["? 'All set!' : ('Setting up \"'", '<h3>Scheduled tasks</h3>', 'Stop guiding me',
                                           'Alert-triggered fixes: master switch is ON.', 'Alert-triggered fixes: master switch is OFF.',
                                           'Scheduled tasks: master switch is ON.', 'Scheduled tasks: master switch is OFF.',
-                                          'Milepost will not substitute one for you', "function confirmEnable(kind){return confirm('Turn this '+kind+' on?"],
+                                          'Milepost will not substitute one for you', "' data-confirm=\"' . e('Turn this ' . \$kind . ' on?') . '\"'"],
     'public/automation_approvals.php' => ['Approve this version', 'Confirm reject', "? 'All set!' : ('Setting up \"'"],
     'public/script_catalog.php'       => ["? 'All set!' : ('Setting up \"'"],
     'public/baselines.php'            => ['no <code>alerts.baseline</code> configured', 'alerting</b> is <b>on</b>', "layout_header('Baselines'"],

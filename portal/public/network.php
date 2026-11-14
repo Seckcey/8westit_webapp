@@ -396,7 +396,7 @@ layout_header('Network', $user);
         <td><?= e($cr['label']) ?></td>
         <td><code><?= e($cr['username']) ?></code></td>
         <td>
-          <form method="post" class="inline-form" onsubmit="return confirm('Delete this credential? Pushes using it will fail until a new one is stored.');">
+          <form method="post" class="inline-form" data-confirm="Delete this credential?" data-confirm-body="Push-installs that use it will fail until a new one is stored." data-confirm-ok="Delete credential" data-confirm-danger>
             <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
             <input type="hidden" name="client" value="<?= $selectedClient === null ? '' : (int)$selectedClient ?>">
             <input type="hidden" name="action" value="cred_delete">
@@ -443,7 +443,9 @@ layout_header('Network', $user);
       if ($canDeployForm): ?>
       <form method="post" class="inline-form lan-deploy-form" id="<?= e($formId) ?>"
             data-sender-hostname="<?= e($sender['hostname'] ?: ('agent #' . $sender['id'])) ?>"
-            onsubmit="return confirm('Push-install the Milepost agent on the target machine(s)? They enroll under this client. Runs from ' + this.dataset.senderHostname + '.');">
+            data-confirm="Push-install the Milepost agent on the chosen computers?"
+            data-confirm-body="<?= e('They enroll under this client. Runs from ' . ($sender['hostname'] ?: ('agent #' . $sender['id'])) . '.') ?>"
+            data-confirm-ok="Push-install">
         <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
         <input type="hidden" name="client" value="<?= $selectedClient === null ? '' : (int)$selectedClient ?>">
         <input type="hidden" name="action" value="deploy">
