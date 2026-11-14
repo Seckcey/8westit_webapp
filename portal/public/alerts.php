@@ -244,13 +244,12 @@ mp_page_head('Alerts', [
   // The client the page opens on (the shared client filter, lib/client_filter.php), or '' for every client.
   const OPEN_CLIENT = <?= json_encode($clientFilter['client'] !== null ? (string)$clientFilter['client']['id'] : '') ?>;
   let clientsFilled = false;
-  /* The client the list is asked for by: the one the page opened on, so its alerts are complete however busy
-     the team is. Once the Client choice changes, the whole list is asked for again and filtered here, as
-     before. */
+  /* The client the list is asked for by (the one the page opened on, then each new Client choice), so that
+     client's alerts are complete however busy the team is: the server narrows the list before its cap. */
   let narrowTo = OPEN_CLIENT;
   /* The client the Client choice shows: the choice once it is filled, the client the page opened on before. */
   const chosenClientId = () => (clientsFilled ? $('alert-client').value : OPEN_CLIENT);
-  function widen() { if (narrowTo !== '') { narrowTo = ''; load(); } }
+  function askFor(id) { if (narrowTo !== id) { narrowTo = id; load(); } }
   /* A new Client choice is the shared filter's too: the address says it, and the other lists open on it.
      The page itself is asked again with ?client=, which is how the choice is remembered (a read, nothing more). */
   function rememberClient(id) {
@@ -1141,13 +1140,13 @@ mp_page_head('Alerts', [
   $('alert-confirm').addEventListener('cancel', (ev) => { ev.preventDefault(); answer(false); });   // Escape
   $('alert-confirm').addEventListener('close', () => answer(false));   // closed any other way: a no
   for (const id of ['alert-priority', 'alert-client', 'alert-assignee', 'alert-search']) $(id).addEventListener('input', renderAlerts);
-  // A new client is remembered for the other lists. The list is filtered here at once, as before; if it was
-  // asked for by the client the page opened on, the whole list is asked for again.
-  $('alert-client').addEventListener('change', () => { rememberClient($('alert-client').value); widen(); });
+  // A new client is remembered for the other lists. The list is filtered here at once from what is loaded,
+  // then asked for again by that client (or whole, for every client), so it is complete.
+  $('alert-client').addEventListener('change', () => { rememberClient($('alert-client').value); askFor($('alert-client').value); });
   $('alert-filter-clear').addEventListener('click', () => {
     const hadClient = $('alert-client').value !== '';
     for (const id of ['alert-priority', 'alert-client', 'alert-assignee', 'alert-search']) $(id).value = '';
-    if (hadClient) { rememberClient(''); widen(); }
+    if (hadClient) { rememberClient(''); askFor(''); }
     renderAlerts(); $('alert-search').focus();
   });
   $('filter-tabs').addEventListener('click', (e) => {

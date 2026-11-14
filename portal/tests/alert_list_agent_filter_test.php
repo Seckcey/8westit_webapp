@@ -136,7 +136,8 @@ $sqlClient = end($GLOBALS['test_sql']);
 filter_check(str_contains($sqlClient, 'AND ag.client_id = ?') && preg_match('/ag\.client_id\s*=\s*[0-9]/', $sqlClient) === 0, 'The client is a parameter, never written into the SQL');
 filter_check($ids(alerts_list('active', 300, false, 13, 2)) === [5000] && alerts_list('active', 300, false, 13, 1) === [], 'A computer and a client together must both match');
 filter_check(str_contains($endpoint, "\$clientFilter = filter_var(\$_GET['client'], FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);")
-    && str_contains($endpoint, 'array_filter(snmp_network_alerts_list($status, 300), $ofClient)') && str_contains($endpoint, 'array_filter(snmp_network_rule_alerts_list($status,300),$ofClient)'),
+    && str_contains($endpoint, 'snmp_network_alerts_list($status, 300, $clientFilter)') && str_contains($endpoint, 'snmp_network_rule_alerts_list($status,300,$clientFilter)')
+    && !str_contains($endpoint, 'array_filter(snmp_network'),
     'The endpoint takes a positive whole number, and narrows network equipment alerts by their client too');
 filter_check(str_contains($endpoint, 'if ($networkAlertsReady && $agentFilter === null) {') && str_contains($endpoint, 'if($networkRulesReady&&$agentFilter===null){'), 'Network alerts are left out of one computer\'s list');
 filter_check(strpos($endpoint, "if (!current_user()) json_err('Unauthorized', 401);") < strpos($endpoint, "\$_GET['agent_id']"), 'Sign-in is still checked first; nothing about who may call it changed');

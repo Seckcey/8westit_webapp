@@ -120,8 +120,10 @@ layout_header('Updates', $user);
     'class'   => 'upd-head',
     // The client filter (audit D, D12): which client the Status part shows, or a picker. Plans and rules
     // are not filtered (each applies wherever it is aimed), and the head says so.
-    'note'    => static function () use ($clientFilter, $tab): void {
-        echo mp_client_filter_chip($clientFilter, 'patches.php', ['tab' => $tab === 'status' ? '' : $tab]);
+    'note'    => static function () use ($clientFilter, $tab, $show, $q): void {
+        // The chip, the address it writes and the picker keep the page's own choices: its tab, which rows
+        // it shows and its search.
+        echo mp_client_filter_chip($clientFilter, 'patches.php', ['tab' => $tab === 'status' ? '' : $tab, 'show' => $show === 'all' ? '' : $show, 'q' => $q]);
         if ($clientFilter['client'] !== null) {
             echo '<p class="muted small" data-client-filter-note>Plans and update rules are shown for every client: each applies wherever it is aimed.</p>';
         }

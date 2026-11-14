@@ -593,7 +593,12 @@ function snmp_network_alerts_open_count(): int
 }
 
 /** Tenant-bounded, presentation-safe network incident reader. */
-function snmp_network_alerts_list(string $status = 'active', int $limit = 200): array
+/**
+ * $clientId (optional) narrows the list to one client's equipment inside the tenant-bound query and before
+ * the LIMIT, bound as a parameter, so a busy client cannot crowd another client's alerts out of it (the
+ * client filter on the Alerts page, audit D D12).
+ */
+function snmp_network_alerts_list(string $status = 'active', int $limit = 200, ?int $clientId = null): array
 {
     $limit = max(1, min(500, $limit));
     $where = "na.status IN('open','acked')";
@@ -623,13 +628,13 @@ function snmp_network_alerts_list(string $status = 'active', int $limit = 200): 
                LEFT JOIN sites s ON s.id=nd.site_id AND s.client_id=c.id
                LEFT JOIN users u ON u.tenant_id=na.tenant_id AND u.id=na.acked_by
               WHERE na.tenant_id=? AND nd.tenant_id=? AND p.tenant_id=? AND c.tenant_id=?
-                AND {$where}
+                AND {$where}" . ($clientId !== null ? ' AND nd.client_id=?' : '') . "
               ORDER BY FIELD(na.status,'open','acked','resolved'),na.opened_at DESC,na.id DESC
               LIMIT {$limit}",
             tenant_require()
         );
         $tenantId = tenant_require();
-        $st->execute([$tenantId, $tenantId, $tenantId, $tenantId]);
+        $st->execute($clientId !== null ? [$tenantId, $tenantId, $tenantId, $tenantId, $clientId] : [$tenantId, $tenantId, $tenantId, $tenantId]);
         return $st->fetchAll();
     } catch (TenantScopeMissing|TenantNotScoped $e) {
         throw $e;

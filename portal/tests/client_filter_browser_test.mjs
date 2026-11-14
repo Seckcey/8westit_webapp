@@ -102,11 +102,12 @@ try {
   assert.equal(await chip().innerText(), 'Client: Cedar Ridge Dental', 'with its chip in the head');
   assert.equal(query(), '10', 'and the address says so');
   assert.ok(asked.some((u) => /[?&]client=10(&|$)/.test(u)), 'the list is asked for by that client: ' + asked.join(' '));
-  // a new Client choice there is remembered for the other lists, and the whole list is asked for again
+  // a new Client choice there is remembered for the other lists, and the list is asked for by that client
   const before = asked.length, postsBefore = posts.length;
   await page.locator('#alert-client').selectOption('20');
-  for (let i = 0; i < 50 && !asked.slice(before).some((u) => !/[?&]client=/.test(u)); i++) await page.waitForTimeout(100);
-  assert.ok(asked.slice(before).some((u) => !/[?&]client=/.test(u)), 'after a new choice the whole list is asked for');
+  const byNew = (u) => /[?&]client=20(&|$)/.test(u);
+  for (let i = 0; i < 50 && !asked.slice(before).some(byNew); i++) await page.waitForTimeout(100);
+  assert.ok(asked.slice(before).some(byNew), 'after a new choice the list is asked for by that client');
   assert.equal(query(), '20', 'the address follows the choice');
   await page.waitForTimeout(500);   // the choice is remembered by a plain read of the page in the background
   await page.goto(base + '/software.php');

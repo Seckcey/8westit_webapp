@@ -24,6 +24,7 @@ function mp_client_filter(?array $clients = null): array {
     return ['client' => $one ? ['id' => (int)$id, 'name' => 'Client ' . $id] : null, 'from_memory' => false, 'clients' => []];
 }
 function mp_client_filter_chip(array $filter, string $page, array $query = [], bool $picker = true): string {
+    $GLOBALS['test_chip_query'] = $query;   // the page parameters the chip, its address and the picker keep
     return $filter['client'] !== null ? '<div data-test-chip="' . (int)$filter['client']['id'] . '"></div>' : '<div data-test-picker></div>';
 }
 PHP);
@@ -57,7 +58,7 @@ $GLOBALS['test_on'] = $input['on']; $GLOBALS['test_report'] = $input['report']; 
 $GLOBALS['fleet_calls'] = []; $GLOBALS['report_calls'] = 0; $GLOBALS['title'] = '';
 $_GET = $input['get']; $_SERVER['REQUEST_METHOD'] = 'GET';
 register_shutdown_function(static function (): void {
-    echo "\n__TEST_STATE__" . json_encode(['status' => http_response_code() ?: 200, 'fleet_calls' => $GLOBALS['fleet_calls'], 'report_calls' => $GLOBALS['report_calls'], 'title' => $GLOBALS['title']]);
+    echo "\n__TEST_STATE__" . json_encode(['status' => http_response_code() ?: 200, 'fleet_calls' => $GLOBALS['fleet_calls'], 'report_calls' => $GLOBALS['report_calls'], 'title' => $GLOBALS['title'], 'chip_query' => $GLOBALS['test_chip_query'] ?? null]);
 });
 require __DIR__ . '/public/patches.php';
 PHP);
@@ -119,6 +120,9 @@ $fh = $f['html'];
 updates_check(preg_match('/<div class="page-head upd-head"><div class="page-head-copy"><h1>Updates<\/h1><p class="page-sub">[^<]+<\/p><div data-test-chip="12"><\/div><p class="muted small" data-client-filter-note>/', $fh) === 1
     && strpos($fh, 'data-test-chip') < strpos($fh, 'page-head-actions'), 'One client: its chip and the plans note sit in the page head, under the title');
 updates_check(substr_count($fh, '<tbody data-upd-client') === 1 && str_contains($body($fh, 'harbor'), 'Harbor Dental'), 'Only that client\'s row is listed');
+updates_check($f['chip_query'] === ['tab' => '', 'show' => '', 'q' => ''], 'On a first visit the chip keeps nothing extra: ' . json_encode($f['chip_query']));
+$kept = $run('admin', ['client' => '12', 'tab' => 'plans', 'show' => 'needs', 'q' => 'harbor']);
+updates_check($kept['chip_query'] === ['tab' => 'plans', 'show' => 'needs', 'q' => 'harbor'], 'The chip, its address and the picker keep the tab, which rows are shown and the search: ' . json_encode($kept['chip_query']));
 updates_check(str_contains($fh, '<progress class="upd-meter" max="22" value="18"'), 'The totals are that client\'s: 18 of its 22 computers');
 updates_check(str_contains($fh, 'data-client-filter-note>Plans and update rules are shown for every client') && str_contains($fh, 'id="ro-list"') && str_contains($fh, 'id="pr-list"'), 'Plans and rules are still all shown, and the page says so');
 updates_check($f['report_calls'] === 1 && $f['fleet_calls'] === [], 'The filter reads nothing more: it narrows the same one read');

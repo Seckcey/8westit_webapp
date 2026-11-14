@@ -42,19 +42,29 @@ try {
     const chosen = data.alerts.find((a) => a.resource_kind === 'agent' && a.status === 'open' && !a.is_ignored);
     assert.ok(chosen, 'a computer alert is available');
     const client = String(data.scopes.agents.find((a) => Number(a.id) === Number(chosen.agent_id)).client_id);
+    // A client choice asks the server for that client's alerts (the shared client filter, audit D D12), so
+    // the list is complete for it; the counts below come from that same answer.
+    const isList = (want) => (r) => r.url().includes('/alerts_data.php') && (want ? new URL(r.url()).searchParams.get('client') === want : !new URL(r.url()).searchParams.has('client'));
+    const narrowedLoad = page.waitForResponse(isList(client));
     await page.locator('#alert-client').selectOption(client);
+    await narrowedLoad;
+    const narrowed = await (await page.request.get(base + '/alerts_data.php?status=active&client=' + encodeURIComponent(client))).json();
+    assert.ok(narrowed.alerts.length > 0 && narrowed.alerts.length <= data.alerts.length, 'the server answers with that client\'s alerts');
     await page.locator('#alert-priority').selectOption(chosen.severity);
     await page.locator('#alert-assignee').selectOption(String(Number(chosen.assigned_user_id || 0)));
     await page.locator('#alert-search').fill(chosen.device);
-    const expected = data.alerts.filter((a) => a.resource_kind === 'agent' && a.device.includes(chosen.device)
+    const expected = narrowed.alerts.filter((a) => a.resource_kind === 'agent' && a.device.includes(chosen.device)
       && a.severity === chosen.severity && Number(a.assigned_user_id || 0) === Number(chosen.assigned_user_id || 0)
       && String(data.scopes.agents.find((c) => Number(c.id) === Number(a.agent_id))?.client_id) === client);
     assert.equal(await rows.count(), expected.length);
-    assert.equal(await page.locator('#alert-filter-count').textContent(), expected.length + ' of ' + data.alerts.length + ' alerts shown.');
+    assert.equal(await page.locator('#alert-filter-count').textContent(), expected.length + ' of ' + narrowed.alerts.length + ' alerts shown.');
     await page.locator('#alert-search').fill('no-matching-computer-example');
     assert.equal(await rows.count(), 0);
     assert.match(await page.locator('#alerts-body').textContent(), /No alerts match these filters/);
+    const wholeLoad = page.waitForResponse(isList(''));
     await page.locator('#alert-filter-clear').click();
+    await wholeLoad;
+    await page.waitForFunction((n) => document.querySelectorAll('#alerts-body tr .alert-c-device').length === n, data.alerts.length);
     assert.equal(await rows.count(), data.alerts.length);
     assert.ok(await page.locator('#alert-filter-clear').isHidden());
 
@@ -349,9 +359,15 @@ try {
     assert.equal(await networkRow.getByRole('button', { name: 'Mark resolved', exact: true }).count(), 0);
     await page.keyboard.press('Escape');
     assert.equal(await networkRow.locator('details.attention-menu[open]').count(), 0);
-    await page.locator('#alert-client').selectOption(new URL(network.resource_url, base).searchParams.get('id'));
-    assert.ok(await networkRows.count() > 0, 'the client filter retains this client network incident');
+    const networkClient = new URL(network.resource_url, base).searchParams.get('id');
+    const networkLoad = page.waitForResponse(isList(networkClient));
+    await page.locator('#alert-client').selectOption(networkClient);
+    await networkLoad;
+    await networkRows.first().waitFor();
+    assert.ok(await networkRows.count() > 0, 'the client filter retains this client network incident, from the server\'s list for that client');
+    const backToAll = page.waitForResponse(isList(''));
     await page.locator('#alert-filter-clear').click();
+    await backToAll;
 
     if (uid === 1) {
       await page.locator('#alert-settings-open').click();

@@ -505,7 +505,9 @@ function snmp_network_rule_alerts_open_count(): int
 }
 
 /** @return list<array<string,mixed>> */
-function snmp_network_rule_alerts_list(string$status='active',int$limit=200): array
+/** $clientId (optional): one client's equipment, inside the tenant-bound query and before the LIMIT, bound
+    as a parameter (the client filter on the Alerts page, audit D D12). */
+function snmp_network_rule_alerts_list(string$status='active',int$limit=200,?int$clientId=null): array
 {
     if(!in_array($status,['active','resolved','all'],true))$status='active';$limit=max(1,min(500,$limit));
     $pdo=db();if(!snmp_network_rules_schema_available($pdo))return[];$tenantId=tenant_require();
@@ -521,11 +523,12 @@ function snmp_network_rule_alerts_list(string$status='active',int$limit=200): ar
         LEFT JOIN sites s ON s.id=d.site_id AND s.client_id=c.id
         WHERE a.tenant_id=? AND d.tenant_id=? AND c.tenant_id=?
           AND ((?='active' AND a.status IN('open','acked'))
-            OR (?='resolved' AND a.status='resolved') OR ?='all')
+            OR (?='resolved' AND a.status='resolved') OR ?='all')".($clientId!==null?' AND d.client_id=?':'')."
         ORDER BY CASE a.severity WHEN 'critical' THEN 0 ELSE 1 END,a.opened_at DESC,a.id DESC LIMIT ?",$tenantId);
     foreach([1,2,3]as$position)$st->bindValue($position,$tenantId,PDO::PARAM_INT);
     foreach([4,5,6]as$position)$st->bindValue($position,$status,PDO::PARAM_STR);
-    $st->bindValue(7,$limit,PDO::PARAM_INT);$st->execute();return$st->fetchAll();
+    $next=7;if($clientId!==null)$st->bindValue($next++,$clientId,PDO::PARAM_INT);
+    $st->bindValue($next,$limit,PDO::PARAM_INT);$st->execute();return$st->fetchAll();
 }
 
 function snmp_network_rule_alert_ack(int$alertId,int$userId,?DateTimeImmutable$now=null): bool

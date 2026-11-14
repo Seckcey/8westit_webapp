@@ -70,9 +70,25 @@ function mp_client_filter(?array $clients = null): array
 {
     $clients = $clients ?? mp_client_filter_clients();
     $r = mp_client_filter_resolve($_GET, $_SESSION[MP_CLIENT_FILTER_SESSION_KEY] ?? null, $clients, tenant_require());
-    if ($r['remember'] === null) unset($_SESSION[MP_CLIENT_FILTER_SESSION_KEY]);
-    else $_SESSION[MP_CLIENT_FILTER_SESSION_KEY] = $r['remember'];
+    // Only Milepost's own pages change what is remembered. A link from another site may show its client on
+    // this one page, but it never changes, or clears, the choice the other lists open on.
+    if (mp_client_filter_may_remember($_SERVER['HTTP_SEC_FETCH_SITE'] ?? null)) {
+        if ($r['remember'] === null) unset($_SESSION[MP_CLIENT_FILTER_SESSION_KEY]);
+        else $_SESSION[MP_CLIENT_FILTER_SESSION_KEY] = $r['remember'];
+    }
     return ['client' => $r['client'], 'from_memory' => $r['from_memory'], 'clients' => $clients];
+}
+
+/**
+ * PURE. Whether this request may change the remembered choice: a request from Milepost's own pages
+ * (Sec-Fetch-Site: same-origin), or from a browser that does not send the header. Anything else (another
+ * site, a sibling subdomain, a typed or bookmarked address) only shows the client it names.
+ */
+function mp_client_filter_may_remember(mixed $secFetchSite): bool
+{
+    if ($secFetchSite === null) return true;
+    $value = strtolower(trim((string)$secFetchSite));
+    return $value === '' || $value === 'same-origin';
 }
 
 /** A page address with this filter and the page's other parameters (relative, built from known parts). */

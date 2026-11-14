@@ -98,6 +98,24 @@ $_GET = [];
 cf_check(mp_client_filter()['client'] === null && !array_key_exists(MP_CLIENT_FILTER_SESSION_KEY, $_SESSION), 'and tenant 1\'s memory is dropped for tenant 2');
 $GLOBALS['test_tenant'] = 1;
 
+// ── only Milepost's own pages change the memory (Sec-Fetch-Site) ──
+foreach ([[null, true], ['', true], ['same-origin', true], ['SAME-ORIGIN', true], ['cross-site', false], ['same-site', false], ['none', false]] as [$header, $may]) {
+    cf_check(mp_client_filter_may_remember($header) === $may, 'Sec-Fetch-Site ' . var_export($header, true) . ($may ? ' may' : ' may not') . ' change the memory');
+}
+$_SESSION = [MP_CLIENT_FILTER_SESSION_KEY => $memCedar];
+$_SERVER['HTTP_SEC_FETCH_SITE'] = 'cross-site';
+$_GET = ['client' => '20'];
+$f = mp_client_filter();
+cf_check($f['client']['id'] === 20 && $_SESSION[MP_CLIENT_FILTER_SESSION_KEY] === $memCedar, 'a link from another site shows its client on this page, and the memory stays as it was');
+$_GET = ['client' => 'all'];
+mp_client_filter();
+cf_check($_SESSION[MP_CLIENT_FILTER_SESSION_KEY] === $memCedar, 'and it cannot clear the memory either');
+$_SERVER['HTTP_SEC_FETCH_SITE'] = 'same-origin';
+$_GET = ['client' => '20'];
+mp_client_filter();
+cf_check($_SESSION[MP_CLIENT_FILTER_SESSION_KEY] === ['tenant' => 1, 'id' => 20], 'Milepost\'s own pages change it');
+unset($_SERVER['HTTP_SEC_FETCH_SITE']);
+
 // ── addresses ──
 cf_check(mp_client_filter_href('patches.php', null) === 'patches.php?client=all', 'Show all clients');
 cf_check(mp_client_filter_href('software.php', 10, ['q' => 'chrome', 'app' => '', 'client' => '20']) === 'software.php?client=10&q=chrome', 'the page\'s own parameters are kept, empty ones and an old client dropped');

@@ -28,14 +28,14 @@ if (isset($_GET['agent_id'])) {
 }
 // Optional: one client's alerts, for the client filter on the Alerts page (audit D, D12). The page sends
 // the client it shows; this endpoint never reads the remembered choice. A positive whole number, narrowing
-// the same workspace-scoped lists (computers before the cap; network equipment by its client), so another
-// workspace's client matches nothing. Rules, quiet hours and every action are unaffected.
+// the same workspace-scoped lists inside their queries, before each cap and bound as a parameter (computers
+// and network equipment alike), so another workspace's client matches nothing. Rules, quiet hours and every
+// action are unaffected.
 $clientFilter = null;
 if (isset($_GET['client'])) {
     $clientFilter = filter_var($_GET['client'], FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
     if ($clientFilter === false) json_err('client must be a positive whole number', 400);
 }
-$ofClient = static fn (array $r): bool => $clientFilter === null || (int)($r['client_id'] ?? 0) === $clientFilter;
 $now    = time();
 $alerts = [];
 foreach (alerts_list($status, 300, false, $agentFilter, $clientFilter) as $r) {
@@ -73,7 +73,7 @@ foreach (alerts_list($status, 300, false, $agentFilter, $clientFilter) as $r) {
 // Network equipment alerts do not belong to a computer: they are left out of one computer's list.
 $networkAlertsReady = snmp_network_alerts_schema_available(db());
 if ($networkAlertsReady && $agentFilter === null) {
-    foreach (array_filter(snmp_network_alerts_list($status, 300), $ofClient) as $r) {
+    foreach (snmp_network_alerts_list($status, 300, $clientFilter) as $r) {
         $device = trim((string)($r['sys_name'] ?? ''));
         if ($device === '') $device = trim((string)($r['vendor'] ?? '') . ' ' . (string)($r['model'] ?? ''));
         if ($device === '') $device = 'network-device#' . (int)$r['device_id'];
@@ -107,7 +107,7 @@ if ($networkAlertsReady && $agentFilter === null) {
 }
 $networkRulesReady=snmp_network_rules_schema_available(db());
 if($networkRulesReady&&$agentFilter===null){
-    foreach(array_filter(snmp_network_rule_alerts_list($status,300),$ofClient)as$r){
+    foreach(snmp_network_rule_alerts_list($status,300,$clientFilter)as$r){
         $device=trim((string)($r['sys_name']??''));
         if($device==='')$device=trim((string)($r['vendor']??'').' '.(string)($r['model']??''));
         if($device==='')$device='network-device#'.(int)$r['device_id'];

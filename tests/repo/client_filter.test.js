@@ -83,7 +83,17 @@ test('Alerts: the filter narrows only what is read; every action posts exactly w
   const action = read('portal/public/alerts_action.php');
   // the client chosen goes only into the list request, never into an action
   assert.ok(page.includes('let narrowTo = OPEN_CLIENT;') && page.includes('const client = narrowTo;'), 'the list is asked for by the client the page opened on');
-  assert.ok(page.includes("function widen() { if (narrowTo !== '') { narrowTo = ''; load(); } }"), 'after a new choice the whole list is asked for again');
+  assert.ok(page.includes('function askFor(id) { if (narrowTo !== id) { narrowTo = id; load(); } }')
+    && page.includes("rememberClient($('alert-client').value); askFor($('alert-client').value);"), 'a new choice is asked for by that client, so the server narrows it before its cap');
+  // network equipment alerts are narrowed in SQL too, before each LIMIT, never after it in PHP
+  const net = read('portal/lib/snmp_network_alerts.php'), rules = read('portal/lib/snmp_network_rules.php');
+  assert.match(net, /function snmp_network_alerts_list\(string \$status = 'active', int \$limit = 200, \?int \$clientId = null\): array/);
+  assert.match(net, /AND \{\$where\}" \. \(\$clientId !== null \? ' AND nd\.client_id=\?' : ''\) \. "\s*ORDER BY[^\n]*\n\s*LIMIT \{\$limit\}/, 'the client is a bound predicate before the LIMIT');
+  assert.ok(net.includes('[$tenantId, $tenantId, $tenantId, $tenantId, $clientId]'), 'bound as a parameter');
+  assert.match(rules, /function snmp_network_rule_alerts_list\(string\$status='active',int\$limit=200,\?int\$clientId=null\): array/);
+  assert.match(rules, /OR \?='all'\)"\.\(\$clientId!==null\?' AND d\.client_id=\?':''\)\."\s*ORDER BY[^"]*LIMIT \?"/, 'the client is a bound predicate before the LIMIT');
+  assert.ok(rules.includes('if($clientId!==null)$st->bindValue($next++,$clientId,PDO::PARAM_INT);'), 'bound as a parameter');
+  assert.ok(data.includes('snmp_network_alerts_list($status, 300, $clientFilter)') && data.includes('snmp_network_rule_alerts_list($status,300,$clientFilter)') && !/array_filter\(snmp_network/.test(data), 'the endpoint passes the client, and filters nothing after the cap');
   assert.ok(page.includes('const clients = $(\'alert-client\'), chosenClient = chosenClientId();'), 'the Client choice opens on the remembered client');
   assert.match(page, /fetch\('alerts_data\.php\?status=' \+ encodeURIComponent\(state\) \+ \(client \? '&client=' \+ encodeURIComponent\(client\) : ''\)/, 'only the list request carries the client');
   const posts = page.slice(page.indexOf('async function post(params) {'));
