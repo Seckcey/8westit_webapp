@@ -40,6 +40,19 @@
     var key = String(ev.job_id || '');
     return key !== '' && Object.prototype.hasOwnProperty.call(native.jobs, key) ? native.jobs[key] : null;
   }
+  /* The Mac and Linux page's names, from its data-tl-platform and data-tl-jobs. Only an entry that is
+     [title, a link to a result on this page, operation] is kept; on any other page, nothing. */
+  function tlNativeNames(platform, given) {
+    if (platform !== 'macos' && platform !== 'linux') return null;
+    var parsed = {}, jobs = {};
+    try { parsed = JSON.parse(given || '{}') || {}; } catch (e) { parsed = {}; }
+    Object.keys(parsed).forEach(function (key) {
+      var job = parsed[key];
+      if (/^[0-9]+$/.test(key) && Array.isArray(job) && typeof job[0] === 'string' && typeof job[2] === 'string'
+          && typeof job[1] === 'string' && /^native_device\.php\?id=[0-9]+&tab=activity&job=[0-9]+#result-[0-9]+$/.test(job[1])) jobs[key] = job;
+    });
+    return { platform: platform, jobs: jobs };
+  }
   /* What a row says. `native` is the Mac and Linux page's names (above), or nothing on the Windows page. */
   function tlPlain(ev, native) {
     var title = ev.title || '', detail = ev.detail || '';
@@ -210,9 +223,11 @@
 
   /* A check or action that is still waiting or running: its row follows it until it ends, as the Mac and
      Linux page's list of requests always did. Only jobs already asked for are read (agent_jobs.php, a GET):
-     reading never sends anything to the computer. A few seconds apart, slower over time, never while the
-     page is out of sight, and not past 60 reads. */
+     reading never sends anything to the computer. Each turn reads the newest three that wait, one after
+     another, so a computer that is off with a long queue is not read all at once. A few seconds apart,
+     slower over time, never while the page is out of sight, and not past 60 turns until Refresh. */
   var TL_JOB_SEV = { error: 'critical', expired: 'critical', done: 'ok', queued: 'info', running: 'info' };   // the feed's own (MP_EVENT_JOB_SEV)
+  var TL_FOLLOW_EACH_TURN = 3;
   var tlFollowing = false, tlFollowReads = 0, tlUnreadable = {};   // jobs the server no longer lets this person read
   function tlWaiting() {
     return tlEvents.filter(function (ev) {
@@ -224,34 +239,40 @@
     tlFollowing = true;
     setTimeout(tlFollowRead, tlFollowReads ? Math.min(3000 + tlFollowReads * 500, 10000) : 1500);
   }
+  /* Refresh starts the count again: what waits then is followed as if the page had just opened. */
+  function tlFollowAgain() { tlFollowReads = 0; }
   function tlFollowRead() {
     tlFollowing = false;
     if (document.hidden) { tlFollowing = true; setTimeout(tlFollowRead, 10000); return; }
-    var waiting = tlWaiting();
+    var waiting = tlWaiting().sort(function (a, b) { return (b.epoch || 0) - (a.epoch || 0); }).slice(0, TL_FOLLOW_EACH_TURN);
     if (!waiting.length) return;
     tlFollowReads++;
-    Promise.all(waiting.map(function (ev) {
-      return fetch('agent_jobs.php?id=' + AGENT + '&job=' + encodeURIComponent(ev.job_id), { headers: { 'Accept': 'application/json' }, credentials: 'same-origin', cache: 'no-store' })
-        .then(function (r) {
-          // signed out, no longer allowed, or gone: stop reading it (Refresh shows what is true now)
-          if (r.status === 401 || r.status === 403 || r.status === 404) tlUnreadable[ev.job_id] = true;
-          return r.ok ? r.json() : null;
-        })
-        .then(function (d) {
-          var job = d && d.ok && d.job && Number(d.job.id) === Number(ev.job_id) ? d.job : null;
-          if (!job || typeof job.status !== 'string' || job.status === ev.status) return false;
-          // the same words the history would send for it now
-          var exit = job.exit_code === null || job.exit_code === undefined ? null : Number(job.exit_code);
-          ev.status = job.status;
-          ev.severity = TL_JOB_SEV[job.status] || 'info';
-          ev.detail = job.status.charAt(0).toUpperCase() + job.status.slice(1) + (exit !== null && !isNaN(exit) ? ' · exit ' + exit : '');
-          return true;
-        })
-        .catch(function () { return false; });   // keep the last known state; a failed read is not an ending
-    })).then(function (changed) {
-      if (changed.some(Boolean)) timelineDraw();
+    var changed = false;
+    waiting.reduce(function (before, ev) {
+      return before.then(function () { return tlFollowJob(ev); }).then(function (moved) { if (moved) changed = true; });
+    }, Promise.resolve()).then(function () {
+      if (changed) timelineDraw();
       tlFollow();
     });
+  }
+  /* One read of one job; true when it has moved on, with the words the history would send for it now. */
+  function tlFollowJob(ev) {
+    return fetch('agent_jobs.php?id=' + AGENT + '&job=' + encodeURIComponent(ev.job_id), { headers: { 'Accept': 'application/json' }, credentials: 'same-origin', cache: 'no-store' })
+      .then(function (r) {
+        // signed out, no longer allowed, or gone: stop reading it (Refresh shows what is true now)
+        if (r.status === 401 || r.status === 403 || r.status === 404) tlUnreadable[ev.job_id] = true;
+        return r.ok ? r.json() : null;
+      })
+      .then(function (d) {
+        var job = d && d.ok && d.job && Number(d.job.id) === Number(ev.job_id) ? d.job : null;
+        if (!job || typeof job.status !== 'string' || job.status === ev.status) return false;
+        var exit = job.exit_code === null || job.exit_code === undefined ? null : Number(job.exit_code);
+        ev.status = job.status;
+        ev.severity = TL_JOB_SEV[job.status] || 'info';
+        ev.detail = job.status.charAt(0).toUpperCase() + job.status.slice(1) + (exit !== null && !isNaN(exit) ? ' · exit ' + exit : '');
+        return true;
+      })
+      .catch(function () { return false; });   // keep the last known state; a failed read is not an ending
   }
 
   window.mpComputerActivity = { clockPrefs: tlClockPrefs, parts: tlParts, clock: tlClock, full: tlFull, plain: tlPlain };
@@ -267,20 +288,8 @@
   var tlFilters = tlBox.querySelectorAll('[data-tl-filter]');
   var tlNext = null, tlLoading = false, tlInited = false;
   var tlEvents = [], tlKindShown = 'all', tlHasMore = false;   // everything read so far, and what is shown of it
-  // The Mac and Linux page's own names and result links for its recent checks and actions. An entry that is
-  // not [title, link to a result on this page, operation] is left out.
-  var NATIVE = null;
-  var platform = tlBox.getAttribute('data-tl-platform') || '';
-  if (platform === 'macos' || platform === 'linux') {
-    var given = {}, jobs = {};
-    try { given = JSON.parse(tlBox.getAttribute('data-tl-jobs') || '{}') || {}; } catch (e) { given = {}; }
-    Object.keys(given).forEach(function (key) {
-      var job = given[key];
-      if (/^[0-9]+$/.test(key) && Array.isArray(job) && typeof job[0] === 'string' && typeof job[2] === 'string'
-          && typeof job[1] === 'string' && /^native_device\.php\?id=[0-9]+&tab=activity&job=[0-9]+#result-[0-9]+$/.test(job[1])) jobs[key] = job;
-    });
-    NATIVE = { platform: platform, jobs: jobs };
-  }
+  // The Mac and Linux page's own names and result links for its recent checks and actions (tlNativeNames()).
+  var NATIVE = tlNativeNames(tlBox.getAttribute('data-tl-platform') || '', tlBox.getAttribute('data-tl-jobs'));
   for (var tf = 0; tf < tlFilters.length; tf++) {
     tlFilters[tf].addEventListener('click', function (ev) {
       tlKindShown = ev.currentTarget.getAttribute('data-tl-filter');
@@ -298,5 +307,5 @@
   // An alert that was just resolved leaves the open alerts block; read the history again so it shows there as resolved.
   document.addEventListener('mp:open-alerts-changed', function () { if (tlInited) timelineLoad(true); });
   if (tlMore) tlMore.addEventListener('click', function () { timelineLoad(false); });
-  if (tlRefreshBtn) tlRefreshBtn.addEventListener('click', function () { tlNext = null; timelineLoad(true); });
+  if (tlRefreshBtn) tlRefreshBtn.addEventListener('click', function () { tlFollowAgain(); tlNext = null; timelineLoad(true); });
 })();

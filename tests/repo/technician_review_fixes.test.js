@@ -749,6 +749,66 @@ test('Activity on a Mac or Linux computer: the same history as on Windows, its c
   assert.ok(workspace.includes('var tlClockPrefs = ACT.clockPrefs, tlParts = ACT.parts, tlClock = ACT.clock, tlFull = ACT.full, tlPlain = ACT.plain;'));
   assert.ok(activity.includes('window.mpComputerActivity = { clockPrefs: tlClockPrefs, parts: tlParts, clock: tlClock, full: tlFull, plain: tlPlain };'));
   assert.ok(activity.indexOf('window.mpComputerActivity =') < activity.indexOf('if (!tlBox) return;'), 'set even on a page without the history');
+
+  // only a link to a result on this page is kept: a forged entry in data-tl-jobs is dropped
+  const names = new Function(activity.slice(activity.indexOf('  function tlNativeNames('), activity.indexOf('  /* What a row says.')) + '\nreturn tlNativeNames;')();
+  const given = {
+    5: ['Health check', 'native_device.php?id=7&tab=activity&job=5#result-5', 'diagnostics'],
+    6: ['Forged', 'https://elsewhere.example/native_device.php?id=7&tab=activity&job=6#result-6', 'diagnostics'],
+    7: ['Forged', 'javascript:alert(1)//native_device.php?id=7&tab=activity&job=7#result-7', 'logs'],
+    8: ['Forged', 'native_device.php?id=7&tab=activity&job=8#result-8&next=x', 'logs'],
+    9: ['Forged', '/native_device.php?id=7&tab=activity&job=9#result-9', 'logs'],
+    10: ['Not a list'], 11: 'a string', x: ['Not a job id', 'native_device.php?id=7&tab=activity&job=1#result-1', 'logs'],
+  };
+  assert.deepEqual(Object.keys(names('macos', JSON.stringify(given)).jobs), ['5'], 'only the real result link is kept');
+  assert.equal(names('', JSON.stringify(given)), null, 'the Windows page has no native names');
+  assert.deepEqual(names('linux', '{not json').jobs, {}, 'a broken attribute names nothing');
+});
+
+test('Activity: a waiting check is followed three at a time, newest first, one read after another; Refresh follows again', async () => {
+  // run the history's own following code with a stand-in for fetch and for the timer
+  const from = activity.indexOf('  var TL_JOB_SEV = {'), to = activity.indexOf('  window.mpComputerActivity =');
+  assert.ok(from > 0 && to > from);
+  const asked = [], answers = [], turns = [];
+  const fetchStub = (url) => new Promise((resolve) => {
+    asked.push(url);
+    // each read waits for the test to answer it, so a second read started early would show
+    answers.push(() => resolve({ ok: true, status: 200, json: async () => ({ ok: true, job: { id: Number(/&job=(\d+)$/.exec(url)[1]), status: 'queued', exit_code: null } }) }));
+  });
+  const job = (id, epoch) => ({ source: 'jobs', type: 'command', job_id: id, status: 'queued', epoch });
+  // an offline computer with a queue: five waiting jobs, out of order, and an alert
+  const events = [job(1, 100), job(2, 500), { source: 'alerts', type: 'alert', status: 'open', epoch: 900 }, job(3, 300), job(4, 400), job(5, 200)];
+  const follow = new Function('tlEvents', 'AGENT', 'timelineDraw', 'document', 'fetch', 'setTimeout',
+    activity.slice(from, to) + '\nreturn { follow: tlFollow, again: tlFollowAgain, turnsTaken: function () { return tlFollowReads; } };')(
+    events, 7, () => {}, { hidden: false }, fetchStub, (fn) => { turns.push(fn); });
+  const settle = () => new Promise((done) => setImmediate(done));
+  const turn = async () => {
+    const before = asked.length;
+    turns.shift()();
+    await settle();
+    for (let i = 0; i < 3; i++) {
+      assert.equal(asked.length, before + i + 1, 'one read at a time');
+      answers.shift()();
+      await settle();
+    }
+    return asked.slice(before);
+  };
+  follow.follow();
+  assert.equal(turns.length, 1, 'one turn is set');
+  assert.deepEqual(await turn(), ['agent_jobs.php?id=7&job=2', 'agent_jobs.php?id=7&job=4', 'agent_jobs.php?id=7&job=3'], 'the newest three, newest first');
+  assert.equal(asked.length, 3, 'three reads a turn, however many wait');
+  assert.equal(turns.length, 1, 'then the next turn is set');
+  // it stops after 60 turns
+  while (follow.turnsTaken() < 60) await turn();
+  assert.equal(turns.length, 0, 'no turn after the sixtieth');
+  follow.follow();
+  assert.equal(turns.length, 0, 'and none when the history is drawn again');
+  // Refresh starts the count again
+  assert.ok(activity.includes("tlRefreshBtn.addEventListener('click', function () { tlFollowAgain(); tlNext = null; timelineLoad(true); });"), 'Refresh starts the count again');
+  follow.again();
+  follow.follow();
+  assert.equal(turns.length, 1, 'after Refresh, what waits is followed again');
+  assert.equal(follow.turnsTaken(), 0);
 });
 
 test('Times on the computer page are told on the person\'s own clock, as Audit trail tells them', () => {
