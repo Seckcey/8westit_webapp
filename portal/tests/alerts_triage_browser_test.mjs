@@ -115,6 +115,19 @@ try {
     assert.equal(await page.locator('#alerts-body tr.is-selected').count(), 2);
     assert.equal(await page.locator('#alert-bulk .btn-primary').count(), 0, 'the bar adds no filled button');
     const focusedId = () => page.evaluate(() => document.activeElement && document.activeElement.id);
+    // Tab follows the eye: the bar's controls, in the order they are read (row by row, left to right), and the
+    // order Tab visits them from the first. Nothing in the bar is moved by CSS, so the two match.
+    const barOrder = async () => {
+      const shown = await page.evaluate(() => [...document.querySelectorAll('#alert-bulk button, #alert-bulk select')]
+        .filter((n) => n.getClientRects().length > 0 && !n.disabled)
+        .map((n) => { const r = n.getBoundingClientRect(); return { id: n.id, x: Math.round(r.left), y: Math.round(r.top + r.height / 2) }; }));
+      const read = shown.slice().sort((a, b) => (Math.abs(a.y - b.y) <= 4 ? a.x - b.x : a.y - b.y)).map((b) => b.id);
+      await page.locator('#' + read[0]).focus();
+      const tabbed = [await focusedId()];
+      for (let i = 1; i < read.length; i++) { await page.keyboard.press('Tab'); tabbed.push(await focusedId()); }
+      assert.deepEqual(tabbed, read, 'Tab visits the bar in the order it is read');
+      return read;
+    };
     // On a phone, Pause and "Select all" wait behind More.
     const more = page.locator('#alert-bulk-more-toggle');
     const openMore = async () => { if (await more.isVisible() && (await more.getAttribute('aria-expanded')) !== 'true') await more.click(); };
@@ -125,6 +138,13 @@ try {
       assert.equal(held.bottom, '12px');
       assert.equal(held.height, '13px', 'the gap under the held bar is covered, so rows do not show through it');
       assert.equal(held.colour, held.own, 'in the colour of the card');
+      // the row reads: the count, Clear beside it, the two main choices, then Pause and "Select all"
+      const wide = await barOrder();
+      assert.deepEqual(wide.filter((id) => id !== 'alert-bulk-minutes' && id !== 'alert-bulk-pause'),
+        ['alert-bulk-clear', 'alert-bulk-ack', 'alert-bulk-resolve', 'alert-bulk-all']);
+      assert.ok(!wide.includes('alert-bulk-pause') || wide.indexOf('alert-bulk-pause') === wide.length - 2, 'Pause comes just before Select all');
+      const left = async (selector) => (await page.locator(selector).boundingBox()).x;
+      assert.ok(await left('#alert-bulk-count') < await left('#alert-bulk-clear'), 'the count comes first');
     } else {
       // two rows: the count with More and Clear, then the two main choices; no button wraps to a second line
       const box = await bar.boundingBox();
@@ -135,13 +155,21 @@ try {
       assert.ok(await top('#alert-bulk-ack') > await top('#alert-bulk-clear'));
       for (const b of await page.locator('#alert-bulk button:visible').all()) assert.ok((await b.boundingBox()).height < 50, 'one line: ' + await b.textContent());
       assert.ok(await page.locator('#alert-bulk-pause').isHidden() && await page.locator('#alert-bulk-all').isHidden(), 'Pause and Select all wait behind More');
+      // Tab goes along the first row, then the second: More, Clear, then the two main choices
+      assert.deepEqual(await barOrder(), ['alert-bulk-more-toggle', 'alert-bulk-clear', 'alert-bulk-ack', 'alert-bulk-resolve']);
       assert.equal(await more.getAttribute('aria-expanded'), 'false');
       await more.click();
       assert.equal(await more.getAttribute('aria-expanded'), 'true');
       assert.ok(await page.locator('#alert-bulk-all').isVisible(), 'More shows them');
+      // what More opens sits under the main choices, and Tab reaches it after them
+      const opened = await barOrder();
+      assert.deepEqual(opened.slice(0, 4), ['alert-bulk-more-toggle', 'alert-bulk-clear', 'alert-bulk-ack', 'alert-bulk-resolve']);
+      assert.equal(opened[opened.length - 1], 'alert-bulk-all');
+      assert.ok(await top('#alert-bulk-all') > await top('#alert-bulk-ack'));
+      assert.equal(await focusedId(), 'alert-bulk-all');
       await page.keyboard.press('Escape');
       assert.equal(await more.getAttribute('aria-expanded'), 'false', 'Escape closes More');
-      assert.equal(await focusedId(), 'alert-bulk-more-toggle', 'and focus stays on it');
+      assert.equal(await focusedId(), 'alert-bulk-more-toggle', 'and focus goes back to it');
       assert.ok(await page.locator('#alert-bulk-all').isHidden());
     }
     // Escape says no: nothing is sent and focus goes back to the button that asked.
@@ -231,6 +259,10 @@ try {
     assert.equal(await page.locator('#alert-bulk-count').textContent(), '1 selected', 'the network incident stays ticked');
     assert.ok(await networkBox.isChecked());
     assert.ok(await page.locator('#alert-bulk-resolve').isHidden(), 'nothing left that Mark resolved can change');
+    if (uid === 2 && await page.locator('#alert-bulk-ack').isHidden()) {
+      assert.equal(await page.locator('#alert-bulk .alert-bulk-main').evaluate((n) => n.getBoundingClientRect().height), 0,
+        'with both main choices hidden, their row takes no room');
+    }
 
     // Pause: never sent to an alert that is already paused, so it cannot shorten a pause.
     if (fresh.workflow_ready && !networkPick.is_muted) {
