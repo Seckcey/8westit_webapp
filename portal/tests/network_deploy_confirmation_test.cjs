@@ -25,8 +25,11 @@ const confirmJs = fs.readFileSync(require('node:path').join(__dirname, '..', 'pu
         executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || undefined,
     });
     try {
-        const page = await browser.newPage();
-        await page.route('**/*', route => route.abort());
+        // One page per mode: setContent keeps the page's window, so a prototype changed for one mode would
+        // otherwise leak into the next. Only the no-requestSubmit page ever loses requestSubmit.
+        const pages = { dialog: await browser.newPage(), 'no-requestSubmit': await browser.newPage() };
+        pages.old = pages.dialog;
+        for (const p of [pages.dialog, pages['no-requestSubmit']]) await p.route('**/*', route => route.abort());
         let checks = 0;
         for (const fixture of fixtures) {
             if (vulnerable && fixture.name !== 'js-expression') continue;
@@ -36,11 +39,13 @@ const confirmJs = fs.readFileSync(require('node:path').join(__dirname, '..', 'pu
             for (const mode of vulnerable ? ['old'] : ['dialog', 'no-requestSubmit'])
             for (const target of ['target_all', 'target_node']) {
                 for (const accept of [false, true]) {
+                    const page = pages[mode];
                     const errors = [];
                     const onError = error => errors.push(error.message);
                     page.on('pageerror', onError);
                     await page.setContent('<!doctype html><meta charset="utf-8">' + fixture.html);
                     if (mode === 'no-requestSubmit') await page.evaluate(() => { HTMLFormElement.prototype.requestSubmit = undefined; });
+                    assert.equal(await page.evaluate(() => typeof HTMLFormElement.prototype.requestSubmit), mode === 'no-requestSubmit' ? 'undefined' : 'function', `${mode}: requestSubmit as intended`);
                     if (!vulnerable) await page.evaluate(confirmJs);   // no <script> element, so the injection count stays exact
                     await page.evaluate(accept => {
                         window.__hostnameExecuted = false;
