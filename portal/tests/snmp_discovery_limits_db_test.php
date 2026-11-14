@@ -59,6 +59,10 @@ try{
  $granted=$claim(0,$only(1));$lease=$granted['lease']??[];
  lim_t('the address another agent saw for the collector counts as its own',($granted['status']??'')==='assigned'&&($lease['profile_id']??0)===1);
  lim_t('the lease carries gentle scan limits for the agent',($lease['limits']??null)===['max_concurrency'=>8,'timeout_ms'=>1500,'retries'=>1,'deadline_sec'=>150,'max_hosts'=>1024]);
+ /* What the collector API sends: the claim's limits win over the discovery-only defaults. */
+ lim_t('the collector API sends the claim\'s gentle limits, not the discovery-only defaults',
+  snmp_polling_discovery_api_limits($lease)===['max_hosts'=>1024,'max_concurrency'=>8,'timeout_ms'=>1500,'retries'=>1,'deadline_sec'=>150,'max_report_devices'=>MP_SNMP_MAX_REPORT_DEVICES]
+  &&snmp_polling_discovery_api_limits(['profile_id'=>1])===['max_hosts'=>4096,'max_concurrency'=>32,'timeout_ms'=>1000,'retries'=>1,'deadline_sec'=>90,'max_report_devices'=>MP_SNMP_MAX_REPORT_DEVICES]);
  $legacy=snmp_collector_claim($pdo,10,$clock,$settings);
  lim_t('the discovery-only scope gets no limits block (unchanged)',($legacy['status']??'')!=='assigned'||!array_key_exists('limits',$legacy['lease']??[]));
  if(($legacy['status']??'')==='assigned')snmp_collector_release($pdo,10,(string)$legacy['lease']['lease_token'],(int)$legacy['lease']['generation']);

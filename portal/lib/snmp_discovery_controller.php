@@ -25,6 +25,16 @@ require_once __DIR__.'/snmp_discovery_consent.php';
 const MP_SNMP_DISCOVERY_ENABLE_CONFIRM='ENABLE_SNMP_DISCOVERY_BESIDE_ADMITTED_HEALTH';
 const MP_SNMP_DISCOVERY_DISABLE_CONFIRM='DISABLE_SNMP_DISCOVERY_BESIDE_ADMITTED_HEALTH';
 
+/** An enable step failed after it began changing things; `compensation` says what was put back and what was not. */
+final class SnmpDiscoveryStepFailed extends RuntimeException
+{
+    /** @param array<string,mixed> $compensation */
+    public function __construct(string$message,public readonly array$compensation,?Throwable$previous=null)
+    {
+        parent::__construct($message,0,$previous);
+    }
+}
+
 /** Canonical ongoing admission with the discovery opt-in replaced (an empty list removes it), or null. */
 function snmp_discovery_admission_with_opt_in(array$window,array$profileIds,?DateTimeImmutable$now=null):?array
 {
@@ -131,7 +141,9 @@ function snmp_discovery_db_rows(PDO$pdo,int$tenantId,int$clientId,int$profileId,
  * enable-discovery. $io holds the cron script's fixed-file primitives:
  *   permitted(): bool                       operation lock held and no Stop marker
  *   write_admission(array $state): void     publish and verify the root-owned admission
- *   write_config(bool $from, bool $to): void change only the discovery literal (content+inode CAS)
+ *   write_config(bool $from, bool $to, bool $cas): void change only the discovery literal; $cas
+ *                                           compares against the config snapshot taken under the lock
+ *                                           (true for the step's own forward write, false when undoing)
  *   read_config(): string, read_admission(): ?array
  */
 function snmp_discovery_enable(PDO$pdo,array$spec,?array$admission,array$raw,string$configSource,int$profileId,
@@ -156,22 +168,55 @@ function snmp_discovery_enable(PDO$pdo,array$spec,?array$admission,array$raw,str
         $admissionChanged=true;($io['write_admission'])($pre['new_admission']);
         $rowsChanged=true;snmp_discovery_db_rows($pdo,$tenantId,$clientId,$profileId,true,$agentId,$admission);
         if(!($io['permitted'])())throw new RuntimeException('stop requested');
-        $configChanged=true;($io['write_config'])(false,true);
+        $configChanged=true;($io['write_config'])(false,true,true);
         if(($io['read_config'])()!==$pre['new_source']||($io['read_admission'])()!==$pre['new_admission'])
             throw new RuntimeException('discovery activation verification refused');
         mp_audit_write($pdo,$tenantId,null,$agentId,'snmp_discovery_enabled','client='.$clientId.' agent='.$agentId
             .' profile='.$profileId.' consent='.$consent['id'].' admission='.(string)($pre['new_admission']['admission_id']??''),'',true);
     }catch(Throwable$e){
-        /* Compensate in reverse order; health stays admitted throughout. */
-        if($configChanged){try{($io['write_config'])(true,false);}catch(Throwable$ignored){}}
-        if($rowsChanged){try{snmp_discovery_db_rows($pdo,$tenantId,$clientId,$profileId,false,null,$admission);}catch(Throwable$ignored){}}
-        if($admissionChanged&&$admission!==null){try{($io['write_admission'])($admission);}catch(Throwable$ignored){}}
-        if($consent!==null){try{snmp_discovery_consent_revoke($pdo,$tenantId,$clientId,$profileId,null);}catch(Throwable$ignored){}}
-        throw$e;
+        throw new SnmpDiscoveryStepFailed('discovery enable failed',
+            snmp_discovery_enable_compensate($pdo,$tenantId,$clientId,$profileId,$admission,$io,$configChanged,$rowsChanged,$admissionChanged,$consent!==null),$e);
     }
     $receipt['ok']=true;$receipt['changed']=true;$receipt['consent_id']=$consent['id'];
     $receipt['admission_id']=(string)($pre['new_admission']['admission_id']??'');
     return$receipt;
+}
+
+/**
+ * Undo a failed enable in reverse order and say what happened. The opt-in is removed from the
+ * admission ONLY once the discovery literal is verified off: literal on without its opt-in would
+ * close every path, health included. When the literal cannot be closed, the opt-in stays, and the
+ * revoked consent and quieted rows already stop every scan; the operator then runs
+ * disable-discovery. Nothing here swallows a failure without reporting it.
+ * @return array<string,string>
+ */
+function snmp_discovery_enable_compensate(PDO$pdo,int$tenantId,int$clientId,int$profileId,?array$admission,array$io,
+    bool$configChanged,bool$rowsChanged,bool$admissionChanged,bool$consentRecorded):array
+{
+    $out=[];$configOff=!$configChanged;
+    if($configChanged){
+        try{($io['write_config'])(true,false,false);}catch(Throwable$ignored){}
+        try{$l=snmp_health_pilot_config_literals(($io['read_config'])());$configOff=$l!==null&&$l['discovery_enabled']['value']===false;}
+        catch(Throwable$ignored){$configOff=false;}
+        $out['config']=$configOff?'reverted':'NOT_REVERTED';
+    }
+    if($consentRecorded){
+        try{snmp_discovery_consent_revoke($pdo,$tenantId,$clientId,$profileId,null);$out['consent']='revoked';}
+        catch(Throwable$ignored){$out['consent']='NOT_REVOKED';}
+    }
+    if($rowsChanged){
+        try{snmp_discovery_db_rows($pdo,$tenantId,$clientId,$profileId,false,null,$admission);$out['rows']='disabled';}
+        catch(Throwable$ignored){$out['rows']='NOT_DISABLED';}
+    }
+    if($admissionChanged&&$admission!==null){
+        if(!$configOff)$out['admission']='KEPT_WITH_OPT_IN_RUN_DISABLE_DISCOVERY';
+        else{
+            try{($io['write_admission'])($admission);$out['admission']='restored';}
+            catch(Throwable$ignored){$out['admission']='NOT_RESTORED';}
+        }
+    }
+    $out['complete']=in_array(true,array_map(static fn(string$v):bool=>strtoupper($v)===$v,$out),true)?'no':'yes';
+    return$out;
 }
 
 /**
@@ -188,7 +233,7 @@ function snmp_discovery_disable(PDO$pdo,array$spec,?array$admission,string$confi
     $literals=snmp_health_pilot_config_literals($configSource);
     if($literals===null)throw new RuntimeException('discovery config not readable');
     $wasOn=$literals['discovery_enabled']['value']===true;
-    if($wasOn)($io['write_config'])(true,false);
+    if($wasOn)($io['write_config'])(true,false,true);
     $fresh=snmp_health_pilot_config_literals(($io['read_config'])());
     if($fresh===null||$fresh['discovery_enabled']['value']!==false)throw new RuntimeException('discovery config off verification refused');
     $optedIn=$admission===null?[]:array_map('intval',$admission[MP_SNMP_DISCOVERY_OPT_IN]??[]);

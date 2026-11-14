@@ -63,11 +63,13 @@ try{
   'rules_enabled'=>false,'alerts_enabled'=>false,'credential_master_key_b64'=>base64_encode($master)];
  $cfgBase="<?php\nreturn [\n 'network_snmp'=>[\n  'discovery_enabled'=>false,\n  'polling_enabled'=>true,\n  'interfaces_enabled' => false,\n  'lldp_topology_enabled' => false,\n  'allow_v2c'=>false,\n ],\n];\n";
  /* The cron script's fixed files, in memory, behind the same callables; $fail injects one failure. */
- $cfg=$cfgBase;$adm=$admissionBase;$fail='';$permits=0;
+ $cfg=$cfgBase;$adm=$admissionBase;$fail='';$permits=0;$failRevert=false;$casLog=[];
  $io=['permitted'=>static function()use(&$fail,&$permits):bool{$permits++;return$fail!=="permit$permits";},
   'write_admission'=>static function(array$state)use(&$adm,&$fail):void{if($fail==='write_admission')throw new RuntimeException('injected');$adm=$state;},
-  'write_config'=>static function(bool$from,bool$to)use(&$cfg,&$fail):void{
+  'write_config'=>static function(bool$from,bool$to,bool$cas)use(&$cfg,&$fail,&$failRevert,&$casLog):void{
+   $casLog[]=[$from,$to,$cas];
    if($fail==='write_config'&&$to)throw new RuntimeException('injected');
+   if($failRevert&&!$to)throw new RuntimeException('injected revert failure');
    $next=snmp_health_pilot_config_discovery_transition($cfg,$from,$to);if($next===null)throw new RuntimeException('config gate refused');$cfg=$next;},
   'read_config'=>static function()use(&$cfg,&$fail):string{return$fail==='verify'?$cfg.' ':$cfg;},
   'read_admission'=>static function()use(&$adm):?array{return$adm;}];
@@ -117,8 +119,21 @@ try{
  ctl_t('a failure at any step puts config, admission, rows and consent back',!in_array(false,$compensated,true));
  if(in_array(false,$compensated,true))echo'  not compensated: '.implode(',',array_keys(array_filter($compensated,fn($ok)=>!$ok)))."\n";
 
- /* Happy path. */
- $permits=0;$on=$enable();
+ /* Double failure: verification fails after the literal went on, and the revert fails too. The
+    opt-in must stay (literal on without it would stop health); consent and rows still stop scans. */
+ $fail='verify';$failRevert=true;$permits=0;$double=null;
+ try{$enable();}catch(SnmpDiscoveryStepFailed$e){$double=$e->compensation;}
+ $fail='';$failRevert=false;
+ ctl_t('a failed revert keeps the opt-in so health keeps running, stops scans, and is reported',
+  $double===['config'=>'NOT_REVERTED','consent'=>'revoked','rows'=>'disabled','admission'=>'KEPT_WITH_OPT_IN_RUN_DISABLE_DISCOVERY','complete'=>'no']
+  &&($adm[MP_SNMP_DISCOVERY_OPT_IN]??null)===[1]&&snmp_health_pilot_config_literals($cfg)['discovery_enabled']['value']===true
+  &&snmp_health_pilot_runtime_preflight($rawNow(),true,true,$adm)['ok']&&!$validConsent()&&$rows()==['p'=>0,'c'=>0]);
+ $recovered=snmp_discovery_disable($pdo,$spec,$adm,$cfg,[],$io);
+ ctl_t('disable-discovery then recovers to the clean state',$recovered['ok']===true&&$quiet());
+
+ /* Happy path; the step's own config write compares against the locked snapshot, undoing does not. */
+ $permits=0;$casLog=[];$on=$enable();
+ ctl_t('the forward config write asks for the locked-snapshot check',$casLog===[[false,true,true]]);
  ctl_t('enable-discovery records consent, opts profile 1 in, enables its rows and turns only the literal on',
   $on['ok']===true&&$on['changed']===true&&$validConsent()&&($adm[MP_SNMP_DISCOVERY_OPT_IN]??null)===[1]
   &&snmp_health_admission_core($adm)===snmp_health_admission_core($admissionBase)
@@ -140,7 +155,8 @@ try{
  $pdo->exec('UPDATE network_scan_profiles SET is_enabled=1 WHERE id=1');$pdo->exec('UPDATE network_collectors SET is_enabled=1 WHERE id=9');
 
  /* disable-discovery: off, consent revoked, rows quieted, opt-in removed; twice and in any state. */
- $off=snmp_discovery_disable($pdo,$spec,$adm,$cfg,[],$io);
+ $casLog=[];$off=snmp_discovery_disable($pdo,$spec,$adm,$cfg,[],$io);
+ ctl_t('disable\'s own config write asks for the locked-snapshot check',$casLog===[[true,false,true]]);
  $first=$off['ok']===true&&$off['checks']['config_was_on']===true&&$off['checks']['opt_in_removed']===true&&$off['stopped']['revoked']===1
   &&$cfg===$cfgBase&&$adm===$admissionBase&&$rows()==['p'=>0,'c'=>0]&&!$validConsent();
  $off2=snmp_discovery_disable($pdo,$spec,$adm,$cfg,[],$io);

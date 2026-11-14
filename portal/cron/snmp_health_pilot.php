@@ -815,16 +815,20 @@ try{
                 snmp_health_pilot_fixed_json_write(MP_SNMP_HEALTH_PILOT_STATE_PATH,$state,0640,0,$gid);
                 if(snmp_health_pilot_window_load(null,false,$operationToken)!==$state)throw new RuntimeException('discovery admission verification refused');
             },
-            'write_config'=>static function(bool$from,bool$to)use($operationToken):void{
-                snmp_health_pilot_config_write_discovery($from,$to,$operationToken);
+            'write_config'=>static function(bool$from,bool$to,bool$cas)use($operationToken,$lockedConfigSnapshot):void{
+                /* The step's own write compares against the snapshot taken under the lock, like the
+                   port-listing and link-mapping steps; undoing a failed step does not. */
+                snmp_health_pilot_config_write_discovery($from,$to,$operationToken,$cas?$lockedConfigSnapshot:null);
             },
             'read_config'=>static fn():string=>snmp_health_pilot_config_snapshot()['source'],
             'read_admission'=>static fn():?array=>snmp_health_pilot_window_load(null,false,$operationToken)];
         $scan=$parsed['discovery'];
-        $result=$parsed['mode']==='enable-discovery'
-            ?snmp_discovery_enable($pdo,$spec,$admission,$raw,$lockedConfigSnapshot['source'],$scan['profile_ids'][0],
-                (int)$scan['approver_user_id'],$scan['ranges'],$io,$scan['check'])
-            :snmp_discovery_disable($pdo,$spec,$admission,$lockedConfigSnapshot['source'],$scan['profile_ids'],$io);
+        try{
+            $result=$parsed['mode']==='enable-discovery'
+                ?snmp_discovery_enable($pdo,$spec,$admission,$raw,$lockedConfigSnapshot['source'],$scan['profile_ids'][0],
+                    (int)$scan['approver_user_id'],$scan['ranges'],$io,$scan['check'])
+                :snmp_discovery_disable($pdo,$spec,$admission,$lockedConfigSnapshot['source'],$scan['profile_ids'],$io);
+        }catch(SnmpDiscoveryStepFailed$e){$receipt['compensation']=$e->compensation;throw$e;}
         $receipt=array_merge($receipt,$result);
         if(!$receipt['ok']&&!$scan['check'])throw new RuntimeException('discovery enable refused');
         snmp_health_pilot_unlock($pdo);$lock=false;

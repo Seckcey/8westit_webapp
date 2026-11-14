@@ -376,6 +376,28 @@ try{
         $healthBeside&&($noConsent['status']??'')==='no_assignment'
         &&($scanClaim['status']??'')==='assigned'&&(int)($scanClaim['lease']['profile_id']??0)===5
         &&($scanClaim['lease']['limits']['max_concurrency']??0)===8);
+    /* A full health cycle while the scan lease on profile 5 is held, all through the production path:
+       claim, materialize and report. Samples are written, next_poll_at advances, the scan lease is untouched. */
+    $scanLease=static fn():array|false=>$pdo->query('SELECT lease_owner_agent_id,lease_token_hash,lease_generation,lease_acquired_at,lease_expires_at
+        FROM network_scan_profiles WHERE tenant_id=1 AND id=5')->fetch();
+    $scanBefore=$scanLease();
+    $pdo->exec("UPDATE network_device_poll_state SET last_attempt_at=UTC_TIMESTAMP()-INTERVAL 10 MINUTE,
+        last_success_at=IF(last_success_at IS NULL,NULL,UTC_TIMESTAMP()-INTERVAL 10 MINUTE),
+        last_failure_at=IF(last_failure_at IS NULL,NULL,UTC_TIMESTAMP()-INTERVAL 11 MINUTE),
+        next_poll_at=UTC_TIMESTAMP()-INTERVAL 1 MINUTE WHERE tenant_id=1 AND device_id IN (1,2)");
+    $samplesBefore=(int)$pdo->query('SELECT COUNT(*) FROM network_device_metric_samples WHERE tenant_id=1')->fetchColumn();
+    $hc=snmp_health_claim($pdo,10);$hcLease=$hc['lease']??[];
+    $hm=($hc['status']??'')==='assigned'?snmp_health_materialize_assignment($pdo,10,$bearer,$hcLease):[];
+    $hs=$hm!==[]?snmp_health_ingest_report($pdo,10,$healthReport($hcLease,$hm)):[];
+    $polled=array_map(static fn(array$t):int=>(int)$t['device_id'],$hcLease['targets']??[]);
+    $nextAfter=$polled===[]?[]:$pdo->query('SELECT next_poll_at FROM network_device_poll_state WHERE tenant_id=1 AND device_id IN ('
+        .implode(',',$polled).')')->fetchAll(PDO::FETCH_COLUMN);
+    $nowDb=(string)$pdo->query('SELECT UTC_TIMESTAMP()')->fetchColumn();
+    ox_t('a full health cycle runs while a scan lease is held: samples written, next poll advanced, scan lease untouched',
+        ($hc['status']??'')==='assigned'&&$polled!==[]&&$hs!==[]
+        &&(int)$pdo->query('SELECT COUNT(*) FROM network_device_metric_samples WHERE tenant_id=1')->fetchColumn()>$samplesBefore
+        &&$nextAfter!==[]&&min($nextAfter)>$nowDb&&$scanLease()===$scanBefore&&$scanBefore['lease_owner_agent_id']!==null);
+    if(($hcLease['lease_token']??'')!=='')snmp_collector_release($pdo,10,(string)$hcLease['lease_token'],(int)$hcLease['generation']);
     if(($scanClaim['status']??'')==='assigned')snmp_collector_release($pdo,10,(string)$scanClaim['lease']['lease_token'],(int)$scanClaim['lease']['generation']);
     /* Remove the opt-in while the literal stays on: everything closes, health included, as before (d). */
     $writeState($admission);

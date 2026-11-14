@@ -221,6 +221,19 @@ function snmp_polling_report_sanitize($raw, int $clientId, array $cidrs): ?array
     ];
 }
 
+/**
+ * The `limits` the collector API sends with a discovery lease. A claim beside health sets its own,
+ * gentler limits in the lease, and those always win; the discovery-only scope keeps the old defaults.
+ * @return array<string,int>
+ */
+function snmp_polling_discovery_api_limits(array $claimLease): array
+{
+    $defaults=['max_hosts'=>4096,'max_concurrency'=>32,'timeout_ms'=>1000,'retries'=>1,'deadline_sec'=>90,
+        'max_report_devices'=>MP_SNMP_MAX_REPORT_DEVICES];
+    $claimed=$claimLease['limits']??null;
+    return is_array($claimed)?array_replace($defaults,$claimed):$defaults;
+}
+
 /** @return array{run_id:int,credential:array<string,string>} */
 function snmp_polling_materialize_assignment(PDO $pdo,int $agentId,string $agentBearer,array $lease,?array $rawSettings=null,?array $discoveryScope=null):array
 {
