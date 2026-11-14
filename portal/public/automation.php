@@ -14,6 +14,11 @@ require_once __DIR__ . '/../lib/script_catalog.php';        // UX sweep — reco
 enforce_https();
 $user    = require_login();
 $csrf    = csrf_token();
+/* Turning ON only; turning OFF never asks. The in-page dialog (assets/js/confirm.js) asks. It is an operator
+   speed bump, not a security boundary: the server refuses an activation whose master switch is off. */
+$enableConfirm = static fn(string $kind): string => ' data-confirm="' . e('Turn this ' . $kind . ' on?') . '"'
+    . ' data-confirm-body="It can run a saved script as SYSTEM (full administrator rights) on every computer in its scope, without anyone approving each run. It still cannot run unless its master switch is on."'
+    . ' data-confirm-ok="Turn on"';
 $isAdmin = ($user['role'] ?? '') === 'admin';
 // PRG: read + clear the typed flash from the last POST. ['ok'|'err', msg] or null.
 $flash    = $_SESSION['mp_flash'] ?? null; unset($_SESSION['mp_flash']);
@@ -469,13 +474,13 @@ if ($mpGuide): ?>
                  The confirm is a speed bump for the operator, NOT the security boundary — the master-gate
                  check in schedule_set_enabled() is what actually refuses an activation. A row that is off and
                  not approved shows "Review" in place of "Turn on": the server refuses that turn-on anyway. -->
-            <form method="post" style="display:inline"<?= $sc['is_enabled'] ? '' : ' onsubmit="return confirmEnable(\'scheduled task\')"' ?>>
+            <form method="post" style="display:inline"<?= $sc['is_enabled'] ? '' : $enableConfirm('scheduled task') ?>>
               <input type="hidden" name="csrf" value="<?= e($csrf) ?>"><input type="hidden" name="action" value="schedule_toggle"><input type="hidden" name="id" value="<?= (int)$sc['id'] ?>"><input type="hidden" name="on" value="<?= $sc['is_enabled'] ? '0' : '1' ?>">
               <button class="btn-sm btn-ghost<?= !$sc['is_enabled'] && $focusRow === ('schedule-' . (int)$sc['id']) ? ' mp-btn-highlight' : '' ?>"><?= $sc['is_enabled'] ? 'Turn off' : 'Turn on' ?></button>
             </form>
             <?php endif; ?>
             <button type="button" class="btn-sm btn-ghost" onclick="editSched(<?= e(json_encode(['id'=>(int)$sc['id'],'script_id'=>(int)$sc['script_id'],'name'=>$sc['name'],'scope_type'=>$sc['scope_type'],'scope_id'=>$sc['scope_id']!==null?(int)$sc['scope_id']:'','recurrence'=>$sc['recurrence'],'at_time'=>substr((string)($sc['at_time']??''),0,5),'dow'=>$sc['dow']!==null?(int)$sc['dow']:0,'interval_min'=>$sc['interval_min']!==null?(int)$sc['interval_min']:60,'is_enabled'=>(int)$sc['is_enabled']], JSON_UNESCAPED_SLASHES)) ?>)">Edit</button>
-            <form method="post" style="display:inline" onsubmit="return confirm('Delete this schedule?')">
+            <form method="post" style="display:inline" data-confirm="Delete this scheduled task?" data-confirm-body="It will not run again." data-confirm-ok="Delete task" data-confirm-danger>
               <input type="hidden" name="csrf" value="<?= e($csrf) ?>"><input type="hidden" name="action" value="schedule_delete"><input type="hidden" name="id" value="<?= (int)$sc['id'] ?>">
               <button class="btn-sm btn-danger">Delete</button>
             </form>
@@ -510,10 +515,10 @@ if ($mpGuide): ?>
             <?php if ($au['is_enabled'] || $st['key'] === 'off'): ?>
             <!-- Turning ON confirms; turning OFF is immediate. The server-side master gate in
                  automation_set_enabled() is the real boundary — never this confirm. -->
-            <form method="post" style="display:inline"<?= $au['is_enabled'] ? '' : ' onsubmit="return confirmEnable(\'alert-triggered fix\')"' ?>><input type="hidden" name="csrf" value="<?= e($csrf) ?>"><input type="hidden" name="action" value="automation_toggle"><input type="hidden" name="id" value="<?= (int)$au['id'] ?>"><input type="hidden" name="on" value="<?= $au['is_enabled'] ? '0' : '1' ?>"><button class="btn-sm btn-ghost<?= !$au['is_enabled'] && $focusRow === ('automation-' . (int)$au['id']) ? ' mp-btn-highlight' : '' ?>"><?= $au['is_enabled'] ? 'Turn off' : 'Turn on' ?></button></form>
+            <form method="post" style="display:inline"<?= $au['is_enabled'] ? '' : $enableConfirm('alert-triggered fix') ?>><input type="hidden" name="csrf" value="<?= e($csrf) ?>"><input type="hidden" name="action" value="automation_toggle"><input type="hidden" name="id" value="<?= (int)$au['id'] ?>"><input type="hidden" name="on" value="<?= $au['is_enabled'] ? '0' : '1' ?>"><button class="btn-sm btn-ghost<?= !$au['is_enabled'] && $focusRow === ('automation-' . (int)$au['id']) ? ' mp-btn-highlight' : '' ?>"><?= $au['is_enabled'] ? 'Turn off' : 'Turn on' ?></button></form>
             <?php endif; ?>
             <button type="button" class="btn-sm btn-ghost"<?= $v2StorageUnavailable ? ' disabled title="Its safety record could not be read, so it cannot be edited."' : '' ?> onclick="editAuto(<?= e(json_encode(['id'=>(int)$au['id'],'name'=>$au['name'],'automation_mode'=>$v2Policy !== null ? 'v2' : 'legacy','match_rule'=>$v2Policy !== null ? (string)$v2Policy['match_rule_key'] : $au['match_rule'],'match_severity'=>$au['match_severity'],'scope_type'=>$au['scope_type'],'scope_id'=>$au['scope_id']!==null?(int)$au['scope_id']:'','script_id'=>(int)$au['script_id'],'cooldown_min'=>(int)$au['cooldown_min'],'max_per_day'=>(int)$au['max_per_day']], JSON_UNESCAPED_SLASHES)) ?>)">Edit</button>
-            <form method="post" style="display:inline" onsubmit="return confirm('Delete this automation?')"><input type="hidden" name="csrf" value="<?= e($csrf) ?>"><input type="hidden" name="action" value="automation_delete"><input type="hidden" name="id" value="<?= (int)$au['id'] ?>"><button class="btn-sm btn-danger">Delete</button></form>
+            <form method="post" style="display:inline" data-confirm="Delete this alert-triggered fix?" data-confirm-body="Alerts will no longer start it." data-confirm-ok="Delete fix" data-confirm-danger><input type="hidden" name="csrf" value="<?= e($csrf) ?>"><input type="hidden" name="action" value="automation_delete"><input type="hidden" name="id" value="<?= (int)$au['id'] ?>"><button class="btn-sm btn-danger">Delete</button></form>
           <?php endif; ?></td>
         </tr>
       <?php endif; ?>
@@ -643,7 +648,7 @@ if ($mpGuide): ?>
             <a class="btn-sm btn-ghost" href="automation.php?guide_schedule=<?= (int)$s['id'] ?>#sec-sched">Schedule</a>
             <a class="btn-sm btn-ghost" href="automation.php?edit=<?= (int)$s['id'] ?>#script-form">Edit</a>
             <?php if (($s['tenant_id'] ?? null) !== null): ?><a class="btn-sm btn-ghost" href="script_library_publish_review.php?script=<?= (int)$s['id'] ?>">Share</a><?php endif; ?>
-            <form method="post" style="display:inline" onsubmit="return confirm('Delete this script?')">
+            <form method="post" style="display:inline" data-confirm="Delete this script?" data-confirm-ok="Delete script" data-confirm-danger>
               <input type="hidden" name="csrf" value="<?= e($csrf) ?>"><input type="hidden" name="action" value="script_delete"><input type="hidden" name="id" value="<?= (int)$s['id'] ?>">
               <button class="btn-sm btn-danger">Delete</button>
             </form>
@@ -888,9 +893,6 @@ function auModeChanged(selectedRule){var mode=document.getElementById('au-mode')
 function auRuleChanged(){var rule=document.getElementById('au-v2-rule');auModeChanged(rule.value);}
 function editAuto(a){var _a=document.getElementById('sec-auto');if(_a)_a.open=true;document.getElementById('au-id').value=a.id;document.getElementById('au-name').value=a.name||'';document.getElementById('au-mode').value=a.automation_mode||'legacy';document.getElementById('au-script').value=a.script_id;document.getElementById('au-rule').value=a.match_rule||'';document.getElementById('au-sev').value=a.match_severity||'any';document.getElementById('au-scope-type').value=a.scope_type;auFillTarget(a.scope_id||'');document.getElementById('au-cool').value=a.cooldown_min;document.getElementById('au-max').value=a.max_per_day;auModeChanged(a.match_rule||'');document.getElementById('auto-form').scrollIntoView({behavior:'smooth',block:'nearest'});}
 function auReset(){document.getElementById('au-id').value='';document.getElementById('au-name').value='';document.getElementById('au-mode').value=Object.keys(AUTO_PROFILES).length?'v2':'legacy';document.getElementById('au-rule').value='';document.getElementById('au-sev').value='any';document.getElementById('au-scope-type').value='global';auFillTarget();document.getElementById('au-cool').value=60;document.getElementById('au-max').value=10;auModeChanged();}
-/* Turning ON only. Turning OFF never asks. This is an operator speed bump, not a security boundary — the
-   server refuses an activation whose master switch is off, whatever the browser does. */
-function confirmEnable(kind){return confirm('Turn this '+kind+' on?\n\nIt can run a saved script as SYSTEM (full administrator rights) on every device in its scope, without anyone approving each run.\n\nIt still cannot run unless its master switch is on.');}
 if(document.getElementById('sc-rec'))scToggle();
 if(document.getElementById('au-mode'))auModeChanged(<?= json_encode($prefillAutoRule, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>);
 /* Display-only helper: live local-time equivalent of the UTC schedule time. Never touches the submitted

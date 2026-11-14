@@ -233,7 +233,7 @@ $forms = static function (string $html): array {
     preg_match_all('/<form method="post"[^>]*>(.*?)<\/form>/s', $html, $m, PREG_SET_ORDER);
     return array_map(static function (array $f): array {
         preg_match_all('/<input type="hidden" name="([a-z_]+)"(?: id="[a-z-]+")? value="([^"]*)">/', $f[1], $x, PREG_SET_ORDER);
-        $out = ['confirm' => str_contains($f[0], 'onsubmit="return confirmEnable('), 'button' => preg_match('/<button[^>]*>([^<]+)<\/button>/', $f[1], $b) === 1 ? $b[1] : ''];
+        $out = ['confirm' => str_contains($f[0], ' data-confirm="Turn this ') && str_contains($f[0], ' data-confirm-ok="Turn on"'), 'button' => preg_match('/<button[^>]*>([^<]+)<\/button>/', $f[1], $b) === 1 ? $b[1] : ''];
         foreach ($x as [, $name, $value]) $out[$name] = $value;
         return $out;
     }, $m);
@@ -386,7 +386,9 @@ fixes_check($names($h, 'sched-form') === ['csrf', 'action', 'id', 'script_id', '
 fixes_check($names($h, 'auto-form') === ['csrf', 'action', 'id', 'name', 'automation_mode', 'match_rule_key', 'match_rule', 'match_severity', 'script_id', 'scope_type', 'scope_id', 'cooldown_min', 'max_per_day'],
     'The alert-triggered fix form posts the fields it always posted: ' . implode(',', $names($h, 'auto-form')));
 fixes_check(str_contains($h, '<input type="hidden" name="action" value="schedule_save">') && str_contains($h, '<input type="hidden" name="action" value="automation_save">') && str_contains($h, '<input type="hidden" name="action" value="script_save">'), 'The three save actions are unchanged');
-fixes_check(str_contains($h, 'function confirmEnable(kind){return confirm(') && str_contains($h, 'It can run a saved script as SYSTEM'), 'Turning something on still asks first, in the same words');
+$autoSrc = (string)file_get_contents(__DIR__ . '/../public/automation.php');
+fixes_check(str_contains($autoSrc, '$enableConfirm = static fn(string $kind): string => \' data-confirm="\'') && str_contains($autoSrc, 'It can run a saved script as SYSTEM (full administrator rights) on every computer in its scope'), 'Turning something on still asks first (the in-page dialog), in the same words');
+fixes_check(!str_contains($h, 'confirmEnable(') && !preg_match('/onsubmit="return confirm/', $h), 'No browser confirm box is left on the page');
 
 /* ── The fix library ──────────────────────────────────────────────────────────────────────────── */
 $lib = substr($h, (int)strpos($h, 'data-tab-panel="library"'), (int)strpos($h, 'data-tab-panel="activity"') - (int)strpos($h, 'data-tab-panel="library"'));

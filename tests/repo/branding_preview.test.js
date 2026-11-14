@@ -152,10 +152,12 @@ test('a slow previous selection cannot overwrite the most recent preview', async
 });
 
 test('reset uses the existing native form only after confirmation', () => {
-  const f = fixture(); let prevented = false;
-  f.events.reset({ preventDefault: () => { prevented = true; } });
-  assert.equal(prevented, true);
-  f.allowReset(); prevented = false;
-  f.events.reset({ preventDefault: () => { prevented = true; } });
-  assert.equal(prevented, false);
+  // The shared in-page dialog (assets/js/confirm.js, loaded in <head>) asks, from the form's data-confirm;
+  // branding.js no longer asks in the browser's own box.
+  const page = read('portal/public/branding.php');
+  assert.match(page, /<form method="post" class="brand-reset" data-brand-reset data-confirm="Remove your logo and go back to the default\?" data-confirm-ok="[^"]+">/);
+  assert.match(page, /<input type="hidden" name="action" value="reset"><button type="submit"/);
+  assert.ok(!/confirm\(/.test(script), 'branding.js does not use the browser confirm box');
+  const f = fixture();
+  assert.equal(f.events.reset, undefined, 'and does not handle the reset form at all');
 });

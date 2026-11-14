@@ -772,6 +772,7 @@ function layout_header(
 <link rel="stylesheet" href="assets/css/endpoint.css?v=<?= MP_ASSET_VER ?>">
 <link rel="stylesheet" href="assets/vendor/driver/driver.css?v=1.8.0">
 <link rel="stylesheet" href="assets/css/onboarding-tour.css?v=<?= MP_ASSET_VER ?>">
+<script src="assets/js/confirm.js?v=<?= MP_ASSET_VER ?>"></script>
 </head>
 <body class="experience-shell">
 <a class="skip-link" href="#main-content">Skip to main content</a>

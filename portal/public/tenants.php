@@ -266,7 +266,7 @@ layout_header('Platform operations', $user);
           <?php if (!$isHouse && $status === 'closed'): ?><span class="muted">Closed. Nothing more can be done here.</span>
           <?php elseif (!$isHouse): ?><details class="platform-manage"><summary class="btn-sm btn-ghost" aria-label="Manage <?= e((string)$t['name']) ?>">Manage</summary><div class="row-actions">
             <?php if ($status === 'active'): ?>
-            <form method="post" data-confirm="Suspend <?= e((string)$t['name']) ?>? Sign-in and enrollment will refuse and no cron work will run for it until reactivated.">
+            <form method="post" data-confirm="Suspend <?= e((string)$t['name']) ?>? Sign-in and enrollment will refuse and no cron work will run for it until reactivated." data-confirm-ok="Suspend" data-confirm-danger>
               <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
               <input type="hidden" name="action" value="tenant_suspend">
               <input type="hidden" name="id" value="<?= $tid ?>">
@@ -281,7 +281,7 @@ layout_header('Platform operations', $user);
             </form>
             <?php endif; ?>
             <?php if ($status !== 'closed'): ?>
-            <form method="post" data-confirm="Close <?= e((string)$t['name']) ?>? Closing is terminal (the slug is never recycled) and is refused while it still owns computers or active users.">
+            <form method="post" data-confirm="Close <?= e((string)$t['name']) ?>? Closing is terminal (the slug is never recycled) and is refused while it still owns computers or active users." data-confirm-ok="Close for good" data-confirm-danger>
               <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
               <input type="hidden" name="action" value="tenant_close">
               <input type="hidden" name="id" value="<?= $tid ?>">
@@ -301,12 +301,4 @@ layout_header('Platform operations', $user);
   </table></div>
 </section>
 
-<script>
-document.addEventListener('submit', function (ev) {
-  var f = ev.target;
-  if (f && f.matches && f.matches('form[data-confirm]')) {
-    if (!window.confirm(f.getAttribute('data-confirm'))) ev.preventDefault();
-  }
-});
-</script>
 <?php layout_footer();

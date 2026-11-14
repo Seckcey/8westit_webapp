@@ -106,7 +106,7 @@ layout_header('Software', $user);
           <?php if ($isAdmin): ?>
           <td style="white-space:nowrap">
             <button type="button" class="btn-sm btn-ghost" data-lic-edit="<?= e(json_encode($licJson, JSON_UNESCAPED_SLASHES)) ?>">Edit</button>
-            <form method="post" style="display:inline" data-confirm="Delete this license?">
+            <form method="post" style="display:inline" data-confirm="Delete this license?" data-confirm-ok="Delete license" data-confirm-danger>
               <input type="hidden" name="csrf" value="<?= e($csrf) ?>"><input type="hidden" name="action" value="license_delete"><input type="hidden" name="id" value="<?= (int)$l['id'] ?>">
               <button class="btn-sm btn-danger">Delete</button>
             </form>
@@ -226,10 +226,6 @@ layout_header('Software', $user);
     var btn=ev.target.closest('[data-lic-edit]');
     if(btn){try{editLic(JSON.parse(btn.getAttribute('data-lic-edit')));}catch(e){}return;}
     if(ev.target.closest('[data-lic-reset]')){resetLic();}
-  });
-  document.addEventListener('submit',function(ev){
-    var f=ev.target.closest('form[data-confirm]');
-    if(f&&!confirm(f.getAttribute('data-confirm'))){ev.preventDefault();}
   });
 })();
 </script>

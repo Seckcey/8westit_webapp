@@ -6,4 +6,4 @@
  */
 declare(strict_types=1);
 
-if (!defined('MP_ASSET_VER')) define('MP_ASSET_VER', '20261114-c4tabs-2');
+if (!defined('MP_ASSET_VER')) define('MP_ASSET_VER', '20261114-b4confirm-3');

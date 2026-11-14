@@ -433,7 +433,7 @@ function render_snmp_client_device(
       <?php render_snmp_client_interfaces($interfaceSnapshot,$interfaceSchemaReady,$interfaceRuntimeOn,($device['device_status']??'')==='retired',$clientId,$deviceId);?>
       <?php render_snmp_client_lldp_neighbors($lldpSnapshot,$lldpSchemaReady,$lldpRuntimeOn,($device['device_status']??'')==='retired',$deviceNames);?>
       <?php if(($device['device_status']??'')!=='retired'&&$csrf!==''):?>
-        <form method="post" class="network-device-actions" onsubmit="return confirm('Retire this saved network device? Future monitoring and alerts stay off, and history is retained.');">
+        <form method="post" class="network-device-actions" data-confirm="Retire this saved network device?" data-confirm-body="Future monitoring and alerts stay off, and history is retained." data-confirm-ok="Retire device" data-confirm-danger>
           <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
           <input type="hidden" name="action" value="retire_device">
           <input type="hidden" name="device_id" value="<?= $deviceId ?>">
@@ -540,7 +540,7 @@ function render_snmp_client_page(array$client,int$clientId,array$data,string$csr
               <label>New SNMP password<input type="password" name="password" minlength="8" maxlength="255" required autocomplete="new-password"></label>
               <label>Confirm new password<input type="password" name="password_confirm" minlength="8" maxlength="255" required autocomplete="new-password"></label><button class="btn-primary">Save new password</button>
             </form></details>
-            <form method="post" data-confirm="Make this saved SNMP login unavailable? Existing setup records will remain, but they cannot be tested.">
+            <form method="post" data-confirm="Make this saved SNMP login unavailable?" data-confirm-body="Existing setup records will remain, but they cannot be tested." data-confirm-ok="Make unavailable" data-confirm-danger>
               <input type="hidden" name="csrf" value="<?= e($csrf) ?>"><input type="hidden" name="action" value="disable_credential"><input type="hidden" name="credential_id" value="<?= (int)$c['id'] ?>"><button class="btn-sm btn-ghost">Disable</button>
             </form></div><?php endif;?></td></tr>
       <?php endforeach;?></tbody></table><?php else:?><div class="mp-empty">No SNMP login has been saved for this client.</div><?php endif;?>
@@ -610,6 +610,5 @@ function render_snmp_client_page(array$client,int$clientId,array$data,string$csr
     </details>
 
     <?php if($hasActiveTest):?><script>setTimeout(function(){location.reload();},5000);</script><?php endif;?>
-    <script>document.addEventListener('submit',function(e){var f=e.target;if(f&&f.matches&&f.matches('form[data-confirm]')&&!confirm(f.getAttribute('data-confirm')))e.preventDefault();});</script>
     <?php endif;
 }

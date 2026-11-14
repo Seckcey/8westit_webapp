@@ -83,6 +83,13 @@ jobs:
             node portal/tests/computer_confirm_browser_test.mjs
           NODE_PATH="$playwright_root/node_modules" \
             PLAYWRIGHT_BROWSERS_PATH="$browsers_root" \
+            node portal/tests/confirm_dialog_browser_test.mjs
+          php portal/tests/network_deploy_confirmation_fixture.php > "${RUNNER_TEMP:?}/lan-deploy-forms.json"
+          NODE_PATH="$playwright_root/node_modules" \
+            PLAYWRIGHT_BROWSERS_PATH="$browsers_root" \
+            node portal/tests/network_deploy_confirmation_test.cjs "${RUNNER_TEMP:?}/lan-deploy-forms.json"
+          NODE_PATH="$playwright_root/node_modules" \
+            PLAYWRIGHT_BROWSERS_PATH="$browsers_root" \
             node portal/tests/computer_run_browser_test.mjs
           NODE_PATH="$playwright_root/node_modules" \
             PLAYWRIGHT_BROWSERS_PATH="$browsers_root" \

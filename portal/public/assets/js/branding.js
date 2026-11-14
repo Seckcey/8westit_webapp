@@ -1,10 +1,6 @@
 /* Local logo preview only. The existing multipart form remains the only upload path. */
 (function () {
   'use strict';
-  const reset = document.querySelector('[data-brand-reset]');
-  if (reset) reset.addEventListener('submit', function (event) {
-    if (!window.confirm(reset.getAttribute('data-confirm'))) event.preventDefault();
-  });
   const input = document.getElementById('company-logo');
   const error = document.getElementById('logo-preview-error');
   const status = document.getElementById('brand-preview-status');

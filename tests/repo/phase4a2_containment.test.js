@@ -413,8 +413,10 @@ test('the editor JavaScript no longer treats enablement as a field (create or ed
 });
 
 test('Turn ON requires an explicit confirmation; Turn OFF requires none', () => {
-  assert.match(PAGE, /function\s+confirmEnable\s*\(/, 'an enable confirmation must exist');
-  const confirmFn = PAGE.slice(PAGE.indexOf('function confirmEnable('), PAGE.indexOf('function confirmEnable(') + 400);
+  // The question is asked by the shared in-page dialog (assets/js/confirm.js) from data-confirm attributes.
+  assert.match(PAGE, /\$enableConfirm\s*=\s*static fn\(string \$kind\)/, 'an enable confirmation must exist');
+  const confirmFn = PAGE.slice(PAGE.indexOf('$enableConfirm = static fn('), PAGE.indexOf('$enableConfirm = static fn(') + 400);
+  assert.match(confirmFn, /data-confirm=/, 'it must ask in the in-page dialog');
   assert.match(confirmFn, /SYSTEM/, 'the confirmation must warn that it can run scripts as SYSTEM');
 
   // Each toggle form attaches the confirm ONLY on the enable direction (rendered when the row is currently
@@ -426,11 +428,11 @@ test('Turn ON requires an explicit confirmation; Turn OFF requires none', () => 
     const form = PAGE.slice(formStart, i);
     // The confirm is attached by a ternary on the row's CURRENT state: enabled => no confirm (the button is
     // "Turn off"); disabled => confirm (the button is "Turn on").
-    assert.match(form, /\['is_enabled'\]\s*\?\s*''\s*:\s*' onsubmit="return confirmEnable\(/,
+    assert.match(form, /\['is_enabled'\]\s*\?\s*''\s*:\s*\$enableConfirm\(/,
       `${act}: the confirm must be attached only when the row is currently OFF (i.e. the action is Turn on)`);
   }
   // Turning off must not be gated behind a confirm.
-  assert.ok(!/onsubmit="return confirm\('Turn off/i.test(PAGE), 'turning off must not require confirmation');
+  assert.ok(!/onsubmit="return confirm\('Turn off/i.test(PAGE) && !/data-confirm="Turn off/i.test(PAGE), 'turning off must not require confirmation');
 });
 
 test('the page still cannot edit configuration or expose a switch control', () => {

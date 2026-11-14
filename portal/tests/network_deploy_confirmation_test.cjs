@@ -1,5 +1,7 @@
 /**
  * Real Chromium regression for the PHP-rendered LAN deployment confirmation.
+ * The question is asked by the shared in-page dialog (portal/public/assets/js/confirm.js, loaded here
+ * from the repository); the sender's hostname must reach it as literal text only.
  * php portal/tests/network_deploy_confirmation_fixture.php > /tmp/forms.json
  * node portal/tests/network_deploy_confirmation_test.cjs /tmp/forms.json
  * Requires Playwright with Chromium; PLAYWRIGHT_MODULE may select an existing
@@ -13,6 +15,9 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const fixtures = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
 const vulnerable = process.argv.includes('--expect-vulnerable');
 const prefix = 'Push-install the Milepost agent on the target machine(s)? They enroll under this client. Runs from ';
+const title = 'Push-install the Milepost agent on the chosen computers?';
+const bodyPrefix = 'They enroll under this client. Runs from ';
+const confirmJs = fs.readFileSync(require('node:path').join(__dirname, '..', 'public', 'assets', 'js', 'confirm.js'), 'utf8');
 
 (async () => {
     const browser = await chromium.launch({
@@ -31,6 +36,7 @@ const prefix = 'Push-install the Milepost agent on the target machine(s)? They e
                     const onError = error => errors.push(error.message);
                     page.on('pageerror', onError);
                     await page.setContent('<!doctype html><meta charset="utf-8">' + fixture.html);
+                    if (!vulnerable) await page.evaluate(confirmJs);   // no <script> element, so the injection count stays exact
                     await page.evaluate(accept => {
                         window.__hostnameExecuted = false;
                         window.__confirmMessages = [];
@@ -51,6 +57,17 @@ const prefix = 'Push-install the Milepost agent on the target machine(s)? They e
                     }, accept);
                     await page.locator('select[name="cred_id"]').selectOption('23');
                     await page.locator(`button[name="${target}"]`).click();
+                    let shown = null;
+                    if (!vulnerable) {
+                        const dialog = page.locator('#mp-confirm');
+                        assert.equal(await dialog.evaluate(d => d.open), true, `${fixture.name}/${target}: the in-page dialog asks`);
+                        shown = await dialog.evaluate(d => ({
+                            title: d.querySelector('h2').textContent,
+                            body: d.querySelector('.mp-confirm-body').textContent,
+                            ok: d.querySelector('.mp-confirm-actions button:last-child').textContent,
+                        }));
+                        await dialog.locator('button', { hasText: accept ? 'Push-install' : 'Cancel' }).click();
+                    }
                     const result = await page.evaluate(() => ({
                         executed: window.__hostnameExecuted,
                         messages: window.__confirmMessages,
@@ -67,13 +84,15 @@ const prefix = 'Push-install the Milepost agent on the target machine(s)? They e
                     } else {
                         assert.equal(result.executed, false, `${label}: hostname executed`);
                         assert.deepEqual(errors, [], `${label}: handler error`);
-                        assert.deepEqual(result.messages, [prefix + fixture.sender + '.'], `${label}: literal message`);
+                        assert.deepEqual(result.messages, [], `${label}: the browser's own box is not used`);
+                        assert.deepEqual(shown, { title, body: bodyPrefix + fixture.sender + '.', ok: 'Push-install' }, `${label}: literal message`);
                         assert.equal(result.injected, 0, `${label}: injected element`);
                     }
                     assert.equal(result.forms, 1, label);
                     assert.equal(result.method, 'post', label);
                     assert.equal(result.action, null, label);
-                    assert.deepEqual(result.submissions, [{
+                    // The dialog holds the submission: a Cancel sends nothing, a yes sends it once, as it was.
+                    assert.deepEqual(result.submissions, (!vulnerable && !accept) ? [] : [{
                         canceled: !accept,
                         fields: {
                             csrf: 'synthetic-csrf-&-"-token', action: 'deploy', client_id: '7', s24: '192.0.2',
