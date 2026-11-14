@@ -240,7 +240,9 @@ const SCREEN_STATES = {
     { state: 'mac', query: 'id={agent.mac}' },
     { state: 'linux', query: 'id={agent.linux}' },
     { state: 'mac-open-alert', query: 'id={agent.mac}&tab=activity', waitFor: '.oa-row' },
-    { state: 'linux-activity', query: 'id={agent.linux}&tab=activity' },      // no open alert: the block is absent
+    { state: 'linux-activity', query: 'id={agent.linux}&tab=activity', waitFor: '[data-tl-list] .ws-tl-item' },      // no open alert: the block is absent
+    // The same history as on the Windows page (P16 slice 4): a check the page names, opened from its row
+    { state: 'mac-activity-result', query: 'id={agent.mac}&tab=activity&job={job.mac_check}#result-{job.mac_check}', waitFor: '[data-tl-list] .ws-tl-item', views: ['desktop-light', 'mobile-light'], roles: ['admin'] },
     // The question before Remove: the same dialog as on the Windows page (P16 slice 1)
     { state: 'confirm-remove', query: 'id={agent.mac}&tab=details', openDetails: true, click: 'form[data-cp-confirm] button', roles: ['admin'] },
     // The one computer head on a Mac (P16 slice 2): its "Run a tool" menu open

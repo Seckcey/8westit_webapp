@@ -17,6 +17,9 @@ const attentionCss = read('portal/public/assets/css/attention.css');
 const noc = read('portal/public/noc.php');
 const nocCss = read('portal/public/assets/css/noc.css');
 const workspace = read('portal/lib/agent_workspace.php');
+// the history on the Activity tab, shared by the Windows page and the Mac and Linux page (P16 slice 4)
+const activity = read('portal/public/assets/js/computer_activity.js');
+const activityLib = read('portal/lib/computer_activity.php');
 const computerCss = read('portal/public/assets/css/computer.css');
 const computers = read('portal/public/computers.php');
 const computersCss = read('portal/public/assets/css/computers.css');
@@ -160,9 +163,9 @@ test('Computer page: computer wording, plain Activity names, tabs and commands t
   assert.ok(workspace.includes("'details'  => ['Details', '', ['details', 'performance']],") && !workspace.includes('Device details'));
   assert.ok(read('portal/public/agent.php').includes('<h3>Computer details</h3>'), 'the section under the Details tab keeps its full name');
   assert.ok(!/inspect or manage this device/.test(workspace));
-  assert.match(workspace, /var TL_STATUS = \{ done: 'Finished', error: 'Failed'/, 'status keys get plain names');
-  assert.match(workspace, /if \(ev\.type === 'alert'\) return \{ title: 'Alert', detail: detail \};/, 'an alert is not titled with its rule key');
-  assert.match(workspace, /'Ended with error code ' \+ code\[1\]/, 'an exit code is said in words');
+  assert.match(activity, /var TL_STATUS = \{ done: 'Finished', error: 'Failed'/, 'status keys get plain names');
+  assert.match(activity, /if \(ev\.type === 'alert'\) return \{ title: 'Alert', detail: detail \};/, 'an alert is not titled with its rule key');
+  assert.match(activity, /'Ended with error code ' \+ code\[1\]/, 'an exit code is said in words');
   assert.ok(workspace.includes("'Milepost agent version not reported yet'"), 'a missing agent version is said, not left blank');
   assert.ok(read('portal/public/agent.php').includes("assets/css/computer.css?v="), 'the page links its fixes');
   assert.match(computerCss, /\.ws-tabs\{display:flex;flex-wrap:wrap;/, 'section tabs wrap on a phone');
@@ -226,11 +229,12 @@ test('"Computer" where a computer is meant, in the sentences tests used to pin',
 });
 
 test('Activity: only the feed\'s own fixed labels are reworded; a name a person or a script gave is left as written', () => {
-  // The display mapping is plain script inside the page: run it as it is.
-  const start = workspace.indexOf('  var TL_STATUS = {');
-  const end = workspace.indexOf('  function tlRow(rawEvent) {');
+  // The display mapping is plain script in the history's own file, shared by both computer pages: run it as it is.
+  const start = activity.indexOf('  var TL_STATUS = {');
+  const end = activity.indexOf('  function tlRow(rawEvent) {');
   assert.ok(start > 0 && end > start, 'the mapping is where the test expects it');
-  const tlPlain = new Function(workspace.slice(start, end) + '\nreturn tlPlain;')();
+  const tlPlain = new Function(activity.slice(start, end) + '\nreturn tlPlain;')();
+  assert.ok(!workspace.includes('var TL_STATUS') && !workspace.includes('function tlPlain('), 'the Windows page keeps no copy of its own');
 
   // names given by a person: unchanged, whatever words they contain
   assert.deepEqual(tlPlain({ source: 'jobs', type: 'quick_action', title: 'Restart audio device', detail: 'Done · exit 0' }),
@@ -252,10 +256,21 @@ test('Activity: only the feed\'s own fixed labels are reworded; a name a person 
   assert.equal(tlPlain({ source: 'jobs', type: 'command', title: 'script', detail: 'Error · exit 1' }).detail, 'Ended with error code 1.');
   assert.equal(tlPlain({ source: 'alerts', type: 'alert', title: 'Alert: cpu_pct', detail: 'CPU above 90% for 15 minutes (93%)' }).title, 'Alert');
 
+  // On the Mac and Linux page the feed knows a check only by its job type: the page names the ones it knows,
+  // by job id, and an older one is a Mac or Linux action. The Windows page (no names given) is unchanged.
+  const mac = { platform: 'macos', jobs: { 9101: ['Health check', 'native_device.php?id=7&tab=activity&job=9101#result-9101', 'diagnostics'] } };
+  const linux = { platform: 'linux', jobs: {} };
+  assert.deepEqual(tlPlain({ source: 'jobs', type: 'command', title: 'macos_operation', detail: 'Done · exit 0', job_id: 9101 }, mac),
+    { title: 'Health check', detail: 'Completed without an error.' });
+  assert.equal(tlPlain({ source: 'jobs', type: 'command', title: 'macos_operation', detail: '', job_id: 9050 }, mac).title, 'Mac action');
+  assert.equal(tlPlain({ source: 'jobs', type: 'command', title: 'linux_operation', detail: 'Error · exit 2', job_id: 8 }, linux).title, 'Linux action');
+  assert.equal(tlPlain({ source: 'jobs', type: 'quick_action', title: 'Restart audio device', detail: '', job_id: 9050 }, mac).title, 'Restart audio device', 'a name a person gave is kept on a Mac too');
+  assert.equal(tlPlain({ source: 'alerts', type: 'alert', title: 'Alert: cpu_pct', detail: 'x', job_id: null }, mac).title, 'Alert');
+
   // and there is no general word replacement left to do it by accident
-  const mapping = workspace.slice(start, end);
+  const mapping = activity.slice(start, end);
   assert.ok(!/\.replace\(/.test(mapping.replace(/title\.slice\(1\)\.replace\(\/_\/g, ' '\)/, '')), 'no general replace over titles or details');
-  assert.ok(!/tlWords/.test(workspace));
+  assert.ok(!/tlWords/.test(workspace) && !/tlWords/.test(activity));
   // every fixed sentence the mapping names is one the feed really sends
   const feed = read('portal/lib/activity_events.php');
   for (const fixed of ['Device enrolled', 'Device archived', 'Automated self-heal script ran on this device.', 'Current endpoint generation passed.']) {
@@ -365,7 +380,7 @@ test('Open alerts on this computer: the block, its words, and one vocabulary for
     assert.ok(page.includes('Open alerts on this computer') && page.includes(NOTE), name + ' says what the block is and what resolving does');
     assert.ok(page.includes('assets/js/computer_alerts.js?v=<?= MP_ASSET_VER ?>-oa3" defer'), name + ' loads the script with its own version suffix');
   }
-  assert.ok(workspace.indexOf('data-open-alerts') < workspace.indexOf('data-timeline='), 'above the history on the computer page');
+  assert.ok(workspace.indexOf('data-open-alerts') > 0 && workspace.indexOf('data-open-alerts') < workspace.indexOf('mp_computer_activity_feed((int)$id);'), 'above the history on the computer page');
   assert.ok(nativePage.indexOf('data-open-alerts') < nativePage.indexOf('<h2 data-oa-after tabindex="-1">Activity</h2>'), 'above the activity list on the Mac and Linux page');
   assert.ok(!nativePage.includes('Monitoring alerts'), 'the old list with no actions is gone');
 
@@ -381,7 +396,7 @@ test('Open alerts on this computer: the block, its words, and one vocabulary for
   assert.ok(script.includes("first ? 'btn-sm btn-primary' : 'btn-sm btn-ghost', 'Mark resolved'"), 'one filled button');
   assert.ok(script.includes("/^#alert-([0-9]+)$/") && script.includes("classList.add('is-target')") && script.includes('}, 2000);'), 'a link to an alert outlines its row for two seconds');
   // it loads when the Activity panel first opens, and the history is read again after an action
-  assert.ok(workspace.includes("document.dispatchEvent(new CustomEvent('mp:activity-open'));") && workspace.includes("document.addEventListener('mp:open-alerts-changed'"));
+  assert.ok(workspace.includes("document.dispatchEvent(new CustomEvent('mp:activity-open'));") && activity.includes("document.addEventListener('mp:open-alerts-changed'"));
 
   // one vocabulary wherever the two actions are offered
   assert.ok(alerts.includes(`btn("I'm on it", primaryClass`) && alerts.includes("btn('Mark resolved', 'alert-menu-item'"));
@@ -636,30 +651,38 @@ test('Mac and Linux page: the same head as the Windows page, with its own action
 });
 
 test('Activity: rows by day with the time they happened, a filter, and no icon column', () => {
-  // must not change: the feed, its mappers and the hooks the page reads
-  for (const hook of ['data-timeline="<?= $id ?>"', 'data-tl-list', 'data-tl-status', 'data-tl-more', 'data-tl-refresh']) assert.ok(workspace.includes(hook), hook + ' is still on the page');
-  assert.ok(workspace.includes("'agent_timeline.php?id=' + AGENT + (!reset && tlNext ? '&before=' + encodeURIComponent(tlNext) : '')"), 'the feed is asked for as before');
+  // must not change: the feed, its mappers and the hooks the page reads. The history is one file each for its
+  // markup (lib/computer_activity.php) and its script (assets/js/computer_activity.js), on both computer pages.
+  for (const hook of ['data-timeline="<?= $agentId ?>"', 'data-tl-list', 'data-tl-status', 'data-tl-more']) assert.ok(activityLib.includes(hook), hook + ' is still on the page');
+  assert.ok(workspace.includes('mp_computer_activity_feed((int)$id);') && workspace.includes('data-tl-refresh'), 'the Windows page draws it, with its Refresh button');
+  assert.ok(workspace.includes("require_once __DIR__ . '/computer_activity.php';"));
+  assert.ok(activity.includes("'agent_timeline.php?id=' + AGENT + (!reset && tlNext ? '&before=' + encodeURIComponent(tlNext) : '')"), 'the feed is asked for as before');
   const feed = read('portal/lib/activity_events.php');
   assert.ok(feed.includes("'title' => 'Alert: ' . (string)($r['rule_key'] ?? ''),") && feed.includes("$title = 'Activity';"), 'the feed is unchanged');
+  assert.ok(!workspace.includes("'agent_timeline.php?id='") && !workspace.includes('function timelineDraw('), 'the Windows page keeps no second copy of the history');
 
   // the filter, and the words
-  assert.ok(workspace.includes("['all' => 'All', 'alerts' => 'Alerts', 'run' => 'Commands and tools', 'updates' => 'Updates', 'remote' => 'Remote access', 'changes' => 'Changes']"));
-  assert.ok(workspace.includes('data-tl-more hidden>Show earlier</button>') && !workspace.includes('>Load more<'));
-  assert.ok(workspace.includes("el('button', 'ws-tl-link', 'View result')") && !workspace.includes("'view output'"));
-  assert.ok(workspace.includes("'Nothing has happened on this computer yet. Checks, updates, alerts and anything your team runs will appear here.'"));
-  assert.ok(workspace.includes("'No ' + TL_KIND_WORDS[tlKindShown] + ' in the history read so far.'"));
+  assert.ok(activityLib.includes("['all' => 'All', 'alerts' => 'Alerts', 'run' => 'Commands and tools', 'updates' => 'Updates', 'remote' => 'Remote access', 'changes' => 'Changes']"));
+  assert.ok(activityLib.includes('data-tl-more hidden>Show earlier</button>') && !activityLib.includes('>Load more<') && !activity.includes('Load more'));
+  assert.ok(activity.includes("el('button', 'ws-tl-link', 'View result')") && !activity.includes("'view output'"));
+  assert.ok(activity.includes("'Nothing has happened on this computer yet. Checks, updates, alerts and anything your team runs will appear here.'"));
+  assert.ok(activity.includes("'No ' + TL_KIND_WORDS[tlKindShown] + ' in the history read so far.'"));
   // no emoji, no icon column, no age in place of a time
-  assert.ok(!/var ICON = |ws-tl-icon|humanAge\(/.test(workspace.slice(workspace.indexOf('/* ── Timeline'))), 'no icon map and no age in the history');
-  assert.ok(!/[\u2699\u26A1\u26A0\u2B06\u26D4]|\uD83E\uDE79|\uD83D\uDDA5|\uD83D\uDDC4/.test(workspace), 'no emoji in the page script');
-  assert.ok(!/toLocale(?:Time|Date)?String\(/.test(workspace) && !/toLocale(?:Time|Date)?String\(/.test(read('portal/public/assets/js/computer_alerts.js')), 'no time on the page is told in the browser\'s zone by default');
-  assert.ok(workspace.includes("if (gone === 0) return 'Today';") && workspace.includes("return gone === 1 ? 'Yesterday, ' + name : name;"));
+  assert.ok(!/var ICON = |ws-tl-icon|humanAge\(/.test(activity), 'no icon map and no age in the history');
+  for (const [name, source] of [['the Windows page script', workspace], ['the history script', activity]]) {
+    assert.ok(!/[⚙⚡⚠⬆⛔]|🩹|🖥|🗄/.test(source), 'no emoji in ' + name);
+    assert.ok(!/toLocale(?:Time|Date)?String\(/.test(source), 'no time in ' + name + ' is told in the browser\'s zone by default');
+  }
+  assert.ok(!/toLocale(?:Time|Date)?String\(/.test(read('portal/public/assets/js/computer_alerts.js')), 'nor in the open alerts block');
+  assert.ok(activity.includes("if (gone === 0) return 'Today';") && activity.includes("return gone === 1 ? 'Yesterday, ' + name : name;"));
   // the tag is a word the page knows, never a raw key
-  assert.ok(workspace.includes("if (ev.status && TL_STATUS[ev.status]) line.appendChild(el('span', 'tag ' + (SEV[ev.severity] || 'tag-sev-info'), TL_STATUS[ev.status]));"));
+  assert.ok(activity.includes("if (ev.status && TL_STATUS[ev.status]) line.appendChild(el('span', 'tag ' + (SEV[ev.severity] || 'tag-sev-info'), TL_STATUS[ev.status]));"));
+  assert.ok(!/innerHTML|insertAdjacentHTML|document\.write/.test(activity), 'rows are built with textContent');
 
   // which filter an event belongs to: run the page's own function
-  const start = workspace.indexOf('  var TL_UPDATE_JOBS = {'), end = workspace.indexOf('  /* Draw what has been read');
+  const start = activity.indexOf('  var TL_UPDATE_JOBS = {'), end = activity.indexOf('  /* Draw what has been read');
   assert.ok(start > 0 && end > start);
-  const tlKind = new Function(workspace.slice(start, end) + '\nreturn tlKind;')();
+  const tlKind = new Function(activity.slice(start, end) + '\nreturn tlKind;')();
   assert.equal(tlKind({ source: 'alerts', type: 'alert', icon: 'alert', title: 'Alert: cpu' }), 'alerts');
   assert.equal(tlKind({ source: 'jobs', type: 'quick_action', icon: 'action', title: 'Install updates' }), 'run', 'a tool keeps its kind whatever a person named it');
   assert.equal(tlKind({ source: 'jobs', type: 'command', icon: 'job', title: 'Install updates' }), 'updates');
@@ -673,10 +696,56 @@ test('Activity: rows by day with the time they happened, a filter, and no icon c
   assert.equal(tlKind({ source: 'audit', type: 'audit:archive', icon: 'archive', title: 'Device archived' }), 'changes');
   // every update job name the page knows is one the feed really sends, and every one the feed has is known
   for (const name of ['Windows Update scan', 'Install updates', 'Roll back updates', 'App-update scan', 'Upgrade apps', 'RustDesk client update']) {
-    assert.ok(feed.includes("=> '" + name + "'") && workspace.slice(start, end).includes("'" + name + "': 1"), 'update job: ' + name);
+    assert.ok(feed.includes("=> '" + name + "'") && activity.slice(start, end).includes("'" + name + "': 1"), 'update job: ' + name);
   }
   for (const icon of ['remote', 'update']) assert.ok(feed.includes("$icon = '" + icon + "';"), 'the feed marks ' + icon + ' events');
   assert.match(computerCss, /\.tl-row \.tl-time\{flex:0 0 66px;/);
+});
+
+test('Activity on a Mac or Linux computer: the same history as on Windows, its checks named and linked to their results', () => {
+  const nativePage = read('portal/lib/native_workspace.php');
+  const activityTab = nativePage.slice(nativePage.indexOf("<?php elseif ($tab === 'activity'): ?>"), nativePage.indexOf('<?php else: ?>', nativePage.indexOf("<?php elseif ($tab === 'activity'): ?>")));
+  assert.ok(activityTab.includes("mp_computer_activity_feed($id, ['platform' => $platform, 'jobs' => mp_native_activity_jobs($history, $url)]);"), 'the shared history, with the page\'s names');
+  assert.ok(activityTab.includes('<h2 data-oa-after tabindex="-1">Activity</h2><button type="button" class="ep-button" data-tl-refresh>Refresh</button>'));
+  assert.ok(!activityTab.includes('mp_native_workspace_history('), 'the old table is gone from Activity');
+  assert.ok(nativePage.includes("mp_native_workspace_history(array_slice($history, 0, 3), $url);"), 'Overview keeps its three most recent');
+  assert.ok(nativePage.includes("require_once __DIR__ . '/computer_activity.php';") && nativePage.includes('assets/js/computer_activity.js?v=<?= MP_ASSET_VER ?>-ca1" defer>'));
+  // a result still to come follows itself through endpoint.js, as the table's rows did
+  assert.ok(activityTab.includes(`id="result-<?= (int)$job['id'] ?>"<?= $state[1] === 'pending' ? ' data-ep-job="' . (int)$job['id'] . '"' : '' ?>>`));
+  assert.ok(activityTab.includes('<span class="ep-status ep-status-<?= e($state[1]) ?>" data-ep-job-status>'));
+  // the names: the page's own titles for the checks it has read, each with the link to its result on this page
+  assert.ok(nativePage.includes("$jobs[$jobId] = [mp_endpoint_result($job)['title'], $url . '&tab=activity&job=' . $jobId . '#result-' . $jobId, (string)($job['operation'] ?? '')];"));
+  assert.ok(activityLib.includes(" data-tl-auto data-tl-platform=\"' . e((string)$native['platform']) . '\" data-tl-jobs=\"'") && activityLib.includes("e((string)json_encode((object)$native['jobs'], JSON_UNESCAPED_SLASHES))"));
+  // the script keeps only an entry that links to a result on this page
+  assert.ok(activity.includes('/^native_device\\.php\\?id=[0-9]+&tab=activity&job=[0-9]+#result-[0-9]+$/.test(job[1])'));
+  assert.ok(activity.includes("if (known) { result = el('a', 'ws-tl-link', 'View result'); result.href = known[1]; }"), 'a link on a Mac or Linux computer');
+  // a known check is filed where its operation belongs
+  const start = activity.indexOf('  var TL_UPDATE_JOBS = {'), end = activity.indexOf('  /* Draw what has been read');
+  const nativeJob = activity.slice(activity.indexOf('  function tlNativeJob(native, ev) {'), activity.indexOf('  /* What a row says.'));
+  const tlKind = new Function(nativeJob + activity.slice(start, end) + '\nreturn tlKind;')();
+  const mac = { platform: 'macos', jobs: { 1: ['Mac updates checked', 'x', 'package_scan'], 2: ['Health check', 'x', 'diagnostics'], 3: ['Milepost agent update', 'x', 'agent_update'] } };
+  assert.equal(tlKind({ source: 'jobs', type: 'command', title: 'macos_operation', job_id: 1 }, mac), 'updates');
+  assert.equal(tlKind({ source: 'jobs', type: 'command', title: 'macos_operation', job_id: 2 }, mac), 'run');
+  assert.equal(tlKind({ source: 'jobs', type: 'command', title: 'macos_operation', job_id: 3 }, mac), 'updates');
+  assert.equal(tlKind({ source: 'jobs', type: 'command', title: 'macos_operation', job_id: 4 }, mac), 'run', 'an older one is a command');
+  // a check that is waiting or running follows itself with a read of what was asked (a GET), and gets the
+  // feed's own severities when it ends
+  assert.ok(activity.includes("fetch('agent_jobs.php?id=' + AGENT + '&job=' + encodeURIComponent(ev.job_id)") && !/method:\s*'POST'/.test(activity), 'it only reads');
+  assert.ok(activity.includes('tlFollowReads >= 60') && activity.includes('if (document.hidden)'), 'it stops, and waits while the page is out of sight');
+  const sev = activity.match(/var TL_JOB_SEV = (\{[^}]*\});/);
+  assert.ok(sev, 'the severities for a job');
+  const php = read('portal/lib/activity_events.php').match(/const MP_EVENT_JOB_SEV = \[([^\]]*)\];/);
+  const fromPhp = Object.fromEntries([...php[1].matchAll(/'([a-z]+)' => '([a-z]+)'/g)].map((m) => [m[1], m[2]]));
+  assert.deepEqual(new Function('return ' + sev[1])(), fromPhp, 'the same as the feed sends');
+  // the Windows page: its result opens in the Run tab's panel, and the history loads when the tab first opens
+  assert.ok(workspace.includes("document.addEventListener('mp:activity-result', function (ev) {") && workspace.includes("watch(ev.detail.job, ev.detail.title || '', true, 'loading');"));
+  assert.ok(workspace.includes("if (feed) feed.setAttribute('data-tl-wanted', '1');") && activity.includes("if (tlBox.hasAttribute('data-tl-auto') || tlBox.hasAttribute('data-tl-wanted')) timelineStart();"));
+  // the clock and the job words are the history file's: loaded before the Windows page's own script, which uses them as it loads
+  const sharedAt = workspace.indexOf('<script src="assets/js/computer_activity.js?v=<?= MP_ASSET_VER ?>-ca1"></script>'), inlineAt = workspace.indexOf('<script>\n/* Phase 5 Tier B');
+  assert.ok(sharedAt > 0 && inlineAt > sharedAt, 'not deferred, and before the page script');
+  assert.ok(workspace.includes('var tlClockPrefs = ACT.clockPrefs, tlParts = ACT.parts, tlClock = ACT.clock, tlFull = ACT.full, tlPlain = ACT.plain;'));
+  assert.ok(activity.includes('window.mpComputerActivity = { clockPrefs: tlClockPrefs, parts: tlParts, clock: tlClock, full: tlFull, plain: tlPlain };'));
+  assert.ok(activity.indexOf('window.mpComputerActivity =') < activity.indexOf('if (!tlBox) return;'), 'set even on a page without the history');
 });
 
 test('Times on the computer page are told on the person\'s own clock, as Audit trail tells them', () => {
@@ -687,9 +756,9 @@ test('Times on the computer page are told on the person\'s own clock, as Audit t
 
   // run the page's own functions, for the history and for the open alerts block, over the same moments
   const page = (dataset, lang) => ({ documentElement: { dataset, lang } });
-  const from = workspace.indexOf('  function tlClockPrefs() {'), to = workspace.indexOf('  /* Which filter an event belongs to.');
+  const from = activity.indexOf('  function tlClockPrefs() {'), to = activity.indexOf('  /* Which filter an event belongs to.');
   assert.ok(from > 0 && to > from);
-  const history = (doc) => new Function('document', workspace.slice(from, to) + '\nreturn { prefs: tlClockPrefs, parts: tlParts, clock: tlClock, full: tlFull, day: tlDay };')(doc);
+  const history = (doc) => new Function('document', activity.slice(from, to) + '\nreturn { prefs: tlClockPrefs, parts: tlParts, clock: tlClock, full: tlFull, day: tlDay };')(doc);
   const alertsJs = read('portal/public/assets/js/computer_alerts.js');
   const aFrom = alertsJs.indexOf('  function clockPrefs() {'), aTo = alertsJs.indexOf('  /** "Open, nobody assigned"');
   assert.ok(aFrom > 0 && aTo > aFrom);
@@ -983,7 +1052,7 @@ test("Audit D8 words on the technician pages: no Remote In, Native management, d
   for (const [name, text] of [['agent.php', page], ['remote.php', remote], ['remote reasons', reasons]]) {
     assert.ok(!/Remote In\b/.test(code(text)), name + ' says Connect or remote access');
   }
-  assert.ok(workspace.includes("'Remote In remains withheld.': 'Remote access stays off.'"));
+  assert.ok(activity.includes("'Remote In remains withheld.': 'Remote access stays off.'"));
   const headLib = read('portal/lib/computer_head.php');
   assert.ok(headLib.includes("<?= $agentPlatform === 'macos' ? 'Manage this Mac' : 'Manage this Linux computer' ?></a>") && !page.includes('>Native management<') && !headLib.includes('>Native management<'));
   assert.ok(headLib.includes('class="btn-ghost" href="native_device.php?id='), 'one filled button in the head');

@@ -746,6 +746,79 @@ try {
     await phone.context.close();
   }
 
+  // ---- Activity on a Mac and on a Linux computer: the same history as on Windows (P16 slice 4). Its checks and
+  //      actions are named as the page names them and link to their results; one still waiting follows itself.
+  {
+    const { context, page, posts } = await open(1440, 1);
+    const mac = await computerId(page, "Dr. Patel's laptop");
+    const linux = await computerId(page, 'Backup appliance');
+    const list = page.locator('[data-tl-list]');
+    const rowTexts = () => list.locator('.ws-tl-item .ws-tl-name').allInnerTexts();
+    const rowOf = (name) => list.locator('.ws-tl-item', { has: page.locator('.ws-tl-name', { hasText: name }) });
+    const jobOf = async (row) => Number(/[?&]job=(\d+)#/.exec(await row.locator('a.ws-tl-link').getAttribute('href'))[1]);
+    // the check still waiting finishes while the page is open (test: its one read answers that it is done)
+    let waitingJob = null;
+    await page.route('**/agent_jobs.php*', (route) => {
+      const asked = new URL(route.request().url()).searchParams.get('job');
+      if (waitingJob === null || Number(asked) !== waitingJob) return route.continue();
+      route.fulfill({ contentType: 'application/json', body: JSON.stringify({ ok: true, job: { id: waitingJob, job_type: 'macos_operation', status: 'done', exit_code: 0, output: 'log lines', running: false } }) });
+    });
+    await page.goto(base + '/native_device.php?id=' + mac + '&tab=activity');
+    await list.locator('.ws-tl-item').first().waitFor();
+    assert.deepEqual(await texts(page.locator('[data-tl-filter]')), ['All', 'Alerts', 'Commands and tools', 'Updates', 'Remote access', 'Changes'], 'the same filter');
+    assert.equal(await list.locator(':scope > li').first().getAttribute('class'), 'ws-tl-day', 'rows under a day');
+    for (const t of await list.locator('.tl-time').allInnerTexts()) assert.match(t, /^\d{1,2}:\d{2}\s?(am|pm)$/, 'a clock time: ' + t);
+    assert.equal(await page.locator('.ep-activity').count(), 0, 'the old table is gone from Activity');
+    assert.ok(await page.locator('#device-alerts').evaluate((block) => Boolean(block.compareDocumentPosition(document.querySelector('[data-timeline]')) & Node.DOCUMENT_POSITION_FOLLOWING)), 'under the open alerts block');
+    const names = await rowTexts();
+    for (const name of ['Health check', 'Mac updates checked', 'Recent logs', 'Alert']) assert.ok(names.includes(name), name + ' is in the history: ' + names.join(' | '));
+    assert.ok(!names.some((n) => /operation/i.test(n)), 'never the job type: ' + names.join(' | '));
+    const health = rowOf('Health check');
+    assert.equal(await health.locator('.tag').innerText(), 'Finished');
+    assert.equal(await health.locator('.ws-tl-detail').innerText(), 'Completed without an error.');
+    const healthJob = await jobOf(health);
+    assert.equal(await health.locator('a.ws-tl-link').getAttribute('href'), 'native_device.php?id=' + mac + '&tab=activity&job=' + healthJob + '#result-' + healthJob, 'a link to its result on this page');
+    // the waiting one: its row follows it to the end, with the words the history would use
+    const logs = rowOf('Recent logs');
+    waitingJob = await jobOf(logs);
+    await logs.locator('.tag', { hasText: 'Finished' }).waitFor({ timeout: 15000 });
+    assert.equal(await logs.locator('.ws-tl-detail').innerText(), 'Completed without an error.');
+    assert.equal(await health.locator('.tag').innerText(), 'Finished', 'the other rows are as they were');
+    // the filter: a software check is an update, a health check a command
+    const pick = (label) => page.locator('[data-tl-filter]', { hasText: label }).click();
+    await pick('Updates');
+    assert.ok((await rowTexts()).includes('Mac updates checked') && !(await rowTexts()).includes('Health check'), 'updates: ' + (await rowTexts()).join(' | '));
+    await pick('Commands and tools');
+    assert.ok((await rowTexts()).includes('Health check') && (await rowTexts()).includes('Recent logs') && !(await rowTexts()).includes('Mac updates checked'));
+    await pick(/^All$/);
+    // "View result" opens that result on this page
+    await Promise.all([page.waitForURL(new RegExp('&job=' + healthJob + '#result-' + healthJob + '$')), health.locator('a.ws-tl-link').click()]);
+    await page.locator('#result-' + healthJob).waitFor();
+    assert.equal(await page.locator('#result-' + healthJob + ' h2').innerText(), 'Health check');
+    assert.equal(await page.locator('#result-' + healthJob + ' [data-ep-job-status]').innerText(), 'Completed');
+    // Refresh reads the history again
+    await list.locator('.ws-tl-item').first().waitFor();
+    await Promise.all([page.waitForResponse((r) => r.url().includes('/agent_timeline.php')), page.locator('[data-tl-refresh]').click()]);
+    await list.locator('.ws-tl-item').first().waitFor();
+    // Linux: its own checks by name; a failed one says so, with its exit code in words
+    await page.goto(base + '/native_device.php?id=' + linux + '&tab=activity');
+    await list.locator('.ws-tl-item').first().waitFor();
+    assert.ok((await rowTexts()).includes('Service check'), 'Linux: ' + (await rowTexts()).join(' | '));
+    const failed = rowOf('Script run');
+    assert.equal(await failed.locator('.tag').innerText(), 'Failed');
+    assert.equal(await failed.locator('.ws-tl-detail').innerText(), 'Ended with error code 1.');
+    assert.equal(await page.locator('#device-alerts').isVisible(), false, 'no open alert, no block');
+    assert.deepEqual(posts, [], 'reading the history sends nothing');
+    await context.close();
+    // a phone: the filter in 44px buttons on the screen, no sideways scrolling
+    const phone = await open(390, 1);
+    await phone.page.goto(base + '/native_device.php?id=' + mac + '&tab=activity');
+    await phone.page.locator('[data-tl-list] .ws-tl-item').first().waitFor();
+    for (const b of await phone.page.locator('[data-tl-filter]').all()) { const box = await b.boundingBox(); assert.ok(box.height >= 44 && box.x >= 0 && box.x + box.width <= 391, 'a 44px filter button on the screen'); }
+    assert.ok(await phone.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'no sideways scrolling on Activity');
+    await phone.context.close();
+  }
+
   // ---- a phone
   {
     const { context, page } = await open(390, 1);
