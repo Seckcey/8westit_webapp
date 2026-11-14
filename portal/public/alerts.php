@@ -17,7 +17,7 @@ if ($reminderClients === []) $rcfg = null;
 
 layout_header('Alerts', $user);
 ?>
-<link rel="stylesheet" href="assets/css/attention.css?v=<?= e(MP_ASSET_VER) ?>-alerts4">
+<link rel="stylesheet" href="assets/css/attention.css?v=<?= e(MP_ASSET_VER) ?>-alerts5">
 <div class="alerts-page alerts-triage">
 <div class="page-head">
   <div><h2>Alerts</h2><p id="alert-triage-summary" class="muted">See what needs a look and who is reviewing it.</p></div>
@@ -59,14 +59,43 @@ layout_header('Alerts', $user);
     <div class="alert" id="network-rules-unavailable" hidden>Interface alert rules are not ready yet; other alert sources below are still current.</div>
     <table class="grid alerts-table">
       <thead>
-        <tr><th scope="col" class="alert-c-priority">Priority</th><th scope="col" class="alert-c-device">Computer or network equipment</th><th scope="col" class="alert-c-problem">What needs a look</th><th scope="col" class="alert-c-owner">Assigned</th><th scope="col" class="alert-c-actions">Next step</th></tr>
+        <tr><th scope="col" class="alert-c-select"><label class="alert-select-label"><input type="checkbox" id="alert-select-all"><span class="sr-only">Select every alert shown</span></label></th><th scope="col" class="alert-c-priority">Priority</th><th scope="col" class="alert-c-device">Computer or network equipment</th><th scope="col" class="alert-c-problem">What needs a look</th><th scope="col" class="alert-c-owner">Assigned</th><th scope="col" class="alert-c-actions">Next step</th></tr>
       </thead>
       <tbody id="alerts-body">
-        <tr><td><span class="mp-skel"></span></td><td><span class="mp-skel"></span></td><td><span class="mp-skel"></span></td><td><span class="mp-skel"></span></td><td></td></tr>
-        <tr><td><span class="mp-skel"></span></td><td><span class="mp-skel"></span></td><td><span class="mp-skel"></span></td><td><span class="mp-skel"></span></td><td></td></tr>
-        <tr><td><span class="mp-skel"></span></td><td><span class="mp-skel"></span></td><td><span class="mp-skel"></span></td><td><span class="mp-skel"></span></td><td></td></tr>
+        <tr><td class="alert-c-select"></td><td><span class="mp-skel"></span></td><td><span class="mp-skel"></span></td><td><span class="mp-skel"></span></td><td><span class="mp-skel"></span></td><td></td></tr>
+        <tr><td class="alert-c-select"></td><td><span class="mp-skel"></span></td><td><span class="mp-skel"></span></td><td><span class="mp-skel"></span></td><td><span class="mp-skel"></span></td><td></td></tr>
+        <tr><td class="alert-c-select"></td><td><span class="mp-skel"></span></td><td><span class="mp-skel"></span></td><td><span class="mp-skel"></span></td><td><span class="mp-skel"></span></td><td></td></tr>
       </tbody>
     </table>
+    <?php /* Ticked rows: one bar acts on all of them, through the same request a row's own button sends, one
+             alert at a time, after a question in the page's own dialog. It sits after the list and stays in
+             view at the foot of the window while the list scrolls, so ticking a row never moves the rows.
+             What a screen reader hears lives outside the bar, which is hidden until the first tick. */ ?>
+    <p id="alert-bulk-live" class="sr-only" role="status" aria-live="polite"></p>
+    <div id="alert-bulk" class="alert-bulk" role="group" aria-label="Selected alerts" hidden>
+      <span id="alert-bulk-count" class="alert-bulk-count"></span>
+      <div class="alert-bulk-actions">
+        <button type="button" id="alert-bulk-ack" class="btn-sm btn-ghost">I'm on it</button>
+        <button type="button" id="alert-bulk-resolve" class="btn-sm btn-ghost">Mark resolved</button>
+        <span id="alert-bulk-mute" class="alert-bulk-mute">
+          <label for="alert-bulk-minutes">Pause notifications for</label>
+          <select id="alert-bulk-minutes"><option value="15">15 minutes</option><option value="60" selected>1 hour</option><option value="240">4 hours</option><option value="1440">1 day</option></select>
+          <button type="button" id="alert-bulk-pause" class="btn-sm btn-ghost">Pause</button>
+        </span>
+        <button type="button" id="alert-bulk-all" class="btn-sm btn-ghost"></button>
+        <button type="button" id="alert-bulk-clear" class="btn-sm btn-ghost">Clear selection</button>
+      </div>
+      <div id="alert-bulk-note" class="alert-bulk-note" hidden></div>
+    </div>
+    <dialog id="alert-confirm" class="alert-confirm" aria-labelledby="alert-confirm-title" aria-describedby="alert-confirm-body">
+      <h2 id="alert-confirm-title"></h2>
+      <p id="alert-confirm-body"></p>
+      <ul id="alert-confirm-list" class="alert-confirm-list"></ul>
+      <div class="alert-confirm-actions">
+        <button type="button" id="alert-confirm-cancel" class="btn-ghost">Cancel</button>
+        <button type="button" id="alert-confirm-ok" class="btn-primary"></button>
+      </div>
+    </dialog>
 <details class="alerts-explainer"><summary>How alerts work</summary>
 <p class="muted small alert-legend"><b>I'm on it</b> tells the team you are looking into an alert; it does not fix the computer. <b>Mark resolved</b> closes a computer alert after you have checked it. Network incidents resolve only when fresh readings confirm recovery.</p>
 <p>
@@ -199,6 +228,12 @@ layout_header('Alerts', $user);
   let loadSequence = 0;
   let loadedOnce = false;
   let editThresholds = {};   // the doc of the rule being edited — preserved across save (see collectThresholds)
+  // Ticked rows, by kind and id: a computer alert and a network incident can have the same id.
+  const picked = new Set();
+  let shown = [];          // the rows the list shows now, in order
+  let bulkBusy = false;    // the bar is sending; the list does not refresh under it
+  const keyOf = (a) => String(a.resource_kind || 'agent') + ':' + Number(a.id);
+  const canPick = (a) => a.status === 'open' || a.status === 'acked';
 
   const $ = (id) => document.getElementById(id);
   const el = (tag, cls, text) => {
@@ -329,9 +364,16 @@ layout_header('Alerts', $user);
     const reviewing = all.filter((a) => a.status === 'acked').length;
     $('alert-triage-summary').textContent = state === 'resolved' ? all.length + ' resolved alerts.'
       : open + ' open, ' + reviewing + ' being reviewed.' + (state === 'all' ? ' ' + all.filter((a) => a.status === 'resolved').length + ' resolved.' : '');
+    // A tick lasts only while its row is on screen: a filter or a refresh that hides a row unticks it, so
+    // the bar never acts on an alert the person cannot see.
+    shown = list;
+    const onScreen = new Set(list.filter(canPick).map(keyOf));
+    for (const key of Array.from(picked)) if (!onScreen.has(key)) picked.delete(key);
+    body.closest('table').classList.toggle('has-select', onScreen.size > 0);
+    updateBulk();
     if (!list.length) {
       const tr = el('tr'); const td0 = el('td');
-      td0.colSpan = 5;
+      td0.colSpan = 6;
       td0.appendChild(emptyBox('—', filtered ? 'No alerts match these filters.' : state === 'active'
         ? 'No open alerts.'
         : 'No alerts in this view.'));
@@ -342,6 +384,16 @@ layout_header('Alerts', $user);
     let first = true;
     for (const a of list) {
       const tr = el('tr');
+      const pick = el('td', 'alert-c-select');
+      if (canPick(a)) {
+        const label = el('label', 'alert-select-label');
+        const box = el('input', 'alert-pick');
+        box.type = 'checkbox'; box.value = keyOf(a); box.checked = picked.has(keyOf(a)); box.disabled = bulkBusy;
+        box.setAttribute('aria-label', 'Select ' + (a.display_title || a.message || 'alert') + ' on ' + a.device);
+        label.appendChild(box); pick.appendChild(label);
+        tr.classList.toggle('is-selected', box.checked);
+      }
+      tr.appendChild(pick);
       tr.appendChild(td(sevTag(a.severity), 'alert-c-priority'));
       const dev = el('td', 'alert-c-device');
       const resourceHref = a.resource_kind === 'agent' ? ('agent.php?id=' + Number(a.agent_id) + '&tab=timeline#alert-' + Number(a.id)) : (a.resource_url || 'network.php');
@@ -499,6 +551,212 @@ layout_header('Alerts', $user);
     if (result && result.ok) window.mpToast(minutes === 0 ? 'Notifications unmuted' : 'Notifications muted');
     else window.mpToast('Mute change failed');
     load();
+  }
+
+  /* ── Ticked rows and the bar that acts on them ──────────────────────────────
+     Each choice asks first, in the page's own dialog, then sends, for each ticked alert it applies to,
+     exactly the request that alert's own row sends (the same fields and the page's CSRF token), one after
+     another. The server checks each one as it does a single click. */
+  const BULK = {
+    ack:     { applies: (a) => a.status === 'open',
+               request: (a) => ({ action: a.ack_action || 'ack', id: a.id }) },
+    resolve: { applies: (a) => !!a.can_resolve && (a.status === 'open' || a.status === 'acked'),
+               request: (a) => ({ action: 'resolve', id: a.id }) },
+    // An alert that is already paused keeps the pause it has: a bulk pause never shortens one.
+    pause:   { applies: (a) => !!data.workflow_ready && (a.status === 'open' || a.status === 'acked') && !a.is_muted,
+               request: (a, minutes) => ({ action: 'workflow_mute', source: a.workflow_source, id: a.id, minutes }) },
+  };
+  const pickedAlerts = () => shown.filter((a) => canPick(a) && picked.has(keyOf(a)));
+  const alertsWord = (n) => (n === 1 ? '1 alert' : n + ' alerts');
+  const alertName = (a) => a.device + ' — ' + (a.display_title || a.message || 'Alert');
+  const usable = (n) => n.offsetParent !== null && !n.disabled;
+  let lastProblem = null;   // what the last choice could not change; listed under the bar until the next choice
+  let heardCount = 0;       // the count a screen reader last heard
+
+  /** What a screen reader hears. The live region is outside the bar, which is hidden until the first tick. */
+  function say(text) { $('alert-bulk-live').textContent = text; }
+
+  function syncPicks() {
+    for (const box of document.querySelectorAll('#alerts-body .alert-pick')) {
+      box.checked = picked.has(box.value);
+      box.closest('tr').classList.toggle('is-selected', box.checked);
+    }
+  }
+
+  /** Focus back on the list: the "select every alert" box, or the first row's box on a phone. */
+  function focusList() {
+    const target = [$('alert-select-all'), ...document.querySelectorAll('#alerts-body .alert-pick')].find(usable);
+    if (target) target.focus({ preventScroll: true });
+  }
+
+  function updateBulk() {
+    const chosen = pickedAlerts(), pickable = shown.filter(canPick);
+    const all = $('alert-select-all');
+    all.checked = pickable.length > 0 && chosen.length === pickable.length;
+    all.indeterminate = chosen.length > 0 && chosen.length < pickable.length;
+    all.disabled = bulkBusy || pickable.length === 0;
+    for (const box of document.querySelectorAll('#alerts-body .alert-pick')) box.disabled = bulkBusy;
+    const bar = $('alert-bulk');
+    const focused = bar.contains(document.activeElement) ? document.activeElement : null;
+    bar.hidden = chosen.length === 0;
+    if (!chosen.length) lastProblem = null;
+    if (!bulkBusy && chosen.length !== heardCount) {
+      say(chosen.length ? chosen.length + ' selected' : 'No alerts selected');
+      heardCount = chosen.length;
+    }
+    if (!bar.hidden) {
+      if (!bulkBusy) $('alert-bulk-count').textContent = chosen.length + ' selected';
+      // A choice that changes only some of the ticked alerts says how many.
+      for (const [kind, id, words] of [['ack', 'alert-bulk-ack', "I'm on it"], ['resolve', 'alert-bulk-resolve', 'Mark resolved'], ['pause', 'alert-bulk-pause', 'Pause']]) {
+        const n = chosen.filter(BULK[kind].applies).length;
+        const button = $(id);
+        button.textContent = n === chosen.length ? words : words + ' (' + n + ')';
+        button.hidden = n === 0;
+        button.disabled = bulkBusy;
+      }
+      $('alert-bulk-mute').hidden = !chosen.some(BULK.pause.applies);
+      $('alert-bulk-minutes').disabled = bulkBusy;
+      $('alert-bulk-all').hidden = chosen.length === pickable.length;
+      $('alert-bulk-all').textContent = 'Select all ' + pickable.length + ' shown';
+      $('alert-bulk-all').disabled = bulkBusy;
+      $('alert-bulk-clear').disabled = bulkBusy;
+      const note = $('alert-bulk-note');
+      note.textContent = '';
+      if (lastProblem) {
+        note.appendChild(el('strong', 'alert-bulk-failed-title', alertsWord(lastProblem.length) + ' could not be changed:'));
+        const list = el('ul', 'alert-bulk-failed');
+        for (const item of lastProblem) list.appendChild(el('li', null, item.name + ' (' + item.why + ')'));
+        note.appendChild(list);
+      }
+      const network = chosen.filter((a) => !a.can_resolve).length;
+      if (network) note.appendChild(el('p', null, (network === 1 ? '1 network alert' : network + ' network alerts')
+        + ' will stay open until readings recover.'));
+      note.hidden = note.childNodes.length === 0;
+    }
+    // A control that just went away (the bar closed, or "Select all" did its job) hands focus on.
+    if (focused && !bulkBusy && !usable(focused)) {
+      const next = Array.from(bar.querySelectorAll('button, select')).find(usable);
+      if (next) next.focus(); else focusList();
+    }
+  }
+
+  /* The question before a bulk change, in the page's own dialog. Cancel or Escape says no, and focus goes
+     back to the bar button that asked. One question at a time: a second click while it is open asks nothing. */
+  const asking = { settle: null, opener: null };
+  function askFirst(question, opener) {
+    const box = $('alert-confirm');
+    if (asking.settle) return Promise.resolve(false);
+    if (typeof box.showModal !== 'function') {
+      window.mpToast("This browser can't ask first, so nothing was changed. Use each alert's own button.");
+      return Promise.resolve(false);
+    }
+    $('alert-confirm-title').textContent = question.title;
+    $('alert-confirm-body').textContent = question.body;
+    const list = $('alert-confirm-list');
+    list.textContent = '';
+    for (const a of question.alerts.slice(0, 5)) list.appendChild(el('li', null, alertName(a)));
+    if (question.alerts.length > 5) list.appendChild(el('li', 'muted', 'and ' + (question.alerts.length - 5) + ' more'));
+    $('alert-confirm-ok').textContent = question.ok;
+    asking.opener = opener || null;
+    return new Promise((resolve) => {
+      asking.settle = resolve;
+      box.showModal();
+      // Resolving cannot be undone from this page, so that question starts on Cancel.
+      (question.cautious ? $('alert-confirm-cancel') : $('alert-confirm-ok')).focus();
+    });
+  }
+  function answer(yes) {
+    const settle = asking.settle, opener = asking.opener;
+    if (!settle) return;
+    asking.settle = null; asking.opener = null;
+    const box = $('alert-confirm');
+    if (box.open) box.close();
+    if (opener && opener.isConnected) opener.focus();
+    settle(yes);
+  }
+  function question(kind, targets) {
+    const n = targets.length, one = n === 1;
+    if (kind === 'ack') return { alerts: targets, ok: "I'm on it",
+      title: one ? "Tell the team you're on this alert?" : "Tell the team you're on " + n + ' alerts?',
+      body: (one ? 'It shows' : 'They show') + ' as being reviewed by you, and reminders stop. Nothing changes on the computers or equipment.' };
+    if (kind === 'resolve') return { alerts: targets, ok: 'Mark resolved', cautious: true,
+      title: 'Mark ' + alertsWord(n) + ' resolved?',
+      body: one ? 'Resolving closes the alert after you have checked the computer. It does not change the computer.'
+                : 'Resolving closes each alert after you have checked its computer. It does not change the computers.' };
+    const length = $('alert-bulk-minutes').selectedOptions[0].textContent;
+    return { alerts: targets, ok: 'Pause for ' + length,
+      title: 'Pause notifications for ' + alertsWord(n) + '?',
+      body: 'No notifications are sent for ' + (one ? 'it' : 'them') + ' for ' + length + '. Pausing never hides or resolves an alert.' };
+  }
+
+  /** One alert's request, as its row sends it. When the server says why it failed, the answer says so too. */
+  async function bulkPost(params) {
+    params.csrf = CSRF;
+    let r;
+    try {
+      r = await fetch('alerts_action.php', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams(params)
+      });
+    } catch (e) { return { ok: false, why: 'Milepost could not be reached' }; }
+    const reply = await r.json().catch(() => null);
+    if (reply && reply.ok === true) return { ok: true };
+    if (r.status === 401) return { ok: false, why: 'you are signed out' };
+    if (r.status === 403) return { ok: false, why: 'Milepost refused it; reload the page and try again' };
+    if (!r.ok || !reply) return { ok: false, why: 'Milepost could not save it' };
+    return { ok: false, why: '' };   // a plain no: the fresh list says whether it was done already
+  }
+
+  async function runBulk(kind, opener) {
+    if (bulkBusy || asking.settle) return;
+    const minutes = kind === 'pause' ? Number($('alert-bulk-minutes').value) : null;
+    const targets = pickedAlerts().filter(BULK[kind].applies);
+    if (!targets.length) return;
+    if (!(await askFirst(question(kind, targets), opener)) || bulkBusy) return;
+    const bar = $('alert-bulk'), fromBar = bar.contains(document.activeElement);
+    bulkBusy = true;
+    lastProblem = null;
+    updateBulk();
+    say('Working on ' + alertsWord(targets.length) + '…');
+    let changed = 0;
+    const misses = [];
+    for (const a of targets) {
+      $('alert-bulk-count').textContent = 'Working on ' + (changed + misses.length + 1) + ' of ' + targets.length + '…';
+      const result = await bulkPost(BULK[kind].request(a, minutes));
+      if (result.ok) { changed++; picked.delete(keyOf(a)); } else misses.push({ alert: a, why: result.why });
+    }
+    // The fresh list settles each plain no: an alert that is already resolved (for "I'm on it", already being
+    // reviewed; for a pause, already paused) counts as done, not as failed.
+    const before = data;
+    await load();
+    const fresh = data !== before;
+    const now = new Map(fresh ? data.alerts.map((a) => [keyOf(a), a]) : []);
+    let already = 0;
+    const failed = [];
+    for (const miss of misses) {
+      const a = now.get(keyOf(miss.alert));
+      const settled = fresh && miss.why === '' && (!a || a.status === 'resolved'
+        || (kind === 'ack' && a.status === 'acked') || (kind === 'pause' && !!a.is_muted));
+      if (settled) { already++; picked.delete(keyOf(miss.alert)); }
+      else failed.push({ name: alertName(miss.alert), why: miss.why || 'Milepost did not change it' });
+    }
+    bulkBusy = false;
+    lastProblem = failed.length ? failed : null;
+    const were = (k) => (k === 1 ? '1 was' : k + ' were');
+    const parts = [];
+    if (changed) parts.push(kind === 'ack' ? 'Marked ' + alertsWord(changed) + ": you're on it"
+      : kind === 'resolve' ? alertsWord(changed) + ' marked resolved' : 'Notifications paused for ' + alertsWord(changed));
+    if (already) parts.push(were(already) + (kind === 'ack' ? ' already being reviewed or resolved'
+      : kind === 'resolve' ? ' already resolved' : ' already paused or resolved'));
+    if (failed.length) parts.push(alertsWord(failed.length) + ' could not be changed. ' + (failed.length === 1 ? 'It is' : 'They are') + ' listed under the bar');
+    window.mpToast(parts.join('. ') || 'Nothing changed');
+    syncPicks();
+    updateBulk();
+    if (fromBar) {
+      const next = Array.from(bar.querySelectorAll('button, select')).find(usable);
+      if (next) next.focus(); else focusList();
+    }
   }
 
   /* ── Rules list ─────────────────────────────────────────────────────────── */
@@ -794,6 +1052,27 @@ layout_header('Alerts', $user);
     $('alert-settings-open').addEventListener('click', () => showSection('rules'));
     $('section-tabs').addEventListener('click', (e) => { const b = e.target.closest('.seg-btn'); if (b) showSection(b.dataset.section); });
   }
+  $('alerts-body').addEventListener('change', (ev) => {
+    const box = ev.target;
+    if (!(box instanceof HTMLInputElement) || !box.classList.contains('alert-pick')) return;
+    if (box.checked) picked.add(box.value); else picked.delete(box.value);
+    box.closest('tr').classList.toggle('is-selected', box.checked);
+    updateBulk();
+  });
+  $('alert-select-all').addEventListener('change', () => {
+    const on = $('alert-select-all').checked;
+    for (const a of shown.filter(canPick)) { if (on) picked.add(keyOf(a)); else picked.delete(keyOf(a)); }
+    syncPicks(); updateBulk();
+  });
+  $('alert-bulk-all').addEventListener('click', () => { for (const a of shown.filter(canPick)) picked.add(keyOf(a)); syncPicks(); updateBulk(); });
+  $('alert-bulk-clear').addEventListener('click', () => { picked.clear(); lastProblem = null; syncPicks(); updateBulk(); });
+  $('alert-bulk-ack').addEventListener('click', (ev) => runBulk('ack', ev.currentTarget));
+  $('alert-bulk-resolve').addEventListener('click', (ev) => runBulk('resolve', ev.currentTarget));
+  $('alert-bulk-pause').addEventListener('click', (ev) => runBulk('pause', ev.currentTarget));
+  $('alert-confirm-ok').addEventListener('click', () => answer(true));
+  $('alert-confirm-cancel').addEventListener('click', () => answer(false));
+  $('alert-confirm').addEventListener('cancel', (ev) => { ev.preventDefault(); answer(false); });   // Escape
+  $('alert-confirm').addEventListener('close', () => answer(false));   // closed any other way: a no
   for (const id of ['alert-priority', 'alert-client', 'alert-assignee', 'alert-search']) $(id).addEventListener('input', renderAlerts);
   $('alert-filter-clear').addEventListener('click', () => {
     for (const id of ['alert-priority', 'alert-client', 'alert-assignee', 'alert-search']) $(id).value = '';
@@ -825,6 +1104,7 @@ layout_header('Alerts', $user);
     if (document.visibilityState !== 'visible' || document.querySelector('.alerts-page details[open]')) return;
     if (document.activeElement && document.activeElement.closest('.alerts-page button, .alerts-page a, .alerts-page input, .alerts-page select, .alerts-page textarea')) return;
     if (ADMIN && (!$('rule-editor').hidden || !$('mw-editor').hidden)) return;
+    if (picked.size || bulkBusy) return;   // ticked rows stay as they are until the person acts or clears them
     load();
   }, 20000);
 })();

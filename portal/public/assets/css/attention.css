@@ -251,6 +251,40 @@
 .alerts-page .attention-menu-panel .alert-menu-mute-go{flex:none;width:auto;min-width:72px;min-height:36px;justify-content:center;padding:6px 14px;
   border:1px solid var(--line-strong);border-radius:var(--r-md);background:var(--surface);font-weight:600}
 .alerts-page .attention-menu-panel .alert-menu-mute-go:hover{background:var(--surface-2)}
+/* Tick boxes, shown only while the list has an alert that can be ticked (open or being reviewed) */
+.alerts-page .alerts-table:not(.has-select) .alert-c-select{display:none}
+.alerts-page .alerts-table th.alert-c-select{width:44px;padding-right:0}
+.alerts-page .alerts-table td.alert-c-select{padding-right:0}
+.alerts-page .alert-select-label{display:inline-flex;align-items:center;justify-content:center;min-width:28px;min-height:28px;margin:-3px 0 0;cursor:pointer}
+.alerts-page .alert-select-label input{width:18px;height:18px;margin:0;accent-color:var(--mp-accent);cursor:pointer}
+.alerts-page .alert-select-label input:focus-visible{outline:2px solid var(--mp-focus);outline-offset:2px}
+.alerts-page .alerts-table tbody tr.is-selected{background:var(--mp-accent-soft)}
+/* The bar for ticked rows: after the list, held at the foot of the window while the list scrolls */
+.alerts-page .alert-bulk{position:sticky;bottom:12px;z-index:10;display:flex;align-items:center;flex-wrap:wrap;gap:8px 14px;margin:12px 0 0;
+  padding:10px 14px;border:1px solid var(--line-strong);border-radius:var(--r-lg);background:var(--surface);box-shadow:var(--shadow-pop)}
+.alerts-page .alert-bulk-count{color:var(--ink);font-weight:650;font-variant-numeric:tabular-nums;white-space:nowrap}
+.alerts-page .alert-bulk-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.alerts-page .alert-bulk-mute{display:inline-flex;align-items:center;flex-wrap:wrap;gap:6px}
+.alerts-page .alert-bulk-mute label{color:var(--slate);font-size:12.5px;font-weight:600}
+.alerts-page .alert-bulk-mute select{width:auto;min-width:0;min-height:30px;padding:3px 8px;border:1px solid var(--mp-control-border);border-radius:var(--r-sm);
+  background:var(--surface);color:var(--ink);font:inherit;font-size:13px}
+.alerts-page .alert-bulk-actions button:disabled,.alerts-page .alert-bulk-mute select:disabled{opacity:.6;cursor:progress}
+.alerts-page .alert-bulk-note{flex:1 1 100%;margin:0;color:var(--slate);font-size:12.5px}
+.alerts-page .alert-bulk-note p{margin:0}
+.alerts-page .alert-bulk-failed-title{display:block;color:var(--mp-urgent-ink);font-weight:650}
+.alerts-page .alert-bulk-failed{max-height:140px;margin:4px 0 6px;padding-left:20px;overflow:auto;color:var(--ink);overflow-wrap:anywhere}
+/* The question before a bulk change: the page's own dialog, centred, with Cancel and the choice */
+.alerts-page .alert-confirm{width:min(460px,calc(100vw - 32px));max-height:calc(100dvh - 32px);overflow:auto;padding:24px;
+  border:1px solid var(--line);border-radius:var(--r-lg);background:var(--surface);color:var(--ink);box-shadow:var(--shadow-pop);font:inherit;line-height:1.55}
+.alerts-page .alert-confirm::backdrop{background:rgba(7,22,42,.5)}
+.alerts-page .alert-confirm h2{margin:0 0 8px;font:700 18px/1.35 var(--font-display);overflow-wrap:anywhere}
+.alerts-page .alert-confirm p{margin:0 0 12px;color:var(--slate);font-size:14px}
+.alerts-page .alert-confirm-list{margin:0;padding-left:20px;font-size:13.5px;overflow-wrap:anywhere}
+.alerts-page .alert-confirm-list li+li{margin-top:4px}
+.alerts-page .alert-confirm-actions{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:10px;margin-top:20px}
+.alerts-page .alert-confirm-actions>button{min-height:40px}
+.alerts-page .alert-confirm-actions>button:focus-visible{outline:2px solid var(--mp-focus);outline-offset:2px}
+@media(max-width:600px){.alerts-page .alert-confirm{padding:20px 18px}.alerts-page .alert-confirm-actions>button{flex:1 1 0;min-height:44px}}
 
 /* narrow list (a phone, or a small screen beside the rail): each alert is a card, as on Needs attention */
 @container alertslist (max-width:860px){
@@ -268,4 +302,18 @@
   .alerts-page .alerts-table .alert-actions>a.btn-sm{min-height:44px}
   .alerts-page .alert-menu>summary{width:44px;height:44px}
   .alerts-page .alert-menu .attention-menu-panel button{min-height:44px}
+  /* the tick box beside the priority; "Select all" lives in the bar, since the column heads are hidden */
+  .alerts-page .alerts-table.has-select tbody tr{grid-template-columns:44px minmax(0,1fr)}
+  .alerts-page .alerts-table.has-select td.alert-c-select{grid-column:1;grid-row:1}
+  .alerts-page .alerts-table.has-select td.alert-c-priority{grid-column:2;grid-row:1}
+  .alerts-page .alerts-table.has-select td:not(.alert-c-select):not(.alert-c-priority){grid-column:1/-1}
+  .alerts-page .alerts-table th.alert-c-select .alert-select-label{display:none}
+  .alerts-page .alert-select-label{min-width:44px;min-height:44px;margin:-10px 0 0 -10px}
+  /* the bar: the count on a line of its own, then the choices in pairs */
+  .alerts-page .alert-bulk{bottom:8px;gap:8px;padding:10px 12px}
+  .alerts-page .alert-bulk-actions,.alerts-page .alert-bulk-mute{width:100%}
+  .alerts-page .alert-bulk-actions>button{flex:1 1 140px;min-height:44px}
+  .alerts-page .alert-bulk-mute select{flex:1 1 auto;min-height:44px}
+  .alerts-page .alert-bulk-mute button{flex:none;min-width:88px;min-height:44px}
+  .alerts-page .alert-bulk-mute label{flex:1 1 100%}
 }

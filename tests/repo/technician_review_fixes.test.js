@@ -62,6 +62,49 @@ test('Alerts: a row shows its next action and a menu, using the same requests', 
   assert.match(attentionCss, /\.alerts-page \.alerts-table th\.alert-c-owner\{width:196px\}/);
 });
 
+test('Alerts: ticked rows act together through the requests a row sends, one alert at a time', () => {
+  // a tick is kept by kind and id (a computer alert and a network incident can share an id), only for open or
+  // reviewed alerts, and only while its row is on screen
+  assert.ok(alerts.includes("const keyOf = (a) => String(a.resource_kind || 'agent') + ':' + Number(a.id);"));
+  assert.ok(alerts.includes("const canPick = (a) => a.status === 'open' || a.status === 'acked';"));
+  assert.match(alerts, /for \(const key of Array\.from\(picked\)\) if \(!onScreen\.has\(key\)\) picked\.delete\(key\);/, 'a hidden row is unticked');
+  // the same three requests the row's own controls send, and nothing else
+  assert.ok(alerts.includes("request: (a) => ({ action: a.ack_action || 'ack', id: a.id }) },"));
+  assert.ok(alerts.includes("request: (a) => ({ action: 'resolve', id: a.id }) },"));
+  assert.ok(alerts.includes("request: (a, minutes) => ({ action: 'workflow_mute', source: a.workflow_source, id: a.id, minutes }) },"));
+  assert.ok(alerts.includes("applies: (a) => !!a.can_resolve && (a.status === 'open' || a.status === 'acked'),"), 'a network incident is never resolved by hand');
+  assert.ok(alerts.includes("pause:   { applies: (a) => !!data.workflow_ready && (a.status === 'open' || a.status === 'acked') && !a.is_muted,"), 'a bulk pause never shortens a pause');
+  // each one goes to the same endpoint with the page's CSRF token, so the server checks it as a single click
+  assert.match(alerts, /async function bulkPost\(params\) \{\s*params\.csrf = CSRF;[\s\S]{0,200}fetch\('alerts_action\.php', \{/);
+  assert.match(alerts, /for \(const a of targets\) \{[\s\S]{0,200}const result = await bulkPost\(BULK\[kind\]\.request\(a, minutes\)\);/, 'one request at a time');
+  // it asks first, in the page's own dialog: Escape or Cancel is a no, and one question at a time
+  assert.ok(alerts.includes('<dialog id="alert-confirm" class="alert-confirm" aria-labelledby="alert-confirm-title" aria-describedby="alert-confirm-body">'));
+  assert.match(alerts, /if \(!\(await askFirst\(question\(kind, targets\), opener\)\) \|\| bulkBusy\) return;/);
+  assert.ok(alerts.includes("$('alert-confirm').addEventListener('cancel', (ev) => { ev.preventDefault(); answer(false); });"));
+  assert.ok(alerts.includes("if (asking.settle) return Promise.resolve(false);"), 'a second click asks nothing');
+  assert.ok(!/window\.confirm\(/.test(alerts), 'never the browser\'s box');
+  assert.ok(alerts.includes("title: 'Mark ' + alertsWord(n) + ' resolved?',") && alerts.includes("ok: 'Mark resolved', cautious: true,"));
+  // what failed is listed by name with a reason; an alert that is already done is not a failure
+  assert.ok(alerts.includes("alertsWord(lastProblem.length) + ' could not be changed:'") && alerts.includes("list.appendChild(el('li', null, item.name + ' (' + item.why + ')'));"));
+  assert.ok(alerts.includes("const settled = fresh && miss.why === '' && (!a || a.status === 'resolved'"));
+  assert.ok(alerts.includes("+ ' will stay open until readings recover.'));"));
+  assert.match(alerts, /if \(picked\.size \|\| bulkBusy\) return;/, 'the list does not refresh under ticked rows');
+  // a screen reader hears the count from outside the bar, which is hidden until the first tick
+  assert.ok(alerts.indexOf('<p id="alert-bulk-live" class="sr-only" role="status" aria-live="polite"></p>') >= 0
+    && alerts.indexOf('id="alert-bulk-live"') < alerts.indexOf('<div id="alert-bulk"'));
+  assert.ok(alerts.includes('<span id="alert-bulk-count" class="alert-bulk-count"></span>'), 'the visible count is not a second live region');
+  // the bar: after the list, quiet buttons only, and the four pause lengths the server accepts
+  assert.ok(alerts.indexOf('<div id="alert-bulk"') > alerts.indexOf('</table>'), 'ticking a row never moves the rows');
+  assert.ok(alerts.includes('<option value="15">15 minutes</option><option value="60" selected>1 hour</option><option value="240">4 hours</option><option value="1440">1 day</option>'));
+  assert.ok(read('portal/lib/alert_workflow.php').includes('const MP_ALERT_MUTE_MINUTES = [15, 60, 240, 1440];'));
+  assert.ok(!/id="alert-bulk-[a-z]+" class="btn-sm btn-primary"/.test(alerts));
+  assert.ok(!/\.innerHTML\b/.test(alerts), 'rows and the bar are built with textContent');
+  assert.match(attentionCss, /\.alerts-page \.alert-bulk\{position:sticky;bottom:12px;/);
+  assert.match(attentionCss, /\.alerts-page \.alerts-table tbody tr\.is-selected\{background:var\(--mp-accent-soft\)\}/);
+  assert.match(attentionCss, /\.alerts-page \.alerts-table th\.alert-c-select \.alert-select-label\{display:none\}/, 'no control hides in the clipped column heads');
+  assert.ok(read('portal/tests/screens_gallery.mjs').includes("{ state: 'rows-ticked',"), 'the gallery photographs the bar');
+});
+
 test('Needs attention: every filter tab is in view on a phone', () => {
   assert.match(attentionCss, /\.attention-filter-row \.seg\{width:100%;flex-wrap:wrap\}/);
   assert.ok(!/\.attention-filter-row \.seg\{[^}]*overflow-x:auto/.test(attentionCss), 'the tabs do not scroll out of sight');
@@ -281,7 +324,7 @@ test('Release fixes: Mute keeps its length beside it, Owner fits, and a computer
   const native = read('portal/lib/native_workspace.php');
   assert.ok(native.includes("'View computer details'") && !native.includes("'View device details'"));
   // changed stylesheets carry a new suffix
-  assert.ok(alerts.includes('attention.css?v=<?= e(MP_ASSET_VER) ?>-alerts4">'));
+  assert.ok(alerts.includes('attention.css?v=<?= e(MP_ASSET_VER) ?>-alerts5">'));
   assert.ok(computers.includes('computers.css?v=<?= e(MP_ASSET_VER) ?>-cl4">') && dashboard.includes('-cl4">'));
 });
 
