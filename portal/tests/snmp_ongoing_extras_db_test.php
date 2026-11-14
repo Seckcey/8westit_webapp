@@ -365,18 +365,26 @@ try{
         snmp_discovery_scope_runtime(2,11,10)===snmp_discovery_scope_none()
         &&snmp_discovery_scope_runtime(1,12,10)===snmp_discovery_scope_none()
         &&snmp_discovery_scope_runtime(1,11,11)===snmp_discovery_scope_none());
+    /* The production path end to end: config file through the request path's global, root-owned
+       admission with the opt-in, no explicit settings or scope anywhere. */
     $setSnmp(array_replace($health,['discovery_enabled'=>true]));
-    $gated=snmp_collector_claim($pdo,10,$scanClock);
-    $setSnmp($health);
-    ox_t('through the config file the gate still turns scanning off beside an admission (it opens only in the gate change)',($gated['status']??'')==='disabled');
-    $noConsent=snmp_collector_claim($pdo,10,$scanClock,$scanSettings,$runtimeScope);
+    $healthBeside=snmp_health_runtime_ready(null,$pdo);
+    $noConsent=snmp_collector_claim($pdo,10,$scanClock);
     require_once $root.'/portal/lib/snmp_discovery_consent.php';snmp_discovery_consent_record($pdo,1,11,5,1,'ALLOW_NETWORK_SCAN');
-    $scanClaim=snmp_collector_claim($pdo,10,$scanClock,$scanSettings,$runtimeScope);
-    ox_t('with the runtime scope and health clear, a scan needs consent and is then claimed on profile 5 only',
-        ($noConsent['status']??'')==='no_assignment'
-        &&($scanClaim['status']??'')==='assigned'&&(int)($scanClaim['lease']['profile_id']??0)===5);
+    $scanClaim=snmp_collector_claim($pdo,10,$scanClock);
+    ox_t('through the config file and the real admission, scanning runs beside health: consent first, then profile 5 only',
+        $healthBeside&&($noConsent['status']??'')==='no_assignment'
+        &&($scanClaim['status']??'')==='assigned'&&(int)($scanClaim['lease']['profile_id']??0)===5
+        &&($scanClaim['lease']['limits']['max_concurrency']??0)===8);
     if(($scanClaim['status']??'')==='assigned')snmp_collector_release($pdo,10,(string)$scanClaim['lease']['lease_token'],(int)$scanClaim['lease']['generation']);
+    /* Remove the opt-in while the literal stays on: everything closes, health included, as before (d). */
     $writeState($admission);
+    $closed=snmp_collector_claim($pdo,10,$scanClock);$healthClosed=snmp_health_runtime_ready(null,$pdo);
+    $closedGate=snmp_health_monitoring_gate_status_current();
+    $setSnmp($health);
+    ox_t('discovery on without the opt-in closes every path, health included, and the warning says why',
+        ($closed['status']??'')==='disabled'&&$healthClosed===false&&$closedGate['blocked']===true
+        &&($closedGate['blocking'][0]['switch']??'')==='discovery_enabled'&&($closedGate['blocking'][0]['state']??'')==='on_without_opt_in');
     $pdo->exec('UPDATE network_collectors SET is_enabled=0 WHERE tenant_id=1 AND id=9');
     $pdo->exec('UPDATE network_scan_profiles SET is_enabled=0 WHERE tenant_id=1 AND id=5');
 
