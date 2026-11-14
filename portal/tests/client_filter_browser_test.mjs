@@ -88,7 +88,11 @@ try {
   if (await del.count()) {
     const fields = await del.evaluate((f) => Object.fromEntries(new FormData(f)));
     await del.evaluate((f) => f.removeAttribute('data-confirm'));   // the question is tested elsewhere; here only what is posted
-    await Promise.all([page.waitForRequest((r) => r.method() === 'POST'), del.evaluate((f) => f.requestSubmit())]);
+    // Wait for the answer, not the request: the request event comes before this test's own route handler
+    // has recorded the post; the answer comes after it.
+    const sent = posts.length;
+    await Promise.all([page.waitForResponse((r) => r.request().method() === 'POST'), del.evaluate((f) => f.requestSubmit())]);
+    assert.equal(posts.length, sent + 1, 'the form is sent once');
     assert.deepEqual(posts.at(-1).body, fields, 'the form posts exactly its own fields');
     assert.ok(!('client' in posts.at(-1).body), 'and no client');
   }
