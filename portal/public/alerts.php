@@ -598,8 +598,9 @@ layout_header('Alerts', $user);
     for (const box of document.querySelectorAll('#alerts-body .alert-pick')) box.disabled = bulkBusy;
     const bar = $('alert-bulk');
     const focused = bar.contains(document.activeElement) ? document.activeElement : null;
-    bar.hidden = chosen.length === 0;
-    if (!chosen.length) lastProblem = null;
+    // A list of what could not be changed keeps the bar open until the next choice or Dismiss, even when none
+    // of those alerts is on screen any more.
+    bar.hidden = chosen.length === 0 && !lastProblem;
     if (!bulkBusy && chosen.length !== heardCount) {
       say(chosen.length ? chosen.length + ' selected' : 'No alerts selected');
       heardCount = chosen.length;
@@ -620,6 +621,7 @@ layout_header('Alerts', $user);
       $('alert-bulk-all').textContent = 'Select all ' + pickable.length + ' shown';
       $('alert-bulk-all').disabled = bulkBusy;
       $('alert-bulk-clear').disabled = bulkBusy;
+      $('alert-bulk-clear').textContent = chosen.length ? 'Clear selection' : 'Dismiss';
       const note = $('alert-bulk-note');
       note.textContent = '';
       if (lastProblem) {
@@ -736,8 +738,9 @@ layout_header('Alerts', $user);
     const failed = [];
     for (const miss of misses) {
       const a = now.get(keyOf(miss.alert));
-      const settled = fresh && miss.why === '' && (!a || a.status === 'resolved'
-        || (kind === 'ack' && a.status === 'acked') || (kind === 'pause' && !!a.is_muted));
+      // An alert gone from the fresh list was closed: that is done only for Mark resolved.
+      const settled = fresh && miss.why === '' && ((!a && kind === 'resolve') || (!!a && (a.status === 'resolved'
+        || (kind === 'ack' && a.status === 'acked') || (kind === 'pause' && !!a.is_muted))));
       if (settled) { already++; picked.delete(keyOf(miss.alert)); }
       else failed.push({ name: alertName(miss.alert), why: miss.why || 'Milepost did not change it' });
     }

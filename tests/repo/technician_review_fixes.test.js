@@ -86,7 +86,11 @@ test('Alerts: ticked rows act together through the requests a row sends, one ale
   assert.ok(alerts.includes("title: 'Mark ' + alertsWord(n) + ' resolved?',") && alerts.includes("ok: 'Mark resolved', cautious: true,"));
   // what failed is listed by name with a reason; an alert that is already done is not a failure
   assert.ok(alerts.includes("alertsWord(lastProblem.length) + ' could not be changed:'") && alerts.includes("list.appendChild(el('li', null, item.name + ' (' + item.why + ')'));"));
-  assert.ok(alerts.includes("const settled = fresh && miss.why === '' && (!a || a.status === 'resolved'"));
+  assert.ok(alerts.includes("const settled = fresh && miss.why === '' && ((!a && kind === 'resolve') || (!!a && (a.status === 'resolved'"),
+    'an alert gone from the list counts as done only for Mark resolved');
+  assert.ok(alerts.includes('bar.hidden = chosen.length === 0 && !lastProblem;') && alerts.includes("$('alert-bulk-clear').textContent = chosen.length ? 'Clear selection' : 'Dismiss';"),
+    'the list of what failed stays until the next choice or Dismiss');
+  assert.ok(!alerts.includes('if (!chosen.length) lastProblem = null;'));
   assert.ok(alerts.includes("+ ' will stay open until readings recover.'));"));
   assert.match(alerts, /if \(picked\.size \|\| bulkBusy\) return;/, 'the list does not refresh under ticked rows');
   // a screen reader hears the count from outside the bar, which is hidden until the first tick

@@ -763,7 +763,7 @@ $setWindowsStatus->execute([
 $historicalCredentialWindows = m1_db_route($runner, $target, [
     'method' => 'GET', 'get' => ['id' => 104], 'session' => $adminSession,
 ], 'historical-credential-only Windows GET');
-m1_db_ok(strpos($historicalCredentialWindows, 'did not confirm its unattended credential in this same heartbeat') !== false
+m1_db_ok(strpos($historicalCredentialWindows, 'did not confirm its unattended password in its latest report') !== false
     && strpos($historicalCredentialWindows, $windowsId) === false
     && strpos($historicalCredentialWindows, $windowsPassword) === false
     && strpos($historicalCredentialWindows, 'rustdesk://') === false
