@@ -314,6 +314,13 @@ const MP_SNMP_DISCOVERY_MAX_LEASE_SEC = 180;
 /** A scan is offered only when no health poll on the same collector falls due within this window. */
 const MP_SNMP_DISCOVERY_HEALTH_CLEARANCE_SEC = MP_SNMP_DISCOVERY_MAX_LEASE_SEC;
 
+/** Beside health a scanned profile needs a valid recorded consent; loaded only on that path. */
+function snmp_collector_discovery_consent_valid(PDO $pdo,int $tenantId,int $clientId,int $profileId):bool
+{
+    require_once __DIR__.'/snmp_discovery_consent.php';
+    return snmp_discovery_consent_valid($pdo,$tenantId,$clientId,$profileId);
+}
+
 /**
  * Which profiles a discovery claim may take.
  * - No health state file at all (no admission, no pilot): unrestricted, the existing discovery-only scope.
@@ -457,6 +464,7 @@ function snmp_collector_claim(
         foreach (is_array($profiles) ? $profiles : [] as $profile) {
             if ($scope['restricted'] && !in_array((int)$profile['id'], $scope['profile_ids'], true)) continue;
             if (in_array((int)$profile['id'], $scope['health_profile_ids'], true)) continue;
+            if ($scope['restricted'] && !snmp_collector_discovery_consent_valid($pdo, $tenantId, $clientId, (int)$profile['id'])) continue;
             $siteId = $profile['site_id'] === null ? null : (int)$profile['site_id'];
             if ($siteId !== null && (int)($agent['site_id'] ?? 0) !== $siteId) continue;
             if ((string)$profile['protocol_version'] === 'v2c' && !$settings['allow_v2c']) continue;
@@ -617,7 +625,8 @@ function snmp_collector_renew(
                past its total cap: withdrawing the opt-in stops the scan at its next renewal. */
             $scope = snmp_discovery_scope_resolve($discoveryScope,$rawSettings,$tenantId,(int)$profile['client_id'],$authenticatedAgentId);
             if ($scope['restricted']) {
-                if (!in_array((int)$profile['id'], $scope['profile_ids'], true)) {
+                if (!in_array((int)$profile['id'], $scope['profile_ids'], true)
+                    || !snmp_collector_discovery_consent_valid($pdo, $tenantId, (int)$profile['client_id'], (int)$profile['id'])) {
                     $pdo->rollBack();
                     return ['status' => 'superseded'];
                 }
