@@ -414,7 +414,7 @@ test('the personal page is "My preferences" on the rail, in search, in the menu 
   assert.ok(RENDER.includes("['label' => 'My preferences', 'href' => 'account.php', 'keys' => 'settings account password profile milepost']"), 'search, still found by "milepost"');
   const page = read('portal/public/account.php');
   assert.ok(page.includes("layout_header('My preferences', $user);"), 'tab title');
-  assert.ok(page.includes('<div class="page-head"><h1>My preferences</h1></div>'), 'heading');
+  assert.ok(page.includes("<?php mp_page_head('My preferences', "), 'heading');
   for (const file of ['portal/lib/render.php', 'portal/public/account.php', 'portal/public/msp_settings.php', 'portal/public/westy_diag.php', 'portal/public/westy_settings.php']) {
     assert.ok(!read(file).includes('My Milepost preferences'), `${file} no longer uses the old, longer name`);
   }

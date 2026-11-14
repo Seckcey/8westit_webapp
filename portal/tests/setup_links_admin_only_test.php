@@ -21,6 +21,7 @@
  */
 declare(strict_types=1);
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
+require_once __DIR__ . '/page_head_standin.php';
 
 $failed = 0; $passed = 0;
 function links_check(string $label, bool $ok): void {
@@ -63,7 +64,7 @@ function csrf_token(): string { return 'synthetic-csrf'; }
 function audit(...$args): void { $GLOBALS['audits'][] = $args[2] . ' ' . ($args[3] ?? ''); }
 function layout_header(string $title, ?array $user, ...$rest): void { echo '<title>' . e($title) . '</title>'; }
 function layout_footer(...$rest): void {}
-PHP);
+PHP . "\n" . page_head_source());
 file_put_contents($root . '/lib/tenancy.php', <<<'PHP'
 <?php
 const MP_SINGLE_TENANT_ID = 1;

@@ -158,7 +158,7 @@ test('one first-run route: the same component, words and hand-off everywhere', (
   for (const words of ['Add a client', 'Connect its first computer', 'Invite your team', 'Waiting for the first computer to check in.',
     'Continue setup', 'Add computer', 'Invite a teammate']) assert.ok(ROUTE.includes(words), words);
   assert.match(PAGE, /layout_header\('Get set up', \$user\);/);
-  assert.match(PAGE, /<div class="page-head"><h2>Get set up<\/h2><\/div>/);
+  assert.match(PAGE, /<\?php mp_page_head\('Get set up', \[/);
   for (const old of ['Get started', 'Create a deployment link', 'Create deployment', 'Manage team', 'Show the Westy tutorial']) {
     assert.ok(!PAGE.includes(old), old);
   }

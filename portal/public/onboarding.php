@@ -42,10 +42,12 @@ $route = array_merge($route, ['computer_done' => $state['agent_seen'], 'tour' =>
 
 layout_header('Get set up', $user);
 ?>
-<div class="page-head"><h2>Get set up</h2></div>
-<p class="page-sub"><?= $state['complete']
-    ? e($tenantName) . ' is looking after its first computer. You can come back here whenever you want.'
-    : 'Three steps and ' . e($tenantName) . ' is looking after its first computer.' ?></p>
+<?php mp_page_head('Get set up', [
+    'crumbs' => [['Home', 'index.php']],
+    'summary' => $state['complete']
+        ? $tenantName . ' is looking after its first computer. You can come back here whenever you want.'
+        : 'Three steps and ' . $tenantName . ' is looking after its first computer.',
+]); ?>
 
 <section class="card" data-mp-tour="onboarding-overview">
   <?php /* The same route as Home's first run: one component, the same words. Done steps are green with

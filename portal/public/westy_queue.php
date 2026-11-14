@@ -16,9 +16,12 @@ layout_header('Westy alert queue',$user);
 ?>
 <link rel="stylesheet" href="assets/css/westy_queue.css?v=20261002">
 <link rel="stylesheet" href="assets/css/approval.css?v=<?= e(MP_ASSET_VER) ?>">
-<main class="westy-queue" id="westy-queue" data-queue="<?= e($queue['id']) ?>" data-csrf="<?= e(csrf_token()) ?>">
-  <div class="page-head"><h2>Westy alert queue</h2><a class="btn-sm btn-ghost" href="work_queue.php">Needs attention</a></div>
-  <p class="page-sub">Westy works through the alerts you chose. It asks before anything risky, one computer at a time, and the other computers carry on meanwhile. You can leave this page.</p>
+<div class="westy-queue" id="westy-queue" data-queue="<?= e($queue['id']) ?>" data-csrf="<?= e(csrf_token()) ?>">
+  <?php mp_page_head('Westy alert queue', [
+      'crumbs' => [['Westy', 'westy.php']],
+      'summary' => 'Westy works through the alerts you chose. It asks before anything risky, one computer at a time, and the other computers carry on meanwhile. You can leave this page.',
+      'actions' => function (): void { ?><a class="btn-sm btn-ghost" href="work_queue.php">Needs attention</a><?php },
+  ]); ?>
   <div id="westy-queue-error" class="alert" role="alert" hidden></div>
   <section class="card westy-queue-summary" aria-labelledby="westy-queue-state">
     <h3 id="westy-queue-state">Loading your queue…</h3><p id="westy-queue-message" role="status" aria-live="polite"></p>
@@ -39,6 +42,6 @@ layout_header('Westy alert queue',$user);
   </section>
   <section aria-labelledby="westy-items-title"><h3 id="westy-items-title">Selected alerts</h3><ol id="westy-queue-items" class="westy-queue-items"></ol></section>
   <p class="muted small">Offline and unconfigured items are deferred. Retry them explicitly after the displayed issue is addressed. “Verified” requires fresh monitoring of the original symptom; a report alone is not a repair.</p>
-</main>
+</div>
 <script src="assets/js/westy_queue.js?v=<?= e(substr(hash_file('sha256',__DIR__.'/assets/js/westy_queue.js'),0,20)) ?>" defer></script>
 <?php layout_footer(); ?>

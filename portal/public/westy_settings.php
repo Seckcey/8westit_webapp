@@ -31,7 +31,10 @@ $assistantApproval=function_exists('ai_assistant_approval_state')?ai_assistant_a
 layout_header('Westy settings',$user);
 ?>
 <div class="westy-capabilities">
-<div class="page-head"><div><h1>Westy settings</h1><p class="muted">Set what Westy may do for this workspace.</p></div><a class="btn-ghost" href="work_queue.php">View work queue</a></div>
+<?php mp_page_head('Westy settings', [
+    'summary' => 'Set what Westy may do for this workspace.',
+    'actions' => function (): void { ?><a class="btn-ghost" href="work_queue.php">View work queue</a><?php },
+]); ?>
 <?php if($saved):?><p class="alert alert-ok" role="status">Westy settings saved. New work and command delivery use these restrictions.</p><?php endif;?>
 <?php if($resumed):?><p class="alert alert-ok" role="status">Automatic alert investigation resumed. New eligible alerts can enter the queue.</p><?php endif;?>
 <?php if($error!==null):?><div class="alert" role="alert"><p><?= e($error) ?></p><a class="btn-ghost" href="westy_settings.php">Reload current settings</a></div><?php endif;?>

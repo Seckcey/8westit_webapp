@@ -46,6 +46,7 @@ function require_admin(): array { return ['id' => 1, 'role' => 'admin', 'tenant_
 function csrf_token(): string { return 'fixture-csrf'; }
 function csrf_check(): void { if (($_POST['csrf'] ?? '') !== 'fixture-csrf') { http_response_code(403); exit('CSRF'); } }
 function e($v): string { return htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8'); }
+require_once ${JSON.stringify(path.join(portal,'tests','page_head_standin.php'))};eval(page_head_source());   // the real page head (lib/render.php)
 function db(): PDO {
     static $p; if ($p) return $p;
     $file = __DIR__ . '/../team.sqlite'; $new = !is_file($file);
@@ -137,7 +138,7 @@ try {
     assert.equal(await page.locator('[data-users-manage][open]').count(), 0, 'Escape closes it');
     assert.equal(await active(), 'Manage Sam Okafor', 'and focus is back on its button');
     await manage('Jordan Reyes').locator('summary').click();
-    await page.locator('h2', { hasText: 'Team' }).click();
+    await page.locator('h1', { hasText: 'Team' }).click();
     assert.equal(await page.locator('[data-users-manage][open]').count(), 0, 'a click elsewhere closes it');
 
     // The two rows: that person's own, one at a time, cursor in the box, Cancel hands focus back.

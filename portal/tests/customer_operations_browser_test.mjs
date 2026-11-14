@@ -17,6 +17,7 @@ let server,browser; const errors=[];
 const fixture=`<?php
 session_start(); define('MP_ASSET_VER','fixture'); define('MP_SINGLE_TENANT_ID',1);
 function e($v):string{return htmlspecialchars((string)$v,ENT_QUOTES,'UTF-8');}
+require_once ${JSON.stringify(path.join(portal,'tests','page_head_standin.php'))};eval(page_head_source());   // the real page head (lib/render.php)
 function enforce_https():void{}
 function time_ago(?string $stamp):string{return $stamp ? '1h ago' : 'never';}
 function require_login():array{return ['id'=>1,'role'=>$_SERVER['HTTP_X_FIXTURE_ROLE']??'admin'];}
