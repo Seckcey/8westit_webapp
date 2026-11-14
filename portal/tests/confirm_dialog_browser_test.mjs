@@ -204,7 +204,7 @@ try {
   // ---- Updates: the plan row's Stop and Delete ask in the dialog before anything is posted
   {
     const { context, page, posts, native } = await open(1440);
-    await page.goto(base + '/patches.php');
+    await page.goto(base + '/patches.php?tab=plans');   // the plans are the Update plans tab of Updates
     const row = page.locator('#ro-list tbody tr').first();
     await row.locator('button').first().waitFor();
     // Stop and Delete sit under "More": open it only when the button is not already showing.
