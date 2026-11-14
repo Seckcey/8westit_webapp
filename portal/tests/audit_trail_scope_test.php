@@ -73,6 +73,8 @@ $sql = "
 CREATE TABLE users (id INTEGER PRIMARY KEY, tenant_id INTEGER, username TEXT, full_name TEXT);
 CREATE TABLE agents (id INTEGER PRIMARY KEY, tenant_id INTEGER, hostname TEXT, display_name TEXT, is_archived INTEGER DEFAULT 0);
 CREATE TABLE audit_log (id INTEGER PRIMARY KEY, tenant_id INTEGER, user_id INTEGER, agent_id INTEGER, action TEXT, detail TEXT, ip TEXT, created_at TEXT);
+CREATE TABLE clients (id INTEGER PRIMARY KEY, tenant_id INTEGER, name TEXT);
+INSERT INTO clients VALUES (50, 7, 'Harbor Dental'), (60, 8, 'Their Secret Client');
 INSERT INTO users VALUES (3, 7, 'our-admin', ''), (4, 7, 'mreyes', 'Maya Reyes'), (9, 8, 'their-admin', 'Their Administrator');
 INSERT INTO agents VALUES (100, 7, 'OUR-FRONT-DESK', 'Our front desk', 0), (101, 7, 'OUR-OLD-LAPTOP', '', 1),
                           (200, 8, 'THEIR-PAYROLL-SERVER', 'Their payroll server', 0), (201, 8, 'THEIR-RECEPTION', '', 0);
@@ -87,7 +89,10 @@ INSERT INTO audit_log VALUES
     (8, 7, NULL, NULL, 'enroll', 'rejected bad key host=NOT-OURS-YET', '198.51.100.9', '$when'),
     (9, 7, NULL, 100, 'enroll', 'host=OUR-FRONT-DESK', '', '$when'),
     (10, 7, NULL, 100, 'job_result', 'job=5 status=done exit=0', '', '$when'),
-    (11, 7, NULL, 100, 'westy_repair', 'workflow=1 alert=2 event=started reason=none', '', '$when');
+    (11, 7, NULL, 100, 'westy_repair', 'workflow=1 alert=2 event=started reason=none', '', '$when'),
+    (12, 7, 4, NULL, 'deploy_create', 'client=50 site= bundle=1', '198.51.100.8', '$when'),
+    (13, 7, 4, NULL, 'unifi_create', 'client#60 connection#1', '198.51.100.8', '$when'),
+    (14, 7, 3, NULL, 'user_set_email', 'user_id=9 set', '198.51.100.7', '$when');
 -- 620 older entries of ours, so the trail has a second page (500 to a page)
 INSERT INTO audit_log
     SELECT 1000 + n, 7, 3, NULL, 'bulk_fill', 'filler ' || n, '198.51.100.7', '$older'
@@ -107,7 +112,7 @@ $open = static function (string $page, array $user, array $get = []) use ($root,
     [$body, $state] = explode('__TEST_STATE__', $body, 2);
     return ['body' => $body] + json_decode($state, true, 16, JSON_THROW_ON_ERROR);
 };
-$theirWords = ['Their payroll server', 'THEIR-PAYROLL-SERVER', 'THEIR-RECEPTION', 'their-admin', 'Their Administrator', 'their_private_action', 'their own entry', 'their_other_action', '203.0.113.9'];
+$theirWords = ['Their Secret Client', 'Their payroll server', 'THEIR-PAYROLL-SERVER', 'THEIR-RECEPTION', 'their-admin', 'Their Administrator', 'their_private_action', 'their own entry', 'their_other_action', '203.0.113.9'];
 $ourWords = ['Our front desk', 'OUR-OLD-LAPTOP', 'our-admin', 'our ordinary entry', 'about our archived computer'];
 $none = static fn(string $body, array $words): bool => array_filter($words, static fn(string $w): bool => str_contains($body, $w)) === [];
 $all = static fn(string $body, array $words): bool => array_filter($words, static fn(string $w): bool => !str_contains($body, $w)) === [];
@@ -141,6 +146,12 @@ $body = $r['body'];
 scope_check('a person is shown by their name, and by their sign-in name when they have none',
     str_contains($body, '<td>Maya Reyes</td>') && !str_contains($body, 'mreyes') && str_contains($body, '<td>our-admin</td>'));
 scope_check('an entry no person made is Milepost\'s own', $count($body, '<td>Milepost</td>') === 2 && !str_contains($body, '<td>system</td>'));
+scope_check('an entry about one of our clients names that client under what was done',
+    preg_match('~<div>Created a setup link</div>\s*<div class="audit-about muted small">Harbor Dental</div>~', $body) === 1);
+scope_check('an entry of ours that points at another workspace\'s client or person names neither',
+    str_contains($body, 'client#60 connection#1') && str_contains($body, 'user_id=9 set')
+    && !str_contains($body, 'Their Secret Client') && !str_contains($body, 'Their Administrator')
+    && $count($body, 'class="audit-about') === 1);
 scope_check('what a computer reported about itself is by the computer, and Westy\'s own record is by Westy',
     $count($body, '<td>The computer</td>') === 1 && $count($body, '<td>Westy</td>') === 1
     && str_contains($body, '<div>Reported a command&#039;s result</div>') && str_contains($body, '<div>Recorded a step of a repair</div>'));
@@ -170,13 +181,13 @@ scope_check('the What list holds what our workspace recorded, in words, and noth
 scope_check('the filter sends the same three fields, as lists', str_contains($body, '<select name="user_id">') && str_contains($body, '<select name="agent_id">')
     && str_contains($body, '<select name="action">') && !str_contains($body, 'type="number"'));
 scope_check('page 1 of 2: the newest 500, counted honestly, with Older and no Newer',
-    str_contains($body, 'Showing 1 to 500 of 629 matching events.') && str_contains($body, 'href="audit_trail.php?days=7&amp;page=2">Older</a>')
+    str_contains($body, 'Showing 1 to 500 of 632 matching events.') && str_contains($body, 'href="audit_trail.php?days=7&amp;page=2">Older</a>')
     && !str_contains($body, '>Newer</a>') && $count($body, '<tr>') === 501);
 
 $r = $open('audit_trail.php', $ours, ['page' => '2']);
-scope_check('page 2 of 2: the rest, with Newer and no Older', str_contains($r['body'], 'Showing 501 to 629 of 629 matching events.')
+scope_check('page 2 of 2: the rest, with Newer and no Older', str_contains($r['body'], 'Showing 501 to 632 of 632 matching events.')
     && str_contains($r['body'], 'href="audit_trail.php?days=7">Newer</a>') && !str_contains($r['body'], '>Older</a>')
-    && $count($r['body'], '<tr>') === 130 && !str_contains($r['body'], 'our ordinary entry') && $none($r['body'], $theirWords));
+    && $count($r['body'], '<tr>') === 133 && !str_contains($r['body'], 'our ordinary entry') && $none($r['body'], $theirWords));
 $last = $r['body'];
 foreach (['3', '999999', '2 OR 1=1', '-1', '2;'] as $asked) {
     $r = $open('audit_trail.php', $ours, ['page' => $asked]);

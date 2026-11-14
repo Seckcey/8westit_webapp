@@ -164,6 +164,80 @@ t('G14: the clocks changing does not move an entry (New York, 1 Nov 2026)',
     mp_audit_when('2026-11-01 05:30:00', 'America/New_York', $now)['label'] === 'Nov 1, 1:30 am'
     && mp_audit_when('2026-11-01 06:30:00', 'America/New_York', $now)['label'] === 'Nov 1, 1:30 am');
 
+/* ── H. Every action Milepost records has plain words. ──────────────────────────────────────────
+   The page shows an unlisted code as the code (F2), so a missing label hides nothing; this keeps the
+   list complete anyway. It reads every audit() call in lib/, public/ and cron/. A call whose action
+   is a literal needs a label. A call that builds its action from a prefix ('unifi_' . $action) is a
+   family: the family must be listed below with each action it can record, and each of those needs a
+   label. A new family fails until it is listed. */
+$families = [
+    'alert_ignore_'  => ['alert_ignore_ignore', 'alert_ignore_restore'],
+    'bitdefender_'   => ['bitdefender_company_create', 'bitdefender_package_create'],
+    'snmp_client_'   => ['snmp_client_create_credential', 'snmp_client_rotate_credential', 'snmp_client_disable_credential',
+        'snmp_client_create_profile', 'snmp_client_bind_profile', 'snmp_client_test_credential', 'snmp_client_cancel_test',
+        'snmp_client_retire_device', 'snmp_client_save_network_rule'],
+    'tenant_'        => ['tenant_suspend', 'tenant_reactivate', 'tenant_close'],
+    'unifi_'         => ['unifi_create', 'unifi_rotate', 'unifi_enable', 'unifi_disable', 'unifi_remove', 'unifi_refresh'],
+    'unifi_account_' => ['unifi_account_save', 'unifi_account_refresh', 'unifi_account_map', 'unifi_account_unmap'],
+];
+$portalDir = dirname(__DIR__);
+$literal = []; $built = [];
+foreach (['lib', 'public', 'cron'] as $dir) {
+    $files = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($portalDir . '/' . $dir, FilesystemIterator::SKIP_DOTS));
+    foreach ($files as $file) {
+        $path = str_replace('\\', '/', $file->getPathname());
+        if ($file->getExtension() !== 'php' || str_contains($path, '/public/assets/')) continue;
+        preg_match_all("~\\baudit\\(\\s*[^,;]*,\\s*[^,;]*,\\s*'([a-z0-9_.:-]+)'\\s*([,.])~", (string)file_get_contents($path), $calls, PREG_SET_ORDER);
+        foreach ($calls as $call) {
+            if ($call[2] === '.') { $built[$call[1]][] = substr($path, strlen($portalDir) + 1); }
+            else { $literal[$call[1]][] = substr($path, strlen($portalDir) + 1); }
+        }
+    }
+}
+$unlabelled = array_values(array_filter(array_keys($literal), static fn(string $c): bool => !isset(MP_AUDIT_ACTION_LABELS[$c])));
+sort($unlabelled);
+t('H1: the audit() calls were found (' . count($literal) . ' literal actions, ' . count($built) . ' families)', count($literal) >= 130 && count($built) >= 6);
+t('H2: every literal action has words (' . implode(', ', $unlabelled) . ')', $unlabelled === []);
+$unlisted = array_values(array_diff(array_keys($built), array_keys($families)));
+t('H3: every family of built actions is listed here (' . implode(', ', $unlisted) . ')', $unlisted === []);
+$missing = [];
+foreach ($families as $prefix => $codes) {
+    foreach ($codes as $code) { if (!str_starts_with($code, $prefix) || !isset(MP_AUDIT_ACTION_LABELS[$code])) $missing[] = $code; }
+}
+t('H4: every action a family can record has words (' . implode(', ', $missing) . ')', $missing === []);
+// Where a family's action comes straight from a page's $action branches, every branch is listed.
+$branches = static function (string $file) use ($portalDir): array {
+    preg_match_all("~\\\$action\\s*===\\s*'([a-z_]+)'~", (string)file_get_contents($portalDir . '/' . $file), $m);
+    return array_values(array_unique($m[1]));
+};
+foreach (['snmp_client_' => 'public/network_integrations.php', 'unifi_' => 'public/unifi_network.php',
+    'unifi_account_' => 'public/unifi_account.php'] as $prefix => $file) {
+    $extra = array_values(array_diff(array_map(static fn(string $a): string => $prefix . $a, $branches($file)), $families[$prefix]));
+    t("H5: each action $file handles is listed under $prefix (" . implode(', ', $extra) . ')', $extra === [] && $branches($file) !== []);
+}
+/* ── I. Who or what an entry was about, by name. ─────────────────────────────────────────────── */
+$clients = [12 => 'Harbor Dental', 30 => 'Tanner Engineering', 44 => '  '];
+$people = [7 => 'Jordan Silva', 8 => 'Maya Reyes'];
+t('I1: a setup link names its client', mp_audit_subject('client=12 site= bundle=1', $clients, $people) === 'Harbor Dental');
+t('I2: the client#N shape too', mp_audit_subject('client#30 connection#3', $clients, $people) === 'Tanner Engineering');
+t('I3: a teammate change names the teammate', mp_audit_subject('user_id=7 removed', $clients, $people) === 'Jordan Silva');
+t('I4: a client and a person both: clients first, then people, each once',
+    mp_audit_subject('client=12 user_id=8 client#12', $clients, $people) === 'Harbor Dental, Maya Reyes');
+t('I5: a number that is not one of this MSP\'s is left unnamed, never guessed',
+    mp_audit_subject('client=99 user_id=99', $clients, $people) === '' && mp_audit_subject('client=44', $clients, $people) === '');
+t('I6: only whole keys and whole numbers count',
+    mp_audit_subject('oldclient=12 subclient#30 user_id=77 client=120', $clients, $people) === ''
+    && mp_audit_subject('xuser_id=7', $clients, $people) === '');
+t('I7: free text in the detail is never read as a name',
+    mp_audit_subject('site=Harbor Dental name=Jordan Silva', $clients, $people) === '' && mp_audit_subject('', $clients, $people) === '');
+t('I8: no lists, no names', mp_audit_subject('client=12 user_id=7', [], []) === '');
+
+t('H6: a few of the new words', mp_audit_action_label('tenant_suspend') === 'Suspended an MSP'
+    && mp_audit_action_label('android_enrollment_created') === 'Created a setup code for an Android phone or tablet'
+    && mp_audit_action_label('unifi_account_map') === 'Matched a UniFi site to a client'
+    && mp_audit_action_label('snmp_client_test_credential') === 'Started a network connection test'
+    && mp_audit_action_label('tenant_rename') === 'Renamed an MSP');
+
 echo "\n";
 if ($FAIL > 0) { echo "PHASE 6.3 AUDIT TRAIL TESTS FAILED: $FAIL of " . ($PASS + $FAIL) . " checks failed.\n"; exit(1); }
 echo "PHASE 6.3 AUDIT TRAIL TESTS PASSED: all $PASS checks passed.\n";

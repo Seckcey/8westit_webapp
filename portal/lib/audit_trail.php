@@ -155,6 +155,7 @@ const MP_AUDIT_ACTION_LABELS = [
     'user_set_email'        => 'Changed a person\'s email address',
     'security_action_denied' => 'Refused a security action',
     'tenants_page_denied'   => 'Refused access to Platform operations',
+    'sso_mfa_report'        => 'Recorded a sign-in without two-step verification (report only)',
     // adding computers
     'deploy_create'         => 'Created a setup link',
     'enroll'                => 'Set up a computer',
@@ -168,6 +169,7 @@ const MP_AUDIT_ACTION_LABELS = [
     'archive'               => 'Archived a computer',
     'token_reset'           => 'Reset a computer\'s connection',
     'agent_tenant_deny'     => 'Refused a computer because its workspace is not active',
+    'svc_tenant_deny'       => 'Refused a report from a computer whose MSP is not active',
     // remote access
     'remote_open'           => 'Opened a remote session',
     'remote_test_launch'    => 'Tested remote access',
@@ -190,6 +192,8 @@ const MP_AUDIT_ACTION_LABELS = [
     'native_operation_result'    => 'Reported a management command\'s result',
     'job_requeue'           => 'Sent a command again',
     'job_contract_refuse'   => 'Refused to hand a command to a computer',
+    'self_healing_claim_refuse' => 'Refused to hand an automatic fix to a computer',
+    'repair_reconcile_refused' => 'Refused a historical task closeout',
     'wol_send'              => 'Sent a wake-up signal',
     'tool_action'           => 'Ran a tool',
     'tool_action_denied'    => 'Refused a tool',
@@ -213,6 +217,7 @@ const MP_AUDIT_ACTION_LABELS = [
     'agent_update'          => 'Asked for its Milepost update',
     'agent_update_automatic' => 'Started an automatic Milepost update',
     'update_agent_version'  => 'Sent a Milepost update to a computer',
+    'agent_update_pin'      => 'Held back a Milepost update file that did not match its approved copy',
     // alerts and monitoring
     'alert_ack'             => 'Acknowledged an alert',
     'alert_assign'          => 'Assigned an alert',
@@ -257,6 +262,45 @@ const MP_AUDIT_ACTION_LABELS = [
     'lan_deploy'            => 'Started an install over the network',
     'lan_cred_add'          => 'Saved a network sign-in',
     'lan_cred_delete'       => 'Deleted a network sign-in',
+    'lan_deploy_cred_fail'  => 'A network install could not use its saved sign-in',
+    'network_map.edit'      => 'Changed the network map',
+    'snmp_pilot_provisioned' => 'Set up network health monitoring',
+    'snmp_client_create_credential'  => 'Saved an SNMP login',
+    'snmp_client_rotate_credential'  => 'Changed an SNMP login\'s password',
+    'snmp_client_disable_credential' => 'Turned off an SNMP login',
+    'snmp_client_create_profile'     => 'Saved network equipment to monitor',
+    'snmp_client_bind_profile'       => 'Saved a network monitoring setup',
+    'snmp_client_test_credential'    => 'Started a network connection test',
+    'snmp_client_cancel_test'        => 'Cancelled a network connection test',
+    'snmp_client_retire_device'      => 'Retired network equipment',
+    'snmp_client_save_network_rule'  => 'Saved a network alert rule',
+    'unifi_create'          => 'Saved a client\'s UniFi key',
+    'unifi_rotate'          => 'Replaced a client\'s UniFi key',
+    'unifi_enable'          => 'Turned on UniFi monitoring for a client',
+    'unifi_disable'         => 'Paused UniFi monitoring for a client',
+    'unifi_remove'          => 'Removed a client\'s UniFi connection',
+    'unifi_refresh'         => 'Asked UniFi for a fresh inventory',
+    'unifi_account_save'    => 'Saved the UniFi account key',
+    'unifi_account_refresh' => 'Refreshed the UniFi account\'s sites',
+    'unifi_account_map'     => 'Matched a UniFi site to a client',
+    'unifi_account_unmap'   => 'Removed a UniFi site\'s client match',
+    // phones and tablets (Android Enterprise)
+    'android_enterprise_signup_started'           => 'Started connecting Android Enterprise',
+    'android_enterprise_signup_failed'            => 'Could not start connecting Android Enterprise',
+    'android_enterprise_signup_completed'         => 'Finished connecting Android Enterprise',
+    'android_enterprise_signup_completion_failed' => 'Could not finish connecting Android Enterprise',
+    'android_enterprise_mapping_created'          => 'Linked a client to Android Enterprise',
+    'android_policy_published'          => 'Published an Android policy',
+    'android_policy_publish_failed'     => 'Could not publish an Android policy',
+    'android_policy_reconciled'         => 'Checked an Android policy with Google',
+    'android_enrollment_created'        => 'Created a setup code for an Android phone or tablet',
+    'android_enrollment_create_failed'  => 'Could not create a setup code for an Android phone or tablet',
+    'android_enrollment_reconciled'     => 'Recovered a setup code for an Android phone or tablet',
+    'android_device_operation_requested'        => 'Sent a command to a phone or tablet',
+    'android_device_operation_provider_failure' => 'Could not send a command to a phone or tablet',
+    'android_device_operation_reconciled'       => 'Checked a phone or tablet command with Google',
+    'android_inventory_sync'            => 'Refreshed the list of Android phones and tablets',
+    'android_inventory_sync_failed'     => 'Could not refresh the list of Android phones and tablets',
     // software
     'license_save'          => 'Saved a software license',
     'license_delete'        => 'Deleted a software license',
@@ -264,6 +308,9 @@ const MP_AUDIT_ACTION_LABELS = [
     'assistant_chat'        => 'Asked Westy',
     'assistant_diag_start'  => 'Started a Westy diagnosis',
     'assistant_diag_abort'  => 'Stopped a Westy diagnosis',
+    'assistant_diag'        => 'Recorded a problem in a Westy diagnosis',
+    'assistant_diag_exec'   => 'Ran a Westy check on a computer',
+    'assistant_diag_recall' => 'Looked up similar past Westy diagnoses',
     'westy_policy_updated'  => 'Changed what Westy may do',
     'westy_queue'           => 'Updated its alert queue',
     'westy_queue_continued' => 'Moved on to the next alert in its queue',
@@ -274,13 +321,19 @@ const MP_AUDIT_ACTION_LABELS = [
     'customer_metadata_changed' => 'Changed a client\'s details',
     'tenant_brand_replace'  => 'Replaced the company logo',
     'tenant_brand_reset'    => 'Removed the company logo',
-    'tenant_rename'         => 'Renamed a workspace',
-    'tenant_create'         => 'Created a workspace',
-    'tenant_recipients_set' => 'Changed a workspace\'s alert emails',
+    'tenant_rename'         => 'Renamed an MSP',
+    'tenant_create'         => 'Created an MSP',
+    'tenant_recipients_set' => 'Changed an MSP\'s alert emails',
+    'tenant_suspend'        => 'Suspended an MSP',
+    'tenant_reactivate'     => 'Reactivated an MSP',
+    'tenant_close'          => 'Closed an MSP',
+    'logbook_export'        => 'Sent records to Logbook',
     'onboarding_tutorial_state' => 'Saved their place in the setup tour',
     // security software
     'bitdefender_deploy_request' => 'Asked to install Bitdefender',
     'bitdefender_match_confirm'  => 'Confirmed a Bitdefender match',
+    'bitdefender_company_create' => 'Asked Bitdefender to create a company for a client',
+    'bitdefender_package_create' => 'Asked Bitdefender to create an install package for a client',
 ];
 
 /** What a computer's own software reports about itself, with no person signed in. */
@@ -317,6 +370,30 @@ function mp_audit_action_label(string $code, string $detail = ''): string
     if ($code === 'enroll' && str_starts_with($detail, 'rejected')) return 'Refused a computer setup';
     $label = MP_AUDIT_ACTION_LABELS[$code] ?? '';
     return $label !== '' ? $label : $code;
+}
+
+/**
+ * PURE. Who or what an entry was about, by name, when its stored detail names one of this MSP's
+ * clients or people by number ("client=12", "client#12", "user_id=7"): "Harbor Dental", "Jordan
+ * Silva". '' when it names nothing this page can name. Only those numbers are read from the detail,
+ * never its free text, and a name comes only from the two lists given, which hold this MSP's own
+ * clients and people. A number that is not on them stays unnamed; the stored detail is still in the
+ * row's details and the CSV either way.
+ *
+ * @param array<int,string> $clientsById this MSP's clients
+ * @param array<int,string> $usersById   this MSP's people
+ */
+function mp_audit_subject(string $detail, array $clientsById, array $usersById): string
+{
+    $names = [];
+    foreach (['client[=#]' => $clientsById, 'user_id=' => $usersById] as $key => $list) {
+        if (preg_match_all('/(?<![A-Za-z0-9_])' . $key . '([0-9]{1,10})(?![0-9])/', $detail, $m) < 1) continue;
+        foreach ($m[1] as $id) {
+            $name = trim((string)($list[(int)$id] ?? ''));
+            if ($name !== '' && !in_array($name, $names, true)) $names[] = $name;
+        }
+    }
+    return implode(', ', $names);
 }
 
 /**
