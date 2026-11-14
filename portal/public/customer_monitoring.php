@@ -39,7 +39,10 @@ layout_header('Client monitoring', $user);
 ?>
 <link rel="stylesheet" href="assets/css/customer-monitoring.css?v=<?= e(MP_ASSET_VER) ?>-inherit1">
 <div class="customer-monitoring">
-<div class="page-head"><div><h1><?= e($client['name']) ?> — monitoring</h1><p class="muted">Choose what matters for this client. Site, group and computer policies can override these settings.</p></div><a class="btn-ghost" href="client.php?id=<?= $clientId ?>">Back to computers</a></div>
+<?php mp_page_head($client['name'] . ' — monitoring', [
+    'crumbs' => [['Clients & computers', 'clients.php'], [(string)$client['name'], 'client.php?id=' . $clientId]],
+    'summary' => 'Choose what matters for this client. Site, group and computer policies can override these settings.',
+]); ?>
 <?php if ($error): ?><div class="alert" role="alert"><?= e($error) ?></div><?php endif; ?>
 <?php if ($flash): ?><div class="alert alert-ok" role="status"><?= e($flash[1]) ?></div><?php endif; ?>
 <?php if ($available): ?>

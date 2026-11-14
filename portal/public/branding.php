@@ -30,8 +30,7 @@ catch (Throwable $failure) { $error = 'Company branding could not be saved or lo
 $csrf = csrf_token();
 layout_header('Company branding', $user);
 ?>
-<div class="page-head"><h2>Company branding</h2></div>
-<p class="page-sub">The logo your team and your clients see.</p>
+<?php mp_page_head('Company branding', ['summary' => 'The logo your team and your clients see.']); ?>
 <?php if ($flash): ?><div class="alert alert-ok" role="status"><?= e($flash) ?></div><?php endif; ?>
 <?php if ($error): ?><div class="alert" role="alert"><?= e($error) ?></div><?php endif; ?>
 <section class="card brand-editor">

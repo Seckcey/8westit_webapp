@@ -53,7 +53,11 @@ test('a page a rail item opens has that item\'s name as its heading', () => {
   for (const [file, name] of RAIL) {
     if (GREETING.has(file)) continue;
     const source = read(HEADING_ELSEWHERE[file] || `portal/public/${file}`);
-    const headings = [...source.matchAll(/<h([12])[^>]*>([\s\S]*?)<\/h\1>/g)].map((m) => plain(m[2]));
+    const headings = [
+      ...[...source.matchAll(/<h([12])[^>]*>([\s\S]*?)<\/h\1>/g)].map((m) => plain(m[2])),
+      // mp_page_head() in render.php prints its first argument as the page's one h1
+      ...[...source.matchAll(/mp_page_head\(\s*'((?:[^'\\]|\\.)*)'/g)].map((m) => plain(m[1].replace(/\\'/g, "'"))),
+    ];
     assert.ok(headings.includes(name), `${file}: one of its headings is "${name}" (found: ${headings.slice(0, 3).join(' | ')})`);
   }
 });
@@ -82,7 +86,7 @@ test('a link that opens a page says that page\'s name', () => {
   assert.match(read('portal/public/msp_settings.php'), /href="tenants\.php">Platform operations<\/a>/);
   const keys = read('portal/public/enroll-keys.php');
   assert.match(keys, /layout_header\('Enrollment keys', \$user\);/);
-  assert.match(keys, /<h2>Enrollment keys<\/h2>/);
+  assert.match(keys, /mp_page_head\('Enrollment keys', \[/);
 });
 
 test('a computer is called a computer', () => {

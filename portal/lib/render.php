@@ -301,6 +301,69 @@ function mp_name_initials(string $name): string
 }
 
 /**
+ * The way back up to the page this one is part of: one link per level, from the rail item down to the
+ * parent ("Clients & computers / Harbor Dental"). The current page is not a link here; it is the title
+ * under the trail. Labels and addresses are given as plain text and escaped here. An empty list prints
+ * nothing.
+ *
+ * A level links up to a page on this site, so its address must be a relative path ("client.php?id=5").
+ * A level whose address has a scheme ("javascript:", "https:"), names another host ("//"), starts at the
+ * root or with a backslash, or holds a space or control character (which a browser strips before reading
+ * it) is left out.
+ *
+ * @param list<array{0:string,1:string}> $crumbs [label, href] pairs
+ */
+function mp_crumbs(array $crumbs): string
+{
+    $items = '';
+    foreach ($crumbs as $crumb) {
+        if (!is_array($crumb) || !isset($crumb[0], $crumb[1]) || (string)$crumb[0] === '' || (string)$crumb[1] === '') continue;
+        $href = (string)$crumb[1];
+        // a colon before the first / ? or # is a scheme
+        if (preg_match('/[\x00-\x20\x7F\\\\]/', $href) === 1 || $href[0] === '/'
+            || str_contains((string)preg_split('~[/?#]~', $href, 2)[0], ':')) continue;
+        $items .= '<li>' . ($items !== '' ? '<span class="mp-crumb-sep" aria-hidden="true">/</span>' : '')
+            . '<a href="' . e($href) . '">' . e((string)$crumb[0]) . '</a></li>';
+    }
+    return $items === '' ? '' : '<nav class="mp-crumbs" aria-label="Breadcrumb"><ol>' . $items . '</ol></nav>';
+}
+
+/**
+ * The one page head (DESIGN.md, "Page head"): the way back up, the page's name as its one h1, one line
+ * under it, and the page's own controls. app.js decides whether the controls fit beside the title or go
+ * under it; this prints the markup that script expects, so the page reads right before it runs.
+ *
+ * $o keys, all optional:
+ *  - crumbs:  [label, href] pairs for mp_crumbs()
+ *  - summary: the one plain-text line under the title (escaped here)
+ *  - note:    callable that prints anything else that belongs under the title (a tag, a richer line)
+ *  - actions: callable that prints the page's own buttons and links
+ *  - id:      an id for the h1, for a section that is labelled by the page title
+ *  - class:   more classes for the head, for a page stylesheet's own rules (letters, digits, - and _)
+ *
+ * The title, the summary and the crumbs are plain text: nothing given to this function is printed as
+ * markup except what the two callables print themselves.
+ */
+function mp_page_head(string $title, array $o = []): void
+{
+    $id = (string)($o['id'] ?? '');
+    $summary = (string)($o['summary'] ?? '');
+    $class = trim((string)preg_replace('/[^A-Za-z0-9_ -]/', '', (string)($o['class'] ?? '')));
+    echo '<div class="page-head', $class !== '' ? ' ' . $class : '', '"><div class="page-head-copy">',
+        mp_crumbs(is_array($o['crumbs'] ?? null) ? $o['crumbs'] : []),
+        '<h1', $id !== '' ? ' id="' . e($id) . '"' : '', '>', e($title), '</h1>';
+    if ($summary !== '') echo '<p class="page-sub">', e($summary), '</p>';
+    if (is_callable($o['note'] ?? null)) ($o['note'])();
+    echo '</div>';
+    if (is_callable($o['actions'] ?? null)) {
+        echo '<div class="page-head-actions">';
+        ($o['actions'])();
+        echo '</div>';
+    }
+    echo '</div>';
+}
+
+/**
  * The 8 West IT 365 app drawer — the Office-style waffle, in the shared w365 markup that every suite
  * app renders in the same place (top right, before the account menu).
  *

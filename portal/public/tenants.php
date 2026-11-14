@@ -215,10 +215,9 @@ $houseCfg = mp_alert_recipients(db(), MP_SINGLE_TENANT_ID);
 $csrf = csrf_token();
 layout_header('Platform operations', $user);
 ?>
-<div class="page-head"><h1>Platform operations</h1></div>
-<p class="page-sub">The MSPs this Milepost serves. One row per tenant; 8 West is the house tenant.
-Customer tenants are created automatically from verified 8 West ID provisioning. Lifecycle actions
-here are not billing, and closing never deletes anything.</p>
+<?php mp_page_head('Platform operations', ['summary' => 'The MSPs this Milepost serves. One row per tenant; 8 West is the house tenant. '
+    . 'Customer tenants are created automatically from verified 8 West ID provisioning. Lifecycle actions '
+    . 'here are not billing, and closing never deletes anything.']); ?>
 <?php if ($flash): ?><div role="<?= $flash[0] === 'ok' ? 'status' : 'alert' ?>" class="alert<?= $flash[0] === 'ok' ? ' alert-ok' : '' ?>"><?= e($flash[1]) ?></div><?php endif; ?>
 
 <link rel="stylesheet" href="assets/css/platform.css?v=<?= e(MP_ASSET_VER) ?>">

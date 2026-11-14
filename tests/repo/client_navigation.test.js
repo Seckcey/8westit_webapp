@@ -22,6 +22,7 @@ function render(t, template, vars) {
   try {
     return execFileSync('php', ['-r', `
       function e($value) { return htmlspecialchars((string)$value, ENT_QUOTES, 'UTF-8'); }
+      require 'portal/tests/page_head_standin.php'; eval(page_head_source());   // the real page head
       function mp_nav_icon($name) { return ''; }
       function csrf_token() { return 'synthetic'; }
       function mp_settings_platform($user) { return $user['platform']; }
@@ -100,7 +101,7 @@ test('the client list narrows as you type without asking the server, and says on
 });
 
 test('MSP settings is a list: one link a row, what is set beside it, and nothing invented when a read fails', t => {
-  const template = between(SETTINGS, '<div class="page-head">', '<?php layout_footer();');
+  const template = between(SETTINGS, "<?php mp_page_head('MSP settings'", '<?php layout_footer();');
   const state = { version: 'synthetic', email_to: ['a@example.invalid', 'b@example.invalid'] };
   const rows = html => [...html.matchAll(/<li class="settings-row( is-external)?">([\s\S]*?)<\/li>/g)];
   const value = (html, href) => {
@@ -170,7 +171,7 @@ test('MSP settings is a list: one link a row, what is set beside it, and nothing
 test('MSP Admin keeps one client directory link, monitoring guidance and independent controls', t => {
   assert.match(SETTINGS, /\$user = require_admin\(\);/);
   assert.match(SETTINGS, /\$tenantId = tenant_require\(\);/);
-  const template = between(SETTINGS, '<div class="page-head">', '<?php layout_footer();');
+  const template = between(SETTINGS, "<?php mp_page_head('MSP settings'", '<?php layout_footer();');
   for (const platform of [false, true]) {
     for (const state of [null, { version: 'synthetic', email_to: ['test@example.invalid'] }]) {
       const html = render(t, template, { user: { platform }, state, saved: false, error: '' });

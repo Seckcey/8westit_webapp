@@ -89,8 +89,10 @@ $sessionRows = static function (array $rows) use ($name,$when): void { ?>
 layout_header('Westy',$user);
 ?>
 <div class="westy-hub" style="overflow-wrap:anywhere">
-<div class="page-head"><h2>Westy</h2><a class="btn-sm btn-ghost" href="work_queue.php">Needs attention</a></div>
-<p class="page-sub">Ask Westy to look into a problem, and follow what it is working on.</p>
+<?php mp_page_head('Westy', [
+    'summary' => 'Ask Westy to look into a problem, and follow what it is working on.',
+    'actions' => function (): void { ?><a class="btn-sm btn-ghost" href="work_queue.php">Needs attention</a><?php },
+]); ?>
 <?php if ($selected): ?>
 <section class="card" aria-labelledby="westy-selected">
   <h3 id="westy-selected"><?= e($name($selected)) ?></h3>

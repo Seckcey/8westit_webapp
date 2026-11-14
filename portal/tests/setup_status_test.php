@@ -23,6 +23,7 @@
  */
 declare(strict_types=1);
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
+require_once __DIR__ . '/page_head_standin.php';
 
 require dirname(__DIR__) . '/lib/enrollment_evidence.php';   // for mp_enrollment_receipt_detail(): pure functions only
 
@@ -71,7 +72,7 @@ function audit(...$args): void { $GLOBALS['audits'][] = $args[2] . ' ' . ($args[
 // page, extra origin to connect to, may connect to this same origin].
 function layout_header(string $title, ?array $user, ...$rest): void { echo '<title>' . e($title) . '</title><!--shell ' . json_encode($rest) . '-->'; }
 function layout_footer(...$rest): void {}
-PHP);
+PHP . "\n" . page_head_source());
 file_put_contents($root . '/lib/tenancy.php', <<<'PHP'
 <?php
 const MP_SINGLE_TENANT_ID = 1;

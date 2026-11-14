@@ -71,6 +71,7 @@ function tenant_prepare(PDO $pdo, string $sql): PDOStatement { return new Workfl
 function mp_agent_supports_capability(array $agent, string $capability): bool { return true; }
 function agent_is_online(array $agent): bool { return $agent['_fixture_online']; }
 function e(mixed $value): string { return htmlspecialchars((string)$value, ENT_QUOTES, 'UTF-8'); }
+require_once ${JSON.stringify(path.join(PORTAL,'tests','page_head_standin.php'))};eval(page_head_source());   // the real page head (lib/render.php)
 function csrf_token(): string { return 'browser-fixture-csrf'; }
 function westy_workflow_uuid_valid(string $id): bool { return true; }
 function westy_workflow_available(PDO $pdo): bool { return true; }
@@ -131,6 +132,7 @@ function db(): PDO {
     return $pdo;
 }
 function e($s): string { return htmlspecialchars((string)$s,ENT_QUOTES,'UTF-8'); }
+require_once ${JSON.stringify(path.join(PORTAL,'tests','page_head_standin.php'))};eval(page_head_source());   // the real page head (lib/render.php)
 function client_dashboard_positive_id($id): ?int { return is_string($id)&&preg_match('/^[1-9][0-9]*$/D',$id)?(int)$id:null; }
 function agent_is_online(array $a): bool { return (int)$a['id']===71; }
 function mp_agent_supports_capability(array $a,string $capability): bool { return true; }
@@ -370,11 +372,11 @@ try {
   await start.context.close();
 
   const abort = await newFixture({query:'session=101'});
-  await abort.page.getByRole('button',{name:'Abort session',exact:true}).waitFor();
+  await abort.page.getByRole('button',{name:'Stop',exact:true}).waitFor();
   let abortDialogs = 0;
   abort.page.on('dialog',dialog=>{abortDialogs++;return dialog.dismiss();});
   abort.setSnapshot(snapshot({status:'aborted',pending:null}));
-  await abort.page.getByRole('button',{name:'Abort session',exact:true}).click();
+  await abort.page.getByRole('button',{name:'Stop',exact:true}).click();
   check('the explicit Abort button needs no second browser dialog',abortDialogs===0);
   await abort.page.getByText('stopped',{exact:true}).waitFor();
   const aborts = abort.requests.filter(request=>request.action==='abort');

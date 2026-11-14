@@ -3,6 +3,7 @@
 declare(strict_types=1);
 if (PHP_SAPI !== 'cli') exit(2);
 require_once __DIR__.'/../lib/settings_access.php';
+require_once __DIR__.'/page_head_standin.php';
 define('MP_SINGLE_TENANT_ID', 1);
 $auth = (string)file_get_contents(__DIR__.'/../lib/auth.php');
 if (!preg_match('/^function auth_session_origin\(.*?^}/ms', $auth, $origin)) throw new RuntimeException('Auth fixture unavailable.');
@@ -43,7 +44,7 @@ function mp_nav_icon(string $name):string {return '<svg data-icon="'.$name.'"></
 function layout_footer(...$args):void {}
 function mailer_send(...$args):bool {throw new RuntimeException('Mail must never be invoked.');}
 PHP;
-file_put_contents($root.'/lib/render.php',$stub."\n".$origin[0]);
+file_put_contents($root.'/lib/render.php',$stub."\n".page_head_source()."\n".$origin[0]);
 file_put_contents($root.'/lib/mailer.php',"<?php\n");
 // MSP settings asks Team's helper whether "removed" exists yet. This handler test has no users table,
 // so the stand-in gives the answer the real helper gives when it cannot tell.

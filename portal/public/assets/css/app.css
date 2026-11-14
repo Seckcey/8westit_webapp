@@ -131,7 +131,7 @@ h1,h2,h3,h4{font-family:var(--font-display)}
 
 .container{max-width:1180px;margin:0 auto;padding:26px 32px 56px}
 .page-head{display:flex;align-items:flex-end;justify-content:space-between;margin:0 0 18px;gap:16px;flex-wrap:wrap}
-.page-head h2{margin:0;font:700 26px/1.2 var(--font-display);letter-spacing:-.01em}
+.page-head :is(h1,h2){margin:0;font:700 26px/1.2 var(--font-display);letter-spacing:-.01em}
 /* title and the line under it (app.js moves a summary written after the head in here, and groups the
    controls): the head's two shapes are below */
 .page-head-copy{min-width:0;max-width:100%}
@@ -152,6 +152,17 @@ main .page-head.is-row>.page-head-copy>*{grid-column:1 / -1;order:-2;justify-sel
 main .page-head.is-row>.page-head-copy>:is(h1,h2){grid-column:1;order:-1}
 main .page-head.is-row>.page-head-copy>:is(h1,h2)~*{order:0}
 main .page-head.is-row>:not(.page-head-copy){grid-column:2;order:-1;justify-self:end}
+/* the way back up, above a page title (mp_crumbs() in render.php): quiet links, the nearest level in full
+   ink, each at least 36px tall (44px on a phone) without making the row above the title that tall */
+.mp-crumbs ol{display:flex;flex-wrap:wrap;align-items:center;gap:0 10px;margin:0;padding:0;list-style:none;font-size:13px;font-weight:600;color:var(--ink-3)}
+.mp-crumbs li{display:inline-flex;align-items:center;gap:10px;min-width:0;max-width:100%}
+.mp-crumbs a{color:inherit;display:inline-flex;align-items:center;min-height:36px;overflow-wrap:anywhere}
+.mp-crumbs li:last-child a{color:var(--ink)}
+.mp-crumbs a:hover{color:var(--ink);text-decoration:underline}
+.mp-crumbs{margin:-8px 0 -4px}
+/* a line written inside the head sits just under the title (the negative margin below is for a line
+   written after a head) */
+.page-head-copy>.page-sub{margin:4px 0 0}
 .foot{text-align:center;color:var(--ink-3);padding:28px;font-size:12.5px}
 
 /* buttons: primary = the one filled action blue; ghost = secondary (surface + strong hairline);
@@ -535,7 +546,9 @@ tr.mp-focus td{background:rgba(31,143,214,.14)}
   .mp-callout a{display:inline-flex;align-items:center;min-height:44px;margin-top:0}
   .seg-btn,.mp-range button,.appearance-pick button{min-height:44px}
   .page-head{flex-direction:column;align-items:flex-start;gap:10px}
-  .page-head h2{font-size:22px}
+  .page-head :is(h1,h2){font-size:22px}
+  .mp-crumbs a{min-height:44px}
+  .mp-crumbs{margin:-12px 0 -8px}
   .stat-pills,.seg{flex-wrap:wrap}
   .card{padding:16px 14px}
   .card-head{flex-wrap:wrap}

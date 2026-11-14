@@ -118,6 +118,10 @@ function e(string $value): string
     return htmlspecialchars($value, ENT_QUOTES, 'UTF-8');
 }
 
+// The real page head from lib/render.php (the client page prints it).
+require_once __DIR__ . '/page_head_standin.php';
+eval(page_head_source());
+
 function time_ago(?string $utc): string
 {
     return $utc === null ? 'never' : 'recently';

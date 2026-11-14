@@ -5,6 +5,7 @@
  * Changes no decision: the POST handler is exercised to prove it still runs as before.
  */
 declare(strict_types=1);
+require_once __DIR__ . '/page_head_standin.php';
 if (PHP_SAPI !== 'cli') exit(2);
 $count = 0;
 function users_check(bool $ok, string $why): void { global $count; if (!$ok) throw new RuntimeException($why); ++$count; }
@@ -46,7 +47,8 @@ function mp_name_initials(string $name): string { return strtoupper(substr(trim(
 function suite_issuer_base_url(): string { return 'https://id.example.test'; }
 function layout_header(...$args): void {}
 function layout_footer(...$args): void {}
-PHP);
+PHP . "
+" . page_head_source());
 file_put_contents($root . '/lib/tenancy.php', <<<'PHP'
 <?php
 const MP_SINGLE_TENANT_ID = 1;
@@ -108,7 +110,7 @@ $other = ['tenant_id' => 2, 'role' => 'admin'];
 // House workspace administrator.
 $r = $run($house);
 users_check($r['status'] === 200, 'House admin opens the page');
-users_check(str_contains($r['html'], '<h2>Team</h2>'), 'Page head keeps its title');
+users_check(str_contains($r['html'], '<h1>Team</h1>'), 'Page head keeps its title, as the one h1 on the page');
 users_check(substr_count($r['html'], $invite) === 1 && str_contains($r['html'], '>Invite a teammate</a>'), 'One Invite a teammate link to 8 West ID');
 users_check(preg_match('/class="btn-primary"[^>]*data-users-invite/', $r['html']) === 1, 'The invite link is the primary button');
 users_check(str_contains($r['html'], 'People are added once, in 8 West ID.'), 'The info callout explains where people are added');

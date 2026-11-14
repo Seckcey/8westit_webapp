@@ -62,8 +62,10 @@ $emailTo = array_values(array_filter((array)($a['email_to'] ?? []), 'is_string')
 
 layout_header('Email delivery', $user);
 ?>
-<div class="page-head"><h2>Email delivery</h2><a class="btn-sm btn-ghost" href="alerts.php">Back to Alerts</a></div>
-<p class="page-sub">Verify the portal can send mail. Settings live server-side in <code>config.php</code>; this page only reads their state and sends a test.</p>
+<?php mp_page_head('Email delivery', [
+    'crumbs' => [['Platform operations', 'tenants.php']],
+    'note' => function (): void { ?><p class="page-sub">Verify the portal can send mail. Settings live server-side in <code>config.php</code>; this page only reads their state and sends a test.</p><?php },
+]); ?>
 <?php if ($flash): ?><div class="alert<?= $flash[0] === 'ok' ? ' alert-ok' : '' ?>"><?= e($flash[1]) ?></div><?php endif; ?>
 
 <section class="card">

@@ -41,6 +41,7 @@ session_start();define('MP_ASSET_VER','test');
 function db():PDO {static $db;if(!$db){$db=new PDO('sqlite:'.__DIR__.'/fixture-'.session_id().'.sqlite',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]);
 $db->exec("CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY,tenant_id INTEGER,role TEXT,is_active INTEGER);CREATE TABLE IF NOT EXISTS clients(id INTEGER PRIMARY KEY,tenant_id INTEGER,name TEXT);CREATE TABLE IF NOT EXISTS agents(id INTEGER PRIMARY KEY,tenant_id INTEGER,client_id INTEGER,hostname TEXT,display_name TEXT,is_archived INTEGER,os_name TEXT DEFAULT 'Windows 11',capabilities_json TEXT DEFAULT '{}',last_seen_at TEXT,heartbeat_secs INTEGER DEFAULT 60);CREATE TABLE IF NOT EXISTS alerts(id INTEGER PRIMARY KEY,agent_id INTEGER,rule_key TEXT,status TEXT,severity TEXT,message TEXT,opened_at TEXT);CREATE TABLE IF NOT EXISTS alert_ignores(id INTEGER PRIMARY KEY AUTOINCREMENT,tenant_id INTEGER,scope TEXT,agent_id INTEGER,client_id INTEGER,alert_id INTEGER,rule_key TEXT,created_by INTEGER,created_at TEXT DEFAULT CURRENT_TIMESTAMP,restored_by INTEGER,restored_at TEXT);INSERT OR IGNORE INTO users VALUES(1,1,'admin',1);INSERT OR IGNORE INTO clients VALUES(1,1,'Example Dental');INSERT OR IGNORE INTO agents(id,tenant_id,client_id,hostname,display_name,is_archived) VALUES(10,1,1,'FRONT-DESK','Front desk',0),(11,1,2,'FRONT-DESK','Front desk',0);INSERT OR IGNORE INTO alerts VALUES(100,10,'disk_pct:C:','open','warning','Storage almost full','2026-09-22 12:00:00'),(101,11,'disk_pct:C:','open','warning','Storage almost full','2026-09-22 12:00:00')");}return $db;}
 function e($v):string{return htmlspecialchars((string)$v,ENT_QUOTES,'UTF-8');}
+require_once ${JSON.stringify(path.join(portal,'tests','page_head_standin.php'))};eval(page_head_source());   // the real page head (lib/render.php)
 function enforce_https():void{}
 function current_user():?array {return isset($_SERVER['HTTP_X_FIXTURE_ANON'])?null:['id'=>(int)($_SERVER['HTTP_X_FIXTURE_USER']??1),'role'=>($_SERVER['HTTP_X_FIXTURE_ROLE']??'admin')];}
 function require_login():array{return current_user()??[];}
@@ -219,7 +220,7 @@ try {
    check(await page.getByRole('button',{name:'Approve and run'}).isDisabled(),'accepted proposal cannot be clicked again '+width);
    await page.reload();await page.getByRole('heading',{name:'Approved — waiting for revalidation'}).waitFor();
    check(true,'saved queue resumes same approval after reload '+width);
-   await preemptSnapshot(page,'stop','Stop queue','stopped',width);
+   await preemptSnapshot(page,'stop','Stop','stopped',width);
    await context.setExtraHTTPHeaders({'X-Fixture-Busy':'1'});
    await page.getByRole('link',{name:'View saved session'}).click();
    await page.getByText('Saved synthetic queue evidence. A report alone does not verify recovery.',{exact:true}).waitFor();
@@ -248,7 +249,7 @@ try {
    await page.locator('#westy-approval-target').filter({hasText:'Example Accounting'}).waitFor();
    check(sent.some(p=>p.get('action')==='deny'&&p.get('approval_id')==='1'&&p.get('item_id')==='1'),'decline retains first device binding '+width);
    check(await page.locator('.westy-queue-approval').count()===1,'decline removes only the matching approval '+width);
-   await preemptSnapshot(page,'stop','Stop queue','stopped',width);
+   await preemptSnapshot(page,'stop','Stop','stopped',width);
    check(await page.getByRole('button',{name:'Approve and run'}).isDisabled(),'Stop prevents remaining parked approval '+width);
    await context.close();
   }

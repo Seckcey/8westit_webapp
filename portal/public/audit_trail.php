@@ -116,13 +116,11 @@ $last  = $window['offset'] + $shown;
 
 layout_header('Audit trail', $user);
 ?>
-<div class="page-head">
-  <h2>Audit trail</h2>
-  <div class="row-actions">
+<?php mp_page_head('Audit trail', [
+    'summary' => 'Who did what, on which computer, newest first.',
+    'actions' => function () use ($qs): void { ?>
     <a class="btn-ghost" href="audit_export.php?<?= e($qs) ?>">Export CSV</a>
-  </div>
-</div>
-<p class="page-sub">Who did what, on which computer, newest first.</p>
+<?php }]); ?>
 
 <form method="get" action="audit_trail.php" class="card inline-form audit-filter">
   <input type="hidden" name="days" value="<?= (int)$f['days'] ?>">

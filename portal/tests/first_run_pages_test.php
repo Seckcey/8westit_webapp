@@ -12,6 +12,7 @@
  *   - the tour never starts by itself, and its "navigate" target exists at every point of the path.
  */
 declare(strict_types=1);
+require_once __DIR__ . '/page_head_standin.php';
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 
 $failed = 0; $passed = 0;
@@ -54,7 +55,8 @@ function suite_logout_url(): string { return 'https://id.example.test/logout.php
 function alerts_list(string $status, int $limit, bool $withAgents): array { return []; }
 function alerts_enabled(): bool { return true; }
 function agent_is_online_with_presence(array $a, array $presence): bool { return false; }
-PHP);
+PHP . "
+" . page_head_source());
 file_put_contents($root . '/lib/tenancy.php', <<<'PHP'
 <?php
 const MP_SINGLE_TENANT_ID = 1;
@@ -138,7 +140,7 @@ run_check('brand-new MSP: Home has one filled button', substr_count($home['html'
 
 $setup = $open('onboarding.php', $admin, $newMsp);
 run_check('brand-new MSP: Get set up opens', $setup['status'] === 200 && str_contains($setup['html'], '<title>Get set up</title>')
-    && str_contains($setup['html'], '<h2>Get set up</h2>') && str_contains($setup['html'], 'Three steps and Example MSP is looking after its first computer.'));
+    && str_contains($setup['html'], '<h1>Get set up</h1>') && str_contains($setup['html'], 'Three steps and Example MSP is looking after its first computer.'));
 run_check('brand-new MSP: the two pages say the same thing at every step',
     $says($step($home['html'], 1)) === $says($step($setup['html'], 1)) && $says($step($home['html'], 2)) === $says($step($setup['html'], 2))
     && $says($step($home['html'], 3)) === $says($step($setup['html'], 3)) && $says($step($setup['html'], 1)) !== ' -> no button');

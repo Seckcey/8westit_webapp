@@ -270,7 +270,7 @@ layout_header('Add a computer', $user, true, $newReady, '', $statusChecking ? 's
 <link rel="stylesheet" href="assets/css/setup.css?v=<?= e(MP_ASSET_VER) ?>">
 <div class="setup-page">
   <header class="setup-heading">
-    <div><h1>Add a computer</h1>
+    <div><?= mp_crumbs([['Clients & computers', 'clients.php']]) ?><h1>Add a computer</h1>
       <p class="page-sub">Connect it to the right client in three clear steps.</p></div>
     <picture class="setup-coast" aria-hidden="true"><img src="assets/img/experience-coast-day.png" alt=""></picture>
   </header>

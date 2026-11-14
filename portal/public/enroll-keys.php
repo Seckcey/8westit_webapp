@@ -92,8 +92,10 @@ $csrf = csrf_token();
 $baseUrl = cfg('base_url', '');
 layout_header('Enrollment keys', $user);
 ?>
-<div class="page-head"><h2>Enrollment keys</h2></div>
-<p class="page-sub">The keys that let a new computer join Milepost, for the rare time you need one by hand.</p>
+<?php mp_page_head('Enrollment keys', [
+    'crumbs' => [['Clients & computers', 'clients.php'], ['Add a computer', 'deploy.php']],
+    'summary' => 'The keys that let a new computer join Milepost, for the rare time you need one by hand.',
+]); ?>
 <div class="mp-callout"><div><strong>You probably want Add a computer.</strong>
   <p>It makes the key, gives you the installer and shows the computer when it checks in. This page is the older way, kept for manual installs.</p>
   <a href="deploy.php">Add a computer</a></div></div>

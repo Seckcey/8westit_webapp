@@ -169,9 +169,11 @@ $users = array_values(array_filter($users, static fn(array $u): bool => empty($u
 $csrf = csrf_token();
 layout_header('Team', $user);
 ?>
-<div class="page-head"><h2>Team</h2>
-  <a class="btn-primary" href="<?= e($inviteUrl) ?>" rel="noopener" data-users-invite>Invite a teammate</a></div>
-<p class="page-sub">Who on your team can sign in, and what they're allowed to do.</p>
+<?php mp_page_head('Team', [
+    'summary' => "Who on your team can sign in, and what they're allowed to do.",
+    'actions' => function () use ($inviteUrl): void { ?>
+  <a class="btn-primary" href="<?= e($inviteUrl) ?>" rel="noopener" data-users-invite>Invite a teammate</a>
+<?php }]); ?>
 <?php if ($flash): ?><div class="alert<?= $flash[0] === 'ok' ? ' alert-ok' : '' ?>"><?= e($flash[1]) ?></div><?php endif; ?>
 <div class="mp-callout"><div><strong>People are added once, in 8 West ID.</strong>
   <p>Invite someone there and choose which apps they can open. They appear on this list after they sign in to Milepost.</p></div></div>

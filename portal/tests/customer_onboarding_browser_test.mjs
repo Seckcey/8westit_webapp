@@ -18,6 +18,7 @@ let server,browser; let stderr=''; const errors=[];
 const bootstrap=`<?php
 function cfg($key,$default=null){return ['app_secret'=>str_repeat('synthetic-owner-secret-',4)][$key]??$default;}
 function e($v):string{return htmlspecialchars((string)$v,ENT_QUOTES,'UTF-8');}
+require_once ${JSON.stringify(path.join(portal,'tests','page_head_standin.php'))};eval(page_head_source());   // the real page head (lib/render.php)
 function enforce_https():void{}
 function db():PDO{static $p;return $p??=new PDO('sqlite:'.__DIR__.'/fixture.sqlite',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]);}
 `;

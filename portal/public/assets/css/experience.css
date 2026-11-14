@@ -10,7 +10,7 @@
 .experience-shell h1 {font-size:26px;margin:0 0 8px;font-weight:700}
 .experience-shell h2 {font-size:22px;margin:0 0 16px;font-weight:700}
 .experience-shell h3 {font-size:16px;font-weight:700}
-.experience-shell .page-head h2 {font-size:26px;margin:0}
+.experience-shell .page-head :is(h1,h2) {font-size:26px;margin:0}
 .experience-shell .page-sub {font-size:14px;line-height:1.5;margin:-8px 0 22px;max-width:78ch;color:var(--slate)}
 /* The negative top margin above tucks a summary under a page head that precedes it. A summary written
    INSIDE the head has the title directly above it, so there it gets a small positive gap instead, and
@@ -154,7 +154,7 @@
   .experience-shell main.container {padding:20px 16px;max-width:100%}
   .experience-shell .panel {padding:16px}
   .experience-shell h1 {font-size:24px}
-  .experience-shell h2,.experience-shell .page-head h2 {font-size:22px}
+  .experience-shell h2,.experience-shell .page-head :is(h1,h2) {font-size:22px}
   .experience-shell .grid {display:block;overflow:auto}
   .experience-shell .copy-row code {font-size:.8rem}
   .experience-shell .foot {padding-bottom:85px}

@@ -167,7 +167,7 @@ if ($sharedChrome) {
     ?><!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Shared client details · Milepost</title><link rel="icon" href="/assets/img/favicon.ico" sizes="any"><script>(function(){try{var t=localStorage.getItem('mp-theme')||'system';document.documentElement.setAttribute('data-theme',t);}catch(e){document.documentElement.setAttribute('data-theme','system');}})();</script><link rel="stylesheet" href="/assets/css/app.css?v=<?= e(MP_ASSET_VER) ?>"></head><body class="mp-plain"><main class="container" id="main-content"><?php
 }
 ?>
-<div class="page-head"><h2>Shared client details</h2></div>
+<?php mp_page_head('Shared client details', $sharedChrome ? ['crumbs' => [['Clients & computers', 'clients.php']]] : []); ?>
 <p>Authorized Milepost account: <?= e((string)(($user['full_name'] ?? '') ?: ($user['username'] ?? $actor['subject']))) ?>.</p>
 <?php if (!$sharedChrome):
     $returnPath = '/suite_customer_metadata.php?customer_id='.rawurlencode($customerId);

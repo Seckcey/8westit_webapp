@@ -26,8 +26,7 @@ try {
 $summary = mp_msp_settings_summary(db(), $tenantId);
 layout_header('MSP settings', $user);
 ?>
-<div class="page-head"><h1>MSP settings</h1></div>
-<p class="page-sub">Settings for your MSP. Everyday support tools are under Technician tools.</p>
+<?php mp_page_head('MSP settings', ['summary' => 'Settings for your MSP. Everyday support tools are under Technician tools.']); ?>
 <?php
 // Each row below is one place to change something: its name (the same as on the rail and on the page it
 // opens), one line about it, and what is set now when that is cheap to know.

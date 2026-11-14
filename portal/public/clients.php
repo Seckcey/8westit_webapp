@@ -216,10 +216,11 @@ $tourLive = !empty($onboardingPresentation['persisted']) && ($onboardingPresenta
 layout_header('Clients & computers', $user);
 ?>
 <link rel="stylesheet" href="assets/css/setup.css?v=<?= e(MP_ASSET_VER) ?>">
-<div class="page-head"><h2>Clients &amp; computers</h2>
+<?php mp_page_head('Clients & computers', [
+    'summary' => 'Choose a client to see its computers, or add a business you support.',
+    'actions' => function () use ($isAdmin, $showAdd, $customerOnboardingPlan, $createdClient, $addQuery): void { ?>
   <div class="clients-toolbar"><a class="btn-ghost" href="computers.php">All computers</a><?php if ($isAdmin): /* filled only while no add form, review or "is saved" step is open: those carry the page's one primary */ ?><a class="<?= $showAdd || $customerOnboardingPlan !== null || $createdClient !== null ? 'btn-ghost' : 'btn-primary' ?>" href="clients.php?<?= e($addQuery) ?>#add-client">+ Add client</a><?php endif; ?></div>
-</div>
-<p class="page-sub">Choose a client to see its computers, or add a business you support.</p>
+<?php }]); ?>
 <?php if ($fromOnboarding): ?><p><a class="btn-sm btn-ghost" href="onboarding.php<?= $tourLive ? '?tour=1' : '' ?>">Back to Get set up</a></p><?php endif; ?>
 <?php if ($flash): ?><div class="alert<?= $flash[0] === 'ok' ? ' alert-ok' : '' ?>" role="status"><?= e($flash[1]) ?></div><?php endif; ?>
 <?php if ($createdClient !== null): /* the one next step after adding a client */ ?>

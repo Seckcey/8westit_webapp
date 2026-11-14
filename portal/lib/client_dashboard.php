@@ -234,10 +234,11 @@ function client_dashboard_agent_ids(array $groups): array
 function render_client_dashboard_unavailable_content(): void
 {
     ?>
-    <div class="page-head client-dashboard-head">
-      <h2>Client unavailable</h2>
-      <a class="btn-ghost client-dashboard-back" href="index.php">Back to full dashboard</a>
-    </div>
+    <?php mp_page_head('Client unavailable', [
+        'class' => 'client-dashboard-head',
+        'crumbs' => [['Clients & computers', 'clients.php']],
+        'actions' => function (): void { ?><a class="btn-ghost client-dashboard-back" href="index.php">Back to full dashboard</a><?php },
+    ]); ?>
     <div class="mp-panel is-info" role="status">
       <div class="mp-panel-title">This client dashboard is not available.</div>
       <div class="mp-panel-sub">Check the link or return to the full Milepost dashboard.</div>
@@ -275,8 +276,12 @@ function render_client_dashboard_content(
     ?>
     <link rel="stylesheet" href="assets/css/computers.css?v=<?= e(defined('MP_ASSET_VER') ? MP_ASSET_VER : '') ?>-cl4">
     <link rel="stylesheet" href="assets/css/client.css?v=<?= e(defined('MP_ASSET_VER') ? MP_ASSET_VER : '') ?>">
-    <div class="page-head client-dashboard-head">
-      <h2><?= e($clientName) ?></h2>
+    <?php mp_page_head($clientName, [
+        'class' => 'client-dashboard-head',
+        'crumbs' => [['Clients & computers', 'clients.php']],
+        'summary' => $total === 0 ? 'No computers yet.'
+            : $total . ' computer' . ($total === 1 ? '' : 's') . '. ' . $online . ' online, ' . $offline . ' offline.',
+        'actions' => function () use ($client, $clientName, $canAddComputers, $monitoringUrl, $peopleUrl, $canManageNetworks): void { ?>
       <div class="client-dashboard-actions">
         <?php if ($canAddComputers): ?><a class="btn-primary" href="deploy.php?client_id=<?= (int)($client['id'] ?? 0) ?>">Add computer</a><?php endif; ?>
         <?php if ($monitoringUrl !== ''): ?><a class="btn-ghost" href="<?= e($monitoringUrl) ?>">Monitoring</a><?php endif; ?>
@@ -291,8 +296,7 @@ function render_client_dashboard_content(
           </div>
         </details>
       </div>
-    </div>
-    <p class="page-sub"><?php if ($total === 0): ?>No computers yet.<?php else: ?><?= $total ?> computer<?= $total === 1 ? '' : 's' ?>. <?= $online ?> online, <?= $offline ?> offline.<?php endif; ?></p>
+    <?php }]); ?>
 
     <?php if ($total > 0): ?>
     <div class="client-tiles" role="group" aria-label="Client computer summary">
