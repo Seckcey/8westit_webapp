@@ -38,7 +38,7 @@ try{
 
  $pdo->exec("INSERT INTO tenants(id,status)VALUES(1,'active'),(2,'active')");$pdo->exec('INSERT INTO users(id,tenant_id)VALUES(1,1),(2,2)');
  $pdo->exec('INSERT INTO clients(id,tenant_id)VALUES(1,1),(21,2)');$pdo->exec('INSERT INTO sites(id,client_id)VALUES(1,1),(211,21)');
- $clock=new DateTimeImmutable('2026-11-14 12:00:00',new DateTimeZone('UTC'));$at=static fn(int$sec):string=>$clock->modify("+$sec seconds")->format('Y-m-d H:i:s');
+ $clock=new DateTimeImmutable('2026-11-14 12:00:00',new DateTimeZone('UTC'));$at=static fn(int$sec):string=>$clock->modify(sprintf('%+d seconds',$sec))->format('Y-m-d H:i:s');
  $agent=$pdo->prepare("INSERT INTO agents(id,tenant_id,client_id,site_id,os_name,agent_version,last_seen_at,capabilities_json)VALUES(?,?,?,?,'Microsoft Windows 11','1.26.24',?,'[\"snmp_collector\"]')");
  $agent->execute([10,1,1,1,$at(0)]);$agent->execute([201,2,21,211,$at(0)]);
  $cred=$pdo->prepare("INSERT INTO network_credentials(id,tenant_id,client_id,label,protocol_version,security_level,username,auth_protocol,privacy_protocol,secret_enc,key_version,is_active)VALUES(?,?,?,'v3','v3','auth_priv','poller','sha256','aes128',?,1,1)");
@@ -60,7 +60,7 @@ try{
  $leases=static fn():array=>$pdo->query('SELECT id,lease_owner_agent_id,lease_generation,lease_expires_at FROM network_scan_profiles ORDER BY id')->fetchAll();
  $healthRuns=static fn():array=>$pdo->query('SELECT id,run_status,finished_at FROM network_poll_runs ORDER BY id')->fetchAll();
  $scope=['restricted'=>true,'profile_ids'=>[1],'health_profile_ids'=>[2,3],'health_device_ids'=>[3,4]];
- $claim=static fn(int$sec,?array$s,int$agentId=10):array=>snmp_collector_claim($pdo,$agentId,$clock->modify("+$sec seconds"),$settings,$s);
+ $claim=static fn(int$sec,?array$s,int$agentId=10):array=>snmp_collector_claim($pdo,$agentId,$clock->modify(sprintf('%+d seconds',$sec)),$settings,$s);
  $beforeLeases=$leases();$beforeRuns=$healthRuns();
 
  /* Fail closed: health due inside the clearance window, a missing opt-in, an overlapping or malformed scope. */
@@ -108,7 +108,7 @@ try{
 
  /* Renewal: never past the total cap, and a withdrawn opt-in stops the scan at its next renewal. */
  $token=(string)$lease['lease_token'];$generation=(int)$lease['generation'];
- $renew=static fn(int$sec,array$s):array=>snmp_collector_renew($pdo,10,$token,$clock->modify("+$sec seconds"),$settings,$generation,$s);
+ $renew=static fn(int$sec,array$s):array=>snmp_collector_renew($pdo,10,$token,$clock->modify(sprintf('%+d seconds',$sec)),$settings,$generation,$s);
  $ok=$renew(60,$scope);
  scope_t('renewal inside the cap never extends past it',($ok['status']??'')==='renewed'&&($ok['expires_at']??'')<=$at(MP_SNMP_DISCOVERY_MAX_LEASE_SEC));
  scope_t('a withdrawn opt-in supersedes the running scan',($renew(90,['restricted'=>true,'profile_ids'=>[5],'health_profile_ids'=>[2,3],'health_device_ids'=>[3,4]])['status']??'')==='superseded');
