@@ -10,6 +10,7 @@
 declare(strict_types=1);
 require_once __DIR__ . '/../lib/render.php';
 require_once __DIR__ . '/../lib/patch.php';
+require_once __DIR__ . '/../lib/client_filter.php';
 enforce_https();
 $user = require_login();
 $csrf = csrf_token();
@@ -21,6 +22,13 @@ $patchOn = patch_enabled();
 $report     = patch_compliance_report_or_null();
 $loadFailed = $report === null;   // the query could not run: unknown, not "no computers"
 $compliance = $report ?? [];
+// The client filter (audit D, D12) narrows what this page shows to one client: its row, its totals.
+// Plans and rules stay as they are (they load from patches_data.php and apply wherever they are aimed).
+$clientFilter = mp_client_filter();
+if ($clientFilter['client'] !== null) {
+    $filterId = $clientFilter['client']['id'];
+    $compliance = array_values(array_filter($compliance, static fn (array $c): bool => (int)$c['client_id'] === $filterId));
+}
 
 // Fleet totals from the rows already loaded.
 $fDevices = 0; $fReporting = 0; $fCompliant = 0; $fReboots = 0;
@@ -107,16 +115,24 @@ layout_header('Updates', $user);
 ?>
 <link rel="stylesheet" href="assets/css/updates.css?v=<?= e(MP_ASSET_VER) ?>-updates11">
 <div class="updates-page">
-<div class="page-head">
-  <div>
-    <h2>Updates</h2>
-    <p class="upd-sub">See which computers are behind on updates and get them installed.</p>
-  </div>
-  <div class="upd-head-actions">
+<?php mp_page_head('Updates', [
+    'summary' => 'See which computers are behind on updates and get them installed.',
+    'class'   => 'upd-head',
+    // The client filter (audit D, D12): which client the Status part shows, or a picker. Plans and rules
+    // are not filtered (each applies wherever it is aimed), and the head says so.
+    'note'    => static function () use ($clientFilter, $tab, $show, $q): void {
+        // The chip, the address it writes and the picker keep the page's own choices: its tab, which rows
+        // it shows and its search.
+        echo mp_client_filter_chip($clientFilter, 'patches.php', ['tab' => $tab === 'status' ? '' : $tab, 'show' => $show === 'all' ? '' : $show, 'q' => $q]);
+        if ($clientFilter['client'] !== null) {
+            echo '<p class="muted small" data-client-filter-note>Plans and update rules are shown for every client: each applies wherever it is aimed.</p>';
+        }
+    },
+    'actions' => static function () use ($isAdmin): void { ?>
     <a class="btn-ghost" href="patches_export.php" title="Download these figures as a spreadsheet (CSV)">Export CSV</a>
     <?php if ($isAdmin): ?><button type="button" class="btn-primary" id="ro-add">New update plan</button><?php endif; ?>
-  </div>
-</div>
+<?php },
+]); ?>
 <?= mp_tabs('Updates', mp_tab_family('updates', $user), $tab) ?>
 
 <?php if (!$patchOn): ?>

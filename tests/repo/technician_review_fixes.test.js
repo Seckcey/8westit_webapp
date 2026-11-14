@@ -417,8 +417,9 @@ test('Open alerts on this computer: one computer from the server, a press that f
   const endpoint = read('portal/public/alerts_data.php');
 
   // the server narrows the workspace's own list to one computer, before the cap; the id is a bound parameter
-  assert.ok(list.includes("function alerts_list(string $status = 'active', int $limit = 200, bool $attentionOnly = false, ?int $agentId = null): array"));
-  assert.ok(list.includes("($agentId !== null ? ' AND a.agent_id = ?' : '')"), 'a parameter, never the value');
+  assert.ok(list.includes("function alerts_list(string $status = 'active', int $limit = 200, bool $attentionOnly = false, ?int $agentId = null, ?int $clientId = null): array"));
+  assert.ok(list.includes("if ($agentId !== null) { $narrow .= ' AND a.agent_id = ?'; $params[] = $agentId; }")
+    && list.includes("if ($clientId !== null) { $narrow .= ' AND ag.client_id = ?'; $params[] = $clientId; }") && list.includes('$st->execute($params);'), 'a parameter, never the value');
   assert.match(list, /function alerts_active_count_for_agent\(int \$agentId\): int\s*\{[\s\S]{0,260}JOIN agents ag ON ag\.id = a\.agent_id AND ag\.tenant_id = \?/, 'the count carries the workspace join');
   assert.ok(endpoint.includes("filter_var($_GET['agent_id'], FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]])") && endpoint.includes("json_err('agent_id must be a positive whole number', 400)"));
   assert.ok(endpoint.indexOf("if (!current_user()) json_err('Unauthorized', 401);") < endpoint.indexOf("$_GET['agent_id']"), 'sign-in is checked first, as before');

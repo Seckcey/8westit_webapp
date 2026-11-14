@@ -14,7 +14,7 @@ test('Network retains a validated client after POST and excludes foreign unassig
   let server, serverError='', log='', cookie='';
   try {
     for (const dir of ['lib','public','sessions']) await fs.mkdir(path.join(root,dir));
-    for (const file of ['public/network.php','lib/network_navigation.php']) await fs.copyFile(path.join(portal,file),path.join(root,file));
+    for (const file of ['public/network.php','lib/network_navigation.php','lib/client_filter.php']) await fs.copyFile(path.join(portal,file),path.join(root,file));
     await fs.writeFile(path.join(root,'lib/render.php'), `<?php
 session_save_path(__DIR__.'/../sessions'); session_start();
 const MP_ASSET_VER='fixture';
@@ -23,6 +23,7 @@ function require_login():array{return ['id'=>1,'role'=>$_SERVER['HTTP_X_FIXTURE_
 function csrf_token():string{return $_SESSION['csrf']='fixture-only';}
 function csrf_check():void{if(($_POST['csrf']??null)!==($_SESSION['csrf']??'')){http_response_code(403);exit;}}
 function e($v):string{return htmlspecialchars((string)$v,ENT_QUOTES,'UTF-8');}
+require_once ${JSON.stringify(path.join(portal, 'tests', 'page_head_standin.php'))}; eval(render_functions_source(['mp_crumbs', 'mp_page_head']));
 function layout_header(...$args):void{}
 function layout_footer():void{}
 function tenant_require():int{return 1;}

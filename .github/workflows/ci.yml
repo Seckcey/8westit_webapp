@@ -168,6 +168,7 @@ jobs:
           php portal/tests/isolation_test.php
           php portal/tests/compliance_pack_test.php
           php portal/tests/updates_page_test.php
+          php portal/tests/client_filter_test.php
           php portal/tests/approvals_inbox_page_test.php
           php portal/tests/automatic_fixes_page_test.php
           php portal/tests/schedule_scope_tenant_test.php

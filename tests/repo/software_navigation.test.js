@@ -14,7 +14,7 @@ test('license save, edit, delete and validation return to the visible Licenses t
   let server, serverError = '', log = '', cookie = '';
   try {
     for (const dir of ['lib', 'public', 'sessions']) await fs.mkdir(path.join(root, dir));
-    for (const file of ['public/software.php', 'lib/software_inventory_view.php']) {
+    for (const file of ['public/software.php', 'lib/software_inventory_view.php', 'lib/client_filter.php']) {
       await fs.copyFile(path.join(portal, file), path.join(root, file));
     }
     await fs.writeFile(path.join(root, 'lib/render.php'), `<?php
@@ -25,6 +25,7 @@ function require_login():array{return ['id'=>1,'role'=>$_SERVER['HTTP_X_FIXTURE_
 function csrf_token():string{return $_SESSION['csrf']='fixture-only';}
 function csrf_check():void{if(($_POST['csrf']??null)!==($_SESSION['csrf']??'')){http_response_code(403);exit;}}
 function e($v):string{return htmlspecialchars((string)$v,ENT_QUOTES,'UTF-8');}
+require_once ${JSON.stringify(path.join(portal, 'tests', 'page_head_standin.php'))}; eval(render_functions_source(['mp_crumbs', 'mp_page_head']));
 function layout_header(...$args):void{}
 function mp_nav_icon(string $name):string{return '<svg class="nav-ico"></svg>';}
 function layout_footer():void{}
@@ -32,7 +33,9 @@ function audit(...$args):void{}
 function tenant_require():int{return 1;}
 function db():PDO{static $p;if($p)return $p;
  $p=new PDO('sqlite:'.__DIR__.'/fixture.sqlite',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]);
- $p->exec('CREATE TABLE IF NOT EXISTS software_licenses (id INTEGER PRIMARY KEY,tenant_id INTEGER,product TEXT,vendor TEXT,match_name TEXT,seats INTEGER,license_key TEXT,expires_at TEXT,notes TEXT,created_by INTEGER)');return $p;}
+ $p->exec('CREATE TABLE IF NOT EXISTS software_licenses (id INTEGER PRIMARY KEY,tenant_id INTEGER,product TEXT,vendor TEXT,match_name TEXT,seats INTEGER,license_key TEXT,expires_at TEXT,notes TEXT,created_by INTEGER)');
+ $p->exec('CREATE TABLE IF NOT EXISTS clients (id INTEGER PRIMARY KEY,tenant_id INTEGER,name TEXT)');return $p;}
+function tenant_query(PDO $p,string $sql,array $args=[]):PDOStatement{$s=$p->prepare($sql);$s->execute($args);return $s;}
 function tenant_prepare(PDO $p,string $sql):PDOStatement{return $p->prepare($sql);}
 `);
     await fs.writeFile(path.join(root, 'lib/tenancy.php'), '<?php');

@@ -57,7 +57,7 @@ function e(mixed $v): string { return htmlspecialchars((string)$v, ENT_QUOTES, '
 function mp_nav_icon(string $name): string { return '<svg class="nav-ico" width="16" height="16"></svg>'; }
 function layout_header(...$args): void {}
 function layout_footer(...$args): void {}
-require_once ${JSON.stringify(path.join(portal, 'tests', 'page_head_standin.php'))}; eval(tabs_source());   // the row of tabs (lib/render.php)
+require_once ${JSON.stringify(path.join(portal, 'tests', 'page_head_standin.php'))}; eval(page_head_source());   // the page head and the row of tabs (lib/render.php)
 `;
 const patchStub = `<?php
 function patch_enabled(): bool { return true; }
@@ -150,6 +150,8 @@ try {
   await copyFile(path.join(portal, 'public', 'patches.php'), path.join(root, 'public', 'patches.php'));
   await writeFile(path.join(root, 'lib', 'render.php'), renderStub);
   await writeFile(path.join(root, 'lib', 'patch.php'), patchStub);
+  // The client filter (tested in client_filter_test.php): every client, as on a first visit.
+  await writeFile(path.join(root, 'lib', 'client_filter.php'), "<?php\nfunction mp_client_filter(?array $c = null): array { return ['client' => null, 'from_memory' => false, 'clients' => []]; }\nfunction mp_client_filter_chip(array $f, string $p, array $q = [], bool $k = true): string { return ''; }\n");
   await writeFile(path.join(root, 'run.php'), runner);
   const pages = {};
   for (const role of ['admin', 'tech']) for (const variant of ['plain', 'long']) pages[`${role}-${variant}`] = renderPage(role, variant);

@@ -234,3 +234,10 @@ h3+.pv-group{border-top:0;padding-top:2px}
 .pv-group-head h4{margin:0;font:650 15px/1.3 var(--font-ui)}
 .pv-rules th:nth-child(1){width:38%}
 .pv-rules th:nth-child(2){width:32%}
+
+/* The client filter that stays across Alerts, Updates, Software and Network (lib/client_filter.php). */
+.client-filter{display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px;margin:10px 0 16px;font-size:14px}
+.client-filter-chip{display:inline-flex;align-items:center;gap:6px;padding:4px 12px;border-radius:var(--r-pill);background:var(--mp-neutral-bg);color:var(--ink)}
+.client-filter-clear{font-weight:600}
+.client-filter-pick label{display:inline-flex;align-items:center;gap:8px;font-weight:600}
+.client-filter-pick select{width:auto;min-height:32px;margin:0}

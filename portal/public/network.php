@@ -18,6 +18,7 @@
 declare(strict_types=1);
 require_once __DIR__ . '/../lib/render.php';
 require_once __DIR__ . '/../lib/tenancy.php';   // Phase 7 / T-1: the scoping seam
+require_once __DIR__ . '/../lib/client_filter.php';
 require_once __DIR__ . '/../lib/lan.php';
 require_once __DIR__ . '/../lib/lan_deploy.php';
 require_once __DIR__ . '/../lib/installer_delivery.php';
@@ -306,7 +307,12 @@ if ($isAdmin && $deployOn && $lanOn && $tree) {
 
 // Navigation metadata uses the same client list boundary as the existing client picker.
 $networkClients = tenant_query(db(), 'SELECT id, name FROM clients WHERE tenant_id = ? ORDER BY name', [tenant_require()])->fetchAll();
-$selectedClient = isset($_GET['client']) && is_string($_GET['client']) && ctype_digit($_GET['client']) ? (int)$_GET['client'] : null;
+// The client filter that stays across Alerts, Updates, Software and Network (audit D, D12): a client chosen
+// on another list opens here too. Any other number in ?client= ("Unassigned" is 0) is this page's own
+// choice, as before, and is never remembered.
+$clientChoice = mp_client_filter($networkClients);
+$rawClient = is_string($_GET['client'] ?? null) && ctype_digit($_GET['client']) ? (int)$_GET['client'] : null;
+$selectedClient = $clientChoice['client'] !== null ? $clientChoice['client']['id'] : $rawClient;
 $networkClient = null;
 foreach ($networkClients as $candidate) if ((int)$candidate['id'] === $selectedClient) $networkClient = $candidate;
 $scanCounts = [];
@@ -325,8 +331,8 @@ layout_header('Network', $user);
 ?>
 <link rel="stylesheet" href="assets/css/fleet-screens.css?v=<?= e(MP_ASSET_VER) ?>-fleet5">
 <?php if ($networkClient === null): ?><link rel="stylesheet" href="assets/css/network-navigation.css?v=<?= e(MP_ASSET_VER) ?>-network1"><?php endif; ?>
-<?php if ($networkClient !== null): render_network_navigation($networkClient, 'scan', $isAdmin); else: ?>
-<div class="page-head"><h2>Network</h2></div><p class="page-sub">Choose a client to see its network sources.</p>
+<?php if ($networkClient !== null): render_network_navigation($networkClient, 'scan', $isAdmin); echo mp_client_filter_chip($clientChoice, 'network.php', [], false); else: ?>
+<?php mp_page_head('Network', ['summary' => 'Choose a client to see its network sources.']); ?>
 <?php endif; ?>
 <?php render_snmp_monitoring_gate_notice(snmp_monitoring_gate_notice($user, tenant_require(), $networkClient === null ? null : (int)$networkClient['id'])); ?>
 <form method="get" class="network-client-picker">

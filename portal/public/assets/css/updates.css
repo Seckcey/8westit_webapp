@@ -219,3 +219,10 @@
 .upd-more-menu{flex:1 1 100%;display:flex;flex-wrap:wrap;justify-content:flex-end;gap:6px}
 .upd-more-menu[hidden]{display:none}
 @media(max-width:1150px){.upd-stack .upd-more-menu{justify-content:flex-start}.upd-form-link{align-self:flex-start;padding-bottom:0}}
+
+/* The client filter that stays across Alerts, Updates, Software and Network (lib/client_filter.php). */
+.client-filter{display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px;margin:10px 0 16px;font-size:14px}
+.client-filter-chip{display:inline-flex;align-items:center;gap:6px;padding:4px 12px;border-radius:var(--r-pill);background:var(--mp-neutral-bg);color:var(--ink)}
+.client-filter-clear{font-weight:600}
+.client-filter-pick label{display:inline-flex;align-items:center;gap:8px;font-weight:600}
+.client-filter-pick select{width:auto;min-height:32px;margin:0}
