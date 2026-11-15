@@ -172,15 +172,21 @@ test('R2-F5: push-deploy rejects the posted client before any dependent read', (
   const ownership = block.indexOf('SELECT id FROM clients WHERE id = ? AND tenant_id = ?');
   const subnet = block.indexOf("$s24 =");
   const nodeRead = block.indexOf('FROM lan_nodes');
-  const keyRead = block.indexOf('FROM enrollment_keys');
+  // The key and single-node reads moved into tenant-bounded lan.php helpers (2026-11-15).
+  const keyRead = block.indexOf('lan_deploy_deployment_row(');
+  const targetRead = block.indexOf('lan_deploy_target_node(');
   const credRead = block.indexOf('FROM lan_deploy_creds');
   const senderRead = block.indexOf('$sender = lan_wol_sender_for(');
-  const bind = block.indexOf('$co->execute([$clientId, tenant_require()]);');
+  const bind = block.indexOf('$co->execute([$clientId, $tenantId]);');
   const refusal = block.indexOf("if (!$co->fetch()) return ['err', 'Pick a valid client.'];");
   assert.ok(ownership >= 0 && bind > ownership && refusal > bind && subnet > refusal
-      && nodeRead > refusal && keyRead > refusal && credRead > refusal && senderRead > refusal,
+      && nodeRead > refusal && keyRead > refusal && targetRead > refusal && credRead > refusal && senderRead > refusal,
     'the exactly bound client-ownership refusal must precede subnet, node, key, credential, and WOL-sender processing');
   assert.match(block, /if \(!\$co->fetch\(\)\) return \['err', 'Pick a valid client\.'\]/);
+  assert.match(block, /if \(\$clientId <= 0\) return \['err', 'Pick a client\.'\];/,
+    'a deploy always names a client: a client-less key or node has no tenant');
+  assert.match(block, /\$sender = lan_wol_sender_for\(db\(\), \$clientId, \$targets\[0\], \$tenantId\)/,
+    'the sender is picked inside the acting tenant');
   assert.match(DB, /a foreign posted client refuses while the own client advances/);
   assert.match(DB, /pre-fix id-only client lookup accepts the foreign client/);
 });

@@ -267,6 +267,7 @@ jobs:
         run: |
           php portal/tests/remote_readiness_db_test.php
           php portal/tests/tenancy_db_test.php
+          php portal/tests/lan_tenant_scope_mysql_test.php
           php portal/tests/script_dispatch_mysql_test.php
           php portal/tests/android_management_mysql_test.php
           php portal/tests/native_operations_mysql_test.php
