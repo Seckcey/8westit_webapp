@@ -262,12 +262,13 @@ function render_agent_workspace(array $ctx): void
       // state in words beside a status dot; under it, when it started and how long it took, then what came
       // back. Beside the list on a wide screen while the Run tab is open; at the foot of the window
       // otherwise, raised above the page. The bar folds it to that one line, and the person's choice is
-      // kept for them (assets/js/computer_status_tile.js). ──
-      $tileUser = function_exists('current_user') ? current_user() : null;
-      $tileKey  = 'mp.computerTile.folded.' . (is_array($tileUser) ? (int)($tileUser['id'] ?? 0) : 0); ?>
+      // kept for them (assets/js/computer_status_tile.js), under the signed-in person's id from agent.php.
+      // Without one, nothing is kept: the tile starts open and folds for this page only. ──
+      $tileUid = (int)($ctx['userId'] ?? 0);
+      $tileKey = $tileUid > 0 ? 'mp.computerTile.folded.' . $tileUid : ''; ?>
 <section class="card qa-panel cp-tile" id="qa-output-card" aria-labelledby="qa-out-title" data-tile-key="<?= e($tileKey) ?>" data-tile-live="qa-out-live" hidden>
   <div class="cp-tile-bar">
-    <h3 class="cp-tile-title"><button type="button" class="cp-tile-fold" id="qa-panel-fold" aria-expanded="true" aria-controls="qa-out-body" data-tile-fold><span class="cp-tile-dot" aria-hidden="true"></span><span class="cp-tile-name" id="qa-out-title">Result</span><span class="tag tag-sev-info" id="qa-out-tag"></span><span class="cp-tile-more" data-tile-more hidden></span><span class="cp-tile-chev" aria-hidden="true"></span></button></h3>
+    <h3 class="cp-tile-title"><button type="button" class="cp-tile-fold" id="qa-panel-fold" aria-expanded="true" aria-controls="qa-out-body" data-tile-fold><span class="cp-tile-dot" aria-hidden="true"></span><span class="cp-tile-sum"><span class="cp-tile-name" id="qa-out-title">Result</span><span class="tag tag-sev-info" id="qa-out-tag"></span><span class="cp-tile-more" data-tile-more hidden></span></span><span class="cp-tile-chev" aria-hidden="true"></span></button></h3>
     <span class="qa-panel-buttons">
       <button type="button" class="btn-sm btn-ghost" id="qa-panel-copy">Copy</button>
       <button type="button" class="btn-sm btn-ghost" id="qa-panel-hide">Close</button>

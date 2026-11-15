@@ -445,17 +445,24 @@ try {
     box = await panel(page).boundingBox();
     assert.ok(box.height <= 90, label + 'a slim bar: ' + box.height);
     assert.ok(box.y + box.height <= 900, label + 'still in view');
+    // the dot and the chevron hold the ends of the bar: only the words between them wrap, never the chevron
+    const ends = await page.evaluate(() => ['.cp-tile-dot', '.cp-tile-chev'].map((s) => { const r = document.querySelector('#qa-output-card ' + s).getBoundingClientRect(); return r.top + r.height / 2; }));
+    assert.ok(Math.abs(ends[0] - ends[1]) <= 3, label + 'the chevron is on the dot\'s line: ' + JSON.stringify(ends));
     assert.ok(apart(box, await page.locator('#westy-bubble').boundingBox()), label + 'folded, still clear of Westy');
-    for (const sel of ['#qa-out-title', '#qa-out-tag', '[data-tile-more]', '#qa-panel-hide']) assert.ok(await page.locator(sel).isVisible(), label + sel + ' stays in the bar');
+    for (const sel of ['#qa-out-title', '#qa-out-tag', '[data-tile-more]']) assert.ok(await page.locator(sel).isVisible(), label + sel + ' stays in the bar');
     assert.equal(await page.locator('#qa-panel-copy').isVisible(), false, label + 'Copy goes with what it copies');
+    // on a desktop Close stays in the folded bar; on a phone the folded bar is all one button that opens it
+    assert.equal(await page.locator('#qa-panel-hide').isVisible(), width !== 390, label + (width === 390 ? 'folded on a phone: the bar is the button' : 'Close stays in the bar'));
     assert.equal(await page.evaluate((k) => localStorage.getItem(k), KEY1), '1', label + 'kept for this person');
     if (width === 390) {
-      assert.ok((await fold.boundingBox()).height >= 44 && (await page.locator('#qa-panel-hide').boundingBox()).height >= 44, label + '44px targets');
+      const foldBox = await fold.boundingBox();
+      assert.ok(foldBox.height >= 44 && foldBox.width >= 240, label + 'a 44px button the width of the bar: ' + JSON.stringify(foldBox));
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), label + 'no sideways scrolling');
     }
     await page.keyboard.press('Space');
     assert.equal(await fold.getAttribute('aria-expanded'), 'true', label + 'Space opens it');
     assert.equal(await page.evaluate((k) => localStorage.getItem(k), KEY1), '0');
+    if (width === 390) assert.ok(await page.locator('#qa-panel-hide').isVisible() && (await page.locator('#qa-panel-hide').boundingBox()).height >= 44, label + 'open again, Close is back, 44px');
 
     // it never covers the page's footer: at the end of the page it sits above it
     await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));

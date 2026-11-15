@@ -8,13 +8,15 @@
  *   [data-tile-body]   what folding hides
  *   [data-tile-more]   "· 1 more running", filled by more()
  *   data-tile-live     the id of a polite live region outside the tile, written only when the state changes
- *   data-tile-key      where the person's choice is kept in this browser (the key names the signed-in person)
+ *   data-tile-key      where the person's choice is kept in this browser (the key names the signed-in person;
+ *                      empty when the page knows no one, and then nothing is kept)
  * and returns { show(state, words, title), more(running, waiting), reset() }.
  *
  * - A tile that was never folded starts open. Folding and opening are kept per person (localStorage; a
  *   browser that refuses storage simply starts open each time).
  * - A result that fails or runs late opens the tile again, so a failure never hides in the slim bar. That
- *   opening is not kept as the person's choice. A finished result leaves the tile as the person left it.
+ *   opening is not kept as the person's choice: the next result that is not a failure puts the tile back as
+ *   the person had it. A finished result leaves the tile as the person left it.
  * - The live region speaks when the title or the state changes, never on a poll that changed nothing.
  * - Text only: nothing here writes markup.
  */
@@ -45,6 +47,7 @@
     var live = document.getElementById(card.getAttribute('data-tile-live') || '');
     var key = card.getAttribute('data-tile-key') || '';
     var said = '';   // the title and state the tile last spoke, so a poll that changed nothing says nothing
+    var autoOpened = false;   // a failure or a late result opened the tile the person had folded
 
     function setFolded(folded) {
       card.classList.toggle('is-folded', folded);
@@ -54,6 +57,7 @@
     setFolded(key !== '' && stored(key) === '1');
     if (fold) fold.addEventListener('click', function () {
       var folded = !card.classList.contains('is-folded');
+      autoOpened = false;   // the person's own choice from here
       setFolded(folded);
       if (key) keep(key, folded ? '1' : '0');
     });
@@ -72,10 +76,17 @@
         var tone = TONE[state] || 'info';
         card.setAttribute('data-tile-tone', tone);
         card.classList.toggle('is-busy', BUSY[state] === true);
+        // The failure that opened the folded tile has passed: back to the person's choice (kept, or folded
+        // as they left it when nothing can be kept).
+        if (autoOpened && OPEN_AGAIN[tone] !== true) {
+          autoOpened = false;
+          var kept = key !== '' ? stored(key) : null;
+          setFolded(kept === null ? true : kept === '1');
+        }
         var now = (title || 'Result') + ': ' + (words || '');
         if (now === said) return;
         said = now;
-        if (OPEN_AGAIN[tone] === true && card.classList.contains('is-folded')) setFolded(false);
+        if (OPEN_AGAIN[tone] === true && card.classList.contains('is-folded')) { setFolded(false); autoOpened = true; }
         if (live) live.textContent = now;
       },
       // The other jobs on this computer that are still waiting or running.

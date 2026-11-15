@@ -1534,6 +1534,8 @@ if (workspace_enabled()) {
     render_agent_workspace([
         'id' => $id, 'isAdmin' => $isAdmin, 'toolsOn' => $toolsOn, 'csrf' => $csrf,
         'activeTab' => $activeTab, 'heartbeat' => (int)$agent['heartbeat_secs'],
+        // whose status-tile choice the page keeps (the result panel's fold, per person)
+        'userId' => (int)($user['id'] ?? 0),
         // Phase 5.1: pure work-summary chips from data this page already loads (plus the bounded
         // per-device alerts read above). Presentation only — no permission or behavior change.
         // Mac: patchOn=false so the summary never shows a misleading "No update scan yet" chip for a
