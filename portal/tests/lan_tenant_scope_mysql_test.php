@@ -89,7 +89,7 @@ $pdo->exec("CREATE TABLE agents (id INT PRIMARY KEY, tenant_id INT NOT NULL, cli
     hostname VARCHAR(128) NOT NULL, os_name VARCHAR(128) NOT NULL DEFAULT 'Windows 11 Pro',
     capabilities_json TEXT NULL, last_seen_at DATETIME NULL, heartbeat_secs INT NOT NULL DEFAULT 60,
     local_ip VARCHAR(45) NOT NULL DEFAULT '', is_archived TINYINT NOT NULL DEFAULT 0) ENGINE=InnoDB");
-$pdo->exec("CREATE TABLE lan_nodes (id INT PRIMARY KEY, client_id INT NULL, agent_id INT NOT NULL,
+$pdo->exec("CREATE TABLE lan_nodes (id INT AUTO_INCREMENT PRIMARY KEY, client_id INT NULL, agent_id INT NOT NULL,
     ip VARCHAR(45) NOT NULL, mac VARCHAR(17) NOT NULL DEFAULT '', hostname VARCHAR(128) NOT NULL DEFAULT '',
     os_guess VARCHAR(16) NOT NULL DEFAULT '', open_ports VARCHAR(64) NOT NULL DEFAULT '',
     is_online TINYINT NOT NULL DEFAULT 1, is_gateway TINYINT NOT NULL DEFAULT 0,
