@@ -632,11 +632,13 @@ mp_computer_confirm_dialog($agent);
 
 // "Open terminal" for this computer. It is a link to the terminal page with this computer chosen: opening
 // a session is still that page's own button, checked and audited by terminal_open.php. It is offered where
-// that page would offer the computer to this person: an admin or technician (its own gate), a computer
-// that says it can open a terminal (its own filter), and the live channel the terminal runs over set up.
+// that page would offer the computer to this person: someone who may open its shell (the shell runs as SYSTEM, so
+// an administrator only, Frank 2026-11-15; terminal_open.php refuses anyone else on its own), a computer that says
+// it can open a terminal (its own filter), and the live channel the terminal runs over set up.
 // Offline, the computer's button there is disabled, so the link is not offered.
+require_once __DIR__ . '/../lib/terminal_grant.php';
 $canTerminal = $isWindows && $online && rt_enabled()
-    && in_array($user['role'] ?? '', ['admin', 'tech'], true)
+    && mp_term_role_may_open((string)($user['role'] ?? ''), 'system')
     && mp_agent_supports_capability($agent, 'terminal');
 $render_pagehead = function () use ($online, $agent, $wolMac, $wolSender, $wolVerdict, $csrf, $isoBadge, $canWake, $agentPlatform, $remoteDecision, $isAdmin, $toolsOn, $liveUptime, $liveUser, $rdRepairAgentOk, $curVer, $canTerminal): void {
     // The one computer head (lib/computer_head.php), shared with the Mac and Linux page. It decides what to

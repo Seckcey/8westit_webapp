@@ -680,17 +680,6 @@ return [
         'enabled' => true,
     ],
 
-    // --- Live Terminal (Phase 5.2) ---
-    // RELEASE SWITCH — DEFAULT OFF. While false (or missing), the device Console tab shows no terminal
-    // and terminal_action.php refuses every request (503). Flip true only as an approved release: it
-    // exposes an admin-only sequential command console over the EXISTING job queue (real-time-first,
-    // poll fallback) — human-directed remote administration, not automation. Closing the terminal view
-    // never cancels a queued/running command (the transport has no remote cancel), and command text /
-    // output are never written to logs or audit detail.
-    'terminal' => [
-        'enabled' => false,
-    ],
-
     // --- Vulnerability / USB visibility evidence (Phase 6.2a) ---
     // RELEASE SWITCH — DEFAULT OFF. Sensing-only evidence surface: while off (or the block/key
     // is missing), the device page's "Security posture" section renders nothing and touches no

@@ -19,8 +19,11 @@
  *
  * Gate order (the established fetch-endpoint contract):
  *   enforce_https → current_user (401) → admin/tech (403) → POST (405) → csrf_check
- *   → action (400) → [open: realtime on (503) → device owned + not archived (404) → 'terminal'
- *   capability (409) → RT-online (409) → audit → mint → backend open] / [close: device (404) → audit]
+ *   → action (400) → [open: mode known (400) → role may open that mode (403; the SYSTEM shell is
+ *   admin-only) → realtime on (503) → device owned + not archived (404) → typed confirmation
+ *   matches the computer's name (400) → 'terminal' capability (409) → RT-online (409) → audit
+ *   → mint → backend open] / [close: device (404) → audit]
+ *   Modes and roles: docs/TERMINAL_USER_SHELL_DESIGN.md.
  *
  * LEAK POLICY: term_in/term_out bytes NEVER touch MySQL or logs (spec §3) — this file contains no
  * error_log()/file_put_contents() call at all, and the audit-detail helpers cannot receive content.
@@ -72,11 +75,24 @@ if ($action !== 'open') json_err('Unsupported terminal action.', 400);
 
 /* ── open ─────────────────────────────────────────────────────────────────────────────────────── */
 
+// The shell mode and who may open it (Frank, 2026-11-15: only admins open the admin shell). This
+// is the decision itself, not the button: it runs before anything is looked up, audited or minted.
+$mode = (string)($_POST['mode'] ?? '');
+if (!array_key_exists($mode, mp_term_mode_roles())) json_err('Choose which shell to open.', 400);
+if (!mp_term_role_may_open($role, $mode)) {
+    json_err('Only administrators can open the admin shell on a computer.', 403);
+}
+
 if (!rt_enabled()) json_err('The real-time channel is not configured on this Milepost installation.', 503);
 
 $tenantId = tenant_require();
 $agent = mp_term_open_find_agent($tenantId, $agentId);
 if ($agent === null) json_err('Not found', 404);
+
+// The typed confirmation is checked here, not only in the dialog: the computer's name must match.
+if (!mp_term_confirm_matches($agent, (string)($_POST['confirm'] ?? ''))) {
+    json_err('Type the computer\'s name to confirm which computer you are opening the shell on.', 400);
+}
 
 // Capability gate (spec §7): the button is hidden for incapable agents, and the endpoint refuses
 // honestly — a 1.23.x agent can never spawn ConPTY, so it is told apart from a refusal.
@@ -98,7 +114,7 @@ $secret = mp_term_service_secret();
 if ($secret === '') json_err('The terminal is not configured on this Milepost installation.', 503);
 
 // Spec §3 order: audit the open (user + agent + geometry only) → mint.
-audit($uid, $agentId, 'terminal_open', mp_term_audit_open_detail($cols, $rows));
+audit($uid, $agentId, 'terminal_open', mp_term_audit_open_detail($mode, $cols, $rows));
 
 $snonce = mp_term_new_snonce();
 $now    = time();

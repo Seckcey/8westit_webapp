@@ -18,8 +18,10 @@
  *   4. states honestly that sessions are NOT recorded (spec §3: term_in/term_out bytes never touch
  *      MySQL or backend logs — only the open/close audit pair is kept, user+agent+duration+reason).
  *
- * The terminal runs a PowerShell console as the device's SYSTEM service account — the same trust
- * class as running a script on the device, which is why the same admin/tech + tenant gates apply.
+ * The terminal runs a PowerShell console as the device's SYSTEM service account (the admin shell).
+ * Frank's ruling (2026-11-15): only administrators open the admin shell. Technicians still reach the
+ * page, and are told so; the modes each role may open come from mp_term_allowed_modes(), the same
+ * list terminal_open.php enforces (docs/TERMINAL_USER_SHELL_DESIGN.md).
  */
 declare(strict_types=1);
 require_once __DIR__ . '/../lib/render.php';
@@ -42,6 +44,7 @@ $tenantId = tenant_require();
 // Device grid: tenant-scoped through the seam (belt-and-suspenders client predicate, same as
 // index.php), then filtered to the capability that actually matters — 'terminal' (Windows,
 // agent ≥ 1.24.0) — so a device that cannot open a console is never offered.
+$modes   = mp_term_allowed_modes($role);
 $devices = [];
 $st = tenant_prepare($pdo,
     'SELECT a.id, a.hostname, a.display_name, a.os_name, a.agent_version, a.capabilities_json,
@@ -50,7 +53,7 @@ $st = tenant_prepare($pdo,
       WHERE a.is_archived = 0 AND a.tenant_id = ?
       ORDER BY c.name IS NULL, c.name, a.hostname');
 $st->execute([$tenantId, $tenantId]);
-foreach ($st->fetchAll() as $a) {
+foreach ($modes ? $st->fetchAll() : [] as $a) {
     if (!mp_agent_supports_capability($a, 'terminal')) continue;
     $devices[] = $a;
 }
@@ -87,7 +90,9 @@ layout_header('Terminal', $user, true, false, $wsOrigin);
     which computer, how long it lasted, and why it ended.</div>
 </div>
 
-<?php if (!$rtOn || $wsUrl === ''): ?>
+<?php if (!$modes): ?>
+  <p class="alert alert-info" data-term-admin-only>Only administrators can open the admin shell on a computer.</p>
+<?php elseif (!$rtOn || $wsUrl === ''): ?>
   <p class="alert alert-info">The terminal is not set up on this Milepost installation yet. Everything else
     keeps working.</p>
 <?php endif; ?>
@@ -95,6 +100,7 @@ layout_header('Terminal', $user, true, false, $wsOrigin);
 <div id="mp-term" data-csrf="<?= e($csrf) ?>" data-ws-url="<?= e($wsUrl) ?>"
      data-idle-secs="<?= MP_TERM_IDLE_SECS ?>" data-max-age-secs="<?= MP_TERM_MAX_AGE_SECS ?>">
 
+  <?php if ($modes): ?>
   <section class="card" id="mp-term-picker">
     <div class="card-head"><h3>Choose a computer</h3></div>
     <?php if (!$devices): ?>
@@ -140,6 +146,7 @@ layout_header('Terminal', $user, true, false, $wsOrigin);
       </div>
     <?php endif; ?>
   </section>
+  <?php endif; ?>
 
   <section class="card" id="mp-term-session" hidden>
     <div class="card-head">

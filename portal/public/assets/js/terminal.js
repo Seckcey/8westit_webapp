@@ -282,7 +282,23 @@
   }
 
   /* ── open ────────────────────────────────────────────────────────────────────────────────── */
-  function openSession(agentId, name) {
+  // The typed confirmation, in the shared in-page dialog (assets/js/confirm.js). terminal_open.php checks
+  // the typed name again and refuses a mismatch, so this only asks.
+  function askThenOpen(agentId, name) {
+    if (S || typeof window.mpConfirm !== 'function') return;
+    window.mpConfirm({
+      title: 'Open the admin shell on ' + name + '?',
+      body: 'This opens PowerShell as SYSTEM. Commands have full control of the computer.',
+      ok: 'Open admin shell',
+      danger: true,
+      field: { label: 'Type the computer name to continue', value: '' }
+    }).then(function (typed) {
+      if (typeof typed !== 'string') return;
+      openSession(agentId, name, typed);
+    });
+  }
+
+  function openSession(agentId, name, typed) {
     if (S) return;
     sessionCard.hidden = false;
     deviceEl.textContent = name;
@@ -299,7 +315,7 @@
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       credentials: 'same-origin',
-      body: new URLSearchParams({ csrf: CSRF, action: 'open', agent_id: String(agentId), cols: String(cols), rows: String(rows) })
+      body: new URLSearchParams({ csrf: CSRF, action: 'open', mode: 'system', confirm: typed, agent_id: String(agentId), cols: String(cols), rows: String(rows) })
     })
       .then(function (r) { return r.json(); })
       .then(function (d) {
@@ -326,7 +342,7 @@
   for (var i = 0; i < openBtns.length; i++) {
     (function (btn) {
       btn.addEventListener('click', function () {
-        openSession(parseInt(btn.getAttribute('data-term-open'), 10), btn.getAttribute('data-name') || 'device');
+        askThenOpen(parseInt(btn.getAttribute('data-term-open'), 10), btn.getAttribute('data-name') || 'device');
       });
     })(openBtns[i]);
   }

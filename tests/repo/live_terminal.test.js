@@ -1,193 +1,58 @@
 'use strict';
 
 /**
- * PHASE 5.2 — LIVE BACKGROUND TERMINAL GUARD (test-only).
+ * RETIRED QUEUED TERMINAL GUARD (test-only).
  *
- * Runs automatically in CI via `node --test "tests/repo/*.test.js"`. Proves, without a database, network,
- * production, or Mission Control:
+ * Runs in CI via `node --test "tests/repo/*.test.js"`. The Phase 5.2 "live background terminal"
+ * (portal/public/terminal_action.php + portal/lib/terminal_panel.php, behind terminal.enabled) was a
+ * compatibility side door: admin-only, but it queued raw PowerShell/cmd jobs on any agent in the
+ * tenant without agent.php's platform check, and nothing posted to it. It was deleted on 2026-11-15
+ * (docs/TERMINAL_USER_SHELL_DESIGN.md §1). This guard keeps it gone:
  *
- *   1. the hermetic Phase 5.2 PHP test passes (DEFAULT-OFF gate, validation, audit no-leak) and is hermetic;
- *   2. terminal_enabled() is a DEFAULT-OFF, fail-closed release switch; the endpoint gates in the right
- *      order (auth → admin → POST → CSRF → kill-switch → 404-archived) and is admin-only server-side;
- *   3. the enqueue helper reuses the authoritative RT-first / poll-fallback pattern with the guarded demotion
- *      (no second engine, no phantom-running strand, no double-run);
- *   4. NO-LOG PROOF: neither new file calls error_log()/file_put_contents()/fwrite(); the audit detail comes
- *      only from the safe helper; the command payload is never echoed/audited;
- *   5. Console uses one canonical queued-command form with signed-in operator provenance;
- *      the private duplicate renderer is retired and shared job restoration stays available;
- *   6. the separate interactive terminal is covered by realtime_terminal.test.js;
- *   7. the release switch is DEFAULT-OFF in the sample config and listed in CLAUDE.md's kill-switch set;
- *   8. the slice touches exactly its declared paths; docs are honest.
+ *   1. the endpoint, its library and its PHP test do not exist, and nothing in the portal names them;
+ *   2. the sample config carries no terminal.enabled switch for it;
+ *   3. the device Console keeps one canonical queued-command form (agent.php queue_job) with
+ *      signed-in operator provenance.
+ *
+ * The interactive terminal (terminal.php / terminal_open.php) is covered by realtime_terminal.test.js.
  */
 
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
-const crypto = require('node:crypto');
 const { execFileSync } = require('node:child_process');
 
-const { REPO_ROOT, changedFiles } = require('./_helpers');
-
-const IN_CI = process.env.GITHUB_ACTIONS === 'true';
+const { REPO_ROOT } = require('./_helpers');
 
 function read(rel) { return fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8'); }
 function readN(rel) { return read(rel).replace(/\r\n/g, '\n'); }
-function sha256(s) { return crypto.createHash('sha256').update(s).digest('hex'); }
 
-const LIB = readN('portal/lib/terminal_panel.php');
-const ENDPOINT = readN('portal/public/terminal_action.php');
 const AGENT = readN('portal/public/agent.php');
 const WS = readN('portal/lib/agent_workspace.php');
 const SAMPLE = readN('portal/config/config.sample.php');
-const CLAUDE = readN('CLAUDE.md');
 
-const PHP_TEST_REL = 'portal/tests/terminal_test.php';
-const SPRINT_MARKER = PHP_TEST_REL;
-
-function stripPhpComments(src) {
-  return src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|\s)\/\/[^\n]*/g, '$1').replace(/(^|\s)#[^\n]*/g, '$1');
-}
-/** PHP single-quoted SQL escapes `\'` — unescape so quote-anchored patterns match the SQL literals. */
-function unescape(src) { return src.replace(/\\'/g, "'"); }
-function phpFunction(src, name) {
-  const i = src.indexOf(`function ${name}(`);
-  assert.ok(i >= 0, `function ${name}() must exist`);
-  const end = src.indexOf('\n}\n', i);
-  assert.ok(end >= 0, `function ${name}() must terminate`);
-  return src.slice(i, end + 3);
-}
-function runPhp(t) {
-  let stdout;
-  try {
-    stdout = execFileSync('php', [PHP_TEST_REL], { cwd: REPO_ROOT, encoding: 'utf8' });
-  } catch (e) {
-    if (e && e.code === 'ENOENT') {
-      if (IN_CI) assert.fail('php is unavailable in CI — the Phase 5.2 behavioural test must not skip');
-      t.skip('php CLI not available locally');
-      return { skipped: true };
-    }
-    assert.fail(`PHP terminal test failed:\n${(e.stdout || '') + (e.stderr || '')}`);
-  }
-  const m = stdout.match(/^MP_TEMP_ROOT=(.+)$/m);
-  return { skipped: false, stdout, tempRoot: m ? m[1].trim() : null };
-}
-function outsideRepo(p) {
-  const norm = (s) => s.replace(/\\/g, '/').toLowerCase();
-  return !norm(p).startsWith(norm(REPO_ROOT) + '/');
-}
-
-/* ── 1. Hermetic behavioural proof. ────────────────────────────────────────────────────────────────── */
-
-test('the Phase 5.2 PHP test passes and is hermetic (fixture outside the checkout)', (t) => {
-  assert.ok(fs.existsSync(path.join(REPO_ROOT, PHP_TEST_REL)), `${PHP_TEST_REL} must exist`);
-  const r = runPhp(t);
-  if (r.skipped) return;
-  assert.match(r.stdout, /PHASE 5\.2 TERMINAL TESTS PASSED/, r.stdout);
-  assert.ok(r.tempRoot && outsideRepo(r.tempRoot), `the fixture must live outside the checkout: ${r.tempRoot}`);
-  assert.match(r.tempRoot, /[\\/]mp-p52-[0-9a-f]+$/i, `the fixture must use the mp-p52- prefix: ${r.tempRoot}`);
-  assert.ok(!fs.existsSync(r.tempRoot), 'the test must remove its temporary fixture on exit');
-});
-
-test('the Phase 5.2 PHP test source is hermetic and asserts the no-leak proof', () => {
-  const SRC = readN(PHP_TEST_REL);
-  assert.match(SRC, /sys_get_temp_dir\s*\(/, 'fixture under the OS temp dir');
-  assert.match(SRC, /mp-p52-/, 'unique fixture prefix');
-  assert.match(SRC, /register_shutdown_function/, 'immediate cleanup');
-  assert.ok(!/dirname\(__DIR__\)\s*\.\s*['"]\/config/.test(SRC), 'must not construct the checkout config path');
-  assert.match(SRC, /sentinel command cannot appear/, 'must assert the audit no-leak proof');
-});
-
-/* ── 2. Release switch + endpoint gate order. ──────────────────────────────────────────────────────── */
-
-test('terminal_enabled() is a DEFAULT-OFF, fail-closed, injectable release switch', () => {
-  const fn = phpFunction(LIB, 'terminal_enabled');
-  assert.match(fn, /function terminal_enabled\(\?array \$t = null\)/, 'injectable (?array $t = null)');
-  assert.match(fn, /return !empty\(\$t\['enabled'\]\)/, 'only a truthy enabled opens it (missing/malformed = OFF)');
-  assert.ok(!/return true/.test(fn), 'must never default ON');
-});
-
-test('terminal_action.php gates in the correct order and is admin-only server-side', () => {
-  // Require auth.php (transitively bootstrap) — not a bare-bootstrap lib (CLAUDE.md JSON-endpoint rule).
-  assert.match(ENDPOINT, /require_once __DIR__ \. '\/\.\.\/lib\/auth\.php'/, 'must require auth.php');
-  const CODE = stripPhpComments(ENDPOINT);   // order is checked in code, not the docblock prose
-  const order = ['enforce_https', 'current_user', "'admin'", 'REQUEST_METHOD', 'csrf_check', 'terminal_enabled',
-    'is_archived=0', 'mp_terminal_validate', 'mp_terminal_enqueue', 'audit('];
-  let last = -1;
-  for (const tok of order) {
-    const at = CODE.indexOf(tok);
-    assert.ok(at > last, `gate/step "${tok}" must appear in order (after the previous step)`);
-    last = at;
-  }
-  // Exact status codes.
-  assert.match(ENDPOINT, /json_err\('Unauthorized', 401\)/, '401 without a session');
-  assert.match(ENDPOINT, /!== 'admin'\) json_err\([^)]*403\)/, 'admin-only → 403');
-  assert.match(ENDPOINT, /json_err\('POST required', 405\)/, 'non-POST → 405');
-  assert.match(ENDPOINT, /!terminal_enabled\(\)\) json_err\([^)]*503\)/, 'kill-switch off → 503');
-  assert.match(ENDPOINT, /json_err\('Not found', 404\)/, 'missing/archived agent → 404');
-  // Device boundary, STRENGTHENED 2026-08-09. This used to pin a bare existence check
-  // (`SELECT id FROM agents WHERE id=? AND is_archived=0`), which answers "does this device exist"
-  // — the wrong question, because $_POST['agent_id'] is attacker-controlled and every other gate in
-  // this endpoint concerns WHAT runs and BY WHICH ROLE, never WHOSE MACHINE. T-7 (2026-08-10)
-  // delivered the tenant predicate the 2026-08-09 strengthening anticipated — explicitly in the
-  // SQL, per the verify-don't-rewrite decision — so the pin now demands the predicated form.
-  assert.match(ENDPOINT,
-    /tenant_prepare\(db\(\), 'SELECT a\.id FROM agents a JOIN clients c ON c\.id = a\.client_id AND c\.tenant_id = \? WHERE a\.id=\? AND a\.is_archived=0'\)/,
-    'device boundary: OWNERSHIP via the tenancy seam, tenant-predicated (T-7), and not-archived only');
-  // current_user(), NOT require_login() (which would redirect a fetch to login.php).
-  assert.ok(!/require_login\s*\(/.test(ENDPOINT), 'must use current_user(), not require_login()');
-});
-
-/* ── 3. Enqueue reuses the authoritative RT-first / poll-fallback pattern. ─────────────────────────── */
-
-test('mp_terminal_enqueue() delegates to the SHARED RT-first orchestration (Phase 1.6 slice 4)', () => {
-  // The tracked follow-up this guard's original in-body SQL pins anticipated: the third inline
-  // copy of the mint→push→demote pattern is gone. The safety semantics it pinned (pre-claimed RT
-  // mint, the AND status='running' no-double-run demotion, the polling floor) now live in — and
-  // are pinned + hermetically proven for — lib/job_dispatch.php (phase1_6_job_mint.test.js +
-  // portal/tests/job_dispatch_test.php). Here we pin the delegation itself, so the terminal can
-  // never drift back to a private transport copy.
-  const fn = unescape(phpFunction(LIB, 'mp_terminal_enqueue'));
-  assert.match(fn, /mp_job_dispatch_rt\(db\(\), \$agentId, \$userId, \$type, \$payload\)/,
-    'the enqueue must delegate to the shared dispatcher');
-  assert.ok(!/INSERT INTO jobs|UPDATE jobs/i.test(fn), 'no inline transport SQL may return to the terminal');
-  // The dispatcher itself must still carry the load-bearing semantics this test historically pinned.
-  const dispatcher = readN('portal/lib/job_dispatch.php');
-  assert.match(dispatcher, /'status' => 'running', 'delivered_via' => 'realtime'/, 'pre-claimed RT mint survives in the dispatcher');
-  assert.match(readN('portal/lib/jobs.php'), /WHERE id=\? AND status='running'/, "the AND status='running' demotion guard survives in the mint lib");
-  // It must NOT invent a new transport/table or write output/exit itself.
-  for (const forbidden of [/CREATE TABLE/i, /websocket/i, /new PDO/i, /'exit_code'/, /SET output/i]) {
-    assert.doesNotMatch(fn, forbidden, `enqueue must not ${forbidden} — it only mints a jobs row`);
+test('the queued terminal endpoint, its library and its test are gone', () => {
+  for (const rel of ['portal/public/terminal_action.php', 'portal/lib/terminal_panel.php', 'portal/tests/terminal_test.php']) {
+    assert.ok(!fs.existsSync(path.join(REPO_ROOT, rel)), `${rel} must stay deleted`);
   }
 });
 
-test('mp_terminal_validate() allows only powershell/cmd and bounds the command', () => {
-  const fn = phpFunction(LIB, 'mp_terminal_validate');
-  assert.match(fn, /in_array\(\$type, \['powershell', 'cmd'\], true\)/, 'only interactive shells');
-  assert.match(fn, /MP_TERMINAL_MAX_COMMAND_CHARS/, 'must bound the command length');
-  assert.ok(!/'restart'|'message'|'patch|'winget|'rustdesk/.test(fn), 'must not admit non-terminal job types');
-});
-
-/* ── 4. NO-LOG PROOF. ─────────────────────────────────────────────────────────────────────────────── */
-
-test('no command text or output can reach logs or audit detail', () => {
-  // Neither new file writes to a log or the filesystem (checked in code, not the docblock that PROMISES this).
-  for (const src of [stripPhpComments(LIB), stripPhpComments(ENDPOINT)]) {
-    for (const sink of [/error_log\s*\(/, /file_put_contents\s*\(/, /\bfwrite\s*\(/, /\bfopen\s*\(/, /syslog\s*\(/]) {
-      assert.doesNotMatch(src, sink, `the new code must not write logs/files (${sink})`);
-    }
+test('nothing in the portal names the retired endpoint or its helpers', () => {
+  const files = execFileSync('git', ['ls-files', '-z', 'portal'], { cwd: REPO_ROOT, encoding: 'utf8' })
+    .split('\0').filter((f) => /\.(php|js)$/.test(f));
+  const offenders = [];
+  for (const rel of files) {
+    if (!fs.existsSync(path.join(REPO_ROOT, rel))) continue;
+    const src = read(rel);
+    if (/terminal_action\.php|terminal_panel\.php|mp_terminal_enqueue|terminal_enabled\(/.test(src)) offenders.push(rel);
   }
-  // The audit detail is produced ONLY by the safe helper, and that helper cannot receive the command.
-  assert.match(ENDPOINT, /audit\(\(int\)\$user\['id'\], \$agentId, 'terminal_run', mp_terminal_audit_detail\(/,
-    'the audit call must use the safe detail helper');
-  assert.ok(!/audit\([^)]*\$payload/.test(ENDPOINT), 'the payload must never be passed to audit()');
-  const detail = phpFunction(LIB, 'mp_terminal_audit_detail');
-  assert.match(detail, /function mp_terminal_audit_detail\(string \$type, string \$via, int \$jobId\)/,
-    'the audit-detail signature must not accept a command/output argument');
-  assert.ok(!/\$payload|\$output|\$cmd/.test(detail), 'the audit-detail body must not reference a command/output');
+  assert.deepEqual(offenders, [], 'no portal file may reference the retired queued terminal');
 });
 
-/* ── 5. Panel safety. ─────────────────────────────────────────────────────────────────────────────── */
+test('the sample config has no terminal.enabled switch', () => {
+  assert.doesNotMatch(SAMPLE, /'terminal' => \[\s*'enabled'/, 'the retired switch must not come back');
+});
 
 test('Console keeps one canonical queued-command form and the compatibility terminal stays unmounted', () => {
   assert.doesNotMatch(AGENT, /\$render_terminal|render_terminal_panel|terminal_action\.php/,
@@ -202,7 +67,6 @@ test('Console keeps one canonical queued-command form and the compatibility term
   assert.match(AGENT, /<option value="restart">Restart this computer<\/option>/, 'Restart remains available');
   assert.match(AGENT, /\$render_runcmd\(\);/, 'the classic fallback keeps the same form');
   assert.match(AGENT, /repair_reconciliation\.php/, 'historical closeout remains available');
-  assert.doesNotMatch(LIB, /function render_terminal_panel|<script>/, 'the private duplicate renderer is retired');
   assert.doesNotMatch(WS, /termOwns|term-card/, 'the retired panel must not suppress shared job restoration');
   // the third argument is "reveal": false means the page is never scrolled to the panel on arrival
   assert.match(WS, /if \(j\.running\) watch\(j\.id, jobTitle\(j\), false, 'loading'\)/,
@@ -210,19 +74,3 @@ test('Console keeps one canonical queued-command form and the compatibility term
   assert.match(AGENT, /\$WS_TAB_ALLOW = \['overview','actions','console','software','scripts','timeline','performance','details'\]/,
     'the tab allowlist must stay byte-identical (no new terminal tab)');
 });
-
-/* ── 6. Transport untouched (no second engine, no schema). ─────────────────────────────────────────── */
-
-/* ── 7. Release switch is DEFAULT-OFF + documented. ────────────────────────────────────────────────── */
-
-test('config.sample.php ships terminal.enabled=false and documents it as a release switch', () => {
-  assert.match(SAMPLE, /'terminal' => \[\s*'enabled' => false,\s*\]/, 'the sample must ship terminal DEFAULT OFF');
-  const at = SAMPLE.indexOf("'terminal' =>");
-  const doc = SAMPLE.slice(Math.max(0, at - 700), at);
-  assert.match(doc, /RELEASE SWITCH|DEFAULT OFF/i, 'must present it as a DEFAULT-OFF release switch');
-  assert.match(doc, /admin-only/i, 'must state admin-only');
-  assert.match(doc, /no remote cancel|not automation/i, 'must state the honesty/human-directed posture');
-});
-
-/* ── 8. Scope + doc honesty. ───────────────────────────────────────────────────────────────────────── */
-

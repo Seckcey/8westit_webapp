@@ -1,0 +1,190 @@
+# PowerShell from Milepost without RustDesk: admin shell and user shell
+
+Status: design, for the coordinator's security ruling before any agent code. Builder: mp-shell.
+Base: `main` at `ab76df3f`.
+
+Frank's request (2026-11-15): "We need to be able to open a powershell in windows, as admin or not,
+in milepost without having to use rustdesk." His permission ruling: "only admins can access the
+admin shell and techs can access the non-admin". Reading used here: admins may open either shell,
+technicians only the user shell.
+
+## 1. What exists today
+
+| Piece | What it does |
+|---|---|
+| `portal/public/terminal.php` + `assets/js/terminal.js` | Device picker and xterm.js console |
+| `portal/public/terminal_open.php` | `open`: checks, audits `terminal_open`, mints grant + ticket, calls the RT backend `POST /svc-term-open`. `close`: audits `terminal_close` |
+| `portal/lib/terminal_grant.php` | Grant (agent-verified, keyed from `agents.auth_token_hash`, 120 s) and ticket (backend-verified, keyed from `service_secret`, 60 s), bound by a shared session nonce |
+| `realtime/backend/src/terminal.js` | Pairs browser `/term` socket with the agent session; parses the grant's shape, does not verify its HMAC |
+| `agent/EightWestAgent/TerminalManager.cs` | Verifies the grant, spawns `powershell.exe -NoLogo -NoProfile` under ConPTY **as SYSTEM**; 2 sessions, 15 min idle, 2 h cap, all torn down on socket loss |
+
+Defects this work fixes:
+
+- **The SYSTEM shell is open to technicians.** `terminal_open.php`, `terminal.php` and `agent.php`
+  (`$canTerminal`) all allow `admin` and `tech`. Frank's ruling makes the SYSTEM shell admin-only.
+- **`terminal_action.php` is a dead side door.** Admin-only and behind `terminal.enabled`, it queues raw
+  PowerShell/cmd jobs on any agent in the tenant without `agent.php`'s platform check. Nothing posts
+  to it (no page, no JS). PR 1 deletes it together with `lib/terminal_panel.php`'s
+  enqueue path if nothing else uses it.
+
+## 2. The two modes
+
+| | Admin shell (`system`) | User shell (`user`) |
+|---|---|---|
+| Runs as | `NT AUTHORITY\SYSTEM`, session 0 (today's behaviour) | The signed-in Windows user, **non-elevated**, in that user's session |
+| Who may open | `admin` only | `admin` and `tech` |
+| Agent capability | `terminal` (1.24.0+) | new `terminal_user` (next agent release) |
+| Limits | unchanged: 2 sessions per device (both modes share the cap), 15 min idle, 2 h max, killed on socket loss | same |
+
+## 3. Role gate, enforced on the server
+
+The button is a convenience. The decision is made in three places, each of which refuses alone:
+
+1. **`terminal_open.php`** takes `mode=system|user` (missing or unknown → 400). `system` requires
+   `role === 'admin'` (403 otherwise); `user` requires `admin` or `tech`. The check runs before any
+   ticket or grant is minted, and before the audit row.
+2. **The grant binds the mode and the opener's role** (format in §5), so a grant minted for a
+   technician's user shell can never be replayed or rewritten into a SYSTEM shell: the agent
+   recomputes the HMAC over the mode field.
+3. **The agent refuses** `mode=system` unless the grant's role is `admin`, and refuses a grant it
+   cannot parse. Belt and braces against a portal bug.
+
+`terminal.php` lists computers per mode the person may open; `agent.php`'s `$canTerminal` becomes
+two flags (`$canSystemShell` admin-only, `$canUserShell` admin+tech with the `terminal_user`
+capability). Both pages compute them from one helper in `terminal_grant.php`
+(`mp_term_allowed_modes(string $role): array`) so the page and the endpoint can't drift.
+
+## 4. Typed confirmation, audit, recording
+
+**Confirmation, checked on the server.** The open request carries `confirm`, which must equal the
+computer's name (display name or hostname, case-insensitive, trimmed). `terminal_open.php` compares
+it; a mismatch is 400 before anything is minted. The dialog text differs per mode:
+
+- Admin shell: "This opens PowerShell as SYSTEM on <name>. Commands have full control of the computer.
+  Type the computer name to continue."
+- User shell: "This opens PowerShell as the person signed in to <name>, without admin rights. They can
+  see it running and anything you type. Type the computer name to continue."
+
+**Audit** (existing `audit()` rows; content is still never recorded):
+
+- `terminal_open`: `mode=system|user cols=N rows=N` (written before minting, as today).
+- `terminal_opened` (new, after the agent's signed ack, §6): `mode=… session=<WTS id> user=<DOMAIN\name>`
+  for user mode; `mode=system` for system. The user name is limited to `[A-Za-z0-9 ._@\\-]`, 64 chars.
+  It is the same fact the computer page already shows as "signed-in user".
+- `terminal_close`: `mode=… reason=… duration=…` (closed reason vocabulary gains `no_user_session`,
+  `ambiguous_session`, `user_is_admin`, `user_token_failed`, `mode_unsupported`, `ack_invalid`).
+
+**Recording: none.** Keystrokes and output stay out of MySQL and logs, the same leak policy as
+today. Keeping session recordings would be a new data-retention decision for Frank, not part of
+this work.
+
+## 5. Grant v2
+
+```
+v2.<agent_id>.<user_id>.<tenant_id>.<mode>.<role>.<snonce>.<exp>.<sig>
+mode ∈ {system, user}    role ∈ {admin, tech}
+sig = lowercase-hex HMAC-SHA256(grant_key, ASCII of everything before the last dot)
+grant_key = HMAC-SHA256(key: raw agents.auth_token_hash, msg: 'milepost-terminal-grant-v2')
+```
+
+A new key context (`-v2`) means a v1 verifier can never accept a v2 grant and vice versa.
+
+- The portal mints **v2 for agents advertising `terminal_user`**, and v1 (system only, admin only
+  after PR 1) for older agents.
+- New agents still accept v1, and read it only as `system` + `admin` (after PR 1 nobody else can get one).
+- The RT backend's `parseGrant` learns the 9-part v2 shape (it routes and pairs only; it still does
+  not verify the HMAC). This is a backend change that must ship on the RT box before the portal mints v2.
+
+## 6. How the agent proves which mode it ran
+
+`term_open_ack` gains `proof` for v2 grants:
+
+```
+proof = hex HMAC-SHA256(grant_key, 'ack.v2.<snonce>.<mode>.<wts_session>.<b64url(user)>')
+```
+
+The backend passes `mode`, `session`, `user` and `proof` back in the `/svc-term-open` answer untouched.
+`terminal_open.php` recomputes the proof with the agent's key; if it is missing, wrong, or the mode
+differs from the one requested, it asks the backend to close the session (`POST /svc-term-close`, new,
+service-signed), audits `terminal_close reason=ack_invalid`, and never returns the ticket. So the
+browser only ever reaches a shell whose mode the agent itself signed for, and the RT backend (which
+never holds the agent's key) cannot forge it.
+
+## 7. Starting the user shell (agent)
+
+The agent service runs as SYSTEM in session 0. Running ConPTY there with the child moved into the
+user's session would leave a SYSTEM-owned `conhost` serving a user-level client across sessions:
+an elevation surface, and not a supported shape. So the user shell gets **its own small host process
+in the user's session**:
+
+1. **Pick the session** (`WTSEnumerateSessions`):
+   - the active console session (`WTSGetActiveConsoleSessionId`) if it is `WTSActive` with a user;
+   - otherwise the single `WTSActive` session with a user (one RDP user, no console user);
+   - none → refuse `no_user_session` ("Nobody is signed in to this computer"); several active and none on
+     the console → refuse `ambiguous_session` ("Several people are signed in; this version opens only the
+     console session"). Disconnected and locked-out sessions are not used. A locked console is still
+     `WTSActive` and is used: the person is signed in.
+2. **Get the token**: `WTSQueryUserToken(session)` (SYSTEM holds `SeTcbPrivilege`). This returns the
+   user's filtered token when UAC is on. Then `GetTokenInformation`:
+   - `TokenElevation` says elevated (UAC off, or the built-in Administrator) → refuse `user_is_admin`.
+     Never touch `TokenLinkedToken`.
+   - `TokenElevationType == Limited` means the user is a local admin with UAC filtering. UAC is not a
+     security boundary (Microsoft's own position; scripted bypasses exist), so a technician in that shell
+     could reach admin. **Proposed rule: refuse `user_is_admin` when the grant's role is `tech`; allow it
+     when the role is `admin`** (they could open SYSTEM anyway). **This is the ruling I most need.**
+3. **Start the host**: `CreateProcessAsUser(token, "<agent dir>\EightWestAgent.exe --term-host", …)` with
+   `CreateEnvironmentBlock(token)`, working directory = the user's profile, `lpDesktop = winsta0\default`,
+   `CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW`, and
+   `PROC_THREAD_ATTRIBUTE_HANDLE_LIST` holding exactly two anonymous pipe ends (no other handle is
+   inherited). The exe is the signed agent binary in Program Files, so the user cannot replace it.
+   The host is put in a job object with `KILL_ON_JOB_CLOSE`, so the agent's teardown kills the whole tree.
+4. **Inside the host** (running as the user, in their session): `CreatePseudoConsole` +
+   `powershell.exe -NoLogo -NoProfile`, relaying over the two pipes with a fixed frame:
+   `[type:1][len:4 LE][payload]`, types `data`/`resize`/`exit`, `len ≤ 65536`. The agent treats every byte
+   from the host as untrusted (the user owns that process): it checks frame bounds, forwards only
+   `term_out` data, and tears the session down on any malformed frame.
+5. Teardown, idle, max-age and socket loss work as today: the agent kills the job object.
+
+What the user can do: they own the host and shell processes, so they can see and end them, and
+anything typed there is visible to them and to programs running as them. The confirmation text says so.
+Technicians should not type passwords into a user shell.
+
+Fallback considered and rejected: ConPTY in session 0 + `CreateProcessAsUser` into the user's session
+(simpler, but the cross-session SYSTEM `conhost` above).
+
+## 8. Why the live terminal is off, and what turns it on
+
+Read-only checks on 2026-11-15:
+
+- `https://rt.8westit.com/healthz` answers `ok:true`, **13 agent connections**, `portal_reachable:true`,
+  uptime about 22 days. The backend is up and agents are connected.
+- The portal's `rt_enabled()` reads `config.php` → `realtime.enabled`. Production says no, so
+  `terminal_open.php` answers 503 and `agent.php` hides the button: hence 0 opens in 30 days. Agents
+  stay connected because they keep the realtime URL they were given earlier (heartbeat stops advertising
+  it while the switch is off).
+- I could not read production `config.php` (reading it was refused, correctly). Not yet verified: that
+  `service_secret` is set, that `term_ws_url` is present, and that the RT box runs a backend with
+  `terminal.js` (`/svc-term-open`, `/term`). The RT box has no git and has had mixed source before.
+
+Turning it on is a `config.php` feature switch, so it is Frank's: `realtime.enabled = true` (plus
+`term_ws_url`). That also turns on real-time job dispatch and presence, not just the terminal. The
+exact steps go in the last PR, for the coordinator.
+
+## 9. Work plan
+
+| PR | Content |
+|---|---|
+| 1 | SYSTEM shell admin-only on the server (`terminal_open.php`, `terminal.php`, `agent.php` `$canTerminal`), shared `mp_term_allowed_modes()`, server-checked typed confirmation, `mode` in audit; delete `terminal_action.php`; tests |
+| 2 | Grant v2 + signed ack in the portal and the RT backend (`parseGrant`, `/svc-term-close`); tests |
+| 3 | Agent: v2 grant, `--term-host`, session pick, token checks, framing, `terminal_user` capability; unit tests + a dogfood-machine check (FRANKIE_DESKTOP) in console and RDP sessions |
+| 4 | Mode picker on the computer head and terminal page; gallery and browser coverage |
+| 5 | Switch-on steps for the coordinator (not run by me) |
+
+## 10. Questions for the ruling
+
+1. User shell when the signed-in user is a local admin behind UAC: refuse for technicians, allow for
+   admins (proposed), or refuse for everyone?
+2. Is the in-session host process (`EightWestAgent.exe --term-host`) acceptable, versus a separate small
+   signed exe?
+3. Is the user name in the `terminal_opened` audit row acceptable?
+4. Typed confirmation = the computer name, for both modes?

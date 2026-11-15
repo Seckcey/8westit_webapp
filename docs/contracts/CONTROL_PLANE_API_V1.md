@@ -157,7 +157,6 @@ new endpoint file that is not added here — or that matches no known auth class
 | `api/assistant_queue.php` | session-json-action | Start/snapshot/pause/resume/stop/skip/retry/approve/deny; POST + CSRF, active admin/tech and tenant-scoped owner or administrator. Snapshot never advances work; exact single-use approval only authorizes later guarded worker dispatch. |
 | `onboarding_state.php` | session-json-action | GET is a read-only fact/presentation poll; POST is an admin-only form-encoded CSRF update of the current tenant/user's versioned Westy presentation state. Neither path can create product progress, and completion is refused until fact-derived setup is complete. |
 | `patches_action.php` | session-json-action | Patch rollout + patch-policy mutations (admin-checked in-file). |
-| `terminal_action.php` | session-json-action | Compatibility queued-command submission (admin + `terminal.enabled`, checked in-file). The device Console uses the single `agent.php` `queue_job` form; the duplicate background-terminal card is no longer mounted. Results remain in `agent_jobs.php`. |
 | `terminal_open.php` | session-json-action | Phase 6.4 real-time terminal session open/close: audits the open/close pair, mints the short-lived grant+ticket, and hands the grant to the RT backend (admin/tech, tenant-seam, capability + RT-online gates in-file). No terminal content is accepted, stored, or logged. |
 | `tools_action.php` | session-json-action | Governed quick-action invocation (tier/role gates in `lib/tools.php`). |
 

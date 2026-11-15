@@ -207,7 +207,9 @@ t('E: invalid ids mint nothing', mp_term_mint_grant($V_DIGEST, 0, 7, 3, $V_SNONC
 t('E: malformed snonce mints no grant', mp_term_mint_grant($V_DIGEST, 42, 7, 3, substr($V_SNONCE, 0, 21), $V_IAT) === '');
 
 /* ── F. No-content audit helpers. ────────────────────────────────────────────────────────────── */
-t('F: open detail is geometry only', mp_term_audit_open_detail(120, 30) === 'cols=120 rows=30');
+t('F: open detail is mode + geometry only', mp_term_audit_open_detail('system', 120, 30) === 'mode=system cols=120 rows=30');
+t('F: unknown mode normalizes (never echoed raw)',
+    mp_term_audit_open_detail('FAKE_CONTENT_MUST_NOT_LEAK', 80, 24) === 'mode=unknown cols=80 rows=24');
 t('F: close detail shape', mp_term_audit_close_detail('idle', 812) === 'reason=idle duration=812');
 t('F: unknown close reason normalizes (never echoed raw)',
     mp_term_audit_close_detail('FAKE_CONTENT_MUST_NOT_LEAK', 1) === 'reason=error duration=1');
@@ -221,8 +223,27 @@ $ref = new ReflectionFunction('mp_term_audit_close_detail');
 t('F: close-detail signature cannot receive content', $ref->getNumberOfParameters() === 2
     && array_map(static fn($p) => $p->getName(), $ref->getParameters()) === ['reason', 'durationSecs']);
 $ref = new ReflectionFunction('mp_term_audit_open_detail');
-t('F: open-detail signature cannot receive content', $ref->getNumberOfParameters() === 2
-    && array_map(static fn($p) => $p->getName(), $ref->getParameters()) === ['cols', 'rows']);
+t('F: open-detail signature cannot receive content', $ref->getNumberOfParameters() === 3
+    && array_map(static fn($p) => $p->getName(), $ref->getParameters()) === ['mode', 'cols', 'rows']);
+
+/* ── H. Who may open which shell (Frank, 2026-11-15), and the typed confirmation. ────────────── */
+t('H: an admin may open the SYSTEM shell', mp_term_role_may_open('admin', 'system') === true);
+t('H: a technician may NOT open the SYSTEM shell', mp_term_role_may_open('tech', 'system') === false);
+t('H: a customer/unknown role may not open it', mp_term_role_may_open('customer', 'system') === false
+    && mp_term_role_may_open('', 'system') === false);
+t('H: an unknown mode is refused for everyone', mp_term_role_may_open('admin', 'root') === false
+    && mp_term_role_may_open('admin', '') === false);
+t('H: role match is exact (no case folding)', mp_term_role_may_open('Admin', 'system') === false);
+t('H: allowed modes: admin => [system]', mp_term_allowed_modes('admin') === ['system']);
+t('H: allowed modes: tech => [] until the user shell ships', mp_term_allowed_modes('tech') === []);
+$AG = ['hostname' => 'FRONT-DESK-01', 'display_name' => 'Front desk'];
+t('H: confirm matches the hostname, ignoring case and spaces', mp_term_confirm_matches($AG, '  front-desk-01 ') === true);
+t('H: confirm matches the display name', mp_term_confirm_matches($AG, 'FRONT DESK') === true);
+t('H: confirm refuses another name', mp_term_confirm_matches($AG, 'FRONT-DESK-02') === false);
+t('H: confirm refuses a prefix', mp_term_confirm_matches($AG, 'front') === false);
+t('H: confirm refuses empty input', mp_term_confirm_matches($AG, '   ') === false);
+t('H: an empty display name never matches empty input',
+    mp_term_confirm_matches(['hostname' => 'PC1', 'display_name' => ''], '') === false);
 
 /* ── G. Browser endpoint configuration. ──────────────────────────────────────────────────────── */
 t('G: ws url derives /term from agent_ws_url when term_ws_url is absent',
