@@ -1,7 +1,14 @@
 # PowerShell from Milepost without RustDesk: admin shell and user shell
 
-Status: design, for the coordinator's security ruling before any agent code. Builder: mp-shell.
-Base: `main` at `ab76df3f`.
+Status: design, ruled on by the coordinator (§10). Builder: mp-shell. Base: `main` at `ab76df3f`.
+
+> **Scope decision (Frank, 2026-11-15): "Admin shell only for now."** The user shell is deferred:
+> `'user'` stays out of `mp_term_mode_roles()`, and no technician can open any shell. Everything in this
+> document about the user shell (§2's second column, §7, the user-mode refusals) is the recorded design
+> for when it is taken up again, not something being built now. The security work is NOT deferred,
+> because it protects the admin (SYSTEM) shell: grant v2 on a per-agent terminal key, the agent's signed
+> answer, the realtime hello v2 and the token rotation (§5, §6, §6.1). The capability that gates grant v2
+> is the mode-neutral `terminal_v2`.
 
 Frank's request (2026-11-15): "We need to be able to open a powershell in windows, as admin or not,
 in milepost without having to use rustdesk." His permission ruling: "only admins can access the
@@ -33,7 +40,7 @@ Defects this work fixes:
 |---|---|---|
 | Runs as | `NT AUTHORITY\SYSTEM`, session 0 (today's behaviour) | The signed-in Windows user, **non-elevated**, in that user's session |
 | Who may open | `admin` only | `admin` and `tech` |
-| Agent capability | `terminal` (1.24.0+) | new `terminal_user` (next agent release) |
+| Agent capability | `terminal` (1.24.0+); `terminal_v2` (1.27.0+) for the signed open | deferred; needs `terminal_v2` too |
 | Limits | unchanged: 2 sessions per device (both modes share the cap), 15 min idle, 2 h max, killed on socket loss | same |
 
 ## 3. Role gate, enforced on the server
@@ -50,8 +57,8 @@ The button is a convenience. The decision is made in three places, each of which
    cannot parse. Belt and braces against a portal bug.
 
 `terminal.php` lists computers per mode the person may open; `agent.php`'s `$canTerminal` becomes
-two flags (`$canSystemShell` admin-only, `$canUserShell` admin+tech with the `terminal_user`
-capability). Both pages compute them from one helper in `terminal_grant.php`
+two flags (`$canSystemShell` admin-only, `$canUserShell` admin+tech) if the user shell is taken up.
+Today there is one flag. Both pages compute them from one helper in `terminal_grant.php`
 (`mp_term_allowed_modes(string $role): array`) so the page and the endpoint can't drift.
 
 ## 4. Typed confirmation, audit, recording
@@ -85,15 +92,30 @@ this work.
 ```
 v2.<agent_id>.<user_id>.<tenant_id>.<mode>.<role>.<snonce>.<exp>.<sig>
 mode ∈ {system, user}    role ∈ {admin, tech}
-sig = lowercase-hex HMAC-SHA256(grant_key, ASCII of everything before the last dot)
-grant_key = HMAC-SHA256(key: raw agents.auth_token_hash, msg: 'milepost-terminal-grant-v2')
+sig = lowercase-hex HMAC-SHA256(term_key, ASCII of everything before the last dot)
+term_key = HMAC-SHA256(key: config terminal.key_secret,
+                       msg: 'milepost-term-v2|' + agent_id + '|' + agents.auth_token_hash)
+key_id   = first 16 lowercase hex of SHA-256(term_key)
 ```
 
-A new key context (`-v2`) means a v1 verifier can never accept a v2 grant and vice versa.
+**Why a separate key (review of PR 2, 2026-11-15).** The v1 grant key, and the first v2 draft, came from
+`sha256(agent token)`. The RT backend receives the agent's raw token in `hello`, so it could derive that
+key and mint any SYSTEM grant or forge any proof. `term_key` instead comes from a portal-only secret that
+the RT backend never sees, and it rotates with the agent token, with no migration.
 
-- The portal mints **v2 for agents advertising `terminal_user`**, and v1 (system only, admin only
-  after PR 1) for older agents.
-- New agents still accept v1, and read it only as `system` + `admin` (after PR 1 nobody else can get one).
+- **Delivery:** only over HTTPS, in the bearer-authenticated heartbeat response, never over the realtime
+  socket. The portal sends `terminal_key` when the agent's heartbeat does not report the current `key_id`.
+  The agent keeps it in its machine-only `state.json`.
+- **Confirmation without a migration (approved by the coordinator):** the agent reports
+  `terminal_key_id` in each heartbeat. `heartbeat.php` stores the `terminal_v2` capability in the
+  existing `capabilities_json` only when that id matches the agent's current `term_key`; otherwise it
+  strips it. The portal mints v2 only for an agent whose stored capabilities include `terminal_v2`.
+  The capability is mode-neutral on purpose: it gates how any shell is opened, the SYSTEM shell included.
+- **Downgrade:** an agent that holds a `term_key` refuses v1 grants. Older agents (no key) keep v1:
+  SYSTEM + admin only.
+- With `terminal.key_secret` unset, the portal sends no key and mints only v1 (SYSTEM, admins); the
+  user shell stays off. Setting it is one of Frank's switch-on steps.
+- A test proves that a grant and a proof built from `sha256(token)` alone fail verification.
 - The RT backend's `parseGrant` learns the 9-part v2 shape (it routes and pairs only; it still does
   not verify the HMAC). This is a backend change that must ship on the RT box before the portal mints v2.
 
@@ -102,15 +124,45 @@ A new key context (`-v2`) means a v1 verifier can never accept a v2 grant and vi
 `term_open_ack` gains `proof` for v2 grants:
 
 ```
-proof = hex HMAC-SHA256(grant_key, 'ack.v2.<snonce>.<mode>.<wts_session>.<b64url(user)>')
+proof = hex HMAC-SHA256(term_key, 'ack.v2.<snonce>.<mode>.<wts_session>.<b64url(user)>')
 ```
+
+The agent checks the user name against the audit charset before it starts anything (review item 5),
+and the audit row base64url-encodes the user name so spaces are unambiguous (review item 4).
+If the `/svc-term-close` call is not confirmed, the portal writes a `terminal_close_unconfirmed` audit row. The RT backend also closes any session
+that has no browser attached once the ticket's lifetime (60 s) has passed, so an orphan cannot hold a slot.
 
 The backend passes `mode`, `session`, `user` and `proof` back in the `/svc-term-open` answer untouched.
 `terminal_open.php` recomputes the proof with the agent's key; if it is missing, wrong, or the mode
 differs from the one requested, it asks the backend to close the session (`POST /svc-term-close`, new,
 service-signed), audits `terminal_close reason=ack_invalid`, and never returns the ticket. So the
-browser only ever reaches a shell whose mode the agent itself signed for, and the RT backend (which
-never holds the agent's key) cannot forge it.
+browser only ever reaches a shell whose mode the agent itself signed for. The RT backend sees the agent
+token but never `terminal.key_secret`, so it cannot derive `term_key` and cannot forge a grant or a proof.
+
+### 6.1 Still open: the RT backend can ask for the key (re-review of PR 2, 2026-11-15)
+
+The RT backend receives each agent's **raw bearer token** in `hello`. With that token it can call the
+portal's heartbeat as the agent, leave out `terminal_key_id`, and be handed `terminal_key`. So the
+per-agent key alone does not close the finding: whoever holds an agent's bearer token can act as that
+agent towards the portal, and a token the backend captured earlier stays valid.
+
+**Switch-on is blocked until this lands. `terminal.key_secret` stays unset until then**, so no key is
+delivered and no v2 grant is minted; only the SYSTEM shell on the v1 grant is reachable, for admins.
+
+The fix ships with the agent work (PR 3):
+
+- **RT hello v2:** the agent sends `agent_id` and `rt_cred = HMAC-SHA256(key: raw sha256(token),
+  'milepost-rt-hello-v1')`, never the raw token. The RT backend verifies it through the portal, which
+  recomputes it from the stored `auth_token_hash` and compares with `hash_equals`. No migration.
+- **Token rotation:** on first start with the new version the agent rotates its bearer token over HTTPS,
+  so any token the backend may have captured stops working. `term_key` follows the new `auth_token_hash`.
+- **Key delivery only after rotation:** the portal hands out `term_key` only to an agent that has rotated
+  on the new version, recorded by the rotation endpoint itself, not by the agent's own claim.
+- **Old agents** keep the raw-token hello and never get v2 or a key.
+
+A close is matched to its own open by a session reference (a one-way label of the session nonce carried
+in the `terminal_open` row), not by "this person's latest open", so two sessions on one computer cannot be
+mislabelled.
 
 ## 7. Starting the user shell (agent)
 
@@ -184,8 +236,9 @@ exact steps go in the last PR, for the coordinator.
 |---|---|
 | 1 | SYSTEM shell admin-only on the server (`terminal_open.php`, `terminal.php`, `agent.php` `$canTerminal`), shared `mp_term_allowed_modes()`, server-checked typed confirmation, `mode` in audit; delete `terminal_action.php`; tests |
 | 2 | Grant v2 + signed ack in the portal and the RT backend (`parseGrant`, `/svc-term-close`); tests |
-| 3 | Agent: v2 grant, `--term-host`, session pick, token checks, framing, `terminal_user` capability; unit tests + a dogfood-machine check (FRANKIE_DESKTOP) in console and RDP sessions |
-| 4 | Mode picker on the computer head and terminal page; gallery and browser coverage |
+| 3 | Realtime hello v2 and one-time token rotation (portal, RT backend, agent); the agent's registry key ACL (separate PR) |
+| 3b | Agent: fetch the terminal key over the heartbeat, verify v2 grants for `system`, sign the answer, refuse v1 once a key is held; `terminal_v2` capability |
+| deferred | User shell (agent `--term-host`, session pick, token checks, framing) and the mode picker: Frank, 2026-11-15 |
 | 5 | Switch-on steps for the coordinator (not run by me) |
 
 ## 10. Security ruling (coordinator, 2026-11-15): approved as written, with these conditions

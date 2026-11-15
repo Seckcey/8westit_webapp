@@ -158,7 +158,7 @@ function createServer(overrides = {}) {
       });
     }
 
-    if (pathOnly.startsWith('/internal/') || pathOnly === TERM_OPEN_ROUTE) {
+    if (pathOnly.startsWith('/internal/') || pathOnly === TERM_OPEN_ROUTE || pathOnly === TERM_CLOSE_ROUTE) {
       return readBody(req, (body) => {
         // Raw query exactly as it arrived on the wire: everything after the
         // first '?' of the request target. Deliberately taken from req.url
@@ -209,6 +209,16 @@ function createServer(overrides = {}) {
     if (pathOnly === TERM_OPEN_ROUTE && req.method === 'POST') {
       // Async; sends its own response (never throws past its own catch).
       return routeSvcTermOpen(res, body);
+    }
+    if (pathOnly === TERM_CLOSE_ROUTE && req.method === 'POST') {
+      let request;
+      try { request = JSON.parse(body || '{}'); } catch { return sendJson(res, 400, { ok: false, error: 'bad json' }); }
+      if (!request || typeof request !== 'object' || !Number.isInteger(request.agent_id) || request.agent_id <= 0
+          || typeof request.sid !== 'string' || request.sid.length > 64
+          || !TERM_PORTAL_CLOSE_REASONS.includes(request.reason)) {
+        return sendJson(res, 400, { ok: false, error: 'bad request' });
+      }
+      return sendJson(res, 200, { ok: true, closed: terminal.closeForPortal(request.agent_id, request.sid, request.reason) });
     }
 
     if (pathOnly === '/internal/dispatch' && req.method === 'POST') {
@@ -325,7 +335,9 @@ function createServer(overrides = {}) {
     try {
       const result = await terminal.open(req.agent_id, req.grant, cols, rows);
       if (result.status === 'opened') {
-        return sendJson(res, 200, { ok: true, opened: true, sid: result.sid });
+        // A v2 open relays the agent's signed answer for the portal to verify (design §6).
+        const ack = result.ack ? { mode: result.ack.mode, session: result.ack.session, user: result.ack.user, proof: result.ack.proof } : {};
+        return sendJson(res, 200, { ok: true, opened: true, sid: result.sid, ...ack });
       }
       return sendJson(res, 200, { ok: false, reason: result.reason });
     } catch (e) {
@@ -434,6 +446,9 @@ function createServer(overrides = {}) {
 // (service-secret guarded exactly like /internal/*).
 const TERM_WS_PATH = '/term';
 const TERM_OPEN_ROUTE = '/svc-term-open';
+// The portal closes a session whose signed open answer it refused (design §6). Same guard.
+const TERM_CLOSE_ROUTE = '/svc-term-close';
+const TERM_PORTAL_CLOSE_REASONS = ['ack_invalid'];
 
 function sendJson(res, code, obj) {
   const body = JSON.stringify(obj);

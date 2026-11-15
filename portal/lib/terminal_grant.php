@@ -224,6 +224,167 @@ function mp_term_verify_grant(string $tokenDigestHex, string $grant, int $now): 
     ];
 }
 
+/* ── Grant v2 + the agent's signed open answer (docs/TERMINAL_USER_SHELL_DESIGN.md §5–§6) ─────── */
+//
+//   term_key  = lowercase-hex HMAC-SHA256(key: config terminal.key_secret (string bytes),
+//                 msg: 'milepost-term-v2|' + agent_id + '|' + agents.auth_token_hash)
+//   key_id    = first 16 lowercase hex of SHA-256('milepost-term-key-id|' + term_key)
+//   payload   = 'v2.<agent_id>.<user_id>.<tenant_id>.<mode>.<role>.<snonce>.<exp>'
+//   grant     = payload + '.' + lowercase-hex HMAC-SHA256(raw term_key, ASCII payload)
+//   proof     = lowercase-hex HMAC-SHA256(raw term_key,
+//                 'ack.v2.<snonce>.<mode>.<session>.<b64url(UTF-8 user)>')
+//
+// The RT backend receives the agent's raw token in its hello, so anything derived from the token
+// alone (the v1 grant key) is something the backend could derive too. term_key is rooted in a
+// portal-only secret the backend never sees; it reaches the agent only in its bearer-authenticated
+// HTTPS heartbeat response, and it rotates with the agent token. The mode and role ride inside
+// the signature, so a technician's user-shell grant can never be rewritten into a SYSTEM shell,
+// and the proof is computed by the AGENT over what it actually started.
+
+const MP_TERM_GRANT_V2_KEY_CONTEXT = 'milepost-term-v2|';
+const MP_TERM_KEY_ID_CONTEXT = 'milepost-term-key-id|';
+const MP_TERM_USER_MAX_CHARS = 64;
+
+/** The shell modes a grant may name (whether a role may open one is mp_term_mode_roles()). */
+function mp_term_grant_modes(): array { return ['system', 'user']; }
+
+/** The opener roles a grant may name. */
+function mp_term_grant_roles(): array { return ['admin', 'tech']; }
+
+/** The portal-only terminal key secret, or '' when unset: then no v2 grant and no key is ever issued. */
+function mp_term_key_secret(): string
+{
+    $t = cfg('terminal', []);
+    $secret = is_array($t) ? (string)($t['key_secret'] ?? '') : '';
+    if (strlen($secret) < 32 || $secret === 'CHANGE_ME_64_HEX') return '';
+    return $secret;
+}
+
+/** PURE: one agent's term_key (64 lowercase hex), or '' for unusable inputs. */
+function mp_term_key_hex(string $keySecret, int $agentId, string $tokenDigestHex): string
+{
+    if ($keySecret === '' || $agentId <= 0 || preg_match('/^[a-f0-9]{64}$/D', $tokenDigestHex) !== 1) return '';
+    return hash_hmac('sha256', MP_TERM_GRANT_V2_KEY_CONTEXT . $agentId . '|' . $tokenDigestHex, $keySecret);
+}
+
+/** The term_key for an agents row under the configured secret, or '' when there is none. */
+function mp_term_agent_key(array $agent): string
+{
+    return mp_term_key_hex(mp_term_key_secret(), (int)($agent['id'] ?? 0), (string)($agent['auth_token_hash'] ?? ''));
+}
+
+/** PURE: the one-way label an agent reports to show which term_key it holds. Never the key. */
+function mp_term_key_id(string $termKeyHex): string
+{
+    if (preg_match('/^[a-f0-9]{64}$/D', $termKeyHex) !== 1) return '';
+    return substr(hash('sha256', MP_TERM_KEY_ID_CONTEXT . $termKeyHex), 0, 16);
+}
+
+/**
+ * PURE: the heartbeat's terminal-key step. Given the agent's sanitized capability list, the key id
+ * it reported (or anything else it sent) and its current term_key ('' when no secret is set):
+ *  - no secret → 'terminal_v2' is stripped and no key is sent (no v2 grant can be minted);
+ *  - an agent that does not advertise 'terminal_v2' gets nothing (it cannot use a key);
+ *  - a matching id (hash_equals) keeps 'terminal_v2' and sends nothing;
+ *  - a missing or wrong id strips 'terminal_v2' (a stale or rotated key can never get a v2 grant)
+ *    and sends the current key, so the next heartbeat can report the right id.
+ * Returns [capabilities, key to send or ''].
+ */
+function mp_term_heartbeat_key(array $caps, $reportedId, string $termKeyHex): array
+{
+    $has = in_array('terminal_v2', $caps, true);
+    $strip = static fn(array $c): array => array_values(array_filter($c, static fn($x) => $x !== 'terminal_v2'));
+    if ($termKeyHex === '') return [$strip($caps), ''];
+    if (!$has) return [$caps, ''];
+    $expected = mp_term_key_id($termKeyHex);
+    if (is_string($reportedId) && $expected !== '' && hash_equals($expected, $reportedId)) return [$caps, ''];
+    return [$strip($caps), $termKeyHex];
+}
+
+/** The raw 32-byte v2 signing key from a term_key, or '' when it is not 64 lowercase hex chars. */
+function mp_term_grant_key_v2(string $termKeyHex): string
+{
+    if (preg_match('/^[a-f0-9]{64}$/D', $termKeyHex) !== 1) return '';
+    return (string)hex2bin($termKeyHex);
+}
+
+/** Mint a v2 grant (exp = now + 120 s). '' when any input is unusable. */
+function mp_term_mint_grant_v2(string $termKeyHex, int $agentId, int $userId, int $tenantId,
+                               string $mode, string $role, string $snonce, int $now): string
+{
+    $key = mp_term_grant_key_v2($termKeyHex);
+    if ($key === '' || $agentId <= 0 || $userId <= 0 || $tenantId <= 0) return '';
+    if (!in_array($mode, mp_term_grant_modes(), true) || !in_array($role, mp_term_grant_roles(), true)) return '';
+    if (preg_match('/^[A-Za-z0-9_-]{22}$/D', $snonce) !== 1) return '';
+    $payload = 'v2.' . $agentId . '.' . $userId . '.' . $tenantId . '.' . $mode . '.' . $role . '.'
+        . $snonce . '.' . ($now + MP_TERM_GRANT_TTL);
+    return $payload . '.' . hash_hmac('sha256', $payload, $key);
+}
+
+/**
+ * Verify a v2 grant exactly as the agent does (harness only; production verification is the
+ * agent's). Returns {agent_id,user_id,tenant_id,mode,role,snonce,exp} or null.
+ */
+function mp_term_verify_grant_v2(string $termKeyHex, string $grant, int $now): ?array
+{
+    $key = mp_term_grant_key_v2($termKeyHex);
+    if ($key === '' || $grant === '' || strlen($grant) > MP_TERM_GRANT_MAX_LEN) return null;
+    $parts = explode('.', $grant);
+    if (count($parts) !== 9 || $parts[0] !== 'v2') return null;
+    [, $agentId, $userId, $tenantId, $mode, $role, $snonce, $exp, $sig] = $parts;
+    foreach ([$agentId, $userId, $tenantId, $exp] as $n) {
+        if (preg_match('/^[0-9]{1,18}$/D', $n) !== 1 || (int) $n <= 0) return null;
+    }
+    if (!in_array($mode, mp_term_grant_modes(), true) || !in_array($role, mp_term_grant_roles(), true)) return null;
+    if (preg_match('/^[A-Za-z0-9_-]{22}$/D', $snonce) !== 1) return null;
+    if (preg_match('/^[a-f0-9]{64}$/D', $sig) !== 1) return null;
+    $expN = (int) $exp;
+    if ($expN <= $now || $expN - $now > MP_TERM_GRANT_MAX_FUTURE) return null;
+    $payload = implode('.', array_slice($parts, 0, 8));
+    if (!hash_equals(hash_hmac('sha256', $payload, $key), $sig)) return null;
+    return [
+        'agent_id' => (int) $agentId, 'user_id' => (int) $userId, 'tenant_id' => (int) $tenantId,
+        'mode' => $mode, 'role' => $role, 'snonce' => $snonce, 'exp' => $expN,
+    ];
+}
+
+/** True for a Windows user name the audit may hold: [A-Za-z0-9 ._@\-] and backslash, 1–64 chars. */
+function mp_term_user_name_ok(string $user): bool
+{
+    return preg_match('/^[A-Za-z0-9 ._@\\\\-]{1,' . MP_TERM_USER_MAX_CHARS . '}$/D', $user) === 1;
+}
+
+/** The proof the agent signs over what it started (see the construction above). '' on bad input. */
+function mp_term_ack_proof(string $termKeyHex, string $snonce, string $mode, int $session, string $user): string
+{
+    $key = mp_term_grant_key_v2($termKeyHex);
+    if ($key === '' || !in_array($mode, mp_term_grant_modes(), true) || $session < 0) return '';
+    return hash_hmac('sha256', 'ack.v2.' . $snonce . '.' . $mode . '.' . $session . '.'
+        . mp_term_b64url_encode($user), $key);
+}
+
+/**
+ * Check the agent's signed open answer, as relayed by the RT backend's /svc-term-open reply.
+ * Returns {mode, session, user} only when the answer names the mode that was asked for, has the
+ * right shape for it (a SYSTEM shell has session 0 and no user; a user shell has a real session and
+ * an audit-safe user name), and its proof matches under this agent's key. Otherwise null.
+ */
+function mp_term_verify_ack(string $termKeyHex, string $snonce, string $mode, array $res): ?array
+{
+    $ackMode = $res['mode'] ?? null;
+    $session = $res['session'] ?? null;
+    $user    = $res['user'] ?? null;
+    $proof   = $res['proof'] ?? null;
+    if (!is_string($ackMode) || $ackMode !== $mode) return null;
+    if (!is_int($session) || $session < 0 || $session > 2147483647) return null;
+    if (!is_string($user) || !is_string($proof) || preg_match('/^[a-f0-9]{64}$/D', $proof) !== 1) return null;
+    if ($mode === 'system' && ($session !== 0 || $user !== '')) return null;
+    if ($mode === 'user' && ($session === 0 || !mp_term_user_name_ok($user))) return null;
+    $expect = mp_term_ack_proof($termKeyHex, $snonce, $mode, $session, $user);
+    if ($expect === '' || !hash_equals($expect, $proof)) return null;
+    return ['mode' => $mode, 'session' => $session, 'user' => $user];
+}
+
 /**
  * Mint the browser ticket (spec §3) binding {agent_id, tenant_id, snonce} with exp = now + 60 s.
  * Deliberately carries no user_id: the browser is already the portal session holder, and the
@@ -300,8 +461,31 @@ function mp_term_close_reasons(): array
         'conpty_failed',   // the console could not be spawned (§4)
         'agent_offline',   // no live RT socket (§6)
         'ticket_invalid',  // browser ticket rejected (backend close 4401)
+        // User shell refusals from the agent (design §7) and the portal's own proof check (§6).
+        'no_user_session',   // nobody is signed in
+        'ambiguous_session', // several signed in, none on the console
+        'user_is_admin',     // the signed-in user is an admin and the opener may not use that
+        'user_token_failed', // the user's token or host process could not be started
+        'mode_unsupported',  // the agent cannot run the requested mode
+        'ack_invalid',       // the agent's signed answer was missing, wrong, or for another mode
         'error',           // anything else, honestly unnamed
     ];
+}
+
+/**
+ * PURE: the line written after the agent's answer is checked. A user shell records the Windows
+ * session and the signed-in user name (ruled acceptable 2026-11-15; charset and length limited);
+ * proof=signed when the agent signed it (v2), proof=none for an older agent (v1, SYSTEM only).
+ */
+function mp_term_audit_opened_detail(string $mode, int $session, string $user, bool $signed): string
+{
+    if (!in_array($mode, mp_term_grant_modes(), true)) $mode = 'unknown';
+    $line = 'mode=' . $mode;
+    if ($mode === 'user') {
+        // base64url so a name with spaces stays one unambiguous field (review of #968, item 4)
+        $line .= ' session=' . max(0, $session) . ' user=' . (mp_term_user_name_ok($user) ? mp_term_b64url_encode($user) : 'unknown');
+    }
+    return $line . ' proof=' . ($signed ? 'signed' : 'none');
 }
 
 /* ── Shell modes and who may open them (docs/TERMINAL_USER_SHELL_DESIGN.md §2–§3) ────────────── */
@@ -309,8 +493,8 @@ function mp_term_close_reasons(): array
 /**
  * Each shell mode and the portal roles that may open it. Frank's ruling (2026-11-15): "only admins
  * can access the admin shell and techs can access the non-admin". 'system' is the SYSTEM shell the
- * agent runs today. The non-admin user shell ('user', admins and technicians) joins this list when
- * the agent can run it; until then no technician can open any shell.
+ * agent runs today. The non-admin user shell ('user') is deferred (Frank, 2026-11-15: "Admin shell
+ * only for now"), so it is not in this list and no technician can open any shell.
  */
 function mp_term_mode_roles(): array
 {
@@ -374,25 +558,45 @@ function mp_term_confirm_matches(array $agent, string $typed): bool
 }
 
 /**
- * PURE: the open audit detail line. Records ONLY the shell mode and the console geometry — user and
- * agent ride the audit row's own columns, and terminal content can never appear: the mode is
- * normalized against the closed mode list, and the other two arguments are integers.
+ * PURE: a session's public reference: a one-way label of its session nonce (16 lowercase hex),
+ * or '' for a malformed nonce. It ties a close to the one open it belongs to; it is not the nonce
+ * and cannot be turned back into it or into a ticket.
  */
-function mp_term_audit_open_detail(string $mode, int $cols, int $rows): string
+function mp_term_session_ref(string $snonce): string
+{
+    if (preg_match('/^[A-Za-z0-9_-]{22}$/D', $snonce) !== 1) return '';
+    return substr(hash('sha256', 'milepost-term-ref|' . $snonce), 0, 16);
+}
+
+/** PURE: true for a well-formed session reference. */
+function mp_term_session_ref_ok(string $ref): bool
+{
+    return preg_match('/^[a-f0-9]{16}$/D', $ref) === 1;
+}
+
+/**
+ * PURE: the open audit detail line. Records ONLY the shell mode, the console geometry and the
+ * session reference — user and agent ride the audit row's own columns, and terminal content can
+ * never appear: the mode is normalized against the closed mode list, the sizes are integers, and
+ * the reference is 16 hex characters or 'none'.
+ */
+function mp_term_audit_open_detail(string $mode, int $cols, int $rows, string $ref): string
 {
     if (!array_key_exists($mode, mp_term_mode_roles())) $mode = 'unknown';
-    return 'mode=' . $mode . ' cols=' . max(1, $cols) . ' rows=' . max(1, $rows);
+    return 'mode=' . $mode . ' cols=' . max(1, $cols) . ' rows=' . max(1, $rows)
+        . ' ref=' . (mp_term_session_ref_ok($ref) ? $ref : 'none');
 }
 
 /**
  * PURE: the close audit detail line. An unknown reason is normalized to 'error' (never echoed
  * raw), the duration is clamped to the 2 h hard cap, and content is unrepresentable.
  */
-function mp_term_audit_close_detail(string $reason, int $durationSecs): string
+function mp_term_audit_close_detail(string $mode, string $reason, int $durationSecs): string
 {
+    if (!in_array($mode, mp_term_grant_modes(), true)) $mode = 'unknown';
     if (!in_array($reason, mp_term_close_reasons(), true)) $reason = 'error';
     $durationSecs = max(0, min(MP_TERM_MAX_AGE_SECS, $durationSecs));
-    return 'reason=' . $reason . ' duration=' . $durationSecs;
+    return 'mode=' . $mode . ' reason=' . $reason . ' duration=' . $durationSecs;
 }
 
 /* ── Browser endpoint configuration ───────────────────────────────────────────────────────────── */

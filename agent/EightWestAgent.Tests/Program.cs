@@ -6032,6 +6032,175 @@ namespace EightWest.Agent.Tests
                 {
                     AgentState.StorageDirectoryOverrideForTests = priorStorage;
                     try { Directory.Delete(wakeRoot, true); } catch { }
+            Console.WriteLine("== Agent registry key: SYSTEM + Administrators only ==");
+            {
+                Func<string, RegistryRights, bool, RegistryAclRule> rr = (sid, rights, inherited) => new RegistryAclRule
+                {
+                    Sid = sid, Rights = rights, AccessType = System.Security.AccessControl.AccessControlType.Allow,
+                    Inheritance = System.Security.AccessControl.InheritanceFlags.ContainerInherit, IsInherited = inherited,
+                };
+                var exact = new[] { rr("S-1-5-18", RegistryRights.FullControl, false), rr("S-1-5-32-544", RegistryRights.FullControl, false) };
+                Assert(AgentRegistryAcl.IsMachineOnly(true, exact), "SYSTEM + Administrators full control, protected, is the machine-only policy");
+                Assert(!AgentRegistryAcl.IsMachineOnly(false, exact), "the same rules still inheriting from HKLM\\SOFTWARE are not machine-only");
+                Assert(!AgentRegistryAcl.IsMachineOnly(true, exact.Concat(new[] { rr("S-1-5-32-545", RegistryRights.ReadKey, false) })),
+                    "BUILTIN\\Users read (the default the enrollment key was exposed by) is refused");
+                Assert(!AgentRegistryAcl.IsMachineOnly(true, exact.Concat(new[] { rr("S-1-15-2-1", RegistryRights.ReadKey, false) })),
+                    "ALL APPLICATION PACKAGES read is refused");
+                Assert(!AgentRegistryAcl.IsMachineOnly(true, new[] { rr("S-1-5-18", RegistryRights.FullControl, true), exact[1] }),
+                    "an inherited rule is not the explicit policy");
+                Assert(!AgentRegistryAcl.IsMachineOnly(true, new[] { exact[0] }), "SYSTEM alone is not the policy (administrators keep access)");
+                Assert(!AgentRegistryAcl.IsMachineOnly(true, new[] { exact[0], exact[0] }), "a duplicated rule is refused");
+                Assert(!AgentRegistryAcl.IsMachineOnly(true, new[] { exact[0], rr("S-1-5-32-544", RegistryRights.ReadKey, false) }),
+                    "Administrators with less than full control is not the policy");
+                var built = AgentRegistryAcl.BuildMachineOnly();
+                var builtRules = new List<RegistryAclRule>();
+                foreach (System.Security.AccessControl.RegistryAccessRule r in built.GetAccessRules(true, true, typeof(System.Security.Principal.SecurityIdentifier)))
+                    builtRules.Add(new RegistryAclRule { Sid = ((System.Security.Principal.SecurityIdentifier)r.IdentityReference).Value, Rights = r.RegistryRights,
+                        AccessType = r.AccessControlType, Inheritance = r.InheritanceFlags, Propagation = r.PropagationFlags, IsInherited = r.IsInherited });
+                Assert(AgentRegistryAcl.IsMachineOnly(built.AreAccessRulesProtected, builtRules), "the descriptor the agent writes is exactly the machine-only policy");
+                Assert(AgentRegistryAcl.KeyPath == @"SOFTWARE\8WestIT\Agent", "it is the key the installer writes PortalUrl and EnrollKey to");
+                Func<string, RegistryRights, System.Security.AccessControl.InheritanceFlags, System.Security.AccessControl.PropagationFlags, RegistryAclRule> flagged =
+                    (sid, rights, inh, prop) => new RegistryAclRule { Sid = sid, Rights = rights,
+                        AccessType = System.Security.AccessControl.AccessControlType.Allow, Inheritance = inh, Propagation = prop };
+                Assert(!AgentRegistryAcl.IsMachineOnly(true, new[] { exact[0],
+                        flagged("S-1-5-32-544", RegistryRights.FullControl, System.Security.AccessControl.InheritanceFlags.None, System.Security.AccessControl.PropagationFlags.None) }),
+                    "a rule that does not flow to subkeys (no ContainerInherit) is not the policy");
+                Assert(!AgentRegistryAcl.IsMachineOnly(true, new[] {
+                        flagged("S-1-5-18", RegistryRights.FullControl, System.Security.AccessControl.InheritanceFlags.ContainerInherit, System.Security.AccessControl.PropagationFlags.InheritOnly), exact[1] }),
+                    "an inherit-only rule (it would not apply to the key itself) is not the policy");
+                Assert(AgentRegistryAcl.NeedsAttention("v64=failed:UnauthorizedAccessException v32=missing")
+                       && AgentRegistryAcl.NeedsAttention("v64=already v32=unverified")
+                       && !AgentRegistryAcl.NeedsAttention("v64=restricted v32=missing")
+                       && !AgentRegistryAcl.NeedsAttention("v64=already v32=already") && !AgentRegistryAcl.NeedsAttention(null),
+                    "only a failed or unverified result is reported as a warning");
+
+                // A REAL key: a throwaway key under HKCU, seeded with the kind of rule that exposed the
+                // enrollment key (BUILTIN\Users read), then restricted by the production code path.
+                var tempKey = @"Software\MilepostAgentTests-" + Guid.NewGuid().ToString("N");
+                try
+                {
+                    using (var created = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(tempKey))
+                    {
+                        var seeded = created.GetAccessControl();
+                        seeded.AddAccessRule(new System.Security.AccessControl.RegistryAccessRule(
+                            new System.Security.Principal.SecurityIdentifier("S-1-5-32-545"), RegistryRights.ReadKey,
+                            System.Security.AccessControl.InheritanceFlags.ContainerInherit,
+                            System.Security.AccessControl.PropagationFlags.None, System.Security.AccessControl.AccessControlType.Allow));
+                        created.SetAccessControl(seeded);
+                    }
+                    Assert(AgentRegistryAcl.ApplyTo(Microsoft.Win32.Registry.CurrentUser, tempKey) == "restricted",
+                        "a real key carrying Users read is restricted and verified");
+                    using (var reopened = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(tempKey,
+                               Microsoft.Win32.RegistryKeyPermissionCheck.ReadSubTree, RegistryRights.ReadPermissions))
+                    {
+                        bool realProtected;
+                        var realRules = AgentRegistryAcl.ReadRules(reopened, out realProtected);
+                        Assert(realProtected && realRules.Count == 2, "the real key has a protected DACL holding exactly two rules");
+                        Assert(realRules.All(r => !r.IsInherited && r.Rights == RegistryRights.FullControl
+                                && r.Inheritance == System.Security.AccessControl.InheritanceFlags.ContainerInherit
+                                && r.Propagation == System.Security.AccessControl.PropagationFlags.None),
+                            "both real rules are explicit, full control, ContainerInherit, with no propagation flags");
+                        Assert(realRules.Select(r => r.Sid).OrderBy(s => s).SequenceEqual(new[] { "S-1-5-18", "S-1-5-32-544" }),
+                            "the real rules are SYSTEM and Administrators, and nobody else");
+                    }
+                    Assert(AgentRegistryAcl.ApplyTo(Microsoft.Win32.Registry.CurrentUser, tempKey) == "already",
+                        "a second pass finds the real key already restricted and rewrites nothing");
+                    Assert(AgentRegistryAcl.ApplyTo(Microsoft.Win32.Registry.CurrentUser, tempKey + "-absent") == "missing",
+                        "a key that does not exist is reported missing, not created");
+                }
+                finally
+                {
+                    // The creator owns the key, so it may rewrite the DACL to get delete access back.
+                    try
+                    {
+                        using (var owned = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(tempKey,
+                                   Microsoft.Win32.RegistryKeyPermissionCheck.ReadWriteSubTree,
+                                   RegistryRights.ReadPermissions | RegistryRights.ChangePermissions))
+                        {
+                            if (owned != null)
+                            {
+                                var open = new System.Security.AccessControl.RegistrySecurity();
+                                open.AddAccessRule(new System.Security.AccessControl.RegistryAccessRule(
+                                    System.Security.Principal.WindowsIdentity.GetCurrent().User, RegistryRights.FullControl,
+                                    System.Security.AccessControl.InheritanceFlags.ContainerInherit,
+                                    System.Security.AccessControl.PropagationFlags.None, System.Security.AccessControl.AccessControlType.Allow));
+                                owned.SetAccessControl(open);
+                            }
+                        }
+                        Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(tempKey, false);
+                    }
+                    catch { }
+                }
+            }
+
+            Console.WriteLine("== Enrollment key guard: a placeholder never replaces the real key for good ==");
+            {
+                string realKey = string.Concat(Enumerable.Repeat("0a1b2c3d", 8));        // 64 hex characters, assembled
+                string otherKey = string.Concat(Enumerable.Repeat("f9e8d7c6", 8));
+                Assert(EnrollKeyGuard.IsRealKey(realKey) && EnrollKeyGuard.IsRealKey(realKey.ToUpperInvariant()),
+                    "64 hex characters is a real key");
+                Assert(!EnrollKeyGuard.IsRealKey(EnrollKeyGuard.Placeholder) && !EnrollKeyGuard.IsRealKey("")
+                       && !EnrollKeyGuard.IsRealKey(null) && !EnrollKeyGuard.IsRealKey(realKey.Substring(1))
+                       && !EnrollKeyGuard.IsRealKey(realKey + "0") && !EnrollKeyGuard.IsRealKey(realKey.Substring(1) + "g"),
+                    "the placeholder, an empty value and anything not 64 hex characters are not real keys");
+                Assert(EnrollKeyGuard.Placeholder.Length == 64 && EnrollKeyGuard.Placeholder == "8WESTIT-ENROLLKEY-PLACEHOLDER-" + new string('0', 34),
+                    "the placeholder is the template MSI's 64-character EnrollDefault");
+                Assert(EnrollKeyGuard.Decide(realKey, "") == EnrollKeyGuard.Action.SaveLastGood, "a real key not yet remembered is saved");
+                Assert(EnrollKeyGuard.Decide(realKey, realKey) == EnrollKeyGuard.Action.None, "a real key already remembered needs nothing");
+                Assert(EnrollKeyGuard.Decide(otherKey, realKey) == EnrollKeyGuard.Action.SaveLastGood,
+                    "a deliberate reinstall with a different real key wins and is remembered");
+                Assert(EnrollKeyGuard.Decide(EnrollKeyGuard.Placeholder, realKey) == EnrollKeyGuard.Action.RestoreRegistry,
+                    "an installer placeholder is replaced by the remembered key");
+                Assert(EnrollKeyGuard.Decide("", realKey) == EnrollKeyGuard.Action.RestoreRegistry
+                       && EnrollKeyGuard.Decide(null, realKey) == EnrollKeyGuard.Action.RestoreRegistry,
+                    "an empty or missing value is replaced by the remembered key");
+                Assert(EnrollKeyGuard.Decide(EnrollKeyGuard.Placeholder, "") == EnrollKeyGuard.Action.None
+                       && EnrollKeyGuard.Decide("", EnrollKeyGuard.Placeholder) == EnrollKeyGuard.Action.None,
+                    "with nothing real remembered, a placeholder is left alone (never restored from a placeholder)");
+                Assert(EnrollKeyGuard.Decide("something-else", realKey) == EnrollKeyGuard.Action.None,
+                    "an unrecognized registry value is left alone");
+
+                // The real code path against a throwaway registry key and an isolated state folder.
+                var guardKey = @"Software\MilepostAgentTests-" + Guid.NewGuid().ToString("N");
+                var guardRoot = Path.Combine(Path.GetTempPath(), "mp-agent-enrollguard-" + Guid.NewGuid().ToString("N"));
+                Directory.CreateDirectory(guardRoot);
+                var guardPriorStorage = AgentState.StorageDirectoryOverrideForTests;
+                try
+                {
+                    AgentState.StorageDirectoryOverrideForTests = guardRoot;
+                    var guardState = new AgentState();
+                    Assert(EnrollKeyGuard.ApplyTo(Microsoft.Win32.Registry.CurrentUser, guardKey, guardState, save: true) == "missing",
+                        "a missing key is reported, not created");
+                    using (var created = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(guardKey))
+                        created.SetValue(EnrollKeyGuard.ValueName, realKey);
+                    Assert(EnrollKeyGuard.ApplyTo(Microsoft.Win32.Registry.CurrentUser, guardKey, guardState, save: true) == "saved"
+                           && guardState.LastGoodEnrollKey == realKey, "the real key in the registry is remembered");
+                    Assert(AgentState.Load().LastGoodEnrollKey == realKey, "and it is written to the state file");
+                    Assert(EnrollKeyGuard.ApplyTo(Microsoft.Win32.Registry.CurrentUser, guardKey, guardState, save: true) == "none",
+                        "a second pass changes nothing");
+                    using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(guardKey, true))
+                        k.SetValue(EnrollKeyGuard.ValueName, EnrollKeyGuard.Placeholder);   // what a template MSI upgrade would leave
+                    var restored = EnrollKeyGuard.ApplyTo(Microsoft.Win32.Registry.CurrentUser, guardKey, guardState, save: true);
+                    using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(guardKey))
+                        Assert(restored == "restored" && (string)k.GetValue(EnrollKeyGuard.ValueName) == realKey,
+                            "a placeholder left by an upgrade is replaced by the remembered key");
+                    Assert(!restored.Contains(realKey.Substring(0, 8)), "the summary never carries the key");
+                    using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(guardKey, true))
+                        k.DeleteValue(EnrollKeyGuard.ValueName);
+                    Assert(EnrollKeyGuard.ApplyTo(Microsoft.Win32.Registry.CurrentUser, guardKey, guardState, save: true) == "restored",
+                        "a deleted value is put back too");
+                    using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(guardKey, true))
+                        k.SetValue(EnrollKeyGuard.ValueName, EnrollKeyGuard.Placeholder);
+                    Assert(EnrollKeyGuard.ApplyTo(Microsoft.Win32.Registry.CurrentUser, guardKey, new AgentState(), save: false) == "none",
+                        "with nothing remembered, the placeholder stays (nothing to restore from)");
+                    Assert(EnrollKeyGuard.ApplyTo(Microsoft.Win32.Registry.CurrentUser, guardKey, null, save: false) == "none",
+                        "no state, no action");
+                }
+                finally
+                {
+                    AgentState.StorageDirectoryOverrideForTests = guardPriorStorage;
+                    try { Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(guardKey, false); } catch { }
+                    try { Directory.Delete(guardRoot, true); } catch { }
                 }
             }
 

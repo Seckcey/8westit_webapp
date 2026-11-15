@@ -43,6 +43,9 @@ namespace EightWest.Agent
 
         public string AgentUid { get; set; } = "";
         public string AuthToken { get; set; } = "";
+        /// <summary>The last real enrollment key seen in the registry (EnrollKeyGuard). Kept here, in the
+        /// machine-only state file, so an installer placeholder can be undone. Never logged.</summary>
+        public string LastGoodEnrollKey { get; set; } = "";
         public string RustDeskPassword { get; set; } = "";
 
         /// <summary>

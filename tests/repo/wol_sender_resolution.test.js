@@ -88,6 +88,18 @@ test('only a platform/capability-authorized agent can be chosen as the wake send
     + 'rows cannot be selected before the mint boundary');
   assert.match(LAN_CODE, /SELECT a\.id, a\.hostname, a\.os_name, a\.capabilities_json/,
     'the sender query must fetch the capability snapshot used by the closed contract');
+  assert.match(LAN_CODE, /WHERE a\.tenant_id = \? AND a\.client_id <=> \? AND a\.is_archived = 0/,
+    'the sender is always bounded by the acting tenant: a NULL client must not match the client-less agents of other MSPs');
+  assert.match(LAN_CODE, /JOIN agents a ON a\.id = n\.agent_id AND a\.tenant_id = \?/,
+    'a client-less node list is bounded by the tenant of the reporting agent');
+  const upsertAt = LAN_CODE.indexOf('function lan_upsert_report(');
+  const upsert = LAN_CODE.slice(upsertAt, LAN_CODE.indexOf('\n}\n', upsertAt));
+  assert.match(upsert, /WHERE tenant_id = \? AND client_id <=> \? AND local_ip = \?/,
+    'scan reports link a node only to an agent of the reporting tenant (address match)');
+  assert.match(upsert, /WHERE a\.tenant_id = \? AND a\.client_id <=> \? AND a\.is_archived = 0/,
+    'scan reports link a node only to an agent of the reporting tenant (MAC match)');
+  assert.equal((upsert.match(/JOIN agents a ON a\.id = n\.agent_id AND a\.tenant_id = \?/g) || []).length, 2,
+    'scan reports find an existing node by MAC or address only inside the reporting tenant');
 });
 
 test('the device page resolves the wake target through lan_wake_target, not raw local_ip', () => {
