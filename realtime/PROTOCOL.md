@@ -206,9 +206,18 @@ Defined `kind` values: `rustdesk_ready`, `user_login`, `user_logout`, `reboot_pe
 }}
 ```
 
+- **The frame is a wake-up, not an order (agent 1.27.0+).** The realtime backend is an untrusted relay,
+  so a current agent runs nothing a frame carries. It takes `job_id` from the frame and claims that job
+  from the portal over HTTPS with its bearer token: `GET /api/jobs.php?job_id=N` →
+  `{ ok, job: { id, job_type, payload, not_after }, reason }` or `{ ok, job: null, reason }`. It runs
+  only the `job_type` and `payload` the portal returned. `job_type` and `payload` in the frame are
+  ignored (they remain for agents older than 1.27.0). If the portal hands nothing out (unknown id, not
+  this agent's job, no longer realtime-dispatched, refused type) or cannot be reached, the agent answers
+  `cmd_ack accepted:false`, and the backend returns the job to the polling queue.
 - `job_type` is the existing enum: `powershell | cmd | restart | message`.
 - `job_id` is the portal `jobs.id` — the **end-to-end idempotency key**.
-- `not_after` (Unix sec): the agent refuses (with `cmd_ack accepted:false`) if past it.
+- `not_after` (Unix sec): the agent refuses (with `cmd_ack accepted:false`) if past it. A current agent
+  uses the portal's deadline; the frame's value can only make it earlier.
 - `tool_action_id`: optional governance link; `null` for raw jobs.
 
 #### `set_metrics_interval` — change metrics cadence (`id:null`)

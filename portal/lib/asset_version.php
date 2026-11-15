@@ -6,4 +6,4 @@
  */
 declare(strict_types=1);
 
-if (!defined('MP_ASSET_VER')) define('MP_ASSET_VER', '20261115-shell-gate-5');
+if (!defined('MP_ASSET_VER')) define('MP_ASSET_VER', '20261115-p16-entry-2');

@@ -311,9 +311,13 @@ if ($macManagedCredential && is_string($macStoredCredential)) {
 }
 $macStoredCredential = null;
 // Advertise the real-time WS endpoint so already-fielded agents can upgrade without an MSI
-// change. Old agents ignore this unknown key (spec §7.1).
+// change, but only to an agent that treats a realtime frame as a wake-up (1.27.0+). An older
+// agent would run whatever a frame carried, so it is not told about the endpoint.
 $ws = rt_agent_ws_url();
-if ($ws !== '') $resp['realtime_url'] = $ws;
+if ($ws !== '' && rt_version_takes_wakeups((string)($agent['os_name'] ?? ''),
+        $ver !== '' ? $ver : (string)($agent['agent_version'] ?? ''))) {
+    $resp['realtime_url'] = $ws;
+}
 if ($termKeyToSend !== '') $resp['terminal_key'] = $termKeyToSend;   // only when the reported id is missing or wrong
 // The agent knows its GUID, not its integer id; a terminal grant names the integer id, so the agent
 // needs it to check that a grant is for itself. Sent only in this bearer-authenticated response.

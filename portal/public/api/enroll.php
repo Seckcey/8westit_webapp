@@ -233,10 +233,11 @@ $resp = [
         'relay_key'  => $rd['relay_key'] ?? '',
     ],
 ];
-// Advertise the real-time WS endpoint so agents learn it without an MSI change.
-// Old agents ignore this unknown key (spec §7.1).
+// Advertise the real-time WS endpoint so agents learn it without an MSI change, but only to an
+// agent that treats a realtime frame as a wake-up (1.27.0+). An older agent would run whatever
+// a frame carried, so it is not told about the endpoint and stays on polling.
 $ws = rt_agent_ws_url();
-if ($ws !== '') $resp['realtime_url'] = $ws;
+if ($ws !== '' && rt_version_takes_wakeups($osName, $ver)) $resp['realtime_url'] = $ws;
 
 // Newly enrolled Windows devices follow the published policy. Reattachment preserves durable
 // holds and one-release selections. Resolve the current token/owner under lock; old clients ignore it.
