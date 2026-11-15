@@ -47,6 +47,17 @@ final class VerifyStmt {
         return true;
     }
     public function fetch() {
+        if (str_contains($this->sql, 'FOR UPDATE')) {
+            // The locked re-read: the row as it is NOW. A fixture can say another writer changed
+            // the cell between the first read and the lock ('locked_caps').
+            foreach ($GLOBALS['FX']['agents'] as $a) {
+                if (!empty($a['is_archived'])) continue;
+                if ((int)$a['id'] === (int)$this->params[0] && (int)$a['tenant_id'] === (int)$this->params[1] && $a['auth_token_hash'] === $this->params[2]) {
+                    return ['capabilities_json' => array_key_exists('locked_caps', $GLOBALS['FX']) ? $GLOBALS['FX']['locked_caps'] : $a['capabilities_json']];
+                }
+            }
+            return false;
+        }
         foreach ($GLOBALS['FX']['agents'] as $a) {
             if (!empty($a['is_archived'])) continue;
             if (str_contains($this->sql, 'WHERE agent_uid = ?') && $a['agent_uid'] === $this->params[0]) return $a;
@@ -58,7 +69,18 @@ final class VerifyStmt {
 function enforce_https(): void {}
 function require_service(): void { if (empty($GLOBALS['FX']['signed'])) json_err('Service auth failed', 401); }
 function read_json_body(): array { return $GLOBALS['FX']['body']; }
-function db(): object { return new class { public function prepare(string $sql): VerifyStmt { return new VerifyStmt($sql); } }; }
+function db(): object {
+    return new class {
+        public function prepare(string $sql): VerifyStmt {
+            if (!empty($GLOBALS['FX']['fail_update']) && str_starts_with(ltrim($sql), 'UPDATE agents')) throw new RuntimeException('synthetic write failure');
+            return new VerifyStmt($sql);
+        }
+        public function beginTransaction(): bool { $GLOBALS['T']['queries'][] = ['sql' => 'BEGIN', 'params' => []]; $GLOBALS['TX'] = true; return true; }
+        public function commit(): bool { $GLOBALS['T']['queries'][] = ['sql' => 'COMMIT', 'params' => []]; $GLOBALS['TX'] = false; return true; }
+        public function rollBack(): bool { $GLOBALS['T']['queries'][] = ['sql' => 'ROLLBACK', 'params' => []]; $GLOBALS['TX'] = false; return true; }
+        public function inTransaction(): bool { return !empty($GLOBALS['TX']); }
+    };
+}
 function audit(?int $u, ?int $a, string $action, string $detail = ''): void {
     $GLOBALS['T']['audits'][] = ['agent' => $a, 'action' => $action, 'detail' => $detail];
 }
@@ -81,6 +103,7 @@ $_SERVER['REQUEST_METHOD'] = $GLOBALS['FX']['method'];
 register_shutdown_function(static function (): void {
     echo '__TEST_STATE__' . json_encode($GLOBALS['T'] + ['agents' => $GLOBALS['FX']['agents']]);
 });
+set_exception_handler(static function (Throwable $e): void { $GLOBALS['T']['threw'] = $e->getMessage(); });
 require __DIR__ . '/public/api/svc/verify_agent.php';
 PHP);
 
@@ -172,5 +195,33 @@ verify_check($r['bound'] === [5], 'under that agent\'s tenant');
 $upd = array_values(array_filter($r['queries'], static fn($q) => str_starts_with($q['sql'], 'UPDATE agents')));
 verify_check(count($upd) === 1 && $upd[0]['sql'] === 'UPDATE agents SET capabilities_json = ? WHERE id = ? AND tenant_id = ? AND auth_token_hash = ?'
     && $upd[0]['params'] === ['["terminal"]', 42, 5, hash('sha256', $tokenNew)], 'the revocation is scoped to that agent, tenant and token');
+
+// The revocation is a read-modify-write under the agent's row lock, in one transaction.
+$order = array_column($r['queries'], 'sql');
+$lockSql = 'SELECT capabilities_json FROM agents WHERE id = ? AND tenant_id = ? AND auth_token_hash = ? AND is_archived = 0 FOR UPDATE';
+verify_check(array_slice($order, 1) === ['BEGIN', $lockSql, $upd[0]['sql'], 'COMMIT'],
+    'it begins a transaction, locks the row, writes, and commits, in that order');
+$lockQ = array_values(array_filter($r['queries'], static fn($q) => $q['sql'] === $lockSql));
+verify_check(count($lockQ) === 1 && $lockQ[0]['params'] === [42, 5, hash('sha256', $tokenNew)], 'the lock is taken on that agent, tenant and token only');
+
+// The list written comes from the LOCKED row, and loses the v2 capabilities with the marker.
+$r = $run(['token' => $tokenNew], ['locked_caps' => '["terminal","terminal_v2_capable","terminal_v2","token_rotated_v2","exec"]']);
+verify_check($r['body'] === $refused && $r['updated'] === [['id' => 42, 'capabilities_json' => '["terminal","exec"]']],
+    'the write is built from the row as it is under the lock: marker, terminal_v2 and terminal_v2_capable all go');
+verify_check(count($r['audits']) === 1, 'and it is audited once');
+
+// Another writer (a heartbeat) already revoked the marker between the first read and the lock.
+$r = $run(['token' => $tokenNew], ['locked_caps' => '["terminal"]']);
+verify_check($r['body'] === $refused && $r['updated'] === [] && $r['audits'] === [],
+    'if the marker is already gone under the lock, nothing is written or audited, and the hello is still refused');
+verify_check(array_slice(array_column($r['queries'], 'sql'), 1) === ['BEGIN', $lockSql, 'COMMIT'], 'and the transaction is closed');
+$r = $run(['token' => $tokenNew], ['locked_caps' => null]);
+verify_check($r['body'] === $refused && $r['updated'] === [] && $r['audits'] === [], 'an empty cell under the lock is treated the same way');
+
+// A failed write rolls back and is not reported as a revocation.
+$r = $run(['token' => $tokenNew], ['fail_update' => true]);
+verify_check(($r['threw'] ?? null) === 'synthetic write failure' && $r['audits'] === [] && $r['updated'] === []
+    && array_slice(array_column($r['queries'], 'sql'), -1) === ['ROLLBACK'] && ($r['body']['ok'] ?? null) !== true,
+    'a write that fails is rolled back, is not audited, and the hello is not accepted');
 
 echo "verify_agent endpoint: $count checks passed\n";

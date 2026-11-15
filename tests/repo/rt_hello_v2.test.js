@@ -36,8 +36,26 @@ test('verify_agent.php: hello v2 is checked in constant time, with one answer fo
   assert.match(code, /FROM agents WHERE agent_uid = \? AND is_archived = 0/, 'v2 looks the agent up by its uid');
   assert.match(code, /if \(!\$a \|\| !mp_rt_hello_cred_ok\(\(string\)\$a\['auth_token_hash'\], \$uid, \$cred\)\) \{\s*json_out\(\['ok' => false, 'error' => 'unknown token'\]\);/,
     'unknown uid and wrong credential get the same answer');
-  assert.match(code, /if \(mp_token_rotated\(\$a\['capabilities_json'\] \?\? null\)\) \{[\s\S]{0,700}json_out\(\['ok' => false, 'error' => 'unknown token'\]\);\s*\}/,
+  assert.match(code, /if \(mp_token_rotated\(\$a\['capabilities_json'\] \?\? null\)\) \{[\s\S]{0,1600}json_out\(\['ok' => false, 'error' => 'unknown token'\]\);\s*\}/,
     'a rotated agent is refused on the raw-token path (after the marker is revoked)');
+  // The revocation is a read-modify-write under the agent's row lock (the row heartbeat.php locks).
+  const revoke = code.slice(code.indexOf("if (mp_token_rotated($a['capabilities_json'] ?? null)) {"), code.indexOf('$tenantId = tenant_of_agent($a);'));
+  const at = (needle) => { const i = revoke.indexOf(needle); assert.ok(i >= 0, `${needle} must be in the revocation`); return i; };
+  const beginAt = at('$pdo->beginTransaction();');
+  const lockAt = at('AND is_archived = 0 FOR UPDATE');
+  const decideAt = at('if (is_string($lockedCaps) && mp_token_rotated($lockedCaps)) {');
+  const writeAt = at("'UPDATE agents SET capabilities_json = ? WHERE id = ? AND tenant_id = ? AND auth_token_hash = ?'");
+  const commitAt = at('$pdo->commit();');
+  assert.ok(beginAt < lockAt && lockAt < decideAt && decideAt < writeAt && writeAt < commitAt,
+    'begin, lock the row, decide from the locked row, write, commit');
+  assert.match(revoke, /SELECT capabilities_json FROM agents\s+WHERE id = \? AND tenant_id = \? AND auth_token_hash = \? AND is_archived = 0 FOR UPDATE/,
+    'the lock is scoped to that agent, tenant and token');
+  assert.match(revoke, /\$revoke->execute\(\[mp_capabilities_revoked\(\$lockedCaps\), \(int\)\$a\['id'\], \$revokedTenant, \$hash\]\);/,
+    'the list written is built from the locked row and loses terminal_v2 and terminal_v2_capable with the marker');
+  assert.doesNotMatch(revoke, /mp_capabilities_without_rotation/, 'not the marker-only removal');
+  assert.match(revoke, /catch \(Throwable \$e\) \{\s*if \(\$pdo->inTransaction\(\)\) \$pdo->rollBack\(\);\s*throw \$e;/, 'a failure rolls back');
+  assert.match(revoke, /if \(\$revoked\) audit\(null, \(int\)\$a\['id'\], 'token_rotation_revoked', 'reason=raw_token_hello'\);/,
+    'audited only when this call changed the row');
   assert.match(LIB, /hash_equals\(\$expected, \$presented\)/, 'constant-time compare');
   assert.match(LIB, /hash_hmac\('sha256', MP_RT_HELLO_CONTEXT \. \$agentUid, \(string\)hex2bin\(\$tokenDigestHex\)\)/,
     'rt_cred = HMAC(raw sha256(token), context | uid)');
@@ -67,6 +85,15 @@ test('the rotation marker is server-side only and gates the terminal key and v2 
   assert.match(VERIFY, /'UPDATE agents SET capabilities_json = \? WHERE id = \? AND tenant_id = \? AND auth_token_hash = \?'/,
     'a raw-token hello that proves the current token revokes the marker');
   assert.match(VERIFY, /audit\(null, \(int\)\$a\['id'\], 'token_rotation_revoked', 'reason=raw_token_hello'\);/, 'and it is audited');
+  // What the heartbeat decides under the lock is what everything after the lock uses.
+  const closure = HB.slice(HB.indexOf('static function (PDO $transactionPdo) use ('), HB.indexOf('): void {', HB.indexOf('static function (PDO $transactionPdo) use (')));
+  assert.match(closure, /&\$capJson/, 'the heartbeat closure captures the capability list by reference');
+  assert.doesNotMatch(closure, /[^&]\$capJson/, 'and never by value');
+  const afterLock = HB.slice(HB.indexOf('$capJson = mp_heartbeat_caps_under_lock($capJson,'));
+  assert.match(afterLock, /if \(\$capJson !== ''\) \$pendingAgent\['capabilities_json'\] = \$capJson;/, 'the pending-job count works from that list');
+  assert.match(afterLock, /if\(\$capJson!==''\)\$healthAgent\[\$capabilityStorageKey\]=\$capJson;/, 'and so does the SNMP health snapshot');
+  assert.match(LIB, /function mp_heartbeat_caps_under_lock[\s\S]{0,260}return mp_capabilities_revoked\(\$capJson\);/,
+    'both revocation writes build their list with the same function');
   assert.match(ENROLL, /\$existing \? 'enroll_reattach' : 'enroll', 'host=' \. \$hostname\s*\. \(\$existing \? ' version=' /,
     're-enrollment of an existing agent_uid is audited with the version and whether the marker was set');
   assert.match(HB, /\$rotated \? mp_term_agent_key\(\$agent\) : ''/, 'the terminal key is offered only to a rotated agent');

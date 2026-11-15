@@ -65,9 +65,34 @@ if ($helloV2) {
     if (mp_token_rotated($a['capabilities_json'] ?? null)) {
         $revokedTenant = tenant_of_agent($a);
         tenant_bind($revokedTenant);
-        $revoke = db()->prepare('UPDATE agents SET capabilities_json = ? WHERE id = ? AND tenant_id = ? AND auth_token_hash = ?');
-        $revoke->execute([mp_capabilities_without_rotation((string)$a['capabilities_json']), (int)$a['id'], $revokedTenant, $hash]);
-        audit(null, (int)$a['id'], 'token_rotation_revoked', 'reason=raw_token_hello');
+        // Read, decide and write under the agent's row lock: the same row heartbeat.php locks
+        // before it writes capabilities_json. The two can then never interleave, and whichever
+        // commits second decides from what the other left. The list written loses the marker and
+        // the two capabilities only a rotated agent may keep (terminal_v2, terminal_v2_capable).
+        $pdo = db();
+        $revoked = false;
+        $pdo->beginTransaction();
+        try {
+            $lock = $pdo->prepare(
+                'SELECT capabilities_json FROM agents
+                  WHERE id = ? AND tenant_id = ? AND auth_token_hash = ? AND is_archived = 0 FOR UPDATE'
+            );
+            $lock->execute([(int)$a['id'], $revokedTenant, $hash]);
+            $locked = $lock->fetch();
+            $lockedCaps = is_array($locked) ? ($locked['capabilities_json'] ?? null) : null;
+            if (is_string($lockedCaps) && mp_token_rotated($lockedCaps)) {
+                $revoke = $pdo->prepare('UPDATE agents SET capabilities_json = ? WHERE id = ? AND tenant_id = ? AND auth_token_hash = ?');
+                $revoke->execute([mp_capabilities_revoked($lockedCaps), (int)$a['id'], $revokedTenant, $hash]);
+                $revoked = true;
+            }
+            $pdo->commit();
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) $pdo->rollBack();
+            throw $e;
+        }
+        // Audited only when this call changed the row. The hello is refused either way: the token
+        // was presented raw by an agent that carried the marker when this call read it.
+        if ($revoked) audit(null, (int)$a['id'], 'token_rotation_revoked', 'reason=raw_token_hello');
         json_out(['ok' => false, 'error' => 'unknown token']);
     }
 }

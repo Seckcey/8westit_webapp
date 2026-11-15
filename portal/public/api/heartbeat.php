@@ -177,8 +177,8 @@ try {
         $heartbeatTenantId,
         static function (PDO $transactionPdo) use (
             $agent, $heartbeatTenantId, $lastUser, $publicIp, $localIp, $ver,
-            $rdId, $rdPass, $rdVer, $rdStatus, $capJson, $iso, $isoEvent, $macManagedCredential,
-            &$macStoredCredential, &$termKeyToSend, &$rotated
+            $rdId, $rdPass, $rdVer, $rdStatus, $iso, $isoEvent, $macManagedCredential,
+            &$macStoredCredential, &$termKeyToSend, &$rotated, &$capJson
         ): void {
             // The same locked ownership read supplies the prior stored credential (Mac 0.6.0 rotation audit)
             // and the capability cell as it is NOW, under the lock.
@@ -202,6 +202,8 @@ try {
                 $rotated = false;
                 $termKeyToSend = '';
             }
+            // $capJson is captured by reference: the list decided here is also the one the pending-job
+            // count and the SNMP health snapshot below work from, never the one computed before the lock.
             $capJson = mp_heartbeat_caps_under_lock($capJson, is_string($lockedCaps) ? $lockedCaps : null, $ver);
 
             try {

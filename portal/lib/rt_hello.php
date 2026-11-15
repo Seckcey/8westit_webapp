@@ -111,7 +111,19 @@ function mp_heartbeat_revoke_reason(string $reportedVersion): string
 function mp_heartbeat_caps_under_lock(string $capJson, ?string $lockedStoredJson, string $reportedVersion): string
 {
     if ($capJson === '' || mp_heartbeat_rotated($lockedStoredJson, $reportedVersion)) return $capJson;
-    $caps = json_decode($capJson, true);
+    return mp_capabilities_revoked($capJson);
+}
+
+/**
+ * PURE: a capability list once the rotation marker no longer holds (canonical JSON list): without
+ * the marker, and without the two capabilities that only a rotated agent may keep (terminal_v2 and
+ * terminal_v2_capable). Used by both revocation writes (the heartbeat's locked re-check and the
+ * raw-token hello in verify_agent.php) so they always leave the same list. A cell that is not a
+ * JSON list becomes '[]'.
+ */
+function mp_capabilities_revoked(?string $json): string
+{
+    $caps = json_decode((string)$json, true);
     if (!is_array($caps)) return '[]';
     $drop = [MP_TOKEN_ROTATED_MARKER, 'terminal_v2', 'terminal_v2_capable'];
     $caps = array_values(array_filter($caps, static fn($c) => is_string($c) && !in_array($c, $drop, true)));

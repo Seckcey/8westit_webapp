@@ -185,12 +185,34 @@ $child = proc_open([PHP_BINARY, __DIR__.'/run_page.php', $root.'/public/api/hear
     [0=>['pipe','r'], 1=>['pipe','w'], 2=>['pipe','w']], $pipes);
 fwrite($pipes[0], json_encode(['agent_version'=>'1.27.0', 'capabilities'=>['terminal','terminal_v2_capable','terminal_v2'], 'terminal_key_id'=>mp_term_key_id($raceKey)]));
 fclose($pipes[0]);
-usleep(2500000);   // the heartbeat has read the row (marker present) and now waits for the row lock
+// Proof, not a sleep: wait until MySQL itself shows the heartbeat's connection sitting on its locked
+// owner read (the SELECT ... FOR UPDATE on this agent's row, which this test is holding). By then
+// the heartbeat has already made its first decision from the row as it was, marker present. The
+// child connects as the same database user, so its thread is visible here.
+$rthWaiting = static function () use ($holder): bool {
+    foreach ($holder->query('SHOW FULL PROCESSLIST')->fetchAll(PDO::FETCH_ASSOC) as $row) {
+        $row = array_change_key_case($row, CASE_LOWER);
+        $info = preg_replace('/\s+/', ' ', (string)($row['info'] ?? ''));
+        if (str_contains($info, 'SELECT id, rustdesk_pass, capabilities_json FROM agents') && str_contains($info, 'FOR UPDATE')) return true;
+    }
+    return false;
+};
+$sawWaiting = false;
+for ($deadline = microtime(true) + 40; microtime(true) < $deadline; usleep(100000)) {
+    if ($rthWaiting()) { $sawWaiting = true; break; }
+    if (!proc_get_status($child)['running']) break;   // it finished without ever waiting: the check below fails
+}
+au_check($sawWaiting, 'the heartbeat reached its locked read and was waiting on the row lock held here');
+usleep(300000);
+au_check($rthWaiting() && proc_get_status($child)['running'], 'and it is still waiting there: it cannot get past the lock');
 $holder->prepare("UPDATE agents SET capabilities_json='[\"terminal\"]' WHERE id=?")->execute([$idRace]);   // what a raw-token hello's revocation writes
+au_check(proc_get_status($child)['running'] && in_array('token_rotated_v2', rth_caps($idRace), true),
+    'the revocation is written but not committed yet: the heartbeat is still held, and the committed row still carries the marker');
 $holder->commit();
 $out = stream_get_contents($pipes[1]); fclose($pipes[1]); $err = stream_get_contents($pipes[2]); fclose($pipes[2]); proc_close($child);
 $r = json_decode($out, true);
 au_check($err === '' && is_array($r) && !empty($r['ok']), 'a heartbeat that waited behind a revocation still completes');
+au_check(!$rthWaiting(), 'and nothing is left waiting on the lock');
 au_check(!in_array('token_rotated_v2', rth_caps($idRace), true) && !in_array('terminal_v2', rth_caps($idRace), true)
     && !in_array('terminal_v2_capable', rth_caps($idRace), true) && in_array('terminal', rth_caps($idRace), true),
     'a heartbeat racing a revocation cannot put the marker (or a v2 capability) back');

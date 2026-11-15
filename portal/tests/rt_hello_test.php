@@ -70,6 +70,12 @@ hello_check(mp_heartbeat_caps_under_lock($computed, '["terminal"]', '1.27.0') ==
 hello_check(mp_heartbeat_caps_under_lock($computed, null, '1.27.0') === '["terminal"]' && mp_heartbeat_caps_under_lock($computed, '[]', '1.27.0') === '["terminal"]',
     'an empty or missing locked cell is treated the same way');
 hello_check(mp_heartbeat_caps_under_lock('', '["terminal"]', '1.27.0') === '', 'nothing to write stays nothing to write');
+hello_check(mp_capabilities_revoked('["terminal","terminal_v2_capable","terminal_v2","token_rotated_v2","exec"]') === '["terminal","exec"]',
+    'a revoked list loses the marker and both v2 capabilities, and keeps the rest in order');
+hello_check(mp_capabilities_revoked('["token_rotated_v2"]') === '[]' && mp_capabilities_revoked(null) === '[]' && mp_capabilities_revoked('not json') === '[]'
+    && mp_capabilities_revoked('["terminal", 7, {"a":1}]') === '["terminal"]', 'an empty, missing, unreadable or mixed cell becomes a clean list');
+hello_check(mp_capabilities_revoked(mp_capabilities_revoked('["terminal","terminal_v2","token_rotated_v2"]')) === '["terminal"]',
+    'revoking twice changes nothing more');
 hello_check(mp_heartbeat_caps_under_lock('["exec"]', '["terminal"]', '1.27.0') === '["exec"]', 'a write with no marker in it is unchanged');
 hello_check(mp_heartbeat_caps_under_lock('not json', '["terminal"]', '1.27.0') === '[]', 'a write that is not a JSON list becomes an empty list');
 hello_check(mp_heartbeat_data_acl_failed('failed') && !mp_heartbeat_data_acl_failed('ok') && !mp_heartbeat_data_acl_failed(null)
