@@ -196,6 +196,27 @@ A close is matched to its own open by a session reference (a one-way label of th
 in the `terminal_open` row), not by "this person's latest open", so two sessions on one computer cannot be
 mislabelled.
 
+### 6.2 Before agent 1.27.0 is rolled out (final review of PR #969, 2026-11-15)
+
+- **A computer that can never rotate must not block its site.** Its enrollment key may be a one-time
+  client-portal key, expired, turned off, or belong to a client the computer was moved away from. A
+  re-enrollment that presents the bearer token the portal holds for its `agent_uid` is a rotation.
+  When the portal refuses one, it records `token_rotation_refused` (`reason=<code>`) on that computer
+  in the activity trail, and does not count it toward `enroll.php`'s per-address limit. A computer
+  that keeps asking is answered 429 after six refusals in ten minutes. The heartbeat does not send
+  `rotate_token` for a day after a refusal, and the computer page shows the reason. The agent spreads
+  its first rotation attempt over fifteen minutes.
+- **A token the portal has replaced is never put back.** If the agent cannot write the new token, it
+  keeps it in memory, uses it at once, and retries the save on every heartbeat.
+- **`state.json` is protected whenever it holds a secret** (the bearer token or the terminal key), so a
+  failed data-folder lock cannot expose a fresh token.
+- **The realtime backend keeps a hello v2 verify result for 60 seconds**, not 300
+  (`VERIFY_CACHE_TTL_V2_SECS`), so a credential retired by a rotation stops working there within a
+  minute.
+- **A terminal delivery request holds no thread-pool thread.** It used two for up to three seconds;
+  on a two-processor computer that starved the pool and added about a second between a delivery's two
+  polls, against an eight-second window.
+
 ## 7. Starting the user shell (agent)
 
 The agent service runs as SYSTEM in session 0. Running ConPTY there with the child moved into the

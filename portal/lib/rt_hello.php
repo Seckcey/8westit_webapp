@@ -214,13 +214,13 @@ function mp_rotation_refusal_text(string $reason): string
 {
     switch (mp_rotation_refusal_reason($reason)) {
         case 'customer_enrollment_authority':
-            return 'It was installed with a one-time key from the customer portal, and that key cannot be used a second time.';
+            return 'It was installed with a one-time key from the client portal, and that key cannot be used a second time.';
         case 'expired_key':
             return 'The enrollment key it was installed with has expired.';
         case 'bad_key':
             return 'The enrollment key it was installed with has been turned off or no longer exists.';
         case 'customer_mismatch':
-            return 'It was moved to a different customer after it was installed, so its original enrollment key no longer matches.';
+            return 'It was moved to a different client after it was installed, so its original enrollment key no longer matches.';
         default:
             return 'The portal did not accept the enrollment key it was installed with.';
     }

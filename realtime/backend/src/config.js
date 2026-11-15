@@ -72,6 +72,10 @@ function buildConfig() {
     DEFAULT_METRICS_INTERVAL_SECS: intEnv('DEFAULT_METRICS_INTERVAL_SECS', 60),
     WATCHING_METRICS_INTERVAL_SECS: intEnv('WATCHING_METRICS_INTERVAL_SECS', 15),
     VERIFY_CACHE_TTL_SECS: intEnv('VERIFY_CACHE_TTL_SECS', 300),
+    // A hello v2 credential is derived from the agent's token and dies when the token is rotated.
+    // Its verify result is kept for a shorter time, so a credential the portal has just retired
+    // stops working here within a minute, not five.
+    VERIFY_CACHE_TTL_V2_SECS: intEnv('VERIFY_CACHE_TTL_V2_SECS', 60),
     METRICS_SNAPSHOT_THROTTLE_SECS: intEnv('METRICS_SNAPSHOT_THROTTLE_SECS', 60),
     PORTAL_MAX_WRITE_RPS: intEnv('PORTAL_MAX_WRITE_RPS', 5),
     WS_BUFFER_HIGH_WATER: intEnv('WS_BUFFER_HIGH_WATER', 1048576),

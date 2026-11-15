@@ -246,8 +246,12 @@ test('enrollment takes the same tenant-first lock and rechecks every authority b
   );
   assert.match(uidLock, /SELECT id, tenant_id FROM agents WHERE agent_uid = \? FOR UPDATE/,
     'the cross-tenant GUID collision check must remain centralized and row-locked');
-  assert.match(transaction, /catch \(TenantLifecycleInvalid \$e\)[\s\S]*rollBack\(\)[\s\S]*json_err\('Enrollment key not accepted', 403\)/,
+  // The refusal goes through enroll.php's one $refuse function (it records a refused token rotation
+  // on the computer and every other refusal as before), which always answers 403 with the text given.
+  assert.match(transaction, /catch \(TenantLifecycleInvalid \$e\)[\s\S]*rollBack\(\)[\s\S]*\$refuse\(\$transactionRefusal, 'rejected ' \. \$transactionRefusal \. ' host=' \. \$hostname, 'Enrollment key not accepted'\);/,
     'a lifecycle race must roll back and expose only the generic refusal');
+  assert.match(enroll, /\$refuse = static function \(string \$reason, string \$enrollDetail, string \$message\) use \(\$rotation\): void \{[\s\S]*?json_err\(\$message, 403\);\s*\};/,
+    'and that function always ends in a 403 with the generic text');
 });
 
 test('admin and client surfaces delegate to the protected lifecycle helpers', () => {

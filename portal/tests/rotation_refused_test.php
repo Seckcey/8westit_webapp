@@ -95,9 +95,9 @@ refused_check(count(array_filter($texts, static fn(string $t): bool => $t === ''
     'every reason has a sentence for the computer page');
 refused_check(count(array_filter($texts, static fn(string $t): bool => preg_match('/reason=|_|\btenant\b|\bagent\b|\btoken\b/i', $t) === 1)) === 0,
     'and none of them shows a code or an internal word');
-refused_check(str_contains(mp_rotation_refusal_text('customer_enrollment_authority'), 'one-time key from the customer portal')
+refused_check(str_contains(mp_rotation_refusal_text('customer_enrollment_authority'), 'one-time key from the client portal')
     && str_contains(mp_rotation_refusal_text('expired_key'), 'has expired') && str_contains(mp_rotation_refusal_text('bad_key'), 'turned off')
-    && str_contains(mp_rotation_refusal_text('customer_mismatch'), 'moved to a different customer')
+    && str_contains(mp_rotation_refusal_text('customer_mismatch'), 'moved to a different client')
     && mp_rotation_refusal_text('whatever') === mp_rotation_refusal_text('not_accepted'), 'each cause is named in plain words, with one general sentence for the rest');
 
 /* ── is this a rotation by the computer itself? ── */
