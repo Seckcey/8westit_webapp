@@ -341,7 +341,7 @@ If a later review requires the jobs FK, it must be a **third, separate ALTER aft
 
 No table sizes or times were measured in this task. Empty-table creation/column metadata will usually be small compared with the dump and index scan, but do not quote a production window until the coordinator completes this procedure:
 
-1. In the later authorized release inspection, use the established database connection (never print config/credentials) and select the actual application database. Record the version, table format, approximate row count, table/index bytes, and whole-database bytes with the following read-only SQL. `TABLE_ROWS` is an estimate for InnoDB; no expensive output scan is needed on production.
+1. In the later authorized release inspection, use the established database connection (never print config/credentials) and select the actual application database. Record the version, table format, approximate row count, table/index bytes, and whole-database bytes with the following read-only SQL. **The §4 rehearsal must record the production MySQL version and `jobs` row format before `ALGORITHM=INSTANT` is used.** MySQL 8.0.29 had INSTANT-column bugs; validate the specific version/format combination on the copy before approving INSTANT. `TABLE_ROWS` is an estimate for InnoDB; no expensive output scan is needed on production.
 
    ```sql
    SELECT VERSION() AS mysql_version, @@innodb_page_size AS page_size;
@@ -428,7 +428,7 @@ The new linked-child helper must treat **any queued or running job with one of t
 | `bitdefender_install` | `agent/EightWestAgent/Worker.cs:1300`, `agent/EightWestAgent/Worker.cs:1307`. |
 | `lan_scan`, `lan_deploy` | `agent/EightWestAgent/Worker.cs:1329`, `agent/EightWestAgent/Worker.cs:1340`, `agent/EightWestAgent/Worker.cs:1365`, `agent/EightWestAgent/Worker.cs:1372`. |
 | `rustdesk_refresh`, `rustdesk_update` | `agent/EightWestAgent/Worker.cs:1394`, `agent/EightWestAgent/Worker.cs:1401`. |
-| `host_isolate`, `host_isolate_lift` | `agent/EightWestAgent/Worker.cs:1434`, `agent/EightWestAgent/Worker.cs:1441`. |
+| The host-isolation job types listed in `Worker.cs` | `agent/EightWestAgent/Worker.cs:1434`, `agent/EightWestAgent/Worker.cs:1441`. |
 
 Real-time execution shares the same gate at `agent/EightWestAgent/RealtimeClient.cs:630`. The existing manual busy check only enumerates PowerShell/cmd (`portal/lib/manual_admin_commands.php:45`); leave raw-command policy intact and give the linked-run helper this complete set, plus existing active endpoint-shell coordination. Under the tenant and agent locks query all matching queued/running jobs and recheck at mint/claim. Return `pending/computer_busy`, **“Waiting: another job is queued or running on this computer”**, without a child/reservation/slot. In particular a background patch already marked running prevents a script from being delivered into its gate wait. Do not expire that patch to make room. Add a source-contract test for the type list so future gated branches force review.
 
@@ -741,6 +741,7 @@ These are the complete feature-specific release items to review together, in add
 | Item | Required release action |
 |---|---|
 | **Migration** | Approve the additive SQL in §4 and measured stopped-portal window; apply through `deploy.sh --migrate` with its full-database backup, then verify definitions/indexes/legacy polling. Record production evidence **before PR 2a-i may merge**. |
+| **Manual pool preflight before migration** | Until the 2026-11-15 migration is applied, `portal/cron/tenancy_pool_preflight.php` with `--stage=house-only` or `--stage=rollback-eligibility` reports **NO-GO** because the owner-table set is incomplete without `script_runs` and `script_run_targets`. This fails safe. Neither `deploy.sh` nor any timer runs this manual preflight. Rerun it manually after applying and verifying the migration. |
 | **Cron entry** | Install one every-minute CLI reconciliation entry under `eightwest-milepost`, invoking `/usr/bin/php /srv/8west/apps/milepost/current/cron/script_run_reconcile.php` through the established managed scheduler. The new command itself fans out tenant scope; no HTTP entry. Verify actual ticks, bounded error counts and deadline/late-result convergence. It settles retained work even when admission is disabled. |
 | **Config switch** | Add `script_runs.enabled` in the live application config and sample. Enable strict boolean `true` only after full schema, 2a-i exclusions/refusals/scanner, 2a-ii lifecycle/cron and 2b qualification are verified. PR 2b creation/retry/continuation and all lazy claims require it; it is separate from automation and user guards. |
 | **Default and rollback control** | **Default `false`**; missing/malformed also means off. The documented **“Stop new runs” rollback is to set `script_runs.enabled=false`**, reload php-fpm as described below, and verify both creation and new pending-child claims stop. No additional admin UI is required in v1. History, Cancel, committed-delivery receipts and reconciliation remain available. |

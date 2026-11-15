@@ -129,7 +129,7 @@ CREATE TABLE IF NOT EXISTS jobs (
                     'patch_scan','patch_install','patch_rollback',
                     'winget_scan','winget_install','rustdesk_update',
                     'lan_scan','wol_send','lan_deploy') NOT NULL DEFAULT 'powershell',
-  payload      MEDIUMTEXT NOT NULL DEFAULT '',
+  payload      MEDIUMTEXT NOT NULL DEFAULT (''),
   status       ENUM('queued','running','done','error','expired') NOT NULL DEFAULT 'queued',
   exit_code    INT NULL,
   output       MEDIUMTEXT NULL,
