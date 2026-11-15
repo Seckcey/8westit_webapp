@@ -118,15 +118,44 @@ ni_t('a computer\'s adapter MAC links its Wi-Fi sighting at another address', $r
     && $r['rows'][0]['name'] === 'LAPTOP-8' && $r['rows'][0]['refs']['computer'] === ['8']);
 $r = network_inventory_merge([ni_nic(1, 'PC-1', 'aa:bb:cc:00:00:09'), ni_nic(2, 'PC-2', 'aa:bb:cc:00:00:09')], $now);
 ni_t('a MAC never puts two Milepost computers in one row', $r['total'] === 2);
-$r = network_inventory_merge([ni_computer(3, '10.0.0.40', 'PC-3'), ni_scan(12, '10.0.0.41', 'aa:bb:cc:00:00:0a', '', NI_FRESH, 3),
-    ni_scan(13, '10.0.0.42', 'aa:bb:cc:00:00:0c', '', NI_FRESH, 3)], $now);
-ni_t('scan nodes matched to the same computer (wired and wireless) are that computer', $r['total'] === 1 && count($r['rows'][0]['macs']) === 2
-    && $r['rows'][0]['refs']['scan'] === ['12', '13']);
+$r = network_inventory_merge([ni_computer(3, '10.0.0.40', 'PC-3'), ni_nic(3, 'PC-3', 'aa:bb:cc:00:00:0a'), ni_nic(3, 'PC-3', 'aa:bb:cc:00:00:0c'),
+    ni_scan(12, '10.0.0.41', 'aa:bb:cc:00:00:0a', '', NI_FRESH, 3), ni_scan(13, '10.0.0.42', 'aa:bb:cc:00:00:0c', '', NI_FRESH, 3)], $now);
+ni_t('scan nodes matched to the same computer by its own adapter MACs (wired and wireless) are that computer', $r['total'] === 1
+    && count($r['rows'][0]['macs']) === 2 && $r['rows'][0]['refs']['scan'] === ['12', '13']);
+$r = network_inventory_merge([ni_computer(7, '10.0.0.30', 'LAPTOP-7', NI_OLDER, false), ni_nic(7, 'LAPTOP-7', 'aa:bb:cc:00:00:07', NI_OLDER, false),
+    ni_scan(11, '10.0.0.30', 'aa:bb:cc:00:00:99', 'phone', NI_FRESH, 7)], $now);
+ni_t('a scan node the LAN scan matched by an old address, with a different MAC, stays its own row (two MACs never merge)', $r['total'] === 2
+    && ni_row($r, 'scan', '11')['refs'] === ['scan' => ['11']] && ni_row($r, 'computer', '7')['macs'] === ['aa:bb:cc:00:00:07']);
+$r = network_inventory_merge([ni_computer(4, '10.0.0.44', 'PC-4', NI_OLDER, false), ni_scan(14, '10.0.0.45', '', 'other', NI_FRESH, 4)], $now);
+ni_t('with no known adapter MAC, a match counts only at the computer\'s current address while it is online', $r['total'] === 2
+    && network_inventory_merge([ni_computer(4, '10.0.0.44', 'PC-4'), ni_scan(14, '10.0.0.44', '', '', NI_FRESH, 4)], $now)['total'] === 1);
+$node = ['mac' => '', 'ip' => '10.0.0.44', 'site' => null]; $pc = ['macs' => [], 'ip' => '10.0.0.44', 'online' => true, 'site' => null];
+ni_t('the scan-match rule: own MAC or no MAC; with no known MAC, current address and online; never across known sites; never another client\'s',
+    network_inventory_scan_match(['mac' => 'aa:bb:cc:00:00:0a', 'ip' => '', 'site' => null], ['macs' => ['aa:bb:cc:00:00:0a'], 'ip' => '', 'online' => false, 'site' => null])
+    && network_inventory_scan_match(['mac' => '', 'ip' => '10.9.9.9', 'site' => null], ['macs' => ['aa:bb:cc:00:00:0a'], 'ip' => '10.0.0.1', 'online' => false, 'site' => null])
+    && !network_inventory_scan_match(['mac' => 'aa:bb:cc:00:00:0b', 'ip' => '', 'site' => null], ['macs' => ['aa:bb:cc:00:00:0a'], 'ip' => '', 'online' => true, 'site' => null])
+    && network_inventory_scan_match($node, $pc) && !network_inventory_scan_match(['mac' => 'aa:bb:cc:00:00:0b'] + $node, $pc)
+    && !network_inventory_scan_match($node, ['online' => false] + $pc) && !network_inventory_scan_match(['ip' => '10.0.0.45'] + $node, $pc)
+    && !network_inventory_scan_match(['site' => 2] + $node, ['site' => 1] + $pc) && network_inventory_scan_match(['site' => 1] + $node, ['site' => 1] + $pc)
+    && network_inventory_scan_match(['site' => 2] + $node, $pc) && !network_inventory_scan_match($node, null));
+$r = network_inventory_merge([ni_computer(5, '10.0.0.10', 'OFFICE-A-PC') + ['site' => 1], ni_scan(15, '10.0.0.10', '', 'office-b-host', NI_FRESH, 5) + ['site' => 2]], $now);
+ni_t('a scan node matched to a computer at another known site is not that computer, and the address does not join them', $r['total'] === 2);
 ni_t('adapter MACs that two computers report belong to neither; junk is skipped; at most 16 each',
     network_inventory_computer_macs([1 => [['mac' => 'AA:BB:CC:00:01:01'], ['mac' => 'aa:bb:cc:00:01:02'], 'junk', ['mac' => '00:00:00:00:00:00']],
         2 => [['mac' => 'aa-bb-cc-00-01-02'], ['mac' => 'aa:bb:cc:00:01:03'], ['mac' => 'aa:bb:cc:00:01:03']], 'x' => [['mac' => 'aa:bb:cc:00:01:04']],
         3 => 'not a list']) === [1 => ['aa:bb:cc:00:01:01'], 2 => ['aa:bb:cc:00:01:03']]
     && count(network_inventory_computer_macs([4 => array_map(static fn(int $i): array => ['mac' => sprintf('aa:bb:cc:00:02:%02x', $i)], range(1, 40))])[4]) === 16);
+$officeA = ['source' => 'unifi_device', 'ref' => '1:gw', 'name' => 'Office A gateway', 'mac' => 'aa:bb:cc:00:10:01', 'ip' => '192.168.1.1', 'seen_at' => NI_FRESH,
+    'online' => true, 'kind' => 'router', 'site' => 1];
+$r = network_inventory_merge([$officeA, ni_snmp(6, '192.168.1.1', '', 'office-b-router') + ['site' => 2]], $now);
+ni_t('two offices, different sources, the same 192.168.1.1, one without a MAC: two rows', $r['total'] === 2);
+ni_t('the same address at the same site, or where a site is unknown, still joins',
+    network_inventory_merge([$officeA, ni_snmp(6, '192.168.1.1', '', 'gw') + ['site' => 1]], $now)['total'] === 1
+    && network_inventory_merge([$officeA, ni_snmp(6, '192.168.1.1', '', 'gw')], $now)['total'] === 1);
+$r = network_inventory_merge([ni_nic(9, 'ROAMING-LAPTOP', 'aa:bb:cc:00:00:19') + ['site' => 1], ni_uclient('2:x', '192.168.4.9', 'aa:bb:cc:00:00:19', 'laptop') + ['site' => 2]], $now);
+ni_t('the same MAC is one device even at two sites (a laptop that moves between offices)', $r['total'] === 1);
+ni_t('only a computer or a scan node carries a computer id', network_inventory_sighting(['source' => 'snmp', 'agent_id' => 3])['agent_id'] === null
+    && network_inventory_sighting(['source' => 'unifi_client', 'agent_id' => 3, 'site' => 0])['site'] === null && network_inventory_sighting(['source' => 'scan', 'agent_id' => 3])['agent_id'] === 3);
 
 /* 5. Names, order, cap, counts. */
 $r = network_inventory_merge([ni_scan(21, '10.0.0.10'), ni_scan(22, '10.0.0.9'), ni_scan(23, '', 'aa:bb:cc:00:00:0e'), ni_scan(24, '', ''),

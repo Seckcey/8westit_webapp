@@ -10,14 +10,20 @@
  *
  * The merge (network_inventory_merge):
  * 1. The same record (source and reference) is one device.
- * 2. The same Milepost computer is one device: a scan node matched to it, and its adapters' MACs.
+ * 2. The same Milepost computer is one device: its adapters' MACs, and a scan node matched to it, but
+ *    only a match network_inventory_scan_match() trusts (the LAN scan matches by IP before MAC, with
+ *    no recency or site check).
  * 3. The same MAC is one device, except that two Milepost computers never merge.
  * 4. Then, per exact IPv4 address, among sightings seen within MP_NETWORK_INVENTORY_IP_DAYS: the rows
  *    at that address join only when nothing among them says they are different devices. Two rows
- *    with a MAC each (two different MACs), two Milepost computers, or two records from the same
- *    source are different devices; when any such pair is there, nothing at that address joins.
+ *    with a MAC each (two different MACs), two Milepost computers, two records from the same source,
+ *    or two rows at known and different sites (the same address in two offices) are different devices;
+ *    when any such pair is there, nothing at that address joins.
  * 5. A Milepost computer always names its row, and its own status is the row's status: nothing from
  *    a scan, SNMP or UniFi renames it.
+ *
+ * A sighting's site is the Milepost site it was seen at: a computer's own, an SNMP device's, the site
+ * of the computer that ran the LAN scan, and a UniFi connection's local site. Null is unknown.
  */
 declare(strict_types=1);
 require_once __DIR__ . '/unifi_network.php';
@@ -97,13 +103,15 @@ function network_inventory_source(mixed $raw): string
 /**
  * One sighting, with every field present and clean. Unknown keys are dropped; the caller has checked
  * the source (network_inventory_merge drops a sighting with none).
- * @return array{source:string,ref:string,name:string,mac:string,ip:string,seen_at:?string,online:bool,kind:string,agent_id:?int,details:array<string,string>}
+ * Only a computer, and a scan node's (unchecked) match, carry a computer id.
+ * @return array{source:string,ref:string,name:string,mac:string,ip:string,seen_at:?string,online:bool,kind:string,agent_id:?int,site:?int,details:array<string,string>}
  */
 function network_inventory_sighting(array $raw): array
 {
     $source = network_inventory_source($raw);
     $kind = in_array($raw['kind'] ?? null, MP_NETWORK_INVENTORY_TYPES, true) ? $raw['kind'] : 'unknown';
-    $agent = $raw['agent_id'] ?? null;
+    $agent = in_array($source, ['computer', 'scan'], true) ? ($raw['agent_id'] ?? null) : null;
+    $site = $raw['site'] ?? null;
     $details = [];
     foreach (is_array($raw['details'] ?? null) ? $raw['details'] : [] as $key => $value) {
         $text = is_string($key) ? network_inventory_text($value) : '';
@@ -112,7 +120,31 @@ function network_inventory_sighting(array $raw): array
     return ['source' => $source, 'ref' => is_string($raw['ref'] ?? null) || is_int($raw['ref'] ?? null) ? (string)$raw['ref'] : '',
         'name' => network_inventory_text($raw['name'] ?? ''), 'mac' => network_inventory_mac($raw['mac'] ?? ''), 'ip' => network_inventory_ip($raw['ip'] ?? ''),
         'seen_at' => network_inventory_time($raw['seen_at'] ?? null), 'online' => ($raw['online'] ?? false) === true, 'kind' => $kind,
-        'agent_id' => is_int($agent) && $agent > 0 ? $agent : null, 'details' => $details];
+        'agent_id' => is_int($agent) && $agent > 0 ? $agent : null, 'site' => is_int($site) && $site > 0 ? $site : null, 'details' => $details];
+}
+
+/**
+ * Whether a LAN scan node really is the computer the scan matched it to. lan.php matches by address
+ * before MAC, with no recency or site check, so a phone on an offline laptop's old address, or the same
+ * address in another office, can carry the laptop's id. The match is trusted only when:
+ * - the node and the computer are not at known and different sites;
+ * - the node's MAC is empty or one of the computer's own adapter MACs;
+ * - and, when the computer has no known adapter MAC (so the node's MAC must be empty), the node is at
+ *   the computer's current address while the computer is online.
+ * @param array{mac:string,ip:string,site:?int} $node a normalised scan sighting
+ * @param ?array{macs:list<string>,ip:string,online:bool,site:?int} $computer the matched computer, or null when it is none of this client's
+ */
+function network_inventory_scan_match(array $node, ?array $computer): bool
+{
+    if ($computer === null) return false;
+    $site = $node['site'] ?? null; $computerSite = $computer['site'] ?? null;
+    if (is_int($site) && is_int($computerSite) && $site !== $computerSite) return false;
+    $macs = is_array($computer['macs'] ?? null) ? $computer['macs'] : [];
+    $mac = (string)($node['mac'] ?? '');
+    if ($mac !== '' && !in_array($mac, $macs, true)) return false;
+    if ($macs !== []) return true;
+    $ip = (string)($node['ip'] ?? '');
+    return $ip !== '' && $ip === (string)($computer['ip'] ?? '') && ($computer['online'] ?? false) === true;
 }
 
 /**
@@ -162,10 +194,24 @@ function network_inventory_merge(array $sightings, int $now, string $seenBy = ''
     $count = count($items);
     $counts = array_fill_keys(network_inventory_labels(), 0);
     if ($count === 0) return ['rows' => [], 'total' => 0, 'all' => 0, 'counts' => $counts];
+    /* A scan node keeps its matched computer only when network_inventory_scan_match() trusts the match. */
+    $computers = [];
+    foreach ($items as $item) {
+        if ($item['source'] !== 'computer' || $item['agent_id'] === null) continue;
+        $c = $computers[$item['agent_id']] ?? ['macs' => [], 'ip' => '', 'online' => false, 'site' => null];
+        if ($item['mac'] !== '' && !in_array($item['mac'], $c['macs'], true)) $c['macs'][] = $item['mac'];
+        if ($item['ip'] !== '') $c['ip'] = $item['ip'];
+        $c['online'] = $c['online'] || $item['online'];
+        if ($item['site'] !== null) $c['site'] = $item['site'];
+        $computers[$item['agent_id']] = $c;
+    }
+    foreach ($items as $i => $item) {
+        if ($item['source'] === 'scan' && $item['agent_id'] !== null && !network_inventory_scan_match($item, $computers[$item['agent_id']] ?? null)) $items[$i]['agent_id'] = null;
+    }
     $parent = range(0, $count - 1);
-    /* What each group (kept on its root) holds: a MAC, a Milepost computer, and which sources. */
+    /* What each group (kept on its root) holds: a MAC, a Milepost computer, which sources, which known sites. */
     $meta = array_map(static fn(array $item): array => ['mac' => $item['mac'] !== '', 'agent' => $item['agent_id'] !== null,
-        'sources' => [$item['source'] => true]], $items);
+        'sources' => [$item['source'] => true], 'sites' => $item['site'] !== null ? [$item['site'] => true] : []], $items);
     $find = static function (int $i) use (&$parent): int {
         while ($parent[$i] !== $i) { $parent[$i] = $parent[$parent[$i]]; $i = $parent[$i]; }
         return $i;
@@ -176,7 +222,7 @@ function network_inventory_merge(array $sightings, int $now, string $seenBy = ''
         $root = min($ra, $rb); $child = max($ra, $rb);
         $parent[$child] = $root;
         $meta[$root] = ['mac' => $meta[$root]['mac'] || $meta[$child]['mac'], 'agent' => $meta[$root]['agent'] || $meta[$child]['agent'],
-            'sources' => $meta[$root]['sources'] + $meta[$child]['sources']];
+            'sources' => $meta[$root]['sources'] + $meta[$child]['sources'], 'sites' => $meta[$root]['sites'] + $meta[$child]['sites']];
     };
     /* 1 and 2: the same record, and the same Milepost computer. */
     $byRef = []; $byAgent = [];
@@ -200,7 +246,8 @@ function network_inventory_merge(array $sightings, int $now, string $seenBy = ''
     }
     ksort($byIp, SORT_STRING);
     $different = static fn(array $x, array $y): bool => ($x['mac'] && $y['mac']) || ($x['agent'] && $y['agent'])
-        || array_intersect_key($x['sources'], $y['sources']) !== [];
+        || array_intersect_key($x['sources'], $y['sources']) !== []
+        || ($x['sites'] !== [] && $y['sites'] !== [] && array_intersect_key($x['sites'], $y['sites']) === []);
     foreach ($byIp as $members) {
         $roots = array_values(array_unique(array_map($find, $members)));
         /* More groups than sources means two of them share a source: never one device. */
@@ -269,7 +316,7 @@ function network_inventory_row(array $members): array
  * connected clients, from the fields the snapshot already holds. Pure; malformed entries are skipped.
  * @return list<array>
  */
-function network_inventory_unifi_sightings(mixed $snapshotJson, int $connectionId, mixed $lastSuccess, int $now): array
+function network_inventory_unifi_sightings(mixed $snapshotJson, int $connectionId, mixed $lastSuccess, int $now, ?int $site = null): array
 {
     if (!is_string($snapshotJson) || $snapshotJson === '' || $connectionId <= 0) return [];
     try { $snapshot = json_decode($snapshotJson, true, 16, JSON_THROW_ON_ERROR); } catch (Throwable $e) { return []; }
@@ -285,14 +332,14 @@ function network_inventory_unifi_sightings(mixed $snapshotJson, int $connectionI
             : (in_array('accessPoint', $features, true) ? 'access_point' : 'network_device'));
         $out[] = ['source' => 'unifi_device', 'ref' => $connectionId . ':' . strtolower((string)$device['id']), 'name' => $device['name'] ?? '',
             'mac' => $device['mac'] ?? '', 'ip' => $device['ip'] ?? '', 'seen_at' => $seen, 'online' => $live && ($device['state'] ?? '') === 'ONLINE',
-            'kind' => $kind, 'details' => ['model' => $device['model'] ?? '', 'firmware' => $device['firmware'] ?? '',
+            'kind' => $kind, 'site' => $site, 'details' => ['model' => $device['model'] ?? '', 'firmware' => $device['firmware'] ?? '',
                 'update' => ($device['update_available'] ?? false) === true ? 'Firmware update available' : '']];
     }
     foreach ($list($snapshot['clients'] ?? null) as $client) {
         if (!is_array($client) || !unifi_uuid($client['id'] ?? null)) continue;
         $out[] = ['source' => 'unifi_client', 'ref' => $connectionId . ':' . strtolower((string)$client['id']), 'name' => $client['name'] ?? '',
             'mac' => $client['mac'] ?? '', 'ip' => $client['ip'] ?? '', 'seen_at' => $seen, 'online' => $live, 'kind' => 'unknown',
-            'details' => ['connection' => $client['type'] ?? '']];
+            'site' => $site, 'details' => ['connection' => $client['type'] ?? '']];
     }
     return $out;
 }
