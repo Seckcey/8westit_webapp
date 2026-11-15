@@ -3,10 +3,14 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.Globalization;
 using System.IO;
+using System.IO.Pipes;
 using System.Runtime.InteropServices;
+using System.Security.AccessControl;
+using System.Security.Cryptography;
 using System.Security.Principal;
 using System.Text;
 using System.Threading;
+using System.Threading.Tasks;
 using Microsoft.Win32.SafeHandles;
 
 namespace EightWest.Agent
@@ -106,6 +110,7 @@ namespace EightWest.Agent
             using (token)
             {
                 string name, profile;
+                SecurityIdentifier userSid;
                 IntPtr environment = IntPtr.Zero;
                 try
                 {
@@ -117,7 +122,9 @@ namespace EightWest.Agent
                     if (unchecked((uint)ReadTokenInt(token, 12)) != selected.SessionId) // TokenSessionId
                         throw new TerminalUserShellException(TerminalUserPolicy.UserTokenFailed);
                     // Use the token's identity, not a potentially stale WTS display name, in the ack.
-                    using (var user = new WindowsIdentity(token.DangerousGetHandle())) name = user.Name;
+                    using (var user = new WindowsIdentity(token.DangerousGetHandle()))
+                    { name = user.Name; userSid = user.User; }
+                    if (userSid == null) throw new TerminalUserShellException(TerminalUserPolicy.UserTokenFailed);
                     if (!TerminalUserPolicy.IsValidUserName(name))
                         throw new TerminalUserShellException(TerminalUserPolicy.UserTokenFailed);
                     uint length = 0;
@@ -140,7 +147,8 @@ namespace EightWest.Agent
                 }
                 try
                 {
-                    var shell = TerminalUserShell.Start(token, environment, profile, cols, rows, onOutput, onExit);
+                    var shell = TerminalUserShell.Start(token, selected.SessionId, userSid,
+                        environment, profile, cols, rows, onOutput, onExit);
                     identity = new TerminalUserIdentity(selected.SessionId, name);
                     return shell;
                 }
@@ -198,55 +206,56 @@ namespace EightWest.Agent
         private Action<byte[]> _onOutput;
         private Action<int, bool> _onExit;
 
-        internal static TerminalUserShell Start(TerminalKernelHandle token, IntPtr environment,
+        internal static TerminalUserShell Start(TerminalKernelHandle token, uint sessionId,
+            SecurityIdentifier userSid, IntPtr environment,
             string profile, short cols, short rows, Action<byte[]> onOutput, Action<int, bool> onExit)
         {
             var shell = new TerminalUserShell { _onOutput = onOutput, _onExit = onExit };
-            SafeFileHandle hostRead = null, hostWrite = null, agentRead = null, agentWrite = null;
+            NamedPipeServerStream pipe = null;
             var process = new TerminalUserNative.ProcessInformation();
             try
             {
-                TerminalUserNative.CreateAnonymousPipe(out hostRead, out agentWrite, true);
-                TerminalUserNative.CreateAnonymousPipe(out agentRead, out hostWrite, true);
-                TerminalUserNative.Check(TerminalUserNative.SetHandleInformation(agentRead, 1, 0));
-                TerminalUserNative.Check(TerminalUserNative.SetHandleInformation(agentWrite, 1, 0));
+                string pipeName = TerminalUserPipe.CreateName();
+                byte[] nonce = TerminalUserPipe.CreateNonce();
+                // Reserve the sole local instance, with the token's SID, BEFORE launching the host.
+                pipe = TerminalUserPipe.CreateServer(pipeName, userSid);
                 shell._job = TerminalUserNative.CreateKillJob();
-                using (var attributes = new TerminalProcessAttributes(1))
+                var startup = new TerminalUserNative.StartupInfoEx
                 {
-                    // Exactly the two host pipe ends; no token, job, service or config handle.
-                    attributes.AddHandles((IntPtr)0x00020002, hostRead.DangerousGetHandle(), hostWrite.DangerousGetHandle());
-                    var startup = attributes.StartupInfo;
-                    startup.StartupInfo.Desktop = @"winsta0\default";
-                    string exe = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "EightWestAgent.exe");
-                    var command = new StringBuilder(string.Format(CultureInfo.InvariantCulture,
-                        "\"{0}\" --term-host {1} {2} {3} {4}", exe,
-                        hostRead.DangerousGetHandle().ToInt64(), hostWrite.DangerousGetHandle().ToInt64(), cols, rows));
-                    // Suspension closes the spawn/AssignProcessToJobObject race: no child runs uncontained.
-                    const uint flags = 0x00000400 | 0x00080000 | 0x08000000 | 0x00000004;
-                    // Integration blocker for the approved design: Microsoft documents that
-                    // CreateProcessAsUser cannot inherit handles across Windows sessions.
-                    // Preserve the brief's exact transport pending coordinator review; no fallback.
-                    TerminalUserNative.Check(TerminalUserNative.CreateProcessAsUser(token, exe, command,
-                        IntPtr.Zero, IntPtr.Zero, true, flags, environment, profile, ref startup, out process));
-                    TerminalUserNative.Check(TerminalUserNative.AssignProcessToJobObject(shell._job, process.Process));
-                    if (TerminalUserNative.ResumeThread(process.Thread) == uint.MaxValue) throw new Win32Exception();
-                }
-                hostRead.Dispose(); hostWrite.Dispose();
-                shell._input = new TerminalPipeStream(agentWrite, false);
-                shell._output = new TerminalPipeStream(agentRead, true);
-                agentWrite = agentRead = null; // ownership transferred
+                    StartupInfo = new TerminalUserNative.StartupInfo
+                    {
+                        Size = Marshal.SizeOf(typeof(TerminalUserNative.StartupInfoEx)),
+                        Desktop = @"winsta0\default"
+                    }
+                    // No attribute list and no inherited handles across Windows sessions.
+                };
+                string exe = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "EightWestAgent.exe");
+                var command = new StringBuilder(string.Format(CultureInfo.InvariantCulture,
+                    "\"{0}\" --term-host {1} {2} {3} {4}", exe,
+                    pipeName, TerminalUserPipe.NonceText(nonce), cols, rows));
+                // Suspension closes the spawn/AssignProcessToJobObject race: no child runs uncontained.
+                const uint flags = 0x00000400 | 0x00080000 | 0x08000000 | 0x00000004;
+                TerminalUserNative.Check(TerminalUserNative.CreateProcessAsUser(token, exe, command,
+                    IntPtr.Zero, IntPtr.Zero, false, flags, environment, profile, ref startup, out process));
+                TerminalUserNative.Check(TerminalUserNative.AssignProcessToJobObject(shell._job, process.Process));
+                if (TerminalUserNative.ResumeThread(process.Thread) == uint.MaxValue) throw new Win32Exception();
+                TerminalUserPipe.AcceptHost(pipe, process.ProcessId, sessionId, nonce);
+                // Authentication consumes the nonce frame; only subsequent terminal output is relayed.
+                shell._input = shell._output = pipe;
+                pipe = null; // ownership transferred
                 new Thread(shell.ReadHost) { IsBackground = true, Name = "MilepostUserTerminal" }.Start();
                 return shell;
             }
-            catch
+            catch (Exception error)
             {
                 if (process.Process != IntPtr.Zero) TerminalUserNative.TerminateProcess(process.Process, 1);
                 shell.Dispose();
-                throw new TerminalUserShellException(TerminalManager.ReasonConPtyFailed);
+                throw new TerminalUserShellException(error is TerminalUserShellException refusal
+                    ? refusal.Reason : TerminalManager.ReasonConPtyFailed);
             }
             finally
             {
-                hostRead?.Dispose(); hostWrite?.Dispose(); agentRead?.Dispose(); agentWrite?.Dispose();
+                TerminalUserPipe.Close(pipe);
                 TerminalUserNative.Close(ref process.Thread);
                 TerminalUserNative.Close(ref process.Process);
             }
@@ -320,8 +329,181 @@ namespace EightWest.Agent
             if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
             // Do not take the writer lock: a hostile host may have stopped reading.
             _job?.Dispose(); // KILL_ON_JOB_CLOSE terminates host, conhost, PowerShell and descendants
+            TerminalUserPipe.Close(_input as PipeStream);
             _input?.Dispose();
             _output?.Dispose();
+        }
+    }
+
+    /// <summary>One local duplex pipe, created before launch and authenticated before relay startup.</summary>
+    public static class TerminalUserPipe
+    {
+        public const string NamePrefix = @"\\.\pipe\milepost-term-";
+        public const int NonceLength = 16;
+        public const int ConnectTimeoutMilliseconds = 10000;
+        // Individual rights omit CreateNewInstance, which GENERIC_WRITE would otherwise grant.
+        private const PipeAccessRights ClientRights = PipeAccessRights.ReadData | PipeAccessRights.WriteData
+            | PipeAccessRights.ReadAttributes | PipeAccessRights.WriteAttributes | PipeAccessRights.Synchronize;
+
+        public static byte[] CreateNonce()
+        {
+            var bytes = new byte[NonceLength];
+            using (var random = RandomNumberGenerator.Create()) random.GetBytes(bytes);
+            return bytes;
+        }
+
+        public static string NonceText(byte[] nonce)
+        {
+            if (nonce == null || nonce.Length != NonceLength) throw new ArgumentException(nameof(nonce));
+            return BitConverter.ToString(nonce).Replace("-", "").ToLowerInvariant();
+        }
+
+        public static string CreateName() => NamePrefix + NonceText(CreateNonce());
+
+        public static bool IsValidName(string name) => name != null
+            && name.Length == NamePrefix.Length + NonceLength * 2
+            && name.StartsWith(NamePrefix, StringComparison.Ordinal) && IsHex(name, NamePrefix.Length);
+
+        private static bool IsHex(string text, int offset)
+        {
+            for (int i = offset; i < text.Length; i++)
+                if (HexValue(text[i]) < 0) return false;
+            return true;
+        }
+
+        private static int HexValue(char value) => value >= '0' && value <= '9' ? value - '0'
+            : value >= 'a' && value <= 'f' ? value - 'a' + 10
+            : value >= 'A' && value <= 'F' ? value - 'A' + 10 : -1;
+
+        public static bool TryParseNonce(string text, out byte[] nonce)
+        {
+            nonce = null;
+            if (text == null || text.Length != NonceLength * 2 || !IsHex(text, 0)) return false;
+            nonce = new byte[NonceLength];
+            for (int i = 0; i < nonce.Length; i++)
+                nonce[i] = (byte)(HexValue(text[i * 2]) << 4 | HexValue(text[i * 2 + 1]));
+            return true;
+        }
+
+        public static PipeSecurity CreateSecurity(SecurityIdentifier userSid)
+        {
+            if (userSid == null) throw new ArgumentNullException(nameof(userSid));
+            var security = new PipeSecurity();
+            security.SetAccessRuleProtection(true, false);
+            security.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null),
+                PipeAccessRights.FullControl, AccessControlType.Allow));
+            security.AddAccessRule(new PipeAccessRule(userSid, ClientRights, AccessControlType.Allow));
+            return security;
+        }
+
+        public static NamedPipeServerStream CreateServer(string name, SecurityIdentifier userSid)
+        {
+            if (!IsValidName(name)) throw new ArgumentException(nameof(name));
+            byte[] descriptor = CreateSecurity(userSid).GetSecurityDescriptorBinaryForm();
+            var pinned = GCHandle.Alloc(descriptor, GCHandleType.Pinned);
+            SafePipeHandle handle = null;
+            try
+            {
+                var security = new TerminalUserNative.SecurityAttributes
+                {
+                    Size = Marshal.SizeOf(typeof(TerminalUserNative.SecurityAttributes)),
+                    Descriptor = pinned.AddrOfPinnedObject(), Inherit = false
+                };
+                const uint openMode = 0x00000003 | 0x00080000 | 0x40000000; // DUPLEX, FIRST_PIPE_INSTANCE, OVERLAPPED
+                const uint pipeMode = 0x00000008; // byte mode, blocking IO, PIPE_REJECT_REMOTE_CLIENTS
+                handle = TerminalUserNative.CreateNamedPipe(name, openMode, pipeMode, 1,
+                    TerminalHostProtocol.MaxPayload, TerminalHostProtocol.MaxPayload, 0, ref security);
+                if (handle.IsInvalid) throw new Win32Exception();
+                var pipe = new NamedPipeServerStream(PipeDirection.InOut, true, false, handle);
+                handle = null; // stream owns it
+                return pipe;
+            }
+            finally { handle?.Dispose(); pinned.Free(); }
+        }
+
+        public static NamedPipeClientStream Connect(string name)
+        {
+            if (!IsValidName(name)) throw new ArgumentException(nameof(name));
+            var pipe = new NamedPipeClientStream(".", name.Substring(@"\\.\pipe\".Length),
+                ClientRights, PipeOptions.Asynchronous, TokenImpersonationLevel.Identification,
+                HandleInheritability.None);
+            try { pipe.Connect(ConnectTimeoutMilliseconds); return pipe; }
+            catch { Close(pipe); throw; }
+        }
+
+        // The optional identity reader is the test seam. Production always uses both kernel queries.
+        public static void AcceptHost(NamedPipeServerStream pipe, uint expectedPid, uint expectedSession,
+            byte[] expectedNonce, Func<SafePipeHandle, Tuple<uint, uint>> readClientIdentity = null,
+            int timeoutMilliseconds = ConnectTimeoutMilliseconds)
+        {
+            try
+            {
+                if (expectedPid == 0 || expectedNonce == null || expectedNonce.Length != NonceLength
+                    || timeoutMilliseconds <= 0) throw new InvalidDataException();
+                using (var timeout = new CancellationTokenSource(timeoutMilliseconds))
+                {
+                    // Cancel native IO as well: a connected client that never sends a complete nonce
+                    // must not retain a pending read/connection or a session slot after the deadline.
+                    using (timeout.Token.Register(() => Close(pipe)))
+                        AuthenticateAsync(pipe, expectedPid, expectedSession, expectedNonce,
+                            readClientIdentity ?? ReadClientIdentity, timeout.Token).GetAwaiter().GetResult();
+                    // Unregister (and wait for any running callback) before the final check, so
+                    // timeout cleanup cannot close a pipe after it has been accepted by the relay.
+                    timeout.Token.ThrowIfCancellationRequested();
+                }
+            }
+            catch
+            {
+                Close(pipe);
+                throw new TerminalUserShellException(TerminalUserPolicy.UserTokenFailed);
+            }
+        }
+
+        private static async Task AuthenticateAsync(NamedPipeServerStream pipe, uint expectedPid,
+            uint expectedSession, byte[] expectedNonce, Func<SafePipeHandle, Tuple<uint, uint>> readClientIdentity,
+            CancellationToken cancellation)
+        {
+            await pipe.WaitForConnectionAsync(cancellation).ConfigureAwait(false);
+            var identity = readClientIdentity(pipe.SafePipeHandle);
+            if (identity == null || identity.Item1 != expectedPid || identity.Item2 != expectedSession)
+                throw new InvalidDataException();
+            // Reuse the unchanged Data framing for a single 16-byte nonce, consumed here only.
+            var header = new byte[5];
+            await ReadExactlyAsync(pipe, header, cancellation).ConfigureAwait(false);
+            if (header[0] != (byte)TerminalHostFrameType.Data || TerminalHostProtocol.ReadInt32(header, 1) != NonceLength)
+                throw new InvalidDataException();
+            var nonce = new byte[NonceLength];
+            await ReadExactlyAsync(pipe, nonce, cancellation).ConfigureAwait(false);
+            // Fixed-size comparison with no data-dependent early exit.
+            int difference = 0;
+            for (int i = 0; i < NonceLength; i++) difference |= nonce[i] ^ expectedNonce[i];
+            if (difference != 0) throw new InvalidDataException();
+        }
+
+        private static async Task ReadExactlyAsync(Stream input, byte[] bytes, CancellationToken cancellation)
+        {
+            for (int offset = 0; offset < bytes.Length;)
+            {
+                int read = await input.ReadAsync(bytes, offset, bytes.Length - offset, cancellation).ConfigureAwait(false);
+                if (read == 0) throw new InvalidDataException();
+                offset += read;
+            }
+        }
+
+        private static Tuple<uint, uint> ReadClientIdentity(SafePipeHandle pipe)
+        {
+            uint pid, session;
+            TerminalUserNative.Check(TerminalUserNative.GetNamedPipeClientProcessId(pipe, out pid));
+            TerminalUserNative.Check(TerminalUserNative.GetNamedPipeClientSessionId(pipe, out session));
+            return Tuple.Create(pid, session);
+        }
+
+        internal static void Close(PipeStream pipe)
+        {
+            if (pipe == null) return;
+            try { TerminalUserNative.CancelIoEx(pipe.SafePipeHandle, IntPtr.Zero); }
+            catch (InvalidOperationException) { } // Already closed, or Connect failed before a handle existed.
+            finally { pipe.Dispose(); }
         }
     }
 
@@ -391,7 +573,6 @@ namespace EightWest.Agent
     {
         private IntPtr _list;
         private bool _initialized;
-        private readonly List<IntPtr> _values = new List<IntPtr>();
         internal TerminalProcessAttributes(int count)
         {
             IntPtr size = IntPtr.Zero;
@@ -406,14 +587,6 @@ namespace EightWest.Agent
             StartupInfo = new TerminalUserNative.StartupInfo { Size = Marshal.SizeOf(typeof(TerminalUserNative.StartupInfoEx)) },
             Attributes = _list
         };
-        internal void AddHandles(IntPtr attribute, params IntPtr[] handles)
-        {
-            IntPtr value = Marshal.AllocHGlobal(checked(handles.Length * IntPtr.Size));
-            _values.Add(value);
-            for (int i = 0; i < handles.Length; i++) Marshal.WriteIntPtr(value, i * IntPtr.Size, handles[i]);
-            TerminalUserNative.Check(TerminalUserNative.UpdateProcThreadAttribute(_list, 0, attribute,
-                value, (IntPtr)(handles.Length * IntPtr.Size), IntPtr.Zero, IntPtr.Zero));
-        }
         internal void AddPseudoConsole(IntPtr console) => TerminalUserNative.Check(
             TerminalUserNative.UpdateProcThreadAttribute(_list, 0, (IntPtr)0x00020016,
                 console, (IntPtr)IntPtr.Size, IntPtr.Zero, IntPtr.Zero));
@@ -423,8 +596,6 @@ namespace EightWest.Agent
             _initialized = false;
             if (_list != IntPtr.Zero) Marshal.FreeHGlobal(_list);
             _list = IntPtr.Zero;
-            foreach (var value in _values) Marshal.FreeHGlobal(value);
-            _values.Clear();
         }
     }
 
@@ -483,12 +654,13 @@ namespace EightWest.Agent
         [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)] internal static extern bool CreateProcessAsUser(TerminalKernelHandle token, string application, StringBuilder command, IntPtr processSecurity, IntPtr threadSecurity, bool inherit, uint flags, IntPtr environment, string directory, ref StartupInfoEx startup, out ProcessInformation process);
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] internal static extern bool CreateProcess(string application, StringBuilder command, IntPtr processSecurity, IntPtr threadSecurity, bool inherit, uint flags, IntPtr environment, string directory, ref StartupInfoEx startup, out ProcessInformation process);
         [DllImport("kernel32.dll", SetLastError = true)] internal static extern bool CreatePipe(out SafeFileHandle read, out SafeFileHandle write, ref SecurityAttributes security, uint size);
-        [DllImport("kernel32.dll", SetLastError = true)] internal static extern bool SetHandleInformation(SafeFileHandle handle, uint mask, uint flags);
-        [DllImport("kernel32.dll", SetLastError = true)] internal static extern bool GetHandleInformation(IntPtr handle, out uint flags);
-        [DllImport("kernel32.dll", SetLastError = true)] internal static extern uint GetFileType(IntPtr handle);
         [DllImport("kernel32.dll", SetLastError = true)] internal static extern bool ReadFile(SafeFileHandle handle, byte[] buffer, uint length, out uint read, IntPtr overlapped);
         [DllImport("kernel32.dll", SetLastError = true)] internal static extern bool WriteFile(SafeFileHandle handle, byte[] buffer, uint length, out uint written, IntPtr overlapped);
         [DllImport("kernel32.dll", SetLastError = true)] internal static extern bool CancelIoEx(SafeFileHandle handle, IntPtr overlapped);
+        [DllImport("kernel32.dll", SetLastError = true)] internal static extern bool CancelIoEx(SafePipeHandle handle, IntPtr overlapped);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] internal static extern SafePipeHandle CreateNamedPipe(string name, uint openMode, uint pipeMode, uint maxInstances, uint outBufferSize, uint inBufferSize, uint timeout, ref SecurityAttributes security);
+        [DllImport("kernel32.dll", SetLastError = true)] internal static extern bool GetNamedPipeClientProcessId(SafePipeHandle pipe, out uint processId);
+        [DllImport("kernel32.dll", SetLastError = true)] internal static extern bool GetNamedPipeClientSessionId(SafePipeHandle pipe, out uint sessionId);
         [DllImport("kernel32.dll", SetLastError = true)] internal static extern bool CloseHandle(IntPtr handle);
         [DllImport("kernel32.dll", SetLastError = true)] internal static extern uint ResumeThread(IntPtr thread);
         [DllImport("kernel32.dll", SetLastError = true)] internal static extern uint WaitForSingleObject(IntPtr handle, uint milliseconds);

@@ -5,10 +5,14 @@ using System.IO;
 using System.IO.Pipes;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
 using EightWest.Agent;
+using Microsoft.Win32.SafeHandles;
 
 namespace EightWest.Agent.Tests
 {
@@ -22,6 +26,9 @@ namespace EightWest.Agent.Tests
             UserNames(assert);
             Frames(assert);
             HostRelay(assert);
+            PipeNames(assert);
+            PipeSecurity(assert);
+            PipeAuthentication(assert);
             HostArguments(assert);
             Lifecycle(assert);
         }
@@ -150,25 +157,34 @@ namespace EightWest.Agent.Tests
 
         private static void HostArguments(Action<bool, string> check)
         {
+            string name = TerminalUserPipe.CreateName();
+            byte[] nonce = TerminalUserPipe.CreateNonce();
+            string nonceText = TerminalUserPipe.NonceText(nonce);
             foreach (var args in new[] { null, new string[0], new[] { "--term-host" },
                 new[] { "--term-host", "0", "8", "80", "24" }, new[] { "--term-host", "-1", "8", "80", "24" },
-                new[] { "--term-host", "8", "8", "80", "24" }, new[] { "--term-host", "4", "8", "513", "24" },
-                new[] { "--term-host", "4", "8", "80", "0" }, new[] { "--term-host", "4", "8", "80", "24", "extra" },
-                new[] { "--term-host", "9223372036854775808", "8", "80", "24" } })
-                check(TerminalHost.Run(args) == TerminalHost.InvalidHandlesExitCode, "host refuses missing/malformed pipe arguments");
-            check(!TerminalHost.AreValidPipeHandles(IntPtr.Zero, new IntPtr(-1)), "host rejects null/pseudo handles");
-            using (var signal = new System.Threading.ManualResetEvent(false))
-                check(!TerminalHost.AreValidPipeHandles(signal.SafeWaitHandle.DangerousGetHandle(), new IntPtr(0x7ffffffc)),
-                    "host refuses a real non-pipe handle");
-            using (var a = new AnonymousPipeServerStream(PipeDirection.Out, HandleInheritability.Inheritable))
-            using (var b = new AnonymousPipeServerStream(PipeDirection.In, HandleInheritability.Inheritable))
+                new[] { "--other", name, nonceText, "80", "24" },
+                new[] { "--term-host", name, nonceText, "513", "24" },
+                new[] { "--term-host", name, nonceText, "80", "0" },
+                new[] { "--term-host", name, nonceText, "-1", "24" },
+                new[] { "--term-host", name, nonceText, " 80", "24" },
+                new[] { "--term-host", name, nonceText, "80", "24", "extra" },
+                new[] { "--term-host", name, nonceText, "32768", "24" },
+                new[] { "--term-host", name, null, "80", "24" },
+                new[] { "--term-host", name, nonceText.Substring(1), "80", "24" },
+                new[] { "--term-host", name, nonceText + "0", "80", "24" },
+                new[] { "--term-host", name, new string('g', 32), "80", "24" },
+                new[] { "--term-host", name.Replace(@"\\.\", @"\\remote\"), nonceText, "80", "24" },
+                new[] { "--term-host", null, nonceText, "80", "24" } })
+                check(TerminalHost.Run(args) == TerminalHost.InvalidArgumentsExitCode, "host refuses missing/malformed pipe arguments");
+            foreach (string text in new[] { nonceText, nonceText.ToUpperInvariant() })
             {
-                var read = a.ClientSafePipeHandle.DangerousGetHandle();
-                var write = b.ClientSafePipeHandle.DangerousGetHandle();
-                check(TerminalHost.AreValidPipeHandles(read, write), "host accepts two distinct inheritable anonymous-pipe handles");
-                check(!TerminalHost.AreValidPipeHandles(read, read), "host refuses one handle supplied twice");
-                check(!TerminalHost.AreValidPipeHandles(a.SafePipeHandle.DangerousGetHandle(), b.SafePipeHandle.DangerousGetHandle()),
-                    "non-inherited pipe ends cannot satisfy host startup");
+                string parsedName;
+                byte[] parsedNonce;
+                short cols, rows;
+                check(TerminalHost.TryParseArguments(new[] { "--term-host", name, text, "512", "1" },
+                    out parsedName, out parsedNonce, out cols, out rows) && parsedName == name
+                    && parsedNonce.SequenceEqual(nonce) && cols == 512 && rows == 1,
+                    "host parses the exact local pipe name, 128-bit nonce and bounded dimensions");
             }
             var logs = new List<string>();
             var priorLog = Log.SinkForTests;
@@ -177,8 +193,8 @@ namespace EightWest.Agent.Tests
             {
                 Log.SinkForTests = (level, line) => logs.Add(line);
                 RuntimeDiagnostics.DiagnosticSinkForTests = logs.Add;
-                check(TerminalHost.Run(new[] { "--term-host", "2147483644", "2147483640", "80", "24" }) == 2,
-                    "syntactically valid but invalid OS handles refuse before shell startup");
+                check(TerminalHost.Run(new[] { "--term-host", name, "bad", "80", "24" }) == 2,
+                    "invalid nonce refuses before pipe connection or shell startup");
                 check(logs.Count == 0, "invalid host startup does not use agent logging or diagnostics");
             }
             finally { Log.SinkForTests = priorLog; RuntimeDiagnostics.DiagnosticSinkForTests = priorDiagnostic; }
@@ -200,6 +216,129 @@ namespace EightWest.Agent.Tests
                 }
             }
         }
+
+        private static void PipeNames(Action<bool, string> check)
+        {
+            var names = Enumerable.Range(0, 64).Select(i => TerminalUserPipe.CreateName()).ToArray();
+            check(names.All(TerminalUserPipe.IsValidName) && names.Distinct().Count() == names.Length,
+                "CSPRNG pipe names have the exact prefix and independent 128-bit hex suffixes");
+            string suffix = new string('a', 32);
+            check(TerminalUserPipe.IsValidName(TerminalUserPipe.NamePrefix + suffix.ToUpperInvariant()),
+                "pipe-name validator accepts upper-case hex suffixes");
+            foreach (string name in new[] { null, "", suffix, TerminalUserPipe.NamePrefix,
+                TerminalUserPipe.NamePrefix + suffix.Substring(1), TerminalUserPipe.NamePrefix + suffix + "0",
+                TerminalUserPipe.NamePrefix + new string('g', 32),
+                TerminalUserPipe.NamePrefix.ToUpperInvariant() + suffix,
+                @"\\remote\pipe\milepost-term-" + suffix, @"\\?\pipe\milepost-term-" + suffix,
+                TerminalUserPipe.NamePrefix + suffix + "\n", TerminalUserPipe.NamePrefix + suffix + @"\child",
+                TerminalUserPipe.NamePrefix + suffix.Substring(1) + "\0" })
+                check(!TerminalUserPipe.IsValidName(name), "pipe name rejects other namespaces, lengths and non-hex characters");
+            byte[] nonce = TerminalUserPipe.CreateNonce(), parsed;
+            check(nonce.Length == 16 && TerminalUserPipe.TryParseNonce(TerminalUserPipe.NonceText(nonce), out parsed)
+                && parsed.SequenceEqual(nonce), "runtime-generated 128-bit nonce survives command-line encoding");
+        }
+
+        private static void PipeSecurity(Action<bool, string> check)
+        {
+            var user = new SecurityIdentifier("S-1-5-21-1-2-3-1001"); // synthetic account SID, not a credential
+            CheckDacl(check, TerminalUserPipe.CreateSecurity(user), user, "constructed");
+            string name = TerminalUserPipe.CreateName();
+            using (var current = WindowsIdentity.GetCurrent())
+            using (var pipe = TerminalUserPipe.CreateServer(name, current.User))
+            {
+                CheckDacl(check, pipe.GetAccessControl(), current.User, "native pipe");
+                uint flags;
+                check(GetHandleInformation(pipe.SafePipeHandle, out flags) && (flags & 1) == 0,
+                    "server pipe handle is not inheritable");
+                uint mode, output, input, maximum;
+                check(GetNamedPipeInfo(pipe.SafePipeHandle, out mode, out output, out input, out maximum) && maximum == 1,
+                    "native pipe permits exactly one server instance");
+                bool rejected = false;
+                try { using (TerminalUserPipe.CreateServer(name, current.User)) { } }
+                catch (System.ComponentModel.Win32Exception) { rejected = true; }
+                check(rejected, "creating an already reserved pipe name fails instead of attaching another server");
+            }
+        }
+
+        private static void CheckDacl(Action<bool, string> check, System.IO.Pipes.PipeSecurity security,
+            SecurityIdentifier user, string label)
+        {
+            var rules = security.GetAccessRules(true, true, typeof(SecurityIdentifier)).Cast<PipeAccessRule>().ToArray();
+            var system = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
+            check(rules.Length == 2 && rules.Count(r => r.IdentityReference.Equals(system)) == 1
+                && rules.Count(r => r.IdentityReference.Equals(user)) == 1,
+                label + " DACL contains exactly SYSTEM and the target token SID");
+            check(security.AreAccessRulesProtected && rules.All(r => !r.IsInherited
+                && r.InheritanceFlags == InheritanceFlags.None && r.PropagationFlags == PropagationFlags.None
+                && r.AccessControlType == AccessControlType.Allow), label + " DACL is protected with no inherited ACEs");
+            check(rules.Where(r => r.IdentityReference.Equals(user))
+                .All(r => (r.PipeAccessRights & PipeAccessRights.CreateNewInstance) == 0),
+                label + " user ACE grants data IO without permission to create a server instance");
+        }
+
+        private static void PipeAuthentication(Action<bool, string> check)
+        {
+            byte[] nonce = TerminalUserPipe.CreateNonce();
+            var correct = Tuple.Create(42u, 7u);
+            foreach (var identity in new[] { Tuple.Create(43u, 7u), Tuple.Create(42u, 8u), null })
+                CheckHandshake(check, nonce, new byte[0], handle => identity, false,
+                    "wrong/missing kernel PID or session refuses before reading nonce bytes");
+            CheckHandshake(check, nonce, new byte[0], handle => { throw new IOException(); }, false,
+                "kernel identity query failure refuses");
+            foreach (int index in new[] { 0, 7, 15 })
+            {
+                var wrong = (byte[])nonce.Clone();
+                wrong[index] ^= 1;
+                CheckHandshake(check, nonce, Encode(TerminalHostFrameType.Data, wrong), handle => correct, false,
+                    "wrong nonce refuses, including first/middle/last-byte mismatch");
+            }
+            foreach (var bytes in new[] { Header(1, 15), Header(1, 17), Header(1, uint.MaxValue),
+                Header(255, 16), Encode(TerminalHostFrameType.Exit, TerminalHostProtocol.Int32Payload(0)) })
+                CheckHandshake(check, nonce, bytes, handle => correct, false,
+                    "nonce requires a Data frame with exactly 16 bytes");
+            CheckHandshake(check, nonce, Encode(TerminalHostFrameType.Data, nonce), handle => correct, true,
+                "matching PID/session/nonce authenticates and consumes exactly one frame");
+            foreach (var bytes in new[] { new byte[0], new byte[] { 1, 16 }, Header(1, 16).Concat(new byte[15]).ToArray() })
+                CheckHandshake(check, nonce, bytes, handle => correct, false,
+                    "connected client with a missing/truncated nonce times out", 150);
+            using (var current = WindowsIdentity.GetCurrent())
+            using (var pipe = TerminalUserPipe.CreateServer(TerminalUserPipe.CreateName(), current.User))
+            {
+                var handle = pipe.SafePipeHandle;
+                var watch = Stopwatch.StartNew();
+                Refusal(check, () => TerminalUserPipe.AcceptHost(pipe, 42, 7, nonce, timeoutMilliseconds: 150), "user_token_failed");
+                check(handle.IsClosed && watch.ElapsedMilliseconds < 3000,
+                    "connection timeout closes the pending server promptly");
+            }
+        }
+
+        private static void CheckHandshake(Action<bool, string> check, byte[] nonce, byte[] firstBytes,
+            Func<SafePipeHandle, Tuple<uint, uint>> identity, bool accepted, string label, int timeout = 2000)
+        {
+            string name = TerminalUserPipe.CreateName();
+            using (var current = WindowsIdentity.GetCurrent())
+            using (var server = TerminalUserPipe.CreateServer(name, current.User))
+            using (var client = TerminalUserPipe.Connect(name))
+            {
+                var handle = server.SafePipeHandle;
+                if (firstBytes.Length > 0) client.Write(firstBytes, 0, firstBytes.Length);
+                if (accepted) TerminalHostProtocol.Write(client, TerminalHostFrameType.Data, new byte[] { 42 });
+                var watch = Stopwatch.StartNew();
+                string refusal = null;
+                try { TerminalUserPipe.AcceptHost(server, 42, 7, nonce, identity, timeout); }
+                catch (TerminalUserShellException error) { refusal = error.Reason; }
+                check(accepted ? refusal == null && !handle.IsClosed
+                    && TerminalHostProtocol.Read(server, true).Payload.SequenceEqual(new byte[] { 42 })
+                    : refusal == "user_token_failed" && handle.IsClosed, label);
+                if (timeout == 150) check(watch.ElapsedMilliseconds < 3000, "handshake deadline cancels pending reads promptly");
+            }
+        }
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool GetHandleInformation(SafePipeHandle handle, out uint flags);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool GetNamedPipeInfo(SafePipeHandle handle, out uint flags,
+            out uint outBufferSize, out uint inBufferSize, out uint maxInstances);
 
         private static void HostRelay(Action<bool, string> check)
         {
@@ -232,20 +371,11 @@ namespace EightWest.Agent.Tests
         // It does not query another user's token, start a service, or exercise session-0 launch.
         internal static void HostSmoke(Action<bool, string> check)
         {
-            using (var toHost = new AnonymousPipeServerStream(PipeDirection.Out, HandleInheritability.Inheritable))
-            using (var fromHost = new AnonymousPipeServerStream(PipeDirection.In, HandleInheritability.Inheritable))
-            using (var child = Process.Start(new ProcessStartInfo
+            using (var host = new HostFixture(80, 24))
             {
-                FileName = typeof(TerminalHost).Assembly.Location,
-                Arguments = "--term-host " + toHost.GetClientHandleAsString() + " " + fromHost.GetClientHandleAsString() + " 80 24",
-                UseShellExecute = false, CreateNoWindow = true,
-                // .NET Framework's redirected launch enables inheritance of our two client ends.
-                RedirectStandardOutput = true, RedirectStandardError = true,
-                WorkingDirectory = AppDomain.CurrentDomain.BaseDirectory
-            }))
-            {
-                toHost.DisposeLocalCopyOfClientHandle();
-                fromHost.DisposeLocalCopyOfClientHandle();
+                var pipe = host.Pipe;
+                var child = host.Child;
+                check(pipe.IsConnected, "real host authenticates via native PID/session queries and its first nonce frame");
                 var data = new List<byte>();
                 int? exit = null;
                 Exception failure = null;
@@ -254,7 +384,7 @@ namespace EightWest.Agent.Tests
                     try
                     {
                         TerminalHostFrame frame;
-                        while ((frame = TerminalHostProtocol.Read(fromHost, true)) != null)
+                        while ((frame = TerminalHostProtocol.Read(pipe, true)) != null)
                         {
                             if (frame.Type == TerminalHostFrameType.Exit)
                                 exit = TerminalHostProtocol.ReadInt32(frame.Payload);
@@ -266,8 +396,8 @@ namespace EightWest.Agent.Tests
                 reader.Start();
                 try
                 {
-                    TerminalHostProtocol.Write(toHost, TerminalHostFrameType.Resize, TerminalHostProtocol.ResizePayload(100, 30));
-                    TerminalHostProtocol.Write(toHost, TerminalHostFrameType.Data,
+                    TerminalHostProtocol.Write(pipe, TerminalHostFrameType.Resize, TerminalHostProtocol.ResizePayload(100, 30));
+                    TerminalHostProtocol.Write(pipe, TerminalHostFrameType.Data,
                         Encoding.UTF8.GetBytes("Write-Output ('mp-user-' + 'host-smoke'); exit 7\r"));
                     bool finished = child.WaitForExit(20000);
                     if (!finished) child.Kill();
@@ -275,9 +405,7 @@ namespace EightWest.Agent.Tests
                     check(finished && child.ExitCode == 7, "real host starts PowerShell and returns its exit status");
                     check(drained && failure == null && exit == 7, "real host emits bounded output followed by a valid exit frame");
                     check(drained && Encoding.UTF8.GetString(data.ToArray()).Contains("mp-user-host-smoke"),
-                        "real ConPTY PowerShell command round-trips through the host's framed pipes");
-                    check(child.StandardOutput.ReadToEnd() == "" && child.StandardError.ReadToEnd() == "",
-                        "real host uses only its two protocol pipes for output");
+                        "real ConPTY PowerShell command round-trips through the authenticated duplex pipe");
                 }
                 finally
                 {
@@ -292,20 +420,11 @@ namespace EightWest.Agent.Tests
 
         private static void HostStopsTree(Action<bool, string> check, bool malformed)
         {
-            using (var toHost = new AnonymousPipeServerStream(PipeDirection.Out, HandleInheritability.Inheritable))
-            using (var fromHost = new AnonymousPipeServerStream(PipeDirection.In, HandleInheritability.Inheritable))
             using (var ready = new ManualResetEventSlim(false))
-            using (var child = Process.Start(new ProcessStartInfo
+            using (var host = new HostFixture(120, 30))
             {
-                FileName = typeof(TerminalHost).Assembly.Location,
-                Arguments = "--term-host " + toHost.GetClientHandleAsString() + " " + fromHost.GetClientHandleAsString() + " 120 30",
-                UseShellExecute = false, CreateNoWindow = true,
-                RedirectStandardOutput = true, RedirectStandardError = true,
-                WorkingDirectory = AppDomain.CurrentDomain.BaseDirectory
-            }))
-            {
-                toHost.DisposeLocalCopyOfClientHandle();
-                fromHost.DisposeLocalCopyOfClientHandle();
+                var pipe = host.Pipe;
+                var child = host.Child;
                 int descendantId = 0;
                 var reader = new Thread(() =>
                 {
@@ -313,7 +432,7 @@ namespace EightWest.Agent.Tests
                     {
                         var text = new StringBuilder();
                         TerminalHostFrame frame;
-                        while ((frame = TerminalHostProtocol.Read(fromHost, true)) != null)
+                        while ((frame = TerminalHostProtocol.Read(pipe, true)) != null)
                         {
                             if (frame.Type != TerminalHostFrameType.Data) continue;
                             text.Append(Encoding.UTF8.GetString(frame.Payload));
@@ -330,7 +449,7 @@ namespace EightWest.Agent.Tests
                 reader.Start();
                 try
                 {
-                    TerminalHostProtocol.Write(toHost, TerminalHostFrameType.Data, Encoding.UTF8.GetBytes(
+                    TerminalHostProtocol.Write(pipe, TerminalHostFrameType.Data, Encoding.UTF8.GetBytes(
                         "$p=Start-Process -FilePath ($PSHOME+'\\powershell.exe') -ArgumentList '-NoLogo -NoProfile -Command Start-Sleep -Seconds 60' -WindowStyle Hidden -PassThru; "
                         + "Write-Output ('mp-tree-'+$p.Id+'-ready'); Start-Sleep -Seconds 60\r"));
                     bool running = ready.Wait(15000);
@@ -338,8 +457,8 @@ namespace EightWest.Agent.Tests
                     if (!running) return;
                     using (var descendant = Process.GetProcessById(descendantId))
                     {
-                        if (malformed) { byte[] bad = Header(255, 0); toHost.Write(bad, 0, bad.Length); toHost.Flush(); }
-                        else toHost.Dispose();
+                        if (malformed) { byte[] bad = Header(255, 0); pipe.Write(bad, 0, bad.Length); pipe.Flush(); }
+                        else pipe.Dispose();
                         bool finished = child.WaitForExit(5000);
                         if (!finished) child.Kill();
                         check(finished && child.ExitCode == 1, "host exits promptly on " + (malformed ? "malformed input" : "service pipe loss"));
@@ -354,6 +473,75 @@ namespace EightWest.Agent.Tests
                 }
             }
         }
+
+        private sealed class HostFixture : IDisposable
+        {
+            internal NamedPipeServerStream Pipe { get; private set; }
+            internal Process Child { get; private set; }
+
+            internal HostFixture(short cols, short rows)
+            {
+                try
+                {
+                    string name = TerminalUserPipe.CreateName();
+                    byte[] nonce = TerminalUserPipe.CreateNonce();
+                    using (var current = WindowsIdentity.GetCurrent())
+                        Pipe = TerminalUserPipe.CreateServer(name, current.User);
+                    string exe = typeof(TerminalHost).Assembly.Location;
+                    var command = new StringBuilder("\"" + exe + "\" --term-host " + name + " "
+                        + TerminalUserPipe.NonceText(nonce) + " " + cols + " " + rows);
+                    var startup = new HostStartupInfoEx
+                    {
+                        Info = new HostStartupInfo { Size = Marshal.SizeOf(typeof(HostStartupInfoEx)), Desktop = @"winsta0\default" }
+                    };
+                    HostProcessInformation process;
+                    // Same-session native launch with FALSE inheritance and no handle attribute list.
+                    if (!CreateProcess(exe, command, IntPtr.Zero, IntPtr.Zero, false,
+                        0x00080000 | 0x08000000 | 0x00000400, IntPtr.Zero, AppDomain.CurrentDomain.BaseDirectory,
+                        ref startup, out process)) throw new System.ComponentModel.Win32Exception();
+                    try
+                    {
+                        Child = Process.GetProcessById((int)process.ProcessId);
+                        // Cache a managed process handle while it is alive, so ExitCode remains
+                        // available even after the native launch handle is closed and the child exits.
+                        if (Child.Handle == IntPtr.Zero) throw new InvalidOperationException();
+                    }
+                    finally { CloseHandle(process.Thread); CloseHandle(process.Process); }
+                    using (var current = Process.GetCurrentProcess())
+                        TerminalUserPipe.AcceptHost(Pipe, (uint)Child.Id, (uint)current.SessionId, nonce);
+                }
+                catch { Dispose(); throw; }
+            }
+
+            public void Dispose()
+            {
+                Pipe?.Dispose();
+                if (Child != null)
+                {
+                    if (!Child.HasExited) Child.Kill();
+                    Child.WaitForExit(3000);
+                    Child.Dispose();
+                }
+            }
+        }
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        private struct HostStartupInfo
+        {
+            public int Size; public string Reserved, Desktop, Title;
+            public int X, Y, XSize, YSize, XCountChars, YCountChars, FillAttribute, Flags;
+            public short ShowWindow, ReservedSize; public IntPtr Reserved2, StdInput, StdOutput, StdError;
+        }
+        [StructLayout(LayoutKind.Sequential)]
+        private struct HostStartupInfoEx { public HostStartupInfo Info; public IntPtr Attributes; }
+        [StructLayout(LayoutKind.Sequential)]
+        private struct HostProcessInformation { public IntPtr Process, Thread; public uint ProcessId, ThreadId; }
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern bool CreateProcess(string application, StringBuilder command, IntPtr processSecurity,
+            IntPtr threadSecurity, bool inherit, uint flags, IntPtr environment, string directory,
+            ref HostStartupInfoEx startup, out HostProcessInformation process);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool CloseHandle(IntPtr handle);
 
         private static void Lifecycle(Action<bool, string> check)
         {

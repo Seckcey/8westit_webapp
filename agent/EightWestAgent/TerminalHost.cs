@@ -2,6 +2,7 @@ using System;
 using System.ComponentModel;
 using System.Globalization;
 using System.IO;
+using System.IO.Pipes;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
@@ -102,120 +103,99 @@ namespace EightWest.Agent
     /// here (including BackgroundWork, whose exception handler writes agent diagnostics).</summary>
     public static class TerminalHost
     {
-        public const int InvalidHandlesExitCode = 2;
+        public const int InvalidArgumentsExitCode = 2;
 
         public static int Run(string[] args)
         {
-            IntPtr read, write;
+            string pipeName;
+            byte[] nonce;
             short cols, rows;
-            if (!TryParseArguments(args, out read, out write, out cols, out rows)) return InvalidHandlesExitCode;
+            if (!TryParseArguments(args, out pipeName, out nonce, out cols, out rows)) return InvalidArgumentsExitCode;
+            NamedPipeClientStream pipe = null;
             try
             {
-                if (!AreValidPipeHandles(read, write)) return InvalidHandlesExitCode;
-                using (var inputHandle = new SafeFileHandle(read, true))
-                using (var outputHandle = new SafeFileHandle(write, true))
+                pipe = TerminalUserPipe.Connect(pipeName);
+                // The one-time binding is always the first frame, before any console output.
+                TerminalHostProtocol.Write(pipe, TerminalHostFrameType.Data, nonce);
+                using (var console = new TerminalHostConsole(cols, rows))
+                using (var stopped = new ManualResetEvent(false))
                 {
-                    // PowerShell must only receive the pseudoconsole, never the service pipes.
-                    TerminalUserNative.Check(TerminalUserNative.SetHandleInformation(inputHandle, 1, 0));
-                    TerminalUserNative.Check(TerminalUserNative.SetHandleInformation(outputHandle, 1, 0));
-                    using (var input = new TerminalPipeStream(inputHandle, true))
-                    using (var output = new TerminalPipeStream(outputHandle, false))
-                    using (var console = new TerminalHostConsole(cols, rows))
-                    using (var stopped = new ManualResetEvent(false))
+                    var outputGate = new object();
+                    var pump = new Thread(() =>
                     {
-                        var outputGate = new object();
-                        var pump = new Thread(() =>
+                        try
                         {
-                            try
+                            var buffer = new byte[32768];
+                            int length;
+                            while ((length = console.Output.Read(buffer, 0, buffer.Length)) != 0)
                             {
-                                var buffer = new byte[32768];
-                                int length;
-                                while ((length = console.Output.Read(buffer, 0, buffer.Length)) != 0)
-                                {
-                                    var payload = new byte[length];
-                                    Buffer.BlockCopy(buffer, 0, payload, 0, length);
-                                    lock (outputGate) TerminalHostProtocol.Write(output, TerminalHostFrameType.Data, payload);
-                                }
-                                if (TerminalUserNative.WaitForSingleObject(console.Process, 0) != 0)
-                                    TryStop(stopped); // unexpected ConPTY EOF while PowerShell is still running
+                                var payload = new byte[length];
+                                Buffer.BlockCopy(buffer, 0, payload, 0, length);
+                                lock (outputGate) TerminalHostProtocol.Write(pipe, TerminalHostFrameType.Data, payload);
                             }
-                            catch { TryStop(stopped); }
-                        }) { IsBackground = true, Name = "TerminalHostOutput" };
-                        var reader = new Thread(() =>
-                        {
-                            try
-                            {
-                                while (true)
-                                {
-                                    var frame = TerminalHostProtocol.Read(input, fromHost: false);
-                                    if (frame == null || frame.Type == TerminalHostFrameType.Exit) break;
-                                    if (frame.Type == TerminalHostFrameType.Data)
-                                        console.Input.Write(frame.Payload, 0, frame.Payload.Length);
-                                    else console.Resize(TerminalHostProtocol.ReadDimension(frame.Payload, 0),
-                                        TerminalHostProtocol.ReadDimension(frame.Payload, 2));
-                                }
-                            }
-                            catch { /* Invalid input/pipe loss terminates this host and its shell. */ }
-                            finally { TryStop(stopped); }
-                        }) { IsBackground = true, Name = "TerminalHostInput" };
-                        pump.Start();
-                        reader.Start();
-                        while (!stopped.WaitOne(50))
-                        {
-                            uint wait = TerminalUserNative.WaitForSingleObject(console.Process, 0);
-                            if (wait == 258) continue; // WAIT_TIMEOUT
-                            if (wait != 0) return 1;
-                            uint code;
-                            if (!TerminalUserNative.GetExitCodeProcess(console.Process, out code)) return 1;
-                            // Drain ConPTY while the output thread is alive; send exit only after output.
-                            console.CloseConsole();
-                            if (!pump.Join(2000)) return 1;
-                            lock (outputGate) TerminalHostProtocol.Write(output, TerminalHostFrameType.Exit,
-                                TerminalHostProtocol.Int32Payload(unchecked((int)code)));
-                            return unchecked((int)code);
+                            if (TerminalUserNative.WaitForSingleObject(console.Process, 0) != 0)
+                                TryStop(stopped); // unexpected ConPTY EOF while PowerShell is still running
                         }
-                        return 1;
+                        catch { TryStop(stopped); }
+                    }) { IsBackground = true, Name = "TerminalHostOutput" };
+                    var reader = new Thread(() =>
+                    {
+                        try
+                        {
+                            while (true)
+                            {
+                                var frame = TerminalHostProtocol.Read(pipe, fromHost: false);
+                                if (frame == null || frame.Type == TerminalHostFrameType.Exit) break;
+                                if (frame.Type == TerminalHostFrameType.Data)
+                                    console.Input.Write(frame.Payload, 0, frame.Payload.Length);
+                                else console.Resize(TerminalHostProtocol.ReadDimension(frame.Payload, 0),
+                                    TerminalHostProtocol.ReadDimension(frame.Payload, 2));
+                            }
+                        }
+                        catch { /* Invalid input/pipe loss terminates this host and its shell. */ }
+                        finally { TryStop(stopped); }
+                    }) { IsBackground = true, Name = "TerminalHostInput" };
+                    pump.Start();
+                    reader.Start();
+                    while (!stopped.WaitOne(50))
+                    {
+                        uint wait = TerminalUserNative.WaitForSingleObject(console.Process, 0);
+                        if (wait == 258) continue; // WAIT_TIMEOUT
+                        if (wait != 0) return 1;
+                        uint code;
+                        if (!TerminalUserNative.GetExitCodeProcess(console.Process, out code)) return 1;
+                        // Drain ConPTY while the output thread is alive; send exit only after output.
+                        console.CloseConsole();
+                        if (!pump.Join(2000)) return 1;
+                        lock (outputGate) TerminalHostProtocol.Write(pipe, TerminalHostFrameType.Exit,
+                            TerminalHostProtocol.Int32Payload(unchecked((int)code)));
+                        return unchecked((int)code);
                     }
+                    return 1;
                 }
             }
             catch { return 1; } // Deliberately silent: no service logs, state, network or stdout.
+            finally { TerminalUserPipe.Close(pipe); }
         }
 
         private static void TryStop(ManualResetEvent stopped)
         { try { stopped.Set(); } catch (ObjectDisposedException) { } }
 
-        public static bool TryParseArguments(string[] args, out IntPtr read, out IntPtr write,
+        public static bool TryParseArguments(string[] args, out string pipeName, out byte[] nonce,
             out short cols, out short rows)
         {
-            read = write = IntPtr.Zero;
+            pipeName = null;
+            nonce = null;
             cols = rows = 0;
-            long readValue, writeValue;
             if (args == null || args.Length != 5 || args[0] != "--term-host"
-                || !long.TryParse(args[1], NumberStyles.None, CultureInfo.InvariantCulture, out readValue)
-                || !long.TryParse(args[2], NumberStyles.None, CultureInfo.InvariantCulture, out writeValue)
-                || readValue <= 0 || writeValue <= 0 || readValue == writeValue
-                || (IntPtr.Size == 4 && (readValue > int.MaxValue || writeValue > int.MaxValue))
+                || !TerminalUserPipe.IsValidName(args[1])
+                || !TerminalUserPipe.TryParseNonce(args[2], out nonce)
                 || !short.TryParse(args[3], NumberStyles.None, CultureInfo.InvariantCulture, out cols)
                 || !short.TryParse(args[4], NumberStyles.None, CultureInfo.InvariantCulture, out rows)
                 || cols <= 0 || rows <= 0 || cols > TerminalHostProtocol.MaxDimension || rows > TerminalHostProtocol.MaxDimension)
                 return false;
-            read = new IntPtr(readValue); write = new IntPtr(writeValue);
+            pipeName = args[1];
             return true;
-        }
-
-        public static bool AreValidPipeHandles(IntPtr read, IntPtr write)
-        {
-            if (read == IntPtr.Zero || write == IntPtr.Zero || read == new IntPtr(-1)
-                || write == new IntPtr(-1) || read == write) return false;
-            try { return IsInheritedPipe(read) && IsInheritedPipe(write); }
-            catch { return false; }
-        }
-
-        private static bool IsInheritedPipe(IntPtr handle)
-        {
-            uint flags;
-            return TerminalUserNative.GetFileType(handle) == 3 // FILE_TYPE_PIPE
-                && TerminalUserNative.GetHandleInformation(handle, out flags) && (flags & 1) != 0;
         }
     }
 
