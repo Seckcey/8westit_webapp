@@ -85,10 +85,12 @@ function lan_node_deployable(array $n):bool{return $n['is_online'] && $n['os_gue
     assert.ok(client.includes('<div class="client-lead no-print"><nav class="mp-crumbs" aria-label="Breadcrumb"><ol><li><a href="clients.php">Clients &amp; computers</a></li>'),"admin: the client's crumb leads");
     assert.ok(client.includes('<a class="seg-btn is-on" href="network_integrations.php?id=10" aria-current="page">Network</a>'),"admin: the client's row, Network marked");
     assert.ok(client.indexOf('client-lead')<client.indexOf('network-source-head') && client.indexOf('network-source-head')<client.indexOf('aria-label="Network sources"'),"admin: the client's row, then the network head, then its sources");
+    assert.ok(client.includes('<div class="page-head network-source-head"><div class="page-head-copy"><h1>Network: Example Studio</h1></div></div>') && (client.match(/<h1/g)||[]).length===1,"admin: the network head is the one page head (mp_page_head), its one h1, no Back button");
     assert.ok(!client.includes('>Back to client</a>'),'admin: the crumb is the way back to the client');
     const techClient=await get('?client=10',{'X-Fixture-Role':'tech'});
     assert.ok(!techClient.includes('client-lead') && !techClient.includes('mp-tabs') && techClient.includes('>Back to client</a>'),"tech: today's head, no client row");
     assert.ok(techClient.includes('Network: Example Studio') && !techClient.includes('network_integrations.php'),'tech: the network head and no administrator source');
+    assert.ok(techClient.includes('<h1>Network: Example Studio</h1></div><div class="page-head-actions"><a class="btn-ghost" href="client.php?id=10">Back to client</a></div>'),'tech: the page head, with Back to client as its action');
     const unassignedHead=await get('?client=0');
     assert.ok(!unassignedHead.includes('client-lead') && unassignedHead.includes('>All clients</a>'),'Unassigned is no client: no client row');
     const forms=[...client.matchAll(/<form method="post"[\s\S]*?<\/form>/g)].map(m=>m[0]);

@@ -1,7 +1,6 @@
 /* The source pages share navigation, never inventory or setup handlers. */
-.network-source-head { align-items: flex-start; flex-wrap: wrap; gap: 12px; }
-.network-source-head h2 { min-width: 0; overflow-wrap: anywhere; }
-.network-source-head > a { flex-shrink: 0; }
+/* The head is the one page head (mp_page_head); a long client name wraps instead of widening the page. */
+.network-source-head h1 { min-width: 0; overflow-wrap: anywhere; }
 .network-source-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 20px; }
 .network-source-tabs a { display: inline-flex; align-items: center; min-height: 36px; padding: 8px 16px; border: 1px solid var(--line-strong); border-radius: var(--r-md); background: var(--surface); font-weight: 600; }
 .network-source-tabs a[aria-current] { border-color: var(--blue); background: var(--mp-accent-soft); color: var(--mp-accent-ink); }

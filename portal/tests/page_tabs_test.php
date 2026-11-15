@@ -254,7 +254,9 @@ t('C7: every network page of the client is led by the client\'s row with Network
     && str_contains($read('network_device_scan.php'), "render_network_navigation(\$client,'device_scan',true,client_dashboard_lead(\$user,\$client,'$networkTab'.\$clientId));")
     && str_contains($read('network_inventory.php'), "render_network_inventory_page(\$client, \$list, \$request['seen'], client_dashboard_lead(\$user, \$client, '$networkTab' . \$clientId), \$failed);")
     && str_contains($read('lib/network_inventory_view.php'), "render_network_navigation(\$client, 'inventory', true, \$lead);")
-    && str_contains($read('lib/network_navigation.php'), "<?= \$lead ?>\n    <div class=\"page-head network-source-head\">")
+    && str_contains($read('lib/network_navigation.php'), "<?= \$lead ?>\n    <?php\n    mp_page_head('Network: ' . (string)\$client['name'], ['class' => 'network-source-head',")
+    && strpos($read('lib/network_navigation.php'), "mp_page_head('Network: '") < strpos($read('lib/network_navigation.php'), '<nav class="network-source-tabs" aria-label="Network sources">')
+    && !str_contains($read('lib/network_navigation.php'), '<h2>')
     && $clientTabs($admin, ['client' => 7])[3] === ['Network', $networkTab . '7']);
 t('C7: one client\'s Network list is led by the client\'s row for a reader whose row has Network; the lead itself leaves out everyone else',
     str_contains($read('network.php'), "client_dashboard_lead(\$user, \$networkClient, '$networkTab' . (int)\$networkClient['id']);")
