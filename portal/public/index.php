@@ -81,10 +81,12 @@ $setup = $home['setup'];
 if (!$canAddClient && $setup !== null) $setup['href'] = 'deploy.php?client_id=' . (int)$setup['id'];
 $showFirstComputer = $home['computer_count'] === 0 && $home['sources']['agents'];
 // The one-time "Find your way around" card: for an administrator or a technician who has not put it
-// away, except an administrator still on the guided first-run setup, whose guide is Get set up. Its
-// computer row opens the computer this person last connected to (Home's recent computers), else the
-// one that checked in most recently.
-$findYourWay = $canAddComputer && !$guidedSetup && !mp_find_your_way_seen(db(), $tenantId, (int)($user['id'] ?? 0));
+// away, except an administrator still on the guided first-run setup, whose guide is Get set up. It
+// waits for the MSP's first computer (one that is not archived): until one checks in there is nothing
+// to find your way around, and a new workspace has Get set up. Its computer row opens the computer this
+// person last connected to (Home's recent computers), else the one that checked in most recently.
+$findYourWay = $canAddComputer && !$guidedSetup && $home['computer_count'] > 0
+    && !mp_find_your_way_seen(db(), $tenantId, (int)($user['id'] ?? 0));
 $findYourWayComputer = null;
 if ($findYourWay) {
     $wayPick = $recentEndpoints[0] ?? null;

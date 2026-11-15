@@ -300,14 +300,23 @@ $connected = "INSERT INTO audit_log VALUES (1, 7, 4, 900, 'remote_open', '2026-1
 run_check('a computer this person last connected to is the one the card opens, before one that checked in more recently',
     str_contains($card($open('index.php', $tech, $working . $connected)['html']), 'href="agent.php?id=900">Open Front desk</a>')
     && str_contains($card($open('index.php', $admin, $working . $connected)['html']), 'href="agent.php?id=904">Open Reception</a>'));
-run_check('with no computer yet, the computer row opens All computers', str_contains($card($open('index.php', $tech, $newMsp)['html']), 'href="computers.php">All computers</a>'));
+// It waits for the MSP's first computer: a new workspace has Get set up, and nothing to find its way around yet.
+run_check('with no computer yet, nobody gets the card: not a technician, nor an administrator past guided setup',
+    $card($open('index.php', $tech, $newMsp)['html']) === '' && $card($open('index.php', $tech, $waiting)['html']) === ''
+    && $card($open('index.php', $house, $schema)['html']) === '');
+run_check('archived computers and one the house holds during a suspension do not count: still no card',
+    $card($open('index.php', $tech, $waiting . "INSERT INTO agents VALUES (905, 7, NULL, 51, 'EX-GONE', '', '2026-11-10 09:00:00', 60, 1);")['html']) === ''
+    && $card($open('index.php', $tech, $moved)['html']) === '');
+run_check('it appears once the first computer checks in, and opens that computer',
+    str_contains($card($open('index.php', $tech, $done)['html']), 'href="agent.php?id=900">Open Front desk</a>'));
 $putAway = "INSERT INTO onboarding_tutorial_state VALUES (7, 4, 'find_your_way', 1, 'completed', 'complete');";
 run_check('a technician who put it away does not get it again', $card($open('index.php', $tech, $working . $putAway)['html']) === '');
 run_check('putting it away is this one person\'s: an administrator still gets it, and the setup tour\'s own row does not hide it',
     $card($open('index.php', $admin, $working . $putAway)['html']) !== '' && $card($open('index.php', $tech, $working . "INSERT INTO onboarding_tutorial_state VALUES (7, 4, 'first_endpoint', 1, 'completed', 'complete');")['html']) !== '');
 run_check('an administrator on the guided first-run setup does not get it (Get set up is their guide), and gets it once setup is done',
     $card($open('index.php', $admin, $newMsp)['html']) === '' && $card($open('index.php', $admin, $working)['html']) !== '');
-run_check('a house administrator gets it, and a viewer does not', $card($open('index.php', $house, $schema)['html']) !== ''
+run_check('a house administrator gets it, and a viewer does not',
+    $card($open('index.php', $house, $schema . "INSERT INTO agents VALUES (906, 1, NULL, 0, 'EX-HOUSE', 'House desk', '2026-11-12 09:00:00', 60, 0);")['html']) !== ''
     && $card($open('index.php', ['role' => 'viewer'] + $tech, $working)['html']) === '');
 
 // "Got it"
