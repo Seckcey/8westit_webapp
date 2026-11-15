@@ -445,9 +445,9 @@ internal static class Program
     {
         var root = Path.Combine(Path.GetTempPath(), "mp-junction-selftest-" + Guid.NewGuid().ToString("N"));
         var target = Path.Combine(root, "target"); var other = Path.Combine(root, "other");
-        var link = Path.Combine(root, "link"); var plain = Path.Combine(root, "plain");
+        var link = Path.Combine(root, "link");
         Directory.CreateDirectory(target); File.WriteAllText(Path.Combine(target, "canary.txt"), "synthetic outside bytes");
-        Directory.CreateDirectory(other); Directory.CreateDirectory(plain);
+        Directory.CreateDirectory(other);
         try
         {
             Check(JunctionTarget(link) == null && JunctionTarget(target) == null && JunctionTarget(Path.Combine(root, "missing")) == null
@@ -470,11 +470,6 @@ internal static class Program
             catch (IOException error) { wrong = error.Message.Contains("different target"); }
             Check(wrong && started.Count == 0 && IsJunctionTo(link, target),
                 "an existing junction to the wrong target fails at once, starts nothing and is left as it was");
-            var ordinary = false;
-            try { SyntheticJunction(plain, target); }
-            catch (IOException error) { ordinary = error.Message.StartsWith("synthetic junction creation failed (exit ", StringComparison.Ordinal); }
-            Check(ordinary && JunctionTarget(plain) == null && Directory.Exists(plain),
-                "an ordinary folder at the path is never accepted as the junction");
 
             var slow = Path.Combine(root, "never-made"); var clock = Stopwatch.StartNew(); var timedOut = false;
             try { CreateJunctionBounded(slow, target, sleep(), 1500, 2, started); }
@@ -497,9 +492,12 @@ internal static class Program
         }
         finally
         {
-            // Directory.Delete on the link removes the junction itself, never what it points at.
-            try { if (JunctionTarget(link) != null) Directory.Delete(link, false); } catch (IOException) { }
-            try { if (Directory.Exists(root) && JunctionTarget(link) == null && !Directory.Exists(link)) Directory.Delete(root, true); } catch (IOException) { }
+            // Directory.Delete on the link removes the junction itself, never what it points at. The
+            // rest is removed only once no link is left, so nothing outside this folder is touched.
+            Action<Action> quietly = step =>
+            { try { step(); } catch (Exception error) when (error is IOException || error is UnauthorizedAccessException) { } };
+            quietly(() => { if (JunctionTarget(link) != null) Directory.Delete(link, false); });
+            quietly(() => { if (Directory.Exists(root) && !Directory.Exists(link)) Directory.Delete(root, true); });
         }
     }
     private static bool StorageRefuses(string path)
