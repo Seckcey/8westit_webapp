@@ -102,13 +102,38 @@ function device_scan_profile(PDO $pdo,int $tenantId,int $clientId,bool $forUpdat
 }
 
 /**
+ * The profiles the tenant's ongoing health admission names as targets (empty when there is none).
+ * A target never becomes a Device scan profile, even before health has polled it.
+ * @return list<int>
+ */
+function device_scan_admitted_health_profile_ids(int $tenantId): array
+{
+    require_once __DIR__.'/snmp_health_pilot.php';
+    try{$window=snmp_health_pilot_window_load();}catch(Throwable$ignored){$window=null;}
+    if(!is_array($window)||($window['tenant_id']??null)!==$tenantId)return[];
+    return array_values(array_unique(array_map(static fn(array$t):int=>(int)$t['profile_id'],$window['targets']??[])));
+}
+
+/** One computer as an escaped <option> for the Device scan form. */
+function device_scan_computer_option(array $computer,bool $selected): string
+{
+    $label=(string)$computer['name'].((string)$computer['local_ip']!==''?' ('.$computer['local_ip'].')':'')
+        .($computer['eligible']?' - suggests '.$computer['suggested_range']:' - '.$computer['reason']);
+    return '<option value="'.(int)$computer['id'].'"'.($selected?' selected':'').($computer['eligible']?'':' disabled').'>'.e($label).'</option>';
+}
+
+/**
  * Turn the client's Device scan on (or change its computer, range or login). $input keys:
  * agent_id, range, confirm, credential_id (an id, or 'new' with label, username, auth_protocol,
- * password, password_confirm). DomainException messages are plain words for the admin.
+ * password, password_confirm). DomainException messages are plain words for the admin. An existing
+ * "Device scan" profile that health uses (history, or an admitted target: $admittedHealthProfileIds,
+ * read from the admission when null) is refused and never overwritten.
  * @return array{profile_id:int,consent_id:int,credential_id:int,credential_created:bool}
  */
-function device_scan_turn_on(PDO $pdo,int $tenantId,int $clientId,int $userId,array $input,?DateTimeImmutable $now=null): array
+function device_scan_turn_on(PDO $pdo,int $tenantId,int $clientId,int $userId,array $input,?DateTimeImmutable $now=null,
+    ?array $admittedHealthProfileIds=null): array
 {
+    $healthTargets=array_map('intval',$admittedHealthProfileIds??device_scan_admitted_health_profile_ids($tenantId));
     if($tenantId<=0||$clientId<=0||$userId<=0)throw new InvalidArgumentException('invalid device scan request');
     $range=device_scan_range_parse($input['range']??null);
     if($range===null)throw new DomainException('Enter one private IPv4 range of /22 or smaller, for example 192.168.0.0/24.');
@@ -125,7 +150,7 @@ function device_scan_turn_on(PDO $pdo,int $tenantId,int $clientId,int $userId,ar
     if($credentialChoice!=='new'&&preg_match('/^[1-9]\d{0,9}$/D',$credentialChoice)!==1)throw new DomainException('Choose an SNMPv3 login, or add one.');
     if(!snmp_discovery_consent_schema_available($pdo))throw new DomainException('Device scan is not set up on this server yet.');
     $hosts=2**(32-(int)explode('/',$range)[1]);
-    return mp_active_tenant_write($pdo,$tenantId,static function(PDO$tx)use($tenantId,$clientId,$userId,$input,$range,$confirm,$agentId,$credentialChoice,$hosts):array{
+    return mp_active_tenant_write($pdo,$tenantId,static function(PDO$tx)use($tenantId,$clientId,$userId,$input,$range,$confirm,$agentId,$credentialChoice,$hosts,$healthTargets):array{
         $created=false;
         if($credentialChoice==='new'){
             /* The existing encrypted store; always authPriv for scans. It runs inside this transaction. */
@@ -146,7 +171,8 @@ function device_scan_turn_on(PDO $pdo,int $tenantId,int $clientId,int $userId,ar
         $profile=device_scan_profile($tx,$tenantId,$clientId,true);
         if($profile!==null){
             $profileId=(int)$profile['id'];
-            if(snmp_discovery_profile_is_health($tx,$tenantId,$profileId))throw new DomainException('This client\'s Device scan profile is used for health checks and cannot be scanned.');
+            if(in_array($profileId,$healthTargets,true)||snmp_discovery_profile_is_health($tx,$tenantId,$profileId))
+                throw new DomainException('This client\'s Device scan profile is used for health checks and cannot be scanned.');
             snmp_discovery_consent_stop_scans($tx,$tenantId,$clientId,$profileId);
             $u=tenant_prepare($tx,"UPDATE network_scan_profiles SET site_id=NULL,credential_id=?,cidrs_json=CAST(? AS JSON),protocol_policy='v3_only',
                 discovery_interval_min=?,max_hosts=?,is_enabled=1 WHERE tenant_id=? AND client_id=? AND id=?",$tenantId);

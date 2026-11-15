@@ -89,7 +89,7 @@ if(is_array($flash)):?>
   <form method="post" autocomplete="off" class="stack-form">
     <input type="hidden" name="csrf" value="<?= e($csrf) ?>"><input type="hidden" name="action" value="turn_on">
     <label>Computer that scans<select name="agent_id" required>
-      <?php foreach($computers as$c):?><option value="<?= (int)$c['id'] ?>" <?= $chosen!==null&&$c['id']===$chosen['id']?'selected':'' ?> <?= $c['eligible']?'':'disabled' ?>><?= e($c['name'].($c['local_ip']!==''?' ('.$c['local_ip'].')':'').($c['eligible']?' - suggests '.$c['suggested_range']:' - '.$c['reason'])) ?></option><?php endforeach;?>
+      <?php foreach($computers as$c)echo device_scan_computer_option($c,$chosen!==null&&$c['id']===$chosen['id']);?>
     </select></label>
     <label>Range to scan<input name="range" required maxlength="18" value="<?= e((string)$range) ?>" inputmode="decimal" aria-describedby="device-scan-range-help"></label>
     <p class="muted small" id="device-scan-range-help">One private range of /22 or smaller that includes the computer's own address. The computer's network is filled in for you.</p>

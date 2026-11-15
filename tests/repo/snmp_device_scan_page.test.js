@@ -40,6 +40,19 @@ test('passwords are never echoed and are wiped after the request', () => {
   assert.match(page, /type="password" name="password"[^>]*autocomplete="new-password"/);
 });
 
+test('computer names and status text reach the page only through e()', () => {
+  assert.match(page, /echo device_scan_computer_option\(\$c,/);
+  assert.match(lib, /'>'\.e\(\$label\)\.'<\/option>'/);
+  for (const m of page.matchAll(/<\?=\s*([^?]*?)\s*\?>/g)) {
+    const expr = m[1];
+    if (/\$(status|c|cred|computers|flash|reason)\b/.test(expr) && !/^\(int\)|^e\(|^\$status\['last_scan'\]===null\?'None yet':e\(/.test(expr)
+      && !/^\$(status|chosen|c|cred)[^;]*\?'(selected|checked|disabled)?':''$/.test(expr) && !/^\$status\['state'\]==='off'\?/.test(expr)
+      && !/^\(\$status\['credential_id'\]/.test(expr) && !/^\$credentials===\[\]\?'checked':''$/.test(expr)
+      && !/^\(\$flash\[0\]\?\?''\)==='ok'\?' alert-ok':''$/.test(expr))
+      assert.fail(`unescaped output: ${expr}`);
+  }
+});
+
 test('audit rows from the Device scan library carry ids only', () => {
   const audits = [...lib.matchAll(/mp_audit_write\([^;]*;/g)].map((m) => m[0]);
   assert.strictEqual(audits.length, 2);

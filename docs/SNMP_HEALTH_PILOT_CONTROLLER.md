@@ -294,19 +294,26 @@ cleared leases). It disables only the admitted health client's opted-in rows. Co
 **Release order with scanning on:**
 1. Stop.
 2. Verify the inverse.
-3. Deploy.
+3. Deploy. The first release of scanning for every client ships the consent table with its code:
+   `bash deploy/deploy.sh --migrate portal/db/migrations/2026-11-15_snmp_discovery_consents.sql`.
+   It dumps the database first. Later releases use plain `bash deploy/deploy.sh`.
 4. `audit-monitoring`.
 5. `start-monitoring`.
 6. `enable-interfaces` and `enable-lldp`, if they were on.
 7. `enable-scanning --check`, then `enable-scanning`.
 
-`start-monitoring` still needs the switch off and no live lease or unfinished run anywhere, and Stop
-quiets those. Other clients' enabled scan rows with a consent no longer block it. A finite pilot
-(`start`) still needs every profile off.
+`start-monitoring` still needs the switch off and no live lease or unfinished run anywhere. Stop
+quiets those. Other clients' enabled scan rows no longer block it, but only while their consent is
+**valid**. A row whose consent has lapsed (its admin was removed or demoted, or its range changed)
+still blocks it. Turn that client's Device scan off, or on again with a fresh consent, first. A
+finite pilot (`start`) still needs every profile off.
 
 **Before any rollback to code older than scanning for every client, run `disable-scanning`, or
 Stop, first.** Older code reads the switch on, with no opt-in in the admission, as blocking, and
-health would stop. Below phase 1 (d), also run `disable-discovery` if an opt-in exists.
+health would stop. Neither step disables any client's Device scan rows: they stay enabled. Older
+code also needs every profile off before `start-monitoring`. So also turn off each client's Device
+scan (Network > Device scan > Stop device scan) before the rollback's `start-monitoring`. Below phase
+1 (d), also run `disable-discovery` if an opt-in exists.
 
 Applying the consent migration, turning the switch on and turning scanning on per client are
 covered by Frank's yes of 2026-11-14. Each client still needs an admin's typed consent.

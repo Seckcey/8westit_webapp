@@ -105,6 +105,30 @@ try{
  ds_t('every refusal is named in plain words and changes nothing: '.implode(', ',array_keys($refusals)),$bad===[]&&$nothing());
  if($bad!==[])echo'  failing: '.implode(', ',$bad)."\n";
 
+ /* 3b. An existing "Device scan" profile that health uses is refused and never overwritten: first as an
+       admitted health target with no history yet, then with health history. */
+ $pdo->prepare("INSERT INTO network_scan_profiles(tenant_id,client_id,site_id,credential_id,name,cidrs_json,protocol_policy,is_enabled)
+  VALUES(1,12,NULL,?,'Device scan',JSON_ARRAY('10.0.0.5/32'),'v3_only',1)")->execute([$otherClient]);$healthNamed=(int)$pdo->lastInsertId();
+ $otherGood=['agent_id'=>'20','range'=>'10.0.0.0/24','confirm'=>'SCAN 10.0.0.0/24','credential_id'=>(string)$otherClient];
+ $targetRefused=ds_domain(fn()=>device_scan_turn_on($pdo,1,12,1,$otherGood,null,[$healthNamed]),'health checks');
+ $pdo->prepare("INSERT INTO network_poll_runs(tenant_id,profile_id,collector_agent_id,lease_generation,run_status,targets_attempted,targets_reachable,started_at,finished_at)
+  VALUES(1,?,20,1,'completed',1,1,UTC_TIMESTAMP()-INTERVAL 10 MINUTE,UTC_TIMESTAMP()-INTERVAL 9 MINUTE)")->execute([$healthNamed]);
+ $historyRefused=ds_domain(fn()=>device_scan_turn_on($pdo,1,12,1,$otherGood,null,[]),'health checks');
+ $untouched=$pdo->query('SELECT cidrs_json,is_enabled FROM network_scan_profiles WHERE id='.$healthNamed)->fetch();
+ ds_t('a Device scan profile that is an admitted health target, or has health history, is refused and left exactly as it was',
+  $targetRefused&&$historyRefused&&json_decode((string)$untouched['cidrs_json'],true)===['10.0.0.5/32']&&(int)$untouched['is_enabled']===1
+  &&(int)$pdo->query('SELECT COUNT(*) FROM network_scan_consents WHERE client_id=12')->fetchColumn()===0
+  &&(int)$pdo->query('SELECT COUNT(*) FROM network_collectors WHERE profile_id='.$healthNamed)->fetchColumn()===0);
+
+ /* 3c. A computer name with markup is escaped in the form. */
+ $pdo->exec("UPDATE agents SET display_name='<img src=x onerror=alert(1)>&\"' WHERE id=14");
+ $marked=null;foreach(device_scan_computers($pdo,1,11)as$c)if($c['id']===14)$marked=$c;
+ $option=$marked===null?'':device_scan_computer_option($marked,true);
+ ds_t('a computer name with markup is escaped in its option, never raw HTML',
+  $marked!==null&&$marked['name']==='<img src=x onerror=alert(1)>&"'&&!str_contains($option,'<img')
+  &&str_contains($option,'&lt;img src=x onerror=alert(1)&gt;&amp;&quot;')&&str_starts_with($option,'<option value="14" selected disabled>'));
+ $pdo->exec("UPDATE agents SET display_name='' WHERE id=14");
+
  /* 4. Turn on: profile, collector, consent and audit in one go; the claim then scans exactly this. */
  $on=device_scan_turn_on($pdo,1,11,1,$good);
  $profile=$pdo->query("SELECT id,name,cidrs_json,credential_id,protocol_policy,max_hosts,is_enabled,site_id FROM network_scan_profiles WHERE tenant_id=1 AND client_id=11")->fetch();
