@@ -56,8 +56,13 @@ try{
  $pdo->exec("UPDATE agents SET local_ip='' WHERE id=10");
  lim_t('with no known collector address nothing is scanned',($claim(0,$only(1))['status']??'')==='no_assignment');
  $pdo->prepare("INSERT INTO lan_nodes(client_id,agent_id,ip,matched_agent_id,last_seen_at)VALUES(1,11,'192.168.0.20',10,?)")->execute([$at(-3600)]);
+ /* Device scan for more VLANs: only the computer's current local_ip is its own address. A LAN-scan
+    sighting (up to 7 days old) counts only for nearness, so a computer that moved stops scanning its
+    old network as its own at once. */
+ lim_t('a LAN-scan sighting alone is never the collector\'s own address',($claim(0,$only(1))['status']??'')==='no_assignment');
+ $pdo->exec("UPDATE agents SET local_ip='192.168.0.20' WHERE id=10");
  $granted=$claim(0,$only(1));$lease=$granted['lease']??[];
- lim_t('the address another agent saw for the collector counts as its own',($granted['status']??'')==='assigned'&&($lease['profile_id']??0)===1);
+ lim_t('the collector\'s current address makes its own network scannable',($granted['status']??'')==='assigned'&&($lease['profile_id']??0)===1);
  lim_t('the lease carries gentle scan limits for the agent',($lease['limits']??null)===['max_concurrency'=>8,'timeout_ms'=>1500,'retries'=>1,'deadline_sec'=>150,'max_hosts'=>1024]);
  /* What the collector API sends: the claim's limits win over the discovery-only defaults. */
  lim_t('the collector API sends the claim\'s gentle limits, not the discovery-only defaults',
@@ -99,9 +104,8 @@ try{
  $clearLeases();
  $fresh=static function(int$sec)use($pdo,$at):void{$pdo->prepare('UPDATE agents SET last_seen_at=? WHERE id IN (10,11)')->execute([$at($sec)]);};
 
- /* A failed scan also waits the full hour (the failure backoff of 1/5/15 minutes does not apply beside health).
-    Its network is a routed one near the collector, typed ROUTED, so it never overlaps profiles 1 and 6. */
- $profile->execute([9,'fails','192.168.8.0/24',360,4096]);$collector->execute([9]);snmp_discovery_consent_record($pdo,1,1,9,1,'SCAN 192.168.8.0/24 ROUTED');
+ /* A failed scan also waits the full hour (the failure backoff of 1/5/15 minutes does not apply beside health). */
+ $profile->execute([9,'fails','192.168.0.0/24',360,4096]);$collector->execute([9]);snmp_discovery_consent_record($pdo,1,1,9,1,'ALLOW_NETWORK_SCAN');
  $pdo->prepare("INSERT INTO network_scan_runs(tenant_id,profile_id,collector_agent_id,run_status,failure_code,hosts_attempted,queued_at,started_at,finished_at)VALUES(1,9,10,'failed','timeout',1,?,?,?)")
   ->execute([$at(7200),$at(7200),$at(7260)]);
  $fresh(7260+70*60);
@@ -117,10 +121,9 @@ try{
 
  /* Daily cap across two collectors: a claimed scan counts before its run row exists. */
  $pdo->prepare("INSERT INTO agents(id,tenant_id,client_id,site_id,os_name,agent_version,last_seen_at,capabilities_json,local_ip)VALUES(11,1,1,1,'Microsoft Windows 11','1.26.24',?,'[\"snmp_collector\"]','192.168.0.21')")->execute([$at(5*3600)]);
- /* The second collector's network is a routed one near it, so it never overlaps profiles 1 and 6: only the cap can refuse it. */
- $profile->execute([10,'second collector','192.168.9.0/24',360,4096]);
+ $profile->execute([10,'second collector','192.168.0.0/24',360,4096]);
  $pdo->exec("INSERT INTO network_collectors(tenant_id,profile_id,agent_id,collector_role,priority_rank,is_enabled)VALUES(1,10,11,'primary',1,1)");
- snmp_discovery_consent_record($pdo,1,1,10,1,'SCAN 192.168.9.0/24 ROUTED');
+ snmp_discovery_consent_record($pdo,1,1,10,1,'ALLOW_NETWORK_SCAN');
  $capAt=5*3600;$fresh($capAt);$capDay=$clock->modify("+$capAt seconds");$capMidnight=$capDay->setTime(0,0,0)->format('Y-m-d H:i:s');
  $count=$pdo->prepare('SELECT COUNT(*) FROM network_scan_runs WHERE tenant_id=1 AND queued_at>=?');$count->execute([$capMidnight]);
  $filler=$pdo->prepare("INSERT INTO network_scan_runs(tenant_id,profile_id,collector_agent_id,run_status,queued_at,started_at,finished_at,failure_code)VALUES(1,7,NULL,'cancelled',?,?,?,'lease_released')");

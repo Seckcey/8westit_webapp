@@ -33,9 +33,9 @@ require_once __DIR__.'/snmp_polling.php';
 require_once __DIR__.'/snmp_client_secrets.php';
 require_once __DIR__.'/snmp_discovery_consent.php';
 
-const MP_DEVICE_SCAN_PROFILE_NAME='Device scan';
+const MP_DEVICE_SCAN_PROFILE_NAME=MP_SNMP_DEVICE_SCAN_PROFILE_NAME;
 /** How often each network is scanned once it is on (the hourly floor, the gap and the daily caps still apply). */
-const MP_DEVICE_SCAN_INTERVAL_MIN=360;
+const MP_DEVICE_SCAN_INTERVAL_MIN=MP_SNMP_DEVICE_SCAN_INTERVAL_MIN;
 
 function device_scan_return_path(int $clientId): string
 {
@@ -152,20 +152,17 @@ function device_scan_profile(PDO $pdo,int $tenantId,int $clientId,bool $forUpdat
 }
 
 /**
- * Every Device scan profile of the client, in id order: the one named exactly
- * MP_DEVICE_SCAN_PROFILE_NAME, and each "Device scan <range>" whose only range is that range.
- * @return list<array{id:int|string,name:string,cidrs_json:string,credential_id:int|string,is_enabled:int|string}>
+ * Every Device scan profile of the client, in id order: one this page made (snmp_discovery_is_device_scan:
+ * named MP_DEVICE_SCAN_PROFILE_NAME or "Device scan <its only range>", with the Device scan interval and
+ * a creator). A hand-made profile that only borrows the name is never one, so it is never changed here.
+ * @return list<array{id:int|string,name:string,cidrs_json:string,credential_id:int|string,is_enabled:int|string,discovery_interval_min:int|string,created_by:int|string|null}>
  */
 function device_scan_profiles(PDO $pdo,int $tenantId,int $clientId,bool $forUpdate=false): array
 {
-    $st=tenant_prepare($pdo,'SELECT p.id,p.name,p.cidrs_json,p.credential_id,p.is_enabled FROM network_scan_profiles p
+    $st=tenant_prepare($pdo,'SELECT p.id,p.name,p.cidrs_json,p.credential_id,p.is_enabled,p.discovery_interval_min,p.created_by FROM network_scan_profiles p
         WHERE p.tenant_id=? AND p.client_id=? AND (p.name=? OR p.name LIKE ?) ORDER BY p.id'.($forUpdate?' FOR UPDATE':''),$tenantId);
     $st->execute([$tenantId,$clientId,MP_DEVICE_SCAN_PROFILE_NAME,MP_DEVICE_SCAN_PROFILE_NAME.' %']);
-    return array_values(array_filter($st->fetchAll(),static function(array$p):bool{
-        if((string)$p['name']===MP_DEVICE_SCAN_PROFILE_NAME)return true;
-        $cidrs=snmp_discovery_json_cidrs($p['cidrs_json']);
-        return count($cidrs)===1&&(string)$p['name']===MP_DEVICE_SCAN_PROFILE_NAME.' '.$cidrs[0];
-    }));
+    return array_values(array_filter($st->fetchAll(),static fn(array$p):bool=>snmp_discovery_is_device_scan($p)));
 }
 
 /**
@@ -233,9 +230,10 @@ function device_scan_unifi_choices(PDO $pdo,int $tenantId,int $clientId,?DateTim
  * What turning the scan on with this input would do, saving nothing: the chosen computer, each network
  * with what shows it is the client's or why it is refused, and the exact permission text to type. The
  * plan is good only when errors is empty; every error is in plain words (escape it where shown).
+ * $healthProfileIds are the admission's health target profiles (read from it when null).
  * @return array{computer:?array,ranges:list<array{cidr:string,rule:?string,ok:bool,reason:string}>,phrase:?string,errors:list<string>}
  */
-function device_scan_plan(PDO $pdo,int $tenantId,int $clientId,array $input,?DateTimeImmutable $now=null): array
+function device_scan_plan(PDO $pdo,int $tenantId,int $clientId,array $input,?DateTimeImmutable $now=null,?array $healthProfileIds=null): array
 {
     $out=['computer'=>null,'ranges'=>[],'phrase'=>null,'errors'=>[]];
     $agentId=filter_var($input['agent_id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
@@ -251,22 +249,20 @@ function device_scan_plan(PDO $pdo,int $tenantId,int $clientId,array $input,?Dat
     for($i=0;$i<count($ranges);$i++)for($j=$i+1;$j<count($ranges);$j++)
         if(snmp_discovery_cidrs_overlap($ranges[$i],$ranges[$j]))$out['errors'][]=$ranges[$i].' and '.$ranges[$j].' overlap. Keep one.';
     $clock=snmp_collector_now($now);$ips=snmp_discovery_collector_addresses($pdo,$tenantId,$clientId,(int)$agentId);
+    $ownIps=snmp_discovery_collector_own_addresses($pdo,$tenantId,$clientId,(int)$agentId);
     $unifi=snmp_discovery_once(static fn():array=>snmp_discovery_unifi_networks($pdo,$tenantId,$clientId,$clock));
     $computers=snmp_discovery_once(static fn():array=>snmp_discovery_client_computer_addresses($pdo,$tenantId,$clientId,(int)$agentId,$clock));
-    $others=snmp_discovery_once(static fn():array=>snmp_discovery_other_client_ranges($pdo,$tenantId,$clientId));
-    /* This client's other consented scans (not Device scan's own, which this list replaces). */
-    $deviceScanIds=array_map(static fn(array$p):int=>(int)$p['id'],device_scan_profiles($pdo,$tenantId,$clientId));
-    $otherScans=array_values(array_filter(snmp_discovery_client_consented_ranges($pdo,$tenantId,$clientId),
-        static fn(array$p):bool=>!in_array($p['profile_id'],$deviceScanIds,true)));
+    /* Every scan or health range of the tenant's other clients (snmp_discovery_other_client_ranges). This
+       client's own Device scan networks are replaced by this list, and its health profiles are never compared. */
+    $targets=array_map('intval',$healthProfileIds??device_scan_admitted_health_profile_ids($tenantId));
+    $others=snmp_discovery_once(static fn():array=>snmp_discovery_other_client_ranges($pdo,$tenantId,$clientId,$targets));
     $address=$out['computer']['local_ip']!==''?$out['computer']['local_ip']:'unknown';
     foreach($ranges as$cidr){
-        $rule=snmp_discovery_range_rule($cidr,$ips,$unifi,$computers,true);$reason='';
+        $rule=snmp_discovery_range_rule($cidr,$ownIps,$ips,$unifi,$computers,true);$reason='';
         if($rule===null)$reason='Milepost cannot tell this network is the client\'s: it does not include the computer\'s own address ('.$address
             .'), does not start with the same two numbers, and is not a network of this client\'s UniFi.';
-        foreach($otherScans as$p)foreach($p['cidrs']as$taken)if($reason===''&&snmp_discovery_cidrs_overlap($cidr,$taken))
-            $reason='Another scan of this client already covers part of this network.';
-        if($reason===''&&(MP_SNMP_DISCOVERY_OVERLAP_INCLUDES_OWN||$rule!=='own'))foreach($others()as$taken)
-            if($reason===''&&snmp_discovery_cidrs_overlap($cidr,$taken))$reason='Another client of yours already scans part of this network.';
+        if($reason===''&&(!MP_SNMP_DISCOVERY_OWN_NETWORK_EXEMPT||$rule!=='own'))foreach($others()as$taken)
+            if($reason===''&&snmp_discovery_cidrs_overlap($cidr,$taken))$reason='Another client of yours already scans or health-checks part of this network.';
         $out['ranges'][]=['cidr'=>$cidr,'rule'=>$rule,'ok'=>$reason==='','reason'=>$reason];
         if($reason!=='')$out['errors'][]=$cidr.': '.$reason;
     }
@@ -291,7 +287,8 @@ function device_scan_profile_rule(PDO $pdo,int $tenantId,int $clientId,int $prof
     $consent=tenant_prepare($pdo,'SELECT c.confirm_text FROM network_scan_consents c WHERE c.tenant_id=? AND c.client_id=? AND c.profile_id=?
         AND c.revoked_at IS NULL ORDER BY c.id DESC LIMIT 1',$tenantId);
     $consent->execute([$tenantId,$clientId,$profileId]);$confirm=(string)($consent->fetchColumn()?:'');
-    $rule=snmp_discovery_range_rule($cidr,snmp_discovery_collector_addresses($pdo,$tenantId,$clientId,$agentId),
+    $rule=snmp_discovery_range_rule($cidr,snmp_discovery_collector_own_addresses($pdo,$tenantId,$clientId,$agentId),
+        snmp_discovery_collector_addresses($pdo,$tenantId,$clientId,$agentId),
         snmp_discovery_once(static fn():array=>snmp_discovery_unifi_networks($pdo,$tenantId,$clientId,$clock)),
         snmp_discovery_once(static fn():array=>snmp_discovery_client_computer_addresses($pdo,$tenantId,$clientId,$agentId,$clock)),
         snmp_discovery_confirm_marks_routed($confirm,$cidr));
@@ -336,7 +333,7 @@ function device_scan_turn_on(PDO $pdo,int $tenantId,int $clientId,int $userId,ar
 {
     $healthTargets=array_map('intval',$admittedHealthProfileIds??device_scan_admitted_health_profile_ids($tenantId));
     if($tenantId<=0||$clientId<=0||$userId<=0)throw new InvalidArgumentException('invalid device scan request');
-    $plan=device_scan_plan($pdo,$tenantId,$clientId,$input,$now);
+    $plan=device_scan_plan($pdo,$tenantId,$clientId,$input,$now,$healthTargets);
     if($plan['errors']!==[])throw new DomainException($plan['errors'][0]);
     $phrase=(string)$plan['phrase'];$confirm=trim((string)($input['confirm']??''));
     if(!hash_equals($phrase,$confirm))throw new DomainException('To confirm, type '.$phrase.' exactly.');
@@ -367,7 +364,7 @@ function device_scan_turn_on(PDO $pdo,int $tenantId,int $clientId,int $userId,ar
         foreach($existing as$p)if(in_array((int)$p['id'],$healthTargets,true)||snmp_discovery_profile_is_health($tx,$tenantId,(int)$p['id']))
             throw new DomainException('This client\'s Device scan profile is used for health checks and cannot be scanned.');
         /* The plan again under the tenant lock: what is saved is exactly what was typed. */
-        $again=device_scan_plan($tx,$tenantId,$clientId,$input,$now);
+        $again=device_scan_plan($tx,$tenantId,$clientId,$input,$now,$healthTargets);
         if($again['errors']!==[]||$again['phrase']!==$phrase||(int)$again['computer']['id']!==$agentId)
             throw new DomainException('The networks changed while you were typing. Check them again.');
         $plainNameFree=true;foreach($existing as$p)if((string)$p['name']===MP_DEVICE_SCAN_PROFILE_NAME)$plainNameFree=false;
@@ -387,7 +384,11 @@ function device_scan_turn_on(PDO $pdo,int $tenantId,int $clientId,int $userId,ar
                 $reused=0;$name=$plainNameFree?MP_DEVICE_SCAN_PROFILE_NAME:MP_DEVICE_SCAN_PROFILE_NAME.' '.$cidr;$plainNameFree=false;
                 $taken=tenant_prepare($tx,'SELECT p.id FROM network_scan_profiles p WHERE p.tenant_id=? AND p.client_id=? AND p.name=? FOR UPDATE',$tenantId);
                 $taken->execute([$tenantId,$clientId,$name]);
-                if($taken->fetchColumn()!==false)throw new DomainException('This client already has another scan named '.$name.'. Rename it first.');
+                $takenId=$taken->fetchColumn();
+                /* A hand-made profile that only borrows the name is never overwritten; if health uses it, say so. */
+                if($takenId!==false)throw new DomainException(in_array((int)$takenId,$healthTargets,true)||snmp_discovery_profile_is_health($tx,$tenantId,(int)$takenId)
+                    ?'This client\'s Device scan profile is used for health checks and cannot be scanned.'
+                    :'This client already has another scan named '.$name.'. Rename it first.');
                 $i=tenant_prepare($tx,"INSERT INTO network_scan_profiles
                     (tenant_id,client_id,site_id,credential_id,name,cidrs_json,protocol_policy,discovery_interval_min,polling_interval_sec,max_hosts,is_enabled,created_by)
                     VALUES(?,?,NULL,?,?,CAST(? AS JSON),'v3_only',?,300,?,1,?)",$tenantId);
@@ -456,11 +457,12 @@ function device_scan_hold_words(string $reason,string $cidr,string $address,bool
         'not_shown'=>$unifiStale
             ?$cidr.' comes from UniFi, which has not been read in the last 24 hours, so it is not scanned. Check this client\'s UniFi connection.'
             :($routed?$cidr.' is no longer near the computer\'s address ('.$address.').'
-                :$cidr.' no longer includes the computer\'s address ('.$address.'), and nothing else shows it is this client\'s network.'),
+                :$cidr.' is no longer shown to be this client\'s network: it does not include the computer\'s address ('.$address
+                    .'), this client\'s UniFi does not list it, and none of its other computers is on it.'),
         'too_big'=>$cidr.' is larger than a /22.',
-        'overlap_client'=>$cidr.' overlaps another scan of this client that was allowed first.',
+        'overlap_client'=>$cidr.' overlaps another Device scan network of this client that was allowed first.',
         'too_many'=>$cidr.' is past this client\'s limit of '.MP_SNMP_DISCOVERY_CLIENT_MAX_RANGES.' networks or '.MP_SNMP_DISCOVERY_CLIENT_MAX_HOSTS.' addresses.',
-        'overlap_other_client'=>$cidr.' overlaps a network that another client of yours scans.',
+        'overlap_other_client'=>$cidr.' overlaps a network that another client of yours scans or health-checks.',
         default=>$cidr.' cannot be scanned right now.',
     };
 }
@@ -498,6 +500,8 @@ function device_scan_status(PDO $pdo,int $tenantId,int $clientId,?array $rawSett
     $computer=null;foreach(device_scan_computers($pdo,$tenantId,$clientId,$now)as$c)if($c['id']===$agentId)$computer=$c;
     $address=$computer!==null&&$computer['local_ip']!==''?$computer['local_ip']:'unknown';
     $ips=$agentId>0?snmp_discovery_collector_addresses($pdo,$tenantId,$clientId,$agentId):[];
+    /* The same health targets the claim sees: the admission's, on the real path only. */
+    $healthTargets=$rawSettings===null?device_scan_admitted_health_profile_ids($tenantId):[];
     $staleUnifi=snmp_discovery_once(static fn():array=>array_values(array_filter(snmp_discovery_unifi_networks($pdo,$tenantId,$clientId,$clock,true),
         static fn(array$site):bool=>!$site['fresh'])));
     $valid=0;$lapses=[];$latest=null;
@@ -515,7 +519,7 @@ function device_scan_status(PDO $pdo,int $tenantId,int $clientId,?array $rawSett
         }
         $valid++;
         if($agentId>0&&$cidrs!==[]){
-            $check=snmp_discovery_profile_ranges_check($pdo,$tenantId,$clientId,$agentId,$profileId,$cidrs,$ips,$clock);
+            $check=snmp_discovery_profile_ranges_check($pdo,$tenantId,$clientId,$agentId,$profileId,$cidrs,$ips,$clock,$healthTargets);
             $row['rule']=$check['rules'][$cidr]??null;
             if($check['reason']!==null){
                 $stale=false;

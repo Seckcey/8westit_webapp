@@ -25,7 +25,7 @@ const fn = (src, name) => {
 
 test('the claim checks every range and the 10-minute gap, only for restricted (consent) scans', () => {
   const claim = fn(contract, 'snmp_collector_claim');
-  assert.match(claim, /if \(\$scope\['restricted'\] && !snmp_discovery_profile_ranges_admitted\(\$pdo,\$tenantId,\$clientId,\$authenticatedAgentId,\s*\(int\)\$profile\['id'\],\$cidrs,\$collectorIps,\$clock\)\) continue;/);
+  assert.match(claim, /if \(\$scope\['restricted'\] && !snmp_discovery_profile_ranges_admitted\(\$pdo,\$tenantId,\$clientId,\$authenticatedAgentId,\s*\(int\)\$profile\['id'\],\$cidrs,\$collectorIps,\$clock,\$scope\['health_profile_ids'\]\)\) continue;/);
   assert.doesNotMatch(claim, /snmp_discovery_ranges_allowed\(/);
   const restricted = claim.slice(claim.indexOf("if ($scope['restricted']) {"), claim.indexOf('/* Lock all of this agent'));
   assert.match(restricted, /snmp_discovery_collector_started_recently\(\$pdo,\$tenantId,\$authenticatedAgentId,\$clock\)/);
@@ -34,13 +34,13 @@ test('the claim checks every range and the 10-minute gap, only for restricted (c
 test('a scan renewal re-checks its ranges inside the non-health, restricted branch only', () => {
   const renew = fn(contract, 'snmp_collector_renew');
   const nonHealth = renew.slice(renew.indexOf('if (!$isHealth) {'), renew.indexOf('$update = tenant_prepare('));
-  assert.match(nonHealth, /if \(\$scope\['restricted'\]\) \{[\s\S]*snmp_discovery_profile_ranges_admitted\([\s\S]*return \['status' => 'superseded'\];/);
+  assert.match(nonHealth, /if \(\$scope\['restricted'\]\) \{[\s\S]*snmp_discovery_profile_ranges_admitted\([\s\S]*\$scope\['health_profile_ids'\]\)\) \{\n\s+\$pdo->rollBack\(\);\n\s+return \['status' => 'superseded'\];/);
   assert.strictEqual((renew.match(/snmp_discovery_profile_ranges_admitted\(/g) || []).length, 1, 'only the scan branch checks ranges');
   assert.doesNotMatch(renew, /snmp_discovery_collector_started_recently\(/, 'the gap never stops a scan that is already running');
 });
 
 test('cross-client, client and UniFi evidence reads are plain reads scoped to the tenant (and client)', () => {
-  for (const name of ['snmp_discovery_other_client_ranges', 'snmp_discovery_client_consented_ranges', 'snmp_discovery_unifi_networks',
+  for (const name of ['snmp_discovery_other_client_ranges', 'snmp_discovery_client_device_scan_ranges', 'snmp_discovery_unifi_networks',
     'snmp_discovery_client_computer_addresses']) {
     const body = fn(contract, name);
     assert.doesNotMatch(body, /FOR UPDATE|FOR SHARE/, `${name} must not lock other rows`);
@@ -49,12 +49,55 @@ test('cross-client, client and UniFi evidence reads are plain reads scoped to th
   assert.match(fn(contract, 'snmp_discovery_unifi_networks'), /MP_SNMP_DISCOVERY_UNIFI_FRESH_SEC/);
   assert.match(contract, /const MP_SNMP_DISCOVERY_UNIFI_FRESH_SEC = 86400;/);
   assert.match(fn(contract, 'snmp_discovery_client_computer_addresses'), /a\.tenant_id=\? AND a\.client_id=\? AND a\.id<>\? AND a\.is_archived=0\s+AND a\.reclaimed_at IS NULL/);
-  assert.match(fn(contract, 'snmp_discovery_other_client_ranges'), /p\.tenant_id=\? AND p\.client_id<>\? AND p\.is_enabled=1/);
+});
+
+test('an added network is checked against other clients\' enabled scans, health-used profiles and health targets; the own network is exempt', () => {
+  const others = fn(contract, 'snmp_discovery_other_client_ranges');
+  assert.match(others, /p\.tenant_id=\? AND p\.client_id<>\? AND \(p\.is_enabled=1'/);
+  assert.match(others, /OR EXISTS\(SELECT 1 FROM network_poll_runs h WHERE h\.tenant_id=\? AND h\.profile_id=p\.id\)/);
+  assert.match(others, /OR EXISTS\(SELECT 1 FROM network_device_poll_state s WHERE s\.tenant_id=\? AND s\.profile_id=p\.id\)/);
+  assert.match(others, /' OR p\.id IN \('/);
+  assert.doesNotMatch(others, /network_scan_consents/, 'no consent is needed for a range to count');
+  assert.match(contract, /const MP_SNMP_DISCOVERY_OWN_NETWORK_EXEMPT = true;/);
+  const check = fn(contract, 'snmp_discovery_profile_ranges_check');
+  assert.match(check, /!MP_SNMP_DISCOVERY_OWN_NETWORK_EXEMPT \|\| \$rules\[\$cidr\] !== 'own'/);
+  assert.match(check, /snmp_discovery_other_client_ranges\(\$pdo, \$tenantId, \$clientId, \$healthProfileIds\)/);
+  assert.match(fn(lib, 'device_scan_plan'), /!MP_SNMP_DISCOVERY_OWN_NETWORK_EXEMPT\|\|\$rule!=='own'/);
+  assert.match(fn(lib, 'device_scan_plan'), /snmp_discovery_other_client_ranges\(\$pdo,\$tenantId,\$clientId,\$targets\)/);
+});
+
+test('the own rule and its exemption read only the computer\'s current local_ip; sightings only count for nearness', () => {
+  const own = fn(contract, 'snmp_discovery_collector_own_addresses');
+  assert.doesNotMatch(own, /lan_nodes/);
+  const rule = fn(contract, 'snmp_discovery_range_rule');
+  assert.match(rule, /if \(snmp_discovery_cidr_holds_any\(\$cidr, \$ownIps\)\) return 'own';/);
+  assert.match(rule, /if \(!snmp_discovery_cidr_near\(\$cidr, array_merge\(\$ownIps, \$nearIps\)\)\) return null;/);
+  assert.match(fn(contract, 'snmp_discovery_profile_ranges_check'), /\$ownIps = snmp_discovery_collector_own_addresses\(/);
+  assert.match(fn(lib, 'device_scan_plan'), /\$ownIps=snmp_discovery_collector_own_addresses\(/);
+});
+
+test('a Device scan profile is one the page made: its name, the 360-minute interval and a creator', () => {
+  const is = fn(contract, 'snmp_discovery_is_device_scan');
+  assert.match(is, /\(int\)\(\$profile\['discovery_interval_min'\] \?\? 0\) !== MP_SNMP_DEVICE_SCAN_INTERVAL_MIN \|\| \(int\)\(\$profile\['created_by'\] \?\? 0\) <= 0\) return false;/);
+  assert.match(contract, /const MP_SNMP_DEVICE_SCAN_INTERVAL_MIN = 360;/);
+  assert.match(lib, /const MP_DEVICE_SCAN_INTERVAL_MIN=MP_SNMP_DEVICE_SCAN_INTERVAL_MIN;/);
+  assert.match(fn(lib, 'device_scan_profiles'), /p\.discovery_interval_min,p\.created_by/);
+});
+
+test('within a client only Device scan networks are compared, so its health /32s never block or are blocked', () => {
+  const mine = fn(contract, 'snmp_discovery_client_device_scan_ranges');
+  assert.match(mine, /!snmp_discovery_is_device_scan\(\$row\)\) continue;/);
+  assert.match(mine, /NOT EXISTS\(SELECT 1 FROM network_poll_runs h WHERE h\.tenant_id=\? AND h\.profile_id=p\.id\)/);
+  const check = fn(contract, 'snmp_discovery_profile_ranges_check');
+  assert.match(check, /\$deviceScan = is_array\(\$profile\) && snmp_discovery_is_device_scan\(\$profile\);/);
+  assert.match(check, /if \(\$deviceScan\) \{\n\s+\$count = 0; \$hosts = 0;\n\s+foreach \(snmp_discovery_client_device_scan_ranges\(/);
+  assert.match(lib, /const MP_DEVICE_SCAN_PROFILE_NAME=MP_SNMP_DEVICE_SCAN_PROFILE_NAME;/);
+  assert.match(fn(lib, 'device_scan_profiles'), /snmp_discovery_is_device_scan\(/);
 });
 
 test('a typed range counts only with ROUTED in its own consent, and only near the collector', () => {
   const rule = fn(contract, 'snmp_discovery_range_rule');
-  assert.match(rule, /if \(!snmp_discovery_cidr_near\(\$cidr, \$collectorIps\)\) return null;/);
+  assert.match(rule, /if \(!snmp_discovery_cidr_near\(\$cidr, array_merge\(\$ownIps, \$nearIps\)\)\) return null;/);
   assert.match(rule, /return \$routed \? 'typed' : null;/);
   const check = fn(contract, 'snmp_discovery_profile_ranges_check');
   assert.match(check, /snmp_discovery_confirm_marks_routed\(\$confirm, \$cidr\)/);
