@@ -122,6 +122,18 @@ namespace EightWest.Agent.Tests
 
         private static int Main(string[] args)
         {
+            TerminalUserShellTests.Run(Assert);
+            if (args.Length == 1 && args[0] == "--terminal-user-host-smoke")
+            {
+                TerminalUserShellTests.HostSmoke(Assert);
+                Console.WriteLine(_passed + " user-shell/host assertions passed; failures=" + _failed);
+                return _failed == 0 ? 0 : 1;
+            }
+            if (args.Length == 1 && args[0] == "--terminal-user-only")
+            {
+                Console.WriteLine(_passed + " user-shell assertions passed; failures=" + _failed);
+                return _failed == 0 ? 0 : 1;
+            }
             TerminalDeliveryApiTests.Run(Assert).GetAwaiter().GetResult();
             if (args.Length == 1 && args[0] == "--terminal-delivery-only") return _failed == 0 ? 0 : 1;
             TerminalScheduling().GetAwaiter().GetResult();

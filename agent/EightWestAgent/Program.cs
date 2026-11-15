@@ -14,6 +14,12 @@ namespace EightWest.Agent
 
         private static void Main(string[] args)
         {
+            // This must precede diagnostics, configuration and every service entry point.
+            if (args.Length > 0 && args[0] == "--term-host")
+            {
+                Environment.ExitCode = TerminalHost.Run(args);
+                return;
+            }
             if (args.Length == 1 && args[0] == "--close-companion-before-cost")
             {
                 Environment.ExitCode = CompanionUpdatePreflight.Run();

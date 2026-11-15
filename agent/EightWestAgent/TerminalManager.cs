@@ -81,7 +81,7 @@ namespace EightWest.Agent
         public const int MaxGrantFutureSecs = 300;          // portal mints exp ≤ now+120; slack only
         private const int WatchdogSweepSecs = 15;
 
-        // term_open_ack reason vocabulary (spec §1, pinned by the spec; do not extend).
+        // SYSTEM term_open_ack reasons; approved user-mode refusals live in TerminalUserPolicy.
         public const string ReasonUnsupported = "unsupported";
         public const string ReasonGrantInvalid = "grant_invalid";
         public const string ReasonBusy = "busy";
@@ -173,6 +173,34 @@ namespace EightWest.Agent
             if (!ValidateGrant(grant, _tokenProvider() ?? "", _utcNow()))
                 return TerminalOpenResult.Denied(ReasonGrantInvalid);
 
+            return OpenShell(sid, cols, rows, (c, r, output, exit) =>
+                _spawner.Spawn(c, r, _shellCommandLine, output, exit));
+        }
+
+        /// <summary>Integration seam for the v2 verifier ONLY: call after verifying a grant
+        /// bound to this agent, mode=user and the supplied role. Never pass a socket's raw
+        /// mode/role here. Identity comes from the agent's token, for the signed ack.</summary>
+        public TerminalOpenResult OpenVerifiedUser(string sid, double cols, double rows,
+            string verifiedRole, out TerminalUserIdentity identity,
+            ITerminalUserShellSpawner spawner = null)
+        {
+            identity = null;
+            if (verifiedRole != "admin" && verifiedRole != "tech")
+                return TerminalOpenResult.Denied(ReasonGrantInvalid);
+            if (!IsSupported) return TerminalOpenResult.Denied(ReasonUnsupported);
+            TerminalUserIdentity selected = null;
+            var result = OpenShell(sid, cols, rows, (c, r, output, exit) =>
+                (spawner ?? new TerminalUserShellSpawner()).Spawn(
+                    c, r, verifiedRole, output, exit, out selected));
+            if (result.Accepted) identity = selected;
+            return result;
+        }
+
+        private TerminalOpenResult OpenShell(string sid, double cols, double rows,
+            Func<short, short, Action<byte[]>, Action<int, bool>, ITerminalShell> spawn)
+        {
+            if (string.IsNullOrEmpty(sid) || sid.Length > MaxSidLength)
+                return TerminalOpenResult.Denied(ReasonGrantInvalid);
             var c = NormalizeDimension(cols, DefaultCols);
             var r = NormalizeDimension(rows, DefaultRows);
 
@@ -187,9 +215,13 @@ namespace EightWest.Agent
                 ITerminalShell shell;
                 try
                 {
-                    shell = _spawner.Spawn(c, r, _shellCommandLine,
+                    shell = spawn(c, r,
                         bytes => OnShellOutput(s, bytes),
                         (code, clean) => OnShellExit(s, code, clean));
+                }
+                catch (TerminalUserShellException ex)
+                {
+                    return TerminalOpenResult.Denied(ex.Reason);
                 }
                 catch (Exception ex)
                 {
@@ -198,6 +230,13 @@ namespace EightWest.Agent
                     return TerminalOpenResult.Denied(ReasonConPtyFailed);
                 }
                 s.Shell = shell;
+                // A host can exit (or send a bad frame) before Spawn returns.
+                if (Volatile.Read(ref s.Closed) != 0)
+                {
+                    try { shell.Kill(); } catch { }
+                    try { shell.Dispose(); } catch { }
+                    return TerminalOpenResult.Denied(ReasonConPtyFailed);
+                }
                 _sessions[sid] = s;
                 Log.Info("Terminal: session opened (" + c + "x" + r + ").");
                 return TerminalOpenResult.AcceptedResult;
@@ -297,7 +336,12 @@ namespace EightWest.Agent
         private void Teardown(Session s, string reason, int? exitCode, bool notify)
         {
             if (Interlocked.Exchange(ref s.Closed, 1) != 0) return;
-            lock (_gate) _sessions.Remove(s.Sid);
+            lock (_gate)
+            {
+                Session current;
+                if (_sessions.TryGetValue(s.Sid, out current) && ReferenceEquals(current, s))
+                    _sessions.Remove(s.Sid);
+            }
 
             if (notify)
             {
