@@ -122,7 +122,9 @@ try {
         $block = unifi_networks_block(json_decode(unifi_connection($pdo, 11, $a)['snapshot_json'], true)['networks'] ?? null, $site);
         verify($block !== null && $block['refresh_failure'] === '' && $block['observed_at'] !== '2000-01-01 00:00:00'
             && array_column($block['list'], 'cidr', 'id') === [$net => '192.168.4.0/24'], 'saved snapshot holds the site networks and passes the strict check');
-        $pdo->exec("UPDATE unifi_connections SET next_sync_at=NULL WHERE id=$a");
+        // An identical refresh within the same second changes no column, and MySQL reports 0 changed rows,
+        // which unifi_sync_one() reads as a lost race. Age the success time so this refresh changes it.
+        $pdo->exec("UPDATE unifi_connections SET next_sync_at=NULL, last_success_at=last_success_at-INTERVAL 1 MINUTE WHERE id=$a");
         verify(unifi_sync_one($pdo, unifi_connection($pdo, 11, $a), $config, $withNetworks(true)), 'networks read within the hour are not read again');
         verify(unifi_networks_block(json_decode(unifi_connection($pdo, 11, $a)['snapshot_json'], true)['networks'] ?? null, $site) === $block, 'and are carried forward unchanged');
         $age();
