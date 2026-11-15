@@ -1283,26 +1283,163 @@ namespace EightWest.Agent.Tests
             Assert(LanDeployer.InstallerUnreachableDetail == "windows installer service can't be reached remotely; install the agent by hand",
                 "an unreachable Windows Installer fails the target with a plain reason (there is no other install path)");
             Console.WriteLine("== Phase 5 lan_deploy: AuthResolver decision table ==");
-            Assert(LanDeployer.ResolveNextAuth(false, false, false, false, false) == LanDeployer.AuthMode.Identity,
+            var freshAuth = new LanDeployer.AuthState();
+            var rejectedAuth = LanDeployer.RejectAuth(freshAuth, LanDeployer.AuthMode.Creds);
+            Assert(LanDeployer.ResolveNextAuth(false, false, false, false, false, freshAuth) == LanDeployer.AuthMode.Identity,
                 "identity is always tried first");
-            Assert(LanDeployer.ResolveNextAuth(false, true, false, true, true) == LanDeployer.AuthMode.Identity,
+            Assert(LanDeployer.ResolveNextAuth(false, true, false, true, true, freshAuth) == LanDeployer.AuthMode.Identity,
                 "identity first even when creds + prompt are available");
-            Assert(LanDeployer.ResolveNextAuth(true, true, false, false, false) == LanDeployer.AuthMode.Creds,
+            Assert(LanDeployer.ResolveNextAuth(true, true, false, false, false, freshAuth) == LanDeployer.AuthMode.Creds,
                 "payload creds are rung two");
-            Assert(LanDeployer.ResolveNextAuth(true, true, false, true, true) == LanDeployer.AuthMode.Creds,
+            Assert(LanDeployer.ResolveNextAuth(true, true, false, true, true, freshAuth) == LanDeployer.AuthMode.Creds,
                 "creds come before the prompt");
-            Assert(LanDeployer.ResolveNextAuth(true, false, false, true, true) == LanDeployer.AuthMode.Interactive,
+            Assert(LanDeployer.ResolveNextAuth(true, false, false, true, true, freshAuth) == LanDeployer.AuthMode.Interactive,
                 "prompt when creds absent and interactive allowed with a console user");
-            Assert(LanDeployer.ResolveNextAuth(true, true, true, true, true) == LanDeployer.AuthMode.Interactive,
+            Assert(LanDeployer.ResolveNextAuth(true, true, false, true, true, rejectedAuth) == LanDeployer.AuthMode.Interactive,
                 "prompt when creds failed and interactive allowed with a console user");
-            Assert(LanDeployer.ResolveNextAuth(true, false, false, true, false) == LanDeployer.AuthMode.GiveUp,
+            Assert(LanDeployer.ResolveNextAuth(true, false, false, true, false, freshAuth) == LanDeployer.AuthMode.GiveUp,
                 "no console user => no prompt (giveup)");
-            Assert(LanDeployer.ResolveNextAuth(true, false, false, false, true) == LanDeployer.AuthMode.GiveUp,
+            Assert(LanDeployer.ResolveNextAuth(true, false, false, false, true, freshAuth) == LanDeployer.AuthMode.GiveUp,
                 "interactive not allowed => no prompt (giveup)");
-            Assert(LanDeployer.ResolveNextAuth(true, true, true, false, true) == LanDeployer.AuthMode.GiveUp,
+            Assert(LanDeployer.ResolveNextAuth(true, true, false, false, true, rejectedAuth) == LanDeployer.AuthMode.GiveUp,
                 "creds failed + interactive not allowed => giveup");
-            Assert(LanDeployer.ResolveNextAuth(true, true, true, true, false) == LanDeployer.AuthMode.GiveUp,
-                "creds failed + no console user => giveup (prompt-once: a cancelled prompt flips allowInteractive off upstream)");
+            Assert(LanDeployer.ResolveNextAuth(true, true, false, true, false, rejectedAuth) == LanDeployer.AuthMode.GiveUp,
+                "creds failed + no console user => giveup");
+            Assert(!freshAuth.StoredRejected && rejectedAuth.StoredRejected,
+                "auth rejection returns new state without mutating its input");
+            var acceptedPrompt = LanDeployer.CompletePrompt(freshAuth, true);
+            Assert(LanDeployer.ResolveNextAuth(true, true, true, false, false, acceptedPrompt) == LanDeployer.AuthMode.PromptCreds,
+                "captured prompt credentials replace stored credentials on later targets without a console user");
+            var refusedPrompt = LanDeployer.RejectAuth(acceptedPrompt, LanDeployer.AuthMode.PromptCreds);
+            Assert(LanDeployer.ResolveNextAuth(true, true, true, true, true, refusedPrompt) == LanDeployer.AuthMode.GiveUp,
+                "a refused typed password never falls back to stored credentials or prompts again");
+            Assert(LanDeployer.ResolveNextAuth(true, true, false, true, true,
+                LanDeployer.CompletePrompt(freshAuth, false)) == LanDeployer.AuthMode.GiveUp,
+                "a cancelled prompt is final across the job");
+            foreach (var refusal in new[] { 5, 86, 1326, 1327, 1331, 1907, 1909, 2202 })
+            {
+                Assert(LanDeployer.IsSmbAuthError(refusal), "SMB refusal is an auth failure: " + refusal);
+                var state = new LanDeployer.AuthState();
+                int storedTries = 0, typedTries = 0, prompts = 0, identityTries = 0;
+                for (var target = 0; target < LanDeployer.MaxTargets; target++)
+                {
+                    bool identityFailed = false, typedAvailable = false;
+                    for (var step = 0; step < 6; step++)
+                    {
+                        var mode = LanDeployer.ResolveNextAuth(identityFailed, true, typedAvailable, true, true, state);
+                        if (mode == LanDeployer.AuthMode.GiveUp) break;
+                        if (mode == LanDeployer.AuthMode.Identity) { identityTries++; identityFailed = true; }
+                        else if (mode == LanDeployer.AuthMode.Interactive)
+                        { prompts++; typedAvailable = true; state = LanDeployer.CompletePrompt(state, true); }
+                        else
+                        {
+                            if (mode == LanDeployer.AuthMode.Creds) storedTries++; else typedTries++;
+                            if (LanDeployer.IsSmbAuthError(refusal)) state = LanDeployer.RejectAuth(state, mode);
+                        }
+                    }
+                }
+                Assert(storedTries == 1 && typedTries == 1 && prompts == 1 && identityTries == LanDeployer.MaxTargets,
+                    "each refused password is attempted once across 32 targets: " + refusal);
+            }
+            foreach (var transport in new[] { 0, 53, 64, 1219, 1722 })
+                Assert(!LanDeployer.IsSmbAuthError(transport), "a transport/conflict code is not a bad password: " + transport);
+
+            Console.WriteLine("== lan_deploy: strict target parsing and sender /24 ==");
+            string targetIp;
+            Assert(LanDeployer.TryNormalizeTarget("192.168.0.51", out targetIp) && targetIp == "192.168.0.51",
+                "canonical dotted-quad survives normalization");
+            foreach (var badTarget in new[] { "127.1", "3232235571", "0xC0.168.0.51", "0300.168.0.51", "192.168.00.51",
+                "192.168.0.256", "-1.2.3.4", "+1.2.3.4", "192.168.0.51 ", " 192.168.0.51", "192.168.0.51\n",
+                "192.168.0.51\\share", "192.168.0.51:445", "::ffff:192.168.0.51", "host.example", "1.2.3.", "", null })
+                Assert(!LanDeployer.TryNormalizeTarget(badTarget, out targetIp) && targetIp == null,
+                    "noncanonical target is refused: " + (badTarget ?? "null"));
+            Assert(LanDeployer.IsOnSenderSubnet("192.168.0.51", new[] { "10.0.0.1", "192.168.0.8" }),
+                "a target in either of the sender's local /24s is accepted");
+            Assert(!LanDeployer.IsOnSenderSubnet("192.168.1.51", new[] { "192.168.0.8" }),
+                "a neighboring /24 is refused even if a wider interface mask could route it");
+            Assert(!LanDeployer.IsOnSenderSubnet("192.168.0.51", new string[0])
+                && !LanDeployer.IsOnSenderSubnet("192.168.0.51", null), "unknown sender addresses authorize no target");
+            foreach (var special in new[] { "127.0.0.1", "0.0.0.1", "169.254.1.2", "224.0.0.1", "255.255.255.255" })
+                Assert(!LanDeployer.IsOnSenderSubnet(special, new[] { special }), "non-LAN address is refused: " + special);
+            Assert(LanDeployer.TryParsePayload(withTargets("[\"192.168.0.51\",\"127.1\",\"192.168.00.51\"]"),
+                deployPortal, out pl, out inv, out perr) && pl.Targets.SequenceEqual(new[] { "192.168.0.51" }) && inv.Count == 2,
+                "payload validation uses the strict parser, never the permissive .NET IP parser");
+
+            Console.WriteLine("== lan_deploy: target staging decisions ==");
+            var targetStage = new LanDeployer.TargetStagingPaths("192.168.0.51");
+            var secondStage = new LanDeployer.TargetStagingPaths("192.168.0.51");
+            var folderName = Path.GetFileName(targetStage.Directory);
+            Assert(folderName.StartsWith("milepost-") && Guid.TryParseExact(folderName.Substring(9), "N", out var stagingGuid)
+                && stagingGuid != Guid.Empty && targetStage.Directory != secondStage.Directory,
+                "every attempt creates a different random GUID directory");
+            Assert(targetStage.Share == @"\\192.168.0.51\admin$"
+                && targetStage.Msi == targetStage.Directory + @"\milepost-agent-push.msi"
+                && targetStage.PackageLocation == @"C:\Windows\Temp\" + folderName + @"\milepost-agent-push.msi",
+                "UNC staging and WMI installation name exactly the same random folder and file");
+            Assert(throws(() => new LanDeployer.TargetStagingPaths("127.1")), "staging cannot bypass strict IP parsing");
+            var stagingAcl = LanDeployer.TargetStagingAcl();
+            var rawStagingAcl = new RawSecurityDescriptor(stagingAcl.GetSecurityDescriptorBinaryForm(), 0);
+            Assert(rawStagingAcl.DiscretionaryAcl.Count == 2 && stagingAcl.AreAccessRulesProtected
+                && LanDeployer.IsTargetStagingPolicy(FileAttributes.Directory, stagingAcl),
+                "target DACL is protected and grants full inherited control to exactly SYSTEM and Admins");
+            foreach (var unsafeAcl in new[] {
+                "O:BAG:BAD:(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)",
+                "O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;BU)",
+                "O:BAG:BAD:P(A;OICI;FA;;;SY)",
+                "O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FR;;;BA)",
+                "O:BAG:BAD:P(A;;FA;;;SY)(A;OICI;FA;;;BA)",
+                "O:BUG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)" })
+            {
+                var badAcl = new DirectorySecurity(); badAcl.SetSecurityDescriptorSddlForm(unsafeAcl);
+                Assert(!LanDeployer.IsTargetStagingPolicy(FileAttributes.Directory, badAcl),
+                    "inherited, extra, missing, weak, noninheritable or untrusted-owner ACL is refused: " + unsafeAcl);
+            }
+            Assert(!LanDeployer.IsTargetStagingPolicy(FileAttributes.Directory | FileAttributes.ReparsePoint, stagingAcl)
+                && !LanDeployer.IsTargetStagingPolicy(FileAttributes.Normal, stagingAcl), "junctions and files cannot be staging directories");
+            Func<Action, bool> throwsWin32 = a => { try { a(); return false; } catch (System.ComponentModel.Win32Exception) { return true; } };
+            Func<Action, bool> throwsIo = a => { try { a(); return false; } catch (IOException) { return true; } };
+            Assert(throwsWin32(() => LanDeployer.RequireNewTargetDirectory(183))
+                && throwsWin32(() => LanDeployer.RequireNewTargetDirectory(5)), "existing folders and all failed native creates are refused");
+            LanDeployer.RequireNewTargetDirectory(0);
+
+            Console.WriteLine("== lan_deploy: held installer bytes ==");
+            var deployTestRoot = Path.Combine(Path.GetTempPath(), "milepost-deploy-test-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(deployTestRoot);
+            var deployTestFile = Path.Combine(deployTestRoot, "fixture.msi");
+            try
+            {
+                var createDirectory = typeof(LanDeployer).GetMethod("CreateTargetDirectory", BindingFlags.Static | BindingFlags.NonPublic);
+                var originalAcl = Directory.GetAccessControl(deployTestRoot).GetSecurityDescriptorSddlForm(AccessControlSections.All);
+                Assert((int)createDirectory.Invoke(null, new object[] { deployTestRoot }) == 183
+                    && Directory.GetAccessControl(deployTestRoot).GetSecurityDescriptorSddlForm(AccessControlSections.All) == originalAcl,
+                    "native creation refuses a real existing directory without changing its ACL");
+                var fixtureBytes = Encoding.UTF8.GetBytes("synthetic signed-installer byte stream");
+                File.WriteAllBytes(deployTestFile, fixtureBytes);
+                using (var heldInstaller = LanDeployer.OpenInstallerForVerification(deployTestFile))
+                {
+                    using (var sha = SHA256.Create())
+                        Assert(LanDeployer.Sha256Of(heldInstaller) == BitConverter.ToString(sha.ComputeHash(fixtureBytes)).Replace("-", "").ToLowerInvariant(),
+                            "hashing reads the held file handle");
+                    Assert(throwsIo(() => { using (File.Open(deployTestFile, FileMode.Open, FileAccess.Write, FileShare.ReadWrite)) { } }),
+                        "the verification handle denies an overlapping writer");
+                    Assert(throwsIo(() => File.Delete(deployTestFile)) && throwsIo(() => File.Move(deployTestFile, deployTestFile + ".moved")),
+                        "the verification handle denies deletion and replacement");
+                    for (var target = 0; target < 3; target++)
+                        using (var copied = new MemoryStream())
+                        {
+                            LanDeployer.CopyInstaller(heldInstaller, copied);
+                            Assert(copied.ToArray().SequenceEqual(fixtureBytes), "every target gets the entire verified stream: " + target);
+                        }
+                }
+                File.WriteAllBytes(deployTestFile, new byte[] { 1, 2, 3 });
+                using (var nextJob = LanDeployer.OpenInstallerForVerification(deployTestFile))
+                    Assert(nextJob.Length == 3, "the previous job releases its handle; a later job must verify afresh");
+            }
+            finally
+            {
+                File.Delete(deployTestFile);
+                Directory.Delete(deployTestRoot, recursive: false);
+            }
 
             Console.WriteLine("== Phase 5 lan_deploy: job/target budget math ==");
             var dt0 = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
@@ -1334,8 +1471,13 @@ namespace EightWest.Agent.Tests
             Assert(mixedOut.Contains("192.168.0.51: installed (exit 0)") && mixedOut.Contains("192.168.0.55: msiexec exit 1603"),
                 "per-target lines are 'ip: outcome'");
             var sentinelSecret = "SUPER_SECRET_PASSWORD_EXAMPLE";
-            Assert(!mixedOut.Contains(sentinelSecret) && !mixedOut.Contains("sekret"),
-                "no credential material can appear in job output (IPs + outcomes only)");
+            var sentinelOut = LanDeployer.BuildOutput(new List<LanDeployer.TargetOutcome>
+            {
+                new LanDeployer.TargetOutcome("192.168.0.51", LanDeployer.OutcomeKind.Failed, "copy/exec failed (" + sentinelSecret + " sekret)"),
+                new LanDeployer.TargetOutcome(sentinelSecret, LanDeployer.OutcomeKind.Invalid, "invalid target (not IPv4)"),
+            }, sentinelSecret, "sekret");
+            Assert(!sentinelOut.Contains(sentinelSecret) && !sentinelOut.Contains("sekret") && sentinelOut.Contains("[redacted]"),
+                "secrets actually supplied to BuildOutput in target and detail fields are removed");
             var invOut = LanDeployer.BuildOutput(new List<LanDeployer.TargetOutcome>
                 { new LanDeployer.TargetOutcome("10.9.9.9", LanDeployer.OutcomeKind.Invalid, "invalid target (not IPv4)") });
             Assert(invOut.Split('\n')[0] == "lan_deploy: 1 invalid of 1 targets"

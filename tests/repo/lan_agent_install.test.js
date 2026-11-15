@@ -71,9 +71,9 @@ test('the agent installs only the manifest-named, size/hash-checked, pin-signed 
   assert.match(AGENT, /public const string ArtifactPath = "\/installer_artifact\.php";/);
   const verified = AGENT.slice(AGENT.indexOf('private static bool InstallerVerified('),
     AGENT.indexOf('private static bool SignatureMatchesPin('));
-  assert.match(verified, /fi\.Length != m\.Bytes/, 'size checked against the manifest');
+  assert.match(verified, /installer\.Length != m\.Bytes/, 'size checked on the held handle against the manifest');
   assert.match(verified, /actual != m\.Sha256/, 'SHA-256 checked against the manifest');
-  assert.match(verified, /SignatureMatchesPin\(path\)/, 'signer pin checked');
+  assert.match(verified, /SignatureMatchesPin\(installer\)/, 'signer pin checked while the source handle stays open');
   const pin = AGENT.slice(AGENT.indexOf('private static bool SignatureMatchesPin('), AGENT.indexOf('private static bool WinTrustValid('));
   assert.match(pin, /typeof\(LanDeployer\)\.Assembly\.Location/, 'the pin is the certificate that signed this agent');
   assert.match(pin, /SignerMatchesPin\(/);
@@ -100,6 +100,39 @@ test('no file on the target or in the agent carries the enrollment key', () => {
 test('a refused password is never tried again on another computer in the same job', () => {
   assert.match(AGENT, /public bool StoredRejected;/);
   assert.match(AGENT, /public bool PromptRejected;/);
-  assert.match(AGENT, /prompt\.User \?\? \(prompt\.StoredRejected \? null : payload\.CredUser\)/);
-  assert.match(AGENT, /!prompt\.Cancelled && !prompt\.PromptRejected/);
+  assert.match(AGENT, /prompt\.State = RejectAuth\(prompt\.State, mode\)/,
+    'production uses the same pure job-wide transition as the agent harness');
+  assert.match(AGENT, /hasStoredCreds && !state\.StoredRejected/);
+  assert.match(AGENT, /!state\.PromptRejected && !state\.PromptCancelled/);
+  assert.match(AGENT, /case 86:/);
+  assert.match(AGENT, /case 2202:/);
+});
+
+test('verified installer bytes stay protected through every target copy', () => {
+  assert.match(AGENT, /ProtectedRuntimeStaging\.CreateFilePath\("lan-deploy", "\.msi"\)/);
+  assert.match(AGENT, /ProtectedRuntimeStaging\.TryValidateLaunchPathForExecution\(msiPath/);
+  assert.match(AGENT, /new FileStream\(path, FileMode\.Open, FileAccess\.Read, FileShare\.Read\)/);
+  assert.match(AGENT, /Sha256Of\(installer\)/);
+  assert.match(AGENT, /WinTrustValid\(installer\.Name, installer\.SafeFileHandle\.DangerousGetHandle\(\)\)/);
+  assert.match(AGENT, /CopyInstaller\(installer, destination\)/);
+  assert.ok(!/File\.Copy\(|File\.Move\(/.test(AGENT), 'the verified source is never reopened or moved for a copy');
+});
+
+test('target staging is created atomically with its protected ACL and never adopts an existing folder', () => {
+  assert.match(AGENT, /Guid\.NewGuid\(\)\.ToString\("N"\)/);
+  assert.match(AGENT, /O:BAG:BAD:P\(A;OICI;FA;;;SY\)\(A;OICI;FA;;;BA\)/);
+  assert.match(AGENT, /CreateDirectoryW\(path, ref security\)/);
+  assert.match(AGENT, /RequireNewTargetDirectory\(CreateTargetDirectory\(staging\.Directory\)\)/);
+  assert.match(AGENT, /if \(createError != 0\) throw new Win32Exception\(createError\)/);
+  assert.match(AGENT, /new FileStream\(staging\.Msi, FileMode\.CreateNew/);
+  assert.match(AGENT, /if \(directoryCreated\)[\s\S]*Directory\.Delete\(staging\.Directory, recursive: false\)/);
+});
+
+test('the sender checks its own /24 before any TCP, SMB or WMI target access', () => {
+  const deploy = AGENT.slice(AGENT.indexOf('private static TargetOutcome DeployToTarget('),
+    AGENT.indexOf('private static TargetOutcome AttemptInstall('));
+  assert.match(deploy, /TryNormalizeTarget\(ip, out var normalized\)/);
+  assert.ok(deploy.indexOf('IsOnSenderSubnet(') < deploy.indexOf('TcpOpen('));
+  assert.match(AGENT, /var staging = new TargetStagingPaths\(ip\);\s+ip = staging\.Ip;/);
+  assert.ok(!/LanScanner\.IsIpv4\(/.test(AGENT), 'permissive IP parsing must not reach target paths');
 });

@@ -1,13 +1,16 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Management;
 using System.Net;
+using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
+using System.Security.AccessControl;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
@@ -21,7 +24,7 @@ namespace EightWest.Agent
     /// agent on peer Windows machines. The portal queues the job to an ONLINE agent on the
     /// target network. This agent reads the ticket-authenticated install manifest, downloads the
     /// SIGNED, UNMODIFIED MSI once, and then, per target IPv4: TCP-445 gate → copy to
-    /// \\ip\admin$\Temp → Windows Installer on the target via WMI Win32_Product.Install, with
+    /// a new SYSTEM/Admins-only folder in \\ip\admin$\Temp → WMI Win32_Product.Install, with
     /// ENROLLKEY passed as an in-memory property → report an honest per-target result line.
     ///
     /// THREAT MODEL. The payload arrives over the authenticated job channel, yet every field
@@ -78,11 +81,8 @@ namespace EightWest.Agent
         private const int TcpGateMs = 1000;          // connectivity gate per target (spec: 1 s)
         private const int DownloadTimeoutMs = 120000; // Updater parity
 
-        // Remote staging names (pushed to \\ip\admin$\Temp\). admin$ IS %SystemRoot%
-        // (C:\Windows on every supported Windows), so the UNC path and the in-guest
-        // C:\Windows\Temp\ path below denote the same directory.
+        // Each attempt gets a new, atomically protected directory under admin$\Temp.
         private const string RemoteMsiName = "milepost-agent-push.msi";
-        private const string RemoteWindowsDir = @"C:\Windows\Temp\";
 
         /// <summary>The signer common name every Milepost agent MSI must carry (CLAUDE.md rule 6: CN=8 West Ventures, LLC).</summary>
         public const string PinnedPublisherName = "8 West Ventures, LLC";
@@ -141,23 +141,28 @@ namespace EightWest.Agent
         }
 
         /// <summary>The auth-ladder rungs, in order.</summary>
-        public enum AuthMode { Identity, Creds, Interactive, GiveUp }
+        public enum AuthMode { Identity, Creds, PromptCreds, Interactive, GiveUp }
+
+        /// <summary>Non-secret job state, copied by the pure auth transitions.</summary>
+        public struct AuthState
+        {
+            public bool StoredRejected;
+            public bool PromptAttempted;
+            public bool PromptCancelled;
+            public bool PromptRejected;
+        }
 
         /// <summary>Job-wide interactive-prompt state (prompt ONCE per job; reuse the creds after).</summary>
         private class PromptContext
         {
-            public bool Attempted;    // the one-time prompt has fired (success or cancel)
-            public bool Cancelled;    // the user cancelled / it timed out — never prompt again this job
+            public AuthState State;
             public char[] User;       // prompted creds; REPLACE payload creds for the rest of the job
             public char[] Pass;       //   (the operator typed them because the stored ones presumably failed)
-            public bool StoredRejected;  // the job's stored password was refused once: never tried again this job
-            public bool PromptRejected;  // the typed password was refused once: never tried again, no new prompt
             public void Clear()
             {
                 if (User != null) { Array.Clear(User, 0, User.Length); User = null; }
                 if (Pass != null) { Array.Clear(Pass, 0, Pass.Length); Pass = null; }
             }
-            public void RejectPrompt() { PromptRejected = true; Clear(); }
         }
 
         /* ================= entry point ================= */
@@ -171,6 +176,8 @@ namespace EightWest.Agent
         {
             DeployPayload payload = null;
             var prompt = new PromptContext();
+            FileStream installer = null;
+            string installerPath = null;
             try
             {
                 // 1) Parse + validate. Any structural failure = an honest job failure, no I/O.
@@ -182,11 +189,10 @@ namespace EightWest.Agent
                     return Fail(error);
                 }
 
-                // 2) Read the manifest, download the signed MSI ONCE (or reuse a verified cache),
-                //    and build the in-memory property string that carries the enrollment key.
-                string msiPath;
+                // 2) A fresh protected file per job. Keep its read-only, no-write/no-delete
+                // sharing handle alive from verification through every target copy.
                 InstallManifest manifest;
-                if (!EnsureMsi(payload, out manifest, out msiPath, out error))
+                if (!EnsureMsi(payload, out manifest, out installer, out installerPath, out error))
                 {
                     Log.Warn("lan_deploy: " + error);
                     return Fail(error);
@@ -194,7 +200,8 @@ namespace EightWest.Agent
                 string properties;
                 try { properties = BuildInstallProperties(manifest.EnrollmentKey, manifest.PortalUrl); }
                 catch (ArgumentException) { return Fail("install manifest values have an unexpected shape"); }
-                manifest = null;   // the key now lives only in `properties`, for this job
+                var enrollmentKey = manifest.EnrollmentKey;
+                manifest = null;   // key and properties remain in memory only, for this job
 
                 // 3) Per target, in order. The 80-min cutoff marks the rest "skipped (budget)".
                 var outcomes = new List<TargetOutcome>();
@@ -208,7 +215,7 @@ namespace EightWest.Agent
                         cut = true;
                         continue;
                     }
-                    var oc = DeployToTarget(ip, payload, msiPath, properties, prompt);
+                    var oc = DeployToTarget(ip, payload, installer, properties, prompt);
                     outcomes.Add(oc);
                     Log.Info("lan_deploy " + oc.Ip + ": " + oc.Detail);   // IPs + outcomes only — no secrets
                 }
@@ -216,7 +223,7 @@ namespace EightWest.Agent
                 foreach (var ip in invalid)
                     outcomes.Add(new TargetOutcome(ip, OutcomeKind.Invalid, "invalid target (not IPv4)"));
 
-                var output = BuildOutput(outcomes);
+                var output = BuildOutput(outcomes, enrollmentKey, payload.InstallTicket);
                 Log.Info(output.Split('\n')[0]);
                 // Success = at least one target verifiably installed; 0-for-N is a real failure
                 // the portal should surface as "error" so an admin looks at the per-target lines.
@@ -226,14 +233,16 @@ namespace EightWest.Agent
             catch (Exception ex)
             {
                 // Contract: a deploy failure must NEVER crash the worker. Log + honest summary.
-                Log.Warn("lan_deploy failed: " + ex.Message);
-                return new JobResult { Success = false, ExitCode = -1, Output = "lan_deploy error: " + ex.Message };
+                Log.Warn("lan_deploy failed: " + ex.GetType().Name);
+                return new JobResult { Success = false, ExitCode = -1, Output = "lan_deploy error: " + ex.GetType().Name };
             }
             finally
             {
                 // Credential hygiene: zero every char[] working copy, whatever happened above.
                 payload?.ClearCreds();
                 prompt.Clear();
+                installer?.Dispose();
+                TryDelete(installerPath);
             }
         }
 
@@ -242,12 +251,106 @@ namespace EightWest.Agent
 
         /* ================= pure seams (unit-tested; no network/SMB/WMI) ================= */
 
+        /// <summary>Only canonical, four-component decimal IPv4; never legacy/octal/hex IP syntax.</summary>
+        public static bool TryNormalizeTarget(string value, out string normalized)
+        {
+            normalized = null;
+            if (string.IsNullOrEmpty(value) || value.Length > 15) return false;
+            var parts = value.Split('.');
+            if (parts.Length != 4) return false;
+            var octets = new byte[4];
+            for (var i = 0; i < parts.Length; i++)
+            {
+                var part = parts[i];
+                if (part.Length < 1 || part.Length > 3 || (part.Length > 1 && part[0] == '0')) return false;
+                var n = 0;
+                foreach (var c in part)
+                {
+                    if (c < '0' || c > '9') return false;
+                    n = n * 10 + c - '0';
+                }
+                if (n > 255) return false;
+                octets[i] = (byte)n;
+            }
+            normalized = new IPAddress(octets).ToString();
+            return true;
+        }
+
+        /// <summary>Limit a target to a /24 actually present on this sender, before any target I/O.</summary>
+        public static bool IsOnSenderSubnet(string target, IEnumerable<string> senderAddresses)
+        {
+            string normalized;
+            if (!TryNormalizeTarget(target, out normalized) || senderAddresses == null) return false;
+            var prefix = normalized.Substring(0, normalized.LastIndexOf('.') + 1);
+            // Loopback, unspecified, link-local, multicast and reserved ranges are not LAN peers.
+            var bytes = IPAddress.Parse(normalized).GetAddressBytes();
+            if (bytes[0] == 0 || bytes[0] == 127 || bytes[0] >= 224
+                || (bytes[0] == 169 && bytes[1] == 254)) return false;
+            return senderAddresses.Any(address => TryNormalizeTarget(address, out var local)
+                && local.StartsWith(prefix, StringComparison.Ordinal));
+        }
+
+        /// <summary>UNC copy and WMI install paths for the same unpredictable directory.</summary>
+        public sealed class TargetStagingPaths
+        {
+            public readonly string Ip, Share, Directory, Msi, PackageLocation;
+            public TargetStagingPaths(string ip)
+            {
+                if (!TryNormalizeTarget(ip, out var normalized)) throw new ArgumentException("Invalid target IPv4.");
+                Ip = normalized;
+                var folder = "milepost-" + Guid.NewGuid().ToString("N");
+                Share = @"\\" + Ip + @"\admin$";
+                Directory = Share + @"\Temp\" + folder;
+                Msi = Directory + @"\" + RemoteMsiName;
+                PackageLocation = @"C:\Windows\Temp\" + folder + @"\" + RemoteMsiName;
+            }
+        }
+
+        /// <summary>Protected DACL set at creation, with exactly SYSTEM and Administrators.</summary>
+        public static DirectorySecurity TargetStagingAcl()
+        {
+            var acl = new DirectorySecurity();
+            // Administrators can assign their group as owner over SMB, without assigning SYSTEM
+            // ownership using a remote restore privilege. No individual user owns the directory.
+            acl.SetSecurityDescriptorSddlForm("O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)");
+            return acl;
+        }
+
+        public static bool IsTargetStagingPolicy(FileAttributes attributes, DirectorySecurity security)
+        {
+            if ((attributes & FileAttributes.Directory) == 0 || (attributes & FileAttributes.ReparsePoint) != 0
+                || security == null) return false;
+            var descriptor = new RawSecurityDescriptor(security.GetSecurityDescriptorBinaryForm(), 0);
+            if (descriptor.Owner == null || (descriptor.Owner.Value != ProtectedRuntimeStaging.LocalSystemSid
+                && descriptor.Owner.Value != ProtectedRuntimeStaging.AdministratorsSid)
+                || (descriptor.ControlFlags & ControlFlags.DiscretionaryAclProtected) == 0
+                || descriptor.DiscretionaryAcl == null || descriptor.DiscretionaryAcl.Count != 2) return false;
+            var seen = new HashSet<string>();
+            foreach (GenericAce entry in descriptor.DiscretionaryAcl)
+            {
+                var ace = entry as CommonAce;
+                if (ace == null || ace.IsCallback || ace.AceQualifier != AceQualifier.AccessAllowed
+                    || ace.AceFlags != (AceFlags.ContainerInherit | AceFlags.ObjectInherit)
+                    || ace.AccessMask != (int)FileSystemRights.FullControl
+                    || (ace.SecurityIdentifier.Value != ProtectedRuntimeStaging.LocalSystemSid
+                        && ace.SecurityIdentifier.Value != ProtectedRuntimeStaging.AdministratorsSid)
+                    || !seen.Add(ace.SecurityIdentifier.Value)) return false;
+            }
+            return seen.Count == 2;
+        }
+
+        /// <summary>Never adopt or retry a pre-existing name, even if its ACL appears safe.</summary>
+        public static void RequireNewTargetDirectory(int createError)
+        {
+            if (createError != 0) throw new Win32Exception(createError);
+        }
+
         /// <summary>
         /// Parse + validate the payload JSON. Fails CLOSED on any structural problem: bad
         /// JSON, targets not an array of 1..<see cref="MaxTargets"/> strings (non-IPv4
         /// strings are skipped honestly into <paramref name="invalidTargets"/>, not fatal),
-        /// msi_url not https on the pinned portal host (same guard as the self-updater),
-        /// missing ticket, non-64-hex sha256, malformed creds. allow_interactive is strict-
+        /// manifest_url not https on the pinned portal host, missing ticket, or malformed
+        /// creds. allow_interactive is strict-
         /// bool: anything else reads as FALSE because prompting a human is the sensitive
         /// rung — fail closed toward never prompting. Never throws.
         /// </summary>
@@ -279,8 +382,8 @@ namespace EightWest.Agent
             {
                 var s = item as string;
                 if (s == null) { error = "'targets' entries must be strings"; return false; }
-                s = s.Trim();
-                if (LanScanner.IsIpv4(s)) targets.Add(s); else invalidTargets.Add(s);
+                string normalized;
+                if (TryNormalizeTarget(s, out normalized)) targets.Add(normalized); else invalidTargets.Add(s);
             }
             if (targets.Count == 0)
             { error = "no valid IPv4 targets (all " + invalidTargets.Count + " entries invalid)"; return false; }
@@ -469,19 +572,33 @@ namespace EightWest.Agent
         }
 
         /// <summary>
-        /// AuthResolver — the pure per-target auth decision table. Order: identity → creds →
-        /// interactive-prompt → giveup. Inputs are the ladder state so far; the interactive
-        /// rung additionally requires allow_interactive AND a console session. Prompt-once is
-        /// enforced by the caller (a cancelled prompt flips allowInteractive off for the rest
-        /// of the job, which drives this table to GiveUp).
+        /// Pure job-wide ladder. A refused credential stays retired across every target.
+        /// Once prompted, typed credentials replace the stored ones, even after rejection.
         /// </summary>
-        public static AuthMode ResolveNextAuth(bool identityFailed, bool hasCreds, bool credsFailed,
-            bool allowInteractive, bool consoleUserPresent)
+        public static AuthMode ResolveNextAuth(bool identityFailed, bool hasStoredCreds, bool hasPromptCreds,
+            bool allowInteractive, bool consoleUserPresent, AuthState state)
         {
             if (!identityFailed) return AuthMode.Identity;
-            if (hasCreds && !credsFailed) return AuthMode.Creds;
+            if (state.PromptAttempted)
+                return hasPromptCreds && !state.PromptRejected && !state.PromptCancelled
+                    ? AuthMode.PromptCreds : AuthMode.GiveUp;
+            if (hasStoredCreds && !state.StoredRejected) return AuthMode.Creds;
             if (allowInteractive && consoleUserPresent) return AuthMode.Interactive;
             return AuthMode.GiveUp;
+        }
+
+        public static AuthState RejectAuth(AuthState state, AuthMode mode)
+        {
+            if (mode == AuthMode.Creds) state.StoredRejected = true;
+            if (mode == AuthMode.PromptCreds) state.PromptRejected = true;
+            return state;
+        }
+
+        public static AuthState CompletePrompt(AuthState state, bool accepted)
+        {
+            state.PromptAttempted = true;
+            state.PromptCancelled = !accepted;
+            return state;
         }
 
         /// <summary>Whole-job cutoff: elapsed &gt;= <see cref="JobBudget"/> (pure; tests pin the boundary).</summary>
@@ -523,11 +640,11 @@ namespace EightWest.Agent
 
         /// <summary>
         /// Render the job output: one summary line, then one "ip: outcome" line per target.
-        /// Composed ONLY from target IPs + outcome details — no credential can ever appear
-        /// (tested with a sentinel secret in scope). Worst case 32 lines ≈ 2.5 KB, far under
+        /// Known secrets are removed from both fields, including unexpected exception details.
+        /// Worst case 32 lines ≈ 2.5 KB, far under
         /// the 1 MB job-output cap.
         /// </summary>
-        public static string BuildOutput(List<TargetOutcome> outcomes)
+        public static string BuildOutput(List<TargetOutcome> outcomes, params string[] secrets)
         {
             var list = outcomes ?? new List<TargetOutcome>();
             int installed = list.Count(o => o.Kind == OutcomeKind.Installed);
@@ -549,68 +666,70 @@ namespace EightWest.Agent
 
             var sb = new StringBuilder(summary);
             foreach (var o in list)
-                sb.Append('\n').Append(o.Ip).Append(": ").Append(o.Detail);
-            return sb.ToString();
+                sb.Append('\n').Append(TryNormalizeTarget(o.Ip, out var normalized) ? normalized : "[invalid address]")
+                    .Append(": ").Append(o.Detail);
+            var output = sb.ToString();
+            foreach (var secret in secrets ?? new string[0])
+                if (!string.IsNullOrEmpty(secret)) output = output.Replace(secret, "[redacted]");
+            return output;
         }
 
         /* ================= manifest + signed MSI (immutable delivery, ticket-authed) ================= */
 
-        private static string DeployDir() =>
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "8WestIT", "Agent", "deploy");
-
         /// <summary>
-        /// Read the install manifest, then make sure %ProgramData%\8WestIT\Agent\deploy\agent-push.msi
-        /// holds exactly the signed installer it names: size and SHA-256 from the manifest, and the
-        /// compiled-in signer pin. A cached file from an earlier job is reused only when it passes
-        /// the same three checks. Any failure fails the WHOLE job before a single target is touched,
-        /// and partials are deleted. Never throws; error text never carries the key or the ticket.
+        /// Download to a unique file under ProtectedRuntimeStaging. Return the SAME read handle
+        /// used for size/hash/signature checks; the caller holds it through all target copies.
+        /// No cache survives a job. Never throws; errors never quote the key or ticket.
         /// </summary>
-        private static bool EnsureMsi(DeployPayload p, out InstallManifest manifest, out string msiPath, out string error)
+        private static bool EnsureMsi(DeployPayload p, out InstallManifest manifest, out FileStream installer,
+            out string msiPath, out string error)
         {
-            manifest = null; msiPath = ""; error = "";
-            var dir = DeployDir();
-            var msi = Path.Combine(dir, "agent-push.msi");
-            var partial = msi + ".partial";
+            manifest = null; installer = null; msiPath = null; error = "";
+            FileStream held = null;
+            bool fileCreated = false;
             try
             {
-                Directory.CreateDirectory(dir);
-
                 string manifestJson;
                 if (!FetchManifest(p, out manifestJson, out error)) return false;
                 if (!TryParseManifest(manifestJson, p.ManifestUrl, _portalUrl, out manifest, out error)) return false;
-
-                if (File.Exists(msi) && InstallerVerified(msi, manifest, out error))
-                {
-                    Log.Info("lan_deploy: cached signed installer matches the manifest; skipping download.");
-                    msiPath = msi;
-                    return true;
-                }
-
-                if (!Download(manifest.ArtifactUrl, p.InstallTicket, partial, manifest.Bytes, out error))
-                {
-                    TryDelete(partial);
-                    return false;
-                }
-                if (!InstallerVerified(partial, manifest, out error))
-                {
-                    TryDelete(partial);
-                    return false;
-                }
-
-                TryDelete(msi);
-                File.Move(partial, msi);
+                msiPath = ProtectedRuntimeStaging.CreateFilePath("lan-deploy", ".msi");
+                if (!Download(manifest.ArtifactUrl, p.InstallTicket, msiPath, manifest.Bytes, out fileCreated, out error)) return false;
+                held = OpenInstallerForVerification(msiPath);
+                if (!ProtectedRuntimeStaging.TryValidateLaunchPathForExecution(msiPath, out var reason))
+                { error = "installer staging validation failed: " + reason; return false; }
+                if (!InstallerVerified(held, manifest, out error)) return false;
                 Log.Info("lan_deploy: signed installer downloaded and verified (sha256 " + manifest.Sha256 + ").");
-                msiPath = msi;
+                installer = held;
+                held = null; // ownership transfers to Run's finally
                 return true;
             }
             catch (Exception ex)
             {
                 // Transport/HTTP failures land here (a 3xx is a normal response, handled in the fetches).
                 error = "installer download failed: " + RuntimeDiagnostics.DescribeException(ex);
-                TryDelete(partial);
                 manifest = null;
                 return false;
             }
+            finally
+            {
+                held?.Dispose();
+                if (installer == null)
+                {
+                    if (fileCreated) TryDelete(msiPath);
+                    msiPath = null;
+                }
+            }
+        }
+
+        /// <summary>Deny writes and deletion until verification and every copy finish.</summary>
+        public static FileStream OpenInstallerForVerification(string path) =>
+            new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+
+        /// <summary>Rewind the held, verified stream for every target; never reopen the source path.</summary>
+        public static void CopyInstaller(FileStream installer, Stream destination)
+        {
+            installer.Position = 0;
+            installer.CopyTo(destination);
         }
 
         /// <summary>
@@ -653,9 +772,9 @@ namespace EightWest.Agent
         }
 
         /// <summary>GET the artifact to <paramref name="path"/>, refusing more bytes than the manifest declared.</summary>
-        private static bool Download(string url, string ticket, string path, long expectedBytes, out string error)
+        private static bool Download(string url, string ticket, string path, long expectedBytes, out bool fileCreated, out string error)
         {
-            error = "";
+            error = ""; fileCreated = false;
             var req = TicketRequest(url, ticket);
             try
             {
@@ -664,8 +783,9 @@ namespace EightWest.Agent
                     int code = (int)resp.StatusCode;
                     if (code != 200) { error = "installer download refused (HTTP " + code + ")"; return false; }
                     using (var rs = resp.GetResponseStream())
-                    using (var fs = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None))
+                    using (var fs = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None))
                     {
+                        fileCreated = true;
                         if (rs == null) { error = "installer download was empty"; return false; }
                         var buf = new byte[81920];
                         long total = 0;
@@ -701,18 +821,15 @@ namespace EightWest.Agent
         }
 
         /// <summary>Size, SHA-256 (from the manifest) and the compiled-in signer pin, in that order.</summary>
-        private static bool InstallerVerified(string path, InstallManifest m, out string error)
+        private static bool InstallerVerified(FileStream installer, InstallManifest m, out string error)
         {
             error = "";
-            var fi = new FileInfo(path);
-            if (!fi.Exists || (fi.Attributes & FileAttributes.ReparsePoint) != 0)
-            { error = "installer file is missing"; return false; }
-            if (fi.Length != m.Bytes)
-            { error = "installer size does not match the manifest (expected " + m.Bytes + ", got " + fi.Length + "); refusing to install"; return false; }
-            var actual = Sha256Of(path);
+            if (installer.Length != m.Bytes)
+            { error = "installer size does not match the manifest (expected " + m.Bytes + ", got " + installer.Length + "); refusing to install"; return false; }
+            var actual = Sha256Of(installer);
             if (actual != m.Sha256)
             { error = "SHA-256 mismatch (expected " + m.Sha256 + ", got " + actual + "); refusing to install"; return false; }
-            if (!SignatureMatchesPin(path))
+            if (!SignatureMatchesPin(installer))
             { error = "installer is not signed by the pinned 8 West Ventures, LLC certificate; refusing to install"; return false; }
             return true;
         }
@@ -722,23 +839,26 @@ namespace EightWest.Agent
         /// <see cref="SignerMatchesPin"/> against the certificate that signed THIS agent's own
         /// executable. Any failure, including an unsigned agent, is false.
         /// </summary>
-        private static bool SignatureMatchesPin(string msiPath)
+        private static bool SignatureMatchesPin(FileStream installer)
         {
             try
             {
-                if (!WinTrustValid(msiPath)) return false;
+                installer.Position = 0;
+                if (!WinTrustValid(installer.Name, installer.SafeFileHandle.DangerousGetHandle())) return false;
                 var own = typeof(LanDeployer).Assembly.Location;
                 if (string.IsNullOrEmpty(own) || !WinTrustValid(own)) return false;
-                using (var signer = new X509Certificate2(X509Certificate.CreateFromSignedFile(msiPath)))
+                // This API reads by path, but the held FileShare.Read handle and protected
+                // directory prevent changing or replacing that file until all copies finish.
+                using (var signer = new X509Certificate2(X509Certificate.CreateFromSignedFile(installer.Name)))
                 using (var self = new X509Certificate2(X509Certificate.CreateFromSignedFile(own)))
                     return SignerMatchesPin(signer.GetNameInfo(X509NameType.SimpleName, false), signer.Thumbprint, self.Thumbprint);
             }
             catch { return false; }
         }
 
-        private static bool WinTrustValid(string path)
+        private static bool WinTrustValid(string path, IntPtr heldFile = default)
         {
-            var file = new WinTrustFileInfo { Size = (uint)Marshal.SizeOf(typeof(WinTrustFileInfo)), Path = path };
+            var file = new WinTrustFileInfo { Size = (uint)Marshal.SizeOf(typeof(WinTrustFileInfo)), Path = path, File = heldFile };
             var pointer = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(WinTrustFileInfo)));
             Marshal.StructureToPtr(file, pointer, false);
             // UI none, revocation on the whole chain, one file, verify then close the state.
@@ -765,18 +885,14 @@ namespace EightWest.Agent
             try { if (File.Exists(path)) File.Delete(path); } catch { }
         }
 
-        private static string Sha256Of(string path)
+        public static string Sha256Of(FileStream installer)
         {
-            try
-            {
-                using (var fs = File.OpenRead(path))
-                using (var sha = SHA256.Create())
-                    return BitConverter.ToString(sha.ComputeHash(fs)).Replace("-", "").ToLowerInvariant();
-            }
-            catch { return ""; }   // unreadable => never equals a real pin => treated as absent
+            installer.Position = 0;
+            using (var sha = SHA256.Create())
+                return BitConverter.ToString(sha.ComputeHash(installer)).Replace("-", "").ToLowerInvariant();
         }
 
-        /* ================= per-target deploy (network-touching; untested by design) ================= */
+        /* ================= per-target deploy (pure decisions tested above the transport boundary) ================= */
 
         /// <summary>
         /// Work one target through the auth ladder: identity → payload creds → one-time
@@ -787,63 +903,64 @@ namespace EightWest.Agent
         /// A refused stored password may still be followed by the one-time prompt.
         /// Every return is an honest per-target outcome line.
         /// </summary>
-        private static TargetOutcome DeployToTarget(string ip, DeployPayload payload, string msiPath, string properties, PromptContext prompt)
+        private static TargetOutcome DeployToTarget(string ip, DeployPayload payload, FileStream installer, string properties, PromptContext prompt)
         {
+            if (!TryNormalizeTarget(ip, out var normalized))
+                return new TargetOutcome("[invalid address]", OutcomeKind.Invalid, "invalid target (not IPv4)");
+            ip = normalized;
+            if (!IsOnSenderSubnet(ip, SenderAddresses()))
+                return new TargetOutcome(ip, OutcomeKind.Invalid, "invalid target (outside sender /24)");
             // (a) Connectivity gate: no SMB listener => don't burn the auth ladder at all.
             if (!TcpOpen(ip, 445, TcpGateMs))
                 return new TargetOutcome(ip, OutcomeKind.SmbUnreachable, "smb unreachable");
 
-            bool identityFailed = false, credsFailed = false;
+            bool identityFailed = false;
             bool credsAttempted = false, promptCredsAttempted = false;
 
             while (true)
             {
-                // Prompted creds (once obtained) REPLACE payload creds for the rest of the job.
-                // A refused password is never offered again in this job, on any computer.
-                var effUser = prompt.User ?? (prompt.StoredRejected ? null : payload.CredUser);
-                var effPass = prompt.Pass ?? (prompt.StoredRejected ? null : payload.CredPass);
-                var mode = ResolveNextAuth(identityFailed, effUser != null, credsFailed,
-                                           payload.AllowInteractive && !prompt.Cancelled && !prompt.PromptRejected,
-                                           ConsoleUserPresent());
+                var mode = ResolveNextAuth(identityFailed, payload.CredUser != null, prompt.User != null,
+                    payload.AllowInteractive, ConsoleUserPresent(), prompt.State);
                 if (mode == AuthMode.GiveUp)
                     return new TargetOutcome(ip, OutcomeKind.AuthFailed,
-                        AuthFailedDetail(true, credsAttempted, promptCredsAttempted, prompt.Cancelled));
+                        AuthFailedDetail(true, credsAttempted, promptCredsAttempted, prompt.State.PromptCancelled));
 
                 if (mode == AuthMode.Interactive)
                 {
-                    // Prompt ONCE per job: if it already fired (success => creds would be in
-                    // effUser and the Creds rung would have caught them; cancel => Cancelled
-                    // gate above), this rung is exhausted.
-                    if (prompt.Attempted)
-                        return new TargetOutcome(ip, OutcomeKind.AuthFailed,
-                            AuthFailedDetail(true, credsAttempted, promptCredsAttempted, prompt.Cancelled));
-                    prompt.Attempted = true;
                     Log.Info("lan_deploy: requesting one-time admin credentials from the console user (job allows interactive).");
                     char[] pu, pp;
-                    if (!TryPromptForCreds(out pu, out pp))
-                    {
-                        prompt.Cancelled = true;   // give up auth for the remaining targets too — no per-target nagging
-                        continue;
-                    }
+                    var accepted = TryPromptForCreds(out pu, out pp);
+                    prompt.State = CompletePrompt(prompt.State, accepted);
                     prompt.User = pu; prompt.Pass = pp;
-                    var pr = AttemptInstall(ip, true, pu, pp, msiPath, properties);
-                    if (pr.Kind != OutcomeKind.AuthFailed) return pr;
-                    promptCredsAttempted = true; credsFailed = true;
-                    prompt.RejectPrompt();
                     continue;
                 }
 
-                bool useCreds = mode == AuthMode.Creds;
-                var res = AttemptInstall(ip, useCreds, useCreds ? effUser : null, useCreds ? effPass : null, msiPath, properties);
+                bool useCreds = mode == AuthMode.Creds || mode == AuthMode.PromptCreds;
+                var user = mode == AuthMode.PromptCreds ? prompt.User : (useCreds ? payload.CredUser : null);
+                var pass = mode == AuthMode.PromptCreds ? prompt.Pass : (useCreds ? payload.CredPass : null);
+                var res = AttemptInstall(ip, useCreds, user, pass, installer, properties);
                 if (res.Kind != OutcomeKind.AuthFailed) return res;
+                prompt.State = RejectAuth(prompt.State, mode);
                 if (useCreds)
                 {
-                    credsFailed = true;
-                    if (prompt.User != null) { promptCredsAttempted = true; prompt.RejectPrompt(); }
-                    else { credsAttempted = true; prompt.StoredRejected = true; }
+                    if (mode == AuthMode.PromptCreds) { promptCredsAttempted = true; prompt.Clear(); }
+                    else credsAttempted = true;
                 }
                 else identityFailed = true;
             }
+        }
+
+        private static IEnumerable<string> SenderAddresses()
+        {
+            try
+            {
+                return NetworkInterface.GetAllNetworkInterfaces()
+                    .Where(n => n.OperationalStatus == OperationalStatus.Up && n.NetworkInterfaceType != NetworkInterfaceType.Loopback)
+                    .SelectMany(n => n.GetIPProperties().UnicastAddresses)
+                    .Where(a => a.Address.AddressFamily == AddressFamily.InterNetwork)
+                    .Select(a => a.Address.ToString()).ToArray();
+            }
+            catch { return new string[0]; }
         }
 
         /// <summary>
@@ -855,12 +972,14 @@ namespace EightWest.Agent
         /// all fails with a plain reason; nothing else is tried.
         /// </summary>
         private static TargetOutcome AttemptInstall(string ip, bool useCreds, char[] user, char[] pass,
-            string localMsi, string properties)
+            FileStream installer, string properties)
         {
-            var share = "\\\\" + ip + "\\admin$";
-            var unc = share + "\\Temp\\";
-            var remoteMsi = unc + RemoteMsiName;
+            var staging = new TargetStagingPaths(ip);
+            ip = staging.Ip;
+            var share = staging.Share;
             bool connected = false;
+            bool directoryCreated = false;
+            bool msiCreated = false;
             try
             {
                 if (useCreds)
@@ -881,12 +1000,22 @@ namespace EightWest.Agent
                     connected = true;
                 }
 
-                // Stage the signed, unmodified installer.
-                File.Copy(localMsi, remoteMsi, overwrite: true);
+                // Apply the protected DACL IN the atomic create operation, never afterwards.
+                // An existing name is a failure; do not adopt it, overwrite it, or clean it up.
+                RequireNewTargetDirectory(CreateTargetDirectory(staging.Directory));
+                directoryCreated = true;
+                if (!IsTargetStagingPolicy(File.GetAttributes(staging.Directory),
+                    Directory.GetAccessControl(staging.Directory, AccessControlSections.Owner | AccessControlSections.Access)))
+                    return new TargetOutcome(ip, OutcomeKind.Failed, "copy/exec failed (unsafe staging directory)");
+                using (var destination = new FileStream(staging.Msi, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                {
+                    msiCreated = true;
+                    CopyInstaller(installer, destination);
+                }
 
                 string wmiError;
                 int exitCode;
-                var wr = WmiProductInstall(ip, RemoteWindowsDir + RemoteMsiName, properties, useCreds, user, pass,
+                var wr = WmiProductInstall(ip, staging.PackageLocation, properties, useCreds, user, pass,
                                            out exitCode, out wmiError);
                 if (wr == WmiResult.AuthFailed) return new TargetOutcome(ip, OutcomeKind.AuthFailed, "");
                 if (wr == WmiResult.Success)
@@ -900,16 +1029,49 @@ namespace EightWest.Agent
             catch (Exception ex)
             {
                 if (IsAccessDenied(ex)) return new TargetOutcome(ip, OutcomeKind.AuthFailed, "");
-                return new TargetOutcome(ip, OutcomeKind.Failed, "copy/exec failed (" + Short(ex.Message) + ")");
+                return new TargetOutcome(ip, OutcomeKind.Failed, "copy/exec failed (" + ex.GetType().Name + ")");
             }
             finally
             {
-                // Leave nothing behind on the target. The staged MSI is the signed public package
-                // (it carries no key), but a temp directory is no place to keep an installer.
-                TryDelete(remoteMsi);
+                // Remove only objects created by this attempt, before disconnecting SMB.
+                // The staged MSI carries no key. Cleanup failures are reported, never hidden.
+                if (directoryCreated)
+                {
+                    try
+                    {
+                        if (msiCreated) File.Delete(staging.Msi);
+                        Directory.Delete(staging.Directory, recursive: false);
+                    }
+                    catch (Exception ex) { Log.Warn("lan_deploy " + ip + ": staging cleanup failed (" + ex.GetType().Name + ")"); }
+                }
                 if (connected) try { WNetCancelConnection2(share, 0, true); } catch { }
             }
         }
+
+        // CreateDirectoryW fails with ERROR_ALREADY_EXISTS instead of returning an existing
+        // directory like Directory.CreateDirectory does. The binary descriptor is carried over SMB.
+        private static int CreateTargetDirectory(string path)
+        {
+            var descriptor = TargetStagingAcl().GetSecurityDescriptorBinaryForm();
+            var pinned = GCHandle.Alloc(descriptor, GCHandleType.Pinned);
+            try
+            {
+                var security = new SECURITY_ATTRIBUTES
+                {
+                    nLength = Marshal.SizeOf(typeof(SECURITY_ATTRIBUTES)),
+                    lpSecurityDescriptor = pinned.AddrOfPinnedObject(),
+                    bInheritHandle = false,
+                };
+                if (CreateDirectoryW(path, ref security)) return 0;
+                var error = Marshal.GetLastWin32Error();
+                return error == 0 ? -1 : error;
+            }
+            finally { pinned.Free(); }
+        }
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true, ExactSpelling = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool CreateDirectoryW(string path, ref SECURITY_ATTRIBUTES security);
 
         /// <summary>Same 1-shot TCP connect primitive as LanScanner's (private copy; PR-1 file untouched).</summary>
         private static bool TcpOpen(string ip, int port, int timeoutMs)
@@ -934,16 +1096,19 @@ namespace EightWest.Agent
         private static bool IsAccessDenied(Exception ex)
         {
             if (ex is UnauthorizedAccessException) return true;
+            if (ex is Win32Exception win32) return IsSmbAuthError(win32.NativeErrorCode);
             if (ex.HResult == unchecked((int)0x80070005)) return true;   // E_ACCESSDENIED (DCOM/WMI)
             return IsSmbAuthError(ex.HResult & 0xFFFF);                  // .NET wraps Win32 as 0x8007xxxx
         }
 
         /// <summary>Win32 codes that mean "the credentials were rejected" (vs. transport problems).</summary>
-        private static bool IsSmbAuthError(int win32)
+        public static bool IsSmbAuthError(int win32)
         {
             switch (win32)
             {
                 case 5:     // ERROR_ACCESS_DENIED
+                case 86:    // ERROR_INVALID_PASSWORD
+                case 2202:  // ERROR_BAD_USERNAME
                 case 1326:  // ERROR_LOGON_FAILURE (bad user/password)
                 case 1327:  // ERROR_ACCOUNT_RESTRICTION
                 case 1331:  // ERROR_ACCOUNT_DISABLED
@@ -1152,7 +1317,7 @@ namespace EightWest.Agent
                 return true;
             }
             catch (Exception ex)
-            { Log.Warn("lan_deploy: credential prompt failed: " + ex.Message); return false; }
+            { Log.Warn("lan_deploy: credential prompt failed: " + ex.GetType().Name); return false; }
             finally
             {
                 if (pi.hProcess != IntPtr.Zero) CloseHandle(pi.hProcess);
