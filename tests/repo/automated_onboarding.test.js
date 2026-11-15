@@ -54,7 +54,10 @@ test('wizard reuses the existing client deployment dashboard and ID team surface
   for (const href of ['clients.php?onboarding=1', 'deploy.php?onboarding=1', 'onboarding.php']) assert.match(PAGE, new RegExp(href.replace('?', '\\?')));
   assert.match(LIB, /suite_logout_url\(\)/);
   assert.match(LIB, /\/users\.php/);
-  assert.doesNotMatch(PAGE, /\b(INSERT\s+INTO|UPDATE\s+\w+\s+SET|DELETE\s+FROM|REPLACE\s+INTO)\b/i, 'Get set up writes nothing');
+  // Get set up writes nothing: no SQL write in any spelling (INSERT IGNORE, a quoted or aliased UPDATE, a
+  // multi-table DELETE), and no write helper (an exec, a tutorial save, the card's dismissal).
+  assert.doesNotMatch(PAGE, /\b(INSERT\s+(IGNORE\s+)?INTO|REPLACE\s+INTO|UPDATE\s+[`\w]+(\s+\w+)?\s+SET|DELETE\s+(\w+\s+)?FROM)\b/i, 'Get set up writes nothing');
+  assert.doesNotMatch(PAGE, /->exec\(|_save\(|_dismiss\(/, 'Get set up calls no write helper');
   assert.match(DEPLOY, /\$fromOnboarding/);
   assert.match(DEPLOY, /\$redirectQuery = \$fromOnboarding \? \['onboarding' => '1'\]/);
   assert.match(DEPLOY, /Location: deploy\.php' \. \(\$redirectQuery \? '\?' \. http_build_query\(\$redirectQuery\)/);

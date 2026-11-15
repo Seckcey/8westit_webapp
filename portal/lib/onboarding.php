@@ -287,19 +287,44 @@ function mp_onboarding_tutorial_payload(array $facts, array $presentation): arra
  * outside the tenancy seam's scoped tables). Null when there is none, as when the first computer was
  * moved to the house during a suspension: the page then opens the computer list instead.
  *
- * @return array{id:int,client_id:int}|null
+ * 'agent' is the computer's whole row, for its remote-access decision (mp_remote_access_decision()),
+ * the same row the computer's own page decides from. It is read on the server only and never printed.
+ *
+ * @return array{id:int,client_id:int,agent:array}|null
  */
 function mp_onboarding_first_computer(PDO $pdo, int $tenantId): ?array
 {
     if ($tenantId <= 0) return null;
     $stmt = $pdo->prepare(
-        'SELECT a.id, a.client_id FROM agents a
+        'SELECT a.* FROM agents a
           WHERE a.tenant_id = ? AND a.is_archived = 0 AND a.last_seen_at IS NOT NULL
           ORDER BY a.id LIMIT 1'
     );
     if (!$stmt instanceof PDOStatement || $stmt->execute([$tenantId]) !== true) return null;
     $row = $stmt->fetch();
-    return is_array($row) ? ['id' => (int)$row['id'], 'client_id' => (int)($row['client_id'] ?? 0)] : null;
+    return is_array($row) ? ['id' => (int)$row['id'], 'client_id' => (int)($row['client_id'] ?? 0), 'agent' => $row] : null;
+}
+
+/**
+ * The words of the end of setup's Connect pointer, exactly as the computer's own page words its button
+ * (lib/computer_head.php): Connect when a session may start; Connect (attended) for a Mac whose person
+ * accepts; Remote setup for a Mac still being verified; Set up remote access for a Windows computer that
+ * has checked in but is not ready yet. '' when the computer's page offers no such button (an unknown or
+ * Linux computer, one never seen, or a Mac with nothing to set up): then setup offers none either.
+ *
+ * @param array $decision mp_remote_access_decision() for this computer
+ */
+function mp_onboarding_remote_label(array $agent, array $decision): string
+{
+    $platform = mp_agent_platform($agent);
+    if (!empty($decision['launch_allowed'])) return 'Connect';
+    if ($platform === 'macos' && !empty($decision['attended_launch_allowed'])) return 'Connect (attended)';
+    if ($platform === 'macos'
+        && (($decision['state'] ?? 'blocked') === 'verification_required' || !empty($decision['credential_entry_allowed']))) {
+        return 'Remote setup';
+    }
+    if ($platform === 'windows' && !empty($agent['last_seen_at'])) return 'Set up remote access';
+    return '';
 }
 
 /*

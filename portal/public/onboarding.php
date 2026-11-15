@@ -64,13 +64,23 @@ layout_header('Get set up', $user);
       $firstComputer = mp_onboarding_first_computer(db(), $tenantId);
       $firstClient = $firstComputer !== null && $firstComputer['client_id'] > 0 ? '?client=' . $firstComputer['client_id'] : '';
       $firstAlerts = 'alerts.php' . $firstClient;
-      $firstUpdates = 'patches.php' . $firstClient; ?>
+      $firstUpdates = 'patches.php' . $firstClient;
+      // Connect, worded and offered exactly as the computer's own page offers it, from the same decision
+      // (mp_remote_access_decision()), and never for a computer with no client: remote.php opens a
+      // computer through its client. No button there, no pointer here.
+      $firstConnect = $firstComputer !== null && $firstComputer['client_id'] > 0
+          ? mp_onboarding_remote_label($firstComputer['agent'], mp_remote_access_decision($firstComputer['agent'],
+              mp_remote_latest_receipt(db(), $tenantId, $firstComputer['id']), agent_is_online($firstComputer['agent'])))
+          : ''; ?>
 <section class="card mp-onboarding-success" data-mp-tour="onboarding-success">
   <div class="mp-panel-title">Your first computer is connected</div>
   <p class="muted">Milepost received its first check-in. It now watches the computer for problems and keeps track of its updates.</p>
   <?php if ($firstComputer !== null): ?>
   <ul class="mp-onboarding-next">
-    <li><a href="remote.php?id=<?= (int)$firstComputer['id'] ?>">Connect to it</a>: work on the computer from Milepost.</li>
+    <?php if ($firstConnect !== ''): ?>
+    <li><a href="remote.php?id=<?= (int)$firstComputer['id'] ?>"><?= e($firstConnect) ?></a>: <?= str_starts_with($firstConnect, 'Connect')
+        ? 'work on the computer from Milepost.' : 'what it needs before you can connect to it from Milepost.' ?></li>
+    <?php endif; ?>
     <li><a href="<?= e($firstAlerts) ?>">Its alerts</a>: when something goes wrong on it, the alert shows up there and in Needs attention.</li>
     <li><a href="<?= e($firstUpdates) ?>">Its updates</a>: which updates it is waiting for, and when they install.</li>
   </ul>

@@ -59,6 +59,12 @@ function suite_logout_url(): string { return 'https://id.example.test/logout.php
 function alerts_list(string $status, int $limit, bool $withAgents): array { return []; }
 function alerts_enabled(): bool { return true; }
 function agent_is_online_with_presence(array $a, array $presence): bool { return false; }
+function agent_is_online(array $a): bool { return true; }
+function mp_remote_latest_receipt(PDO $p, int $tenantId, int $agentId): ?array { return null; }
+function mp_remote_access_decision(array $agent, ?array $receipt = null, ?bool $online = null, ?int $now = null): array {
+    return $GLOBALS['test_remote'];
+}
+function mp_agent_platform(array $agent): string { return $GLOBALS['test_platform']; }
 PHP . "
 " . page_head_source());
 file_put_contents($root . '/lib/tenancy.php', <<<'PHP'
@@ -82,6 +88,8 @@ file_put_contents($root . '/run.php', <<<'PHP'
 $input = json_decode(base64_decode($argv[1]), true, 16, JSON_THROW_ON_ERROR);
 $GLOBALS['test_user'] = $input['user'];
 $GLOBALS['test_sql'] = $input['sql'];
+$GLOBALS['test_remote'] = $input['remote'] ?? ['state' => 'blocked'];
+$GLOBALS['test_platform'] = $input['platform'] ?? 'windows';
 $_GET = $input['get'];
 $_SERVER['REQUEST_METHOD'] = $input['method'] ?? 'GET';
 $_POST = $input['post'] ?? [];
@@ -115,8 +123,8 @@ $admin = ['id' => 3, 'tenant_id' => 7, 'role' => 'admin', 'username' => 'synthet
 $tech = ['id' => 4, 'tenant_id' => 7, 'role' => 'tech', 'username' => 'synthetic-tech', 'full_name' => 'Jordan Example'];
 $house = ['id' => 1, 'tenant_id' => 1, 'role' => 'admin', 'username' => 'synthetic-house', 'full_name' => 'Sam Example'];
 
-$open = static function (string $page, array $user, string $sql, array $get = [], string $method = 'GET', array $post = [], string $expectLog = '') use ($root): array {
-    $arg = base64_encode(json_encode(compact('page', 'user', 'sql', 'get', 'method', 'post'), JSON_THROW_ON_ERROR));
+$open = static function (string $page, array $user, string $sql, array $get = [], string $method = 'GET', array $post = [], string $expectLog = '', array $extra = []) use ($root): array {
+    $arg = base64_encode(json_encode(compact('page', 'user', 'sql', 'get', 'method', 'post') + $extra, JSON_THROW_ON_ERROR));
     $pipes = [];
     $proc = proc_open([PHP_BINARY, $root . '/run.php', $arg], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
     if (!is_resource($proc)) throw new RuntimeException('Child process unavailable');
@@ -224,17 +232,37 @@ $setup = $open('onboarding.php', $admin, $done);
 run_check('everything done: steps 1 and 2 are green and the success card has the one filled button',
     str_contains($step($setup['html'], 1), 'class="is-done"') && str_contains($step($setup['html'], 2), 'class="is-done"')
     && str_contains($setup['html'], 'data-mp-tour="onboarding-computer" href="agent.php?id=900">Show me my computer</a>') && substr_count($setup['html'], 'btn-primary') === 1);
-run_check('everything done: setup ends on the new computer\'s own page, with Connect, its alerts and its updates (its client\'s lists) beside it',
-    str_contains($setup['html'], '<li><a href="remote.php?id=900">Connect to it</a>:') && str_contains($setup['html'], '<li><a href="alerts.php?client=51">Its alerts</a>:')
+run_check('everything done: setup ends on the new computer\'s own page, with its alerts and its updates (its client\'s lists) beside it',
+    str_contains($setup['html'], '<li><a href="alerts.php?client=51">Its alerts</a>:')
     && str_contains($setup['html'], '<li><a href="patches.php?client=51">Its updates</a>:') && !str_contains($setup['html'], 'href="computers.php"'));
+// Connect: offered and worded exactly as the computer's own page offers its button (lib/computer_head.php),
+// from the same decision for that computer; no button there, no pointer here.
+$connectCase = static fn(array $remote, string $platform): string => $open('onboarding.php', $admin, $done, [], 'GET', [], '',
+    ['remote' => $remote, 'platform' => $platform])['html'];
+run_check('Connect: a session may start, so the pointer is Connect, to that computer\'s remote page',
+    str_contains($connectCase(['state' => 'ready', 'launch_allowed' => true], 'windows'), '<li><a href="remote.php?id=900">Connect</a>: work on the computer from Milepost.</li>'));
+run_check('Connect: a Windows computer that is not ready gets Set up remote access, as on its page',
+    str_contains($connectCase(['state' => 'blocked', 'launch_allowed' => false], 'windows'), '<li><a href="remote.php?id=900">Set up remote access</a>: what it needs before you can connect to it from Milepost.</li>'));
+run_check('Connect: a Mac whose person accepts gets Connect (attended)',
+    str_contains($connectCase(['state' => 'attended', 'launch_allowed' => false, 'attended_launch_allowed' => true], 'macos'), '>Connect (attended)</a>: work on the computer from Milepost.'));
+run_check('Connect: a Mac still being verified gets Remote setup',
+    str_contains($connectCase(['state' => 'verification_required', 'launch_allowed' => false], 'macos'), '>Remote setup</a>: what it needs before you can connect to it from Milepost.'));
+foreach (['linux' => ['state' => 'blocked', 'launch_allowed' => false], 'unknown' => ['state' => 'blocked'], 'macos' => ['state' => 'blocked', 'launch_allowed' => false]] as $platform => $remote) {
+    $html = $connectCase($remote, $platform);
+    run_check("Connect: a $platform computer whose page offers no remote button gets no pointer, and the rest stays",
+        !str_contains($html, 'remote.php') && str_contains($html, '<li><a href="alerts.php?client=51">Its alerts</a>:'));
+}
 $moved = $waiting . "INSERT INTO agents VALUES (901, 1, 7, 51, 'EX-MOVED', '', '2026-11-10 09:00:00', 60, 0);";
 run_check('a first computer held by the house during a suspension: setup still says done, and opens the computer list',
     str_contains(($movedSetup = $open('onboarding.php', $admin, $moved))['html'], 'data-mp-tour="onboarding-computer" href="computers.php">Show me my computer</a>')
     && !str_contains($movedSetup['html'], 'remote.php') && !str_contains($movedSetup['html'], 'EX-MOVED'));
 $archived = $waiting . "INSERT INTO agents VALUES (902, 7, NULL, 51, 'EX-OLD', '', '2026-11-10 09:00:00', 60, 1), (903, 7, NULL, 0, 'EX-NEW', '', '2026-11-11 09:00:00', 60, 0);";
+$archivedSetup = $open('onboarding.php', $admin, $archived, [], 'GET', [], '', ['remote' => ['state' => 'ready', 'launch_allowed' => true]]);
 run_check('an archived computer is passed over, and a computer with no client opens the lists for every client',
-    str_contains(($archivedSetup = $open('onboarding.php', $admin, $archived))['html'], 'href="agent.php?id=903">Show me my computer</a>')
+    str_contains($archivedSetup['html'], 'href="agent.php?id=903">Show me my computer</a>')
     && str_contains($archivedSetup['html'], '<li><a href="alerts.php">Its alerts</a>:') && str_contains($archivedSetup['html'], '<li><a href="patches.php">Its updates</a>:'));
+run_check('a computer with no client gets no Connect pointer, even when a session could start (remote.php opens a computer through its client)',
+    !str_contains($archivedSetup['html'], 'remote.php'));
 run_check('everything done: the tour\'s navigate target still exists, on the step that is left',
     str_contains($step($setup['html'], 3), 'data-mp-tour="onboarding-navigate">Invite a teammate</a>') && substr_count($setup['html'], 'data-mp-tour="onboarding-navigate"') === 1);
 $home = $open('index.php', $admin, $done . $tour('active'));
