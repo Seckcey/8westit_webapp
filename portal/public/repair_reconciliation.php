@@ -55,9 +55,10 @@ $_SESSION['repair_closeout_reviews']=array_slice($tokens,-16,null,true);
 // policy, no Westy, no search, nothing cached). Its forms post back to this page.
 layout_header('Historical task closeout', $user, false, true);
 ?>
-<h2>Historical task closeout</h2>
-<p><a href="agent.php?id=<?= (int)$manifest['agent_id'] ?>&amp;tab=console">Back to <?= e($manifest['hostname']) ?></a></p>
-<p>These four reviewed tasks ended after a later restart. Their original results are unknown. The reviewed device check found no remaining drill firewall rules. This records that conclusion; it does not mark a repair successful or run another task.</p>
+<?php mp_page_head('Historical task closeout', [
+    'crumbs' => [['Clients & computers', 'clients.php'], [(string)$manifest['hostname'], 'agent.php?id=' . (int)$manifest['agent_id'] . '&tab=console']],
+    'summary' => 'These four reviewed tasks ended after a later restart. Their original results are unknown. The reviewed device check found no remaining drill firewall rules. This records that conclusion; it does not mark a repair successful or run another task.',
+]); ?>
 <?php if ($flash): ?><div class="alert <?= e($flash[0]) ?>"><?= e($flash[1]) ?></div><?php endif; ?>
 <?php if (!$enabled): ?><p class="alert">Closeout is not activated. You can review the evidence, but no records can be changed.</p><?php endif; ?>
 <?php foreach ($cards as $card): ?>

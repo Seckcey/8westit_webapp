@@ -102,6 +102,7 @@ function layout_header(string $title, ?array $user): void {
        . '<link rel="stylesheet" href="assets/css/app.css"><link rel="stylesheet" href="assets/css/experience.css"></head><body class="experience-shell"><main class="container" id="main-content">';
 }
 function layout_footer(): void { echo '</main><script src="assets/js/app.js"></script></body></html>'; }
+require_once ${JSON.stringify(path.join(portal, 'tests', 'page_head_standin.php'))}; eval(page_head_source());   // the real page head (lib/render.php), as the page prints it
 `;
 const statusFixture = `<?php
 require_once __DIR__ . '/../lib/render.php';
