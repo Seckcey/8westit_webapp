@@ -63,7 +63,7 @@ try {
     $pdo->exec("INSERT INTO tenants(id,status) VALUES(1,'active'),(2,'active')");
     $pdo->exec('INSERT INTO users(id,tenant_id) VALUES(1,1),(2,2)');
     $pdo->exec("INSERT INTO clients(id,tenant_id,name) VALUES(11,1,'Rocky Point'),(12,1,'Second'),(21,2,'Other MSP client')");
-    $pdo->exec("INSERT INTO sites(id,client_id,name) VALUES(111,11,'Main'),(121,12,'Second'),(211,21,'Theirs')");
+    $pdo->exec("INSERT INTO sites(id,client_id,name) VALUES(111,11,'Main'),(112,11,'Branch'),(121,12,'Second'),(211,21,'Theirs')");
 
     /* Computers. THEIR-PC has FRONT-DESK's address and adapter MAC on purpose; FOREIGN-ROW is another
        tenant's computer wrongly pointing at tenant 1's client and must never be read. */
@@ -80,6 +80,7 @@ try {
         if ($mac !== '') $inventory->execute([$id, json_encode(['system' => ['x' => str_repeat('y', 1000)],
             'network' => [['name' => 'Ethernet', 'ipv4' => $ip, 'mac' => $mac]]])]);
     }
+    $pdo->exec('UPDATE agents SET site_id=111 WHERE id IN (101,102,105)'); $pdo->exec('UPDATE agents SET site_id=121 WHERE id=103'); $pdo->exec('UPDATE agents SET site_id=211 WHERE id=201');
 
     /* LAN scan nodes. */
     $lan = $pdo->prepare('INSERT INTO lan_nodes(client_id,agent_id,ip,mac,hostname,os_guess,open_ports,is_online,is_gateway,matched_agent_id,last_seen_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)');
@@ -88,6 +89,8 @@ try {
     $lan->execute([11, 101, '192.168.1.21', 'BC:00:00:00:01:02', 'back-office.local', 'windows', '445,3389', 1, 0, 102, $fresh]);
     $lan->execute([11, 101, '192.168.1.60', 'CC:00:00:00:00:60', 'mystery', 'linux/ssh', '22', 1, 0, 201, $fresh]);
     $lan->execute([11, 101, '192.168.1.61', 'CC:00:00:00:00:61', 'elsewhere', '', '', 1, 0, 103, $fresh]);
+    /* The LAN scan matched this phone to FRONT-DESK by its address; its MAC is not one of FRONT-DESK's. */
+    $lan->execute([11, 101, '192.168.1.20', 'CC:00:00:00:00:77', 'phone-on-old-ip', '', '', 1, 0, 101, $fresh]);
     $lan->execute([11, 301, '192.168.1.98', 'CC:00:00:00:03:98', 'FOREIGN-SCAN', '', '', 1, 0, null, $fresh]);
     $lan->execute([null, 101, '192.168.1.97', 'CC:00:00:00:00:97', 'nobody-node', '', '', 1, 0, null, $fresh]);
     $lan->execute([12, 103, '192.168.1.50', 'CC:00:00:00:12:01', 'second-printer', '', '', 1, 0, null, $fresh]);
@@ -100,13 +103,14 @@ try {
     foreach ([[1000, 1, 11, 111, 'a', 'ServerClosetAP', 'Ubiquiti', 'UAP-AC-Pro', 'aa:00:00:00:00:02', 'reachable'],
         [1001, 1, 11, 111, 'b', 'retired-switch', '', '', '', 'retired'],
         [1003, 1, 11, 111, 'c', '', 'Ubiquiti', 'USW-Lite', '', 'discovered'],
+        [1005, 1, 11, 112, 'f', 'branch-router', '', '', '', 'reachable'],
         [1002, 1, 12, 121, 'd', 'SECOND-SWITCH', '', '', '', 'reachable'],
         [2000, 2, 21, 211, 'e', 'THEIR-SWITCH', '', '', 'aa:00:00:00:00:02', 'reachable']] as [$id, $tenant, $client, $site, $key, $name, $vendor, $model, $mac, $status]) {
         $device->execute([$id, $tenant, $client, $site, str_repeat($key, 64), $name, $vendor, $model, $mac, $status, $fresh]);
     }
     $pdo->exec('SET FOREIGN_KEY_CHECKS = 1');
     $address = $pdo->prepare('INSERT INTO network_device_addresses(tenant_id,device_id,ip_address,prefix_length,is_primary) VALUES(?,?,?,24,?)');
-    foreach ([[1, 1000, '192.168.1.2', 1], [1, 1001, '192.168.1.3', 1], [1, 1003, '192.168.3.9', 0], [1, 1003, '192.168.3.8', 1],
+    foreach ([[1, 1000, '192.168.1.2', 1], [1, 1001, '192.168.1.3', 1], [1, 1003, '192.168.3.9', 0], [1, 1003, '192.168.3.8', 1], [1, 1005, '192.168.1.1', 1],
         [1, 1002, '10.5.0.2', 1], [2, 2000, '192.168.1.2', 1]] as $row) $address->execute($row);
 
     /* Saved UniFi snapshots. Tenant 2's has tenant 1's gateway MAC and laptop MAC on purpose. */
@@ -128,6 +132,8 @@ try {
         $snapshot([$unifiDevice(4, 'THEIR GATEWAY', '192.168.1.1', 'ee:00:00:00:00:01', ['gateway'])],
             [['id' => $uuid(6), 'name' => 'THEIR-LAPTOP', 'type' => 'WIRED', 'ip' => '192.168.1.20', 'mac' => 'bc:00:00:00:01:01', 'uplink_id' => '']])]);
 
+    $pdo->exec("UPDATE unifi_connections SET local_site_id=111 WHERE public_ref='" . str_repeat('a', 32) . "'");
+
     /* Read-only: the checksum of every table, before and after. */
     $tables = $pdo->query('SHOW TABLES')->fetchAll(PDO::FETCH_COLUMN);
     $checksums = static fn(): array => $pdo->query('CHECKSUM TABLE `' . implode('`, `', $tables) . '`')->fetchAll(PDO::FETCH_KEY_PAIR);
@@ -137,8 +143,8 @@ try {
     $byName = array_column($list['rows'], null, 'name');
     $json = json_encode($list);
     $names = array_keys($byName); sort($names);
-    $expected = ['BACK-OFFICE', 'Computer 106', 'FRONT-DESK', 'RPM', 'ServerClosetAP', 'USW-Lite', 'elsewhere', 'mystery', 'printer'];
-    nidb_t('the list reads every source for this client and merges them into one row per device', $list['total'] === 9 && count($list['rows']) === 9
+    $expected = ['BACK-OFFICE', 'Computer 106', 'FRONT-DESK', 'RPM', 'ServerClosetAP', 'USW-Lite', 'branch-router', 'elsewhere', 'mystery', 'phone-on-old-ip', 'printer'];
+    nidb_t('the list reads every source for this client and merges them into one row per device', $list['total'] === 11 && count($list['rows']) === 11
         && $names === $expected);
     nidb_t('a computer and its UniFi Wi-Fi sighting are one row through the adapter MAC its inventory reports',
         ($byName['FRONT-DESK']['sources'] ?? []) === ['Milepost', 'UniFi'] && $byName['FRONT-DESK']['ips'] === ['192.168.1.20', '192.168.4.20']
@@ -168,7 +174,12 @@ try {
         !str_contains($json, 'OLD-PC') && !str_contains($json, 'retired-switch') && !str_contains($json, 'nobody-node') && !str_contains($json, 'FOREIGN-SCAN'));
     nidb_t('the printer is one scan row even though another client and another tenant have a printer at its address (one with its MAC)',
         ($byName['printer']['sources'] ?? []) === ['Scan'] && $byName['printer']['macs'] === ['cc:00:00:00:00:50']);
-    nidb_t('the source counts are per row', $list['counts'] === ['Milepost' => 3, 'SNMP' => 2, 'UniFi' => 3, 'Scan' => 5]);
+    nidb_t('the source counts are per row', $list['counts'] === ['Milepost' => 3, 'SNMP' => 3, 'UniFi' => 3, 'Scan' => 6]);
+    nidb_t('a scan node the LAN scan matched to FRONT-DESK by its address, with another MAC, is its own row; FRONT-DESK keeps only its own MAC',
+        ($byName['phone-on-old-ip']['sources'] ?? []) === ['Scan'] && $byName['phone-on-old-ip']['macs'] === ['cc:00:00:00:00:77']
+        && $byName['FRONT-DESK']['macs'] === ['bc:00:00:00:01:01'] && !isset($byName['FRONT-DESK']['refs']['scan']));
+    nidb_t('the branch office\'s router at the same 192.168.1.1 is its own row: known and different sites never join by address',
+        ($byName['branch-router']['sources'] ?? []) === ['SNMP'] && $byName['RPM']['sources'] === ['UniFi', 'Scan'] && !isset($byName['RPM']['refs']['snmp']));
 
     $second = network_inventory_for_client($pdo, 1, 12, $clock);
     $secondNames = array_column($second['rows'], 'name'); sort($secondNames);
