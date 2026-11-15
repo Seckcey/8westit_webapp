@@ -93,7 +93,10 @@ if ($method === 'POST') {
     // Refuse forged POSTs before even a read transport; no browser action fields are inspected first.
     session_start_secure();
     $sentCsrf = $_POST['csrf'] ?? '';
-    if (!is_string($sentCsrf) || !hash_equals((string)($_SESSION['csrf'] ?? ''), $sentCsrf)) {
+    $issuedCsrf = $_SESSION['csrf'] ?? '';
+    // The same refusals as csrf_check() below, so every refused POST is audited: a token that is not one
+    // string, a session that was never issued a token, or a token that does not match.
+    if (!is_string($sentCsrf) || !is_string($issuedCsrf) || $issuedCsrf === '' || !hash_equals($issuedCsrf, $sentCsrf)) {
         mp_security_page_audit($tenantId, $uid, 'security_action_denied', 'reason=csrf');
     }
     csrf_check();

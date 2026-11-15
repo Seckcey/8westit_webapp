@@ -1,7 +1,7 @@
 <?php
 /**
  * csrf_check() (lib/auth.php): a form token that is not one string is refused like a wrong one, with a 403,
- * never a 500. Each case runs the real function, lifted from auth.php, in its own PHP process, because a
+ * never a 500; and a session that was never issued a token accepts nothing, an empty field included. Each case runs the real function, lifted from auth.php, in its own PHP process, because a
  * refusal ends the request. CLI only; no database, no session file, no network.
  *
  *   php portal/tests/csrf_check_test.php
@@ -56,6 +56,14 @@ foreach (['csrf[]=x' => ['csrf' => ['x']], 'csrf[a]=token' => ['csrf' => ['a' =>
 }
 [$s, $o, $e] = $run(['not', 'a', 'string'], ['csrf' => 'x']);
 $check('a session token that is not one string refuses every request, without a 500', $s === 403 && !str_contains($e . $o, 'Fatal'));
+
+// A session that was never issued a token accepts nothing: '' equals '', so without this an empty or missing
+// field would pass there (a forged sign-in into a fresh session, for one).
+foreach (['no token issued, an empty field' => [null, ['csrf' => '']], 'no token issued, no field' => [null, []],
+    'an empty token, an empty field' => ['', ['csrf' => '']], 'no token issued, any field' => [null, ['csrf' => 'x']]] as $what => [$session, $post]) {
+    [$s, $o, $e] = $run($session, $post);
+    $check("$what is refused with a 403", $s === 403 && !str_contains($o, 'ACCEPTED') && !str_contains($e . $o, 'Fatal'));
+}
 
 echo "CSRF CHECK TESTS: $passed passed, $failed failed\n";
 exit($failed === 0 ? 0 : 1);
