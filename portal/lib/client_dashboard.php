@@ -262,17 +262,22 @@ function client_dashboard_tab_family(array $user, int $clientId): array
  * it has one, follow, so the client's row stays in one place from page to page and is never confused
  * with a page's own parts. On screen only: a printed report or pack is the page alone.
  *
- * $current is the address of this page's tab in the client's row (the tab a reader is on).
- * A client with no id is no lead. For routes: it reads cfg(), through client_dashboard_tab_family().
+ * $current is the address of this page's tab in the client's row (the tab a reader is on). A row in
+ * which this page has no tab for this reader is no row, so there is no lead: a page is a tab of the
+ * client only for the readers who are offered that tab (network.php's one-client view is Network for
+ * administrators, and stays the plain Network list for everyone else). A client with no id is no lead.
+ * For routes: it reads cfg(), through client_dashboard_tab_family().
  */
 function client_dashboard_lead(array $user, array $client, string $current): string
 {
     $id = (int)($client['id'] ?? 0);
     if ($id <= 0) return '';
+    $tabs = client_dashboard_tab_family($user, $id);
+    if (!in_array($current, array_map(static fn(array $tab): string => (string)$tab[1], $tabs), true)) return '';
     $name = (string)($client['name'] ?? '');
     return '<div class="client-lead no-print">'
         . mp_crumbs([['Clients & computers', 'clients.php'], [$name !== '' ? $name : 'Client', 'client.php?id=' . $id]])
-        . mp_tabs($name !== '' ? $name : 'Client', client_dashboard_tab_family($user, $id), $current)
+        . mp_tabs($name !== '' ? $name : 'Client', $tabs, $current)
         . '</div>';
 }
 

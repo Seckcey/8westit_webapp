@@ -14,7 +14,7 @@ test('Network retains a validated client after POST and excludes foreign unassig
   let server, serverError='', log='', cookie='';
   try {
     for (const dir of ['lib','public','sessions']) await fs.mkdir(path.join(root,dir));
-    for (const file of ['public/network.php','lib/network_navigation.php','lib/client_filter.php']) await fs.copyFile(path.join(portal,file),path.join(root,file));
+    for (const file of ['public/network.php','lib/network_navigation.php','lib/client_filter.php','lib/client_dashboard.php']) await fs.copyFile(path.join(portal,file),path.join(root,file));
     await fs.writeFile(path.join(root,'lib/render.php'), `<?php
 session_save_path(__DIR__.'/../sessions'); session_start();
 const MP_ASSET_VER='fixture';
@@ -23,7 +23,8 @@ function require_login():array{return ['id'=>1,'role'=>$_SERVER['HTTP_X_FIXTURE_
 function csrf_token():string{return $_SESSION['csrf']='fixture-only';}
 function csrf_check():void{if(($_POST['csrf']??null)!==($_SESSION['csrf']??'')){http_response_code(403);exit;}}
 function e($v):string{return htmlspecialchars((string)$v,ENT_QUOTES,'UTF-8');}
-require_once ${JSON.stringify(path.join(portal, 'tests', 'page_head_standin.php'))}; eval(render_functions_source(['mp_crumbs', 'mp_page_head']));
+require_once ${JSON.stringify(path.join(portal, 'tests', 'page_head_standin.php'))}; eval(render_functions_source(['mp_crumbs', 'mp_page_head', 'mp_tabs', 'mp_tab_family']));
+function cfg(string $key,$default=null){return $default;}
 function layout_header(...$args):void{}
 function layout_footer():void{}
 function tenant_require():int{return 1;}
@@ -78,6 +79,18 @@ function lan_node_deployable(array $n):bool{return $n['is_online'] && $n['os_gue
     assert.ok(!list.includes('Foreign Studio'));
     const client=await get('?client=10');
     assert.ok(client.includes('>Monitored devices</a>'));
+    // One client's network is that client's Network tab for an administrator: the client's crumb and row lead,
+    // Network marked, and the crumb replaces the head's Back button. A technician's row has no Network tab, so
+    // a technician keeps today's head: no client row, and Back to client.
+    assert.ok(client.includes('<div class="client-lead no-print"><nav class="mp-crumbs" aria-label="Breadcrumb"><ol><li><a href="clients.php">Clients &amp; computers</a></li>'),"admin: the client's crumb leads");
+    assert.ok(client.includes('<a class="seg-btn is-on" href="network_integrations.php?id=10" aria-current="page">Network</a>'),"admin: the client's row, Network marked");
+    assert.ok(client.indexOf('client-lead')<client.indexOf('network-source-head') && client.indexOf('network-source-head')<client.indexOf('aria-label="Network sources"'),"admin: the client's row, then the network head, then its sources");
+    assert.ok(!client.includes('>Back to client</a>'),'admin: the crumb is the way back to the client');
+    const techClient=await get('?client=10',{'X-Fixture-Role':'tech'});
+    assert.ok(!techClient.includes('client-lead') && !techClient.includes('mp-tabs') && techClient.includes('>Back to client</a>'),"tech: today's head, no client row");
+    assert.ok(techClient.includes('Network: Example Studio') && !techClient.includes('network_integrations.php'),'tech: the network head and no administrator source');
+    const unassignedHead=await get('?client=0');
+    assert.ok(!unassignedHead.includes('client-lead') && unassignedHead.includes('>All clients</a>'),'Unassigned is no client: no client row');
     const forms=[...client.matchAll(/<form method="post"[\s\S]*?<\/form>/g)].map(m=>m[0]);
     assert.equal(forms.length,5,'credential add/delete, scan, deploy and wake forms are rendered');
     for(const form of forms) assert.match(form,/<input type="hidden" name="client" value="10">/);

@@ -250,8 +250,10 @@ t('C7: every network page of the client is led by the client\'s row with Network
     && str_contains($read('network_device_scan.php'), "render_network_navigation(\$client,'device_scan',true,client_dashboard_lead(\$user,\$client,'$networkTab'.\$clientId));")
     && str_contains($read('lib/network_navigation.php'), "<?= \$lead ?>\n    <div class=\"page-head network-source-head\">")
     && $clientTabs($admin, ['client' => 7])[3] === ['Network', $networkTab . '7']);
-t('C7: the cross-client Network list draws the network head without the client\'s row',
-    str_contains($read('network.php'), "render_network_navigation(\$networkClient, 'scan', \$isAdmin);") && !str_contains($read('network.php'), 'client_dashboard_lead('));
+t('C7: one client\'s Network list is led by the client\'s row for a reader whose row has Network; the lead itself leaves out everyone else',
+    str_contains($read('network.php'), "client_dashboard_lead(\$user, \$networkClient, '$networkTab' . (int)\$networkClient['id']);")
+    && str_contains($read('network.php'), "render_network_navigation(\$networkClient, 'scan', \$isAdmin, \$networkLead);")
+    && str_contains($read('lib/client_dashboard.php'), "if (!in_array(\$current, array_map(static fn(array \$tab): string => (string)\$tab[1], \$tabs), true)) return '';"));
 $protectionTab = array_values(array_filter(mp_tab_family('client', $tech, [], ['client' => 21]), static fn(array $t): bool => $t[0] === 'Protection'))[0][1] ?? '';
 t('C8: one client\'s Protection is led by the client\'s row with Protection marked, above Protection\'s own head and row; all clients\' has none',
     str_contains($read('bitdefender.php'), "\$clientLead = \$clientId > 0 && \$client !== null ? client_dashboard_lead(\$user, \$client, mp_bd_workspace_url('computers', \$clientId)) : '';")

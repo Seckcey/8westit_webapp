@@ -527,6 +527,13 @@ check(str_contains(client_dashboard_lead(['role' => 'admin'], ['id' => 7, 'name'
     '<a class="seg-btn is-on" href="compliance_pack.php?id=7" aria-current="page">Compliance pack</a>'), 'while compliance is on, an administrator\'s row has the compliance pack');
 check(!str_contains(client_dashboard_lead(['role' => 'tech'], ['id' => 7, 'name' => 'Harbor'], 'client_report.php?id=7'), 'compliance_pack.php'),
     'a technician\'s row never has the compliance pack');
+check(client_dashboard_lead(['role' => 'tech'], ['id' => 7, 'name' => 'Harbor'], 'network_integrations.php?id=7') === ''
+    && client_dashboard_lead(['role' => 'tech'], ['id' => 7, 'name' => 'Harbor'], 'compliance_pack.php?id=7') === ''
+    && client_dashboard_lead(['role' => 'admin'], ['id' => 7, 'name' => 'Harbor'], 'network.php?client=7') === ''
+    && client_dashboard_lead(['role' => 'admin'], ['id' => 7, 'name' => 'Harbor'], 'customer_monitoring.php?id=8') === '',
+    'a row in which this page has no tab for this reader is no row: a technician on one client\'s Network list keeps the plain head');
+$GLOBALS['cfgStandIn'] = [];
+check(client_dashboard_lead(['role' => 'admin'], ['id' => 7, 'name' => 'Harbor'], 'compliance_pack.php?id=7') === '', 'nor is the compliance pack a tab while that feature is off');
 check(client_dashboard_lead(['role' => 'admin'], ['name' => 'No id'], 'client_report.php?id=0') === ''
     && client_dashboard_lead(['role' => 'admin'], ['id' => 0, 'name' => 'Zero'], 'client_report.php?id=0') === '', 'a client with no id is no lead');
 
