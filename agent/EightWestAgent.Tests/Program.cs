@@ -6033,6 +6033,77 @@ namespace EightWest.Agent.Tests
                 }
             }
 
+            Console.WriteLine("== Enrollment key guard: a placeholder never replaces the real key for good ==");
+            {
+                string realKey = string.Concat(Enumerable.Repeat("0a1b2c3d", 8));        // 64 hex characters, assembled
+                string otherKey = string.Concat(Enumerable.Repeat("f9e8d7c6", 8));
+                Assert(EnrollKeyGuard.IsRealKey(realKey) && EnrollKeyGuard.IsRealKey(realKey.ToUpperInvariant()),
+                    "64 hex characters is a real key");
+                Assert(!EnrollKeyGuard.IsRealKey(EnrollKeyGuard.Placeholder) && !EnrollKeyGuard.IsRealKey("")
+                       && !EnrollKeyGuard.IsRealKey(null) && !EnrollKeyGuard.IsRealKey(realKey.Substring(1))
+                       && !EnrollKeyGuard.IsRealKey(realKey + "0") && !EnrollKeyGuard.IsRealKey(realKey.Substring(1) + "g"),
+                    "the placeholder, an empty value and anything not 64 hex characters are not real keys");
+                Assert(EnrollKeyGuard.Placeholder.Length == 64 && EnrollKeyGuard.Placeholder == "8WESTIT-ENROLLKEY-PLACEHOLDER-" + new string('0', 34),
+                    "the placeholder is the template MSI's 64-character EnrollDefault");
+                Assert(EnrollKeyGuard.Decide(realKey, "") == EnrollKeyGuard.Action.SaveLastGood, "a real key not yet remembered is saved");
+                Assert(EnrollKeyGuard.Decide(realKey, realKey) == EnrollKeyGuard.Action.None, "a real key already remembered needs nothing");
+                Assert(EnrollKeyGuard.Decide(otherKey, realKey) == EnrollKeyGuard.Action.SaveLastGood,
+                    "a deliberate reinstall with a different real key wins and is remembered");
+                Assert(EnrollKeyGuard.Decide(EnrollKeyGuard.Placeholder, realKey) == EnrollKeyGuard.Action.RestoreRegistry,
+                    "an installer placeholder is replaced by the remembered key");
+                Assert(EnrollKeyGuard.Decide("", realKey) == EnrollKeyGuard.Action.RestoreRegistry
+                       && EnrollKeyGuard.Decide(null, realKey) == EnrollKeyGuard.Action.RestoreRegistry,
+                    "an empty or missing value is replaced by the remembered key");
+                Assert(EnrollKeyGuard.Decide(EnrollKeyGuard.Placeholder, "") == EnrollKeyGuard.Action.None
+                       && EnrollKeyGuard.Decide("", EnrollKeyGuard.Placeholder) == EnrollKeyGuard.Action.None,
+                    "with nothing real remembered, a placeholder is left alone (never restored from a placeholder)");
+                Assert(EnrollKeyGuard.Decide("something-else", realKey) == EnrollKeyGuard.Action.None,
+                    "an unrecognized registry value is left alone");
+
+                // The real code path against a throwaway registry key and an isolated state folder.
+                var guardKey = @"Software\MilepostAgentTests-" + Guid.NewGuid().ToString("N");
+                var guardRoot = Path.Combine(Path.GetTempPath(), "mp-agent-enrollguard-" + Guid.NewGuid().ToString("N"));
+                Directory.CreateDirectory(guardRoot);
+                var guardPriorStorage = AgentState.StorageDirectoryOverrideForTests;
+                try
+                {
+                    AgentState.StorageDirectoryOverrideForTests = guardRoot;
+                    var guardState = new AgentState();
+                    Assert(EnrollKeyGuard.ApplyTo(Microsoft.Win32.Registry.CurrentUser, guardKey, guardState, save: true) == "missing",
+                        "a missing key is reported, not created");
+                    using (var created = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(guardKey))
+                        created.SetValue(EnrollKeyGuard.ValueName, realKey);
+                    Assert(EnrollKeyGuard.ApplyTo(Microsoft.Win32.Registry.CurrentUser, guardKey, guardState, save: true) == "saved"
+                           && guardState.LastGoodEnrollKey == realKey, "the real key in the registry is remembered");
+                    Assert(AgentState.Load().LastGoodEnrollKey == realKey, "and it is written to the state file");
+                    Assert(EnrollKeyGuard.ApplyTo(Microsoft.Win32.Registry.CurrentUser, guardKey, guardState, save: true) == "none",
+                        "a second pass changes nothing");
+                    using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(guardKey, true))
+                        k.SetValue(EnrollKeyGuard.ValueName, EnrollKeyGuard.Placeholder);   // what a template MSI upgrade would leave
+                    var restored = EnrollKeyGuard.ApplyTo(Microsoft.Win32.Registry.CurrentUser, guardKey, guardState, save: true);
+                    using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(guardKey))
+                        Assert(restored == "restored" && (string)k.GetValue(EnrollKeyGuard.ValueName) == realKey,
+                            "a placeholder left by an upgrade is replaced by the remembered key");
+                    Assert(!restored.Contains(realKey.Substring(0, 8)), "the summary never carries the key");
+                    using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(guardKey, true))
+                        k.DeleteValue(EnrollKeyGuard.ValueName);
+                    Assert(EnrollKeyGuard.ApplyTo(Microsoft.Win32.Registry.CurrentUser, guardKey, guardState, save: true) == "restored",
+                        "a deleted value is put back too");
+                    using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(guardKey, true))
+                        k.SetValue(EnrollKeyGuard.ValueName, EnrollKeyGuard.Placeholder);
+                    Assert(EnrollKeyGuard.ApplyTo(Microsoft.Win32.Registry.CurrentUser, guardKey, new AgentState(), save: false) == "none",
+                        "with nothing remembered, the placeholder stays (nothing to restore from)");
+                    Assert(EnrollKeyGuard.ApplyTo(Microsoft.Win32.Registry.CurrentUser, guardKey, null, save: false) == "none",
+                        "no state, no action");
+                }
+                finally
+                {
+                    AgentState.StorageDirectoryOverrideForTests = guardPriorStorage;
+                    try { Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(guardKey, false); } catch { }
+                    try { Directory.Delete(guardRoot, true); } catch { }
+                }
+            }
+
             Console.WriteLine("== Phase 6.4: terminal grant construction (byte-exact pins) ==");
             // The grant wire format is pinned in TerminalManager's header; the portal and the
             // backend must reproduce these exact vectors. The sample credential is a realistic

@@ -65,3 +65,21 @@ test('the service restricts the key before loading configuration, and warns when
   assert.match(ACL, /security\.SetAccessRuleProtection\(isProtected: true, preserveInheritance: false\);/, 'inheritance from HKLM\\SOFTWARE is cut');
   assert.doesNotMatch(ACL, /GetValue\(|SetValue\(|DeleteValue\(/, 'the ACL step never reads, writes or deletes a value (the EnrollKey stays)');
 });
+
+test('the enrollment key is remembered in the machine-only state file and restored over a placeholder, never logged', () => {
+  const GUARD = read('agent/EightWestAgent/EnrollKeyGuard.cs');
+  const STATE = read('agent/EightWestAgent/AgentState.cs');
+  assert.match(STATE, /public string LastGoodEnrollKey \{ get; set; \} = "";/, 'the last-good key lives in state.json');
+  const loadAt = WORKER.indexOf('_state = AgentState.Load();');
+  const guardAt = WORKER.indexOf('EnrollKeyGuard.Apply(_state)');
+  assert.ok(loadAt > 0 && guardAt > loadAt, 'the guard runs after the state file is loaded');
+  assert.match(WORKER, /if \(enrollKeyGuard == "restored"\)\s*\{[\s\S]{0,400}_cfg = Config\.Load\(\);/, 'a restored key is picked up for this run');
+  assert.match(GUARD, /public const string Placeholder = "8WESTIT-ENROLLKEY-PLACEHOLDER-0000000000000000000000000000000000";/,
+    'the placeholder matches Product.wxs EnrollDefault');
+  assert.match(read('agent/installer/Product.wxs'), /EnrollDefault = "8WESTIT-ENROLLKEY-PLACEHOLDER-0000000000000000000000000000000000"/);
+  assert.match(GUARD, /if \(IsMissingOrPlaceholder\(registryValue\) && IsRealKey\(lastGood\)\) return Action\.RestoreRegistry;/,
+    'only a real remembered key is ever written back');
+  assert.doesNotMatch(GUARD, /\bLog\.|RuntimeDiagnostics\.Phase\(/, 'the guard itself logs nothing: it returns a key-free summary');
+  assert.doesNotMatch(WORKER, /(Log\.\w+|RuntimeDiagnostics\.Phase)\([^;]*(LastGoodEnrollKey|_cfg\.EnrollKey)/, 'Worker.cs never logs the key or puts it in diagnostics');
+});
+

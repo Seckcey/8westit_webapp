@@ -243,6 +243,20 @@ namespace EightWest.Agent
                     _state = AgentState.Load();
                     RuntimeDiagnostics.Phase("state_loaded",
                         "enrolled=" + (_state.IsEnrolled ? "true" : "false"));
+                    // Remember the real enrollment key, or put it back if an installer left its
+                    // placeholder (EnrollKeyGuard). The key itself is never logged.
+                    var enrollKeyGuard = EnrollKeyGuard.Apply(_state);
+                    RuntimeDiagnostics.Phase("enroll_key_guard_checked", enrollKeyGuard);
+                    if (enrollKeyGuard == "restored")
+                    {
+                        Log.Warn("The enrollment key in the registry was missing or an installer placeholder. "
+                            + "It was restored from the agent's saved copy.");
+                        _cfg = Config.Load();   // pick the restored key up for this run
+                    }
+                    else if (enrollKeyGuard.StartsWith("failed:", StringComparison.Ordinal))
+                    {
+                        Log.Warn("The enrollment key check could not run (" + enrollKeyGuard + ").");
+                    }
                     EnsureRustDeskManager();
                     PatchManager.Init(_cfg.PortalUrl, () => _state.AuthToken);   // patch jobs self-report
                     WingetManager.Init(_cfg.PortalUrl, () => _state.AuthToken);  // winget jobs self-report
