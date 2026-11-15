@@ -38,37 +38,94 @@ namespace EightWest.Agent.Tests
         internal const int CrashExitCode = 2;
 
         /// <summary>
-        /// PURE: what a real-registry check does with an error it could not get past. Where registry
-        /// access is denied (a sandbox) the check is skipped with its reason; in CI, where the
-        /// registry is available, the same error is a failure, so a skip can never hide the check
-        /// there. Any other error is a failure. Neither is ever left unhandled.
+        /// Set to 1 (or true) by a sandbox that denies registry access, to let the real-key checks
+        /// be skipped there. Without it a denied test key is a failure. Never honoured in CI.
         /// </summary>
-        internal static string RegistryProblemKind(Exception ex, bool ci)
+        internal const string SandboxVariable = "MILEPOST_HARNESS_SANDBOX";
+
+        /// <summary>PURE: is an environment flag on? "1" or "true", trimmed, in any letter case.</summary>
+        internal static bool EnvFlagOn(string value)
         {
-            bool denied = ex is UnauthorizedAccessException || ex is System.Security.SecurityException;
-            return denied && !ci ? "skip" : "fail";
+            if (value == null) return false;
+            value = value.Trim();
+            return value == "1" || string.Equals(value, "true", StringComparison.OrdinalIgnoreCase);
         }
 
-        private static bool RunningInCi()
+        /// <summary>PURE: is this a CI run? GitHub Actions, Azure Pipelines, or the common CI flag.</summary>
+        internal static bool CiDetected(Func<string, string> env)
         {
-            return string.Equals(Environment.GetEnvironmentVariable("CI"), "true", StringComparison.OrdinalIgnoreCase)
-                   || string.Equals(Environment.GetEnvironmentVariable("GITHUB_ACTIONS"), "true", StringComparison.OrdinalIgnoreCase);
+            return EnvFlagOn(env("CI")) || EnvFlagOn(env("GITHUB_ACTIONS")) || EnvFlagOn(env("TF_BUILD"));
         }
 
-        /// <summary>Report an error from a real-registry check as a skipped or failed line, with its reason.</summary>
-        private static void ReportRegistryProblem(string what, Exception ex)
+        /// <summary>
+        /// PURE: what a real-key check does when the harness could not create or open its OWN
+        /// throwaway registry key. It fails by default. It is skipped only where a sandbox has said
+        /// so (SandboxVariable) and the run is not CI, so a skip can never hide the check where the
+        /// registry is available.
+        /// </summary>
+        internal static string TestKeyDeniedKind(bool sandboxDeclared, bool ci)
         {
-            string reason = ex.GetType().Name + ": " + ex.Message;
-            if (RegistryProblemKind(ex, RunningInCi()) == "skip")
+            return sandboxDeclared && !ci ? "skip" : "fail";
+        }
+
+        /// <summary>The harness's own work on its throwaway registry key was denied (see TestKey).</summary>
+        private sealed class TestKeyDenied : Exception
+        {
+            public TestKeyDenied(Exception inner) : base(inner.GetType().Name + ": " + inner.Message, inner) { }
+        }
+
+        /// <summary>
+        /// Run one of the harness's OWN steps on its throwaway registry key: creating it, seeding it,
+        /// or changing a value between checks. Only a denial here is marked as TestKeyDenied. The
+        /// code under test is never run through this, so anything it throws stays a failure.
+        /// </summary>
+        private static void TestKey(Action step)
+        {
+            try { step(); }
+            catch (UnauthorizedAccessException ex) { throw new TestKeyDenied(ex); }
+            catch (System.Security.SecurityException ex) { throw new TestKeyDenied(ex); }
+        }
+
+        /// <summary>
+        /// Run a check against a real throwaway registry key so that it can never crash the harness.
+        /// A denied test key (TestKeyDenied) is skipped or failed by TestKeyDeniedKind. Anything else
+        /// the body throws, including an access error from the code under test, is a failure. The
+        /// clean-up always runs, and an error in it never replaces the one from the body.
+        /// </summary>
+        private static void RealKeyCheck(string what, Action body, Action cleanup)
+        {
+            try { body(); }
+            catch (TestKeyDenied ex)
             {
-                _skipped++;
-                Console.WriteLine("SKIP  " + what + " (registry access was denied here; " + reason + ")");
+                if (TestKeyDeniedKind(EnvFlagOn(Environment.GetEnvironmentVariable(SandboxVariable)),
+                        CiDetected(Environment.GetEnvironmentVariable)) == "skip")
+                {
+                    _skipped++;
+                    Console.WriteLine("SKIP  " + what + " (this sandbox denies the harness its test registry key; " + ex.Message + ")");
+                }
+                else
+                {
+                    _failed++;
+                    Console.WriteLine("FAIL  " + what + " could not create or open its test registry key (" + ex.Message + "). "
+                        + "In a sandbox that denies registry access, set " + SandboxVariable + "=1 to skip it; that is never honoured in CI.");
+                }
             }
-            else
+            catch (Exception ex)
             {
                 _failed++;
-                Console.WriteLine("FAIL  " + what + " stopped on " + reason);
+                Console.WriteLine("FAIL  " + what + " stopped on " + ex.GetType().Name + ": " + ex.Message);
             }
+            finally
+            {
+                try { cleanup(); } catch { }
+            }
+        }
+
+        /// <summary>PURE: the last line of the run. "ALL n ASSERTIONS PASSED" only when nothing failed and nothing was skipped.</summary>
+        internal static string SummaryLine(int passed, int failed, int skipped)
+        {
+            if (failed > 0) return failed + " FAILED / " + passed + " passed" + (skipped > 0 ? ", " + skipped + " SKIPPED" : "");
+            return skipped > 0 ? passed + " passed, " + skipped + " SKIPPED" : "ALL " + passed + " ASSERTIONS PASSED";
         }
 
         private const uint SEM_FAILCRITICALERRORS = 0x0001, SEM_NOGPFAULTERRORBOX = 0x0002, SEM_NOOPENFILEERRORBOX = 0x8000;
@@ -211,23 +268,26 @@ namespace EightWest.Agent.Tests
         private static int Main(string[] args)
         {
             InstallCrashGuard();
+            // Self-tests of the crash guard: this harness runs itself with one of these and checks
+            // that it gets an exit code and a FATAL line back, not a crash dialog. The first two
+            // are outside the try below on purpose, so they reach the unhandled-error handler.
+            if (args.Length == 1 && args[0] == "--crash-selftest-main")
+                throw new InvalidOperationException("crash guard self-test (main thread)");
+            if (args.Length == 1 && args[0] == "--crash-selftest-thread")
+            {
+                new Thread(() => { throw new InvalidOperationException("crash guard self-test (worker thread)"); }).Start();
+                Thread.Sleep(20000);
+                return 0;   // never reached: the guard exits the process first
+            }
             try
             {
-                // Self-tests of the crash guard: this harness runs itself with one of these and
-                // checks that it gets an exit code and a FATAL line back, not a crash dialog.
-                if (args.Length == 1 && args[0] == "--crash-selftest-main")
-                    throw new InvalidOperationException("crash guard self-test (main thread)");
-                if (args.Length == 1 && args[0] == "--crash-selftest-thread")
-                {
-                    new Thread(() => { throw new InvalidOperationException("crash guard self-test (worker thread)"); }).Start();
-                    Thread.Sleep(20000);
-                    return 0;   // never reached: the guard exits the process first
-                }
+                if (args.Length == 1 && args[0] == "--crash-selftest-run")
+                    throw new InvalidOperationException("crash guard self-test (inside the run)");
                 return RunAll(args);
             }
             catch (Exception ex)
             {
-                Console.WriteLine("FATAL  the harness stopped on an unhandled error after " + _passed + " passed, " + _failed + " failed:");
+                Console.WriteLine("FATAL  the harness run stopped on an error after " + _passed + " passed, " + _failed + " failed:");
                 Console.WriteLine(ex.ToString());
                 return CrashExitCode;
             }
@@ -6255,17 +6315,21 @@ namespace EightWest.Agent.Tests
                 // A REAL key: a throwaway key under HKCU, seeded with the kind of rule that exposed the
                 // enrollment key (BUILTIN\Users read), then restricted by the production code path.
                 var tempKey = @"Software\MilepostAgentTests-" + Guid.NewGuid().ToString("N");
-                try
+                RealKeyCheck("the real-key registry lock check", () =>
                 {
-                    using (var created = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(tempKey))
+                    // The harness's own seeding of its key: a denial here is not the code under test.
+                    TestKey(() =>
                     {
-                        var seeded = created.GetAccessControl();
-                        seeded.AddAccessRule(new System.Security.AccessControl.RegistryAccessRule(
-                            new System.Security.Principal.SecurityIdentifier("S-1-5-32-545"), RegistryRights.ReadKey,
-                            System.Security.AccessControl.InheritanceFlags.ContainerInherit,
-                            System.Security.AccessControl.PropagationFlags.None, System.Security.AccessControl.AccessControlType.Allow));
-                        created.SetAccessControl(seeded);
-                    }
+                        using (var created = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(tempKey))
+                        {
+                            var seeded = created.GetAccessControl();
+                            seeded.AddAccessRule(new System.Security.AccessControl.RegistryAccessRule(
+                                new System.Security.Principal.SecurityIdentifier("S-1-5-32-545"), RegistryRights.ReadKey,
+                                System.Security.AccessControl.InheritanceFlags.ContainerInherit,
+                                System.Security.AccessControl.PropagationFlags.None, System.Security.AccessControl.AccessControlType.Allow));
+                            created.SetAccessControl(seeded);
+                        }
+                    });
                     Assert(AgentRegistryAcl.ApplyTo(Microsoft.Win32.Registry.CurrentUser, tempKey) == "restricted",
                         "a real key carrying Users read is restricted and verified");
                     using (var reopened = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(tempKey,
@@ -6285,9 +6349,7 @@ namespace EightWest.Agent.Tests
                         "a second pass finds the real key already restricted and rewrites nothing");
                     Assert(AgentRegistryAcl.ApplyTo(Microsoft.Win32.Registry.CurrentUser, tempKey + "-absent") == "missing",
                         "a key that does not exist is reported missing, not created");
-                }
-                catch (Exception ex) { ReportRegistryProblem("the real-key registry lock check", ex); }
-                finally
+                }, () =>
                 {
                     // The creator owns the key, so it may rewrite the DACL to get delete access back.
                     try
@@ -6309,56 +6371,101 @@ namespace EightWest.Agent.Tests
                         Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(tempKey, false);
                     }
                     catch { }
-                }
+                });
             }
 
             Console.WriteLine("== Harness: a denied registry or an unhandled error never becomes a crash dialog ==");
             {
-                Assert(RegistryProblemKind(new UnauthorizedAccessException("denied"), ci: false) == "skip"
-                       && RegistryProblemKind(new System.Security.SecurityException("denied"), ci: false) == "skip",
-                    "registry access denied outside CI (a sandbox) skips the real-key check, with its reason");
-                Assert(RegistryProblemKind(new UnauthorizedAccessException("denied"), ci: true) == "fail"
-                       && RegistryProblemKind(new System.Security.SecurityException("denied"), ci: true) == "fail",
-                    "in CI the same denial is a failure, so a skip cannot hide the check there");
-                Assert(RegistryProblemKind(new IOException("gone"), ci: false) == "fail"
-                       && RegistryProblemKind(new InvalidOperationException("bug"), ci: false) == "fail"
-                       && RegistryProblemKind(new NullReferenceException(), ci: true) == "fail",
-                    "any other error in a real-key check is a failure, never a skip");
-                // The reporting itself, with its line captured so this self-test never prints a
-                // SKIP or FAIL line of its own, and with the counters put back afterwards.
-                int skippedBefore = _skipped, failedBefore = _failed;
-                var realOut = Console.Out;
-                var captured = new StringWriter();
-                bool reportedOnce;
+                Assert(EnvFlagOn("1") && EnvFlagOn("true") && EnvFlagOn("True") && EnvFlagOn(" TRUE ") && EnvFlagOn("1 "),
+                    "an environment flag is on for 1 or true, trimmed, in any letter case");
+                Assert(!EnvFlagOn(null) && !EnvFlagOn("") && !EnvFlagOn("0") && !EnvFlagOn("false") && !EnvFlagOn("yes") && !EnvFlagOn("11"),
+                    "and off for anything else");
+                Func<string, string, Func<string, string>> envWith = (name, value) => n => n == name ? value : null;
+                Assert(CiDetected(envWith("CI", "true")) && CiDetected(envWith("CI", "1")) && CiDetected(envWith("CI", " True "))
+                       && CiDetected(envWith("GITHUB_ACTIONS", "true")) && CiDetected(envWith("TF_BUILD", "True")),
+                    "CI is recognised from CI, GITHUB_ACTIONS or TF_BUILD");
+                Assert(!CiDetected(envWith("CI", "")) && !CiDetected(envWith("CI", "false")) && !CiDetected(envWith("OTHER", "true")),
+                    "and not from anything else");
+                Assert(TestKeyDeniedKind(sandboxDeclared: false, ci: false) == "fail",
+                    "a denied test key is a failure by default");
+                Assert(TestKeyDeniedKind(sandboxDeclared: true, ci: false) == "skip",
+                    "it is skipped only where a sandbox has declared itself");
+                Assert(TestKeyDeniedKind(sandboxDeclared: true, ci: true) == "fail" && TestKeyDeniedKind(sandboxDeclared: false, ci: true) == "fail",
+                    "and never in CI, so a skip cannot hide the check there");
+                Assert(SummaryLine(10, 0, 0) == "ALL 10 ASSERTIONS PASSED" && SummaryLine(10, 0, 2) == "10 passed, 2 SKIPPED"
+                       && SummaryLine(10, 1, 0) == "1 FAILED / 10 passed" && SummaryLine(10, 1, 2) == "1 FAILED / 10 passed, 2 SKIPPED",
+                    "the last line says ALL PASSED only when nothing failed and nothing was skipped");
+
+                // RealKeyCheck itself. Its lines are captured, so these self-tests never print a SKIP
+                // or FAIL line of their own, and the counters are put back afterwards.
+                Func<Action, Action, Tuple<string, int, int>> probe = (body, cleanup) =>
+                {
+                    int skippedBefore = _skipped, failedBefore = _failed;
+                    var realOut = Console.Out;
+                    var captured = new StringWriter();
+                    try
+                    {
+                        Console.SetOut(captured);
+                        RealKeyCheck("a probe check", body, cleanup);
+                        return Tuple.Create(captured.ToString(), _skipped - skippedBefore, _failed - failedBefore);
+                    }
+                    finally
+                    {
+                        Console.SetOut(realOut);
+                        _skipped = skippedBefore; _failed = failedBefore;
+                    }
+                };
+                Action nothing = () => { };
+                var fromCodeUnderTest = probe(() => { throw new UnauthorizedAccessException("thrown by the code under test"); }, nothing);
+                Assert(fromCodeUnderTest.Item2 == 0 && fromCodeUnderTest.Item3 == 1
+                       && fromCodeUnderTest.Item1.StartsWith("FAIL  a probe check stopped on UnauthorizedAccessException: thrown by the code under test", StringComparison.Ordinal),
+                    "an access error thrown by the code under test is a FAILURE, never a skip");
+                var securityFromCode = probe(() => { throw new System.Security.SecurityException("thrown by the code under test"); }, nothing);
+                Assert(securityFromCode.Item2 == 0 && securityFromCode.Item3 == 1, "and so is a security error from it");
+                bool sandboxHere = TestKeyDeniedKind(EnvFlagOn(Environment.GetEnvironmentVariable(SandboxVariable)),
+                    CiDetected(Environment.GetEnvironmentVariable)) == "skip";
+                var deniedKey = probe(() => TestKey(() => { throw new UnauthorizedAccessException("test key denied"); }), nothing);
+                Assert(deniedKey.Item1.Contains("UnauthorizedAccessException: test key denied")
+                       && (sandboxHere
+                           ? deniedKey.Item2 == 1 && deniedKey.Item3 == 0 && deniedKey.Item1.StartsWith("SKIP  a probe check", StringComparison.Ordinal)
+                           : deniedKey.Item2 == 0 && deniedKey.Item3 == 1 && deniedKey.Item1.StartsWith("FAIL  a probe check could not create or open its test registry key", StringComparison.Ordinal)
+                             && deniedKey.Item1.Contains(SandboxVariable + "=1")),
+                    "only a denial of the harness's own test key can be a skip, and here it is " + (sandboxHere ? "skipped (declared sandbox)" : "a failure that says how to declare a sandbox"));
+                bool passedThrough = false;
+                try { TestKey(() => { throw new IOException("not a denial"); }); }
+                catch (IOException) { passedThrough = true; }
+                Assert(passedThrough, "an error on the test key that is not a denial is passed on unchanged, and so fails");
+                bool cleanedUp = false, threwOut = false;
+                Tuple<string, int, int> cleanupThrows = null;
                 try
                 {
-                    Console.SetOut(captured);
-                    ReportRegistryProblem("a denied registry check", new UnauthorizedAccessException("self-test reason"));
-                    reportedOnce = RunningInCi()
-                        ? _failed == failedBefore + 1 && _skipped == skippedBefore
-                        : _skipped == skippedBefore + 1 && _failed == failedBefore;
+                    cleanupThrows = probe(() => { throw new InvalidOperationException("the original error"); },
+                        () => { cleanedUp = true; throw new IOException("the clean-up error"); });
                 }
-                finally
-                {
-                    Console.SetOut(realOut);
-                    _skipped = skippedBefore; _failed = failedBefore;
-                }
-                string reportedLine = captured.ToString();
-                Assert(reportedOnce, "a denied check is counted once, as skipped (or failed in CI), and the run carries on");
-                Assert(reportedLine.StartsWith(RunningInCi() ? "FAIL  a denied registry check" : "SKIP  a denied registry check", StringComparison.Ordinal)
-                       && reportedLine.Contains("UnauthorizedAccessException: self-test reason"),
-                    "and its line names the check and the reason");
+                catch (Exception) { threwOut = true; }
+                Assert(!threwOut && cleanedUp && cleanupThrows != null && cleanupThrows.Item3 == 1
+                       && cleanupThrows.Item1.Contains("the original error") && !cleanupThrows.Item1.Contains("the clean-up error"),
+                    "a clean-up that throws never replaces the original error and never escapes");
+                bool cleanedAfterPass = false;
+                var clean = probe(nothing, () => { cleanedAfterPass = true; });
+                Assert(cleanedAfterPass && clean.Item1 == "" && clean.Item2 == 0 && clean.Item3 == 0,
+                    "a check that passes prints nothing, counts nothing, and is still cleaned up");
+
                 try
                 {
-                    string mainOut, threadOut;
+                    string mainOut, threadOut, runOut;
                     int mainCode = RunSelf("--crash-selftest-main", out mainOut);
                     Assert(mainCode == CrashExitCode && mainOut.Contains("FATAL  the harness stopped on an unhandled error")
                            && mainOut.Contains("crash guard self-test (main thread)"),
-                        "an unhandled error on the main thread is written out and exits " + CrashExitCode + ", with no crash dialog");
+                        "an unhandled error on the main thread reaches the crash guard: written out, exit " + CrashExitCode + ", no crash dialog");
                     int threadCode = RunSelf("--crash-selftest-thread", out threadOut);
                     Assert(threadCode == CrashExitCode && threadOut.Contains("FATAL  the harness stopped on an unhandled error")
                            && threadOut.Contains("crash guard self-test (worker thread)"),
-                        "an unhandled error on another thread is written out and exits " + CrashExitCode + " too");
+                        "an unhandled error on another thread reaches it too");
+                    int runCode = RunSelf("--crash-selftest-run", out runOut);
+                    Assert(runCode == CrashExitCode && runOut.Contains("FATAL  the harness run stopped on an error")
+                           && runOut.Contains("crash guard self-test (inside the run)"),
+                        "an error thrown out of the run itself is written out and exits " + CrashExitCode);
                 }
                 catch (Exception ex)
                 {
@@ -6397,46 +6504,40 @@ namespace EightWest.Agent.Tests
                 // The real code path against a throwaway registry key and an isolated state folder.
                 var guardKey = @"Software\MilepostAgentTests-" + Guid.NewGuid().ToString("N");
                 var guardRoot = Path.Combine(Path.GetTempPath(), "mp-agent-enrollguard-" + Guid.NewGuid().ToString("N"));
-                Directory.CreateDirectory(guardRoot);
                 var guardPriorStorage = AgentState.StorageDirectoryOverrideForTests;
-                try
+                RealKeyCheck("the real-key enrollment key guard check", () =>
                 {
+                    Directory.CreateDirectory(guardRoot);
                     AgentState.StorageDirectoryOverrideForTests = guardRoot;
                     var guardState = new AgentState();
                     Assert(EnrollKeyGuard.ApplyTo(Microsoft.Win32.Registry.CurrentUser, guardKey, guardState, save: true) == "missing",
                         "a missing key is reported, not created");
-                    using (var created = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(guardKey))
-                        created.SetValue(EnrollKeyGuard.ValueName, realKey);
+                    TestKey(() => { using (var created = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(guardKey)) created.SetValue(EnrollKeyGuard.ValueName, realKey); });
                     Assert(EnrollKeyGuard.ApplyTo(Microsoft.Win32.Registry.CurrentUser, guardKey, guardState, save: true) == "saved"
                            && guardState.LastGoodEnrollKey == realKey, "the real key in the registry is remembered");
                     Assert(AgentState.Load().LastGoodEnrollKey == realKey, "and it is written to the state file");
                     Assert(EnrollKeyGuard.ApplyTo(Microsoft.Win32.Registry.CurrentUser, guardKey, guardState, save: true) == "none",
                         "a second pass changes nothing");
-                    using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(guardKey, true))
-                        k.SetValue(EnrollKeyGuard.ValueName, EnrollKeyGuard.Placeholder);   // what a template MSI upgrade would leave
+                    TestKey(() => { using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(guardKey, true)) k.SetValue(EnrollKeyGuard.ValueName, EnrollKeyGuard.Placeholder); });   // what a template MSI upgrade would leave
                     var restored = EnrollKeyGuard.ApplyTo(Microsoft.Win32.Registry.CurrentUser, guardKey, guardState, save: true);
                     using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(guardKey))
                         Assert(restored == "restored" && (string)k.GetValue(EnrollKeyGuard.ValueName) == realKey,
                             "a placeholder left by an upgrade is replaced by the remembered key");
                     Assert(!restored.Contains(realKey.Substring(0, 8)), "the summary never carries the key");
-                    using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(guardKey, true))
-                        k.DeleteValue(EnrollKeyGuard.ValueName);
+                    TestKey(() => { using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(guardKey, true)) k.DeleteValue(EnrollKeyGuard.ValueName); });
                     Assert(EnrollKeyGuard.ApplyTo(Microsoft.Win32.Registry.CurrentUser, guardKey, guardState, save: true) == "restored",
                         "a deleted value is put back too");
-                    using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(guardKey, true))
-                        k.SetValue(EnrollKeyGuard.ValueName, EnrollKeyGuard.Placeholder);
+                    TestKey(() => { using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(guardKey, true)) k.SetValue(EnrollKeyGuard.ValueName, EnrollKeyGuard.Placeholder); });
                     Assert(EnrollKeyGuard.ApplyTo(Microsoft.Win32.Registry.CurrentUser, guardKey, new AgentState(), save: false) == "none",
                         "with nothing remembered, the placeholder stays (nothing to restore from)");
                     Assert(EnrollKeyGuard.ApplyTo(Microsoft.Win32.Registry.CurrentUser, guardKey, null, save: false) == "none",
                         "no state, no action");
-                }
-                catch (Exception ex) { ReportRegistryProblem("the real-key enrollment key guard check", ex); }
-                finally
+                }, () =>
                 {
                     AgentState.StorageDirectoryOverrideForTests = guardPriorStorage;
                     try { Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(guardKey, false); } catch { }
                     try { Directory.Delete(guardRoot, true); } catch { }
-                }
+                });
             }
 
             Console.WriteLine("== Phase 6.4: terminal grant construction (byte-exact pins) ==");
@@ -6838,11 +6939,7 @@ namespace EightWest.Agent.Tests
                 "no competing product reports none");
 
             Console.WriteLine();
-            if (_skipped > 0)
-                Console.WriteLine(_skipped + " check(s) SKIPPED on this machine (see the SKIP lines above for the reason).");
-            Console.WriteLine(_failed == 0
-                ? "ALL " + _passed + " ASSERTIONS PASSED"
-                : _failed + " FAILED / " + _passed + " passed");
+            Console.WriteLine(SummaryLine(_passed, _failed, _skipped));
             return _failed == 0 ? 0 : 1;
         }
 
