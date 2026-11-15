@@ -54,6 +54,14 @@ const { decode, makeEnvelope, encode, uuid, nowSec } = require('./protocol');
 
 const TERM_SUBKEY_CONTEXT = 'milepost-terminal-v1';
 const TERM_GRANT_KEY_CONTEXT = 'milepost-terminal-grant-v1';
+// Grant v2 (docs/TERMINAL_USER_SHELL_DESIGN.md §5): mode + role inside the signature, its own key
+// context. The backend still never verifies a grant's HMAC (it holds no agent key); it routes.
+const TERM_GRANT_V2_KEY_CONTEXT = 'milepost-terminal-grant-v2';
+const GRANT_MODES = ['system', 'user'];
+const GRANT_ROLES = ['admin', 'tech'];
+// The agent's signed open answer (§6), relayed to the portal untouched after a shape check.
+const ACK_USER_RE = /^[A-Za-z0-9 ._@\\-]{1,64}$/;
+const ACK_SESSION_MAX = 2147483647;
 const TERM_TOKEN_VERSION = 1;
 const TERM_PURPOSE_GRANT = 'term_grant';
 const TERM_PURPOSE_TICKET = 'term_ticket';
@@ -164,8 +172,17 @@ function verifyPayload(key, token, now, purpose, idKeys, maxTtl) {
 function parseGrant(token, now) {
   if (typeof token !== 'string' || token.length > GRANT_MAX_CHARS) return { ok: false };
   const parts = token.split('.');
-  if (parts.length !== 7 || parts[0] !== 'v1') return { ok: false };
-  const [, agentId, userId, tenantId, snonce, exp, sig] = parts;
+  let agentId, userId, tenantId, snonce, exp, sig;
+  let version = 1, mode = 'system', role = 'admin';
+  if (parts.length === 7 && parts[0] === 'v1') {
+    [, agentId, userId, tenantId, snonce, exp, sig] = parts;
+  } else if (parts.length === 9 && parts[0] === 'v2') {
+    [, agentId, userId, tenantId, mode, role, snonce, exp, sig] = parts;
+    version = 2;
+    if (!GRANT_MODES.includes(mode) || !GRANT_ROLES.includes(role)) return { ok: false };
+  } else {
+    return { ok: false };
+  }
   for (const n of [agentId, userId, tenantId, exp]) {
     if (!POS_DECIMAL_RE.test(n)) return { ok: false };
   }
@@ -184,7 +201,25 @@ function parseGrant(token, now) {
       || !Number.isSafeInteger(grant.exp) || grant.exp <= 0) return { ok: false };
   if (grant.exp <= now) return { ok: false }; // expired (exclusive boundary)
   if (grant.exp - now > GRANT_MAX_FUTURE_SECS) return { ok: false }; // absurd future
+  // v1 keeps its exact historical shape; v2 adds what it names (v1 means SYSTEM + admin).
+  if (version === 2) Object.assign(grant, { version, mode, role });
   return { ok: true, grant };
+}
+
+/**
+ * Shape-check the agent's signed answer to a v2 open (design §6) and return just its four fields,
+ * or null. The portal verifies the proof with the agent's key; the backend cannot, but it refuses
+ * an answer that does not even name the grant's mode or has the wrong shape for it.
+ */
+function parseAckProof(d, grantMode) {
+  if (!d || typeof d !== 'object') return null;
+  const { mode, session, user, proof } = d;
+  if (mode !== grantMode) return null;
+  if (!Number.isInteger(session) || session < 0 || session > ACK_SESSION_MAX) return null;
+  if (typeof user !== 'string' || typeof proof !== 'string' || !LOWER_HEX_64_RE.test(proof)) return null;
+  if (mode === 'system' && (session !== 0 || user !== '')) return null;
+  if (mode === 'user' && (session === 0 || !ACK_USER_RE.test(user))) return null;
+  return { mode, session, user, proof };
 }
 
 /** Verify a browser ticket → { ok:true, ticket:{agent_id,tenant_id,snonce,iat,exp} }. */
@@ -211,6 +246,24 @@ function mintGrant(tokenDigest, { agentId, userId, tenantId, snonce, exp }) {
   const payload = `v1.${agentId}.${userId}.${tenantId}.${snonce}.${exp}`;
   const sig = crypto.createHmac('sha256', grantKey).update(payload, 'ascii').digest('hex');
   return `${payload}.${sig}`;
+}
+
+/** Test/contract helper: the v2 grant key (raw 32 bytes) from an agent token digest. */
+function grantKeyV2(tokenDigest) {
+  return crypto.createHmac('sha256', tokenDigest).update(TERM_GRANT_V2_KEY_CONTEXT, 'utf8').digest();
+}
+
+/** Test/contract helper: mint a v2 grant exactly as the portal does. */
+function mintGrantV2(tokenDigest, { agentId, userId, tenantId, mode, role, snonce, exp }) {
+  const payload = `v2.${agentId}.${userId}.${tenantId}.${mode}.${role}.${snonce}.${exp}`;
+  const sig = crypto.createHmac('sha256', grantKeyV2(tokenDigest)).update(payload, 'ascii').digest('hex');
+  return `${payload}.${sig}`;
+}
+
+/** Test/contract helper: the proof an agent signs over what it started. */
+function ackProof(tokenDigest, { snonce, mode, session, user }) {
+  const msg = `ack.v2.${snonce}.${mode}.${session}.${b64urlEncode(Buffer.from(user, 'utf8'))}`;
+  return crypto.createHmac('sha256', grantKeyV2(tokenDigest)).update(msg, 'ascii').digest('hex');
 }
 
 function mintTicket(key, { agentId, tenantId, snonce, iat, exp }) {
@@ -288,6 +341,8 @@ class TerminalManager {
       agentId,
       userId: v.grant.user_id,
       tenantId: v.grant.tenant_id,
+      grantVersion: v.grant.version || 1,
+      mode: v.grant.mode || 'system',
       snonce: v.grant.snonce,
       grantExp: v.grant.exp,
       state: 'pending', // pending → open → closed
@@ -327,7 +382,7 @@ class TerminalManager {
   }
 
   /** Resolve the ack waiter exactly once and settle the session accordingly. */
-  _finishOpen(session, result) {
+  _finishOpen(session, result, opts = {}) {
     if (!session.ackWaiter) return;
     clearTimeout(session.ackWaiter.timer);
     const resolve = session.ackWaiter.resolve;
@@ -341,7 +396,9 @@ class TerminalManager {
     } else {
       // Refused/timed-out open: tell an early-attached browser honestly, then drop.
       const reason = result.reason || 'error';
-      this.closeSession(session.sid, reason, { toAgent: false });
+      // The agent already refused (or never answered) — except when IT accepted but its answer
+      // failed the check, which must also stop the shell it started (opts.toAgent).
+      this.closeSession(session.sid, reason, { toAgent: opts.toAgent === true });
     }
     resolve(result);
   }
@@ -383,6 +440,18 @@ class TerminalManager {
         // ref must bind the ack to OUR term_open id (spec §1).
         if (session.state !== 'pending' || env.ref !== session.openId) return;
         if (d.accepted === true) {
+          if (session.grantVersion === 2) {
+            // A v2 open must carry the agent's signed answer for the grant's mode. Without one
+            // the session is torn down on both sides and the portal is told ack_invalid.
+            const ack = parseAckProof(d, session.mode);
+            if (!ack) {
+              this.log.warn('term_open_ack without a valid proof', { agent_id: session.agentId, sid: session.sid });
+              this._finishOpen(session, { status: 'refused', reason: 'ack_invalid' }, { toAgent: true });
+              return;
+            }
+            this._finishOpen(session, { status: 'opened', sid: session.sid, ack });
+            return;
+          }
           this._finishOpen(session, { status: 'opened', sid: session.sid });
         } else {
           this._finishOpen(session, { status: 'refused', reason: String(d.reason || 'conpty_failed') });
@@ -465,6 +534,17 @@ class TerminalManager {
       session.browser.sendClose(reason, exitCode);
     }
     this.log.info('term session closed', { agent_id: session.agentId, sid, reason });
+  }
+
+  /**
+   * Portal-initiated close (POST /svc-term-close): the portal found the agent's signed answer wrong
+   * after the open. Closes only a session that belongs to that agent; true when one was closed.
+   */
+  closeForPortal(agentId, sid, reason) {
+    const session = typeof sid === 'string' ? this.sessions.get(sid) : undefined;
+    if (!session || session.agentId !== agentId || session.state === 'closed') return false;
+    this.closeSession(sid, reason);
+    return true;
   }
 
   /** Server shutdown: tear everything down (agents also get a socket close anyway). */
@@ -689,6 +769,7 @@ class BrowserTermConnection {
 module.exports = {
   TERM_SUBKEY_CONTEXT,
   TERM_GRANT_KEY_CONTEXT,
+  TERM_GRANT_V2_KEY_CONTEXT,
   TERM_TOKEN_VERSION,
   TERM_PURPOSE_GRANT,
   TERM_PURPOSE_TICKET,
@@ -700,8 +781,12 @@ module.exports = {
   b64urlEncode,
   b64urlDecode,
   parseGrant,
+  parseAckProof,
   verifyTicket,
   mintGrant,
+  mintGrantV2,
+  grantKeyV2,
+  ackProof,
   mintTicket,
   newSnonce,
   TerminalManager,

@@ -34,7 +34,7 @@ check(($reg['macos_rustdesk_remote_in']['min_version'] ?? null) === '0.3.0'
       'A3b Mac remote-in has its independent 0.3.0 capability contract');
 check($reg['lan_scan']['min_version'] === '1.7.0', 'A4 lan_scan min matches the heartbeat 1.7.0+ comment');
 $mins = array_filter(array_column($reg, 'min_version'));
-check(count($mins) === 30, 'A5 documented minimum versions include native management capabilities');
+check(count($mins) === 31, 'A5 documented minimum versions include native management capabilities');
 check(($reg['macos_rustdesk_managed_credential']['min_version'] ?? null) === '0.6.0'
       && ($reg['macos_rustdesk_attended']['min_version'] ?? null) === '0.6.0'
       && ($reg['macos_westy_companion']['min_version'] ?? null) === '0.6.0'
@@ -43,6 +43,9 @@ check(($reg['macos_rustdesk_managed_credential']['min_version'] ?? null) === '0.
 check(isset($reg['terminal']) && $reg['terminal']['min_version'] === '1.24.0'
       && $reg['terminal']['platforms'] === ['windows'],
       'A5f the Phase 6.4 terminal row records its 1.24.0 minimum, Windows-only');
+check(isset($reg['terminal_user']) && $reg['terminal_user']['min_version'] === '1.27.0'
+      && $reg['terminal_user']['platforms'] === ['windows'],
+      'A5h the user shell (grant v2, signed open answer) records its 1.27.0 minimum, Windows-only');
 check(($reg['linux_host_health']['min_version'] ?? null) === '0.1.0'
       && ($reg['linux_host_health']['platforms'] ?? null) === ['linux'],
       'A5a Linux host health is an explicit Linux-only 0.1.0 capability');

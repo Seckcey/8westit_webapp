@@ -210,18 +210,19 @@ t('E: malformed snonce mints no grant', mp_term_mint_grant($V_DIGEST, 42, 7, 3, 
 t('F: open detail is mode + geometry only', mp_term_audit_open_detail('system', 120, 30) === 'mode=system cols=120 rows=30');
 t('F: unknown mode normalizes (never echoed raw)',
     mp_term_audit_open_detail('FAKE_CONTENT_MUST_NOT_LEAK', 80, 24) === 'mode=unknown cols=80 rows=24');
-t('F: close detail shape', mp_term_audit_close_detail('idle', 812) === 'reason=idle duration=812');
+t('F: close detail shape', mp_term_audit_close_detail('system', 'idle', 812) === 'mode=system reason=idle duration=812');
+t('F: close detail normalizes an unknown mode', mp_term_audit_close_detail('FAKE_CONTENT_MUST_NOT_LEAK', 'idle', 1) === 'mode=unknown reason=idle duration=1');
 t('F: unknown close reason normalizes (never echoed raw)',
-    mp_term_audit_close_detail('FAKE_CONTENT_MUST_NOT_LEAK', 1) === 'reason=error duration=1');
-t('F: duration clamps to the 2 h hard cap', mp_term_audit_close_detail('max_age', 999999) === 'reason=max_age duration=7200');
-t('F: negative duration clamps to 0', mp_term_audit_close_detail('user_close', -5) === 'reason=user_close duration=0');
+    mp_term_audit_close_detail('user', 'FAKE_CONTENT_MUST_NOT_LEAK', 1) === 'mode=user reason=error duration=1');
+t('F: duration clamps to the 2 h hard cap', mp_term_audit_close_detail('system', 'max_age', 999999) === 'mode=system reason=max_age duration=7200');
+t('F: negative duration clamps to 0', mp_term_audit_close_detail('system', 'user_close', -5) === 'mode=system reason=user_close duration=0');
 foreach (['shell_exited', 'socket_lost', 'idle', 'max_age', 'busy', 'unsupported', 'grant_invalid', 'conpty_failed'] as $r) {
     if (!in_array($r, mp_term_close_reasons(), true)) { t("F: close vocabulary covers $r", false); break; }
 }
 t('F: close vocabulary covers every spec §1/§2/§6 reason', true);
 $ref = new ReflectionFunction('mp_term_audit_close_detail');
-t('F: close-detail signature cannot receive content', $ref->getNumberOfParameters() === 2
-    && array_map(static fn($p) => $p->getName(), $ref->getParameters()) === ['reason', 'durationSecs']);
+t('F: close-detail signature cannot receive content', $ref->getNumberOfParameters() === 3
+    && array_map(static fn($p) => $p->getName(), $ref->getParameters()) === ['mode', 'reason', 'durationSecs']);
 $ref = new ReflectionFunction('mp_term_audit_open_detail');
 t('F: open-detail signature cannot receive content', $ref->getNumberOfParameters() === 3
     && array_map(static fn($p) => $p->getName(), $ref->getParameters()) === ['mode', 'cols', 'rows']);
@@ -253,6 +254,70 @@ t('G: ws origin rejects non-wss', mp_term_ws_origin('https://rt.example.test/ter
 t('G: ws origin rejects junk', mp_term_ws_origin('wss://evil host/term') === '');
 t('G: session limits match the spec (15 min idle, 2 h cap, 2 sessions)',
     MP_TERM_IDLE_SECS === 900 && MP_TERM_MAX_AGE_SECS === 7200 && MP_TERM_MAX_SESSIONS === 2);
+
+/* ── I. Grant v2 + the agent's signed answer (design §5–§6). Reference values were produced by an
+   independent Node crypto script from the same inputs as the v1 golden grant; the RT backend's JS
+   suite and the agent's C# harness pin the same strings. ─────────────────────────────────────── */
+$V2_DERIVED  = 'b3e07bfb0be64a35dfde9cf911dd85b79af9f215125b38313b47f1ed3596525f';
+$V2_USER = 'v2.42.7.3.user.tech.AAECAwQFBgcICQoLDA0ODw.1767225600.859d808df040a50856a9aff480947a9fa49abdb4d41432090d4efcb88a4b6374';
+$V2_SYS  = 'v2.42.7.3.system.admin.AAECAwQFBgcICQoLDA0ODw.1767225600.8fcc67850646696379108fa859cb57d300655732aa3f1978b72ccc15be3066a9';
+$V2_PROOF_USER = '8b8249598393a7d3e6c57b25de9f2a99f3785260add44d8c3157d79ec7b1d7da'; // user, session 2, CONTOSO\bob
+$V2_PROOF_SYS  = '6cbe168d444e835876d0a81dd9e39ba6624f5e0470a859dd591fe181ab9e08bf'; // system, session 0, ''
+$G2_NOW = $V_GRANT_EXP - 120;
+t('I: v2 key context is milepost-terminal-grant-v2', MP_TERM_GRANT_V2_KEY_CONTEXT === 'milepost-terminal-grant-v2');
+t('I: v2 grant key matches the Node reference', bin2hex(mp_term_grant_key_v2($V_DIGEST)) === $V2_DERIVED);
+t('I: v2 user/tech grant matches the golden vector',
+    mp_term_mint_grant_v2($V_DIGEST, 42, 7, 3, 'user', 'tech', $V_SNONCE, $G2_NOW) === $V2_USER);
+t('I: v2 system/admin grant matches the golden vector',
+    mp_term_mint_grant_v2($V_DIGEST, 42, 7, 3, 'system', 'admin', $V_SNONCE, $G2_NOW) === $V2_SYS);
+$vg = mp_term_verify_grant_v2($V_DIGEST, $V2_USER, $G2_NOW + 1);
+t('I: v2 grant verifies with mode and role', $vg !== null && $vg['mode'] === 'user' && $vg['role'] === 'tech'
+    && $vg['agent_id'] === 42 && $vg['user_id'] === 7 && $vg['tenant_id'] === 3);
+t('I: rewriting the mode breaks the signature',
+    mp_term_verify_grant_v2($V_DIGEST, str_replace('.user.tech.', '.system.tech.', $V2_USER), $G2_NOW + 1) === null);
+t('I: rewriting the role breaks the signature',
+    mp_term_verify_grant_v2($V_DIGEST, str_replace('.user.tech.', '.user.admin.', $V2_USER), $G2_NOW + 1) === null);
+t('I: a v2 grant is not a v1 grant', mp_term_verify_grant($V_DIGEST, $V2_USER, $G2_NOW + 1) === null);
+t('I: a v1 grant is not a v2 grant', mp_term_verify_grant_v2($V_DIGEST, $V_GRANT, $G2_NOW + 1) === null);
+t('I: v2 grant expires at exp (exclusive)', mp_term_verify_grant_v2($V_DIGEST, $V2_USER, $V_GRANT_EXP) === null);
+t('I: v2 grant under another agent key fails', mp_term_verify_grant_v2(hash('sha256', 'other'), $V2_USER, $G2_NOW + 1) === null);
+t('I: unknown mode cannot mint', mp_term_mint_grant_v2($V_DIGEST, 42, 7, 3, 'root', 'admin', $V_SNONCE, $G2_NOW) === '');
+t('I: unknown role cannot mint', mp_term_mint_grant_v2($V_DIGEST, 42, 7, 3, 'user', 'customer', $V_SNONCE, $G2_NOW) === '');
+t('I: bad digest cannot mint', mp_term_mint_grant_v2('', 42, 7, 3, 'user', 'tech', $V_SNONCE, $G2_NOW) === '');
+t('I: user proof matches the Node reference',
+    mp_term_ack_proof($V_DIGEST, $V_SNONCE, 'user', 2, 'CONTOSO\\bob') === $V2_PROOF_USER);
+t('I: system proof matches the Node reference',
+    mp_term_ack_proof($V_DIGEST, $V_SNONCE, 'system', 0, '') === $V2_PROOF_SYS);
+$ackU = ['ok' => true, 'sid' => 'x', 'mode' => 'user', 'session' => 2, 'user' => 'CONTOSO\\bob', 'proof' => $V2_PROOF_USER];
+$ackS = ['ok' => true, 'sid' => 'x', 'mode' => 'system', 'session' => 0, 'user' => '', 'proof' => $V2_PROOF_SYS];
+t('I: a good user answer verifies',
+    mp_term_verify_ack($V_DIGEST, $V_SNONCE, 'user', $ackU) === ['mode' => 'user', 'session' => 2, 'user' => 'CONTOSO\\bob']);
+t('I: a good system answer verifies',
+    mp_term_verify_ack($V_DIGEST, $V_SNONCE, 'system', $ackS) === ['mode' => 'system', 'session' => 0, 'user' => '']);
+t('I: an answer for the other mode is refused', mp_term_verify_ack($V_DIGEST, $V_SNONCE, 'system', $ackU) === null
+    && mp_term_verify_ack($V_DIGEST, $V_SNONCE, 'user', $ackS) === null);
+t('I: a missing proof is refused',
+    mp_term_verify_ack($V_DIGEST, $V_SNONCE, 'user', array_diff_key($ackU, ['proof' => 1])) === null);
+t('I: a changed session is refused', mp_term_verify_ack($V_DIGEST, $V_SNONCE, 'user', ['session' => 3] + $ackU) === null);
+t('I: a changed user is refused', mp_term_verify_ack($V_DIGEST, $V_SNONCE, 'user', ['user' => 'CONTOSO\\eve'] + $ackU) === null);
+t('I: another session nonce is refused', mp_term_verify_ack($V_DIGEST, 'AAAAAAAAAAAAAAAAAAAAAA', 'user', $ackU) === null);
+t('I: a string session is refused', mp_term_verify_ack($V_DIGEST, $V_SNONCE, 'user', ['session' => '2'] + $ackU) === null);
+t('I: a user shell in session 0 is refused', mp_term_verify_ack($V_DIGEST, $V_SNONCE, 'user',
+    ['session' => 0, 'proof' => mp_term_ack_proof($V_DIGEST, $V_SNONCE, 'user', 0, 'CONTOSO\\bob')] + $ackU) === null);
+t('I: a user name outside the audit charset is refused even when signed', mp_term_verify_ack($V_DIGEST, $V_SNONCE, 'user',
+    ['user' => "bob\nx", 'proof' => mp_term_ack_proof($V_DIGEST, $V_SNONCE, 'user', 2, "bob\nx")] + $ackU) === null);
+t('I: user names are limited to 64 characters', mp_term_user_name_ok(str_repeat('a', 65)) === false
+    && mp_term_user_name_ok(str_repeat('a', 64)) === true && mp_term_user_name_ok('') === false);
+t('I: a system answer naming a user is refused', mp_term_verify_ack($V_DIGEST, $V_SNONCE, 'system',
+    ['user' => 'bob', 'proof' => mp_term_ack_proof($V_DIGEST, $V_SNONCE, 'system', 0, 'bob')] + $ackS) === null);
+t('I: opened detail (user, signed)',
+    mp_term_audit_opened_detail('user', 2, 'CONTOSO\\bob', true) === 'mode=user session=2 user=CONTOSO\\bob proof=signed');
+t('I: opened detail (system, v1)', mp_term_audit_opened_detail('system', 0, '', false) === 'mode=system proof=none');
+t('I: opened detail never echoes a bad user name',
+    mp_term_audit_opened_detail('user', 2, "x\ny", true) === 'mode=user session=2 user=unknown proof=signed');
+foreach (['no_user_session', 'ambiguous_session', 'user_is_admin', 'user_token_failed', 'mode_unsupported', 'ack_invalid'] as $r) {
+    t("I: close vocabulary covers $r", in_array($r, mp_term_close_reasons(), true));
+}
 
 echo "\n";
 if ($FAIL > 0) { echo "PHASE 6.4 TERMINAL GRANT TESTS FAILED: $FAIL of " . ($PASS + $FAIL) . " failed.\n"; exit(1); }
