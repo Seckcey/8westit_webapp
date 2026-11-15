@@ -13,6 +13,12 @@ $q->execute([tenant_require(), tenant_require(), $id]);
 $agent = $q->fetch(PDO::FETCH_ASSOC);
 if (!is_array($agent) || !in_array(mp_agent_platform($agent), ['linux', 'macos'], true)) { http_response_code(404); exit('Computer not found.'); }
 $platform = mp_agent_platform($agent);
+// An old section link lands on its section: Services is part of Run now, and Performance part of Details.
+$tabAlias = ['services' => ['run', 'services'], 'performance' => ['details', 'performance']][(string)($_GET['tab'] ?? '')] ?? null;
+if ($tabAlias !== null && ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET') {
+    header('Location: native_device.php?id=' . $id . '&tab=' . $tabAlias[0] . '#' . $tabAlias[1]);
+    exit;
+}
 $flash = null;
 $advice = null;
 if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
@@ -92,6 +98,6 @@ $tab = (string)($_GET['tab'] ?? 'overview');
 $selectedJob = (int)($_GET['job'] ?? 0);
 // Native job results poll our tenant-scoped endpoint. Keep external scripts and connections blocked.
 layout_header($agent['display_name'] ?: $agent['hostname'], $user, true, true, '', true);
-echo '<link rel="stylesheet" href="assets/css/computer.css?v=' . e(MP_ASSET_VER) . '-c12">';
+echo '<link rel="stylesheet" href="assets/css/computer.css?v=' . e(MP_ASSET_VER) . '-c13">';
 mp_native_workspace(compact('agent','user','flash','snapshot','history','trends','openAlerts','unavailable','csrf','healthPreview','previewKey','advice','inventory','inventoryAt','tab','selectedJob','remoteDecision'));
 layout_footer(true);

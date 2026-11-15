@@ -540,7 +540,7 @@ test('Computer page: an action bar by state, a facts strip, and five tabs over t
 
   // housekeeping: one style attribute left (the bar's width, a value), and the page's own stylesheet version
   assert.equal((page.match(/style="/g) || []).length, 1);
-  assert.ok(page.includes("assets/css/computer.css?v=' . e(MP_ASSET_VER) . '-c12\">';"));
+  assert.ok(page.includes("assets/css/computer.css?v=' . e(MP_ASSET_VER) . '-c13\">';"));
   assert.match(computerCss, /@media\(max-width:640px\)\{[\s\S]*\.cp-actions\{position:relative;display:grid;grid-template-columns:1fr 1fr;/, 'a phone gets two columns of buttons');
   assert.match(computerCss, /\.cp-tab-more\{display:none\}/, 'and the short tab label');
   assert.match(computerCss, /\.ep-windows \.ws-tabs\{flex-wrap:nowrap;width:100%\}\s*\.ep-windows \.ws-tabs \.ws-tab\{flex:1 1 auto;min-width:0;/, 'the five tabs share one row on a phone, whatever its font');
@@ -655,7 +655,7 @@ test('Mac and Linux page: the same head as the Windows page, with its own action
   assert.ok(endpointJs.includes("const menus = Array.from(root.querySelectorAll('[data-ep-menu]'));"));
   assert.ok(endpointJs.includes("if (!target || target.tagName !== 'DETAILS' || !target.hasAttribute('data-ep-target') || !root.contains(target)) return;"));
   assert.ok(nativePage.includes('assets/js/endpoint.js?v=<?= MP_ASSET_VER ?>-ep3"') && workspace.includes('assets/js/endpoint.js?v=<?= MP_ASSET_VER ?>-ep3"'), 'both pages load the changed script under a new version');
-  assert.ok(nativeDevice.includes("assets/css/computer.css?v=' . e(MP_ASSET_VER) . '-c12\">';"));
+  assert.ok(nativeDevice.includes("assets/css/computer.css?v=' . e(MP_ASSET_VER) . '-c13\">';"));
   // the way back up above the name keeps its "/" with the crumb before it on a phone: the client's name gives way
   assert.ok(computerCss.includes('.mp-crumbs:has(+ .cp-head) ol{flex-wrap:nowrap}')
     && computerCss.includes('.mp-crumbs:has(+ .cp-head) li:last-child a{display:block;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;line-height:36px}'));
@@ -719,7 +719,9 @@ test('Activity on a Mac or Linux computer: the same history as on Windows, its c
   assert.ok(activityTab.includes("mp_computer_activity_feed($id, ['platform' => $platform, 'jobs' => mp_native_activity_jobs($history, $url)]);"), 'the shared history, with the page\'s names');
   assert.ok(activityTab.includes('<h2 data-oa-after tabindex="-1">Activity</h2><button type="button" class="ep-button" data-tl-refresh>Refresh</button>'));
   assert.ok(!activityTab.includes('mp_native_workspace_history('), 'the old table is gone from Activity');
-  assert.ok(nativePage.includes("mp_native_workspace_history(array_slice($history, 0, 3), $url);"), 'Overview keeps its three most recent');
+  // Overview has no table of recent activity, as on the Windows page (P16 slice 3): "View all activity" in Needs attention
+  assert.ok(!nativePage.includes('mp_native_workspace_history') && !nativePage.includes('<h2>Recent activity</h2>'), 'no recent table on Overview');
+  assert.ok(nativePage.includes('<section class="ep-section"><div class="ep-section-head"><h2>Needs attention</h2><a href="<?= e($url . \'&tab=activity\') ?>">View all activity</a></div>'));
   assert.ok(nativePage.includes("require_once __DIR__ . '/computer_activity.php';") && nativePage.includes('assets/js/computer_activity.js?v=<?= MP_ASSET_VER ?>-ca2" defer>'));
   // a result still to come follows itself through endpoint.js, as the table's rows did
   assert.ok(activityTab.includes(`id="result-<?= (int)$job['id'] ?>"<?= $state[1] === 'pending' ? ' data-ep-job="' . (int)$job['id'] . '"' : '' ?>>`));
@@ -1088,7 +1090,30 @@ test('Small fixes: "Not reported" on usage tiles, a head level with the title, t
   const app = read('portal/public/assets/js/app.js');
   assert.ok(app.includes("span.textContent = has ? fmtPct(v) : 'Not reported';") && app.includes("d.logged_user ? d.logged_user : 'Not reported';"), 'and so does the live update');
   assert.match(computerCss, /\.ep-heading\{align-items:flex-start\}/, 'the head buttons sit level with the name');
-  assert.match(computerCss, /@media\(max-width:780px\)\{[\s\S]*\.ep-tabs\{flex-wrap:wrap;/, 'the Mac and Linux tabs wrap on a phone');
+  assert.match(computerCss, /@media\(max-width:780px\)\{[\s\S]*\.seg\.mp-tabs\.cp-tabs\{flex-wrap:wrap;width:auto;overflow:visible;/, 'the Mac and Linux tabs wrap on a phone');
+  // the Mac and Linux page: the same five tabs as Windows, in the suite's row of tabs (P16 slice 3)
+  const nativeTabs = read('portal/lib/native_workspace.php');
+  assert.ok(nativeTabs.includes("$tabs = ['overview' => 'Overview', 'software' => 'Updates and software', 'run' => 'Run', 'activity' => 'Activity', 'details' => 'Details'];"));
+  assert.ok(nativeTabs.includes("<?= mp_tabs('Computer sections', array_map(static fn(string $key): array => [$tabs[$key], $url . '&tab=' . $key, null, $key], array_keys($tabs)), $tab, 'cp-tabs') ?>") && !nativeTabs.includes('class="ep-tabs"'));
+  assert.ok(nativeTabs.includes("$tab = ['services' => 'run', 'performance' => 'details'][(string)($tab ?? '')] ?? (string)($tab ?? '');"), 'the old keys open their tab');
+  assert.ok(read('portal/public/native_device.php').includes("$tabAlias = ['services' => ['run', 'services'], 'performance' => ['details', 'performance']][(string)($_GET['tab'] ?? '')] ?? null;"), 'and an old link lands on its section');
+  assert.ok(agentPage.includes("'actions' => 'run', 'console' => 'run', 'scripts' => 'run', 'run' => 'run',") && agentPage.includes("'services' => 'run#services', 'software' => 'software', 'performance' => 'details#performance', 'details' => 'details'"), 'the Windows keys open the matching section on a Mac or Linux computer');
+  // both redirects are built from the integer id and a fixed map: no request input reaches Location
+  assert.ok(read('portal/public/native_device.php').includes("header('Location: native_device.php?id=' . $id . '&tab=' . $tabAlias[0] . '#' . $tabAlias[1]);") && read('portal/public/native_device.php').includes('$id = (int)($_GET[\'id\'] ?? 0);'));
+  assert.ok(agentPage.includes("header('Location: native_device.php?id=' . $id . '&tab=' . $nativeTab);") && /\]\[\$_GET\['tab'\] \?\? ''\] \?\? 'overview';/.test(agentPage));
+  // Run keeps exactly today's gates: the checks and the service list by their decision (role-aware), the service
+  // action and the script for administrators alone, each in the drawer with its typed confirmation
+  const runTab = nativeTabs.slice(nativeTabs.indexOf("<?php elseif ($tab === 'run'): ?>"), nativeTabs.indexOf("<?php elseif ($tab === 'activity'): ?>"));
+  assert.ok(runTab.includes("$checkButton('diagnostics', 'Run');") && runTab.includes("$checkButton('services', 'Refresh service list');"));
+  assert.ok(runTab.includes("$askButton('processes', 'Running processes');") && runTab.includes("$askButton('logs', 'Recent logs');"), 'the read-only checks open their drawers');
+  // a check that asks first says why when this computer cannot run it, as $checkButton does
+  assert.ok(nativeTabs.includes('data-ep-open="<?= e($op) ?>" aria-label="Run… <?= e($name) ?>"<?= $decision[\'ok\'] ? \'\' : \' disabled\' ?>>Run…</button><?php if (!$decision[\'ok\']): ?><p class="ep-muted ep-unavailable"><?= e($decision[\'reason\']) ?></p><?php endif; ?>'));
+  // the section is named as its tab is
+  assert.ok(!nativeTabs.includes('Software &amp; updates') && nativeTabs.includes('<h2>Updates and software</h2>') && nativeTabs.includes('Choose an available update from Updates and software.'));
+  assert.ok(/<\?php if \(\$isAdmin\): \?><p><button type="button" class="ep-button" data-ep-open="service_control">/.test(runTab), 'a service action: administrators');
+  assert.ok(/<\?php if \(\$isAdmin\): \?>\s*<section class="ep-section" id="run-script">/.test(runTab), 'a script: administrators');
+  assert.equal((runTab.match(/data-ep-open="(command|service_control)"/g) || []).length, 2, 'nothing else opens a change');
+  assert.ok(nativeTabs.includes("$decisions[$op] = mp_native_operation_decision($agent, $op, (string)$user['role'], $config);") && nativeTabs.includes('<?php if ($approval): ?><div class="ep-approval">'), 'the decisions and the typed confirmation are as they were');
   assert.match(computerCss, /html\[data-theme="dark"\] \.ep-windows \.mp-bar,[^{]*\{background:var\(--mp-control-border\)\}/, 'the empty part of a bar is visible in the dark theme');
 });
 
