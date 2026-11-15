@@ -63,11 +63,10 @@ $respond = static function (string $kind) use ($user): void {
     http_response_code($status);
     layout_header('Script Library replacement', $user, false, true);
     ?>
-    <div class="page-head">
-      <h2><?= e($title) ?></h2>
-      <a class="btn-sm btn-ghost" href="script_library.php?view=community">Back to Community</a>
-    </div>
-    <p class="page-sub"><?= e($message) ?></p>
+    <?php mp_page_head($title, [
+        'crumbs' => [['Scripts and fixes', 'automation.php'], ['Fix library', 'automation.php?tab=library'], ['Shared by others', 'script_library.php?view=community']],
+        'summary' => $message,
+    ]); ?>
     <?php if ($kind === 'upgraded'): ?>
       <section class="card">
         <p>Review and approve this new local version separately before any scheduled or automatic use. A confirmed per-device manual run remains available through the existing device workflow.</p>

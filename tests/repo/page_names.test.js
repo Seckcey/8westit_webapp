@@ -17,15 +17,15 @@ const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
-const { REPO_ROOT } = require('./_helpers');
+const { REPO_ROOT, screens } = require('./_helpers');
 
 const read = (rel) => fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8').replace(/\r\n/g, '\n');
 const plain = (html) => html.replace(/&amp;/g, '&').replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
 
 const RENDER = read('portal/lib/render.php');
 
-/** Every rail item: [page file, the name the rail shows]. */
-const RAIL = [...RENDER.matchAll(/mp_nav_link\('([^']+)',\s*'[^']*',\s*'([^']+)'/g)].map((m) => [m[1], plain(m[2])]);
+/** Every rail item: [page file, the name the rail shows], from the one list of screens (portal/lib/screens.php). */
+const RAIL = screens().rail.map((s) => [s.file, s.label]);
 
 /** Pages whose heading is drawn by a shared view, not in the page file: [page, file with the heading]. */
 const HEADING_ELSEWHERE = {
@@ -63,8 +63,8 @@ test('a page a rail item opens has that item\'s name as its heading', () => {
 });
 
 test('search and the account menu use the page names', () => {
-  // the palette's page list is built from [name, file, keywords] rows in render.php
-  assert.match(RENDER, /\['MSP settings', 'msp_settings\.php', '[^']*overview[^']*'\]/, 'searching "overview" still finds it');
+  // the palette's page list is the one list of screens: a page's name, file and search words
+  assert.match(screens().byFile['msp_settings.php'].keys, /\boverview\b/, 'searching "overview" still finds it');
   assert.match(RENDER, /href="work_queue\.php"[\s\S]{0,120}?>Needs attention<span class="w365-menu-hint">/);
   assert.match(RENDER, /href="msp_settings\.php"[\s\S]{0,120}?>MSP settings<span class="w365-menu-hint">/);
   assert.match(RENDER, /href="tenants\.php"[\s\S]{0,120}?>Platform operations<span class="w365-menu-hint">/);
@@ -213,11 +213,13 @@ test('Enrollment keys is for administrators only, and is offered to administrato
   const keys = read('portal/public/enroll-keys.php');
   assert.ok(keys.includes('$user = require_admin();') && !/\$user = require_login\(\);/.test(keys));
   assert.ok(keys.indexOf('$user = require_admin();') < keys.indexOf('csrf_check();'), 'refused before any POST is read');
+  // Search offers it to administrators only, from the one list of screens; the rail has no link to it.
+  const keysRow = screens().byFile['enroll-keys.php'];
+  assert.deepStrictEqual([keysRow.place, keysRow.offered], ['search', ['house', 'admin']], 'offered by search, to administrators only');
   const palette = read('portal/public/palette_data.php');
-  const adminOnly = palette.slice(palette.indexOf("if (($u['role'] ?? '') === 'admin') {"), palette.indexOf('$clients = [];'));
-  assert.ok(adminOnly.includes("'href' => 'enroll-keys.php'"), 'inside the administrators-only block');
-  assert.strictEqual(palette.split("'enroll-keys.php'").length - 1, 1);
-  assert.ok(!read('portal/lib/render.php').includes("'href' => 'enroll-keys.php'"), 'the rail has no link to it');
+  assert.match(palette, /foreach \(mp_screens_search_only\(\$u\) as \$screen\) \$pages\[\] = mp_screen_search_page\(\$screen\);/, 'search reads that table');
+  assert.ok(!palette.includes("'enroll-keys.php'"), 'and keeps no second, hand-kept row for it');
+  assert.ok(!read('portal/lib/render.php').includes("'enroll-keys.php'"), 'the rail has no link to it');
 });
 
 test('MSP settings calls each page by the name the rail gives it', () => {

@@ -194,6 +194,10 @@ $draws = [
     // the Fix library's own pages, under Scripts and fixes' Fix library
     'script_catalog.php' => "mp_tabs('Scripts and fixes', mp_tab_family('scripts', \$user), 'library')",
     'script_library.php' => "mp_tabs('Scripts and fixes', mp_tab_family('scripts', \$user), 'library')",
+    // the safety checks' own pages, under Scripts and fixes' Safety checks
+    'automation_review.php' => "mp_tabs('Scripts and fixes', mp_tab_family('scripts', \$user), 'safety')",
+    'automation_closeout.php' => "mp_tabs('Scripts and fixes', mp_tab_family('scripts', \$user), 'safety')",
+    'script_audit.php' => "mp_tabs('Scripts and fixes', mp_tab_family('scripts', \$user), 'safety')",
     // one client's pages, named for the client: its own page draws the row under its head (the route hands
     // the view the tabs it may offer), and each other page is led by the crumb and the row (client_dashboard_lead())
     'client.php' => "mp_tabs(\$clientName !== '' ? \$clientName : 'Client', \$tabs, 'client.php?id=' . (int)(\$client['id'] ?? 0))",

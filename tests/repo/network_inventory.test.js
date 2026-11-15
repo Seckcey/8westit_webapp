@@ -130,7 +130,7 @@ test('All devices is the first Network tab, and only administrators have it', ()
   assert.match(nav, /if \(\$isAdmin && \$id > 0\) \{\n\s+\$links\['inventory'\] = \['All devices', 'network_inventory\.php\?id=' \. \$id\];\n\s+\$links\['monitored'\]/);
   assert.ok(nav.indexOf("$links['inventory']") < nav.indexOf("$links['scan']"));
   assert.match(read('portal/lib/network_inventory_view.php'), /render_network_navigation\(\$client, 'inventory', true, \$lead\);/);
-  assert.match(read('portal/lib/render.php'), /'network_inventory\.php' => 'clients\.php'/);
+  assert.ok(read('portal/lib/screens.php').includes("['network_inventory.php', '', 'network_integrations.php'],"), 'the page has its place in the one list of screens');
 });
 
 test('CI runs the merge test and the MySQL proof', () => {

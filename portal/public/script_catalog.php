@@ -127,19 +127,20 @@ $statusMeta = [
 ];
 $riskMeta = ['low' => 'tag-st-resolved', 'medium' => 'tag-st-acked', 'high' => 'tag-st-open'];
 
-layout_header('Script library', $user);
+layout_header('Fix library', $user);
 ?>
 <link rel="stylesheet" href="assets/css/fleet-screens.css?v=<?= e(MP_ASSET_VER) ?>-fleet5">
-<div class="page-head"><h2>Script library</h2>
-  <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+<?php mp_page_head('Fix library', [
+    'crumbs' => [['Scripts and fixes', 'automation.php']],
+    'actions' => static function (): void { ?>
     <!-- Explorer-style view menu (UX sweep #3). Display-only; persisted as localStorage 'mp-lib-view'. -->
     <div class="seg" data-viewmenu role="group" aria-label="Catalog view">
       <button type="button" class="seg-btn" data-view-set="list">List</button>
       <button type="button" class="seg-btn" data-view-set="details">Details</button>
       <button type="button" class="seg-btn" data-view-set="grid">Grid</button>
     </div>
-  </div>
-</div>
+<?php },
+]); ?>
 <?= mp_tabs('Scripts and fixes', mp_tab_family('scripts', $user), 'library') ?>
 <?php mp_script_library_source_nav('built-in'); ?>
 <h3>Built in</h3>

@@ -129,11 +129,10 @@ $comparison = is_array($local) && is_array($target)
 layout_header('Replace private script copy', $user, false, true);
 ?>
 <link rel="stylesheet" href="assets/css/script-comparison.css?v=<?= e(MP_ASSET_VER) ?>-compare1">
-<div class="page-head">
-  <h2>Review private-copy replacement</h2>
-  <a class="btn-sm btn-ghost" href="script_library.php?view=community">Back to Shared by others</a>
-</div>
-<p class="page-sub">Compare every script line and the source evidence before choosing whether to replace your tenant's saved copy.</p>
+<?php mp_page_head('Review private-copy replacement', [
+    'crumbs' => [['Scripts and fixes', 'automation.php'], ['Fix library', 'automation.php?tab=library'], ['Shared by others', 'script_library.php?view=community']],
+    'summary' => "Compare every script line and the source evidence before choosing whether to replace your tenant's saved copy.",
+]); ?>
 
 <?php if (!is_array($local) || !is_array($target)): ?>
   <section class="card">

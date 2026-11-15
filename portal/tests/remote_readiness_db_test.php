@@ -92,6 +92,7 @@ $libFiles = [
     'private_file_cache.php',
     'remote_readiness.php',
     'render.php',
+    'screens.php',   // render.php's one list of screens (the rail, its lit item, search's pages)
     'settings_access.php',
     'suite_managed_provider.php',
     'tenant_branding.php',

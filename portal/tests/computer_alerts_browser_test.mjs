@@ -289,8 +289,8 @@ try {
     assert.equal(await page.getByText('Monitoring alerts').count(), 0, 'the old list without actions is gone');
     for (const b of await rows(page).first().locator('.oa-actions > *').all()) assert.ok((await b.boundingBox()).height >= 44, 'a 44px target on a phone');
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'no sideways scrolling on a phone');
-    const tabs = await page.locator('.ep-tabs a').evaluateAll((list) => list.map((a) => { const r = a.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth + 1; }));
-    assert.ok(tabs.length >= 6 && tabs.every(Boolean), 'every section tab is inside the screen');
+    const tabs = await page.locator('nav.cp-tabs a').evaluateAll((list) => list.map((a) => { const r = a.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth + 1; }));
+    assert.ok(tabs.length === 5 && tabs.every(Boolean), 'every section tab, the same five as on Windows, is inside the screen');
     // the history under the block is the Windows page's: the alert is in it, open
     const history = page.locator('[data-tl-list] .ws-tl-item');
     await history.first().waitFor();

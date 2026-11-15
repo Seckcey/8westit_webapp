@@ -13,7 +13,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
-const { REPO_ROOT } = require('./_helpers');
+const { REPO_ROOT, screens } = require('./_helpers');
 
 const IN_CI = process.env.GITHUB_ACTIONS === 'true';
 const readN = (rel) => fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8').replace(/\r\n/g, '\n');
@@ -56,7 +56,8 @@ test('both surfaces are ADMIN-ONLY (they expose usernames and source IPs)', () =
     assert.match(src, /require_admin\(\)/, `${name} must be admin-only`);
     assert.match(src, /enforce_https\(\)/, `${name} must enforce https`);
   }
-  assert.match(RENDER, /mp_nav_link\('audit_trail\.php'/, 'the admin nav must link the page');
+  const trail = screens().byFile['audit_trail.php'];
+  assert.deepEqual([trail.place, trail.offered], ['admin', ['house', 'admin']], 'the admin nav must link the page, for administrators only');
 });
 
 test('REVIEW CHANGES NOTHING: no write, delete, redaction, or retention surface', () => {

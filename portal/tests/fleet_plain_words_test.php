@@ -202,7 +202,7 @@ $pages = [
         ['Executive report', 'Print / PDF', 'Live board', "UTC · Milepost by", '</b> devices</span>', '<h3>Devices</h3>', 'hourly buckets per device',
          'Most frequent alert rules', "<td><?= e(\$tr['rule_key']) ?></td>", 'No devices to report on']],
     ['public/automation.php',
-        ["layout_header('Scripts and fixes'", '<h2>Scripts and fixes</h2>', 'Fixes Milepost runs for you, on a timer or when an alert opens.',
+        ["layout_header('Scripts and fixes'", "mp_page_head('Scripts and fixes', [", 'Fixes Milepost runs for you, on a timer or when an alert opens.',
          'run a saved fix on a timer.', 'run a saved fix when an alert opens.', "'Risk not set'", "'PowerShell'", '<summary>Safety limits</summary>',
          'It does not check afterwards whether the alert cleared.', "' minutes on each computer'", "' times a day in total'", 'data-local-time="', 'with your own time beside each one',
          '<h3>Alert-triggered fixes</h3>', "'automation' => 'Alert-triggered fixes'",
@@ -221,12 +221,12 @@ $pages = [
          'On but blocked by approval', '>Device</option>', "'approval: '", 'Version-bound production approval', ' min · circuit ', '/hour · online within',
          '🧭', '🎉', '📄', '⏰', '🩹', 'mp-empty-ico', '>Save this fix</button>', '(legacy)', 'Dispatched']],
     ['public/automation_approvals.php',
-        ['<p class="page-sub">Nothing runs by itself until someone approves the exact version shown here. Approving does not turn anything on.</p>',
+        ["'summary' => 'Nothing runs by itself until someone approves the exact version shown here. Approving does not turn anything on.',",
          "'assistant' => 'Script assistant (AI)', 'script' => 'Script', 'schedule' => 'Scheduled task', 'automation' => 'Alert-triggered fix'",
          "'waiting' => 'Waiting for you', 'approved' => 'Approved', 'rejected' => 'Rejected'", '<b>Nothing is waiting for approval</b>'],
         ['👉', '👀', 'seatbelt', '(event-driven)', 'Automation Assistant (AI)', 'Needs your OK', 'is a singleton feature', 'production-approved only when',
          'legacy trigger; alert recovery is not tracked', 'the dispatcher will not run it', 'never part of the fingerprint', 'Show script body', 'On but blocked by approval']],
-    ['public/automation_assistant.php', ["layout_header('Script assistant'", '<h2>Script assistant</h2>'], ["layout_header('Automation Assistant'", '<h2>Automation Assistant</h2>']],
+    ['public/automation_assistant.php', ["layout_header('Script assistant'", "mp_page_head('Script assistant'"], ["layout_header('Automation Assistant'", "mp_page_head('Automation Assistant'", '<h2>Automation Assistant</h2>']],
     ['public/automation_review.php',
         ['<h3>Alert-triggered fixes — review matrix</h3>', "'event' => 'Alert-triggered fixes master switch'", '<b>Ready for production use</b>', "? 'Yes' : 'No' ?>",
          '<td><b><?= e($glabel) ?></b></td>'],
@@ -335,14 +335,19 @@ foreach ($folds as $file => $adminCheck) {
     }
 }
 
-// The two areas the owner renamed on 2026-11-10: every page that names them uses the new name. The Fix
-// library's two pages show the Scripts and fixes row of tabs instead of a Back link beside it.
+// The two areas the owner renamed on 2026-11-10: every page that names them uses the new name. Each page
+// leads back to Scripts and fixes by its crumb (mp_page_head(), D4b), never a Back link; the Fix library's
+// pages and the safety checks' pages also show the Scripts and fixes row of tabs, with their tab marked.
+$rowOf = ['script_catalog.php' => 'library', 'script_library.php' => 'library', 'automation_closeout.php' => 'safety',
+    'automation_review.php' => 'safety', 'script_audit.php' => 'safety'];
 foreach (['automation_approvals.php', 'automation_closeout.php', 'automation_review.php', 'script_audit.php', 'script_catalog.php',
           'script_library.php', 'script_library_publish_review.php'] as $file) {
     $text = $src('public/' . $file);
-    $inRow = in_array($file, ['script_catalog.php', 'script_library.php'], true);
-    words_check($inRow ? str_contains($text, "mp_tabs('Scripts and fixes', mp_tab_family('scripts', \$user), 'library')") && !str_contains($text, 'Back to Scripts and fixes')
-        : str_contains($text, 'href="automation.php">Back to Scripts and fixes</a>'), "$file links back to Scripts and fixes" . ($inRow ? ' through its row of tabs' : ''));
+    // (an empty Approvals list still offers its one button back, as before; the head's own Back button is gone)
+    words_check(str_contains($text, "'crumbs' => [['Scripts and fixes', 'automation.php']") && !str_contains($text, 'class="btn-sm btn-ghost" href="automation.php">Back to Scripts and fixes'),
+        "$file links back to Scripts and fixes by its crumb");
+    if (isset($rowOf[$file])) words_check(str_contains($text, "mp_tabs('Scripts and fixes', mp_tab_family('scripts', \$user), '" . $rowOf[$file] . "')"),
+        "$file shows the Scripts and fixes row with its tab marked");
     words_check(!str_contains($text, 'Back to Automatic Fixes'), "$file no longer says Back to Automatic Fixes");
 }
 words_check(str_contains($src('public/security.php'), '<a href="bitdefender.php">Protection</a>'), 'Computer security links to Protection by its new name');
@@ -375,8 +380,9 @@ $pinned = [
     'public/script_catalog.php'       => ["? 'All set!' : ('Setting up \"'"],
     'public/baselines.php'            => ['no <code>alerts.baseline</code> configured', 'alerting</b> is <b>on</b>', "layout_header('Baselines'"],
     'public/security.php'             => ['<h2>Computer security</h2>', 'pattern="QUICK SCAN"', "hash_equals('QUICK SCAN', \$confirmation)"],
-    'public/script_library.php'       => ['<h2>Script library</h2>', '<dt>Publication</dt>', '<dt>Publisher</dt>'],
-    'public/script_catalog.php'       => ['<h2>Script library</h2>'],
+    // the Fix library's pages are called what their tab is called (D4b)
+    'public/script_library.php'       => ["mp_page_head('Fix library', [", "layout_header('Fix library'", '<dt>Publication</dt>', '<dt>Publisher</dt>'],
+    'public/script_catalog.php'       => ["mp_page_head('Fix library', [", "layout_header('Fix library'"],
 ];
 foreach ($pinned as $file => $strings) {
     $text = $src($file);

@@ -57,7 +57,7 @@ function time_ago(?string $when): string { return $when ? 'some time ago' : 'nev
 function audit(...$args): void {}
 function layout_header(...$args): void { $GLOBALS['title'] = (string)$args[0]; }
 function layout_footer(...$args): void { $GLOBALS['footer_calls'] = ($GLOBALS['footer_calls'] ?? 0) + 1; }
-PHP . "\n" . tabs_source());   // the real row of tabs (lib/render.php), as the page prints it
+PHP . "\n" . page_head_source());   // the real page head and row of tabs (lib/render.php), as the page prints them
 file_put_contents($root . '/lib/tenancy.php', <<<'PHP'
 <?php
 function tenant_require(): int { return 1; }
@@ -247,7 +247,7 @@ $isOpen = static fn (string $html, string $id): bool => preg_match('/<details cl
 /* ── The list: one status per row, and the buttons that go with it ───────────────────────────── */
 $r = $run();
 $h = $r['html'];
-fixes_check($r['title'] === 'Scripts and fixes' && str_contains($h, '<h2>Scripts and fixes</h2>'), 'The page keeps its name');
+fixes_check($r['title'] === 'Scripts and fixes' && str_contains($h, '<h1>Scripts and fixes</h1>'), 'The page keeps its name');
 fixes_check($shown($h) === ['all' => ['runs', 'library', 'activity', 'safety'], 'on' => ['runs']], 'All four tabs are in the page and "Runs by itself" is the one showing');
 fixes_check(preg_match('/<a class="seg-btn is-on" href="automation\.php" data-tab="runs" aria-current="page">Runs by itself<\/a>/', $h) === 1, 'The first tab is the one showing');
 fixes_check(preg_match('/data-tab="library">Fix library<\/a>/', $h) === 1 && !preg_match('~<nav class="seg mp-tabs[^"]*"[^>]*>.*?<small>.*?</nav>~s', $h),
