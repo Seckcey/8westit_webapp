@@ -22,7 +22,9 @@
  *   → action (400) → [open: mode known (400) → role may open that mode (403; the SYSTEM shell is
  *   admin-only) → realtime on (503) → device owned + not archived (404) → typed confirmation
  *   matches the computer's name (400) → 'terminal' capability (409) → RT-online (409) → audit
- *   → mint → backend open] / [close: device (404) → audit]
+ *   → mint (v2 when the agent advertises 'terminal_v2', else v1 = SYSTEM only) → backend open
+ *   → v2: the agent's signed answer must match (else /svc-term-close, 502) → audit terminal_opened]
+ *   / [close: device (404) → audit]
  *   Modes and roles: docs/TERMINAL_USER_SHELL_DESIGN.md.
  *
  * LEAK POLICY: term_in/term_out bytes NEVER touch MySQL or logs (spec §3) — this file contains no
@@ -63,23 +65,31 @@ function mp_term_open_find_agent(int $tenantId, int $agentId): ?array
 }
 
 if ($action === 'close') {
-    // Only someone who may open a shell can record a close, and only for a session they opened: a
-    // terminal_open row of theirs on this computer within the 2-hour session cap (plus a margin).
+    // Only someone who may open a shell can record a close, and only for a session they opened: THE
+    // terminal_open row of theirs on this computer that carries this session's reference, within the
+    // 2-hour session cap (plus a margin). Not "their latest open": with two sessions on one computer
+    // the latest row could belong to the other one.
     if (mp_term_allowed_modes($role) === []) json_err('Forbidden', 403);
     $tenantId = tenant_require();
     if (mp_term_open_find_agent($tenantId, $agentId) === null) json_err('Not found', 404);
     // audit_log inherits its tenant rather than joining the seam (lib/tenancy.php), so the tenant
-    // predicate is written out here, as compliance.php does.
+    // predicate is written out here, as compliance.php does. The mode comes from that open row,
+    // never from the browser.
+    $ref = mp_term_post_string($_POST, 'ref');
+    if ($ref === null || !mp_term_session_ref_ok($ref)) json_err('Malformed terminal request.', 400);
+    // The reference is 16 hex characters (checked above), so the LIKE pattern has no wildcard of its own.
     $opened = db()->prepare(
-        "SELECT 1 FROM audit_log WHERE tenant_id = ? AND user_id = ? AND agent_id = ? AND action = 'terminal_open'
-            AND created_at >= ? LIMIT 1");
-    $opened->execute([$tenantId, $uid, $agentId, gmdate('Y-m-d H:i:s', time() - MP_TERM_MAX_AGE_SECS - 600)]);
-    if ($opened->fetchColumn() === false) json_err('No terminal session of yours is open on this computer.', 409);
-    $reason   = mp_term_post_string($_POST, 'reason') ?? '';
-    $duration = (int)(mp_term_post_id($_POST, 'duration_secs') ?? 0);
-    // The helper normalizes the reason against the closed vocabulary and clamps the duration —
-    // the audit can never carry content (it cannot receive any).
-    audit($uid, $agentId, 'terminal_close', mp_term_audit_close_detail($reason, $duration));
+        "SELECT detail FROM audit_log WHERE tenant_id = ? AND user_id = ? AND agent_id = ? AND action = 'terminal_open'
+            AND created_at >= ? AND detail LIKE ? ORDER BY id DESC LIMIT 1");
+    $opened->execute([$tenantId, $uid, $agentId, gmdate('Y-m-d H:i:s', time() - MP_TERM_MAX_AGE_SECS - 600), '% ref=' . $ref]);
+    $openDetail = $opened->fetchColumn();
+    if ($openDetail === false) json_err('No terminal session of yours is open on this computer.', 409);
+    $closeMode = preg_match('/^mode=(system|user) /', (string)$openDetail, $m) === 1 ? $m[1] : 'unknown';
+    $reason    = mp_term_post_string($_POST, 'reason') ?? '';
+    $duration  = (int)(mp_term_post_id($_POST, 'duration_secs') ?? 0);
+    // The helper normalizes the mode and the reason against their closed lists and clamps the
+    // duration — the audit can never carry content (it cannot receive any).
+    audit($uid, $agentId, 'terminal_close', mp_term_audit_close_detail($closeMode, $reason, $duration));
     json_out(['ok' => true]);
 }
 
@@ -112,6 +122,16 @@ if ($confirm === null || !mp_term_confirm_matches($agent, $confirm)) {
 if (!mp_agent_supports_capability($agent, 'terminal')) {
     json_err('This agent is too old for the terminal (needs agent 1.24.0 or newer).', 409);
 }
+// An agent that advertises 'terminal_v2' speaks grant v2 and signs its answer (design §5–§6);
+// an older one gets the v1 grant, which means the SYSTEM shell and nothing else.
+// The v2 key is this agent's term_key (portal-only secret; design §5). heartbeat.php keeps
+// 'terminal_v2' stored only while the agent reports the current key id, so the capability means
+// "holds the right key". With terminal.key_secret unset there is no key and no v2 at all.
+$termKey    = mp_term_agent_key($agent);
+$signedOpen = $termKey !== '' && mp_agent_supports_capability($agent, 'terminal_v2');
+if ($mode !== 'system' && !$signedOpen) {
+    json_err('This agent cannot open that shell — update the Milepost agent first.', 409);
+}
 
 // §6: "agent offline" is answered BEFORE any ticket is minted.
 if (!rt_agent_online($agentId, $tenantId)) {
@@ -127,13 +147,18 @@ $secret = mp_term_service_secret();
 if ($secret === '') json_err('The terminal is not configured on this Milepost installation.', 503);
 
 // Spec §3 order: audit the open (user + agent + geometry only) → mint.
-audit($uid, $agentId, 'terminal_open', mp_term_audit_open_detail($mode, $cols, $rows));
-
+// The session nonce is drawn first so the open row can carry its one-way reference (a close is
+// matched to its own open by it); nothing is minted from it until after the audit.
 $snonce = mp_term_new_snonce();
+$ref    = mp_term_session_ref($snonce);
+audit($uid, $agentId, 'terminal_open', mp_term_audit_open_detail($mode, $cols, $rows, $ref));
+
 $now    = time();
 // The grant is rooted in the agent's own token digest (agents.auth_token_hash) so the AGENT can
 // verify it — it never sees service_secret. A missing/malformed digest mints '' and fails closed.
-$grant  = mp_term_mint_grant((string) ($agent['auth_token_hash'] ?? ''), $agentId, $uid, $tenantId, $snonce, $now);
+$grant  = $signedOpen
+    ? mp_term_mint_grant_v2($termKey, $agentId, $uid, $tenantId, $mode, $role, $snonce, $now)
+    : mp_term_mint_grant((string) ($agent['auth_token_hash'] ?? ''), $agentId, $uid, $tenantId, $snonce, $now);
 $ticket = mp_term_mint_ticket($secret, $agentId, $tenantId, $snonce, $now);
 if ($grant === '' || $ticket === '') json_err('Could not mint the terminal session grant.', 500);
 
@@ -152,20 +177,51 @@ if ($res === null || empty($res['ok'])) {
     $reason = is_array($res) ? (string)($res['reason'] ?? ($res['error'] ?? '')) : '';
     if ($res === null) $reason = 'error';
     if (!in_array($reason, mp_term_close_reasons(), true)) $reason = 'error';
-    audit($uid, $agentId, 'terminal_close', mp_term_audit_close_detail($reason, 0));
+    audit($uid, $agentId, 'terminal_close', mp_term_audit_close_detail($mode, $reason, 0));
     $map = [
         'agent_offline' => 'This device is offline — no live real-time connection.',
         'busy'          => 'This device already has 2 terminal sessions open.',
         'unsupported'   => 'This agent is too old for the terminal (needs agent 1.24.0 or newer).',
         'grant_invalid' => 'The session grant was rejected — reopen the terminal.',
         'conpty_failed' => 'The device could not start a console session.',
+        'no_user_session'   => 'Nobody is signed in to this computer.',
+        'ambiguous_session' => 'Several people are signed in to this computer and none is at its screen, so no shell was opened.',
+        'user_is_admin'     => 'The person signed in to this computer is an administrator, so only an administrator can open their shell.',
+        'user_token_failed' => 'The computer could not start a shell as the signed-in person.',
+        'mode_unsupported'  => 'This agent cannot open that shell — update the Milepost agent first.',
     ];
     $msg = $map[$reason] ?? 'The real-time backend could not open the session.';
     json_err($msg, $reason === 'error' ? 502 : 409);
 }
 
+// The agent's signed answer (design §6): the browser reaches only a shell whose mode the agent
+// itself signed for. A missing, wrong or other-mode answer closes the session on the backend and
+// no ticket is handed out. An older agent (v1) cannot sign, and can only have been asked for SYSTEM.
+$proved = null;
+if ($signedOpen) {
+    $proved = mp_term_verify_ack($termKey, $snonce, $mode, $res);
+    if ($proved === null) {
+        $closed = rt_call('POST', '/svc-term-close', [
+            'agent_id' => $agentId,
+            'sid'      => (string)($res['sid'] ?? ''),
+            'reason'   => 'ack_invalid',
+        ]);
+        audit($uid, $agentId, 'terminal_close', mp_term_audit_close_detail($mode, 'ack_invalid', 0));
+        // If the backend did not confirm the close, say so in the audit trail. The backend also
+        // closes any session no browser joined within the ticket's 60 s, so it cannot hold a slot.
+        if (!is_array($closed) || empty($closed['ok'])) {
+            audit($uid, $agentId, 'terminal_close_unconfirmed', 'reason=ack_invalid');
+        }
+        json_err('The computer\'s answer could not be checked, so the session was closed.', 502);
+    }
+}
+audit($uid, $agentId, 'terminal_opened', mp_term_audit_opened_detail(
+    $mode, (int)($proved['session'] ?? 0), (string)($proved['user'] ?? ''), $proved !== null));
+
 json_out([
     'ok'           => true,
+    'mode'         => $mode,
+    'session_ref'  => $ref,
     'ticket'       => $ticket,
     'ws_url'       => mp_term_ws_url(),
     'agent_id'     => $agentId,

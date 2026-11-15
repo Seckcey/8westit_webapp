@@ -120,7 +120,7 @@
     S.closeAudited = true;
     var duration = S.startedAt ? Math.max(0, Math.round((Date.now() - S.startedAt) / 1000)) : 0;
     var body = new URLSearchParams({
-      csrf: CSRF, action: 'close', agent_id: String(S.agentId),
+      csrf: CSRF, action: 'close', ref: S.ref, agent_id: String(S.agentId),
       reason: reason, duration_secs: String(duration)
     });
     try {
@@ -310,12 +310,12 @@
     var cols = term.cols || 80, rows = term.rows || 24;
     setStatus('Requesting authorization…');
 
-    S = { agentId: agentId, ws: null, sid: '', startedAt: 0, lastInput: 0, closed: false, closeAudited: false };
+    S = { agentId: agentId, mode: 'system', ref: '', ws: null, sid: '', startedAt: 0, lastInput: 0, closed: false, closeAudited: false };
     fetch('terminal_open.php', {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       credentials: 'same-origin',
-      body: new URLSearchParams({ csrf: CSRF, action: 'open', mode: 'system', confirm: typed, agent_id: String(agentId), cols: String(cols), rows: String(rows) })
+      body: new URLSearchParams({ csrf: CSRF, action: 'open', mode: S.mode, confirm: typed, agent_id: String(agentId), cols: String(cols), rows: String(rows) })
     })
       .then(function (r) { return r.json(); })
       .then(function (d) {
@@ -325,6 +325,7 @@
           endSession('error', msg, 'error');
           return;
         }
+        S.ref = typeof d.session_ref === 'string' ? d.session_ref : '';   // names this session when its close is recorded
         connect(d);
       })
       .catch(function () {
