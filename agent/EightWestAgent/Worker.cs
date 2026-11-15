@@ -1141,6 +1141,9 @@ namespace EightWest.Agent
         /// the fleet can never receive an installer job.
         /// 6.4 adds "terminal" (1.24.0) now that TerminalManager ships — the portal gates its
         /// terminal button on it instead of trying and failing.
+        /// "lan_agent_install" says this build installs other computers only from the signed,
+        /// unmodified MSI (LanDeployer); the portal sends lan_deploy jobs only to agents that
+        /// advertise it, so builds that knew the byte-patched installer never receive one.
         /// </summary>
         public static readonly string[] AdvertisedCapabilities =
         {
@@ -1158,6 +1161,7 @@ namespace EightWest.Agent
             "winget_scan",
             "action_winget_install",
             "lan_scan",
+            "lan_agent_install",
             "snmp_collector",
             "snmp_interface_polling",
             "snmp_lldp_topology",

@@ -24,8 +24,7 @@ require_once __DIR__ . '/../lib/tenancy.php';   // T-4: the enrollment-key resol
 require_once __DIR__ . '/../lib/setup_link_page.php';   // what a person sees when the link cannot be used
 enforce_https();
 
-/** 64-char placeholder — MUST match $placeholder in agent/build-templates.ps1 and
- *  patched_placeholder() in installer_patched.php. (Legacy only.) */
+/** 64-char placeholder — MUST match $placeholder in agent/build-templates.ps1. (Legacy only.) */
 function enroll_placeholder(): string
 {
     $base = '8WESTIT-ENROLLKEY-PLACEHOLDER-';

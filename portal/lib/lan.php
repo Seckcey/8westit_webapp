@@ -332,14 +332,16 @@ function lan_wake_target(array $agentRow, ?array $node, string $inventoryMac): a
  * $isOnline is injected rather than called directly so this stays hermetically testable —
  * agent_is_online() lives in lib/render.php, which the page (not this lib) loads.
  */
-function lan_pick_wol_sender(array $candidates, string $s24, callable $isOnline): ?array
+function lan_pick_wol_sender(array $candidates, string $s24, callable $isOnline, string $jobType = 'wol_send'): ?array
 {
     if ($s24 === '') return null;
     foreach ($candidates as $c) {
         if (!is_array($c)) continue;
         // Use the same closed contract as mint/claim. Platform labels, including a future Linux
         // agent or an ambiguous/unknown row, can never make a candidate job-capable by omission.
-        if (!mp_agent_job_decision($c, 'wol_send')['ok']) continue;
+        // $jobType is the job the sender is being picked FOR: a computer that can send a wake
+        // packet is not thereby able to run an install (lan_deploy needs its own capability).
+        if (!mp_agent_job_decision($c, $jobType)['ok']) continue;
         $ip = lan_effective_ip($c);
         if ($ip === '' || lan_subnet24($ip) !== $s24) continue;
         if ($isOnline($c)) return $c;
@@ -355,7 +357,7 @@ function lan_pick_wol_sender(array $candidates, string $s24, callable $isOnline)
  * NOTE: uses agent_is_online() from lib/render.php — every current caller is a render-loaded
  * page (network.php, agent.php), which is also why this is not a web API helper.
  */
-function lan_wol_sender_for(PDO $pdo, ?int $clientId, string $ip, ?int $tenantId = null): ?array
+function lan_wol_sender_for(PDO $pdo, ?int $clientId, string $ip, ?int $tenantId = null, string $jobType = 'wol_send'): ?array
 {
     $s24 = lan_subnet24($ip);
     if ($s24 === '') return null;
@@ -375,7 +377,7 @@ function lan_wol_sender_for(PDO $pdo, ?int $clientId, string $ip, ?int $tenantId
     // Tenant boundary on agents.tenant_id: with a NULL client id, `client_id <=> NULL` alone matched
     // every client-less agent in EVERY tenant, so another MSP's computer could be picked to send.
     $cand->execute([$tenantId ?? tenant_require(), $clientId]);
-    return lan_pick_wol_sender($cand->fetchAll(), $s24, 'agent_is_online');
+    return lan_pick_wol_sender($cand->fetchAll(), $s24, 'agent_is_online', $jobType);
 }
 
 /**
