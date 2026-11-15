@@ -85,8 +85,11 @@ function lan_deploy_queue(array $post, array $user): array
     // Optional credential: must belong to this client (the claim path re-verifies against the
     // SENDER agent's client before decrypting).
     if ($credId > 0) {
-        $c = db()->prepare('SELECT client_id FROM lan_deploy_creds WHERE id = ?');
-        $c->execute([$credId]);
+        $c = tenant_prepare(db(),
+            'SELECT cr.client_id FROM lan_deploy_creds cr
+               JOIN clients c ON c.id = cr.client_id AND c.tenant_id = ?
+              WHERE cr.id = ?');
+        $c->execute([$tenantId, $credId]);
         $crow = $c->fetch();
         if (!$crow || (int)$crow['client_id'] !== $clientId) return ['err', 'That credential does not belong to this client.'];
     }

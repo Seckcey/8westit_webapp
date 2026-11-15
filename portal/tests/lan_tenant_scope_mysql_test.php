@@ -49,12 +49,22 @@ foreach (['bootstrap.php', 'tenancy.php', 'capabilities.php', 'lan.php'] as $f) 
 if (file_put_contents($root . '/portal/config/config.php', "<?php\nreturn [];\n") === false) exit(2);
 if (!function_exists('mb_internal_encoding')) {
     function mb_internal_encoding($encoding = null) { return true; }
+    function mb_substr($s, $start, $len = null, $enc = null) { return substr((string)$s, (int)$start, $len === null ? null : (int)$len); }
 }
 require_once $root . '/portal/lib/tenancy.php';
 require_once $root . '/portal/lib/lan.php';
 
 /** Every computer in this fixture is online (render.php's real check is not under test here). */
 function agent_is_online(array $a): bool { return true; }
+
+/**
+ * Call a helper this fix introduced. On a tree without it the call yields a sentinel, so the suite
+ * FAILS on its assertions (proving the hole) instead of dying on an undefined function.
+ */
+function scoped_call(string $fn, ...$args)
+{
+    return function_exists($fn) ? $fn(...$args) : '__missing__';
+}
 
 $options = [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
     PDO::ATTR_EMULATE_PREPARES => false];
@@ -80,8 +90,11 @@ $pdo->exec("CREATE TABLE agents (id INT PRIMARY KEY, tenant_id INT NOT NULL, cli
     capabilities_json TEXT NULL, last_seen_at DATETIME NULL, heartbeat_secs INT NOT NULL DEFAULT 60,
     local_ip VARCHAR(45) NOT NULL DEFAULT '', is_archived TINYINT NOT NULL DEFAULT 0) ENGINE=InnoDB");
 $pdo->exec("CREATE TABLE lan_nodes (id INT PRIMARY KEY, client_id INT NULL, agent_id INT NOT NULL,
-    ip VARCHAR(45) NOT NULL, mac VARCHAR(17) NOT NULL DEFAULT '', os_guess VARCHAR(16) NOT NULL DEFAULT '',
-    is_online TINYINT NOT NULL DEFAULT 1, matched_agent_id INT NULL, last_seen_at DATETIME NULL) ENGINE=InnoDB");
+    ip VARCHAR(45) NOT NULL, mac VARCHAR(17) NOT NULL DEFAULT '', hostname VARCHAR(128) NOT NULL DEFAULT '',
+    os_guess VARCHAR(16) NOT NULL DEFAULT '', open_ports VARCHAR(64) NOT NULL DEFAULT '',
+    is_online TINYINT NOT NULL DEFAULT 1, is_gateway TINYINT NOT NULL DEFAULT 0,
+    matched_agent_id INT NULL, last_seen_at DATETIME NULL) ENGINE=InnoDB");
+$pdo->exec("CREATE TABLE inventory (agent_id INT PRIMARY KEY, data_json TEXT NULL) ENGINE=InnoDB");
 $pdo->exec("CREATE TABLE enrollment_keys (id INT PRIMARY KEY, client_id INT NULL, label VARCHAR(128) NOT NULL DEFAULT '',
     key_value CHAR(64) NOT NULL, is_active TINYINT NOT NULL DEFAULT 1) ENGINE=InnoDB");
 
@@ -119,24 +132,52 @@ t('with its own computer gone, tenant 1 gets NO sender rather than tenant 2\'s',
 $pdo->exec("UPDATE agents SET is_archived = 0 WHERE id = 2");
 
 /* Enrollment key (deployment) */
-t('own client\'s key is found', (int)(lan_deploy_deployment_row($pdo, 1, 11, 1)['id'] ?? 0) === 1);
-t('another tenant\'s key is never found, even naming its client', lan_deploy_deployment_row($pdo, 2, 21, 1) === null);
-t('another tenant\'s key is never found under an own client', lan_deploy_deployment_row($pdo, 2, 11, 1) === null);
+t('own client\'s key is found', (int)(scoped_call('lan_deploy_deployment_row', $pdo, 1, 11, 1)['id'] ?? 0) === 1);
+t('another tenant\'s key is never found, even naming its client', scoped_call('lan_deploy_deployment_row', $pdo, 2, 21, 1) === null);
+t('another tenant\'s key is never found under an own client', scoped_call('lan_deploy_deployment_row', $pdo, 2, 11, 1) === null);
 t('a client-less key is never usable',
-    lan_deploy_deployment_row($pdo, 3, 11, 1) === null && lan_deploy_deployment_row($pdo, 3, 0, 1) === null);
-t('own key named under a different own client is refused', lan_deploy_deployment_row($pdo, 1, 12, 1) === null);
+    scoped_call('lan_deploy_deployment_row', $pdo, 3, 11, 1) === null && scoped_call('lan_deploy_deployment_row', $pdo, 3, 0, 1) === null);
+t('own key named under a different own client is refused', scoped_call('lan_deploy_deployment_row', $pdo, 1, 12, 1) === null);
 
 /* Target node */
-t('own client\'s node is a target', (lan_deploy_target_node($pdo, 1, 11, 1)['ip'] ?? null) === '192.168.1.50');
-t('another client\'s node of the same tenant is not a target', lan_deploy_target_node($pdo, 3, 11, 1) === null);
+t('own client\'s node is a target', (scoped_call('lan_deploy_target_node', $pdo, 1, 11, 1)['ip'] ?? null) === '192.168.1.50');
+t('another client\'s node of the same tenant is not a target', scoped_call('lan_deploy_target_node', $pdo, 3, 11, 1) === null);
 t('another tenant\'s node is never a target',
-    lan_deploy_target_node($pdo, 2, 21, 1) === null && lan_deploy_target_node($pdo, 2, 11, 1) === null);
-t('a client-less node is never a target', lan_deploy_target_node($pdo, 4, 0, 1) === null);
+    scoped_call('lan_deploy_target_node', $pdo, 2, 21, 1) === null && scoped_call('lan_deploy_target_node', $pdo, 2, 11, 1) === null);
+t('a client-less node is never a target', scoped_call('lan_deploy_target_node', $pdo, 4, 0, 1) === null);
 
 /* Nodes for a client-less agent (device page wake) */
 $ids = static fn(array $rows): array => array_map(static fn(array $r): int => (int)$r['id'], $rows);
 t('client-less node list holds only this tenant\'s nodes', $ids(lan_nodes_for_client($pdo, null, 1)) === [4]);
 t('and the other tenant sees only its own', $ids(lan_nodes_for_client($pdo, null, 2)) === [5]);
+
+/* Scan reports (the write path): another MSP's client-less scanner must never find, rewrite or
+   take over tenant 1's client-less node, by MAC or by address, and never link to tenant 1's agent. */
+$pdo->prepare("INSERT INTO inventory (agent_id,data_json) VALUES (2,?)")
+    ->execute([json_encode(['network' => [['ipv4' => '192.168.1.10', 'mac' => 'aa:aa:aa:aa:aa:10']]])]);
+$nodeFour = static fn(): array => $pdo->query(
+    "SELECT client_id, agent_id, ip, mac, hostname, matched_agent_id, is_online FROM lan_nodes WHERE id = 4")->fetch();
+$before = $nodeFour();
+lan_upsert_report($pdo, 1, null, lan_sanitize_report(['nodes' => [
+    ['ip' => '192.168.1.80', 'mac' => 'aa:aa:aa:aa:aa:03', 'hostname' => 'b-by-mac', 'os_guess' => 'windows'],
+    ['ip' => '192.168.1.80', 'mac' => '', 'hostname' => 'b-by-ip', 'os_guess' => 'windows'],
+    ['ip' => '192.168.1.10', 'mac' => '', 'hostname' => 'b-sees-alpha-ip', 'os_guess' => 'windows'],
+    ['ip' => '192.168.1.33', 'mac' => 'aa:aa:aa:aa:aa:10', 'hostname' => 'b-sees-alpha-mac', 'os_guess' => 'windows'],
+]]), 2);   // tenant 2's client-less scanner (agent 1)
+$after = $nodeFour();
+t('a shared MAC and address leave the node of tenant 1 untouched (same owner, same data)',
+    $before === $after && (int)$after['agent_id'] === 2 && (int)$after['is_online'] === 1);
+$bIps = array_column($pdo->query("SELECT ip FROM lan_nodes WHERE agent_id = 1 ORDER BY id")->fetchAll(), 'ip');
+t('tenant 2 keeps its own rows for what it saw', in_array('192.168.1.80', $bIps, true) && in_array('192.168.1.33', $bIps, true));
+t('no row ever links to an agent of another tenant (address or MAC match)',
+    (int)$pdo->query("SELECT COUNT(*) FROM lan_nodes n JOIN agents m ON m.id = n.matched_agent_id
+        JOIN agents r ON r.id = n.agent_id WHERE m.tenant_id <> r.tenant_id")->fetchColumn() === 0);
+lan_upsert_report($pdo, 2, null, lan_sanitize_report(['nodes' => [
+    ['ip' => '192.168.1.81', 'mac' => 'aa:aa:aa:aa:aa:03', 'hostname' => 'alpha-moved', 'os_guess' => 'windows'],
+]]), 1);   // tenant 1's own scanner
+$own = $nodeFour();
+t('the own scan of tenant 1 still updates its node in place',
+    (int)$own['agent_id'] === 2 && $own['ip'] === '192.168.1.81' && $own['hostname'] === 'alpha-moved');
 
 echo "\n$PASS passed, $FAIL failed\n";
 exit($FAIL === 0 ? 0 : 1);
