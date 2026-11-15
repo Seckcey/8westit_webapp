@@ -76,9 +76,10 @@ test('the own rule and its exemption read only the computer\'s current local_ip;
   assert.match(fn(lib, 'device_scan_plan'), /\$ownIps=snmp_discovery_collector_own_addresses\(/);
 });
 
-test('a Device scan profile is one the page made: its name, the 360-minute interval and a creator', () => {
+test('a Device scan profile is one the page made: its name, the 360-minute interval and a creator (or a deleted one)', () => {
   const is = fn(contract, 'snmp_discovery_is_device_scan');
-  assert.match(is, /\(int\)\(\$profile\['discovery_interval_min'\] \?\? 0\) !== MP_SNMP_DEVICE_SCAN_INTERVAL_MIN \|\| \(int\)\(\$profile\['created_by'\] \?\? 0\) <= 0\) return false;/);
+  assert.match(is, /if \(!array_key_exists\('created_by', \$profile\)\) return false;\n\s+\$creator = \$profile\['created_by'\];/);
+  assert.match(is, /\(int\)\(\$profile\['discovery_interval_min'\] \?\? 0\) !== MP_SNMP_DEVICE_SCAN_INTERVAL_MIN \|\| \(\$creator !== null && \(int\)\$creator <= 0\)\) return false;/);
   assert.match(contract, /const MP_SNMP_DEVICE_SCAN_INTERVAL_MIN = 360;/);
   assert.match(lib, /const MP_DEVICE_SCAN_INTERVAL_MIN=MP_SNMP_DEVICE_SCAN_INTERVAL_MIN;/);
   assert.match(fn(lib, 'device_scan_profiles'), /p\.discovery_interval_min,p\.created_by/);

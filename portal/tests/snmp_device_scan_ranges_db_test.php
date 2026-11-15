@@ -398,18 +398,24 @@ try{
   &&(int)$pdo->query("SELECT COUNT(*) FROM network_devices WHERE discovery_profile_id=$routedP AND sys_name='printer'")->fetchColumn()===1);
 
  /* 12. Turn off: every network revoked and disabled, each with its own audit row; a health profile, and
-        a hand-made profile that only borrows the name (no creator, another interval), are never touched. */
+        a hand-made profile that only borrows the name (another interval, or a range its name does not
+        give), are never touched. One whose creator was deleted (created_by NULL) is still the client's. */
  $handMade=$pdo->prepare("INSERT INTO network_scan_profiles(tenant_id,client_id,site_id,credential_id,name,cidrs_json,protocol_policy,discovery_interval_min,max_hosts,is_enabled)
   VALUES(1,11,NULL,?,?,JSON_ARRAY(?),'v3_only',?,256,1)");
  $handMade->execute([$cred11,'Device scan 192.168.77.0/24','192.168.77.0/24',1440]);$handA=(int)$pdo->lastInsertId();
- $handMade->execute([$cred11,'Device scan 192.168.78.0/24','192.168.78.0/24',360]);$handB=(int)$pdo->lastInsertId();
- $handNotOurs=!in_array($handA,array_map('intval',array_column(device_scan_profiles($pdo,1,11),'id')),true)
-  &&!in_array($handB,array_map('intval',array_column(device_scan_profiles($pdo,1,11),'id')),true);
+ $handMade->execute([$cred11,'Device scan 192.168.78.0/24','192.168.79.0/24',360]);$handB=(int)$pdo->lastInsertId();
+ $handMade->execute([$cred11,'Device scan 192.168.88.0/24','192.168.88.0/24',360]);$orphan=(int)$pdo->lastInsertId();
+ $ours=array_map('intval',array_column(device_scan_profiles($pdo,1,11),'id'));
+ $handNotOurs=!in_array($handA,$ours,true)&&!in_array($handB,$ours,true)&&in_array($orphan,$ours,true)
+  &&!snmp_discovery_is_device_scan(['name'=>'Device scan 192.168.88.0/24','cidrs_json'=>'["192.168.88.0/24"]','discovery_interval_min'=>360,'created_by'=>0])
+  &&!snmp_discovery_is_device_scan(['name'=>'Device scan 192.168.88.0/24','cidrs_json'=>'["192.168.88.0/24"]','discovery_interval_min'=>360])
+  &&snmp_discovery_is_device_scan(['name'=>'Device scan','cidrs_json'=>'["192.168.88.0/24","10.9.0.0/24"]','discovery_interval_min'=>360,'created_by'=>null]);
  $off=device_scan_turn_off($pdo,1,11,1,[]);
- dr_t('turning off revokes every network, disables the rows, leaves the health profile and hand-made look-alikes alone, and nothing is claimed',
+ dr_t('turning off revokes every network (one whose creator was deleted too), disables the rows, leaves the health profile and hand-made look-alikes alone, and nothing is claimed',
   $off['changed']===true&&(int)$pdo->query('SELECT COUNT(*) FROM network_scan_consents WHERE revoked_at IS NULL')->fetchColumn()===0
   &&array_filter(device_scan_profiles($pdo,1,11),static fn(array$p):bool=>(int)$p['is_enabled']===1)===[]&&$handNotOurs
   &&(int)$pdo->query("SELECT COUNT(*) FROM network_scan_profiles WHERE id IN ($handA,$handB) AND is_enabled=1")->fetchColumn()===2
+  &&(int)$pdo->query("SELECT is_enabled FROM network_scan_profiles WHERE id=$orphan")->fetchColumn()===0
   &&(int)$pdo->query("SELECT is_enabled FROM network_scan_profiles WHERE id=$healthP")->fetchColumn()===1
   &&device_scan_status($pdo,1,11,$settings,$clock)['state']==='off'&&(snmp_collector_claim($pdo,10,$live,$settings,$scope)['status']??'')==='no_assignment');
 

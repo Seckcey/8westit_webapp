@@ -12,7 +12,10 @@ function render_network_navigation(array $client, string $active, bool $isAdmin,
 {
     $id = (int)$client['id'];
     $links = [];
-    if ($isAdmin && $id > 0) $links['monitored'] = ['Monitored devices', 'network_integrations.php?id=' . $id];
+    if ($isAdmin && $id > 0) {
+        $links['inventory'] = ['All devices', 'network_inventory.php?id=' . $id];
+        $links['monitored'] = ['Monitored devices', 'network_integrations.php?id=' . $id];
+    }
     $links['scan'] = ['Found by scan', 'network.php?client=' . $id];
     if ($isAdmin && $id > 0) {
         $links['device_scan'] = ['Device scan', 'network_device_scan.php?id=' . $id];
@@ -20,7 +23,7 @@ function render_network_navigation(array $client, string $active, bool $isAdmin,
         $links['setup'] = ['Setup', 'network_integrations.php?id=' . $id . '#network-how-title'];
     }
     ?>
-    <link rel="stylesheet" href="assets/css/network-navigation.css?v=<?= e(defined('MP_ASSET_VER') ? MP_ASSET_VER : '') ?>-network1">
+    <link rel="stylesheet" href="assets/css/network-navigation.css?v=<?= e(defined('MP_ASSET_VER') ? MP_ASSET_VER : '') ?>-network2">
     <?= $lead ?>
     <div class="page-head network-source-head"><h2>Network: <?= e($client['name']) ?></h2>
       <?php if ($lead === ''): ?>

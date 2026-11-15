@@ -91,6 +91,7 @@ function mp_screens(): array
         ['compliance_pack.php', '', 'client.php'],
         ['network_integrations.php', '', 'client.php'],
         ['network_device_scan.php', '', 'network_integrations.php'],
+        ['network_inventory.php', '', 'network_integrations.php'],
         ['unifi_network.php', '', 'network_integrations.php'],
         ['unifi_account.php', '', 'clients.php'],
         ['suite_customer_metadata.php', '', 'clients.php'],

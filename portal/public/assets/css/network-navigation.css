@@ -17,3 +17,26 @@
   .network-source-tabs a, .network-client-list a { min-height: 44px; }
   .network-client-list li { flex-wrap: wrap; gap: 4px; }
 }
+/* All devices: a filter by source with counts, and the list (a card per device on a phone, via data-phone="stack"). */
+.network-inventory-filter { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 16px; }
+.network-inventory-filter a { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 4px 12px; border-radius: var(--r-tag); background: var(--mp-neutral-bg); color: var(--mp-neutral-ink); font-weight: 600; font-size: 13px; text-decoration: none; }
+.network-inventory-filter a b { font-variant-numeric: tabular-nums; }
+.network-inventory-filter a[aria-current] { background: var(--mp-accent-soft); color: var(--mp-accent-ink); box-shadow: inset 0 0 0 1px var(--blue); }
+.network-inventory-filter a:focus-visible, .network-inventory-seen a:focus-visible, .network-inventory-details summary:focus-visible { outline: 2px solid var(--mp-focus); outline-offset: 2px; }
+.network-inventory-scroll { max-width: 100%; overflow-x: auto; }
+.network-inventory-seen { display: flex; flex-wrap: wrap; gap: 4px; }
+.network-inventory-seen a.tag { text-decoration: none; }
+.network-inventory-when { display: block; margin-top: 2px; }
+.network-inventory-details summary { cursor: pointer; font-weight: 600; }
+.network-inventory-details .kv { margin-top: 8px; }
+@media(max-width:780px) {
+  .network-inventory-filter a { min-height: 44px; }
+  .network-inventory-seen a.tag { display: inline-flex; align-items: center; min-height: 32px; }
+}
+@media(min-width:781px) {
+  /* in the table's narrow last column, each detail's name sits over its value, and a MAC stays whole */
+  .network-inventory-details[open] { min-width: 12em; }
+  .network-inventory-details .kv { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .network-inventory-details .kv dt { margin-top: 6px; }
+  .network-inventory-details .kv dd { overflow-wrap: break-word; }
+}

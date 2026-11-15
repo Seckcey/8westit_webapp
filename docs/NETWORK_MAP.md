@@ -15,6 +15,9 @@ the network.
 
 Phones and tablets from Intune are not a source: Milepost stores no network data for them.
 
+The same sources, merged by the same one-device rules, are listed as a table on the client's
+**All devices** tab ([All devices](NETWORK_ALL_DEVICES.md)).
+
 ## One device, one node
 
 Records are merged by MAC first, then by IP within the client.
