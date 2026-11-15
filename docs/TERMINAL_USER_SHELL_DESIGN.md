@@ -85,15 +85,29 @@ this work.
 ```
 v2.<agent_id>.<user_id>.<tenant_id>.<mode>.<role>.<snonce>.<exp>.<sig>
 mode ∈ {system, user}    role ∈ {admin, tech}
-sig = lowercase-hex HMAC-SHA256(grant_key, ASCII of everything before the last dot)
-grant_key = HMAC-SHA256(key: raw agents.auth_token_hash, msg: 'milepost-terminal-grant-v2')
+sig = lowercase-hex HMAC-SHA256(term_key, ASCII of everything before the last dot)
+term_key = HMAC-SHA256(key: config terminal.key_secret,
+                       msg: 'milepost-term-v2|' + agent_id + '|' + agents.auth_token_hash)
+key_id   = first 16 lowercase hex of SHA-256(term_key)
 ```
 
-A new key context (`-v2`) means a v1 verifier can never accept a v2 grant and vice versa.
+**Why a separate key (review of PR 2, 2026-11-15).** The v1 grant key, and the first v2 draft, came from
+`sha256(agent token)`. The RT backend receives the agent's raw token in `hello`, so it could derive that
+key and mint any SYSTEM grant or forge any proof. `term_key` instead comes from a portal-only secret that
+the RT backend never sees, and it rotates with the agent token, with no migration.
 
-- The portal mints **v2 for agents advertising `terminal_user`**, and v1 (system only, admin only
-  after PR 1) for older agents.
-- New agents still accept v1, and read it only as `system` + `admin` (after PR 1 nobody else can get one).
+- **Delivery:** only over HTTPS, in the bearer-authenticated heartbeat response, never over the realtime
+  socket. The portal sends `terminal_key` when the agent's heartbeat does not report the current `key_id`.
+  The agent keeps it in its machine-only `state.json`.
+- **Confirmation without a migration (proposed, needs the coordinator's yes):** the agent reports
+  `terminal_key_id` in each heartbeat. `heartbeat.php` stores the `terminal_user` capability in the
+  existing `capabilities_json` only when that id matches the agent's current `term_key`; otherwise it
+  strips it. The portal mints v2 only for an agent whose stored capabilities include `terminal_user`.
+- **Downgrade:** an agent that holds a `term_key` refuses v1 grants. Older agents (no key) keep v1:
+  SYSTEM + admin only.
+- With `terminal.key_secret` unset, the portal sends no key and mints only v1 (SYSTEM, admins); the
+  user shell stays off. Setting it is one of Frank's switch-on steps.
+- A test proves that a grant and a proof built from `sha256(token)` alone fail verification.
 - The RT backend's `parseGrant` learns the 9-part v2 shape (it routes and pairs only; it still does
   not verify the HMAC). This is a backend change that must ship on the RT box before the portal mints v2.
 
@@ -102,15 +116,20 @@ A new key context (`-v2`) means a v1 verifier can never accept a v2 grant and vi
 `term_open_ack` gains `proof` for v2 grants:
 
 ```
-proof = hex HMAC-SHA256(grant_key, 'ack.v2.<snonce>.<mode>.<wts_session>.<b64url(user)>')
+proof = hex HMAC-SHA256(term_key, 'ack.v2.<snonce>.<mode>.<wts_session>.<b64url(user)>')
 ```
+
+The agent checks the user name against the audit charset before it starts anything (review item 5),
+and the audit row base64url-encodes the user name so spaces are unambiguous (review item 4).
+If the `/svc-term-close` call fails, the portal writes a log line. The RT backend also closes any session
+that has no browser attached once the ticket's lifetime (60 s) has passed, so an orphan cannot hold a slot.
 
 The backend passes `mode`, `session`, `user` and `proof` back in the `/svc-term-open` answer untouched.
 `terminal_open.php` recomputes the proof with the agent's key; if it is missing, wrong, or the mode
 differs from the one requested, it asks the backend to close the session (`POST /svc-term-close`, new,
 service-signed), audits `terminal_close reason=ack_invalid`, and never returns the ticket. So the
-browser only ever reaches a shell whose mode the agent itself signed for, and the RT backend (which
-never holds the agent's key) cannot forge it.
+browser only ever reaches a shell whose mode the agent itself signed for. The RT backend sees the agent
+token but never `terminal.key_secret`, so it cannot derive `term_key` and cannot forge a grant or a proof.
 
 ## 7. Starting the user shell (agent)
 
