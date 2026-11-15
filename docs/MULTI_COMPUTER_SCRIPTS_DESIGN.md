@@ -497,6 +497,8 @@ Slot counts use the absolute deadline even if cron is late; a candidate's own du
 
 At the pinned source, case-insensitive text matching finds **30 `UPDATE jobs` occurrences in 14 production PHP files**. PHP comment-aware inspection leaves **29 executable SQL statements in 13 files**: `portal/lib/native_auto_update.php:156` says “Skip paused update jobs” in a comment and is not a writer. Include it below to reconcile the review's 14-file count. Test fixtures are excluded from the production inventory, not from testing. All statements within each file are listed; a file-level allowlist alone is insufficient.
 
+PR 2a-i implementation inspection also found `repair_execution_assert_idle()` in `portal/lib/repair_execution.php`: its `UPDATE repair_executions r JOIN jobs j` sets both reservation and job fields. That joined writer is excluded with the same schema-aware `j.script_run_id IS NULL` predicate. The reviewed executable inventory is therefore **30 statements in 13 files**: the 29 direct writers below plus this joined writer. The scanner discovers joined aliases rather than relying on the original text-search count.
+
 **Exclude** means that exact UPDATE and its candidate/refusal side effects are limited to legacy jobs with a schema-aware `script_run_id IS NULL` predicate; a linked child is refused/skipped **before** any job/repair/other-domain mutation. It does not update the target/run because it never owns them. **Delegate** means branch to the canonical run transition before acquiring legacy job/agent locks; update child, target summary/reason, run phase/revision/pause and audit atomically under tenant → run → target → job. If the link column exists but parent storage is absent, refuse linked work without touching it. PR 2a-i excludes/refuses linked work at all 29 legacy writers before any side effect; it performs no linked transition or admission. PR 2a-ii installs the canonical delegates described below, retaining the exclusions. Both are independently safe with the switch off, before creation exists.
 
 | Writer and every SQL site | Linked-child rule and target/run consequence |
@@ -802,7 +804,7 @@ Review actual renders before integration. A screenshot is UI evidence, not proof
 
 ## 11. Ordered shippable PR slices and dependencies
 
-Each slice has documented behavior and validation. Brief 4 splits 2a into two independently shippable PRs, making eight ordered PRs. It authorizes **PR 1 only** in this task, with no commit or push.
+Each slice has documented behavior and validation. Brief 4 split 2a into two independently shippable PRs, making eight ordered PRs, and authorized PR 1. Brief 6 authorizes **PR 2a-i only**, with no commit or push. The implementation remains unqualified until PHP/MySQL CI executes; the production migration and merge gate below still apply.
 
 | Order / PR | Dependencies | Deliverable | Shippable boundary and checks |
 |---|---|---|---|
@@ -815,7 +817,15 @@ Each slice has documented behavior and validation. Brief 4 splits 2a into two in
 | 7 / PR 4. Optional pilot and continuation | PRs 2a-ii/2b and T; follows PR 3. | Pilot choice, held remainder, output and explicit release; every release records its actor and starts the same epoch/floor/unknown rule as Resume. | No automatic promotion/deadline reset. Per-target Deny allows unaffected targets through. Offline pilot, release/resume/cancel/result races and gallery. |
 | 8 / PR 5. Result follow-up and exports | PRs 2b, T and 4; follows PR 3/4. | Filters, failed-only review with approved original-or-explicit-latest selection, linked history, CSV/output download and accessibility review. | Extends 2b's existing latest-version continuation to failed-only retries; no historical-body approval bypass/replay. Qualify body permissions, exports and late-result selection. |
 
+### PR 2a-i implementation boundary and tests
+
+PR 2a-i source adds `script_runs_enabled()`, independent request/connection-scoped column and full-storage probes, and the canonical `script_runs_legacy_sql()` slot builder. The absent-column builder returns the original SQL; installed-column exclusions remain active with the switch off or parent storage incomplete. Generic linked receipts return a retryable unavailable response until 2a-ii supplies the canonical receipt handler. By-ID and service delivery refuse linked jobs. Tenant shutdown refuses before any domain write/reclaim when a link exists, pending 2a-ii's ordered delegate. Related installation, native, shell, repair, automation, Westy and tool-expiry paths refuse before their side effects; this PR adds no run lifecycle transition.
+
+`portal/tests/script_run_writer_scan_test.php` runs the PHP-token scanner and adversarial self-tests against the statement-level manifest `portal/tests/script_run_writers.json`. `portal/tests/script_runs_compatibility_test.php` covers the strict switch, bounded probes, error propagation and both SQL shapes. Both are explicitly listed in the PHP CI job. The existing **CI-only** `portal/tests/job_rt_claim_mysql_test.php` includes `script_runs_legacy_mysql_cases.php`: actual ordinary poll/heartbeat/by-ID/service routes across absent, column-only, partial and complete storage with both switch values; execution of all 30 source-discovered writer statements against legacy and linked fixtures; and helper-side-effect refusals. It requires CLI, `CI=true`, loopback MySQL, the disposable test-name pattern and explicit drop opt-in, matching the foundation isolation policy. These are source-level test deliverables, not a claim that MySQL or PHP ran locally.
+
 ### PR 1 exact foundation boundary and tests
+
+The following paragraphs describe the already-merged PR 1 boundary; PR 2a-i deliberately replaces its no-runtime-caller guard with an exclusions-only/no-admission guard.
 
 `portal/lib/script_runs.php` is a dormant, explicitly included library. It opens no connection, loads no portal bootstrap/config, probes no schema and registers no hooks at include time. Pure helpers normalize IDs/options, freeze already-validated script/approval/actor/computer material, hash requests deterministically, compare idempotent ownership, classify nullable results and compute §6's threshold. A snapshot is evidence, **not approval or admission**: later locked callers must still use the canonical library approval predicate. Explicit-PDO scoped readers and required transactional audit are callable only by tests until later slices. No run or child creation, job writer, auth permission change, schema probe, switch helper or caller is added in PR 1. Registering table names is static vocabulary and does not query them.
 

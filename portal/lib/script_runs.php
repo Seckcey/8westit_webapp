@@ -1,14 +1,96 @@
 <?php
 /**
- * Multi-computer scripts, PR 1: dormant storage contracts and pure helpers.
+ * Multi-computer scripts: storage contracts and schema-aware legacy exclusions.
  *
- * No include-time I/O, bootstrap, connection, schema probe or runtime caller.
+ * No include-time I/O, bootstrap, connection or schema probe.
  * No create/admission/claim/receipt transition or job writer lives in this slice.
  * Snapshots are evidence, not authority: later callers must lock and verify current
  * catalog approval, roles, scope and guards before using them to admit work.
  * Explicit-PDO readers/audit expect the caller's existing bootstrap/tenancy seam.
  */
 declare(strict_types=1);
+
+/** Activation never changes the ownership of an already linked job. */
+function script_runs_enabled(): bool
+{
+    $config = function_exists('cfg') ? cfg('script_runs', []) : [];
+    return is_array($config) && ($config['enabled'] ?? null) === true;
+}
+
+function script_runs_missing_schema(PDOException $error): bool
+{
+    return in_array((int)($error->errorInfo[1] ?? 0), [1146, 1054], true)
+        // The existing hermetic legacy-path tests also use SQLite, never production.
+        || ((int)($error->errorInfo[1] ?? 0) === 1
+            && preg_match('/no such (?:column: (?:jobs\.)?script_run_id|table: (?:jobs|script_runs|script_run_targets))\b/i', $error->getMessage()) === 1);
+}
+
+/** Request-local, connection-specific cache; no bootstrap, connection or probe at include time. */
+function script_runs_job_column(PDO $pdo): bool
+{
+    static $cache;
+    $cache ??= new WeakMap();
+    if (isset($cache[$pdo])) return $cache[$pdo];
+    try {
+        $statement = $pdo->query('SELECT script_run_id FROM jobs LIMIT 0');
+        if (!$statement instanceof PDOStatement) throw new RuntimeException('Script-run column probe failed');
+        $statement->closeCursor();
+        return $cache[$pdo] = true;
+    } catch (PDOException $error) {
+        if (!script_runs_missing_schema($error)) throw $error;
+        return $cache[$pdo] = false;
+    }
+}
+
+/**
+ * A reviewed SQL slot, placed at the end of the outer WHERE before ORDER/LIMIT/FOR UPDATE.
+ * Absent storage returns the original SQL byte for byte. The alias is a source-code constant.
+ * This builder neither consults the switch nor queries parent storage.
+ */
+function script_runs_legacy_sql(PDO $pdo, string $sql, string $alias = 'jobs'): string
+{
+    if (substr_count($sql, '/*script_run_legacy*/') !== 1
+        || preg_match('/^[a-z][a-z0-9_]*$/D', $alias) !== 1) {
+        throw new InvalidArgumentException('Invalid script-run legacy query');
+    }
+    return str_replace('/*script_run_legacy*/', script_runs_job_column($pdo)
+        ? ' AND ' . $alias . '.script_run_id IS NULL' : '', $sql);
+}
+
+/** Linkage is immutable after mint. Never trust caller-supplied job type/provenance. */
+function script_runs_job_is_linked(PDO $pdo, int $jobId, ?int $agentId = null): bool
+{
+    if ($jobId <= 0 || !script_runs_job_column($pdo)) return false;
+    $params = [$jobId];
+    if ($agentId !== null) {
+        $statement = $pdo->prepare('SELECT script_run_id FROM jobs WHERE id=? AND agent_id=?');
+        $params[] = $agentId;
+    } else {
+        $statement = $pdo->prepare('SELECT script_run_id FROM jobs WHERE id=?');
+    }
+    $statement->execute($params);
+    $link = $statement->fetchColumn();
+    return $link !== false && $link !== null;
+}
+
+final class ScriptRunLinkedJob extends RuntimeException {}
+
+function script_runs_assert_legacy_job(PDO $pdo, int $jobId, ?int $agentId = null): void
+{
+    if (script_runs_job_is_linked($pdo, $jobId, $agentId)) {
+        throw new ScriptRunLinkedJob('Polling script-run handler required');
+    }
+}
+
+/** PR 2a-i refuses the whole lifecycle operation before reclaim or other domain writes. */
+function script_runs_assert_legacy_tenant(PDO $pdo, int $tenantId): void
+{
+    if (!script_runs_job_column($pdo)) return;
+    $statement = $pdo->prepare('SELECT j.id FROM jobs j JOIN agents a ON a.id=j.agent_id
+        WHERE a.tenant_id=? AND j.script_run_id IS NOT NULL LIMIT 1');
+    $statement->execute([$tenantId]);
+    if ($statement->fetchColumn() !== false) throw new ScriptRunLinkedJob('Script-run lifecycle handler required');
+}
 
 function script_run_id(mixed $value): int
 {
@@ -279,4 +361,55 @@ function script_run_audit(PDO $pdo, ?int $userId, ?int $agentId, string $event, 
     $detail = script_run_canonical_json($facts);
     if (strlen($detail) > 512) throw new InvalidArgumentException('Script-run audit detail exceeds 512 bytes');
     mp_audit_write($pdo, $tenantId, $userId, $agentId, 'script_run_' . $event, $detail, null, true);
+}
+
+/** All columns and required indexes, cached only for this connection/request. */
+function script_runs_storage_available(PDO $pdo): bool
+{
+    static $cache;
+    $cache ??= new WeakMap();
+    if (isset($cache[$pdo])) return $cache[$pdo];
+    if (!script_runs_job_column($pdo)) return $cache[$pdo] = false;
+    try {
+        tenant_query($pdo, 'SELECT id, tenant_id, created_by, creator_snapshot_json, request_key, request_sha256, retry_of_run_id, script_id, script_name, script_description, script_version, script_language, script_platform, script_risk, script_sha256, approval_fingerprint, approval_snapshot_json, script_body, selection_json, target_count, offline_policy, concurrency_limit, phase, pilot_agent_id, expires_at, released_by, released_at, paused_at, pause_reason, review_epoch, resume_sample_floor, admission_actor_id, admission_actor_json, admission_revision, resumed_by, resumed_at, cancel_requested_by, cancel_requested_at, closed_at, close_reason, settled_at, revision, created_at, updated_at FROM script_runs WHERE tenant_id=? LIMIT 0', [tenant_require()])->closeCursor();
+        tenant_query($pdo, 'SELECT run_id, tenant_id, agent_id, client_id_snapshot, site_id_snapshot, group_id_snapshot, agent_uid_snapshot, computer_name, client_name, credential_sha256, state, reason_code, job_id, job_status, exit_code, sent_at, slot_expires_at, result_received_at, result_sha256, admission_actor_json, admission_revision, finished_at, review_epoch, last_considered_at, created_at, updated_at FROM script_run_targets WHERE tenant_id=? LIMIT 0', [tenant_require()])->closeCursor();
+    } catch (PDOException $error) {
+        if (!script_runs_missing_schema($error)) throw $error;
+        return $cache[$pdo] = false;
+    }
+    $expected = [
+        'script_runs.PRIMARY' => ['id', 0],
+        'script_run_targets.PRIMARY' => ['run_id,agent_id', 0],
+        'script_runs.uq_script_runs_id_tenant' => ['id,tenant_id', 0],
+        'script_runs.uq_script_runs_request' => ['tenant_id,request_key', 0],
+        'script_runs.idx_script_runs_due' => ['tenant_id,closed_at,expires_at,id', 1],
+        'script_runs.idx_script_runs_history' => ['tenant_id,created_at,id', 1],
+        'script_runs.idx_script_runs_retry' => ['retry_of_run_id', 1],
+        'script_runs.idx_script_runs_catalog' => ['script_id,tenant_id,closed_at,id', 1],
+        'script_run_targets.uq_script_run_targets_job' => ['job_id', 0],
+        'script_run_targets.idx_script_run_targets_parent_tenant' => ['run_id,tenant_id', 1],
+        'script_run_targets.idx_script_run_targets_agent_state' => ['agent_id,state,last_considered_at,run_id', 1],
+        'script_run_targets.idx_script_run_targets_tenant_slot' => ['tenant_id,state,slot_expires_at,run_id', 1],
+        'script_run_targets.idx_script_run_targets_tenant_sent' => ['tenant_id,sent_at,run_id', 1],
+        'script_run_targets.idx_script_run_targets_run_state' => ['run_id,state,review_epoch', 1],
+        'jobs.uq_jobs_script_run_agent' => ['script_run_id,agent_id', 0],
+        'jobs.idx_jobs_script_run_status' => ['script_run_id,status,picked_at,id', 1],
+    ];
+    $rows = $pdo->query("SELECT TABLE_NAME, INDEX_NAME, COLUMN_NAME, NON_UNIQUE, SUB_PART, IS_VISIBLE
+        FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE()
+          AND TABLE_NAME IN ('jobs','script_runs','script_run_targets') ORDER BY TABLE_NAME, INDEX_NAME, SEQ_IN_INDEX")->fetchAll(PDO::FETCH_ASSOC);
+    $actual = [];
+    foreach ($rows as $row) {
+        $row = array_change_key_case($row, CASE_LOWER);
+        $key = $row['table_name'] . '.' . $row['index_name'];
+        if (!isset($expected[$key])) continue;
+        if ($row['sub_part'] !== null || $row['is_visible'] !== 'YES') return $cache[$pdo] = false;
+        $actual[$key][0][] = $row['column_name'];
+        $actual[$key][1] = (int)$row['non_unique'];
+    }
+    foreach ($expected as $key => [$columns, $nonUnique]) {
+        if (!isset($actual[$key]) || implode(',', $actual[$key][0]) !== $columns
+            || $actual[$key][1] !== $nonUnique) return $cache[$pdo] = false;
+    }
+    return $cache[$pdo] = true;
 }

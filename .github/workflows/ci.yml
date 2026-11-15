@@ -134,6 +134,8 @@ jobs:
           php portal/tests/review_tables_page_test.php
           php portal/tests/jobs_lib_test.php
           php portal/tests/script_runs_test.php
+          php portal/tests/script_runs_compatibility_test.php
+          php portal/tests/script_run_writer_scan_test.php
           php portal/tests/self_healing_test.php
           php portal/tests/self_healing_integration_test.php
           php portal/tests/script_signal_test.php

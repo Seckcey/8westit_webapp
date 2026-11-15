@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/script_runs.php';
 require_once __DIR__.'/westy_alert_queue.php';
 
 const MP_SHORT_JOB_RUNNING_TIMEOUT_MINUTES = 15;
@@ -82,8 +83,8 @@ function repair_execution_assert_idle(PDO $pdo, int $agentId, bool $retireExpire
     // Nothing here retires, clears, replays or settles an earlier job.
     if(endpoint_execution_guard_allows($pdo,$independent))return;
     // Only an unclaimed, expired reservation can be safely retired automatically.
-    if ($retireExpired) tenant_query($pdo, 'UPDATE repair_executions r JOIN jobs j ON j.id=r.job_id SET r.refused_at=UTC_TIMESTAMP(),j.status=\'expired\',j.finished_at=UTC_TIMESTAMP()
-        WHERE r.tenant_id=? AND r.agent_id=? AND r.delivered_at IS NULL AND r.refused_at IS NULL AND r.expires_at<=UTC_TIMESTAMP() AND j.status=\'queued\'', [tenant_require(),$agentId]);
+    if ($retireExpired) tenant_query($pdo, script_runs_legacy_sql($pdo, 'UPDATE repair_executions r JOIN jobs j ON j.id=r.job_id SET r.refused_at=UTC_TIMESTAMP(),j.status=\'expired\',j.finished_at=UTC_TIMESTAMP()
+        WHERE r.tenant_id=? AND r.agent_id=? AND r.delivered_at IS NULL AND r.refused_at IS NULL AND r.expires_at<=UTC_TIMESTAMP() AND j.status=\'queued\'/*script_run_legacy*/', 'j'), [tenant_require(),$agentId]);
     $q = tenant_query($pdo, 'SELECT r.*,j.status,j.exit_code,
         (r.delivered_at IS NULL AND r.refused_at IS NULL AND r.expires_at<=UTC_TIMESTAMP() AND j.status=\'queued\') AS safely_retireable
         FROM repair_executions r
@@ -282,6 +283,7 @@ function repair_execution_origin_authorized(PDO $pdo,array $r,array $job,array $
 /** Current exact approval and scope; the saved body is never replaced by a newer script. */
 function repair_execution_authorized(PDO $pdo, array $r, array $job, array $agent,?int $reservationRun=null): bool
 {
+    if (script_runs_job_is_linked($pdo, (int)($job['id'] ?? 0), (int)$agent['id'])) return false;
     // A cold authenticated agent poll has not loaded the cron driver. Queue
     // approval already needs its staff/assistant/workflow authority helpers.
     if(!empty($r['session_id']))require_once __DIR__.'/westy_diag_driver.php';
@@ -349,6 +351,7 @@ function repair_execution_authorized(PDO $pdo, array $r, array $job, array $agen
 /** Fence the immutable generation/token AND expiry before delivery. Never renew an old owner. */
 function repair_execution_claim(PDO $pdo, int $jobId, int $agentId, ?array $owner = null, ?string $nativeAction = null): bool
 {
+    if (script_runs_job_is_linked($pdo, $jobId, $agentId)) return false;
     if (!$pdo->inTransaction()) throw new LogicException('Repair claim requires a transaction');
     $q=$pdo->prepare('SELECT j.*,a.client_id,a.site_id,a.group_id,a.isolated FROM jobs j JOIN agents a ON a.id=j.agent_id
         WHERE j.id=? AND a.id=? AND a.tenant_id=? AND a.is_archived=0 FOR UPDATE');
@@ -375,7 +378,7 @@ function repair_execution_claim(PDO $pdo, int $jobId, int $agentId, ?array $owne
     }
     if (!$ok) {
         if (!$r) {
-            $pdo->prepare("UPDATE jobs SET status='expired',finished_at=UTC_TIMESTAMP() WHERE id=? AND agent_id=? AND status='queued'")->execute([$jobId,$agentId]);
+            $pdo->prepare(script_runs_legacy_sql($pdo, "UPDATE jobs SET status='expired',finished_at=UTC_TIMESTAMP() WHERE id=? AND agent_id=? AND status='queued'/*script_run_legacy*/"))->execute([$jobId,$agentId]);
         }
         if (!$r || $r['delivered_at']===null) {
             mp_audit_write($pdo,tenant_require(),null,$agentId,'repair_refused',
@@ -383,7 +386,7 @@ function repair_execution_claim(PDO $pdo, int $jobId, int $agentId, ?array $owne
         }
         if ($r && $r['delivered_at']===null) {
             tenant_query($pdo,'UPDATE repair_executions SET refused_at=UTC_TIMESTAMP() WHERE generation=? AND tenant_id=?',[$r['generation'],tenant_require()]);
-            $pdo->prepare("UPDATE jobs SET status='expired',finished_at=UTC_TIMESTAMP() WHERE id=? AND agent_id=? AND status IN ('queued','running')")->execute([$jobId,$agentId]);
+            $pdo->prepare(script_runs_legacy_sql($pdo, "UPDATE jobs SET status='expired',finished_at=UTC_TIMESTAMP() WHERE id=? AND agent_id=? AND status IN ('queued','running')/*script_run_legacy*/"))->execute([$jobId,$agentId]);
         }
         return false;
     }

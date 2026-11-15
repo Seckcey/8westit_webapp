@@ -24,6 +24,7 @@
  * each caller must remember.
  */
 declare(strict_types=1);
+require_once __DIR__ . '/script_runs.php';
 require_once __DIR__ . '/capabilities.php';
 require_once __DIR__ . '/rustdesk.php';
 require_once __DIR__ . '/repair_execution.php';
@@ -310,6 +311,7 @@ function mp_job_active_tenant_effect(
     if ($agentId <= 0 || $jobId <= 0) {
         throw new InvalidArgumentException('mp_job_active_tenant_effect: invalid target');
     }
+    script_runs_assert_legacy_job($pdo, $jobId, $agentId);
     if ($pdo->inTransaction()) {
         throw new RuntimeException('mp_job_active_tenant_effect: requires a standalone transaction');
     }
@@ -338,7 +340,7 @@ function mp_job_active_tenant_effect(
             throw new RuntimeException('mp_job_active_tenant_effect: agent ownership changed');
         }
         $job = $pdo->prepare(
-            "SELECT id, job_type, payload FROM jobs WHERE id = ? AND agent_id = ? AND status = 'running' FOR UPDATE"
+            script_runs_legacy_sql($pdo, "SELECT id, job_type, payload FROM jobs WHERE id = ? AND agent_id = ? AND status = 'running'/*script_run_legacy*/ FOR UPDATE")
         );
         if (!$job instanceof PDOStatement || $job->execute([$jobId, $agentId]) !== true) {
             throw new RuntimeException('mp_job_active_tenant_effect: job is no longer deliverable');
@@ -358,8 +360,8 @@ function mp_job_active_tenant_effect(
         $decision = mp_agent_job_decision($agentRow, (string)$jobRow['job_type']);
         if (!$decision['ok']) {
             $deny = $pdo->prepare(
-                "UPDATE jobs SET status='expired', finished_at=NOW(), output=?
-                  WHERE id=? AND agent_id=? AND status='running'"
+                script_runs_legacy_sql($pdo, "UPDATE jobs SET status='expired', finished_at=NOW(), output=?
+                  WHERE id=? AND agent_id=? AND status='running'/*script_run_legacy*/")
             );
             if (!$deny instanceof PDOStatement
                 || $deny->execute(['Refused by the agent platform and capability contract.', $jobId, $agentId]) !== true) {
@@ -388,8 +390,9 @@ function mp_job_active_tenant_effect(
  */
 function mp_job_demote_to_poll(PDO $pdo, int $jobId): void
 {
+    script_runs_assert_legacy_job($pdo, $jobId);
     $pdo->prepare(
-        "UPDATE jobs SET status='queued', picked_at=NULL, delivered_via='poll'
-          WHERE id=? AND status='running'"
+        script_runs_legacy_sql($pdo, "UPDATE jobs SET status='queued', picked_at=NULL, delivered_via='poll'
+          WHERE id=? AND status='running'/*script_run_legacy*/")
     )->execute([$jobId]);
 }

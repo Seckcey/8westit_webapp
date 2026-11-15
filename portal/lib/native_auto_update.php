@@ -1,6 +1,7 @@
 <?php
 /** Automatic native upgrades use the existing signed job protocol, with a system receipt. */
 declare(strict_types=1);
+require_once __DIR__ . '/script_runs.php';
 require_once __DIR__ . '/update_policy.php';
 require_once __DIR__ . '/native_update.php';
 
@@ -156,6 +157,7 @@ function native_auto_update_admit(PDO $pdo, array $identity): void
 /** Skip paused update jobs without expiring them or starving later diagnostics. */
 function native_update_claim_deferred(PDO $pdo, array $agent, array $job): bool
 {
+    if (script_runs_job_is_linked($pdo, (int)$job['id'], (int)$agent['id'])) return true;
     if (!mp_native_is_job((string)$job['job_type'])) return false;
     try {
         $payload = json_decode((string)$job['payload'], true, 16, JSON_THROW_ON_ERROR);
@@ -182,7 +184,7 @@ function native_update_download_allowed(PDO $pdo, array $identity, array $manife
                 || !mp_native_scope_allowed($a, $config)
                 || !mp_agent_supports_capability($a, 'native_update_' . $manifest['platform'])
                 || !version_compare($manifest['version'], (string)$a['agent_version'], '>')) return false;
-            $jobs = $p->prepare("SELECT id,job_type,payload FROM jobs WHERE agent_id=? AND job_type=? AND status='running' FOR UPDATE");
+            $jobs = $p->prepare(script_runs_legacy_sql($p, "SELECT id,job_type,payload FROM jobs WHERE agent_id=? AND job_type=? AND status='running'/*script_run_legacy*/ FOR UPDATE"));
             $jobs->execute([(int)$a['id'], $manifest['platform'] . '_operation']);
             foreach ($jobs->fetchAll(PDO::FETCH_ASSOC) as $job) {
                 $payload = json_decode((string)$job['payload'], true);
@@ -209,6 +211,7 @@ function native_update_download_allowed(PDO $pdo, array $identity, array $manife
 
 function native_auto_update_claim_allowed(PDO $pdo, array $agent, array $job, array $receipt): bool
 {
+    if (script_runs_job_is_linked($pdo, (int)$job['id'], (int)$agent['id'])) return false;
     $q = $pdo->prepare('SELECT * FROM agents WHERE tenant_id=? AND id=? AND is_archived=0 FOR UPDATE');
     $q->execute([tenant_require(), (int)$agent['id']]); $a = $q->fetch(PDO::FETCH_ASSOC);
     if (!is_array($a)) return false;

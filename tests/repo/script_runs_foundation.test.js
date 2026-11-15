@@ -1,5 +1,5 @@
 'use strict';
-// PR 1: schema parity and dormant installation contract. Later hook slices must deliberately revise it.
+// Storage parity and the PR 2a-i boundary: exclusions only, no run lifecycle or admission.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -38,7 +38,7 @@ test('jobs additions use explicit separate online algorithms and retain rollback
   assert.match(schema, /KEY idx_jobs_script_run_status \(script_run_id, status, picked_at, id\)/);
 });
 
-test('PR 1 has no production caller, activation hook or existing job-path reference', () => {
+test('PR 2a-i has no run lifecycle writer, admission, create route or cron', () => {
   const sources = [];
   const walk = dir => {
     for (const entry of fs.readdirSync(path.join(REPO_ROOT, dir), { withFileTypes: true })) {
@@ -51,13 +51,15 @@ test('PR 1 has no production caller, activation hook or existing job-path refere
   for (const file of sources) {
     if (file === 'portal/lib/script_runs.php') continue;
     const source = read(file);
-    assert.doesNotMatch(source, /(?:require|include)(?:_once)?\s*[^;]*script_runs\.php/, file);
     assert.doesNotMatch(source, /\b(?:FROM|JOIN|INTO|UPDATE)\s+`?script_run(?:s|_targets)\b/i, file);
-    assert.doesNotMatch(source, /\bscript_run_id\b/, file);
+    assert.doesNotMatch(source, /\bscript_runs_(?:enabled|storage_available)\s*\(/, file);
   }
   assert.doesNotMatch(lib.replace(/\/\*[\s\S]*?\*\//g, ''), /\b(?:require|include)(?:_once)?(?:\s+|\()[^;]*;/);
   assert.doesNotMatch(lib, /\b(?:INSERT|UPDATE|DELETE|ALTER|CREATE)\s+(?:INTO|FROM|TABLE)?\s*(?:jobs|script_run_targets|script_runs)\b/i);
-  assert.doesNotMatch(lib, /new PDO|\bmp_job_insert\s*\(|\bscript_runs_enabled\s*\(/);
+  assert.doesNotMatch(lib, /new PDO|\bmp_job_insert\s*\(/);
+  for (const file of ['portal/public/script_run_new.php', 'portal/public/api/script_runs.php', 'portal/cron/script_runs.php']) {
+    assert.equal(fs.existsSync(path.join(REPO_ROOT, file)), false, file);
+  }
 });
 
 test('tenant vocabulary and explicit PHP/MySQL CI commands include the foundation', () => {

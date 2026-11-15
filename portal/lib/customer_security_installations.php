@@ -1,6 +1,7 @@
 <?php
 /** Customer-authorized native installation. Never stores a private download URL. */
 declare(strict_types=1);
+require_once __DIR__ . '/script_runs.php';
 require_once __DIR__.'/customer_security_orders.php';
 require_once __DIR__.'/jobs.php';
 require_once __DIR__.'/customer_security_order_recovery.php';
@@ -134,7 +135,7 @@ function mp_csi_context(PDO $pdo,array $installation,bool $execute=true): array
 function mp_csi_job_matches(array $installation,array $job): bool
 {
     try { $p=json_decode((string)($job['payload']??''),true,8,JSON_THROW_ON_ERROR); } catch (JsonException) { return false; }
-    return is_array($p) && suite_revocation_exact_keys($p,['deployment_id','package_ref','ticket'])
+    return ($job['script_run_id'] ?? null) === null && is_array($p) && suite_revocation_exact_keys($p,['deployment_id','package_ref','ticket'])
         && $p['deployment_id']===(int)$installation['id'] && $p['package_ref']===$installation['package_ref']
         && is_string($p['ticket']) && mp_cso_hex($p['ticket']) && hash_equals($installation['ticket_hash'],hash('sha256',$p['ticket']))
         && (int)$job['id']===(int)$installation['job_id'] && ($job['job_type']??'')==='bitdefender_install'
@@ -155,6 +156,7 @@ function mp_csi_mint_guard(PDO $pdo,int $agentId,int $id,string $payload): void
  * service failure leaves it queued; a known authority refusal cannot dispatch. */
 function mp_csi_claim(PDO $pdo,array $installation,array $job,?callable $transport=null): bool
 {
+    script_runs_assert_legacy_job($pdo, (int)$job['id'], (int)$installation['agent_id']);
     try {
         if ($installation['state']!=='queued' || !mp_csi_job_matches($installation,$job)) mp_cso_fail('order_authorization_changed');
         [$row]=mp_csi_context($pdo,$installation);
@@ -168,7 +170,7 @@ function mp_csi_claim(PDO $pdo,array $installation,array $job,?callable $transpo
         if ($e->status===503) return false;
         tenant_query($pdo,"UPDATE customer_security_installations SET state='refused',outcome='authorization_changed',updated_at=UTC_TIMESTAMP()
             WHERE tenant_id=? AND id=? AND state='queued' AND link_delivered_at IS NULL",[tenant_require(),$installation['id']]);
-        $pdo->prepare("UPDATE jobs SET status='error',finished_at=UTC_TIMESTAMP(),output='Installation authorization changed.' WHERE id=? AND agent_id=? AND status='queued'")
+        $pdo->prepare(script_runs_legacy_sql($pdo, "UPDATE jobs SET status='error',finished_at=UTC_TIMESTAMP(),output='Installation authorization changed.' WHERE id=? AND agent_id=? AND status='queued'/*script_run_legacy*/"))
             ->execute([$job['id'],$installation['agent_id']]);
         return false;
     }
@@ -178,6 +180,7 @@ function mp_csi_claim(PDO $pdo,array $installation,array $job,?callable $transpo
  * A lost response stays consumed; repeating a request never returns the URL. */
 function mp_csi_link(PDO $pdo,array $installation,array $input,?callable $transport=null): array
 {
+    script_runs_assert_legacy_job($pdo, (int)$installation['job_id'], (int)$installation['agent_id']);
     if (!suite_revocation_exact_keys($input,['job_id','action','ticket']) || $input['action']!=='link'
         || $input['job_id']!==(int)$installation['job_id'] || !mp_cso_hex($input['ticket'])) mp_cso_fail('invalid_request',400);
     $check=static function()use($pdo,$installation,$input):array {
@@ -212,6 +215,7 @@ function mp_csi_link(PDO $pdo,array $installation,array $input,?callable $transp
 /** Agent text never reaches storage. Stage/outcome/exit/reboot are a closed contract. */
 function mp_csi_report(PDO $pdo,array $installation,array $input,bool $jobResult=false): array
 {
+    script_runs_assert_legacy_job($pdo, (int)$installation['job_id'], (int)$installation['agent_id']);
     if (!mp_security_gateway_keys_exact($input,['job_id','action','outcome'],['stage','exit_code','reboot_pending'])
         || $input['action']!=='progress' || $input['job_id']!==(int)$installation['job_id']
         || !in_array($input['outcome'],bd_deploy_outcome_codes(),true)
@@ -251,8 +255,8 @@ function mp_csi_report(PDO $pdo,array $installation,array $input,bool $jobResult
             [$state,$terminal?$outcome:$i['outcome'],$terminal?$exit:$i['installer_exit_code'],
                 (int)((bool)$i['reboot_pending'] || ($input['reboot_pending']??false)),$terminal?1:0,tenant_require(),$i['id']]);
         if ($jobResult) {
-            $pdo->prepare("UPDATE jobs SET status=?,exit_code=?,output='Customer installation result is recorded in its protected receipt.',
-                finished_at=COALESCE(finished_at,UTC_TIMESTAMP()) WHERE id=? AND agent_id=? AND status IN ('running','expired')")
+            $pdo->prepare(script_runs_legacy_sql($pdo, "UPDATE jobs SET status=?,exit_code=?,output='Customer installation result is recorded in its protected receipt.',
+                finished_at=COALESCE(finished_at,UTC_TIMESTAMP()) WHERE id=? AND agent_id=? AND status IN ('running','expired')/*script_run_legacy*/"))
                 ->execute([in_array($outcome,['ok','already_installed','reboot_required'],true)?'done':'error',$exit,$i['job_id'],$i['agent_id']]);
         }
         return ['ok'=>true,'accepted'=>true,'state'=>$state];

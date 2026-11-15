@@ -14,6 +14,7 @@
  * as expired and closes any linked governed-tool invocation; it is never returned to polling.
  */
 declare(strict_types=1);
+require_once __DIR__ . '/../../../lib/script_runs.php';
 require_once __DIR__ . '/../../../lib/svc_auth.php';
 require_once __DIR__ . '/../../../lib/tenancy.php';
 require_once __DIR__ . '/../../../lib/capabilities.php';
@@ -39,6 +40,10 @@ if (!$gate['ok']) {
 }
 tenant_bind($gate['tenant_id']);
 
+try { script_runs_assert_legacy_job(db(), $jobId, $agentId); }
+catch (ScriptRunLinkedJob) { json_err('Polling result required', 409); }
+catch (Throwable) { json_err('Job authority unavailable', 503); }
+
 $pdo = db();
 $requeued = false;
 $refused = false;
@@ -55,10 +60,10 @@ try {
         throw new RuntimeException('job requeue tenant is no longer active');
     }
     $lock = $pdo->prepare(
-        "SELECT a.os_name, a.capabilities_json, a.agent_version, j.job_type
+        script_runs_legacy_sql($pdo, "SELECT a.os_name, a.capabilities_json, a.agent_version, j.job_type
            FROM agents a JOIN jobs j ON j.agent_id = a.id
           WHERE a.id=? AND a.tenant_id=? AND a.is_archived=0
-            AND j.id=? AND j.status='running' AND j.delivered_via='realtime' FOR UPDATE"
+            AND j.id=? AND j.status='running' AND j.delivered_via='realtime'/*script_run_legacy*/ FOR UPDATE", 'j')
     );
     $lock->execute([$agentId, $gate['tenant_id'], $jobId]);
     $row = $lock->fetch();
@@ -66,15 +71,15 @@ try {
         $decision = mp_agent_job_decision($row, (string)$row['job_type']);
         if ($decision['ok']) {
             $stmt = $pdo->prepare(
-                "UPDATE jobs SET status='queued', picked_at=NULL, delivered_via='poll'
-                  WHERE id=? AND agent_id=? AND status='running' AND delivered_via='realtime'"
+                script_runs_legacy_sql($pdo, "UPDATE jobs SET status='queued', picked_at=NULL, delivered_via='poll'
+                  WHERE id=? AND agent_id=? AND status='running' AND delivered_via='realtime'/*script_run_legacy*/")
             );
             $stmt->execute([$jobId, $agentId]);
             $requeued = $stmt->rowCount() > 0;
         } else {
             $stmt = $pdo->prepare(
-                "UPDATE jobs SET status='expired', finished_at=NOW(), output=?
-                  WHERE id=? AND agent_id=? AND status='running' AND delivered_via='realtime'"
+                script_runs_legacy_sql($pdo, "UPDATE jobs SET status='expired', finished_at=NOW(), output=?
+                  WHERE id=? AND agent_id=? AND status='running' AND delivered_via='realtime'/*script_run_legacy*/")
             );
             $stmt->execute(['Refused by the agent platform and capability contract.', $jobId, $agentId]);
             $refused = $stmt->rowCount() > 0;

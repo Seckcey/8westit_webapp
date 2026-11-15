@@ -1482,6 +1482,9 @@ function mp_tenant_lifecycle_atomic(
         $houseClientId = 0;
 
         if ($action !== 'reactivate') {
+            require_once __DIR__ . '/script_runs.php';
+            // Until the ordered lifecycle delegate ships, refuse before any domain write.
+            script_runs_assert_legacy_tenant($pdo, $tenantId);
             $houseClientId = mp_house_reclaim_client($pdo);
 
             // Lock and validate the complete live endpoint set before changing any ownership.
@@ -1788,12 +1791,12 @@ function mp_tenant_lifecycle_atomic(
             $counts['patch_schedules_disabled'] = $patchSchedules->rowCount();
 
             $jobs = $pdo->prepare(
-                "UPDATE jobs j
+                script_runs_legacy_sql($pdo, "UPDATE jobs j
                    JOIN agents a ON a.id = j.agent_id
                     SET j.status = 'expired',
                         j.finished_at = COALESCE(j.finished_at, UTC_TIMESTAMP())
                   WHERE a.tenant_id = ? AND a.is_archived = 0
-                    AND j.status IN ('queued','running')"
+                    AND j.status IN ('queued','running')/*script_run_legacy*/", 'j')
             );
             if (!$jobs instanceof PDOStatement || $jobs->execute([$tenantId]) !== true) {
                 throw new TenantLifecycleInvalid('tenant job shutdown failed');

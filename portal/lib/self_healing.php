@@ -16,6 +16,7 @@
  * have loaded tenancy.php and bound one tenant before invoking the integration helpers.
  */
 declare(strict_types=1);
+require_once __DIR__ . '/script_runs.php';
 
 const MP_SELF_HEALING_V2_POLICY_KEY = 'v2_policy';
 const MP_SELF_HEALING_V2_CLAIM_TTL_SECONDS = 300;
@@ -630,6 +631,7 @@ function self_healing_v2_in_transaction(PDO $pdo, callable $callback)
  */
 function self_healing_v2_claim_context_lock(PDO $pdo, int $jobId, int $agentId): array
 {
+    script_runs_assert_legacy_job($pdo, $jobId, $agentId);
     $tid = self_healing_v2_tenant_lock_current($pdo);
     if ($jobId <= 0 || $agentId <= 0) throw new InvalidArgumentException('invalid self-healing claim identity');
     $rows = tenant_query(
@@ -1153,6 +1155,7 @@ function self_healing_v2_claim_refusal_apply(
     array $decision,
     ?int $nowTs = null
 ): array {
+    script_runs_assert_legacy_job($pdo, (int)($context['job_id'] ?? 0), (int)($context['agent_id'] ?? 0));
     $tid = self_healing_v2_tenant_lock_current($pdo);
     if (($decision['managed'] ?? null) !== true || ($decision['allow'] ?? null) !== false
         || ($decision['expire_job'] ?? null) !== true
@@ -1174,10 +1177,10 @@ function self_healing_v2_claim_refusal_apply(
     // an automation join: malformed/foreign run provenance must still not leave executable work in
     // the authenticated tenant's queue. No payload or output column is selected or returned.
     $job = $pdo->prepare(
-        "UPDATE jobs j
+        script_runs_legacy_sql($pdo, "UPDATE jobs j
            JOIN agents ag ON ag.id = j.agent_id
             SET j.status = 'expired', j.finished_at = ?
-          WHERE j.id = ? AND j.agent_id = ? AND ag.tenant_id = ? AND j.status = 'queued'"
+          WHERE j.id = ? AND j.agent_id = ? AND ag.tenant_id = ? AND j.status = 'queued'/*script_run_legacy*/", 'j')
     );
     if (!$job || !$job->execute([$at, $jobId, $agentId, $tid])) {
         throw new RuntimeException('self-healing claim refusal job expiry failed');
@@ -1213,6 +1216,7 @@ function self_healing_v2_claim_refusal_apply(
 /** Expire one locked abandoned queued/running repair and its dispatched outcome in this transaction. */
 function self_healing_v2_apply_abandoned_job_row(PDO $pdo, array $row, int $nowTs): array
 {
+    script_runs_assert_legacy_job($pdo, (int)($row['confirmed_job_id'] ?? 0));
     self_healing_v2_require_transaction($pdo);
     if (!self_healing_v2_job_abandoned($row, $nowTs)) {
         return ['updated' => false, 'state' => 'dispatched', 'reason_code' => 'waiting_job'];
@@ -1228,11 +1232,11 @@ function self_healing_v2_apply_abandoned_job_row(PDO $pdo, array $row, int $nowT
     $tid = tenant_require();
     $job = tenant_query(
         $pdo,
-        "UPDATE jobs j
+        script_runs_legacy_sql($pdo, "UPDATE jobs j
            JOIN automation_runs ar ON ar.id = ? AND ar.job_id = j.id AND ar.agent_id = j.agent_id
            JOIN automations a ON a.id = ar.automation_id
             SET j.status = 'expired', j.finished_at = ?
-          WHERE j.id = ? AND j.agent_id = ? AND a.tenant_id = ? AND j.status = ?",
+          WHERE j.id = ? AND j.agent_id = ? AND a.tenant_id = ? AND j.status = ?/*script_run_legacy*/", 'j'),
         [$runId, $at, $jobId, $agentId, $tid, $status]
     );
     if ($job->rowCount() !== 1) return ['updated' => false, 'state' => 'dispatched', 'reason_code' => 'waiting_job'];
@@ -1251,6 +1255,7 @@ function self_healing_v2_apply_abandoned_job_row(PDO $pdo, array $row, int $nowT
 /** Convert a locked dispatched row and its job evidence into one compare-and-set transition. */
 function self_healing_v2_apply_job_row(PDO $pdo, array $row, int $nowTs): array
 {
+    script_runs_assert_legacy_job($pdo, (int)($row['confirmed_job_id'] ?? 0));
     $runId = (int)($row['automation_run_id'] ?? 0);
     $job = !empty($row['confirmed_job_id']) ? [
         'status' => $row['job_status'] ?? null,
@@ -1292,6 +1297,7 @@ function self_healing_v2_apply_job_row(PDO $pdo, array $row, int $nowTs): array
 /** Idempotent result-hook helper.  It owns a transaction only when the caller does not. */
 function self_healing_v2_job_completion_update(PDO $pdo, int $jobId, int $agentId, ?int $nowTs = null): array
 {
+    script_runs_assert_legacy_job($pdo, $jobId, $agentId);
     if ($jobId <= 0 || $agentId <= 0) return ['updated' => false, 'state' => '', 'reason_code' => 'no_outcome'];
     return self_healing_v2_in_transaction($pdo, static function () use ($pdo, $jobId, $agentId, $nowTs): array {
         $tid = self_healing_v2_tenant_lock_current($pdo);
@@ -1350,6 +1356,7 @@ function self_healing_v2_outcome_reconcile_one(PDO $pdo, int $automationRunId, ?
             [$automationRunId, $tid]
         )->fetch();
         if (!$row) return ['updated' => false, 'state' => '', 'reason_code' => 'no_outcome'];
+        script_runs_assert_legacy_job($pdo, (int)($row['job_id'] ?? $row['confirmed_job_id'] ?? 0));
         // Sample default wall time only after the authoritative job/evidence snapshot is locked. A
         // completion committed at the next second can therefore never appear to be future evidence.
         // The tenant sweep passes NULL through so a long batch also cannot freeze time across rows.

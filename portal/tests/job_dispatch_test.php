@@ -106,6 +106,10 @@ final class CapturePdo extends PDO
     public function getAttribute(int $attribute): mixed { return $attribute===PDO::ATTR_DRIVER_NAME?'mysql':null; }
     public function query(string $query,?int $fetchMode=null,mixed ...$fetchModeArgs): PDOStatement|false
     {
+        if ($query === 'SELECT script_run_id FROM jobs LIMIT 0') {
+            $e = new PDOException('Legacy fixture has no script-run column');
+            $e->errorInfo = ['42S22', 1054, 'column absent']; throw $e;
+        }
         if(str_contains($query,'information_schema.tables'))return new CaptureStmt($this,$query);
         throw new RuntimeException('Unexpected capture query');
     }

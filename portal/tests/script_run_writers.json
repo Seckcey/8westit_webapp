@@ -1,0 +1,272 @@
+[
+  {
+    "file": "portal/lib/customer_device_operations.php",
+    "context": "mp_co_cancel",
+    "signature": "161b294383d71cba7046a94979c1e8d537ec4b05f1ecfdf3b2f9ee95e412678e",
+    "sql": "update jobs set status='expired',finished_at=utc_timestamp() where id=? and agent_id=? and status='queued' and picked_at is null/*script_run_legacy*/",
+    "alias": "jobs",
+    "handling": "exclude",
+    "next_slice": "exclude"
+  },
+  {
+    "file": "portal/lib/customer_security_installations.php",
+    "context": "mp_csi_claim",
+    "signature": "6783cf4159aafc075c9bc39f38254e49596f34051be60d75aa2cbf7585967538",
+    "sql": "update jobs set status='error',finished_at=utc_timestamp(),output='installation authorization changed.' where id=? and agent_id=? and status='queued'/*script_run_legacy*/",
+    "alias": "jobs",
+    "handling": "exclude",
+    "next_slice": "exclude"
+  },
+  {
+    "file": "portal/lib/customer_security_installations.php",
+    "context": "mp_csi_report",
+    "signature": "864555338051a5e882648e61d0f0249509ea97242e7f51e5f3040cd80755e9c2",
+    "sql": "update jobs set status=?,exit_code=?,output='customer installation result is recorded in its protected receipt.', finished_at=coalesce(finished_at,utc_timestamp()) where id=? and agent_id=? and status in ('running','expired')/*script_run_legacy*/",
+    "alias": "jobs",
+    "handling": "exclude",
+    "next_slice": "exclude"
+  },
+  {
+    "file": "portal/lib/customer_security_order_recovery.php",
+    "context": "mp_cso_recovery_safe",
+    "signature": "1ef0a838e4db911395cb1766b8d8d961f05465702b13363badeb865d09affa59",
+    "sql": "update jobs set status='error',finished_at=utc_timestamp(),exit_code=1,output='customer installation superseded before delivery.' where id=? and agent_id=? and status in ('queued','running')/*script_run_legacy*/",
+    "alias": "jobs",
+    "handling": "exclude",
+    "next_slice": "exclude"
+  },
+  {
+    "file": "portal/lib/endpoint_shell_alert.php",
+    "context": "endpoint_shell_alert_settle",
+    "signature": "14613cd73fcc45f374e98021aec67fd322cce5b358a05c1e540be29cd3862170",
+    "sql": "update jobs set status='expired',finished_at=utc_timestamp() where id=? and agent_id=? and status in ('queued','running') and exit_code is null/*script_run_legacy*/",
+    "alias": "jobs",
+    "handling": "exclude",
+    "next_slice": "exclude"
+  },
+  {
+    "file": "portal/lib/endpoint_shell_alert.php",
+    "context": "endpoint_shell_alert_settle",
+    "signature": "80ba8a6d30799d7dd9d80fbeceda8eccede8664e167d165a14462a4925969b8f",
+    "sql": "update jobs set status=?,exit_code=?,output=?,finished_at=utc_timestamp() where id=? and agent_id=? and status in ('running','expired') and exit_code is null/*script_run_legacy*/",
+    "alias": "jobs",
+    "handling": "exclude",
+    "next_slice": "exclude"
+  },
+  {
+    "file": "portal/lib/endpoint_shell_alert.php",
+    "context": "endpoint_shell_alert_start",
+    "signature": "34187956e3dc1a7c37b69134e699bab0949a5d6d92754d7d3f783603c0c96055",
+    "sql": "update jobs set status='running',picked_at=utc_timestamp() where id=? and agent_id=? and status='queued'/*script_run_legacy*/",
+    "alias": "jobs",
+    "handling": "exclude",
+    "next_slice": "exclude"
+  },
+  {
+    "file": "portal/lib/jobs.php",
+    "context": "mp_job_active_tenant_effect",
+    "signature": "b9ff39ce73e4726da6cb7bdced1857e8005159d437186cbef603b96a1253581e",
+    "sql": "update jobs set status='expired', finished_at=now(), output=? where id=? and agent_id=? and status='running'/*script_run_legacy*/",
+    "alias": "jobs",
+    "handling": "exclude",
+    "next_slice": "exclude"
+  },
+  {
+    "file": "portal/lib/jobs.php",
+    "context": "mp_job_demote_to_poll",
+    "signature": "6974be897f929a63a9d2073c57eab6bc3d9434988ab94f20fa3a72bf77258d69",
+    "sql": "update jobs set status='queued', picked_at=null, delivered_via='poll' where id=? and status='running'/*script_run_legacy*/",
+    "alias": "jobs",
+    "handling": "exclude",
+    "next_slice": "exclude"
+  },
+  {
+    "file": "portal/lib/native_management.php",
+    "context": "mp_native_result",
+    "signature": "a7a001497b5ce2c7af78cfc80f9df8e6369ed98a658f4140461be41b09132ba0",
+    "sql": "update jobs set status=?,exit_code=?,output=?,finished_at=now() where id=? and agent_id=?/*script_run_legacy*/",
+    "alias": "jobs",
+    "handling": "exclude",
+    "next_slice": "exclude"
+  },
+  {
+    "file": "portal/lib/repair_execution.php",
+    "context": "repair_execution_assert_idle",
+    "signature": "b5bab15540c8f15e6a1350579168749786f1ad3db3ea5ae36ed1f219498b0281",
+    "sql": "update repair_executions r join jobs j on j.id=r.job_id set r.refused_at=utc_timestamp(),j.status='expired',j.finished_at=utc_timestamp() where r.tenant_id=? and r.agent_id=? and r.delivered_at is null and r.refused_at is null and r.expires_at<=utc_timestamp() and j.status='queued'/*script_run_legacy*/",
+    "alias": "j",
+    "handling": "exclude",
+    "next_slice": "exclude"
+  },
+  {
+    "file": "portal/lib/repair_execution.php",
+    "context": "repair_execution_claim",
+    "signature": "a50fe25ae621740045285a141891af3b111ac01fdfcd882f2721de51cd00999c",
+    "sql": "update jobs set status='expired',finished_at=utc_timestamp() where id=? and agent_id=? and status='queued'/*script_run_legacy*/",
+    "alias": "jobs",
+    "handling": "exclude",
+    "next_slice": "delegate"
+  },
+  {
+    "file": "portal/lib/repair_execution.php",
+    "context": "repair_execution_claim",
+    "signature": "d024fc49ed5e524d437ef99c9ac14b36891597f1aa5897e1532f39234ba3fb5d",
+    "sql": "update jobs set status='expired',finished_at=utc_timestamp() where id=? and agent_id=? and status in ('queued','running')/*script_run_legacy*/",
+    "alias": "jobs",
+    "handling": "exclude",
+    "next_slice": "delegate"
+  },
+  {
+    "file": "portal/lib/self_healing.php",
+    "context": "self_healing_v2_apply_abandoned_job_row",
+    "signature": "85b4b98ecf70867074cdd521af906723bfc1d6dc11c59b8e28e8d71908f3546a",
+    "sql": "update jobs j join automation_runs ar on ar.id = ? and ar.job_id = j.id and ar.agent_id = j.agent_id join automations a on a.id = ar.automation_id set j.status = 'expired', j.finished_at = ? where j.id = ? and j.agent_id = ? and a.tenant_id = ? and j.status = ?/*script_run_legacy*/",
+    "alias": "j",
+    "handling": "exclude",
+    "next_slice": "exclude"
+  },
+  {
+    "file": "portal/lib/self_healing.php",
+    "context": "self_healing_v2_claim_refusal_apply",
+    "signature": "f710c54ebcba54536879659ae2160e2ce208bb7bc26623342dbeb9af8bd838fb",
+    "sql": "update jobs j join agents ag on ag.id = j.agent_id set j.status = 'expired', j.finished_at = ? where j.id = ? and j.agent_id = ? and ag.tenant_id = ? and j.status = 'queued'/*script_run_legacy*/",
+    "alias": "j",
+    "handling": "exclude",
+    "next_slice": "exclude"
+  },
+  {
+    "file": "portal/lib/tenancy.php",
+    "context": "mp_tenant_lifecycle_atomic",
+    "signature": "20400a6cf35a3c8e23abb8d759bb77ee80567843e2353293d29c7ec23b853121",
+    "sql": "update jobs j join agents a on a.id = j.agent_id set j.status = 'expired', j.finished_at = coalesce(j.finished_at, utc_timestamp()) where a.tenant_id = ? and a.is_archived = 0 and j.status in ('queued','running')/*script_run_legacy*/",
+    "alias": "j",
+    "handling": "exclude",
+    "next_slice": "delegate"
+  },
+  {
+    "file": "portal/lib/westy_alert_queue.php",
+    "context": "westy_queue_unsettled",
+    "signature": "47311668a751311d2552b1eb1b301a66365b9efc8cbad7316b58fac8ce649f0e",
+    "sql": "update jobs set status='expired',finished_at=utc_timestamp() where id=? and status='queued'/*script_run_legacy*/",
+    "alias": "jobs",
+    "handling": "exclude",
+    "next_slice": "exclude"
+  },
+  {
+    "file": "portal/public/api/jobs.php",
+    "context": "route:GET",
+    "signature": "11eeb94bb31b02387075b93e4b3417d5807a0b17d63e9bc882816fe6e493c7d7",
+    "sql": "update jobs set status=\"expired\", finished_at=now(), output=? where agent_id=? and status=\"queued\"/*script_run_legacy*/",
+    "alias": "jobs",
+    "handling": "exclude",
+    "next_slice": "exclude"
+  },
+  {
+    "file": "portal/public/api/jobs.php",
+    "context": "route:GET",
+    "signature": "14a51dd1b7d8c20edded981720919f6f78623063f649039e3f923bb9cf6ca604",
+    "sql": "update jobs set status=\"error\", output=\"client installation authorization changed.\", finished_at=now() where id=? and agent_id=? and status=\"queued\"/*script_run_legacy*/",
+    "alias": "jobs",
+    "handling": "exclude",
+    "next_slice": "exclude"
+  },
+  {
+    "file": "portal/public/api/jobs.php",
+    "context": "route:GET",
+    "signature": "363db64b5266f23f807da6ceeeed43628bec58a96dd0a4257dae48071bd4d627",
+    "sql": "update jobs set status=\"expired\", finished_at=now() where agent_id=? and status=\"running\" and job_type not in (\"patch_install\",\"patch_rollback\",\"winget_install\",\"rustdesk_update\",\"lan_deploy\") and picked_at < (now() - interval {{mp_short_job_running_timeout_minutes}} minute)/*script_run_legacy*/",
+    "alias": "jobs",
+    "handling": "exclude",
+    "next_slice": "exclude"
+  },
+  {
+    "file": "portal/public/api/jobs.php",
+    "context": "route:GET",
+    "signature": "7cb00cca2c6a1c53825799c06e625d6a8f18009e46111dde177c451a077030ce",
+    "sql": "update jobs set status=\"running\", picked_at=now() where id=? and status=\"queued\"/*script_run_legacy*/",
+    "alias": "jobs",
+    "handling": "exclude",
+    "next_slice": "delegate"
+  },
+  {
+    "file": "portal/public/api/jobs.php",
+    "context": "route:GET",
+    "signature": "8e8fed48e71bbc623697d9615556464dc0e9d3d798da140e29c71840523c9629",
+    "sql": "update jobs set status=\"expired\", finished_at=now(), output=? where agent_id=? and status=\"queued\" and job_type not in ({{$marks}})/*script_run_legacy*/",
+    "alias": "jobs",
+    "handling": "exclude",
+    "next_slice": "exclude"
+  },
+  {
+    "file": "portal/public/api/jobs.php",
+    "context": "route:GET",
+    "signature": "944f280a1b65f4d6f3b281a7fe2cfdd36e79ebe243176b095ee9b0480b426b16",
+    "sql": "update jobs set status=\"expired\", finished_at=now(), output=? where id=? and agent_id=? and status=\"queued\"/*script_run_legacy*/",
+    "alias": "jobs",
+    "handling": "exclude",
+    "next_slice": "exclude"
+  },
+  {
+    "file": "portal/public/api/jobs.php",
+    "context": "route:GET",
+    "signature": "b50539456e716ebc620ea63e573061431ed3a56ddf43dc97c150a43bdf287788",
+    "sql": "update jobs set status=\"expired\", finished_at=now() where agent_id=? and status=\"running\" and job_type in (\"patch_install\",\"patch_rollback\",\"winget_install\",\"rustdesk_update\",\"lan_deploy\") and picked_at < (now() - interval 90 minute)/*script_run_legacy*/",
+    "alias": "jobs",
+    "handling": "exclude",
+    "next_slice": "exclude"
+  },
+  {
+    "file": "portal/public/api/jobs.php",
+    "context": "route:GET",
+    "signature": "d0c5babbf1a51d1825e39c2e0b6ca51342959fb6da658111c868f7f2b4162785",
+    "sql": "update jobs set status=\"expired\",finished_at=now(),output=? where id=? and agent_id=? and status=\"queued\"/*script_run_legacy*/",
+    "alias": "jobs",
+    "handling": "exclude",
+    "next_slice": "exclude"
+  },
+  {
+    "file": "portal/public/api/jobs.php",
+    "context": "route:GET",
+    "signature": "ef24de38ba2792bfabd3529d87fd5e8cfc30eb4d7897c99adbb43c633c2ddf23",
+    "sql": "update jobs set status=\"error\", finished_at=now(), output=? where id=? and status=\"running\"/*script_run_legacy*/",
+    "alias": "jobs",
+    "handling": "exclude",
+    "next_slice": "exclude"
+  },
+  {
+    "file": "portal/public/api/jobs.php",
+    "context": "route:POST",
+    "signature": "600210da0cb5742b1c6903013d4eac93bc3625035d0266013b8d39730a4ecdf9",
+    "sql": "update jobs set status=?, exit_code=?, output=?, finished_at=now() where id=? and agent_id=? and status in (\"running\",\"expired\") and job_type not in (\"linux_operation\",\"macos_operation\")/*script_run_legacy*/",
+    "alias": "jobs",
+    "handling": "exclude",
+    "next_slice": "delegate"
+  },
+  {
+    "file": "portal/public/api/svc/job_requeue.php",
+    "context": "route",
+    "signature": "3763a303c3a304e70501c7804068c43c4cb280ac5213dac0b52e1fd34f46d1f0",
+    "sql": "update jobs set status='queued', picked_at=null, delivered_via='poll' where id=? and agent_id=? and status='running' and delivered_via='realtime'/*script_run_legacy*/",
+    "alias": "jobs",
+    "handling": "exclude",
+    "next_slice": "exclude"
+  },
+  {
+    "file": "portal/public/api/svc/job_requeue.php",
+    "context": "route",
+    "signature": "722244211bad512dfd48a8b8761bd44944bd67620093566adff1278beee89592",
+    "sql": "update jobs set status='expired', finished_at=now(), output=? where id=? and agent_id=? and status='running' and delivered_via='realtime'/*script_run_legacy*/",
+    "alias": "jobs",
+    "handling": "exclude",
+    "next_slice": "exclude"
+  },
+  {
+    "file": "portal/public/api/svc/job_result.php",
+    "context": "route",
+    "signature": "cbaf2cf5a8e556ce721adfd4c0c8ee06621e946f1ed5a2200d4676306542a051",
+    "sql": "update jobs set status=?, exit_code=?, output=?, finished_at=now(), delivered_via='realtime' where id=? and agent_id=? and status in ('queued','running')/*script_run_legacy*/",
+    "alias": "jobs",
+    "handling": "exclude",
+    "next_slice": "exclude"
+  }
+]

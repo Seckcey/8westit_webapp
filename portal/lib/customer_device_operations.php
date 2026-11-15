@@ -1,6 +1,7 @@
 <?php
 /** Customer requests have their own authority ledger; they never borrow a staff identity. */
 declare(strict_types=1);
+require_once __DIR__ . '/script_runs.php';
 require_once __DIR__.'/customer_portal.php';
 require_once __DIR__.'/customer_device_recipes.php';
 require_once __DIR__.'/westy_capability_policy.php';
@@ -329,6 +330,7 @@ function mp_co_finish(PDO $pdo, array $r, string $state, ?array $result, int $no
 
 function mp_co_job(PDO $pdo, array $r, ?int $jobId): ?array
 {
+    script_runs_assert_legacy_job($pdo, (int)$jobId, (int)$r['agent_id']);
     $q=$pdo->prepare('SELECT j.* FROM jobs j JOIN agents a ON a.id=j.agent_id
         WHERE a.tenant_id=? AND a.client_id=? AND a.is_archived=0 AND j.id=? AND j.agent_id=? FOR UPDATE');
     $q->execute([tenant_require(),$r['client_id'],$jobId,$r['agent_id']]);
@@ -345,6 +347,9 @@ function mp_co_cancel(PDO $pdo,array $config,array $scope,array $input,int $now)
         if($r['parent_id']!==null||$r['issuer_subject']!==$scope['subject']||$r['issuer_session_version']!==$scope['session_version']||$r['issuer_role']!==$scope['role']||!mp_ca_same_receipt($r,$scope))throw new CustomerPortalRefused('approval_changed',409);
         if(!in_array($r['state'],['awaiting_approval','authorized','queued','verifying'],true))return mp_co_projection($r,$now,$scope);
         $rows=tenant_query($pdo,'SELECT * FROM customer_device_operations WHERE tenant_id=? AND (id=? OR parent_id=?) FOR UPDATE',[$s['tenant_id'],$r['id'],$r['id']])->fetchAll(PDO::FETCH_ASSOC);
+        foreach ($rows as $operation) {
+            if ($operation['job_id'] !== null) script_runs_assert_legacy_job($pdo, (int)$operation['job_id'], (int)$r['agent_id']);
+        }
         $delivered=false;
         foreach($rows as $operation){
             if($operation['job_id']===null)continue;
@@ -352,7 +357,7 @@ function mp_co_cancel(PDO $pdo,array $config,array $scope,array $input,int $now)
             $receipt=tenant_query($pdo,'SELECT * FROM repair_executions WHERE tenant_id=? AND agent_id=? AND job_id=? FOR UPDATE',[$s['tenant_id'],$r['agent_id'],$operation['job_id']])->fetch(PDO::FETCH_ASSOC);
             if(!$job||!$receipt||$receipt['delivered_at']!==null||$job['picked_at']!==null||$job['status']!=='queued'){$delivered=true;continue;}
             tenant_query($pdo,'UPDATE repair_executions SET refused_at=UTC_TIMESTAMP() WHERE tenant_id=? AND generation=? AND delivered_at IS NULL',[$s['tenant_id'],$receipt['generation']]);
-            $pdo->prepare("UPDATE jobs SET status='expired',finished_at=UTC_TIMESTAMP() WHERE id=? AND agent_id=? AND status='queued' AND picked_at IS NULL")->execute([$job['id'],$r['agent_id']]);
+            $pdo->prepare(script_runs_legacy_sql($pdo, "UPDATE jobs SET status='expired',finished_at=UTC_TIMESTAMP() WHERE id=? AND agent_id=? AND status='queued' AND picked_at IS NULL/*script_run_legacy*/"))->execute([$job['id'],$r['agent_id']]);
             if($operation['parent_id']!==null)mp_co_finish($pdo,$operation,'cancelled',null,$now);
         }
         if($delivered)tenant_query($pdo,"UPDATE customer_device_operations SET state='cancel_requested' WHERE tenant_id=? AND id=?",[$s['tenant_id'],$r['id']]);

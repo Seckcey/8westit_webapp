@@ -592,6 +592,9 @@ return [
     //   * * * * * …/cron/script_dispatch.php     (needs 'scheduled_enabled')
     //   * * * * * …/cron/automation_verify.php   (passive outcome convergence; NEVER dispatches and keeps
     //                                              verifying in-flight work while 'enabled' is false)
+    // Multi-computer saved scripts: install/qualify every slice before enabling.
+    'script_runs' => ['enabled' => false],
+
     'automation' => [
         'enabled'           => false,  // master gate for event-driven automations / self-healing
         'scheduled_enabled' => false,  // master gate for scheduled-script dispatch (Phase 4A.2)

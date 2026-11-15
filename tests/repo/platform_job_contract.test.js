@@ -72,7 +72,7 @@ test('mint and real-time delivery both revalidate the platform/capability snapsh
     'mint authorization must include the current locked version');
 
   const effect = JOBS.slice(JOBS.indexOf('function mp_job_active_tenant_effect'), JOBS.indexOf('function mp_job_demote_to_poll'));
-  const jobLock = effect.indexOf("status = 'running' FOR UPDATE");
+  const jobLock = effect.indexOf("status = 'running'/*script_run_legacy*/ FOR UPDATE");
   const effectDecision = effect.indexOf('mp_agent_job_decision($agentRow');
   const refusal = effect.indexOf("status='expired'", effectDecision);
   const push = effect.indexOf('$result = $effect($pdo)');

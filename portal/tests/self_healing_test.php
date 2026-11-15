@@ -18,6 +18,7 @@ $cleanup = static function () use (&$root, $tmpParent, $prefix): void {
 };
 register_shutdown_function($cleanup);
 if (!@mkdir($root . '/portal/lib', 0700, true)
+    || !@copy(dirname(__DIR__) . '/lib/script_runs.php', $root . '/portal/lib/script_runs.php')
     || !@copy(dirname(__DIR__) . '/lib/self_healing.php', $root . '/portal/lib/self_healing.php')) {
     fwrite(STDERR, "fixture setup failed\n"); exit(2);
 }
@@ -84,6 +85,12 @@ final class SelfHealingV2FakeStmt extends PDOStatement
 
 final class SelfHealingV2FakePdo extends PDO
 {
+    public function query(string $query, ?int $fetchMode = null, mixed ...$fetchModeArgs): PDOStatement|false
+    {
+        if ($query !== 'SELECT script_run_id FROM jobs LIMIT 0') throw new LogicException('Unexpected probe');
+        $e = new PDOException('Legacy fixture has no script-run column');
+        $e->errorInfo = ['42S22', 1054, 'column absent']; throw $e;
+    }
     /** @var list<array{rows?:list<mixed>,row_count?:int}> */
     private array $responses;
     /** @var list<array{sql:string,params:array}> */
