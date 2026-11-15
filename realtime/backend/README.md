@@ -80,7 +80,7 @@ list with defaults. The required keys:
 | `MILEPOST_SERVICE_SECRET` | 64-hex shared secret. **Must be byte-identical** to the portal's `service_secret`. The process refuses to start with the placeholder or a non-64-hex value. |
 
 Other notable keys: `PORT`/`BIND`/`WS_PATH` (listener), `PING_INTERVAL_SECS`
-(keepalive), `VERIFY_CACHE_TTL_SECS` (token verify cache), `VERIFY_CACHE_TTL_V2_SECS` (the shorter cache for hello v2 credentials, default 60), `METRICS_SNAPSHOT_THROTTLE_SECS`
+(keepalive), `VERIFY_CACHE_TTL_SECS` (token verify cache), `VERIFY_CACHE_TTL_V2_SECS` (the shorter cache for hello v2 credentials, default 60), `VERIFY_CACHE_MAX_ENTRIES` (the most verify results kept, default 10000), `METRICS_SNAPSHOT_THROTTLE_SECS`
 + `PORTAL_MAX_WRITE_RPS` (write-rate protection for shared MySQL),
 `MAX_WS_PAYLOAD_BYTES` (256 KB frame cap), `SQLITE_PATH` (blank = in-memory).
 

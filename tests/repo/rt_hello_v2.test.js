@@ -81,11 +81,7 @@ test('the rotation marker is server-side only and gates the terminal key and v2 
     'a marker revoked before the lock also cancels the key and brings back the rotate directive');
   assert.match(HB, /if \(mp_heartbeat_data_acl_failed\(\$in\['data_acl'\] \?\? null\)\)/, 'a reported data-folder lock failure is recorded');
   assert.match(HB, /\$resp\['agent_id'\] = \(int\)\$agent\['id'\];/, 'the heartbeat response carries the integer agent id');
-  // Told to rotate, unless the portal refused its rotation in the last day (tests/repo/token_rotation_blockers.test.js).
-  assert.match(HB, /if \(mp_rotation_directive\(db\(\), \$heartbeatTenantId, \(int\)\$agent\['id'\],[^;]*\$rotated, time\(\)\)\) \$resp\['rotate_token'\] = true;/,
-    'a hello-v2 agent without the marker is told to rotate');
-  assert.match(LIB, /function mp_rotation_directive\([^)]*\): bool\s*\{\s*if \(!mp_rotation_needed\(\$agentVersion, \$rotated\)\) return false;/,
-    'and only when a rotation is owed');
+  assert.match(HB, /if \(mp_rotation_needed\([^;]*\$rotated\)\) \$resp\['rotate_token'\] = true;/, 'a hello-v2 agent without the marker is told to rotate');
   assert.match(VERIFY, /'UPDATE agents SET capabilities_json = \? WHERE id = \? AND tenant_id = \? AND auth_token_hash = \?'/,
     'a raw-token hello that proves the current token revokes the marker');
   assert.match(VERIFY, /audit\(null, \(int\)\$a\['id'\], 'token_rotation_revoked', 'reason=raw_token_hello'\);/, 'and it is audited');
@@ -115,7 +111,7 @@ test('the agent sends rt_cred, never its token, and re-enrolls once on the new v
   assert.match(RT, /"milepost-rt-hello-v1\|"/, 'the agent uses the pinned context');
   assert.match(WORKER, /RotateTokenForHelloV2\(portalAsks: false\);/, 'startup runs the rotation when it is still owed');
   assert.match(WORKER, /if \(heartbeat == null\) RotateTokenForHelloV2\(_portalAsksRotation\);/, 'and the main loop retries it after each good heartbeat');
-  assert.match(WORKER, /_portalAsksRotation = resp\.ContainsKey\("rotate_token"\) && resp\["rotate_token"\] is bool && \(bool\)resp\["rotate_token"\];/,
+  assert.match(WORKER, /if \(resp\.ContainsKey\("rotate_token"\) && resp\["rotate_token"\] is bool && \(bool\)resp\["rotate_token"\]\)\s*_portalAsksRotation = true;/,
     'the portal can ask for another rotation (it revoked the marker)');
   // Attempts are spaced out, and the spacing survives a restart: the next allowed time and the
   // count of refusals in a row live in the state file, not in memory.

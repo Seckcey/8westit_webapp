@@ -91,3 +91,30 @@ test('the token and the credential never appear in a cache key', async () => {
     assert.ok(!key.includes(CRED) && !key.includes('a-raw-credential-value'));
   }
 });
+
+test('the cache never holds more than its limit: expired results go first, then the oldest', async () => {
+  const { auth, state } = build({ VERIFY_CACHE_MAX_ENTRIES: 3 });
+  const cred = (n) => String(n).repeat(64).slice(0, 64).replace(/[^a-f0-9]/g, 'a');
+  await auth.verifyV2(UID, cred(1));
+  await auth.verifyV2(UID, cred(2));
+  state.now += 59_000;
+  await auth.verify('a-raw-credential-value');           // kept for 300 s
+  assert.strictEqual(auth.cache.size, 3);
+  state.now += 2_000;                                     // the two hello v2 results have now expired
+  await auth.verifyV2(UID, cred(3));
+  assert.strictEqual(auth.cache.size, 2, 'expired results are dropped to make room');
+  await auth.verifyV2(UID, cred(4));
+  await auth.verifyV2(UID, cred(5));
+  assert.strictEqual(auth.cache.size, 3, 'the limit holds');
+  const calls = state.calls.length;
+  await auth.verify('a-raw-credential-value');
+  assert.strictEqual(state.calls.length, calls + 1, 'the oldest live result was the one dropped, so it is asked again');
+  await auth.verifyV2(UID, cred(5));
+  assert.strictEqual(state.calls.length, calls + 1, 'and the newest is still served from the cache');
+  assert.ok(auth.cache.size <= 3);
+
+  const unset = build({ VERIFY_CACHE_MAX_ENTRIES: undefined });
+  assert.strictEqual(unset.auth.maxEntries, 10000, 'a missing setting means 10000');
+  const bad = build({ VERIFY_CACHE_MAX_ENTRIES: 0 });
+  assert.strictEqual(bad.auth.maxEntries, 10000, 'a nonsense setting falls back to 10000');
+});

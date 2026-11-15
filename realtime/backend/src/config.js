@@ -76,6 +76,8 @@ function buildConfig() {
     // Its verify result is kept for a shorter time, so a credential the portal has just retired
     // stops working here within a minute, not five.
     VERIFY_CACHE_TTL_V2_SECS: intEnv('VERIFY_CACHE_TTL_V2_SECS', 60),
+    // The most verify results kept at once. Past it, expired results go first, then the oldest.
+    VERIFY_CACHE_MAX_ENTRIES: intEnv('VERIFY_CACHE_MAX_ENTRIES', 10000),
     METRICS_SNAPSHOT_THROTTLE_SECS: intEnv('METRICS_SNAPSHOT_THROTTLE_SECS', 60),
     PORTAL_MAX_WRITE_RPS: intEnv('PORTAL_MAX_WRITE_RPS', 5),
     WS_BUFFER_HIGH_WATER: intEnv('WS_BUFFER_HIGH_WATER', 1048576),
