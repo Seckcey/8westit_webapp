@@ -65,18 +65,23 @@ function mp_term_open_find_agent(int $tenantId, int $agentId): ?array
 }
 
 if ($action === 'close') {
-    // Only someone who may open a shell can record a close, and only for a session they opened: a
-    // terminal_open row of theirs on this computer within the 2-hour session cap (plus a margin).
+    // Only someone who may open a shell can record a close, and only for a session they opened: THE
+    // terminal_open row of theirs on this computer that carries this session's reference, within the
+    // 2-hour session cap (plus a margin). Not "their latest open": with two sessions on one computer
+    // the latest row could belong to the other one.
     if (mp_term_allowed_modes($role) === []) json_err('Forbidden', 403);
     $tenantId = tenant_require();
     if (mp_term_open_find_agent($tenantId, $agentId) === null) json_err('Not found', 404);
     // audit_log inherits its tenant rather than joining the seam (lib/tenancy.php), so the tenant
     // predicate is written out here, as compliance.php does. The mode comes from that open row,
     // never from the browser.
+    $ref = mp_term_post_string($_POST, 'ref');
+    if ($ref === null || !mp_term_session_ref_ok($ref)) json_err('Malformed terminal request.', 400);
+    // The reference is 16 hex characters (checked above), so the LIKE pattern has no wildcard of its own.
     $opened = db()->prepare(
         "SELECT detail FROM audit_log WHERE tenant_id = ? AND user_id = ? AND agent_id = ? AND action = 'terminal_open'
-            AND created_at >= ? ORDER BY id DESC LIMIT 1");
-    $opened->execute([$tenantId, $uid, $agentId, gmdate('Y-m-d H:i:s', time() - MP_TERM_MAX_AGE_SECS - 600)]);
+            AND created_at >= ? AND detail LIKE ? ORDER BY id DESC LIMIT 1");
+    $opened->execute([$tenantId, $uid, $agentId, gmdate('Y-m-d H:i:s', time() - MP_TERM_MAX_AGE_SECS - 600), '% ref=' . $ref]);
     $openDetail = $opened->fetchColumn();
     if ($openDetail === false) json_err('No terminal session of yours is open on this computer.', 409);
     $closeMode = preg_match('/^mode=(system|user) /', (string)$openDetail, $m) === 1 ? $m[1] : 'unknown';
@@ -142,9 +147,12 @@ $secret = mp_term_service_secret();
 if ($secret === '') json_err('The terminal is not configured on this Milepost installation.', 503);
 
 // Spec §3 order: audit the open (user + agent + geometry only) → mint.
-audit($uid, $agentId, 'terminal_open', mp_term_audit_open_detail($mode, $cols, $rows));
-
+// The session nonce is drawn first so the open row can carry its one-way reference (a close is
+// matched to its own open by it); nothing is minted from it until after the audit.
 $snonce = mp_term_new_snonce();
+$ref    = mp_term_session_ref($snonce);
+audit($uid, $agentId, 'terminal_open', mp_term_audit_open_detail($mode, $cols, $rows, $ref));
+
 $now    = time();
 // The grant is rooted in the agent's own token digest (agents.auth_token_hash) so the AGENT can
 // verify it — it never sees service_secret. A missing/malformed digest mints '' and fails closed.
@@ -213,6 +221,7 @@ audit($uid, $agentId, 'terminal_opened', mp_term_audit_opened_detail(
 json_out([
     'ok'           => true,
     'mode'         => $mode,
+    'session_ref'  => $ref,
     'ticket'       => $ticket,
     'ws_url'       => mp_term_ws_url(),
     'agent_id'     => $agentId,

@@ -58,7 +58,15 @@ final class TermFakeStmt {
         return false;
     }
     public function fetchColumn() {
-        if (str_contains($this->sql, 'FROM audit_log')) return $GLOBALS['FX']['opened'] ? ($GLOBALS['FX']['open_detail'] ?? 'mode=system cols=80 rows=24') : false;
+        if (str_contains($this->sql, 'FROM audit_log')) {
+            // this person's terminal_open rows on this computer, oldest first; the endpoint asks for
+            // the newest one whose detail ends with ' ref=<ref>' (its LIKE parameter is '% ref=<ref>')
+            $suffix = substr((string)($this->params[4] ?? ''), 1);
+            foreach (array_reverse($GLOBALS['FX']['open_rows']) as $detail) {
+                if ($suffix !== '' && str_ends_with($detail, $suffix)) return $detail;
+            }
+            return false;
+        }
         return false;
     }
 }
@@ -104,7 +112,7 @@ $base = [
     'agent' => $agent,
     'caps' => ['terminal'],
     'online' => true,
-    'opened' => false,
+    'open_rows' => [],
     'close_ok' => true,
     'ack' => '',
     'cfg' => ['service_secret' => str_repeat('ab', 32), 'realtime' => ['enabled' => true, 'agent_ws_url' => 'wss://rt.example.test/agent']],
@@ -131,7 +139,8 @@ term_check($r['audits'] === [] && $r['rt_calls'] === [] && $r['queries'] === [],
 term_check(str_contains((string)$r['body']['error'], 'Only administrators'), 'and is told only administrators can open it');
 
 // A technician cannot record a close either.
-$r = $run($tech + ['post' => ['action' => 'close', 'agent_id' => '42', 'reason' => 'user_close', 'duration_secs' => '5'], 'opened' => true]);
+$r = $run($tech + ['post' => ['action' => 'close', 'agent_id' => '42', 'ref' => '00000000000000aa', 'reason' => 'user_close', 'duration_secs' => '5'],
+    'open_rows' => ['mode=system cols=80 rows=24 ref=00000000000000aa']]);
 term_check($r['status'] === 403 && $r['audits'] === [], 'a technician close is 403 with no audit row');
 
 // Non-string fields: 400, no "Array" warning, no audit row.
@@ -163,25 +172,43 @@ $r = $run(['post' => $open]);
 term_check($r['status'] === 200 && $r['body']['ok'] === true, 'an administrator opens the SYSTEM shell');
 term_check(count($r['audits']) === 2 && $r['audits'][1]['action'] === 'terminal_opened' && $r['audits'][1]['detail'] === 'mode=system proof=none',
     'an older (v1) agent open is recorded as started, unsigned');
+$sessionRef = (string)($r['body']['session_ref'] ?? '');
 term_check($r['audits'][0]['action'] === 'terminal_open'
-    && $r['audits'][0]['detail'] === 'mode=system cols=100 rows=30' && $r['audits'][0]['user'] === 9 && $r['audits'][0]['agent'] === 42,
-    'the open is audited first, with the mode and geometry');
+    && $r['audits'][0]['detail'] === 'mode=system cols=100 rows=30 ref=' . $sessionRef && $r['audits'][0]['user'] === 9 && $r['audits'][0]['agent'] === 42,
+    'the open is audited first, with the mode, the geometry and the session reference');
+$ticketBody = json_decode((string)base64_decode(strtr(explode('.', (string)$r['body']['ticket'])[0], '-_', '+/')), true);
+term_check(preg_match('/^[a-f0-9]{16}$/', $sessionRef) === 1
+    && $sessionRef === substr(hash('sha256', 'milepost-term-ref|' . $ticketBody['snonce']), 0, 16)
+    && !str_contains($sessionRef, (string)$ticketBody['snonce']), 'the reference is a one-way label of this session\'s nonce');
 term_check(count($r['rt_calls']) === 1 && $r['rt_calls'][0]['path'] === '/svc-term-open', 'the grant goes to the backend once');
 term_check(isset($r['body']['ticket']) && !isset($r['body']['grant']), 'the browser receives the ticket, never the grant');
 
 // Closes: only for a session this person opened.
-$close = ['action' => 'close', 'agent_id' => '42', 'reason' => 'user_close', 'duration_secs' => '61'];
-$r = $run(['post' => $close, 'opened' => false]);
+$refA = '00000000000000aa'; $refB = '00000000000000bb';
+$rows = ['mode=user cols=80 rows=24 ref=' . $refA, 'mode=system cols=80 rows=24 ref=' . $refB];   // B is the later open
+$close = ['action' => 'close', 'agent_id' => '42', 'ref' => $refB, 'reason' => 'user_close', 'duration_secs' => '61'];
+$r = $run(['post' => $close, 'open_rows' => []]);
 term_check($r['status'] === 409 && $r['audits'] === [], 'a close with no open session of theirs is 409 with no audit row');
-$r = $run(['post' => $close, 'opened' => true]);
+$r = $run(['post' => ['ref' => '00000000000000cc'] + $close, 'open_rows' => $rows]);
+term_check($r['status'] === 409 && $r['audits'] === [], 'a close naming a session that is not theirs is 409, even when they have other sessions');
+foreach ([['x'], 'not-a-ref', '00000000000000A', '%'] as $bad) {
+    $r = $run(['post' => ['ref' => $bad] + $close, 'open_rows' => $rows]);
+    term_check($r['status'] === 400 && $r['audits'] === [] && $r['warnings'] === [], 'a malformed session reference is 400 with no audit row');
+}
+$r = $run(['post' => array_diff_key($close, ['ref' => 1]), 'open_rows' => $rows]);
+term_check($r['status'] === 400 && $r['audits'] === [], 'a close with no session reference is 400');
+$r = $run(['post' => $close, 'open_rows' => $rows]);
 term_check($r['status'] === 200 && count($r['audits']) === 1 && $r['audits'][0]['action'] === 'terminal_close'
     && $r['audits'][0]['detail'] === 'mode=system reason=user_close duration=61', 'a close of their own session is audited, with the mode of that open');
-$r = $run(['post' => ['mode' => 'user'] + $close, 'opened' => true]);
+$r = $run(['post' => ['ref' => $refA] + $close, 'open_rows' => $rows]);
+term_check($r['audits'][0]['detail'] === 'mode=user reason=user_close duration=61', 'the mode is that of the session named, not of the latest open');
+$r = $run(['post' => ['mode' => 'user'] + $close, 'open_rows' => $rows]);
 term_check($r['audits'][0]['detail'] === 'mode=system reason=user_close duration=61', 'the close mode comes from the open row, never from the browser');
 $q = end($r['queries']);
 term_check(str_contains($q['sql'], 'FROM audit_log') && str_contains($q['sql'], 'tenant_id = ?') && str_contains($q['sql'], 'user_id = ?')
-    && $q['params'][0] === 5 && $q['params'][1] === 9 && $q['params'][2] === 42, 'the session check is tenant-, user- and computer-scoped');
-$r = $run(['post' => ['reason' => ['x']] + $close, 'opened' => true]);
+    && str_contains($q['sql'], 'detail LIKE ?') && $q['params'][0] === 5 && $q['params'][1] === 9 && $q['params'][2] === 42
+    && $q['params'][4] === '% ref=' . $refB, 'the session check is tenant-, user-, computer- and session-scoped');
+$r = $run(['post' => ['reason' => ['x']] + $close, 'open_rows' => $rows]);
 term_check($r['status'] === 200 && $r['audits'][0]['detail'] === 'mode=system reason=error duration=61' && $r['warnings'] === [], 'an array reason is recorded as error, with no warning');
 
 // Grant v2: only with terminal.key_secret set AND the agent's stored terminal_user capability.

@@ -121,7 +121,7 @@ proof = hex HMAC-SHA256(term_key, 'ack.v2.<snonce>.<mode>.<wts_session>.<b64url(
 
 The agent checks the user name against the audit charset before it starts anything (review item 5),
 and the audit row base64url-encodes the user name so spaces are unambiguous (review item 4).
-If the `/svc-term-close` call fails, the portal writes a log line. The RT backend also closes any session
+If the `/svc-term-close` call is not confirmed, the portal writes a `terminal_close_unconfirmed` audit row. The RT backend also closes any session
 that has no browser attached once the ticket's lifetime (60 s) has passed, so an orphan cannot hold a slot.
 
 The backend passes `mode`, `session`, `user` and `proof` back in the `/svc-term-open` answer untouched.
@@ -130,6 +130,31 @@ differs from the one requested, it asks the backend to close the session (`POST 
 service-signed), audits `terminal_close reason=ack_invalid`, and never returns the ticket. So the
 browser only ever reaches a shell whose mode the agent itself signed for. The RT backend sees the agent
 token but never `terminal.key_secret`, so it cannot derive `term_key` and cannot forge a grant or a proof.
+
+### 6.1 Still open: the RT backend can ask for the key (re-review of PR 2, 2026-11-15)
+
+The RT backend receives each agent's **raw bearer token** in `hello`. With that token it can call the
+portal's heartbeat as the agent, leave out `terminal_key_id`, and be handed `terminal_key`. So the
+per-agent key alone does not close the finding: whoever holds an agent's bearer token can act as that
+agent towards the portal, and a token the backend captured earlier stays valid.
+
+**Switch-on is blocked until this lands. `terminal.key_secret` stays unset until then**, so no key is
+delivered and no v2 grant is minted; only the SYSTEM shell on the v1 grant is reachable, for admins.
+
+The fix ships with the agent work (PR 3):
+
+- **RT hello v2:** the agent sends `agent_id` and `rt_cred = HMAC-SHA256(key: raw sha256(token),
+  'milepost-rt-hello-v1')`, never the raw token. The RT backend verifies it through the portal, which
+  recomputes it from the stored `auth_token_hash` and compares with `hash_equals`. No migration.
+- **Token rotation:** on first start with the new version the agent rotates its bearer token over HTTPS,
+  so any token the backend may have captured stops working. `term_key` follows the new `auth_token_hash`.
+- **Key delivery only after rotation:** the portal hands out `term_key` only to an agent that has rotated
+  on the new version, recorded by the rotation endpoint itself, not by the agent's own claim.
+- **Old agents** keep the raw-token hello and never get v2 or a key.
+
+A close is matched to its own open by a session reference (a one-way label of the session nonce carried
+in the `terminal_open` row), not by "this person's latest open", so two sessions on one computer cannot be
+mislabelled.
 
 ## 7. Starting the user shell (agent)
 

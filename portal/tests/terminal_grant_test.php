@@ -207,9 +207,14 @@ t('E: invalid ids mint nothing', mp_term_mint_grant($V_DIGEST, 0, 7, 3, $V_SNONC
 t('E: malformed snonce mints no grant', mp_term_mint_grant($V_DIGEST, 42, 7, 3, substr($V_SNONCE, 0, 21), $V_IAT) === '');
 
 /* ── F. No-content audit helpers. ────────────────────────────────────────────────────────────── */
-t('F: open detail is mode + geometry only', mp_term_audit_open_detail('system', 120, 30) === 'mode=system cols=120 rows=30');
+t('F: open detail is mode + geometry + session reference only',
+    mp_term_audit_open_detail('system', 120, 30, '0123456789abcdef') === 'mode=system cols=120 rows=30 ref=0123456789abcdef');
+t('F: a malformed reference is never echoed', mp_term_audit_open_detail('system', 120, 30, 'FAKE_CONTENT_MUST_NOT_LEAK') === 'mode=system cols=120 rows=30 ref=none');
+t('F: session reference is a 16-hex one-way label of the nonce', mp_term_session_ref($V_SNONCE) === substr(hash('sha256', 'milepost-term-ref|' . $V_SNONCE), 0, 16)
+    && mp_term_session_ref_ok(mp_term_session_ref($V_SNONCE)) && mp_term_session_ref('not a nonce') === ''
+    && !mp_term_session_ref_ok('0123456789ABCDEF') && !mp_term_session_ref_ok('%'));
 t('F: unknown mode normalizes (never echoed raw)',
-    mp_term_audit_open_detail('FAKE_CONTENT_MUST_NOT_LEAK', 80, 24) === 'mode=unknown cols=80 rows=24');
+    mp_term_audit_open_detail('FAKE_CONTENT_MUST_NOT_LEAK', 80, 24, '') === 'mode=unknown cols=80 rows=24 ref=none');
 t('F: close detail shape', mp_term_audit_close_detail('system', 'idle', 812) === 'mode=system reason=idle duration=812');
 t('F: close detail normalizes an unknown mode', mp_term_audit_close_detail('FAKE_CONTENT_MUST_NOT_LEAK', 'idle', 1) === 'mode=unknown reason=idle duration=1');
 t('F: unknown close reason normalizes (never echoed raw)',
@@ -224,8 +229,8 @@ $ref = new ReflectionFunction('mp_term_audit_close_detail');
 t('F: close-detail signature cannot receive content', $ref->getNumberOfParameters() === 3
     && array_map(static fn($p) => $p->getName(), $ref->getParameters()) === ['mode', 'reason', 'durationSecs']);
 $ref = new ReflectionFunction('mp_term_audit_open_detail');
-t('F: open-detail signature cannot receive content', $ref->getNumberOfParameters() === 3
-    && array_map(static fn($p) => $p->getName(), $ref->getParameters()) === ['mode', 'cols', 'rows']);
+t('F: open-detail signature cannot receive content', $ref->getNumberOfParameters() === 4
+    && array_map(static fn($p) => $p->getName(), $ref->getParameters()) === ['mode', 'cols', 'rows', 'ref']);
 
 /* ── H. Who may open which shell (Frank, 2026-11-15), and the typed confirmation. ────────────── */
 t('H: an admin may open the SYSTEM shell', mp_term_role_may_open('admin', 'system') === true);

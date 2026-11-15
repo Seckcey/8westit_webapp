@@ -558,14 +558,33 @@ function mp_term_confirm_matches(array $agent, string $typed): bool
 }
 
 /**
- * PURE: the open audit detail line. Records ONLY the shell mode and the console geometry — user and
- * agent ride the audit row's own columns, and terminal content can never appear: the mode is
- * normalized against the closed mode list, and the other two arguments are integers.
+ * PURE: a session's public reference: a one-way label of its session nonce (16 lowercase hex),
+ * or '' for a malformed nonce. It ties a close to the one open it belongs to; it is not the nonce
+ * and cannot be turned back into it or into a ticket.
  */
-function mp_term_audit_open_detail(string $mode, int $cols, int $rows): string
+function mp_term_session_ref(string $snonce): string
+{
+    if (preg_match('/^[A-Za-z0-9_-]{22}$/D', $snonce) !== 1) return '';
+    return substr(hash('sha256', 'milepost-term-ref|' . $snonce), 0, 16);
+}
+
+/** PURE: true for a well-formed session reference. */
+function mp_term_session_ref_ok(string $ref): bool
+{
+    return preg_match('/^[a-f0-9]{16}$/D', $ref) === 1;
+}
+
+/**
+ * PURE: the open audit detail line. Records ONLY the shell mode, the console geometry and the
+ * session reference — user and agent ride the audit row's own columns, and terminal content can
+ * never appear: the mode is normalized against the closed mode list, the sizes are integers, and
+ * the reference is 16 hex characters or 'none'.
+ */
+function mp_term_audit_open_detail(string $mode, int $cols, int $rows, string $ref): string
 {
     if (!array_key_exists($mode, mp_term_mode_roles())) $mode = 'unknown';
-    return 'mode=' . $mode . ' cols=' . max(1, $cols) . ' rows=' . max(1, $rows);
+    return 'mode=' . $mode . ' cols=' . max(1, $cols) . ' rows=' . max(1, $rows)
+        . ' ref=' . (mp_term_session_ref_ok($ref) ? $ref : 'none');
 }
 
 /**
