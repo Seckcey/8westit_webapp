@@ -290,6 +290,11 @@ const SCREEN_STATES = {
   'client_report.php': [{ state: 'default', query: 'id=10' }],
   'customer_monitoring.php': [{ state: 'default', query: 'id=10' }],
   'unifi_network.php': [{ state: 'default', query: 'id=30' }, { state: 'connected', query: 'id=30', connected: true }],
+  // All devices (administrators only): one client's computers, LAN scan and SNMP devices merged into one
+  // list; the same with UniFi's saved inventory joined in; and a new MSP's client with nothing seen yet.
+  'network_inventory.php': [{ state: 'default', query: 'id=10' },
+    { state: 'connected-with-unifi', query: 'id=30', connected: true },
+    { state: 'no-devices-yet', query: 'id=60', sso: 'msp-waiting', roles: ['admin'] }],
   // The automatic network map: LLDP links, agents and scans (default); LLDP and UniFi together; UniFi
   // uplinks where the saved switches report LLDP unsupported; neither UniFi nor LLDP links (only
   // inferred ones from the network scan's gateway); and the legend's "Show all" opened.
