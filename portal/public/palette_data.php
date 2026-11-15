@@ -8,6 +8,13 @@
  * signed in, and whether it is online. Names/labels only; no payloads, credentials, tokens, or
  * job/script content ever appear here. 401 for no session (standard session-JSON contract).
  *
+ * Search's second version (audit D, D10) adds what lets a person go further in one step, still only as
+ * links: the five computers this person last connected to (Home's own list, lib/home.php), the parts of
+ * a computer's page and of a client's pages by the names their tabs carry, and whether this person is
+ * staff (an administrator or technician), who alone are offered Connect, a computer's parts and
+ * "Add computer for" a client. Every such link opens a page that already exists and makes its own check;
+ * nothing here, and nothing the palette does with it, ever sends a change.
+ *
  * Every row is read through the tenant seam for the signed-in person's own MSP. A row only offers a
  * link; the page it opens keeps its own sign-in and role check.
  *
@@ -17,6 +24,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/../lib/render.php';
 require_once __DIR__ . '/../lib/tenancy.php';   // Phase 7 / T-1: the scoping seam
 require_once __DIR__ . '/../lib/realtime.php';  // additive presence, exactly as the computer lists read it
+require_once __DIR__ . '/../lib/home.php';      // Home's recent computers, read the same way here
 enforce_https();
 $u = current_user();
 if (!$u) json_err('Unauthorized', 401);
@@ -26,6 +34,30 @@ if (!$u) json_err('Unauthorized', 401);
 // technician is not shown a link to an administrator's page that will refuse them.
 $pages = mp_nav_pages($u);
 foreach (mp_screens_search_only($u) as $screen) $pages[] = mp_screen_search_page($screen);
+
+// Who is offered the links only administrators and technicians use: Connect (remote.php lets in staff
+// only), a computer's parts, and "Add computer for" a client (the top bar's Add computer is theirs). As
+// everywhere in search, this decides only whether a link is drawn.
+$staff = in_array((string)($u['role'] ?? ''), ['admin', 'tech'], true);
+
+// The parts of a computer's page, by the names its tabs carry (render_agent_workspace() in
+// lib/agent_workspace.php). A Mac or Linux computer's page has the same five, and agent.php sends each
+// key to the matching one. `tab` is agent.php's own key; `keys` are more words a person may type.
+$computerTabs = $staff ? [
+    ['label' => 'Overview', 'tab' => 'overview', 'keys' => 'summary'],
+    ['label' => 'Updates and software', 'tab' => 'software', 'keys' => 'patches apps programs installed'],
+    ['label' => 'Run', 'tab' => 'actions', 'keys' => 'scripts script console commands'],
+    ['label' => 'Activity', 'tab' => 'timeline', 'keys' => 'history timeline jobs'],
+    ['label' => 'Details', 'tab' => 'details', 'keys' => 'hardware performance inventory'],
+] : [];
+
+// The tabs of a client's pages for this person, exactly as every client page draws them
+// (client_dashboard_tab_family()), with the client's id left as {id} for the palette to fill in.
+$clientSlot = PHP_INT_MAX;
+$clientTabs = [];
+foreach (client_dashboard_tab_family($u, $clientSlot) as $tab) {
+    $clientTabs[] = ['label' => (string)$tab[0], 'href' => str_replace((string)$clientSlot, '{id}', (string)$tab[1])];
+}
 
 $clients = [];
 try {
@@ -70,11 +102,27 @@ try {
 } catch (TenantScopeMissing|TenantNotScoped $e) { throw $e;   // a refusal must never read as "no devices"
 } catch (Throwable $e) { $devices = []; }
 
+// The computers this person last connected to, newest first: Home's "Recently connected" list, by id
+// only. The palette shows one only when the list above holds it.
+$recent = [];
+try {
+    $recent = array_map(static fn(array $r): int => (int)$r['id'],
+        mp_home_recent_endpoints_read(db(), tenant_require(), (int)($u['id'] ?? 0)));
+} catch (TenantScopeMissing|TenantNotScoped $e) { throw $e;   // a refusal must never read as "nothing recent"
+} catch (Throwable $e) { $recent = []; }
+
 json_out([
     'ok' => true,
     'pages' => $pages,
     'clients' => $clients,
     'devices' => $devices,
+    'recent' => $recent,
+    'staff' => $staff,
+    'computer_tabs' => $computerTabs,
+    'client_tabs' => $clientTabs,
+    // Who this is, so the palette keeps what each person opens through it apart from anyone else who
+    // signs in on the same browser.
+    'me' => (int)($u['id'] ?? 0),
     // Both lists are bounded; when a bound is reached the palette says so instead of silently missing rows.
     'clients_capped' => count($clients) >= 500,
     'devices_capped' => count($devices) >= 500,

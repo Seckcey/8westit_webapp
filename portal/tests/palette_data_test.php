@@ -47,12 +47,13 @@ function lift_function(string $src, string $name): string
 $root = sys_get_temp_dir() . '/mp-palette-data-' . bin2hex(random_bytes(8));
 mkdir($root . '/public', 0700, true); mkdir($root . '/lib', 0700);
 register_shutdown_function(static function () use ($root): void {
-    foreach (['public/palette_data.php', 'lib/render.php', 'lib/tenancy.php', 'lib/realtime.php', 'lib/settings_access.php', 'lib/screens.php', 'run.php'] as $file) { @unlink($root . '/' . $file); }
+    foreach (['public/palette_data.php', 'lib/render.php', 'lib/tenancy.php', 'lib/realtime.php', 'lib/settings_access.php', 'lib/screens.php', 'lib/home.php', 'run.php'] as $file) { @unlink($root . '/' . $file); }
     @rmdir($root . '/public'); @rmdir($root . '/lib'); @rmdir($root);
 });
 copy(__DIR__ . '/../public/palette_data.php', $root . '/public/palette_data.php');
 copy(__DIR__ . '/../lib/settings_access.php', $root . '/lib/settings_access.php');
 copy(__DIR__ . '/../lib/screens.php', $root . '/lib/screens.php');   // the one list of screens, as render.php loads it
+copy(__DIR__ . '/../lib/home.php', $root . '/lib/home.php');         // Home's own recent-computers read, run against SQLite
 
 $render = (string)file_get_contents(__DIR__ . '/../lib/render.php');
 $stub = <<<'PHP'
@@ -78,6 +79,7 @@ function rt_presence(array $agentIds, ?int $tenantId = null): array
 function json_out($data, int $code = 200): void { http_response_code($code); echo json_encode($data, JSON_UNESCAPED_SLASHES); exit; }
 function json_err(string $msg, int $code = 400): void { json_out(['ok' => false, 'error' => $msg], $code); }
 function tenant_query(PDO $pdo, string $sql, array $params = []): PDOStatement { $st = $pdo->prepare($sql); $st->execute($params); return $st; }
+function cfg(string $key, $default = null) { return $default; }
 function db(): PDO
 {
     static $pdo = null;
@@ -99,11 +101,20 @@ function db(): PDO
     ];
     $ins = $pdo->prepare("INSERT INTO agents VALUES (?,?,?,?,?,?,?,?,?, '10.0.0.9', 'do-not-send')");
     foreach ($rows as $row) { $ins->execute($row); }
+    // Remote handoffs, as Home reads them: technician 7 of MSP 2 opened 101, then 100 (newest), then the
+    // archived 103; administrator 8 opened 102; and a row of the other MSP names technician 7 and its computer.
+    $pdo->exec('CREATE TABLE audit_log (id INTEGER PRIMARY KEY, tenant_id INTEGER, user_id INTEGER, agent_id INTEGER, action TEXT, created_at TEXT)');
+    $pdo->exec("INSERT INTO audit_log VALUES
+        (1, 2, 7, 101, 'remote_open', '2026-11-14 09:00:00'), (2, 2, 7, 100, 'remote_open', '2026-11-15 09:00:00'),
+        (3, 2, 7, 103, 'remote_open', '2026-11-15 10:00:00'), (4, 2, 8, 102, 'remote_open', '2026-11-15 11:00:00'),
+        (5, 2, 7, 102, 'agent_rename', '2026-11-15 12:00:00'), (6, 3, 7, 200, 'remote_open', '2026-11-15 13:00:00')");
     return $pdo;
 }
 PHP;
+$clientDashboard = (string)file_get_contents(__DIR__ . '/../lib/client_dashboard.php');
 file_put_contents($root . '/lib/render.php', $stub . "\n" . lift_function($render, 'agent_is_online') . "\n"
-    . lift_function($render, 'agent_is_online_with_presence') . "\n" . lift_function($render, 'mp_nav_pages') . "\n");
+    . lift_function($render, 'agent_is_online_with_presence') . "\n" . lift_function($render, 'mp_nav_pages') . "\n"
+    . lift_function($render, 'mp_tab_family') . "\n" . lift_function($clientDashboard, 'client_dashboard_tab_family') . "\n");
 file_put_contents($root . '/lib/tenancy.php', "<?php\n");
 file_put_contents($root . '/lib/realtime.php', "<?php\n");
 file_put_contents($root . '/run.php', <<<'PHP'
@@ -192,6 +203,30 @@ $house = array_column($houseRun['data']['pages'], 'label', 'href');
 t('E: only a house administrator gets Platform operations', ($house['tenants.php'] ?? '') === 'Platform operations');
 t('E: an MSP with no clients or computers gets empty lists, not an error',
     $houseRun['status'] === 200 && $houseRun['data']['clients'] === [] && $houseRun['data']['devices'] === []);
+
+/* ── 6. Search's second version (D10): recent computers, a computer's parts, a client's tabs. ────── */
+t('F: recent is the computers this technician connected to, newest first, by id only, never an archived one, another person\'s or another MSP\'s',
+    ($d['recent'] ?? null) === [100, 101]);
+t('F: recent is apart for each person', $run(['id' => 8, 'tenant_id' => 2, 'role' => 'admin'])['data']['recent'] === [102]);
+t('F: who this is comes back as the signed-in id, so this browser keeps each person\'s picks apart', ($d['me'] ?? null) === 7);
+t('F: a technician is staff, offered Connect, a computer\'s parts and Add computer for a client', ($d['staff'] ?? null) === true);
+t('F: a computer\'s parts are its five tabs by their names, with agent.php\'s own keys',
+    array_map(static fn(array $t): string => $t['label'] . '=' . $t['tab'], $d['computer_tabs'] ?? [])
+        === ['Overview=overview', 'Updates and software=software', 'Run=actions', 'Activity=timeline', 'Details=details']);
+$tabsOf = static fn(array $data): array => array_map(static fn(array $t): string => $t['label'] . ' ' . $t['href'], $data['client_tabs'] ?? []);
+t('F: a technician gets a client\'s tabs as its pages draw them for a technician, the id left as {id}',
+    $tabsOf($d) === ['Computers client.php?id={id}', 'Alerts alerts.php?client={id}', 'Updates patches.php?client={id}',
+                     'Protection bitdefender.php?tab=computers&client_id={id}', 'Report client_report.php?id={id}']);
+$adminData = $run(['id' => 8, 'tenant_id' => 2, 'role' => 'admin'])['data'];
+t('F: an administrator also gets the client\'s Network and Monitoring settings tabs',
+    $tabsOf($adminData) === ['Computers client.php?id={id}', 'Alerts alerts.php?client={id}', 'Updates patches.php?client={id}',
+                             'Network network_integrations.php?id={id}', 'Protection bitdefender.php?tab=computers&client_id={id}',
+                             'Monitoring settings customer_monitoring.php?id={id}', 'Report client_report.php?id={id}']);
+$viewerData = $viewerRun['data'];
+t('F: a viewer is not staff: no computer parts, and only the client tabs drawn for everyone',
+    ($viewerData['staff'] ?? null) === false && ($viewerData['computer_tabs'] ?? null) === []
+    && $tabsOf($viewerData) === ['Computers client.php?id={id}', 'Alerts alerts.php?client={id}', 'Updates patches.php?client={id}', 'Report client_report.php?id={id}']);
+t('F: no tab address carries the stand-in id', !str_contains($tech['raw'], (string)PHP_INT_MAX) && !str_contains(json_encode($adminData), (string)PHP_INT_MAX));
 
 echo "\n$PASS passed, $FAIL failed\n";
 exit($FAIL === 0 ? 0 : 1);

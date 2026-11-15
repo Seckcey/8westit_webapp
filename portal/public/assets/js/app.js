@@ -931,14 +931,29 @@
 
   // ── Phase 5.4: global command palette (Ctrl/Cmd-K) ─────────────────────────────────────────
   // Search: find a computer, a person or a client, or go to a page. Opened by the field in the top
-  // bar ([data-mp-palette-open]) or Ctrl/Cmd-K. Data comes from palette_data.php (session-authed,
+  // bar ([data-mp-palette-open]), Ctrl/Cmd-K or "/". Data comes from palette_data.php (session-authed,
   // labels only) fetched lazily on first open and cached for the page's lifetime. All rows are
   // built with createElement/textContent — server strings never reach innerHTML. The palette only
-  // navigates: every row is a link to a page that keeps its own checks.
+  // navigates: every row is a link to a page that keeps its own checks, and nothing here sends a change.
+  //
+  // Its second version (audit D, D10):
+  //  - Before anything is typed it shows what this person opened lately: the computers and clients they
+  //    opened through search (kept in this browser, by id only, apart for each person), then Home's
+  //    recently connected computers. Then the pages.
+  //  - A computer or a client has a second level (the right arrow, or the › at the end of its row): a
+  //    computer's Connect and the parts of its page, a client's tabs and "Add computer for" it. Typing a
+  //    name and a part ("frontdesk run", "harbor alerts") finds that row from the top.
+  //  - "/" opens search, "g" then a letter goes to a rail item, "?" lists the keys (as does the rail's
+  //    "Keyboard shortcuts"). Those single keys can be turned off in that list.
+  //  - A page with no search field (one that holds a secret) has none of this: no palette, no keys.
   var PAL_TITLE = 'Find a computer, person or client';
-  var PAL_MAX = { computer: 8, client: 5, page: 6 };
-  var palEl = null, palInput = null, palList = null, palNote = null, palData = null, palLoading = false;
-  var palSel = 0, palItems = [], palRows = [], palOpener = null;
+  var PAL_MAX = { computer: 8, client: 5, part: 6, page: 6, recent: 5 };
+  // More words a person may type for the two parts that are not tabs (never shown).
+  var PAL_CONNECT_WORDS = 'connect remote screen control';
+  var PAL_ADD_WORDS = 'add computer install setup deploy new';
+  var palEl = null, palInput = null, palList = null, palNote = null, palChip = null, palMore = null;
+  var palData = null, palLoading = false;
+  var palSel = 0, palItems = [], palRows = [], palOpener = null, palScope = null;
 
   function palNode(tag, cls, text) {
     var el = document.createElement(tag);
@@ -946,6 +961,10 @@
     if (text) el.textContent = text;
     return el;
   }
+  // An id from the server, as the digits of a whole number, so a link is never built from anything else.
+  function palId(v) { return String(Math.max(0, parseInt(v, 10) || 0)); }
+  // Search exists only where the page offers its field. A page that holds a secret offers none.
+  function palOffered() { return !!document.querySelector('[data-mp-palette-open]'); }
 
   function palBuild() {
     palEl = palNode('div', 'mp-palette');
@@ -963,6 +982,9 @@
     var handle = document.createElementNS(ns, 'path');
     handle.setAttribute('d', 'm16 16 4 4');
     ico.appendChild(ring); ico.appendChild(handle);
+    // While a computer's or a client's parts are listed, its name sits in front of the field.
+    palChip = palNode('span', 'mp-palette-chip');
+    palChip.hidden = true;
     palInput = document.createElement('input');
     palInput.type = 'text';
     palInput.id = 'mp-palette-input';
@@ -974,7 +996,7 @@
     palInput.setAttribute('aria-expanded', 'true');
     palInput.setAttribute('aria-autocomplete', 'list');
     palInput.setAttribute('aria-controls', 'mp-palette-list');
-    field.appendChild(ico); field.appendChild(palInput);
+    field.appendChild(ico); field.appendChild(palChip); field.appendChild(palInput);
     palList = palNode('ul', 'mp-palette-list');
     palList.id = 'mp-palette-list';
     palList.setAttribute('role', 'listbox');
@@ -985,6 +1007,11 @@
     var keys = palNode('span', 'mp-palette-keys');
     keys.appendChild(palNode('kbd', '', 'Enter'));
     keys.appendChild(palNode('span', '', 'open'));
+    palMore = palNode('span', 'mp-palette-more');
+    palMore.appendChild(palNode('kbd', '', '→'));
+    palMore.appendChild(palNode('span', '', 'more'));
+    palMore.hidden = true;
+    keys.appendChild(palMore);
     keys.appendChild(palNode('kbd', '', 'Esc'));
     keys.appendChild(palNode('span', '', 'close'));
     foot.appendChild(palNote); foot.appendChild(keys);
@@ -994,10 +1021,16 @@
     palEl.addEventListener('mousedown', function (ev) { if (ev.target === palEl) palClose(); });
     palInput.addEventListener('input', function () { palSel = 0; palRender(); });
     palInput.addEventListener('keydown', function (ev) {
+      var it = palItems[palSel];
+      var len = palInput.value.length;
       if (ev.key === 'ArrowDown') { ev.preventDefault(); palMove(1); }
       else if (ev.key === 'ArrowUp') { ev.preventDefault(); palMove(-1); }
       else if (ev.key === 'Enter') { ev.preventDefault(); palGo(); }
-      else if (ev.key === 'Escape') { ev.preventDefault(); palClose(); }
+      else if (ev.key === 'Escape') { ev.preventDefault(); if (palScope) palLeave(); else palClose(); }
+      else if (ev.key === 'ArrowRight' && !palScope && it && it.drill
+               && palInput.selectionStart === len && palInput.selectionEnd === len) { ev.preventDefault(); palEnter(it.drill); }
+      else if ((ev.key === 'ArrowLeft' || ev.key === 'Backspace') && palScope
+               && palInput.selectionStart === 0 && palInput.selectionEnd === 0) { ev.preventDefault(); palLeave(); }
       else if (ev.key === 'Tab') { ev.preventDefault(); }   // the field is the dialog's one control
     });
   }
@@ -1006,6 +1039,9 @@
   function palPrepare(d) {
     var i, r;
     d.pages = d.pages || []; d.clients = d.clients || []; d.devices = d.devices || [];
+    d.recent = d.recent || []; d.computer_tabs = d.computer_tabs || []; d.client_tabs = d.client_tabs || [];
+    d.staff = d.staff === true;
+    d.deviceById = {}; d.clientById = {};
     for (i = 0; i < d.pages.length; i++) {
       r = d.pages[i];
       r.main = String(r.label).toLowerCase();
@@ -1014,19 +1050,32 @@
     for (i = 0; i < d.clients.length; i++) {
       r = d.clients[i];
       r.main = String(r.label).toLowerCase(); r.extra = '';
+      d.clientById[palId(r.id)] = r;
     }
     for (i = 0; i < d.devices.length; i++) {
       r = d.devices[i];
       r.main = (r.label + ' ' + (r.host || '')).toLowerCase();
       r.extra = ((r.user || '') + ' ' + (r.client || '')).toLowerCase();
+      d.deviceById[palId(r.id)] = r;
+    }
+    for (i = 0; i < d.computer_tabs.length; i++) {
+      r = d.computer_tabs[i];
+      r.words = (r.label + ' ' + (r.keys || '')).toLowerCase();
+    }
+    for (i = 0; i < d.client_tabs.length; i++) {
+      r = d.client_tabs[i];
+      r.words = String(r.label).toLowerCase();
     }
     return d;
   }
 
   function palOpen() {
+    if (!palOffered()) return;
     if (!palEl) palBuild();
     if (!palEl.classList.contains('open')) palOpener = document.activeElement;
     palEl.classList.add('open');
+    palScope = null;
+    palShowScope();
     palInput.value = '';
     palSel = 0;
     if (!palData && !palLoading) {
@@ -1051,6 +1100,29 @@
     palOpener = null;
   }
 
+  // The second level: list one computer's or client's parts, and go back to the whole search.
+  function palEnter(drill) {
+    palScope = drill;
+    palInput.value = '';
+    palSel = 0;
+    palShowScope();
+    palRender();
+  }
+  function palLeave() {
+    palScope = null;
+    palInput.value = '';
+    palSel = 0;
+    palShowScope();
+    palRender();
+  }
+  function palShowScope() {
+    var name = palScope ? palScope.row.label : '';
+    palChip.textContent = name;
+    palChip.hidden = !palScope;
+    palInput.placeholder = palScope ? 'Go to a part of ' + name : PAL_TITLE;
+    palInput.setAttribute('aria-label', palScope ? 'Go to a part of ' + name : PAL_TITLE);
+  }
+
   // Every typed word must be found. A word that starts the name ranks above one that starts a later
   // word of it, then one inside it, then one found only in the supporting facts.
   function palScore(words, main, extra) {
@@ -1064,6 +1136,8 @@
     }
     return score;
   }
+  // Whether a word starts one of a part's words ("al" names Alerts; "s" inside "Updates" does not).
+  function palStartsAWord(word, words) { return (' ' + words).indexOf(' ' + word) !== -1; }
 
   // The best `max` rows of one kind, best first; equal scores keep the server's order.
   function palPick(rows, words, max, toItem) {
@@ -1084,10 +1158,111 @@
     if (dv.user) meta.push('Signed in: ' + dv.user);
     if (dv.host) meta.push('Host name ' + dv.host);
     return { kind: 'computer', label: dv.label, meta: meta.join(', '), sub: dv.online ? 'Online' : 'Offline',
-             online: !!dv.online, href: 'agent.php?id=' + dv.id };
+             online: !!dv.online, href: 'agent.php?id=' + palId(dv.id), rec: 'd:' + palId(dv.id),
+             drill: palData.staff ? { kind: 'computer', row: dv } : null };
   }
-  function palClient(c) { return { kind: 'client', label: c.label, meta: '', sub: 'Client', href: 'client.php?id=' + c.id }; }
+  function palClient(c) {
+    return { kind: 'client', label: c.label, meta: '', sub: 'Client', href: 'client.php?id=' + palId(c.id),
+             rec: 'c:' + palId(c.id), drill: { kind: 'client', row: c } };
+  }
   function palPage(p) { return { kind: 'page', label: p.label, meta: '', sub: p.group || '', href: p.href }; }
+
+  // A computer's second level, for staff: Connect, then the parts of its page by their tab names.
+  function palComputerParts(dv) {
+    var out = [], id = palId(dv.id), i, t;
+    if (!palData.staff) return out;
+    out.push({ kind: 'part', name: 'Connect', label: 'Connect to ' + dv.label, meta: dv.client || '', sub: 'Connect',
+               href: 'remote.php?id=' + id, words: PAL_CONNECT_WORDS, rec: 'd:' + id });
+    for (i = 0; i < palData.computer_tabs.length; i++) {
+      t = palData.computer_tabs[i];
+      out.push({ kind: 'part', name: t.label, label: dv.label + ' › ' + t.label, meta: dv.client || '', sub: 'Computer',
+                 href: 'agent.php?id=' + id + '&tab=' + encodeURIComponent(t.tab), words: t.words, rec: 'd:' + id });
+    }
+    return out;
+  }
+  // A client's second level: its tabs, as its own pages draw them for this person, then (for staff)
+  // "Add computer for" it.
+  function palClientParts(c) {
+    var out = [], id = palId(c.id), i, t;
+    for (i = 0; i < palData.client_tabs.length; i++) {
+      t = palData.client_tabs[i];
+      out.push({ kind: 'part', name: t.label, label: c.label + ' › ' + t.label, meta: '', sub: 'Client',
+                 href: String(t.href).split('{id}').join(id), words: t.words, rec: 'c:' + id });
+    }
+    if (palData.staff) {
+      out.push({ kind: 'part', name: 'Add computer', label: 'Add computer for ' + c.label, meta: '', sub: 'Client',
+                 href: 'deploy.php?client_id=' + id, words: PAL_ADD_WORDS, rec: 'c:' + id });
+    }
+    return out;
+  }
+
+  // A part found from the top: every typed word names the computer or client, or starts a word of the
+  // part, and at least one does each. So "frontdesk run" finds FRONTDESK-02 › Run, while "frontdesk"
+  // alone or "run" alone lists no parts at all.
+  function palPartScore(words, target, part) {
+    var score = 0, onTarget = 0, onPart = 0, s;
+    for (var i = 0; i < words.length; i++) {
+      if (palStartsAWord(words[i], part.words)) { onPart++; score += 3; continue; }
+      s = palScore([words[i]], target.main, target.extra);
+      if (s === 0) return 0;
+      onTarget++; score += s;
+    }
+    return onTarget && onPart ? score : 0;
+  }
+  function palPartsFor(rows, words, partsOf, hits) {
+    for (var i = 0; i < rows.length; i++) {
+      var named = false;
+      for (var w = 0; w < words.length && !named; w++) {
+        named = rows[i].main.indexOf(words[w]) !== -1 || rows[i].extra.indexOf(words[w]) !== -1;
+      }
+      if (!named) continue;
+      var parts = partsOf(rows[i]);
+      for (var j = 0; j < parts.length; j++) {
+        var s = palPartScore(words, rows[i], parts[j]);
+        if (s > 0) hits.push({ s: s, n: hits.length, it: parts[j] });
+      }
+    }
+  }
+  function palParts(words) {
+    var hits = [];
+    palPartsFor(palData.devices, words, palComputerParts, hits);
+    palPartsFor(palData.clients, words, palClientParts, hits);
+    hits.sort(function (a, b) { return b.s - a.s || a.n - b.n; });
+    var out = [];
+    for (var i = 0; i < hits.length && i < PAL_MAX.part; i++) out.push(hits[i].it);
+    return out;
+  }
+
+  // What this person opened lately. Kept in this browser by kind and id only ("d:12", "c:3"), for each
+  // person apart, and shown only for rows the server sent this time, so a removed computer drops out and
+  // a name is always today's.
+  function palRecentKey() { return 'mp-pal-recent-' + palId(palData.me); }
+  function palRecentRead() {
+    try {
+      var v = JSON.parse(localStorage.getItem(palRecentKey()) || '[]');
+      return Array.isArray(v) ? v.filter(function (x) { return typeof x === 'string'; }) : [];
+    } catch (e) { return []; }
+  }
+  function palRemember(tag) {
+    if (!tag || !palData) return;
+    var list = palRecentRead().filter(function (x) { return x !== tag; });
+    list.unshift(tag);
+    try { localStorage.setItem(palRecentKey(), JSON.stringify(list.slice(0, 10))); } catch (e) {}
+  }
+  function palRecent() {
+    var out = [], seen = {}, local = palRecentRead(), i;
+    function add(tag) {
+      if (seen[tag] || out.length >= PAL_MAX.recent) return;
+      var kind = tag.slice(0, 2), id = tag.slice(2);
+      var row = kind === 'd:' ? palData.deviceById[id] : kind === 'c:' ? palData.clientById[id] : null;
+      if (!row) return;
+      seen[tag] = true;
+      out.push(kind === 'd:' ? palComputer(row) : palClient(row));
+    }
+    for (i = 0; i < local.length; i++) add(local[i]);
+    for (i = 0; i < palData.recent.length; i++) add('d:' + palId(palData.recent[i]));
+    return out;
+  }
 
   function palRender() {
     var raw = (palInput.value || '').trim();
@@ -1095,7 +1270,18 @@
     var groups = [], note = '', i, j;
     if (!palData) {
       note = palLoading ? 'Loading…' : 'Search is not available on this page right now. Use the menu to move around.';
+    } else if (palScope) {
+      var parts = palScope.kind === 'computer' ? palComputerParts(palScope.row) : palClientParts(palScope.row);
+      var shown = [];
+      for (i = 0; i < parts.length; i++) {
+        if (raw === '' || palScore(words, parts[i].name.toLowerCase(), parts[i].words) > 0) {
+          shown.push({ kind: 'part', label: parts[i].name, meta: '', sub: '', href: parts[i].href, rec: parts[i].rec });
+        }
+      }
+      groups.push([palScope.row.label, shown]);
+      note = raw !== '' && !shown.length ? 'Nothing here matches “' + raw + '”.' : 'Esc goes back to search.';
     } else if (raw === '') {
+      groups.push(['Recent', palRecent()]);
       var all = [];
       for (i = 0; i < palData.pages.length; i++) all.push(palPage(palData.pages[i]));
       groups.push(['Go to', all]);
@@ -1103,6 +1289,7 @@
     } else {
       groups.push(['Computers', palPick(palData.devices, words, PAL_MAX.computer, palComputer)]);
       groups.push(['Clients', palPick(palData.clients, words, PAL_MAX.client, palClient)]);
+      groups.push(['Jump to', palParts(words)]);
       groups.push(['Go to', palPick(palData.pages, words, PAL_MAX.page, palPage)]);
       if (palData.devices_capped && palData.clients_capped) note = 'Searching the first 500 computers and the first 500 clients.';
       else if (palData.devices_capped) note = 'Searching the first 500 computers.';
@@ -1117,7 +1304,7 @@
       palList.appendChild(head);
       for (j = 0; j < groups[i][1].length; j++) palRow(groups[i][1][j]);
     }
-    if (palData && raw !== '' && !palItems.length) {
+    if (palData && !palScope && raw !== '' && !palItems.length) {
       note = 'Nothing matches “' + raw + '”. Try a computer name, a person’s sign-in name or a client.';
     }
     palNote.textContent = note;
@@ -1137,6 +1324,14 @@
     if (it.meta) main.appendChild(palNode('span', 'mp-pal-meta', it.meta));
     li.appendChild(main);
     if (it.sub) li.appendChild(palNode('span', 'mp-pal-sub', it.sub));
+    // A pointer or a finger opens the second level here; the keyboard has the right arrow.
+    if (it.drill && !palScope) {
+      var more = palNode('span', 'mp-pal-more', '›');
+      more.setAttribute('aria-hidden', 'true');
+      more.title = 'More for ' + it.label;
+      more.addEventListener('mousedown', function (ev) { ev.preventDefault(); ev.stopPropagation(); palEnter(it.drill); });
+      li.appendChild(more);
+    }
     li.addEventListener('mousedown', function (ev) { ev.preventDefault(); palSel = idx; palGo(); });
     palList.appendChild(li);
     palItems.push(it); palRows.push(li);
@@ -1154,6 +1349,7 @@
     } else {
       palInput.removeAttribute('aria-activedescendant');
     }
+    palMore.hidden = !(palItems[palSel] && palItems[palSel].drill && !palScope);
   }
   function palMove(delta) {
     if (!palItems.length) return;
@@ -1162,22 +1358,143 @@
   }
   function palGo() {
     var it = palItems[palSel];
-    if (it) window.location.href = it.href;
+    if (!it) return;
+    palRemember(it.rec);
+    window.location.href = it.href;
+  }
+
+  // ── The keys, and their list ───────────────────────────────────────────────────────────────
+  // "g" then a letter goes to the rail item with that file, only when the rail offers this person that
+  // link (so a key never leads anywhere the rail would not). The list names each by the rail's label.
+  var PAL_GO = [['h', 'index.php'], ['n', 'work_queue.php'], ['c', 'clients.php'], ['a', 'alerts.php'], ['u', 'patches.php']];
+  var PAL_KEYS_OFF = 'mp-keys-single-off';
+  var PAL_MAC = /Mac|iPhone|iPad/.test(navigator.platform || '');
+  var palGAt = 0;
+  var keysEl = null, keysOpener = null, keysOff = null, keysClose = null;
+
+  function palRailLink(file) {
+    var links = document.querySelectorAll('#topnav a[href]');
+    for (var i = 0; i < links.length; i++) {
+      if ((links[i].getAttribute('href') || '').replace(/^(\.\.\/)+/, '') === file) return links[i];
+    }
+    return null;
+  }
+  function palSingleKeysOn() {
+    try { return localStorage.getItem(PAL_KEYS_OFF) !== '1'; } catch (e) { return true; }
+  }
+  // Something else is asking the person a question (a confirm dialog) or this list is open.
+  function palBusy() {
+    return (palEl && palEl.classList.contains('open')) || (keysEl && keysEl.classList.contains('open'))
+      || !!document.querySelector('dialog[open]');
+  }
+  function palTyping(t) {
+    if (!t || !t.tagName) return false;
+    var tag = String(t.tagName).toUpperCase();
+    return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || !!t.isContentEditable;
+  }
+
+  function keysRow(list, keys, what) {
+    var dt = palNode('dt', '');
+    for (var i = 0; i < keys.length; i++) {
+      if (i) dt.appendChild(palNode('span', 'mp-keys-then', 'then'));
+      dt.appendChild(palNode('kbd', '', keys[i]));
+    }
+    list.appendChild(dt);
+    list.appendChild(palNode('dd', '', what));
+  }
+  function keysBuild() {
+    keysEl = palNode('div', 'mp-keys');
+    keysEl.setAttribute('role', 'dialog');
+    keysEl.setAttribute('aria-modal', 'true');
+    keysEl.setAttribute('aria-labelledby', 'mp-keys-title');
+    var box = palNode('div', 'mp-keys-box');
+    var head = palNode('div', 'mp-keys-head');
+    var title = palNode('h2', '', 'Keyboard shortcuts');
+    title.id = 'mp-keys-title';
+    keysClose = palNode('button', 'btn-ghost mp-keys-close', 'Close');
+    keysClose.type = 'button';
+    head.appendChild(title); head.appendChild(keysClose);
+    var list = palNode('dl', 'mp-keys-list');
+    keysRow(list, [PAL_MAC ? '⌘K' : 'Ctrl K'], 'Search');
+    keysRow(list, ['/'], 'Search');
+    for (var i = 0; i < PAL_GO.length; i++) {
+      var link = palRailLink(PAL_GO[i][1]);
+      var name = link && link.querySelector('.nav-txt');
+      if (name) keysRow(list, ['g', PAL_GO[i][0]], name.textContent);
+    }
+    keysRow(list, ['?'], 'This list');
+    keysRow(list, ['Esc'], 'Close search or this list');
+    var opt = palNode('label', 'mp-keys-opt');
+    keysOff = document.createElement('input');
+    keysOff.type = 'checkbox';
+    opt.appendChild(keysOff);
+    opt.appendChild(palNode('span', '', 'Use the single keys (/, g and ?). Ctrl K always works.'));
+    box.appendChild(head); box.appendChild(list); box.appendChild(opt);
+    keysEl.appendChild(box);
+    document.body.appendChild(keysEl);
+    keysEl.addEventListener('mousedown', function (ev) { if (ev.target === keysEl) keysHide(); });
+    keysClose.addEventListener('click', keysHide);
+    keysOff.addEventListener('change', function () {
+      try { if (keysOff.checked) localStorage.removeItem(PAL_KEYS_OFF); else localStorage.setItem(PAL_KEYS_OFF, '1'); } catch (e) {}
+    });
+    keysEl.addEventListener('keydown', function (ev) {
+      if (ev.key === 'Escape') { ev.preventDefault(); keysHide(); }
+      else if (ev.key === 'Tab') {   // two controls: the box and Close, in turn
+        ev.preventDefault();
+        (document.activeElement === keysClose ? keysOff : keysClose).focus();
+      }
+    });
+  }
+  function keysShow() {
+    if (!palOffered()) return;
+    if (!keysEl) keysBuild();
+    if (palEl && palEl.classList.contains('open')) palClose();
+    keysOpener = document.activeElement;
+    keysOff.checked = palSingleKeysOn();
+    keysEl.classList.add('open');
+    keysClose.focus();
+  }
+  function keysHide() {
+    if (!keysEl || !keysEl.classList.contains('open')) return;
+    keysEl.classList.remove('open');
+    if (keysOpener && typeof keysOpener.focus === 'function' && document.contains(keysOpener)) keysOpener.focus();
+    keysOpener = null;
   }
 
   document.addEventListener('keydown', function (ev) {
     if ((ev.ctrlKey || ev.metaKey) && (ev.key === 'k' || ev.key === 'K')) {
+      // No search field on this page (it holds a secret): the keys stay the browser's.
+      if (!palOffered()) return;
       ev.preventDefault();
       if (palEl && palEl.classList.contains('open')) palClose(); else palOpen();
+      return;
     }
+    // The single keys: never while a person types, holds a modifier, or answers something else.
+    if (ev.defaultPrevented || ev.ctrlKey || ev.metaKey || ev.altKey || ev.isComposing) return;
+    if (!palOffered() || !palSingleKeysOn() || palTyping(ev.target) || palBusy()) { palGAt = 0; return; }
+    if (palGAt && Date.now() - palGAt < 1500) {
+      palGAt = 0;
+      for (var i = 0; i < PAL_GO.length; i++) {
+        var link = PAL_GO[i][0] === ev.key ? palRailLink(PAL_GO[i][1]) : null;
+        if (link) { ev.preventDefault(); window.location.href = link.href; return; }
+      }
+      return;
+    }
+    palGAt = 0;
+    if (ev.key === '/') { ev.preventDefault(); palOpen(); }
+    else if (ev.key === '?') { ev.preventDefault(); keysShow(); }
+    else if (ev.key === 'g') { palGAt = Date.now(); }
   });
-  // The search field in the top bar is a button that opens the same palette.
+  // The search field in the top bar is a button that opens the same palette; the rail's "Keyboard
+  // shortcuts" opens the list.
   document.addEventListener('click', function (ev) {
     var t = ev.target;
-    if (t && typeof t.closest === 'function' && t.closest('[data-mp-palette-open]')) palOpen();
+    if (!t || typeof t.closest !== 'function') return;
+    if (t.closest('[data-mp-palette-open]')) palOpen();
+    else if (t.closest('[data-mp-shortcuts-open]')) keysShow();
   });
   // Show the shortcut this keyboard really has.
-  if (/Mac|iPhone|iPad/.test(navigator.platform || '')) {
+  if (PAL_MAC) {
     var palKeys = document.querySelectorAll('[data-mp-palette-key]');
     for (var pk = 0; pk < palKeys.length; pk++) palKeys[pk].textContent = '⌘K';
   }
