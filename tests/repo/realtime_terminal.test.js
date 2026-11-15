@@ -206,10 +206,17 @@ test('terminal_open.php gates in the correct order, and audits before minting (s
   // Frank, 2026-11-15: only admins open the admin (SYSTEM) shell — decided here, not by the button.
   assert.match(ENDPOINT, /if \(!mp_term_role_may_open\(\$role, \$mode\)\) \{\s*json_err\([^)]*403\);/,
     'a role that may not open the requested mode → 403');
-  assert.match(ENDPOINT, /if \(!array_key_exists\(\$mode, mp_term_mode_roles\(\)\)\) json_err\([^)]*400\)/,
-    'an unknown or missing mode → 400');
-  assert.match(ENDPOINT, /if \(!mp_term_confirm_matches\(\$agent, \(string\)\(\$_POST\['confirm'\] \?\? ''\)\)\) \{\s*json_err\([^)]*400\);/,
-    'the typed confirmation is checked on the server');
+  assert.match(ENDPOINT, /\$mode = mp_term_post_string\(\$_POST, 'mode'\);\s*if \(\$mode === null \|\| !array_key_exists\(\$mode, mp_term_mode_roles\(\)\)\) json_err\([^)]*400\)/,
+    'a non-string, unknown or missing mode → 400');
+  assert.match(ENDPOINT, /\$confirm = mp_term_post_string\(\$_POST, 'confirm'\);\s*if \(\$confirm === null \|\| !mp_term_confirm_matches\(\$agent, \$confirm\)\) \{\s*json_err\([^)]*400\);/,
+    'the typed confirmation is a string and is checked on the server');
+  assert.doesNotMatch(stripPhpComments(ENDPOINT), /\(string\)\(\$_POST\[|\(int\)\(\$_POST\[/,
+    'no POST field is cast blindly (an array must be a 400, not "Array" or 1)');
+  // A close needs a role that may open a shell, and a terminal_open row of this person's on this computer.
+  assert.match(ENDPOINT, /if \(\$action === 'close'\) \{[\s\S]{0,400}if \(mp_term_allowed_modes\(\$role\) === \[\]\) json_err\('Forbidden', 403\);/,
+    'a role that may open no shell cannot record a close');
+  assert.match(ENDPOINT, /FROM audit_log WHERE tenant_id = \? AND user_id = \? AND agent_id = \? AND action = 'terminal_open'/,
+    'a close is only for a session this person opened, tenant-scoped');
   const roles = phpFunction(LIB, 'mp_term_mode_roles');
   assert.match(roles, /'system' => \['admin'\],/, 'the SYSTEM shell is admin-only');
   assert.doesNotMatch(roles, /'tech'/, 'no technician can open a shell until the user shell ships');

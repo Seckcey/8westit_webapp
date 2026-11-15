@@ -465,6 +465,28 @@ function mp_term_allowed_modes(string $role): array
 }
 
 /**
+ * PURE: a POST field that must be a plain string. '' when absent, null when present but not a
+ * string (an array, say): the caller answers 400 instead of PHP casting it to "Array".
+ */
+function mp_term_post_string(array $post, string $key): ?string
+{
+    if (!array_key_exists($key, $post)) return '';
+    return is_string($post[$key]) ? $post[$key] : null;
+}
+
+/**
+ * PURE: a POST field that must be a non-negative decimal integer (an id, a size, a duration).
+ * 0 when absent; null when present but not 1–9 digits, so an array never becomes 1.
+ */
+function mp_term_post_id(array $post, string $key): ?int
+{
+    if (!array_key_exists($key, $post)) return 0;
+    $v = $post[$key];
+    if (!is_string($v) || preg_match('/^[0-9]{1,9}$/D', $v) !== 1) return null;
+    return (int)$v;
+}
+
+/**
  * PURE: the typed confirmation. The person types the computer's name; it matches its display
  * name or its hostname, ignoring case and surrounding spaces. An empty name never matches.
  */

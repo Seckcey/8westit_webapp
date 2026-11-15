@@ -120,7 +120,7 @@
     S.closeAudited = true;
     var duration = S.startedAt ? Math.max(0, Math.round((Date.now() - S.startedAt) / 1000)) : 0;
     var body = new URLSearchParams({
-      csrf: CSRF, action: 'close', mode: S.mode, agent_id: String(S.agentId),
+      csrf: CSRF, action: 'close', agent_id: String(S.agentId),
       reason: reason, duration_secs: String(duration)
     });
     try {

@@ -143,7 +143,6 @@ const SKIP = {
   'status.php': 'JSON health endpoint',
   'suite_client_company.php': 'HMAC-signed suite service endpoint',
   'tenant-brand-logo.php': 'image endpoint (tenant logo)',
-  'terminal_action.php': 'JSON action endpoint',
   'terminal_open.php': 'JSON action endpoint',
   'tools_action.php': 'JSON action endpoint',
   'tools_data.php': 'JSON endpoint (quick actions)',
