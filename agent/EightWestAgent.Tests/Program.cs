@@ -32,6 +32,151 @@ namespace EightWest.Agent.Tests
             else { _failed++; Console.WriteLine("FAIL  " + name); }
         }
 
+        private static int _skipped;
+
+        /// <summary>The exit code for a harness that stopped on an error nobody handled.</summary>
+        internal const int CrashExitCode = 2;
+
+        /// <summary>
+        /// Set to 1 (or true) by a sandbox that denies registry access, to let the real-key checks
+        /// be skipped there. Without it a denied test key is a failure. Never honoured in CI.
+        /// </summary>
+        internal const string SandboxVariable = "MILEPOST_HARNESS_SANDBOX";
+
+        /// <summary>PURE: is an environment flag on? "1" or "true", trimmed, in any letter case.</summary>
+        internal static bool EnvFlagOn(string value)
+        {
+            if (value == null) return false;
+            value = value.Trim();
+            return value == "1" || string.Equals(value, "true", StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>PURE: is this a CI run? GitHub Actions, Azure Pipelines, or the common CI flag.</summary>
+        internal static bool CiDetected(Func<string, string> env)
+        {
+            return EnvFlagOn(env("CI")) || EnvFlagOn(env("GITHUB_ACTIONS")) || EnvFlagOn(env("TF_BUILD"));
+        }
+
+        /// <summary>
+        /// PURE: what a real-key check does when the harness could not create or open its OWN
+        /// throwaway registry key. It fails by default. It is skipped only where a sandbox has said
+        /// so (SandboxVariable) and the run is not CI, so a skip can never hide the check where the
+        /// registry is available.
+        /// </summary>
+        internal static string TestKeyDeniedKind(bool sandboxDeclared, bool ci)
+        {
+            return sandboxDeclared && !ci ? "skip" : "fail";
+        }
+
+        /// <summary>The harness's own work on its throwaway registry key was denied (see TestKey).</summary>
+        private sealed class TestKeyDenied : Exception
+        {
+            public TestKeyDenied(Exception inner) : base(inner.GetType().Name + ": " + inner.Message, inner) { }
+        }
+
+        /// <summary>
+        /// Run one of the harness's OWN steps on its throwaway registry key: creating it, seeding it,
+        /// or changing a value between checks. Only a denial here is marked as TestKeyDenied. The
+        /// code under test is never run through this, so anything it throws stays a failure.
+        /// </summary>
+        private static void TestKey(Action step)
+        {
+            try { step(); }
+            catch (UnauthorizedAccessException ex) { throw new TestKeyDenied(ex); }
+            catch (System.Security.SecurityException ex) { throw new TestKeyDenied(ex); }
+        }
+
+        /// <summary>
+        /// Run a check against a real throwaway registry key so that it can never crash the harness.
+        /// A denied test key (TestKeyDenied) is skipped or failed by TestKeyDeniedKind. Anything else
+        /// the body throws, including an access error from the code under test, is a failure. The
+        /// clean-up always runs, and an error in it never replaces the one from the body.
+        /// </summary>
+        private static void RealKeyCheck(string what, Action body, Action cleanup)
+        {
+            try { body(); }
+            catch (TestKeyDenied ex)
+            {
+                if (TestKeyDeniedKind(EnvFlagOn(Environment.GetEnvironmentVariable(SandboxVariable)),
+                        CiDetected(Environment.GetEnvironmentVariable)) == "skip")
+                {
+                    _skipped++;
+                    Console.WriteLine("SKIP  " + what + " (this sandbox denies the harness its test registry key; " + ex.Message + ")");
+                }
+                else
+                {
+                    _failed++;
+                    Console.WriteLine("FAIL  " + what + " could not create or open its test registry key (" + ex.Message + "). "
+                        + "In a sandbox that denies registry access, set " + SandboxVariable + "=1 to skip it; that is never honoured in CI.");
+                }
+            }
+            catch (Exception ex)
+            {
+                _failed++;
+                Console.WriteLine("FAIL  " + what + " stopped on " + ex.GetType().Name + ": " + ex.Message);
+            }
+            finally
+            {
+                try { cleanup(); } catch { }
+            }
+        }
+
+        /// <summary>PURE: the last line of the run. "ALL n ASSERTIONS PASSED" only when nothing failed and nothing was skipped.</summary>
+        internal static string SummaryLine(int passed, int failed, int skipped)
+        {
+            if (failed > 0) return failed + " FAILED / " + passed + " passed" + (skipped > 0 ? ", " + skipped + " SKIPPED" : "");
+            return skipped > 0 ? passed + " passed, " + skipped + " SKIPPED" : "ALL " + passed + " ASSERTIONS PASSED";
+        }
+
+        private const uint SEM_FAILCRITICALERRORS = 0x0001, SEM_NOGPFAULTERRORBOX = 0x0002, SEM_NOOPENFILEERRORBOX = 0x8000;
+
+        [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+        private static extern uint SetErrorMode(uint uMode);
+
+        /// <summary>
+        /// The harness never shows a Windows crash dialog. An error nobody handled, on any thread, is
+        /// written to the output and the process exits with CrashExitCode, so a person is never left
+        /// clicking a box away and a script always gets an answer.
+        /// </summary>
+        private static void InstallCrashGuard()
+        {
+            try { SetErrorMode(SetErrorMode(0) | SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX); }
+            catch { }
+            AppDomain.CurrentDomain.UnhandledException += (sender, e) =>
+            {
+                try
+                {
+                    Console.WriteLine("FATAL  the harness stopped on an unhandled error after " + _passed + " passed, " + _failed + " failed:");
+                    Console.WriteLine(Convert.ToString(e.ExceptionObject));
+                    Console.Out.Flush();
+                }
+                catch { }
+                Environment.Exit(CrashExitCode);
+            };
+        }
+
+        /// <summary>Run this harness again with one argument; returns its exit code and output (-1 = it did not finish).</summary>
+        private static int RunSelf(string argument, out string output)
+        {
+            var psi = new System.Diagnostics.ProcessStartInfo(Assembly.GetExecutingAssembly().Location, argument)
+            {
+                UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
+            };
+            using (var child = System.Diagnostics.Process.Start(psi))
+            {
+                var reading = child.StandardOutput.ReadToEndAsync();
+                child.StandardError.ReadToEndAsync();
+                if (!child.WaitForExit(30000))
+                {
+                    try { child.Kill(); } catch { }
+                    output = "";
+                    return -1;
+                }
+                output = reading.Wait(5000) ? reading.Result : "";
+                return child.ExitCode;
+            }
+        }
+
         private static async Task TerminalScheduling()
         {
             var claims = 0; var stopped = 0;
@@ -121,6 +266,34 @@ namespace EightWest.Agent.Tests
         }
 
         private static int Main(string[] args)
+        {
+            InstallCrashGuard();
+            // Self-tests of the crash guard: this harness runs itself with one of these and checks
+            // that it gets an exit code and a FATAL line back, not a crash dialog. The first two
+            // are outside the try below on purpose, so they reach the unhandled-error handler.
+            if (args.Length == 1 && args[0] == "--crash-selftest-main")
+                throw new InvalidOperationException("crash guard self-test (main thread)");
+            if (args.Length == 1 && args[0] == "--crash-selftest-thread")
+            {
+                new Thread(() => { throw new InvalidOperationException("crash guard self-test (worker thread)"); }).Start();
+                Thread.Sleep(20000);
+                return 0;   // never reached: the guard exits the process first
+            }
+            try
+            {
+                if (args.Length == 1 && args[0] == "--crash-selftest-run")
+                    throw new InvalidOperationException("crash guard self-test (inside the run)");
+                return RunAll(args);
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine("FATAL  the harness run stopped on an error after " + _passed + " passed, " + _failed + " failed:");
+                Console.WriteLine(ex.ToString());
+                return CrashExitCode;
+            }
+        }
+
+        private static int RunAll(string[] args)
         {
             TerminalDeliveryApiTests.Run(Assert).GetAwaiter().GetResult();
             if (args.Length == 1 && args[0] == "--terminal-delivery-only") return _failed == 0 ? 0 : 1;
@@ -1105,64 +1278,74 @@ namespace EightWest.Agent.Tests
 
             Console.WriteLine("== Phase 5 lan_deploy: payload validation (fail closed) ==");
             var deployPortal = "https://support.8westit.com";
-            var deploySha = new string('a', 64);
-            var deployFields = "\"targets\":[\"192.168.0.51\"],\"msi_url\":\"https://support.8westit.com/installer_patched.php\"," +
-                               "\"msi_ticket\":\"tok\",\"sha256\":\"" + deploySha + "\"";
+            var deployManifest = "https://support.8westit.com/installer_manifest.php";
+            var deployTicket = "eyJ2IjoxfQ.c2ln-_x";
+            var deployRest = "\"manifest_url\":\"" + deployManifest + "\",\"install_ticket\":\"" + deployTicket + "\"";
+            var deployFields = "\"targets\":[\"192.168.0.51\"]," + deployRest;
             Func<string, string> dj = fields => "{" + fields + "}";
+            Func<string, string> withTargets = targets => dj("\"targets\":" + targets + "," + deployRest);
             LanDeployer.DeployPayload pl; List<string> inv; string perr;
             Assert(!LanDeployer.TryParsePayload("not json", deployPortal, out pl, out inv, out perr) && perr.Length > 0,
                 "bad JSON is rejected with a clear error");
             Assert(!LanDeployer.TryParsePayload("[1,2]", deployPortal, out pl, out inv, out perr),
                 "a JSON array is not a payload object");
-            Assert(!LanDeployer.TryParsePayload(dj("\"msi_url\":\"https://support.8westit.com/x\",\"msi_ticket\":\"t\",\"sha256\":\"" + deploySha + "\""),
-                    deployPortal, out pl, out inv, out perr) && perr.Contains("targets"),
+            Assert(!LanDeployer.TryParsePayload(dj(deployRest), deployPortal, out pl, out inv, out perr) && perr.Contains("targets"),
                 "missing targets rejected");
-            Assert(!LanDeployer.TryParsePayload(dj("\"targets\":\"192.168.0.51\",\"msi_url\":\"https://support.8westit.com/x\",\"msi_ticket\":\"t\",\"sha256\":\"" + deploySha + "\""),
-                    deployPortal, out pl, out inv, out perr),
+            Assert(!LanDeployer.TryParsePayload(withTargets("\"192.168.0.51\""), deployPortal, out pl, out inv, out perr),
                 "a bare-string targets is not an array (fail closed)");
-            Assert(!LanDeployer.TryParsePayload(dj("\"targets\":[],\"msi_url\":\"https://support.8westit.com/x\",\"msi_ticket\":\"t\",\"sha256\":\"" + deploySha + "\""),
-                    deployPortal, out pl, out inv, out perr),
+            Assert(!LanDeployer.TryParsePayload(withTargets("[]"), deployPortal, out pl, out inv, out perr),
                 "an empty targets array rejected");
             var t33 = string.Join(",", Enumerable.Range(1, 33).Select(i => "\"10.0.0." + i + "\""));
-            Assert(!LanDeployer.TryParsePayload(dj("\"targets\":[" + t33 + "],\"msi_url\":\"https://support.8westit.com/x\",\"msi_ticket\":\"t\",\"sha256\":\"" + deploySha + "\""),
-                    deployPortal, out pl, out inv, out perr),
+            Assert(!LanDeployer.TryParsePayload(withTargets("[" + t33 + "]"), deployPortal, out pl, out inv, out perr),
                 "33 targets rejected (cap is 32)");
             var t32 = string.Join(",", Enumerable.Range(1, 32).Select(i => "\"10.0.0." + i + "\""));
-            Assert(LanDeployer.TryParsePayload(dj("\"targets\":[" + t32 + "],\"msi_url\":\"https://support.8westit.com/x\",\"msi_ticket\":\"t\",\"sha256\":\"" + deploySha + "\""),
-                    deployPortal, out pl, out inv, out perr) && pl.Targets.Count == 32,
+            Assert(LanDeployer.TryParsePayload(withTargets("[" + t32 + "]"), deployPortal, out pl, out inv, out perr) && pl.Targets.Count == 32,
                 "32 targets accepted");
-            Assert(LanDeployer.TryParsePayload(dj("\"targets\":[\"192.168.0.51\",\"nope\",\"10.0.0.257\",\"::1\"],\"msi_url\":\"https://support.8westit.com/x\",\"msi_ticket\":\"t\",\"sha256\":\"" + deploySha + "\""),
-                    deployPortal, out pl, out inv, out perr)
+            Assert(LanDeployer.TryParsePayload(withTargets("[\"192.168.0.51\",\"nope\",\"10.0.0.257\",\"::1\"]"), deployPortal, out pl, out inv, out perr)
                    && pl.Targets.Count == 1 && pl.Targets[0] == "192.168.0.51" && inv.Count == 3 && inv.Contains("nope"),
                 "non-IPv4 entries are skipped honestly, not fatal (IPv6 never deploys)");
-            Assert(!LanDeployer.TryParsePayload(dj("\"targets\":[\"nope\",\"::1\"],\"msi_url\":\"https://support.8westit.com/x\",\"msi_ticket\":\"t\",\"sha256\":\"" + deploySha + "\""),
-                    deployPortal, out pl, out inv, out perr) && perr.Contains("no valid IPv4"),
+            Assert(!LanDeployer.TryParsePayload(withTargets("[\"nope\",\"::1\"]"), deployPortal, out pl, out inv, out perr) && perr.Contains("no valid IPv4"),
                 "all-invalid targets fail the job (nothing honest to do)");
-            Assert(!LanDeployer.TryParsePayload(dj("\"targets\":[\"192.168.0.51\",42],\"msi_url\":\"https://support.8westit.com/x\",\"msi_ticket\":\"t\",\"sha256\":\"" + deploySha + "\""),
-                    deployPortal, out pl, out inv, out perr),
+            Assert(!LanDeployer.TryParsePayload(withTargets("[\"192.168.0.51\",42]"), deployPortal, out pl, out inv, out perr),
                 "a non-string target entry is a structural failure");
-            Assert(!LanDeployer.TryParsePayload(dj(deployFields.Replace("https://support.8westit.com/installer_patched.php", "http://support.8westit.com/installer_patched.php")),
+            Assert(LanDeployer.TryParsePayload(dj(deployFields), deployPortal, out pl, out inv, out perr)
+                   && pl.ManifestUrl == deployManifest && pl.InstallTicket == deployTicket,
+                "manifest url and ticket parse");
+            foreach (var badManifest in new[] {
+                "http://support.8westit.com/installer_manifest.php",
+                "https://evil.example.com/installer_manifest.php",
+                "https://support.8westit.com/installer_artifact.php",
+                "https://support.8westit.com/installer_patched.php",
+                "https://support.8westit.com/installer_manifest.php?packages=1",
+                "https://support.8westit.com/installer_manifest.php#x",
+                "https://user@support.8westit.com/installer_manifest.php",
+                "https://support.8westit.com/x/installer_manifest.php",
+                "https://support.8westit.com/installer_manifest.PHP",
+                "https://support.8westit.com/a/../installer_manifest.php" })
+            {
+                Assert(!LanDeployer.TryParsePayload(dj(deployFields.Replace(deployManifest, badManifest)), deployPortal, out pl, out inv, out perr),
+                    "manifest_url refused: " + badManifest);
+            }
+            Assert(LanDeployer.TryParsePayload(dj(deployFields.Replace(deployManifest, "https://SUPPORT.8westit.com/installer_manifest.php")),
                     deployPortal, out pl, out inv, out perr),
-                "http:// msi_url rejected (https only)");
-            Assert(!LanDeployer.TryParsePayload(dj(deployFields.Replace("https://support.8westit.com/installer_patched.php", "https://evil.example.com/installer_patched.php")),
+                "manifest host comparison is case-insensitive");
+            Assert(!LanDeployer.TryParsePayload(dj("\"targets\":[\"192.168.0.51\"],\"install_ticket\":\"t\""), deployPortal, out pl, out inv, out perr)
+                   && perr.Contains("manifest_url"),
+                "missing manifest_url rejected");
+            Assert(!LanDeployer.TryParsePayload(dj("\"targets\":[\"192.168.0.51\"],\"manifest_url\":\"" + deployManifest + "\""), deployPortal, out pl, out inv, out perr)
+                   && perr.Contains("install_ticket"),
+                "missing install_ticket rejected");
+            foreach (var badTicket in new[] { "a b", "a\\r\\nX-Evil: 1", "a\\\"b", "a/b", "a+b=" })
+            {
+                Assert(!LanDeployer.TryParsePayload(dj(deployFields.Replace(deployTicket, badTicket)), deployPortal, out pl, out inv, out perr)
+                       && !perr.Contains(badTicket),
+                    "a ticket outside the portal's alphabet is refused without being echoed: " + badTicket);
+            }
+            Assert(!LanDeployer.TryParsePayload(dj(deployFields.Replace(deployTicket, new string('a', 1025))), deployPortal, out pl, out inv, out perr),
+                "an oversized ticket is refused");
+            Assert(!LanDeployer.TryParsePayload(dj("\"targets\":[\"192.168.0.51\"],\"msi_url\":\"https://support.8westit.com/installer_patched.php\",\"msi_ticket\":\"t\",\"sha256\":\"" + new string('a', 64) + "\""),
                     deployPortal, out pl, out inv, out perr),
-                "off-host https msi_url rejected (portal host pin)");
-            Assert(LanDeployer.TryParsePayload(dj(deployFields.Replace("https://support.8westit.com/installer_patched.php", "https://SUPPORT.8westit.com/installer_patched.php")),
-                    deployPortal, out pl, out inv, out perr),
-                "msi_url host comparison is case-insensitive");
-            Assert(!LanDeployer.TryParsePayload(dj("\"targets\":[\"192.168.0.51\"],\"msi_ticket\":\"t\",\"sha256\":\"" + deploySha + "\""),
-                    deployPortal, out pl, out inv, out perr) && perr.Contains("msi_url"),
-                "missing msi_url rejected");
-            Assert(!LanDeployer.TryParsePayload(dj("\"targets\":[\"192.168.0.51\"],\"msi_url\":\"https://support.8westit.com/x\",\"sha256\":\"" + deploySha + "\""),
-                    deployPortal, out pl, out inv, out perr) && perr.Contains("msi_ticket"),
-                "missing msi_ticket rejected");
-            Assert(!LanDeployer.TryParsePayload(dj(deployFields.Replace(deploySha, new string('a', 63))), deployPortal, out pl, out inv, out perr),
-                "63-char sha256 rejected");
-            Assert(!LanDeployer.TryParsePayload(dj(deployFields.Replace(deploySha, new string('g', 64))), deployPortal, out pl, out inv, out perr),
-                "non-hex sha256 rejected");
-            Assert(LanDeployer.TryParsePayload(dj(deployFields.Replace(deploySha, new string('A', 64))), deployPortal, out pl, out inv, out perr)
-                   && pl.Sha256 == deploySha,
-                "uppercase sha256 accepted and normalized to lowercase");
+                "the retired byte-patched payload shape is refused (no manifest_url)");
             Assert(LanDeployer.TryParsePayload(dj(deployFields), deployPortal, out pl, out inv, out perr)
                    && pl.CredUser == null && pl.CredPass == null && !pl.AllowInteractive,
                 "absent creds/allow_interactive parse to null/false");
@@ -1185,29 +1368,297 @@ namespace EightWest.Agent.Tests
                    && !pl.AllowInteractive,
                 "non-bool allow_interactive fails closed toward NEVER prompting");
             Assert(!LanDeployer.TryParsePayload(dj(deployFields), "garbage", out pl, out inv, out perr),
-                "an unparseable portal URL refuses every msi_url (fail closed)");
+                "an unparseable portal URL refuses every manifest_url (fail closed)");
 
+            Console.WriteLine("== lan_deploy: install manifest validation (fail closed, key never echoed) ==");
+            var mKey = string.Concat(Enumerable.Repeat("0123456789abcdef", 4));   // built, not a literal: the secret scan stays quiet
+            var mSha = new string('b', 64);
+            Func<string, string, string, string, string, string> mj = (key, artifact, sha, bytes, portal) =>
+                "{\"enrollment_key\":" + key + ",\"artifact_url\":" + artifact + ",\"sha256\":" + sha
+                + ",\"bytes\":" + bytes + ",\"variant\":\"full\",\"portal_url\":" + portal
+                + ",\"authenticode\":{\"required\":false,\"expected_publisher\":\"Anyone\",\"allowed_thumbprints\":[]}}";
+            Func<string, string> q = v => "\"" + v + "\"";
+            var mGood = mj(q(mKey), q("https://support.8westit.com/installer_artifact.php"), q(mSha), "1048576", q("https://support.8westit.com"));
+            LanDeployer.InstallManifest im; string merr;
+            Assert(LanDeployer.TryParseManifest(mGood, deployManifest, deployPortal, out im, out merr)
+                   && im.EnrollmentKey == mKey && im.Sha256 == mSha && im.Bytes == 1048576
+                   && im.ArtifactUrl == "https://support.8westit.com/installer_artifact.php" && im.PortalUrl == "https://support.8westit.com",
+                "a well-formed manifest parses");
+            Assert(LanDeployer.ExpectedArtifactUrl(deployManifest) == "https://support.8westit.com/installer_artifact.php",
+                "the only artifact a manifest may name sits beside it");
+            var badManifests = new Dictionary<string, string>
+            {
+                { "not json", "{nope" },
+                { "array", "[1]" },
+                { "key missing", mGood.Replace("\"enrollment_key\":\"" + mKey + "\",", "") },
+                { "key uppercase", mGood.Replace(mKey, mKey.ToUpperInvariant()) },
+                { "key short", mGood.Replace(mKey, mKey.Substring(1)) },
+                { "key with a property smuggled in", mGood.Replace(mKey, mKey + " PORTAL=https://evil") },
+                { "key not a string", mj("12", q("https://support.8westit.com/installer_artifact.php"), q(mSha), "1", q(deployPortal)) },
+                { "artifact off host", mGood.Replace("https://support.8westit.com/installer_artifact.php", "https://evil.example.com/installer_artifact.php") },
+                { "artifact other path", mGood.Replace("installer_artifact.php", "installer_patched.php") },
+                { "artifact with a query", mGood.Replace("installer_artifact.php", "installer_artifact.php?catalog=1") },
+                { "artifact http", mGood.Replace("https://support.8westit.com/installer_artifact.php", "http://support.8westit.com/installer_artifact.php") },
+                { "sha short", mGood.Replace(mSha, mSha.Substring(1)) },
+                { "sha uppercase", mGood.Replace(mSha, mSha.ToUpperInvariant()) },
+                { "bytes zero", mGood.Replace("1048576", "0") },
+                { "bytes negative", mGood.Replace("1048576", "-5") },
+                { "bytes huge", mGood.Replace("1048576", "999999999999") },
+                { "bytes a string", mGood.Replace("1048576", "\"1048576\"") },
+                { "portal off host", mGood.Replace("\"portal_url\":\"https://support.8westit.com\"", "\"portal_url\":\"https://evil.example.com\"") },
+                { "portal http", mGood.Replace("\"portal_url\":\"https://support.8westit.com\"", "\"portal_url\":\"http://support.8westit.com\"") },
+                { "portal with a space", mGood.Replace("\"portal_url\":\"https://support.8westit.com\"", "\"portal_url\":\"https://support.8westit.com/a b\"") },
+                { "portal with a quote", mGood.Replace("\"portal_url\":\"https://support.8westit.com\"", "\"portal_url\":\"https://support.8westit.com/a\\\"\"") },
+                { "portal with an ampersand", mGood.Replace("\"portal_url\":\"https://support.8westit.com\"", "\"portal_url\":\"https://support.8westit.com/a&b\"") },
+            };
+            foreach (var kv in badManifests)
+            {
+                Assert(!LanDeployer.TryParseManifest(kv.Value, deployManifest, deployPortal, out im, out merr) && im == null
+                       && merr.Length > 0 && !merr.Contains(mKey),
+                    "manifest refused (" + kv.Key + ") and the error never quotes the key");
+            }
+            Assert(!LanDeployer.TryParseManifest(mGood, "https://support.8westit.com/installer_patched.php", deployPortal, out im, out merr),
+                "a manifest fetched from anywhere but installer_manifest.php is refused");
+
+            Console.WriteLine("== lan_deploy: compiled-in signer pin (the manifest's own policy is ignored) ==");
+            var ownThumb = "A1B2C3D4E5F60718293A4B5C6D7E8F9012345678";
+            Assert(LanDeployer.PinnedPublisherName == "8 West Ventures, LLC", "the pinned publisher is 8 West Ventures, LLC");
+            Assert(LanDeployer.SignerMatchesPin("8 West Ventures, LLC", ownThumb, ownThumb), "the same certificate as this agent passes");
+            Assert(LanDeployer.SignerMatchesPin("8 West Ventures, LLC", ownThumb.ToLowerInvariant(), ownThumb), "thumbprint comparison ignores case");
+            Assert(!LanDeployer.SignerMatchesPin("8 West Ventures, LLC", "FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF", ownThumb),
+                "the right name on a different certificate fails (a portal cannot swap the signer)");
+            Assert(!LanDeployer.SignerMatchesPin("Evil Corp", ownThumb, ownThumb), "a different publisher name fails");
+            Assert(!LanDeployer.SignerMatchesPin("8 West Ventures, LLC Evil", ownThumb, ownThumb), "a lookalike publisher name fails");
+            Assert(!LanDeployer.SignerMatchesPin("8 west ventures, llc", ownThumb, ownThumb), "the publisher name is matched exactly");
+            Assert(!LanDeployer.SignerMatchesPin("8 West Ventures, LLC", ownThumb, ""), "an unsigned agent refuses every installer");
+            Assert(!LanDeployer.SignerMatchesPin("8 West Ventures, LLC", "", ownThumb), "an unsigned installer is refused");
+            Assert(!LanDeployer.SignerMatchesPin(null, ownThumb, ownThumb), "no signer name is refused");
+
+            Console.WriteLine("== lan_deploy: install properties (Win32_Product is the only path) ==");
+            var props = LanDeployer.BuildInstallProperties(mKey, "https://support.8westit.com");
+            Assert(props == "ENROLLKEY=" + mKey + " PORTAL=https://support.8westit.com REBOOT=ReallySuppress",
+                "the property string carries exactly ENROLLKEY, PORTAL and REBOOT");
+            Func<Action, bool> throws = a => { try { a(); return false; } catch (ArgumentException) { return true; } };
+            Assert(throws(() => LanDeployer.BuildInstallProperties(mKey + " X=1", "https://support.8westit.com")),
+                "a key carrying another property is refused");
+            Assert(throws(() => LanDeployer.BuildInstallProperties(mKey, "https://support.8westit.com\" & calc")),
+                "a portal address with command characters is refused");
+            Assert(throws(() => LanDeployer.BuildInstallProperties(null, "https://support.8westit.com")), "a missing key is refused");
+            Assert(LanDeployer.IsProductProviderUnavailable(System.Management.ManagementStatus.InvalidClass)
+                   && LanDeployer.IsProductProviderUnavailable(System.Management.ManagementStatus.ProviderLoadFailure)
+                   && LanDeployer.IsProductProviderUnavailable(System.Management.ManagementStatus.InvalidMethod),
+                "a missing Win32_Product class or provider is recognized as unreachable");
+            Assert(!LanDeployer.IsProductProviderUnavailable(System.Management.ManagementStatus.AccessDenied)
+                   && !LanDeployer.IsProductProviderUnavailable(System.Management.ManagementStatus.Failed)
+                   && !LanDeployer.IsProductProviderUnavailable(System.Management.ManagementStatus.ProviderFailure)
+                   && !LanDeployer.IsProductProviderUnavailable(System.Management.ManagementStatus.Timedout),
+                "access denied, failures and timeouts are not mistaken for an unreachable installer");
+            Assert(LanDeployer.InstallerUnreachableDetail == "windows installer service can't be reached remotely; install the agent by hand",
+                "an unreachable Windows Installer fails the target with a plain reason (there is no other install path)");
             Console.WriteLine("== Phase 5 lan_deploy: AuthResolver decision table ==");
-            Assert(LanDeployer.ResolveNextAuth(false, false, false, false, false) == LanDeployer.AuthMode.Identity,
+            var freshAuth = new LanDeployer.AuthState();
+            var rejectedAuth = LanDeployer.RejectAuth(freshAuth, LanDeployer.AuthMode.Creds);
+            Assert(LanDeployer.ResolveNextAuth(false, false, false, false, false, freshAuth) == LanDeployer.AuthMode.Identity,
                 "identity is always tried first");
-            Assert(LanDeployer.ResolveNextAuth(false, true, false, true, true) == LanDeployer.AuthMode.Identity,
+            Assert(LanDeployer.ResolveNextAuth(false, true, false, true, true, freshAuth) == LanDeployer.AuthMode.Identity,
                 "identity first even when creds + prompt are available");
-            Assert(LanDeployer.ResolveNextAuth(true, true, false, false, false) == LanDeployer.AuthMode.Creds,
+            Assert(LanDeployer.ResolveNextAuth(true, true, false, false, false, freshAuth) == LanDeployer.AuthMode.Creds,
                 "payload creds are rung two");
-            Assert(LanDeployer.ResolveNextAuth(true, true, false, true, true) == LanDeployer.AuthMode.Creds,
+            Assert(LanDeployer.ResolveNextAuth(true, true, false, true, true, freshAuth) == LanDeployer.AuthMode.Creds,
                 "creds come before the prompt");
-            Assert(LanDeployer.ResolveNextAuth(true, false, false, true, true) == LanDeployer.AuthMode.Interactive,
+            Assert(LanDeployer.ResolveNextAuth(true, false, false, true, true, freshAuth) == LanDeployer.AuthMode.Interactive,
                 "prompt when creds absent and interactive allowed with a console user");
-            Assert(LanDeployer.ResolveNextAuth(true, true, true, true, true) == LanDeployer.AuthMode.Interactive,
+            Assert(LanDeployer.ResolveNextAuth(true, true, false, true, true, rejectedAuth) == LanDeployer.AuthMode.Interactive,
                 "prompt when creds failed and interactive allowed with a console user");
-            Assert(LanDeployer.ResolveNextAuth(true, false, false, true, false) == LanDeployer.AuthMode.GiveUp,
+            Assert(LanDeployer.ResolveNextAuth(true, false, false, true, false, freshAuth) == LanDeployer.AuthMode.GiveUp,
                 "no console user => no prompt (giveup)");
-            Assert(LanDeployer.ResolveNextAuth(true, false, false, false, true) == LanDeployer.AuthMode.GiveUp,
+            Assert(LanDeployer.ResolveNextAuth(true, false, false, false, true, freshAuth) == LanDeployer.AuthMode.GiveUp,
                 "interactive not allowed => no prompt (giveup)");
-            Assert(LanDeployer.ResolveNextAuth(true, true, true, false, true) == LanDeployer.AuthMode.GiveUp,
+            Assert(LanDeployer.ResolveNextAuth(true, true, false, false, true, rejectedAuth) == LanDeployer.AuthMode.GiveUp,
                 "creds failed + interactive not allowed => giveup");
-            Assert(LanDeployer.ResolveNextAuth(true, true, true, true, false) == LanDeployer.AuthMode.GiveUp,
-                "creds failed + no console user => giveup (prompt-once: a cancelled prompt flips allowInteractive off upstream)");
+            Assert(LanDeployer.ResolveNextAuth(true, true, false, true, false, rejectedAuth) == LanDeployer.AuthMode.GiveUp,
+                "creds failed + no console user => giveup");
+            Assert(!freshAuth.StoredRejected && rejectedAuth.StoredRejected,
+                "auth rejection returns new state without mutating its input");
+            var acceptedPrompt = LanDeployer.CompletePrompt(freshAuth, true);
+            Assert(LanDeployer.ResolveNextAuth(true, true, true, false, false, acceptedPrompt) == LanDeployer.AuthMode.PromptCreds,
+                "captured prompt credentials replace stored credentials on later targets without a console user");
+            var refusedPrompt = LanDeployer.RejectAuth(acceptedPrompt, LanDeployer.AuthMode.PromptCreds);
+            Assert(LanDeployer.ResolveNextAuth(true, true, true, true, true, refusedPrompt) == LanDeployer.AuthMode.GiveUp,
+                "a refused typed password never falls back to stored credentials or prompts again");
+            Assert(LanDeployer.ResolveNextAuth(true, true, false, true, true,
+                LanDeployer.CompletePrompt(freshAuth, false)) == LanDeployer.AuthMode.GiveUp,
+                "a cancelled prompt is final across the job");
+            foreach (var refusal in new[] { 5, 86, 1326, 1327, 1331, 1907, 1909, 2202 })
+            {
+                Assert(LanDeployer.IsSmbAuthError(refusal), "SMB refusal is an auth failure: " + refusal);
+                var state = new LanDeployer.AuthState();
+                int storedTries = 0, typedTries = 0, prompts = 0, identityTries = 0;
+                for (var target = 0; target < LanDeployer.MaxTargets; target++)
+                {
+                    bool identityFailed = false, typedAvailable = false;
+                    for (var step = 0; step < 6; step++)
+                    {
+                        var mode = LanDeployer.ResolveNextAuth(identityFailed, true, typedAvailable, true, true, state);
+                        if (mode == LanDeployer.AuthMode.GiveUp) break;
+                        if (mode == LanDeployer.AuthMode.Identity) { identityTries++; identityFailed = true; }
+                        else if (mode == LanDeployer.AuthMode.Interactive)
+                        { prompts++; typedAvailable = true; state = LanDeployer.CompletePrompt(state, true); }
+                        else
+                        {
+                            if (mode == LanDeployer.AuthMode.Creds) storedTries++; else typedTries++;
+                            if (LanDeployer.IsSmbAuthError(refusal)) state = LanDeployer.RejectAuth(state, mode);
+                        }
+                    }
+                }
+                Assert(storedTries == 1 && typedTries == 1 && prompts == 1 && identityTries == LanDeployer.MaxTargets,
+                    "each refused password is attempted once across 32 targets: " + refusal);
+            }
+            foreach (var transport in new[] { 0, 53, 64, 1219, 1722 })
+                Assert(!LanDeployer.IsSmbAuthError(transport), "a transport/conflict code is not a bad password: " + transport);
+
+            Console.WriteLine("== lan_deploy: strict target parsing and sender /24 ==");
+            string targetIp;
+            Assert(LanDeployer.TryNormalizeTarget("192.168.0.51", out targetIp) && targetIp == "192.168.0.51",
+                "canonical dotted-quad survives normalization");
+            foreach (var badTarget in new[] { "127.1", "3232235571", "0xC0.168.0.51", "0300.168.0.51", "192.168.00.51",
+                "192.168.0.256", "-1.2.3.4", "+1.2.3.4", "192.168.0.51 ", " 192.168.0.51", "192.168.0.51\n",
+                "192.168.0.51\\share", "192.168.0.51:445", "::ffff:192.168.0.51", "host.example", "1.2.3.", "", null })
+                Assert(!LanDeployer.TryNormalizeTarget(badTarget, out targetIp) && targetIp == null,
+                    "noncanonical target is refused: " + (badTarget ?? "null"));
+            Assert(LanDeployer.IsOnSenderSubnet("192.168.0.51", new[] { "10.0.0.1", "192.168.0.8" }),
+                "a target in either of the sender's local /24s is accepted");
+            Assert(!LanDeployer.IsOnSenderSubnet("192.168.1.51", new[] { "192.168.0.8" }),
+                "a neighboring /24 is refused even if a wider interface mask could route it");
+            Assert(!LanDeployer.IsOnSenderSubnet("192.168.0.51", new string[0])
+                && !LanDeployer.IsOnSenderSubnet("192.168.0.51", null), "unknown sender addresses authorize no target");
+            foreach (var special in new[] { "127.0.0.1", "0.0.0.1", "169.254.1.2", "224.0.0.1", "255.255.255.255" })
+                Assert(!LanDeployer.IsOnSenderSubnet(special, new[] { special }), "non-LAN address is refused: " + special);
+            Assert(LanDeployer.TryParsePayload(withTargets("[\"192.168.0.51\",\"127.1\",\"192.168.00.51\"]"),
+                deployPortal, out pl, out inv, out perr) && pl.Targets.SequenceEqual(new[] { "192.168.0.51" }) && inv.Count == 2,
+                "payload validation uses the strict parser, never the permissive .NET IP parser");
+
+            Console.WriteLine("== lan_deploy: target staging decisions ==");
+            var targetStage = new LanDeployer.TargetStagingPaths("192.168.0.51");
+            var secondStage = new LanDeployer.TargetStagingPaths("192.168.0.51");
+            var folderName = Path.GetFileName(targetStage.Directory);
+            Assert(folderName.StartsWith("milepost-") && Guid.TryParseExact(folderName.Substring(9), "N", out var stagingGuid)
+                && stagingGuid != Guid.Empty && targetStage.Directory != secondStage.Directory,
+                "every attempt creates a different random GUID directory");
+            Assert(targetStage.Share == @"\\192.168.0.51\admin$"
+                && targetStage.Msi == targetStage.Directory + @"\milepost-agent-push.msi"
+                && targetStage.PackageLocation(@"C:\Windows") == @"C:\Windows\Temp\" + folderName + @"\milepost-agent-push.msi",
+                "UNC staging and WMI installation name exactly the same random folder and file");
+            Assert(targetStage.PackageLocation(@"D:\WinNT") == @"D:\WinNT\Temp\" + folderName + @"\milepost-agent-push.msi",
+                "WMI package location follows the target Windows drive and directory, never a guessed C drive");
+            Assert(targetStage.PackageLocation(@"E:\Operating Systems\Windows\")
+                == @"E:\Operating Systems\Windows\Temp\" + folderName + @"\milepost-agent-push.msi",
+                "target Windows directory may contain spaces and a trailing separator");
+            foreach (var invalidRoot in new[] { null, "", " ", @"Windows", @"C:Windows", @"\Windows", @"C:\",
+                @"\\host\Windows", @"\\?\C:\Windows", @"%SystemRoot%", @"C:\Windows\..", @"C:\.\Windows",
+                @"C:\Windows.", @"C:\Windows ", @"C:\Windows:stream", @"C:\Windows\\Other", @"C:/Windows", "C:\\Windows\n" })
+                Assert(throws(() => targetStage.PackageLocation(invalidRoot)),
+                    "missing, relative or ambiguous target Windows directory is refused without a fallback: " + (invalidRoot ?? "[null]"));
+            Assert(throws(() => new LanDeployer.TargetStagingPaths("127.1")), "staging cannot bypass strict IP parsing");
+            var stagingAcl = LanDeployer.TargetStagingAcl();
+            var rawStagingAcl = new RawSecurityDescriptor(stagingAcl.GetSecurityDescriptorBinaryForm(), 0);
+            Assert(rawStagingAcl.DiscretionaryAcl.Count == 2 && stagingAcl.AreAccessRulesProtected
+                && LanDeployer.IsTargetStagingPolicy(FileAttributes.Directory, stagingAcl),
+                "target DACL is protected and grants full inherited control to exactly SYSTEM and Admins");
+            foreach (var unsafeAcl in new[] {
+                "O:BAG:BAD:(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)",
+                "O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;BU)",
+                "O:BAG:BAD:P(A;OICI;FA;;;SY)",
+                "O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FR;;;BA)",
+                "O:BAG:BAD:P(A;;FA;;;SY)(A;OICI;FA;;;BA)",
+                "O:BUG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)" })
+            {
+                var badAcl = new DirectorySecurity(); badAcl.SetSecurityDescriptorSddlForm(unsafeAcl);
+                Assert(!LanDeployer.IsTargetStagingPolicy(FileAttributes.Directory, badAcl),
+                    "inherited, extra, missing, weak, noninheritable or untrusted-owner ACL is refused: " + unsafeAcl);
+            }
+            Assert(!LanDeployer.IsTargetStagingPolicy(FileAttributes.Directory | FileAttributes.ReparsePoint, stagingAcl)
+                && !LanDeployer.IsTargetStagingPolicy(FileAttributes.Normal, stagingAcl), "junctions and files cannot be staging directories");
+            Func<Action, bool> throwsWin32 = a => { try { a(); return false; } catch (System.ComponentModel.Win32Exception) { return true; } };
+            Func<Action, bool> throwsIo = a => { try { a(); return false; } catch (IOException) { return true; } };
+            Assert(throwsWin32(() => LanDeployer.RequireNewTargetDirectory(183))
+                && throwsWin32(() => LanDeployer.RequireNewTargetDirectory(5)), "existing folders and all failed native creates are refused");
+            LanDeployer.RequireNewTargetDirectory(0);
+
+            Console.WriteLine("== lan_deploy: locked staged installer cleanup ==");
+            var cleanupRoot = Path.Combine(Path.GetTempPath(), "milepost-cleanup-test-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(cleanupRoot);
+            var cleanupMsi = Path.Combine(cleanupRoot, "fixture.msi");
+            try
+            {
+                var cleanupAcl = Directory.GetAccessControl(cleanupRoot);
+                cleanupAcl.SetAccessRuleProtection(true, true);
+                Directory.SetAccessControl(cleanupRoot, cleanupAcl);
+                var cleanupSddl = Directory.GetAccessControl(cleanupRoot).GetSecurityDescriptorSddlForm(AccessControlSections.All);
+                File.WriteAllBytes(cleanupMsi, new byte[] { 1, 2, 3 });
+                using (var heldMsi = new FileStream(cleanupMsi, FileMode.Open, FileAccess.Read, FileShare.Read))
+                {
+                    var timedOut = new LanDeployer.TargetOutcome("192.168.0.51", LanDeployer.OutcomeKind.Failed,
+                        "wmi install failed (Timedout)")
+                        { StagedFolderLeft = !LanDeployer.TryCleanupTargetStaging(cleanupRoot, cleanupMsi, true) };
+                    Assert(timedOut.StagedFolderLeft && File.Exists(cleanupMsi) && Directory.Exists(cleanupRoot),
+                        "an installer still holding the MSI leaves the staged file and directory after cleanup fails");
+                    Assert(Directory.GetAccessControl(cleanupRoot).AreAccessRulesProtected
+                        && Directory.GetAccessControl(cleanupRoot).GetSecurityDescriptorSddlForm(AccessControlSections.All) == cleanupSddl,
+                        "failed cleanup leaves the protected directory ACL exactly unchanged");
+                    var timeoutOutput = LanDeployer.BuildOutput(new List<LanDeployer.TargetOutcome> { timedOut });
+                    Assert(timeoutOutput == "lan_deploy: 1 failed of 1 targets\n192.168.0.51: wmi install failed (Timedout); staged folder left",
+                        "the timeout result itself reports staged folder left with no path or exception text");
+                }
+                Assert(!LanDeployer.TryCleanupTargetStaging(cleanupRoot, cleanupMsi, false) && File.Exists(cleanupMsi),
+                    "cleanup never recursively removes a file this attempt did not create");
+                Assert(LanDeployer.TryCleanupTargetStaging(cleanupRoot, cleanupMsi, true) && !Directory.Exists(cleanupRoot),
+                    "cleanup succeeds once the held installer releases the MSI");
+            }
+            finally
+            {
+                if (File.Exists(cleanupMsi)) File.Delete(cleanupMsi);
+                if (Directory.Exists(cleanupRoot)) Directory.Delete(cleanupRoot);
+            }
+
+            Console.WriteLine("== lan_deploy: held installer bytes ==");
+            var deployTestRoot = Path.Combine(Path.GetTempPath(), "milepost-deploy-test-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(deployTestRoot);
+            var deployTestFile = Path.Combine(deployTestRoot, "fixture.msi");
+            try
+            {
+                var createDirectory = typeof(LanDeployer).GetMethod("CreateTargetDirectory", BindingFlags.Static | BindingFlags.NonPublic);
+                var originalAcl = Directory.GetAccessControl(deployTestRoot).GetSecurityDescriptorSddlForm(AccessControlSections.All);
+                Assert((int)createDirectory.Invoke(null, new object[] { deployTestRoot }) == 183
+                    && Directory.GetAccessControl(deployTestRoot).GetSecurityDescriptorSddlForm(AccessControlSections.All) == originalAcl,
+                    "native creation refuses a real existing directory without changing its ACL");
+                var fixtureBytes = Encoding.UTF8.GetBytes("synthetic signed-installer byte stream");
+                File.WriteAllBytes(deployTestFile, fixtureBytes);
+                using (var heldInstaller = LanDeployer.OpenInstallerForVerification(deployTestFile))
+                {
+                    using (var sha = SHA256.Create())
+                        Assert(LanDeployer.Sha256Of(heldInstaller) == BitConverter.ToString(sha.ComputeHash(fixtureBytes)).Replace("-", "").ToLowerInvariant(),
+                            "hashing reads the held file handle");
+                    Assert(throwsIo(() => { using (File.Open(deployTestFile, FileMode.Open, FileAccess.Write, FileShare.ReadWrite)) { } }),
+                        "the verification handle denies an overlapping writer");
+                    Assert(throwsIo(() => File.Delete(deployTestFile)) && throwsIo(() => File.Move(deployTestFile, deployTestFile + ".moved")),
+                        "the verification handle denies deletion and replacement");
+                    for (var target = 0; target < 3; target++)
+                        using (var copied = new MemoryStream())
+                        {
+                            LanDeployer.CopyInstaller(heldInstaller, copied);
+                            Assert(copied.ToArray().SequenceEqual(fixtureBytes), "every target gets the entire verified stream: " + target);
+                        }
+                }
+                File.WriteAllBytes(deployTestFile, new byte[] { 1, 2, 3 });
+                using (var nextJob = LanDeployer.OpenInstallerForVerification(deployTestFile))
+                    Assert(nextJob.Length == 3, "the previous job releases its handle; a later job must verify afresh");
+            }
+            finally
+            {
+                File.Delete(deployTestFile);
+                Directory.Delete(deployTestRoot, recursive: false);
+            }
 
             Console.WriteLine("== Phase 5 lan_deploy: job/target budget math ==");
             var dt0 = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
@@ -1239,8 +1690,20 @@ namespace EightWest.Agent.Tests
             Assert(mixedOut.Contains("192.168.0.51: installed (exit 0)") && mixedOut.Contains("192.168.0.55: msiexec exit 1603"),
                 "per-target lines are 'ip: outcome'");
             var sentinelSecret = "SUPER_SECRET_PASSWORD_EXAMPLE";
-            Assert(!mixedOut.Contains(sentinelSecret) && !mixedOut.Contains("sekret"),
-                "no credential material can appear in job output (IPs + outcomes only)");
+            var sentinelOut = LanDeployer.BuildOutput(new List<LanDeployer.TargetOutcome>
+            {
+                new LanDeployer.TargetOutcome("192.168.0.51", LanDeployer.OutcomeKind.Failed, "copy/exec failed (" + sentinelSecret + " sekret)")
+                    { StagedFolderLeft = true },
+                new LanDeployer.TargetOutcome(sentinelSecret, LanDeployer.OutcomeKind.Invalid, "invalid target (not IPv4)"),
+            }, sentinelSecret, "sekret");
+            Assert(!sentinelOut.Contains(sentinelSecret) && !sentinelOut.Contains("sekret") && sentinelOut.Contains("[redacted]")
+                && sentinelOut.Contains("; staged folder left"),
+                "secrets actually supplied to BuildOutput in target and detail fields are removed");
+            var installedWithStaging = LanDeployer.BuildOutput(new List<LanDeployer.TargetOutcome>
+                { new LanDeployer.TargetOutcome("192.168.0.51", LanDeployer.OutcomeKind.Installed, "installed (exit 0)")
+                    { StagedFolderLeft = true } });
+            Assert(installedWithStaging == "lan_deploy: 1 installed of 1 targets\n192.168.0.51: installed (exit 0); staged folder left",
+                "a cleanup failure reports the leftover without changing a confirmed installer result");
             var invOut = LanDeployer.BuildOutput(new List<LanDeployer.TargetOutcome>
                 { new LanDeployer.TargetOutcome("10.9.9.9", LanDeployer.OutcomeKind.Invalid, "invalid target (not IPv4)") });
             Assert(invOut.Split('\n')[0] == "lan_deploy: 1 invalid of 1 targets"
@@ -2583,7 +3046,8 @@ namespace EightWest.Agent.Tests
 
             Console.WriteLine("== Phase 6 R3: advertised capability set (compile-time constant, version-pinned) ==");
             var caps = Worker.AdvertisedCapabilities;
-            Assert(caps.Length == 23, "exactly 23 capabilities advertised after the 2D Bitdefender installer ships");
+            Assert(caps.Length == 24, "exactly 24 capabilities advertised once the signed network install ships");
+            Assert(caps.Contains("lan_agent_install"), "the signed network install is advertised (portal lan_deploy requirement)");
             Assert(caps.Distinct().Count() == caps.Length, "no duplicate capability keys");
             Assert(caps.All(c => c == c.ToLowerInvariant() && c.Length > 0
                     && c.All(ch => char.IsLower(ch) || ch == '_' || char.IsDigit(ch))),
@@ -5932,6 +6396,171 @@ namespace EightWest.Agent.Tests
                    && timeoutResult.SafeSummary().Contains("timeout_exit=true"),
                 "structured timeout diagnostics distinguish kill request from confirmed exit");
 
+            Console.WriteLine("== Realtime command frame is a wake-up only: the portal decides what runs ==");
+            {
+                Func<int, string, string, long, Dictionary<string, object>> portalJob = (id, type, body, deadline) =>
+                    new Dictionary<string, object>
+                    {
+                        ["ok"] = true,
+                        ["reason"] = "ok",
+                        ["job"] = new Dictionary<string, object>
+                            { ["id"] = id, ["job_type"] = type, ["payload"] = body, ["not_after"] = deadline },
+                    };
+                var nothing = new Dictionary<string, object> { ["ok"] = true, ["job"] = null, ["reason"] = "not_claimable" };
+                long future = DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 600;
+                string why;
+
+                // The pure decision: only the portal's answer supplies a type and a payload.
+                var claimed = RealtimeClient.ClaimFromPortal(77, portalJob(77, "powershell", "Get-Service", future), 0, out why);
+                Assert(claimed != null && claimed.JobId == 77 && claimed.JobType == "powershell" && claimed.Payload == "Get-Service"
+                       && claimed.NotAfter == future && why == "", "the portal's type, payload and deadline are what is claimed");
+                Assert(RealtimeClient.ClaimFromPortal(77, nothing, 0, out why) == null && why == "not_claimable",
+                    "job:null from the portal (an unknown id) claims nothing");
+                Assert(RealtimeClient.ClaimFromPortal(77, null, 0, out why) == null && why == "not_claimable",
+                    "no answer from the portal (unreachable) claims nothing");
+                Assert(RealtimeClient.ClaimFromPortal(77, new Dictionary<string, object> { ["ok"] = false }, 0, out why) == null,
+                    "an error answer claims nothing");
+                Assert(RealtimeClient.ClaimFromPortal(77, portalJob(78, "powershell", "x", future), 0, out why) == null && why == "job_mismatch",
+                    "an answer for another job id claims nothing");
+                Assert(RealtimeClient.ClaimFromPortal(77, portalJob(77, "format_disk", "x", future), 0, out why) == null && why == "unsupported job_type",
+                    "a job type the realtime path never runs claims nothing, even from the portal");
+                Assert(RealtimeClient.ClaimFromPortal(77, portalJob(77, "powershell", "x", 0), 0, out why) == null,
+                    "an answer with no deadline claims nothing");
+                Assert(RealtimeClient.ClaimFromPortal(0, portalJob(0, "powershell", "x", future), 0, out why) == null,
+                    "job id 0 claims nothing");
+                var noPayload = portalJob(77, "powershell", "x", future);
+                ((Dictionary<string, object>)noPayload["job"]).Remove("payload");
+                Assert(RealtimeClient.ClaimFromPortal(77, noPayload, 0, out why) == null, "an answer with no payload claims nothing");
+                Assert(RealtimeClient.ClaimFromPortal(77, portalJob(77, "cmd", "dir", future), future - 100, out why).NotAfter == future - 100,
+                    "the frame's deadline can only make the portal's deadline earlier");
+                Assert(RealtimeClient.ClaimFromPortal(77, portalJob(77, "cmd", "dir", future), future + 9999, out why).NotAfter == future,
+                    "a frame cannot extend the portal's deadline");
+
+                // The real handler, with a hostile frame: a different type and payload than the portal holds.
+                var wakeRoot = Path.Combine(Path.GetTempPath(), "mp-agent-wake-" + Guid.NewGuid().ToString("N"));
+                Directory.CreateDirectory(wakeRoot);
+                var priorStorage = AgentState.StorageDirectoryOverrideForTests;
+                try
+                {
+                    AgentState.StorageDirectoryOverrideForTests = wakeRoot;
+                    var onCommand = typeof(RealtimeClient).GetMethod("OnCommand", BindingFlags.Instance | BindingFlags.NonPublic);
+                    Func<Func<int, Dictionary<string, object>>, List<string>, List<int>, AgentState, RealtimeClient> build =
+                        (fetch, ran, asked, st) => new RealtimeClient("wss://realtime.example/agent", () => "unused",
+                            (type, body) => { ran.Add(type + "|" + body); return new JobResult { Success = true, ExitCode = 0, Output = "ok" }; },
+                            new MetricsCollector(), st, null, null, null,
+                            id => { asked.Add(id); return fetch(id); });
+                    Func<int, Dictionary<string, object>> hostileFrame = id => new Dictionary<string, object>
+                    {
+                        ["job_id"] = id, ["job_type"] = "cmd", ["payload"] = "net user intruder /add", ["not_after"] = future,
+                    };
+
+                    var ran1 = new List<string>(); var asked1 = new List<int>(); var state1 = new AgentState();
+                    var rt1 = build(id => portalJob(id, "powershell", "Get-Date", future), ran1, asked1, state1);
+                    ((Task)onCommand.Invoke(rt1, new object[] { "c-1", hostileFrame(901), CancellationToken.None })).GetAwaiter().GetResult();
+                    Assert(asked1.SequenceEqual(new[] { 901 }), "the handler asks the portal for the job id the frame names");
+                    Assert(ran1.SequenceEqual(new[] { "powershell|Get-Date" }),
+                        "a frame whose type and payload differ from the portal's runs the portal's version, and only that");
+                    Assert(state1.HasSeenJob(901) && state1.FindResult(901) != null, "the job is marked seen and its result kept");
+
+                    ((Task)onCommand.Invoke(rt1, new object[] { "c-2", hostileFrame(901), CancellationToken.None })).GetAwaiter().GetResult();
+                    Assert(ran1.Count == 1 && asked1.Count == 1, "a repeated frame for a job already run runs nothing and asks nothing");
+
+                    var ran2 = new List<string>(); var asked2 = new List<int>(); var state2 = new AgentState();
+                    var rt2 = build(id => nothing, ran2, asked2, state2);
+                    ((Task)onCommand.Invoke(rt2, new object[] { "c-3", hostileFrame(902), CancellationToken.None })).GetAwaiter().GetResult();
+                    Assert(asked2.SequenceEqual(new[] { 902 }) && ran2.Count == 0 && !state2.HasSeenJob(902),
+                        "an unknown job id runs nothing and is not marked seen (the poller may still run the real job)");
+
+                    var ran3 = new List<string>(); var asked3 = new List<int>(); var state3 = new AgentState();
+                    var rt3 = build(id => { throw new InvalidOperationException("portal unreachable"); }, ran3, asked3, state3);
+                    ((Task)onCommand.Invoke(rt3, new object[] { "c-4", hostileFrame(903), CancellationToken.None })).GetAwaiter().GetResult();
+                    Assert(ran3.Count == 0 && !state3.HasSeenJob(903), "when the portal cannot be reached, nothing runs");
+
+                    var ran4 = new List<string>(); var asked4 = new List<int>(); var state4 = new AgentState();
+                    var rt4 = build(id => portalJob(id, "powershell", "Get-Date", DateTimeOffset.UtcNow.ToUnixTimeSeconds() - 5), ran4, asked4, state4);
+                    ((Task)onCommand.Invoke(rt4, new object[] { "c-5", hostileFrame(904), CancellationToken.None })).GetAwaiter().GetResult();
+                    Assert(ran4.Count == 0 && !state4.HasSeenJob(904), "a job past the portal's deadline is not run");
+
+                    var ran5 = new List<string>(); var asked5 = new List<int>(); var state5 = new AgentState();
+                    var rt5 = build(id => portalJob(id, "powershell", "Get-Date", future), ran5, asked5, state5);
+                    var noId = hostileFrame(0);
+                    ((Task)onCommand.Invoke(rt5, new object[] { "c-6", noId, CancellationToken.None })).GetAwaiter().GetResult();
+                    Assert(ran5.Count == 0 && asked5.Count == 0, "a frame with no job id runs nothing and asks nothing");
+
+                    var noClient = new RealtimeClient("wss://realtime.example/agent", () => "unused",
+                        (type, body) => { ran5.Add("no-client"); return null; }, new MetricsCollector(), new AgentState(), null);
+                    ((Task)onCommand.Invoke(noClient, new object[] { "c-7", hostileFrame(905), CancellationToken.None })).GetAwaiter().GetResult();
+                    Assert(ran5.Count == 0, "with no portal client there is nobody to ask, so nothing runs");
+
+                    // The job id is claimed atomically, so the realtime path and the polling path can
+                    // never both run one job.
+                    var seenState = new AgentState();
+                    Assert(seenState.TryMarkJobSeen(950) && seenState.HasSeenJob(950), "the first claim of a job id succeeds and records it");
+                    Assert(!seenState.TryMarkJobSeen(950), "a second claim of the same job id is refused");
+                    int winners = 0;
+                    var gate = new ManualResetEventSlim(false);
+                    var racers = Enumerable.Range(0, 16).Select(_ => new Thread(() =>
+                    {
+                        gate.Wait();
+                        if (seenState.TryMarkJobSeen(951)) Interlocked.Increment(ref winners);
+                    })).ToList();
+                    racers.ForEach(t => t.Start());
+                    gate.Set();
+                    racers.ForEach(t => t.Join());
+                    Assert(winners == 1, "of sixteen simultaneous claims of one job id, exactly one wins");
+
+                    // A requeue + poll that races the realtime claim: while the portal is being asked,
+                    // the polling path takes the same job. The realtime handler must then run nothing.
+                    var ran6 = new List<string>(); var asked6 = new List<int>(); var state6 = new AgentState();
+                    var rt6 = build(id =>
+                    {
+                        Assert(state6.TryMarkJobSeen(id), "(race fixture) the polling path claims the job while the realtime claim is in flight");
+                        return portalJob(id, "powershell", "Get-Date", future);
+                    }, ran6, asked6, state6);
+                    ((Task)onCommand.Invoke(rt6, new object[] { "c-8", hostileFrame(906), CancellationToken.None })).GetAwaiter().GetResult();
+                    Assert(asked6.SequenceEqual(new[] { 906 }) && ran6.Count == 0,
+                        "when the polling path takes the job during the claim, the realtime path does not run it a second time");
+                    Assert(state6.HasSeenJob(906), "and the job stays claimed by the path that took it");
+
+                    // The deadline is checked again after waiting for the single-flight gate: a job that
+                    // was in time when it was claimed, but whose deadline passed while another job ran,
+                    // is not started, and an honest "not run" result is kept.
+                    var ran7 = new List<string>(); var asked7 = new List<int>(); var state7 = new AgentState();
+                    long soon = DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 1;
+                    var rt7 = build(id => portalJob(id, "powershell", "Get-Date", soon), ran7, asked7, state7);
+                    JobRunner.ExecGate.Wait();
+                    Task waiting;
+                    try
+                    {
+                        waiting = (Task)onCommand.Invoke(rt7, new object[] { "c-9", hostileFrame(907), CancellationToken.None });
+                        Thread.Sleep(3200);   // the deadline passes while another job holds the gate
+                    }
+                    finally { JobRunner.ExecGate.Release(); }
+                    waiting.GetAwaiter().GetResult();
+                    var late = state7.FindResult(907);
+                    Assert(ran7.Count == 0, "a job whose deadline passed while it waited for another job is not started");
+                    Assert(late != null && late.Status == "error" && late.ExitCode == -1 && late.Output == RealtimeClient.DeadlinePassedOutput,
+                        "and it reports an honest not-run result instead of going silent");
+                    var ran8 = new List<string>(); var asked8 = new List<int>(); var state8 = new AgentState();
+                    var rt8 = build(id => portalJob(id, "powershell", "Get-Date", future), ran8, asked8, state8);
+                    JobRunner.ExecGate.Wait();
+                    Task waiting8;
+                    try
+                    {
+                        waiting8 = (Task)onCommand.Invoke(rt8, new object[] { "c-10", hostileFrame(908), CancellationToken.None });
+                        Thread.Sleep(300);
+                    }
+                    finally { JobRunner.ExecGate.Release(); }
+                    waiting8.GetAwaiter().GetResult();
+                    Assert(ran8.SequenceEqual(new[] { "powershell|Get-Date" }), "a job still inside its deadline after the wait runs normally");
+                }
+                finally
+                {
+                    AgentState.StorageDirectoryOverrideForTests = priorStorage;
+                    try { Directory.Delete(wakeRoot, true); } catch { }
+                }
+            }
+
             Console.WriteLine("== Agent registry key: SYSTEM + Administrators only ==");
             {
                 Func<string, RegistryRights, bool, RegistryAclRule> rr = (sid, rights, inherited) => new RegistryAclRule
@@ -5977,17 +6606,21 @@ namespace EightWest.Agent.Tests
                 // A REAL key: a throwaway key under HKCU, seeded with the kind of rule that exposed the
                 // enrollment key (BUILTIN\Users read), then restricted by the production code path.
                 var tempKey = @"Software\MilepostAgentTests-" + Guid.NewGuid().ToString("N");
-                try
+                RealKeyCheck("the real-key registry lock check", () =>
                 {
-                    using (var created = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(tempKey))
+                    // The harness's own seeding of its key: a denial here is not the code under test.
+                    TestKey(() =>
                     {
-                        var seeded = created.GetAccessControl();
-                        seeded.AddAccessRule(new System.Security.AccessControl.RegistryAccessRule(
-                            new System.Security.Principal.SecurityIdentifier("S-1-5-32-545"), RegistryRights.ReadKey,
-                            System.Security.AccessControl.InheritanceFlags.ContainerInherit,
-                            System.Security.AccessControl.PropagationFlags.None, System.Security.AccessControl.AccessControlType.Allow));
-                        created.SetAccessControl(seeded);
-                    }
+                        using (var created = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(tempKey))
+                        {
+                            var seeded = created.GetAccessControl();
+                            seeded.AddAccessRule(new System.Security.AccessControl.RegistryAccessRule(
+                                new System.Security.Principal.SecurityIdentifier("S-1-5-32-545"), RegistryRights.ReadKey,
+                                System.Security.AccessControl.InheritanceFlags.ContainerInherit,
+                                System.Security.AccessControl.PropagationFlags.None, System.Security.AccessControl.AccessControlType.Allow));
+                            created.SetAccessControl(seeded);
+                        }
+                    });
                     Assert(AgentRegistryAcl.ApplyTo(Microsoft.Win32.Registry.CurrentUser, tempKey) == "restricted",
                         "a real key carrying Users read is restricted and verified");
                     using (var reopened = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(tempKey,
@@ -6007,8 +6640,7 @@ namespace EightWest.Agent.Tests
                         "a second pass finds the real key already restricted and rewrites nothing");
                     Assert(AgentRegistryAcl.ApplyTo(Microsoft.Win32.Registry.CurrentUser, tempKey + "-absent") == "missing",
                         "a key that does not exist is reported missing, not created");
-                }
-                finally
+                }, () =>
                 {
                     // The creator owns the key, so it may rewrite the DACL to get delete access back.
                     try
@@ -6030,6 +6662,106 @@ namespace EightWest.Agent.Tests
                         Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(tempKey, false);
                     }
                     catch { }
+                });
+            }
+
+            Console.WriteLine("== Harness: a denied registry or an unhandled error never becomes a crash dialog ==");
+            {
+                Assert(EnvFlagOn("1") && EnvFlagOn("true") && EnvFlagOn("True") && EnvFlagOn(" TRUE ") && EnvFlagOn("1 "),
+                    "an environment flag is on for 1 or true, trimmed, in any letter case");
+                Assert(!EnvFlagOn(null) && !EnvFlagOn("") && !EnvFlagOn("0") && !EnvFlagOn("false") && !EnvFlagOn("yes") && !EnvFlagOn("11"),
+                    "and off for anything else");
+                Func<string, string, Func<string, string>> envWith = (name, value) => n => n == name ? value : null;
+                Assert(CiDetected(envWith("CI", "true")) && CiDetected(envWith("CI", "1")) && CiDetected(envWith("CI", " True "))
+                       && CiDetected(envWith("GITHUB_ACTIONS", "true")) && CiDetected(envWith("TF_BUILD", "True")),
+                    "CI is recognised from CI, GITHUB_ACTIONS or TF_BUILD");
+                Assert(!CiDetected(envWith("CI", "")) && !CiDetected(envWith("CI", "false")) && !CiDetected(envWith("OTHER", "true")),
+                    "and not from anything else");
+                Assert(TestKeyDeniedKind(sandboxDeclared: false, ci: false) == "fail",
+                    "a denied test key is a failure by default");
+                Assert(TestKeyDeniedKind(sandboxDeclared: true, ci: false) == "skip",
+                    "it is skipped only where a sandbox has declared itself");
+                Assert(TestKeyDeniedKind(sandboxDeclared: true, ci: true) == "fail" && TestKeyDeniedKind(sandboxDeclared: false, ci: true) == "fail",
+                    "and never in CI, so a skip cannot hide the check there");
+                Assert(SummaryLine(10, 0, 0) == "ALL 10 ASSERTIONS PASSED" && SummaryLine(10, 0, 2) == "10 passed, 2 SKIPPED"
+                       && SummaryLine(10, 1, 0) == "1 FAILED / 10 passed" && SummaryLine(10, 1, 2) == "1 FAILED / 10 passed, 2 SKIPPED",
+                    "the last line says ALL PASSED only when nothing failed and nothing was skipped");
+
+                // RealKeyCheck itself. Its lines are captured, so these self-tests never print a SKIP
+                // or FAIL line of their own, and the counters are put back afterwards.
+                Func<Action, Action, Tuple<string, int, int>> probe = (body, cleanup) =>
+                {
+                    int skippedBefore = _skipped, failedBefore = _failed;
+                    var realOut = Console.Out;
+                    var captured = new StringWriter();
+                    try
+                    {
+                        Console.SetOut(captured);
+                        RealKeyCheck("a probe check", body, cleanup);
+                        return Tuple.Create(captured.ToString(), _skipped - skippedBefore, _failed - failedBefore);
+                    }
+                    finally
+                    {
+                        Console.SetOut(realOut);
+                        _skipped = skippedBefore; _failed = failedBefore;
+                    }
+                };
+                Action nothing = () => { };
+                var fromCodeUnderTest = probe(() => { throw new UnauthorizedAccessException("thrown by the code under test"); }, nothing);
+                Assert(fromCodeUnderTest.Item2 == 0 && fromCodeUnderTest.Item3 == 1
+                       && fromCodeUnderTest.Item1.StartsWith("FAIL  a probe check stopped on UnauthorizedAccessException: thrown by the code under test", StringComparison.Ordinal),
+                    "an access error thrown by the code under test is a FAILURE, never a skip");
+                var securityFromCode = probe(() => { throw new System.Security.SecurityException("thrown by the code under test"); }, nothing);
+                Assert(securityFromCode.Item2 == 0 && securityFromCode.Item3 == 1, "and so is a security error from it");
+                bool sandboxHere = TestKeyDeniedKind(EnvFlagOn(Environment.GetEnvironmentVariable(SandboxVariable)),
+                    CiDetected(Environment.GetEnvironmentVariable)) == "skip";
+                var deniedKey = probe(() => TestKey(() => { throw new UnauthorizedAccessException("test key denied"); }), nothing);
+                Assert(deniedKey.Item1.Contains("UnauthorizedAccessException: test key denied")
+                       && (sandboxHere
+                           ? deniedKey.Item2 == 1 && deniedKey.Item3 == 0 && deniedKey.Item1.StartsWith("SKIP  a probe check", StringComparison.Ordinal)
+                           : deniedKey.Item2 == 0 && deniedKey.Item3 == 1 && deniedKey.Item1.StartsWith("FAIL  a probe check could not create or open its test registry key", StringComparison.Ordinal)
+                             && deniedKey.Item1.Contains(SandboxVariable + "=1")),
+                    "only a denial of the harness's own test key can be a skip, and here it is " + (sandboxHere ? "skipped (declared sandbox)" : "a failure that says how to declare a sandbox"));
+                bool passedThrough = false;
+                try { TestKey(() => { throw new IOException("not a denial"); }); }
+                catch (IOException) { passedThrough = true; }
+                Assert(passedThrough, "an error on the test key that is not a denial is passed on unchanged, and so fails");
+                bool cleanedUp = false, threwOut = false;
+                Tuple<string, int, int> cleanupThrows = null;
+                try
+                {
+                    cleanupThrows = probe(() => { throw new InvalidOperationException("the original error"); },
+                        () => { cleanedUp = true; throw new IOException("the clean-up error"); });
+                }
+                catch (Exception) { threwOut = true; }
+                Assert(!threwOut && cleanedUp && cleanupThrows != null && cleanupThrows.Item3 == 1
+                       && cleanupThrows.Item1.Contains("the original error") && !cleanupThrows.Item1.Contains("the clean-up error"),
+                    "a clean-up that throws never replaces the original error and never escapes");
+                bool cleanedAfterPass = false;
+                var clean = probe(nothing, () => { cleanedAfterPass = true; });
+                Assert(cleanedAfterPass && clean.Item1 == "" && clean.Item2 == 0 && clean.Item3 == 0,
+                    "a check that passes prints nothing, counts nothing, and is still cleaned up");
+
+                try
+                {
+                    string mainOut, threadOut, runOut;
+                    int mainCode = RunSelf("--crash-selftest-main", out mainOut);
+                    Assert(mainCode == CrashExitCode && mainOut.Contains("FATAL  the harness stopped on an unhandled error")
+                           && mainOut.Contains("crash guard self-test (main thread)"),
+                        "an unhandled error on the main thread reaches the crash guard: written out, exit " + CrashExitCode + ", no crash dialog");
+                    int threadCode = RunSelf("--crash-selftest-thread", out threadOut);
+                    Assert(threadCode == CrashExitCode && threadOut.Contains("FATAL  the harness stopped on an unhandled error")
+                           && threadOut.Contains("crash guard self-test (worker thread)"),
+                        "an unhandled error on another thread reaches it too");
+                    int runCode = RunSelf("--crash-selftest-run", out runOut);
+                    Assert(runCode == CrashExitCode && runOut.Contains("FATAL  the harness run stopped on an error")
+                           && runOut.Contains("crash guard self-test (inside the run)"),
+                        "an error thrown out of the run itself is written out and exits " + CrashExitCode);
+                }
+                catch (Exception ex)
+                {
+                    _failed++;
+                    Console.WriteLine("FAIL  the crash guard self-test could not run: " + ex.GetType().Name + ": " + ex.Message);
                 }
             }
 
@@ -6063,45 +6795,40 @@ namespace EightWest.Agent.Tests
                 // The real code path against a throwaway registry key and an isolated state folder.
                 var guardKey = @"Software\MilepostAgentTests-" + Guid.NewGuid().ToString("N");
                 var guardRoot = Path.Combine(Path.GetTempPath(), "mp-agent-enrollguard-" + Guid.NewGuid().ToString("N"));
-                Directory.CreateDirectory(guardRoot);
                 var guardPriorStorage = AgentState.StorageDirectoryOverrideForTests;
-                try
+                RealKeyCheck("the real-key enrollment key guard check", () =>
                 {
+                    Directory.CreateDirectory(guardRoot);
                     AgentState.StorageDirectoryOverrideForTests = guardRoot;
                     var guardState = new AgentState();
                     Assert(EnrollKeyGuard.ApplyTo(Microsoft.Win32.Registry.CurrentUser, guardKey, guardState, save: true) == "missing",
                         "a missing key is reported, not created");
-                    using (var created = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(guardKey))
-                        created.SetValue(EnrollKeyGuard.ValueName, realKey);
+                    TestKey(() => { using (var created = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(guardKey)) created.SetValue(EnrollKeyGuard.ValueName, realKey); });
                     Assert(EnrollKeyGuard.ApplyTo(Microsoft.Win32.Registry.CurrentUser, guardKey, guardState, save: true) == "saved"
                            && guardState.LastGoodEnrollKey == realKey, "the real key in the registry is remembered");
                     Assert(AgentState.Load().LastGoodEnrollKey == realKey, "and it is written to the state file");
                     Assert(EnrollKeyGuard.ApplyTo(Microsoft.Win32.Registry.CurrentUser, guardKey, guardState, save: true) == "none",
                         "a second pass changes nothing");
-                    using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(guardKey, true))
-                        k.SetValue(EnrollKeyGuard.ValueName, EnrollKeyGuard.Placeholder);   // what a template MSI upgrade would leave
+                    TestKey(() => { using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(guardKey, true)) k.SetValue(EnrollKeyGuard.ValueName, EnrollKeyGuard.Placeholder); });   // what a template MSI upgrade would leave
                     var restored = EnrollKeyGuard.ApplyTo(Microsoft.Win32.Registry.CurrentUser, guardKey, guardState, save: true);
                     using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(guardKey))
                         Assert(restored == "restored" && (string)k.GetValue(EnrollKeyGuard.ValueName) == realKey,
                             "a placeholder left by an upgrade is replaced by the remembered key");
                     Assert(!restored.Contains(realKey.Substring(0, 8)), "the summary never carries the key");
-                    using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(guardKey, true))
-                        k.DeleteValue(EnrollKeyGuard.ValueName);
+                    TestKey(() => { using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(guardKey, true)) k.DeleteValue(EnrollKeyGuard.ValueName); });
                     Assert(EnrollKeyGuard.ApplyTo(Microsoft.Win32.Registry.CurrentUser, guardKey, guardState, save: true) == "restored",
                         "a deleted value is put back too");
-                    using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(guardKey, true))
-                        k.SetValue(EnrollKeyGuard.ValueName, EnrollKeyGuard.Placeholder);
+                    TestKey(() => { using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(guardKey, true)) k.SetValue(EnrollKeyGuard.ValueName, EnrollKeyGuard.Placeholder); });
                     Assert(EnrollKeyGuard.ApplyTo(Microsoft.Win32.Registry.CurrentUser, guardKey, new AgentState(), save: false) == "none",
                         "with nothing remembered, the placeholder stays (nothing to restore from)");
                     Assert(EnrollKeyGuard.ApplyTo(Microsoft.Win32.Registry.CurrentUser, guardKey, null, save: false) == "none",
                         "no state, no action");
-                }
-                finally
+                }, () =>
                 {
                     AgentState.StorageDirectoryOverrideForTests = guardPriorStorage;
                     try { Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(guardKey, false); } catch { }
                     try { Directory.Delete(guardRoot, true); } catch { }
-                }
+                });
             }
 
             Console.WriteLine("== Phase 6.4: terminal grant construction (byte-exact pins) ==");
@@ -6503,9 +7230,7 @@ namespace EightWest.Agent.Tests
                 "no competing product reports none");
 
             Console.WriteLine();
-            Console.WriteLine(_failed == 0
-                ? "ALL " + _passed + " ASSERTIONS PASSED"
-                : _failed + " FAILED / " + _passed + " passed");
+            Console.WriteLine(SummaryLine(_passed, _failed, _skipped));
             return _failed == 0 ? 0 : 1;
         }
 

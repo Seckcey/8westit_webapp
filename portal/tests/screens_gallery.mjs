@@ -127,7 +127,6 @@ const SKIP = {
   'installer_artifact.php': 'file download (installer artifact for agents)',
   'installer_enrollment.php': 'JSON endpoint for installers',
   'installer_manifest.php': 'JSON endpoint for installers',
-  'installer_patched.php': 'file download (installer)',
   'job_status.php': 'JSON endpoint (job status polling)',
   'linux-install.php': 'shell script download for the Linux installer',
   'logout.php': 'action (signs out and redirects)',

@@ -983,6 +983,9 @@ namespace EightWest.Agent
         /// the fleet can never receive an installer job.
         /// 6.4 adds "terminal" (1.24.0) now that TerminalManager ships — the portal gates its
         /// terminal button on it instead of trying and failing.
+        /// "lan_agent_install" says this build installs other computers only from the signed,
+        /// unmodified MSI (LanDeployer); the portal sends lan_deploy jobs only to agents that
+        /// advertise it, so builds that knew the byte-patched installer never receive one.
         /// </summary>
         public static readonly string[] AdvertisedCapabilities =
         {
@@ -998,6 +1001,7 @@ namespace EightWest.Agent
             "winget_scan",
             "action_winget_install",
             "lan_scan",
+            "lan_agent_install",
             "snmp_collector",
             "snmp_interface_polling",
             "snmp_lldp_topology",
@@ -1194,10 +1198,12 @@ namespace EightWest.Agent
                 var type = Str(job, "job_type");
                 var payload = Str(job, "payload");
 
-                // Idempotency guard: if the real-time path already claimed this job_id,
-                // never run it again here. This is what prevents the double-execution a
-                // mid-run WS disconnect + requeue would otherwise cause.
-                if (id != 0 && _state.HasSeenJob(id))
+                // Idempotency guard: claim the job id atomically. If the real-time path already
+                // claimed it (or claims it at this very moment), never run it again here. This is
+                // what prevents the double-execution a mid-run WS disconnect + requeue, or a
+                // requeue racing the realtime claim, would otherwise cause. Every branch below runs
+                // only after this claim succeeded (their own MarkJobSeen calls are then no-ops).
+                if (id != 0 && !_state.TryMarkJobSeen(id))
                 {
                     var prior = _state.FindResult(id);
                     if (prior != null)

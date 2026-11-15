@@ -3,8 +3,14 @@
  * Milepost — LAN push-deploy (PR 2): config gate, deploy-credential crypto, and payload build.
  *
  * Independent kill-switch from lan_discovery: config `lan_deploy.enabled` (DEFAULT OFF,
- * malformed = off). While off, the Network page hides every Deploy control and
- * installer_patched.php refuses all requests.
+ * malformed = off). While off, the Network page hides every Deploy control and no install job
+ * can be queued.
+ *
+ * INSTALLER (rule 6): the sending agent installs the SIGNED, UNMODIFIED MSI. The job carries
+ * only a short-lived install ticket and the manifest URL; the agent reads the enrollment key
+ * from installer_manifest.php into memory, fetches installer_artifact.php, checks the SHA-256
+ * and the Authenticode signer, and passes the key to Windows Installer on the target as the
+ * ENROLLKEY property. Nothing here, and no endpoint, writes the key into an MSI any more.
  *
  * CREDENTIAL MODEL (approved design): an optional per-client deploy account lets pushes run
  * unattended. Raw passwords are NEVER stored: secret_enc is AES-256-GCM under a key derived
@@ -20,20 +26,13 @@
 declare(strict_types=1);
 require_once __DIR__ . '/bootstrap.php';
 require_once __DIR__ . '/tenancy.php';   // Phase 7 / T-SR: credential ownership is a tenant boundary
+require_once __DIR__ . '/installer_delivery.php';   // pure: delivery mode, secret and URL checks
 
 /** Master kill-switch (config lan_deploy.enabled), independent of lan_discovery. */
 function lan_deploy_enabled(): bool
 {
     $l = cfg('lan_deploy', []);
     return is_array($l) && !empty($l['enabled']);
-}
-
-/** 64-char enrollment-key placeholder — MUST stay identical to download.php's
- *  enroll_placeholder() and $placeholder in agent/build-templates.ps1. */
-function ld_placeholder(): string
-{
-    $base = '8WESTIT-ENROLLKEY-PLACEHOLDER-';
-    return $base . str_repeat('0', 64 - strlen($base));
 }
 
 /** Domain-separated AES key from app_secret (binary). Never logged, never stored. */
@@ -147,11 +146,42 @@ function ld_cred_decrypt_for(PDO $pdo, int $credId, ?int $claimingClientId): ?ar
     return ['username' => (string)$row['username'], 'password' => $pw];
 }
 
+/** The manifest endpoint the sending agent reads. The agent accepts exactly this path on the portal host. */
+function ld_manifest_url(string $baseUrl): string
+{
+    return rtrim($baseUrl, '/') . '/installer_manifest.php';
+}
+
 /**
- * Build the lan_deploy job payload (JSON). Carries NO plaintext credentials and NO raw
- * enrollment key: creds ride by cred_ref (decrypted at claim), the MSI comes by ticket.
+ * Why an install over the network cannot be queued right now, in words for the admin, or null
+ * when it can. PURE (takes the config values). The sending agent installs only through the
+ * immutable manifest and artifact endpoints, which stay dormant unless delivery mode is
+ * 'immutable' and the app secret is real; and the portal address is handed to Windows Installer
+ * as a property, so it must be a plain https address.
  */
-function ld_build_payload(array $targets, string $msiUrl, string $msiTicket, string $sha256,
+function ld_delivery_not_ready($deliveryCfgRaw, $appSecret, string $baseUrl): ?string
+{
+    if (!id_mode_is_immutable($deliveryCfgRaw)) {
+        return 'Installs over the network need signed installer delivery, which is not turned on for this portal (installer_delivery.mode).';
+    }
+    if (!id_app_secret_ok($appSecret)) {
+        return 'Installs over the network are unavailable: the portal secret is not set up.';
+    }
+    if (!id_portal_url_is_cmd_safe($baseUrl)) {
+        return 'Installs over the network are unavailable: the portal address (base_url) must be a plain https address.';
+    }
+    return null;
+}
+
+/** Most targets one lan_deploy job may carry (the agent enforces the same cap). */
+const LD_MAX_TARGETS = 32;
+
+/**
+ * Build the lan_deploy job payload (JSON). Carries NO plaintext credentials, NO raw enrollment
+ * key and NO installer hash: creds ride by cred_ref (decrypted at claim), and the key, the
+ * artifact URL and its SHA-256 come from the ticket-authenticated manifest the agent fetches.
+ */
+function ld_build_payload(array $targets, string $manifestUrl, string $installTicket,
                           ?int $credRef, bool $allowInteractive): string
 {
     $clean = [];
@@ -162,19 +192,26 @@ function ld_build_payload(array $targets, string $msiUrl, string $msiTicket, str
         }
     }
     $p = [
-        'targets'          => array_slice($clean, 0, 32),
-        'msi_url'          => $msiUrl,
-        'msi_ticket'       => $msiTicket,
-        'sha256'           => strtolower($sha256),
+        'targets'           => array_slice($clean, 0, LD_MAX_TARGETS),
+        'manifest_url'      => $manifestUrl,
+        'install_ticket'    => $installTicket,
         'allow_interactive' => $allowInteractive,
     ];
     if ($credRef !== null && $credRef > 0) $p['cred_ref'] = $credRef;
     return json_encode($p, JSON_UNESCAPED_SLASHES);
 }
 
+/** Longest per-target detail kept from a job output. The agent's own lines are far shorter. */
+const LD_DETAIL_MAX = 200;
+
 /**
  * Parse the per-target lines of a lan_deploy job output (agent LanDeployer.BuildOutput):
  * one "lan_deploy: …" summary line, then "ip: detail" per target. PURE.
+ *
+ * The output is written by the sending computer, so it is UNTRUSTED INPUT: a line counts only
+ * when it is exactly "<IPv4>: <detail>", at most LD_MAX_TARGETS targets are read, the first
+ * line for an IP wins (a later line can never overwrite an earlier result), and the detail is
+ * reduced to printable ASCII and capped at LD_DETAIL_MAX. Callers still escape it on output.
  *
  * Returns [ip => ['kind' => …, 'detail' => …]]. Kind is derived from the exact detail
  * prefixes the agent emits (LanDeployer.cs): 'installed', 'auth-failed', 'smb-unreachable',
@@ -188,13 +225,15 @@ function ld_parse_target_outcomes(string $output): array
         if ($line === '' || stripos($line, 'lan_deploy:') === 0) continue;
         if (!preg_match('/^(\d{1,3}(?:\.\d{1,3}){3}):\s*(.*)$/', $line, $m)) continue;
         if (filter_var($m[1], FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) === false) continue;
-        $d = $m[2];
-        if (stripos($d, 'installed') === 0)               $kind = 'installed';
+        if (isset($out[$m[1]])) continue;
+        if (count($out) >= LD_MAX_TARGETS) break;
+        $d = substr(trim((string)preg_replace('/[^\x20-\x7E]+/', ' ', $m[2])), 0, LD_DETAIL_MAX);
+        if (preg_match('/^installed \(exit (?:0|3010, reboot required)\)(?:; staged folder left)?$/', $d)) $kind = 'installed';
         elseif (stripos($d, 'auth failed') === 0)         $kind = 'auth-failed';
         elseif (stripos($d, 'smb unreachable') === 0)     $kind = 'smb-unreachable';
         elseif (stripos($d, 'skipped') === 0)             $kind = 'skipped';
         elseif (stripos($d, 'invalid target') === 0)      $kind = 'invalid';
-        elseif (preg_match('/^(msiexec exit|wmi exec failed|copy\/exec failed|completion marker unreadable)/i', $d)) $kind = 'failed';
+        elseif (preg_match('/^(msiexec exit|wmi install failed|wmi exec failed|windows installer service|copy\/exec failed|smb connect failed|completion marker unreadable|timeout after)/i', $d)) $kind = 'failed';
         else                                              $kind = 'unknown';
         $out[$m[1]] = ['kind' => $kind, 'detail' => $d];
     }

@@ -66,6 +66,12 @@ function mp_capabilities_registry(): array
         'action_winget_install' => ['label' => 'App patching install (winget)', 'platforms' => ['windows'],     'min_version' => '1.16.0'],
         // 1.7.0 = api/heartbeat.php documents "1.7.0+ agents" for the lan_scan directive.
         'lan_scan'           => ['label' => 'LAN discovery (5.x)',           'platforms' => ['windows'],        'min_version' => '1.7.0'],
+        // Installing the Milepost agent on other Windows computers on the network from the SIGNED,
+        // unmodified MSI (manifest + artifact, SHA-256 and Authenticode checked by the sender, the
+        // enrollment key held in memory). Its own capability on purpose: builds that only knew the
+        // retired byte-patched installer advertise lan_scan but not this, so they can never be
+        // handed a lan_deploy job. No minimum is recorded until a release is allocated for it.
+        'lan_agent_install'  => ['label' => 'Signed agent install over the network', 'platforms' => ['windows'], 'min_version' => null],
         // 1.17.0 = the first build containing the fenced, read-only Phase 7.3 SNMP collector.
         'snmp_collector'     => ['label' => 'SNMP network collector (7.3)', 'platforms' => ['windows'], 'min_version' => '1.17.0'],
         // 1.19.0 = the first build containing the bounded IF-MIB/IF-X-MIB snapshot operation.
@@ -276,7 +282,7 @@ function mp_job_requirements(): array
         'rustdesk_update'   => ['platforms' => ['windows'], 'capability' => 'rustdesk_remote_in'],
         'lan_scan'          => ['platforms' => ['windows'], 'capability' => 'lan_scan'],
         'wol_send'          => ['platforms' => ['windows'], 'capability' => 'lan_scan'],
-        'lan_deploy'        => ['platforms' => ['windows'], 'capability' => 'lan_scan'],
+        'lan_deploy'        => ['platforms' => ['windows'], 'capability' => 'lan_agent_install'],
         'host_isolate'      => ['platforms' => ['windows'], 'capability' => 'action_host_isolate'],
         'host_isolate_lift' => ['platforms' => ['windows'], 'capability' => 'action_host_isolate'],
         // Phase 2D: downloads and runs the authorized Bitdefender installer through compiled,

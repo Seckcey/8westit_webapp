@@ -83,3 +83,32 @@ test('the enrollment key is remembered in the machine-only state file and restor
   assert.doesNotMatch(WORKER, /(Log\.\w+|RuntimeDiagnostics\.Phase)\([^;]*(LastGoodEnrollKey|_cfg\.EnrollKey)/, 'Worker.cs never logs the key or puts it in diagnostics');
 });
 
+test('the agent harness never crashes on a denied registry or an unhandled error', () => {
+  const HARNESS = read('agent/EightWestAgent.Tests/Program.cs');
+  const main = block(HARNESS, 'private static int Main(string[] args)', 'private static int RunAll(string[] args)');
+  assert.match(main, /^\s*private static int Main\(string\[\] args\)\s*\{\s*InstallCrashGuard\(\);/, 'the crash guard is installed before anything runs');
+  assert.match(main, /return RunAll\(args\);\s*\}\s*catch \(Exception ex\)\s*\{[\s\S]*?return CrashExitCode;/, 'an error thrown out of the run becomes an exit code');
+  const guard = block(HARNESS, 'private static void InstallCrashGuard()', 'private static int RunSelf(');
+  assert.match(guard, /SetErrorMode\(SetErrorMode\(0\) \| SEM_FAILCRITICALERRORS \| SEM_NOGPFAULTERRORBOX \| SEM_NOOPENFILEERRORBOX\)/, 'Windows error boxes are off for the harness');
+  assert.match(guard, /AppDomain\.CurrentDomain\.UnhandledException \+=[\s\S]*?Environment\.Exit\(CrashExitCode\);/, 'an error on any thread is written and exits non-zero');
+
+  // Every check against a real registry key runs through RealKeyCheck.
+  assert.ok((HARNESS.match(/RealKeyCheck\("the real-key [a-z ]+ check", \(\) =>/g) || []).length >= 2,
+    'the real-key registry checks run inside RealKeyCheck');
+  const check = block(HARNESS, 'private static void RealKeyCheck(string what, Action body, Action cleanup)', 'internal static string SummaryLine(');
+  assert.match(check, /try \{ body\(\); \}\s*catch \(TestKeyDenied ex\)\s*\{[\s\S]*?\}\s*catch \(Exception ex\)\s*\{\s*_failed\+\+;/,
+    'only a denied test key can be a skip; anything else the body throws is a failure');
+  assert.match(check, /finally\s*\{\s*try \{ cleanup\(\); \} catch \{ \}\s*\}/, 'a clean-up error never replaces the original one');
+  const testKey = block(HARNESS, 'private static void TestKey(Action step)', 'private static void RealKeyCheck(');
+  assert.match(testKey, /try \{ step\(\); \}\s*catch \(UnauthorizedAccessException ex\) \{ throw new TestKeyDenied\(ex\); \}\s*catch \(System\.Security\.SecurityException ex\) \{ throw new TestKeyDenied\(ex\); \}/,
+    'a denial is marked only for the harness\'s own steps on its test key');
+  // The code under test is never run through TestKey, so its access errors stay failures.
+  for (const m of HARNESS.matchAll(/TestKey\(\(\) =>\s*\{?[^;]*;/g)) {
+    assert.doesNotMatch(m[0], /AgentRegistryAcl\.|EnrollKeyGuard\.ApplyTo/, 'the code under test is not wrapped in TestKey');
+  }
+  assert.match(HARNESS, /internal static string TestKeyDeniedKind\(bool sandboxDeclared, bool ci\)\s*\{\s*return sandboxDeclared && !ci \? "skip" : "fail";/,
+    'a denied test key fails by default; it is skipped only in a declared sandbox, never in CI');
+  assert.match(HARNESS, /return EnvFlagOn\(env\("CI"\)\) \|\| EnvFlagOn\(env\("GITHUB_ACTIONS"\)\) \|\| EnvFlagOn\(env\("TF_BUILD"\)\);/, 'CI is recognised from three variables');
+  assert.match(HARNESS, /return skipped > 0 \? passed \+ " passed, " \+ skipped \+ " SKIPPED" : "ALL " \+ passed \+ " ASSERTIONS PASSED";/,
+    'the last line says ALL PASSED only when nothing was skipped');
+});

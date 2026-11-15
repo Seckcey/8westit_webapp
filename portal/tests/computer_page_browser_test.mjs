@@ -764,7 +764,7 @@ try {
     assert.equal(await page.locator('.ep-tabs').count(), 0, 'the old row of six is gone');
     // Overview, as on Windows: no table of recent activity; the whole history is a link in Needs attention
     assert.equal(await page.locator('.ep-section h2', { hasText: 'Recent activity' }).count(), 0, 'no recent table');
-    assert.equal(await page.locator('.ep-section', { has: page.locator('h2', { hasText: 'Needs attention' }) }).locator('a', { hasText: 'View all activity' }).getAttribute('href'), 'native_device.php?id=' + mac + '&tab=activity');
+    assert.equal(await page.locator('.ep-section', { has: page.locator('h2', { hasText: 'Needs attention' }) }).locator('a', { hasText: 'View all activity' }).getAttribute('href'), 'agent.php?id=' + mac + '&tab=activity');
     // Run: one row per check with its button in view, then Services, then a script for an administrator
     await Promise.all([page.waitForURL(/&tab=run$/), tabRow.locator('a', { hasText: /^Run$/ }).click()]);
     assert.equal(await tabRow.locator('a[aria-current="page"]').innerText(), 'Run');
@@ -815,13 +815,16 @@ try {
     // old links land on their section: on this page, and from the Windows page's keys
     for (const [from, to, at] of [['tab=services', '&tab=run#services', 'services'], ['tab=performance', '&tab=details#performance', 'performance']]) {
       await page.goto(base + '/native_device.php?id=' + mac + '&' + from);
-      assert.ok(page.url().endsWith('native_device.php?id=' + mac + to), from + ' lands on ' + to + ': ' + page.url());
+      assert.ok(page.url().endsWith('/agent.php?id=' + mac + to), from + ' lands on ' + to + ' at agent.php (P16 slice 5): ' + page.url());
       const box = await page.locator('#' + at).boundingBox();
       assert.ok(box && box.y >= 0 && box.y < 900, '#' + at + ' is in view');
     }
     for (const [key, to] of [['console', '&tab=run'], ['actions', '&tab=run'], ['scripts', '&tab=run'], ['services', '&tab=run#services'], ['performance', '&tab=details#performance'], ['timeline', '&tab=activity'], ['software', '&tab=software'], ['details', '&tab=details'], ['nonsense', '&tab=overview']]) {
       await page.goto(base + '/agent.php?id=' + mac + '&tab=' + key);
-      assert.ok(page.url().endsWith('native_device.php?id=' + mac + to), 'agent.php ?tab=' + key + ' opens ' + to + ': ' + page.url());
+      // the page is printed at this address (P16 slice 5); only a part of a section is a move, so the address names it
+      if (to.includes('#')) assert.ok(page.url().endsWith('/agent.php?id=' + mac + to), 'agent.php ?tab=' + key + ' opens ' + to + ': ' + page.url());
+      else assert.ok(page.url().endsWith('/agent.php?id=' + mac + '&tab=' + key), 'agent.php ?tab=' + key + ' stays put: ' + page.url());
+      assert.equal(await page.locator('.cp-tabs a[aria-current="page"]').getAttribute('data-tab'), to.replace(/^&tab=/, '').replace(/#.*$/, ''), 'agent.php ?tab=' + key + ' opens ' + to);
     }
     // Linux: the same tabs; its checks say why when this computer cannot run one
     await page.goto(base + '/native_device.php?id=' + linux + '&tab=run');
@@ -883,7 +886,7 @@ try {
     assert.equal(await health.locator('.tag').innerText(), 'Finished');
     assert.equal(await health.locator('.ws-tl-detail').innerText(), 'Completed without an error.');
     const healthJob = await jobOf(health);
-    assert.equal(await health.locator('a.ws-tl-link').getAttribute('href'), 'native_device.php?id=' + mac + '&tab=activity&job=' + healthJob + '#result-' + healthJob, 'a link to its result on this page');
+    assert.equal(await health.locator('a.ws-tl-link').getAttribute('href'), 'agent.php?id=' + mac + '&tab=activity&job=' + healthJob + '#result-' + healthJob, 'a link to its result on this page');
     // the waiting one: its row follows it to the end, with the words the history would use
     const logs = rowOf('Recent logs');
     waitingJob = await jobOf(logs);
@@ -971,7 +974,7 @@ try {
       assert.equal(await page.locator('#ep-tile-title').innerText(), 'Recent logs', label + 'the check still waiting');
       assert.equal(await stateWords(page).innerText(), 'Waiting', label + 'in the Windows tile\'s words');
       assert.equal(await fold(page).getAttribute('aria-expanded'), 'true', label + 'open the first time');
-      assert.equal(await page.locator('#ep-tile a').getAttribute('href'), 'native_device.php?id=' + mac + '&tab=activity&job=' + followed + '#result-' + followed, label + 'its result on this page');
+      assert.equal(await page.locator('#ep-tile a').getAttribute('href'), 'agent.php?id=' + mac + '&tab=activity&job=' + followed + '#result-' + followed, label + 'its result on this page');
       const seen = await look(page);
       assert.ok(seen.edgeWidth === '4px' && seen.edge >= 3 && seen.barDiffers && seen.lifted, label + 'it stands out from the sections: ' + JSON.stringify(seen));
       assert.ok(seen.title >= 4.5 && seen.state >= 4.5 && seen.dot >= 3, label + 'its words and dot read: ' + JSON.stringify(seen));

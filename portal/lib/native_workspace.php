@@ -17,11 +17,13 @@ function mp_native_workspace(array $ctx): void
     $isAdmin = ($user['role'] ?? '') === 'admin';
     $deviceWord = $platform === 'linux' ? 'server' : 'Mac';
     // The same five sections as the Windows page (P16 slice 3). Services is part of Run and Performance part of
-    // Details; native_device.php sends an old ?tab=services or ?tab=performance link to that section.
+    // Details; an old ?tab=services or ?tab=performance link lands on that part of its section.
     $tabs = ['overview' => 'Overview', 'software' => 'Updates and software', 'run' => 'Run', 'activity' => 'Activity', 'details' => 'Details'];
     $tab = ['services' => 'run', 'performance' => 'details'][(string)($tab ?? '')] ?? (string)($tab ?? '');
     $tab = isset($tabs[$tab]) ? $tab : 'overview';
-    $url = 'native_device.php?id=' . $id;
+    // Its address is agent.php, as for every computer (P16 slice 5); its forms post to native_device.php.
+    $url = 'agent.php?id=' . $id;
+    $post = 'native_device.php?id=' . $id;
     $data = $snapshot['data'] ?? [];
     $fresh = $snapshot && (time() - (strtotime($snapshot['received_at'] . ' UTC') ?: 0)) <= 180;
     $online = agent_is_online($agent);
@@ -30,8 +32,8 @@ function mp_native_workspace(array $ctx): void
     $config = mp_native_config();
     $decisions = [];
     foreach (array_keys(mp_native_operations()) as $op) $decisions[$op] = mp_native_operation_decision($agent, $op, (string)$user['role'], $config);
-    $formStart = static function (string $op) use ($csrf, $url): void { ?>
-      <form method="post" action="<?= e($url) ?>" data-ep-operation="<?= e($op) ?>"><input type="hidden" name="csrf" value="<?= e($csrf) ?>"><input type="hidden" name="operation" value="<?= e($op) ?>"><input type="hidden" name="request_key" value="<?= bin2hex(random_bytes(16)) ?>">
+    $formStart = static function (string $op) use ($csrf, $post): void { ?>
+      <form method="post" action="<?= e($post) ?>" data-ep-operation="<?= e($op) ?>"><input type="hidden" name="csrf" value="<?= e($csrf) ?>"><input type="hidden" name="operation" value="<?= e($op) ?>"><input type="hidden" name="request_key" value="<?= bin2hex(random_bytes(16)) ?>">
     <?php };
     $checkButton = static function (string $op, string $label, bool $primary = false) use ($formStart, $decisions): void {
         $decision = $decisions[$op]; $formStart($op); ?>
@@ -173,7 +175,7 @@ function mp_native_workspace(array $ctx): void
             // assets/js/endpoint.js reads it as it reads the page's rows (GET only); the tile follows those reads.
             // The others still waiting or running are counted here, as the page loads ("· 1 more running"), and are
             // never read for the tile: a tab reads only what it read before, plus this one job.
-            // The choice is kept under the signed-in person's id from native_device.php; with none, nothing is kept.
+            // The choice is kept under the signed-in person's id from the page; with none, nothing is kept.
             $tileJobs = array_values(array_filter($history, static fn(array $job): bool => mp_endpoint_status($job)[1] === 'pending'));
             $tileUid = (int)($user['id'] ?? 0);
             if ($tileJobs): $tileJob = $tileJobs[0]; $tileId = (int)$tileJob['id']; ?>
@@ -194,7 +196,7 @@ function mp_native_workspace(array $ctx): void
       <?php endif; ?>
       <footer class="ep-footer"><span>Agent <?= e($agent['agent_version']) ?></span><button type="button" class="ep-link" data-ep-open="westy">Need help? Ask Westy</button></footer>
       <?php if (isset($last['services'])): ?><datalist id="ep-service-names"><?php foreach(mp_endpoint_result($last['services'])['rows'] as $service): ?><option value="<?= e($service[0]) ?>"><?= e($service[2] ?? '') ?></option><?php endforeach; ?></datalist><?php endif; ?>
-      <?php mp_native_workspace_dialogs($agent,$user,$decisions,$formStart,$csrf,$healthPreview,$previewKey,$advice,$url); ?>
+      <?php mp_native_workspace_dialogs($agent,$user,$decisions,$formStart,$csrf,$healthPreview,$previewKey,$advice,$post); ?>
     </div>
     <script src="assets/js/endpoint.js?v=<?= MP_ASSET_VER ?>-ep3" defer></script>
     <script src="assets/js/computer_alerts.js?v=<?= MP_ASSET_VER ?>-oa3" defer></script>
@@ -246,7 +248,7 @@ function mp_native_workspace_disks(array $disks, bool $all): void
     mp_endpoint_table(['Filesystem','Type','Capacity','Available','Used'],$rows,'No storage readings reported.',$all);
 }
 
-function mp_native_workspace_dialogs(array $agent,array $user,array $decisions,callable $formStart,string $csrf,array $healthPreview,string $previewKey,?array $advice,string $url): void
+function mp_native_workspace_dialogs(array $agent,array $user,array $decisions,callable $formStart,string $csrf,array $healthPreview,string $previewKey,?array $advice,string $post): void
 {
     $id=(int)$agent['id'];$name=(string)($agent['display_name']?:$agent['hostname']);$platform=mp_agent_platform($agent);
     $actions=[
@@ -274,7 +276,7 @@ function mp_native_workspace_dialogs(array $agent,array $user,array $decisions,c
       <?php endif; ?></dialog>
     <?php endforeach; ?>
     <dialog class="ep-drawer" id="ep-dialog-westy" aria-labelledby="ep-dialog-title-westy"><button type="button" class="ep-close" data-ep-close aria-label="Close"><?= mp_endpoint_icon('close') ?></button><h2 id="ep-dialog-title-westy">Ask Westy</h2><p>Describe the problem. Westy can suggest a check or draft a script for you to review.</p>
-      <form method="post" action="<?= e($url) ?>"><input type="hidden" name="csrf" value="<?= e($csrf) ?>"><input type="hidden" name="action" value="westy_advice"><input type="hidden" name="preview_key" value="<?= e($previewKey) ?>"><label>What is happening?<textarea name="problem" maxlength="2000" rows="5" required></textarea></label><p class="ep-muted">Your description will be sent to the configured AI provider. Logs and previous action output are not shared automatically.</p>
+      <form method="post" action="<?= e($post) ?>"><input type="hidden" name="csrf" value="<?= e($csrf) ?>"><input type="hidden" name="action" value="westy_advice"><input type="hidden" name="preview_key" value="<?= e($previewKey) ?>"><label>What is happening?<textarea name="problem" maxlength="2000" rows="5" required></textarea></label><p class="ep-muted">Your description will be sent to the configured AI provider. Logs and previous action output are not shared automatically.</p>
       <?php if ($healthPreview): ?><details class="ep-disclosure"><summary>Review optional health readings</summary><pre class="ep-output"><?= e(json_encode($healthPreview,JSON_PRETTY_PRINT|JSON_UNESCAPED_SLASHES)) ?></pre></details><label class="ep-checkbox"><input type="checkbox" name="share_health" value="1">Include these health readings</label><?php endif; ?><button class="ep-button ep-button-primary">Ask Westy</button></form>
       <?php if ($advice): ?><section data-ep-advice><h3>Westy's suggestion</h3><p><?= e($advice['summary']) ?></p><p><?= e($advice['rationale']) ?></p><?php if ($advice['next_check']!=='none'&&isset($decisions[$advice['next_check']])): $next=$advice['next_check'];$formStart($next); ?><button class="ep-button"<?= $decisions[$next]['ok']?'':' disabled' ?>><?= e(mp_endpoint_operation_label($next)) ?></button></form><?php endif; ?><?php if ($advice['shell_script']!==''): ?><p><button type="button" class="ep-button" data-ep-open="command">Review suggested script</button></p><?php endif; ?></section><?php endif; ?>
     </dialog>
