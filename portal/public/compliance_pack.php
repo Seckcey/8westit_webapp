@@ -79,6 +79,11 @@ layout_header('Compliance pack · ' . (string)$client['name'], $user, false);
   body { background: #fff; }
   .card { break-inside: avoid; }
 </style>
+<?php /* The client's pages, where every page of this client has them; on screen only, never in the printed pack. */ ?>
+<div class="no-print">
+<?= mp_crumbs([['Clients & computers', 'clients.php'], [(string)$client['name'], 'client.php?id=' . (int)$clientId]]) ?>
+<?= mp_tabs((string)$client['name'], client_dashboard_tab_family($user, (int)$clientId), 'compliance_pack.php?id=' . (int)$clientId) ?>
+</div>
 <div class="page-head">
   <h2><?= e((string)$client['name']) ?> — Compliance evidence pack</h2>
   <div class="stat-pills no-print">
@@ -100,8 +105,6 @@ layout_header('Compliance pack · ' . (string)$client['name'], $user, false);
       <a class="pill" href="compliance_export.php?id=<?= (int)$clientId ?>&amp;framework=<?= e((string)$framework) ?>&amp;range=<?= (int)$days ?>">Export CSV</a>
       <button type="button" class="pill" id="mp-print-btn">Print / PDF</button>
     <?php endif; ?>
-    <a class="pill" href="client_report.php?id=<?= (int)$clientId ?>">Client report</a>
-    <a class="pill" href="client.php?id=<?= (int)$clientId ?>">Open client</a>
   </div>
 </div>
 

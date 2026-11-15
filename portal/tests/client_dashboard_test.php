@@ -424,24 +424,36 @@ check(str_contains($renderedHtml, 'Alice &amp; Bob'), 'last user is HTML-escaped
 check(str_contains($renderedHtml, 'Windows &quot;Enterprise&quot;'), 'operating system is attribute-safe escaped text');
 check(substr_count($renderedHtml, '<th>') === 7, 'desktop table exposes the seven approved controlled columns');
 check(str_contains($renderedHtml, 'aria-label="Client computer summary"'), 'summary has an accessible name');
-check(str_contains($renderedHtml, 'href="clients.php">View all clients'), 'valid view includes the accessible client-list return link');
+check(str_contains($renderedHtml, '<nav class="mp-crumbs" aria-label="Breadcrumb"><ol><li><a href="clients.php">Clients &amp; computers</a></li></ol></nav>'),
+    'valid view includes the accessible client-list return link, as the crumb');
 check(str_contains($renderedHtml, 'href="remote.php?id=11"'), 'existing allowed Remote In action is retained');
-check(!str_contains($renderedHtml, 'Network monitoring'), 'non-admin client view does not expose network monitoring setup');
+check(!str_contains($renderedHtml, 'network_integrations.php') && !str_contains($renderedHtml, 'mp-tabs'), 'with no tabs handed over, no row and no network monitoring setup');
 
-// The head: the name, one line of counts, number tiles, and the less-used links in one menu.
+// The head: the name, one line of counts, and number tiles; the client's other pages are its row of tabs.
 check(!str_contains($renderedHtml, 'Client dashboard') && !str_contains($renderedHtml, 'read-only operator view'), 'no eyebrow above the name and no footer sentence');
 check(str_contains($renderedHtml, '<p class="page-sub">1 computer. 1 online, 0 offline.</p>'), 'one line counts the computers, with the singular');
 check(preg_match('/<div class="client-tiles" role="group" aria-label="Client computer summary">\s*<div class="mp-tile mp-tile-nobar"><div class="mp-tile-label">Online<\/div><div class="mp-tile-val">1<\/div><\/div>\s*<div class="mp-tile mp-tile-nobar"><div class="mp-tile-label">Offline<\/div><div class="mp-tile-val">0<\/div><\/div>/', $renderedHtml) === 1,
     'online and offline are number tiles');
 check(!str_contains($renderedHtml, 'stat-pills') && !str_contains($renderedHtml, 'pill-on'), 'the old pills are gone');
 check(substr_count($renderedHtml, 'mp-tile-label">Updates waiting<') === 1, 'with updates switched on there is an Updates waiting tile');
-check(!str_contains($renderedHtml, '>Monitoring</a>') && !str_contains($renderedHtml, 'Manage Users for This Client'), 'without the route handing them over, the two administrator links are not drawn');
-check(preg_match('/<details class="client-more">\s*<summary class="btn-ghost" aria-label="More for &lt;script&gt;Client &amp; Co&lt;\/script&gt;">More<\/summary>/', $renderedHtml) === 1, 'the More menu is named for its client, escaped');
-$menu = substr($renderedHtml, (int)strpos($renderedHtml, '<div class="client-more-menu">'));
-$menu = substr($menu, 0, (int)strpos($menu, '</details>'));
-check(str_contains($menu, 'href="bitdefender.php?tab=computers&amp;client_id=7">Protection</a>') && str_contains($menu, 'href="clients.php">View all clients</a>')
-    && !str_contains($menu, 'network_integrations.php'), 'the menu holds Protection and View all clients, and no network link for a non-administrator');
+check(!str_contains($renderedHtml, 'Manage Users for This Client'), 'without the route handing it over, the people link is not drawn');
+check(!str_contains($renderedHtml, 'client-more') && !str_contains($renderedHtml, '>More<') && !str_contains($renderedHtml, 'View all clients'),
+    'the old More menu is gone: its places are tabs, and the way back to every client is the crumb');
 check(substr_count($renderedHtml, 'class="btn-primary"') === 1, 'one filled button on the page head');
+
+// The row: the tabs the route offers this reader, named for the client (escaped), Computers marked, under the head.
+$techTabs = mp_tab_family('client', ['role' => 'tech'], [], ['client' => 7]);
+ob_start();
+render_client_dashboard_content(['id' => 7, 'name' => '<script>Client & Co</script>'], $renderGroups, 1, 1, true, $techTabs);
+$rowHtml = (string)ob_get_clean();
+$row = substr($rowHtml, (int)strpos($rowHtml, '<nav class="seg mp-tabs"'));
+$row = substr($row, 0, (int)strpos($row, '</nav>') + 6);
+check($row === '<nav class="seg mp-tabs" aria-label="&lt;script&gt;Client &amp; Co&lt;/script&gt;">'
+    . '<a class="seg-btn is-on" href="client.php?id=7" aria-current="page">Computers</a><a class="seg-btn" href="alerts.php?client=7">Alerts</a>'
+    . '<a class="seg-btn" href="patches.php?client=7">Updates</a><a class="seg-btn" href="bitdefender.php?tab=computers&amp;client_id=7">Protection</a>'
+    . '<a class="seg-btn" href="client_report.php?id=7">Report</a></nav>', 'a technician\'s row: computers (marked), alerts, updates, Protection and report, named for the client');
+check(strpos($rowHtml, '</h1>') < strpos($rowHtml, '<nav class="seg mp-tabs"') && strpos($rowHtml, '<nav class="seg mp-tabs"') < strpos($rowHtml, 'class="client-tiles"'),
+    'the row sits under the head and above the tiles');
 
 // Updates waiting counts computers, from the same update state each row shows.
 $updateGroups = ['A' => [
@@ -461,41 +473,44 @@ render_client_dashboard_content(['id' => 7, 'name' => 'Managed'], $updateGroups,
 $noPatchHtml = (string)ob_get_clean();
 check(!str_contains($noPatchHtml, 'Updates waiting') && substr_count($noPatchHtml, 'class="mp-tile ') === 2, 'with updates switched off there is no Updates waiting tile, only Online and Offline');
 
-// The two administrator links are drawn beside the other actions when the route hands them over.
+// The people link is drawn beside the other actions when the route hands it over.
+$adminTabs = mp_tab_family('client', ['role' => 'admin'], [], ['client' => 7]);
 ob_start();
-render_client_dashboard_content(['id' => 7, 'name' => 'Managed'], $updateGroups, 2, 4, true, true,
-    ['monitoring' => 'customer_monitoring.php?id=7', 'people' => 'https://id.example.test/settings.php?section=people&customer_id=abc"><script>']);
+render_client_dashboard_content(['id' => 7, 'name' => 'Managed'], $updateGroups, 2, 4, true, $adminTabs,
+    ['people' => 'https://id.example.test/settings.php?section=people&customer_id=abc"><script>']);
 $linksHtml = (string)ob_get_clean();
 $actions = substr($linksHtml, (int)strpos($linksHtml, '<div class="client-dashboard-actions">'));
-$actions = substr($actions, 0, (int)strpos($actions, '<details class="client-more">'));
-check(str_contains($actions, '<a class="btn-ghost" href="customer_monitoring.php?id=7">Monitoring</a>'), 'Monitoring sits with the client\'s actions');
+$actions = substr($actions, 0, (int)strpos($actions, '</div>'));
 check(str_contains($actions, '>Manage Users for This Client</a>') && str_contains($actions, 'title="8 West ID checks your current access to this client. Saving owner intent does not confirm delivery or acceptance."'),
     'the people link keeps its name, and its note is on the link');
 check(!str_contains($linksHtml, '"><script>') && str_contains($actions, 'customer_id=abc&quot;&gt;&lt;script&gt;'), 'the address handed over is escaped');
-check(strpos($actions, 'Add computer') < strpos($actions, '>Monitoring<') && strpos($actions, '>Monitoring<') < strpos($actions, 'Manage Users for This Client'), 'Add computer first, then Monitoring, then people');
-check(str_contains($linksHtml, 'href="network_integrations.php?id=7">Network monitoring</a>'), 'an administrator\'s More menu has Network monitoring');
-foreach ([['monitoring' => ['x'], 'people' => 7], ['monitoring' => null], []] as $bad) {
+check(strpos($actions, 'Add computer') < strpos($actions, 'Manage Users for This Client') && !str_contains($actions, 'Monitoring'), 'Add computer first, then people; monitoring is a tab now');
+check(str_contains($linksHtml, '<a class="seg-btn" href="network_integrations.php?id=7">Network</a>')
+    && str_contains($linksHtml, '<a class="seg-btn" href="customer_monitoring.php?id=7">Monitoring settings</a>'),
+    'an administrator\'s row has the client\'s network monitoring and its monitoring settings');
+foreach ([['monitoring' => ['x'], 'people' => 7], ['monitoring' => 'customer_monitoring.php?id=7'], ['people' => null], []] as $bad) {
     ob_start();
-    render_client_dashboard_content(['id' => 7, 'name' => 'Managed'], [], 0, 0, false, false, $bad);
+    render_client_dashboard_content(['id' => 7, 'name' => 'Managed'], [], 0, 0, false, [], $bad);
     $badHtml = (string)ob_get_clean();
-    check(!str_contains($badHtml, '>Monitoring</a>') && !str_contains($badHtml, 'Manage Users for This Client'), 'a link that is not an address is not drawn');
+    check(!str_contains($badHtml, 'customer_monitoring.php') && !str_contains($badHtml, 'Manage Users for This Client'), 'a link that is not an address is not drawn, and a handed-over monitoring link is no button');
 }
+ob_start();
+render_client_dashboard_content(['id' => 99, 'name' => '8 West Reclaimed Devices'], [], 0, 0, false);
+$noActionsHtml = (string)ob_get_clean();
+check(!str_contains($noActionsHtml, 'page-head-actions'), 'with nothing to do, the head has no empty actions box');
 $clientRoute = file_get_contents(__DIR__ . '/../public/client.php') ?: '';
-check(substr_count($clientRoute, "if ((\$user['role'] ?? '') === 'admin')") === 2
-    && str_contains($clientRoute, "if ((\$user['role'] ?? '') === 'admin') \$adminLinks['monitoring'] = 'customer_monitoring.php?id=' . \$clientId;")
-    && str_contains($clientRoute, "if (\$ownerStatusUrl !== null) \$adminLinks['people'] = \$ownerStatusUrl;"), 'the route still gives both links to administrators only');
+check(substr_count($clientRoute, "if ((\$user['role'] ?? '') === 'admin')") === 1
+    && str_contains($clientRoute, "if (\$ownerStatusUrl !== null) \$adminLinks['people'] = \$ownerStatusUrl;")
+    && str_contains($clientRoute, 'client_dashboard_tab_family($user, $clientId), $adminLinks);'), 'the route still gives the people link to administrators only, and hands the view the tabs for this reader');
 check(!str_contains($clientRoute, "echo '<p><a class=\"btn-ghost\""), 'nothing is printed above the client\'s name');
 
 ob_start();
-render_client_dashboard_content(['id' => 7, 'name' => 'Managed'], [], 0, 0, false, true);
+render_client_dashboard_content(['id' => 7, 'name' => 'Managed'], [], 0, 0, false, $adminTabs);
 $adminHtml = (string)ob_get_clean();
 check(str_contains($adminHtml, '<p class="page-sub">No computers yet.</p>') && !str_contains($adminHtml, 'client-tiles')
     && str_contains($adminHtml, 'aria-label="Client computer summary"'), 'a client with no computers says so and shows no row of zeros');
-check(
-    str_contains($adminHtml, 'href="network_integrations.php?id=7"')
-        && str_contains($adminHtml, 'Network monitoring'),
-    'admin client view links to the exact client-owned network monitoring page'
-);
+check(str_contains($adminHtml, 'href="network_integrations.php?id=7"') && str_contains($adminHtml, 'aria-label="Managed"'),
+    'admin client view links to the exact client-owned network monitoring page, in a row named for the client');
 
 ob_start();
 render_client_dashboard_content(['name' => 'Empty'], [], 0, 0, false);

@@ -59,15 +59,15 @@ foreach ($groups as &$agents) {
 }
 unset($agents);
 layout_header((string)$client['name'], $user, false);
-// Monitoring and the client's people are an administrator's. The rule is here, exactly as it was; the
-// page body draws the two links beside the client's other actions instead of above its name.
+// The client's people are an administrator's. The rule is here, exactly as it was; the page body draws
+// the link beside the client's other actions. Its other pages are its tabs, each for the readers its
+// link was for (mp_tab_family('client')).
 $adminLinks = [];
-if (($user['role'] ?? '') === 'admin') $adminLinks['monitoring'] = 'customer_monitoring.php?id=' . $clientId;
 if (($user['role'] ?? '') === 'admin') {
     $ownerStatusUrl = mp_managed_customer_web_owner_status_url(db(), tenant_require(), $clientId);
     if ($ownerStatusUrl !== null) $adminLinks['people'] = $ownerStatusUrl;
 }
-render_client_dashboard_content($client, $groups, $online, $total, $patchActive, ($user['role'] ?? '') === 'admin', $adminLinks);
+render_client_dashboard_content($client, $groups, $online, $total, $patchActive, client_dashboard_tab_family($user, $clientId), $adminLinks);
 if ($total === 0) {
     // A client with a setup link and no computer yet: the same "It didn't show up?" help as the setup
     // page, with the way back to that link. Only the link's row number is read, never the link itself.

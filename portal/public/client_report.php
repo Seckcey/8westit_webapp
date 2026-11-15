@@ -217,6 +217,11 @@ $isStaff = in_array($user['role']??'', ['admin','tech'],true);
   body { background: #fff; }
   .card { break-inside: avoid; }
 </style>
+<?php /* The client's pages, where every page of this client has them; on screen only, never in the printed report. */ ?>
+<div class="no-print">
+<?= mp_crumbs([['Clients & computers', 'clients.php'], [(string)$client['name'], 'client.php?id=' . (int)$clientId]]) ?>
+<?= mp_tabs((string)$client['name'], client_dashboard_tab_family($user, (int)$clientId), 'client_report.php?id=' . (int)$clientId) ?>
+</div>
 <div class="cr-page">
 <div class="cr-controls no-print">
   <span class="cr-controls-label">For staff</span>
@@ -226,7 +231,6 @@ $isStaff = in_array($user['role']??'', ['admin','tech'],true);
   <?php endforeach; ?>
   </div>
   <button type="button" class="btn-sm btn-ghost" id="mp-print-btn">Print or save as PDF</button>
-  <a class="btn-sm btn-ghost" href="client.php?id=<?= (int)$clientId ?>">Open client</a>
 </div>
 
 <header class="cr-hero">

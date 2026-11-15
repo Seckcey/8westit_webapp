@@ -43,6 +43,7 @@ layout_header('Client monitoring', $user);
     'crumbs' => [['Clients & computers', 'clients.php'], [(string)$client['name'], 'client.php?id=' . $clientId]],
     'summary' => 'Choose what matters for this client. Site, group and computer policies can override these settings.',
 ]); ?>
+<?= mp_tabs((string)$client['name'], client_dashboard_tab_family($user, $clientId), 'customer_monitoring.php?id=' . $clientId) ?>
 <?php if ($error): ?><div class="alert" role="alert"><?= e($error) ?></div><?php endif; ?>
 <?php if ($flash): ?><div class="alert alert-ok" role="status"><?= e($flash[1]) ?></div><?php endif; ?>
 <?php if ($available): ?>

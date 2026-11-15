@@ -10,7 +10,8 @@
  * B. mp_tab_family() offers each reader the tabs the rail would: Approvals, Compliance packs and
  *    Policies to administrators, Protection and Westy to administrators and technicians, Platform
  *    operations to the house's administrators; Westy's Alert queue only while a queue is open to the
- *    reader, and Compliance packs only while that feature is on. Every address is a real page.
+ *    reader, and Compliance packs only while that feature is on. Every address is a real page. A client's
+ *    own pages (D7) are offered per role exactly as their links were, and each keeps its own check.
  * C. Every page a group lists draws that group's row, marked as itself, and so do the Fix library's own
  *    pages. A page that is still to get its row is named in $pending until it does.
  */
@@ -111,8 +112,56 @@ t('B13: Updates: its three parts, by key, for everyone who can open it',
     array_map(static fn(array $t): array => [$t[0], $t[1], $t[3]], mp_tab_family('updates', $viewer)) === [['Status', 'patches.php', 'status'],
         ['Update plans', 'patches.php?tab=plans', 'plans'], ['Update rules', 'patches.php?tab=rules', 'rules']]
     && mp_tab_family('updates', $tech) === mp_tab_family('updates', $admin));
-$every = ['westy' => ['queue' => $queue], 'reports' => ['compliance' => true]];   // the context that shows each group's every tab
-$groups = ['scripts', 'health', 'policies', 'platform', 'westy', 'reports', 'protection', 'updates'];
+// The client's own pages (D7). Each reader is offered exactly the pages its links were offered before:
+// the client's people and network monitoring were an administrator's, Protection was on every staff
+// reader's client page, and the compliance pack is an administrator's while that feature is on.
+$clientTabs = static fn(array $u, array $context): array => array_map(static fn(array $t): array => [$t[0], $t[1]], mp_tab_family('client', $u, [], $context));
+$forEveryone = [['Computers', 'client.php?id=7'], ['Alerts', 'alerts.php?client=7'], ['Updates', 'patches.php?client=7']];
+$network = [['Network', 'network_integrations.php?id=7']];
+$protection = [['Protection', 'bitdefender.php?tab=computers&client_id=7']];
+$monitoring = [['Monitoring settings', 'customer_monitoring.php?id=7']];
+$report = [['Report', 'client_report.php?id=7']];
+$compliancePack = [['Compliance pack', 'compliance_pack.php?id=7']];
+t('B14: a client\'s administrator is offered every page of the client, the compliance pack only while that feature is on',
+    $clientTabs($admin, ['client' => 7, 'compliance' => true]) === [...$forEveryone, ...$network, ...$protection, ...$monitoring, ...$report, ...$compliancePack]
+    && $clientTabs($admin, ['client' => 7]) === [...$forEveryone, ...$network, ...$protection, ...$monitoring, ...$report]
+    && $clientTabs($admin, ['client' => 7, 'compliance' => 1]) === $clientTabs($admin, ['client' => 7])
+    && $clientTabs($house, ['client' => 7, 'compliance' => true]) === $clientTabs($admin, ['client' => 7, 'compliance' => true]));
+t('B15: a technician is offered the client\'s computers, alerts, updates, Protection and report: no network monitoring, monitoring settings or compliance pack',
+    $clientTabs($tech, ['client' => 7, 'compliance' => true]) === [...$forEveryone, ...$protection, ...$report]
+    && $clientTabs($tech, ['client' => 7]) === $clientTabs($tech, ['client' => 7, 'compliance' => true]));
+t('B16: any other reader (the app has no read-only role today) is offered only the pages that let every signed-in person in',
+    $clientTabs($viewer, ['client' => 7, 'compliance' => true]) === [...$forEveryone, ...$report] && $clientTabs([], ['client' => 7]) === [...$forEveryone, ...$report]);
+t('B17: no client is no tabs, and the client is a whole number above zero',
+    mp_tab_family('client', $admin) === [] && mp_tab_family('client', $admin, [], ['client' => 0]) === []
+    && mp_tab_family('client', $admin, [], ['client' => -7]) === [] && mp_tab_family('client', $admin, [], ['client' => '7']) === []
+    && mp_tabs('Client', mp_tab_family('client', $admin, [], ['client' => 0]), 'client.php?id=0') === '');
+// A tab offered to everyone is a page that lets every signed-in person in; a tab offered to fewer is a page
+// that turns everyone else away on the server. The row decides no access: if a page's own check changes,
+// this says so, and who is offered its tab must change with it.
+$gate = [
+    'client.php' => '$user = require_login($returnTo);',
+    'alerts.php' => '$user = require_login();',
+    'patches.php' => '$user = require_login();',
+    'client_report.php' => '$user = require_login();',
+    'network_integrations.php' => '$user=require_admin($returnTo);',
+    'customer_monitoring.php' => '$user = require_admin();',
+    'compliance_pack.php' => '$user = require_admin();',
+    'bitdefender.php' => "if (!in_array((string)(\$user['role'] ?? ''), ['admin', 'tech'], true)) {",
+];
+$gated = [];
+foreach (mp_tab_family('client', $house, [], ['client' => 7, 'compliance' => true]) as $tab) {
+    $file = explode('?', $tab[1], 2)[0];
+    $source = str_replace("\r\n", "\n", (string)@file_get_contents($portal . '/public/' . $file));
+    if (!isset($gate[$file]) || !str_contains($source, $gate[$file])) $gated[] = $file;
+}
+t('B18: each client tab\'s page keeps the check its readers were chosen by (' . implode(', ', $gated) . ')', $gated === [] && count($gate) === 8);
+t('B19: the compliance pack is offered while that feature is on, as compliance_pack.php itself decides',
+    str_contains(str_replace("\r\n", "\n", (string)file_get_contents($portal . '/public/compliance_pack.php')), "if (!(cfg('compliance', [])['enabled'] ?? false)) {")
+    && str_contains(str_replace("\r\n", "\n", (string)file_get_contents($portal . '/lib/client_dashboard.php')),
+        "return mp_tab_family('client', \$user, [], ['client' => \$clientId, 'compliance' => !empty(cfg('compliance', [])['enabled'])]);"));
+$every = ['westy' => ['queue' => $queue], 'reports' => ['compliance' => true], 'client' => ['client' => 7, 'compliance' => true]];   // the context that shows each group's every tab
+$groups = ['scripts', 'health', 'policies', 'platform', 'westy', 'reports', 'protection', 'updates', 'client'];
 $missing = [];
 foreach ($groups as $group) {
     foreach (mp_tab_family($group, $house, [], $every[$group] ?? []) as $tab) {
@@ -124,7 +173,7 @@ t('B8: every tab is a page that exists (' . implode(', ', $missing) . ')', $miss
 
 /* ── C. Every page of a group draws the group's row, marked as itself. ───────────────────────── */
 $read = static fn(string $file): string => str_replace("\r\n", "\n", (string)file_get_contents($portal . '/' . (str_contains($file, '/') ? $file : 'public/' . $file)));
-$drawnIn = ['bitdefender.php' => 'lib/bitdefender_workspace_view.php'];   // a page whose row its view draws
+$drawnIn = ['bitdefender.php' => 'lib/bitdefender_workspace_view.php', 'client.php' => 'lib/client_dashboard.php'];   // a page whose row its view draws
 $draws = [
     'automation.php' => "mp_tabs('Scripts and fixes', mp_tab_family('scripts', \$user), \$tab, 'fx-tabs')",
     'automation_assistant.php' => "mp_tabs('Scripts and fixes', mp_tab_family('scripts', \$user), 'automation_assistant.php')",
@@ -145,7 +194,15 @@ $draws = [
     // the Fix library's own pages, under Scripts and fixes' Fix library
     'script_catalog.php' => "mp_tabs('Scripts and fixes', mp_tab_family('scripts', \$user), 'library')",
     'script_library.php' => "mp_tabs('Scripts and fixes', mp_tab_family('scripts', \$user), 'library')",
+    // one client's pages, named for the client (the route hands client.php's view the tabs it may offer)
+    'client.php' => "mp_tabs(\$clientName !== '' ? \$clientName : 'Client', \$tabs, 'client.php?id=' . (int)(\$client['id'] ?? 0))",
+    'customer_monitoring.php' => "mp_tabs((string)\$client['name'], client_dashboard_tab_family(\$user, \$clientId), 'customer_monitoring.php?id=' . \$clientId)",
+    'client_report.php' => "mp_tabs((string)\$client['name'], client_dashboard_tab_family(\$user, (int)\$clientId), 'client_report.php?id=' . (int)\$clientId)",
+    'compliance_pack.php' => "mp_tabs((string)\$client['name'], client_dashboard_tab_family(\$user, (int)\$clientId), 'compliance_pack.php?id=' . (int)\$clientId)",
 ];
+// A client's Alerts and Updates are the cross-client lists opened on that client by the client filter
+// (lib/client_filter.php): they keep their own rows, and the client stays chosen as the reader moves on.
+$elsewhere = ['alerts.php' => 'mp_client_filter()', 'patches.php' => 'mp_client_filter()'];
 foreach ($draws as $file => $call) {
     t("C1: $file draws its group's row, marked as itself", substr_count($read($drawnIn[$file] ?? $file), $call) === 1);
 }
@@ -153,18 +210,38 @@ t('C1: policy_preview.php shows Policies\' row on the picker and on one computer
 t('C1: Westy\'s pages ask for the queue the reader may open, and bitdefender.php hands its reader to the view',
     str_contains($read('westy.php'), '$queueOpen = mp_westy_hub_queue_open($pdo,$user);') && str_contains($read('westy_diag.php'), '$queueOpen = westy_queue_open_for($pdo, $user);')
     && str_contains($read('bitdefender.php'), "\$model = compact('user', "));
-$pending = [];   // [file => why]: a page a group lists that does not draw the row yet
+t('C1: client.php hands its view the tabs this reader may be offered', str_contains($read('client.php'), 'client_dashboard_tab_family($user, $clientId), $adminLinks);'));
+$pending = [   // [file => why]: a page a group lists that does not draw the row yet
+    'network_integrations.php' => 'the client\'s network pages get the row in D7\'s second part',
+];
 $unlisted = [];
 foreach ($groups as $group) {
     foreach (mp_tab_family($group, $house, [], $every[$group] ?? []) as $tab) {
         $file = explode('?', $tab[1], 2)[0];
-        if (!isset($draws[$file]) && !isset($pending[$file])) $unlisted[] = $file;
+        if (!isset($draws[$file]) && !isset($pending[$file]) && !($group === 'client' && isset($elsewhere[$file]))) $unlisted[] = $file;
     }
 }
 t('C2: every page a group lists draws the row or is named as next (' . implode(', ', array_unique($unlisted)) . ')', $unlisted === []);
 foreach ($pending as $file => $why) {
-    t("C3: $file does not draw the row yet ($why); take it out of \$pending when it does", !str_contains($read($file), 'mp_tab_family('));
+    t("C3: $file does not draw the row yet ($why); take it out of \$pending when it does",
+        !str_contains($read($file), 'mp_tab_family(') && !str_contains($read($file), 'client_dashboard_tab_family('));
 }
+foreach ($elsewhere as $file => $filter) {
+    t("C3: a client's tab to $file opens it on that client, which it reads from the address", str_contains($read($file), $filter));
+}
+t('C4: the client page\'s old Monitoring button and More menu are gone, page and stylesheet',
+    !str_contains($read('lib/client_dashboard.php'), 'client-more') && !str_contains($read('public/assets/css/client.css'), 'client-more')
+    && !str_contains($read('lib/client_dashboard.php'), '>Monitoring</a>') && !str_contains($read('client.php'), "\$adminLinks['monitoring']"));
+t('C4: the report and the compliance pack link to the client and its report by the row and the crumb, not by their own buttons',
+    !str_contains($read('client_report.php'), '>Open client</a>') && !str_contains($read('compliance_pack.php'), '>Open client</a>')
+    && !str_contains($read('compliance_pack.php'), '>Client report</a>'));
+$onScreen = static fn(string $file): string => "<div class=\"no-print\">\n<?= mp_crumbs([['Clients & computers', 'clients.php'], [(string)\$client['name'], 'client.php?id=' . (int)\$clientId]]) ?>\n"
+    . "<?= mp_tabs((string)\$client['name'], client_dashboard_tab_family(\$user, (int)\$clientId), '$file?id=' . (int)\$clientId) ?>\n</div>\n";
+t('C6: on the report and the compliance pack the crumb and the row lead the page, for the screen and never the printed page',
+    str_contains($read('client_report.php'), $onScreen('client_report.php') . '<div class="cr-page">')
+    && str_contains($read('compliance_pack.php'), $onScreen('compliance_pack.php') . '<div class="page-head">')
+    && str_contains($read('client_report.php'), '.topbar, .foot, .no-print { display: none !important; }')
+    && str_contains($read('compliance_pack.php'), '.topbar, .foot, .no-print { display: none !important; }'));
 t('C4: Scripts and fixes\' old hand-built row is gone', !str_contains($read('automation.php'), 'role="navigation" aria-label="Scripts and fixes"')
     && !str_contains($read('policies.php'), 'role="tablist"'));
 $css = $read('public/assets/css/app.css'); $js = $read('public/assets/js/app.js');
