@@ -157,7 +157,8 @@ function native_auto_update_admit(PDO $pdo, array $identity): void
 /** Skip paused update jobs without expiring them or starving later diagnostics. */
 function native_update_claim_deferred(PDO $pdo, array $agent, array $job): bool
 {
-    if (script_runs_job_is_linked($pdo, (int)$job['id'], (int)$agent['id'])) return true;
+    $jobId = (int)($job['id'] ?? 0);
+    if (script_runs_job_is_linked($pdo, $jobId, (int)$agent['id'])) return true;
     if (!mp_native_is_job((string)$job['job_type'])) return false;
     try {
         $payload = json_decode((string)$job['payload'], true, 16, JSON_THROW_ON_ERROR);
@@ -167,7 +168,7 @@ function native_update_claim_deferred(PDO $pdo, array $agent, array $job): bool
         $busy = $pdo->prepare("SELECT 1 FROM jobs WHERE agent_id=? AND status='running' LIMIT 1 FOR UPDATE");
         $busy->execute([(int)$agent['id']]);
         if ($busy->fetchColumn() !== false) return true;
-        $auto = native_auto_update_receipt($pdo, tenant_require(), (int)$agent['id'], (int)$job['id']);
+        $auto = $jobId > 0 ? native_auto_update_receipt($pdo, tenant_require(), (int)$agent['id'], $jobId) : null;
         return $auto !== null && !native_auto_update_claim_allowed($pdo, $agent, $job, $auto);
     } catch (Throwable $e) { return true; }
 }

@@ -1216,7 +1216,9 @@ function self_healing_v2_claim_refusal_apply(
 /** Expire one locked abandoned queued/running repair and its dispatched outcome in this transaction. */
 function self_healing_v2_apply_abandoned_job_row(PDO $pdo, array $row, int $nowTs): array
 {
-    script_runs_assert_legacy_job($pdo, (int)($row['confirmed_job_id'] ?? 0));
+    if (script_runs_job_is_linked($pdo, (int)($row['confirmed_job_id'] ?? 0))) {
+        return ['updated' => false, 'state' => (string)($row['outcome_state'] ?? 'dispatched'), 'reason_code' => 'script_run_linked'];
+    }
     self_healing_v2_require_transaction($pdo);
     if (!self_healing_v2_job_abandoned($row, $nowTs)) {
         return ['updated' => false, 'state' => 'dispatched', 'reason_code' => 'waiting_job'];
@@ -1255,7 +1257,9 @@ function self_healing_v2_apply_abandoned_job_row(PDO $pdo, array $row, int $nowT
 /** Convert a locked dispatched row and its job evidence into one compare-and-set transition. */
 function self_healing_v2_apply_job_row(PDO $pdo, array $row, int $nowTs): array
 {
-    script_runs_assert_legacy_job($pdo, (int)($row['confirmed_job_id'] ?? 0));
+    if (script_runs_job_is_linked($pdo, (int)($row['confirmed_job_id'] ?? 0))) {
+        return ['updated' => false, 'state' => (string)($row['outcome_state'] ?? 'dispatched'), 'reason_code' => 'script_run_linked'];
+    }
     $runId = (int)($row['automation_run_id'] ?? 0);
     $job = !empty($row['confirmed_job_id']) ? [
         'status' => $row['job_status'] ?? null,
@@ -1356,7 +1360,9 @@ function self_healing_v2_outcome_reconcile_one(PDO $pdo, int $automationRunId, ?
             [$automationRunId, $tid]
         )->fetch();
         if (!$row) return ['updated' => false, 'state' => '', 'reason_code' => 'no_outcome'];
-        script_runs_assert_legacy_job($pdo, (int)($row['job_id'] ?? $row['confirmed_job_id'] ?? 0));
+        if (script_runs_job_is_linked($pdo, (int)($row['job_id'] ?? $row['confirmed_job_id'] ?? 0))) {
+            return ['updated' => false, 'state' => (string)$row['outcome_state'], 'reason_code' => 'script_run_linked'];
+        }
         // Sample default wall time only after the authoritative job/evidence snapshot is locked. A
         // completion committed at the next second can therefore never appear to be future evidence.
         // The tenant sweep passes NULL through so a long batch also cannot freeze time across rows.
@@ -1463,10 +1469,15 @@ function self_healing_v2_outcomes_reconcile_tenant(PDO $pdo, int $limit = 100, ?
         [$tid, $selectionAt, $selectionAt, $selectionAt]
     )->fetchAll(PDO::FETCH_COLUMN);
     $counts = ['attempted' => 0, 'updated' => 0, 'unchanged' => 0, 'failed' => 0];
+    $linkedLogged = false;
     foreach ($ids as $id) {
         $counts['attempted']++;
         try {
             $result = self_healing_v2_outcome_reconcile_one($pdo, (int)$id, $nowTs);
+            if (($result['reason_code'] ?? '') === 'script_run_linked' && !$linkedLogged) {
+                error_log('[milepost] Self-healing sweep skipped linked script-run jobs for tenant ' . $tid);
+                $linkedLogged = true;
+            }
             $counts[!empty($result['updated']) ? 'updated' : 'unchanged']++;
         } catch (Throwable $e) {
             $counts['failed']++;

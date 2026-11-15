@@ -261,7 +261,7 @@ try {
   await writeFile(path.join(fixtureRoot,'hub','lib','render.php'),hubPhpShell);
   await writeFile(path.join(fixtureRoot,'hub','lib','native_management.php'),"<?php function mp_native_job_visibility_sql(): string { return '1=1'; }");
   for (const file of ['westy_hub.php','activity_events.php','westy_feedback.php','westy_feedback_render.php',
-    'westy_opportunities_render.php','westy_adaptive.php','endpoint_terminal_policy.php','westy_alert_queue.php','westy_queue_policy.php']) {
+    'westy_opportunities_render.php','westy_adaptive.php','endpoint_terminal_policy.php','westy_alert_queue.php','westy_queue_policy.php','script_runs.php']) {
     await writeFile(path.join(fixtureRoot,'hub','lib',file),await readFile(path.join(PORTAL,'lib',file)));
   }
   await writeFile(path.join(fixtureRoot,'hub','public','westy.php'),await readFile(path.join(PUBLIC,'westy.php')));

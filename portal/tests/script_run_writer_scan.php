@@ -4,10 +4,34 @@ declare(strict_types=1);
 
 function sr_scan_tokens(string $source): array
 {
-    $out = []; $line = 1;
-    foreach (token_get_all($source) as $token) {
+    $out = []; $line = 1; $raw = token_get_all($source);
+    for ($i = 0; $i < count($raw); $i++) {
+        $token = $raw[$i];
         $text = is_array($token) ? $token[1] : $token;
         $kind = is_array($token) ? $token[0] : 0;
+        // Treat a complete string as one token. In particular a heredoc ends at
+        // T_END_HEREDOC, never at the next double quote in unrelated PHP code.
+        if ($kind === T_START_HEREDOC || ($kind === 0 && $text === '"')) {
+            $heredoc = $kind === T_START_HEREDOC;
+            $nowdoc = $heredoc && preg_match('/<<<\s*\'/', $text) === 1;
+            $decoded = ''; $closed = false;
+            while (isset($raw[++$i])) {
+                $part = $raw[$i];
+                $partText = is_array($part) ? $part[1] : $part;
+                $partKind = is_array($part) ? $part[0] : 0;
+                $text .= $partText;
+                if (($heredoc && $partKind === T_END_HEREDOC) || (!$heredoc && $part === '"')) {
+                    $closed = true; break;
+                }
+                $decoded .= $partKind === T_ENCAPSED_AND_WHITESPACE
+                    ? ($nowdoc ? $partText : sr_scan_literal('"' . $partText . '"'))
+                    : '{{' . $partText . '}}';
+            }
+            if (!$closed) throw new RuntimeException('Unterminated PHP string while scanning');
+            $out[] = ['kind' => T_CONSTANT_ENCAPSED_STRING, 'text' => $text, 'line' => $line, 'decoded' => $decoded];
+            $line += substr_count($text, "\n");
+            continue;
+        }
         if (!in_array($kind, [T_WHITESPACE, T_COMMENT, T_DOC_COMMENT, T_OPEN_TAG, T_CLOSE_TAG], true)) {
             $out[] = ['kind' => $kind, 'text' => $text, 'line' => $line];
         }
@@ -32,8 +56,7 @@ function sr_scan_expression(array $tokens): string
 {
     $sql = '';
     foreach ($tokens as $token) {
-        if ($token['kind'] === T_CONSTANT_ENCAPSED_STRING) $sql .= sr_scan_literal($token['text']);
-        elseif ($token['kind'] === T_ENCAPSED_AND_WHITESPACE) $sql .= $token['text'];
+        if ($token['kind'] === T_CONSTANT_ENCAPSED_STRING) $sql .= $token['decoded'] ?? sr_scan_literal($token['text']);
         elseif (in_array($token['text'], ['.', '"', '(', ')'], true)) continue;
         else $sql .= '{{' . $token['text'] . '}}';
     }
@@ -71,24 +94,42 @@ function sr_scan_jobs_alias(string $sql): ?string
     // Do not mistake SQL string values or comments for table names. Preserve the named slot.
     $flat = preg_replace('/\'(?:\\\\.|[^\'\\\\])*\'|"(?:\\\\.|[^"\\\\])*"|\/\*[\s\S]*?\*\/|--[^\n]*|\#[^\n]*/', ' ', $sql);
     $flat = str_replace('`', '', (string)$flat);
-    if (preg_match_all('/\bUPDATE\b/i', $flat) > 1 && preg_match('/\bjobs\b|\{\{/', $flat)) {
+    // SQL must start at the beginning of the decoded expression. Words such as
+    // "Windows Update" in HTML, scripts and long prompt concatenations are not SQL.
+    if (!preg_match('/^\s*UPDATE\b/i', $flat)) return null;
+    if (!preg_match('/^\s*UPDATE\s+(?:LOW_PRIORITY\s+|IGNORE\s+)*([\s\S]*?)\bSET\b(?=\s+(?:[a-z_][a-z0-9_]*\s*\.\s*)?[a-z_][a-z0-9_]*\s*=)/i', $flat, $match)) return null;
+    if (preg_match('/;\s*UPDATE\b/i', $flat) && preg_match('/\bjobs\b|\{\{/', $flat)) {
         throw new RuntimeException('Multiple UPDATEs in one SQL expression need individual classification');
     }
-    if (preg_match('/^\s*UPDATE(?:\s*$|\s+(?:`?jobs`?|\{\{)[^;]*$)/i', $flat)
-        && !preg_match('/\bSET\b/i', $flat)) {
-        throw new RuntimeException('Unresolved UPDATE fragment needs a reviewed query builder');
+    // Table identifiers must be literal, including sprintf/vsprintf formats.
+    // Do not infer a table name from separate arguments or runtime values.
+    if (preg_match('/(?:^|\bJOIN\s+|[,\(]\s*)\s*%/i', $match[1])) {
+        throw new RuntimeException('Formatted UPDATE table must be literal');
     }
-    if (!preg_match('/\bUPDATE\s+(?:LOW_PRIORITY\s+|IGNORE\s+)*([\s\S]*?)\bSET\b/i', $flat, $match)) return null;
     if (str_contains($match[1], '{{')) throw new RuntimeException('Unresolved dynamic UPDATE table');
-    if (!preg_match('/(?:^|\bJOIN\s+|[,\(]\s*)(?:[a-z_][a-z0-9_]*\.)?jobs\b(?:\s+(?:AS\s+)?([a-z_][a-z0-9_]*))?/i', trim($match[1]), $job)) return null;
-    $alias = strtolower($job[1] ?? 'jobs');
-    $alias = in_array($alias, ['join','left','right','inner','cross','on','using','set'], true) ? 'jobs' : $alias;
-    if (!preg_match('/^(?:[a-z_][a-z0-9_]*\.)?jobs\b/i', ltrim($match[1], " \t\r\n("))) {
-        $set = preg_split('/\bSET\b/i', $flat, 2)[1] ?? '';
-        $set = preg_split('/\bWHERE\b/i', $set, 2)[0];
-        if (!preg_match('/(?:^|,)\s*' . preg_quote($alias, '/') . '\.[a-z_][a-z0-9_]*\s*=/i', $set)) return null;
+    if (!preg_match_all('/(?:^|\bJOIN\s+|[,\(]\s*)(?:[a-z_][a-z0-9_]*\.)?jobs\b(?:\s+(?:AS\s+)?((?!(?:join|left|right|inner|outer|cross|straight_join|on|using|set)\b)[a-z_][a-z0-9_]*))?/i', trim($match[1]), $jobs, PREG_SET_ORDER)) return null;
+    $set = substr($flat, strlen($match[0]));
+    $assignments = []; $depth = 0; $start = 0;
+    for ($i = 0; $i < strlen($set); $i++) {
+        if ($set[$i] === '(') $depth++;
+        elseif ($set[$i] === ')') $depth--;
+        elseif ($set[$i] === ',' && $depth === 0) {
+            $assignments[] = substr($set, $start, $i - $start); $start = $i + 1;
+        }
     }
-    return $alias;
+    $assignments[] = substr($set, $start);
+    // Unqualified assignments may belong to jobs. Only a SET list whose
+    // assignments all explicitly address other aliases is provably read-only,
+    // even when jobs is first. Commas/comparisons inside RHS functions are not assignments.
+    $updated = [];
+    foreach ($jobs as $job) {
+        $alias = strtolower(($job[1] ?? '') !== '' ? $job[1] : 'jobs');
+        foreach ($assignments as $assignment) {
+            if (preg_match('/^\s*(?:' . preg_quote($alias, '/') . '\s*\.\s*)?[a-z_][a-z0-9_]*\s*=/i', $assignment)) $updated[$alias] = true;
+        }
+    }
+    if (count($updated) > 1) throw new RuntimeException('Multiple updated jobs aliases need individual classification');
+    return $updated ? array_key_first($updated) : null;
 }
 
 /** Returns every writer, with proof that its SQL expression is the reviewed builder argument. */
@@ -117,26 +158,33 @@ function sr_scan_source(string $source, string $file): array
             if (count($args) === 3) {
                 [$a, $b] = $args[2];
                 if ($b !== $a + 1 || $tokens[$a]['kind'] !== T_CONSTANT_ENCAPSED_STRING) throw new RuntimeException('Dynamic legacy alias');
-                $alias = sr_scan_literal($tokens[$a]['text']);
+                $alias = $tokens[$a]['decoded'] ?? sr_scan_literal($tokens[$a]['text']);
             }
             $builders[] = [$args[1][0], $args[1][1], $alias];
         }
     }
     for ($i = 0; $i < count($tokens); $i++) {
         $token = $tokens[$i];
-        if (!in_array($token['kind'], [T_CONSTANT_ENCAPSED_STRING, T_ENCAPSED_AND_WHITESPACE], true)) continue;
+        if ($token['kind'] !== T_CONSTANT_ENCAPSED_STRING) continue;
         // Collect the entire adjacent concatenation, including values between literals.
         $end = $i + 1;
         while (($tokens[$end]['text'] ?? '') === '.' && isset($tokens[$end + 1])) {
             $end += 2;
             if (($tokens[$end - 1]['text'] ?? '') === '(') $end = sr_scan_close($tokens, $end - 1) + 1;
         }
-        // Interpolated double strings are deliberately unresolved, not ignored.
-        if ($token['kind'] === T_ENCAPSED_AND_WHITESPACE) {
-            while (isset($tokens[$end]) && $tokens[$end]['text'] !== '"') $end++;
-        }
         $expression = array_slice($tokens, $i, $end - $i);
-        $sql = sr_scan_expression($expression); $alias = sr_scan_jobs_alias($sql);
+        $sql = sr_scan_expression($expression);
+        // A label "Update" is ordinary text; a SQL prefix appended to the same
+        // variable in the next statement is an unresolved query builder.
+        if (preg_match('/^\s*UPDATE\s*$/i', $sql)
+            && ($tokens[$i - 1]['text'] ?? '') === '='
+            && ($tokens[$i - 2]['kind'] ?? null) === T_VARIABLE
+            && ($tokens[$end]['text'] ?? '') === ';'
+            && ($tokens[$end + 1]['text'] ?? '') === $tokens[$i - 2]['text']
+            && ($tokens[$end + 2]['kind'] ?? null) === T_CONCAT_EQUAL) {
+            throw new RuntimeException('Unresolved UPDATE fragment needs a reviewed query builder');
+        }
+        $alias = sr_scan_jobs_alias($sql);
         if ($alias !== null) {
             $context = 'route'; $width = PHP_INT_MAX;
             foreach ($scopes as [$a, $b, $name]) if ($a < $i && $i < $b && $b - $a < $width) { $context = $name; $width = $b - $a; }

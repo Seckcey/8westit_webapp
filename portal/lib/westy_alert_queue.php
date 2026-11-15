@@ -547,10 +547,18 @@ function westy_queue_unsettled(PDO $pdo, array $item, bool $cancelUnsent = false
     return mp_active_tenant_write($pdo,tenant_require(),static function () use($pdo,$item,$cancelUnsent): bool {
         $q=$pdo->prepare('SELECT id FROM agents WHERE id=? FOR UPDATE'); $q->execute([$item['agent_id']]);
         $rows=tenant_query($pdo,'SELECT r.*,j.agent_id AS job_agent,j.status,j.exit_code,j.picked_at,j.finished_at,SHA2(j.payload,256) AS job_script_sha256 FROM repair_executions r JOIN jobs j ON j.id=r.job_id WHERE r.tenant_id=? AND r.session_id=?'.westy_queue_lock_suffix($pdo),[tenant_require(),$item['session_id']])->fetchAll(PDO::FETCH_ASSOC);
-        // Refuse a malformed cross-linked session before retiring any reservation.
-        foreach ($rows as $r) script_runs_assert_legacy_job($pdo, (int)$r['job_id'], (int)$item['agent_id']);
-        $unsettled=false;
+        $unsettled=false; $linkedLogged=false;
         foreach ($rows as $r) {
+            // Skip malformed linked rows before any reservation or job write, and
+            // keep their evidence unsettled while processing the remaining rows.
+            if (script_runs_job_is_linked($pdo, (int)$r['job_id'])) {
+                $unsettled=true;
+                if (!$linkedLogged) {
+                    error_log('[milepost] Westy queue sweep skipped linked script-run jobs for tenant ' . tenant_require());
+                    $linkedLogged=true;
+                }
+                continue;
+            }
             $expired=westy_queue_expired_repair_unsettled($pdo,$item,$r);
             if($expired!==null){$unsettled=$unsettled||$expired;continue;}
             if ($cancelUnsent && $r['delivered_at']===null && $r['refused_at']===null) {

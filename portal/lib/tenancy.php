@@ -1483,7 +1483,7 @@ function mp_tenant_lifecycle_atomic(
 
         if ($action !== 'reactivate') {
             require_once __DIR__ . '/script_runs.php';
-            // Until the ordered lifecycle delegate ships, refuse before any domain write.
+            // Until the ordered delegate ships, refuse unsettled linked work before any domain write.
             script_runs_assert_legacy_tenant($pdo, $tenantId);
             $houseClientId = mp_house_reclaim_client($pdo);
 

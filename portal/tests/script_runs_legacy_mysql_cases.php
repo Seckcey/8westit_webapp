@@ -172,6 +172,20 @@ foreach (['absent', 'column_only', 'partial', 'complete'] as $stage) {
     }
     $config['script_runs'] = ['enabled' => false]; au_config_save();
     sr_writer_matrix($connect(), $inventory, $stage !== 'absent', $stage === 'complete');
+    // The lifecycle predicate must also work without parent/target storage.
+    if ($stage === 'absent') {
+        script_runs_assert_legacy_tenant($probe, 1);
+        au_check(true, 'absent schema does not block legacy tenant lifecycle');
+    } else {
+        $history = jrc_insert(1, 'powershell', 'synthetic linked history', 'done', 'poll', 'NOW()');
+        $p->exec("UPDATE jobs SET script_run_id=7000,exit_code=0 WHERE id=$history");
+        script_runs_assert_legacy_tenant($probe, 1);
+        au_check(true, "$stage: settled history permits tenant lifecycle");
+        $p->exec("UPDATE jobs SET status='running',exit_code=NULL WHERE id=$history");
+        try { script_runs_assert_legacy_tenant($probe, 1); throw new LogicException('Unsettled linked history accepted'); }
+        catch (ScriptRunLinkedJob) { au_check(true, "$stage: unsettled history still refuses lifecycle"); }
+        $p->exec('DELETE FROM jobs WHERE id=' . $history);
+    }
 }
 
 // Real helper refusals happen before callbacks, repair receipts or domain mutations.
@@ -181,8 +195,9 @@ $p->exec('UPDATE jobs SET script_run_id=7000 WHERE id=' . $linked);
 $row = ['job_id' => $linked, 'agent_id' => 1];
 $db->exec('CREATE TABLE customer_security_installations(id INT PRIMARY KEY,tenant_id INT,order_id INT,agent_id INT,job_id INT)');
 $db->prepare('INSERT INTO customer_security_installations VALUES(1,1,1,1,?)')->execute([$linked]);
-$db->exec('CREATE TABLE repair_executions(generation INT PRIMARY KEY,tenant_id INT,agent_id INT,job_id INT,session_id INT)');
-$db->prepare('INSERT INTO repair_executions VALUES(1,1,1,?,1)')->execute([$linked]);
+$db->exec("CREATE TABLE repair_executions(generation INT PRIMARY KEY,tenant_id INT,agent_id INT,job_id INT,session_id INT,
+    owner_kind VARCHAR(20) NOT NULL DEFAULT 'operator',delivered_at DATETIME NULL,refused_at DATETIME NULL)");
+$db->prepare('INSERT INTO repair_executions(generation,tenant_id,agent_id,job_id,session_id) VALUES(1,1,1,?,1)')->execute([$linked]);
 $domainBefore = [$db->query('SELECT * FROM customer_security_installations')->fetchAll(), $db->query('SELECT * FROM repair_executions')->fetchAll()];
 $db->exec('CREATE TABLE tool_invocations(id INT PRIMARY KEY,job_id INT,status VARCHAR(20),reason VARCHAR(100),decided_at DATETIME NULL)');
 $db->prepare("INSERT INTO tool_invocations VALUES(1,?,'dispatched','synthetic',NULL)")->execute([$linked]);
@@ -203,15 +218,17 @@ $effects = [
     'customer operation job' => static fn() => mp_co_job($db, $row, $linked),
     'native result' => static fn() => mp_native_result($db, ['id' => 1], $linked, 'done', 0, 'synthetic'),
     'automation refusal' => static fn() => self_healing_v2_claim_refusal_apply($db, $row, []),
-    'automation expiry' => static fn() => self_healing_v2_apply_abandoned_job_row($db, ['confirmed_job_id' => $linked], time()),
     'automation receipt' => static fn() => self_healing_v2_job_completion_update($db, $linked, 1),
     'tenant lifecycle' => static fn() => script_runs_assert_legacy_tenant($db, 1),
-    'Westy cancellation' => static fn() => westy_queue_unsettled($db, ['agent_id' => 1, 'session_id' => 1], true),
     'tool expiry' => static fn() => tool_invocation_expire_for_job($db, $linked),
 ];
 foreach ($effects as $label => $call) {
     try { $call(); throw new LogicException('Linked helper accepted: ' . $label); }
     catch (ScriptRunLinkedJob) { au_check(true, 'linked helper refused before side effects: ' . $label); }
+}
+foreach (['self_healing_v2_apply_abandoned_job_row', 'self_healing_v2_apply_job_row'] as $helper) {
+    $skipped = $helper($db, ['confirmed_job_id' => $linked, 'outcome_state' => 'dispatched'], time());
+    au_check($skipped === ['updated' => false, 'state' => 'dispatched', 'reason_code' => 'script_run_linked'], 'sweep row skips before side effects: ' . $helper);
 }
 au_check(!repair_execution_claim($db, $linked, 1), 'linked repair claim refused before repair locks/writes');
 au_check(!mp_native_claim_allowed($db, ['id' => 1], ['id' => $linked]), 'forged native claimant refused');
@@ -220,6 +237,68 @@ au_check(!$callback && $p->query('SELECT * FROM jobs')->fetchAll() === $before
     && $p->query('SELECT * FROM audit_log')->fetchAll() === $auditBefore, 'callbacks and linked history unchanged');
 au_check([$db->query('SELECT * FROM customer_security_installations')->fetchAll(), $db->query('SELECT * FROM repair_executions')->fetchAll()] === $domainBefore,
     'installation and repair records unchanged by helper refusals');
+
+// Mixed sweeps must preserve every linked row and continue through ordinary work.
+$linkedDone = jrc_insert(1, 'powershell', 'synthetic linked result', 'done', 'poll', 'NOW()');
+$ordinary = jrc_insert(1, 'powershell', 'synthetic ordinary sweep', 'queued', 'poll', 'NULL');
+$p->exec("UPDATE jobs SET script_run_id=7001,exit_code=0,finished_at=NOW() WHERE id=$linkedDone");
+$db->prepare('INSERT INTO repair_executions(generation,tenant_id,agent_id,job_id,session_id) VALUES(2,1,1,?,1),(3,1,1,?,1)')->execute([$linkedDone, $ordinary]);
+$linkedBefore = $db->query("SELECT * FROM jobs WHERE id IN ($linked,$linkedDone) ORDER BY id")->fetchAll();
+$repairBefore = $db->query('SELECT * FROM repair_executions WHERE generation IN (1,2) ORDER BY generation')->fetchAll();
+$runBefore = [$db->query('SELECT * FROM script_runs ORDER BY id')->fetchAll(), $db->query('SELECT * FROM script_run_targets ORDER BY run_id,agent_id')->fetchAll()];
+$logFile = $root . '/script-run-sweep.log';
+$previousLog = ini_get('error_log');
+ini_set('error_log', $logFile);
+try {
+    au_check(westy_queue_unsettled($db, ['agent_id' => 1, 'session_id' => 1], true), 'Westy retains linked work as unsettled without aborting cancellation sweep');
+    au_check(jrc_job($ordinary)['status'] === 'expired'
+        && $db->query('SELECT refused_at FROM repair_executions WHERE generation=3')->fetchColumn() !== null, 'Westy continues cancellation of ordinary work after linked rows');
+    au_check($db->query('SELECT * FROM repair_executions WHERE generation IN (1,2) ORDER BY generation')->fetchAll() === $repairBefore, 'Westy preserves linked reservations');
+
+    $db->exec('ALTER TABLE alerts ADD COLUMN resolved_at DATETIME NULL');
+    $db->exec('CREATE TABLE alert_state(agent_id INT,rule_key VARCHAR(50),breach_level VARCHAR(20),last_eval_at DATETIME)');
+    $db->exec("ALTER TABLE automation_run_outcomes ADD COLUMN reason_code VARCHAR(40) NOT NULL DEFAULT 'none',
+        ADD COLUMN job_terminal_at DATETIME NULL, ADD COLUMN verification_due_at DATETIME NULL,
+        ADD COLUMN evidence_observed_at DATETIME NULL, ADD COLUMN terminal_at DATETIME NULL,
+        ADD COLUMN updated_at DATETIME NULL");
+    $db->prepare('INSERT INTO automation_runs(id,automation_id,agent_id,job_id,alert_id) VALUES(9002,9001,1,?,NULL),(9003,9001,1,?,NULL),(9004,9001,1,?,NULL)')->execute([$linked, $linkedDone, $ordinary]);
+    $db->exec("INSERT INTO automation_run_outcomes(automation_run_id,outcome_state,created_at,verification_timeout_min)
+        VALUES(9002,'dispatched','2001-01-01',5),(9003,'dispatched','2001-01-01',5),(9004,'dispatched','2001-01-01',5)");
+    $outcomesBefore = $db->query('SELECT * FROM automation_run_outcomes WHERE automation_run_id IN (9002,9003) ORDER BY automation_run_id')->fetchAll();
+    $p->exec("UPDATE jobs SET status='queued',finished_at=NULL WHERE id=$ordinary");
+    $sweep = self_healing_v2_outcomes_reconcile_tenant($db, 100, time());
+    au_check($sweep === ['attempted' => 3, 'updated' => 1, 'unchanged' => 2, 'failed' => 0], 'self-healing skips linked rows without failures and processes ordinary work');
+    au_check(jrc_job($ordinary)['status'] === 'expired'
+        && $db->query('SELECT outcome_state FROM automation_run_outcomes WHERE automation_run_id=9004')->fetchColumn() === 'failed', 'ordinary abandoned job and outcome still settle');
+    au_check($db->query('SELECT * FROM automation_run_outcomes WHERE automation_run_id IN (9002,9003) ORDER BY automation_run_id')->fetchAll() === $outcomesBefore, 'linked automation evidence stays unchanged');
+} finally {
+    ini_set('error_log', (string)$previousLog);
+}
+$sweepLog = file_get_contents($logFile);
+au_check(substr_count($sweepLog, 'Westy queue sweep skipped linked script-run jobs') === 1
+    && substr_count($sweepLog, 'Self-healing sweep skipped linked script-run jobs') === 1, 'each sweep logs once for multiple linked rows');
+unlink($logFile);
+au_check($db->query("SELECT * FROM jobs WHERE id IN ($linked,$linkedDone) ORDER BY id")->fetchAll() === $linkedBefore
+    && [$db->query('SELECT * FROM script_runs ORDER BY id')->fetchAll(), $db->query('SELECT * FROM script_run_targets ORDER BY run_id,agent_id')->fetchAll()] === $runBefore, 'sweeps preserve linked jobs, runs and targets');
+$db->exec('DELETE FROM automation_run_outcomes WHERE automation_run_id IN (9002,9003,9004)');
+$db->exec('DELETE FROM automation_runs WHERE id IN (9002,9003,9004)');
+$db->exec('DELETE FROM repair_executions WHERE generation IN (2,3)');
+$p->exec("DELETE FROM jobs WHERE id IN ($linkedDone,$ordinary)");
+
+// Settled linked history is not a permanent tenant lifecycle ban, including
+// link-column-only schemas. Unknown delivered results still need the delegate.
+foreach ([
+    ['queued', null, null, true], ['running', null, '2001-01-01', true],
+    ['done', 0, '2001-01-01', false], ['error', 1, '2001-01-01', false],
+    ['done', null, '2001-01-01', true], ['error', null, '2001-01-01', true],
+    ['expired', null, null, false], ['expired', null, '2001-01-01', true],
+] as [$status, $exitCode, $pickedAt, $blocked]) {
+    $p->prepare('UPDATE jobs SET status=?,exit_code=?,picked_at=? WHERE id=?')->execute([$status, $exitCode, $pickedAt, $linked]);
+    $refused = false;
+    try { script_runs_assert_legacy_tenant($db, 1); } catch (ScriptRunLinkedJob) { $refused = true; }
+    au_check($refused === $blocked, 'tenant lifecycle unsettled predicate: ' . $status . '/' . ($exitCode ?? 'NULL') . '/' . ($pickedAt ?? 'unsent'));
+}
+$p->prepare('UPDATE jobs SET picked_at=NULL,exit_code=NULL WHERE id=?')->execute([$linked]);
 $p->exec("UPDATE jobs SET status='expired' WHERE id=$linked");
 au_page('api/jobs.php', ['method' => 'GET', 'auth' => 'synthetic-token-1']);
 au_check($db->query('SELECT * FROM tool_invocations')->fetchAll() === $toolsBefore, 'poll tool-expiry sweep skips forged linked tool provenance');

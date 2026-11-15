@@ -82,12 +82,17 @@ function script_runs_assert_legacy_job(PDO $pdo, int $jobId, ?int $agentId = nul
     }
 }
 
-/** PR 2a-i refuses the whole lifecycle operation before reclaim or other domain writes. */
+/** Refuse unsettled linked work before reclaim; settled history does not block lifecycle operations. */
 function script_runs_assert_legacy_tenant(PDO $pdo, int $tenantId): void
 {
     if (!script_runs_job_column($pdo)) return;
-    $statement = $pdo->prepare('SELECT j.id FROM jobs j JOIN agents a ON a.id=j.agent_id
-        WHERE a.tenant_id=? AND j.script_run_id IS NOT NULL LIMIT 1');
+    // Expired delivered work remains unknown; expiry before delivery and real
+    // terminal receipts are settled. No parent-table dependency in partial schemas.
+    $statement = $pdo->prepare("SELECT j.id FROM jobs j JOIN agents a ON a.id=j.agent_id
+        WHERE a.tenant_id=? AND j.script_run_id IS NOT NULL
+          AND (j.status IN ('queued','running')
+            OR (j.status IN ('done','error') AND j.exit_code IS NULL)
+            OR (j.status='expired' AND j.picked_at IS NOT NULL)) LIMIT 1");
     $statement->execute([$tenantId]);
     if ($statement->fetchColumn() !== false) throw new ScriptRunLinkedJob('Script-run lifecycle handler required');
 }
