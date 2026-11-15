@@ -151,6 +151,7 @@ namespace EightWest.Agent.Tests
                 StateTests(check);
                 EnrollmentTests(check);
                 SaveFailureHeartbeatTests(check);
+                PendingTokenSaveTests(check);
                 if (TerminalManager.IsSupported)
                 {
                     OpenTests(check, invalid);
@@ -356,7 +357,8 @@ namespace EightWest.Agent.Tests
                 TerminalKey = VKey, TerminalAgentId = 42 };
             var worker = TestWorker(state, (path, body, auth) =>
             {
-                check(path == "/api/enroll.php" && !auth, "re-enrollment exercises the real enrollment request path");
+                check(path == "/api/enroll.php" && auth,
+                    "re-enrollment exercises the real enrollment request path and presents the token it holds");
                 calls++;
                 return response;
             });
@@ -370,10 +372,24 @@ namespace EightWest.Agent.Tests
                 var blocked = Path.Combine(root, "blocked");
                 File.WriteAllText(blocked, "synthetic directory blocker");
                 AgentState.StorageDirectoryOverrideForTests = blocked;
-                check(!(bool)WorkerCall(worker, "Enroll") && state.TerminalAgentId == 42
-                    && state.AuthToken == VBearer && state.TerminalKey == VKey,
-                    "enrollment persistence failure preserves the existing identity, token and key");
+                // The portal has already replaced the token when the save fails. Going back to the
+                // old one would leave the computer with a token the portal no longer accepts.
+                check((bool)WorkerCall(worker, "Enroll") && state.AuthToken == "synthetic-new-bearer"
+                    && state.TerminalAgentId == 0 && state.TerminalKey == VKey && state.HasPendingTokenSave(),
+                    "a save failure after the portal replaced the token keeps the NEW token in memory, never the old one");
+                check((string)typeof(ApiClient).GetField("_token", BindingFlags.Instance | BindingFlags.NonPublic)
+                        .GetValue(WorkerField(worker, "_api")) == "synthetic-new-bearer",
+                    "and the next request already uses the new token");
+                check(!state.RetryPendingTokenSave() && state.AuthToken == "synthetic-new-bearer" && state.HasPendingTokenSave(),
+                    "a retry that fails again keeps the new token and stays pending");
                 AgentState.StorageDirectoryOverrideForTests = root;
+                check(AgentState.Load().AuthToken == VBearer && AgentState.Load().TerminalAgentId == 42,
+                    "fixture: the disk still holds the replaced token until the save is retried");
+                check(state.RetryPendingTokenSave() && !state.HasPendingTokenSave()
+                    && AgentState.Load().AuthToken == "synthetic-new-bearer" && AgentState.Load().TerminalAgentId == 0
+                    && AgentState.Load().TerminalKey == VKey,
+                    "the retried save writes the new token, and only then is nothing owed");
+                check(state.RetryPendingTokenSave(), "a retry with nothing owed does nothing");
                 check((bool)WorkerCall(worker, "Enroll") && calls == 3
                     && state.TerminalAgentId == 0 && AgentState.Load().TerminalAgentId == 0
                     && state.TerminalKey == VKey && AgentState.Load().TerminalKey == VKey,
@@ -398,6 +414,76 @@ namespace EightWest.Agent.Tests
             finally
             {
                 worker.ResetRuntimeTestHooksForTests();
+                AgentState.StorageDirectoryOverrideForTests = oldRoot;
+                if (Directory.Exists(root)) Directory.Delete(root, true);
+            }
+        }
+
+        /// <summary>A token the portal issued while the state file could not be written is kept, is
+        /// used at once, and is written by a later heartbeat.</summary>
+        private static void PendingTokenSaveTests(Action<bool, string> check)
+        {
+            var root = Path.Combine(Path.GetTempPath(), "mp-token-save-" + Guid.NewGuid().ToString("N"));
+            var oldRoot = AgentState.StorageDirectoryOverrideForTests;
+            var oldLog = Log.SinkForTests;
+            var warnings = new List<string>();
+            var seen = new List<string>();
+            var state = new AgentState { AgentUid = "synthetic-agent" };
+            var worker = TestWorker(state, (path, body, auth) =>
+            {
+                seen.Add(path + (auth ? " +token" : " no-token"));
+                return path == "/api/enroll.php"
+                    ? new Dictionary<string, object> { ["ok"] = true, ["token"] = "synthetic-token-" + seen.Count }
+                    : new Dictionary<string, object> { ["ok"] = true, ["pending_jobs"] = 0 };
+            });
+            try
+            {
+                Directory.CreateDirectory(root);
+                var blocked = Path.Combine(root, "blocked");
+                File.WriteAllText(blocked, "synthetic directory blocker");
+                AgentState.StorageDirectoryOverrideForTests = root;
+                Log.SinkForTests = (level, line) => { warnings.Add(line); oldLog?.Invoke(level, line); };
+
+                check((bool)WorkerCall(worker, "Enroll") && seen.SequenceEqual(new[] { "/api/enroll.php no-token" })
+                    && state.AuthToken == "synthetic-token-1" && !state.HasPendingTokenSave()
+                    && AgentState.Load().AuthToken == "synthetic-token-1",
+                    "a first enrollment has no token to present, and its new token is saved");
+
+                AgentState.StorageDirectoryOverrideForTests = blocked;
+                check((bool)WorkerCall(worker, "Enroll") && seen.Last() == "/api/enroll.php +token"
+                    && state.AuthToken == "synthetic-token-2" && state.HasPendingTokenSave(),
+                    "a re-enrollment presents the held token; when the save fails the replacement is still adopted");
+                check(warnings.Count(w => w.StartsWith("The new sign-in token could not be saved")) == 1
+                    && !warnings.Any(w => w.Contains("synthetic-token-")),
+                    "the failed save is logged once, without the token");
+                WorkerCall(worker, "Heartbeat");
+                check(seen.Last() == "/api/heartbeat.php +token" && state.AuthToken == "synthetic-token-2" && state.HasPendingTokenSave()
+                    && warnings.Count(w => w.StartsWith("The new sign-in token still could not be saved")) == 1,
+                    "a heartbeat while the disk is still unwritable keeps the token and tries the save again");
+
+                AgentState.StorageDirectoryOverrideForTests = root;
+                check(AgentState.Load().AuthToken == "synthetic-token-1", "fixture: the disk still holds the token the portal replaced");
+                WorkerCall(worker, "Heartbeat");
+                check(!state.HasPendingTokenSave() && AgentState.Load().AuthToken == "synthetic-token-2",
+                    "the next heartbeat with a writable disk saves the new token");
+                var warned = warnings.Count;
+                WorkerCall(worker, "Heartbeat");
+                check(warnings.Count == warned && !state.HasPendingTokenSave(), "after that nothing is owed and nothing is logged");
+
+                // A request from the portal is forgotten only when a rotation succeeds.
+                var asks = typeof(Worker).GetField("_portalAsksRotation", BindingFlags.Instance | BindingFlags.NonPublic);
+                asks.SetValue(worker, true);
+                state.TokenRotatedForVersion = "1.27.0";   // already rotated once: only the portal's request makes it rotate again
+                var before = state.AuthToken;
+                typeof(Worker).GetMethod("RotateTokenForHelloV2", BindingFlags.Instance | BindingFlags.NonPublic)
+                    .Invoke(worker, new object[] { (bool)asks.GetValue(worker) });
+                check(seen.Last() == "/api/enroll.php +token" && state.AuthToken != before && !(bool)asks.GetValue(worker),
+                    "a rotation the portal asked for re-enrolls with the held token, and the request is cleared once it succeeds");
+            }
+            finally
+            {
+                worker.ResetRuntimeTestHooksForTests();
+                Log.SinkForTests = oldLog;
                 AgentState.StorageDirectoryOverrideForTests = oldRoot;
                 if (Directory.Exists(root)) Directory.Delete(root, true);
             }
@@ -452,17 +538,25 @@ namespace EightWest.Agent.Tests
                 check(warnings.Count(s => s.StartsWith("Terminal credentials could not be persisted")) == 2
                     && warnings.Count(s => s.StartsWith("RustDesk relay settings could not be persisted")) == 2,
                     "each failed terminal save logs safely and still reaches RustDesk directive handling");
-                // The directive is read fresh on every heartbeat, also while the save keeps failing:
-                // absent means "not asked", and it comes back when the portal sends it again.
+                // The request is remembered until a rotation succeeds, also while the save keeps
+                // failing: a heartbeat that does not carry it does not cancel it.
                 response.Remove("rotate_token");
+                check((int)WorkerCall(worker, "Heartbeat") == 3 && (bool)WorkerField(worker, "_portalAsksRotation"),
+                    "a heartbeat without rotate_token does not cancel a request the portal already made");
+                var asks = typeof(Worker).GetField("_portalAsksRotation", BindingFlags.Instance | BindingFlags.NonPublic);
+                asks.SetValue(worker, false);
                 check((int)WorkerCall(worker, "Heartbeat") == 3 && !(bool)WorkerField(worker, "_portalAsksRotation"),
-                    "a heartbeat without rotate_token clears the directive, save failure or not");
+                    "with no request on record, a heartbeat without rotate_token asks for nothing");
                 response["rotate_token"] = "true";
                 check((int)WorkerCall(worker, "Heartbeat") == 3 && !(bool)WorkerField(worker, "_portalAsksRotation"),
-                    "only a real boolean true counts as the directive");
+                    "only a real boolean true counts as the request");
+                response["rotate_token"] = false;
+                check((int)WorkerCall(worker, "Heartbeat") == 3 && !(bool)WorkerField(worker, "_portalAsksRotation"),
+                    "a boolean false is not a request either");
                 response["rotate_token"] = true;
                 check((int)WorkerCall(worker, "Heartbeat") == 3 && (bool)WorkerField(worker, "_portalAsksRotation"),
-                    "and it is honoured again on the next failing-save heartbeat that carries it");
+                    "and a real request is taken on a failing-save heartbeat");
+                response.Remove("rotate_token");
                 AgentState.StorageDirectoryOverrideForTests = root;
                 check((int)WorkerCall(worker, "Heartbeat") == 3
                     && AgentState.Load().TerminalKey == VKey && AgentState.Load().TerminalAgentId == 42
@@ -474,7 +568,7 @@ namespace EightWest.Agent.Tests
                 response["terminal_key"] = new string('b', 64);
                 state.IsolationEvent = "synthetic-immediate-event";
                 WorkerCall(worker, "PushHeartbeatQuiet");
-                check(posts == 7 && state.IsolationEvent == "" && state.TerminalKey == new string('b', 64)
+                check(posts == 9 && state.IsolationEvent == "" && state.TerminalKey == new string('b', 64)
                     && !TerminalManager.ValidateGrant(V1, VBearer, state.GetTerminalCredentials(), Now)
                     && !warnings.Any(s => s.StartsWith("Post-repair check-in failed")),
                     "immediate heartbeat continues after a replacement-key save failure without enabling v1");

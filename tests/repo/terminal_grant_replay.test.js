@@ -112,7 +112,7 @@ test('a failed terminal-state save cannot skip the rotate_token directive', () =
   const beat = stripCs(WORKER.slice(WORKER.indexOf('private int Heartbeat()'), WORKER.indexOf('private void PushHeartbeatQuiet(') > 0
     ? WORKER.indexOf('private void PushHeartbeatQuiet(') : WORKER.indexOf('private int Heartbeat()') + 6000));
   const applyAt = beat.indexOf('_state.ApplyTerminalHeartbeat(_cfg.PortalUrl, resp);');
-  const rotateAt = beat.indexOf('_portalAsksRotation = resp.ContainsKey("rotate_token") && resp["rotate_token"] is bool && (bool)resp["rotate_token"];');
+  const rotateAt = beat.indexOf('if (resp.ContainsKey("rotate_token") && resp["rotate_token"] is bool && (bool)resp["rotate_token"])');
   assert.ok(applyAt > 0 && rotateAt > applyAt, 'the directive is read after the terminal key step, on every heartbeat');
   const apply = STATE.slice(STATE.indexOf('public bool ApplyTerminalHeartbeat('), STATE.indexOf('public bool ApplyTerminalHeartbeat(') + 2600);
   assert.match(apply, /try \{ Save\(\); \}\s*catch \(Exception ex\)\s*\{[\s\S]*?return false;\s*\}/, 'a failed save is caught there and reported, never thrown');

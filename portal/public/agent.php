@@ -653,6 +653,10 @@ mp_computer_confirm_dialog($agent);
 // it can open a terminal (its own filter), and the live channel the terminal runs over set up.
 // Offline, the computer's button there is disabled, so the link is not offered.
 require_once __DIR__ . '/../lib/terminal_grant.php';
+// A computer whose enrollment key cannot be used again cannot renew its sign-in key (hello v2). The
+// portal records each refusal; say so here, with the reason, instead of leaving it to a log.
+require_once __DIR__ . '/../lib/rt_hello.php';
+$rotationNotice = mp_rotation_refusal_notice(db(), $agent, time());
 $canTerminal = $isWindows && $online && rt_enabled()
     && mp_term_allowed_modes((string)($user['role'] ?? '')) !== []
     && mp_agent_supports_capability($agent, 'terminal');
@@ -669,6 +673,10 @@ $render_pagehead = function () use ($online, $agent, $wolMac, $wolSender, $wolVe
 $render_flash = function () use ($flash): void {
 ?>
 <?php if ($flash): ?><div class="alert<?= $flash[0] === 'ok' ? ' alert-ok' : '' ?>"><?= e($flash[1]) ?></div><?php endif; ?>
+<?php if ($rotationNotice !== null): ?>
+<div class="alert alert-warning" id="rotation-refused"><strong>This computer could not renew its sign-in key.</strong>
+  <?= e($rotationNotice['text']) ?> It keeps working on its current key. To finish the security update, reinstall Milepost on it with a current enrollment key.</div>
+<?php endif; ?>
 <?php
 };
 

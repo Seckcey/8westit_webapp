@@ -300,7 +300,7 @@ namespace EightWest.Agent
                         // A first enrollment on this version: its token was never sent to the
                         // realtime backend, so there is nothing to rotate.
                         _state.TokenRotatedForVersion = Version;
-                        _state.Save();
+                        SaveStateQuiet();
                     }
                     else
                     {
@@ -591,6 +591,18 @@ namespace EightWest.Agent
         {
             bool rotated = !string.IsNullOrEmpty(_state.TokenRotatedForVersion);
             var now = DateTime.UtcNow;
+            // The first time this installation considers rotating (straight after the upgrade), wait
+            // a random part of FirstRotationSpread. A whole site is upgraded together; without this
+            // every computer there would re-enroll in the same minute.
+            if (FirstRotationNeedsDelay(rotated, _state.TokenRotationRefusals, _state.TokenRotationNextAttemptUtc))
+            {
+                var first = FirstRotationDelay(_rotationJitter.NextDouble());
+                _state.TokenRotationNextAttemptUtc = (now + first).ToString("o");
+                SaveStateQuiet();
+                Log.Info("This computer will renew its agent token in about "
+                    + Math.Max(1, (int)Math.Round(first.TotalMinutes)) + " minute(s).");
+                return;
+            }
             if (!RotationDue(rotated, portalAsks, now, NextRotationAttempt(_state.TokenRotationNextAttemptUtc, now))) return;
             if (string.IsNullOrEmpty(_cfg.EnrollKey))
             {
@@ -608,7 +620,7 @@ namespace EightWest.Agent
                 _state.TokenRotatedForVersion = Version;
                 _state.TokenRotationRefusals = 0;
                 _state.TokenRotationNextAttemptUtc = "";
-                _state.Save();
+                SaveStateQuiet();   // the new token is already in use; a failed write is retried
                 _portalAsksRotation = false;
                 Log.Info("Token rotated.");
             }
@@ -628,6 +640,27 @@ namespace EightWest.Agent
         }
 
         private readonly Random _rotationJitter = new Random();
+        private bool _restartHoldLogged;
+
+        /// <summary>PURE: must self-update and self-restart wait? Yes while a token the portal
+        /// issued is still only in memory, so a restart cannot bring the replaced one back.</summary>
+        public static bool RestartsHeld(bool tokenSavePending) => tokenSavePending;
+
+        /// <summary>The first rotation attempt of an installation is spread over this long.</summary>
+        public static readonly TimeSpan FirstRotationSpread = TimeSpan.FromMinutes(15);
+
+        /// <summary>PURE: is this the first time the installation considers rotating? Never rotated,
+        /// never refused, and no attempt time on record yet.</summary>
+        public static bool FirstRotationNeedsDelay(bool rotated, int refusalsInARow, string storedNextAttemptUtc)
+            => !rotated && refusalsInARow == 0 && string.IsNullOrEmpty(storedNextAttemptUtc);
+
+        /// <summary>PURE: how long the first attempt waits (jitter01 in [0,1), clamped).</summary>
+        public static TimeSpan FirstRotationDelay(double jitter01)
+        {
+            if (double.IsNaN(jitter01) || jitter01 < 0) jitter01 = 0;
+            if (jitter01 > 1) jitter01 = 1;
+            return TimeSpan.FromSeconds(FirstRotationSpread.TotalSeconds * jitter01);
+        }
 
         /// <summary>The shortest wait between rotation attempts, and the longest after repeated refusals.</summary>
         public static readonly TimeSpan RotationRetryInterval = TimeSpan.FromHours(1);
@@ -719,7 +752,11 @@ namespace EightWest.Agent
                     ["os_version"] = OsVersion(),
                     ["agent_version"] = Version,
                 };
-                var resp = PostPortal("/api/enroll.php", body, auth: false);
+                // A computer that already holds a token sends it. The portal then knows this is
+                // the computer itself rotating its token and not a new enrollment: a refusal is
+                // recorded on this computer and does not count against its site's address. A
+                // first enrollment has no token and sends none.
+                var resp = PostPortal("/api/enroll.php", body, auth: !string.IsNullOrEmpty(_state.AuthToken));
                 if (!IsOk(resp))
                 {
                     RuntimeDiagnostics.Phase("enrollment_failed", "reason=portal_rejected");
@@ -774,6 +811,9 @@ namespace EightWest.Agent
                 // 6.1c D1: did the control channel answer this cycle? Tracked across the whole
                 // iteration so the isolation maintenance below gets an honest contact signal.
                 bool portalContact = false;
+                // A token the portal issued that is not on disk yet is written here, every cycle,
+                // whether or not the portal can be reached this time.
+                _state.RetryPendingTokenSave();
                 try
                 {
                     var pending = RunCoreHeartbeatPhase();
@@ -794,9 +834,16 @@ namespace EightWest.Agent
                     // (enroll or this heartbeat), hand it to the Updater once. It enforces
                     // every guard and never throws. Consume-once: clear after handoff so a
                     // no-update heartbeat clears any prior directive.
+                    // Nothing restarts this service while a new token is only in memory: the
+                    // restarted process would load the replaced token from disk. The portal
+                    // advertises the update again on a later heartbeat.
+                    bool restartsHeld = RestartsHeld(_state.HasPendingTokenSave());
+                    if (restartsHeld && !_restartHoldLogged)
+                        Log.Warn("Updates and self-restart are on hold until the new sign-in token is saved.");
+                    _restartHoldLogged = restartsHeld;
                     if (_pendingUpdate != null)
                     {
-                        Updater.MaybeUpdate(_pendingUpdate, _cfg, _state);
+                        if (!restartsHeld) Updater.MaybeUpdate(_pendingUpdate, _cfg, _state);
                         _pendingUpdate = null;
                     }
 
@@ -804,7 +851,7 @@ namespace EightWest.Agent
                     // this live process (the SCM restart missed). Catch the stale running image
                     // while the process is still up and self-restart once. Idempotent + loop-safe
                     // via a persisted marker; holds off while an update is still settling.
-                    if ((DateTime.UtcNow - _lastSelfHealCheck).TotalMinutes >= 5)
+                    if (!restartsHeld && (DateTime.UtcNow - _lastSelfHealCheck).TotalMinutes >= 5)
                     {
                         _lastSelfHealCheck = DateTime.UtcNow;
                         SelfHeal.CheckStaleBinary(_state);
@@ -913,6 +960,8 @@ namespace EightWest.Agent
         {
             EnsureRustDeskManager();
             var resp = PostPortal("/api/heartbeat.php", BuildHeartbeatBody());
+            // A token the portal issued that could not be written at the time is written now.
+            _state.RetryPendingTokenSave();
             _state.ApplyTerminalHeartbeat(_cfg.PortalUrl, resp);
 
             // Enrollment is not repeated during an ordinary service restart. Heartbeat therefore
@@ -935,8 +984,10 @@ namespace EightWest.Agent
             if (!string.IsNullOrEmpty(advertised)) _advertisedRtUrl = advertised;
 
             // The portal says when this agent's token has not been rotated for hello v2 (it never
-            // rotated, or the portal revoked the marker). Overwritten each cycle.
-            _portalAsksRotation = resp.ContainsKey("rotate_token") && resp["rotate_token"] is bool && (bool)resp["rotate_token"];
+            // rotated, or the portal revoked the marker). The request is REMEMBERED until a rotation
+            // succeeds: a later heartbeat that does not carry it does not cancel it.
+            if (resp.ContainsKey("rotate_token") && resp["rotate_token"] is bool && (bool)resp["rotate_token"])
+                _portalAsksRotation = true;
 
             // The portal advertises the "update" directive on heartbeat too. Overwrite each
             // cycle (null when absent), so a no-update heartbeat clears any prior directive.

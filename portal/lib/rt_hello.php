@@ -167,3 +167,118 @@ function mp_rotation_needed(string $agentVersion, bool $rotated): bool
 {
     return !$rotated && mp_version_sends_hello_v2($agentVersion);
 }
+
+/* ───────────────────────── A rotation the portal refused ─────────────────────────
+ *
+ * Some computers cannot rotate: the enrollment key they were installed with is a one-time
+ * customer-portal key, has expired, was turned off, or the computer was moved to another
+ * customer. Their re-enrollment is refused every time. Two things follow from that:
+ *
+ *   1. The refusal must not count toward enroll.php's per-address failure limit, or ten such
+ *      computers behind one address would block every new enrollment from that site.
+ *   2. The computer page says so, with the reason.
+ *
+ * The heartbeat keeps asking such a computer to rotate; the agent paces its own attempts. A refusal
+ * on record never silences the request (see heartbeat.php).
+ *
+ * A re-enrollment counts as a rotation only when it proves it comes from the computer itself:
+ * it presents the bearer token the portal currently holds for that agent_uid. The record lives in
+ * the activity trail (action MP_ROTATION_REFUSED_ACTION, detail "reason=<code>"); no new table.
+ */
+const MP_ROTATION_REFUSED_ACTION     = 'token_rotation_refused';
+const MP_ROTATION_REFUSED_SHOW_SECS  = 172800;   // the computer page shows a refusal this recent
+const MP_ROTATION_REFUSED_BURST_SECS = 600;      // past this many REFUSALS in this window ...
+const MP_ROTATION_REFUSED_BURST_MAX  = 6;        // ... a further refusal is answered 429 and not recorded
+
+/** The refusal reasons the portal records. Anything else is stored as 'not_accepted'. */
+function mp_rotation_refusal_reasons(): array
+{
+    return ['bad_key', 'expired_key', 'customer_enrollment_authority', 'customer_mismatch', 'tenant_mismatch',
+        'tenant_not_active', 'tenant_unresolved', 'key_without_client', 'reserved_client', 'state_changed', 'not_accepted'];
+}
+
+/** PURE: a refusal code from enroll.php as one of the known reasons. */
+function mp_rotation_refusal_reason(string $code): string
+{
+    $code = strtolower(trim($code));
+    return in_array($code, mp_rotation_refusal_reasons(), true) ? $code : 'not_accepted';
+}
+
+/** PURE: the reason out of a stored detail ("reason=<code>"), or 'not_accepted'. */
+function mp_rotation_refusal_reason_from_detail(?string $detail): string
+{
+    return preg_match('/^reason=([a-z_]{1,40})$/D', (string)$detail, $m) === 1 ? mp_rotation_refusal_reason($m[1]) : 'not_accepted';
+}
+
+/** PURE: why, in plain words, for the computer page. */
+function mp_rotation_refusal_text(string $reason): string
+{
+    switch (mp_rotation_refusal_reason($reason)) {
+        case 'customer_enrollment_authority':
+            return 'It was installed with a one-time key from the client portal, and that key cannot be used a second time.';
+        case 'expired_key':
+            return 'The enrollment key it was installed with has expired.';
+        case 'bad_key':
+            return 'The enrollment key it was installed with has been turned off or no longer exists.';
+        case 'customer_mismatch':
+            return 'It was moved to a different client after it was installed, so its original enrollment key no longer matches.';
+        default:
+            return 'The portal did not accept the enrollment key it was installed with.';
+    }
+}
+
+/**
+ * Is this re-enrollment a rotation by the computer itself? Returns the agent's id and tenant when
+ * the presented bearer token is the one the portal holds for that agent_uid, else null. A missing
+ * token, an unknown or archived agent_uid, and a token that belongs to another computer are all
+ * "not a rotation": the request is then treated as any other enrollment.
+ */
+function mp_enroll_rotation_agent(PDO $pdo, string $agentUid, ?string $bearer): ?array
+{
+    if (!is_string($bearer) || $bearer === '' || strlen($bearer) > 512
+        || preg_match('/^[0-9a-fA-F-]{36}$/D', $agentUid) !== 1) return null;
+    $st = $pdo->prepare('SELECT id, tenant_id, auth_token_hash FROM agents WHERE agent_uid = ? AND is_archived = 0');
+    $st->execute([$agentUid]);
+    $rows = $st->fetchAll(PDO::FETCH_ASSOC);
+    if (count($rows) !== 1) return null;
+    $stored = (string)($rows[0]['auth_token_hash'] ?? '');
+    if ($stored === '' || !hash_equals($stored, hash('sha256', $bearer))) return null;
+    $id = (int)$rows[0]['id'];
+    $tenant = (int)($rows[0]['tenant_id'] ?? 0);
+    return $id > 0 && $tenant > 0 ? ['id' => $id, 'tenant_id' => $tenant] : null;
+}
+
+/** How many refused rotations this computer has on record since $sinceUnix. */
+function mp_rotation_refusals_since(PDO $pdo, int $tenantId, int $agentId, int $sinceUnix): int
+{
+    $st = $pdo->prepare('SELECT COUNT(*) FROM audit_log WHERE tenant_id = ? AND agent_id = ? AND action = ? AND created_at >= ?');
+    $st->execute([$tenantId, $agentId, MP_ROTATION_REFUSED_ACTION, gmdate('Y-m-d H:i:s', $sinceUnix)]);
+    return (int)$st->fetchColumn();
+}
+
+/** The newest refused rotation for this computer since $sinceUnix: ['reason' => code, 'at' => 'Y-m-d H:i:s' UTC], or null. */
+function mp_rotation_last_refusal(PDO $pdo, int $tenantId, int $agentId, int $sinceUnix): ?array
+{
+    $st = $pdo->prepare('SELECT detail, created_at FROM audit_log WHERE tenant_id = ? AND agent_id = ? AND action = ?
+        AND created_at >= ? ORDER BY created_at DESC, id DESC LIMIT 1');
+    $st->execute([$tenantId, $agentId, MP_ROTATION_REFUSED_ACTION, gmdate('Y-m-d H:i:s', $sinceUnix)]);
+    $row = $st->fetch(PDO::FETCH_ASSOC);
+    if (!is_array($row)) return null;
+    return ['reason' => mp_rotation_refusal_reason_from_detail($row['detail'] ?? null), 'at' => (string)($row['created_at'] ?? '')];
+}
+
+/**
+ * The notice for the computer page: null, or ['reason' => code, 'text' => plain words, 'at' => time].
+ * Shown only for a computer that still owes a rotation and was refused one recently.
+ */
+function mp_rotation_refusal_notice(PDO $pdo, array $agent, int $now): ?array
+{
+    $version = (string)($agent['agent_version'] ?? '');
+    if (!mp_rotation_needed($version, mp_heartbeat_rotated($agent['capabilities_json'] ?? null, $version))) return null;
+    try {
+        $last = mp_rotation_last_refusal($pdo, (int)($agent['tenant_id'] ?? 0), (int)($agent['id'] ?? 0), $now - MP_ROTATION_REFUSED_SHOW_SECS);
+    } catch (Throwable $e) {
+        return null;
+    }
+    return $last === null ? null : ['reason' => $last['reason'], 'text' => mp_rotation_refusal_text($last['reason']), 'at' => $last['at']];
+}

@@ -36,6 +36,11 @@ namespace EightWest.Agent
         }
         private Task Run() => EndpointTerminalScheduler.Run(
             token => peer.RunOnce(null, null, token), 2000, shutdown.Token);
+        // The request itself runs on its own thread (ApiClient.TryRunBoundedOperation). It used to
+        // run on a second thread-pool thread while this one watched it; on a two-processor computer
+        // the pool starts with two threads and takes about a second to add another, so a delivery's
+        // next step waited that second, against an eight-second acceptance window. The sender here
+        // only watches the request's deadline, in short waits, and one pool thread is enough for that.
         private Task<TerminalReply> Send(string operation, object data, CancellationToken cancellation)
         {
             return Task.Run(() =>

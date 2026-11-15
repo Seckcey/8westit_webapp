@@ -52,6 +52,8 @@ namespace EightWest.Agent
         /// welcome. Zero means unavailable; keyed v2 opens then refuse identity verification.</summary>
         public long TerminalAgentId { get; set; }
         private bool _terminalSavePending;
+        // A token the portal issued that is in memory but not yet on disk (the save failed).
+        private bool _tokenSavePending;
         /// <summary>The agent version that re-enrolled to retire any token the realtime backend may
         /// have seen before hello v2 ("" = not yet). Set only after a successful re-enrollment.</summary>
         public string TokenRotatedForVersion { get; set; } = "";
@@ -419,25 +421,65 @@ namespace EightWest.Agent
             lock (FileGate) return new TerminalGrantCredentials(TerminalKey, TerminalAgentId);
         }
 
-        /// <summary>Persist a successful enrollment's token and clear only the terminal identity
-        /// pin. The held key keeps v1 blocked until the next authenticated heartbeat re-pins us.</summary>
-        public void ApplyEnrollmentToken(string authToken)
+        /// <summary>Take a successful enrollment's token and clear only the terminal identity
+        /// pin. The held key keeps v1 blocked until the next authenticated heartbeat re-pins us.
+        ///
+        /// When this runs the portal has ALREADY replaced the old token. So the new one is kept in
+        /// memory even if it cannot be written: going back to the old token would leave this
+        /// computer holding a token the portal no longer accepts, offline and re-enrolling for
+        /// good. A failed write is retried by RetryPendingTokenSave (every heartbeat) and by any
+        /// later Save. Returns false while the write is still owed.</summary>
+        public bool ApplyEnrollmentToken(string authToken)
         {
             lock (FileGate)
             {
-                var oldToken = AuthToken;
-                var oldId = TerminalAgentId;
                 AuthToken = authToken;
                 TerminalAgentId = 0;
+                _tokenSavePending = true;
                 try { Save(); }
-                catch
+                catch (Exception ex)
                 {
-                    AuthToken = oldToken;
-                    TerminalAgentId = oldId;
-                    throw;
+                    Log.Warn("The new sign-in token could not be saved (it is kept in memory and the save will be retried): "
+                        + RuntimeDiagnostics.DescribeException(ex));
+                    return false;
                 }
                 _terminalSavePending = false;
+                return true;
             }
+        }
+
+        /// <summary>Is a token from the portal still waiting to be written to disk?</summary>
+        public bool HasPendingTokenSave()
+        {
+            lock (FileGate) return _tokenSavePending;
+        }
+
+        /// <summary>Write a token that could not be saved when it was issued. Quiet: a failure is
+        /// logged and tried again on the next call. True when nothing is owed afterwards.</summary>
+        public bool RetryPendingTokenSave()
+        {
+            lock (FileGate)
+            {
+                if (!_tokenSavePending) return true;
+                try { Save(); }
+                catch (Exception ex)
+                {
+                    Log.Warn("The new sign-in token still could not be saved (will retry on the next heartbeat): "
+                        + RuntimeDiagnostics.DescribeException(ex));
+                    return false;
+                }
+                return true;
+            }
+        }
+
+        /// <summary>PURE: must state.json be created and kept readable by SYSTEM and Administrators
+        /// only? Yes whenever it holds a secret: the bearer token or the terminal key. The data
+        /// folder is locked too, but that lock can fail (it is reported in the heartbeat); the file's
+        /// own protection must not depend on it. Test overrides hold synthetic state and keep the
+        /// test user's access.</summary>
+        public static bool StateFileNeedsProtection(string terminalKey, string authToken, bool testOverride)
+        {
+            return !testOverride && (!string.IsNullOrEmpty(terminalKey) || !string.IsNullOrEmpty(authToken));
         }
 
         /// <summary>Consume only the HTTPS heartbeat's terminal fields. Absent/malformed keys
@@ -510,8 +552,8 @@ namespace EightWest.Agent
                 Directory.CreateDirectory(Dir);
                 // Test overrides contain synthetic state and retain the test user's access.
                 // Production creates a protected staging file BEFORE any key bytes are written.
-                var protectTerminalState = !string.IsNullOrEmpty(TerminalKey)
-                    && StorageDirectoryOverrideForTests == null;
+                var protectTerminalState = StateFileNeedsProtection(TerminalKey, AuthToken,
+                    StorageDirectoryOverrideForTests != null);
                 if (protectTerminalState)
                 {
                     if (File.Exists(FilePath)) File.SetAccessControl(FilePath, TerminalStateFileSecurity());
@@ -539,6 +581,7 @@ namespace EightWest.Agent
                         File.Replace(tempPath, FilePath, BackupFilePath, ignoreMetadataErrors: true);
                     else
                         File.Move(tempPath, FilePath);
+                    _tokenSavePending = false;   // every save writes the whole state, token included
                 }
                 finally
                 {

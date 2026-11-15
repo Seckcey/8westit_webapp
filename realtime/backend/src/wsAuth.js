@@ -49,6 +49,14 @@ class AgentAuthenticator {
     this.cfg = cfg;
     this.log = logger;
     this.ttlMs = cfg.VERIFY_CACHE_TTL_SECS * 1000;
+    // Hello v2 results are kept for less time (default 60 s), and never longer than the general TTL:
+    // after a token rotation the old credential must stop being accepted from the cache quickly.
+    const v2Secs = Number.isFinite(cfg.VERIFY_CACHE_TTL_V2_SECS) && cfg.VERIFY_CACHE_TTL_V2_SECS >= 0
+      ? cfg.VERIFY_CACHE_TTL_V2_SECS : 60;
+    this.ttlV2Ms = Math.min(this.ttlMs, v2Secs * 1000);
+    // A bound on the cache, so a flood of different credentials cannot grow it without limit.
+    this.maxEntries = Number.isInteger(cfg.VERIFY_CACHE_MAX_ENTRIES) && cfg.VERIFY_CACHE_MAX_ENTRIES > 0
+      ? cfg.VERIFY_CACHE_MAX_ENTRIES : 10000;
     this.now = deps.now || (() => Date.now());
     this.cache = new Map(); // tokenHash -> { result, expiresAt }
   }
@@ -63,8 +71,16 @@ class AgentAuthenticator {
     return ent.result;
   }
 
-  _cacheSet(hash, result) {
-    this.cache.set(hash, { result, expiresAt: this.now() + this.ttlMs });
+  _cacheSet(hash, result, ttlMs = this.ttlMs) {
+    if (ttlMs <= 0) return;   // nothing would ever be served from it
+    this.cache.delete(hash);  // re-inserting moves it to the newest position
+    if (this.cache.size >= this.maxEntries) {
+      const now = this.now();
+      for (const [key, ent] of this.cache) if (ent.expiresAt <= now) this.cache.delete(key);
+      // Still full of live results: drop the oldest ones (a Map keeps insertion order).
+      while (this.cache.size >= this.maxEntries) this.cache.delete(this.cache.keys().next().value);
+    }
+    this.cache.set(hash, { result, expiresAt: this.now() + ttlMs });
   }
 
   /**
@@ -132,11 +148,11 @@ class AgentAuthenticator {
     }
     if (resp && resp.ok === true) {
       const result = { ok: true, identity: identityFrom(resp) };
-      this._cacheSet(hash, result);
+      this._cacheSet(hash, result, this.ttlV2Ms);
       return result;
     }
     const result = { ok: false, reason: 'unknown_token' };
-    this._cacheSet(hash, result);
+    this._cacheSet(hash, result, this.ttlV2Ms);
     return result;
   }
 

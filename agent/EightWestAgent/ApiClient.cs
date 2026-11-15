@@ -179,12 +179,15 @@ namespace EightWest.Agent
             if (operation == null || abort == null
                 || !TryReadBudget(cancelled, remainingMilliseconds, out var remaining)) return false;
 
-            var task = Task.Run(() =>
+            // The operation blocks until the request ends, and the caller blocks here watching the
+            // fence. Run the operation on its own thread: a thread-pool thread held this long
+            // starves a small pool (two threads on a two-processor computer) for about a second.
+            var task = Task.Factory.StartNew(() =>
             {
                 if (!TryReadBudget(cancelled, remainingMilliseconds, out _))
                     throw new OperationCanceledException("bounded API request fence closed");
                 return operation();
-            });
+            }, System.Threading.CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
             var waits = new Task[] { task };
             while (true)
             {

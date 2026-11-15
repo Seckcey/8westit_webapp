@@ -78,6 +78,10 @@ namespace EightWest.Agent.Tests
             int poolFree, ioFree, poolMax, ioMax;
             ThreadPool.GetMaxThreads(out poolMax, out ioMax); ThreadPool.GetAvailableThreads(out poolFree, out ioFree);
             var busyAtStart = poolMax - poolFree; var threadsAtStart = Process.GetCurrentProcess().Threads.Count;
+            // How many thread-pool workers are busy while the first poll is in flight (the portal is
+            // holding its answer). The request itself must be on its own thread: at most the one
+            // pool thread that watches its deadline may be busy.
+            var busyInFlight = new List<int>();
             using (var stop = new CancellationTokenSource())
             {
                 // The synthetic portal runs on its own thread with blocking sockets. The timing
@@ -120,8 +124,20 @@ namespace EightWest.Agent.Tests
                             var bytes = Encoding.UTF8.GetBytes(json.Serialize(reply));
                             var header = Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: " + bytes.Length + "\r\n\r\n");
                             stream.Write(header, 0, header.Length);
-                            // First wrapper has timed out before its body completes.
-                            if (index == 1 && stop.Token.WaitHandle.WaitOne(4200)) throw new OperationCanceledException(stop.Token);
+                            // First wrapper has timed out before its body completes. While it is still
+                            // waiting (the first three seconds), sample the thread pool twice.
+                            if (index == 1)
+                            {
+                                foreach (var wait in new[] { 800, 800, 2600 })
+                                {
+                                    if (stop.Token.WaitHandle.WaitOne(wait)) throw new OperationCanceledException(stop.Token);
+                                    if (busyInFlight.Count < 2)
+                                    {
+                                        int free, io; ThreadPool.GetAvailableThreads(out free, out io);
+                                        busyInFlight.Add(poolMax - free);
+                                    }
+                                }
+                            }
                             try { stream.Write(bytes, 0, bytes.Length); }
                             catch (IOException) when (index == 1) { /* The timed-out production wrapper closed its connection. */ }
                         }
@@ -163,7 +179,10 @@ namespace EightWest.Agent.Tests
                             + " ms; poll 2 connected at " + connected[1] + " ms and read at " + received[1]
                             + " ms; busy pool threads at start=" + busyAtStart + ", now=" + (poolMax - poolFree)
                             + "; process threads at start=" + threadsAtStart + ", now=" + Process.GetCurrentProcess().Threads.Count
+                            + "; busy pool threads while poll 1 was in flight=" + string.Join(",", busyInFlight)
                             + "; processors=" + Environment.ProcessorCount);
+                        check(busyInFlight.Count == 2 && busyInFlight.Min() <= busyAtStart + 1,
+                            "a delivery request in flight holds at most one thread-pool thread (the request itself runs on its own thread)");
                         check(received[1] - received[0] >= 4900 && received[1] - received[0] < 8000 && peer.ActiveCount == 1,
                             "production three-second request budget plus two-second delay stays inside the eight-second acceptance window");
                     }

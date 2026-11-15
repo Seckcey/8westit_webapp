@@ -196,6 +196,35 @@ A close is matched to its own open by a session reference (a one-way label of th
 in the `terminal_open` row), not by "this person's latest open", so two sessions on one computer cannot be
 mislabelled.
 
+### 6.2 Before agent 1.27.0 is rolled out (final review of PR #969, 2026-11-15)
+
+- **A computer that can never rotate must not block its site.** Its enrollment key may be a one-time
+  client-portal key, expired, turned off, or belong to a client the computer was moved away from. A
+  re-enrollment that presents the bearer token the portal holds for its `agent_uid` is a rotation.
+  When the portal refuses one, it records `token_rotation_refused` (`reason=<code>`) on that computer
+  in the activity trail, and does not count it toward `enroll.php`'s per-address limit. Past six
+  refusals in ten minutes a further refusal is answered 429 and not recorded. Nothing is refused
+  before the enrollment key has been evaluated, so a request whose key is accepted is never held
+  back: a leaked old token cannot be used to block the real computer's rotation. The computer page
+  shows the reason. The heartbeat keeps sending `rotate_token` while a rotation is owed (a refusal on
+  record never silences it); the agent remembers the request until a rotation succeeds and paces its
+  own attempts, an hour apart and doubling to a day while it keeps being refused. The agent spreads
+  its first rotation attempt over fifteen minutes.
+- **A token the portal has replaced is never put back.** If the agent cannot write the new token, it
+  keeps it in memory, uses it at once, and retries the save every cycle. Until it is saved, the
+  agent does not update or restart itself, so a restart cannot load the replaced token from disk.
+- **`state.json` is protected whenever it holds a secret** (the bearer token or the terminal key), so a
+  failed data-folder lock cannot expose a fresh token.
+- **The realtime backend keeps a hello v2 verify result for 60 seconds**, not 300
+  (`VERIFY_CACHE_TTL_V2_SECS`). So a hello v2 credential retired by a rotation is refused on a NEW
+  connection within a minute. Two limits remain: a raw-token (v1) verify result is still kept for
+  300 seconds, and a socket that is already open is not checked again after a rotation; it lasts
+  until it closes. The cache holds at most `VERIFY_CACHE_MAX_ENTRIES` results.
+- **A terminal delivery request runs on its own thread.** It used two thread-pool threads for up to
+  three seconds; on a two-processor computer that starved the pool and added about a second between a
+  delivery's two polls, against an eight-second window. One pool thread still watches the request's
+  deadline.
+
 ## 7. Starting the user shell (agent)
 
 The agent service runs as SYSTEM in session 0. Running ConPTY there with the child moved into the

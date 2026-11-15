@@ -111,7 +111,7 @@ test('the agent sends rt_cred, never its token, and re-enrolls once on the new v
   assert.match(RT, /"milepost-rt-hello-v1\|"/, 'the agent uses the pinned context');
   assert.match(WORKER, /RotateTokenForHelloV2\(portalAsks: false\);/, 'startup runs the rotation when it is still owed');
   assert.match(WORKER, /if \(heartbeat == null\) RotateTokenForHelloV2\(_portalAsksRotation\);/, 'and the main loop retries it after each good heartbeat');
-  assert.match(WORKER, /_portalAsksRotation = resp\.ContainsKey\("rotate_token"\) && resp\["rotate_token"\] is bool && \(bool\)resp\["rotate_token"\];/,
+  assert.match(WORKER, /if \(resp\.ContainsKey\("rotate_token"\) && resp\["rotate_token"\] is bool && \(bool\)resp\["rotate_token"\]\)\s*_portalAsksRotation = true;/,
     'the portal can ask for another rotation (it revoked the marker)');
   // Attempts are spaced out, and the spacing survives a restart: the next allowed time and the
   // count of refusals in a row live in the state file, not in memory.

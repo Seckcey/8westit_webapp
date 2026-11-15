@@ -336,7 +336,10 @@ if (mp_heartbeat_data_acl_failed($in['data_acl'] ?? null)) {
     } catch (Throwable $e) { /* reporting must never break a heartbeat */ }
 }
 // A hello-v2 agent without the marker (never rotated, or revoked) is told to rotate its token: one
-// re-enrollment with its enrollment key. The agent paces its own retries.
+// re-enrollment with its enrollment key. The agent paces its own retries (an hour, doubling to a day
+// while the portal keeps refusing). The portal never stops asking: a refusal on record must not be
+// able to silence the request, or whoever caused the refusals could keep a revoked computer from
+// ever being asked again.
 if (mp_rotation_needed($ver !== '' ? $ver : (string)($agent['agent_version'] ?? ''), $rotated)) $resp['rotate_token'] = true;
 
 // Resolve from the committed current row under the same lock used by hold/resume.

@@ -46,31 +46,68 @@ $ver      = mb_substr(trim((string)($in['agent_version'] ?? '')), 0, 32);
 if ($key === '' || !preg_match('/^[a-f0-9]{64}$/i', $key)) json_err('Invalid enrollment key');
 if (!preg_match('/^[0-9a-fA-F-]{36}$/', $uid)) json_err('Invalid agent_uid');
 
-// Throttle repeated failures from this source BEFORE doing the lookup (see constants above).
+// Is this a computer rotating its own token? It is when it presents the bearer token the portal
+// holds for this agent_uid (lib/rt_hello.php). Such a request is answered like any other, but a
+// refusal is recorded against that computer instead of as a failed enrollment from this address.
+$rotation = null;
 try {
-    $f = db()->prepare(
-        "SELECT COUNT(*) FROM audit_log
-          WHERE action = 'enroll' AND detail LIKE 'rejected%' AND ip = ?
-            AND created_at > (NOW() - INTERVAL " . ENROLL_FAIL_WINDOW_SECS . " SECOND)"
-    );
-    $f->execute([client_ip()]);
-    if ((int)$f->fetchColumn() >= ENROLL_FAIL_MAX) {
-        audit(null, null, 'enroll', 'rejected throttled host=' . $hostname);
-        json_err('Too many attempts', 429);
+    $rotation = mp_enroll_rotation_agent(db(), $uid, bearer_token());
+} catch (Throwable $e) { $rotation = null; /* cannot tell: treat it as an ordinary enrollment */ }
+
+/**
+ * Refuse this enrollment. A refused ROTATION is recorded on the computer (its page then shows why)
+ * and does not count toward the per-address limit below, so computers that can never rotate cannot
+ * block new enrollments from their site. Every other refusal is recorded and counted exactly as
+ * before.
+ *
+ * A computer whose rotation keeps being refused is slowed down here, and only here: past
+ * MP_ROTATION_REFUSED_BURST_MAX refusals in the window the answer is 429 and no further row is
+ * written. Nothing is ever refused before the enrollment key has been evaluated, and a request whose
+ * key is accepted never reaches this function. So someone holding a leaked old token can fill the
+ * window with bad-key requests, but cannot stop the real computer's good-key rotation.
+ */
+$refuse = static function (string $reason, string $enrollDetail, string $message) use ($rotation): void {
+    if ($rotation !== null) {
+        try {
+            if (mp_rotation_refusals_since(db(), (int)$rotation['tenant_id'], (int)$rotation['id'],
+                    time() - MP_ROTATION_REFUSED_BURST_SECS) >= MP_ROTATION_REFUSED_BURST_MAX) {
+                json_err('Too many attempts', 429);
+            }
+            mp_audit_write(db(), (int)$rotation['tenant_id'], null, (int)$rotation['id'], 'token_rotation_refused',
+                'reason=' . mp_rotation_refusal_reason($reason), client_ip(), false);
+        } catch (Throwable $e) { /* the answer below is the same either way */ }
+    } else {
+        audit(null, null, 'enroll', $enrollDetail);
     }
-} catch (PDOException $e) { /* fail-open: an audit-read hiccup must never block enrollment */ }
+    json_err($message, 403);
+};
+
+if ($rotation === null) {
+    // Throttle repeated failures from this source BEFORE doing the lookup (see constants above).
+    // A proven rotation is not held to this limit and does not add to it.
+    try {
+        $f = db()->prepare(
+            "SELECT COUNT(*) FROM audit_log
+              WHERE action = 'enroll' AND detail LIKE 'rejected%' AND ip = ?
+                AND created_at > (NOW() - INTERVAL " . ENROLL_FAIL_WINDOW_SECS . " SECOND)"
+        );
+        $f->execute([client_ip()]);
+        if ((int)$f->fetchColumn() >= ENROLL_FAIL_MAX) {
+            audit(null, null, 'enroll', 'rejected throttled host=' . $hostname);
+            json_err('Too many attempts', 429);
+        }
+    } catch (PDOException $e) { /* fail-open: an audit-read hiccup must never block enrollment */ }
+}
 
 // Validate the enrollment key through the registered T-4 resolver: ONE pinned statement that
 // resolves key -> client -> tenant, so the device's tenant derives from the key's customer and
 // never from anything the request asserts.
 $ek = tenant_resolve_by('enrollment_key', strtolower($key));
 if (!$ek) {
-    audit(null, null, 'enroll', 'rejected bad key host=' . $hostname);
-    json_err('Enrollment key not recognized', 403);
+    $refuse('bad_key', 'rejected bad key host=' . $hostname, 'Enrollment key not recognized');
 }
 if (!empty($ek['expires_at']) && strtotime($ek['expires_at'] . ' UTC') < time()) {
-    audit(null, null, 'enroll', 'rejected expired key host=' . $hostname);
-    json_err('Enrollment key has expired', 403);
+    $refuse('expired_key', 'rejected expired key host=' . $hostname, 'Enrollment key has expired');
 }
 
 // T-4 tenant gate (founder ruling 2026-08-09): a key with no customer, an unresolvable tenant, or
@@ -78,8 +115,8 @@ if (!empty($ek['expires_at']) && strtotime($ek['expires_at'] . ' UTC') < time())
 // its fleet. The audit row names the real reason; the installer is told only "not accepted".
 $gate = mp_enroll_tenant_gate($ek);
 if (!$gate['ok']) {
-    audit(null, null, 'enroll', 'rejected ' . $gate['reason'] . ' key#' . (int)$ek['id'] . ' host=' . $hostname);
-    json_err('Enrollment key not accepted', 403);
+    $refuse((string)$gate['reason'], 'rejected ' . $gate['reason'] . ' key#' . (int)$ek['id'] . ' host=' . $hostname,
+        'Enrollment key not accepted');
 }
 $tenantId = (int)$gate['tenant_id'];
 
@@ -216,8 +253,7 @@ try {
     if (!$pdo->commit()) throw new RuntimeException('enrollment commit failed');
 } catch (TenantLifecycleInvalid $e) {
     if ($pdo->inTransaction()) $pdo->rollBack();
-    audit(null, null, 'enroll', 'rejected ' . $transactionRefusal . ' host=' . $hostname);
-    json_err('Enrollment key not accepted', 403);
+    $refuse($transactionRefusal, 'rejected ' . $transactionRefusal . ' host=' . $hostname, 'Enrollment key not accepted');
 } catch (Throwable $e) {
     if ($pdo->inTransaction()) $pdo->rollBack();
     json_err('Enrollment unavailable', 503);
