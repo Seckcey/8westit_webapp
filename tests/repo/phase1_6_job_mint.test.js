@@ -160,6 +160,8 @@ const RAW_INSERT_ALLOWLIST = new Set([
   // (no bootstrap, no tenant seam, no mp_job_insert reachable) solely to show the widened
   // jobs.job_type ENUM stores the new value and still stores the last pre-existing one.
   'portal/tests/bitdefender_deployments_migration_mysql_test.php',
+  // Slice 1 schema proof seeds legacy/linked rows only in its CI-only, randomly named scratch DBs.
+  'portal/tests/script_runs_mysql_test.php',
   // The case-recall fixture has only an in-memory SQLite connection and no portal bootstrap.
   // Its synthetic completed jobs are historical evidence, not production job creation.
   'portal/tests/westy_workflow_learning_test.php',
@@ -188,6 +190,19 @@ const RAW_INSERT_ALLOWLIST = new Set([
   // MySQL schema, to show automation runs bind to them; it never mints a live job.
   'portal/tests/self_healing_v2_runtime_mysql_test.php',
 ]);
+
+test('script-run storage fixtures cannot connect outside disposable CI MySQL', () => {
+  const source = readN('portal/tests/script_runs_mysql_test.php');
+  assert.match(source, /PHP_SAPI !== 'cli'/);
+  assert.match(source, /getenv\('CI'\) !== 'true'/);
+  assert.match(source, /\['127\.0\.0\.1', 'localhost'\]/);
+  assert.match(source, /getenv\('MILEPOST_TEST_DB_ALLOW_DROP'\) !== 'YES'/);
+  assert.match(source, /bin2hex\(random_bytes\(6\)\)/);
+  assert.match(source, /CREATE DATABASE/);
+  assert.match(source, /foreach \(\$ownedSchemas as \$name\).*DROP DATABASE/);
+  assert.equal((stripPhpComments(source).match(/INSERT INTO jobs/gi) || []).length, 2);
+  assert.doesNotMatch(stripPhpComments(source), /\bmp_job_insert\s*\(|\bmp_job_dispatch_rt\s*\(/);
+});
 
 test('security-order raw job refusal uses the guarded disposable repair fixture', () => {
   const source = readN('portal/tests/customer_security_orders_mysql_test.php');
