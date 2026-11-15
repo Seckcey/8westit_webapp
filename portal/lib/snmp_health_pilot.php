@@ -1045,9 +1045,11 @@ function snmp_health_pilot_global_quiet(PDO$pdo,string$kind,bool$exceptScanAdmis
 }
 
 /**
- * Ongoing monitoring starts beside other clients' scan admissions: their enabled profile and
- * collector rows do not count against "everything is off". Only rows: their leases and unfinished
- * runs still count (Stop and disable-scanning quiet them first). A start target is never excluded.
+ * Ongoing monitoring may start beside per-client scan admissions: enabled profile and collector
+ * rows of a profile whose consent is VALID right now do not count against "everything is off".
+ * Rows of a profile with no consent, or a lapsed or revoked one, still count. Live leases and
+ * unfinished runs always count, admitted or not (Stop and disable-scanning cancel them first).
+ * A start target is never excluded.
  * @return list<int>
  */
 function snmp_health_pilot_scan_admission_ids(PDO$pdo,int$tenantId,array$targetProfileIds):array

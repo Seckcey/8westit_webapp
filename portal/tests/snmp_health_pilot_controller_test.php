@@ -236,17 +236,25 @@ $immediateConfigKillAt=strpos($stopFlow,'snmp_health_pilot_stop_config_kill($oth
 snmp_controller_t('emergency stop publishes STOP before waiting, then owns the lock before config kill',
  $operationAcquireAt!==false&&$immediateConfigKillAt!==false&&$operationAcquireAt<$immediateConfigKillAt
  &&strpos($stopFlow,'snmp_health_pilot_stop_config_kill($otherGatesKnown,$otherGatesOff);')===false);
-$dbStopAt=strpos($stopFlow,'$stopped=snmp_health_pilot_db_stop');
-$tenantListAt=strpos($stopFlow,'snmp_health_pilot_tenant_ids($pdo)',$dbStopAt);
-$cancelTestsAt=strpos($stopFlow,'snmp_credential_tests_emergency_cancel(',$tenantListAt);
-$databaseStoppedAt=strpos($stopFlow,'$databaseStopped=true;',$cancelTestsAt);
-$dbUnlockAt=strpos($stopFlow,'snmp_health_pilot_unlock($pdo)',$databaseStoppedAt);
-$timerCleanupAt=strpos($stopFlow,'snmp_health_pilot_timer_disarm',$dbUnlockAt);
-$markerClearAt=strpos($stopFlow,'snmp_health_pilot_stop_marker_remove',$timerCleanupAt);
-snmp_controller_t('stop cancels every tenant credential test before DB unlock timer cleanup or marker removal',
+/* Stop's database part is one library call; the order inside it is pinned on the library source. */
+$dbStopAt=strpos($stopFlow,'snmp_health_pilot_stop_database($pdo,$spec,$existing,$stateScopeMatched,$stopRequestToken,$operationToken,$stopped);');
+$databaseStoppedAt=$dbStopAt===false?false:strpos($stopFlow,'$databaseStopped=true;',$dbStopAt);
+$dbUnlockAt=$databaseStoppedAt===false?false:strpos($stopFlow,'snmp_health_pilot_unlock($pdo)',$databaseStoppedAt);
+$timerCleanupAt=$dbUnlockAt===false?false:strpos($stopFlow,'snmp_health_pilot_timer_disarm',$dbUnlockAt);
+$markerClearAt=$timerCleanupAt===false?false:strpos($stopFlow,'snmp_health_pilot_stop_marker_remove',$timerCleanupAt);
+$controllerLib=str_replace("\r\n","\n",(string)file_get_contents(dirname(__DIR__).'/lib/snmp_discovery_controller.php'));
+$stopDbFnAt=strpos($controllerLib,'function snmp_health_pilot_stop_database(');
+$stopDbBody=$stopDbFnAt===false?'':substr($controllerLib,$stopDbFnAt,(int)strpos($controllerLib,"\n}\n",$stopDbFnAt)-$stopDbFnAt);
+$libDbStopAt=strpos($stopDbBody,'$stopped=snmp_health_pilot_db_stop(');
+$libTenantsAt=$libDbStopAt===false?false:strpos($stopDbBody,'snmp_health_pilot_tenant_ids($pdo)',$libDbStopAt);
+$libCancelAt=$libTenantsAt===false?false:strpos($stopDbBody,'snmp_credential_tests_emergency_cancel(',$libTenantsAt);
+$libScansAt=$libCancelAt===false?false:strpos($stopDbBody,'snmp_discovery_quiet_all_scans(',$libCancelAt);
+snmp_controller_t('stop cancels every tenant credential test, then every client\'s scans, before DB unlock timer cleanup or marker removal',
  strpos($cron,"require_once __DIR__.'/../lib/snmp_client_secrets.php';")!==false
- &&$dbStopAt!==false&&$dbStopAt<$tenantListAt&&$tenantListAt<$cancelTestsAt&&$cancelTestsAt<$databaseStoppedAt
- &&$databaseStoppedAt<$dbUnlockAt&&$dbUnlockAt<$timerCleanupAt&&$timerCleanupAt<$markerClearAt);
+ &&$dbStopAt!==false&&$databaseStoppedAt!==false&&$dbUnlockAt!==false&&$timerCleanupAt!==false&&$markerClearAt!==false
+ &&$dbStopAt<$databaseStoppedAt&&$databaseStoppedAt<$dbUnlockAt&&$dbUnlockAt<$timerCleanupAt&&$timerCleanupAt<$markerClearAt
+ &&$libDbStopAt!==false&&$libTenantsAt!==false&&$libCancelAt!==false&&$libScansAt!==false
+ &&substr_count($stopDbBody,'snmp_discovery_quiet_all_scans(')===1&&strpos($stopFlow,'snmp_discovery_quiet_all_scans(')===false);
 $retireAt=strpos($stopFlow,'snmp_health_monitoring_retire($existing,$gid,$operationToken,$stopRequestToken)');
 $retiredCleanupAt=strpos($stopFlow,'if($retiredAdmission&&$failures===[])');
 snmp_controller_t('ongoing Stop retires the admission before DB cleanup and keeps scope until successful cleanup',
@@ -303,13 +311,13 @@ snmp_controller_t('timer cleanup refuses a failed systemctl stop result',
 
 /* Stop closes scanning with health: its config step turns a true discovery literal off, and its DB
    step quiets the admission's opted-in profiles without touching their consent. */
-$stopDbStart=strpos($cron,'$stopped=snmp_health_pilot_db_stop($pdo,$spec,$stateScopeMatched);');
+$stopDbStart=strpos($stopDbBody,'$stopped=snmp_health_pilot_db_stop($pdo,$spec,$stateScopeMatched);');
 snmp_controller_t('Stop turns the discovery literal off and quiets opted-in profiles, leaving consent alone',
  strpos($stopConfigFn,"if(\$literals['discovery_enabled']['value']===true){")!==false
  &&strpos($stopConfigFn,'snmp_health_pilot_config_write_discovery(true,false,$operationToken)')!==false
  &&strpos($stopConfigFn,'snmp_health_pilot_config_write_discovery(true,false,$operationToken)')<strpos($stopConfigFn,'$afterSnapshot=snmp_health_pilot_config_snapshot()')
- &&$stopDbStart!==false&&strpos($cron,'snmp_discovery_stop_cleanup($pdo,$spec[\'tenant_id\'],$spec[\'client_id\'],$scanProfiles,$existing)',$stopDbStart)!==false
- &&strpos($cron,'snmp_discovery_consent_revoke')===false);
+ &&$stopDbStart!==false&&strpos($stopDbBody,'snmp_discovery_stop_cleanup($pdo,$spec[\'tenant_id\'],$spec[\'client_id\'],$scanProfiles,$existing)',$stopDbStart)!==false
+ &&strpos($cron,'snmp_discovery_consent_revoke')===false&&strpos($stopDbBody,'snmp_discovery_consent_revoke')===false);
 foreach(new RecursiveIteratorIterator(new RecursiveDirectoryIterator($tmp,FilesystemIterator::SKIP_DOTS),RecursiveIteratorIterator::CHILD_FIRST)as$item)
  {$item->isDir()?rmdir($item->getPathname()):unlink($item->getPathname());}rmdir($tmp);
 echo"ALL $pass CHECKS PASSED; FAIL=$fail\n";exit($fail===0?0:1);

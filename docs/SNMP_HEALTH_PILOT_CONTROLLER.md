@@ -282,10 +282,11 @@ That records the consent and enables the client's Device scan profile and collec
 transaction. **Stop device scan** revokes the consent, stops any scan in progress and disables the
 rows. The tab also says, in plain words, why a client that is on is not scanning right now.
 
-**Phase 1 steps.** `enable-discovery` still records RPM's consent and enables its profile rows. It
-also writes the legacy `discovery_profile_ids` opt-in, and it needs the switch off. The opt-in no
-longer decides anything. `disable-discovery` revokes RPM's consent. It also turns the switch off,
-**for every client**.
+**Phase 1 steps.** `enable-discovery` is retired. It refuses and points at `enable-scanning`,
+because turning the switch on now starts every consented client's scans. `disable-discovery` still
+revokes the named profile's consent and removes a legacy `discovery_profile_ids` opt-in. Like
+`disable-scanning`, it turns the switch off and stops every client's scans. Consents of other
+clients are kept.
 
 **Stop** is server-wide. It closes the literal and stops every client's scans (cancelled runs,
 cleared leases). It disables only the admitted health client's opted-in rows. Consents stay.
@@ -396,4 +397,4 @@ admitting just router profile `1` and collector `1` through the discovery-only c
 gates. Observe the natural discovery generation and its terminal report. Restore discovery and
 both router rows to off and verify no outstanding lease before re-auditing and resuming health.
 The health controller's start steps never enable the router. Scanning beside health happens only
-through `enable-discovery` (above).
+through each client's consent, with `enable-scanning` as the server switch (above).
