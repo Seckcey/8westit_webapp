@@ -769,9 +769,20 @@ try {
     assert.deepEqual(await texts(checks.locator('button')), ['Run', 'Run…', 'Run…'], '"Run…" where a question comes first');
     assert.deepEqual(await texts(page.locator('#ws-run-heads, .ep-section > h2, .ep-section > .ep-section-head h2')), ['Checks', 'Services', 'Run a script']);
     posts.length = 0;
-    await checks.filter({ hasText: 'Running processes' }).locator('button').click();
-    assert.equal(await page.locator('#ep-dialog-processes').evaluate((d) => d.open), true, 'its question opens');
-    await page.keyboard.press('Escape');
+    // every check: one this computer can run is ready (a "Run…" opens its question); one it cannot is off and says why
+    for (const [name, op] of [['Health check', null], ['Running processes', 'processes'], ['Recent logs', 'logs']]) {
+      const row = checks.filter({ hasText: name });
+      if (await row.locator('button[disabled]').count()) {
+        assert.ok((await row.locator('.ep-unavailable').innerText()).trim().length > 0, name + ': off, and the row says why');
+      } else {
+        assert.equal(await row.locator('.ep-unavailable').count(), 0, name + ': ready, nothing to explain');
+        if (op) {
+          await row.locator('button').click();
+          assert.equal(await page.locator('#ep-dialog-' + op).evaluate((d) => d.open), true, name + ': its question opens');
+          await page.keyboard.press('Escape');
+        }
+      }
+    }
     // an administrator: the service action and the script, each behind the same question and typed confirmation as before
     assert.equal(await page.locator('#services button[data-ep-open="service_control"]').count(), 1, 'an administrator may review a service action');
     // the drawer is the same as before: where this computer allows the action, it runs only once "RUN <id>" is typed;

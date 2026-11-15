@@ -1105,7 +1105,11 @@ test('Small fixes: "Not reported" on usage tiles, a head level with the title, t
   // action and the script for administrators alone, each in the drawer with its typed confirmation
   const runTab = nativeTabs.slice(nativeTabs.indexOf("<?php elseif ($tab === 'run'): ?>"), nativeTabs.indexOf("<?php elseif ($tab === 'activity'): ?>"));
   assert.ok(runTab.includes("$checkButton('diagnostics', 'Run');") && runTab.includes("$checkButton('services', 'Refresh service list');"));
-  assert.ok(runTab.includes('data-ep-open="processes"') && runTab.includes('data-ep-open="logs"'), 'the read-only checks open their drawers');
+  assert.ok(runTab.includes("$askButton('processes', 'Running processes');") && runTab.includes("$askButton('logs', 'Recent logs');"), 'the read-only checks open their drawers');
+  // a check that asks first says why when this computer cannot run it, as $checkButton does
+  assert.ok(nativeTabs.includes('data-ep-open="<?= e($op) ?>" aria-label="Run… <?= e($name) ?>"<?= $decision[\'ok\'] ? \'\' : \' disabled\' ?>>Run…</button><?php if (!$decision[\'ok\']): ?><p class="ep-muted ep-unavailable"><?= e($decision[\'reason\']) ?></p><?php endif; ?>'));
+  // the section is named as its tab is
+  assert.ok(!nativeTabs.includes('Software &amp; updates') && nativeTabs.includes('<h2>Updates and software</h2>') && nativeTabs.includes('Choose an available update from Updates and software.'));
   assert.ok(/<\?php if \(\$isAdmin\): \?><p><button type="button" class="ep-button" data-ep-open="service_control">/.test(runTab), 'a service action: administrators');
   assert.ok(/<\?php if \(\$isAdmin\): \?>\s*<section class="ep-section" id="run-script">/.test(runTab), 'a script: administrators');
   assert.equal((runTab.match(/data-ep-open="(command|service_control)"/g) || []).length, 2, 'nothing else opens a change');

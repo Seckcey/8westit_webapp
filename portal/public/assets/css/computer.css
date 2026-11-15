@@ -240,7 +240,7 @@ html[data-theme="dark"] .ep-meter meter::-webkit-meter-bar{background:var(--mp-c
    reason beside it when this computer cannot run it. */
 .ep-run-list .tool-row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:6px 16px;min-height:52px;padding:10px 4px;border-bottom:1px solid var(--ep-line)}
 .ep-run-list .tool-row:last-child{border-bottom:0}
-.ep-run-list .tool-row form{display:flex;flex-direction:column;align-items:flex-end;gap:4px;margin:0}
+.ep-run-list .tool-row :is(form,.ep-run-ask){display:flex;flex-direction:column;align-items:flex-end;gap:4px;margin:0}
 .ep-run-list .tool-row .ep-button{min-width:68px;white-space:nowrap}
 .ep-run-list .ep-unavailable{max-width:28ch;margin:0;text-align:right;font-size:13px}
 .tool-row.is-target{background:var(--mp-accent-soft);box-shadow:0 0 0 2px var(--mp-focus);border-radius:var(--r-md)}

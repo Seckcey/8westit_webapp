@@ -38,6 +38,12 @@ function mp_native_workspace(array $ctx): void
         <button class="ep-button<?= $primary ? ' ep-button-primary' : '' ?>"<?= $decision['ok'] ? '' : ' disabled' ?>><?= $primary ? mp_endpoint_icon('health') : '' ?><?= e($label) ?></button>
         <?php if (!$decision['ok']): ?><p class="ep-muted ep-unavailable"><?= e($decision['reason']) ?></p><?php endif; ?></form><?php
     };
+    // A check on Run that asks its question first ("Run…"): the button opens its drawer. When this computer cannot
+    // run it, the button is off and the row says why, as $checkButton does for a check that runs at once.
+    $askButton = static function (string $op, string $name) use ($decisions): void {
+        $decision = $decisions[$op]; ?>
+        <div class="ep-run-ask"><button type="button" class="ep-button" data-ep-open="<?= e($op) ?>" aria-label="Run… <?= e($name) ?>"<?= $decision['ok'] ? '' : ' disabled' ?>>Run…</button><?php if (!$decision['ok']): ?><p class="ep-muted ep-unavailable"><?= e($decision['reason']) ?></p><?php endif; ?></div><?php
+    };
     // A read-only check as an entry in the head's "Run a tool" menu: its own form, sent as the page always
     // sent it. When this computer cannot run it, the entry is off and says why, once for checks that share
     // the same reason.
@@ -83,7 +89,7 @@ function mp_native_workspace(array $ctx): void
         </div></section>
         <section class="ep-section"><h2>Current usage</h2><?php mp_native_workspace_usage($data, (bool)$fresh, $platform); ?><p class="ep-muted"><?= $healthReceived ?></p></section>
       <?php elseif ($tab === 'software'): ?>
-        <section class="ep-section"><div class="ep-section-head"><div><h2>Software &amp; updates</h2><p class="ep-muted"><?= $updates === null ? 'The available update count has not been reported recently.' : e((string)$updates) . ' updates reported by this computer.' ?></p></div><?php $checkButton('package_scan', ($newScan || $platform === 'macos') ? 'Check for updates' : 'Collect software details'); ?></div>
+        <section class="ep-section"><div class="ep-section-head"><div><h2>Updates and software</h2><p class="ep-muted"><?= $updates === null ? 'The available update count has not been reported recently.' : e((string)$updates) . ' updates reported by this computer.' ?></p></div><?php $checkButton('package_scan', ($newScan || $platform === 'macos') ? 'Check for updates' : 'Collect software details'); ?></div>
           <?php if ($platform === 'linux' && !$newScan): ?><div class="ep-notice">This agent can report an update count, but its software check only lists installed packages. <button type="button" class="ep-link" data-ep-open="agent_update">Review the Milepost agent update</button> to collect selectable updates.</div><?php endif; ?>
           <?php if ($softwareResult && $softwareResult['kind'] === 'updates'): ?><p class="ep-muted">Checked <?= mp_endpoint_time($last['package_scan']['created_at']) ?>. <?= e($softwareResult['description']) ?></p>
             <?php if ($softwareResult['rows']): ?>
@@ -103,8 +109,8 @@ function mp_native_workspace(array $ctx): void
         <section class="ep-section" id="checks"><h2>Checks</h2><p class="ep-muted">A check reads this computer and changes nothing on it. Its result appears in Activity.</p>
           <div class="ep-run-list">
             <div class="tool-row"><div class="tool-copy"><strong class="tool-name">Health check</strong><span class="tool-desc">Reads processor, memory, disk and service health now.</span></div><?php $checkButton('diagnostics', 'Run'); ?></div>
-            <div class="tool-row"><div class="tool-copy"><strong class="tool-name">Running processes</strong><span class="tool-desc">Collects a list of running processes and their processor and memory use.</span></div><button type="button" class="ep-button" data-ep-open="processes" aria-label="Run… Running processes">Run…</button></div>
-            <div class="tool-row"><div class="tool-copy"><strong class="tool-name">Recent logs</strong><span class="tool-desc">Collects up to 100 recent log lines that the agent is allowed to read.</span></div><button type="button" class="ep-button" data-ep-open="logs" aria-label="Run… Recent logs">Run…</button></div>
+            <div class="tool-row"><div class="tool-copy"><strong class="tool-name">Running processes</strong><span class="tool-desc">Collects a list of running processes and their processor and memory use.</span></div><?php $askButton('processes', 'Running processes'); ?></div>
+            <div class="tool-row"><div class="tool-copy"><strong class="tool-name">Recent logs</strong><span class="tool-desc">Collects up to 100 recent log lines that the agent is allowed to read.</span></div><?php $askButton('logs', 'Recent logs'); ?></div>
           </div>
         </section>
         <section class="ep-section" id="services"><div class="ep-section-head"><div><h2>Services</h2><p class="ep-muted">See which background services are running before making changes.</p></div><?php $checkButton('services', 'Refresh service list'); ?></div>
@@ -261,7 +267,7 @@ function mp_native_workspace_dialogs(array $agent,array $user,array $decisions,c
         <?php $formStart($op); ?>
         <?php if ($op==='command'): ?><label>Shell script<textarea name="script" rows="9" maxlength="32768" required spellcheck="false"><?= e($advice['shell_script']??'') ?></textarea></label><label>Stop after this many seconds<input type="number" name="timeout" min="1" max="300" value="60"></label><?php endif; ?>
         <?php if ($op==='service_control'): ?><label>Service name<input name="service_name" maxlength="128" required placeholder="<?= $platform==='linux'?'example.service':'com.example.service' ?>" list="ep-service-names"></label><p class="ep-muted">Use the exact name from the service list. The computer may refuse services outside its permitted list.</p><label>Action<select name="service_action"><option value="restart">Restart service</option><option value="start">Start service</option><option value="stop">Stop service</option></select></label><?php endif; ?>
-        <?php if ($op==='package_install'): ?><label><?= $platform==='linux'?'Selected package':'Update name from the software check' ?><input name="packages" maxlength="2048" required<?= $platform==='linux'?' readonly':'' ?>></label><?php if ($platform==='linux'): ?><p class="ep-muted">Choose an available update from Software &amp; updates. The computer checks its permitted package list before installing.</p><?php else: ?><p class="ep-muted">Apple may require someone at the Mac to authorize this update.</p><?php endif; ?><?php endif; ?>
+        <?php if ($op==='package_install'): ?><label><?= $platform==='linux'?'Selected package':'Update name from the software check' ?><input name="packages" maxlength="2048" required<?= $platform==='linux'?' readonly':'' ?>></label><?php if ($platform==='linux'): ?><p class="ep-muted">Choose an available update from Updates and software. The computer checks its permitted package list before installing.</p><?php else: ?><p class="ep-muted">Apple may require someone at the Mac to authorize this update.</p><?php endif; ?><?php endif; ?>
         <?php if ($op==='logs'&&$platform==='linux'): ?><label>Service name (optional)<input name="unit" maxlength="128" placeholder="Leave empty for general system logs"></label><?php endif; ?>
         <?php if ($approval): ?><div class="ep-approval"><label>To confirm this computer, type <strong>RUN <?= $id ?></strong><input name="confirmation" autocomplete="off" required pattern="RUN <?= $id ?>" placeholder="RUN <?= $id ?>" data-ep-approval="RUN <?= $id ?>"></label></div><?php endif; ?>
         <div class="ep-drawer-actions"><button type="button" class="ep-button" data-ep-close>Cancel</button><button class="ep-button ep-button-primary"<?= $approval?' disabled data-ep-approve-button':'' ?>><?= e($submit) ?></button></div><?php if ($approval): ?><p class="ep-muted">Enter the confirmation above to enable this action.</p><?php endif; ?></form>
