@@ -5932,6 +5932,35 @@ namespace EightWest.Agent.Tests
                    && timeoutResult.SafeSummary().Contains("timeout_exit=true"),
                 "structured timeout diagnostics distinguish kill request from confirmed exit");
 
+            Console.WriteLine("== Agent registry key: SYSTEM + Administrators only ==");
+            {
+                Func<string, RegistryRights, bool, RegistryAclRule> rr = (sid, rights, inherited) => new RegistryAclRule
+                {
+                    Sid = sid, Rights = rights, AccessType = System.Security.AccessControl.AccessControlType.Allow,
+                    Inheritance = System.Security.AccessControl.InheritanceFlags.ContainerInherit, IsInherited = inherited,
+                };
+                var exact = new[] { rr("S-1-5-18", RegistryRights.FullControl, false), rr("S-1-5-32-544", RegistryRights.FullControl, false) };
+                Assert(AgentRegistryAcl.IsMachineOnly(true, exact), "SYSTEM + Administrators full control, protected, is the machine-only policy");
+                Assert(!AgentRegistryAcl.IsMachineOnly(false, exact), "the same rules still inheriting from HKLM\\SOFTWARE are not machine-only");
+                Assert(!AgentRegistryAcl.IsMachineOnly(true, exact.Concat(new[] { rr("S-1-5-32-545", RegistryRights.ReadKey, false) })),
+                    "BUILTIN\\Users read (the default the enrollment key was exposed by) is refused");
+                Assert(!AgentRegistryAcl.IsMachineOnly(true, exact.Concat(new[] { rr("S-1-15-2-1", RegistryRights.ReadKey, false) })),
+                    "ALL APPLICATION PACKAGES read is refused");
+                Assert(!AgentRegistryAcl.IsMachineOnly(true, new[] { rr("S-1-5-18", RegistryRights.FullControl, true), exact[1] }),
+                    "an inherited rule is not the explicit policy");
+                Assert(!AgentRegistryAcl.IsMachineOnly(true, new[] { exact[0] }), "SYSTEM alone is not the policy (administrators keep access)");
+                Assert(!AgentRegistryAcl.IsMachineOnly(true, new[] { exact[0], exact[0] }), "a duplicated rule is refused");
+                Assert(!AgentRegistryAcl.IsMachineOnly(true, new[] { exact[0], rr("S-1-5-32-544", RegistryRights.ReadKey, false) }),
+                    "Administrators with less than full control is not the policy");
+                var built = AgentRegistryAcl.BuildMachineOnly();
+                var builtRules = new List<RegistryAclRule>();
+                foreach (System.Security.AccessControl.RegistryAccessRule r in built.GetAccessRules(true, true, typeof(System.Security.Principal.SecurityIdentifier)))
+                    builtRules.Add(new RegistryAclRule { Sid = ((System.Security.Principal.SecurityIdentifier)r.IdentityReference).Value, Rights = r.RegistryRights,
+                        AccessType = r.AccessControlType, Inheritance = r.InheritanceFlags, Propagation = r.PropagationFlags, IsInherited = r.IsInherited });
+                Assert(AgentRegistryAcl.IsMachineOnly(built.AreAccessRulesProtected, builtRules), "the descriptor the agent writes is exactly the machine-only policy");
+                Assert(AgentRegistryAcl.KeyPath == @"SOFTWARE\8WestIT\Agent", "it is the key the installer writes PortalUrl and EnrollKey to");
+            }
+
             Console.WriteLine("== Phase 6.4: terminal grant construction (byte-exact pins) ==");
             // The grant wire format is pinned in TerminalManager's header; the portal and the
             // backend must reproduce these exact vectors. The sample credential is a realistic

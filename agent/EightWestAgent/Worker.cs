@@ -228,6 +228,10 @@ namespace EightWest.Agent
                     // the source in place until the new x64 MSI has committed so rollback is lossless.
                     var fileMigration = LegacyConfigFileMigration.TryMigrate();
                     RuntimeDiagnostics.Phase("legacy_config_migration_checked", fileMigration.SafeSummary());
+                    // HKLM\SOFTWARE\8WestIT\Agent holds the EnrollKey; under the default ACL any signed-in
+                    // user can read it. Only this service and the installer read the key, so it is made
+                    // SYSTEM + Administrators only at every start. Values are never read here.
+                    RuntimeDiagnostics.Phase("agent_registry_acl_checked", AgentRegistryAcl.Apply());
                     _cfg = Config.Load();
                     RuntimeDiagnostics.Phase("config_loaded",
                         "portal_configured=" + (!string.IsNullOrEmpty(_cfg.PortalUrl) ? "true" : "false"));
