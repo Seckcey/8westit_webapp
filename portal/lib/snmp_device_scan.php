@@ -264,7 +264,7 @@ function device_scan_status(PDO $pdo,int $tenantId,int $clientId,?array $rawSett
     if($agentId>0&&$settings['discovery_enabled']){
         $scope=$rawSettings===null?snmp_discovery_scope_runtime($tenantId,$clientId,$agentId):snmp_discovery_scope_consented([],[]);
         if($scope['any_consented']===false)$reasons[]='A monitoring stop is in progress, so no client is scanned right now.';
-        elseif(!snmp_discovery_health_clear($pdo,$tenantId,$agentId,$scope['health_device_ids'],$clock))
+        elseif(!snmp_discovery_health_clear($pdo,$tenantId,$agentId,$scope['health_device_ids'],$clock,$scope['health_agent_ids']))
             $reasons[]='The computer is busy with health checks or another scan. The scan starts when it is free.';
     }
     $out['reasons']=array_values(array_unique($reasons));
