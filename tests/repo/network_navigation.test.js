@@ -100,6 +100,12 @@ function lan_node_deployable(array $n):bool{return $n['is_online'] && $n['os_gue
       for(const hidden of ['FOREIGN-UNASSIGNED','FOREIGN-NODE','ORPHAN-NODE','OWN-ONLINE'])assert.ok(!unassigned.includes(hidden),role+': '+hidden);
       const foreign=await get('?client=20',{'X-Fixture-Role':role});
       assert.ok(!foreign.includes('FOREIGN-NODE') && !foreign.includes('FOREIGN-UNASSIGNED'));
+      // Another MSP's client, or a client that does not exist, is never chosen: the list shows every client
+      // of this MSP, and no client's row or crumb (D7).
+      for (const [what,page] of [['another MSP\'s client',foreign],['a client that does not exist',await get('?client=999',{'X-Fixture-Role':role})]]) {
+        assert.ok(!page.includes('client-lead') && !page.includes('mp-tabs') && !page.includes('Foreign Studio'),role+': '+what+' shows no client row');
+        assert.ok(page.includes('href="network.php?client=10">Example Studio</a>'),role+': '+what+' shows the list of this MSP\'s clients instead');
+      }
     }
     // Disabled action switches exercise the real handlers without issuing any job or installation.
     for(const action of ['scan_now','wol_send','deploy']){
