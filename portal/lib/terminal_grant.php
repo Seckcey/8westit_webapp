@@ -69,7 +69,7 @@ const MP_TERM_GRANT_TTL     = 120;   // spec §3: grant exp ≤ 120 s
 const MP_TERM_TICKET_TTL    = 60;    // spec §3: ticket exp ≤ 60 s
 const MP_TERM_CLOCK_SKEW    = 30;    // seconds of issuer/verifier clock skew tolerated on iat
 const MP_TERM_NONCE_BYTES   = 16;    // 128-bit session nonce → 22 URL-safe chars
-const MP_TERM_GRANT_MAX_FUTURE = 300; // grant exp - now ceiling (mint ≤ 120 s; slack only)
+const MP_TERM_GRANT_MAX_FUTURE = 150; // grant exp - now ceiling (mint ≤ 120 s; slack only). Same as the agent's MaxGrantFutureSecs.
 const MP_TERM_GRANT_MAX_LEN = 512;   // mirrors the agent's MaxGrantLength
 
 /** Spec §1/§2 session limits, surfaced honestly in the UI (the agent enforces them). */

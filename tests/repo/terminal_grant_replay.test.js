@@ -89,6 +89,14 @@ test('a grant may expire at most 150 s ahead', () => {
   assert.match(read('portal/lib/terminal_grant.php'), /const MP_TERM_GRANT_TTL\s*=\s*(\d+);/, 'the portal lifetime is a named constant');
   const ttl = Number(read('portal/lib/terminal_grant.php').match(/const MP_TERM_GRANT_TTL\s*=\s*(\d+);/)[1]);
   assert.ok(ttl > 0 && ttl <= 120, `the portal mints grants of 120 s or less (found ${ttl})`);
+  // The portal's own check has the same ceiling as the agent's, for both grant versions.
+  const PORTAL = read('portal/lib/terminal_grant.php');
+  const portalCeiling = Number((PORTAL.match(/const MP_TERM_GRANT_MAX_FUTURE = (\d+);/) || [])[1]);
+  const agentCeiling = Number((MANAGER.match(/public const int MaxGrantFutureSecs = (\d+);/) || [])[1]);
+  assert.equal(portalCeiling, 150, 'the portal accepts at most 150 s of future expiry');
+  assert.equal(portalCeiling, agentCeiling, 'the portal and the agent use the same ceiling');
+  assert.ok(ttl < portalCeiling, 'and it is above what the portal mints');
+  assert.equal((PORTAL.match(/\$expN - \$now > MP_TERM_GRANT_MAX_FUTURE/g) || []).length, 2, 'applied to v1 and v2 grants');
 });
 
 test('a failed terminal-state save cannot skip the rotate_token directive', () => {

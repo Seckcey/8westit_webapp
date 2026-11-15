@@ -15,7 +15,7 @@
  *       constants byte-for-byte (the ticket constants were produced by an independent Node crypto
  *       implementation — this is the cross-stack interop pin);
  *   (b) EXPIRY — valid one second before exp, invalid AT exp (exclusive boundary), invalid after;
- *       grant absurd-future window (exp - now ≤ 300 s) and ticket lifetime caps rejected;
+ *       grant absurd-future window (exp - now ≤ 150 s) and ticket lifetime caps rejected;
  *   (c) TAMPER REJECTION — wrong digest/secret, flipped payload/signature characters, format
  *       confusion (grant ≠ ticket), wrong part counts/versions, malformed snonce, non-decimal ids;
  *   (d) SECRET HYGIENE — unusable digests/secrets (empty, malformed, placeholder) can never mint;
@@ -147,8 +147,11 @@ t('B: ticket round-trips every claim', is_array($tk)
 t('C: grant valid one second before exp', mp_term_verify_grant($V_DIGEST, $V_GRANT, $V_GRANT_EXP - 1) !== null);
 t('C: grant invalid AT exp (exclusive boundary)', mp_term_verify_grant($V_DIGEST, $V_GRANT, $V_GRANT_EXP) === null);
 t('C: grant invalid after exp', mp_term_verify_grant($V_DIGEST, $V_GRANT, $V_GRANT_EXP + 1) === null);
-t('C: grant valid at the 300 s future edge', mp_term_verify_grant($V_DIGEST, $V_GRANT, $V_GRANT_EXP - 300) !== null);
-t('C: grant beyond the 300 s future window rejected', mp_term_verify_grant($V_DIGEST, $V_GRANT, $V_GRANT_EXP - 301) === null);
+t('C: the future ceiling is 150 s, above the 120 s the portal mints', MP_TERM_GRANT_MAX_FUTURE === 150 && MP_TERM_GRANT_TTL <= 120
+    && MP_TERM_GRANT_TTL < MP_TERM_GRANT_MAX_FUTURE);
+t('C: grant valid at the 150 s future edge', mp_term_verify_grant($V_DIGEST, $V_GRANT, $V_GRANT_EXP - MP_TERM_GRANT_MAX_FUTURE) !== null);
+t('C: grant beyond the 150 s future window rejected', mp_term_verify_grant($V_DIGEST, $V_GRANT, $V_GRANT_EXP - MP_TERM_GRANT_MAX_FUTURE - 1) === null);
+t('C: a grant 300 s ahead (the old ceiling) is rejected', mp_term_verify_grant($V_DIGEST, $V_GRANT, $V_GRANT_EXP - 300) === null);
 t('C: ticket valid one second before exp', mp_term_verify_ticket($V_SECRET, $V_TICKET, $V_IAT + 59) !== null);
 t('C: ticket invalid AT exp', mp_term_verify_ticket($V_SECRET, $V_TICKET, $V_IAT + 60) === null);
 
@@ -298,6 +301,8 @@ t('I: rewriting the role breaks the signature',
 t('I: a v2 grant is not a v1 grant', mp_term_verify_grant($V_DIGEST, $V2_USER, $G2_NOW + 1) === null);
 t('I: a v1 grant is not a v2 grant', mp_term_verify_grant_v2($TK_HEX, $V_GRANT, $G2_NOW + 1) === null);
 t('I: v2 grant expires at exp (exclusive)', mp_term_verify_grant_v2($TK_HEX, $V2_USER, $V_GRANT_EXP) === null);
+t('I: v2 grant valid at the 150 s future edge', mp_term_verify_grant_v2($TK_HEX, $V2_USER, $V_GRANT_EXP - MP_TERM_GRANT_MAX_FUTURE) !== null);
+t('I: v2 grant beyond the 150 s future window rejected', mp_term_verify_grant_v2($TK_HEX, $V2_USER, $V_GRANT_EXP - MP_TERM_GRANT_MAX_FUTURE - 1) === null);
 t('I: unknown mode cannot mint', mp_term_mint_grant_v2($TK_HEX, 42, 7, 3, 'root', 'admin', $V_SNONCE, $G2_NOW) === '');
 t('I: unknown role cannot mint', mp_term_mint_grant_v2($TK_HEX, 42, 7, 3, 'user', 'customer', $V_SNONCE, $G2_NOW) === '');
 t('I: no key cannot mint', mp_term_mint_grant_v2('', 42, 7, 3, 'user', 'tech', $V_SNONCE, $G2_NOW) === '');
