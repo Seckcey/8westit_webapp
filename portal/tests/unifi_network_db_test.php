@@ -72,7 +72,7 @@ try {
         unifi_enable($pdo, 21, $c, $site, 211, 1);
     });
     $inventory = fn(string $path) => $page(str_ends_with($path, '/devices') ? [['id' => $device, 'name' => 'AP', 'state' => 'ONLINE', 'firmwareUpdatable' => true, 'macAddress' => 'aa:bb:cc:dd:ee:ff']] : []);
-    tenant_scope(1, function () use ($pdo, $a, $site, $site2, $config, $inventory, $discover): void {
+    tenant_scope(1, function () use ($pdo, $a, $c, $site, $site2, $config, $inventory, $discover): void {
         verify(unifi_sync_one($pdo, unifi_connection($pdo, 11, $a), $config, $inventory), 'complete inventory persisted');
         $saved = unifi_connection($pdo, 11, $a);
         verify($saved['last_success_at'] !== null && $saved['failure_code'] === '', 'successful verification timestamp recorded');
@@ -132,6 +132,29 @@ try {
         $keptNetworks = unifi_networks_block(json_decode(unifi_connection($pdo, 11, $a)['snapshot_json'], true)['networks'] ?? null, $site);
         verify($keptNetworks !== null && $keptNetworks['refresh_failure'] === 'not_supported' && $keptNetworks['observed_at'] === '2000-01-01 00:00:00'
             && array_column($keptNetworks['list'], 'cidr', 'id') === [$net => '192.168.4.0/24'], 'saved networks survive a failed networks read with their older time');
+        // Tenant 2 has its own connection to the very same UniFi site. Its networks read lands under its
+        // own connection only: this client's saved networks, and what its page is given, never change.
+        $mine = unifi_connection($pdo, 11, $a)['snapshot_json'];
+        $theirs = '77777777-7777-4777-8777-777777777777';
+        $otherTenant = static function (string $path, int $offset = 0) use ($inventory, $theirs): array {
+            $page = static fn(array $data): array => ['offset' => 0, 'count' => count($data), 'totalCount' => count($data), 'data' => $data];
+            if (str_ends_with($path, '/networks')) return $page([['id' => $theirs, 'name' => 'Theirs', 'management' => 'GATEWAY', 'enabled' => true, 'vlanId' => 9]]);
+            if (str_contains($path, '/networks/')) return ['id' => $theirs, 'name' => 'Theirs', 'management' => 'GATEWAY', 'enabled' => true, 'vlanId' => 9,
+                'ipv4Configuration' => ['autoScaleEnabled' => false, 'hostIpAddress' => '10.99.0.1', 'prefixLength' => 24]];
+            return $inventory($path);
+        };
+        tenant_unbind();
+        try {
+            tenant_scope(2, function () use ($pdo, $c, $config, $otherTenant): void {
+                $pdo->exec("UPDATE unifi_connections SET next_sync_at=NULL WHERE id=$c");
+                verify(unifi_sync_one($pdo, unifi_connection($pdo, 21, $c), $config, $otherTenant)
+                    && str_contains((string)unifi_connection($pdo, 21, $c)['snapshot_json'], '10.99.0.0/24'), 'another tenant reads the same UniFi site\'s networks into its own connection');
+            });
+        } finally { tenant_bind(1); }
+        verify(unifi_connection($pdo, 11, $a)['snapshot_json'] === $mine
+            && !str_contains(json_encode(unifi_connections($pdo, 11), JSON_UNESCAPED_SLASHES), '10.99.0.0/24')
+            && str_contains(json_encode(unifi_connections($pdo, 11), JSON_UNESCAPED_SLASHES), '192.168.4.0/24'),
+            'this client\'s saved networks and its page\'s data never change or show another tenant\'s network');
         $saved = unifi_connection($pdo, 11, $a);
         $pdo->exec("UPDATE unifi_connections SET next_sync_at=NULL WHERE id=$a");
         $race = function (string $path) use ($pdo, $a, $inventory): array { static $once = false; if (!$once) { unifi_disable($pdo, 11, $a); $once = true; } return $inventory($path); };

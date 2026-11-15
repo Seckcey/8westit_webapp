@@ -264,6 +264,7 @@ $t0 = 1800000000;
 $bare = ['version' => 2, 'devices' => [], 'clients' => [], 'uplinks' => ['status' => 'ok', 'observed_at' => null, 'refresh_failure' => '']];
 $first = unifi_snapshot_networks($bare, $netReader, $uuid, null, $t0);
 check($first['networks']['status'] === 'ok' && $first['networks']['observed_at'] === gmdate('Y-m-d H:i:s', $t0) && $first['networks']['refresh_failure'] === ''
+    && $first['networks']['attempted_at'] === gmdate('Y-m-d H:i:s', $t0)
     && $first['networks']['site_id'] === $uuid && $first['networks']['list'] === $nets['list'], 'a complete read is saved with its time and site');
 check(unifi_networks_block($first['networks'], $uuid) === $first['networks'] && unifi_networks_block(json_encode($first['networks']), $uuid) === $first['networks'],
     'a saved networks block passes the strict check, as an array or as JSON');
@@ -283,15 +284,34 @@ check(count($netReads) === 6 && $moved['networks']['site_id'] === $otherSite, 'n
 $notSupported = static fn(string $path, int $offset): array => throw new UnifiReadError('not_supported');
 $kept = unifi_snapshot_networks($bare, $notSupported, $uuid, json_encode($first), $t0 + 7200);
 check($kept['networks']['status'] === 'ok' && $kept['networks']['observed_at'] === gmdate('Y-m-d H:i:s', $t0)
+    && $kept['networks']['attempted_at'] === gmdate('Y-m-d H:i:s', $t0 + 7200)
     && $kept['networks']['refresh_failure'] === 'not_supported' && $kept['networks']['list'] === $first['networks']['list']
     && unifi_networks_block($kept['networks'], $uuid) === $kept['networks'], 'a failed refresh keeps the last complete networks with their older time and says why');
 $netReads = [];
-$recovered = unifi_snapshot_networks($bare, $netReader, $uuid, json_encode($kept), $t0 + 7500);
-check(count($netReads) === 6 && $recovered['networks']['refresh_failure'] === '' && $recovered['networks']['observed_at'] === gmdate('Y-m-d H:i:s', $t0 + 7500),
-    'a kept list is read again at the next refresh, not an hour later');
+$waiting = unifi_snapshot_networks($bare, $netReader, $uuid, json_encode($kept), $t0 + 7200 + MP_UNIFI_NETWORK_RETRY_SEC - 1);
+check(MP_UNIFI_NETWORK_RETRY_SEC === 1800 && $netReads === [] && $waiting['networks'] === $kept['networks'],
+    'after a failed read the networks are not asked for again for 30 minutes');
+$recovered = unifi_snapshot_networks($bare, $netReader, $uuid, json_encode($kept), $t0 + 7200 + MP_UNIFI_NETWORK_RETRY_SEC);
+check(count($netReads) === 6 && $recovered['networks']['refresh_failure'] === ''
+    && $recovered['networks']['observed_at'] === gmdate('Y-m-d H:i:s', $t0 + 7200 + MP_UNIFI_NETWORK_RETRY_SEC), 'after 30 minutes they are read again and recover');
+$budget = unifi_snapshot_networks($bare, static fn(string $path, int $offset): array => throw new UnifiReadError('reader_budget'), $uuid, json_encode($first), $t0 + 7200);
+$netReads = [];
+$afterBudget = unifi_snapshot_networks($bare, $netReader, $uuid, json_encode($budget), $t0 + 7500);
+check($budget['networks']['refresh_failure'] === 'reader_budget' && count($netReads) === 6 && $afterBudget['networks']['refresh_failure'] === '',
+    'a read cut short by the worker\'s own budget tries again at the next refresh');
+$netReads = [];
+unifi_snapshot_networks($bare, $netReader, $uuid, json_encode($kept), $t0 + 7100);
+check(count($netReads) === 6, 'a failed-read time in the future never holds reading off');
 $none = unifi_snapshot_networks($bare, $notSupported, $uuid, null, $t0);
-check($none['networks'] === ['status' => 'not_supported', 'observed_at' => null, 'refresh_failure' => '', 'site_id' => $uuid, 'list' => []]
-    && unifi_networks_block($none['networks'], $uuid) === $none['networks'], 'with no complete read yet, a failure is recorded with no networks');
+check($none['networks'] === ['status' => 'not_supported', 'observed_at' => null, 'attempted_at' => gmdate('Y-m-d H:i:s', $t0), 'refresh_failure' => '',
+    'site_id' => $uuid, 'list' => []] && unifi_networks_block($none['networks'], $uuid) === $none['networks'], 'with no complete read yet, a failure is recorded with no networks');
+$netReads = [];
+$noneWait = unifi_snapshot_networks($bare, $netReader, $uuid, json_encode($none), $t0 + 300);
+$noneRetry = unifi_snapshot_networks($bare, $netReader, $uuid, json_encode($none), $t0 + MP_UNIFI_NETWORK_RETRY_SEC);
+check($noneWait['networks'] === $none['networks'] && count($netReads) === 6 && $noneRetry['networks']['status'] === 'ok',
+    'with no complete read yet, a failure also waits 30 minutes before the next try');
+$older = $first['networks']; unset($older['attempted_at']);
+check(unifi_networks_block($older, $uuid)['attempted_at'] === null, 'a block saved before the try time existed is still read, with no try time');
 $broken = unifi_snapshot_networks($bare, static fn(string $path, int $offset): array => throw new TypeError('bug'), $uuid, json_encode($first), $t0 + 7200);
 check($broken['networks']['refresh_failure'] === 'invalid_response' && $broken['networks']['list'] === $first['networks']['list'],
     'an unexpected error in the networks step never fails the refresh and keeps the last list');
@@ -300,6 +320,8 @@ foreach ([
     array_replace($first['networks'], ['site_id' => $otherSite]),
     array_replace($first['networks'], ['observed_at' => '2026-13-45 99:00:00']),
     array_replace($first['networks'], ['observed_at' => null]),
+    array_replace($first['networks'], ['attempted_at' => '2026-13-45 99:00:00']),
+    array_replace($first['networks'], ['attempted_at' => 1800000000]),
     array_replace($first['networks'], ['status' => 'not_supported']),
     array_replace($first['networks'], ['refresh_failure' => 'Bad Code']),
     array_replace($none['networks'], ['list' => [$entry]]),

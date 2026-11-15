@@ -187,5 +187,10 @@ function unifi_sync_one(PDO $pdo, array $row, #[\SensitiveParameter] array $conf
         next_sync_at=UTC_TIMESTAMP()+INTERVAL 5 MINUTE
         WHERE tenant_id=? AND client_id=? AND id=? AND revision=? AND is_enabled=1',
         [$failure, $snapshot, $snapshot, $snapshot, $tenant, $client, $id, $row['revision']]);
+    // rowCount() counts CHANGED rows. A successful refresh always changes last_success_at: a
+    // connection is due again only after the claim's 5 minutes, or a manual refresh, which needs the
+    // last attempt to be over a minute old, and the worker runs at most once a minute under its lock.
+    // So 0 here means the row was paused, rotated or reassigned meanwhile. A failed refresh returns
+    // false whatever the count. (Only a test that refreshes twice within one second sees 0 otherwise.)
     return $saved->rowCount() === 1 && $failure === '';
 }
