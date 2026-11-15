@@ -437,8 +437,8 @@ namespace EightWest.Agent
                     break;
 
                 // Phase 6.4 interactive terminal (docs/PHASE_6_4_REALTIME_TERMINAL.md §1).
-                // All handled inline on the receive thread: opens are short (grant check +
-                // ConPTY spawn), input/resize/close are fire-and-forget.
+                // Opens reserve a slot then spawn off-receive. User input/resize only enqueue;
+                // a suspended user host must never stall this channel's command/ping handling.
                 case "term_open":
                     OnTermOpen(id, d);
                     break;
@@ -487,14 +487,14 @@ namespace EightWest.Agent
                 Log.Warn("Realtime: term_open with missing/oversized sid ignored.");
                 return;
             }
-            var r = _terminal.Open(sid, Num(d, "cols", 0), Num(d, "rows", 0), Str(d, "grant"));
-            var ack = new Dictionary<string, object>
+            var socket = _ws;
+            _terminal.OpenAsync(sid, Num(d, "cols", 0), Num(d, "rows", 0), Str(d, "grant"), r =>
             {
-                ["sid"] = sid,
-                ["accepted"] = r.Accepted,
-            };
-            if (!r.Accepted) ack["reason"] = r.Reason;
-            _terminalSink.Send("term_open_ack", ack, id);
+                if (!ReferenceEquals(socket, _ws)) return; // no stale ack on a replacement socket
+                var ack = new Dictionary<string, object> { ["sid"] = sid, ["accepted"] = r.Accepted };
+                if (!r.Accepted) ack["reason"] = r.Reason;
+                _terminalSink.Send("term_open_ack", ack, id);
+            });
         }
 
         // Execute a pushed command exactly once, then report and outbox the result.
@@ -924,13 +924,11 @@ namespace EightWest.Agent
             r != null && r.ContainsKey(k) ? r[k] as Dictionary<string, object> : null;
 
         /// <summary>
-        /// TerminalManager's outbound seam: every terminal frame is fire-and-forget
-        /// (id:null) through the same serializing send gate as metrics/cmd_result, so
-        /// term_out chunks interleave safely with the rest of milepost.v1 (spec §2).
-        /// Sends from the pump/watchdog threads land here; failures are contained inside
-        /// TrySendAsync.
+        /// Terminal frames use id:null through the same send gate as metrics/cmd_result.
+        /// Output awaits SendAsync completion so a slow socket applies backpressure to
+        /// the bounded per-session writer instead of accumulating unobserved send tasks.
         /// </summary>
-        private sealed class RealtimeTerminalSink : ITerminalFrameSink
+        private sealed class RealtimeTerminalSink : ITerminalAsyncFrameSink
         {
             private readonly RealtimeClient _owner;
             public RealtimeTerminalSink(RealtimeClient owner) { _owner = owner; }
@@ -939,6 +937,15 @@ namespace EightWest.Agent
             {
                 try { _ = _owner.TrySendAsync(_owner.BuildEnvelope(type, null, refId, d), CancellationToken.None); }
                 catch { }
+            }
+
+            public async Task SendAsync(string type, Dictionary<string, object> d, string refId,
+                CancellationToken cancellation)
+            {
+                // Await the actual send (and shared send gate), not just its scheduling. The
+                // session's bounded writer owns cancellation and permits one outstanding frame.
+                await _owner.TrySendAsync(_owner.BuildEnvelope(type, null, refId, d), cancellation).ConfigureAwait(false);
+                cancellation.ThrowIfCancellationRequested();
             }
         }
     }

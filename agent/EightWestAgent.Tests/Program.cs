@@ -122,6 +122,14 @@ namespace EightWest.Agent.Tests
 
         private static int Main(string[] args)
         {
+            if (args.Length > 0 && args[0] == "--terminal-user-host-log-probe")
+            {
+                int loggingCalls = 0;
+                Log.SinkForTests = (level, line) => Interlocked.Increment(ref loggingCalls);
+                RuntimeDiagnostics.DiagnosticSinkForTests = line => Interlocked.Increment(ref loggingCalls);
+                int exit = TerminalHost.Run(args.Skip(1).ToArray());
+                return Volatile.Read(ref loggingCalls) == 0 ? exit : 93;
+            }
             TerminalUserShellTests.Run(Assert);
             if (args.Length == 1 && args[0] == "--terminal-user-host-smoke")
             {

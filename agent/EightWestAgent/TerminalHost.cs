@@ -234,7 +234,10 @@ namespace EightWest.Agent
                     TerminalUserNative.SetStdHandle(-12, new IntPtr(-1));
                     string exe = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System),
                         @"WindowsPowerShell\v1.0\powershell.exe");
-                    var command = new StringBuilder("\"" + exe + "\" -NoLogo -NoProfile");
+                    // Configure before the first interactive read; -NoExit keeps a real prompt.
+                    // No profile is loaded and PSReadLine must not persist technician keystrokes.
+                    var command = new StringBuilder("\"" + exe + "\" -NoLogo -NoProfile -NoExit -Command \""
+                        + "Set-PSReadLineOption -HistorySaveStyle SaveNothing -ErrorAction SilentlyContinue\"");
                     TerminalUserNative.Check(TerminalUserNative.CreateProcess(exe, command, IntPtr.Zero,
                         IntPtr.Zero, false, 0x00080000 | 0x00000400 | 0x00000004, IntPtr.Zero,
                         null, ref startup, out _process));

@@ -78,9 +78,16 @@ namespace EightWest.Agent
         public static bool IsValidUserName(string name)
         {
             if (string.IsNullOrWhiteSpace(name) || name.Length > 64) return false;
-            foreach (char c in name)
-                if (!(c >= 'A' && c <= 'Z') && !(c >= 'a' && c <= 'z') && !(c >= '0' && c <= '9')
-                    && c != ' ' && c != '.' && c != '_' && c != '@' && c != '\\' && c != '-') return false;
+            for (int i = 0; i < name.Length; i++)
+            {
+                char c = name[i];
+                if (c == ' ' || c == '.' || c == '_' || c == '@' || c == '\\' || c == '-') continue;
+                var category = CharUnicodeInfo.GetUnicodeCategory(name, i);
+                bool letter = category >= UnicodeCategory.UppercaseLetter && category <= UnicodeCategory.OtherLetter;
+                bool number = category >= UnicodeCategory.DecimalDigitNumber && category <= UnicodeCategory.OtherNumber;
+                if (!letter && !number) return false;
+                if (char.IsHighSurrogate(c)) i++; // supplementary letters/numbers count as two UTF-16 units
+            }
             return true;
         }
     }
@@ -88,13 +95,13 @@ namespace EightWest.Agent
     public interface ITerminalUserShellSpawner
     {
         ITerminalShell Spawn(short cols, short rows, string verifiedRole, Action<byte[]> onOutput,
-            Action<int, bool> onExit, out TerminalUserIdentity identity);
+            Action<int, bool> onExit, out TerminalUserIdentity identity, CancellationToken cancellation = default);
     }
 
     public sealed class TerminalUserShellSpawner : ITerminalUserShellSpawner
     {
         public ITerminalShell Spawn(short cols, short rows, string verifiedRole, Action<byte[]> onOutput,
-            Action<int, bool> onExit, out TerminalUserIdentity identity)
+            Action<int, bool> onExit, out TerminalUserIdentity identity, CancellationToken cancellation = default)
         {
             identity = null;
             if (verifiedRole != "admin" && verifiedRole != "tech")
@@ -110,7 +117,7 @@ namespace EightWest.Agent
             using (token)
             {
                 string name, profile;
-                SecurityIdentifier userSid;
+                SecurityIdentifier logonSid;
                 IntPtr environment = IntPtr.Zero;
                 try
                 {
@@ -123,8 +130,8 @@ namespace EightWest.Agent
                         throw new TerminalUserShellException(TerminalUserPolicy.UserTokenFailed);
                     // Use the token's identity, not a potentially stale WTS display name, in the ack.
                     using (var user = new WindowsIdentity(token.DangerousGetHandle()))
-                    { name = user.Name; userSid = user.User; }
-                    if (userSid == null) throw new TerminalUserShellException(TerminalUserPolicy.UserTokenFailed);
+                    { name = user.Name; }
+                    logonSid = TerminalUserPipe.ReadLogonSid(token.DangerousGetHandle());
                     if (!TerminalUserPolicy.IsValidUserName(name))
                         throw new TerminalUserShellException(TerminalUserPolicy.UserTokenFailed);
                     uint length = 0;
@@ -147,8 +154,8 @@ namespace EightWest.Agent
                 }
                 try
                 {
-                    var shell = TerminalUserShell.Start(token, selected.SessionId, userSid,
-                        environment, profile, cols, rows, onOutput, onExit);
+                    var shell = TerminalUserShell.Start(token, selected.SessionId, logonSid,
+                        environment, profile, cols, rows, onOutput, onExit, cancellation);
                     identity = new TerminalUserIdentity(selected.SessionId, name);
                     return shell;
                 }
@@ -197,29 +204,35 @@ namespace EightWest.Agent
     }
 
     /// <summary>Service-side bounded relay. Host bytes cannot supply ack identity or socket envelopes.</summary>
-    internal sealed class TerminalUserShell : ITerminalShell
+    internal sealed class TerminalUserShell : ITerminalShell, ITerminalShellCloseReason
     {
         private TerminalKernelHandle _job;
         private Stream _input, _output;
-        private readonly object _writeGate = new object();
+        private TerminalByteQueue _writer;
         private int _disposed, _exitSignaled;
         private Action<byte[]> _onOutput;
         private Action<int, bool> _onExit;
+        public string CloseReason { get; private set; }
 
         internal static TerminalUserShell Start(TerminalKernelHandle token, uint sessionId,
-            SecurityIdentifier userSid, IntPtr environment,
-            string profile, short cols, short rows, Action<byte[]> onOutput, Action<int, bool> onExit)
+            SecurityIdentifier logonSid, IntPtr environment,
+            string profile, short cols, short rows, Action<byte[]> onOutput, Action<int, bool> onExit,
+            CancellationToken cancellation = default)
         {
             var shell = new TerminalUserShell { _onOutput = onOutput, _onExit = onExit };
             NamedPipeServerStream pipe = null;
+            CancellationTokenRegistration cancelled = default;
             var process = new TerminalUserNative.ProcessInformation();
             try
             {
                 string pipeName = TerminalUserPipe.CreateName();
                 byte[] nonce = TerminalUserPipe.CreateNonce();
-                // Reserve the sole local instance, with the token's SID, BEFORE launching the host.
-                pipe = TerminalUserPipe.CreateServer(pipeName, userSid);
+                // Reserve the sole local instance for this logon, BEFORE launching the host.
+                pipe = TerminalUserPipe.CreateServer(pipeName, logonSid);
                 shell._job = TerminalUserNative.CreateKillJob();
+                shell._input = shell._output = pipe;
+                cancelled = cancellation.Register(shell.Dispose);
+                cancellation.ThrowIfCancellationRequested();
                 var startup = new TerminalUserNative.StartupInfoEx
                 {
                     StartupInfo = new TerminalUserNative.StartupInfo
@@ -241,8 +254,9 @@ namespace EightWest.Agent
                 if (TerminalUserNative.ResumeThread(process.Thread) == uint.MaxValue) throw new Win32Exception();
                 TerminalUserPipe.AcceptHost(pipe, process.ProcessId, sessionId, nonce);
                 // Authentication consumes the nonce frame; only subsequent terminal output is relayed.
-                shell._input = shell._output = pipe;
+                cancellation.ThrowIfCancellationRequested();
                 pipe = null; // ownership transferred
+                shell.StartWriter();
                 new Thread(shell.ReadHost) { IsBackground = true, Name = "MilepostUserTerminal" }.Start();
                 return shell;
             }
@@ -255,6 +269,7 @@ namespace EightWest.Agent
             }
             finally
             {
+                cancelled.Dispose();
                 TerminalUserPipe.Close(pipe);
                 TerminalUserNative.Close(ref process.Thread);
                 TerminalUserNative.Close(ref process.Process);
@@ -293,33 +308,44 @@ namespace EightWest.Agent
         public void Write(byte[] data)
         {
             if (data == null || data.Length == 0) return;
-            try
+            if (data.Length > TerminalByteQueue.CapacityBytes)
             {
-                lock (_writeGate)
-                {
-                    for (int offset = 0; offset < data.Length && Volatile.Read(ref _disposed) == 0;)
-                    {
-                        int length = Math.Min(TerminalHostProtocol.MaxPayload, data.Length - offset);
-                        var payload = new byte[length];
-                        Buffer.BlockCopy(data, offset, payload, 0, length);
-                        TerminalHostProtocol.Write(_input, TerminalHostFrameType.Data, payload);
-                        offset += length;
-                    }
-                }
+                // Reuse the queue's asynchronous failure path without copying an oversized input.
+                _writer?.Enqueue(data);
+                return;
             }
-            catch { SignalExit(-1, false); }
+            for (int offset = 0; offset < data.Length && Volatile.Read(ref _disposed) == 0;)
+            {
+                int length = Math.Min(TerminalHostProtocol.MaxPayload, data.Length - offset);
+                var payload = new byte[length];
+                Buffer.BlockCopy(data, offset, payload, 0, length);
+                if (!QueueFrame(TerminalHostFrameType.Data, payload)) return;
+                offset += length;
+            }
         }
 
         public void Resize(short cols, short rows)
         {
-            try
+            QueueFrame(TerminalHostFrameType.Resize, TerminalHostProtocol.ResizePayload(cols, rows));
+        }
+
+        private bool QueueFrame(TerminalHostFrameType type, byte[] payload)
+        {
+            if (Volatile.Read(ref _disposed) != 0 || _writer == null) return false;
+            using (var frame = new MemoryStream())
             {
-                lock (_writeGate)
-                    if (Volatile.Read(ref _disposed) == 0)
-                        TerminalHostProtocol.Write(_input, TerminalHostFrameType.Resize,
-                            TerminalHostProtocol.ResizePayload(cols, rows));
+                TerminalHostProtocol.Write(frame, type, payload);
+                return _writer.Enqueue(frame.ToArray()); // zero wait on the receive thread
             }
-            catch { SignalExit(-1, false); }
+        }
+
+        private void StartWriter()
+        {
+            _writer = new TerminalByteQueue((bytes, cancellation) =>
+                _input.WriteAsync(bytes, 0, bytes.Length, cancellation).GetAwaiter().GetResult(),
+                reason => { CloseReason = reason; SignalExit(-1, false); }, "input_overflow", "input_timeout");
+            if (Volatile.Read(ref _disposed) != 0) _writer.Dispose();
+            else _writer.Start();
         }
 
         public void Kill() => Dispose();
@@ -328,7 +354,10 @@ namespace EightWest.Agent
         {
             if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
             // Do not take the writer lock: a hostile host may have stopped reading.
+            _writer?.Dispose();
             _job?.Dispose(); // KILL_ON_JOB_CLOSE terminates host, conhost, PowerShell and descendants
+            // User-level processes launched through WMI or Task Scheduler may run outside this
+            // job and outlive it. The job does not grant them any additional privileges.
             TerminalUserPipe.Close(_input as PipeStream);
             _input?.Dispose();
             _output?.Dispose();
@@ -385,21 +414,63 @@ namespace EightWest.Agent
             return true;
         }
 
-        public static PipeSecurity CreateSecurity(SecurityIdentifier userSid)
+        public static SecurityIdentifier SelectLogonSid(IEnumerable<KeyValuePair<SecurityIdentifier, uint>> groups)
         {
-            if (userSid == null) throw new ArgumentNullException(nameof(userSid));
+            SecurityIdentifier found = null;
+            foreach (var group in groups)
+                if ((group.Value & 0xc0000000u) == 0xc0000000u) // SE_GROUP_LOGON_ID, both bits required
+                {
+                    if (found != null || group.Key == null || !group.Key.IsWellKnown(WellKnownSidType.LogonIdsSid))
+                        throw new TerminalUserShellException(TerminalUserPolicy.UserTokenFailed);
+                    found = group.Key;
+                }
+            return found ?? throw new TerminalUserShellException(TerminalUserPolicy.UserTokenFailed);
+        }
+
+        public static SecurityIdentifier ReadLogonSid(IntPtr token)
+        {
+            IntPtr buffer = IntPtr.Zero;
+            try
+            {
+                int size;
+                TerminalUserNative.GetTokenInformation(token, 2, IntPtr.Zero, 0, out size); // TokenGroups
+                if (size < IntPtr.Size || size > 1024 * 1024) throw new Win32Exception();
+                buffer = Marshal.AllocHGlobal(size);
+                int returned;
+                TerminalUserNative.Check(TerminalUserNative.GetTokenInformation(token, 2, buffer, size, out returned));
+                int count = Marshal.ReadInt32(buffer);
+                int offset = (int)Marshal.OffsetOf(typeof(TerminalUserNative.TokenGroups), "First");
+                int stride = Marshal.SizeOf(typeof(TerminalUserNative.SidAndAttributes));
+                if (returned > size || count < 0 || count > (returned - offset) / stride) throw new Win32Exception();
+                var groups = new List<KeyValuePair<SecurityIdentifier, uint>>();
+                for (int i = 0; i < count; i++)
+                {
+                    var group = (TerminalUserNative.SidAndAttributes)Marshal.PtrToStructure(
+                        IntPtr.Add(buffer, offset + i * stride), typeof(TerminalUserNative.SidAndAttributes));
+                    groups.Add(new KeyValuePair<SecurityIdentifier, uint>(new SecurityIdentifier(group.Sid), group.Attributes));
+                }
+                return SelectLogonSid(groups);
+            }
+            catch { throw new TerminalUserShellException(TerminalUserPolicy.UserTokenFailed); }
+            finally { if (buffer != IntPtr.Zero) Marshal.FreeHGlobal(buffer); }
+        }
+
+        public static PipeSecurity CreateSecurity(SecurityIdentifier logonSid)
+        {
+            if (logonSid == null || !logonSid.IsWellKnown(WellKnownSidType.LogonIdsSid))
+                throw new TerminalUserShellException(TerminalUserPolicy.UserTokenFailed);
             var security = new PipeSecurity();
             security.SetAccessRuleProtection(true, false);
             security.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null),
                 PipeAccessRights.FullControl, AccessControlType.Allow));
-            security.AddAccessRule(new PipeAccessRule(userSid, ClientRights, AccessControlType.Allow));
+            security.AddAccessRule(new PipeAccessRule(logonSid, ClientRights, AccessControlType.Allow));
             return security;
         }
 
-        public static NamedPipeServerStream CreateServer(string name, SecurityIdentifier userSid)
+        public static NamedPipeServerStream CreateServer(string name, SecurityIdentifier logonSid)
         {
             if (!IsValidName(name)) throw new ArgumentException(nameof(name));
-            byte[] descriptor = CreateSecurity(userSid).GetSecurityDescriptorBinaryForm();
+            byte[] descriptor = CreateSecurity(logonSid).GetSecurityDescriptorBinaryForm();
             var pinned = GCHandle.Alloc(descriptor, GCHandleType.Pinned);
             SafePipeHandle handle = null;
             try
@@ -626,6 +697,8 @@ namespace EightWest.Agent
         }
 
         [StructLayout(LayoutKind.Sequential)] internal struct WtsSession { public uint SessionId; public IntPtr Station; public int State; }
+        [StructLayout(LayoutKind.Sequential)] internal struct SidAndAttributes { public IntPtr Sid; public uint Attributes; }
+        [StructLayout(LayoutKind.Sequential)] internal struct TokenGroups { public uint Count; public SidAndAttributes First; }
         [StructLayout(LayoutKind.Sequential)] internal struct SecurityAttributes { public int Size; public IntPtr Descriptor; [MarshalAs(UnmanagedType.Bool)] public bool Inherit; }
         [StructLayout(LayoutKind.Sequential)] internal struct Coord { public short X, Y; }
         [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] internal struct StartupInfo
@@ -648,6 +721,7 @@ namespace EightWest.Agent
         [DllImport("wtsapi32.dll", SetLastError = true)] internal static extern bool WTSQueryUserToken(uint session, out TerminalKernelHandle token);
         [DllImport("kernel32.dll")] internal static extern uint WTSGetActiveConsoleSessionId();
         [DllImport("advapi32.dll", SetLastError = true)] internal static extern bool GetTokenInformation(TerminalKernelHandle token, int info, out int value, int length, out int returned);
+        [DllImport("advapi32.dll", SetLastError = true)] internal static extern bool GetTokenInformation(IntPtr token, int info, IntPtr buffer, int length, out int returned);
         [DllImport("userenv.dll", CharSet = CharSet.Unicode, SetLastError = true)] internal static extern bool GetUserProfileDirectory(TerminalKernelHandle token, StringBuilder profile, ref uint size);
         [DllImport("userenv.dll", SetLastError = true)] internal static extern bool CreateEnvironmentBlock(out IntPtr environment, TerminalKernelHandle token, bool inherit);
         [DllImport("userenv.dll")] internal static extern bool DestroyEnvironmentBlock(IntPtr environment);

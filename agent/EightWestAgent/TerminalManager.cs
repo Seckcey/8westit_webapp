@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
+using System.Threading.Tasks;
 
 namespace EightWest.Agent
 {
@@ -11,9 +12,19 @@ namespace EightWest.Agent
     /// existing milepost.v1 socket. Implemented by RealtimeClient; faked by tests.</summary>
     public interface ITerminalFrameSink
     {
-        /// <summary>Send one envelope (id:null — every terminal frame is fire-and-forget).</summary>
+        /// <summary>Send one control envelope. Output must use ITerminalAsyncFrameSink when
+        /// this method only schedules work; a synchronous test sink may complete inline.</summary>
         void Send(string type, Dictionary<string, object> d, string refId);
     }
+
+    /// <summary>Completion means the socket send finished, including its serialization gate.
+    /// Implementations must honor cancellation; returning after scheduling a send is insufficient.</summary>
+    public interface ITerminalAsyncFrameSink : ITerminalFrameSink
+    {
+        Task SendAsync(string type, Dictionary<string, object> d, string refId, CancellationToken cancellation);
+    }
+
+    public interface ITerminalShellCloseReason { string CloseReason { get; } }
 
     /// <summary>One live pseudo-console shell. All methods must be safe to call after disposal.</summary>
     public interface ITerminalShell
@@ -120,6 +131,11 @@ namespace EightWest.Agent
             public DateTime OpenedAtUtc;
             public DateTime LastInputAtUtc;
             public int Closed; // 0/1 via Interlocked — every teardown path funnels through one guard
+            public bool Spawning = true, Accepted, Announced;
+            public string PendingClose;
+            public int? PendingExitCode;
+            public readonly CancellationTokenSource Cancellation = new CancellationTokenSource();
+            public TerminalByteQueue Output;
         }
 
         public TerminalManager(
@@ -164,6 +180,17 @@ namespace EightWest.Agent
         //  term_open (spec §1): grant first, then cap single-flight, then spawn.
         // ────────────────────────────────────────────────────────────────────
         public TerminalOpenResult Open(string sid, double cols, double rows, string grant)
+            => Open(sid, cols, rows, grant, null);
+
+        public void OpenAsync(string sid, double cols, double rows, string grant, Action<TerminalOpenResult> completed)
+        {
+            if (completed == null) throw new ArgumentNullException(nameof(completed));
+            var immediate = Open(sid, cols, rows, grant, completed);
+            if (immediate != null) completed(immediate);
+        }
+
+        private TerminalOpenResult Open(string sid, double cols, double rows, string grant,
+            Action<TerminalOpenResult> completed)
         {
             if (!IsSupported)
                 return TerminalOpenResult.Denied(ReasonUnsupported);
@@ -173,11 +200,12 @@ namespace EightWest.Agent
             if (!ValidateGrant(grant, _tokenProvider() ?? "", _utcNow()))
                 return TerminalOpenResult.Denied(ReasonGrantInvalid);
 
-            return OpenShell(sid, cols, rows, (c, r, output, exit) =>
-                _spawner.Spawn(c, r, _shellCommandLine, output, exit));
+            return OpenShell(sid, cols, rows, false, (c, r, output, exit, cancellation) =>
+                _spawner.Spawn(c, r, _shellCommandLine, output, exit), completed);
         }
 
-        /// <summary>Integration seam for the v2 verifier ONLY: call after verifying a grant
+        /// <summary>Blocking compatibility seam for local callers/tests. Realtime integration
+        /// must use OpenVerifiedUserAsync. Call only after verifying a grant
         /// bound to this agent, mode=user and the supplied role. Never pass a socket's raw
         /// mode/role here. Identity comes from the agent's token, for the signed ack.</summary>
         public TerminalOpenResult OpenVerifiedUser(string sid, double cols, double rows,
@@ -189,58 +217,111 @@ namespace EightWest.Agent
                 return TerminalOpenResult.Denied(ReasonGrantInvalid);
             if (!IsSupported) return TerminalOpenResult.Denied(ReasonUnsupported);
             TerminalUserIdentity selected = null;
-            var result = OpenShell(sid, cols, rows, (c, r, output, exit) =>
+            var result = OpenShell(sid, cols, rows, true, (c, r, output, exit, cancellation) =>
                 (spawner ?? new TerminalUserShellSpawner()).Spawn(
-                    c, r, verifiedRole, output, exit, out selected));
+                    c, r, verifiedRole, output, exit, out selected, cancellation));
             if (result.Accepted) identity = selected;
             return result;
         }
 
-        private TerminalOpenResult OpenShell(string sid, double cols, double rows,
-            Func<short, short, Action<byte[]>, Action<int, bool>, ITerminalShell> spawn)
+        /// <summary>Network integration must use this asynchronous entry point. The slot is
+        /// reserved before returning; token lookup, spawn and pipe acceptance run off-receive.
+        /// The callback sends the signed ack using only the supplied token-derived identity.</summary>
+        public void OpenVerifiedUserAsync(string sid, double cols, double rows, string verifiedRole,
+            Action<TerminalOpenResult, TerminalUserIdentity> completed, ITerminalUserShellSpawner spawner = null)
+        {
+            if (completed == null) throw new ArgumentNullException(nameof(completed));
+            if (verifiedRole != "admin" && verifiedRole != "tech")
+            { completed(TerminalOpenResult.Denied(ReasonGrantInvalid), null); return; }
+            if (!IsSupported) { completed(TerminalOpenResult.Denied(ReasonUnsupported), null); return; }
+            TerminalUserIdentity identity = null;
+            var immediate = OpenShell(sid, cols, rows, true, (c, r, output, exit, cancellation) =>
+                (spawner ?? new TerminalUserShellSpawner()).Spawn(
+                    c, r, verifiedRole, output, exit, out identity, cancellation),
+                result => completed(result, result.Accepted ? identity : null));
+            if (immediate != null) completed(immediate, null);
+        }
+
+        private TerminalOpenResult OpenShell(string sid, double cols, double rows, bool user,
+            Func<short, short, Action<byte[]>, Action<int, bool>, CancellationToken, ITerminalShell> spawn,
+            Action<TerminalOpenResult> completed = null)
         {
             if (string.IsNullOrEmpty(sid) || sid.Length > MaxSidLength)
                 return TerminalOpenResult.Denied(ReasonGrantInvalid);
             var c = NormalizeDimension(cols, DefaultCols);
             var r = NormalizeDimension(rows, DefaultRows);
 
-            // Single-flight opens (spec §2): the count check, the spawn, and the registration
-            // all happen inside one gate, so two concurrent term_opens can never both pass.
+            Session s;
+            // Reserved and live slots share the exact cap. Never hold the gate across native IO.
             lock (_gate)
             {
-                if (_sessions.Count >= MaxSessions || _sessions.ContainsKey(sid))
+                if (_shutdown.IsSet || _sessions.Count >= MaxSessions || _sessions.ContainsKey(sid))
                     return TerminalOpenResult.Denied(ReasonBusy);
-
-                var s = new Session { Sid = sid, OpenedAtUtc = _utcNow(), LastInputAtUtc = _utcNow() };
-                ITerminalShell shell;
+                s = new Session { Sid = sid, OpenedAtUtc = _utcNow(), LastInputAtUtc = _utcNow() };
+                if (user)
+                    s.Output = new TerminalByteQueue((bytes, cancellation) => SendOutput(s, bytes, 0, bytes.Length, cancellation),
+                        reason => Teardown(s, reason, null, true), "output_overflow", "output_timeout");
+                _sessions.Add(sid, s);
+            }
+            Func<TerminalOpenResult> finish = () =>
+            {
+                ITerminalShell shell = null;
+                TerminalOpenResult result;
                 try
                 {
-                    shell = spawn(c, r,
-                        bytes => OnShellOutput(s, bytes),
-                        (code, clean) => OnShellExit(s, code, clean));
+                    s.Cancellation.Token.ThrowIfCancellationRequested();
+                    shell = spawn(c, r, bytes => OnShellOutput(s, bytes),
+                        (code, clean) => OnShellExit(s, code, clean), s.Cancellation.Token);
+                    lock (_gate)
+                    {
+                        if (s.Closed != 0 || shell == null) result = TerminalOpenResult.Denied(ReasonConPtyFailed);
+                        else
+                        {
+                            s.Shell = shell;
+                            shell = null; // session owns cleanup from this point
+                            s.Accepted = true;
+                            result = TerminalOpenResult.AcceptedResult;
+                        }
+                    }
                 }
                 catch (TerminalUserShellException ex)
                 {
-                    return TerminalOpenResult.Denied(ex.Reason);
+                    result = TerminalOpenResult.Denied(ex.Reason);
                 }
-                catch (Exception ex)
+                catch
                 {
-                    Log.Warn("Terminal: pseudo-console spawn failed: "
-                        + RuntimeDiagnostics.DescribeException(ex));
-                    return TerminalOpenResult.Denied(ReasonConPtyFailed);
+                    result = TerminalOpenResult.Denied(ReasonConPtyFailed);
                 }
-                s.Shell = shell;
-                // A host can exit (or send a bad frame) before Spawn returns.
-                if (Volatile.Read(ref s.Closed) != 0)
+                finally
                 {
-                    try { shell.Kill(); } catch { }
-                    try { shell.Dispose(); } catch { }
-                    return TerminalOpenResult.Denied(ReasonConPtyFailed);
+                    try { shell?.Kill(); } catch { }
+                    try { shell?.Dispose(); } catch { }
                 }
-                _sessions[sid] = s;
-                Log.Info("Terminal: session opened (" + c + "x" + r + ").");
-                return TerminalOpenResult.AcceptedResult;
-            }
+                if (!result.Accepted) Teardown(s, result.Reason, null, false);
+                lock (_gate)
+                {
+                    s.Spawning = false;
+                    if (s.Closed != 0) RemoveSession(s);
+                }
+                try { completed?.Invoke(result); }
+                catch { Teardown(s, CloseError, null, false); }
+                string close;
+                int? code;
+                lock (_gate)
+                {
+                    s.Announced = result.Accepted;
+                    close = s.PendingClose;
+                    code = s.PendingExitCode;
+                    s.PendingClose = null;
+                }
+                // Queue starts only after the ack callback: host output cannot precede the ack.
+                if (result.Accepted) s.Output?.Start();
+                if (close != null) SendClose(s, close, code);
+                return result;
+            };
+            if (completed == null) return finish(); // compatibility for local callers/tests
+            ThreadPool.QueueUserWorkItem(_ => finish());
+            return null; // completion is delivered exactly once by the worker
         }
 
         /// <summary>term_in (fire-and-forget): base64 → the session's input pipe. Any term_in
@@ -248,7 +329,7 @@ namespace EightWest.Agent
         public void WriteInput(string sid, string base64Data)
         {
             Session s;
-            lock (_gate) { if (sid == null || !_sessions.TryGetValue(sid, out s)) return; }
+            lock (_gate) { if (sid == null || !_sessions.TryGetValue(sid, out s) || !s.Accepted || s.Closed != 0) return; }
             s.LastInputAtUtc = _utcNow();
 
             byte[] bytes;
@@ -267,7 +348,7 @@ namespace EightWest.Agent
         public void Resize(string sid, double cols, double rows)
         {
             Session s;
-            lock (_gate) { if (sid == null || !_sessions.TryGetValue(sid, out s)) return; }
+            lock (_gate) { if (sid == null || !_sessions.TryGetValue(sid, out s) || !s.Accepted || s.Closed != 0) return; }
             var c = NormalizeDimension(cols, DefaultCols);
             var r = NormalizeDimension(rows, DefaultRows);
             try { s.Shell.Resize(c, r); } catch { }
@@ -315,49 +396,80 @@ namespace EightWest.Agent
             {
                 if (Volatile.Read(ref s.Closed) != 0) return;
                 int n = Math.Min(MaxOutputChunkBytes, bytes.Length - off);
-                var d = new Dictionary<string, object>
+                if (s.Output != null)
                 {
-                    ["sid"] = s.Sid,
-                    ["data"] = Convert.ToBase64String(bytes, off, n),
-                };
-                try { _sink.Send("term_out", d, null); }
-                catch { return; } // a dead sink means the socket path is tearing down anyway
+                    var chunk = new byte[n];
+                    Buffer.BlockCopy(bytes, off, chunk, 0, n);
+                    if (!s.Output.Enqueue(chunk, TerminalByteQueue.IoTimeoutMilliseconds)) return;
+                }
+                else
+                    try
+                    {
+                        // The SYSTEM pump already has its own reader thread. Wait for the actual
+                        // send there too, so it cannot create an unbounded fire-and-forget backlog.
+                        using (var deadline = new CancellationTokenSource(TerminalByteQueue.IoTimeoutMilliseconds))
+                            SendOutput(s, bytes, off, n, deadline.Token);
+                    }
+                    catch { Teardown(s, "output_timeout", null, true); return; }
             }
+        }
+
+        private void SendOutput(Session s, byte[] bytes, int offset, int count, CancellationToken cancellation)
+        {
+            var d = new Dictionary<string, object> { ["sid"] = s.Sid,
+                ["data"] = Convert.ToBase64String(bytes, offset, count) };
+            if (_sink is ITerminalAsyncFrameSink asyncSink)
+                asyncSink.SendAsync("term_out", d, null, cancellation).GetAwaiter().GetResult();
+            else _sink.Send("term_out", d, null); // synchronous sink contract (test seam)
+            cancellation.ThrowIfCancellationRequested();
         }
 
         private void OnShellExit(Session s, int exitCode, bool clean)
         {
-            if (clean) Teardown(s, CloseShellExited, exitCode, notify: true);
-            else Teardown(s, CloseError, null, notify: true);
+            bool accepted;
+            lock (_gate) accepted = s.Accepted;
+            if (clean && accepted && s.Output != null)
+                s.Output.Complete(() => Teardown(s, CloseShellExited, exitCode, true));
+            else if (clean) Teardown(s, CloseShellExited, exitCode, notify: true);
+            else Teardown(s, (s.Shell as ITerminalShellCloseReason)?.CloseReason ?? CloseError, null, notify: true);
         }
 
         /// <summary>Exactly-once session teardown: deregister, optionally report term_close
         /// (agent-initiated closes only), kill unless the shell already exited, then dispose.</summary>
         private void Teardown(Session s, string reason, int? exitCode, bool notify)
         {
-            if (Interlocked.Exchange(ref s.Closed, 1) != 0) return;
+            ITerminalShell shell;
+            bool send;
             lock (_gate)
             {
-                Session current;
-                if (_sessions.TryGetValue(s.Sid, out current) && ReferenceEquals(current, s))
-                    _sessions.Remove(s.Sid);
+                if (Interlocked.Exchange(ref s.Closed, 1) != 0) return;
+                // Keep a cancelled reservation counted until its spawn worker actually exits.
+                if (!s.Spawning) RemoveSession(s);
+                shell = s.Shell;
+                send = notify && s.Announced;
+                if (notify && s.Accepted && !s.Announced)
+                { s.PendingClose = reason; s.PendingExitCode = exitCode; }
             }
-
-            if (notify)
-            {
-                var d = new Dictionary<string, object>
-                {
-                    ["sid"] = s.Sid,
-                    ["reason"] = reason,
-                };
-                if (exitCode.HasValue) d["exit_code"] = exitCode.Value;
-                try { _sink.Send("term_close", d, null); } catch { }
-            }
-
+            s.Cancellation.Cancel();
+            s.Output?.Dispose();
             if (reason != CloseShellExited)
-                try { s.Shell.Kill(); } catch { }
-            try { s.Shell.Dispose(); } catch { }
+                try { shell?.Kill(); } catch { }
+            try { shell?.Dispose(); } catch { }
+            if (send) SendClose(s, reason, exitCode);
             Log.Info("Terminal: session closed, reason=" + RuntimeDiagnostics.SafeToken(reason, 32));
+        }
+
+        private void RemoveSession(Session s) // caller holds _gate
+        {
+            Session current;
+            if (_sessions.TryGetValue(s.Sid, out current) && ReferenceEquals(current, s)) _sessions.Remove(s.Sid);
+        }
+
+        private void SendClose(Session s, string reason, int? exitCode)
+        {
+            var d = new Dictionary<string, object> { ["sid"] = s.Sid, ["reason"] = reason };
+            if (exitCode.HasValue) d["exit_code"] = exitCode.Value;
+            try { _sink.Send("term_close", d, null); } catch { }
         }
 
         // ────────────────────────────────────────────────────────────────────

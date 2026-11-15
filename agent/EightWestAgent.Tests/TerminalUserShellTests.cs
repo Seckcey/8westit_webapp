@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.IO;
 using System.IO.Pipes;
@@ -11,6 +12,7 @@ using System.Security.Principal;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
+using System.Threading.Tasks;
 using EightWest.Agent;
 using Microsoft.Win32.SafeHandles;
 
@@ -31,6 +33,11 @@ namespace EightWest.Agent.Tests
             PipeAuthentication(assert);
             HostArguments(assert);
             Lifecycle(assert);
+            QueueBounds(assert);
+            InputBackpressure(assert);
+            ConcurrentOpens(assert);
+            OutputBackpressure(assert);
+            OpenOutputOrdering(assert);
         }
 
         private static void Sessions(Action<bool, string> check)
@@ -41,7 +48,7 @@ namespace EightWest.Agent.Tests
             var empty = new TerminalUserSession(4, true, "");
             var inactiveConsole = new TerminalUserSession(1, false, "console.user");
             check(TerminalUserPolicy.PickSession(new[] { remote, console }, 1).SessionId == 1,
-                "active console wins when several users are active (also covers locked WTSActive console)");
+                "active console wins when several users are active");
             check(TerminalUserPolicy.PickSession(new[] { console, remote }, 1).SessionId == 1,
                 "console preference is independent of enumeration order");
             check(TerminalUserPolicy.PickSession(new[] { inactiveConsole, remote, disconnected, empty }, 1).SessionId == 2,
@@ -59,15 +66,24 @@ namespace EightWest.Agent.Tests
 
         private static void Tokens(Action<bool, string> check)
         {
-            foreach (var role in new[] { "admin", "tech" })
-            foreach (TerminalTokenElevationType type in Enum.GetValues(typeof(TerminalTokenElevationType)))
-            foreach (bool elevated in new[] { false, true })
-            {
-                string expected = elevated || type == TerminalTokenElevationType.Full
-                    || (type == TerminalTokenElevationType.Limited && role == "tech") ? "user_is_admin" : null;
-                check(TerminalUserPolicy.TokenRefusal(elevated, type, role) == expected,
-                    "token table: " + type + ", elevated=" + elevated + ", role=" + role);
-            }
+            // Literal independent expectations, not a second copy of TokenRefusal's condition.
+            var cases = new[] {
+                Tuple.Create(false, 1, "admin", (string)null),
+                Tuple.Create(false, 1, "tech", (string)null),
+                Tuple.Create(false, 2, "admin", "user_is_admin"),
+                Tuple.Create(false, 2, "tech", "user_is_admin"),
+                Tuple.Create(false, 3, "admin", (string)null),
+                Tuple.Create(false, 3, "tech", "user_is_admin"),
+                Tuple.Create(true, 1, "admin", "user_is_admin"),
+                Tuple.Create(true, 1, "tech", "user_is_admin"),
+                Tuple.Create(true, 2, "admin", "user_is_admin"),
+                Tuple.Create(true, 2, "tech", "user_is_admin"),
+                Tuple.Create(true, 3, "admin", "user_is_admin"),
+                Tuple.Create(true, 3, "tech", "user_is_admin")
+            };
+            foreach (var row in cases)
+                check(TerminalUserPolicy.TokenRefusal(row.Item1, (TerminalTokenElevationType)row.Item2, row.Item3) == row.Item4,
+                    "literal token table: type=" + row.Item2 + ", elevated=" + row.Item1 + ", role=" + row.Item3);
             foreach (var role in new[] { null, "", "owner", "Admin", "TECH" })
                 check(TerminalUserPolicy.TokenRefusal(false, TerminalTokenElevationType.Default, role) == "grant_invalid",
                     "unrecognized role cannot enter user shell");
@@ -77,10 +93,13 @@ namespace EightWest.Agent.Tests
 
         private static void UserNames(Action<bool, string> check)
         {
-            foreach (var name in new[] { @"DOMAIN\First Last", "user.name_01-test@example.com", new string('A', 64) })
+            foreach (var name in new[] { @"DOMAIN\First Last", "user.name_01-test@example.com", new string('A', 64),
+                "Jos\u00e9", "DOMAIN\\\u7528\u6237", "\u0661\u2167\u00b2", "\U00010400\U0001d7ce",
+                string.Concat(Enumerable.Repeat("\U00010400", 32)) })
                 check(TerminalUserPolicy.IsValidUserName(name), "approved audit username charset and bound");
             foreach (var name in new[] { null, "", " ", new string('A', 65), "alice\n", "alice\r", "alice\t",
-                "Jos\u00e9", "alice/other", "alice:other", "alice\0", "alice'", "alice\"", "alice$", "alice;", "alice|" })
+                "a\u0301", "a\u00a0b", "a\u2028b", "a\u200db", "a\u007fb", "\ud800", "\udc00", "\U0001f600",
+                string.Concat(Enumerable.Repeat("\U00010400", 33)), "alice/other", "alice:other", "alice\0", "alice'", "alice\"", "alice$", "alice;", "alice|" })
                 check(!TerminalUserPolicy.IsValidUserName(name), "unsafe/empty/oversized username refuses without normalization");
         }
 
@@ -240,13 +259,23 @@ namespace EightWest.Agent.Tests
 
         private static void PipeSecurity(Action<bool, string> check)
         {
-            var user = new SecurityIdentifier("S-1-5-21-1-2-3-1001"); // synthetic account SID, not a credential
+            var user = new SecurityIdentifier("S-1-5-5-123-456"); // synthetic logon SID
+            var account = new SecurityIdentifier("S-1-5-21-1-2-3-1001");
+            var groups = new[] { new KeyValuePair<SecurityIdentifier, uint>(account, 7),
+                new KeyValuePair<SecurityIdentifier, uint>(user, 0xc0000007) };
+            check(TerminalUserPipe.SelectLogonSid(groups).Equals(user), "TokenGroups selects SE_GROUP_LOGON_ID, not the account SID");
+            foreach (uint flags in new uint[] { 0, 7, 0x40000000, 0x80000000 })
+                Refusal(check, () => TerminalUserPipe.SelectLogonSid(new[] {
+                    new KeyValuePair<SecurityIdentifier, uint>(user, flags) }), "user_token_failed");
+            Refusal(check, () => TerminalUserPipe.SelectLogonSid(new KeyValuePair<SecurityIdentifier, uint>[0]), "user_token_failed");
+            Refusal(check, () => TerminalUserPipe.CreateSecurity(account), "user_token_failed");
+            Refusal(check, () => TerminalUserPipe.CreateSecurity(null), "user_token_failed");
             CheckDacl(check, TerminalUserPipe.CreateSecurity(user), user, "constructed");
             string name = TerminalUserPipe.CreateName();
             using (var current = WindowsIdentity.GetCurrent())
-            using (var pipe = TerminalUserPipe.CreateServer(name, current.User))
+            using (var pipe = TerminalUserPipe.CreateServer(name, TerminalUserPipe.ReadLogonSid(current.Token)))
             {
-                CheckDacl(check, pipe.GetAccessControl(), current.User, "native pipe");
+                CheckDacl(check, pipe.GetAccessControl(), TerminalUserPipe.ReadLogonSid(current.Token), "native pipe");
                 uint flags;
                 check(GetHandleInformation(pipe.SafePipeHandle, out flags) && (flags & 1) == 0,
                     "server pipe handle is not inheritable");
@@ -254,7 +283,7 @@ namespace EightWest.Agent.Tests
                 check(GetNamedPipeInfo(pipe.SafePipeHandle, out mode, out output, out input, out maximum) && maximum == 1,
                     "native pipe permits exactly one server instance");
                 bool rejected = false;
-                try { using (TerminalUserPipe.CreateServer(name, current.User)) { } }
+                try { using (TerminalUserPipe.CreateServer(name, TerminalUserPipe.ReadLogonSid(current.Token))) { } }
                 catch (System.ComponentModel.Win32Exception) { rejected = true; }
                 check(rejected, "creating an already reserved pipe name fails instead of attaching another server");
             }
@@ -267,7 +296,7 @@ namespace EightWest.Agent.Tests
             var system = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
             check(rules.Length == 2 && rules.Count(r => r.IdentityReference.Equals(system)) == 1
                 && rules.Count(r => r.IdentityReference.Equals(user)) == 1,
-                label + " DACL contains exactly SYSTEM and the target token SID");
+                label + " DACL contains exactly SYSTEM and the target token logon SID");
             check(security.AreAccessRulesProtected && rules.All(r => !r.IsInherited
                 && r.InheritanceFlags == InheritanceFlags.None && r.PropagationFlags == PropagationFlags.None
                 && r.AccessControlType == AccessControlType.Allow), label + " DACL is protected with no inherited ACEs");
@@ -302,7 +331,7 @@ namespace EightWest.Agent.Tests
                 CheckHandshake(check, nonce, bytes, handle => correct, false,
                     "connected client with a missing/truncated nonce times out", 150);
             using (var current = WindowsIdentity.GetCurrent())
-            using (var pipe = TerminalUserPipe.CreateServer(TerminalUserPipe.CreateName(), current.User))
+            using (var pipe = TerminalUserPipe.CreateServer(TerminalUserPipe.CreateName(), TerminalUserPipe.ReadLogonSid(current.Token)))
             {
                 var handle = pipe.SafePipeHandle;
                 var watch = Stopwatch.StartNew();
@@ -317,7 +346,7 @@ namespace EightWest.Agent.Tests
         {
             string name = TerminalUserPipe.CreateName();
             using (var current = WindowsIdentity.GetCurrent())
-            using (var server = TerminalUserPipe.CreateServer(name, current.User))
+            using (var server = TerminalUserPipe.CreateServer(name, TerminalUserPipe.ReadLogonSid(current.Token)))
             using (var client = TerminalUserPipe.Connect(name))
             {
                 var handle = server.SafePipeHandle;
@@ -371,7 +400,8 @@ namespace EightWest.Agent.Tests
         // It does not query another user's token, start a service, or exercise session-0 launch.
         internal static void HostSmoke(Action<bool, string> check)
         {
-            using (var host = new HostFixture(80, 24))
+            foreach (bool logProbe in new[] { false, true })
+            using (var host = new HostFixture(80, 24, logProbe))
             {
                 var pipe = host.Pipe;
                 var child = host.Child;
@@ -398,7 +428,11 @@ namespace EightWest.Agent.Tests
                 {
                     TerminalHostProtocol.Write(pipe, TerminalHostFrameType.Resize, TerminalHostProtocol.ResizePayload(100, 30));
                     TerminalHostProtocol.Write(pipe, TerminalHostFrameType.Data,
-                        Encoding.UTF8.GetBytes("Write-Output ('mp-user-' + 'host-smoke'); exit 7\r"));
+                        Encoding.UTF8.GetBytes("Write-Output ('mp-history-' + (Get-PSReadLineOption).HistorySaveStyle); "
+                            + "Set-PSReadLineOption -HistorySavePath '" + host.HistoryPath.Replace("'", "''") + "'\r"
+                            + "Write-Output ('mp-user-' + 'host-smoke')\r"
+                            + "Set-PSReadLineOption -HistorySavePath '" + host.NewHistoryPath.Replace("'", "''") + "'\r"
+                            + "Write-Output ('mp-new-' + 'history'); exit 7\r"));
                     bool finished = child.WaitForExit(20000);
                     if (!finished) child.Kill();
                     bool drained = reader.Join(3000);
@@ -406,6 +440,12 @@ namespace EightWest.Agent.Tests
                     check(drained && failure == null && exit == 7, "real host emits bounded output followed by a valid exit frame");
                     check(drained && Encoding.UTF8.GetString(data.ToArray()).Contains("mp-user-host-smoke"),
                         "real ConPTY PowerShell command round-trips through the authenticated duplex pipe");
+                    check(drained && Encoding.UTF8.GetString(data.ToArray()).Contains("mp-history-SaveNothing"),
+                        "PSReadLine history saving is disabled before the first interactive command");
+                    check(File.ReadAllText(host.HistoryPath) == "synthetic-existing-history\r\n"
+                        && !File.Exists(host.NewHistoryPath), "interactive commands neither change existing history nor create a history file");
+                    if (logProbe) check(finished && child.ExitCode == 7,
+                        "valid host run calls neither agent logging nor diagnostics (instrumented child exits 93 on any call)");
                 }
                 finally
                 {
@@ -478,17 +518,22 @@ namespace EightWest.Agent.Tests
         {
             internal NamedPipeServerStream Pipe { get; private set; }
             internal Process Child { get; private set; }
+            private readonly string _directory = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "terminal-host-" + Guid.NewGuid().ToString("N"));
+            internal string HistoryPath => Path.Combine(_directory, "ConsoleHost_history.txt");
+            internal string NewHistoryPath => Path.Combine(_directory, "new-history.txt");
 
-            internal HostFixture(short cols, short rows)
+            internal HostFixture(short cols, short rows, bool logProbe = false)
             {
                 try
                 {
+                    Directory.CreateDirectory(_directory);
+                    File.WriteAllText(HistoryPath, "synthetic-existing-history\r\n");
                     string name = TerminalUserPipe.CreateName();
                     byte[] nonce = TerminalUserPipe.CreateNonce();
                     using (var current = WindowsIdentity.GetCurrent())
-                        Pipe = TerminalUserPipe.CreateServer(name, current.User);
-                    string exe = typeof(TerminalHost).Assembly.Location;
-                    var command = new StringBuilder("\"" + exe + "\" --term-host " + name + " "
+                        Pipe = TerminalUserPipe.CreateServer(name, TerminalUserPipe.ReadLogonSid(current.Token));
+                    string exe = logProbe ? typeof(TerminalUserShellTests).Assembly.Location : typeof(TerminalHost).Assembly.Location;
+                    var command = new StringBuilder("\"" + exe + "\" " + (logProbe ? "--terminal-user-host-log-probe " : "") + "--term-host " + name + " "
                         + TerminalUserPipe.NonceText(nonce) + " " + cols + " " + rows);
                     var startup = new HostStartupInfoEx
                     {
@@ -522,6 +567,10 @@ namespace EightWest.Agent.Tests
                     Child.WaitForExit(3000);
                     Child.Dispose();
                 }
+                // Delete only known synthetic fixtures owned by this instance, never profile data.
+                if (File.Exists(HistoryPath)) File.Delete(HistoryPath);
+                if (File.Exists(NewHistoryPath)) File.Delete(NewHistoryPath);
+                if (Directory.Exists(_directory)) Directory.Delete(_directory);
             }
         }
 
@@ -597,6 +646,7 @@ namespace EightWest.Agent.Tests
                 var bad = spawner.Shells.Last();
                 int frameCount = sink.Frames.Count;
                 bad.Output(new byte[65536]);
+                SpinWait.SpinUntil(() => sink.Frames.Count >= frameCount + 2, 3000);
                 check(sink.Frames.Skip(frameCount).Count() == 2
                     && sink.Frames.Skip(frameCount).All(f => f.Item1 == "term_out" && f.Item2.Count == 2),
                     "user output is split into bounded term_out data envelopes only");
@@ -607,6 +657,8 @@ namespace EightWest.Agent.Tests
                 check(!manager.OpenVerifiedUser("early", 80, 24, "admin", out identity, spawner).Accepted
                     && manager.ActiveSessionIds.Length == 0 && spawner.Shells.Last().Killed == 1
                     && spawner.Shells.Last().Disposed == 1, "host failure before Spawn returns cannot leak a shell or session slot");
+                check(!sink.Frames.Any(f => f.Item1 == "term_close" && f.Item2["sid"].Equals("early")),
+                    "a denied open never emits a stray term_close");
                 spawner.ExitDuringSpawn = false;
                 manager.OpenVerifiedUser("stop", 80, 24, "admin", out identity, spawner);
                 manager.Shutdown();
@@ -628,6 +680,302 @@ namespace EightWest.Agent.Tests
             check(actual == reason, "session selection refuses " + reason);
         }
 
+        private static void QueueBounds(Action<bool, string> check)
+        {
+            foreach (string direction in new[] { "input", "output" })
+            using (var entered = new ManualResetEventSlim())
+            using (var release = new ManualResetEventSlim())
+            using (var failed = new ManualResetEventSlim())
+            {
+                int writes = 0, faults = 0, failureThread = 0;
+                string reason = null;
+                using (var queue = new TerminalByteQueue((bytes, cancellation) =>
+                {
+                    Interlocked.Increment(ref writes);
+                    entered.Set();
+                    release.Wait(); // deliberately stalled consumer; cleanup must not wait for it
+                }, why => { reason = why; failureThread = Thread.CurrentThread.ManagedThreadId;
+                    Interlocked.Increment(ref faults); failed.Set(); }, direction + "_overflow", direction + "_timeout", 10000))
+                {
+                    try
+                    {
+                        queue.Start();
+                        check(queue.Enqueue(new byte[65536]) && entered.Wait(3000), direction + " queue starts one writer");
+                        for (int i = 0; i < 3; i++) check(queue.Enqueue(new byte[65536]), direction + " capacity includes queued frames");
+                        check(queue.PendingBytes == 262144 && writes == 1, direction + " byte cap includes the stalled in-flight frame");
+                        var watch = Stopwatch.StartNew();
+                        int producerThread = Thread.CurrentThread.ManagedThreadId;
+                        check(!queue.Enqueue(new byte[1], direction == "input" ? 0 : 40), direction + " overflow refuses the frame");
+                        check(watch.ElapsedMilliseconds < 1000, direction + " producer is bounded while consumer is blocked");
+                        check(failed.Wait(3000) && reason == direction + "_overflow" && failureThread != producerThread,
+                            direction + " overflow requests teardown off the producer thread with its clear reason");
+                        check(!queue.Enqueue(new byte[1]) && faults == 1 && queue.PendingBytes == 0,
+                            direction + " fault clears retained data and fires once");
+                    }
+                    finally { release.Set(); }
+                }
+            }
+            foreach (string direction in new[] { "input", "output" })
+            using (var failed = new ManualResetEventSlim())
+            {
+                string reason = null;
+                using (var queue = new TerminalByteQueue((bytes, cancellation) => cancellation.WaitHandle.WaitOne(),
+                    why => { reason = why; failed.Set(); }, direction + "_overflow", direction + "_timeout", 80))
+                {
+                    queue.Start(); queue.Enqueue(new byte[1]);
+                    check(failed.Wait(3000) && reason == direction + "_timeout", direction + " stalled IO triggers its deadline and teardown");
+                }
+            }
+            using (var failed = new ManualResetEventSlim())
+            using (var queue = new TerminalByteQueue((bytes, ct) => { }, why => failed.Set(), "overflow", "timeout"))
+            {
+                for (int i = 0; i < 256; i++) queue.Enqueue(new byte[1]); // deliberately not started
+                check(!queue.Enqueue(new byte[1]) && failed.Wait(3000), "tiny frames cannot bypass the separate 256-frame memory bound");
+            }
+        }
+
+        private static ITerminalShell Relay(Stream input, Stream output, Action<int, bool> exit)
+        {
+            var type = typeof(TerminalHost).Assembly.GetType("EightWest.Agent.TerminalUserShell");
+            var shell = (ITerminalShell)Activator.CreateInstance(type, true);
+            type.GetField("_input", BindingFlags.NonPublic | BindingFlags.Instance).SetValue(shell, input);
+            type.GetField("_output", BindingFlags.NonPublic | BindingFlags.Instance).SetValue(shell, output);
+            type.GetField("_onExit", BindingFlags.NonPublic | BindingFlags.Instance).SetValue(shell, exit);
+            type.GetMethod("StartWriter", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(shell, null);
+            return shell;
+        }
+
+        private static void InputBackpressure(Action<bool, string> check)
+        {
+            // Exercise the real named-pipe write, with a connected peer that never reads.
+            foreach (bool overflow in new[] { true, false })
+            using (var current = WindowsIdentity.GetCurrent())
+            using (var stopped = new ManualResetEventSlim())
+            {
+                string name = TerminalUserPipe.CreateName();
+                using (var pipe = TerminalUserPipe.CreateServer(name, TerminalUserPipe.ReadLogonSid(current.Token)))
+                using (var client = TerminalUserPipe.Connect(name))
+                {
+                    pipe.WaitForConnection();
+                    int exits = 0;
+                    var shell = Relay(pipe, new MemoryStream(), (code, clean) => { Interlocked.Increment(ref exits); stopped.Set(); });
+                    try
+                    {
+                        var elapsed = Stopwatch.StartNew();
+                        // Two frames exceed the OS pipe buffer without filling our 256 KB queue.
+                        shell.Write(new byte[65536]); shell.Write(new byte[65536]);
+                        shell.Resize(120, 30);
+                        if (overflow) for (int i = 0; i < 8; i++) shell.Write(new byte[65536]);
+                        check(elapsed.ElapsedMilliseconds < 1000, "real user input/resize returns promptly despite a non-reading host");
+                        check(stopped.Wait(6000) && exits == 1
+                            && ((ITerminalShellCloseReason)shell).CloseReason == (overflow ? "input_overflow" : "input_timeout"),
+                            "blocked native pipe tears down once for " + (overflow ? "overflow" : "write timeout"));
+                        check(!pipe.IsConnected, "input failure closes the authenticated pipe");
+                    }
+                    finally { shell.Dispose(); }
+                }
+            }
+        }
+
+        private static void ConcurrentOpens(Action<bool, string> check)
+        {
+            var prior = Log.SinkForTests;
+            Log.SinkForTests = (level, text) => { };
+            try
+            {
+                using (var release = new ManualResetEventSlim())
+                using (var entered = new CountdownEvent(2))
+                using (var complete = new CountdownEvent(8))
+                {
+                    var sink = new Sink();
+                    var spawner = new BlockingSpawner(release, entered);
+                    var manager = new TerminalManager(() => "synthetic", sink);
+                    var results = new ConcurrentQueue<TerminalOpenResult>();
+                    try
+                    {
+                        var callers = Enumerable.Range(0, 8).Select(i => Task.Run(() => manager.OpenVerifiedUserAsync(
+                            "parallel-" + i, 80, 24, "tech", (result, identity) => { results.Enqueue(result); complete.Signal(); }, spawner))).ToArray();
+                        check(Task.WaitAll(callers, 3000), "concurrent open calls return while native startup is still blocked");
+                        check(entered.Wait(3000) && spawner.Calls == 2 && manager.ActiveSessionIds.Length == 2,
+                            "exactly two pending opens reserve the shared cap");
+                        check(results.Count == 6 && results.All(r => !r.Accepted && r.Reason == "busy"),
+                            "all six competing opens refuse busy without spawning");
+                        bool duplicate = false;
+                        manager.OpenVerifiedUserAsync(manager.ActiveSessionIds[0], 80, 24, "tech",
+                            (r, identity) => duplicate = r.Reason == "busy", spawner);
+                        check(duplicate && spawner.Calls == 2, "duplicate pending sid does not start another host");
+                        var watch = Stopwatch.StartNew();
+                        manager.WriteInput("parallel-0", "YQ=="); manager.Resize("parallel-0", 100, 30);
+                        manager.CloseAll(TerminalManager.CloseSocketLost);
+                        check(watch.ElapsedMilliseconds < 1000 && manager.ActiveSessionIds.Length == 2,
+                            "socket loss can cancel reservations without waiting for spawn; unfinished workers retain their slots");
+                        release.Set();
+                        check(complete.Wait(3000) && results.All(r => !r.Accepted) && manager.ActiveSessionIds.Length == 0,
+                            "cancelled pending opens deny on completion and cannot resurrect sessions");
+                        check(spawner.Shells.All(s => s.Killed == 1 && s.Disposed == 1) && !sink.Frames.Any(),
+                            "cancelled spawn results are disposed exactly once and emit no stray close");
+                    }
+                    finally { release.Set(); manager.Shutdown(); }
+                }
+
+                using (var release = new ManualResetEventSlim())
+                using (var entered = new CountdownEvent(1))
+                using (var complete = new ManualResetEventSlim())
+                {
+                    var sink = new Sink();
+                    var immediate = new Spawner();
+                    var blocking = new BlockingSpawner(release, entered);
+                    var manager = new TerminalManager(() => "synthetic", sink);
+                    try
+                    {
+                        TerminalUserIdentity identity;
+                        manager.OpenVerifiedUser("live", 80, 24, "tech", out identity, immediate);
+                        TerminalOpenResult pending = null;
+                        manager.OpenVerifiedUserAsync("pending", 80, 24, "tech", (r, who) => { pending = r; complete.Set(); }, blocking);
+                        check(entered.Wait(3000) && !complete.IsSet, "open acknowledgement waits for the host to finish startup");
+                        var watch = Stopwatch.StartNew();
+                        manager.WriteInput("live", "YQ=="); manager.Resize("live", 100, 30); manager.Close("live");
+                        check(watch.ElapsedMilliseconds < 1000 && immediate.Shells[0].LastInput[0] == 97 && immediate.Shells[0].Killed == 1,
+                            "existing session input, resize and close remain usable while another host is accepting");
+                        release.Set();
+                        check(complete.Wait(3000) && pending.Accepted, "successful background open delivers its acceptance after spawn");
+                    }
+                    finally { release.Set(); manager.Shutdown(); }
+                }
+            }
+            finally { Log.SinkForTests = prior; }
+        }
+
+        private static void OutputBackpressure(Action<bool, string> check)
+        {
+            var prior = Log.SinkForTests;
+            Log.SinkForTests = (level, text) => { };
+            var sink = new StalledSink();
+            var spawner = new Spawner();
+            var manager = new TerminalManager(() => "synthetic", sink);
+            try
+            {
+                TerminalUserIdentity identity;
+                manager.OpenVerifiedUser("flood", 80, 24, "tech", out identity, spawner);
+                var shell = spawner.Shells[0];
+                var producer = Task.Run(() => { for (int i = 0; i < 32; i++) shell.Output(new byte[32768]); });
+                check(sink.Entered.Wait(3000), "user output reaches the completion-aware socket sink");
+                var watch = Stopwatch.StartNew();
+                manager.WriteInput("flood", "YQ=="); manager.Resize("flood", 100, 30);
+                check(watch.ElapsedMilliseconds < 1000, "a blocked output send does not occupy the receive thread");
+                check(producer.Wait(6000) && SpinWait.SpinUntil(() => shell.Disposed == 1, 3000),
+                    "a flooded/stalled user output stream tears down within the short deadline");
+                check(sink.Calls == 1 && sink.MaxConcurrent == 1 && manager.ActiveSessionIds.Length == 0,
+                    "a stalled socket retains at most one outstanding send for the session");
+                SpinWait.SpinUntil(() => sink.Frames.Any(f => f.Item1 == "term_close"), 3000);
+                check(sink.Frames.Count(f => f.Item1 == "term_close") == 1
+                    && new[] { "output_timeout", "output_overflow" }.Contains((string)sink.Frames.Last().Item2["reason"]),
+                    "output backpressure reports exactly one clear close reason");
+            }
+            finally { manager.Shutdown(); Log.SinkForTests = prior; }
+        }
+
+        private static void OpenOutputOrdering(Action<bool, string> check)
+        {
+            var prior = Log.SinkForTests;
+            Log.SinkForTests = (level, text) => { };
+            try
+            {
+                foreach (bool earlyExit in new[] { false, true })
+                using (var completed = new ManualResetEventSlim())
+                {
+                    var sink = new Sink();
+                    var spawner = new OpeningOutputSpawner { EarlyExit = earlyExit };
+                    var manager = new TerminalManager(() => "synthetic", sink);
+                    TerminalOpenResult result = null;
+                    TerminalUserIdentity identity = null;
+                    bool outputBeforeAck = false;
+                    try
+                    {
+                        manager.OpenVerifiedUserAsync("ordered", 80, 24, "tech", (r, who) =>
+                        {
+                            result = r; identity = who;
+                            outputBeforeAck = sink.Frames.Any();
+                            sink.Send("term_open_ack", new Dictionary<string, object> { ["accepted"] = r.Accepted }, null);
+                            if (r.Accepted) spawner.Shell.Exit(7, true); // races with ack completion
+                            completed.Set();
+                        }, spawner);
+                        check(completed.Wait(3000) && result.Accepted != earlyExit,
+                            "background open reports the actual startup outcome (early exit=" + earlyExit + ")");
+                        check(!outputBeforeAck, "queued startup output never escapes before the open acknowledgement");
+                        if (earlyExit)
+                        {
+                            check(identity == null && sink.Frames.Count == 1 && sink.Frames.Single().Item1 == "term_open_ack",
+                                "failed background startup emits its denial only, with no output, identity or stray close");
+                            check(spawner.Shell.Killed == 1 && spawner.Shell.Disposed == 1,
+                                "a host that dies during background spawn is disposed exactly once");
+                        }
+                        else
+                        {
+                            check(SpinWait.SpinUntil(() => sink.Frames.Count == 3, 3000)
+                                && sink.Frames.Select(f => f.Item1).SequenceEqual(new[] { "term_open_ack", "term_out", "term_close" }),
+                                "successful open, queued output and clean exit retain wire order");
+                            check(identity.UserName == @"TEST\user" && spawner.Shell.Disposed == 1 && spawner.Shell.Killed == 0
+                                && sink.Frames.Last().Item2["reason"].Equals("shell_exited"),
+                                "clean exit drains queued data before reporting and disposing the accepted shell");
+                        }
+                    }
+                    finally { manager.Shutdown(); }
+                }
+            }
+            finally { Log.SinkForTests = prior; }
+        }
+
+        private sealed class OpeningOutputSpawner : ITerminalUserShellSpawner
+        {
+            internal bool EarlyExit;
+            internal Shell Shell;
+            public ITerminalShell Spawn(short cols, short rows, string role, Action<byte[]> output,
+                Action<int, bool> exit, out TerminalUserIdentity identity, CancellationToken cancellation = default)
+            {
+                identity = new TerminalUserIdentity(7, @"TEST\user");
+                Shell = new Shell { Output = output, Exit = exit };
+                output(new byte[] { 42 });
+                if (EarlyExit) exit(-1, false);
+                return Shell;
+            }
+        }
+
+        private sealed class BlockingSpawner : ITerminalUserShellSpawner
+        {
+            private readonly ManualResetEventSlim _release;
+            private readonly CountdownEvent _entered;
+            internal int Calls;
+            internal readonly ConcurrentQueue<Shell> Shells = new ConcurrentQueue<Shell>();
+            internal BlockingSpawner(ManualResetEventSlim release, CountdownEvent entered)
+            { _release = release; _entered = entered; }
+            public ITerminalShell Spawn(short cols, short rows, string role, Action<byte[]> output,
+                Action<int, bool> exit, out TerminalUserIdentity identity, CancellationToken cancellation = default)
+            {
+                Interlocked.Increment(ref Calls); _entered.Signal(); _release.Wait();
+                identity = new TerminalUserIdentity(7, @"TEST\user");
+                var shell = new Shell { Output = output, Exit = exit };
+                Shells.Enqueue(shell);
+                return shell;
+            }
+        }
+
+        private sealed class StalledSink : ITerminalAsyncFrameSink
+        {
+            internal readonly ManualResetEventSlim Entered = new ManualResetEventSlim();
+            internal readonly ConcurrentQueue<Tuple<string, Dictionary<string, object>>> Frames = new ConcurrentQueue<Tuple<string, Dictionary<string, object>>>();
+            internal int Calls, Concurrent, MaxConcurrent;
+            public void Send(string type, Dictionary<string, object> data, string reference) => Frames.Enqueue(Tuple.Create(type, data));
+            public async Task SendAsync(string type, Dictionary<string, object> data, string reference, CancellationToken cancellation)
+            {
+                Interlocked.Increment(ref Calls);
+                MaxConcurrent = Math.Max(MaxConcurrent, Interlocked.Increment(ref Concurrent));
+                Entered.Set();
+                try { await Task.Delay(Timeout.Infinite, cancellation); }
+                finally { Interlocked.Decrement(ref Concurrent); }
+            }
+        }
+
         private sealed class FragmentedStream : MemoryStream
         {
             internal FragmentedStream(byte[] bytes) : base(bytes) { }
@@ -636,8 +984,8 @@ namespace EightWest.Agent.Tests
 
         private sealed class Sink : ITerminalFrameSink
         {
-            internal readonly List<Tuple<string, Dictionary<string, object>>> Frames = new List<Tuple<string, Dictionary<string, object>>>();
-            public void Send(string type, Dictionary<string, object> data, string reference) => Frames.Add(Tuple.Create(type, data));
+            internal readonly ConcurrentQueue<Tuple<string, Dictionary<string, object>>> Frames = new ConcurrentQueue<Tuple<string, Dictionary<string, object>>>();
+            public void Send(string type, Dictionary<string, object> data, string reference) => Frames.Enqueue(Tuple.Create(type, data));
         }
 
         private sealed class Shell : ITerminalShell
@@ -665,7 +1013,7 @@ namespace EightWest.Agent.Tests
                 return shell;
             }
             public ITerminalShell Spawn(short cols, short rows, string role, Action<byte[]> output,
-                Action<int, bool> exit, out TerminalUserIdentity identity)
+                Action<int, bool> exit, out TerminalUserIdentity identity, CancellationToken cancellation = default)
             {
                 identity = null;
                 if (Refusal != null) throw new TerminalUserShellException(Refusal);
