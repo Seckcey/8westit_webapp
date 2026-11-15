@@ -334,43 +334,107 @@ internal static class Program
     {
         var command = Command("$ErrorActionPreference='Stop'; New-Item -ItemType Junction -Path '" + path.Replace("'", "''")
             + "' -Target '" + target.Replace("'", "''") + "' | Out-Null");
-        CreateJunctionBounded(path, new ProcessStartInfo(command[0], string.Join(" ", command.Skip(1))),
+        CreateJunctionBounded(path, target, new ProcessStartInfo(command[0], string.Join(" ", command.Skip(1))),
             JunctionAttemptMilliseconds, JunctionAttempts);
     }
-    private static bool IsJunction(string path)
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true, CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    private static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFile(string name, uint access, uint share, IntPtr security,
+        uint creation, uint flags, IntPtr template);
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool DeviceIoControl(Microsoft.Win32.SafeHandles.SafeFileHandle device, uint code, IntPtr input, uint inputSize,
+        byte[] output, uint outputSize, out uint returned, IntPtr overlapped);
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true, CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    private static extern uint GetLongPathName(string path, StringBuilder longPath, uint size);
+    private const uint JunctionReparseTag = 0xA0000003;   // IO_REPARSE_TAG_MOUNT_POINT; a symbolic link is 0xA000000C
+
+    /// <summary>Where the junction at this path leads, read from its own reparse data
+    /// (FSCTL_GET_REPARSE_POINT). Null when the path is missing, is an ordinary folder, or is any
+    /// other kind of reparse point (a symbolic link, for one).</summary>
+    private static string JunctionTarget(string path)
     {
-        try { return Directory.Exists(path) && (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0; }
-        catch (Exception error) when (error is IOException || error is UnauthorizedAccessException) { return false; }
+        try { if (!Directory.Exists(path) || (File.GetAttributes(path) & FileAttributes.ReparsePoint) == 0) return null; }
+        catch (Exception error) when (error is IOException || error is UnauthorizedAccessException) { return null; }
+        const uint shareAll = 7, openExisting = 3, backupSemantics = 0x02000000, openReparsePoint = 0x00200000, getReparsePoint = 0x000900A8;
+        using (var handle = CreateFile(path, 0, shareAll, IntPtr.Zero, openExisting, backupSemantics | openReparsePoint, IntPtr.Zero))
+        {
+            if (handle.IsInvalid) return null;
+            var data = new byte[16 * 1024]; uint returned;
+            if (!DeviceIoControl(handle, getReparsePoint, IntPtr.Zero, 0, data, (uint)data.Length, out returned, IntPtr.Zero) || returned < 16) return null;
+            if (BitConverter.ToUInt32(data, 0) != JunctionReparseTag) return null;
+            // REPARSE_DATA_BUFFER, mount point form: tag(4) length(2) reserved(2), then substitute-name
+            // offset(2) and length(2), print-name offset(2) and length(2), then the path buffer.
+            int offset = BitConverter.ToUInt16(data, 8), length = BitConverter.ToUInt16(data, 10);
+            if (length == 0 || 16 + offset + length > returned) return null;
+            var name = Encoding.Unicode.GetString(data, 16 + offset, length);
+            return name.StartsWith(@"\??\", StringComparison.Ordinal) ? name.Substring(4) : name;
+        }
+    }
+    /// <summary>One folder, however it is spelled: full path, long names, no trailing separator, any case.</summary>
+    private static bool SameFolder(string one, string other)
+    {
+        Func<string, string> normal = value =>
+        {
+            if (string.IsNullOrEmpty(value)) return null;
+            string full;
+            try { full = Path.GetFullPath(value); } catch (Exception error) when (error is ArgumentException || error is NotSupportedException || error is PathTooLongException) { return null; }
+            var longName = new StringBuilder(32768); var size = GetLongPathName(full, longName, (uint)longName.Capacity);
+            if (size > 0 && size < longName.Capacity) full = longName.ToString();
+            return full.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        };
+        var a = normal(one); var b = normal(other);
+        return a != null && b != null && string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+    }
+    /// <summary>Is there a junction at this path that leads to exactly this target?</summary>
+    private static bool IsJunctionTo(string path, string target) => SameFolder(JunctionTarget(path), target);
+    private static bool ProcessIsGone(int processId)
+    {
+        try { using (var process = Process.GetProcessById(processId)) return process.HasExited; }
+        catch (ArgumentException) { return true; }
+        catch (InvalidOperationException) { return true; }
     }
     /// <summary>Run the junction command with a bounded wait per attempt. Returns the number of
-    /// attempts it took. A timed-out attempt is killed and tried again (the link may already exist
-    /// by then, which counts as done). A non-zero exit, or an exit without the link, fails at once.</summary>
-    private static int CreateJunctionBounded(string path, ProcessStartInfo start, int attemptMilliseconds, int attempts)
+    /// attempts it took. A timed-out attempt is killed and tried again (the right junction may
+    /// already exist by then, which counts as done). A non-zero exit, an exit without the right
+    /// junction, anything else already at the path, and an attempt that cannot be stopped all fail
+    /// at once.</summary>
+    private static int CreateJunctionBounded(string path, string target, ProcessStartInfo start, int attemptMilliseconds, int attempts,
+        List<int> started = null)
     {
         start.UseShellExecute = false; start.CreateNoWindow = true;
         start.RedirectStandardOutput = true; start.RedirectStandardError = true;
         for (var attempt = 1; attempt <= attempts; attempt++)
         {
-            if (IsJunction(path)) return attempt - 1;   // a killed attempt may have made it just before it was stopped
+            // Only the junction this fixture asked for counts as done: the right kind of link, to
+            // the right target. A killed attempt may have made it just before it was stopped. A
+            // junction to somewhere else, or any other link here, is never accepted.
+            if (IsJunctionTo(path, target)) return attempt - 1;
+            if (JunctionTarget(path) != null)
+                throw new IOException("a junction to a different target already exists at the synthetic junction path");
             using (var child = Process.Start(start))
             {
+                started?.Add(child.Id);
                 // Both streams are drained, so a chatty child can never block on a full pipe.
                 var errors = child.StandardError.ReadToEndAsync(); var output = child.StandardOutput.ReadToEndAsync();
                 if (child.WaitForExit(attemptMilliseconds))
                 {
                     child.WaitForExit();
-                    if (child.ExitCode == 0 && IsJunction(path)) return attempt;
+                    if (child.ExitCode == 0 && IsJunctionTo(path, target)) return attempt;
                     var detail = errors.Wait(5000) ? errors.Result.Trim() : "";
                     throw new IOException("synthetic junction creation failed (exit " + child.ExitCode + ")"
                         + (detail.Length == 0 ? "" : ": " + (detail.Length > 400 ? detail.Substring(0, 400) : detail)));
                 }
-                try { child.Kill(); child.WaitForExit(5000); }
+                try { child.Kill(); }
                 catch (Exception error) when (error is InvalidOperationException || error is System.ComponentModel.Win32Exception) { }
+                // Never start another attempt, or go on, while the last one may still be running:
+                // it could make the link behind the next attempt's back.
+                if (!child.WaitForExit(5000))
+                    throw new IOException("synthetic junction attempt " + attempt + " could not be stopped (process " + child.Id + " is still running)");
                 Console.WriteLine("INFO synthetic junction attempt " + attempt + " of " + attempts + " did not finish in "
                     + attemptMilliseconds + " ms" + (attempt < attempts ? "; trying again" : ""));
             }
         }
-        if (IsJunction(path)) return attempts;
+        if (IsJunctionTo(path, target)) return attempts;
         throw new TimeoutException("synthetic junction creation did not finish (" + attempts + " attempts of "
             + attemptMilliseconds + " ms each)");
     }
@@ -380,32 +444,53 @@ internal static class Program
     private static void JunctionSelfTest()
     {
         var root = Path.Combine(Path.GetTempPath(), "mp-junction-selftest-" + Guid.NewGuid().ToString("N"));
-        var target = Path.Combine(root, "target"); var link = Path.Combine(root, "link");
+        var target = Path.Combine(root, "target"); var other = Path.Combine(root, "other");
+        var link = Path.Combine(root, "link"); var plain = Path.Combine(root, "plain");
         Directory.CreateDirectory(target); File.WriteAllText(Path.Combine(target, "canary.txt"), "synthetic outside bytes");
+        Directory.CreateDirectory(other); Directory.CreateDirectory(plain);
         try
         {
-            Check(!IsJunction(link) && !IsJunction(target) && !IsJunction(Path.Combine(root, "missing")),
-                "a missing path and an ordinary folder are not junctions");
+            Check(JunctionTarget(link) == null && JunctionTarget(target) == null && JunctionTarget(Path.Combine(root, "missing")) == null
+                && !IsJunctionTo(target, target), "a missing path and an ordinary folder are not junctions");
             SyntheticJunction(link, target);
-            Check(IsJunction(link) && File.ReadAllText(Path.Combine(link, "canary.txt")) == "synthetic outside bytes",
-                "the fixture makes a real junction that leads to its target");
+            Check(IsJunctionTo(link, target) && SameFolder(JunctionTarget(link), target)
+                && File.ReadAllText(Path.Combine(link, "canary.txt")) == "synthetic outside bytes",
+                "the fixture makes a real junction, and its own reparse data names the target");
+            Check(IsJunctionTo(link, target + Path.DirectorySeparatorChar) && IsJunctionTo(link, target.ToUpperInvariant())
+                && !IsJunctionTo(link, other) && !IsJunctionTo(link, root) && !IsJunctionTo(link, link),
+                "the target is compared as a folder (case and a trailing separator do not matter), and only the real one matches");
+
             var sleeper = Command("[Threading.Thread]::Sleep(60000)");
-            Check(CreateJunctionBounded(link, new ProcessStartInfo(sleeper[0], string.Join(" ", sleeper.Skip(1))), 1500, 3) == 0,
-                "a junction that already exists is done without starting anything");
+            Func<ProcessStartInfo> sleep = () => new ProcessStartInfo(sleeper[0], string.Join(" ", sleeper.Skip(1)));
+            var started = new List<int>();
+            Check(CreateJunctionBounded(link, target, sleep(), 1500, 3, started) == 0 && started.Count == 0,
+                "the right junction already in place is done without starting anything");
+            var wrong = false;
+            try { CreateJunctionBounded(link, other, sleep(), 1500, 3, started); }
+            catch (IOException error) { wrong = error.Message.Contains("different target"); }
+            Check(wrong && started.Count == 0 && IsJunctionTo(link, target),
+                "an existing junction to the wrong target fails at once, starts nothing and is left as it was");
+            var ordinary = false;
+            try { SyntheticJunction(plain, target); }
+            catch (IOException error) { ordinary = error.Message.StartsWith("synthetic junction creation failed (exit ", StringComparison.Ordinal); }
+            Check(ordinary && JunctionTarget(plain) == null && Directory.Exists(plain),
+                "an ordinary folder at the path is never accepted as the junction");
 
             var slow = Path.Combine(root, "never-made"); var clock = Stopwatch.StartNew(); var timedOut = false;
-            try { CreateJunctionBounded(slow, new ProcessStartInfo(sleeper[0], string.Join(" ", sleeper.Skip(1))), 1500, 2); }
+            try { CreateJunctionBounded(slow, target, sleep(), 1500, 2, started); }
             catch (TimeoutException error) { timedOut = error.Message.Contains("2 attempts of 1500 ms each"); }
             Check(timedOut && clock.ElapsedMilliseconds >= 3000 && clock.ElapsedMilliseconds < 20000 && !Directory.Exists(slow),
                 "a command that never finishes is tried the stated number of times, then fails with a bounded wait");
+            Check(started.Count == 2 && started.Distinct().Count() == 2 && started.All(ProcessIsGone),
+                "every attempt that was stopped has really exited before the next step");
 
-            var failing = Command("exit 3"); var failed = false; clock.Restart();
-            try { CreateJunctionBounded(slow, new ProcessStartInfo(failing[0], string.Join(" ", failing.Skip(1))), 30000, 3); }
+            var failing = Command("exit 3"); var failed = false; clock.Restart(); started.Clear();
+            try { CreateJunctionBounded(slow, target, new ProcessStartInfo(failing[0], string.Join(" ", failing.Skip(1))), 30000, 3, started); }
             catch (IOException error) { failed = error.Message.StartsWith("synthetic junction creation failed (exit 3)", StringComparison.Ordinal); }
-            Check(failed && clock.ElapsedMilliseconds < 30000, "a command that runs and fails is an immediate failure, not retried");
+            Check(failed && started.Count == 1 && clock.ElapsedMilliseconds < 30000, "a command that runs and fails is an immediate failure, not retried");
 
             var quiet = Command("exit 0"); var missing = false;
-            try { CreateJunctionBounded(slow, new ProcessStartInfo(quiet[0], string.Join(" ", quiet.Skip(1))), 30000, 3); }
+            try { CreateJunctionBounded(slow, target, new ProcessStartInfo(quiet[0], string.Join(" ", quiet.Skip(1))), 30000, 3); }
             catch (IOException) { missing = true; }
             Check(missing, "a command that exits cleanly without making the junction is a failure");
             Check(JunctionAttemptMilliseconds == 30000 && JunctionAttempts == 3, "the fixture allows three attempts of thirty seconds");
@@ -413,8 +498,8 @@ internal static class Program
         finally
         {
             // Directory.Delete on the link removes the junction itself, never what it points at.
-            try { if (IsJunction(link)) Directory.Delete(link, false); } catch (IOException) { }
-            try { if (Directory.Exists(root) && !IsJunction(link)) Directory.Delete(root, true); } catch (IOException) { }
+            try { if (JunctionTarget(link) != null) Directory.Delete(link, false); } catch (IOException) { }
+            try { if (Directory.Exists(root) && JunctionTarget(link) == null && !Directory.Exists(link)) Directory.Delete(root, true); } catch (IOException) { }
         }
     }
     private static bool StorageRefuses(string path)
