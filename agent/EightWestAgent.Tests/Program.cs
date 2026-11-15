@@ -32,6 +32,94 @@ namespace EightWest.Agent.Tests
             else { _failed++; Console.WriteLine("FAIL  " + name); }
         }
 
+        private static int _skipped;
+
+        /// <summary>The exit code for a harness that stopped on an error nobody handled.</summary>
+        internal const int CrashExitCode = 2;
+
+        /// <summary>
+        /// PURE: what a real-registry check does with an error it could not get past. Where registry
+        /// access is denied (a sandbox) the check is skipped with its reason; in CI, where the
+        /// registry is available, the same error is a failure, so a skip can never hide the check
+        /// there. Any other error is a failure. Neither is ever left unhandled.
+        /// </summary>
+        internal static string RegistryProblemKind(Exception ex, bool ci)
+        {
+            bool denied = ex is UnauthorizedAccessException || ex is System.Security.SecurityException;
+            return denied && !ci ? "skip" : "fail";
+        }
+
+        private static bool RunningInCi()
+        {
+            return string.Equals(Environment.GetEnvironmentVariable("CI"), "true", StringComparison.OrdinalIgnoreCase)
+                   || string.Equals(Environment.GetEnvironmentVariable("GITHUB_ACTIONS"), "true", StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>Report an error from a real-registry check as a skipped or failed line, with its reason.</summary>
+        private static void ReportRegistryProblem(string what, Exception ex)
+        {
+            string reason = ex.GetType().Name + ": " + ex.Message;
+            if (RegistryProblemKind(ex, RunningInCi()) == "skip")
+            {
+                _skipped++;
+                Console.WriteLine("SKIP  " + what + " (registry access was denied here; " + reason + ")");
+            }
+            else
+            {
+                _failed++;
+                Console.WriteLine("FAIL  " + what + " stopped on " + reason);
+            }
+        }
+
+        private const uint SEM_FAILCRITICALERRORS = 0x0001, SEM_NOGPFAULTERRORBOX = 0x0002, SEM_NOOPENFILEERRORBOX = 0x8000;
+
+        [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+        private static extern uint SetErrorMode(uint uMode);
+
+        /// <summary>
+        /// The harness never shows a Windows crash dialog. An error nobody handled, on any thread, is
+        /// written to the output and the process exits with CrashExitCode, so a person is never left
+        /// clicking a box away and a script always gets an answer.
+        /// </summary>
+        private static void InstallCrashGuard()
+        {
+            try { SetErrorMode(SetErrorMode(0) | SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX); }
+            catch { }
+            AppDomain.CurrentDomain.UnhandledException += (sender, e) =>
+            {
+                try
+                {
+                    Console.WriteLine("FATAL  the harness stopped on an unhandled error after " + _passed + " passed, " + _failed + " failed:");
+                    Console.WriteLine(Convert.ToString(e.ExceptionObject));
+                    Console.Out.Flush();
+                }
+                catch { }
+                Environment.Exit(CrashExitCode);
+            };
+        }
+
+        /// <summary>Run this harness again with one argument; returns its exit code and output (-1 = it did not finish).</summary>
+        private static int RunSelf(string argument, out string output)
+        {
+            var psi = new System.Diagnostics.ProcessStartInfo(Assembly.GetExecutingAssembly().Location, argument)
+            {
+                UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
+            };
+            using (var child = System.Diagnostics.Process.Start(psi))
+            {
+                var reading = child.StandardOutput.ReadToEndAsync();
+                child.StandardError.ReadToEndAsync();
+                if (!child.WaitForExit(30000))
+                {
+                    try { child.Kill(); } catch { }
+                    output = "";
+                    return -1;
+                }
+                output = reading.Wait(5000) ? reading.Result : "";
+                return child.ExitCode;
+            }
+        }
+
         private static async Task TerminalScheduling()
         {
             var claims = 0; var stopped = 0;
@@ -121,6 +209,31 @@ namespace EightWest.Agent.Tests
         }
 
         private static int Main(string[] args)
+        {
+            InstallCrashGuard();
+            try
+            {
+                // Self-tests of the crash guard: this harness runs itself with one of these and
+                // checks that it gets an exit code and a FATAL line back, not a crash dialog.
+                if (args.Length == 1 && args[0] == "--crash-selftest-main")
+                    throw new InvalidOperationException("crash guard self-test (main thread)");
+                if (args.Length == 1 && args[0] == "--crash-selftest-thread")
+                {
+                    new Thread(() => { throw new InvalidOperationException("crash guard self-test (worker thread)"); }).Start();
+                    Thread.Sleep(20000);
+                    return 0;   // never reached: the guard exits the process first
+                }
+                return RunAll(args);
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine("FATAL  the harness stopped on an unhandled error after " + _passed + " passed, " + _failed + " failed:");
+                Console.WriteLine(ex.ToString());
+                return CrashExitCode;
+            }
+        }
+
+        private static int RunAll(string[] args)
         {
             TerminalDeliveryApiTests.Run(Assert).GetAwaiter().GetResult();
             if (args.Length == 1 && args[0] == "--terminal-delivery-only") return _failed == 0 ? 0 : 1;
@@ -6173,6 +6286,7 @@ namespace EightWest.Agent.Tests
                     Assert(AgentRegistryAcl.ApplyTo(Microsoft.Win32.Registry.CurrentUser, tempKey + "-absent") == "missing",
                         "a key that does not exist is reported missing, not created");
                 }
+                catch (Exception ex) { ReportRegistryProblem("the real-key registry lock check", ex); }
                 finally
                 {
                     // The creator owns the key, so it may rewrite the DACL to get delete access back.
@@ -6195,6 +6309,44 @@ namespace EightWest.Agent.Tests
                         Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(tempKey, false);
                     }
                     catch { }
+                }
+            }
+
+            Console.WriteLine("== Harness: a denied registry or an unhandled error never becomes a crash dialog ==");
+            {
+                Assert(RegistryProblemKind(new UnauthorizedAccessException("denied"), ci: false) == "skip"
+                       && RegistryProblemKind(new System.Security.SecurityException("denied"), ci: false) == "skip",
+                    "registry access denied outside CI (a sandbox) skips the real-key check, with its reason");
+                Assert(RegistryProblemKind(new UnauthorizedAccessException("denied"), ci: true) == "fail"
+                       && RegistryProblemKind(new System.Security.SecurityException("denied"), ci: true) == "fail",
+                    "in CI the same denial is a failure, so a skip cannot hide the check there");
+                Assert(RegistryProblemKind(new IOException("gone"), ci: false) == "fail"
+                       && RegistryProblemKind(new InvalidOperationException("bug"), ci: false) == "fail"
+                       && RegistryProblemKind(new NullReferenceException(), ci: true) == "fail",
+                    "any other error in a real-key check is a failure, never a skip");
+                int skippedBefore = _skipped, failedBefore = _failed;
+                ReportRegistryProblem("(self-test) a denied registry check", new UnauthorizedAccessException("self-test"));
+                bool reportedOnce = RunningInCi()
+                    ? _failed == failedBefore + 1 && _skipped == skippedBefore
+                    : _skipped == skippedBefore + 1 && _failed == failedBefore;
+                _skipped = skippedBefore; _failed = failedBefore;   // the line above was the self-test, not a real result
+                Assert(reportedOnce, "a denied check is counted once, as skipped (or failed in CI), and the run carries on");
+                try
+                {
+                    string mainOut, threadOut;
+                    int mainCode = RunSelf("--crash-selftest-main", out mainOut);
+                    Assert(mainCode == CrashExitCode && mainOut.Contains("FATAL  the harness stopped on an unhandled error")
+                           && mainOut.Contains("crash guard self-test (main thread)"),
+                        "an unhandled error on the main thread is written out and exits " + CrashExitCode + ", with no crash dialog");
+                    int threadCode = RunSelf("--crash-selftest-thread", out threadOut);
+                    Assert(threadCode == CrashExitCode && threadOut.Contains("FATAL  the harness stopped on an unhandled error")
+                           && threadOut.Contains("crash guard self-test (worker thread)"),
+                        "an unhandled error on another thread is written out and exits " + CrashExitCode + " too");
+                }
+                catch (Exception ex)
+                {
+                    _failed++;
+                    Console.WriteLine("FAIL  the crash guard self-test could not run: " + ex.GetType().Name + ": " + ex.Message);
                 }
             }
 
@@ -6261,6 +6413,7 @@ namespace EightWest.Agent.Tests
                     Assert(EnrollKeyGuard.ApplyTo(Microsoft.Win32.Registry.CurrentUser, guardKey, null, save: false) == "none",
                         "no state, no action");
                 }
+                catch (Exception ex) { ReportRegistryProblem("the real-key enrollment key guard check", ex); }
                 finally
                 {
                     AgentState.StorageDirectoryOverrideForTests = guardPriorStorage;
@@ -6668,6 +6821,8 @@ namespace EightWest.Agent.Tests
                 "no competing product reports none");
 
             Console.WriteLine();
+            if (_skipped > 0)
+                Console.WriteLine(_skipped + " check(s) SKIPPED on this machine (see the SKIP lines above for the reason).");
             Console.WriteLine(_failed == 0
                 ? "ALL " + _passed + " ASSERTIONS PASSED"
                 : _failed + " FAILED / " + _passed + " passed");

@@ -83,3 +83,16 @@ test('the enrollment key is remembered in the machine-only state file and restor
   assert.doesNotMatch(WORKER, /(Log\.\w+|RuntimeDiagnostics\.Phase)\([^;]*(LastGoodEnrollKey|_cfg\.EnrollKey)/, 'Worker.cs never logs the key or puts it in diagnostics');
 });
 
+test('the agent harness never crashes on a denied registry or an unhandled error', () => {
+  const HARNESS = read('agent/EightWestAgent.Tests/Program.cs');
+  const main = block(HARNESS, 'private static int Main(string[] args)', 'private static int RunAll(string[] args)');
+  assert.match(main, /^\s*private static int Main\(string\[\] args\)\s*\{\s*InstallCrashGuard\(\);\s*try\s*\{/, 'the crash guard is installed before anything runs');
+  assert.match(main, /return RunAll\(args\);\s*\}\s*catch \(Exception ex\)\s*\{[\s\S]*?return CrashExitCode;/, 'an error on the main thread becomes an exit code');
+  const guard = block(HARNESS, 'private static void InstallCrashGuard()', 'private static int RunSelf(');
+  assert.match(guard, /SetErrorMode\(SetErrorMode\(0\) \| SEM_FAILCRITICALERRORS \| SEM_NOGPFAULTERRORBOX \| SEM_NOOPENFILEERRORBOX\)/, 'Windows error boxes are off for the harness');
+  assert.match(guard, /AppDomain\.CurrentDomain\.UnhandledException \+=[\s\S]*?Environment\.Exit\(CrashExitCode\);/, 'an error on any thread is written and exits non-zero');
+  assert.equal((HARNESS.match(/catch \(Exception ex\) \{ ReportRegistryProblem\("the real-key [a-z ]+ check", ex\); \}/g) || []).length, 2,
+    'both real-key registry checks report an error instead of throwing it');
+  assert.match(HARNESS, /bool denied = ex is UnauthorizedAccessException \|\| ex is System\.Security\.SecurityException;\s*return denied && !ci \? "skip" : "fail";/,
+    'only a denied registry outside CI is a skip; in CI it fails');
+});
