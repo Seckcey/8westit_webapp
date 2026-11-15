@@ -777,6 +777,7 @@ namespace EightWest.Agent
         {
             EnsureRustDeskManager();
             var resp = _api.Post("/api/heartbeat.php", BuildHeartbeatBody());
+            _state.ApplyTerminalHeartbeat(_cfg.PortalUrl, resp);
 
             // Enrollment is not repeated during an ordinary service restart. Heartbeat therefore
             // repeats the authoritative relay identity so older state can self-heal and server/key
@@ -1028,6 +1029,16 @@ namespace EightWest.Agent
             "bitdefender_install",
         };
 
+        /// <summary>v2 is ready only with a held key, a trusted numeric identity, and the v2
+        /// verifier shipped here. This runtime capability is never a key-provisioning request.</summary>
+        public static string[] BuildAdvertisedCapabilities(TerminalGrantCredentials credentials)
+        {
+            return credentials != null && TerminalManager.IsTerminalKey(credentials.KeyHex)
+                && credentials.AgentId > 0
+                ? AdvertisedCapabilities.Concat(new[] { "terminal_v2" }).ToArray()
+                : (string[])AdvertisedCapabilities.Clone();
+        }
+
         /// <summary>
         /// Heartbeat body. rustdesk_pass is reported ONLY once the password verifiably
         /// applied on this endpoint (HasVerifiedRustDeskCredential) — an empty value tells the
@@ -1044,6 +1055,7 @@ namespace EightWest.Agent
             var rustSnapshot = Volatile.Read(ref _rustSnapshot)
                 ?? RustDeskRuntimeSnapshot.Unavailable();
             var rustFields = BuildRustDeskHeartbeatFields(rustSnapshot, _rustUpdateBusy);
+            var terminalCredentials = _state.GetTerminalCredentials();
             var body = new Dictionary<string, object>
             {
                 ["last_user"] = LoggedInUser(),
@@ -1053,8 +1065,9 @@ namespace EightWest.Agent
                 ["rustdesk_pass"] = _state.ReportablePassword(),
                 ["rustdesk_version"] = rustFields["rustdesk_version"],
                 ["rustdesk_status"] = rustFields["rustdesk_status"],
-                // Phase 6 R3: capability advertisement (compile-time set above; old portals ignore it).
-                ["capabilities"] = AdvertisedCapabilities,
+                // The key label and capability must describe the same heartbeat-state snapshot.
+                ["capabilities"] = BuildAdvertisedCapabilities(terminalCredentials),
+                ["terminal_key_id"] = TerminalManager.TerminalKeyId(terminalCredentials.KeyHex),
                 // Phase 6.1c (D5, ruled Option B): the MEASURED isolation state — the badge reads
                 // this, never job history. Always sent by capable agents; the portal writes it
                 // CASE-guarded so agents that don't send the key never disturb the stored value.
@@ -1182,7 +1195,9 @@ namespace EightWest.Agent
         {
             try
             {
-                new ApiClient(_cfg.PortalUrl, _state.AuthToken).Post("/api/heartbeat.php", BuildHeartbeatBody());
+                var response = new ApiClient(_cfg.PortalUrl, _state.AuthToken)
+                    .Post("/api/heartbeat.php", BuildHeartbeatBody());
+                _state.ApplyTerminalHeartbeat(_cfg.PortalUrl, response);
                 // Same exactly-once contract as Heartbeat(): a pending isolation event that
                 // rode this post successfully is cleared, never re-reported next cycle.
                 if (!string.IsNullOrEmpty(_state.IsolationEvent))
