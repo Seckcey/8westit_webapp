@@ -102,7 +102,11 @@ namespace EightWest.Agent
             _rustDeskIdProvider = rustDeskIdProvider;
             _connector = connector ?? new NoRedirectRealtimeWebSocketConnector();
             _terminalSink = new RealtimeTerminalSink(this);
-            _terminal = new TerminalManager(tokenProvider, _terminalSink);
+            // The used-grant memory is the process-wide one: this client is rebuilt after every
+            // dropped socket, and a grant seen on the old socket must stay used on the new one.
+            _terminal = new TerminalManager(tokenProvider, _terminalSink,
+                terminalCredentialsProvider: () => _state.GetTerminalCredentials(),
+                replayGuard: TerminalGrantReplayGuard.ProcessWide);
         }
 
         /// <summary>True while the socket is open AND past the welcome handshake.</summary>
@@ -495,13 +499,7 @@ namespace EightWest.Agent
                 return;
             }
             var r = _terminal.Open(sid, Num(d, "cols", 0), Num(d, "rows", 0), Str(d, "grant"));
-            var ack = new Dictionary<string, object>
-            {
-                ["sid"] = sid,
-                ["accepted"] = r.Accepted,
-            };
-            if (!r.Accepted) ack["reason"] = r.Reason;
-            _terminalSink.Send("term_open_ack", ack, id);
+            _terminalSink.Send("term_open_ack", r.ToAck(sid), id);
         }
 
         // Execute a pushed command exactly once, then report and outbox the result.
@@ -682,12 +680,31 @@ namespace EightWest.Agent
         // ────────────────────────────────────────────────────────────────────
         //  Outbound message builders.
         // ────────────────────────────────────────────────────────────────────
+        /// <summary>
+        /// Hello v2 (docs/TERMINAL_USER_SHELL_DESIGN.md §6.1): the realtime backend never receives the
+        /// bearer token. The hello carries a credential derived from it instead:
+        /// lowercase-hex HMAC-SHA256(key: raw SHA-256(token), msg: "milepost-rt-hello-v1|" + agent_uid).
+        /// The portal recomputes it from the stored token hash. Nothing that authenticates to the
+        /// portal's agent endpoints can be built from it.
+        /// </summary>
+        public static string RtHelloCredential(string token, string agentUid)
+        {
+            byte[] digest;
+            using (var sha = System.Security.Cryptography.SHA256.Create())
+                digest = sha.ComputeHash(System.Text.Encoding.UTF8.GetBytes(token ?? ""));
+            using (var hmac = new System.Security.Cryptography.HMACSHA256(digest))
+            {
+                var mac = hmac.ComputeHash(System.Text.Encoding.UTF8.GetBytes("milepost-rt-hello-v1|" + (agentUid ?? "")));
+                return BitConverter.ToString(mac).Replace("-", "").ToLowerInvariant();
+            }
+        }
+
         private Task SendHello(string token, CancellationToken ct)
         {
             var d = new Dictionary<string, object>
             {
                 ["agent_uid"] = _state.AgentUid ?? "",
-                ["token"] = token,
+                ["rt_cred"] = RtHelloCredential(token, _state.AgentUid ?? ""),
                 ["agent_version"] = Worker.Version,
                 ["caps"] = new[] { "metrics", "exec" },
                 ["min_metrics_interval"] = 2,

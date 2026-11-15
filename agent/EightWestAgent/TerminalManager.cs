@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
@@ -41,10 +42,41 @@ namespace EightWest.Agent
     {
         public bool Accepted { get; private set; }
         public string Reason { get; private set; }
+        public string Proof { get; private set; }
         public static readonly TerminalOpenResult AcceptedResult =
             new TerminalOpenResult { Accepted = true, Reason = "" };
+        internal static TerminalOpenResult SignedSystem(string proof) =>
+            new TerminalOpenResult { Accepted = true, Reason = "", Proof = proof };
         public static TerminalOpenResult Denied(string reason) =>
             new TerminalOpenResult { Accepted = false, Reason = reason ?? "" };
+
+        /// <summary>The exact term_open_ack body sent by RealtimeClient. Legacy opens stay unsigned.</summary>
+        public Dictionary<string, object> ToAck(string sid)
+        {
+            var ack = new Dictionary<string, object> { ["sid"] = sid, ["accepted"] = Accepted };
+            if (!Accepted) ack["reason"] = Reason;
+            else if (!string.IsNullOrEmpty(Proof))
+            {
+                ack["mode"] = "system";
+                ack["session"] = 0;
+                ack["user"] = "";
+                ack["proof"] = Proof;
+            }
+            return ack;
+        }
+    }
+
+    /// <summary>One heartbeat-state snapshot for both grant verification and its signed answer.
+    /// AgentId must come from the authenticated HTTPS portal, never from the RT peer or grant.</summary>
+    public sealed class TerminalGrantCredentials
+    {
+        public string KeyHex { get; }
+        public long AgentId { get; }
+        public TerminalGrantCredentials(string keyHex, long agentId)
+        {
+            KeyHex = keyHex ?? "";
+            AgentId = agentId;
+        }
     }
 
     /// <summary>
@@ -55,10 +87,9 @@ namespace EightWest.Agent
     /// 2-hour max age, and full teardown on socket loss (no orphan SYSTEM shells).
     ///
     /// Authorization: term_open carries a portal-minted grant, verified BEFORE any ConPTY work.
-    /// The grant key is derived from the SHA-256 hash of the agent's own bearer token — the one
-    /// secret all three parties (portal, which stores auth_token_hash; backend, which hashes the
-    /// hello token; agent, which holds the raw token) can compute. See ValidateGrant for the
-    /// exact wire format. A wrong/expired grant means nothing is ever spawned.
+    /// Once a terminal key is held, only v2 SYSTEM/admin grants signed with that HTTPS-delivered
+    /// key can open a shell. Keyless agents retain the legacy token-derived v1 verifier.
+    /// A wrong/expired grant means nothing is ever spawned.
     ///
     /// Pure seams for the assertion harness: grant sign/verify, dimension normalization, close
     /// reason mapping, timeout decisions, output chunking, and the shell spawner — everything
@@ -78,7 +109,11 @@ namespace EightWest.Agent
         public const short MaxDimension = 512;              // clamp for cols/rows on open + resize
         public const int MaxSidLength = 64;
         public const int MaxGrantLength = 512;
-        public const int MaxGrantFutureSecs = 300;          // portal mints exp ≤ now+120; slack only
+        public const int MaxGrantFutureSecs = 150;          // portal mints exp ≤ now+120; slack only
+        public const int MaxUsedGrantNonces = 256;
+        // Retention margin matches the portal clock-skew allowance. Grant expiry itself
+        // remains strict: this extends replay memory, never a grant's authorization window.
+        public const int GrantReplayClockSkewSecs = 30;
         private const int WatchdogSweepSecs = 15;
 
         // term_open_ack reason vocabulary (spec §1, pinned by the spec; do not extend).
@@ -103,6 +138,7 @@ namespace EightWest.Agent
         public const string GrantKeyContext = "milepost-terminal-grant-v1";
 
         private readonly Func<string> _tokenProvider;
+        private readonly Func<TerminalGrantCredentials> _terminalCredentialsProvider;
         private readonly ITerminalFrameSink _sink;
         private readonly ITerminalShellSpawner _spawner;
         private readonly Func<DateTime> _utcNow;
@@ -110,6 +146,9 @@ namespace EightWest.Agent
 
         private readonly object _gate = new object();
         private readonly Dictionary<string, Session> _sessions = new Dictionary<string, Session>();
+        // Used-grant memory. Not owned by this object: the service passes one for the whole
+        // process, so rebuilding the realtime client (and this manager) never empties it.
+        private readonly TerminalGrantReplayGuard _replayGuard;
         private readonly ManualResetEventSlim _shutdown = new ManualResetEventSlim(false);
         private readonly Thread _watchdog;
 
@@ -127,13 +166,18 @@ namespace EightWest.Agent
             ITerminalFrameSink sink,
             ITerminalShellSpawner spawner = null,     // test seam (spec §2)
             Func<DateTime> utcNow = null,             // test seam
-            string shellCommandLine = null)           // test seam (spec §2 smoke test)
+            string shellCommandLine = null,           // test seam (spec §2 smoke test)
+            Func<TerminalGrantCredentials> terminalCredentialsProvider = null,
+            TerminalGrantReplayGuard replayGuard = null)   // default: the process-wide memory
         {
+            _replayGuard = replayGuard ?? TerminalGrantReplayGuard.ProcessWide;
             _tokenProvider = tokenProvider ?? throw new ArgumentNullException(nameof(tokenProvider));
             _sink = sink ?? throw new ArgumentNullException(nameof(sink));
             _spawner = spawner ?? new ConPtyShellSpawner();
             _utcNow = utcNow ?? (() => DateTime.UtcNow);
             _shellCommandLine = string.IsNullOrWhiteSpace(shellCommandLine) ? ShellCommandLine : shellCommandLine;
+            _terminalCredentialsProvider = terminalCredentialsProvider
+                ?? (() => new TerminalGrantCredentials("", 0));
             _watchdog = BackgroundWork.Start("MilepostTerminal", WatchdogLoop);
         }
 
@@ -168,22 +212,42 @@ namespace EightWest.Agent
             if (!IsSupported)
                 return TerminalOpenResult.Denied(ReasonUnsupported);
 
-            // The grant is validated before ANY ConPTY work (spec §2): wrong/expired →
-            // grant_invalid and nothing is spawned.
-            if (!ValidateGrant(grant, _tokenProvider() ?? "", _utcNow()))
-                return TerminalOpenResult.Denied(ReasonGrantInvalid);
-
             var c = NormalizeDimension(cols, DefaultCols);
             var r = NormalizeDimension(rows, DefaultRows);
 
-            // Single-flight opens (spec §2): the count check, the spawn, and the registration
-            // all happen inside one gate, so two concurrent term_opens can never both pass.
+            // Validation, nonce consumption and spawning share the gate: concurrent opens
+            // cannot both consume one grant, even with different session ids.
             lock (_gate)
             {
+                var nowUtc = _utcNow();
+                var now = new DateTimeOffset(nowUtc.ToUniversalTime()).ToUnixTimeSeconds();
+                // Every open drops expired entries. This uses the guard's own clock, which cannot
+                // go back; the wall clock read above never decides what is forgotten.
+                _replayGuard.Prune();
+
+                // One credential snapshot authenticates both the grant and its answer.
+                var credentials = _terminalCredentialsProvider();
+                if (credentials == null) return TerminalOpenResult.Denied(ReasonGrantInvalid);
+                string snonce;
+                long expiry;
+                if (!TryValidateGrant(grant,
+                        credentials.KeyHex.Length == 0 ? _tokenProvider() : "",
+                        credentials, nowUtc, out snonce, out expiry)
+                    || _replayGuard.WouldRefuse(snonce, expiry))
+                    return TerminalOpenResult.Denied(ReasonGrantInvalid);
+
                 if (_sessions.Count >= MaxSessions || _sessions.ContainsKey(sid))
                     return TerminalOpenResult.Denied(ReasonBusy);
 
-                var s = new Session { Sid = sid, OpenedAtUtc = _utcNow(), LastInputAtUtc = _utcNow() };
+                // Consume only a fully validated grant, before any spawn attempt. Neither a
+                // failed spawn nor socket/session teardown makes that authorization reusable.
+                // Check and record are one step in the guard, so two managers alive at once
+                // (the old and the rebuilt realtime client) cannot both use the grant.
+                if (!_replayGuard.TryUse(snonce, expiry, now))
+                    return TerminalOpenResult.Denied(ReasonGrantInvalid);
+                var accepted = credentials.KeyHex.Length == 0 ? TerminalOpenResult.AcceptedResult
+                    : TerminalOpenResult.SignedSystem(SystemAckProof(credentials.KeyHex, snonce));
+                var s = new Session { Sid = sid, OpenedAtUtc = nowUtc, LastInputAtUtc = nowUtc };
                 ITerminalShell shell;
                 try
                 {
@@ -200,7 +264,7 @@ namespace EightWest.Agent
                 s.Shell = shell;
                 _sessions[sid] = s;
                 Log.Info("Terminal: session opened (" + c + "x" + r + ").");
-                return TerminalOpenResult.AcceptedResult;
+                return accepted;
             }
         }
 
@@ -453,6 +517,82 @@ namespace EightWest.Agent
             return FixedTimeEquals(expected, parts[6]);
         }
 
+        /// <summary>Production verifier: a held key permanently excludes the v1 path.
+        /// Malformed held keys never enable fallback.</summary>
+        public static bool ValidateGrant(string grant, string rawToken,
+            TerminalGrantCredentials credentials, DateTime utcNow)
+        {
+            string snonce;
+            long expiry;
+            return TryValidateGrant(grant, rawToken, credentials, utcNow, out snonce, out expiry);
+        }
+
+        private static bool TryValidateGrant(string grant, string rawToken,
+            TerminalGrantCredentials credentials, DateTime utcNow, out string snonce, out long expiry)
+        {
+            snonce = null;
+            expiry = 0;
+            if (credentials == null) return false;
+            if (credentials.KeyHex.Length == 0)
+            {
+                if (!ValidateGrant(grant, rawToken, utcNow)) return false;
+                var legacy = grant.Split('.');
+                snonce = legacy[4];
+                expiry = long.Parse(legacy[5], CultureInfo.InvariantCulture);
+                return true;
+            }
+            if (!IsTerminalKey(credentials.KeyHex) || credentials.AgentId <= 0
+                || string.IsNullOrEmpty(grant) || grant.Length > MaxGrantLength) return false;
+            var parts = grant.Split('.');
+            if (parts.Length != 9 || parts[0] != "v2") return false;
+            if (!IsPositiveDecimal(parts[1]) || !IsPositiveDecimal(parts[2])
+                || !IsPositiveDecimal(parts[3]) || !IsPositiveDecimal(parts[7])) return false;
+            if (long.Parse(parts[1], CultureInfo.InvariantCulture) != credentials.AgentId) return false;
+            // Admin shell only. Even a correctly signed user/tech grant cannot start SYSTEM.
+            if (parts[4] != "system" || parts[5] != "admin" || !IsSnonceShape(parts[6])) return false;
+            if (parts[8].Length != 64 || !IsLowerHex(parts[8])) return false;
+            var exp = long.Parse(parts[7], CultureInfo.InvariantCulture);
+            var now = new DateTimeOffset(utcNow.ToUniversalTime()).ToUnixTimeSeconds();
+            if (exp <= now || exp - now > MaxGrantFutureSecs) return false;
+            var payload = string.Join(".", parts, 0, 8);
+            if (!FixedTimeEquals(SignTerminalPayload(credentials.KeyHex, payload), parts[8])) return false;
+            snonce = parts[6];
+            expiry = exp;
+            return true;
+        }
+
+        public static bool IsTerminalKey(string keyHex) =>
+            keyHex != null && keyHex.Length == 64 && IsLowerHex(keyHex);
+
+        /// <summary>portal/lib/terminal_grant.php::mp_term_key_id hashes the ASCII hex key with
+        /// its domain separator, NOT the raw key bytes shown in the older design prose.</summary>
+        public static string TerminalKeyId(string keyHex)
+        {
+            if (!IsTerminalKey(keyHex)) return "";
+            using (var sha = SHA256.Create())
+                return BitConverter.ToString(sha.ComputeHash(
+                    Encoding.ASCII.GetBytes("milepost-term-key-id|" + keyHex)))
+                    .Replace("-", "").ToLowerInvariant().Substring(0, 16);
+        }
+
+        /// <summary>Only the implemented shell can be attested: SYSTEM, WTS session 0, empty
+        /// user. The final dot is significant (base64url of the empty user is empty).</summary>
+        public static string SystemAckProof(string keyHex, string snonce)
+        {
+            if (!IsTerminalKey(keyHex) || !IsSnonceShape(snonce)) return "";
+            return SignTerminalPayload(keyHex, "ack.v2." + snonce + ".system.0.");
+        }
+
+        private static string SignTerminalPayload(string keyHex, string payload)
+        {
+            var key = new byte[32];
+            for (var i = 0; i < key.Length; i++)
+                key[i] = byte.Parse(keyHex.Substring(i * 2, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+            using (var hmac = new HMACSHA256(key))
+                return BitConverter.ToString(hmac.ComputeHash(Encoding.ASCII.GetBytes(payload)))
+                    .Replace("-", "").ToLowerInvariant();
+        }
+
         /// <summary>The portal-minted session nonce shape: b64url of 16 bytes = exactly 22
         /// URL-safe chars (any 22-char URL-safe string decodes to 16 bytes, so the regex alone
         /// is the complete shape check).</summary>
@@ -470,7 +610,7 @@ namespace EightWest.Agent
         {
             if (string.IsNullOrEmpty(s) || s.Length > 18) return false;
             foreach (var ch in s) if (ch < '0' || ch > '9') return false;
-            return long.Parse(s) > 0;
+            return long.Parse(s, CultureInfo.InvariantCulture) > 0;
         }
 
         private static bool IsLowerHex(string s)

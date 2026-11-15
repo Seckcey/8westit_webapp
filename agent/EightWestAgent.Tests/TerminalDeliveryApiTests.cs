@@ -72,16 +72,33 @@ namespace EightWest.Agent.Tests
                 runtime = TerminalExecution.Runtime, tty = false, timeout_seconds = 60, expires_at = now / 1000 + 60 });
             string hash; using (var sha = SHA256.Create()) hash = BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(TerminalExecution.Contract + "\n" + payload))).Replace("-", "").ToLowerInvariant();
             var escaped = 0; var accepted = 0; string bound = null;
+            // Diagnostics for the timing assertion below: when each poll's connection was accepted,
+            // and how busy the process was when this fixture started.
+            var connected = new List<long>();
+            int poolFree, ioFree, poolMax, ioMax;
+            ThreadPool.GetMaxThreads(out poolMax, out ioMax); ThreadPool.GetAvailableThreads(out poolFree, out ioFree);
+            var busyAtStart = poolMax - poolFree; var threadsAtStart = Process.GetCurrentProcess().Threads.Count;
             using (var stop = new CancellationTokenSource())
             {
-                var server = Task.Run(async () =>
+                // The synthetic portal runs on its own thread with blocking sockets. The timing
+                // assertion below measures the times IT records, so they must never wait for a
+                // thread-pool thread. The client under test holds pool threads while a request is
+                // in flight; on a two-processor machine the pool then takes about a second to start
+                // another one. A pool-scheduled server recorded the first poll that much late, and
+                // the gap between the two polls looked about a second shorter than it was.
+                var serverDone = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                var serverThread = new Thread(() =>
                 {
+                  try
+                  {
                     for (var index = 0; index < 3; index++)
                     {
-                        using (var client = await listener.AcceptTcpClientAsync())
+                        using (var client = listener.AcceptTcpClient())
                         using (var stream = client.GetStream())
                         {
-                            var request = json.Deserialize<Dictionary<string, object>>(await ReadRequest(stream, stop.Token));
+                            var connectedAt = clock.ElapsedMilliseconds;
+                            stream.ReadTimeout = 30000; stream.WriteTimeout = 30000;
+                            var request = json.Deserialize<Dictionary<string, object>>(ReadRequestBlocking(stream));
                             var operation = (string)request["operation"]; var fields = (Dictionary<string, object>)request["data"];
                             Dictionary<string, object> reply;
                             if (index == 0)
@@ -92,7 +109,7 @@ namespace EightWest.Agent.Tests
                             else
                             {
                                 if (operation != "terminal_poll") throw new Exception("Unexpected claim operation");
-                                requests.Add(fields); received.Add(clock.ElapsedMilliseconds);
+                                requests.Add(fields); received.Add(clock.ElapsedMilliseconds); connected.Add(connectedAt);
                                 if (bound == null) { bound = (string)fields["delivery_id"]; accepted++; }
                                 if ((string)fields["delivery_id"] != bound) throw new Exception("Retry changed the delivery identity");
                                 reply = new Dictionary<string, object> { ["ok"] = true, ["state"] = "claimed", ["server_unix_ms"] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
@@ -102,13 +119,19 @@ namespace EightWest.Agent.Tests
                             }
                             var bytes = Encoding.UTF8.GetBytes(json.Serialize(reply));
                             var header = Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: " + bytes.Length + "\r\n\r\n");
-                            await stream.WriteAsync(header, 0, header.Length, stop.Token);
-                            if (index == 1) await Task.Delay(4200, stop.Token); // First wrapper has timed out before its body completes.
-                            try { await stream.WriteAsync(bytes, 0, bytes.Length, stop.Token); }
+                            stream.Write(header, 0, header.Length);
+                            // First wrapper has timed out before its body completes.
+                            if (index == 1 && stop.Token.WaitHandle.WaitOne(4200)) throw new OperationCanceledException(stop.Token);
+                            try { stream.Write(bytes, 0, bytes.Length); }
                             catch (IOException) when (index == 1) { /* The timed-out production wrapper closed its connection. */ }
                         }
                     }
-                });
+                    serverDone.TrySetResult(true);
+                  }
+                  catch (Exception error) { serverDone.TrySetException(error); }
+                }) { IsBackground = true, Name = "delivery-fixture-portal" };
+                serverThread.Start();
+                Task server = serverDone.Task;
                 var api = new ApiClient("http://127.0.0.1:" + port, "synthetic-delivery-loopback");
                 var workerType = typeof(ApiClient).Assembly.GetType("EightWest.Agent.EndpointTerminalWorker", true);
                 var worker = (IDisposable)Activator.CreateInstance(workerType, new object[] { (Func<ApiClient>)(() => api) });
@@ -133,6 +156,14 @@ namespace EightWest.Agent.Tests
                             && requests.Select(r => (int)r["delivery_attempt"]).SequenceEqual(new[] { 1, 2 })
                             && (string)requests[0]["delivery_id"] == (string)requests[1]["delivery_id"] && escaped == 0,
                             "real Worker/ApiClient/peer recover one delayed synthetic grant with exactly two same-ID polls and no execution calls");
+                        ThreadPool.GetAvailableThreads(out poolFree, out ioFree);
+                        Console.WriteLine("  info delivery poll gap=" + (received[1] - received[0]) + " ms (must be 4900..7999); polls=" + requests.Count
+                            + "; active=" + peer.ActiveCount
+                            + "; poll 1 connected at " + connected[0] + " ms and read at " + received[0]
+                            + " ms; poll 2 connected at " + connected[1] + " ms and read at " + received[1]
+                            + " ms; busy pool threads at start=" + busyAtStart + ", now=" + (poolMax - poolFree)
+                            + "; process threads at start=" + threadsAtStart + ", now=" + Process.GetCurrentProcess().Threads.Count
+                            + "; processors=" + Environment.ProcessorCount);
                         check(received[1] - received[0] >= 4900 && received[1] - received[0] < 8000 && peer.ActiveCount == 1,
                             "production three-second request budget plus two-second delay stays inside the eight-second acceptance window");
                     }
@@ -144,6 +175,33 @@ namespace EightWest.Agent.Tests
                     check(peer.ActiveCount == 0 && escaped == 0, "disposing the unexecuted recovered grant releases only local attempt ownership");
                 }
             }
+        }
+
+        /// <summary>ReadRequest for a server that runs on its own thread: blocking reads, no thread pool.</summary>
+        private static string ReadRequestBlocking(NetworkStream stream)
+        {
+            var header = new StringBuilder(); var one = new byte[1];
+            while (!header.ToString().EndsWith("\r\n\r\n", StringComparison.Ordinal))
+            {
+                if (header.Length > 8192 || stream.Read(one, 0, 1) != 1) throw new IOException("Synthetic request header incomplete");
+                header.Append((char)one[0]);
+            }
+            var length = 0;
+            foreach (var line in header.ToString().Split(new[] { "\r\n" }, StringSplitOptions.None))
+                if (line.StartsWith("Content-Length:", StringComparison.OrdinalIgnoreCase)) length = int.Parse(line.Substring(15).Trim());
+            if (length < 0 || length > 8192) throw new IOException("Synthetic request body size invalid");
+            if (header.ToString().IndexOf("Expect: 100-continue", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                var interim = Encoding.ASCII.GetBytes("HTTP/1.1 100 Continue\r\n\r\n");
+                stream.Write(interim, 0, interim.Length);
+            }
+            var request = new byte[length]; var read = 0;
+            while (read < request.Length)
+            {
+                var count = stream.Read(request, read, request.Length - read);
+                if (count == 0) throw new IOException("Synthetic request body incomplete"); read += count;
+            }
+            return Encoding.UTF8.GetString(request);
         }
 
         private static async Task<string> ReadRequest(NetworkStream stream, CancellationToken stop)

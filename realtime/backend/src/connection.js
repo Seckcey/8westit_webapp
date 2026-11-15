@@ -174,9 +174,12 @@ class AgentConnection {
       return;
     }
     const d = env.d || {};
-    const rawToken = d.token;
-
-    const verified = await this.auth.verify(rawToken);
+    // Hello v2 carries { agent_uid, rt_cred } and never the token; an older agent sends the token.
+    // A hello that carries rt_cred is judged on it alone (a token alongside is ignored).
+    const helloV2 = typeof d.rt_cred === 'string';
+    const verified = helloV2
+      ? await this.auth.verifyV2(d.agent_uid, d.rt_cred)
+      : await this.auth.verify(d.token);
     if (!verified.ok) {
       this.sendError('not_authenticated', 'auth failed', env.id);
       if (verified.transient) {
@@ -194,6 +197,7 @@ class AgentConnection {
     // claim on every later portal call for this agent, and checked by /internal/dispatch.
     this.tenantId = Number.isInteger(id.tenant_id) && id.tenant_id > 0 ? id.tenant_id : null;
     this.agentUid = d.agent_uid || null;
+    this.helloVersion = helloV2 ? 2 : 1;
     this.sessionId = 's-' + uuid();
     this.state = STATE.ONLINE;
     clearTimeout(this._helloTimer);
@@ -223,6 +227,7 @@ class AgentConnection {
       client_id: this.clientId,
       session_id: this.sessionId,
       agent_version: d.agent_version,
+      hello: this.helloVersion,
     });
   }
 

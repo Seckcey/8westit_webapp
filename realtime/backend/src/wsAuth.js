@@ -8,12 +8,33 @@
  * MEMORY for VERIFY_CACHE_TTL_SECS, keyed on sha256(token) — never the raw
  * token. The raw token is used transiently for the portal call and never
  * logged or persisted.
+ *
+ * Hello v2 (docs/TERMINAL_USER_SHELL_DESIGN.md §6.1): a current agent sends
+ * { agent_uid, rt_cred } instead of its token, where rt_cred is an HMAC derived
+ * from the token. This backend never receives the token at all; it forwards the
+ * pair to the portal, which recomputes rt_cred from the stored token hash.
  */
 
 const crypto = require('crypto');
 
 function sha256Hex(s) {
   return crypto.createHash('sha256').update(s, 'utf8').digest('hex');
+}
+
+/** The identity fields the portal's verify_agent answer carries (both hello versions). */
+function identityFrom(resp) {
+  return {
+    agent_id: resp.agent_id,
+    client_id: resp.client_id,
+    site_id: resp.site_id,
+    site: resp.site,
+    hostname: resp.hostname,
+    display_name: resp.display_name,
+    is_archived: resp.is_archived === true,
+    policy_etag: resp.policy_etag || null,
+    // T-5: the device's tenant, asserted by the portal. null on pre-T-5 portal responses.
+    tenant_id: Number.isInteger(resp.tenant_id) && resp.tenant_id > 0 ? resp.tenant_id : null,
+  };
 }
 
 class AgentAuthenticator {
@@ -78,25 +99,42 @@ class AgentAuthenticator {
     }
 
     if (resp && resp.ok === true) {
-      const identity = {
-        agent_id: resp.agent_id,
-        client_id: resp.client_id,
-        site_id: resp.site_id,
-        site: resp.site,
-        hostname: resp.hostname,
-        display_name: resp.display_name,
-        is_archived: resp.is_archived === true,
-        policy_etag: resp.policy_etag || null,
-        // T-5: the device's tenant, asserted by the portal. null on pre-T-5 portal responses.
-        tenant_id: Number.isInteger(resp.tenant_id) && resp.tenant_id > 0 ? resp.tenant_id : null,
-      };
-      const result = { ok: true, identity };
+      const result = { ok: true, identity: identityFrom(resp) };
       this._cacheSet(hash, result);
       return result;
     }
 
     // Known bad token: cache the negative result so a flood of the same revoked
     // token doesn't hammer the portal. (Cleared naturally on TTL expiry.)
+    const result = { ok: false, reason: 'unknown_token' };
+    this._cacheSet(hash, result);
+    return result;
+  }
+
+  /**
+   * Verify a hello v2 credential via the portal (cached). Shape-checked here; the portal is the
+   * verifier. Same result shape as verify().
+   */
+  async verifyV2(agentUid, rtCred) {
+    if (typeof agentUid !== 'string' || !/^[A-Za-z0-9-]{1,64}$/.test(agentUid)
+        || typeof rtCred !== 'string' || !/^[a-f0-9]{64}$/.test(rtCred)) {
+      return { ok: false, reason: 'missing token' };
+    }
+    const hash = sha256Hex('hello-v2|' + agentUid + '|' + rtCred);
+    const cached = this._cacheGet(hash);
+    if (cached !== undefined) return cached;
+    let resp;
+    try {
+      resp = await this.portal.post('verify_agent', { agent_uid: agentUid, rt_cred: rtCred }, { priority: true });
+    } catch (e) {
+      this.log.warn('verify_agent portal call failed', { code: e.code, status: e.status });
+      return { ok: false, reason: 'portal_unreachable', transient: true };
+    }
+    if (resp && resp.ok === true) {
+      const result = { ok: true, identity: identityFrom(resp) };
+      this._cacheSet(hash, result);
+      return result;
+    }
     const result = { ok: false, reason: 'unknown_token' };
     this._cacheSet(hash, result);
     return result;

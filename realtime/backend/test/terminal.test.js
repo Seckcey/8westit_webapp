@@ -140,11 +140,20 @@ test('grant: valid parses; shape-broken, expired, and over-future grants rejecte
     terminal.parseGrant(makeTermTokens({ agentId: 42, grantExp: now }).grant, now).ok,
     false
   );
-  // Absurd future (exp - now > 300 s; the portal mints ≤ 120 s).
-  assert.strictEqual(
-    terminal.parseGrant(makeTermTokens({ agentId: 42, grantExp: now + 600 }).grant, now).ok,
-    false
-  );
+  // Absurd future (exp - now > 150 s; the portal mints ≤ 120 s). The same ceiling as the
+  // portal (MP_TERM_GRANT_MAX_FUTURE) and the agent (MaxGrantFutureSecs).
+  assert.strictEqual(terminal.GRANT_MAX_FUTURE_SECS, 150);
+  assert.ok(terminal.GRANT_MAX_TTL_SECS <= 120 && terminal.GRANT_MAX_TTL_SECS < terminal.GRANT_MAX_FUTURE_SECS);
+  const ahead = (secs) => terminal.parseGrant(makeTermTokens({ agentId: 42, grantExp: now + secs }).grant, now).ok;
+  assert.strictEqual(ahead(150), true, 'a grant exactly 150 s ahead still parses');
+  assert.strictEqual(ahead(151), false, 'one second more is refused');
+  assert.strictEqual(ahead(300), false, 'the old 300 s ceiling is refused');
+  assert.strictEqual(ahead(600), false);
+  // The ceiling applies to a v2 grant in the same way.
+  const v2Ahead = (secs) => terminal.parseGrant(
+    'v2.42.7.3.system.admin.AAECAwQFBgcICQoLDA0ODw.' + (now + secs) + '.' + '0'.repeat(64), now).ok;
+  assert.strictEqual(v2Ahead(150), true, 'a v2 grant exactly 150 s ahead still parses');
+  assert.strictEqual(v2Ahead(151), false, 'a v2 grant further ahead is refused');
   // A ticket is not a grant (shape lock: 2 dot parts ≠ 7).
   assert.strictEqual(terminal.parseGrant(t.ticket, now).ok, false);
   // Garbage shapes.

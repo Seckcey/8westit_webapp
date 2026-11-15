@@ -18,6 +18,7 @@ namespace EightWest.Agent
     public sealed class WorkerRuntimeTestHooks
     {
         public Func<int> Heartbeat { get; set; }
+        public Func<string, object, bool, Dictionary<string, object>> PortalPost { get; set; }
         public Action StartRealtime { get; set; }
         public Action QueueSecurityPreflight { get; set; }
         public Func<KeyValuePair<bool, string>> RustDeskSetup { get; set; }
@@ -50,7 +51,7 @@ namespace EightWest.Agent
                     return v.Major + "." + v.Minor + "." + (v.Build < 0 ? 0 : v.Build);
             }
             catch { /* fall through to the literal */ }
-            return "1.26.24";
+            return "1.27.0";
         }
 
         private readonly ManualResetEvent _stop = new ManualResetEvent(false);
@@ -228,6 +229,16 @@ namespace EightWest.Agent
                     // the source in place until the new x64 MSI has committed so rollback is lossless.
                     var fileMigration = LegacyConfigFileMigration.TryMigrate();
                     RuntimeDiagnostics.Phase("legacy_config_migration_checked", fileMigration.SafeSummary());
+                    // The data folder holds state.json (the bearer token). Make %ProgramData%\8WestIT and
+                    // \Agent SYSTEM + Administrators only at every start, and verify it, instead of
+                    // only when an installer is first staged.
+                    string dataAclReason;
+                    bool dataAclOk = ProtectedRuntimeStaging.TrySecureAgentDataDirectories(out dataAclReason);
+                    RuntimeDiagnostics.Phase("agent_data_acl_checked", dataAclReason);
+                    _dataAclFailed = !dataAclOk;   // also told to the portal in every heartbeat
+                    if (!dataAclOk)
+                        Log.Warn("The agent's data folder could not be restricted to SYSTEM and Administrators ("
+                            + dataAclReason + "). Its files may be readable by signed-in users.");
                     // HKLM\SOFTWARE\8WestIT\Agent holds the EnrollKey; under the default ACL any signed-in
                     // user can read it. Only this service and the installer read the key, so it is made
                     // SYSTEM + Administrators only at every start. Values are never read here.
@@ -286,6 +297,14 @@ namespace EightWest.Agent
                     if (!_state.IsEnrolled)
                     {
                         if (!Enroll()) { ScheduleRetry(); return; }
+                        // A first enrollment on this version: its token was never sent to the
+                        // realtime backend, so there is nothing to rotate.
+                        _state.TokenRotatedForVersion = Version;
+                        _state.Save();
+                    }
+                    else
+                    {
+                        RotateTokenForHelloV2(portalAsks: false);
                     }
 
                     // Optional identity-only broker. It never runs UI or returns the
@@ -560,6 +579,129 @@ namespace EightWest.Agent
             return parts[parts.Length - 2] + "." + parts[parts.Length - 1];
         }
 
+        /// <summary>
+        /// Once, on the first start of a version that sends hello v2 (docs/TERMINAL_USER_SHELL_DESIGN.md
+        /// §6.1): re-enroll with the enrollment key so the portal issues a new bearer token. Older
+        /// versions sent their raw token to the realtime backend; this retires any copy of it. The
+        /// enrollment key is the one credential the backend never saw. If the portal refuses (an
+        /// expired or inactive key), the current token is kept, the agent works as before, and the
+        /// rotation is tried again on the next start. It is recorded only after it succeeds.
+        /// </summary>
+        private void RotateTokenForHelloV2(bool portalAsks)
+        {
+            bool rotated = !string.IsNullOrEmpty(_state.TokenRotatedForVersion);
+            var now = DateTime.UtcNow;
+            if (!RotationDue(rotated, portalAsks, now, NextRotationAttempt(_state.TokenRotationNextAttemptUtc, now))) return;
+            if (string.IsNullOrEmpty(_cfg.EnrollKey))
+            {
+                var wait = RotationDelay(0, _rotationJitter.NextDouble());
+                _state.TokenRotationNextAttemptUtc = (now + wait).ToString("o");
+                SaveStateQuiet();
+                Log.Warn(RotationFailureText("no_key", wait));
+                return;
+            }
+            Log.Info(portalAsks
+                ? "The portal asked this computer to renew its agent token. Renewing it now."
+                : "Rotating the agent token once for the new realtime sign-in.");
+            if (Enroll())
+            {
+                _state.TokenRotatedForVersion = Version;
+                _state.TokenRotationRefusals = 0;
+                _state.TokenRotationNextAttemptUtc = "";
+                _state.Save();
+                _portalAsksRotation = false;
+                Log.Info("Token rotated.");
+            }
+            else
+            {
+                // Only a REFUSAL lengthens the wait (1 h, 2 h, 4 h ... capped at 24 h). An expired key
+                // would otherwise have every computer at a site asking again each hour from one
+                // address, which the portal's per-address enrollment limit would then hold against
+                // real enrollments. A portal that cannot be reached keeps the one-hour retry.
+                bool refused = _lastEnrollFailure != null && _lastEnrollFailure.StartsWith("refused", StringComparison.Ordinal);
+                if (refused) _state.TokenRotationRefusals = Math.Min(_state.TokenRotationRefusals + 1, 30);
+                var wait = RotationDelay(refused ? _state.TokenRotationRefusals : 0, _rotationJitter.NextDouble());
+                _state.TokenRotationNextAttemptUtc = (now + wait).ToString("o");
+                SaveStateQuiet();
+                Log.Warn(RotationFailureText(_lastEnrollFailure, wait));
+            }
+        }
+
+        private readonly Random _rotationJitter = new Random();
+
+        /// <summary>The shortest wait between rotation attempts, and the longest after repeated refusals.</summary>
+        public static readonly TimeSpan RotationRetryInterval = TimeSpan.FromHours(1);
+        public static readonly TimeSpan RotationRetryCap = TimeSpan.FromHours(24);
+
+        /// <summary>
+        /// PURE: how long to wait before the next rotation attempt. One hour to start with; doubled
+        /// for each refusal in a row (1, 2, 4, 8, 16 h) and capped at 24 h. A tenth either way of
+        /// jitter (jitter01 in [0,1)) keeps the computers of one site from all asking together.
+        /// </summary>
+        public static TimeSpan RotationDelay(int refusalsInARow, double jitter01)
+        {
+            double hours = RotationRetryInterval.TotalHours;
+            for (int i = 1; i < refusalsInARow && hours < RotationRetryCap.TotalHours; i++) hours *= 2;
+            if (hours > RotationRetryCap.TotalHours) hours = RotationRetryCap.TotalHours;
+            if (double.IsNaN(jitter01) || jitter01 < 0) jitter01 = 0;
+            if (jitter01 > 1) jitter01 = 1;
+            return TimeSpan.FromHours(hours * (0.9 + 0.2 * jitter01));
+        }
+
+        /// <summary>
+        /// PURE: the next allowed attempt from the persisted value. "" or an unreadable value means
+        /// now. A time further ahead than any wait this agent could have set (the clock was wrong
+        /// when it was stored) also means now, so a bad clock cannot park the rotation for good.
+        /// </summary>
+        public static DateTime NextRotationAttempt(string storedUtc, DateTime nowUtc)
+        {
+            DateTime parsed;
+            if (string.IsNullOrEmpty(storedUtc)
+                || !DateTime.TryParse(storedUtc, System.Globalization.CultureInfo.InvariantCulture,
+                        System.Globalization.DateTimeStyles.RoundtripKind, out parsed))
+                return DateTime.MinValue;
+            parsed = parsed.ToUniversalTime();
+            return parsed > nowUtc + TimeSpan.FromHours(RotationRetryCap.TotalHours * 1.1 + 1) ? DateTime.MinValue : parsed;
+        }
+
+        /// <summary>
+        /// PURE: is a token rotation due now? It is owed while this installation has never rotated,
+        /// or whenever the portal asks (it revoked the marker). Attempts are spaced out, so an
+        /// expired enrollment key cannot turn into a request every heartbeat.
+        /// </summary>
+        public static bool RotationDue(bool rotated, bool portalAsks, DateTime nowUtc, DateTime nextAttemptUtc)
+            => (portalAsks || !rotated) && nowUtc >= nextAttemptUtc;
+
+        /// <summary>
+        /// PURE: the plain log line for a rotation that did not happen, by its real cause:
+        /// "refused" (the portal answered and said no), "unreachable" (no answer), "no_key".
+        /// </summary>
+        public static string RotationFailureText(string cause, TimeSpan wait)
+        {
+            int hours = Math.Max(1, (int)Math.Round(wait.TotalHours));
+            string tail = " Keeping the current token; will try again in about " + (hours == 1 ? "an hour" : hours + " hours") + ".";
+            if (cause == "no_key")
+                return "Token rotation skipped: no enrollment key is configured on this computer." + tail;
+            if (cause != null && cause.StartsWith("refused", StringComparison.Ordinal))
+                return "Token rotation skipped: the portal refused the enrollment key (it may be expired or inactive)." + tail;
+            if (cause == "unreachable")
+                return "Token rotation skipped: the portal could not be reached." + tail;
+            return "Token rotation skipped: enrollment did not complete." + tail;
+        }
+
+        /// <summary>PURE: classify an enrollment failure for the log: an HTTP 4xx is the portal
+        /// refusing; anything else (timeouts, DNS, 5xx) is the portal not being reachable.</summary>
+        public static string EnrollFailureCause(Exception ex)
+        {
+            var api = ex as ApiException;
+            if (api != null && api.StatusCode >= 400 && api.StatusCode < 500) return "refused";
+            return "unreachable";
+        }
+
+        private string _lastEnrollFailure = "";              // "refused" | "unreachable" (set by Enroll)
+        private volatile bool _portalAsksRotation;          // heartbeat "rotate_token"
+        private bool _dataAclFailed;                        // reported in the heartbeat as data_acl=failed
+
         private bool Enroll()
         {
             try
@@ -577,16 +719,16 @@ namespace EightWest.Agent
                     ["os_version"] = OsVersion(),
                     ["agent_version"] = Version,
                 };
-                var resp = _api.Post("/api/enroll.php", body, auth: false);
+                var resp = PostPortal("/api/enroll.php", body, auth: false);
                 if (!IsOk(resp))
                 {
                     RuntimeDiagnostics.Phase("enrollment_failed", "reason=portal_rejected");
                     Log.Error("Enroll rejected by the portal.");
+                    _lastEnrollFailure = "refused";
                     return false;
                 }
 
-                _state.AuthToken = Str(resp, "token");
-                _state.Save();
+                _state.ApplyEnrollmentToken(Str(resp, "token"));
                 _api.SetToken(_state.AuthToken);
                 _heartbeatSecs = (int)Num(resp, "heartbeat_secs", 60);
 
@@ -615,6 +757,7 @@ namespace EightWest.Agent
             {
                 RuntimeDiagnostics.Phase("enrollment_failed", RuntimeDiagnostics.DescribeException(ex));
                 Log.Error("Enroll error: " + RuntimeDiagnostics.DescribeException(ex));
+                _lastEnrollFailure = EnrollFailureCause(ex);
                 return false;
             }
         }
@@ -726,6 +869,8 @@ namespace EightWest.Agent
 
             var heartbeat = _runtimeTestHooks?.Heartbeat;
             var pending = heartbeat != null ? heartbeat() : Heartbeat();
+            // After a good heartbeat: rotate the token if it is still owed, at most once an hour.
+            if (heartbeat == null) RotateTokenForHelloV2(_portalAsksRotation);
             if (!_coreHealthy)
             {
                 _coreHealthy = true;
@@ -756,10 +901,19 @@ namespace EightWest.Agent
             return (testClock == null ? DateTime.UtcNow : testClock()).ToUniversalTime();
         }
 
+        // Keep real response handling in tests; replace only the external HTTP request.
+        private Dictionary<string, object> PostPortal(string path, object body, bool auth = true,
+            ApiClient client = null)
+        {
+            var testPost = _runtimeTestHooks?.PortalPost;
+            return testPost != null ? testPost(path, body, auth) : (client ?? _api).Post(path, body, auth);
+        }
+
         private int Heartbeat()
         {
             EnsureRustDeskManager();
-            var resp = _api.Post("/api/heartbeat.php", BuildHeartbeatBody());
+            var resp = PostPortal("/api/heartbeat.php", BuildHeartbeatBody());
+            _state.ApplyTerminalHeartbeat(_cfg.PortalUrl, resp);
 
             // Enrollment is not repeated during an ordinary service restart. Heartbeat therefore
             // repeats the authoritative relay identity so older state can self-heal and server/key
@@ -779,6 +933,10 @@ namespace EightWest.Agent
             // re-enrolling (old agents ignore the key).
             var advertised = Str(resp, "realtime_url");
             if (!string.IsNullOrEmpty(advertised)) _advertisedRtUrl = advertised;
+
+            // The portal says when this agent's token has not been rotated for hello v2 (it never
+            // rotated, or the portal revoked the marker). Overwritten each cycle.
+            _portalAsksRotation = resp.ContainsKey("rotate_token") && resp["rotate_token"] is bool && (bool)resp["rotate_token"];
 
             // The portal advertises the "update" directive on heartbeat too. Overwrite each
             // cycle (null when absent), so a no-update heartbeat clears any prior directive.
@@ -990,6 +1148,8 @@ namespace EightWest.Agent
         public static readonly string[] AdvertisedCapabilities =
         {
             "heartbeat_presence",
+            "terminal",
+            "terminal_v2_capable",
             "inventory",
             "powershell_jobs",
             "metrics_stream",
@@ -1011,9 +1171,18 @@ namespace EightWest.Agent
             "action_host_isolate",
             "sensor_rw_canary",
             "sensor_usb_storage",
-            "terminal",
             "bitdefender_install",
         };
+
+        /// <summary>terminal_v2_capable always requests bootstrap key delivery. terminal_v2 is
+        /// ready only with a held key, a trusted numeric identity, and the v2 verifier shipped here.</summary>
+        public static string[] BuildAdvertisedCapabilities(TerminalGrantCredentials credentials)
+        {
+            return credentials != null && TerminalManager.IsTerminalKey(credentials.KeyHex)
+                && credentials.AgentId > 0
+                ? new[] { "terminal_v2" }.Concat(AdvertisedCapabilities).ToArray()
+                : (string[])AdvertisedCapabilities.Clone();
+        }
 
         /// <summary>
         /// Heartbeat body. rustdesk_pass is reported ONLY once the password verifiably
@@ -1031,6 +1200,7 @@ namespace EightWest.Agent
             var rustSnapshot = Volatile.Read(ref _rustSnapshot)
                 ?? RustDeskRuntimeSnapshot.Unavailable();
             var rustFields = BuildRustDeskHeartbeatFields(rustSnapshot, _rustUpdateBusy);
+            var terminalCredentials = _state.GetTerminalCredentials();
             var body = new Dictionary<string, object>
             {
                 ["last_user"] = LoggedInUser(),
@@ -1040,8 +1210,9 @@ namespace EightWest.Agent
                 ["rustdesk_pass"] = _state.ReportablePassword(),
                 ["rustdesk_version"] = rustFields["rustdesk_version"],
                 ["rustdesk_status"] = rustFields["rustdesk_status"],
-                // Phase 6 R3: capability advertisement (compile-time set above; old portals ignore it).
-                ["capabilities"] = AdvertisedCapabilities,
+                // The key label and capability must describe the same heartbeat-state snapshot.
+                ["capabilities"] = BuildAdvertisedCapabilities(terminalCredentials),
+                ["terminal_key_id"] = TerminalManager.TerminalKeyId(terminalCredentials.KeyHex),
                 // Phase 6.1c (D5, ruled Option B): the MEASURED isolation state — the badge reads
                 // this, never job history. Always sent by capable agents; the portal writes it
                 // CASE-guarded so agents that don't send the key never disturb the stored value.
@@ -1051,6 +1222,9 @@ namespace EightWest.Agent
             // the portal acts on present events; absent means "nothing to tell" (spec §3.3).
             if (!string.IsNullOrEmpty(_state.IsolationEvent))
                 body["isolation_event"] = _state.IsolationEvent;
+            // Sent only when the data folder (it holds the bearer token) could not be restricted at
+            // start. A fixed token, never the reason text; the portal records it in the activity trail.
+            if (_dataAclFailed) body["data_acl"] = "failed";
             return body;
         }
 
@@ -1169,7 +1343,9 @@ namespace EightWest.Agent
         {
             try
             {
-                new ApiClient(_cfg.PortalUrl, _state.AuthToken).Post("/api/heartbeat.php", BuildHeartbeatBody());
+                var response = PostPortal("/api/heartbeat.php", BuildHeartbeatBody(),
+                    client: new ApiClient(_cfg.PortalUrl, _state.AuthToken));
+                _state.ApplyTerminalHeartbeat(_cfg.PortalUrl, response);
                 // Same exactly-once contract as Heartbeat(): a pending isolation event that
                 // rode this post successfully is cleared, never re-reported next cycle.
                 if (!string.IsNullOrEmpty(_state.IsolationEvent))

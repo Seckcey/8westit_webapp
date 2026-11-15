@@ -15,7 +15,7 @@
  *       constants byte-for-byte (the ticket constants were produced by an independent Node crypto
  *       implementation — this is the cross-stack interop pin);
  *   (b) EXPIRY — valid one second before exp, invalid AT exp (exclusive boundary), invalid after;
- *       grant absurd-future window (exp - now ≤ 300 s) and ticket lifetime caps rejected;
+ *       grant absurd-future window (exp - now ≤ 150 s) and ticket lifetime caps rejected;
  *   (c) TAMPER REJECTION — wrong digest/secret, flipped payload/signature characters, format
  *       confusion (grant ≠ ticket), wrong part counts/versions, malformed snonce, non-decimal ids;
  *   (d) SECRET HYGIENE — unusable digests/secrets (empty, malformed, placeholder) can never mint;
@@ -147,8 +147,11 @@ t('B: ticket round-trips every claim', is_array($tk)
 t('C: grant valid one second before exp', mp_term_verify_grant($V_DIGEST, $V_GRANT, $V_GRANT_EXP - 1) !== null);
 t('C: grant invalid AT exp (exclusive boundary)', mp_term_verify_grant($V_DIGEST, $V_GRANT, $V_GRANT_EXP) === null);
 t('C: grant invalid after exp', mp_term_verify_grant($V_DIGEST, $V_GRANT, $V_GRANT_EXP + 1) === null);
-t('C: grant valid at the 300 s future edge', mp_term_verify_grant($V_DIGEST, $V_GRANT, $V_GRANT_EXP - 300) !== null);
-t('C: grant beyond the 300 s future window rejected', mp_term_verify_grant($V_DIGEST, $V_GRANT, $V_GRANT_EXP - 301) === null);
+t('C: the future ceiling is 150 s, above the 120 s the portal mints', MP_TERM_GRANT_MAX_FUTURE === 150 && MP_TERM_GRANT_TTL <= 120
+    && MP_TERM_GRANT_TTL < MP_TERM_GRANT_MAX_FUTURE);
+t('C: grant valid at the 150 s future edge', mp_term_verify_grant($V_DIGEST, $V_GRANT, $V_GRANT_EXP - MP_TERM_GRANT_MAX_FUTURE) !== null);
+t('C: grant beyond the 150 s future window rejected', mp_term_verify_grant($V_DIGEST, $V_GRANT, $V_GRANT_EXP - MP_TERM_GRANT_MAX_FUTURE - 1) === null);
+t('C: a grant 300 s ahead (the old ceiling) is rejected', mp_term_verify_grant($V_DIGEST, $V_GRANT, $V_GRANT_EXP - 300) === null);
 t('C: ticket valid one second before exp', mp_term_verify_ticket($V_SECRET, $V_TICKET, $V_IAT + 59) !== null);
 t('C: ticket invalid AT exp', mp_term_verify_ticket($V_SECRET, $V_TICKET, $V_IAT + 60) === null);
 
@@ -298,6 +301,8 @@ t('I: rewriting the role breaks the signature',
 t('I: a v2 grant is not a v1 grant', mp_term_verify_grant($V_DIGEST, $V2_USER, $G2_NOW + 1) === null);
 t('I: a v1 grant is not a v2 grant', mp_term_verify_grant_v2($TK_HEX, $V_GRANT, $G2_NOW + 1) === null);
 t('I: v2 grant expires at exp (exclusive)', mp_term_verify_grant_v2($TK_HEX, $V2_USER, $V_GRANT_EXP) === null);
+t('I: v2 grant valid at the 150 s future edge', mp_term_verify_grant_v2($TK_HEX, $V2_USER, $V_GRANT_EXP - MP_TERM_GRANT_MAX_FUTURE) !== null);
+t('I: v2 grant beyond the 150 s future window rejected', mp_term_verify_grant_v2($TK_HEX, $V2_USER, $V_GRANT_EXP - MP_TERM_GRANT_MAX_FUTURE - 1) === null);
 t('I: unknown mode cannot mint', mp_term_mint_grant_v2($TK_HEX, 42, 7, 3, 'root', 'admin', $V_SNONCE, $G2_NOW) === '');
 t('I: unknown role cannot mint', mp_term_mint_grant_v2($TK_HEX, 42, 7, 3, 'user', 'customer', $V_SNONCE, $G2_NOW) === '');
 t('I: no key cannot mint', mp_term_mint_grant_v2('', 42, 7, 3, 'user', 'tech', $V_SNONCE, $G2_NOW) === '');
@@ -335,17 +340,25 @@ t('I: opened detail (system, v1)', mp_term_audit_opened_detail('system', 0, '', 
 t('I: opened detail never echoes a bad user name',
     mp_term_audit_opened_detail('user', 2, "x\ny", true) === 'mode=user session=2 user=unknown proof=signed');
 
-/* ── J. The heartbeat's terminal-key step: the capability means "holds the current key". ──────── */
-$caps = ['exec', 'terminal', 'terminal_v2'];
-t('J: matching key id keeps terminal_v2 and sends nothing', mp_term_heartbeat_key($caps, $TK_ID, $TK_HEX) === [$caps, '']);
-t('J: a missing key id strips terminal_v2 and sends the key',
-    mp_term_heartbeat_key($caps, null, $TK_HEX) === [['exec', 'terminal'], $TK_HEX]);
-t('J: a stale (rotated) key id strips terminal_v2 and sends the new key',
-    mp_term_heartbeat_key($caps, mp_term_key_id(mp_term_key_hex($TK_SEED, 42, hash('sha256', 'old token'))), $TK_HEX) === [['exec', 'terminal'], $TK_HEX]);
-t('J: a non-string key id strips terminal_v2', mp_term_heartbeat_key($caps, ['x'], $TK_HEX)[0] === ['exec', 'terminal']);
-t('J: reporting the key itself instead of its id does not count', mp_term_heartbeat_key($caps, $TK_HEX, $TK_HEX)[0] === ['exec', 'terminal']);
-t('J: no secret: terminal_v2 stripped, no key sent', mp_term_heartbeat_key($caps, $TK_ID, '') === [['exec', 'terminal'], '']);
-t('J: an agent without terminal_v2 is never sent a key', mp_term_heartbeat_key(['exec', 'terminal'], null, $TK_HEX) === [['exec', 'terminal'], '']);
+/* ── J. The heartbeat's terminal-key step. 'terminal_v2_capable' asks for a key; the stored
+   'terminal_v2' (kept only with the current key id) is what v2 minting needs. ──────────────────── */
+$caps = ['exec', 'terminal', 'terminal_v2_capable', 'terminal_v2'];
+$bare = ['exec', 'terminal'];
+t('J: matching key id keeps both capabilities and sends nothing', mp_term_heartbeat_key($caps, $TK_ID, $TK_HEX) === [$caps, '']);
+t('J: bootstrap: a capable agent with no key yet is sent the key, and nothing v2 is stored',
+    mp_term_heartbeat_key(['exec', 'terminal', 'terminal_v2_capable'], null, $TK_HEX) === [$bare, $TK_HEX]);
+t('J: a capable agent reporting the right id keeps what it claimed (capable only: no v2 minting yet)',
+    mp_term_heartbeat_key(['exec', 'terminal', 'terminal_v2_capable'], $TK_ID, $TK_HEX) === [['exec', 'terminal', 'terminal_v2_capable'], '']);
+t('J: a missing key id strips both and sends the key', mp_term_heartbeat_key($caps, null, $TK_HEX) === [$bare, $TK_HEX]);
+t('J: a stale (rotated) key id strips both and sends the new key',
+    mp_term_heartbeat_key($caps, mp_term_key_id(mp_term_key_hex($TK_SEED, 42, hash('sha256', 'old token'))), $TK_HEX) === [$bare, $TK_HEX]);
+t('J: a non-string key id strips both', mp_term_heartbeat_key($caps, ['x'], $TK_HEX)[0] === $bare);
+t('J: reporting the key itself instead of its id does not count', mp_term_heartbeat_key($caps, $TK_HEX, $TK_HEX)[0] === $bare);
+t('J: no key (no secret, or no rotation marker): both stripped, nothing sent', mp_term_heartbeat_key($caps, $TK_ID, '') === [$bare, '']);
+t('J: terminal_v2_capable alone can never stand in for the key: with no key it is stripped',
+    mp_term_heartbeat_key(['terminal_v2_capable'], $TK_ID, '') === [[], '']);
+t('J: an agent that is not capable is never sent a key', mp_term_heartbeat_key($bare, null, $TK_HEX) === [$bare, '']);
+t('J: a bare terminal_v2 claim without the right id is stripped', mp_term_heartbeat_key(['exec', 'terminal_v2'], 'wrong', $TK_HEX) === [['exec'], $TK_HEX]);
 foreach (['no_user_session', 'ambiguous_session', 'user_is_admin', 'user_token_failed', 'mode_unsupported', 'ack_invalid'] as $r) {
     t("I: close vocabulary covers $r", in_array($r, mp_term_close_reasons(), true));
 }

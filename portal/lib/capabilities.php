@@ -110,6 +110,9 @@ function mp_capabilities_registry(): array
         // about HOW a terminal is opened, not which shell: it protects the SYSTEM shell too. 1.27.0 =
         // the first agent build shipping it; the portal mints v2 only for agents advertising it.
         'terminal_v2' => ['label' => 'Signed terminal open (grant v2)', 'platforms' => ['windows'], 'min_version' => '1.27.0'],
+        // The agent can hold a terminal key. It only asks the portal to SEND one (to an agent that has
+        // rotated its token); it is never proof of holding a key and never what a v2 grant is minted on.
+        'terminal_v2_capable' => ['label' => 'Can hold a terminal key', 'platforms' => ['windows'], 'min_version' => '1.27.0'],
         // Phase 2D Bitdefender Endpoint Security Tools deployment. 1.25.0 = the first agent
         // build shipping BitdefenderInstaller (docs/PHASE_6_1F_BITDEFENDER_PHASE_2D_DEPLOYMENT.md)
         // — the minimum is recorded where the codebase documents it, per the R3 doctrine.

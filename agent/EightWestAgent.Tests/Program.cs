@@ -295,6 +295,12 @@ namespace EightWest.Agent.Tests
 
         private static int RunAll(string[] args)
         {
+            TerminalGrantV2Tests.Run(Assert);
+            if (args.Length == 1 && args[0] == "--terminal-grant-v2-only")
+            {
+                Console.WriteLine(_passed + " terminal grant v2 assertions passed; failures=" + _failed);
+                return _failed == 0 ? 0 : 1;
+            }
             TerminalDeliveryApiTests.Run(Assert).GetAwaiter().GetResult();
             if (args.Length == 1 && args[0] == "--terminal-delivery-only") return _failed == 0 ? 0 : 1;
             TerminalScheduling().GetAwaiter().GetResult();
@@ -3042,11 +3048,11 @@ namespace EightWest.Agent.Tests
             if (discoveryV2Arguments[3] is SnmpCollector.Credential parsedDiscoveryV2Credential)
                 parsedDiscoveryV2Credential.Clear();
 
-            Assert(Worker.Version == "1.26.24", "the agent reports candidate version 1.26.24 (bounded SYSTEM claim delivery and preserved modular delivery)");
+            Assert(Worker.Version == "1.27.0", "the agent reports candidate version 1.27.0 (realtime hello v2 and one-time token rotation)");
 
             Console.WriteLine("== Phase 6 R3: advertised capability set (compile-time constant, version-pinned) ==");
             var caps = Worker.AdvertisedCapabilities;
-            Assert(caps.Length == 24, "exactly 24 capabilities advertised once the signed network install ships");
+            Assert(caps.Length == 25, "exactly 25 capabilities advertised: the signed network install and the terminal v2 bootstrap both ship");
             Assert(caps.Contains("lan_agent_install"), "the signed network install is advertised (portal lan_deploy requirement)");
             Assert(caps.Distinct().Count() == caps.Length, "no duplicate capability keys");
             Assert(caps.All(c => c == c.ToLowerInvariant() && c.Length > 0
@@ -3076,6 +3082,8 @@ namespace EightWest.Agent.Tests
                 "the exact-device LLDP topology capability is advertised (1.20.0+)");
             Assert(caps.Contains("terminal"),
                 "the 6.4 real-time ConPTY terminal capability is advertised (1.24.0+)");
+            Assert(caps.Contains("terminal_v2_capable") && !caps.Contains("terminal_v2"),
+                "the baseline advertises terminal v2 bootstrap support while readiness requires runtime credentials");
             Assert(!caps.Contains("sensor_script_signals"),
                 "the planned 6.1 sensor is NOT advertised before it exists (honesty pin)");
 
@@ -6396,6 +6404,78 @@ namespace EightWest.Agent.Tests
                    && timeoutResult.SafeSummary().Contains("timeout_exit=true"),
                 "structured timeout diagnostics distinguish kill request from confirmed exit");
 
+            Console.WriteLine("== RT hello v2: the credential the agent sends instead of its token ==");
+            {
+                // Pinned identically by portal/tests/rt_hello_test.php and realtime/backend/test/hello_v2.test.js.
+                string helloSample = string.Concat(Enumerable.Repeat("0123456789abcdef", 4));
+                const string sampleUid = "6f1c2a40-7d1e-4c55-9b0a-2f3e4d5c6b7a";
+                var helloCred = RealtimeClient.RtHelloCredential(helloSample, sampleUid);
+                Assert(helloCred == "4bdf2285aa90b656d42d1d29f1a4ad3b6c69a42d3f01cbebe32e187f259afa00",
+                    "hello v2 credential is HMAC-SHA256(raw sha256(token), \"milepost-rt-hello-v1|\" + uid) (pinned vector)");
+                Assert(!helloCred.Contains(helloSample.Substring(0, 16)), "the hello credential does not carry the token");
+                Assert(RealtimeClient.RtHelloCredential(helloSample, "6f1c2a40-7d1e-4c55-9b0a-2f3e4d5c6b7b") != helloCred,
+                    "the hello credential is bound to the agent uid");
+                Assert(RealtimeClient.RtHelloCredential(helloSample + "x", sampleUid) != helloCred,
+                    "a rotated token gives a different hello credential");
+            }
+
+            Console.WriteLine("== Token rotation: owed once, retried hourly, with the real cause logged ==");
+            {
+                var rotationNow = new DateTime(2026, 11, 15, 12, 0, 0, DateTimeKind.Utc);
+                Assert(Worker.RotationDue(rotated: false, portalAsks: false, nowUtc: rotationNow, nextAttemptUtc: DateTime.MinValue),
+                    "an installation that never rotated owes a rotation");
+                Assert(!Worker.RotationDue(true, false, rotationNow, DateTime.MinValue), "one that rotated owes nothing");
+                Assert(Worker.RotationDue(true, true, rotationNow, DateTime.MinValue), "unless the portal asks (it revoked the marker)");
+                Assert(!Worker.RotationDue(false, true, rotationNow, rotationNow.AddMinutes(30)), "an attempt is not repeated before the retry time");
+                Assert(Worker.RotationDue(false, true, rotationNow, rotationNow), "and is repeated once the retry time is reached");
+                Assert(Worker.RotationRetryInterval == TimeSpan.FromHours(1) && Worker.RotationRetryCap == TimeSpan.FromHours(24),
+                    "attempts start an hour apart and are never more than a day apart");
+                Assert(Worker.EnrollFailureCause(new ApiException(403, "no")) == "refused"
+                       && Worker.EnrollFailureCause(new ApiException(429, "slow down")) == "refused",
+                    "an HTTP 4xx answer is the portal refusing");
+                Assert(Worker.EnrollFailureCause(new ApiException(503, "down")) == "unreachable"
+                       && Worker.EnrollFailureCause(new System.Net.WebException("timeout")) == "unreachable"
+                       && Worker.EnrollFailureCause(new Exception("dns")) == "unreachable",
+                    "a 5xx or a network failure is the portal not being reachable");
+                Func<int, double> midHours = n => Worker.RotationDelay(n, 0.5).TotalHours;
+                Assert(Math.Abs(midHours(0) - 1) < 1e-9 && Math.Abs(midHours(1) - 1) < 1e-9, "no refusal, or the first one, waits an hour");
+                Assert(Math.Abs(midHours(2) - 2) < 1e-9 && Math.Abs(midHours(3) - 4) < 1e-9 && Math.Abs(midHours(4) - 8) < 1e-9
+                       && Math.Abs(midHours(5) - 16) < 1e-9, "each further refusal in a row doubles the wait");
+                Assert(Math.Abs(midHours(6) - 24) < 1e-9 && Math.Abs(midHours(30) - 24) < 1e-9 && Math.Abs(midHours(int.MaxValue) - 24) < 1e-9,
+                    "the wait is capped at a day, however many refusals");
+                Assert(Math.Abs(Worker.RotationDelay(3, 0).TotalHours - 3.6) < 1e-9 && Math.Abs(Worker.RotationDelay(3, 1).TotalHours - 4.4) < 1e-9
+                       && Worker.RotationDelay(3, -5) == Worker.RotationDelay(3, 0) && Worker.RotationDelay(3, 9) == Worker.RotationDelay(3, 1)
+                       && Worker.RotationDelay(3, double.NaN) == Worker.RotationDelay(3, 0),
+                    "jitter spreads the wait a tenth either way and is clamped");
+                Assert(Worker.NextRotationAttempt("", rotationNow) == DateTime.MinValue && Worker.NextRotationAttempt("not a date", rotationNow) == DateTime.MinValue,
+                    "no stored time, or an unreadable one, means an attempt is allowed now");
+                Assert(Worker.NextRotationAttempt(rotationNow.AddHours(5).ToString("o"), rotationNow) == rotationNow.AddHours(5),
+                    "a stored time inside the possible range is honoured (a restart does not reset the back-off)");
+                Assert(Worker.NextRotationAttempt(rotationNow.AddDays(30).ToString("o"), rotationNow) == DateTime.MinValue,
+                    "a stored time further ahead than any wait this agent sets (a wrong clock) does not park the rotation");
+                Assert(Worker.RotationFailureText("refused", TimeSpan.FromHours(1)).Contains("refused the enrollment key")
+                       && Worker.RotationFailureText("unreachable", TimeSpan.FromHours(1)).Contains("could not be reached")
+                       && Worker.RotationFailureText("no_key", TimeSpan.FromHours(1)).Contains("no enrollment key is configured")
+                       && Worker.RotationFailureText("", TimeSpan.FromHours(1)).Contains("did not complete"),
+                    "each cause has its own plain log line");
+                Assert(Worker.RotationFailureText("refused", TimeSpan.FromHours(1)).EndsWith("will try again in about an hour.")
+                       && Worker.RotationFailureText("refused", TimeSpan.FromHours(8.3)).EndsWith("will try again in about 8 hours.")
+                       && Worker.RotationFailureText("refused", TimeSpan.FromHours(24)).EndsWith("will try again in about 24 hours."),
+                    "and every line says when it will be tried again");
+                var rotationState = new AgentState();
+                Assert(rotationState.TokenRotationRefusals == 0 && rotationState.TokenRotationNextAttemptUtc == "",
+                    "a new installation has no back-off recorded");
+                string dataAclSummary;
+                var rotationPriorRoot = ProtectedRuntimeStaging.RootDirectoryOverrideForTests;
+                try
+                {
+                    ProtectedRuntimeStaging.RootDirectoryOverrideForTests = Path.Combine(Path.GetTempPath(), "mp-agent-acl-override");
+                    Assert(ProtectedRuntimeStaging.TrySecureAgentDataDirectories(out dataAclSummary) && dataAclSummary == "test_override",
+                        "under a test override the data-folder lock touches nothing on the real machine");
+                }
+                finally { ProtectedRuntimeStaging.RootDirectoryOverrideForTests = rotationPriorRoot; }
+            }
+
             Console.WriteLine("== Realtime command frame is a wake-up only: the portal decides what runs ==");
             {
                 Func<int, string, string, long, Dictionary<string, object>> portalJob = (id, type, body, deadline) =>
@@ -6869,11 +6949,11 @@ namespace EightWest.Agent.Tests
             Func<long, string> grantExp = e => TerminalManager.SignGrant(termCredDigest, 42, 7, 3, termSnonce, e);
             Assert(TerminalManager.ValidateGrant(grantExp(grantNowSecs + 1), termCred, grantNow)
                    && TerminalManager.ValidateGrant(grantExp(grantNowSecs + 120), termCred, grantNow)
-                   && TerminalManager.ValidateGrant(grantExp(grantNowSecs + 300), termCred, grantNow),
+                   && TerminalManager.ValidateGrant(grantExp(grantNowSecs + TerminalManager.MaxGrantFutureSecs), termCred, grantNow),
                 "grants inside the pinned validity window validate (portal mints exp ≤ now+120)");
             Assert(!TerminalManager.ValidateGrant(grantExp(grantNowSecs), termCred, grantNow)
                    && !TerminalManager.ValidateGrant(grantExp(grantNowSecs - 1), termCred, grantNow)
-                   && !TerminalManager.ValidateGrant(grantExp(grantNowSecs + 301), termCred, grantNow),
+                   && !TerminalManager.ValidateGrant(grantExp(grantNowSecs + TerminalManager.MaxGrantFutureSecs + 1), termCred, grantNow),
                 "expired and absurd-future grants fail closed");
             Assert(!TerminalManager.ValidateGrant(null, termCred, grantNow)
                    && !TerminalManager.ValidateGrant("", termCred, grantNow)
@@ -6939,9 +7019,12 @@ namespace EightWest.Agent.Tests
             var tmNow = termT0;
             var sink = new FakeTerminalSink();
             var spawner = new FakeTerminalSpawner();
-            var tm = new TerminalManager(() => termCred, sink, spawner, () => tmNow);
+            var tm = new TerminalManager(() => termCred, sink, spawner, () => tmNow,
+                replayGuard: new TerminalGrantReplayGuard());
             Func<long> tmUnix = () => new DateTimeOffset(tmNow).ToUnixTimeSeconds();
-            Func<string> mintGrant = () => TerminalManager.SignGrant(termCredDigest, 42, 7, 3, termSnonce, tmUnix() + 120);
+            var mintNonce = 0;
+            Func<string> mintGrant = () => TerminalManager.SignGrant(termCredDigest, 42, 7, 3,
+                (++mintNonce).ToString("D22"), tmUnix() + 120);
 
             var open1 = tm.Open("sid-1", 120, 40, mintGrant());
             Assert(open1.Accepted && spawner.SpawnCalls == 1
@@ -7066,7 +7149,7 @@ namespace EightWest.Agent.Tests
                 var smokeSink = new FakeTerminalSink();
                 const string smokeMarker = "milepost-term-smoke-74656d";
                 var smoke = new TerminalManager(() => termCred, smokeSink, null, null,
-                    "cmd.exe /c echo " + smokeMarker);
+                    "cmd.exe /c echo " + smokeMarker, replayGuard: new TerminalGrantReplayGuard());
                 try
                 {
                     var smokeGrant = TerminalManager.SignGrant(termCredDigest, 1, 1, 1, termSnonce,
