@@ -218,6 +218,56 @@ au_check(!in_array('token_rotated_v2', rth_caps($idRace), true) && !in_array('te
     'a heartbeat racing a revocation cannot put the marker (or a v2 capability) back');
 au_check(!isset($r['terminal_key']) && ($r['rotate_token'] ?? null) === true, 'and it is sent no key and is told to rotate');
 
+/* ── a rotation the portal refuses: recorded on the computer, not counted against the address ── */
+$goodKey = str_repeat('a', 64); $deadKey = str_repeat('b', 64);
+$rthEnrollAs = static function (?string $token, string $uid, string $key): array {
+    $r = au_page('api/enroll.php', $token === null ? ['method'=>'POST'] : ['method'=>'POST', 'auth'=>$token],
+        ['enrollment_key'=>$key, 'agent_uid'=>$uid, 'hostname'=>'Synthetic rotation', 'os_name'=>'Windows 11', 'os_version'=>'test', 'agent_version'=>'1.27.0']);
+    if (!is_array($r)) throw new RuntimeException('enroll did not answer JSON');
+    return $r;
+};
+$rthRejected = static fn(): int => (int)$p->query("SELECT COUNT(*) FROM audit_log WHERE action='enroll' AND detail LIKE 'rejected%'")->fetchColumn();
+$rthOwes = static function (int $id) use ($p): void { $p->prepare("UPDATE agents SET capabilities_json='[\"terminal\"]' WHERE id=?")->execute([$id]); };
+$uidStuck = '00000000-0000-4000-8000-000000000305';
+$stuck = rth_enroll($uidStuck, '1.27.0'); $idStuck = rth_id($uidStuck); $rthOwes($idStuck);
+au_check((rth_beat($stuck['token'], ['agent_version'=>'1.27.0'])['rotate_token'] ?? null) === true, 'fixture: a computer without the marker is asked to rotate');
+$rejectedBefore = $rthRejected();
+$r = $rthEnrollAs($stuck['token'], $uidStuck, $deadKey);
+au_check(empty($r['ok']) && !isset($r['token']), 'a rotation with a key the portal does not accept is refused');
+au_check(rth_audits($idStuck, 'token_rotation_refused') === ['reason=bad_key'], 'the refusal is recorded on that computer, with its reason');
+au_check($rthRejected() === $rejectedBefore, 'and it is not counted as a failed enrollment from this address');
+au_check(!isset(rth_beat($stuck['token'], ['agent_version'=>'1.27.0'])['rotate_token']), 'the heartbeat stops asking a computer it has just refused');
+$p->prepare("UPDATE audit_log SET created_at = (NOW() - INTERVAL 25 HOUR) WHERE agent_id=? AND action='token_rotation_refused'")->execute([$idStuck]);
+au_check((rth_beat($stuck['token'], ['agent_version'=>'1.27.0'])['rotate_token'] ?? null) === true, 'a day later it is asked again');
+
+// Without the computer's own token the same request is an ordinary enrollment: counted as before.
+$r = $rthEnrollAs($new['token'], $uidStuck, $deadKey);
+au_check(empty($r['ok']) && $rthRejected() === $rejectedBefore + 1 && count(rth_audits($idStuck, 'token_rotation_refused')) === 1,
+    'another computer\'s token is not proof: the refusal is counted against the address, not recorded on the computer');
+$r = $rthEnrollAs(null, $uidStuck, $deadKey);
+au_check(empty($r['ok']) && $rthRejected() === $rejectedBefore + 2 && count(rth_audits($idStuck, 'token_rotation_refused')) === 1,
+    'and so is a request with no token at all');
+
+// A proven rotation with a good key works as before.
+$r = $rthEnrollAs($stuck['token'], $uidStuck, $goodKey);
+au_check(!empty($r['ok']) && is_string($r['token'] ?? null) && $r['token'] !== $stuck['token'] && in_array('token_rotated_v2', rth_caps($idStuck), true),
+    'a rotation with a usable key succeeds and records the marker');
+au_check(!isset(rth_beat($r['token'], ['agent_version'=>'1.27.0'])['rotate_token']), 'after which it is not asked again');
+
+// A computer that keeps asking anyway is slowed down on its own account, and nobody else is.
+$uidLoud = '00000000-0000-4000-8000-000000000306';
+$loud = rth_enroll($uidLoud, '1.27.0'); $idLoud = rth_id($uidLoud); $rthOwes($idLoud);
+for ($i = 0; $i < 6; $i++) $rthEnrollAs($loud['token'], $uidLoud, $deadKey);
+au_check(count(rth_audits($idLoud, 'token_rotation_refused')) === 6, 'six refused rotations in ten minutes are each recorded');
+$r = $rthEnrollAs($loud['token'], $uidLoud, $deadKey);
+au_check(empty($r['ok']) && ($r['error'] ?? '') === 'Too many attempts' && count(rth_audits($idLoud, 'token_rotation_refused')) === 6,
+    'the seventh is answered "too many attempts" and adds no row');
+$r = $rthEnrollAs($loud['token'], $uidLoud, $goodKey);
+au_check(empty($r['ok']) && ($r['error'] ?? '') === 'Too many attempts', 'that pause covers its good attempts too, until the window passes');
+au_check($rthRejected() === $rejectedBefore + 2, 'none of this counted against the address');
+$uidFresh = '00000000-0000-4000-8000-000000000307';
+au_check(!empty(rth_enroll($uidFresh, '1.27.0')['ok']), 'so a new computer at the same address still enrolls');
+
 /* ── no terminal.key_secret: no key, ever ── */
 unset($config['terminal']); au_config_save();
 $r = rth_beat($new['token'], ['agent_version'=>'1.27.0', 'capabilities'=>['terminal','terminal_v2_capable','terminal_v2'], 'terminal_key_id'=>$kid]);

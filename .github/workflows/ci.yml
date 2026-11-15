@@ -160,6 +160,7 @@ jobs:
           php portal/tests/native_page_test.php
           php portal/tests/terminal_open_endpoint_test.php
           php portal/tests/rt_hello_test.php
+          php portal/tests/rotation_refused_test.php
           php portal/tests/verify_agent_endpoint_test.php
           php portal/tests/job_rt_claim_test.php
           php portal/tests/freshness_test.php

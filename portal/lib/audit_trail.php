@@ -160,6 +160,7 @@ const MP_AUDIT_ACTION_LABELS = [
     'deploy_create'         => 'Created a setup link',
     'enroll'                => 'Set up a computer',
     'enroll_reattach'       => 'Reconnected a computer that was already set up',
+    'token_rotation_refused' => 'A computer could not renew its sign-in key',
     'token_rotation_revoked' => 'Marked a computer to renew its sign-in key',
     'data_folder_lock_failed' => 'A computer could not lock its Milepost data folder',
     'enrollment_receipt'    => 'Recorded which setup link a computer used',
