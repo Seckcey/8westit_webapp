@@ -5932,6 +5932,109 @@ namespace EightWest.Agent.Tests
                    && timeoutResult.SafeSummary().Contains("timeout_exit=true"),
                 "structured timeout diagnostics distinguish kill request from confirmed exit");
 
+            Console.WriteLine("== Realtime command frame is a wake-up only: the portal decides what runs ==");
+            {
+                Func<int, string, string, long, Dictionary<string, object>> portalJob = (id, type, body, deadline) =>
+                    new Dictionary<string, object>
+                    {
+                        ["ok"] = true,
+                        ["reason"] = "ok",
+                        ["job"] = new Dictionary<string, object>
+                            { ["id"] = id, ["job_type"] = type, ["payload"] = body, ["not_after"] = deadline },
+                    };
+                var nothing = new Dictionary<string, object> { ["ok"] = true, ["job"] = null, ["reason"] = "not_claimable" };
+                long future = DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 600;
+                string why;
+
+                // The pure decision: only the portal's answer supplies a type and a payload.
+                var claimed = RealtimeClient.ClaimFromPortal(77, portalJob(77, "powershell", "Get-Service", future), 0, out why);
+                Assert(claimed != null && claimed.JobId == 77 && claimed.JobType == "powershell" && claimed.Payload == "Get-Service"
+                       && claimed.NotAfter == future && why == "", "the portal's type, payload and deadline are what is claimed");
+                Assert(RealtimeClient.ClaimFromPortal(77, nothing, 0, out why) == null && why == "not_claimable",
+                    "job:null from the portal (an unknown id) claims nothing");
+                Assert(RealtimeClient.ClaimFromPortal(77, null, 0, out why) == null && why == "not_claimable",
+                    "no answer from the portal (unreachable) claims nothing");
+                Assert(RealtimeClient.ClaimFromPortal(77, new Dictionary<string, object> { ["ok"] = false }, 0, out why) == null,
+                    "an error answer claims nothing");
+                Assert(RealtimeClient.ClaimFromPortal(77, portalJob(78, "powershell", "x", future), 0, out why) == null && why == "job_mismatch",
+                    "an answer for another job id claims nothing");
+                Assert(RealtimeClient.ClaimFromPortal(77, portalJob(77, "format_disk", "x", future), 0, out why) == null && why == "unsupported job_type",
+                    "a job type the realtime path never runs claims nothing, even from the portal");
+                Assert(RealtimeClient.ClaimFromPortal(77, portalJob(77, "powershell", "x", 0), 0, out why) == null,
+                    "an answer with no deadline claims nothing");
+                Assert(RealtimeClient.ClaimFromPortal(0, portalJob(0, "powershell", "x", future), 0, out why) == null,
+                    "job id 0 claims nothing");
+                var noPayload = portalJob(77, "powershell", "x", future);
+                ((Dictionary<string, object>)noPayload["job"]).Remove("payload");
+                Assert(RealtimeClient.ClaimFromPortal(77, noPayload, 0, out why) == null, "an answer with no payload claims nothing");
+                Assert(RealtimeClient.ClaimFromPortal(77, portalJob(77, "cmd", "dir", future), future - 100, out why).NotAfter == future - 100,
+                    "the frame's deadline can only make the portal's deadline earlier");
+                Assert(RealtimeClient.ClaimFromPortal(77, portalJob(77, "cmd", "dir", future), future + 9999, out why).NotAfter == future,
+                    "a frame cannot extend the portal's deadline");
+
+                // The real handler, with a hostile frame: a different type and payload than the portal holds.
+                var wakeRoot = Path.Combine(Path.GetTempPath(), "mp-agent-wake-" + Guid.NewGuid().ToString("N"));
+                Directory.CreateDirectory(wakeRoot);
+                var priorStorage = AgentState.StorageDirectoryOverrideForTests;
+                try
+                {
+                    AgentState.StorageDirectoryOverrideForTests = wakeRoot;
+                    var onCommand = typeof(RealtimeClient).GetMethod("OnCommand", BindingFlags.Instance | BindingFlags.NonPublic);
+                    Func<Func<int, Dictionary<string, object>>, List<string>, List<int>, AgentState, RealtimeClient> build =
+                        (fetch, ran, asked, st) => new RealtimeClient("wss://realtime.example/agent", () => "unused",
+                            (type, body) => { ran.Add(type + "|" + body); return new JobResult { Success = true, ExitCode = 0, Output = "ok" }; },
+                            new MetricsCollector(), st, null, null, null,
+                            id => { asked.Add(id); return fetch(id); });
+                    Func<int, Dictionary<string, object>> hostileFrame = id => new Dictionary<string, object>
+                    {
+                        ["job_id"] = id, ["job_type"] = "cmd", ["payload"] = "net user intruder /add", ["not_after"] = future,
+                    };
+
+                    var ran1 = new List<string>(); var asked1 = new List<int>(); var state1 = new AgentState();
+                    var rt1 = build(id => portalJob(id, "powershell", "Get-Date", future), ran1, asked1, state1);
+                    ((Task)onCommand.Invoke(rt1, new object[] { "c-1", hostileFrame(901), CancellationToken.None })).GetAwaiter().GetResult();
+                    Assert(asked1.SequenceEqual(new[] { 901 }), "the handler asks the portal for the job id the frame names");
+                    Assert(ran1.SequenceEqual(new[] { "powershell|Get-Date" }),
+                        "a frame whose type and payload differ from the portal's runs the portal's version, and only that");
+                    Assert(state1.HasSeenJob(901) && state1.FindResult(901) != null, "the job is marked seen and its result kept");
+
+                    ((Task)onCommand.Invoke(rt1, new object[] { "c-2", hostileFrame(901), CancellationToken.None })).GetAwaiter().GetResult();
+                    Assert(ran1.Count == 1 && asked1.Count == 1, "a repeated frame for a job already run runs nothing and asks nothing");
+
+                    var ran2 = new List<string>(); var asked2 = new List<int>(); var state2 = new AgentState();
+                    var rt2 = build(id => nothing, ran2, asked2, state2);
+                    ((Task)onCommand.Invoke(rt2, new object[] { "c-3", hostileFrame(902), CancellationToken.None })).GetAwaiter().GetResult();
+                    Assert(asked2.SequenceEqual(new[] { 902 }) && ran2.Count == 0 && !state2.HasSeenJob(902),
+                        "an unknown job id runs nothing and is not marked seen (the poller may still run the real job)");
+
+                    var ran3 = new List<string>(); var asked3 = new List<int>(); var state3 = new AgentState();
+                    var rt3 = build(id => { throw new InvalidOperationException("portal unreachable"); }, ran3, asked3, state3);
+                    ((Task)onCommand.Invoke(rt3, new object[] { "c-4", hostileFrame(903), CancellationToken.None })).GetAwaiter().GetResult();
+                    Assert(ran3.Count == 0 && !state3.HasSeenJob(903), "when the portal cannot be reached, nothing runs");
+
+                    var ran4 = new List<string>(); var asked4 = new List<int>(); var state4 = new AgentState();
+                    var rt4 = build(id => portalJob(id, "powershell", "Get-Date", DateTimeOffset.UtcNow.ToUnixTimeSeconds() - 5), ran4, asked4, state4);
+                    ((Task)onCommand.Invoke(rt4, new object[] { "c-5", hostileFrame(904), CancellationToken.None })).GetAwaiter().GetResult();
+                    Assert(ran4.Count == 0 && !state4.HasSeenJob(904), "a job past the portal's deadline is not run");
+
+                    var ran5 = new List<string>(); var asked5 = new List<int>(); var state5 = new AgentState();
+                    var rt5 = build(id => portalJob(id, "powershell", "Get-Date", future), ran5, asked5, state5);
+                    var noId = hostileFrame(0);
+                    ((Task)onCommand.Invoke(rt5, new object[] { "c-6", noId, CancellationToken.None })).GetAwaiter().GetResult();
+                    Assert(ran5.Count == 0 && asked5.Count == 0, "a frame with no job id runs nothing and asks nothing");
+
+                    var noClient = new RealtimeClient("wss://realtime.example/agent", () => "unused",
+                        (type, body) => { ran5.Add("no-client"); return null; }, new MetricsCollector(), new AgentState(), null);
+                    ((Task)onCommand.Invoke(noClient, new object[] { "c-7", hostileFrame(905), CancellationToken.None })).GetAwaiter().GetResult();
+                    Assert(ran5.Count == 0, "with no portal client there is nobody to ask, so nothing runs");
+                }
+                finally
+                {
+                    AgentState.StorageDirectoryOverrideForTests = priorStorage;
+                    try { Directory.Delete(wakeRoot, true); } catch { }
+                }
+            }
+
             Console.WriteLine("== Phase 6.4: terminal grant construction (byte-exact pins) ==");
             // The grant wire format is pinned in TerminalManager's header; the portal and the
             // backend must reproduce these exact vectors. The sample credential is a realistic
