@@ -141,19 +141,27 @@ function network_inventory_computer_macs(array $networks): array
     return $out;
 }
 
+/** The "Seen by" labels, in the order the list shows them. @return list<string> */
+function network_inventory_labels(): array
+{
+    return array_values(array_unique(MP_NETWORK_INVENTORY_SOURCES));
+}
+
 /**
  * Merge sightings into one row per device (rules in the file header). Pure.
- * counts holds, for each "Seen by" label, how many of ALL the rows (before the cap) it saw.
+ * With $seenBy (one of network_inventory_labels()), only the rows that source saw are listed. total is
+ * how many rows are listed before the cap, all is how many there are without the filter, and counts
+ * holds, for each "Seen by" label, how many of all the rows it saw.
  * @param list<array> $sightings
- * @return array{rows:list<array>,total:int,counts:array<string,int>}
+ * @return array{rows:list<array>,total:int,all:int,counts:array<string,int>}
  */
-function network_inventory_merge(array $sightings, int $now): array
+function network_inventory_merge(array $sightings, int $now, string $seenBy = ''): array
 {
     $items = array_values(array_map('network_inventory_sighting',
         array_values(array_filter($sightings, static fn(mixed $s): bool => network_inventory_source($s) !== ''))));
     $count = count($items);
-    $counts = array_fill_keys(array_values(array_unique(MP_NETWORK_INVENTORY_SOURCES)), 0);
-    if ($count === 0) return ['rows' => [], 'total' => 0, 'counts' => $counts];
+    $counts = array_fill_keys(network_inventory_labels(), 0);
+    if ($count === 0) return ['rows' => [], 'total' => 0, 'all' => 0, 'counts' => $counts];
     $parent = range(0, $count - 1);
     /* What each group (kept on its root) holds: a MAC, a Milepost computer, and which sources. */
     $meta = array_map(static fn(array $item): array => ['mac' => $item['mac'] !== '', 'agent' => $item['agent_id'] !== null,
@@ -211,7 +219,9 @@ function network_inventory_merge(array $sightings, int $now): array
     $sortKey = static fn(array $row): array => [$order[$row['type']], $row['named'] ? 0 : 1, $row['named'] ? strtolower($row['name']) : '', $ipKey($row), $row['key']];
     usort($rows, static fn(array $a, array $b): int => $sortKey($a) <=> $sortKey($b));
     foreach ($rows as $row) foreach ($row['sources'] as $label) $counts[$label]++;
-    return ['rows' => array_slice($rows, 0, MP_NETWORK_INVENTORY_MAX_ROWS), 'total' => count($rows), 'counts' => $counts];
+    $all = count($rows);
+    if (isset($counts[$seenBy])) $rows = array_values(array_filter($rows, static fn(array $row): bool => in_array($seenBy, $row['sources'], true)));
+    return ['rows' => array_slice($rows, 0, MP_NETWORK_INVENTORY_MAX_ROWS), 'total' => count($rows), 'all' => $all, 'counts' => $counts];
 }
 
 /**
@@ -239,10 +249,13 @@ function network_inventory_row(array $members): array
         $labels[MP_NETWORK_INVENTORY_SOURCES[$m['source']]] = true;
         if ($m['ref'] !== '' && !in_array($m['ref'], $refs[$m['source']] ?? [], true)) $refs[$m['source']][] = $m['ref'];
         foreach ($m['details'] as $key => $value) if (!isset($details[$key])) $details[$key] = $value;
+    }
+    /* A computer's own check-in is the row's status and its last seen; otherwise any source's. */
+    $online = false;
+    foreach ($computers !== [] ? $computers : $members as $m) {
+        $online = $online || $m['online'];
         if ($m['seen_at'] !== null && ($last === null || $m['seen_at'] > $last)) $last = $m['seen_at'];
     }
-    $online = false;
-    foreach ($computers !== [] ? $computers : $members as $m) $online = $online || $m['online'];
     $sources = array_values(array_filter(array_values(array_unique(MP_NETWORK_INVENTORY_SOURCES)), static fn(string $l): bool => isset($labels[$l])));
     ksort($refs, SORT_STRING);
     $first = $members[0];

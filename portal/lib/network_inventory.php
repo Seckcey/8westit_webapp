@@ -122,12 +122,12 @@ function network_inventory_sightings(PDO $pdo, int $tenantId, int $clientId, ?Da
 }
 
 /**
- * The client's one device list: merged rows (at most MP_NETWORK_INVENTORY_MAX_ROWS), how many there are
- * in all, and how many of them each source saw. Read-only.
- * @return array{rows:list<array>,total:int,counts:array<string,int>}
+ * The client's one device list: merged rows (at most MP_NETWORK_INVENTORY_MAX_ROWS), optionally only
+ * those one source saw, how many there are, and how many of them each source saw. Read-only.
+ * @return array{rows:list<array>,total:int,all:int,counts:array<string,int>}
  */
-function network_inventory_for_client(PDO $pdo, int $tenantId, int $clientId, ?DateTimeImmutable $now = null): array
+function network_inventory_for_client(PDO $pdo, int $tenantId, int $clientId, ?DateTimeImmutable $now = null, string $seenBy = ''): array
 {
     $clock = $now ?? new DateTimeImmutable('now', new DateTimeZone('UTC'));
-    return network_inventory_merge(network_inventory_sightings($pdo, $tenantId, $clientId, $clock), $clock->getTimestamp());
+    return network_inventory_merge(network_inventory_sightings($pdo, $tenantId, $clientId, $clock), $clock->getTimestamp(), $seenBy);
 }

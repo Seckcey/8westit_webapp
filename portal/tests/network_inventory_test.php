@@ -109,7 +109,9 @@ $r = network_inventory_merge([ni_computer(7, '10.0.0.30', 'FRONT-DESK', NI_OLDER
 $row = $r['rows'][0] ?? [];
 ni_t('a Milepost computer names its row, and nothing from a scan or UniFi renames it', $r['total'] === 1 && $row['name'] === 'FRONT-DESK'
     && $row['type'] === 'computer' && $row['sources'] === ['Milepost', 'UniFi', 'Scan'] && $row['refs']['computer'] === ['7']);
-ni_t('a computer\'s own status is the row\'s status, even when a scan or UniFi saw it online', $row['online'] === false && $row['last_seen'] === NI_FRESH);
+ni_t('a computer\'s own status and last check-in are the row\'s, even when a scan or UniFi saw it online since', $row['online'] === false && $row['last_seen'] === NI_OLDER);
+$r = network_inventory_merge([ni_snmp(5, '10.0.0.2', 'aa:bb:cc:00:00:03', 'sw', NI_OLDER, false), ni_scan(1, '10.0.0.2', 'aa:bb:cc:00:00:03', '', NI_FRESH, null, true)], $now);
+ni_t('a row with no computer is online and last seen by whichever source saw it last', $r['rows'][0]['online'] === true && $r['rows'][0]['last_seen'] === NI_FRESH);
 $r = network_inventory_merge([ni_computer(8, '10.0.0.31', 'LAPTOP-8'), ni_nic(8, 'LAPTOP-8', 'aa:bb:cc:00:00:08'),
     ni_uclient('9:d', '10.0.4.77', 'aa:bb:cc:00:00:08', 'Phone hotspot name')], $now);
 ni_t('a computer\'s adapter MAC links its Wi-Fi sighting at another address', $r['total'] === 1 && $r['rows'][0]['ips'] === ['10.0.0.31', '10.0.4.77']
@@ -137,13 +139,19 @@ ni_t('rows sort by type, named first, by name, then by address in number order',
 $many = [];
 for ($i = 1; $i <= 1005; $i++) $many[] = ni_scan($i, sprintf('10.%d.%d.%d', intdiv($i, 65536), intdiv($i, 256) % 256, $i % 256));
 $r = network_inventory_merge($many, $now);
-ni_t('the list keeps the first 1,000 rows and says how many there are', count($r['rows']) === 1000 && $r['total'] === 1005
+ni_t('the list keeps the first 1,000 rows and says how many there are', count($r['rows']) === 1000 && $r['total'] === 1005 && $r['all'] === 1005
     && $r['counts'] === ['Milepost' => 0, 'SNMP' => 0, 'UniFi' => 0, 'Scan' => 1005]);
 $r = network_inventory_merge([ni_scan(1, '10.0.0.20', 'aa:bb:cc:00:00:01'), ni_uclient('9:a', '', 'aa:bb:cc:00:00:01'), ni_snmp(5, '10.0.0.2'),
     ['source' => 'westy', 'ref' => '1', 'ip' => '10.0.0.99'], 'not a sighting'], $now);
 ni_t('counts are per row (one row seen by two sources counts once for each), and unknown sources are dropped',
     $r['total'] === 2 && $r['counts'] === ['Milepost' => 0, 'SNMP' => 1, 'UniFi' => 1, 'Scan' => 1]);
-ni_t('an empty client has an empty list', network_inventory_merge([], $now) === ['rows' => [], 'total' => 0,
+$mixedSources = [ni_scan(1, '10.0.0.20', 'aa:bb:cc:00:00:01'), ni_uclient('9:a', '', 'aa:bb:cc:00:00:01'), ni_snmp(5, '10.0.0.2'), ni_computer(6, '10.0.0.6', 'PC-6')];
+$bySnmp = network_inventory_merge($mixedSources, $now, 'SNMP'); $byUnifi = network_inventory_merge($mixedSources, $now, 'UniFi');
+ni_t('a source filter lists only the rows that source saw, and keeps every count and the full number',
+    $bySnmp['total'] === 1 && $bySnmp['all'] === 3 && ni_row($bySnmp, 'snmp', '5') !== null && $byUnifi['total'] === 1 && ni_row($byUnifi, 'scan', '1') !== null
+    && $bySnmp['counts'] === ['Milepost' => 1, 'SNMP' => 1, 'UniFi' => 1, 'Scan' => 1] && network_inventory_merge($mixedSources, $now, 'westy')['total'] === 3
+    && network_inventory_labels() === ['Milepost', 'SNMP', 'UniFi', 'Scan']);
+ni_t('an empty client has an empty list', network_inventory_merge([], $now) === ['rows' => [], 'total' => 0, 'all' => 0,
     'counts' => ['Milepost' => 0, 'SNMP' => 0, 'UniFi' => 0, 'Scan' => 0]]);
 
 /* 6. The result does not depend on the order sightings arrive in. */

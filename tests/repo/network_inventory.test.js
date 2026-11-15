@@ -71,7 +71,7 @@ test('a Milepost computer always names its row and gives its status', () => {
   assert.match(merge, /const MP_NETWORK_INVENTORY_SOURCES = \['computer' => 'Milepost', 'snmp' => 'SNMP', 'unifi_device' => 'UniFi', 'unifi_client' => 'UniFi', 'scan' => 'Scan'\];/);
   const row = fn(merge, 'network_inventory_row');
   assert.match(row, /foreach \(array_keys\(MP_NETWORK_INVENTORY_SOURCES\) as \$source\) \{/);
-  assert.match(row, /foreach \(\$computers !== \[\] \? \$computers : \$members as \$m\) \$online = \$online \|\| \$m\['online'\];/);
+  assert.match(row, /foreach \(\$computers !== \[\] \? \$computers : \$members as \$m\) \{\n\s+\$online = \$online \|\| \$m\['online'\];\n\s+if \(\$m\['seen_at'\] !== null && \(\$last === null \|\| \$m\['seen_at'\] > \$last\)\) \$last = \$m\['seen_at'\];/);
   assert.match(fn(merge, 'network_inventory_sighting'), /'name' => network_inventory_text\(/, 'device names are cleaned of bidi and control characters');
 });
 
@@ -79,15 +79,51 @@ test('no Westy tool or export reads the list in this phase', () => {
   const allowed = new Set(['portal/lib/network_inventory.php', 'portal/lib/network_inventory_merge.php', 'portal/public/network_inventory.php']);
   const walk = (dir) => fs.readdirSync(path.join(REPO_ROOT, dir), { withFileTypes: true }).flatMap((entry) => {
     const rel = `${dir}/${entry.name}`;
-    if (entry.isDirectory()) return rel === 'portal/tests' || rel === 'portal/public/assets' ? [] : walk(rel);
+    if (entry.isDirectory()) return rel === 'portal/tests' || rel === 'portal/public/assets/w365' ? [] : walk(rel);
     return entry.name.endsWith('.php') || entry.name.endsWith('.js') ? [rel] : [];
   });
-  const users = walk('portal').filter((rel) => !allowed.has(rel) && /network_inventory/.test(read(rel)));
-  assert.deepStrictEqual(users, [], 'only the list\'s own files and its page use it');
+  const files = walk('portal');
+  const readers = files.filter((rel) => !allowed.has(rel) && /network_inventory_(?:for_client|sightings|merge)\(/.test(read(rel)));
+  assert.deepStrictEqual(readers, [], 'only the list\'s own files and its page read it');
+  const westy = files.filter((rel) => /westy/i.test(rel) && /network_inventory/.test(read(rel)));
+  assert.deepStrictEqual(westy, [], 'no Westy file touches the list');
+  for (const rel of ['portal/public/network_inventory.php', 'portal/lib/network_inventory_view.php']) {
+    assert.doesNotMatch(read(rel), /text\/csv|fputcsv|Content-Disposition|application\/json|json_out\(/, `${rel} offers no export`);
+  }
+});
+
+test('the page is administrators only, reads only after that, and has no form or action', () => {
+  const page = read('portal/public/network_inventory.php');
+  const view = read('portal/lib/network_inventory_view.php');
+  assert.ok(page.indexOf('require_admin(') > 0 && page.indexOf('require_admin(') < page.indexOf('client_dashboard_find_client('));
+  assert.ok(page.indexOf('require_admin(') < page.indexOf('network_inventory_for_client('));
+  assert.match(page, /network_inventory_for_client\(db\(\), tenant_require\(\), \$clientId, null, \$request\['seen'\]\)/);
+  for (const src of [page, view]) {
+    assert.doesNotMatch(src, /<form\b|\$_POST|csrf_check\(|REQUEST_METHOD/, 'read-only: no form and no action');
+    assert.doesNotMatch(src, /innerHTML|<script\b/, 'no script on the page');
+  }
+});
+
+test('every value the view prints goes through e() or is an integer it built', () => {
+  const view = read('portal/lib/network_inventory_view.php');
+  const echoes = [...view.matchAll(/<\?=\s*([\s\S]*?)\s*\?>/g)].map((m) => m[1]);
+  assert.ok(echoes.length > 20);
+  for (const expr of echoes) {
+    assert.match(expr, /^(?:e\(|\$id$|\$computer$|\$seen === (?:''|\$label) \? ' aria-current="true"' : ''$|\$lastSeen === '' \? 'Not seen yet' : 'Last seen ' \. e\(\$lastSeen\)$)/, expr);
+  }
+});
+
+test('All devices is the first Network tab, and only administrators have it', () => {
+  const nav = read('portal/lib/network_navigation.php');
+  assert.match(nav, /if \(\$isAdmin && \$id > 0\) \{\n\s+\$links\['inventory'\] = \['All devices', 'network_inventory\.php\?id=' \. \$id\];\n\s+\$links\['monitored'\]/);
+  assert.ok(nav.indexOf("$links['inventory']") < nav.indexOf("$links['scan']"));
+  assert.match(read('portal/lib/network_inventory_view.php'), /render_network_navigation\(\$client, 'inventory', true, \$lead\);/);
+  assert.match(read('portal/lib/render.php'), /'network_inventory\.php' => 'clients\.php'/);
 });
 
 test('CI runs the merge test and the MySQL proof', () => {
   const ci = read('.github/workflows/ci.yml');
   assert.match(ci, /php portal\/tests\/network_inventory_test\.php/);
+  assert.match(ci, /php portal\/tests\/network_inventory_view_test\.php/);
   assert.match(ci, /php portal\/tests\/network_inventory_db_test\.php/);
 });

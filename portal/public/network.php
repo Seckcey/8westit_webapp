@@ -337,7 +337,7 @@ $csrf = csrf_token();
 layout_header('Network', $user);
 ?>
 <link rel="stylesheet" href="assets/css/fleet-screens.css?v=<?= e(MP_ASSET_VER) ?>-fleet5">
-<?php if ($networkClient === null): ?><link rel="stylesheet" href="assets/css/network-navigation.css?v=<?= e(MP_ASSET_VER) ?>-network1"><?php endif; ?>
+<?php if ($networkClient === null): ?><link rel="stylesheet" href="assets/css/network-navigation.css?v=<?= e(MP_ASSET_VER) ?>-network2"><?php endif; ?>
 <?php if ($networkClient !== null): render_network_navigation($networkClient, 'scan', $isAdmin, $networkLead); echo mp_client_filter_chip($clientChoice, 'network.php', [], false); else: ?>
 <?php mp_page_head('Network', ['summary' => 'Choose a client to see its network sources.']); ?>
 <?php endif; ?>
