@@ -311,6 +311,34 @@ try { mp_tenant_lifecycle_atomic($db, 2, 'suspend', static function () use (&$ca
 catch (ScriptRunLinkedJob) { au_check(true, 'real tenant lifecycle refuses before domain writes and agent reassignment'); }
 au_check(!$callback && [$db->query('SELECT * FROM tenants ORDER BY id')->fetchAll(), $db->query('SELECT * FROM agents ORDER BY id')->fetchAll()] === $ownership,
     'linked tenant refusal leaves tenant/agent ownership unchanged');
+
+// A different tenant's unsettled job must not block either real lifecycle operation.
+// Supply the ordinary lifecycle surfaces absent from this job-focused fixture.
+foreach ([
+    'ALTER TABLE clients MODIFY id INT UNSIGNED NOT NULL AUTO_INCREMENT',
+    "ALTER TABLE agents ADD COLUMN origin_tenant_id INT UNSIGNED NULL, ADD COLUMN origin_client_id INT UNSIGNED NULL,
+        ADD COLUMN origin_client_name VARCHAR(128) NOT NULL DEFAULT '', ADD COLUMN reclaimed_at DATETIME NULL",
+    'ALTER TABLE tool_invocations ADD COLUMN agent_id INT UNSIGNED NULL',
+    'CREATE TABLE alert_deliveries(tenant_id INT UNSIGNED,status VARCHAR(20),last_error TEXT) ENGINE=InnoDB',
+    'CREATE TABLE svc_outbox(tenant_id INT UNSIGNED,attempts INT,max_attempts INT,last_error TEXT,next_attempt_at DATETIME,delivered_at DATETIME) ENGINE=InnoDB',
+    'CREATE TABLE patch_rollout_targets(agent_id INT UNSIGNED,state VARCHAR(20),last_error TEXT) ENGINE=InnoDB',
+    'CREATE TABLE patch_rollouts(tenant_id INT UNSIGNED,status VARCHAR(20),halted_at DATETIME) ENGINE=InnoDB',
+    'CREATE TABLE patch_rollout_schedules(tenant_id INT UNSIGNED,is_enabled INT) ENGINE=InnoDB',
+] as $sql) $db->exec($sql);
+$p->exec('DELETE FROM jobs WHERE id=' . $foreignLink);
+$p->exec("UPDATE jobs SET status='queued',picked_at=NULL,exit_code=NULL WHERE id=$linked");
+$unsettledBefore = jrc_job($linked);
+foreach (['suspend' => 'suspended', 'close' => 'closed'] as $action => $status) {
+    $audited = false;
+    $result = mp_tenant_lifecycle_atomic($db, 2, $action,
+        static function (array $tenant, string $done) use (&$audited, $action): void {
+            $audited = (int)$tenant['id'] === 2 && $done === $action;
+        });
+    au_check($audited && $result['status'] === $status
+        && $db->query('SELECT status FROM tenants WHERE id=2')->fetchColumn() === $status
+        && !$db->inTransaction(), "tenant 1 unsettled job does not block tenant 2 $action");
+    au_check(jrc_job($linked) === $unsettledBefore, "tenant 2 $action preserves tenant 1 unsettled linked job");
+}
 $p->exec('ALTER TABLE script_run_targets DROP INDEX idx_script_run_targets_agent_state');
 au_check(!script_runs_storage_available($connect()) && script_runs_job_column($connect()), 'missing required index refuses full storage but retains link ownership');
 $p->exec('ALTER TABLE script_run_targets ADD INDEX idx_script_run_targets_agent_state(agent_id,state,last_considered_at,run_id)');

@@ -24,6 +24,8 @@ foreach ([
     'unqualified joined column' => '<?php $pdo->exec("UPDATE repair_executions r JOIN jobs j ON j.id=r.job_id SET r.refused_at=1, status=2 WHERE r.id=1");',
     'multiline joined column' => "<?php \$pdo->exec('UPDATE jobs j\n JOIN agents a ON a.id=j.agent_id\n SET j.status=1 WHERE a.id=1');",
     'comma joined column' => '<?php $pdo->exec("UPDATE agents a, jobs j SET j.status=1 WHERE a.id=j.agent_id");',
+    'CTE before update' => '<?php $pdo->exec("WITH x AS (SELECT 1 AS id) UPDATE jobs j JOIN x ON x.id=j.id SET j.status=1");',
+    'statement before update' => '<?php $pdo->exec("SET @a=1; UPDATE jobs SET status=1 WHERE id=@a");',
 ] as $label => $source) {
     $found = sr_scan_source($source, 'portal/extra.php');
     $check(count($found) === 1 && !$found[0]['guarded'], $label . ' is discovered');
@@ -44,6 +46,9 @@ foreach ([
     'update-prefixed prose without an assignment' => '<?php $s = "Update jobs for " . $computer . "; set the display filter";',
     'SQL value mentions update' => '<?php $pdo->exec("UPDATE things SET note=\'Windows Update jobs; update jobs\' WHERE id=1");',
     'nowdoc script mentions update' => "<?php \$script = <<<'PS'\nWrite-Output 'Windows Update'\n\$jobs = 'update results';\nSet-Content -Path log.txt -Value \$jobs\nPS;",
+    'partial label in another function' => '<?php function first() { $sql="UPDATE"; } function second() { $sql.="jobs SET status=1"; }',
+    'partial file label and function local' => '<?php $sql="UPDATE"; $f=function () { $sql.="jobs SET status=1"; };',
+    'replaced partial label' => '<?php $sql="UPDATE"; $n=1; $sql="Label"; $sql.=" suffix";',
 ] as $label => $source) $check(sr_scan_source($source, 'text.php') === [], $label . ' is not a jobs writer');
 $unsafe = '<?php function extra($pdo) { $pdo->exec("UPDATE jobs SET status=1 WHERE id=1"); }';
 $reject(static fn() => sr_scan_verify(array_merge($writers, sr_scan_source($unsafe, 'portal/lib/new.php')), $manifest), 'new file');
@@ -60,6 +65,10 @@ foreach ([
     '<?php $pdo->exec("UPDATE " . $table . " SET status=1 WHERE id=1");',
     '<?php $pdo->exec("UPDATE $table SET status=1 WHERE id=1");',
     '<?php $sql="UPDATE "; $sql.="jobs SET status=1 WHERE id=1"; $pdo->exec($sql);',
+    '<?php $sql="UPDATE"; $n=1; $sql.=" jobs SET status=1"; $pdo->exec($sql);',
+    '<?php function f($pdo) { $sql="UPDATE"; $n=1; if ($n) { $sql.=" jobs SET status=1"; } $pdo->exec($sql); }',
+    '<?php $sql="UPDATE"; $n=1; $sql=$sql . " jobs SET status=1"; $pdo->exec($sql);',
+    '<?php function f($pdo) { $sql="UPDATE"; $n=1; $sql=$sql . " jobs SET status=1"; $pdo->exec($sql); }',
     '<?php $pdo->exec("UPDATE things SET x=1; UPDATE jobs SET status=1");',
 ] as $source) $reject(static fn() => sr_scan_verify(sr_scan_source($source, 'portal/extra.php'), []), 'unsafe SQL variant');
 $check(count(sr_scan_source('<?php // UPDATE jobs SET x=1

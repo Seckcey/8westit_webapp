@@ -94,13 +94,13 @@ function sr_scan_jobs_alias(string $sql): ?string
     // Do not mistake SQL string values or comments for table names. Preserve the named slot.
     $flat = preg_replace('/\'(?:\\\\.|[^\'\\\\])*\'|"(?:\\\\.|[^"\\\\])*"|\/\*[\s\S]*?\*\/|--[^\n]*|\#[^\n]*/', ' ', $sql);
     $flat = str_replace('`', '', (string)$flat);
-    // SQL must start at the beginning of the decoded expression. Words such as
-    // "Windows Update" in HTML, scripts and long prompt concatenations are not SQL.
-    if (!preg_match('/^\s*UPDATE\b/i', $flat)) return null;
-    if (!preg_match('/^\s*UPDATE\s+(?:LOW_PRIORITY\s+|IGNORE\s+)*([\s\S]*?)\bSET\b(?=\s+(?:[a-z_][a-z0-9_]*\s*\.\s*)?[a-z_][a-z0-9_]*\s*=)/i', $flat, $match)) return null;
-    if (preg_match('/;\s*UPDATE\b/i', $flat) && preg_match('/\bjobs\b|\{\{/', $flat)) {
+    // A CTE or earlier statement may precede UPDATE. Still require SET assignments,
+    // and never join prose/table text across a statement boundary to find them.
+    if (!preg_match_all('/\bUPDATE\s+(?:LOW_PRIORITY\s+|IGNORE\s+)*([^;]*?)\bSET\b(?=\s+(?:[a-z_][a-z0-9_]*\s*\.\s*)?[a-z_][a-z0-9_]*\s*=)/i', $flat, $updates, PREG_SET_ORDER | PREG_OFFSET_CAPTURE)) return null;
+    if (count($updates) > 1 && preg_match('/\bjobs\b|\{\{/', $flat)) {
         throw new RuntimeException('Multiple UPDATEs in one SQL expression need individual classification');
     }
+    $offset = $updates[0][0][1]; $match = array_column($updates[0], 0);
     // Table identifiers must be literal, including sprintf/vsprintf formats.
     // Do not infer a table name from separate arguments or runtime values.
     if (preg_match('/(?:^|\bJOIN\s+|[,\(]\s*)\s*%/i', $match[1])) {
@@ -108,7 +108,7 @@ function sr_scan_jobs_alias(string $sql): ?string
     }
     if (str_contains($match[1], '{{')) throw new RuntimeException('Unresolved dynamic UPDATE table');
     if (!preg_match_all('/(?:^|\bJOIN\s+|[,\(]\s*)(?:[a-z_][a-z0-9_]*\.)?jobs\b(?:\s+(?:AS\s+)?((?!(?:join|left|right|inner|outer|cross|straight_join|on|using|set)\b)[a-z_][a-z0-9_]*))?/i', trim($match[1]), $jobs, PREG_SET_ORDER)) return null;
-    $set = substr($flat, strlen($match[0]));
+    $set = explode(';', substr($flat, $offset + strlen($match[0])), 2)[0];
     $assignments = []; $depth = 0; $start = 0;
     for ($i = 0; $i < strlen($set); $i++) {
         if ($set[$i] === '(') $depth++;
@@ -135,12 +135,15 @@ function sr_scan_jobs_alias(string $sql): ?string
 /** Returns every writer, with proof that its SQL expression is the reviewed builder argument. */
 function sr_scan_source(string $source, string $file): array
 {
-    $tokens = sr_scan_tokens($source); $scopes = []; $builders = []; $writers = [];
+    $tokens = sr_scan_tokens($source); $scopes = []; $functions = []; $builders = []; $writers = [];
     foreach ($tokens as $i => $token) {
-        if ($token['kind'] === T_FUNCTION && ($tokens[$i + 1]['kind'] ?? null) === T_STRING) {
-            $start = $i + 2;
+        if ($token['kind'] === T_FUNCTION) {
+            $start = $i + 1;
             while (isset($tokens[$start]) && $tokens[$start]['text'] !== '{' && $tokens[$start]['text'] !== ';') $start++;
-            if (($tokens[$start]['text'] ?? '') === '{') $scopes[] = [$start, sr_scan_close($tokens, $start), $tokens[$i + 1]['text']];
+            if (($tokens[$start]['text'] ?? '') === '{') {
+                $close = sr_scan_close($tokens, $start); $functions[$i] = [$start, $close];
+                if (($tokens[$i + 1]['kind'] ?? null) === T_STRING) $scopes[] = [$start, $close, $tokens[$i + 1]['text']];
+            }
         }
         if ($token['kind'] === T_IF && ($tokens[$i + 1]['text'] ?? '') === '(') {
             $end = sr_scan_close($tokens, $i + 1);
@@ -174,15 +177,30 @@ function sr_scan_source(string $source, string $file): array
         }
         $expression = array_slice($tokens, $i, $end - $i);
         $sql = sr_scan_expression($expression);
-        // A label "Update" is ordinary text; a SQL prefix appended to the same
-        // variable in the next statement is an unresolved query builder.
+        // A label "Update" is ordinary text; appending to a partial SQL variable
+        // later in the same PHP scope is an unresolved builder, even across branches.
         if (preg_match('/^\s*UPDATE\s*$/i', $sql)
             && ($tokens[$i - 1]['text'] ?? '') === '='
             && ($tokens[$i - 2]['kind'] ?? null) === T_VARIABLE
-            && ($tokens[$end]['text'] ?? '') === ';'
-            && ($tokens[$end + 1]['text'] ?? '') === $tokens[$i - 2]['text']
-            && ($tokens[$end + 2]['kind'] ?? null) === T_CONCAT_EQUAL) {
-            throw new RuntimeException('Unresolved UPDATE fragment needs a reviewed query builder');
+            && ($tokens[$end]['text'] ?? '') === ';') {
+            $variable = $tokens[$i - 2]['text']; $limit = count($tokens);
+            foreach ($functions as [$a, $b]) if ($a < $i && $i < $b) $limit = min($limit, $b);
+            for ($j = $end + 1; $j < $limit; $j++) {
+                // Function locals do not share the enclosing function/file's variables.
+                if (isset($functions[$j])) { $j = $functions[$j][1]; continue; }
+                if ($tokens[$j]['kind'] !== T_VARIABLE || $tokens[$j]['text'] !== $variable) continue;
+                if (($tokens[$j + 1]['kind'] ?? null) === T_CONCAT_EQUAL) {
+                    throw new RuntimeException('Unresolved UPDATE fragment needs a reviewed query builder');
+                }
+                if (($tokens[$j + 1]['text'] ?? '') === '=') {
+                    for ($k = $j + 2; $k < $limit && $tokens[$k]['text'] !== ';'; $k++) {
+                        if ($tokens[$k]['kind'] === T_VARIABLE && $tokens[$k]['text'] === $variable) {
+                            throw new RuntimeException('Unresolved UPDATE fragment needs a reviewed query builder');
+                        }
+                    }
+                    break; // An independent replacement is no longer the partial UPDATE.
+                }
+            }
         }
         $alias = sr_scan_jobs_alias($sql);
         if ($alias !== null) {
