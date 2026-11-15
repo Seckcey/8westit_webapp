@@ -50,8 +50,8 @@ test('queueing an install never reads the key, patches bytes or hashes a templat
   }
   assert.match(body, /ld_delivery_not_ready\(cfg\('installer_delivery'\)/, 'the queue refuses unless signed delivery is ready');
   assert.match(body, /ld_manifest_url\(\$baseUrl\)/, 'the job points at the install manifest');
-  assert.match(body, /lan_wol_sender_for\(db\(\), \$clientId \?: null, \$targets\[0\], 'lan_deploy'\)/,
-    'the sender is chosen for the lan_deploy contract, not the wake contract');
+  assert.match(body, /lan_wol_sender_for\(db\(\), \$clientId, \$targets\[0\], \$tenantId, 'lan_deploy'\)/,
+    'the sender is chosen inside the acting tenant and required client for the lan_deploy contract');
   assert.ok(!/function ld_placeholder/.test(LIB), 'the enrollment-key placeholder helper must not return to lan_deploy.php');
   const buildAt = LIB.indexOf('function ld_build_payload(');
   const build = LIB.slice(buildAt, LIB.indexOf('\n}\n', buildAt));
@@ -125,7 +125,34 @@ test('target staging is created atomically with its protected ACL and never adop
   assert.match(AGENT, /RequireNewTargetDirectory\(CreateTargetDirectory\(staging\.Directory\)\)/);
   assert.match(AGENT, /if \(createError != 0\) throw new Win32Exception\(createError\)/);
   assert.match(AGENT, /new FileStream\(staging\.Msi, FileMode\.CreateNew/);
-  assert.match(AGENT, /if \(directoryCreated\)[\s\S]*Directory\.Delete\(staging\.Directory, recursive: false\)/);
+  assert.match(AGENT, /if \(directoryCreated && !TryCleanupTargetStaging\(staging\.Directory, staging\.Msi, msiCreated\)\)/);
+  assert.match(AGENT, /if \(msiCreated\) File\.Delete\(msi\);\s+Directory\.Delete\(directory, recursive: false\)/);
+});
+
+test('WMI resolves the package under the target Windows directory through the install scope', () => {
+  const wmi = AGENT.slice(AGENT.indexOf('private static WmiResult WmiProductInstall('),
+    AGENT.indexOf('/* ================= one-time interactive credential prompt'));
+  assert.match(wmi, /var scope = ConnectScope\(staging\.Ip, useCreds, user, pass\);/);
+  assert.match(wmi, /new ManagementObject\(scope, new ManagementPath\("Win32_OperatingSystem=@"\)/);
+  assert.match(wmi, /os\.Get\(\);\s+packagePath = staging\.PackageLocation\(os\["WindowsDirectory"\] as string\);/);
+  assert.match(wmi, /new ManagementClass\(scope, new ManagementPath\("Win32_Product"\)/);
+  assert.match(wmi, /inParams\["PackageLocation"\] = packagePath;/);
+  assert.ok(wmi.indexOf('os.Get();') < wmi.indexOf('cls.InvokeMethod('), 'resolve the OS directory before invoking Install');
+  const paths = AGENT.slice(AGENT.indexOf('public sealed class TargetStagingPaths'), AGENT.indexOf('public static DirectorySecurity TargetStagingAcl'));
+  assert.ok(!/C:\\Windows|Environment\./.test(paths), 'no guessed drive or sender environment may supply the target path');
+});
+
+test('failed staging cleanup reaches the target result without relaxing the ACL', () => {
+  assert.match(AGENT, /if \(outcome != null\) outcome\.StagedFolderLeft = true;/);
+  assert.match(AGENT, /stagedFolderLeft \|= res\.StagedFolderLeft;\s+res\.StagedFolderLeft = stagedFolderLeft;/,
+    'an auth retry must retain a preceding attempt\'s cleanup warning');
+  assert.match(AGENT, /StagedFolderLeft = stagedFolderLeft/);
+  assert.match(AGENT, /public string ResultDetail => Detail \+ \(StagedFolderLeft \? "; staged folder left" : ""\);/);
+  assert.match(AGENT, /\.Append\(o\.ResultDetail\)/);
+  const cleanupAt = AGENT.indexOf('public static bool TryCleanupTargetStaging(');
+  const cleanup = AGENT.slice(cleanupAt, AGENT.indexOf('\n        // CreateDirectoryW', cleanupAt));
+  assert.ok(!/SetAccessControl|SetAccessRuleProtection|TargetStagingAcl/.test(cleanup), 'cleanup must never change permissions');
+  assert.ok(!/ex\.Message|ex\.ToString/.test(cleanup), 'cleanup must never expose exception details');
 });
 
 test('the sender checks its own /24 before any TCP, SMB or WMI target access', () => {

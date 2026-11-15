@@ -225,6 +225,26 @@ t('unknown detail never guessed', ($parsed['10.0.0.11']['kind'] ?? '') === 'unkn
 t('empty output => empty', ld_parse_target_outcomes('') === []);
 t('detail preserved', ($parsed['10.0.0.9']['detail'] ?? '') === 'msiexec exit 1603');
 
+/* Cleanup can fail while the target still holds the MSI; only this exact suffix is recognized. */
+$stagingLines = ld_parse_target_outcomes(
+    "10.0.0.21: wmi install failed (Timedout); staged folder left\n"
+    . "10.0.0.22: installed (exit 0); staged folder left\n"
+    . "10.0.0.23: installed (exit 3010, reboot required); staged folder left\n"
+    . "10.0.0.24: installed (exit 0); staged folder left via command line\n"
+    . "10.0.0.25: installed (exit 1603); staged folder left\n"
+    . "10.0.0.26: installed (exit 0); staged folder left; staged folder left\n");
+t('timeout with locked staging remains failed and retains the cleanup warning',
+    ($stagingLines['10.0.0.21']['kind'] ?? '') === 'failed'
+    && ($stagingLines['10.0.0.21']['detail'] ?? '') === 'wmi install failed (Timedout); staged folder left');
+t('confirmed installs keep their kind with the exact staging warning',
+    ($stagingLines['10.0.0.22']['kind'] ?? '') === 'installed'
+    && ($stagingLines['10.0.0.23']['kind'] ?? '') === 'installed'
+    && ($stagingLines['10.0.0.22']['detail'] ?? '') === 'installed (exit 0); staged folder left');
+t('the staging warning never permits other suffixes, failed exit codes or repeated warnings',
+    ($stagingLines['10.0.0.24']['kind'] ?? '') === 'unknown'
+    && ($stagingLines['10.0.0.25']['kind'] ?? '') === 'unknown'
+    && ($stagingLines['10.0.0.26']['kind'] ?? '') === 'unknown');
+
 /* The output comes from the sending computer: it is untrusted, so it is parsed strictly. */
 $newLines = ld_parse_target_outcomes(
     "10.0.1.1: windows installer service can't be reached remotely; install the agent by hand\n"

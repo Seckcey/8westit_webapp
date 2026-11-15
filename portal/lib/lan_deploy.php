@@ -228,7 +228,7 @@ function ld_parse_target_outcomes(string $output): array
         if (isset($out[$m[1]])) continue;
         if (count($out) >= LD_MAX_TARGETS) break;
         $d = substr(trim((string)preg_replace('/[^\x20-\x7E]+/', ' ', $m[2])), 0, LD_DETAIL_MAX);
-        if (preg_match('/^installed \(exit (?:0|3010, reboot required)\)$/', $d)) $kind = 'installed';
+        if (preg_match('/^installed \(exit (?:0|3010, reboot required)\)(?:; staged folder left)?$/', $d)) $kind = 'installed';
         elseif (stripos($d, 'auth failed') === 0)         $kind = 'auth-failed';
         elseif (stripos($d, 'smb unreachable') === 0)     $kind = 'smb-unreachable';
         elseif (stripos($d, 'skipped') === 0)             $kind = 'skipped';

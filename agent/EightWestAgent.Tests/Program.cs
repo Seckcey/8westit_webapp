@@ -1374,8 +1374,18 @@ namespace EightWest.Agent.Tests
                 "every attempt creates a different random GUID directory");
             Assert(targetStage.Share == @"\\192.168.0.51\admin$"
                 && targetStage.Msi == targetStage.Directory + @"\milepost-agent-push.msi"
-                && targetStage.PackageLocation == @"C:\Windows\Temp\" + folderName + @"\milepost-agent-push.msi",
+                && targetStage.PackageLocation(@"C:\Windows") == @"C:\Windows\Temp\" + folderName + @"\milepost-agent-push.msi",
                 "UNC staging and WMI installation name exactly the same random folder and file");
+            Assert(targetStage.PackageLocation(@"D:\WinNT") == @"D:\WinNT\Temp\" + folderName + @"\milepost-agent-push.msi",
+                "WMI package location follows the target Windows drive and directory, never a guessed C drive");
+            Assert(targetStage.PackageLocation(@"E:\Operating Systems\Windows\")
+                == @"E:\Operating Systems\Windows\Temp\" + folderName + @"\milepost-agent-push.msi",
+                "target Windows directory may contain spaces and a trailing separator");
+            foreach (var invalidRoot in new[] { null, "", " ", @"Windows", @"C:Windows", @"\Windows", @"C:\",
+                @"\\host\Windows", @"\\?\C:\Windows", @"%SystemRoot%", @"C:\Windows\..", @"C:\.\Windows",
+                @"C:\Windows.", @"C:\Windows ", @"C:\Windows:stream", @"C:\Windows\\Other", @"C:/Windows", "C:\\Windows\n" })
+                Assert(throws(() => targetStage.PackageLocation(invalidRoot)),
+                    "missing, relative or ambiguous target Windows directory is refused without a fallback: " + (invalidRoot ?? "[null]"));
             Assert(throws(() => new LanDeployer.TargetStagingPaths("127.1")), "staging cannot bypass strict IP parsing");
             var stagingAcl = LanDeployer.TargetStagingAcl();
             var rawStagingAcl = new RawSecurityDescriptor(stagingAcl.GetSecurityDescriptorBinaryForm(), 0);
@@ -1401,6 +1411,42 @@ namespace EightWest.Agent.Tests
             Assert(throwsWin32(() => LanDeployer.RequireNewTargetDirectory(183))
                 && throwsWin32(() => LanDeployer.RequireNewTargetDirectory(5)), "existing folders and all failed native creates are refused");
             LanDeployer.RequireNewTargetDirectory(0);
+
+            Console.WriteLine("== lan_deploy: locked staged installer cleanup ==");
+            var cleanupRoot = Path.Combine(Path.GetTempPath(), "milepost-cleanup-test-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(cleanupRoot);
+            var cleanupMsi = Path.Combine(cleanupRoot, "fixture.msi");
+            try
+            {
+                var cleanupAcl = Directory.GetAccessControl(cleanupRoot);
+                cleanupAcl.SetAccessRuleProtection(true, true);
+                Directory.SetAccessControl(cleanupRoot, cleanupAcl);
+                var cleanupSddl = Directory.GetAccessControl(cleanupRoot).GetSecurityDescriptorSddlForm(AccessControlSections.All);
+                File.WriteAllBytes(cleanupMsi, new byte[] { 1, 2, 3 });
+                using (var heldMsi = new FileStream(cleanupMsi, FileMode.Open, FileAccess.Read, FileShare.Read))
+                {
+                    var timedOut = new LanDeployer.TargetOutcome("192.168.0.51", LanDeployer.OutcomeKind.Failed,
+                        "wmi install failed (Timedout)")
+                        { StagedFolderLeft = !LanDeployer.TryCleanupTargetStaging(cleanupRoot, cleanupMsi, true) };
+                    Assert(timedOut.StagedFolderLeft && File.Exists(cleanupMsi) && Directory.Exists(cleanupRoot),
+                        "an installer still holding the MSI leaves the staged file and directory after cleanup fails");
+                    Assert(Directory.GetAccessControl(cleanupRoot).AreAccessRulesProtected
+                        && Directory.GetAccessControl(cleanupRoot).GetSecurityDescriptorSddlForm(AccessControlSections.All) == cleanupSddl,
+                        "failed cleanup leaves the protected directory ACL exactly unchanged");
+                    var timeoutOutput = LanDeployer.BuildOutput(new List<LanDeployer.TargetOutcome> { timedOut });
+                    Assert(timeoutOutput == "lan_deploy: 1 failed of 1 targets\n192.168.0.51: wmi install failed (Timedout); staged folder left",
+                        "the timeout result itself reports staged folder left with no path or exception text");
+                }
+                Assert(!LanDeployer.TryCleanupTargetStaging(cleanupRoot, cleanupMsi, false) && File.Exists(cleanupMsi),
+                    "cleanup never recursively removes a file this attempt did not create");
+                Assert(LanDeployer.TryCleanupTargetStaging(cleanupRoot, cleanupMsi, true) && !Directory.Exists(cleanupRoot),
+                    "cleanup succeeds once the held installer releases the MSI");
+            }
+            finally
+            {
+                if (File.Exists(cleanupMsi)) File.Delete(cleanupMsi);
+                if (Directory.Exists(cleanupRoot)) Directory.Delete(cleanupRoot);
+            }
 
             Console.WriteLine("== lan_deploy: held installer bytes ==");
             var deployTestRoot = Path.Combine(Path.GetTempPath(), "milepost-deploy-test-" + Guid.NewGuid().ToString("N"));
@@ -1473,11 +1519,18 @@ namespace EightWest.Agent.Tests
             var sentinelSecret = "SUPER_SECRET_PASSWORD_EXAMPLE";
             var sentinelOut = LanDeployer.BuildOutput(new List<LanDeployer.TargetOutcome>
             {
-                new LanDeployer.TargetOutcome("192.168.0.51", LanDeployer.OutcomeKind.Failed, "copy/exec failed (" + sentinelSecret + " sekret)"),
+                new LanDeployer.TargetOutcome("192.168.0.51", LanDeployer.OutcomeKind.Failed, "copy/exec failed (" + sentinelSecret + " sekret)")
+                    { StagedFolderLeft = true },
                 new LanDeployer.TargetOutcome(sentinelSecret, LanDeployer.OutcomeKind.Invalid, "invalid target (not IPv4)"),
             }, sentinelSecret, "sekret");
-            Assert(!sentinelOut.Contains(sentinelSecret) && !sentinelOut.Contains("sekret") && sentinelOut.Contains("[redacted]"),
+            Assert(!sentinelOut.Contains(sentinelSecret) && !sentinelOut.Contains("sekret") && sentinelOut.Contains("[redacted]")
+                && sentinelOut.Contains("; staged folder left"),
                 "secrets actually supplied to BuildOutput in target and detail fields are removed");
+            var installedWithStaging = LanDeployer.BuildOutput(new List<LanDeployer.TargetOutcome>
+                { new LanDeployer.TargetOutcome("192.168.0.51", LanDeployer.OutcomeKind.Installed, "installed (exit 0)")
+                    { StagedFolderLeft = true } });
+            Assert(installedWithStaging == "lan_deploy: 1 installed of 1 targets\n192.168.0.51: installed (exit 0); staged folder left",
+                "a cleanup failure reports the leftover without changing a confirmed installer result");
             var invOut = LanDeployer.BuildOutput(new List<LanDeployer.TargetOutcome>
                 { new LanDeployer.TargetOutcome("10.9.9.9", LanDeployer.OutcomeKind.Invalid, "invalid target (not IPv4)") });
             Assert(invOut.Split('\n')[0] == "lan_deploy: 1 invalid of 1 targets"

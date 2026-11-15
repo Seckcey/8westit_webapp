@@ -137,6 +137,8 @@ namespace EightWest.Agent
             public string Ip;
             public OutcomeKind Kind;
             public string Detail;
+            public bool StagedFolderLeft;
+            public string ResultDetail => Detail + (StagedFolderLeft ? "; staged folder left" : "");
             public TargetOutcome(string ip, OutcomeKind kind, string detail) { Ip = ip; Kind = kind; Detail = detail; }
         }
 
@@ -217,7 +219,7 @@ namespace EightWest.Agent
                     }
                     var oc = DeployToTarget(ip, payload, installer, properties, prompt);
                     outcomes.Add(oc);
-                    Log.Info("lan_deploy " + oc.Ip + ": " + oc.Detail);   // IPs + outcomes only — no secrets
+                    Log.Info("lan_deploy " + oc.Ip + ": " + oc.ResultDetail);   // IPs + outcomes only — no secrets
                 }
                 // Format-invalid entries were rejected before any network I/O; list them last, honestly.
                 foreach (var ip in invalid)
@@ -293,7 +295,8 @@ namespace EightWest.Agent
         /// <summary>UNC copy and WMI install paths for the same unpredictable directory.</summary>
         public sealed class TargetStagingPaths
         {
-            public readonly string Ip, Share, Directory, Msi, PackageLocation;
+            public readonly string Ip, Share, Directory, Msi;
+            private readonly string _relativePackage;
             public TargetStagingPaths(string ip)
             {
                 if (!TryNormalizeTarget(ip, out var normalized)) throw new ArgumentException("Invalid target IPv4.");
@@ -302,7 +305,22 @@ namespace EightWest.Agent
                 Share = @"\\" + Ip + @"\admin$";
                 Directory = Share + @"\Temp\" + folder;
                 Msi = Directory + @"\" + RemoteMsiName;
-                PackageLocation = @"C:\Windows\Temp\" + folder + @"\" + RemoteMsiName;
+                _relativePackage = @"Temp\" + folder + @"\" + RemoteMsiName;
+            }
+
+            /// <summary>admin$ maps to the TARGET's Windows directory, read through the install's WMI scope.</summary>
+            public string PackageLocation(string windowsDirectory)
+            {
+                // Never fall back to the sender's environment or a guessed drive. Require an
+                // unambiguous drive-absolute path before appending our own relative package.
+                if (string.IsNullOrEmpty(windowsDirectory) || !Regex.IsMatch(windowsDirectory, @"\A[A-Za-z]:\\"))
+                    throw new ArgumentException("Invalid target Windows directory.");
+                var root = windowsDirectory.TrimEnd('\\');
+                if (root.Length < 4 || root.Substring(3).Split('\\').Any(part =>
+                    part.Length == 0 || part.EndsWith(".", StringComparison.Ordinal)
+                    || part.EndsWith(" ", StringComparison.Ordinal) || part.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0))
+                    throw new ArgumentException("Invalid target Windows directory.");
+                return root + @"\" + _relativePackage;
             }
         }
 
@@ -667,7 +685,7 @@ namespace EightWest.Agent
             var sb = new StringBuilder(summary);
             foreach (var o in list)
                 sb.Append('\n').Append(TryNormalizeTarget(o.Ip, out var normalized) ? normalized : "[invalid address]")
-                    .Append(": ").Append(o.Detail);
+                    .Append(": ").Append(o.ResultDetail);
             var output = sb.ToString();
             foreach (var secret in secrets ?? new string[0])
                 if (!string.IsNullOrEmpty(secret)) output = output.Replace(secret, "[redacted]");
@@ -916,6 +934,7 @@ namespace EightWest.Agent
 
             bool identityFailed = false;
             bool credsAttempted = false, promptCredsAttempted = false;
+            bool stagedFolderLeft = false;
 
             while (true)
             {
@@ -923,7 +942,8 @@ namespace EightWest.Agent
                     payload.AllowInteractive, ConsoleUserPresent(), prompt.State);
                 if (mode == AuthMode.GiveUp)
                     return new TargetOutcome(ip, OutcomeKind.AuthFailed,
-                        AuthFailedDetail(true, credsAttempted, promptCredsAttempted, prompt.State.PromptCancelled));
+                        AuthFailedDetail(true, credsAttempted, promptCredsAttempted, prompt.State.PromptCancelled))
+                        { StagedFolderLeft = stagedFolderLeft };
 
                 if (mode == AuthMode.Interactive)
                 {
@@ -939,6 +959,8 @@ namespace EightWest.Agent
                 var user = mode == AuthMode.PromptCreds ? prompt.User : (useCreds ? payload.CredUser : null);
                 var pass = mode == AuthMode.PromptCreds ? prompt.Pass : (useCreds ? payload.CredPass : null);
                 var res = AttemptInstall(ip, useCreds, user, pass, installer, properties);
+                stagedFolderLeft |= res.StagedFolderLeft;
+                res.StagedFolderLeft = stagedFolderLeft;
                 if (res.Kind != OutcomeKind.AuthFailed) return res;
                 prompt.State = RejectAuth(prompt.State, mode);
                 if (useCreds)
@@ -980,6 +1002,7 @@ namespace EightWest.Agent
             bool connected = false;
             bool directoryCreated = false;
             bool msiCreated = false;
+            TargetOutcome outcome = null;
             try
             {
                 if (useCreds)
@@ -994,7 +1017,7 @@ namespace EightWest.Agent
                     // to these locals, never logged, and GC-collected.
                     int rc = WNetConnect(share, new string(user), new string(pass));
                     if (rc != 0)
-                        return new TargetOutcome(ip,
+                        return outcome = new TargetOutcome(ip,
                             IsSmbAuthError(rc) ? OutcomeKind.AuthFailed : OutcomeKind.Failed,
                             "smb connect failed (win32 " + rc + ")");
                     connected = true;
@@ -1006,7 +1029,7 @@ namespace EightWest.Agent
                 directoryCreated = true;
                 if (!IsTargetStagingPolicy(File.GetAttributes(staging.Directory),
                     Directory.GetAccessControl(staging.Directory, AccessControlSections.Owner | AccessControlSections.Access)))
-                    return new TargetOutcome(ip, OutcomeKind.Failed, "copy/exec failed (unsafe staging directory)");
+                    return outcome = new TargetOutcome(ip, OutcomeKind.Failed, "copy/exec failed (unsafe staging directory)");
                 using (var destination = new FileStream(staging.Msi, FileMode.CreateNew, FileAccess.Write, FileShare.None))
                 {
                     msiCreated = true;
@@ -1015,37 +1038,46 @@ namespace EightWest.Agent
 
                 string wmiError;
                 int exitCode;
-                var wr = WmiProductInstall(ip, staging.PackageLocation, properties, useCreds, user, pass,
+                var wr = WmiProductInstall(staging, properties, useCreds, user, pass,
                                            out exitCode, out wmiError);
-                if (wr == WmiResult.AuthFailed) return new TargetOutcome(ip, OutcomeKind.AuthFailed, "");
+                if (wr == WmiResult.AuthFailed) return outcome = new TargetOutcome(ip, OutcomeKind.AuthFailed, "");
                 if (wr == WmiResult.Success)
-                    return new TargetOutcome(ip, KindForExitCode(exitCode), DetailForExitCode(exitCode));
+                    return outcome = new TargetOutcome(ip, KindForExitCode(exitCode), DetailForExitCode(exitCode));
                 if (wr == WmiResult.Failed)
-                    return new TargetOutcome(ip, OutcomeKind.Failed, "wmi install failed (" + Short(wmiError) + ")");
+                    return outcome = new TargetOutcome(ip, OutcomeKind.Failed, "wmi install failed (" + Short(wmiError) + ")");
 
                 // WmiResult.Unavailable: this target cannot run Win32_Product at all.
-                return new TargetOutcome(ip, OutcomeKind.Failed, InstallerUnreachableDetail);
+                return outcome = new TargetOutcome(ip, OutcomeKind.Failed, InstallerUnreachableDetail);
             }
             catch (Exception ex)
             {
-                if (IsAccessDenied(ex)) return new TargetOutcome(ip, OutcomeKind.AuthFailed, "");
-                return new TargetOutcome(ip, OutcomeKind.Failed, "copy/exec failed (" + ex.GetType().Name + ")");
+                if (IsAccessDenied(ex)) return outcome = new TargetOutcome(ip, OutcomeKind.AuthFailed, "");
+                return outcome = new TargetOutcome(ip, OutcomeKind.Failed, "copy/exec failed (" + ex.GetType().Name + ")");
             }
             finally
             {
                 // Remove only objects created by this attempt, before disconnecting SMB.
-                // The staged MSI carries no key. Cleanup failures are reported, never hidden.
-                if (directoryCreated)
+                // A timed-out WMI call may still have the MSI open. Keep the locked ACL and
+                // mark the returned object (also when returning through this finally block).
+                if (directoryCreated && !TryCleanupTargetStaging(staging.Directory, staging.Msi, msiCreated))
                 {
-                    try
-                    {
-                        if (msiCreated) File.Delete(staging.Msi);
-                        Directory.Delete(staging.Directory, recursive: false);
-                    }
-                    catch (Exception ex) { Log.Warn("lan_deploy " + ip + ": staging cleanup failed (" + ex.GetType().Name + ")"); }
+                    if (outcome != null) outcome.StagedFolderLeft = true;
+                    Log.Warn("lan_deploy " + ip + ": staged folder left");
                 }
                 if (connected) try { WNetCancelConnection2(share, 0, true); } catch { }
             }
+        }
+
+        /// <summary>Only call for a directory this attempt created. Failure never relaxes its ACL.</summary>
+        public static bool TryCleanupTargetStaging(string directory, string msi, bool msiCreated)
+        {
+            try
+            {
+                if (msiCreated) File.Delete(msi);
+                Directory.Delete(directory, recursive: false);
+                return true;
+            }
+            catch { return false; }
         }
 
         // CreateDirectoryW fails with ERROR_ALREADY_EXISTS instead of returning an existing
@@ -1204,13 +1236,22 @@ namespace EightWest.Agent
         /// (with the enrollment key) is a method argument, so it appears on no process command line
         /// on the target. The call is synchronous and returns the Windows Installer exit code.
         /// </summary>
-        private static WmiResult WmiProductInstall(string ip, string packagePath, string properties, bool useCreds,
+        private static WmiResult WmiProductInstall(TargetStagingPaths staging, string properties, bool useCreds,
             char[] user, char[] pass, out int exitCode, out string error)
         {
             exitCode = -1; error = "";
             try
             {
-                var scope = ConnectScope(ip, useCreds, user, pass);
+                var scope = ConnectScope(staging.Ip, useCreds, user, pass);
+                string packagePath;
+                // Win32_OperatingSystem is a singleton. Use the same authenticated remote
+                // scope for the Windows directory and Install; admin$ is not always C:\Windows.
+                using (var os = new ManagementObject(scope, new ManagementPath("Win32_OperatingSystem=@"),
+                    new ObjectGetOptions { Timeout = TimeSpan.FromSeconds(60) }))
+                {
+                    os.Get();
+                    packagePath = staging.PackageLocation(os["WindowsDirectory"] as string);
+                }
                 using (var cls = new ManagementClass(scope, new ManagementPath("Win32_Product"), null))
                 {
                     var inParams = cls.GetMethodParameters("Install");
