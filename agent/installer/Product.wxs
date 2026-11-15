@@ -129,6 +129,12 @@
     <CustomAction Id="PreservePortal64" Property="PORTAL" Value="[EXISTINGPORTAL64]" />
     <CustomAction Id="MarkPortalDefaultedForLegacyFile"
                   Property="PORTALDEFAULTEDFORLEGACYFILE" Value="1" />
+    <!-- The marker is decided ONLY in the execute sequence, from a clean 0. With the key locked to
+         SYSTEM + Administrators, a non-elevated interactive upgrade's UI-sequence search cannot read
+         the existing PortalUrl; deciding there would carry a wrong marker of 1 into the server (the
+         property is Secure). The reset below also discards any value passed on the command line. -->
+    <CustomAction Id="ResetPortalDefaultedForLegacyFile"
+                  Property="PORTALDEFAULTEDFORLEGACYFILE" Value="0" />
     <!-- Commit custom actions are queued before InstallFinalize but execute only after the
          transaction commits. The agent uses this non-secret marker as the deletion gate for
          legacy config.json/Registry32 data; failure is fail-safe (the old source is retained). -->
@@ -151,7 +157,8 @@
       <Custom Action="CloseCompanionBeforeMaintenance" Sequence="1510"
               Condition="NOT UPGRADINGPRODUCTCODE" />
       <InstallExecute After="CloseCompanionBeforeMaintenance" />
-      <Custom Action="MarkPortalDefaultedForLegacyFile" After="AppSearch"
+      <Custom Action="ResetPortalDefaultedForLegacyFile" After="AppSearch" />
+      <Custom Action="MarkPortalDefaultedForLegacyFile" After="ResetPortalDefaultedForLegacyFile"
               Condition='NOT EXISTINGPORTAL32 AND NOT EXISTINGPORTAL64 AND PORTAL = "https://support.8westit.com"' />
       <Custom Action="PreserveEnrollKey32" After="MarkPortalDefaultedForLegacyFile"
               Condition='EXISTINGENROLLKEY32 AND NOT EXISTINGENROLLKEY64 AND ENROLLKEY = "$(EnrollDefault)"' />
@@ -165,9 +172,8 @@
               Condition='NOT (REMOVE~="ALL")' />
     </InstallExecuteSequence>
     <InstallUISequence>
-      <Custom Action="MarkPortalDefaultedForLegacyFile" After="AppSearch"
-              Condition='NOT EXISTINGPORTAL32 AND NOT EXISTINGPORTAL64 AND PORTAL = "https://support.8westit.com"' />
-      <Custom Action="PreserveEnrollKey32" After="MarkPortalDefaultedForLegacyFile"
+      <!-- No MarkPortalDefaultedForLegacyFile here: see ResetPortalDefaultedForLegacyFile. -->
+      <Custom Action="PreserveEnrollKey32" After="AppSearch"
               Condition='EXISTINGENROLLKEY32 AND NOT EXISTINGENROLLKEY64 AND ENROLLKEY = "$(EnrollDefault)"' />
       <Custom Action="PreserveEnrollKey64" After="PreserveEnrollKey32"
               Condition='EXISTINGENROLLKEY64 AND ENROLLKEY = "$(EnrollDefault)"' />
@@ -236,7 +242,14 @@
 
       <!-- Config the service reads at startup. -->
       <Component Id="cmpRegConfig" Guid="D058C9C3-2862-4477-A153-EE7CED8D5232" Bitness="always64">
-        <RegistryKey Root="HKLM" Key="SOFTWARE\8WestIT\Agent">
+        <!-- The key holds the EnrollKey. Under the default HKLM\SOFTWARE ACL every signed-in user
+             could read it, so the installer creates the key with a protected DACL: SYSTEM and
+             Administrators full control, nothing inherited (MsiLockPermissionsEx; the util
+             extension's PermissionEx only ADDS entries and cannot drop the inherited Users read).
+             The service re-applies and verifies the same ACL at every start (AgentRegistryAcl.cs),
+             which also covers computers upgraded from a build that left the key open. -->
+        <RegistryKey Root="HKLM" Key="SOFTWARE\8WestIT\Agent" ForceCreateOnInstall="yes">
+          <PermissionEx Id="pxAgentRegistryKey" Sddl="D:PAI(A;CI;KA;;;SY)(A;CI;KA;;;BA)" />
           <RegistryValue Type="string" Name="PortalUrl" Value="[PORTAL]" KeyPath="yes" />
           <RegistryValue Type="string" Name="EnrollKey" Value="[ENROLLKEY]" />
           <RegistryValue Type="string" Name="PortalDefaultedForLegacyFile"

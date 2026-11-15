@@ -46,13 +46,13 @@ function lan_deploy_queue(array $post, array $user): array
     // T-SR remediation round 2 (2026-08-10): $clientId is untrusted POST input and feeds THREE
     // reads below (the node sweep, the enrollment-key lookup, and the credential's client match).
     // Validating it ONCE here is the root-cause fix — otherwise each read has to be defended
-    // separately and the next one added silently is not. A client-less deploy (clientId 0) stays
-    // legal, as it was: the reads then use `<=> NULL` and the seam still bounds them.
-    if ($clientId > 0) {
-        $co = tenant_prepare(db(), 'SELECT id FROM clients WHERE id = ? AND tenant_id = ?');
-        $co->execute([$clientId, tenant_require()]);
-        if (!$co->fetch()) return ['err', 'Pick a valid client.'];
-    }
+    // separately and the next one added silently is not. A deploy always names a client of this
+    // tenant: a client-less enrollment key or node has no tenant of its own, so it is never usable.
+    $tenantId = tenant_require();
+    if ($clientId <= 0) return ['err', 'Pick a client.'];
+    $co = tenant_prepare(db(), 'SELECT id FROM clients WHERE id = ? AND tenant_id = ?');
+    $co->execute([$clientId, $tenantId]);
+    if (!$co->fetch()) return ['err', 'Pick a valid client.'];
     $s24 = (string)($post['s24'] ?? '');
     if (!preg_match('/^\d{1,3}\.\d{1,3}\.\d{1,3}$/', $s24)) return ['err', 'Bad network.'];
     $depId  = (int)($post['deployment_id'] ?? 0);
@@ -63,13 +63,8 @@ function lan_deploy_queue(array $post, array $user): array
     // T-SR: every lan_nodes read must be scoped to this tenant via clients.
     $targets = [];
     if (!empty($post['target_node'])) {
-        $s = tenant_prepare(db(),
-            'SELECT n.ip, n.os_guess, n.is_online, n.matched_agent_id FROM lan_nodes n
-             JOIN clients c ON c.id = n.client_id AND c.tenant_id = ?
-             WHERE n.id = ?'
-        );
-        $s->execute([tenant_require(), (int)$post['target_node']]);
-        $n = $s->fetch();
+        // The node must belong to the posted client, not just to this tenant.
+        $n = lan_deploy_target_node(db(), (int)$post['target_node'], $clientId, $tenantId);
         if ($n && lan_node_deployable($n)) $targets[] = (string)$n['ip'];
     } else {
         // T-SR: every lan_nodes read must be scoped to this tenant via clients.
@@ -78,22 +73,23 @@ function lan_deploy_queue(array $post, array $user): array
              JOIN clients c ON c.id = n.client_id AND c.tenant_id = ?
              WHERE n.client_id <=> ? AND n.ip LIKE ? AND n.is_online = 1'
         );
-        $s->execute([tenant_require(), $clientId ?: null, $s24 . '.%']);
+        $s->execute([$tenantId, $clientId, $s24 . '.%']);
         foreach ($s->fetchAll() as $n) { if (lan_node_deployable($n)) $targets[] = (string)$n['ip']; }
     }
     if (!$targets) return ['err', 'No deployable targets (need online Windows nodes without an agent).'];
 
     // Deployment (enrollment key): must belong to this client and be usable right now.
-    $d = db()->prepare('SELECT * FROM enrollment_keys WHERE id = ? AND client_id <=> ?');
-    $d->execute([$depId, $clientId ?: null]);
-    $dep = $d->fetch() ?: null;
+    $dep = lan_deploy_deployment_row(db(), $depId, $clientId, $tenantId);
     if (!id_row_is_valid($dep, time())) return ['err', 'Pick a valid, active deployment for that client.'];
 
     // Optional credential: must belong to this client (the claim path re-verifies against the
     // SENDER agent's client before decrypting).
     if ($credId > 0) {
-        $c = db()->prepare('SELECT client_id FROM lan_deploy_creds WHERE id = ?');
-        $c->execute([$credId]);
+        $c = tenant_prepare(db(),
+            'SELECT cr.client_id FROM lan_deploy_creds cr
+               JOIN clients c ON c.id = cr.client_id AND c.tenant_id = ?
+              WHERE cr.id = ?');
+        $c->execute([$tenantId, $credId]);
         $crow = $c->fetch();
         if (!$crow || (int)$crow['client_id'] !== $clientId) return ['err', 'That credential does not belong to this client.'];
     }
@@ -113,7 +109,7 @@ function lan_deploy_queue(array $post, array $user): array
     $sha = hash('sha256', substr_replace($bytes, strtolower((string)$dep['key_value']), $pos, 64));
 
     // Sender: an online, job-capable agent on the targets' own /24.
-    $sender = lan_wol_sender_for(db(), $clientId ?: null, $targets[0]);
+    $sender = lan_wol_sender_for(db(), $clientId, $targets[0], $tenantId);
     if ($sender === null) return ['err', 'No online agent on ' . $s24 . '.0/24 to run the deployment.'];
 
     $ticket = id_make_install_ticket(id_derive_subkey((string)cfg('app_secret', '')), (int)$dep['id'],
@@ -255,9 +251,11 @@ $credsByClient = [];
 $allClients = [];
 if ($isAdmin && $deployOn) {
     $allClients = tenant_query(db(), 'SELECT id, name FROM clients WHERE tenant_id = ? ORDER BY name', [tenant_require()])->fetchAll();
-    foreach (db()->query(
-        'SELECT id, client_id, label, site, bundle_rustdesk, expires_at FROM enrollment_keys
-         WHERE is_active = 1 ORDER BY label'
+    // Only this tenant's clients' deployments (a client-less key has no tenant and is never offered).
+    foreach (tenant_query(db(),
+        'SELECT k.id, k.client_id, k.label, k.site, k.bundle_rustdesk, k.expires_at FROM enrollment_keys k
+           JOIN clients c ON c.id = k.client_id AND c.tenant_id = ?
+          WHERE k.is_active = 1 ORDER BY k.label', [tenant_require()]
     )->fetchAll() as $d) {
         if (!empty($d['expires_at']) && strtotime($d['expires_at'] . ' UTC') < time()) continue;
         $depsByClient[(int)$d['client_id']][] = $d;

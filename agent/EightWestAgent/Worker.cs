@@ -237,6 +237,14 @@ namespace EightWest.Agent
                     if (!dataAclOk)
                         Log.Warn("The agent's data folder could not be restricted to SYSTEM and Administrators ("
                             + dataAclReason + "). Its files may be readable by signed-in users.");
+                    // HKLM\SOFTWARE\8WestIT\Agent holds the EnrollKey; under the default ACL any signed-in
+                    // user can read it. Only this service and the installer read the key, so it is made
+                    // SYSTEM + Administrators only at every start. Values are never read here.
+                    var registryAcl = AgentRegistryAcl.Apply();
+                    RuntimeDiagnostics.Phase("agent_registry_acl_checked", registryAcl);
+                    if (AgentRegistryAcl.NeedsAttention(registryAcl))
+                        Log.Warn("The agent's registry key could not be restricted to SYSTEM and Administrators ("
+                            + registryAcl + "). The enrollment key may still be readable by signed-in users.");
                     _cfg = Config.Load();
                     RuntimeDiagnostics.Phase("config_loaded",
                         "portal_configured=" + (!string.IsNullOrEmpty(_cfg.PortalUrl) ? "true" : "false"));
@@ -244,6 +252,20 @@ namespace EightWest.Agent
                     _state = AgentState.Load();
                     RuntimeDiagnostics.Phase("state_loaded",
                         "enrolled=" + (_state.IsEnrolled ? "true" : "false"));
+                    // Remember the real enrollment key, or put it back if an installer left its
+                    // placeholder (EnrollKeyGuard). The key itself is never logged.
+                    var enrollKeyGuard = EnrollKeyGuard.Apply(_state);
+                    RuntimeDiagnostics.Phase("enroll_key_guard_checked", enrollKeyGuard);
+                    if (enrollKeyGuard == "restored")
+                    {
+                        Log.Warn("The enrollment key in the registry was missing or an installer placeholder. "
+                            + "It was restored from the agent's saved copy.");
+                        _cfg = Config.Load();   // pick the restored key up for this run
+                    }
+                    else if (enrollKeyGuard.StartsWith("failed:", StringComparison.Ordinal))
+                    {
+                        Log.Warn("The enrollment key check could not run (" + enrollKeyGuard + ").");
+                    }
                     EnsureRustDeskManager();
                     PatchManager.Init(_cfg.PortalUrl, () => _state.AuthToken);   // patch jobs self-report
                     WingetManager.Init(_cfg.PortalUrl, () => _state.AuthToken);  // winget jobs self-report

@@ -46,6 +46,9 @@ namespace EightWest.Agent
         /// <summary>The agent version that re-enrolled to retire any token the realtime backend may
         /// have seen before hello v2 ("" = not yet). Set only after a successful re-enrollment.</summary>
         public string TokenRotatedForVersion { get; set; } = "";
+        /// <summary>The last real enrollment key seen in the registry (EnrollKeyGuard). Kept here, in the
+        /// machine-only state file, so an installer placeholder can be undone. Never logged.</summary>
+        public string LastGoodEnrollKey { get; set; } = "";
         public string RustDeskPassword { get; set; } = "";
 
         /// <summary>
