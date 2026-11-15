@@ -68,6 +68,9 @@ jobs:
           dotnet build agent/EndpointRuntime.Tests/EndpointRuntime.Tests.csproj -c Release --nologo
           if ($LASTEXITCODE -ne 0) { throw 'Endpoint runtime harness build failed' }
           Write-EndpointProcessSnapshot 'after-runtime-build'
+          # The junction fixture on its own: a real junction, bounded retries on slowness, no retry on failure.
+          & ./agent/EndpointRuntime.Tests/bin/Release/net48/EndpointRuntime.Tests.exe --junction-selftest
+          if ($LASTEXITCODE -ne 0) { throw 'Junction fixture self-test failed' }
           try {
             & ./agent/EndpointRuntime.Tests/bin/Release/net48/EndpointRuntime.Tests.exe $runtime --tty-unavailable
             if ($LASTEXITCODE -ne 0) { throw 'Pinned runtime contract tests failed' }
