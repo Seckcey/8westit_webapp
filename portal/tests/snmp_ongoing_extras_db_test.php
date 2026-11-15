@@ -396,6 +396,13 @@ try{
     $samplesBefore=(int)$pdo->query('SELECT COUNT(*) FROM network_device_metric_samples WHERE tenant_id=1')->fetchColumn();
     $hc=snmp_health_claim($pdo,10);$hcLease=$hc['lease']??[];
     $hm=($hc['status']??'')==='assigned'?snmp_health_materialize_assignment($pdo,10,$bearer,$hcLease):[];
+    /* The agent renews mid-run, exactly as /api/snmp_collector.php calls it: no explicit settings.
+       Production 2026-11-15: this renewal read the switch through the hermetic path, saw discovery
+       on without a scope, and cancelled its own run with 0 targets every minute. */
+    $hr=$hm===[]?[]:snmp_health_pilot_renew($pdo,10,(string)$hcLease['lease_token'],(int)$hcLease['generation']);
+    $runAfterRenew=$hm===[]?'':(string)$pdo->query('SELECT run_status FROM network_poll_runs WHERE id='.(int)$hm['run_id'])->fetchColumn();
+    ox_t('with scanning on, a mid-run health renewal through the production path renews and keeps the run running',
+        ($hr['status']??'')==='renewed'&&$runAfterRenew==='running');
     $hs=$hm!==[]?snmp_health_ingest_report($pdo,10,$healthReport($hcLease,$hm)):[];
     $polled=array_map(static fn(array$t):int=>(int)$t['device_id'],$hcLease['targets']??[]);
     $nextAfter=$polled===[]?[]:$pdo->query('SELECT next_poll_at FROM network_device_poll_state WHERE tenant_id=1 AND device_id IN ('
@@ -441,10 +448,21 @@ try{
     $pdo->prepare('UPDATE network_device_poll_state SET next_poll_at=? WHERE tenant_id=1 AND device_id IN (1,2)')
         ->execute([$c6->modify('-60 seconds')->format('Y-m-d H:i:s')]);
     $h7=snmp_health_claim($pdo,10,$c6);$h7Done=($h7['status']??'')==='assigned'&&$completeHealth($h7);
-    $i7=snmp_interface_claim($pdo,10,$c6);
-    if(($i7['status']??'')==='assigned')snmp_interface_release($pdo,10,(string)$i7['lease']['lease_token'],(int)$i7['lease']['generation']);
-    $l7=snmp_lldp_claim($pdo,10,$c6);
-    if(($l7['status']??'')==='assigned')snmp_lldp_release($pdo,10,(string)$l7['lease']['lease_token'],(int)$l7['lease']['generation']);
+    /* Port listing and link mapping also renew mid-run through the production path, with scanning on. */
+    $i7=snmp_interface_claim($pdo,10,$c6);$i7Renew=[];
+    if(($i7['status']??'')==='assigned'){
+        snmp_interface_materialize_assignment($pdo,10,$bearer,$i7['lease'],null,null,$c6);
+        $i7Renew=snmp_interface_renew($pdo,10,(string)$i7['lease']['lease_token'],(int)$i7['lease']['generation'],$c6->modify('+30 seconds'));
+        snmp_interface_release($pdo,10,(string)$i7['lease']['lease_token'],(int)$i7['lease']['generation']);
+    }
+    $l7=snmp_lldp_claim($pdo,10,$c6);$l7Renew=[];
+    if(($l7['status']??'')==='assigned'){
+        snmp_lldp_materialize_assignment($pdo,10,$bearer,$l7['lease'],null,null,$c6);
+        $l7Renew=snmp_lldp_renew($pdo,10,(string)$l7['lease']['lease_token'],(int)$l7['lease']['generation'],$c6->modify('+30 seconds'));
+        snmp_lldp_release($pdo,10,(string)$l7['lease']['lease_token'],(int)$l7['lease']['generation']);
+    }
+    ox_t('with scanning on, port listing and link mapping renew mid-run through the production path',
+        ($i7Renew['status']??'')==='renewed'&&($l7Renew['status']??'')==='renewed');
     $gate7=snmp_health_monitoring_gate_status_current();
     ox_t('while another client scans, RPM health polls, port listing and link mapping all keep running on agent 10',
         ($otherScan['status']??'')==='assigned'&&(int)($otherScan['lease']['profile_id']??0)===6
@@ -463,7 +481,8 @@ try{
     $pdo->exec('UPDATE network_scan_profiles SET is_enabled=0 WHERE tenant_id=1 AND id=6');
 
     /* 7. Stop cancels interface and LLDP runs on the ongoing kind. */
-    $stopClock=$now->modify('+9000 seconds');
+    /* Past 6c's interface (15 min) and link-mapping (1 h) runs, so both are due again here. */
+    $stopClock=$now->modify('+12500 seconds');
     $pdo->prepare('UPDATE agents SET last_seen_at=? WHERE id=10')->execute([$stopClock->format('Y-m-d H:i:s')]);
     $writeState(snmp_health_admission_with_opt_in(snmp_health_admission_with_opt_in($admission,'interfaces_enabled',[1]),
         'lldp_topology_enabled',[2]));
