@@ -15,7 +15,10 @@ function desktop_control_task(PDO $pdo,array $scope,array $binding,string $opera
         ||($input['session_id']!==null&&!desktop_id($input['session_id']))||!desktop_text($input['intent'],2000)||!desktop_text($input['display_name'],200))throw new DesktopRefused('invalid_request',400);
     return desktop_transaction($pdo,static function()use($pdo,$scope,$binding,$operation,$input):array{
         $agent=mp_co_agent($pdo,$binding+$scope,$input['device_reference'],mp_cp_config(cfg('customer_portal',[]))['secret']);
-        desktop_agent($pdo,$binding['tenant_id'],(int)$agent['id']);
+        // A Mac is locked as a companion; only a control-capable Mac pairing goes on (Cancel always may).
+        $device=desktop_agent($pdo,$binding['tenant_id'],(int)$agent['id'],true,true);
+        $mac=mp_agent_platform($device)==='macos'&&$operation!=='control_cancel';
+        if($mac&&!desktop_agent_is_mac_control($device))throw new DesktopRefused('unsupported_platform',409);
         $values=[$binding['tenant_id'],$binding['client_id'],$agent['id']];if($input['session_id']!==null)$values[]=$input['session_id'];
         $rows=tenant_query($pdo,"SELECT * FROM desktop_interactive_sessions WHERE tenant_id=? AND client_id=? AND agent_id=? AND state NOT IN ('pairing','expired','revoked') AND expires_at>UTC_TIMESTAMP()"
             .($input['session_id']===null?'':' AND session_id=?').' FOR UPDATE',$values)->fetchAll(PDO::FETCH_ASSOC);
@@ -24,6 +27,7 @@ function desktop_control_task(PDO $pdo,array $scope,array $binding,string $opera
         if($matched!==[])$rows=$matched;
         if(count($rows)!==1)throw new DesktopRefused(count($rows)>1?'companion_ambiguous':'companion_offline');
         $session=desktop_session($pdo,$rows[0]['session_id'],$binding['tenant_id'],$binding['client_id']);
+        if($mac&&!desktop_mac_control($pdo,$device,$session))throw new DesktopRefused('unsupported_platform',409);
         $start=$input;unset($start['device_reference']);$start['session_id']=$session['session_id'];$start['allowed_origins']=[];
         if($operation!=='control_start'){
             if($session['task_request_key']!==$input['request_key']||!desktop_control_v2($session)
@@ -48,11 +52,18 @@ function desktop_control_authority(PDO $pdo,array $session,?string $application=
 {
     if(!desktop_control_v2($session))return;
     if(!endpoint_terminal_installed($pdo))throw new DesktopRefused('desktop_upgrade_required');
-    desktop_authority($pdo,$session,true,true);
+    $agent=desktop_authority($pdo,$session,true,true);
     $actor=json_decode($session['actor_scope_json'],true,12,JSON_THROW_ON_ERROR);
     $personal=endpoint_terminal_personal($pdo,$session+['subject'=>$actor['subject']]);
     if($application===null){if(!$personal['browser']&&!$personal['desktop'])throw new DesktopRefused('tool_restriction',403);}
-    elseif(!$personal[in_array(strtolower($application),['chrome','msedge'],true)?'browser':'desktop'])throw new DesktopRefused('tool_restriction',403);
+    elseif(!$personal[desktop_browser_application($application,mp_agent_platform($agent))?'browser':'desktop'])throw new DesktopRefused('tool_restriction',403);
+}
+/** Chrome and Edge by their Windows process names; a Mac also knows them by app name and bundle ID. */
+function desktop_browser_application(string $application,string $platform):bool
+{
+    $browsers=['chrome','msedge'];
+    if($platform==='macos')array_push($browsers,'google chrome','microsoft edge','com.google.chrome','com.microsoft.edgemac');
+    return in_array(strtolower($application),$browsers,true);
 }
 function desktop_window_inventory(array $input,int $now):array
 {

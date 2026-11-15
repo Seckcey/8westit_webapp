@@ -22,7 +22,11 @@ function desktop_projection(array $row,?PDO $pdo=null,?array $verifiedBinding=nu
     if($verifiedBinding!==null)$result['device_reference']=mp_cp_device_reference(
         (int)$row['agent_id'],$verifiedBinding,mp_cp_config(cfg('customer_portal',[]))['secret']);
     if(desktop_control_v2($row))$result['control_version']=2;
-    if($pdo!==null&&desktop_cua_available($pdo,$row))$result['desktop_engine']=MP_CUA_CONTRACT;
+    if($pdo!==null&&desktop_cua_available($pdo,$row)){
+        // A Mac offers the engine only while its pairing still holds computer control.
+        $agent=desktop_session_agent($pdo,$row);
+        if(mp_agent_platform($agent??[])!=='macos'||desktop_mac_control($pdo,$agent,$row))$result['desktop_engine']=MP_CUA_CONTRACT;
+    }
     if($pdo!==null&&$row['state']==='stopped'){
         $event=tenant_query($pdo,"SELECT details_json FROM desktop_interactive_events WHERE tenant_id=? AND session_id=? AND task_id=? AND event='stopped' ORDER BY id DESC LIMIT 1",
             [$row['tenant_id'],$row['session_id'],$row['task_id']])->fetchColumn();
@@ -63,6 +67,11 @@ function desktop_service_dispatch(PDO $pdo,array $request,?callable $reviewProvi
         default=>throw new DesktopRefused('unsupported_action',400),
     };
     if(!desktop_keys($input,$keys))throw new DesktopRefused('invalid_request',400);
+    // Legacy input and launch are reviewed before their transaction. A Mac never reaches either
+    // reviewer: both stay Windows-only, and the locked gate below decides again.
+    if(in_array($action,['action','launch'],true)&&desktop_session_platform($pdo,
+        desktop_session($pdo,(string)$input['session_id'],$binding['tenant_id'],$binding['client_id'],false))==='macos')
+        throw new DesktopRefused('unsupported_platform',409);
     $review=match($action){
         'action'=>desktop_control_review($pdo,$scope,$binding,$input,$reviewProvider),
         'launch'=>desktop_control_launch_review($pdo,$scope,$binding,$input,$reviewProvider),
@@ -72,8 +81,10 @@ function desktop_service_dispatch(PDO $pdo,array $request,?callable $reviewProvi
         // Always lock the agent before its session, including the native side.
         $unlocked=desktop_session($pdo,(string)$input['session_id'],$binding['tenant_id'],$binding['client_id'],false);
         $deviceAgent=desktop_agent($pdo,$binding['tenant_id'],(int)$unlocked['agent_id'],true,true);
-        // A Mac pairing is chat-only: Safeharbor may bind, read, renew, stop or sign it out, never start work.
-        if(mp_agent_platform($deviceAgent)==='macos'&&!in_array($action,['bind','state','renew','stop','sign_out'],true))
+        // Safeharbor may bind, read, renew, stop or sign out any Mac pairing. Only a control-capable Mac
+        // pairing may also relay westy-cua-v1 calls; legacy v1 work stays Windows-only for every Mac.
+        if(mp_agent_platform($deviceAgent)==='macos'&&!in_array($action,['bind','state','renew','stop','sign_out'],true)
+            &&!(in_array($action,['cua','cua_result'],true)&&desktop_mac_control($pdo,$deviceAgent,$unlocked)))
             throw new DesktopRefused('unsupported_platform',409);
         $session=desktop_session($pdo,$unlocked['session_id'],$binding['tenant_id'],$binding['client_id']);
         if($action==='bind'){
@@ -194,9 +205,13 @@ function desktop_start(PDO $pdo,array $session,array $input,bool $automatic=fals
     $installed=endpoint_terminal_installed($pdo);
     if($automatic){
         if(!$installed)throw new DesktopRefused('desktop_upgrade_required');
-        $present=tenant_query($pdo,'SELECT policy_version FROM endpoint_shell_presence WHERE tenant_id=? AND agent_id=? AND session_id=? AND last_seen_at>UTC_TIMESTAMP()-INTERVAL 15 SECOND',
-            [$session['tenant_id'],$session['agent_id'],$session['session_id']])->fetchColumn();
-        if((int)$present!==2)throw new DesktopRefused('desktop_upgrade_required');
+        // Windows proves its v2 peer through current terminal presence. A Mac never runs the terminal
+        // runtime; the control authority below admits it only for a Westy Companion for Mac 0.2 pairing.
+        if(desktop_session_platform($pdo,$session)!=='macos'){
+            $present=tenant_query($pdo,'SELECT policy_version FROM endpoint_shell_presence WHERE tenant_id=? AND agent_id=? AND session_id=? AND last_seen_at>UTC_TIMESTAMP()-INTERVAL 15 SECOND',
+                [$session['tenant_id'],$session['agent_id'],$session['session_id']])->fetchColumn();
+            if((int)$present!==2)throw new DesktopRefused('desktop_upgrade_required');
+        }
         desktop_control_authority($pdo,array_replace($session,['control_version'=>2]));
     }
     $task=bin2hex(random_bytes(16));$epoch=bin2hex(random_bytes(16));

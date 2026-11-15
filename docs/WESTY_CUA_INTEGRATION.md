@@ -96,6 +96,57 @@ Cua recording starts disabled in this pinned source; Westy does not enable it
 as part of initialization. Any user-requested recording has the upstream
 driver's own file behavior, separate from the transient Westy relay.
 
+## Macs
+
+A Mac uses the same `westy-cua-v1` flow as Windows, through the macOS build of the same
+pinned Cua Driver 0.34.0. The portal decides which Mac pairings may use it:
+
+| Mac pairing | Allowed |
+| --- | --- |
+| Westy Companion for Mac 0.1, on any agent | Chat only: pairing, presence, and Safeharbor's `bind`, `state`, `renew` and `stop`. |
+| Westy Companion for Mac 0.2, on an agent that does not advertise `macos_westy_control` | Chat only, as above. |
+| Westy Companion for Mac 0.2, on a stable Mac agent 0.7.0 or later that advertises `macos_westy_control` | Chat, plus computer control: Safeharbor's `control_start`, `control_activate`, `control_result`, `control_cancel`, `cua` and `cua_result`, and the Companion's `poll`, `lease`, `activate`, `decline`, `stop`, `cua_ready` and `cua_result`. |
+
+- The pairing records its Companion version on its `pairing_created` event, so there is no
+  schema change. The agent's advertisement is checked again on every call. An agent that stops
+  advertising control loses it at once: `state` no longer offers the engine, and `poll`, `lease`
+  and `cua` are refused. Stop and Cancel always work.
+- Every other operation is refused for every Mac with `unsupported_platform`: Safeharbor's legacy
+  `start`, `start_auto`, `action`, `observe`, `windows`, `select`, `launch`, `observation` and
+  `result`, and the Companion's `consent`, `windows`, `observation`, `approval`, `result`, `shell_*`
+  and `terminal_*`. The shell and terminal services keep refusing every Mac at their own device
+  check (`device_unavailable`). A Mac never runs the terminal runtime or the shell compiler.
+- Before a task starts, Windows proves its v2 Companion through current terminal presence. A Mac
+  proves it through its Companion 0.2 pairing on a control-capable agent instead.
+- After the Companion sends `cua_ready`, `state` reports `desktop_engine: "westy-cua-v1"`, and
+  `control_version: 2` for a task started with `control_start`, as on Windows.
+
+Browser use on a Mac covers Chrome and Edge with the person's real profile; Cua Driver does not
+support Safari. The portal knows them by process or app name (`Google Chrome`, `Microsoft Edge`)
+and by bundle ID (`com.google.Chrome`, `com.microsoft.edgemac`), ignoring case, as well as by the
+Windows process names. Windows still knows only `chrome` and `msedge`.
+
+`launch_app` on a Mac is checked against Cua Driver 0.34.0's closed macOS schema
+([`launch_app.rs`](https://github.com/trycua/cua/blob/b0968e1b12834e485dda68789541a3cc57664a9f/libs/cua-driver/rust/crates/platform-macos/src/tools/launch_app.rs)):
+`bundle_id`, `name`, `urls`, `webkit_inspector_port`, `creates_new_application_instance` and
+`additional_arguments`, plus the `session` argument upstream adds to every closed schema. Any other
+argument is refused, including the Windows `path`, `aumid` and `launch_path`.
+
+- `bundle_id` must be a reverse-DNS bundle ID.
+- `name` must be an app name of at most 128 characters with no path separators, a bundle ID, or
+  the path of an app directly inside `/Applications`, `/System/Applications` or
+  `/System/Applications/Utilities`.
+- AUMIDs (anything containing `!`) and `.exe` names are refused.
+- The app decides the category: a browser needs the person's Browser choice and any other app
+  their Desktop choice, on top of the existing Launch check. When both `bundle_id` and `name` are
+  given, `bundle_id` decides, because upstream launches it.
+- Upstream 0.34.0 has no path argument on macOS and looks `name` up inside its own Applications
+  folders, so it answers `APP_NOT_INSTALLED` for a path. Westy should send a bundle ID or an app name.
+
+On Windows the Companion keeps checking launch targets on the device, and the portal adds no Mac
+rule there. Mac control starts working only once a Mac agent 0.7.0 and Westy Companion for Mac 0.2
+are released and approved for the device, under the normal agent rollout rule.
+
 ## Stop, cleanup and failures
 
 While the control bar is shown, the edges of every monitor glow blue

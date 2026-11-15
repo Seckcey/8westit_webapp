@@ -9,9 +9,12 @@ require_once __DIR__.'/desktop_execution_guard.php';
 require_once __DIR__.'/capabilities.php';
 
 // Westy Companion for Mac 0.1 is chat-only: it may pair, report presence and be bound/renewed by
-// Safeharbor. Every screen, control, shell and terminal path keeps calling desktop_agent() strictly.
-const MP_DESKTOP_MAC_COMPANION_VERSIONS = ['0.1.0'];
+// Safeharbor. A 0.2 pairing may also run westy-cua-v1 computer control, but only while its agent
+// advertises macos_westy_control. Shell and terminal paths keep calling desktop_agent() strictly.
+const MP_DESKTOP_MAC_COMPANION_VERSIONS = ['0.1.0','0.2.0'];
 const MP_DESKTOP_MAC_COMPANION_CAPABILITY = 'macos_westy_companion';
+const MP_DESKTOP_MAC_CONTROL_VERSIONS = ['0.2.0'];
+const MP_DESKTOP_MAC_CONTROL_CAPABILITY = 'macos_westy_control';
 
 // Keep the matcher in its existing service file during per-file deployments.
 // The mutual require_once loads declarations once, including for cold callers.
@@ -54,14 +57,19 @@ function desktop_policy(PDO $pdo,bool $control): void
         || ($control && ($policy['capabilities']['computer_use']??null)!==true))
         throw new DesktopRefused('capability_disabled',403);
 }
-function desktop_agent(PDO $pdo,int $tenant,int $agent,bool $lock=true,bool $allowMacCompanion=false): array
+/**
+ * Lock one current device. A Mac is admitted only as a Westy Companion: for presence, binding, state
+ * and renewal ($allowMacCompanion), or for screen and control of exactly $macControlSession.
+ */
+function desktop_agent(PDO $pdo,int $tenant,int $agent,bool $lock=true,bool $allowMacCompanion=false,?array $macControlSession=null): array
 {
     if(tenant_require()!==$tenant)throw new DesktopRefused('tenant_mismatch',403);
     $query=$pdo->prepare("SELECT a.*,t.status AS tenant_status FROM agents a JOIN tenants t ON t.id=a.tenant_id
         WHERE a.tenant_id=? AND a.id=?".($lock?' FOR UPDATE':''));
     $query->execute([$tenant,$agent]);$row=$query->fetch(PDO::FETCH_ASSOC);
     $platformAllowed=is_array($row)&&(stripos((string)($row['os_name']??''),'windows')!==false
-        || ($allowMacCompanion&&desktop_agent_is_mac_companion($row)));
+        || ($allowMacCompanion&&desktop_agent_is_mac_companion($row))
+        || ($macControlSession!==null&&desktop_mac_control($pdo,$row,$macControlSession)));
     if (!$row || $row['tenant_status']!=='active' || !empty($row['is_archived']) || !empty($row['isolated'])
         || (int)($row['client_id']??0)<1 || !$platformAllowed)
         throw new DesktopRefused('device_unavailable',403);
@@ -72,6 +80,39 @@ function desktop_agent_is_mac_companion(array $row): bool
 {
     return mp_agent_platform($row)==='macos'&&mp_agent_supports_capability($row,MP_DESKTOP_MAC_COMPANION_CAPABILITY);
 }
+/** A stable Mac 0.7.0+ build that also advertises Westy computer control. */
+function desktop_agent_is_mac_control(array $row): bool
+{
+    return desktop_agent_is_mac_companion($row)&&mp_agent_supports_capability($row,MP_DESKTOP_MAC_CONTROL_CAPABILITY);
+}
+/** The Westy Companion for Mac version recorded when this pairing was minted, if any. */
+function desktop_mac_pairing_version(PDO $pdo,array $session): ?string
+{
+    $details=tenant_query($pdo,"SELECT details_json FROM desktop_interactive_events WHERE tenant_id=? AND session_id=? AND event='pairing_created' ORDER BY id LIMIT 1",
+        [$session['tenant_id'],$session['session_id']])->fetchColumn();
+    $version=is_string($details)?(json_decode($details,true)['companion_version']??null):null;
+    return is_string($version)?$version:null;
+}
+/**
+ * A control-capable Mac: this pairing came from Westy Companion for Mac 0.2 and its agent currently
+ * advertises macos_westy_control. Every other Mac pairing, including 0.1, stays chat-only.
+ */
+function desktop_mac_control(PDO $pdo,array $agent,array $session): bool
+{
+    return desktop_agent_is_mac_control($agent)&&(int)$session['tenant_id']===(int)$agent['tenant_id']
+        &&(int)$session['agent_id']===(int)$agent['id']
+        &&in_array(desktop_mac_pairing_version($pdo,$session),MP_DESKTOP_MAC_CONTROL_VERSIONS,true);
+}
+/** A pairing's agent row, unlocked and unchecked, for platform decisions. Locked gates decide again. */
+function desktop_session_agent(PDO $pdo,array $session): ?array
+{
+    if(tenant_require()!==(int)$session['tenant_id'])throw new DesktopRefused('tenant_mismatch',403);
+    $query=$pdo->prepare('SELECT * FROM agents WHERE tenant_id=? AND id=?');
+    $query->execute([(int)$session['tenant_id'],(int)$session['agent_id']]);$row=$query->fetch(PDO::FETCH_ASSOC);
+    return is_array($row)?$row:null;
+}
+function desktop_session_platform(PDO $pdo,array $session): string
+{ return mp_agent_platform(desktop_session_agent($pdo,$session)??[]); }
 function desktop_scope(array $scope): array
 {
     // Reuse the established exact customer identity schema and current revocation check.
@@ -82,8 +123,9 @@ function desktop_authority(PDO $pdo,array $session,bool $control=false,?bool $sc
 {
     if (!$pdo->inTransaction() || strtotime($session['expires_at'].' UTC')<=time()) throw new DesktopRefused('session_expired',403);
     // Presence, binding, state and renewal (no control, screen=null) carry no execution authority,
-    // so only they admit the chat-only Mac companion. Screen, control, shell and terminal stay Windows-only.
-    $agent=desktop_agent($pdo,(int)$session['tenant_id'],(int)$session['agent_id'],true,!$control&&$screen===null);
+    // so they admit every Mac companion. Screen and control (screen=true) admit only a control-capable
+    // Mac pairing; shell and terminal diagnostics (screen=false) stay Windows-only.
+    $agent=desktop_agent($pdo,(int)$session['tenant_id'],(int)$session['agent_id'],true,!$control&&$screen===null,$screen===true?$session:null);
     if ((int)$agent['client_id']!==(int)$session['client_id']) throw new DesktopRefused('device_reassigned',403);
     $scope=desktop_scope(json_decode((string)$session['actor_scope_json'],true,12,JSON_THROW_ON_ERROR));
     try { $binding=mp_cp_binding($pdo,mp_cp_config(cfg('customer_portal',[])),$scope,true); }
@@ -183,7 +225,9 @@ function desktop_pair(PDO $pdo,array $authenticatedAgent,array $input): array
 {
     $identity=desktop_pair_identity($authenticatedAgent,$input);
     $config=desktop_config();$tenant=(int)$authenticatedAgent['tenant_id'];
-    return desktop_transaction($pdo,static function()use($pdo,$authenticatedAgent,$identity,$config,$tenant):array{
+    // A Mac pairing records its Westy Companion version: only a 0.2 pairing can ever hold control.
+    $created=mp_agent_platform($authenticatedAgent)==='macos'?['companion_version'=>$input['companion_version']]:[];
+    return desktop_transaction($pdo,static function()use($pdo,$authenticatedAgent,$identity,$config,$tenant,$created):array{
         tenant_bind($tenant);
         $agent=desktop_agent($pdo,$tenant,(int)$authenticatedAgent['id'],true,true);
         // The locked row decides again: the platform cannot change between validation and minting.
@@ -203,7 +247,7 @@ function desktop_pair(PDO $pdo,array $authenticatedAgent,array $input): array
             VALUES(?,?,?,?,?,?,?,?,'pairing',UTC_TIMESTAMP(),UTC_TIMESTAMP(),?)")
             ->execute([$id,$tenant,$agent['client_id'],$agent['id'],hash('sha256',$capability),$identity['sid'],
                 $identity['logon'],$identity['session'],gmdate('Y-m-d H:i:s',$expires)]);
-        $row=desktop_session($pdo,$id,$tenant,(int)$agent['client_id']);desktop_event($pdo,$row,'pairing_created');
+        $row=desktop_session($pdo,$id,$tenant,(int)$agent['client_id']);desktop_event($pdo,$row,'pairing_created',$created);
         return ['ok'=>true,'contract'=>MP_DESKTOP_CONTRACT,'pairing_id'=>$id,'native_capability'=>$capability,
             'native_url'=>$config['native_origin'].'/api/desktop_native.php',
             'portal_url'=>$config['portal_origin'].'/portal/desktop.php?pair='.$id,'expires_at'=>$expires];
