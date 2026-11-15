@@ -323,15 +323,98 @@ internal static class Program
         }
         Directory.Delete(full, true);
     }
+    // Creating a junction is fixture set-up, not something under test. It starts a PowerShell
+    // process, and on a busy two-processor runner that process sometimes needed more than the ten
+    // seconds it used to get, which failed the whole lane with "did not finish". Each attempt now
+    // gets thirty seconds and a timed-out attempt is tried again, three attempts at most. A command
+    // that RUNS and fails is still an immediate failure: only slowness is retried.
+    private const int JunctionAttemptMilliseconds = 30000;
+    private const int JunctionAttempts = 3;
     private static void SyntheticJunction(string path, string target)
     {
         var command = Command("$ErrorActionPreference='Stop'; New-Item -ItemType Junction -Path '" + path.Replace("'", "''")
             + "' -Target '" + target.Replace("'", "''") + "' | Out-Null");
-        using (var child = Process.Start(new ProcessStartInfo(command[0], string.Join(" ", command.Skip(1)))
-            { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true }))
+        CreateJunctionBounded(path, new ProcessStartInfo(command[0], string.Join(" ", command.Skip(1))),
+            JunctionAttemptMilliseconds, JunctionAttempts);
+    }
+    private static bool IsJunction(string path)
+    {
+        try { return Directory.Exists(path) && (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0; }
+        catch (Exception error) when (error is IOException || error is UnauthorizedAccessException) { return false; }
+    }
+    /// <summary>Run the junction command with a bounded wait per attempt. Returns the number of
+    /// attempts it took. A timed-out attempt is killed and tried again (the link may already exist
+    /// by then, which counts as done). A non-zero exit, or an exit without the link, fails at once.</summary>
+    private static int CreateJunctionBounded(string path, ProcessStartInfo start, int attemptMilliseconds, int attempts)
+    {
+        start.UseShellExecute = false; start.CreateNoWindow = true;
+        start.RedirectStandardOutput = true; start.RedirectStandardError = true;
+        for (var attempt = 1; attempt <= attempts; attempt++)
         {
-            if (!child.WaitForExit(10000)) { child.Kill(); throw new TimeoutException("synthetic junction creation did not finish"); }
-            if (child.ExitCode != 0) throw new IOException("synthetic junction creation failed");
+            if (IsJunction(path)) return attempt - 1;   // a killed attempt may have made it just before it was stopped
+            using (var child = Process.Start(start))
+            {
+                // Both streams are drained, so a chatty child can never block on a full pipe.
+                var errors = child.StandardError.ReadToEndAsync(); var output = child.StandardOutput.ReadToEndAsync();
+                if (child.WaitForExit(attemptMilliseconds))
+                {
+                    child.WaitForExit();
+                    if (child.ExitCode == 0 && IsJunction(path)) return attempt;
+                    var detail = errors.Wait(5000) ? errors.Result.Trim() : "";
+                    throw new IOException("synthetic junction creation failed (exit " + child.ExitCode + ")"
+                        + (detail.Length == 0 ? "" : ": " + (detail.Length > 400 ? detail.Substring(0, 400) : detail)));
+                }
+                try { child.Kill(); child.WaitForExit(5000); }
+                catch (Exception error) when (error is InvalidOperationException || error is System.ComponentModel.Win32Exception) { }
+                Console.WriteLine("INFO synthetic junction attempt " + attempt + " of " + attempts + " did not finish in "
+                    + attemptMilliseconds + " ms" + (attempt < attempts ? "; trying again" : ""));
+            }
+        }
+        if (IsJunction(path)) return attempts;
+        throw new TimeoutException("synthetic junction creation did not finish (" + attempts + " attempts of "
+            + attemptMilliseconds + " ms each)");
+    }
+    /// <summary>--junction-selftest: the junction helper against real processes, with no runtime,
+    /// receipt or service state. Proves a real junction is made, that slowness is retried and
+    /// bounded, and that a failing command is not retried.</summary>
+    private static void JunctionSelfTest()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "mp-junction-selftest-" + Guid.NewGuid().ToString("N"));
+        var target = Path.Combine(root, "target"); var link = Path.Combine(root, "link");
+        Directory.CreateDirectory(target); File.WriteAllText(Path.Combine(target, "canary.txt"), "synthetic outside bytes");
+        try
+        {
+            Check(!IsJunction(link) && !IsJunction(target) && !IsJunction(Path.Combine(root, "missing")),
+                "a missing path and an ordinary folder are not junctions");
+            SyntheticJunction(link, target);
+            Check(IsJunction(link) && File.ReadAllText(Path.Combine(link, "canary.txt")) == "synthetic outside bytes",
+                "the fixture makes a real junction that leads to its target");
+            var sleeper = Command("[Threading.Thread]::Sleep(60000)");
+            Check(CreateJunctionBounded(link, new ProcessStartInfo(sleeper[0], string.Join(" ", sleeper.Skip(1))), 1500, 3) == 0,
+                "a junction that already exists is done without starting anything");
+
+            var slow = Path.Combine(root, "never-made"); var clock = Stopwatch.StartNew(); var timedOut = false;
+            try { CreateJunctionBounded(slow, new ProcessStartInfo(sleeper[0], string.Join(" ", sleeper.Skip(1))), 1500, 2); }
+            catch (TimeoutException error) { timedOut = error.Message.Contains("2 attempts of 1500 ms each"); }
+            Check(timedOut && clock.ElapsedMilliseconds >= 3000 && clock.ElapsedMilliseconds < 20000 && !Directory.Exists(slow),
+                "a command that never finishes is tried the stated number of times, then fails with a bounded wait");
+
+            var failing = Command("exit 3"); var failed = false; clock.Restart();
+            try { CreateJunctionBounded(slow, new ProcessStartInfo(failing[0], string.Join(" ", failing.Skip(1))), 30000, 3); }
+            catch (IOException error) { failed = error.Message.StartsWith("synthetic junction creation failed (exit 3)", StringComparison.Ordinal); }
+            Check(failed && clock.ElapsedMilliseconds < 30000, "a command that runs and fails is an immediate failure, not retried");
+
+            var quiet = Command("exit 0"); var missing = false;
+            try { CreateJunctionBounded(slow, new ProcessStartInfo(quiet[0], string.Join(" ", quiet.Skip(1))), 30000, 3); }
+            catch (IOException) { missing = true; }
+            Check(missing, "a command that exits cleanly without making the junction is a failure");
+            Check(JunctionAttemptMilliseconds == 30000 && JunctionAttempts == 3, "the fixture allows three attempts of thirty seconds");
+        }
+        finally
+        {
+            // Directory.Delete on the link removes the junction itself, never what it points at.
+            try { if (IsJunction(link)) Directory.Delete(link, false); } catch (IOException) { }
+            try { if (Directory.Exists(root) && !IsJunction(link)) Directory.Delete(root, true); } catch (IOException) { }
         }
     }
     private static bool StorageRefuses(string path)
@@ -656,6 +739,12 @@ internal static class Program
 
     private static async Task Run(string[] args)
     {
+        if (args.Length == 1 && args[0] == "--junction-selftest")
+        {
+            JunctionSelfTest();
+            Console.WriteLine(checks + " junction fixture assertions passed (no runtime, receipt or service state).");
+            return;
+        }
         if (args.Length == 4 && args[0] == "--delivery-contender")
         {
             await TerminalDeliveryTests.RunContender(args[1], args[2], args[3]);
