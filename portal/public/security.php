@@ -315,15 +315,16 @@ $actionClass = static fn (string $state): string => match ($state) {
     'failed' => 'tag-error', default => 'tag-sev-warning',
 };
 
-layout_header('Computer security', $user, false);
+layout_header('Detailed reports', $user, false);
 ?>
 <link rel="stylesheet" href="assets/css/security.css?v=<?= e(MP_ASSET_VER) ?>-sec4">
 <link rel="stylesheet" href="assets/css/fleet-screens.css?v=<?= e(MP_ASSET_VER) ?>-fleet5">
 <div class="security-page">
-<div class="page-head">
-  <h2>Computer security</h2>
-</div>
-<p class="page-sub"><a href="bitdefender.php">Protection</a> · Review security software and the latest reports. Select a computer to see what needs a closer look.</p>
+<?php /* Protection's detailed reports: named as its tab is, under Protection, which is the way back. */
+      mp_page_head('Detailed reports', [
+    'crumbs' => [['Protection', 'bitdefender.php']],
+    'summary' => 'Review security software and the latest reports. Select a computer to see what needs a closer look.',
+]); ?>
 <?= mp_tabs('Protection sections', mp_tab_family('protection', $user), 'security.php') ?>
 <p class="security-scope">Current software does not confirm a computer is threat-free. Opening this page does not run a scan or change protection.
   <a href="#security-provider-details">What Milepost can show and do</a></p>

@@ -170,7 +170,7 @@ test('guided security review keeps data limits visible while provider detail is 
     assert.match(PAGE, new RegExp(`<details class="card mp-adv security-technical" id="${id}">`),
       `${id} remains keyboard-accessible and closed on first load`);
   }
-  const initialContext = PAGE.slice(PAGE.indexOf("layout_header('Computer security'"), inventoryAt);
+  const initialContext = PAGE.slice(PAGE.indexOf("layout_header('Detailed reports'"), inventoryAt);
   assert.doesNotMatch(initialContext, /<details\b/);
   for (const warning of ['Current software does not confirm a computer is threat-free',
     'Opening this page does not run a scan or change protection', 'Test data only',

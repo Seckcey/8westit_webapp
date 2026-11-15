@@ -241,9 +241,9 @@ t('C4: the report and the compliance pack link to the client and its report by t
     && !str_contains($read('compliance_pack.php'), '>Client report</a>'));
 $lead = static fn(string $file, string $id): string => "<?= client_dashboard_lead(\$user, \$client, '$file?id=' . $id) ?>\n";
 t('C6: the crumb and the client\'s row lead each other page of the client, before the page\'s own head',
-    str_contains($read('customer_monitoring.php'), $lead('customer_monitoring.php', '$clientId') . "<?php mp_page_head(\$client['name'] . ' — monitoring', [\n    'summary' =>")
+    str_contains($read('customer_monitoring.php'), $lead('customer_monitoring.php', '$clientId') . "<?php /* Named as its tab in the client's row is; the client's name leads the page in the crumb above. */\n      mp_page_head('Monitoring settings', [")
     && str_contains($read('client_report.php'), $lead('client_report.php', '(int)$clientId') . '<div class="cr-page">')
-    && str_contains($read('compliance_pack.php'), $lead('compliance_pack.php', '(int)$clientId') . '<div class="page-head">'));
+    && str_contains($read('compliance_pack.php'), $lead('compliance_pack.php', '(int)$clientId') . "<?php mp_page_head((string)\$client['name'] . ' — Compliance evidence pack', ["));
 // The client's network pages and its Protection: the client's row leads, above the page's own head and its
 // own row (Network sources, Protection sections), with Network or Protection marked.
 $networkTab = 'network_integrations.php?id=';

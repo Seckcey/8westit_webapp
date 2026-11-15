@@ -106,16 +106,18 @@ $mLabel = ['cpu' => 'processor', 'mem' => 'memory'];
 
 layout_header('Baselines', $user);
 ?>
-<div class="page-head">
-  <h2>Baselines</h2>
+<?php mp_page_head('Baselines', [
+    'crumbs' => [['Health board', 'noc.php']],
+    'summary' => 'Each computer compared with its own usual behaviour at this time of day, learned from the last 14 days.',
+    'actions' => static function () use ($counts): void { ?>
   <div class="stat-pills">
     <span class="pill pill-off" title="Behaving unlike this computer's own history"><b><?= (int)$counts['anomalous'] ?></b> unusual</span>
     <span class="pill" title="Noticeably above this computer's usual range"><b><?= (int)$counts['elevated'] ?></b> higher than normal</span>
     <span class="pill" title="Within this computer's usual range"><b><?= (int)$counts['normal'] ?></b> normal</span>
     <span class="pill" title="Not enough history yet (about 3 days are needed)"><b><?= (int)$counts['insufficient'] ?></b> still learning</span>
   </div>
-</div>
-<p class="page-sub">Each computer compared with its <em>own</em> usual behaviour at this time of day, learned from the last 14 days.</p>
+<?php },
+]); ?>
 <?= mp_tabs('Health board', mp_tab_family('health', $user), 'baselines.php') ?>
 <p class="muted small">
   This page only shows information. It raises no alert and changes nothing.
