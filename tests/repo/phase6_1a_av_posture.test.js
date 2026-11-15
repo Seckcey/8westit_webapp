@@ -110,7 +110,7 @@ test('the worker wiring advertises, applies, and re-applies the directive every 
   assert.match(CSPROJ, /<Version>1\.26\.24<\/Version>/, 'the sensor shipped in agent 1.10.0; the current build is release candidate agent 1.26.24');
   assert.match(HARNESS, /AvPosture\.ParseDirective/, 'the harness exercises the parse seam');
   assert.match(HARNESS, /AvPosture\.DecideSamples/, 'the harness exercises the honesty rule');
-  assert.match(HARNESS, /caps\.Length == 23/, 'the harness pins the advertised set at 23 after adding the 2D Bitdefender installer');
+  assert.match(HARNESS, /caps\.Length == 24/, 'the harness pins the advertised set at 24 after adding the signed network install');
 });
 
 test('the Mac agent remains outside 6.1a while its later M1 remote capability stays explicit', () => {

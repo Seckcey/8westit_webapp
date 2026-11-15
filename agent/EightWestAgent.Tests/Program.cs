@@ -1105,64 +1105,74 @@ namespace EightWest.Agent.Tests
 
             Console.WriteLine("== Phase 5 lan_deploy: payload validation (fail closed) ==");
             var deployPortal = "https://support.8westit.com";
-            var deploySha = new string('a', 64);
-            var deployFields = "\"targets\":[\"192.168.0.51\"],\"msi_url\":\"https://support.8westit.com/installer_patched.php\"," +
-                               "\"msi_ticket\":\"tok\",\"sha256\":\"" + deploySha + "\"";
+            var deployManifest = "https://support.8westit.com/installer_manifest.php";
+            var deployTicket = "eyJ2IjoxfQ.c2ln-_x";
+            var deployRest = "\"manifest_url\":\"" + deployManifest + "\",\"install_ticket\":\"" + deployTicket + "\"";
+            var deployFields = "\"targets\":[\"192.168.0.51\"]," + deployRest;
             Func<string, string> dj = fields => "{" + fields + "}";
+            Func<string, string> withTargets = targets => dj("\"targets\":" + targets + "," + deployRest);
             LanDeployer.DeployPayload pl; List<string> inv; string perr;
             Assert(!LanDeployer.TryParsePayload("not json", deployPortal, out pl, out inv, out perr) && perr.Length > 0,
                 "bad JSON is rejected with a clear error");
             Assert(!LanDeployer.TryParsePayload("[1,2]", deployPortal, out pl, out inv, out perr),
                 "a JSON array is not a payload object");
-            Assert(!LanDeployer.TryParsePayload(dj("\"msi_url\":\"https://support.8westit.com/x\",\"msi_ticket\":\"t\",\"sha256\":\"" + deploySha + "\""),
-                    deployPortal, out pl, out inv, out perr) && perr.Contains("targets"),
+            Assert(!LanDeployer.TryParsePayload(dj(deployRest), deployPortal, out pl, out inv, out perr) && perr.Contains("targets"),
                 "missing targets rejected");
-            Assert(!LanDeployer.TryParsePayload(dj("\"targets\":\"192.168.0.51\",\"msi_url\":\"https://support.8westit.com/x\",\"msi_ticket\":\"t\",\"sha256\":\"" + deploySha + "\""),
-                    deployPortal, out pl, out inv, out perr),
+            Assert(!LanDeployer.TryParsePayload(withTargets("\"192.168.0.51\""), deployPortal, out pl, out inv, out perr),
                 "a bare-string targets is not an array (fail closed)");
-            Assert(!LanDeployer.TryParsePayload(dj("\"targets\":[],\"msi_url\":\"https://support.8westit.com/x\",\"msi_ticket\":\"t\",\"sha256\":\"" + deploySha + "\""),
-                    deployPortal, out pl, out inv, out perr),
+            Assert(!LanDeployer.TryParsePayload(withTargets("[]"), deployPortal, out pl, out inv, out perr),
                 "an empty targets array rejected");
             var t33 = string.Join(",", Enumerable.Range(1, 33).Select(i => "\"10.0.0." + i + "\""));
-            Assert(!LanDeployer.TryParsePayload(dj("\"targets\":[" + t33 + "],\"msi_url\":\"https://support.8westit.com/x\",\"msi_ticket\":\"t\",\"sha256\":\"" + deploySha + "\""),
-                    deployPortal, out pl, out inv, out perr),
+            Assert(!LanDeployer.TryParsePayload(withTargets("[" + t33 + "]"), deployPortal, out pl, out inv, out perr),
                 "33 targets rejected (cap is 32)");
             var t32 = string.Join(",", Enumerable.Range(1, 32).Select(i => "\"10.0.0." + i + "\""));
-            Assert(LanDeployer.TryParsePayload(dj("\"targets\":[" + t32 + "],\"msi_url\":\"https://support.8westit.com/x\",\"msi_ticket\":\"t\",\"sha256\":\"" + deploySha + "\""),
-                    deployPortal, out pl, out inv, out perr) && pl.Targets.Count == 32,
+            Assert(LanDeployer.TryParsePayload(withTargets("[" + t32 + "]"), deployPortal, out pl, out inv, out perr) && pl.Targets.Count == 32,
                 "32 targets accepted");
-            Assert(LanDeployer.TryParsePayload(dj("\"targets\":[\"192.168.0.51\",\"nope\",\"10.0.0.257\",\"::1\"],\"msi_url\":\"https://support.8westit.com/x\",\"msi_ticket\":\"t\",\"sha256\":\"" + deploySha + "\""),
-                    deployPortal, out pl, out inv, out perr)
+            Assert(LanDeployer.TryParsePayload(withTargets("[\"192.168.0.51\",\"nope\",\"10.0.0.257\",\"::1\"]"), deployPortal, out pl, out inv, out perr)
                    && pl.Targets.Count == 1 && pl.Targets[0] == "192.168.0.51" && inv.Count == 3 && inv.Contains("nope"),
                 "non-IPv4 entries are skipped honestly, not fatal (IPv6 never deploys)");
-            Assert(!LanDeployer.TryParsePayload(dj("\"targets\":[\"nope\",\"::1\"],\"msi_url\":\"https://support.8westit.com/x\",\"msi_ticket\":\"t\",\"sha256\":\"" + deploySha + "\""),
-                    deployPortal, out pl, out inv, out perr) && perr.Contains("no valid IPv4"),
+            Assert(!LanDeployer.TryParsePayload(withTargets("[\"nope\",\"::1\"]"), deployPortal, out pl, out inv, out perr) && perr.Contains("no valid IPv4"),
                 "all-invalid targets fail the job (nothing honest to do)");
-            Assert(!LanDeployer.TryParsePayload(dj("\"targets\":[\"192.168.0.51\",42],\"msi_url\":\"https://support.8westit.com/x\",\"msi_ticket\":\"t\",\"sha256\":\"" + deploySha + "\""),
-                    deployPortal, out pl, out inv, out perr),
+            Assert(!LanDeployer.TryParsePayload(withTargets("[\"192.168.0.51\",42]"), deployPortal, out pl, out inv, out perr),
                 "a non-string target entry is a structural failure");
-            Assert(!LanDeployer.TryParsePayload(dj(deployFields.Replace("https://support.8westit.com/installer_patched.php", "http://support.8westit.com/installer_patched.php")),
+            Assert(LanDeployer.TryParsePayload(dj(deployFields), deployPortal, out pl, out inv, out perr)
+                   && pl.ManifestUrl == deployManifest && pl.InstallTicket == deployTicket,
+                "manifest url and ticket parse");
+            foreach (var badManifest in new[] {
+                "http://support.8westit.com/installer_manifest.php",
+                "https://evil.example.com/installer_manifest.php",
+                "https://support.8westit.com/installer_artifact.php",
+                "https://support.8westit.com/installer_patched.php",
+                "https://support.8westit.com/installer_manifest.php?packages=1",
+                "https://support.8westit.com/installer_manifest.php#x",
+                "https://user@support.8westit.com/installer_manifest.php",
+                "https://support.8westit.com/x/installer_manifest.php",
+                "https://support.8westit.com/installer_manifest.PHP",
+                "https://support.8westit.com/a/../installer_manifest.php" })
+            {
+                Assert(!LanDeployer.TryParsePayload(dj(deployFields.Replace(deployManifest, badManifest)), deployPortal, out pl, out inv, out perr),
+                    "manifest_url refused: " + badManifest);
+            }
+            Assert(LanDeployer.TryParsePayload(dj(deployFields.Replace(deployManifest, "https://SUPPORT.8westit.com/installer_manifest.php")),
                     deployPortal, out pl, out inv, out perr),
-                "http:// msi_url rejected (https only)");
-            Assert(!LanDeployer.TryParsePayload(dj(deployFields.Replace("https://support.8westit.com/installer_patched.php", "https://evil.example.com/installer_patched.php")),
+                "manifest host comparison is case-insensitive");
+            Assert(!LanDeployer.TryParsePayload(dj("\"targets\":[\"192.168.0.51\"],\"install_ticket\":\"t\""), deployPortal, out pl, out inv, out perr)
+                   && perr.Contains("manifest_url"),
+                "missing manifest_url rejected");
+            Assert(!LanDeployer.TryParsePayload(dj("\"targets\":[\"192.168.0.51\"],\"manifest_url\":\"" + deployManifest + "\""), deployPortal, out pl, out inv, out perr)
+                   && perr.Contains("install_ticket"),
+                "missing install_ticket rejected");
+            foreach (var badTicket in new[] { "a b", "a\\r\\nX-Evil: 1", "a\\\"b", "a/b", "a+b=" })
+            {
+                Assert(!LanDeployer.TryParsePayload(dj(deployFields.Replace(deployTicket, badTicket)), deployPortal, out pl, out inv, out perr)
+                       && !perr.Contains(badTicket),
+                    "a ticket outside the portal's alphabet is refused without being echoed: " + badTicket);
+            }
+            Assert(!LanDeployer.TryParsePayload(dj(deployFields.Replace(deployTicket, new string('a', 1025))), deployPortal, out pl, out inv, out perr),
+                "an oversized ticket is refused");
+            Assert(!LanDeployer.TryParsePayload(dj("\"targets\":[\"192.168.0.51\"],\"msi_url\":\"https://support.8westit.com/installer_patched.php\",\"msi_ticket\":\"t\",\"sha256\":\"" + new string('a', 64) + "\""),
                     deployPortal, out pl, out inv, out perr),
-                "off-host https msi_url rejected (portal host pin)");
-            Assert(LanDeployer.TryParsePayload(dj(deployFields.Replace("https://support.8westit.com/installer_patched.php", "https://SUPPORT.8westit.com/installer_patched.php")),
-                    deployPortal, out pl, out inv, out perr),
-                "msi_url host comparison is case-insensitive");
-            Assert(!LanDeployer.TryParsePayload(dj("\"targets\":[\"192.168.0.51\"],\"msi_ticket\":\"t\",\"sha256\":\"" + deploySha + "\""),
-                    deployPortal, out pl, out inv, out perr) && perr.Contains("msi_url"),
-                "missing msi_url rejected");
-            Assert(!LanDeployer.TryParsePayload(dj("\"targets\":[\"192.168.0.51\"],\"msi_url\":\"https://support.8westit.com/x\",\"sha256\":\"" + deploySha + "\""),
-                    deployPortal, out pl, out inv, out perr) && perr.Contains("msi_ticket"),
-                "missing msi_ticket rejected");
-            Assert(!LanDeployer.TryParsePayload(dj(deployFields.Replace(deploySha, new string('a', 63))), deployPortal, out pl, out inv, out perr),
-                "63-char sha256 rejected");
-            Assert(!LanDeployer.TryParsePayload(dj(deployFields.Replace(deploySha, new string('g', 64))), deployPortal, out pl, out inv, out perr),
-                "non-hex sha256 rejected");
-            Assert(LanDeployer.TryParsePayload(dj(deployFields.Replace(deploySha, new string('A', 64))), deployPortal, out pl, out inv, out perr)
-                   && pl.Sha256 == deploySha,
-                "uppercase sha256 accepted and normalized to lowercase");
+                "the retired byte-patched payload shape is refused (no manifest_url)");
             Assert(LanDeployer.TryParsePayload(dj(deployFields), deployPortal, out pl, out inv, out perr)
                    && pl.CredUser == null && pl.CredPass == null && !pl.AllowInteractive,
                 "absent creds/allow_interactive parse to null/false");
@@ -1185,8 +1195,99 @@ namespace EightWest.Agent.Tests
                    && !pl.AllowInteractive,
                 "non-bool allow_interactive fails closed toward NEVER prompting");
             Assert(!LanDeployer.TryParsePayload(dj(deployFields), "garbage", out pl, out inv, out perr),
-                "an unparseable portal URL refuses every msi_url (fail closed)");
+                "an unparseable portal URL refuses every manifest_url (fail closed)");
 
+            Console.WriteLine("== lan_deploy: install manifest validation (fail closed, key never echoed) ==");
+            var mKey = string.Concat(Enumerable.Repeat("0123456789abcdef", 4));   // built, not a literal: the secret scan stays quiet
+            var mSha = new string('b', 64);
+            Func<string, string, string, string, string, string> mj = (key, artifact, sha, bytes, portal) =>
+                "{\"enrollment_key\":" + key + ",\"artifact_url\":" + artifact + ",\"sha256\":" + sha
+                + ",\"bytes\":" + bytes + ",\"variant\":\"full\",\"portal_url\":" + portal
+                + ",\"authenticode\":{\"required\":false,\"expected_publisher\":\"Anyone\",\"allowed_thumbprints\":[]}}";
+            Func<string, string> q = v => "\"" + v + "\"";
+            var mGood = mj(q(mKey), q("https://support.8westit.com/installer_artifact.php"), q(mSha), "1048576", q("https://support.8westit.com"));
+            LanDeployer.InstallManifest im; string merr;
+            Assert(LanDeployer.TryParseManifest(mGood, deployManifest, deployPortal, out im, out merr)
+                   && im.EnrollmentKey == mKey && im.Sha256 == mSha && im.Bytes == 1048576
+                   && im.ArtifactUrl == "https://support.8westit.com/installer_artifact.php" && im.PortalUrl == "https://support.8westit.com",
+                "a well-formed manifest parses");
+            Assert(LanDeployer.ExpectedArtifactUrl(deployManifest) == "https://support.8westit.com/installer_artifact.php",
+                "the only artifact a manifest may name sits beside it");
+            var badManifests = new Dictionary<string, string>
+            {
+                { "not json", "{nope" },
+                { "array", "[1]" },
+                { "key missing", mGood.Replace("\"enrollment_key\":\"" + mKey + "\",", "") },
+                { "key uppercase", mGood.Replace(mKey, mKey.ToUpperInvariant()) },
+                { "key short", mGood.Replace(mKey, mKey.Substring(1)) },
+                { "key with a property smuggled in", mGood.Replace(mKey, mKey + " PORTAL=https://evil") },
+                { "key not a string", mj("12", q("https://support.8westit.com/installer_artifact.php"), q(mSha), "1", q(deployPortal)) },
+                { "artifact off host", mGood.Replace("https://support.8westit.com/installer_artifact.php", "https://evil.example.com/installer_artifact.php") },
+                { "artifact other path", mGood.Replace("installer_artifact.php", "installer_patched.php") },
+                { "artifact with a query", mGood.Replace("installer_artifact.php", "installer_artifact.php?catalog=1") },
+                { "artifact http", mGood.Replace("https://support.8westit.com/installer_artifact.php", "http://support.8westit.com/installer_artifact.php") },
+                { "sha short", mGood.Replace(mSha, mSha.Substring(1)) },
+                { "sha uppercase", mGood.Replace(mSha, mSha.ToUpperInvariant()) },
+                { "bytes zero", mGood.Replace("1048576", "0") },
+                { "bytes negative", mGood.Replace("1048576", "-5") },
+                { "bytes huge", mGood.Replace("1048576", "999999999999") },
+                { "bytes a string", mGood.Replace("1048576", "\"1048576\"") },
+                { "portal off host", mGood.Replace("\"portal_url\":\"https://support.8westit.com\"", "\"portal_url\":\"https://evil.example.com\"") },
+                { "portal http", mGood.Replace("\"portal_url\":\"https://support.8westit.com\"", "\"portal_url\":\"http://support.8westit.com\"") },
+                { "portal with a space", mGood.Replace("\"portal_url\":\"https://support.8westit.com\"", "\"portal_url\":\"https://support.8westit.com/a b\"") },
+                { "portal with a quote", mGood.Replace("\"portal_url\":\"https://support.8westit.com\"", "\"portal_url\":\"https://support.8westit.com/a\\\"\"") },
+                { "portal with an ampersand", mGood.Replace("\"portal_url\":\"https://support.8westit.com\"", "\"portal_url\":\"https://support.8westit.com/a&b\"") },
+            };
+            foreach (var kv in badManifests)
+            {
+                Assert(!LanDeployer.TryParseManifest(kv.Value, deployManifest, deployPortal, out im, out merr) && im == null
+                       && merr.Length > 0 && !merr.Contains(mKey),
+                    "manifest refused (" + kv.Key + ") and the error never quotes the key");
+            }
+            Assert(!LanDeployer.TryParseManifest(mGood, "https://support.8westit.com/installer_patched.php", deployPortal, out im, out merr),
+                "a manifest fetched from anywhere but installer_manifest.php is refused");
+
+            Console.WriteLine("== lan_deploy: compiled-in signer pin (the manifest's own policy is ignored) ==");
+            var ownThumb = "A1B2C3D4E5F60718293A4B5C6D7E8F9012345678";
+            Assert(LanDeployer.PinnedPublisherName == "8 West Ventures, LLC", "the pinned publisher is 8 West Ventures, LLC");
+            Assert(LanDeployer.SignerMatchesPin("8 West Ventures, LLC", ownThumb, ownThumb), "the same certificate as this agent passes");
+            Assert(LanDeployer.SignerMatchesPin("8 West Ventures, LLC", ownThumb.ToLowerInvariant(), ownThumb), "thumbprint comparison ignores case");
+            Assert(!LanDeployer.SignerMatchesPin("8 West Ventures, LLC", "FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF", ownThumb),
+                "the right name on a different certificate fails (a portal cannot swap the signer)");
+            Assert(!LanDeployer.SignerMatchesPin("Evil Corp", ownThumb, ownThumb), "a different publisher name fails");
+            Assert(!LanDeployer.SignerMatchesPin("8 West Ventures, LLC Evil", ownThumb, ownThumb), "a lookalike publisher name fails");
+            Assert(!LanDeployer.SignerMatchesPin("8 west ventures, llc", ownThumb, ownThumb), "the publisher name is matched exactly");
+            Assert(!LanDeployer.SignerMatchesPin("8 West Ventures, LLC", ownThumb, ""), "an unsigned agent refuses every installer");
+            Assert(!LanDeployer.SignerMatchesPin("8 West Ventures, LLC", "", ownThumb), "an unsigned installer is refused");
+            Assert(!LanDeployer.SignerMatchesPin(null, ownThumb, ownThumb), "no signer name is refused");
+
+            Console.WriteLine("== lan_deploy: install properties and the command-line fallback ==");
+            var props = LanDeployer.BuildInstallProperties(mKey, "https://support.8westit.com");
+            Assert(props == "ENROLLKEY=" + mKey + " PORTAL=https://support.8westit.com REBOOT=ReallySuppress",
+                "the property string carries exactly ENROLLKEY, PORTAL and REBOOT");
+            Func<Action, bool> throws = a => { try { a(); return false; } catch (ArgumentException) { return true; } };
+            Assert(throws(() => LanDeployer.BuildInstallProperties(mKey + " X=1", "https://support.8westit.com")),
+                "a key carrying another property is refused");
+            Assert(throws(() => LanDeployer.BuildInstallProperties(mKey, "https://support.8westit.com\" & calc")),
+                "a portal address with command characters is refused");
+            Assert(throws(() => LanDeployer.BuildInstallProperties(null, "https://support.8westit.com")), "a missing key is refused");
+            var fallback = LanDeployer.BuildFallbackCommandLine(props);
+            Assert(fallback.StartsWith("cmd.exe /v:on /s /c \"start /wait \"\" msiexec.exe /i \"C:\\Windows\\Temp\\milepost-agent-push.msi\" ")
+                   && fallback.Contains(" " + props + " /qn /norestart & echo !ERRORLEVEL!> \"C:\\Windows\\Temp\\milepost-agent-push.exit\"\"")
+                   && !fallback.Contains(".cmd"),
+                "the fallback waits for msiexec, records only its exit code, and writes no .cmd file");
+            Assert(LanDeployer.IsProductProviderUnavailable(System.Management.ManagementStatus.InvalidClass)
+                   && LanDeployer.IsProductProviderUnavailable(System.Management.ManagementStatus.ProviderLoadFailure)
+                   && LanDeployer.IsProductProviderUnavailable(System.Management.ManagementStatus.InvalidMethod),
+                "a missing Win32_Product class or provider may use the fallback");
+            Assert(!LanDeployer.IsProductProviderUnavailable(System.Management.ManagementStatus.AccessDenied)
+                   && !LanDeployer.IsProductProviderUnavailable(System.Management.ManagementStatus.Failed)
+                   && !LanDeployer.IsProductProviderUnavailable(System.Management.ManagementStatus.ProviderFailure)
+                   && !LanDeployer.IsProductProviderUnavailable(System.Management.ManagementStatus.Timedout),
+                "access denied, failures and timeouts never fall back to the command line");
+            Assert(LanDeployer.DetailForExitCode(0, true) == "installed (exit 0) via command line"
+                   && LanDeployer.DetailForExitCode(1603, true) == "msiexec exit 1603 via command line",
+                "a fallback result says it used the command line");
             Console.WriteLine("== Phase 5 lan_deploy: AuthResolver decision table ==");
             Assert(LanDeployer.ResolveNextAuth(false, false, false, false, false) == LanDeployer.AuthMode.Identity,
                 "identity is always tried first");
@@ -2583,7 +2684,8 @@ namespace EightWest.Agent.Tests
 
             Console.WriteLine("== Phase 6 R3: advertised capability set (compile-time constant, version-pinned) ==");
             var caps = Worker.AdvertisedCapabilities;
-            Assert(caps.Length == 23, "exactly 23 capabilities advertised after the 2D Bitdefender installer ships");
+            Assert(caps.Length == 24, "exactly 24 capabilities advertised once the signed network install ships");
+            Assert(caps.Contains("lan_agent_install"), "the signed network install is advertised (portal lan_deploy requirement)");
             Assert(caps.Distinct().Count() == caps.Length, "no duplicate capability keys");
             Assert(caps.All(c => c == c.ToLowerInvariant() && c.Length > 0
                     && c.All(ch => char.IsLower(ch) || ch == '_' || char.IsDigit(ch))),

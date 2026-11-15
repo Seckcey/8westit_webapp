@@ -560,14 +560,16 @@ return [
 
     // --- LAN push-deploy (PR 2: silent agent install on discovered Windows machines) ---
     // HARD KILL-SWITCH — DEFAULT OFF, INDEPENDENT of lan_discovery. While 'enabled' is false:
-    // the Network page hides all Deploy controls and installer_patched.php refuses every request
-    // (404). Enabling lets admins push-install the agent from the Network page: the portal queues
-    // a lan_deploy job to an online agent on the target /24 with a short-lived MSI ticket (never
-    // the raw enrollment key) and an optional cred_ref pointing at a stored deploy credential
+    // the Network page hides all Deploy controls and no install job can be queued. Enabling lets
+    // admins push-install the agent from the Network page: the portal queues a lan_deploy job to
+    // an online agent on the target /24 with a short-lived install ticket (never the raw
+    // enrollment key). That agent fetches the SIGNED, unmodified MSI through the immutable
+    // delivery endpoints (so installer_delivery.mode must be 'immutable'), checks its SHA-256
+    // and signer, and hands the key to Windows Installer in memory. The job may also carry
+    // an optional cred_ref pointing at a stored deploy credential
     // (AES-256-GCM, decrypted ONLY into the claiming agent's job response). Auth chain per target:
     // agent identity -> stored credential -> one-time console prompt at the source computer.
-    // NOTE: the agent_update.expected_sha256 pin for the deployment's variant is REQUIRED — the
-    // portal refuses to build/serve a patched MSI whose template does not match its release pin.
+    // No MSI is ever patched: the enrollment key is never written into an installer file.
     'lan_deploy' => [
         'enabled' => false,  // master gate
     ],

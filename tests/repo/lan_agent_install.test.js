@@ -1,0 +1,103 @@
+'use strict';
+/**
+ * Installing the Milepost agent over the network (lan_deploy) uses only the SIGNED, UNMODIFIED MSI.
+ *
+ * CLAUDE.md rule 6: a signed MSI is never byte-patched; the enrollment key goes in through
+ * msiexec ENROLLKEY=<key>, and the raw key never appears in a URL, a generated .cmd, HTML/JS or
+ * logs. These guards keep the retired byte-patching path from coming back and pin the agent's
+ * own checks (manifest-only delivery, SHA-256, compiled-in signer pin, no file carrying the key).
+ */
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const ROOT = path.resolve(__dirname, '..', '..');
+const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8').replace(/\r\n/g, '\n');
+
+const LIB = read('portal/lib/lan_deploy.php');
+const NETWORK = read('portal/public/network.php');
+const CAPS = read('portal/lib/capabilities.php');
+const AGENT = read('agent/EightWestAgent/LanDeployer.cs');
+const WORKER = read('agent/EightWestAgent/Worker.cs');
+
+function walk(dir, out) {
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) walk(full, out);
+    else if (/\.(php|js|mjs)$/.test(entry.name)) out.push(full);
+  }
+  return out;
+}
+
+test('the byte-patching installer endpoint is gone and nothing in the portal names it', () => {
+  assert.ok(!fs.existsSync(path.join(ROOT, 'portal/public/installer_patched.php')),
+    'installer_patched.php byte-patched the enrollment key into the MSI and must not return');
+  // portal/tests is excluded: its suite asserts that the file is gone.
+  const offenders = walk(path.join(ROOT, 'portal'), [])
+    .filter((f) => !path.relative(ROOT, f).split(path.sep).join('/').startsWith('portal/tests/'))
+    .filter((f) => fs.readFileSync(f, 'utf8').includes('installer_patched'))
+    .map((f) => path.relative(ROOT, f));
+  assert.deepEqual(offenders, [], 'no portal file may reference installer_patched');
+});
+
+test('queueing an install never reads the key, patches bytes or hashes a template', () => {
+  const start = NETWORK.indexOf('function lan_deploy_queue(');
+  const body = NETWORK.slice(start, NETWORK.indexOf('\n}\n', start));
+  assert.ok(start > 0, 'lan_deploy_queue() must exist');
+  for (const forbidden of ['key_value', 'substr_replace', 'agent-template-', 'hash_file', 'ld_placeholder']) {
+    assert.ok(!body.includes(forbidden), `lan_deploy_queue() must not use ${forbidden}`);
+  }
+  assert.match(body, /ld_delivery_not_ready\(cfg\('installer_delivery'\)/, 'the queue refuses unless signed delivery is ready');
+  assert.match(body, /ld_manifest_url\(\$baseUrl\)/, 'the job points at the install manifest');
+  assert.match(body, /lan_wol_sender_for\(db\(\), \$clientId \?: null, \$targets\[0\], 'lan_deploy'\)/,
+    'the sender is chosen for the lan_deploy contract, not the wake contract');
+  assert.ok(!/function ld_placeholder/.test(LIB), 'the enrollment-key placeholder helper must not return to lan_deploy.php');
+  const buildAt = LIB.indexOf('function ld_build_payload(');
+  const build = LIB.slice(buildAt, LIB.indexOf('\n}\n', buildAt));
+  assert.ok(!/'msi_url'|'sha256'|'msi_ticket'|key_value/.test(build), 'the job payload carries no installer URL, hash or key');
+});
+
+test('lan_deploy jobs go only to agents that advertise the signed network install', () => {
+  assert.match(CAPS, /'lan_deploy'\s+=> \['platforms' => \['windows'\], 'capability' => 'lan_agent_install'\]/,
+    'lan_deploy must require lan_agent_install, never lan_scan');
+  assert.match(CAPS, /'lan_agent_install'\s+=> \['label' => /, 'the capability is in the registry');
+  assert.match(WORKER, /"lan_agent_install",/, 'the Windows agent advertises it');
+});
+
+test('the agent installs only the manifest-named, size/hash-checked, pin-signed MSI', () => {
+  assert.match(AGENT, /public const string PinnedPublisherName = "8 West Ventures, LLC";/);
+  assert.match(AGENT, /public const string ManifestPath = "\/installer_manifest\.php";/);
+  assert.match(AGENT, /public const string ArtifactPath = "\/installer_artifact\.php";/);
+  const verified = AGENT.slice(AGENT.indexOf('private static bool InstallerVerified('),
+    AGENT.indexOf('private static bool SignatureMatchesPin('));
+  assert.match(verified, /fi\.Length != m\.Bytes/, 'size checked against the manifest');
+  assert.match(verified, /actual != m\.Sha256/, 'SHA-256 checked against the manifest');
+  assert.match(verified, /SignatureMatchesPin\(path\)/, 'signer pin checked');
+  const pin = AGENT.slice(AGENT.indexOf('private static bool SignatureMatchesPin('), AGENT.indexOf('private static bool WinTrustValid('));
+  assert.match(pin, /typeof\(LanDeployer\)\.Assembly\.Location/, 'the pin is the certificate that signed this agent');
+  assert.match(pin, /SignerMatchesPin\(/);
+  assert.ok(!/authenticode|allowed_thumbprints|expected_publisher/i.test(
+    AGENT.slice(AGENT.indexOf('public static bool TryParseManifest('), AGENT.indexOf('public static bool SignerMatchesPin('))),
+    "the manifest's own signing policy is never trusted by the agent");
+  assert.match(AGENT, /req\.AllowAutoRedirect = false;/, 'ticket requests never follow redirects');
+});
+
+test('no file on the target or in the agent carries the enrollment key', () => {
+  assert.ok(!/RemoteCmd/.test(AGENT), 'the .cmd wrapper must not return');
+  assert.ok(!/File\.WriteAllText\(/.test(AGENT), 'the deployer writes no text files at all');
+  assert.ok(!/\.cmd"/.test(AGENT), 'no .cmd file name may appear');
+  assert.match(AGENT, /new ManagementPath\("Win32_Product"\)/, 'the primary path is Win32_Product.Install');
+  assert.match(AGENT, /inParams\["Options"\] = properties;/, 'the key travels as a method argument');
+  // The key never reaches a log line, an output line or an error string.
+  for (const line of AGENT.split('\n').filter((l) => /Log\.(Info|Warn|Error)\(|new TargetOutcome\(|error = /.test(l))) {
+    assert.ok(!/EnrollmentKey|properties|mKey/.test(line), `a log/output/error line must not carry the key: ${line.trim()}`);
+  }
+});
+
+test('a refused password is never tried again on another computer in the same job', () => {
+  assert.match(AGENT, /public bool StoredRejected;/);
+  assert.match(AGENT, /public bool PromptRejected;/);
+  assert.match(AGENT, /prompt\.User \?\? \(prompt\.StoredRejected \? null : payload\.CredUser\)/);
+  assert.match(AGENT, /!prompt\.Cancelled && !prompt\.PromptRejected/);
+});

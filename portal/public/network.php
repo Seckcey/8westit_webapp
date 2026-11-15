@@ -22,7 +22,6 @@ require_once __DIR__ . '/../lib/client_filter.php';
 require_once __DIR__ . '/../lib/lan.php';
 require_once __DIR__ . '/../lib/lan_deploy.php';
 require_once __DIR__ . '/../lib/installer_delivery.php';
-require_once __DIR__ . '/../lib/update.php';
 require_once __DIR__ . '/../lib/jobs.php';
 require_once __DIR__ . '/../lib/network_navigation.php';
 require_once __DIR__ . '/../lib/client_dashboard.php';   // client_dashboard_lead(), for one client's network
@@ -37,8 +36,8 @@ $isAdmin = ($user['role'] ?? '') === 'admin';
 /**
  * Queue a lan_deploy job for one node or all compatible nodes on a /24 (admin action).
  * Returns the typed flash ['ok'|'err', msg]. Everything is resolved server-side — targets,
- * deployment, MSI ticket, patched-bytes hash, optional credential reference, and the live
- * sender; the browser supplies only choices (never a payload, key, credential, or sender).
+ * deployment, install ticket, optional credential reference, and the live sender; the browser
+ * supplies only choices (never a payload, key, credential, or sender).
  */
 function lan_deploy_queue(array $post, array $user): array
 {
@@ -98,29 +97,23 @@ function lan_deploy_queue(array $post, array $user): array
         if (!$crow || (int)$crow['client_id'] !== $clientId) return ['err', 'That credential does not belong to this client.'];
     }
 
-    // Template + trust anchor + patched-bytes hash — the exact bytes installer_patched.php
-    // will serve (deterministic re-patch), so the agent's hash check anchors to the same pin.
-    $variant = ((int)($dep['bundle_rustdesk'] ?? 1) === 1) ? 'full' : 'lite';
-    $tpl = APP_ROOT . '/installers/agent-template-' . $variant . '.msi';
-    $pin = agent_update_pin($variant);
-    $actual = ($pin !== '' && is_file($tpl)) ? hash_file('sha256', $tpl) : false;
-    if ($pin === '' || $actual === false || !hash_equals($pin, strtolower((string)$actual))) {
-        return ['err', 'Cannot deploy: the ' . $variant . ' template is missing or does not match its release pin (agent_update.expected_sha256).'];
-    }
-    $bytes = file_get_contents($tpl);
-    $pos = strpos($bytes, ld_placeholder());
-    if ($bytes === false || $pos === false) return ['err', 'The template is missing its enrollment-key placeholder.'];
-    $sha = hash('sha256', substr_replace($bytes, strtolower((string)$dep['key_value']), $pos, 64));
+    // The signed installer is delivered unmodified through the immutable path (manifest +
+    // artifact, both ticket-authenticated). Nothing is patched and no hash is computed here: the
+    // manifest is the one place that names the artifact, and the sending agent checks it.
+    $baseUrl = rtrim((string)cfg('base_url', ''), '/');
+    $notReady = ld_delivery_not_ready(cfg('installer_delivery'), cfg('app_secret', ''), $baseUrl);
+    if ($notReady !== null) return ['err', $notReady];
 
-    // Sender: an online, job-capable agent on the targets' own /24.
-    $sender = lan_wol_sender_for(db(), $clientId ?: null, $targets[0]);
-    if ($sender === null) return ['err', 'No online agent on ' . $s24 . '.0/24 to run the deployment.'];
+    // Sender: an online agent on the targets' own /24 that can install the signed package.
+    $sender = lan_wol_sender_for(db(), $clientId ?: null, $targets[0], 'lan_deploy');
+    if ($sender === null) {
+        return ['err', 'No online computer on ' . $s24 . '.0/24 can run the install. It needs a Milepost agent that supports signed installs over the network.'];
+    }
 
     $ticket = id_make_install_ticket(id_derive_subkey((string)cfg('app_secret', '')), (int)$dep['id'],
         id_delivery_config(cfg('installer_delivery'))['install_ticket_ttl_seconds'], time());
-    $payload = ld_build_payload($targets,
-        rtrim((string)cfg('base_url', ''), '/') . '/installer_patched.php',
-        $ticket, $sha, $credId > 0 ? $credId : null, $allowInteractive);
+    $payload = ld_build_payload($targets, ld_manifest_url($baseUrl),
+        $ticket, $credId > 0 ? $credId : null, $allowInteractive);
     $jid = mp_job_insert(db(), (int)$sender['id'], (int)$user['id'], 'lan_deploy', $payload);
     audit((int)$user['id'], (int)$sender['id'], 'lan_deploy',
         'targets=' . count($targets) . ' dep=' . (int)$dep['id'] . ($credId > 0 ? ' cred=stored' : '') . ' job#' . $jid);
