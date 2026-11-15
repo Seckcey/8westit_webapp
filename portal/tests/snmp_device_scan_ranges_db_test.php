@@ -204,12 +204,48 @@ try{
   &&($staleRenew['status']??'')==='superseded');
  $release(10,$wifiLease);$pdo->exec('DELETE FROM network_scan_runs');
 
+ /* 6b. Every network's scan stops at its next renewal once what admitted it goes away, and the page says why. */
+ $leaseOn=static function(int$target)use($pdo,$claim,$ranRecently,$own,$typedP,$wifi,$laptop):array{
+  $pdo->exec('DELETE FROM network_scan_runs');
+  foreach([$own,$typedP,$wifi,$laptop]as$pid)if($pid!==$target)$ranRecently($pid,10,-1200);
+  $claimed=$claim(10);
+  return($claimed['status']??'')==='assigned'&&(int)$claimed['lease']['profile_id']===$target?$claimed['lease']:[];
+ };
+ $whyHeld=static function(int$profileId)use($pdo,$settings,$clock):string{
+  foreach(device_scan_status($pdo,1,11,$settings,$clock)['ranges']as$r)if($r['profile_id']===$profileId)return implode(' ',$r['reasons']);
+  return'';
+ };
+ $holds=[];
+ $cases=[
+  'the computer moves off its own network'=>[$own,static fn()=>$pdo->exec("UPDATE agents SET local_ip='10.1.1.1' WHERE id=10"),
+   static fn()=>$pdo->exec("UPDATE agents SET local_ip='192.168.0.5' WHERE id=10"),'(10.1.1.1)'],
+  'the other computer is archived'=>[$laptop,static fn()=>$pdo->exec('UPDATE agents SET is_archived=1 WHERE id=15'),
+   static fn()=>$pdo->exec('UPDATE agents SET is_archived=0 WHERE id=15'),'none of its other computers is on it'],
+  'the other computer is reclaimed'=>[$laptop,static fn()=>$pdo->prepare('UPDATE agents SET reclaimed_at=? WHERE id=15')->execute([$at(-30)]),
+   static fn()=>$pdo->exec('UPDATE agents SET reclaimed_at=NULL WHERE id=15'),'none of its other computers is on it'],
+  'the UniFi connection is paused'=>[$wifi,static fn()=>$pdo->exec("UPDATE unifi_connections SET is_enabled=0 WHERE id=$connA"),
+   static fn()=>$pdo->exec("UPDATE unifi_connections SET is_enabled=1 WHERE id=$connA"),'this client\'s UniFi does not list it'],
+  'the UniFi connection moves to another client'=>[$wifi,static fn()=>$pdo->exec("UPDATE unifi_connections SET client_id=12 WHERE id=$connA"),
+   static fn()=>$pdo->exec("UPDATE unifi_connections SET client_id=11 WHERE id=$connA"),'this client\'s UniFi does not list it'],
+ ];
+ foreach($cases as$name=>[$target,$break,$mend,$words]){
+  $lease=$leaseOn($target);$before=$lease===[]?[]:$renew(10,$lease,30);
+  $break();$after=$lease===[]?[]:$renew(10,$lease,60);$why=$whyHeld($target);$mend();
+  if($lease!==[])snmp_collector_release($pdo,10,(string)$lease['lease_token'],(int)$lease['generation']);
+  $holds[$name]=$lease!==[]&&($before['status']??'')==='renewed'&&($after['status']??'')==='superseded'
+   &&str_contains($why,'is no longer shown to be this client\'s network')&&str_contains($why,$words);
+ }
+ $failed=array_keys(array_filter($holds,static fn(bool$ok):bool=>!$ok));
+ dr_t('a held scan stops at its next renewal (superseded) and the page says why, when: '.implode('; ',array_keys($holds)),$failed===[]);
+ if($failed!==[])echo'  failing: '.implode('; ',$failed)."\n";
+ $pdo->exec('DELETE FROM network_scan_runs');
+
  /* 7. No overlap with another client's active range anywhere in the tenant (claim and renewal). */
  $otherPlan=device_scan_plan($pdo,1,12,['agent_id'=>'20','extra'=>"192.168.9.0/24\n192.168.4.0/24"],$clock);
  dr_t('another client cannot add a routed network that this client already scans',
-  $otherPlan['phrase']===null&&in_array('192.168.4.0/24: Another client of yours already scans part of this network.',$otherPlan['errors'],true));
- $pdo->prepare("INSERT INTO network_scan_profiles(tenant_id,client_id,site_id,credential_id,name,cidrs_json,protocol_policy,discovery_interval_min,max_hosts,is_enabled)
-  VALUES(1,12,NULL,?,'Device scan',JSON_ARRAY('192.168.4.0/24'),'v3_only',360,256,1)")->execute([$cred12]);$forged=(int)$pdo->lastInsertId();
+  $otherPlan['phrase']===null&&in_array('192.168.4.0/24: Another client of yours already scans or health-checks part of this network.',$otherPlan['errors'],true));
+ $pdo->prepare("INSERT INTO network_scan_profiles(tenant_id,client_id,site_id,credential_id,name,cidrs_json,protocol_policy,discovery_interval_min,max_hosts,is_enabled,created_by)
+  VALUES(1,12,NULL,?,'Device scan',JSON_ARRAY('192.168.4.0/24'),'v3_only',360,256,1,1)")->execute([$cred12]);$forged=(int)$pdo->lastInsertId();
  $pdo->prepare("INSERT INTO network_collectors(tenant_id,profile_id,agent_id,collector_role,priority_rank,is_enabled)VALUES(1,?,20,'primary',1,1)")->execute([$forged]);
  snmp_discovery_consent_record($pdo,1,12,$forged,1,'SCAN 192.168.4.0/24 ROUTED');
  $forgedReason=$check(12,20,$forged);$forgedClaim=$claim(20);$bothHeld=$check(11,10,$wifi);
@@ -220,8 +256,8 @@ try{
  foreach([$own,$wifi,$laptop]as$pid)$ranRecently($pid,10,-1200);
  $typedLease=$claim(10);$typedRenewOk=($typedLease['status']??'')==='assigned'?$renew(10,$typedLease['lease'],30):[];
  $pdo->exec("UPDATE agents SET local_ip='192.168.3.77' WHERE id=20");
- $pdo->prepare("INSERT INTO network_scan_profiles(tenant_id,client_id,site_id,credential_id,name,cidrs_json,protocol_policy,discovery_interval_min,max_hosts,is_enabled)
-  VALUES(1,12,NULL,?,'Device scan 192.168.3.0/24',JSON_ARRAY('192.168.3.0/24'),'v3_only',360,256,1)")->execute([$cred12]);$theirs=(int)$pdo->lastInsertId();
+ $pdo->prepare("INSERT INTO network_scan_profiles(tenant_id,client_id,site_id,credential_id,name,cidrs_json,protocol_policy,discovery_interval_min,max_hosts,is_enabled,created_by)
+  VALUES(1,12,NULL,?,'Device scan 192.168.3.0/24',JSON_ARRAY('192.168.3.0/24'),'v3_only',360,256,1,1)")->execute([$cred12]);$theirs=(int)$pdo->lastInsertId();
  $pdo->prepare("INSERT INTO network_collectors(tenant_id,profile_id,agent_id,collector_role,priority_rank,is_enabled)VALUES(1,?,20,'primary',1,1)")->execute([$theirs]);
  snmp_discovery_consent_record($pdo,1,12,$theirs,1,'SCAN 192.168.3.0/24');
  $typedRenewHeld=($typedLease['status']??'')==='assigned'?$renew(10,$typedLease['lease'],60):[];
@@ -230,18 +266,82 @@ try{
   &&$check(12,20,$theirs)===null&&$check(11,10,$typedP)==='overlap_other_client'&&($typedRenewHeld['status']??'')==='superseded');
  $release(10,$typedLease);snmp_discovery_consent_revoke($pdo,1,12,$theirs,1);$pdo->exec("UPDATE network_scan_profiles SET is_enabled=0 WHERE id=$theirs");
  $pdo->exec("UPDATE agents SET local_ip='192.168.9.5' WHERE id=20");$pdo->exec('DELETE FROM network_scan_runs');
+ /* Another client's health check inside an added network holds it, with no consent at all; this client's own network beside one is exempt. */
+ $pdo->prepare("INSERT INTO network_scan_profiles(tenant_id,client_id,site_id,credential_id,name,cidrs_json,protocol_policy,discovery_interval_min,max_hosts,is_enabled)
+  VALUES(1,12,NULL,?,'their switches',JSON_ARRAY('192.168.5.77/32','192.168.0.99/32'),'v3_only',10080,2,1)")->execute([$cred12]);$theirHealth=(int)$pdo->lastInsertId();
+ $pdo->prepare("INSERT INTO network_poll_runs(tenant_id,profile_id,collector_agent_id,lease_generation,run_status,targets_attempted,targets_reachable,scheduled_at,started_at,finished_at)
+  VALUES(1,?,20,1,'completed',2,2,?,?,?)")->execute([$theirHealth,$at(-600),$at(-600),$at(-590)]);
+ $heldByHealth=$check(11,10,$laptop);$ownBeside=$check(11,10,$own);
+ $laptopPlan=device_scan_plan($pdo,1,11,['agent_id'=>'10','extra'=>"192.168.0.0/24\n192.168.5.0/24"],$clock);
+ $stillHealth=$pdo->exec("UPDATE network_scan_profiles SET is_enabled=0 WHERE id=$theirHealth")!==false?$check(11,10,$laptop):null;
+ $pdo->prepare('DELETE FROM network_poll_runs WHERE tenant_id=1 AND profile_id=?')->execute([$theirHealth]);
+ dr_t('a profile health has used still counts once it is turned off; only when health never used it does it stop counting',
+  $stillHealth==='overlap_other_client'&&$check(11,10,$laptop)===null);
+ dr_t('another client\'s enabled health check inside an added network holds it, with no consent needed; the computer\'s own network beside one is not held',
+  $heldByHealth==='overlap_other_client'&&$ownBeside===null&&$check(11,10,$laptop)===null
+  &&in_array('192.168.5.0/24: Another client of yours already scans or health-checks part of this network.',$laptopPlan['errors'],true)
+  &&array_filter($laptopPlan['errors'],static fn(string$e):bool=>str_starts_with($e,'192.168.0.0/24'))===[]);
+ /* Client 12's health-monitored switch (a /32 that health has polled, even with its profile turned off)
+    inside this client's routed 192.168.3.0/24: refused at save, at the claim, and at the next renewal of
+    a scan already running. So is a /32 the health admission names as a target before it is ever polled. */
+ $typedLease=$leaseOn($typedP);$typedRenewOk=$typedLease===[]?[]:$renew(10,$typedLease,30);
+ $pdo->prepare("INSERT INTO network_scan_profiles(tenant_id,client_id,site_id,credential_id,name,cidrs_json,protocol_policy,discovery_interval_min,max_hosts,is_enabled)
+  VALUES(1,12,NULL,?,'their core switch',JSON_ARRAY('192.168.3.10/32'),'v3_only',10080,1,0)")->execute([$cred12]);$theirSwitch=(int)$pdo->lastInsertId();
+ $pdo->prepare("INSERT INTO network_poll_runs(tenant_id,profile_id,collector_agent_id,lease_generation,run_status,targets_attempted,targets_reachable,scheduled_at,started_at,finished_at)
+  VALUES(1,?,20,1,'completed',1,1,?,?,?)")->execute([$theirSwitch,$at(-600),$at(-600),$at(-590)]);
+ $switchRenew=$typedLease===[]?[]:$renew(10,$typedLease,60);
+ if($typedLease!==[])snmp_collector_release($pdo,10,(string)$typedLease['lease_token'],(int)$typedLease['generation']);
+ $switchClaim=$check(11,10,$typedP);$switchPlan=device_scan_plan($pdo,1,11,['agent_id'=>'10','extra'=>"192.168.0.0/24\n192.168.3.0/24"],$clock,[]);
+ $pdo->prepare('DELETE FROM network_poll_runs WHERE tenant_id=1 AND profile_id=?')->execute([$theirSwitch]);
+ $targetFree=$check(11,10,$typedP);
+ $targetCheck=snmp_discovery_profile_ranges_check($pdo,1,11,10,$typedP,['192.168.3.0/24'],snmp_discovery_collector_addresses($pdo,1,11,10),$clock,[$theirSwitch])['reason'];
+ $targetPlan=device_scan_plan($pdo,1,11,['agent_id'=>'10','extra'=>'192.168.3.0/24'],$clock,[$theirSwitch]);
+ $pdo->exec('DELETE FROM network_scan_runs');foreach([$own,$wifi,$laptop]as$pid)$ranRecently($pid,10,-1200);
+ $targetClaim=snmp_collector_claim($pdo,10,$clock,$settings,snmp_discovery_scope_consented([$theirSwitch],[]));$release(10,$targetClaim);
+ $pdo->exec('DELETE FROM network_scan_runs');
+ dr_t('another client\'s health-checked /32 inside a routed network is refused at save, at the claim and at renewal, and so is an admitted target',
+  $typedLease!==[]&&($typedRenewOk['status']??'')==='renewed'&&($switchRenew['status']??'')==='superseded'&&$switchClaim==='overlap_other_client'
+  &&in_array('192.168.3.0/24: Another client of yours already scans or health-checks part of this network.',$switchPlan['errors'],true)
+  &&$targetFree===null&&$targetCheck==='overlap_other_client'&&$targetPlan['phrase']===null&&($targetClaim['status']??'')==='no_assignment');
+ /* Two clients whose own networks are the same /24 (different places, the same private LAN) are both allowed. */
+ $pdo->exec("UPDATE agents SET local_ip='192.168.0.77' WHERE id=20");
+ $samePlan=device_scan_plan($pdo,1,12,['agent_id'=>'20','extra'=>'192.168.0.0/24'],$clock);
+ $pdo->prepare("INSERT INTO network_scan_profiles(tenant_id,client_id,site_id,credential_id,name,cidrs_json,protocol_policy,discovery_interval_min,max_hosts,is_enabled,created_by)
+  VALUES(1,12,NULL,?,'Device scan 192.168.0.0/24',JSON_ARRAY('192.168.0.0/24'),'v3_only',360,256,1,1)")->execute([$cred12]);$sameLan=(int)$pdo->lastInsertId();
+ $pdo->prepare("INSERT INTO network_collectors(tenant_id,profile_id,agent_id,collector_role,priority_rank,is_enabled)VALUES(1,?,20,'primary',1,1)")->execute([$sameLan]);
+ snmp_discovery_consent_record($pdo,1,12,$sameLan,1,'SCAN 192.168.0.0/24');
+ $theirsAllowed=$check(12,20,$sameLan);$mineAllowed=$check(11,10,$own);
+ snmp_discovery_consent_revoke($pdo,1,12,$sameLan,1);$pdo->exec("UPDATE network_scan_profiles SET is_enabled=0 WHERE id=$sameLan");
+ $pdo->exec("UPDATE agents SET local_ip='192.168.9.5' WHERE id=20");
+ dr_t('two clients whose own networks are the same /24 are both allowed, because each computer\'s own network is exempt',
+  $samePlan['errors']===[]&&($samePlan['ranges'][0]['rule']??null)==='own'&&$theirsAllowed===null&&$mineAllowed===null);
 
- /* 8. Within a client: the older consent keeps scanning; past 6 networks the newest are held. */
- $extra=$pdo->prepare("INSERT INTO network_scan_profiles(tenant_id,client_id,site_id,credential_id,name,cidrs_json,protocol_policy,discovery_interval_min,max_hosts,is_enabled)
-  VALUES(1,11,NULL,?,?,JSON_ARRAY(?),'v3_only',360,256,1)");
+ /* 8. Within a client only Device scan networks are compared: the older consent keeps scanning; past 6
+       networks the newest are held. Its health checks (/32s inside a Device scan /24) and any other scan
+       never block a Device scan network and are never blocked by one. */
+ $extra=$pdo->prepare("INSERT INTO network_scan_profiles(tenant_id,client_id,site_id,credential_id,name,cidrs_json,protocol_policy,discovery_interval_min,max_hosts,is_enabled,created_by)
+  VALUES(1,11,NULL,?,?,JSON_ARRAY(?),'v3_only',360,256,1,1)");
  $addScan=static function(string$name,string$cidr,string$confirm)use($pdo,$extra,$cred11):int{
   $extra->execute([$cred11,$name,$cidr]);$id=(int)$pdo->lastInsertId();
   $pdo->prepare("INSERT INTO network_collectors(tenant_id,profile_id,agent_id,collector_role,priority_rank,is_enabled)VALUES(1,?,10,'primary',1,1)")->execute([$id]);
   snmp_discovery_consent_record($pdo,1,11,$id,1,$confirm);return$id;};
- $dup=$addScan('older scan copy','192.168.0.0/25','SCAN 192.168.0.0/25');
- dr_t('an overlapping scan of the same client with a newer consent is held; the older one keeps scanning',$check(11,10,$dup)==='overlap_client'&&$check(11,10,$own)===null);
+ foreach(['192.168.0.145/32','192.168.0.51/32']as$pilotIp){
+  $pdo->prepare("INSERT INTO network_scan_profiles(tenant_id,client_id,site_id,credential_id,name,cidrs_json,protocol_policy,discovery_interval_min,max_hosts,is_enabled)
+   VALUES(1,11,NULL,?,?,JSON_ARRAY(?),'v3_only',10080,1,1)")->execute([$cred11,'AP pilot '.$pilotIp,$pilotIp]);$pilot=(int)$pdo->lastInsertId();
+  $pdo->prepare("INSERT INTO network_poll_runs(tenant_id,profile_id,collector_agent_id,lease_generation,run_status,targets_attempted,targets_reachable,scheduled_at,started_at,finished_at)
+   VALUES(1,?,10,1,'completed',1,1,?,?,?)")->execute([$pilot,$at(-600),$at(-600),$at(-590)]);
+ }
+ $legacy=$addScan('older scan copy','192.168.0.0/25','SCAN 192.168.0.0/25');
+ dr_t('within a client, health-check /32s and another scan inside a Device scan /24 neither block it nor are blocked by it',
+  $check(11,10,$own)===null&&$check(11,10,$legacy)===null&&snmp_discovery_client_device_scan_ranges($pdo,1,11)!==[]
+  &&!in_array($legacy,array_column(snmp_discovery_client_device_scan_ranges($pdo,1,11),'profile_id'),true));
+ snmp_discovery_consent_revoke($pdo,1,11,$legacy,1);$pdo->exec("UPDATE network_scan_profiles SET is_enabled=0 WHERE id=$legacy");
+ $pdo->exec("UPDATE network_scan_profiles SET is_enabled=0 WHERE tenant_id=1 AND client_id=11 AND name LIKE 'AP pilot %'");
+ $dup=$addScan('Device scan 192.168.0.0/25','192.168.0.0/25','SCAN 192.168.0.0/25');
+ dr_t('an overlapping Device scan network of the same client with a newer consent is held; the older one keeps scanning',$check(11,10,$dup)==='overlap_client'&&$check(11,10,$own)===null);
  snmp_discovery_consent_revoke($pdo,1,11,$dup,1);$pdo->exec("UPDATE network_scan_profiles SET is_enabled=0 WHERE id=$dup");
- $more=[$addScan('more 1','192.168.20.0/24','SCAN 192.168.20.0/24 ROUTED'),$addScan('more 2','192.168.21.0/24','SCAN 192.168.21.0/24 ROUTED'),$addScan('more 3','192.168.22.0/24','SCAN 192.168.22.0/24 ROUTED')];
+ $more=[$addScan('Device scan 192.168.20.0/24','192.168.20.0/24','SCAN 192.168.20.0/24 ROUTED'),$addScan('Device scan 192.168.21.0/24','192.168.21.0/24','SCAN 192.168.21.0/24 ROUTED'),
+  $addScan('Device scan 192.168.22.0/24','192.168.22.0/24','SCAN 192.168.22.0/24 ROUTED')];
  dr_t('past this client\'s 6 networks the newest consent is held, older ones are not',$check(11,10,$more[1])===null&&$check(11,10,$more[2])==='too_many');
  foreach($more as$pid){snmp_discovery_consent_revoke($pdo,1,11,$pid,1);$pdo->exec("UPDATE network_scan_profiles SET is_enabled=0 WHERE id=$pid");}
 
@@ -297,11 +397,19 @@ try{
   &&(int)$healthRow['discovery_profile_id']===$healthP&&$healthRow['sys_name']==='health-switch'
   &&(int)$pdo->query("SELECT COUNT(*) FROM network_devices WHERE discovery_profile_id=$routedP AND sys_name='printer'")->fetchColumn()===1);
 
- /* 12. Turn off: every network revoked and disabled, each with its own audit row; a health profile is never touched. */
+ /* 12. Turn off: every network revoked and disabled, each with its own audit row; a health profile, and
+        a hand-made profile that only borrows the name (no creator, another interval), are never touched. */
+ $handMade=$pdo->prepare("INSERT INTO network_scan_profiles(tenant_id,client_id,site_id,credential_id,name,cidrs_json,protocol_policy,discovery_interval_min,max_hosts,is_enabled)
+  VALUES(1,11,NULL,?,?,JSON_ARRAY(?),'v3_only',?,256,1)");
+ $handMade->execute([$cred11,'Device scan 192.168.77.0/24','192.168.77.0/24',1440]);$handA=(int)$pdo->lastInsertId();
+ $handMade->execute([$cred11,'Device scan 192.168.78.0/24','192.168.78.0/24',360]);$handB=(int)$pdo->lastInsertId();
+ $handNotOurs=!in_array($handA,array_map('intval',array_column(device_scan_profiles($pdo,1,11),'id')),true)
+  &&!in_array($handB,array_map('intval',array_column(device_scan_profiles($pdo,1,11),'id')),true);
  $off=device_scan_turn_off($pdo,1,11,1,[]);
- dr_t('turning off revokes every network, disables the rows, leaves the health profile alone, and nothing is claimed',
+ dr_t('turning off revokes every network, disables the rows, leaves the health profile and hand-made look-alikes alone, and nothing is claimed',
   $off['changed']===true&&(int)$pdo->query('SELECT COUNT(*) FROM network_scan_consents WHERE revoked_at IS NULL')->fetchColumn()===0
-  &&(int)$pdo->query("SELECT COUNT(*) FROM network_scan_profiles WHERE client_id=11 AND name LIKE 'Device scan%' AND is_enabled=1")->fetchColumn()===0
+  &&array_filter(device_scan_profiles($pdo,1,11),static fn(array$p):bool=>(int)$p['is_enabled']===1)===[]&&$handNotOurs
+  &&(int)$pdo->query("SELECT COUNT(*) FROM network_scan_profiles WHERE id IN ($handA,$handB) AND is_enabled=1")->fetchColumn()===2
   &&(int)$pdo->query("SELECT is_enabled FROM network_scan_profiles WHERE id=$healthP")->fetchColumn()===1
   &&device_scan_status($pdo,1,11,$settings,$clock)['state']==='off'&&(snmp_collector_claim($pdo,10,$live,$settings,$scope)['status']??'')==='no_assignment');
 

@@ -443,8 +443,8 @@ try{
        it, each its own profile and lease, all under one typed permission. */
     foreach([[13,11,'10.0.1.0/24'],[14,12,'10.0.2.0/24']]as[$pid,$cid,$cidr]){
         $pdo->prepare("INSERT INTO network_scan_profiles
-            (id,tenant_id,client_id,site_id,credential_id,name,cidrs_json,protocol_policy,discovery_interval_min,polling_interval_sec,max_hosts,is_enabled)
-            VALUES(?,1,12,NULL,8,?,JSON_ARRAY(?),'v3_only',360,300,256,1)")->execute([$pid,'Device scan '.$cidr,$cidr]);
+            (id,tenant_id,client_id,site_id,credential_id,name,cidrs_json,protocol_policy,discovery_interval_min,polling_interval_sec,max_hosts,is_enabled,created_by)
+            VALUES(?,1,12,NULL,8,?,JSON_ARRAY(?),'v3_only',360,300,256,1,1)")->execute([$pid,'Device scan '.$cidr,$cidr]);
         $pdo->prepare("INSERT INTO network_collectors(id,tenant_id,profile_id,agent_id,collector_role,priority_rank,is_enabled)VALUES(?,1,?,20,'primary',1,1)")->execute([$cid,$pid]);
     }
     $multi='SCAN 10.0.0.0/24 10.0.1.0/24 ROUTED 10.0.2.0/24 ROUTED';
@@ -509,8 +509,8 @@ try{
     $nets=['192.168.0.0/24','192.168.1.0/24','192.168.2.0/24','192.168.3.0/24','192.168.4.0/24','192.168.5.0/24'];
     foreach($nets as$i=>$cidr){
         $pdo->prepare("INSERT INTO network_scan_profiles
-            (id,tenant_id,client_id,site_id,credential_id,name,cidrs_json,protocol_policy,discovery_interval_min,polling_interval_sec,max_hosts,is_enabled)
-            VALUES(?,1,11,NULL,7,?,JSON_ARRAY(?),'v3_only',360,300,256,1)")->execute([15+$i,$i===0?'Device scan':'Device scan '.$cidr,$cidr]);
+            (id,tenant_id,client_id,site_id,credential_id,name,cidrs_json,protocol_policy,discovery_interval_min,polling_interval_sec,max_hosts,is_enabled,created_by)
+            VALUES(?,1,11,NULL,7,?,JSON_ARRAY(?),'v3_only',360,300,256,1,1)")->execute([15+$i,$i===0?'Device scan':'Device scan '.$cidr,$cidr]);
         $pdo->prepare("INSERT INTO network_collectors(id,tenant_id,profile_id,agent_id,collector_role,priority_rank,is_enabled)VALUES(?,1,?,10,'primary',1,1)")
             ->execute([15+$i,15+$i]);
     }
@@ -553,7 +553,8 @@ try{
     ox_t('with scanning on and no consent, a full health cycle with its mid-run renewal runs as before and nothing is scanned',
         $cases['none']['due']==='no_assignment'&&$cases['none']['scan']==='no_assignment'&&$cases['none']['cycle']
         &&$cases['none']['health_leases']===0&&$cases['none']['gate_open']);
-    ox_t('with one consented network on agent 10, health runs exactly the same while its scan lease is held, and the scan waits while health is due',
+    /* The production shape: RPM's health /32s (profiles 2 and 3) sit inside its Device scan /24 (profile 15). */
+    ox_t('with one consented network on agent 10 holding its health /32s, health runs exactly the same while the scan lease is held, and the scan waits while health is due',
         $cases['one']['due']==='no_assignment'&&$cases['one']['scan']==='assigned'&&$cases['one']['profile']===15&&$cases['one']['cidrs']===['192.168.0.0/24']
         &&$cases['one']['renew']==='renewed'&&$cases['one']['cycle']&&$cases['one']['health_leases']===0&&$cases['one']['gate_open']);
     ox_t('with six consented networks on agent 10 (its own and five routed), health runs exactly the same and one network is scanned at a time',

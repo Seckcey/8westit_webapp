@@ -163,7 +163,8 @@ try{
  $recent=device_scan_status($pdo,1,11,$settings);
  ds_t('status names an offline computer, a moved address and the hourly wait, and shows the last scan',
   in_array('This computer is offline.',$offline['reasons'],true)
-  &&count(array_filter($moved['reasons'],static fn(string$r):bool=>str_contains($r,'no longer includes')))===1
+  &&count(array_filter($moved['reasons'],static fn(string$r):bool=>str_contains($r,'is no longer shown to be this client\'s network')
+   &&str_contains($r,'(10.1.1.1)')))===1
   &&$recent['last_scan']!==null&&$recent['last_scan']['status']==='completed'&&$recent['last_scan']['devices_identified']===3
   &&count(array_filter($recent['reasons'],static fn(string$r):bool=>str_contains($r,'less than an hour')))===1);
  $pdo->exec('DELETE FROM network_scan_runs');
