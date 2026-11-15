@@ -275,8 +275,12 @@ It closes the literal first. Then it cancels every client's unfinished scans and
 leases, and writes `snmp_scanning_disabled`. Consents, rows, the admission and health work are left
 alone, so each client's scans resume after `enable-scanning`.
 
-**Turning one client on or off** happens in Milepost: an admin records the consent with the exact
-range typed in, or revokes it. Revoking stops that client's scans at once.
+**Turning one client on or off** happens in Milepost, on the client's **Network > Device scan** tab
+(`network_device_scan.php`, admins only). The admin picks the client's computer that scans, the
+range (its private /24 is filled in), and an SNMPv3 authPriv login, then types `SCAN <range>`.
+That records the consent and enables the client's Device scan profile and collector in one
+transaction. **Stop device scan** revokes the consent, stops any scan in progress and disables the
+rows. The tab also says, in plain words, why a client that is on is not scanning right now.
 
 **Phase 1 steps.** `enable-discovery` still records RPM's consent and enables its profile rows. It
 also writes the legacy `discovery_profile_ids` opt-in, and it needs the switch off. The opt-in no
