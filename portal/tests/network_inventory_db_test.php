@@ -91,6 +91,8 @@ try {
     $lan->execute([11, 101, '192.168.1.61', 'CC:00:00:00:00:61', 'elsewhere', '', '', 1, 0, 103, $fresh]);
     /* The LAN scan matched this phone to FRONT-DESK by its address; its MAC is not one of FRONT-DESK's. */
     $lan->execute([11, 101, '192.168.1.20', 'CC:00:00:00:00:77', 'phone-on-old-ip', '', '', 1, 0, 101, $fresh]);
+    /* Matched to FRONT-DESK too, with no MAC, at an address that is not FRONT-DESK's current one. */
+    $lan->execute([11, 101, '192.168.1.30', '', 'no-mac-old-ip', '', '', 1, 0, 101, $fresh]);
     $lan->execute([11, 301, '192.168.1.98', 'CC:00:00:00:03:98', 'FOREIGN-SCAN', '', '', 1, 0, null, $fresh]);
     $lan->execute([null, 101, '192.168.1.97', 'CC:00:00:00:00:97', 'nobody-node', '', '', 1, 0, null, $fresh]);
     $lan->execute([12, 103, '192.168.1.50', 'CC:00:00:00:12:01', 'second-printer', '', '', 1, 0, null, $fresh]);
@@ -143,8 +145,8 @@ try {
     $byName = array_column($list['rows'], null, 'name');
     $json = json_encode($list);
     $names = array_keys($byName); sort($names);
-    $expected = ['BACK-OFFICE', 'Computer 106', 'FRONT-DESK', 'RPM', 'ServerClosetAP', 'USW-Lite', 'branch-router', 'elsewhere', 'mystery', 'phone-on-old-ip', 'printer'];
-    nidb_t('the list reads every source for this client and merges them into one row per device', $list['total'] === 11 && count($list['rows']) === 11
+    $expected = ['BACK-OFFICE', 'Computer 106', 'FRONT-DESK', 'RPM', 'ServerClosetAP', 'USW-Lite', 'branch-router', 'elsewhere', 'mystery', 'no-mac-old-ip', 'phone-on-old-ip', 'printer'];
+    nidb_t('the list reads every source for this client and merges them into one row per device', $list['total'] === 12 && count($list['rows']) === 12
         && $names === $expected);
     nidb_t('a computer and its UniFi Wi-Fi sighting are one row through the adapter MAC its inventory reports',
         ($byName['FRONT-DESK']['sources'] ?? []) === ['Milepost', 'UniFi'] && $byName['FRONT-DESK']['ips'] === ['192.168.1.20', '192.168.4.20']
@@ -174,10 +176,12 @@ try {
         !str_contains($json, 'OLD-PC') && !str_contains($json, 'retired-switch') && !str_contains($json, 'nobody-node') && !str_contains($json, 'FOREIGN-SCAN'));
     nidb_t('the printer is one scan row even though another client and another tenant have a printer at its address (one with its MAC)',
         ($byName['printer']['sources'] ?? []) === ['Scan'] && $byName['printer']['macs'] === ['cc:00:00:00:00:50']);
-    nidb_t('the source counts are per row', $list['counts'] === ['Milepost' => 3, 'SNMP' => 3, 'UniFi' => 3, 'Scan' => 6]);
+    nidb_t('the source counts are per row', $list['counts'] === ['Milepost' => 3, 'SNMP' => 3, 'UniFi' => 3, 'Scan' => 7]);
     nidb_t('a scan node the LAN scan matched to FRONT-DESK by its address, with another MAC, is its own row; FRONT-DESK keeps only its own MAC',
         ($byName['phone-on-old-ip']['sources'] ?? []) === ['Scan'] && $byName['phone-on-old-ip']['macs'] === ['cc:00:00:00:00:77']
         && $byName['FRONT-DESK']['macs'] === ['bc:00:00:00:01:01'] && !isset($byName['FRONT-DESK']['refs']['scan']));
+    nidb_t('a scan node with no MAC, matched to FRONT-DESK at an address that is not its current one, is its own row',
+        ($byName['no-mac-old-ip']['sources'] ?? []) === ['Scan'] && $byName['FRONT-DESK']['ips'] === ['192.168.1.20', '192.168.4.20']);
     nidb_t('the branch office\'s router at the same 192.168.1.1 is its own row: known and different sites never join by address',
         ($byName['branch-router']['sources'] ?? []) === ['SNMP'] && $byName['RPM']['sources'] === ['UniFi', 'Scan'] && !isset($byName['RPM']['refs']['snmp']));
 

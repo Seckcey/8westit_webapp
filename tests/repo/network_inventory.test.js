@@ -71,7 +71,9 @@ test('the merge: MAC first, never two computers, the IP rule only when nothing s
   assert.ok(m.indexOf('network_inventory_scan_match(') < m.indexOf('/* 1 and 2:'), 'the match is checked before any union');
   const match = fn(merge, 'network_inventory_scan_match');
   assert.match(match, /if \(is_int\(\$site\) && is_int\(\$computerSite\) && \$site !== \$computerSite\) return false;/);
-  assert.match(match, /if \(\$mac !== '' && !in_array\(\$mac, \$macs, true\)\) return false;\n\s+if \(\$macs !== \[\]\) return true;/);
+  assert.match(match, /if \(\$mac !== ''\) return in_array\(\$mac, \$macs, true\);\n\s+\$ip = \(string\)\(\$node\['ip'\] \?\? ''\);\n\s+return \$ip/,
+    'a node with a MAC needs one of the computer\'s own; a node with no MAC needs the current address while online');
+  assert.doesNotMatch(match, /if \(\$macs !== \[\]\) return true;/, 'known adapter MACs never excuse a node with no MAC');
   assert.match(match, /return \$ip !== '' && \$ip === \(string\)\(\$computer\['ip'\] \?\? ''\) && \(\$computer\['online'\] \?\? false\) === true;/);
   assert.match(m, /\$age >= -300 && \$age <= \$limit/);
   assert.match(merge, /const MP_NETWORK_INVENTORY_IP_DAYS = 7;/);

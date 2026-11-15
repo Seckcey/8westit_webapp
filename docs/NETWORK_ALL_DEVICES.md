@@ -30,9 +30,8 @@ The merge is pure code (`portal/lib/network_inventory_merge.php`). In order:
    computer by address before MAC, with no recency or site check. So a phone on an offline laptop's
    old address could carry the laptop's id. The list keeps the match only when all of these hold:
    - The node and the computer are not at known, different sites.
-   - The node has no MAC, or its MAC is one of the computer's own adapter MACs.
-   - If the computer has no known adapter MAC, the node is at the computer's current address and the
-     computer is online.
+   - If the node has a MAC, it is one of the computer's own adapter MACs.
+   - If the node has no MAC, it is at the computer's current address and the computer is online.
 2. The same MAC is one device, but two Milepost computers never share a row. A MAC that two computers
    report belongs to neither (the LAN scan matcher's rule). The same MAC joins even across sites:
    that is a laptop that moves between offices.

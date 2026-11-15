@@ -130,14 +130,21 @@ $r = network_inventory_merge([ni_computer(4, '10.0.0.44', 'PC-4', NI_OLDER, fals
 ni_t('with no known adapter MAC, a match counts only at the computer\'s current address while it is online', $r['total'] === 2
     && network_inventory_merge([ni_computer(4, '10.0.0.44', 'PC-4'), ni_scan(14, '10.0.0.44', '', '', NI_FRESH, 4)], $now)['total'] === 1);
 $node = ['mac' => '', 'ip' => '10.0.0.44', 'site' => null]; $pc = ['macs' => [], 'ip' => '10.0.0.44', 'online' => true, 'site' => null];
-ni_t('the scan-match rule: own MAC or no MAC; with no known MAC, current address and online; never across known sites; never another client\'s',
+ni_t('the scan-match rule: a MAC must be the computer\'s own; no MAC means its current address while it is online; never across known sites; never another client\'s',
     network_inventory_scan_match(['mac' => 'aa:bb:cc:00:00:0a', 'ip' => '', 'site' => null], ['macs' => ['aa:bb:cc:00:00:0a'], 'ip' => '', 'online' => false, 'site' => null])
-    && network_inventory_scan_match(['mac' => '', 'ip' => '10.9.9.9', 'site' => null], ['macs' => ['aa:bb:cc:00:00:0a'], 'ip' => '10.0.0.1', 'online' => false, 'site' => null])
+    && !network_inventory_scan_match(['mac' => '', 'ip' => '10.9.9.9', 'site' => null], ['macs' => ['aa:bb:cc:00:00:0a'], 'ip' => '10.0.0.1', 'online' => false, 'site' => null])
+    && !network_inventory_scan_match(['mac' => '', 'ip' => '10.0.0.1', 'site' => null], ['macs' => ['aa:bb:cc:00:00:0a'], 'ip' => '10.0.0.1', 'online' => false, 'site' => null])
+    && network_inventory_scan_match(['mac' => '', 'ip' => '10.0.0.1', 'site' => null], ['macs' => ['aa:bb:cc:00:00:0a'], 'ip' => '10.0.0.1', 'online' => true, 'site' => null])
     && !network_inventory_scan_match(['mac' => 'aa:bb:cc:00:00:0b', 'ip' => '', 'site' => null], ['macs' => ['aa:bb:cc:00:00:0a'], 'ip' => '', 'online' => true, 'site' => null])
     && network_inventory_scan_match($node, $pc) && !network_inventory_scan_match(['mac' => 'aa:bb:cc:00:00:0b'] + $node, $pc)
     && !network_inventory_scan_match($node, ['online' => false] + $pc) && !network_inventory_scan_match(['ip' => '10.0.0.45'] + $node, $pc)
     && !network_inventory_scan_match(['site' => 2] + $node, ['site' => 1] + $pc) && network_inventory_scan_match(['site' => 1] + $node, ['site' => 1] + $pc)
     && network_inventory_scan_match(['site' => 2] + $node, $pc) && !network_inventory_scan_match($node, null));
+$r = network_inventory_merge([ni_computer(7, '10.0.0.31', 'LAPTOP-7', NI_OLDER, false), ni_nic(7, 'LAPTOP-7', 'aa:bb:cc:00:00:07', NI_OLDER, false),
+    ni_scan(16, '10.0.0.30', '', 'no-mac', NI_FRESH, 7)], $now);
+ni_t('a scan node with no MAC, matched to a computer with known MACs at an old address, stays its own row', $r['total'] === 2
+    && ni_row($r, 'scan', '16')['refs'] === ['scan' => ['16']]
+    && network_inventory_merge([ni_computer(7, '10.0.0.31', 'LAPTOP-7'), ni_nic(7, 'LAPTOP-7', 'aa:bb:cc:00:00:07'), ni_scan(16, '10.0.0.31', '', '', NI_FRESH, 7)], $now)['total'] === 1);
 $r = network_inventory_merge([ni_computer(5, '10.0.0.10', 'OFFICE-A-PC') + ['site' => 1], ni_scan(15, '10.0.0.10', '', 'office-b-host', NI_FRESH, 5) + ['site' => 2]], $now);
 ni_t('a scan node matched to a computer at another known site is not that computer, and the address does not join them', $r['total'] === 2);
 ni_t('adapter MACs that two computers report belong to neither; junk is skipped; at most 16 each',

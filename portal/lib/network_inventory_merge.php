@@ -126,11 +126,10 @@ function network_inventory_sighting(array $raw): array
 /**
  * Whether a LAN scan node really is the computer the scan matched it to. lan.php matches by address
  * before MAC, with no recency or site check, so a phone on an offline laptop's old address, or the same
- * address in another office, can carry the laptop's id. The match is trusted only when:
- * - the node and the computer are not at known and different sites;
- * - the node's MAC is empty or one of the computer's own adapter MACs;
- * - and, when the computer has no known adapter MAC (so the node's MAC must be empty), the node is at
- *   the computer's current address while the computer is online.
+ * address in another office, can carry the laptop's id. The match is trusted only when the node and
+ * the computer are not at known and different sites, and:
+ * - a node with a MAC has one of the computer's own adapter MACs;
+ * - a node with no MAC is at the computer's current address while the computer is online.
  * @param array{mac:string,ip:string,site:?int} $node a normalised scan sighting
  * @param ?array{macs:list<string>,ip:string,online:bool,site:?int} $computer the matched computer, or null when it is none of this client's
  */
@@ -141,8 +140,7 @@ function network_inventory_scan_match(array $node, ?array $computer): bool
     if (is_int($site) && is_int($computerSite) && $site !== $computerSite) return false;
     $macs = is_array($computer['macs'] ?? null) ? $computer['macs'] : [];
     $mac = (string)($node['mac'] ?? '');
-    if ($mac !== '' && !in_array($mac, $macs, true)) return false;
-    if ($macs !== []) return true;
+    if ($mac !== '') return in_array($mac, $macs, true);
     $ip = (string)($node['ip'] ?? '');
     return $ip !== '' && $ip === (string)($computer['ip'] ?? '') && ($computer['online'] ?? false) === true;
 }
