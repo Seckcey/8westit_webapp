@@ -62,8 +62,10 @@ it; a mismatch is 400 before anything is minted. The dialog text differs per mod
 
 - Admin shell: "This opens PowerShell as SYSTEM on <name>. Commands have full control of the computer.
   Type the computer name to continue."
-- User shell: "This opens PowerShell as the person signed in to <name>, without admin rights. They can
-  see it running and anything you type. Type the computer name to continue."
+- User shell: "This opens PowerShell as the person signed in to <name>, without admin rights. It runs as
+  them, so they could find it in Task Manager, and programs running as them can see what you type.
+  Type the computer name to continue." No notice appears on the user's screen in v1 (the same as the
+  SYSTEM shell).
 
 **Audit** (existing `audit()` rows; content is still never recorded):
 
@@ -145,9 +147,15 @@ in the user's session**:
    `term_out` data, and tears the session down on any malformed frame.
 5. Teardown, idle, max-age and socket loss work as today: the agent kills the job object.
 
-What the user can do: they own the host and shell processes, so they can see and end them, and
-anything typed there is visible to them and to programs running as them. The confirmation text says so.
+What the user can do: they own the host and shell processes, so they could find and end them in Task
+Manager, and anything typed there is visible to programs running as them. The confirmation text says so.
 Technicians should not type passwords into a user shell.
+
+**Host mode rules (ruling 2):** `--term-host` is checked first in `Main`, before any service, config or
+logging code. It reads nothing from the agent's data directory (no auth token, config or logs), opens
+no network connection, and talks only over the two inherited pipe handles; if they are not valid pipes
+it exits. The agent's token and config files are ACL'd to SYSTEM and Administrators only (a test pins
+this), so a user who starts `--term-host` themselves gets nothing but their own shell.
 
 Fallback considered and rejected: ConPTY in session 0 + `CreateProcessAsUser` into the user's session
 (simpler, but the cross-session SYSTEM `conhost` above).
@@ -180,11 +188,19 @@ exact steps go in the last PR, for the coordinator.
 | 4 | Mode picker on the computer head and terminal page; gallery and browser coverage |
 | 5 | Switch-on steps for the coordinator (not run by me) |
 
-## 10. Questions for the ruling
+## 10. Security ruling (coordinator, 2026-11-15): approved as written, with these conditions
 
-1. User shell when the signed-in user is a local admin behind UAC: refuse for technicians, allow for
-   admins (proposed), or refuse for everyone?
-2. Is the in-session host process (`EightWestAgent.exe --term-host`) acceptable, versus a separate small
-   signed exe?
-3. Is the user name in the `terminal_opened` audit row acceptable?
-4. Typed confirmation = the computer name, for both modes?
+1. Limited admin (UAC filtering) as the signed-in user: refuse `user_is_admin` for role `tech`, allow for
+   role `admin`. Never the elevated or full token, never `TokenLinkedToken`. Unit tests cover the decision
+   table: elevation type × role, and elevated user × either role.
+2. `--term-host` in the signed agent exe: approved under the host mode rules in §7.
+3. User name in the `terminal_opened` audit row: approved, with the character set and 64-character limit.
+4. Typed confirmation = the computer name for both modes: approved, with the wording in §4.
+
+Also ruled:
+- v1 grants stay accepted by new agents, as system + admin only, and are minted only for admins.
+- The RT backend change (`parseGrant` v2, `/svc-term-close`) is live on the RT box before the portal mints
+  v2. PR 2 lists the exact backend files and a check (`/svc-term-close` without a signature → 401).
+  Deploying the RT box is a coordinator release step.
+- `realtime.enabled` also turns on real-time dispatch and presence, so switching on goes to Frank with
+  the PR 5 steps.
