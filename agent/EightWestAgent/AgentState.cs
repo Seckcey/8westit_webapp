@@ -51,6 +51,7 @@ namespace EightWest.Agent
         /// <summary>Numeric portal identity from HTTPS heartbeat agent_id, never a grant or RT
         /// welcome. Zero means unavailable; keyed v2 opens then refuse identity verification.</summary>
         public long TerminalAgentId { get; set; }
+        private bool _terminalSavePending;
         /// <summary>The agent version that re-enrolled to retire any token the realtime backend may
         /// have seen before hello v2 ("" = not yet). Set only after a successful re-enrollment.</summary>
         public string TokenRotatedForVersion { get; set; } = "";
@@ -410,10 +411,32 @@ namespace EightWest.Agent
             lock (FileGate) return new TerminalGrantCredentials(TerminalKey, TerminalAgentId);
         }
 
-        /// <summary>Consume only the HTTPS heartbeat's terminal fields. Persist before publishing
-        /// them to the RT thread; absent/malformed keys never erase a held key or allow v1 again.
-        /// The first positive integer agent_id from this authenticated channel is pinned. A
-        /// conflicting identity rejects the entire terminal credential update, including its key.</summary>
+        /// <summary>Persist a successful enrollment's token and clear only the terminal identity
+        /// pin. The held key keeps v1 blocked until the next authenticated heartbeat re-pins us.</summary>
+        public void ApplyEnrollmentToken(string authToken)
+        {
+            lock (FileGate)
+            {
+                var oldToken = AuthToken;
+                var oldId = TerminalAgentId;
+                AuthToken = authToken;
+                TerminalAgentId = 0;
+                try { Save(); }
+                catch
+                {
+                    AuthToken = oldToken;
+                    TerminalAgentId = oldId;
+                    throw;
+                }
+                _terminalSavePending = false;
+            }
+        }
+
+        /// <summary>Consume only the HTTPS heartbeat's terminal fields. Absent/malformed keys
+        /// never erase a held key or allow v1 again. A save failure retains these authenticated
+        /// credentials in memory and retries on later heartbeats, without aborting other work.
+        /// The first positive integer agent_id is pinned until successful enrollment; a conflicting
+        /// identity rejects the entire terminal credential update, including its key.</summary>
         public bool ApplyTerminalHeartbeat(string portalUrl, Dictionary<string, object> response)
         {
             Uri origin;
@@ -427,7 +450,7 @@ namespace EightWest.Agent
                     && (value is int || value is long) && Convert.ToInt64(value) > 0)
                 {
                     var receivedId = Convert.ToInt64(value);
-                    // Never rebind an established identity or pair its key with another agent.
+                    // Only successful enrollment can reset an established identity.
                     // Keep the held credentials intact, including the prohibition on v1 fallback.
                     if (nextId > 0 && receivedId != nextId) return false;
                     nextId = receivedId;
@@ -436,18 +459,21 @@ namespace EightWest.Agent
                 if (response.TryGetValue("terminal_key", out value)
                     && value is string && TerminalManager.IsTerminalKey((string)value))
                     nextKey = (string)value;
-                if (nextKey == (TerminalKey ?? "") && nextId == TerminalAgentId) return false;
-                var oldKey = TerminalKey;
-                var oldId = TerminalAgentId;
+                if (nextKey == (TerminalKey ?? "") && nextId == TerminalAgentId && !_terminalSavePending)
+                    return false;
                 TerminalKey = nextKey;
                 TerminalAgentId = nextId;
+                _terminalSavePending = true;
                 try { Save(); }
-                catch
+                catch (Exception ex)
                 {
-                    TerminalKey = oldKey;
-                    TerminalAgentId = oldId;
-                    throw;
+                    // The key came from the authenticated portal, so it can safely verify v2.
+                    // Do not roll back to an empty key and accidentally permit legacy grants.
+                    Log.Warn("Terminal credentials could not be persisted (will retry next heartbeat): "
+                        + RuntimeDiagnostics.DescribeException(ex));
+                    return false;
                 }
+                _terminalSavePending = false;
                 return true;
             }
         }

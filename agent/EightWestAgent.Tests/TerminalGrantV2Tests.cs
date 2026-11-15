@@ -8,6 +8,8 @@ using System.Security.AccessControl;
 using System.Security.Cryptography;
 using System.Security.Principal;
 using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 using EightWest.Agent;
 
@@ -130,6 +132,13 @@ namespace EightWest.Agent.Tests
                     "every credential state advertises terminal_v2_capable exactly once");
                 check(caps.Contains("terminal_v2") == ReferenceEquals(candidate, credentials),
                     "only a valid key with a trusted positive identity advertises terminal_v2");
+                check(caps.Length <= 32 && Array.IndexOf(caps, "terminal") < 32
+                    && Array.IndexOf(caps, "terminal_v2_capable") < 32
+                    && (!caps.Contains("terminal_v2") || Array.IndexOf(caps, "terminal_v2") < 32),
+                    "advertised capabilities and all terminal entries fit the portal's first 32 slots");
+                check(Array.IndexOf(caps, "terminal") < 4 && Array.IndexOf(caps, "terminal_v2_capable") < 4
+                    && (!caps.Contains("terminal_v2") || Array.IndexOf(caps, "terminal_v2") < 4),
+                    "terminal capabilities have headroom at the front of the advertised list");
             }
 
             var logs = new List<string>();
@@ -140,7 +149,14 @@ namespace EightWest.Agent.Tests
             try
             {
                 StateTests(check);
-                if (TerminalManager.IsSupported) OpenTests(check, invalid);
+                EnrollmentTests(check);
+                SaveFailureHeartbeatTests(check);
+                if (TerminalManager.IsSupported)
+                {
+                    OpenTests(check, invalid);
+                    ReplayTests(check, legacy: false);
+                    ReplayTests(check, legacy: true);
+                }
                 else Console.WriteLine("  skip  terminal manager spawn tests: ConPTY unavailable");
                 check(logs.All(line => !line.Contains(VKey) && !line.Contains(VGrant) && !line.Contains(VBearer)),
                     "state and terminal operations never log key, grant, or bearer fixture bytes");
@@ -271,11 +287,16 @@ namespace EightWest.Agent.Tests
                 AgentState.StorageDirectoryOverrideForTests = Path.Combine(root, "blocked");
                 File.WriteAllText(AgentState.StorageDirectoryOverrideForTests, "synthetic file blocks directory creation");
                 var fresh = new AgentState();
-                var threw = false;
-                try { fresh.ApplyTerminalHeartbeat("https://portal.invalid", response); }
-                catch (IOException) { threw = true; }
-                check(threw && fresh.TerminalKey == "" && fresh.TerminalAgentId == 0,
-                    "failed persistence does not publish a new key or capability");
+                check(!fresh.ApplyTerminalHeartbeat("https://portal.invalid", response)
+                    && fresh.TerminalKey == VKey && fresh.TerminalAgentId == 42
+                    && !TerminalManager.ValidateGrant(V1, VBearer, fresh.GetTerminalCredentials(), Now),
+                    "failed first-key persistence retains authenticated credentials and never permits v1");
+                AgentState.StorageDirectoryOverrideForTests = Path.Combine(root, "save-retry");
+                check(fresh.ApplyTerminalHeartbeat("https://portal.invalid", new Dictionary<string, object>())
+                    && AgentState.Load().TerminalKey == VKey && AgentState.Load().TerminalAgentId == 42,
+                    "a later heartbeat retries pending persistence even when it omits both terminal fields");
+                check(!fresh.ApplyTerminalHeartbeat("https://portal.invalid", response),
+                    "a successful retry clears the pending save and avoids identical-state writes");
 
                 var acl = AgentState.TerminalStateFileSecurity();
                 var rules = acl.GetAccessRules(true, true, typeof(SecurityIdentifier)).Cast<FileSystemAccessRule>().ToArray();
@@ -299,6 +320,163 @@ namespace EightWest.Agent.Tests
             typeof(Worker).GetField("_state", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(worker, state);
             return (Dictionary<string, object>)typeof(Worker)
                 .GetMethod("BuildHeartbeatBody", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(worker, null);
+        }
+
+        private static object WorkerCall(Worker worker, string method) => typeof(Worker)
+            .GetMethod(method, BindingFlags.Instance | BindingFlags.NonPublic).Invoke(worker, null);
+
+        private static object WorkerField(Worker worker, string field) => typeof(Worker)
+            .GetField(field, BindingFlags.Instance | BindingFlags.NonPublic).GetValue(worker);
+
+        private static Worker TestWorker(AgentState state,
+            Func<string, object, bool, Dictionary<string, object>> post)
+        {
+            var worker = new Worker();
+            foreach (var pair in new Dictionary<string, object>
+            {
+                ["_state"] = state,
+                ["_cfg"] = new Config { PortalUrl = "https://portal.invalid", EnrollKey = "fixture" },
+                ["_api"] = new ApiClient("https://portal.invalid", state.AuthToken),
+            })
+                typeof(Worker).GetField(pair.Key, BindingFlags.Instance | BindingFlags.NonPublic)
+                    .SetValue(worker, pair.Value);
+            worker.SetRuntimeTestHooksForTests(new WorkerRuntimeTestHooks { PortalPost = post });
+            return worker;
+        }
+
+        private static void EnrollmentTests(Action<bool, string> check)
+        {
+            var root = Path.Combine(Path.GetTempPath(), "mp-term-enroll-" + Guid.NewGuid().ToString("N"));
+            var oldRoot = AgentState.StorageDirectoryOverrideForTests;
+            AgentState.StorageDirectoryOverrideForTests = root;
+            var response = new Dictionary<string, object> { ["ok"] = false };
+            var calls = 0;
+            var state = new AgentState { AgentUid = "synthetic-agent", AuthToken = VBearer,
+                TerminalKey = VKey, TerminalAgentId = 42 };
+            var worker = TestWorker(state, (path, body, auth) =>
+            {
+                check(path == "/api/enroll.php" && !auth, "re-enrollment exercises the real enrollment request path");
+                calls++;
+                return response;
+            });
+            try
+            {
+                state.Save();
+                check(!(bool)WorkerCall(worker, "Enroll") && state.TerminalAgentId == 42
+                    && AgentState.Load().TerminalAgentId == 42 && state.TerminalKey == VKey,
+                    "rejected enrollment preserves the pinned identity and key");
+                response = new Dictionary<string, object> { ["ok"] = true, ["token"] = "synthetic-new-bearer" };
+                var blocked = Path.Combine(root, "blocked");
+                File.WriteAllText(blocked, "synthetic directory blocker");
+                AgentState.StorageDirectoryOverrideForTests = blocked;
+                check(!(bool)WorkerCall(worker, "Enroll") && state.TerminalAgentId == 42
+                    && state.AuthToken == VBearer && state.TerminalKey == VKey,
+                    "enrollment persistence failure preserves the existing identity, token and key");
+                AgentState.StorageDirectoryOverrideForTests = root;
+                check((bool)WorkerCall(worker, "Enroll") && calls == 3
+                    && state.TerminalAgentId == 0 && AgentState.Load().TerminalAgentId == 0
+                    && state.TerminalKey == VKey && AgentState.Load().TerminalKey == VKey,
+                    "successful enrollment durably clears only the terminal identity pin");
+                check(!TerminalManager.ValidateGrant(V1, VBearer, state.GetTerminalCredentials(), Now)
+                    && !Worker.BuildAdvertisedCapabilities(state.GetTerminalCredentials()).Contains("terminal_v2"),
+                    "re-enrollment keeps v1 blocked and withholds v2 readiness until identity is re-pinned");
+                var newKey = new string('b', 64);
+                check(state.ApplyTerminalHeartbeat("https://portal.invalid", new Dictionary<string, object>
+                    { ["agent_id"] = 43, ["terminal_key"] = newKey })
+                    && AgentState.Load().TerminalAgentId == 43 && AgentState.Load().TerminalKey == newKey,
+                    "the first heartbeat after re-enrollment accepts a new identity and key");
+                var newGrant = Mint(VGrant.Substring(0, VGrant.LastIndexOf('.')).Replace("v2.42.", "v2.43."), newKey);
+                check(TerminalManager.ValidateGrant(newGrant, VBearer, state.GetTerminalCredentials(), Now)
+                    && !TerminalManager.ValidateGrant(VGrant, VBearer, state.GetTerminalCredentials(), Now),
+                    "re-pinned credentials accept the new identity's grant and refuse the old one");
+                check(!state.ApplyTerminalHeartbeat("https://portal.invalid", new Dictionary<string, object>
+                    { ["agent_id"] = 44, ["terminal_key"] = VKey })
+                    && state.TerminalAgentId == 43 && state.TerminalKey == newKey,
+                    "another identity change without successful re-enrollment is still refused");
+            }
+            finally
+            {
+                worker.ResetRuntimeTestHooksForTests();
+                AgentState.StorageDirectoryOverrideForTests = oldRoot;
+                if (Directory.Exists(root)) Directory.Delete(root, true);
+            }
+        }
+
+        private static void SaveFailureHeartbeatTests(Action<bool, string> check)
+        {
+            var root = Path.Combine(Path.GetTempPath(), "mp-term-heartbeat-" + Guid.NewGuid().ToString("N"));
+            var oldRoot = AgentState.StorageDirectoryOverrideForTests;
+            var oldLog = Log.SinkForTests;
+            var warnings = new List<string>();
+            var state = new AgentState { AgentUid = "synthetic-agent", AuthToken = VBearer };
+            var update = new Dictionary<string, object> { ["version"] = "synthetic-update" };
+            var response = new Dictionary<string, object>
+            {
+                ["ok"] = true, ["terminal_key"] = VKey, ["agent_id"] = 42,
+                ["rustdesk"] = new Dictionary<string, object>
+                    { ["relay_host"] = "relay.invalid", ["relay_key"] = "synthetic-public-relay-key" },
+                ["realtime_url"] = "wss://realtime.invalid", ["update"] = update, ["pending_jobs"] = 3,
+                ["patch"] = new Dictionary<string, object> { ["enabled"] = true, ["interval_hours"] = 4 },
+            };
+            var posts = 0;
+            var worker = TestWorker(state, (path, body, auth) =>
+            {
+                check(path == "/api/heartbeat.php" && auth,
+                    "save-failure test exercises the authenticated heartbeat request path");
+                posts++;
+                return response;
+            });
+            try
+            {
+                Directory.CreateDirectory(root);
+                var blocked = Path.Combine(root, "blocked");
+                File.WriteAllText(blocked, "synthetic directory blocker");
+                AgentState.StorageDirectoryOverrideForTests = blocked;
+                Log.SinkForTests = (level, line) => { warnings.Add(line); oldLog?.Invoke(level, line); };
+                for (var i = 0; i < 2; i++)
+                {
+                    state.IsolationEvent = "synthetic-event";
+                    check((int)WorkerCall(worker, "Heartbeat") == 3 && state.IsolationEvent == ""
+                        && (string)WorkerField(worker, "_advertisedRtUrl") == "wss://realtime.invalid"
+                        && ReferenceEquals(WorkerField(worker, "_pendingUpdate"), update)
+                        && (bool)WorkerField(worker, "_patchEnabled"),
+                        "terminal save failure does not skip isolation clearing, realtime, update, policy or pending jobs");
+                    check(state.TerminalKey == VKey && state.TerminalAgentId == 42
+                        && !TerminalManager.ValidateGrant(V1, VBearer, state.GetTerminalCredentials(), Now),
+                        "repeated failed saves retain the authenticated key and prohibit v1");
+                }
+                check(warnings.Count(s => s.StartsWith("Terminal credentials could not be persisted")) == 2
+                    && warnings.Count(s => s.StartsWith("RustDesk relay settings could not be persisted")) == 2,
+                    "each failed terminal save logs safely and still reaches RustDesk directive handling");
+                AgentState.StorageDirectoryOverrideForTests = root;
+                check((int)WorkerCall(worker, "Heartbeat") == 3
+                    && AgentState.Load().TerminalKey == VKey && AgentState.Load().TerminalAgentId == 42
+                    && AgentState.Load().RustDeskRelayHost == "relay.invalid",
+                    "the next heartbeat retries identical credentials and the relay directive durably");
+
+                // An already-keyed immediate check-in has the same containment contract.
+                AgentState.StorageDirectoryOverrideForTests = blocked;
+                response["terminal_key"] = new string('b', 64);
+                state.IsolationEvent = "synthetic-immediate-event";
+                WorkerCall(worker, "PushHeartbeatQuiet");
+                check(posts == 4 && state.IsolationEvent == "" && state.TerminalKey == new string('b', 64)
+                    && !TerminalManager.ValidateGrant(V1, VBearer, state.GetTerminalCredentials(), Now)
+                    && !warnings.Any(s => s.StartsWith("Post-repair check-in failed")),
+                    "immediate heartbeat continues after a replacement-key save failure without enabling v1");
+                AgentState.StorageDirectoryOverrideForTests = root;
+                check(AgentState.Load().TerminalKey == VKey,
+                    "failed replacement persistence leaves the previous durable key intact");
+                WorkerCall(worker, "PushHeartbeatQuiet");
+                check(AgentState.Load().TerminalKey == new string('b', 64),
+                    "a later immediate heartbeat retries and persists the replacement key");
+            }
+            finally
+            {
+                worker.ResetRuntimeTestHooksForTests();
+                Log.SinkForTests = oldLog;
+                AgentState.StorageDirectoryOverrideForTests = oldRoot;
+                if (Directory.Exists(root)) Directory.Delete(root, true);
+            }
         }
 
         private static void OpenTests(Action<bool, string> check, Dictionary<string, string> invalid)
@@ -331,17 +509,117 @@ namespace EightWest.Agent.Tests
                 manager.CloseAll(TerminalManager.CloseSocketLost);
                 held = new TerminalGrantCredentials("", 0);
                 spawner.OnSpawn = null;
-                var legacy = manager.Open("v1-open", 80, 24, V1);
+                var legacy = manager.Open("v1-open", 80, 24, TerminalManager.SignGrant(
+                    TerminalManager.DeriveTokenHash(VBearer), 42, 7, 3, new string('B', 22), 1767225600));
                 check(legacy.Accepted && legacy.ToAck("v1-open").Count == 2,
                     "keyless manager accepts v1 with its original unsigned ack");
                 manager.CloseAll(TerminalManager.CloseSocketLost);
                 held = new TerminalGrantCredentials(VKey, 42);
                 spawner.OnSpawn = () => { throw new IOException("synthetic spawn failure"); };
-                var failed = manager.Open("spawn-failed", 80, 24, VGrant);
+                var failed = manager.Open("spawn-failed", 80, 24,
+                    Mint(VGrant.Substring(0, VGrant.LastIndexOf('.')).Replace(VNonce, new string('C', 22))));
                 check(!failed.Accepted && failed.Reason == TerminalManager.ReasonConPtyFailed
                     && !failed.ToAck("spawn-failed").ContainsKey("proof"), "failed shell spawn never sends a signed success");
+                var failedReplay = manager.Open("spawn-failed-again", 80, 24,
+                    Mint(VGrant.Substring(0, VGrant.LastIndexOf('.')).Replace(VNonce, new string('C', 22))));
+                check(!failedReplay.Accepted && failedReplay.Reason == TerminalManager.ReasonGrantInvalid,
+                    "a failed spawn consumes its grant and cannot be replayed");
             }
             finally { manager.Shutdown(); }
+        }
+
+        private static void ReplayTests(Action<bool, string> check, bool legacy)
+        {
+            var version = legacy ? "v1" : "v2";
+            var now = Now;
+            var credentials = new TerminalGrantCredentials(legacy ? "" : VKey, legacy ? 0 : 42);
+            Func<DateTime, long> unix = time => new DateTimeOffset(time).ToUnixTimeSeconds();
+            Func<string, long, string> mint = (nonce, exp) => legacy
+                ? TerminalManager.SignGrant(TerminalManager.DeriveTokenHash(VBearer), 42, 7, 3, nonce, exp)
+                : Mint("v2.42.7.3.system.admin." + nonce + "." + exp.ToString(CultureInfo.InvariantCulture));
+            var spawner = new FakeSpawner();
+            var manager = new TerminalManager(() => VBearer, new NullSink(), spawner, () => now,
+                terminalCredentialsProvider: () => credentials);
+            Func<int> cached = () => ((Dictionary<string, long>)typeof(TerminalManager)
+                .GetField("_usedGrantNonces", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(manager)).Count;
+            try
+            {
+                var expiry = unix(now) + 60;
+                var grant = mint(VNonce, expiry);
+                var bad = grant.Substring(0, grant.Length - 1) + (grant.EndsWith("0") ? "1" : "0");
+                check(!manager.Open("bad", 80, 24, bad).Accepted && cached() == 0,
+                    version + " invalid signatures cannot consume or poison a nonce");
+                check(manager.Open("first", 80, 24, grant).Accepted && cached() == 1,
+                    version + " a fully verified grant consumes exactly one nonce");
+                var replay = manager.Open("new-sid", 80, 24, grant);
+                check(!replay.Accepted && replay.Reason == TerminalManager.ReasonGrantInvalid && spawner.Calls == 1,
+                    version + " replay with a new sid is refused before spawning");
+                manager.CloseAll(TerminalManager.CloseSocketLost);
+                check(!manager.Open("after-reconnect", 80, 24, grant).Accepted && cached() == 1,
+                    version + " session and socket teardown preserve replay memory");
+
+                now = DateTimeOffset.FromUnixTimeSeconds(expiry).UtcDateTime;
+                var renewed = mint(VNonce, unix(now) + 120);
+                check(!manager.Open("expired", 80, 24, grant).Accepted
+                    && !manager.Open("within-skew", 80, 24, renewed).Accepted && cached() == 1,
+                    version + " expiry stays strict while consumed nonces remain through the clock-skew margin");
+                now = now.AddSeconds(TerminalManager.GrantReplayClockSkewSecs - 1);
+                check(!manager.Open("before-prune", 80, 24, renewed).Accepted && cached() == 1,
+                    version + " a consumed nonce remains until the whole retention margin has elapsed");
+                now = now.AddSeconds(1);
+                check(manager.Open("after-prune", 80, 24, renewed).Accepted && cached() == 1,
+                    version + " a freshly signed grant can reuse the nonce after expiry and pruning");
+                manager.CloseAll(TerminalManager.CloseSocketLost);
+
+                now = now.AddSeconds(300 + TerminalManager.GrantReplayClockSkewSecs);
+                check(!manager.Open("invalid-prunes-too", 80, 24, "invalid").Accepted && cached() == 0,
+                    version + " every open prunes expired nonce entries, including invalid requests");
+                var allAccepted = true;
+                for (var i = 0; i < TerminalManager.MaxUsedGrantNonces; i++)
+                {
+                    var nonce = i.ToString("D22", CultureInfo.InvariantCulture);
+                    allAccepted &= manager.Open("capacity", 80, 24, mint(nonce, unix(now) + 120)).Accepted;
+                    manager.Close("capacity");
+                }
+                check(allAccepted && cached() == 256,
+                    version + " replay memory admits exactly 256 live nonces");
+                var callsAtCapacity = spawner.Calls;
+                var overflow = manager.Open("overflow", 80, 24, mint(new string('Z', 22), unix(now) + 120));
+                check(!overflow.Accepted && overflow.Reason == TerminalManager.ReasonGrantInvalid
+                    && cached() == 256 && spawner.Calls == callsAtCapacity,
+                    version + " a full replay cache refuses new grants instead of evicting live entries");
+                check(!manager.Open("oldest", 80, 24, mint(0.ToString("D22"), unix(now) + 120)).Accepted
+                    && cached() == 256,
+                    version + " capacity pressure cannot make the oldest authorization replayable");
+                now = now.AddSeconds(120 + TerminalManager.GrantReplayClockSkewSecs);
+                check(manager.Open("space-reclaimed", 80, 24, mint(VNonce, unix(now) + 120)).Accepted
+                    && cached() == 1,
+                    version + " expired capacity is reclaimed on the next open");
+            }
+            finally { manager.Shutdown(); }
+
+            var raceSpawner = new FakeSpawner();
+            var raceManager = new TerminalManager(() => VBearer, new NullSink(), raceSpawner, () => Now,
+                terminalCredentialsProvider: () => credentials);
+            using (var start = new ManualResetEventSlim(false))
+            {
+                try
+                {
+                    var grant = mint(VNonce, unix(Now) + 60);
+                    var tasks = new[] { "race-a", "race-b" }.Select(sid => Task.Run(() =>
+                    {
+                        start.Wait();
+                        return raceManager.Open(sid, 80, 24, grant);
+                    })).ToArray();
+                    start.Set();
+                    var completed = Task.WaitAll(tasks, TimeSpan.FromSeconds(5));
+                    check(completed && tasks.Count(t => t.Result.Accepted) == 1
+                        && tasks.Count(t => t.Result.Reason == TerminalManager.ReasonGrantInvalid) == 1
+                        && raceSpawner.Calls == 1,
+                        version + " simultaneous replays can spawn only one shell");
+                }
+                finally { raceManager.Shutdown(); }
+            }
         }
 
         private sealed class NullSink : ITerminalFrameSink

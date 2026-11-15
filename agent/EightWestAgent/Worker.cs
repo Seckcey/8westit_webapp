@@ -18,6 +18,7 @@ namespace EightWest.Agent
     public sealed class WorkerRuntimeTestHooks
     {
         public Func<int> Heartbeat { get; set; }
+        public Func<string, object, bool, Dictionary<string, object>> PortalPost { get; set; }
         public Action StartRealtime { get; set; }
         public Action QueueSecurityPreflight { get; set; }
         public Func<KeyValuePair<bool, string>> RustDeskSetup { get; set; }
@@ -594,7 +595,7 @@ namespace EightWest.Agent
                     ["os_version"] = OsVersion(),
                     ["agent_version"] = Version,
                 };
-                var resp = _api.Post("/api/enroll.php", body, auth: false);
+                var resp = PostPortal("/api/enroll.php", body, auth: false);
                 if (!IsOk(resp))
                 {
                     RuntimeDiagnostics.Phase("enrollment_failed", "reason=portal_rejected");
@@ -602,8 +603,7 @@ namespace EightWest.Agent
                     return false;
                 }
 
-                _state.AuthToken = Str(resp, "token");
-                _state.Save();
+                _state.ApplyEnrollmentToken(Str(resp, "token"));
                 _api.SetToken(_state.AuthToken);
                 _heartbeatSecs = (int)Num(resp, "heartbeat_secs", 60);
 
@@ -773,10 +773,18 @@ namespace EightWest.Agent
             return (testClock == null ? DateTime.UtcNow : testClock()).ToUniversalTime();
         }
 
+        // Keep real response handling in tests; replace only the external HTTP request.
+        private Dictionary<string, object> PostPortal(string path, object body, bool auth = true,
+            ApiClient client = null)
+        {
+            var testPost = _runtimeTestHooks?.PortalPost;
+            return testPost != null ? testPost(path, body, auth) : (client ?? _api).Post(path, body, auth);
+        }
+
         private int Heartbeat()
         {
             EnsureRustDeskManager();
-            var resp = _api.Post("/api/heartbeat.php", BuildHeartbeatBody());
+            var resp = PostPortal("/api/heartbeat.php", BuildHeartbeatBody());
             _state.ApplyTerminalHeartbeat(_cfg.PortalUrl, resp);
 
             // Enrollment is not repeated during an ordinary service restart. Heartbeat therefore
@@ -1005,6 +1013,8 @@ namespace EightWest.Agent
         public static readonly string[] AdvertisedCapabilities =
         {
             "heartbeat_presence",
+            "terminal",
+            "terminal_v2_capable",
             "inventory",
             "powershell_jobs",
             "metrics_stream",
@@ -1025,8 +1035,6 @@ namespace EightWest.Agent
             "action_host_isolate",
             "sensor_rw_canary",
             "sensor_usb_storage",
-            "terminal",
-            "terminal_v2_capable",
             "bitdefender_install",
         };
 
@@ -1036,7 +1044,7 @@ namespace EightWest.Agent
         {
             return credentials != null && TerminalManager.IsTerminalKey(credentials.KeyHex)
                 && credentials.AgentId > 0
-                ? AdvertisedCapabilities.Concat(new[] { "terminal_v2" }).ToArray()
+                ? new[] { "terminal_v2" }.Concat(AdvertisedCapabilities).ToArray()
                 : (string[])AdvertisedCapabilities.Clone();
         }
 
@@ -1196,8 +1204,8 @@ namespace EightWest.Agent
         {
             try
             {
-                var response = new ApiClient(_cfg.PortalUrl, _state.AuthToken)
-                    .Post("/api/heartbeat.php", BuildHeartbeatBody());
+                var response = PostPortal("/api/heartbeat.php", BuildHeartbeatBody(),
+                    client: new ApiClient(_cfg.PortalUrl, _state.AuthToken));
                 _state.ApplyTerminalHeartbeat(_cfg.PortalUrl, response);
                 // Same exactly-once contract as Heartbeat(): a pending isolation event that
                 // rode this post successfully is cleared, never re-reported next cycle.

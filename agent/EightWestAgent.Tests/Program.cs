@@ -6065,7 +6065,9 @@ namespace EightWest.Agent.Tests
             var spawner = new FakeTerminalSpawner();
             var tm = new TerminalManager(() => termCred, sink, spawner, () => tmNow);
             Func<long> tmUnix = () => new DateTimeOffset(tmNow).ToUnixTimeSeconds();
-            Func<string> mintGrant = () => TerminalManager.SignGrant(termCredDigest, 42, 7, 3, termSnonce, tmUnix() + 120);
+            var mintNonce = 0;
+            Func<string> mintGrant = () => TerminalManager.SignGrant(termCredDigest, 42, 7, 3,
+                (++mintNonce).ToString("D22"), tmUnix() + 120);
 
             var open1 = tm.Open("sid-1", 120, 40, mintGrant());
             Assert(open1.Accepted && spawner.SpawnCalls == 1

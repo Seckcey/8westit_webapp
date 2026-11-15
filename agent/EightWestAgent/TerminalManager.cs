@@ -110,6 +110,10 @@ namespace EightWest.Agent
         public const int MaxSidLength = 64;
         public const int MaxGrantLength = 512;
         public const int MaxGrantFutureSecs = 300;          // portal mints exp ≤ now+120; slack only
+        public const int MaxUsedGrantNonces = 256;
+        // Retention margin matches the portal clock-skew allowance. Grant expiry itself
+        // remains strict: this extends replay memory, never a grant's authorization window.
+        public const int GrantReplayClockSkewSecs = 30;
         private const int WatchdogSweepSecs = 15;
 
         // term_open_ack reason vocabulary (spec §1, pinned by the spec; do not extend).
@@ -142,6 +146,7 @@ namespace EightWest.Agent
 
         private readonly object _gate = new object();
         private readonly Dictionary<string, Session> _sessions = new Dictionary<string, Session>();
+        private readonly Dictionary<string, long> _usedGrantNonces = new Dictionary<string, long>(StringComparer.Ordinal);
         private readonly ManualResetEventSlim _shutdown = new ManualResetEventSlim(false);
         private readonly Thread _watchdog;
 
@@ -203,31 +208,40 @@ namespace EightWest.Agent
             if (!IsSupported)
                 return TerminalOpenResult.Denied(ReasonUnsupported);
 
-            // The grant is validated before ANY ConPTY work (spec §2): wrong/expired →
-            // grant_invalid and nothing is spawned.
-            var credentials = _terminalCredentialsProvider();
-            if (credentials == null) return TerminalOpenResult.Denied(ReasonGrantInvalid);
-            // Snapshot once: a heartbeat may replace the key while ConPTY starts. The answer
-            // must use the same key that authenticated this grant, never a later key.
-            string snonce;
-            if (!TryValidateGrant(grant,
-                    credentials.KeyHex.Length == 0 ? _tokenProvider() : "",
-                    credentials, _utcNow(), out snonce))
-                return TerminalOpenResult.Denied(ReasonGrantInvalid);
-            var accepted = credentials.KeyHex.Length == 0 ? TerminalOpenResult.AcceptedResult
-                : TerminalOpenResult.SignedSystem(SystemAckProof(credentials.KeyHex, snonce));
-
             var c = NormalizeDimension(cols, DefaultCols);
             var r = NormalizeDimension(rows, DefaultRows);
 
-            // Single-flight opens (spec §2): the count check, the spawn, and the registration
-            // all happen inside one gate, so two concurrent term_opens can never both pass.
+            // Validation, nonce consumption and spawning share the gate: concurrent opens
+            // cannot both consume one grant, even with different session ids.
             lock (_gate)
             {
+                var nowUtc = _utcNow();
+                var now = new DateTimeOffset(nowUtc.ToUniversalTime()).ToUnixTimeSeconds();
+                foreach (var nonce in new List<string>(_usedGrantNonces.Keys))
+                    if (_usedGrantNonces[nonce] + GrantReplayClockSkewSecs <= now)
+                        _usedGrantNonces.Remove(nonce);
+
+                // One credential snapshot authenticates both the grant and its answer.
+                var credentials = _terminalCredentialsProvider();
+                if (credentials == null) return TerminalOpenResult.Denied(ReasonGrantInvalid);
+                string snonce;
+                long expiry;
+                if (!TryValidateGrant(grant,
+                        credentials.KeyHex.Length == 0 ? _tokenProvider() : "",
+                        credentials, nowUtc, out snonce, out expiry)
+                    || _usedGrantNonces.ContainsKey(snonce)
+                    || _usedGrantNonces.Count >= MaxUsedGrantNonces)
+                    return TerminalOpenResult.Denied(ReasonGrantInvalid);
+
                 if (_sessions.Count >= MaxSessions || _sessions.ContainsKey(sid))
                     return TerminalOpenResult.Denied(ReasonBusy);
 
-                var s = new Session { Sid = sid, OpenedAtUtc = _utcNow(), LastInputAtUtc = _utcNow() };
+                // Consume only a fully validated grant, before any spawn attempt. Neither a
+                // failed spawn nor socket/session teardown makes that authorization reusable.
+                _usedGrantNonces.Add(snonce, expiry);
+                var accepted = credentials.KeyHex.Length == 0 ? TerminalOpenResult.AcceptedResult
+                    : TerminalOpenResult.SignedSystem(SystemAckProof(credentials.KeyHex, snonce));
+                var s = new Session { Sid = sid, OpenedAtUtc = nowUtc, LastInputAtUtc = nowUtc };
                 ITerminalShell shell;
                 try
                 {
@@ -497,21 +511,30 @@ namespace EightWest.Agent
             return FixedTimeEquals(expected, parts[6]);
         }
 
-        /// <summary>Production verifier: a held key permanently excludes the v1 path until it is
-        /// explicitly removed from machine state. Malformed held keys never enable fallback.</summary>
+        /// <summary>Production verifier: a held key permanently excludes the v1 path.
+        /// Malformed held keys never enable fallback.</summary>
         public static bool ValidateGrant(string grant, string rawToken,
             TerminalGrantCredentials credentials, DateTime utcNow)
         {
             string snonce;
-            return TryValidateGrant(grant, rawToken, credentials, utcNow, out snonce);
+            long expiry;
+            return TryValidateGrant(grant, rawToken, credentials, utcNow, out snonce, out expiry);
         }
 
         private static bool TryValidateGrant(string grant, string rawToken,
-            TerminalGrantCredentials credentials, DateTime utcNow, out string snonce)
+            TerminalGrantCredentials credentials, DateTime utcNow, out string snonce, out long expiry)
         {
             snonce = null;
+            expiry = 0;
             if (credentials == null) return false;
-            if (credentials.KeyHex.Length == 0) return ValidateGrant(grant, rawToken, utcNow);
+            if (credentials.KeyHex.Length == 0)
+            {
+                if (!ValidateGrant(grant, rawToken, utcNow)) return false;
+                var legacy = grant.Split('.');
+                snonce = legacy[4];
+                expiry = long.Parse(legacy[5], CultureInfo.InvariantCulture);
+                return true;
+            }
             if (!IsTerminalKey(credentials.KeyHex) || credentials.AgentId <= 0
                 || string.IsNullOrEmpty(grant) || grant.Length > MaxGrantLength) return false;
             var parts = grant.Split('.');
@@ -528,6 +551,7 @@ namespace EightWest.Agent
             var payload = string.Join(".", parts, 0, 8);
             if (!FixedTimeEquals(SignTerminalPayload(credentials.KeyHex, payload), parts[8])) return false;
             snonce = parts[6];
+            expiry = exp;
             return true;
         }
 
