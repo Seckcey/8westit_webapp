@@ -24,10 +24,11 @@ const MP_SNMP_HEALTH_PILOT_MAX_TARGETS = 16;
  */
 const MP_SNMP_HEALTH_OPT_INS=['interfaces_enabled'=>'interfaces_device_ids','lldp_topology_enabled'=>'lldp_device_ids'];
 /**
- * Network scanning beside ongoing health names whole discovery PROFILES, never devices: a strictly
- * increasing, non-empty list of profile ids that must not include any admitted health target's
- * profile. Optional; absence means no profile may be scanned while this admission exists. It is not
- * part of the health identity, so writing or removing it never invalidates in-flight health work.
+ * Legacy (phase 1) scan opt-in: whole discovery PROFILES, never devices, as a strictly increasing,
+ * non-empty list of profile ids that must not include any admitted health target's profile. It is
+ * still parsed and written by enable-discovery, but no longer decides what is scanned: every scan
+ * needs its client's consent admission (network_scan_consents). It is not part of the health
+ * identity, so writing or removing it never invalidates in-flight health work.
  */
 const MP_SNMP_DISCOVERY_OPT_IN='discovery_profile_ids';
 if(!defined('MP_SNMP_HEALTH_PILOT_STATE_PATH'))define('MP_SNMP_HEALTH_PILOT_STATE_PATH',
@@ -554,10 +555,13 @@ function snmp_health_extra_schema_ready(PDO$pdo,string$switch):bool
 function snmp_health_pilot_runtime_preflight(array$raw,bool$expectedPolling,bool$ongoing=false,?array$window=null):array
 {
     $discovery=($raw['discovery_enabled']??null)===false;
-    /* Scanning beside ongoing monitoring: a literal true is accepted only when the admission opts in
-       whole discovery profiles. Callers without an admission (start, audit) stay strict. */
+    /* Scanning beside ongoing monitoring: every runtime scan is consent-scoped per client, so a
+       literal true is accepted beside a loaded ongoing admission without a file opt-in. The legacy
+       `discovery_profile_ids` count is still reported. Callers without an admission (start, audit)
+       stay strict. */
     $discoveryProfiles=$ongoing&&is_array($window)?count(is_array($window[MP_SNMP_DISCOVERY_OPT_IN]??null)?$window[MP_SNMP_DISCOVERY_OPT_IN]:[]):0;
-    $discoveryOk=$discovery||(($raw['discovery_enabled']??null)===true&&$discoveryProfiles>0);
+    $discoveryOk=$discovery||(($raw['discovery_enabled']??null)===true&&$ongoing&&is_array($window)
+        &&($window['kind']??null)===MP_SNMP_HEALTH_MONITORING_KIND);
     $polling=($raw['polling_enabled']??null)===$expectedPolling;
     $v2c=($raw['allow_v2c']??null)===false;
     /* Interface collection never hitchhikes on the health controller's polling transition: absence
@@ -640,7 +644,7 @@ function snmp_health_monitoring_gate_status(array$raw,?array$window,bool$stopReq
     $v2c=($raw['allow_v2c']??false)===true;
     $ongoing=$kind===MP_SNMP_HEALTH_MONITORING_KIND;
     $preflight=snmp_health_pilot_runtime_preflight($raw,true,true,$window);
-    $optedIn=$ongoing&&$discovery&&$polling&&$preflight['ok']&&$preflight['discovery_opted_in']>0;
+    $optedIn=$ongoing&&$discovery&&$preflight['ok'];
     $effective=snmp_foundation_effective_gates($discovery,$polling,$v2c,true,false,!$ongoing||$preflight['ok'],true,$optedIn);
     $out['blocked']=$effective['polling']!==true;
     if(!$polling)$reason('polling_enabled','off');
@@ -648,7 +652,7 @@ function snmp_health_monitoring_gate_status(array$raw,?array$window,bool$stopReq
         foreach(['discovery_ok'=>'discovery_enabled','v2c_off'=>'allow_v2c','interfaces_ok'=>'interfaces_enabled',
             'lldp_ok'=>'lldp_topology_enabled','rules_off'=>'rules_enabled','alerts_off'=>'alerts_enabled']as$flag=>$switch)
             if($preflight[$flag]!==true)$reason($switch,($raw[$switch]??null)!==true?'not_off'
-                :(isset(MP_SNMP_HEALTH_OPT_INS[$switch])||$switch==='discovery_enabled'?'on_without_opt_in':'on'));
+                :(isset(MP_SNMP_HEALTH_OPT_INS[$switch])?'on_without_opt_in':'on'));
         if($preflight['key_ready']!==true)$reason('credential_master_key_b64','missing');
     }else{
         if($discovery)$reason('discovery_enabled','on');
@@ -998,13 +1002,15 @@ function snmp_health_pilot_tenant_ids(PDO$pdo):array
  * caller-supplied table, column, SQL, and state names never reach the driver.
  * @return list<int>
  */
-function snmp_health_pilot_active_ids(PDO$pdo,int$tenantId,string$kind):array
+function snmp_health_pilot_active_ids(PDO$pdo,int$tenantId,string$kind,array$exceptProfileIds=[]):array
 {
     if($tenantId<=0)throw new InvalidArgumentException('invalid pilot tenant');
+    foreach($exceptProfileIds as$id)if(!is_int($id)||$id<=0)throw new InvalidArgumentException('invalid excluded profile');
+    $except=$exceptProfileIds===[]?'':' AND %s NOT IN ('.implode(',',array_fill(0,count($exceptProfileIds),'?')).')';
     if($kind==='profiles')
-        $statement=tenant_prepare($pdo,'SELECT id FROM network_scan_profiles WHERE tenant_id=? AND is_enabled=1 ORDER BY id',$tenantId);
+        $statement=tenant_prepare($pdo,'SELECT id FROM network_scan_profiles WHERE tenant_id=? AND is_enabled=1'.sprintf($except,'id').' ORDER BY id',$tenantId);
     elseif($kind==='collectors')
-        $statement=tenant_prepare($pdo,'SELECT id FROM network_collectors WHERE tenant_id=? AND is_enabled=1 ORDER BY id',$tenantId);
+        $statement=tenant_prepare($pdo,'SELECT id FROM network_collectors WHERE tenant_id=? AND is_enabled=1'.sprintf($except,'profile_id').' ORDER BY id',$tenantId);
     elseif($kind==='leases')
         $statement=tenant_prepare($pdo,'SELECT id FROM network_scan_profiles WHERE tenant_id=? AND (lease_owner_agent_id IS NOT NULL OR lease_token_hash IS NOT NULL OR lease_acquired_at IS NOT NULL OR lease_renewed_at IS NOT NULL OR lease_expires_at IS NOT NULL) ORDER BY id',$tenantId);
     elseif($kind==='credential_tests')
@@ -1024,15 +1030,30 @@ function snmp_health_pilot_active_ids(PDO$pdo,int$tenantId,string$kind):array
             WHERE tenant_id=? AND run_status='running' ORDER BY id",$tenantId);
     }
     else throw new InvalidArgumentException('invalid fixed active query');
-    $statement->execute([$tenantId]);$rows=$statement->fetchAll(PDO::FETCH_COLUMN);
+    $params=[$tenantId];if(in_array($kind,['profiles','collectors'],true))$params=array_merge($params,$exceptProfileIds);
+    $statement->execute($params);$rows=$statement->fetchAll(PDO::FETCH_COLUMN);
     return array_map('intval',is_array($rows)?$rows:[]);
 }
 
-function snmp_health_pilot_global_quiet(PDO$pdo,string$kind):bool
+function snmp_health_pilot_global_quiet(PDO$pdo,string$kind,bool$exceptScanAdmissions=false,array$targetProfileIds=[]):bool
 {
-    foreach(snmp_health_pilot_tenant_ids($pdo)as$tenantId)
-        if(snmp_health_pilot_active_ids($pdo,$tenantId,$kind)!==[])return false;
+    foreach(snmp_health_pilot_tenant_ids($pdo)as$tenantId){
+        $except=$exceptScanAdmissions?snmp_health_pilot_scan_admission_ids($pdo,$tenantId,$targetProfileIds):[];
+        if(snmp_health_pilot_active_ids($pdo,$tenantId,$kind,$except)!==[])return false;
+    }
     return true;
+}
+
+/**
+ * Ongoing monitoring starts beside other clients' scan admissions: their enabled profile and
+ * collector rows do not count against "everything is off". Only rows: their leases and unfinished
+ * runs still count (Stop and disable-scanning quiet them first). A start target is never excluded.
+ * @return list<int>
+ */
+function snmp_health_pilot_scan_admission_ids(PDO$pdo,int$tenantId,array$targetProfileIds):array
+{
+    require_once __DIR__.'/snmp_discovery_consent.php';
+    return array_values(array_diff(snmp_discovery_admitted_profile_ids($pdo,$tenantId),array_map('intval',$targetProfileIds)));
 }
 
 /** @return array{ok:bool,checks:array<string,mixed>,targets:list<array<string,mixed>>,contract_targets:list<array<string,mixed>>} */
@@ -1055,8 +1076,12 @@ function snmp_health_pilot_db_preflight(PDO$pdo,array$spec,?DateTimeImmutable$no
     $freshAfter=$clock->modify('-'.$settings['collector_stale_after_sec'].' seconds')->format('Y-m-d H:i:s');
     $checks['agent_fresh']=is_array($agent)&&(string)($agent['last_seen_at']??'')>=$freshAfter;
 
-    $checks['all_profiles_off']=snmp_health_pilot_global_quiet($pdo,'profiles');
-    $checks['all_collectors_off']=snmp_health_pilot_global_quiet($pdo,'collectors');
+    /* Ongoing monitoring may start beside per-client scan admissions (their rows only); a finite
+       pilot still needs every profile and collector off. */
+    $ongoingStart=$safe['duration_hours']===null;
+    $targetProfiles=array_values(array_unique(array_map(static fn(array$t):int=>(int)$t['profile_id'],$safe['targets'])));
+    $checks['all_profiles_off']=snmp_health_pilot_global_quiet($pdo,'profiles',$ongoingStart,$targetProfiles);
+    $checks['all_collectors_off']=snmp_health_pilot_global_quiet($pdo,'collectors',$ongoingStart,$targetProfiles);
     $checks['all_leases_clear']=snmp_health_pilot_global_quiet($pdo,'leases');
     $checks['no_credential_tests']=snmp_health_pilot_global_quiet($pdo,'credential_tests');
     $checks['no_discovery_work']=snmp_health_pilot_global_quiet($pdo,'discovery_runs');

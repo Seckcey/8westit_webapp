@@ -12,8 +12,9 @@ require_once __DIR__ . '/bootstrap.php';
 
 /**
  * The runtime interlock. Discovery beside an admission (statePresent) or beside polling closes every
- * path, unless $discoveryOptedIn: the readable ongoing admission carries a valid discovery opt-in
- * and its whole runtime preflight is open. Only then may scanning and health polling run together.
+ * path, unless $discoveryOptedIn: scanning is consent-scoped and the health state allows it (no
+ * state file, or a readable ongoing admission whose whole runtime preflight is open). Every runtime
+ * scan needs a per-client consent admission, so scanning and health polling may then run together.
  * @return array{discovery:bool,polling:bool,v2c:bool}
  */
 function snmp_foundation_effective_gates(bool$discovery,bool$polling,bool$v2c,
@@ -60,8 +61,10 @@ function snmp_foundation_settings(?array $raw = null): array
             $preflightOk=$window!==null&&$window['kind']===MP_SNMP_HEALTH_MONITORING_KIND
                 &&snmp_health_pilot_runtime_preflight($raw,true,true,$window)['ok'];
             if($polling)$windowReady=$window!==null&&($window['kind']!==MP_SNMP_HEALTH_MONITORING_KIND||$preflightOk);
-            /* Scanning beside health: only an open ongoing admission that opts in whole profiles. */
-            $discoveryOptedIn=$discovery&&$polling&&$preflightOk&&($window[MP_SNMP_DISCOVERY_OPT_IN]??[])!==[];
+            /* Every runtime scan is consent-scoped (snmp_discovery_scope_runtime), so the switch no
+               longer needs a file opt-in. It runs beside an open ongoing admission, or where no
+               health state exists. A finite pilot or a refused state file still closes every path. */
+            $discoveryOptedIn=$discovery&&($statePresent?$preflightOk:true);
         }
     }
     $gates=snmp_foundation_effective_gates(
@@ -75,14 +78,14 @@ function snmp_foundation_settings(?array $raw = null): array
         'max_profile_hosts' => $max,
         'collector_lease_sec'       => $lease,
         'collector_stale_after_sec' => $stale,
-        /* True only on the runtime path when scanning runs beside admitted health by opt-in. */
+        /* True only on the runtime path when consent-scoped scanning runs beside admitted health. */
         'discovery_beside_health' => $discovery && $polling && $discoveryOptedIn,
     ];
 }
 
 /**
  * Recurring health is valid only with polling on and v2c off, and with discovery off, or on only
- * because the runtime gate admitted it beside health by opt-in. Hermetic arrays stay strict.
+ * because the runtime gate admitted consent-scoped scanning beside health. Hermetic arrays stay strict.
  */
 function snmp_health_gates_exact(array$settings):bool
 {

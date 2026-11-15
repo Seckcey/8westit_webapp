@@ -338,12 +338,28 @@ function snmp_collector_discovery_lapses_flush(PDO $pdo):void
 }
 
 /**
- * Which profiles a discovery claim may take.
- * - No health state file at all (no admission, no pilot): unrestricted, the existing discovery-only scope.
- * - An active ongoing admission for exactly this tenant, client and collector: only its
- *   `discovery_profile_ids`, never a health target profile.
- * - Anything else (Stop marker, unreadable, malformed, expired, foreign, finite pilot, or no opt-in): nothing.
- * @return array{restricted:bool,profile_ids:list<int>,health_profile_ids:list<int>,health_device_ids:list<int>}
+ * Beside health (and everywhere at runtime) a profile may be scanned only while health has never
+ * used it and it holds a valid recorded consent: the per-client scan admission. Loaded only on
+ * that path. A lapse it sees is made permanent once the caller's transaction has ended.
+ */
+function snmp_collector_discovery_profile_admitted(PDO $pdo,int $tenantId,int $clientId,int $profileId):bool
+{
+    require_once __DIR__.'/snmp_discovery_consent.php';
+    if(snmp_discovery_profile_is_health($pdo,$tenantId,$profileId))return false;
+    return snmp_collector_discovery_consent_valid($pdo,$tenantId,$clientId,$profileId);
+}
+
+/**
+ * Which profiles a discovery claim may take at runtime. Every runtime scope is consent-restricted:
+ * a profile is taken only with a valid per-client scan admission (its consent row), never because
+ * a file names it, and never when health has used it.
+ * - Stop marker present: nothing, for every client.
+ * - A health state file that request paths refuse (unreadable, malformed, expired) or a finite
+ *   pilot: nothing, for every client (fail closed; the gate closes too).
+ * - No health state file, or an ongoing admission: any consent-admitted profile. Health goes first
+ *   on whichever collector the admission names: its targets' devices are the clearance list for
+ *   that collector only, and its target profiles are never scanned.
+ * @return array{restricted:bool,any_consented:bool,profile_ids:list<int>,health_profile_ids:list<int>,health_device_ids:list<int>}
  */
 function snmp_discovery_scope_runtime(int $tenantId,int $clientId,int $agentId):array
 {
@@ -351,29 +367,38 @@ function snmp_discovery_scope_runtime(int $tenantId,int $clientId,int $agentId):
     require_once __DIR__.'/snmp_health_pilot.php';
     $none=snmp_discovery_scope_none();
     if(snmp_health_pilot_stop_marker_present())return$none;
-    if(!snmp_health_pilot_state_exists())return snmp_discovery_scope_unrestricted();
+    if(!snmp_health_pilot_state_exists())return snmp_discovery_scope_consented([],[]);
     $window=snmp_health_pilot_window_load();
-    if($window===null||$window['kind']!==MP_SNMP_HEALTH_MONITORING_KIND||$window['tenant_id']!==$tenantId
-        ||$window['client_id']!==$clientId||$window['agent_id']!==$agentId)return$none;
-    return['restricted'=>true,'profile_ids'=>$window[MP_SNMP_DISCOVERY_OPT_IN]??[],
-        'health_profile_ids'=>array_map(static fn(array$target):int=>$target['profile_id'],$window['targets']),
-        'health_device_ids'=>array_map(static fn(array$target):int=>$target['device_id'],$window['targets'])];
+    if($window===null||$window['kind']!==MP_SNMP_HEALTH_MONITORING_KIND)return$none;
+    if($window['tenant_id']!==$tenantId)return snmp_discovery_scope_consented([],[]);
+    $profiles=array_values(array_unique(array_map(static fn(array$target):int=>$target['profile_id'],$window['targets'])));
+    $devices=$window['client_id']===$clientId&&$window['agent_id']===$agentId
+        ?array_values(array_unique(array_map(static fn(array$target):int=>$target['device_id'],$window['targets']))):[];
+    return snmp_discovery_scope_consented($profiles,$devices);
 }
 
 function snmp_discovery_scope_none():array
 {
-    return['restricted'=>true,'profile_ids'=>[],'health_profile_ids'=>[],'health_device_ids'=>[]];
+    return['restricted'=>true,'any_consented'=>false,'profile_ids'=>[],'health_profile_ids'=>[],'health_device_ids'=>[]];
 }
 
 function snmp_discovery_scope_unrestricted():array
 {
-    return['restricted'=>false,'profile_ids'=>[],'health_profile_ids'=>[],'health_device_ids'=>[]];
+    return['restricted'=>false,'any_consented'=>false,'profile_ids'=>[],'health_profile_ids'=>[],'health_device_ids'=>[]];
 }
 
-/** @return array{restricted:bool,profile_ids:list<int>,health_profile_ids:list<int>,health_device_ids:list<int>}|null */
+/** Any consent-admitted profile, never the listed health profiles, with health first for the listed devices. */
+function snmp_discovery_scope_consented(array $healthProfileIds,array $healthDeviceIds):array
+{
+    return['restricted'=>true,'any_consented'=>true,'profile_ids'=>[],
+        'health_profile_ids'=>array_values($healthProfileIds),'health_device_ids'=>array_values($healthDeviceIds)];
+}
+
+/** @return array{restricted:bool,any_consented:bool,profile_ids:list<int>,health_profile_ids:list<int>,health_device_ids:list<int>}|null */
 function snmp_discovery_scope_sanitize($scope):?array
 {
     if(!is_array($scope)||!is_bool($scope['restricted']??null))return null;
+    $any=$scope['any_consented']??false;if(!is_bool($any))return null;
     $lists=[];
     foreach(['profile_ids','health_profile_ids','health_device_ids']as$key){
         $ids=$scope[$key]??null;if(!is_array($ids)||!array_is_list($ids))return null;
@@ -381,8 +406,10 @@ function snmp_discovery_scope_sanitize($scope):?array
         $lists[$key]=$ids;
     }
     if(array_intersect($lists['profile_ids'],$lists['health_profile_ids'])!==[])return null;
-    if($scope['restricted']&&($lists['health_profile_ids']===[])!==($lists['health_device_ids']===[]))return null;
-    return['restricted'=>$scope['restricted'],'profile_ids'=>$lists['profile_ids'],
+    /* A consent scope never names profiles, and is always restricted. */
+    if($any&&(!$scope['restricted']||$lists['profile_ids']!==[]))return null;
+    if(!$any&&$scope['restricted']&&($lists['health_profile_ids']===[])!==($lists['health_device_ids']===[]))return null;
+    return['restricted'=>$scope['restricted'],'any_consented'=>$any,'profile_ids'=>$lists['profile_ids'],
         'health_profile_ids'=>$lists['health_profile_ids'],'health_device_ids'=>$lists['health_device_ids']];
 }
 
@@ -396,11 +423,13 @@ function snmp_discovery_scope_resolve(?array $scope,?array $rawSettings,int $ten
 
 /**
  * Health goes first on a shared collector. The agent runs one SNMP operation at a time, so a scan is
- * refused while the collector holds any live lease (health, port listing, link mapping or a scan),
- * or while any ADMITTED health device has no health state yet, has never been polled, or falls due
- * before the clearance window ends. Both reads are locking reads, so a lease or poll result that
- * commits while this claim waits is seen, never a stale snapshot. Only admitted devices count: a
- * dropped device's leftover state can never block scans.
+ * refused while the collector holds any live lease (health, port listing, link mapping or a scan:
+ * the database's record of work in progress on that collector), or while any ADMITTED health device
+ * it collects for has no health state yet, has never been polled, or falls due before the clearance
+ * window ends. Which devices those are comes from the admission (the collector it names), never a
+ * fixed agent. Both reads are locking reads, so a lease or poll result that commits while this
+ * claim waits is seen, never a stale snapshot. Only admitted devices count: a dropped device's
+ * leftover state can never block scans.
  */
 function snmp_discovery_health_clear(PDO $pdo,int $tenantId,int $agentId,array $healthDeviceIds,DateTimeImmutable $clock):bool
 {
@@ -428,9 +457,13 @@ function snmp_discovery_health_clear(PDO $pdo,int $tenantId,int $agentId,array $
 const MP_SNMP_DISCOVERY_LIMITS = ['max_concurrency'=>8,'timeout_ms'=>1500,'retries'=>1,'deadline_sec'=>150];
 /** Beside health each range is at most a /22 (1024 addresses). */
 const MP_SNMP_DISCOVERY_MAX_RANGE_HOSTS = 1024;
-/** Beside health a profile is scanned at most once an hour, and a tenant at most this many times a UTC day. */
+/**
+ * A profile is scanned at most once an hour. A client is scanned at most MP_SNMP_DISCOVERY_DAILY_RUNS
+ * times a UTC day, and a tenant (all its clients together) at most MP_SNMP_DISCOVERY_TENANT_DAILY_RUNS.
+ */
 const MP_SNMP_DISCOVERY_MIN_INTERVAL_MIN = 60;
 const MP_SNMP_DISCOVERY_DAILY_RUNS = 24;
+const MP_SNMP_DISCOVERY_TENANT_DAILY_RUNS = 96;
 
 /**
  * The collector computer's own IPv4 addresses: its reported local_ip and the address other agents'
@@ -474,25 +507,35 @@ function snmp_discovery_ranges_allowed(array $cidrs,array $collectorIps):bool
 const MP_SNMP_DISCOVERY_MIN_AGENT_VERSION = '1.26.24';
 
 /**
- * Scans counted against the tenant's UTC day: runs started since midnight, plus scans already
- * claimed today whose run does not exist yet (a live lease on a non-health profile with no running
- * scan run). Locking reads under the tenant row lock every claim takes, so collectors that claim
- * one after another all see each other and the cap holds.
+ * Scans counted against the tenant's (or, with $clientId, that client's) UTC day: runs started since
+ * midnight, plus scans already claimed today whose run does not exist yet (a live lease on a
+ * non-health profile with no running scan run). Locking reads under the tenant row lock every claim
+ * takes, so collectors that claim one after another all see each other and the caps hold.
  */
-function snmp_discovery_runs_today(PDO $pdo,int $tenantId,DateTimeImmutable $clock):int
+function snmp_discovery_runs_today(PDO $pdo,int $tenantId,DateTimeImmutable $clock,?int $clientId=null):int
 {
     $midnight=snmp_collector_db_time($clock->setTime(0,0,0));$now=snmp_collector_db_time($clock);
-    $st=tenant_prepare($pdo,'SELECT r.id FROM network_scan_runs r WHERE r.tenant_id=? AND r.queued_at>=? FOR SHARE',$tenantId);
-    $st->execute([$tenantId,$midnight]);$runs=count($st->fetchAll());
+    $runClient=$clientId===null?'':' AND EXISTS(SELECT 1 FROM network_scan_profiles cp WHERE cp.tenant_id=? AND cp.id=r.profile_id AND cp.client_id=?)';
+    $st=tenant_prepare($pdo,"SELECT r.id FROM network_scan_runs r WHERE r.tenant_id=? AND r.queued_at>=?$runClient FOR SHARE",$tenantId);
+    $st->execute($clientId===null?[$tenantId,$midnight]:[$tenantId,$midnight,$tenantId,$clientId]);$runs=count($st->fetchAll());
     $healthExclusion=snmp_collector_health_runs_available($pdo)
         ?' AND NOT EXISTS(SELECT 1 FROM network_poll_runs h WHERE h.tenant_id=? AND h.profile_id=p.id)':'';
+    $profileClient=$clientId===null?'':' AND p.client_id=?';
     $pending=tenant_prepare($pdo,"SELECT p.id FROM network_scan_profiles p
-        WHERE p.tenant_id=? AND p.lease_owner_agent_id IS NOT NULL AND p.lease_expires_at>? AND p.lease_acquired_at>=?
+        WHERE p.tenant_id=?$profileClient AND p.lease_owner_agent_id IS NOT NULL AND p.lease_expires_at>? AND p.lease_acquired_at>=?
           AND NOT EXISTS(SELECT 1 FROM network_scan_runs x WHERE x.tenant_id=? AND x.profile_id=p.id AND x.run_status='running')
           $healthExclusion FOR SHARE",$tenantId);
-    $params=[$tenantId,$now,$midnight,$tenantId];if($healthExclusion!=='')$params[]=$tenantId;
+    $params=[$tenantId];if($clientId!==null)$params[]=$clientId;
+    array_push($params,$now,$midnight,$tenantId);if($healthExclusion!=='')$params[]=$tenantId;
     $pending->execute($params);
     return$runs+count($pending->fetchAll());
+}
+
+/** True while the client and its tenant both have scans left today. */
+function snmp_discovery_daily_room(PDO $pdo,int $tenantId,int $clientId,DateTimeImmutable $clock):bool
+{
+    return snmp_discovery_runs_today($pdo,$tenantId,$clock)<MP_SNMP_DISCOVERY_TENANT_DAILY_RUNS
+        &&snmp_discovery_runs_today($pdo,$tenantId,$clock,$clientId)<MP_SNMP_DISCOVERY_DAILY_RUNS;
 }
 
 /** Beside health a profile waits an hour after ANY scan of it, whatever its outcome (failures included). */
@@ -529,9 +572,9 @@ function snmp_collector_claim(
         $tenantId = (int)$agent['tenant_id'];
         $clientId = (int)$agent['client_id'];
         $scope = snmp_discovery_scope_resolve($discoveryScope,$rawSettings,$tenantId,$clientId,$authenticatedAgentId);
-        /* Beside health (restricted scope) a scan needs an opt-in and a clear collector. The
-           unrestricted discovery-only scope keeps its existing behaviour: no health is admitted. */
-        if ($scope['restricted'] && ($scope['profile_ids'] === []
+        /* A restricted scope (every runtime scope) needs a consent admission or a named opt-in and
+           a clear collector. The unrestricted scope exists only for hermetic contract tests. */
+        if ($scope['restricted'] && ((!$scope['any_consented'] && $scope['profile_ids'] === [])
             || !snmp_discovery_health_clear($pdo,$tenantId,$authenticatedAgentId,$scope['health_device_ids'],$clock))) {
             $pdo->rollBack();
             return ['status' => 'no_assignment'];
@@ -542,7 +585,7 @@ function snmp_collector_claim(
                 $pdo->rollBack();
                 return ['status' => 'unsupported'];
             }
-            if (snmp_discovery_runs_today($pdo,$tenantId,$clock) >= MP_SNMP_DISCOVERY_DAILY_RUNS) {
+            if (!snmp_discovery_daily_room($pdo,$tenantId,$clientId,$clock)) {
                 $pdo->rollBack();
                 return ['status' => 'no_assignment'];
             }
@@ -554,7 +597,7 @@ function snmp_collector_claim(
             "SELECT p.id, p.tenant_id, p.client_id, p.site_id, p.credential_id, p.cidrs_json,
                     p.protocol_policy, p.discovery_interval_min, p.polling_interval_sec, p.max_hosts,
                     p.lease_owner_agent_id, p.lease_generation, p.lease_expires_at,
-                    nc.collector_role, nc.priority_rank, cr.protocol_version
+                    nc.collector_role, nc.priority_rank, cr.protocol_version, cr.security_level
                FROM network_collectors nc
                JOIN network_scan_profiles p
                  ON p.id = nc.profile_id AND p.tenant_id = nc.tenant_id
@@ -570,9 +613,12 @@ function snmp_collector_claim(
         $profiles = $st->fetchAll();
 
         foreach (is_array($profiles) ? $profiles : [] as $profile) {
-            if ($scope['restricted'] && !in_array((int)$profile['id'], $scope['profile_ids'], true)) continue;
+            if ($scope['restricted'] && !$scope['any_consented'] && !in_array((int)$profile['id'], $scope['profile_ids'], true)) continue;
             if (in_array((int)$profile['id'], $scope['health_profile_ids'], true)) continue;
-            if ($scope['restricted'] && !snmp_collector_discovery_consent_valid($pdo, $tenantId, $clientId, (int)$profile['id'])) continue;
+            /* Restricted scans run on SNMPv3 authPriv under v3_only only. */
+            if ($scope['restricted'] && ((string)$profile['protocol_version'] !== 'v3'
+                || (string)$profile['security_level'] !== 'auth_priv' || (string)$profile['protocol_policy'] !== 'v3_only')) continue;
+            if ($scope['restricted'] && !snmp_collector_discovery_profile_admitted($pdo, $tenantId, $clientId, (int)$profile['id'])) continue;
             $siteId = $profile['site_id'] === null ? null : (int)$profile['site_id'];
             if ($siteId !== null && (int)($agent['site_id'] ?? 0) !== $siteId) continue;
             if ((string)$profile['protocol_version'] === 'v2c' && !$settings['allow_v2c']) continue;
@@ -735,12 +781,14 @@ function snmp_collector_renew(
 
         $expiry = $clock->modify('+' . $settings['collector_lease_sec'] . ' seconds');
         if (!$isHealth) {
-            /* Beside health, a scan renews only while its profile is still opted in, and never
-               past its total cap: withdrawing the opt-in stops the scan at its next renewal. */
+            /* A restricted scan renews only while its profile is still admitted (consent valid,
+               never used by health, opted in where the scope names profiles), and never past its
+               total cap: revoking consent stops the scan at its next renewal. */
             $scope = snmp_discovery_scope_resolve($discoveryScope,$rawSettings,$tenantId,(int)$profile['client_id'],$authenticatedAgentId);
             if ($scope['restricted']) {
-                if (!in_array((int)$profile['id'], $scope['profile_ids'], true)
-                    || !snmp_collector_discovery_consent_valid($pdo, $tenantId, (int)$profile['client_id'], (int)$profile['id'])) {
+                if ((!$scope['any_consented'] && !in_array((int)$profile['id'], $scope['profile_ids'], true))
+                    || in_array((int)$profile['id'], $scope['health_profile_ids'], true)
+                    || !snmp_collector_discovery_profile_admitted($pdo, $tenantId, (int)$profile['client_id'], (int)$profile['id'])) {
                     $pdo->rollBack();
                     snmp_collector_discovery_lapses_flush($pdo);
                     return ['status' => 'superseded'];

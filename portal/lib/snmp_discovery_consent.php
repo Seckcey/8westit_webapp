@@ -180,3 +180,67 @@ function snmp_discovery_consent_lapse(PDO $pdo,int $tenantId,int $clientId,int $
         return true;
     }catch(Throwable$e){if($pdo->inTransaction())$pdo->rollBack();throw$e;}
 }
+
+/**
+ * The tenant's per-client scan admissions: profiles with an unrevoked consent that health has never
+ * used. Empty when the consent table does not exist yet. Ids only.
+ * @return list<int>
+ */
+function snmp_discovery_admitted_profile_ids(PDO $pdo,int $tenantId):array
+{
+    if($tenantId<=0||!snmp_discovery_consent_schema_available($pdo))return[];
+    $st=tenant_prepare($pdo,'SELECT DISTINCT c.profile_id FROM network_scan_consents c
+        WHERE c.tenant_id=? AND c.revoked_at IS NULL ORDER BY c.profile_id',$tenantId);
+    $st->execute([$tenantId]);$ids=[];
+    foreach($st->fetchAll(PDO::FETCH_COLUMN)as$id){
+        $id=(int)$id;if($id>0&&!snmp_discovery_profile_is_health($pdo,$tenantId,$id))$ids[]=$id;
+    }
+    return$ids;
+}
+
+/**
+ * Quiet every consent-governed scan of one tenant: cancel its unfinished discovery runs and clear
+ * its scan leases. Consents and profile rows stay as they are, so scans resume once the switch is
+ * back on. Profiles health has used are never touched. Same lock order as the producers (tenant
+ * row, then profiles). Used by Stop and disable-scanning.
+ * @return array{profiles:int,runs_cancelled:int,leases_cleared:int}
+ */
+function snmp_discovery_quiet_tenant_scans(PDO $pdo,int $tenantId):array
+{
+    $out=['profiles'=>0,'runs_cancelled'=>0,'leases_cleared'=>0];
+    if($tenantId<=0||!snmp_discovery_consent_schema_available($pdo))return$out;
+    if($pdo->inTransaction()||!$pdo->beginTransaction())throw new RuntimeException('scan quiet transaction unavailable');
+    try{
+        $tenant=$pdo->prepare('SELECT status FROM tenants WHERE id=? FOR UPDATE');$tenant->execute([$tenantId]);
+        if((string)($tenant->fetchColumn()?:'')===''){$pdo->rollBack();return$out;}
+        $st=tenant_prepare($pdo,'SELECT DISTINCT c.client_id,c.profile_id FROM network_scan_consents c
+            WHERE c.tenant_id=? ORDER BY c.profile_id',$tenantId);
+        $st->execute([$tenantId]);
+        foreach($st->fetchAll()as$row){
+            $clientId=(int)$row['client_id'];$profileId=(int)$row['profile_id'];
+            if($clientId<=0||$profileId<=0||snmp_discovery_profile_is_health($pdo,$tenantId,$profileId))continue;
+            $lock=tenant_prepare($pdo,'SELECT p.id FROM network_scan_profiles p WHERE p.tenant_id=? AND p.client_id=? AND p.id=? FOR UPDATE',$tenantId);
+            $lock->execute([$tenantId,$clientId,$profileId]);if($lock->fetchColumn()===false)continue;
+            $stopped=snmp_discovery_consent_stop_scans($pdo,$tenantId,$clientId,$profileId);
+            $out['profiles']++;$out['runs_cancelled']+=$stopped['runs_cancelled'];$out['leases_cleared']+=$stopped['leases_cleared'];
+        }
+        if(!$pdo->commit())throw new RuntimeException('scan quiet commit failed');
+        return$out;
+    }catch(Throwable$e){if($pdo->inTransaction())$pdo->rollBack();throw$e;}
+}
+
+/**
+ * Quiet consent-governed scans across every tenant (server-wide, like Stop's credential-test sweep).
+ * @param list<int> $tenantIds
+ * @return array{tenants:int,profiles:int,runs_cancelled:int,leases_cleared:int}
+ */
+function snmp_discovery_quiet_all_scans(PDO $pdo,array $tenantIds):array
+{
+    $out=['tenants'=>0,'profiles'=>0,'runs_cancelled'=>0,'leases_cleared'=>0];
+    foreach($tenantIds as$tenantId){
+        if(!is_int($tenantId)||$tenantId<=0)throw new InvalidArgumentException('invalid tenant');
+        $one=snmp_discovery_quiet_tenant_scans($pdo,$tenantId);$out['tenants']++;
+        foreach(['profiles','runs_cancelled','leases_cleared']as$k)$out[$k]+=$one[$k];
+    }
+    return$out;
+}

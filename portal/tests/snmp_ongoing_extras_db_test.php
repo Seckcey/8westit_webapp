@@ -356,24 +356,24 @@ try{
     $noOptIn=snmp_discovery_scope_runtime(1,11,10);
     $noOptInClaim=snmp_collector_claim($pdo,10,$scanClock,$scanSettings,$noOptIn);
     $writeState(array_replace($admission,['discovery_profile_ids'=>[5]]));
-    $runtimeScope=snmp_discovery_scope_runtime(1,11,10);
-    ox_t('the runtime scope reads the trusted admission: opted-in profile 5 beside health devices 1 and 2',
-        $runtimeScope===['restricted'=>true,'profile_ids'=>[5],'health_profile_ids'=>[2,3],'health_device_ids'=>[1,2]]
-        &&$noOptIn===['restricted'=>true,'profile_ids'=>[],'health_profile_ids'=>[2,3],'health_device_ids'=>[1,2]]
+    $legacyScope=snmp_discovery_scope_runtime(1,11,10);
+    $writeState($admission);
+    ox_t('the runtime scope reads the trusted admission: consent-restricted beside health devices 1 and 2, legacy opt-in or not',
+        $noOptIn===snmp_discovery_scope_consented([2,3],[1,2])&&$legacyScope===$noOptIn&&$noOptIn['restricted']===true
         &&($noOptInClaim['status']??'')==='no_assignment');
-    ox_t('a foreign tenant, client or collector gets no scope from this admission',
-        snmp_discovery_scope_runtime(2,11,10)===snmp_discovery_scope_none()
-        &&snmp_discovery_scope_runtime(1,12,10)===snmp_discovery_scope_none()
-        &&snmp_discovery_scope_runtime(1,11,11)===snmp_discovery_scope_none());
+    ox_t('another tenant, client or collector gets a consent scope without this admission\'s health clearance',
+        snmp_discovery_scope_runtime(2,11,10)===snmp_discovery_scope_consented([],[])
+        &&snmp_discovery_scope_runtime(1,12,10)===snmp_discovery_scope_consented([2,3],[])
+        &&snmp_discovery_scope_runtime(1,11,11)===snmp_discovery_scope_consented([2,3],[]));
     /* The production path end to end: config file through the request path's global, root-owned
-       admission with the opt-in, no explicit settings or scope anywhere. */
+       admission WITHOUT any opt-in, no explicit settings or scope anywhere. */
     $setSnmp(array_replace($health,['discovery_enabled'=>true]));
     $healthBeside=snmp_health_runtime_ready(null,$pdo);
     $noConsent=snmp_collector_claim($pdo,10,$scanClock);
     require_once $root.'/portal/lib/snmp_discovery_consent.php';snmp_discovery_consent_record($pdo,1,11,5,1,'ALLOW_NETWORK_SCAN');
     $scanClaim=snmp_collector_claim($pdo,10,$scanClock);
-    ox_t('through the config file and the real admission, scanning runs beside health: consent first, then profile 5 only',
-        $healthBeside&&($noConsent['status']??'')==='no_assignment'
+    ox_t('through the config file and the real admission without an opt-in, scanning runs beside health: consent first, then profile 5 only',
+        $healthBeside&&!snmp_health_monitoring_gate_status_current()['blocked']&&($noConsent['status']??'')==='no_assignment'
         &&($scanClaim['status']??'')==='assigned'&&(int)($scanClaim['lease']['profile_id']??0)===5
         &&($scanClaim['lease']['limits']['max_concurrency']??0)===8);
     /* A full health cycle while the scan lease on profile 5 is held, all through the production path:
@@ -399,16 +399,60 @@ try{
         &&$nextAfter!==[]&&min($nextAfter)>$nowDb&&$scanLease()===$scanBefore&&$scanBefore['lease_owner_agent_id']!==null);
     if(($hcLease['lease_token']??'')!=='')snmp_collector_release($pdo,10,(string)$hcLease['lease_token'],(int)$hcLease['generation']);
     if(($scanClaim['status']??'')==='assigned')snmp_collector_release($pdo,10,(string)$scanClaim['lease']['lease_token'],(int)$scanClaim['lease']['generation']);
-    /* Remove the opt-in while the literal stays on: everything closes, health included, as before (d). */
-    $writeState($admission);
-    $closed=snmp_collector_claim($pdo,10,$scanClock);$healthClosed=snmp_health_runtime_ready(null,$pdo);
-    $closedGate=snmp_health_monitoring_gate_status_current();
+    /* Revoke the consent while the literal stays on: scanning stops, health stays admitted and the gate open. */
+    snmp_discovery_consent_revoke($pdo,1,11,5,1);
+    $closed=snmp_collector_claim($pdo,10,$scanClock);$healthOpen=snmp_health_runtime_ready(null,$pdo);
+    $openGate=snmp_health_monitoring_gate_status_current();
+    ox_t('revoking the consent with the literal on stops the scan, while health stays admitted and the gate open',
+        ($closed['status']??'')==='no_assignment'&&$healthOpen===true&&$openGate['blocked']===false);
     $setSnmp($health);
-    ox_t('discovery on without the opt-in closes every path, health included, and the warning says why',
-        ($closed['status']??'')==='disabled'&&$healthClosed===false&&$closedGate['blocked']===true
-        &&($closedGate['blocking'][0]['switch']??'')==='discovery_enabled'&&($closedGate['blocking'][0]['state']??'')==='on_without_opt_in');
     $pdo->exec('UPDATE network_collectors SET is_enabled=0 WHERE tenant_id=1 AND id=9');
     $pdo->exec('UPDATE network_scan_profiles SET is_enabled=0 WHERE tenant_id=1 AND id=5');
+
+    /* 6c. Another client scans while RPM's health, port listing and link mapping all keep running on
+       agent 10, through the real config file and admission. Client 12 has its own collector (agent
+       20 on 10.0.0.0/24), its own authPriv credential and its own consent; it needs no health admission. */
+    $c6=$now->modify('+8500 seconds');
+    $pdo->exec('INSERT INTO clients(id,tenant_id)VALUES(12,1)');$pdo->exec('INSERT INTO sites(id,client_id)VALUES(112,12)');
+    $pdo->prepare("INSERT INTO agents(id,tenant_id,client_id,site_id,os_name,agent_version,last_seen_at,capabilities_json,local_ip)
+        VALUES(20,1,12,112,'Microsoft Windows 11','1.26.24',UTC_TIMESTAMP(),'[\"snmp_collector\"]','10.0.0.20')")->execute();
+    $pdo->prepare("INSERT INTO network_credentials
+        (id,tenant_id,client_id,label,protocol_version,security_level,username,auth_protocol,privacy_protocol,secret_enc,key_version,is_active)
+        VALUES(8,1,12,'client12-v3','v3','auth_priv','readonly','sha1','aes128',?,1,1)")
+        ->execute([snmp_secret_encrypt('{"auth_secret":"fixture-a","privacy_secret":"fixture-p"}',$master,1,12,'v3',1)]);
+    $pdo->exec("INSERT INTO network_scan_profiles
+        (id,tenant_id,client_id,site_id,credential_id,name,cidrs_json,protocol_policy,discovery_interval_min,polling_interval_sec,max_hosts,is_enabled)
+        VALUES(6,1,12,112,8,'client12-lan',JSON_ARRAY('10.0.0.0/24'),'v3_only',360,300,256,1)");
+    $pdo->exec("INSERT INTO network_collectors(id,tenant_id,profile_id,agent_id,collector_role,priority_rank,is_enabled)VALUES(10,1,6,20,'primary',1,1)");
+    snmp_discovery_consent_record($pdo,1,12,6,1,'SCAN 10.0.0.0/24');
+    $writeState(snmp_health_admission_with_opt_in(snmp_health_admission_with_opt_in($admission,'interfaces_enabled',[1]),
+        'lldp_topology_enabled',[2]));
+    $setSnmp(array_replace($health,['discovery_enabled'=>true,'interfaces_enabled'=>true,'lldp_topology_enabled'=>true]));
+    $otherScan=snmp_collector_claim($pdo,20);
+    $pdo->prepare('UPDATE agents SET last_seen_at=? WHERE id=10')->execute([$c6->format('Y-m-d H:i:s')]);
+    $pdo->prepare('UPDATE network_device_poll_state SET next_poll_at=? WHERE tenant_id=1 AND device_id IN (1,2)')
+        ->execute([$c6->modify('-60 seconds')->format('Y-m-d H:i:s')]);
+    $h7=snmp_health_claim($pdo,10,$c6);$h7Done=($h7['status']??'')==='assigned'&&$completeHealth($h7);
+    $i7=snmp_interface_claim($pdo,10,$c6);
+    if(($i7['status']??'')==='assigned')snmp_interface_release($pdo,10,(string)$i7['lease']['lease_token'],(int)$i7['lease']['generation']);
+    $l7=snmp_lldp_claim($pdo,10,$c6);
+    if(($l7['status']??'')==='assigned')snmp_lldp_release($pdo,10,(string)$l7['lease']['lease_token'],(int)$l7['lease']['generation']);
+    $gate7=snmp_health_monitoring_gate_status_current();
+    ox_t('while another client scans, RPM health polls, port listing and link mapping all keep running on agent 10',
+        ($otherScan['status']??'')==='assigned'&&(int)($otherScan['lease']['profile_id']??0)===6
+        &&(int)($otherScan['lease']['client_id']??0)===12&&$h7Done
+        &&($i7['status']??'')==='assigned'&&(int)$i7['lease']['target']['device_id']===1
+        &&($l7['status']??'')==='assigned'&&(int)$l7['lease']['target']['device_id']===2
+        &&$gate7['blocked']===false);
+    $renew7=snmp_collector_renew($pdo,20,(string)($otherScan['lease']['lease_token']??''),null,null,(int)($otherScan['lease']['generation']??0));
+    snmp_discovery_consent_revoke($pdo,1,12,6,1);
+    $renewRevoked=snmp_collector_renew($pdo,20,(string)($otherScan['lease']['lease_token']??''),null,null,(int)($otherScan['lease']['generation']??0));
+    ox_t('the other client\'s scan renews while its consent holds and stops once revoked, with health untouched',
+        ($renew7['status']??'')==='renewed'&&($renewRevoked['status']??'')==='invalid_lease'
+        &&snmp_health_runtime_ready(null,$pdo)===true);
+    $writeState($admission);$setSnmp($health);
+    $pdo->exec('UPDATE network_collectors SET is_enabled=0 WHERE tenant_id=1 AND id=10');
+    $pdo->exec('UPDATE network_scan_profiles SET is_enabled=0 WHERE tenant_id=1 AND id=6');
 
     /* 7. Stop cancels interface and LLDP runs on the ongoing kind. */
     $stopClock=$now->modify('+9000 seconds');
