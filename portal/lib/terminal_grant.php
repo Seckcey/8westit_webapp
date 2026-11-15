@@ -57,8 +57,7 @@
  * its audit-detail helpers BY CONSTRUCTION cannot receive terminal content.
  *
  * This file is standalone-loadable (no top-level requires): cfg() is resolved at CALL time, so the
- * hermetic test can require it (plus a bootstrap copy) in a private fixture — the same discipline
- * as portal/lib/terminal_panel.php.
+ * hermetic test can require it (plus a bootstrap copy) in a private fixture.
  */
 declare(strict_types=1);
 
@@ -305,13 +304,84 @@ function mp_term_close_reasons(): array
     ];
 }
 
+/* ── Shell modes and who may open them (docs/TERMINAL_USER_SHELL_DESIGN.md §2–§3) ────────────── */
+
 /**
- * PURE: the open audit detail line. Records ONLY the console geometry — user and agent ride the
- * audit row's own columns, and terminal content can never appear (the signature cannot receive it).
+ * Each shell mode and the portal roles that may open it. Frank's ruling (2026-11-15): "only admins
+ * can access the admin shell and techs can access the non-admin". 'system' is the SYSTEM shell the
+ * agent runs today. The non-admin user shell ('user', admins and technicians) joins this list when
+ * the agent can run it; until then no technician can open any shell.
  */
-function mp_term_audit_open_detail(int $cols, int $rows): string
+function mp_term_mode_roles(): array
 {
-    return 'cols=' . max(1, $cols) . ' rows=' . max(1, $rows);
+    return [
+        'system' => ['admin'],
+    ];
+}
+
+/** True only when $role may open a shell in $mode. Unknown modes and roles are refused. */
+function mp_term_role_may_open(string $role, string $mode): bool
+{
+    $roles = mp_term_mode_roles()[$mode] ?? [];
+    return in_array($role, $roles, true);
+}
+
+/** The modes $role may open, in display order (the page and the endpoint share this). */
+function mp_term_allowed_modes(string $role): array
+{
+    $out = [];
+    foreach (mp_term_mode_roles() as $mode => $roles) {
+        if (in_array($role, $roles, true)) $out[] = $mode;
+    }
+    return $out;
+}
+
+/**
+ * PURE: a POST field that must be a plain string. '' when absent, null when present but not a
+ * string (an array, say): the caller answers 400 instead of PHP casting it to "Array".
+ */
+function mp_term_post_string(array $post, string $key): ?string
+{
+    if (!array_key_exists($key, $post)) return '';
+    return is_string($post[$key]) ? $post[$key] : null;
+}
+
+/**
+ * PURE: a POST field that must be a non-negative decimal integer (an id, a size, a duration).
+ * 0 when absent; null when present but not 1–9 digits, so an array never becomes 1.
+ */
+function mp_term_post_id(array $post, string $key): ?int
+{
+    if (!array_key_exists($key, $post)) return 0;
+    $v = $post[$key];
+    if (!is_string($v) || preg_match('/^[0-9]{1,9}$/D', $v) !== 1) return null;
+    return (int)$v;
+}
+
+/**
+ * PURE: the typed confirmation. The person types the computer's name; it matches its display
+ * name or its hostname, ignoring case and surrounding spaces. An empty name never matches.
+ */
+function mp_term_confirm_matches(array $agent, string $typed): bool
+{
+    $typed = mb_strtolower(trim($typed));
+    if ($typed === '') return false;
+    foreach (['display_name', 'hostname'] as $k) {
+        $name = mb_strtolower(trim((string)($agent[$k] ?? '')));
+        if ($name !== '' && hash_equals($name, $typed)) return true;
+    }
+    return false;
+}
+
+/**
+ * PURE: the open audit detail line. Records ONLY the shell mode and the console geometry — user and
+ * agent ride the audit row's own columns, and terminal content can never appear: the mode is
+ * normalized against the closed mode list, and the other two arguments are integers.
+ */
+function mp_term_audit_open_detail(string $mode, int $cols, int $rows): string
+{
+    if (!array_key_exists($mode, mp_term_mode_roles())) $mode = 'unknown';
+    return 'mode=' . $mode . ' cols=' . max(1, $cols) . ' rows=' . max(1, $rows);
 }
 
 /**

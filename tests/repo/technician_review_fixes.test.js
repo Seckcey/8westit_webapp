@@ -291,7 +291,8 @@ test('Terminal: one filled button on the page', () => {
 test('Terminal: reachable from the computer, with a filter, and still opened only by its own button', () => {
   const agent = read('portal/public/agent.php');
   // the link: where the terminal page would offer this computer to this person, and nowhere else
-  assert.ok(agent.includes("$canTerminal = $isWindows && $online && rt_enabled()\n    && in_array($user['role'] ?? '', ['admin', 'tech'], true)\n    && mp_agent_supports_capability($agent, 'terminal');"));
+  // offered only to a role that may open some shell (today: admins, the SYSTEM shell; Frank 2026-11-15)
+  assert.ok(agent.includes("$canTerminal = $isWindows && $online && rt_enabled()\n    && mp_term_allowed_modes((string)($user['role'] ?? '')) !== []\n    && mp_agent_supports_capability($agent, 'terminal');"));
   assert.equal((agent.match(/terminal\.php/g) || []).length, 0, 'agent.php itself links nowhere: the head does');
   assert.ok(agent.includes("'canTerminal' => $canTerminal]);"), 'and it hands the head that decision');
   assert.equal((read('portal/lib/computer_head.php').match(/terminal\.php/g) || []).length, 2, 'the menu entry and the classic layout\'s plain link');

@@ -91,9 +91,6 @@ test('jobs.php locks active tenant then current agent before minting', () => {
 const ROUTED = {
   'portal/public/agent.php':           { requires: "require_once __DIR__ . '/../lib/job_dispatch.php'", mints: 8, dispatches: 1 },
   'portal/lib/tools.php':              { requires: "require_once __DIR__ . '/job_dispatch.php'", mints: 0, dispatches: 1 },
-  // This helper remains standalone-loadable; its real callers load job_dispatch.php.
-  'portal/lib/terminal_panel.php':     { requires: null, mints: 0, dispatches: 1 },
-  'portal/public/terminal_action.php': { requires: "require_once __DIR__ . '/../lib/job_dispatch.php'", mints: 0, dispatches: 0 },
   'portal/public/patches_action.php':  { requires: "require_once __DIR__ . '/../lib/jobs.php'", mints: 1, dispatches: 0 },
   'portal/cron/patch_rollout.php':     { requires: "require_once __DIR__ . '/../lib/jobs.php'", mints: 4, dispatches: 0 },
   'portal/lib/job_dispatch.php':       { requires: "require_once __DIR__ . '/jobs.php'", mints: 3, dispatches: 0 },

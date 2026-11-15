@@ -181,8 +181,11 @@ test('terminal_open.php gates in the correct order, and audits before minting (s
   // RT-online → audit → mint → backend open → failure closes the audit pair → response.
   const openCode = CODE.slice(CODE.indexOf("!== 'open'"));
   const order = [
+    'mp_term_mode_roles()',
+    'mp_term_role_may_open($role, $mode)',
     'rt_enabled()',
     'mp_term_open_find_agent($tenantId, $agentId)',
+    'mp_term_confirm_matches($agent,',
     "mp_agent_supports_capability($agent, 'terminal')",
     'rt_agent_online($agentId, $tenantId)',
     "'terminal_open'",
@@ -200,6 +203,23 @@ test('terminal_open.php gates in the correct order, and audits before minting (s
   assert.match(ENDPOINT, /json_err\('Unauthorized', 401\)/, '401 without a session');
   assert.match(ENDPOINT, /\['admin', 'tech'\], true\)\) json_err\([^)]*403\)/, 'admin/tech only → 403');
   assert.match(ENDPOINT, /json_err\('POST required', 405\)/, 'non-POST → 405');
+  // Frank, 2026-11-15: only admins open the admin (SYSTEM) shell — decided here, not by the button.
+  assert.match(ENDPOINT, /if \(!mp_term_role_may_open\(\$role, \$mode\)\) \{\s*json_err\([^)]*403\);/,
+    'a role that may not open the requested mode → 403');
+  assert.match(ENDPOINT, /\$mode = mp_term_post_string\(\$_POST, 'mode'\);\s*if \(\$mode === null \|\| !array_key_exists\(\$mode, mp_term_mode_roles\(\)\)\) json_err\([^)]*400\)/,
+    'a non-string, unknown or missing mode → 400');
+  assert.match(ENDPOINT, /\$confirm = mp_term_post_string\(\$_POST, 'confirm'\);\s*if \(\$confirm === null \|\| !mp_term_confirm_matches\(\$agent, \$confirm\)\) \{\s*json_err\([^)]*400\);/,
+    'the typed confirmation is a string and is checked on the server');
+  assert.doesNotMatch(stripPhpComments(ENDPOINT), /\(string\)\(\$_POST\[|\(int\)\(\$_POST\[/,
+    'no POST field is cast blindly (an array must be a 400, not "Array" or 1)');
+  // A close needs a role that may open a shell, and a terminal_open row of this person's on this computer.
+  assert.match(ENDPOINT, /if \(\$action === 'close'\) \{[\s\S]{0,400}if \(mp_term_allowed_modes\(\$role\) === \[\]\) json_err\('Forbidden', 403\);/,
+    'a role that may open no shell cannot record a close');
+  assert.match(ENDPOINT, /FROM audit_log WHERE tenant_id = \? AND user_id = \? AND agent_id = \? AND action = 'terminal_open'/,
+    'a close is only for a session this person opened, tenant-scoped');
+  const roles = phpFunction(LIB, 'mp_term_mode_roles');
+  assert.match(roles, /'system' => \['admin'\],/, 'the SYSTEM shell is admin-only');
+  assert.doesNotMatch(roles, /'tech'/, 'no technician can open a shell until the user shell ships');
   assert.match(ENDPOINT, /!rt_enabled\(\)\) json_err\([^)]*503\)/, 'realtime off → 503');
   assert.match(ENDPOINT, /json_err\('Not found', 404\)/, 'missing/unowned agent → 404');
   assert.match(ENDPOINT, /too old for the terminal \(needs agent 1\.24\.0/, 'capability refusal names 1.24.0');
@@ -216,7 +236,7 @@ test('terminal_open.php gates in the correct order, and audits before minting (s
 test('the endpoint hands the grant to the backend on the service-signed channel and closes the audit pair', () => {
   assert.match(ENDPOINT, /rt_call\('POST', '\/svc-term-open', \[/, 'POST /svc-term-open (spec §4)');
   assert.match(ENDPOINT, /'grant'\s+=>\s+\$grant/, 'the grant rides the open call body');
-  assert.match(ENDPOINT, /audit\(\$uid, \$agentId, 'terminal_open', mp_term_audit_open_detail\(\$cols, \$rows\)\)/,
+  assert.match(ENDPOINT, /audit\(\$uid, \$agentId, 'terminal_open', mp_term_audit_open_detail\(\$mode, \$cols, \$rows\)\)/,
     'open audit uses the no-content helper');
   assert.match(ENDPOINT, /audit\(\$uid, \$agentId, 'terminal_close', mp_term_audit_close_detail\(/,
     'a failed open closes the audit pair with the honest reason');
@@ -234,7 +254,7 @@ test('no terminal content can reach logs, files, or audit detail', () => {
   assert.ok(!/audit\([^)]*\$ticket|audit\([^)]*\$grant/.test(ENDPOINT),
     'the tokens themselves are never audited (only geometry/reason/duration)');
   const openDetail = phpFunction(LIB, 'mp_term_audit_open_detail');
-  assert.match(openDetail, /function mp_term_audit_open_detail\(int \$cols, int \$rows\)/,
+  assert.match(openDetail, /function mp_term_audit_open_detail\(string \$mode, int \$cols, int \$rows\)/,
     'open detail cannot receive content');
   const closeDetail = phpFunction(LIB, 'mp_term_audit_close_detail');
   assert.match(closeDetail, /function mp_term_audit_close_detail\(string \$reason, int \$durationSecs\)/,
