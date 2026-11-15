@@ -16,8 +16,11 @@ function mp_native_workspace(array $ctx): void
     $platform = mp_agent_platform($agent);
     $isAdmin = ($user['role'] ?? '') === 'admin';
     $deviceWord = $platform === 'linux' ? 'server' : 'Mac';
-    $tabs = ['overview'=>'Overview', 'performance'=>'Performance', 'software'=>'Software & updates', 'services'=>'Services', 'activity'=>'Activity', 'details'=>'Computer details'];
-    $tab = isset($tabs[$tab ?? '']) ? $tab : 'overview';
+    // The same five sections as the Windows page (P16 slice 3). Services is part of Run and Performance part of
+    // Details; native_device.php sends an old ?tab=services or ?tab=performance link to that section.
+    $tabs = ['overview' => 'Overview', 'software' => 'Updates and software', 'run' => 'Run', 'activity' => 'Activity', 'details' => 'Details'];
+    $tab = ['services' => 'run', 'performance' => 'details'][(string)($tab ?? '')] ?? (string)($tab ?? '');
+    $tab = isset($tabs[$tab]) ? $tab : 'overview';
     $url = 'native_device.php?id=' . $id;
     $data = $snapshot['data'] ?? [];
     $fresh = $snapshot && (time() - (strtotime($snapshot['received_at'] . ' UTC') ?: 0)) <= 180;
@@ -66,9 +69,12 @@ function mp_native_workspace(array $ctx): void
           'native' => ['url' => $url, 'check' => $menuCheck, 'softwareCheck' => ($newScan || $platform === 'macos') ? 'Check for updates' : 'Collect software details']]); ?>
       <?php if ($flash): ?><div class="ep-notice<?= $flash[0] === 'ok' ? ' ep-notice-ok' : '' ?>" role="status"><?= e($flash[1]) ?></div><?php endif; ?>
       <?php if ($unavailable): ?><div class="ep-notice" role="status">Some records could not be loaded. Refresh the page to try again.</div><?php endif; ?>
-      <nav class="ep-tabs" aria-label="Computer sections"><?php foreach ($tabs as $key=>$label): ?><a href="<?= e($url . '&tab=' . $key) ?>"<?= $tab === $key ? ' aria-current="page"' : '' ?>><?= e($label) ?></a><?php endforeach; ?></nav>
+      <?php // The suite's one row of tabs (mp_tabs(), render.php); each tab is a page load, so Back and a bookmark work. ?>
+      <?= mp_tabs('Computer sections', array_map(static fn(string $key): array => [$tabs[$key], $url . '&tab=' . $key, null, $key], array_keys($tabs)), $tab, 'cp-tabs') ?>
       <?php if ($tab === 'overview'): ?>
-        <section class="ep-section"><h2>Needs attention</h2><div class="ep-attention">
+        <?php // As on the Windows page: no table of recent activity here. The status tile shows what is still waiting
+              // or running, and the whole history is one link away. ?>
+        <section class="ep-section"><div class="ep-section-head"><h2>Needs attention</h2><a href="<?= e($url . '&tab=activity') ?>">View all activity</a></div><div class="ep-attention">
           <?php if (!$fresh): mp_endpoint_attention('warning', $snapshot ? 'Health readings are out of date' : 'Waiting for health readings', $decisions['diagnostics']['ok'] ? 'Current health is unknown. Run a health check or review the agent connection.' : $decisions['diagnostics']['reason'], 'View computer details', $url . '&tab=details'); endif; ?>
           <?php if ($reboot === true): mp_endpoint_attention('restart', 'Restart needed', ($platform === 'linux' ? 'Linux' : 'macOS') . ' reports that this ' . $deviceWord . ' needs a restart.', 'Review restart', 'reboot', true); endif; ?>
           <?php if (is_numeric($updates) && $updates > 0): mp_endpoint_attention('updates', $updates . ((int)$updates === 1 ? ' update available' : ' updates available'), 'Review the available updates before choosing what to install.', 'Review updates', $url . '&tab=software'); endif; ?>
@@ -76,11 +82,6 @@ function mp_native_workspace(array $ctx): void
           <?php if ($fresh && !$openAlerts && $reboot !== true && !($updates > 0)): ?><p class="ep-quiet"><?= mp_endpoint_icon('check') ?>No open alerts in the available records.</p><?php endif; ?>
         </div></section>
         <section class="ep-section"><h2>Current usage</h2><?php mp_native_workspace_usage($data, (bool)$fresh, $platform); ?><p class="ep-muted"><?= $healthReceived ?></p></section>
-        <section class="ep-section"><div class="ep-section-head"><h2>Recent activity</h2><a href="<?= e($url . '&tab=activity') ?>">View all activity</a></div><?php mp_native_workspace_history(array_slice($history, 0, 3), $url); ?></section>
-      <?php elseif ($tab === 'performance'): ?>
-        <section class="ep-section"><h2>Current usage</h2><?php mp_native_workspace_usage($data, (bool)$fresh, $platform); ?><p class="ep-muted"><?= $healthReceived ?><?= $snapshot && !$fresh ? ' These readings are out of date.' : '' ?></p></section>
-        <section class="ep-section"><h2>Over the last 24 hours</h2><div class="ep-trends"><?php mp_native_render_trend($trends, 'cpu', 'Processor use'); mp_native_render_trend($trends, 'mem', 'Memory use'); ?></div></section>
-        <section class="ep-section"><h2>Storage</h2><p class="ep-muted">Physical and persistent filesystems. Temporary and system filesystems are in Computer details.</p><?php mp_native_workspace_disks($data['disks'] ?? [], false); ?></section>
       <?php elseif ($tab === 'software'): ?>
         <section class="ep-section"><div class="ep-section-head"><div><h2>Software &amp; updates</h2><p class="ep-muted"><?= $updates === null ? 'The available update count has not been reported recently.' : e((string)$updates) . ' updates reported by this computer.' ?></p></div><?php $checkButton('package_scan', ($newScan || $platform === 'macos') ? 'Check for updates' : 'Collect software details'); ?></div>
           <?php if ($platform === 'linux' && !$newScan): ?><div class="ep-notice">This agent can report an update count, but its software check only lists installed packages. <button type="button" class="ep-link" data-ep-open="agent_update">Review the Milepost agent update</button> to collect selectable updates.</div><?php endif; ?>
@@ -95,12 +96,25 @@ function mp_native_workspace(array $ctx): void
           <?php if ($reboot === true): ?><div class="ep-inline-note"><?= mp_endpoint_icon('restart') ?><span>A restart is needed.</span><button type="button" class="ep-link" data-ep-open="reboot">Review restart</button></div><?php endif; ?>
         </section>
         <section class="ep-section"><div class="ep-section-head"><h2>Installed software</h2><span class="ep-muted"><?= mp_endpoint_time($inventoryAt ?? null) ?></span></div><?php $rows=[]; foreach ($inventory['software'] ?? [] as $software) $rows[] = [$software['name'] ?? '', $software['version'] ?? '', $software['publisher'] ?? '']; mp_endpoint_table(['Name','Version','Publisher'], $rows, 'No software inventory has been reported.', true); ?></section>
-      <?php elseif ($tab === 'services'): ?>
-        <section class="ep-section"><div class="ep-section-head"><div><h2>Services</h2><p class="ep-muted">See which background services are running before making changes.</p></div><?php $checkButton('services', 'Refresh service list'); ?></div>
+      <?php elseif ($tab === 'run'): ?>
+        <?php // Run, as on the Windows page: the checks, one row each with its button in view (a check that opens a
+              // question first says "Run…"), then Services, then a script for administrators. Updates are installed
+              // from Updates and software, beside the list they are chosen from. ?>
+        <section class="ep-section" id="checks"><h2>Checks</h2><p class="ep-muted">A check reads this computer and changes nothing on it. Its result appears in Activity.</p>
+          <div class="ep-run-list">
+            <div class="tool-row"><div class="tool-copy"><strong class="tool-name">Health check</strong><span class="tool-desc">Reads processor, memory, disk and service health now.</span></div><?php $checkButton('diagnostics', 'Run'); ?></div>
+            <div class="tool-row"><div class="tool-copy"><strong class="tool-name">Running processes</strong><span class="tool-desc">Collects a list of running processes and their processor and memory use.</span></div><button type="button" class="ep-button" data-ep-open="processes" aria-label="Run… Running processes">Run…</button></div>
+            <div class="tool-row"><div class="tool-copy"><strong class="tool-name">Recent logs</strong><span class="tool-desc">Collects up to 100 recent log lines that the agent is allowed to read.</span></div><button type="button" class="ep-button" data-ep-open="logs" aria-label="Run… Recent logs">Run…</button></div>
+          </div>
+        </section>
+        <section class="ep-section" id="services"><div class="ep-section-head"><div><h2>Services</h2><p class="ep-muted">See which background services are running before making changes.</p></div><?php $checkButton('services', 'Refresh service list'); ?></div>
           <?php if (isset($last['services'])): $servicesResult=mp_endpoint_result($last['services']); ?><p class="ep-muted">Last requested <?= mp_endpoint_time($last['services']['created_at']) ?> · <?= e(mp_endpoint_status($last['services'])[0]) ?></p><?php if ($servicesResult['rows']): mp_endpoint_table($servicesResult['columns'],$servicesResult['rows'],'No services reported.',true); else: ?><a href="<?= e($url . '&tab=activity&job=' . (int)$last['services']['id']) ?>#result-<?= (int)$last['services']['id'] ?>">View service-check result</a><?php endif; ?>
           <?php else: ?><p class="ep-muted">Refresh the service list to see the services this computer reports.</p><?php endif; ?>
           <?php if ($isAdmin): ?><p><button type="button" class="ep-button" data-ep-open="service_control">Review a service action</button></p><p class="ep-muted">Starting, stopping or restarting a service requires permission set on the computer.</p><?php endif; ?>
         </section>
+        <?php if ($isAdmin): ?>
+        <section class="ep-section" id="run-script"><div class="ep-section-head"><div><h2>Run a script</h2><p class="ep-muted">Runs with a restricted account on this computer. You review the whole script before it runs.</p></div><button type="button" class="ep-button" data-ep-open="command">Run a script…</button></div></section>
+        <?php endif; ?>
       <?php elseif ($tab === 'activity'): ?>
         <?php // Open alerts on this computer: the same block, words and actions as on the Windows computer page
               // (assets/js/computer_alerts.js). Not shown while there is none.
@@ -130,6 +144,10 @@ function mp_native_workspace(array $ctx): void
         <section class="ep-section" id="agent-update"><h2>Agent updates</h2><?php agent_update_policy_render($agent, ($user['role'] ?? '') === 'admin', $csrf); ?></section>
         <section class="ep-section"><h2>Computer details</h2><dl class="ep-facts"><?php foreach (['Name'=>$name,'Client'=>$agent['client_name'],'Operating system'=>$os,'Milepost agent'=>$agent['agent_version'],'Model'=>$system['model']??null,'Processor'=>$inventory['cpu']['name']??null,'Last signed-in user'=>$agent['last_user']??null] as $label=>$value): ?><div><dt><?= e($label) ?></dt><dd><?= e(is_scalar($value) && $value !== '' ? (string)$value : 'Not reported') ?></dd></div><?php endforeach; ?></dl><p class="ep-muted"><?= $inventoryReceived ?> <?= $healthReceived ?></p></section>
         <?php if ($platform==='macos'): $macHealth=$inventory['macos_health']??[]; ?><section class="ep-section"><h2>Mac security settings</h2><p class="ep-muted">Reported with inventory <?= mp_endpoint_time($inventoryAt??null) ?>. These settings do not prove the Mac is fully protected.</p><dl class="ep-facts"><?php foreach(['filevault_enabled'=>'FileVault disk encryption','sip_enabled'=>'System Integrity Protection','application_firewall_enabled'=>'Application firewall'] as $key=>$label): ?><div><dt><?= e($label) ?></dt><dd><?= ($macHealth[$key]??null)===true?'On':(($macHealth[$key]??null)===false?'Off':'Not reported') ?></dd></div><?php endforeach; ?></dl></section><?php endif; ?>
+        <?php // Performance, part of Details as on the Windows page (it was a tab of its own; ?tab=performance lands here). ?>
+        <section class="ep-section" id="performance"><h2>Performance</h2><?php mp_native_workspace_usage($data, (bool)$fresh, $platform); ?><p class="ep-muted"><?= $healthReceived ?><?= $snapshot && !$fresh ? ' These readings are out of date.' : '' ?></p></section>
+        <section class="ep-section"><h2>Over the last 24 hours</h2><div class="ep-trends"><?php mp_native_render_trend($trends, 'cpu', 'Processor use'); mp_native_render_trend($trends, 'mem', 'Memory use'); ?></div></section>
+        <section class="ep-section"><h2>Storage</h2><p class="ep-muted">Physical and persistent filesystems. Temporary and system filesystems are under Technical details.</p><?php mp_native_workspace_disks($data['disks'] ?? [], false); ?></section>
         <section class="ep-section"><h2>Technical details</h2><details class="ep-disclosure"><summary>All filesystems</summary><?php mp_native_workspace_disks($data['disks'] ?? [], true); ?></details>
           <details class="ep-disclosure"><summary>Full hardware and network inventory</summary><div class="ep-table-scroll"><?php render_inventory($inventory,$platform); ?></div></details>
           <details class="ep-disclosure"><summary>Network interfaces</summary><?php $rows=[]; foreach($data['network']['interfaces']??[] as $interface) $rows[]=[$interface['name']??'',mp_native_display($interface['up']??null),$interface['rx_bytes']??'Not reported',$interface['tx_bytes']??'Not reported']; mp_endpoint_table(['Interface','Connected','Bytes received','Bytes sent'],$rows,'No interfaces reported.',true); ?></details>
@@ -220,16 +238,6 @@ function mp_native_workspace_disks(array $disks, bool $all): void
         $rows[]=[$disk['mountpoint'], $disk['fs_type']??'Not reported',mp_endpoint_bytes($total),mp_endpoint_bytes($free),$total>0&&$free!==null?round(100*(1-$free/$total),1).'%':'Not reported'];
     }
     mp_endpoint_table(['Filesystem','Type','Capacity','Available','Used'],$rows,'No storage readings reported.',$all);
-}
-
-function mp_native_workspace_history(array $history, string $url): void
-{
-    ?><div class="ep-table-scroll"><table class="ep-table ep-activity"><thead><tr><th scope="col">Action</th><th scope="col">Result</th><th scope="col">Requested</th><th scope="col"><span class="sr-only">Details</span></th></tr></thead><tbody>
-    <?php foreach ($history as $job): $result=mp_endpoint_result($job);$state=mp_endpoint_status($job); ?>
-      <tr<?= $state[1]==='pending'?' data-ep-job="'.(int)$job['id'].'"':'' ?>><td><?= e($result['title']) ?></td><td><span class="ep-status ep-status-<?= e($state[1]) ?>" data-ep-job-status><?= e($state[0]) ?></span></td><td><?= mp_endpoint_time($job['created_at']) ?></td><td><a href="<?= e($url.'&tab=activity&job='.(int)$job['id']) ?>#result-<?= (int)$job['id'] ?>">View result<span class="sr-only"> for <?= e($result['title']) ?> #<?= (int)$job['id'] ?></span></a></td></tr>
-    <?php endforeach; ?>
-    <?php if (!$history): ?><tr><td colspan="4" class="ep-muted">No checks or actions have been requested for this computer yet.</td></tr><?php endif; ?>
-    </tbody></table></div><?php
 }
 
 function mp_native_workspace_dialogs(array $agent,array $user,array $decisions,callable $formStart,string $csrf,array $healthPreview,string $previewKey,?array $advice,string $url): void

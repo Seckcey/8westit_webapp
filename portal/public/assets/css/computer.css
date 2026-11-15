@@ -89,9 +89,10 @@ html[data-theme="dark"] .ep-meter meter::-webkit-meter-bar{background:var(--mp-c
 @media (prefers-reduced-motion:reduce){.oa-row{transition:none}}
 
 @media(max-width:780px){
-  /* the Mac and Linux page's section tabs wrap too, so none is cut off at the right edge */
-  .ep-tabs{flex-wrap:wrap;width:auto;max-width:100%;overflow:visible}
-  .ep-tabs a{flex:1 1 auto;justify-content:center}
+  /* the Mac and Linux page's section tabs (its mp_tabs() row) wrap too, in place of the suite row's sideways
+     scroll, so none is cut off at the edge */
+  .seg.mp-tabs.cp-tabs{flex-wrap:wrap;width:auto;overflow:visible;background:var(--surface-3)}
+  .cp-tabs .seg-btn{flex:1 1 auto;justify-content:center}
   .oa-row{grid-template-columns:minmax(0,1fr);padding:14px 0}
   .oa-severity{justify-self:start}
   .oa-foot{align-items:stretch}
@@ -235,6 +236,13 @@ html[data-theme="dark"] .ep-meter meter::-webkit-meter-bar{background:var(--mp-c
 .tool-row .tool-desc{color:var(--slate);font-size:13px;line-height:1.45}
 .tool-row .tag{white-space:nowrap}
 .tool-row .tool-run{min-width:68px;white-space:nowrap}
+/* The Mac and Linux page's Run (lib/native_workspace.php): the same rows, each check's own button in view, and the
+   reason beside it when this computer cannot run it. */
+.ep-run-list .tool-row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:6px 16px;min-height:52px;padding:10px 4px;border-bottom:1px solid var(--ep-line)}
+.ep-run-list .tool-row:last-child{border-bottom:0}
+.ep-run-list .tool-row form{display:flex;flex-direction:column;align-items:flex-end;gap:4px;margin:0}
+.ep-run-list .tool-row .ep-button{min-width:68px;white-space:nowrap}
+.ep-run-list .ep-unavailable{max-width:28ch;margin:0;text-align:right;font-size:13px}
 .tool-row.is-target{background:var(--mp-accent-soft);box-shadow:0 0 0 2px var(--mp-focus);border-radius:var(--r-md)}
 .cp-run-note{margin:0 0 14px;padding:12px 14px;border-radius:12px;background:var(--mp-caution-bg);color:var(--ink);font-size:14px;line-height:1.5}
 /* Recent commands: the last column is the button that opens the result */
@@ -301,6 +309,7 @@ html:has(.run-layout:not(.is-docked)>.qa-panel:not([hidden])){scroll-padding-bot
   .tool-row .tool-copy{grid-column:1/-1}
   .tool-row .tag{justify-self:start}
   .tool-row .tool-run{min-height:44px;min-width:88px}
+  .ep-run-list .tool-row .ep-button{min-height:44px;min-width:88px}
   .qa-panel .qa-panel-buttons .btn-sm{min-height:44px}
   /* folded on a phone the bar is all one button that opens it; Close and Copy come back with the rest */
   .cp-tile.is-folded :is(.qa-panel-buttons,.cp-tile-buttons){display:none}

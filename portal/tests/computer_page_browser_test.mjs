@@ -746,6 +746,97 @@ try {
     await phone.context.close();
   }
 
+  // ---- the same five tabs on a Mac and a Linux computer (P16 slice 3): Run holds the checks, Services and a script;
+  //      Performance is part of Details; old links land on their section
+  {
+    const { context, page, posts } = await open(1440, 1);
+    const mac = await computerId(page, "Dr. Patel's laptop");
+    const linux = await computerId(page, 'Backup appliance');
+    const tabRow = page.locator('nav.cp-tabs');
+    await page.goto(base + '/native_device.php?id=' + mac);
+    assert.deepEqual(await texts(tabRow.locator('a')), ['Overview', 'Updates and software', 'Run', 'Activity', 'Details'], 'the Windows page\'s five tabs');
+    assert.equal(await tabRow.getAttribute('aria-label'), 'Computer sections');
+    assert.equal(await tabRow.locator('a[aria-current="page"]').innerText(), 'Overview');
+    assert.equal(await page.locator('.ep-tabs').count(), 0, 'the old row of six is gone');
+    // Overview, as on Windows: no table of recent activity; the whole history is a link in Needs attention
+    assert.equal(await page.locator('.ep-section h2', { hasText: 'Recent activity' }).count(), 0, 'no recent table');
+    assert.equal(await page.locator('.ep-section', { has: page.locator('h2', { hasText: 'Needs attention' }) }).locator('a', { hasText: 'View all activity' }).getAttribute('href'), 'native_device.php?id=' + mac + '&tab=activity');
+    // Run: one row per check with its button in view, then Services, then a script for an administrator
+    await Promise.all([page.waitForURL(/&tab=run$/), tabRow.locator('a', { hasText: /^Run$/ }).click()]);
+    assert.equal(await tabRow.locator('a[aria-current="page"]').innerText(), 'Run');
+    const checks = page.locator('#checks .tool-row');
+    assert.deepEqual(await texts(checks.locator('.tool-name')), ['Health check', 'Running processes', 'Recent logs']);
+    assert.deepEqual(await texts(checks.locator('button')), ['Run', 'Run…', 'Run…'], '"Run…" where a question comes first');
+    assert.deepEqual(await texts(page.locator('#ws-run-heads, .ep-section > h2, .ep-section > .ep-section-head h2')), ['Checks', 'Services', 'Run a script']);
+    posts.length = 0;
+    await checks.filter({ hasText: 'Running processes' }).locator('button').click();
+    assert.equal(await page.locator('#ep-dialog-processes').evaluate((d) => d.open), true, 'its question opens');
+    await page.keyboard.press('Escape');
+    // an administrator: the service action and the script, each behind the same question and typed confirmation as before
+    assert.equal(await page.locator('#services button[data-ep-open="service_control"]').count(), 1, 'an administrator may review a service action');
+    // the drawer is the same as before: where this computer allows the action, it runs only once "RUN <id>" is typed;
+    // where it does not, it says why and offers nothing to send
+    const sameDrawer = async (op, what) => {
+      const drawer = page.locator('#ep-dialog-' + op);
+      assert.equal(await drawer.evaluate((d) => d.open), true, what + ' is reviewed in its drawer');
+      if (await drawer.locator('form').count()) {
+        assert.equal(await drawer.locator('[data-ep-approve-button]').isDisabled(), true, what + ' runs only once "RUN <id>" is typed');
+        assert.equal(await drawer.locator('input[data-ep-approval]').getAttribute('data-ep-approval'), 'RUN ' + mac);
+      } else {
+        assert.ok((await drawer.locator('.ep-notice').innerText()).length > 0, what + ': this computer cannot, and the drawer says why');
+      }
+      await page.keyboard.press('Escape');
+    };
+    await page.locator('#run-script button').click();
+    await sameDrawer('command', 'the script');
+    await page.locator('#services button[data-ep-open="service_control"]').click();
+    await sameDrawer('service_control', 'a service action');
+    assert.deepEqual(posts, [], 'opening a question sends nothing');
+    // Details: Computer details, then Performance with its readings, then Technical details
+    await page.goto(base + '/native_device.php?id=' + mac + '&tab=details');
+    const detailHeads = await texts(page.locator('.ep-section > h2'));
+    for (const head of ['Computer details', 'Performance', 'Over the last 24 hours', 'Storage', 'Technical details']) assert.ok(detailHeads.includes(head), head + ' is in Details: ' + detailHeads.join(' | '));
+    assert.ok(detailHeads.indexOf('Computer details') < detailHeads.indexOf('Performance') && detailHeads.indexOf('Performance') < detailHeads.indexOf('Technical details'));
+    // old links land on their section: on this page, and from the Windows page's keys
+    for (const [from, to, at] of [['tab=services', '&tab=run#services', 'services'], ['tab=performance', '&tab=details#performance', 'performance']]) {
+      await page.goto(base + '/native_device.php?id=' + mac + '&' + from);
+      assert.ok(page.url().endsWith('native_device.php?id=' + mac + to), from + ' lands on ' + to + ': ' + page.url());
+      const box = await page.locator('#' + at).boundingBox();
+      assert.ok(box && box.y >= 0 && box.y < 900, '#' + at + ' is in view');
+    }
+    for (const [key, to] of [['console', '&tab=run'], ['actions', '&tab=run'], ['scripts', '&tab=run'], ['services', '&tab=run#services'], ['performance', '&tab=details#performance'], ['timeline', '&tab=activity'], ['software', '&tab=software'], ['details', '&tab=details'], ['nonsense', '&tab=overview']]) {
+      await page.goto(base + '/agent.php?id=' + mac + '&tab=' + key);
+      assert.ok(page.url().endsWith('native_device.php?id=' + mac + to), 'agent.php ?tab=' + key + ' opens ' + to + ': ' + page.url());
+    }
+    // Linux: the same tabs; its checks say why when this computer cannot run one
+    await page.goto(base + '/native_device.php?id=' + linux + '&tab=run');
+    assert.deepEqual(await texts(tabRow.locator('a')), ['Overview', 'Updates and software', 'Run', 'Activity', 'Details']);
+    assert.equal(await page.locator('#checks .tool-row').count(), 3);
+    for (const row of await page.locator('#checks .tool-row').all()) {
+      const disabled = await row.locator('button[disabled]').count();
+      if (disabled) assert.ok((await row.locator('.ep-unavailable').innerText()).length > 0, 'a check it cannot run says why');
+    }
+    assert.deepEqual(posts, []);
+    await context.close();
+    // a technician: the same checks and the service list as before; no service action and no script, which were
+    // an administrator's alone before and still are
+    const tech = await open(1440, 2);
+    await tech.page.goto(base + '/native_device.php?id=' + mac + '&tab=run');
+    assert.deepEqual(await texts(tech.page.locator('#checks .tool-row .tool-name')), ['Health check', 'Running processes', 'Recent logs']);
+    assert.equal(await tech.page.locator('#services form[data-ep-operation="services"] button').count(), 1, 'the service list');
+    assert.equal(await tech.page.locator('#run-script').count(), 0, 'a script is for an administrator');
+    assert.equal(await tech.page.locator('#services [data-ep-open="service_control"]').count(), 0, 'a service action is for an administrator');
+    assert.equal(await tech.page.locator('[data-ep-open="command"], [data-ep-open="service_control"]').count(), 0, 'nowhere on the page');
+    await tech.context.close();
+    // a phone: the five tabs on the screen in 44px targets, 44px Run buttons, nothing sideways
+    const phone = await open(390, 1);
+    await phone.page.goto(base + '/native_device.php?id=' + mac + '&tab=run');
+    for (const a of await phone.page.locator('nav.cp-tabs a').all()) { const box = await a.boundingBox(); assert.ok(box.height >= 44 && box.x >= 0 && box.x + box.width <= 391, 'a 44px tab on the screen'); }
+    for (const b of await phone.page.locator('#checks .tool-row button').all()) assert.ok((await b.boundingBox()).height >= 44, 'a 44px Run button');
+    assert.ok(await phone.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'no sideways scrolling');
+    await phone.context.close();
+  }
+
   // ---- Activity on a Mac and on a Linux computer: the same history as on Windows (P16 slice 4). Its checks and
   //      actions are named as the page names them and link to their results; one still waiting follows itself.
   {
@@ -923,10 +1014,10 @@ try {
         // Close hides it for this page
         await page.locator('#ep-tile [data-tile-close]').click();
         assert.equal(await tile(page).isVisible(), false);
-        // what each tab reads: the tile adds its one job and nothing more (this Mac has one check waiting, which
-        // Overview's recent table also shows); the others still waiting are only counted
+        // what each tab reads: the tile adds its one job and nothing more (this Mac has one check waiting); the
+        // others still waiting are only counted. The five tabs, and the two old keys that land inside them.
         const followedOn = (p) => p.evaluate(() => [...new Set([...document.querySelectorAll('[data-ep-job]')].map((n) => n.getAttribute('data-ep-job')))]);
-        for (const [key, expected] of [['overview', 1], ['performance', 1], ['software', 1], ['services', 1], ['activity', 1], ['details', 1]]) {
+        for (const [key, expected] of [['overview', 1], ['software', 1], ['run', 1], ['activity', 1], ['details', 1], ['services', 1], ['performance', 1]]) {
           await page.goto(base + '/native_device.php?id=' + mac + '&tab=' + key);
           await tile(page).waitFor();
           const ids = await followedOn(page);
@@ -970,7 +1061,7 @@ try {
   }
 
   assert.deepEqual(errors, []);
-  console.log('PASS: the computer page: five tabs over the same panels, Run and Details in reading order; old links land on their section; the bar by state (Connect the one filled button, nothing filled and a callout when remote access is not ready, Wake when offline, neither when it has not reported); Restart and the menus open a section and send nothing; a technician is offered nothing an administrator alone may do; the facts under the name follow a live reading; forms return to their own panel; a phone gets two columns of 44px buttons, short tab names on one line and no sideways scroll. On a Mac with a check still waiting, the status tile stands out at 1440 and 390, light and dark, floats at the foot of the window and above the footer, folds by keyboard with the same kept choice as on Windows, follows the check to Running and Finished in the Windows words, opens again on a failure, closes, and sends nothing; a Linux computer with nothing waiting has no tile.');
+  console.log('PASS: the computer page: five tabs over the same panels, Run and Details in reading order; old links land on their section; the bar by state (Connect the one filled button, nothing filled and a callout when remote access is not ready, Wake when offline, neither when it has not reported); Restart and the menus open a section and send nothing; a technician is offered nothing an administrator alone may do; the facts under the name follow a live reading; forms return to their own panel; a phone gets two columns of 44px buttons, short tab names on one line and no sideways scroll. On a Mac with a check still waiting, the status tile stands out at 1440 and 390, light and dark, floats at the foot of the window and above the footer, folds by keyboard with the same kept choice as on Windows, follows the check to Running and Finished in the Windows words, opens again on a failure, closes, and sends nothing; a Linux computer with nothing waiting has no tile. A Mac and a Linux computer have the Windows page's five tabs (Overview without a recent table, Run with the checks, Services and a script under the same gates, Performance in Details), and old links land on their section.');
 } finally {
   await browser?.close();
   gallery.kill('SIGINT');

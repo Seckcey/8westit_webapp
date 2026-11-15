@@ -53,7 +53,10 @@ $agentPlatform = mp_agent_platform($agent);
 if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET'
     && in_array($user['role'] ?? '', ['admin', 'tech'], true)
     && in_array($agentPlatform, ['linux', 'macos'], true)) {
-    $nativeTab = ['timeline' => 'activity', 'activity' => 'activity', 'console' => 'activity', 'software' => 'software', 'performance' => 'performance', 'services' => 'services', 'details' => 'details'][$_GET['tab'] ?? ''] ?? 'overview';
+    // The same five sections on both pages (P16 slice 3): a Windows section's key opens the matching one, and a
+    // part of a section lands on that part.
+    $nativeTab = ['timeline' => 'activity', 'activity' => 'activity', 'actions' => 'run', 'console' => 'run', 'scripts' => 'run', 'run' => 'run',
+        'services' => 'run#services', 'software' => 'software', 'performance' => 'details#performance', 'details' => 'details'][$_GET['tab'] ?? ''] ?? 'overview';
     header('Location: native_device.php?id=' . $id . '&tab=' . $nativeTab);
     exit;
 }
@@ -612,7 +615,7 @@ $metricsPort = parse_url(rt_metrics_ws_url(), PHP_URL_PORT);
 layout_header($agent['display_name'] ?: $agent['hostname'], $user, true, false,
     is_string($metricsOrigin) ? 'wss://' . $metricsOrigin . ($metricsPort ? ':' . $metricsPort : '') : '');
 // Page fixes on top of endpoint.css; its own version suffix, so a change here needs no shared version bump.
-echo '<link rel="stylesheet" href="assets/css/computer.css?v=' . e(MP_ASSET_VER) . '-c12">';
+echo '<link rel="stylesheet" href="assets/css/computer.css?v=' . e(MP_ASSET_VER) . '-c13">';
 
 /* ── Confirmation before an action that changes this computer (lib/computer_confirm.php): the one dialog,
    shared with the Mac and Linux page, in place of the browser's own confirm box. It is printed, and its
