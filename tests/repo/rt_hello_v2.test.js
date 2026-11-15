@@ -86,7 +86,25 @@ test('the agent sends rt_cred, never its token, and re-enrolls once on the new v
   assert.match(WORKER, /if \(heartbeat == null\) RotateTokenForHelloV2\(_portalAsksRotation\);/, 'and the main loop retries it after each good heartbeat');
   assert.match(WORKER, /_portalAsksRotation = resp\.ContainsKey\("rotate_token"\) && resp\["rotate_token"\] is bool && \(bool\)resp\["rotate_token"\];/,
     'the portal can ask for another rotation (it revoked the marker)');
-  assert.match(WORKER, /_nextRotationAttemptUtc = DateTime\.UtcNow \+ RotationRetryInterval;/, 'attempts are spaced out');
+  // Attempts are spaced out, and the spacing survives a restart: the next allowed time and the
+  // count of refusals in a row live in the state file, not in memory.
+  assert.doesNotMatch(WORKER, /_nextRotationAttemptUtc/, 'the next attempt time is not kept only in memory');
+  assert.match(WORKER, /if \(!RotationDue\(rotated, portalAsks, now, NextRotationAttempt\(_state\.TokenRotationNextAttemptUtc, now\)\)\) return;/,
+    'the persisted next-attempt time gates every attempt');
+  assert.match(WORKER, /bool refused = _lastEnrollFailure != null && _lastEnrollFailure\.StartsWith\("refused", StringComparison\.Ordinal\);\s*if \(refused\) _state\.TokenRotationRefusals = Math\.Min\(_state\.TokenRotationRefusals \+ 1, 30\);/,
+    'only a refusal by the portal lengthens the wait');
+  assert.match(WORKER, /var wait = RotationDelay\(refused \? _state\.TokenRotationRefusals : 0, _rotationJitter\.NextDouble\(\)\);\s*_state\.TokenRotationNextAttemptUtc = \(now \+ wait\)\.ToString\("o"\);/,
+    'and the wait is stored');
+  assert.match(WORKER, /public static readonly TimeSpan RotationRetryInterval = TimeSpan\.FromHours\(1\);\s*public static readonly TimeSpan RotationRetryCap = TimeSpan\.FromHours\(24\);/,
+    'the wait starts at an hour and is capped at a day');
+  assert.match(WORKER, /_state\.TokenRotationRefusals = 0;\s*_state\.TokenRotationNextAttemptUtc = "";/, 'a successful rotation clears the back-off');
+  const STATE = read('agent/EightWestAgent/AgentState.cs');
+  assert.match(STATE, /public int TokenRotationRefusals \{ get; set; \}/, 'the refusal count is persisted');
+  assert.match(STATE, /public string TokenRotationNextAttemptUtc \{ get; set; \} = "";/, 'and so is the next allowed attempt');
+  // A data folder that could not be locked is reported in the heartbeat as a fixed word only.
+  assert.match(WORKER, /_dataAclFailed = !dataAclOk;/, 'the start-up result is kept');
+  assert.match(WORKER, /if \(_dataAclFailed\) body\["data_acl"\] = "failed";/, 'and sent in the heartbeat, never the reason text');
+  assert.doesNotMatch(WORKER, /body\["data_acl"\] = (?!"failed";)/, 'nothing else is ever sent in that field');
   assert.match(WORKER, /_lastEnrollFailure = EnrollFailureCause\(ex\);/, 'the real cause of a failed enrollment is kept for the log');
   assert.match(WORKER, /ProtectedRuntimeStaging\.TrySecureAgentDataDirectories\(out dataAclReason\);/, 'the data folder is locked and verified at every start');
   assert.match(WORKER, /_state\.TokenRotatedForVersion = Version;/, 'and records it only after a successful re-enrollment');
