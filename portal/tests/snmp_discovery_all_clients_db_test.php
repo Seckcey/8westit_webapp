@@ -140,7 +140,8 @@ try{
  $clearSecond=$claim(11);
  ac_t('a second collector of the admitted client waits for due health polls and for the admission collector\'s lease, then scans',
   ($dueSecond['status']??'')==='no_assignment'&&($busySecond['status']??'')==='no_assignment'
-  &&($clearSecond['status']??'')==='assigned'&&(int)$clearSecond['lease']['profile_id']===7&&$healthLeases()===$healthBefore);
+  &&($clearSecond['status']??'')==='assigned'&&(int)$clearSecond['lease']['profile_id']===7
+  &&(int)$pdo->query('SELECT COUNT(*) FROM network_scan_profiles WHERE id IN (2,3) AND lease_owner_agent_id IS NOT NULL')->fetchColumn()===0);
  $releaseBy(11,$clearSecond);snmp_discovery_consent_revoke($pdo,1,1,7,1);
  $pdo->exec('UPDATE network_scan_profiles SET is_enabled=0 WHERE id=7');$pdo->exec('UPDATE network_collectors SET is_enabled=0 WHERE id=14');
 
