@@ -204,7 +204,7 @@ function mp_nav_active(): string
         'terminal.php' => 'clients.php',
         'client.php' => 'clients.php',
         'customer_monitoring.php' => 'clients.php', 'suite_customer_metadata.php' => 'clients.php',
-        'network_integrations.php' => 'clients.php', 'unifi_account.php' => 'clients.php',
+        'network_integrations.php' => 'clients.php', 'network_device_scan.php' => 'clients.php', 'unifi_account.php' => 'clients.php',
         'unifi_network.php' => 'clients.php',
         'hardware_outcome.php' => 'clients.php', 'repair_reconciliation.php' => 'clients.php',
         'deploy.php' => 'clients.php', 'enroll-keys.php' => 'clients.php',

@@ -105,6 +105,25 @@ function snmp_discovery_consent_record(PDO $pdo,int $tenantId,int $clientId,int 
         throw new InvalidArgumentException('invalid consent request');
     if($pdo->inTransaction()||!$pdo->beginTransaction())throw new RuntimeException('consent transaction unavailable');
     try{
+        $out=snmp_discovery_consent_record_in($pdo,$tenantId,$clientId,$profileId,$approverUserId,$confirm);
+        if(!$pdo->commit())throw new RuntimeException('consent commit failed');
+        return$out;
+    }catch(Throwable$e){if($pdo->inTransaction())$pdo->rollBack();throw$e;}
+}
+
+/**
+ * The body of snmp_discovery_consent_record() inside the caller's open transaction (the Device scan
+ * page records the consent and enables its rows in one transaction). Same checks, same audit row.
+ * @return array{id:int,revoked:int}
+ */
+function snmp_discovery_consent_record_in(PDO $pdo,int $tenantId,int $clientId,int $profileId,int $approverUserId,string $confirmText):array
+{
+    $confirm=trim($confirmText);
+    if($tenantId<=0||$clientId<=0||$profileId<=0||$approverUserId<=0||$confirm===''
+        ||strlen($confirm)>MP_SNMP_DISCOVERY_CONSENT_CONFIRM_MAX||preg_match('/^[\x20-\x7e]+$/D',$confirm)!==1)
+        throw new InvalidArgumentException('invalid consent request');
+    if(!$pdo->inTransaction())throw new RuntimeException('consent needs an open transaction');
+    {
         $user=tenant_prepare($pdo,"SELECT u.username FROM users u WHERE u.tenant_id=? AND u.id=? AND u.role='admin' AND u.is_active=1 FOR SHARE",$tenantId);
         $user->execute([$tenantId,$approverUserId]);$username=$user->fetchColumn();
         if(!is_string($username)||$username==='')throw new RuntimeException('consent needs an active admin of this tenant');
@@ -123,9 +142,8 @@ function snmp_discovery_consent_record(PDO $pdo,int $tenantId,int $clientId,int 
         $id=(int)$pdo->lastInsertId();if($id<=0)throw new RuntimeException('consent was not saved');
         mp_audit_write($pdo,$tenantId,$approverUserId,null,'snmp_discovery_consent_recorded',
             'consent='.$id.' client='.$clientId.' profile='.$profileId.' ranges='.count($ranges['ranges']).' replaced='.$replaced,'',true);
-        if(!$pdo->commit())throw new RuntimeException('consent commit failed');
         return['id'=>$id,'revoked'=>$replaced];
-    }catch(Throwable$e){if($pdo->inTransaction())$pdo->rollBack();throw$e;}
+    }
 }
 
 /**
@@ -138,6 +156,21 @@ function snmp_discovery_consent_revoke(PDO $pdo,int $tenantId,int $clientId,int 
     if($tenantId<=0||$clientId<=0||$profileId<=0||($revokerUserId!==null&&$revokerUserId<=0))throw new InvalidArgumentException('invalid revoke request');
     if($pdo->inTransaction()||!$pdo->beginTransaction())throw new RuntimeException('revoke transaction unavailable');
     try{
+        $out=snmp_discovery_consent_revoke_in($pdo,$tenantId,$clientId,$profileId,$revokerUserId);
+        if(!$pdo->commit())throw new RuntimeException('revoke commit failed');
+        return$out;
+    }catch(Throwable$e){if($pdo->inTransaction())$pdo->rollBack();throw$e;}
+}
+
+/**
+ * The body of snmp_discovery_consent_revoke() inside the caller's open transaction.
+ * @return array{revoked:int,runs_cancelled:int,leases_cleared:int}
+ */
+function snmp_discovery_consent_revoke_in(PDO $pdo,int $tenantId,int $clientId,int $profileId,?int $revokerUserId):array
+{
+    if($tenantId<=0||$clientId<=0||$profileId<=0||($revokerUserId!==null&&$revokerUserId<=0))throw new InvalidArgumentException('invalid revoke request');
+    if(!$pdo->inTransaction())throw new RuntimeException('revoke needs an open transaction');
+    {
         $username='system';
         if($revokerUserId!==null){
             $user=tenant_prepare($pdo,'SELECT u.username FROM users u WHERE u.tenant_id=? AND u.id=?',$tenantId);
@@ -153,9 +186,8 @@ function snmp_discovery_consent_revoke(PDO $pdo,int $tenantId,int $clientId,int 
         $stopped=snmp_discovery_consent_stop_scans($pdo,$tenantId,$clientId,$profileId);
         mp_audit_write($pdo,$tenantId,$revokerUserId,null,'snmp_discovery_consent_revoked',
             'client='.$clientId.' profile='.$profileId.' revoked='.$revoked.' runs_cancelled='.$stopped['runs_cancelled'].' leases_cleared='.$stopped['leases_cleared'],'',true);
-        if(!$pdo->commit())throw new RuntimeException('revoke commit failed');
         return['revoked'=>$revoked]+$stopped;
-    }catch(Throwable$e){if($pdo->inTransaction())$pdo->rollBack();throw$e;}
+    }
 }
 
 /**
