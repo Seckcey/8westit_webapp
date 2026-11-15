@@ -142,13 +142,40 @@ function mp_native_workspace(array $ctx): void
           <?php endif; ?>
         </section>
       <?php endif; ?>
+      <?php // The status tile, as on the Windows page: the newest check or action still waiting or running, at the
+            // foot of the window and raised above the page; its bar folds it to one line, kept per person
+            // (assets/js/computer_status_tile.js). Drawn hidden: the script shows it once it is wired. On every tab,
+            // since the page's tabs are page loads. It follows ONE job, its own, marked with data-ep-job so
+            // assets/js/endpoint.js reads it as it reads the page's rows (GET only); the tile follows those reads.
+            // The others still waiting or running are counted here, as the page loads ("· 1 more running"), and are
+            // never read for the tile: a tab reads only what it read before, plus this one job.
+            // The choice is kept under the signed-in person's id from native_device.php; with none, nothing is kept.
+            $tileJobs = array_values(array_filter($history, static fn(array $job): bool => mp_endpoint_status($job)[1] === 'pending'));
+            $tileUid = (int)($user['id'] ?? 0);
+            if ($tileJobs): $tileJob = $tileJobs[0]; $tileId = (int)$tileJob['id']; ?>
+      <section class="card cp-tile ep-tile" id="ep-tile" aria-labelledby="ep-tile-title" data-tile-native data-tile-key="<?= $tileUid > 0 ? 'mp.computerTile.folded.' . $tileUid : '' ?>" data-tile-live="ep-tile-live" data-tile-job="<?= $tileId ?>" data-tile-status="<?= ($tileJob['status'] ?? '') === 'queued' ? 'queued' : 'running' ?>" hidden>
+        <div class="cp-tile-bar">
+          <h2 class="cp-tile-title"><button type="button" class="cp-tile-fold" aria-expanded="true" aria-controls="ep-tile-body" data-tile-fold><span class="cp-tile-dot" aria-hidden="true"></span><span class="cp-tile-sum"><span class="cp-tile-name" id="ep-tile-title" data-tile-name><?= e(mp_endpoint_result($tileJob)['title']) ?></span><span class="tag" data-tile-state></span><span class="cp-tile-more" data-tile-more hidden></span></span><span class="cp-tile-chev" aria-hidden="true"></span></button></h2>
+          <span class="cp-tile-buttons"><button type="button" class="ep-button" data-tile-close>Close</button></span>
+        </div>
+        <div class="cp-tile-body" id="ep-tile-body" data-tile-body>
+          <p class="ep-muted">Requested <?= mp_endpoint_time($tileJob['created_at']) ?> · Reference #<?= $tileId ?></p>
+          <p><a href="<?= e($url . '&tab=activity&job=' . $tileId) ?>#result-<?= $tileId ?>">View result<span class="sr-only"> for <?= e(mp_endpoint_result($tileJob)['title']) ?> #<?= $tileId ?></span></a></p>
+        </div>
+        <span hidden data-ep-job="<?= $tileId ?>"><span data-ep-job-status></span></span>
+        <?php foreach (array_slice($tileJobs, 1) as $other): ?><span hidden data-tile-other="<?= (int)$other['id'] ?>" data-tile-state-at-load="<?= ($other['status'] ?? '') === 'queued' ? 'queued' : 'running' ?>"></span><?php endforeach; ?>
+      </section>
+      <?php // Says a new state once ("Recent logs: Finished"); outside the tile, so it is in the page before it speaks. ?>
+      <p class="sr-only" id="ep-tile-live" aria-live="polite"></p>
+      <?php endif; ?>
       <footer class="ep-footer"><span>Agent <?= e($agent['agent_version']) ?></span><button type="button" class="ep-link" data-ep-open="westy">Need help? Ask Westy</button></footer>
       <?php if (isset($last['services'])): ?><datalist id="ep-service-names"><?php foreach(mp_endpoint_result($last['services'])['rows'] as $service): ?><option value="<?= e($service[0]) ?>"><?= e($service[2] ?? '') ?></option><?php endforeach; ?></datalist><?php endif; ?>
       <?php mp_native_workspace_dialogs($agent,$user,$decisions,$formStart,$csrf,$healthPreview,$previewKey,$advice,$url); ?>
     </div>
-    <script src="assets/js/endpoint.js?v=<?= MP_ASSET_VER ?>-ep2" defer></script>
+    <script src="assets/js/endpoint.js?v=<?= MP_ASSET_VER ?>-ep3" defer></script>
     <script src="assets/js/computer_alerts.js?v=<?= MP_ASSET_VER ?>-oa3" defer></script>
-    <script src="assets/js/computer_activity.js?v=<?= MP_ASSET_VER ?>-ca1" defer></script>
+    <script src="assets/js/computer_activity.js?v=<?= MP_ASSET_VER ?>-ca2" defer></script>
+    <script src="assets/js/computer_status_tile.js?v=<?= MP_ASSET_VER ?>-st2" defer></script>
     <?php
 }
 
