@@ -73,14 +73,18 @@ function unifi_error_message(string $reason):string{return 'UniFi could not be r
     // Device scan's own reads: unavailable, so it shows its head and says so, and reads nothing else.
     await fs.writeFile(path.join(root, 'lib/snmp_device_scan.php'), `<?php
 function device_scan_return_path(int $clientId):string{return 'network_device_scan.php?id='.$clientId;}
-function device_scan_status(PDO $p,int $tenant,int $clientId):array{return ['state'=>'unavailable','reasons'=>['Device scan is not available on this server yet.'],'ranges'=>[],'profiles'=>[],'computer'=>null];}
+// exactly the shape device_scan_status() (lib/snmp_device_scan.php) returns before its schema is installed
+function device_scan_status(PDO $p,int $tenant,int $clientId):array{return ['state'=>'unavailable','range'=>null,'computer_id'=>null,'computer'=>null,'credential_id'=>null,'last_scan'=>null,'devices_found'=>0,'reasons'=>[],'ranges'=>[]];}
 function device_scan_rule_words(...$args):string{return '';}
 function device_scan_computer_option(...$args):string{return '';}
 `);
     const probe = net.createServer(); probe.listen(0, '127.0.0.1'); await once(probe, 'listening');
     const port = probe.address().port; await new Promise((resolve) => probe.close(resolve));
     const base = 'http://127.0.0.1:' + port + '/';
-    server = spawn(process.env.MP_PHP_BINARY || 'php', ['-S', '127.0.0.1:' + port, '-t', path.join(root, 'public')], { stdio: ['ignore', 'ignore', 'pipe'] });
+    // Every PHP warning and notice is logged to the server's output here, whatever this machine's php.ini
+    // says, so the check at the end means the same on every machine.
+    server = spawn(process.env.MP_PHP_BINARY || 'php', ['-d', 'log_errors=1', '-d', 'error_reporting=-1', '-d', 'display_errors=0',
+      '-S', '127.0.0.1:' + port, '-t', path.join(root, 'public')], { stdio: ['ignore', 'ignore', 'pipe'] });
     server.on('error', (e) => { serverError = e.message; }); server.stderr.on('data', (b) => { log += b; });
     const get = async (url, role = 'admin') => {
       const response = await fetch(base + url, { redirect: 'manual', headers: { 'X-Fixture-Role': role } });
