@@ -107,12 +107,13 @@ $pdo->prepare("INSERT INTO agents (id,tenant_id,client_id,hostname,capabilities_
     (2,1,NULL,'alpha-loose',?,UTC_TIMESTAMP(),'192.168.1.10'),
     (3,1,11,'alpha-client',?,UTC_TIMESTAMP(),'192.168.1.11'),
     (4,2,21,'bravo-client',?,UTC_TIMESTAMP(),'192.168.1.21')")->execute([$caps, $caps, $caps, $caps]);
+// MACs are stored the way lan_normalize_mac() writes them (upper case), so the MAC path is real.
 $pdo->exec("INSERT INTO lan_nodes (id,client_id,agent_id,ip,os_guess,is_online,mac) VALUES
-    (1,11,3,'192.168.1.50','windows',1,'aa:aa:aa:aa:aa:01'),
-    (2,21,4,'192.168.1.60','windows',1,'bb:bb:bb:bb:bb:01'),
-    (3,12,3,'192.168.1.70','windows',1,'aa:aa:aa:aa:aa:02'),
-    (4,NULL,2,'192.168.1.80','windows',1,'aa:aa:aa:aa:aa:03'),
-    (5,NULL,1,'192.168.1.90','windows',1,'bb:bb:bb:bb:bb:03')");
+    (1,11,3,'192.168.1.50','windows',1,'AA:AA:AA:AA:AA:01'),
+    (2,21,4,'192.168.1.60','windows',1,'BB:BB:BB:BB:BB:01'),
+    (3,12,3,'192.168.1.70','windows',1,'AA:AA:AA:AA:AA:02'),
+    (4,NULL,2,'192.168.1.80','windows',1,'AA:AA:AA:AA:AA:03'),
+    (5,NULL,1,'192.168.1.90','windows',1,'BB:BB:BB:BB:BB:03')");
 $key = static fn(string $c): string => str_repeat($c, 64);
 $pdo->prepare("INSERT INTO enrollment_keys (id,client_id,label,key_value) VALUES
     (1,11,'alpha',?),(2,21,'bravo',?),(3,NULL,'loose',?)")->execute([$key('a'), $key('b'), $key('c')]);
@@ -154,15 +155,15 @@ t('and the other tenant sees only its own', $ids(lan_nodes_for_client($pdo, null
 /* Scan reports (the write path): another MSP's client-less scanner must never find, rewrite or
    take over tenant 1's client-less node, by MAC or by address, and never link to tenant 1's agent. */
 $pdo->prepare("INSERT INTO inventory (agent_id,data_json) VALUES (2,?)")
-    ->execute([json_encode(['network' => [['ipv4' => '192.168.1.10', 'mac' => 'aa:aa:aa:aa:aa:10']]])]);
+    ->execute([json_encode(['network' => [['ipv4' => '192.168.1.10', 'mac' => 'AA:AA:AA:AA:AA:10']]])]);
 $nodeFour = static fn(): array => $pdo->query(
     "SELECT client_id, agent_id, ip, mac, hostname, matched_agent_id, is_online FROM lan_nodes WHERE id = 4")->fetch();
 $before = $nodeFour();
 lan_upsert_report($pdo, 1, null, lan_sanitize_report(['nodes' => [
-    ['ip' => '192.168.1.80', 'mac' => 'aa:aa:aa:aa:aa:03', 'hostname' => 'b-by-mac', 'os_guess' => 'windows'],
+    ['ip' => '192.168.1.80', 'mac' => 'AA:AA:AA:AA:AA:03', 'hostname' => 'b-by-mac', 'os_guess' => 'windows'],
     ['ip' => '192.168.1.80', 'mac' => '', 'hostname' => 'b-by-ip', 'os_guess' => 'windows'],
     ['ip' => '192.168.1.10', 'mac' => '', 'hostname' => 'b-sees-alpha-ip', 'os_guess' => 'windows'],
-    ['ip' => '192.168.1.33', 'mac' => 'aa:aa:aa:aa:aa:10', 'hostname' => 'b-sees-alpha-mac', 'os_guess' => 'windows'],
+    ['ip' => '192.168.1.33', 'mac' => 'AA:AA:AA:AA:AA:10', 'hostname' => 'b-sees-alpha-mac', 'os_guess' => 'windows'],
 ]]), 2);   // tenant 2's client-less scanner (agent 1)
 $after = $nodeFour();
 t('a shared MAC and address leave the node of tenant 1 untouched (same owner, same data)',
@@ -173,7 +174,7 @@ t('no row ever links to an agent of another tenant (address or MAC match)',
     (int)$pdo->query("SELECT COUNT(*) FROM lan_nodes n JOIN agents m ON m.id = n.matched_agent_id
         JOIN agents r ON r.id = n.agent_id WHERE m.tenant_id <> r.tenant_id")->fetchColumn() === 0);
 lan_upsert_report($pdo, 2, null, lan_sanitize_report(['nodes' => [
-    ['ip' => '192.168.1.81', 'mac' => 'aa:aa:aa:aa:aa:03', 'hostname' => 'alpha-moved', 'os_guess' => 'windows'],
+    ['ip' => '192.168.1.81', 'mac' => 'AA:AA:AA:AA:AA:03', 'hostname' => 'alpha-moved', 'os_guess' => 'windows'],
 ]]), 1);   // tenant 1's own scanner
 $own = $nodeFour();
 t('the own scan of tenant 1 still updates its node in place',
