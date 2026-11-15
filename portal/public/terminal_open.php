@@ -43,8 +43,10 @@ if (!in_array($role, ['admin', 'tech'], true)) json_err('Forbidden — the termi
 if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') json_err('POST required', 405);
 csrf_check();
 
-$action  = (string)($_POST['action'] ?? '');
-$agentId = (int)($_POST['agent_id'] ?? 0);
+// Every field must be a plain string (an array is a 400, never cast to "Array" or to 1).
+$action  = mp_term_post_string($_POST, 'action');
+$agentId = mp_term_post_id($_POST, 'agent_id');
+if ($action === null || $agentId === null) json_err('Malformed terminal request.', 400);
 $uid     = (int)$user['id'];
 
 // Device boundary: ownership, not existence — through the seam via `clients`, so T-2's tenant
@@ -61,10 +63,20 @@ function mp_term_open_find_agent(int $tenantId, int $agentId): ?array
 }
 
 if ($action === 'close') {
+    // Only someone who may open a shell can record a close, and only for a session they opened: a
+    // terminal_open row of theirs on this computer within the 2-hour session cap (plus a margin).
+    if (mp_term_allowed_modes($role) === []) json_err('Forbidden', 403);
     $tenantId = tenant_require();
     if (mp_term_open_find_agent($tenantId, $agentId) === null) json_err('Not found', 404);
-    $reason   = (string)($_POST['reason'] ?? '');
-    $duration = (int)($_POST['duration_secs'] ?? 0);
+    // audit_log inherits its tenant rather than joining the seam (lib/tenancy.php), so the tenant
+    // predicate is written out here, as compliance.php does.
+    $opened = db()->prepare(
+        "SELECT 1 FROM audit_log WHERE tenant_id = ? AND user_id = ? AND agent_id = ? AND action = 'terminal_open'
+            AND created_at >= ? LIMIT 1");
+    $opened->execute([$tenantId, $uid, $agentId, gmdate('Y-m-d H:i:s', time() - MP_TERM_MAX_AGE_SECS - 600)]);
+    if ($opened->fetchColumn() === false) json_err('No terminal session of yours is open on this computer.', 409);
+    $reason   = mp_term_post_string($_POST, 'reason') ?? '';
+    $duration = (int)(mp_term_post_id($_POST, 'duration_secs') ?? 0);
     // The helper normalizes the reason against the closed vocabulary and clamps the duration —
     // the audit can never carry content (it cannot receive any).
     audit($uid, $agentId, 'terminal_close', mp_term_audit_close_detail($reason, $duration));
@@ -77,8 +89,8 @@ if ($action !== 'open') json_err('Unsupported terminal action.', 400);
 
 // The shell mode and who may open it (Frank, 2026-11-15: only admins open the admin shell). This
 // is the decision itself, not the button: it runs before anything is looked up, audited or minted.
-$mode = (string)($_POST['mode'] ?? '');
-if (!array_key_exists($mode, mp_term_mode_roles())) json_err('Choose which shell to open.', 400);
+$mode = mp_term_post_string($_POST, 'mode');
+if ($mode === null || !array_key_exists($mode, mp_term_mode_roles())) json_err('Choose which shell to open.', 400);
 if (!mp_term_role_may_open($role, $mode)) {
     json_err('Only administrators can open the admin shell on a computer.', 403);
 }
@@ -90,7 +102,8 @@ $agent = mp_term_open_find_agent($tenantId, $agentId);
 if ($agent === null) json_err('Not found', 404);
 
 // The typed confirmation is checked here, not only in the dialog: the computer's name must match.
-if (!mp_term_confirm_matches($agent, (string)($_POST['confirm'] ?? ''))) {
+$confirm = mp_term_post_string($_POST, 'confirm');
+if ($confirm === null || !mp_term_confirm_matches($agent, $confirm)) {
     json_err('Type the computer\'s name to confirm which computer you are opening the shell on.', 400);
 }
 
@@ -105,8 +118,8 @@ if (!rt_agent_online($agentId, $tenantId)) {
     json_err('This device is offline — no live real-time connection.', 409);
 }
 
-$cols = (int)($_POST['cols'] ?? 80);
-$rows = (int)($_POST['rows'] ?? 24);
+$cols = mp_term_post_id($_POST, 'cols') ?: 80;   // absent, zero or malformed → the default
+$rows = mp_term_post_id($_POST, 'rows') ?: 24;
 $cols = max(20, min(500, $cols));
 $rows = max(5, min(200, $rows));
 

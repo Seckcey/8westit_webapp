@@ -638,7 +638,7 @@ mp_computer_confirm_dialog($agent);
 // Offline, the computer's button there is disabled, so the link is not offered.
 require_once __DIR__ . '/../lib/terminal_grant.php';
 $canTerminal = $isWindows && $online && rt_enabled()
-    && mp_term_role_may_open((string)($user['role'] ?? ''), 'system')
+    && mp_term_allowed_modes((string)($user['role'] ?? '')) !== []
     && mp_agent_supports_capability($agent, 'terminal');
 $render_pagehead = function () use ($online, $agent, $wolMac, $wolSender, $wolVerdict, $csrf, $isoBadge, $canWake, $agentPlatform, $remoteDecision, $isAdmin, $toolsOn, $liveUptime, $liveUser, $rdRepairAgentOk, $curVer, $canTerminal): void {
     // The one computer head (lib/computer_head.php), shared with the Mac and Linux page. It decides what to

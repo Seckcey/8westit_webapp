@@ -119,7 +119,12 @@ head_check($has($html, '<a class="ep-button" href="terminal.php#computer-7">Open
 $GLOBALS['t_workspace'] = true;
 // what the page decides it from: the terminal page's own gate and filter, the live channel, and online
 $decides = substr($page, (int)strpos($page, '$canTerminal = '), 260);
-head_check(str_contains($decides, "\$canTerminal = \$isWindows && \$online && rt_enabled()\n    && in_array(\$user['role'] ?? '', ['admin', 'tech'], true)\n    && mp_agent_supports_capability(\$agent, 'terminal');"), 'Admin or technician, a computer that can open a terminal, the live channel set up, and online');
+head_check(str_contains($decides, "\$canTerminal = \$isWindows && \$online && rt_enabled()\n    && mp_term_allowed_modes((string)(\$user['role'] ?? '')) !== []\n    && mp_agent_supports_capability(\$agent, 'terminal');"), 'A role that may open some shell (an administrator: the SYSTEM shell), a computer that can open a terminal, the live channel set up, and online');
+// a technician may open no shell yet, so the page never offers them the link (Frank, 2026-11-15)
+require_once __DIR__ . '/../lib/terminal_grant.php';
+head_check(mp_term_allowed_modes('admin') === ['system'] && mp_term_allowed_modes('tech') === [], 'Only an administrator gets the terminal link; a technician gets none');
+$html = head(['canTerminal' => false]);
+head_check($none($html, 'terminal.php#computer-7', 'Open terminal'), 'Without canTerminal (a technician) there is no terminal link in the head');
 
 // ── the classic layout: nothing in the head that needs the tabbed page's script ──
 $GLOBALS['t_workspace'] = false;

@@ -407,12 +407,16 @@ try {
     assert.deepEqual(posts, []);
     await context.close();
 
-    // a technician is offered it too: the terminal page admits admins and technicians
+    // a technician is not offered it: the shell runs as SYSTEM, which only administrators may open
+    // (Frank, 2026-11-15), and the terminal page tells them so instead of listing computers
     const tech = await open(1440, 2);
     await tech.context.addCookies([{ name: 'mp_gallery_setup', value: '1', url: base }]);
     const techFront = await computerId(tech.page, 'Front desk 1');
     await tech.page.goto(base + '/agent.php?id=' + techFront);
-    assert.equal(await tech.page.locator('.cp-actions a[href="terminal.php#computer-' + techFront + '"]').count(), 1);
+    assert.equal(await tech.page.locator('a[href^="terminal.php"]').count(), 0);
+    await tech.page.goto(base + '/terminal.php');
+    assert.equal(await tech.page.locator('[data-term-admin-only]').count(), 1);
+    assert.equal(await tech.page.locator('[data-term-open]').count(), 0);
     await tech.context.close();
   }
 

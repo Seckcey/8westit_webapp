@@ -40,7 +40,7 @@ test('the queued terminal endpoint, its library and its test are gone', () => {
 
 test('nothing in the portal names the retired endpoint or its helpers', () => {
   const files = execFileSync('git', ['ls-files', '-z', 'portal'], { cwd: REPO_ROOT, encoding: 'utf8' })
-    .split('\0').filter((f) => /\.(php|js)$/.test(f));
+    .split('\0').filter((f) => /\.(php|js|mjs)$/.test(f));
   const offenders = [];
   for (const rel of files) {
     if (!fs.existsSync(path.join(REPO_ROOT, rel))) continue;
