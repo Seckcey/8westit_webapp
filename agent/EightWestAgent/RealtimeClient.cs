@@ -799,7 +799,11 @@ namespace EightWest.Agent
             {
                 await gate.WaitAsync(ct).ConfigureAwait(false);
                 taken = true;
-                await ws.SendAsync(new ArraySegment<byte>(bytes), WebSocketMessageType.Text, true, ct)
+                ct.ThrowIfCancellationRequested();
+                // On .NET Framework, cancelling an in-flight WebSocket send aborts the
+                // entire socket. Session teardown/deadlines may cancel the gate wait only;
+                // once started, finish this frame under the transport's own lifetime.
+                await ws.SendAsync(new ArraySegment<byte>(bytes), WebSocketMessageType.Text, true, CancellationToken.None)
                         .ConfigureAwait(false);
             }
             catch (OperationCanceledException) { }
@@ -943,7 +947,8 @@ namespace EightWest.Agent
                 CancellationToken cancellation)
             {
                 // Await the actual send (and shared send gate), not just its scheduling. The
-                // session's bounded writer owns cancellation and permits one outstanding frame.
+                // session's bounded writer may cancel the gate wait, but an in-flight frame
+                // finishes before cancellation is reported and the remaining queue is dropped.
                 await _owner.TrySendAsync(_owner.BuildEnvelope(type, null, refId, d), cancellation).ConfigureAwait(false);
                 cancellation.ThrowIfCancellationRequested();
             }

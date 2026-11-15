@@ -18,7 +18,8 @@ namespace EightWest.Agent
     }
 
     /// <summary>Completion means the socket send finished, including its serialization gate.
-    /// Implementations must honor cancellation; returning after scheduling a send is insufficient.</summary>
+    /// Cancellation stops waiting for the gate, never an in-flight socket send; that frame must
+    /// finish before returning. Returning after scheduling a send is insufficient.</summary>
     public interface ITerminalAsyncFrameSink : ITerminalFrameSink
     {
         Task SendAsync(string type, Dictionary<string, object> d, string refId, CancellationToken cancellation);
@@ -82,6 +83,7 @@ namespace EightWest.Agent
         public static readonly TimeSpan IdleTimeout = TimeSpan.FromMinutes(15);
         public static readonly TimeSpan MaxAge = TimeSpan.FromHours(2);
         public const int MaxOutputChunkBytes = 32 * 1024;   // term_out: ≤ 32 KB decoded per frame
+        public const int OutputTimeoutMilliseconds = 15000; // allow slow links; input keeps its shorter deadline
 
         // --- local pins (see header + session notes; not registry keys, PHASE1-SPEC §7.3) ---
         public const short DefaultCols = 80;
@@ -260,7 +262,7 @@ namespace EightWest.Agent
                 s = new Session { Sid = sid, OpenedAtUtc = _utcNow(), LastInputAtUtc = _utcNow() };
                 if (user)
                     s.Output = new TerminalByteQueue((bytes, cancellation) => SendOutput(s, bytes, 0, bytes.Length, cancellation),
-                        reason => Teardown(s, reason, null, true), "output_overflow", "output_timeout");
+                        reason => Teardown(s, reason, null, true), "output_overflow", "output_timeout", OutputTimeoutMilliseconds);
                 _sessions.Add(sid, s);
             }
             Func<TerminalOpenResult> finish = () =>
@@ -400,15 +402,18 @@ namespace EightWest.Agent
                 {
                     var chunk = new byte[n];
                     Buffer.BlockCopy(bytes, off, chunk, 0, n);
-                    if (!s.Output.Enqueue(chunk, TerminalByteQueue.IoTimeoutMilliseconds)) return;
+                    if (!s.Output.Enqueue(chunk, OutputTimeoutMilliseconds)) return;
                 }
                 else
                     try
                     {
                         // The SYSTEM pump already has its own reader thread. Wait for the actual
                         // send there too, so it cannot create an unbounded fire-and-forget backlog.
-                        using (var deadline = new CancellationTokenSource(TerminalByteQueue.IoTimeoutMilliseconds))
+                        using (var deadline = CancellationTokenSource.CreateLinkedTokenSource(s.Cancellation.Token))
+                        {
+                            deadline.CancelAfter(OutputTimeoutMilliseconds);
                             SendOutput(s, bytes, off, n, deadline.Token);
+                        }
                     }
                     catch { Teardown(s, "output_timeout", null, true); return; }
             }
@@ -467,6 +472,17 @@ namespace EightWest.Agent
 
         private void SendClose(Session s, string reason, int? exitCode)
         {
+            // Queue failures remain precise in the local teardown log, while the wire uses
+            // the portal/backend's existing close vocabulary (no terminal content is logged).
+            switch (reason)
+            {
+                case "input_overflow":
+                case "input_timeout":
+                case "output_overflow":
+                case "output_timeout":
+                    reason = CloseError;
+                    break;
+            }
             var d = new Dictionary<string, object> { ["sid"] = s.Sid, ["reason"] = reason };
             if (exitCode.HasValue) d["exit_code"] = exitCode.Value;
             try { _sink.Send("term_close", d, null); } catch { }

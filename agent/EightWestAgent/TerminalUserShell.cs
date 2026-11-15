@@ -341,6 +341,9 @@ namespace EightWest.Agent
 
         private void StartWriter()
         {
+            // .NET Framework pipe WriteAsync may not cancel an already-pending native write.
+            // The queue's deadline also calls SignalExit -> Dispose, which closes the pipe
+            // (cancelling its native IO) and kills the host job without waiting for this writer.
             _writer = new TerminalByteQueue((bytes, cancellation) =>
                 _input.WriteAsync(bytes, 0, bytes.Length, cancellation).GetAwaiter().GetResult(),
                 reason => { CloseReason = reason; SignalExit(-1, false); }, "input_overflow", "input_timeout");

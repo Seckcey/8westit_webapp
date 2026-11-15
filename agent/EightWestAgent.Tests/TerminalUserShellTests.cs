@@ -5,6 +5,7 @@ using System.Diagnostics;
 using System.IO;
 using System.IO.Pipes;
 using System.Linq;
+using System.Net.WebSockets;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Security.AccessControl;
@@ -13,6 +14,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Web.Script.Serialization;
 using EightWest.Agent;
 using Microsoft.Win32.SafeHandles;
 
@@ -38,6 +40,9 @@ namespace EightWest.Agent.Tests
             ConcurrentOpens(assert);
             OutputBackpressure(assert);
             OpenOutputOrdering(assert);
+            SocketCancellationIsolation(assert);
+            ManagerSocketIsolation(assert);
+            CloseReasonVocabulary(assert);
         }
 
         private static void Sessions(Action<bool, string> check)
@@ -849,7 +854,8 @@ namespace EightWest.Agent.Tests
         private static void OutputBackpressure(Action<bool, string> check)
         {
             var prior = Log.SinkForTests;
-            Log.SinkForTests = (level, text) => { };
+            var logs = new ConcurrentQueue<string>();
+            Log.SinkForTests = (level, text) => logs.Enqueue(text);
             var sink = new StalledSink();
             var spawner = new Spawner();
             var manager = new TerminalManager(() => "synthetic", sink);
@@ -863,14 +869,17 @@ namespace EightWest.Agent.Tests
                 var watch = Stopwatch.StartNew();
                 manager.WriteInput("flood", "YQ=="); manager.Resize("flood", 100, 30);
                 check(watch.ElapsedMilliseconds < 1000, "a blocked output send does not occupy the receive thread");
-                check(producer.Wait(6000) && SpinWait.SpinUntil(() => shell.Disposed == 1, 3000),
-                    "a flooded/stalled user output stream tears down within the short deadline");
+                check(producer.Wait(20000) && SpinWait.SpinUntil(() => shell.Disposed == 1, 3000),
+                    "a flooded/stalled user output stream tears down within the 15-second output deadline");
                 check(sink.Calls == 1 && sink.MaxConcurrent == 1 && manager.ActiveSessionIds.Length == 0,
                     "a stalled socket retains at most one outstanding send for the session");
                 SpinWait.SpinUntil(() => sink.Frames.Any(f => f.Item1 == "term_close"), 3000);
                 check(sink.Frames.Count(f => f.Item1 == "term_close") == 1
-                    && new[] { "output_timeout", "output_overflow" }.Contains((string)sink.Frames.Last().Item2["reason"]),
-                    "output backpressure reports exactly one clear close reason");
+                    && sink.Frames.Last().Item2["reason"].Equals("error"),
+                    "output backpressure reports exactly one portal-compatible error close");
+                check(SpinWait.SpinUntil(() => logs.Any(line => line == "Terminal: session closed, reason=output_timeout"
+                    || line == "Terminal: session closed, reason=output_overflow"), 3000),
+                    "output backpressure preserves its specific reason in the local log");
             }
             finally { manager.Shutdown(); Log.SinkForTests = prior; }
         }
@@ -924,6 +933,208 @@ namespace EightWest.Agent.Tests
                 }
             }
             finally { Log.SinkForTests = prior; }
+        }
+
+        private static void SocketCancellationIsolation(Action<bool, string> check)
+        {
+            var prior = Log.SinkForTests;
+            Log.SinkForTests = (level, text) => { };
+            try
+            {
+                foreach (bool timeout in new[] { false, true })
+                using (var realtime = new RealtimeSendFixture())
+                using (var failed = new ManualResetEventSlim())
+                using (var finished = new ManualResetEventSlim())
+                using (var waiting = new CancellationTokenSource())
+                {
+                    string failure = null;
+                    using (var queue = new TerminalByteQueue((bytes, cancellation) =>
+                    {
+                        try { realtime.Sink.SendAsync("term_out", OutputData("closing", bytes), null, cancellation).GetAwaiter().GetResult(); }
+                        finally { finished.Set(); }
+                    }, reason => { failure = reason; failed.Set(); }, "output_overflow", "output_timeout", timeout ? 500 : 10000))
+                    {
+                        try
+                        {
+                            queue.Enqueue(new byte[32768]); queue.Enqueue(new byte[32768]); queue.Start();
+                            check(realtime.Socket.Entered.Wait(3000), "actual realtime sender starts the queued frame (timeout=" + timeout + ")");
+                            check(!realtime.Socket.FirstSendToken.CanBeCanceled,
+                                "the WebSocket receives a non-cancellable token for an in-flight frame");
+                            if (timeout)
+                                check(failed.Wait(3000) && failure == "output_timeout", "queue deadline expires while the socket frame is still in flight");
+                            else queue.Dispose();
+                            check(queue.PendingBytes == 0 && !queue.Enqueue(new byte[1]) && !finished.IsSet
+                                && realtime.Socket.State == WebSocketState.Open && realtime.Socket.Aborts == 0,
+                                "teardown/deadline drops queued data without completing or aborting the in-flight send");
+
+                            // The same real sink must still cancel a waiter that has not entered SendAsync.
+                            var cancelledWaiter = realtime.Sink.SendAsync("term_out", OutputData("cancelled-waiter", new byte[1]), null, waiting.Token);
+                            waiting.Cancel();
+                            check(SpinWait.SpinUntil(() => cancelledWaiter.IsCompleted, 3000) && cancelledWaiter.IsCanceled
+                                && realtime.Socket.Calls == 1, "cancelled send-gate waiter never reaches the WebSocket");
+                            var otherSession = realtime.Sink.SendAsync("term_out", OutputData("survivor", new byte[1]), null, CancellationToken.None);
+                            var command = realtime.Sink.SendAsync("cmd_result", new Dictionary<string, object> { ["job_id"] = 1 }, null, CancellationToken.None);
+                            check(!otherSession.IsCompleted && !command.IsCompleted && realtime.Socket.Calls == 1,
+                                "other terminal and command sends wait for the original frame to finish");
+                            realtime.Socket.FinishFirstSend();
+                            check(Task.WaitAll(new[] { otherSession, command }, 3000) && finished.Wait(3000),
+                                "other terminal and command result complete after the original send is released");
+                            check(realtime.Socket.State == WebSocketState.Open && realtime.Socket.Aborts == 0
+                                && realtime.Socket.Frames.Count == 3 && realtime.Socket.CountOutput("closing") == 1
+                                && realtime.Socket.CountOutput("survivor") == 1 && realtime.Socket.CountType("cmd_result") == 1,
+                                "channel remains usable and the cancelled session's remaining queue is discarded");
+                        }
+                        finally { realtime.Socket.FinishFirstSend(); finished.Wait(3000); }
+                    }
+                }
+            }
+            finally { Log.SinkForTests = prior; }
+        }
+
+        private static Dictionary<string, object> OutputData(string sid, byte[] bytes) =>
+            new Dictionary<string, object> { ["sid"] = sid, ["data"] = Convert.ToBase64String(bytes) };
+
+        private static void ManagerSocketIsolation(Action<bool, string> check)
+        {
+            check(TerminalManager.OutputTimeoutMilliseconds == 15000 && TerminalByteQueue.IoTimeoutMilliseconds == 2000,
+                "output has a 15-second deadline while input retains its two-second deadline");
+            var prior = Log.SinkForTests;
+            Log.SinkForTests = (level, text) => { };
+            try
+            {
+                foreach (bool user in new[] { true, false })
+                using (var realtime = new RealtimeSendFixture())
+                {
+                    var spawner = new Spawner();
+                    var manager = new TerminalManager(() => "synthetic-terminal-test", realtime.Sink, spawner);
+                    Task producer = null;
+                    try
+                    {
+                        TerminalUserIdentity identity;
+                        string grant = TerminalManager.SignGrant(TerminalManager.DeriveTokenHash("synthetic-terminal-test"),
+                            1, 1, 1, "abcdefghijklmnopqrstuv", DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 120);
+                        var opened = user ? manager.OpenVerifiedUser("closing", 80, 24, "tech", out identity, spawner)
+                            : manager.Open("closing", 80, 24, grant);
+                        check(opened.Accepted && manager.OpenVerifiedUser("survivor", 80, 24, "tech", out identity, spawner).Accepted,
+                            "manager opens both sessions for realtime teardown test (user=" + user + ")");
+                        // Two chunks: the first may finish after teardown, the second must be dropped.
+                        producer = Task.Run(() => spawner.Shells[0].Output(new byte[65536]));
+                        check(realtime.Socket.Entered.Wait(3000), "manager output reaches the actual realtime sender (user=" + user + ")");
+                        Thread.Sleep(2300); // Deliberately exceed the former two-second output deadline.
+                        check(manager.ActiveSessionIds.Length == 2 && spawner.Shells[0].Disposed == 0
+                            && realtime.Socket.State == WebSocketState.Open && !realtime.Socket.FirstSendToken.CanBeCanceled,
+                            "a slow 32 KB frame survives the former two-second deadline (user=" + user + ")");
+                        var watch = Stopwatch.StartNew();
+                        manager.Close("closing");
+                        check(watch.ElapsedMilliseconds < 1000 && manager.ActiveSessionIds.SequenceEqual(new[] { "survivor" })
+                            && spawner.Shells[0].Disposed == 1 && spawner.Shells[1].Disposed == 0
+                            && realtime.Socket.State == WebSocketState.Open,
+                            "manager teardown is prompt and leaves the other session and socket alive (user=" + user + ")");
+                        spawner.Shells[1].Output(new byte[] { 42 });
+                        var command = realtime.Sink.SendAsync("cmd_result", new Dictionary<string, object> { ["job_id"] = 1 }, null, CancellationToken.None);
+                        realtime.Socket.FinishFirstSend();
+                        check(producer.Wait(3000) && command.Wait(3000)
+                            && SpinWait.SpinUntil(() => realtime.Socket.CountOutput("survivor") == 1, 3000),
+                            "surviving session and command result send after manager teardown (user=" + user + ")");
+                        check(realtime.Socket.CountOutput("closing") == 1 && realtime.Socket.CountType("cmd_result") == 1
+                            && realtime.Socket.State == WebSocketState.Open && realtime.Socket.Aborts == 0,
+                            "both output paths discard unsent chunks without cancelling the shared socket (user=" + user + ")");
+                    }
+                    finally { realtime.Socket.FinishFirstSend(); producer?.Wait(3000); manager.Shutdown(); }
+                }
+            }
+            finally { Log.SinkForTests = prior; }
+        }
+
+        private static void CloseReasonVocabulary(Action<bool, string> check)
+        {
+            var prior = Log.SinkForTests;
+            var logs = new ConcurrentQueue<string>();
+            Log.SinkForTests = (level, text) => logs.Enqueue(text);
+            var sink = new Sink();
+            var spawner = new Spawner();
+            var manager = new TerminalManager(() => "synthetic", sink);
+            try
+            {
+                foreach (string reason in new[] { "input_overflow", "input_timeout", "output_overflow", "output_timeout" })
+                {
+                    TerminalUserIdentity identity;
+                    manager.OpenVerifiedUser("private-session-fixture", 80, 24, "tech", out identity, spawner);
+                    var shell = spawner.Shells.Last();
+                    shell.CloseReason = reason;
+                    manager.WriteInput("private-session-fixture", Convert.ToBase64String(Encoding.UTF8.GetBytes("private-input-fixture")));
+                    shell.Exit(-1, false);
+                    check(sink.Frames.Last().Item1 == "term_close" && sink.Frames.Last().Item2["reason"].Equals("error"),
+                        reason + " maps to the existing portal/backend error close reason");
+                    check(logs.Last() == "Terminal: session closed, reason=" + reason,
+                        reason + " remains specific locally without session identity or input content");
+                }
+                check(logs.Count == 4 && sink.Frames.Count == 4, "each queue failure emits one close and one content-free local log");
+            }
+            finally { manager.Shutdown(); Log.SinkForTests = prior; }
+        }
+
+        // Exercise the real private realtime sink/send method without connecting, starting the
+        // service, or changing the production API solely for testing.
+        private sealed class RealtimeSendFixture : IDisposable
+        {
+            private const BindingFlags PrivateInstance = BindingFlags.NonPublic | BindingFlags.Instance;
+            private readonly MetricsCollector _metrics = new MetricsCollector();
+            private readonly SemaphoreSlim _gate = new SemaphoreSlim(1, 1);
+            private readonly RealtimeClient _client;
+            internal readonly BlockingWebSocket Socket = new BlockingWebSocket();
+            internal readonly ITerminalAsyncFrameSink Sink;
+            internal RealtimeSendFixture()
+            {
+                _client = new RealtimeClient("wss://unused.invalid", () => "synthetic", (kind, payload) => new JobResult(),
+                    _metrics, new AgentState(), null);
+                typeof(RealtimeClient).GetField("_ws", PrivateInstance).SetValue(_client, Socket);
+                typeof(RealtimeClient).GetField("_sendGate", PrivateInstance).SetValue(_client, _gate);
+                Sink = (ITerminalAsyncFrameSink)typeof(RealtimeClient).GetField("_terminalSink", PrivateInstance).GetValue(_client);
+            }
+            public void Dispose()
+            {
+                Socket.FinishFirstSend();
+                ((TerminalManager)typeof(RealtimeClient).GetField("_terminal", PrivateInstance).GetValue(_client)).Shutdown();
+                Socket.Dispose(); _gate.Dispose(); _metrics.Dispose();
+            }
+        }
+
+        // Model the .NET Framework behaviour: cancelling SendAsync aborts the whole socket,
+        // which makes later terminal AND command sends fail, even when their tokens are valid.
+        private sealed class BlockingWebSocket : WebSocket
+        {
+            private readonly TaskCompletionSource<bool> _release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            private int _state = (int)WebSocketState.Open;
+            internal readonly ManualResetEventSlim Entered = new ManualResetEventSlim();
+            internal readonly ConcurrentQueue<Dictionary<string, object>> Frames = new ConcurrentQueue<Dictionary<string, object>>();
+            internal CancellationToken FirstSendToken;
+            internal int Calls, Aborts;
+            public override WebSocketState State => (WebSocketState)Volatile.Read(ref _state);
+            public override WebSocketCloseStatus? CloseStatus => null;
+            public override string CloseStatusDescription => null;
+            public override string SubProtocol => "milepost.v1";
+            public override void Abort() { Interlocked.Increment(ref Aborts); Volatile.Write(ref _state, (int)WebSocketState.Aborted); FinishFirstSend(); }
+            internal void FinishFirstSend() => _release.TrySetResult(true);
+            internal int CountType(string type) => Frames.Count(frame => frame["t"].Equals(type));
+            internal int CountOutput(string sid) => Frames.Count(frame => frame["t"].Equals("term_out")
+                && ((Dictionary<string, object>)frame["d"])["sid"].Equals(sid));
+            public override async Task SendAsync(ArraySegment<byte> buffer, WebSocketMessageType type, bool endOfMessage, CancellationToken cancellation)
+            {
+                int call = Interlocked.Increment(ref Calls);
+                using (cancellation.Register(Abort))
+                {
+                    if (call == 1) { FirstSendToken = cancellation; Entered.Set(); await _release.Task.ConfigureAwait(false); }
+                    cancellation.ThrowIfCancellationRequested();
+                    if (State != WebSocketState.Open) throw new WebSocketException();
+                    Frames.Enqueue(new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(
+                        Encoding.UTF8.GetString(buffer.Array, buffer.Offset, buffer.Count)));
+                }
+            }
+            public override Task<WebSocketReceiveResult> ReceiveAsync(ArraySegment<byte> buffer, CancellationToken cancellation) => throw new NotSupportedException();
+            public override Task CloseAsync(WebSocketCloseStatus status, string description, CancellationToken cancellation) => throw new NotSupportedException();
+            public override Task CloseOutputAsync(WebSocketCloseStatus status, string description, CancellationToken cancellation) => throw new NotSupportedException();
+            public override void Dispose() { FinishFirstSend(); Volatile.Write(ref _state, (int)WebSocketState.Closed); Entered.Dispose(); }
         }
 
         private sealed class OpeningOutputSpawner : ITerminalUserShellSpawner
@@ -988,8 +1199,9 @@ namespace EightWest.Agent.Tests
             public void Send(string type, Dictionary<string, object> data, string reference) => Frames.Enqueue(Tuple.Create(type, data));
         }
 
-        private sealed class Shell : ITerminalShell
+        private sealed class Shell : ITerminalShell, ITerminalShellCloseReason
         {
+            public string CloseReason { get; set; }
             internal Action<byte[]> Output;
             internal Action<int, bool> Exit;
             internal byte[] LastInput;
