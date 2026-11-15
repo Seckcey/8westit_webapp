@@ -49,15 +49,30 @@ if ((int)($agent['isolated'] ?? 0) === 1) {
 // surface, but macOS, Linux, and unknown devices still have no job execution/update surface. The POST
 // boundary is authoritative; hiding the controls is only the matching presentation.
 $agentPlatform = mp_agent_platform($agent);
-// One staff-facing native workspace. Legacy POST handlers retain their existing authorization.
+// The Mac and Linux page, here at the one address for every computer (P16 slice 5). Staff, a GET, and the
+// computer's stored platform decide it, before anything is printed; no request value does. The page's own gate
+// (lib/native_page.php, shared with native_device.php, which takes its POSTs) checks the person and the
+// computer again, then it is printed with the strict headers of a page that holds secrets: nothing from another
+// address, no Westy, connections to this site only. Windows, viewers and every POST go on to the page below,
+// whose headers and authorization are unchanged.
 if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET'
     && in_array($user['role'] ?? '', ['admin', 'tech'], true)
     && in_array($agentPlatform, ['linux', 'macos'], true)) {
     // The same five sections on both pages (P16 slice 3): a Windows section's key opens the matching one, and a
     // part of a section lands on that part.
     $nativeTab = ['timeline' => 'activity', 'activity' => 'activity', 'actions' => 'run', 'console' => 'run', 'scripts' => 'run', 'run' => 'run',
-        'services' => 'run#services', 'software' => 'software', 'performance' => 'details#performance', 'details' => 'details'][$_GET['tab'] ?? ''] ?? 'overview';
-    header('Location: native_device.php?id=' . $id . '&tab=' . $nativeTab);
+        'services' => 'run#services', 'software' => 'software', 'performance' => 'details#performance', 'details' => 'details'][is_string($_GET['tab'] ?? null) ? $_GET['tab'] : ''] ?? 'overview';
+    if (str_contains($nativeTab, '#')) { header('Location: agent.php?id=' . $id . '&tab=' . $nativeTab); exit; }   // one of the two values above
+    require_once __DIR__ . '/../lib/native_page.php';
+    $agent = mp_native_page_agent($user, $id);
+    $flash = $_SESSION['mp_flash'] ?? null;
+    unset($_SESSION['mp_flash']);
+    $view = mp_native_page_data($agent, $user) + ['agent' => $agent, 'user' => $user, 'flash' => $flash, 'advice' => null,
+        'tab' => $nativeTab, 'selectedJob' => mp_native_page_job($_GET)];
+    layout_header($agent['display_name'] ?: $agent['hostname'], $user, true, true, '', true);
+    echo '<link rel="stylesheet" href="assets/css/computer.css?v=' . e(MP_ASSET_VER) . '-c13">';
+    mp_native_workspace($view);
+    layout_footer(true);
     exit;
 }
 $isWindows = $agentPlatform === 'windows';

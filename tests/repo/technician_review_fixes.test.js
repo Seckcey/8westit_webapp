@@ -650,8 +650,9 @@ test('Mac and Linux page: the same head as the Windows page, with its own action
   assert.ok(nativePage.includes("$menuCheck = static function (string $op, string $label) use ($formStart, $decisions, &$menuWhySaid): void {") && nativePage.includes('<span class="cp-menu-why"><?= e($why) ?></span>'));
   assert.ok(nativePage.includes('$say = $why !== \'\' && !isset($menuWhySaid[$why]);'), 'a reason the checks share is said once');
   // Connect on a Mac: the central decision over the latest receipt, read within the tenant; Linux reads nothing
-  assert.ok(nativeDevice.includes("if ($platform === 'macos') {\n    try { $remoteDecision = mp_remote_access_decision($agent, mp_remote_latest_receipt(db(), tenant_require(), $id), agent_is_online($agent)); }"));
-  assert.ok(nativeDevice.includes("$remoteDecision = ['launch_allowed' => false];"), 'a failed read offers no Connect');
+  const nativeReads = read('portal/lib/native_page.php');   // the page's reads, shared by agent.php and native_device.php (P16 slice 5)
+  assert.ok(nativeReads.includes("if ($platform === 'macos') {\n        try { $remoteDecision = mp_remote_access_decision($agent, mp_remote_latest_receipt(db(), tenant_require(), $id), agent_is_online($agent)); }"));
+  assert.ok(nativeReads.includes("$remoteDecision = ['launch_allowed' => false];"), 'a failed read offers no Connect');
   // endpoint.js: the menus close as on the Windows page, and a link opens only a section marked as a target
   assert.ok(endpointJs.includes("const menus = Array.from(root.querySelectorAll('[data-ep-menu]'));"));
   assert.ok(endpointJs.includes("if (!target || target.tagName !== 'DETAILS' || !target.hasAttribute('data-ep-target') || !root.contains(target)) return;"));
@@ -731,7 +732,7 @@ test('Activity on a Mac or Linux computer: the same history as on Windows, its c
   assert.ok(nativePage.includes("$jobs[$jobId] = [mp_endpoint_result($job)['title'], $url . '&tab=activity&job=' . $jobId . '#result-' . $jobId, (string)($job['operation'] ?? '')];"));
   assert.ok(activityLib.includes(" data-tl-auto data-tl-platform=\"' . e((string)$native['platform']) . '\" data-tl-jobs=\"'") && activityLib.includes("e((string)json_encode((object)$native['jobs'], JSON_UNESCAPED_SLASHES))"));
   // the script keeps only an entry that links to a result on this page
-  assert.ok(activity.includes('/^native_device\\.php\\?id=[0-9]+&tab=activity&job=[0-9]+#result-[0-9]+$/.test(job[1])'));
+  assert.ok(activity.includes('/^agent\\.php\\?id=[0-9]+&tab=activity&job=[0-9]+#result-[0-9]+$/.test(job[1])'), 'the page is at agent.php (P16 slice 5)');
   assert.ok(activity.includes("if (known) { result = el('a', 'ws-tl-link', 'View result'); result.href = known[1]; }"), 'a link on a Mac or Linux computer');
   // a known check is filed where its operation belongs
   const start = activity.indexOf('  var TL_UPDATE_JOBS = {'), end = activity.indexOf('  /* Draw what has been read');
@@ -764,12 +765,13 @@ test('Activity on a Mac or Linux computer: the same history as on Windows, its c
   // only a link to a result on this page is kept: a forged entry in data-tl-jobs is dropped
   const names = new Function(activity.slice(activity.indexOf('  function tlNativeNames('), activity.indexOf('  /* What a row says.')) + '\nreturn tlNativeNames;')();
   const given = {
-    5: ['Health check', 'native_device.php?id=7&tab=activity&job=5#result-5', 'diagnostics'],
-    6: ['Forged', 'https://elsewhere.example/native_device.php?id=7&tab=activity&job=6#result-6', 'diagnostics'],
-    7: ['Forged', 'javascript:alert(1)//native_device.php?id=7&tab=activity&job=7#result-7', 'logs'],
-    8: ['Forged', 'native_device.php?id=7&tab=activity&job=8#result-8&next=x', 'logs'],
-    9: ['Forged', '/native_device.php?id=7&tab=activity&job=9#result-9', 'logs'],
-    10: ['Not a list'], 11: 'a string', x: ['Not a job id', 'native_device.php?id=7&tab=activity&job=1#result-1', 'logs'],
+    5: ['Health check', 'agent.php?id=7&tab=activity&job=5#result-5', 'diagnostics'],
+    6: ['Forged', 'https://elsewhere.example/agent.php?id=7&tab=activity&job=6#result-6', 'diagnostics'],
+    7: ['Forged', 'javascript:alert(1)//agent.php?id=7&tab=activity&job=7#result-7', 'logs'],
+    8: ['Forged', 'agent.php?id=7&tab=activity&job=8#result-8&next=x', 'logs'],
+    9: ['Forged', '/agent.php?id=7&tab=activity&job=9#result-9', 'logs'],
+    12: ['Old address', 'native_device.php?id=7&tab=activity&job=12#result-12', 'logs'],
+    10: ['Not a list'], 11: 'a string', x: ['Not a job id', 'agent.php?id=7&tab=activity&job=1#result-1', 'logs'],
   };
   assert.deepEqual(Object.keys(names('macos', JSON.stringify(given)).jobs), ['5'], 'only the real result link is kept');
   assert.equal(names('', JSON.stringify(given)), null, 'the Windows page has no native names');
@@ -1097,11 +1099,15 @@ test('Small fixes: "Not reported" on usage tiles, a head level with the title, t
   assert.ok(nativeTabs.includes("$tabs = ['overview' => 'Overview', 'software' => 'Updates and software', 'run' => 'Run', 'activity' => 'Activity', 'details' => 'Details'];"));
   assert.ok(nativeTabs.includes("<?= mp_tabs('Computer sections', array_map(static fn(string $key): array => [$tabs[$key], $url . '&tab=' . $key, null, $key], array_keys($tabs)), $tab, 'cp-tabs') ?>") && !nativeTabs.includes('class="ep-tabs"'));
   assert.ok(nativeTabs.includes("$tab = ['services' => 'run', 'performance' => 'details'][(string)($tab ?? '')] ?? (string)($tab ?? '');"), 'the old keys open their tab');
-  assert.ok(read('portal/public/native_device.php').includes("$tabAlias = ['services' => ['run', 'services'], 'performance' => ['details', 'performance']][(string)($_GET['tab'] ?? '')] ?? null;"), 'and an old link lands on its section');
+  const nativeLib = read('portal/lib/native_page.php');
+  assert.ok(nativeLib.includes("$part = ['services' => ['run', 'services'], 'performance' => ['details', 'performance']][$tab] ?? null;"), 'and an old link lands on its section');
   assert.ok(agentPage.includes("'actions' => 'run', 'console' => 'run', 'scripts' => 'run', 'run' => 'run',") && agentPage.includes("'services' => 'run#services', 'software' => 'software', 'performance' => 'details#performance', 'details' => 'details'"), 'the Windows keys open the matching section on a Mac or Linux computer');
   // both redirects are built from the integer id and a fixed map: no request input reaches Location
-  assert.ok(read('portal/public/native_device.php').includes("header('Location: native_device.php?id=' . $id . '&tab=' . $tabAlias[0] . '#' . $tabAlias[1]);") && read('portal/public/native_device.php').includes('$id = (int)($_GET[\'id\'] ?? 0);'));
-  assert.ok(agentPage.includes("header('Location: native_device.php?id=' . $id . '&tab=' . $nativeTab);") && /\]\[\$_GET\['tab'\] \?\? ''\] \?\? 'overview';/.test(agentPage));
+  // P16 slice 5: a GET of native_device.php goes to agent.php, built by mp_native_page_moved from the checked
+  // computer's id, a known section, a positive job number and a fixed part (native_page_test.php runs it).
+  assert.ok(read('portal/public/native_device.php').includes("header('Location: ' . mp_native_page_moved($id, $_GET));") && read('portal/public/native_device.php').includes("$id = (int)$agent['id'];"));
+  assert.ok(nativeLib.includes("$url = 'agent.php?id=' . $id;") && nativeLib.includes("if (in_array($tab, MP_NATIVE_PAGE_TABS, true)) $url .= '&tab=' . $tab;") && nativeLib.includes("return $url . ($part !== null ? '#' . $part[1] : '');"));
+  assert.ok(agentPage.includes("if (str_contains($nativeTab, '#')) { header('Location: agent.php?id=' . $id . '&tab=' . $nativeTab); exit; }") && /\]\[is_string\(\$_GET\['tab'\] \?\? null\) \? \$_GET\['tab'\] : ''\] \?\? 'overview';/.test(agentPage));
   // Run keeps exactly today's gates: the checks and the service list by their decision (role-aware), the service
   // action and the script for administrators alone, each in the drawer with its typed confirmation
   const runTab = nativeTabs.slice(nativeTabs.indexOf("<?php elseif ($tab === 'run'): ?>"), nativeTabs.indexOf("<?php elseif ($tab === 'activity'): ?>"));
