@@ -25,19 +25,38 @@ Every read carries the tenant and the client and goes through the tenancy seam
 
 The merge is pure code (`portal/lib/network_inventory_merge.php`). In order:
 
-1. The same record is one device. So is the same Milepost computer, which includes a scan node
-   matched to it and its adapters' MACs.
+1. The same record is one device. So is the same Milepost computer, which includes its adapters'
+   MACs and a scan node matched to it, if the match can be trusted. The LAN scan matches a node to a
+   computer by address before MAC, with no recency or site check. So a phone on an offline laptop's
+   old address could carry the laptop's id. The list keeps the match only when all of these hold:
+   - The node and the computer are not at known, different sites.
+   - The node has no MAC, or its MAC is one of the computer's own adapter MACs.
+   - If the computer has no known adapter MAC, the node is at the computer's current address and the
+     computer is online.
 2. The same MAC is one device, but two Milepost computers never share a row. A MAC that two computers
-   report belongs to neither (the LAN scan matcher's rule).
+   report belongs to neither (the LAN scan matcher's rule). The same MAC joins even across sites:
+   that is a laptop that moves between offices.
 3. Rows at the same IPv4 address join only when two things are true:
    - Both were seen in the last 7 days.
    - Nothing at that address says they are different devices.
 
-   Two MACs, two Milepost computers, or two records from the same source (two SNMP routers at
-   192.168.1.1 in two offices, for example) are different devices. When any such pair is at an address,
-   nothing there joins. This is the network map's rule too ([network map](NETWORK_MAP.md#one-device-one-node)).
+   These pairs are different devices:
+   - two MACs
+   - two Milepost computers
+   - two records from the same source
+   - two rows at known, different sites (the same 192.168.1.1 in two offices, for example)
 
-All-zero, broadcast and multicast MACs never identify a device.
+   When any such pair is at an address, nothing there joins. Apart from sites, this is the network
+   map's rule too ([network map](NETWORK_MAP.md#one-device-one-node)).
+
+Each record's site is the Milepost site it was seen at:
+- a computer: its own site
+- an SNMP device: its own site
+- a LAN scan node: the site of the computer that ran the scan
+- UniFi: the connection's local site
+
+An unset site is unknown, and an unknown site never splits rows. All-zero, broadcast and multicast MACs
+never identify a device.
 
 ## Names and status
 
